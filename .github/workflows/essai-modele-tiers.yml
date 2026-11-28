@@ -315,11 +315,11 @@ jobs:
           # TOUTE operation root sur /srv/essai.
           tuer_essai() {
             local i
-            sudo crontab -r -u essai 2>/dev/null || true
             for i in $(seq 1 20); do
               sudo pkill -STOP -u essai || true
+              sudo crontab -r -u essai 2>/dev/null || true
               sudo pkill -KILL -u essai || true
-              if ! sudo pgrep -u essai > /dev/null 2>&1; then return 0; fi
+              if ! sudo pgrep -u essai > /dev/null 2>&1; then sudo crontab -r -u essai 2>/dev/null || true; return 0; fi
               sleep 1
             done
             echo "::error::Des processus de l'utilisateur isole ne peuvent pas etre tues."
@@ -331,11 +331,15 @@ jobs:
             tuer_essai
             sudo rm -rf /srv/essai-old
             sudo mv /srv/essai /srv/essai-old
+            sudo chown root:root /srv/essai-old && sudo chmod 700 /srv/essai-old
             sudo install -d -o root -g root -m 700 /srv/essai
             sudo rsync -a --delete --no-owner --no-group --no-devices --no-specials --exclude=/.git --exclude=node_modules --exclude=/backend/vendor "$GITHUB_WORKSPACE/" /srv/essai/
-            # Dependances installees (non suivies) : reprises de l ancienne copie si ce sont de vrais dossiers, jamais des liens.
+            # Dependances installees (non suivies) : reprises de l ancienne copie seulement si le chemin reel est le chemin attendu (ni lien, ni parent remplace par un lien).
             for d in node_modules frontend/node_modules workers/node_modules backend/vendor; do
-              if sudo test -d "/srv/essai-old/$d" && ! sudo test -L "/srv/essai-old/$d" && sudo test -d "/srv/essai/$(dirname "$d")"; then sudo mv "/srv/essai-old/$d" "/srv/essai/$d"; fi
+              src="/srv/essai-old/$d"
+              if sudo test -d "$src" && [ "$(sudo realpath -e -- "$src")" = "$src" ] && sudo test -d "/srv/essai/$(dirname "$d")"; then
+                sudo mv -T -- "$src" "/srv/essai/$d"
+              fi
             done
             # .git : jamais repris de la copie du modele, recopie neuve depuis l espace de travail de confiance.
             sudo cp -a "$GITHUB_WORKSPACE/.git" /srv/essai/.git

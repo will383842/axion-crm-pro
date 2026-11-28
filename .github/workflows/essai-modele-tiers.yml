@@ -499,6 +499,7 @@ jobs:
               let tw = false;
               for (const n of Object.keys(d)) {
                 if (!/^prettier-plugin-[a-z0-9-]+$/.test(n)) continue;
+                if (n !== "prettier-plugin-tailwindcss") process.exit(6);
                 const v = get(n);
                 if (!v) process.exit(3);
                 out.push(n + "@" + v);
@@ -507,6 +508,10 @@ jobs:
               if (tw) { const v = get("tailwindcss"); if (!v) process.exit(3); out.push("tailwindcss@" + v); }
               console.log(out.join("\n"));
             ' "$RUNNER_TEMP/base-pkg.json" "$RUNNER_TEMP/base-lock.txt" "$KIND" > "$RUNNER_TEMP/prettier-specs.txt" 2>/dev/null || SPECS_RC=$?
+            if [ "$SPECS_RC" -eq 6 ]; then
+              echo "::warning::Prettier ($DIR) : plugin non audite ; saute."
+              RESUME="$RESUME Prettier ($DIR) : plugin non audite, saute."; continue
+            fi
             if [ "$SPECS_RC" -ne 0 ]; then
               echo "::warning::Prettier ($DIR) : version introuvable dans le verrouillage de la base ; saute."
               RESUME="$RESUME Prettier ($DIR) : version introuvable dans le verrouillage, saute."; continue
@@ -572,7 +577,8 @@ jobs:
             fi
             # Plugins : noms nus -> chemins ABSOLUS resolus dans $ENVDIR (jamais dans le correctif). Ce script ne lit que la configuration
             # de la base et $ENVDIR ; tout chemin hors de $ENVDIR/node_modules/ fait echouer (formatage saute).
-            if ! ( cd "$ENVDIR" && node -e '
+            RWRC=0
+            ( cd "$ENVDIR" && node -e '
               const fs = require("fs");
               const path = require("path");
               const { createRequire } = require("module");
@@ -581,7 +587,7 @@ jobs:
               const rq = createRequire(path.join(env, "package.json"));
               let j = null;
               try { j = JSON.parse(fs.readFileSync(cfg, "utf8")); } catch (e) { j = null; }
-              if (!j) process.exit(0);
+              if (!j) process.exit(fs.existsSync(path.join(env, "node_modules", "prettier-plugin-tailwindcss")) ? 7 : 0);
               const abs = n => { const p = path.resolve(rq.resolve(n)); if (!p.startsWith(racine)) process.exit(1); return p; };
               // Plugin Tailwind : feuille de style imposee (tailwindcss/theme.css du dossier d installation), sinon il cherche
               // tailwindcss puis un tailwind.config.* en remontant depuis les dossiers du correctif (code execute).
@@ -594,7 +600,12 @@ jobs:
               regle(j);
               if (Array.isArray(j.overrides)) for (const o of j.overrides) if (o && o.options) regle(o.options);
               fs.writeFileSync(cfg, JSON.stringify(j) + "\n");
-            ' "$CFG" "$ENVDIR" ) 2>/dev/null; then
+            ' "$CFG" "$ENVDIR" ) 2>/dev/null || RWRC=$?
+            if [ "$RWRC" -eq 7 ]; then
+              echo "::warning::Prettier ($DIR) : config non JSON avec plugin tailwind : Prettier saute."
+              RESUME="$RESUME Prettier ($DIR) : config non JSON avec plugin tailwind, Prettier saute."; continue
+            fi
+            if [ "$RWRC" -ne 0 ]; then
               echo "::warning::Prettier ($DIR) : plugin introuvable dans le dossier d'installation ; saute."
               RESUME="$RESUME Prettier ($DIR) : plugin non resolu, saute."; continue
             fi

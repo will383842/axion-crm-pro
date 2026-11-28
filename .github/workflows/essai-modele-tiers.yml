@@ -79,7 +79,7 @@ env:
   INTERDIT: '(^|/)\.prettierrc[^/]*(/|$)|(^|/)package\.ya?ml(/|$)|(^|/)node_modules/|(^|/)prettier\.config\.[^/]*(/|$)|(^|/)\.prettierignore(/|$)|(^|/)\.editorconfig(/|$)|(^|/)\.git[^/]*|(^|/)\.dockerignore$|(^|/)(Dockerfile|docker-compose|Caddyfile)[^/]*$|(^|/)\.env|(^|/)\.npmrc$|(^|/)\.mcp\.json$|(^|/)\.claude/|(^|/)(AGENTS|CLAUDE)\.md$|(^|/)(package|composer)\.json(/|$)|(^|/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock|npm-shrinkwrap\.json|bun\.lockb?|composer\.lock|pnpm-workspace\.yaml)$|(^|/)tsconfig[^/]*\.json(/|$)|(^|/)[^/]*\.config\.[^/]*(/|$)|(^|/)(Makefile|\.nvmrc|\.editorconfig|\.trivyignore\.yaml)$|(^|/)\.(eslintrc|prettierrc|prettierignore)[^/]*$|^(infra/|envoi-serveur/|backend/database/migrations/|backend/tests/(Feature/Infra/|Feature/NonRegression/|ci/|Pest\.php$|bootstrap\.php$|TestCase\.php$|QUARANTAINE\.md$)|frontend/tests/non-regression/|frontend/eslint-suppressions[^/]*$|backend/(phpstan|phpunit)[^/]*$|backend/pint\.json$)|^frontend/tests/couverture-e2e\.test\.ts$|^frontend/tests/e2e/couverture-e2e\.json$|^backend/tests/Support/|^workers/tests/(collecte-vitest-complete|drapeau-simulacres)\.test\.ts$|^backend/app/Envoi/Gardes/|/Garde[^/]*\.php$|secret|\.pem$|\.key$|credential|(^|/)\.pnpmfile\.c?js$|(^|/)\.vscode/|(^|/)\.devcontainer/|(^|/)\.husky/'
 
 concurrency:
-  group: essai-modele-tiers-${{ inputs.fournisseur }}-${{ inputs.nom }}
+  group: essai-modele-tiers-${{ inputs.fournisseur }}-${{ inputs.nom }}-${{ inputs.pr }}
   cancel-in-progress: false
 
 jobs:
@@ -1164,6 +1164,7 @@ jobs:
       pull-requests: read
     outputs:
       sha: ${{ steps.pr.outputs.sha }}
+      base: ${{ steps.pr.outputs.base }}
     steps:
       - name: Valider les entrees (relecture seule)
         id: valider
@@ -1193,12 +1194,14 @@ jobs:
           read -r ETAT SHA BASE <<< "$INFO"
           [ "$ETAT" = "open" ] || { echo "::error::La PR n'est pas ouverte."; exit 1; }
           [[ "$SHA" =~ ^[0-9a-f]{40}$ && "$BASE" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::SHA de PR invalide."; exit 1; }
-          printf 'sha=%s\n' "$SHA" >> "$GITHUB_OUTPUT"
+          printf 'sha=%s\nbase=%s\n' "$SHA" "$BASE" >> "$GITHUB_OUTPUT"
           gh api -H "Accept: application/vnd.github.v3.diff" "repos/${{ github.repository }}/compare/$BASE...$SHA" > "$RUNNER_TEMP/pr.diff" || { echo "::error::Diff de la PR illisible."; exit 1; }
           [ -s "$RUNNER_TEMP/pr.diff" ] || { echo "::error::Diff de la PR vide."; exit 1; }
           if [ "$(wc -c < "$RUNNER_TEMP/pr.diff")" -gt 92160 ]; then echo "::error::ARRET=patch_trop_gros"; exit 1; fi
           # Garde deterministe : fichiers touches et interdits (regex INTERDIT du workflow). Aucun nom n'est affiche.
           gh api "repos/${{ github.repository }}/compare/$BASE...$SHA" --jq '.files[].filename' > "$RUNNER_TEMP/touches.txt" || { echo "::error::Liste des fichiers illisible."; exit 1; }
+          NBF=$(gh api "repos/${{ github.repository }}/compare/$BASE...$SHA" --jq '.files | length') || { echo "::error::Liste des fichiers illisible."; exit 1; }
+          if ! [[ "$NBF" =~ ^[0-9]+$ ]] || [ "$NBF" -ge 300 ]; then echo "::error::ARRET=patch_trop_gros"; exit 1; fi
           grep -Ei "$INTERDIT" "$RUNNER_TEMP/touches.txt" > "$RUNNER_TEMP/interdits.txt" || true
           grep -E '^[][A-Za-z0-9._/@()+-]{1,200}$' "$RUNNER_TEMP/interdits.txt" > "$RUNNER_TEMP/sobres.txt" || true
           NON=$(grep -Evc '^[][A-Za-z0-9._/@()+-]{1,200}$' "$RUNNER_TEMP/interdits.txt" || true)
@@ -1330,7 +1333,7 @@ jobs:
           const lire = f => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch (e) { return null; } };
           const resume = j => Array.isArray(j) ? (j.find(x => x && x.type === "result") || {}) : (j || {});
           const num = v => (typeof v === "number" && Number.isFinite(v)) ? v : null;
-          const net = x => String(typeof x === "string" ? x : "").replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 400);
+          const net = x => String(typeof x === "string" ? x : "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").slice(0, 400);
           // Premier bloc { ... } equilibre (les accolades dans les chaines sont ignorees).
           function bloc(s) {
             const d = s.indexOf("{");
@@ -1446,7 +1449,7 @@ jobs:
           [[ "$NBLOQ" =~ ^[0-9]+$ ]] || { ARRET=verdict_illisible; echo "::error::ARRET=$ARRET"; exit 1; }
           if [ "$ETAT" != "ok" ] && [ "$NBLOQ" -eq 0 ]; then ARRET=verdict_illisible; echo "::error::ARRET=$ARRET"; exit 1; fi
           printf '%s\n' "$SHA" > "$D/sha.txt"
-          if [ "$NBLOQ" -eq 0 ]; then ARRET=bon; else ARRET=a_corriger; fi
+          if [ "$ETAT" = "ok" ] && [ "$NBLOQ" -eq 0 ]; then ARRET=bon; else ARRET=a_corriger; fi
           echo "Relecture seule : $ARRET, defauts bloquants : $NBLOQ"
 
       - name: Nettoyer apres le modele (toujours)
@@ -1519,7 +1522,7 @@ jobs:
           const CAT = ["mutation", "borne", "texte_exact", "hors_liste", "ecart_fiche", "oubli", "autre"];
           const GRAV = ["bloquant", "mineur"];
           const FICHIER = /^[\[\]A-Za-z0-9._\/@()+-]{0,200}$/;
-          const net = x => String(typeof x === "string" ? x : "").replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 400);
+          const net = x => String(typeof x === "string" ? x : "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").slice(0, 400);
           try {
             const v = JSON.parse(fs.readFileSync(fv, "utf8"));
             const sha = fs.readFileSync(fsha, "utf8").trim();
@@ -1554,14 +1557,19 @@ jobs:
           [ -s "$RUNNER_TEMP/pub/verdict-R1.md" ] || { echo "::error::verdict-R1.md vide."; exit 1; }
           { printf 'sha=%s\n' "$SHA"; printf 'etat=%s\n' "$ETAT"; printf 'nbloq=%s\n' "$NBLOQ"; printf 'nbdef=%s\n' "$NBDEF"; } >> "$GITHUB_OUTPUT"
 
-      - name: Verifier que la tete de la PR n'a pas bouge
+      - name: Verifier que la tete et la base de la PR n'ont pas bouge
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ inputs.pr }}
           SHA: ${{ steps.rediger.outputs.sha }}
+          SHA_RELIRE: ${{ needs.relire-pr.outputs.sha }}
+          BASE_RELIRE: ${{ needs.relire-pr.outputs.base }}
         run: |
-          COUR=$(gh api "repos/${{ github.repository }}/pulls/$PR" --jq .head.sha) || { echo "::error::PR illisible."; exit 1; }
-          if [ "$COUR" != "$SHA" ]; then echo "::error::La PR a change depuis la relecture : verdict non publie."; exit 1; fi
+          [ "$SHA" = "$SHA_RELIRE" ] || { echo "::error::Le sha du verdict ne correspond pas a la PR relue."; exit 1; }
+          [[ "$BASE_RELIRE" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Base invalide."; exit 1; }
+          INFO=$(gh api "repos/${{ github.repository }}/pulls/$PR" --jq '[.head.sha, .base.sha] | @tsv') || { echo "::error::PR illisible."; exit 1; }
+          read -r COUR BASE <<< "$INFO"
+          if [ "$COUR" != "$SHA" ] || [ "$BASE" != "$BASE_RELIRE" ]; then echo "::error::La PR a change depuis la relecture : verdict non publie."; exit 1; fi
 
       # Branche orpheline creee par l'API (blob, arbre, commit sans parent, reference) : un seul fichier, rien d'autre.
       - name: Publier verdict-R1.md sur une branche orpheline
@@ -1572,6 +1580,7 @@ jobs:
           ETAT: ${{ steps.rediger.outputs.etat }}
           NBLOQ: ${{ steps.rediger.outputs.nbloq }}
           NBDEF: ${{ steps.rediger.outputs.nbdef }}
+          PR: ${{ inputs.pr }}
         run: |
           [[ "$NOM" =~ ^[a-z0-9][a-z0-9-]{0,39}$ && "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Entree invalide."; exit 1; }
           BR="verdict/$NOM-R1-${SHA:0:7}"
@@ -1584,6 +1593,9 @@ jobs:
           [[ "$TREE" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Arbre non cree."; exit 1; }
           COMMIT=$(jq -n --arg t "$TREE" '{message:"Verdict de relecture R1",tree:$t,parents:[]}' | gh api "repos/${{ github.repository }}/git/commits" --input - --jq .sha)
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Commit non cree."; exit 1; }
+          # Dernier controle de la tete, juste avant de creer la reference.
+          COUR=$(gh api "repos/${{ github.repository }}/pulls/$PR" --jq .head.sha) || { echo "::error::PR illisible."; exit 1; }
+          [ "$COUR" = "$SHA" ] || { echo "::error::La PR a change depuis la relecture : verdict non publie."; exit 1; }
           jq -n --arg r "refs/heads/$BR" --arg s "$COMMIT" '{ref:$r,sha:$s}' | gh api "repos/${{ github.repository }}/git/refs" --input - --jq .ref > /dev/null
           # Resume : codes fixes et compteurs seulement.
           {

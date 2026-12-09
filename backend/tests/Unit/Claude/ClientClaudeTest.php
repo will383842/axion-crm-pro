@@ -104,8 +104,8 @@ it('bascule sur B quand A est épuisée : même fiche, coût compté une seule f
 
     $res = claudeClient($r, $c)->appeler('arbitrage', 'fiche 1', CLAUDE_SCHEMA);
 
-    expect($res['alias'])->toBe('compte_b')->and($res['cout_micro'])->toBe(1250)
-        ->and($c->total)->toBe(1250)->and($c->appelsReserver)->toBe(1)
+    expect($res['alias'])->toBe('compte_b')->and($res['cout_micro'])->toBe(125)
+        ->and($c->total)->toBe(125)->and($c->appelsReserver)->toBe(1)
         ->and($r->etat['compte_a']['etat'])->toBe('epuisee');
     Http::assertSentCount(2);
     $cles = [];
@@ -176,14 +176,14 @@ it('429 sur A : pas de bascule ; une clé épuisée n\'est retentée qu\'après 
 it('le plafond global est la somme des trois clés', function () {
     Http::fake(['*' => Http::response(claudeOk(), 200)]);
     $r = claudeRotationMemoire(['compte_a', 'compte_b', 'compte_c']);
-    $c = claudeCompteur(PrixClaude::plafondTotalMicro(0.004)); // 4 000 micro-dollars
+    $c = claudeCompteur(PrixClaude::plafondTotalMicro(0.0004)); // 400 micro-dollars
     $cl = claudeClient($r, $c);
 
     foreach (['compte_a', 'compte_b', 'compte_c'] as $alias) {
         expect($cl->appeler('arbitrage', 'f', CLAUDE_SCHEMA)['alias'])->toBe($alias);
         $r->marquer($alias, 'epuisee');
     }
-    expect($c->total)->toBe(3750);
+    expect($c->total)->toBe(375);
     expect(fn () => $cl->appeler('arbitrage', 'f', CLAUDE_SCHEMA))
         ->toThrow(fn (ErreurClaude $e) => expect($e->type)->toBe(ErreurClaude::BUDGET));
 });
@@ -232,11 +232,11 @@ it('calcule le coût réel sur l\'usage, recherche comprise (10 000 micro-dollar
     Http::fake(['*' => Http::response(claudeOk(['input_tokens' => 2000, 'output_tokens' => 100, 'server_tool_use' => ['web_search_requests' => 1]]), 200)]);
     $c = claudeCompteur();
     $res = claudeClient(claudeRotationMemoire(['compte_a']), $c)->appeler(ClientClaude::POSTE_RECHERCHE, 'f', CLAUDE_SCHEMA);
-    expect($res['cout_micro'])->toBe(2000 + 500 + 10_000)->and($res['recherches'])->toBe(1)->and($c->total)->toBe(12_500);
+    expect($res['cout_micro'])->toBe(200 + 50 + 10_000)->and($res['recherches'])->toBe(1)->and($c->total)->toBe(10_250);
 });
 
-it('refuse un modèle autre que Haiku 5.5 sans aucun appel', function () {
-    config(['services.anthropic.modele' => 'claude-sonnet-5-5']);
+it('refuse un modèle inconnu de la table de prix sans aucun appel', function () {
+    config(['services.anthropic.modele' => 'claude-opus-5-5']);
     Http::fake();
     expect(fn () => claudeClient(claudeRotationMemoire(['compte_a']), claudeCompteur())->appeler('arbitrage', 'f', CLAUDE_SCHEMA))
         ->toThrow(InvalidArgumentException::class);
@@ -250,7 +250,7 @@ it('type l\'erreur dans le résultat de recherche et la sortie hors schéma, co�
     $cl = claudeClient(claudeRotationMemoire(['compte_a']), $c);
     expect(fn () => $cl->appeler('arbitrage', 'f', CLAUDE_SCHEMA))->toThrow(fn (ErreurClaude $e) => expect($e->type)->toBe(ErreurClaude::PAUSE));
     expect(fn () => $cl->appeler('arbitrage', 'f', CLAUDE_SCHEMA))->toThrow(fn (ErreurClaude $e) => expect($e->type)->toBe(ErreurClaude::SORTIE_INVALIDE));
-    expect($c->total)->toBe(30);
+    expect($c->total)->toBe(4);
 });
 
 it('reste fermé par défaut : interrupteur payant coupé, aucun appel ni réservation', function () {

@@ -62,3 +62,12 @@ describe('V1-28 — le registre du menu', () => {
     expect(new Set(liste).size).toBe(liste.length);
   });
 });
+
+describe('V1-28 — configuration partielle du serveur', () => {
+  it('une configuration sans « universes » (console fermée, API réduite) ne fait pas tomber le menu', async () => {
+    const { sectionsDeNavigation } = await import('@/components/layout/Sidebar');
+    const partielle = { console_v2: false } as unknown as Parameters<typeof sectionsDeNavigation>[0];
+    expect(() => sectionsDeNavigation(partielle)).not.toThrow();
+    expect(sectionsDeNavigation(partielle).some((s) => s.items.some((i) => i.to === '/console/vivier'))).toBe(false);
+  });
+});

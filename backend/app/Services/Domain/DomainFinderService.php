@@ -4,6 +4,7 @@ namespace App\Services\Domain;
 
 use App\Crm\Brave\QuotaBrave;
 use App\Crm\Brave\RechercheBrave;
+use App\Crm\Collecte\AgentCollecte;
 use App\Crm\Sites\SiteFiable;
 use App\Models\Company;
 use App\Models\Media;
@@ -76,8 +77,6 @@ class DomainFinderService
         'scm', 'sca', 'earl', 'gie', 'sccv', 'ste', 'societe', 'ets', 'etablissements', 'association', 'groupe',
         'holding', 'au', 'aux', 'en', 'et', 'la', 'le', 'les', 'l', 'de', 'du', 'des', 'd',
     ];
-
-    private const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
     /**
      * `$brave` null (le cas du conteneur : un paramètre nullable à défaut
@@ -307,7 +306,7 @@ class DomainFinderService
                         // appartenir à n'importe qui et répondre
                         // `302 → 169.254.169.254`. Elle, on la vérifie.
                         ->withOptions(SsrfGuard::redirectOptions())
-                        ->withHeaders(['User-Agent' => self::USER_AGENT])
+                        ->withHeaders(['User-Agent' => AgentCollecte::userAgent()])
                         ->get("https://{$it['domain']}/");
                 }
 
@@ -399,7 +398,7 @@ class DomainFinderService
                         // C19-003 — l'URL de départ a été contrôlée plus haut ;
                         // chaque saut de redirection l'est ici.
                         ->withOptions(SsrfGuard::redirectOptions())
-                        ->withHeaders(['User-Agent' => self::USER_AGENT])
+                        ->withHeaders(['User-Agent' => AgentCollecte::userAgent()])
                         ->get($it['url']);
                 }
 
@@ -450,7 +449,7 @@ class DomainFinderService
                 // C19-003 — site jumeau séquentiel de `guessDomainsBatch()` :
                 // même domaine deviné, même redirection possible, même garde.
                 ->withOptions(SsrfGuard::redirectOptions())
-                ->withHeaders(['User-Agent' => self::USER_AGENT])
+                ->withHeaders(['User-Agent' => AgentCollecte::userAgent()])
                 ->get("https://{$domain}/");
         } catch (\Throwable $e) {
             return null;
@@ -813,7 +812,7 @@ class DomainFinderService
             // Sprint H1 — Webshare proxy si activé (évite blacklist IP Hetzner sur PJ)
             $response = app(ProxiedHttpClient::class)->request(self::HTTP_TIMEOUT_SECONDS)
                 ->withHeaders([
-                    'User-Agent' => self::USER_AGENT,
+                    'User-Agent' => AgentCollecte::userAgent(),
                     'Accept' => 'text/html,application/xhtml+xml',
                 ])
                 ->get($url);

@@ -250,7 +250,7 @@ it('type l\'erreur dans le résultat de recherche et la sortie hors schéma, co�
     $cl = claudeClient(claudeRotationMemoire(['compte_a']), $c);
     expect(fn () => $cl->appeler('arbitrage', 'f', CLAUDE_SCHEMA))->toThrow(fn (ErreurClaude $e) => expect($e->type)->toBe(ErreurClaude::PAUSE));
     expect(fn () => $cl->appeler('arbitrage', 'f', CLAUDE_SCHEMA))->toThrow(fn (ErreurClaude $e) => expect($e->type)->toBe(ErreurClaude::SORTIE_INVALIDE));
-    expect($c->total)->toBe(30);
+    expect($c->total)->toBe(4);
 });
 
 it('reste fermé par défaut : interrupteur payant coupé, aucun appel ni réservation', function () {

@@ -10,9 +10,7 @@ namespace App\Crm\Collecte\Recette;
 final class RegexSure
 {
     public const LONGUEUR_MAX = 200;
-
     public const TEXTE_MAX = 1_000_000;
-
     public const LIMITE_RETOUR = 20_000;
 
     /** @return array{valeur: string|null, erreur: int} `erreur` = code PREG_*_ERROR (0 = aucune). */

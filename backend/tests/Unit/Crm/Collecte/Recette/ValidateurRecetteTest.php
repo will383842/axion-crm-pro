@@ -1,8 +1,6 @@
 <?php
 
-/**
- * V1-36 — schéma `recette.v2` et validateur. Recettes FICTIVES (exemple.test), jamais un vrai site.
- */
+// V1-36 — validateur `recette.v2` : recettes FICTIVES (exemple.test), jamais un vrai site.
 
 use App\Crm\Collecte\Recette\ValidateurRecette;
 

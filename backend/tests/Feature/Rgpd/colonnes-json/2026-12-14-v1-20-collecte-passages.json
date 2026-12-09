@@ -1,0 +1,3 @@
+{
+    "collecte_passages.compteurs": "hors-portee: compteurs techniques d'un passage de collecte (nombres de pages lues, créées, ignorées), jamais une valeur de personne ; une contrainte en base refuse toute adresse e-mail et plus de 4 096 octets"
+}

@@ -1,0 +1,4 @@
+{
+    "collecte_sites.remplissage_reference": "hors-portee: taux de remplissage par champ mesurés à l'essai (nombres), jamais une valeur de personne",
+    "collecte_recettes.definition": "hors-portee: règles de lecture d'un site (sélecteurs, décodeurs, actions), jamais une valeur de personne ; les pages lues ne sont pas stockées"
+}

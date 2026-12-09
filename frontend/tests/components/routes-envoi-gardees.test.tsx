@@ -248,27 +248,28 @@ describe('Routes du CRM et des écrans communs créées « en attente »', () =>
  * renommée fait rougir.
  */
 const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
+  // V1-28 : menu lu du registre (`navigationRegistre.ts`) — « Collecte » regroupe les anciens « Alimenter
+  // la base » et l'historique ; plus d'entrée « Roumanie » (redirection vers le filtre Pays).
   ['/', 'Tableau de bord'],
   ['/taches', 'Mes tâches'],
   ['/doublons', 'Doublons à vérifier'],
   ['/rgpd/effacements', 'Effacements demandés'],
   ['/companies', 'Entreprises'],
   ['/contacts', 'Contacts'],
+  ['/collectes', 'Collectes'],
+  ['/coverage', 'Carte de France'],
+  ['/scraper-runs', 'Historique des collectes'],
+  ['/audiences', 'Audiences'],
+  ['/listes', 'Listes'],
   ['/media', 'Médias'],
   ['/journalists', 'Journalistes'],
   ['/presse/envois', 'Communiqués envoyés'],
   ['/federations', 'Fédérations et ordres'],
   ['/evenements', 'Événements'],
-  ['/audiences', 'Audiences'],
-  ['/listes', 'Listes'],
-  ['/collectes', 'Collectes'],
-  ['/coverage', 'Carte de France'],
   ['/settings', 'Paramètres'],
   ['/users', 'Utilisateurs'],
   ['/tags', 'Étiquettes'],
   ['/rgpd/requests', 'Demandes RGPD'],
-  ['/international/roumanie', 'Entreprises en Roumanie'],
-  ['/scraper-runs', 'Historique des collectes'],
   ['/admin/observability', 'Santé du système'],
   ['/llm/router', 'Moteurs d’IA'],
   ['/llm/proxy-providers', 'Serveurs relais'],
@@ -293,7 +294,7 @@ const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
 // pour la pastille « Demandes RGPD » de L3c-0 (valeurs relevées sur la CI).
 // Filet modifié : pourquoi — PR-C : l'entrée « Effacements demandés » (À traiter, avec la pastille déplacée de « Demandes RGPD »)
 // et, console ouverte, « Origines des contacts » (Ma base). Empreintes recalées ci-dessous.
-const EMPREINTE_BARRE = '81967dbdcc760a89254c13d6d4077c672d3ba0305bba50013da152697978a16f';
+const EMPREINTE_BARRE = 'be8b31f4747d97bc8f70350e8a845b791aa4b6d55aef9d8e88adec222289d682';
 const EMPREINTE_EN_TETE = '86c431569957790ceb75e26e9bea78eca245a5627e382c0088599dc3c1c56645';
 
 describe('Sans Envoi — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
@@ -337,7 +338,7 @@ const MENU_CONSOLE_OUVERTE: ReadonlyArray<readonly [string, string]> = [
   ['/origines', 'Origines des contacts'],
   ...MENU_D_AUJOURD_HUI.slice(6),
 ];
-const EMPREINTE_BARRE_CONSOLE_OUVERTE = 'f7f2477be93294cdaf370849f3f6498b13e1b6c666883aed3f58d1e303c752b5';
+const EMPREINTE_BARRE_CONSOLE_OUVERTE = 'b3cd881c28dc7612639d93c10768a8fa82ab86ad92614aa45e5839f5724c6ad7';
 
 describe('Sans Envoi, console ouverte — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
   it('mêmes entrées, même ordre, mêmes libellés ; même HTML de la barre et de l’en-tête', async () => {

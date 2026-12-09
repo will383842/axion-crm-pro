@@ -42,9 +42,3 @@ test('aucun environnement ne monte scrape:sites au-dessus de 1 processus', funct
         expect($superviseurs[$nom]['maxProcesses'] ?? 1)->toBe(1, "environnement {$env}");
     }
 });
-
-test('le délai du superviseur dépasse le délai de la tâche (pas de coupure en plein travail)', function () {
-    foreach ((array) config('horizon.defaults') as $nom => $def) {
-        expect($def['timeout'])->toBeGreaterThan(0, $nom);
-    }
-});

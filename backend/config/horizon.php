@@ -46,6 +46,19 @@ return [
             'tries' => 2,
             'timeout' => 600,
         ],
+        // V1-16 — lecture de sites tiers : UN SEUL processus (poli envers les
+        // sites, mémoire du serveur CRM de 4 Go préservée), 900 s de délai,
+        // mémoire du processus bornée (redémarré s'il la dépasse). Aucun
+        // environnement ne relève ce nombre.
+        'supervisor-sites' => [
+            'connection' => 'redis',
+            'queue' => ['scrape:sites'],
+            'balance' => false,
+            'maxProcesses' => 1,
+            'memory' => 192,
+            'tries' => 2,
+            'timeout' => 900,
+        ],
     ],
     'environments' => [
         'production' => [

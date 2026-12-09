@@ -6,7 +6,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
-import { Card, CardEyebrow, CardHeader, CardTitle } from "@/components/ui";
+import { Card, CardEyebrow, CardHeader, CardTitle, QueryErrorState } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { EvenementResume } from "@/features/evenements/EvenementsPage";
 import { Pastille } from "@/features/evenements/Pastille";
@@ -19,11 +19,20 @@ import {
 } from "@/features/evenements/libelles";
 
 export function EvenementsCard({ companyId }: { companyId: number }) {
-  const { data } = useQuery({
+  const { data, error, refetch } = useQuery({
     queryKey: ["evenements-entreprise", companyId],
     queryFn: async () =>
       (await api.get<{ data: EvenementResume[] }>(`/companies/${companyId}/evenements`)).data.data,
   });
+
+  // Une panne n'est pas « cette fiche n'organise rien » : on la dit (V1-11).
+  if (error !== null && data === undefined) {
+    return (
+      <Card padding="md">
+        <QueryErrorState error={error} contexte="les événements de cette fiche" onRetry={() => void refetch()} />
+      </Card>
+    );
+  }
 
   if (!data || data.length === 0) return null;
 

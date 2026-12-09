@@ -50,6 +50,7 @@ import {
 import { cn, Tooltip } from '@/components/ui';
 import { WorkspaceSelector } from './WorkspaceSelector';
 import { SelecteurProduit, PastilleProduit } from './SelecteurProduit';
+import { construireMenu, DRAPEAUX_FERMES, type DrapeauxMenu } from './navigationRegistre';
 import { sectionsEnvoi, LIBELLES_COMPTEUR_ENVOI, type CleCompteurEnvoi } from './navigationEnvoi';
 import { useProduitCourant, type Produit } from '@/features/socle/produit/useProduitCourant';
 import { dernierEspace, type EspaceProduit } from '@/features/socle/produit/dernierePage';
@@ -92,6 +93,10 @@ export interface NavSection {
   items: NavItem[];
   /** Section sans en-tête, toujours dépliée (le tableau de bord seul). */
   sansTitre?: boolean;
+  /** Repliée à l'arrivée (lue du registre). */
+  repliee?: boolean;
+  /** Couleur de l'espace : Envoi garde son turquoise. */
+  produit?: 'envoi';
 }
 
 /**
@@ -127,135 +132,45 @@ export interface NavSection {
  */
 const icone = (I: typeof LayoutDashboard) => <I className="h-4 w-4" />;
 
-const SECTION_ACCUEIL: NavSection = {
-  id: 'accueil',
-  title: 'Accueil',
-  sansTitre: true,
-  items: [
-    { to: '/', label: 'Tableau de bord', icon: icone(LayoutDashboard), dataTour: 'nav-dashboard' },
-    { to: '/taches', label: 'Mes tâches', icon: icone(ListChecks) },
-  ],
+/** Icône de chaque clé du registre (`navigationRegistre.ts`). V1-29 les rendra toutes distinctes. */
+const ICONES: Record<string, typeof LayoutDashboard> = {
+  accueil: LayoutDashboard, taches: ListChecks, doublons: CopyCheck, arbitrage: Scale, propositions: Inbox,
+  rgpd: ShieldCheck, entreprises: Building2, contacts: Users2, 'contacts-ancien': UsersIcon, lettre: Mail,
+  origines: Compass, candidats: GraduationCap, apporteurs: Network, collectes: Megaphone, carte: MapIcon,
+  passages: Activity, audiences: Users2, listes: ListChecks, linkedin: Linkedin, medias: Newspaper,
+  journalistes: Mic, envois: Send, federations: Landmark, evenements: CalendarDays, campagnes: Send,
+  reponses: Mail, domaines: Globe, parametres: SettingsIcon, utilisateurs: UserCog, etiquettes: Hash,
+  sante: Activity, moteurs: Bot, relais: Network, rotation: RotateCw, 'registre-ia': FileText, journal: ScrollText,
 };
-
-/**
- * « À traiter » et « Ma base » sont construites au RUNTIME : elles dépendent
- * du drapeau `console_v2` (le hub `/console/contacts` ou l'ancienne liste
- * `/contacts` — jamais les deux) et de l'univers « vivier » : une entrée qui
- * mène à un 403 n'a pas à exister (conception §2.2).
- */
-function sectionATraiter(features: ConsoleFeatures, owner: boolean): NavSection {
-  return {
-    id: 'a-traiter',
-    title: 'À traiter',
-    items: [
-      { to: '/doublons', label: 'Doublons à vérifier', icon: icone(CopyCheck), compteur: 'doublons' },
-      ...(features.console_v2
-        ? [{ to: '/console/arbitrage', label: 'Personnes à rattacher', icon: icone(Scale), compteur: 'a_rattacher' as const }]
-        : []),
-      // N13 (03/10/2026) : réservé au propriétaire — le serveur répond 403 à
-      // tout autre rôle, l'entrée n'a donc pas à exister pour eux.
-      ...(features.console_v2 && owner
-        ? [{ to: '/console/propositions', label: 'Propositions à valider', icon: icone(Inbox), compteur: 'propositions' as const }]
-        : []),
-      // Demandes d'effacement ouvertes : rien n'est supprimé, la personne est déjà mise à l'écart.
-      { to: '/rgpd/effacements', label: 'Effacements demandés', icon: icone(ShieldCheck), compteur: 'demandes_rgpd' as const },
-    ],
-  };
-}
-
-function sectionMaBase(features: ConsoleFeatures): NavSection {
-  const items: NavItem[] = [
-    { to: '/companies', label: 'Entreprises', icon: icone(Building2), dataTour: 'nav-companies' },
-  ];
-  if (features.console_v2) {
-    items.push(
-      { to: '/console/contacts', label: 'Contacts', icon: icone(Users2) },
-      // La page porte les abonnés de la lettre ET les demandeurs du guide.
-      { to: '/console/lettre-et-guide', label: 'Newsletter et guide', icon: icone(Mail) },
-      { to: '/origines', label: 'Origines des contacts', icon: icone(Compass) },
-    );
-    if (features.universes.vivier) {
-      items.push({ to: '/console/vivier', label: 'Candidats', icon: icone(GraduationCap) });
-    }
-  } else {
-    items.push({ to: '/contacts', label: 'Contacts', icon: icone(UsersIcon) });
-  }
-  return { id: 'ma-base', title: 'Ma base', items };
-}
-
-const SECTIONS_FIXES: NavSection[] = [
-  {
-    id: 'presse',
-    title: 'Presse',
-    items: [
-      { to: '/media', label: 'Médias', icon: icone(Newspaper) },
-      { to: '/journalists', label: 'Journalistes', icon: icone(Mic) },
-      { to: '/presse/envois', label: 'Communiqués envoyés', icon: icone(Send) },
-    ],
-  },
-  {
-    id: 'reseaux',
-    title: 'Réseaux',
-    items: [
-      { to: '/federations', label: 'Fédérations et ordres', icon: icone(Landmark) },
-      { to: '/evenements', label: 'Événements', icon: icone(CalendarDays) },
-    ],
-  },
-  {
-    id: 'ciblage',
-    title: 'Ciblage',
-    items: [
-      { to: '/audiences', label: 'Audiences', icon: icone(Users2) },
-      { to: '/listes', label: 'Listes', icon: icone(ListChecks) },
-    ],
-  },
-  {
-    id: 'alimenter',
-    title: 'Alimenter la base',
-    items: [
-      { to: '/collectes', label: 'Collectes', icon: icone(Megaphone), dataTour: 'nav-campaigns' },
-      { to: '/coverage', label: 'Carte de France', icon: icone(MapIcon) },
-    ],
-  },
-  {
-    id: 'reglages',
-    title: 'Réglages',
-    items: [
-      { to: '/settings', label: 'Paramètres', icon: icone(SettingsIcon), dataTour: 'nav-settings' },
-      { to: '/users', label: 'Utilisateurs', icon: icone(UserCog) },
-      { to: '/tags', label: 'Étiquettes', icon: icone(Hash) },
-      { to: '/rgpd/requests', label: 'Demandes RGPD', icon: icone(ShieldCheck) },
-    ],
-  },
-  {
-    id: 'technique',
-    title: 'Technique',
-    items: [
-      { to: '/international/roumanie', label: 'Entreprises en Roumanie', icon: icone(Globe) },
-      { to: '/scraper-runs', label: 'Historique des collectes', icon: icone(Activity) },
-      { to: '/admin/observability', label: 'Santé du système', icon: icone(Activity) },
-      { to: '/llm/router', label: 'Moteurs d’IA', icon: icone(Bot) },
-      { to: '/llm/proxy-providers', label: 'Serveurs relais', icon: icone(Network) },
-      { to: '/llm/rotations', label: 'Rotation des accès', icon: icone(RotateCw) },
-      { to: '/rgpd/ai-act', label: 'Registre de l’IA', icon: icone(FileText) },
-      { to: '/audit-logs', label: 'Journal des actions', icon: icone(ScrollText) },
-    ],
-  },
-];
 
 /** Identifiant de la section repliée par défaut — lu par la garde. */
 export const SECTION_TECHNIQUE = 'technique';
 
-/** L'arborescence complète du menu, pour l'écran et pour les gardes. */
-export function sectionsDeNavigation(features: ConsoleFeatures, owner = false, linkedin = false): NavSection[] {
-  const fixes = linkedin
-    ? SECTIONS_FIXES.map((s) =>
-        s.id === 'ciblage'
-          ? { ...s, items: [...s.items, { to: '/prospection-linkedin', label: 'File LinkedIn', icon: icone(Linkedin) }] }
-          : s,
-      )
-    : SECTIONS_FIXES;
-  return [SECTION_ACCUEIL, sectionATraiter(features, owner), sectionMaBase(features), ...fixes];
+/**
+ * L'arborescence complète du menu, pour l'écran et pour les gardes. Elle est LUE du registre
+ * (`navigationRegistre.ts`) : ici on ne fait que poser les icônes.
+ */
+export function sectionsDeNavigation(
+  features: ConsoleFeatures,
+  owner = false,
+  linkedin = false,
+  autres: Partial<Pick<DrapeauxMenu, 'envoi' | 'apporteurs_reseau'>> = {},
+): NavSection[] {
+  const drapeaux: DrapeauxMenu = {
+    ...DRAPEAUX_FERMES,
+    console_v2: features.console_v2,
+    vivier: features.universes.vivier,
+    owner,
+    linkedin,
+    ...autres,
+  };
+  return construireMenu(drapeaux).map(({ items, ...section }) => ({
+    ...section,
+    items: items.map(({ icone: cle, section: _s, ordre: _o, drapeaux: _d, sauf: _x, role: _r, ...item }) => ({
+      ...item,
+      icon: icone(ICONES[cle] ?? LayoutDashboard),
+    })),
+  }));
 }
 
 /**
@@ -327,7 +242,7 @@ export function Sidebar({ collapsed, onToggleCollapse, pleineLargeur = false }: 
     staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
   });
-  const sections = espace === 'envoi' ? sectionsEnvoi(features) : sectionsDeNavigation(features, owner, linkedin === true);
+  const sections = espace === 'envoi' ? sectionsEnvoi(features) : sectionsDeNavigation(features, owner, linkedin === true, { envoi: visibles.envoi });
   const dansEnvoi = espace === 'envoi' && visibles.envoi;
   const { data: compteursEnvoi } = useCompteursEnvoi(dansEnvoi);
   const { data: etatEnvois } = useEtatEnvois(dansEnvoi);
@@ -503,7 +418,7 @@ function NavSectionBlock({
             aria-controls={idListe}
             className={cn(
               'flex w-full items-center gap-1 rounded-md px-2 py-1 text-[13px] font-semibold uppercase tracking-wide transition',
-              'text-sidebar-fg-muted hover:bg-white/10 hover:text-white',
+              section.produit === 'envoi' ? 'text-teal-300 hover:bg-white/10' : 'text-sidebar-fg-muted hover:bg-white/10 hover:text-white',
             )}
           >
             <ChevronRight

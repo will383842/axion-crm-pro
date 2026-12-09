@@ -181,7 +181,7 @@ export function nafApplicable(valeur: string): string {
  * `quality_badge` : le nom de la colonne en base, employé par le lien du
  * tableau de bord jusqu'au 2026-10-02 ; le filtre s'appelle `quality`.
  */
-const ALIAS: Record<string, keyof Filter> = { quality_badge: 'quality' };
+const ALIAS: Record<string, keyof Filter> = { quality_badge: 'quality', pays: 'country_code' };
 
 /**
  * Le routeur décode les valeurs de l'adresse comme du JSON : `?department_code=75`

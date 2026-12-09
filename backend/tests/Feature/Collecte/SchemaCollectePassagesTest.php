@@ -123,7 +123,7 @@ test('6 aucune purge possible : DELETE et TRUNCATE refusés, UPDATE de clôture 
         $ws = cpassEspace();
         $l = cpassLigne($ws);
         DB::table('collecte_passages')->insert($l);
-        expect(cpassCode($mode, $ws, fn () => DB::table('collecte_passages')->where('id', $l['id'])->update(['issue' => 'reussi', 'fin_le' => now()])))->toBeNull("{$mode} clôture");
+        expect(cpassCode($mode, $ws, fn () => DB::table('collecte_passages')->where('id', $l['id'])->update(['issue' => 'reussi', 'fin_le' => DB::raw("debut_le + interval '1 minute'")])))->toBeNull("{$mode} clôture");
         expect(cpassCode($mode, $ws, fn () => DB::table('collecte_passages')->where('id', $l['id'])->delete()))->not->toBeNull("{$mode} DELETE");
         expect(cpassCode($mode, $ws, fn () => DB::statement('TRUNCATE collecte_passages')))->not->toBeNull("{$mode} TRUNCATE");
         expect(DB::table('collecte_passages')->where('id', $l['id'])->count())->toBe(1);

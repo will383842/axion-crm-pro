@@ -105,7 +105,7 @@ final class LecturePageAccueil
     /**
      * @param  callable(int): void|null  $dormir  attente en millisecondes (remplaçable en test)
      * @param  string  $userAgent  User-Agent identifiable envoyé (défaut : `USER_AGENT`) ;
-     *                             robots.txt est toujours évalué pour `AGENT_ROBOTS`
+     *                             robots.txt est évalué pour `$agentRobots` (défaut : `AGENT_ROBOTS`)
      */
     public function __construct(
         private readonly int $concurrence = 4,
@@ -113,6 +113,7 @@ final class LecturePageAccueil
         private readonly int $delaiMs = 1000,
         ?callable $dormir = null,
         private readonly string $userAgent = self::USER_AGENT,
+        private readonly string $agentRobots = self::AGENT_ROBOTS,
     ) {
         $this->dormir = $dormir ?? static function (int $ms): void {
             if ($ms > 0) {
@@ -229,10 +230,15 @@ final class LecturePageAccueil
      * un appelant qui n'en tire qu'un oui / non (SIREN présent ?) et ne le
      * garde pas (`crm:entreprises:verifier-sites`).
      *
+     * `$xml` (V1-18) : la cible est un sitemap XML (ou un flux texte), pas une
+     * page HTML : le type XML est accepté au lieu d'être refusé, et le corps
+     * est rendu tel quel (comme `$avecCorps`). robots.txt, garde SSRF, plafonds
+     * et délai restent EXACTEMENT les mêmes.
+     *
      * @param  list<string>  $cibles
      * @return array<string, array{statut: string, zones: array<string, string>, structure: array{articles: int, dates: int, articles_texte?: int, dates_texte?: int}, code?: int, finale?: string, corps?: string}>
      */
-    public function lire(array $cibles, bool $avecCorps = false): array
+    public function lire(array $cibles, bool $avecCorps = false, bool $xml = false): array
     {
         $parOrigine = [];
         $resultats = [];
@@ -269,7 +275,7 @@ final class LecturePageAccueil
             } elseif ($r['code'] >= 200 && $r['code'] < 300) {
                 $contenu = $r['corps'];
             }
-            $delai = $statutOrigine === null ? self::robotsAutorise($contenu, self::AGENT_ROBOTS, '/')['delai'] : 0.0;
+            $delai = $statutOrigine === null ? self::robotsAutorise($contenu, $this->agentRobots, '/')['delai'] : 0.0;
             if ($delai > self::CRAWL_DELAY_MAX) {
                 $statutOrigine = self::STATUT_ROBOTS;
             }
@@ -285,7 +291,7 @@ final class LecturePageAccueil
             foreach ($parOrigine[$origine] as $cible) {
                 if ($statutOrigine !== null) {
                     $resultats[$cible] = self::echec($statutOrigine);
-                } elseif (! self::robotsAutorise($contenu, self::AGENT_ROBOTS, self::cheminRobots($cible))['autorise']) {
+                } elseif (! self::robotsAutorise($contenu, $this->agentRobots, self::cheminRobots($cible))['autorise']) {
                     $resultats[$cible] = self::echec(self::STATUT_ROBOTS);
                 } else {
                     $files[$origine][] = $cible;
@@ -306,7 +312,7 @@ final class LecturePageAccueil
                     unset($files[$origine]);
                 }
             }
-            $pages = $this->recuperer($tour, self::CORPS_MAX, true);
+            $pages = $this->recuperer($tour, self::CORPS_MAX, true, $xml);
             foreach ($tour as $i => $cible) {
                 $p = $pages[$i];
                 if ($p['statut'] !== self::STATUT_LU) {
@@ -318,7 +324,7 @@ final class LecturePageAccueil
                     // redirections) : `SiteMedia` exige que l'arrivée soit le
                     // même domaine que l'adresse essayée.
                     $resultats[$cible] = ['statut' => self::STATUT_LU]
-                        + ($avecCorps ? self::echec(self::STATUT_LU) + ['corps' => $p['corps']] : self::extraire($p['corps']))
+                        + ($avecCorps || $xml ? self::echec(self::STATUT_LU) + ['corps' => $p['corps']] : self::extraire($p['corps']))
                         + ['code' => $p['code'], 'finale' => $p['url'] ?? $cible];
                 }
             }
@@ -337,7 +343,7 @@ final class LecturePageAccueil
      * @param  list<string>  $urls
      * @return array<int, array{statut: string, code: int, corps: string, url?: string}>
      */
-    private function recuperer(array $urls, int $max, bool $html): array
+    private function recuperer(array $urls, int $max, bool $html, bool $xml = false): array
     {
         $sorties = [];
         $courantes = $urls;
@@ -361,7 +367,7 @@ final class LecturePageAccueil
             $refus = [];
             $timeout = max(1, $this->timeout);
             try {
-                $reponses = Http::pool(function (Pool $pool) use ($lot, $max, $html, $timeout, &$flux, &$refus): array {
+                $reponses = Http::pool(function (Pool $pool) use ($lot, $max, $html, $xml, $timeout, &$flux, &$refus): array {
                     $requetes = [];
                     foreach ($lot as $i => $l) {
                         [$ressource, $id] = FluxBorne::ouvrir($max);
@@ -373,8 +379,8 @@ final class LecturePageAccueil
                                 'allow_redirects' => false,
                                 'decode_content' => false,
                                 'sink' => $ressource,
-                                'on_headers' => static function (ResponseInterface $r) use ($i, $max, $html, &$refus): void {
-                                    if (! self::entetesAcceptables($r, $max, $html)) {
+                                'on_headers' => static function (ResponseInterface $r) use ($i, $max, $html, $xml, &$refus): void {
+                                    if (! self::entetesAcceptables($r, $max, $html, $xml)) {
                                         $refus[$i] = true;
 
                                         throw new \RuntimeException('Réponse refusée dès les en-têtes.');
@@ -383,7 +389,7 @@ final class LecturePageAccueil
                             ] + SsrfGuard::optionsEpinglage($l['url'], $l['ip']))
                             ->withHeaders([
                                 'User-Agent' => $this->userAgent,
-                                'Accept' => $html ? 'text/html,application/xhtml+xml;q=0.9' : 'text/plain,*/*;q=0.1',
+                                'Accept' => $xml ? 'application/xml,text/xml;q=0.9,text/plain;q=0.5' : ($html ? 'text/html,application/xhtml+xml;q=0.9' : 'text/plain,*/*;q=0.1'),
                                 'Accept-Encoding' => 'gzip, deflate',
                             ])
                             ->get($l['url']);
@@ -420,7 +426,7 @@ final class LecturePageAccueil
                             $suivantes[$i] = $suivante;
                         }
                     }
-                } elseif (! self::entetesAcceptables($r->toPsrResponse(), $max, $html)) {
+                } elseif (! self::entetesAcceptables($r->toPsrResponse(), $max, $html, $xml)) {
                     $sorties[$i] = ['statut' => self::STATUT_ILLISIBLE, 'code' => 0, 'corps' => ''];
                 } else {
                     $corps = self::corps($r->toPsrResponse(), $max);
@@ -444,7 +450,7 @@ final class LecturePageAccueil
      * pour une page, un type déclaré qui n'est pas du HTML. (Les redirections
      * passent : elles n'ont pas de corps utile.)
      */
-    public static function entetesAcceptables(ResponseInterface $r, int $max, bool $html): bool
+    public static function entetesAcceptables(ResponseInterface $r, int $max, bool $html, bool $xml = false): bool
     {
         $code = $r->getStatusCode();
         if ($code >= 300 && $code < 400) {
@@ -455,6 +461,11 @@ final class LecturePageAccueil
             return false;
         }
         $type = strtolower($r->getHeaderLine('Content-Type'));
+
+        if ($xml) {
+            // Sitemap : XML ou texte ; jamais une page HTML prise pour un sitemap.
+            return $code >= 400 || $type === '' || str_contains($type, 'xml') || str_starts_with($type, 'text/plain');
+        }
 
         return ! $html || $code >= 400 || $type === '' || str_contains($type, 'html');
     }

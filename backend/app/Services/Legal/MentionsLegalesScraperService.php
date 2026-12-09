@@ -2,6 +2,7 @@
 
 namespace App\Services\Legal;
 
+use App\Crm\Collecte\AgentCollecte;
 use App\Crm\Identite\CleDePersonne;
 use App\Models\Company;
 use App\Services\Email\EmailConfidenceService;
@@ -70,17 +71,6 @@ class MentionsLegalesScraperService
 
     /** Timeout d'établissement de connexion (TCP/TLS) — coupe vite les sites morts. */
     private const HTTP_CONNECT_TIMEOUT = 3;
-
-    /**
-     * Sprint H1 — Pool d'User-Agents rotation aléatoire pour réduire fingerprint.
-     * Chrome/Safari/Firefox récents 2025 réalistes.
-     */
-    private const USER_AGENTS = [
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.2 Safari/605.1.15',
-        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0',
-    ];
 
     /** Boîtes techniques inutiles pour la prospection — jamais capturées. */
     private const EMAIL_BLACKLIST_PREFIXES = ['no-reply@', 'noreply@', 'postmaster@', 'abuse@', 'webmaster@'];
@@ -301,7 +291,7 @@ class MentionsLegalesScraperService
             $responses = Http::pool(function ($pool) use ($base, $paths) {
                 $out = [];
                 foreach ($paths as $i => $path) {
-                    $ua = self::USER_AGENTS[array_rand(self::USER_AGENTS)];
+                    $ua = AgentCollecte::userAgent();
                     $out[] = $pool->as((string) $i)
                         ->timeout(self::HTTP_TIMEOUT_SECONDS)
                         ->connectTimeout(self::HTTP_CONNECT_TIMEOUT)
@@ -369,7 +359,7 @@ class MentionsLegalesScraperService
      */
     private function fetch(string $url): ?string
     {
-        $ua = self::USER_AGENTS[array_rand(self::USER_AGENTS)];
+        $ua = AgentCollecte::userAgent();
 
         $verdict = SsrfGuard::check($url);
         if (! $verdict['ok']) {

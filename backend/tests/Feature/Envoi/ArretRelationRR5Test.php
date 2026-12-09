@@ -103,6 +103,9 @@ function rr5Inscrit(object $t, string $email, ?int $entreprise = null): array
         'verdict' => 'valide', 'verifie_le' => $t->lundi->modify('-2 days')->format('c'), 'source' => 'test',
     ]);
     $ins = (new Inscriptions(new LecteurFicheDb))->inscrire($t->ws, $t->sid, $contact, $t->lundi);
+    // `inscrite_le` vaut `now()` côté Postgres (date réelle du jour) : on la fige sur le lundi du test, sinon la fenêtre
+    // de 30 jours du rendez-vous glisse avec le calendrier réel et l'E3 (60 j / 10 j avant) échoue passé le 6 décembre 2026.
+    DB::table('envoi_inscriptions')->where('id', $ins)->update(['inscrite_le' => $t->lundi->format('c')]);
 
     return [$entreprise, $contact, $ins];
 }

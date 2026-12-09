@@ -71,25 +71,24 @@ describe('Navigation cible — arborescence', () => {
       'Accueil',
       'À traiter',
       'Ma base',
+      'Collecte',
+      'Ciblage',
       'Presse',
       'Réseaux',
-      'Ciblage',
-      'Alimenter la base',
-      'Réglages',
-      'Technique',
+      'Réglages et conformité',
+      'Administration technique',
     ]);
     expect(sectionsDeNavigation(TOUT_OUVERT).at(-1)?.id).toBe(SECTION_TECHNIQUE);
   });
 
-  it('Ciblage = choisir à qui s’adresser ; Alimenter la base = faire entrer des entreprises (revue A09)', () => {
+  it('Ciblage = choisir à qui s’adresser ; Collecte = faire entrer des entreprises (revue A09, V1-28)', () => {
     const sections = sectionsDeNavigation(TOUT_OUVERT);
     const chemins = (id: string) => sections.find((s) => s.id === id)?.items.map((i) => i.to);
     expect(chemins('ciblage')).toEqual(['/audiences', '/listes']);
-    expect(chemins('alimenter')).toEqual(['/collectes', '/coverage']);
-    // Audit UX lot 18 (2026-10-03) : la Roumanie quitte « Ma base » pour la
-    // section repliée « Technique ».
-    expect(chemins('ma-base')).not.toContain('/international/roumanie');
-    expect(chemins('technique')).toContain('/international/roumanie');
+    expect(chemins('collecte')).toEqual(['/collectes', '/coverage', '/scraper-runs']);
+    // V1-28 : plus aucune entrée « Roumanie » — l'adresse redirige vers /companies?pays=RO.
+    const tous = sections.flatMap((s) => s.items.map((i) => i.to));
+    expect(tous).not.toContain('/international/roumanie');
   });
 
   it('aucune section de travail ne dépasse cinq entrées (fini les onze sous « Contacts »)', () => {
@@ -104,7 +103,7 @@ describe('Navigation cible — arborescence', () => {
   it('les outils de développeur sont TOUS rangés sous Technique, renommés en français', () => {
     const technique = sectionsDeNavigation(TOUT_OUVERT).find((s) => s.id === SECTION_TECHNIQUE);
     const chemins = technique?.items.map((i) => i.to) ?? [];
-    for (const outil of ['/llm/router', '/llm/proxy-providers', '/llm/rotations', '/admin/observability', '/rgpd/ai-act', '/audit-logs', '/scraper-runs']) {
+    for (const outil of ['/llm/router', '/llm/proxy-providers', '/llm/rotations', '/admin/observability', '/rgpd/ai-act', '/audit-logs']) {
       expect(chemins, `${outil} doit vivre sous « Technique »`).toContain(outil);
     }
     // Et nulle part ailleurs.
@@ -127,7 +126,7 @@ describe('Navigation cible — arborescence', () => {
 describe('Navigation cible — « Technique » repliée', () => {
   it('à l’arrivée sur le tableau de bord, la section Technique est FERMÉE', () => {
     afficherBarre('/');
-    const bouton = screen.getByRole('button', { name: 'Technique' });
+    const bouton = screen.getByRole('button', { name: 'Administration technique' });
     expect(bouton).toHaveAttribute('aria-expanded', 'false');
     const liste = document.getElementById(`nav-section-${SECTION_TECHNIQUE}`);
     expect(liste?.className).toContain('hidden');
@@ -135,7 +134,7 @@ describe('Navigation cible — « Technique » repliée', () => {
 
   it('elle s’ouvre seule quand la page courante en fait partie (on ne perd pas l’utilisateur)', () => {
     afficherBarre('/llm/router');
-    expect(screen.getByRole('button', { name: 'Technique' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: 'Administration technique' })).toHaveAttribute('aria-expanded', 'true');
     const liste = document.getElementById(`nav-section-${SECTION_TECHNIQUE}`) as HTMLElement;
     expect(within(liste).getByText('Moteurs d’IA')).toBeInTheDocument();
   });

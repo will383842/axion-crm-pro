@@ -1,5 +1,5 @@
 /**
- * DM1-TEC — démo de la section Technique : Roumanie, historique des collectes,
+ * DM1-TEC — démo de la section Technique : historique des collectes,
  * santé du système, moteurs d'IA, serveurs relais, rotation, registre de l'IA.
  * Jouée par `.github/workflows/demo.yml` sur le build de démo.
  */
@@ -7,7 +7,6 @@ import { test, expect } from '@playwright/test';
 import { controleAxe, ouvrirDemo, passage360 } from './outils';
 
 const PAGES: Array<{ chemin: string; titre: string }> = [
-  { chemin: '/international/roumanie', titre: 'Entreprises en Roumanie' },
   { chemin: '/scraper-runs', titre: 'Historique des collectes' },
   { chemin: '/admin/observability', titre: 'Santé du système' },
   { chemin: '/llm/router', titre: 'Moteurs d’IA' },
@@ -31,16 +30,11 @@ test.describe('section Technique en démo', () => {
     });
   }
 
-  test('Roumanie : des fiches s’affichent, le filtre par nature agit', async ({ page }) => {
+  // V1-28 : plus d'écran « Roumanie » — l'ancienne adresse mène au filtre Pays de la liste des entreprises.
+  test('Roumanie : l’ancienne adresse mène à la liste des entreprises filtrée sur le pays', async ({ page }) => {
     await ouvrirDemo(page, '/international/roumanie');
-    await expect(page.getByRole('table')).toContainText('Roumanie');
-    await page.getByRole('tab', { name: 'Association' }).click();
-    await expect(page.getByRole('tab', { name: 'Association', selected: true })).toBeVisible();
-  });
-
-  test('Roumanie : état vide', async ({ page }) => {
-    await ouvrirDemo(page, '/international/roumanie', { etat: 'vide' });
-    await expect(page.getByText('Aucune fiche pour cette nature.')).toBeVisible();
+    await expect(page).toHaveURL(/\/companies\?.*pays=RO/);
+    await expect(page.getByRole('heading', { level: 1, name: 'Entreprises' })).toBeVisible();
   });
 
   test('collectes : annuler un passage en cours se voit après rechargement', async ({ page }) => {

@@ -7,6 +7,9 @@
  * Filet modifié : pourquoi — le lot DM0-COL (#389) a renommé l'entrée « /campaigns » en « /collectes »
  * (libellé « Collectes » inchangé ; l'ancienne adresse redirige). Voulu.
  *
+ * Filet modifié : pourquoi — V1-28 : menu lu d'un registre (lecture des deux fichiers) ; l'entrée « Entreprises en
+ * Roumanie » est retirée VOULUE (l'adresse redirige vers /companies?pays=RO, décision du responsable du projet, maquette M-A).
+ *
  * Retirer ou renommer une entrée fait rougir ; en AJOUTER est permis (le lot
  * DM0-COQ ajoutera le sélecteur de produit sans toucher aux entrées du CRM).
  */
@@ -14,7 +17,11 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const SOURCE = readFileSync(resolve(__dirname, '../../src/components/layout/Sidebar.tsx'), 'utf8').replace(/\/\/.*$/gm, '');
+// V1-28 : le menu est lu d'un registre (`navigationRegistre.ts`) ; on lit les deux fichiers.
+const SOURCE = ['Sidebar.tsx', 'navigationRegistre.ts']
+  .map((f) => readFileSync(resolve(__dirname, '../../src/components/layout', f), 'utf8'))
+  .join('\n')
+  .replace(/\/\/.*$/gm, '');
 
 const ENTREES_ATTENDUES: [string, string][] = [
   ['/', 'Tableau de bord'], ['/admin/observability', 'Santé du système'], ['/audiences', 'Audiences'],
@@ -23,7 +30,7 @@ const ENTREES_ATTENDUES: [string, string][] = [
   ['/console/lettre-et-guide', 'Newsletter et guide'], ['/console/propositions', 'Propositions à valider'],
   ['/console/vivier', 'Candidats'], ['/contacts', 'Contacts'], ['/coverage', 'Carte de France'],
   ['/doublons', 'Doublons à vérifier'], ['/evenements', 'Événements'], ['/federations', 'Fédérations et ordres'],
-  ['/international/roumanie', 'Entreprises en Roumanie'], ['/journalists', 'Journalistes'], ['/listes', 'Listes'],
+  ['/journalists', 'Journalistes'], ['/listes', 'Listes'],
   ['/llm/proxy-providers', 'Serveurs relais'], ['/llm/rotations', 'Rotation des accès'],
   ['/llm/router', 'Moteurs d’IA'], ['/media', 'Médias'], ['/presse/envois', 'Communiqués envoyés'],
   ['/rgpd/ai-act', 'Registre de l’IA'], ['/rgpd/requests', 'Demandes RGPD'],

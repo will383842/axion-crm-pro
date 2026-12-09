@@ -23,7 +23,7 @@ final class ValidateurRecette
 
     private const SONDES = ['a', '0', ' ', '.', '-', 'x'];
 
-    /** @var list<array{chemin: string, code: string, message: string}> */
+    /** @var array<string, array{chemin: string, code: string, message: string}> */
     private array $erreurs = [];
 
     private string $site = '';
@@ -220,7 +220,10 @@ final class ValidateurRecette
         }
     }
 
-    /** @param list<string> $permises */
+    /**
+     * @param  array<array-key, mixed>  $noeud
+     * @param  list<string>  $permises
+     */
     private function cles(array $noeud, array $permises, string $chemin): void
     {
         foreach (array_diff(array_keys($noeud), $permises) as $cle) {

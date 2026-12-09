@@ -159,7 +159,7 @@ export function sectionsDeNavigation(
   const drapeaux: DrapeauxMenu = {
     ...DRAPEAUX_FERMES,
     console_v2: features.console_v2,
-    vivier: features.universes.vivier,
+    vivier: features.universes?.vivier === true,
     owner,
     linkedin,
     ...autres,

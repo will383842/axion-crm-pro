@@ -16,7 +16,7 @@ test('RegexSure : regex saine (délimiteur ~ compris) ; réglages PHP rendus apr
 
 test('RegexSure : regex qui explose ou texte énorme → rien, en moins d’une seconde', function () {
     $debut = microtime(true);
-    expect(lireAvecRegexSure('(a|aa)+$', str_repeat('a', 5000).'!'))->toBeNull()
+    expect(lireAvecRegexSure('(a|aa)+$', str_repeat('a', 5000) . '!'))->toBeNull()
         ->and(lireAvecRegexSure('a', str_repeat('b', 3_000_000)))->toBeNull()
         ->and(microtime(true) - $debut)->toBeLessThan(1.0);
 });

@@ -26,7 +26,7 @@ final class RegexSure
         ini_set('pcre.backtrack_limit', (string) self::LIMITE_RETOUR);
         ini_set('pcre.jit', '0');
         try {
-            $trouve = @preg_match('~'.str_replace('~', '\~', $motif).'~u', $texte, $m);
+            $trouve = @preg_match('~' . str_replace('~', '\~', $motif) . '~u', $texte, $m);
             $erreur = $trouve === false ? max(preg_last_error(), PREG_INTERNAL_ERROR) : PREG_NO_ERROR;
 
             return ['valeur' => $trouve === 1 ? (string) $m[0] : null, 'erreur' => $erreur];

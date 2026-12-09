@@ -178,17 +178,17 @@ final class ValidateurRecette
 
     private function regex(mixed $motif, string $chemin): void
     {
-        if (! is_string($motif) || $motif === '' || @preg_match('~'.str_replace('~', '\~', $motif).'~u', '') === false) {
+        if (! is_string($motif) || $motif === '' || @preg_match('~' . str_replace('~', '\~', $motif) . '~u', '') === false) {
             $this->refuser($chemin, 'regex_invalide', 'Regex attendue et lisible.');
         } elseif (strlen($motif) > RegexSure::LONGUEUR_MAX) {
-            $this->refuser($chemin, 'regex_trop_longue', 'Regex : '.RegexSure::LONGUEUR_MAX.' caractères au plus.');
+            $this->refuser($chemin, 'regex_trop_longue', 'Regex : ' . RegexSure::LONGUEUR_MAX . ' caractères au plus.');
         } elseif (preg_match('/\((?:[^()\\\\]|\\\\.)*(?:[*+]|\{\d+,\})(?:[^()\\\\]|\\\\.)*\)(?:[*+]|\{\d+,\d*\})/', $motif)) {
             // Quantificateur non borné imbriqué : (a+)+, (a*)*, (.+){2,}…
             $this->refuser($chemin, 'regex_dangereuse', 'Quantificateurs imbriqués interdits (risque de blocage).');
         } else {
             $lettres = implode('', array_unique(str_split(preg_replace('/[^A-Za-z0-9]/', '', $motif) ?? '')));
             foreach (self::SONDES as $c) {
-                if (in_array(RegexSure::executer($motif, str_repeat($c, 40).'#'.$lettres)['erreur'], [PREG_BACKTRACK_LIMIT_ERROR, PREG_JIT_STACKLIMIT_ERROR], true)) {
+                if (in_array(RegexSure::executer($motif, str_repeat($c, 40) . '#' . $lettres)['erreur'], [PREG_BACKTRACK_LIMIT_ERROR, PREG_JIT_STACKLIMIT_ERROR], true)) {
                     $this->refuser($chemin, 'regex_dangereuse', 'Cette regex dépasse la limite au banc d’essai (risque de blocage).');
 
                     return;
@@ -205,7 +205,7 @@ final class ValidateurRecette
 
         return $p !== false && $hote !== '' && $this->site !== '' && in_array($p['scheme'] ?? '', ['http', 'https'], true)
             && array_intersect_key($p, ['user' => 1, 'pass' => 1, 'port' => 1]) === []
-            && ($hote === $this->site || str_ends_with($hote, '.'.$this->site));
+            && ($hote === $this->site || str_ends_with($hote, '.' . $this->site));
     }
 
     /** Toute chaîne qui ressemble à une URL absolue, où qu'elle soit dans la recette, reste dans le domaine. */
@@ -233,7 +233,7 @@ final class ValidateurRecette
 
     private function refuser(string $chemin, string $code, string $message): bool
     {
-        $this->erreurs[$chemin.'|'.$code] ??= ['chemin' => $chemin, 'code' => $code, 'message' => $message];
+        $this->erreurs[$chemin . '|' . $code] ??= ['chemin' => $chemin, 'code' => $code, 'message' => $message];
 
         return false;
     }

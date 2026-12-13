@@ -378,7 +378,8 @@ test('C3-3 (7) aucune ligne de personne supprimée ni modifiée (inscriptions, o
 test('C3-3 (8) alerte critique « retrait en retard » : demande > 5 minutes ET envoi réel actif, sans empreinte ni adresse', function () {
     retrInscription($this->ws, $this->empreinte, [['rang' => 1]]);
     app(RetraitEnvoisEnFile::class)->retirerPour($this->ws, $this->empreinte);
-    Carbon::setTestNow(Carbon::now()->addMinutes(6));
+    // `cree_le` vient de l'horloge réelle de PostgreSQL (DEFAULT now()), pas de Carbon : on part de SA date, pas d'une date figée.
+    Carbon::setTestNow(Carbon::parse((string) retrDemandes($this->ws)[0]->cree_le)->addMinutes(6));
     Log::spy();
     retrInterrupteurs(false);
     app(EnvoiRetraitsDemandes::class)->envoyer();

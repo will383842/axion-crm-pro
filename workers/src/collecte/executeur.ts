@@ -144,15 +144,21 @@ export async function executerTravail(
     }
     if (!premiere) await d.attendre(delai);
     premiere = false;
-    const r = await d.lire(url, { ip: verif.ip });
-    compteurs['pages']!++;
-    if (r.statut >= 300) compteurs['erreurs']!++;
+    // Une page en erreur (réseau, lecture) n'arrête pas le travail : elle est comptée.
+    try {
+      const r = await d.lire(url, { ip: verif.ip });
+      compteurs['pages']!++;
+      if (r.statut >= 300) compteurs['erreurs']!++;
+    } catch {
+      compteurs['erreurs']!++;
+    }
   }
   return { issue: 'reussi', compteurs };
 }
 
 /** Un tour de boucle : tirer, exécuter, renvoyer. Éteint par défaut. */
-export async function boucle(env: NodeJS.ProcessEnv = process.env): Promise<void> {
+/** Lecture réelle (Playwright) : volontairement NON branchée (`null`) ; un test peut en injecter une. */
+export async function boucle(env: NodeJS.ProcessEnv = process.env, lectureBranchee: Dependances | null = null): Promise<void> {
   if (env['COLLECTE_EXECUTEUR_ACTIF'] !== 'true') return;
   const base = env['COLLECTE_CRM_URL'] ?? '';
   const secret = env['COLLECTE_HMAC_SECRET'] ?? '';
@@ -162,9 +168,12 @@ export async function boucle(env: NodeJS.ProcessEnv = process.env): Promise<void
     const res = await fetch(base + chemin, { method: 'POST', headers: signerRequete(secret, chemin, corps, Math.floor(Date.now() / 1000), randomUUID()), body: corps });
     return { statut: res.status, json: await res.json().catch(() => null) };
   };
+  // Le passage réel n'est branché qu'avec une lecture Playwright validée par le responsable : TANT QUE `lire` n'est pas branchée,
+  // on ne tire AUCUN travail (tirer le ferait passer « tire » sans jamais le traiter).
+  if (lectureBranchee === null) return;
   const tire = await appeler('/api/internal/collecte/v1/tirer', { executeur: env['COLLECTE_EXECUTEUR_NOM'] ?? 'workers' });
   const travail = (tire.json as { travail?: Travail | null } | null)?.travail;
   if (tire.statut !== 200 || !travail) return;
-  // Le passage réel n'est branché qu'avec une lecture Playwright validée par le responsable : ici, aucune page n'est lue.
-  await appeler('/api/internal/collecte/v1/resultat', { travail_id: travail.id, issue: 'echec', compteurs: { non_branche: 1 } });
+  const res = await executerTravail(travail, ['/'], lectureBranchee);
+  await appeler('/api/internal/collecte/v1/resultat', { travail_id: travail.id, issue: res.issue, compteurs: res.compteurs });
 }

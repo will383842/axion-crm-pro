@@ -232,6 +232,8 @@ return [
         'enabled' => env('CRM_COLLECTE_CANAL_ENABLED', false),
         'hmac_secret' => env('CRM_COLLECTE_HMAC_SECRET', ''),
         'workspace_slug' => env('CRM_COLLECTE_WORKSPACE', 'axion-ia'),
+        // Un travail « tire » sans résultat depuis plus de N minutes passe en « echec » (jamais re-servi).
+        'expiration_minutes' => (int) env('CRM_COLLECTE_EXPIRATION_MINUTES', 60),
     ],
 
     'partners' => [

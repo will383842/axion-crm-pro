@@ -24,11 +24,21 @@ function ccOuvrir(): string
     return $ws;
 }
 
+function ccSite(string $ws, string $statut = 'actif', string $domaine = 'exemple.test'): string
+{
+    $id = (string) Str::uuid();
+    WorkspaceContext::set($ws);
+    DB::table('collecte_sites')->insert(['id' => $id, 'workspace_id' => $ws, 'domaine' => $domaine, 'statut' => $statut]);
+
+    return $id;
+}
+
 function ccTravail(string $ws, array $plus = []): string
 {
     $id = (string) Str::uuid();
     WorkspaceContext::set($ws);
-    DB::table('collecte_travaux')->insert($plus + ['id' => $id, 'workspace_id' => $ws, 'systeme' => 'sites_entreprises', 'domaine' => 'exemple.test']);
+    $site = $plus['site_id'] ?? ccSite($ws);
+    DB::table('collecte_travaux')->insert($plus + ['id' => $id, 'workspace_id' => $ws, 'systeme' => 'sites_entreprises', 'domaine' => 'exemple.test', 'site_id' => $site]);
 
     return $id;
 }
@@ -126,4 +136,69 @@ test('tirer et résultat filtrent aussi explicitement sur workspace_id, en plus 
     foreach ($cibles as $q) {
         expect($q['sql'])->toContain('workspace_id')->and($q['bindings'])->toContain($ws);
     }
+});
+
+test('tirer : site non actif, ou domaine différent de celui du site : échec site_inactif, jamais servi', function () {
+    $ws = ccOuvrir();
+    $pause = ccTravail($ws, ['site_id' => ccSite($ws, 'en_pause', 'pause.exemple.test'), 'domaine' => 'pause.exemple.test']);
+    $autre = ccTravail($ws, ['site_id' => ccSite($ws, 'actif', 'vrai.exemple.test'), 'domaine' => 'autre.exemple.test']);
+    $sans = ccTravail($ws, ['site_id' => null]);
+    expect(ccPoster(CC_TIRER, ['executeur' => 'n'])->assertOk()->json('travail'))->toBeNull();
+    foreach ([$pause, $autre, $sans] as $id) {
+        $l = DB::table('collecte_travaux')->where('id', $id)->first();
+        expect($l->statut)->toBe('echec')->and(json_decode($l->resultat, true))->toBe(['site_inactif' => 1]);
+    }
+});
+
+test('tirer : saute un travail refusé et sert le suivant valable ; la casse du domaine est ignorée', function () {
+    $ws = ccOuvrir();
+    $mauvais = ccTravail($ws, ['site_id' => ccSite($ws, 'archive', 'a.exemple.test'), 'domaine' => 'a.exemple.test', 'cree_le' => now()->subHour()]);
+    $bon = ccTravail($ws, ['site_id' => ccSite($ws, 'actif', 'b.exemple.test'), 'domaine' => 'B.Exemple.Test']);
+    expect(ccPoster(CC_TIRER, ['executeur' => 'n'])->assertOk()->json('travail.id'))->toBe($bon);
+    expect(DB::table('collecte_travaux')->where('id', $mauvais)->value('statut'))->toBe('echec');
+});
+
+test('tirer : domaine du registre d’exclusion refusé (domaine_exclu)', function () {
+    $ws = ccOuvrir();
+    $id = ccTravail($ws);
+    DB::table('envoi_oppositions_registre')->insert(['workspace_id' => $ws, 'portee' => 'domaine', 'empreinte' => str_repeat('a', 64), 'valeur' => 'exemple.test', 'motif' => 'test', 'source' => 'manuel', 'auteur' => 'zz']);
+    expect(ccPoster(CC_TIRER, ['executeur' => 'n'])->assertOk()->json('travail'))->toBeNull();
+    expect(json_decode(DB::table('collecte_travaux')->where('id', $id)->value('resultat'), true))->toBe(['domaine_exclu' => 1]);
+});
+
+test('déclencheur : seules en_attente→tire et tire→termine|echec passent ; identité et états finaux figés', function () {
+    $ws = ccOuvrir();
+    $maj = function (string $id, array $v) {
+        try {
+            DB::table('collecte_travaux')->where('id', $id)->update($v);
+
+            return true;
+        } catch (QueryException) {
+            return false;
+        }
+    };
+    foreach ([['statut' => 'echec'], ['statut' => 'termine'], ['domaine' => 'x.exemple.test'], ['systeme' => 'autre']] as $v) {
+        expect($maj(ccTravail($ws), $v))->toBeFalse();
+    }
+    $id = ccTravail($ws);
+    expect($maj($id, ['statut' => 'tire', 'executeur' => 'n', 'tire_le' => now()]))->toBeTrue();
+    expect($maj($id, ['statut' => 'en_attente']))->toBeFalse();
+    expect($maj($id, ['executeur' => 'pirate', 'statut' => 'echec']))->toBeFalse();
+    expect($maj($id, ['statut' => 'echec', 'fin_le' => now()]))->toBeTrue();
+    expect($maj($id, ['statut' => 'termine']))->toBeFalse();
+    expect($maj($id, ['statut' => 'tire']))->toBeFalse();
+});
+
+test('reprise : un travail tiré abandonné expire en échec, un tirage récent est conservé', function () {
+    $ws = ccOuvrir();
+    $vieux = ccTravail($ws);
+    $recent = ccTravail($ws);
+    DB::table('collecte_travaux')->whereIn('id', [$vieux, $recent])->update(['statut' => 'tire', 'executeur' => 'n']);
+    DB::table('collecte_travaux')->where('id', $vieux)->update(['tire_le' => now()->subHours(3)]);
+    DB::table('collecte_travaux')->where('id', $recent)->update(['tire_le' => now()->subMinutes(5)]);
+    expect(ccPoster(CC_TIRER, ['executeur' => 'n2'])->assertOk()->json('travail'))->toBeNull();
+    expect(DB::table('collecte_travaux')->where('id', $vieux)->value('statut'))->toBe('echec');
+    expect(json_decode(DB::table('collecte_travaux')->where('id', $vieux)->value('resultat'), true))->toBe(['expire' => 1]);
+    expect(DB::table('collecte_travaux')->where('id', $recent)->value('statut'))->toBe('tire');
+    ccPoster(CC_RESULTAT, ['travail_id' => $vieux, 'issue' => 'reussi', 'compteurs' => []])->assertStatus(409);
 });

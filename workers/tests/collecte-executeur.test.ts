@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createHmac } from 'node:crypto';
-import { signerRequete, robotsAutorise, crawlDelay, executerTravail, type Travail } from '../src/collecte/executeur';
+import { signerRequete, robotsAutorise, crawlDelay, executerTravail, boucle, type Travail } from '../src/collecte/executeur';
 
 const SECRET = 'secret-fictif';
 
@@ -130,5 +130,39 @@ describe('contrat de lire', () => {
     const r = await executerTravail(travail, ['/a'], d);
     expect(d.lire).toHaveBeenCalledTimes(2);
     expect(r.compteurs['erreurs']).toBe(1);
+  });
+});
+
+describe('boucle : lecture non branchée', () => {
+  const env = { COLLECTE_EXECUTEUR_ACTIF: 'true', COLLECTE_CRM_URL: 'http://crm.exemple.test', COLLECTE_HMAC_SECRET: 'secret-fictif' };
+  it('n’appelle JAMAIS tirer (ni resultat) tant que la lecture n’est pas branchée', async () => {
+    const f = vi.fn();
+    vi.stubGlobal('fetch', f);
+    await boucle(env);
+    expect(f).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+  it('avec une lecture injectée : tire, exécute puis renvoie le résultat', async () => {
+    const f = vi.fn(async (url: string) => new Response(JSON.stringify(url.endsWith('/tirer') ? { travail } : { ok: true }), { status: 200 }));
+    vi.stubGlobal('fetch', f);
+    await boucle(env, deps({ lire: vi.fn(async () => ({ statut: 404, corps: '' })) }));
+    expect(f.mock.calls.map((c) => String(c[0]).split('/').pop())).toEqual(['tirer', 'resultat']);
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('page en erreur', () => {
+  it('une exception de lecture sur une page est comptée dans erreurs et les pages suivantes sont lues', async () => {
+    const d = deps({
+      lire: vi.fn(async (url: string) => {
+        if (url.endsWith('/robots.txt')) return { statut: 404, corps: '' };
+        if (url.endsWith('/a')) throw new Error('réseau');
+        return { statut: 200, corps: '' };
+      }),
+    });
+    const r = await executerTravail(travail, ['/a', '/b'], d);
+    expect(r.issue).toBe('reussi');
+    expect(r.compteurs['erreurs']).toBe(1);
+    expect(r.compteurs['pages']).toBe(1);
   });
 });

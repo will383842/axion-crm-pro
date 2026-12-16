@@ -8,6 +8,7 @@ use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 /**
@@ -28,16 +29,41 @@ final class CollecteCanalController extends Controller
 
         return $this->dansEspace(function (string $ws) use ($executeur) {
             return DB::transaction(function () use ($executeur, $ws) {
-                // workspace_id explicite EN PLUS de la RLS (ceinture et bretelles).
-                $t = DB::selectOne("SELECT id, systeme, site_id, domaine FROM collecte_travaux WHERE workspace_id = ? AND statut = 'en_attente' ORDER BY cree_le, id LIMIT 1 FOR UPDATE SKIP LOCKED", [$ws]);
-                if ($t === null) {
-                    return response()->json(['travail' => null]);
+                // Reprise : un travail « tire » abandonné trop longtemps passe en « echec » (expire), il n'est jamais re-servi.
+                $minutes = max(1, (int) config('crm.collecte.expiration_minutes', 60));
+                DB::update("UPDATE collecte_travaux SET statut = 'echec', fin_le = now(), resultat = '{\"expire\": 1}'::jsonb WHERE workspace_id = ? AND statut = 'tire' AND tire_le < now() - (? * interval '1 minute')", [$ws, $minutes]);
+                // workspace_id explicite EN PLUS de la RLS (ceinture et bretelles). On parcourt les travaux en attente jusqu'à en servir un valable.
+                while (true) {
+                    $t = DB::selectOne("SELECT t.id, t.systeme, t.site_id, t.domaine, s.statut AS site_statut, (lower(s.domaine::text) = lower(t.domaine::text)) AS domaine_ok FROM collecte_travaux t LEFT JOIN collecte_sites s ON s.workspace_id = t.workspace_id AND s.id = t.site_id WHERE t.workspace_id = ? AND t.statut = 'en_attente' ORDER BY t.cree_le, t.id LIMIT 1 FOR UPDATE OF t SKIP LOCKED", [$ws]);
+                    if ($t === null) {
+                        return response()->json(['travail' => null]);
+                    }
+                    DB::table('collecte_travaux')->where('workspace_id', $ws)->where('id', $t->id)->update(['statut' => 'tire', 'executeur' => $executeur, 'tire_le' => now()]);
+                    $motif = null;
+                    if ($t->site_statut !== 'actif' || $t->domaine_ok !== true) {
+                        $motif = 'site_inactif';
+                    } elseif ($this->domaineExclu($ws, (string) $t->domaine)) {
+                        $motif = 'domaine_exclu';
+                    }
+                    if ($motif === null) {
+                        return response()->json(['travail' => ['id' => $t->id, 'systeme' => $t->systeme, 'site_id' => $t->site_id, 'domaine' => (string) $t->domaine]]);
+                    }
+                    DB::table('collecte_travaux')->where('workspace_id', $ws)->where('id', $t->id)->update(['statut' => 'echec', 'fin_le' => now(), 'resultat' => json_encode([$motif => 1], JSON_THROW_ON_ERROR)]);
                 }
-                DB::table('collecte_travaux')->where('workspace_id', $ws)->where('id', $t->id)->update(['statut' => 'tire', 'executeur' => $executeur, 'tire_le' => now()]);
-
-                return response()->json(['travail' => ['id' => $t->id, 'systeme' => $t->systeme, 'site_id' => $t->site_id, 'domaine' => (string) $t->domaine]]);
             });
         });
+    }
+
+    /** Liste d'exclusion de domaines : registre d'opposition manuel (portée « domaine ») ; la table « ne pas démarcher » (V2-38) s'y ajoutera si elle existe. */
+    private function domaineExclu(string $ws, string $domaine): bool
+    {
+        $d = strtolower($domaine);
+        if (Schema::hasTable('envoi_oppositions_registre')
+            && DB::selectOne("SELECT 1 AS e FROM envoi_oppositions_registre WHERE workspace_id = ? AND portee = 'domaine' AND lower(valeur) = ? LIMIT 1", [$ws, $d]) !== null) {
+            return true;
+        }
+
+        return false;
     }
 
     public function resultat(Request $request): JsonResponse

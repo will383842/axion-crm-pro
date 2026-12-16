@@ -67,6 +67,7 @@ const PHOTO = resolve(RACINE, '../backend/tests/Feature/NonRegression/instantane
 // si Envoi est actif (absent en production) et sont servis par le faux serveur de la démo ; les routes serveur
 // existent (T-SEQ) mais la photo NR-20 n'est pas régénérée (elle ne liste aucune route Envoi). Les quatre lignes
 // restent. La liste reste FERMÉE : tout autre appel sans route fait toujours rougir.
+// Filet modifié : pourquoi. ENV-ECARTEES et ENV-REPUTATION-N : écran Adresses écartées (lecture) et saisie groupée de réputation (lot). Les routes serveur existent (conformite.php, reputation.php) mais la photo NR-20 ne liste aucune route Envoi (module absent en production), mêmes raisons que R18. Liste toujours fermée, aucune ligne retirée.
 const ECARTS_CONNUS: string[] = [
   'POST /api/v1/doublons/fusions/{p}/annuler',
   // DM2-CAM — liste, calendrier et suivi des campagnes.
@@ -103,6 +104,8 @@ const ECARTS_CONNUS: string[] = [
   'POST /api/v1/envoi/sante/test',
   // R18 — page Réputation (routes serveur R17, `reputation.yaml`) : la photo NR-20 ne contient aucune route Envoi (module absent en production), comme pour DM2-PIL ci-dessus.
   'GET /api/v1/envoi/reputation',
+  'GET /api/v1/envoi/adresses-ecartees',
+  'POST /api/v1/envoi/reputation/constats/lot',
   'POST /api/v1/envoi/reputation/constats',
   'GET /api/v1/envoi/compteurs',
   'GET /api/v1/envoi/etat',

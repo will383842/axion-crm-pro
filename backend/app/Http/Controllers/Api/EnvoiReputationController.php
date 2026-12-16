@@ -11,6 +11,7 @@ use App\Support\WorkspaceContext;
 use DateTimeImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Réputation des fournisseurs (contrat backend/openapi/envoi/reputation.yaml), saisie manuelle des constats lus dans
@@ -19,6 +20,8 @@ use Illuminate\Http\Request;
  */
 class EnvoiReputationController extends ApiController
 {
+    private const MAX_LOT = 12;
+
     public function index(DepotReputation $depot): JsonResponse
     {
         $ws = (string) WorkspaceContext::current();
@@ -44,6 +47,73 @@ class EnvoiReputationController extends ApiController
         if ($cle !== null && (preg_match('/^[A-Za-z0-9._:-]{8,100}$/', $cle) !== 1)) {
             return $this->erreur('validation', 'La clé de rejeu (Idempotency-Key) doit faire de 8 à 100 caractères simples.', 422);
         }
+        $r = $this->enregistrer($ws, $constat, $cle, $depot, $garde, $socle);
+        if ($r === null) {
+            return $this->erreur('conflit', 'Cette clé de rejeu a déjà servi pour un autre contenu.', 409);
+        }
+
+        return response()->json(self::exposer($r['ligne']), $r['rejeu'] ? 200 : 201);
+    }
+
+    /**
+     * Saisie groupée (ENV-REPUTATION-N) : jusqu'à 12 constats (un par domaine) validés d'abord, écrits ensuite dans UNE
+     * transaction (tout ou rien). Même règle que la saisie unitaire : un constat « mauvaise » retient la chauffe (pause),
+     * rien ne lève jamais une pause. Rejeu : empreinte du contenu, un constat déjà connu n'est pas réécrit.
+     */
+    public function lot(Request $request, DepotReputation $depot, GardeChauffe $garde, DepotSocle $socle): JsonResponse
+    {
+        $ws = (string) WorkspaceContext::current();
+        if ($ws === '') {
+            return $this->sansEspace();
+        }
+        $corps = $request->json()->all();
+        $liste = $corps['constats'] ?? null;
+        if (! is_array($liste) || ! array_is_list($liste) || $liste === [] || count($liste) > self::MAX_LOT) {
+            return $this->erreur('validation', 'Le lot doit contenir de 1 à ' . self::MAX_LOT . ' constats.', 422);
+        }
+        $auteur = DepotPreuves::auteurAffichable($request->user()?->name);
+        $constats = [];
+        $vus = [];
+        foreach ($liste as $i => $brut) {
+            $c = is_array($brut) ? $this->lire($brut, $auteur) : 'Constat illisible.';
+            if (is_string($c)) {
+                return $this->erreur('validation', 'Constat n° ' . ($i + 1) . ' : ' . $c, 422);
+            }
+            $cle = implode('|', [$c->source, $c->ressourceType, $c->ressource, $c->jour]);
+            if (isset($vus[$cle])) {
+                return $this->erreur('validation', 'Constat n° ' . ($i + 1) . ' : même source, même ressource et même jour qu’un autre constat du lot.', 422);
+            }
+            $vus[$cle] = true;
+            $constats[] = $c;
+        }
+
+        $resultats = DB::transaction(function () use ($ws, $constats, $depot, $garde, $socle): array {
+            $sortie = [];
+            foreach ($constats as $c) {
+                $sortie[] = $this->enregistrer($ws, $c, null, $depot, $garde, $socle);
+            }
+
+            return $sortie;
+        });
+        $data = [];
+        $neufs = 0;
+        $pauses = 0;
+        foreach ($resultats as $r) {
+            $data[] = self::exposer($r['ligne']);
+            if (! $r['rejeu']) {
+                $neufs++;
+                $pauses += (bool) $r['ligne']['pause_ouverte'] ? 1 : 0;
+            }
+        }
+
+        return response()->json(['data' => $data, 'pauses_ouvertes' => $pauses], $neufs > 0 ? 201 : 200);
+    }
+
+    /**
+     * @return array{ligne: array<string, mixed>, rejeu: bool}|null null = conflit de clé de rejeu
+     */
+    private function enregistrer(string $ws, ConstatReputation $constat, ?string $cle, DepotReputation $depot, GardeChauffe $garde, DepotSocle $socle): ?array
+    {
         $empreinte = hash('sha256', json_encode([
             $constat->source, $constat->ressourceType, $constat->ressource, $constat->jour, $constat->reputation,
             $constat->tauxPlaintes, $constat->erreursAuth, $constat->pieges, $constat->preuve,
@@ -58,17 +128,14 @@ class EnvoiReputationController extends ApiController
             fn (): bool => $constat->reputation === ConstatReputation::MAUVAISE
                 && $garde->reputationMauvaise($ws, $fournisseur, new DateTimeImmutable, $constat->auteur),
         );
-        if ($r === null) {
-            return $this->erreur('conflit', 'Cette clé de rejeu a déjà servi pour un autre contenu.', 409);
-        }
-        if (! $r['rejeu']) {
+        if ($r !== null && ! $r['rejeu']) {
             $socle->journaliser($ws, 'reputation_constat', $constat->auteur, [
                 'source' => $constat->source, 'ressource_type' => $constat->ressourceType, 'jour' => $constat->jour,
                 'reputation' => $constat->reputation, 'pause_ouverte' => (bool) $r['ligne']['pause_ouverte'],
             ]);
         }
 
-        return response()->json(self::exposer($r['ligne']), $r['rejeu'] ? 200 : 201);
+        return $r;
     }
 
     /** @param  array<string, mixed>  $c */

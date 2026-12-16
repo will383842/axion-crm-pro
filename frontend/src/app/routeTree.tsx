@@ -91,6 +91,8 @@ import { ConfigurationPage } from '@/features/envoi/infrastructure/Configuration
 import { ChauffePage } from '@/features/envoi/infrastructure/ChauffePage';
 import { SantePage } from '@/features/envoi/pilotage/SantePage';
 import { ReputationPage } from '@/features/envoi/pilotage/ReputationPage';
+import { ReputationLotPage } from '@/features/envoi/pilotage/ReputationLotPage';
+import { AdressesEcarteesPage } from '@/features/envoi/conformite/AdressesEcarteesPage';
 import { ChercherEnvoiPage } from '@/features/envoi/pilotage/ChercherEnvoiPage';
 import { FeuVertPage } from '@/features/envoi/pilotage/FeuVertPage';
 import { DesinscriptionsPage } from '@/features/envoi/conformite/DesinscriptionsPage';
@@ -456,6 +458,8 @@ const envoiFeuVertRoute = createRoute({ getParentRoute: () => layoutRoute, path:
 const envoiSequencesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sequences', beforeLoad: gardeEnvoi, component: SequencesPage });
 const envoiSequenceRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sequences/$sequenceId', beforeLoad: gardeEnvoi, component: SequencePage });
 const envoiInscriptionsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sante/inscriptions', beforeLoad: gardeEnvoi, component: InscriptionsPage });
+const envoiReputationLotRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sante/reputation/lot', beforeLoad: gardeEnvoi, component: ReputationLotPage });
+const envoiAdressesEcarteesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/desinscriptions/ecartees', beforeLoad: gardeEnvoi, component: AdressesEcarteesPage });
 const envoiDesinscriptionsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/desinscriptions', beforeLoad: gardeEnvoi, component: DesinscriptionsPage });
 const envoiAlertesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/alertes', beforeLoad: gardeEnvoi, component: AlertesEnvoiPage });
 const envoiReglagesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/reglages', beforeLoad: gardeEnvoi, component: ReglagesEnvoiPage });
@@ -552,6 +556,8 @@ export const routeTree = rootRoute.addChildren([
     envoiChauffeRoute,
     envoiSanteRoute,
     envoiReputationRoute,
+    envoiReputationLotRoute,
+    envoiAdressesEcarteesRoute,
     envoiChercherRoute,
     envoiFeuVertRoute,
     envoiSequencesRoute,

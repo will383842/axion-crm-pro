@@ -49,6 +49,30 @@ final class NormaliseurTelephone
         return self::nationalValide($chiffres);
     }
 
+    /**
+     * Forme INTERNATIONALE E.164, la même que celle de l'ingestion des fiches collectées (`NormaliseFiche::telephone`) :
+     * métropole `+33…`, outre-mer avec SON indicatif (+262 La Réunion/Mayotte dont 0692/0693/0639, +590, +594, +596, +508)
+     * même quand le numéro est saisi en national (06 92… → +262 692…) ou en « +33 6 92… ». Numéro étranger lisible
+     * (+ ou 00, 8 à 15 chiffres) : gardé tel quel. Illisible → null (l'appelant doit alors FERMER les canaux, jamais les ouvrir).
+     */
+    public static function internationale(?string $brut): ?string
+    {
+        $national = self::normaliser($brut);
+        if ($national !== null) {
+            $indicatifs = self::indicatifsPossibles($national);
+
+            return '+' . ($indicatifs[0] ?? '33') . substr($national, 1);
+        }
+        $texte = trim((string) $brut);
+        if ($texte === '' || preg_match('/^[\d+\s.\-()\/\x{00A0}]+$/u', $texte) !== 1 || substr_count($texte, '+') > 1) {
+            return null;
+        }
+        $chiffres = (string) preg_replace('/\D/', '', $texte);
+        $etranger = str_starts_with($texte, '+') ? $chiffres : (str_starts_with($chiffres, '00') ? substr($chiffres, 2) : null);
+
+        return $etranger !== null && ! str_starts_with($etranger, '0') && strlen($etranger) >= 8 && strlen($etranger) <= 15 ? '+' . $etranger : null;
+    }
+
     /** Empreinte HMAC du numéro normalisé (identique à `EmpreinteTelephone::de()`), ou null si invalide. */
     public static function empreinte(?string $brut): ?string
     {

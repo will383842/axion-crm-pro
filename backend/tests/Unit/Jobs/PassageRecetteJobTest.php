@@ -6,6 +6,7 @@
  */
 
 use App\Jobs\PassageRecetteJob;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -40,6 +41,7 @@ function pagePassage(int $n, bool $avecMail): string
 /** @param  callable(int): bool  $avecMail */
 function fauxSite(int $nb, callable $avecMail): void
 {
+    Http::swap(new Factory); // un second Http::fake s'ajoute au premier, qui gagne : repartir de zéro
     $liens = '';
     $faux = ['https://exemple.test/robots.txt' => Http::response('', 404), 'https://exemple.test/liste?p=2' => Http::response('', 200, ['Content-Type' => 'text/html'])];
     for ($i = 1; $i <= $nb; $i++) {
@@ -54,10 +56,19 @@ function lancerPassage(int $tranche, ?array $reference, int $plafond = 100, ?arr
 {
     $recus = [];
 
-    return PassageRecetteJob::passer('exemple.test', recettePassage(), ['delai_ms' => 500], $reference, $tranche, $plafond, 0,
+    return PassageRecetteJob::passer(
+        'exemple.test',
+        recettePassage(),
+        ['delai_ms' => 500],
+        $reference,
+        $tranche,
+        $plafond,
+        0,
         function (array $lot) use (&$recus): void {
             $recus[] = $lot;
-        }, static function (int $ms): void {});
+        },
+        static function (int $ms): void {},
+    );
 }
 
 test('refus avant toute lecture : interrupteur fermé, site absent ou non actif', function () {

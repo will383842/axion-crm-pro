@@ -14,15 +14,18 @@ use App\Console\Commands\EnvoiRejouerCommandes;
 use App\Console\Commands\EnvoiTemoinsReleve;
 use App\Console\Commands\PartmanMaintenir;
 use App\Console\Commands\RgpdVerificationsEnAttente;
+use App\Jobs\PassageRecetteJob;
 use App\Crm\Annuaire\EnrichissementAnnuaire;
 use App\Crm\EspaceProspection;
 use App\Crm\Insee\MiseAJourMensuelle;
 use App\Envoi\Dns\ControleDnsCommande;
 use App\Envoi\Imap\ReleveImapCommande;
 use App\Support\BattementPlanificateur;
+use App\Support\WorkspaceContext;
 use Illuminate\Console\Application as ConsoleApplication;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schedule;
 
@@ -628,3 +631,16 @@ require __DIR__ . '/console/envoi-verdicts.php';
 require __DIR__ . '/console/envoi-transport.php';
 require __DIR__ . '/console/envoi-releve.php';
 require __DIR__ . '/console/envoi-reactions.php';
+
+// V2-15 — passage réel quotidien des sites actifs (un job par site). FERMÉ par `COLLECTE_SITES_PLANIFIEE` (faux par défaut) :
+// `skip` ici, et le job refuse lui-même (interrupteur réel, notice, registre). La clé du jour empêche un second passage planifié.
+Schedule::call(static function (): void {
+    foreach (DB::table('workspaces')->pluck('id') as $espace) {
+        WorkspaceContext::run((string) $espace, static function () use ($espace): void {
+            foreach (DB::table('collecte_sites')->where('workspace_id', $espace)->where('statut', 'actif')->pluck('id') as $site) {
+                dispatch((new PassageRecetteJob((string) $site))->pourEspace((string) $espace));
+            }
+        });
+    }
+})->name('collecte-sites-passages')->dailyAt('02:00')->withoutOverlapping(60)->onOneServer()
+    ->skip(static fn (): bool => config('collecte.sites_planifiee') !== true);

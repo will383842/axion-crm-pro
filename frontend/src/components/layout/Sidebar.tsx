@@ -214,6 +214,7 @@ const SECTIONS_FIXES: NavSection[] = [
     title: 'Alimenter la base',
     items: [
       { to: '/collectes', label: 'Collectes', icon: icone(Megaphone), dataTour: 'nav-campaigns' },
+      { to: '/collecte/sites', label: 'Sites de commerciaux', icon: icone(Globe) },
       { to: '/coverage', label: 'Carte de France', icon: icone(MapIcon) },
     ],
   },

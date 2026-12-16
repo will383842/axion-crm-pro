@@ -5,9 +5,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, EmptyState, Input, PageHeader, QueryErrorState, Skeleton, StatusPill, Tabs } from '@/components/ui';
 import { messageApiLisible } from '@/lib/api';
 import {
-  archiverSite, changerReglages, importerRecette, lancerEssai, lireRecette, lireSite, listerPassages, listerVersions, useDroitsSites,
+  ESSAI_DISPONIBLE, MOTIF_ESSAI, archiverSite, changerReglages, importerRecette, lancerEssai, lireRecette, lireSite, listerPassages, listerVersions, useDroitsSites,
 } from './api';
-import { LIBELLE_ISSUE, LIBELLE_ORIGINE, LIBELLE_STATUT, formaterDate, type SiteReglages } from './types';
+import { LIBELLE_ORIGINE, LIBELLE_STATUT, formaterDate, libelleIssue, type SiteReglages } from './types';
 
 type Onglet = 'recette' | 'versions' | 'essai' | 'reglages' | 'passages';
 const ONGLETS: Array<{ id: Onglet; label: string }> = [
@@ -17,7 +17,6 @@ const ONGLETS: Array<{ id: Onglet; label: string }> = [
 export const MOTIF_REEL = 'La collecte réelle est fermée (COLLECTE_SITES_REEL_ENABLED=false) : seuls les essais sont possibles.';
 
 const Chargement = ({ nom }: { nom: string }) => <div role="status" aria-label={`Chargement : ${nom}`}><Skeleton className="h-24 w-full" /></div>;
-const MSG_REFUS = 'Il vous manque la permission ';
 
 export function SiteDetailPage() {
   const siteId = useParams({ strict: false }).siteId ?? '';
@@ -67,7 +66,7 @@ function OngletRecette({ id }: { id: string }) {
       setErreurJson(null);
       import_.mutate(def);
     } catch {
-      setErreurJson('Ce texte n’est pas une recette valide : collez un objet JSON complet.');
+      setErreurJson('Ce texte n’est pas une recette valide : collez la recette complète, telle qu’elle vous a été remise.');
     }
   };
   return (
@@ -83,13 +82,13 @@ function OngletRecette({ id }: { id: string }) {
         </div>
       )}
       <div className="space-y-2">
-        <label className="block text-sm font-medium text-slate-800" htmlFor="import-recette">Importer une recette (JSON)</label>
+        <label className="block text-sm font-medium text-slate-800" htmlFor="import-recette">Importer une recette (texte collé)</label>
         <textarea id="import-recette" className="h-32 w-full rounded-lg border border-slate-300 p-2 font-mono text-xs" value={texte} onChange={(e) => setTexte(e.target.value)} />
         {erreurJson ? <p role="alert" className="text-sm text-rose-700">{erreurJson}</p> : null}
         {import_.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(import_.error) ?? 'L’import a échoué.'}</p> : null}
         {import_.isSuccess ? <p role="status" className="text-sm text-emerald-800">Recette importée : une nouvelle version est créée.</p> : null}
         <Button disabled={texte.trim() === '' || !droits.regler} loading={import_.isPending} onClick={importer}>Importer</Button>
-        {droits.charges && !droits.regler ? <p className="text-xs text-slate-600">{MSG_REFUS}scraping.config.</p> : null}
+        {droits.motif('scraping.config', droits.regler) ? <p className="text-xs text-slate-600">{droits.motif('scraping.config', droits.regler)}</p> : null}
       </div>
     </div>
   );
@@ -118,12 +117,14 @@ function OngletEssai({ id, archive }: { id: string; archive: boolean }) {
   const qc = useQueryClient();
   const droits = useDroitsSites();
   const essai = useMutation({ mutationFn: () => lancerEssai(id), onSuccess: () => void qc.invalidateQueries({ queryKey: ['collecte-passages', id] }) });
-  const bloque = !droits.essayer || archive;
+  // Tant que le moteur d'essai n'est pas sur la branche, le bouton reste grisé : le passage créé ne serait jamais terminé.
+  const bloque = !ESSAI_DISPONIBLE || !droits.essayer || archive;
+  const motif = !ESSAI_DISPONIBLE ? MOTIF_ESSAI : archive ? 'Ce site est archivé : aucun essai possible.' : droits.motif('scraping.run', droits.essayer);
   return (
     <div className="space-y-2">
       <p className="text-sm text-slate-700">Un essai lit quelques fiches pour vérifier la recette. Rien n’est gardé comme collecte réelle.</p>
-      <Button disabled={bloque} loading={essai.isPending} onClick={() => essai.mutate()}>Lancer un essai</Button>
-      {archive ? <p className="text-xs text-slate-600">Ce site est archivé : aucun essai possible.</p> : droits.charges && !droits.essayer ? <p className="text-xs text-slate-600">{MSG_REFUS}scraping.run.</p> : null}
+      <Button disabled={bloque} aria-describedby="motif-essai" loading={essai.isPending} onClick={() => essai.mutate()}>Lancer un essai</Button>
+      {motif ? <p id="motif-essai" className="text-xs text-slate-600">{motif}</p> : null}
       {essai.isSuccess ? <p role="status" className="text-sm text-emerald-800">Essai demandé. Suivez-le dans l’onglet Passages.</p> : null}
       {essai.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(essai.error) ?? 'L’essai n’a pas pu être lancé.'}</p> : null}
     </div>
@@ -138,25 +139,35 @@ function OngletReglages({ site }: { site: SiteReglages }) {
   const [plafond, setPlafond] = useState(String(site.plafond_passage));
   const [robots, setRobots] = useState(site.respect_robots);
   const maj = useMutation({
-    mutationFn: () => changerReglages(site.id, { nom: nom.trim() === '' ? null : nom.trim(), delai_ms: Number(delai), plafond_passage: Number(plafond), respect_robots: robots }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['collecte-site', site.id] }),
+    mutationFn: () => changerReglages(site.id, {
+      nom: nom.trim() === '' ? null : nom.trim(),
+      delai_ms: Number(delai),
+      // Réservés au propriétaire : un admin ne les envoie pas (le serveur répondrait 403).
+      ...(droits.proprietaire ? { plafond_passage: Number(plafond), respect_robots: robots } : {}),
+    }),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['collecte-site', site.id] }); void qc.invalidateQueries({ queryKey: ['collecte-sites'] }); },
   });
-  const archive = useMutation({ mutationFn: () => archiverSite(site.id), onSuccess: () => void qc.invalidateQueries({ queryKey: ['collecte-site', site.id] }) });
+  const archive = useMutation({
+    mutationFn: () => archiverSite(site.id),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['collecte-site', site.id] }); void qc.invalidateQueries({ queryKey: ['collecte-sites'] }); },
+  });
   const erreurs = (maj.error as { response?: { data?: { erreurs?: Record<string, string> } } } | null)?.response?.data?.erreurs;
   const lecture = !droits.regler;
   return (
     <form className="max-w-md space-y-3" onSubmit={(e) => { e.preventDefault(); maj.mutate(); }}>
       <label className="block text-sm font-medium">Nom affiché<Input value={nom} disabled={lecture} onChange={(e) => setNom(e.target.value)} /></label>
       <label className="block text-sm font-medium">Pause entre deux pages (millisecondes)<Input type="number" value={delai} disabled={lecture} onChange={(e) => setDelai(e.target.value)} /></label>
-      <label className="block text-sm font-medium">Fiches au plus par passage<Input type="number" value={plafond} disabled={lecture} onChange={(e) => setPlafond(e.target.value)} /></label>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={robots} disabled={lecture} onChange={(e) => setRobots(e.target.checked)} />Respecter le fichier robots.txt du site</label>
+      <label className="block text-sm font-medium">Fiches au plus par passage<Input type="number" value={plafond} disabled={lecture || !droits.proprietaire} onChange={(e) => setPlafond(e.target.value)} /></label>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={robots} disabled={lecture || !droits.proprietaire} onChange={(e) => setRobots(e.target.checked)} />Respecter le fichier robots.txt du site</label>
+      {droits.charges && !lecture && !droits.proprietaire ? <p className="text-xs text-slate-600">Les champs grisés (fiches par passage, robots.txt) sont réservés au propriétaire de l’espace.</p> : null}
       {erreurs ? <ul role="alert" className="text-sm text-rose-700">{Object.entries(erreurs).map(([c, m]) => <li key={c}>{c} : {m}</li>)}</ul> : maj.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(maj.error) ?? 'Les réglages n’ont pas pu être enregistrés.'}</p> : null}
+      {archive.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(archive.error) ?? 'Le site n’a pas pu être archivé.'}</p> : null}
       {maj.isSuccess ? <p role="status" className="text-sm text-emerald-800">Réglages enregistrés.</p> : null}
       <div className="flex gap-2">
         <Button type="submit" disabled={lecture} loading={maj.isPending}>Enregistrer</Button>
         <Button type="button" variant="destructive" disabled={lecture || site.statut === 'archive'} loading={archive.isPending} onClick={() => archive.mutate()}>Archiver le site</Button>
       </div>
-      {droits.charges && lecture ? <p className="text-xs text-slate-600">Lecture seule. {MSG_REFUS}scraping.config.</p> : null}
+      {lecture && droits.motif('scraping.config', droits.regler) ? <p className="text-xs text-slate-600">Lecture seule. {droits.motif('scraping.config', droits.regler)}</p> : null}
     </form>
   );
 }
@@ -171,7 +182,7 @@ function OngletPassages({ id }: { id: string }) {
       {p.data.map((l) => (
         <li key={l.id} className="flex flex-wrap justify-between gap-2 px-4 py-3 text-sm">
           <span>{l.mode === 'essai' ? 'Essai' : 'Réel'} · {formaterDate(l.debut_le)}</span>
-          <span>{LIBELLE_ISSUE[l.issue ?? ''] ?? l.issue ?? '—'}{l.motif_arret ? ` · ${l.motif_arret}` : ''}</span>
+          <span>{libelleIssue(l.issue)}{l.motif_arret ? ` · ${l.motif_arret}` : ''}</span>
         </li>
       ))}
     </ul>

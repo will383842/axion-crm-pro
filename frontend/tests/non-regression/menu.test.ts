@@ -18,7 +18,7 @@ const SOURCE = readFileSync(resolve(__dirname, '../../src/components/layout/Side
 
 const ENTREES_ATTENDUES: [string, string][] = [
   ['/', 'Tableau de bord'], ['/admin/observability', 'Santé du système'], ['/audiences', 'Audiences'],
-  ['/audit-logs', 'Journal des actions'], ['/collectes', 'Collectes'], ['/companies', 'Entreprises'],
+  ['/audit-logs', 'Journal des actions'], ['/collectes', 'Collectes'], ['/collecte/sites', 'Sites de commerciaux'], ['/companies', 'Entreprises'],
   ['/console/arbitrage', 'Personnes à rattacher'], ['/console/contacts', 'Contacts'],
   ['/console/lettre-et-guide', 'Newsletter et guide'], ['/console/propositions', 'Propositions à valider'],
   ['/console/vivier', 'Candidats'], ['/contacts', 'Contacts'], ['/coverage', 'Carte de France'],

@@ -57,6 +57,7 @@ const LABELS: Record<string, string> = {
   '/listes': 'Listes',
   // Alimenter la base
   '/collectes': 'Collectes',
+  '/collecte/sites': 'Sites de commerciaux',
   '/collectes/new': 'Nouvelle collecte',
   // Anciennes adresses (redirigées vers /collectes, gardées jusqu'au 2027-05-01).
   '/campaigns': 'Collectes',
@@ -151,6 +152,7 @@ const SEGMENTS_SANS_ECRAN: ReadonlySet<string> = new Set([
   '/console',
   '/console/personnes',
   '/presse',
+  '/collecte',
 ]);
 
 /** Exposé pour la garde : segments omis du fil. */

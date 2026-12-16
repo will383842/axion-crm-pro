@@ -262,6 +262,8 @@ const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
   ['/audiences', 'Audiences'],
   ['/listes', 'Listes'],
   ['/collectes', 'Collectes'],
+  // Filet modifié : pourquoi — V1-43/44 : l'entrée « Sites de commerciaux » (Alimenter la base) ; entrée AJOUTÉE, aucune retirée.
+  ['/collecte/sites', 'Sites de commerciaux'],
   ['/coverage', 'Carte de France'],
   ['/settings', 'Paramètres'],
   ['/users', 'Utilisateurs'],
@@ -293,7 +295,8 @@ const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
 // pour la pastille « Demandes RGPD » de L3c-0 (valeurs relevées sur la CI).
 // Filet modifié : pourquoi — PR-C : l'entrée « Effacements demandés » (À traiter, avec la pastille déplacée de « Demandes RGPD »)
 // et, console ouverte, « Origines des contacts » (Ma base). Empreintes recalées ci-dessous.
-const EMPREINTE_BARRE = '81967dbdcc760a89254c13d6d4077c672d3ba0305bba50013da152697978a16f';
+// Filet modifié : pourquoi — V1-43/44 : « Sites de commerciaux » entre dans la barre (empreintes recalées, valeurs relevées).
+const EMPREINTE_BARRE = 'ec4adce340bd2af7d35f3911559e03209041ba239ee0c8bcfcbcd4f1cc1bdf8e';
 const EMPREINTE_EN_TETE = '86c431569957790ceb75e26e9bea78eca245a5627e382c0088599dc3c1c56645';
 
 describe('Sans Envoi — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
@@ -337,7 +340,7 @@ const MENU_CONSOLE_OUVERTE: ReadonlyArray<readonly [string, string]> = [
   ['/origines', 'Origines des contacts'],
   ...MENU_D_AUJOURD_HUI.slice(6),
 ];
-const EMPREINTE_BARRE_CONSOLE_OUVERTE = 'f7f2477be93294cdaf370849f3f6498b13e1b6c666883aed3f58d1e303c752b5';
+const EMPREINTE_BARRE_CONSOLE_OUVERTE = 'e1a57814262b3d1d1f44ab30645e30201876a71747cceeda4e339805bab6fc84';
 
 describe('Sans Envoi, console ouverte — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
   it('mêmes entrées, même ordre, mêmes libellés ; même HTML de la barre et de l’en-tête', async () => {

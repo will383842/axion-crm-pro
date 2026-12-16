@@ -1,6 +1,6 @@
 /**
  * V1-43/44 — écrans « Sites de commerciaux » : types et mots français.
- * Routes RÉELLES (PR #870, V1-42) : voir `api.ts`. Routes encore à écrire : marquées « À ÉCRIRE ».
+ * Routes : voir `api.ts`.
  */
 export type StatutSite = 'brouillon' | 'essai' | 'actif' | 'en_pause' | 'archive';
 
@@ -51,15 +51,36 @@ export interface Passage {
   motif_arret: string | null;
 }
 
+/**
+ * Issues réelles d'un passage : la table `collecte_passages` est PARTAGÉE avec les autres systèmes de collecte
+ * (CHECK `issue` de la migration V1-20). Toute issue inconnue s'affiche en clair via `libelleIssue`, jamais vide.
+ */
 export const LIBELLE_ISSUE: Record<string, string> = {
   en_cours: 'En cours',
   reussi: 'Réussi',
-  partiel: 'Partiel',
   echec: 'Échec',
-  arrete: 'Arrêté',
+  arrete_plafond_jour: 'Arrêté : plafond du jour atteint',
+  arrete_plafond_passage: 'Arrêté : plafond du passage atteint',
+  arrete_refus_site: 'Arrêté : le site refuse la lecture',
+  arrete_recette_cassee: 'Arrêté : la recette ne fonctionne plus',
+  arrete_manuel: 'Arrêté à la main',
+  pause: 'En pause',
 };
 
-/** À ÉCRIRE : recette courante (`data: null` si le site n’en a pas encore). */
+export function libelleIssue(issue: string | null): string {
+  if (issue === null || issue === '') return '—';
+  return LIBELLE_ISSUE[issue] ?? `Issue inconnue (${issue})`;
+}
+
+/** Page de la liste des sites, avec le total côté serveur (recherche et pages se font sur le serveur). */
+export interface PageSites {
+  data: SiteResume[];
+  page: number;
+  limite: number;
+  total: number;
+}
+
+/** Recette courante (`data: null` si le site n’en a pas encore). */
 export interface Recette {
   version: number;
   etat: string;
@@ -69,7 +90,7 @@ export interface Recette {
   cree_le: string;
 }
 
-/** À ÉCRIRE : une ligne de l’historique des versions. */
+/** Une ligne de l’historique des versions. */
 export interface VersionRecette {
   version: number;
   etat: string;
@@ -87,11 +108,11 @@ export const LIBELLE_ORIGINE: Record<string, string> = {
   ecran: 'Import depuis l’écran',
 };
 
-/** À ÉCRIRE : résultat de l’analyse d’un domaine, avant tout ajout. */
+/** Rapport d'analyse d'un site (PR #872 : `POST /collecte/sites/{site}/analyse`) ; seuls les champs lus ici sont typés. */
 export interface Analyse {
-  accessible: boolean;
-  motif?: string;
-  resume?: string;
+  robots?: { statut: string; interdit_racine?: boolean };
+  arret?: string | null;
+  [champ: string]: unknown;
 }
 
 export interface DepenseClaude {

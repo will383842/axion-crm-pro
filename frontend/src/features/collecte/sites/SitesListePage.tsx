@@ -1,27 +1,37 @@
 /** V1-43 — liste des sites de commerciaux. 5 états : chargement, vide, filtré vide, erreur, sans droit (403). */
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Globe, Plus } from 'lucide-react';
 import { Button, EmptyState, Input, PageHeader, QueryErrorState, Skeleton, StatusPill } from '@/components/ui';
 import { AjouterSiteModal } from './AjouterSiteModal';
-import { listerSites, useDroitsSites } from './api';
+import { TAILLE_PAGE, listerSites, useDroitsSites } from './api';
 import { LIBELLE_STATUT, formaterDate } from './types';
 
 export function SitesListePage() {
   const [recherche, setRecherche] = useState('');
+  const [terme, setTerme] = useState('');
+  const [page, setPage] = useState(1);
   const [archives, setArchives] = useState(false);
   const [ouvert, setOuvert] = useState(false);
   const droits = useDroitsSites();
-  const liste = useQuery({ queryKey: ['collecte-sites', { archives }], queryFn: () => listerSites(archives), retry: false });
-
-  const visibles = useMemo(() => {
-    const q = recherche.trim().toLowerCase();
-    return (liste.data ?? []).filter((s) => q === '' || s.domaine.toLowerCase().includes(q) || (s.nom ?? '').toLowerCase().includes(q));
-  }, [liste.data, recherche]);
+  // La recherche et les pages se font sur le serveur : le terme part après une courte pause de frappe.
+  useEffect(() => {
+    const t = setTimeout(() => { setTerme(recherche.trim()); setPage(1); }, 300);
+    return () => clearTimeout(t);
+  }, [recherche]);
+  const liste = useQuery({
+    queryKey: ['collecte-sites', { archives, terme, page }],
+    queryFn: () => listerSites(archives, terme, page),
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+  const visibles = liste.data?.data ?? [];
+  const total = liste.data?.total ?? 0;
+  const pages = Math.max(1, Math.ceil(total / TAILLE_PAGE));
 
   const echec = liste.error !== null && liste.data === undefined;
-  const raisonAjout = droits.charges && !droits.regler ? 'Il vous manque la permission scraping.config.' : null;
+  const raisonAjout = droits.motif('scraping.config', droits.regler);
 
   return (
     <div className="space-y-6">
@@ -30,7 +40,7 @@ export function SitesListePage() {
         subtitle="Les sites que l’on lit pour trouver des fiches de commerciaux."
         actions={
           <div className="flex flex-col items-end gap-1">
-            <Button onClick={() => setOuvert(true)} disabled={raisonAjout !== null || !droits.charges} iconLeft={<Plus className="h-4 w-4" />}>
+            <Button onClick={() => setOuvert(true)} disabled={!droits.regler} iconLeft={<Plus className="h-4 w-4" />}>
               Ajouter un site
             </Button>
             {raisonAjout ? <p className="text-xs text-slate-600">{raisonAjout}</p> : null}
@@ -40,7 +50,7 @@ export function SitesListePage() {
       <div className="flex flex-wrap items-center gap-4">
         <Input aria-label="Chercher un site" placeholder="Chercher un site…" value={recherche} onChange={(e) => setRecherche(e.target.value)} />
         <label className="flex items-center gap-2 text-sm text-slate-700">
-          <input type="checkbox" checked={archives} onChange={(e) => setArchives(e.target.checked)} />
+          <input type="checkbox" checked={archives} onChange={(e) => { setArchives(e.target.checked); setPage(1); }} />
           Voir aussi les sites archivés
         </label>
       </div>
@@ -53,7 +63,7 @@ export function SitesListePage() {
           <Skeleton className="h-14 w-full" />
           <Skeleton className="h-14 w-full" />
         </div>
-      ) : (liste.data ?? []).length === 0 ? (
+      ) : visibles.length === 0 && terme === '' ? (
         <EmptyState
           icon={<Globe />}
           title="Aucun site pour le moment"
@@ -63,8 +73,8 @@ export function SitesListePage() {
         <EmptyState
           icon={<Globe />}
           title="Aucun site ne correspond"
-          description={`Aucun résultat pour « ${recherche.trim()} ». Essayez un autre mot.`}
-          action={<Button variant="secondary" onClick={() => setRecherche('')}>Effacer la recherche</Button>}
+          description={`Aucun résultat pour « ${terme} ». Essayez un autre mot.`}
+          action={<Button variant="secondary" onClick={() => { setRecherche(''); setTerme(''); setPage(1); }}>Effacer la recherche</Button>}
         />
       ) : (
         <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
@@ -81,6 +91,13 @@ export function SitesListePage() {
           ))}
         </ul>
       )}
+      {!echec && total > TAILLE_PAGE ? (
+        <nav aria-label="Pages des sites" className="flex items-center justify-between text-sm text-slate-700">
+          <Button variant="secondary" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Page précédente</Button>
+          <span>Page {page} sur {pages} · {total} sites</span>
+          <Button variant="secondary" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>Page suivante</Button>
+        </nav>
+      ) : null}
       <AjouterSiteModal open={ouvert} onClose={() => setOuvert(false)} />
     </div>
   );

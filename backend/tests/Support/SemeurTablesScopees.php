@@ -52,7 +52,7 @@ final class SemeurTablesScopees
      *
      * @var list<string>
      */
-    public const APPEND_SEUL_AVEC_FK = ['envoi_injections_smtp', 'envoi_boites', 'envoi_oppositions', 'envoi_liens_desinscription', 'envoi_evenements', 'envoi_rattachements', 'envoi_reponses', 'envoi_reponses_classements', 'envoi_echecs_releve', 'envoi_messages_envoyes', 'envoi_chauffe_jours', 'envoi_pauses', 'envoi_inscriptions_evenements', 'envoi_feu_vert_preuves', 'envoi_temoins_journees', 'envoi_campagnes', 'envoi_campagnes_journal', 'envoi_campagne_codes', 'envoi_modeles', 'envoi_modele_versions', 'envoi_reputation_constats', 'envoi_temoins_acces', 'envoi_oppositions_registre', 'envoi_oppositions_linkedin', 'pl_prospects', 'pl_journal', 'pl_plafonds', 'pl_arret', 'collecte_sites', 'collecte_recettes', 'collecte_sites_journal', 'collecte_passages', 'reseau_apporteurs', 'envoi_regles_alerte', 'envoi_alertes_reglees', 'envoi_identite_versions', 'envoi_tentatives', 'envoi_domaines_rappels_dmarc', 'envoi_sequences_gestes', 'envoi_essais_blanc', 'envoi_feu_vert_decisions', 'envoi_injections_locales', 'envoi_oppositions_imports', 'envoi_campagnes_materialisations', 'envoi_boites_acces_imap', 'envoi_retraits_demandes', 'envoi_kumo_injections', 'envoi_kumo_etat', 'envoi_kumo_5xx', 'envoi_ips',
+    public const APPEND_SEUL_AVEC_FK = ['envoi_injections_smtp', 'envoi_boites', 'envoi_oppositions', 'envoi_liens_desinscription', 'envoi_evenements', 'envoi_rattachements', 'envoi_reponses', 'envoi_reponses_classements', 'envoi_echecs_releve', 'envoi_messages_envoyes', 'envoi_chauffe_jours', 'envoi_pauses', 'envoi_inscriptions_evenements', 'envoi_feu_vert_preuves', 'envoi_temoins_journees', 'envoi_campagnes', 'envoi_campagnes_journal', 'envoi_campagne_codes', 'envoi_modeles', 'envoi_modele_versions', 'envoi_reputation_constats', 'envoi_temoins_acces', 'envoi_oppositions_registre', 'envoi_oppositions_linkedin', 'pl_prospects', 'pl_journal', 'pl_plafonds', 'pl_arret', 'collecte_sites', 'collecte_recettes', 'collecte_sites_journal', 'collecte_passages', 'reseau_apporteurs', 'reseau_enrichissements', 'reseau_enrichissements_journal', 'envoi_regles_alerte', 'envoi_alertes_reglees', 'envoi_identite_versions', 'envoi_tentatives', 'envoi_domaines_rappels_dmarc', 'envoi_sequences_gestes', 'envoi_essais_blanc', 'envoi_feu_vert_decisions', 'envoi_injections_locales', 'envoi_oppositions_imports', 'envoi_campagnes_materialisations', 'envoi_boites_acces_imap', 'envoi_retraits_demandes', 'envoi_kumo_injections', 'envoi_kumo_etat', 'envoi_kumo_5xx', 'envoi_ips',
         'envoi_attestations_serveur_reel',
         'envoi_boites_codes_ajout',
     ];
@@ -234,6 +234,9 @@ final class SemeurTablesScopees
         'collecte_sites_journal',
         // V2-20 : apporteurs sous contrat (jamais supprimés, FK workspaces) : APPEND_SEUL_AVEC_FK.
         'reseau_apporteurs',
+        // MC-01m : file « À valider » (jamais supprimée) puis son journal (ajout seul, FK composite) : APPEND_SEUL_AVEC_FK.
+        'reseau_enrichissements',
+        'reseau_enrichissements_journal',
         // V1-20 : journal commun des collectes, jamais purgé (ajout seul + FK workspaces) : APPEND_SEUL_AVEC_FK.
         'collecte_passages',
         // Envoi R17 : constats de réputation (ajout seul + FK workspaces) : APPEND_SEUL_AVEC_FK.
@@ -1004,6 +1007,21 @@ final class SemeurTablesScopees
         $inserer('reseau_apporteurs', [
             'reference_externe' => 'zz-ref-' . $marque,
             'type' => 'societe',
+        ]);
+        $idEnrichissement = $insererAvecId('reseau_enrichissements', [
+            'event_id' => (string) Str::uuid(),
+            'subject_ref' => 'site:transmission:' . (string) Str::uuid(),
+            'apporteur_ref' => 'site:apporteur:' . (string) Str::uuid(),
+            'type' => 'entreprise',
+            'charge' => '{}',
+            'action_proposee' => 'creer',
+        ]);
+        $inserer('reseau_enrichissements_journal', [
+            'lot_id' => (string) Str::uuid(),
+            'enrichissement_id' => $idEnrichissement,
+            'entite' => 'entreprise',
+            'entite_id' => 1,
+            'geste' => 'fiche_creee',
         ]);
         $inserer('collecte_passages', [
             'id' => (string) Str::uuid(),

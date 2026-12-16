@@ -7,6 +7,7 @@ import { messageApiLisible } from '@/lib/api';
 import {
   ESSAI_DISPONIBLE, MOTIF_ESSAI, archiverSite, changerReglages, importerRecette, lancerEssai, lireRecette, lireSite, listerPassages, listerVersions, useDroitsSites,
 } from './api';
+import { RecetteEditeur } from './RecetteEditeur';
 import { LIBELLE_ORIGINE, LIBELLE_STATUT, formaterDate, libelleIssue, type SiteReglages } from './types';
 
 type Onglet = 'recette' | 'versions' | 'essai' | 'reglages' | 'passages';
@@ -40,7 +41,7 @@ export function SiteDetailPage() {
         }
       />
       <Tabs items={ONGLETS} value={onglet} onChange={setOnglet} />
-      {onglet === 'recette' ? <OngletRecette id={siteId} /> : null}
+      {onglet === 'recette' ? <OngletRecette id={siteId} domaine={s.domaine} /> : null}
       {onglet === 'versions' ? <OngletVersions id={siteId} /> : null}
       {onglet === 'essai' ? <OngletEssai id={siteId} archive={s.statut === 'archive'} /> : null}
       {onglet === 'reglages' ? <OngletReglages site={s} /> : null}
@@ -49,8 +50,9 @@ export function SiteDetailPage() {
   );
 }
 
-function OngletRecette({ id }: { id: string }) {
+function OngletRecette({ id, domaine }: { id: string; domaine: string }) {
   const qc = useQueryClient();
+  const [edition, setEdition] = useState(false);
   const droits = useDroitsSites();
   const [texte, setTexte] = useState('');
   const [erreurJson, setErreurJson] = useState<string | null>(null);
@@ -69,8 +71,10 @@ function OngletRecette({ id }: { id: string }) {
       setErreurJson('Ce texte n’est pas une recette valide : collez la recette complète, telle qu’elle vous a été remise.');
     }
   };
+  if (edition) return <RecetteEditeur id={id} domaine={domaine} courante={recette.data?.definition ?? null} peutRegler={droits.regler} onFini={() => setEdition(false)} />;
   return (
     <div className="space-y-4">
+      <Button variant="secondary" disabled={!droits.regler || recette.isLoading} onClick={() => setEdition(true)}>{recette.data ? 'Modifier la recette à l’écran' : 'Écrire la recette à l’écran'}</Button>
       {recette.error !== null && recette.data === undefined ? (
         <QueryErrorState error={recette.error} contexte="la recette" onRetry={() => void recette.refetch()} />
       ) : recette.isLoading ? <Chargement nom="la recette" /> : recette.data == null ? (

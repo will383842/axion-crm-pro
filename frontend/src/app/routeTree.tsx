@@ -64,6 +64,8 @@ import { ObservabilityPage } from '@/features/observability/ObservabilityPage';
 // qui décidera si `/console/*` y est redirigé ou reste l'adresse de la v2.
 import { ContactsHubPage } from '@/features/crm-console/ContactsHubPage';
 import { CandidatesPage } from '@/features/crm-console/CandidatesPage';
+import { ApporteursPage } from '@/features/apporteurs/ApporteursPage';
+import { ApporteurFichePage } from '@/features/apporteurs/ApporteurFichePage';
 import { PersonTimelinePage } from '@/features/crm-console/PersonTimelinePage';
 import { PersonnesPage } from '@/features/crm-console/PersonnesPage';
 import { PersonneDetailPage } from '@/features/crm-console/PersonneDetailPage';
@@ -277,6 +279,9 @@ const observabilityRoute = createRoute({ getParentRoute: () => layoutRoute, path
 // Lot L6 — Console CRM v2
 const consoleContactsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/contacts', component: ContactsHubPage });
 const consoleVivierRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/vivier', component: CandidatesPage });
+// V2-31 — apporteurs sous contrat, lecture seule.
+const apporteursRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/apporteurs', component: ApporteursPage });
+const apporteurFicheRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/apporteurs/$apporteurId', component: ApporteurFichePage });
 const consoleArbitrageRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/arbitrage', beforeLoad: versOnglet('arbitrage') });
 // N13 (03/10/2026) — valeurs venues d'un tiers, à accepter ou refuser (owner seul).
 const consolePropositionsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/propositions', beforeLoad: versOnglet('propositions') });
@@ -531,6 +536,8 @@ export const routeTree = rootRoute.addChildren([
     observabilityRoute,
     consoleContactsRoute,
     consoleVivierRoute,
+    apporteursRoute,
+    apporteurFicheRoute,
     consoleArbitrageRoute,
     consolePropositionsRoute,
     consolePersonRoute,

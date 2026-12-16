@@ -8,7 +8,7 @@
  *
  * Une pile est une aide au tri, jamais un verdict : rien n'est rattaché sans un clic.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Button, Card, EmptyState, Input, Spinner, Tabs, type TabItem } from '@/components/ui';
@@ -90,6 +90,10 @@ export function JournalistesARattacherPage() {
     queryKey: ['journalistes', 'rattachement', pile, page],
     queryFn: async () => (await api.get<Reponse>('/journalists/rattachement', { params: { pile, page } })).data,
   });
+  const derniere = requete.data?.meta.last_page;
+  useEffect(() => {
+    if (derniere !== undefined && derniere >= 1 && page > derniere) setPage(derniere);
+  }, [derniere, page]);
   const rattacher = useMutation({
     mutationFn: async (v: { media_raw: string; media_id: number }) => api.post('/journalists/rattachement', v),
     onSuccess: () => {

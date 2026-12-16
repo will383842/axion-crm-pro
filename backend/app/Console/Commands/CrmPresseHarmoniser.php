@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\Doublons\FusionFiches;
 use App\Crm\Personnes\NatureEmail;
 use App\Crm\Presse\MediaIncertain;
@@ -133,6 +134,8 @@ use Throwable;
  */
 class CrmPresseHarmoniser extends Command
 {
+    use JournaliseLaCommande;
+
     protected $signature = 'crm:presse:harmoniser
                             {--dry-run : Tout parcourir paquet par paquet, annuler chaque paquet, et afficher le bilan}
                             {--depuis-id= : Reprendre au groupe dont le média de tête a l\'identifiant N (inclus)}

@@ -3,7 +3,10 @@
 namespace App\Crm\Collecte;
 
 use App\Services\Audit\AuditHashChain;
+use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
+use LogicException;
 
 /**
  * V1-40 — RÉGLAGES PAR SITE (remplace le `PorteJuridique` prévu).
@@ -17,9 +20,17 @@ use Illuminate\Support\Facades\DB;
  *     (chaîne de hachage) avec l'avant et l'après de chaque champ modifié. Si l'audit
  *     échoue, le changement est annulé.
  *
- * NON FAIT (colonnes/tables absentes, aucune migration autorisée dans ce lot) :
- *   - `decision_ref` (citation des décisions D1/D2 du 09/12) : absent de `collecte_sites` ;
- *   - journal de décision et journal PAR SITE : aucune table. Voir la description de la PR.
+ *   - Les décisions sont CITÉES dans le texte de la ligne d'audit : D2 pour `clic_autorise`,
+ *     D1 pour `respect_robots`.
+ *   - Un auteur (uuid) est obligatoire. Les réglages de `REGLAGES_PROPRIETAIRE` (et la sortie
+ *     d'archive) sont réservés au rôle `owner` de l'espace : sinon `interdit`, sans écriture ni audit.
+ *   - `actif` est refusé tant que l'interrupteur `collecte.sites_reel_enabled` (COLLECTE_SITES_REEL_ENABLED)
+ *     est fermé (défaut : fermé).
+ *   - Les champs texte libres ne sont jamais recopiés dans `audit_logs.path` : « modifie ».
+ *   - `lire()` / `modifier()` échouent si un contexte d'espace est posé et diffère de l'espace demandé.
+ *
+ * V1-40 reste PARTIEL (aucune migration dans ce lot) :
+ *   - `decision_ref` (colonne) et le journal PAR SITE : absents de `collecte_sites`, à faire dans une PR avec migration.
  */
 final class ReglagesSite
 {
@@ -38,6 +49,15 @@ final class ReglagesSite
         'jours' => [1, 2, 3, 4, 5],
     ];
 
+    /** Réglages que seul le rôle `owner` de l'espace peut changer. */
+    public const REGLAGES_PROPRIETAIRE = ['clic_autorise', 'respect_robots', 'plafond_jour', 'plafond_passage'];
+
+    /** Décision citée dans l'audit quand le réglage change. */
+    public const DECISIONS = ['clic_autorise' => 'D2', 'respect_robots' => 'D1'];
+
+    /** Champs texte libres : leur valeur n'est jamais écrite dans `audit_logs.path`. */
+    public const TEXTES_LIBRES = ['nom', 'reseau', 'secteur_defaut', 'cible_defaut', 'qualite_defaut'];
+
     /** Seules colonnes modifiables ici (les colonnes calculées et l'identité ne le sont jamais). */
     public const MODIFIABLES = [
         'nom', 'reseau', 'statut', 'secteur_defaut', 'cible_defaut', 'qualite_defaut', 'clic_autorise', 'respect_robots',
@@ -53,6 +73,7 @@ final class ReglagesSite
      */
     public function lire(string $espace, string $siteId): ?array
     {
+        self::verifierContexte($espace);
         $ligne = DB::table('collecte_sites')->where('workspace_id', $espace)->where('id', $siteId)
             ->first(array_merge(['id', 'domaine'], self::MODIFIABLES));
 
@@ -63,10 +84,15 @@ final class ReglagesSite
      * Applique des changements de réglages.
      *
      * @param  array<string,mixed>  $changements
-     * @return array{statut: 'modifie'|'inchange'|'invalide'|'introuvable', erreurs: array<string,string>, avant: array<string,mixed>, apres: array<string,mixed>, audit_id: int|null}
+     * @return array{statut: 'modifie'|'inchange'|'invalide'|'interdit'|'introuvable', erreurs: array<string,string>, avant: array<string,mixed>, apres: array<string,mixed>, audit_id: int|null}
      */
-    public function modifier(string $espace, string $siteId, array $changements, ?string $auteur = null): array
+    public function modifier(string $espace, string $siteId, array $changements, string $auteur): array
     {
+        self::verifierContexte($espace);
+        if (! preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', trim($auteur))) {
+            throw new InvalidArgumentException("L'auteur du changement doit être un uuid non vide.");
+        }
+        $auteur = trim($auteur);
         $erreurs = self::valider($changements);
         if ($erreurs !== []) {
             return ['statut' => 'invalide', 'erreurs' => $erreurs, 'avant' => [], 'apres' => [], 'audit_id' => null];
@@ -93,6 +119,23 @@ final class ReglagesSite
                 return ['statut' => 'inchange', 'erreurs' => [], 'avant' => [], 'apres' => [], 'audit_id' => null];
             }
 
+            if (($apres['statut'] ?? null) === 'actif' && ! filter_var(config('collecte.sites_reel_enabled', false), FILTER_VALIDATE_BOOLEAN)) {
+                return ['statut' => 'invalide', 'erreurs' => ['statut' => 'statut actif refusé : la collecte réelle (COLLECTE_SITES_REEL_ENABLED) est fermée'], 'avant' => [], 'apres' => [], 'audit_id' => null];
+            }
+
+            $interdits = [];
+            foreach (array_keys($apres) as $champ) {
+                if (in_array($champ, self::REGLAGES_PROPRIETAIRE, true)) {
+                    $interdits[$champ] = 'réservé au propriétaire de l\'espace';
+                }
+            }
+            if (array_key_exists('statut', $apres) && $avant['statut'] === 'archive') {
+                $interdits['statut'] = 'sortir de l\'archive est réservé au propriétaire de l\'espace';
+            }
+            if ($interdits !== [] && ! $this->estProprietaire($espace, $auteur)) {
+                return ['statut' => 'interdit', 'erreurs' => $interdits, 'avant' => [], 'apres' => [], 'audit_id' => null];
+            }
+
             $maj = $apres;
             if (array_key_exists('jours', $maj)) {
                 $maj['jours'] = '{' . implode(',', $maj['jours']) . '}';
@@ -111,6 +154,20 @@ final class ReglagesSite
 
             return ['statut' => 'modifie', 'erreurs' => [], 'avant' => $avant, 'apres' => $apres, 'audit_id' => $auditId];
         });
+    }
+
+    private function estProprietaire(string $espace, string $auteur): bool
+    {
+        return DB::table('user_workspaces')->where('workspace_id', $espace)->where('user_id', $auteur)
+            ->where('role_slug', 'owner')->whereNull('revoked_at')->exists();
+    }
+
+    private static function verifierContexte(string $espace): void
+    {
+        $courant = WorkspaceContext::current();
+        if ($courant !== null && $courant !== $espace) {
+            throw new LogicException('Contexte d\'espace différent de l\'espace demandé : accès refusé.');
+        }
     }
 
     /**
@@ -183,7 +240,17 @@ final class ReglagesSite
     {
         $parties = [];
         foreach ($apres as $champ => $v) {
-            $parties[] = $champ . ': ' . json_encode($avant[$champ], JSON_UNESCAPED_UNICODE) . ' -> ' . json_encode($v, JSON_UNESCAPED_UNICODE);
+            $champ = (string) $champ;
+            if (in_array($champ, self::TEXTES_LIBRES, true)) {
+                $parties[] = $champ . ': modifie';
+
+                continue;
+            }
+            $partie = $champ . ': ' . json_encode($avant[$champ], JSON_UNESCAPED_UNICODE) . ' -> ' . json_encode($v, JSON_UNESCAPED_UNICODE);
+            if (isset(self::DECISIONS[$champ])) {
+                $partie .= ' (décision ' . self::DECISIONS[$champ] . ')';
+            }
+            $parties[] = $partie;
         }
 
         return 'collecte/sites/' . $siteId . '/reglages | ' . implode(' | ', $parties);

@@ -173,4 +173,35 @@ return [
         'hash_chain_secret' => (string) env('AUDIT_HASH_CHAIN_SECRET', ''),
     ],
 
+    /* ---------------------------------------------------------------------
+     | Claude (enrichissement des sites) : cles choisies par configuration
+     | ---------------------------------------------------------------------
+     | `cles` : alias vers la valeur de la variable d'environnement du compte.
+     | `cles_enrichissement` : liste ORDONNEE des alias a utiliser ; quand un
+     | compte n'a plus de credit, on passe au suivant. Seul l'alias est ecrit
+     | dans les journaux, jamais la cle. Le modele doit avoir un prix : la table
+     | (`PrixClaude`) ne connait que Haiku 5.5 et Sonnet 5.5. Apres modification : `config:cache`.
+     | --------------------------------------------------------------------- */
+    'anthropic' => [
+        'cles' => [
+            'compte_a' => (string) env('ANTHROPIC_API_KEY_COMPTE_A', ''),
+            'compte_b' => (string) env('ANTHROPIC_API_KEY_COMPTE_B', ''),
+            'compte_c' => (string) env('ANTHROPIC_API_KEY_COMPTE_C', ''),
+        ],
+        'cles_enrichissement' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('CRM_CLAUDE_CLES_ENRICHISSEMENT', '')),
+        ))),
+        'modele' => 'claude-haiku-5-5',
+        'version_api' => '2023-06-01',
+        'domaines_bloques' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('CRM_CLAUDE_DOMAINES_BLOQUES', '')),
+        ))),
+        'plafond_total_usd' => env('CRM_CLAUDE_PLAFOND_TOTAL_USD') !== null ? (float) env('CRM_CLAUDE_PLAFOND_TOTAL_USD') : null,
+        // Plafond « recettes » (création et réparation), séparé de l'enrichissement : 20 $ par mois par défaut (`PrixClaude`),
+        // relevé par le responsable du projet seul, dans le `.env`.
+        'plafond_recettes_mois_usd' => env('CRM_CLAUDE_PLAFOND_RECETTES_MOIS_USD') !== null ? (float) env('CRM_CLAUDE_PLAFOND_RECETTES_MOIS_USD') : null,
+    ],
+
 ];

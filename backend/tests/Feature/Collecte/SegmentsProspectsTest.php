@@ -1,5 +1,6 @@
 <?php
 
+use App\Crm\Segments\CanalDisponible;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -51,4 +52,21 @@ it('V2-14 : un nom est unique par espace', function () {
     [$ws] = spEspace();
     DB::table('segments_prospects')->insert(['id' => (string) Str::uuid(), 'workspace_id' => $ws, 'nom' => 'Sud', 'canal' => 'telephone']);
     expect(fn () => DB::transaction(fn () => DB::table('segments_prospects')->insert(['id' => (string) Str::uuid(), 'workspace_id' => $ws, 'nom' => 'Sud', 'canal' => 'sms'])))->toThrow(QueryException::class);
+});
+
+it('V2-49 : canal disponible — téléphone, sms (mobile seulement), e-mail jamais deviné, doublons écartés', function () {
+    [$ws, $site] = spEspace();
+    $fixe = spProspect($ws, $site, '+33140000001');
+    $mobile = spProspect($ws, $site, '+33612345678');
+    $sans = spProspect($ws, $site, null);
+    spProspect($ws, $site, '+33712345679', $mobile);
+
+    $ids = fn (string $canal) => CanalDisponible::appliquer(DB::table('commerciaux_collectes'), $canal)->pluck('id')->sort()->values()->all();
+    $att = fn (array $a) => collect($a)->sort()->values()->all();
+
+    expect($ids('telephone'))->toBe($att([$fixe, $mobile]));
+    expect($ids('sms'))->toBe([$mobile]);
+    expect($ids('email'))->toBe([]);
+    expect($sans)->not->toBeIn($ids('telephone'));
+    expect(fn () => CanalDisponible::appliquer(DB::table('commerciaux_collectes'), 'fax'))->toThrow(InvalidArgumentException::class);
 });

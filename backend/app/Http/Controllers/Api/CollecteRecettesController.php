@@ -1,0 +1,137 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Crm\Collecte\ReglagesSite;
+use App\Services\Audit\AuditHashChain;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+/**
+ * V1-44 — recette courante, versions et import d'une recette par l'écran.
+ *
+ *   - Lecture : `companies.view`. Import : `scraping.config` ET rôle d'écriture de l'espace (comme l'ajout d'un site).
+ *   - Cloisonnement : chaque requête filtre sur l'espace courant ; un site d'un autre espace est « introuvable » (404).
+ *   - Ajout seul : un import crée la version suivante (origine `ecran`, état initial `brouillon`), rien n'est modifié ni effacé.
+ *   - Contrôle à l'import : forme seulement (objet, `format` = recette.v2, `moteur` http|navigateur, taille bornée).
+ *     La validation complète (`ValidateurRecette`) est faite par le moteur avant tout essai.
+ */
+class CollecteRecettesController extends ApiController
+{
+    private const TAILLE_MAX = 200_000;
+
+    public function __construct(private readonly AuditHashChain $audit) {}
+
+    public function courante(string $site): JsonResponse
+    {
+        $espace = $this->espaceOu403();
+        $this->siteOu404($espace, $site);
+        $ligne = DB::table('collecte_recettes')->where('workspace_id', $espace)->where('site_id', $site)
+            ->where('etat', '<>', 'retiree')->orderByDesc('version')->first();
+
+        return response()->json(['data' => $ligne === null ? null : $this->recette($ligne)]);
+    }
+
+    public function versions(string $site): JsonResponse
+    {
+        $espace = $this->espaceOu403();
+        $this->siteOu404($espace, $site);
+        $lignes = DB::table('collecte_recettes')->where('workspace_id', $espace)->where('site_id', $site)
+            ->orderByDesc('version')->limit(200)
+            ->get(['version', 'etat', 'moteur', 'origine', 'auteur', 'cree_le', 'cout_claude_micro']);
+
+        return response()->json(['data' => $lignes->map(fn ($l) => [
+            'version' => (int) $l->version, 'etat' => $l->etat, 'moteur' => $l->moteur, 'origine' => $l->origine,
+            'auteur' => $l->auteur, 'cree_le' => $l->cree_le,
+            'cout_claude_micro' => $l->cout_claude_micro === null ? null : (int) $l->cout_claude_micro,
+        ])->all()]);
+    }
+
+    public function importer(Request $r, string $site): JsonResponse
+    {
+        $espace = $this->espaceOu403();
+        $auteur = $r->user()?->id;
+        abort_if($auteur === null, 401);
+        $auteur = (string) $auteur;
+        $definition = $r->input('definition');
+        $erreur = $this->erreurDefinition($definition);
+        if ($erreur !== null) {
+            return response()->json(['message' => 'Données invalides.', 'erreurs' => ['definition' => $erreur]], 422);
+        }
+        /** @var array<string,mixed> $definition */
+        $json = json_encode($definition, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        return DB::transaction(function () use ($espace, $site, $auteur, $definition, $json) {
+            $ligne = DB::table('collecte_sites')->where('workspace_id', $espace)->where('id', $site)->lockForUpdate()->first(['id', 'statut']);
+            abort_if($ligne === null, 404);
+            $role = DB::table('user_workspaces')->where('workspace_id', $espace)->where('user_id', $auteur)
+                ->whereNull('revoked_at')->value('role_slug');
+            if (! in_array($role, ReglagesSite::ROLES_ECRITURE, true) || $role === 'operator') {
+                return response()->json(['message' => 'Rôle sans droit d\'importer une recette dans cet espace.'], 403);
+            }
+            if ($ligne->statut === 'archive') {
+                return response()->json(['message' => 'Import refusé.', 'motif' => 'site archivé'], 409);
+            }
+            $parente = DB::table('collecte_recettes')->where('workspace_id', $espace)->where('site_id', $site)->max('version');
+            $version = ((int) $parente) + 1;
+            DB::table('collecte_recettes')->insert([
+                'id' => (string) Str::uuid(), 'workspace_id' => $espace, 'site_id' => $site, 'version' => $version,
+                'definition' => $json, 'empreinte' => hash('sha256', $json), 'moteur' => $definition['moteur'] ?? 'http',
+                'origine' => 'ecran', 'version_parente' => $parente === null ? null : (int) $parente, 'auteur' => $auteur,
+            ]);
+            $this->audit->record([
+                'workspace_id' => $espace,
+                'user_id' => $auteur,
+                'method' => 'COLLECTE_RECETTE_IMPORT',
+                'path' => 'collecte/sites/' . $site . '/recettes | version ' . $version,
+                'status' => 201,
+                'payload_hash' => hash('sha256', json_encode(['site' => $site, 'version' => $version, 'empreinte' => hash('sha256', $json)], JSON_THROW_ON_ERROR)),
+            ]);
+            $cree = DB::table('collecte_recettes')->where('site_id', $site)->where('version', $version)->first();
+
+            return response()->json(['data' => $this->recette($cree)], 201);
+        });
+    }
+
+    private function erreurDefinition(mixed $d): ?string
+    {
+        if (! is_array($d) || $d === [] || array_is_list($d)) {
+            return 'objet JSON attendu';
+        }
+        if (($d['format'] ?? null) !== 'recette.v2') {
+            return 'format recette.v2 attendu';
+        }
+        if (isset($d['moteur']) && ! in_array($d['moteur'], ['http', 'navigateur'], true)) {
+            return 'moteur : http ou navigateur';
+        }
+        if (strlen(json_encode($d, JSON_UNESCAPED_UNICODE) ?: '') > self::TAILLE_MAX) {
+            return 'recette trop volumineuse (200 000 octets au plus)';
+        }
+
+        return null;
+    }
+
+    /** @return array<string,mixed> */
+    private function recette(object $l): array
+    {
+        return [
+            'version' => (int) $l->version, 'etat' => $l->etat, 'moteur' => $l->moteur, 'origine' => $l->origine,
+            'definition' => json_decode((string) $l->definition, true, 512, JSON_THROW_ON_ERROR), 'cree_le' => $l->cree_le,
+        ];
+    }
+
+    private function espaceOu403(): string
+    {
+        $espace = $this->espaceCourantOuNull();
+        abort_if($espace === null, 403, 'Aucun espace de travail courant.');
+
+        return $espace;
+    }
+
+    private function siteOu404(string $espace, string $site): void
+    {
+        abort_if(! DB::table('collecte_sites')->where('workspace_id', $espace)->where('id', $site)->exists(), 404);
+    }
+}

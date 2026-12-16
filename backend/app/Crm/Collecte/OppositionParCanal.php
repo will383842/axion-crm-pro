@@ -11,7 +11,7 @@ use InvalidArgumentException;
 /**
  * V2-47 / V2-11 — opposition PAR CANAL (e-mail, SMS, appel) d'un commercial collecté, contrôlée à l'ingestion.
  *
- * - Une opposition ne supprime RIEN : elle ajoute une ligne (`commerciaux_collectes_oppositions`, ajout seul) ; un déclencheur en base
+ * - Une opposition ne supprime RIEN : elle ajoute une ligne (`commerciaux_collectes_oppositions_canaux`, ajout seul) ; un déclencheur en base
  *   retire alors le canal de `canaux_disponibles`. Le commercial, son téléphone et son empreinte d'e-mail restent.
  * - Sources d'opposition lues : liste de suppression (adresse), registre manuel (adresse, domaine, téléphone), oppositions déjà posées sur la fiche.
  * - Un numéro au registre ferme `appel` ET `sms` (même numéro, même personne). Une adresse ou un domaine ferme `email` seulement.
@@ -79,12 +79,21 @@ final class OppositionParCanal
             } catch (InvalidArgumentException) {
                 $n = null; // numéro illisible : pas de correspondance possible, la validation relève de l'ingestion
             }
+            // Registre d'empreintes V2-01 : un numéro déjà opposé (même fiche effacée depuis) reste fermé.
+            if ($n !== null && (bool) DB::selectOne('SELECT commerciaux_collectes_opposee(?::uuid, ?, NULL) AS o', [$workspaceId, $n])->o) {
+                array_push($poses, 'appel', 'sms');
+            }
             if ($n !== null && DB::table('envoi_oppositions_registre')->where('workspace_id', $workspaceId)->where('portee', 'telephone')->where('empreinte', self::empreinteTelephone($n))->exists()) {
                 array_push($poses, 'appel', 'sms');
             }
         }
         if ($commercialId !== null) {
-            $deja = DB::table('commerciaux_collectes_oppositions')->where('workspace_id', $workspaceId)->where('commercial_id', $commercialId)->pluck('canal')->all();
+            // Fiche opposée ou effacée : aucun canal n'est ouvert.
+            $fiche = DB::table('commerciaux_collectes')->where('workspace_id', $workspaceId)->where('id', $commercialId)->first(['oppose_le', 'efface_le']);
+            if ($fiche !== null && ($fiche->oppose_le !== null || $fiche->efface_le !== null)) {
+                array_push($poses, ...self::CANAUX);
+            }
+            $deja = DB::table('commerciaux_collectes_oppositions_canaux')->where('workspace_id', $workspaceId)->where('commercial_id', $commercialId)->pluck('canal')->all();
             $poses = array_merge($poses, $deja);
         }
         $poses = array_values(array_unique($poses));
@@ -99,7 +108,7 @@ final class OppositionParCanal
         if (! in_array($canal, self::CANAUX, true)) {
             throw new InvalidArgumentException('Canal inconnu (email, sms ou appel).');
         }
-        DB::table('commerciaux_collectes_oppositions')->insertOrIgnore([
+        DB::table('commerciaux_collectes_oppositions_canaux')->insertOrIgnore([
             'workspace_id' => $workspaceId, 'commercial_id' => $commercialId, 'canal' => $canal, 'source' => $source,
         ]);
     }

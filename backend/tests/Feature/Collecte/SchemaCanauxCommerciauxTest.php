@@ -67,21 +67,21 @@ test('V2-46 la valeur est recalculée quand la coordonnée arrive plus tard, et 
 
 test('V2-47 une opposition par canal retire ce canal sans rien supprimer', function () {
     $c = cnxCommercial(['telephone' => '+33612345680', 'email_empreinte' => hash('sha256', 'c@exemple.test')]);
-    DB::table('commerciaux_collectes_oppositions')->insert(['workspace_id' => $c['workspace_id'], 'commercial_id' => $c['id'], 'canal' => 'sms', 'source' => 'test']);
+    DB::table('commerciaux_collectes_oppositions_canaux')->insert(['workspace_id' => $c['workspace_id'], 'commercial_id' => $c['id'], 'canal' => 'sms', 'source' => 'test']);
     expect(cnxCanaux($c['id']))->toBe(['appel', 'email']);
-    DB::table('commerciaux_collectes_oppositions')->insert(['workspace_id' => $c['workspace_id'], 'commercial_id' => $c['id'], 'canal' => 'appel', 'source' => 'test']);
+    DB::table('commerciaux_collectes_oppositions_canaux')->insert(['workspace_id' => $c['workspace_id'], 'commercial_id' => $c['id'], 'canal' => 'appel', 'source' => 'test']);
     expect(cnxCanaux($c['id']))->toBe(['email'])
         ->and(DB::table('commerciaux_collectes')->where('id', $c['id'])->value('telephone'))->toBe('+33612345680');
-    expect(cnxRefuse(fn () => DB::table('commerciaux_collectes_oppositions')->insert(['workspace_id' => $c['workspace_id'], 'commercial_id' => $c['id'], 'canal' => 'sms', 'source' => 'test'])))->toBe('23505')
-        ->and(cnxRefuse(fn () => DB::table('commerciaux_collectes_oppositions')->insert(['workspace_id' => $c['workspace_id'], 'commercial_id' => $c['id'], 'canal' => 'fax', 'source' => 'test'])))->toBe('23514');
+    expect(cnxRefuse(fn () => DB::table('commerciaux_collectes_oppositions_canaux')->insert(['workspace_id' => $c['workspace_id'], 'commercial_id' => $c['id'], 'canal' => 'sms', 'source' => 'test'])))->toBe('23505')
+        ->and(cnxRefuse(fn () => DB::table('commerciaux_collectes_oppositions_canaux')->insert(['workspace_id' => $c['workspace_id'], 'commercial_id' => $c['id'], 'canal' => 'fax', 'source' => 'test'])))->toBe('23514');
 });
 
 test('V2-47 et V2-48 : tables en ajout seul, RLS forcée, droits du rôle applicatif', function () {
     $c = cnxCommercial(['telephone' => '+33612345681']);
-    DB::table('commerciaux_collectes_oppositions')->insert(['workspace_id' => $c['workspace_id'], 'commercial_id' => $c['id'], 'canal' => 'email', 'source' => 'test']);
+    DB::table('commerciaux_collectes_oppositions_canaux')->insert(['workspace_id' => $c['workspace_id'], 'commercial_id' => $c['id'], 'canal' => 'email', 'source' => 'test']);
     DB::table('commerciaux_collectes_bases')->insert(['workspace_id' => $c['workspace_id'], 'commercial_id' => $c['id'], 'canal' => 'appel', 'base_legale' => 'interet_legitime_b2b']);
     $app = (string) config('database.connections.pgsql_app.username');
-    foreach (['commerciaux_collectes_oppositions', 'commerciaux_collectes_bases'] as $t) {
+    foreach (['commerciaux_collectes_oppositions_canaux', 'commerciaux_collectes_bases'] as $t) {
         $r = DB::selectOne('SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = to_regclass(?)', ['public.' . $t]);
         expect((bool) $r->relrowsecurity)->toBeTrue($t)->and((bool) $r->relforcerowsecurity)->toBeTrue($t);
         foreach (['INSERT' => true, 'SELECT' => true, 'UPDATE' => false, 'DELETE' => false, 'TRUNCATE' => false] as $droit => $ok) {
@@ -110,7 +110,7 @@ test('rôle applicatif : une opposition insérée sous RLS recalcule le commerci
     try {
         WorkspaceContext::set($c['workspace_id']);
         DB::statement('SET LOCAL ROLE "' . str_replace('"', '""', (string) config('database.connections.pgsql_app.username')) . '"');
-        DB::table('commerciaux_collectes_oppositions')->insert(['workspace_id' => $c['workspace_id'], 'commercial_id' => $c['id'], 'canal' => 'sms', 'source' => 'test']);
+        DB::table('commerciaux_collectes_oppositions_canaux')->insert(['workspace_id' => $c['workspace_id'], 'commercial_id' => $c['id'], 'canal' => 'sms', 'source' => 'test']);
         expect(cnxCanaux($c['id']))->toBe(['appel']);
     } finally {
         DB::rollBack();

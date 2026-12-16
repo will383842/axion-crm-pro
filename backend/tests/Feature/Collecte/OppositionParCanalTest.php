@@ -86,10 +86,10 @@ test('ingestion : les canaux opposés sont enregistrés, retirés de canaux_disp
     expect($poses)->toBe(['appel', 'sms'])
         ->and(opcCanaux($id))->toBe('{email}')
         ->and(DB::table('commerciaux_collectes')->where('id', $id)->value('telephone'))->toBe('+33612345694')
-        ->and(DB::table('commerciaux_collectes_oppositions')->where('commercial_id', $id)->count())->toBe(2);
+        ->and(DB::table('commerciaux_collectes_oppositions_canaux')->where('commercial_id', $id)->count())->toBe(2);
     // rejeu : aucune ligne de plus
     expect($o->appliquerALIngestion($ws, $id, 'e@societe.exemple.test', '+33612345694'))->toBe(['appel', 'sms'])
-        ->and(DB::table('commerciaux_collectes_oppositions')->where('commercial_id', $id)->count())->toBe(2);
+        ->and(DB::table('commerciaux_collectes_oppositions_canaux')->where('commercial_id', $id)->count())->toBe(2);
 });
 
 test('une opposition déjà posée sur la fiche reste vraie même sans registre', function () {
@@ -107,4 +107,24 @@ test('cloisonnement : l\'opposition d\'un espace ne touche pas l\'autre', functi
     [$wsB] = opcEspace();
     (new OppositionParCanal)->inscrireTelephone($wsA, '+33612345696', 'm', 'test');
     expect((new OppositionParCanal)->canauxOpposes($wsB, null, '+33612345696'))->toBe([]);
+});
+
+test('une fiche opposée ou effacée n\'a aucun canal et reste fermée à l\'ingestion', function () {
+    [$ws, $site] = opcEspace();
+    $o = new OppositionParCanal;
+    $oppose = opcCommercial($ws, $site, ['telephone' => '+33612345697', 'email_empreinte' => hash('sha256', 'f@societe.exemple.test')]);
+    expect(opcCanaux($oppose))->toBe('{appel,email,sms}');
+    DB::table('commerciaux_collectes')->where('id', $oppose)->update(['oppose_le' => now()]);
+    expect(opcCanaux($oppose))->toBe('{}')
+        ->and($o->canauxOpposes($ws, null, null, $oppose))->toBe(['appel', 'email', 'sms']);
+
+    $efface = opcCommercial($ws, $site, ['telephone' => '+33612345698']);
+    DB::table('commerciaux_collectes')->where('id', $efface)->update(['efface_le' => now(), 'telephone' => null]);
+    expect($o->canauxOpposes($ws, null, null, $efface))->toBe(['appel', 'email', 'sms']);
+    // une opposition par canal sur une fiche effacée ne casse pas la garde d'effacement
+    $o->enregistrer($ws, $efface, 'sms', 'demande_personne');
+    expect(DB::table('commerciaux_collectes_oppositions_canaux')->where('commercial_id', $efface)->count())->toBe(1);
+
+    // un numéro déjà opposé (registre d'empreintes) ferme appel et sms même sur une nouvelle fiche
+    expect($o->canauxOpposes($ws, null, '+33612345697'))->toBe(['appel', 'sms']);
 });

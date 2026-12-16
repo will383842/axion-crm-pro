@@ -22,7 +22,7 @@ class CommandeCollecteFactice extends Command
 {
     use JournaliseLePassage;
 
-    protected $signature = 'test:collecte-factice {espace} {systeme} {--casse} {--dedup=}';
+    protected $signature = 'test:collecte-factice {espace} {systeme} {--casse} {--dedup=} {--panne-journal}';
 
     protected $description = 'Commande factice (tests V1-21)';
 
@@ -41,6 +41,9 @@ class CommandeCollecteFactice extends Command
                 $compteurs['contact'] = 'jean@exemple.test';   // texte : écarté
                 $compteurs['Mauvaise Clé'] = 3;                 // clé non technique : écartée
                 $compteurs['liste'] = [1, 2];                   // non scalaire : écarté
+                if ($this->option('panne-journal')) {
+                    DB::statement('ALTER TABLE collecte_passages RENAME TO collecte_passages_hs');
+                }
                 if ($this->option('casse')) {
                     throw new RuntimeException('échec pour jean@exemple.test');
                 }
@@ -135,4 +138,21 @@ test('le journal ne se purge pas : le passage reste après sa clôture', functio
     Artisan::call('test:collecte-factice', ['espace' => $ws, 'systeme' => 'presse']);
     WorkspaceContext::set($ws);
     expect(fn () => DB::table('collecte_passages')->where('workspace_id', $ws)->delete())->toThrow(QueryException::class);
+});
+
+test('une panne du journal à l ouverture ne bloque pas la collecte (transaction englobante comprise)', function () {
+    $ws = jlpEspace();
+    DB::statement('ALTER TABLE collecte_passages RENAME TO collecte_passages_hs');
+    $code = DB::transaction(fn () => Artisan::call('test:collecte-factice', ['espace' => $ws, 'systeme' => 'presse']));
+    expect($code)->toBe(0)->and(CommandeCollecteFactice::$dernierId)->not->toBe('');
+});
+
+test('une panne du journal à la clôture ne fait pas échouer une collecte réussie', function () {
+    $ws = jlpEspace();
+    expect(DB::transaction(fn () => Artisan::call('test:collecte-factice', ['espace' => $ws, 'systeme' => 'presse', '--panne-journal' => true])))->toBe(0);
+});
+
+test('une panne du journal à la clôture ne masque pas l exception d origine', function () {
+    $ws = jlpEspace();
+    expect(fn () => DB::transaction(fn () => Artisan::call('test:collecte-factice', ['espace' => $ws, 'systeme' => 'presse', '--panne-journal' => true, '--casse' => true])))->toThrow(RuntimeException::class, 'échec pour');
 });

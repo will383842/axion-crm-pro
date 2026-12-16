@@ -138,10 +138,13 @@ test('--dry-run : passage en mode essai ; sans --dry-run : mode réel ; --apply 
     Artisan::call('crm:enrichir-opco');
     Artisan::call('crm:pharmacies:contacts-osm');                    // --apply absent : essai à blanc
     Artisan::call('crm:pharmacies:contacts-osm', ['--apply' => true]);
+    Artisan::call('crm:presse:classer-medias');                      // --appliquer absent : essai à blanc
+    Artisan::call('crm:presse:verifier-sites');                      // idem
     $modes = jcLignes($ws)->reject(fn ($x) => in_array($x->id, $avant, true))->groupBy('systeme')->map(fn ($g) => $g->pluck('mode')->sort()->values()->all())->all();
     expect($modes['opco'])->toBe(['reel'])
         ->and($modes['insee_sirene'])->toBe(['essai'])
-        ->and($modes['pharmacies'])->toBe(['essai', 'essai', 'reel']);
+        ->and($modes['pharmacies'])->toBe(['essai', 'essai', 'reel'])
+        ->and($modes['presse'])->toBe(['essai', 'essai']);
 });
 
 test('une panne de journalisation ne change ni le code de sortie, ni la sortie, ni l exception', function () {

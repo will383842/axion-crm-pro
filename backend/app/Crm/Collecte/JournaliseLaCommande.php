@@ -27,7 +27,7 @@ use Throwable;
  *   SAVEPOINT pour ne pas empoisonner une transaction englobante.
  * - Issue : code de sortie 0 = « reussi » ; autre code = « echec » (motif « code de sortie N ») ; exception =
  *   « echec » (motif = CLASSE de l'exception, jamais son message), puis l'exception repart.
- * - Mode « essai » pour un `--dry-run`, ou si la commande a une option `--apply` non donnée (essai à blanc par
+ * - Mode « essai » pour un `--dry-run`, ou si la commande a une option `--apply` / `--appliquer` non donnée (essai à blanc par
  *   défaut) ; sinon « reel ». Déclencheur : « commande ».
  * - Espace : `--workspace` s'il existe, sinon l'espace de prospection ; sans espace, pas de ligne (la colonne est
  *   obligatoire) et la collecte part normalement.
@@ -130,22 +130,7 @@ trait JournaliseLaCommande
      */
     private static function ecritureIsolee(string $espace, callable $ecriture): void
     {
-        WorkspaceContext::run($espace, function () use ($ecriture): void {
-            if (DB::transactionLevel() === 0) {
-                $ecriture();
-
-                return;
-            }
-            DB::unprepared('SAVEPOINT journal_collecte');
-            try {
-                $ecriture();
-                DB::unprepared('RELEASE SAVEPOINT journal_collecte');
-            } catch (Throwable $e) {
-                DB::unprepared('ROLLBACK TO SAVEPOINT journal_collecte');
-
-                throw $e;
-            }
-        });
+        WorkspaceContext::run($espace, fn () => self::ecritureSousSavepoint($ecriture));
     }
 
     private function passageEnEssai(InputInterface $input): bool
@@ -154,6 +139,12 @@ trait JournaliseLaCommande
             return true;
         }
 
-        return $input->hasOption('apply') && ! (bool) $input->getOption('apply');
+        foreach (['apply', 'appliquer'] as $option) {
+            if ($input->hasOption($option) && ! (bool) $input->getOption($option)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

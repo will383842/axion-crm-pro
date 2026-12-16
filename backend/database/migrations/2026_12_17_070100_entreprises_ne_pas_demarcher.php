@@ -15,9 +15,10 @@ use Illuminate\Support\Facades\DB;
  *   ré-exclure produit trois fois la même empreinte pour la première et la troisième ligne, et la troisième doit s'écrire.
  *   Un rejeu n'écrit rien de plus parce que la dernière ligne connue du même (SIREN, SIRET) porte déjà la même `fin_le`
  *   (voir `NePasDemarcher::recevoir`), pas à cause d'une contrainte d'unicité.
- * - RLS forcée : ÉCRITURE cantonnée à son espace (policy habituelle). LECTURE commune à tous les espaces (policy SELECT
- *   seule) : la liste exclut pour tous les espaces, sans ouvrir aucune écriture hors du sien. Le rôle applicatif n'a que
- *   SELECT et INSERT.
+ * - RLS forcée : ÉCRITURE cantonnée à son espace (policy habituelle). LECTURE directe cantonnée à son espace aussi ; la
+ *   liste exclut pour tous les espaces par la fonction SECURITY DEFINER `ne_pas_demarcher_exclues(text[], date)`, qui ne
+ *   rend que des SIREN (jamais de ligne, de SIRET ni de date). Le rôle applicatif a SELECT et INSERT sur la table, et
+ *   EXECUTE sur la fonction.
  */
 return new class extends Migration
 {
@@ -47,9 +48,24 @@ return new class extends Migration
         DB::statement("CREATE POLICY entreprises_ne_pas_demarcher_workspace_isolation ON entreprises_ne_pas_demarcher FOR ALL
             USING (workspace_id::TEXT = NULLIF(current_setting('app.current_workspace_id', true), ''))
             WITH CHECK (workspace_id::TEXT = NULLIF(current_setting('app.current_workspace_id', true), ''))");
-        // Lecture commune (la liste vaut pour tous les espaces) ; les policies se cumulent (OU) : l'écriture reste celle ci-dessus.
+        // PAS de policy de lecture commune (USING (true)) : elle ouvrirait la table entière à tous les espaces et casserait
+        // l'étanchéité. La lecture commune passe par la fonction SECURITY DEFINER ci-dessous, qui ne rend que des SIREN.
         DB::statement('DROP POLICY IF EXISTS entreprises_ne_pas_demarcher_lecture_commune ON entreprises_ne_pas_demarcher');
-        DB::statement('CREATE POLICY entreprises_ne_pas_demarcher_lecture_commune ON entreprises_ne_pas_demarcher FOR SELECT USING (true)');
+        DB::statement(<<<'SQL'
+            CREATE OR REPLACE FUNCTION ne_pas_demarcher_exclues(sirens text[], jour date)
+            RETURNS SETOF text
+            LANGUAGE sql STABLE SECURITY DEFINER
+            SET search_path = public
+            AS $$
+                SELECT DISTINCT d.siren::text FROM (
+                    SELECT DISTINCT ON (n.siren, COALESCE(n.siret, '')) n.siren, n.fin_le
+                      FROM public.entreprises_ne_pas_demarcher n
+                     WHERE n.siren = ANY(sirens)
+                     ORDER BY n.siren, COALESCE(n.siret, ''), n.recu_le DESC, n.id DESC
+                ) d WHERE d.fin_le IS NULL OR d.fin_le >= jour
+            $$
+            SQL);
+        DB::statement('REVOKE ALL ON FUNCTION ne_pas_demarcher_exclues(text[], date) FROM PUBLIC');
         DB::statement("COMMENT ON TABLE entreprises_ne_pas_demarcher IS 'Entreprises à ne pas démarcher (liste reçue, sans motif), ajout seul (UPDATE/DELETE/TRUNCATE refusés).'");
 
         $roleApplicatif = (string) config('database.connections.pgsql_app.username', 'axion_app');
@@ -57,6 +73,7 @@ return new class extends Migration
             $role = '"' . str_replace('"', '""', $roleApplicatif) . '"';
             DB::statement('REVOKE ALL ON public.entreprises_ne_pas_demarcher FROM ' . $role);
             DB::statement('GRANT SELECT, INSERT ON public.entreprises_ne_pas_demarcher TO ' . $role);
+            DB::statement('GRANT EXECUTE ON FUNCTION public.ne_pas_demarcher_exclues(text[], date) TO ' . $role);
         }
     }
 

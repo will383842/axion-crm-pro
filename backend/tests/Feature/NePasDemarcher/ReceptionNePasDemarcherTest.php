@@ -91,7 +91,7 @@ test('V2-38 la table est en ajout seul (UPDATE, DELETE, TRUNCATE refusés) et n\
     expect($colonnes)->not->toContain('motif')->and(npdLignes($this->ws))->toBe(1);
 });
 
-test('V2-38 RLS : la lecture est commune à tous les espaces, l\'écriture reste cantonnée à son espace', function () {
+test('V2-38 RLS : lecture directe depuis un autre espace = 0 ligne, mais la fonction exclut ; écriture cantonnée', function () {
     npdAppel('{"entreprises":[{"siren":"123456782"}]}')->assertOk();
     $autre = (string) Str::uuid();
     DB::table('workspaces')->insert(['id' => $autre, 'name' => 'Autre', 'slug' => 'autre-' . substr($autre, 0, 8), 'created_at' => now(), 'updated_at' => now()]);
@@ -101,8 +101,10 @@ test('V2-38 RLS : la lecture est commune à tous les espaces, l\'écriture reste
     DB::transaction(function () use ($autre, $role, $ligne) {
         WorkspaceContext::set($autre);
         DB::statement('SET LOCAL ROLE ' . $role);
-        // Lecture commune : l'autre espace voit la ligne reçue dans l'espace métier.
-        expect(DB::table('entreprises_ne_pas_demarcher')->count())->toBe(1);
+        // Lecture directe : l'autre espace ne voit aucune ligne de l'espace métier.
+        expect(DB::table('entreprises_ne_pas_demarcher')->count())->toBe(0);
+        // La fonction SECURITY DEFINER exclut quand même, et ne rend que des SIREN.
+        expect(array_map(static fn ($r) => trim((string) $r->siren), DB::select('SELECT ne_pas_demarcher_exclues(ARRAY[?, ?]::text[], ?::date) AS siren', ['123456782', '999999999', gmdate('Y-m-d')])))->toBe(['123456782']);
         // Écriture : seulement dans son propre espace. Dans l'espace métier, refusée par la RLS.
         DB::statement('SAVEPOINT ecriture');
         expect(fn () => DB::table('entreprises_ne_pas_demarcher')->insert($ligne + ['workspace_id' => $this->ws]))->toThrow(QueryException::class);

@@ -63,7 +63,7 @@ final class NePasDemarcher
 
     /**
      * Parmi ces SIREN, ceux à ne pas démarcher AUJOURD'HUI, TOUS espaces confondus : la liste vaut pour chaque espace
-     * (lecture commune de la table, sans aucune écriture hors de son espace). `$workspaceId` est le contexte de l'appelant,
+     * (par la fonction SECURITY DEFINER `ne_pas_demarcher_exclues`, qui ne rend que des SIREN ; la table reste cloisonnée). `$workspaceId` est le contexte de l'appelant,
      * conservé pour la signature : la lecture ne filtre plus dessus. La garde doit fermer, pas ouvrir : l'appelant laisse
      * remonter l'exception.
      *
@@ -79,15 +79,7 @@ final class NePasDemarcher
         $jour = $aujourdhui ?? gmdate('Y-m-d');
         $liste = '{' . implode(',', array_map('trim', $sirens)) . '}';
         $sortie = [];
-        foreach (DB::select(
-            "SELECT DISTINCT siren FROM (
-                SELECT DISTINCT ON (siren, COALESCE(siret, '')) siren, fin_le
-                  FROM entreprises_ne_pas_demarcher
-                 WHERE siren = ANY(?::text[])
-                 ORDER BY siren, COALESCE(siret, ''), recu_le DESC, id DESC
-             ) d WHERE fin_le IS NULL OR fin_le >= ?::date",
-            [$liste, $jour],
-        ) as $r) {
+        foreach (DB::select('SELECT ne_pas_demarcher_exclues(?::text[], ?::date) AS siren', [$liste, $jour]) as $r) {
             $sortie[trim((string) $r->siren)] = true;
         }
 

@@ -184,6 +184,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_16_000200_commerciaux_collectes.php',
     // Filet modifié : pourquoi — V2-10 : portée « telephone » du registre d'opposition (contraintes élargies, ajout seul intact) ; le retirer rejetterait des oppositions déjà inscrites ; down() inerte, up() rejouable.
     '2026_12_17_040100_envoi_oppositions_registre_telephone.php',
+    // Filet modifié : pourquoi — V2-46/47/48 : canaux, oppositions et bases légales par canal des commerciaux collectés (ajout seul) ; les retirer effacerait des oppositions ; down() inerte, up() rejouable.
+    '2026_12_17_040200_commerciaux_collectes_canaux.php',
     // Filet modifié : pourquoi — V1-40 : journal par site des réglages (UPDATE/DELETE/TRUNCATE refusés) ; le retirer effacerait l'historique des réglages ; down() inerte, up() rejouable.
     '2026_12_16_000100_collecte_sites_journal.php',
     // Filet modifié : pourquoi — PONT-LINKEDIN PL-M0B : plafonds et arrêt de la voie S en ajout seul ; les retirer effacerait l'historique des arrêts ; down() inerte, up() rejouable.

@@ -30,6 +30,7 @@ const espion = http.get(api('/companies/export'), ({ request }) => {
 });
 // Les deux écrans appellent ces routes, que d'autres lots du faux serveur remplissent.
 const voisins = [
+  http.get(api('/auth/me'), () => HttpResponse.json({ roles: ['owner'] })),
   http.get(api('/tags'), () => HttpResponse.json({ data: [] })),
   http.get(api('/listes-manuelles'), () => HttpResponse.json({ data: [] })),
 ];

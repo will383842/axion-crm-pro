@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui';
-import { messageApiLisible } from '@/lib/api';
+import { api, messageApiLisible } from '@/lib/api';
+import { PERMISSION_MODIFIER_ENTREPRISES, PERMISSION_SUPPRIMER_ENTREPRISES, permissionsDe } from '@/features/origines/droits';
 import type { Filter } from '../filtresUrl';
 import {
   CLE_VUES,
@@ -22,6 +23,16 @@ const CHAMP =
 /** Choisir une vue enregistrée, ou enregistrer les filtres du moment. */
 export function VuesSauvegardees({ filtre, onAppliquer }: { filtre: Filter; onAppliquer: (f: Filter) => void }) {
   const qc = useQueryClient();
+  // Le serveur reste l'autorité (403) : l'écran ne montre que les gestes permis. Droits inconnus = rien proposé.
+  const moi = useQuery({
+    queryKey: ['auth', 'me'],
+    queryFn: async () => (await api.get<{ roles?: string[]; permissions?: string[] }>('/auth/me')).data,
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+  const droits = permissionsDe(moi.data);
+  const peutModifier = droits.has(PERMISSION_MODIFIER_ENTREPRISES);
+  const peutSupprimer = droits.has(PERMISSION_SUPPRIMER_ENTREPRISES);
   const [formulaire, setFormulaire] = useState(false);
   const [nom, setNom] = useState('');
   const vues = useQuery({ queryKey: CLE_VUES, queryFn: chargerVues });
@@ -100,6 +111,8 @@ export function VuesSauvegardees({ filtre, onAppliquer }: { filtre: Filter; onAp
             <LigneVue
               key={v.id}
               vue={v}
+              peutModifier={peutModifier}
+              peutSupprimer={peutSupprimer}
               onRenommer={(n) => renommer.mutate({ id: v.id, nom: n })}
               onParDefaut={() => parDefaut.mutate({ id: v.id, valeur: !v.is_default })}
               onSupprimer={() => supprimer.mutate(v.id)}
@@ -131,22 +144,26 @@ export function VuesSauvegardees({ filtre, onAppliquer }: { filtre: Filter; onAp
             Annuler
           </Button>
         </form>
-      ) : (
+      ) : peutModifier ? (
         <Button variant="ghost" size="md" onClick={() => setFormulaire(true)}>
           Enregistrer cette vue
         </Button>
-      )}
+      ) : null}
     </div>
   );
 }
 
 function LigneVue({
   vue,
+  peutModifier,
+  peutSupprimer,
   onRenommer,
   onParDefaut,
   onSupprimer,
 }: {
   vue: VueSauvegardee;
+  peutModifier: boolean;
+  peutSupprimer: boolean;
   onRenommer: (nom: string) => void;
   onParDefaut: () => void;
   onSupprimer: () => void;
@@ -184,15 +201,21 @@ function LigneVue({
       )}
       {!edition ? (
         <>
-          <Button variant="ghost" size="md" onClick={() => setEdition(true)} aria-label={`Renommer la vue ${vue.name}`}>
-            Renommer
-          </Button>
-          <Button variant="ghost" size="md" onClick={onParDefaut} aria-label={`${vue.is_default ? 'Retirer' : 'Mettre'} la vue ${vue.name} par défaut`}>
-            {vue.is_default ? 'Retirer le défaut' : 'Par défaut'}
-          </Button>
-          <Button variant="ghost" size="md" onClick={onSupprimer} aria-label={`Supprimer la vue ${vue.name}`}>
-            Supprimer
-          </Button>
+          {peutModifier ? (
+            <>
+              <Button variant="ghost" size="md" onClick={() => setEdition(true)} aria-label={`Renommer la vue ${vue.name}`}>
+                Renommer
+              </Button>
+              <Button variant="ghost" size="md" onClick={onParDefaut} aria-label={`${vue.is_default ? 'Retirer' : 'Mettre'} la vue ${vue.name} par défaut`}>
+                {vue.is_default ? 'Retirer le défaut' : 'Par défaut'}
+              </Button>
+            </>
+          ) : null}
+          {peutSupprimer ? (
+            <Button variant="ghost" size="md" onClick={onSupprimer} aria-label={`Supprimer la vue ${vue.name}`}>
+              Supprimer
+            </Button>
+          ) : null}
         </>
       ) : null}
     </li>

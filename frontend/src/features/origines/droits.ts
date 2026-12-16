@@ -26,11 +26,15 @@ export const PERMISSION_RGPD_PII = 'rgpd.view_pii';
 export const PERMISSION_GERER_UTILISATEURS = 'users.manage';
 /** Réactiver une boîte d'envoi : owner seul (semeur : `workspaces.manage`). */
 export const PERMISSION_GERER_ESPACE = 'workspaces.manage';
+/** Créer, renommer, changer le défaut d'une vue enregistrée : owner, admin, operator (route `companies.update`). */
+export const PERMISSION_MODIFIER_ENTREPRISES = 'companies.update';
+/** Supprimer une vue enregistrée : owner et admin (route `companies.delete`). */
+export const PERMISSION_SUPPRIMER_ENTREPRISES = 'companies.delete';
 
 const PAR_ROLE: Record<string, string[]> = {
-  owner: [PERMISSION_PII, PERMISSION_EXPORT, PERMISSION_TRAITER, PERMISSION_RGPD_PII, PERMISSION_GERER_UTILISATEURS, PERMISSION_GERER_ESPACE],
-  admin: [PERMISSION_PII, PERMISSION_EXPORT, PERMISSION_RGPD_PII, PERMISSION_GERER_UTILISATEURS],
-  operator: [PERMISSION_PII, PERMISSION_EXPORT],
+  owner: [PERMISSION_PII, PERMISSION_EXPORT, PERMISSION_TRAITER, PERMISSION_RGPD_PII, PERMISSION_GERER_UTILISATEURS, PERMISSION_GERER_ESPACE, PERMISSION_MODIFIER_ENTREPRISES, PERMISSION_SUPPRIMER_ENTREPRISES],
+  admin: [PERMISSION_PII, PERMISSION_EXPORT, PERMISSION_RGPD_PII, PERMISSION_GERER_UTILISATEURS, PERMISSION_MODIFIER_ENTREPRISES, PERMISSION_SUPPRIMER_ENTREPRISES],
+  operator: [PERMISSION_PII, PERMISSION_EXPORT, PERMISSION_MODIFIER_ENTREPRISES],
   viewer: [],
 };
 

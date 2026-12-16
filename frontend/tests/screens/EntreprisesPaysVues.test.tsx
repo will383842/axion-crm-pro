@@ -83,6 +83,7 @@ describe('écran Entreprises — mes vues enregistrées', () => {
         compagnies.handler,
         getJson('/referentiels/geo', GEO),
         getJson('/companies/pays', PAYS),
+        getJson('/auth/me', { roles: ['owner'] }),
         getJson('/saved-views', VUES),
         ...extra,
       ],
@@ -95,7 +96,7 @@ describe('écran Entreprises — mes vues enregistrées', () => {
     await renderScreen(<CompaniesListPage />, {
       path: '/companies',
       url: '/companies',
-      handlers: [compagnies.handler, getJson('/referentiels/geo', GEO), getJson('/saved-views', { data: [] })],
+      handlers: [compagnies.handler, getJson('/referentiels/geo', GEO), getJson('/auth/me', { roles: ['owner'] }), getJson('/saved-views', { data: [] })],
     });
     await screen.findByRole('button', { name: 'Enregistrer cette vue' });
     expect(screen.queryByRole('button', { name: 'Gérer mes vues' })).toBeNull();
@@ -153,5 +154,23 @@ describe('écran Entreprises — mes vues enregistrées', () => {
     ]);
     await userEvent.click(screen.getByRole('button', { name: 'Supprimer la vue Belges' }));
     await waitFor(() => expect(appels).toEqual(['/api/v1/saved-views/1']));
+  });
+
+  it.each([
+    ['viewer', { enregistrer: false, renommer: false, supprimer: false }],
+    ['operator', { enregistrer: true, renommer: true, supprimer: false }],
+    ['admin', { enregistrer: true, renommer: true, supprimer: true }],
+  ])('rôle %s : chaque bouton n’apparaît que pour qui a le droit', async (role, attendu) => {
+    const compagnies = recordGet('/companies', PAGE_VIDE);
+    await renderScreen(<CompaniesListPage />, {
+      path: '/companies',
+      url: '/companies',
+      handlers: [compagnies.handler, getJson('/referentiels/geo', GEO), getJson('/companies/pays', PAYS), getJson('/auth/me', { roles: [role] }), getJson('/saved-views', VUES)],
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Gérer mes vues' }));
+    const present = (nom: string) => screen.queryByRole('button', { name: nom }) !== null;
+    await waitFor(() => expect(present('Enregistrer cette vue')).toBe(attendu.enregistrer));
+    expect(present('Renommer la vue Belges')).toBe(attendu.renommer);
+    expect(present('Supprimer la vue Belges')).toBe(attendu.supprimer);
   });
 });

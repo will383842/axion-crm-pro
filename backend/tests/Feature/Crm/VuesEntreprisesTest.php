@@ -85,6 +85,13 @@ test('nom en double : 409, à la création comme au renommage', function () {
     expect(DB::table('saved_views')->where('user_id', $this->moi->id)->count())->toBe(2);
 });
 
+test('le message du 409 est en français, sans le code technique de l\'entité', function () {
+    vuesCreer($this, $this->moi, 'Doublon')->assertCreated();
+    $message = (string) vuesCreer($this, $this->moi, 'Doublon')->assertStatus(409)->json('message');
+
+    expect($message)->toContain('les entreprises')->and($message)->not->toContain('companies');
+});
+
 test('le même nom chez deux utilisateurs n\'est pas un doublon', function () {
     vuesCreer($this, $this->moi, 'Commun')->assertCreated();
     vuesCreer($this, $this->collegue, 'Commun')->assertCreated();

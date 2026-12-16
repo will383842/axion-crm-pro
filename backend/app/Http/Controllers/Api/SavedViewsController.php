@@ -352,7 +352,12 @@ class SavedViewsController extends ApiController
         if ($requete->exists()) {
             // V1-31 : 409 (conflit), pas 422 — le corps est bien formé, c'est
             // l'état qui s'y oppose. L'écran lit `message` et le montre tel quel.
-            abort(409, "Une vue « {$nom} » existe déjà pour « {$entite} ».");
+            $libelle = match ($entite) {
+                'companies' => 'les entreprises',
+                'contacts' => 'les contacts',
+                default => 'cet écran',
+            };
+            abort(409, "Une vue « {$nom} » existe déjà pour {$libelle}.");
         }
     }
 

@@ -96,6 +96,16 @@ export const handlers: HttpHandler[] = [
     });
   }),
 
+  // Pays présents (filtre « Pays »). DOIT rester AVANT `/companies/:id`, sinon « pays » est pris pour un identifiant (404).
+  http.get(api('/companies/pays'), async () => {
+    await delai();
+    demoDb.etendre('technique', (alea) => genererTechniqueDemo(alea));
+    const roumanie = demoDb.zone<LigneRoumanie>('technique', 'roumanie').tous().length;
+    const pays = [{ code: 'FR', count: demoDb.entreprises.tous().length }];
+    if (roumanie > 0) pays.push({ code: 'RO', count: roumanie });
+    return HttpResponse.json({ data: pays });
+  }),
+
   http.get(api('/companies/stats'), async () => {
     await delai();
     const toutes = demoDb.entreprises.tous();

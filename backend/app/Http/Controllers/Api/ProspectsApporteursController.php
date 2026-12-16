@@ -99,6 +99,10 @@ class ProspectsApporteursController extends ApiController
         try {
             return DB::transaction(function () use ($espace, $prospect, $maj, $r) {
                 DB::table('commerciaux_collectes')->where('workspace_id', $espace)->where('id', $prospect)->update($maj);
+                // Un numéro déjà opposé (opt_out, registre d'envoi) ferme tout de suite appel et sms sur la fiche.
+                if (array_key_exists('telephone', $maj) && $maj['telephone'] !== null) {
+                    (new OppositionParCanal)->appliquerALIngestion($espace, $prospect, null, $maj['telephone']);
+                }
                 $this->journal($espace, $r, 'PROSPECT_APPORTEUR_CORRIGE', $prospect, array_keys($maj));
 
                 return response()->json(['data' => $this->ficheOu404($espace, $prospect)]);

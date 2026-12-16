@@ -34,7 +34,8 @@ import { Breadcrumbs, type Crumb } from '@/components/ui';
 const LABELS: Record<string, string> = {
   // Lot 2 UX (02/10/2026) — mêmes mots que la barre latérale, partout.
   '/': 'Accueil',
-  // À traiter
+  // À traiter (V1-30 : un écran à onglets ; les anciennes adresses redirigent mais gardent leur mot)
+  '/a-traiter': 'À traiter',
   '/doublons': 'Doublons à vérifier',
   '/console/arbitrage': 'Personnes à rattacher',
   '/console/propositions': 'Propositions à valider',

@@ -13,6 +13,9 @@
  * Filet modifié : pourquoi — V1-28, menu intermédiaire (équipe du 16/12, 13-DECISIONS § 3.2) : libellés en français simple
  * (Accueil, Segments, Passages, Collectes d’entreprises, Envois et retombées, État des serveurs du CRM) ; adresses inchangées.
  *
+ * Filet modifié : pourquoi — V1-34 : « /scraper-runs » (Passages) devient « /collecte/passages », et V1-32 ajoute « /collecte »
+ * (Vue d’ensemble). L’ancienne adresse redirige (testée). Voulu.
+ *
  * Retirer ou renommer une entrée fait rougir ; en AJOUTER est permis (le lot
  * DM0-COQ ajoutera le sélecteur de produit sans toucher aux entrées du CRM).
  */
@@ -37,7 +40,7 @@ const ENTREES_ATTENDUES: [string, string][] = [
   ['/llm/proxy-providers', 'Serveurs relais'], ['/llm/rotations', 'Rotation des accès'],
   ['/llm/router', 'Moteurs d’IA'], ['/media', 'Médias'], ['/presse/envois', 'Envois et retombées'],
   ['/rgpd/ai-act', 'Registre de l’IA'], ['/rgpd/requests', 'Demandes RGPD'],
-  ['/scraper-runs', 'Passages'], ['/settings', 'Paramètres'], ['/tags', 'Étiquettes'],
+  ['/collecte', 'Vue d’ensemble'], ['/collecte/passages', 'Passages'], ['/settings', 'Paramètres'], ['/tags', 'Étiquettes'],
   ['/users', 'Utilisateurs'],
 ];
 

@@ -51,6 +51,7 @@ import {
   UserX,
   Handshake,
   History,
+  Gauge,
 } from 'lucide-react';
 import { cn, Tooltip } from '@/components/ui';
 import { fileLinkedinDisponible } from './useDrapeauxMenu';
@@ -145,7 +146,7 @@ export const ICONES: Record<string, typeof LayoutDashboard> = {
   accueil: LayoutDashboard, taches: ListChecks, affaires: Briefcase, doublons: CopyCheck, arbitrage: Scale,
   propositions: Inbox, effacements: UserX, entreprises: Building2, contacts: Users2, 'contacts-ancien': UsersIcon,
   lettre: Mail, origines: Compass, candidats: GraduationCap, apporteurs: Handshake, collectes: Megaphone,
-  carte: MapIcon, passages: History, segments: Target, listes: List, linkedin: Linkedin, medias: Newspaper,
+  carte: MapIcon, 'vue-ensemble': Gauge, passages: History, segments: Target, listes: List, linkedin: Linkedin, medias: Newspaper,
   journalistes: Mic, envois: Send, federations: Landmark, evenements: CalendarDays, parametres: SettingsIcon,
   utilisateurs: UserCog, etiquettes: Hash, rgpd: ShieldCheck, sante: Activity, moteurs: Bot, relais: Network,
   rotation: RotateCw, 'registre-ia': FileText, journal: ScrollText,
@@ -259,7 +260,7 @@ export function Sidebar({ collapsed, onToggleCollapse, pleineLargeur = false }: 
   // La section de la page courante est TOUJOURS ouverte à l'arrivée : arriver sur un écran dont l'entrée de
   // menu est repliée donnerait l'impression d'avoir quitté l'application.
   const sectionDeLaPage = sections.find((s) =>
-    s.items.some((i) => (i.to === '/' ? router === '/' : router === i.to || router.startsWith(`${i.to}/`))),
+    s.items.some((i) => entreeActive(i.to, router)),
   );
   const departOuvertes = (): ReadonlySet<string> =>
     new Set([...sections.filter((s) => s.repliee !== true).map((s) => s.id), ...(sectionDeLaPage ? [sectionDeLaPage.id] : [])]);
@@ -492,6 +493,16 @@ function NavSectionBlock({
   );
 }
 
+/**
+ * Entrée active : '/' et '/collecte' en correspondance EXACTE (« Vue d'ensemble » ne doit pas rester allumée sur
+ * `/collecte/passages`, qui a sa propre entrée ; en revanche elle reste allumée sur `/collecte/systemes/*`, qui n'a pas d'entrée) ; les autres : exacte ou sous-chemin.
+ */
+export function entreeActive(to: string, chemin: string): boolean {
+  if (to === '/collecte') return chemin === to || chemin === '/collecte/systemes' || chemin.startsWith('/collecte/systemes/');
+  if (to === '/') return chemin === to;
+  return chemin === to || chemin.startsWith(`${to}/`);
+}
+
 function SidebarNavLink({
   item,
   collapsed,
@@ -512,7 +523,7 @@ function SidebarNavLink({
   identite?: boolean;
 }) {
   // Active = exact match for '/', startsWith for others
-  const active = item.to === '/' ? currentPath === '/' : currentPath === item.to || currentPath.startsWith(`${item.to}/`);
+  const active = entreeActive(item.to, currentPath);
   const pastille =
     item.compteur !== undefined
       ? LIBELLES_COMPTEUR[item.compteur]

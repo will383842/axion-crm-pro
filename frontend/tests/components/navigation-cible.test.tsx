@@ -90,7 +90,8 @@ describe('Navigation cible — arborescence', () => {
     const sections = sectionsDeNavigation(TOUT_OUVERT);
     const chemins = (id: string) => sections.find((s) => s.id === id)?.items.map((i) => i.to);
     expect(chemins('ciblage')).toEqual(['/audiences', '/listes']);
-    expect(chemins('collecte')).toEqual(['/collectes', '/coverage', '/scraper-runs']);
+    // V1-32/34 : « Vue d’ensemble » et « Passages » (ex-/scraper-runs, qui redirige) rejoignent la section Collecte.
+    expect(chemins('collecte')).toEqual(['/collectes', '/collecte', '/collecte/passages', '/coverage']);
     // V1-28 / V1-31 : plus aucune entrée « Roumanie » ni « Pays » dans le menu — l'adresse redirige vers
     // /companies?pays=RO (redirection couverte par tests/screens/redirections-anciennes-adresses.test.ts),
     // et le filtre Pays de la liste est alimenté par GET /companies/pays (tests/screens/EntreprisesPaysVues.test.tsx).
@@ -189,7 +190,8 @@ const ECRAN_DE: Record<string, string> = {
   '/users': 'features/users/UsersPage.tsx',
   '/tags': 'features/tags/TagsManagerPage.tsx',
   '/rgpd/requests': 'features/rgpd/RgpdRequestsPage.tsx',
-  '/scraper-runs': 'features/scraping/ScraperRunsPage.tsx',
+  '/collecte': 'features/collecte/CollecteVueEnsemblePage.tsx',
+  '/collecte/passages': 'features/scraping/ScraperRunsPage.tsx',
   '/admin/observability': 'features/observability/ObservabilityPage.tsx',
   '/llm/router': 'features/llm/LlmRouterPage.tsx',
   '/llm/proxy-providers': 'features/llm/ProxyProvidersPage.tsx',

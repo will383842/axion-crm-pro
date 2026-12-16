@@ -176,3 +176,109 @@ test('7 la migration est additive : aucun DROP ni DELETE de données, down() ine
     $code = preg_replace('#/\*.*?\*/#s', '', (string) file_get_contents(database_path('migrations/2026_12_16_000100_commerciaux_collectes.php')));
     expect($code)->not->toMatch('/\bDROP\s+(TABLE|COLUMN|SCHEMA|INDEX|CONSTRAINT)\b|\bDELETE\s+FROM\b|\bTRUNCATE\s+TABLE\b/i');
 });
+
+function ccoHash(string $valeur): string
+{
+    return hash('sha256', $valeur);
+}
+
+test('8 oppose_le et efface_le : colonnes nulles par défaut, index partiel (espace, fusionnee_dans)', function () {
+    $cols = collect(DB::select("SELECT column_name, is_nullable, data_type FROM information_schema.columns WHERE table_name = 'commerciaux_collectes' AND column_name IN ('oppose_le','efface_le')"))->keyBy('column_name');
+    foreach (['oppose_le', 'efface_le'] as $nom) {
+        expect($cols[$nom]->is_nullable ?? null)->toBe('YES', $nom)->and($cols[$nom]->data_type ?? null)->toBe('timestamp with time zone', $nom);
+    }
+    $def = (string) (DB::selectOne("SELECT indexdef FROM pg_indexes WHERE tablename = 'commerciaux_collectes' AND indexname = 'commerciaux_collectes_fusionnee_dans'")->indexdef ?? '');
+    expect($def)->toContain('(workspace_id, fusionnee_dans)')->and($def)->toContain('WHERE (fusionnee_dans IS NOT NULL)');
+});
+
+test('9 opposition : la fiche reste à l écart avec ses données, l opposition ne se retire pas, rien n est effacé', function () {
+    foreach (CCO_MODES as $mode) {
+        [$ws, $site] = ccoEspaceSite();
+        $c = ccoCommercial($ws, $site, ['nom' => 'Agent Fictif', 'telephone' => '+33100000010', 'code_postal' => '75001']);
+        DB::table('commerciaux_collectes')->insert($c);
+        expect(ccoCode($mode, $ws, function () use ($c) {
+            DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['oppose_le' => now()]);
+            $l = DB::table('commerciaux_collectes')->where('id', $c['id'])->first();
+            expect($l->nom)->toBe('Agent Fictif')->and($l->telephone)->toBe('+33100000010')->and($l->url)->toBe($c['url'])->and($l->oppose_le)->not->toBeNull();
+        }))->toBeNull("{$mode} opposition posée, données gardées");
+        DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['oppose_le' => now()]);
+        expect(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['oppose_le' => null])))->toBe('P0001', "{$mode} opposition non retirable")
+            ->and(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->where('id', $c['id'])->delete()))->toBe('P0001', "{$mode} jamais supprimée");
+    }
+});
+
+test('10 registre d opposition : empreintes sha256 (téléphone, url), non effaçable, consultable avant insertion, isolé par espace', function () {
+    [$ws, $site] = ccoEspaceSite();
+    [$autre] = ccoEspaceSite();
+    $c = ccoCommercial($ws, $site, ['telephone' => '+33100000020']);
+    DB::table('commerciaux_collectes')->insert($c);
+    $consulter = fn (string $espace, ?string $tel, ?string $url) => (bool) DB::selectOne('SELECT commerciaux_collectes_opposee(?::uuid, ?, ?) AS o', [$espace, $tel, $url])->o;
+    expect($consulter($ws, '+33100000020', $c['url']))->toBeFalse();
+
+    DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['oppose_le' => now()]);
+    $lignes = DB::table('commerciaux_collectes_oppositions')->where('workspace_id', $ws)->get()->pluck('empreinte', 'nature');
+    expect($lignes['telephone'] ?? null)->toBe(ccoHash('+33100000020'))->and($lignes['url'] ?? null)->toBe(ccoHash($c['url']));
+    expect($consulter($ws, '+33100000020', null))->toBeTrue()->and($consulter($ws, null, $c['url']))->toBeTrue()
+        ->and($consulter($ws, '+33100000021', 'https://exemple.test/autre'))->toBeFalse()
+        ->and($consulter($autre, '+33100000020', $c['url']))->toBeFalse();
+
+    foreach (CCO_MODES as $mode) {
+        $id = DB::table('commerciaux_collectes_oppositions')->where('workspace_id', $ws)->value('id');
+        expect(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes_oppositions')->where('id', $id)->update(['empreinte' => str_repeat('a', 64)])))->not->toBeNull("{$mode} update")
+            ->and(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes_oppositions')->where('id', $id)->delete()))->not->toBeNull("{$mode} delete")
+            ->and(ccoCode($mode, $ws, fn () => DB::statement('TRUNCATE commerciaux_collectes_oppositions')))->not->toBeNull("{$mode} truncate");
+    }
+    expect(ccoCode('app', $ws, fn () => DB::table('commerciaux_collectes_oppositions')->insert(['workspace_id' => $autre, 'nature' => 'url', 'empreinte' => str_repeat('d', 64)])))->toBe('42501')
+        ->and(ccoCode('app', $autre, function () {
+            expect(DB::table('commerciaux_collectes_oppositions')->count())->toBe(0);
+        }))->toBeNull();
+});
+
+test('11 effacement : seules les colonnes prévues se vident, l empreinte d opposition survit, rien d autre ne bouge', function () {
+    foreach (CCO_MODES as $mode) {
+        [$ws, $site] = ccoEspaceSite();
+        $c = ccoCommercial($ws, $site, ['nom' => 'Agent Fictif', 'telephone' => '+33100000030', 'code_postal' => '75001', 'departement' => '75',
+            'region' => 'Région fictive', 'region_methode' => 'code_postal', 'empreinte_page' => str_repeat('c', 64)]);
+        DB::table('commerciaux_collectes')->insert($c);
+        DB::table('commerciaux_collectes_sources')->insert($s = ccoSource($c));
+        $vider = ['nom' => null, 'telephone' => null, 'code_postal' => null, 'region' => null, 'region_methode' => null, 'empreinte_page' => null];
+        $efface = 'https://efface.invalid/' . $c['id'];
+
+        // Sans efface_le, rien de tout cela n'est permis.
+        expect(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['nom' => null])))->toBe('P0001', "{$mode} nom sans efface_le")
+            ->and(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['url' => $efface])))->toBe('P0001', "{$mode} url sans efface_le")
+            ->and(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['oppose_le' => now()]) + DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['nom' => null])))->toBe('P0001', "{$mode} opposition seule n'efface pas");
+        DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['oppose_le' => now()]);
+
+        // Efface_le posé : le reste est refusé.
+        foreach (['département' => ['departement' => null], 'moteur' => ['moteur' => 'navigateur'], 'absente_depuis' => ['absente_depuis' => now()], 'url libre' => ['url' => 'https://exemple.test/x'], 'url d un autre' => ['url' => 'https://efface.invalid/' . Str::uuid()]] as $nom => $plus) {
+            expect(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->where('id', $c['id'])->update(array_merge(['efface_le' => now()], $vider, ['url' => $efface], $plus))))->toBe('P0001', "{$mode} {$nom}");
+        }
+
+        // Efface_le posé : l'effacement prévu passe (fiche, puis source).
+        expect(ccoCode($mode, $ws, function () use ($c, $vider, $efface, $s) {
+            DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['efface_le' => now()] + $vider + ['url' => $efface]);
+            DB::table('commerciaux_collectes_sources')->where('id', $s['id'])->update(['url' => 'https://efface.invalid/' . $s['id']]);
+            $l = DB::table('commerciaux_collectes')->where('id', $c['id'])->first();
+            expect($l->nom)->toBeNull()->and($l->telephone)->toBeNull()->and($l->empreinte_page)->toBeNull()->and($l->url)->toBe($efface)->and($l->departement)->toBe('75');
+        }))->toBeNull("{$mode} effacement prévu");
+        DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['efface_le' => now()] + $vider + ['url' => $efface]);
+        DB::table('commerciaux_collectes_sources')->where('id', $s['id'])->update(['url' => 'https://efface.invalid/' . $s['id']]);
+
+        // Après : efface_le figé, autres colonnes figées, source seulement vers sa valeur d'effacement, jamais de suppression.
+        expect(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['efface_le' => null])))->toBe('P0001', "{$mode} efface_le figé")
+            ->and(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['nom' => 'Nouveau'])))->toBe('P0001', "{$mode} nom réécrit")
+            ->and(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->where('id', $c['id'])->delete()))->toBe('P0001', "{$mode} jamais supprimée")
+            ->and(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes_sources')->where('id', $s['id'])->update(['url' => 'https://exemple.test/y'])))->not->toBeNull("{$mode} source libre");
+        expect(DB::table('commerciaux_collectes_oppositions')->where('workspace_id', $ws)->where('nature', 'telephone')->value('empreinte'))->toBe(ccoHash('+33100000030'))
+            ->and(DB::table('commerciaux_collectes_oppositions')->where('workspace_id', $ws)->where('nature', 'url')->value('empreinte'))->toBe(ccoHash($c['url']));
+    }
+});
+
+test('12 source : l url ne se remplace que si la fiche est effacée, et seulement par sa valeur d effacement', function () {
+    [$ws, $site] = ccoEspaceSite();
+    $c = ccoCommercial($ws, $site);
+    DB::table('commerciaux_collectes')->insert($c);
+    DB::table('commerciaux_collectes_sources')->insert($s = ccoSource($c));
+    expect(ccoCode('proprio', $ws, fn () => DB::table('commerciaux_collectes_sources')->where('id', $s['id'])->update(['url' => 'https://efface.invalid/' . $s['id']])))->toBe('P0001');
+});

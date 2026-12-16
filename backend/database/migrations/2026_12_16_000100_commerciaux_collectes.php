@@ -15,6 +15,11 @@ use Illuminate\Support\Facades\DB;
  * - Aucune suppression SAUF la fusion de doublons, gardée en base : une ligne ne se supprime que si `fusionnee_dans` pointe vers une ligne
  *   restante ET que la survivante porte déjà une source pour la page du doublon et pour chacune de ses sources (rien ne se perd).
  *   TRUNCATE refusé. Les sources ne se suppriment qu'en cascade de cette fusion ; UPDATE des sources refusé (ajout seul).
+ * - Opposition (`oppose_le`) : la fiche est mise à l'écart, ses données sont GARDÉES ; aucun effacement automatique, l'opposition ne se retire pas.
+ *   Effacement (`efface_le`) : décision HUMAINE que le schéma rend seulement possible. Une fois posé, les gardes laissent mettre à NULL
+ *   nom, telephone, code_postal, region, region_methode, empreinte_page et remplacer `url` (fiche et sources) par 'https://efface.invalid/' || id ; rien d'autre.
+ * - Opposition durable : registre d'empreintes sha256 (téléphone, url), ajout seul, alimenté par la garde dès qu'une fiche est opposée
+ *   (donc avant tout effacement) ; `commerciaux_collectes_opposee()` le consulte avant insertion.
  * - Données fictives seulement dans le dépôt public (`exemple.test`, numéros fictifs).
  */
 return new class extends Migration
@@ -39,6 +44,8 @@ return new class extends Migration
                 absente_depuis  TIMESTAMPTZ NULL,
                 first_info_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
                 fusionnee_dans  UUID        NULL,
+                oppose_le       TIMESTAMPTZ NULL,
+                efface_le       TIMESTAMPTZ NULL,
                 cree_le         TIMESTAMPTZ NOT NULL DEFAULT now(),
                 modifie_le      TIMESTAMPTZ NOT NULL DEFAULT now(),
                 CONSTRAINT commerciaux_collectes_site_url UNIQUE (site_id, url),
@@ -66,7 +73,49 @@ return new class extends Migration
                 CONSTRAINT commerciaux_collectes_sources_passage_fk FOREIGN KEY (workspace_id, passage_id) REFERENCES collecte_passages (workspace_id, id)
             )
             SQL);
+        DB::statement('CREATE INDEX IF NOT EXISTS commerciaux_collectes_fusionnee_dans ON commerciaux_collectes (workspace_id, fusionnee_dans) WHERE fusionnee_dans IS NOT NULL');
         DB::statement('CREATE INDEX IF NOT EXISTS commerciaux_collectes_sources_par_page ON commerciaux_collectes_sources (workspace_id, site_id, url)');
+
+        DB::statement(<<<'SQL'
+            CREATE TABLE IF NOT EXISTS commerciaux_collectes_oppositions (
+                id           BIGSERIAL   PRIMARY KEY,
+                workspace_id UUID        NOT NULL, -- pas de clé étrangère : l'historique survit à tout
+                nature       TEXT        NOT NULL CHECK (nature IN ('telephone', 'url')),
+                empreinte    CHAR(64)    NOT NULL CHECK (empreinte ~ '^[0-9a-f]{64}$'),
+                cree_le      TIMESTAMPTZ NOT NULL DEFAULT now(),
+                CONSTRAINT commerciaux_collectes_oppositions_une_par_valeur UNIQUE (workspace_id, nature, empreinte)
+            )
+            SQL);
+        DB::statement(<<<'SQL'
+            CREATE OR REPLACE FUNCTION commerciaux_collectes_oppositions_garde() RETURNS trigger AS $f$
+            BEGIN
+                RAISE EXCEPTION 'commerciaux_collectes_oppositions : ajout seulement (UPDATE/DELETE/TRUNCATE refusés)';
+            END $f$ LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp
+            SQL);
+        DB::statement(<<<'SQL'
+            CREATE OR REPLACE FUNCTION commerciaux_collectes_inscrire_opposition(p_workspace UUID, p_telephone TEXT, p_url TEXT) RETURNS void AS $f$
+            BEGIN
+                IF p_telephone IS NOT NULL THEN
+                    INSERT INTO commerciaux_collectes_oppositions (workspace_id, nature, empreinte)
+                    VALUES (p_workspace, 'telephone', encode(sha256(convert_to(p_telephone, 'UTF8')), 'hex')) ON CONFLICT DO NOTHING;
+                END IF;
+                IF p_url IS NOT NULL THEN
+                    INSERT INTO commerciaux_collectes_oppositions (workspace_id, nature, empreinte)
+                    VALUES (p_workspace, 'url', encode(sha256(convert_to(p_url, 'UTF8')), 'hex')) ON CONFLICT DO NOTHING;
+                END IF;
+            END $f$ LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp
+            SQL);
+        // À appeler avant d'insérer un commercial : vrai si ce téléphone ou cette url a déjà fait l'objet d'une opposition dans l'espace.
+        DB::statement(<<<'SQL'
+            CREATE OR REPLACE FUNCTION commerciaux_collectes_opposee(p_workspace UUID, p_telephone TEXT, p_url TEXT) RETURNS boolean AS $f$
+                SELECT EXISTS (
+                    SELECT 1 FROM commerciaux_collectes_oppositions o
+                    WHERE o.workspace_id = p_workspace AND (
+                        (p_telephone IS NOT NULL AND o.nature = 'telephone' AND o.empreinte = encode(sha256(convert_to(p_telephone, 'UTF8')), 'hex'))
+                        OR (p_url IS NOT NULL AND o.nature = 'url' AND o.empreinte = encode(sha256(convert_to(p_url, 'UTF8')), 'hex')))
+                )
+            $f$ LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp
+            SQL);
 
         DB::statement(<<<'SQL'
             CREATE OR REPLACE FUNCTION commerciaux_collectes_garde() RETURNS trigger AS $f$
@@ -74,9 +123,47 @@ return new class extends Migration
                 IF TG_OP = 'TRUNCATE' THEN
                     RAISE EXCEPTION '% : TRUNCATE refusé (suppression par fusion de doublons seulement)', TG_TABLE_NAME;
                 END IF;
+                IF TG_OP = 'INSERT' THEN
+                    IF NEW.efface_le IS NOT NULL THEN
+                        RAISE EXCEPTION 'commerciaux_collectes : une fiche ne naît pas effacée';
+                    END IF;
+                    IF NEW.oppose_le IS NOT NULL THEN
+                        PERFORM commerciaux_collectes_inscrire_opposition(NEW.workspace_id, NEW.telephone, NEW.url);
+                    END IF;
+                    RETURN NEW;
+                END IF;
                 IF TG_OP = 'UPDATE' THEN
                     IF NEW.first_info_at IS DISTINCT FROM OLD.first_info_at OR NEW.workspace_id IS DISTINCT FROM OLD.workspace_id THEN
                         RAISE EXCEPTION 'commerciaux_collectes : first_info_at et workspace_id sont figés';
+                    END IF;
+                    IF (OLD.oppose_le IS NOT NULL AND NEW.oppose_le IS DISTINCT FROM OLD.oppose_le)
+                        OR (OLD.efface_le IS NOT NULL AND NEW.efface_le IS DISTINCT FROM OLD.efface_le) THEN
+                        RAISE EXCEPTION 'commerciaux_collectes : oppose_le et efface_le ne se retirent ni ne se modifient';
+                    END IF;
+                    -- Opposition durable : l'empreinte est inscrite AVANT tout effacement (valeurs d'origine).
+                    IF NEW.oppose_le IS NOT NULL THEN
+                        PERFORM commerciaux_collectes_inscrire_opposition(OLD.workspace_id, OLD.telephone, OLD.url);
+                    END IF;
+                    -- Mise à NULL / remplacement d'url : seulement si efface_le est posé ; rien d'autre ne bouge alors.
+                    IF (NEW.nom IS DISTINCT FROM OLD.nom AND NEW.nom IS NOT NULL)
+                        OR (NEW.telephone IS DISTINCT FROM OLD.telephone AND NEW.telephone IS NOT NULL)
+                        OR (NEW.code_postal IS DISTINCT FROM OLD.code_postal AND NEW.code_postal IS NOT NULL)
+                        OR (NEW.region IS DISTINCT FROM OLD.region AND NEW.region IS NOT NULL)
+                        OR (NEW.region_methode IS DISTINCT FROM OLD.region_methode AND NEW.region_methode IS NOT NULL)
+                        OR (NEW.empreinte_page IS DISTINCT FROM OLD.empreinte_page AND NEW.empreinte_page IS NOT NULL) THEN
+                        RAISE EXCEPTION 'commerciaux_collectes : ces colonnes ne peuvent que passer à NULL (effacement)';
+                    END IF;
+                    IF (NEW.nom IS DISTINCT FROM OLD.nom OR NEW.telephone IS DISTINCT FROM OLD.telephone OR NEW.code_postal IS DISTINCT FROM OLD.code_postal
+                        OR NEW.region IS DISTINCT FROM OLD.region OR NEW.region_methode IS DISTINCT FROM OLD.region_methode
+                        OR NEW.empreinte_page IS DISTINCT FROM OLD.empreinte_page OR NEW.url IS DISTINCT FROM OLD.url) AND NEW.efface_le IS NULL THEN
+                        RAISE EXCEPTION 'commerciaux_collectes : effacement refusé tant que efface_le n''est pas posé';
+                    END IF;
+                    IF NEW.url IS DISTINCT FROM OLD.url AND NEW.url <> 'https://efface.invalid/' || OLD.id THEN
+                        RAISE EXCEPTION 'commerciaux_collectes : url remplaçable seulement par la valeur d''effacement';
+                    END IF;
+                    IF NEW.efface_le IS NOT NULL AND (to_jsonb(NEW) - ARRAY['nom','telephone','code_postal','region','region_methode','empreinte_page','url','efface_le'])
+                        IS DISTINCT FROM (to_jsonb(OLD) - ARRAY['nom','telephone','code_postal','region','region_methode','empreinte_page','url','efface_le']) THEN
+                        RAISE EXCEPTION 'commerciaux_collectes : fiche effacée, aucune autre colonne ne peut changer';
                     END IF;
                     RETURN NEW;
                 END IF;
@@ -99,26 +186,37 @@ return new class extends Migration
         DB::statement(<<<'SQL'
             CREATE OR REPLACE FUNCTION commerciaux_collectes_sources_garde() RETURNS trigger AS $f$
             BEGIN
+                IF TG_OP = 'UPDATE' AND NEW.url = 'https://efface.invalid/' || OLD.id
+                    AND (to_jsonb(NEW) - 'url') = (to_jsonb(OLD) - 'url')
+                    AND EXISTS (SELECT 1 FROM commerciaux_collectes c WHERE c.id = OLD.commercial_id AND c.workspace_id = OLD.workspace_id AND c.efface_le IS NOT NULL) THEN
+                    -- Effacement décidé sur la fiche : seule l'url de la source est remplacée (l'empreinte d'opposition est gardée avant).
+                    IF EXISTS (SELECT 1 FROM commerciaux_collectes c WHERE c.id = OLD.commercial_id AND c.workspace_id = OLD.workspace_id AND c.oppose_le IS NOT NULL) THEN
+                        PERFORM commerciaux_collectes_inscrire_opposition(OLD.workspace_id, NULL, OLD.url);
+                    END IF;
+                    RETURN NEW;
+                END IF;
                 IF TG_OP = 'DELETE' AND NOT EXISTS (
                     SELECT 1 FROM commerciaux_collectes c WHERE c.id = OLD.commercial_id AND c.workspace_id = OLD.workspace_id
                 ) THEN
                     RETURN OLD; -- vraie cascade : la ligne mère n'existe plus (fusion d'un doublon)
                 END IF;
-                RAISE EXCEPTION '% : ajout seul (UPDATE/DELETE/TRUNCATE refusés hors fusion de doublons)', TG_TABLE_NAME;
+                RAISE EXCEPTION '% : ajout seul (UPDATE/DELETE/TRUNCATE refusés hors fusion de doublons ou effacement décidé)', TG_TABLE_NAME;
             END $f$ LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp
             SQL);
         $declencheurs = [
-            'commerciaux_collectes_garde_ligne' => ['commerciaux_collectes', 'BEFORE UPDATE OR DELETE', 'ROW', 'commerciaux_collectes_garde'],
+            'commerciaux_collectes_garde_ligne' => ['commerciaux_collectes', 'BEFORE INSERT OR UPDATE OR DELETE', 'ROW', 'commerciaux_collectes_garde'],
             'commerciaux_collectes_pas_de_truncate' => ['commerciaux_collectes', 'BEFORE TRUNCATE', 'STATEMENT', 'commerciaux_collectes_garde'],
             'commerciaux_collectes_sources_garde_ligne' => ['commerciaux_collectes_sources', 'BEFORE UPDATE OR DELETE', 'ROW', 'commerciaux_collectes_sources_garde'],
             'commerciaux_collectes_sources_pas_de_truncate' => ['commerciaux_collectes_sources', 'BEFORE TRUNCATE', 'STATEMENT', 'commerciaux_collectes_sources_garde'],
+            'commerciaux_collectes_oppositions_garde_ligne' => ['commerciaux_collectes_oppositions', 'BEFORE UPDATE OR DELETE', 'ROW', 'commerciaux_collectes_oppositions_garde'],
+            'commerciaux_collectes_oppositions_pas_de_truncate' => ['commerciaux_collectes_oppositions', 'BEFORE TRUNCATE', 'STATEMENT', 'commerciaux_collectes_oppositions_garde'],
         ];
         foreach ($declencheurs as $nom => [$table, $quand, $pour, $fonction]) {
             DB::statement("DROP TRIGGER IF EXISTS {$nom} ON {$table}");
             DB::statement("CREATE TRIGGER {$nom} {$quand} ON {$table} FOR EACH {$pour} EXECUTE FUNCTION {$fonction}()");
         }
 
-        foreach (['commerciaux_collectes', 'commerciaux_collectes_sources'] as $t) {
+        foreach (['commerciaux_collectes', 'commerciaux_collectes_sources', 'commerciaux_collectes_oppositions'] as $t) {
             DB::statement("ALTER TABLE {$t} ENABLE ROW LEVEL SECURITY");
             DB::statement("ALTER TABLE {$t} FORCE ROW LEVEL SECURITY");
             DB::statement("DROP POLICY IF EXISTS {$t}_workspace_isolation ON {$t}");
@@ -127,6 +225,7 @@ return new class extends Migration
                 WITH CHECK (workspace_id::TEXT = NULLIF(current_setting('app.current_workspace_id', true), ''))");
         }
         DB::statement("COMMENT ON TABLE commerciaux_collectes IS 'Commerciaux collectés sur les sites ; suppression seulement par fusion de doublons (garde en base).'");
+        DB::statement("COMMENT ON TABLE commerciaux_collectes_oppositions IS 'Registre d''empreintes sha256 (téléphone, url) des commerciaux opposés, ajout seul, jamais effacé.'");
         DB::statement("COMMENT ON TABLE commerciaux_collectes_sources IS 'Pages où un commercial a été vu, ajout seul (suppression seulement en cascade d''une fusion).'");
 
         $roleApplicatif = (string) config('database.connections.pgsql_app.username', 'axion_app');
@@ -135,6 +234,10 @@ return new class extends Migration
             DB::statement('REVOKE ALL ON public.commerciaux_collectes, public.commerciaux_collectes_sources FROM ' . $role);
             DB::statement('GRANT SELECT, INSERT, UPDATE, DELETE ON public.commerciaux_collectes TO ' . $role);
             DB::statement('GRANT SELECT, INSERT ON public.commerciaux_collectes_sources TO ' . $role);
+            DB::statement('GRANT UPDATE (url) ON public.commerciaux_collectes_sources TO ' . $role); // effacement décidé seulement (garde)
+            DB::statement('REVOKE ALL ON public.commerciaux_collectes_oppositions FROM ' . $role);
+            DB::statement('GRANT SELECT, INSERT ON public.commerciaux_collectes_oppositions TO ' . $role);
+            DB::statement('GRANT USAGE, SELECT ON SEQUENCE public.commerciaux_collectes_oppositions_id_seq TO ' . $role);
         }
     }
 

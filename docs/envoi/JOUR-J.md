@@ -28,7 +28,7 @@ Aucun prix, aucun secret, aucune référence d'achat dans cette liste. Cocher ch
 | 10 | Donner le **feu vert écrit** à l'écran « Feu vert », puis poser `ENVOI_REEL_ACTIF=true` soi-même | — | J0 |
 
 Variables de l'envoi (toutes posées dans le `.env` du serveur du CRM, jamais dans le dépôt ; le modèle est `.env.example`) :
-`ENVOI_REEL_ACTIF`, `ENVOI_PLAFOND_JOUR`, `ENVOI_RELEVE_ACTIF`, `ENVOI_TEMOINS_RELEVE_ACTIF`,
+`ENVOI_REEL_ACTIF`, `ENVOI_PLAFOND_JOUR`, `ENVOI_RELEVE_ACTIF`, `ENVOI_FOURRE_TOUT_ESPACE`, `ENVOI_FOURRE_TOUT_BOITES`, `ENVOI_TEMOINS_RELEVE_ACTIF`,
 `ENVOI_PLAFOND_GLOBAL_JOUR`, `ENVOI_CLE_EMPREINTE`, `ENVOI_CLES_CODES_CAMPAGNE`, `ENVOI_CLE_CODES_CAMPAGNE_VERSION`,
 `ENVOI_CLE_DESINSCRIPTION`, `ENVOI_DESINSCRIPTION_VALIDITE_JOURS`, `ENVOI_DESINSCRIPTION_HOTE`,
 `ENVOI_DESINSCRIPTION_URL_APP`, `ENVOI_DESINSCRIPTION_URL_API`, `ENVOI_CONTACT_DESINSCRIPTION`, `ENVOI_K1_ACTIF`,
@@ -73,6 +73,12 @@ Variables de l'envoi (toutes posées dans le `.env` du serveur du CRM, jamais da
   puis fournir les preuves des 22 points à l'écran « Feu vert ».
 - Contrôle : la liste de feu vert est complète sauf le feu vert final.
 - Retour arrière : `php artisan envoi:serveur-reel-attester <ID_ESPACE> retire` ; le feu vert reste refusé.
+
+## J-20 — boîtes fourre-tout
+- Une boîte fourre-tout par domaine d'envoi (12 au plus), relevée par la même relève IMAP que les témoins (mêmes interrupteurs, éteints par défaut).
+- Dans le `.env` du serveur uniquement : `ENVOI_FOURRE_TOUT_ESPACE` (identifiant de l'espace) et `ENVOI_FOURRE_TOUT_BOITES`
+  (JSON `{"domaine":"identifiant-de-boîte"}`). Jamais de valeur réelle dans le dépôt ; les accès IMAP restent chiffrés (`DepotAccesImap`).
+- Variables vides : aucune boîte relevée.
 
 ## J-20 — témoins
 - Commandes : `php artisan envoi:temoin-ajouter <ID_ESPACE> <FOURNISSEUR_TEMOIN>` puis

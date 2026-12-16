@@ -47,6 +47,7 @@ final class ReleveFourreTout
                 $b['echecs']++;
                 $b['lus'] += $e->bilan->lus;
                 $b['nouveaux'] += $e->bilan->nouveaux;
+                $b['doublons'] += $e->bilan->doublons;
                 $b['par_domaine'][$domaine] = 'incomplete';
             } catch (Throwable) {
                 $b['echecs']++;

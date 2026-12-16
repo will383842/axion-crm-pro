@@ -126,7 +126,7 @@ it('couvre 12 domaines et 3 IP avec les commandes en lot et le tableau de suivi'
     $texte = (string) file_get_contents(x9Racine() . '/docs/envoi/JOUR-J.md');
 
     foreach (range(1, 12) as $n) {
-        expect(substr_count($texte, "<DOMAINE_ENVOI_{$n}> <IP_ENVOI_"))->toBe(1, "paire du domaine {$n}")
+        expect(preg_match_all("/^<DOMAINE_ENVOI_{$n}> <IP_ENVOI_[123]>$/m", $texte))->toBe(1, "paire du domaine {$n}")
             ->and(substr_count($texte, "| {$n} | `<DOMAINE_ENVOI_{$n}>`"))->toBe(1, "ligne de suivi du domaine {$n}");
     }
     foreach (['envoi:ip-inventaire', 'envoi:domaine-ip', 'envoi:domaine-adaptateur', '## Commandes en lot', '## Tableau de suivi'] as $morceau) {

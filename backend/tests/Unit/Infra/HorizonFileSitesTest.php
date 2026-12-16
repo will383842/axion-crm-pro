@@ -41,7 +41,8 @@ test('chaque environnement démarre le superviseur de scrape:sites avec exacteme
 
     expect($environnements)->not->toBeEmpty();
     foreach ($environnements as $env => $superviseurs) {
-        expect($superviseurs)->toHaveKey($nom, "environnement {$env} : superviseur absent, Horizon ne le démarrerait pas");
+        // Pas de message en 2e argument : `toHaveKey($cle, $valeur)` le prendrait pour une valeur à égaler.
+        expect(array_key_exists($nom, $superviseurs))->toBeTrue("environnement {$env} : superviseur absent, Horizon ne le démarrerait pas");
         expect($superviseurs[$nom]['maxProcesses'] ?? null)->toBe(1, "environnement {$env}");
     }
 });
@@ -50,8 +51,8 @@ test('le service horizon de docker-compose.yml a une limite mémoire au-dessus d
     $fichier = dirname(__DIR__, 4) . '/docker-compose.yml';
     $texte = (string) file_get_contents($fichier);
 
-    expect($texte)->toMatch('/^  horizon:.*?^    mem_limit: (d+)([mg])s*$/ms');
-    preg_match('/^  horizon:.*?^    mem_limit: (d+)([mg])s*$/ms', $texte, $m);
+    expect($texte)->toMatch('/^  horizon:.*?^    mem_limit: (\d+)([mg])\s*$/ms');
+    preg_match('/^  horizon:.*?^    mem_limit: (\d+)([mg])\s*$/ms', $texte, $m);
     $mo = (int) $m[1] * ($m[2] === 'g' ? 1024 : 1);
     expect($mo)->toBeGreaterThan(192 + 256)->and($mo)->toBeLessThanOrEqual(3072);
 });

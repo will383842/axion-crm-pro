@@ -47,6 +47,7 @@ const LABELS: Record<string, string> = {
   '/console/vivier': 'Candidats',
   // Presse
   '/media': 'Médias',
+  '/medias': 'Médias',
   '/journalists': 'Journalistes',
   '/presse/envois': 'Envois et retombées',
   // Réseaux

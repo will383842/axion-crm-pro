@@ -164,10 +164,15 @@ class EssaiRecetteJob implements ShouldQueue
     public static function reglagesDuRythme(\stdClass $site): array
     {
         [$debut, $fin] = array_map('trim', explode('-', (string) ($site->plage_horaire ?? '00:00-24:00')) + [1 => '24:00']);
+        $minutes = static fn (string $hhmm, int $defaut): int => preg_match('/^(\d{1,2}):(\d{2})$/D', $hhmm, $m) === 1 ? (int) $m[1] * 60 + (int) $m[2] : $defaut;
+        $jours = $site->jours ?? null;
+        $jours = is_string($jours) ? explode(',', trim($jours, '{}')) : (is_array($jours) ? $jours : []);
+        $jours = array_values(array_filter(array_map('intval', $jours), static fn (int $j): bool => $j >= 1 && $j <= 7));
 
         return array_filter([
             'delai_ms' => (int) $site->delai_ms, 'concurrence' => (int) $site->concurrence,
-            'heure_debut' => (int) substr($debut, 0, 2), 'heure_fin' => (int) substr($fin, 0, 2) + (int) (substr($fin, 3, 2) > '00'),
+            'debut_min' => $minutes($debut, 0), 'fin_min' => $minutes($fin, 1440),
+            'jours' => $jours === [] ? null : $jours,
             'plafond_jour' => $site->plafond_jour === null ? null : (int) $site->plafond_jour,
         ], static fn ($v): bool => $v !== null);
     }

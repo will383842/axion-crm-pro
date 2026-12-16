@@ -169,3 +169,13 @@ test('B3 NormaliseFiche sans géocodage : ni cache, ni géocodeur, ville ambigu�
     expect($f['departement'])->toBeNull()->and($n->compteurs()['ville_ambigue'])->toBe(1)
         ->and(Cache::has('collecte:ban-ville:' . sha1('lyon')))->toBeFalse();
 });
+
+test('m1 reglagesDuRythme garde la minute et les jours du site', function () {
+    $site = (object) ['delai_ms' => 3000, 'concurrence' => 1, 'plage_horaire' => '09:30-18:15', 'jours' => '{1,2,3,4,5}', 'plafond_jour' => 50];
+
+    $r = EssaiRecetteJob::reglagesDuRythme($site);
+
+    expect($r)->toMatchArray(['debut_min' => 570, 'fin_min' => 1095, 'jours' => [1, 2, 3, 4, 5], 'plafond_jour' => 50]);
+    expect(EssaiRecetteJob::reglagesDuRythme((object) ['delai_ms' => 3000, 'concurrence' => 1, 'plage_horaire' => '09:00-19:00', 'jours' => [6, 7], 'plafond_jour' => null]))
+        ->toMatchArray(['debut_min' => 540, 'fin_min' => 1140, 'jours' => [6, 7]])->not->toHaveKey('plafond_jour');
+});

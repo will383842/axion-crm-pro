@@ -19,7 +19,7 @@ final class Rythme
      */
     private const DEFIS = ['cf_chl_opt', 'cf-chl-', 'captcha-delivery.com', 'px-captcha', '_incapsula_resource', '<title>just a moment...</title>', 'checking your browser before accessing'];
 
-    /** @var array{delai_ms: int, concurrence: int, heure_debut: int, heure_fin: int, plafond_jour: int, plafond_passage: int, fuseau: string} */
+    /** @var array{delai_ms: int, concurrence: int, debut_min: int, fin_min: int, jours: list<int>, plafond_jour: int, plafond_passage: int, fuseau: string} */
     private array $r;
 
     private ?string $arret = null;
@@ -44,8 +44,10 @@ final class Rythme
         $this->r = [
             'delai_ms' => $entier('delai_ms', 2000, 500, 120_000),
             'concurrence' => $entier('concurrence', 1, 1, 4),
-            'heure_debut' => $entier('heure_debut', 0, 0, 23),
-            'heure_fin' => $entier('heure_fin', 24, 1, 24),
+            // Plage en MINUTES depuis minuit (`debut_min`/`fin_min`) ; à défaut, les heures entières `heure_debut`/`heure_fin`.
+            'debut_min' => $entier('debut_min', $entier('heure_debut', 0, 0, 23) * 60, 0, 1439),
+            'fin_min' => $entier('fin_min', $entier('heure_fin', 24, 1, 24) * 60, 1, 1440),
+            'jours' => self::jours($reglages['jours'] ?? null),
             'plafond_jour' => $entier('plafond_jour', 1000, 1, 50_000),
             'plafond_passage' => $entier('plafond_passage', 200, 1, 10_000),
             'fuseau' => $fuseau,
@@ -53,6 +55,15 @@ final class Rythme
         $this->dormir = $dormir ?? static function (int $ms): void {
             usleep($ms * 1000);
         };
+    }
+
+    /** Jours ouverts (1 = lundi … 7 = dimanche) ; vide ou invalide : tous. @return list<int> */
+    private static function jours(mixed $v): array
+    {
+        $l = array_values(array_unique(array_filter(is_array($v) ? $v : [], static fn (mixed $j): bool => is_int($j) && $j >= 1 && $j <= 7)));
+        sort($l);
+
+        return $l === [] ? [1, 2, 3, 4, 5, 6, 7] : $l;
     }
 
     /** Le délai entre deux fenêtres : le plus long du réglage et du Crawl-delay (secondes). */
@@ -107,30 +118,46 @@ final class Rythme
         return null;
     }
 
-    /** Plage horaire, plafonds et arrêt : peut-on encore demander une page maintenant ? */
+    /** Plage horaire (à la minute), jours, plafonds et arrêt : peut-on encore demander une page maintenant ? */
     public function peutDemander(): bool
     {
         if ($this->arret !== null) {
             return false;
         }
         $maintenant = CarbonImmutable::now($this->r['fuseau']);
-        $ouverture = $maintenant->startOfDay()->addHours($this->r['heure_debut']);
-        $h = $maintenant->hour;
-        ['heure_debut' => $debut, 'heure_fin' => $fin] = $this->r;
-        // Plage qui passe minuit (22 h à 6 h) : ouverte le soir ET au petit matin.
+        $m = $maintenant->hour * 60 + $maintenant->minute;
+        ['debut_min' => $debut, 'fin_min' => $fin, 'jours' => $jours] = $this->r;
+        // Plage qui passe minuit (22 h à 6 h) : ouverte le soir ET au petit matin (ce petit matin dépend de la VEILLE).
         $passeMinuit = $debut > $fin;
-        $ouvert = $passeMinuit ? ($h >= $debut || $h < $fin) : ($h >= $debut && $h < $fin);
+        $jour = $maintenant->dayOfWeekIso;
+        $veille = $jour === 1 ? 7 : $jour - 1;
+        $ouvert = $passeMinuit
+            ? (($m >= $debut && in_array($jour, $jours, true)) || ($m < $fin && in_array($veille, $jours, true)))
+            : ($m >= $debut && $m < $fin && in_array($jour, $jours, true));
         if (! $ouvert) {
             $this->arret = 'hors_plage';
-            $this->reprise = $passeMinuit || $h < $debut ? $ouverture : $ouverture->addDay();
+            $this->reprise = $this->prochaineOuverture($maintenant, false);
         } elseif ($this->faitsAujourdhui >= $this->r['plafond_jour']) {
             $this->arret = 'plafond_jour';
-            $this->reprise = $passeMinuit && $h < $fin ? $maintenant->startOfDay()->addDay() : $ouverture->addDay();
+            $this->reprise = $passeMinuit && $m < $fin ? $maintenant->startOfDay()->addDay() : $this->prochaineOuverture($maintenant, true);
         } elseif ($this->passage >= $this->r['plafond_passage']) {
             $this->arret = 'plafond_passage';
         }
 
         return $this->arret === null;
+    }
+
+    /** Prochaine ouverture sur un jour ouvert, strictement dans le futur (`$demain` : pas aujourd'hui). */
+    private function prochaineOuverture(CarbonImmutable $maintenant, bool $demain): CarbonImmutable
+    {
+        for ($i = $demain ? 1 : 0; $i <= 8; $i++) {
+            $c = $maintenant->startOfDay()->addDays($i)->addMinutes($this->r['debut_min']);
+            if ($c > $maintenant && in_array($c->dayOfWeekIso, $this->r['jours'], true)) {
+                return $c;
+            }
+        }
+
+        return $maintenant->startOfDay()->addDay()->addMinutes($this->r['debut_min']);
     }
 
     /**

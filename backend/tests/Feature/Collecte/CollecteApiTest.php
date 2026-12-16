@@ -8,6 +8,7 @@ use App\Models\Workspace;
 use App\Support\WorkspaceContext;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -74,6 +75,8 @@ it('signale « fermé par drapeau », jamais lancé, dernier passage et anomalie
     passageCollecte($e, 'signaux', 'echec');
     // Requête web : routes/console.php n'est pas chargé tant que le noyau console n'est pas amorcé (prochain_passage ≠ null).
     app()->forgetInstance(Schedule::class);
+    app()->forgetInstance(Kernel::class);
+    Illuminate\Support\Facades\Schedule::clearResolvedInstances();
     $d = collect($this->actingAs($u)->getJson('/api/v1/collecte/systemes')->json('data'))->keyBy('cle');
 
     expect($d['google_places']['ferme_par_drapeau'])->toBeTrue()

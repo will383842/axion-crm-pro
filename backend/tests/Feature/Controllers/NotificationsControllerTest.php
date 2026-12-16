@@ -18,14 +18,14 @@ function makeNotifUser(): User
         'name' => 'Notif WS',
     ]);
 
-    return User::create([
+    return accorderLectureEspace(User::create([
         'id' => (string) Str::uuid(),
         'email' => 'notif' . Str::random(4) . '@test.local',
         'name' => 'Notif User',
         'password_hash' => Hash::make('SomePass!1234'),
         'current_workspace_id' => $workspace->id,
         'first_login_completed_at' => now(),
-    ]);
+    ]));
 }
 
 /**

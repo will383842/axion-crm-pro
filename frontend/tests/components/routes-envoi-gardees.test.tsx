@@ -298,7 +298,9 @@ const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
 // section Envoi retirée. Empreintes recalées après comparaison du HTML rendu main / branche (seuls changements : libellés, sections
 // ouvertes ensemble, icônes distinctes, Presse et Réseaux regroupés, Roumanie retirée, entrées renommées/réordonnées).
 const EMPREINTE_BARRE = 'dd6734f0c25466f289e4ceb8ef99be6292d1aa8875dd265f1aed0e17b875c7a0';
-const EMPREINTE_EN_TETE = '86c431569957790ceb75e26e9bea78eca245a5627e382c0088599dc3c1c56645';
+// Filet modifié : pourquoi — V1-29 : le bouton du téléphone devient « Menu » (icône + mot, cible de 44 px) au lieu d'une icône seule.
+// Seul changement du HTML de l'en-tête ; rien n'y touche à Envoi.
+const EMPREINTE_EN_TETE = '5a165ed65e73b212d5ffb0f546349c08da34edd2bd00de78f96da55f6e781f2c';
 
 describe('Sans Envoi — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
   it('mêmes entrées, même ordre, mêmes libellés', async () => {

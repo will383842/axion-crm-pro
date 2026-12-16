@@ -78,6 +78,25 @@ test('le délai demandé par robots.txt (Crawl-delay) est respecté', function (
     expect(min($attentes))->toBeGreaterThanOrEqual(2900);
 });
 
+test('le délai de robots.txt court à partir de la fin de sa lecture, pour chaque tour', function () {
+    // robots.txt est lent (150 ms réelles) : ce temps ne doit pas être
+    // retranché de l'attente, et aucun tour ne doit attendre moins que demandé.
+    Http::fake([
+        'https://exemple.test/robots.txt' => function () {
+            usleep(150_000);
+
+            return Http::response("User-agent: *\nCrawl-delay: 3", 200, ['Content-Type' => 'text/plain']);
+        },
+        '*' => Http::response('', 404),
+    ]);
+    $attentes = [];
+
+    mlrServiceAvecHorloge($attentes)->fetchPagesText('https://exemple.test');
+
+    expect(count($attentes))->toBeGreaterThanOrEqual(2)
+        ->and(min($attentes))->toBeGreaterThanOrEqual(2900);
+});
+
 test('une adresse interne reste refusée sans aucune requête', function () {
     Http::fake();
     $attentes = [];

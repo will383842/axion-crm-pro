@@ -198,7 +198,10 @@ return [
             'trim',
             explode(',', (string) env('CRM_CLAUDE_DOMAINES_BLOQUES', '')),
         ))),
-        'plafond_total_usd' => env('CRM_CLAUDE_PLAFOND_TOTAL_USD') !== null ? (float) env('CRM_CLAUDE_PLAFOND_TOTAL_USD') : null,
+        // Plafond total : source unique. 0 ou négatif ferme tout ; vide ou non numérique = plafond codé en dur
+        // (une valeur non numérique est signalée au journal par `BudgetClaude`).
+        'plafond_total_usd' => is_numeric(env('CRM_CLAUDE_PLAFOND_TOTAL_USD')) ? (float) env('CRM_CLAUDE_PLAFOND_TOTAL_USD') : null,
+        'plafond_total_usd_illisible' => ! is_numeric(env('CRM_CLAUDE_PLAFOND_TOTAL_USD')) && (string) env('CRM_CLAUDE_PLAFOND_TOTAL_USD') !== '',
         // Plafond « recettes » (création et réparation), séparé de l'enrichissement : 20 $ par mois par défaut (`PrixClaude`),
         // relevé par le responsable du projet seul, dans le `.env`.
         'plafond_recettes_mois_usd' => env('CRM_CLAUDE_PLAFOND_RECETTES_MOIS_USD') !== null ? (float) env('CRM_CLAUDE_PLAFOND_RECETTES_MOIS_USD') : null,

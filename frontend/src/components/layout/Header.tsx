@@ -41,16 +41,16 @@ export function Header({ onOpenMobileSidebar, onOpenMobileSearch }: HeaderProps)
       {visibles.envoi ? (
         <span aria-hidden data-bande-produit className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-produit-bandeau" />
       ) : null}
-      {/* Mobile : hamburger */}
-      <IconButton
-        label="Ouvrir le menu"
+      {/* Mobile : bouton « Menu » (icône + mot : un mot se comprend mieux qu'un trait), cible tactile de 44 px. */}
+      <button
+        type="button"
         onClick={onOpenMobileSidebar}
-        variant="ghost"
-        size="sm"
-        className="lg:hidden text-sidebar-fg hover:bg-white/10 hover:text-white"
+        data-bouton-menu
+        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-2 rounded-lg px-3 text-sm font-medium text-sidebar-fg hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 lg:hidden"
       >
-        <Menu className="h-4 w-4" />
-      </IconButton>
+        <Menu className="h-4 w-4" aria-hidden />
+        <span>Menu</span>
+      </button>
 
       {/* Breadcrumbs auto */}
       <div className="min-w-0 flex-1 truncate">

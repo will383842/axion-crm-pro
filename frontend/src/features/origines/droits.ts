@@ -31,11 +31,16 @@ export const PERMISSION_MODIFIER_ENTREPRISES = 'companies.update';
 /** Supprimer une vue enregistrée : owner et admin (route `companies.delete`). */
 export const PERMISSION_SUPPRIMER_ENTREPRISES = 'companies.delete';
 
+// Repli SEULEMENT (ancien serveur qui n'envoie pas `permissions`) : recopie de `PermissionsAndRolesSeeder`.
+// Dès que le serveur envoie `permissions`, c'est LUI qui fait foi (V1-29).
+const LECTURE = ['companies.view', 'llm.view_usage', 'rgpd.view'];
+const OPERATEUR = [...LECTURE, 'companies.create', 'companies.update', 'scraping.run', 'data.export', PERMISSION_PII];
+const ADMIN = [...OPERATEUR, 'companies.delete', 'scraping.config', 'llm.config', 'proxies.config', PERMISSION_GERER_UTILISATEURS, 'audit.view', PERMISSION_RGPD_PII];
 const PAR_ROLE: Record<string, string[]> = {
-  owner: [PERMISSION_PII, PERMISSION_EXPORT, PERMISSION_TRAITER, PERMISSION_RGPD_PII, PERMISSION_GERER_UTILISATEURS, PERMISSION_GERER_ESPACE, PERMISSION_MODIFIER_ENTREPRISES, PERMISSION_SUPPRIMER_ENTREPRISES],
-  admin: [PERMISSION_PII, PERMISSION_EXPORT, PERMISSION_RGPD_PII, PERMISSION_GERER_UTILISATEURS, PERMISSION_MODIFIER_ENTREPRISES, PERMISSION_SUPPRIMER_ENTREPRISES],
-  operator: [PERMISSION_PII, PERMISSION_EXPORT, PERMISSION_MODIFIER_ENTREPRISES],
-  viewer: [],
+  owner: [...ADMIN, PERMISSION_TRAITER, PERMISSION_GERER_ESPACE],
+  admin: ADMIN,
+  operator: OPERATEUR,
+  viewer: LECTURE,
 };
 
 export function permissionsDe(moi: Moi | undefined): Set<string> {

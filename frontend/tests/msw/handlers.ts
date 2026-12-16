@@ -33,6 +33,7 @@
  * (CSRF, `/auth/me`, `/config/features`).
  */
 import { http, HttpResponse, type HttpHandler } from 'msw';
+import { TOUS_LES_DROITS } from '../helpers/droits-menu';
 
 /**
  * ⚠️ Doit rester aligné sur `src/lib/api.ts:3` :
@@ -241,6 +242,8 @@ export function handlersEnvoi(): HttpHandler[] {
 }
 
 export const ME_FIXTURE = {
+  // V1-29 — le menu se filtre par permission : ce compte de test les a toutes (le menu est complet).
+  permissions: TOUS_LES_DROITS,
   user: {
     id: 'u-1',
     name: 'Will Test',

@@ -43,7 +43,12 @@ vi.mock('@tanstack/react-router', () => ({
     select({ location: { pathname: cheminCourant } }),
 }));
 
-vi.mock('@/lib/api', () => ({ api: { get: () => Promise.resolve({ data: {} }) } }));
+vi.mock('@/lib/api', async () => {
+  const { TOUS_LES_DROITS } = await import('../helpers/droits-menu');
+  return { api: { get: () => Promise.resolve({ data: { permissions: TOUS_LES_DROITS } }) } };
+});
+
+import { TOUS_LES_DROITS } from '../helpers/droits-menu';
 
 const { Sidebar, sectionsDeNavigation, SECTION_TECHNIQUE } = await import('@/components/layout/Sidebar');
 const { AutoBreadcrumbs, LIBELLES_DE_CHEMIN } = await import('@/components/layout/AutoBreadcrumbs');
@@ -56,6 +61,7 @@ const CONSOLE_FERMEE = { console_v2: false, universes: { business: true, vivier:
 function afficherBarre(chemin: string) {
   cheminCourant = chemin;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  client.setQueryData(['auth', 'me'], { permissions: TOUS_LES_DROITS }); // V1-29 : menu filtré par droit, connus dès le premier rendu
   client.setQueryData(CONSOLE_FEATURES_KEY, TOUT_OUVERT);
   return render(
     <QueryClientProvider client={client}>

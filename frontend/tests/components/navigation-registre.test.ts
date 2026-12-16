@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { ICONES } from '@/components/layout/Sidebar';
+import { ICONES, entreeActive } from '@/components/layout/Sidebar';
 import { DRAPEAUX_FERMES, SECTIONS_REGISTRE, ENTREES_REGISTRE, construireMenu } from '@/components/layout/navigationRegistre';
 
 const OUVERT = { ...DRAPEAUX_FERMES, console_v2: true, vivier: true };
@@ -156,5 +156,19 @@ describe('V1-28 — une icône distincte par entrée', () => {
         parIcone.set(icone, `${e.label} (${e.to})`);
       }
     }
+  });
+});
+
+describe('Collecte — droits et entrée active', () => {
+  it('« Passages » exige companies.view (comme avant), pas scraping.run', () => {
+    const e = ENTREES_REGISTRE.find((i) => i.to === '/collecte/passages');
+    expect(e?.permission).toBe('companies.view');
+  });
+
+  it('« Vue d’ensemble » (/collecte) : correspondance exacte, éteinte sur /collecte/passages', () => {
+    expect(entreeActive('/collecte', '/collecte')).toBe(true);
+    expect(entreeActive('/collecte', '/collecte/passages')).toBe(false);
+    expect(entreeActive('/collecte/passages', '/collecte/passages')).toBe(true);
+    expect(entreeActive('/collectes', '/collectes/42')).toBe(true);
   });
 });

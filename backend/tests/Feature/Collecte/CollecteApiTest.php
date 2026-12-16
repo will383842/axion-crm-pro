@@ -1,8 +1,11 @@
 <?php
 
 use App\Crm\Collecte\RegistreCollectes;
+use App\Crm\Collecte\VueSystemes;
+use App\Http\Controllers\Api\CollecteController;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Support\WorkspaceContext;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
@@ -102,4 +105,19 @@ it('rend les 20 derniers passages, du plus récent au plus ancien', function () 
 it('rend 404 pour une clé inconnue', function () {
     [$u] = compteCollecte('admin');
     $this->actingAs($u)->getJson('/api/v1/collecte/systemes/inconnu_xyz/passages')->assertNotFound();
+});
+
+it('rend une réponse vide (pas une erreur 500) quand aucun espace n’est actif', function () {
+    WorkspaceContext::clear();
+    $controleur = app(CollecteController::class);
+    $vue = app(VueSystemes::class);
+
+    $systemes = $controleur->systemes($vue);
+    expect($systemes->getStatusCode())->toBe(200)
+        ->and($systemes->getData(true)['data'])->toBe([])
+        ->and($systemes->getData(true)['menu']['systemes'])->toBe(0);
+
+    $passages = $controleur->passages($vue, 'signaux');
+    expect($passages->getStatusCode())->toBe(200)
+        ->and($passages->getData(true)['data'])->toBe([]);
 });

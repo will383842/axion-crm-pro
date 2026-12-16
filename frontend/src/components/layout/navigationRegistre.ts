@@ -116,9 +116,9 @@ export const ENTREES_REGISTRE: EntreeRegistre[] = [
   { section: 'presse', to: '/evenements', label: 'Événements', ordre: 5, icone: 'evenements', permission: 'companies.view' },
 
   { section: 'collecte', to: '/collectes', label: 'Collectes d’entreprises', ordre: 1, icone: 'collectes', dataTour: 'nav-campaigns', permission: 'companies.view', frequente: true, synonymes: ['import', 'scraping'] },
-  // V1-32/34 : « Vue d’ensemble » et « Passages » (ex-/scraper-runs, qui redirige) lisent /collecte/* : droit « scraping.run ».
+  // V1-32/34 : « Vue d’ensemble » lit /collecte/* (droit « scraping.run ») ; « Passages » (ex-/scraper-runs, qui redirige) garde « companies.view ».
   { section: 'collecte', to: '/collecte', label: 'Vue d’ensemble', ordre: 2, icone: 'vue-ensemble', permission: 'scraping.run' },
-  { section: 'collecte', to: '/collecte/passages', label: 'Passages', ordre: 3, icone: 'passages', permission: 'scraping.run' },
+  { section: 'collecte', to: '/collecte/passages', label: 'Passages', ordre: 3, icone: 'passages', permission: 'companies.view' },
   { section: 'collecte', to: '/coverage', label: 'Carte de France', ordre: 4, icone: 'carte', permission: 'companies.view' },
 
   { section: 'ciblage', to: '/audiences', label: 'Segments', ordre: 1, icone: 'segments', permission: 'companies.view' },

@@ -4,7 +4,7 @@
  */
 import { Link, useParams } from '@tanstack/react-router';
 import { Button, Card, EmptyState, PageHeader, QueryErrorState, Skeleton, StatusPill } from '@/components/ui';
-import { etatDeCarte, formaterDate, LIBELLE_ETAT_CARTE, LIBELLE_ISSUE } from './types';
+import { estArrete, etatDeCarte, formaterDate, LIBELLE_ETAT_CARTE, LIBELLE_ISSUE } from './types';
 import { usePassagesDuSysteme, useSystemesCollecte } from './useCollecte';
 
 export const MOTIF_LANCEMENT_FERME =
@@ -44,7 +44,7 @@ export function CollecteSystemePage() {
             <dt>État</dt>
             <dd><StatusPill tone={systeme.anomalie ? 'danger' : 'neutral'}>{LIBELLE_ETAT_CARTE[etatDeCarte(systeme)]}</StatusPill></dd>
             <dt>Exécuteur</dt>
-            <dd>{systeme.etat === 'en_marche' ? 'En marche' : 'Arrêté'}{systeme.version ? ` (version ${systeme.version})` : ''}</dd>
+            <dd>{estArrete(systeme) ? 'Arrêté' : systeme.etat === 'en_marche' ? 'En marche' : 'Au repos entre deux passages'}{systeme.version ? ` (version ${systeme.version})` : ''}</dd>
             <dt>Dernier passage</dt>
             <dd>{systeme.dernier_passage ? formaterDate(systeme.dernier_passage.debut_le) : 'Aucun'}</dd>
             <dt>Prochain passage</dt>
@@ -67,7 +67,7 @@ export function CollecteSystemePage() {
             <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm">
               <span>{formaterDate(p.debut_le)}</span>
               <span>{p.mode === 'essai' ? 'Essai' : 'Réel'}</span>
-              <StatusPill tone={p.issue === 'reussi' ? 'success' : p.issue === 'en_cours' ? 'running' : 'warning'}>{LIBELLE_ISSUE[p.issue] ?? p.issue}</StatusPill>
+              <StatusPill tone={p.issue === 'reussi' ? 'success' : p.issue === 'en_cours' ? 'running' : p.issue === 'echec' ? 'danger' : 'warning'}>{LIBELLE_ISSUE[p.issue] ?? p.issue}</StatusPill>
               {p.motif_arret ? <span className="text-xs text-slate-500">{p.motif_arret}</span> : null}
             </li>
           ))}

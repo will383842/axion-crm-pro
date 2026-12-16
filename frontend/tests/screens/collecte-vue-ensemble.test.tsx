@@ -123,3 +123,44 @@ describe('Collecte — fiche d’un système', () => {
     expect(screen.queryByText(/Aucun passage enregistré/)).toBeNull();
   });
 });
+
+describe('Collecte — états Arrêté et Fermé, issue en échec', () => {
+  const worker = { ...base, cle: 'w', executeur: 'workers' as const };
+
+  it('workers arrêtés (en contact) : état « arrete »', () => {
+    expect(etatDeCarte({ ...worker, etat: 'arrete' })).toBe('arrete');
+    expect(etatDeCarte({ ...worker, executeur: 'navigateur', etat: 'arrete' })).toBe('arrete');
+  });
+
+  it('une commande Laravel planifiée entre deux passages n’est pas « Arrêté »', () => {
+    expect(etatDeCarte({ ...base, etat: 'arrete' })).toBe('charge');
+  });
+
+  it('fermé par drapeau : état « ferme »', () => {
+    expect(etatDeCarte({ ...base, ferme_par_drapeau: true })).toBe('ferme');
+  });
+
+  it('la carte et la fiche disent Arrêté pour un worker, pas pour Laravel', () => {
+    etatRequete.systemes = ok([{ ...worker, etat: 'arrete' }, { ...base, etat: 'arrete' }]);
+    afficher(<CollecteVueEnsemblePage />);
+    expect(screen.getByTestId('carte-systeme-w')).toHaveAttribute('data-etat', 'arrete');
+    expect(screen.getByTestId('carte-systeme-signaux')).toHaveAttribute('data-etat', 'charge');
+  });
+
+  it('fiche : « Exécuteur » ne dit pas Arrêté pour une commande Laravel', () => {
+    etatRequete.systemes = ok([{ ...base, etat: 'arrete' }]);
+    etatRequete.passages = { data: { data: [] }, error: null, isLoading: false, refetch: vi.fn() };
+    afficher(<CollecteSystemePage />);
+    expect(screen.queryByText(/^Arrêté/)).toBeNull();
+  });
+
+  it('une issue « echec » est en ton danger', () => {
+    etatRequete.systemes = ok([base]);
+    etatRequete.passages = {
+      data: { data: [{ id: 'p1', mode: 'essai', moteur: null, declencheur: 'commande', debut_le: '2026-12-16T09:00:00+00:00', fin_le: null, issue: 'echec', compteurs: {}, motif_arret: null }] },
+      error: null, isLoading: false, refetch: vi.fn(),
+    };
+    afficher(<CollecteSystemePage />);
+    expect(screen.getByText('Échec').className).toContain('text-rose-700');
+  });
+});

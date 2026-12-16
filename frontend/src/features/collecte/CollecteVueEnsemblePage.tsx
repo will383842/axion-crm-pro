@@ -8,7 +8,7 @@ import { Card, EmptyState, PageHeader, QueryErrorState, Skeleton, StatusPill, ty
 import { etatDeCarte, formaterDate, LIBELLE_ETAT_CARTE, type EtatCarte, type SystemeCollecte } from './types';
 import { useSystemesCollecte } from './useCollecte';
 
-const TON: Record<EtatCarte, StatusTone> = { charge: 'success', pas_installe: 'neutral', jamais_lance: 'info', anomalie: 'danger' };
+const TON: Record<EtatCarte, StatusTone> = { charge: 'success', pas_installe: 'neutral', jamais_lance: 'info', anomalie: 'danger', arrete: 'warning', ferme: 'warning' };
 
 export function CarteSysteme({ systeme }: { systeme: SystemeCollecte }) {
   const etat = etatDeCarte(systeme);

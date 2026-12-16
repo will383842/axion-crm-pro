@@ -1119,12 +1119,20 @@ final class SemeurTablesScopees
         $poolIpId = (string) Str::uuid();
         $inserer('envoi_ips', ['id' => $poolIpId, 'ref' => '192.0.2.2', 'flux' => 'prospection', 'auteur' => 'zz']);
         $inserer('envoi_pools', ['id' => $poolId, 'nom' => 'zz-pool', 'flux' => 'prospection', 'auteur' => 'zz']);
-        $inserer('envoi_pool_membres', [
-            'id' => (string) Str::uuid(), 'pool_id' => $poolId, 'type' => 'ip', 'ip_id' => $poolIpId, 'auteur' => 'zz',
+        // Triplet cohérent (triggers ENV-POOL-A) : domaine et IP du flux du pool, boîte @domaine, tous trois membres.
+        $poolDomaine = 'zz-pool.example.invalid';
+        $poolBoiteId = (string) Str::uuid();
+        $inserer('envoi_domaines', ['nom' => $poolDomaine, 'achete_le' => '2026-01-01', 'flux' => 'prospection']);
+        $inserer('envoi_boites', [
+            'id' => $poolBoiteId, 'adresse' => 'zz-' . $marque . '@' . $poolDomaine, 'hote' => 'smtp.exemple.test', 'port' => 587,
+            'chiffrement' => 'starttls', 'identifiants_chiffres' => 'zz-chiffre',
         ]);
+        $inserer('envoi_pool_membres', ['id' => (string) Str::uuid(), 'pool_id' => $poolId, 'type' => 'ip', 'ip_id' => $poolIpId, 'auteur' => 'zz']);
+        $inserer('envoi_pool_membres', ['id' => (string) Str::uuid(), 'pool_id' => $poolId, 'type' => 'domaine', 'domaine_nom' => $poolDomaine, 'auteur' => 'zz']);
+        $inserer('envoi_pool_membres', ['id' => (string) Str::uuid(), 'pool_id' => $poolId, 'type' => 'boite', 'boite_id' => $poolBoiteId, 'auteur' => 'zz']);
         $inserer('envoi_affectations', [
             'id' => (string) Str::uuid(), 'inscription_id' => $inscription, 'pool_id' => $poolId, 'ip_id' => $poolIpId,
-            'domaine_nom' => 'zz-etancheite.example.invalid', 'boite_id' => $boiteId, 'auteur' => 'zz',
+            'domaine_nom' => $poolDomaine, 'boite_id' => $poolBoiteId, 'auteur' => 'zz',
         ]);
         $idInjection = (string) Str::uuid();
         $inserer('envoi_injections_smtp', [

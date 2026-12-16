@@ -11,6 +11,8 @@ use Illuminate\Support\Facades\DB;
  *  - envoi_pool_membres : type ip|domaine|boite ; état actif|pause|retire ; plafond par jour ; date d'entrée.
  *    Seuls `etat` et `plafond_jour` peuvent changer ; `retire` est TERMINAL (jamais de retour en arrière).
  *  - envoi_affectations : UN triplet (domaine, IP, boîte) par inscription, fixé au premier message, JAMAIS modifié.
+ * Triggers de cohérence : affectation = IP, domaine et boîte membres non retirés du MÊME pool ouvert, boîte @domaine, ip_id du domaine respecté,
+ *   flux (IP, domaine) = flux du pool ; membre : flux identique au pool, pool fermé = ni INSERT ni retour à actif.
  * Aucune donnée n'est effacée. `down()` inerte.
  */
 return new class extends Migration
@@ -144,6 +146,86 @@ return new class extends Migration
             DROP TRIGGER IF EXISTS envoi_affectations_pas_de_truncate ON envoi_affectations;
             CREATE TRIGGER envoi_affectations_pas_de_truncate BEFORE TRUNCATE ON envoi_affectations
                 FOR EACH STATEMENT EXECUTE FUNCTION envoi_affectations_ajout_seul();
+            -- Règles de cohérence : fermeture du pool, flux croisé, triplet d'affectation.
+            CREATE OR REPLACE FUNCTION envoi_pool_membres_coherence() RETURNS trigger AS $f$
+            DECLARE
+                v_ferme TIMESTAMPTZ;
+                v_flux  TEXT;
+                v_autre TEXT;
+            BEGIN
+                SELECT p.ferme_le, p.flux INTO v_ferme, v_flux
+                  FROM envoi_pools p WHERE p.workspace_id = NEW.workspace_id AND p.id = NEW.pool_id;
+                IF v_ferme IS NOT NULL THEN
+                    IF TG_OP = 'INSERT' THEN
+                        RAISE EXCEPTION 'envoi_pool_membres : pool fermé, aucun membre ne peut y être ajouté' USING ERRCODE = '23514';
+                    ELSIF NEW.etat = 'actif' AND OLD.etat IS DISTINCT FROM 'actif' THEN
+                        RAISE EXCEPTION 'envoi_pool_membres : pool fermé, un membre ne peut pas repasser à actif' USING ERRCODE = '23514';
+                    END IF;
+                END IF;
+                IF TG_OP = 'INSERT' THEN
+                    IF NEW.type = 'ip' THEN
+                        SELECT i.flux INTO v_autre FROM envoi_ips i WHERE i.workspace_id = NEW.workspace_id AND i.id = NEW.ip_id;
+                    ELSIF NEW.type = 'domaine' THEN
+                        SELECT d.flux INTO v_autre FROM envoi_domaines d WHERE d.workspace_id = NEW.workspace_id AND d.nom = NEW.domaine_nom;
+                    ELSE
+                        v_autre := v_flux; -- envoi_boites n'a pas de colonne flux : le flux d'une boîte suit son domaine (voir affectations)
+                    END IF;
+                    IF v_autre IS DISTINCT FROM v_flux THEN
+                        RAISE EXCEPTION 'envoi_pool_membres : le flux du membre (%) diffère de celui du pool (%)', COALESCE(v_autre, 'non défini'), v_flux USING ERRCODE = '23514';
+                    END IF;
+                END IF;
+                RETURN NEW;
+            END $f$ LANGUAGE plpgsql SET search_path = pg_catalog, public;
+            DROP TRIGGER IF EXISTS envoi_pool_membres_coherence_ins ON envoi_pool_membres;
+            CREATE TRIGGER envoi_pool_membres_coherence_ins BEFORE INSERT ON envoi_pool_membres
+                FOR EACH ROW EXECUTE FUNCTION envoi_pool_membres_coherence();
+            DROP TRIGGER IF EXISTS envoi_pool_membres_coherence_upd ON envoi_pool_membres;
+            CREATE TRIGGER envoi_pool_membres_coherence_upd BEFORE UPDATE OF etat ON envoi_pool_membres
+                FOR EACH ROW EXECUTE FUNCTION envoi_pool_membres_coherence();
+
+            CREATE OR REPLACE FUNCTION envoi_affectations_coherence() RETURNS trigger AS $f$
+            DECLARE
+                v_ferme  TIMESTAMPTZ;
+                v_flux   TEXT;
+                v_adr    TEXT;
+                v_dflux  TEXT;
+                v_dip    UUID;
+                v_iflux  TEXT;
+            BEGIN
+                SELECT p.ferme_le, p.flux INTO v_ferme, v_flux
+                  FROM envoi_pools p WHERE p.workspace_id = NEW.workspace_id AND p.id = NEW.pool_id;
+                IF NOT FOUND OR v_ferme IS NOT NULL THEN
+                    RAISE EXCEPTION 'envoi_affectations : pool inconnu ou fermé' USING ERRCODE = '23514';
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM envoi_pool_membres m WHERE m.workspace_id = NEW.workspace_id AND m.pool_id = NEW.pool_id
+                               AND m.type = 'ip' AND m.ip_id = NEW.ip_id AND m.etat <> 'retire') THEN
+                    RAISE EXCEPTION 'envoi_affectations : l''IP n''est pas un membre non retiré de ce pool' USING ERRCODE = '23514';
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM envoi_pool_membres m WHERE m.workspace_id = NEW.workspace_id AND m.pool_id = NEW.pool_id
+                               AND m.type = 'domaine' AND m.domaine_nom = NEW.domaine_nom AND m.etat <> 'retire') THEN
+                    RAISE EXCEPTION 'envoi_affectations : le domaine n''est pas un membre non retiré de ce pool' USING ERRCODE = '23514';
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM envoi_pool_membres m WHERE m.workspace_id = NEW.workspace_id AND m.pool_id = NEW.pool_id
+                               AND m.type = 'boite' AND m.boite_id = NEW.boite_id AND m.etat <> 'retire') THEN
+                    RAISE EXCEPTION 'envoi_affectations : la boîte n''est pas un membre non retiré de ce pool' USING ERRCODE = '23514';
+                END IF;
+                SELECT b.adresse INTO v_adr FROM envoi_boites b WHERE b.workspace_id = NEW.workspace_id AND b.id = NEW.boite_id;
+                IF v_adr IS NULL OR right(lower(v_adr), length(NEW.domaine_nom) + 1) <> '@' || lower(NEW.domaine_nom) THEN
+                    RAISE EXCEPTION 'envoi_affectations : l''adresse de la boîte ne se termine pas par @domaine' USING ERRCODE = '23514';
+                END IF;
+                SELECT d.flux, d.ip_id INTO v_dflux, v_dip FROM envoi_domaines d WHERE d.workspace_id = NEW.workspace_id AND d.nom = NEW.domaine_nom;
+                IF v_dip IS NOT NULL AND v_dip <> NEW.ip_id THEN
+                    RAISE EXCEPTION 'envoi_affectations : l''IP diffère de l''IP posée sur le domaine' USING ERRCODE = '23514';
+                END IF;
+                SELECT i.flux INTO v_iflux FROM envoi_ips i WHERE i.workspace_id = NEW.workspace_id AND i.id = NEW.ip_id;
+                IF v_iflux IS DISTINCT FROM v_flux OR v_dflux IS DISTINCT FROM v_flux THEN
+                    RAISE EXCEPTION 'envoi_affectations : le flux de l''IP ou du domaine diffère de celui du pool (%)', v_flux USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END $f$ LANGUAGE plpgsql SET search_path = pg_catalog, public;
+            DROP TRIGGER IF EXISTS envoi_affectations_coherence ON envoi_affectations;
+            CREATE TRIGGER envoi_affectations_coherence BEFORE INSERT ON envoi_affectations
+                FOR EACH ROW EXECUTE FUNCTION envoi_affectations_coherence();
         SQL);
 
         $roleApplicatif = (string) config('database.connections.pgsql_app.username', 'axion_app');

@@ -32,7 +32,7 @@ function mpeBase(string $ref = '192.0.2.50', string $dom = 'a.example.test'): ar
     $pool = (string) Str::uuid();
     $boite = (string) Str::uuid();
     DB::table('envoi_ips')->insert(['id' => $ip, 'workspace_id' => $ws, 'ref' => $ref, 'flux' => 'prospection', 'auteur' => 'test']);
-    DB::table('envoi_domaines')->insert(['workspace_id' => $ws, 'nom' => $dom, 'achete_le' => '2026-01-01']);
+    DB::table('envoi_domaines')->insert(['workspace_id' => $ws, 'nom' => $dom, 'achete_le' => '2026-01-01', 'flux' => 'prospection']);
     DB::table('envoi_boites')->insert([
         'id' => $boite, 'workspace_id' => $ws, 'adresse' => 'b@' . $dom, 'hote' => 'smtp.example.test', 'port' => 587,
         'chiffrement' => 'starttls', 'identifiants_chiffres' => 'x',
@@ -168,6 +168,9 @@ test('POOL-A 5 pools : ajout seul, fermeture à sens unique, nom unique par espa
 
 test('POOL-A 6 affectations : un triplet par inscription, jamais modifié ni supprimé', function (string $mode) {
     $b = mpeBase();
+    foreach (['ip', 'domaine', 'boite'] as $type) {
+        mpeMembre($b, $type);
+    }
     $ins = mpeInscription($b['ws']);
     $aff = fn (string $inscription) => fn () => DB::table('envoi_affectations')->insert([
         'id' => (string) Str::uuid(), 'workspace_id' => $b['ws'], 'inscription_id' => $inscription, 'pool_id' => $b['pool'],
@@ -233,3 +236,108 @@ test('POOL-A 8 rôle applicatif : droits limités (pas de DELETE/TRUNCATE, UPDAT
     expect(DB::selectOne('SELECT has_column_privilege(?, ?, ?, ?) AS ok', [$role, 'public.envoi_pool_membres', 'ip_id', 'UPDATE'])->ok)->toBeFalse();
     expect(DB::selectOne('SELECT has_column_privilege(?, ?, ?, ?) AS ok', [$role, 'public.envoi_affectations', 'ip_id', 'UPDATE'])->ok)->toBeFalse();
 });
+
+/** Insère une affectation pour le triplet donné (le test attend le refus du trigger, SQLSTATE 23514). */
+function mpeAffecte(array $b, string $ip, string $dom, string $boite): Closure
+{
+    $ins = mpeInscription($b['ws']);
+
+    return fn () => DB::table('envoi_affectations')->insert([
+        'id' => (string) Str::uuid(), 'workspace_id' => $b['ws'], 'inscription_id' => $ins, 'pool_id' => $b['pool'],
+        'ip_id' => $ip, 'domaine_nom' => $dom, 'boite_id' => $boite, 'auteur' => 'test',
+    ]);
+}
+
+test('POOL-A 9 affectation : triplet complet et cohérent accepté ; ip_id du domaine respecté', function (string $mode) {
+    $b = mpeBase();
+    foreach (['ip', 'domaine', 'boite'] as $type) {
+        mpeMembre($b, $type);
+    }
+    expect(mpeCode($mode, $b['ws'], mpeAffecte($b, $b['ip'], $b['dom'], $b['boite'])))->toBeNull();
+    // Le domaine pointe une autre IP : l'affectation doit égaler cette IP.
+    $autre = (string) Str::uuid();
+    DB::table('envoi_ips')->insert(['id' => $autre, 'workspace_id' => $b['ws'], 'ref' => '192.0.2.99', 'flux' => 'prospection', 'auteur' => 'test']);
+    DB::table('envoi_pool_membres')->insert(['id' => (string) Str::uuid(), 'workspace_id' => $b['ws'], 'pool_id' => $b['pool'], 'type' => 'ip', 'ip_id' => $autre, 'auteur' => 'test']);
+    WorkspaceContext::set($b['ws']);
+    DB::selectOne('SELECT envoi_domaine_ip_poser(?, ?, ?, ?) AS ok', [$b['ws'], $b['dom'], '192.0.2.50', 'test']);
+    expect(mpeCode($mode, $b['ws'], mpeAffecte($b, $autre, $b['dom'], $b['boite'])))->toBe('23514');
+    expect(mpeCode($mode, $b['ws'], mpeAffecte($b, $b['ip'], $b['dom'], $b['boite'])))->toBeNull();
+})->with(MPE_MODES);
+
+test('POOL-A 10 affectation refusée : IP, domaine ou boîte retiré du pool', function (string $mode, string $type) {
+    $b = mpeBase();
+    foreach (['ip', 'domaine', 'boite'] as $t) {
+        mpeMembre($b, $t, $t === $type ? ['etat' => 'retire'] : []);
+    }
+    expect(mpeCode($mode, $b['ws'], mpeAffecte($b, $b['ip'], $b['dom'], $b['boite']), $msg))->toBe('23514');
+})->with(MPE_MODES)->with(['ip', 'domaine', 'boite']);
+
+test('POOL-A 11 affectation refusée : IP, domaine ou boîte hors du pool', function (string $mode, string $manquant) {
+    $b = mpeBase();
+    foreach (['ip', 'domaine', 'boite'] as $t) {
+        if ($t !== $manquant) {
+            mpeMembre($b, $t);
+        }
+    }
+    expect(mpeCode($mode, $b['ws'], mpeAffecte($b, $b['ip'], $b['dom'], $b['boite'])))->toBe('23514');
+})->with(MPE_MODES)->with(['ip', 'domaine', 'boite']);
+
+test('POOL-A 12 flux croisé refusé : membres (IP, domaine) et affectation', function (string $mode) {
+    $b = mpeBase();
+    $ipLettre = (string) Str::uuid();
+    DB::table('envoi_ips')->insert(['id' => $ipLettre, 'workspace_id' => $b['ws'], 'ref' => '192.0.2.77', 'flux' => 'lettre', 'auteur' => 'test']);
+    DB::table('envoi_domaines')->insert(['workspace_id' => $b['ws'], 'nom' => 'l.example.test', 'achete_le' => '2026-01-01', 'flux' => 'lettre']);
+    DB::table('envoi_domaines')->insert(['workspace_id' => $b['ws'], 'nom' => 'n.example.test', 'achete_le' => '2026-01-01']);
+    $membre = fn (array $v) => fn () => DB::table('envoi_pool_membres')->insert(array_merge(
+        ['id' => (string) Str::uuid(), 'workspace_id' => $b['ws'], 'pool_id' => $b['pool'], 'auteur' => 'test'],
+        $v,
+    ));
+    expect(mpeCode($mode, $b['ws'], $membre(['type' => 'ip', 'ip_id' => $ipLettre])))->toBe('23514');
+    expect(mpeCode($mode, $b['ws'], $membre(['type' => 'domaine', 'domaine_nom' => 'l.example.test'])))->toBe('23514');
+    expect(mpeCode($mode, $b['ws'], $membre(['type' => 'domaine', 'domaine_nom' => 'n.example.test'])))->toBe('23514'); // flux non défini
+    // Affectation : le flux de l'IP change APRÈS l'entrée (cas d'un membre posé par le propriétaire avant la règle) : le triplet reste refusé.
+    foreach (['ip', 'domaine', 'boite'] as $t) {
+        mpeMembre($b, $t);
+    }
+    DB::statement('ALTER TABLE envoi_ips DISABLE TRIGGER USER');
+    DB::update("UPDATE envoi_ips SET flux = 'lettre' WHERE id = ?", [$b['ip']]);
+    DB::statement('ALTER TABLE envoi_ips ENABLE TRIGGER USER');
+    expect(mpeCode($mode, $b['ws'], mpeAffecte($b, $b['ip'], $b['dom'], $b['boite'])))->toBe('23514');
+})->with(MPE_MODES);
+
+test('POOL-A 13 pool fermé : INSERT d’un membre refusé, passage vers actif refusé, autres changements permis', function (string $mode) {
+    $b = mpeBase();
+    $pause = mpeMembre($b, 'ip', ['etat' => 'pause']);
+    $actif = mpeMembre($b, 'domaine');
+    DB::update('UPDATE envoi_pools SET ferme_le = now() WHERE id = ?', [$b['pool']]);
+    expect(mpeCode($mode, $b['ws'], fn () => DB::table('envoi_pool_membres')->insert(
+        ['id' => (string) Str::uuid(), 'workspace_id' => $b['ws'], 'pool_id' => $b['pool'], 'type' => 'boite', 'boite_id' => $b['boite'], 'auteur' => 'test'],
+    )))->toBe('23514');
+    expect(mpeCode($mode, $b['ws'], fn () => DB::update("UPDATE envoi_pool_membres SET etat = 'actif' WHERE id = ?", [$pause])))->toBe('23514');
+    expect(mpeCode($mode, $b['ws'], fn () => DB::update("UPDATE envoi_pool_membres SET etat = 'pause' WHERE id = ?", [$actif])))->toBeNull();
+    expect(mpeCode($mode, $b['ws'], fn () => DB::update("UPDATE envoi_pool_membres SET etat = 'retire' WHERE id = ?", [$actif])))->toBeNull();
+    expect(mpeCode($mode, $b['ws'], mpeAffecte($b, $b['ip'], $b['dom'], $b['boite'])))->toBe('23514');
+})->with(MPE_MODES);
+
+test('POOL-A 14 affectation refusée : boîte d’un autre domaine que celui du triplet', function (string $mode) {
+    $b = mpeBase();
+    DB::table('envoi_domaines')->insert(['workspace_id' => $b['ws'], 'nom' => 'z.example.test', 'achete_le' => '2026-01-01', 'flux' => 'prospection']);
+    $boiteZ = (string) Str::uuid();
+    DB::table('envoi_boites')->insert([
+        'id' => $boiteZ, 'workspace_id' => $b['ws'], 'adresse' => 'c@z.example.test', 'hote' => 'smtp.example.test', 'port' => 587,
+        'chiffrement' => 'starttls', 'identifiants_chiffres' => 'x',
+    ]);
+    mpeMembre($b, 'ip');
+    mpeMembre($b, 'domaine');
+    mpeMembre($b, 'boite');
+    DB::table('envoi_pool_membres')->insert(['id' => (string) Str::uuid(), 'workspace_id' => $b['ws'], 'pool_id' => $b['pool'], 'type' => 'boite', 'boite_id' => $boiteZ, 'auteur' => 'test']);
+    expect(mpeCode($mode, $b['ws'], mpeAffecte($b, $b['ip'], $b['dom'], $boiteZ)))->toBe('23514');
+    // Un suffixe qui ressemble : « b@xa.example.test » ne vaut pas « @a.example.test ».
+    $boiteX = (string) Str::uuid();
+    DB::table('envoi_boites')->insert([
+        'id' => $boiteX, 'workspace_id' => $b['ws'], 'adresse' => 'b@xa.example.test', 'hote' => 'smtp.example.test', 'port' => 587,
+        'chiffrement' => 'starttls', 'identifiants_chiffres' => 'x',
+    ]);
+    DB::table('envoi_pool_membres')->insert(['id' => (string) Str::uuid(), 'workspace_id' => $b['ws'], 'pool_id' => $b['pool'], 'type' => 'boite', 'boite_id' => $boiteX, 'auteur' => 'test']);
+    expect(mpeCode($mode, $b['ws'], mpeAffecte($b, $b['ip'], $b['dom'], $boiteX)))->toBe('23514');
+})->with(MPE_MODES);

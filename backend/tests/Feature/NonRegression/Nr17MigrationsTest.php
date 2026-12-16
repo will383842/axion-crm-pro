@@ -186,6 +186,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_16_000100_collecte_sites_journal.php',
     // Filet modifié : pourquoi — V2-20 : espace « reseau-apporteurs » et table des apporteurs sous contrat (jamais supprimés : DELETE/TRUNCATE refusés) ; les retirer effacerait des apporteurs ; down() inerte, up() rejouable.
     '2026_12_17_110100_reseau_apporteurs.php',
+    // Filet modifié : pourquoi — V2-29 : la contrainte de type de crm_outbound_events est élargie (ajout seul, aucune ligne touchée) ; la rétrécir casserait les lignes écrites ; down() inerte, up() rejouable.
+    '2026_12_17_060200_crm_outbound_type_reseau_apporteur.php',
     // Filet modifié : pourquoi — PONT-LINKEDIN PL-M0B : plafonds et arrêt de la voie S en ajout seul ; les retirer effacerait l'historique des arrêts ; down() inerte, up() rejouable.
     '2026_12_09_000140_pl_plafonds_arret.php',
     // Filet modifié : pourquoi — FINI-M0B : attestations du serveur réel, AJOUT SEUL (table, déclencheur, droits) ; la retirer effacerait les attestations ; down() inerte, up() rejouable.

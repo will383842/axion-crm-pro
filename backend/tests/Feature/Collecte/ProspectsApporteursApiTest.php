@@ -6,6 +6,7 @@ use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -148,4 +149,75 @@ test('6 export CSV : permission data.export, espace courant seulement, formules 
     paProspect($b, ['nom' => 'Etranger']);
     $csv = $this->get('/api/v1/prospects-apporteurs/export')->assertOk()->streamedContent();
     expect($csv)->toContain("'=CMD()")->not->toContain('Etranger');
+});
+
+test('7 une fiche opposée ou effacée n\'est ni listée, ni exportée, ni ouverte, ni modifiable, ni rattachable', function () {
+    $a = paEspace();
+    paCompte($a, 'owner');
+    [$site, $actif] = paProspect($a, ['nom' => 'Actif Visible']);
+    [, $oppose] = paProspect($a, ['nom' => 'Oppose Cache', 'telephone' => '+33612345601'], $site);
+    [, $efface] = paProspect($a, ['nom' => 'Efface Cache', 'telephone' => '+33612345602'], $site);
+    DB::table('commerciaux_collectes')->where('id', $oppose)->update(['oppose_le' => now()]);
+    DB::table('commerciaux_collectes')->where('id', $efface)->update(['efface_le' => now()]);
+
+    $ids = array_column($this->getJson('/api/v1/prospects-apporteurs')->assertOk()->json('data'), 'id');
+    expect($ids)->toBe([$actif]);
+    expect(collect($this->getJson('/api/v1/prospects-apporteurs')->json('sites'))->sum('total'))->toBe(1);
+    $csv = $this->get('/api/v1/prospects-apporteurs/export')->assertOk()->streamedContent();
+    expect($csv)->toContain('Actif Visible')->not->toContain('Oppose Cache')->not->toContain('+33612345601');
+    foreach ([$oppose, $efface] as $id) {
+        $this->getJson("/api/v1/prospects-apporteurs/{$id}")->assertNotFound();
+        $this->putJson("/api/v1/prospects-apporteurs/{$id}", ['nom' => 'X'])->assertNotFound();
+        $this->postJson("/api/v1/prospects-apporteurs/{$id}/rattacher", ['vers' => $actif])->assertNotFound();
+        $this->postJson("/api/v1/prospects-apporteurs/{$actif}/rattacher", ['vers' => $id])->assertNotFound();
+    }
+    // rien n'est supprimé : les deux fiches restent en base
+    expect(DB::table('commerciaux_collectes')->whereIn('id', [$oppose, $efface])->count())->toBe(2);
+});
+
+test('8 corriger : SQLSTATE CC001 de la garde (numéro opposé) rend 409 « numero oppose », rien n\'est modifié', function () {
+    $a = paEspace();
+    paCompte($a, 'owner');
+    [, $p] = paProspect($a);
+    // Garde simulée, indépendante de l'état de la migration : le numéro visé lève CC001 comme le fait la garde V2-01.
+    DB::unprepared("CREATE FUNCTION pa_test_cc001() RETURNS trigger AS \$f\$ BEGIN
+        IF NEW.telephone = '+33699990001' THEN RAISE EXCEPTION 'numero oppose' USING ERRCODE = 'CC001'; END IF; RETURN NEW; END \$f\$ LANGUAGE plpgsql");
+    DB::unprepared('CREATE TRIGGER pa_test_cc001 BEFORE UPDATE ON commerciaux_collectes FOR EACH ROW EXECUTE FUNCTION pa_test_cc001()');
+
+    $this->putJson("/api/v1/prospects-apporteurs/{$p}", ['telephone' => '+33699990001'])->assertStatus(409)->assertJsonPath('message', 'numero oppose');
+    expect(DB::table('commerciaux_collectes')->where('id', $p)->value('telephone'))->toBeNull();
+});
+
+test('9 rattacher : les deux fiches sont verrouillées (FOR UPDATE) et l\'opposition est contrôlée dans la transaction', function () {
+    $a = paEspace();
+    paCompte($a, 'owner');
+    [, $principal] = paProspect($a);
+    [, $doublon] = paProspect($a);
+    $requetes = [];
+    DB::listen(function ($q) use (&$requetes) {
+        $requetes[] = $q->sql;
+    });
+    $this->postJson("/api/v1/prospects-apporteurs/{$doublon}/rattacher", ['vers' => $principal])->assertOk();
+    $verrous = array_filter($requetes, fn ($sql) => str_contains($sql, 'commerciaux_collectes"') && str_contains($sql, 'for update'));
+    expect($verrous)->not->toBeEmpty();
+});
+
+test('10 rattacher : les oppositions par canal du doublon sont recopiées sur la fiche principale (si la table existe)', function () {
+    $a = paEspace();
+    paCompte($a, 'owner');
+    [, $principal] = paProspect($a);
+    [, $doublon] = paProspect($a);
+    $table = 'commerciaux_collectes_oppositions_canaux';
+    if (Schema::hasTable($table)) {
+        DB::table($table)->insert([
+            ['workspace_id' => $a, 'commercial_id' => $doublon, 'canal' => 'email', 'source' => 'test'],
+            ['workspace_id' => $a, 'commercial_id' => $doublon, 'canal' => 'sms', 'source' => 'test'],
+            ['workspace_id' => $a, 'commercial_id' => $principal, 'canal' => 'sms', 'source' => 'deja'],
+        ]);
+    }
+    $this->postJson("/api/v1/prospects-apporteurs/{$doublon}/rattacher", ['vers' => $principal])->assertOk();
+    if (Schema::hasTable($table)) {
+        expect(DB::table($table)->where('commercial_id', $principal)->orderBy('canal')->pluck('canal')->all())->toBe(['email', 'sms'])
+            ->and(DB::table($table)->where('commercial_id', $doublon)->count())->toBe(2);
+    }
 });

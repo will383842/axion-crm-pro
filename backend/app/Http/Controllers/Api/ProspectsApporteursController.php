@@ -4,10 +4,12 @@ namespace App\Http\Controllers\Api;
 
 use App\Services\Audit\AuditHashChain;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -18,6 +20,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  *   - Cloisonnement : toute requête filtre sur l'espace courant ; une fiche d'un autre espace est « introuvable » (404).
  *   - Rien n'est jamais effacé : « rattacher » pose `fusionnee_dans` sur le doublon et recopie ses sources sur la fiche
  *     principale ; la fiche rattachée disparaît seulement des listes. Corriger ne touche ni la page, ni la provenance.
+ *   - Une fiche opposée (`oppose_le`) ou effacée (`efface_le`) n'est ni listée, ni exportée, ni modifiable, ni rattachable (404) : jamais contactable.
  *   - Hypothèse (fiche V2-07 absente de docs/) : « rattacher » = rattacher un doublon à une autre fiche du même espace.
  */
 class ProspectsApporteursController extends ApiController
@@ -46,7 +49,7 @@ class ProspectsApporteursController extends ApiController
 
         // Liste par site de collecte : les sites de l'espace qui portent au moins une fiche, avec leur effectif.
         $sites = DB::table('commerciaux_collectes as c')->join('collecte_sites as s', fn ($j) => $j->on('s.id', '=', 'c.site_id')->on('s.workspace_id', '=', 'c.workspace_id'))
-            ->where('c.workspace_id', $espace)->whereNull('c.fusionnee_dans')->groupBy('s.id', 's.domaine')->orderBy('s.domaine')
+            ->where('c.workspace_id', $espace)->whereNull('c.fusionnee_dans')->whereNull('c.oppose_le')->whereNull('c.efface_le')->groupBy('s.id', 's.domaine')->orderBy('s.domaine')
             ->get(['s.id', 's.domaine', DB::raw('count(*) as total')]);
 
         return response()->json(['data' => $lignes, 'sites' => $sites, 'page' => $page, 'limite' => $limite, 'total' => $total]);
@@ -89,16 +92,29 @@ class ProspectsApporteursController extends ApiController
         }
         $maj['modifie_le'] = now();
 
-        return DB::transaction(function () use ($espace, $prospect, $maj, $r) {
-            try {
+        try {
+            return DB::transaction(function () use ($espace, $prospect, $maj, $r) {
                 DB::table('commerciaux_collectes')->where('workspace_id', $espace)->where('id', $prospect)->update($maj);
-            } catch (UniqueConstraintViolationException) {
-                return response()->json(['message' => 'Ce numéro est déjà porté par une autre fiche de cet espace.'], 409);
-            }
-            $this->journal($espace, $r, 'PROSPECT_APPORTEUR_CORRIGE', $prospect, array_keys($maj));
+                $this->journal($espace, $r, 'PROSPECT_APPORTEUR_CORRIGE', $prospect, array_keys($maj));
 
-            return response()->json(['data' => $this->ficheOu404($espace, $prospect)]);
-        });
+                return response()->json(['data' => $this->ficheOu404($espace, $prospect)]);
+            });
+        } catch (UniqueConstraintViolationException) {
+            return response()->json(['message' => 'Ce numéro est déjà porté par une autre fiche de cet espace.'], 409);
+        } catch (QueryException $e) {
+            // Garde V2-01 : SQLSTATE CC001 = téléphone (ou url) déjà opposé ou effacé. La transaction est annulée, rien n'est modifié.
+            if ($this->sqlState($e) === 'CC001') {
+                return response()->json(['message' => 'numero oppose'], 409);
+            }
+            throw $e;
+        }
+    }
+
+    private function sqlState(QueryException $e): ?string
+    {
+        $etat = $e->errorInfo[0] ?? $e->getPrevious()?->getCode();
+
+        return is_string($etat) ? $etat : null;
     }
 
     /** Rattache un doublon à une fiche principale : sources recopiées, doublon masqué, rien n'est effacé. */
@@ -113,6 +129,19 @@ class ProspectsApporteursController extends ApiController
         abort_if($this->actifs($espace)->where('id', $vers)->doesntExist(), 404);
 
         return DB::transaction(function () use ($espace, $prospect, $vers, $r) {
+            // Verrou sur les deux fiches (ordre des identifiants, contre l'interblocage), puis contrôle DANS la transaction :
+            // une opposition, un effacement ou un rattachement posé entre-temps arrête l'opération.
+            $verrouillees = DB::table('commerciaux_collectes')->where('workspace_id', $espace)->whereIn('id', [$prospect, $vers])
+                ->orderBy('id')->lockForUpdate()->get(['id', 'oppose_le', 'efface_le', 'fusionnee_dans'])->keyBy('id');
+            foreach ([$prospect, $vers] as $id) {
+                $f = $verrouillees->get($id);
+                if ($f === null || $f->fusionnee_dans !== null) {
+                    return response()->json(['message' => 'Fiche introuvable.'], 404);
+                }
+                if ($f->oppose_le !== null || $f->efface_le !== null) {
+                    return response()->json(['message' => 'numero oppose'], 409);
+                }
+            }
             DB::statement(
                 'INSERT INTO commerciaux_collectes_sources (id, workspace_id, commercial_id, site_id, url, passage_id, vu_le)
                  SELECT gen_random_uuid(), workspace_id, ?, site_id, url, passage_id, vu_le FROM commerciaux_collectes_sources
@@ -125,6 +154,15 @@ class ProspectsApporteursController extends ApiController
                  WHERE workspace_id = ? AND id = ? ON CONFLICT DO NOTHING',
                 [$vers, $espace, $prospect],
             );
+            // Oppositions par canal (PR #883) : recopiées sur la fiche principale, jamais perdues ; table absente = rien à faire.
+            if (Schema::hasTable('commerciaux_collectes_oppositions_canaux')) {
+                DB::statement(
+                    'INSERT INTO commerciaux_collectes_oppositions_canaux (workspace_id, commercial_id, canal, source, cree_le)
+                     SELECT workspace_id, ?, canal, source, cree_le FROM commerciaux_collectes_oppositions_canaux
+                     WHERE workspace_id = ? AND commercial_id = ? ON CONFLICT DO NOTHING',
+                    [$vers, $espace, $prospect],
+                );
+            }
             DB::table('commerciaux_collectes')->where('workspace_id', $espace)->where('id', $prospect)
                 ->update(['fusionnee_dans' => $vers, 'modifie_le' => now()]);
             $this->journal($espace, $r, 'PROSPECT_APPORTEUR_RATTACHE', $prospect, ['vers' => $vers]);
@@ -163,7 +201,8 @@ class ProspectsApporteursController extends ApiController
 
     private function actifs(string $espace): Builder
     {
-        return DB::table('commerciaux_collectes')->where('workspace_id', $espace)->whereNull('fusionnee_dans');
+        // Une fiche opposée ou effacée n'est ni listée, ni exportée, ni modifiable : elle est à l'écart (ses données restent en base).
+        return DB::table('commerciaux_collectes')->where('workspace_id', $espace)->whereNull('fusionnee_dans')->whereNull('oppose_le')->whereNull('efface_le');
     }
 
     private function ficheOu404(string $espace, string $id): \stdClass

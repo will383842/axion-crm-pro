@@ -301,7 +301,7 @@ const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
 // Filet modifié : pourquoi — V1-30 : les quatre entrées de « À traiter » (doublons, personnes à rattacher, propositions,
 // demandes des personnes) deviennent UNE entrée « À traiter » ; seules ces lignes de la barre changent. Empreintes recalées.
 // Filet modifié : pourquoi — V2-08 : « Prospects apporteurs d’affaires » entre dans la barre (empreintes recalées, valeurs relevées).
-const EMPREINTE_BARRE = 'A_RECALER';
+const EMPREINTE_BARRE = '657c6ccc039db51d01c34f2f57beea184a267e36bbc7386aab357023d5b82a69';
 const EMPREINTE_EN_TETE = '5a165ed65e73b212d5ffb0f546349c08da34edd2bd00de78f96da55f6e781f2c';
 // Filet modifié : pourquoi — V1-29 : le bouton du téléphone devient « Menu » (icône + mot, cible de 44 px) au lieu d'une icône seule.
 
@@ -345,7 +345,7 @@ const MENU_CONSOLE_OUVERTE: ReadonlyArray<readonly [string, string]> = [
   ['/origines', 'D’où viennent les contacts'],
   ...MENU_D_AUJOURD_HUI.slice(4),
 ];
-const EMPREINTE_BARRE_CONSOLE_OUVERTE = 'A_RECALER';
+const EMPREINTE_BARRE_CONSOLE_OUVERTE = '2d02ad4c03d5659c74a2722596253846209956e394f64007b3f32a256bd29daf';
 
 describe('Sans Envoi, console ouverte — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
   it('mêmes entrées, même ordre, mêmes libellés ; même HTML de la barre et de l’en-tête', async () => {

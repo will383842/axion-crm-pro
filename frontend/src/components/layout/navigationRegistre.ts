@@ -26,6 +26,8 @@ export interface DrapeauxMenu {
   envoi: boolean;
   /** « Apporteurs (réseau) » : reste fermé tant que V2-31 n'est pas en ligne. */
   apporteurs_reseau: boolean;
+  /** « Médias » à onglets (V2-58) : fermé par défaut, l'ancien écran reste en place. */
+  medias_ecrans: boolean;
 }
 
 export const DRAPEAUX_FERMES: DrapeauxMenu = {
@@ -35,6 +37,7 @@ export const DRAPEAUX_FERMES: DrapeauxMenu = {
   linkedin: false,
   envoi: false,
   apporteurs_reseau: false,
+  medias_ecrans: false,
 };
 
 export interface SectionRegistre {
@@ -95,10 +98,8 @@ export const ENTREES_REGISTRE: EntreeRegistre[] = [
   { section: 'accueil', to: '/taches', label: 'Mes tâches', ordre: 2, icone: 'taches', drapeaux: ['console_v2'], permission: 'companies.view' },
   { section: 'accueil', to: '/affaires', label: 'Affaires', ordre: 3, icone: 'affaires', drapeaux: ['console_v2'], permission: 'companies.view' },
 
-  { section: 'a-traiter', to: '/doublons', label: 'Doublons à vérifier', ordre: 1, icone: 'doublons', compteur: 'doublons', permission: 'companies.view', frequente: true, synonymes: ['fusion', 'doublon'] },
-  { section: 'a-traiter', to: '/console/arbitrage', label: 'Personnes à rattacher', ordre: 2, icone: 'arbitrage', drapeaux: ['console_v2'], compteur: 'a_rattacher', permission: 'companies.update' },
-  { section: 'a-traiter', to: '/console/propositions', label: 'Propositions à valider', ordre: 3, icone: 'propositions', drapeaux: ['console_v2', 'owner'], compteur: 'propositions', permission: 'workspaces.manage' },
-  { section: 'a-traiter', to: '/rgpd/effacements', label: 'Demandes des personnes', ordre: 4, icone: 'effacements', compteur: 'demandes_rgpd', permission: 'contacts.view_pii' },
+  // V1-30 : un seul écran à onglets (Doublons, Personnes, Propositions, Effacements, Arbitrage) ; la pastille est la somme des files.
+  { section: 'a-traiter', to: '/a-traiter', label: 'À traiter', ordre: 1, icone: 'doublons', compteur: 'a_traiter', permission: 'companies.view', frequente: true, synonymes: ['fusion', 'doublon', 'arbitrage', 'effacement'] },
 
   { section: 'ma-base', to: '/companies', label: 'Entreprises', ordre: 1, icone: 'entreprises', dataTour: 'nav-companies', permission: 'companies.view', frequente: true, synonymes: ['pays', 'roumanie', 'société', 'siren'] },
   { section: 'ma-base', to: '/console/contacts', label: 'Contacts', ordre: 2, icone: 'contacts', drapeaux: ['console_v2'], permission: 'companies.view', frequente: true, synonymes: ['personnes', 'e-mail'] },
@@ -109,7 +110,8 @@ export const ENTREES_REGISTRE: EntreeRegistre[] = [
   // L’écran /apporteurs n’existe pas encore (V2) : le drapeau reste fermé, aucun lien vers une page absente.
   { section: 'ma-base', to: '/apporteurs', label: 'Apporteurs sous contrat', ordre: 6, icone: 'apporteurs', drapeaux: ['apporteurs_reseau'] },
 
-  { section: 'presse', to: '/media', label: 'Médias', ordre: 1, icone: 'medias', permission: 'companies.view' },
+  { section: 'presse', to: '/media', label: 'Médias', ordre: 1, icone: 'medias', sauf: 'medias_ecrans', permission: 'companies.view' },
+  { section: 'presse', to: '/medias', label: 'Médias', ordre: 1, icone: 'medias', drapeaux: ['medias_ecrans'], permission: 'companies.view' },
   { section: 'presse', to: '/journalists', label: 'Journalistes', ordre: 2, icone: 'journalistes', permission: 'companies.view' },
   { section: 'presse', to: '/presse/envois', label: 'Envois et retombées', ordre: 3, icone: 'envois', permission: 'companies.view' },
   { section: 'presse', to: '/federations', label: 'Fédérations et ordres', ordre: 4, icone: 'federations', permission: 'companies.view' },

@@ -58,7 +58,7 @@ class ReseauApporteurSynchroController extends Controller
             return response()->json(['erreur' => 'corps_invalide'], 422);
         }
 
-        $espace = DB::table('workspaces')->where('slug', self::ESPACE_SLUG)->value('id');
+        $espace = DB::table('workspaces')->where('slug', self::ESPACE_SLUG)->whereNull('deleted_at')->value('id');
         if (! is_string($espace)) {
             return response()->json(['erreur' => 'espace_absent'], 503);
         }
@@ -102,7 +102,10 @@ class ReseauApporteurSynchroController extends Controller
         );
     }
 
-    /** Une date impossible (2026-02-31) est refusée : la date relue au format Y-m-d doit être identique au texte reçu. */
+    /** Une date impossible (2026-02-31) est refusée : la date relue au format Y-m-d doit être identique au texte reçu.
+     *
+     * @param  array<string, mixed>  $donnees
+     */
     private static function datesReelles(array $donnees): bool
     {
         foreach (['contrat_signe_le', 'contrat_fin_le'] as $cle) {

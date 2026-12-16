@@ -156,22 +156,37 @@ return new class extends Migration
                     IF OLD.efface_le IS NULL AND (NEW.oppose_le IS NOT NULL OR NEW.efface_le IS NOT NULL) THEN
                         PERFORM commerciaux_collectes_inscrire_opposition(OLD.workspace_id, OLD.telephone, OLD.url);
                     END IF;
-                    -- Mise à NULL / remplacement d'url : seulement si efface_le est posé ; rien d'autre ne bouge alors.
-                    IF (NEW.nom IS DISTINCT FROM OLD.nom AND NEW.nom IS NOT NULL)
-                        OR (NEW.telephone IS DISTINCT FROM OLD.telephone AND NEW.telephone IS NOT NULL)
-                        OR (NEW.code_postal IS DISTINCT FROM OLD.code_postal AND NEW.code_postal IS NOT NULL)
-                        OR (NEW.region IS DISTINCT FROM OLD.region AND NEW.region IS NOT NULL)
-                        OR (NEW.region_methode IS DISTINCT FROM OLD.region_methode AND NEW.region_methode IS NOT NULL)
-                        OR (NEW.empreinte_page IS DISTINCT FROM OLD.empreinte_page AND NEW.empreinte_page IS NOT NULL) THEN
-                        RAISE EXCEPTION 'commerciaux_collectes : ces colonnes ne peuvent que passer à NULL (effacement)';
+                    -- Les urls des sources entrent aussi au registre (valeurs d'origine) dès l'opposition ou l'effacement.
+                    IF OLD.efface_le IS NULL AND (NEW.oppose_le IS NOT NULL OR NEW.efface_le IS NOT NULL) THEN
+                        INSERT INTO commerciaux_collectes_oppositions (workspace_id, nature, empreinte)
+                        SELECT OLD.workspace_id, 'url', encode(sha256(convert_to(s.url, 'UTF8')), 'hex')
+                        FROM commerciaux_collectes_sources s WHERE s.commercial_id = OLD.id AND s.workspace_id = OLD.workspace_id
+                        ON CONFLICT DO NOTHING;
                     END IF;
-                    IF (NEW.nom IS DISTINCT FROM OLD.nom OR NEW.telephone IS DISTINCT FROM OLD.telephone OR NEW.code_postal IS DISTINCT FROM OLD.code_postal
-                        OR NEW.region IS DISTINCT FROM OLD.region OR NEW.region_methode IS DISTINCT FROM OLD.region_methode
-                        OR NEW.empreinte_page IS DISTINCT FROM OLD.empreinte_page OR NEW.url IS DISTINCT FROM OLD.url) AND NEW.efface_le IS NULL THEN
-                        RAISE EXCEPTION 'commerciaux_collectes : effacement refusé tant que efface_le n''est pas posé';
+                    -- L'url ne change jamais, sauf par la valeur d'effacement (fiche effacée).
+                    IF NEW.url IS DISTINCT FROM OLD.url AND (NEW.efface_le IS NULL OR NEW.url <> 'https://efface.invalid/' || OLD.id) THEN
+                        RAISE EXCEPTION 'commerciaux_collectes : url remplaçable seulement par la valeur d''effacement, fiche effacée';
                     END IF;
-                    IF NEW.url IS DISTINCT FROM OLD.url AND NEW.url <> 'https://efface.invalid/' || OLD.id THEN
-                        RAISE EXCEPTION 'commerciaux_collectes : url remplaçable seulement par la valeur d''effacement';
+                    IF NEW.efface_le IS NOT NULL THEN
+                        -- Effacement : ces colonnes ne peuvent que passer à NULL.
+                        IF (NEW.nom IS DISTINCT FROM OLD.nom AND NEW.nom IS NOT NULL)
+                            OR (NEW.telephone IS DISTINCT FROM OLD.telephone AND NEW.telephone IS NOT NULL)
+                            OR (NEW.code_postal IS DISTINCT FROM OLD.code_postal AND NEW.code_postal IS NOT NULL)
+                            OR (NEW.region IS DISTINCT FROM OLD.region AND NEW.region IS NOT NULL)
+                            OR (NEW.region_methode IS DISTINCT FROM OLD.region_methode AND NEW.region_methode IS NOT NULL)
+                            OR (NEW.empreinte_page IS DISTINCT FROM OLD.empreinte_page AND NEW.empreinte_page IS NOT NULL) THEN
+                            RAISE EXCEPTION 'commerciaux_collectes : ces colonnes ne peuvent que passer à NULL (effacement)';
+                        END IF;
+                    ELSIF OLD.oppose_le IS NOT NULL THEN
+                        -- Fiche opposée (non effacée) : données figées.
+                        IF NEW.nom IS DISTINCT FROM OLD.nom OR NEW.telephone IS DISTINCT FROM OLD.telephone OR NEW.code_postal IS DISTINCT FROM OLD.code_postal
+                            OR NEW.region IS DISTINCT FROM OLD.region OR NEW.region_methode IS DISTINCT FROM OLD.region_methode
+                            OR NEW.empreinte_page IS DISTINCT FROM OLD.empreinte_page THEN
+                            RAISE EXCEPTION 'commerciaux_collectes : fiche opposée, données figées (effacement refusé tant que efface_le n''est pas posé)';
+                        END IF;
+                    ELSIF NEW.telephone IS DISTINCT FROM OLD.telephone AND NEW.telephone IS NOT NULL
+                        AND commerciaux_collectes_opposee(NEW.workspace_id, NEW.telephone, NULL) THEN
+                        RAISE EXCEPTION 'commerciaux_collectes : téléphone déjà opposé ou effacé' USING ERRCODE = 'CC001';
                     END IF;
                     IF NEW.efface_le IS NOT NULL AND (to_jsonb(NEW) - ARRAY['nom','telephone','code_postal','region','region_methode','empreinte_page','url','efface_le'])
                         IS DISTINCT FROM (to_jsonb(OLD) - ARRAY['nom','telephone','code_postal','region','region_methode','empreinte_page','url','efface_le']) THEN

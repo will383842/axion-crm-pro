@@ -288,7 +288,12 @@ test('13 insertion refusée (CC001) si le téléphone ou l url a déjà fait l o
         [$ws, $site] = ccoEspaceSite();
         $c = ccoCommercial($ws, $site, ['telephone' => '+33100000040']);
         DB::table('commerciaux_collectes')->insert($c);
+        $autreUrl = 'https://exemple.test/autre/' . Str::lower(Str::random(8));
+        DB::table('commerciaux_collectes_sources')->insert(ccoSource($c));
+        DB::table('commerciaux_collectes_sources')->insert(['url' => $autreUrl] + ccoSource($c));
         DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['oppose_le' => now()]);
+        // Les urls des sources de la fiche sont au registre : une fiche portant cette url est refusée.
+        expect(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->insert(ccoCommercial($ws, $site, ['url' => $autreUrl]))))->toBe('CC001', "{$mode} url de source opposée");
 
         $parTelephone = ccoCommercial($ws, $site, ['telephone' => '+33100000040']);
         $parUrl = ccoCommercial($ws, $site, ['url' => $c['url'], 'telephone' => '+33100000041']);
@@ -356,5 +361,24 @@ test('15 effacement sans opposition préalable : les empreintes (téléphone, ur
         // Recollecte du même numéro ou de la même page : refusée.
         expect(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->insert(ccoCommercial($ws, $site, ['telephone' => '+33100000060']))))->toBe('CC001', "{$mode} recollecte par téléphone")
             ->and(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->insert(ccoCommercial($ws, $site, ['url' => $c['url']]))))->toBe('CC001', "{$mode} recollecte par url");
+    }
+});
+
+test('16 mise à jour normale d une fiche non opposée (téléphone, empreinte, région) ; téléphone déjà au registre refusé CC001', function () {
+    foreach (CCO_MODES as $mode) {
+        [$ws, $site] = ccoEspaceSite();
+        $c = ccoCommercial($ws, $site, ['nom' => 'Agent Fictif']);
+        DB::table('commerciaux_collectes')->insert($c);
+        $autre = ccoCommercial($ws, $site, ['telephone' => '+33100000060']);
+        DB::table('commerciaux_collectes')->insert($autre);
+        DB::table('commerciaux_collectes')->where('id', $autre['id'])->update(['oppose_le' => now()]);
+
+        expect(ccoCode($mode, $ws, function () use ($c) {
+            DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['telephone' => '+33100000061', 'empreinte_page' => str_repeat('a', 64), 'region' => 'Bretagne']);
+            DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['region' => 'Normandie']);
+            expect(DB::table('commerciaux_collectes')->where('id', $c['id'])->value('region'))->toBe('Normandie');
+        }))->toBeNull("{$mode} mise à jour normale")
+            ->and(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['telephone' => '+33100000060'])))->toBe('CC001', "{$mode} téléphone au registre")
+            ->and(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['url' => 'https://exemple.test/x'])))->toBe('P0001', "{$mode} url figée");
     }
 });

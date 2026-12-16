@@ -40,7 +40,7 @@ final class AppliquerEnrichissement
 
     /**
      * @param  array{entreprise_id?: int, contact_id?: int, creer_nouvelle?: bool, conflits?: list<string>}  $choix
-     *      `conflits` : colonnes cochées (`denomination`, `title`…) dont la valeur de l'apporteur remplace celle de la fiche
+     *                                                                                                               `conflits` : colonnes cochées (`denomination`, `title`…) dont la valeur de l'apporteur remplace celle de la fiche
      * @return string identifiant du lot (une décision = un lot)
      *
      * @throws EnrichissementRefuse
@@ -194,12 +194,16 @@ final class AppliquerEnrichissement
         $this->identifiantLibre($env['espace'], 'siret', $siret);
         $valeurs = array_filter($this->valeursEntreprise($e), static fn (?string $v): bool => $v !== null);
         $site = $this->site($e);
-        $id = (int) DB::table('companies')->insertGetId(array_merge([
-            'workspace_id' => $env['espace'], 'siren' => $siren, 'siret' => $siret, 'discovery_source' => self::ORIGINE, 'quality_score' => 0,
-            'signals' => '{}', 'metadata' => '{}', 'relation_type' => 'prospect', 'lifecycle_stage' => 'nouveau',
-            'legal_basis' => 'legitimate_interest_b2b', 'created_at' => now(), 'updated_at' => now(),
-        ], OriginesDesChamps::marquer(null, null, [...array_keys($valeurs), ...($site === null ? [] : ['website'])], self::ORIGINE, now()->toIso8601String()),
-            $valeurs, $site === null ? [] : ['website' => $site, 'website_method' => SiteFiable::PREFIXE_DEVINE . '_apporteur']));
+        $id = (int) DB::table('companies')->insertGetId(array_merge(
+            [
+                'workspace_id' => $env['espace'], 'siren' => $siren, 'siret' => $siret, 'discovery_source' => self::ORIGINE, 'quality_score' => 0,
+                'signals' => '{}', 'metadata' => '{}', 'relation_type' => 'prospect', 'lifecycle_stage' => 'nouveau',
+                'legal_basis' => 'legitimate_interest_b2b', 'created_at' => now(), 'updated_at' => now(),
+            ],
+            OriginesDesChamps::marquer(null, null, [...array_keys($valeurs), ...($site === null ? [] : ['website'])], self::ORIGINE, now()->toIso8601String()),
+            $valeurs,
+            $site === null ? [] : ['website' => $site, 'website_method' => SiteFiable::PREFIXE_DEVINE . '_apporteur'],
+        ));
         $this->journaliser($env, 'entreprise', $id, 'fiche_creee', null, null, null, null);
 
         return $id;
@@ -248,6 +252,21 @@ final class AppliquerEnrichissement
         }
     }
 
+    /** E-mail déjà porté par un autre contact de l'espace (hors fiche visée) : refus, jamais de doublon. */
+    private function emailLibre(string $espace, ?string $email, ?int $sauf): void
+    {
+        if ($email === null || $email === '') {
+            return;
+        }
+        $q = DB::table('contacts')->where('workspace_id', $espace)->whereRaw('lower(email) = ?', [mb_strtolower($email)]);
+        if ($sauf !== null) {
+            $q->where('id', '!=', $sauf);
+        }
+        if ($q->exists()) {
+            throw new EnrichissementRefuse(EnrichissementRefuse::CONFLIT_IDENTIFIANT);
+        }
+    }
+
     /**
      * Personne : créée, ou rapprochée (fonction, téléphone ; e-mail rempli si vide, sinon refus ; prénom/nom jamais touchés).
      *
@@ -264,11 +283,16 @@ final class AppliquerEnrichissement
             if (empty($v['last_name'])) {
                 throw new EnrichissementRefuse(EnrichissementRefuse::HORS_PERIMETRE); // `last_name` NOT NULL : jamais fabriqué
             }
-            $contactId = (int) DB::table('contacts')->insertGetId(array_merge([
-                'workspace_id' => $env['espace'], 'company_id' => $entrepriseId, 'discovery_source' => self::ORIGINE, 'sources' => '["apporteur"]',
-                'metadata' => '{}', 'legal_basis' => 'legitimate_interest_b2b', 'created_at' => now(), 'updated_at' => now(),
-            ], isset($v['email']) ? ['email_status' => 'unknown'] : [],
-                OriginesDesChamps::marquer(null, null, array_keys($v), self::ORIGINE, now()->toIso8601String()), $v));
+            $this->emailLibre($env['espace'], $v['email'] ?? null, null);
+            $contactId = (int) DB::table('contacts')->insertGetId(array_merge(
+                [
+                    'workspace_id' => $env['espace'], 'company_id' => $entrepriseId, 'discovery_source' => self::ORIGINE, 'sources' => '["apporteur"]',
+                    'metadata' => '{}', 'legal_basis' => 'legitimate_interest_b2b', 'created_at' => now(), 'updated_at' => now(),
+                ],
+                isset($v['email']) ? ['email_status' => 'unknown'] : [],
+                OriginesDesChamps::marquer(null, null, array_keys($v), self::ORIGINE, now()->toIso8601String()),
+                $v,
+            ));
             $this->journaliser($env, 'personne', $contactId, 'fiche_creee', null, null, null, null);
         } else {
             $contactId = (int) $contact->id;
@@ -280,6 +304,7 @@ final class AppliquerEnrichissement
                 if (! empty($contact->email)) {
                     throw new EnrichissementRefuse(EnrichissementRefuse::CONFLIT_IDENTIFIANT); // un autre e-mail = peut-être une autre personne
                 }
+                $this->emailLibre($env['espace'], $email, (int) $contact->id);
                 $this->ecrire($env, 'personne', 'contacts', $contact, 'email', $email, 'champ_rempli', ['email_status' => 'unknown'], $entreprise);
             }
             $this->mettreAJour($env, 'personne', 'contacts', $contact, ['title' => $p['fonction'] ?? null, 'phone' => $p['telephone'] ?? null], $entreprise);
@@ -337,11 +362,15 @@ final class AppliquerEnrichissement
     private function ecrire(array $env, string $entite, string $table, stdClass $fiche, string $colonne, string $valeur, string $geste, array $en_plus = [], ?stdClass $entreprise = null): void
     {
         $origines = OriginesDesChamps::decoder($fiche->field_origins ?? null);
+        $marques = OriginesDesChamps::marquer($fiche->field_origins ?? null, $fiche->field_origins_at ?? null, [$colonne], self::ORIGINE, now()->toIso8601String());
         DB::table($table)->where('workspace_id', $env['espace'])->where('id', $fiche->id)->update(array_merge(
             [$colonne => $valeur, 'updated_at' => now()],
-            OriginesDesChamps::marquer($fiche->field_origins ?? null, $fiche->field_origins_at ?? null, [$colonne], self::ORIGINE, now()->toIso8601String()),
+            $marques,
             $en_plus,
         ));
+        // Les écritures suivantes sur la même fiche repartent de l'état déjà marqué (sinon seule la dernière colonne garde son origine).
+        $fiche->field_origins = $marques['field_origins'];
+        $fiche->field_origins_at = $marques['field_origins_at'];
         $this->journaliser($env, $entite, (int) $fiche->id, $geste, $colonne, $fiche->{$colonne} ?? null, $valeur, $origines[$colonne] ?? null);
     }
 

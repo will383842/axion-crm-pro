@@ -109,7 +109,7 @@ it('remplit un champ vide, garde une valeur différente non cochée, remplace si
 
 it('exige un arbitrage humain quand l\'action est a_arbitrer, sans rien écrire', function (): void {
     $ws = ap4Espace();
-    $id = ap4Fiche($ws, ['siren' => null, 'city' => null]);
+    $id = ap4Fiche($ws, ['siren' => null, 'foreign_id' => 'ancrage-test-1', 'city' => null]);
     $enr = ap4File($ws, ['candidats' => ap4Candidat($id, 'nom_ville_fort'), 'action_proposee' => 'a_arbitrer', 'statut' => 'a_arbitrer']);
     expect(ap4Motif($ws, $enr))->toBe(EnrichissementRefuse::ARBITRAGE_REQUIS)
         ->and(ap4Motif($ws, $enr, ['entreprise_id' => $id + 999]))->toBe(EnrichissementRefuse::CIBLE_INCONNUE)
@@ -164,4 +164,25 @@ it('refuse un média et une transmission déjà décidée', function (): void {
     ap4Appliquer($ws, $enr);
     expect(ap4Motif($ws, $enr))->toBe(EnrichissementRefuse::DEJA_DECIDEE)
         ->and(ap4Motif($ws, $enr + 999))->toBe(EnrichissementRefuse::INTROUVABLE);
+});
+
+it('garde l\'origine de CHAQUE colonne écrite sur la même fiche', function (): void {
+    $ws = ap4Espace();
+    $id = ap4Fiche($ws, ['city' => null, 'postcode' => null, 'field_origins' => json_encode(['denomination' => 'manual'])]);
+    $enr = ap4File($ws, ['candidats' => ap4Candidat($id), 'action_proposee' => 'mettre_a_jour'], null);
+    ap4Appliquer($ws, $enr);
+    $f = ap4Lire($ws, 'companies', ['id' => $id]);
+    $o = json_decode((string) $f->field_origins, true);
+    expect($f->city)->toBe('Paris')->and($f->postcode)->toBe('75000')
+        ->and($o['city'])->toBe('apporteur')->and($o['postcode'])->toBe('apporteur')->and($o['denomination'])->toBe('manual');
+});
+
+it('refuse un e-mail déjà porté par un autre contact, sans doublon', function (): void {
+    $ws = ap4Espace();
+    $id = ap4Fiche($ws);
+    WorkspaceContext::run($ws, fn () => DB::table('contacts')->insert(['workspace_id' => $ws, 'company_id' => $id, 'last_name' => 'Autre', 'email' => 'jeanne@exemple.test',
+        'discovery_source' => 'test', 'sources' => '[]', 'metadata' => '{}', 'legal_basis' => 'legitimate_interest_b2b', 'created_at' => now(), 'updated_at' => now()]));
+    $enr = ap4File($ws, ['candidats' => ap4Candidat($id), 'action_proposee' => 'mettre_a_jour']);
+    expect(ap4Motif($ws, $enr))->toBe(EnrichissementRefuse::CONFLIT_IDENTIFIANT)
+        ->and(WorkspaceContext::run($ws, fn () => DB::table('contacts')->where('workspace_id', $ws)->count()))->toBe(1);
 });

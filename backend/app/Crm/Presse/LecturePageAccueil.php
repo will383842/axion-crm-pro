@@ -90,22 +90,31 @@ final class LecturePageAccueil
 
     public const STATUT_ILLISIBLE = 'illisible';
 
+    /** Corps (reçu ou décompressé) au-delà de `CORPS_MAX`, ou `Content-Length` annoncé au-delà. */
+    public const STATUT_TROP_GROS = 'trop-gros';
+
+    /** Redirection vers un AUTRE hôte (V1-18, sur demande) : à relire par `lire()`, robots.txt du nouvel hôte compris. */
+    public const STATUT_AUTRE_SITE = 'redirige_autre_site';
+
     /** Origines dont le robots.txt est gardé en mémoire, au plus. */
     private const ROBOTS_CACHE_MAX = 500;
 
     /** Un robots.txt plus gros n'est pas gardé (relu au besoin) : mémoire bornée à ~16 Mo. */
     private const ROBOTS_CACHE_OCTETS = 32_768;
 
+    /** Durée de vie d'un robots.txt gardé en mémoire (RFC 9309 : 24 h au plus). */
+    private const ROBOTS_CACHE_SECONDES = 86_400;
+
     /** @var callable(int): void */
     private $dormir;
 
-    /** @var array<string, array{statut: ?string, contenu: string, delai: float}> origine → robots.txt jugé */
+    /** @var array<string, array{statut: ?string, contenu: string, delai: float, lu_a: int}> origine → robots.txt jugé */
     private array $robots = [];
 
     /**
      * @param  callable(int): void|null  $dormir  attente en millisecondes (remplaçable en test)
      * @param  string  $userAgent  User-Agent identifiable envoyé (défaut : `USER_AGENT`) ;
-     *                             robots.txt est toujours évalué pour `AGENT_ROBOTS`
+     *                             robots.txt est évalué pour `$agentRobots` (défaut : `AGENT_ROBOTS`)
      */
     public function __construct(
         private readonly int $concurrence = 4,
@@ -113,6 +122,7 @@ final class LecturePageAccueil
         private readonly int $delaiMs = 1000,
         ?callable $dormir = null,
         private readonly string $userAgent = self::USER_AGENT,
+        private readonly string $agentRobots = self::AGENT_ROBOTS,
     ) {
         $this->dormir = $dormir ?? static function (int $ms): void {
             if ($ms > 0) {
@@ -189,6 +199,14 @@ final class LecturePageAccueil
             || (isset($parts['port']) && ! in_array($parts['port'], self::PORTS, true))) {
             return false;
         }
+        // IP décimale (2130706433), octale (0177.0.0.1), hexadécimale (0x7f.0.0.1)
+        // ou courte (127.1) : un nom de domaine n'a jamais de dernier segment
+        // numérique, et les bibliothèques réseau les lisent comme des IPv4. Seule
+        // la forme canonique (a.b.c.d) passe ici : la garde SSRF la juge.
+        $dernier = substr($hote, (int) strrpos('.' . $hote, '.'));
+        if (preg_match('/^(0x[0-9a-f]*|[0-9]+)$/', $dernier) === 1 && filter_var($hote, FILTER_VALIDATE_IP) === false) {
+            return false;
+        }
         try {
             return (new Uri($url))->getHost() !== '';
         } catch (\Throwable) {
@@ -229,10 +247,20 @@ final class LecturePageAccueil
      * un appelant qui n'en tire qu'un oui / non (SIREN présent ?) et ne le
      * garde pas (`crm:entreprises:verifier-sites`).
      *
+     * `$xml` (V1-18) : la cible est un sitemap XML (ou un flux texte), pas une
+     * page HTML : le type XML est accepté au lieu d'être refusé, et le corps
+     * est rendu tel quel (comme `$avecCorps`). robots.txt, garde SSRF, plafonds
+     * et délai restent EXACTEMENT les mêmes.
+     *
+     * `$arretAutreSite` (V1-18) : une redirection vers un AUTRE hôte n'est pas
+     * suivie ; la cible rend `redirige_autre_site` et `redirection` (l'adresse),
+     * que l'appelant relance par `lire()` pour juger le robots.txt du nouvel hôte.
+     * (Ne vaut que pour une page ou un sitemap, pas pour robots.txt lui-même.)
+     *
      * @param  list<string>  $cibles
-     * @return array<string, array{statut: string, zones: array<string, string>, structure: array{articles: int, dates: int, articles_texte?: int, dates_texte?: int}, code?: int, finale?: string, corps?: string}>
+     * @return array<string, array{statut: string, zones: array<string, string>, structure: array{articles: int, dates: int, articles_texte?: int, dates_texte?: int}, code?: int, finale?: string, corps?: string, redirection?: string}>
      */
-    public function lire(array $cibles, bool $avecCorps = false): array
+    public function lire(array $cibles, bool $avecCorps = false, bool $xml = false, bool $arretAutreSite = false): array
     {
         $parOrigine = [];
         $resultats = [];
@@ -252,7 +280,11 @@ final class LecturePageAccueil
         // contenus de `ROBOTS_CACHE_OCTETS` au plus) : un second appel sur la
         // même origine (mentions légales après l'accueil) ne le redemande pas.
         $debut = hrtime(true);
-        $juges = array_intersect_key($this->robots, array_flip($origines));
+        $maintenant = time();
+        $juges = array_filter(
+            array_intersect_key($this->robots, array_flip($origines)),
+            static fn (array $j): bool => $maintenant - $j['lu_a'] < self::ROBOTS_CACHE_SECONDES,
+        );
         $aDemander = array_values(array_filter($origines, static fn (string $o): bool => ! isset($juges[$o])));
         $robots = $aDemander === [] ? [] : $this->recuperer(array_map(static fn (string $o): string => $o . '/robots.txt', $aDemander), self::ROBOTS_MAX, false);
         if (count($this->robots) + count($aDemander) > self::ROBOTS_CACHE_MAX) {
@@ -264,16 +296,16 @@ final class LecturePageAccueil
             $contenu = '';
             if ($r['statut'] === self::STATUT_INJOIGNABLE) {
                 $statutOrigine = self::STATUT_INJOIGNABLE;
-            } elseif ($r['statut'] === self::STATUT_ILLISIBLE || $r['code'] >= 500) {
+            } elseif ($r['statut'] === self::STATUT_ILLISIBLE || $r['statut'] === self::STATUT_TROP_GROS || $r['code'] >= 500) {
                 $statutOrigine = self::STATUT_ROBOTS;
             } elseif ($r['code'] >= 200 && $r['code'] < 300) {
                 $contenu = $r['corps'];
             }
-            $delai = $statutOrigine === null ? self::robotsAutorise($contenu, self::AGENT_ROBOTS, '/')['delai'] : 0.0;
+            $delai = $statutOrigine === null ? self::robotsAutorise($contenu, $this->agentRobots, '/')['delai'] : 0.0;
             if ($delai > self::CRAWL_DELAY_MAX) {
                 $statutOrigine = self::STATUT_ROBOTS;
             }
-            $juges[$origine] = ['statut' => $statutOrigine, 'contenu' => $contenu, 'delai' => $delai];
+            $juges[$origine] = ['statut' => $statutOrigine, 'contenu' => $contenu, 'delai' => $delai, 'lu_a' => $maintenant];
             if (strlen($contenu) <= self::ROBOTS_CACHE_OCTETS) {
                 $this->robots[$origine] = $juges[$origine];
             }
@@ -285,7 +317,7 @@ final class LecturePageAccueil
             foreach ($parOrigine[$origine] as $cible) {
                 if ($statutOrigine !== null) {
                     $resultats[$cible] = self::echec($statutOrigine);
-                } elseif (! self::robotsAutorise($contenu, self::AGENT_ROBOTS, self::cheminRobots($cible))['autorise']) {
+                } elseif (! self::robotsAutorise($contenu, $this->agentRobots, self::cheminRobots($cible))['autorise']) {
                     $resultats[$cible] = self::echec(self::STATUT_ROBOTS);
                 } else {
                     $files[$origine][] = $cible;
@@ -306,11 +338,15 @@ final class LecturePageAccueil
                     unset($files[$origine]);
                 }
             }
-            $pages = $this->recuperer($tour, self::CORPS_MAX, true);
+            $pages = $this->recuperer($tour, self::CORPS_MAX, true, $xml, $arretAutreSite);
             foreach ($tour as $i => $cible) {
                 $p = $pages[$i];
-                if ($p['statut'] !== self::STATUT_LU) {
-                    $resultats[$cible] = self::echec($p['statut']);
+                if ($p['statut'] === self::STATUT_AUTRE_SITE) {
+                    $resultats[$cible] = self::echec(self::STATUT_AUTRE_SITE) + ['redirection' => $p['url'] ?? ''];
+                } elseif ($p['statut'] !== self::STATUT_LU) {
+                    // `trop-gros` n'est distingué que pour un sitemap ; une page trop
+                    // grosse reste `illisible` (statut déjà compté et testé).
+                    $resultats[$cible] = self::echec($p['statut'] === self::STATUT_TROP_GROS && ! $xml ? self::STATUT_ILLISIBLE : $p['statut']);
                 } elseif ($p['code'] < 200 || $p['code'] >= 300) {
                     $resultats[$cible] = self::echec(self::STATUT_INJOIGNABLE);
                 } else {
@@ -318,7 +354,7 @@ final class LecturePageAccueil
                     // redirections) : `SiteMedia` exige que l'arrivée soit le
                     // même domaine que l'adresse essayée.
                     $resultats[$cible] = ['statut' => self::STATUT_LU]
-                        + ($avecCorps ? self::echec(self::STATUT_LU) + ['corps' => $p['corps']] : self::extraire($p['corps']))
+                        + ($avecCorps || $xml ? self::echec(self::STATUT_LU) + ['corps' => $p['corps']] : self::extraire($p['corps']))
                         + ['code' => $p['code'], 'finale' => $p['url'] ?? $cible];
                 }
             }
@@ -337,7 +373,7 @@ final class LecturePageAccueil
      * @param  list<string>  $urls
      * @return array<int, array{statut: string, code: int, corps: string, url?: string}>
      */
-    private function recuperer(array $urls, int $max, bool $html): array
+    private function recuperer(array $urls, int $max, bool $html, bool $xml = false, bool $arretAutreSite = false): array
     {
         $sorties = [];
         $courantes = $urls;
@@ -361,7 +397,7 @@ final class LecturePageAccueil
             $refus = [];
             $timeout = max(1, $this->timeout);
             try {
-                $reponses = Http::pool(function (Pool $pool) use ($lot, $max, $html, $timeout, &$flux, &$refus): array {
+                $reponses = Http::pool(function (Pool $pool) use ($lot, $max, $html, $xml, $timeout, &$flux, &$refus): array {
                     $requetes = [];
                     foreach ($lot as $i => $l) {
                         [$ressource, $id] = FluxBorne::ouvrir($max);
@@ -373,9 +409,9 @@ final class LecturePageAccueil
                                 'allow_redirects' => false,
                                 'decode_content' => false,
                                 'sink' => $ressource,
-                                'on_headers' => static function (ResponseInterface $r) use ($i, $max, $html, &$refus): void {
-                                    if (! self::entetesAcceptables($r, $max, $html)) {
-                                        $refus[$i] = true;
+                                'on_headers' => static function (ResponseInterface $r) use ($i, $max, $html, $xml, &$refus): void {
+                                    if (! self::entetesAcceptables($r, $max, $html, $xml)) {
+                                        $refus[$i] = self::tropGros($r, $max) ? self::STATUT_TROP_GROS : self::STATUT_ILLISIBLE;
 
                                         throw new \RuntimeException('Réponse refusée dès les en-têtes.');
                                     }
@@ -383,7 +419,7 @@ final class LecturePageAccueil
                             ] + SsrfGuard::optionsEpinglage($l['url'], $l['ip']))
                             ->withHeaders([
                                 'User-Agent' => $this->userAgent,
-                                'Accept' => $html ? 'text/html,application/xhtml+xml;q=0.9' : 'text/plain,*/*;q=0.1',
+                                'Accept' => $xml ? 'application/xml,text/xml;q=0.9,application/gzip;q=0.8' : ($html ? 'text/html,application/xhtml+xml;q=0.9' : 'text/plain,*/*;q=0.1'),
                                 'Accept-Encoding' => 'gzip, deflate',
                             ])
                             ->get($l['url']);
@@ -401,7 +437,7 @@ final class LecturePageAccueil
                 $depasse = $id !== null && FluxBorne::depasse($id);
                 $r = $reponses['r' . $i] ?? null;
                 if ($depasse || isset($refus[$i])) {
-                    $sorties[$i] = ['statut' => self::STATUT_ILLISIBLE, 'code' => 0, 'corps' => ''];
+                    $sorties[$i] = ['statut' => $depasse ? self::STATUT_TROP_GROS : $refus[$i], 'code' => 0, 'corps' => ''];
                 } elseif (! $r instanceof Response) {
                     $sorties[$i] = ['statut' => self::STATUT_INJOIGNABLE, 'code' => 0, 'corps' => ''];
                 } elseif ($r->status() >= 300 && $r->status() < 400 && $r->header('Location') !== '') {
@@ -415,17 +451,21 @@ final class LecturePageAccueil
                         $suivante = self::resoudre($l['url'], $r->header('Location'));
                         if ($suivante === null) {
                             $sorties[$i] = ['statut' => self::STATUT_ILLISIBLE, 'code' => 0, 'corps' => ''];
+                        } elseif ($arretAutreSite && $html && strtolower((string) parse_url($suivante, PHP_URL_HOST)) !== strtolower((string) parse_url($l['url'], PHP_URL_HOST))) {
+                            // Autre hôte : son robots.txt n'est pas lu ici, l'appelant relance.
+                            $sorties[$i] = ['statut' => self::STATUT_AUTRE_SITE, 'code' => 0, 'corps' => '', 'url' => $suivante];
                         } else {
                             $sauts[$i]++;
                             $suivantes[$i] = $suivante;
                         }
                     }
-                } elseif (! self::entetesAcceptables($r->toPsrResponse(), $max, $html)) {
+                } elseif (! self::entetesAcceptables($r->toPsrResponse(), $max, $html, $xml)) {
                     $sorties[$i] = ['statut' => self::STATUT_ILLISIBLE, 'code' => 0, 'corps' => ''];
                 } else {
-                    $corps = self::corps($r->toPsrResponse(), $max);
+                    $gros = false;
+                    $corps = self::corps($r->toPsrResponse(), $max, $gros);
                     $sorties[$i] = $corps === null
-                        ? ['statut' => self::STATUT_ILLISIBLE, 'code' => 0, 'corps' => '']
+                        ? ['statut' => $gros ? self::STATUT_TROP_GROS : self::STATUT_ILLISIBLE, 'code' => 0, 'corps' => '']
                         : ['statut' => self::STATUT_LU, 'code' => $r->status(), 'corps' => $corps, 'url' => $l['url']];
                 }
                 if ($id !== null) {
@@ -444,7 +484,7 @@ final class LecturePageAccueil
      * pour une page, un type déclaré qui n'est pas du HTML. (Les redirections
      * passent : elles n'ont pas de corps utile.)
      */
-    public static function entetesAcceptables(ResponseInterface $r, int $max, bool $html): bool
+    public static function entetesAcceptables(ResponseInterface $r, int $max, bool $html, bool $xml = false): bool
     {
         $code = $r->getStatusCode();
         if ($code >= 300 && $code < 400) {
@@ -456,14 +496,28 @@ final class LecturePageAccueil
         }
         $type = strtolower($r->getHeaderLine('Content-Type'));
 
+        if ($xml) {
+            // Sitemap : XML ou archive gzip (.xml.gz) ; ni HTML ni texte brut.
+            return $code >= 400 || $type === '' || str_contains($type, 'xml') || str_contains($type, 'gzip');
+        }
+
         return ! $html || $code >= 400 || $type === '' || str_contains($type, 'html');
+    }
+
+    /** Le `Content-Length` annoncé dépasse-t-il le plafond ? */
+    public static function tropGros(ResponseInterface $r, int $max): bool
+    {
+        $longueur = $r->getHeaderLine('Content-Length');
+
+        return $longueur !== '' && ctype_digit($longueur) && (int) $longueur > $max;
     }
 
     /**
      * Le corps reçu, lu au plus `$max` octets, puis décompressé au plus `$max`
-     * octets (gzip, deflate). Null : trop gros, ou encodage refusé.
+     * octets (gzip, deflate). Null : trop gros (`$tropGros` passe à vrai), ou
+     * encodage refusé.
      */
-    public static function corps(ResponseInterface $r, int $max): ?string
+    public static function corps(ResponseInterface $r, int $max, ?bool &$tropGros = null): ?string
     {
         $flux = $r->getBody();
         if ($flux->isSeekable()) {
@@ -477,6 +531,8 @@ final class LecturePageAccueil
             }
             $brut .= $morceau;
             if (strlen($brut) > $max) {
+                $tropGros = true;
+
                 return null;
             }
         }
@@ -494,7 +550,32 @@ final class LecturePageAccueil
             return null;
         }
 
-        return self::decompresser($brut, $mode, $max);
+        $sortie = self::decompresser($brut, $mode, $max);
+        $tropGros = $sortie === null && self::decompresserTropGros($brut, $mode, $max);
+
+        return $sortie;
+    }
+
+    /** Une décompression refusée l'est-elle pour la taille (et non un flux corrompu) ? */
+    private static function decompresserTropGros(string $brut, int $mode, int $max): bool
+    {
+        $contexte = @inflate_init($mode);
+        if ($contexte === false) {
+            return false;
+        }
+        $total = 0;
+        for ($i = 0, $n = strlen($brut); $i < $n; $i += self::MORCEAU_DECOMPRESSION) {
+            $m = @inflate_add($contexte, substr($brut, $i, self::MORCEAU_DECOMPRESSION), ZLIB_SYNC_FLUSH);
+            if ($m === false) {
+                return false;
+            }
+            $total += strlen($m);
+            if ($total > $max) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** Décompression morceau par morceau, abandonnée au-delà de `$max` octets. */

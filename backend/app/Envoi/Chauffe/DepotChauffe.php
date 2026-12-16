@@ -508,14 +508,19 @@ final class DepotChauffe
         }
 
         return WorkspaceContext::run($ws, function () use ($ws, $domaine, $motif, $auteur, $jour): bool {
-            DB::transaction(function () use ($ws, $domaine, $motif, $auteur, $jour): void {
+            return DB::transaction(function () use ($ws, $domaine, $motif, $auteur, $jour): bool {
+                // Verrou de transaction PAR domaine, puis relecture SOUS verrou : deux évaluations simultanées n'écrivent qu'UNE pause (et une alerte).
+                DB::select('SELECT pg_advisory_xact_lock(hashtext(?))', ['pause_domaine:' . $ws . ':' . strtolower($domaine)]);
+                if ($this->domaineEnPause($ws, $domaine) !== null) {
+                    return false;
+                }
                 DB::table('envoi_journal_commandes')->insert(['workspace_id' => $ws, 'commande' => 'pause_domaine', 'auteur' => $auteur,
                     'details' => json_encode(['domaine' => strtolower($domaine), 'motif' => $motif], JSON_THROW_ON_ERROR), 'jour' => $jour->format('Y-m-d')]);
                 DB::table('envoi_pool_membres')->where('workspace_id', $ws)->where('type', 'domaine')->where('domaine_nom', strtolower($domaine))
                     ->where('etat', 'actif')->update(['etat' => 'pause']);
-            });
 
-            return true;
+                return true;
+            });
         });
     }
 

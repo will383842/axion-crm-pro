@@ -90,13 +90,13 @@ export const ENTREES_REGISTRE: EntreeRegistre[] = [
   { section: 'a-traiter', to: '/doublons', label: 'Doublons à vérifier', ordre: 1, icone: 'doublons', compteur: 'doublons' },
   { section: 'a-traiter', to: '/console/arbitrage', label: 'Personnes à rattacher', ordre: 2, icone: 'arbitrage', drapeaux: ['console_v2'], compteur: 'a_rattacher' },
   { section: 'a-traiter', to: '/console/propositions', label: 'Propositions à valider', ordre: 3, icone: 'propositions', drapeaux: ['console_v2', 'owner'], compteur: 'propositions' },
-  { section: 'a-traiter', to: '/rgpd/effacements', label: 'Effacements demandés', ordre: 4, icone: 'effacements', compteur: 'demandes_rgpd' },
+  { section: 'a-traiter', to: '/rgpd/effacements', label: 'Demandes des personnes', ordre: 4, icone: 'effacements', compteur: 'demandes_rgpd' },
 
   { section: 'ma-base', to: '/companies', label: 'Entreprises', ordre: 1, icone: 'entreprises', dataTour: 'nav-companies' },
   { section: 'ma-base', to: '/console/contacts', label: 'Contacts', ordre: 2, icone: 'contacts', drapeaux: ['console_v2'] },
   { section: 'ma-base', to: '/contacts', label: 'Contacts', ordre: 2, icone: 'contacts-ancien', sauf: 'console_v2' },
   { section: 'ma-base', to: '/console/lettre-et-guide', label: 'Newsletter et guide', ordre: 3, icone: 'lettre', drapeaux: ['console_v2'] },
-  { section: 'ma-base', to: '/origines', label: 'Origines des contacts', ordre: 4, icone: 'origines', drapeaux: ['console_v2'] },
+  { section: 'ma-base', to: '/origines', label: 'D’où viennent les contacts', ordre: 4, icone: 'origines', drapeaux: ['console_v2'] },
   { section: 'ma-base', to: '/console/vivier', label: 'Candidats', ordre: 5, icone: 'candidats', drapeaux: ['console_v2', 'vivier'] },
   // L’écran /apporteurs n’existe pas encore (V2) : le drapeau reste fermé, aucun lien vers une page absente.
   { section: 'ma-base', to: '/apporteurs', label: 'Apporteurs sous contrat', ordre: 6, icone: 'apporteurs', drapeaux: ['apporteurs_reseau'] },
@@ -116,16 +116,16 @@ export const ENTREES_REGISTRE: EntreeRegistre[] = [
   { section: 'ciblage', to: '/prospection-linkedin', label: 'À contacter sur LinkedIn', ordre: 3, icone: 'linkedin', drapeaux: ['linkedin'] },
 
   { section: 'reglages', to: '/settings', label: 'Paramètres', ordre: 1, icone: 'parametres', dataTour: 'nav-settings' },
-  { section: 'reglages', to: '/users', label: 'Utilisateurs', ordre: 2, icone: 'utilisateurs' },
-  { section: 'reglages', to: '/tags', label: 'Étiquettes', ordre: 3, icone: 'etiquettes' },
+  { section: 'reglages', to: '/tags', label: 'Étiquettes', ordre: 2, icone: 'etiquettes' },
+  { section: 'reglages', to: '/users', label: 'Utilisateurs', ordre: 3, icone: 'utilisateurs' },
   { section: 'reglages', to: '/rgpd/requests', label: 'Demandes RGPD', ordre: 4, icone: 'rgpd' },
+  { section: 'reglages', to: '/rgpd/ai-act', label: 'Registre de l’IA', ordre: 5, icone: 'registre-ia' },
+  { section: 'reglages', to: '/audit-logs', label: 'Journal des actions', ordre: 6, icone: 'journal' },
 
   { section: 'technique', to: '/admin/observability', label: 'État des serveurs du CRM', ordre: 1, icone: 'sante' },
   { section: 'technique', to: '/llm/router', label: 'Moteurs d’IA', ordre: 2, icone: 'moteurs' },
   { section: 'technique', to: '/llm/proxy-providers', label: 'Serveurs relais', ordre: 3, icone: 'relais' },
   { section: 'technique', to: '/llm/rotations', label: 'Rotation des accès', ordre: 4, icone: 'rotation' },
-  { section: 'technique', to: '/rgpd/ai-act', label: 'Registre de l’IA', ordre: 5, icone: 'registre-ia' },
-  { section: 'technique', to: '/audit-logs', label: 'Journal des actions', ordre: 6, icone: 'journal' },
 ];
 
 export interface SectionMenu extends SectionRegistre {

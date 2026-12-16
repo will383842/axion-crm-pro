@@ -265,9 +265,16 @@ export function Sidebar({ collapsed, onToggleCollapse, pleineLargeur = false }: 
   const sectionDeLaPage = sections.find((s) =>
     s.items.some((i) => (i.to === '/' ? router === '/' : router === i.to || router.startsWith(`${i.to}/`))),
   );
-  const [ouvertes, setOuvertes] = useState<ReadonlySet<string>>(
-    () => new Set([...sections.filter((s) => s.repliee !== true).map((s) => s.id), ...(sectionDeLaPage ? [sectionDeLaPage.id] : [])]),
-  );
+  const departOuvertes = (): ReadonlySet<string> =>
+    new Set([...sections.filter((s) => s.repliee !== true).map((s) => s.id), ...(sectionDeLaPage ? [sectionDeLaPage.id] : [])]);
+  const [etatOuvertes, setEtatOuvertes] = useState<{ espace: string; ouvertes: ReadonlySet<string> }>(() => ({ espace, ouvertes: departOuvertes() }));
+  // Les sections du CRM et celles d'Envoi n'ont pas les mêmes identifiants : changer d'espace repart du départ de l'espace atteint.
+  if (etatOuvertes.espace !== espace) {
+    setEtatOuvertes({ espace, ouvertes: departOuvertes() });
+  }
+  const ouvertes = etatOuvertes.espace === espace ? etatOuvertes.ouvertes : departOuvertes();
+  const setOuvertes = (suite: ReadonlySet<string> | ((avant: ReadonlySet<string>) => ReadonlySet<string>)) =>
+    setEtatOuvertes((e) => ({ espace, ouvertes: typeof suite === 'function' ? suite(e.espace === espace ? e.ouvertes : departOuvertes()) : suite }));
 
   // La navigation peut aussi venir d'ailleurs (recherche globale, lien interne, retour arrière) : la section
   // de la page s'ouvre alors, sinon le menu dirait le contraire de l'écran. Les autres ne bougent pas.

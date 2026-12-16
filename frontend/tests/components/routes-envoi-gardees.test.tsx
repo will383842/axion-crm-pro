@@ -253,7 +253,7 @@ const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
   // (drapeau console_v2) sont cachées.
   ['/', 'Accueil'],
   ['/doublons', 'Doublons à vérifier'],
-  ['/rgpd/effacements', 'Effacements demandés'],
+  ['/rgpd/effacements', 'Demandes des personnes'],
   ['/companies', 'Entreprises'],
   ['/contacts', 'Contacts'],
   ['/media', 'Médias'],
@@ -267,15 +267,15 @@ const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
   ['/audiences', 'Segments'],
   ['/listes', 'Listes'],
   ['/settings', 'Paramètres'],
-  ['/users', 'Utilisateurs'],
   ['/tags', 'Étiquettes'],
+  ['/users', 'Utilisateurs'],
   ['/rgpd/requests', 'Demandes RGPD'],
+  ['/rgpd/ai-act', 'Registre de l’IA'],
+  ['/audit-logs', 'Journal des actions'],
   ['/admin/observability', 'État des serveurs du CRM'],
   ['/llm/router', 'Moteurs d’IA'],
   ['/llm/proxy-providers', 'Serveurs relais'],
   ['/llm/rotations', 'Rotation des accès'],
-  ['/rgpd/ai-act', 'Registre de l’IA'],
-  ['/audit-logs', 'Journal des actions'],
 ];
 
 /**
@@ -334,11 +334,11 @@ const MENU_CONSOLE_OUVERTE: ReadonlyArray<readonly [string, string]> = [
   ['/affaires', 'Affaires'],
   ['/doublons', 'Doublons à vérifier'],
   ['/console/arbitrage', 'Personnes à rattacher'],
-  ['/rgpd/effacements', 'Effacements demandés'],
+  ['/rgpd/effacements', 'Demandes des personnes'],
   ['/companies', 'Entreprises'],
   ['/console/contacts', 'Contacts'],
   ['/console/lettre-et-guide', 'Newsletter et guide'],
-  ['/origines', 'Origines des contacts'],
+  ['/origines', 'D’où viennent les contacts'],
   ...MENU_D_AUJOURD_HUI.slice(5),
 ];
 const EMPREINTE_BARRE_CONSOLE_OUVERTE = '2b7614369e9ce1a5255a5b41a9efdc475c4684f588204f4d784aed2b81edf661';

@@ -67,8 +67,8 @@ const LABELS: Record<string, string> = {
   '/users': 'Utilisateurs',
   '/tags': 'Étiquettes',
   '/rgpd/requests': 'Demandes RGPD',
-  '/rgpd/effacements': 'Effacements demandés',
-  '/origines': 'Origines des contacts',
+  '/rgpd/effacements': 'Demandes des personnes',
+  '/origines': 'D’où viennent les contacts',
   '/prospection-linkedin': 'À contacter sur LinkedIn',
   // Technique
   '/scraper-runs': 'Passages',

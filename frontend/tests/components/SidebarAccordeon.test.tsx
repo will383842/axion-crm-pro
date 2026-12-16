@@ -178,3 +178,38 @@ describe('Barre latérale — espace Envoi', () => {
     expect(screen.getByRole('img', { name: 'État des envois : normaux' })).toBeInTheDocument();
   });
 });
+
+// V1-28 — l'état des sections ouvertes n'est pas gardé d'un espace à l'autre (CRM → Envoi → CRM).
+describe('Barre latérale — changement d’espace', () => {
+  it('revenir d’Envoi au CRM repart de l’état de départ (les sections repliées par l’utilisateur se rouvrent)', async () => {
+    const user = userEvent.setup();
+    cheminCourant = '/companies';
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    client.setQueryData(CONSOLE_FEATURES_KEY, {
+      console_v2: true,
+      universes: { business: true, vivier: false },
+      produits: { crm: 'actif', envoi: 'actif' },
+    });
+    client.setQueryData(['envoi', 'compteurs'], { reponses_a_traiter: 0, alertes_ouvertes: 0 });
+    client.setQueryData(['envoi', 'etat'], { etat: 'actif', feu: 'vert', depuis: '2027-01-12T08:00:00+01:00', par: null, motif: null });
+    const arbre = (
+      <QueryClientProvider client={client}>
+        <Sidebar collapsed={false} onToggleCollapse={() => {}} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(arbre);
+
+    await user.click(screen.getByRole('button', { name: /^Ma base$/ }));
+    expect(estOuverte('Ma base')).toBe(false);
+
+    cheminCourant = '/envoi/campagnes';
+    rerender(arbre);
+    expect(screen.queryByRole('button', { name: /^Ma base$/ })).toBeNull();
+
+    cheminCourant = '/companies';
+    rerender(arbre);
+    expect(estOuverte('Ma base')).toBe(true);
+    expect(estOuverte('Presse et réseaux')).toBe(true);
+    expect(estOuverte('Administration technique')).toBe(false);
+  });
+});

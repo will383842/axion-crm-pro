@@ -90,21 +90,25 @@ describe('Navigation cible — arborescence', () => {
     expect(tous).not.toContain('/international/roumanie');
   });
 
-  it('aucune section de travail ne dépasse cinq entrées (fini les onze sous « Contacts »)', () => {
+  it('aucune section de travail ne dépasse six entrées (fini les onze sous « Contacts »)', () => {
     for (const features of [TOUT_OUVERT, CONSOLE_FERMEE]) {
       for (const section of sectionsDeNavigation(features)) {
         if (section.id === SECTION_TECHNIQUE) continue;
-        expect(section.items.length, `Section « ${section.title} » : trop d’entrées`).toBeLessThanOrEqual(5);
+        expect(section.items.length, `Section « ${section.title} » : trop d’entrées`).toBeLessThanOrEqual(6);
       }
     }
   });
 
-  it('les outils de développeur sont TOUS rangés sous Technique, renommés en français', () => {
+  it('les outils de développeur sont TOUS rangés sous Technique (état, moteurs, relais, rotation), renommés en français', () => {
     const technique = sectionsDeNavigation(TOUT_OUVERT).find((s) => s.id === SECTION_TECHNIQUE);
     const chemins = technique?.items.map((i) => i.to) ?? [];
-    for (const outil of ['/llm/router', '/llm/proxy-providers', '/llm/rotations', '/admin/observability', '/rgpd/ai-act', '/audit-logs']) {
+    for (const outil of ['/llm/router', '/llm/proxy-providers', '/llm/rotations', '/admin/observability']) {
       expect(chemins, `${outil} doit vivre sous « Technique »`).toContain(outil);
     }
+    expect(chemins).toEqual(['/admin/observability', '/llm/router', '/llm/proxy-providers', '/llm/rotations']);
+    // Le registre de l'IA et le journal des actions sont des écrans de conformité : sous « Réglages et conformité ».
+    const reglages = sectionsDeNavigation(TOUT_OUVERT).find((s) => s.id === 'reglages')?.items.map((i) => i.to);
+    expect(reglages).toEqual(['/settings', '/tags', '/users', '/rgpd/requests', '/rgpd/ai-act', '/audit-logs']);
     // Et nulle part ailleurs.
     const ailleurs = sectionsDeNavigation(TOUT_OUVERT)
       .filter((s) => s.id !== SECTION_TECHNIQUE)
@@ -186,7 +190,6 @@ const ECRAN_DE: Record<string, string> = {
   '/llm/rotations': 'features/llm/RotationsPage.tsx',
   '/rgpd/ai-act': 'features/rgpd/AiActRegisterPage.tsx',
   '/audit-logs': 'features/rgpd/AuditLogsPage.tsx',
-  '/international/roumanie': 'features/international/RoumaniePage.tsx',
 };
 
 describe('Navigation cible — un mot par écran', () => {

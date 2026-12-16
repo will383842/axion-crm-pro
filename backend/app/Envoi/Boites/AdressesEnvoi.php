@@ -26,13 +26,16 @@ final class AdressesEnvoi
 
     public function __construct(private readonly DepotChauffe $depot) {}
 
-    /** @return list<array<string, mixed>> */
-    public function lister(string $ws, DateTimeImmutable $jour, int $limite = 200): array
+    /**
+     * @param  bool  $peutReculer  l'utilisateur a le droit de reculer (propriétaire) ; faux par défaut : fermé en cas de doute
+     * @return list<array<string, mixed>>
+     */
+    public function lister(string $ws, DateTimeImmutable $jour, int $limite = 200, bool $peutReculer = false): array
     {
         $boites = WorkspaceContext::run($ws, fn () => DB::table('envoi_boites')->where('workspace_id', $ws)
             ->orderBy('cree_le')->orderBy('id')->limit(max(1, min($limite, 200)))->get(['id', 'adresse', 'etat', 'pause_motif'])->all());
         $envoyes = WorkspaceContext::run($ws, fn () => DB::table('envoi_injections_smtp')->where('workspace_id', $ws)->where('etat', 'accepte')
-            ->whereRaw("(cree_le AT TIME ZONE 'Europe/Paris')::date = (now() AT TIME ZONE 'Europe/Paris')::date")
+            ->where('cree_le', '>=', $jour->format('Y-m-d H:i:sP'))->where('cree_le', '<', $jour->modify('+1 day')->format('Y-m-d H:i:sP')) // le même « jour » que le reste
             ->groupBy('boite_id')->selectRaw('boite_id, COUNT(*) AS n')->pluck('n', 'boite_id')->all());
         $temoin = false;
         foreach ($this->depot->pausesActives($ws, new DateTimeImmutable('now')) as $p) {
@@ -58,7 +61,7 @@ final class AdressesEnvoi
                 'etat' => $etat,
                 'motif' => $motif,
                 'chauffe_id' => 'domaine:' . $domaine,
-                'peut_reculer' => $d['peut_reculer'],
+                'peut_reculer' => $peutReculer && $d['peut_reculer'], // la route /envoi/chauffe/{id}/reculer exige `workspaces.manage`
                 'peut_pauser' => $b->etat !== 'en_pause',
             ];
         }

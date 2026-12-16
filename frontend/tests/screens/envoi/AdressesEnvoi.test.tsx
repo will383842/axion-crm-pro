@@ -83,6 +83,13 @@ describe('AdressesEnvoiPage', () => {
     expect(within(deux).queryByRole('button')).toBeNull();
   });
 
+  it('administrateur (peut_reculer=false) : pas de « Reculer » (la route exige le propriétaire), « Mettre en pause » reste offert', async () => {
+    await monter(lecture([ligne(1, { peut_reculer: false })]));
+    const carte = await screen.findByRole('listitem', { name: /b1@/ });
+    expect(within(carte).queryByRole('button', { name: /Reculer/ })).toBeNull();
+    expect(within(carte).getByRole('button', { name: /Mettre en pause : b1@/ })).toBeInTheDocument();
+  });
+
   it('reculer demande confirmation, puis recule le DOMAINE de la boîte', async () => {
     const u = userEvent.setup();
     const appels: string[] = [];

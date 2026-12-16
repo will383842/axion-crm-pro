@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Envoi\Routes;
 
+use App\Envoi\Boites\AdressesEnvoi;
 use App\Envoi\Chauffe\DepotChauffe;
 use App\Envoi\JourEnvoi;
 use App\Support\WorkspaceContext;
@@ -112,4 +113,42 @@ test('lecture réservée (users.manage) : un lecteur reçoit 403 ; aucune route 
             expect($uri)->not->toMatch('/monter|avancer|reprendre|reprise/');
         }
     }
+});
+
+function aeChauffe(string $ws, string $domaine, int $jours): void
+{
+    $depot = app(DepotChauffe::class);
+    $aujourdhui = JourEnvoi::de(new DateTimeImmutable('now'));
+    for ($i = 1; $i <= $jours; $i++) {
+        $depot->incrementer($ws, $domaine, $aujourdhui->modify("-{$i} days"), 'autre', 'envoyes', 20, 'domaine');
+    }
+}
+
+test('« Reculer » n\'est proposé qu\'au propriétaire : un administrateur voit peut_reculer=false (la route exige workspaces.manage)', function () {
+    $ws = $this->espace(true);
+    aeBoite($ws->id, 'a@ae-droit.exemple.test');
+    aeChauffe($ws->id, 'ae-droit.exemple.test', 12); // palier > P1 : un recul serait possible pour le propriétaire
+
+    $admin = $this->actingAs($this->compte($ws, 'admin'))->getJson('/api/v1/envoi/boites/adresses')->assertOk()->json('data.0');
+    expect($admin['palier'])->not->toBe('P1')->and($admin['peut_reculer'])->toBeFalse();
+
+    $proprio = $this->actingAs($this->compte($ws, 'owner'))->getJson('/api/v1/envoi/boites/adresses')->assertOk()->json('data.0');
+    expect($proprio['peut_reculer'])->toBeTrue();
+
+    // cohérence avec la route : ce que l'écran propose, la route l'accepte ; ce qu'il cache, elle le refuse
+    $this->actingAs($this->compte($ws, 'admin'))->postJson('/api/v1/envoi/chauffe/domaine:ae-droit.exemple.test/reculer')->assertForbidden();
+});
+
+test('« envoyés aujourd\'hui » suit le jour reçu (le même que le reste de la réponse), pas now()', function () {
+    $ws = $this->espace(true);
+    $boite = aeBoite($ws->id, 'a@ae-jour.exemple.test');
+    WorkspaceContext::run($ws->id, fn () => DB::table('envoi_injections_smtp')->insert([
+        'workspace_id' => $ws->id, 'boite_id' => $boite, 'cle_idempotence' => 'ae-jour-1', 'etat' => 'accepte', 'cree_le' => now(),
+    ]));
+    $service = app(AdressesEnvoi::class);
+    $aujourdhui = JourEnvoi::de(new DateTimeImmutable('now'));
+
+    expect($service->lister($ws->id, $aujourdhui)[0]['envoyes_aujourdhui'])->toBe(1)
+        ->and($service->lister($ws->id, $aujourdhui->modify('+1 day'))[0]['envoyes_aujourdhui'])->toBe(0)
+        ->and($service->lister($ws->id, $aujourdhui->modify('-1 day'))[0]['envoyes_aujourdhui'])->toBe(0);
 });

@@ -30,9 +30,12 @@ class EnvoiBoitesController extends ApiController
     }
 
     /** ENV-ECRAN-BOITES : onglet « Adresses d'envoi », une ligne par boîte, lecture seule (aucun serveur d'envoi). */
-    public function adresses(AdressesEnvoi $adresses): JsonResponse
+    public function adresses(Request $request, AdressesEnvoi $adresses): JsonResponse
     {
-        return response()->json(['data' => $adresses->lister($this->ws(), JourEnvoi::de(new DateTimeImmutable('now')))]);
+        // « Reculer » exige `workspaces.manage` (propriétaire) : un administrateur lit la liste mais ne se voit pas proposer le geste.
+        $peutReculer = $request->user()?->can('workspaces.manage') === true;
+
+        return response()->json(['data' => $adresses->lister($this->ws(), JourEnvoi::de(new DateTimeImmutable('now')), 200, $peutReculer)]);
     }
 
     public function lire(string $id): JsonResponse

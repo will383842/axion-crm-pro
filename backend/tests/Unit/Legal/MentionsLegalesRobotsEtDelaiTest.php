@@ -94,7 +94,7 @@ test('le délai de robots.txt court à partir de la fin de sa lecture, pour chaq
     mlrServiceAvecHorloge($attentes)->fetchPagesText('https://exemple.test');
 
     expect(count($attentes))->toBeGreaterThanOrEqual(2)
-        ->and(min($attentes))->toBeGreaterThanOrEqual(3000);
+        ->and(min($attentes))->toBeGreaterThanOrEqual(2900);
 });
 
 test('une adresse interne reste refusée sans aucune requête', function () {

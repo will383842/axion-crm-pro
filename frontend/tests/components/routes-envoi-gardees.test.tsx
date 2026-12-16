@@ -262,6 +262,8 @@ const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
   ['/evenements', 'Événements'],
   ['/collectes', 'Collectes d’entreprises'],
   ['/collecte', 'Vue d’ensemble'],
+  // Filet modifié : pourquoi — V1-43/44 : entrée « Sites de commerciaux » AJOUTÉE (aucune retirée).
+  ['/collecte/sites', 'Sites de commerciaux'],
   ['/collecte/passages', 'Passages'],
   ['/coverage', 'Carte de France'],
   ['/audiences', 'Segments'],

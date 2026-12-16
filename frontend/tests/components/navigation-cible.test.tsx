@@ -91,7 +91,7 @@ describe('Navigation cible — arborescence', () => {
     const chemins = (id: string) => sections.find((s) => s.id === id)?.items.map((i) => i.to);
     expect(chemins('ciblage')).toEqual(['/audiences', '/listes']);
     // V1-32/34 : « Vue d’ensemble » et « Passages » (ex-/scraper-runs, qui redirige) rejoignent la section Collecte.
-    expect(chemins('collecte')).toEqual(['/collectes', '/collecte', '/collecte/passages', '/coverage']);
+    expect(chemins('collecte')).toEqual(['/collectes', '/collecte', '/collecte/sites', '/collecte/passages', '/coverage']);
     // V1-28 / V1-31 : plus aucune entrée « Roumanie » ni « Pays » dans le menu — l'adresse redirige vers
     // /companies?pays=RO (redirection couverte par tests/screens/redirections-anciennes-adresses.test.ts),
     // et le filtre Pays de la liste est alimenté par GET /companies/pays (tests/screens/EntreprisesPaysVues.test.tsx).
@@ -171,6 +171,7 @@ const ECRAN_DE: Record<string, string> = {
   '/taches': 'features/crm/taches/MesTachesPage.tsx',
   '/affaires': 'features/crm/affaires/AffairesPage.tsx',
   '/a-traiter': 'features/a-traiter/ATraiterPage.tsx',
+  '/collecte/sites': 'features/collecte/sites/SitesListePage.tsx',
   '/origines': 'features/origines/OriginesPage.tsx',
   '/companies': 'features/companies/CompaniesListPage.tsx',
   '/console/contacts': 'features/crm-console/ContactsHubPage.tsx',

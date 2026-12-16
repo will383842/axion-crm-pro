@@ -59,6 +59,7 @@ const LABELS: Record<string, string> = {
   '/listes': 'Listes',
   // Alimenter la base
   '/collectes': 'Collectes d’entreprises',
+  '/collecte/sites': 'Sites de commerciaux',
   '/collectes/new': 'Nouvelle collecte',
   // Anciennes adresses (redirigées vers /collectes, gardées jusqu'au 2027-05-01).
   '/campaigns': 'Collectes d’entreprises',

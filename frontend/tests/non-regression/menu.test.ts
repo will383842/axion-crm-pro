@@ -31,7 +31,7 @@ const SOURCE = ['Sidebar.tsx', 'navigationRegistre.ts']
 
 const ENTREES_ATTENDUES: [string, string][] = [
   ['/', 'Accueil'], ['/admin/observability', 'État des serveurs du CRM'], ['/audiences', 'Segments'],
-  ['/audit-logs', 'Journal des actions'], ['/collectes', 'Collectes d’entreprises'], ['/companies', 'Entreprises'],
+  ['/audit-logs', 'Journal des actions'], ['/collectes', 'Collectes d’entreprises'], ['/collecte/sites', 'Sites de commerciaux'], ['/companies', 'Entreprises'],
   ['/a-traiter', 'À traiter'], ['/console/contacts', 'Contacts'],
   ['/console/lettre-et-guide', 'Newsletter et guide'],
   ['/console/vivier', 'Candidats'], ['/contacts', 'Contacts'], ['/coverage', 'Carte de France'],

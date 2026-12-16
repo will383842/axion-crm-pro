@@ -161,6 +161,11 @@ const ECARTS_CONNUS: string[] = [
   // Filet modifié : pourquoi — écart décidé par le pilotage (escalade de #680, tranchée par le fondateur), deux entrées seulement.
   'POST /api/v1/envoi/boites',
   'POST /api/v1/envoi/boites/ajout/code',
+  // V1-43 — analyse d'un site et création avec Claude : routes écrites par la PR #872 (branche claude/v1-41-43-essai),
+  // pas encore intégrée ; les boutons restent grisés (MOTIF_ASSISTANCE) tant qu'elle ne l'est pas.
+  // Filet modifié : pourquoi — deux appels littéraux vers des routes d'une PR sœur ; ces deux lignes partent à son intégration.
+  'POST /api/v1/collecte/sites/{p}/analyse',
+  'POST /api/v1/collecte/sites/{p}/recette-assistee',
 ];
 
 function fichiers(dossier: string): string[] {

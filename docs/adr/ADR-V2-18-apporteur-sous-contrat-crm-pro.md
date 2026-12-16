@@ -21,6 +21,22 @@ savoir qui est actif. Il n'a pas besoin de leurs données sensibles.
    fermé par défaut : réponse 503.
 5. Rien n'est supprimé : un apporteur qui part passe en statut `termine` ; DELETE et TRUNCATE sont refusés.
 
+6. **Ordre des messages** : le contrat porte `emis_le` (date-heure d'émission côté Partners). Une ligne n'est mise à jour
+   que par un message strictement plus récent ; un message ancien ou rejoué est ignoré. L'écriture est un seul
+   `INSERT … ON CONFLICT DO UPDATE` atomique.
+7. **Espace inactif** : l'espace `reseau-apporteurs` est créé inactif (`is_active = false`). Les tâches qui parcourent les
+   espaces (collecte, envoi, budgets) ne lisent que des tables que cet espace ne remplit pas ; rien ne dépend de lui.
+
+## Anonymisation et conservation (à valider)
+
+- **Voie d'anonymisation** : `UPDATE` seulement, jamais de suppression (DELETE et TRUNCATE restent refusés). Pour un
+  apporteur à anonymiser, la référence externe est remplacée par une valeur neutre non réversible (`anonyme:` suivi d'une
+  empreinte), le statut passe à `termine`, les dates de contrat sont conservées ou arrondies à l'année. Le lien avec
+  Partners est ainsi coupé sans effacer la ligne. Cette voie reste à écrire (migration/commande, tests d'abord).
+- **Durée de conservation : À VALIDER par le responsable du projet** (avec le conseil juridique), au regard de la durée
+  du contrat et des obligations légales de Partners. Proposition de départ, non décidée : durée du contrat + 5 ans, puis
+  anonymisation par la voie ci-dessus. Aucune anonymisation automatique ne tourne tant que cette durée n'est pas validée.
+
 ## Conséquences
 
 - Les données sensibles restent chez Partners : une fuite du CRM n'expose ni coordonnées bancaires ni pièces.

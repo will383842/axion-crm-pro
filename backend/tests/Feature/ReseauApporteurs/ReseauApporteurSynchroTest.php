@@ -46,7 +46,10 @@ function raAppel(array $corps, ?string $cle = null): TestResponse
 {
     $json = json_encode($corps, JSON_THROW_ON_ERROR);
     $cle ??= 'ra-' . Str::lower(Str::random(16));
-    $ts = (string) time();
+    static $decalage = 0;
+    // Un horodatage distinct par appel (dans la fenêtre anti-rejeu) : deux appels dans la même seconde
+    // porteraient la même signature et seraient refusés comme un rejeu.
+    $ts = (string) (time() + $decalage++);
     $signature = hash_hmac('sha256', $ts . '.POST ' . RA_ROUTE . '.' . $cle . '.' . $json, raSecret());
 
     return test()->call('POST', RA_ROUTE, [], [], [], [
@@ -67,7 +70,7 @@ function raEspace(): string
 /** @return array<string, mixed> */
 function raCorps(array $plus = []): array
 {
-    return $plus + ['reference_externe' => 'ref-fixture-0001', 'type' => 'societe', 'statut' => 'actif', 'contrat_signe_le' => '2026-12-01'];
+    return $plus + ['reference_externe' => 'ref-fixture-0001', 'type' => 'societe', 'statut' => 'actif', 'contrat_signe_le' => '2026-12-01', 'emis_le' => '2026-12-10T10:00:00Z'];
 }
 
 test('V2-20 l’espace reseau-apporteurs existe et la table n’a aucune colonne bancaire ni d’identité ni de commission', function () {
@@ -87,7 +90,8 @@ test('V2-20 RLS forcée et jamais supprimé', function () {
     $ws = raEspace();
     WorkspaceContext::run($ws, function () use ($ws) {
         DB::table('reseau_apporteurs')->insert(['workspace_id' => $ws, 'reference_externe' => 'ref-fixture-9999', 'type' => 'societe']);
-        expect(fn () => DB::table('reseau_apporteurs')->delete())->toThrow(QueryException::class);
+        // Point de sauvegarde : l'échec ne doit pas faire avorter la transaction du test.
+        expect(fn () => DB::transaction(fn () => DB::table('reseau_apporteurs')->delete()))->toThrow(QueryException::class);
     });
 });
 
@@ -103,7 +107,7 @@ test('V2-21 drapeau ouvert : crée puis met à jour, sans doublon', function () 
     raConfigurer(true);
 
     raAppel(raCorps())->assertOk()->assertJson(['ok' => true, 'resultat' => 'cree']);
-    raAppel(raCorps(['statut' => 'termine', 'contrat_fin_le' => '2026-12-15']))->assertOk()->assertJson(['resultat' => 'mis_a_jour']);
+    raAppel(raCorps(['statut' => 'termine', 'contrat_fin_le' => '2026-12-15', 'emis_le' => '2026-12-11T10:00:00Z']))->assertOk()->assertJson(['resultat' => 'mis_a_jour']);
 
     $lignes = DB::table('reseau_apporteurs')->get();
     expect($lignes)->toHaveCount(1)->and($lignes[0]->statut)->toBe('termine');
@@ -130,4 +134,55 @@ test('V2-21 la même clé d’idempotence rejoue la réponse sans réécrire', f
     raAppel(raCorps(), 'ra-cle-rejeu-0001')->assertOk()->assertHeader('Idempotent-Replayed', 'true');
 
     expect(DB::table('reseau_apporteurs')->count())->toBe(1);
+});
+
+test('V2-21 un message plus ancien que celui déjà stocké est ignoré', function () {
+    raConfigurer(true);
+
+    raAppel(raCorps(['statut' => 'actif', 'emis_le' => '2026-12-10T10:00:00Z']))->assertOk()->assertJson(['resultat' => 'cree']);
+    raAppel(raCorps(['statut' => 'termine', 'emis_le' => '2026-12-09T10:00:00Z']))->assertOk()->assertJson(['ok' => true, 'resultat' => 'ignore']);
+
+    $ligne = DB::table('reseau_apporteurs')->first();
+    expect(DB::table('reseau_apporteurs')->count())->toBe(1)
+        ->and($ligne->statut)->toBe('actif')
+        ->and(Carbon\Carbon::parse($ligne->emis_le)->toIso8601ZuluString())->toBe('2026-12-10T10:00:00Z');
+});
+
+test('V2-21 un message émis au même instant est ignoré, un message plus récent s’applique', function () {
+    raConfigurer(true);
+
+    raAppel(raCorps(['emis_le' => '2026-12-10T10:00:00Z']))->assertOk();
+    raAppel(raCorps(['statut' => 'suspendu', 'emis_le' => '2026-12-10T10:00:00Z']))->assertOk()->assertJson(['resultat' => 'ignore']);
+    expect(DB::table('reseau_apporteurs')->value('statut'))->toBe('actif');
+
+    raAppel(raCorps(['statut' => 'suspendu', 'emis_le' => '2026-12-12T10:00:00+01:00']))->assertOk()->assertJson(['resultat' => 'mis_a_jour']);
+    expect(DB::table('reseau_apporteurs')->value('statut'))->toBe('suspendu');
+});
+
+test('V2-21 emis_le est obligatoire et doit être une date-heure valide', function (mixed $valeur) {
+    raConfigurer(true);
+
+    $corps = raCorps();
+    unset($corps['emis_le']);
+    if ($valeur !== null) {
+        $corps['emis_le'] = $valeur;
+    }
+    raAppel($corps)->assertStatus(422);
+
+    expect(DB::table('reseau_apporteurs')->count())->toBe(0);
+})->with([null, 'pas-une-date', '2026-12-10', 12345]);
+
+test('V2-21 l’écriture est un seul INSERT … ON CONFLICT, sans lecture préalable', function () {
+    $source = (string) file_get_contents(base_path('app/Http/Controllers/Internal/ReseauApporteurSynchroController.php'));
+
+    expect($source)->toContain('ON CONFLICT (workspace_id, reference_externe) DO UPDATE')
+        ->and($source)->not->toContain('->exists()');
+});
+
+test('V2-20 l’espace reseau-apporteurs est créé inactif : aucune tâche d’espace actif ne le parcourt', function () {
+    expect(DB::table('workspaces')->where('slug', ReseauApporteurSynchroController::ESPACE_SLUG)->value('is_active'))->toBeFalse();
+
+    // La réception, elle, ne dépend pas de ce drapeau.
+    raConfigurer(true);
+    raAppel(raCorps())->assertOk()->assertJson(['resultat' => 'cree']);
 });

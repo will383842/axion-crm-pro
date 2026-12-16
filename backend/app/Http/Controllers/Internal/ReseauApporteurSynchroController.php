@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Internal;
 use App\Http\Controllers\Controller;
 use App\Support\Partners\IdempotencePartners;
 use App\Support\WorkspaceContext;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -16,7 +17,10 @@ use Illuminate\Support\Facades\Validator;
  * `IdempotencePartners` (canal N11).
  *
  * - Drapeau `CRM_PARTNERS_RESEAU_APPORTEUR_SYNCHRO` fermé (défaut) : 503, rien n'est écrit ni mémorisé.
- * - Une ligne par apporteur dans l'espace « reseau-apporteurs », créée ou mise à jour par `reference_externe`.
+ * - Une ligne par apporteur dans l'espace « reseau-apporteurs », créée ou mise à jour par `reference_externe`,
+ *   en UN SEUL `INSERT … ON CONFLICT DO UPDATE` (atomique : pas de lecture préalable, pas de course entre deux messages).
+ * - `emis_le` (date-heure d'émission côté Partners, obligatoire) : un message n'écrase la ligne que s'il est
+ *   STRICTEMENT plus récent que celui déjà stocké ; un message ancien ou rejoué est ignoré (résultat `ignore`).
  * - Corps à clés FERMÉES : toute autre clé (IBAN, pièce d'identité, adresse, commission, nom…) est refusée en 422 ;
  *   rien de ce que Partners garde chez lui ne transite par le CRM. Aucune commission n'est calculée ici.
  * - Rien n'est supprimé : un apporteur qui part passe en statut `termine`.
@@ -40,9 +44,15 @@ class ReseauApporteurSynchroController extends Controller
             'statut' => ['required', 'in:en_attente,actif,suspendu,termine'],
             'contrat_signe_le' => ['nullable', 'date_format:Y-m-d'],
             'contrat_fin_le' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:contrat_signe_le'],
+            'emis_le' => ['required', 'string', 'regex:/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/'],
         ]);
-        $inconnues = array_diff(array_keys($donnees), ['reference_externe', 'type', 'statut', 'contrat_signe_le', 'contrat_fin_le']);
+        $inconnues = array_diff(array_keys($donnees), ['reference_externe', 'type', 'statut', 'contrat_signe_le', 'contrat_fin_le', 'emis_le']);
         if ($validateur->fails() || $inconnues !== []) {
+            return response()->json(['erreur' => 'corps_invalide'], 422);
+        }
+        try {
+            $emisLe = CarbonImmutable::parse((string) $donnees['emis_le'])->utc()->format('Y-m-d H:i:s.u');
+        } catch (\Throwable) {
             return response()->json(['erreur' => 'corps_invalide'], 422);
         }
 
@@ -54,32 +64,37 @@ class ReseauApporteurSynchroController extends Controller
         return IdempotencePartners::executer(
             $request,
             self::ROUTE,
-            fn (): array => WorkspaceContext::run($espace, function () use ($espace, $donnees): array {
-                $existe = DB::table('reseau_apporteurs')
-                    ->where('workspace_id', $espace)
-                    ->where('reference_externe', $donnees['reference_externe'])
-                    ->exists();
-                $champs = [
-                    'type' => $donnees['type'],
-                    'statut' => $donnees['statut'],
-                    'contrat_signe_le' => $donnees['contrat_signe_le'] ?? null,
-                    'contrat_fin_le' => $donnees['contrat_fin_le'] ?? null,
-                    'derniere_synchro_le' => now(),
-                    'modifie_le' => now(),
-                ];
-                if ($existe) {
-                    DB::table('reseau_apporteurs')
-                        ->where('workspace_id', $espace)
-                        ->where('reference_externe', $donnees['reference_externe'])
-                        ->update($champs);
-                } else {
-                    DB::table('reseau_apporteurs')->insert($champs + [
-                        'workspace_id' => $espace,
-                        'reference_externe' => $donnees['reference_externe'],
-                    ]);
-                }
+            fn (): array => WorkspaceContext::run($espace, function () use ($espace, $donnees, $emisLe): array {
+                // Un seul ordre atomique. La ligne n'est réécrite que si le message est plus récent ; sinon
+                // RETURNING ne renvoie rien (message ancien ou rejoué). `xmax = 0` : ligne tout juste insérée.
+                $ligne = DB::selectOne(
+                    <<<'SQL'
+                    INSERT INTO reseau_apporteurs
+                        (workspace_id, reference_externe, type, statut, contrat_signe_le, contrat_fin_le, emis_le, derniere_synchro_le, modifie_le)
+                    VALUES (?, ?, ?, ?, ?, ?, ?::timestamptz, now(), now())
+                    ON CONFLICT (workspace_id, reference_externe) DO UPDATE SET
+                        type = EXCLUDED.type,
+                        statut = EXCLUDED.statut,
+                        contrat_signe_le = EXCLUDED.contrat_signe_le,
+                        contrat_fin_le = EXCLUDED.contrat_fin_le,
+                        emis_le = EXCLUDED.emis_le,
+                        derniere_synchro_le = now(),
+                        modifie_le = now()
+                    WHERE reseau_apporteurs.emis_le IS NULL OR EXCLUDED.emis_le > reseau_apporteurs.emis_le
+                    RETURNING (xmax = 0) AS cree
+                    SQL,
+                    [
+                        $espace,
+                        $donnees['reference_externe'],
+                        $donnees['type'],
+                        $donnees['statut'],
+                        $donnees['contrat_signe_le'] ?? null,
+                        $donnees['contrat_fin_le'] ?? null,
+                        $emisLe . '+00',
+                    ],
+                );
 
-                return [200, $existe ? 'mis_a_jour' : 'cree'];
+                return [200, $ligne === null ? 'ignore' : ($ligne->cree ? 'cree' : 'mis_a_jour')];
             }),
             fn (int $code, ?string $resume): array => $code === 200 ? ['ok' => true, 'resultat' => $resume] : ['ok' => false],
         );

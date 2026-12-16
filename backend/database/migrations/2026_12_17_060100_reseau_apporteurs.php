@@ -7,7 +7,8 @@ use Illuminate\Support\Facades\DB;
  * V2-20 — espace « reseau-apporteurs » et table `reseau_apporteurs` (ADR V2-18).
  * ADDITIF SEULEMENT. `down()` inerte (rien n'est retiré ni effacé).
  *
- * - L'espace (`workspaces.slug = 'reseau-apporteurs'`) est créé s'il manque ; s'il existe, rien ne change.
+ * - L'espace (`workspaces.slug = 'reseau-apporteurs'`) est créé s'il manque, INACTIF (`is_active = false`) : il ne
+ *   porte que la table ci-dessous, aucune collecte, aucun envoi, aucun budget ne dépend de lui. S'il existe, rien ne change.
  * - `reseau_apporteurs` : un apporteur sous contrat, identifié côté CRM par la référence que Partners lui donne.
  *   JAMAIS d'IBAN, de pièce d'identité, d'adresse ni de montant : ces données restent chez Partners. Le CRM
  *   ne calcule aucune commission (garde V2-19).
@@ -21,7 +22,7 @@ return new class extends Migration
     {
         DB::statement(<<<'SQL'
             INSERT INTO workspaces (slug, name, settings, cost_cap_eur, is_active)
-            VALUES ('reseau-apporteurs', 'Réseau d''apporteurs', '{}'::jsonb, 0, true)
+            VALUES ('reseau-apporteurs', 'Réseau d''apporteurs', '{}'::jsonb, 0, false)
             ON CONFLICT (slug) DO NOTHING
             SQL);
 
@@ -34,6 +35,7 @@ return new class extends Migration
                 statut                TEXT        NOT NULL DEFAULT 'en_attente' CHECK (statut IN ('en_attente','actif','suspendu','termine')),
                 contrat_signe_le      DATE        NULL,
                 contrat_fin_le        DATE        NULL,
+                emis_le               TIMESTAMPTZ NULL,
                 derniere_synchro_le   TIMESTAMPTZ NULL,
                 cree_le               TIMESTAMPTZ NOT NULL DEFAULT now(),
                 modifie_le            TIMESTAMPTZ NOT NULL DEFAULT now(),

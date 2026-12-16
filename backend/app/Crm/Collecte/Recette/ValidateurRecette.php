@@ -52,9 +52,7 @@ final class ValidateurRecette
         $this->nbRegex = 0;
         $json = json_encode($recette);
         if ($json === false || strlen($json) > self::OCTETS_MAX) {
-            $this->refuser('', 'recette_trop_grosse', 'Recette lisible de 32 Ko au plus attendue.');
-
-            return array_values($this->erreurs);
+            return [['chemin' => '', 'code' => 'recette_trop_grosse', 'message' => 'Recette lisible de 32 Ko au plus attendue.']];
         }
         $this->cles($recette, ['format', 'site', 'moteur', 'decouverte', 'fiche', 'classement', 'controle'], '');
         ($recette['format'] ?? null) === 'recette.v2' || $this->refuser('format', 'format_inconnu', 'Le format doit être « recette.v2 ».');

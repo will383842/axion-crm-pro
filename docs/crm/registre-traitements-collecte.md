@@ -1,0 +1,17 @@
+# Registre des traitements — mention « collecte de coordonnées professionnelles » (V2-12)
+
+> Projet : le texte de la notice et cette mention sont à faire valider par le responsable du projet avant publication
+> (`NOTICE_VALIDEE=true`). Le dépôt est public : aucune identité réelle n'est écrite ici.
+
+| Rubrique | Contenu |
+|---|---|
+| Traitement | Collecte de coordonnées professionnelles publiées sur des sites publics, pour proposer un apport d'affaires |
+| Finalité | Prospection de professionnels (apporteurs d'affaires) |
+| Base légale | Intérêt légitime (art. 6.1.f), avec droit d'opposition par canal |
+| Personnes | Professionnels dont les coordonnées sont publiées |
+| Données | Nom, fonction, téléphone, e-mail, ville, page d'origine, date de collecte |
+| Source | Pages publiques ; la provenance est conservée par fiche |
+| Destinataires | Équipe commerciale habilitée de l'espace concerné |
+| Durée | 3 ans après le dernier contact (valeur à valider), puis trace minimale de l'opposition |
+| Information des personnes | Notice publique : route `/notice-collecte` |
+| Sécurité | Cloisonnement par espace (RLS), aucune suppression de données |

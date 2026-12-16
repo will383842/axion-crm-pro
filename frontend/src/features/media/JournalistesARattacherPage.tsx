@@ -49,10 +49,11 @@ function RechercheMedia({ mediaRaw, peutRattacher, enCours, onRattacher }: {
 }) {
   const [saisie, setSaisie] = useState('');
   const [terme, setTerme] = useState('');
-  const resultats = useQuery<{ data: Array<{ id: number; name: string; city: string | null }> }>({
+  type ReponseMedia = { data: Array<{ id: number; name: string; city: string | null }> };
+  const resultats = useQuery<ReponseMedia>({
     queryKey: ['journalistes', 'rattachement', 'recherche', terme],
     enabled: terme.length >= 2,
-    queryFn: async () => (await api.get('/media', { params: { 'filter[name]': terme, per_page: 10 } })).data,
+    queryFn: async () => (await api.get<ReponseMedia>('/media', { params: { 'filter[name]': terme, per_page: 10 } })).data,
   });
   return (
     <div className="mt-2 space-y-2" aria-label={`Recherche d’un média pour ${mediaRaw}`}>

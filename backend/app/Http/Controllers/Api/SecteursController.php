@@ -98,6 +98,9 @@ class SecteursController extends ApiController
             ReferentielSecteurs::reinitialiser();
         }
         $ligne = DB::table('referentiel_secteurs')->where('code', $code)->first();
+        if ($ligne === null) {
+            return response()->json(['message' => 'Secteur introuvable.'], 404);
+        }
 
         return $this->ok(['code' => $ligne->code, 'libelle' => $ligne->libelle, 'actif' => (bool) $ligne->actif]);
     }

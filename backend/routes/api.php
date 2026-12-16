@@ -56,6 +56,7 @@ use App\Http\Controllers\Api\RotationsController;
 use App\Http\Controllers\Api\SavedViewsController;
 use App\Http\Controllers\Api\ScraperRunsController;
 use App\Http\Controllers\Api\ScrapingCampaignsController;
+use App\Http\Controllers\Api\SecteursController;
 use App\Http\Controllers\Api\TagsController;
 use App\Http\Controllers\Api\UsersController;
 use App\Http\Controllers\Api\WorkspaceController;
@@ -161,12 +162,12 @@ Route::prefix('v1')->group(function () {
         // essai (opérateur) : scraping.run ; dépense Claude : llm.view_usage.
         Route::get('/collecte/depense-claude', [CollecteSitesController::class, 'depenseClaude'])->middleware('permission:llm.view_usage');
         Route::get('/collecte/sites', [CollecteSitesController::class, 'index'])->middleware('permission:companies.view');
-        Route::post('/collecte/sites', [CollecteSitesController::class, 'store'])->middleware('permission:scraping.config');
+        Route::post('/collecte/sites', [CollecteSitesController::class, 'store'])->middleware(['throttle:scraper-launch', 'permission:scraping.config']);
         Route::get('/collecte/sites/{site}', [CollecteSitesController::class, 'show'])->whereUuid('site')->middleware('permission:companies.view');
         Route::put('/collecte/sites/{site}/reglages', [CollecteSitesController::class, 'reglages'])->whereUuid('site')->middleware('permission:scraping.config');
         Route::post('/collecte/sites/{site}/archiver', [CollecteSitesController::class, 'archiver'])->whereUuid('site')->middleware('permission:scraping.config');
         Route::get('/collecte/sites/{site}/passages', [CollecteSitesController::class, 'passages'])->whereUuid('site')->middleware('permission:companies.view');
-        Route::post('/collecte/sites/{site}/passages', [CollecteSitesController::class, 'lancer'])->whereUuid('site')->middleware('permission:scraping.run');
+        Route::post('/collecte/sites/{site}/passages', [CollecteSitesController::class, 'lancer'])->whereUuid('site')->middleware(['throttle:scraper-launch', 'permission:scraping.run']);
         // V1-43b — analyse automatique d'un site (lectures sortantes : scraping.run, au plus 10 par minute).
         Route::post('/collecte/sites/{site}/analyse', [CollecteAssistanceController::class, 'analyser'])->whereUuid('site')->middleware(['permission:scraping.run', 'throttle:10,1']);
         // V1-43c — création assistée par Claude (dépense : scraping.config, au plus 5 par minute ; plafond mensuel = 409).
@@ -201,6 +202,13 @@ Route::prefix('v1')->group(function () {
             ->middleware('permission:users.manage');
         Route::delete('/users/{user}', [UsersController::class, 'destroy'])
             ->middleware('permission:users.manage');
+
+        // V2-05b — secteurs : les filtres lisent les actifs (tout compte connecté) ; l'écran de
+        // réglage (référentiel GLOBAL) exige `workspaces.manage`. Aucune route de suppression.
+        Route::get('/secteurs', [SecteursController::class, 'actifs']);
+        Route::get('/reglages/secteurs', [SecteursController::class, 'index'])->middleware('permission:workspaces.manage');
+        Route::post('/reglages/secteurs', [SecteursController::class, 'store'])->middleware('permission:workspaces.manage');
+        Route::put('/reglages/secteurs/{code}', [SecteursController::class, 'update'])->middleware('permission:workspaces.manage');
 
         // Companies
         Route::get('/companies', [CompaniesController::class, 'index'])->middleware('permission:companies.view');

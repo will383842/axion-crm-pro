@@ -47,6 +47,7 @@ const LABELS: Record<string, string> = {
   '/console/vivier': 'Candidats',
   // Presse
   '/media': 'Médias',
+  '/medias': 'Médias',
   '/journalists': 'Journalistes',
   '/presse/envois': 'Envois et retombées',
   // Réseaux
@@ -65,6 +66,7 @@ const LABELS: Record<string, string> = {
   '/coverage': 'Carte de France',
   // Réglages
   '/settings': 'Paramètres',
+  '/reglages/secteurs': 'Secteurs',
   '/users': 'Utilisateurs',
   '/tags': 'Étiquettes',
   '/rgpd/requests': 'Demandes RGPD',
@@ -151,6 +153,7 @@ const SEGMENTS_SANS_ECRAN: ReadonlySet<string> = new Set([
   '/console',
   '/console/personnes',
   '/presse',
+  '/reglages',
 ]);
 
 /** Exposé pour la garde : segments omis du fil. */

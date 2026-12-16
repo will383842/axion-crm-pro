@@ -280,5 +280,18 @@ test('15 un propriétaire dont l\'appartenance est révoquée ne change rien (40
 
     $this->actingAs($p)->putJson("/api/v1/collecte/sites/{$s}/reglages", ['delai_ms' => 5000])->assertForbidden();
     $this->actingAs($p)->postJson('/api/v1/collecte/sites', ['domaine' => 'rev.exemple.test'])->assertForbidden();
+    $this->actingAs($p)->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'essai'])->assertForbidden();
     expect(DB::table('collecte_sites')->where('id', $s)->value('delai_ms'))->toBe(3000);
+    expect(DB::table('collecte_passages')->where('site_id', $s)->count())->toBe(0);
+});
+
+test('16 ajout : les domaines de réseau interne sont refusés (422), .test reste permis', function () {
+    [$e] = csEspace();
+    $p = csCompte($e, 'owner');
+
+    foreach (['x.localhost', 'x.local', 'x.internal', 'x.lan', 'x.home.arpa', 'home.arpa', 'x.intranet', 'x.corp', 'a.b.corp'] as $interne) {
+        $this->actingAs($p)->postJson('/api/v1/collecte/sites', ['domaine' => $interne])->assertStatus(422)->assertJsonStructure(['erreurs' => ['domaine']]);
+    }
+    expect(DB::table('collecte_sites')->where('workspace_id', $e)->count())->toBe(0);
+    $this->actingAs($p)->postJson('/api/v1/collecte/sites', ['domaine' => 'ok.exemple.test'])->assertStatus(201);
 });

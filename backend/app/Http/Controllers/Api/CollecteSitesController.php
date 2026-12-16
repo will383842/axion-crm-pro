@@ -27,6 +27,9 @@ class CollecteSitesController extends ApiController
 
     private const DOMAINE = '/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/D';
 
+    /** Suffixes de réseau interne refusés à l'ajout (`.test` reste permis). */
+    private const SUFFIXES_INTERDITS = ['localhost', 'local', 'internal', 'lan', 'home.arpa', 'intranet', 'corp'];
+
     public function __construct(private readonly ReglagesSite $reglages, private readonly AuditHashChain $audit) {}
 
     public function index(Request $r): JsonResponse
@@ -61,6 +64,9 @@ class CollecteSitesController extends ApiController
         $erreurs = [];
         if (preg_match(self::DOMAINE, $domaine) !== 1 || strlen($domaine) > 253) {
             $erreurs['domaine'] = 'nom de domaine seul attendu (sans http://, sans chemin)';
+        }
+        if (! isset($erreurs['domaine']) && $this->domaineInterne($domaine)) {
+            $erreurs['domaine'] = 'domaine de réseau interne refusé (localhost, local, internal, lan, home.arpa, intranet, corp)';
         }
         if ($nom !== null && (! is_string($nom) || mb_strlen($nom) > 200)) {
             $erreurs['nom'] = 'texte de 200 caractères au plus, ou vide';
@@ -148,6 +154,11 @@ class CollecteSitesController extends ApiController
         $auteur = $this->auteur($r);
 
         return DB::transaction(function () use ($espace, $site, $auteur) {
+            $role = DB::table('user_workspaces')->where('workspace_id', $espace)->where('user_id', $auteur)
+                ->whereNull('revoked_at')->value('role_slug');
+            if (! in_array($role, ReglagesSite::ROLES_ECRITURE, true)) {
+                return response()->json(['message' => 'Rôle sans droit de lancer un passage dans cet espace.'], 403);
+            }
             $id = (string) Str::uuid();
             DB::table('collecte_passages')->insert([
                 'id' => $id, 'workspace_id' => $espace, 'systeme' => 'sites', 'site_id' => $site,
@@ -196,6 +207,17 @@ class CollecteSitesController extends ApiController
             'interdit' => response()->json(['message' => 'Réglage interdit pour votre rôle.', 'erreurs' => $res['erreurs']], 403),
             default => response()->json(['message' => 'Site introuvable.'], 404),
         };
+    }
+
+    private function domaineInterne(string $domaine): bool
+    {
+        foreach (self::SUFFIXES_INTERDITS as $suffixe) {
+            if ($domaine === $suffixe || str_ends_with($domaine, '.' . $suffixe)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function auteur(Request $r): string

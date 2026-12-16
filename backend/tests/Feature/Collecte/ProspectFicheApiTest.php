@@ -1,5 +1,6 @@
 <?php
 
+use App\Crm\Collecte\OppositionParCanal;
 use App\Models\User;
 use App\Models\Workspace;
 use Database\Seeders\PermissionsAndRolesSeeder;
@@ -14,7 +15,10 @@ use Tests\TestCase;
  */
 uses(TestCase::class, RefreshDatabase::class);
 
-beforeEach(fn () => $this->seed(PermissionsAndRolesSeeder::class));
+beforeEach(function () {
+    $this->seed(PermissionsAndRolesSeeder::class);
+    config()->set('crm.provenance_tiers.cle_empreinte_telephone', str_repeat('k', 32));
+});
 
 function pfiEspace(): string
 {
@@ -85,4 +89,30 @@ test('opposition : canal inconnu 422 ; viewer 403 ; autre espace 404 ; pas de ro
     $this->postJson("/api/v1/prospects-apporteurs/{$p}/opposition", ['canal' => 'courrier'])->assertStatus(422);
     $this->postJson("/api/v1/prospects-apporteurs/{$etranger}/opposition", ['canal' => 'appel'])->assertStatus(404);
     $this->deleteJson("/api/v1/prospects-apporteurs/{$p}/opposition")->assertStatus(405);
+});
+
+test('correction du téléphone vers un numéro en opt_out : appel et sms restent fermés sur la fiche', function () {
+    $e = pfiEspace();
+    pfiCompte($e, 'admin');
+    $p = pfiProspect($e);
+    DB::table('opt_out')->insert(['phone' => '+33698765432', 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
+
+    $this->putJson("/api/v1/prospects-apporteurs/{$p}", ['telephone' => '+33698765432'])->assertOk();
+
+    $oppositions = $this->getJson("/api/v1/prospects-apporteurs/{$p}")->assertOk()->json('data.oppositions');
+    expect($oppositions)->toContain('appel')->toContain('sms');
+    expect(DB::table('commerciaux_collectes')->where('id', $p)->value('telephone'))->toBe('+33698765432'); // rien n'est effacé
+});
+
+test('correction du téléphone vers un numéro du registre d’envoi : appel et sms restent fermés', function () {
+    config()->set('crm.provenance_tiers.cle_empreinte_telephone', str_repeat('k', 32));
+    $e = pfiEspace();
+    pfiCompte($e, 'admin');
+    $p = pfiProspect($e);
+    (new OppositionParCanal)->inscrireTelephone($e, '+33698765433', 'test', 'test');
+
+    $this->putJson("/api/v1/prospects-apporteurs/{$p}", ['telephone' => '+33698765433'])->assertOk();
+
+    $oppositions = $this->getJson("/api/v1/prospects-apporteurs/{$p}")->assertOk()->json('data.oppositions');
+    expect($oppositions)->toContain('appel')->toContain('sms');
 });

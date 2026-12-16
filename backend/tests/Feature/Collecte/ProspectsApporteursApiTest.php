@@ -17,7 +17,10 @@ use Tests\TestCase;
  */
 uses(TestCase::class, RefreshDatabase::class);
 
-beforeEach(fn () => $this->seed(PermissionsAndRolesSeeder::class));
+beforeEach(function () {
+    $this->seed(PermissionsAndRolesSeeder::class);
+    config()->set('crm.provenance_tiers.cle_empreinte_telephone', str_repeat('k', 32)); // clé de test : empreintes des numéros opposés
+});
 
 function paEspace(): string
 {
@@ -69,7 +72,7 @@ test('1 sans session : 401 ; chaque route porte une permission', function () {
             expect(collect($route->gatherMiddleware())->contains(fn ($m) => is_string($m) && str_starts_with($m, 'permission:')), $route->uri())->toBeTrue();
         }
     }
-    expect($vues)->toBe(5);
+    expect($vues)->toBe(6); // 5 routes d'origine + POST …/opposition (V2-09), toutes sous permission
 });
 
 test('2 liste par site, filtre, cloisonnée par espace, fiches fusionnées masquées', function () {

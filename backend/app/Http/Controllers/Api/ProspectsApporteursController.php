@@ -109,6 +109,10 @@ class ProspectsApporteursController extends ApiController
                 abort_if($verrouillee === null, 404);
                 $this->refuserSiVersionPerimee($r, (new class extends Model {})->setRawAttributes((array) $verrouillee));
                 DB::table('commerciaux_collectes')->where('workspace_id', $espace)->where('id', $prospect)->update($maj);
+                // Un numéro déjà opposé (opt_out, registre d'envoi) ferme tout de suite appel et sms sur la fiche.
+                if (array_key_exists('telephone', $maj) && $maj['telephone'] !== null) {
+                    (new OppositionParCanal)->appliquerALIngestion($espace, $prospect, null, $maj['telephone']);
+                }
                 $this->journal($espace, $r, 'PROSPECT_APPORTEUR_CORRIGE', $prospect, array_keys($maj));
 
                 return response()->json(['data' => $this->masque($this->ficheOu404($espace, $prospect))]);

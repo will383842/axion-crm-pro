@@ -1,0 +1,4 @@
+{
+    "collecte_sites_journal.avant": "hors-portee: valeur d'un réglage de site avant changement (booléen, nombre, statut, plage, jours, date), jamais une valeur de personne ; les champs texte libres n'y sont pas recopiés",
+    "collecte_sites_journal.apres": "hors-portee: valeur d'un réglage de site après changement (booléen, nombre, statut, plage, jours, date), jamais une valeur de personne ; les champs texte libres n'y sont pas recopiés"
+}

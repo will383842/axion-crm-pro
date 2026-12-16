@@ -57,10 +57,17 @@ final class Rythme
         };
     }
 
-    /** Jours ouverts (1 = lundi … 7 = dimanche) ; vide ou invalide : tous. @return list<int> */
+    /**
+     * Jours ouverts (1 = lundi … 7 = dimanche) ; vide ou invalide : tous.
+     *
+     * @return list<int>
+     */
     private static function jours(mixed $v): array
     {
-        $l = array_values(array_unique(array_filter(is_array($v) ? $v : [], static fn (mixed $j): bool => is_int($j) && $j >= 1 && $j <= 7)));
+        $l = [];
+        foreach (is_array($v) ? $v : [] as $j) {
+            is_int($j) && $j >= 1 && $j <= 7 && ! in_array($j, $l, true) && $l[] = $j;
+        }
         sort($l);
 
         return $l === [] ? [1, 2, 3, 4, 5, 6, 7] : $l;

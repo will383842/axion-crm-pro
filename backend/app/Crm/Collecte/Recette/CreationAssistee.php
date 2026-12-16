@@ -51,6 +51,10 @@ final class CreationAssistee
      *                                réservation gardée après une coupure réseau (à compter par l'appelant)
      * @param  int  $faitsAujourdhui  requêtes déjà faites aujourd'hui sur ce site (plafond_jour)
      * @param  int|null  $requetes  rempli à la sortie : requêtes faites vers le site
+     *
+     * @param-out int $coutEngage
+     * @param-out int $requetes
+     *
      * @return array{definition: array<string, mixed>, cout_micro: int}
      */
     public function proposer(string $domaine, array $reglages, string $url, int $depenseMoisMicro, ?Closure $dormir = null, ?Closure $garde = null, ?int &$coutEngage = null, int $faitsAujourdhui = 0, ?int &$requetes = null, ?string $cleDepense = null): array
@@ -65,7 +69,10 @@ final class CreationAssistee
         }
     }
 
-    /** @return array{definition: array<string, mixed>, cout_micro: int} */
+    /**
+     * @param  array<string, mixed>  $reglages
+     * @return array{definition: array<string, mixed>, cout_micro: int}
+     */
     private function proposerSuivi(string $domaine, array $reglages, string $url, int &$depense, ?Closure $dormir, ?Closure $garde, int $faitsAujourdhui, int &$requetes, ?string $cleDepense = null): array
     {
         if (! Transport::dansLeSite($url, $domaine)) {

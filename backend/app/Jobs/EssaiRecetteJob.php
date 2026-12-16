@@ -86,7 +86,7 @@ class EssaiRecetteJob implements ShouldQueue
                 $this->clore($espace, $passage, ['issue' => 'pause', 'arret' => 'lecture_en_cours', 'compteurs' => ['requetes' => 0]], (int) $recette->version);
             } catch (Throwable $e) {
                 // Le passage ne reste jamais « en cours » : clos en échec, sans le message (il peut citer une page).
-                $this->clore($espace, $passage, $this->bilanEchec($e, $faites), $recette?->version === null ? null : (int) $recette->version);
+                $this->clore($espace, $passage, $this->bilanEchec($e, $faites), (int) $recette->version);
             }
         });
     }
@@ -120,6 +120,9 @@ class EssaiRecetteJob implements ShouldQueue
      * @param  (Closure(int): void)|null  $dormir
      * @param  (Closure(string, list<int>): array{ok: bool, reason: ?string, ip: ?string})|null  $garde
      * @param  int|null  $faites  rempli au fil de l'essai : requêtes faites vers le site (même si l'essai échoue)
+     *
+     * @param-out int $faites
+     *
      * @return array{pages: int, fiches: int, arret: ?string, issue: string, remplissage: array<string, float>, compteurs: array<string, mixed>}
      */
     public static function essayer(string $domaine, array $recette, array $reglages, int $faitsAujourdhui = 0, ?Closure $dormir = null, ?Closure $garde = null, bool $clicAutorise = false, ?int &$faites = null): array

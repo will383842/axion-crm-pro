@@ -47,7 +47,7 @@ class CollecteAssistanceController extends ApiController
                         $requetes,
                     );
                 } finally {
-                    LecturesDuJour::compter((string) $ligne->id, $requetes);
+                    LecturesDuJour::compter((string) $ligne->id, (int) $requetes);
                 }
             });
         } catch (LockTimeoutException) {

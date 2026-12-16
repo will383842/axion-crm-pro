@@ -1,0 +1,146 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * V2-01 — tables `commerciaux_collectes` (un commercial vu sur un site de collecte) et `commerciaux_collectes_sources`
+ * (les pages où il a été vu). MIGRATION SEULE : rien ne les lit ni ne les écrit encore. ADDITIF SEULEMENT. `down()` inerte.
+ *
+ * - Espace de travail, RLS activée ET forcée, policy sur `app.current_workspace_id` (même modèle que V1-35 `collecte_sites`).
+ * - Unicités : (site_id, url) — une page de site = un commercial ; (workspace_id, telephone) — un numéro par espace.
+ * - Localisation : code postal, département, région ET la méthode qui a donné la région (`region_methode`, renseignée si et seulement si la région l'est).
+ * - Collecte : moteur (`http` | `navigateur`, comme les recettes), clic utilisé, empreinte de la page (sha256), `absente_depuis` (page disparue),
+ *   `first_info_at` (première information reçue, figée par déclencheur).
+ * - Aucune suppression SAUF la fusion de doublons, gardée en base : une ligne ne se supprime que si `fusionnee_dans` pointe vers une ligne
+ *   restante ET que la survivante porte déjà une source pour la page du doublon et pour chacune de ses sources (rien ne se perd).
+ *   TRUNCATE refusé. Les sources ne se suppriment qu'en cascade de cette fusion ; UPDATE des sources refusé (ajout seul).
+ * - Données fictives seulement dans le dépôt public (`exemple.test`, numéros fictifs).
+ */
+return new class extends Migration
+{
+    public function up(): void
+    {
+        DB::statement(<<<'SQL'
+            CREATE TABLE IF NOT EXISTS commerciaux_collectes (
+                id              UUID        PRIMARY KEY,
+                workspace_id    UUID        NOT NULL REFERENCES workspaces(id),
+                site_id         UUID        NOT NULL,
+                url             TEXT        NOT NULL CHECK (url ~ '^https?://[^[:space:]]+$' AND length(url) <= 2048),
+                nom             TEXT        NULL CHECK (nom IS NULL OR length(nom) <= 200),
+                telephone       TEXT        NULL CHECK (telephone IS NULL OR telephone ~ '^\+[1-9][0-9]{6,14}$'),
+                code_postal     TEXT        NULL CHECK (code_postal IS NULL OR code_postal ~ '^[0-9]{5}$'),
+                departement     TEXT        NULL CHECK (departement IS NULL OR departement ~ '^(0[1-9]|1[0-9]|2[1-9]|[3-8][0-9]|9[0-5]|2A|2B|97[1-6])$'),
+                region          TEXT        NULL CHECK (region IS NULL OR length(region) BETWEEN 1 AND 100),
+                region_methode  TEXT        NULL CHECK (region_methode IS NULL OR region_methode IN ('code_postal','departement','page','manuelle')),
+                moteur          TEXT        NOT NULL CHECK (moteur IN ('http','navigateur')),
+                clic_utilise    BOOLEAN     NOT NULL DEFAULT false,
+                empreinte_page  CHAR(64)    NULL CHECK (empreinte_page IS NULL OR empreinte_page ~ '^[0-9a-f]{64}$'),
+                absente_depuis  TIMESTAMPTZ NULL,
+                first_info_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+                fusionnee_dans  UUID        NULL,
+                cree_le         TIMESTAMPTZ NOT NULL DEFAULT now(),
+                modifie_le      TIMESTAMPTZ NOT NULL DEFAULT now(),
+                CONSTRAINT commerciaux_collectes_site_url UNIQUE (site_id, url),
+                CONSTRAINT commerciaux_collectes_espace_telephone UNIQUE (workspace_id, telephone),
+                CONSTRAINT commerciaux_collectes_espace_id UNIQUE (workspace_id, id),
+                CONSTRAINT commerciaux_collectes_site_fk FOREIGN KEY (workspace_id, site_id) REFERENCES collecte_sites (workspace_id, id),
+                CONSTRAINT commerciaux_collectes_region_methode CHECK ((region IS NULL) = (region_methode IS NULL)),
+                CONSTRAINT commerciaux_collectes_pas_soi_meme CHECK (fusionnee_dans IS NULL OR fusionnee_dans <> id),
+                CONSTRAINT commerciaux_collectes_fusion_fk FOREIGN KEY (workspace_id, fusionnee_dans) REFERENCES commerciaux_collectes (workspace_id, id)
+            )
+            SQL);
+
+        DB::statement(<<<'SQL'
+            CREATE TABLE IF NOT EXISTS commerciaux_collectes_sources (
+                id            UUID        PRIMARY KEY,
+                workspace_id  UUID        NOT NULL REFERENCES workspaces(id),
+                commercial_id UUID        NOT NULL,
+                site_id       UUID        NOT NULL,
+                url           TEXT        NOT NULL CHECK (url ~ '^https?://[^[:space:]]+$' AND length(url) <= 2048),
+                passage_id    UUID        NULL,
+                vu_le         TIMESTAMPTZ NOT NULL DEFAULT now(),
+                CONSTRAINT commerciaux_collectes_sources_unique UNIQUE (commercial_id, site_id, url),
+                CONSTRAINT commerciaux_collectes_sources_commercial_fk FOREIGN KEY (workspace_id, commercial_id) REFERENCES commerciaux_collectes (workspace_id, id) ON DELETE CASCADE,
+                CONSTRAINT commerciaux_collectes_sources_site_fk FOREIGN KEY (workspace_id, site_id) REFERENCES collecte_sites (workspace_id, id),
+                CONSTRAINT commerciaux_collectes_sources_passage_fk FOREIGN KEY (workspace_id, passage_id) REFERENCES collecte_passages (workspace_id, id)
+            )
+            SQL);
+        DB::statement('CREATE INDEX IF NOT EXISTS commerciaux_collectes_sources_par_page ON commerciaux_collectes_sources (workspace_id, site_id, url)');
+
+        DB::statement(<<<'SQL'
+            CREATE OR REPLACE FUNCTION commerciaux_collectes_garde() RETURNS trigger AS $f$
+            BEGIN
+                IF TG_OP = 'TRUNCATE' THEN
+                    RAISE EXCEPTION '% : TRUNCATE refusé (suppression par fusion de doublons seulement)', TG_TABLE_NAME;
+                END IF;
+                IF TG_OP = 'UPDATE' THEN
+                    IF NEW.first_info_at IS DISTINCT FROM OLD.first_info_at OR NEW.workspace_id IS DISTINCT FROM OLD.workspace_id THEN
+                        RAISE EXCEPTION 'commerciaux_collectes : first_info_at et workspace_id sont figés';
+                    END IF;
+                    RETURN NEW;
+                END IF;
+                IF OLD.fusionnee_dans IS NULL OR NOT EXISTS (
+                    SELECT 1 FROM commerciaux_collectes c WHERE c.id = OLD.fusionnee_dans AND c.workspace_id = OLD.workspace_id
+                ) THEN
+                    RAISE EXCEPTION 'commerciaux_collectes : suppression refusée hors fusion de doublons (fusionnee_dans vide ou survivante absente)';
+                END IF;
+                IF NOT EXISTS (
+                    SELECT 1 FROM commerciaux_collectes_sources t WHERE t.commercial_id = OLD.fusionnee_dans AND t.site_id = OLD.site_id AND t.url = OLD.url
+                ) OR EXISTS (
+                    SELECT 1 FROM commerciaux_collectes_sources s WHERE s.commercial_id = OLD.id AND NOT EXISTS (
+                        SELECT 1 FROM commerciaux_collectes_sources t WHERE t.commercial_id = OLD.fusionnee_dans AND t.site_id = s.site_id AND t.url = s.url)
+                ) THEN
+                    RAISE EXCEPTION 'commerciaux_collectes : fusion incomplète, recopier la page et les sources du doublon sur la survivante avant de le supprimer';
+                END IF;
+                RETURN OLD;
+            END $f$ LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp
+            SQL);
+        DB::statement(<<<'SQL'
+            CREATE OR REPLACE FUNCTION commerciaux_collectes_sources_garde() RETURNS trigger AS $f$
+            BEGIN
+                IF TG_OP = 'DELETE' AND NOT EXISTS (
+                    SELECT 1 FROM commerciaux_collectes c WHERE c.id = OLD.commercial_id AND c.fusionnee_dans IS NULL
+                ) THEN
+                    RETURN OLD; -- cascade de la fusion d'un doublon
+                END IF;
+                RAISE EXCEPTION '% : ajout seul (UPDATE/DELETE/TRUNCATE refusés hors fusion de doublons)', TG_TABLE_NAME;
+            END $f$ LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp
+            SQL);
+        $declencheurs = [
+            'commerciaux_collectes_garde_ligne' => ['commerciaux_collectes', 'BEFORE UPDATE OR DELETE', 'ROW', 'commerciaux_collectes_garde'],
+            'commerciaux_collectes_pas_de_truncate' => ['commerciaux_collectes', 'BEFORE TRUNCATE', 'STATEMENT', 'commerciaux_collectes_garde'],
+            'commerciaux_collectes_sources_garde_ligne' => ['commerciaux_collectes_sources', 'BEFORE UPDATE OR DELETE', 'ROW', 'commerciaux_collectes_sources_garde'],
+            'commerciaux_collectes_sources_pas_de_truncate' => ['commerciaux_collectes_sources', 'BEFORE TRUNCATE', 'STATEMENT', 'commerciaux_collectes_sources_garde'],
+        ];
+        foreach ($declencheurs as $nom => [$table, $quand, $pour, $fonction]) {
+            DB::statement("DROP TRIGGER IF EXISTS {$nom} ON {$table}");
+            DB::statement("CREATE TRIGGER {$nom} {$quand} ON {$table} FOR EACH {$pour} EXECUTE FUNCTION {$fonction}()");
+        }
+
+        foreach (['commerciaux_collectes', 'commerciaux_collectes_sources'] as $t) {
+            DB::statement("ALTER TABLE {$t} ENABLE ROW LEVEL SECURITY");
+            DB::statement("ALTER TABLE {$t} FORCE ROW LEVEL SECURITY");
+            DB::statement("DROP POLICY IF EXISTS {$t}_workspace_isolation ON {$t}");
+            DB::statement("CREATE POLICY {$t}_workspace_isolation ON {$t} FOR ALL
+                USING (workspace_id::TEXT = NULLIF(current_setting('app.current_workspace_id', true), ''))
+                WITH CHECK (workspace_id::TEXT = NULLIF(current_setting('app.current_workspace_id', true), ''))");
+        }
+        DB::statement("COMMENT ON TABLE commerciaux_collectes IS 'Commerciaux collectés sur les sites ; suppression seulement par fusion de doublons (garde en base).'");
+        DB::statement("COMMENT ON TABLE commerciaux_collectes_sources IS 'Pages où un commercial a été vu, ajout seul (suppression seulement en cascade d''une fusion).'");
+
+        $roleApplicatif = (string) config('database.connections.pgsql_app.username', 'axion_app');
+        if ($roleApplicatif !== '' && DB::selectOne('SELECT 1 AS e FROM pg_roles WHERE rolname = ?', [$roleApplicatif]) !== null) {
+            $role = '"' . str_replace('"', '""', $roleApplicatif) . '"';
+            DB::statement('REVOKE ALL ON public.commerciaux_collectes, public.commerciaux_collectes_sources FROM ' . $role);
+            DB::statement('GRANT SELECT, INSERT, UPDATE, DELETE ON public.commerciaux_collectes TO ' . $role);
+            DB::statement('GRANT SELECT, INSERT ON public.commerciaux_collectes_sources TO ' . $role);
+        }
+    }
+
+    /** Retour arrière INERTE : commerciaux et sources conservés, aucune garde retirée. */
+    public function down(): void
+    {
+        // Volontairement vide.
+    }
+};

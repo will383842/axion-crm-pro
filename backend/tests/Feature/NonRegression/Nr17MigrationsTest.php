@@ -178,6 +178,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_14_000100_collecte_passages.php',
     // Filet modifié : pourquoi — V1-35 : sites de collecte (jamais supprimés) et versions de recettes (UPDATE/DELETE/TRUNCATE refusés) ; les retirer effacerait des réglages et des recettes ; down() inerte, up() rejouable.
     '2026_12_14_000200_collecte_sites_recettes.php',
+    // Filet modifié : pourquoi — V2-01 : commerciaux collectés (suppression seulement par fusion de doublons, gardée en base) et sources en ajout seul ; les retirer effacerait des commerciaux et leurs pages ; down() inerte, up() rejouable.
+    '2026_12_16_000100_commerciaux_collectes.php',
     // Filet modifié : pourquoi — PONT-LINKEDIN PL-M0B : plafonds et arrêt de la voie S en ajout seul ; les retirer effacerait l'historique des arrêts ; down() inerte, up() rejouable.
     '2026_12_09_000140_pl_plafonds_arret.php',
     // Filet modifié : pourquoi — FINI-M0B : attestations du serveur réel, AJOUT SEUL (table, déclencheur, droits) ; la retirer effacerait les attestations ; down() inerte, up() rejouable.

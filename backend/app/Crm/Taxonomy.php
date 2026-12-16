@@ -723,6 +723,14 @@ final class Taxonomy
     //     garde (`ReferentielsFrontTest`) rougit s'il n'est pas à jour.
 
     /**
+     * Clientèle visée par un conseiller / une fiche. Liste FERMÉE : « mixte » et « inconnue » sont traitées
+     * comme B2C. Étendue par migration seulement.
+     *
+     * @var list<string>
+     */
+    public const CIBLES_CLIENTELE = ['b2b', 'b2c', 'mixte', 'inconnue'];
+
+    /**
      * Secteurs d'activité — `companies.sector_main`. Liste validée par Will le
      * 2026-09-28 (31 secteurs adossés aux 88 divisions de la NAF rév. 2, plus
      * deux clés réservées). L'ordre est celui de l'écran.

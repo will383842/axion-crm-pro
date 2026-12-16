@@ -128,6 +128,19 @@ test('4 aucune suppression hors fusion de doublons, sources en ajout seul', func
     }
 });
 
+test('4b une source ne se supprime pas tant que sa ligne mère existe, même marquée fusionnée', function () {
+    foreach (CCO_MODES as $mode) {
+        [$ws, $site] = ccoEspaceSite();
+        $garde = ccoCommercial($ws, $site);
+        $doublon = ccoCommercial($ws, $site);
+        DB::table('commerciaux_collectes')->insert([$garde, $doublon]);
+        DB::table('commerciaux_collectes_sources')->insert([ccoSource($garde), $s = ccoSource($doublon)]);
+        DB::table('commerciaux_collectes')->where('id', $doublon['id'])->update(['fusionnee_dans' => $garde['id']]);
+        expect(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes_sources')->where('id', $s['id'])->delete()))->not->toBeNull("{$mode} source d'un doublon marqué fusionné");
+        expect(ccoCode('proprio', $ws, fn () => DB::table('commerciaux_collectes_sources')->where('id', $s['id'])->delete()))->toBe('P0001');
+    }
+});
+
 test('5 fusion de doublons : refusée tant que la survivante ne porte pas tout, puis acceptée (sources en cascade)', function () {
     foreach (CCO_MODES as $mode) {
         [$ws, $site] = ccoEspaceSite();

@@ -100,9 +100,9 @@ return new class extends Migration
             CREATE OR REPLACE FUNCTION commerciaux_collectes_sources_garde() RETURNS trigger AS $f$
             BEGIN
                 IF TG_OP = 'DELETE' AND NOT EXISTS (
-                    SELECT 1 FROM commerciaux_collectes c WHERE c.id = OLD.commercial_id AND c.fusionnee_dans IS NULL
+                    SELECT 1 FROM commerciaux_collectes c WHERE c.id = OLD.commercial_id AND c.workspace_id = OLD.workspace_id
                 ) THEN
-                    RETURN OLD; -- cascade de la fusion d'un doublon
+                    RETURN OLD; -- vraie cascade : la ligne mère n'existe plus (fusion d'un doublon)
                 END IF;
                 RAISE EXCEPTION '% : ajout seul (UPDATE/DELETE/TRUNCATE refusés hors fusion de doublons)', TG_TABLE_NAME;
             END $f$ LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp

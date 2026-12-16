@@ -807,3 +807,6 @@ class TestSourceEnvoi(Base):
             s.ligne(l)
         self.assertTrue(s.ligne(b".\r\n")[0][0].startswith("250"))
         self.assertNotIn(b"envoi-source", f.depots[0]["message"].lower())
+        # Sans table `sources`, l'en-tete n'est PAS transmis : ni dans la meta ni dans le tenant (aucun choix d'IP par le client).
+        self.assertNotIn("source", f.depots[0]["meta"])
+        self.assertNotIn("tenant", f.depots[0]["meta"])

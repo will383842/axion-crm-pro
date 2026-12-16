@@ -39,4 +39,5 @@ Tests : `cd infra/serveur-envoi/injection && python3 -m unittest discover -s tes
 ## ENV-POOL-C (source d'envoi)
 - En-tête `X-Envoi-Source: <nom de la source>` = IP de sortie voulue. Contrôlé quand `sources` (config : `{domaine: [sources]}`) est posé : exactement un en-tête, et la source doit être autorisée pour CHAQUE domaine du From, sinon 550 (domaine absent de la table = aucune source).
 - L'en-tête est RETIRÉ (lignes repliées, casse libre ; le corps n'est pas touché) avant le dépôt ; le nom part en meta (`source`) puis en `tenant` KumoMTA, et `kumomta/init.lua` en tire le pool d'IP. Source inconnue de `init.lua` : pas de pool, le message ne part pas.
-- Sans `sources` (mode historique, une seule IP) : rien n'est exigé, l'en-tête éventuel est quand même retiré. En production à plusieurs IP, `sources` DOIT être posé.
+- Sans `sources` (mode historique, une seule IP) : rien n'est exigé, l'en-tête éventuel est retiré ET ignoré (jamais transmis en meta ni en `tenant` : le client ne choisit aucune IP). En production à plusieurs IP, `sources` DOIT être posé.
+- **Non branché de bout en bout** : aucune `FileKumo` de production ne recopie `meta["source"]` dans le `tenant` KumoMTA (seules `FileIndisponible` et `FausseFile` existent). Tant que ce n'est pas fait, `tenant` vaut `nil` côté KumoMTA => pool `axion_sans_source` => rien ne part.

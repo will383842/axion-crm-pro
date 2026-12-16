@@ -114,6 +114,12 @@ chk "API locale: seul listener http 127.0.0.1:8000" ecouteurs_ok "$D/kumomta/ini
 # ENV-POOL-C : l'IP de sortie vient d'une table de sources, jamais d'un repli ; init.lua ne lit pas l'en-tete (retire en amont).
 chk "ENV-POOL-C: source inconnue = erreur, pas d'IP par defaut" bash -c "grep -Eq \"SOURCES\\[source_name\\] *\" '$D/kumomta/init.lua' && grep -Eq 'source de sortie inconnue' '$D/kumomta/init.lua'"
 nochk "ENV-POOL-C: init.lua ne lit pas X-Envoi-Source" grep -Eiq 'x-envoi-source[^ ]*\)|get_first_named_header' "$D/kumomta/init.lua"
+# ENV-POOL-C : UN SEUL handler get_queue_config dans tous les .lua (un second rendrait une file SANS egress_pool = IP par defaut).
+nb_gqc() { cat "$@" | grep -Ec "kumo\.on\(['\"]get_queue_config['\"]"; }
+chk "ENV-POOL-C: un seul handler get_queue_config" test "$(nb_gqc "$D"/kumomta/*.lua)" = 1
+chk "ENV-POOL-C: ce handler est dans init.lua et appelle loghook.config_file" bash -c "grep -Eq \"kumo\\.on\\(['\\\"]get_queue_config\" '$D/kumomta/init.lua' && grep -Eq 'loghook\\.config_file\\(' '$D/kumomta/init.lua'"
+cp "$D/kumomta/init.lua" "$tmp.gq.lua"; printf "kumo.on('get_queue_config', function() return kumo.make_queue_config {} end)\n" >>"$tmp.gq.lua"
+nochk "temoin: un 2e handler get_queue_config est detecte" test "$(nb_gqc "$tmp.gq.lua" "$D/kumomta/loghook.lua")" = 1
 for v in "listen = \"${V6ANY}:8000\"," "listen = \"[${COL}${COL}1]:8000\"," "listen = \"${Z4}:8000\"," 'listen = "192.0.2.3:8000",' 'listen = "127.0.0.1:9000",'; do
   sed "s|^\( *\)listen = .*|\1$v|" "$D/kumomta/init.lua" >"$tmp.lua"; nochk "temoin: listener refuse ($v)" ecouteurs_ok "$tmp.lua"
 done

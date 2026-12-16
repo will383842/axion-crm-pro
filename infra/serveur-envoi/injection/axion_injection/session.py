@@ -261,7 +261,9 @@ class Session:
         refus = self._controle_entetes(msg)
         if refus:
             return [refus], None
-        source = next((v.strip().lower() for n, v in entetes(msg) if n == ENTETE_SOURCE), None)   # unique si la table est posée
+        # Lue SEULEMENT si la table `sources` est posee (alors _controle_entetes l'a verifiee : unique et autorisee pour le domaine).
+        # Mode historique (table vide) : jamais transmise, le client ne choisit aucune IP de sortie.
+        source = next((v.strip().lower() for n, v in entetes(msg) if n == ENTETE_SOURCE), None) if self.cfg.sources else None
         msg = retirer_x_tenant(msg)
         try:
             self.file.deposer(self.cfg.comptes[self.authc]["espace"], mf, rcpt, msg, source)

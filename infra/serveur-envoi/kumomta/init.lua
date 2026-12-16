@@ -31,15 +31,16 @@ end)
 -- (source autorisee pour le domaine, sinon 550), l'a RETIRE du message, et depose le nom de la source comme `tenant`.
 -- Table nom de source -> IP d'envoi dediee (une ligne par IP ; marqueur remplace a l'installation, valeurs d'exemple ici).
 -- AUCUN repli : une source absente de la table n'a pas de pool, donc le message ne part pas (jamais d'IP par defaut).
--- DETTE (a prouver au banc K10, comme K7-D2) : deux handlers `get_queue_config` coexistent ; celui-ci est enregistre
--- AVANT le handler de loghook.lua et rend nil pour la file du hook.
+-- UN SEUL handler `get_queue_config` (jamais un second dans loghook.lua) : il demande d'abord la file du log hook a
+-- loghook.config_file(), puis applique la table SOURCES. Aucun chemin ne rend une configuration sans egress_pool pour un message.
 local SOURCES = {
   ['ip-1'] = '<ip-envoi>',
 }
 
 kumo.on('get_queue_config', function(domain, tenant, campaign, routing_domain)
-  if domain == 'axion_loghook' then
-    return nil -- file du log hook : laissee a loghook.lua
+  local file_hook = loghook.config_file(domain)
+  if file_hook ~= nil then
+    return file_hook -- file du log hook (hook actif) : jamais un message d'envoi
   end
   if tenant == nil or SOURCES[tenant] == nil then
     return kumo.make_queue_config { egress_pool = 'axion_sans_source' } -- pool inexistant : refus, pas de repli

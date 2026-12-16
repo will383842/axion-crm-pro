@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Crm\Collecte\Moteur\Decouverte;
 use App\Crm\Collecte\Moteur\Extraction;
+use App\Crm\Collecte\Moteur\LecturesDuJour;
 use App\Crm\Collecte\Moteur\NormaliseFiche;
 use App\Crm\Collecte\Moteur\Rythme;
 use App\Crm\Collecte\Moteur\Transport;
@@ -17,6 +18,7 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Throwable;
 
 /**
  * V1-41 — ESSAI d'une recette sur 5 fiches au plus.
@@ -58,22 +60,47 @@ class EssaiRecetteJob implements ShouldQueue
             $recette = ($this->version !== null ? $q->where('version', $this->version) : $q->orderByDesc('version'))->first();
             $passage = $this->passageId ?? $this->ouvrirPassage($espace, $recette?->version);
             if ($recette === null) {
-                $this->clore($espace, $passage, ['issue' => 'arrete_recette_cassee', 'arret' => 'recette_absente', 'compteurs' => (object) []]);
+                $this->clore($espace, $passage, ['issue' => 'arrete_recette_cassee', 'arret' => 'recette_absente', 'compteurs' => []]);
 
                 return;
             }
-            $definition = json_decode((string) $recette->definition, true) ?: [];
-            $faits = (int) DB::table('collecte_passages')->where('workspace_id', $espace)->where('site_id', $this->siteId)
-                ->where('debut_le', '>=', now('UTC')->startOfDay())->sum(DB::raw("COALESCE((compteurs->>'requetes')::int, 0)"));
-            $r = self::essayer((string) $site->domaine, $definition, self::reglagesDuRythme($site), $faits, null, null, (bool) $site->clic_autorise);
-            DB::transaction(function () use ($espace, $passage, $r, $recette): void {
-                $this->clore($espace, $passage, $r, (int) $recette->version);
-                if ($r['fiches'] > 0) {
-                    DB::table('collecte_sites')->where('workspace_id', $espace)->where('id', $this->siteId)
-                        ->update(['remplissage_reference' => json_encode($r['remplissage'])]);
-                }
-            });
+            try {
+                $definition = json_decode((string) $recette->definition, true) ?: [];
+                $faits = LecturesDuJour::faits($espace, $this->siteId);
+                $r = self::essayer((string) $site->domaine, $definition, self::reglagesDuRythme($site), $faits, null, null, (bool) $site->clic_autorise);
+                DB::transaction(function () use ($espace, $passage, $r, $recette): void {
+                    $this->clore($espace, $passage, $r, (int) $recette->version);
+                    if ($r['fiches'] > 0) {
+                        DB::table('collecte_sites')->where('workspace_id', $espace)->where('id', $this->siteId)
+                            ->update(['remplissage_reference' => json_encode($r['remplissage'])]);
+                    }
+                });
+            } catch (Throwable $e) {
+                // Le passage ne reste jamais « en cours » : clos en échec, sans le message (il peut citer une page).
+                $this->clore($espace, $passage, $this->bilanEchec($e), $recette?->version === null ? null : (int) $recette->version);
+            }
         });
+    }
+
+    /** Appelé par la file quand le job meurt (délai dépassé, worker tué, exception non rattrapée) : le passage ouvert est clos en échec. */
+    public function failed(?Throwable $e = null): void
+    {
+        $this->inWorkspace($this->espaceDuJob(), function () use ($e): void {
+            $espace = (string) $this->espaceDuJob();
+            $q = DB::table('collecte_passages')->where('workspace_id', $espace)->where('site_id', $this->siteId)
+                ->where('mode', 'essai')->where('issue', 'en_cours')->whereNull('fin_le');
+            $ouverts = $this->passageId !== null ? $q->where('id', $this->passageId) : $q->orderByDesc('debut_le')->limit(1);
+            foreach ($ouverts->pluck('id') as $id) {
+                $this->clore($espace, (string) $id, $this->bilanEchec($e));
+            }
+        });
+    }
+
+    /** @return array{pages: int, fiches: int, arret: string, issue: string, remplissage: array<string, float>, compteurs: array<string, mixed>} */
+    private function bilanEchec(?Throwable $e): array
+    {
+        return ['pages' => 0, 'fiches' => 0, 'issue' => 'echec', 'arret' => 'erreur_essai', 'remplissage' => [],
+            'compteurs' => ['erreur' => $e === null ? 'inconnue' : class_basename($e)]];
     }
 
     /**
@@ -192,7 +219,8 @@ class EssaiRecetteJob implements ShouldQueue
     private function clore(string $espace, string $passage, array $r, ?int $version = null): void
     {
         DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $passage)->update([
-            'fin_le' => now('UTC'), 'issue' => $r['issue'], 'moteur' => 'http',
+            'fin_le' => DB::raw('now()'), // l'horloge de la base : jamais avant `debut_le` (défaut now())
+            'issue' => $r['issue'], 'moteur' => 'http',
             'recette_version' => $version,
             'compteurs' => json_encode($r['compteurs'] + ['remplissage' => $r['remplissage'] ?? []]),
             'motif_arret' => isset($r['arret']) ? mb_substr(str_replace('@', '', (string) $r['arret']), 0, 300) : null,

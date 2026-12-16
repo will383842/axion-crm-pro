@@ -31,12 +31,24 @@ final class DetectionAuto
      * @param  array<string, mixed>  $reglages  réglages du rythme du site
      * @param  (Closure(int): void)|null  $dormir
      * @param  (Closure(string, list<int>): array{ok: bool, reason: ?string, ip: ?string})|null  $garde
+     * @param  int  $faitsAujourdhui  requêtes déjà faites aujourd'hui sur ce site (plafond_jour)
+     * @param  int|null  $requetes  rempli à la sortie : requêtes faites par cette analyse
      * @return array<string, mixed> `robots`, `sitemaps`, `jsonld`, `liens`, `arret`, `brouillon` (ou null), `erreurs` du validateur
      */
-    public function analyser(string $domaine, array $reglages = [], ?Closure $dormir = null, ?Closure $garde = null): array
+    public function analyser(string $domaine, array $reglages = [], ?Closure $dormir = null, ?Closure $garde = null, int $faitsAujourdhui = 0, ?int &$requetes = null): array
     {
         $transport = new Transport($domaine, 120, 10, null, $garde);
-        $rythme = new Rythme(['plafond_passage' => 12] + $reglages, 0, $dormir);
+        $rythme = new Rythme(['plafond_passage' => 12] + $reglages, $faitsAujourdhui, $dormir);
+        try {
+            return $this->lire($domaine, $transport, $rythme);
+        } finally {
+            $requetes = $rythme->etat()['passage'];
+        }
+    }
+
+    /** @return array<string, mixed> */
+    private function lire(string $domaine, Transport $transport, Rythme $rythme): array
+    {
         $origine = 'https://' . $domaine;
         $rapport = [
             'robots' => ['statut' => 'illisible', 'sitemaps_declares' => 0, 'crawl_delay' => null, 'interdit_racine' => false],

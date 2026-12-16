@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Crm\Claude\ErreurClaude;
+use App\Crm\Collecte\Moteur\LecturesDuJour;
 use App\Crm\Collecte\Recette\CreationAssistee;
 use App\Crm\Collecte\Recette\DetectionAuto;
 use App\Crm\Collecte\Recette\ErreurCreation;
@@ -31,7 +32,29 @@ class CollecteAssistanceController extends ApiController
             return response()->json(['message' => 'Analyse refusée.', 'motif' => 'site archivé'], 409);
         }
 
-        return response()->json(['data' => $detection->analyser((string) $ligne->domaine, EssaiRecetteJob::reglagesDuRythme($ligne))]);
+        $espace = (string) $ligne->workspace_id;
+        try {
+            // Une seule lecture à la fois par site, au compte du jour du site (plafond_jour).
+            $rapport = LecturesDuJour::sous((string) $ligne->id, function () use ($detection, $ligne, $espace): array {
+                $requetes = 0;
+                try {
+                    return $detection->analyser(
+                        (string) $ligne->domaine,
+                        EssaiRecetteJob::reglagesDuRythme($ligne),
+                        null,
+                        null,
+                        LecturesDuJour::faits($espace, (string) $ligne->id),
+                        $requetes,
+                    );
+                } finally {
+                    LecturesDuJour::compter((string) $ligne->id, $requetes);
+                }
+            });
+        } catch (LockTimeoutException) {
+            return response()->json(['message' => 'Analyse refusée.', 'motif' => 'une lecture est déjà en cours pour ce site'], 409);
+        }
+
+        return response()->json(['data' => $rapport]);
     }
 
     public function creer(Request $r, string $site, CreationAssistee $assistee): JsonResponse
@@ -52,7 +75,7 @@ class CollecteAssistanceController extends ApiController
         } catch (ErreurCreation $e) {
             return response()->json(['message' => 'Recette refusée.', 'motif' => $e->motif, 'erreurs' => $e->erreurs], 422);
         } catch (LockTimeoutException) {
-            return response()->json(['message' => 'Création refusée.', 'motif' => 'une création est déjà en cours pour cet espace'], 409);
+            return response()->json(['message' => 'Création refusée.', 'motif' => 'une création ou une lecture est déjà en cours'], 409);
         } catch (ErreurClaude $e) {
             return match ($e->type) {
                 ErreurClaude::BUDGET => response()->json(['message' => 'Création refusée.', 'motif' => 'plafond de dépense Claude atteint'], 409),

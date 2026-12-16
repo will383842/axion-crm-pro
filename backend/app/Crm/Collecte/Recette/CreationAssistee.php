@@ -6,6 +6,7 @@ use App\Crm\Claude\ClientClaude;
 use App\Crm\Claude\ErreurClaude;
 use App\Crm\Claude\PrixClaude;
 use App\Crm\Claude\RotationCles;
+use App\Crm\Collecte\Moteur\LecturesDuJour;
 use App\Crm\Collecte\Moteur\Rythme;
 use App\Crm\Collecte\Moteur\Transport;
 use App\Jobs\EssaiRecetteJob;
@@ -29,6 +30,9 @@ use Illuminate\Support\Str;
  */
 final class CreationAssistee
 {
+    /** Verrou de création : au moins 180 s (lecture de la page 60 s, appel Claude 30 s par clé, essai demandé ensuite). */
+    public const VERROU_SECONDES = 240;
+
     private const SCHEMA = [
         'type' => 'object', 'required' => ['recette'], 'additionalProperties' => false,
         'properties' => ['recette' => ['type' => 'string']],
@@ -45,27 +49,35 @@ final class CreationAssistee
      * @param  (Closure(string, list<int>): array{ok: bool, reason: ?string, ip: ?string})|null  $garde
      * @param  int|null  $coutEngage  rempli à la sortie, QUELLE QUE SOIT l'exception : dépense réelle chez Claude, ou
      *                                réservation gardée après une coupure réseau (à compter par l'appelant)
+     * @param  int  $faitsAujourdhui  requêtes déjà faites aujourd'hui sur ce site (plafond_jour)
+     * @param  int|null  $requetes  rempli à la sortie : requêtes faites vers le site
      * @return array{definition: array<string, mixed>, cout_micro: int}
      */
-    public function proposer(string $domaine, array $reglages, string $url, int $depenseMoisMicro, ?Closure $dormir = null, ?Closure $garde = null, ?int &$coutEngage = null): array
+    public function proposer(string $domaine, array $reglages, string $url, int $depenseMoisMicro, ?Closure $dormir = null, ?Closure $garde = null, ?int &$coutEngage = null, int $faitsAujourdhui = 0, ?int &$requetes = null): array
     {
         $coutEngage = 0;
+        $requetes = 0;
         $depense = $depenseMoisMicro;
         try {
-            return $this->proposerSuivi($domaine, $reglages, $url, $depense, $dormir, $garde);
+            return $this->proposerSuivi($domaine, $reglages, $url, $depense, $dormir, $garde, $faitsAujourdhui, $requetes);
         } finally {
             $coutEngage = max(0, $depense - $depenseMoisMicro);
         }
     }
 
     /** @return array{definition: array<string, mixed>, cout_micro: int} */
-    private function proposerSuivi(string $domaine, array $reglages, string $url, int &$depense, ?Closure $dormir, ?Closure $garde): array
+    private function proposerSuivi(string $domaine, array $reglages, string $url, int &$depense, ?Closure $dormir, ?Closure $garde, int $faitsAujourdhui, int &$requetes): array
     {
         if (! Transport::dansLeSite($url, $domaine)) {
             throw new ErreurCreation('url_hors_site');
         }
         $transport = new Transport($domaine, 60, 10, null, $garde);
-        $lu = (new Rythme(['plafond_passage' => 3] + $reglages, 0, $dormir))->lire($transport, $url, 'html');
+        $rythme = new Rythme(['plafond_passage' => 3] + $reglages, $faitsAujourdhui, $dormir);
+        try {
+            $lu = $rythme->lire($transport, $url, 'html');
+        } finally {
+            $requetes = $rythme->etat()['passage'];
+        }
         if ($lu['refus'] !== null || $lu['code'] < 200 || $lu['code'] >= 300) {
             throw new ErreurCreation('page_illisible');
         }
@@ -124,7 +136,7 @@ final class CreationAssistee
         $cle = "collecte:recettes-claude:{$espace}:{$mois}";
 
         // Un seul appel payant à la fois par espace : le plafond ne se partage pas entre deux requêtes parallèles.
-        return Cache::lock("collecte:creation-assistee:{$espace}", 120)->block(5, function () use ($espace, $site, $url, $auteur, $cle, $debut): array {
+        return Cache::lock("collecte:creation-assistee:{$espace}", self::VERROU_SECONDES)->block(5, function () use ($espace, $site, $url, $auteur, $cle, $debut): array {
             $enBase = (int) DB::table('collecte_recettes')->where('workspace_id', $espace)
                 ->where('cree_le', '>=', $debut)->where('cree_le', '<', $debut->copy()->addMonth())->sum('cout_claude_micro');
             $depense = max($enBase, (int) Cache::get($cle, 0));
@@ -135,8 +147,26 @@ final class CreationAssistee
                 }
             };
             $engage = 0;
+            $lectures = 0;
             try {
-                $r = $this->proposer((string) $site->domaine, EssaiRecetteJob::reglagesDuRythme($site), $url, $depense, null, null, $engage);
+                // Une seule lecture à la fois par site, au compte du jour du site (plafond_jour).
+                $r = LecturesDuJour::sous((string) $site->id, function () use ($espace, $site, $url, $depense, &$engage, &$lectures): array {
+                    try {
+                        return $this->proposer(
+                            (string) $site->domaine,
+                            EssaiRecetteJob::reglagesDuRythme($site),
+                            $url,
+                            $depense,
+                            null,
+                            null,
+                            $engage,
+                            LecturesDuJour::faits($espace, (string) $site->id),
+                            $lectures,
+                        );
+                    } finally {
+                        LecturesDuJour::compter((string) $site->id, $lectures);
+                    }
+                });
             } finally {
                 // Tout ce qui a été payé (ou réservé après une coupure réseau) est compté, quelle que soit l'exception.
                 $compter($engage);

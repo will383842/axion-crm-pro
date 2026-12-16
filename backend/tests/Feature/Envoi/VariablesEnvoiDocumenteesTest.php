@@ -140,6 +140,6 @@ it('ne met dans JOUR-J.md aucune IP hors documentation', function () {
 
     preg_match_all('/\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/', $texte, $ips);
     foreach ($ips[0] as $ip) {
-        expect(str_starts_with($ip, '192.0.2.') || str_starts_with($ip, '198.51.100.'))->toBeTrue("IP hors RFC 5737 : {$ip}");
+        expect(str_starts_with($ip, '192.0.2.') || str_starts_with($ip, '198.51.100.') || $ip === '127.0.0.1')->toBeTrue("IP hors RFC 5737 (hors boucle locale) : {$ip}");
     }
 });

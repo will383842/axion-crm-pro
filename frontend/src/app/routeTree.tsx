@@ -27,6 +27,7 @@ import { MediaDetailPage } from '@/features/media/MediaDetailPage';
 import { JournalistsListPage } from '@/features/media/JournalistsListPage';
 import { JournalistDetailPage } from '@/features/media/JournalistDetailPage';
 import { EnvoisPressePage } from '@/features/media/EnvoisPressePage';
+import { MediasHubPage, ongletMediasDeLAdresse, type OngletMedias } from '@/features/media/MediasHubPage';
 import { CoveragePage } from '@/features/coverage/CoveragePage';
 import { ScraperRunsPage } from '@/features/scraping/ScraperRunsPage';
 import { LlmRouterPage } from '@/features/llm/LlmRouterPage';
@@ -208,6 +209,14 @@ const doublonsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/d
 const listesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/listes', component: ListesManuellesPage });
 const listeDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/listes/$listeId', component: ListeManuelleDetailPage });
 const mediaRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/media', component: MediaListPage });
+// V2-58 : l'écran Médias à onglets ; l'entrée de menu reste derrière le drapeau `medias_ecrans`.
+const mediasHubRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: '/medias',
+  component: MediasHubPage,
+  validateSearch: (recherche: Record<string, unknown>): { onglet?: OngletMedias } =>
+    recherche.onglet === undefined ? {} : { onglet: ongletMediasDeLAdresse(recherche.onglet) },
+});
 const mediaDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/media/$mediaId', component: MediaDetailPage });
 const journalistsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/journalists', component: JournalistsListPage });
 const journalistDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/journalists/$journalistId', component: JournalistDetailPage });
@@ -494,6 +503,7 @@ export const routeTree = rootRoute.addChildren([
     listeDetailRoute,
     mediaRoute,
     mediaDetailRoute,
+    mediasHubRoute,
     journalistsRoute,
     envoisPresseRoute,
     journalistDetailRoute,

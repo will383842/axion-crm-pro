@@ -26,6 +26,8 @@ export interface DrapeauxMenu {
   envoi: boolean;
   /** « Apporteurs (réseau) » : reste fermé tant que V2-31 n'est pas en ligne. */
   apporteurs_reseau: boolean;
+  /** « Médias » à onglets (V2-58) : fermé par défaut, l'ancien écran reste en place. */
+  medias_ecrans: boolean;
 }
 
 export const DRAPEAUX_FERMES: DrapeauxMenu = {
@@ -35,6 +37,7 @@ export const DRAPEAUX_FERMES: DrapeauxMenu = {
   linkedin: false,
   envoi: false,
   apporteurs_reseau: false,
+  medias_ecrans: false,
 };
 
 export interface SectionRegistre {
@@ -107,7 +110,8 @@ export const ENTREES_REGISTRE: EntreeRegistre[] = [
   // L’écran /apporteurs n’existe pas encore (V2) : le drapeau reste fermé, aucun lien vers une page absente.
   { section: 'ma-base', to: '/apporteurs', label: 'Apporteurs sous contrat', ordre: 6, icone: 'apporteurs', drapeaux: ['apporteurs_reseau'] },
 
-  { section: 'presse', to: '/media', label: 'Médias', ordre: 1, icone: 'medias', permission: 'companies.view' },
+  { section: 'presse', to: '/media', label: 'Médias', ordre: 1, icone: 'medias', sauf: 'medias_ecrans', permission: 'companies.view' },
+  { section: 'presse', to: '/medias', label: 'Médias', ordre: 1, icone: 'medias', drapeaux: ['medias_ecrans'], permission: 'companies.view' },
   { section: 'presse', to: '/journalists', label: 'Journalistes', ordre: 2, icone: 'journalistes', permission: 'companies.view' },
   { section: 'presse', to: '/presse/envois', label: 'Envois et retombées', ordre: 3, icone: 'envois', permission: 'companies.view' },
   { section: 'presse', to: '/federations', label: 'Fédérations et ordres', ordre: 4, icone: 'federations', permission: 'companies.view' },

@@ -163,7 +163,7 @@ export function sectionsDeNavigation(
   features: ConsoleFeatures,
   owner = false,
   linkedin = false,
-  autres: Partial<Pick<DrapeauxMenu, 'envoi' | 'apporteurs_reseau'>> = {},
+  autres: Partial<Pick<DrapeauxMenu, 'envoi' | 'apporteurs_reseau' | 'medias_ecrans'>> = {},
   /** V1-29 — les droits du compte. Absent : pas de filtre (gardes) ; présent, même vide : seules les entrées permises. */
   permissions?: ReadonlySet<string>,
 ): NavSection[] {

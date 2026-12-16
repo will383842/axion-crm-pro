@@ -5,6 +5,7 @@ use App\Models\User;
 use App\Models\Workspace;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
@@ -46,10 +47,10 @@ function cpSitePret(?string $espace = null, bool $essai = true): array
     $def = json_encode(['format' => 'recette.v2']);
     DB::table('collecte_recettes')->insert([
         'id' => (string) Str::uuid(), 'workspace_id' => $espace, 'site_id' => $site, 'version' => 1, 'definition' => $def,
-        'empreinte' => hash('sha256', $def), 'moteur' => 'http', 'origine' => 'ecran',
+        'empreinte' => hash('sha256', $def), 'moteur' => 'http', 'origine' => 'ecran', 'auteur' => 'test',
     ]);
     if ($essai) {
-        cpPassage($espace, $site, ['mode' => 'essai', 'issue' => 'reussi', 'recette_version' => 1, 'fin_le' => now()]);
+        cpPassage($espace, $site, ['mode' => 'essai', 'issue' => 'reussi', 'recette_version' => 1, 'debut_le' => now()->subMinute(), 'fin_le' => now()]);
     }
 
     return [$espace, $site];
@@ -59,6 +60,9 @@ function cpSitePret(?string $espace = null, bool $essai = true): array
 function cpPassage(string $espace, string $site, array $champs = []): string
 {
     $id = (string) Str::uuid();
+    if (isset($champs['fin_le']) && ! isset($champs['debut_le'])) {
+        $champs['debut_le'] = now()->subMinute(); // la contrainte exige fin >= début ; le défaut de la base serait plus tardif que now() de PHP
+    }
     DB::table('collecte_passages')->insert($champs + [
         'id' => $id, 'workspace_id' => $espace, 'systeme' => 'sites', 'site_id' => $site, 'mode' => 'reel', 'declencheur' => 'ecran', 'recette_version' => 1,
     ]);
@@ -151,20 +155,27 @@ test('6 propriétaire : lancement accepté (202), passage réel écrit, job pos�
 test('7 pause puis reprise : le même passage repart, aucun doublon ; arrêt définitif', function () {
     [$e, $s] = cpSitePret();
     $op = cpCompte($e, 'operator');
+    $o = cpCompte($e, 'owner');
     $p = cpPassage($e, $s);
 
-    $this->actingAs($op)->postJson("/api/v1/collecte/passages/{$p}/reprise")->assertStatus(409); // pas en pause
+    $this->actingAs($o)->postJson("/api/v1/collecte/passages/{$p}/reprise")->assertStatus(409); // pas en pause
     $this->actingAs($op)->postJson("/api/v1/collecte/passages/{$p}/pause")->assertOk()->assertJsonPath('data.issue', 'pause');
     $this->actingAs($op)->postJson("/api/v1/collecte/passages/{$p}/pause")->assertStatus(409);
 
-    $this->actingAs($op)->postJson("/api/v1/collecte/passages/{$p}/reprise")->assertOk()->assertJsonPath('data.issue', 'en_cours')->assertJsonPath('data.id', $p);
+    // La reprise redéclenche une lecture RÉELLE : réservée au propriétaire, comme le lancement. L'opérateur : 403, rien ne bouge.
+    $this->actingAs($op)->postJson("/api/v1/collecte/passages/{$p}/reprise")->assertForbidden();
+    expect(DB::table('collecte_passages')->where('id', $p)->value('issue'))->toBe('pause');
+    Queue::assertNothingPushed();
+
+    $this->actingAs($o)->postJson("/api/v1/collecte/passages/{$p}/reprise")->assertOk()->assertJsonPath('data.issue', 'en_cours')->assertJsonPath('data.id', $p);
     expect(DB::table('collecte_passages')->where('site_id', $s)->where('mode', 'reel')->count())->toBe(1);
     Queue::assertPushed(PassageRecetteJob::class, fn ($j) => $j->passageId === $p);
-    $this->actingAs($op)->postJson("/api/v1/collecte/passages/{$p}/reprise")->assertStatus(409); // pas de deuxième reprise
+    $this->actingAs($o)->postJson("/api/v1/collecte/passages/{$p}/reprise")->assertStatus(409); // pas de deuxième reprise
 
+    // Pause et arrêt restent ouverts à l'opérateur (ils n'engagent aucune lecture).
     $this->actingAs($op)->postJson("/api/v1/collecte/passages/{$p}/arret")->assertOk()->assertJsonPath('data.issue', 'arrete_manuel');
     expect(DB::table('collecte_passages')->where('id', $p)->value('fin_le'))->not->toBeNull();
-    $this->actingAs($op)->postJson("/api/v1/collecte/passages/{$p}/reprise")->assertStatus(409);
+    $this->actingAs($o)->postJson("/api/v1/collecte/passages/{$p}/reprise")->assertStatus(409);
     $this->actingAs($op)->postJson("/api/v1/collecte/passages/{$p}/arret")->assertStatus(409);
 });
 
@@ -185,4 +196,38 @@ test('9 le job ne réécrit jamais une pause ou un arrêt demandé à l\'écran'
     (new PassageRecetteJob($s, $p, 'ecran'))->pourEspace($e)->handle();
     $l = DB::table('collecte_passages')->where('id', $p)->first();
     expect($l->issue)->toBe('pause')->and($l->motif_arret)->toBe('pause_demandee')->and($l->fin_le)->toBeNull();
+});
+
+test('10 pause puis reprise rapide : le second job (verrou pris par le premier) n\'écrit pas « pause » sur le passage repris', function () {
+    config(['collecte.sites_reel_enabled' => true]);
+    [$e, $s] = cpSitePret();
+    $o = cpCompte($e, 'owner');
+    $op = cpCompte($e, 'operator');
+    $p = cpPassage($e, $s);
+    $verrou = Cache::lock('collecte:site-lecture:' . $s, 60); // le premier job lit encore (il ne voit la pause qu'en fin de tranche)
+    expect($verrou->get())->toBeTrue();
+
+    $this->actingAs($op)->postJson("/api/v1/collecte/passages/{$p}/pause")->assertOk();
+    $this->actingAs($o)->postJson("/api/v1/collecte/passages/{$p}/reprise")->assertOk();
+    (new PassageRecetteJob($s, $p, 'ecran'))->pourEspace($e)->handle(); // le second job : verrou pris
+
+    $l = DB::table('collecte_passages')->where('id', $p)->first();
+    expect($l->issue)->toBe('en_cours')->and($l->fin_le)->toBeNull()->and($l->motif_arret)->not->toBe('lecture_en_cours');
+    $verrou->release();
+});
+
+test('11 verrou pris par un AUTRE passage du site : le passage reste mis en pause « lecture_en_cours » (comportement conservé)', function () {
+    config(['collecte.sites_reel_enabled' => true]);
+    [$e, $s] = cpSitePret();
+    cpPassage($e, $s, ['issue' => 'pause', 'motif_arret' => 'pause_demandee', 'fin_le' => now()]); // un autre passage, déjà clos : ne compte pas
+    $autre = cpPassage($e, $s); // un autre passage en cours qui tient le verrou
+    $p = cpPassage($e, $s, ['debut_le' => now()->subMinutes(2)]);
+    $verrou = Cache::lock('collecte:site-lecture:' . $s, 60);
+    expect($verrou->get())->toBeTrue();
+
+    (new PassageRecetteJob($s, $p, 'ecran'))->pourEspace($e)->handle();
+
+    $l = DB::table('collecte_passages')->where('id', $p)->first();
+    expect($l->issue)->toBe('pause')->and($l->motif_arret)->toBe('lecture_en_cours')->and($autre)->not->toBe($p);
+    $verrou->release();
 });

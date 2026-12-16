@@ -14,7 +14,7 @@ use Illuminate\Support\Str;
  *
  *   POST /collecte/sites/{site}/passages            : `mode=reel` réservé au PROPRIÉTAIRE (403 sinon) ; `essai` (défaut) reste traité par V1-42.
  *   POST /collecte/passages/{passage}/pause         : un passage en cours passe en pause (le job s'arrête à la prochaine tranche).
- *   POST /collecte/passages/{passage}/reprise       : le MÊME passage repart (aucun second passage, l'ingestion ne crée jamais deux fois une page).
+ *   POST /collecte/passages/{passage}/reprise       : PROPRIÉTAIRE seul (403 sinon, elle relance des lectures réelles) ; le MÊME passage repart (aucun second passage, l'ingestion ne crée jamais deux fois une page).
  *   POST /collecte/passages/{passage}/arret         : arrêt définitif (`arrete_manuel`).
  *
  * Un lancement réel est refusé (409 avec motif lisible) tant que : l'interrupteur est fermé, la notice ou le registre manque,
@@ -75,7 +75,7 @@ class CollectePassagesController extends ApiController
 
     public function reprise(Request $r, string $passage): JsonResponse
     {
-        return $this->transition($r, $passage, 'reprise', ['pause'], ['issue' => 'en_cours', 'motif_arret' => null, 'fin_le' => null], 'COLLECTE_PASSAGE_REPRISE');
+        return $this->transition($r, $passage, 'reprise', ['pause'], ['issue' => 'en_cours', 'motif_arret' => 'reprise_demandee', 'fin_le' => null], 'COLLECTE_PASSAGE_REPRISE');
     }
 
     public function arret(Request $r, string $passage): JsonResponse
@@ -95,6 +95,10 @@ class CollectePassagesController extends ApiController
         return DB::transaction(function () use ($espace, $auteur, $passage, $action, $depuis, $champs, $methode): JsonResponse {
             $p = DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $passage)->lockForUpdate()->first();
             abort_if($p === null, 404);
+            // La reprise redéclenche une lecture RÉELLE : réservée au propriétaire, comme le lancement (403 avant tout 409).
+            if ($action === 'reprise' && $this->role($espace, $auteur) !== 'owner') {
+                return response()->json(['message' => 'Reprendre un passage réel est réservé au propriétaire de l\'espace.'], 403);
+            }
             if ($p->systeme !== 'sites' || $p->mode !== 'reel' || $p->site_id === null) {
                 return response()->json(['message' => 'Action refusée.', 'motif' => 'seul un passage réel d\'un site se pilote ici'], 409);
             }

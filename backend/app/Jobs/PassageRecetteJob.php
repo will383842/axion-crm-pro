@@ -128,6 +128,11 @@ class PassageRecetteJob implements ShouldQueue
             } catch (InterruptionDemandee) {
                 // L'état (pause / arrêt manuel) est déjà écrit par l'écran : le job n'y touche pas.
             } catch (LockTimeoutException) {
+                // Pause puis reprise rapide : le premier job lit encore ce MÊME passage (il ne voit la pause qu'en fin de tranche) et tient
+                // le verrou. Ce second job s'efface : écrire « pause » ici laisserait le passage en pause alors que tout est lu.
+                if ($this->repriseEnCoursSansAutrePassage($espace, $passage)) {
+                    return;
+                }
                 $this->clore($espace, $passage, ['issue' => 'pause', 'arret' => 'lecture_en_cours', 'compteurs' => ['requetes' => 0]], (int) $recette->version);
             } catch (Throwable $e) {
                 $this->clore($espace, $passage, ['issue' => 'echec', 'arret' => 'erreur_passage', 'compteurs' => ['requetes' => $faites, 'erreur_classe' => 1]], (int) $recette->version);
@@ -284,6 +289,16 @@ class PassageRecetteJob implements ShouldQueue
         return DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $passage)
             ->where(fn ($q) => $q->where('issue', 'arrete_manuel')->orWhere(fn ($q2) => $q2->where('issue', 'pause')->where('motif_arret', 'pause_demandee')))
             ->exists();
+    }
+
+    /** Passage repris à l'écran et aucun AUTRE passage ouvert sur le site : le verrou est tenu par le premier job de ce passage. */
+    private function repriseEnCoursSansAutrePassage(string $espace, string $passage): bool
+    {
+        $repris = DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $passage)
+            ->where('issue', 'en_cours')->where('motif_arret', 'reprise_demandee')->exists();
+
+        return $repris && ! DB::table('collecte_passages')->where('workspace_id', $espace)->where('site_id', $this->siteId)
+            ->where('id', '<>', $passage)->whereIn('issue', ['en_cours', 'pause'])->whereNull('fin_le')->exists();
     }
 
     private function ouvrirPassage(string $espace, mixed $version): ?string

@@ -202,7 +202,7 @@ export function AudienceDetailPage() {
     <div>
       <PageHeader
         breadcrumbs={[
-          { label: 'Audiences', to: '/audiences' },
+          { label: 'Segments', to: '/audiences' },
           { label: audience.name },
         ]}
         title={audience.name}

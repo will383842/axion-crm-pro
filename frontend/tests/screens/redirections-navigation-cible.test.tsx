@@ -167,7 +167,7 @@ describe('§8.2 — les redirections NON écrites, et pourquoi', () => {
     { chemin: '/console/contacts', cible: '/companies', blocage: 'fusion d’un écran de la console v2 — décision produit' },
     { chemin: '/journalists', cible: '/contacts?vue=presse', blocage: 'la vue épinglée « Presse » n’existe pas' },
     { chemin: '/media', cible: '/companies?vue=presse', blocage: 'la vue épinglée « Presse » n’existe pas' },
-    { chemin: '/international/roumanie', cible: '/coverage?pays=RO', blocage: 'le filtre pays n’existe pas' },
+    // `/international/roumanie` est redirigée depuis V1-28 : voir `redirections-anciennes-adresses.test.ts`.
   ];
 
   it.each(ENCORE_DES_ECRANS)(

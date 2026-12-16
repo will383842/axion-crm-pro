@@ -189,7 +189,6 @@ tests** pour ne plus passer inaperçus.
 |---|---|
 | `/companies` | `features/companies/CompaniesListPage.tsx` |
 | `/contacts` | `features/contacts/ContactsListPage.tsx` |
-| `/international/roumanie` | `features/international/RoumaniePage.tsx` |
 | `/media` | `features/media/MediaListPage.tsx` |
 | `/media/$mediaId` | `features/media/MediaDetailPage.tsx` |
 | `/journalists` | `features/media/JournalistsListPage.tsx` |

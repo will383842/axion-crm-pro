@@ -383,7 +383,7 @@ export function ScraperRunsPage() {
   return (
     <div data-testid="scraper-runs-page">
       <PageHeader
-        title="Historique des collectes"
+        title="Passages"
         subtitle="Chaque passage de collecte, en direct : en cours, terminés, en échec."
         badge={<LiveBadge label="En direct" refreshLabel="Mis à jour toutes les 10 secondes" />}
         actions={

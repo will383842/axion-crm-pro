@@ -211,7 +211,7 @@ test('sitemap .xml.gz (application/gzip, sans Content-Encoding) lu ; text/plain 
         ->and(lecteurSansAttente()->lireSitemap('https://exemple.test/liste.txt')['statut'])->toBe('illisible');
 });
 
-test('sitemap : bombe gzip refusee, corps trop gros = statut trop-gros', function () {
+test('sitemap : bombe gzip et corps trop gros = statut trop-gros', function () {
     $enorme = '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . str_repeat(' ', LecturePageAccueil::CORPS_MAX + 10) . '</urlset>';
     Http::fake([
         'https://exemple.test/robots.txt' => Http::response('', 404),
@@ -219,6 +219,6 @@ test('sitemap : bombe gzip refusee, corps trop gros = statut trop-gros', functio
         'https://exemple.test/gros.xml' => Http::response($enorme, 200, ['Content-Type' => 'application/xml']),
     ]);
 
-    expect(lecteurSansAttente()->lireSitemap('https://exemple.test/bombe.xml.gz')['statut'])->toBe('illisible')
+    expect(lecteurSansAttente()->lireSitemap('https://exemple.test/bombe.xml.gz')['statut'])->toBe('trop-gros')
         ->and(lecteurSansAttente()->lireSitemap('https://exemple.test/gros.xml')['statut'])->toBe('trop-gros');
 });

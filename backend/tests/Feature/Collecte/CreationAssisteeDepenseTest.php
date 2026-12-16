@@ -2,6 +2,7 @@
 
 use App\Crm\Claude\ErreurClaude;
 use App\Crm\Collecte\Recette\CreationAssistee;
+use App\Models\User;
 use App\Models\Workspace;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
@@ -125,7 +126,13 @@ test('pas de double compte : après réglage, le cache vaut la dépense réelle,
         'controle' => ['champs_attendus' => ['nom', 'telephone'], 'seuil_casse_pct' => 50]]);
     cdFaux(cdTexte(json_encode(['recette' => $recette])));
 
-    $r = (new CreationAssistee)->creer($e, $site, 'https://exemple.test/agence/1', (string) Str::uuid());
+    // Auteur réel : l'audit COLLECTE_RECETTE_CLAUDE écrit audit_logs.user_id, clé étrangère vers users.
+    $auteur = User::create([
+        'id' => (string) Str::uuid(), 'email' => 'cd-' . Str::random(8) . '@exemple.test', 'name' => 'Compte test',
+        'password_hash' => password_hash('MotDePasseDeTest2026!', PASSWORD_BCRYPT, ['cost' => 4]),
+        'current_workspace_id' => $e, 'first_login_completed_at' => now(),
+    ]);
+    $r = (new CreationAssistee)->creer($e, $site, 'https://exemple.test/agence/1', (string) $auteur->id);
 
     expect($r['cout_micro'])->toBeGreaterThan(0)
         ->and((int) Cache::get($cle, 0))->toBe($r['cout_micro']);

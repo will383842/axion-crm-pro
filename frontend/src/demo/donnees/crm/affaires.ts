@@ -61,7 +61,8 @@ export function fabriquerAccueil(trouverEntreprise: (nom: string) => number | nu
     chance: number,
     signature_prevue: string | null,
     raison_perte: string | null = null,
-  ): Affaire => ({ id: `affaire-${n}`, entreprise, entreprise_id: trouverEntreprise(entreprise), montant, etape, chance, signature_prevue, raison_perte });
+    plus: Pick<Affaire, 'titre' | 'rendez_vous'> = {},
+  ): Affaire => ({ id: `affaire-${n}`, entreprise, entreprise_id: trouverEntreprise(entreprise), montant, etape, chance, signature_prevue, raison_perte, ...plus });
 
   return {
     taches: [...base, ...faites].map((t, i) => tache(t, i + 1)),
@@ -70,7 +71,7 @@ export function fabriquerAccueil(trouverEntreprise: (nom: string) => number | nu
       affaire(2, 'Office de tourisme du Val', 'contacte', 3400, 20, '2027-02-26'),
       affaire(3, 'Fédération BTP Rhône', 'repondu', 5200, 40, '2027-02-15'),
       affaire(4, 'Boulangerie des Tilleuls', 'repondu', 1200, 50, '2027-01-29'),
-      affaire(5, 'Salon des artisans de Vienne', 'rendez_vous', 6500, 60, '2027-01-28'),
+      affaire(5, 'Salon des artisans de Vienne', 'rendez_vous', 6500, 60, '2027-01-28', null, { titre: 'Stand collectif', rendez_vous: { date: '2027-01-20', annule: false } }),
       affaire(6, 'Imprimerie du Lac', 'devis', 8900, 70, '2027-01-22'),
       affaire(7, 'Transports Rivière', 'devis', 12000, 55, '2027-01-31'),
       affaire(8, 'Garage des Saules', 'gagne', 2600, 100, '2027-01-05'),

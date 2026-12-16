@@ -218,3 +218,27 @@ test('6. aucune suppression : ni ->delete( ni DELETE FROM dans le code des affai
         expect($r->methods())->not->toContain('DELETE');
     }
 });
+
+test('7. V4-19/22 : la liste donne le titre et le rendez-vous Calendly le plus récent (annulé signalé), sans fuite entre espaces', function () {
+    $moi = affActeur($this->espaceA->id, 'operator');
+    $e = affEntreprise($this->espaceA->id, '111111111', 'Société fictive A');
+    $autre = affEntreprise($this->espaceB->id, '222222222', 'Société fictive B');
+    affAffaire($this->espaceA->id, $e, ['titre' => 'Diagnostic IA']);
+    affAffaire($this->espaceA->id, $e);
+    $act = fn (string $ws, int $ent, string $kind, string $quand) => DB::table('activities')->insert([
+        'workspace_id' => $ws, 'type' => $kind, 'kind' => $kind, 'occurred_at' => $quand,
+        'subject_type' => 'company', 'subject_id' => $ent, 'title' => $kind, 'payload' => '{}', 'created_at' => now(),
+    ]);
+    $act($this->espaceA->id, $e, 'calendly_booked', '2026-12-20 09:00:00+00');
+    $act($this->espaceB->id, $autre, 'calendly_booked', '2026-12-25 09:00:00+00');
+    $this->actingAs($moi);
+
+    $liste = collect($this->getJson('/api/v1/crm/affaires')->json('data'));
+    expect($liste->pluck('titre')->filter()->all())->toBe(['Diagnostic IA']);
+    $rdv = $liste->first()['rendez_vous'];
+    expect($rdv)->toBe(['date' => '2026-12-20', 'annule' => false]);
+
+    $act($this->espaceA->id, $e, 'calendly_canceled', '2026-12-21 09:00:00+00');
+    $rdv = $this->getJson('/api/v1/crm/affaires')->json('data.0.rendez_vous');
+    expect($rdv)->toBe(['date' => '2026-12-20', 'annule' => true]);
+});

@@ -31,6 +31,7 @@ function CarteAffaire({ affaire, onDeplacer }: { affaire: Affaire; onDeplacer: (
       ) : (
         <span className="text-sm font-semibold text-slate-900">{affaire.entreprise}</span>
       )}
+      {affaire.titre ? <p className="text-xs text-slate-700">{affaire.titre}</p> : null}
       <div className="flex items-baseline justify-between gap-2">
         <strong className="text-sm tabular-nums text-slate-900">{euros(affaire.montant)}</strong>
         <span className="text-xs text-slate-500">{affaire.chance} % de chance</span>
@@ -40,6 +41,12 @@ function CarteAffaire({ affaire, onDeplacer }: { affaire: Affaire; onDeplacer: (
       ) : (
         <p className="text-xs text-slate-500">Signature prévue : à définir</p>
       )}
+      {affaire.rendez_vous ? (
+        <p className={affaire.rendez_vous.annule ? 'text-xs text-slate-500 line-through' : 'text-xs text-sky-800'}>
+          <CalendarClock className="mr-1 inline h-3 w-3" aria-hidden />
+          {affaire.rendez_vous.annule ? 'Rendez-vous annulé' : 'Rendez-vous'} le {dateLongue(affaire.rendez_vous.date)} (Calendly)
+        </p>
+      ) : null}
       {affaire.etape === 'perdu' && affaire.raison_perte !== null ? (
         <p className="text-xs text-rose-700">Raison : {affaire.raison_perte}</p>
       ) : null}

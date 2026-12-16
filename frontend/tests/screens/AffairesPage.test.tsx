@@ -106,6 +106,30 @@ describe('AffairesPage', () => {
     expect(within(devis).getAllByText(/signature prévue le 22 janv\. 2027/i)).toHaveLength(1);
   });
 
+  it('V4-19/22 : la carte montre le titre et le rendez-vous Calendly (annulé signalé)', async () => {
+    await renderScreen(<AffairesPage />, { path: PATH, handlers });
+
+    const colonneRdv = await screen.findByRole('region', { name: /^Rendez-vous/ });
+    expect(within(colonneRdv).getByText('Stand collectif')).toBeVisible();
+    expect(within(colonneRdv).getByText(/Rendez-vous le 20 janv\. 2027 \(Calendly\)/)).toBeVisible();
+    expect(within(await screen.findByRole('region', { name: /^Devis/ })).queryByText(/Calendly/)).toBeNull();
+  });
+
+  it('V4-22 : un rendez-vous annulé est dit « annulé »', async () => {
+    await renderScreen(<AffairesPage />, {
+      path: PATH,
+      handlers: [
+        http.get(apiUrl('/crm/affaires'), () =>
+          HttpResponse.json({
+            aujourdhui: '2027-01-12',
+            data: [{ id: 'x', entreprise: 'Société fictive', entreprise_id: null, montant: 100, etape: 'rendez_vous', chance: 50, signature_prevue: null, raison_perte: null, rendez_vous: { date: '2027-01-20', annule: true } }],
+          }),
+        ),
+      ],
+    });
+    expect(await screen.findByText(/Rendez-vous annulé le 20 janv\. 2027/)).toBeVisible();
+  });
+
   it('état vide : « Aucune affaire »', async () => {
     window.sessionStorage.setItem('axion-demo:etat', 'vide');
     try {

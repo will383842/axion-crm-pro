@@ -26,7 +26,7 @@ final class Affaires
 
     private const STATUT_PAR_ETAPE = ['gagne' => 'won', 'perdu' => 'lost'];
 
-    private const SELECTION = "d.id, c.denomination, d.company_id, d.value_eur, d.etape, d.probability, d.raison_perte,
+    private const SELECTION = "d.id, d.titre, c.denomination, d.company_id, d.value_eur, d.etape, d.probability, d.raison_perte,
         (d.expected_close AT TIME ZONE 'Europe/Paris')::date::text AS signature";
 
     public static function aujourdhui(CarbonImmutable $maintenant): string
@@ -46,7 +46,43 @@ final class Affaires
             ['ws' => $workspaceId],
         );
 
-        return array_map(self::projeter(...), array_values($lignes));
+        $rdv = self::rendezVous($workspaceId, array_map(static fn (\stdClass $l): int => (int) $l->company_id, $lignes));
+
+        return array_map(static fn (\stdClass $l): array => self::projeter($l) + ['rendez_vous' => $rdv[(int) $l->company_id] ?? null], array_values($lignes));
+    }
+
+    /**
+     * V4-22 : le rendez-vous Calendly le plus récent de chaque entreprise (lecture seule de `activities`).
+     * `annule` = une annulation plus récente que la prise de rendez-vous.
+     *
+     * @param  list<int>  $entreprises
+     * @return array<int,array{date:string,annule:bool}>
+     */
+    private static function rendezVous(string $workspaceId, array $entreprises): array
+    {
+        if ($entreprises === []) {
+            return [];
+        }
+        $in = implode(',', array_fill(0, count($entreprises), '?'));
+        $lignes = DB::select(
+            "SELECT subject_id, kind, occurred_at, (occurred_at AT TIME ZONE 'Europe/Paris')::date::text AS jour
+             FROM activities
+             WHERE workspace_id = ? AND subject_type = 'company' AND kind IN ('calendly_booked', 'calendly_canceled')
+               AND subject_id IN ($in)
+             ORDER BY occurred_at ASC, id ASC",
+            [$workspaceId, ...array_values(array_unique($entreprises))],
+        );
+        $sortie = [];
+        foreach ($lignes as $l) {
+            $id = (int) $l->subject_id;
+            if ($l->kind === 'calendly_booked') {
+                $sortie[$id] = ['date' => (string) $l->jour, 'annule' => false];
+            } elseif (isset($sortie[$id])) {
+                $sortie[$id]['annule'] = true;
+            }
+        }
+
+        return $sortie;
     }
 
     /**
@@ -144,6 +180,7 @@ final class Affaires
     {
         return [
             'id' => (string) $l->id,
+            'titre' => $l->titre,
             'entreprise' => (string) $l->denomination,
             'entreprise_id' => (int) $l->company_id,
             'montant' => $l->value_eur === null ? null : (float) $l->value_eur,

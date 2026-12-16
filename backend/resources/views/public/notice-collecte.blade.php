@@ -20,9 +20,11 @@
 <h2>Pourquoi, sur quel fondement ?</h2>
 <p>Pour proposer une collaboration d'apport d'affaires à des professionnels. Fondement : intérêt légitime (RGPD, art. 6.1.f).</p>
 <h2>Combien de temps ?</h2>
-<p>Les données sont conservées tant que la personne ne s'est pas opposée, puis une trace minimale (l'opposition) est gardée pour la respecter.</p>
+<p>Les données sont conservées {{ $duree }} (durée à valider). En cas d'opposition, une trace minimale (l'opposition) est gardée pour la respecter.</p>
+<h2>Qui reçoit vos données ?</h2>
+<p>Destinataires (art. 14.1.e) : l'équipe commerciale habilitée de l'espace concerné, au sein du responsable de traitement. Aucune vente ni cession à des tiers.</p>
 <h2>Vos droits</h2>
-<p>Accès, rectification, opposition (par e-mail, par SMS ou par appel, canal par canal), effacement lorsque la loi le permet. Écrivez à l'adresse de contact ci-dessus. Vous pouvez saisir l'autorité de protection des données de votre pays.</p>
+<p>Accès, rectification, limitation du traitement, opposition (par e-mail, par SMS ou par appel, canal par canal), effacement lorsque la loi le permet. Écrivez à l'adresse de contact ci-dessus. Vous pouvez saisir l'autorité de protection des données de votre pays.</p>
 </main>
 </body>
 </html>

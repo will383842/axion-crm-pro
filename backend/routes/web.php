@@ -19,6 +19,7 @@ Route::get('/notice-collecte', fn () => response()->view('public.notice-collecte
     'responsable' => config('notice.responsable'),
     'contact' => config('notice.contact'),
     'valide' => config('notice.valide'),
+    'duree' => config('notice.duree'),
     'maj' => config('notice.maj'),
 ]))->withoutMiddleware([EncryptCookies::class, AddQueuedCookiesToResponse::class, StartSession::class, ShareErrorsFromSession::class, ValidateCsrfToken::class])
     ->name('notice.collecte');

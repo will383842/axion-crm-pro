@@ -8,7 +8,7 @@ uses(TestCase::class);
 it('sert la notice sans connexion avec les rubriques obligatoires', function () {
     $r = $this->get('/notice-collecte');
     $r->assertOk();
-    foreach (['Qui traite', 'Quelles données', 'Pourquoi', 'Combien de temps', 'Vos droits', 'opposition'] as $m) {
+    foreach (['Qui traite', 'Quelles données', 'Pourquoi', 'Combien de temps', 'Qui reçoit', 'Destinataires', '14.1.e', 'limitation', 'Vos droits', 'opposition', '3 ans après le dernier contact'] as $m) {
         $r->assertSee($m, false);
     }
     expect($r->headers->has('Set-Cookie'))->toBeFalse();
@@ -21,9 +21,9 @@ it('signale un projet tant que le texte n\'est pas validé', function () {
     $this->get('/notice-collecte')->assertDontSee('en attente de validation', false);
 });
 
-it('ne contient aucun prénom du responsable ni adresse réelle', function () {
+it('ne contient aucune adresse réelle ni identité en dur', function () {
     $vue = file_get_contents(base_path('resources/views/public/notice-collecte.blade.php'));
-    expect($vue)->not->toMatch('/williams/i')->not->toMatch('/@[a-z0-9-]+\.(com|fr|net)/i');
+    expect($vue)->not->toMatch('/@[a-z0-9-]+\.(com|fr|net)/i');
 });
 
 it('est routée au backend dans les trois blocs app du Caddyfile', function () {

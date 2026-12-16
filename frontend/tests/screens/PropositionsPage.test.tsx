@@ -147,15 +147,18 @@ describe('Propositions à valider', () => {
     await waitFor(() => expect(texte()).not.toContain('Aucune proposition à valider'));
   });
 
-  it('l’entrée du menu « Propositions à valider » n’existe que pour le rôle owner', () => {
+  // V1-30 : plus d'entrée de menu « Propositions à valider » ; elles sont un onglet de « À traiter », réservé au rôle
+  // owner (refus de droit testé dans `ATraiterPage.test.tsx`). Le menu garde UNE entrée « À traiter » pour tous.
+  it('le menu n’a plus d’entrée propre aux propositions ; l’onglet reste réservé au rôle owner', () => {
     const features = { console_v2: true, universes: { business: true, vivier: false } };
     const entrees = (owner: boolean) =>
       sectionsDeNavigation(features, owner)
         .flatMap((s) => s.items)
         .map((i) => i.label);
 
-    expect(entrees(true)).toContain('Propositions à valider');
-    expect(entrees(false)).not.toContain('Propositions à valider');
+    expect(entrees(true)).not.toContain('Propositions à valider');
+    expect(entrees(true)).toContain('À traiter');
+    expect(entrees(false)).toContain('À traiter');
     expect(estOwner({ roles: ['owner'] })).toBe(true);
     expect(estOwner({ roles: ['admin'] })).toBe(false);
     expect(estOwner(undefined)).toBe(false);

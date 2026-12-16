@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Collecte\JournaliseLaCommande;
 use App\Services\Email\EmailConfidenceService;
 use App\Services\Email\MxEmailValidator;
 use App\Services\Legal\MentionsLegalesScraperService;
@@ -29,6 +30,8 @@ use Illuminate\Support\Facades\DB;
  */
 class MediaEnrich extends Command
 {
+    use JournaliseLaCommande;
+
     protected $signature = 'media:enrich {--shards=1} {--shard=0} {--limit=0} {--batch=50} {--refresh} {--autonomous}';
 
     protected $description = 'Scrape le site des médias pour récolter emails + téléphones (0 email douteux).';

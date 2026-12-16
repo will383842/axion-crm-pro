@@ -106,8 +106,8 @@ api.interceptors.response.use(
 //    l'exploitation / ne rien faire), une seule phrase.
 //
 //    Et les 4 écrans qui traitaient l'erreur ne lisaient pas davantage le code
-//    HTTP : `RoumaniePage.tsx:166` affiche « Impossible de charger le vivier
-//    Roumanie » aussi bien sous 403 que sous 500.
+//    HTTP : l'ancien écran du vivier étranger affichait « Impossible de charger le vivier
+//    étranger » aussi bien sous 403 que sous 500.
 //
 // Le raisonnement vit ICI, une fois, et non dupliqué 35 fois — 35 copies, ce
 // sont 35 occasions de diverger. Les écrans ne testent plus de code HTTP : ils

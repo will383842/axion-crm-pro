@@ -22,10 +22,11 @@ use Illuminate\Support\Facades\DB;
  *   (donc avant tout effacement, avec ou sans opposition préalable). L'INSERT d'une fiche dont le téléphone ou l'url y figure est REFUSÉ
  *   (SQLSTATE CC001, via `commerciaux_collectes_opposee()`) : l'ingestion devra attraper ce code et ignorer la page, sans réessai.
  * - Fusion d'une fiche opposée : `fusionnee_dans` ne se pose et la ligne ne se supprime que si la survivante est opposée.
- * - Mise à jour normale : nom, telephone, code_postal, departement, region, empreinte_page ne repassent jamais de non NULL à NULL. Les anciens téléphone et nom remplacés vont à
+ * - Mise à jour normale : nom, telephone, code_postal, departement, region, empreinte_page ne repassent jamais de non NULL à NULL. Les anciens téléphone, nom, code postal, département et région remplacés vont à
  *   `commerciaux_collectes_historique` (ajout seul, RLS forcée) ; seul l'effacement décidé vide leur `valeur` (UPDATE gardé), la fusion les rattache à la survivante.
- * - Fusion : le doublon ne se supprime pas s'il a un téléphone, ou un nom / code postal / région non NULL différent de la survivante (il reste, marqué fusionné).
- * - Sources : INSERT refusé si la fiche est effacée ; si elle est opposée, l'url de la source entre au registre.
+ * - Fusion : le doublon ne se supprime pas s'il a un téléphone, ou un nom / code postal / département / région / méthode de région non NULL différent de la survivante (il reste, marqué fusionné).
+ *   Fusion dans une survivante opposée ou effacée : les anciens téléphones de l'historique rattaché entrent au registre.
+ * - Sources : INSERT refusé si la fiche est effacée ; si elle est opposée, l'url de la source entre au registre ; sinon, url déjà au registre refusée (CC001).
  * - Données fictives seulement dans le dépôt public (`exemple.test`, numéros fictifs).
  */
 return new class extends Migration
@@ -123,14 +124,14 @@ return new class extends Migration
             $f$ LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp
             SQL);
 
-        // Historique des anciennes valeurs (téléphone, nom) remplacées par une mise à jour normale : ajout seul, sans clé étrangère (il survit à la fusion).
+        // Historique des anciennes valeurs (téléphone, nom, code postal, département, région) remplacées par une mise à jour normale : ajout seul, sans clé étrangère (il survit à la fusion).
         // Seul l'effacement explicite (efface_le) vide `valeur`, et la fusion de doublons rattache les lignes à la survivante : ni DELETE ni TRUNCATE.
         DB::statement(<<<'SQL'
             CREATE TABLE IF NOT EXISTS commerciaux_collectes_historique (
                 id            BIGSERIAL   PRIMARY KEY,
                 workspace_id  UUID        NOT NULL,
                 commercial_id UUID        NOT NULL,
-                champ         TEXT        NOT NULL CHECK (champ IN ('telephone', 'nom')),
+                champ         TEXT        NOT NULL CHECK (champ IN ('telephone', 'nom', 'code_postal', 'departement', 'region')),
                 valeur        TEXT        NULL, -- NULL seulement après effacement décidé
                 remplace_le   TIMESTAMPTZ NOT NULL DEFAULT now()
             )
@@ -225,7 +226,7 @@ return new class extends Migration
                     ELSIF OLD.oppose_le IS NOT NULL THEN
                         -- Fiche opposée (non effacée) : données figées.
                         IF NEW.nom IS DISTINCT FROM OLD.nom OR NEW.telephone IS DISTINCT FROM OLD.telephone OR NEW.code_postal IS DISTINCT FROM OLD.code_postal
-                            OR NEW.region IS DISTINCT FROM OLD.region OR NEW.region_methode IS DISTINCT FROM OLD.region_methode
+                            OR NEW.departement IS DISTINCT FROM OLD.departement OR NEW.region IS DISTINCT FROM OLD.region OR NEW.region_methode IS DISTINCT FROM OLD.region_methode
                             OR NEW.empreinte_page IS DISTINCT FROM OLD.empreinte_page THEN
                             RAISE EXCEPTION 'commerciaux_collectes : fiche opposée, données figées (effacement refusé tant que efface_le n''est pas posé)';
                         END IF;
@@ -247,6 +248,15 @@ return new class extends Migration
                         END IF;
                         IF OLD.nom IS NOT NULL AND NEW.nom IS DISTINCT FROM OLD.nom THEN
                             INSERT INTO commerciaux_collectes_historique (workspace_id, commercial_id, champ, valeur) VALUES (OLD.workspace_id, OLD.id, 'nom', OLD.nom);
+                        END IF;
+                        IF OLD.code_postal IS NOT NULL AND NEW.code_postal IS DISTINCT FROM OLD.code_postal THEN
+                            INSERT INTO commerciaux_collectes_historique (workspace_id, commercial_id, champ, valeur) VALUES (OLD.workspace_id, OLD.id, 'code_postal', OLD.code_postal);
+                        END IF;
+                        IF OLD.departement IS NOT NULL AND NEW.departement IS DISTINCT FROM OLD.departement THEN
+                            INSERT INTO commerciaux_collectes_historique (workspace_id, commercial_id, champ, valeur) VALUES (OLD.workspace_id, OLD.id, 'departement', OLD.departement);
+                        END IF;
+                        IF OLD.region IS NOT NULL AND NEW.region IS DISTINCT FROM OLD.region THEN
+                            INSERT INTO commerciaux_collectes_historique (workspace_id, commercial_id, champ, valeur) VALUES (OLD.workspace_id, OLD.id, 'region', OLD.region);
                         END IF;
                     END IF;
                     IF NEW.efface_le IS NOT NULL AND (to_jsonb(NEW) - ARRAY['nom','telephone','code_postal','region','region_methode','empreinte_page','url','efface_le'])
@@ -270,9 +280,11 @@ return new class extends Migration
                     SELECT 1 FROM commerciaux_collectes c WHERE c.id = OLD.fusionnee_dans AND c.workspace_id = OLD.workspace_id AND (
                         (OLD.nom IS NOT NULL AND c.nom IS DISTINCT FROM OLD.nom)
                         OR (OLD.code_postal IS NOT NULL AND c.code_postal IS DISTINCT FROM OLD.code_postal)
-                        OR (OLD.region IS NOT NULL AND c.region IS DISTINCT FROM OLD.region))
+                        OR (OLD.region IS NOT NULL AND c.region IS DISTINCT FROM OLD.region)
+                        OR (OLD.departement IS NOT NULL AND c.departement IS DISTINCT FROM OLD.departement)
+                        OR (OLD.region_methode IS NOT NULL AND c.region_methode IS DISTINCT FROM OLD.region_methode))
                 ) THEN
-                    RAISE EXCEPTION 'commerciaux_collectes : suppression refusée, le doublon porte un téléphone ou un nom, code postal, région différent de la survivante (il reste, marqué fusionné)';
+                    RAISE EXCEPTION 'commerciaux_collectes : suppression refusée, le doublon porte un téléphone ou un nom, code postal, département, région ou méthode de région différent de la survivante (il reste, marqué fusionné)';
                 END IF;
                 IF NOT EXISTS (
                     SELECT 1 FROM commerciaux_collectes_sources t WHERE t.commercial_id = OLD.fusionnee_dans AND t.site_id = OLD.site_id AND t.url = OLD.url
@@ -281,6 +293,14 @@ return new class extends Migration
                         SELECT 1 FROM commerciaux_collectes_sources t WHERE t.commercial_id = OLD.fusionnee_dans AND t.site_id = s.site_id AND t.url = s.url)
                 ) THEN
                     RAISE EXCEPTION 'commerciaux_collectes : fusion incomplète, recopier la page et les sources du doublon sur la survivante avant de le supprimer';
+                END IF;
+                -- Survivante opposée ou effacée : les anciens téléphones de l'historique du doublon entrent au registre avant le rattachement (la valeur peut être vidée ensuite).
+                IF EXISTS (SELECT 1 FROM commerciaux_collectes c WHERE c.id = OLD.fusionnee_dans AND c.workspace_id = OLD.workspace_id AND (c.oppose_le IS NOT NULL OR c.efface_le IS NOT NULL)) THEN
+                    INSERT INTO commerciaux_collectes_oppositions (workspace_id, nature, empreinte)
+                    SELECT OLD.workspace_id, 'telephone', encode(sha256(convert_to(h.valeur, 'UTF8')), 'hex')
+                    FROM commerciaux_collectes_historique h
+                    WHERE h.commercial_id = OLD.id AND h.workspace_id = OLD.workspace_id AND h.champ = 'telephone' AND h.valeur IS NOT NULL
+                    ON CONFLICT DO NOTHING;
                 END IF;
                 -- L'historique du doublon passe à la survivante (vidé si elle est effacée).
                 PERFORM set_config('commerciaux.historique_autorise', OLD.id::text, true);
@@ -301,6 +321,9 @@ return new class extends Migration
                     END IF;
                     IF EXISTS (SELECT 1 FROM commerciaux_collectes c WHERE c.id = NEW.commercial_id AND c.workspace_id = NEW.workspace_id AND c.oppose_le IS NOT NULL) THEN
                         PERFORM commerciaux_collectes_inscrire_opposition(NEW.workspace_id, NULL, NEW.url);
+                    ELSIF commerciaux_collectes_opposee(NEW.workspace_id, NULL, NEW.url) THEN
+                        -- Fiche non opposée : une page déjà au registre ne s'ajoute pas (pas de recollecte), SQLSTATE CC001 comme pour la fiche.
+                        RAISE EXCEPTION 'commerciaux_collectes_sources : url déjà opposée ou effacée' USING ERRCODE = 'CC001';
                     END IF;
                     RETURN NEW;
                 END IF;

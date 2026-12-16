@@ -1078,6 +1078,45 @@ final class Taxonomy
     public const NAF_NOMENCLATURES = ['naf_rev2', 'naf_rev1', 'nap_1973', 'inconnue'];
 
     /**
+     * Cible d'une organisation : à qui elle vend. Liste FERMÉE, étendue par
+     * migration seulement. Les secteurs n'en font pas partie.
+     *
+     * @var list<string>
+     */
+    public const CIBLES = ['b2b', 'b2c', 'mixte', 'inconnue'];
+
+    /**
+     * Qualité de la personne vis-à-vis de l'organisation. Liste FERMÉE.
+     *
+     * @var list<string>
+     */
+    public const QUALITES_PERSONNE = ['salarie', 'mandataire', 'dirigeant'];
+
+    /** Garde : renvoie la cible si elle est dans la liste, sinon refuse. */
+    public static function garderCible(string $valeur): string
+    {
+        return self::garder('cible', self::CIBLES, $valeur);
+    }
+
+    /** Garde : renvoie la qualité si elle est dans la liste, sinon refuse. */
+    public static function garderQualitePersonne(string $valeur): string
+    {
+        return self::garder('qualité de la personne', self::QUALITES_PERSONNE, $valeur);
+    }
+
+    /**
+     * @param  list<string>  $liste
+     */
+    private static function garder(string $nom, array $liste, string $valeur): string
+    {
+        if (! in_array($valeur, $liste, true)) {
+            throw new \InvalidArgumentException("Valeur hors liste fermée ({$nom}) : « {$valeur} ». Admis : " . implode(', ', $liste) . '.');
+        }
+
+        return $valeur;
+    }
+
+    /**
      * Rend une liste utilisable dans un CHECK SQL : 'a', 'b', 'c'.
      *
      * @param  list<string>  $values

@@ -51,6 +51,14 @@ return new class extends Migration
         DB::statement('ALTER TABLE llm_usage ADD COLUMN IF NOT EXISTS recherches_web INTEGER');
         DB::statement('ALTER TABLE llm_usage ADD COLUMN IF NOT EXISTS cle_alias TEXT');
         DB::statement('ALTER TABLE llm_usage ADD COLUMN IF NOT EXISTS poste TEXT');
+
+        // Le rôle applicatif ne doit jamais pouvoir effacer une dépense.
+        $roleApplicatif = (string) config('database.connections.pgsql_app.username', 'axion_app');
+        if ($roleApplicatif !== '' && DB::selectOne('SELECT 1 AS e FROM pg_roles WHERE rolname = ?', [$roleApplicatif]) !== null) {
+            $role = '"' . str_replace('"', '""', $roleApplicatif) . '"';
+            DB::statement('REVOKE ALL ON public.depenses_claude_jour FROM ' . $role);
+            DB::statement('GRANT SELECT, INSERT, UPDATE ON public.depenses_claude_jour TO ' . $role);
+        }
     }
 
     /**

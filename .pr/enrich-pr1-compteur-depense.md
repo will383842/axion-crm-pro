@@ -16,3 +16,10 @@ Vérifications : `php -l` OK. `vendor/` absent dans cet environnement : Pint, PH
 - NR-16 : instantané `nr16-drapeaux.json` mis à jour, 6 ajouts `CRM_CLAUDE_PLAFOND_*_USD`. Ils n'ont aucun défaut (`null` = plafond codé en dur, qu'ils ne peuvent qu'abaisser) : rien de payant ne s'ouvre.
 - Filet modifié : pourquoi → ajout de variables de config voulu par ce lot, instantané régénéré en local (`CI=` vidé pour le geste), diff en clair.
 - NR-17 aller-retour-aller non joué ici : pas de base PostgreSQL disponible.
+
+## Correctifs d'audit
+
+- `BudgetClaude::client()` branche `ClientClaude` sur le compteur ; le jour de chaque réservation est gardé.
+- Plafond total : source unique `services.anthropic.plafond_total_usd` ; 0 ou négatif ferme tout ; non numérique = plafond codé en dur, signalé.
+- Rôle applicatif : `SELECT`, `INSERT`, `UPDATE` seulement sur `depenses_claude_jour`.
+- Vérification locale : `php -l` seulement (PC à court de mémoire) ; Pest, PHPStan et Pint par la CI.

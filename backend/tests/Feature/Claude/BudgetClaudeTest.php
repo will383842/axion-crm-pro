@@ -7,11 +7,14 @@
  */
 
 use App\Crm\Claude\BudgetClaude;
+use App\Crm\Claude\ErreurClaude;
+use App\Crm\Claude\RotationCles;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -25,11 +28,12 @@ beforeEach(function () {
     Carbon::setTestNow(Carbon::parse('2026-12-14 10:00:00', 'UTC'));
     Config::set('crm.enrichissement.payant_actif', true);
     Config::set('crm.claude', [
-        'plafond_total_usd' => null,
         'plafond_jour_usd' => null,
         'plafond_execution_usd' => null,
         'plafonds_postes_usd' => ['recherche-web' => null, 'arbitrage' => null, 'extraction' => null],
     ]);
+    Config::set('services.anthropic.plafond_total_usd', null);
+    Config::set('services.anthropic.plafond_total_usd_illisible', false);
 });
 
 afterEach(fn () => Carbon::setTestNow());
@@ -92,11 +96,11 @@ it('refuse un poste inconnu', function () {
 it('ne laisse la configuration qu\'abaisser le plafond total', function () {
     Log::spy();
 
-    Config::set('crm.claude.plafond_total_usd', '500');
+    Config::set('services.anthropic.plafond_total_usd', '500');
     expect((new BudgetClaude)->plafondTotal())->toBe(200 * BC_M);
     Log::shouldHaveReceived('warning')->once();
 
-    Config::set('crm.claude.plafond_total_usd', '50');
+    Config::set('services.anthropic.plafond_total_usd', '50');
     expect((new BudgetClaude)->plafondTotal())->toBe(50 * BC_M);
 });
 
@@ -133,7 +137,7 @@ it('une réponse illisible garde la réservation maximale', function () {
 });
 
 it('deux réservations successives ne dépassent jamais le plafond', function () {
-    Config::set('crm.claude.plafond_total_usd', '4');
+    Config::set('services.anthropic.plafond_total_usd', '4');
 
     $a = new BudgetClaude;
     $b = new BudgetClaude;
@@ -177,7 +181,7 @@ it('ajuster sans ligne écrit un avertissement', function () {
 });
 
 it('un coût réel supérieur au maximum est compté, même au-dessus du plafond', function () {
-    Config::set('crm.claude.plafond_total_usd', '2');
+    Config::set('services.anthropic.plafond_total_usd', '2');
     $budget = new BudgetClaude;
     $jour = $budget->reserver('extraction', 2 * BC_M);
 
@@ -229,4 +233,110 @@ it('NR-17 : aller-retour-aller de la migration', function () {
     $migration->up();
     expect(Schema::hasTable('depenses_claude_jour'))->toBeTrue()
         ->and(Schema::hasColumns('llm_usage', ['cout_usd_micro', 'recherches_web', 'cle_alias', 'poste']))->toBeTrue();
+});
+
+it('une réservation de J à 23:59:59 réglée à J+1 n\'ajuste que J', function () {
+    bcLigne('2026-12-15', 'arbitrage', 7);
+    Carbon::setTestNow(Carbon::parse('2026-12-14 23:59:59', 'UTC'));
+    $budget = new BudgetClaude;
+    expect($budget->reserverPourClient('arbitrage', BC_M))->toBeTrue();
+
+    Carbon::setTestNow(Carbon::parse('2026-12-15 00:00:01', 'UTC'));
+    $budget->regler('arbitrage', BC_M, 400);
+
+    $lignes = DB::table('depenses_claude_jour')->orderBy('jour')->get();
+    expect($lignes)->toHaveCount(2)
+        ->and((int) $lignes[0]->reserve_micro)->toBe(400)
+        ->and((int) $lignes[0]->reel_micro)->toBe(400)
+        ->and((int) $lignes[1]->reserve_micro)->toBe(7)
+        ->and((int) $lignes[1]->reel_micro)->toBe(0);
+});
+
+it('un règlement sans réservation est signalé et ne change rien', function () {
+    Log::spy();
+    bcLigne('2026-12-14', 'arbitrage', 7);
+
+    (new BudgetClaude)->regler('arbitrage', 7, 1);
+
+    expect((int) DB::table('depenses_claude_jour')->value('reserve_micro'))->toBe(7);
+    Log::shouldHaveReceived('warning')->once();
+});
+
+function bcAppeler(BudgetClaude $budget): array
+{
+    Config::set('services.anthropic.modele', 'claude-haiku-5-5');
+
+    return $budget->client(new RotationCles(['compte_a'], ['compte_a' => 'cle-factice']))
+        ->appeler('arbitrage', 'x', ['type' => 'object', 'properties' => ['site' => ['type' => 'string']], 'required' => ['site']]);
+}
+
+it('client() compte le coût réel d\'une réponse 200', function () {
+    Http::preventStrayRequests();
+    Http::fake(['*' => Http::response([
+        'content' => [['type' => 'text', 'text' => '{"site":"https://exemple.test"}']],
+        'usage' => ['input_tokens' => 1000, 'output_tokens' => 50],
+    ], 200)]);
+
+    bcAppeler(new BudgetClaude);
+
+    $ligne = DB::table('depenses_claude_jour')->first();
+    expect((int) $ligne->reserve_micro)->toBe(125)
+        ->and((int) $ligne->reel_micro)->toBe(125);
+});
+
+it('client() rend la réservation sur un 429', function () {
+    Http::preventStrayRequests();
+    Http::fake(['*' => Http::response(['error' => ['type' => 'rate_limit_error']], 429)]);
+
+    expect(fn () => bcAppeler(new BudgetClaude))->toThrow(ErreurClaude::class);
+
+    $ligne = DB::table('depenses_claude_jour')->first();
+    expect((int) $ligne->appels)->toBe(1)
+        ->and((int) $ligne->reserve_micro)->toBe(0)
+        ->and((int) $ligne->reel_micro)->toBe(0);
+});
+
+/** Recharge `config/services.php` avec la variable du plafond total posée à `$valeur`. */
+function bcPlafondEnv(string $valeur): void
+{
+    $nom = 'CRM_CLAUDE_PLAFOND_TOTAL_USD';
+    $avant = [$_SERVER[$nom] ?? null, $_ENV[$nom] ?? null, getenv($nom)];
+    $_SERVER[$nom] = $_ENV[$nom] = $valeur;
+    putenv("{$nom}={$valeur}");
+    try {
+        Config::set('services.anthropic', (require config_path('services.php'))['anthropic']);
+    } finally {
+        unset($_SERVER[$nom], $_ENV[$nom]);
+        if ($avant[0] !== null) {
+            $_SERVER[$nom] = $avant[0];
+        }
+        if ($avant[1] !== null) {
+            $_ENV[$nom] = $avant[1];
+        }
+        putenv($avant[2] === false ? $nom : "{$nom}={$avant[2]}");
+    }
+}
+
+it('un plafond total nul, négatif ou infime ferme toute dépense', function (string $valeur) {
+    bcPlafondEnv($valeur);
+    $budget = new BudgetClaude;
+
+    expect($budget->plafondTotal())->toBe(0)
+        ->and($budget->reserver('extraction', 1))->toBeNull()
+        ->and(DB::table('depenses_claude_jour')->count())->toBe(0);
+})->with(['0', '-1', '0.0000004']);
+
+it('un plafond total non numérique garde le plafond codé en dur et le signale', function () {
+    bcPlafondEnv('abc');
+    Log::spy();
+
+    expect((new BudgetClaude)->plafondTotal())->toBe(200 * BC_M);
+    Log::shouldHaveReceived('warning')->once();
+});
+
+it('le rôle applicatif ne peut ni effacer ni vider le compteur', function () {
+    $app = (string) config('database.connections.pgsql_app.username');
+    foreach (['SELECT' => true, 'INSERT' => true, 'UPDATE' => true, 'DELETE' => false, 'TRUNCATE' => false] as $droit => $ok) {
+        expect((bool) DB::selectOne('SELECT has_table_privilege(?, ?, ?) AS ok', [$app, 'public.depenses_claude_jour', $droit])->ok)->toBe($ok, $droit);
+    }
 });

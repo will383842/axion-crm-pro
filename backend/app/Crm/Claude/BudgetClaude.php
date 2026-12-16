@@ -27,11 +27,16 @@ use InvalidArgumentException;
  *
  * Les plafonds de la configuration (`crm.claude.*`) ne peuvent QUE baisser les
  * constantes codées en dur ; une valeur plus haute est ignorée et signalée.
+ * Le plafond TOTAL a une seule source, `services.anthropic.plafond_total_usd` ;
+ * 0 ou négatif ferme toute dépense.
+ *
+ * Usage : ne JAMAIS appeler `reserver()` (ni le client) dans une transaction
+ * englobante (la réservation serait annulée avec elle alors que l'argent est
+ * dépensé, et le verrou resterait tenu pendant l'appel HTTP). Une instance par
+ * exécution, jamais de singleton.
  */
 class BudgetClaude
 {
-    public const PLAFOND_TOTAL_MICRO = 200_000_000;
-
     public const PLAFOND_JOUR_MICRO = 15_000_000;
 
     public const PLAFOND_EXECUTION_MICRO = 5_000_000;
@@ -53,6 +58,9 @@ class BudgetClaude
 
     /** Réservé dans CETTE exécution (une instance = une exécution). */
     private int $reserveExecution = 0;
+
+    /** @var array<string, list<string>> poste => jours réservés par le client (dernier entré, premier sorti) */
+    private array $joursReserves = [];
 
     /**
      * Réserve `$microMax` pour `$poste`. Rend le jour (UTC, `Y-m-d`) de la
@@ -133,6 +141,36 @@ class BudgetClaude
         $this->reserveExecution = max(0, $this->reserveExecution - $microMax + $microReel);
     }
 
+    /** Le client Claude branché sur ce compteur. */
+    public function client(RotationCles $rotation): ClientClaude
+    {
+        return new ClientClaude($rotation, $this->reserverPourClient(...), $this->regler(...));
+    }
+
+    /** `reserver()` à la forme attendue par `ClientClaude` : le jour est gardé ici. */
+    public function reserverPourClient(string $poste, int $microMax): bool
+    {
+        $jour = $this->reserver($poste, $microMax);
+        if ($jour === null) {
+            return false;
+        }
+        $this->joursReserves[$poste][] = $jour;
+
+        return true;
+    }
+
+    /** Règle la dernière réservation du poste, sur le jour où elle a été faite. */
+    public function regler(string $poste, int $reserve, int $reel): void
+    {
+        $jour = empty($this->joursReserves[$poste]) ? null : array_pop($this->joursReserves[$poste]);
+        if ($jour === null) {
+            Log::warning('Règlement Claude sans réservation : ignoré.', ['poste' => $poste]);
+
+            return;
+        }
+        $this->ajuster($poste, $jour, $reserve, $reel);
+    }
+
     /** Ce qu'on peut encore réserver aujourd'hui (toutes bornes), en micro-dollars. */
     public function restant(?string $poste = null): int
     {
@@ -172,7 +210,16 @@ class BudgetClaude
 
     public function plafondTotal(): int
     {
-        return $this->plafond('plafond_total_usd', self::PLAFOND_TOTAL_MICRO);
+        if (config('services.anthropic.plafond_total_usd_illisible', false)) {
+            Log::warning('Plafond total Claude non numérique : ignoré, plafond codé en dur gardé.');
+        }
+        $usd = config('services.anthropic.plafond_total_usd');
+        $usd = is_numeric($usd) ? (float) $usd : null;
+        if ($usd !== null && $usd * 1_000_000 > PrixClaude::PLAFOND_TOTAL_MICRO) {
+            Log::warning('Plafond Claude de la configuration ignoré : il dépasse le plafond codé en dur.', ['cle' => 'plafond_total_usd']);
+        }
+
+        return PrixClaude::plafondTotalMicro($usd);
     }
 
     private function plafondPoste(string $poste): int

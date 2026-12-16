@@ -583,10 +583,10 @@ return [
     | Dépense Claude (chantier d'enrichissement) : `App\Crm\Claude\BudgetClaude`.
     | Les plafonds sont CODÉS EN DUR dans la classe ; ces clés (en dollars) ne
     | peuvent que les ABAISSER. Une valeur plus haute est ignorée et signalée au
-    | journal. `null` = on garde le plafond codé en dur.
+    | journal. `null` = on garde le plafond codé en dur. Le plafond TOTAL est dans
+    | `services.anthropic.plafond_total_usd` (source unique).
     */
     'claude' => [
-        'plafond_total_usd' => env('CRM_CLAUDE_PLAFOND_TOTAL_USD'),
         'plafond_jour_usd' => env('CRM_CLAUDE_PLAFOND_JOUR_USD'),
         'plafond_execution_usd' => env('CRM_CLAUDE_PLAFOND_EXECUTION_USD'),
         'plafonds_postes_usd' => [

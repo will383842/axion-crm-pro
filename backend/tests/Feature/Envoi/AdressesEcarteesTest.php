@@ -111,11 +111,11 @@ test('opposition posée sur la personne ou demandée par RGPD : écartée, et pa
     [, $a4] = ficheEcartee($espace->id, 'Voisine');
     DB::table('personnes')->insert([
         'workspace_id' => $espace->id, 'person_key' => 'cle-test-1', 'email' => $a1, 'email_hash' => ListeSuppression::empreinte($a1),
-        'premiere_source' => 'test', 'premiere_source_at' => now(), 'legal_basis' => 'interet_legitime', 'opposition_at' => now(),
+        'premiere_source' => 'test', 'premiere_source_at' => now(), 'legal_basis' => 'legitimate_interest_b2b', 'opposition_at' => now(),
     ]);
     DB::table('personnes')->insert([
         'workspace_id' => $autre->id, 'person_key' => 'cle-test-4', 'email' => $a4, 'email_hash' => ListeSuppression::empreinte($a4),
-        'premiere_source' => 'test', 'premiere_source_at' => now(), 'legal_basis' => 'interet_legitime', 'opposition_at' => now(),
+        'premiere_source' => 'test', 'premiere_source_at' => now(), 'legal_basis' => 'legitimate_interest_b2b', 'opposition_at' => now(),
     ]);
     DB::table('rgpd_requests')->insert(['workspace_id' => $espace->id, 'type' => 'opposition', 'status' => 'pending', 'subject_email' => $a2]);
     DB::table('rgpd_requests')->insert(['workspace_id' => $espace->id, 'type' => 'opposition', 'status' => 'rejected', 'subject_email' => $a3]);

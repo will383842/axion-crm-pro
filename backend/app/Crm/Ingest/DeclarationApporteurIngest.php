@@ -57,7 +57,8 @@ final class DeclarationApporteurIngest
             return $this->versArbitrage($workspaceId, $d, $siren, $vivantes, $quand);
         }
 
-        return $this->appliquer($workspaceId, $d, $quand, $fiches[0] ?? null);
+        // une fiche vivante prime sur une fiche à la corbeille de même SIREN (sinon la déclaration serait perdue)
+        return $this->appliquer($workspaceId, $d, $quand, $vivantes[0] ?? $fiches[0] ?? null);
     }
 
     /**
@@ -112,6 +113,10 @@ final class DeclarationApporteurIngest
         $externalRef = $this->referenceExterne((string) $d['apporteur_ref'], (string) $d['declaration_ref']);
         if (DB::table('activities')->where('workspace_id', $workspaceId)->where('kind', self::EVENT_TYPE)->where('external_ref', $externalRef)->exists()) {
             return 'a_arbitrer'; // même déclaration rejouée : une seule ligne en attente
+        }
+        // Une personne opposée ne laisse aucune coordonnée dans la file d'arbitrage (comme `contact()`).
+        if (is_array($d['contact'] ?? null) && $this->estOppose($d['contact']['email'] ?? null, $d['contact']['telephone'] ?? null)) {
+            unset($d['contact']);
         }
         $e = $d['entreprise'];
         $pending = array_filter([

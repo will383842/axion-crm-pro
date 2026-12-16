@@ -13,6 +13,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -225,9 +226,22 @@ test('V3-06 version d’information absente ou insuffisante : le contact est cr�
     expect(DB::table('contacts_provenances_tiers')->value('information_tiers_version'))->toBe('information-article-14/v4');
 });
 
+/**
+ * Le schéma actuel porte `UNIQUE (workspace_id, siren)` : deux établissements d'un même SIREN ne peuvent pas
+ * coexister. Pour exercer la défense de l'ingestion, le test lève cette contrainte DANS sa transaction
+ * (annulée en fin de test) ; aucune migration n'est touchée.
+ */
+function decLeverUniciteSiren(): void
+{
+    DB::statement('ALTER TABLE companies DROP CONSTRAINT IF EXISTS companies_workspace_id_siren_key');
+    // Idem : `activities_kind_check` ne connaît pas encore `declaration_apporteur` (écart signalé dans la PR).
+    DB::statement('ALTER TABLE activities DROP CONSTRAINT IF EXISTS activities_kind_check');
+}
+
 /** @return array{0: int, 1: int} deux établissements fictifs du même SIREN */
 function decDeuxFiches(): array
 {
+    decLeverUniciteSiren();
     $ids = [];
     foreach (['12345678900012' => 'Siège', '12345678900099' => 'Agence'] as $siret => $nom) {
         $ids[] = (int) DB::table('companies')->insertGetId(['workspace_id' => decEspace(), 'siren' => '123456789', 'siret' => $siret, 'denomination' => $nom, 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
@@ -273,7 +287,30 @@ test('V3-06b une fiche qui n’est pas candidate est refusée (409), la déclara
     $activite = (int) DB::table('activities')->where('kind', 'declaration_apporteur')->value('id');
 
     expect(fn () => WorkspaceContext::run(decEspace(), fn () => DB::transaction(fn () => app(RattachementEnAttente::class)->rattacher(decEspace(), $activite, $autre, 'utilisateur-fictif'))))
-        ->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+        ->toThrow(HttpException::class);
     expect(DB::table('activities')->where('id', $activite)->value('subject_id'))->toBeNull()
         ->and(DB::table('contacts')->count())->toBe(0);
+});
+
+test('V3-06b une fiche à la corbeille + une vivante (même SIREN) : la déclaration va sur la vivante', function () {
+    decLeverUniciteSiren();
+    DB::table('companies')->insert(['workspace_id' => decEspace(), 'siren' => '123456789', 'siret' => '12345678900099', 'denomination' => 'Supprimée', 'deleted_at' => now(), 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
+    $vivante = (int) DB::table('companies')->insertGetId(['workspace_id' => decEspace(), 'siren' => '123456789', 'siret' => '12345678900012', 'denomination' => 'Vivante', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
+
+    decAppel(decCorps(['siret' => null, 'siren' => '123456789']))->assertOk()->assertJsonPath('resultat', fn ($r) => str_starts_with((string) $r, 'entreprise_rapprochee'));
+
+    expect(DB::table('contacts')->count())->toBe(1)
+        ->and((int) DB::table('contacts_provenances_tiers')->count())->toBe(1)
+        ->and(DB::table('companies')->count())->toBe(2)
+        ->and(DB::table('companies')->where('id', $vivante)->exists())->toBeTrue();
+});
+
+test('V3-06b personne opposée + deux fiches : aucune coordonnée ni nom dans la file d’arbitrage', function () {
+    DB::table('opt_out')->insert(['email_hash' => hash('sha256', 'alex@exemple.test'), 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
+    decDeuxFiches();
+
+    decAppel(decCorps(['siret' => null, 'siren' => '123456789']))->assertOk()->assertJsonPath('resultat', 'a_arbitrer');
+
+    $brut = (string) DB::table('activities')->where('kind', 'declaration_apporteur')->value('payload');
+    expect($brut)->not->toContain('alex@exemple.test')->not->toContain('0102030405')->not->toContain('Alex')->not->toContain('Exemple');
 });

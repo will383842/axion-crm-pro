@@ -17,8 +17,9 @@ import {
   TableScroll,
 } from '@/components/ui';
 import { api } from '@/lib/api';
+import { usePaysOptions } from '@/features/companies/pays';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
-import { COUNTRY_OPTIONS, JOIGNABILITE_OPTIONS, PROSPECTION_STATUS_OPTIONS } from '@/lib/prospection-referentiels';
+import { JOIGNABILITE_OPTIONS, PROSPECTION_STATUS_OPTIONS } from '@/lib/prospection-referentiels';
 import { JOIGNABILITES } from '@/lib/referentiels.generated';
 import { BadgeOpposee } from '@/features/crm-console/BadgeOpposee';
 import type { OppositionStatut } from '@/features/crm-console/types';
@@ -105,6 +106,7 @@ const SELECT_CLS =
 export function ContactsListPage() {
   const [emailStatus, setEmailStatus] = useState('');
   const [country, setCountry] = useState('');
+  const optionsPaysListe = usePaysOptions(country);
   const [prospection, setProspection] = useState('');
   const [joignabilite, setJoignabilite] = useState('');
   const idf = useId();
@@ -195,7 +197,7 @@ export function ContactsListPage() {
                 id={`${idf}-pays`}
                 className={SELECT_CLS}
               >
-                {COUNTRY_OPTIONS.map((o) => (
+                {optionsPaysListe.map((o) => (
                   <option key={o.value} value={o.value}>
                     {o.label}
                   </option>

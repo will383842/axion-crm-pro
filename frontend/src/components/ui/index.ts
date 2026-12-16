@@ -31,7 +31,7 @@ export {
 export { usePiegeFocus, elementsFocalisables, type OptionsPiegeFocus } from './useFocusTrap';
 export { DropdownMenu, type MenuItem } from './DropdownMenu';
 export { Breadcrumbs, type Crumb } from './Breadcrumbs';
-export { PageHeader, LiveBadge, type PageHeaderProps } from './PageHeader';
+export { PageHeader, LiveBadge, TitreDansOngletContext, type PageHeaderProps } from './PageHeader';
 export { Toolbar, SearchInput } from './Toolbar';
 export { Avatar } from './Avatar';
 export { Stat } from './Stat';

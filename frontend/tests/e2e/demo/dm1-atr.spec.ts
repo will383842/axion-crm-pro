@@ -13,7 +13,10 @@ test.describe('démo : À traiter', () => {
     page.on('dialog', (d) => void d.accept());
 
     await ouvrirDemo(page, '/doublons', { offre: 'les-deux' });
-    await expect(page.getByRole('heading', { level: 1, name: 'Doublons à vérifier' })).toBeVisible();
+    // Un seul h1 (« À traiter ») ; le titre de l'écran de l'onglet est un h2.
+    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+    await expect(page.getByRole('heading', { level: 1, name: 'À traiter' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 2, name: 'Doublons à vérifier' })).toBeVisible();
     const paires = page.locator('[data-testid^="paire-"]');
     await expect(paires).toHaveCount(12);
 
@@ -50,12 +53,12 @@ test.describe('démo : À traiter', () => {
     await expect(page.getByText('6 événement(s) reçus sans SIREN')).toBeVisible();
   });
 
-  test('la pastille du menu suit les gestes et ne compte que le CRM', async ({ page }) => {
+  test('la pastille du menu (« N éléments à traiter ») suit les gestes et ne compte que le CRM', async ({ page }) => {
     await ouvrirDemo(page, '/doublons', { offre: 'les-deux' });
-    await expect(page.getByRole('img', { name: '12 doublons à vérifier' }).first()).toBeVisible();
+    await expect(page.getByRole('img', { name: '26 éléments à traiter' }).first()).toBeVisible();
     page.on('dialog', (d) => void d.accept());
     await page.getByRole('button', { name: 'Fusionner' }).first().click();
-    await expect(page.getByRole('img', { name: '11 doublons à vérifier' }).first()).toBeVisible();
+    await expect(page.getByRole('img', { name: '25 éléments à traiter' }).first()).toBeVisible();
   });
 
   for (const chemin of ['/doublons', '/console/arbitrage', '/console/propositions']) {

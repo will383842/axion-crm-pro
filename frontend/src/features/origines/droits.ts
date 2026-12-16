@@ -26,6 +26,10 @@ export const PERMISSION_RGPD_PII = 'rgpd.view_pii';
 export const PERMISSION_GERER_UTILISATEURS = 'users.manage';
 /** Réactiver une boîte d'envoi : owner seul (semeur : `workspaces.manage`). */
 export const PERMISSION_GERER_ESPACE = 'workspaces.manage';
+/** Créer, renommer, changer le défaut d'une vue enregistrée : owner, admin, operator (route `companies.update`). */
+export const PERMISSION_MODIFIER_ENTREPRISES = 'companies.update';
+/** Retirer une vue enregistrée par son auteur : owner et admin (route `companies.delete`). */
+export const PERMISSION_SUPPRIMER_ENTREPRISES = 'companies.delete';
 
 // Repli SEULEMENT (ancien serveur qui n'envoie pas `permissions`) : recopie de `PermissionsAndRolesSeeder`.
 // Dès que le serveur envoie `permissions`, c'est LUI qui fait foi (V1-29).

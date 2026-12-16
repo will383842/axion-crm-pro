@@ -71,6 +71,9 @@ beforeEach(function () {
     Artisan::registerCommand(new CommandeCollecteFactice);
 });
 
+// Le contexte d'espace est statique : sans remise à zéro, le fichier de test suivant hérite d'un espace étranger.
+afterEach(fn () => WorkspaceContext::clear());
+
 test('un passage réussi : une ligne, compteurs sans donnée personnelle', function () {
     $ws = jlpEspace();
     expect(Artisan::call('test:collecte-factice', ['espace' => $ws, 'systeme' => 'presse']))->toBe(0);
@@ -140,7 +143,7 @@ test('le journal ne se purge pas : le passage reste après sa clôture', functio
     $ws = jlpEspace();
     Artisan::call('test:collecte-factice', ['espace' => $ws, 'systeme' => 'presse']);
     WorkspaceContext::set($ws);
-    // SAVEPOINT : sans lui, le refus avorte la transaction PostgreSQL du test (25P02) et le nettoyage d'après échoue.
+    // SAVEPOINT (comme le double clic) : sinon l'erreur avorte la transaction du test (25P02) et le nettoyage échoue.
     expect(fn () => DB::transaction(fn () => DB::table('collecte_passages')->where('workspace_id', $ws)->delete()))->toThrow(QueryException::class);
 });
 

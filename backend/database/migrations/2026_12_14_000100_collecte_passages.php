@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\DB;
  *   L'UPDATE reste permis : un passage naît « en_cours » puis reçoit sa fin, son issue et ses compteurs.
  * - `systeme` : forme d'une clé du registre (`App\Crm\Collecte\RegistreCollectes`) ; la liste fermée des clés est tenue
  *   par ce registre dans le code (une clé de plus ne demande alors pas de migration).
- * - `site_id` : pas de clé étrangère ici, la table `collecte_sites` arrive avec V1-35.
+ * - `site_id` : pas de clé étrangère dans CETTE migration (la table `collecte_sites` n'existait pas encore) ; les clés composites (workspace_id, site_id) et (site_id, recette_version) sont posées ensuite par `2026_12_14_000200_collecte_sites_recettes.php` (V1-35).
  * - `compteurs` : nombres seulement, aucune donnée personnelle (taille bornée, aucune adresse e-mail).
  */
 return new class extends Migration

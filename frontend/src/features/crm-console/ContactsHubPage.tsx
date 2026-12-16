@@ -28,8 +28,9 @@ import {
 } from '@/components/ui';
 import type { TabItem } from '@/components/ui';
 import { api } from '@/lib/api';
+import { usePaysOptions } from '@/features/companies/pays';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
-import { COUNTRY_OPTIONS, PROSPECTION_STATUS_OPTIONS } from '@/lib/prospection-referentiels';
+import { PROSPECTION_STATUS_OPTIONS } from '@/lib/prospection-referentiels';
 import { ConsoleGate, ConsoleListSkeleton } from './ConsoleGate';
 import { AjouterAUneListe } from '@/features/listes/AjouterAUneListe';
 import { AjoutRapideContact } from '@/features/contacts/ajout-rapide/AjoutRapideContact';
@@ -84,6 +85,7 @@ function ContactsHubContent() {
   // (`CompanyQueryFilters`), seul l'écran ne les proposait pas — donc les
   // fiches étrangères restaient introuvables depuis la console.
   const [country, setCountry] = useState('');
+  const optionsPaysListe = usePaysOptions(country);
   const [prospection, setProspection] = useState('');
   const idf = useId();
   // 2026-09-30 — cocher des organisations ou des PERSONNES pour les mettre dans
@@ -260,7 +262,7 @@ function ContactsHubContent() {
                 id={`${idf}-pays`}
                 className={SELECT_CLS}
               >
-                {COUNTRY_OPTIONS.map((o) => (
+                {optionsPaysListe.map((o) => (
                   <option key={o.value} value={o.value}>
                     {o.label}
                   </option>

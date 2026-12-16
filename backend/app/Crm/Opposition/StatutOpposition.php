@@ -25,6 +25,7 @@ use RuntimeException;
  *  - `envoi_oppositions_registre` de l'espace : adresse, domaine (et parents), SIREN ....... liste_refus
  *  - `personnes.opposition_at` non nul DE L'ESPACE (mise à l'écart, `MiseAEcart`, sans ligne `opt_out`) ... art21
  *  - `opt_out` portée `lettre` (désabonnement de la lettre : bloque aussi tout courriel d'envoi) .......... stop
+ *  - `opt_out` portée `reseau` (STOP de la lettre du réseau d'apporteurs, V2-26) ............................ stop
  *
  * Aucune écriture, aucun événement vers le site (anti-boucle : rien pour `site-sync:*`, `gdpr_erasure_bisystem`, ni
  * `metadata.origin=site-sync-gdpr`). Une opposition met à l'écart, elle n'efface rien.
@@ -95,6 +96,11 @@ final class StatutOpposition
             // P0 : désabonnement de la seule lettre. Même table que ci-dessus, autre portée ; MÊME absence de filtre d'espace
             // (la table n'a pas de `workspace_id`). Index (scope, email_hash).
             foreach (DB::table('opt_out')->where('scope', 'lettre')->whereIn('email_hash', $hashs)->pluck('email_hash') as $h) {
+                $parHash[(string) $h]['stop'] = true;
+            }
+            // V2-26 : STOP de la lettre du réseau d'apporteurs. Même table, même absence de filtre d'espace ; une
+            // opposition ne se lève jamais, elle bloque donc aussi tout envoi de prospection à cette adresse.
+            foreach (DB::table('opt_out')->where('scope', 'reseau')->whereIn('email_hash', $hashs)->pluck('email_hash') as $h) {
                 $parHash[(string) $h]['stop'] = true;
             }
             // P0 : personne mise à l'écart DE L'ESPACE (`MiseAEcart` ne pose aucune ligne `opt_out`). Index

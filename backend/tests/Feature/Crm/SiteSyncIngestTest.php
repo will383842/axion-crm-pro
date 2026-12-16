@@ -1100,3 +1100,50 @@ test('RDV — chaque type de rendez-vous a son étiquette au référentiel gouve
             ->and($referential[$spec['tag']]['category'])->toBe(Taxonomy::TAG_NAMESPACES['rdv']);
     }
 });
+
+// V2-26 — STOP de la lettre du réseau d'apporteurs (portée reseau).
+/** Le STOP de la lettre réseau tel que le site l'émet : sans fiche d'entreprise ni consentement. */
+function reseauStop(array $overrides = []): array
+{
+    $evenement = siteSyncEvent(array_replace_recursive([
+        'event_type' => 'opt_out',
+        'form_type' => null,
+        'source_slug' => 'site-reseau-lettre',
+        'subject_ref' => 'site:apporteur:' . Str::uuid(),
+        'payload' => ['scope' => 'reseau'],
+    ], $overrides));
+    unset($evenement['company'], $evenement['consent']);
+
+    return $evenement;
+}
+
+test('réception : le STOP de la lettre réseau (subject_ref site:apporteur:<uuid>) crée une opposition portée reseau', function () {
+    siteSyncPost(reseauStop())->assertOk();
+
+    $ligne = DB::table('opt_out')->first();
+    expect($ligne->scope)->toBe('reseau')
+        ->and($ligne->email)->toBeNull()
+        ->and($ligne->email_hash)->toBe(hash('sha256', 'zz.test@example.invalid'));
+    // Ni fiche créée, ni opposition générale : seule la lettre réseau est visée.
+    expect(DB::table('opt_out')->where('scope', 'business')->count())->toBe(0);
+});
+
+test('réception : anti-boucle, un STOP réseau venu du site ne repart jamais vers le site', function () {
+    siteSyncPost(reseauStop())->assertOk();
+
+    expect(DB::table('crm_outbound_events')->count())->toBe(0);
+});
+
+test('réception : la charge ne choisit pas sa destination (portée reseau déclarée sans subject_ref apporteur)', function () {
+    siteSyncPost(reseauStop(['subject_ref' => 'site:submission:' . Str::uuid()]))->assertOk();
+
+    expect(DB::table('opt_out')->where('scope', 'reseau')->count())->toBe(0);
+});
+
+test('réception : un STOP réseau rejoué ne duplique pas l\'opposition', function () {
+    $evenement = reseauStop();
+    siteSyncPost($evenement)->assertOk();
+    siteSyncPost($evenement)->assertOk();
+
+    expect(DB::table('opt_out')->where('scope', 'reseau')->count())->toBe(1);
+});

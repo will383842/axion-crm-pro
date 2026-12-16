@@ -502,7 +502,8 @@ test('B14-008 — chaque type du vocabulaire sortant est réellement émettable,
     // accepté par le site est l'ensemble `EVENT_TYPES` de inbound.ts:133 et
     // `SCOPES` de inbound.ts:134.
     $typesDuSite = ['consent_optout', 'consent_optin', 'erasure'];
-    $scopesDuSite = ['business', 'vivier'];
+    // V2-26 : `reseau` ajouté ; le récepteur du site (V2-27) doit l'admettre AVANT d'ouvrir l'émission.
+    $scopesDuSite = ['business', 'vivier', 'reseau'];
 
     expect($typesDuSite === ConsentOutboundRecorder::EVENT_TYPES)->toBeTrue(
         'Le vocabulaire émis (ConsentOutboundRecorder::EVENT_TYPES = '

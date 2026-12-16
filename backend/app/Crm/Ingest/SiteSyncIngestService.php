@@ -707,6 +707,12 @@ final class SiteSyncIngestService
             if ($declared === 'vivier' && $viseVivier) {
                 return 'vivier';
             }
+
+            // V2-26 : STOP de la lettre du réseau d'apporteurs. Même double exigence : portée déclarée ET
+            // subject_ref `site:apporteur:<uuid>`. Le payload ne choisit pas sa destination.
+            if ($declared === 'reseau' && preg_match('/^site:apporteur:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', $event->subjectRef) === 1) {
+                return 'reseau';
+            }
         }
 
         return $universe === 'vivier' ? 'vivier' : 'business';

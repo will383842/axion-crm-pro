@@ -282,3 +282,79 @@ test('12 source : l url ne se remplace que si la fiche est effacée, et seulemen
     DB::table('commerciaux_collectes_sources')->insert($s = ccoSource($c));
     expect(ccoCode('proprio', $ws, fn () => DB::table('commerciaux_collectes_sources')->where('id', $s['id'])->update(['url' => 'https://efface.invalid/' . $s['id']])))->toBe('P0001');
 });
+
+test('13 insertion refusée (CC001) si le téléphone ou l url a déjà fait l objet d une opposition, même sans fiche restante', function () {
+    foreach (CCO_MODES as $mode) {
+        [$ws, $site] = ccoEspaceSite();
+        $c = ccoCommercial($ws, $site, ['telephone' => '+33100000040']);
+        DB::table('commerciaux_collectes')->insert($c);
+        DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['oppose_le' => now()]);
+
+        $parTelephone = ccoCommercial($ws, $site, ['telephone' => '+33100000040']);
+        $parUrl = ccoCommercial($ws, $site, ['url' => $c['url'], 'telephone' => '+33100000041']);
+        $nee_opposee = ccoCommercial($ws, $site, ['telephone' => '+33100000040', 'oppose_le' => now()]);
+        $autreSite = ccoCommercial($ws, $site, ['telephone' => '+33100000042']);
+        expect(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->insert($parTelephone)))->toBe('CC001', "{$mode} téléphone opposé")
+            ->and(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->insert($parUrl)))->toBe('CC001', "{$mode} url opposée")
+            ->and(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->insert($nee_opposee)))->toBe('CC001', "{$mode} née opposée")
+            ->and(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->insert($autreSite)))->toBeNull("{$mode} valeur non opposée")
+            ->and(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->insertOrIgnore($parTelephone)))->toBe('CC001', "{$mode} insertOrIgnore ne contourne pas");
+        // Un autre espace n'est pas concerné.
+        [$autre, $siteAutre] = ccoEspaceSite();
+        expect(ccoCode($mode, $autre, fn () => DB::table('commerciaux_collectes')->insert(ccoCommercial($autre, $siteAutre, ['telephone' => '+33100000040']))))->toBeNull("{$mode} autre espace");
+    }
+});
+
+test('14 fusion : une fiche opposée ne se fusionne ni ne se supprime que dans une survivante opposée', function () {
+    foreach (CCO_MODES as $mode) {
+        [$ws, $site] = ccoEspaceSite();
+        $opposee = ccoCommercial($ws, $site, ['telephone' => '+33100000050']);
+        $survivante = ccoCommercial($ws, $site, ['telephone' => '+33100000051']);
+        $survivanteOpposee = ccoCommercial($ws, $site, ['telephone' => '+33100000052']);
+        DB::table('commerciaux_collectes')->insert([$opposee, $survivante, $survivanteOpposee]);
+        DB::table('commerciaux_collectes')->whereIn('id', [$opposee['id'], $survivanteOpposee['id']])->update(['oppose_le' => now()]);
+
+        // Poser fusionnee_dans vers une survivante non opposée : refusé.
+        expect(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->where('id', $opposee['id'])->update(['fusionnee_dans' => $survivante['id']])))->toBe('P0001', "{$mode} fusion vers non opposée")
+            ->and(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->where('id', $opposee['id'])->update(['fusionnee_dans' => $survivanteOpposee['id']])))->toBeNull("{$mode} fusion vers opposée");
+
+        // Suppression : même règle, la survivante doit être opposée (sources recopiées dans les deux cas).
+        foreach ([$survivante, $survivanteOpposee] as $s) {
+            DB::table('commerciaux_collectes_sources')->insertOrIgnore(ccoSource($opposee, $s['id']));
+        }
+        DB::statement('ALTER TABLE commerciaux_collectes DISABLE TRIGGER commerciaux_collectes_garde_ligne');
+        DB::table('commerciaux_collectes')->where('id', $opposee['id'])->update(['fusionnee_dans' => $survivante['id']]);
+        DB::statement('ALTER TABLE commerciaux_collectes ENABLE TRIGGER commerciaux_collectes_garde_ligne');
+        expect(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->where('id', $opposee['id'])->delete()))->toBe('P0001', "{$mode} suppression vers non opposée");
+
+        // Une fiche non opposée garde la fusion normale, même vers une survivante opposée.
+        $doublon = ccoCommercial($ws, $site, ['telephone' => '+33100000053']);
+        DB::table('commerciaux_collectes')->insert($doublon);
+        expect(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->where('id', $doublon['id'])->update(['fusionnee_dans' => $survivante['id']])))->toBeNull("{$mode} fusion ordinaire");
+    }
+});
+
+test('15 effacement sans opposition préalable : les empreintes (téléphone, url, sources) entrent au registre et bloquent la recollecte', function () {
+    foreach (CCO_MODES as $mode) {
+        [$ws, $site] = ccoEspaceSite();
+        $c = ccoCommercial($ws, $site, ['nom' => 'Agent Fictif', 'telephone' => '+33100000060']);
+        DB::table('commerciaux_collectes')->insert($c);
+        $src = ccoSource($c);
+        DB::table('commerciaux_collectes_sources')->insert($src);
+        $autreSource = ['id' => (string) Str::uuid(), 'url' => 'https://exemple.test/autre-page/' . Str::lower(Str::random(6))] + $src;
+        DB::table('commerciaux_collectes_sources')->insert($autreSource);
+        expect(DB::table('commerciaux_collectes_oppositions')->where('workspace_id', $ws)->count())->toBe(0);
+
+        $efface = 'https://efface.invalid/' . $c['id'];
+        DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['efface_le' => now(), 'nom' => null, 'telephone' => null, 'url' => $efface]);
+        DB::table('commerciaux_collectes_sources')->where('id', $src['id'])->update(['url' => 'https://efface.invalid/' . $src['id']]);
+        DB::table('commerciaux_collectes_sources')->where('id', $autreSource['id'])->update(['url' => 'https://efface.invalid/' . $autreSource['id']]);
+
+        $empreintes = DB::table('commerciaux_collectes_oppositions')->where('workspace_id', $ws)->pluck('empreinte', 'empreinte')->all();
+        expect($empreintes)->toHaveKey(ccoHash('+33100000060'))->toHaveKey(ccoHash($c['url']))->toHaveKey(ccoHash($autreSource['url']))
+            ->and(DB::table('commerciaux_collectes')->where('id', $c['id'])->value('oppose_le'))->toBeNull();
+        // Recollecte du même numéro ou de la même page : refusée.
+        expect(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->insert(ccoCommercial($ws, $site, ['telephone' => '+33100000060']))))->toBe('CC001', "{$mode} recollecte par téléphone")
+            ->and(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->insert(ccoCommercial($ws, $site, ['url' => $c['url']]))))->toBe('CC001', "{$mode} recollecte par url");
+    }
+});

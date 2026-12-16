@@ -18,8 +18,10 @@ use Illuminate\Support\Facades\DB;
  * - Opposition (`oppose_le`) : la fiche est mise à l'écart, ses données sont GARDÉES ; aucun effacement automatique, l'opposition ne se retire pas.
  *   Effacement (`efface_le`) : décision HUMAINE que le schéma rend seulement possible. Une fois posé, les gardes laissent mettre à NULL
  *   nom, telephone, code_postal, region, region_methode, empreinte_page et remplacer `url` (fiche et sources) par 'https://efface.invalid/' || id ; rien d'autre.
- * - Opposition durable : registre d'empreintes sha256 (téléphone, url), ajout seul, alimenté par la garde dès qu'une fiche est opposée
- *   (donc avant tout effacement) ; `commerciaux_collectes_opposee()` le consulte avant insertion.
+ * - Opposition durable : registre d'empreintes sha256 (téléphone, url), ajout seul, alimenté par la garde dès qu'une fiche est opposée OU effacée
+ *   (donc avant tout effacement, avec ou sans opposition préalable). L'INSERT d'une fiche dont le téléphone ou l'url y figure est REFUSÉ
+ *   (SQLSTATE CC001, via `commerciaux_collectes_opposee()`) : l'ingestion devra attraper ce code et ignorer la page, sans réessai.
+ * - Fusion d'une fiche opposée : `fusionnee_dans` ne se pose et la ligne ne se supprime que si la survivante est opposée.
  * - Données fictives seulement dans le dépôt public (`exemple.test`, numéros fictifs).
  */
 return new class extends Migration
@@ -127,6 +129,10 @@ return new class extends Migration
                     IF NEW.efface_le IS NOT NULL THEN
                         RAISE EXCEPTION 'commerciaux_collectes : une fiche ne naît pas effacée';
                     END IF;
+                    -- Refus (SQLSTATE CC001) si le téléphone ou l'url a déjà fait l'objet d'une opposition ou d'un effacement : pas de recollecte.
+                    IF commerciaux_collectes_opposee(NEW.workspace_id, NEW.telephone, NEW.url) THEN
+                        RAISE EXCEPTION 'commerciaux_collectes : fiche refusée, téléphone ou url déjà opposé ou effacé' USING ERRCODE = 'CC001';
+                    END IF;
                     IF NEW.oppose_le IS NOT NULL THEN
                         PERFORM commerciaux_collectes_inscrire_opposition(NEW.workspace_id, NEW.telephone, NEW.url);
                     END IF;
@@ -140,8 +146,14 @@ return new class extends Migration
                         OR (OLD.efface_le IS NOT NULL AND NEW.efface_le IS DISTINCT FROM OLD.efface_le) THEN
                         RAISE EXCEPTION 'commerciaux_collectes : oppose_le et efface_le ne se retirent ni ne se modifient';
                     END IF;
+                    -- Fusion : une fiche opposée ne se rattache qu'à une survivante elle aussi opposée (sinon l'opposition se perdrait).
+                    IF NEW.fusionnee_dans IS NOT NULL AND NEW.fusionnee_dans IS DISTINCT FROM OLD.fusionnee_dans AND NEW.oppose_le IS NOT NULL
+                        AND NOT EXISTS (SELECT 1 FROM commerciaux_collectes c WHERE c.id = NEW.fusionnee_dans AND c.workspace_id = NEW.workspace_id AND c.oppose_le IS NOT NULL) THEN
+                        RAISE EXCEPTION 'commerciaux_collectes : une fiche opposée ne peut être fusionnée que dans une survivante opposée';
+                    END IF;
                     -- Opposition durable : l'empreinte est inscrite AVANT tout effacement (valeurs d'origine).
-                    IF NEW.oppose_le IS NOT NULL THEN
+                    -- Un effacement (efface_le) inscrit lui aussi les empreintes, même sans opposition préalable : pas de recollecte.
+                    IF OLD.efface_le IS NULL AND (NEW.oppose_le IS NOT NULL OR NEW.efface_le IS NOT NULL) THEN
                         PERFORM commerciaux_collectes_inscrire_opposition(OLD.workspace_id, OLD.telephone, OLD.url);
                     END IF;
                     -- Mise à NULL / remplacement d'url : seulement si efface_le est posé ; rien d'autre ne bouge alors.
@@ -172,6 +184,11 @@ return new class extends Migration
                 ) THEN
                     RAISE EXCEPTION 'commerciaux_collectes : suppression refusée hors fusion de doublons (fusionnee_dans vide ou survivante absente)';
                 END IF;
+                IF OLD.oppose_le IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM commerciaux_collectes c WHERE c.id = OLD.fusionnee_dans AND c.workspace_id = OLD.workspace_id AND c.oppose_le IS NOT NULL
+                ) THEN
+                    RAISE EXCEPTION 'commerciaux_collectes : une fiche opposée ne se supprime que si la survivante est opposée';
+                END IF;
                 IF NOT EXISTS (
                     SELECT 1 FROM commerciaux_collectes_sources t WHERE t.commercial_id = OLD.fusionnee_dans AND t.site_id = OLD.site_id AND t.url = OLD.url
                 ) OR EXISTS (
@@ -190,9 +207,7 @@ return new class extends Migration
                     AND (to_jsonb(NEW) - 'url') = (to_jsonb(OLD) - 'url')
                     AND EXISTS (SELECT 1 FROM commerciaux_collectes c WHERE c.id = OLD.commercial_id AND c.workspace_id = OLD.workspace_id AND c.efface_le IS NOT NULL) THEN
                     -- Effacement décidé sur la fiche : seule l'url de la source est remplacée (l'empreinte d'opposition est gardée avant).
-                    IF EXISTS (SELECT 1 FROM commerciaux_collectes c WHERE c.id = OLD.commercial_id AND c.workspace_id = OLD.workspace_id AND c.oppose_le IS NOT NULL) THEN
-                        PERFORM commerciaux_collectes_inscrire_opposition(OLD.workspace_id, NULL, OLD.url);
-                    END IF;
+                    PERFORM commerciaux_collectes_inscrire_opposition(OLD.workspace_id, NULL, OLD.url);
                     RETURN NEW;
                 END IF;
                 IF TG_OP = 'DELETE' AND NOT EXISTS (

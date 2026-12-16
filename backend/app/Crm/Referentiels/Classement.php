@@ -388,7 +388,7 @@ final class Classement
         if ($depuisNaf !== Taxonomy::SECTEUR_NON_CLASSE) {
             return $depuisNaf;
         }
-        if ($actuel !== null && $actuel !== Taxonomy::SECTEUR_NON_CLASSE && array_key_exists($actuel, ReferentielSecteurs::liste(true))) {
+        if ($actuel !== null && $actuel !== Taxonomy::SECTEUR_NON_CLASSE && array_key_exists($actuel, ReferentielSecteurs::liste())) {
             return $actuel;
         }
 
@@ -420,10 +420,10 @@ final class Classement
         return trim($actuel) === '' ? null : $actuel;
     }
 
-    /** Les clés de secteur qu'un code NAF « muet » ne remplace pas, pour SQL. */
+    /** Les clés de secteur qu'un code NAF « muet » ne remplace pas, pour SQL (toutes, actives ou non). */
     public static function secteursConservables(): string
     {
-        return Taxonomy::sqlList(array_values(array_diff(array_keys(ReferentielSecteurs::liste(true)), [Taxonomy::SECTEUR_NON_CLASSE])));
+        return Taxonomy::sqlList(array_values(array_diff(array_keys(ReferentielSecteurs::liste()), [Taxonomy::SECTEUR_NON_CLASSE])));
     }
 
     private static function renseigne(?string $valeur): bool

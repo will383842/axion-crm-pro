@@ -5,6 +5,7 @@ use App\Crm\Referentiels\ReferentielSecteurs;
 use App\Models\User;
 use App\Models\Workspace;
 use Database\Seeders\PermissionsAndRolesSeeder;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -14,6 +15,11 @@ uses(TestCase::class, RefreshDatabase::class);
 
 beforeEach(function () {
     $this->seed(PermissionsAndRolesSeeder::class);
+    ReferentielSecteurs::reinitialiser();
+});
+
+afterEach(function () {
+    // La mémoire par processus ne doit pas fuir d'un test à l'autre.
     ReferentielSecteurs::reinitialiser();
 });
 
@@ -97,24 +103,68 @@ it('les filtres lisent la table : GET /secteurs ne rend que les actifs', functio
     expect($codes)->not->toContain('droit')->and($codes)->toContain('btp');
 });
 
-it('le classement lit la table : libellé renommé, secteur désactivé non conservé', function () {
+it('le classement lit la table : libellé renommé ; un secteur DÉSACTIVÉ reste conservé sur la fiche', function () {
     DB::table('referentiel_secteurs')->where('code', 'btp')->update(['libelle' => 'Construction']);
     DB::table('referentiel_secteurs')->where('code', 'droit')->update(['actif' => false]);
     ReferentielSecteurs::reinitialiser();
 
     expect(Classement::libelleSecteur('btp'))->toBe('Construction');
-    expect(Classement::secteurRetenu('non_classe', 'droit'))->toBe('non_classe');
+    // Désactiver n'efface JAMAIS le secteur d'une fiche : tous les codes comptent, actifs ou non.
+    expect(Classement::secteurRetenu('non_classe', 'droit'))->toBe('droit');
     expect(Classement::secteurRetenu('non_classe', 'btp'))->toBe('btp');
-    expect(Classement::secteursConservables())->not->toContain("'droit'")->and(Classement::secteursConservables())->toContain("'btp'");
+    expect(Classement::secteurRetenu('non_classe', 'inconnu_du_referentiel'))->toBe('non_classe');
+    expect(Classement::secteursConservables())->toContain("'droit'")->and(Classement::secteursConservables())->toContain("'btp'");
+    // 'actif' ne sert qu'aux filtres et aux nouvelles saisies.
+    expect(ReferentielSecteurs::liste(true))->not->toHaveKey('droit');
 });
 
-it('table illisible : repli sur la constante, jamais une liste vide', function () {
-    DB::statement('ALTER TABLE referentiel_secteurs RENAME TO referentiel_secteurs_cache');
+it('table illisible : repli sur la constante, jamais une liste vide, et la transaction reste saine', function () {
+    // Panne simulée sans toucher au schéma : la table sort du chemin de recherche (transaction du test conservée).
+    $chemin = (string) DB::selectOne('SHOW search_path')->search_path;
+    DB::statement('SET LOCAL search_path TO pg_catalog');
     ReferentielSecteurs::reinitialiser();
 
-    expect(ReferentielSecteurs::liste())->toHaveKey('btp');
+    try {
+        expect(ReferentielSecteurs::liste())->toHaveKey('btp');
+    } finally {
+        DB::statement("SET LOCAL search_path TO {$chemin}");
+    }
 
-    DB::statement('ALTER TABLE referentiel_secteurs_cache RENAME TO referentiel_secteurs');
+    // Pas de 25P02 : la transaction est toujours utilisable, et la table revient dès qu'elle est lisible.
+    expect(DB::table('referentiel_secteurs')->count())->toBeGreaterThan(0);
+    ReferentielSecteurs::reinitialiser();
+    expect(ReferentielSecteurs::liste())->toHaveKey('btp');
+});
+
+it('actif: null est refusé (422) et ne désactive rien', function () {
+    $owner = compteSecteursV205b('owner');
+
+    $this->actingAs($owner)->putJson('/api/v1/reglages/secteurs/btp', ['actif' => null])->assertUnprocessable();
+
+    expect((bool) DB::table('referentiel_secteurs')->where('code', 'btp')->value('actif'))->toBeTrue();
+});
+
+it('un ajout simultané (conflit d unicité à l insertion) rend 422 et non 500', function () {
+    $owner = compteSecteursV205b('owner');
+    $avant = DB::table('referentiel_secteurs')->count();
+    // Simule le concurrent qui a pris le code ou l'ordre entre notre lecture et notre insertion.
+    DB::unprepared(<<<'SQL'
+        CREATE FUNCTION secteurs_test_conflit() RETURNS trigger AS $f$
+        BEGIN RAISE EXCEPTION 'conflit simulé' USING ERRCODE = '23505'; END $f$ LANGUAGE plpgsql;
+        CREATE TRIGGER secteurs_test_conflit BEFORE INSERT ON referentiel_secteurs FOR EACH ROW EXECUTE FUNCTION secteurs_test_conflit();
+        SQL);
+
+    $this->actingAs($owner)->postJson('/api/v1/reglages/secteurs', ['libelle' => 'Spatial'])->assertUnprocessable();
+
+    expect(DB::table('referentiel_secteurs')->count())->toBe($avant);
+});
+
+it('la base refuse de changer un code ou de désactiver non_classe, même hors de l écran', function () {
+    expect(fn () => DB::table('referentiel_secteurs')->where('code', 'btp')->update(['code' => 'batiment']))->toThrow(QueryException::class);
+});
+
+it('la base refuse de désactiver non_classe', function () {
+    expect(fn () => DB::table('referentiel_secteurs')->where('code', 'non_classe')->update(['actif' => false]))->toThrow(QueryException::class);
 });
 
 it('le rôle applicatif peut lire, ajouter et modifier, mais jamais supprimer', function () {

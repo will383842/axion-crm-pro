@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Crm\Referentiels\ReferentielSecteurs;
 use App\Crm\Taxonomy;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -47,12 +48,19 @@ class SecteursController extends ApiController
             return response()->json(['message' => 'Libellé inutilisable.', 'errors' => ['libelle' => ['Libellé inutilisable.']]], 422);
         }
 
-        DB::table('referentiel_secteurs')->insert([
-            'code' => $code,
-            'libelle' => $libelle,
-            'actif' => true,
-            'ordre' => (int) DB::table('referentiel_secteurs')->max('ordre') + 1,
-        ]);
+        try {
+            // Point de sauvegarde : un ajout simultané (code ou ordre déjà pris) ne casse pas la transaction.
+            DB::transaction(fn () => DB::table('referentiel_secteurs')->insert([
+                'code' => $code,
+                'libelle' => $libelle,
+                'actif' => true,
+                'ordre' => (int) DB::table('referentiel_secteurs')->max('ordre') + 1,
+            ]));
+        } catch (UniqueConstraintViolationException) {
+            $m = 'Un ajout simultané a pris cette place : réessayez.';
+
+            return response()->json(['message' => $m, 'errors' => ['libelle' => [$m]]], 422);
+        }
         ReferentielSecteurs::reinitialiser();
 
         return $this->ok(['code' => $code, 'libelle' => $libelle, 'actif' => true], 201);
@@ -75,7 +83,9 @@ class SecteursController extends ApiController
             $maj['libelle'] = $libelle;
         }
         if ($r->has('actif')) {
-            $actif = filter_var($r->input('actif'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            // `null` n'est pas « faux » : filter_var le lirait comme false et désactiverait le secteur.
+            $brut = $r->input('actif');
+            $actif = $brut === null ? null : filter_var($brut, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
             if ($actif === null || ($actif === false && $code === Taxonomy::SECTEUR_NON_CLASSE)) {
                 $m = $actif === null ? 'Valeur invalide.' : '« Non classé » reste toujours actif : c’est le repli du classement.';
 

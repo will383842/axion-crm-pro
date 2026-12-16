@@ -3,6 +3,7 @@
 namespace App\Services\Legal;
 
 use App\Crm\Identite\CleDePersonne;
+use App\Crm\Presse\LecturePageAccueil;
 use App\Models\Company;
 use App\Services\Email\EmailConfidenceService;
 use App\Services\Email\MxEmailValidator;
@@ -110,7 +111,27 @@ class MentionsLegalesScraperService
 
     public function __construct(
         private readonly ?MxEmailValidator $emailValidator = null,
+        private ?LecturePageAccueil $lecteur = null,
     ) {}
+
+    /**
+     * Le lecteur honnête (robots.txt, délai, garde SSRF). Par défaut : 1 s entre
+     * deux requêtes ; l'attente n'est vécue qu'en production et en préproduction
+     * (comme le délai de `fetch()`), l'horloge étant injectable en test.
+     */
+    private function lecteur(): LecturePageAccueil
+    {
+        return $this->lecteur ??= new LecturePageAccueil(
+            concurrence: 1,
+            timeout: self::HTTP_TIMEOUT_SECONDS,
+            delaiMs: 1000,
+            dormir: static function (int $ms): void {
+                if ($ms > 0 && app()->environment('production', 'staging')) {
+                    usleep($ms * 1000);
+                }
+            },
+        );
+    }
 
     /**
      * Scrape le site et capture TOUS les emails + téléphones.
@@ -296,54 +317,31 @@ class MentionsLegalesScraperService
         }
 
         $paths = array_slice(self::PATHS, 0, 8);
+        $urls = array_map(static fn (string $path): string => $base . $path, $paths);
 
+        // V1-19 — lecture HONNÊTE : robots.txt du site lu d'abord (une page
+        // interdite n'est jamais demandée, un site qui interdit tout n'est
+        // touché que par robots.txt), une page à la fois par site avec au moins
+        // 1 s d'attente (ou le Crawl-delay du site), garde SSRF et redirections
+        // revérifiées. Une page en erreur ou illisible est simplement ignorée.
         try {
-            $responses = Http::pool(function ($pool) use ($base, $paths) {
-                $out = [];
-                foreach ($paths as $i => $path) {
-                    $ua = self::USER_AGENTS[array_rand(self::USER_AGENTS)];
-                    $out[] = $pool->as((string) $i)
-                        ->timeout(self::HTTP_TIMEOUT_SECONDS)
-                        ->connectTimeout(self::HTTP_CONNECT_TIMEOUT)
-                        // C19-003 : le contrôle ci-dessus ne vaut que pour l'URL
-                        // de DÉPART. Sans ceci, un site public répondant
-                        // `302 Location: http://169.254.169.254/…` faisait
-                        // suivre le backend jusqu'aux métadonnées (5 sauts
-                        // autorisés par défaut). Chaque saut est re-vérifié.
-                        ->withOptions(SsrfGuard::redirectOptions())
-                        ->withHeaders([
-                            'User-Agent' => $ua,
-                            'Accept' => 'text/html,application/xhtml+xml',
-                        ])
-                        ->get($base . $path);
-                }
-
-                return $out;
-            });
+            $lues = $this->lecteur()->lire($urls, true);
         } catch (\Throwable $e) {
             if (class_exists(Hub::class)) {
                 \Sentry\captureException($e);
             }
-            Log::debug('MentionsLegales pool failed', ['website' => $website, 'error' => $e->getMessage()]);
+            Log::debug('MentionsLegales lecture failed', ['website' => $website, 'error' => $e->getMessage()]);
 
             return null;
         }
 
         $accumulated = '';
         foreach ($paths as $i => $path) {
-            $resp = $responses[(string) $i] ?? null;
-            // Une réponse absente OU une exception de connexion = ignorée.
-            if (! $resp || $resp instanceof \Throwable) {
+            $lue = $lues[$urls[$i]] ?? null;
+            if (! is_array($lue) || ($lue['statut'] ?? null) !== LecturePageAccueil::STATUT_LU) {
                 continue;
             }
-            try {
-                if (! $resp->successful()) {
-                    continue;
-                }
-                $body = (string) $resp->body();
-            } catch (\Throwable $e) {
-                continue; // réponse illisible → ignore
-            }
+            $body = (string) ($lue['corps'] ?? '');
             if (strlen(strip_tags($body)) < self::MIN_BODY_LENGTH) {
                 continue;
             }

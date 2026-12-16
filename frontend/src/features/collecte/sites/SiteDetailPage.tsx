@@ -59,6 +59,7 @@ function OngletRecette({ id }: { id: string }) {
     mutationFn: (def: unknown) => importerRecette(id, def),
     onSuccess: () => { setTexte(''); void qc.invalidateQueries({ queryKey: ['collecte-recette', id] }); void qc.invalidateQueries({ queryKey: ['collecte-versions', id] }); },
   });
+  const erreursImport = (import_.error as { response?: { data?: { erreurs?: Record<string, string> } } } | null)?.response?.data?.erreurs;
   const importer = () => {
     try {
       const def: unknown = JSON.parse(texte);
@@ -85,7 +86,7 @@ function OngletRecette({ id }: { id: string }) {
         <label className="block text-sm font-medium text-slate-800" htmlFor="import-recette">Importer une recette (texte collé)</label>
         <textarea id="import-recette" className="h-32 w-full rounded-lg border border-slate-300 p-2 font-mono text-xs" value={texte} onChange={(e) => setTexte(e.target.value)} />
         {erreurJson ? <p role="alert" className="text-sm text-rose-700">{erreurJson}</p> : null}
-        {import_.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(import_.error) ?? 'L’import a échoué.'}</p> : null}
+        {erreursImport ? <ul role="alert" className="text-sm text-rose-700">{Object.entries(erreursImport).map(([c, m]) => <li key={c}>{c} : {m}</li>)}</ul> : import_.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(import_.error) ?? 'L’import a échoué.'}</p> : null}
         {import_.isSuccess ? <p role="status" className="text-sm text-emerald-800">Recette importée : une nouvelle version est créée.</p> : null}
         <Button disabled={texte.trim() === '' || !droits.regler} loading={import_.isPending} onClick={importer}>Importer</Button>
         {droits.motif('scraping.config', droits.regler) ? <p className="text-xs text-slate-600">{droits.motif('scraping.config', droits.regler)}</p> : null}

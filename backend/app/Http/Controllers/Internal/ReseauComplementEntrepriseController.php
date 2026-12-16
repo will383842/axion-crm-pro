@@ -40,7 +40,7 @@ class ReseauComplementEntrepriseController extends Controller
             'complements' => ['required', 'array', 'min:1', 'max:' . count(ReseauComplementIngest::TYPES)],
             'complements.*' => ['array'],
             'complements.*.type' => ['required', 'string', 'in:' . implode(',', array_keys(ReseauComplementIngest::TYPES))],
-            'complements.*.valeur' => ['required', 'string', 'min:1', 'max:100'],
+            'complements.*.valeur' => ['required', 'string', 'min:1', 'max:200'],
         ]);
         $complements = is_array($d['complements'] ?? null) ? $d['complements'] : [];
         $inconnues = array_diff(array_keys($d), ['apporteur_ref', 'complement_ref', 'emis_le', 'siret', 'siren', 'complements']);
@@ -50,10 +50,18 @@ class ReseauComplementEntrepriseController extends Controller
             }
         }
         $types = array_column(array_filter($complements, 'is_array'), 'type');
+        $formatInvalide = false;
+        foreach ($complements as $c) {
+            if (is_array($c) && is_string($c['type'] ?? null) && is_string($c['valeur'] ?? null)
+                && isset(ReseauComplementIngest::FORMATS[$c['type']])
+                && preg_match(ReseauComplementIngest::FORMATS[$c['type']], $c['valeur']) !== 1) {
+                $formatInvalide = true;
+            }
+        }
         $doublon = count($types) !== count(array_unique($types));
         $sirenSiret = ($d['siret'] ?? null) === null && ($d['siren'] ?? null) === null
             || (($d['siret'] ?? null) !== null && ($d['siren'] ?? null) !== null && substr((string) $d['siret'], 0, 9) !== $d['siren']);
-        if ($v->fails() || $inconnues !== [] || $doublon || $sirenSiret) {
+        if ($v->fails() || $formatInvalide || $inconnues !== [] || $doublon || $sirenSiret) {
             return response()->json(['erreur' => 'corps_invalide'], 422);
         }
         try {

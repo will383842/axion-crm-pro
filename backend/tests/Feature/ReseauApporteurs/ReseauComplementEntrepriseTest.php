@@ -5,6 +5,8 @@
  * Données fictives seulement. Drapeau fermé = 503 ; jamais d'écrasement ; type inconnu = 422 ; aucune personne.
  */
 
+use App\Crm\Taxonomy;
+use App\Http\Middleware\VerificateurCanalPartners;
 use App\Providers\CanalPartnersServiceProvider;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -116,9 +118,9 @@ test('V3-08a sans signature : 401', function () {
 });
 
 test('V3-08a valeur manuelle intacte : un complément différent devient une proposition « apporteur »', function () {
-    cplEntreprise(['phone' => '0499999999', 'field_origins' => json_encode(['phone' => \App\Crm\Taxonomy::FIELD_ORIGIN_MANUELLE])]);
+    cplEntreprise(['phone' => '0499999999', 'field_origins' => json_encode(['phone' => Taxonomy::FIELD_ORIGIN_MANUELLE])]);
 
-    cplAppel(cplCorps())->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:1_proposee');
+    cplAppel(cplCorps())->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:0_rempli_1_proposee');
 
     expect(DB::table('companies')->value('phone'))->toBe('0499999999');
     $p = DB::table('propositions_champs')->first();
@@ -166,6 +168,62 @@ test('V3-08a un type valide mais valeur vide ou trop longue : 422', function () 
     cplAppel(cplCorps(['complements' => []]))->assertStatus(422);
 });
 
+test('V3-08a valeur hors borne du type : 422 (jamais 500) pour chaque type', function (string $type, string $valeur) {
+    cplEntreprise();
+    cplAppel(cplCorps(['complements' => [['type' => $type, 'valeur' => $valeur]]]))->assertStatus(422);
+    expect(DB::table('propositions_champs')->count())->toBe(0)->and(DB::table('companies')->value('phone'))->toBeNull();
+})->with([
+    'téléphone 41 car.' => ['telephone', str_repeat('1', 41)],
+    'code postal 11 car.' => ['code_postal', '12345678901'],
+    'code postal pas 5 chiffres' => ['code_postal', '7500A'],
+    'ville 101 car.' => ['ville', str_repeat('v', 101)],
+    'adresse 201 car.' => ['adresse', str_repeat('a', 201)],
+    'page LinkedIn javascript:' => ['page_linkedin', 'javascript:alert(1)'],
+    'page LinkedIn http' => ['page_linkedin', 'http://www.linkedin.com/company/exemple-sa'],
+    'page LinkedIn autre domaine' => ['page_linkedin', 'https://exemple.test/company/exemple-sa'],
+    'page LinkedIn domaine piégé' => ['page_linkedin', 'https://www.linkedin.com.exemple.test/company/x'],
+    'page LinkedIn profil de personne' => ['page_linkedin', 'https://www.linkedin.com/in/exemple'],
+]);
+
+test('V3-08a valeurs aux bornes : acceptées et écrites', function () {
+    cplEntreprise();
+    cplAppel(cplCorps(['complements' => [
+        ['type' => 'telephone', 'valeur' => str_repeat('1', 40)],
+        ['type' => 'code_postal', 'valeur' => '75001'],
+        ['type' => 'page_linkedin', 'valeur' => 'https://www.linkedin.com/company/exemple-sa'],
+    ]]))->assertOk();
+    expect(DB::table('companies')->value('postcode'))->toBe('75001')
+        ->and(DB::table('companies')->value('linkedin_url'))->toBe('https://www.linkedin.com/company/exemple-sa');
+});
+
+test('V3-08a SIRET fourni mais inconnu : jamais rabattu sur un autre établissement du même SIREN', function () {
+    $autre = cplEntreprise(['siret' => '12345678900099']);
+    cplAppel(cplCorps(['siret' => '12345678900012', 'complements' => [['type' => 'adresse', 'valeur' => '1 rue Fictive']]]))
+        ->assertOk()->assertJsonPath('resultat', 'entreprise_inconnue');
+    expect(DB::table('companies')->where('id', $autre)->value('address'))->toBeNull()->and(DB::table('propositions_champs')->count())->toBe(0);
+});
+
+test('V3-08a SIRET fourni et identique : la fiche est complétée', function () {
+    $cible = cplEntreprise(['siret' => '12345678900012']);
+    cplAppel(cplCorps(['siret' => '12345678900012', 'complements' => [['type' => 'ville', 'valeur' => 'Paris']]]))
+        ->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:1_rempli_0_proposee');
+    expect(DB::table('companies')->where('id', $cible)->value('city'))->toBe('Paris');
+});
+
+test('V3-08a SIREN seul : la fiche du SIREN est complétée (un seul SIREN par espace)', function () {
+    $fiche = cplEntreprise(['siret' => '12345678900099']);
+    cplAppel(cplCorps(['complements' => [['type' => 'ville', 'valeur' => 'Paris']]]))->assertOk();
+    expect(DB::table('companies')->where('id', $fiche)->value('city'))->toBe('Paris');
+});
+
+test('V3-08a le résultat compte aussi les champs remplis', function () {
+    cplEntreprise(['city' => 'Lyon']);
+    cplAppel(cplCorps(['complements' => [
+        ['type' => 'telephone', 'valeur' => '0102030405'],
+        ['type' => 'ville', 'valeur' => 'Paris'],
+    ]]))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:1_rempli_1_proposee');
+});
+
 test('V3-08a entreprise inconnue : aucune fiche n’est créée', function () {
     cplAppel(cplCorps())->assertOk()->assertJsonPath('resultat', 'entreprise_inconnue');
     expect(DB::table('companies')->count())->toBe(0)->and(DB::table('propositions_champs')->count())->toBe(0);
@@ -194,5 +252,5 @@ test('V3-08a SIRET et SIREN incohérents, ou aucun des deux : 422', function () 
 test('V3-08a la route du canal est enregistrée en POST, signée', function () {
     $route = collect(Route::getRoutes()->getRoutes())->first(fn ($r) => $r->uri() === 'api/internal/partners/v1/reseau-complement-entreprise');
     expect($route)->not->toBeNull()->and($route->methods())->toBe(['POST'])
-        ->and($route->gatherMiddleware())->toContain(\App\Http\Middleware\VerificateurCanalPartners::class);
+        ->and($route->gatherMiddleware())->toContain(VerificateurCanalPartners::class);
 });

@@ -7,6 +7,7 @@ use App\Crm\FichesProtegees;
 use App\Socle\Espace\FonctionsEspace;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 
@@ -163,7 +164,7 @@ final class Segments
      *
      * @var list<string>
      */
-    public const CANAUX_CRITERE = ['email', 'sms', 'appel'];
+    public const CANAUX_CRITERE = OppositionParCanal::CANAUX;
 
     /** Canaux préparés seulement (rien ne part par eux). @var list<string> */
     public const CANAUX_PREPARES = ['sms'];
@@ -186,7 +187,7 @@ final class Segments
     /**
      * Parmi ces fiches, celles qui peuvent figurer dans un segment de contacts pour ce canal. Lecture seule, FERMÉ en cas de doute.
      * Exclues : fiche inconnue ou d'un autre espace, effacée, opposée, fusionnée dans une autre ; canal absent de `canaux_disponibles` ;
-     * canal opposé AUJOURD'HUI (registre, opt_out, oppositions de la fiche) : `canaux_disponibles` est une liste dérivée, périmée
+     * canal opposé AUJOURD'HUI (registre, opt_out, liste de suppression, registre manuel par adresse, oppositions de la fiche ; e-mail : par empreinte seulement, domaine et organisation relus à l'envoi) : `canaux_disponibles` est une liste dérivée, périmée
      * dès qu'une opposition arrive ailleurs, elle ne suffit donc jamais (ADR « canaux_disponibles ne suffit jamais »).
      *
      * @param  list<string>  $ids
@@ -198,7 +199,12 @@ final class Segments
         if ($ids === []) {
             return [];
         }
-        $fiches = DB::table('commerciaux_collectes')->where('workspace_id', $espaceId)->whereIn('id', $ids)
+        // Fermé en cas de doute : un identifiant qui n'est pas un UUID n'est jamais une fiche (et ne doit pas faire lever 22P02).
+        $valides = array_values(array_filter($ids, static fn ($id): bool => is_string($id) && Str::isUuid($id)));
+        if ($valides === []) {
+            return [];
+        }
+        $fiches = DB::table('commerciaux_collectes')->where('workspace_id', $espaceId)->whereIn('id', $valides)
             ->get(['id', 'telephone', 'email_empreinte', 'canaux_disponibles', 'oppose_le', 'efface_le', 'fusionnee_dans'])->keyBy('id');
         $opposition = new OppositionParCanal;
         $retenues = [];
@@ -214,7 +220,7 @@ final class Segments
                 continue;
             }
             if ($canal === 'email' && is_string($f->email_empreinte) && $f->email_empreinte !== ''
-                && (bool) DB::selectOne('SELECT commerciaux_collectes_opposee(?::uuid, NULL, NULL, ?) AS o', [$espaceId, $f->email_empreinte])->o) {
+                && self::emailOpposeParEmpreinte($espaceId, $f->email_empreinte)) {
                 continue;
             }
             $retenues[] = $id;
@@ -234,6 +240,22 @@ final class Segments
         if ($refusees !== []) {
             throw ValidationException::withMessages(['contacts' => count($refusees) . ' fiche(s) opposée(s), effacée(s) ou sans ce canal : segment refusé.']);
         }
+    }
+
+    /**
+     * Opposition e-mail relue PAR EMPREINTE (sha256 de l'adresse normalisée, même format partout) : registre durable V2-01, opt_out,
+     * liste de suppression, registre manuel (portée « adresse »). Limite : l'adresse en clair n'est pas stockée, donc les portées
+     * « domaine » et « organisation » du registre manuel ne sont pas relues ici ; l'envoi les revérifie (`peutContacter`).
+     */
+    private static function emailOpposeParEmpreinte(string $espaceId, string $empreinte): bool
+    {
+        if ((bool) DB::selectOne('SELECT commerciaux_collectes_opposee(?::uuid, NULL, NULL, ?) AS o', [$espaceId, $empreinte])->o) {
+            return true;
+        }
+
+        return DB::table('opt_out')->where('scope', 'business')->where('email_hash', $empreinte)->exists()
+            || DB::table('email_suppressions')->where('scope', 'business')->where('email_hash', $empreinte)->exists()
+            || DB::table('envoi_oppositions_registre')->where('workspace_id', $espaceId)->where('portee', 'adresse')->where('empreinte', $empreinte)->exists();
     }
 
     /** @return list<string> */

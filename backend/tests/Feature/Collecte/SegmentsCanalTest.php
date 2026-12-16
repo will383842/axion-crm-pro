@@ -2,7 +2,9 @@
 
 use App\Crm\Campagnes\Segments;
 use App\Crm\Collecte\OppositionParCanal;
+use App\Support\ListeSuppression;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -111,4 +113,64 @@ test('refuserSiOpposes laisse passer un segment propre et ne supprime rien', fun
     Segments::refuserSiOpposes($ws, 'sms', [$id]);
 
     expect(DB::table('commerciaux_collectes')->count())->toBe($avant);
+});
+
+function sgcFicheEmail(string $ws, string $site, string $adresse): string
+{
+    return sgcFiche($ws, $site, ['email_empreinte' => hash('sha256', mb_strtolower(trim($adresse)))]);
+}
+
+test('email : une adresse en opt_out (empreinte) est exclue du segment, même si canaux_disponibles la liste encore', function () {
+    [$ws, $site] = sgcEspace();
+    $ok = sgcFicheEmail($ws, $site, 'ok@exemple.test');
+    $optOut = sgcFicheEmail($ws, $site, 'optout@exemple.test');
+    expect((string) DB::table('commerciaux_collectes')->where('id', $optOut)->value('canaux_disponibles'))->toContain('email');
+
+    DB::table('opt_out')->insert(['scope' => 'business', 'email_hash' => hash('sha256', 'optout@exemple.test'), 'source' => 'test', 'created_at' => now()]);
+
+    expect(Segments::contactsEligibles($ws, 'email', [$ok, $optOut]))->toBe([$ok]);
+    expect(fn () => Segments::refuserSiOpposes($ws, 'email', [$ok, $optOut]))->toThrow(ValidationException::class);
+});
+
+test('email : une adresse de la liste de suppression est exclue du segment', function () {
+    [$ws, $site] = sgcEspace();
+    $id = sgcFicheEmail($ws, $site, 'rebond@exemple.test');
+    ListeSuppression::inscrire('rebond@exemple.test', 'hard_bounce', 'test');
+
+    expect(Segments::contactsEligibles($ws, 'email', [$id]))->toBe([]);
+});
+
+test('email : une adresse au registre manuel (portée adresse) est exclue du segment', function () {
+    [$ws, $site] = sgcEspace();
+    $id = sgcFicheEmail($ws, $site, 'registre@exemple.test');
+    DB::table('envoi_oppositions_registre')->insert([
+        'workspace_id' => $ws, 'portee' => 'adresse', 'empreinte' => hash('sha256', 'registre@exemple.test'),
+        'valeur_chiffree' => Crypt::encryptString('registre@exemple.test'), 'motif' => 'demande', 'auteur' => 'test',
+    ]);
+
+    expect(Segments::contactsEligibles($ws, 'email', [$id]))->toBe([]);
+});
+
+test('email : limite assumée — un domaine au registre n\'est pas relu (l\'adresse en clair n\'est pas stockée), l\'envoi le revérifie', function () {
+    [$ws, $site] = sgcEspace();
+    $id = sgcFicheEmail($ws, $site, 'x@domaine-oppose.test');
+    DB::table('envoi_oppositions_registre')->insert([
+        'workspace_id' => $ws, 'portee' => 'domaine', 'empreinte' => hash('sha256', 'domaine-oppose.test'),
+        'valeur' => 'domaine-oppose.test', 'motif' => 'demande', 'auteur' => 'test',
+    ]);
+
+    // Documente la limite : seule l'empreinte de l'adresse est connue ici ; domaine et organisation se revérifient à l'envoi.
+    expect(Segments::contactsEligibles($ws, 'email', [$id]))->toBe([$id]);
+});
+
+test('identifiants qui ne sont pas des UUID : exclus, jamais une erreur SQL (fermé en cas de doute)', function () {
+    [$ws, $site] = sgcEspace();
+    $ok = sgcFiche($ws, $site, ['telephone' => '+33612345607']);
+
+    expect(Segments::contactsEligibles($ws, 'appel', ['pas-un-uuid', $ok, '', "1' OR '1'='1"]))->toBe([$ok]);
+    expect(fn () => Segments::refuserSiOpposes($ws, 'appel', [$ok, 'pas-un-uuid']))->toThrow(ValidationException::class);
+});
+
+test('la liste des canaux du critère est celle de OppositionParCanal (une seule source)', function () {
+    expect(Segments::CANAUX_CRITERE)->toBe(OppositionParCanal::CANAUX);
 });

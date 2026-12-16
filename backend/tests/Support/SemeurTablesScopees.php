@@ -52,7 +52,7 @@ final class SemeurTablesScopees
      *
      * @var list<string>
      */
-    public const APPEND_SEUL_AVEC_FK = ['envoi_injections_smtp', 'envoi_boites', 'envoi_oppositions', 'envoi_liens_desinscription', 'envoi_evenements', 'envoi_rattachements', 'envoi_reponses', 'envoi_reponses_classements', 'envoi_echecs_releve', 'envoi_messages_envoyes', 'envoi_chauffe_jours', 'envoi_pauses', 'envoi_inscriptions_evenements', 'envoi_feu_vert_preuves', 'envoi_temoins_journees', 'envoi_campagnes', 'envoi_campagnes_journal', 'envoi_campagne_codes', 'envoi_modeles', 'envoi_modele_versions', 'envoi_reputation_constats', 'envoi_temoins_acces', 'envoi_oppositions_registre', 'envoi_oppositions_linkedin', 'pl_prospects', 'pl_journal', 'pl_plafonds', 'pl_arret', 'collecte_sites', 'collecte_recettes', 'collecte_sites_journal', 'collecte_passages', 'commerciaux_collectes', 'commerciaux_collectes_sources', 'commerciaux_collectes_oppositions', 'commerciaux_collectes_historique', 'reseau_apporteurs', 'envoi_regles_alerte', 'envoi_alertes_reglees', 'envoi_identite_versions', 'envoi_tentatives', 'envoi_domaines_rappels_dmarc', 'envoi_sequences_gestes', 'envoi_essais_blanc', 'envoi_feu_vert_decisions', 'envoi_injections_locales', 'envoi_oppositions_imports', 'envoi_campagnes_materialisations', 'envoi_boites_acces_imap', 'envoi_retraits_demandes', 'envoi_kumo_injections', 'envoi_kumo_etat', 'envoi_kumo_5xx', 'envoi_ips',
+    public const APPEND_SEUL_AVEC_FK = ['envoi_injections_smtp', 'envoi_boites', 'envoi_oppositions', 'envoi_liens_desinscription', 'envoi_evenements', 'envoi_rattachements', 'envoi_reponses', 'envoi_reponses_classements', 'envoi_echecs_releve', 'envoi_messages_envoyes', 'envoi_chauffe_jours', 'envoi_pauses', 'envoi_inscriptions_evenements', 'envoi_feu_vert_preuves', 'envoi_temoins_journees', 'envoi_campagnes', 'envoi_campagnes_journal', 'envoi_campagne_codes', 'envoi_modeles', 'envoi_modele_versions', 'envoi_reputation_constats', 'envoi_temoins_acces', 'envoi_oppositions_registre', 'envoi_oppositions_linkedin', 'pl_prospects', 'pl_journal', 'pl_plafonds', 'pl_arret', 'collecte_sites', 'collecte_recettes', 'collecte_sites_journal', 'collecte_passages', 'commerciaux_collectes', 'commerciaux_collectes_sources', 'commerciaux_collectes_oppositions', 'commerciaux_collectes_historique', 'reseau_apporteurs', 'candidats_rapprochements', 'envoi_regles_alerte', 'envoi_alertes_reglees', 'envoi_identite_versions', 'envoi_tentatives', 'envoi_domaines_rappels_dmarc', 'envoi_sequences_gestes', 'envoi_essais_blanc', 'envoi_feu_vert_decisions', 'envoi_injections_locales', 'envoi_oppositions_imports', 'envoi_campagnes_materialisations', 'envoi_boites_acces_imap', 'envoi_retraits_demandes', 'envoi_kumo_injections', 'envoi_kumo_etat', 'envoi_kumo_5xx', 'envoi_ips',
         'envoi_attestations_serveur_reel',
         'envoi_boites_codes_ajout',
     ];
@@ -234,6 +234,8 @@ final class SemeurTablesScopees
         'collecte_sites_journal',
         // V2-20 : apporteurs sous contrat (jamais supprimés, FK workspaces) : APPEND_SEUL_AVEC_FK.
         'reseau_apporteurs',
+        // V2-35 : propositions de rapprochement de candidats (jamais supprimées, FK workspaces) : APPEND_SEUL_AVEC_FK.
+        'candidats_rapprochements',
         // V1-20 : journal commun des collectes, jamais purgé (ajout seul + FK workspaces) : APPEND_SEUL_AVEC_FK.
         'collecte_passages',
         // V2-01 : commerciaux collectés (FK site) puis leurs sources (FK commercial, site, passage) : APPEND_SEUL_AVEC_FK (DELETE gardé).
@@ -1009,6 +1011,11 @@ final class SemeurTablesScopees
             'par' => $user,
         ]);
         $idPassageCollecte = (string) Str::uuid();
+        $inserer('candidats_rapprochements', [
+            'candidat_reference_id' => $id['candidates'],
+            'candidat_doublon_id' => $insererAvecId('candidates', ['last_name' => 'ZZ Doublon ' . $marque, 'relation_type' => 'candidat_autre']),
+            'empreinte_email' => hash('sha256', 'zz-' . $marque),
+        ]);
         $inserer('reseau_apporteurs', [
             'reference_externe' => 'zz-ref-' . $marque,
             'type' => 'societe',

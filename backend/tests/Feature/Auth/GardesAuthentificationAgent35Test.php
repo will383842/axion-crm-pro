@@ -48,7 +48,7 @@ function utilisateurA35(string $email, string $mdp = 'CorrectPassword12345!', ?s
         'name' => 'A35',
     ]);
 
-    return User::create([
+    return accorderLectureEspace(User::create([
         'id' => (string) Str::uuid(),
         'email' => $email,
         'name' => 'A35',
@@ -57,7 +57,7 @@ function utilisateurA35(string $email, string $mdp = 'CorrectPassword12345!', ?s
         'first_login_completed_at' => $premierLoginFait ? now() : null,
         'totp_secret' => $totp,
         'totp_enabled_at' => $totp ? now() : null,
-    ]);
+    ]));
 }
 
 /**

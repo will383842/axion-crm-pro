@@ -65,10 +65,10 @@ beforeEach(function () {
 
 function sdsCompte(string $ws): User
 {
-    return User::create([
+    return accorderLectureEspace(User::create([
         'id' => (string) Str::uuid(), 'email' => 'sds-' . Str::random(8) . '@example.invalid', 'name' => 'ZZ santé',
         'password_hash' => Hash::make('PasswordTest12345!'), 'current_workspace_id' => $ws, 'first_login_completed_at' => now(),
-    ]);
+    ]));
 }
 
 /** Un espace avec `$n` fiches archivées « sans e-mail ». */

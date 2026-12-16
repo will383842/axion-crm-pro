@@ -65,7 +65,7 @@ final class RapprochementApporteur
      * @param  list<array<string, mixed>>  $fiches
      * @param  list<array<string, mixed>>  $contacts
      * @param  list<string>  $domainesPartages  domaines partagés (expert-comptable, domiciliation) à ne jamais rapprocher
-     * @return array{statut: string, action_proposee: ?string, candidats: list<array<string, mixed>>, contacts: list<array<string, mixed>>, creer_autorise: bool, tous_en_conflit: bool, empreinte: string}
+     * @return array{statut: string, action_proposee: ?string, candidats: list<array<string, mixed>>, contacts: list<array<string, mixed>>, creer_autorise: bool, fiche_protegee: bool, empreinte: string}
      */
     public static function evaluer(array $entrante, array $fiches, array $contacts = [], bool $opposee = false, array $domainesPartages = []): array
     {
@@ -131,7 +131,9 @@ final class RapprochementApporteur
             if ($siret !== null && $siretF === $siret) {
                 $trouves[] = self::candidat($f, self::MEME_SIRET, 1.0, 'certain');
             } elseif ($siren !== null && ($sirenF === $siren || ($siretF !== null && substr($siretF, 0, 9) === $siren))) {
-                $trouves[] = self::candidat($f, self::MEME_SIREN, 1.0, 'certain');
+                // Deux SIRET connus et différents = un AUTRE établissement du même SIREN : jamais certain (arbitrage humain).
+                $force = ($siret === null || $siretF === null) ? 'certain' : 'probable';
+                $trouves[] = self::candidat($f, self::MEME_SIREN, 1.0, $force);
             }
         }
         if ($trouves !== []) {
@@ -295,10 +297,10 @@ final class RapprochementApporteur
             'motif' => $motif, 'score' => $score, 'force' => $force, 'a_la_corbeille' => (bool) ($c['a_la_corbeille'] ?? false)];
     }
 
-    private static function resultat(string $statut, ?string $action, array $cand, array $contacts, bool $creer, bool $conflit): array
+    private static function resultat(string $statut, ?string $action, array $cand, array $contacts, bool $creer, bool $protegee): array
     {
         return ['statut' => $statut, 'action_proposee' => $action, 'candidats' => $cand, 'contacts' => $contacts,
-            'creer_autorise' => $creer, 'tous_en_conflit' => $conflit,
+            'creer_autorise' => $creer, 'fiche_protegee' => $protegee,
             'empreinte' => sha1((string) json_encode([$cand, $contacts]))];
     }
 }

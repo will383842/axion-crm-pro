@@ -115,7 +115,7 @@ test('corbeille, journaliste ou apporteur : a_arbitrer, créer désactivé pour 
 
 test('fiche protégée : mettre_a_jour avec tous les champs en conflit', function () {
     $r = R::evaluer(raEntrante(['siren' => RA_SIREN]), [raFiche(1, ['siren' => RA_SIREN, 'protegee' => true])]);
-    expect($r['action_proposee'])->toBe('mettre_a_jour')->and($r['tous_en_conflit'])->toBeTrue();
+    expect($r['action_proposee'])->toBe('mettre_a_jour')->and($r['fiche_protegee'])->toBeTrue();
 });
 
 test('opposition : rien n est mis en file, statut opposee, aucun candidat', function () {
@@ -168,4 +168,22 @@ test('aucun candidat → créer ; la classe ne touche pas à la base ni à la mi
     expect(R::evaluer(raEntrante(), [])['action_proposee'])->toBe('creer');
     $code = (string) file_get_contents(app_path('Crm/Ingest/RapprochementApporteur.php'));
     expect($code)->not->toMatch('/\bDB::|reseau_enrichissements|->table\(|Eloquent/');
+});
+
+test('autre établissement du même SIREN (deux SIRET connus et différents) : jamais certain, à arbitrer', function () {
+    $r = R::evaluer(
+        raEntrante(['siret' => raSiret(RA_SIREN, '0001')]),
+        [raFiche(1, ['siren' => RA_SIREN, 'siret' => raSiret(RA_SIREN, '0002')])],
+    );
+
+    expect($r['statut'])->toBe('a_arbitrer')
+        ->and($r['action_proposee'])->toBe('a_arbitrer')
+        ->and($r['candidats'])->toHaveCount(1)
+        ->and($r['candidats'][0]['force'])->toBe('probable');
+});
+
+test('SIREN commun avec un SIRET seulement d’un côté : reste certain', function () {
+    $r = R::evaluer(raEntrante(['siret' => raSiret(RA_SIREN, '0001')]), [raFiche(1, ['siren' => RA_SIREN])]);
+
+    expect($r['candidats'][0]['force'])->toBe('certain')->and($r['action_proposee'])->toBe('mettre_a_jour');
 });

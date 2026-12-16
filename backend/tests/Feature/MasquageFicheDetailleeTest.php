@@ -86,14 +86,14 @@ beforeEach(function () {
 
 function utilisateurFiche(string $workspaceId, ?string $role): User
 {
-    $u = User::create([
+    $u = accorderLectureEspace(User::create([
         'id' => (string) Str::uuid(),
         'email' => Str::uuid() . '@example.com',
         'name' => 'U',
         'password_hash' => Hash::make('PasswordTest12345!'),
         'current_workspace_id' => $workspaceId,
         'first_login_completed_at' => now(),
-    ]);
+    ]));
 
     if ($role !== null) {
         $u->assignRole($role);

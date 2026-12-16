@@ -1,6 +1,8 @@
 <?php
 
+use App\Models\User;
 use Illuminate\Support\Facades\Artisan;
+use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
 // Les 25 fichiers de `tests/Feature` déclarent eux-mêmes
@@ -97,4 +99,25 @@ function appelerSansAdresseEnArgument(string $commande, array $parametres, ?stri
         unset(app()['envoi.flux_entree']);
         fclose($flux);
     }
+}
+
+/**
+ * V1-10 — les lectures de l'API portent `permission:companies.view` (et
+ * `llm.view_usage` pour l'usage LLM). Les quatre rôles semés les portent ; un
+ * compte de test créé SANS rôle reçoit ici ces deux lectures, et rien d'autre
+ * (aucune écriture, aucune coordonnée en clair).
+ */
+function accorderLectureEspace(User $user): User
+{
+    if ($user->current_workspace_id === null) {
+        return $user;
+    }
+
+    setPermissionsTeamId($user->current_workspace_id);
+    foreach (['companies.view', 'llm.view_usage'] as $permission) {
+        Permission::findOrCreate($permission, 'web');
+    }
+    $user->givePermissionTo('companies.view', 'llm.view_usage');
+
+    return $user;
 }

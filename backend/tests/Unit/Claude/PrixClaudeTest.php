@@ -74,7 +74,9 @@ it('plafonne le total du chantier par la constante, la config ne peut que le bai
     expect(PrixClaude::PLAFOND_TOTAL_MICRO)->toBe(200_000_000)
         ->and(PrixClaude::plafondTotalMicro(null))->toBe(PrixClaude::PLAFOND_TOTAL_MICRO)
         ->and(PrixClaude::plafondTotalMicro(50.0))->toBe(50_000_000)
-        ->and(PrixClaude::plafondTotalMicro(9999.0))->toBe(PrixClaude::PLAFOND_TOTAL_MICRO);
+        ->and(PrixClaude::plafondTotalMicro(9999.0))->toBe(PrixClaude::PLAFOND_TOTAL_MICRO)
+        ->and(PrixClaude::plafondTotalMicro(0.0))->toBe(0)
+        ->and(PrixClaude::plafondTotalMicro(-1.0))->toBe(0);
 });
 
 it('a un plafond « recettes » séparé de 20 $ par mois, que seule la config du responsable relève', function () {

@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ListPlus } from 'lucide-react';
-import { Button } from '@/components/ui';
+import { Button, QueryErrorState } from '@/components/ui';
 import { ajouterALaListe, chargerListes, creerListe, messageServeur, resumerAjout } from './listes';
 
 const NOUVELLE = 'nouvelle';
@@ -48,6 +48,9 @@ export function AjouterAUneListe({
     onError: (e) => toast.error(messageServeur(e) ?? 'Ajout à la liste impossible.'),
   });
 
+  // Un sélecteur vide ne doit pas cacher l'échec de lecture des listes (V1-11).
+  const echec = listes.error !== null && listes.data === undefined;
+
   const nbFiches = companyIds.length + contactIds.length;
   const pret = nbFiches > 0 && (choix === NOUVELLE ? nom.trim() !== '' : choix !== '');
   const enCours = ajout.isPending;
@@ -68,6 +71,11 @@ export function AjouterAUneListe({
         ))}
         <option value={NOUVELLE}>+ Nouvelle liste…</option>
       </select>
+      {echec ? (
+        <div className="basis-full">
+          <QueryErrorState error={listes.error} contexte="vos listes manuelles" onRetry={() => void listes.refetch()} />
+        </div>
+      ) : null}
       {choix === NOUVELLE ? (
         <input
           type="text"

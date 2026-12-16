@@ -49,7 +49,7 @@ describe('Fil d’Ariane rendu', () => {
     chemin = '/collectes/0b9f3c1e-4c2a-4d7e-9a51-2f3b1c0d9e8f';
     render(<AutoBreadcrumbs />);
     const nav = screen.getByRole('navigation');
-    expect(within(nav).getByRole('link', { name: 'Collectes' })).toHaveAttribute('href', '/collectes');
+    expect(within(nav).getByRole('link', { name: 'Collectes d’entreprises' })).toHaveAttribute('href', '/collectes');
     expect(within(nav).getByText('Fiche')).toBeInTheDocument();
   });
 });

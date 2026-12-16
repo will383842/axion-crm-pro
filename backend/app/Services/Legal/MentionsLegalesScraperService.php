@@ -3,6 +3,7 @@
 namespace App\Services\Legal;
 
 use App\Crm\Identite\CleDePersonne;
+use App\Crm\Presse\LecturePageAccueil;
 use App\Models\Company;
 use App\Services\Email\EmailConfidenceService;
 use App\Services\Email\MxEmailValidator;
@@ -87,6 +88,9 @@ class MentionsLegalesScraperService
 
     private const MIN_BODY_LENGTH = 500;
 
+    /** Changements d'hôte suivis (chacun relu par robots.txt) au plus. */
+    private const SAUTS_AUTRE_SITE_MAX = 3;
+
     /**
      * Sprint H17 — Déduction du rôle d'une boîte « service » depuis le préfixe
      * (partie avant le @). Ordre significatif : Commercial avant Communication
@@ -110,7 +114,27 @@ class MentionsLegalesScraperService
 
     public function __construct(
         private readonly ?MxEmailValidator $emailValidator = null,
+        private ?LecturePageAccueil $lecteur = null,
     ) {}
+
+    /**
+     * Le lecteur honnête (robots.txt, délai, garde SSRF). Par défaut : 1 s entre
+     * deux requêtes ; l'attente n'est vécue qu'en production et en préproduction
+     * (comme le délai de `fetch()`), l'horloge étant injectable en test.
+     */
+    private function lecteur(): LecturePageAccueil
+    {
+        return $this->lecteur ??= new LecturePageAccueil(
+            concurrence: 1,
+            timeout: self::HTTP_TIMEOUT_SECONDS,
+            delaiMs: 1000,
+            dormir: static function (int $ms): void {
+                if ($ms > 0 && app()->environment('production', 'staging')) {
+                    usleep($ms * 1000);
+                }
+            },
+        );
+    }
 
     /**
      * Scrape le site et capture TOUS les emails + téléphones.
@@ -229,15 +253,16 @@ class MentionsLegalesScraperService
      * Téléphones lus sur le site, avec la part qui ne vient PAS d'une page de mentions
      * légales (là, le numéro est souvent celui de l'hébergeur ou de l'éditeur du site).
      * `null` = aucune page n'a répondu (panne réseau, site muet) : à distinguer de
-     * « pages lues, aucun numéro ».
+     * « pages lues, aucun numéro ». Un robots.txt qui interdit toutes les pages
+     * rend des listes vides (et non `null`) : la fiche n'est pas reprise sans fin.
      *
      * @return array{phones: list<string>, hors_mentions: list<string>}|null
      */
     public function harvestTelephones(string $website): ?array
     {
-        $body = $this->fetchAnyMentionsLegalesPage($website);
+        $body = $this->fetchAnyMentionsLegalesPage($website, $toutInterdit);
         if ($body === null) {
-            return null;
+            return $toutInterdit ? ['phones' => [], 'hors_mentions' => []] : null;
         }
         $hors = [];
         // Pages accumulées : `<!-- page: {chemin} -->` puis le corps de la page.
@@ -252,22 +277,23 @@ class MentionsLegalesScraperService
     }
 
     /**
-     * Sprint H-SPEED — Récupère EN PARALLÈLE (Http::pool) les 8 paths les plus
-     * utiles (contact + mentions-légales) en une seule salve concurrente, au lieu
-     * de la boucle séquentielle historique. On tape le site une seule fois par run
-     * (8 requêtes concurrentes, timeouts courts) → ~2-4x plus rapide par entreprise.
+     * Lit les 8 paths les plus utiles (contact + mentions-légales), UN À LA FOIS
+     * et dans l'ordre ; dès ~10 000 chars accumulés, les pages restantes ne sont
+     * pas demandées.
      *
-     * Fusionne tous les bodies utiles (concat des HTML) dans l'ORDRE des paths,
-     * chacun préfixé de `<!-- page: {path} -->`, jusqu'à ~10 000 chars. Le format
-     * accumulé reste IDENTIQUE à l'ancien (extractAll*() parsent le texte concaténé).
-     * Rotation User-Agent conservée (un UA par requête). Une réponse en erreur/
-     * exception du pool est simplement ignorée (pas de crash).
+     * Fusionne les bodies utiles, chacun préfixé de `<!-- page: {path} -->`
+     * (extractAll*() parsent le texte concaténé). Une page en erreur est
+     * simplement ignorée (pas de crash).
      *
      * Retourne le body accumulé, ou null si aucune page exploitable
-     * (≥ MIN_BODY_LENGTH octets de texte parsé).
+     * (≥ MIN_BODY_LENGTH octets de texte parsé). `$toutInterdit` passe à vrai si
+     * robots.txt a interdit chacune des pages.
+     *
+     * @param-out bool $toutInterdit
      */
-    private function fetchAnyMentionsLegalesPage(string $website): ?string
+    private function fetchAnyMentionsLegalesPage(string $website, ?bool &$toutInterdit = null): ?string
     {
+        $toutInterdit = false;
         $base = rtrim($website, '/');
 
         // ── C19-001 — LA GARDE SSRF, ENFIN BRANCHÉE ─────────────────────────
@@ -279,8 +305,8 @@ class MentionsLegalesScraperService
         // du réseau privé — et le corps était ensuite PARSÉ et PERSISTÉ en
         // fiches contact, donc exfiltré vers l'IHM.
         //
-        // Un contrôle sur `$base` couvre les 8 requêtes de la salve : elles
-        // partagent toutes le même hôte, seul le chemin change.
+        // Un contrôle sur `$base` couvre les 8 chemins (même hôte) ; chaque
+        // redirection est revérifiée par le lecteur.
         //
         // Note : une URL sans schéma (`acme.fr`) est refusée ici comme
         // `invalid_url`. Ce n'est pas une régression — Guzzle refusait déjà une
@@ -295,65 +321,64 @@ class MentionsLegalesScraperService
             return null;
         }
 
+        // V1-19 — lecture HONNÊTE : robots.txt du site lu d'abord (une page
+        // interdite n'est jamais demandée, un site qui interdit tout n'est
+        // touché que par robots.txt), une page à la fois par site avec au moins
+        // 1 s d'attente (ou le Crawl-delay du site), garde SSRF et redirections
+        // revérifiées. Une page en erreur ou illisible est simplement ignorée.
         $paths = array_slice(self::PATHS, 0, 8);
-
-        try {
-            $responses = Http::pool(function ($pool) use ($base, $paths) {
-                $out = [];
-                foreach ($paths as $i => $path) {
-                    $ua = self::USER_AGENTS[array_rand(self::USER_AGENTS)];
-                    $out[] = $pool->as((string) $i)
-                        ->timeout(self::HTTP_TIMEOUT_SECONDS)
-                        ->connectTimeout(self::HTTP_CONNECT_TIMEOUT)
-                        // C19-003 : le contrôle ci-dessus ne vaut que pour l'URL
-                        // de DÉPART. Sans ceci, un site public répondant
-                        // `302 Location: http://169.254.169.254/…` faisait
-                        // suivre le backend jusqu'aux métadonnées (5 sauts
-                        // autorisés par défaut). Chaque saut est re-vérifié.
-                        ->withOptions(SsrfGuard::redirectOptions())
-                        ->withHeaders([
-                            'User-Agent' => $ua,
-                            'Accept' => 'text/html,application/xhtml+xml',
-                        ])
-                        ->get($base . $path);
-                }
-
-                return $out;
-            });
-        } catch (\Throwable $e) {
-            if (class_exists(Hub::class)) {
-                \Sentry\captureException($e);
-            }
-            Log::debug('MentionsLegales pool failed', ['website' => $website, 'error' => $e->getMessage()]);
-
-            return null;
-        }
-
+        $interdites = 0;
         $accumulated = '';
-        foreach ($paths as $i => $path) {
-            $resp = $responses[(string) $i] ?? null;
-            // Une réponse absente OU une exception de connexion = ignorée.
-            if (! $resp || $resp instanceof \Throwable) {
+        foreach ($paths as $path) {
+            try {
+                $lue = $this->lireSuivi($base . $path);
+            } catch (\Throwable $e) {
+                if (class_exists(Hub::class)) {
+                    \Sentry\captureException($e);
+                }
+                Log::debug('MentionsLegales lecture failed', ['website' => $website, 'error' => $e->getMessage()]);
+
                 continue;
             }
-            try {
-                if (! $resp->successful()) {
-                    continue;
-                }
-                $body = (string) $resp->body();
-            } catch (\Throwable $e) {
-                continue; // réponse illisible → ignore
+            $statut = $lue['statut'];
+            if ($statut === LecturePageAccueil::STATUT_ROBOTS) {
+                $interdites++;
             }
+            if ($statut !== LecturePageAccueil::STATUT_LU) {
+                continue;
+            }
+            $body = (string) ($lue['corps'] ?? '');
             if (strlen(strip_tags($body)) < self::MIN_BODY_LENGTH) {
                 continue;
             }
             $accumulated .= "\n\n<!-- page: {$path} -->\n" . $body;
             if (strlen($accumulated) >= 10000) {
-                break; // assez de contenu accumulé pour parser
+                break; // assez de contenu : on ne demande plus rien au site
             }
         }
+        $toutInterdit = $interdites === count($paths);
 
         return $accumulated !== '' ? $accumulated : null;
+    }
+
+    /**
+     * Lit `$url` ; si elle mène à un AUTRE hôte, relit cet hôte par `lire()`
+     * (donc son robots.txt d'abord, puis le délai), comme
+     * `LecteurHonnete::lireSuivi`.
+     *
+     * @return array<string, mixed>
+     */
+    private function lireSuivi(string $url): array
+    {
+        for ($saut = 0; $saut <= self::SAUTS_AUTRE_SITE_MAX; $saut++) {
+            $lue = $this->lecteur()->lire([$url], true, false, true)[$url] ?? [];
+            if (($lue['statut'] ?? null) !== LecturePageAccueil::STATUT_AUTRE_SITE) {
+                return $lue;
+            }
+            $url = (string) ($lue['redirection'] ?? '');
+        }
+
+        return ['statut' => LecturePageAccueil::STATUT_ILLISIBLE];
     }
 
     /**

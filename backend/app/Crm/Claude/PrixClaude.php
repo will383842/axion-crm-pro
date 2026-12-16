@@ -101,11 +101,14 @@ final class PrixClaude
         ])['micro'];
     }
 
-    /** Le plafond total en micro-dollars : la config (en dollars) ne peut que baisser la constante. */
+    /** Le plafond total en micro-dollars : la config (en dollars) ne peut que baisser la constante ; 0 ou négatif = tout fermé. */
     public static function plafondTotalMicro(?float $configUsd): int
     {
-        if ($configUsd === null || $configUsd <= 0) {
+        if ($configUsd === null) {
             return self::PLAFOND_TOTAL_MICRO;
+        }
+        if ($configUsd <= 0) {
+            return 0;
         }
 
         return min(self::PLAFOND_TOTAL_MICRO, (int) round($configUsd * 1_000_000));

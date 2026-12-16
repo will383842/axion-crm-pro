@@ -723,6 +723,14 @@ final class Taxonomy
     //     garde (`ReferentielsFrontTest`) rougit s'il n'est pas à jour.
 
     /**
+     * Clientèle visée par un conseiller / une fiche. Liste FERMÉE : « mixte » et « inconnue » sont traitées
+     * comme B2C. Étendue par migration seulement.
+     *
+     * @var list<string>
+     */
+    public const CIBLES_CLIENTELE = ['b2b', 'b2c', 'mixte', 'inconnue'];
+
+    /**
      * Secteurs d'activité — `companies.sector_main`. Liste validée par Will le
      * 2026-09-28 (31 secteurs adossés aux 88 divisions de la NAF rév. 2, plus
      * deux clés réservées). L'ordre est celui de l'écran.
@@ -1076,6 +1084,45 @@ final class Taxonomy
      * @var list<string>
      */
     public const NAF_NOMENCLATURES = ['naf_rev2', 'naf_rev1', 'nap_1973', 'inconnue'];
+
+    /**
+     * Cible d'une organisation : à qui elle vend. Liste FERMÉE, étendue par
+     * migration seulement. Les secteurs n'en font pas partie.
+     *
+     * @var list<string>
+     */
+    public const CIBLES = ['b2b', 'b2c', 'mixte', 'inconnue'];
+
+    /**
+     * Qualité de la personne vis-à-vis de l'organisation. Liste FERMÉE.
+     *
+     * @var list<string>
+     */
+    public const QUALITES_PERSONNE = ['salarie', 'mandataire', 'dirigeant'];
+
+    /** Garde : renvoie la cible si elle est dans la liste, sinon refuse. */
+    public static function garderCible(string $valeur): string
+    {
+        return self::garder('cible', self::CIBLES, $valeur);
+    }
+
+    /** Garde : renvoie la qualité si elle est dans la liste, sinon refuse. */
+    public static function garderQualitePersonne(string $valeur): string
+    {
+        return self::garder('qualité de la personne', self::QUALITES_PERSONNE, $valeur);
+    }
+
+    /**
+     * @param  list<string>  $liste
+     */
+    private static function garder(string $nom, array $liste, string $valeur): string
+    {
+        if (! in_array($valeur, $liste, true)) {
+            throw new \InvalidArgumentException("Valeur hors liste fermée ({$nom}) : « {$valeur} ». Admis : " . implode(', ', $liste) . '.');
+        }
+
+        return $valeur;
+    }
 
     /**
      * Rend une liste utilisable dans un CHECK SQL : 'a', 'b', 'c'.

@@ -164,7 +164,7 @@ export function EffacementsDemandesPage() {
 
   return (
     <div>
-      <PageHeader surTitre="À traiter" title="Effacements demandés" subtitle="Les personnes qui ont demandé que leurs données soient effacées (hors simples « stop »)." />
+      <PageHeader surTitre="À traiter" title="Demandes des personnes" subtitle="Les personnes qui ont demandé que leurs données soient effacées (hors simples « stop »)." />
       <div role="note" className="mb-4 rounded-lg bg-sky-50 px-4 py-3 text-sm text-sky-900 ring-1 ring-sky-200 dark:bg-sky-950 dark:text-sky-100 dark:ring-sky-800">
         <strong>Rien n’est supprimé. Jamais.</strong> Un « stop » n’est pas une demande d’effacement : il coupe les envois et met la personne à l’écart, sans rien demander d’autre ; il n’apparaît pas dans cette liste. Quand une personne demande l’effacement, elle est mise à l’écart de tous les envois tout de suite : plus aucun message ne lui part. Ses données sont gardées (corbeille douce). Le propriétaire reçoit toujours une notification dans la cloche ; une alerte regroupée (cloche et e-mail) part en plus si les alertes sont allumées.
       </div>

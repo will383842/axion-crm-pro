@@ -12,7 +12,7 @@
  *  5. dans le menu, la pastille est sur la bonne entrée, et seulement là.
  */
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 
@@ -28,7 +28,10 @@ vi.mock('@tanstack/react-router', () => ({
     select({ location: { pathname: cheminCourant } }),
 }));
 
-vi.mock('@/lib/api', () => ({ api: { get: () => Promise.resolve({ data: {} }) } }));
+vi.mock('@/lib/api', async () => {
+  const { TOUS_LES_DROITS } = await import('../helpers/droits-menu');
+  return { api: { get: () => Promise.resolve({ data: { permissions: TOUS_LES_DROITS } }) } };
+});
 
 const { PastilleCompteur } = await import('@/features/a-traiter/PastilleCompteur');
 const {
@@ -41,6 +44,8 @@ const {
   libelleTotalATraiter,
   totalATraiterCrm,
 } = await import('@/features/a-traiter/compteurs');
+import { TOUS_LES_DROITS } from '../helpers/droits-menu';
+
 const { Sidebar } = await import('@/components/layout/Sidebar');
 const { CONSOLE_FEATURES_KEY } = await import('@/features/crm-console/useConsoleFeatures');
 
@@ -98,6 +103,7 @@ describe('Le menu', () => {
   function afficher(compteurs: { doublons: number | null; a_rattacher: number | null }) {
     cheminCourant = '/doublons';
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+    client.setQueryData(['auth', 'me'], { permissions: TOUS_LES_DROITS }); // V1-29 : menu filtré par droit, connus dès le premier rendu
     client.setQueryData(CONSOLE_FEATURES_KEY, { console_v2: true, universes: { business: true, vivier: false } });
     client.setQueryData(COMPTEURS_A_TRAITER_KEY, compteurs);
     return render(
@@ -150,6 +156,7 @@ describe('Section « À traiter » repliée (03/10/2026)', () => {
   ) {
     cheminCourant = chemin;
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+    client.setQueryData(['auth', 'me'], { permissions: TOUS_LES_DROITS }); // V1-29 : menu filtré par droit, connus dès le premier rendu
     client.setQueryData(CONSOLE_FEATURES_KEY, { console_v2: true, universes: { business: true, vivier: false } });
     client.setQueryData(COMPTEURS_A_TRAITER_KEY, compteurs);
     return render(
@@ -159,8 +166,10 @@ describe('Section « À traiter » repliée (03/10/2026)', () => {
     );
   }
 
+  // V1-28 : les sections sont ouvertes à l'arrivée ; on plie d'abord « À traiter » pour voir le total sur son titre.
   it('repliée : le titre porte le total (doublons + à rattacher)', () => {
     afficherAilleurs({ doublons: 275, a_rattacher: 3 });
+    fireEvent.click(screen.getByRole('button', { name: /À traiter/ }));
     const titre = screen.getByRole('button', { name: /À traiter/ });
     expect(titre).toHaveAttribute('aria-expanded', 'false');
     expect(within(titre).getByRole('img', { name: '278 éléments à traiter' })).toHaveTextContent('278');
@@ -168,6 +177,7 @@ describe('Section « À traiter » repliée (03/10/2026)', () => {
 
   it('repliée, un compteur inconnu est ignoré', () => {
     afficherAilleurs({ doublons: null, a_rattacher: 4 });
+    fireEvent.click(screen.getByRole('button', { name: /À traiter/ }));
     const titre = screen.getByRole('button', { name: /À traiter/ });
     expect(within(titre).getByRole('img', { name: '4 éléments à traiter' })).toBeInTheDocument();
   });

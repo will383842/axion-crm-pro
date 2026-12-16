@@ -6,7 +6,7 @@
   },
   "src/components/ui/GlobalSearch.tsx": {
     "@typescript-eslint/no-floating-promises": {
-      "count": 2
+      "count": 1
     }
   },
   "src/features/audiences/AudienceBuilderPage.tsx": {

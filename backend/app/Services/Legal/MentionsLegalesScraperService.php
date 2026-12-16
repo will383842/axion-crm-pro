@@ -288,6 +288,8 @@ class MentionsLegalesScraperService
      * Retourne le body accumulé, ou null si aucune page exploitable
      * (≥ MIN_BODY_LENGTH octets de texte parsé). `$toutInterdit` passe à vrai si
      * robots.txt a interdit chacune des pages.
+     *
+     * @param-out bool $toutInterdit
      */
     private function fetchAnyMentionsLegalesPage(string $website, ?bool &$toutInterdit = null): ?string
     {

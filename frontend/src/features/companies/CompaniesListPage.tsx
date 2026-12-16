@@ -22,7 +22,6 @@ import {
   versOptions,
   type ReferentielsGeo,
   CONFIANCE_EMAIL_OPTIONS,
-  COUNTRY_OPTIONS,
   ELIGIBILITE_OPTIONS,
   JOIGNABILITE_OPTIONS,
   NATURE_OPTIONS,
@@ -52,6 +51,7 @@ import { AjouterAUneListe } from "@/features/listes/AjouterAUneListe";
 import { ExporterLaSelection } from "./export/ExporterLaSelection";
 import { exportSelectionAnnonce } from "./export/exporterSelection";
 import { VuesSauvegardees } from "./vues/VuesSauvegardees";
+import { usePaysOptions } from "./pays";
 
 type Company = CompanyRowData & {
   discovery_source?: string | null;
@@ -151,6 +151,7 @@ export function CompaniesListPage() {
 
   const [page, setPage] = useState(1);
   const [filter, setFilter] = useState<Filter>(filtreUrl);
+  const optionsPaysListe = usePaysOptions(filter.country_code);
   // Le dernier état IMPOSÉ d'un bloc (adresse, « Effacer les filtres »). Tant
   // que `filter` est cet objet-là, personne n'a tapé depuis : la requête prend
   // les valeurs IMMÉDIATES. Sans cela, l'anti-rebond rendait encore 300 ms
@@ -596,7 +597,7 @@ export function CompaniesListPage() {
               label="Pays d’immatriculation"
               value={filter.country_code}
               onChange={(v) => setFilterAndReset({ country_code: v })}
-              options={COUNTRY_OPTIONS}
+              options={optionsPaysListe}
             />
             {/* « Prêt pour une campagne » : la définition CALCULÉE
                 (`EligibiliteCampagne` côté serveur), pas un bac figé — une

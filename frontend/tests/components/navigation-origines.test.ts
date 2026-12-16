@@ -7,11 +7,10 @@ const ouvert = CONSOLE_FEATURES_OPEN as never;
 const items = () => sectionsDeNavigation(ouvert, true);
 
 describe('navigation — origines et effacements', () => {
-  it('« Demandes des personnes » est dans « À traiter » et porte la pastille demandes_rgpd', () => {
+  it('« À traiter » (V1-30) remplace les quatre entrées d’avant et porte la pastille « somme des files »', () => {
     const s = items().find((x) => x.id === 'a-traiter');
-    const e = s?.items.find((i) => i.label === 'Demandes des personnes');
-    expect(e?.to).toBe('/rgpd/effacements');
-    expect(e?.compteur).toBe('demandes_rgpd');
+    expect(s?.items.map((i) => i.to)).toEqual(['/a-traiter']);
+    expect(s?.items[0]?.compteur).toBe('a_traiter');
   });
 
   it('« Demandes RGPD » reste dans « Réglages », sans seconde pastille', () => {

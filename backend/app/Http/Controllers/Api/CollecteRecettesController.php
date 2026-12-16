@@ -88,6 +88,7 @@ class CollecteRecettesController extends ApiController
                 'status' => 201,
                 'payload_hash' => hash('sha256', json_encode(['site' => $site, 'version' => $version, 'empreinte' => hash('sha256', $json)], JSON_THROW_ON_ERROR)),
             ]);
+            /** @var \stdClass $cree la ligne vient d'être insérée dans la même transaction */
             $cree = DB::table('collecte_recettes')->where('site_id', $site)->where('version', $version)->first();
 
             return response()->json(['data' => $this->recette($cree)], 201);
@@ -109,7 +110,7 @@ class CollecteRecettesController extends ApiController
     }
 
     /** @return array<string,mixed> */
-    private function recette(object $l): array
+    private function recette(\stdClass $l): array
     {
         return [
             'version' => (int) $l->version, 'etat' => $l->etat, 'moteur' => $l->moteur, 'origine' => $l->origine,

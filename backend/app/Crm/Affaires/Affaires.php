@@ -46,7 +46,7 @@ final class Affaires
             ['ws' => $workspaceId],
         );
 
-        $rdv = self::rendezVous($workspaceId, array_map(static fn (\stdClass $l): int => (int) $l->company_id, $lignes));
+        $rdv = self::rendezVous($workspaceId, array_map(static fn (\stdClass $l): int => (int) $l->company_id, array_values($lignes)));
 
         return array_map(static fn (\stdClass $l): array => self::projeter($l) + ['rendez_vous' => $rdv[(int) $l->company_id] ?? null], array_values($lignes));
     }

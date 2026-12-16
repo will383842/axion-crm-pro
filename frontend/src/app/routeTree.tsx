@@ -47,6 +47,10 @@ import { PasEncoreLivrePage } from '@/features/misc/PasEncoreLivrePage';
 import { CollectesListePage } from '@/features/collectes/CollectesListePage';
 import { CollecteAssistantPage } from '@/features/collectes/CollecteAssistantPage';
 import { CollecteDetailPage } from '@/features/collectes/CollecteDetailPage';
+import { CollecteVueEnsemblePage } from '@/features/collecte/CollecteVueEnsemblePage';
+import { CollecteSystemePage } from '@/features/collecte/CollecteSystemePage';
+import { SitesListePage } from '@/features/collecte/sites/SitesListePage';
+import { SiteDetailPage } from '@/features/collecte/sites/SiteDetailPage';
 // Sprint Pipeline 360° — Tags Manager + Audiences
 import { TagsManagerPage } from '@/features/tags/TagsManagerPage';
 import { AudiencesListPage } from '@/features/audiences/AudiencesListPage';
@@ -94,6 +98,8 @@ import { ConfigurationPage } from '@/features/envoi/infrastructure/Configuration
 import { ChauffePage } from '@/features/envoi/infrastructure/ChauffePage';
 import { SantePage } from '@/features/envoi/pilotage/SantePage';
 import { ReputationPage } from '@/features/envoi/pilotage/ReputationPage';
+import { ReputationLotPage } from '@/features/envoi/pilotage/ReputationLotPage';
+import { AdressesEcarteesPage } from '@/features/envoi/conformite/AdressesEcarteesPage';
 import { ChercherEnvoiPage } from '@/features/envoi/pilotage/ChercherEnvoiPage';
 import { FeuVertPage } from '@/features/envoi/pilotage/FeuVertPage';
 import { DesinscriptionsPage } from '@/features/envoi/conformite/DesinscriptionsPage';
@@ -222,7 +228,18 @@ const journalistsRoute = createRoute({ getParentRoute: () => layoutRoute, path: 
 const journalistDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/journalists/$journalistId', component: JournalistDetailPage });
 const envoisPresseRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/presse/envois', component: EnvoisPressePage });
 const coverageRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/coverage', component: CoveragePage });
-const scraperRunsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/scraper-runs', component: ScraperRunsPage });
+// V1-34 — l'écran « Passages » absorbe l'ancien `/scraper-runs` (qui redirige, mêmes données).
+const collecteVueEnsembleRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collecte', component: CollecteVueEnsemblePage });
+const collecteSystemeRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collecte/systemes/$cle', component: CollecteSystemePage });
+const collectePassagesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collecte/passages', component: ScraperRunsPage });
+const scraperRunsRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: '/scraper-runs',
+  beforeLoad: () => {
+    // eslint-disable-next-line @typescript-eslint/only-throw-error
+    throw redirect({ to: '/collecte/passages', replace: true });
+  },
+});
 const llmRouterRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/llm/router', component: LlmRouterPage });
 const proxyProvidersRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/llm/proxy-providers', component: ProxyProvidersPage });
 const rotationsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/llm/rotations', component: RotationsPage });
@@ -240,6 +257,9 @@ const secteursRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/r
 const collectesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collectes', component: CollectesListePage });
 const collectesNewRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collectes/new', component: CollecteAssistantPage });
 const collecteDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collectes/$collecteId', component: CollecteDetailPage });
+// V1-43/44 — sites de commerciaux
+const collecteSitesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collecte/sites', component: SitesListePage });
+const collecteSiteDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collecte/sites/$siteId', component: SiteDetailPage });
 
 // DM0-COL — anciennes adresses `/campaigns…`, gardées 6 mois (jusqu'au
 // 2027-05-01) : elles mènent aux `/collectes…`. Le mot « campagnes » est
@@ -469,6 +489,8 @@ const envoiFeuVertRoute = createRoute({ getParentRoute: () => layoutRoute, path:
 const envoiSequencesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sequences', beforeLoad: gardeEnvoi, component: SequencesPage });
 const envoiSequenceRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sequences/$sequenceId', beforeLoad: gardeEnvoi, component: SequencePage });
 const envoiInscriptionsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sante/inscriptions', beforeLoad: gardeEnvoi, component: InscriptionsPage });
+const envoiReputationLotRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sante/reputation/lot', beforeLoad: gardeEnvoi, component: ReputationLotPage });
+const envoiAdressesEcarteesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/desinscriptions/ecartees', beforeLoad: gardeEnvoi, component: AdressesEcarteesPage });
 const envoiDesinscriptionsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/desinscriptions', beforeLoad: gardeEnvoi, component: DesinscriptionsPage });
 const envoiAlertesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/alertes', beforeLoad: gardeEnvoi, component: AlertesEnvoiPage });
 const envoiReglagesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/reglages', beforeLoad: gardeEnvoi, component: ReglagesEnvoiPage });
@@ -508,6 +530,9 @@ export const routeTree = rootRoute.addChildren([
     journalistDetailRoute,
     coverageRoute,
     scraperRunsRoute,
+    collecteVueEnsembleRoute,
+    collecteSystemeRoute,
+    collectePassagesRoute,
     llmRouterRoute,
     proxyProvidersRoute,
     rotationsRoute,
@@ -523,6 +548,8 @@ export const routeTree = rootRoute.addChildren([
     collectesRoute,
     collectesNewRoute,
     collecteDetailRoute,
+    collecteSitesRoute,
+    collecteSiteDetailRoute,
     campaignsRedirectRoute,
     campaignsNewRedirectRoute,
     campaignDetailRedirectRoute,
@@ -568,6 +595,8 @@ export const routeTree = rootRoute.addChildren([
     envoiChauffeRoute,
     envoiSanteRoute,
     envoiReputationRoute,
+    envoiReputationLotRoute,
+    envoiAdressesEcarteesRoute,
     envoiChercherRoute,
     envoiFeuVertRoute,
     envoiSequencesRoute,

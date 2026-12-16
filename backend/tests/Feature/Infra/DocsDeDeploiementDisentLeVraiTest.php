@@ -64,7 +64,7 @@
  *     docker cp _AUDIT/.     a35r:/var/www/_AUDIT/
  *     docker cp _REPORTS/.   a35r:/var/www/_REPORTS/
  *     docker cp frontend/src a35r:/var/www/frontend/
- *     for d in spec poc _PROMPTS; do docker cp $d a35r:/var/www/; done
+ *     for d in spec poc _ARCHIVE; do docker cp $d a35r:/var/www/; done
  *     docker cp TODO.md     a35r:/var/www/TODO.md
  *     docker cp Makefile    a35r:/var/www/Makefile
  *     docker cp .env.example a35r:/var/www/.env.example
@@ -546,7 +546,7 @@ test('A09 — TEMOIN : l arborescence du depot est visible depuis le banc', func
     //
     // On REFUSE, ici, plutot que de sauter le controle : un test ignore est un
     // vert deguise.
-    $requis = ['_AUDIT', '_PROMPTS', '_REPORTS', 'frontend', 'infra', 'poc', 'spec', '.github'];
+    $requis = ['_AUDIT', '_ARCHIVE', '_REPORTS', 'frontend', 'infra', 'poc', 'spec', '.github'];
 
     $manquants = [];
     foreach ($requis as $repertoire) {
@@ -561,7 +561,7 @@ test('A09 — TEMOIN : l arborescence du depot est visible depuis le banc', func
         . "Le controle des chemins de TODO.md accuserait alors le document d'une amputation du "
         . "banc. En CI le probleme n'existe pas (`actions/checkout` pose l'arbre entier) ; au "
         . "banc local, deposer les repertoires cites :\n"
-        . "  for d in spec poc _REPORTS _PROMPTS _AUDIT; do docker cp \$d a35r:/var/www/; done\n"
+        . "  for d in spec poc _REPORTS _ARCHIVE _AUDIT; do docker cp \$d a35r:/var/www/; done\n"
         . "  docker exec a35r sh -c 'mkdir -p /var/www/frontend' && docker cp frontend/src a35r:/var/www/frontend/",
     );
 });

@@ -338,7 +338,7 @@ class MentionsLegalesScraperService
 
                 continue;
             }
-            $statut = $lue['statut'] ?? null;
+            $statut = $lue['statut'];
             if ($statut === LecturePageAccueil::STATUT_ROBOTS) {
                 $interdites++;
             }

@@ -43,9 +43,23 @@ final class CreationAssistee
      * @param  int  $depenseMoisMicro  déjà dépensé ce mois-ci par le poste recettes
      * @param  (Closure(int): void)|null  $dormir
      * @param  (Closure(string, list<int>): array{ok: bool, reason: ?string, ip: ?string})|null  $garde
+     * @param  int|null  $coutEngage  rempli à la sortie, QUELLE QUE SOIT l'exception : dépense réelle chez Claude, ou
+     *                                réservation gardée après une coupure réseau (à compter par l'appelant)
      * @return array{definition: array<string, mixed>, cout_micro: int}
      */
-    public function proposer(string $domaine, array $reglages, string $url, int $depenseMoisMicro, ?Closure $dormir = null, ?Closure $garde = null): array
+    public function proposer(string $domaine, array $reglages, string $url, int $depenseMoisMicro, ?Closure $dormir = null, ?Closure $garde = null, ?int &$coutEngage = null): array
+    {
+        $coutEngage = 0;
+        $depense = $depenseMoisMicro;
+        try {
+            return $this->proposerSuivi($domaine, $reglages, $url, $depense, $dormir, $garde);
+        } finally {
+            $coutEngage = max(0, $depense - $depenseMoisMicro);
+        }
+    }
+
+    /** @return array{definition: array<string, mixed>, cout_micro: int} */
+    private function proposerSuivi(string $domaine, array $reglages, string $url, int &$depense, ?Closure $dormir, ?Closure $garde): array
     {
         if (! Transport::dansLeSite($url, $domaine)) {
             throw new ErreurCreation('url_hors_site');
@@ -65,7 +79,6 @@ final class CreationAssistee
         }
 
         $plafond = PrixClaude::plafondRecettesMicro(is_numeric(config('services.anthropic.plafond_recettes_mois_usd')) ? (float) config('services.anthropic.plafond_recettes_mois_usd') : null);
-        $depense = $depenseMoisMicro;
         $client = new ClientClaude(
             $this->rotation ?? RotationCles::depuisConfig(),
             static function (string $poste, int $micro) use (&$depense, $plafond): bool {
@@ -117,14 +130,13 @@ final class CreationAssistee
                     Cache::increment($cle, $micro);
                 }
             };
+            $engage = 0;
             try {
-                $r = $this->proposer((string) $site->domaine, EssaiRecetteJob::reglagesDuRythme($site), $url, $depense);
-            } catch (ErreurCreation $e) {
-                $compter($e->coutMicro);
-
-                throw $e;
+                $r = $this->proposer((string) $site->domaine, EssaiRecetteJob::reglagesDuRythme($site), $url, $depense, null, null, $engage);
+            } finally {
+                // Tout ce qui a été payé (ou réservé après une coupure réseau) est compté, quelle que soit l'exception.
+                $compter($engage);
             }
-            $compter($r['cout_micro']);
 
             $version = DB::transaction(function () use ($espace, $site, $r, $auteur): int {
                 $version = (int) DB::table('collecte_recettes')->where('site_id', $site->id)->max('version') + 1;

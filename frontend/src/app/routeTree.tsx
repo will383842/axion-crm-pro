@@ -63,6 +63,8 @@ import { ObservabilityPage } from '@/features/observability/ObservabilityPage';
 // qui décidera si `/console/*` y est redirigé ou reste l'adresse de la v2.
 import { ContactsHubPage } from '@/features/crm-console/ContactsHubPage';
 import { CandidatesPage } from '@/features/crm-console/CandidatesPage';
+import { ApporteursPage } from '@/features/apporteurs/ApporteursPage';
+import { ApporteurFichePage } from '@/features/apporteurs/ApporteurFichePage';
 import { ArbitragePage } from '@/features/crm-console/ArbitragePage';
 import { PropositionsPage } from '@/features/propositions/PropositionsPage';
 import { PersonTimelinePage } from '@/features/crm-console/PersonTimelinePage';
@@ -254,6 +256,9 @@ const observabilityRoute = createRoute({ getParentRoute: () => layoutRoute, path
 // Lot L6 — Console CRM v2
 const consoleContactsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/contacts', component: ContactsHubPage });
 const consoleVivierRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/vivier', component: CandidatesPage });
+// V2-31 — apporteurs sous contrat, lecture seule.
+const apporteursRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/apporteurs', component: ApporteursPage });
+const apporteurFicheRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/apporteurs/$apporteurId', component: ApporteurFichePage });
 const consoleArbitrageRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/arbitrage', component: ArbitragePage });
 // N13 (03/10/2026) — valeurs venues d'un tiers, à accepter ou refuser (owner seul).
 const consolePropositionsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/propositions', component: PropositionsPage });
@@ -505,6 +510,8 @@ export const routeTree = rootRoute.addChildren([
     observabilityRoute,
     consoleContactsRoute,
     consoleVivierRoute,
+    apporteursRoute,
+    apporteurFicheRoute,
     consoleArbitrageRoute,
     consolePropositionsRoute,
     consolePersonRoute,

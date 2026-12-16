@@ -110,7 +110,7 @@ function adressesDeLArbre(): Set<string> {
  * Entrées dont l'écran n'existe PAS encore : elles sont derrière un drapeau fermé par défaut, donc invisibles.
  * Quand l'écran arrive (V2), la route entre dans routeTree.tsx et cette liste doit s'ARRÊTER d'y figurer.
  */
-const ECRANS_A_VENIR: Record<string, keyof typeof DRAPEAUX_FERMES> = { '/apporteurs': 'apporteurs_reseau' };
+const ECRANS_A_VENIR: Record<string, keyof typeof DRAPEAUX_FERMES> = {};
 
 describe('V1-28 — chaque adresse du menu mène à un écran qui existe', () => {
   const arbre = adressesDeLArbre();

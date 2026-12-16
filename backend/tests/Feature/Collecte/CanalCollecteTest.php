@@ -37,7 +37,8 @@ function ccTravail(string $ws, array $plus = []): string
 {
     $id = (string) Str::uuid();
     WorkspaceContext::set($ws);
-    $site = $plus['site_id'] ?? ccSite($ws);
+    // UNIQUE (workspace_id, domaine) : le site d'exemple est créé une fois par espace, puis réutilisé.
+    $site = $plus['site_id'] ?? DB::table('collecte_sites')->where('workspace_id', $ws)->where('domaine', 'exemple.test')->value('id') ?? ccSite($ws);
     DB::table('collecte_travaux')->insert($plus + ['id' => $id, 'workspace_id' => $ws, 'systeme' => 'sites_entreprises', 'domaine' => 'exemple.test', 'site_id' => $site]);
 
     return $id;
@@ -193,9 +194,9 @@ test('reprise : un travail tiré abandonné expire en échec, un tirage récent 
     $ws = ccOuvrir();
     $vieux = ccTravail($ws);
     $recent = ccTravail($ws);
-    DB::table('collecte_travaux')->whereIn('id', [$vieux, $recent])->update(['statut' => 'tire', 'executeur' => 'n']);
-    DB::table('collecte_travaux')->where('id', $vieux)->update(['tire_le' => now()->subHours(3)]);
-    DB::table('collecte_travaux')->where('id', $recent)->update(['tire_le' => now()->subMinutes(5)]);
+    // Le déclencheur refuse de modifier tire_le après coup : statut, exécuteur et tire_le sont posés ensemble, un update par travail.
+    DB::table('collecte_travaux')->where('id', $vieux)->update(['statut' => 'tire', 'executeur' => 'n', 'tire_le' => now()->subHours(3)]);
+    DB::table('collecte_travaux')->where('id', $recent)->update(['statut' => 'tire', 'executeur' => 'n', 'tire_le' => now()->subMinutes(5)]);
     expect(ccPoster(CC_TIRER, ['executeur' => 'n2'])->assertOk()->json('travail'))->toBeNull();
     expect(DB::table('collecte_travaux')->where('id', $vieux)->value('statut'))->toBe('echec');
     expect(json_decode(DB::table('collecte_travaux')->where('id', $vieux)->value('resultat'), true))->toBe(['expire' => 1]);

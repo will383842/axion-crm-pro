@@ -82,7 +82,7 @@ function enrCorps(array $entreprise = [], ?array $personne = [], array $plus = [
         'subject_ref' => 'site:transmission:' . $id,
         'carnet_ref' => 'site:carnet-interlocuteur:00000000-0000-4000-8000-0000000000c1',
         'apporteur_ref' => ENR_APPORTEUR,
-        'entreprise' => $entreprise + ['siren' => '123456789', 'siret' => null, 'denomination' => 'Exemple SAS', 'code_postal' => '75000', 'ville' => 'Paris', 'site_web' => null, 'est_media' => false],
+        'entreprise' => $entreprise + ['siren' => '123456782', 'siret' => null, 'denomination' => 'Exemple SAS', 'code_postal' => '75000', 'ville' => 'Paris', 'site_web' => null, 'est_media' => false],
         'personne' => $personne === null ? null : $personne + ['prenom' => 'Jeanne', 'nom' => 'Exemple', 'fonction' => 'Directrice', 'email' => 'jeanne@exemple.test', 'telephone' => '0600000000'],
         'attestation_art13' => true,
         'information_art14' => ['version' => 'information-article-14/v5'],
@@ -145,7 +145,7 @@ test('MC-03 transmission valide, aucune fiche connue : file à valider, action �
 });
 
 test('MC-03 fiche existante au même SIREN : « mettre_a_jour », candidat certain, fiche inchangée', function () {
-    DB::table('companies')->insert(['workspace_id' => enrEspace(), 'siren' => '123456789', 'denomination' => 'Nom Existant', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
+    DB::table('companies')->insert(['workspace_id' => enrEspace(), 'siren' => '123456782', 'denomination' => 'Nom Existant', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
 
     enrAppel(enrCorps())->assertOk();
 
@@ -185,12 +185,55 @@ test('MC-03 opposition (téléphone, autre écriture du numéro) : opposee', fun
 });
 
 test('MC-03 opposition portée par la coordonnée déjà enregistrée d’un contact rapproché : opposee', function () {
-    $e = (int) DB::table('companies')->insertGetId(['workspace_id' => enrEspace(), 'siren' => '123456789', 'denomination' => 'Nom Existant', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
+    $e = (int) DB::table('companies')->insertGetId(['workspace_id' => enrEspace(), 'siren' => '123456782', 'denomination' => 'Nom Existant', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
     DB::table('contacts')->insert(['workspace_id' => enrEspace(), 'company_id' => $e, 'first_name' => 'Jeanne', 'last_name' => 'Exemple', 'email' => 'ancien@exemple.test', 'discovery_source' => 'test', 'sources' => '[]', 'metadata' => '{}']);
     DB::table('opt_out')->insert(['email_hash' => hash('sha256', 'ancien@exemple.test'), 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
 
     enrAppel(enrCorps(personne: ['email' => null]))->assertOk()->assertJsonPath('status', 'opposee');
     expect(DB::table('reseau_enrichissements')->value('statut'))->toBe('opposee');
+});
+
+test('MC-03 média sans la clé « personne » : mis en file (jamais 500)', function () {
+    $c = enrCorps(['est_media' => true], null);
+    unset($c['personne']);
+    enrAppel($c)->assertOk()->assertJsonPath('status', 'queued');
+});
+
+test('MC-03 personne vide (objet {}) : 422, jamais 500, rien n’est écrit', function () {
+    $c = enrCorps();
+    $c['personne'] = new stdClass;
+    enrAppel($c)->assertStatus(422);
+    $m = enrCorps(['est_media' => true]);
+    $m['personne'] = new stdClass;
+    enrAppel($m)->assertStatus(422);
+    expect(DB::table('reseau_enrichissements')->count())->toBe(0);
+});
+
+test('MC-03 SIREN ou SIRET qui ne passe pas Luhn : 422', function (array $entreprise) {
+    enrAppel(enrCorps($entreprise))->assertStatus(422);
+    expect(DB::table('reseau_enrichissements')->count())->toBe(0);
+})->with([
+    'siren' => [['siren' => '123456789']],
+    'siret' => [['siren' => '123456782', 'siret' => '12345678200011']],
+]);
+
+test('MC-03 SIREN et SIRET Luhn valides : mis en file', function () {
+    enrAppel(enrCorps(['siret' => '12345678200010']))->assertOk()->assertJsonPath('status', 'queued');
+});
+
+test('MC-03 un collègue opposé dans la même entreprise ne bloque pas la transmission d’une autre personne', function () {
+    $e = (int) DB::table('companies')->insertGetId(['workspace_id' => enrEspace(), 'siren' => '123456782', 'denomination' => 'Nom Existant', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
+    DB::table('contacts')->insert(['workspace_id' => enrEspace(), 'company_id' => $e, 'first_name' => 'Paul', 'last_name' => 'Autre', 'email' => 'paul@exemple.test', 'phone' => '0611111111', 'discovery_source' => 'test', 'sources' => '[]', 'metadata' => '{}']);
+    DB::table('opt_out')->insert(['email_hash' => hash('sha256', 'paul@exemple.test'), 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
+    DB::table('opt_out')->insert(['phone' => '06 11 11 11 11', 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
+
+    enrAppel(enrCorps())->assertOk()->assertJsonPath('status', 'queued');
+    expect(DB::table('reseau_enrichissements')->value('statut'))->not->toBe('opposee');
+
+    // L'opposition de Paul reste respectée : sa propre transmission (même e-mail, ou même nom sans e-mail) est opposée.
+    enrAppel(enrCorps(personne: ['prenom' => 'Paul', 'nom' => 'Autre', 'email' => 'paul@exemple.test']))->assertOk()->assertJsonPath('status', 'opposee');
+    enrAppel(enrCorps(personne: ['prenom' => 'Paul', 'nom' => 'Autre', 'email' => null, 'telephone' => '0622222222']))->assertOk()->assertJsonPath('status', 'opposee');
+    expect(DB::table('reseau_enrichissements')->where('statut', 'opposee')->count())->toBe(2);
 });
 
 test('MC-03 plafond par apporteur : 429, rien n’est écrit ni mémorisé ; un rejeu ne consomme rien', function () {

@@ -51,11 +51,11 @@ export function PassagesPage({ siteId }: { siteId: string }) {
     queryFn: async () => (await api.get<{ data: PassageSite[] }>(`/collecte/sites/${siteId}/passages`)).data.data,
   });
   const lancer = useMutation({
-    mutationFn: async () => (await api.post(`/collecte/sites/${siteId}/passages`, { mode: 'reel' })).data,
+    mutationFn: async () => (await api.post<{ data: { id: string } }>(`/collecte/sites/${siteId}/passages`, { mode: 'reel' })).data.data,
     onSettled: () => qc.invalidateQueries({ queryKey: cle }),
   });
   const geste = useMutation({
-    mutationFn: async (v: { id: string; geste: Geste }) => (await api.post(`/collecte/passages/${v.id}/${v.geste}`)).data,
+    mutationFn: async (v: { id: string; geste: Geste }) => (await api.post<{ data: { id: string } }>(`/collecte/passages/${v.id}/${v.geste}`)).data.data,
     onSettled: () => qc.invalidateQueries({ queryKey: cle }),
   });
   const erreur = lancer.error ?? geste.error;

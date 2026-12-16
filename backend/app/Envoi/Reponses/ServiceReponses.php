@@ -54,7 +54,7 @@ final class ServiceReponses
         WHERE r.workspace_id = ?
         SQL;
 
-    /** @return array{data: array<array<string, mixed>>, meta: array<string, int>, par_file: array<string, int>} */
+    /** @return array{data: array<array<string, mixed>>, meta: array<string, int>, par_file: array<string, int>, par_classement: array<string, int>} */
     public function lister(string $ws, string $file, ?string $classement, ?string $recherche, int $page, int $parPage): array
     {
         return WorkspaceContext::run($ws, function () use ($ws, $file, $classement, $recherche, $page, $parPage): array {
@@ -80,21 +80,53 @@ final class ServiceReponses
                 [$ws],
             );
 
+            $classes = DB::select(
+                'SELECT classement, count(*) AS n FROM (' . self::BASE . ') x WHERE ' . $filtre . ' GROUP BY classement',
+                [$ws],
+            );
+
             return [
                 'data' => array_map(fn ($l): array => $this->resume($ws, $l), $lignes),
                 'meta' => ['page' => $page, 'par_page' => $parPage, 'total' => $total, 'pages' => (int) ceil($total / $parPage)],
                 'par_file' => ['a_traiter' => (int) $compte->a_traiter, 'a_rattacher' => (int) $compte->a_rattacher, 'traitees' => (int) $compte->traitees],
+                // Décompte par classe dans la file demandée (filtre de l'écran) : ajout, le contrat existant n'est pas touché.
+                'par_classement' => array_column(array_map(fn ($c): array => [(string) $c->classement, (int) $c->n], $classes), 1, 0),
             ];
         });
     }
 
-    /** Réponses non classées par un humain (« à traiter » + « à rattacher ») : nourrit le frein humain de la chauffe. */
+    /**
+     * Réponses qu'une PERSONNE doit encore lire (« à traiter » + « à rattacher ») : nourrit le frein humain de la chauffe.
+     * Celles classées par règles (absence, refus, STOP sans équivoque : confiance réservée) n'y comptent pas ; elles restent
+     * listées, filtrables par classe, et rien n'est effacé.
+     */
     public static function nonTraitees(string $ws): int
     {
         return WorkspaceContext::run($ws, fn (): int => (int) DB::selectOne(
-            'SELECT count(*) AS n FROM (' . self::BASE . ') x WHERE ' . self::filtreFile('a_traiter') . ' OR ' . self::filtreFile('a_rattacher'),
+            'SELECT count(*) AS n FROM (' . self::BASE . ') x WHERE (' . self::filtreFile('a_traiter') . ' OR ' . self::filtreFile('a_rattacher') . ')
+             AND NOT (auteur = \'classificateur\' AND sug_confiance = ' . ClasseurReponses::CONFIANCE_REGLES . ' AND classement IN (\'absence\', \'refus\', \'stop\'))',
             [$ws],
         )->n);
+    }
+
+    /**
+     * Effets d'un classement par règles (réponse déjà stockée, dans la transaction du stockage) : STOP strict = adresse à l'écart
+     * (opposition), refus = arrêt de la séquence, absence = relance repoussée. Aucune tâche, rien d'effacé, aucun envoi.
+     */
+    public function appliquerReglesAuto(string $ws, int $id, string $classement): void
+    {
+        WorkspaceContext::run($ws, function () use ($ws, $id, $classement): void {
+            $l = $this->ligne($ws, $id);
+            if ($l === null) {
+                return;
+            }
+            if ($classement === 'stop') {
+                foreach (array_unique(array_filter([$l->emp_evt, $l->emp_dest])) as $empreinte) {
+                    $this->opposer($ws, (string) $empreinte);
+                }
+            }
+            $this->effets->appliquer($ws, $l, $classement, false);
+        });
     }
 
     private static function filtreFile(string $file): string

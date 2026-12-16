@@ -7,7 +7,16 @@
 [modele]
 version = 1
 
+# ENV-SHAPING : débits PAR IP d'envoi (KumoMTA limite par IP source et par fournisseur de destination).
+# plafond_jour : cible d'une IP pleinement chauffée (~2500 par jour) ; fenetre_heures : fenêtre d'envoi 8 h-19 h.
+# part_jour_pourcent (par fournisseur, somme = 100) : répartition HYPOTHÉTIQUE du volume d'une IP, à confirmer au banc.
+# Le validateur exige que debit_max_par_heure x fenetre_heures écoule la part du fournisseur.
+[ip]
+plafond_jour = 2500
+fenetre_heures = 11
+
 [fournisseur.gmail]
+part_jour_pourcent = 40
 debit_max_par_heure = 100
 debit_max_par_minute = 2
 connexions_simultanees = 2
@@ -20,8 +29,9 @@ reduction_pourcent = 50
 suspension_minutes = 60
 
 [fournisseur.microsoft]
-debit_max_par_heure = 60
-debit_max_par_minute = 1
+part_jour_pourcent = 25
+debit_max_par_heure = 70
+debit_max_par_minute = 2
 connexions_simultanees = 1
 messages_par_connexion = 10
 
@@ -31,6 +41,7 @@ reduction_pourcent = 50
 suspension_minutes = 120
 
 [fournisseur.autre]
+part_jour_pourcent = 35
 debit_max_par_heure = 120
 debit_max_par_minute = 2
 connexions_simultanees = 2

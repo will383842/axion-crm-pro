@@ -38,6 +38,58 @@ paths:
                     type: array
                     items: { $ref: './commun.yaml#/components/schemas/Desinscription' }
                   meta: { $ref: './commun.yaml#/components/schemas/Pagination' }
+  /envoi/adresses-ecartees:
+    get:
+      operationId: listerAdressesEcartees
+      summary: Adresses écartées de l'envoi (lecture seule)
+      description: |
+        Fiches de l'espace dont l'adresse est écartée : rebond définitif, plainte, STOP (lien de
+        désinscription) ou opposition (article 21, liste de refus, opposition posée sur la personne,
+        demande RGPD d'opposition non rejetée). Rien n'est écrit ni supprimé ; les autres méthodes
+        répondent 405. L'adresse est masquée sans le droit de la voir (la recherche ne renvoie alors rien).
+      parameters:
+        - name: motif
+          in: query
+          required: false
+          schema: { type: string, enum: [rebond_definitif, plainte, stop, opposition] }
+        - $ref: './commun.yaml#/components/parameters/Recherche'
+        - $ref: './commun.yaml#/components/parameters/Page'
+        - $ref: './commun.yaml#/components/parameters/ParPage'
+      responses:
+        '200':
+          description: Page d'adresses écartées.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta, resume]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, contact_id, company_id, entreprise, adresse, adresse_masquee, motif, survenue_le]
+                      properties:
+                        id: { type: string }
+                        contact_id: { type: integer, minimum: 1 }
+                        company_id: { type: integer }
+                        entreprise: { oneOf: [{ type: string }, { type: 'null' }] }
+                        adresse: { oneOf: [{ type: string }, { type: 'null' }] }
+                        adresse_masquee: { type: string }
+                        motif: { type: string, enum: [rebond_definitif, plainte, stop, opposition] }
+                        survenue_le: { type: string, format: date-time }
+                  meta: { $ref: './commun.yaml#/components/schemas/Pagination' }
+                  resume:
+                    type: object
+                    description: Nombre de fiches écartées par motif.
+                    required: [rebond_definitif, plainte, stop, opposition]
+                    properties:
+                      rebond_definitif: { type: integer, minimum: 0 }
+                      plainte: { type: integer, minimum: 0 }
+                      stop: { type: integer, minimum: 0 }
+                      opposition: { type: integer, minimum: 0 }
+        '403': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '422': { $ref: './commun.yaml#/components/responses/Erreur' }
   /envoi/opposition:
     get:
       operationId: listerOpposition

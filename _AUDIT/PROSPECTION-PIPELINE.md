@@ -242,7 +242,7 @@ docker compose exec -T api php artisan db:seed --class=DemoAudiencesSeeder --for
 
 ## Sprint Hardening (H1-H6) — suivant
 
-Le sprint Hardening (`_AUDIT/PROMPT-PROSPECTION-PIPELINE-360-HARDENING-2026-05-17.md`)
+Le sprint Hardening (`_ARCHIVE/_AUDIT/PROMPT-PROSPECTION-PIPELINE-360-HARDENING-2026-05-17.md`)
 durcit ce pipeline pour le passage à l'échelle :
 - H1 : Brave Search API (remplace DDG scraping)
 - H2 : Hunter.io email verifier (remplace SMTP probe direct)

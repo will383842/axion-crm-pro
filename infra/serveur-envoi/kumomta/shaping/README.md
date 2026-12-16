@@ -12,3 +12,9 @@ est **prévue** et n'est pas faite : dette **K18 / K9-suite**. Tant qu'elle n'ex
 sa cohérence interne, pas son effet sur un serveur.
 
 Aucun nom de domaine réel ni adresse IP n'y figure (seuls `.test` et `.example` sont tolérés).
+
+## Débits par IP (ENV-SHAPING)
+
+La section `[ip]` fixe la cible d'une IP pleinement chauffée (`plafond_jour = 2500`, fenêtre 11 h) ; chaque
+fournisseur porte sa `part_jour_pourcent` (somme = 100). Le validateur refuse un modèle dont le débit horaire
+n'écoule pas la part du fournisseur. Parts et débits sont des **hypothèses à confirmer au banc**.

@@ -85,3 +85,93 @@ test('une adresse interne reste refusée sans aucune requête', function () {
     expect(mlrServiceAvecHorloge($attentes)->fetchPagesText('http://169.254.169.254'))->toBeNull();
     Http::assertNothingSent();
 });
+
+test('redirection vers un autre hôte interdit par son robots.txt : la page n est pas demandée', function () {
+    Http::fake([
+        'https://exemple.test/robots.txt' => Http::response('', 404),
+        'https://exemple.test/contact' => Http::response('', 301, ['Location' => 'https://autre.test/page']),
+        'https://autre.test/robots.txt' => Http::response("User-agent: *\nDisallow: /", 200, ['Content-Type' => 'text/plain']),
+        '*' => Http::response('', 404),
+    ]);
+    $attentes = [];
+
+    mlrServiceAvecHorloge($attentes)->fetchPagesText('https://exemple.test');
+
+    Http::assertSent(fn (Request $q): bool => $q->url() === 'https://autre.test/robots.txt');
+    Http::assertNotSent(fn (Request $q): bool => $q->url() === 'https://autre.test/page');
+});
+
+test('redirection vers un autre hôte autorisé : robots.txt lu, délai attendu, page lue', function () {
+    Http::fake([
+        'https://exemple.test/robots.txt' => Http::response('', 404),
+        'https://exemple.test/contact' => Http::response('', 301, ['Location' => 'https://autre.test/page']),
+        'https://autre.test/robots.txt' => Http::response("User-agent: *\nCrawl-delay: 3", 200, ['Content-Type' => 'text/plain']),
+        'https://autre.test/page' => Http::response(mlrPage(), 200),
+        '*' => Http::response('', 404),
+    ]);
+    $attentes = [];
+
+    $texte = mlrServiceAvecHorloge($attentes)->fetchPagesText('https://exemple.test');
+
+    expect($texte)->toContain('contact@exemple.test')
+        ->and(max($attentes))->toBeGreaterThanOrEqual(2900);
+    Http::assertSent(fn (Request $q): bool => $q->url() === 'https://autre.test/robots.txt');
+});
+
+test('des redirections en boucle entre deux hôtes sont bornées', function () {
+    Http::fake([
+        'https://exemple.test/robots.txt' => Http::response('', 404),
+        'https://autre.test/robots.txt' => Http::response('', 404),
+        'https://exemple.test/contact' => Http::response('', 301, ['Location' => 'https://autre.test/boucle']),
+        'https://autre.test/boucle' => Http::response('', 301, ['Location' => 'https://exemple.test/contact']),
+        '*' => Http::response('', 404),
+    ]);
+    $attentes = [];
+
+    expect(mlrServiceAvecHorloge($attentes)->fetchPagesText('https://exemple.test'))->toBeNull();
+    // Première lecture et 3 changements d'hôte : 2 requêtes par adresse.
+    expect(Http::recorded(fn (Request $q): bool => $q->url() === 'https://exemple.test/contact'))->toHaveCount(2)
+        ->and(Http::recorded(fn (Request $q): bool => $q->url() === 'https://autre.test/boucle'))->toHaveCount(2);
+});
+
+test('une redirection vers une adresse interne n est jamais demandée', function () {
+    Http::fake([
+        'https://exemple.test/robots.txt' => Http::response('', 404),
+        'https://exemple.test/contact' => Http::response('', 301, ['Location' => 'http://169.254.169.254/latest']),
+        '*' => Http::response('', 404),
+    ]);
+    $attentes = [];
+
+    mlrServiceAvecHorloge($attentes)->fetchPagesText('https://exemple.test');
+
+    Http::assertNotSent(fn (Request $q): bool => str_contains($q->url(), '169.254.169.254'));
+});
+
+test('robots.txt interdit tout : les téléphones sont vides, pas null', function () {
+    Http::fake([
+        'https://exemple.test/robots.txt' => Http::response("User-agent: *\nDisallow: /", 200, ['Content-Type' => 'text/plain']),
+    ]);
+    $attentes = [];
+
+    expect(mlrServiceAvecHorloge($attentes)->harvestTelephones('https://exemple.test'))
+        ->toBe(['phones' => [], 'hors_mentions' => []]);
+});
+
+test('aucune page ne répond : les téléphones restent null', function () {
+    Http::fake(['*' => Http::response('', 404)]);
+    $attentes = [];
+
+    expect(mlrServiceAvecHorloge($attentes)->harvestTelephones('https://exemple.test'))->toBeNull();
+});
+
+test('une fois 10 000 caractères atteints, aucune autre page n est demandée', function () {
+    Http::fake([
+        'https://exemple.test/robots.txt' => Http::response('', 404),
+        '*' => Http::response(str_repeat(mlrPage(), 12), 200),
+    ]);
+    $attentes = [];
+
+    mlrServiceAvecHorloge($attentes)->fetchPagesText('https://exemple.test');
+
+    Http::assertSentCount(2); // robots.txt puis /contact
+});

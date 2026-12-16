@@ -65,6 +65,9 @@ beforeEach(function () {
     Artisan::registerCommand(new CommandeCollecteFactice);
 });
 
+// Le contexte d'espace est statique : sans remise à zéro, le fichier de test suivant hérite d'un espace étranger.
+afterEach(fn () => WorkspaceContext::clear());
+
 test('un passage réussi : une ligne, compteurs sans donnée personnelle', function () {
     $ws = jlpEspace();
     expect(Artisan::call('test:collecte-factice', ['espace' => $ws, 'systeme' => 'presse']))->toBe(0);

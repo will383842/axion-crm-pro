@@ -219,6 +219,21 @@ return [
     | Valeurs BRUTES (aucune conversion ici) : la validation vit dans
     | `App\Support\Partners\ConfigurationCanalPartners`.
     */
+    /*
+    |--------------------------------------------------------------------------
+    | V2-17b — canal signé collecte/v1 (l'exécuteur de collecte tire, renvoie)
+    |--------------------------------------------------------------------------
+    | FERMÉ par défaut : drapeau à false = 503, rien n'est lu ni écrit. Signature
+    | X-Collecte-Signature = hex(HMAC-SHA256(secret, "<ts>.<MÉTHODE> <chemin>.<nonce>.<corps>")),
+    | en-têtes X-Collecte-Timestamp et X-Collecte-Nonce ; nonce rejoué = 401.
+    | `workspace_slug` : espace servi (décision du CRM, jamais de l'exécuteur).
+    */
+    'collecte' => [
+        'enabled' => env('CRM_COLLECTE_CANAL_ENABLED', false),
+        'hmac_secret' => env('CRM_COLLECTE_HMAC_SECRET', ''),
+        'workspace_slug' => env('CRM_COLLECTE_WORKSPACE', 'axion-ia'),
+    ],
+
     'partners' => [
         'mode' => env('CRM_PARTNERS_MODE', 'off'),
         'entrant_secrets' => env('CRM_PARTNERS_ENTRANT_SECRETS', ''),

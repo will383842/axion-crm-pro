@@ -123,9 +123,3 @@ d503ad6185be3afdd57c1b0de99916ccf9d3ede1:backend/tests/Feature/Crm/ContactsFiche
 
 # F3-B1 (#705) : constante de test fictive du 1er commit de la branche (faux positif generic-api-key, valeur fictive).
 7f2c5cbd180faafa82f10a187c29b66577cd55cd:backend/tests/Feature/Envoi/Routes/BoitesAjoutTest.php:generic-api-key:24
-
-# ─── PR #578 : empreintes d'historique traitées par la PR #578 ───
-7aaed6bc678955b744548e21e70b78ee5f4ded61:infra/scripts/configure-prod-env.sh:set-env-secret-en-clair:60
-7aaed6bc678955b744548e21e70b78ee5f4ded61:infra/scripts/configure-prod-env.sh:set-env-secret-en-clair:61
-7aaed6bc678955b744548e21e70b78ee5f4ded61:infra/scripts/configure-prod-env.sh:set-env-secret-en-clair:62
-7aaed6bc678955b744548e21e70b78ee5f4ded61:infra/scripts/configure-prod-env.sh:set-env-secret-en-clair:65

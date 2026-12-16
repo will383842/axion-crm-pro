@@ -72,24 +72,39 @@ final class Rythme
         if (! $this->peutDemander()) {
             return ['code' => 0, 'corps' => '', 'finale' => $url, 'refus' => 'arret:' . $this->arret, 'entetes' => []];
         }
-        if ($this->passage > 0 && $this->fenetre >= $this->r['concurrence']) {
-            ($this->dormir)($this->delaiMs($t->crawlDelay($url)));
-            $this->fenetre = 0;
-        }
-        $reponse = $t->obtenir($url, $type);
-        if (! in_array($reponse['refus'], ['hors_site', 'robots'], true) && ! str_starts_with((string) $reponse['refus'], 'ssrf:')) {
-            $this->passage++;
-            $this->faitsAujourdhui++;
-            $this->fenetre++;
-        }
+        $reponse = $t->obtenir($url, $type, fn (string $u): ?string => $this->avantRequete($t, $u));
         $motif = self::motifArret($reponse['code'], $reponse['corps'], $reponse['entetes']);
-        if ($motif !== null) {
-            $this->arret = $motif;
-        } elseif ($reponse['refus'] === 'budget') {
-            $this->arret = 'budget';
+        if ($this->arret === null) {
+            $this->arret = $motif ?? (in_array($reponse['refus'], ['budget', 'robots_acces', 'robots_delai'], true) ? $reponse['refus'] : null);
         }
 
         return $reponse;
+    }
+
+    /**
+     * Avant CHAQUE connexion (robots.txt, redirections et page : toutes comptent) : plafonds, plage horaire, puis
+     * l'attente. Avec un Crawl-delay, il s'impose entre DEUX requêtes (la concurrence ne fait pas de rafale). Jamais
+     * d'attente au-delà du budget de temps restant : arrêt `budget`. Rend le motif d'arrêt, ou null.
+     */
+    private function avantRequete(Transport $t, string $url): ?string
+    {
+        if (! $this->peutDemander()) {
+            return $this->arret;
+        }
+        $crawl = $t->crawlDelayConnu($url) ?? 0.0;
+        if ($this->passage > 0 && $this->fenetre >= ($crawl > 0 ? 1 : $this->r['concurrence'])) {
+            $ms = $this->delaiMs($crawl);
+            if ($ms / 1000 >= $t->reste()) {
+                return $this->arret = 'budget';
+            }
+            ($this->dormir)($ms);
+            $this->fenetre = 0;
+        }
+        $this->passage++;
+        $this->faitsAujourdhui++;
+        $this->fenetre++;
+
+        return null;
     }
 
     /** Plage horaire, plafonds et arrêt : peut-on encore demander une page maintenant ? */
@@ -100,12 +115,17 @@ final class Rythme
         }
         $maintenant = CarbonImmutable::now($this->r['fuseau']);
         $ouverture = $maintenant->startOfDay()->addHours($this->r['heure_debut']);
-        if ($maintenant->hour < $this->r['heure_debut'] || $maintenant->hour >= $this->r['heure_fin']) {
+        $h = $maintenant->hour;
+        ['heure_debut' => $debut, 'heure_fin' => $fin] = $this->r;
+        // Plage qui passe minuit (22 h à 6 h) : ouverte le soir ET au petit matin.
+        $passeMinuit = $debut > $fin;
+        $ouvert = $passeMinuit ? ($h >= $debut || $h < $fin) : ($h >= $debut && $h < $fin);
+        if (! $ouvert) {
             $this->arret = 'hors_plage';
-            $this->reprise = $maintenant->hour < $this->r['heure_debut'] ? $ouverture : $ouverture->addDay();
+            $this->reprise = $passeMinuit || $h < $debut ? $ouverture : $ouverture->addDay();
         } elseif ($this->faitsAujourdhui >= $this->r['plafond_jour']) {
             $this->arret = 'plafond_jour';
-            $this->reprise = $ouverture->addDay();
+            $this->reprise = $passeMinuit && $h < $fin ? $maintenant->startOfDay()->addDay() : $ouverture->addDay();
         } elseif ($this->passage >= $this->r['plafond_passage']) {
             $this->arret = 'plafond_passage';
         }

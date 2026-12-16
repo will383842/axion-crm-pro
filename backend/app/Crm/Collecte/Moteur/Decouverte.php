@@ -5,6 +5,7 @@ namespace App\Crm\Collecte\Moteur;
 use App\Crm\Collecte\LecteurHonnete;
 use App\Crm\Collecte\Recette\RegexSure;
 use App\Crm\Presse\LecturePageAccueil;
+use Closure;
 
 /**
  * V1-37 — trouve les fiches d'un site selon `decouverte` d'une recette `recette.v2` validée :
@@ -23,6 +24,9 @@ final class Decouverte
 
     private const LISTES_MAX = 300;
 
+    /** Temps de calcul (filtre_url, liens) par page, en nanosecondes : borne le total des regex. */
+    private const BUDGET_PAGE_NS = 1_500_000_000;
+
     /** @var array<string, true> */
     private array $urls = [];
 
@@ -33,7 +37,14 @@ final class Decouverte
 
     private ?string $arret = null;
 
-    public function __construct(private readonly Transport $transport, private readonly Rythme $rythme, private readonly string $domaine) {}
+    /** @var Closure(): int */
+    private Closure $horloge;
+
+    /** @param (Closure(): int)|null $horloge nanosecondes (remplaçable en test) */
+    public function __construct(private readonly Transport $transport, private readonly Rythme $rythme, private readonly string $domaine, ?Closure $horloge = null)
+    {
+        $this->horloge = $horloge ?? static fn (): int => hrtime(true);
+    }
 
     /**
      * @param  array<string, mixed>  $d  `decouverte` de la recette
@@ -84,17 +95,23 @@ final class Decouverte
     private function sitemap(string $depart, ?string $filtre): void
     {
         $file = [$depart];
+        $vus = [$depart => true];
         for ($i = 0; $i < count($file) && $i < self::SITEMAPS_MAX; $i++) {
             $corps = $this->lire($file[$i], 'xml');
             if (is_string($corps) && str_starts_with($corps, "\x1f\x8b")) {
                 $corps = LecturePageAccueil::decompresser($corps, ZLIB_ENCODING_GZIP, Transport::CORPS_MAX);
             }
-            $s = $corps === null ? null : LecteurHonnete::analyserSitemap($corps, $file[$i]);
+            $s = $corps === null ? null : LecteurHonnete::analyserSitemap($corps, $file[$i], $this->domaine);
             $index = $s !== null && $s['index'];
+            $fin = ($this->horloge)() + self::BUDGET_PAGE_NS;
             foreach ($s === null ? [] : $s['urls'] as $u) {
+                if (($this->horloge)() > $fin) {
+                    break;
+                }
                 if (! $index) {
                     $this->garder($u, $filtre);
-                } elseif (! in_array($u, $file, true) && Transport::dansLeSite($u, $this->domaine)) {
+                } elseif (! isset($vus[$u]) && count($file) < self::SITEMAPS_MAX && Transport::dansLeSite($u, $this->domaine)) {
+                    $vus[$u] = true;
                     $file[] = $u;
                 }
             }
@@ -139,6 +156,7 @@ final class Decouverte
     private function liens(string $html, string $base, ?string $filtre, ?array &$listes = null): int
     {
         $avant = count($this->urls);
+        $fin = ($this->horloge)() + self::BUDGET_PAGE_NS;
         $dom = new \DOMDocument;
         $erreurs = libxml_use_internal_errors(true);
         $dom->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_COMPACT);
@@ -147,7 +165,7 @@ final class Decouverte
         $prefixe = rtrim((string) parse_url($base, PHP_URL_PATH), '/') . '/';
         $n = 0;
         foreach ((new \DOMXPath($dom))->query('//a/@href') ?: [] as $href) {
-            if (++$n > 20_000) {
+            if (++$n > 20_000 || ($this->horloge)() > $fin) {
                 break;
             }
             $u = LecturePageAccueil::resoudre($base, substr(trim((string) $href->nodeValue), 0, 2000));

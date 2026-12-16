@@ -3,6 +3,7 @@
 namespace App\Crm\Collecte\Moteur;
 
 use App\Crm\Collecte\Recette\RegexSure;
+use Closure;
 use Symfony\Component\CssSelector\CssSelectorConverter;
 
 /**
@@ -18,13 +19,27 @@ final class Extraction
 
     private const VALEUR_MAX = 500;
 
+    /** Temps de regex par page, en nanosecondes : borne le TOTAL (nœuds × regex × champs). */
+    private const BUDGET_PAGE_NS = 2_000_000_000;
+
     private ?\DOMXPath $xp = null;
 
     /** @var list<array<array-key, mixed>>|null */
     private ?array $jsonld = null;
 
-    /** @param array<array-key, mixed>|null $element élément d'API JSON (mode api_json) */
-    public function __construct(private readonly string $html, private readonly ?array $element = null) {}
+    private int $fin = PHP_INT_MAX;
+
+    /** @var Closure(): int */
+    private Closure $horloge;
+
+    /**
+     * @param  array<array-key, mixed>|null  $element  élément d'API JSON (mode api_json)
+     * @param  (Closure(): int)|null  $horloge  nanosecondes (remplaçable en test)
+     */
+    public function __construct(private readonly string $html, private readonly ?array $element = null, ?Closure $horloge = null)
+    {
+        $this->horloge = $horloge ?? static fn (): int => hrtime(true);
+    }
 
     /**
      * @param  array<string, mixed>  $champs  `fiche.champs` d'une recette validée
@@ -33,6 +48,7 @@ final class Extraction
     public function extraire(array $champs): array
     {
         $sortie = [];
+        $this->fin = ($this->horloge)() + self::BUDGET_PAGE_NS;
         foreach ($champs as $nom => $extracteurs) {
             foreach (is_array($extracteurs) ? $extracteurs : [] as $e) {
                 $v = is_array($e) ? $this->un($e) : null;
@@ -192,12 +208,15 @@ final class Extraction
             if ($texte === '' || ++$n > self::NOEUDS_MAX) {
                 continue;
             }
+            if (($this->horloge)() > $this->fin) {
+                return null; // budget de la page épuisé
+            }
             $v = RegexSure::executer($motif, mb_strcut($texte, 0, RegexSure::TEXTE_MAX, 'UTF-8'))['valeur'];
             if ($v !== null && $v !== '') {
                 return $v;
             }
         }
-        if ($this->element !== null) {
+        if ($this->element !== null && ($this->horloge)() <= $this->fin) {
             return RegexSure::executer($motif, mb_strcut((string) json_encode($this->element, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 0, RegexSure::TEXTE_MAX, 'UTF-8'))['valeur'];
         }
 

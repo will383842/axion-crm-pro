@@ -69,6 +69,18 @@ test('regex de recette catastrophique : bornée, rien trouvé, en moins d’une 
         ->and(microtime(true) - $debut)->toBeLessThan(1.0);
 });
 
+test('budget de temps par page : la regex s’arrête quand il est épuisé (total borné)', function () {
+    $html = '<body>' . str_repeat('<p>rien</p>', 200) . '<p>0102030405</p></body>';
+    $ns = 0;
+    $horloge = function () use (&$ns): int {
+        return $ns += 400_000_000; // 0,4 s par lecture de l'horloge
+    };
+    $champs = ['telephone' => [['regex' => '0[1-9](?:[ .]?\d{2}){4}']]];
+
+    expect((new Extraction($html, null, $horloge))->extraire($champs))->toBe([])
+        ->and((new Extraction($html))->extraire($champs))->toBe(['telephone' => '0102030405']);
+});
+
 function banFixe(?GeocodeResult $r, int &$appels): BanGeocoder
 {
     return new class($r, $appels) implements BanGeocoder

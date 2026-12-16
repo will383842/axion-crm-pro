@@ -89,10 +89,10 @@ test('robots.txt en 5xx : tout est interdit', function () {
     Http::assertNotSent(fn (Request $q): bool => $q->url() === 'https://exemple.test/a');
 });
 
-test('délai = le plus long du réglage et du Crawl-delay ; concurrence = requêtes par fenêtre', function () {
+test('délai = le plus long du réglage et du Crawl-delay ; sans Crawl-delay, concurrence = requêtes par fenêtre', function () {
     Carbon::setTestNow('2026-12-16 10:00:00');
     Http::fake([
-        'https://exemple.test/robots.txt' => Http::response("User-agent: *\nCrawl-delay: 5", 200, ['Content-Type' => 'text/plain']),
+        'https://exemple.test/robots.txt' => Http::response('', 404),
         '*' => Http::response('<p>ok</p>', 200, ['Content-Type' => 'text/html']),
     ]);
     $t = new Transport('exemple.test');
@@ -101,8 +101,129 @@ test('délai = le plus long du réglage et du Crawl-delay ; concurrence = requê
         $r->lire($t, "https://exemple.test/p$i");
     }
 
-    expect($attentes)->toBe([5000, 5000])
+    // robots.txt + 5 pages = 6 requêtes, par fenêtres de 2 : 2 attentes.
+    expect($attentes)->toBe([1000, 1000])
         ->and(rythmeTest(['delai_ms' => 8000])->delaiMs(5.0))->toBe(8000);
+});
+
+test('Crawl-delay : imposé entre DEUX requêtes (robots.txt compris), la concurrence ne fait pas de rafale', function () {
+    Carbon::setTestNow('2026-12-16 10:00:00');
+    Http::fake([
+        'https://exemple.test/robots.txt' => Http::response("User-agent: *\nCrawl-delay: 5", 200, ['Content-Type' => 'text/plain']),
+        '*' => Http::response('<p>ok</p>', 200, ['Content-Type' => 'text/html']),
+    ]);
+    $t = new Transport('exemple.test');
+    $r = rythmeTest(['delai_ms' => 1000, 'concurrence' => 4], 0, $attentes);
+    foreach (range(1, 3) as $i) {
+        $r->lire($t, "https://exemple.test/p$i");
+    }
+
+    expect($attentes)->toBe([5000, 5000, 5000])->and($r->etat()['passage'])->toBe(4);
+});
+
+test('Crawl-delay au-delà de CRAWL_DELAY_MAX : arrêt robots_delai, aucune page demandée, aucune attente', function () {
+    Carbon::setTestNow('2026-12-16 10:00:00');
+    Http::fake([
+        'https://exemple.test/robots.txt' => Http::response("User-agent: *\nCrawl-delay: 3600", 200, ['Content-Type' => 'text/plain']),
+        '*' => Http::response('<p>ok</p>', 200, ['Content-Type' => 'text/html']),
+    ]);
+    $r = rythmeTest([], 0, $attentes);
+    $t = new Transport('exemple.test');
+
+    expect($r->lire($t, 'https://exemple.test/a')['refus'])->toBe('robots_delai')
+        ->and($r->etat()['arret'])->toBe('robots_delai')
+        ->and($r->lire($t, 'https://exemple.test/b')['refus'])->toBe('arret:robots_delai')
+        ->and($attentes)->toBe([]);
+    Http::assertNotSent(fn (Request $q): bool => $q->url() !== 'https://exemple.test/robots.txt');
+});
+
+test('jamais dormir au-delà du budget de temps restant : arrêt budget sans attente', function () {
+    Carbon::setTestNow('2026-12-16 10:00:00');
+    Http::fake([
+        'https://exemple.test/robots.txt' => Http::response("User-agent: *\nCrawl-delay: 8", 200, ['Content-Type' => 'text/plain']),
+        '*' => Http::response('<p>ok</p>', 200, ['Content-Type' => 'text/html']),
+    ]);
+    $r = rythmeTest([], 0, $attentes);
+    $t = new Transport('exemple.test', 5);
+
+    expect($r->lire($t, 'https://exemple.test/a')['refus'])->toBe('arret:budget')
+        ->and($r->etat()['arret'])->toBe('budget')
+        ->and($attentes)->toBe([]);
+});
+
+test('robots.txt en 401, 403 ou 429 : arrêt (robots_acces), pas « tout permis »', function (int $code) {
+    Carbon::setTestNow('2026-12-16 10:00:00');
+    Http::fake([
+        'https://exemple.test/robots.txt' => Http::response('', $code),
+        '*' => Http::response('<p>ok</p>', 200, ['Content-Type' => 'text/html']),
+    ]);
+    $r = rythmeTest();
+    $t = new Transport('exemple.test');
+
+    expect($r->lire($t, 'https://exemple.test/a')['refus'])->toBe('robots_acces')
+        ->and($r->etat()['arret'])->toBe('robots_acces');
+    Http::assertNotSent(fn (Request $q): bool => $q->url() === 'https://exemple.test/a');
+})->with([401, 403, 429]);
+
+test('robots.txt mis en cache PAR ORIGINE : sous-domaine et http/https ont chacun le leur', function () {
+    Http::fake([
+        'https://exemple.test/robots.txt' => Http::response('', 404),
+        'https://www.exemple.test/robots.txt' => Http::response("User-agent: *\nDisallow: /prive", 200, ['Content-Type' => 'text/plain']),
+        'http://exemple.test/robots.txt' => Http::response("User-agent: *\nDisallow: /", 200, ['Content-Type' => 'text/plain']),
+        '*' => Http::response('<p>ok</p>', 200, ['Content-Type' => 'text/html']),
+    ]);
+    $t = new Transport('exemple.test');
+
+    expect($t->obtenir('https://exemple.test/prive/a')['refus'])->toBeNull()
+        ->and($t->obtenir('https://www.exemple.test/prive/a')['refus'])->toBe('robots')
+        ->and($t->obtenir('https://www.exemple.test/ouvert')['refus'])->toBeNull()
+        ->and($t->obtenir('http://exemple.test/ouvert')['refus'])->toBe('robots')
+        ->and($t->obtenir('https://exemple.test/autre')['refus'])->toBeNull();
+    Http::assertSentCount(3 + 3); // 3 robots.txt (un par origine) + 3 pages permises
+});
+
+test('redirection : robots.txt rejoué sur la cible (autre origine, ou chemin interdit)', function () {
+    Http::fake([
+        'https://exemple.test/robots.txt' => Http::response("User-agent: *\nDisallow: /interdit", 200, ['Content-Type' => 'text/plain']),
+        'https://www.exemple.test/robots.txt' => Http::response("User-agent: *\nDisallow: /", 200, ['Content-Type' => 'text/plain']),
+        'https://exemple.test/a' => Http::response('', 302, ['Location' => 'https://www.exemple.test/b']),
+        'https://exemple.test/c' => Http::response('', 302, ['Location' => '/interdit/d']),
+        '*' => Http::response('<p>secret</p>', 200, ['Content-Type' => 'text/html']),
+    ]);
+    $t = new Transport('exemple.test');
+
+    expect($t->obtenir('https://exemple.test/a')['refus'])->toBe('robots')
+        ->and($t->obtenir('https://exemple.test/c')['refus'])->toBe('robots');
+    Http::assertNotSent(fn (Request $q): bool => in_array($q->url(), ['https://www.exemple.test/b', 'https://exemple.test/interdit/d'], true));
+});
+
+test('redirections et robots.txt comptent dans les plafonds et dans les délais', function () {
+    Carbon::setTestNow('2026-12-16 10:00:00');
+    Http::fake([
+        'https://exemple.test/robots.txt' => Http::response('', 404),
+        'https://exemple.test/a' => Http::response('', 302, ['Location' => '/b']),
+        'https://exemple.test/b' => Http::response('', 302, ['Location' => '/c']),
+        '*' => Http::response('<p>ok</p>', 200, ['Content-Type' => 'text/html']),
+    ]);
+    $r = rythmeTest(['delai_ms' => 1000, 'plafond_passage' => 4], 0, $attentes);
+    $t = new Transport('exemple.test');
+
+    // robots.txt, /a, /b, /c = 4 requêtes pour une seule page : le plafond est atteint, trois attentes ont eu lieu.
+    expect($r->lire($t, 'https://exemple.test/a')['corps'])->toBe('<p>ok</p>')
+        ->and($r->etat()['passage'])->toBe(4)
+        ->and($attentes)->toBe([1000, 1000, 1000])
+        ->and($r->lire($t, 'https://exemple.test/d')['refus'])->toBe('arret:plafond_passage');
+});
+
+test('sitemap .gz servi en application/octet-stream : accepté ; autre chemin en octet-stream : refusé', function () {
+    Http::fake([
+        'https://exemple.test/robots.txt' => Http::response('', 404),
+        '*' => Http::response(gzencode('<urlset/>'), 200, ['Content-Type' => 'application/octet-stream']),
+    ]);
+    $t = new Transport('exemple.test');
+
+    expect($t->obtenir('https://exemple.test/sitemap.xml.gz', 'xml')['refus'])->toBeNull()
+        ->and($t->obtenir('https://exemple.test/autre.bin', 'xml')['refus'])->toBe('type');
 });
 
 test('arrêt avec motif sur 403, 429 et page de défi ; plus aucune requête ensuite', function (int $code, string $corps, string $motif) {
@@ -134,7 +255,7 @@ test('plafond du jour atteint : arrêt, reprise le lendemain à l’ouverture ; 
     Carbon::setTestNow(Carbon::parse('2026-12-16 15:00:00', 'Europe/Paris'));
     Http::fake(['*' => Http::response('<p>ok</p>', 200, ['Content-Type' => 'text/html'])]);
     $jour = rythmeTest(['plafond_jour' => 10, 'heure_debut' => 8, 'heure_fin' => 20], 10);
-    $passage = rythmeTest(['plafond_passage' => 1]);
+    $passage = rythmeTest(['plafond_passage' => 2]); // robots.txt + 1 page
     $t = new Transport('exemple.test');
     $passage->lire($t, 'https://exemple.test/a');
 
@@ -152,3 +273,16 @@ test('hors plage horaire : rien n’est demandé, reprise à l’ouverture', fun
         ->and($r->etat()['reprise'])->toBe('2026-12-16T08:00:00+00:00');
     Http::assertNothingSent();
 });
+
+test('plage horaire qui passe minuit (22 h à 6 h)', function (string $heure, ?string $arret, ?string $reprise) {
+    Carbon::setTestNow(Carbon::parse($heure, 'Europe/Paris'));
+    $r = rythmeTest(['heure_debut' => 22, 'heure_fin' => 6]);
+
+    expect($r->peutDemander())->toBe($arret === null)
+        ->and($r->etat())->toMatchArray(['arret' => $arret, 'reprise' => $reprise]);
+})->with([
+    'soir, ouvert' => ['2026-12-16 23:30:00', null, null],
+    'nuit, ouvert' => ['2026-12-17 03:00:00', null, null],
+    'matin, fermé' => ['2026-12-16 10:00:00', 'hors_plage', '2026-12-16T21:00:00+00:00'],
+    'fin de plage, fermé' => ['2026-12-16 06:00:00', 'hors_plage', '2026-12-16T21:00:00+00:00'],
+]);

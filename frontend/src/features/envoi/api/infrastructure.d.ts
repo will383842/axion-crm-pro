@@ -163,6 +163,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/envoi/chauffe/{id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mettre un domaine en pause
+         * @description Propriétaire seul. Seul `domaine:<nom>` est accepté : une adresse IP n'a pas de pause propre (422).
+         *     Le geste est idempotent : un domaine déjà en pause reste en pause. La levée n'a pas de route ici.
+         */
+        post: operations["pauserChauffe"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/envoi/chauffe/{id}/reculer": {
         parameters: {
             query?: never;
@@ -630,15 +651,23 @@ export interface components {
             traitee: boolean;
         };
         RessourceChauffe: {
+            /** @description Vrai si la ressource est en pause (domaine seulement ; une IP n'a pas de pause propre). */
+            en_pause?: boolean;
             envoyes_aujourdhui: number;
             /** @description Identifiant opaque (ex. `domaine:<ref>`). */
             id: string;
             jours_avant_palier_suivant: number | null;
             jours_effectifs: number;
             libelle: string;
+            motif_pause?: string | null;
             motif_tenue: ("frein" | "manuel" | "inactivite") | null;
             palier: components["schemas"]["PalierChauffe"];
+            peut_pauser?: boolean;
             peut_reculer: boolean;
+            /** @description Plaintes sur 7 jours glissants (domaine seulement ; nul pour une adresse IP, non mesurée). */
+            plaintes_7j?: number | null;
+            /** @description Rebonds durs sur 7 jours glissants (domaine seulement ; nul pour une adresse IP). */
+            rebonds_durs_7j?: number | null;
             tenu_jusqu_au: string | null;
             total_palier: number;
             /** @enum {string} */
@@ -993,6 +1022,31 @@ export interface operations {
                 };
             };
             403: components["responses"]["Erreur"];
+        };
+    };
+    pauserChauffe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description La ressource après la mise en pause. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RessourceChauffe"];
+                };
+            };
+            403: components["responses"]["Erreur"];
+            404: components["responses"]["Erreur"];
+            422: components["responses"]["Erreur"];
         };
     };
     reculerChauffe: {

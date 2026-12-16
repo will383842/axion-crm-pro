@@ -39,6 +39,7 @@ const V110_PUBLIQUES = [
     'POST api/internal/email/zeptomail' => 'Webhook de rebonds : jeton partagé, 503 sans MAIL_WEBHOOK_TOKEN.',
     'POST api/internal/partners/v1/ping' => 'Canal partenaires : VerificateurCanalPartners, fermé par défaut.',
     'POST api/internal/partners/v1/reseau-apporteur-synchro' => 'Canal partenaires : VerificateurCanalPartners (HMAC, anti-rejeu), drapeau fermé par défaut (503).',
+    'POST api/internal/partners/v1/reseau-apporteur-declaration' => 'Canal partenaires (V3-06) : VerificateurCanalPartners, drapeau fermé = 503.',
     // Fichiers privés : Laravel refuse toute URL sans signature valide (ServeFile / ReceiveFile).
     'GET storage/{path}' => 'URL temporaire signée exigée (404 en production sans signature).',
     'PUT storage/{path}' => 'Dépôt par URL temporaire signée exigée, même contrôle.',

@@ -227,6 +227,8 @@ return [
         'kid_essai' => env('CRM_PARTNERS_KID_ESSAI', ''),
         // V2-21 : réception des apporteurs sous contrat. Fermé par défaut (503).
         'reseau_apporteur_synchro' => env('CRM_PARTNERS_RESEAU_APPORTEUR_SYNCHRO', false),
+        // V3-06 : déclarations d'entreprise et de contact par un apporteur. Fermé par défaut (503).
+        'reseau_apporteur_declaration' => env('CRM_PARTNERS_RESEAU_APPORTEUR_DECLARATION', false),
     ],
 
     /*

@@ -30,6 +30,7 @@ use App\Http\Controllers\Api\Crm\PersonnesController;
 use App\Http\Controllers\Api\Crm\PersonTimelineController;
 use App\Http\Controllers\Api\Crm\PropositionsController;
 use App\Http\Controllers\Api\Crm\ProvenancesTiersController;
+use App\Http\Controllers\Api\Crm\ReseauApporteursController;
 use App\Http\Controllers\Api\Crm\TachesController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\DoublonsController;
@@ -61,6 +62,7 @@ use App\Http\Controllers\Api\TagsController;
 use App\Http\Controllers\Api\UsersController;
 use App\Http\Controllers\Api\WorkspaceController;
 use App\Http\Controllers\Internal\PartnersPingController;
+use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
 use App\Http\Controllers\Internal\ScraperResultController;
 use App\Http\Controllers\Internal\SiteGdprController;
 use App\Http\Controllers\Internal\SiteSyncController;
@@ -657,6 +659,9 @@ Route::prefix('v1')->group(function () {
             // Lot L4-C — « Personnes (lettre et guide) ». Les segments fixes
             // (`counts`, `export`) précèdent `{id}`, contraint aux chiffres.
             Route::get('/personnes', [PersonnesController::class, 'index'])->middleware('permission:companies.view');
+            // V2-31 — apporteurs sous contrat, LECTURE seule (aucune écriture ici).
+            Route::get('/reseau-apporteurs', [ReseauApporteursController::class, 'index'])->middleware('permission:companies.view');
+            Route::get('/reseau-apporteurs/{id}', [ReseauApporteursController::class, 'show'])->middleware('permission:companies.view');
             Route::get('/personnes/counts', [PersonnesController::class, 'counts'])->middleware('delai-sql:120')->middleware('permission:companies.view');
             Route::get('/personnes/export', [PersonnesController::class, 'export'])
                 ->middleware(['throttle:scraper-list', 'permission:data.export', 'delai-sql:300']);
@@ -783,4 +788,10 @@ Route::prefix('internal')->group(function () {
     Route::post('/partners/v1/ping', PartnersPingController::class)
         ->middleware(['throttle:partners', VerificateurCanalPartners::class])
         ->name('internal.partners.ping');
+
+    // V2-21 — réception signée d'un apporteur sous contrat (ADR V2-18). Même canal N11 ;
+    // drapeau `CRM_PARTNERS_RESEAU_APPORTEUR_SYNCHRO` fermé (défaut) = 503.
+    Route::post('/partners/v1/reseau-apporteur-synchro', ReseauApporteurSynchroController::class)
+        ->middleware(['throttle:partners', VerificateurCanalPartners::class])
+        ->name('internal.partners.reseau-apporteur-synchro');
 });

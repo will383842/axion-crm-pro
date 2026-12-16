@@ -78,8 +78,9 @@ return new class extends Migration
                         SELECT 1 FROM commerciaux_collectes_oppositions o WHERE o.workspace_id = p_workspace AND o.nature = 'email' AND o.empreinte = p_email_empreinte))
             $f$ LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp
             SQL);
-        // Garde V2-01 REDÉFINIE à partir de sa version la plus récente (#868, 2026_12_16_000100) ; la migration de #868 n'est pas modifiée.
+        // Garde V2-01 REDÉFINIE à partir de sa version la plus récente (base V2-01, 2026_12_16_000200) ; la migration de la base n'est pas modifiée.
         // Seuls changements : l'effacement peut vider email_empreinte (et canaux_disponibles, dérivé), et l'e-mail entre au registre.
+        // Resynchronisée sur la base : à chaque évolution de la garde de la base, reporter ici (le test GardeV2_01Resynchronisee le vérifie).
         DB::statement(<<<'SQL'
             CREATE OR REPLACE FUNCTION commerciaux_collectes_garde() RETURNS trigger AS $f$
             BEGIN
@@ -117,26 +118,79 @@ return new class extends Migration
                     IF OLD.efface_le IS NULL AND (NEW.oppose_le IS NOT NULL OR NEW.efface_le IS NOT NULL) THEN
                         PERFORM commerciaux_collectes_inscrire_opposition(OLD.workspace_id, OLD.telephone, OLD.url, OLD.email_empreinte);
                     END IF;
-                    -- Mise à NULL / remplacement d'url : seulement si efface_le est posé ; rien d'autre ne bouge alors.
-                    -- 040200 : l'empreinte d'e-mail peut arriver plus tard, mais une fiche effacée ne peut que la vider.
-                    IF NEW.efface_le IS NOT NULL AND NEW.email_empreinte IS DISTINCT FROM OLD.email_empreinte AND NEW.email_empreinte IS NOT NULL THEN
-                        RAISE EXCEPTION 'commerciaux_collectes : fiche effacée, email_empreinte ne peut que passer à NULL';
+                    -- Les urls des sources entrent aussi au registre (valeurs d'origine) dès l'opposition ou l'effacement.
+                    IF OLD.efface_le IS NULL AND (NEW.oppose_le IS NOT NULL OR NEW.efface_le IS NOT NULL) THEN
+                        INSERT INTO commerciaux_collectes_oppositions (workspace_id, nature, empreinte)
+                        SELECT OLD.workspace_id, 'url', encode(sha256(convert_to(s.url, 'UTF8')), 'hex')
+                        FROM commerciaux_collectes_sources s WHERE s.commercial_id = OLD.id AND s.workspace_id = OLD.workspace_id
+                        ON CONFLICT DO NOTHING;
                     END IF;
-                    IF (NEW.nom IS DISTINCT FROM OLD.nom AND NEW.nom IS NOT NULL)
-                        OR (NEW.telephone IS DISTINCT FROM OLD.telephone AND NEW.telephone IS NOT NULL)
-                        OR (NEW.code_postal IS DISTINCT FROM OLD.code_postal AND NEW.code_postal IS NOT NULL)
-                        OR (NEW.region IS DISTINCT FROM OLD.region AND NEW.region IS NOT NULL)
-                        OR (NEW.region_methode IS DISTINCT FROM OLD.region_methode AND NEW.region_methode IS NOT NULL)
-                        OR (NEW.empreinte_page IS DISTINCT FROM OLD.empreinte_page AND NEW.empreinte_page IS NOT NULL) THEN
-                        RAISE EXCEPTION 'commerciaux_collectes : ces colonnes ne peuvent que passer à NULL (effacement)';
+                    -- Les anciens téléphones remplacés (historique) entrent aussi au registre avant tout effacement.
+                    IF OLD.efface_le IS NULL AND (NEW.oppose_le IS NOT NULL OR NEW.efface_le IS NOT NULL) THEN
+                        INSERT INTO commerciaux_collectes_oppositions (workspace_id, nature, empreinte)
+                        SELECT OLD.workspace_id, 'telephone', encode(sha256(convert_to(h.valeur, 'UTF8')), 'hex')
+                        FROM commerciaux_collectes_historique h
+                        WHERE h.commercial_id = OLD.id AND h.workspace_id = OLD.workspace_id AND h.champ = 'telephone' AND h.valeur IS NOT NULL
+                        ON CONFLICT DO NOTHING;
                     END IF;
-                    IF (NEW.nom IS DISTINCT FROM OLD.nom OR NEW.telephone IS DISTINCT FROM OLD.telephone OR NEW.code_postal IS DISTINCT FROM OLD.code_postal
-                        OR NEW.region IS DISTINCT FROM OLD.region OR NEW.region_methode IS DISTINCT FROM OLD.region_methode
-                        OR NEW.empreinte_page IS DISTINCT FROM OLD.empreinte_page OR NEW.url IS DISTINCT FROM OLD.url) AND NEW.efface_le IS NULL THEN
-                        RAISE EXCEPTION 'commerciaux_collectes : effacement refusé tant que efface_le n''est pas posé';
+                    -- Effacement décidé : l'historique de la fiche perd ses valeurs (les lignes restent, valeur NULL).
+                    IF OLD.efface_le IS NULL AND NEW.efface_le IS NOT NULL THEN
+                        PERFORM set_config('commerciaux.historique_autorise', OLD.id::text, true);
+                        UPDATE commerciaux_collectes_historique SET valeur = NULL WHERE commercial_id = OLD.id AND workspace_id = OLD.workspace_id AND valeur IS NOT NULL;
+                        PERFORM set_config('commerciaux.historique_autorise', '', true);
                     END IF;
-                    IF NEW.url IS DISTINCT FROM OLD.url AND NEW.url <> 'https://efface.invalid/' || OLD.id THEN
-                        RAISE EXCEPTION 'commerciaux_collectes : url remplaçable seulement par la valeur d''effacement';
+                    -- L'url ne change jamais, sauf par la valeur d'effacement (fiche effacée).
+                    IF NEW.url IS DISTINCT FROM OLD.url AND (NEW.efface_le IS NULL OR NEW.url <> 'https://efface.invalid/' || OLD.id) THEN
+                        RAISE EXCEPTION 'commerciaux_collectes : url remplaçable seulement par la valeur d''effacement, fiche effacée';
+                    END IF;
+                    IF NEW.efface_le IS NOT NULL THEN
+                        -- Effacement : ces colonnes ne peuvent que passer à NULL.
+                        IF NEW.email_empreinte IS DISTINCT FROM OLD.email_empreinte AND NEW.email_empreinte IS NOT NULL THEN
+                            RAISE EXCEPTION 'commerciaux_collectes : fiche effacée, email_empreinte ne peut que passer à NULL';
+                        END IF;
+                        IF (NEW.nom IS DISTINCT FROM OLD.nom AND NEW.nom IS NOT NULL)
+                            OR (NEW.telephone IS DISTINCT FROM OLD.telephone AND NEW.telephone IS NOT NULL)
+                            OR (NEW.code_postal IS DISTINCT FROM OLD.code_postal AND NEW.code_postal IS NOT NULL)
+                            OR (NEW.region IS DISTINCT FROM OLD.region AND NEW.region IS NOT NULL)
+                            OR (NEW.region_methode IS DISTINCT FROM OLD.region_methode AND NEW.region_methode IS NOT NULL)
+                            OR (NEW.empreinte_page IS DISTINCT FROM OLD.empreinte_page AND NEW.empreinte_page IS NOT NULL) THEN
+                            RAISE EXCEPTION 'commerciaux_collectes : ces colonnes ne peuvent que passer à NULL (effacement)';
+                        END IF;
+                    ELSIF OLD.oppose_le IS NOT NULL OR NEW.oppose_le IS NOT NULL THEN
+                        -- Fiche opposée (non effacée) : données figées.
+                        IF NEW.nom IS DISTINCT FROM OLD.nom OR NEW.telephone IS DISTINCT FROM OLD.telephone OR NEW.code_postal IS DISTINCT FROM OLD.code_postal
+                            OR NEW.departement IS DISTINCT FROM OLD.departement OR NEW.region IS DISTINCT FROM OLD.region OR NEW.region_methode IS DISTINCT FROM OLD.region_methode
+                            OR NEW.empreinte_page IS DISTINCT FROM OLD.empreinte_page THEN
+                            RAISE EXCEPTION 'commerciaux_collectes : fiche opposée, données figées (effacement refusé tant que efface_le n''est pas posé)';
+                        END IF;
+                    ELSE
+                        -- Mise à jour normale : une donnée connue ne repasse jamais à NULL (seul l'effacement décidé vide).
+                        IF (OLD.nom IS NOT NULL AND NEW.nom IS NULL) OR (OLD.telephone IS NOT NULL AND NEW.telephone IS NULL)
+                            OR (OLD.code_postal IS NOT NULL AND NEW.code_postal IS NULL) OR (OLD.departement IS NOT NULL AND NEW.departement IS NULL)
+                            OR (OLD.region IS NOT NULL AND NEW.region IS NULL) OR (OLD.region_methode IS NOT NULL AND NEW.region_methode IS NULL)
+                            OR (OLD.empreinte_page IS NOT NULL AND NEW.empreinte_page IS NULL) THEN
+                            RAISE EXCEPTION 'commerciaux_collectes : une valeur connue ne repasse pas à NULL hors effacement décidé (efface_le)';
+                        END IF;
+                        IF NEW.telephone IS DISTINCT FROM OLD.telephone AND NEW.telephone IS NOT NULL
+                            AND commerciaux_collectes_opposee(NEW.workspace_id, NEW.telephone, NULL) THEN
+                            RAISE EXCEPTION 'commerciaux_collectes : téléphone déjà opposé ou effacé' USING ERRCODE = 'CC001';
+                        END IF;
+                        -- Les valeurs remplacées sont gardées.
+                        IF OLD.telephone IS NOT NULL AND NEW.telephone IS DISTINCT FROM OLD.telephone THEN
+                            INSERT INTO commerciaux_collectes_historique (workspace_id, commercial_id, champ, valeur) VALUES (OLD.workspace_id, OLD.id, 'telephone', OLD.telephone);
+                        END IF;
+                        IF OLD.nom IS NOT NULL AND NEW.nom IS DISTINCT FROM OLD.nom THEN
+                            INSERT INTO commerciaux_collectes_historique (workspace_id, commercial_id, champ, valeur) VALUES (OLD.workspace_id, OLD.id, 'nom', OLD.nom);
+                        END IF;
+                        IF OLD.code_postal IS NOT NULL AND NEW.code_postal IS DISTINCT FROM OLD.code_postal THEN
+                            INSERT INTO commerciaux_collectes_historique (workspace_id, commercial_id, champ, valeur) VALUES (OLD.workspace_id, OLD.id, 'code_postal', OLD.code_postal);
+                        END IF;
+                        IF OLD.departement IS NOT NULL AND NEW.departement IS DISTINCT FROM OLD.departement THEN
+                            INSERT INTO commerciaux_collectes_historique (workspace_id, commercial_id, champ, valeur) VALUES (OLD.workspace_id, OLD.id, 'departement', OLD.departement);
+                        END IF;
+                        IF OLD.region IS NOT NULL AND NEW.region IS DISTINCT FROM OLD.region THEN
+                            INSERT INTO commerciaux_collectes_historique (workspace_id, commercial_id, champ, valeur) VALUES (OLD.workspace_id, OLD.id, 'region', OLD.region);
+                        END IF;
                     END IF;
                     IF NEW.efface_le IS NOT NULL AND (to_jsonb(NEW) - ARRAY['nom','telephone','code_postal','region','region_methode','empreinte_page','url','efface_le','email_empreinte','canaux_disponibles'])
                         IS DISTINCT FROM (to_jsonb(OLD) - ARRAY['nom','telephone','code_postal','region','region_methode','empreinte_page','url','efface_le','email_empreinte','canaux_disponibles']) THEN
@@ -154,6 +208,17 @@ return new class extends Migration
                 ) THEN
                     RAISE EXCEPTION 'commerciaux_collectes : une fiche opposée ne se supprime que si la survivante est opposée';
                 END IF;
+                -- Le doublon ne se supprime que s'il ne porte aucune donnée absente de la survivante : sinon il reste en base, marqué fusionné.
+                IF OLD.telephone IS NOT NULL OR EXISTS (
+                    SELECT 1 FROM commerciaux_collectes c WHERE c.id = OLD.fusionnee_dans AND c.workspace_id = OLD.workspace_id AND (
+                        (OLD.nom IS NOT NULL AND c.nom IS DISTINCT FROM OLD.nom)
+                        OR (OLD.code_postal IS NOT NULL AND c.code_postal IS DISTINCT FROM OLD.code_postal)
+                        OR (OLD.region IS NOT NULL AND c.region IS DISTINCT FROM OLD.region)
+                        OR (OLD.departement IS NOT NULL AND c.departement IS DISTINCT FROM OLD.departement)
+                        OR (OLD.region_methode IS NOT NULL AND c.region_methode IS DISTINCT FROM OLD.region_methode))
+                ) THEN
+                    RAISE EXCEPTION 'commerciaux_collectes : suppression refusée, le doublon porte un téléphone ou un nom, code postal, département, région ou méthode de région différent de la survivante (il reste, marqué fusionné)';
+                END IF;
                 IF NOT EXISTS (
                     SELECT 1 FROM commerciaux_collectes_sources t WHERE t.commercial_id = OLD.fusionnee_dans AND t.site_id = OLD.site_id AND t.url = OLD.url
                 ) OR EXISTS (
@@ -162,6 +227,20 @@ return new class extends Migration
                 ) THEN
                     RAISE EXCEPTION 'commerciaux_collectes : fusion incomplète, recopier la page et les sources du doublon sur la survivante avant de le supprimer';
                 END IF;
+                -- Survivante opposée ou effacée : les anciens téléphones de l'historique du doublon entrent au registre avant le rattachement (la valeur peut être vidée ensuite).
+                IF EXISTS (SELECT 1 FROM commerciaux_collectes c WHERE c.id = OLD.fusionnee_dans AND c.workspace_id = OLD.workspace_id AND (c.oppose_le IS NOT NULL OR c.efface_le IS NOT NULL)) THEN
+                    INSERT INTO commerciaux_collectes_oppositions (workspace_id, nature, empreinte)
+                    SELECT OLD.workspace_id, 'telephone', encode(sha256(convert_to(h.valeur, 'UTF8')), 'hex')
+                    FROM commerciaux_collectes_historique h
+                    WHERE h.commercial_id = OLD.id AND h.workspace_id = OLD.workspace_id AND h.champ = 'telephone' AND h.valeur IS NOT NULL
+                    ON CONFLICT DO NOTHING;
+                END IF;
+                -- L'historique du doublon passe à la survivante (vidé si elle est effacée).
+                PERFORM set_config('commerciaux.historique_autorise', OLD.id::text, true);
+                UPDATE commerciaux_collectes_historique h SET commercial_id = OLD.fusionnee_dans,
+                    valeur = CASE WHEN EXISTS (SELECT 1 FROM commerciaux_collectes c WHERE c.id = OLD.fusionnee_dans AND c.workspace_id = OLD.workspace_id AND c.efface_le IS NOT NULL) THEN NULL ELSE h.valeur END
+                WHERE h.commercial_id = OLD.id AND h.workspace_id = OLD.workspace_id;
+                PERFORM set_config('commerciaux.historique_autorise', '', true);
                 RETURN OLD;
             END $f$ LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp
             SQL);

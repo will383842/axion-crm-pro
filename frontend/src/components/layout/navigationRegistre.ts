@@ -7,7 +7,8 @@
  *
  * Toute fonction neuve est FERMÉE par défaut : une entrée à drapeau n'apparaît que si le drapeau est
  * ouvert (`DRAPEAUX_FERMES` = tout fermé). La visibilité par rôle (owner/admin/operator/viewer)
- * est le travail de V1-29 : le champ `role` est déjà là, il n'est pas encore lu.
+ * se fait par PERMISSION (V1-29), jamais par rôle : `permission` est le droit lu dans `/auth/me`. Une entrée
+ * sans `permission` est ouverte à tout compte connecté. Le serveur reste l'autorité (403).
  */
 import type { CleCompteur } from '@/features/a-traiter/compteurs';
 import type { CleCompteurEnvoi } from './navigationEnvoi';
@@ -59,8 +60,15 @@ export interface EntreeRegistre {
   drapeaux?: Array<keyof DrapeauxMenu>;
   /** Cachée dès que ce drapeau est ouvert (ancien écran remplacé). */
   sauf?: keyof DrapeauxMenu;
-  /** Pour V1-29 : rôle minimal. Pas encore lu. */
-  role?: 'owner' | 'admin' | 'operator' | 'viewer';
+  /**
+   * Droit exigé (nom du semeur). Choisi pour que l'écran N'APPELLE PAS une route qui répondrait 403 :
+   * un lecteur ou un opérateur ne voit jamais une entrée qui mène à un refus.
+   */
+  permission?: string;
+  /** Autres mots qui doivent trouver la page dans Ctrl+K (« pays », « newsletter »…). */
+  synonymes?: string[];
+  /** Proposée quand la fenêtre de recherche est vide. */
+  frequente?: boolean;
   dataTour?: string;
   compteur?: CleCompteur;
   compteurEnvoi?: CleCompteurEnvoi;
@@ -82,70 +90,74 @@ export const SECTIONS_REGISTRE: SectionRegistre[] = [
 // changée, aucune route inventée. La section Envoi n’est plus dans ce menu : on y entre par le sélecteur de
 // produit, qui affiche la barre d’Envoi (`navigationEnvoi.tsx`).
 export const ENTREES_REGISTRE: EntreeRegistre[] = [
-  { section: 'accueil', to: '/', label: 'Accueil', ordre: 1, icone: 'accueil', dataTour: 'nav-dashboard' },
+  { section: 'accueil', to: '/', label: 'Accueil', ordre: 1, icone: 'accueil', dataTour: 'nav-dashboard', frequente: true },
   // /crm/taches et /crm/affaires vivent dans le groupe crm-console : sans console_v2 ces écrans sont en erreur.
-  { section: 'accueil', to: '/taches', label: 'Mes tâches', ordre: 2, icone: 'taches', drapeaux: ['console_v2'] },
-  { section: 'accueil', to: '/affaires', label: 'Affaires', ordre: 3, icone: 'affaires', drapeaux: ['console_v2'] },
+  { section: 'accueil', to: '/taches', label: 'Mes tâches', ordre: 2, icone: 'taches', drapeaux: ['console_v2'], permission: 'companies.view' },
+  { section: 'accueil', to: '/affaires', label: 'Affaires', ordre: 3, icone: 'affaires', drapeaux: ['console_v2'], permission: 'companies.view' },
 
-  { section: 'a-traiter', to: '/doublons', label: 'Doublons à vérifier', ordre: 1, icone: 'doublons', compteur: 'doublons' },
-  { section: 'a-traiter', to: '/console/arbitrage', label: 'Personnes à rattacher', ordre: 2, icone: 'arbitrage', drapeaux: ['console_v2'], compteur: 'a_rattacher' },
-  { section: 'a-traiter', to: '/console/propositions', label: 'Propositions à valider', ordre: 3, icone: 'propositions', drapeaux: ['console_v2', 'owner'], compteur: 'propositions' },
-  { section: 'a-traiter', to: '/rgpd/effacements', label: 'Demandes des personnes', ordre: 4, icone: 'effacements', compteur: 'demandes_rgpd' },
+  { section: 'a-traiter', to: '/doublons', label: 'Doublons à vérifier', ordre: 1, icone: 'doublons', compteur: 'doublons', permission: 'companies.view', frequente: true, synonymes: ['fusion', 'doublon'] },
+  { section: 'a-traiter', to: '/console/arbitrage', label: 'Personnes à rattacher', ordre: 2, icone: 'arbitrage', drapeaux: ['console_v2'], compteur: 'a_rattacher', permission: 'companies.update' },
+  { section: 'a-traiter', to: '/console/propositions', label: 'Propositions à valider', ordre: 3, icone: 'propositions', drapeaux: ['console_v2', 'owner'], compteur: 'propositions', permission: 'workspaces.manage' },
+  { section: 'a-traiter', to: '/rgpd/effacements', label: 'Demandes des personnes', ordre: 4, icone: 'effacements', compteur: 'demandes_rgpd', permission: 'contacts.view_pii' },
 
-  { section: 'ma-base', to: '/companies', label: 'Entreprises', ordre: 1, icone: 'entreprises', dataTour: 'nav-companies' },
-  { section: 'ma-base', to: '/console/contacts', label: 'Contacts', ordre: 2, icone: 'contacts', drapeaux: ['console_v2'] },
-  { section: 'ma-base', to: '/contacts', label: 'Contacts', ordre: 2, icone: 'contacts-ancien', sauf: 'console_v2' },
-  { section: 'ma-base', to: '/console/lettre-et-guide', label: 'Newsletter et guide', ordre: 3, icone: 'lettre', drapeaux: ['console_v2'] },
-  { section: 'ma-base', to: '/origines', label: 'D’où viennent les contacts', ordre: 4, icone: 'origines', drapeaux: ['console_v2'] },
-  { section: 'ma-base', to: '/console/vivier', label: 'Candidats', ordre: 5, icone: 'candidats', drapeaux: ['console_v2', 'vivier'] },
+  { section: 'ma-base', to: '/companies', label: 'Entreprises', ordre: 1, icone: 'entreprises', dataTour: 'nav-companies', permission: 'companies.view', frequente: true, synonymes: ['pays', 'roumanie', 'société', 'siren'] },
+  { section: 'ma-base', to: '/console/contacts', label: 'Contacts', ordre: 2, icone: 'contacts', drapeaux: ['console_v2'], permission: 'companies.view', frequente: true, synonymes: ['personnes', 'e-mail'] },
+  { section: 'ma-base', to: '/contacts', label: 'Contacts', ordre: 2, icone: 'contacts-ancien', sauf: 'console_v2', permission: 'companies.view', frequente: true, synonymes: ['personnes', 'e-mail'] },
+  { section: 'ma-base', to: '/console/lettre-et-guide', label: 'Newsletter et guide', ordre: 3, icone: 'lettre', drapeaux: ['console_v2'], permission: 'companies.view', synonymes: ['newsletter', 'lettre', 'guide', 'abonnés'] },
+  { section: 'ma-base', to: '/origines', label: 'D’où viennent les contacts', ordre: 4, icone: 'origines', drapeaux: ['console_v2'], permission: 'companies.view' },
+  { section: 'ma-base', to: '/console/vivier', label: 'Candidats', ordre: 5, icone: 'candidats', drapeaux: ['console_v2', 'vivier'], permission: 'companies.view' },
   // L’écran /apporteurs n’existe pas encore (V2) : le drapeau reste fermé, aucun lien vers une page absente.
   { section: 'ma-base', to: '/apporteurs', label: 'Apporteurs sous contrat', ordre: 6, icone: 'apporteurs', drapeaux: ['apporteurs_reseau'] },
 
-  { section: 'presse', to: '/media', label: 'Médias', ordre: 1, icone: 'medias' },
-  { section: 'presse', to: '/journalists', label: 'Journalistes', ordre: 2, icone: 'journalistes' },
-  { section: 'presse', to: '/presse/envois', label: 'Envois et retombées', ordre: 3, icone: 'envois' },
-  { section: 'presse', to: '/federations', label: 'Fédérations et ordres', ordre: 4, icone: 'federations' },
-  { section: 'presse', to: '/evenements', label: 'Événements', ordre: 5, icone: 'evenements' },
+  { section: 'presse', to: '/media', label: 'Médias', ordre: 1, icone: 'medias', permission: 'companies.view' },
+  { section: 'presse', to: '/journalists', label: 'Journalistes', ordre: 2, icone: 'journalistes', permission: 'companies.view' },
+  { section: 'presse', to: '/presse/envois', label: 'Envois et retombées', ordre: 3, icone: 'envois', permission: 'companies.view' },
+  { section: 'presse', to: '/federations', label: 'Fédérations et ordres', ordre: 4, icone: 'federations', permission: 'companies.view' },
+  { section: 'presse', to: '/evenements', label: 'Événements', ordre: 5, icone: 'evenements', permission: 'companies.view' },
 
-  { section: 'collecte', to: '/collectes', label: 'Collectes d’entreprises', ordre: 1, icone: 'collectes', dataTour: 'nav-campaigns' },
-  { section: 'collecte', to: '/coverage', label: 'Carte de France', ordre: 2, icone: 'carte' },
-  { section: 'collecte', to: '/scraper-runs', label: 'Passages', ordre: 3, icone: 'passages' },
+  { section: 'collecte', to: '/collectes', label: 'Collectes d’entreprises', ordre: 1, icone: 'collectes', dataTour: 'nav-campaigns', permission: 'companies.view', frequente: true, synonymes: ['import', 'scraping'] },
+  { section: 'collecte', to: '/coverage', label: 'Carte de France', ordre: 2, icone: 'carte', permission: 'companies.view' },
+  { section: 'collecte', to: '/scraper-runs', label: 'Passages', ordre: 3, icone: 'passages', permission: 'companies.view' },
 
-  { section: 'ciblage', to: '/audiences', label: 'Segments', ordre: 1, icone: 'segments' },
-  { section: 'ciblage', to: '/listes', label: 'Listes', ordre: 2, icone: 'listes' },
-  { section: 'ciblage', to: '/prospection-linkedin', label: 'À contacter sur LinkedIn', ordre: 3, icone: 'linkedin', drapeaux: ['linkedin'] },
+  { section: 'ciblage', to: '/audiences', label: 'Segments', ordre: 1, icone: 'segments', permission: 'companies.view' },
+  { section: 'ciblage', to: '/listes', label: 'Listes', ordre: 2, icone: 'listes', permission: 'companies.view' },
+  { section: 'ciblage', to: '/prospection-linkedin', label: 'À contacter sur LinkedIn', ordre: 3, icone: 'linkedin', drapeaux: ['linkedin'], permission: 'workspaces.manage' },
 
-  { section: 'reglages', to: '/settings', label: 'Paramètres', ordre: 1, icone: 'parametres', dataTour: 'nav-settings' },
+  { section: 'reglages', to: '/settings', label: 'Paramètres', ordre: 1, icone: 'parametres', dataTour: 'nav-settings', frequente: true, synonymes: ['réglages', 'configuration'] },
   { section: 'reglages', to: '/tags', label: 'Étiquettes', ordre: 2, icone: 'etiquettes' },
-  { section: 'reglages', to: '/users', label: 'Utilisateurs', ordre: 3, icone: 'utilisateurs' },
-  { section: 'reglages', to: '/rgpd/requests', label: 'Demandes RGPD', ordre: 4, icone: 'rgpd' },
-  { section: 'reglages', to: '/rgpd/ai-act', label: 'Registre de l’IA', ordre: 5, icone: 'registre-ia' },
-  { section: 'reglages', to: '/audit-logs', label: 'Journal des actions', ordre: 6, icone: 'journal' },
+  { section: 'reglages', to: '/users', label: 'Utilisateurs', ordre: 3, icone: 'utilisateurs', permission: 'users.manage' },
+  { section: 'reglages', to: '/rgpd/requests', label: 'Demandes RGPD', ordre: 4, icone: 'rgpd', permission: 'contacts.view_pii', synonymes: ['rgpd', 'effacement', 'données personnelles'] },
+  { section: 'reglages', to: '/rgpd/ai-act', label: 'Registre de l’IA', ordre: 5, icone: 'registre-ia', permission: 'contacts.view_pii' },
+  { section: 'reglages', to: '/audit-logs', label: 'Journal des actions', ordre: 6, icone: 'journal', permission: 'audit.view', synonymes: ['historique', 'audit'] },
 
-  { section: 'technique', to: '/admin/observability', label: 'État des serveurs du CRM', ordre: 1, icone: 'sante' },
-  { section: 'technique', to: '/llm/router', label: 'Moteurs d’IA', ordre: 2, icone: 'moteurs' },
-  { section: 'technique', to: '/llm/proxy-providers', label: 'Serveurs relais', ordre: 3, icone: 'relais' },
-  { section: 'technique', to: '/llm/rotations', label: 'Rotation des accès', ordre: 4, icone: 'rotation' },
+  { section: 'technique', to: '/admin/observability', label: 'État des serveurs du CRM', ordre: 1, icone: 'sante', permission: 'workspaces.manage' },
+  { section: 'technique', to: '/llm/router', label: 'Moteurs d’IA', ordre: 2, icone: 'moteurs', permission: 'workspaces.manage' },
+  { section: 'technique', to: '/llm/proxy-providers', label: 'Serveurs relais', ordre: 3, icone: 'relais', permission: 'workspaces.manage' },
+  { section: 'technique', to: '/llm/rotations', label: 'Rotation des accès', ordre: 4, icone: 'rotation', permission: 'workspaces.manage' },
 ];
 
 export interface SectionMenu extends SectionRegistre {
   items: EntreeRegistre[];
 }
 
-const visible = (e: EntreeRegistre, d: DrapeauxMenu): boolean =>
-  (e.drapeaux ?? []).every((k) => d[k]) && (e.sauf === undefined || !d[e.sauf]);
+/** `permissions` absent = pas de filtre par droit (gardes et outils) ; présent (même vide) = filtre, échec fermé. */
+const visible = (e: EntreeRegistre, d: DrapeauxMenu, permissions?: ReadonlySet<string>): boolean =>
+  (e.drapeaux ?? []).every((k) => d[k]) &&
+  (e.sauf === undefined || !d[e.sauf]) &&
+  (permissions === undefined || e.permission === undefined || permissions.has(e.permission));
 
 /** Le menu à afficher : sections triées, entrées triées, sections vides retirées. */
 export function construireMenu(
   drapeaux: DrapeauxMenu,
   sections: SectionRegistre[] = SECTIONS_REGISTRE,
   entrees: EntreeRegistre[] = ENTREES_REGISTRE,
+  permissions?: ReadonlySet<string>,
 ): SectionMenu[] {
   return [...sections]
     .sort((a, b) => a.ordre - b.ordre)
     .map((s) => ({
       ...s,
-      items: entrees.filter((e) => e.section === s.id && visible(e, drapeaux)).sort((a, b) => a.ordre - b.ordre),
+      items: entrees.filter((e) => e.section === s.id && visible(e, drapeaux, permissions)).sort((a, b) => a.ordre - b.ordre),
     }))
     .filter((s) => s.items.length > 0);
 }

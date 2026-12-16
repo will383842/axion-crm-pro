@@ -88,10 +88,13 @@ export function Drawer({
   width = 'md',
   children,
   footer,
+  libelleFermer = 'Fermer',
 }: {
   open: boolean;
   onClose: () => void;
   title?: ReactNode;
+  /** Nom du bouton de fermeture (« Fermer le menu » pour le tiroir du téléphone). */
+  libelleFermer?: string;
   width?: 'sm' | 'md' | 'lg';
   children?: ReactNode;
   footer?: ReactNode;
@@ -141,7 +144,7 @@ export function Drawer({
       >
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white/95 px-6 py-4 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
           {title ? <h2 className="text-base font-semibold tracking-tight text-slate-900 dark:text-white">{title}</h2> : <span />}
-          <IconButton label="Fermer" onClick={onClose}>
+          <IconButton label={libelleFermer} onClick={onClose}>
             <svg viewBox="0 0 20 20" className="h-4 w-4"><path d="M6 6l8 8M14 6l-8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
           </IconButton>
         </div>

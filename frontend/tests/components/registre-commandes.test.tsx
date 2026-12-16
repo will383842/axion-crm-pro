@@ -102,7 +102,7 @@ describe('Ctrl K — les commandes apparaissent avec leur marque de produit', ()
     await waitFor(() => expect(vue.queryClient.getQueryState(['crm', 'features'])?.status).toBe('success'));
 
     await userEvent.click(screen.getByRole('button', { name: 'Recherche globale' }));
-    await userEvent.type(screen.getByPlaceholderText(/rechercher/i), 'campagnes');
+    await userEvent.type(screen.getByPlaceholderText(/chercher une page/i), 'campagnes');
 
     const option = await screen.findByRole('option', { name: /Ouvrir les campagnes/ });
     const marque = within(option).getByText('Envoi');
@@ -120,7 +120,7 @@ describe('Ctrl K — les commandes apparaissent avec leur marque de produit', ()
     });
     await waitFor(() => expect(vue.queryClient.getQueryState(['crm', 'features'])?.status).toBe('success'));
     await userEvent.click(screen.getByRole('button', { name: 'Recherche globale' }));
-    await userEvent.type(screen.getByPlaceholderText(/rechercher/i), 'campagnes');
+    await userEvent.type(screen.getByPlaceholderText(/chercher une page/i), 'campagnes');
     expect(await screen.findByText(/aucun résultat/i)).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: /Ouvrir les campagnes/ })).toBeNull();
   });

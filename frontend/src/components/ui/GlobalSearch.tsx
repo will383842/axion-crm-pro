@@ -5,7 +5,10 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { usePiegeFocus } from './useFocusTrap';
-import { Search as IconeRecherche } from 'lucide-react';
+import { Search as IconeRecherche, CornerDownLeft } from 'lucide-react';
+import { useDrapeauxMenu } from '@/components/layout/useDrapeauxMenu';
+import { filtrerPages, pagesDeRecherche, pagesFrequentes, type PageRecherche } from '@/components/layout/recherchePages';
+import { P, useMesPermissions } from '@/lib/permissions';
 import { libelleRaccourciRecherche } from '@/lib/raccourci';
 // DM0-COQ — les actions des lots (`src/features/**/commandes.ts`), marquées par produit.
 import { commandesDuRegistre, filtrerCommandes, type CommandeRecherche } from '@/features/socle/commandes/registre';
@@ -14,7 +17,7 @@ import { MARQUE_DU_PRODUIT } from '@/features/socle/produit/useProduitCourant';
 
 interface SearchResults {
   companies: { id: number; siren: string; denomination?: string|null }[];
-  contacts: { id: number; first_name?: string|null; last_name: string; email?: string|null; company_id: number }[];
+  contacts: { id: number; first_name?: string|null; last_name: string; email?: string|null; phone?: string|null; person_key?: string|null; company_id: number }[];
   tags: { id: number; slug: string; name: string }[];
   /** Pourquoi aucune entreprise n'a été cherchée par son nom (« SARL » seul, mot trop court). */
   indice_entreprises?: 'mots_vides' | 'trop_court' | 'siren_inconnu' | null;
@@ -28,7 +31,11 @@ function conseilEntreprises(indice: SearchResults['indice_entreprises']): string
   return null;
 }
 
-export function GlobalSearch() {
+/**
+ * `ecouteRaccourci` : UNE SEULE instance écoute Ctrl+K / ⌘K (celle de l'en-tête). La copie ouverte dans la fenêtre du
+ * téléphone passe `false` : deux écouteurs ouvriraient puis refermeraient la recherche d'un seul appui.
+ */
+export function GlobalSearch({ ecouteRaccourci = true }: { ecouteRaccourci?: boolean } = {}) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const navigate = useNavigate();
@@ -36,8 +43,11 @@ export function GlobalSearch() {
 
   // Keyboard shortcut Cmd+K / Ctrl+K
   useEffect(() => {
+    if (!ecouteRaccourci) return;
     const down = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        // Sous 768 px la recherche de l'en-tête est cachée : le raccourci n'existe pas (le bouton Rechercher sert).
+        if (typeof window.matchMedia === 'function' && !window.matchMedia('(min-width: 768px)').matches) return;
         e.preventDefault();
         setOpen((o) => !o);
       }
@@ -45,7 +55,7 @@ export function GlobalSearch() {
     };
     document.addEventListener('keydown', down);
     return () => document.removeEventListener('keydown', down);
-  }, []);
+  }, [ecouteRaccourci]);
 
   // G42-010 — la palette Cmd+K interrogeait `/search` a CHAQUE touche des la
   // deuxieme lettre. C'est le pire des huit sites : la palette est concue pour
@@ -73,6 +83,13 @@ export function GlobalSearch() {
   // DM0-COQ — les commandes du registre, filtrées sur ce qui est tapé et sur
   // les produits visibles (une commande d'Envoi n'existe pas sans Envoi).
   const visibles = useProduitsVisibles();
+  // V1-29 — les PAGES, générées du registre du menu : mêmes drapeaux, mêmes droits. Sans l'ouverture, rien n'est calculé.
+  const { drapeaux, permissions } = useDrapeauxMenu(open);
+  const voirCoordonnees = useMesPermissions().a(P.voirCoordonnees);
+  const toutesLesPages = open ? pagesDeRecherche(drapeaux, permissions) : [];
+  const pages: PageRecherche[] = search.trim() === '' ? pagesFrequentes(toutesLesPages) : filtrerPages(toutesLesPages, search);
+  const titrePages = search.trim() === '' ? 'Pages fréquentes' : 'Pages';
+
   const commandes = search.length >= 2 ? filtrerCommandes(commandesDuRegistre(), search, visibles) : [];
 
   const close = useCallback(() => {
@@ -113,7 +130,7 @@ export function GlobalSearch() {
       >
         <IconeRecherche className="h-4 w-4" aria-hidden />
         <span>Rechercher</span>
-        <kbd className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-mono text-slate-600 dark:bg-slate-700">{raccourci}</kbd>
+        <kbd className="ml-2 hidden rounded bg-slate-100 px-1.5 py-0.5 text-xs font-mono text-slate-600 md:inline dark:bg-slate-700">{raccourci}</kbd>
       </button>
     );
   }
@@ -135,20 +152,39 @@ export function GlobalSearch() {
               autoFocus
               value={search}
               onValueChange={setSearch}
-              placeholder="Rechercher une entreprise, un contact, une étiquette…"
+              placeholder="Chercher une page, une entreprise ou un contact"
               className="flex-1 bg-transparent py-3 text-sm outline-none placeholder:text-slate-400"
             />
             <kbd className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-500 dark:bg-slate-700">Échap</kbd>
           </div>
 
           <Command.List className="max-h-96 overflow-y-auto p-2">
-            {search.length < 2 && (
+            {search.length === 1 && pages.length === 0 && (
               <Command.Empty className="py-8 text-center text-sm text-slate-500">
                 Saisissez au moins 2 caractères.
               </Command.Empty>
             )}
 
-            {search.length >= 2 && commandes.length === 0 && (!data?.companies?.length && !data?.contacts?.length && !data?.tags?.length) && (
+            {pages.length > 0 && (
+              <Command.Group heading={titrePages} className="mt-1 text-xs uppercase text-slate-500">
+                {pages.map((pg) => (
+                  <Command.Item
+                    key={pg.id}
+                    value={`page-${pg.id}`}
+                    onSelect={() => { void navigate({ to: pg.to }); close(); }}
+                    className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-3 py-2 text-sm normal-case aria-selected:bg-slate-100 dark:aria-selected:bg-slate-700"
+                  >
+                    <span>{pg.libelle}</span>
+                    <span className="flex items-center gap-1 text-xs text-slate-500">
+                      {pg.section}
+                      <CornerDownLeft className="h-3 w-3" aria-hidden />
+                    </span>
+                  </Command.Item>
+                ))}
+              </Command.Group>
+            )}
+
+            {search.length >= 2 && pages.length === 0 && commandes.length === 0 && (!data?.companies?.length && !data?.contacts?.length && !data?.tags?.length) && (
               <Command.Empty className="py-8 text-center text-sm text-slate-500">
                 Aucun résultat pour « {search} ».
                 {conseilEntreprises(data?.indice_entreprises) !== null && (
@@ -212,11 +248,19 @@ export function GlobalSearch() {
                   <Command.Item
                     key={c.id}
                     value={`ct-${c.id}`}
-                    onSelect={() => { navigate({ to: '/contacts' }); close(); }}
+                    onSelect={() => {
+                      // Fiche personne quand on connaît sa clé, sinon fiche de son entreprise.
+                      if (c.person_key) void navigate({ to: '/console/personnes/$personKey', params: { personKey: c.person_key } });
+                      else void navigate({ to: '/companies/$companyId', params: { companyId: String(c.company_id) } });
+                      close();
+                    }}
                     className="flex cursor-pointer items-center justify-between rounded-md px-3 py-2 text-sm aria-selected:bg-slate-100 dark:aria-selected:bg-slate-700"
                   >
                     <span>{[c.first_name, c.last_name].filter(Boolean).join(' ')}</span>
-                    <span className="text-xs text-slate-400">{c.email ?? '—'}</span>
+                    {/* Sans le droit contacts.view_pii : ni e-mail ni téléphone, quoi que le serveur envoie. */}
+                    {voirCoordonnees && (
+                      <span className="text-xs text-slate-400">{[c.email, c.phone].filter(Boolean).join(' · ') || '—'}</span>
+                    )}
                   </Command.Item>
                 ))}
               </Command.Group>
@@ -239,7 +283,7 @@ export function GlobalSearch() {
           </Command.List>
 
           <div className="flex items-center justify-between border-t border-slate-200 px-3 py-2 text-xs text-slate-400 dark:border-slate-700">
-            <span>{raccourci} pour ouvrir / fermer</span>
+            <span className="hidden md:inline">{raccourci} pour ouvrir / fermer</span>
             <span>↑↓ naviguer · ↵ ouvrir</span>
           </div>
         </Command>

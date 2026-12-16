@@ -58,7 +58,7 @@ class ReseauApporteurSynchroController extends Controller
             return response()->json(['erreur' => 'corps_invalide'], 422);
         }
 
-        $espace = DB::table('workspaces')->where('slug', self::ESPACE_SLUG)->value('id');
+        $espace = DB::table('workspaces')->where('slug', self::ESPACE_SLUG)->whereNull('deleted_at')->value('id');
         if (! is_string($espace)) {
             return response()->json(['erreur' => 'espace_absent'], 503);
         }

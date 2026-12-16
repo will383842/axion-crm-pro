@@ -120,3 +120,19 @@ test('message NON rattaché : jamais d’opposition ni d’écart automatique, s
     expect(ServiceReponses::nonTraitees($this->ws))->toBe(3)
         ->and(WorkspaceContext::run($this->ws, fn () => DB::table('envoi_oppositions')->count()))->toBe(0);
 });
+
+test('une désinscription ou une réponse hostile n’est jamais écrasée par une règle refus/absence ni sortie de la revue', function () {
+    $d = envRep($this->ws, 'des', 'Pas intéressé.', 'desinscription');
+    $h = envRep($this->ws, 'hos', 'Out of office until Monday.', 'hostile');
+    expect(envCourant($this->ws, $d)->classement)->toBe('stop')
+        ->and((int) envCourant($this->ws, $d)->confiance)->toBeLessThan(ClasseurReponses::CONFIANCE_REGLES)
+        ->and(envCourant($this->ws, $h)->classement)->toBe('refus')
+        ->and((int) envCourant($this->ws, $h)->confiance)->toBeLessThan(ClasseurReponses::CONFIANCE_REGLES)
+        ->and(ServiceReponses::nonTraitees($this->ws))->toBe(2);
+});
+
+test('« sans suite, voyez avec X » reste à lire : pas de refus à 99', function () {
+    $id = envRep($this->ws, 'voy', 'Sans suite de ma part, voyez avec Mme Exemple.');
+    expect((int) envCourant($this->ws, $id)->confiance)->toBeLessThan(ClasseurReponses::CONFIANCE_REGLES)
+        ->and(ServiceReponses::nonTraitees($this->ws))->toBe(1);
+});

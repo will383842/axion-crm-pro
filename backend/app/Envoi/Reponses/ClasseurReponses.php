@@ -34,7 +34,7 @@ final class ClasseurReponses
     private const REFUS = '/(pas interesse|plus interesse|aucun interet|sans suite|pas de besoin|aucun besoin|pas concerne|not interested|no thanks?|no thank you|nous declinons|je decline|ne souhaitons pas donner suite)/';
 
     /** Tout ce qui demande une personne : question, report, demande, intérêt. */
-    private const DOUTE = '/(\?|\bmais\b|plus tard|pas maintenant|pour le moment|rappel|appelez|contactez[- ]moi|rendez-?vous|devis|tarif|plus d.info|documentation|peut[- ]etre|dans (\d+|quelques|deux|trois) (mois|semaines)|interess(e|es|ant)|interested|call me|\bwhy\b|pourquoi|qui etes)/';
+    private const DOUTE = '/(\?|\bmais\b|plus tard|pas maintenant|pour le moment|rappel|appelez|contactez|voyez avec|transmis a|transmise a|rendez-?vous|devis|tarif|plus d.info|documentation|peut[- ]etre|dans (\d+|quelques|deux|trois) (mois|semaines)|interess(e|es|ant)|interested|call me|\bwhy\b|pourquoi|qui etes)/';
 
     /** Même classe de signaux, mais l'intérêt NÉGATIF (« pas intéressé ») est déjà une règle de refus : on le retire avant. */
     private const NEGATION_INTERET = '/(pas|plus|not|aucun) (d.)?(interess\w*|interet|interested)/';

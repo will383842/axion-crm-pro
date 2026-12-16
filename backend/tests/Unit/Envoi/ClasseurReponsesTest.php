@@ -55,14 +55,22 @@ test('un texte cité n’influence pas le classement', function () {
     expect(ClasseurReponses::classer('Re: offre', $texte, 'reponse_humaine'))->toBeNull();
 });
 
-test('frein humain proportionnel au volume : monte avec les envois, plafonné, jamais plus lâche qu’un réglage strict', function () {
+test('frein humain : jamais desserré au-dessus de la valeur de main (15), un réglage strict est gardé', function () {
     expect(Freins::seuilsHumains(0, 15))->toBe(['ralentir' => 10, 'pause' => 15])
-        ->and(Freins::seuilsHumains(100, 15))->toBe(['ralentir' => 10, 'pause' => 15])
-        ->and(Freins::seuilsHumains(160, 15))->toBe(['ralentir' => 16, 'pause' => 24])
-        ->and(Freins::seuilsHumains(5000, 15))->toBe(['ralentir' => 20, 'pause' => 30])
+        ->and(Freins::seuilsHumains(160, 15))->toBe(['ralentir' => 10, 'pause' => 15])
+        ->and(Freins::seuilsHumains(5000, 15))->toBe(['ralentir' => 10, 'pause' => 15])
+        ->and(Freins::seuilsHumains(5000, 40))->toBe(['ralentir' => 10, 'pause' => 15])
         ->and(Freins::seuilsHumains(5000, 8))->toBe(['ralentir' => 6, 'pause' => 8]);
-    expect(Freins::freinHumain(24, 24, 16))->toBe(Freins::PAUSE)
-        ->and(Freins::freinHumain(17, 24, 16))->toBe(Freins::RALENTI)
-        ->and(Freins::freinHumain(16, 24, 16))->toBe(Freins::NORMAL)
-        ->and(Freins::freinHumain(14))->toBe(Freins::RALENTI);
+    expect(Freins::freinHumain(15))->toBe(Freins::PAUSE)
+        ->and(Freins::freinHumain(11))->toBe(Freins::RALENTI)
+        ->and(Freins::freinHumain(10))->toBe(Freins::NORMAL);
 });
+
+test('« sans suite » / « voyez avec X » / « transmis à » : doute, jamais refus à 99', function (string $texte) {
+    expect(ClasseurReponses::classer('Re: offre', $texte, 'reponse_humaine'))->toBeNull();
+})->with([
+    'Sans suite de ma part, voyez avec Mme Exemple.',
+    'Je ne suis pas concerné, voyez avec le service achats.',
+    'Pas concerné, transmis à un collègue.',
+    'Pas concerné, contactez le secrétariat.',
+]);

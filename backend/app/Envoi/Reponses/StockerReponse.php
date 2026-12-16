@@ -64,7 +64,12 @@ final class StockerReponse
                 [$classement, $confiance] = self::SUGGESTION[$classe];
                 // Les règles (ClasseurReponses) passent AVANT le frein humain ; doute = on garde la suggestion technique.
                 // Message NON rattaché : aucun effet automatique (règle du relevé), donc jamais écarté du frein, seulement suggéré.
+                // Une règle refus/absence n'écrase jamais une désinscription ou une réponse hostile (revue humaine gardée) :
+                // hors reponse_humaine/auto_reponse, seule une règle « stop » (plus protectrice) s'applique.
                 $regles = ClasseurReponses::classer($objet, $texte, $classe);
+                if ($regles !== null && ! in_array($classe, ['reponse_humaine', 'auto_reponse'], true) && $regles->classement !== 'stop') {
+                    $regles = null;
+                }
                 $auto = $regles?->auto === true && $evenement->statut === 'rattache';
                 if ($regles !== null && ($regles->auto || $classe === 'reponse_humaine')) {
                     [$classement, $confiance] = [$regles->classement, $auto ? $regles->confiance : min($regles->confiance, self::CONFIANCE_STOP - 1)];

@@ -6,7 +6,7 @@ import { messageApiLisible } from '@/lib/api';
 import { importerRecette } from './api';
 import { CHAMPS, DECODEURS, EXTRACTEURS, MODES, construireRecette, formDepuis, type Champ, type FormRecette } from './recetteForm';
 
-const LIB_MODE: Record<string, string> = { sitemap: 'Plan du site (sitemap)', pagination: 'Pages numérotées', listes: 'Pages de listes', api_json: 'Interface JSON' };
+const LIB_MODE: Record<string, string> = { sitemap: 'Plan du site (sitemap)', pagination: 'Pages numérotées', listes: 'Pages de listes', api_json: 'Flux de données' };
 
 export function RecetteEditeur({ id, domaine, courante, peutRegler, onFini }: { id: string; domaine: string; courante: unknown; peutRegler: boolean; onFini: () => void }) {
   const qc = useQueryClient();

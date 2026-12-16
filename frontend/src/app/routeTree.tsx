@@ -47,6 +47,8 @@ import { PasEncoreLivrePage } from '@/features/misc/PasEncoreLivrePage';
 import { CollectesListePage } from '@/features/collectes/CollectesListePage';
 import { CollecteAssistantPage } from '@/features/collectes/CollecteAssistantPage';
 import { CollecteDetailPage } from '@/features/collectes/CollecteDetailPage';
+import { SitesListePage } from '@/features/collecte/sites/SitesListePage';
+import { SiteDetailPage } from '@/features/collecte/sites/SiteDetailPage';
 // Sprint Pipeline 360° — Tags Manager + Audiences
 import { TagsManagerPage } from '@/features/tags/TagsManagerPage';
 import { AudiencesListPage } from '@/features/audiences/AudiencesListPage';
@@ -209,6 +211,9 @@ const settingsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/s
 const collectesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collectes', component: CollectesListePage });
 const collectesNewRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collectes/new', component: CollecteAssistantPage });
 const collecteDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collectes/$collecteId', component: CollecteDetailPage });
+// V1-43/44 — sites de commerciaux
+const collecteSitesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collecte/sites', component: SitesListePage });
+const collecteSiteDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collecte/sites/$siteId', component: SiteDetailPage });
 
 // DM0-COL — anciennes adresses `/campaigns…`, gardées 6 mois (jusqu'au
 // 2027-05-01) : elles mènent aux `/collectes…`. Le mot « campagnes » est
@@ -488,6 +493,8 @@ export const routeTree = rootRoute.addChildren([
     collectesRoute,
     collectesNewRoute,
     collecteDetailRoute,
+    collecteSitesRoute,
+    collecteSiteDetailRoute,
     campaignsRedirectRoute,
     campaignsNewRedirectRoute,
     campaignDetailRedirectRoute,

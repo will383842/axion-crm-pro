@@ -1,0 +1,179 @@
+/** V1-44 — fiche d’un site : recette (lecture, import), versions, essai, réglages, passages. « Lancer en réel » reste inactif, avec son motif. */
+import { useState } from 'react';
+import { useParams } from '@tanstack/react-router';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Button, EmptyState, Input, PageHeader, QueryErrorState, Skeleton, StatusPill, Tabs } from '@/components/ui';
+import { messageApiLisible } from '@/lib/api';
+import {
+  archiverSite, changerReglages, importerRecette, lancerEssai, lireRecette, lireSite, listerPassages, listerVersions, useDroitsSites,
+} from './api';
+import { LIBELLE_ISSUE, LIBELLE_ORIGINE, LIBELLE_STATUT, formaterDate, type SiteReglages } from './types';
+
+type Onglet = 'recette' | 'versions' | 'essai' | 'reglages' | 'passages';
+const ONGLETS: Array<{ id: Onglet; label: string }> = [
+  { id: 'recette', label: 'Recette' }, { id: 'versions', label: 'Versions' }, { id: 'essai', label: 'Essai' },
+  { id: 'reglages', label: 'Réglages' }, { id: 'passages', label: 'Passages' },
+];
+export const MOTIF_REEL = 'La collecte réelle est fermée (COLLECTE_SITES_REEL_ENABLED=false) : seuls les essais sont possibles.';
+
+const Chargement = ({ nom }: { nom: string }) => <div role="status" aria-label={`Chargement : ${nom}`}><Skeleton className="h-24 w-full" /></div>;
+const MSG_REFUS = 'Il vous manque la permission ';
+
+export function SiteDetailPage() {
+  const siteId = useParams({ strict: false }).siteId ?? '';
+  const [onglet, setOnglet] = useState<Onglet>('recette');
+  const site = useQuery({ queryKey: ['collecte-site', siteId], queryFn: () => lireSite(siteId), retry: false });
+
+  if (site.isLoading) return <Chargement nom="le site" />;
+  if (site.error !== null || !site.data) return <QueryErrorState error={site.error} contexte="ce site" onRetry={() => void site.refetch()} />;
+  const s = site.data;
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={s.nom ?? s.domaine}
+        subtitle={s.domaine}
+        badge={<StatusPill tone={s.statut === 'actif' ? 'success' : 'info'}>{LIBELLE_STATUT[s.statut]}</StatusPill>}
+        actions={
+          <div className="flex flex-col items-end gap-1">
+            <Button disabled aria-describedby="motif-reel">Lancer en réel</Button>
+            <p id="motif-reel" className="max-w-xs text-right text-xs text-slate-600">{MOTIF_REEL}</p>
+          </div>
+        }
+      />
+      <Tabs items={ONGLETS} value={onglet} onChange={setOnglet} />
+      {onglet === 'recette' ? <OngletRecette id={siteId} /> : null}
+      {onglet === 'versions' ? <OngletVersions id={siteId} /> : null}
+      {onglet === 'essai' ? <OngletEssai id={siteId} archive={s.statut === 'archive'} /> : null}
+      {onglet === 'reglages' ? <OngletReglages site={s} /> : null}
+      {onglet === 'passages' ? <OngletPassages id={siteId} /> : null}
+    </div>
+  );
+}
+
+function OngletRecette({ id }: { id: string }) {
+  const qc = useQueryClient();
+  const droits = useDroitsSites();
+  const [texte, setTexte] = useState('');
+  const [erreurJson, setErreurJson] = useState<string | null>(null);
+  const recette = useQuery({ queryKey: ['collecte-recette', id], queryFn: () => lireRecette(id), retry: false });
+  const import_ = useMutation({
+    mutationFn: (def: unknown) => importerRecette(id, def),
+    onSuccess: () => { setTexte(''); void qc.invalidateQueries({ queryKey: ['collecte-recette', id] }); void qc.invalidateQueries({ queryKey: ['collecte-versions', id] }); },
+  });
+  const importer = () => {
+    try {
+      const def: unknown = JSON.parse(texte);
+      if (typeof def !== 'object' || def === null || Array.isArray(def)) throw new Error('objet attendu');
+      setErreurJson(null);
+      import_.mutate(def);
+    } catch {
+      setErreurJson('Ce texte n’est pas une recette valide : collez un objet JSON complet.');
+    }
+  };
+  return (
+    <div className="space-y-4">
+      {recette.error !== null && recette.data === undefined ? (
+        <QueryErrorState error={recette.error} contexte="la recette" onRetry={() => void recette.refetch()} />
+      ) : recette.isLoading ? <Chargement nom="la recette" /> : recette.data == null ? (
+        <EmptyState title="Pas encore de recette" description="Importez une recette ci-dessous, ou demandez à Claude de la créer." />
+      ) : (
+        <div>
+          <p className="text-sm text-slate-700">Version {recette.data.version} · {recette.data.moteur === 'http' ? 'lecture simple' : 'navigateur'} · {LIBELLE_ORIGINE[recette.data.origine] ?? recette.data.origine}</p>
+          <pre aria-label="Contenu de la recette" className="mt-2 max-h-96 overflow-auto rounded-lg bg-slate-50 p-3 text-xs">{JSON.stringify(recette.data.definition, null, 2)}</pre>
+        </div>
+      )}
+      <div className="space-y-2">
+        <label className="block text-sm font-medium text-slate-800" htmlFor="import-recette">Importer une recette (JSON)</label>
+        <textarea id="import-recette" className="h-32 w-full rounded-lg border border-slate-300 p-2 font-mono text-xs" value={texte} onChange={(e) => setTexte(e.target.value)} />
+        {erreurJson ? <p role="alert" className="text-sm text-rose-700">{erreurJson}</p> : null}
+        {import_.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(import_.error) ?? 'L’import a échoué.'}</p> : null}
+        {import_.isSuccess ? <p role="status" className="text-sm text-emerald-800">Recette importée : une nouvelle version est créée.</p> : null}
+        <Button disabled={texte.trim() === '' || !droits.regler} loading={import_.isPending} onClick={importer}>Importer</Button>
+        {droits.charges && !droits.regler ? <p className="text-xs text-slate-600">{MSG_REFUS}scraping.config.</p> : null}
+      </div>
+    </div>
+  );
+}
+
+function OngletVersions({ id }: { id: string }) {
+  const v = useQuery({ queryKey: ['collecte-versions', id], queryFn: () => listerVersions(id), retry: false });
+  if (v.error !== null && v.data === undefined) return <QueryErrorState error={v.error} contexte="les versions de la recette" onRetry={() => void v.refetch()} />;
+  if (v.isLoading) return <Chargement nom="les versions" />;
+  if (!v.data?.length) return <EmptyState title="Aucune version" description="Les versions apparaissent après le premier import." />;
+  return (
+    <table className="w-full text-left text-sm">
+      <thead><tr><th>Version</th><th>État</th><th>Origine</th><th>Auteur</th><th>Date</th></tr></thead>
+      <tbody>
+        {v.data.map((l) => (
+          <tr key={l.version} className="border-t border-slate-200">
+            <td>{l.version}</td><td>{l.etat}</td><td>{LIBELLE_ORIGINE[l.origine] ?? l.origine}</td><td>{l.auteur}</td><td>{formaterDate(l.cree_le)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function OngletEssai({ id, archive }: { id: string; archive: boolean }) {
+  const qc = useQueryClient();
+  const droits = useDroitsSites();
+  const essai = useMutation({ mutationFn: () => lancerEssai(id), onSuccess: () => void qc.invalidateQueries({ queryKey: ['collecte-passages', id] }) });
+  const bloque = !droits.essayer || archive;
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-slate-700">Un essai lit quelques fiches pour vérifier la recette. Rien n’est gardé comme collecte réelle.</p>
+      <Button disabled={bloque} loading={essai.isPending} onClick={() => essai.mutate()}>Lancer un essai</Button>
+      {archive ? <p className="text-xs text-slate-600">Ce site est archivé : aucun essai possible.</p> : droits.charges && !droits.essayer ? <p className="text-xs text-slate-600">{MSG_REFUS}scraping.run.</p> : null}
+      {essai.isSuccess ? <p role="status" className="text-sm text-emerald-800">Essai demandé. Suivez-le dans l’onglet Passages.</p> : null}
+      {essai.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(essai.error) ?? 'L’essai n’a pas pu être lancé.'}</p> : null}
+    </div>
+  );
+}
+
+function OngletReglages({ site }: { site: SiteReglages }) {
+  const qc = useQueryClient();
+  const droits = useDroitsSites();
+  const [nom, setNom] = useState(site.nom ?? '');
+  const [delai, setDelai] = useState(String(site.delai_ms));
+  const [plafond, setPlafond] = useState(String(site.plafond_passage));
+  const [robots, setRobots] = useState(site.respect_robots);
+  const maj = useMutation({
+    mutationFn: () => changerReglages(site.id, { nom: nom.trim() === '' ? null : nom.trim(), delai_ms: Number(delai), plafond_passage: Number(plafond), respect_robots: robots }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['collecte-site', site.id] }),
+  });
+  const archive = useMutation({ mutationFn: () => archiverSite(site.id), onSuccess: () => void qc.invalidateQueries({ queryKey: ['collecte-site', site.id] }) });
+  const erreurs = (maj.error as { response?: { data?: { erreurs?: Record<string, string> } } } | null)?.response?.data?.erreurs;
+  const lecture = !droits.regler;
+  return (
+    <form className="max-w-md space-y-3" onSubmit={(e) => { e.preventDefault(); maj.mutate(); }}>
+      <label className="block text-sm font-medium">Nom affiché<Input value={nom} disabled={lecture} onChange={(e) => setNom(e.target.value)} /></label>
+      <label className="block text-sm font-medium">Pause entre deux pages (millisecondes)<Input type="number" value={delai} disabled={lecture} onChange={(e) => setDelai(e.target.value)} /></label>
+      <label className="block text-sm font-medium">Fiches au plus par passage<Input type="number" value={plafond} disabled={lecture} onChange={(e) => setPlafond(e.target.value)} /></label>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={robots} disabled={lecture} onChange={(e) => setRobots(e.target.checked)} />Respecter le fichier robots.txt du site</label>
+      {erreurs ? <ul role="alert" className="text-sm text-rose-700">{Object.entries(erreurs).map(([c, m]) => <li key={c}>{c} : {m}</li>)}</ul> : maj.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(maj.error) ?? 'Les réglages n’ont pas pu être enregistrés.'}</p> : null}
+      {maj.isSuccess ? <p role="status" className="text-sm text-emerald-800">Réglages enregistrés.</p> : null}
+      <div className="flex gap-2">
+        <Button type="submit" disabled={lecture} loading={maj.isPending}>Enregistrer</Button>
+        <Button type="button" variant="destructive" disabled={lecture || site.statut === 'archive'} loading={archive.isPending} onClick={() => archive.mutate()}>Archiver le site</Button>
+      </div>
+      {droits.charges && lecture ? <p className="text-xs text-slate-600">Lecture seule. {MSG_REFUS}scraping.config.</p> : null}
+    </form>
+  );
+}
+
+function OngletPassages({ id }: { id: string }) {
+  const p = useQuery({ queryKey: ['collecte-passages', id], queryFn: () => listerPassages(id), retry: false });
+  if (p.error !== null && p.data === undefined) return <QueryErrorState error={p.error} contexte="les passages" onRetry={() => void p.refetch()} />;
+  if (p.isLoading) return <Chargement nom="les passages" />;
+  if (!p.data?.length) return <EmptyState title="Aucun passage" description="Les essais et les collectes de ce site apparaîtront ici." />;
+  return (
+    <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
+      {p.data.map((l) => (
+        <li key={l.id} className="flex flex-wrap justify-between gap-2 px-4 py-3 text-sm">
+          <span>{l.mode === 'essai' ? 'Essai' : 'Réel'} · {formaterDate(l.debut_le)}</span>
+          <span>{LIBELLE_ISSUE[l.issue ?? ''] ?? l.issue ?? '—'}{l.motif_arret ? ` · ${l.motif_arret}` : ''}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}

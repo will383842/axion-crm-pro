@@ -48,6 +48,7 @@ use App\Http\Controllers\Api\ObservabilityController;
 use App\Http\Controllers\Api\Phase2\ColdEmailController;
 use App\Http\Controllers\Api\Phase2\LinkedInController;
 use App\Http\Controllers\Api\PresseEnvoisController;
+use App\Http\Controllers\Api\ProspectsApporteursController;
 use App\Http\Controllers\Api\ProxyProvidersController;
 use App\Http\Controllers\Api\ReferentielsGeoController;
 use App\Http\Controllers\Api\RgpdRequestsController;
@@ -301,6 +302,15 @@ Route::prefix('v1')->group(function () {
             ->middleware('permission:companies.update');
         Route::delete('/contacts/{contact}', [ContactsController::class, 'destroy'])
             ->middleware('permission:companies.delete');
+
+        // V2-07 — prospects apporteurs d'affaires. Lecture : companies.view ; corriger / rattacher : companies.update ;
+        // export : data.export. /export AVANT /{prospect}.
+        Route::get('/prospects-apporteurs', [ProspectsApporteursController::class, 'index'])->middleware('permission:companies.view');
+        Route::get('/prospects-apporteurs/export', [ProspectsApporteursController::class, 'export'])
+            ->middleware(['throttle:scraper-list', 'permission:data.export', 'delai-sql:300']);
+        Route::get('/prospects-apporteurs/{prospect}', [ProspectsApporteursController::class, 'show'])->whereUuid('prospect')->middleware('permission:companies.view');
+        Route::put('/prospects-apporteurs/{prospect}', [ProspectsApporteursController::class, 'update'])->whereUuid('prospect')->middleware('permission:companies.update');
+        Route::post('/prospects-apporteurs/{prospect}/rattacher', [ProspectsApporteursController::class, 'rattacher'])->whereUuid('prospect')->middleware('permission:companies.update');
 
         // Médias & Journalistes (chantier base médias)
         // /media/export DOIT précéder /media/{media} (sinon "export" pris pour un id).

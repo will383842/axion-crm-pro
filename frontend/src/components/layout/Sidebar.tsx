@@ -50,6 +50,7 @@ import {
   List,
   UserX,
   Handshake,
+  UserSearch,
   History,
 } from 'lucide-react';
 import { cn, Tooltip } from '@/components/ui';
@@ -144,7 +145,7 @@ const icone = (I: typeof LayoutDashboard) => <I className="h-4 w-4" />;
 export const ICONES: Record<string, typeof LayoutDashboard> = {
   accueil: LayoutDashboard, taches: ListChecks, affaires: Briefcase, doublons: CopyCheck, arbitrage: Scale,
   propositions: Inbox, effacements: UserX, entreprises: Building2, contacts: Users2, 'contacts-ancien': UsersIcon,
-  lettre: Mail, origines: Compass, candidats: GraduationCap, apporteurs: Handshake, collectes: Megaphone,
+  lettre: Mail, origines: Compass, candidats: GraduationCap, apporteurs: Handshake, 'prospects-apporteurs': UserSearch, collectes: Megaphone,
   carte: MapIcon, passages: History, segments: Target, listes: List, linkedin: Linkedin, medias: Newspaper,
   journalistes: Mic, envois: Send, federations: Landmark, evenements: CalendarDays, parametres: SettingsIcon,
   utilisateurs: UserCog, etiquettes: Hash, rgpd: ShieldCheck, sante: Activity, moteurs: Bot, relais: Network,

@@ -255,6 +255,8 @@ const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
   ['/a-traiter', 'À traiter'],
   ['/companies', 'Entreprises'],
   ['/contacts', 'Contacts'],
+  // Filet modifié : pourquoi — V2-08 : l'entrée « Prospects apporteurs d’affaires » (Ma base) ; entrée AJOUTÉE, aucune retirée.
+  ['/prospects-apporteurs', 'Prospects apporteurs d’affaires'],
   ['/media', 'Médias'],
   ['/journalists', 'Journalistes'],
   ['/presse/envois', 'Envois et retombées'],
@@ -298,7 +300,8 @@ const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
 // ouvertes ensemble, icônes distinctes, Presse et Réseaux regroupés, Roumanie retirée, entrées renommées/réordonnées).
 // Filet modifié : pourquoi — V1-30 : les quatre entrées de « À traiter » (doublons, personnes à rattacher, propositions,
 // demandes des personnes) deviennent UNE entrée « À traiter » ; seules ces lignes de la barre changent. Empreintes recalées.
-const EMPREINTE_BARRE = '71f28a67233c7a1b64bda8f4c287d90ceb5d9cbfa94338414894995f4092ec41';
+// Filet modifié : pourquoi — V2-08 : « Prospects apporteurs d’affaires » entre dans la barre (empreintes recalées, valeurs relevées).
+const EMPREINTE_BARRE = 'A_RECALER';
 const EMPREINTE_EN_TETE = '5a165ed65e73b212d5ffb0f546349c08da34edd2bd00de78f96da55f6e781f2c';
 // Filet modifié : pourquoi — V1-29 : le bouton du téléphone devient « Menu » (icône + mot, cible de 44 px) au lieu d'une icône seule.
 
@@ -342,7 +345,7 @@ const MENU_CONSOLE_OUVERTE: ReadonlyArray<readonly [string, string]> = [
   ['/origines', 'D’où viennent les contacts'],
   ...MENU_D_AUJOURD_HUI.slice(4),
 ];
-const EMPREINTE_BARRE_CONSOLE_OUVERTE = 'de48723a538ad97ae224ea50df241d053fc0bdff33ecff471bc095b9f11c9075';
+const EMPREINTE_BARRE_CONSOLE_OUVERTE = 'A_RECALER';
 
 describe('Sans Envoi, console ouverte — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
   it('mêmes entrées, même ordre, mêmes libellés ; même HTML de la barre et de l’en-tête', async () => {

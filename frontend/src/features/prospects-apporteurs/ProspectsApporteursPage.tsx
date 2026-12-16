@@ -1,0 +1,113 @@
+/**
+ * V2-08 — rubrique « Prospects apporteurs d'affaires » : les commerciaux repérés par la collecte, par site.
+ * Lecture seule ici (la correction et le rattachement passent par l'API V2-07). Une panne n'est jamais
+ * présentée comme une liste vide. Le serveur filtre sur l'espace de travail et sur la permission.
+ */
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Handshake } from 'lucide-react';
+import { Card, EmptyState, Input, PageHeader, QueryErrorState, Spinner } from '@/components/ui';
+import { api } from '@/lib/api';
+
+export interface ProspectApporteur {
+  id: string;
+  site_id: string;
+  url: string;
+  nom: string | null;
+  telephone: string | null;
+  code_postal: string | null;
+  departement: string | null;
+  region: string | null;
+}
+interface SiteEffectif {
+  id: string;
+  domaine: string;
+  total: number;
+}
+interface Reponse {
+  data: ProspectApporteur[];
+  sites: SiteEffectif[];
+  page: number;
+  limite: number;
+  total: number;
+}
+
+const LIMITE = 50;
+
+export function ProspectsApporteursPage() {
+  const [site, setSite] = useState('');
+  const [q, setQ] = useState('');
+  const [page, setPage] = useState(1);
+
+  const liste = useQuery({
+    queryKey: ['prospects-apporteurs', { site, q, page }],
+    queryFn: async () =>
+      (await api.get<Reponse>('/prospects-apporteurs', { params: { site_id: site || undefined, q: q.trim() || undefined, page, limite: LIMITE } })).data,
+  });
+
+  const lignes = liste.data?.data ?? [];
+  const total = liste.data?.total ?? 0;
+  const domaines = new Map((liste.data?.sites ?? []).map((s) => [s.id, s.domaine]));
+  const dernierePage = Math.max(1, Math.ceil(total / LIMITE));
+
+  return (
+    <div>
+      <PageHeader title="Prospects apporteurs d’affaires" subtitle="Les commerciaux repérés sur les sites de collecte, site par site. Rien n’est effacé : un doublon est rattaché, pas supprimé." />
+      <Card padding="md" className="mb-6">
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
+            Site de collecte
+            <select
+              aria-label="Site de collecte"
+              value={site}
+              onChange={(e) => { setSite(e.target.value); setPage(1); }}
+              className="h-9 rounded-md border border-slate-300 bg-white px-2 text-sm dark:border-slate-600 dark:bg-slate-900"
+            >
+              <option value="">Tous les sites</option>
+              {(liste.data?.sites ?? []).map((s) => (
+                <option key={s.id} value={s.id}>{s.domaine} ({s.total})</option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
+            Recherche
+            <Input aria-label="Recherche" value={q} maxLength={100} placeholder="Nom, numéro ou page" onChange={(e) => { setQ(e.target.value); setPage(1); }} className="w-72" />
+          </label>
+        </div>
+      </Card>
+
+      {liste.isPending ? (
+        <div className="flex justify-center py-12"><Spinner /></div>
+      ) : liste.error !== null ? (
+        <QueryErrorState error={liste.error} contexte="les prospects apporteurs d’affaires" onRetry={() => void liste.refetch()} />
+      ) : lignes.length === 0 ? (
+        <EmptyState icon={<Handshake className="h-10 w-10" />} title="Aucun prospect pour l’instant" description="Ils apparaissent ici dès que la collecte en a repéré sur un site." />
+      ) : (
+        <>
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 text-xs uppercase text-slate-500 dark:border-slate-700">
+                <th className="py-2 pr-3">Nom</th><th className="py-2 pr-3">Téléphone</th><th className="py-2 pr-3">Localisation</th><th className="py-2">Site</th>
+              </tr>
+            </thead>
+            <tbody>
+              {lignes.map((p) => (
+                <tr key={p.id} data-testid={`prospect-${p.id}`} className="border-b border-slate-100 dark:border-slate-800">
+                  <td className="py-2 pr-3">{p.nom ?? '—'}</td>
+                  <td className="py-2 pr-3">{p.telephone ?? '—'}</td>
+                  <td className="py-2 pr-3">{[p.code_postal, p.departement, p.region].filter(Boolean).join(' · ') || '—'}</td>
+                  <td className="py-2">{domaines.get(p.site_id) ?? '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="mt-4 flex items-center gap-3 text-sm">
+            <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)} className="rounded border px-3 py-1 disabled:opacity-50">Précédent</button>
+            <span>Page {page} sur {dernierePage} — {total} prospect(s)</span>
+            <button type="button" disabled={page >= dernierePage} onClick={() => setPage(page + 1)} className="rounded border px-3 py-1 disabled:opacity-50">Suivant</button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

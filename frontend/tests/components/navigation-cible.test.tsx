@@ -183,6 +183,7 @@ const ECRAN_DE: Record<string, string> = {
   '/evenements': 'features/evenements/EvenementsPage.tsx',
   '/audiences': 'features/audiences/AudiencesListPage.tsx',
   '/listes': 'features/listes/ListesManuellesPage.tsx',
+  '/prospects-apporteurs': 'features/prospects-apporteurs/ProspectsApporteursPage.tsx',
   '/coverage': 'features/coverage/CoveragePage.tsx',
   '/collectes': 'features/collectes/CollectesListePage.tsx',
   '/settings': 'features/settings/SettingsPage.tsx',

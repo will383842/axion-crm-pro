@@ -15,6 +15,7 @@ import { EvenementDetailPage } from '@/features/evenements/EvenementDetailPage';
 import { FederationsPage } from '@/features/federations/FederationsPage';
 import { FederationDetailPage } from '@/features/federations/FederationDetailPage';
 import { ATraiterPage, ongletDeLAdresse, type OngletATraiter } from '@/features/a-traiter/ATraiterPage';
+import { ProspectsApporteursPage } from '@/features/prospects-apporteurs/ProspectsApporteursPage';
 import { ListesManuellesPage } from '@/features/listes/ListesManuellesPage';
 import { ListeManuelleDetailPage } from '@/features/listes/ListeManuelleDetailPage';
 // D22-005 — la route `/contacts` ne monte plus l'écran directement : elle passe
@@ -205,6 +206,7 @@ function versOnglet(onglet: OngletATraiter) {
 }
 const doublonsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/doublons', beforeLoad: versOnglet('doublons') });
 // 2026-09-30 — listes manuelles : des fiches choisies à la main, sous un nom.
+const prospectsApporteursRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/prospects-apporteurs', component: ProspectsApporteursPage });
 const listesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/listes', component: ListesManuellesPage });
 const listeDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/listes/$listeId', component: ListeManuelleDetailPage });
 const mediaRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/media', component: MediaListPage });
@@ -497,6 +499,7 @@ export const routeTree = rootRoute.addChildren([
     aTraiterRoute,
     doublonsRoute,
     listesRoute,
+    prospectsApporteursRoute,
     listeDetailRoute,
     mediaRoute,
     mediaDetailRoute,

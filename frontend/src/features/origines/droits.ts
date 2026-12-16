@@ -26,12 +26,21 @@ export const PERMISSION_RGPD_PII = 'rgpd.view_pii';
 export const PERMISSION_GERER_UTILISATEURS = 'users.manage';
 /** Réactiver une boîte d'envoi : owner seul (semeur : `workspaces.manage`). */
 export const PERMISSION_GERER_ESPACE = 'workspaces.manage';
+/** Créer, renommer, changer le défaut d'une vue enregistrée : owner, admin, operator (route `companies.update`). */
+export const PERMISSION_MODIFIER_ENTREPRISES = 'companies.update';
+/** Retirer une vue enregistrée par son auteur : owner et admin (route `companies.delete`). */
+export const PERMISSION_SUPPRIMER_ENTREPRISES = 'companies.delete';
 
+// Repli SEULEMENT (ancien serveur qui n'envoie pas `permissions`) : recopie de `PermissionsAndRolesSeeder`.
+// Dès que le serveur envoie `permissions`, c'est LUI qui fait foi (V1-29).
+const LECTURE = ['companies.view', 'llm.view_usage', 'rgpd.view'];
+const OPERATEUR = [...LECTURE, 'companies.create', 'companies.update', 'scraping.run', 'data.export', PERMISSION_PII];
+const ADMIN = [...OPERATEUR, 'companies.delete', 'scraping.config', 'llm.config', 'proxies.config', PERMISSION_GERER_UTILISATEURS, 'audit.view', PERMISSION_RGPD_PII];
 const PAR_ROLE: Record<string, string[]> = {
-  owner: [PERMISSION_PII, PERMISSION_EXPORT, PERMISSION_TRAITER, PERMISSION_RGPD_PII, PERMISSION_GERER_UTILISATEURS, PERMISSION_GERER_ESPACE],
-  admin: [PERMISSION_PII, PERMISSION_EXPORT, PERMISSION_RGPD_PII, PERMISSION_GERER_UTILISATEURS],
-  operator: [PERMISSION_PII, PERMISSION_EXPORT],
-  viewer: [],
+  owner: [...ADMIN, PERMISSION_TRAITER, PERMISSION_GERER_ESPACE],
+  admin: ADMIN,
+  operator: OPERATEUR,
+  viewer: LECTURE,
 };
 
 export function permissionsDe(moi: Moi | undefined): Set<string> {

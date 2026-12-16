@@ -1,0 +1,161 @@
+/**
+ * V1-28 — LE REGISTRE DU MENU (maquette M-A, écran E-01).
+ *
+ * Le menu n'est plus écrit en dur dans `Sidebar.tsx` : il est LU ici. Une entrée = une ligne
+ * (section, adresse, libellé, ordre, icône, drapeaux). Une nouvelle fonction s'ajoute dans une
+ * section existante, sans refonte. Les sections sont stables ; leur contenu s'étend.
+ *
+ * Toute fonction neuve est FERMÉE par défaut : une entrée à drapeau n'apparaît que si le drapeau est
+ * ouvert (`DRAPEAUX_FERMES` = tout fermé). La visibilité par rôle (owner/admin/operator/viewer)
+ * se fait par PERMISSION (V1-29), jamais par rôle : `permission` est le droit lu dans `/auth/me`. Une entrée
+ * sans `permission` est ouverte à tout compte connecté. Le serveur reste l'autorité (403).
+ */
+import type { CleCompteur } from '@/features/a-traiter/compteurs';
+import type { CleCompteurEnvoi } from './navigationEnvoi';
+
+export interface DrapeauxMenu {
+  /** Console v2 ouverte (hub contacts, arbitrage, propositions). */
+  console_v2: boolean;
+  /** Univers « vivier » ouvert. */
+  vivier: boolean;
+  /** L'utilisateur est le propriétaire. */
+  owner: boolean;
+  /** La file LinkedIn est servie par le serveur. */
+  linkedin: boolean;
+  /** L'espace Envoi existe pour cet utilisateur. */
+  envoi: boolean;
+  /** « Apporteurs (réseau) » : reste fermé tant que V2-31 n'est pas en ligne. */
+  apporteurs_reseau: boolean;
+}
+
+export const DRAPEAUX_FERMES: DrapeauxMenu = {
+  console_v2: false,
+  vivier: false,
+  owner: false,
+  linkedin: false,
+  envoi: false,
+  apporteurs_reseau: false,
+};
+
+export interface SectionRegistre {
+  id: string;
+  title: string;
+  ordre: number;
+  /** Section sans en-tête, toujours dépliée (l'accueil). */
+  sansTitre?: boolean;
+  /** Repliée à l'arrivée (Administration technique). */
+  repliee?: boolean;
+  /** Couleur de l'espace : Envoi garde son turquoise. */
+  produit?: 'envoi';
+}
+
+export interface EntreeRegistre {
+  section: string;
+  to: string;
+  label: string;
+  ordre: number;
+  /** Clé d'icône, résolue par `Sidebar.tsx`. */
+  icone: string;
+  /** Tous ces drapeaux doivent être ouverts. */
+  drapeaux?: Array<keyof DrapeauxMenu>;
+  /** Cachée dès que ce drapeau est ouvert (ancien écran remplacé). */
+  sauf?: keyof DrapeauxMenu;
+  /**
+   * Droit exigé (nom du semeur). Choisi pour que l'écran N'APPELLE PAS une route qui répondrait 403 :
+   * un lecteur ou un opérateur ne voit jamais une entrée qui mène à un refus.
+   */
+  permission?: string;
+  /** Autres mots qui doivent trouver la page dans Ctrl+K (« pays », « newsletter »…). */
+  synonymes?: string[];
+  /** Proposée quand la fenêtre de recherche est vide. */
+  frequente?: boolean;
+  dataTour?: string;
+  compteur?: CleCompteur;
+  compteurEnvoi?: CleCompteurEnvoi;
+  pointDeFeu?: boolean;
+}
+
+export const SECTIONS_REGISTRE: SectionRegistre[] = [
+  { id: 'accueil', title: 'Accueil', ordre: 0, sansTitre: true },
+  { id: 'a-traiter', title: 'À traiter', ordre: 10 },
+  { id: 'ma-base', title: 'Ma base', ordre: 20 },
+  { id: 'presse', title: 'Presse et réseaux', ordre: 30 },
+  { id: 'collecte', title: 'Collecte', ordre: 40 },
+  { id: 'ciblage', title: 'Ciblage', ordre: 50 },
+  { id: 'reglages', title: 'Réglages et conformité', ordre: 80 },
+  { id: 'technique', title: 'Administration technique', ordre: 90, repliee: true },
+];
+
+// Menu INTERMÉDIAIRE V1 (décision de l’équipe du 16/12, 13-DECISIONS-EQUIPE-OPUS.md § 3.2) : aucune adresse
+// changée, aucune route inventée. La section Envoi n’est plus dans ce menu : on y entre par le sélecteur de
+// produit, qui affiche la barre d’Envoi (`navigationEnvoi.tsx`).
+export const ENTREES_REGISTRE: EntreeRegistre[] = [
+  { section: 'accueil', to: '/', label: 'Accueil', ordre: 1, icone: 'accueil', dataTour: 'nav-dashboard', frequente: true },
+  // /crm/taches et /crm/affaires vivent dans le groupe crm-console : sans console_v2 ces écrans sont en erreur.
+  { section: 'accueil', to: '/taches', label: 'Mes tâches', ordre: 2, icone: 'taches', drapeaux: ['console_v2'], permission: 'companies.view' },
+  { section: 'accueil', to: '/affaires', label: 'Affaires', ordre: 3, icone: 'affaires', drapeaux: ['console_v2'], permission: 'companies.view' },
+
+  // V1-30 : un seul écran à onglets (Doublons, Personnes, Propositions, Effacements, Arbitrage) ; la pastille est la somme des files.
+  { section: 'a-traiter', to: '/a-traiter', label: 'À traiter', ordre: 1, icone: 'doublons', compteur: 'a_traiter', permission: 'companies.view', frequente: true, synonymes: ['fusion', 'doublon', 'arbitrage', 'effacement'] },
+
+  { section: 'ma-base', to: '/companies', label: 'Entreprises', ordre: 1, icone: 'entreprises', dataTour: 'nav-companies', permission: 'companies.view', frequente: true, synonymes: ['pays', 'roumanie', 'société', 'siren'] },
+  { section: 'ma-base', to: '/console/contacts', label: 'Contacts', ordre: 2, icone: 'contacts', drapeaux: ['console_v2'], permission: 'companies.view', frequente: true, synonymes: ['personnes', 'e-mail'] },
+  { section: 'ma-base', to: '/contacts', label: 'Contacts', ordre: 2, icone: 'contacts-ancien', sauf: 'console_v2', permission: 'companies.view', frequente: true, synonymes: ['personnes', 'e-mail'] },
+  { section: 'ma-base', to: '/console/lettre-et-guide', label: 'Newsletter et guide', ordre: 3, icone: 'lettre', drapeaux: ['console_v2'], permission: 'companies.view', synonymes: ['newsletter', 'lettre', 'guide', 'abonnés'] },
+  { section: 'ma-base', to: '/origines', label: 'D’où viennent les contacts', ordre: 4, icone: 'origines', drapeaux: ['console_v2'], permission: 'companies.view' },
+  { section: 'ma-base', to: '/console/vivier', label: 'Candidats', ordre: 5, icone: 'candidats', drapeaux: ['console_v2', 'vivier'], permission: 'companies.view' },
+  // L’écran /apporteurs n’existe pas encore (V2) : le drapeau reste fermé, aucun lien vers une page absente.
+  { section: 'ma-base', to: '/apporteurs', label: 'Apporteurs sous contrat', ordre: 6, icone: 'apporteurs', drapeaux: ['apporteurs_reseau'] },
+
+  { section: 'presse', to: '/media', label: 'Médias', ordre: 1, icone: 'medias', permission: 'companies.view' },
+  { section: 'presse', to: '/journalists', label: 'Journalistes', ordre: 2, icone: 'journalistes', permission: 'companies.view' },
+  { section: 'presse', to: '/presse/envois', label: 'Envois et retombées', ordre: 3, icone: 'envois', permission: 'companies.view' },
+  { section: 'presse', to: '/federations', label: 'Fédérations et ordres', ordre: 4, icone: 'federations', permission: 'companies.view' },
+  { section: 'presse', to: '/evenements', label: 'Événements', ordre: 5, icone: 'evenements', permission: 'companies.view' },
+
+  { section: 'collecte', to: '/collectes', label: 'Collectes d’entreprises', ordre: 1, icone: 'collectes', dataTour: 'nav-campaigns', permission: 'companies.view', frequente: true, synonymes: ['import', 'scraping'] },
+  { section: 'collecte', to: '/coverage', label: 'Carte de France', ordre: 2, icone: 'carte', permission: 'companies.view' },
+  { section: 'collecte', to: '/scraper-runs', label: 'Passages', ordre: 3, icone: 'passages', permission: 'companies.view' },
+
+  { section: 'ciblage', to: '/audiences', label: 'Segments', ordre: 1, icone: 'segments', permission: 'companies.view' },
+  { section: 'ciblage', to: '/listes', label: 'Listes', ordre: 2, icone: 'listes', permission: 'companies.view' },
+  { section: 'ciblage', to: '/prospection-linkedin', label: 'À contacter sur LinkedIn', ordre: 3, icone: 'linkedin', drapeaux: ['linkedin'], permission: 'workspaces.manage' },
+
+  { section: 'reglages', to: '/settings', label: 'Paramètres', ordre: 1, icone: 'parametres', dataTour: 'nav-settings', frequente: true, synonymes: ['réglages', 'configuration'] },
+  { section: 'reglages', to: '/tags', label: 'Étiquettes', ordre: 2, icone: 'etiquettes' },
+  { section: 'reglages', to: '/users', label: 'Utilisateurs', ordre: 3, icone: 'utilisateurs', permission: 'users.manage' },
+  { section: 'reglages', to: '/rgpd/requests', label: 'Demandes RGPD', ordre: 4, icone: 'rgpd', permission: 'contacts.view_pii', synonymes: ['rgpd', 'effacement', 'données personnelles'] },
+  { section: 'reglages', to: '/rgpd/ai-act', label: 'Registre de l’IA', ordre: 5, icone: 'registre-ia', permission: 'contacts.view_pii' },
+  { section: 'reglages', to: '/audit-logs', label: 'Journal des actions', ordre: 6, icone: 'journal', permission: 'audit.view', synonymes: ['historique', 'audit'] },
+
+  { section: 'technique', to: '/admin/observability', label: 'État des serveurs du CRM', ordre: 1, icone: 'sante', permission: 'workspaces.manage' },
+  { section: 'technique', to: '/llm/router', label: 'Moteurs d’IA', ordre: 2, icone: 'moteurs', permission: 'workspaces.manage' },
+  { section: 'technique', to: '/llm/proxy-providers', label: 'Serveurs relais', ordre: 3, icone: 'relais', permission: 'workspaces.manage' },
+  { section: 'technique', to: '/llm/rotations', label: 'Rotation des accès', ordre: 4, icone: 'rotation', permission: 'workspaces.manage' },
+];
+
+export interface SectionMenu extends SectionRegistre {
+  items: EntreeRegistre[];
+}
+
+/** `permissions` absent = pas de filtre par droit (gardes et outils) ; présent (même vide) = filtre, échec fermé. */
+const visible = (e: EntreeRegistre, d: DrapeauxMenu, permissions?: ReadonlySet<string>): boolean =>
+  (e.drapeaux ?? []).every((k) => d[k]) &&
+  (e.sauf === undefined || !d[e.sauf]) &&
+  (permissions === undefined || e.permission === undefined || permissions.has(e.permission));
+
+/** Le menu à afficher : sections triées, entrées triées, sections vides retirées. */
+export function construireMenu(
+  drapeaux: DrapeauxMenu,
+  sections: SectionRegistre[] = SECTIONS_REGISTRE,
+  entrees: EntreeRegistre[] = ENTREES_REGISTRE,
+  permissions?: ReadonlySet<string>,
+): SectionMenu[] {
+  return [...sections]
+    .sort((a, b) => a.ordre - b.ordre)
+    .map((s) => ({
+      ...s,
+      items: entrees.filter((e) => e.section === s.id && visible(e, drapeaux, permissions)).sort((a, b) => a.ordre - b.ordre),
+    }))
+    .filter((s) => s.items.length > 0);
+}

@@ -26,7 +26,7 @@ describe('Santé du système — carte Sauvegardes', () => {
       path: '/admin/observability',
       handlers: [http.get(apiUrl('/observability/summary'), () => HttpResponse.json({ data: RESUME }))],
     });
-    expect(await screen.findByRole('heading', { name: 'Santé du système' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'État des serveurs du CRM' })).toBeInTheDocument();
     expect(screen.queryByText('Sauvegardes')).not.toBeInTheDocument();
   });
 

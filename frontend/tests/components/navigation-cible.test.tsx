@@ -43,7 +43,12 @@ vi.mock('@tanstack/react-router', () => ({
     select({ location: { pathname: cheminCourant } }),
 }));
 
-vi.mock('@/lib/api', () => ({ api: { get: () => Promise.resolve({ data: {} }) } }));
+vi.mock('@/lib/api', async () => {
+  const { TOUS_LES_DROITS } = await import('../helpers/droits-menu');
+  return { api: { get: () => Promise.resolve({ data: { permissions: TOUS_LES_DROITS } }) } };
+});
+
+import { TOUS_LES_DROITS } from '../helpers/droits-menu';
 
 const { Sidebar, sectionsDeNavigation, SECTION_TECHNIQUE } = await import('@/components/layout/Sidebar');
 const { AutoBreadcrumbs, LIBELLES_DE_CHEMIN } = await import('@/components/layout/AutoBreadcrumbs');
@@ -56,6 +61,7 @@ const CONSOLE_FERMEE = { console_v2: false, universes: { business: true, vivier:
 function afficherBarre(chemin: string) {
   cheminCourant = chemin;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  client.setQueryData(['auth', 'me'], { permissions: TOUS_LES_DROITS }); // V1-29 : menu filtré par droit, connus dès le premier rendu
   client.setQueryData(CONSOLE_FEATURES_KEY, TOUT_OUVERT);
   return render(
     <QueryClientProvider client={client}>
@@ -71,42 +77,46 @@ describe('Navigation cible — arborescence', () => {
       'Accueil',
       'À traiter',
       'Ma base',
-      'Presse',
-      'Réseaux',
+      'Presse et réseaux',
+      'Collecte',
       'Ciblage',
-      'Alimenter la base',
-      'Réglages',
-      'Technique',
+      'Réglages et conformité',
+      'Administration technique',
     ]);
     expect(sectionsDeNavigation(TOUT_OUVERT).at(-1)?.id).toBe(SECTION_TECHNIQUE);
   });
 
-  it('Ciblage = choisir à qui s’adresser ; Alimenter la base = faire entrer des entreprises (revue A09)', () => {
+  it('Ciblage = choisir à qui s’adresser ; Collecte = faire entrer des entreprises (revue A09, V1-28)', () => {
     const sections = sectionsDeNavigation(TOUT_OUVERT);
     const chemins = (id: string) => sections.find((s) => s.id === id)?.items.map((i) => i.to);
     expect(chemins('ciblage')).toEqual(['/audiences', '/listes']);
-    expect(chemins('alimenter')).toEqual(['/collectes', '/coverage']);
-    // Audit UX lot 18 (2026-10-03) : la Roumanie quitte « Ma base » pour la
-    // section repliée « Technique ».
-    expect(chemins('ma-base')).not.toContain('/international/roumanie');
-    expect(chemins('technique')).toContain('/international/roumanie');
+    expect(chemins('collecte')).toEqual(['/collectes', '/coverage', '/scraper-runs']);
+    // V1-28 / V1-31 : plus aucune entrée « Roumanie » ni « Pays » dans le menu — l'adresse redirige vers
+    // /companies?pays=RO (redirection couverte par tests/screens/redirections-anciennes-adresses.test.ts),
+    // et le filtre Pays de la liste est alimenté par GET /companies/pays (tests/screens/EntreprisesPaysVues.test.tsx).
+    const tous = sections.flatMap((s) => s.items.map((i) => i.to));
+    expect(tous).not.toContain('/international/roumanie');
   });
 
-  it('aucune section de travail ne dépasse cinq entrées (fini les onze sous « Contacts »)', () => {
+  it('aucune section de travail ne dépasse six entrées (fini les onze sous « Contacts »)', () => {
     for (const features of [TOUT_OUVERT, CONSOLE_FERMEE]) {
       for (const section of sectionsDeNavigation(features)) {
         if (section.id === SECTION_TECHNIQUE) continue;
-        expect(section.items.length, `Section « ${section.title} » : trop d’entrées`).toBeLessThanOrEqual(5);
+        expect(section.items.length, `Section « ${section.title} » : trop d’entrées`).toBeLessThanOrEqual(6);
       }
     }
   });
 
-  it('les outils de développeur sont TOUS rangés sous Technique, renommés en français', () => {
+  it('les outils de développeur sont TOUS rangés sous Technique (état, moteurs, relais, rotation), renommés en français', () => {
     const technique = sectionsDeNavigation(TOUT_OUVERT).find((s) => s.id === SECTION_TECHNIQUE);
     const chemins = technique?.items.map((i) => i.to) ?? [];
-    for (const outil of ['/llm/router', '/llm/proxy-providers', '/llm/rotations', '/admin/observability', '/rgpd/ai-act', '/audit-logs', '/scraper-runs']) {
+    for (const outil of ['/llm/router', '/llm/proxy-providers', '/llm/rotations', '/admin/observability']) {
       expect(chemins, `${outil} doit vivre sous « Technique »`).toContain(outil);
     }
+    expect(chemins).toEqual(['/admin/observability', '/llm/router', '/llm/proxy-providers', '/llm/rotations']);
+    // Le registre de l'IA et le journal des actions sont des écrans de conformité : sous « Réglages et conformité ».
+    const reglages = sectionsDeNavigation(TOUT_OUVERT).find((s) => s.id === 'reglages')?.items.map((i) => i.to);
+    expect(reglages).toEqual(['/settings', '/tags', '/users', '/rgpd/requests', '/rgpd/ai-act', '/audit-logs']);
     // Et nulle part ailleurs.
     const ailleurs = sectionsDeNavigation(TOUT_OUVERT)
       .filter((s) => s.id !== SECTION_TECHNIQUE)
@@ -127,7 +137,7 @@ describe('Navigation cible — arborescence', () => {
 describe('Navigation cible — « Technique » repliée', () => {
   it('à l’arrivée sur le tableau de bord, la section Technique est FERMÉE', () => {
     afficherBarre('/');
-    const bouton = screen.getByRole('button', { name: 'Technique' });
+    const bouton = screen.getByRole('button', { name: 'Administration technique' });
     expect(bouton).toHaveAttribute('aria-expanded', 'false');
     const liste = document.getElementById(`nav-section-${SECTION_TECHNIQUE}`);
     expect(liste?.className).toContain('hidden');
@@ -135,14 +145,14 @@ describe('Navigation cible — « Technique » repliée', () => {
 
   it('elle s’ouvre seule quand la page courante en fait partie (on ne perd pas l’utilisateur)', () => {
     afficherBarre('/llm/router');
-    expect(screen.getByRole('button', { name: 'Technique' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: 'Administration technique' })).toHaveAttribute('aria-expanded', 'true');
     const liste = document.getElementById(`nav-section-${SECTION_TECHNIQUE}`) as HTMLElement;
     expect(within(liste).getByText('Moteurs d’IA')).toBeInTheDocument();
   });
 
   it('le tableau de bord reste visible sans en-tête de section à ouvrir', () => {
     afficherBarre('/companies');
-    expect(screen.getByText('Tableau de bord')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Accueil' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Accueil' })).toBeNull();
   });
 });
@@ -158,10 +168,9 @@ const SRC = path.resolve(racine, '../../src');
 const ECRAN_DE: Record<string, string> = {
   '/': 'features/dashboard/DashboardPage.tsx',
   '/taches': 'features/crm/taches/MesTachesPage.tsx',
-  '/doublons': 'features/doublons/DoublonsPage.tsx',
-  '/rgpd/effacements': 'features/rgpd/EffacementsDemandesPage.tsx',
+  '/affaires': 'features/crm/affaires/AffairesPage.tsx',
+  '/a-traiter': 'features/a-traiter/ATraiterPage.tsx',
   '/origines': 'features/origines/OriginesPage.tsx',
-  '/console/arbitrage': 'features/crm-console/ArbitragePage.tsx',
   '/companies': 'features/companies/CompaniesListPage.tsx',
   '/console/contacts': 'features/crm-console/ContactsHubPage.tsx',
   '/contacts': 'features/contacts/ContactsListPage.tsx',
@@ -187,7 +196,6 @@ const ECRAN_DE: Record<string, string> = {
   '/llm/rotations': 'features/llm/RotationsPage.tsx',
   '/rgpd/ai-act': 'features/rgpd/AiActRegisterPage.tsx',
   '/audit-logs': 'features/rgpd/AuditLogsPage.tsx',
-  '/international/roumanie': 'features/international/RoumaniePage.tsx',
 };
 
 describe('Navigation cible — un mot par écran', () => {

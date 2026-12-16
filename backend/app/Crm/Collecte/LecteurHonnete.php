@@ -105,7 +105,7 @@ final class LecteurHonnete
     /**
      * @return array{index: bool, urls: list<string>}|null null : pas un sitemap
      */
-    public static function analyserSitemap(string $xml, string $urlDuSitemap): ?array
+    public static function analyserSitemap(string $xml, string $urlDuSitemap, ?string $domaine = null): ?array
     {
         // Un BOM UTF-8 est toléré ; tout corps qui ne commence pas par « < » (UTF-16,
         // texte, HTML déguisé) est refusé : le filtre DOCTYPE ci-dessous ne lit que de l'ASCII.
@@ -140,7 +140,10 @@ final class LecteurHonnete
                 continue;
             }
             $u = trim($loc->textContent);
-            if (! LecturePageAccueil::urlValide($u) || strtolower((string) parse_url($u, PHP_URL_HOST)) !== $hote) {
+            $h = strtolower((string) parse_url($u, PHP_URL_HOST));
+            // `$domaine` (le site) : ses sous-domaines sont aussi acceptés ; sans lui, le seul hôte du sitemap.
+            $memeSite = $domaine === null ? $h === $hote : ($h === strtolower($domaine) || str_ends_with($h, '.' . strtolower($domaine)));
+            if (! LecturePageAccueil::urlValide($u) || ! $memeSite) {
                 continue;
             }
             $urls[$u] = true;

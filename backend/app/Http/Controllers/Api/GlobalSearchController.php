@@ -79,7 +79,7 @@ class GlobalSearchController extends ApiController
         // Le contrôleur peut être réutilisé d'une requête à l'autre (instance
         // gardée par la route) : l'indice repart de zéro à chaque recherche.
         $this->indiceEntreprises = null;
-        $vide = ['companies' => [], 'contacts' => [], 'tags' => [], 'indice_entreprises' => null];
+        $vide = ['companies' => [], 'contacts' => [], 'tags' => [], 'prospects_apporteurs' => [], 'apporteurs' => [], 'indice_entreprises' => null];
 
         $terme = trim((string) $r->query('q', ''));
         if (mb_strlen($terme) < self::LONGUEUR_MINIMALE) {
@@ -113,7 +113,10 @@ class GlobalSearchController extends ApiController
                 'companies' => $this->chercherEntreprises($espace, $terme, $fermees),
                 'contacts' => $this->chercherPersonnes($espace, $terme, $fermees),
                 'tags' => $this->chercherEtiquettes($espace, $terme),
+                'prospects_apporteurs' => $this->chercherProspectsApporteurs($espace, $terme),
             ]);
+            // V2-59 : apporteurs sous contrat (drapeau console v2 fermé : rien), référence et statut seulement.
+            $charge['apporteurs'] = $this->chercherApporteurs($terme);
 
             // Pourquoi AUCUNE entreprise n'a été cherchée par son nom
             // (`mots_vides` : « SARL » seul ; `trop_court`), pour que la palette
@@ -263,6 +266,66 @@ class GlobalSearchController extends ApiController
         }
 
         return $lignes;
+    }
+
+    /**
+     * V2-59 — prospects apporteurs d'affaires : nom ou adresse de page, espace courant, hors opposés / effacés / rattachés.
+     * Le téléphone n'est ni cherché ni rendu sans `contacts.view_pii`.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function chercherProspectsApporteurs(string $espace, string $terme): array
+    {
+        return $this->sur('commerciaux_collectes', function () use ($espace, $terme): array {
+            $voir = ! MasquageCoordonnees::requis();
+            $motif = $this->motif($terme);
+            $colonnes = ['id', 'nom', 'url'];
+            $requete = DB::table('commerciaux_collectes')->where('workspace_id', $espace)
+                ->whereNull('fusionnee_dans')->whereNull('oppose_le')->whereNull('efface_le')
+                ->where(function ($q) use ($motif, $voir) {
+                    $q->where('nom', 'ILIKE', $motif)->orWhere('url', 'ILIKE', $motif);
+                    if ($voir) {
+                        $q->orWhere('telephone', 'ILIKE', $motif);
+                    }
+                });
+            if ($voir) {
+                $colonnes[] = 'telephone';
+            }
+
+            /** @var list<array<string, mixed>> $lignes */
+            $lignes = $requete->orderBy('nom')->orderBy('id')->limit(self::PLAFOND)->get($colonnes)->map(fn ($l) => (array) $l)->all();
+
+            return $lignes;
+        });
+    }
+
+    /**
+     * V2-59 — apporteurs sous contrat : référence et statut seulement ; rien tant que la console v2 (drapeau) est fermée.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function chercherApporteurs(string $terme): array
+    {
+        if (! (bool) config('crm.console_v2', false)) {
+            return [];
+        }
+
+        return $this->sur('reseau_apporteurs', function () use ($terme): array {
+            $espace = DB::table('workspaces')->where('slug', 'reseau-apporteurs')->value('id');
+            if (! is_string($espace)) {
+                return [];
+            }
+
+            return WorkspaceContext::run($espace, function () use ($espace, $terme): array {
+                /** @var list<array<string, mixed>> $lignes */
+                $lignes = DB::table('reseau_apporteurs')->where('workspace_id', $espace)
+                    ->where('reference_externe', 'ILIKE', $this->motif($terme))
+                    ->orderBy('reference_externe')->limit(self::PLAFOND)->get(['id', 'reference_externe', 'statut'])
+                    ->map(fn ($l) => (array) $l)->all();
+
+                return $lignes;
+            });
+        });
     }
 
     /** @return list<array<string, mixed>> */

@@ -6,8 +6,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
-import { Card, CardEyebrow, CardHeader, CardTitle } from "@/components/ui";
-import { api } from "@/lib/api";
+import { Card, CardEyebrow, CardHeader, CardTitle, QueryErrorState } from "@/components/ui";
+import { api, qualifierErreur } from "@/lib/api";
 import type { EvenementResume } from "@/features/evenements/EvenementsPage";
 import { Pastille } from "@/features/evenements/Pastille";
 import {
@@ -19,11 +19,30 @@ import {
 } from "@/features/evenements/libelles";
 
 export function EvenementsCard({ companyId }: { companyId: number }) {
-  const { data } = useQuery({
+  const { data, error, refetch } = useQuery({
     queryKey: ["evenements-entreprise", companyId],
     queryFn: async () =>
       (await api.get<{ data: EvenementResume[] }>(`/companies/${companyId}/evenements`)).data.data,
   });
+
+  // Une panne n'est pas « cette fiche n'organise rien » : on la dit (V1-11).
+  if (error !== null && data === undefined) {
+    // Un 403 n'est pas une panne : ce bloc est facultatif, pas d'alarme sur chaque
+    // fiche, une ligne discrète suffit (la route n'a en pratique que les droits
+    // de lecture de la fiche, donc ce cas reste exceptionnel).
+    if (qualifierErreur(error).status === 403) {
+      return (
+        <p className="px-1 text-xs text-slate-500" data-testid="evenements-droits-limites">
+          Événements : droits limités sur cette fiche.
+        </p>
+      );
+    }
+    return (
+      <Card padding="md">
+        <QueryErrorState error={error} contexte="les événements de cette fiche" onRetry={() => void refetch()} />
+      </Card>
+    );
+  }
 
   if (!data || data.length === 0) return null;
 

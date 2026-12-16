@@ -105,3 +105,8 @@ docker-compose.verif.banc.yml
 # Bytecode Python
 __pycache__/
 *.pyc
+
+# Déplacés dans le dépôt privé axion-crm-pro-notes-privees
+# (archives-depot-public-axion-crm-pro/, le 2026-12-13) : ne plus les publier ici.
+/_IMPORTS/
+/_SESSIONS/

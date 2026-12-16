@@ -16,6 +16,8 @@ use Tests\TestCase;
  */
 uses(TestCase::class, RefreshDatabase::class);
 
+afterEach(fn () => WorkspaceContext::clear()); // ne pas laisser un espace posé aux tests suivants
+
 beforeEach(fn () => Http::fake(fn () => Http::response('', 503))); // aucun appel réseau réel
 
 /** commande => arguments minimaux (les arguments obligatoires pointent vers un fichier inexistant) */

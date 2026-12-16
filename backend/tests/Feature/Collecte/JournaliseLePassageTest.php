@@ -17,6 +17,9 @@ use Tests\TestCase;
  */
 uses(TestCase::class, RefreshDatabase::class);
 
+// Ne pas laisser un espace de travail posé aux tests suivants (ordre aléatoire).
+afterEach(fn () => WorkspaceContext::clear());
+
 /** Commande factice : ne collecte rien, remplit des compteurs choisis par le test. */
 class CommandeCollecteFactice extends Command
 {
@@ -137,7 +140,8 @@ test('le journal ne se purge pas : le passage reste après sa clôture', functio
     $ws = jlpEspace();
     Artisan::call('test:collecte-factice', ['espace' => $ws, 'systeme' => 'presse']);
     WorkspaceContext::set($ws);
-    expect(fn () => DB::table('collecte_passages')->where('workspace_id', $ws)->delete())->toThrow(QueryException::class);
+    // SAVEPOINT : sans lui, le refus avorte la transaction PostgreSQL du test (25P02) et le nettoyage d'après échoue.
+    expect(fn () => DB::transaction(fn () => DB::table('collecte_passages')->where('workspace_id', $ws)->delete()))->toThrow(QueryException::class);
 });
 
 test('une panne du journal à l ouverture ne bloque pas la collecte (transaction englobante comprise)', function () {

@@ -203,3 +203,14 @@ test('regex saines acceptées ; recouvrements refusés', function () {
         expect(codes(avecChamp('nom', [['regex' => $motif]])))->toContain('regex_dangereuse');
     }
 });
+
+test('decouverte.pagination refusée (cle_inconnue) hors des modes pagination et api_json', function () {
+    foreach (['sitemap', 'listes'] as $mode) {
+        $r = recetteFictive();
+        $r['decouverte'] = ['mode' => $mode, 'depart' => 'https://exemple.test/liste', 'pagination' => ['modele' => 'https://autre.test/p?page={n}', 'max_pages' => 10]];
+        expect(codes($r))->toContain('cle_inconnue');
+    }
+    $ok = recetteFictive();
+    $ok['decouverte'] = ['mode' => 'pagination', 'pagination' => ['modele' => 'https://exemple.test/p?page={n}', 'max_pages' => 10]];
+    expect(codes($ok))->toBe([]);
+});

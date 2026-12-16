@@ -148,6 +148,8 @@ final class ValidateurRecette
             $this->cles($p, ['max_pages', 'arret_si_vide'], 'decouverte.pagination');
             $this->borne($p['max_pages'] ?? null, self::PAGES_MAX, 'decouverte.pagination.max_pages');
             $this->booleen($p, 'arret_si_vide', 'decouverte.pagination');
+        } elseif (array_key_exists('pagination', $d)) {
+            $this->refuser('decouverte.pagination', 'cle_inconnue', 'Clé « pagination » inconnue pour ce mode.');
         }
         $this->etapes($d['etapes_liste'] ?? [], 'decouverte.etapes_liste', $action);
     }

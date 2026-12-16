@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Card, CardEyebrow, CardHeader, CardTitle } from '@/components/ui';
+import { Card, CardEyebrow, CardHeader, CardTitle, QueryErrorState } from '@/components/ui';
 import { AjouterAUneListe } from './AjouterAUneListe';
 import { chargerListes, messageServeur, retirerDeLaListe } from './listes';
 
@@ -28,6 +28,8 @@ export function ListesDeLaFiche({
     queryFn: () => chargerListes({ company_id: companyId }),
   });
   const contenantes = (listes.data ?? []).filter((l) => l.contient);
+  // Une panne n'est pas « aucune liste » (V1-11) ; on garde la dernière lecture réussie.
+  const echec = listes.error !== null && listes.data === undefined;
 
   const retrait = useMutation({
     mutationFn: (listeId: number) => retirerDeLaListe(listeId, { company_ids: [companyId] }),
@@ -46,7 +48,11 @@ export function ListesDeLaFiche({
           <CardTitle>Listes manuelles</CardTitle>
         </div>
       </CardHeader>
-      {contenantes.length === 0 ? (
+      {echec ? (
+        <div className="mb-3">
+          <QueryErrorState error={listes.error} contexte="les listes de cette fiche" onRetry={() => void listes.refetch()} />
+        </div>
+      ) : contenantes.length === 0 ? (
         <p className="text-sm text-slate-500 dark:text-slate-400">Cette organisation n’est dans aucune liste.</p>
       ) : (
         <ul className="mb-3 space-y-1 text-sm">

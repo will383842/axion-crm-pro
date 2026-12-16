@@ -12,7 +12,8 @@ use Illuminate\Support\Facades\DB;
  * Stocke le TEXTE d'une réponse reçue (R12), chiffré. Une ligne par événement (rejeu = sans effet).
  * Seules les classes « réponse humaine », « réponse automatique », « désinscription » et « hostile » sont gardées :
  * jamais un rebond. Extrait en texte seul (balises retirées), 4 000 caractères au plus, aucune pièce jointe.
- * Le classement posé ici est celui du CLASSIFICATEUR : une suggestion, jamais un geste humain.
+ * Le classement posé ici est celui du CLASSIFICATEUR : une suggestion, jamais un geste humain ; seul un classement par règles sans
+ * équivoque (ClasseurReponses::CONFIANCE_REGLES) sort la réponse du frein humain, avec ses effets (opposition, arrêt, report).
  * Conservation : cinq ans après réception, sans suppression (règle S8).
  */
 final class StockerReponse
@@ -61,10 +62,30 @@ final class StockerReponse
                     return false;
                 }
                 [$classement, $confiance] = self::SUGGESTION[$classe];
-                DB::table('envoi_reponses_classements')->insert([
+                // Les règles (ClasseurReponses) passent AVANT le frein humain ; doute = on garde la suggestion technique.
+                // Message NON rattaché : aucun effet automatique (règle du relevé), donc jamais écarté du frein, seulement suggéré.
+                // Une règle refus/absence n'écrase jamais une désinscription ou une réponse hostile (revue humaine gardée) :
+                // hors reponse_humaine/auto_reponse, seule une règle « stop » (plus protectrice) s'applique.
+                $regles = ClasseurReponses::classer($objet, $texte, $classe);
+                if ($regles !== null && ! in_array($classe, ['reponse_humaine', 'auto_reponse'], true) && $regles->classement !== 'stop') {
+                    $regles = null;
+                }
+                $auto = $regles?->auto === true && $evenement->statut === 'rattache';
+                if ($regles !== null && ($regles->auto || $classe === 'reponse_humaine')) {
+                    [$classement, $confiance] = [$regles->classement, $auto ? $regles->confiance : min($regles->confiance, self::CONFIANCE_STOP - 1)];
+                }
+                $ecrire = fn (string $c, int $conf) => DB::table('envoi_reponses_classements')->insert([
                     'workspace_id' => $workspaceId, 'reponse_id' => $id->id, 'geste' => 'classement',
-                    'classement' => $classement, 'confiance' => $confiance, 'auteur' => 'classificateur', 'cree_le' => now(),
+                    'classement' => $c, 'confiance' => $conf, 'auteur' => 'classificateur', 'cree_le' => now(),
                 ]);
+                if ($auto) {
+                    // Suggestion technique d'abord (la ligne de classement existe pour les effets), effets, puis la décision.
+                    // Une erreur annule TOUT : l'événement n'est pas noté et sera relu (jamais classée écartée sans ses effets).
+                    [$sugClasse, $sugConf] = self::SUGGESTION[$classe];
+                    $ecrire($sugClasse, $sugConf);
+                    app(ServiceReponses::class)->appliquerReglesAuto($workspaceId, (int) $id->id, $classement);
+                }
+                $ecrire($classement, $confiance);
 
                 return true;
             });

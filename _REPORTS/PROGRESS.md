@@ -1,7 +1,9 @@
+> ⚠️ **PÉRIMÉ — voir le plan courant.** Ce document n'est plus tenu à jour ; il ne décrit pas l'état actuel du dépôt. Le plan courant se lit dans le code, les workflows et les gardes de non-régression.
+
 # Axion CRM Pro — Sprint 1 → S12 Progress
 
 > Autopilot run started 2026-05-16. Mode `MOCK_MODE=true` par défaut.
-> Référence : `_PROMPTS/PROMPT_AUTOPILOT_SPRINT_1_TO_12.md`.
+> Référence : `_ARCHIVE/_PROMPTS/PROMPT_AUTOPILOT_SPRINT_1_TO_12.md`.
 
 ## Tableau de bord global
 

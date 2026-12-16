@@ -63,3 +63,36 @@ test('V2-39 la date de fin est incluse : exclue le jour même, libre le lendemai
     expect(NePasDemarcher::exclues($this->ws, ['111111118'], '2027-03-15'))->toBe(['111111118' => true])
         ->and(NePasDemarcher::exclues($this->ws, ['111111118'], '2027-03-16'))->toBe([]);
 });
+
+test('V2-39 exclure, lever, re-exclure : la dernière déclaration fait foi, l\'entreprise est de nouveau exclue', function () {
+    $passe = gmdate('Y-m-d', time() - 86400);
+    NePasDemarcher::recevoir($this->ws, [['siren' => '111111118', 'siret' => null, 'fin_le' => null]]);
+    NePasDemarcher::recevoir($this->ws, [['siren' => '111111118', 'siret' => null, 'fin_le' => $passe]]);
+    expect(NePasDemarcher::exclues($this->ws, ['111111118']))->toBe([]);
+
+    $r = NePasDemarcher::recevoir($this->ws, [['siren' => '111111118', 'siret' => null, 'fin_le' => null]]);
+
+    expect($r['ajoutees'])->toBe(1)
+        ->and(NePasDemarcher::exclues($this->ws, ['111111118']))->toBe(['111111118' => true])
+        ->and((int) WorkspaceContext::run($this->ws, fn () => DB::table('entreprises_ne_pas_demarcher')->count()))->toBe(3);
+});
+
+test('V2-39 une ligne n\'est ignorée que si la dernière connue du même (SIREN, SIRET) a la même fin_le', function () {
+    $r1 = NePasDemarcher::recevoir($this->ws, [['siren' => '111111118', 'siret' => null, 'fin_le' => null], ['siren' => '111111118', 'siret' => '11111111800011', 'fin_le' => null]]);
+    $r2 = NePasDemarcher::recevoir($this->ws, [['siren' => '111111118', 'siret' => null, 'fin_le' => null], ['siren' => '111111118', 'siret' => '11111111800011', 'fin_le' => '2030-01-01']]);
+
+    expect($r1['ajoutees'])->toBe(2)
+        ->and($r2['ajoutees'])->toBe(1) // le SIREN seul est inchangé ; le SIRET change de fin_le
+        ->and((int) WorkspaceContext::run($this->ws, fn () => DB::table('entreprises_ne_pas_demarcher')->count()))->toBe(3);
+});
+
+test('V2-39 la liste exclut pour TOUS les espaces : un second espace ne démarche pas non plus', function () {
+    $second = (string) Str::uuid();
+    DB::table('workspaces')->insert(['id' => $second, 'name' => 'Second', 'slug' => 'second-' . substr($second, 0, 8), 'created_at' => now(), 'updated_at' => now()]);
+    NePasDemarcher::recevoir($this->ws, [['siren' => '111111118', 'siret' => null, 'fin_le' => null]]);
+
+    [$lot, $c] = npdSel($second, ['111111118', '444444442']);
+
+    $retenus = array_map(static fn ($d) => $d->contactId, $lot->destinataires);
+    expect($retenus)->toBe([$c['444444442']])->and($lot->compteurs['ne_pas_demarcher'])->toBe(1);
+});

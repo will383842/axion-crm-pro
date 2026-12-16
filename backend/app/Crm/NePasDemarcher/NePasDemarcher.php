@@ -17,7 +17,9 @@ use Illuminate\Support\Facades\DB;
 final class NePasDemarcher
 {
     /**
-     * Écrit les déclarations reçues, DANS l'espace donné. Rejeu = aucune ligne de plus.
+     * Écrit les déclarations reçues, DANS l'espace donné. Une ligne n'est ignorée que si la DERNIÈRE connue pour le même
+     * (SIREN, SIRET) porte déjà la même `fin_le` (rejeu). Sinon elle s'ajoute, même si une ancienne ligne identique existe :
+     * exclure, lever, ré-exclure doit redonner « exclue ». Un verrou par (SIREN, SIRET) évite deux écritures concurrentes.
      *
      * @param  list<array{siren: string, siret: ?string, fin_le: ?string}>  $lignes  déjà validées
      * @return array{recues: int, ajoutees: int}
@@ -27,14 +29,31 @@ final class NePasDemarcher
         return WorkspaceContext::run($workspaceId, static function () use ($workspaceId, $lignes): array {
             $ajoutees = 0;
             foreach ($lignes as $l) {
-                $ajoutees += DB::affectingStatement(
-                    'INSERT INTO entreprises_ne_pas_demarcher (workspace_id, siren, siret, fin_le, empreinte) VALUES (?, ?, ?, ?, ?) ON CONFLICT (workspace_id, empreinte) DO NOTHING',
-                    [$workspaceId, $l['siren'], $l['siret'], $l['fin_le'], self::empreinte($l['siren'], $l['siret'], $l['fin_le'])],
-                );
+                $ajoutees += DB::transaction(static fn (): int => self::ajouterSiChangee($workspaceId, $l));
             }
 
             return ['recues' => count($lignes), 'ajoutees' => $ajoutees];
         });
+    }
+
+    /** @param  array{siren: string, siret: ?string, fin_le: ?string}  $l */
+    private static function ajouterSiChangee(string $workspaceId, array $l): int
+    {
+        DB::select('SELECT pg_advisory_xact_lock(hashtext(?))', ['ne-pas-demarcher|' . $l['siren'] . '|' . ($l['siret'] ?? '')]);
+
+        return DB::affectingStatement(
+            "INSERT INTO entreprises_ne_pas_demarcher (workspace_id, siren, siret, fin_le, empreinte)
+             SELECT ?, ?, ?, ?::date, ?
+              WHERE NOT EXISTS (
+                SELECT 1 FROM (
+                    SELECT fin_le FROM entreprises_ne_pas_demarcher
+                     WHERE siren = ? AND COALESCE(siret, '') = COALESCE(?::text, '')
+                     ORDER BY recu_le DESC, id DESC LIMIT 1
+                ) derniere WHERE derniere.fin_le IS NOT DISTINCT FROM ?::date
+              )",
+            [$workspaceId, $l['siren'], $l['siret'], $l['fin_le'], self::empreinte($l['siren'], $l['siret'], $l['fin_le']),
+                $l['siren'], $l['siret'], $l['fin_le']],
+        );
     }
 
     public static function empreinte(string $siren, ?string $siret, ?string $finLe): string
@@ -43,8 +62,10 @@ final class NePasDemarcher
     }
 
     /**
-     * Parmi ces SIREN, ceux à ne pas démarcher AUJOURD'HUI. À appeler dans le contexte d'espace de l'appelant (sous la RLS, une
-     * lecture hors contexte ne verrait rien : la garde doit fermer, pas ouvrir — l'appelant laisse remonter l'exception).
+     * Parmi ces SIREN, ceux à ne pas démarcher AUJOURD'HUI, TOUS espaces confondus : la liste vaut pour chaque espace
+     * (lecture commune de la table, sans aucune écriture hors de son espace). `$workspaceId` est le contexte de l'appelant,
+     * conservé pour la signature : la lecture ne filtre plus dessus. La garde doit fermer, pas ouvrir : l'appelant laisse
+     * remonter l'exception.
      *
      * @param  list<string>  $sirens
      * @return array<string, true> siren => true
@@ -62,10 +83,10 @@ final class NePasDemarcher
             "SELECT DISTINCT siren FROM (
                 SELECT DISTINCT ON (siren, COALESCE(siret, '')) siren, fin_le
                   FROM entreprises_ne_pas_demarcher
-                 WHERE workspace_id = ? AND siren = ANY(?::text[])
+                 WHERE siren = ANY(?::text[])
                  ORDER BY siren, COALESCE(siret, ''), recu_le DESC, id DESC
              ) d WHERE fin_le IS NULL OR fin_le >= ?::date",
-            [$workspaceId, $liste, $jour],
+            [$liste, $jour],
         ) as $r) {
             $sortie[trim((string) $r->siren)] = true;
         }

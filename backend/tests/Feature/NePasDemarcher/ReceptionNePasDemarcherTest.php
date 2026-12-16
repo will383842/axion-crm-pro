@@ -91,14 +91,29 @@ test('V2-38 la table est en ajout seul (UPDATE, DELETE, TRUNCATE refusés) et n\
     expect($colonnes)->not->toContain('motif')->and(npdLignes($this->ws))->toBe(1);
 });
 
-test('V2-38 RLS : un autre espace ne voit rien', function () {
+test('V2-38 RLS : la lecture est commune à tous les espaces, l\'écriture reste cantonnée à son espace', function () {
     npdAppel('{"entreprises":[{"siren":"123456782"}]}')->assertOk();
     $autre = (string) Str::uuid();
     DB::table('workspaces')->insert(['id' => $autre, 'name' => 'Autre', 'slug' => 'autre-' . substr($autre, 0, 8), 'created_at' => now(), 'updated_at' => now()]);
-    DB::transaction(function () use ($autre) {
+    $role = '"' . str_replace('"', '""', (string) config('database.connections.pgsql_app.username')) . '"';
+    $ligne = ['siren' => '123456782', 'empreinte' => str_repeat('a', 64)];
+
+    DB::transaction(function () use ($autre, $role, $ligne) {
         WorkspaceContext::set($autre);
-        DB::statement('SET LOCAL ROLE "' . str_replace('"', '""', (string) config('database.connections.pgsql_app.username')) . '"');
-        expect(DB::table('entreprises_ne_pas_demarcher')->count())->toBe(0);
+        DB::statement('SET LOCAL ROLE ' . $role);
+        // Lecture commune : l'autre espace voit la ligne reçue dans l'espace métier.
+        expect(DB::table('entreprises_ne_pas_demarcher')->count())->toBe(1);
+        // Écriture : seulement dans son propre espace. Dans l'espace métier, refusée par la RLS.
+        DB::statement('SAVEPOINT ecriture');
+        expect(fn () => DB::table('entreprises_ne_pas_demarcher')->insert($ligne + ['workspace_id' => $this->ws]))->toThrow(QueryException::class);
+        DB::statement('ROLLBACK TO SAVEPOINT ecriture');
     });
     WorkspaceContext::clear();
+});
+
+test('V2-38 l\'empreinte n\'est plus unique : exclure, lever, re-exclure écrit trois lignes', function () {
+    foreach (['{"entreprises":[{"siren":"123456782"}]}', '{"entreprises":[{"siren":"123456782","fin_le":"2020-01-01"}]}', '{"entreprises":[{"siren":"123456782"}]}'] as $i => $corps) {
+        npdAppel($corps, NPD_SECRET, (string) (time() - 10 + $i))->assertOk()->assertJson(['ajoutees' => 1]);
+    }
+    expect(npdLignes($this->ws))->toBe(3);
 });

@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Depot;
 
+use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Envoi\EmpreinteTemoin;
 use App\Envoi\Exceptions\TemoinRefuse;
@@ -15,6 +16,7 @@ use Closure;
 use DateTimeImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 
 /** Dépôt Postgres (RLS par workspace). Aucune suppression de ligne, nulle part. */
@@ -125,7 +127,32 @@ final class DepotSocleDb implements DepotSocle
         // ci-dessus via `opt_out` et `email_suppressions`). Le SIREN n'est pas relu ici : il est appliqué au temps A par `EnvoiAutorise`.
         return WorkspaceContext::run($workspaceId, fn (): bool => RegistreOppositionManuel::refuse($workspaceId, $adresse, null)
             || DB::table('envoi_inscriptions_evenements')->where('workspace_id', $workspaceId)
-                ->where('empreinte_adresse', ListeSuppression::empreinte($adresse))->whereIn('evenement', Evenement::VALENT_POUR_L_ADRESSE)->exists());
+                ->where('empreinte_adresse', ListeSuppression::empreinte($adresse))->whereIn('evenement', Evenement::VALENT_POUR_L_ADRESSE)->exists())
+            // V2-39 : même endroit, même refus définitif. La liste a pu changer depuis la sélection.
+            || $this->entrepriseANePasDemarcher($workspaceId, $adresse);
+    }
+
+    /**
+     * V2-39 : l'entreprise de cette adresse (SIREN de l'inscription) est-elle à ne pas démarcher aujourd'hui ? BLOQUÉ PAR DÉFAUT :
+     * toute erreur de lecture ou de résolution vaut « oui ». La lecture est dans un point de sauvegarde : son échec n'avorte pas
+     * la transaction du verrou d'injection.
+     */
+    private function entrepriseANePasDemarcher(string $workspaceId, string $adresse): bool
+    {
+        try {
+            return DB::transaction(function () use ($workspaceId, $adresse): bool {
+                $sirens = WorkspaceContext::run($workspaceId, fn (): array => DB::table('envoi_inscriptions as i')
+                    ->join('companies as c', fn ($j) => $j->on('c.id', '=', 'i.entreprise_id')->on('c.workspace_id', '=', 'i.workspace_id'))
+                    ->where('i.workspace_id', $workspaceId)->where('i.empreinte_adresse', ListeSuppression::empreinte($adresse))
+                    ->whereNotNull('c.siren')->distinct()->pluck('c.siren')->map(static fn ($s): string => trim((string) $s))->all());
+
+                return $sirens !== [] && NePasDemarcher::exclues($workspaceId, $sirens) !== [];
+            });
+        } catch (\Throwable $e) {
+            Log::error('envoi.ne_pas_demarcher_lecture_impossible : injection bloquée par défaut.', ['workspace_id' => $workspaceId, 'classe' => $e::class]);
+
+            return true;
+        }
     }
 
     public function reserverInjection(string $workspaceId, DateTimeImmutable $jour, string $cleIdempotence, DateTimeImmutable $instant, array $ressources = []): bool

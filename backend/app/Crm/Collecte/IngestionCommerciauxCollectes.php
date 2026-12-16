@@ -6,6 +6,7 @@ use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Telephone\NormaliseurTelephone;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -34,13 +35,16 @@ final class IngestionCommerciauxCollectes
      */
     public function recevoir(string $workspaceId, string $siteId, array $lot): array
     {
-        if (DB::table('collecte_sites')->where('workspace_id', $workspaceId)->where('id', $siteId)->doesntExist()) {
-            throw new InvalidArgumentException('Site de collecte inconnu pour cet espace.');
-        }
         $bilan = ['crees' => 0, 'mis_a_jour' => 0, 'rattaches' => 0, 'rejetes' => 0, 'opposes' => 0];
 
         return WorkspaceContext::run($workspaceId, function () use ($workspaceId, $siteId, $lot, $bilan) {
+            if (DB::table('collecte_sites')->where('workspace_id', $workspaceId)->where('id', $siteId)->doesntExist()) {
+                throw new InvalidArgumentException('Site de collecte inconnu pour cet espace.');
+            }
+
             return DB::transaction(function () use ($workspaceId, $siteId, $lot, $bilan) {
+                // Un seul lot à la fois par ESPACE (le numéro se dédoublonne dans l'espace, pas par site) ; verrou levé en fin de transaction.
+                DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['commerciaux_collectes:' . $workspaceId]);
                 foreach ($lot as $ligne) {
                     $url = self::url($ligne['url'] ?? null);
                     if ($url === null) {
@@ -48,12 +52,26 @@ final class IngestionCommerciauxCollectes
 
                         continue;
                     }
-                    $this->une($workspaceId, $siteId, $url, $ligne, $bilan);
+                    try {
+                        // Transaction imbriquée (point de sauvegarde) : un refus de la garde n'annule que sa ligne, pas le lot.
+                        DB::transaction(fn () => $this->une($workspaceId, $siteId, $url, $ligne, $bilan));
+                    } catch (QueryException $e) {
+                        if (($e->errorInfo[0] ?? null) !== 'CC001') {
+                            throw $e;
+                        }
+                        $bilan['opposes']++;
+                    }
                 }
 
                 return $bilan;
             });
         });
+    }
+
+    /** Registre des oppositions de la base (garde V2-01) : ce téléphone ou cette url a-t-il déjà été opposé ou effacé dans l'espace ? */
+    private function registreOppose(string $ws, ?string $tel, ?string $url): bool
+    {
+        return (bool) DB::selectOne('SELECT commerciaux_collectes_opposee(?, ?, ?) AS o', [$ws, $tel, $url])->o;
     }
 
     /** @param  array<string, mixed>  $ligne */
@@ -63,6 +81,11 @@ final class IngestionCommerciauxCollectes
         if ($tel !== null && $this->opposee($ligne['telephone'])) {
             $tel = null;
             $bilan['opposes']++;
+        }
+        if ($this->registreOppose($ws, $tel, $url)) {
+            $bilan['opposes']++;
+
+            return;
         }
         $cp = is_string($ligne['code_postal'] ?? null) && preg_match('/^\d{5}$/', trim($ligne['code_postal'])) === 1 ? trim($ligne['code_postal']) : null;
         $champs = [
@@ -74,9 +97,6 @@ final class IngestionCommerciauxCollectes
         ];
         $moteur = ($ligne['moteur'] ?? 'http') === 'navigateur' ? 'navigateur' : 'http';
         $clic = (bool) ($ligne['clic_utilise'] ?? false);
-
-        // Un seul traitement à la fois par site : deux lots concurrents ne s'entrecroisent pas (verrou levé en fin de transaction).
-        DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['commerciaux_collectes:' . $site]);
 
         $existant = $this->trouver($ws, $site, $url, $tel);
         $parPage = $existant !== null && $existant->site_id === $site && $existant->url === $url;
@@ -91,23 +111,26 @@ final class IngestionCommerciauxCollectes
             } else {
                 $existant = $this->trouver($ws, $site, $url, $tel);
                 if ($existant === null) {
-                    // Conflit sur un numéro déjà pris que l'on ne retrouve pas : on garde la fiche sans le numéro.
-                    $ligneNeuve['telephone'] = null;
-                    DB::table('commerciaux_collectes')->insertOrIgnore($ligneNeuve);
-                    $existant = $this->trouver($ws, $site, $url, null);
-                    $id = $existant?->id ?? $id;
-                    $bilan['crees']++;
-                    $existant = null;
+                    // Conflit que l'on ne sait pas relire : on ne devine pas, la ligne est rejetée.
+                    $bilan['rejetes']++;
+
+                    return;
                 } else {
                     $parPage = $existant->site_id === $site && $existant->url === $url;
                 }
             }
         }
         if ($existant !== null) {
+            if ($existant->oppose_le !== null || $existant->efface_le !== null) {
+                // Fiche opposée ou effacée : rien n'est écrit, pas même une source.
+                $bilan['opposes']++;
+
+                return;
+            }
             $id = $existant->id;
             $maj = ['modifie_le' => now(), 'absente_depuis' => null];
             foreach ($champs as $k => $v) {
-                if ($v !== null && $existant->{$k} === null && ! ($k === 'telephone' && DB::table('commerciaux_collectes')->where('workspace_id', $ws)->where('telephone', $v)->where('id', '!=', $id)->exists())) {
+                if ($v !== null && $existant->{$k} === null && ! ($k === 'telephone' && (DB::table('commerciaux_collectes')->where('workspace_id', $ws)->where('telephone', $v)->where('id', '!=', $id)->exists() || $this->registreOppose($ws, $v, null)))) {
                     $maj[$k] = $v;
                 }
             }

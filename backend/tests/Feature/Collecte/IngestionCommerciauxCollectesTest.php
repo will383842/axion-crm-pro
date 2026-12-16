@@ -158,3 +158,42 @@ it('une page nouvelle dont le numéro est déjà pris dans l\'espace ne casse pa
         ->and(DB::table('commerciaux_collectes')->count())->toBe(1)
         ->and(DB::table('commerciaux_collectes_sources')->count())->toBe(3);
 });
+
+it('compte en opposés une ligne dont le téléphone est au registre de la garde, sans annuler le lot', function () {
+    [$ws, $site] = ingEspaceSite();
+    DB::statement('SELECT commerciaux_collectes_inscrire_opposition(?, ?, ?)', [$ws, '+33612345678', null]);
+    $r = (new IngestionCommerciauxCollectes)->recevoir($ws, $site, ingLot(
+        ['url' => 'https://exemple.test/a', 'telephone' => '0612345678', 'moteur' => 'http'],
+        ['url' => 'https://exemple.test/b', 'nom' => 'Autre', 'moteur' => 'http'],
+    ));
+    expect($r['opposes'])->toBe(1)->and($r['crees'])->toBe(1)
+        ->and(DB::table('commerciaux_collectes')->count())->toBe(1)
+        ->and(DB::table('commerciaux_collectes_sources')->count())->toBe(1);
+});
+
+it('une fiche existante opposée n\'est pas touchée : ni complétée ni nouvelle source', function () {
+    [$ws, $site] = ingEspaceSite();
+    $s = new IngestionCommerciauxCollectes;
+    $s->recevoir($ws, $site, ingLot(['url' => 'https://exemple.test/a', 'moteur' => 'http']));
+    DB::table('commerciaux_collectes')->update(['oppose_le' => now()]);
+    $r = $s->recevoir($ws, $site, ingLot(['url' => 'https://exemple.test/a', 'nom' => 'Nouveau', 'moteur' => 'http', 'passage_id' => null]));
+    expect($r['opposes'])->toBe(1)->and($r['mis_a_jour'])->toBe(0)
+        ->and(DB::table('commerciaux_collectes')->value('nom'))->toBeNull()
+        ->and(DB::table('commerciaux_collectes_sources')->count())->toBe(1);
+});
+
+it('ne complète pas une fiche avec un téléphone inscrit au registre', function () {
+    [$ws, $site] = ingEspaceSite();
+    $s = new IngestionCommerciauxCollectes;
+    $s->recevoir($ws, $site, ingLot(['url' => 'https://exemple.test/a', 'moteur' => 'http']));
+    DB::statement('SELECT commerciaux_collectes_inscrire_opposition(?, ?, ?)', [$ws, '+33687654321', null]);
+    $s->recevoir($ws, $site, ingLot(['url' => 'https://exemple.test/a', 'telephone' => '0687654321', 'moteur' => 'http']));
+    expect(DB::table('commerciaux_collectes')->value('telephone'))->toBeNull();
+});
+
+it('refuse un site d\'un autre espace avant tout traitement, dans le contexte d\'espace', function () {
+    [$ws] = ingEspaceSite();
+    WorkspaceContext::set(null);
+    expect(fn () => (new IngestionCommerciauxCollectes)->recevoir($ws, (string) Str::uuid(), ingLot(['url' => 'https://exemple.test/a'])))
+        ->toThrow(InvalidArgumentException::class);
+});

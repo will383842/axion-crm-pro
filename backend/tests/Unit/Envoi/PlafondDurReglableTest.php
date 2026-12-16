@@ -64,3 +64,39 @@ test('la valeur du plafond dur n\'est écrite par aucun code applicatif (posée 
     expect($ecrivains)->toBe(['DepotSocleDb.php', 'PasserelleLocale.php']);
     expect((string) file_get_contents(__DIR__ . '/../../../app/Envoi/Depot/DepotSocleDb.php'))->not->toMatch('/INSERT[^;]{0,200}CLE_PLAFOND_DUR/s');
 });
+
+test('le plafond GLOBAL n\'est jamais borné par le réglage d\'un espace : seule sa borne propre compte', function () {
+    $maintenant = fn () => new DateTimeImmutable('2026-11-10 15:30:00');
+    // Borne globale propre relevée à 1000 : un global de 1000 passe même pour un espace resté au défaut (dur 300).
+    $p = new PasserelleLocale(new FauxServeurEnvoi, new DepotMemoire, true, 5, $maintenant, WS_DUR, 1000, null, null, null, null, 1000);
+    expect($p->injecter(msgDur())->accepte)->toBeTrue();
+    // Un espace à dur 5000 ne relève PAS la borne du global : borne globale 300 => un global de 301 reste refusé.
+    $depot = new DepotMemoire;
+    $depot->plafondDur = 5000;
+    $p2 = new PasserelleLocale(new FauxServeurEnvoi, $depot, true, 5, $maintenant, WS_DUR, 301);
+    expect(fn () => $p2->injecter(msgDur()))->toThrow(EnvoiRefuse::class, 'Plafond');
+    // Même une borne globale démesurée est ramenée à 5000.
+    $p3 = new PasserelleLocale(new FauxServeurEnvoi, new DepotMemoire, true, 5, $maintenant, WS_DUR, 5001, null, null, null, null, 99999);
+    expect(fn () => $p3->injecter(msgDur()))->toThrow(EnvoiRefuse::class, 'Plafond');
+});
+
+test('une injection qui atteint la butée ne plante pas (le dur est bien capturé par la closure sous verrou)', function () {
+    $depot = new DepotMemoire;
+    $depot->plafondDur = 2;
+    $depot->plafondEspace = 2;
+    $p = passerelleDur(new FauxServeurEnvoi, $depot, 2);
+    expect($p->injecter(msgDur('a'))->accepte)->toBeTrue()->and($p->injecter(msgDur('b'))->accepte)->toBeTrue()
+        ->and($p->injecter(msgDur('c'))->accepte)->toBeFalse();
+});
+
+test('le nom de la clé n\'est écrit en dur nulle part ailleurs que dans sa constante (aucun contournement par littéral)', function () {
+    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(__DIR__ . '/../../../app', FilesystemIterator::SKIP_DOTS));
+    $litteraux = [];
+    foreach ($it as $f) {
+        if ($f->getExtension() === 'php' && str_contains((string) file_get_contents($f->getPathname()), 'plafond.dur_max')) {
+            $litteraux[] = basename($f->getPathname());
+        }
+    }
+    sort($litteraux);
+    expect($litteraux)->toBe(['DepotSocle.php', 'PasserelleLocale.php']); // DepotSocle : commentaire seul
+});

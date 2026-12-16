@@ -27,6 +27,8 @@ return [
     'temoins_releve_actif' => filter_var(env('ENVOI_TEMOINS_RELEVE_ACTIF', false), FILTER_VALIDATE_BOOLEAN) === true,
     // Plafond GLOBAL (tous espaces), en plus du plafond par espace.
     'plafond_global_jour' => (int) env('ENVOI_PLAFOND_GLOBAL_JOUR', 20),
+    // Borne du plafond GLOBAL, distincte du plafond dur d'un espace (`plafond.dur_max`) : 300 par défaut, 5000 au plus (code).
+    'plafond_global_borne' => (int) env('ENVOI_PLAFOND_GLOBAL_BORNE', 300),
     // Clé HMAC des empreintes de témoins. Jamais dans le dépôt : posée dans l'environnement.
     'cle_empreinte' => (string) env('ENVOI_CLE_EMPREINTE', ''),
     // R08 — clés HMAC des codes de validation de campagne : JSON {"version":"clé"} dans l'environnement, jamais dans le dépôt.

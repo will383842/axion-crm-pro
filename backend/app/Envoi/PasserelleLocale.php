@@ -84,6 +84,8 @@ final class PasserelleLocale implements ConsultationAcceptation, ServeurEnvoi
         private readonly ?DepotTentatives $tentatives = null,
         /** Résolveur utilisé seulement si aucune garde de chauffe n'est liée (tests). */
         private readonly ?ResolveurFournisseur $resolveur = null,
+        /** Borne du plafond GLOBAL : réglage de déploiement (config), JAMAIS le dur d'un espace. 300 par défaut, 5000 au plus. */
+        private readonly int $borneGlobale = self::PLAFOND_MAX,
     ) {}
 
     public function injecter(MessageAEnvoyer $message): ResultatInjection
@@ -102,11 +104,11 @@ final class PasserelleLocale implements ConsultationAcceptation, ServeurEnvoi
             ?? ($this->tentatives !== null ? $this->resolveur?->fournisseurDe($message->destinataire, $message->workspaceId) : null);
         $dur = max(1, min($this->depot->plafondDur($ws), self::PLAFOND_ABSOLU)); // 300 tant que rien n'est posé
         $plafond = $this->plafond($this->plafondJour, $dur);
-        $global = $this->plafond($this->plafondGlobal ?? self::PLAFOND_MAX, $dur);
+        $global = $this->plafond($this->plafondGlobal ?? self::PLAFOND_MAX, max(1, min($this->borneGlobale, self::PLAFOND_ABSOLU)));
 
         // (A) Transaction COURTE sous le verrou du jour : portes, chauffe, plafonds, puis RÉSERVATION (elle compte). COMMIT.
         $perimee = false; // la réservation de CETTE clé vient d'être périmée ici (alerte déjà émise : le séquenceur n'en émet pas une seconde)
-        $decision = $this->depot->sousVerrouInjection($jour, function () use ($message, $ws, $jour, $plafond, $global, $fournisseur, &$perimee): ResultatInjection|string {
+        $decision = $this->depot->sousVerrouInjection($jour, function () use ($message, $ws, $jour, $plafond, $global, $dur, $fournisseur, &$perimee): ResultatInjection|string {
             $perimee = false;
             // (D) Réservation restée `reservee` trop longtemps (même horloge que la réservation) : issue inconnue => `a_verifier`
             // (compte toujours). L'alerte ne part qu'APRÈS le COMMIT de cette conclusion.

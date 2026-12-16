@@ -68,3 +68,31 @@ test('l\'ancienne fonction reste intacte : butée fixe à 300 malgré une ligne 
     $r = DB::selectOne('SELECT envoi_compteur_espace_reserver(?::uuid, ?::date, ?::int) AS r', [$this->ws, '2026-11-17', 5000]);
     expect((bool) $r->r)->toBeFalse();
 });
+
+test('le rôle applicatif ne peut pas écrire `plafond.dur_max` (INSERT, UPDATE, renommage) ; une clé `regles.*` reste permise', function () {
+    $role = (string) config('database.connections.pgsql_app.username', 'axion_app');
+    if (DB::selectOne('SELECT 1 AS e FROM pg_roles WHERE rolname = ?', [$role]) === null) {
+        $this->markTestSkipped('rôle applicatif absent de cette base');
+    }
+    DB::statement('SET LOCAL ROLE "' . str_replace('"', '""', $role) . '"');
+    $essai = function (callable $f): ?string {
+        DB::statement('SAVEPOINT essai');
+        try {
+            $f();
+            DB::statement('RELEASE SAVEPOINT essai');
+
+            return null;
+        } catch (Throwable $e) {
+            DB::statement('ROLLBACK TO SAVEPOINT essai');
+
+            return $e->getMessage();
+        }
+    };
+    $ligne = fn (string $cle) => DB::table('envoi_reglages')->insert(['workspace_id' => $this->ws, 'cle' => $cle, 'valeur' => '5000', 'auteur' => 'app']);
+
+    expect($essai(fn () => $ligne('plafond.dur_max')))->toContain('seul responsable')
+        ->and($essai(fn () => $ligne('regles.test')))->toBeNull()
+        ->and($essai(fn () => DB::table('envoi_reglages')->where('cle', 'regles.test')->update(['cle' => 'plafond.dur_max'])))->toContain('seul responsable');
+    DB::statement('RESET ROLE');
+    expect(DB::table('envoi_reglages')->where('workspace_id', $this->ws)->where('cle', 'plafond.dur_max')->count())->toBe(0);
+});

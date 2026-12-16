@@ -194,7 +194,7 @@ class CrmEntreprisesChercherSiteSansSite extends Command
     /** @param  list<stdClass>  $fiches */
     private function traiterPaquet(array $fiches, int $lot, PreuveSiren $preuve, bool $dryRun): void
     {
-        $sigles = DB::table('companies')->where('workspace_id', $this->workspaceId)
+        $sigles = DB::table('companies')->where('workspace_id', $this->workspaceId)->whereNull('deleted_at')
             ->whereIn('id', array_map(static fn (stdClass $f): int => (int) $f->id, $fiches))
             ->selectRaw("id, metadata ->> 'sigle' AS sigle")->pluck('sigle', 'id');
         $trouves = [];
@@ -294,7 +294,7 @@ class CrmEntreprisesChercherSiteSansSite extends Command
 
     private function compterFiches(): int
     {
-        return (int) DB::table('companies')->where('workspace_id', $this->workspaceId)->count();
+        return (int) DB::table('companies')->where('workspace_id', $this->workspaceId)->whereNull('deleted_at')->count();
     }
 
     /** L'heure d'arrêt (Paris) : celle demandée, au plus la fin de fenêtre sans --forcer. */

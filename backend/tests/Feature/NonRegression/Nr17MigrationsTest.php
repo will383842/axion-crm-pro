@@ -210,6 +210,8 @@ const NR17_RETOUR_INERTE_VOULU = [
  */
 const NR17_RETOUR_REFUSE_SI_DONNEES = [
     '2026_12_13_000100_depenses_claude_jour.php',
+    // Filet modifié : pourquoi — V2-26m : portée « reseau » ajoutée aux CHECK de opt_out et crm_outbound_events (élargissement) ; le down() rétrécit les CHECK mais REFUSE s'il existe une ligne « reseau » (trace d'une volonté, jamais effacée ni requalifiée).
+    '2026_12_17_110100_portee_reseau_opt_out_et_evenements.php',
 ];
 
 /** @return list<string> noms de fichiers (sans dossier), triés */

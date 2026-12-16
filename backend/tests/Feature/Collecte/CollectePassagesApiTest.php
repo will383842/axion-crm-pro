@@ -1,0 +1,188 @@
+<?php
+
+use App\Jobs\PassageRecetteJob;
+use App\Models\User;
+use App\Models\Workspace;
+use Database\Seeders\PermissionsAndRolesSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+/*
+ * V2-15b — lancer / pause / reprise / arrêt d'un passage réel. Données inventées (exemple.test), file simulée,
+ * aucun appel réseau, aucun envoi.
+ */
+uses(TestCase::class, RefreshDatabase::class);
+
+beforeEach(function () {
+    $this->seed(PermissionsAndRolesSeeder::class);
+    config(['collecte.sites_reel_enabled' => true]);
+    Queue::fake();
+});
+
+function cpCompte(string $espace, string $role): User
+{
+    $u = User::create([
+        'id' => (string) Str::uuid(), 'email' => 'u-' . Str::random(8) . '@exemple.test', 'name' => 'Compte test',
+        'password_hash' => password_hash('MotDePasseDeTest2026!', PASSWORD_BCRYPT, ['cost' => 4]),
+        'current_workspace_id' => $espace, 'first_login_completed_at' => now(),
+    ]);
+    DB::table('user_workspaces')->insert(['user_id' => $u->id, 'workspace_id' => $espace, 'role_slug' => $role]);
+    setPermissionsTeamId($espace);
+    $u->assignRole($role);
+
+    return $u;
+}
+
+/** Espace + site ACTIF + recette v1 + essai réussi : un lancement réel est possible. @return array{0: string, 1: string} */
+function cpSitePret(?string $espace = null, bool $essai = true): array
+{
+    $espace ??= (string) Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'cp-' . Str::random(8), 'name' => 'Cp'])->id;
+    $site = (string) Str::uuid();
+    DB::table('collecte_sites')->insert(['id' => $site, 'workspace_id' => $espace, 'domaine' => 's-' . Str::lower(Str::random(8)) . '.exemple.test', 'statut' => 'actif']);
+    $def = json_encode(['format' => 'recette.v2']);
+    DB::table('collecte_recettes')->insert([
+        'id' => (string) Str::uuid(), 'workspace_id' => $espace, 'site_id' => $site, 'version' => 1, 'definition' => $def,
+        'empreinte' => hash('sha256', $def), 'moteur' => 'http', 'origine' => 'ecran',
+    ]);
+    if ($essai) {
+        cpPassage($espace, $site, ['mode' => 'essai', 'issue' => 'reussi', 'recette_version' => 1, 'fin_le' => now()]);
+    }
+
+    return [$espace, $site];
+}
+
+/** @param array<string, mixed> $champs */
+function cpPassage(string $espace, string $site, array $champs = []): string
+{
+    $id = (string) Str::uuid();
+    DB::table('collecte_passages')->insert($champs + [
+        'id' => $id, 'workspace_id' => $espace, 'systeme' => 'sites', 'site_id' => $site, 'mode' => 'reel', 'declencheur' => 'ecran', 'recette_version' => 1,
+    ]);
+
+    return $id;
+}
+
+test('1 sans session : 401 sur le lancement et sur pause, reprise, arrêt', function () {
+    $x = (string) Str::uuid();
+    $this->postJson("/api/v1/collecte/sites/{$x}/passages", ['mode' => 'reel'])->assertStatus(401);
+    foreach (['pause', 'reprise', 'arret'] as $a) {
+        $this->postJson("/api/v1/collecte/passages/{$x}/{$a}")->assertStatus(401);
+    }
+});
+
+test('2 chaque route de pilotage porte une permission', function () {
+    $vues = 0;
+    foreach (Route::getRoutes()->getRoutes() as $route) {
+        if (preg_match('#^api/v1/collecte/(passages/|sites/\{site\}/passages)#', $route->uri()) && in_array('POST', $route->methods(), true)) {
+            $vues++;
+            expect(collect($route->gatherMiddleware())->contains(fn ($m) => is_string($m) && str_starts_with($m, 'permission:')), $route->uri())->toBeTrue();
+        }
+    }
+    expect($vues)->toBe(4);
+});
+
+test('3 opérateur : 403 sur lancer un passage réel, rien n\'est écrit ; viewer : 403 partout', function () {
+    [$e, $s] = cpSitePret();
+    $op = cpCompte($e, 'operator');
+    $this->actingAs($op)->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'reel'])->assertForbidden();
+    expect(DB::table('collecte_passages')->where('site_id', $s)->where('mode', 'reel')->count())->toBe(0);
+    Queue::assertNothingPushed();
+
+    $v = cpCompte($e, 'viewer');
+    $this->actingAs($v)->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'reel'])->assertForbidden();
+    $p = cpPassage($e, $s);
+    foreach (['pause', 'reprise', 'arret'] as $a) {
+        $this->actingAs($v)->postJson("/api/v1/collecte/passages/{$p}/{$a}")->assertForbidden();
+    }
+});
+
+test('4 propriétaire : 409 avec motif si l\'essai n\'est pas validé', function () {
+    [$e, $s] = cpSitePret(null, false);
+    $o = cpCompte($e, 'owner');
+    $this->actingAs($o)->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'reel'])
+        ->assertStatus(409)->assertJsonPath('motif', 'l\'essai de la recette (version 1) n\'est pas validé');
+    expect(DB::table('collecte_passages')->where('site_id', $s)->count())->toBe(0);
+    Queue::assertNothingPushed();
+});
+
+test('5 propriétaire : 409 si l\'interrupteur est fermé, si le site n\'est pas actif, si la recette est à réparer, si un passage est ouvert', function () {
+    [$e, $s] = cpSitePret();
+    $o = cpCompte($e, 'owner');
+
+    config(['collecte.sites_reel_enabled' => false]);
+    $this->actingAs($o)->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'reel'])->assertStatus(409)->assertJsonPath('motif', fn ($m) => str_contains($m, 'fermée'));
+    config(['collecte.sites_reel_enabled' => true]);
+
+    DB::table('collecte_sites')->where('id', $s)->update(['statut' => 'en_pause']);
+    $this->actingAs($o)->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'reel'])->assertStatus(409)->assertJsonPath('motif', 'le site n\'est pas actif');
+    DB::table('collecte_sites')->where('id', $s)->update(['statut' => 'actif']);
+
+    $casse = cpPassage($e, $s, ['issue' => 'arrete_recette_cassee', 'fin_le' => now()]);
+    $this->actingAs($o)->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'reel'])->assertStatus(409)->assertJsonPath('motif', fn ($m) => str_contains($m, 'à réparer'));
+    DB::table('collecte_passages')->where('id', $casse)->update(['issue' => 'reussi']);
+
+    cpPassage($e, $s); // en cours
+    $this->actingAs($o)->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'reel'])->assertStatus(409)->assertJsonPath('motif', 'un passage est déjà ouvert pour ce site');
+    Queue::assertNothingPushed();
+});
+
+test('6 propriétaire : lancement accepté (202), passage réel écrit, job posé ; la même clé ne crée rien de plus', function () {
+    [$e, $s] = cpSitePret();
+    $o = cpCompte($e, 'owner');
+    $r = $this->actingAs($o)->withHeaders(['Idempotency-Key' => 'clic-0001-abcd'])->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'reel'])
+        ->assertStatus(202)->assertJsonPath('data.mode', 'reel');
+    $id = $r->json('data.id');
+    $ligne = DB::table('collecte_passages')->where('id', $id)->first();
+    expect($ligne->mode)->toBe('reel')->and($ligne->declencheur)->toBe('ecran')->and($ligne->lance_par)->toBe($o->id)->and((int) $ligne->recette_version)->toBe(1);
+    Queue::assertPushed(PassageRecetteJob::class, 1);
+
+    $this->actingAs($o)->withHeaders(['Idempotency-Key' => 'clic-0001-abcd'])->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'reel'])
+        ->assertStatus(202)->assertJsonPath('data.id', $id)->assertJsonPath('data.rejoue', true);
+    expect(DB::table('collecte_passages')->where('site_id', $s)->where('mode', 'reel')->count())->toBe(1);
+    Queue::assertPushed(PassageRecetteJob::class, 1);
+
+    $this->actingAs($o)->withHeaders(['Idempotency-Key' => 'court'])->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'reel'])->assertStatus(422);
+});
+
+test('7 pause puis reprise : le même passage repart, aucun doublon ; arrêt définitif', function () {
+    [$e, $s] = cpSitePret();
+    $op = cpCompte($e, 'operator');
+    $p = cpPassage($e, $s);
+
+    $this->actingAs($op)->postJson("/api/v1/collecte/passages/{$p}/reprise")->assertStatus(409); // pas en pause
+    $this->actingAs($op)->postJson("/api/v1/collecte/passages/{$p}/pause")->assertOk()->assertJsonPath('data.issue', 'pause');
+    $this->actingAs($op)->postJson("/api/v1/collecte/passages/{$p}/pause")->assertStatus(409);
+
+    $this->actingAs($op)->postJson("/api/v1/collecte/passages/{$p}/reprise")->assertOk()->assertJsonPath('data.issue', 'en_cours')->assertJsonPath('data.id', $p);
+    expect(DB::table('collecte_passages')->where('site_id', $s)->where('mode', 'reel')->count())->toBe(1);
+    Queue::assertPushed(PassageRecetteJob::class, fn ($j) => $j->passageId === $p);
+    $this->actingAs($op)->postJson("/api/v1/collecte/passages/{$p}/reprise")->assertStatus(409); // pas de deuxième reprise
+
+    $this->actingAs($op)->postJson("/api/v1/collecte/passages/{$p}/arret")->assertOk()->assertJsonPath('data.issue', 'arrete_manuel');
+    expect(DB::table('collecte_passages')->where('id', $p)->value('fin_le'))->not->toBeNull();
+    $this->actingAs($op)->postJson("/api/v1/collecte/passages/{$p}/reprise")->assertStatus(409);
+    $this->actingAs($op)->postJson("/api/v1/collecte/passages/{$p}/arret")->assertStatus(409);
+});
+
+test('8 un passage d\'un autre espace est introuvable ; un essai ne se pilote pas ici', function () {
+    [$e, $s] = cpSitePret();
+    [$autre, $sa] = cpSitePret();
+    $pAutre = cpPassage($autre, $sa);
+    $op = cpCompte($e, 'operator');
+    $this->actingAs($op)->postJson("/api/v1/collecte/passages/{$pAutre}/pause")->assertNotFound();
+    $essai = cpPassage($e, $s, ['mode' => 'essai']);
+    $this->actingAs($op)->postJson("/api/v1/collecte/passages/{$essai}/pause")->assertStatus(409);
+});
+
+test('9 le job ne réécrit jamais une pause ou un arrêt demandé à l\'écran', function () {
+    config(['collecte.sites_reel_enabled' => false]); // le job refuse tout de suite : sa clôture ne doit rien écraser
+    [$e, $s] = cpSitePret();
+    $p = cpPassage($e, $s, ['issue' => 'pause', 'motif_arret' => 'pause_demandee']);
+    (new PassageRecetteJob($s, $p, 'ecran'))->pourEspace($e)->handle();
+    $l = DB::table('collecte_passages')->where('id', $p)->first();
+    expect($l->issue)->toBe('pause')->and($l->motif_arret)->toBe('pause_demandee')->and($l->fin_le)->toBeNull();
+});

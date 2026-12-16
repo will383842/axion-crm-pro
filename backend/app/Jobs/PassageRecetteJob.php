@@ -98,6 +98,10 @@ class PassageRecetteJob implements ShouldQueue
                 $definition = json_decode((string) $recette->definition, true) ?: [];
                 $reference = is_string($site->remplissage_reference) ? (json_decode($site->remplissage_reference, true) ?: null) : null;
                 $accepter = function (array $lot) use ($espace, $passage, &$ingere): void {
+                    // V2-15b : pause ou arrêt demandé à l'écran → on s'arrête AVANT d'ingérer cette tranche (la reprise la relira).
+                    if (self::interrompu($espace, $passage)) {
+                        throw new InterruptionDemandee;
+                    }
                     // `_champs` (fiche normalisée, pour le contrôle de casse) ne part jamais vers l'ingestion.
                     $lignes = array_map(static fn (array $l): array => array_diff_key($l, ['_champs' => 1]) + ['passage_id' => $passage], $lot);
                     foreach ((new IngestionCommerciauxCollectes)->recevoir($espace, $this->siteId, array_values($lignes)) as $k => $n) {
@@ -121,6 +125,8 @@ class PassageRecetteJob implements ShouldQueue
                     );
                 });
                 $this->clore($espace, $passage, $r + ['compteurs' => $r['compteurs'] + $ingere], (int) $recette->version);
+            } catch (InterruptionDemandee) {
+                // L'état (pause / arrêt manuel) est déjà écrit par l'écran : le job n'y touche pas.
             } catch (LockTimeoutException) {
                 $this->clore($espace, $passage, ['issue' => 'pause', 'arret' => 'lecture_en_cours', 'compteurs' => ['requetes' => 0]], (int) $recette->version);
             } catch (Throwable $e) {
@@ -272,6 +278,14 @@ class PassageRecetteJob implements ShouldQueue
         return false;
     }
 
+    /** Vrai si l'écran a mis ce passage en pause ou l'a arrêté (V2-15b). */
+    private static function interrompu(string $espace, string $passage): bool
+    {
+        return DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $passage)
+            ->where(fn ($q) => $q->where('issue', 'arrete_manuel')->orWhere(fn ($q2) => $q2->where('issue', 'pause')->where('motif_arret', 'pause_demandee')))
+            ->exists();
+    }
+
     private function ouvrirPassage(string $espace, mixed $version): ?string
     {
         if ($this->passageId !== null) {
@@ -288,7 +302,8 @@ class PassageRecetteJob implements ShouldQueue
     /** @param  array<string, mixed>  $r */
     private function clore(string $espace, string $passage, array $r, ?int $version = null): void
     {
-        DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $passage)->update([
+        // V2-15b : seul un passage « en cours » se clôt ; une pause ou un arrêt demandé à l'écran reste tel quel.
+        DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $passage)->where('issue', 'en_cours')->update([
             'fin_le' => DB::raw('GREATEST(now(), debut_le)'), 'issue' => $r['issue'], 'recette_version' => $version,
             'compteurs' => json_encode(array_filter($r['compteurs'], 'is_int'), JSON_FORCE_OBJECT),
             'motif_arret' => isset($r['arret']) ? mb_substr(str_replace('@', '', (string) $r['arret']), 0, 300) : null,

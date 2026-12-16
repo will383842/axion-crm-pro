@@ -12,6 +12,7 @@ use App\Http\Controllers\Api\Auth\TwoFactorController;
 use App\Http\Controllers\Api\CollecteAssistanceController;
 use App\Http\Controllers\Api\CollecteController;
 use App\Http\Controllers\Api\CollecteRecettesController;
+use App\Http\Controllers\Api\CollectePassagesController;
 use App\Http\Controllers\Api\CollecteSitesController;
 use App\Http\Controllers\Api\CompaniesController;
 use App\Http\Controllers\Api\CompanyRelationController;
@@ -170,7 +171,11 @@ Route::prefix('v1')->group(function () {
         Route::put('/collecte/sites/{site}/reglages', [CollecteSitesController::class, 'reglages'])->whereUuid('site')->middleware('permission:scraping.config');
         Route::post('/collecte/sites/{site}/archiver', [CollecteSitesController::class, 'archiver'])->whereUuid('site')->middleware('permission:scraping.config');
         Route::get('/collecte/sites/{site}/passages', [CollecteSitesController::class, 'passages'])->whereUuid('site')->middleware('permission:companies.view');
-        Route::post('/collecte/sites/{site}/passages', [CollecteSitesController::class, 'lancer'])->whereUuid('site')->middleware(['throttle:scraper-launch', 'permission:scraping.run']);
+        Route::post('/collecte/sites/{site}/passages', [CollectePassagesController::class, 'lancer'])->whereUuid('site')->middleware(['throttle:scraper-launch', 'permission:scraping.run']);
+        // V2-15b — pilotage d'un passage réel : pause, reprise, arrêt (le lancement réel est réservé au propriétaire dans le contrôleur).
+        Route::post('/collecte/passages/{passage}/pause', [CollectePassagesController::class, 'pause'])->whereUuid('passage')->middleware('permission:scraping.run');
+        Route::post('/collecte/passages/{passage}/reprise', [CollectePassagesController::class, 'reprise'])->whereUuid('passage')->middleware('permission:scraping.run');
+        Route::post('/collecte/passages/{passage}/arret', [CollectePassagesController::class, 'arret'])->whereUuid('passage')->middleware('permission:scraping.run');
         // V1-43b — analyse automatique d'un site (lectures sortantes : scraping.run, au plus 10 par minute).
         Route::post('/collecte/sites/{site}/analyse', [CollecteAssistanceController::class, 'analyser'])->whereUuid('site')->middleware(['permission:scraping.run', 'throttle:10,1']);
         // V1-43c — création assistée par Claude (dépense : scraping.config, au plus 5 par minute ; plafond mensuel = 409).

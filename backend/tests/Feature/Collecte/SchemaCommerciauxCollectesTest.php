@@ -65,7 +65,8 @@ test('1 colonnes, RLS forcée, droits, unicités et déclencheurs', function () 
         expect($cols[$nom] ?? null)->toBe($nul, $nom);
     }
     $app = (string) config('database.connections.pgsql_app.username');
-    $droits = ['commerciaux_collectes' => ['UPDATE' => true, 'DELETE' => true, 'TRUNCATE' => false], 'commerciaux_collectes_sources' => ['INSERT' => true, 'UPDATE' => false, 'DELETE' => false, 'TRUNCATE' => false]];
+    $droits = ['commerciaux_collectes' => ['UPDATE' => true, 'DELETE' => true, 'TRUNCATE' => false], 'commerciaux_collectes_sources' => ['INSERT' => true, 'UPDATE' => false, 'DELETE' => false, 'TRUNCATE' => false],
+        'commerciaux_collectes_historique' => ['INSERT' => true, 'UPDATE' => false, 'DELETE' => false, 'TRUNCATE' => false]];
     foreach ($droits as $t => $liste) {
         $r = DB::selectOne('SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = to_regclass(?)', ['public.' . $t]);
         expect((bool) $r->relrowsecurity)->toBeTrue($t)->and((bool) $r->relforcerowsecurity)->toBeTrue($t);
@@ -374,11 +375,136 @@ test('16 mise à jour normale d une fiche non opposée (téléphone, empreinte, 
         DB::table('commerciaux_collectes')->where('id', $autre['id'])->update(['oppose_le' => now()]);
 
         expect(ccoCode($mode, $ws, function () use ($c) {
-            DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['telephone' => '+33100000061', 'empreinte_page' => str_repeat('a', 64), 'region' => 'Bretagne']);
+            DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['telephone' => '+33100000061', 'empreinte_page' => str_repeat('a', 64), 'region' => 'Bretagne', 'region_methode' => 'manuelle']);
             DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['region' => 'Normandie']);
             expect(DB::table('commerciaux_collectes')->where('id', $c['id'])->value('region'))->toBe('Normandie');
         }))->toBeNull("{$mode} mise à jour normale")
             ->and(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['telephone' => '+33100000060'])))->toBe('CC001', "{$mode} téléphone au registre")
             ->and(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['url' => 'https://exemple.test/x'])))->toBe('P0001', "{$mode} url figée");
     }
+});
+
+test('17 mise à jour normale : une valeur connue ne repasse jamais à NULL (nom, téléphone, code postal, région, empreinte)', function () {
+    foreach (CCO_MODES as $mode) {
+        [$ws, $site] = ccoEspaceSite();
+        $c = ccoCommercial($ws, $site, ['nom' => 'Agent Fictif', 'telephone' => '+33100000070', 'code_postal' => '75001', 'region' => 'Région fictive', 'region_methode' => 'page', 'empreinte_page' => str_repeat('e', 64)]);
+        DB::table('commerciaux_collectes')->insert($c);
+        foreach (['nom' => ['nom' => null], 'téléphone' => ['telephone' => null], 'code postal' => ['code_postal' => null],
+            'région' => ['region' => null, 'region_methode' => null], 'empreinte' => ['empreinte_page' => null]] as $nom => $plus) {
+            expect(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->where('id', $c['id'])->update($plus)))->toBe('P0001', "{$mode} {$nom} vers NULL");
+        }
+        // Remplacer par une autre valeur, ou renseigner une colonne vide, reste permis.
+        expect(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['nom' => 'Autre Nom', 'departement' => '75'])))->toBeNull("{$mode} remplacement");
+        $l = DB::table('commerciaux_collectes')->where('id', $c['id'])->first();
+        expect($l->nom)->toBe('Agent Fictif')->and($l->telephone)->toBe('+33100000070');
+    }
+});
+
+test('18 fusion : le doublon porteur d un téléphone ou d une valeur différente n est pas supprimé (il reste, marqué fusionné)', function () {
+    foreach (CCO_MODES as $mode) {
+        foreach (['téléphone' => ['telephone' => '+33100000080'], 'nom différent' => ['nom' => 'Doublon'], 'code postal différent' => ['code_postal' => '69001'],
+            'région différente' => ['region' => 'Autre', 'region_methode' => 'page']] as $nom => $plus) {
+            [$ws, $site] = ccoEspaceSite();
+            $garde = ccoCommercial($ws, $site, ['nom' => 'Survivante', 'code_postal' => '75001', 'region' => 'Région fictive', 'region_methode' => 'page']);
+            $doublon = ccoCommercial($ws, $site, $plus);
+            DB::table('commerciaux_collectes')->insert($garde);
+            DB::table('commerciaux_collectes')->insert($doublon);
+            DB::table('commerciaux_collectes_sources')->insert([ccoSource($garde), ccoSource($doublon, $garde['id'])]);
+            DB::table('commerciaux_collectes')->where('id', $doublon['id'])->update(['fusionnee_dans' => $garde['id']]);
+            expect(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->where('id', $doublon['id'])->delete()))->toBe('P0001', "{$mode} {$nom}");
+            expect(DB::table('commerciaux_collectes')->where('id', $doublon['id'])->count())->toBe(1);
+        }
+        // Mêmes valeurs que la survivante : la fusion passe.
+        [$ws, $site] = ccoEspaceSite();
+        $commun = ['nom' => 'Même Nom', 'code_postal' => '75001', 'region' => 'Région fictive', 'region_methode' => 'page'];
+        $garde = ccoCommercial($ws, $site, $commun);
+        $doublon = ccoCommercial($ws, $site, $commun);
+        DB::table('commerciaux_collectes')->insert($garde);
+        DB::table('commerciaux_collectes')->insert($doublon);
+        DB::table('commerciaux_collectes_sources')->insert([ccoSource($garde), ccoSource($doublon, $garde['id'])]);
+        DB::table('commerciaux_collectes')->where('id', $doublon['id'])->update(['fusionnee_dans' => $garde['id']]);
+        expect(ccoCode($mode, $ws, function () use ($doublon) {
+            expect(DB::table('commerciaux_collectes')->where('id', $doublon['id'])->delete())->toBe(1);
+        }))->toBeNull("{$mode} valeurs identiques");
+    }
+});
+
+test('19 sources : INSERT refusé si la fiche est effacée ; si elle est opposée, l url entre au registre', function () {
+    foreach (CCO_MODES as $mode) {
+        [$ws, $site] = ccoEspaceSite();
+        $opposee = ccoCommercial($ws, $site);
+        $effacee = ccoCommercial($ws, $site);
+        DB::table('commerciaux_collectes')->insert([$opposee, $effacee]);
+        DB::table('commerciaux_collectes')->where('id', $opposee['id'])->update(['oppose_le' => now()]);
+        DB::table('commerciaux_collectes')->where('id', $effacee['id'])->update(['efface_le' => now(), 'url' => 'https://efface.invalid/' . $effacee['id']]);
+        $nouvelle = 'https://exemple.test/nouvelle/' . Str::lower(Str::random(8));
+        expect(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes_sources')->insert(['url' => $nouvelle] + ccoSource($effacee))))->toBe('P0001', "{$mode} fiche effacée")
+            ->and(ccoCode($mode, $ws, function () use ($ws, $opposee, $nouvelle) {
+                DB::table('commerciaux_collectes_sources')->insert(['url' => $nouvelle] + ccoSource($opposee));
+                expect(DB::table('commerciaux_collectes_oppositions')->where('workspace_id', $ws)->where('nature', 'url')->where('empreinte', ccoHash($nouvelle))->count())->toBe(1);
+            }))->toBeNull("{$mode} fiche opposée");
+    }
+});
+
+test('20 historique des valeurs remplacées : ajout seul, vidé par l effacement décidé, rattaché à la survivante par la fusion', function () {
+    foreach (CCO_MODES as $mode) {
+        [$ws, $site] = ccoEspaceSite();
+        $c = ccoCommercial($ws, $site, ['nom' => 'Ancien Nom', 'telephone' => '+33100000090']);
+        DB::table('commerciaux_collectes')->insert($c);
+        expect(ccoCode($mode, $ws, function () use ($c) {
+            DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['nom' => 'Nouveau Nom', 'telephone' => '+33100000091']);
+            $h = DB::table('commerciaux_collectes_historique')->where('commercial_id', $c['id'])->pluck('valeur', 'champ')->all();
+            expect($h)->toBe(['telephone' => '+33100000090', 'nom' => 'Ancien Nom']);
+        }))->toBeNull("{$mode} valeurs gardées");
+        DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['nom' => 'Nouveau Nom', 'telephone' => '+33100000091']);
+        $id = DB::table('commerciaux_collectes_historique')->where('commercial_id', $c['id'])->value('id');
+        expect(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes_historique')->where('id', $id)->update(['valeur' => 'x'])))->not->toBeNull("{$mode} update direct")
+            ->and(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes_historique')->where('id', $id)->update(['valeur' => null])))->not->toBeNull("{$mode} vidage direct")
+            ->and(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes_historique')->where('id', $id)->delete()))->not->toBeNull("{$mode} delete direct")
+            ->and(ccoCode($mode, $ws, fn () => DB::statement('TRUNCATE commerciaux_collectes_historique')))->not->toBeNull("{$mode} truncate");
+
+        // Un seul remplacement de la même valeur ne crée rien ; un champ non remplacé non plus.
+        $avant = DB::table('commerciaux_collectes_historique')->where('commercial_id', $c['id'])->count();
+        DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['code_postal' => '75001']);
+        expect(DB::table('commerciaux_collectes_historique')->where('commercial_id', $c['id'])->count())->toBe($avant);
+
+        // Effacement décidé : valeurs vidées, lignes gardées, ancien téléphone au registre.
+        $efface = 'https://efface.invalid/' . $c['id'];
+        DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['efface_le' => now(), 'nom' => null, 'telephone' => null, 'url' => $efface]);
+        expect(DB::table('commerciaux_collectes_historique')->where('commercial_id', $c['id'])->count())->toBe($avant)
+            ->and(DB::table('commerciaux_collectes_historique')->where('commercial_id', $c['id'])->whereNotNull('valeur')->count())->toBe(0)
+            ->and(DB::table('commerciaux_collectes_oppositions')->where('workspace_id', $ws)->where('nature', 'telephone')->pluck('empreinte')->all())
+            ->toContain(ccoHash('+33100000090'), ccoHash('+33100000091'));
+    }
+});
+
+test('20b historique : la fusion rattache les lignes du doublon à la survivante, sans rien perdre', function () {
+    foreach (CCO_MODES as $mode) {
+        [$ws, $site] = ccoEspaceSite();
+        $garde = ccoCommercial($ws, $site);
+        $doublon = ccoCommercial($ws, $site, ['nom' => 'Ancien']);
+        DB::table('commerciaux_collectes')->insert($garde);
+        DB::table('commerciaux_collectes')->insert($doublon);
+        DB::table('commerciaux_collectes')->where('id', $doublon['id'])->update(['nom' => 'Remplaçant']);
+        DB::table('commerciaux_collectes')->where('id', $garde['id'])->update(['nom' => 'Remplaçant']);
+        DB::table('commerciaux_collectes_sources')->insert([ccoSource($garde), ccoSource($doublon, $garde['id'])]);
+        DB::table('commerciaux_collectes')->where('id', $doublon['id'])->update(['fusionnee_dans' => $garde['id']]);
+        expect(ccoCode($mode, $ws, function () use ($doublon, $garde) {
+            expect(DB::table('commerciaux_collectes')->where('id', $doublon['id'])->delete())->toBe(1)
+                ->and(DB::table('commerciaux_collectes_historique')->where('commercial_id', $garde['id'])->value('valeur'))->toBe('Ancien')
+                ->and(DB::table('commerciaux_collectes_historique')->where('commercial_id', $doublon['id'])->count())->toBe(0);
+        }))->toBeNull("{$mode} fusion");
+    }
+});
+
+test('21 RLS : l historique est isolé par espace', function () {
+    [$wsA, $siteA] = ccoEspaceSite();
+    [$wsB] = ccoEspaceSite();
+    $c = ccoCommercial($wsA, $siteA, ['nom' => 'Ancien']);
+    DB::table('commerciaux_collectes')->insert($c);
+    DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['nom' => 'Nouveau']);
+    expect(ccoCode('app', $wsB, function () {
+        expect(DB::table('commerciaux_collectes_historique')->count())->toBe(0);
+    }))->toBeNull()
+        ->and(ccoCode('app', $wsB, fn () => DB::table('commerciaux_collectes_historique')->insert(['workspace_id' => $wsA, 'commercial_id' => $c['id'], 'champ' => 'nom', 'valeur' => 'x'])))->toBe('42501');
 });

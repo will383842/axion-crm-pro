@@ -78,7 +78,7 @@ it('V2-49 : canal disponible — écarte les fiches opposées ou effacées, acce
     $opposee = spProspect($ws, $site, '+33612345679');
     $effacee = spProspect($ws, $site, '+33612345680');
     $outreMer = [];
-    foreach (['+262692123456', '+590690123456', '+594694123456', '+596696123456', '+269639123456'] as $tel) {
+    foreach (['+262692123456', '+590690123456', '+594694123456', '+596696123456', '+262639123456', '+590691123456', '+596697123456'] as $tel) {
         $outreMer[] = spProspect($ws, $site, $tel);
     }
     $fixeOutreMer = spProspect($ws, $site, '+262262123456');
@@ -87,6 +87,8 @@ it('V2-49 : canal disponible — écarte les fiches opposées ou effacées, acce
     DB::table('commerciaux_collectes')->where('id', $opposee)->update(['oppose_le' => now()]);
     DB::table('commerciaux_collectes')->where('id', $effacee)->update(['oppose_le' => now()]);
     DB::table('commerciaux_collectes')->where('id', $effacee)->update(['efface_le' => now(), 'telephone' => null, 'url' => 'https://efface.invalid/' . $effacee]);
+    $enRegistre = spProspect($ws, $site, '+33612345683'); // numéro au registre d'opposition sans que la fiche porte oppose_le
+    DB::table('commerciaux_collectes_oppositions')->insert(['workspace_id' => $ws, 'nature' => 'telephone', 'empreinte' => hash('sha256', '+33612345683')]);
     $effaceeAvecNumero = spProspect($ws, $site, '+33612345682');
     DB::table('commerciaux_collectes')->where('id', $effaceeAvecNumero)->update(['efface_le' => now()]);
 
@@ -104,14 +106,14 @@ it('V2-49 : canal disponible — écarte les fiches opposées ou effacées, acce
     expect($lire('sms'))->toBe($att([$mobile, ...$outreMer]));
     expect($lire('telephone'))->toBe($att([$mobile, ...$outreMer, $fixeOutreMer]));
     expect($lire('email'))->toBe([]);
-    expect($lire('sms'))->not->toContain($opposee, $effacee, $effaceeAvecNumero, $fixeOutreMer, $autreEspace, $autreOutreMer);
-    expect($lire('telephone'))->not->toContain($opposee, $effaceeAvecNumero, $autreEspace, $autreOutreMer);
+    expect($lire('sms'))->not->toContain($opposee, $effacee, $effaceeAvecNumero, $enRegistre, $fixeOutreMer, $autreEspace, $autreOutreMer);
+    expect($lire('telephone'))->not->toContain($opposee, $effaceeAvecNumero, $enRegistre, $autreEspace, $autreOutreMer);
 });
 
 it('V2-49 : le critère SMS refuse les numéros qui ressemblent à de l outre-mer sans en être', function () {
     [$ws, $site] = spEspace();
     $faux = [];
-    foreach (['+262793123456', '+26269123456', '+590691123456', '+594695123456', '+596697123456', '+269638123456', '+5906901234567'] as $tel) {
+    foreach (['+262793123456', '+26269123456', '+590692123456', '+594695123456', '+596698123456', '+269639123456', '+262638123456', '+2626391234567'] as $tel) {
         $faux[] = spProspect($ws, $site, $tel);
     }
     expect(CanalDisponible::appliquer(DB::table('commerciaux_collectes'), 'sms')->pluck('id')->all())->toBe([]);

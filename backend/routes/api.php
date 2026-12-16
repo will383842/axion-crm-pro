@@ -54,6 +54,7 @@ use App\Http\Controllers\Api\RotationsController;
 use App\Http\Controllers\Api\SavedViewsController;
 use App\Http\Controllers\Api\ScraperRunsController;
 use App\Http\Controllers\Api\ScrapingCampaignsController;
+use App\Http\Controllers\Api\SecteursController;
 use App\Http\Controllers\Api\TagsController;
 use App\Http\Controllers\Api\UsersController;
 use App\Http\Controllers\Api\WorkspaceController;
@@ -184,6 +185,13 @@ Route::prefix('v1')->group(function () {
             ->middleware('permission:users.manage');
         Route::delete('/users/{user}', [UsersController::class, 'destroy'])
             ->middleware('permission:users.manage');
+
+        // V2-05b — secteurs : les filtres lisent les actifs (tout compte connecté) ; l'écran de
+        // réglage (référentiel GLOBAL) exige `workspaces.manage`. Aucune route de suppression.
+        Route::get('/secteurs', [SecteursController::class, 'actifs']);
+        Route::get('/reglages/secteurs', [SecteursController::class, 'index'])->middleware('permission:workspaces.manage');
+        Route::post('/reglages/secteurs', [SecteursController::class, 'store'])->middleware('permission:workspaces.manage');
+        Route::put('/reglages/secteurs/{code}', [SecteursController::class, 'update'])->middleware('permission:workspaces.manage');
 
         // Companies
         Route::get('/companies', [CompaniesController::class, 'index']);

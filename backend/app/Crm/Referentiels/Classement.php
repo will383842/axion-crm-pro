@@ -314,7 +314,7 @@ final class Classement
 
     public static function libelleSecteur(string $cle): string
     {
-        return Taxonomy::SECTEURS[$cle] ?? $cle;
+        return ReferentielSecteurs::liste()[$cle] ?? $cle;
     }
 
     public static function libelleTaille(string $cle): string
@@ -388,7 +388,7 @@ final class Classement
         if ($depuisNaf !== Taxonomy::SECTEUR_NON_CLASSE) {
             return $depuisNaf;
         }
-        if ($actuel !== null && $actuel !== Taxonomy::SECTEUR_NON_CLASSE && array_key_exists($actuel, Taxonomy::SECTEURS)) {
+        if ($actuel !== null && $actuel !== Taxonomy::SECTEUR_NON_CLASSE && array_key_exists($actuel, ReferentielSecteurs::liste(true))) {
             return $actuel;
         }
 
@@ -423,7 +423,7 @@ final class Classement
     /** Les clés de secteur qu'un code NAF « muet » ne remplace pas, pour SQL. */
     public static function secteursConservables(): string
     {
-        return Taxonomy::sqlList(array_values(array_diff(array_keys(Taxonomy::SECTEURS), [Taxonomy::SECTEUR_NON_CLASSE])));
+        return Taxonomy::sqlList(array_values(array_diff(array_keys(ReferentielSecteurs::liste(true)), [Taxonomy::SECTEUR_NON_CLASSE])));
     }
 
     private static function renseigne(?string $valeur): bool

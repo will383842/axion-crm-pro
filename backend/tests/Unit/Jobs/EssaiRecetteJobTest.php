@@ -7,7 +7,9 @@
 
 use App\Contracts\BanGeocoder;
 use App\Data\Sources\GeocodeResult;
+use App\Crm\Collecte\Moteur\NormaliseFiche;
 use App\Jobs\EssaiRecetteJob;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -138,4 +140,32 @@ test('le job ne nomme aucune table de personnes', function () {
     foreach (['personnes', 'contacts', 'companies', 'dirigeants', 'abonnements'] as $table) {
         expect($source)->not->toMatch('/(?:table\(|FROM|INTO|UPDATE)\s*[\'"]?\s*' . $table . '\b/i');
     }
+});
+
+test('B3 un essai n\'écrit rien dans le cache partagé collecte:ban-ville:* (ville seule, sans géocodage)', function () {
+    Cache::flush();
+    $recette = recetteEssai();
+    $recette['fiche']['champs']['ville'] = [['css' => '.ville']];
+    unset($recette['fiche']['champs']['code_postal']);
+    Http::fake([
+        'https://exemple.test/robots.txt' => Http::response('', 404),
+        'https://exemple.test/liste?p=1' => htmlOk('<a href="/fiche/1">a</a>'),
+        'https://exemple.test/liste?p=2' => htmlOk(''),
+        'https://exemple.test/fiche/1' => htmlOk('<h1>Cabinet</h1><p>Tél 04 00 00 00 01</p><span class="ville">Lyon</span>'),
+    ]);
+
+    $r = EssaiRecetteJob::essayer('exemple.test', $recette, ['delai_ms' => 500], 0, static function (int $ms): void {});
+
+    expect($r['fiches'])->toBe(1)
+        ->and(Cache::has('collecte:ban-ville:' . sha1('lyon')))->toBeFalse();
+});
+
+test('B3 NormaliseFiche sans géocodage : ni cache, ni géocodeur, ville ambiguë comptée', function () {
+    Cache::flush();
+    $n = new NormaliseFiche(null, false);
+
+    $f = $n->normaliser(['telephone' => '04 00 00 00 01', 'ville' => 'Lyon']);
+
+    expect($f['departement'])->toBeNull()->and($n->compteurs()['ville_ambigue'])->toBe(1)
+        ->and(Cache::has('collecte:ban-ville:' . sha1('lyon')))->toBeFalse();
 });

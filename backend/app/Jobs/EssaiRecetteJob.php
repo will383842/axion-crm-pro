@@ -2,14 +2,12 @@
 
 namespace App\Jobs;
 
-use App\Contracts\BanGeocoder;
 use App\Crm\Collecte\Moteur\Decouverte;
 use App\Crm\Collecte\Moteur\Extraction;
 use App\Crm\Collecte\Moteur\NormaliseFiche;
 use App\Crm\Collecte\Moteur\Rythme;
 use App\Crm\Collecte\Moteur\Transport;
 use App\Crm\Collecte\Recette\ValidateurRecette;
-use App\Data\Sources\GeocodeResult;
 use App\Jobs\Concerns\RunsInWorkspace;
 use Closure;
 use Illuminate\Bus\Queueable;
@@ -114,13 +112,8 @@ class EssaiRecetteJob implements ShouldQueue
         // Les fiches : au plus 5 adresses (ou éléments d'API), lues au rythme du site.
         $rythme = new Rythme(['plafond_passage' => self::FICHES_MAX + 2] + $reglages, $faitsAujourdhui + $requetes, $dormir);
         $sources = ($d['mode'] ?? null) === 'api_json' ? array_slice($trouve['elements'], 0, self::FICHES_MAX) : array_slice($trouve['urls'], 0, self::FICHES_MAX);
-        $norme = new NormaliseFiche(new class implements BanGeocoder
-        {
-            public function geocode(string $address, ?string $postcode = null): ?GeocodeResult
-            {
-                return null; // un essai ne sort jamais vers un géocodeur
-            }
-        });
+        // Un essai ne sort jamais vers un géocodeur et n'écrit jamais dans le cache partagé `collecte:ban-ville:*`.
+        $norme = new NormaliseFiche(null, false);
         $champs = (array) ($recette['fiche']['champs'] ?? []);
         $pages = 0;
         $remplis = array_fill_keys(self::CHAMPS, 0);

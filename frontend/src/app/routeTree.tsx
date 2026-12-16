@@ -84,6 +84,7 @@ import { DestinatairesPage } from '@/features/envoi/conformite/DestinatairesPage
 import { ReponsesPage } from '@/features/envoi/reponses/ReponsesPage';
 import { ReponsesARattacherPage } from '@/features/envoi/reponses/ReponsesARattacherPage';
 import { ReponsesTraiteesPage } from '@/features/envoi/reponses/ReponsesTraiteesPage';
+import { AdressesEnvoiPage } from '@/features/envoi/infrastructure/AdressesEnvoiPage';
 import { BoitesPage } from '@/features/envoi/infrastructure/BoitesPage';
 import { BoitePage } from '@/features/envoi/infrastructure/BoitePage';
 import { DomainesPage } from '@/features/envoi/infrastructure/DomainesPage';
@@ -454,6 +455,7 @@ const envoiReponsesRoute = createRoute({ getParentRoute: () => layoutRoute, path
 const envoiReponsesARattacherRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/reponses/a-rattacher', beforeLoad: gardeEnvoi, component: ReponsesARattacherPage });
 const envoiReponsesTraiteesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/reponses/traitees', beforeLoad: gardeEnvoi, component: ReponsesTraiteesPage });
 const envoiBoitesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/boites', beforeLoad: gardeEnvoi, component: BoitesPage });
+const envoiAdressesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/boites/adresses', beforeLoad: gardeEnvoi, component: AdressesEnvoiPage });
 const envoiBoiteRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/boites/$boiteId', beforeLoad: gardeEnvoi, component: BoitePage });
 const envoiDomainesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/domaines', beforeLoad: gardeEnvoi, component: DomainesPage });
 const envoiDomaineRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/domaines/$domaineId', beforeLoad: gardeEnvoi, component: DomainePage });
@@ -557,6 +559,7 @@ export const routeTree = rootRoute.addChildren([
     envoiReponsesARattacherRoute,
     envoiReponsesTraiteesRoute,
     envoiBoitesRoute,
+    envoiAdressesRoute,
     envoiBoiteRoute,
     envoiDomainesRoute,
     envoiDomaineRoute,

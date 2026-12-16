@@ -103,6 +103,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/envoi/boites/adresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Adresses d'envoi, une ligne par boîte (lecture seule)
+         * @description Onglet « Adresses d'envoi » : domaine, palier, envoyés sur la limite, plaintes, rebonds durs, état et motif.
+         *     « Reculer » passe par `/envoi/chauffe/{id}/reculer` (avec `chauffe_id`), « Mettre en pause » par `/envoi/boites/{id}/suspendre`.
+         *     Il n'existe aucune route pour monter. Plaintes et refus sont comptés par domaine.
+         */
+        get: operations["listerAdressesEnvoi"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/envoi/boites/ajout/code": {
         parameters: {
             query?: never;
@@ -420,6 +442,23 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AdresseEnvoi: {
+            adresse: string;
+            /** @description Identifiant de la ressource de chauffe à reculer (`domaine:<nom>`). */
+            chauffe_id: string;
+            domaine: string;
+            envoyes_aujourdhui: number;
+            /** @enum {string} */
+            etat: "active" | "en_pause" | "bloquee" | "marquee_spam";
+            id: components["schemas"]["Identifiant"];
+            limite_envoi: number;
+            motif: string | null;
+            palier: components["schemas"]["PalierChauffe"];
+            peut_pauser: boolean;
+            peut_reculer: boolean;
+            plaintes_7j: number;
+            rebonds_durs_7j: number;
+        };
         AdresseIp: {
             /** @description Adresse IP. En démo, plages de documentation seulement (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24). */
             adresse: string;
@@ -894,6 +933,29 @@ export interface operations {
             200: components["responses"]["Boite"];
             403: components["responses"]["Erreur"];
             404: components["responses"]["Erreur"];
+        };
+    };
+    listerAdressesEnvoi: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Une ligne par boîte de l'espace courant. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdresseEnvoi"][];
+                    };
+                };
+            };
+            403: components["responses"]["Erreur"];
         };
     };
     demanderCodeAjoutBoite: {

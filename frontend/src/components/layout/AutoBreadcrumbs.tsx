@@ -112,6 +112,7 @@ const LABELS: Record<string, string> = {
   '/envoi/reponses/a-rattacher': 'Réponses à rattacher',
   '/envoi/reponses/traitees': 'Réponses traitées',
   '/envoi/boites': 'Boîtes d’envoi',
+  '/envoi/boites/adresses': 'Adresses d’envoi',
   '/envoi/domaines': 'Domaines',
   '/envoi/serveurs': 'Serveurs et adresses IP',
   '/envoi/serveurs/configuration': 'Configuration',

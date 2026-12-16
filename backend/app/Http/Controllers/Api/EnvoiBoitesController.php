@@ -2,12 +2,15 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Envoi\Boites\AdressesEnvoi;
 use App\Envoi\Boites\AjoutBoite;
 use App\Envoi\Creation\ErreurCreation;
+use App\Envoi\JourEnvoi;
 use App\Envoi\Smtp\DepotBoites;
 use App\Http\Middleware\AuditHashChainLogger;
 use App\Services\Audit\AuditHashChain;
 use App\Support\WorkspaceContext;
+use DateTimeImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -24,6 +27,12 @@ class EnvoiBoitesController extends ApiController
     public function lister(): JsonResponse
     {
         return response()->json(['data' => $this->boites->lister($this->ws())]);
+    }
+
+    /** ENV-ECRAN-BOITES : onglet « Adresses d'envoi », une ligne par boîte, lecture seule (aucun serveur d'envoi). */
+    public function adresses(AdressesEnvoi $adresses): JsonResponse
+    {
+        return response()->json(['data' => $adresses->lister($this->ws(), JourEnvoi::de(new DateTimeImmutable('now')))]);
     }
 
     public function lire(string $id): JsonResponse

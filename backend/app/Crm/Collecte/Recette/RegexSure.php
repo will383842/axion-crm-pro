@@ -4,16 +4,16 @@ namespace App\Crm\Collecte\Recette;
 
 /**
  * V1-36 — exécution BORNÉE d'une regex écrite par un utilisateur (ReDoS) : motif ≤ 200 caractères, texte
- * ≤ 20 000 octets (la regex s'applique à l'élément extrait, pas à la page ; la limite de retour PCRE repart à zéro à chaque position de départ, donc la taille borne la durée totale), `pcre.backtrack_limit` bas, JIT coupé le temps de l'appel. Réglages PHP toujours rendus.
+ * ≤ 2 000 octets (la regex s'applique à l'élément extrait, pas à la page). PCRE remet la limite de retour à zéro à chaque position de départ : la durée totale vaut environ (texte × limite), donc les DEUX sont bornées (2 000 × 1 000), `pcre.backtrack_limit` bas, JIT coupé le temps de l'appel. Réglages PHP toujours rendus.
  * Limite dépassée = « rien trouvé » : la recette passe à l'extracteur suivant, jamais de boucle sans fin.
  */
 final class RegexSure
 {
     public const LONGUEUR_MAX = 200;
 
-    public const TEXTE_MAX = 20_000;
+    public const TEXTE_MAX = 2_000;
 
-    public const LIMITE_RETOUR = 20_000;
+    public const LIMITE_RETOUR = 1_000;
 
     /** Délimiteur interne : un motif qui le contient est refusé (aucun échappement à faire). */
     public const DELIMITEUR = "\x01";

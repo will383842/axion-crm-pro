@@ -28,6 +28,8 @@ final class ValidateurRecette
 
     private const ETAPES_MAX = 10;
 
+    private const REGEX_MAX = 12;
+
     private const PAGES_MAX = 1000;
 
     private const SUFFIXES_INTERDITS = ['localhost', 'local', 'localdomain', 'internal', 'lan', 'home.arpa', 'intranet'];
@@ -37,6 +39,8 @@ final class ValidateurRecette
 
     private string $site = '';
 
+    private int $nbRegex = 0;
+
     /**
      * @param  array<string, mixed>  $recette
      * @param  string  $domaineSite  `collecte_sites.domaine` : seul domaine qui fait foi (jamais celui de la recette)
@@ -45,6 +49,7 @@ final class ValidateurRecette
     public function valider(array $recette, string $domaineSite, bool $clicAutorise): array
     {
         $this->erreurs = [];
+        $this->nbRegex = 0;
         $json = json_encode($recette);
         if ($json === false || strlen($json) > self::OCTETS_MAX) {
             $this->refuser('', 'recette_trop_grosse', 'Recette lisible de 32 Ko au plus attendue.');
@@ -197,7 +202,7 @@ final class ValidateurRecette
             match ($sources[0]) {
                 'css' => $this->css($v, "$c.css"),
                 'regex' => $this->regex($v, "$c.regex"),
-                'attr' => preg_match('/^(.+)@[a-z-]{1,30}$/', (string) (is_string($v) ? $v : ''), $m) ? $this->css($m[1], "$c.attr") : $this->refuser("$c.attr", 'attr_invalide', 'Forme attendue : sélecteur@attribut.'),
+                'attr' => preg_match('/^(.+)@[a-z-]{1,30}$/D', (string) (is_string($v) ? $v : ''), $m) ? $this->css($m[1], "$c.attr") : $this->refuser("$c.attr", 'attr_invalide', 'Forme attendue : sélecteur@attribut.'),
                 'api_json' => $this->chemin($v, "$c.api_json", 'chemin_json_invalide'),
                 default => $this->chemin($v, "$c.{$sources[0]}", 'chemin_invalide'),
             };
@@ -272,6 +277,12 @@ final class ValidateurRecette
 
     private function regex(mixed $motif, string $chemin): void
     {
+        // Budget global : chaque regex coûte jusqu'à ~1 s de banc d'essai.
+        if (++$this->nbRegex > self::REGEX_MAX) {
+            $this->refuser($chemin, 'trop_de_regex', 'Recette : ' . self::REGEX_MAX . ' regex au plus (filtre_url compris).');
+
+            return;
+        }
         if (! is_string($motif) || $motif === '' || str_contains($motif, RegexSure::DELIMITEUR)) {
             $this->refuser($chemin, 'regex_invalide', 'Regex attendue et lisible.');
 

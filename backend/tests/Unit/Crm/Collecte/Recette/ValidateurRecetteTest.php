@@ -214,3 +214,15 @@ test('decouverte.pagination refusée (cle_inconnue) hors des modes pagination et
     $ok['decouverte'] = ['mode' => 'pagination', 'pagination' => ['modele' => 'https://exemple.test/p?page={n}', 'max_pages' => 10]];
     expect(codes($ok))->toBe([]);
 });
+
+test('plus de 12 regex dans une recette (filtre_url compris) → trop_de_regex ; 12 passent', function () {
+    $regex = fn (int $n) => array_map(fn ($i) => ['regex' => "x{$i}y"], range(1, $n));
+    // La recette fictive compte déjà 2 regex (filtre_url + téléphone) : 10 de plus = 12 pile.
+    expect(codes(avecChamp('nom', $regex(10))))->not->toContain('trop_de_regex')
+        ->and(codes(avecChamp('nom', $regex(11))))->toContain('trop_de_regex');
+});
+
+test('attr : un retour à la ligne final est refusé (modificateur D)', function () {
+    expect(codes(avecChamp('nom', [['attr' => "a@href\n"]])))->toContain('attr_invalide')
+        ->and(codes(avecChamp('nom', [['attr' => 'a@href']])))->toBe([]);
+});

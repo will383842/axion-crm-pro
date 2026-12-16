@@ -36,7 +36,7 @@ test.describe('presse et réseaux en démo', () => {
 
   test('le registre des communiqués : compteurs, filtre par geste, et pas de bouton Envoyer sans Envoi', async ({ page }) => {
     await ouvrirDemo(page, '/presse/envois', { offre: 'crm' });
-    await expect(page.getByRole('heading', { level: 1, name: 'Communiqués envoyés' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Envois et retombées' })).toBeVisible();
     await expect(page.getByTestId('compteurs-communiques')).toBeVisible();
     await expect(page.getByRole('link', { name: 'Envoyer un communiqué' })).toHaveCount(0);
     await page.locator('#main').getByRole('combobox').first().selectOption('press_coverage');

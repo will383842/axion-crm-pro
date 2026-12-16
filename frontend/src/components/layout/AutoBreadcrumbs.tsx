@@ -33,7 +33,7 @@ import { Breadcrumbs, type Crumb } from '@/components/ui';
  */
 const LABELS: Record<string, string> = {
   // Lot 2 UX (02/10/2026) — mêmes mots que la barre latérale, partout.
-  '/': 'Tableau de bord',
+  '/': 'Accueil',
   // À traiter
   '/doublons': 'Doublons à vérifier',
   '/console/arbitrage': 'Personnes à rattacher',
@@ -47,19 +47,19 @@ const LABELS: Record<string, string> = {
   // Presse
   '/media': 'Médias',
   '/journalists': 'Journalistes',
-  '/presse/envois': 'Communiqués envoyés',
+  '/presse/envois': 'Envois et retombées',
   // Réseaux
   '/federations': 'Fédérations et ordres',
   '/evenements': 'Événements',
   // Ciblage
-  '/audiences': 'Audiences',
+  '/audiences': 'Segments',
   '/audiences/new': 'Nouvelle audience',
   '/listes': 'Listes',
   // Alimenter la base
-  '/collectes': 'Collectes',
+  '/collectes': 'Collectes d’entreprises',
   '/collectes/new': 'Nouvelle collecte',
   // Anciennes adresses (redirigées vers /collectes, gardées jusqu'au 2027-05-01).
-  '/campaigns': 'Collectes',
+  '/campaigns': 'Collectes d’entreprises',
   '/campaigns/new': 'Nouvelle collecte',
   '/coverage': 'Carte de France',
   // Réglages
@@ -67,12 +67,12 @@ const LABELS: Record<string, string> = {
   '/users': 'Utilisateurs',
   '/tags': 'Étiquettes',
   '/rgpd/requests': 'Demandes RGPD',
-  '/rgpd/effacements': 'Effacements demandés',
-  '/origines': 'Origines des contacts',
-  '/prospection-linkedin': 'File LinkedIn',
+  '/rgpd/effacements': 'Demandes des personnes',
+  '/origines': 'D’où viennent les contacts',
+  '/prospection-linkedin': 'À contacter sur LinkedIn',
   // Technique
-  '/scraper-runs': 'Historique des collectes',
-  '/admin/observability': 'Santé du système',
+  '/scraper-runs': 'Passages',
+  '/admin/observability': 'État des serveurs du CRM',
   '/llm/router': 'Moteurs d’IA',
   '/llm/proxy-providers': 'Serveurs relais',
   '/llm/rotations': 'Rotation des accès',

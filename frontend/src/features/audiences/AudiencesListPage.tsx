@@ -108,7 +108,7 @@ export function AudiencesListPage() {
   return (
     <div>
       <PageHeader
-        title="Audiences"
+        title="Segments"
         subtitle="Des listes d'entreprises et de contacts mises à jour chaque nuit, prêtes pour un envoi."
         actions={
           <Button

@@ -265,7 +265,7 @@ export function CollecteAssistantPage() {
         title="Nouvelle collecte"
         subtitle="Quatre étapes : nom, zones, sources, limites."
         breadcrumbs={[
-          { label: 'Collectes', to: '/collectes' },
+          { label: 'Collectes d’entreprises', to: '/collectes' },
           { label: 'Nouvelle' },
         ]}
       />

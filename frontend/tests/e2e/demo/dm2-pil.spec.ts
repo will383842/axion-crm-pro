@@ -26,7 +26,7 @@ test.describe('pilotage des envois (démo)', () => {
     await expect(page.getByRole('button', { name: 'Recherche globale' })).toBeVisible();
     await page.locator('body').press('Control+k');
     await expect(page.getByRole('dialog', { name: 'Recherche globale' })).toBeVisible();
-    await page.getByRole('dialog', { name: 'Recherche globale' }).getByPlaceholder(/Rechercher/).fill('Chercher un envoi');
+    await page.getByRole('dialog', { name: 'Recherche globale' }).getByPlaceholder(/Chercher une page/).fill('Chercher un envoi');
     await page.getByRole('option', { name: /Chercher un envoi/ }).first().click();
     await expect(page).toHaveURL(/\/envoi\/sante\/chercher/);
   });

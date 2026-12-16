@@ -279,7 +279,6 @@ final class LecturePageAccueil
         // Gardé en mémoire pour la vie du lecteur (`ROBOTS_CACHE_MAX` origines,
         // contenus de `ROBOTS_CACHE_OCTETS` au plus) : un second appel sur la
         // même origine (mentions légales après l'accueil) ne le redemande pas.
-        $debut = hrtime(true);
         $maintenant = time();
         $juges = array_filter(
             array_intersect_key($this->robots, array_flip($origines)),
@@ -287,6 +286,10 @@ final class LecturePageAccueil
         );
         $aDemander = array_values(array_filter($origines, static fn (string $o): bool => ! isset($juges[$o])));
         $robots = $aDemander === [] ? [] : $this->recuperer(array_map(static fn (string $o): string => $o . '/robots.txt', $aDemander), self::ROBOTS_MAX, false);
+        // Le délai court à partir de la FIN de la dernière requête (robots.txt
+        // compris), jamais de son début : mesurer au début raccourcirait
+        // l'attente de la durée de la requête elle-même.
+        $finRobots = hrtime(true);
         if (count($this->robots) + count($aDemander) > self::ROBOTS_CACHE_MAX) {
             $this->robots = [];
         }
@@ -327,10 +330,14 @@ final class LecturePageAccueil
         }
 
         // ── 2. les pages, par tours : une page par origine et par tour ──────
-        $ecoule = (int) ((hrtime(true) - $debut) / 1_000_000);
+        // Premier tour : on retranche seulement le temps déjà passé depuis la
+        // fin de robots.txt. Les tours suivants attendent le délai en entier
+        // (avant, la valeur réduite était réutilisée à chaque tour).
+        $ecoule = (int) ((hrtime(true) - $finRobots) / 1_000_000);
         $attente = max(0, $attenteMs - $ecoule);
         while ($files !== []) {
             ($this->dormir)($attente);
+            $attente = $attenteMs;
             $tour = [];
             foreach (array_keys($files) as $origine) {
                 $tour[] = (string) array_shift($files[$origine]);

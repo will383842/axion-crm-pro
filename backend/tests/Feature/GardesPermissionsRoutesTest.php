@@ -30,6 +30,7 @@ const V110_PUBLIQUES = [
     'POST api/v1/auth/password/reset' => 'Le jeton de réinitialisation EST la preuve.',
     // Jeton à usage unique dans l'URL.
     'GET api/v1/rgpd/export/{token}' => 'Export RGPD remis par lien à jeton, throttle + délai SQL.',
+    'GET notice-collecte' => 'Notice d information RGPD (art. 14) des personnes collectées : page publique, sans session, aucune donnée de compte.',
     'GET desinscription/{jeton}' => 'Désinscription d un destinataire, qui n a pas de compte : jeton signé.',
     'POST desinscription/{jeton}' => 'Confirmation de la même désinscription : même jeton signé.',
     // Canaux machine à machine : signature vérifiée dans le contrôleur ou le middleware.
@@ -38,6 +39,7 @@ const V110_PUBLIQUES = [
     'POST api/internal/site-sync/gdpr' => 'Volet RGPD du même canal : même HMAC, même drapeau.',
     'POST api/internal/email/zeptomail' => 'Webhook de rebonds : jeton partagé, 503 sans MAIL_WEBHOOK_TOKEN.',
     'POST api/internal/partners/v1/ping' => 'Canal partenaires : VerificateurCanalPartners, fermé par défaut.',
+    'POST api/internal/partners/v1/reseau-apporteur-synchro' => 'Canal partenaires : VerificateurCanalPartners (HMAC, anti-rejeu), drapeau fermé par défaut (503).',
     // Fichiers privés : Laravel refuse toute URL sans signature valide (ServeFile / ReceiveFile).
     'GET storage/{path}' => 'URL temporaire signée exigée (404 en production sans signature).',
     'PUT storage/{path}' => 'Dépôt par URL temporaire signée exigée, même contrôle.',
@@ -74,6 +76,7 @@ const V110_COMPTE_SEUL = [
     'GET api/v1/workspace' => 'Son espace courant, lu au démarrage de l interface (nom, réglages).',
     'GET api/v1/config/features' => 'Drapeaux d affichage lus au démarrage, aucune donnée métier.',
     'GET api/v1/dashboard/stats' => 'Accueil : 409 lisible si le compte n a aucun espace ; chiffres agrégés seulement.',
+    'GET api/v1/secteurs' => 'Secteurs actifs pour les filtres : référentiel global, aucune donnée d espace.',
     // Stubs Phase 2 : le contrôleur entier rend 501 (déjà nommés par F36-001).
     'GET|POST|PUT|PATCH|DELETE|OPTIONS api/v1/cold-email{any?}' => 'Stub : 501 sur toute méthode.',
     'GET|POST|PUT|PATCH|DELETE|OPTIONS api/v1/linkedin{any?}' => 'Stub : 501 sur toute méthode.',

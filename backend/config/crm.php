@@ -225,6 +225,8 @@ return [
         'sortant_secrets' => env('CRM_PARTNERS_SORTANT_SECRETS', ''),
         'api3_tokens' => env('CRM_PARTNERS_API3_TOKENS', ''),
         'kid_essai' => env('CRM_PARTNERS_KID_ESSAI', ''),
+        // V2-21 : réception des apporteurs sous contrat. Fermé par défaut (503).
+        'reseau_apporteur_synchro' => env('CRM_PARTNERS_RESEAU_APPORTEUR_SYNCHRO', false),
     ],
 
     /*

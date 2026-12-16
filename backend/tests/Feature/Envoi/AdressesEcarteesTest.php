@@ -122,6 +122,6 @@ test('opposition posée sur la personne ou demandée par RGPD : écartée, et pa
 
     $r = $this->actingAs($this->compte($espace, 'owner'))->getJson('/api/v1/envoi/adresses-ecartees')->assertOk();
 
-    expect(collect($r->json('data'))->pluck('motif', 'contact_id')->all())->toBe([$c2 => 'opposition', $c1 => 'opposition'] + [])
+    expect(collect($r->json('data'))->pluck('motif', 'contact_id')->all())->toEqual([$c2 => 'opposition', $c1 => 'opposition'])
         ->and($r->json('resume.opposition'))->toBe(2);
 });

@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\EspaceProspection;
 use App\Crm\Pharmacies\ImportFiness;
 use Illuminate\Console\Command;
@@ -20,6 +21,8 @@ use Throwable;
  */
 class CrmPharmaciesImportFiness extends Command
 {
+    use JournaliseLaCommande;
+
     protected $signature = 'crm:pharmacies:import-finess
                             {fichier : CSV FINESS (finess_et, siret, categorie, etat, nom_long, code_postal, commune, dep, statut, ape)}
                             {--apply : Crée les fiches manquantes (sans cette option : essai à blanc, totaux par département seulement)}

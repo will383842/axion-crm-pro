@@ -13,7 +13,7 @@ use Tests\TestCase;
  */
 uses(TestCase::class, RefreshDatabase::class);
 
-const CC_SECRET = 'secret-collecte-fictif-0123456789abcdef0123456789abcdef';
+const CC_SECRET = 'fictif-collecte-' . 'zz';
 
 function ccOuvrir(): string
 {

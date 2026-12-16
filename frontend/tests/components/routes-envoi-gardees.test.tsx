@@ -303,7 +303,8 @@ const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
 // Fusion avec main (V1-30) : empreintes recalées après cumul des deux changements de la barre.
 // Filet modifié : pourquoi — V1-30 : les quatre entrées de « À traiter » (doublons, personnes à rattacher, propositions,
 // demandes des personnes) deviennent UNE entrée « À traiter » ; seules ces lignes de la barre changent. Empreintes recalées.
-const EMPREINTE_BARRE = '98a456a5aed8330dff8cadfec862df0bcb7c4e3e0003522aec68a4c0fa9a7137';
+// Filet modifié : pourquoi — train-1 : fusion V1-32/34 + V1-43/44 (Vue d’ensemble, Sites de commerciaux, Passages) ; empreintes recalées, valeurs relevées.
+const EMPREINTE_BARRE = 'b5759a6df27327e443cf0267b1d25ae961c5f403515738d91d4296f4daa4f28f';
 const EMPREINTE_EN_TETE = '5a165ed65e73b212d5ffb0f546349c08da34edd2bd00de78f96da55f6e781f2c';
 // Filet modifié : pourquoi — V1-29 : le bouton du téléphone devient « Menu » (icône + mot, cible de 44 px) au lieu d'une icône seule.
 
@@ -347,7 +348,7 @@ const MENU_CONSOLE_OUVERTE: ReadonlyArray<readonly [string, string]> = [
   ['/origines', 'D’où viennent les contacts'],
   ...MENU_D_AUJOURD_HUI.slice(4),
 ];
-const EMPREINTE_BARRE_CONSOLE_OUVERTE = '1c9c2de88a0dac393ca96f94ace726837899da1f9c39ca8f439b247d2d380908';
+const EMPREINTE_BARRE_CONSOLE_OUVERTE = '44fd2df44aaf61a9b9b39faa16a55438b33d23d3ecb250fd3dfa589aaf884a6d';
 
 describe('Sans Envoi, console ouverte — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
   it('mêmes entrées, même ordre, mêmes libellés ; même HTML de la barre et de l’en-tête', async () => {

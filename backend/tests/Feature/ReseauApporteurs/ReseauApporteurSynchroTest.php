@@ -186,3 +186,23 @@ test('V2-20 l’espace reseau-apporteurs est créé inactif : aucune tâche d’
     raConfigurer(true);
     raAppel(raCorps())->assertOk()->assertJson(['resultat' => 'cree']);
 });
+
+test('V2-21 une date de fin sans date de signature est acceptée (règle de la base)', function () {
+    raConfigurer(true);
+
+    raAppel(raCorps(['contrat_signe_le' => null, 'contrat_fin_le' => '2026-12-15']))->assertOk()->assertJson(['resultat' => 'cree']);
+
+    expect(DB::table('reseau_apporteurs')->whereNull('contrat_signe_le')->whereNotNull('contrat_fin_le')->count())->toBe(1);
+});
+
+test('V2-21 une date impossible (2026-02-31) ou une fin avant la signature est refusée en 422', function (array $dates) {
+    raConfigurer(true);
+
+    raAppel(raCorps($dates))->assertStatus(422);
+
+    expect(DB::table('reseau_apporteurs')->count())->toBe(0);
+})->with([
+    'signature impossible' => [['contrat_signe_le' => '2026-02-31']],
+    'fin impossible' => [['contrat_fin_le' => '2026-02-31']],
+    'fin avant signature' => [['contrat_signe_le' => '2026-12-15', 'contrat_fin_le' => '2026-12-01']],
+]);

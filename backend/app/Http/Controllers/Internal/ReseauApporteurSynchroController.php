@@ -43,11 +43,13 @@ class ReseauApporteurSynchroController extends Controller
             'type' => ['required', 'in:particulier,societe'],
             'statut' => ['required', 'in:en_attente,actif,suspendu,termine'],
             'contrat_signe_le' => ['nullable', 'date_format:Y-m-d'],
-            'contrat_fin_le' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:contrat_signe_le'],
+            // La règle « fin après signature » ne vaut que si la signature est donnée (une fin seule est acceptée,
+            // comme en base) ; sans cela Laravel comparerait la fin au texte « contrat_signe_le ».
+            'contrat_fin_le' => array_merge(['nullable', 'date_format:Y-m-d'], isset($donnees['contrat_signe_le']) ? ['after_or_equal:contrat_signe_le'] : []),
             'emis_le' => ['required', 'string', 'regex:/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/'],
         ]);
         $inconnues = array_diff(array_keys($donnees), ['reference_externe', 'type', 'statut', 'contrat_signe_le', 'contrat_fin_le', 'emis_le']);
-        if ($validateur->fails() || $inconnues !== []) {
+        if ($validateur->fails() || $inconnues !== [] || ! self::datesReelles($donnees)) {
             return response()->json(['erreur' => 'corps_invalide'], 422);
         }
         try {
@@ -98,5 +100,22 @@ class ReseauApporteurSynchroController extends Controller
             }),
             fn (int $code, ?string $resume): array => $code === 200 ? ['ok' => true, 'resultat' => $resume] : ['ok' => false],
         );
+    }
+
+    /** Une date impossible (2026-02-31) est refusée : la date relue au format Y-m-d doit être identique au texte reçu. */
+    private static function datesReelles(array $donnees): bool
+    {
+        foreach (['contrat_signe_le', 'contrat_fin_le'] as $cle) {
+            $valeur = $donnees[$cle] ?? null;
+            if ($valeur === null) {
+                continue;
+            }
+            $date = is_string($valeur) ? \DateTimeImmutable::createFromFormat('!Y-m-d', $valeur) : false;
+            if ($date === false || $date->format('Y-m-d') !== $valeur) {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

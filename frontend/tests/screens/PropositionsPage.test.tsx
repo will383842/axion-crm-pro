@@ -64,7 +64,9 @@ describe('Propositions à valider', () => {
     expect(texte()).toContain('Un apporteur d’affaires');
     expect(texte()).toContain('1 proposition à valider');
     // Pas de jargon technique à l'écran.
-    expect(texte()).not.toMatch(/\bcity\b|\bapporteur\b(?! d)/);
+    // (« Proposé par un apporteur » est l'étiquette voulue par V3-07 : seule occurrence autorisée.)
+    expect(texte()).not.toMatch(/\bcity\b|(?<!Proposé par un )\bapporteur\b(?! d)/);
+    expect(texte()).toContain('Proposé par un apporteur');
     expect(screen.getByRole('button', { name: /Accepter : Ville de ZZ Boulangerie/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Refuser : Ville de ZZ Boulangerie/ })).toBeTruthy();
   });

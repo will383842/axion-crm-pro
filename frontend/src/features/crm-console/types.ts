@@ -145,6 +145,17 @@ export interface PendingMatch {
   first_name?: string;
   last_name?: string;
   phone?: string;
+  /** V3-06b : déclaration d'apporteur ambiguë, les fiches possibles à départager. */
+  motif?: string;
+  candidats?: CandidatDeclaration[];
+}
+
+export interface CandidatDeclaration {
+  id: number;
+  denomination?: string | null;
+  siret?: string | null;
+  postcode?: string | null;
+  city?: string | null;
 }
 
 export interface ArbitrageRow {

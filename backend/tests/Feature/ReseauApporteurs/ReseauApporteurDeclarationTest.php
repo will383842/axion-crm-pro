@@ -6,7 +6,9 @@
  * contacts_provenances_tiers.reference_externe ; propositions sans écrasement ; aucune commission.
  */
 
+use App\Crm\Ingest\RattachementEnAttente;
 use App\Providers\CanalPartnersServiceProvider;
+use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -221,4 +223,57 @@ test('V3-06 clés fermées : IBAN, commission ou pièce d’identité refusés e
 test('V3-06 version d’information absente ou insuffisante : le contact est créé mais exclu des campagnes par la règle existante', function () {
     decAppel(decCorps(plus: ['information_version' => 'information-article-14/v4']))->assertOk();
     expect(DB::table('contacts_provenances_tiers')->value('information_tiers_version'))->toBe('information-article-14/v4');
+});
+
+/** @return array{0: int, 1: int} deux établissements fictifs du même SIREN */
+function decDeuxFiches(): array
+{
+    $ids = [];
+    foreach (['12345678900012' => 'Siège', '12345678900099' => 'Agence'] as $siret => $nom) {
+        $ids[] = (int) DB::table('companies')->insertGetId(['workspace_id' => decEspace(), 'siren' => '123456789', 'siret' => $siret, 'denomination' => $nom, 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
+    }
+
+    return [$ids[0], $ids[1]];
+}
+
+test('V3-06b deux fiches possibles : mise en attente, rien n’est écrit ni fusionné, rejeu = une seule ligne', function () {
+    decDeuxFiches();
+    $corps = decCorps(['siret' => null, 'siren' => '123456789', 'denomination' => 'Autre Nom']);
+
+    decAppel($corps)->assertOk()->assertJsonPath('resultat', 'a_arbitrer');
+    decAppel($corps)->assertOk();
+
+    expect(DB::table('companies')->count())->toBe(2)
+        ->and(DB::table('contacts')->count())->toBe(0)
+        ->and(DB::table('propositions_champs')->count())->toBe(0);
+    $lignes = DB::table('activities')->where('kind', 'declaration_apporteur')->get();
+    expect($lignes)->toHaveCount(1)->and($lignes[0]->subject_id)->toBeNull();
+    $pending = json_decode((string) $lignes[0]->payload, true)['pending_match'];
+    expect($pending['motif'])->toBe('deux_fiches_possibles')->and($pending['candidats'])->toHaveCount(2);
+});
+
+test('V3-06b l’humain rattache à l’une des fiches : déclaration appliquée sans écrasement', function () {
+    [$siege] = decDeuxFiches();
+    decAppel(decCorps(['siret' => null, 'siren' => '123456789', 'denomination' => 'Autre Nom']))->assertOk();
+    $activite = (int) DB::table('activities')->where('kind', 'declaration_apporteur')->value('id');
+
+    $res = WorkspaceContext::run(decEspace(), fn () => DB::transaction(fn () => app(RattachementEnAttente::class)->rattacher(decEspace(), $activite, $siege, 'utilisateur-fictif')));
+
+    expect($res['company_id'])->toBe($siege)->and($res['contact_created'])->toBeTrue();
+    expect(DB::table('companies')->where('id', $siege)->value('denomination'))->toBe('Siège');
+    expect(DB::table('propositions_champs')->where('champ', 'denomination')->value('valeur_proposee'))->toBe('Autre Nom');
+    expect(DB::table('activities')->where('id', $activite)->value('subject_id'))->toBe($siege);
+    expect(DB::table('companies')->count())->toBe(2);
+});
+
+test('V3-06b une fiche qui n’est pas candidate est refusée (409), la déclaration reste en attente', function () {
+    decDeuxFiches();
+    $autre = (int) DB::table('companies')->insertGetId(['workspace_id' => decEspace(), 'siren' => '987654321', 'denomination' => 'Hors sujet', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
+    decAppel(decCorps(['siret' => null, 'siren' => '123456789']))->assertOk();
+    $activite = (int) DB::table('activities')->where('kind', 'declaration_apporteur')->value('id');
+
+    expect(fn () => WorkspaceContext::run(decEspace(), fn () => DB::transaction(fn () => app(RattachementEnAttente::class)->rattacher(decEspace(), $activite, $autre, 'utilisateur-fictif'))))
+        ->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    expect(DB::table('activities')->where('id', $activite)->value('subject_id'))->toBeNull()
+        ->and(DB::table('contacts')->count())->toBe(0);
 });

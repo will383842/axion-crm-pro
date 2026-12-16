@@ -34,6 +34,7 @@ final class RattachementEnAttente
         private readonly SiteSyncIngestService $ingestion,
         private readonly DossierClientIngest $dossiers,
         private readonly SoldeDemandesEnAttente $solde,
+        private readonly DeclarationApporteurIngest $declarations,
     ) {}
 
     /**
@@ -65,6 +66,10 @@ final class RattachementEnAttente
             // — et doivent le rester, sinon la réponse devient un
             // oracle d'existence inter-tenants.
             abort(404, 'Entreprise introuvable dans cet univers.');
+        }
+
+        if (($activity->kind ?? null) === DeclarationApporteurIngest::EVENT_TYPE) {
+            return $this->rattacherDeclaration($workspaceId, $activity, $payload, $pending, $companyId, $parUtilisateur);
         }
 
         $legalBasis = $this->texte($pending, 'legal_basis') ?? 'precontractual';
@@ -175,6 +180,33 @@ final class RattachementEnAttente
             'contact_motif' => $contactId === null && $personKey !== null && ! $creerContact ? 'adresse_personnelle' : null,
             'soldes' => $soldes,
         ];
+    }
+
+    /**
+     * V3-06b — déclaration d'apporteur ambiguë : l'humain choisit l'une des fiches candidates, la déclaration est alors
+     * appliquée comme à la réception (aucun écrasement : champ différent = proposition). Une fiche hors candidates = 409.
+     *
+     * @param  array<string, mixed>  $payload
+     * @param  array<mixed>  $pending
+     * @return array{activity_id: int, company_id: int, contact_id: ?int, contact_created: bool, soldes: list<int>}
+     */
+    private function rattacherDeclaration(string $workspaceId, \stdClass $activity, array $payload, array $pending, int $companyId, string $parUtilisateur): array
+    {
+        $ids = array_map(static fn (mixed $c): int => is_array($c) ? (int) ($c['id'] ?? 0) : 0, is_array($pending['candidats'] ?? null) ? $pending['candidats'] : []);
+        $declaration = $payload['declaration'] ?? null;
+        if (! in_array($companyId, $ids, true) || ! is_array($declaration)) {
+            abort(409, "Cette fiche n'est pas l'une des fiches possibles de la déclaration.");
+        }
+
+        $resume = $this->declarations->appliquerApresArbitrage($workspaceId, $companyId, $declaration, new \DateTimeImmutable(is_string($activity->occurred_at ?? null) ? $activity->occurred_at : 'now'));
+        $payload['arbitrage'] = ['attached_at' => now()->toIso8601String(), 'attached_by' => $parUtilisateur, 'company_id' => $companyId, 'resultat' => $resume];
+        DB::table('activities')->where('id', $activity->id)->update([
+            'subject_type' => 'company',
+            'subject_id' => $companyId,
+            'payload' => json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        ]);
+
+        return ['activity_id' => (int) $activity->id, 'company_id' => $companyId, 'contact_id' => null, 'contact_created' => str_contains($resume, 'contact_cree'), 'soldes' => []];
     }
 
     /**

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Collecte\Recette\ValidateurRecette;
 use App\Crm\Collecte\ReglagesSite;
 use App\Services\Audit\AuditHashChain;
 use Illuminate\Http\JsonResponse;
@@ -15,13 +16,11 @@ use Illuminate\Support\Str;
  *   - Lecture : `companies.view`. Import : `scraping.config` ET rôle d'écriture de l'espace (comme l'ajout d'un site).
  *   - Cloisonnement : chaque requête filtre sur l'espace courant ; un site d'un autre espace est « introuvable » (404).
  *   - Ajout seul : un import crée la version suivante (origine `ecran`, état initial `brouillon`), rien n'est modifié ni effacé.
- *   - Contrôle à l'import : forme seulement (objet, `format` = recette.v2, `moteur` http|navigateur, taille bornée).
- *     La validation complète (`ValidateurRecette`) est faite par le moteur avant tout essai.
+ *   - Contrôle à l'import : validation complète par `ValidateurRecette` (définition, domaine ENREGISTRÉ du site, clic autorisé
+ *     du site). Refus = 422 avec `erreurs` = {chemin: message}. Le site et le rôle sont vérifiés avant (404, 403, 409).
  */
 class CollecteRecettesController extends ApiController
 {
-    private const TAILLE_MAX = 200_000;
-
     public function __construct(private readonly AuditHashChain $audit) {}
 
     public function courante(string $site): JsonResponse
@@ -56,15 +55,9 @@ class CollecteRecettesController extends ApiController
         abort_if($auteur === null, 401);
         $auteur = (string) $auteur;
         $definition = $r->input('definition');
-        $erreur = $this->erreurDefinition($definition);
-        if ($erreur !== null) {
-            return response()->json(['message' => 'Données invalides.', 'erreurs' => ['definition' => $erreur]], 422);
-        }
-        /** @var array<string,mixed> $definition */
-        $json = json_encode($definition, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
-        return DB::transaction(function () use ($espace, $site, $auteur, $definition, $json) {
-            $ligne = DB::table('collecte_sites')->where('workspace_id', $espace)->where('id', $site)->lockForUpdate()->first(['id', 'statut']);
+        return DB::transaction(function () use ($espace, $site, $auteur, $definition) {
+            $ligne = DB::table('collecte_sites')->where('workspace_id', $espace)->where('id', $site)->lockForUpdate()->first(['id', 'statut', 'domaine', 'clic_autorise']);
             abort_if($ligne === null, 404);
             $role = DB::table('user_workspaces')->where('workspace_id', $espace)->where('user_id', $auteur)
                 ->whereNull('revoked_at')->value('role_slug');
@@ -74,6 +67,12 @@ class CollecteRecettesController extends ApiController
             if ($ligne->statut === 'archive') {
                 return response()->json(['message' => 'Import refusé.', 'motif' => 'site archivé'], 409);
             }
+            $erreurs = $this->erreursDefinition($definition, (string) $ligne->domaine, (bool) $ligne->clic_autorise);
+            if ($erreurs !== []) {
+                return response()->json(['message' => 'Données invalides.', 'erreurs' => $erreurs], 422);
+            }
+            /** @var array<string,mixed> $definition */
+            $json = json_encode($definition, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             $parente = DB::table('collecte_recettes')->where('workspace_id', $espace)->where('site_id', $site)->max('version');
             $version = ((int) $parente) + 1;
             DB::table('collecte_recettes')->insert([
@@ -95,22 +94,18 @@ class CollecteRecettesController extends ApiController
         });
     }
 
-    private function erreurDefinition(mixed $d): ?string
+    /** @return array<string,string> {chemin: message} ; vide = valide */
+    private function erreursDefinition(mixed $d, string $domaine, bool $clic): array
     {
         if (! is_array($d) || $d === [] || array_is_list($d)) {
-            return 'objet JSON attendu';
+            return ['definition' => 'objet JSON attendu'];
         }
-        if (($d['format'] ?? null) !== 'recette.v2') {
-            return 'format recette.v2 attendu';
-        }
-        if (isset($d['moteur']) && ! in_array($d['moteur'], ['http', 'navigateur'], true)) {
-            return 'moteur : http ou navigateur';
-        }
-        if (strlen(json_encode($d, JSON_UNESCAPED_UNICODE) ?: '') > self::TAILLE_MAX) {
-            return 'recette trop volumineuse (200 000 octets au plus)';
+        $erreurs = [];
+        foreach ((new ValidateurRecette)->valider($d, $domaine, $clic) as $e) {
+            $erreurs[$e['chemin'] === '' ? 'definition' : $e['chemin']] ??= $e['message'];
         }
 
-        return null;
+        return $erreurs;
     }
 
     /** @return array<string,mixed> */

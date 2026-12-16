@@ -1,4 +1,4 @@
-/** PR-C — barre latérale : « Effacements demandés » (pastille) et « Origines des contacts ». */
+/** PR-C — barre latérale : « Demandes des personnes » (pastille) et « D’où viennent les contacts ». */
 import { describe, it, expect } from 'vitest';
 import { sectionsDeNavigation } from '@/components/layout/Sidebar';
 import { CONSOLE_FEATURES_OPEN } from '../msw/handlers';
@@ -7,11 +7,10 @@ const ouvert = CONSOLE_FEATURES_OPEN as never;
 const items = () => sectionsDeNavigation(ouvert, true);
 
 describe('navigation — origines et effacements', () => {
-  it('« Effacements demandés » est dans « À traiter » et porte la pastille demandes_rgpd', () => {
+  it('« À traiter » (V1-30) remplace les quatre entrées d’avant et porte la pastille « somme des files »', () => {
     const s = items().find((x) => x.id === 'a-traiter');
-    const e = s?.items.find((i) => i.label === 'Effacements demandés');
-    expect(e?.to).toBe('/rgpd/effacements');
-    expect(e?.compteur).toBe('demandes_rgpd');
+    expect(s?.items.map((i) => i.to)).toEqual(['/a-traiter']);
+    expect(s?.items[0]?.compteur).toBe('a_traiter');
   });
 
   it('« Demandes RGPD » reste dans « Réglages », sans seconde pastille', () => {
@@ -21,8 +20,8 @@ describe('navigation — origines et effacements', () => {
     expect(d?.compteur).toBeUndefined();
   });
 
-  it('« Origines des contacts » dans « Ma base »', () => {
+  it('« D’où viennent les contacts » dans « Ma base »', () => {
     const s = items().find((x) => x.id === 'ma-base');
-    expect(s?.items.find((i) => i.label === 'Origines des contacts')?.to).toBe('/origines');
+    expect(s?.items.find((i) => i.label === 'D’où viennent les contacts')?.to).toBe('/origines');
   });
 });

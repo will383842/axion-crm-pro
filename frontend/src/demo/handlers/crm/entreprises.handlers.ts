@@ -96,6 +96,16 @@ export const handlers: HttpHandler[] = [
     });
   }),
 
+  // Pays présents (filtre « Pays »). DOIT rester AVANT `/companies/:id`, sinon « pays » est pris pour un identifiant (404).
+  http.get(api('/companies/pays'), async () => {
+    await delai();
+    demoDb.etendre('technique', (alea) => genererTechniqueDemo(alea));
+    const roumanie = demoDb.zone<LigneRoumanie>('technique', 'roumanie').tous().length;
+    const pays = [{ code: 'FR', count: demoDb.entreprises.tous().length }];
+    if (roumanie > 0) pays.push({ code: 'RO', count: roumanie });
+    return HttpResponse.json({ data: pays });
+  }),
+
   http.get(api('/companies/stats'), async () => {
     await delai();
     const toutes = demoDb.entreprises.tous();
@@ -287,6 +297,27 @@ export const handlers: HttpHandler[] = [
     return HttpResponse.json({ data: vues });
   }),
 
+  // Renommer / mettre par défaut (le contrat réel : 409 si le nom est pris, un seul défaut). Pas de suppression
+  // dans le faux serveur : sa base ne sait pas retirer une ligne.
+  http.put(api('/saved-views/:id'), async ({ params, request }) => {
+    await delai();
+    zoneEntreprises();
+    const corps = (await request.json()) as { name?: string; is_default?: boolean };
+    const vues = demoDb.zone<{ id: number; entity: string; name: string; is_default: boolean }>('entreprises', 'vues');
+    const cible = vues.trouver(Number(params['id']));
+    if (!cible) return erreur(404, 'introuvable', 'Cette vue n’existe pas.');
+    const nom = corps.name === undefined ? cible.name : corps.name.trim();
+    if (nom === '') return erreur(422, 'nom_vide', 'Donnez un nom à la vue.');
+    if (vues.tous().some((v) => v.id !== cible.id && v.entity === cible.entity && v.name.toLocaleLowerCase('fr') === nom.toLocaleLowerCase('fr'))) {
+      return erreur(409, 'nom_deja_pris', 'Une vue porte déjà ce nom.');
+    }
+    if (corps.is_default === true) {
+      for (const v of vues.filtrer((v) => v.entity === cible.entity && v.is_default && v.id !== cible.id)) vues.modifier(v.id, { is_default: false });
+    }
+    const mise = vues.modifier(cible.id, { name: nom, ...(corps.is_default === undefined ? {} : { is_default: corps.is_default }) });
+    return HttpResponse.json({ data: mise });
+  }),
+
   http.post(api('/saved-views'), async ({ request }) => {
     await delai();
     zoneEntreprises();
@@ -297,7 +328,7 @@ export const handlers: HttpHandler[] = [
     if (nom.length > NOM_VUE_MAX) return erreur(422, 'nom_trop_long', `Le nom de la vue ne peut pas dépasser ${NOM_VUE_MAX} caractères.`);
     const minuscule = nom.toLocaleLowerCase('fr');
     if (vues.tous().some((v) => v.entity === corps.entity && v.name.toLocaleLowerCase('fr') === minuscule)) {
-      return erreur(422, 'nom_deja_pris', 'Une vue porte déjà ce nom.');
+      return erreur(409, 'nom_deja_pris', 'Une vue porte déjà ce nom.');
     }
     const maintenantIso = maintenant().toISOString();
     const creee = vues.ajouter({ id: vues.prochainId(), entity: corps.entity, name: nom, filters: corps.filters ?? {}, is_default: corps.is_default ?? false, created_at: maintenantIso, updated_at: maintenantIso } as never);

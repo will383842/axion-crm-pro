@@ -12,11 +12,11 @@
  *  5. dans le menu, la pastille est sur la bonne entrée, et seulement là.
  */
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 
-let cheminCourant = '/doublons';
+let cheminCourant = '/a-traiter';
 
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children, to, ...reste }: { children?: ReactNode; to: string } & Record<string, unknown>) => (
@@ -28,7 +28,10 @@ vi.mock('@tanstack/react-router', () => ({
     select({ location: { pathname: cheminCourant } }),
 }));
 
-vi.mock('@/lib/api', () => ({ api: { get: () => Promise.resolve({ data: {} }) } }));
+vi.mock('@/lib/api', async () => {
+  const { TOUS_LES_DROITS } = await import('../helpers/droits-menu');
+  return { api: { get: () => Promise.resolve({ data: { permissions: TOUS_LES_DROITS } }) } };
+});
 
 const { PastilleCompteur } = await import('@/features/a-traiter/PastilleCompteur');
 const {
@@ -38,9 +41,12 @@ const {
   texteDePastille,
   formaterNombre,
   totalDesCompteurs,
+  avecTotalATraiter,
   libelleTotalATraiter,
   totalATraiterCrm,
 } = await import('@/features/a-traiter/compteurs');
+import { TOUS_LES_DROITS } from '../helpers/droits-menu';
+
 const { Sidebar } = await import('@/components/layout/Sidebar');
 const { CONSOLE_FEATURES_KEY } = await import('@/features/crm-console/useConsoleFeatures');
 
@@ -96,8 +102,9 @@ describe('normaliserCompteurs', () => {
 
 describe('Le menu', () => {
   function afficher(compteurs: { doublons: number | null; a_rattacher: number | null }) {
-    cheminCourant = '/doublons';
+    cheminCourant = '/a-traiter';
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+    client.setQueryData(['auth', 'me'], { permissions: TOUS_LES_DROITS }); // V1-29 : menu filtré par droit, connus dès le premier rendu
     client.setQueryData(CONSOLE_FEATURES_KEY, { console_v2: true, universes: { business: true, vivier: false } });
     client.setQueryData(COMPTEURS_A_TRAITER_KEY, compteurs);
     return render(
@@ -107,14 +114,12 @@ describe('Le menu', () => {
     );
   }
 
-  it('la pastille est sur « Doublons à vérifier », et aucune sur une entrée au compteur inconnu', () => {
+  // V1-30 : une seule entrée « À traiter » ; sa pastille est la SOMME des files (doublons, personnes à rattacher, propositions, effacements).
+  it('la pastille de l’entrée « À traiter » est la somme des files connues', () => {
     afficher({ doublons: 12, a_rattacher: null });
 
-    const doublons = screen.getByRole('link', { name: /Doublons à vérifier/ });
-    expect(within(doublons).getByRole('img', { name: '12 doublons à vérifier' })).toHaveTextContent('12');
-
-    const rattacher = screen.getByRole('link', { name: /Personnes à rattacher/ });
-    expect(within(rattacher).queryByRole('img')).toBeNull();
+    const entree = screen.getByRole('link', { name: /À traiter/ });
+    expect(within(entree).getByRole('img', { name: '12 éléments à traiter' })).toHaveTextContent('12');
 
     // Une seule pastille dans tout le menu.
     expect(document.querySelectorAll('[data-pastille-compteur]')).toHaveLength(1);
@@ -125,10 +130,16 @@ describe('Le menu', () => {
     expect(document.querySelectorAll('[data-pastille-compteur]')).toHaveLength(0);
   });
 
-  it('« Personnes à rattacher » porte la sienne', () => {
-    afficher({ doublons: null, a_rattacher: 3 });
-    const rattacher = screen.getByRole('link', { name: /Personnes à rattacher/ });
-    expect(within(rattacher).getByRole('img', { name: '3 personnes à rattacher' })).toBeInTheDocument();
+  it('les personnes à rattacher entrent dans la somme', () => {
+    afficher({ doublons: 4, a_rattacher: 3 });
+    const entree = screen.getByRole('link', { name: /À traiter/ });
+    expect(within(entree).getByRole('img', { name: '7 éléments à traiter' })).toBeInTheDocument();
+  });
+
+  it('la somme compte aussi les propositions et les demandes d’effacement', () => {
+    expect(avecTotalATraiter({ doublons: 1, a_rattacher: 2, propositions: 3, demandes_rgpd: 4, taches_en_retard: 50 })?.a_traiter).toBe(10);
+    expect(avecTotalATraiter({ doublons: null, a_rattacher: null })?.a_traiter).toBeNull();
+    expect(avecTotalATraiter(undefined)).toBeUndefined();
   });
 });
 
@@ -150,6 +161,7 @@ describe('Section « À traiter » repliée (03/10/2026)', () => {
   ) {
     cheminCourant = chemin;
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+    client.setQueryData(['auth', 'me'], { permissions: TOUS_LES_DROITS }); // V1-29 : menu filtré par droit, connus dès le premier rendu
     client.setQueryData(CONSOLE_FEATURES_KEY, { console_v2: true, universes: { business: true, vivier: false } });
     client.setQueryData(COMPTEURS_A_TRAITER_KEY, compteurs);
     return render(
@@ -159,8 +171,10 @@ describe('Section « À traiter » repliée (03/10/2026)', () => {
     );
   }
 
+  // V1-28 : les sections sont ouvertes à l'arrivée ; on plie d'abord « À traiter » pour voir le total sur son titre.
   it('repliée : le titre porte le total (doublons + à rattacher)', () => {
     afficherAilleurs({ doublons: 275, a_rattacher: 3 });
+    fireEvent.click(screen.getByRole('button', { name: /À traiter/ }));
     const titre = screen.getByRole('button', { name: /À traiter/ });
     expect(titre).toHaveAttribute('aria-expanded', 'false');
     expect(within(titre).getByRole('img', { name: '278 éléments à traiter' })).toHaveTextContent('278');
@@ -168,6 +182,7 @@ describe('Section « À traiter » repliée (03/10/2026)', () => {
 
   it('repliée, un compteur inconnu est ignoré', () => {
     afficherAilleurs({ doublons: null, a_rattacher: 4 });
+    fireEvent.click(screen.getByRole('button', { name: /À traiter/ }));
     const titre = screen.getByRole('button', { name: /À traiter/ });
     expect(within(titre).getByRole('img', { name: '4 éléments à traiter' })).toBeInTheDocument();
   });
@@ -181,11 +196,11 @@ describe('Section « À traiter » repliée (03/10/2026)', () => {
   });
 
   it('dépliée : pas de total sur le titre, les pastilles sont sur les entrées', () => {
-    afficherAilleurs({ doublons: 275, a_rattacher: 3 }, '/doublons');
+    afficherAilleurs({ doublons: 275, a_rattacher: 3 }, '/a-traiter');
     const titre = screen.getByRole('button', { name: /À traiter/ });
     expect(titre).toHaveAttribute('aria-expanded', 'true');
     expect(within(titre).queryByRole('img')).toBeNull();
-    expect(screen.getByRole('img', { name: '275 doublons à vérifier' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: '278 éléments à traiter' })).toBeInTheDocument();
   });
 });
 

@@ -19,6 +19,9 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { LIBELLES_DE_CHEMIN, SEGMENTS_OMIS, libelleDeChemin } from '@/components/layout/AutoBreadcrumbs';
 
+/** Routes qui ne font que rediriger : elles n'affichent jamais de fil d'Ariane. */
+const REDIRECTIONS_SANS_FIL: ReadonlySet<string> = new Set(['/international/roumanie']);
+
 const racine = path.dirname(fileURLToPath(import.meta.url));
 const sourceArbre = readFileSync(path.resolve(racine, '../../src/app/routeTree.tsx'), 'utf8');
 
@@ -69,7 +72,9 @@ describe('D23-006 — table des libellés du fil d’Ariane', () => {
     const sansLibelle = [...new Set(cheminsDeLaCoquille().map(prefixeStatique))]
       // Un préfixe déclaré SANS ÉCRAN (`/console/personnes` devant l'identifiant
       // d'une fiche) est omis du fil : il n'a pas de libellé à porter.
-      .filter((chemin) => LIBELLES_DE_CHEMIN[chemin] === undefined && !SEGMENTS_OMIS.has(chemin));
+      .filter((chemin) => LIBELLES_DE_CHEMIN[chemin] === undefined && !SEGMENTS_OMIS.has(chemin))
+      // V1-31 : une adresse qui REDIRIGE aussitôt (jamais affichée) n'a pas de fil, donc pas de libellé.
+      .filter((chemin) => !REDIRECTIONS_SANS_FIL.has(chemin));
 
     expect(
       sansLibelle.length,
@@ -111,7 +116,7 @@ describe('D23-006 — table des libellés du fil d’Ariane', () => {
   });
 
   it('libelleDeChemin rend le libellé de la table, pas le segment brut', () => {
-    expect(libelleDeChemin('/admin/observability')).toBe('Santé du système');
+    expect(libelleDeChemin('/admin/observability')).toBe('État des serveurs du CRM');
     expect(libelleDeChemin('/console/vivier')).toBe('Candidats');
     // Un identifiant ne nomme rien : le fil dit « Fiche », plus « #42 ».
     expect(libelleDeChemin('/companies/42')).toBe('Fiche');

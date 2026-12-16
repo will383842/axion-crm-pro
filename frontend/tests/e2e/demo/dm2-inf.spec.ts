@@ -40,7 +40,7 @@ test.describe('DM2-INF — infrastructure d’envoi', () => {
     await ouvrirDemo(page, '/envoi/boites', { offre: 'envoi' });
     // Clic 1 : la recherche (le raccourci Ctrl K ouvre la même palette).
     await page.getByRole('button', { name: 'Recherche globale' }).click();
-    await page.getByPlaceholder(/Rechercher/).fill('adresse IP');
+    await page.getByPlaceholder(/Chercher une page/).fill('adresse IP');
     await page.getByRole('option', { name: /Ajouter une adresse IP/ }).click();
     await expect(page).toHaveURL(/\/envoi\/serveurs/);
     const fenetre = page.getByRole('dialog');

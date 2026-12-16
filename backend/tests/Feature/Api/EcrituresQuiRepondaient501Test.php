@@ -283,7 +283,7 @@ it('refuse une creation sans entite ni nom, en 422 et non en 500', function () {
         ->assertStatus(422);
 });
 
-it('rend 422 et non 500 quand le nom existe deja pour la meme entite', function () {
+it('rend 409 et non 500 quand le nom existe deja pour la meme entite', function () {
     [$moi, $espace] = compteE501('Doubleur');
     vueE501($espace, (string) $moi->id, 'Doublon');
 
@@ -293,7 +293,7 @@ it('rend 422 et non 500 quand le nom existe deja pour la meme entite', function 
             'name' => 'Doublon',
             'filters' => [],
         ])
-        ->assertStatus(422);
+        ->assertStatus(409);
 });
 
 it('lit une de mes vues, et jamais celle d un collegue ni d un autre espace', function () {

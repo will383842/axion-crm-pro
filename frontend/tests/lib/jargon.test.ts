@@ -86,7 +86,7 @@ describe('Détecteur de jargon — témoins', () => {
     'Budget IA mensuel (€)',
     'Mon entreprise',
     'Personnalisées',
-    'Historique des collectes',
+    'Passages',
     'Serveurs relais',
     'Étiquettes',
     'Brunch du réseau',

@@ -189,7 +189,6 @@ tests** pour ne plus passer inaperçus.
 |---|---|
 | `/companies` | `features/companies/CompaniesListPage.tsx` |
 | `/contacts` | `features/contacts/ContactsListPage.tsx` |
-| `/international/roumanie` | `features/international/RoumaniePage.tsx` |
 | `/media` | `features/media/MediaListPage.tsx` |
 | `/media/$mediaId` | `features/media/MediaDetailPage.tsx` |
 | `/journalists` | `features/media/JournalistsListPage.tsx` |
@@ -228,3 +227,16 @@ ne pas les couvrir, ne pas les recréer. Ils tombent sur `NotFoundPage`.
 
 `/login` · `/` · `/companies/$companyId` · `/audiences/new` ·
 `/console/contacts` · `/console/personnes/$personKey`
+
+---
+
+## Redirections d'anciennes adresses et filtre Pays (V1-31)
+
+- `/international/roumanie` n'est plus un écran ni une entrée de menu : elle redirige vers
+  `/companies?pays=RO`. La redirection reste couverte par
+  `tests/screens/redirections-anciennes-adresses.test.ts` ; le menu et le fil d'Ariane ne la
+  montrent plus (`tests/components/navigation-cible.test.tsx`, `navigation-registre.test.ts`).
+- Le filtre Pays n'a plus de liste codée : `GET /companies/pays` (cloisonné par espace) le
+  nourrit — `tests/screens/EntreprisesPaysVues.test.tsx`. La garde
+  `tests/non-regression/pays-sans-liste-codee.test.ts` échoue si un code pays ou « Roumanie »
+  est écrit en dur dans `frontend/src` (hors la redirection de `routeTree.tsx`).

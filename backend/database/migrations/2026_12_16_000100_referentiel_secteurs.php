@@ -77,18 +77,19 @@ return new class extends Migration
         DB::statement('DROP TRIGGER IF EXISTS referentiel_secteurs_pas_de_truncate ON referentiel_secteurs');
         DB::statement('CREATE TRIGGER referentiel_secteurs_pas_de_truncate BEFORE TRUNCATE ON referentiel_secteurs FOR EACH STATEMENT EXECUTE FUNCTION referentiel_secteurs_jamais_supprime()');
 
+        // Amorçage AVANT d'activer/forcer la RLS : la seule policy est en lecture, l'insertion serait refusée ensuite.
+        foreach (self::AMORCE as $i => [$code, $libelle]) {
+            DB::statement(
+                'INSERT INTO referentiel_secteurs (code, libelle, actif, ordre) SELECT ?, ?, true, ? WHERE NOT EXISTS (SELECT 1 FROM referentiel_secteurs WHERE code = ?)',
+                [$code, $libelle, $i + 1, $code],
+            );
+        }
+
         DB::statement('ALTER TABLE referentiel_secteurs ENABLE ROW LEVEL SECURITY');
         DB::statement('ALTER TABLE referentiel_secteurs FORCE ROW LEVEL SECURITY');
         DB::statement('DROP POLICY IF EXISTS referentiel_secteurs_lecture ON referentiel_secteurs');
         DB::statement('CREATE POLICY referentiel_secteurs_lecture ON referentiel_secteurs FOR SELECT USING (true)');
         DB::statement("COMMENT ON TABLE referentiel_secteurs IS 'Référentiel global des secteurs : jamais de suppression (retiré = inactif), aucune donnée personnelle.'");
-
-        foreach (self::AMORCE as $i => [$code, $libelle]) {
-            DB::statement(
-                'INSERT INTO referentiel_secteurs (code, libelle, actif, ordre) VALUES (?, ?, true, ?) ON CONFLICT (code) DO NOTHING',
-                [$code, $libelle, $i + 1],
-            );
-        }
 
         $roleApplicatif = (string) config('database.connections.pgsql_app.username', 'axion_app');
         if ($roleApplicatif !== '' && DB::selectOne('SELECT 1 AS e FROM pg_roles WHERE rolname = ?', [$roleApplicatif]) !== null) {

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Crm\Collecte\ReglagesSite;
+use App\Jobs\EssaiRecetteJob;
 use App\Services\Audit\AuditHashChain;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -171,6 +172,9 @@ class CollecteSitesController extends ApiController
                 'status' => 202,
                 'payload_hash' => hash('sha256', json_encode(['site' => $site, 'passage' => $id, 'mode' => 'essai'], JSON_THROW_ON_ERROR)),
             ]);
+
+            // L'essai part APRÈS le commit : jamais avant que le passage et l'audit soient écrits.
+            dispatch((new EssaiRecetteJob($site, null, $id))->pourEspace($espace)->afterCommit());
 
             return response()->json(['data' => ['id' => $id, 'mode' => 'essai', 'issue' => 'en_cours']], 202);
         });

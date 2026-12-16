@@ -25,7 +25,8 @@ final class NormaliseFiche
     /** @var array{fiches: int, sans_contact: int, ville_geocodee: int, ville_ambigue: int} */
     private array $compteurs = ['fiches' => 0, 'sans_contact' => 0, 'ville_geocodee' => 0, 'ville_ambigue' => 0];
 
-    public function __construct(private readonly ?BanGeocoder $ban = null) {}
+    /** @param  bool  $geocodage  false (essai) : ni géocodeur ni cache partagé ; une ville seule reste sans département */
+    public function __construct(private readonly ?BanGeocoder $ban = null, private readonly bool $geocodage = true) {}
 
     /**
      * @param  array<string, string>  $brut  sortie d'`Extraction::extraire`
@@ -106,6 +107,11 @@ final class NormaliseFiche
     /** Département d'une ville seule par la BAN (en cache), ou null si elle est ambiguë. */
     private function departementDeLaVille(string $ville): ?string
     {
+        if (! $this->geocodage) {
+            $this->compteurs['ville_ambigue']++;
+
+            return null;
+        }
         $cle = self::cle($ville);
         $r = Cache::remember('collecte:ban-ville:' . sha1($cle), self::CACHE_SECONDES, function () use ($ville): array {
             $g = ($this->ban ?? app(BanGeocoder::class))->geocode($ville);

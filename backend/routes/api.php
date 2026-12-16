@@ -208,6 +208,8 @@ Route::prefix('v1')->group(function () {
             ->middleware('permission:companies.create');
         // Lot 3 : indicateurs sur toute la base — AVANT /companies/{company}.
         Route::get('/companies/stats', [CompaniesController::class, 'stats'])->middleware('permission:companies.view');
+        // V1-31 : les pays PRÉSENTS dans l'espace (filtre Pays) — AVANT /companies/{company}.
+        Route::get('/companies/pays', [CompaniesController::class, 'pays'])->middleware('permission:companies.view');
         Route::get('/companies/{company}', [CompaniesController::class, 'show'])->middleware('permission:companies.view');
         Route::put('/companies/{company}', [CompaniesController::class, 'update'])
             ->middleware('permission:companies.update');

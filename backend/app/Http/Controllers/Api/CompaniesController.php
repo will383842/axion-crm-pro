@@ -285,6 +285,39 @@ class CompaniesController extends ApiController
     }
 
     /**
+     * V1-31 — les pays PRÉSENTS dans l'espace courant, avec leur nombre de fiches.
+     *
+     * Plus aucune liste codée côté écran : un pays apparaît dès qu'une fiche le
+     * porte. Cloisonné par espace (jamais un code d'un autre espace), corbeille
+     * exclue, cache court (le filtre n'a pas besoin du chiffre à la seconde).
+     */
+    public function pays(): JsonResponse
+    {
+        $espace = $this->espaceCourantOuNull();
+        if ($espace === null || $espace === '' || ! Schema::hasTable('companies')) {
+            return $this->ok(['data' => []]);
+        }
+
+        /** @var list<array{code: string, count: int}> $pays */
+        $pays = Cache::remember('crm:companies:pays:' . $espace, 300, function () use ($espace): array {
+            return DB::table('companies')
+                ->where('workspace_id', $espace)
+                ->whereNull('deleted_at')
+                ->whereNotNull('country_code')
+                ->where('country_code', '!=', '')
+                ->selectRaw('country_code as code, count(*) as count')
+                ->groupBy('country_code')
+                ->orderByDesc('count')
+                ->orderBy('code')
+                ->get()
+                ->map(fn (object $l): array => ['code' => trim((string) $l->code), 'count' => (int) $l->count])
+                ->all();
+        });
+
+        return $this->ok(['data' => $pays]);
+    }
+
+    /**
      * Calcule et met en cache les indicateurs d'un espace, UNE SEULE FOIS à la
      * fois : `Cache::lock` (borné) écarte les appels concurrents, qui ne
      * recalculent pas. Rend `false` si un autre processus calcule déjà.

@@ -91,7 +91,9 @@ describe('Navigation cible — arborescence', () => {
     const chemins = (id: string) => sections.find((s) => s.id === id)?.items.map((i) => i.to);
     expect(chemins('ciblage')).toEqual(['/audiences', '/listes']);
     expect(chemins('collecte')).toEqual(['/collectes', '/coverage', '/scraper-runs']);
-    // V1-28 : plus aucune entrée « Roumanie » — l'adresse redirige vers /companies?pays=RO.
+    // V1-28 / V1-31 : plus aucune entrée « Roumanie » ni « Pays » dans le menu — l'adresse redirige vers
+    // /companies?pays=RO (redirection couverte par tests/screens/redirections-anciennes-adresses.test.ts),
+    // et le filtre Pays de la liste est alimenté par GET /companies/pays (tests/screens/EntreprisesPaysVues.test.tsx).
     const tous = sections.flatMap((s) => s.items.map((i) => i.to));
     expect(tous).not.toContain('/international/roumanie');
   });

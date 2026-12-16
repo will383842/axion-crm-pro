@@ -256,6 +256,19 @@ test('8. V4-22 : sans date de début dans payload, la date n est pas présentée
         ->toBe(['date' => null, 'reserve_le' => '2026-12-10', 'annule' => false]);
 });
 
+test('8b. V4-22 : reserve_le est une date Europe/Paris (23h30 UTC = lendemain à Paris)', function () {
+    $moi = affActeur($this->espaceA->id, 'operator');
+    $e = affEntreprise($this->espaceA->id, '111111111', 'Société fictive A');
+    affAffaire($this->espaceA->id, $e);
+    DB::table('activities')->insert([
+        'workspace_id' => $this->espaceA->id, 'type' => 'calendly_booked', 'kind' => 'calendly_booked', 'occurred_at' => '2026-12-10 23:30:00+00',
+        'subject_type' => 'company', 'subject_id' => $e, 'title' => 'x', 'payload' => '{}', 'created_at' => now(),
+    ]);
+    $this->actingAs($moi);
+
+    expect($this->getJson('/api/v1/crm/affaires')->json('data.0.rendez_vous.reserve_le'))->toBe('2026-12-11');
+});
+
 test('9. V4-22 : report — A réservé puis annulé, B réservé : B n est pas annulé (appariement par subject_ref)', function () {
     $moi = affActeur($this->espaceA->id, 'operator');
     $e = affEntreprise($this->espaceA->id, '111111111', 'Société fictive A');

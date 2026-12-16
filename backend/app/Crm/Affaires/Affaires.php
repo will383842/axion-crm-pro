@@ -71,7 +71,7 @@ final class Affaires
         $in = implode(',', array_fill(0, count($entreprises), '?'));
         $lignes = DB::select(
             "SELECT subject_id, kind, payload->>'subject_ref' AS ref,
-                    (occurred_at AT TIME ZONE 'Europe/Paris')::date::text AS jour,
+                    ((occurred_at::timestamptz AT TIME ZONE 'Europe/Paris')::date)::text AS jour,
                     left(COALESCE(payload->>'dateDebut', payload->>'date_debut', payload->>'start_time'), 10) AS debut
              FROM activities
              WHERE workspace_id = ? AND subject_type = 'company' AND kind IN ('calendly_booked', 'calendly_canceled')

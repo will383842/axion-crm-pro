@@ -122,7 +122,7 @@ describe('AffairesPage', () => {
         http.get(apiUrl('/crm/affaires'), () =>
           HttpResponse.json({
             aujourdhui: '2027-01-12',
-            data: [{ id: 'x', entreprise: 'Société fictive', entreprise_id: null, montant: 100, etape: 'rendez_vous', chance: 50, signature_prevue: null, raison_perte: null, rendez_vous: { date: '2027-01-20', annule: true } }],
+            data: [{ id: 'x', entreprise: 'Société fictive', entreprise_id: null, montant: 100, etape: 'rendez_vous', chance: 50, signature_prevue: null, raison_perte: null, rendez_vous: { date: '2027-01-20', reserve_le: '2027-01-12', annule: true } }],
           }),
         ),
       ],

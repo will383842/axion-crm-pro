@@ -25,8 +25,19 @@ final class MasquePage
 
     public static function reduire(string $html): string
     {
+        return self::analyser($html)['page'];
+    }
+
+    /**
+     * Comme `reduire`, mais dit POURQUOI la page est vide : `incomplet` = un contact réparti sur plusieurs balises
+     * (ou une coupe) subsiste : rien ne doit partir.
+     *
+     * @return array{page: string, incomplet: bool}
+     */
+    public static function analyser(string $html): array
+    {
         if (trim($html) === '') {
-            return '';
+            return ['page' => '', 'incomplet' => false];
         }
         $dom = new \DOMDocument;
         $avant = libxml_use_internal_errors(true);
@@ -74,11 +85,34 @@ final class MasquePage
         $sortie = self::masquerTexte((string) preg_replace('/>\s+</', '><', $sortie));
         $sortie = implode('', array_map(static fn (string $j): string => '<script type="application/ld+json">' . $j . '</script>', $ld)) . $sortie;
 
-        return self::finaliser(mb_strcut($sortie, 0, self::TAILLE_MAX, 'UTF-8'));
+        $sortie = mb_strcut($sortie, 0, self::TAILLE_MAX, 'UTF-8');
+        $propre = self::propre($sortie);
+
+        return ['page' => $propre ? $sortie : '', 'incomplet' => ! $propre && trim(strip_tags($sortie)) !== ''];
     }
 
-    /** Vrai si le texte ne contient ni adresse e-mail ni numéro de téléphone (ni « @ »). */
+    /**
+     * Vrai si le texte ne contient ni adresse e-mail ni numéro de téléphone (ni « @ »), tel quel ET sans balises :
+     * mots recollés (`<span>a</span>@<span>b.fr</span>`) et séparés (`06 12 34</span> <span>56 78`).
+     */
     public static function propre(string $texte): bool
+    {
+        if (! self::propreTel($texte)) {
+            return false;
+        }
+        $sansScripts = (string) preg_replace('#<script\b.*?</script>#is', '', $texte);
+        foreach (['', ' '] as $liant) {
+            $vue = html_entity_decode((string) preg_replace('/<[^>]*>/', $liant, $sansScripts), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            $vue = (string) preg_replace('/\x{00A0}/u', ' ', $vue);
+            if (! self::propreTel($vue) || preg_match('/\w\s*\[AT\]\s*\w/iu', $vue) === 1) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static function propreTel(string $texte): bool
     {
         // Les mots-clés JSON-LD (`@type`, `@context`, `@graph`, `@id`) sont la seule arobase permise.
         $sansMots = (string) preg_replace('/"@(?:type|context|graph|id)"/', '""', $texte);
@@ -119,11 +153,5 @@ final class MasquePage
         }
 
         return self::masquerTexte((string) preg_replace('/[?#].*$/s', '', $h));
-    }
-
-    /** Une coupe en plein milieu d'une balise ne laisse rien d'utile : on rend ce qui est propre, sinon vide. */
-    private static function finaliser(string $s): string
-    {
-        return self::propre($s) ? $s : '';
     }
 }

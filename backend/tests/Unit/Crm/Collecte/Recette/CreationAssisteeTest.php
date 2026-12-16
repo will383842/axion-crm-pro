@@ -127,3 +127,17 @@ test('adresse hors du site : refusée avant tout appel ; payant fermé : aucun a
     expect(fn () => caProposer())->toThrow(fn (ErreurClaude $e) => expect($e->type)->toBe(ErreurClaude::PAYANT_INACTIF));
     Http::assertNotSent(fn (Request $q): bool => $q->url() === CA_API);
 });
+
+test('B2 contact réparti sur plusieurs balises : refusé (masque_incomplet), aucun appel à Claude', function (string $contact) {
+    Http::fake([
+        'https://exemple.test/robots.txt' => Http::response('', 404),
+        'https://exemple.test/agence/1' => Http::response('<html><body><h1 class="nom">Cabinet</h1>' . $contact . '</body></html>', 200, ['Content-Type' => 'text/html']),
+        CA_API => caClaude('{}'),
+    ]);
+
+    expect(fn () => caProposer())->toThrow(fn (ErreurCreation $e) => expect($e->motif)->toBe('masque_incomplet'));
+    Http::assertNotSent(fn (Request $q): bool => $q->url() === CA_API);
+})->with([
+    'e-mail' => ['<p><span>contact</span>@<span>x.fr</span></p>'],
+    'téléphone' => ['<p><span>06 12 34</span> <span>56 78</span></p>'],
+]);

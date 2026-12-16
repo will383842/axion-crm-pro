@@ -69,7 +69,11 @@ final class CreationAssistee
         if ($lu['refus'] !== null || $lu['code'] < 200 || $lu['code'] >= 300) {
             throw new ErreurCreation('page_illisible');
         }
-        $page = MasquePage::reduire($lu['corps']);
+        $analyse = MasquePage::analyser($lu['corps']);
+        $page = $analyse['page'];
+        if ($analyse['incomplet']) {
+            throw new ErreurCreation('masque_incomplet');
+        }
         $prompt = "Tu écris une recette de collecte `recette.v2` (JSON) pour le site {$domaine}. Réponds par {\"recette\": \"<la recette en JSON, sous forme de texte>\"}.\n"
             . 'Clés : format (« recette.v2 »), site, moteur (« http »), decouverte {mode: sitemap|pagination|listes|api_json, depart, filtre_url}, '
             . "fiche {champs: {nom, telephone, email, ville, code_postal…: liste d'extracteurs css|attr|regex|jsonld|microdata}}, controle {champs_attendus, seuil_casse_pct}.\n"

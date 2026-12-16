@@ -14,7 +14,7 @@
  * inventés : inconnus ou en échec, on n'affiche rien et on le dit.
  */
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import { PageHeader, Tabs, type TabItem } from '@/components/ui';
+import { PageHeader, Tabs, TitreDansOngletContext, type TabItem } from '@/components/ui';
 import { DoublonsPage } from '@/features/doublons/DoublonsPage';
 import { PersonnesPage } from '@/features/crm-console/PersonnesPage';
 import { PropositionsPage } from '@/features/propositions/PropositionsPage';
@@ -23,7 +23,7 @@ import { ArbitragePage } from '@/features/crm-console/ArbitragePage';
 import { useConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
 import { useEstOwnerEtat } from '@/features/propositions/useEstOwner';
 import { AccesRefuse, Chargement, Erreur, Vide } from '@/features/origines/Etats';
-import { avecTotalATraiter, libelleTotalATraiter, useCompteursATraiter, type CleCompteur } from './compteurs';
+import { avecTotalATraiter, CLES_ONGLETS_A_TRAITER, libelleTotalATraiter, useCompteursATraiter, type CleCompteur } from './compteurs';
 
 export type OngletATraiter = 'doublons' | 'personnes' | 'propositions' | 'effacements' | 'arbitrage';
 
@@ -56,12 +56,17 @@ export function ATraiterPage() {
   });
 
   const total = lus?.a_traiter;
+  // Un compteur illisible (`null`) ne vaut pas 0 : le total est alors partiel, et « Rien à traiter » serait faux.
+  const illisibles = lus === undefined ? [] : CLES_ONGLETS_A_TRAITER.filter((c) => lus[c] === null);
+  const partiel = illisibles.length > 0;
   let resume: string;
   if (!consoleOuverte) resume = 'Les chiffres ne sont pas affichés tant que la console n’est pas ouverte.';
   else if (compteurs.isPending) resume = 'Lecture des chiffres…';
   else if (compteurs.isError) resume = 'Les chiffres n’ont pas pu être lus pour le moment.';
   else if (typeof total !== 'number') resume = 'Les chiffres ne sont pas disponibles pour le moment.';
-  else if (total === 0) resume = 'Rien à traiter pour le moment.';
+  else if (partiel) {
+    resume = `Un compteur n’a pas pu être lu : ${total === 0 ? 'rien dans les files lues' : `${libelleTotalATraiter(total)} au moins`}, la pastille du menu est partielle.`;
+  } else if (total === 0) resume = 'Rien à traiter pour le moment.';
   else resume = `${libelleTotalATraiter(total)}.`;
 
   return (
@@ -75,7 +80,12 @@ export function ATraiterPage() {
           <Erreur onRetry={() => void compteurs.refetch()} />
         </div>
       ) : null}
-      {consoleOuverte && !compteurs.isPending && !compteurs.isError && total === 0 ? (
+      {consoleOuverte && !compteurs.isPending && !compteurs.isError && partiel ? (
+        <div role="alert" data-compteur-illisible className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
+          Un compteur n’a pas pu être lu, donc la pastille du menu est partielle. Les onglets restent ouverts : vérifiez-les un par un.
+        </div>
+      ) : null}
+      {consoleOuverte && !compteurs.isPending && !compteurs.isError && !partiel && total === 0 ? (
         <div className="mb-4">
           <Vide titre="Rien à traiter" description="Aucun doublon, aucune proposition ni aucune demande n’attend. Les onglets restent ouverts si vous voulez tout revoir." />
         </div>
@@ -89,6 +99,7 @@ export function ATraiterPage() {
         className="mb-4"
       />
 
+      <TitreDansOngletContext.Provider value>
       <div role="tabpanel" aria-label={ONGLETS_A_TRAITER.find((o) => o.id === onglet)?.label}>
         {onglet === 'doublons' ? <DoublonsPage /> : null}
         {onglet === 'personnes' ? <PersonnesPage /> : null}
@@ -106,6 +117,7 @@ export function ATraiterPage() {
           )
         ) : null}
       </div>
+      </TitreDansOngletContext.Provider>
     </div>
   );
 }

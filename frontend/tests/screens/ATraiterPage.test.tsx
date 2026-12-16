@@ -12,7 +12,11 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http } from 'msw';
 
-vi.mock('@/features/doublons/DoublonsPage', () => ({ DoublonsPage: () => <p>[écran des doublons]</p> }));
+vi.mock('@/features/doublons/DoublonsPage', async () => {
+  // Comme le vrai écran : il monte un `PageHeader` (donc un titre).
+  const { PageHeader } = await import('@/components/ui');
+  return { DoublonsPage: () => (<><PageHeader title="Doublons à vérifier" /><p>[écran des doublons]</p></>) };
+});
 vi.mock('@/features/crm-console/PersonnesPage', () => ({ PersonnesPage: () => <p>[écran des personnes]</p> }));
 vi.mock('@/features/propositions/PropositionsPage', () => ({ PropositionsPage: () => <p>[écran des propositions]</p> }));
 vi.mock('@/features/rgpd/EffacementsDemandesPage', () => ({ EffacementsDemandesPage: () => <p>[écran des effacements]</p> }));
@@ -83,6 +87,28 @@ describe('À traiter — les cinq états', () => {
     });
     expect(await screen.findByText(/réservées au propriétaire/)).toBeInTheDocument();
     expect(screen.queryByText('[écran des propositions]')).toBeNull();
+  });
+});
+
+describe('À traiter — compteur illisible et titres', () => {
+  it('COMPTEUR NULL : pas de « Rien à traiter », on dit que la pastille est partielle', async () => {
+    await monter({ handlers: [getJson('/crm/a-traiter/compteurs', { doublons: 0, a_rattacher: null, propositions: 0, demandes_rgpd: 0 }), getJson('/auth/me', OWNER)] });
+    expect(await screen.findByText(/Un compteur n’a pas pu être lu : rien dans les files lues, la pastille du menu est partielle\./)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('la pastille du menu est partielle');
+    expect(screen.queryByText('Rien à traiter')).toBeNull();
+    expect(screen.queryByText('Rien à traiter pour le moment.')).toBeNull();
+  });
+
+  it('COMPTEUR NULL avec des éléments : le total est donné « au moins »', async () => {
+    await monter({ handlers: [getJson('/crm/a-traiter/compteurs', { doublons: 5, a_rattacher: null, propositions: 0, demandes_rgpd: 0 }), getJson('/auth/me', OWNER)] });
+    expect(await screen.findByText(/5 éléments à traiter au moins, la pastille du menu est partielle/)).toBeInTheDocument();
+  });
+
+  it('UN SEUL h1 : « À traiter » ; le titre de l’écran monté passe en h2', async () => {
+    await monter();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Doublons à vérifier' })).toBeInTheDocument();
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('À traiter');
   });
 });
 

@@ -5,6 +5,7 @@ namespace App\Envoi\Campagnes;
 use App\Crm\Campagnes\GardeConsoleClient;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\Emails\QualificationEmail;
+use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Origines\RequetesOrigines;
@@ -39,7 +40,7 @@ final class SelectionDestinataires
     public const DELAI_SQL_MS = 3000;
 
     public const MOTIFS = ['opposition', 'rgpd_en_cours', 'presse', 'client_console', 'deja_en_sequence', 'doublon',
-        'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', 'hors_reseau'];
+        'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', 'ne_pas_demarcher', 'hors_reseau'];
 
     public const PRIORITE = ['opposition', 'rgpd_en_cours', 'presse', 'client_console', 'deja_en_sequence', 'doublon']; // ordre strict
 
@@ -265,6 +266,12 @@ final class SelectionDestinataires
             }
             if (($u['siren_oppose'] ?? false) || ($ex['entreprise_opposee'][$u['entreprise_id'] ?? 0] ?? false)) {
                 $this->compter($compteurs, 'opposition');
+
+                continue;
+            }
+            // V2-39 : entreprise à ne pas démarcher (liste reçue), quelle que soit l'adresse. Après l'opposition, avant la presse.
+            if (isset($u['siren']) && isset($ex['ne_pas_demarcher'][trim((string) $u['siren'])])) {
+                $this->compter($compteurs, 'ne_pas_demarcher');
 
                 continue;
             }
@@ -609,6 +616,11 @@ final class SelectionDestinataires
                 }
             }
             $console = $normalisees === [] ? [] : GardeConsoleClient::exclues($ws, $normalisees);
+            // V2-39 : entreprises à ne pas démarcher, par SIREN (candidats et fiches), UNE lecture pour le lot.
+            $nePasDemarcher = NePasDemarcher::exclues($ws, array_values(array_merge(
+                array_map(static fn (array $c): string => (string) ($c['siren'] ?? ''), array_values($candidats)),
+                array_map(static fn (mixed $s): string => (string) $s, array_values($sirens)),
+            )));
 
             $seqContacts = $this->inscrits('contact_id', $ws, $contacts, 'bigint');
             $seqEmpreintes = $this->inscrits('empreinte_adresse', $ws, $empreintes, 'text');
@@ -633,7 +645,7 @@ final class SelectionDestinataires
             throw SelectionRefusee::lectureOppositionImpossible($e);
         }
 
-        return ['opposee' => $opposee, 'entreprise_opposee' => $entrepriseOpposee, 'rgpd' => $rgpd, 'console' => $console,
+        return ['opposee' => $opposee, 'entreprise_opposee' => $entrepriseOpposee, 'rgpd' => $rgpd, 'console' => $console, 'ne_pas_demarcher' => $nePasDemarcher,
             'seq_contacts' => $seqContacts, 'seq_empreintes' => $seqEmpreintes, 'seq_entreprises' => $seqEntreprises,
             'repli_passe' => $replisPasses, 'partagees' => $partagees];
     }

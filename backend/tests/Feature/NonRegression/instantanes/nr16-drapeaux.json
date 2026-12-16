@@ -43,6 +43,7 @@
     "CRM_INGEST_PERSONNES_ENABLED": "false",
     "CRM_INGEST_REPLAY_STORE": "'redis'",
     "CRM_JOURNAUX_IP_CLE": "''",
+    "CRM_NE_PAS_DEMARCHER_ENABLED": "false",
     "CRM_OPT_OUT_PHONE_HMAC_KEY": "''",
     "CRM_OUTBOUND_BATCH": "100",
     "CRM_OUTBOUND_ENABLED": "false",

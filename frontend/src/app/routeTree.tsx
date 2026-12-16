@@ -46,6 +46,8 @@ import { PasEncoreLivrePage } from '@/features/misc/PasEncoreLivrePage';
 import { CollectesListePage } from '@/features/collectes/CollectesListePage';
 import { CollecteAssistantPage } from '@/features/collectes/CollecteAssistantPage';
 import { CollecteDetailPage } from '@/features/collectes/CollecteDetailPage';
+import { CollecteVueEnsemblePage } from '@/features/collecte/CollecteVueEnsemblePage';
+import { CollecteSystemePage } from '@/features/collecte/CollecteSystemePage';
 // Sprint Pipeline 360° — Tags Manager + Audiences
 import { TagsManagerPage } from '@/features/tags/TagsManagerPage';
 import { AudiencesListPage } from '@/features/audiences/AudiencesListPage';
@@ -199,7 +201,18 @@ const journalistsRoute = createRoute({ getParentRoute: () => layoutRoute, path: 
 const journalistDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/journalists/$journalistId', component: JournalistDetailPage });
 const envoisPresseRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/presse/envois', component: EnvoisPressePage });
 const coverageRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/coverage', component: CoveragePage });
-const scraperRunsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/scraper-runs', component: ScraperRunsPage });
+// V1-34 — l'écran « Passages » absorbe l'ancien `/scraper-runs` (qui redirige, mêmes données).
+const collecteVueEnsembleRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collecte', component: CollecteVueEnsemblePage });
+const collecteSystemeRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collecte/systemes/$cle', component: CollecteSystemePage });
+const collectePassagesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collecte/passages', component: ScraperRunsPage });
+const scraperRunsRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: '/scraper-runs',
+  beforeLoad: () => {
+    // eslint-disable-next-line @typescript-eslint/only-throw-error
+    throw redirect({ to: '/collecte/passages', replace: true });
+  },
+});
 const llmRouterRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/llm/router', component: LlmRouterPage });
 const proxyProvidersRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/llm/proxy-providers', component: ProxyProvidersPage });
 const rotationsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/llm/rotations', component: RotationsPage });
@@ -481,6 +494,9 @@ export const routeTree = rootRoute.addChildren([
     journalistDetailRoute,
     coverageRoute,
     scraperRunsRoute,
+    collecteVueEnsembleRoute,
+    collecteSystemeRoute,
+    collectePassagesRoute,
     llmRouterRoute,
     proxyProvidersRoute,
     rotationsRoute,

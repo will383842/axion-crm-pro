@@ -262,8 +262,9 @@ const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
   ['/federations', 'Fédérations et ordres'],
   ['/evenements', 'Événements'],
   ['/collectes', 'Collectes d’entreprises'],
+  ['/collecte', 'Vue d’ensemble'],
+  ['/collecte/passages', 'Passages'],
   ['/coverage', 'Carte de France'],
-  ['/scraper-runs', 'Passages'],
   ['/audiences', 'Segments'],
   ['/listes', 'Listes'],
   ['/settings', 'Paramètres'],
@@ -297,7 +298,8 @@ const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
 // Filet modifié : pourquoi — V1-28 menu intermédiaire : sections ouvertes ensemble, icônes distinctes, libellés renommés,
 // section Envoi retirée. Empreintes recalées après comparaison du HTML rendu main / branche (seuls changements : libellés, sections
 // ouvertes ensemble, icônes distinctes, Presse et Réseaux regroupés, Roumanie retirée, entrées renommées/réordonnées).
-const EMPREINTE_BARRE = 'dd6734f0c25466f289e4ceb8ef99be6292d1aa8875dd265f1aed0e17b875c7a0';
+const EMPREINTE_BARRE = 'ae91fc7fb3077468a2a1d4fffe48dc209007a9afecd5d66bc9258b33e164fac5';
+// Filet modifié : pourquoi — V1-32/34 : « Vue d’ensemble » et « Passages » (ex-/scraper-runs) entrent dans « Collecte ». Voulu.
 // Filet modifié : pourquoi — V1-29 : le bouton du téléphone devient « Menu » (icône + mot, cible de 44 px) au lieu d'une icône seule.
 // Seul changement du HTML de l'en-tête ; rien n'y touche à Envoi.
 const EMPREINTE_EN_TETE = '5a165ed65e73b212d5ffb0f546349c08da34edd2bd00de78f96da55f6e781f2c';
@@ -344,7 +346,7 @@ const MENU_CONSOLE_OUVERTE: ReadonlyArray<readonly [string, string]> = [
   ['/origines', 'D’où viennent les contacts'],
   ...MENU_D_AUJOURD_HUI.slice(5),
 ];
-const EMPREINTE_BARRE_CONSOLE_OUVERTE = '39661471713bd9c932eefbe79ffee3e5ab6ebf0497ab3490fa151603cb476f97';
+const EMPREINTE_BARRE_CONSOLE_OUVERTE = '37bca0a342b5cc0f86140b4f08d512c2ff2910542d5707542afd52ff62a7c56a';
 
 describe('Sans Envoi, console ouverte — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
   it('mêmes entrées, même ordre, mêmes libellés ; même HTML de la barre et de l’en-tête', async () => {

@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\Auth\MagicLinkController;
 use App\Http\Controllers\Api\Auth\PasswordChangeController;
 use App\Http\Controllers\Api\Auth\PasswordResetController;
 use App\Http\Controllers\Api\Auth\TwoFactorController;
+use App\Http\Controllers\Api\CollecteController;
 use App\Http\Controllers\Api\CompaniesController;
 use App\Http\Controllers\Api\CompanyRelationController;
 use App\Http\Controllers\Api\CompanyTachesController;
@@ -525,6 +526,12 @@ Route::prefix('v1')->group(function () {
             ->middleware(['throttle:scraper-launch', 'permission:scraping.run']);
         Route::get('/campaigns/{campaign}/stats', [ScrapingCampaignsController::class, 'stats'])
             ->middleware('throttle:scraper-list')->middleware('permission:companies.view');
+
+        // --- V1-27 : systèmes de collecte (registre) et leurs passages — lecture seule, droit « scraping.run » ---
+        Route::get('/collecte/systemes', [CollecteController::class, 'systemes'])
+            ->middleware(['throttle:scraper-list', 'permission:scraping.run']);
+        Route::get('/collecte/systemes/{cle}/passages', [CollecteController::class, 'passages'])
+            ->middleware(['throttle:scraper-list', 'permission:scraping.run']);
 
         // --- Collectes (DM0-COL) : alias de /campaigns, même contrôleur, mêmes droits ----
         Route::get('/collectes', [ScrapingCampaignsController::class, 'index'])

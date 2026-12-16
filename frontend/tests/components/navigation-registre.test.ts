@@ -47,7 +47,7 @@ describe('V1-28 — le registre du menu', () => {
     const menu = construireMenu({ ...OUVERT, linkedin: true, owner: true });
     const label = (to: string) => menu.flatMap((s) => s.items).find((i) => i.to === to)?.label;
     expect(label('/')).toBe('Accueil');
-    expect(label('/scraper-runs')).toBe('Passages');
+    expect(label('/collecte/passages')).toBe('Passages'); // V1-34 : ex-/scraper-runs (qui redirige)
     expect(label('/collectes')).toBe('Collectes d’entreprises');
     expect(label('/presse/envois')).toBe('Envois et retombées');
     expect(label('/audiences')).toBe('Segments');

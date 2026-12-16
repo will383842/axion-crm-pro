@@ -26,6 +26,8 @@
     "GET /api/v1/campaigns/{campaign} | api,auth,first-login,permission,throttle,workspace",
     "GET /api/v1/campaigns/{campaign}/stats | api,auth,first-login,permission,throttle,workspace",
     "GET /api/v1/cold-email{any?} | api,auth,first-login,workspace",
+    "GET /api/v1/collecte/systemes | api,auth,first-login,permission,throttle,workspace",
+    "GET /api/v1/collecte/systemes/{cle}/passages | api,auth,first-login,permission,throttle,workspace",
     "GET /api/v1/collectes | api,auth,first-login,permission,throttle,workspace",
     "GET /api/v1/collectes/{campaign} | api,auth,first-login,permission,throttle,workspace",
     "GET /api/v1/collectes/{campaign}/stats | api,auth,first-login,permission,throttle,workspace",

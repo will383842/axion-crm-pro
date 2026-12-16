@@ -17,6 +17,8 @@ import {
   TableScroll,
 } from '@/components/ui';
 import { api } from '@/lib/api';
+import { RESERVE_AU_PROPRIETAIRE } from '@/lib/permissions';
+import { useDroits } from '@/features/origines/droits';
 import { toast } from 'sonner';
 
 type RgpdType = 'access' | 'portability' | 'erasure' | 'rectification' | 'opposition';
@@ -98,6 +100,8 @@ function telecharger(nom: string, contenu: string, type: string): void {
 
 export function RgpdRequestsPage() {
   const qc = useQueryClient();
+  // V1-29 — agir sur une demande (créer, traiter) = droit rgpd.handle, propriétaire seul : le geste reste visible, grisé, avec sa raison.
+  const peutTraiter = useDroits().traiter;
   const [typeFilter, setTypeFilter] = useState<RgpdType | 'all'>('all');
   const [newOpen, setNewOpen] = useState(false);
   const [processOpen, setProcessOpen] = useState<RgpdRequest | null>(null);
@@ -206,10 +210,13 @@ export function RgpdRequestsPage() {
             <Button
               variant="primary"
               iconLeft={<FilePlus2 className="h-3.5 w-3.5" />}
+              disabled={!peutTraiter}
+              title={peutTraiter ? undefined : RESERVE_AU_PROPRIETAIRE}
               onClick={() => setNewOpen(true)}
             >
               Nouvelle requête
             </Button>
+            {!peutTraiter && <span className="self-center text-xs text-slate-600">{RESERVE_AU_PROPRIETAIRE}</span>}
           </>
         }
       />
@@ -238,6 +245,8 @@ export function RgpdRequestsPage() {
             <Button
               variant="primary"
               iconLeft={<FilePlus2 className="h-3.5 w-3.5" />}
+              disabled={!peutTraiter}
+              title={peutTraiter ? undefined : RESERVE_AU_PROPRIETAIRE}
               onClick={() => setNewOpen(true)}
             >
               Créer une requête
@@ -295,13 +304,18 @@ export function RgpdRequestsPage() {
                 </div>
                 <div role="cell" className="text-right">
                   {r.status === 'pending' ? (
+                    <>
                     <Button
                       variant="primary"
                       size="sm"
+                      disabled={!peutTraiter}
+                      title={peutTraiter ? undefined : RESERVE_AU_PROPRIETAIRE}
                       onClick={() => setProcessOpen(r)}
                     >
                       Traiter
                     </Button>
+                    {!peutTraiter && <span className="mt-1 block text-xs text-slate-600">{RESERVE_AU_PROPRIETAIRE}</span>}
+                    </>
                   ) : (
                     <span className="text-xs text-slate-400">—</span>
                   )}

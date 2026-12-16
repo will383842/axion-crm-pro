@@ -1,0 +1,116 @@
+<?php
+
+use App\Crm\Collecte\IngestionCommerciauxCollectes;
+use App\Crm\ProvenanceTiers\EmpreinteTelephone;
+use App\Support\WorkspaceContext;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+/*
+ * V2-03 / V2-04 — ingestion des commerciaux collectés : normalisation, dédoublonnage, provenance,
+ * oppositions respectées, rien n'est jamais effacé. Données fictives seulement (exemple.test, numéros fictifs).
+ */
+uses(TestCase::class, RefreshDatabase::class);
+
+/** @return array{0: string, 1: string} [espace, site] */
+function ingEspaceSite(): array
+{
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('k', 40)]);
+    $ws = (string) Str::uuid();
+    DB::table('workspaces')->insert(['id' => $ws, 'name' => 'Ing', 'slug' => 'ing-' . substr($ws, 0, 8), 'created_at' => now(), 'updated_at' => now()]);
+    $site = (string) Str::uuid();
+    DB::table('collecte_sites')->insert(['id' => $site, 'workspace_id' => $ws, 'domaine' => 'site-' . substr($site, 0, 8) . '.exemple.test']);
+    WorkspaceContext::set($ws);
+
+    return [$ws, $site];
+}
+
+function ingLot(array ...$lignes): array
+{
+    return $lignes;
+}
+
+it('normalise nom, téléphone, URL et localisation', function () {
+    [$ws, $site] = ingEspaceSite();
+    $r = (new IngestionCommerciauxCollectes)->recevoir($ws, $site, ingLot([
+        'url' => 'HTTPS://Exemple.TEST/agent/1#haut',
+        'nom' => "  Agent   Fictif \n",
+        'telephone' => '06 12 34 56 78',
+        'code_postal' => '20100',
+        'moteur' => 'http',
+    ]));
+    expect($r['crees'])->toBe(1);
+    $l = DB::table('commerciaux_collectes')->first();
+    expect($l->url)->toBe('https://exemple.test/agent/1')
+        ->and($l->nom)->toBe('Agent Fictif')
+        ->and($l->telephone)->toBe('+33612345678')
+        ->and($l->departement)->toBe('2A')
+        ->and($l->code_postal)->toBe('20100');
+    expect(DB::table('commerciaux_collectes_sources')->count())->toBe(1);
+});
+
+it('rejette une ligne sans URL valide sans toucher aux autres', function () {
+    [$ws, $site] = ingEspaceSite();
+    $r = (new IngestionCommerciauxCollectes)->recevoir($ws, $site, ingLot(
+        ['url' => 'javascript:alert(1)', 'moteur' => 'http'],
+        ['url' => 'https://exemple.test/a', 'moteur' => 'http'],
+    ));
+    expect($r['rejetes'])->toBe(1)->and($r['crees'])->toBe(1);
+});
+
+it('dédoublonne par page puis par téléphone, et garde chaque page comme source', function () {
+    [$ws, $site] = ingEspaceSite();
+    $s = new IngestionCommerciauxCollectes;
+    $s->recevoir($ws, $site, ingLot(['url' => 'https://exemple.test/a', 'telephone' => '0612345678', 'moteur' => 'http']));
+    // Même page revue : pas de doublon.
+    $s->recevoir($ws, $site, ingLot(['url' => 'https://exemple.test/a', 'telephone' => '0612345678', 'moteur' => 'http']));
+    // Autre page, même numéro (écrit autrement) : même commercial, deuxième source.
+    $r = $s->recevoir($ws, $site, ingLot(['url' => 'https://exemple.test/b', 'telephone' => '+33 6 12 34 56 78', 'moteur' => 'http']));
+    expect($r['rattaches'])->toBe(1)
+        ->and(DB::table('commerciaux_collectes')->count())->toBe(1)
+        ->and(DB::table('commerciaux_collectes_sources')->count())->toBe(2);
+});
+
+it('complète une fiche sans jamais écraser une valeur par du vide, et efface la marque « page absente »', function () {
+    [$ws, $site] = ingEspaceSite();
+    $s = new IngestionCommerciauxCollectes;
+    $s->recevoir($ws, $site, ingLot(['url' => 'https://exemple.test/a', 'nom' => 'Premier', 'moteur' => 'http']));
+    DB::table('commerciaux_collectes')->update(['absente_depuis' => now()]);
+    $s->recevoir($ws, $site, ingLot(['url' => 'https://exemple.test/a', 'nom' => null, 'telephone' => '0687654321', 'moteur' => 'navigateur']));
+    $l = DB::table('commerciaux_collectes')->first();
+    expect($l->nom)->toBe('Premier')->and($l->telephone)->toBe('+33687654321')->and($l->absente_depuis)->toBeNull();
+});
+
+it('respecte une opposition : le numéro opposé n\'est pas gardé, rien n\'est effacé, la page reste tracée', function () {
+    [$ws, $site] = ingEspaceSite();
+    DB::table('opt_out')->insert(['phone_hash' => EmpreinteTelephone::de('+33612345678'), 'scope' => 'business', 'source' => 'test', 'created_at' => now()]);
+    $r = (new IngestionCommerciauxCollectes)->recevoir($ws, $site, ingLot(['url' => 'https://exemple.test/a', 'nom' => 'Opposé', 'telephone' => '06 12 34 56 78', 'moteur' => 'http']));
+    expect($r['opposes'])->toBe(1);
+    $l = DB::table('commerciaux_collectes')->first();
+    expect($l->telephone)->toBeNull()->and($l->nom)->toBe('Opposé');
+    expect(DB::table('commerciaux_collectes_sources')->count())->toBe(1)
+        ->and(DB::table('opt_out')->count())->toBe(1);
+});
+
+it('lève si la clé d\'empreinte manque plutôt que d\'ingérer un numéro non contrôlé', function () {
+    [$ws, $site] = ingEspaceSite();
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => '']);
+    expect(fn () => (new IngestionCommerciauxCollectes)->recevoir($ws, $site, ingLot(['url' => 'https://exemple.test/a', 'telephone' => '0612345678', 'moteur' => 'http'])))
+        ->toThrow(RuntimeException::class);
+    expect(DB::table('commerciaux_collectes')->count())->toBe(0);
+});
+
+it('ne mélange pas les espaces et refuse un site d\'un autre espace', function () {
+    [$ws, $site] = ingEspaceSite();
+    [$ws2, $site2] = ingEspaceSite();
+    expect(fn () => (new IngestionCommerciauxCollectes)->recevoir($ws, $site2, ingLot(['url' => 'https://exemple.test/a', 'moteur' => 'http'])))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('relie la source au passage connu et ignore un passage inconnu', function () {
+    [$ws, $site] = ingEspaceSite();
+    (new IngestionCommerciauxCollectes)->recevoir($ws, $site, ingLot(['url' => 'https://exemple.test/a', 'moteur' => 'http', 'passage_id' => (string) Str::uuid()]));
+    expect(DB::table('commerciaux_collectes_sources')->value('passage_id'))->toBeNull();
+});

@@ -49,6 +49,18 @@ final class NormaliseurTelephone
         return self::nationalValide($chiffres);
     }
 
+    /** Forme internationale « +33… » (ou indicatif d'outre-mer) du numéro normalisé, ou null si invalide. */
+    public static function internationale(?string $brut): ?string
+    {
+        $national = self::normaliser($brut);
+        if ($national === null) {
+            return null;
+        }
+        $indicatif = self::indicatifsPossibles($national)[0] ?? '33';
+
+        return '+' . $indicatif . substr($national, 1);
+    }
+
     /** Empreinte HMAC du numéro normalisé (identique à `EmpreinteTelephone::de()`), ou null si invalide. */
     public static function empreinte(?string $brut): ?string
     {

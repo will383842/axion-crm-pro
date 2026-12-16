@@ -155,8 +155,28 @@ test('contrôle et classement fermés ; recette trop grosse refusée', function 
         ->and($avec('classement', ['secteur' => 'immobilier']))->toBe([])
         ->and($avec('classement', ['perso' => 'x']))->toContain('cle_inconnue')
         ->and($avec('classement', ['secteur' => 'inconnu']))->toContain('secteur_inconnu')
-        ->and($avec('classement', ['cible' => 'b2c']))->toContain('cible_sans_liste')
+        ->and($avec('classement', ['cible' => 'b2c']))->toBe([])
         ->and(codes(avecChamp('nom', array_fill(0, 8, ['css' => str_repeat('a', 5000)]))))->toContain('recette_trop_grosse');
+});
+
+test('classement : cible = liste fermée stricte, réseau = texte non vide de 120 caractères au plus', function () {
+    $avec = function (array $classement): array {
+        $r = recetteFictive();
+        $r['classement'] = $classement;
+
+        return codes($r);
+    };
+    foreach (['b2b', 'b2c', 'mixte', 'inconnue'] as $cible) {
+        expect($avec(['cible' => $cible]))->toBe([]);
+    }
+    foreach (['reseau', 'B2C', ['b2c'], null, 1] as $cible) {
+        expect($avec(['cible' => $cible]))->toContain('cible_inconnue');
+    }
+    expect($avec(['secteur' => 'immobilier', 'cible' => 'b2c', 'reseau' => 'Reseau Exemple']))->toBe([])
+        ->and($avec(['reseau' => str_repeat('a', 120)]))->toBe([]);
+    foreach (['', '   ', str_repeat('a', 121), ['x']] as $reseau) {
+        expect($avec(['reseau' => $reseau]))->toContain('reseau_invalide');
+    }
 });
 
 test('étapes bornées : 10 au plus, max obligatoire sur les répétitions, si_present booléen', function () {

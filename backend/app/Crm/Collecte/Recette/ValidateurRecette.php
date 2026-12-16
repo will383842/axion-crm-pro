@@ -77,13 +77,15 @@ final class ValidateurRecette
 
             return;
         }
-        $this->cles($c, ['secteur', 'cible'], 'classement');
+        $this->cles($c, ['secteur', 'cible', 'reseau'], 'classement');
         if (array_key_exists('secteur', $c) && ! (is_string($c['secteur']) && array_key_exists($c['secteur'], Taxonomy::SECTEURS))) {
             $this->refuser('classement.secteur', 'secteur_inconnu', 'Secteur hors liste fermée.');
         }
-        // Aucune liste fermée de « cible » n'existe dans Taxonomy : refusée tant qu'elle n'est pas écrite.
-        if (array_key_exists('cible', $c)) {
-            $this->refuser('classement.cible', 'cible_sans_liste', 'La cible n’a pas encore de liste fermée : elle n’est pas acceptée.');
+        if (array_key_exists('cible', $c) && ! (is_string($c['cible']) && in_array($c['cible'], Taxonomy::CIBLES_CLIENTELE, true))) {
+            $this->refuser('classement.cible', 'cible_inconnue', 'Cible hors liste fermée (b2b, b2c, mixte, inconnue).');
+        }
+        if (array_key_exists('reseau', $c) && ! (is_string($c['reseau']) && trim($c['reseau']) !== '' && mb_strlen($c['reseau']) <= 120)) {
+            $this->refuser('classement.reseau', 'reseau_invalide', 'Réseau : texte non vide de 120 caractères au plus.');
         }
     }
 

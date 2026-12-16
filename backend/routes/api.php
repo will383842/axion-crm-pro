@@ -160,12 +160,12 @@ Route::prefix('v1')->group(function () {
         // essai (opérateur) : scraping.run ; dépense Claude : llm.view_usage.
         Route::get('/collecte/depense-claude', [CollecteSitesController::class, 'depenseClaude'])->middleware('permission:llm.view_usage');
         Route::get('/collecte/sites', [CollecteSitesController::class, 'index'])->middleware('permission:companies.view');
-        Route::post('/collecte/sites', [CollecteSitesController::class, 'store'])->middleware('permission:scraping.config');
+        Route::post('/collecte/sites', [CollecteSitesController::class, 'store'])->middleware(['throttle:scraper-launch', 'permission:scraping.config']);
         Route::get('/collecte/sites/{site}', [CollecteSitesController::class, 'show'])->whereUuid('site')->middleware('permission:companies.view');
         Route::put('/collecte/sites/{site}/reglages', [CollecteSitesController::class, 'reglages'])->whereUuid('site')->middleware('permission:scraping.config');
         Route::post('/collecte/sites/{site}/archiver', [CollecteSitesController::class, 'archiver'])->whereUuid('site')->middleware('permission:scraping.config');
         Route::get('/collecte/sites/{site}/passages', [CollecteSitesController::class, 'passages'])->whereUuid('site')->middleware('permission:companies.view');
-        Route::post('/collecte/sites/{site}/passages', [CollecteSitesController::class, 'lancer'])->whereUuid('site')->middleware('permission:scraping.run');
+        Route::post('/collecte/sites/{site}/passages', [CollecteSitesController::class, 'lancer'])->whereUuid('site')->middleware(['throttle:scraper-launch', 'permission:scraping.run']);
 
         // Workspace + users
         Route::get('/workspace', [WorkspaceController::class, 'show']);

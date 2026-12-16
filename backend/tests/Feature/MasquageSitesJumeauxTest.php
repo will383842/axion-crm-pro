@@ -589,6 +589,8 @@ test('BALAYAGE : aucune route GET de l API ne sert une coordonnee en clair a un 
         'contactId' => $this->contactId,
         // R03 : domaines et serveurs d'envoi (identifiant numérique de l'infrastructure, lecture seule, aucune coordonnée de contact).
         'id' => 1,
+        // V1-42 : sites de collecte (réglages et passages d'un site ; aucune coordonnée de contact). Identifiant inconnu : 404, route jouée.
+        'site' => '00000000-0000-4000-8000-000000000042',
     ];
 
     $cibles = [];

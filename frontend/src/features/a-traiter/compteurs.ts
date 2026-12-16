@@ -22,7 +22,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 
-export type CleCompteur = 'doublons' | 'a_rattacher' | 'propositions' | 'taches_en_retard' | 'demandes_rgpd';
+export type CleCompteur = 'doublons' | 'a_rattacher' | 'propositions' | 'taches_en_retard' | 'demandes_rgpd' | 'a_traiter';
 
 /**
  * `relances` est ABSENT (`undefined`) quand le serveur ne l'envoie pas (image
@@ -41,6 +41,8 @@ export type CompteursATraiter = Record<'doublons' | 'a_rattacher', number | null
    * hors du total « À traiter » du CRM.
    */
   demandes_rgpd?: number | null;
+  /** V1-30 : somme des quatre files de l'écran « À traiter » (calculée ici, jamais envoyée par le serveur). */
+  a_traiter?: number | null;
 };
 
 /**
@@ -48,6 +50,12 @@ export type CompteursATraiter = Record<'doublons' | 'a_rattacher', number | null
  * (réponses, alertes…) n'y entre : elles ont leur propre pastille, côté Envoi.
  */
 export const CLES_A_TRAITER_CRM: ReadonlyArray<CleCompteur> = ['doublons', 'a_rattacher', 'propositions', 'taches_en_retard'];
+
+/**
+ * V1-30 — les quatre files qui portent un chiffre dans l'écran « À traiter » (l'onglet « Personnes » est une
+ * liste, il n'a pas de file). La pastille du menu en est la somme.
+ */
+export const CLES_ONGLETS_A_TRAITER: ReadonlyArray<CleCompteur> = ['doublons', 'a_rattacher', 'propositions', 'demandes_rgpd'];
 
 export const COMPTEURS_A_TRAITER_KEY = ['crm', 'a-traiter', 'compteurs'] as const;
 
@@ -115,6 +123,7 @@ export const LIBELLES_COMPTEUR: Record<CleCompteur, (n: number) => string> = {
   propositions: (n) => (n === 1 ? '1 proposition à valider' : `${formaterNombre(n)} propositions à valider`),
   taches_en_retard: (n) => (n === 1 ? '1 tâche en retard' : `${formaterNombre(n)} tâches en retard`),
   demandes_rgpd: (n) => (n === 1 ? '1 demande d’effacement à traiter' : `${formaterNombre(n)} demandes d’effacement à traiter`),
+  a_traiter: (n) => (n === 1 ? '1 élément à traiter' : `${formaterNombre(n)} éléments à traiter`),
 };
 
 /**
@@ -144,4 +153,10 @@ export function libelleTotalATraiter(n: number): string {
 /** Total « À traiter » du CRM : doublons + personnes à rattacher + propositions + tâches en retard. */
 export function totalATraiterCrm(compteurs: CompteursATraiter | undefined): number | null {
   return totalDesCompteurs(compteurs, CLES_A_TRAITER_CRM);
+}
+
+/** Ajoute le total de l'écran « À traiter » (`a_traiter`) aux compteurs lus ; `null` si aucun n'est connu. */
+export function avecTotalATraiter(compteurs: CompteursATraiter | undefined): CompteursATraiter | undefined {
+  if (compteurs === undefined) return undefined;
+  return { ...compteurs, a_traiter: totalDesCompteurs(compteurs, CLES_ONGLETS_A_TRAITER) };
 }

@@ -15,6 +15,8 @@ export type FileReponses = 'a_traiter' | 'a_rattacher' | 'traitees';
 export interface ListeReponses {
   data: ReponseResume[];
   par_file: Record<FileReponses, number>;
+  /** Décompte par classe dans la file demandée (indépendant du filtre « classement »). */
+  par_classement?: Partial<Record<ClassementReponse, number>>;
 }
 
 export interface DetailReponse {

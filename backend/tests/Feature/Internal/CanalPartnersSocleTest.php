@@ -616,6 +616,8 @@ test('le contrôle de démarrage est enregistré parmi les fournisseurs', functi
 
 // ─── Aucune lecture par une route ────────────────────────────────────────
 
+// Filet modifié : pourquoi — V2-21 ajoute la route métier `reseau-apporteur-synchro` (ADR V2-18) ; la liste des routes Partners
+// reste FERMÉE (ping + les réceptions signées), chacune en POST, limiteur dédié puis vérificateur.
 test('les routes sous partners sont connues : le ping et deux réceptions signées, en POST, limiteur dédié puis vérificateur', function () {
     $routes = collect(Route::getRoutes()->getRoutes())
         ->filter(fn ($route) => str_contains($route->uri(), 'partners'))

@@ -34,7 +34,8 @@ import { Breadcrumbs, type Crumb } from '@/components/ui';
 const LABELS: Record<string, string> = {
   // Lot 2 UX (02/10/2026) — mêmes mots que la barre latérale, partout.
   '/': 'Accueil',
-  // À traiter
+  // À traiter (V1-30 : un écran à onglets ; les anciennes adresses redirigent mais gardent leur mot)
+  '/a-traiter': 'À traiter',
   '/doublons': 'Doublons à vérifier',
   '/console/arbitrage': 'Personnes à rattacher',
   '/console/propositions': 'Propositions à valider',
@@ -46,6 +47,7 @@ const LABELS: Record<string, string> = {
   '/console/vivier': 'Candidats',
   // Presse
   '/media': 'Médias',
+  '/medias': 'Médias',
   '/journalists': 'Journalistes',
   '/presse/envois': 'Envois et retombées',
   // Réseaux
@@ -64,6 +66,7 @@ const LABELS: Record<string, string> = {
   '/coverage': 'Carte de France',
   // Réglages
   '/settings': 'Paramètres',
+  '/reglages/secteurs': 'Secteurs',
   '/users': 'Utilisateurs',
   '/tags': 'Étiquettes',
   '/rgpd/requests': 'Demandes RGPD',
@@ -79,7 +82,6 @@ const LABELS: Record<string, string> = {
   '/rgpd/ai-act': 'Registre de l’IA',
   '/audit-logs': 'Journal des actions',
   // Ma base (rangée là après la revue A09)
-  '/international/roumanie': 'Entreprises en Roumanie',
   // 2026-08-23 — §8.2 de `10_NAVIGATION-CIBLE.md` : ces deux adresses ne
   // montent plus d'écran, elles redirigent vers `/pas-encore-livre?lot=L7`.
   // Leur libellé RESTE : le fil d'Ariane peut être rendu pendant le temps très
@@ -151,6 +153,7 @@ const SEGMENTS_SANS_ECRAN: ReadonlySet<string> = new Set([
   '/console',
   '/console/personnes',
   '/presse',
+  '/reglages',
 ]);
 
 /** Exposé pour la garde : segments omis du fil. */

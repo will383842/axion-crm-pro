@@ -37,8 +37,12 @@ describe('V1-28 — /international/roumanie', () => {
     expect(r.search).toEqual({ pays: 'RO' });
   });
 
-  it('la liste des entreprises lit « pays » comme le filtre Pays, et refuse un pays inconnu', () => {
+  it('la liste des entreprises lit « pays » comme le filtre Pays, et refuse un pays mal formé', () => {
     expect(validerRechercheEntreprises({ pays: 'RO' })).toEqual({ country_code: 'RO' });
-    expect(validerRechercheEntreprises({ pays: 'XX' })).toEqual({});
+    expect(validerRechercheEntreprises({ pays: 'ro' })).toEqual({ country_code: 'RO' });
+    // V1-31 : plus de liste codée — les pays présents viennent de l'API ; on vérifie donc la FORME (ISO alpha-2).
+    for (const mauvais of ['X', 'ROU', '1A', "RO'; DROP", 12, ['RO']]) {
+      expect(validerRechercheEntreprises({ pays: mauvais })).toEqual({});
+    }
   });
 });

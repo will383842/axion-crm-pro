@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\EspaceProspection;
 use App\Crm\Pharmacies\TelephonesFiness;
 use Illuminate\Console\Command;
@@ -20,6 +21,8 @@ use Throwable;
  */
 class CrmPharmaciesTelephonesFiness extends Command
 {
+    use JournaliseLaCommande;
+
     protected $signature = 'crm:pharmacies:telephones-finess
                             {fichier : etablissements.csv FINESS brut (séparateur point-virgule)}
                             {entites? : entites-juridiques.csv FINESS (téléphone de la société exploitante, repli si l officine n en a pas)}

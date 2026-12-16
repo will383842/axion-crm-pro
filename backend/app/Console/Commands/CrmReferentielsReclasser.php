@@ -9,6 +9,7 @@ use App\Crm\FichesProtegees;
 use App\Crm\Referentiels\Classement;
 use App\Crm\Referentiels\EtiquettesClassement;
 use App\Crm\Referentiels\Metiers;
+use App\Crm\Referentiels\ReferentielSecteurs;
 use App\Crm\Taxonomy;
 use App\Services\Audit\AuditHashChain;
 use App\Support\WorkspaceContext;
@@ -621,7 +622,7 @@ class CrmReferentielsReclasser extends Command
             if (self::brut($f->origine_secteur) === CrmImportFederations::ORIGINE_SECTEUR
                 && $secteurActuel !== null
                 && $secteurActuel !== Taxonomy::SECTEUR_NON_CLASSE
-                && array_key_exists($secteurActuel, Taxonomy::SECTEURS)
+                && array_key_exists($secteurActuel, ReferentielSecteurs::liste())
             ) {
                 if ($calcul['sector_main'] !== $secteurActuel) {
                     $this->compteurs['secteurs_import_conserves']++;
@@ -950,7 +951,7 @@ class CrmReferentielsReclasser extends Command
     /** @return array{name: string, category: string} */
     private function specTag(string $slug): array
     {
-        foreach (array_keys(Taxonomy::SECTEURS) as $cle) {
+        foreach (array_keys(ReferentielSecteurs::liste()) as $cle) {
             if (EtiquettesClassement::slugSecteur($cle) === $slug) {
                 return EtiquettesClassement::desirees($cle, null, null, null)[$slug];
             }
@@ -985,7 +986,7 @@ class CrmReferentielsReclasser extends Command
     private static function slugsValides(): array
     {
         $valides = [];
-        foreach (array_keys(Taxonomy::SECTEURS) as $cle) {
+        foreach (array_keys(ReferentielSecteurs::liste()) as $cle) {
             $valides[] = EtiquettesClassement::slugSecteur($cle);
         }
         foreach (array_keys(Taxonomy::TAILLES) as $cle) {
@@ -1367,7 +1368,7 @@ class CrmReferentielsReclasser extends Command
      */
     private function audiencesObsoletes(string $workspaceId): array
     {
-        $secteurs = array_keys(Taxonomy::SECTEURS);
+        $secteurs = array_keys(ReferentielSecteurs::liste());
         $tailles = array_keys(Taxonomy::TAILLES);
         $slugsValides = self::slugsValides();
         $sortie = [];

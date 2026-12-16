@@ -14,6 +14,9 @@ use Tests\TestCase;
  */
 uses(TestCase::class, RefreshDatabase::class);
 
+// Ne pas laisser un espace de travail posé aux tests suivants (ordre aléatoire).
+afterEach(fn () => WorkspaceContext::clear());
+
 const CPASS_MODES = ['app', 'proprio'];
 
 function cpassEspace(): string

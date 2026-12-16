@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\Doublons\FusionFiches;
 use App\Crm\Referentiels\Classement;
 use App\Crm\Taxonomy;
@@ -38,6 +39,8 @@ use Throwable;
  */
 class CrmImportEvenements extends Command
 {
+    use JournaliseLaCommande;
+
     protected $signature = 'crm:import-evenements
                             {file : Fichier JSONL, une ligne par événement (hors dépôt)}
                             {--dry-run : Tout parcourir puis tout annuler, et afficher le bilan}';

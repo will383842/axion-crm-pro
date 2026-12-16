@@ -185,7 +185,7 @@ final class GardeChauffe
             }
         }
         $s = $this->seuils($ws);
-        $humain = Freins::freinHumain($this->depot->reponsesEnAttente($ws), (int) $s['humain_pause_a']);
+        $humain = $this->freinHumain($ws, $s, $maintenant);
         if ($humain === Freins::PAUSE) {
             return 'pause:' . DecisionFrein::REPONSES_NON_TRAITEES;
         }
@@ -266,7 +266,7 @@ final class GardeChauffe
         } elseif ($plainte !== null) {
             $this->alerterUneFoisParJour($ws, 'plainte_relecture', $jour, 'Plainte reçue : relecture demandée', 'Une plainte est arrivée sur les 7 derniers jours : le palier de chauffe est tenu. Relire le contenu et la cible avant de poursuivre.');
         }
-        if (Freins::freinHumain($this->depot->reponsesEnAttente($ws), (int) $s['humain_pause_a']) === Freins::PAUSE) {
+        if ($this->freinHumain($ws, $s, $maintenant) === Freins::PAUSE) {
             $decisions[] = new DecisionFrein(DecisionFrein::REPONSES_NON_TRAITEES);
         }
         foreach (Fournisseur::TOUS as $f) {
@@ -377,6 +377,19 @@ final class GardeChauffe
         }
         $this->socle->journaliser($ws, $commande, 'freins', [], $jour);
         $this->alerte?->envoyer($titre, $corps, 'envoi', 'critique');
+    }
+
+    /**
+     * Frein humain aux seuils proportionnels au volume d'envois des 7 derniers jours (jamais plus lâche que la table fixe).
+     *
+     * @param  array<string, float>  $s
+     */
+    private function freinHumain(string $ws, array $s, DateTimeImmutable $maintenant): int
+    {
+        $envoyes = $this->depot->totaux7Jours($ws, JourEnvoi::de($maintenant), BudgetChauffe::RESSOURCE_DOMAINE)['envoyes'];
+        $seuils = Freins::seuilsHumains($envoyes, (int) $s['humain_pause_a']);
+
+        return Freins::freinHumain($this->depot->reponsesEnAttente($ws), $seuils['pause'], $seuils['ralentir']);
     }
 
     /** @return array{rebonds_durs_taux_max: float, rebonds_durs_jour_max: float, homme_mort_jours: float, humain_pause_a: float, reponse_ratio_min: float, jour_effectif_part: float} */

@@ -116,8 +116,8 @@ export interface NavSection {
  * de la journée, puis une section « Technique » en dernier :
  *  - À traiter         : ce qui attend une décision (doublons, rattachements) ;
  *  - Ma base           : entreprises, contacts, newsletter et guide,
- *                        candidats (les entreprises en Roumanie sont sous
- *                        « Technique » depuis l'audit UX lot 18) ;
+ *                        candidats (les entreprises étrangères passent par le filtre Pays ;
+ *                        pas d’entrée par pays) ;
  *  - Presse            : médias, journalistes, communiqués ;
  *  - Réseaux           : fédérations et ordres, événements ;
  *  - Ciblage           : audiences, listes (CHOISIR à qui s'adresser) ;

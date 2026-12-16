@@ -299,8 +299,8 @@ describe('POST /saved-views : nom de vue (DM1-ENT)', () => {
 
   it('doublon de nom insensible à la casse', async () => {
     expect((await envoyer('Priorité Haute')).status).toBe(201);
-    expect((await envoyer('priorité haute')).status).toBe(422);
-    expect((await envoyer('PRIORITÉ HAUTE')).status).toBe(422);
+    expect((await envoyer('priorité haute')).status).toBe(409);
+    expect((await envoyer('PRIORITÉ HAUTE')).status).toBe(409);
   });
 
   it('plafonne la longueur du nom', async () => {

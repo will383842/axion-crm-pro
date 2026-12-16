@@ -162,6 +162,13 @@ final class SiteSyncIngestService
         }
 
         $scope = $this->oppositionScope($event, $universe);
+
+        // V2-26 : le STOP de la lettre du réseau d'apporteurs ne passe JAMAIS par l'arbitrage business : l'apporteur vit
+        // dans `reseau_apporteurs` (ADR V2-18), pas dans le fichier de prospection. On enregistre l'opposition, rien d'autre.
+        if ($scope === 'reseau' && $this->isOppositionEvent($event)) {
+            return $this->enregistrerOppositionReseau($event, $workspaceId, $activityRef);
+        }
+
         if (! $this->isOppositionEvent($event) && $this->hasOpposed($event, $scope)) {
             return new IngestOutcome(status: IngestOutcome::OPTED_OUT);
         }
@@ -204,6 +211,33 @@ final class SiteSyncIngestService
             tags: $tags,
             tagsIgnores: $tagsIgnores,
         );
+    }
+
+    /**
+     * STOP de la lettre réseau : une ligne `opt_out` (hash seul, jamais l'adresse) et une activité MINIMALE servant
+     * d'accusé et d'idempotence. Sans sujet, sans `pending_match` (donc hors de la file d'arbitrage), sans adresse,
+     * téléphone, nom ni `person_key` : la minimisation vaut aussi pour la timeline. Aucun événement vers le site.
+     */
+    private function enregistrerOppositionReseau(SiteSyncEvent $event, string $workspaceId, string $activityRef): IngestOutcome
+    {
+        $this->recordOpposition($event, 'reseau');
+
+        $activityId = (int) DB::table('activities')->insertGetId([
+            'workspace_id' => $workspaceId,
+            'contact_id' => null,
+            'type' => 'opt_out',
+            'kind' => 'opt_out',
+            'occurred_at' => $event->occurredAt,
+            'person_key' => null,
+            'external_ref' => $activityRef,
+            'subject_type' => null,
+            'subject_id' => null,
+            'title' => 'Opposition — lettre réseau',
+            'payload' => json_encode(['scope' => 'reseau', 'source_slug' => $event->sourceSlug], JSON_THROW_ON_ERROR),
+            'created_at' => now(),
+        ]);
+
+        return new IngestOutcome(status: IngestOutcome::OPTED_OUT, activityId: $activityId);
     }
 
     // ── Univers BUSINESS ────────────────────────────────────────────────────
@@ -710,7 +744,7 @@ final class SiteSyncIngestService
 
             // V2-26 : STOP de la lettre du réseau d'apporteurs. Même double exigence : portée déclarée ET
             // subject_ref `site:apporteur:<uuid>`. Le payload ne choisit pas sa destination.
-            if ($declared === 'reseau' && preg_match('/^site:apporteur:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', $event->subjectRef) === 1) {
+            if ($declared === 'reseau' && preg_match('/^site:apporteur:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iD', $event->subjectRef) === 1) {
                 return 'reseau';
             }
         }

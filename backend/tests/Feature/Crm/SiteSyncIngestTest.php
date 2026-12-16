@@ -1147,3 +1147,38 @@ test('réception : un STOP réseau rejoué ne duplique pas l\'opposition', funct
 
     expect(DB::table('opt_out')->where('scope', 'reseau')->count())->toBe(1);
 });
+
+test('réception : un STOP réseau n\'entre jamais dans l\'arbitrage business et ne copie aucune donnée de l\'apporteur', function () {
+    $reponse = siteSyncPost(reseauStop());
+    $reponse->assertOk();
+
+    expect($reponse->json('result.status'))->not->toBe('pending_match');
+    expect(DB::table('opt_out')->where('scope', 'reseau')->count())->toBe(1);
+    expect(DB::table('activities')->whereRaw("payload -> 'pending_match' IS NOT NULL")->count())->toBe(0);
+    // Aucune adresse, téléphone ni nom en clair dans la timeline (minimisation).
+    foreach (DB::table('activities')->pluck('payload') as $payload) {
+        expect(mb_strtolower((string) $payload))->not->toContain('example.invalid')->not->toContain('+33600000000')->not->toContain('zz test');
+    }
+    expect(DB::table('activities')->whereNull('subject_id')->whereNotNull('person_key')->count())->toBe(0);
+    // Ni fiche entreprise, ni contact créés pour l'apporteur.
+    expect(DB::table('contacts')->count())->toBe(0);
+});
+
+test('réception : un STOP réseau rejoué rend noop_idempotent, sans activité en double', function () {
+    $evenement = reseauStop();
+    siteSyncPost($evenement)->assertOk();
+    $reponse = siteSyncPost($evenement);
+
+    expect($reponse->json('result.status'))->toBe('noop_idempotent');
+    expect(DB::table('activities')->count())->toBe(1);
+});
+
+test('réception : le motif du subject_ref apporteur est ancré strictement (modificateur D, pas de \$ permissif)', function () {
+    // SiteSyncEvent::requiredString() rogne déjà l'espace de fin : le saut de ligne final n'est pas atteignable par HTTP.
+    // Défense en profondeur : le motif lui-même refuse « …<uuid>\n » grâce au modificateur D.
+    $source = (string) file_get_contents(app_path('Crm/Ingest/SiteSyncIngestService.php'));
+    preg_match("#preg_match\\('(/\\^site:apporteur:[^']+)'#", $source, $m);
+    expect($m[1] ?? null)->toEndWith('$/iD');
+    expect(preg_match($m[1], 'site:apporteur:' . Str::uuid()))->toBe(1);
+    expect(preg_match($m[1], 'site:apporteur:' . Str::uuid() . "\n"))->toBe(0);
+});

@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\Auth\MagicLinkController;
 use App\Http\Controllers\Api\Auth\PasswordChangeController;
 use App\Http\Controllers\Api\Auth\PasswordResetController;
 use App\Http\Controllers\Api\Auth\TwoFactorController;
+use App\Http\Controllers\Api\CollecteSitesController;
 use App\Http\Controllers\Api\CompaniesController;
 use App\Http\Controllers\Api\CompanyRelationController;
 use App\Http\Controllers\Api\CompanyTachesController;
@@ -154,6 +155,17 @@ Route::prefix('v1')->group(function () {
         // l'etait deja : la closure supprimee ici la MASQUAIT, la premiere route
         // qui correspond l'emportant. Deux implementations vides du meme point
         // d'entree, dont une invisible -- on n'en garde qu'une, la vraie.
+
+        // V1-42 — sites de collecte. Lecture : companies.view ; réglages, ajout, archivage : scraping.config ;
+        // essai (opérateur) : scraping.run ; dépense Claude : llm.view_usage.
+        Route::get('/collecte/depense-claude', [CollecteSitesController::class, 'depenseClaude'])->middleware('permission:llm.view_usage');
+        Route::get('/collecte/sites', [CollecteSitesController::class, 'index'])->middleware('permission:companies.view');
+        Route::post('/collecte/sites', [CollecteSitesController::class, 'store'])->middleware('permission:scraping.config');
+        Route::get('/collecte/sites/{site}', [CollecteSitesController::class, 'show'])->whereUuid('site')->middleware('permission:companies.view');
+        Route::put('/collecte/sites/{site}/reglages', [CollecteSitesController::class, 'reglages'])->whereUuid('site')->middleware('permission:scraping.config');
+        Route::post('/collecte/sites/{site}/archiver', [CollecteSitesController::class, 'archiver'])->whereUuid('site')->middleware('permission:scraping.config');
+        Route::get('/collecte/sites/{site}/passages', [CollecteSitesController::class, 'passages'])->whereUuid('site')->middleware('permission:companies.view');
+        Route::post('/collecte/sites/{site}/passages', [CollecteSitesController::class, 'lancer'])->whereUuid('site')->middleware('permission:scraping.run');
 
         // Workspace + users
         Route::get('/workspace', [WorkspaceController::class, 'show']);

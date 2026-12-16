@@ -12,7 +12,7 @@
  *  5. dans le menu, la pastille est sur la bonne entrée, et seulement là.
  */
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 
@@ -159,8 +159,10 @@ describe('Section « À traiter » repliée (03/10/2026)', () => {
     );
   }
 
+  // V1-28 : les sections sont ouvertes à l'arrivée ; on plie d'abord « À traiter » pour voir le total sur son titre.
   it('repliée : le titre porte le total (doublons + à rattacher)', () => {
     afficherAilleurs({ doublons: 275, a_rattacher: 3 });
+    fireEvent.click(screen.getByRole('button', { name: /À traiter/ }));
     const titre = screen.getByRole('button', { name: /À traiter/ });
     expect(titre).toHaveAttribute('aria-expanded', 'false');
     expect(within(titre).getByRole('img', { name: '278 éléments à traiter' })).toHaveTextContent('278');
@@ -168,6 +170,7 @@ describe('Section « À traiter » repliée (03/10/2026)', () => {
 
   it('repliée, un compteur inconnu est ignoré', () => {
     afficherAilleurs({ doublons: null, a_rattacher: 4 });
+    fireEvent.click(screen.getByRole('button', { name: /À traiter/ }));
     const titre = screen.getByRole('button', { name: /À traiter/ });
     expect(within(titre).getByRole('img', { name: '4 éléments à traiter' })).toBeInTheDocument();
   });

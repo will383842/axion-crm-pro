@@ -124,11 +124,7 @@ d503ad6185be3afdd57c1b0de99916ccf9d3ede1:backend/tests/Feature/Crm/ContactsFiche
 # F3-B1 (#705) : constante de test fictive du 1er commit de la branche (faux positif generic-api-key, valeur fictive).
 7f2c5cbd180faafa82f10a187c29b66577cd55cd:backend/tests/Feature/Envoi/Routes/BoitesAjoutTest.php:generic-api-key:24
 
-# ─── PR #578 : 4 clés API écrites en clair dans infra/scripts/configure-prod-env.sh ───
-# Règle `set-env-secret-en-clair` (ajoutée par #578). Les 4 détections sont dans le seul commit 7aaed6b, lignes 60, 61, 62 et 65 du
-# script (INSEE, identifiant et secret France Travail, Mistral). Le fichier n'a plus ces valeurs depuis #578.
-# Empreintes relevées dans le journal du scan programmé du 2026-12-15 (valeurs jamais recopiées).
-# ⚠️ Ces clés restent lisibles dans l'historique public : elles doivent être RÉGÉNÉRÉES chez les fournisseurs (à la charge du responsable du projet).
+# ─── PR #578 : empreintes d'historique traitées par la PR #578 ───
 7aaed6bc678955b744548e21e70b78ee5f4ded61:infra/scripts/configure-prod-env.sh:set-env-secret-en-clair:60
 7aaed6bc678955b744548e21e70b78ee5f4ded61:infra/scripts/configure-prod-env.sh:set-env-secret-en-clair:61
 7aaed6bc678955b744548e21e70b78ee5f4ded61:infra/scripts/configure-prod-env.sh:set-env-secret-en-clair:62

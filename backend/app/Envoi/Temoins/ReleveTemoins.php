@@ -83,11 +83,15 @@ final class ReleveTemoins
             try {
                 $ids = $this->lecteur->messageIdsEnIndesirables($acces, $depuis);
                 $nos = $this->nosMessages($ws, $acces, $ids);
-                if ($nos === 0) {
+                if ($nos === []) {
                     continue;
                 }
                 // La pause d'abord (idempotente) : si elle échoue, aucune journée n'est écrite et le prochain passage réessaie.
                 $this->garde->indesirableChezTemoin($ws, $acces->adresse, $maintenant, self::AUTEUR);
+                // ENV-FREINS : en plus, le DOMAINE d'envoi de chacun de nos messages trouvés en indésirables est mis en pause seul.
+                foreach ($nos as $idInjection) {
+                    $this->garde->indesirableTemoinParInjection($ws, $idInjection, $maintenant, self::AUTEUR);
+                }
                 $this->ecrireJournee($ws, $jour, $acces->fournisseur);
                 $bilan['indesirables']++;
                 $bilan['fournisseurs'][] = $acces->fournisseur;
@@ -124,21 +128,24 @@ final class ReleveTemoins
         });
     }
 
-    /** @param list<string> $ids */
-    private function nosMessages(string $ws, AccesTemoin $acces, array $ids): int
+    /**
+     * @param  list<string>  $ids
+     * @return list<string> injections de NOS messages retrouvés (vide si aucun)
+     */
+    private function nosMessages(string $ws, AccesTemoin $acces, array $ids): array
     {
         $empreintes = [];
         foreach ($ids as $id) {
             $empreintes[] = hash('sha256', 'mid:' . trim($id, " \t\r\n<>"));
         }
         if ($empreintes === []) {
-            return 0;
+            return [];
         }
 
-        return WorkspaceContext::run($ws, fn (): int => DB::table('envoi_messages_envoyes')
+        return WorkspaceContext::run($ws, fn (): array => DB::table('envoi_messages_envoyes')
             ->where('workspace_id', $ws)
             ->whereIn('message_id_empreinte', $empreintes)
             ->where('empreinte_destinataire', ListeSuppression::empreinte($acces->adresse))
-            ->count());
+            ->pluck('id_injection')->map(fn ($i): string => (string) $i)->all());
     }
 }

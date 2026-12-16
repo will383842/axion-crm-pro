@@ -333,6 +333,18 @@ final class GardeChauffe
         return $this->pauserDomaine($ws, $domaine, DecisionFrein::DOMAINE_TEMOIN, $auteur ?? 'freins', $maintenant ?? now()->toDateTimeImmutable());
     }
 
+    /**
+     * Relève des témoins : NOTRE message (identifié par son injection) est en indésirables. Le domaine d'envoi réservé pour cette
+     * injection (journal) est mis en pause seul. Injection sans domaine connu : aucune pause de domaine (la pause du fournisseur,
+     * posée par {@see self::indesirableChezTemoin}, reste le seul effet).
+     */
+    public function indesirableTemoinParInjection(string $ws, string $idInjection, ?DateTimeImmutable $maintenant = null, ?string $auteur = null): bool
+    {
+        $domaine = $this->depot->domaineDeLInjection($ws, $idInjection);
+
+        return $domaine !== null && $this->indesirableTemoinDomaine($ws, $domaine, $maintenant, $auteur);
+    }
+
     private function pauserDomaine(string $ws, string $domaine, string $motif, string $auteur, DateTimeImmutable $maintenant): bool
     {
         if (! $this->depot->pauseDomaine($ws, $domaine, $motif, $auteur, JourEnvoi::de($maintenant))) {

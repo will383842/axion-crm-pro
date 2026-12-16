@@ -482,7 +482,7 @@ final class DepotChauffe
             return [
                 'envoyes7j' => $envoyes, 'plaintes7j' => $signal('plaintes', $debut, $fin), 'rebonds7j' => $signal('rebonds_durs', $debut, $fin),
                 'rebondsJour' => $signal('rebonds_durs', $fin, $fin), 'refus57x24h' => $signal('refus_5_7x', $fin, $fin), 'stop7j' => $signal('stop', $debut, $fin),
-                'temoin' => false,
+                'temoin' => false, // le constat « témoin en indésirables » ne se mesure pas ici : il pose la pause directement ({@see GardeChauffe::indesirableTemoinParInjection})
             ];
         });
     }

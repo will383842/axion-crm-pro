@@ -18,7 +18,8 @@ use DateTimeImmutable;
 final class CompteurRetours implements AppliquerRetour
 {
     /** type d'événement de retour => colonne du compteur. Liste FERMÉE. */
-    public const TYPES = ['rebond_dur' => 'rebonds_durs', 'plainte' => 'plaintes', 'reponse' => 'reponses', 'refus_5_7x' => 'refus_5_7x', 'reponse_stop' => 'stop'];
+    public const TYPES = ['rebond_dur' => 'rebonds_durs', 'plainte' => 'plaintes', 'reponse' => 'reponses', 'refus_5_7x' => 'refus_5_7x', 'reponse_stop' => 'stop', 'desinscription' => 'stop'];
+    // `desinscription` (STOP / désinscription reçue) compte comme signal STOP du domaine : UN seul événement par retour, une seule fois (journal).
 
     public function __construct(
         private readonly DepotChauffe $depot,

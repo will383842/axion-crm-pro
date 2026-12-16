@@ -193,6 +193,7 @@ it('verrou optimiste : un If-Match périmé donne 409 et ne change rien ; un jet
         ->putJson('/api/v1/reglages/secteurs/btp', ['libelle' => 'Saisie périmée'])->assertStatus(409);
     expect((string) DB::table('referentiel_secteurs')->where('code', 'btp')->value('libelle'))->toBe('Bâtiment');
 
+    $this->flushHeaders(); // `withHeaders` reste actif : sans cela, le jeton périmé repartirait avec la requête suivante.
     $frais = $this->actingAs($owner)->putJson('/api/v1/reglages/secteurs/btp', ['actif' => true])->assertOk()->headers->get('ETag');
     $this->actingAs($owner)->withHeaders(['If-Match' => $frais])
         ->putJson('/api/v1/reglages/secteurs/btp', ['libelle' => 'Construction'])->assertOk();

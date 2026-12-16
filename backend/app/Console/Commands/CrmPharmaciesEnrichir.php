@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\EspaceProspection;
 use App\Crm\Pharmacies\Groupement;
 use App\Crm\Pharmacies\SelectionEnrichissement;
@@ -36,6 +37,8 @@ use Illuminate\Support\Facades\DB;
  */
 class CrmPharmaciesEnrichir extends Command
 {
+    use JournaliseLaCommande;
+
     protected $signature = 'crm:pharmacies:enrichir
                             {--dry-run : Essai à blanc (défaut) — compte, n écrit et ne met rien en file}
                             {--apply : Pose le groupement et met les enrichisseurs en file}

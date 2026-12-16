@@ -9,7 +9,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
-use Illuminate\Validation\ValidationException;
 
 /**
  * LES VUES SAUVEGARDEES — constats A-002 (deja ouvert) et B12-007 (S1).
@@ -113,7 +112,8 @@ class SavedViewsController extends ApiController
      *     security={{"sanctumCookie":{}}},
      *
      *     @OA\Response(response=201, description="Créée"),
-     *     @OA\Response(response=422, description="Champs invalides, ou nom déjà pris pour cette entité"))
+     *     @OA\Response(response=409, description="Nom déjà pris pour cette entité"),
+     *     @OA\Response(response=422, description="Champs invalides"))
      */
     public function store(Request $r): JsonResponse
     {
@@ -180,7 +180,8 @@ class SavedViewsController extends ApiController
      *
      *     @OA\Response(response=200, description="OK"),
      *     @OA\Response(response=404, description="Inconnue, ou hors de mon espace / de mes vues"),
-     *     @OA\Response(response=422, description="Champs invalides, ou nom déjà pris"))
+     *     @OA\Response(response=409, description="Nom déjà pris"),
+     *     @OA\Response(response=422, description="Champs invalides"))
      */
     public function update(Request $r, int $savedView): JsonResponse
     {
@@ -349,9 +350,14 @@ class SavedViewsController extends ApiController
         }
 
         if ($requete->exists()) {
-            throw ValidationException::withMessages([
-                'name' => "Une vue « {$nom} » existe déjà pour « {$entite} ».",
-            ]);
+            // V1-31 : 409 (conflit), pas 422 — le corps est bien formé, c'est
+            // l'état qui s'y oppose. L'écran lit `message` et le montre tel quel.
+            $libelle = match ($entite) {
+                'companies' => 'les entreprises',
+                'contacts' => 'les contacts',
+                default => 'cet écran',
+            };
+            abort(409, "Une vue « {$nom} » existe déjà pour {$libelle}.");
         }
     }
 

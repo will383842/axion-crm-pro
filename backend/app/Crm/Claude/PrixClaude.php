@@ -37,6 +37,9 @@ final class PrixClaude
      */
     public const PLAFOND_RECETTES_MOIS_MICRO = 20_000_000;
 
+    /** Plafond maximal du poste recettes (100 $) : la config ne peut pas le dépasser. */
+    public const PLAFOND_RECETTES_MAX_MICRO = 100_000_000;
+
     /** Au-delà de ce nombre de jetons de prompt (entrée + cache) : drapeau d'anomalie, et tarif fort pour Haiku. */
     public const SEUIL_ENTREE_FORT = 100_000;
 
@@ -89,7 +92,7 @@ final class PrixClaude
     }
 
     /** Coût MAXIMAL à réserver avant l'appel : entrée estimée, sortie au plafond, recherches permises. */
-    public static function coutMaximal(int $entreeEstimee, int $maxTokens, int $recherches, string $modele = self::MODELE): int
+    public static function coutMaximal(int $entreeEstimee, int $maxTokens, int $recherches, string $modele): int
     {
         return self::cout($modele, [
             'input_tokens' => $entreeEstimee,
@@ -108,14 +111,18 @@ final class PrixClaude
         return min(self::PLAFOND_TOTAL_MICRO, (int) round($configUsd * 1_000_000));
     }
 
-    /** Le plafond « recettes » mensuel en micro-dollars : 20 $ par défaut ; une valeur de la config (en dollars) le remplace. */
+    /** Le plafond « recettes » mensuel en micro-dollars : 20 $ par défaut (null) ; la config (en dollars) le remplace, bornée à 100 $ ; 0 ou négatif = poste coupé. */
     public static function plafondRecettesMicro(?float $configUsd): int
     {
-        if ($configUsd === null || $configUsd <= 0) {
+        if ($configUsd === null) {
             return self::PLAFOND_RECETTES_MOIS_MICRO;
         }
+        // 0 ou négatif : coupure du poste (échec fermé), jamais le défaut en silence.
+        if ($configUsd <= 0) {
+            return 0;
+        }
 
-        return (int) round($configUsd * 1_000_000);
+        return min(self::PLAFOND_RECETTES_MAX_MICRO, (int) round($configUsd * 1_000_000));
     }
 
     private static function jetons(int $nombre, int $tarif): int

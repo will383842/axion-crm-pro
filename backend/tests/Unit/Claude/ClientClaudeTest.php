@@ -272,3 +272,22 @@ it('rend la réservation sur une pause 429 ou une erreur API', function () {
     expect(fn () => $cl->appeler('arbitrage', 'f', CLAUDE_SCHEMA))->toThrow(fn (ErreurClaude $e) => expect($e->type)->toBe(ErreurClaude::API));
     expect($c->total)->toBe(0);
 });
+
+it('réserve le coût maximal au prix du modèle configuré (Sonnet 5.5), pas celui de Haiku', function () {
+    config(['services.anthropic.modele' => 'claude-sonnet-5-5']);
+    Http::fake(['*' => Http::response(claudeOk(['input_tokens' => 1, 'output_tokens' => 1]), 200)]);
+    $reserves = [];
+    $c = claudeCompteur();
+    $reserver = $c->reserver();
+    $client = new ClientClaude(claudeRotationMemoire(['compte_a']), function (string $poste, int $micro) use (&$reserves, $reserver): bool {
+        $reserves[] = $micro;
+
+        return $reserver($poste, $micro);
+    }, $c->regler());
+    $client->appeler('arbitrage', 'f', CLAUDE_SCHEMA);
+
+    // Prompt « f » : 1 jeton d'entrée estimé, 100 jetons de sortie max, aucune recherche.
+    $attendu = PrixClaude::coutMaximal(1, 100, 0, 'claude-sonnet-5-5');
+    expect($attendu)->toBe(2 + 1000)->and($reserves)->toBe([$attendu])
+        ->and($attendu)->not->toBe(PrixClaude::coutMaximal(1, 100, 0, 'claude-haiku-5-5'));
+});

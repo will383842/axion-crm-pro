@@ -64,7 +64,7 @@ it('accepte exactement Haiku 5.5 et Sonnet 5.5', function () {
 });
 
 it('réserve le coût maximal au prix du modèle demandé', function () {
-    $haiku = PrixClaude::coutMaximal(1000, 100, 1);
+    $haiku = PrixClaude::coutMaximal(1000, 100, 1, 'claude-haiku-5-5');
     $sonnet = PrixClaude::coutMaximal(1000, 100, 1, 'claude-sonnet-5-5');
 
     expect($haiku)->toBe(100 + 50 + 10_000)->and($sonnet)->toBe(2000 + 1000 + 10_000);
@@ -80,8 +80,18 @@ it('plafonne le total du chantier par la constante, la config ne peut que le bai
 it('a un plafond « recettes » séparé de 20 $ par mois, que seule la config du responsable relève', function () {
     expect(PrixClaude::PLAFOND_RECETTES_MOIS_MICRO)->toBe(20_000_000)
         ->and(PrixClaude::plafondRecettesMicro(null))->toBe(20_000_000)
-        ->and(PrixClaude::plafondRecettesMicro(0.0))->toBe(20_000_000)
         ->and(PrixClaude::plafondRecettesMicro(30.0))->toBe(30_000_000)
-        ->and(PrixClaude::plafondRecettesMicro(5.0))->toBe(5_000_000)
-        ->and(PrixClaude::plafondRecettesMicro(30.0))->not->toBe(PrixClaude::plafondTotalMicro(30.0) + 1);
+        ->and(PrixClaude::plafondRecettesMicro(5.0))->toBe(5_000_000);
+});
+
+it('plafond recettes : valeur nulle ou négative coupe le poste, valeur énorme bornée à 100 $, séparé du plafond total', function () {
+    expect(PrixClaude::plafondRecettesMicro(0.0))->toBe(0)
+        ->and(PrixClaude::plafondRecettesMicro(-5.0))->toBe(0)
+        ->and(PrixClaude::plafondRecettesMicro(100.0))->toBe(100_000_000)
+        ->and(PrixClaude::plafondRecettesMicro(9999.0))->toBe(PrixClaude::PLAFOND_RECETTES_MAX_MICRO)
+        // Séparation : le plafond total est borné à 200 $, le plafond recettes à 100 $.
+        ->and(PrixClaude::plafondTotalMicro(150.0))->toBe(150_000_000)
+        ->and(PrixClaude::plafondRecettesMicro(150.0))->toBe(100_000_000)
+        ->and(PrixClaude::plafondRecettesMicro(null))->toBe(PrixClaude::PLAFOND_RECETTES_MOIS_MICRO)
+        ->and(PrixClaude::plafondTotalMicro(null))->toBe(PrixClaude::PLAFOND_TOTAL_MICRO);
 });

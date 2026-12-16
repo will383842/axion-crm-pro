@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Lecture SEULE des adresses écartées de l'envoi, pour les fiches d'UN espace : rebond définitif, plainte, STOP
- * (désinscription par le lien) et opposition (article 21 ou liste de refus). Rien n'est écrit ni supprimé.
+ * (désinscription par le lien) et opposition (article 21, liste de refus, opposition posée sur la personne ou demande RGPD d'opposition non rejetée). Rien n'est écrit ni supprimé.
  *
  * `email_suppressions` et `opt_out` sont des tables sans espace : le cloisonnement vient de la jointure avec les
  * fiches (`contacts`) de l'espace courant, par empreinte d'adresse (même calcul que `ListeSuppression::empreinte`).
@@ -35,7 +35,7 @@ final class LecteurAdressesEcartees
             }
         }
         $sql = $this->sql($ou, $motif !== null);
-        $liaisons = $filtres + ['ws2' => $workspaceId];
+        $liaisons = $filtres + ['ws2' => $workspaceId, 'ws3' => $workspaceId, 'ws4' => $workspaceId];
 
         $total = (int) (DB::selectOne("SELECT count(*) AS n FROM ({$sql}) t", $liaisons)->n ?? 0);
         $lignes = DB::select("{$sql} ORDER BY quand DESC, contact_id DESC LIMIT :lim OFFSET :off", $liaisons + ['lim' => $parPage, 'off' => ($page - 1) * $parPage]);
@@ -62,7 +62,7 @@ final class LecteurAdressesEcartees
     public function resume(string $workspaceId): array
     {
         $res = array_fill_keys(self::MOTIFS, 0);
-        foreach (DB::select("SELECT motif, count(*) AS n FROM ({$this->sql('', false)}) t GROUP BY motif", ['ws' => $workspaceId, 'ws2' => $workspaceId]) as $r) {
+        foreach (DB::select("SELECT motif, count(*) AS n FROM ({$this->sql('', false)}) t GROUP BY motif", ['ws' => $workspaceId, 'ws2' => $workspaceId, 'ws3' => $workspaceId, 'ws4' => $workspaceId]) as $r) {
             $res[(string) $r->motif] = (int) $r->n;
         }
 
@@ -89,6 +89,14 @@ final class LecteurAdressesEcartees
                   FROM envoi_oppositions e
                   JOIN envoi_liens_desinscription l ON l.workspace_id = e.workspace_id AND l.id = e.lien_id
                  WHERE e.workspace_id = :ws2::uuid
+                UNION ALL
+                SELECT COALESCE(p.email_hash, empreinte_adresse_sql(p.email::text)), 'opposition', p.opposition_at
+                  FROM personnes p
+                 WHERE p.workspace_id = :ws3::uuid AND p.opposition_at IS NOT NULL AND (p.email_hash IS NOT NULL OR p.email IS NOT NULL)
+                UNION ALL
+                SELECT empreinte_adresse_sql(r.subject_email::text), 'opposition', r.requested_at
+                  FROM rgpd_requests r
+                 WHERE r.workspace_id = :ws4::uuid AND r.type = 'opposition' AND r.status IN ('pending', 'processing', 'done')
             )
             SELECT c.id AS contact_id, c.company_id, co.denomination, c.email, x.motif, max(x.quand) AS quand
               FROM ecartes x

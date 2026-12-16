@@ -22,6 +22,13 @@ const vide = (): Ligne => ({ ressource: '', reputation: 'bonne', preuve: '' });
 const complete = (l: Ligne) => l.ressource.trim().length >= 3 && l.preuve.trim().length >= 10;
 const commencee = (l: Ligne) => l.ressource.trim() !== '' || l.preuve.trim() !== '';
 
+/** Jour de l'utilisateur (AAAA-MM-JJ, heure locale) : toISOString() donnerait le jour UTC, faux entre minuit et 1 h/2 h à Paris. */
+function jourLocal(): string {
+  const d = new Date();
+  const deux = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${deux(d.getMonth() + 1)}-${deux(d.getDate())}`;
+}
+
 export function ReputationLotPage() {
   const qc = useQueryClient();
   const [source, setSource] = useState<Source>('google_postmaster');
@@ -31,7 +38,7 @@ export function ReputationLotPage() {
   const saisie = useMutation({
     mutationFn: async () => (await api.post<{ pauses_ouvertes: number }>('/envoi/reputation/constats/lot', {
       constats: remplies.map((l) => ({
-        source, ressource_type: 'domaine', ressource: l.ressource.trim(), jour: new Date().toISOString().slice(0, 10), reputation: l.reputation, preuve: l.preuve.trim(),
+        source, ressource_type: 'domaine', ressource: l.ressource.trim(), jour: jourLocal(), reputation: l.reputation, preuve: l.preuve.trim(),
       })),
     })).data,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['envoi', 'reputation'] }),

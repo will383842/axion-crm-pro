@@ -63,7 +63,47 @@ paths:
         '403': { $ref: './commun.yaml#/components/responses/Erreur' }
         '409': { $ref: './commun.yaml#/components/responses/Erreur' }
         '422': { $ref: './commun.yaml#/components/responses/Erreur' }
+  /envoi/reputation/constats/lot:
+    post:
+      operationId: saisirConstatsReputationLot
+      summary: Saisir jusqu'à 12 constats d'un coup (un par domaine)
+      description: |
+        Réservé à `workspaces.manage`. Tous les constats sont validés d'abord, puis écrits dans une seule
+        transaction (tout ou rien). Même règle que la saisie unitaire : un constat « mauvaise » ouvre une
+        pause, rien ne lève jamais une pause. Deux constats du lot avec la même source, ressource et date : 422.
+        Un constat déjà connu (même empreinte) n'est pas réécrit. 201 si au moins un constat est nouveau, sinon 200.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [constats]
+              properties:
+                constats:
+                  type: array
+                  minItems: 1
+                  maxItems: 12
+                  items: { $ref: '#/components/schemas/SaisieConstatReputation' }
+      responses:
+        '200': { $ref: '#/components/responses/LotReputation' }
+        '201': { $ref: '#/components/responses/LotReputation' }
+        '403': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '422': { $ref: './commun.yaml#/components/responses/Erreur' }
 components:
+  responses:
+    LotReputation:
+      description: Les constats du lot, dans l'ordre envoyé.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data, pauses_ouvertes]
+            properties:
+              data:
+                type: array
+                items: { $ref: '#/components/schemas/ConstatReputation' }
+              pauses_ouvertes: { type: integer, minimum: 0, description: 'Pauses ouvertes par ce lot.' }
   schemas:
     SourceReputation:
       type: string

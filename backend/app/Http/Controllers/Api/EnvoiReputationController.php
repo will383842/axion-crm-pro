@@ -90,7 +90,12 @@ class EnvoiReputationController extends ApiController
         $resultats = DB::transaction(function () use ($ws, $constats, $depot, $garde, $socle): array {
             $sortie = [];
             foreach ($constats as $c) {
-                $sortie[] = $this->enregistrer($ws, $c, null, $depot, $garde, $socle);
+                $r = $this->enregistrer($ws, $c, null, $depot, $garde, $socle);
+                if ($r === null) {
+                    // Sans clé de rejeu, `enregistrer()` ne rend jamais null : si cela arrive, on annule tout le lot.
+                    throw new \LogicException('Saisie groupée : enregistrement sans résultat.');
+                }
+                $sortie[] = $r;
             }
 
             return $sortie;

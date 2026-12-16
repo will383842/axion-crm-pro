@@ -101,3 +101,27 @@ test('adresse masquée sans le droit de voir les coordonnées', function () {
 
     expect($r->json('data.0.adresse_masquee'))->not->toBe($adresse)->and($r->json('data.0'))->toHaveKey('adresse');
 });
+
+test('opposition posée sur la personne ou demandée par RGPD : écartée, et pas celle d’un autre espace', function () {
+    $espace = $this->espace(true);
+    $autre = $this->espace(true);
+    [$c1, $a1] = ficheEcartee($espace->id, 'PersonneOpp');
+    [$c2, $a2] = ficheEcartee($espace->id, 'DemandeOpp');
+    [, $a3] = ficheEcartee($espace->id, 'DemandeRejetee');
+    [, $a4] = ficheEcartee($espace->id, 'Voisine');
+    DB::table('personnes')->insert([
+        'workspace_id' => $espace->id, 'person_key' => 'cle-test-1', 'email' => $a1, 'email_hash' => ListeSuppression::empreinte($a1),
+        'premiere_source' => 'test', 'premiere_source_at' => now(), 'legal_basis' => 'interet_legitime', 'opposition_at' => now(),
+    ]);
+    DB::table('personnes')->insert([
+        'workspace_id' => $autre->id, 'person_key' => 'cle-test-4', 'email' => $a4, 'email_hash' => ListeSuppression::empreinte($a4),
+        'premiere_source' => 'test', 'premiere_source_at' => now(), 'legal_basis' => 'interet_legitime', 'opposition_at' => now(),
+    ]);
+    DB::table('rgpd_requests')->insert(['workspace_id' => $espace->id, 'type' => 'opposition', 'status' => 'pending', 'subject_email' => $a2]);
+    DB::table('rgpd_requests')->insert(['workspace_id' => $espace->id, 'type' => 'opposition', 'status' => 'rejected', 'subject_email' => $a3]);
+
+    $r = $this->actingAs($this->compte($espace, 'owner'))->getJson('/api/v1/envoi/adresses-ecartees')->assertOk();
+
+    expect(collect($r->json('data'))->pluck('motif', 'contact_id')->all())->toBe([$c2 => 'opposition', $c1 => 'opposition'] + [])
+        ->and($r->json('resume.opposition'))->toBe(2);
+});

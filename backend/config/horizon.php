@@ -65,11 +65,13 @@ return [
             'supervisor-default' => ['maxProcesses' => 10, 'balanceMaxShift' => 1, 'balanceCooldown' => 3],
             'supervisor-scraping' => ['maxProcesses' => 8],
             'supervisor-audiences-refresh' => ['maxProcesses' => 10],
+            'supervisor-sites' => ['maxProcesses' => 1],
         ],
         'local' => [
             'supervisor-default' => ['maxProcesses' => 3],
             'supervisor-scraping' => ['maxProcesses' => 2],
             'supervisor-audiences-refresh' => ['maxProcesses' => 2],
+            'supervisor-sites' => ['maxProcesses' => 1],
         ],
     ],
 ];

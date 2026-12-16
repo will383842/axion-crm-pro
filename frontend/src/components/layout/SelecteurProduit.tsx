@@ -25,6 +25,8 @@ export interface SelecteurProduitProps {
   espace: EspaceProduit;
   /** Barre réduite : seulement les pastilles. */
   reduit?: boolean;
+  /** Tiroir du téléphone : cibles d'au moins 44 px. */
+  tactile?: boolean;
 }
 
 export function PastilleProduit({ produit, className }: { produit: EspaceProduit; className?: string }) {
@@ -43,7 +45,7 @@ export function PastilleProduit({ produit, className }: { produit: EspaceProduit
   );
 }
 
-export function SelecteurProduit({ espace, reduit = false }: SelecteurProduitProps) {
+export function SelecteurProduit({ espace, reduit = false, tactile = false }: SelecteurProduitProps) {
   return (
     <nav aria-label="Choisir le produit" data-selecteur-produit>
       <ul className={cn('flex gap-1', reduit ? 'flex-col items-center' : 'flex-row')}>
@@ -62,6 +64,7 @@ export function SelecteurProduit({ espace, reduit = false }: SelecteurProduitPro
                 title={NOM_DU_PRODUIT[produit]}
                 className={cn(
                   'flex items-center gap-2 rounded-lg p-1 text-sm font-medium transition',
+                  tactile && 'min-h-[44px]',
                   actif ? 'bg-white/15 text-white ring-1 ring-white/20' : 'text-sidebar-fg hover:bg-white/10 hover:text-white',
                 )}
               >

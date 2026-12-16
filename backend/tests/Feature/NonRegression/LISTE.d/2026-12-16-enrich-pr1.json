@@ -1,0 +1,12 @@
+{
+  "gardes": [
+    {
+      "id": "NR-17-COMPTEUR-CLAUDE",
+      "nouveaux": {
+        "Nr17MigrationsTest.php": [
+          "NR-17 la liste « refuse si données » est fermée : fichiers existants, nouveaux, classés refuse"
+        ]
+      }
+    }
+  ]
+}

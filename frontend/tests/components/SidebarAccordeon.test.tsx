@@ -26,7 +26,12 @@ vi.mock('@tanstack/react-router', () => ({
     select({ location: { pathname: cheminCourant } }),
 }));
 
-vi.mock('@/lib/api', () => ({ api: { get: () => Promise.resolve({ data: {} }) } }));
+vi.mock('@/lib/api', async () => {
+  const { TOUS_LES_DROITS } = await import('../helpers/droits-menu');
+  return { api: { get: () => Promise.resolve({ data: { permissions: TOUS_LES_DROITS } }) } };
+});
+
+import { TOUS_LES_DROITS } from '../helpers/droits-menu';
 
 const { Sidebar } = await import('@/components/layout/Sidebar');
 const { CONSOLE_FEATURES_KEY } = await import('@/features/crm-console/useConsoleFeatures');
@@ -34,6 +39,7 @@ const { CONSOLE_FEATURES_KEY } = await import('@/features/crm-console/useConsole
 function afficher(chemin = '/') {
   cheminCourant = chemin;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  client.setQueryData(['auth', 'me'], { permissions: TOUS_LES_DROITS }); // V1-29 : menu filtré par droit, connus dès le premier rendu
   client.setQueryData(CONSOLE_FEATURES_KEY, {
     console_v2: true,
     universes: { business: true, vivier: false },
@@ -146,6 +152,7 @@ describe('Barre latérale — espace Envoi', () => {
   function afficherEnvoi(chemin: string) {
     cheminCourant = chemin;
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    client.setQueryData(['auth', 'me'], { permissions: TOUS_LES_DROITS }); // V1-29 : menu filtré par droit, connus dès le premier rendu
     client.setQueryData(CONSOLE_FEATURES_KEY, {
       console_v2: false,
       universes: { business: false, vivier: false },
@@ -185,6 +192,7 @@ describe('Barre latérale — changement d’espace', () => {
     const user = userEvent.setup();
     cheminCourant = '/companies';
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    client.setQueryData(['auth', 'me'], { permissions: TOUS_LES_DROITS }); // V1-29 : menu filtré par droit, connus dès le premier rendu
     client.setQueryData(CONSOLE_FEATURES_KEY, {
       console_v2: true,
       universes: { business: true, vivier: false },

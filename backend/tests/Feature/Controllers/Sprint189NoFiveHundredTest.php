@@ -43,14 +43,14 @@ function makeNoFiveHundredUser(): User
         'name' => 'Sprint 18.9 WS',
     ]);
 
-    return User::create([
+    return accorderLectureEspace(User::create([
         'id' => (string) Str::uuid(),
         'email' => 'sp189' . Str::random(4) . '@test.local',
         'name' => 'Sprint 18.9',
         'password_hash' => Hash::make('SomePass!1234'),
         'current_workspace_id' => $workspace->id,
         'first_login_completed_at' => now(),
-    ]);
+    ]));
 }
 
 dataset('protected_get_endpoints', [

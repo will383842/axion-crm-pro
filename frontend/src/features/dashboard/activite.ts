@@ -40,6 +40,7 @@ export const EVENEMENTS: Record<string, string> = {
   FUSION_FICHES_ANNULEE: 'Fusion de fiches annulée',
   FUSION_DOUBLONS_FIN: 'Fusion des doublons terminée',
   RECLASSEMENT_ETIQUETTES_SUPPRIMEES: 'Étiquettes retirées après reclassement',
+  REGLAGES_SITE: 'Réglages d’un site de collecte modifiés',
   // Codes de `business_events` (journal métier, `AuditLogger::log`), lus par
   // « Santé du système › 50 derniers événements ». La garde
   // `tests/lib/evenements-metier-codes-serveur.test.ts` exige une phrase pour

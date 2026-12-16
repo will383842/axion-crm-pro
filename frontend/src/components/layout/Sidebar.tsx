@@ -53,6 +53,7 @@ import {
   History,
 } from 'lucide-react';
 import { cn, Tooltip } from '@/components/ui';
+import { fileLinkedinDisponible } from './useDrapeauxMenu';
 import { WorkspaceSelector } from './WorkspaceSelector';
 import { SelecteurProduit, PastilleProduit } from './SelecteurProduit';
 import { construireMenu, DRAPEAUX_FERMES, type DrapeauxMenu } from './navigationRegistre';
@@ -65,6 +66,7 @@ import { useConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
 import type { ConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
 import { PastilleCompteur } from '@/features/a-traiter/PastilleCompteur';
 import { useEstOwner } from '@/features/propositions/useEstOwner';
+import { useMesPermissions } from '@/lib/permissions';
 import {
   LIBELLES_COMPTEUR,
   libelleTotalATraiter,
@@ -161,6 +163,8 @@ export function sectionsDeNavigation(
   owner = false,
   linkedin = false,
   autres: Partial<Pick<DrapeauxMenu, 'envoi' | 'apporteurs_reseau'>> = {},
+  /** V1-29 — les droits du compte. Absent : pas de filtre (gardes) ; présent, même vide : seules les entrées permises. */
+  permissions?: ReadonlySet<string>,
 ): NavSection[] {
   const drapeaux: DrapeauxMenu = {
     ...DRAPEAUX_FERMES,
@@ -170,27 +174,16 @@ export function sectionsDeNavigation(
     linkedin,
     ...autres,
   };
-  return construireMenu(drapeaux).map(({ items, ...section }) => ({
+  return construireMenu(drapeaux, undefined, undefined, permissions).map(({ items, ...section }) => ({
     ...section,
-    items: items.map(({ icone: cle, section: _s, ordre: _o, drapeaux: _d, sauf: _x, role: _r, ...item }) => ({
+    items: items.map(({ icone: cle, section: _s, ordre: _o, drapeaux: _d, sauf: _x, permission: _p, ...item }) => ({
       ...item,
       icon: icone(ICONES[cle] ?? LayoutDashboard),
     })),
   }));
 }
 
-/**
- * LI-D2 — l'entrée « File LinkedIn » n'existe que si le serveur sert la file : 404 (module absent), refus ou
- * erreur quelconque => pas d'entrée (échec fermé). Lecture seule, aucun effet.
- */
-export async function fileLinkedinDisponible(): Promise<boolean> {
-  try {
-    await api.get('/prospection-linkedin/file');
-    return true;
-  } catch {
-    return false;
-  }
-}
+export { fileLinkedinDisponible };
 
 /**
  * DM0-COQ — l'espace dont la barre montre le menu (ADR-14 : un produit à la
@@ -223,6 +216,7 @@ export function Sidebar({ collapsed, onToggleCollapse, pleineLargeur = false }: 
   const router = useRouterState({ select: (s) => s.location.pathname });
   const features = useConsoleFeatures();
   const owner = useEstOwner();
+  const { permissions } = useMesPermissions();
   // DM0-COQ — un produit à la fois. Sans Envoi (production d'Axion
   // aujourd'hui), `identite` est faux et la barre est EXACTEMENT celle d'avant
   // (empreinte HTML gardée par `tests/components/routes-envoi-gardees.test.tsx`).
@@ -248,7 +242,7 @@ export function Sidebar({ collapsed, onToggleCollapse, pleineLargeur = false }: 
     staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
   });
-  const sections = espace === 'envoi' ? sectionsEnvoi(features) : sectionsDeNavigation(features, owner, linkedin === true, { envoi: visibles.envoi });
+  const sections = espace === 'envoi' ? sectionsEnvoi(features) : sectionsDeNavigation(features, owner, linkedin === true, { envoi: visibles.envoi }, permissions);
   const dansEnvoi = espace === 'envoi' && visibles.envoi;
   const { data: compteursEnvoi } = useCompteursEnvoi(dansEnvoi);
   const { data: etatEnvois } = useEtatEnvois(dansEnvoi);
@@ -269,22 +263,39 @@ export function Sidebar({ collapsed, onToggleCollapse, pleineLargeur = false }: 
   );
   const departOuvertes = (): ReadonlySet<string> =>
     new Set([...sections.filter((s) => s.repliee !== true).map((s) => s.id), ...(sectionDeLaPage ? [sectionDeLaPage.id] : [])]);
-  const [etatOuvertes, setEtatOuvertes] = useState<{ espace: string; ouvertes: ReadonlySet<string> }>(() => ({ espace, ouvertes: departOuvertes() }));
+  const [etatOuvertes, setEtatOuvertes] = useState<{ espace: string; ouvertes: ReadonlySet<string>; connues: ReadonlySet<string> }>(() => ({
+    espace,
+    ouvertes: departOuvertes(),
+    connues: new Set(sections.map((s) => s.id)),
+  }));
   // Les sections du CRM et celles d'Envoi n'ont pas les mêmes identifiants : changer d'espace repart du départ de l'espace atteint.
   if (etatOuvertes.espace !== espace) {
-    setEtatOuvertes({ espace, ouvertes: departOuvertes() });
+    setEtatOuvertes({ espace, ouvertes: departOuvertes(), connues: new Set(sections.map((s) => s.id)) });
+  }
+  // V1-29 — le menu se filtre par droit : une section peut ARRIVER après le premier rendu (les droits
+  // se lisent dans `/auth/me`). Une section vue pour la première fois prend son état de départ (ouverte,
+  // sauf si le registre la marque repliée) ; celles que l'utilisateur a déjà pliées ou dépliées ne bougent pas.
+  const nouvelles = sections.filter((s) => !etatOuvertes.connues.has(s.id));
+  if (etatOuvertes.espace === espace && nouvelles.length > 0) {
+    setEtatOuvertes({
+      espace,
+      ouvertes: new Set([...etatOuvertes.ouvertes, ...nouvelles.filter((s) => s.repliee !== true || s.id === sectionDeLaPage?.id).map((s) => s.id)]),
+      connues: new Set([...etatOuvertes.connues, ...nouvelles.map((s) => s.id)]),
+    });
   }
   const ouvertes = etatOuvertes.espace === espace ? etatOuvertes.ouvertes : departOuvertes();
   const setOuvertes = (suite: ReadonlySet<string> | ((avant: ReadonlySet<string>) => ReadonlySet<string>)) =>
-    setEtatOuvertes((e) => ({ espace, ouvertes: typeof suite === 'function' ? suite(e.espace === espace ? e.ouvertes : departOuvertes()) : suite }));
+    setEtatOuvertes((e) => ({ ...e, espace, ouvertes: typeof suite === 'function' ? suite(e.espace === espace ? e.ouvertes : departOuvertes()) : suite }));
 
   // La navigation peut aussi venir d'ailleurs (recherche globale, lien interne, retour arrière) : la section
   // de la page s'ouvre alors, sinon le menu dirait le contraire de l'écran. Les autres ne bougent pas.
   const derniereSectionSuivie = useRef<string | null>(sectionDeLaPage?.id ?? null);
   if (sectionDeLaPage !== undefined && derniereSectionSuivie.current !== sectionDeLaPage.id) {
     derniereSectionSuivie.current = sectionDeLaPage.id;
-    if (!ouvertes.has(sectionDeLaPage.id)) {
-      setOuvertes(new Set([...ouvertes, sectionDeLaPage.id]));
+    // Mise à jour fonctionnelle : une section arrivée dans le même rendu (droits lus plus tard) ne doit pas être écrasée.
+    const idPage = sectionDeLaPage.id;
+    if (!ouvertes.has(idPage)) {
+      setOuvertes((avant) => new Set([...avant, idPage]));
     }
   }
 
@@ -323,7 +334,7 @@ export function Sidebar({ collapsed, onToggleCollapse, pleineLargeur = false }: 
           </Link>
         ) : (
           <>
-            <Link to="/" className="flex items-center gap-2 px-1 py-0.5">
+            <Link to="/" className={cn('flex items-center gap-2 px-1 py-0.5', pleineLargeur && 'min-h-[44px]')}>
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-brand-600 to-brand-700 text-sm font-bold text-white shadow-sm">
                 A
               </span>
@@ -331,7 +342,7 @@ export function Sidebar({ collapsed, onToggleCollapse, pleineLargeur = false }: 
             </Link>
           </>
         )}
-        {deuxProduits && <SelecteurProduit espace={espace} reduit={collapsed} />}
+        {deuxProduits && <SelecteurProduit espace={espace} reduit={collapsed} tactile={pleineLargeur} />}
         {!collapsed && <WorkspaceSelector />}
       </div>
 
@@ -348,6 +359,7 @@ export function Sidebar({ collapsed, onToggleCollapse, pleineLargeur = false }: 
             feu={feu}
             identite={identite}
             ouverte={ouvertes.has(section.id)}
+            tactile={pleineLargeur}
             onBasculer={() =>
               setOuvertes((avant) => {
                 const apres = new Set(avant);
@@ -390,6 +402,7 @@ function NavSectionBlock({
   feu,
   identite,
   ouverte,
+  tactile = false,
   onBasculer,
 }: {
   section: NavSection;
@@ -400,6 +413,8 @@ function NavSectionBlock({
   feu: FeuEnvois;
   identite: boolean;
   ouverte: boolean;
+  /** Dans le tiroir du téléphone : cibles d'au moins 44 px. */
+  tactile?: boolean;
   onBasculer: () => void;
 }) {
   // Barre réduite : il n'y a plus de titre sur lequel cliquer, et masquer les
@@ -437,6 +452,7 @@ function NavSectionBlock({
             aria-controls={idListe}
             className={cn(
               'flex w-full items-center gap-1 rounded-md px-2 py-1 text-[13px] font-semibold uppercase tracking-wide transition',
+              tactile && 'min-h-[44px]',
               section.produit === 'envoi' ? 'text-teal-300 hover:bg-white/10' : 'text-sidebar-fg-muted hover:bg-white/10 hover:text-white',
             )}
           >
@@ -466,6 +482,7 @@ function NavSectionBlock({
                 }
                 feu={item.pointDeFeu === true ? feu : undefined}
                 identite={identite}
+                tactile={tactile}
               />
             </li>
           ))}
@@ -482,7 +499,9 @@ function SidebarNavLink({
   nombre,
   feu,
   identite = false,
+  tactile = false,
 }: {
+  tactile?: boolean;
   item: NavItem;
   collapsed: boolean;
   currentPath: string;
@@ -507,6 +526,7 @@ function SidebarNavLink({
       {...(item.dataTour ? { 'data-tour': item.dataTour } : {})}
       className={cn(
         'group flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-medium transition',
+        tactile && 'min-h-[44px]',
         active
           ? identite
             ? 'relative bg-produit-pale text-produit-fonce before:absolute before:inset-y-1 before:left-0 before:w-[3px] before:rounded-full before:bg-produit [&_[data-pastille-compteur]]:bg-produit'

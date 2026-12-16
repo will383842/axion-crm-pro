@@ -197,3 +197,19 @@ it('refuse un site d\'un autre espace avant tout traitement, dans le contexte d\
     expect(fn () => (new IngestionCommerciauxCollectes)->recevoir($ws, (string) Str::uuid(), ingLot(['url' => 'https://exemple.test/a'])))
         ->toThrow(InvalidArgumentException::class);
 });
+
+it('remonte les compteurs du lot (créés, mis à jour, rattachés, rejetés) malgré la transaction par ligne', function () {
+    [$ws, $site] = ingEspaceSite();
+    $s = new IngestionCommerciauxCollectes;
+    $s->recevoir($ws, $site, ingLot(['url' => 'https://exemple.test/a', 'telephone' => '0612345678', 'moteur' => 'http']));
+    $r = $s->recevoir($ws, $site, ingLot(
+        ['url' => 'https://exemple.test/a', 'telephone' => '0612345678', 'moteur' => 'http'],
+        ['url' => 'https://exemple.test/b', 'telephone' => '0612345678', 'moteur' => 'http'],
+        ['url' => 'https://exemple.test/c', 'moteur' => 'http'],
+        ['url' => 'javascript:alert(1)'],
+    ));
+    expect($r['crees'])->toBe(1)
+        ->and($r['mis_a_jour'])->toBe(1)
+        ->and($r['rattaches'])->toBe(1)
+        ->and($r['rejetes'])->toBe(1);
+});

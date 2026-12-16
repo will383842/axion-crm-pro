@@ -54,7 +54,9 @@ final class IngestionCommerciauxCollectes
                     }
                     try {
                         // Transaction imbriquée (point de sauvegarde) : un refus de la garde n'annule que sa ligne, pas le lot.
-                        DB::transaction(fn () => $this->une($workspaceId, $siteId, $url, $ligne, $bilan));
+                        DB::transaction(function () use ($workspaceId, $siteId, $url, $ligne, &$bilan) {
+                            $this->une($workspaceId, $siteId, $url, $ligne, $bilan);
+                        });
                     } catch (QueryException $e) {
                         if (($e->errorInfo[0] ?? null) !== 'CC001') {
                             throw $e;

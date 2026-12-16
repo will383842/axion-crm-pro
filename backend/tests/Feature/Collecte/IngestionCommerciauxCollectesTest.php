@@ -114,3 +114,47 @@ it('relie la source au passage connu et ignore un passage inconnu', function () 
     (new IngestionCommerciauxCollectes)->recevoir($ws, $site, ingLot(['url' => 'https://exemple.test/a', 'moteur' => 'http', 'passage_id' => (string) Str::uuid()]));
     expect(DB::table('commerciaux_collectes_sources')->value('passage_id'))->toBeNull();
 });
+
+it('respecte une opposition inscrite seulement en clair (opt_out.phone), sous toutes les formes', function () {
+    [$ws, $site] = ingEspaceSite();
+    DB::table('opt_out')->insert(['phone' => '+33 6.12-34 56 78', 'scope' => 'business', 'source' => 'gdpr_erasure_bisystem', 'created_at' => now()]);
+    $r = (new IngestionCommerciauxCollectes)->recevoir($ws, $site, ingLot(
+        ['url' => 'https://exemple.test/a', 'telephone' => '0612345678', 'moteur' => 'http'],
+        ['url' => 'https://exemple.test/b', 'telephone' => '+33612345678', 'moteur' => 'http'],
+    ));
+    expect($r['opposes'])->toBe(2)
+        ->and(DB::table('commerciaux_collectes')->whereNotNull('telephone')->count())->toBe(0)
+        ->and(DB::table('commerciaux_collectes')->count())->toBe(2);
+});
+
+it('respecte une opposition en clair pour un numéro d\'outre-mer', function () {
+    [$ws, $site] = ingEspaceSite();
+    DB::table('opt_out')->insert(['phone' => '0262123456', 'scope' => 'business', 'source' => 'test', 'created_at' => now()]);
+    $r = (new IngestionCommerciauxCollectes)->recevoir($ws, $site, ingLot(['url' => 'https://exemple.test/a', 'telephone' => '+262 262 12 34 56', 'moteur' => 'http']));
+    expect($r['opposes'])->toBe(1);
+});
+
+it('ne mélange pas deux espaces : même numéro, deux fiches, aucune fusion croisée', function () {
+    [$ws, $site] = ingEspaceSite();
+    [$ws2, $site2] = ingEspaceSite();
+    $s = new IngestionCommerciauxCollectes;
+    $s->recevoir($ws, $site, ingLot(['url' => 'https://exemple.test/a', 'telephone' => '0612345678', 'moteur' => 'http']));
+    $r = $s->recevoir($ws2, $site2, ingLot(['url' => 'https://exemple.test/z', 'telephone' => '0612345678', 'moteur' => 'http']));
+    expect($r['crees'])->toBe(1)->and($r['rattaches'])->toBe(0)
+        ->and(DB::table('commerciaux_collectes')->where('telephone', '+33612345678')->count())->toBe(2)
+        ->and(DB::table('commerciaux_collectes')->where('workspace_id', $ws2)->value('telephone'))->toBe('+33612345678');
+});
+
+it('une page nouvelle dont le numéro est déjà pris dans l\'espace ne casse pas (relecture après conflit)', function () {
+    [$ws, $site] = ingEspaceSite();
+    $s = new IngestionCommerciauxCollectes;
+    $s->recevoir($ws, $site, ingLot(['url' => 'https://exemple.test/a', 'telephone' => '0612345678', 'moteur' => 'http']));
+    // Même lot : deux pages, même numéro.
+    $r = $s->recevoir($ws, $site, ingLot(
+        ['url' => 'https://exemple.test/b', 'telephone' => '0612345678', 'moteur' => 'http'],
+        ['url' => 'https://exemple.test/c', 'telephone' => '0612345678', 'moteur' => 'http'],
+    ));
+    expect($r['crees'])->toBe(0)->and($r['rattaches'])->toBe(2)
+        ->and(DB::table('commerciaux_collectes')->count())->toBe(1)
+        ->and(DB::table('commerciaux_collectes_sources')->count())->toBe(3);
+});

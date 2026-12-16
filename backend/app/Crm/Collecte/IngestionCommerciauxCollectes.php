@@ -4,6 +4,7 @@ namespace App\Crm\Collecte;
 
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Telephone\NormaliseurTelephone;
+use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -74,26 +75,39 @@ final class IngestionCommerciauxCollectes
         $moteur = ($ligne['moteur'] ?? 'http') === 'navigateur' ? 'navigateur' : 'http';
         $clic = (bool) ($ligne['clic_utilise'] ?? false);
 
-        $existant = DB::table('commerciaux_collectes')->where('site_id', $site)->where('url', $url)->first();
-        $parPage = $existant !== null;
-        if ($existant === null && $tel !== null) {
-            $existant = DB::table('commerciaux_collectes')->where('telephone', $tel)->first();
-        }
-        // Fiche fusionnée : on rejoint la survivante.
-        while ($existant !== null && $existant->fusionnee_dans !== null) {
-            $existant = DB::table('commerciaux_collectes')->where('id', $existant->fusionnee_dans)->first();
-        }
+        // Un seul traitement à la fois par site : deux lots concurrents ne s'entrecroisent pas (verrou levé en fin de transaction).
+        DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['commerciaux_collectes:' . $site]);
+
+        $existant = $this->trouver($ws, $site, $url, $tel);
+        $parPage = $existant !== null && $existant->site_id === $site && $existant->url === $url;
 
         if ($existant === null) {
             $id = (string) Str::uuid();
-            DB::table('commerciaux_collectes')->insert(['id' => $id, 'workspace_id' => $ws, 'site_id' => $site, 'url' => $url,
-                'moteur' => $moteur, 'clic_utilise' => $clic] + $champs);
-            $bilan['crees']++;
-        } else {
+            $ligneNeuve = ['id' => $id, 'workspace_id' => $ws, 'site_id' => $site, 'url' => $url, 'moteur' => $moteur, 'clic_utilise' => $clic] + $champs;
+            // Filet si une autre session a gagné malgré le verrou : on ne lève pas, on relit.
+            if (DB::table('commerciaux_collectes')->insertOrIgnore($ligneNeuve) === 1) {
+                $bilan['crees']++;
+                $existant = null;
+            } else {
+                $existant = $this->trouver($ws, $site, $url, $tel);
+                if ($existant === null) {
+                    // Conflit sur un numéro déjà pris que l'on ne retrouve pas : on garde la fiche sans le numéro.
+                    $ligneNeuve['telephone'] = null;
+                    DB::table('commerciaux_collectes')->insertOrIgnore($ligneNeuve);
+                    $existant = $this->trouver($ws, $site, $url, null);
+                    $id = $existant?->id ?? $id;
+                    $bilan['crees']++;
+                    $existant = null;
+                } else {
+                    $parPage = $existant->site_id === $site && $existant->url === $url;
+                }
+            }
+        }
+        if ($existant !== null) {
             $id = $existant->id;
             $maj = ['modifie_le' => now(), 'absente_depuis' => null];
             foreach ($champs as $k => $v) {
-                if ($v !== null && $existant->{$k} === null && ! ($k === 'telephone' && DB::table('commerciaux_collectes')->where('telephone', $v)->where('id', '!=', $id)->exists())) {
+                if ($v !== null && $existant->{$k} === null && ! ($k === 'telephone' && DB::table('commerciaux_collectes')->where('workspace_id', $ws)->where('telephone', $v)->where('id', '!=', $id)->exists())) {
                     $maj[$k] = $v;
                 }
             }
@@ -114,6 +128,21 @@ final class IngestionCommerciauxCollectes
         );
     }
 
+    /** Fiche connue : même page du site, sinon même numéro dans l'espace ; on rejoint la survivante d'une fusion (même espace). */
+    private function trouver(string $ws, string $site, string $url, ?string $tel): ?object
+    {
+        $base = fn () => DB::table('commerciaux_collectes')->where('workspace_id', $ws);
+        $existant = $base()->where('site_id', $site)->where('url', $url)->first();
+        if ($existant === null && $tel !== null) {
+            $existant = $base()->where('telephone', $tel)->first();
+        }
+        for ($i = 0; $existant !== null && $existant->fusionnee_dans !== null && $i < 50; $i++) {
+            $existant = $base()->where('id', $existant->fusionnee_dans)->first();
+        }
+
+        return $existant;
+    }
+
     /** Le numéro, sous toutes ses formes, figure-t-il dans le registre d'oppositions ? */
     private function opposee(string $brut): bool
     {
@@ -123,7 +152,34 @@ final class IngestionCommerciauxCollectes
         }
         $empreintes = NormaliseurTelephone::empreintesARechercher($brut);
 
-        return $empreintes !== [] && DB::table('opt_out')->whereIn('phone_hash', $empreintes)->exists();
+        if ($empreintes !== [] && DB::table('opt_out')->whereIn('phone_hash', $empreintes)->exists()) {
+            return true;
+        }
+
+        // Opposition inscrite en clair (SiteGdprService::optOutTelephone) : on compare les chiffres seuls.
+        $variantes = self::variantesChiffres($brut);
+
+        return $variantes !== [] && DB::table('opt_out')->whereNotNull('phone')
+            ->whereRaw("regexp_replace(phone, '[^0-9]', '', 'g') IN (" . implode(', ', array_fill(0, count($variantes), '?')) . ')', $variantes)
+            ->exists();
+    }
+
+    /** @return list<string> chiffres seuls : forme saisie, 0X, 33X, 0033X, 330X et indicatifs d'outre-mer. */
+    private static function variantesChiffres(string $brut): array
+    {
+        $v = ListeSuppression::variantesTelephone($brut);
+        $national = NormaliseurTelephone::normaliser($brut);
+        if ($national !== null) {
+            $reste = substr($national, 1);
+            $v = array_merge($v, ListeSuppression::variantesTelephone($national), [$national, '33' . $reste, '0033' . $reste]);
+            $international = NormaliseurTelephone::internationale($brut);
+            if ($international !== null) {
+                $chiffres = (string) preg_replace('/\D/', '', $international);
+                $v = array_merge($v, [$chiffres, '00' . $chiffres]);
+            }
+        }
+
+        return array_values(array_unique(array_filter($v, static fn (string $x): bool => $x !== '')));
     }
 
     private static function url(mixed $brut): ?string

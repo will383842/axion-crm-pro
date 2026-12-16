@@ -11,10 +11,10 @@ use InvalidArgumentException;
  * Un prospect (`commerciaux_collectes`) est joignable sur un canal seulement si la donnée existe :
  *  - `telephone` : un numéro normalisé est connu ;
  *  - `sms` (préparé, rien ne part) : le numéro est un mobile français (+336 / +337) ou d'outre-mer
- *    (+262 69x, +590 690, +594 694, +596 696, +269 639) ;
+ *    (Réunion +262 69x, Mayotte +262 639, Guadeloupe +590 690/691, Guyane +594 694, Martinique +596 696/697) ;
  *  - `email` : AUCUNE colonne d'adresse n'existe encore sur la table (hypothèse : elle arrive avec
  *    `canaux_disponibles`, V2-46) → aucun prospect n'est disponible, jamais d'adresse devinée.
- * Les doublons fusionnés (`fusionnee_dans`) et les fiches opposées (`oppose_le`) ou effacées (`efface_le`) sont écartés. Ce critère ne supprime ni ne modifie rien ;
+ * Mayotte est +262 639 (et non +269 639, indicatif des Comores). Les doublons fusionnés (`fusionnee_dans`) et les fiches opposées (`oppose_le`) ou effacées (`efface_le`) sont écartés. Ce critère ne supprime ni ne modifie rien ;
  * les oppositions par canal seront appliquées par V2-11 (hors de cette PR).
  */
 final class CanalDisponible
@@ -25,8 +25,8 @@ final class CanalDisponible
 
     public const SMS = 'sms';
 
-    /** Mobiles : France métropolitaine (+336/+337) et outre-mer (+262 69x, +590 690, +594 694, +596 696, +269 639). */
-    private const MOBILE = '^\+(33[67][0-9]{8}|26269[0-9]{7}|590690[0-9]{6}|594694[0-9]{6}|596696[0-9]{6}|269639[0-9]{6})$';
+    /** Mobiles : France métropolitaine (+336/+337) et outre-mer (Réunion +262 69x, Mayotte +262 639, Guadeloupe +590 690/691, Guyane +594 694, Martinique +596 696/697). */
+    private const MOBILE = '^\+(33[67][0-9]{8}|26269[0-9]{7}|262639[0-9]{6}|59069[01][0-9]{6}|594694[0-9]{6}|59669[67][0-9]{6})$';
 
     /** @var list<string> */
     public const CANAUX = [self::EMAIL, self::TELEPHONE, self::SMS];
@@ -34,7 +34,8 @@ final class CanalDisponible
     /** Pose le critère sur une requête portant sur `commerciaux_collectes`. */
     public static function appliquer(Builder $requete, string $canal): Builder
     {
-        $requete->whereNull('fusionnee_dans')->whereNull('oppose_le')->whereNull('efface_le');
+        $requete->whereNull('fusionnee_dans')->whereNull('oppose_le')->whereNull('efface_le')
+            ->whereRaw('NOT commerciaux_collectes_opposee(workspace_id, telephone, url)');
 
         return match ($canal) {
             self::TELEPHONE => $requete->whereNotNull('telephone'),

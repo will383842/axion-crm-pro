@@ -34,12 +34,12 @@ beforeEach(function () {
     $this->workspace = Workspace::create([
         'id' => (string) Str::uuid(), 'slug' => 'ws-filtres', 'name' => 'WS', 'settings' => [],
     ]);
-    $this->user = User::create([
+    $this->user = accorderLectureEspace(User::create([
         'id' => (string) Str::uuid(), 'email' => 'f@example.com', 'name' => 'U',
         'password_hash' => Hash::make('PasswordTest12345!'),
         'current_workspace_id' => $this->workspace->id,
         'first_login_completed_at' => now(),
-    ]);
+    ]));
     $this->actingAs($this->user);
 });
 

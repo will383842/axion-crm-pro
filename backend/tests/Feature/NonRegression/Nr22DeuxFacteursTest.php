@@ -37,7 +37,7 @@ beforeEach(function () {
 function nr22ConnecterAvecCode(string $secret): void
 {
     $espace = Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'nr22-' . Str::lower(Str::random(6)), 'name' => 'NR-22']);
-    $utilisateur = User::create([
+    $utilisateur = accorderLectureEspace(User::create([
         'id' => (string) Str::uuid(),
         'email' => 'nr22-' . Str::lower(Str::random(6)) . '@example.test',
         'name' => 'NR-22',
@@ -46,7 +46,7 @@ function nr22ConnecterAvecCode(string $secret): void
         'first_login_completed_at' => now(),
         'totp_secret' => $secret,
         'totp_enabled_at' => now(),
-    ]);
+    ]));
 
     $t = test();
     $reponse = $t->postJson('/api/v1/auth/login', ['email' => $utilisateur->email, 'password' => 'MotDePasseFactice12345!']);

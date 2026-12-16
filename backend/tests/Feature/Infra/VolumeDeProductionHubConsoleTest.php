@@ -78,14 +78,14 @@ beforeEach(function () {
         'settings' => [],
     ]);
 
-    $utilisateur = User::create([
+    $utilisateur = accorderLectureEspace(User::create([
         'id' => (string) Str::uuid(),
         'email' => 'volume@example.invalid',
         'name' => 'Operateur volume',
         'password_hash' => Hash::make('PasswordTest12345!'),
         'current_workspace_id' => $this->espace->id,
         'first_login_completed_at' => now(),
-    ]);
+    ]));
 
     DB::table('user_workspaces')->insertOrIgnore([
         'user_id' => $utilisateur->id,

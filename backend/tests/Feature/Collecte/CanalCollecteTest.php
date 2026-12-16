@@ -171,7 +171,7 @@ test('déclencheur : seules en_attente→tire et tire→termine|echec passent ; 
     $ws = ccOuvrir();
     $maj = function (string $id, array $v) {
         try {
-            DB::table('collecte_travaux')->where('id', $id)->update($v);
+            DB::transaction(fn () => DB::table('collecte_travaux')->where('id', $id)->update($v));
 
             return true;
         } catch (QueryException) {

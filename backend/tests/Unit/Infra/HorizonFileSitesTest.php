@@ -47,7 +47,7 @@ test('chaque environnement démarre le superviseur de scrape:sites avec exacteme
 });
 
 test('le service horizon de docker-compose.yml a une limite mémoire au-dessus de 192 Mo', function () {
-    $fichier = dirname(__DIR__, 4).'/docker-compose.yml';
+    $fichier = dirname(__DIR__, 4) . '/docker-compose.yml';
     $texte = (string) file_get_contents($fichier);
 
     expect($texte)->toMatch('/^  horizon:.*?^    mem_limit: (d+)([mg])s*$/ms');

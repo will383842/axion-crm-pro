@@ -4,8 +4,10 @@ use App\Crm\Collecte\AlertesCollecte;
 use App\Jobs\PassageRecetteJob;
 use App\Models\Workspace;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -131,4 +133,77 @@ test('6 le passage réel qui se clôt en recette cassée déclenche l\'alerte (j
     (new PassageRecetteJob($s, $p, 'ecran'))->pourEspace($e)->handle();
     expect(DB::table('collecte_passages')->where('id', $p)->value('issue'))->toBe('arrete_recette_cassee');
     Log::shouldHaveReceived('critical')->withArgs(fn ($m) => str_contains((string) $m, 'recette à réparer'))->once();
+});
+
+/**
+ * Bout en bout : passer() lit un faux site (Http::fake, sans attente), puis la clôture RÉELLE du job écrit les
+ * compteurs et déclenche l'alerte. Les compteurs ne sont donc plus insérés « à la main ».
+ *
+ * @param  array<int, int>  $codes  par numéro de fiche : 0 = type de contenu refusé (le passage continue), 404 = absente ; 200 par défaut.
+ *                                  Un 403/429 arrête le passage : il ne compte donc qu'une fois.
+ * @return array{issue: string, arret: ?string, compteurs: array<string, int>}
+ */
+function acPasserEtClore(string $e, string $s, int $nbFiches, array $codes, int $minute): array
+{
+    $liens = '';
+    $faux = ['https://exemple.test/robots.txt' => Http::response('', 404), 'https://exemple.test/liste?p=2' => Http::response('', 200, ['Content-Type' => 'text/html'])];
+    for ($i = 1; $i <= $nbFiches; $i++) {
+        $liens .= '<a href="/fiche/' . $i . '">f</a>';
+        $code = $codes[$i] ?? 200;
+        $faux['https://exemple.test/fiche/' . $i] = $code === 0
+            ? Http::response('%PDF', 200, ['Content-Type' => 'application/pdf'])
+            : ($code === 200
+            ? Http::response('<html><body><h1>Cabinet ' . $i . '</h1><p>Tél 04 00 00 00 0' . ($i % 10) . '</p></body></html>', 200, ['Content-Type' => 'text/html'])
+            : Http::response('', $code));
+    }
+    $faux['https://exemple.test/liste?p=1'] = Http::response($liens, 200, ['Content-Type' => 'text/html']);
+    Http::swap(new HttpFactory);
+    Http::fake($faux);
+
+    $recette = [
+        'format' => 'recette.v2', 'site' => 'exemple.test', 'moteur' => 'http',
+        'decouverte' => ['mode' => 'pagination', 'filtre_url' => '/fiche/\d+$', 'pagination' => ['modele' => 'https://exemple.test/liste?p={n}', 'max_pages' => 50, 'arret_si_vide' => true]],
+        'fiche' => ['champs' => ['nom' => [['css' => 'h1']], 'telephone' => [['regex' => '0[1-9](?:[ .]?\d{2}){4}']]]],
+        'controle' => ['champs_attendus' => ['nom', 'telephone'], 'seuil_casse_pct' => 50],
+    ];
+    $r = PassageRecetteJob::passer('exemple.test', $recette, ['delai_ms' => 500], null, 50, 100, 0, static function (array $lot): void {}, static function (int $ms): void {});
+
+    $p = (string) Str::uuid();
+    DB::table('collecte_passages')->insert(['id' => $p, 'workspace_id' => $e, 'systeme' => 'sites', 'site_id' => $s, 'mode' => 'reel', 'declencheur' => 'ecran',
+        'debut_le' => Carbon::parse('2026-12-10 08:00:00', 'UTC')->addMinutes($minute)]);
+    $clore = new ReflectionMethod(PassageRecetteJob::class, 'clore');
+    $clore->invoke(new PassageRecetteJob($s, $p, 'ecran'), $e, $p, $r, null);
+
+    return $r;
+}
+
+test('7 de bout en bout : passer() puis clôture — des refus > 20 % lus par le passage déclenchent l\'alerte', function () {
+    config(['alertes.actif' => false]);
+    [$e, $s] = acEspaceEtSite();
+    Log::spy();
+
+    $r = acPasserEtClore($e, $s, 12, [3 => 0, 6 => 0, 9 => 0, 11 => 0], 0); // 4 pages refusées (type) sur 13 requêtes
+
+    expect($r['compteurs']['refus'])->toBe(4)->and($r['compteurs']['fiches'])->toBe(8);
+    $enBase = json_decode((string) DB::table('collecte_passages')->where('site_id', $s)->value('compteurs'), true);
+    expect($enBase['refus'])->toBe(4)->and($enBase['requetes'])->toBeGreaterThanOrEqual(12)->and($enBase['fiches'])->toBe(8);
+    Log::shouldHaveReceived('critical')->withArgs(fn ($m) => str_contains((string) $m, 'refus > 20 %'))->once();
+    Log::shouldNotHaveReceived('critical', [Mockery::on(fn ($m) => str_contains((string) $m, '0 fiche sur 3 passages')), Mockery::any()]);
+});
+
+test('8 de bout en bout : trois passages qui lisent des fiches ne déclenchent PAS « 0 fiche » ; trois passages vides, si', function () {
+    config(['alertes.actif' => false]);
+    [$e, $s] = acEspaceEtSite();
+    Log::spy();
+
+    foreach ([0, 10, 20] as $m) {
+        acPasserEtClore($e, $s, 4, [], $m);
+    }
+    Log::shouldNotHaveReceived('critical', [Mockery::on(fn ($x) => str_contains((string) $x, '0 fiche sur 3 passages')), Mockery::any()]);
+
+    [$e2, $s2] = acEspaceEtSite();
+    foreach ([0, 10, 20] as $m) {
+        acPasserEtClore($e2, $s2, 4, [1 => 404, 2 => 404, 3 => 404, 4 => 404], $m); // aucune fiche lue
+    }
+    Log::shouldHaveReceived('critical')->withArgs(fn ($x) => str_contains((string) $x, '0 fiche sur 3 passages'))->once();
 });

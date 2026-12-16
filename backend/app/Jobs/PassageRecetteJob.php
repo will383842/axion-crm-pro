@@ -100,9 +100,20 @@ class PassageRecetteJob implements ShouldQueue
                     }
                 };
                 $r = LecturesDuJour::sous($this->siteId, function () use ($espace, $site, $definition, $reference, $accepter, &$faites): array {
-                    return self::passer((string) $site->domaine, $definition, EssaiRecetteJob::reglagesDuRythme($site), $reference,
-                        max(1, (int) ($site->tranche_casse ?? self::TRANCHE_DEFAUT)), (int) $site->plafond_passage,
-                        LecturesDuJour::faits($espace, $this->siteId), $accepter, null, null, (bool) $site->clic_autorise, $faites);
+                    return self::passer(
+                        (string) $site->domaine,
+                        $definition,
+                        EssaiRecetteJob::reglagesDuRythme($site),
+                        $reference,
+                        max(1, (int) ($site->tranche_casse ?? self::TRANCHE_DEFAUT)),
+                        (int) $site->plafond_passage,
+                        LecturesDuJour::faits($espace, $this->siteId),
+                        $accepter,
+                        null,
+                        null,
+                        (bool) $site->clic_autorise,
+                        $faites,
+                    );
                 });
                 $this->clore($espace, $passage, $r + ['compteurs' => $r['compteurs'] + $ingere], (int) $recette->version);
             } catch (LockTimeoutException) {
@@ -139,7 +150,10 @@ class PassageRecetteJob implements ShouldQueue
     {
         $faites = 0;
         $c = ['requetes' => 0, 'pages' => 0, 'fiches' => 0, 'tranches' => 0, 'fiches_gardees' => 0, 'refus' => 0];
-        $fin = static fn (string $issue, ?string $arret) => ['issue' => $issue, 'arret' => $arret, 'compteurs' => $c];
+        // Par référence : un `fn` figerait `$c` à sa valeur initiale (compteurs toujours à zéro).
+        $fin = static function (string $issue, ?string $arret) use (&$c): array {
+            return ['issue' => $issue, 'arret' => $arret, 'compteurs' => $c];
+        };
         if (($recette['moteur'] ?? null) === 'navigateur') {
             return $fin('arrete_recette_cassee', 'moteur_navigateur');
         }
@@ -157,7 +171,7 @@ class PassageRecetteJob implements ShouldQueue
         $norme = new NormaliseFiche(null, false); // aucun géocodeur : pas de sortie vers un service tiers
         $lot = [];
 
-        $clore = function () use (&$lot, &$c, $reference, $tranche, $accepter): ?string {
+        $clore = function () use (&$lot, &$c, $reference, $accepter): ?string {
             if ($lot === []) {
                 return null;
             }

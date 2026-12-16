@@ -74,7 +74,8 @@ test('2 chaque route collecte porte une permission', function () {
             expect(collect($route->gatherMiddleware())->contains(fn ($m) => is_string($m) && str_starts_with($m, 'permission:')), $route->uri())->toBeTrue();
         }
     }
-    expect($vues)->toBe(13); // 8 (V1-42) + analyse (V1-43b) + recette assistée (V1-43c) + 3 recettes (V1-42b)
+    // Filet modifié : pourquoi — train-1 : +2 routes (V1-32/34 : collecte/systemes et collecte/systemes/{cle}/passages, #864) ; V1-43b/43c : +2 routes (analyse, recette assistée). Toutes avec permission, aucune retirée.
+    expect($vues)->toBe(15);
 });
 
 test('3 viewer : lit la liste, les réglages, les passages et la dépense ; ne change rien', function () {

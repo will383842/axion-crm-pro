@@ -10,7 +10,9 @@ CLES_FOURNISSEUR = {
     "debit_max_par_minute": (1, 10_000),
     "connexions_simultanees": (1, 100),
     "messages_par_connexion": (1, 1_000),
+    "part_jour_pourcent": (1, 100),
 }
+CLES_IP = {"plafond_jour": (1, 10_000), "fenetre_heures": (1, 24)}  # débits PAR IP (ENV-SHAPING)
 CLES_TSA = {"actif", "reduction_pourcent", "suspension_minutes"}
 
 
@@ -20,12 +22,16 @@ def _entier(valeur, bornes):
 
 def valider(m):
     e = []
-    if not isinstance(m, dict) or set(m) != {"modele", "fournisseur"}:
-        return ["racine : attendu exactement [modele] et [fournisseur.*]"]
+    if not isinstance(m, dict) or set(m) != {"modele", "ip", "fournisseur"}:
+        return ["racine : attendu exactement [modele], [ip] et [fournisseur.*]"]
     mod = m["modele"]
     # Entier STRICT : True == 1 et 1.0 == 1 en Python, mais ni un booléen ni un flottant ne sont une version.
     if not isinstance(mod, dict) or set(mod) != {"version"} or not _entier(mod["version"], (VERSION, VERSION)):
         e.append(f"modele.version : entier {VERSION} attendu")
+    ip = m["ip"]
+    ip_ok = isinstance(ip, dict) and set(ip) == set(CLES_IP) and all(_entier(ip[c], b) for c, b in CLES_IP.items())
+    if not ip_ok:
+        e.append(f"ip : exactement {sorted(CLES_IP)}, entiers dans les bornes {CLES_IP}")
     f = m["fournisseur"]
     if not isinstance(f, dict) or set(f) != set(FOURNISSEURS):
         return e + [f"fournisseur : exactement {', '.join(FOURNISSEURS)}"]
@@ -40,6 +46,11 @@ def valider(m):
         h, mn = p["debit_max_par_heure"], p["debit_max_par_minute"]
         if _entier(h, (1, 10**9)) and _entier(mn, (1, 10**9)) and mn > h:
             e.append(f"{nom} : débit par minute ({mn}) dépasse le débit par heure ({h})")
+        pj = p["part_jour_pourcent"]
+        if ip_ok and _entier(h, (1, 10**9)) and _entier(pj, (1, 100)):
+            part = ip["plafond_jour"] * pj / 100
+            if h * ip["fenetre_heures"] < part:
+                e.append(f"{nom} : {h}/h sur {ip['fenetre_heures']} h n'écoule pas {part:.0f} par jour (sa part de l'IP)")
         t = p["tsa"]
         if not isinstance(t, dict) or set(t) != CLES_TSA:
             e.append(f"{nom}.tsa : clés attendues {sorted(CLES_TSA)}")
@@ -50,6 +61,9 @@ def valider(m):
             e.append(f"{nom}.tsa.reduction_pourcent : entier entre 1 et 99")
         if not _entier(t["suspension_minutes"], (1, 1440)):
             e.append(f"{nom}.tsa.suspension_minutes : entier entre 1 et 1440")
+    parts = [p.get("part_jour_pourcent") for p in f.values() if isinstance(p, dict)]
+    if all(_entier(x, (1, 100)) for x in parts) and sum(parts) != 100:
+        e.append(f"part_jour_pourcent : la somme des fournisseurs vaut {sum(parts)}, 100 attendu")
     return e
 
 

@@ -22,6 +22,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/envoi/adresses-ecartees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Adresses écartées de l'envoi (lecture seule)
+         * @description Fiches de l'espace dont l'adresse est écartée : rebond définitif, plainte, STOP (lien de
+         *     désinscription) ou opposition (article 21, liste de refus, opposition posée sur la personne,
+         *     demande RGPD d'opposition non rejetée). Rien n'est écrit ni supprimé ; les autres méthodes
+         *     répondent 405. L'adresse est masquée sans le droit de la voir (la recherche ne renvoie alors rien).
+         */
+        get: operations["listerAdressesEcartees"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/envoi/alertes": {
         parameters: {
             query?: never;
@@ -695,6 +718,55 @@ export interface operations {
         responses: {
             200: components["responses"]["Succes"];
             404: components["responses"]["Erreur"];
+        };
+    };
+    listerAdressesEcartees: {
+        parameters: {
+            query?: {
+                motif?: "rebond_definitif" | "plainte" | "stop" | "opposition";
+                page?: components["parameters"]["Page"];
+                par_page?: components["parameters"]["ParPage"];
+                /** @description Recherche texte (insensible à la casse et aux accents). */
+                q?: components["parameters"]["Recherche"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page d'adresses écartées. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            adresse: string | null;
+                            adresse_masquee: string;
+                            company_id: number;
+                            contact_id: number;
+                            entreprise: string | null;
+                            id: string;
+                            /** @enum {string} */
+                            motif: "rebond_definitif" | "plainte" | "stop" | "opposition";
+                            /** Format: date-time */
+                            survenue_le: string;
+                        }[];
+                        meta: components["schemas"]["Pagination"];
+                        /** @description Nombre de fiches écartées par motif. */
+                        resume: {
+                            opposition: number;
+                            plainte: number;
+                            rebond_definitif: number;
+                            stop: number;
+                        };
+                    };
+                };
+            };
+            403: components["responses"]["Erreur"];
+            422: components["responses"]["Erreur"];
         };
     };
     listerAlertesEnvoi: {

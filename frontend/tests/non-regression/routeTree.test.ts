@@ -19,7 +19,7 @@ const SOURCE = readFileSync(resolve(__dirname, '../../src/app/routeTree.tsx'), '
 
 const ADRESSES_ATTENDUES = [
   '/', '/2fa', '/admin/observability', '/analytics', '/audiences', '/audiences/$audienceId', '/audiences/new',
-  '/audit-logs', '/campaigns', '/campaigns/$campaignId', '/campaigns/new', '/cold-email', '/collectes', '/collectes/$collecteId', '/collectes/new', '/companies',
+  '/audit-logs', '/campaigns', '/campaigns/$campaignId', '/campaigns/new', '/cold-email', '/collecte', '/collecte/passages', '/collecte/systemes/$cle', '/collectes', '/collectes/$collecteId', '/collectes/new', '/companies',
   '/companies/$companyId', '/console/arbitrage', '/console/contacts', '/console/lettre-et-guide',
   '/console/lettre-et-guide/$personneId', '/console/personnes/$personKey', '/console/propositions',
   '/console/vivier', '/contacts', '/coverage', '/crm', '/doublons', '/evenements', '/evenements/$eventId',

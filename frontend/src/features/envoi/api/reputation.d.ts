@@ -49,6 +49,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/envoi/reputation/constats/lot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Saisir jusqu'à 12 constats d'un coup (un par domaine)
+         * @description Réservé à `workspaces.manage`. Tous les constats sont validés d'abord, puis écrits dans une seule
+         *     transaction (tout ou rien). Même règle que la saisie unitaire : un constat « mauvaise » ouvre une
+         *     pause, rien ne lève jamais une pause. Deux constats du lot avec la même source, ressource et date : 422.
+         *     Un constat déjà connu (même empreinte) n'est pas réécrit. 201 si au moins un constat est nouveau, sinon 200.
+         */
+        post: operations["saisirConstatsReputationLot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -114,6 +137,19 @@ export interface components {
             };
             content: {
                 "application/json": components["schemas"]["Erreur"];
+            };
+        };
+        /** @description Les constats du lot, dans l'ordre envoyé. */
+        LotReputation: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    data: components["schemas"]["ConstatReputation"][];
+                    /** @description Pauses ouvertes par ce lot. */
+                    pauses_ouvertes: number;
+                };
             };
         };
     };
@@ -182,6 +218,27 @@ export interface operations {
             };
             403: components["responses"]["Erreur"];
             409: components["responses"]["Erreur"];
+            422: components["responses"]["Erreur"];
+        };
+    };
+    saisirConstatsReputationLot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    constats: components["schemas"]["SaisieConstatReputation"][];
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["LotReputation"];
+            201: components["responses"]["LotReputation"];
+            403: components["responses"]["Erreur"];
             422: components["responses"]["Erreur"];
         };
     };

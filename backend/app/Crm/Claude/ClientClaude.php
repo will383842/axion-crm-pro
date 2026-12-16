@@ -61,7 +61,7 @@ class ClientClaude
 
         $recherche = $poste === self::POSTE_RECHERCHE;
         $maxTokens = $recherche ? 300 : 100;
-        $reserve = PrixClaude::coutMaximal((int) ceil(strlen($prompt) / 3) + ($recherche ? 50_000 : 0), $maxTokens, $recherche ? 1 : 0);
+        $reserve = PrixClaude::coutMaximal((int) ceil(strlen($prompt) / 3) + ($recherche ? 50_000 : 0), $maxTokens, $recherche ? 1 : 0, $modele);
         if (! ($this->reserver)($poste, $reserve)) {
             throw new ErreurClaude(ErreurClaude::BUDGET, 'Budget Claude atteint : aucun appel.');
         }

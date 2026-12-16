@@ -169,6 +169,8 @@ Route::prefix('v1')->group(function () {
         Route::post('/collecte/sites/{site}/passages', [CollecteSitesController::class, 'lancer'])->whereUuid('site')->middleware('permission:scraping.run');
         // V1-43b — analyse automatique d'un site (lectures sortantes : scraping.run, au plus 10 par minute).
         Route::post('/collecte/sites/{site}/analyse', [CollecteAssistanceController::class, 'analyser'])->whereUuid('site')->middleware(['permission:scraping.run', 'throttle:10,1']);
+        // V1-43c — création assistée par Claude (dépense : scraping.config, au plus 5 par minute ; plafond mensuel = 409).
+        Route::post('/collecte/sites/{site}/recette-assistee', [CollecteAssistanceController::class, 'creer'])->whereUuid('site')->middleware(['permission:scraping.config', 'throttle:5,1']);
 
         // Workspace + users
         Route::get('/workspace', [WorkspaceController::class, 'show']);

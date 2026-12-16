@@ -137,5 +137,6 @@ test('le journal ne se purge pas : le passage reste après sa clôture', functio
     $ws = jlpEspace();
     Artisan::call('test:collecte-factice', ['espace' => $ws, 'systeme' => 'presse']);
     WorkspaceContext::set($ws);
-    expect(fn () => DB::table('collecte_passages')->where('workspace_id', $ws)->delete())->toThrow(QueryException::class);
+    // SAVEPOINT (comme le double clic) : sinon l'erreur avorte la transaction du test (25P02) et le nettoyage échoue.
+    expect(fn () => DB::transaction(fn () => DB::table('collecte_passages')->where('workspace_id', $ws)->delete()))->toThrow(QueryException::class);
 });

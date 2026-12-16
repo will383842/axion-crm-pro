@@ -89,7 +89,7 @@ final class LecteurHonnete
         }
         $corps = (string) ($r['corps'] ?? '');
         // .xml.gz servi tel quel (application/gzip, sans Content-Encoding) : octets 1f 8b.
-        if (str_starts_with($corps, "�")) {
+        if (str_starts_with($corps, "\x1f\x8b")) {
             $corps = LecturePageAccueil::decompresser($corps, ZLIB_ENCODING_GZIP, LecturePageAccueil::CORPS_MAX);
             if ($corps === null) {
                 return ['statut' => LecturePageAccueil::STATUT_TROP_GROS, 'index' => false, 'urls' => []];
@@ -109,7 +109,7 @@ final class LecteurHonnete
     {
         // Un BOM UTF-8 est toléré ; tout corps qui ne commence pas par « < » (UTF-16,
         // texte, HTML déguisé) est refusé : le filtre DOCTYPE ci-dessous ne lit que de l'ASCII.
-        if (str_starts_with($xml, "﻿")) {
+        if (str_starts_with($xml, "\xEF\xBB\xBF")) {
             $xml = substr($xml, 3);
         }
         $xml = ltrim($xml);

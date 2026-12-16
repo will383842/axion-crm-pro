@@ -90,3 +90,43 @@ test('B1 réponse non 200 ou plafond atteint : rien n\'est compté', function ()
 
     expect((int) Cache::get($cle, 0))->toBe(0);
 });
+
+test('réservation écrite dans le cache AVANT l\'appel Claude : un processus tué ne perd pas la dépense', function () {
+    [$e, $site, $cle] = cdSite();
+    $vuPendantAppel = null;
+    cdFaux(function () use ($cle, &$vuPendantAppel) {
+        $vuPendantAppel = (int) Cache::get($cle, 0);
+
+        return Http::response('', 500);
+    });
+
+    expect(fn () => (new CreationAssistee)->creer($e, $site, 'https://exemple.test/agence/1', (string) Str::uuid()))->toThrow(ErreurClaude::class);
+
+    expect($vuPendantAppel)->toBeGreaterThan(0)
+        ->and((int) Cache::get($cle, 0))->toBe(0); // réglé à l'écart : réponse 500 = rien de payé
+});
+
+test('arrêt brutal entre réservation et règlement : la réservation reste comptée', function () {
+    [$e, $site, $cle] = cdSite();
+    cdFaux(function () {
+        throw new Error('processus tué');
+    });
+
+    expect(fn () => (new CreationAssistee)->creer($e, $site, 'https://exemple.test/agence/1', (string) Str::uuid()))->toThrow(Error::class);
+
+    expect((int) Cache::get($cle, 0))->toBeGreaterThan(0);
+});
+
+test('pas de double compte : après réglage, le cache vaut la dépense réelle, une seule fois', function () {
+    [$e, $site, $cle] = cdSite();
+    $recette = json_encode(['format' => 'recette.v2', 'site' => 'exemple.test', 'moteur' => 'http',
+        'decouverte' => ['mode' => 'sitemap', 'depart' => 'https://exemple.test/sitemap.xml'],
+        'fiche' => ['champs' => ['nom' => [['css' => 'h1']], 'telephone' => [['attr' => 'a[href^="tel:"]@href']]]],
+        'controle' => ['champs_attendus' => ['nom', 'telephone'], 'seuil_casse_pct' => 50]]);
+    cdFaux(cdTexte(json_encode(['recette' => $recette])));
+
+    $r = (new CreationAssistee)->creer($e, $site, 'https://exemple.test/agence/1', (string) Str::uuid());
+
+    expect($r['cout_micro'])->toBeGreaterThan(0)
+        ->and((int) Cache::get($cle, 0))->toBe($r['cout_micro']);
+});

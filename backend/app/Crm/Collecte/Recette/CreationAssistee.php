@@ -53,20 +53,20 @@ final class CreationAssistee
      * @param  int|null  $requetes  rempli à la sortie : requêtes faites vers le site
      * @return array{definition: array<string, mixed>, cout_micro: int}
      */
-    public function proposer(string $domaine, array $reglages, string $url, int $depenseMoisMicro, ?Closure $dormir = null, ?Closure $garde = null, ?int &$coutEngage = null, int $faitsAujourdhui = 0, ?int &$requetes = null): array
+    public function proposer(string $domaine, array $reglages, string $url, int $depenseMoisMicro, ?Closure $dormir = null, ?Closure $garde = null, ?int &$coutEngage = null, int $faitsAujourdhui = 0, ?int &$requetes = null, ?string $cleDepense = null): array
     {
         $coutEngage = 0;
         $requetes = 0;
         $depense = $depenseMoisMicro;
         try {
-            return $this->proposerSuivi($domaine, $reglages, $url, $depense, $dormir, $garde, $faitsAujourdhui, $requetes);
+            return $this->proposerSuivi($domaine, $reglages, $url, $depense, $dormir, $garde, $faitsAujourdhui, $requetes, $cleDepense);
         } finally {
             $coutEngage = max(0, $depense - $depenseMoisMicro);
         }
     }
 
     /** @return array{definition: array<string, mixed>, cout_micro: int} */
-    private function proposerSuivi(string $domaine, array $reglages, string $url, int &$depense, ?Closure $dormir, ?Closure $garde, int $faitsAujourdhui, int &$requetes): array
+    private function proposerSuivi(string $domaine, array $reglages, string $url, int &$depense, ?Closure $dormir, ?Closure $garde, int $faitsAujourdhui, int &$requetes, ?string $cleDepense = null): array
     {
         if (! Transport::dansLeSite($url, $domaine)) {
             throw new ErreurCreation('url_hors_site');
@@ -97,16 +97,19 @@ final class CreationAssistee
         $plafond = PrixClaude::plafondRecettesMicro(is_numeric(config('services.anthropic.plafond_recettes_mois_usd')) ? (float) config('services.anthropic.plafond_recettes_mois_usd') : null);
         $client = new ClientClaude(
             $this->rotation ?? RotationCles::depuisConfig(),
-            static function (string $poste, int $micro) use (&$depense, $plafond): bool {
+            static function (string $poste, int $micro) use (&$depense, $plafond, $cleDepense): bool {
                 if ($depense + $micro > $plafond) {
                     return false;
                 }
                 $depense += $micro;
+                // Réservation écrite AVANT l'appel : un processus tué pendant l'appel ne perd pas la dépense.
+                self::ecrireDepense($cleDepense, $micro);
 
                 return true;
             },
-            static function (string $poste, int $reserve, int $reel) use (&$depense): void {
+            static function (string $poste, int $reserve, int $reel) use (&$depense, $cleDepense): void {
                 $depense += $reel - $reserve;
+                self::ecrireDepense($cleDepense, $reel - $reserve); // l'écart seul : jamais de double compte
             },
         );
         $r = $client->appeler(ClientClaude::POSTE_RECETTE, $prompt, self::SCHEMA);
@@ -122,6 +125,16 @@ final class CreationAssistee
         }
 
         return ['definition' => $definition, 'cout_micro' => $r['cout_micro']];
+    }
+
+    /** Applique `$micro` (positif ou négatif) au compteur du mois ; sans clé (usage hors base), rien. */
+    private static function ecrireDepense(?string $cle, int $micro): void
+    {
+        if ($cle === null || $micro === 0) {
+            return;
+        }
+        Cache::add($cle, 0, 35 * 86400);
+        $micro > 0 ? Cache::increment($cle, $micro) : Cache::decrement($cle, -$micro);
     }
 
     /**
@@ -140,37 +153,28 @@ final class CreationAssistee
             $enBase = (int) DB::table('collecte_recettes')->where('workspace_id', $espace)
                 ->where('cree_le', '>=', $debut)->where('cree_le', '<', $debut->copy()->addMonth())->sum('cout_claude_micro');
             $depense = max($enBase, (int) Cache::get($cle, 0));
-            $compter = static function (int $micro) use ($cle): void {
-                if ($micro > 0) {
-                    Cache::add($cle, 0, 35 * 86400);
-                    Cache::increment($cle, $micro);
-                }
-            };
             $engage = 0;
             $lectures = 0;
-            try {
-                // Une seule lecture à la fois par site, au compte du jour du site (plafond_jour).
-                $r = LecturesDuJour::sous((string) $site->id, function () use ($espace, $site, $url, $depense, &$engage, &$lectures): array {
-                    try {
-                        return $this->proposer(
-                            (string) $site->domaine,
-                            EssaiRecetteJob::reglagesDuRythme($site),
-                            $url,
-                            $depense,
-                            null,
-                            null,
-                            $engage,
-                            LecturesDuJour::faits($espace, (string) $site->id),
-                            $lectures,
-                        );
-                    } finally {
-                        LecturesDuJour::compter((string) $site->id, $lectures);
-                    }
-                });
-            } finally {
-                // Tout ce qui a été payé (ou réservé après une coupure réseau) est compté, quelle que soit l'exception.
-                $compter($engage);
-            }
+            // Une seule lecture à la fois par site, au compte du jour du site (plafond_jour).
+            // La dépense Claude est écrite dans le cache à la réservation puis réglée à l'écart : plus de compte final.
+            $r = LecturesDuJour::sous((string) $site->id, function () use ($espace, $site, $url, $depense, $cle, &$engage, &$lectures): array {
+                try {
+                    return $this->proposer(
+                        (string) $site->domaine,
+                        EssaiRecetteJob::reglagesDuRythme($site),
+                        $url,
+                        $depense,
+                        null,
+                        null,
+                        $engage,
+                        LecturesDuJour::faits($espace, (string) $site->id),
+                        $lectures,
+                        $cle,
+                    );
+                } finally {
+                    LecturesDuJour::compter((string) $site->id, $lectures);
+                }
+            });
 
             $version = DB::transaction(function () use ($espace, $site, $r, $auteur): int {
                 $version = (int) DB::table('collecte_recettes')->where('site_id', $site->id)->max('version') + 1;

@@ -12,6 +12,7 @@ use App\Crm\Collecte\Recette\ValidateurRecette;
 use App\Jobs\Concerns\RunsInWorkspace;
 use Closure;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
@@ -64,10 +65,15 @@ class EssaiRecetteJob implements ShouldQueue
 
                 return;
             }
+            $faites = 0;
             try {
                 $definition = json_decode((string) $recette->definition, true) ?: [];
-                $faits = LecturesDuJour::faits($espace, $this->siteId);
-                $r = self::essayer((string) $site->domaine, $definition, self::reglagesDuRythme($site), $faits, null, null, (bool) $site->clic_autorise);
+                // Une seule lecture à la fois par site : l'essai prend le même verrou que l'analyse et la création assistée.
+                $r = LecturesDuJour::sous($this->siteId, function () use ($espace, $site, $definition, &$faites): array {
+                    $faits = LecturesDuJour::faits($espace, $this->siteId);
+
+                    return self::essayer((string) $site->domaine, $definition, self::reglagesDuRythme($site), $faits, null, null, (bool) $site->clic_autorise, $faites);
+                });
                 DB::transaction(function () use ($espace, $passage, $r, $recette): void {
                     $this->clore($espace, $passage, $r, (int) $recette->version);
                     if ($r['fiches'] > 0) {
@@ -75,9 +81,12 @@ class EssaiRecetteJob implements ShouldQueue
                             ->update(['remplissage_reference' => json_encode($r['remplissage'])]);
                     }
                 });
+            } catch (LockTimeoutException) {
+                // Une lecture est déjà en cours sur ce site : rien n'a été lu, le passage est clos en pause.
+                $this->clore($espace, $passage, ['issue' => 'pause', 'arret' => 'lecture_en_cours', 'compteurs' => ['requetes' => 0]], (int) $recette->version);
             } catch (Throwable $e) {
                 // Le passage ne reste jamais « en cours » : clos en échec, sans le message (il peut citer une page).
-                $this->clore($espace, $passage, $this->bilanEchec($e), $recette?->version === null ? null : (int) $recette->version);
+                $this->clore($espace, $passage, $this->bilanEchec($e, $faites), $recette?->version === null ? null : (int) $recette->version);
             }
         });
     }
@@ -97,10 +106,10 @@ class EssaiRecetteJob implements ShouldQueue
     }
 
     /** @return array{pages: int, fiches: int, arret: string, issue: string, remplissage: array<string, float>, compteurs: array<string, mixed>} */
-    private function bilanEchec(?Throwable $e): array
+    private function bilanEchec(?Throwable $e, int $requetes = 0): array
     {
         return ['pages' => 0, 'fiches' => 0, 'issue' => 'echec', 'arret' => 'erreur_essai', 'remplissage' => [],
-            'compteurs' => ['erreur' => $e === null ? 'inconnue' : class_basename($e)]];
+            'compteurs' => ['requetes' => $requetes, 'erreur' => $e === null ? 'inconnue' : class_basename($e)]];
     }
 
     /**
@@ -110,10 +119,12 @@ class EssaiRecetteJob implements ShouldQueue
      * @param  array<string, mixed>  $reglages  réglages du rythme (voir `reglagesDuRythme`)
      * @param  (Closure(int): void)|null  $dormir
      * @param  (Closure(string, list<int>): array{ok: bool, reason: ?string, ip: ?string})|null  $garde
+     * @param  int|null  $faites  rempli au fil de l'essai : requêtes faites vers le site (même si l'essai échoue)
      * @return array{pages: int, fiches: int, arret: ?string, issue: string, remplissage: array<string, float>, compteurs: array<string, mixed>}
      */
-    public static function essayer(string $domaine, array $recette, array $reglages, int $faitsAujourdhui = 0, ?Closure $dormir = null, ?Closure $garde = null, bool $clicAutorise = false): array
+    public static function essayer(string $domaine, array $recette, array $reglages, int $faitsAujourdhui = 0, ?Closure $dormir = null, ?Closure $garde = null, bool $clicAutorise = false, ?int &$faites = null): array
     {
+        $faites = 0;
         $vide = array_fill_keys(self::CHAMPS, 0.0);
         $fin = static fn (string $issue, ?string $arret, int $pages = 0, int $fiches = 0, int $sansContact = 0, int $requetes = 0, array $taux = []): array => [
             'pages' => $pages, 'fiches' => $fiches, 'arret' => $arret, 'issue' => $issue, 'remplissage' => $taux + $vide,
@@ -133,7 +144,7 @@ class EssaiRecetteJob implements ShouldQueue
             $d['pagination']['max_pages'] = min((int) $d['pagination']['max_pages'], 3);
         }
         $trouve = $decouverte->decouvrir($d);
-        $requetes = $trouve['pages'];
+        $requetes = $faites = $trouve['pages'];
         $arret = $trouve['arret'];
 
         // Les fiches : au plus 5 adresses (ou éléments d'API), lues au rythme du site.
@@ -153,6 +164,7 @@ class EssaiRecetteJob implements ShouldQueue
             } else {
                 $lu = $rythme->lire($transport, (string) $source, 'html');
                 $requetes++;
+                $faites = $requetes;
                 $arret = $rythme->etat()['arret'];
                 if ($lu['refus'] !== null || $lu['code'] < 200 || $lu['code'] >= 300) {
                     $arret ??= str_starts_with((string) $lu['refus'], 'arret:') ? substr((string) $lu['refus'], 6) : null;

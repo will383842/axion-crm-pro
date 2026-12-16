@@ -7,6 +7,7 @@ use Illuminate\Console\Command;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -103,10 +104,28 @@ test('chaque passage note le contact et la version de l exécuteur au registre',
     expect($e['etat'])->toBe('en_marche')->and($e['version'])->toBe('9.9.9');
 });
 
+test('l espace de travail précédent est restauré après le passage, réussi ou en échec', function () {
+    $ws = jlpEspace();
+    $avant = jlpEspace();
+    WorkspaceContext::set($avant);
+    Artisan::call('test:collecte-factice', ['espace' => $ws, 'systeme' => 'presse']);
+    expect(WorkspaceContext::current())->toBe($avant);
+    expect(fn () => Artisan::call('test:collecte-factice', ['espace' => $ws, 'systeme' => 'presse', '--casse' => true]))->toThrow(RuntimeException::class);
+    expect(WorkspaceContext::current())->toBe($avant);
+});
+
+test('une panne du cache ne bloque pas la collecte et ne masque pas son exception', function () {
+    $ws = jlpEspace();
+    Cache::shouldReceive('forever')->andThrow(new LogicException('cache en panne'));
+    expect(Artisan::call('test:collecte-factice', ['espace' => $ws, 'systeme' => 'presse']))->toBe(0);
+    expect(fn () => Artisan::call('test:collecte-factice', ['espace' => $ws, 'systeme' => 'presse', '--casse' => true]))->toThrow(RuntimeException::class);
+});
+
 test('un double clic (même clé) ne crée pas un second passage', function () {
     $ws = jlpEspace();
     Artisan::call('test:collecte-factice', ['espace' => $ws, 'systeme' => 'presse', '--dedup' => 'double-clic-001']);
-    expect(fn () => Artisan::call('test:collecte-factice', ['espace' => $ws, 'systeme' => 'presse', '--dedup' => 'double-clic-001']))->toThrow(QueryException::class);
+    // SAVEPOINT : sans lui, l'erreur d'unicité avorte la transaction PostgreSQL du test (25P02).
+    expect(fn () => DB::transaction(fn () => Artisan::call('test:collecte-factice', ['espace' => $ws, 'systeme' => 'presse', '--dedup' => 'double-clic-001'])))->toThrow(QueryException::class);
     WorkspaceContext::set($ws);
     expect(DB::table('collecte_passages')->where('workspace_id', $ws)->count())->toBe(1);
 });

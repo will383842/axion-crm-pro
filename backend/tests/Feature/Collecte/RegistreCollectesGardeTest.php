@@ -4,21 +4,25 @@ use App\Crm\Collecte\RegistreCollectes;
 use Tests\TestCase;
 
 /*
- * V1-22 — TEST DE GARDE : toute commande de collecte est au registre.
- * Une commande qui lit un site ou une source tierce (lecteur commun, garde anti-SSRF, entonnoir d'ingestion, client HTTP)
- * doit être dans RegistreCollectes::SYSTEMES, ou dans HORS_COLLECTE avec sa raison. Sans base de données.
+ * V1-22 — TEST DE GARDE : on part de TOUTES les signatures de commandes de `app/`. Chacune est soit dans
+ * RegistreCollectes::SYSTEMES, soit dans la liste explicite RegistreCollectes::HORS_COLLECTE (avec sa raison).
+ * Une commande nouvelle dans aucune des deux fait échouer ce test. Sans base de données.
  */
 uses(TestCase::class);
 
-/** @return array<string, string> signature => fichier */
+/** @return array<string, string> signature => fichier (TOUTES les commandes de l'application) */
 function gardeCommandes(): array
 {
     $trouvees = [];
-    foreach (glob(app_path('Console/Commands/*.php')) ?: [] as $fichier) {
-        $src = (string) file_get_contents($fichier);
+    $parcours = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(app_path(), FilesystemIterator::SKIP_DOTS));
+    foreach ($parcours as $fichier) {
+        if (! str_ends_with((string) $fichier, '.php')) {
+            continue;
+        }
+        $src = (string) file_get_contents((string) $fichier);
         if (preg_match_all("/(?:\\\$signature\\s*=|const\\s+SIGNATURE[A-Z_]*\\s*=)\\s*'([a-z][a-z0-9:-]*)/", $src, $m)) {
             foreach ($m[1] as $signature) {
-                $trouvees[$signature] = basename($fichier);
+                $trouvees[$signature] = basename((string) $fichier);
             }
         }
     }
@@ -26,19 +30,15 @@ function gardeCommandes(): array
     return $trouvees;
 }
 
-test('toute commande qui touche une source tierce est au registre ou écartée avec sa raison', function () {
-    $marqueurs = '/LecteurHonnete|LecturePageAccueil|ScrapedRecordIngestService|SsrfGuard|Http::/';
+test('toute commande est au registre OU dans la liste explicite hors collecte, sinon le test échoue', function () {
     $oublis = [];
-    foreach (gardeCommandes() as $signature => $fichier) {
-        $src = (string) file_get_contents(app_path('Console/Commands/' . $fichier));
-        if (preg_match($marqueurs, $src) !== 1) {
-            continue;
-        }
+    foreach (array_keys(gardeCommandes()) as $signature) {
         if (RegistreCollectes::systemeDeLaCommande($signature) === null && ! isset(RegistreCollectes::HORS_COLLECTE[$signature])) {
             $oublis[] = $signature;
         }
     }
-    expect($oublis)->toBe([], 'commande(s) de collecte absente(s) de RegistreCollectes : ' . implode(', ', $oublis));
+    expect(count(gardeCommandes()))->toBeGreaterThan(100); // la recherche voit bien toutes les commandes
+    expect($oublis)->toBe([], 'commande(s) ni au registre ni hors collecte : ' . implode(', ', $oublis));
 });
 
 test('toute commande du registre existe réellement', function () {

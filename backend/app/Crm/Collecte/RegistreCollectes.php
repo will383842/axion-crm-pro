@@ -17,7 +17,7 @@ use InvalidArgumentException;
  * lue par `FusionFiches::vientDUneCollecte`). Ici : QUI collecte (commande, exécuteur) et dans quel ÉTAT est l'exécuteur.
  *
  * État de l'exécuteur = dernier contact + version + « en marche » / « arrêté ». Le contact est noté dans le cache
- * (`noterContact`), sans table ni donnée personnelle. Un exécuteur sans contact récent est « arrêté ».
+ * (`noterContact`), sans table ni donnée personnelle. Un exécuteur sans contact récent est « arrêté » (le dernier contact reste conservé, sans expiration).
  *
  * Garde : `tests/Feature/Collecte/RegistreCollectesGardeTest.php` — toute commande de collecte est ici, ou dans
  * `HORS_COLLECTE` avec sa raison.
@@ -28,15 +28,21 @@ final class RegistreCollectes
 
     public const EXECUTEUR_WORKERS = 'workers';
 
+    /** Exécuteur navigateur (Playwright) : il bat au registre par `battement`, il n'a pas de commande Artisan. */
+    public const EXECUTEUR_NAVIGATEUR = 'navigateur';
+
+    /** Voie manuelle : aucun automate, une personne agit. */
+    public const EXECUTEUR_MANUEL = 'manuel';
+
+    /** Système sorti du plan : gardé au registre pour que son historique reste lisible. */
+    public const EXECUTEUR_RETIRE = 'retire';
+
     public const ETAT_EN_MARCHE = 'en_marche';
 
     public const ETAT_ARRETE = 'arrete';
 
     /** Au-delà de ce silence (en secondes) un exécuteur est « arrêté ». */
     public const SILENCE_MAX_S = 900;
-
-    /** Durée de vie de la note de contact dans le cache (secondes). */
-    private const CONSERVATION_S = 86_400;
 
     /**
      * Systèmes de collecte. Clé : forme `^[a-z][a-z0-9_]{1,49}$` (CHECK de `collecte_passages.systeme`).
@@ -71,12 +77,95 @@ final class RegistreCollectes
                 'media:import-opendatasoft',
                 'media:import-emissions-wikidata',
                 'media:tag-emissions-status',
+                'media:enrich',
+                'media:find-websites',
+                'journalists:scrape-ours',
             ],
         ],
         'fichiers' => [
             'libelle' => 'Fichiers importés',
             'executeur' => self::EXECUTEUR_LARAVEL,
             'commandes' => ['scraping:ingest-file'],
+        ],
+        'insee_sirene' => [
+            'libelle' => 'INSEE (familles et mise à jour mensuelle)',
+            'executeur' => self::EXECUTEUR_LARAVEL,
+            'commandes' => ['crm:insee:importer-familles', 'crm:insee:mise-a-jour-mensuelle'],
+        ],
+        'annuaire_officiel' => [
+            'libelle' => 'Annuaire officiel public',
+            'executeur' => self::EXECUTEUR_LARAVEL,
+            'commandes' => ['crm:public:annuaire-officiel'],
+        ],
+        'pharmacies' => [
+            'libelle' => 'Pharmacies',
+            'executeur' => self::EXECUTEUR_LARAVEL,
+            'commandes' => [
+                'crm:pharmacies:contacts-osm',
+                'crm:pharmacies:enrichir',
+                'crm:pharmacies:import-finess',
+                'crm:pharmacies:telephones-finess',
+            ],
+        ],
+        'sante_finess' => [
+            'libelle' => 'Santé (FINESS)',
+            'executeur' => self::EXECUTEUR_LARAVEL,
+            'commandes' => ['crm:sante:enrichir-finess'],
+        ],
+        'contacts_osm' => [
+            'libelle' => 'Contacts des entreprises (OpenStreetMap)',
+            'executeur' => self::EXECUTEUR_LARAVEL,
+            'commandes' => ['crm:entreprises:contacts-osm'],
+        ],
+        'opco' => [
+            'libelle' => 'OPCO',
+            'executeur' => self::EXECUTEUR_LARAVEL,
+            'commandes' => ['crm:enrichir-opco'],
+        ],
+        'verification_emails' => [
+            'libelle' => 'Vérification des adresses e-mail',
+            'executeur' => self::EXECUTEUR_LARAVEL,
+            'commandes' => ['crm:emails:verifier'],
+        ],
+        'signaux' => [
+            'libelle' => 'Signaux (balayage de nuit)',
+            'executeur' => self::EXECUTEUR_LARAVEL,
+            'commandes' => ['signals:nightly-scan'],
+        ],
+        'evenements' => [
+            'libelle' => 'Événements',
+            'executeur' => self::EXECUTEUR_LARAVEL,
+            'commandes' => ['crm:import-evenements'],
+        ],
+        'prospection' => [
+            'libelle' => 'Prospection (collecte et enrichissement)',
+            'executeur' => self::EXECUTEUR_LARAVEL,
+            'commandes' => ['prospection:collect', 'prospection:enrich'],
+        ],
+        'google_places' => [
+            'libelle' => 'Google Places (reprise)',
+            'executeur' => self::EXECUTEUR_LARAVEL,
+            'commandes' => ['companies:retry-google-places'],
+        ],
+        'archives_web' => [
+            'libelle' => 'Archives web (nouvelle lecture)',
+            'executeur' => self::EXECUTEUR_LARAVEL,
+            'commandes' => ['companies:rescrape-archives'],
+        ],
+        'navigateur' => [
+            'libelle' => 'Exécuteur navigateur (Playwright)',
+            'executeur' => self::EXECUTEUR_NAVIGATEUR,
+            'commandes' => [],
+        ],
+        'voie_manuelle' => [
+            'libelle' => 'Voie manuelle (sans automate)',
+            'executeur' => self::EXECUTEUR_MANUEL,
+            'commandes' => [],
+        ],
+        'retire_du_plan' => [
+            'libelle' => 'Systèmes retirés du plan',
+            'executeur' => self::EXECUTEUR_RETIRE,
+            'commandes' => [],
         ],
         'sources_workers' => [
             'libelle' => 'Sources collectées par les workers',
@@ -86,13 +175,122 @@ final class RegistreCollectes
     ];
 
     /**
-     * Commandes qui touchent le réseau SANS être une collecte, avec la raison (liste fermée).
+     * TOUTES les autres commandes Artisan de l'application, avec la raison pour laquelle ce n'est pas une collecte
+     * (liste fermée). Une commande nouvelle doit entrer ici ou dans `SYSTEMES`, sinon le test de garde échoue.
      *
      * @var array<string, string>
      */
     public const HORS_COLLECTE = [
-        'crm:flush-outbound' => 'envoi sortant, pas une collecte',
+        'anomaly:detect' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'app:pentest-self-check' => 'auto-contrôle de sécurité de l\'application',
+        'audiences:full-refresh' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'audit:verify-chain' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
+        'blacklists:check' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'campaigns:start-scheduled' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'coverage:refresh-matrix' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:campagne:destinataires' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'crm:campagne:retours' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'crm:canaux:etat' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:claude:cles' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:compte:double-auth' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:doublons-personnes' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:doublons:detecter' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:doublons:fusionner' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:enrichissement:perimetre' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:entreprises:rechauffer-cache' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:etiquettes:inventaire' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:flush-outbound' => 'envoi sortant, pas une collecte',
+        'crm:joignabilite:calculer' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:mesure-base-legale' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:outbound-rattraper' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'crm:personnes-depuis-arbitrage' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:personnes-depuis-demandes' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:personnes-rattacher-depuis-dossiers' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:pharmacies:classer-taille' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:pharmacies:ecarter-fermees' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:pharmacies:rapport-enrichissement' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:presse:doublons' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:presse:reparer-media-incertain' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:recalculer-quality-score' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:referentiels:charger-naf' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:referentiels:combler-trous' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:referentiels:generer-front' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:referentiels:reclasser' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:relations:importer' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:remplir-cle-personne' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:role-applicatif:diagnostic' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:sonde-cle-personne' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:sonde-non-diffusibles' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:sonde-personnes' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:usine:pousser-agregats' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'db:partman-maintenir' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
+        'db:partman-relocaliser' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
+        'envoi:boite-creer' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:boite-reprendre' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:boite-secret' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:campagnes:materialiser' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:config-appliquer' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:controle-dns' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:cycle' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:domaine-adaptateur' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:domaine-ip' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:essai-a-blanc' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:evaluer-freins' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:ip-inventaire' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:lever-pause' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:listes-noires:controler' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:perimer-reservations' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:rejouer-commandes' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:relancer-effets-opposition' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:releve-imap' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:reprendre' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:retraits:envoyer' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:sante' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:serveur-reel-attester' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:supervision-sante' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:temoin-ajouter' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:temoin-indesirable' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:temoins-acces' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:temoins-journee' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:temoins-lister' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:temoins-off' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:temoins-releve' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:tentatives-archiver' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:tout-arreter' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:transition:constat' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:valider-tableau' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:verdicts:rafraichir' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'horodatages:corriger' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
+        'ign:import-admin-express' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
+        'media:backfill-periodicity' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
+        'media:clean-emails' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
+        'media:extract-from-companies' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
+        'media:generate-redaction-emails' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
+        'media:import-blogs' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
+        'media:import-press-kit' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
+        'media:link-emissions-to-channels' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
+        'media:link-to-companies' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
+        'media:score-confidence' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
+        'media:sync-emissions-from-parent' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
+        'media:sync-from-companies' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
+        'naf:import' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
+        'origines:masquer-commentaire-ref' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
+        'produits:activer' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'produits:suspendre' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'prospection-linkedin:releve' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
+        'prospection:purge-non-commercial' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
+        'prospection:purge-non-diffusible' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
+        'prospection:score-email-confidence' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
+        'prospection:stats' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
+        'retention:prune-scraper-runs' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
+        'retention:purge' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
+        'rgpd:anonymize-ips' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
+        'rgpd:purge-business-prospects' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
+        'rgpd:purge-personnes' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
+        'rgpd:purge-vivier' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
+        'rgpd:verifications-en-attente' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
+        'rpps:import' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
+        'scraping:backfill-src-tags' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
     ];
 
     /** @var (callable(string): ?array{contact: string, version: ?string})|null */
@@ -122,7 +320,11 @@ final class RegistreCollectes
         }
     }
 
-    /** Toutes les commandes de collecte du registre. @return list<string> */
+    /**
+     * Toutes les commandes de collecte du registre.
+     *
+     * @return list<string>
+     */
     public static function commandes(): array
     {
         $toutes = [];
@@ -144,15 +346,26 @@ final class RegistreCollectes
         return null;
     }
 
-    /** L'exécuteur du système signale qu'il vit (appelé au début d'un passage, ou par le battement des workers). */
+    /**
+     * BATTEMENT : l'exécuteur signale qu'il vit, appelable À TOUT MOMENT, y compris pendant un passage long
+     * (sans quoi un passage de plus de 15 minutes ferait passer l'exécuteur pour « arrêté »).
+     */
+    public static function battement(string $systeme, ?string $version = null, ?DateTimeInterface $maintenant = null): void
+    {
+        self::noterContact($systeme, $version, $maintenant);
+    }
+
+    /** L'exécuteur du système signale qu'il vit (début et fin d'un passage, battement, ou battement des workers). */
     public static function noterContact(string $systeme, ?string $version = null, ?DateTimeInterface $maintenant = null): void
     {
         self::exiger($systeme);
         $version = $version !== null ? substr(preg_replace('/[^A-Za-z0-9._+-]/', '', $version) ?? '', 0, 40) : null;
-        Cache::put(self::clefCache($systeme), [
+        // Sans expiration : le « dernier contact » reste lisible après un long arrêt (c'est `SILENCE_MAX_S` qui
+        // décide de l'état, pas la durée de vie de la note).
+        Cache::forever(self::clefCache($systeme), [
             'contact' => ($maintenant ?? new DateTimeImmutable)->format(DATE_ATOM),
             'version' => $version === '' ? null : $version,
-        ], self::CONSERVATION_S);
+        ]);
     }
 
     /**

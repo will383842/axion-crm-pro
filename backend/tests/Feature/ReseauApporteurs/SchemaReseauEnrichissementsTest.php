@@ -164,8 +164,9 @@ test('8 la fonction dédiée efface les valeurs d avant l échéance et laisse l
         $jid = DB::table('reseau_enrichissements_journal')->insertGetId(reJournal($ws, $enr, ['valeur_avant' => 'ancien']));
         WorkspaceContext::clear();
         $n = null;
-        expect(reCode($mode, $ws, function () use (&$n, $jid) {
-            $n = (int) DB::selectOne('SELECT reseau_enrichissements_journal_effacer(?) AS n', [now()->addDay()->toDateTimeString()])->n;
+        expect(reCode($mode, $ws, function () use (&$n, $jid, $enr) {
+            // bornée à sa propre file : le propriétaire (hors RLS) verrait sinon la ligne du tour précédent
+            $n = (int) DB::selectOne('SELECT reseau_enrichissements_journal_effacer(?, ?) AS n', [now()->addDay()->toDateTimeString(), $enr])->n;
             $l = DB::table('reseau_enrichissements_journal')->where('id', $jid)->first();
             if ($l === null || $l->valeur_avant !== '[effacé]' || $l->valeur_apres !== '[effacé]') {
                 throw new LogicException('non effacé');
@@ -216,4 +217,29 @@ test('11 la migration est additive : aucun DROP de table ni DELETE de données, 
     $code = preg_replace('#/\*.*?\*/#s', '', (string) file_get_contents(database_path('migrations/2026_12_17_070100_reseau_enrichissements.php')));
     expect($code)->not->toMatch('/\bDROP\s+(TABLE|COLUMN|SCHEMA|INDEX|CONSTRAINT)\b|\bDELETE\s+FROM\b|\bTRUNCATE\s+TABLE\b/i');
     expect($code)->toMatch('/function down\(\): void \{\}/');
+});
+
+test('12 une opposition (ou un effacement) est définitive : opposee/effacee ne se rouvrent pas, en app et en proprio', function () {
+    foreach (RE_MODES as $mode) {
+        foreach (['opposee', 'effacee'] as $final) {
+            $ws = reEspace();
+            $id = reInserer($ws, reLigne($ws, ['statut' => $final, 'charge' => '{}']));
+            foreach (['a_valider', 'a_arbitrer', 'refusee', 'annulee', 'remplacee'] as $vers) {
+                expect(reCode($mode, $ws, fn () => DB::table('reseau_enrichissements')->where('id', $id)->update(['statut' => $vers])))->not->toBeNull("{$mode} {$final} -> {$vers}");
+            }
+            expect(reCode($mode, $ws, fn () => DB::table('reseau_enrichissements')->where('id', $id)->update([
+                'statut' => 'validee', 'decidee_par' => (string) Str::uuid(), 'decidee_le' => now(),
+            ])))->not->toBeNull("{$mode} {$final} -> validee");
+            expect(DB::table('reseau_enrichissements')->where('id', $id)->value('statut'))->toBe($final);
+        }
+        // Une ligne effacée ne reprend jamais de charge.
+        $ws = reEspace();
+        $id = reInserer($ws, reLigne($ws, ['statut' => 'effacee', 'charge' => '{}']));
+        expect(reCode($mode, $ws, fn () => DB::table('reseau_enrichissements')->where('id', $id)->update(['charge' => '{"entreprise":{"denomination":"Exemple SAS"}}'])))->not->toBeNull("{$mode} charge sur effacee");
+        // Le chemin légal reste ouvert : passer à opposée / effacée depuis un statut ouvert, charge vidée.
+        $ws = reEspace();
+        $id = reInserer($ws, reLigne($ws));
+        expect(reCode($mode, $ws, fn () => DB::table('reseau_enrichissements')->where('id', $id)->update(['statut' => 'opposee', 'charge' => '{}'])))->toBeNull("{$mode} a_valider -> opposee")
+            ->and(reCode($mode, $ws, fn () => DB::table('reseau_enrichissements')->where('id', $id)->update(['statut' => 'effacee', 'charge' => '{}'])))->toBeNull("{$mode} a_valider -> effacee");
+    }
 });

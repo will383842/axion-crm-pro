@@ -61,6 +61,21 @@ return new class extends Migration
             CREATE TRIGGER reseau_enrichissements_pas_de_truncate BEFORE TRUNCATE ON reseau_enrichissements
                 FOR EACH STATEMENT EXECUTE FUNCTION collecte_jamais_supprime();
 
+            -- Une opposition (ou un effacement) est DÉFINITIVE : le statut ne se rouvre jamais, et une ligne effacée ne reprend pas de charge.
+            CREATE OR REPLACE FUNCTION reseau_enrichissements_statut_definitif() RETURNS trigger AS $f$
+            BEGIN
+                IF OLD.statut IN ('opposee', 'effacee') AND NEW.statut IS DISTINCT FROM OLD.statut THEN
+                    RAISE EXCEPTION 'reseau_enrichissements : le statut % est définitif (une opposition ne se rouvre pas)', OLD.statut USING ERRCODE = 'check_violation';
+                END IF;
+                IF OLD.statut = 'effacee' AND NEW.charge IS DISTINCT FROM OLD.charge THEN
+                    RAISE EXCEPTION 'reseau_enrichissements : une ligne effacée ne reprend aucune charge' USING ERRCODE = 'check_violation';
+                END IF;
+                RETURN NEW;
+            END $f$ LANGUAGE plpgsql SET search_path = pg_catalog, public;
+            DROP TRIGGER IF EXISTS reseau_enrichissements_statut_definitif ON reseau_enrichissements;
+            CREATE TRIGGER reseau_enrichissements_statut_definitif BEFORE UPDATE ON reseau_enrichissements
+                FOR EACH ROW EXECUTE FUNCTION reseau_enrichissements_statut_definitif();
+
             ALTER TABLE reseau_enrichissements ENABLE ROW LEVEL SECURITY;
             ALTER TABLE reseau_enrichissements FORCE ROW LEVEL SECURITY;
             DROP POLICY IF EXISTS reseau_enrichissements_workspace_isolation ON reseau_enrichissements;

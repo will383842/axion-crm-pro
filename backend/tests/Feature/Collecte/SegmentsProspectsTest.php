@@ -1,0 +1,72 @@
+<?php
+
+use App\Crm\Segments\CanalDisponible;
+use App\Support\WorkspaceContext;
+use Illuminate\Database\QueryException;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+/* V2-13 / V2-49 — segments de prospects par canal. Données fictives (exemple.test, numéros fictifs). */
+uses(TestCase::class, RefreshDatabase::class);
+
+function spEspace(): array
+{
+    $ws = (string) Str::uuid();
+    DB::table('workspaces')->insert(['id' => $ws, 'name' => 'Sp', 'slug' => 'sp-' . substr($ws, 0, 8), 'created_at' => now(), 'updated_at' => now()]);
+    $site = (string) Str::uuid();
+    DB::table('collecte_sites')->insert(['id' => $site, 'workspace_id' => $ws, 'domaine' => 'site-' . substr($site, 0, 8) . '.exemple.test']);
+    WorkspaceContext::set($ws);
+
+    return [$ws, $site];
+}
+
+function spProspect(string $ws, string $site, ?string $tel, ?string $fusion = null): string
+{
+    $id = (string) Str::uuid();
+    DB::table('commerciaux_collectes')->insert(['id' => $id, 'workspace_id' => $ws, 'site_id' => $site, 'url' => 'https://exemple.test/a/' . $id, 'telephone' => $tel, 'moteur' => 'http', 'fusionnee_dans' => $fusion]);
+
+    return $id;
+}
+
+it('V2-13 : refuse un canal inconnu et des critères qui ne sont pas un objet', function () {
+    [$ws] = spEspace();
+    $ligne = ['id' => (string) Str::uuid(), 'workspace_id' => $ws, 'nom' => 'A', 'canal' => 'fax'];
+    expect(fn () => DB::transaction(fn () => DB::table('segments_prospects')->insert($ligne)))->toThrow(QueryException::class);
+    $ligne = ['id' => (string) Str::uuid(), 'workspace_id' => $ws, 'nom' => 'A', 'canal' => 'sms', 'criteres' => '[1]'];
+    expect(fn () => DB::transaction(fn () => DB::table('segments_prospects')->insert($ligne)))->toThrow(QueryException::class);
+});
+
+it('V2-13 : un segment ne se supprime jamais, il se range', function () {
+    [$ws] = spEspace();
+    $id = (string) Str::uuid();
+    DB::table('segments_prospects')->insert(['id' => $id, 'workspace_id' => $ws, 'nom' => 'Sud', 'canal' => 'sms']);
+    expect(fn () => DB::transaction(fn () => DB::table('segments_prospects')->where('id', $id)->delete()))->toThrow(QueryException::class);
+    expect(fn () => DB::transaction(fn () => DB::statement('TRUNCATE segments_prospects')))->toThrow(QueryException::class);
+    DB::table('segments_prospects')->where('id', $id)->update(['archive_le' => now()]);
+    expect(DB::table('segments_prospects')->where('id', $id)->whereNotNull('archive_le')->count())->toBe(1);
+});
+
+it('V2-13 : un nom est unique par espace', function () {
+    [$ws] = spEspace();
+    DB::table('segments_prospects')->insert(['id' => (string) Str::uuid(), 'workspace_id' => $ws, 'nom' => 'Sud', 'canal' => 'telephone']);
+    expect(fn () => DB::transaction(fn () => DB::table('segments_prospects')->insert(['id' => (string) Str::uuid(), 'workspace_id' => $ws, 'nom' => 'Sud', 'canal' => 'sms'])))->toThrow(QueryException::class);
+});
+
+it('V2-49 : canal disponible — téléphone, sms (mobile seulement), e-mail jamais deviné, doublons écartés', function () {
+    [$ws, $site] = spEspace();
+    $fixe = spProspect($ws, $site, '+33140000001');
+    $mobile = spProspect($ws, $site, '+33612345678');
+    $sans = spProspect($ws, $site, null);
+    spProspect($ws, $site, '+33712345679', $mobile);
+
+    $ids = fn (string $canal) => CanalDisponible::appliquer(DB::table('commerciaux_collectes'), $canal)->pluck('id')->sort()->values()->all();
+    $att = fn (array $a) => collect($a)->sort()->values()->all();
+
+    expect($ids('telephone'))->toBe($att([$fixe, $mobile]));
+    expect($ids('sms'))->toBe([$mobile]);
+    expect($ids('email'))->toBe([]);
+    expect($sans)->not->toBeIn($ids('telephone'));
+    expect(fn () => CanalDisponible::appliquer(DB::table('commerciaux_collectes'), 'fax'))->toThrow(InvalidArgumentException::class);
+});

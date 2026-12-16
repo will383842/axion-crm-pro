@@ -49,7 +49,7 @@ export interface Affaire {
   /** Intitulé de l'affaire (V4-19) ; absent ou `null` tant qu'il n'est pas saisi. */
   titre?: string | null;
   /** Dernier rendez-vous Calendly de l'entreprise (V4-22), AAAA-MM-JJ ; `annule` si une annulation le suit. */
-  rendez_vous?: { date: string; annule: boolean } | null;
+  rendez_vous?: { date: string | null; reserve_le: string; annule: boolean } | null;
 }
 
 export interface ReponseAffaires {

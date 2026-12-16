@@ -44,7 +44,9 @@ function CarteAffaire({ affaire, onDeplacer }: { affaire: Affaire; onDeplacer: (
       {affaire.rendez_vous ? (
         <p className={affaire.rendez_vous.annule ? 'text-xs text-slate-500 line-through' : 'text-xs text-sky-800'}>
           <CalendarClock className="mr-1 inline h-3 w-3" aria-hidden />
-          {affaire.rendez_vous.annule ? 'Rendez-vous annulé' : 'Rendez-vous'} le {dateLongue(affaire.rendez_vous.date)} (Calendly)
+          {affaire.rendez_vous.date !== null
+            ? `${affaire.rendez_vous.annule ? 'Rendez-vous annulé' : 'Rendez-vous'} le ${dateLongue(affaire.rendez_vous.date)} (Calendly)`
+            : `${affaire.rendez_vous.annule ? 'Réservation annulée' : 'Réservé'} le ${dateLongue(affaire.rendez_vous.reserve_le)} (Calendly)`}
         </p>
       ) : null}
       {affaire.etape === 'perdu' && affaire.raison_perte !== null ? (

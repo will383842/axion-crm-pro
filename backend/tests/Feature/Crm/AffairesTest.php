@@ -225,20 +225,52 @@ test('7. V4-19/22 : la liste donne le titre et le rendez-vous Calendly le plus r
     $autre = affEntreprise($this->espaceB->id, '222222222', 'Société fictive B');
     affAffaire($this->espaceA->id, $e, ['titre' => 'Diagnostic IA']);
     affAffaire($this->espaceA->id, $e);
-    $act = fn (string $ws, int $ent, string $kind, string $quand) => DB::table('activities')->insert([
+    $act = fn (string $ws, int $ent, string $kind, string $quand, array $payload = []) => DB::table('activities')->insert([
         'workspace_id' => $ws, 'type' => $kind, 'kind' => $kind, 'occurred_at' => $quand,
-        'subject_type' => 'company', 'subject_id' => $ent, 'title' => $kind, 'payload' => '{}', 'created_at' => now(),
+        'subject_type' => 'company', 'subject_id' => $ent, 'title' => $kind, 'payload' => json_encode($payload), 'created_at' => now(),
     ]);
-    $act($this->espaceA->id, $e, 'calendly_booked', '2026-12-20 09:00:00+00');
-    $act($this->espaceB->id, $autre, 'calendly_booked', '2026-12-25 09:00:00+00');
+    $act($this->espaceA->id, $e, 'calendly_booked', '2026-12-10 09:00:00+00', ['subject_ref' => 'site:calendly_event:a', 'dateDebut' => '2026-12-20T14:00:00+01:00']);
+    $act($this->espaceB->id, $autre, 'calendly_booked', '2026-12-25 09:00:00+00', ['subject_ref' => 'site:calendly_event:z']);
     $this->actingAs($moi);
 
     $liste = collect($this->getJson('/api/v1/crm/affaires')->json('data'));
-    expect($liste->pluck('titre')->filter()->all())->toBe(['Diagnostic IA']);
-    $rdv = $liste->first()['rendez_vous'];
-    expect($rdv)->toBe(['date' => '2026-12-20', 'annule' => false]);
+    expect($liste->pluck('titre')->filter()->values()->all())->toBe(['Diagnostic IA']);
+    expect($liste->first()['rendez_vous'])->toBe(['date' => '2026-12-20', 'reserve_le' => '2026-12-10', 'annule' => false]);
 
-    $act($this->espaceA->id, $e, 'calendly_canceled', '2026-12-21 09:00:00+00');
-    $rdv = $this->getJson('/api/v1/crm/affaires')->json('data.0.rendez_vous');
-    expect($rdv)->toBe(['date' => '2026-12-20', 'annule' => true]);
+    $act($this->espaceA->id, $e, 'calendly_canceled', '2026-12-11 09:00:00+00', ['subject_ref' => 'site:calendly_event:a']);
+    expect($this->getJson('/api/v1/crm/affaires')->json('data.0.rendez_vous'))
+        ->toBe(['date' => '2026-12-20', 'reserve_le' => '2026-12-10', 'annule' => true]);
+});
+
+test('8. V4-22 : sans date de début dans payload, la date n est pas présentée comme celle du rendez-vous', function () {
+    $moi = affActeur($this->espaceA->id, 'operator');
+    $e = affEntreprise($this->espaceA->id, '111111111', 'Société fictive A');
+    affAffaire($this->espaceA->id, $e);
+    DB::table('activities')->insert([
+        'workspace_id' => $this->espaceA->id, 'type' => 'calendly_booked', 'kind' => 'calendly_booked', 'occurred_at' => '2026-12-10 09:00:00+00',
+        'subject_type' => 'company', 'subject_id' => $e, 'title' => 'x', 'payload' => '{}', 'created_at' => now(),
+    ]);
+    $this->actingAs($moi);
+
+    expect($this->getJson('/api/v1/crm/affaires')->json('data.0.rendez_vous'))
+        ->toBe(['date' => null, 'reserve_le' => '2026-12-10', 'annule' => false]);
+});
+
+test('9. V4-22 : report — A réservé puis annulé, B réservé : B n est pas annulé (appariement par subject_ref)', function () {
+    $moi = affActeur($this->espaceA->id, 'operator');
+    $e = affEntreprise($this->espaceA->id, '111111111', 'Société fictive A');
+    affAffaire($this->espaceA->id, $e);
+    $act = fn (string $kind, string $quand, string $ref, ?string $debut = null) => DB::table('activities')->insert([
+        'workspace_id' => $this->espaceA->id, 'type' => $kind, 'kind' => $kind, 'occurred_at' => $quand,
+        'subject_type' => 'company', 'subject_id' => $e, 'title' => $kind,
+        'payload' => json_encode(['subject_ref' => $ref] + ($debut ? ['dateDebut' => $debut] : [])), 'created_at' => now(),
+    ]);
+    $act('calendly_booked', '2026-12-01 09:00:00+00', 'site:calendly_event:a', '2026-12-10');
+    $act('calendly_booked', '2026-12-02 09:00:00+00', 'site:calendly_event:b', '2026-12-17');
+    // L'annulation de A arrive APRÈS la réservation de B : l'ordre des dates ne doit pas annuler B.
+    $act('calendly_canceled', '2026-12-03 09:00:00+00', 'site:calendly_event:a');
+    $this->actingAs($moi);
+
+    expect($this->getJson('/api/v1/crm/affaires')->json('data.0.rendez_vous'))
+        ->toBe(['date' => '2026-12-17', 'reserve_le' => '2026-12-02', 'annule' => false]);
 });

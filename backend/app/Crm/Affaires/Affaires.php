@@ -52,34 +52,47 @@ final class Affaires
     }
 
     /**
-     * V4-22 : le rendez-vous Calendly le plus récent de chaque entreprise (lecture seule de `activities`).
-     * `annule` = une annulation plus récente que la prise de rendez-vous.
+     * V4-22 : le rendez-vous Calendly le plus récemment réservé de chaque entreprise (lecture seule de `activities`).
+     * `date` = date de DÉBUT lue dans `payload` (dateDebut, date_debut ou start_time), sinon null : `occurred_at`
+     * peut n'être que la date de réservation, on ne la présente donc pas comme celle du rendez-vous.
+     * `reserve_le` = date de réservation (`occurred_at`).
+     * `annule` = une annulation portant le MÊME `subject_ref` que la réservation retenue (pas l'ordre des dates :
+     * un rendez-vous reporté en B ne rend pas B annulé).
      *
      * @param  list<int>  $entreprises
-     * @return array<int,array{date:string,annule:bool}>
+     * @return array<int,array{date:?string,reserve_le:string,annule:bool}>
      */
     private static function rendezVous(string $workspaceId, array $entreprises): array
     {
         if ($entreprises === []) {
             return [];
         }
+        $entreprises = array_values(array_unique($entreprises));
         $in = implode(',', array_fill(0, count($entreprises), '?'));
         $lignes = DB::select(
-            "SELECT subject_id, kind, occurred_at, (occurred_at AT TIME ZONE 'Europe/Paris')::date::text AS jour
+            "SELECT subject_id, kind, payload->>'subject_ref' AS ref,
+                    (occurred_at AT TIME ZONE 'Europe/Paris')::date::text AS jour,
+                    left(COALESCE(payload->>'dateDebut', payload->>'date_debut', payload->>'start_time'), 10) AS debut
              FROM activities
              WHERE workspace_id = ? AND subject_type = 'company' AND kind IN ('calendly_booked', 'calendly_canceled')
                AND subject_id IN ($in)
              ORDER BY occurred_at ASC, id ASC",
-            [$workspaceId, ...array_values(array_unique($entreprises))],
+            [$workspaceId, ...$entreprises],
         );
         $sortie = [];
+        $annulees = [];
         foreach ($lignes as $l) {
             $id = (int) $l->subject_id;
             if ($l->kind === 'calendly_booked') {
-                $sortie[$id] = ['date' => (string) $l->jour, 'annule' => false];
-            } elseif (isset($sortie[$id])) {
-                $sortie[$id]['annule'] = true;
+                $debut = is_string($l->debut) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $l->debut) === 1 ? $l->debut : null;
+                $sortie[$id] = ['date' => $debut, 'reserve_le' => (string) $l->jour, 'annule' => false, 'ref' => $l->ref];
+            } elseif (is_string($l->ref) && $l->ref !== '') {
+                $annulees[$id][$l->ref] = true;
             }
+        }
+        foreach ($sortie as $id => $rdv) {
+            $sortie[$id]['annule'] = is_string($rdv['ref']) && isset($annulees[$id][$rdv['ref']]);
+            unset($sortie[$id]['ref']);
         }
 
         return $sortie;

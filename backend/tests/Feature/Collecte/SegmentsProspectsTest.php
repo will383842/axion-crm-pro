@@ -70,3 +70,49 @@ it('V2-49 : canal disponible — téléphone, sms (mobile seulement), e-mail jam
     expect($sans)->not->toBeIn($ids('telephone'));
     expect(fn () => CanalDisponible::appliquer(DB::table('commerciaux_collectes'), 'fax'))->toThrow(InvalidArgumentException::class);
 });
+
+it('V2-49 : canal disponible — écarte les fiches opposées ou effacées, accepte les mobiles d outre-mer, sous le rôle applicatif et sans voir un autre espace', function () {
+    [$ws, $site] = spEspace();
+    [$autreWs, $autreSite] = spEspace();
+    $mobile = spProspect($ws, $site, '+33612345678');
+    $opposee = spProspect($ws, $site, '+33612345679');
+    $effacee = spProspect($ws, $site, '+33612345680');
+    $outreMer = [];
+    foreach (['+262692123456', '+590690123456', '+594694123456', '+596696123456', '+269639123456'] as $tel) {
+        $outreMer[] = spProspect($ws, $site, $tel);
+    }
+    $fixeOutreMer = spProspect($ws, $site, '+262262123456');
+    $autreEspace = spProspect($autreWs, $autreSite, '+33612345681');
+    $autreOutreMer = spProspect($autreWs, $autreSite, '+262692999999');
+    DB::table('commerciaux_collectes')->where('id', $opposee)->update(['oppose_le' => now()]);
+    DB::table('commerciaux_collectes')->where('id', $effacee)->update(['oppose_le' => now()]);
+    DB::table('commerciaux_collectes')->where('id', $effacee)->update(['efface_le' => now(), 'telephone' => null, 'url' => 'https://efface.invalid/' . $effacee]);
+    $effaceeAvecNumero = spProspect($ws, $site, '+33612345682');
+    DB::table('commerciaux_collectes')->where('id', $effaceeAvecNumero)->update(['efface_le' => now()]);
+
+    $role = '"' . str_replace('"', '""', (string) config('database.connections.pgsql_app.username')) . '"';
+    $lire = function (string $canal) use ($ws, $role) {
+        return DB::transaction(function () use ($ws, $role, $canal) {
+            WorkspaceContext::set($ws);
+            DB::statement("SET LOCAL ROLE {$role}");
+
+            return CanalDisponible::appliquer(DB::table('commerciaux_collectes'), $canal)->pluck('id')->sort()->values()->all();
+        });
+    };
+    $att = fn (array $a) => collect($a)->sort()->values()->all();
+
+    expect($lire('sms'))->toBe($att([$mobile, ...$outreMer]));
+    expect($lire('telephone'))->toBe($att([$mobile, ...$outreMer, $fixeOutreMer]));
+    expect($lire('email'))->toBe([]);
+    expect($lire('sms'))->not->toContain($opposee, $effacee, $effaceeAvecNumero, $fixeOutreMer, $autreEspace, $autreOutreMer);
+    expect($lire('telephone'))->not->toContain($opposee, $effaceeAvecNumero, $autreEspace, $autreOutreMer);
+});
+
+it('V2-49 : le critère SMS refuse les numéros qui ressemblent à de l outre-mer sans en être', function () {
+    [$ws, $site] = spEspace();
+    $faux = [];
+    foreach (['+262793123456', '+26269123456', '+590691123456', '+594695123456', '+596697123456', '+269638123456', '+5906901234567'] as $tel) {
+        $faux[] = spProspect($ws, $site, $tel);
+    }
+    expect(CanalDisponible::appliquer(DB::table('commerciaux_collectes'), 'sms')->pluck('id')->all())->toBe([]);
+});

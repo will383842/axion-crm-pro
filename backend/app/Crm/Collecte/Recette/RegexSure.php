@@ -15,10 +15,13 @@ final class RegexSure
 
     public const LIMITE_RETOUR = 20_000;
 
+    /** Délimiteur interne : un motif qui le contient est refusé (aucun échappement à faire). */
+    public const DELIMITEUR = "\x01";
+
     /** @return array{valeur: string|null, erreur: int} `erreur` = code PREG_*_ERROR (0 = aucune). */
     public static function executer(string $motif, string $texte): array
     {
-        if (strlen($motif) > self::LONGUEUR_MAX || strlen($texte) > self::TEXTE_MAX) {
+        if (strlen($motif) > self::LONGUEUR_MAX || strlen($texte) > self::TEXTE_MAX || str_contains($motif, self::DELIMITEUR)) {
             return ['valeur' => null, 'erreur' => PREG_INTERNAL_ERROR];
         }
         $limite = ini_get('pcre.backtrack_limit');
@@ -26,7 +29,8 @@ final class RegexSure
         ini_set('pcre.backtrack_limit', (string) self::LIMITE_RETOUR);
         ini_set('pcre.jit', '0');
         try {
-            $trouve = @preg_match('~' . str_replace('~', '\~', $motif) . '~u', $texte, $m);
+            // (*NO_JIT) : couper `pcre.jit` ne suffit pas pour un motif déjà compilé AVEC JIT et resté en cache.
+            $trouve = @preg_match(self::DELIMITEUR . '(*NO_JIT)' . $motif . self::DELIMITEUR . 'u', $texte, $m);
             $erreur = $trouve === false ? max(preg_last_error(), PREG_INTERNAL_ERROR) : PREG_NO_ERROR;
 
             return ['valeur' => $trouve === 1 ? (string) $m[0] : null, 'erreur' => $erreur];

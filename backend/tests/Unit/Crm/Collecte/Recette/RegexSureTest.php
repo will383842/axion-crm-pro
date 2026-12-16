@@ -20,3 +20,13 @@ test('RegexSure : regex qui explose ou texte énorme → rien, en moins d’une 
         ->and(lireAvecRegexSure('a', str_repeat('b', 3_000_000)))->toBeNull()
         ->and(microtime(true) - $debut)->toBeLessThan(1.0);
 });
+
+test('RegexSure : motif lourd sur 1 Mo → rien en moins d’une seconde, même déjà compilé avec JIT', function () {
+    foreach (['\d+\d+\d+[^\d]' => '1', '(b|bb)+$' => 'b'] as $motif => $caractere) {
+        preg_match("\x01" . $motif . "\x01u", str_repeat($caractere, 3));
+        $texte = str_repeat($caractere, 1_000_000);
+        $debut = microtime(true);
+        expect(lireAvecRegexSure($motif, $texte))->toBeNull()
+            ->and(microtime(true) - $debut)->toBeLessThan(1.0);
+    }
+});

@@ -2,6 +2,7 @@
 
 namespace App\Crm\Collecte\Recette;
 
+use App\Crm\Taxonomy;
 use Symfony\Component\CssSelector\CssSelectorConverter;
 use Throwable;
 
@@ -21,7 +22,15 @@ final class ValidateurRecette
 
     private const CHAMPS = ['nom', 'prenom', 'telephone', 'email', 'ville', 'code_postal', 'departement', 'region', 'secteur'];
 
-    private const SONDES = ['a', '0', ' ', '.', '-', 'x'];
+    private const SONDES = ['a', '0', ' ', '-', '.', 'x'];
+
+    private const OCTETS_MAX = 32_768;
+
+    private const ETAPES_MAX = 10;
+
+    private const PAGES_MAX = 1000;
+
+    private const SUFFIXES_INTERDITS = ['localhost', 'local', 'localdomain', 'internal', 'lan', 'home.arpa', 'intranet'];
 
     /** @var array<string, array{chemin: string, code: string, message: string}> */
     private array $erreurs = [];
@@ -30,26 +39,83 @@ final class ValidateurRecette
 
     /**
      * @param  array<string, mixed>  $recette
+     * @param  string  $domaineSite  `collecte_sites.domaine` : seul domaine qui fait foi (jamais celui de la recette)
      * @return list<array{chemin: string, code: string, message: string}> vide = valide ; sinon le serveur répond 422
      */
-    public function valider(array $recette, bool $clicAutorise): array
+    public function valider(array $recette, string $domaineSite, bool $clicAutorise): array
     {
         $this->erreurs = [];
+        $json = json_encode($recette);
+        if ($json === false || strlen($json) > self::OCTETS_MAX) {
+            $this->refuser('', 'recette_trop_grosse', 'Recette lisible de 32 Ko au plus attendue.');
+
+            return array_values($this->erreurs);
+        }
         $this->cles($recette, ['format', 'site', 'moteur', 'decouverte', 'fiche', 'classement', 'controle'], '');
         ($recette['format'] ?? null) === 'recette.v2' || $this->refuser('format', 'format_inconnu', 'Le format doit être « recette.v2 ».');
-        $site = $recette['site'] ?? null;
-        $this->site = is_string($site) && preg_match('/^(?=.{3,253}$)[a-z0-9-]+(\.[a-z0-9-]+)+$/', $site) && ! preg_match('/^[\d.]+$/', $site) ? $site : '';
-        $this->site !== '' || $this->refuser('site', 'site_invalide', 'Le site doit être un nom de domaine (pas une adresse IP).');
+        $this->site = $this->domaineAcceptable($domaineSite) ? $domaineSite : '';
+        $this->site !== '' || $this->refuser('site', 'site_invalide', 'Le site doit être un nom de domaine public (pas une adresse IP).');
+        ($recette['site'] ?? null) === $domaineSite || $this->refuser('site', 'site_different', 'Le site de la recette n’est pas celui enregistré.');
         $moteur = $recette['moteur'] ?? null;
         in_array($moteur, ['http', 'navigateur'], true) || $this->refuser('moteur', 'moteur_inconnu', 'Le moteur est « http » ou « navigateur ».');
         $action = [$moteur === 'navigateur', $clicAutorise];
         $this->decouverte($recette['decouverte'] ?? null, $action);
         $this->fiche($recette['fiche'] ?? null, $action);
-        $seuil = $recette['controle']['seuil_casse_pct'] ?? 50;
-        is_int($seuil) && $seuil >= 1 && $seuil <= 100 || $this->refuser('controle.seuil_casse_pct', 'seuil_invalide', 'Seuil : entre 1 et 100.');
-        $this->urlsNoyees($recette, '');
+        if (array_key_exists('classement', $recette)) {
+            $this->classement($recette['classement']);
+        }
+        $this->controle($recette['controle'] ?? null, $recette['fiche']['champs'] ?? null);
+        $this->urlsNoyees($recette, '', $this->cheminsNumerotes($recette['decouverte'] ?? null));
 
         return array_values($this->erreurs);
+    }
+
+    private function classement(mixed $c): void
+    {
+        if (! is_array($c)) {
+            $this->refuser('classement', 'classement_invalide', 'Classement : un objet est attendu.');
+
+            return;
+        }
+        $this->cles($c, ['secteur', 'cible'], 'classement');
+        if (array_key_exists('secteur', $c) && ! (is_string($c['secteur']) && array_key_exists($c['secteur'], Taxonomy::SECTEURS))) {
+            $this->refuser('classement.secteur', 'secteur_inconnu', 'Secteur hors liste fermée.');
+        }
+        // Aucune liste fermée de « cible » n'existe dans Taxonomy : refusée tant qu'elle n'est pas écrite.
+        if (array_key_exists('cible', $c)) {
+            $this->refuser('classement.cible', 'cible_sans_liste', 'La cible n’a pas encore de liste fermée : elle n’est pas acceptée.');
+        }
+    }
+
+    private function controle(mixed $c, mixed $champs): void
+    {
+        if (! is_array($c)) {
+            $this->refuser('controle', 'controle_invalide', 'Contrôle : un objet est attendu.');
+
+            return;
+        }
+        $this->cles($c, ['champs_attendus', 'seuil_casse_pct'], 'controle');
+        $seuil = $c['seuil_casse_pct'] ?? 50;
+        is_int($seuil) && $seuil >= 1 && $seuil <= 100 || $this->refuser('controle.seuil_casse_pct', 'seuil_invalide', 'Seuil : entre 1 et 100.');
+        $attendus = $c['champs_attendus'] ?? null;
+        $valides = is_array($attendus) && array_is_list($attendus) && $attendus !== [] && count($attendus) <= count(self::CHAMPS);
+        foreach ($valides ? $attendus : [] as $champ) {
+            $valides = $valides && in_array($champ, self::CHAMPS, true) && is_array($champs) && array_key_exists($champ, $champs);
+        }
+        $valides || $this->refuser('controle.champs_attendus', 'champs_attendus_invalides', 'De 1 à 9 champs décrits dans la fiche.');
+    }
+
+    /**
+     * Seuls endroits où « {n} » (numéro de page) est permis.
+     *
+     * @return list<string>
+     */
+    private function cheminsNumerotes(mixed $d): array
+    {
+        $max = is_array($d) ? ($d['pagination']['max_pages'] ?? null) : null;
+        $api = is_array($d) && ($d['mode'] ?? null) === 'api_json' && is_int($max) && $max >= 1 && $max <= self::PAGES_MAX;
+
+        return $api ? ['decouverte.pagination.modele', 'decouverte.depart'] : ['decouverte.pagination.modele'];
     }
 
     /** @param array{bool, bool} $action [moteur navigateur, clic autorisé] */
@@ -70,9 +136,16 @@ final class ValidateurRecette
         if ($d['mode'] === 'pagination') {
             $p = is_array($d['pagination'] ?? null) ? $d['pagination'] : [];
             $this->cles($p, ['modele', 'max_pages', 'arret_si_vide'], 'decouverte.pagination');
-            $this->dansLeDomaine($p['modele'] ?? null) || $this->refuser('decouverte.pagination.modele', 'url_hors_domaine', 'L’URL doit rester dans le domaine du site.');
-            str_contains((string) ($p['modele'] ?? ''), '{n}') || $this->refuser('decouverte.pagination.modele', 'modele_sans_numero', 'Le modèle doit contenir {n}.');
-            $this->borne($p['max_pages'] ?? null, 1000, 'decouverte.pagination.max_pages');
+            $modele = $p['modele'] ?? null;
+            $this->dansLeDomaine($modele) || $this->refuser('decouverte.pagination.modele', 'url_hors_domaine', 'L’URL doit rester dans le domaine du site.');
+            is_string($modele) && str_contains($modele, '{n}') || $this->refuser('decouverte.pagination.modele', 'modele_sans_numero', 'Le modèle doit contenir {n}.');
+            $this->borne($p['max_pages'] ?? null, self::PAGES_MAX, 'decouverte.pagination.max_pages');
+            $this->booleen($p, 'arret_si_vide', 'decouverte.pagination');
+        } elseif ($d['mode'] === 'api_json' && array_key_exists('pagination', $d)) {
+            $p = is_array($d['pagination']) ? $d['pagination'] : [];
+            $this->cles($p, ['max_pages', 'arret_si_vide'], 'decouverte.pagination');
+            $this->borne($p['max_pages'] ?? null, self::PAGES_MAX, 'decouverte.pagination.max_pages');
+            $this->booleen($p, 'arret_si_vide', 'decouverte.pagination');
         }
         $this->etapes($d['etapes_liste'] ?? [], 'decouverte.etapes_liste', $action);
     }
@@ -135,6 +208,11 @@ final class ValidateurRecette
 
             return;
         }
+        if (count($etapes) > self::ETAPES_MAX) {
+            $this->refuser($chemin, 'trop_d_etapes', 'Au plus 10 étapes par liste.');
+
+            return;
+        }
         foreach ($etapes as $i => $etape) {
             $c = "$chemin.$i";
             if (! is_array($etape) || ! in_array($etape['action'] ?? null, self::ACTIONS, true)) {
@@ -146,6 +224,10 @@ final class ValidateurRecette
             $action[0] || $this->refuser($c, 'moteur_http_sans_action', 'Une étape d’action exige le moteur « navigateur ».');
             $action[1] || $this->refuser($c, 'clic_non_autorise', 'Le clic n’est pas autorisé pour ce site (réglage du site).');
             $this->css($etape['selecteur'] ?? null, "$c.selecteur");
+            $this->booleen($etape, 'si_present', $c);
+            if (in_array($etape['action'], ['cliquer_tant_que', 'defiler_tant_que'], true) && ! isset($etape['max'])) {
+                $this->refuser("$c.max", 'max_obligatoire', 'Une répétition exige un nombre maximal (max).');
+            }
             foreach (['max' => 500, 'max_ms' => 15_000] as $cle => $plafond) {
                 isset($etape[$cle]) && $this->borne($etape[$cle], $plafond, "$c.$cle");
             }
@@ -155,6 +237,14 @@ final class ValidateurRecette
     private function borne(mixed $v, int $max, string $chemin): void
     {
         is_int($v) && $v >= 1 && $v <= $max || $this->refuser($chemin, 'plafond_invalide', "Entier entre 1 et $max attendu.");
+    }
+
+    /** @param array<array-key, mixed> $noeud */
+    private function booleen(array $noeud, string $cle, string $chemin): void
+    {
+        if (array_key_exists($cle, $noeud) && ! is_bool($noeud[$cle])) {
+            $this->refuser("$chemin.$cle", 'booleen_attendu', 'Vrai ou faux attendu.');
+        }
     }
 
     private function chemin(mixed $v, string $chemin, string $code): void
@@ -178,17 +268,27 @@ final class ValidateurRecette
 
     private function regex(mixed $motif, string $chemin): void
     {
-        if (! is_string($motif) || $motif === '' || @preg_match('~' . str_replace('~', '\~', $motif) . '~u', '') === false) {
+        if (! is_string($motif) || $motif === '' || str_contains($motif, RegexSure::DELIMITEUR)) {
             $this->refuser($chemin, 'regex_invalide', 'Regex attendue et lisible.');
-        } elseif (strlen($motif) > RegexSure::LONGUEUR_MAX) {
+
+            return;
+        }
+        if (strlen($motif) > RegexSure::LONGUEUR_MAX) {
             $this->refuser($chemin, 'regex_trop_longue', 'Regex : ' . RegexSure::LONGUEUR_MAX . ' caractères au plus.');
-        } elseif (preg_match('/\((?:[^()\\\\]|\\\\.)*(?:[*+]|\{\d+,\})(?:[^()\\\\]|\\\\.)*\)(?:[*+]|\{\d+,\d*\})/', $motif)) {
-            // Quantificateur non borné imbriqué : (a+)+, (a*)*, (.+){2,}…
-            $this->refuser($chemin, 'regex_dangereuse', 'Quantificateurs imbriqués interdits (risque de blocage).');
-        } else {
-            $lettres = implode('', array_unique(str_split(preg_replace('/[^A-Za-z0-9]/', '', $motif) ?? '')));
-            foreach (self::SONDES as $c) {
-                if (in_array(RegexSure::executer($motif, str_repeat($c, 40) . '#' . $lettres)['erreur'], [PREG_BACKTRACK_LIMIT_ERROR, PREG_JIT_STACKLIMIT_ERROR], true)) {
+
+            return;
+        }
+        // Compilation vérifiée par RegexSure lui-même (sans JIT) : jamais de compilation ailleurs.
+        if (RegexSure::executer($motif, '')['erreur'] === PREG_INTERNAL_ERROR) {
+            $this->refuser($chemin, 'regex_invalide', 'Regex attendue et lisible.');
+
+            return;
+        }
+        $lettres = implode('', array_unique(str_split(preg_replace('/[^A-Za-z0-9]/', '', $motif) ?? '')));
+        $caracteres = array_unique(array_merge(array_diff(mb_str_split($motif), ['\\']), self::SONDES));
+        foreach ($caracteres as $c) {
+            foreach ([str_repeat($c, 40) . '!', str_repeat($c, 40) . '#' . $lettres] as $sonde) {
+                if (in_array(RegexSure::executer($motif, $sonde)['erreur'], [PREG_BACKTRACK_LIMIT_ERROR, PREG_JIT_STACKLIMIT_ERROR], true)) {
                     $this->refuser($chemin, 'regex_dangereuse', 'Cette regex dépasse la limite au banc d’essai (risque de blocage).');
 
                     return;
@@ -197,25 +297,60 @@ final class ValidateurRecette
         }
     }
 
-    /** http(s), sans identifiants ni port, hôte = le site ou un sous-domaine (jamais une adresse IP). */
-    private function dansLeDomaine(mixed $url): bool
+    /** Nom de domaine public : ni adresse IP, ni nom interne. */
+    private function domaineAcceptable(string $domaine): bool
     {
-        $p = is_string($url) ? parse_url(str_replace('{n}', '1', trim($url))) : false;
-        $hote = strtolower((string) ($p['host'] ?? ''));
+        if (! preg_match('/^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/D', $domaine)) {
+            return false;
+        }
+        foreach (self::SUFFIXES_INTERDITS as $suffixe) {
+            if ($domaine === $suffixe || str_ends_with($domaine, '.' . $suffixe)) {
+                return false;
+            }
+        }
 
-        return $p !== false && $hote !== '' && $this->site !== '' && in_array($p['scheme'] ?? '', ['http', 'https'], true)
-            && array_intersect_key($p, ['user' => 1, 'pass' => 1, 'port' => 1]) === []
-            && ($hote === $this->site || str_ends_with($hote, '.' . $this->site));
+        return true;
     }
 
-    /** Toute chaîne qui ressemble à une URL absolue, où qu'elle soit dans la recette, reste dans le domaine. */
-    private function urlsNoyees(mixed $noeud, string $chemin): void
+    /**
+     * http(s), sans identifiants ni port, hôte = le site ou un sous-domaine. Lecture stricte, sans `parse_url`
+     * (dont la lecture diffère de celle des clients HTTP et des navigateurs) : ASCII visible, sans antislash.
+     */
+    private function dansLeDomaine(mixed $url): bool
+    {
+        if ($this->site === '' || ! is_string($url)) {
+            return false;
+        }
+        $u = str_replace('{n}', '1', $url);
+        if (! preg_match('/^[\x21-\x5b\x5d-\x7e]+$/D', $u) || ! preg_match('~^https?://([a-z0-9.-]+)(?:[/?#]|$)~D', $u, $m)) {
+            return false;
+        }
+
+        return $this->domaineAcceptable($m[1]) && ($m[1] === $this->site || str_ends_with($m[1], '.' . $this->site));
+    }
+
+    /**
+     * Toute chaîne qui ressemble à une URL absolue, où qu'elle soit dans la recette, reste dans le domaine,
+     * et « {n} » n'apparaît qu'aux endroits prévus.
+     *
+     * @param  list<string>  $numerotes
+     */
+    private function urlsNoyees(mixed $noeud, string $chemin, array $numerotes): void
     {
         if (is_array($noeud)) {
             foreach ($noeud as $k => $v) {
-                $this->urlsNoyees($v, $chemin === '' ? (string) $k : "$chemin.$k");
+                $this->urlsNoyees($v, $chemin === '' ? (string) $k : "$chemin.$k", $numerotes);
             }
-        } elseif (is_string($noeud) && preg_match('~^\s*(?:[a-z][a-z0-9+.-]*://|//[a-z0-9-]+\.)~i', $noeud) && ! $this->dansLeDomaine($noeud)) {
+
+            return;
+        }
+        if (! is_string($noeud)) {
+            return;
+        }
+        if (str_contains($noeud, '{n}') && ! in_array($chemin, $numerotes, true)) {
+            $this->refuser($chemin, 'numero_interdit', '« {n} » n’est pas permis ici.');
+        }
+        if (preg_match('~^\s*(?:[a-z][a-z0-9+.-]*://|https?:|//[a-z0-9-]+\.|\\\\\\\\|/\\\\)~i', $noeud) && ! $this->dansLeDomaine($noeud)) {
             $this->refuser($chemin, 'url_hors_domaine', 'L’URL doit rester dans le domaine du site.');
         }
     }

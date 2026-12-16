@@ -29,9 +29,9 @@ function avecChamp(string $champ, array $liste): array
     return $r;
 }
 
-function codes(array $recette, bool $clic = false): array
+function codes(array $recette, bool $clic = false, string $domaine = 'exemple.test'): array
 {
-    return array_column((new ValidateurRecette)->valider($recette, $clic), 'code');
+    return array_column((new ValidateurRecette)->valider($recette, $domaine, $clic), 'code');
 }
 
 test('une recette fictive complète est valide', function () {
@@ -73,7 +73,7 @@ test('URL hors du domaine du site refusée (départ, modèle, identifiants, IP, 
 
 test('api_json : modèle d’URL dans le domaine et chemins JSON simples', function () {
     $ok = avecChamp('nom', [['api_json' => 'data.0.nom']]);
-    $ok['decouverte'] = ['mode' => 'api_json', 'depart' => 'https://exemple.test/api/liste?page={n}'];
+    $ok['decouverte'] = ['mode' => 'api_json', 'depart' => 'https://exemple.test/api/liste?page={n}', 'pagination' => ['max_pages' => 10]];
     expect(codes($ok))->toBe([])->and(codes(avecChamp('nom', [['api_json' => 'data[0]; drop']])))->toContain('chemin_json_invalide');
 });
 
@@ -97,4 +97,89 @@ test('format, moteur et clés inconnues refusés ; replis bornés à 8 par champ
     $r['commande'] = 'rm -rf /';
     expect(codes($r))->toContain('format_inconnu')->and(codes($r))->toContain('moteur_inconnu')->and(codes($r))->toContain('cle_inconnue');
     expect(codes(avecChamp('nom', array_fill(0, 9, ['css' => 'h1']))))->toContain('trop_d_extracteurs');
+});
+
+test('URL que les clients HTTP liraient autrement que nous → url_hors_domaine', function () {
+    foreach ([
+        'https://autre.test\\.exemple.test/x',
+        'https://autre.test%2f.exemple.test/',
+        'https://exemple.test;@autre.test/',
+        'https://exemple.test:@autre.test/',
+        "https://autre.test\t.exemple.test/",
+        'HTTPS://EXEMPLE.TEST/x',
+        'https://Exemple.test/x',
+    ] as $url) {
+        expect(codes(recetteFictive(['decouverte' => ['depart' => $url]])))->toContain('url_hors_domaine');
+    }
+    foreach (['https:autre.test', '\\\\autre.test', '/\\autre.test'] as $noyee) {
+        expect(codes(avecChamp('nom', [['css' => $noyee]])))->toContain('url_hors_domaine');
+    }
+});
+
+test('le domaine enregistré fait foi : autre site, adresse déguisée ou nom interne refusés', function () {
+    expect(codes(recetteFictive(), false, 'autre.test'))->toContain('site_different');
+    foreach (['0x7f.1', 'metadata.google.internal', 'localhost'] as $domaine) {
+        expect(codes(recetteFictive(['site' => $domaine]), false, $domaine))->toContain('site_invalide');
+    }
+});
+
+test('modèle de pagination mal typé → erreur, jamais d’exception', function () {
+    set_error_handler(function (int $niveau, string $message): bool {
+        if ((error_reporting() & $niveau) === 0) {
+            return false;
+        }
+        throw new ErrorException($message);
+    });
+    try {
+        foreach ([['a'], ['a' => 1], new stdClass, 12] as $modele) {
+            $r = recetteFictive();
+            $r['decouverte'] = ['mode' => 'pagination', 'pagination' => ['modele' => $modele, 'max_pages' => 10]];
+            expect(codes($r))->toContain('modele_sans_numero');
+        }
+    } finally {
+        restore_error_handler();
+    }
+});
+
+test('contrôle et classement fermés ; recette trop grosse refusée', function () {
+    $avec = function (string $cle, mixed $valeur): array {
+        $r = recetteFictive();
+        $r[$cle] = $valeur;
+
+        return codes($r);
+    };
+    expect($avec('controle', ['champs_attendus' => ['nom'], 'commande' => 'x']))->toContain('cle_inconnue')
+        ->and($avec('controle', 'x'))->toContain('controle_invalide')
+        ->and($avec('controle', ['champs_attendus' => ['mot_de_passe']]))->toContain('champs_attendus_invalides')
+        ->and($avec('controle', ['champs_attendus' => ['ville']]))->toContain('champs_attendus_invalides')
+        ->and($avec('classement', ['secteur' => 'immobilier']))->toBe([])
+        ->and($avec('classement', ['perso' => 'x']))->toContain('cle_inconnue')
+        ->and($avec('classement', ['secteur' => 'inconnu']))->toContain('secteur_inconnu')
+        ->and($avec('classement', ['cible' => 'b2c']))->toContain('cible_sans_liste')
+        ->and(codes(avecChamp('nom', array_fill(0, 8, ['css' => str_repeat('a', 5000)]))))->toContain('recette_trop_grosse');
+});
+
+test('étapes bornées : 10 au plus, max obligatoire sur les répétitions, si_present booléen', function () {
+    $avec = fn (array $etapes): array => codes(recetteFictive(['moteur' => 'navigateur', 'fiche' => ['etapes' => $etapes]]), true);
+    $attendre = ['action' => 'attendre', 'selecteur' => 'body'];
+    expect($avec(array_fill(0, 11, $attendre)))->toContain('trop_d_etapes')
+        ->and($avec([['action' => 'cliquer_tant_que', 'selecteur' => 'body']]))->toContain('max_obligatoire')
+        ->and($avec([['action' => 'defiler_tant_que', 'selecteur' => 'body']]))->toContain('max_obligatoire')
+        ->and($avec([$attendre + ['si_present' => []]]))->toContain('booleen_attendu');
+});
+
+test('{n} : api_json exige max_pages ; interdit ailleurs que dans le modèle', function () {
+    $r = recetteFictive();
+    $r['decouverte'] = ['mode' => 'api_json', 'depart' => 'https://exemple.test/api?page={n}'];
+    expect(codes($r))->toContain('numero_interdit')
+        ->and(codes(recetteFictive(['decouverte' => ['depart' => 'https://exemple.test/s{n}.xml']])))->toContain('numero_interdit');
+});
+
+test('regex saines acceptées ; recouvrements refusés', function () {
+    foreach (['^/conseiller/([a-z0-9]+-)*[a-z0-9]+$', 'a\~b'] as $motif) {
+        expect(codes(avecChamp('nom', [['regex' => $motif]])))->toBe([]);
+    }
+    foreach (['(b|bb)+$', '(a+)+$', '(a|aa)+$'] as $motif) {
+        expect(codes(avecChamp('nom', [['regex' => $motif]])))->toContain('regex_dangereuse');
+    }
 });

@@ -198,7 +198,7 @@ Route::prefix('v1')->group(function () {
             ->middleware('permission:users.manage');
 
         // Companies
-        Route::get('/companies', [CompaniesController::class, 'index']);
+        Route::get('/companies', [CompaniesController::class, 'index'])->middleware('permission:companies.view');
         // /companies/export DOIT précéder /companies/{company} (sinon "export" pris pour un id).
         Route::get('/companies/export', [CompaniesController::class, 'export'])
             // §2.10 : un export emporte 4,29 M de fiches nominatives hors du
@@ -219,8 +219,10 @@ Route::prefix('v1')->group(function () {
         Route::post('/companies', [CompaniesController::class, 'store'])
             ->middleware('permission:companies.create');
         // Lot 3 : indicateurs sur toute la base — AVANT /companies/{company}.
-        Route::get('/companies/stats', [CompaniesController::class, 'stats']);
-        Route::get('/companies/{company}', [CompaniesController::class, 'show']);
+        Route::get('/companies/stats', [CompaniesController::class, 'stats'])->middleware('permission:companies.view');
+        // V1-31 : les pays PRÉSENTS dans l'espace (filtre Pays) — AVANT /companies/{company}.
+        Route::get('/companies/pays', [CompaniesController::class, 'pays'])->middleware('permission:companies.view');
+        Route::get('/companies/{company}', [CompaniesController::class, 'show'])->middleware('permission:companies.view');
         Route::put('/companies/{company}', [CompaniesController::class, 'update'])
             ->middleware('permission:companies.update');
         // Statut de la relation posé À LA MAIN (chantier B, 2026-10-01) :
@@ -241,16 +243,16 @@ Route::prefix('v1')->group(function () {
         // Événements professionnels et démarche de Will (2026-09-27). Lire
         // suit les droits de lecture des entreprises ; faire avancer la
         // démarche est une modification.
-        Route::get('/evenements', [EvenementsController::class, 'index']);
-        Route::get('/evenements/{event}', [EvenementsController::class, 'show'])->whereNumber('event');
+        Route::get('/evenements', [EvenementsController::class, 'index'])->middleware('permission:companies.view');
+        Route::get('/evenements/{event}', [EvenementsController::class, 'show'])->whereNumber('event')->middleware('permission:companies.view');
         Route::patch('/evenements/{event}/demarche', [EvenementsController::class, 'updateDemarche'])
             ->whereNumber('event')
             ->middleware('permission:companies.update');
-        Route::get('/companies/{company}/evenements', [EvenementsController::class, 'pourEntreprise']);
+        Route::get('/companies/{company}/evenements', [EvenementsController::class, 'pourEntreprise'])->middleware('permission:companies.view');
 
         // Lot A4 — tâches propres au CRM sur une entreprise (restent dans le CRM).
         Route::get('/companies/{company}/taches', [CompanyTachesController::class, 'index'])
-            ->whereNumber('company');
+            ->whereNumber('company')->middleware('permission:companies.view');
         Route::post('/companies/{company}/taches', [CompanyTachesController::class, 'store'])
             ->whereNumber('company')
             ->middleware('permission:companies.update');
@@ -263,8 +265,8 @@ Route::prefix('v1')->group(function () {
         // 2026-09-29). Mêmes droits que les événements : lire suit la lecture
         // des entreprises ; faire avancer le partenariat est une modification.
         // `{federation}` = l'identifiant de la fiche `companies`.
-        Route::get('/federations', [FederationsController::class, 'index']);
-        Route::get('/federations/{federation}', [FederationsController::class, 'show'])->whereNumber('federation');
+        Route::get('/federations', [FederationsController::class, 'index'])->middleware('permission:companies.view');
+        Route::get('/federations/{federation}', [FederationsController::class, 'show'])->whereNumber('federation')->middleware('permission:companies.view');
         Route::patch('/federations/{federation}/demarche', [FederationsController::class, 'updateDemarche'])
             ->whereNumber('federation')
             ->middleware('permission:companies.update');
@@ -273,7 +275,7 @@ Route::prefix('v1')->group(function () {
         // entreprises ; « ce ne sont pas des doublons » est une modification ;
         // FUSIONNER met une fiche à la corbeille : le droit de supprimer.
         // `{paire}` = l'identifiant de la ligne `duplicate_flags`.
-        Route::get('/doublons', [DoublonsController::class, 'index']);
+        Route::get('/doublons', [DoublonsController::class, 'index'])->middleware('permission:companies.view');
         Route::post('/doublons/{paire}/fusionner', [DoublonsController::class, 'fusionner'])
             ->whereNumber('paire')
             ->middleware('permission:companies.delete');
@@ -285,8 +287,8 @@ Route::prefix('v1')->group(function () {
         // Il n'existe pas de permission `contacts.*` dediee (le referentiel n'en
         // seme pas) : les contacts vivent sous l'entreprise, on reprend donc ses
         // droits plutot que d'inventer un referentiel parallele qui divergerait.
-        Route::get('/contacts', [ContactsController::class, 'index']);
-        Route::get('/contacts/{contact}', [ContactsController::class, 'show']);
+        Route::get('/contacts', [ContactsController::class, 'index'])->middleware('permission:companies.view');
+        Route::get('/contacts/{contact}', [ContactsController::class, 'show'])->middleware('permission:companies.view');
         Route::put('/contacts/{contact}', [ContactsController::class, 'update'])
             ->middleware('permission:companies.update');
         Route::delete('/contacts/{contact}', [ContactsController::class, 'destroy'])
@@ -294,12 +296,12 @@ Route::prefix('v1')->group(function () {
 
         // Médias & Journalistes (chantier base médias)
         // /media/export DOIT précéder /media/{media} (sinon "export" pris pour un id).
-        Route::get('/media', [MediaController::class, 'index']);
+        Route::get('/media', [MediaController::class, 'index'])->middleware('permission:companies.view');
         Route::get('/media/export', [MediaController::class, 'export'])
             ->middleware(['throttle:scraper-list', 'permission:data.export', 'delai-sql:300']);
         // Lot 3 : indicateurs sur toute la sélection — AVANT /media/{media}.
-        Route::get('/media/stats', [MediaController::class, 'stats']);
-        Route::get('/media/{media}', [MediaController::class, 'show']);
+        Route::get('/media/stats', [MediaController::class, 'stats'])->middleware('permission:companies.view');
+        Route::get('/media/{media}', [MediaController::class, 'show'])->middleware('permission:companies.view');
         // Consignation d'un geste presse sur une RÉDACTION (et non sur une
         // personne) : Le Mémorial de l'Isère se joint à `redaction@…`, sans
         // journaliste nommé. Cf. MediaController::logActivity().
@@ -309,9 +311,9 @@ Route::prefix('v1')->group(function () {
         // Registre des envois : « à qui a-t-on envoyé quoi, et quand ».
         // AVANT les routes paramétrées ci-dessus dans l'ordre de lecture ? Non —
         // le préfixe `/presse/` ne collisionne avec aucune d'elles.
-        Route::get('/presse/envois', [PresseEnvoisController::class, 'index']);
+        Route::get('/presse/envois', [PresseEnvoisController::class, 'index'])->middleware('permission:companies.view');
 
-        Route::get('/journalists', [JournalistsController::class, 'index']);
+        Route::get('/journalists', [JournalistsController::class, 'index'])->middleware('permission:companies.view');
         Route::get('/journalists/export', [JournalistsController::class, 'export'])
             ->middleware(['throttle:scraper-list', 'permission:data.export', 'delai-sql:300']);
         // Création / modification manuelles (2026-08-25). Jusqu'ici la table
@@ -322,10 +324,10 @@ Route::prefix('v1')->group(function () {
             ->middleware('permission:companies.create');
         // Rattachement des contacts presse a un media. AVANT /journalists/{journalist},
         // sinon 'rattachement' serait pris pour un identifiant.
-        Route::get('/journalists/rattachement', [JournalistAttachmentController::class, 'index']);
+        Route::get('/journalists/rattachement', [JournalistAttachmentController::class, 'index'])->middleware('permission:companies.view');
         Route::post('/journalists/rattachement', [JournalistAttachmentController::class, 'store'])
             ->middleware('permission:companies.update');
-        Route::get('/journalists/{journalist}', [JournalistsController::class, 'show']);
+        Route::get('/journalists/{journalist}', [JournalistsController::class, 'show'])->middleware('permission:companies.view');
         // ⚠️ Rejeu du 2026-08-26 : le lot presse venait d'une branche ANTÉRIEURE
         // au durcissement des permissions de `main` (§2.10). Ses routes
         // d'écriture arrivaient donc nues. Les reprendre telles quelles aurait
@@ -349,46 +351,46 @@ Route::prefix('v1')->group(function () {
             ->middleware('permission:rgpd.handle');
 
         // Coverage
-        Route::get('/coverage', [CoverageController::class, 'index']);
-        Route::get('/coverage/next-zone', [CoverageController::class, 'nextZone']);
+        Route::get('/coverage', [CoverageController::class, 'index'])->middleware('permission:companies.view');
+        Route::get('/coverage/next-zone', [CoverageController::class, 'nextZone'])->middleware('permission:companies.view');
         Route::post('/coverage/launch', [CoverageController::class, 'launch'])
             ->middleware(['throttle:scraper-launch', 'permission:scraping.run']);
         Route::post('/coverage/enrich', [CoverageController::class, 'enrich'])
             ->middleware(['throttle:scraper-launch', 'permission:scraping.run']);
-        Route::get('/coverage/cells/{cell}', [CoverageController::class, 'showCell']);
+        Route::get('/coverage/cells/{cell}', [CoverageController::class, 'showCell'])->middleware('permission:companies.view');
 
         // Scraper runs (Sprint 19.6 : rate limiting per-user)
         Route::get('/scraper-runs', [ScraperRunsController::class, 'index'])
-            ->middleware('throttle:scraper-list');
+            ->middleware('throttle:scraper-list')->middleware('permission:companies.view');
         Route::get('/scraper-runs/{run}', [ScraperRunsController::class, 'show'])
-            ->middleware('throttle:scraper-list');
+            ->middleware('throttle:scraper-list')->middleware('permission:companies.view');
         Route::post('/scraper-runs/{run}/cancel', [ScraperRunsController::class, 'cancel'])
             ->middleware(['throttle:scraper-launch', 'permission:scraping.run']);
         Route::post('/scraper-runs/{run}/retry', [ScraperRunsController::class, 'retry'])
             ->middleware(['throttle:scraper-launch', 'permission:scraping.run']);
 
         // LLM
-        Route::get('/llm/use-cases', [LlmUseCasesController::class, 'index']);
+        Route::get('/llm/use-cases', [LlmUseCasesController::class, 'index'])->middleware('permission:companies.view');
         Route::put('/llm/use-cases/{useCase}', [LlmUseCasesController::class, 'update'])
             ->middleware('permission:llm.config');
-        Route::get('/llm/use-cases/{useCase}/prompts', [LlmUseCasesController::class, 'prompts']);
+        Route::get('/llm/use-cases/{useCase}/prompts', [LlmUseCasesController::class, 'prompts'])->middleware('permission:companies.view');
         Route::put('/llm/use-cases/{useCase}/prompts/{v}', [LlmUseCasesController::class, 'updatePrompt'])
             ->middleware('permission:llm.config');
-        Route::get('/llm/usage', [LlmUsageController::class, 'index']);
-        Route::get('/llm/usage/summary', [LlmUsageController::class, 'summary']);
+        Route::get('/llm/usage', [LlmUsageController::class, 'index'])->middleware('permission:llm.view_usage');
+        Route::get('/llm/usage/summary', [LlmUsageController::class, 'summary'])->middleware('permission:llm.view_usage');
 
         // Proxies + rotations
-        Route::get('/proxy-providers', [ProxyProvidersController::class, 'index']);
+        Route::get('/proxy-providers', [ProxyProvidersController::class, 'index'])->middleware('permission:companies.view');
         Route::put('/proxy-providers/{p}', [ProxyProvidersController::class, 'update'])
             ->middleware('permission:proxies.config');
         Route::post('/proxy-providers/{p}/test', [ProxyProvidersController::class, 'test'])
             ->middleware('permission:proxies.config');
-        Route::get('/rotations', [RotationsController::class, 'index']);
+        Route::get('/rotations', [RotationsController::class, 'index'])->middleware('permission:companies.view');
         Route::put('/rotations/{rotation}', [RotationsController::class, 'update'])
             ->middleware('permission:llm.config');
 
         // Tags + saved views + global search + notifications
-        Route::get('/tags', [TagsController::class, 'index']);
+        Route::get('/tags', [TagsController::class, 'index'])->middleware('permission:companies.view');
         // Memes droits que l'action de masse juste en dessous : creer ou
         // renommer une etiquette modifie le referentiel, la supprimer detruit.
         Route::post('/tags', [TagsController::class, 'store'])
@@ -418,22 +420,22 @@ Route::prefix('v1')->group(function () {
             ->middleware('permission:companies.delete');
 
         // Audiences (Sprint Pipeline 360°)
-        Route::get('/audiences', [AudiencesController::class, 'index']);
+        Route::get('/audiences', [AudiencesController::class, 'index'])->middleware('permission:companies.view');
         Route::post('/audiences', [AudiencesController::class, 'store'])
             ->middleware(['permission:companies.update', 'delai-sql:300']);
         Route::post('/audiences/preview', [AudiencesController::class, 'preview'])
             ->middleware(['permission:companies.update', 'delai-sql:120']);
-        Route::get('/audiences/{audience}', [AudiencesController::class, 'show']);
+        Route::get('/audiences/{audience}', [AudiencesController::class, 'show'])->middleware('permission:companies.view');
         Route::put('/audiences/{audience}', [AudiencesController::class, 'update'])
             ->middleware('permission:companies.update');
         Route::delete('/audiences/{audience}', [AudiencesController::class, 'destroy'])
             ->middleware('permission:companies.delete');
         Route::post('/audiences/{audience}/refresh', [AudiencesController::class, 'refresh'])
             ->middleware(['permission:companies.update', 'delai-sql:300']);
-        Route::get('/audiences/{audience}/members', [AudiencesController::class, 'members']);
+        Route::get('/audiences/{audience}/members', [AudiencesController::class, 'members'])->middleware('permission:companies.view');
         // 2026-09-30 — à qui l'audience écrirait (aperçu chiffré, rien n'est envoyé).
         Route::get('/audiences/{audience}/destinataires', [AudiencesController::class, 'destinataires'])
-            ->middleware('delai-sql:120');
+            ->middleware('delai-sql:120')->middleware('permission:companies.view');
         Route::post('/audiences/apercu-destinataires', [AudiencesController::class, 'apercuDestinataires'])
             ->middleware(['permission:companies.update', 'delai-sql:120']);
 
@@ -462,7 +464,7 @@ Route::prefix('v1')->group(function () {
         Route::post('/listes-manuelles/{liste}/import', [ListesManuellesController::class, 'importer'])
             ->middleware(['permission:companies.update', 'delai-sql:300']);
 
-        Route::get('/search', [GlobalSearchController::class, 'index'])->middleware('delai-sql:30');
+        Route::get('/search', [GlobalSearchController::class, 'index'])->middleware('delai-sql:30')->middleware('permission:companies.view');
         Route::get('/notifications', [NotificationsController::class, 'index']);
         Route::post('/notifications/{n}/read', [NotificationsController::class, 'markRead']);
         Route::post('/notifications/read-all', [NotificationsController::class, 'markAllRead']);
@@ -491,7 +493,7 @@ Route::prefix('v1')->group(function () {
         Route::post('/rgpd/requests/{req}/process', [RgpdRequestsController::class, 'process'])
             ->whereNumber('req')
             ->middleware('permission:rgpd.handle');
-        Route::get('/ai-act/register', [AiActRegisterController::class, 'index']);
+        Route::get('/ai-act/register', [AiActRegisterController::class, 'index'])->middleware('permission:companies.view');
         Route::post('/ai-act/register', [AiActRegisterController::class, 'store'])
             ->middleware('permission:rgpd.handle');
         // Le journal d'audit est un element de preuve : il se consulte avec
@@ -509,15 +511,15 @@ Route::prefix('v1')->group(function () {
         // (`ObservabilityController::BUDGET_MS`, plancher 500 ms par requête,
         // au pire ≈ 25 s), le délai SQL valant par requête et non pour la route.
         Route::get('/observability/summary', [ObservabilityController::class, 'summary'])
-            ->middleware('delai-sql:20');
+            ->middleware('delai-sql:20')->middleware('permission:companies.view');
 
         // --- Scraping Campaigns (Sprint 19.7) ------------------------------
         Route::get('/campaigns', [ScrapingCampaignsController::class, 'index'])
-            ->middleware('throttle:scraper-list');
+            ->middleware('throttle:scraper-list')->middleware('permission:companies.view');
         Route::post('/campaigns', [ScrapingCampaignsController::class, 'store'])
             ->middleware(['throttle:scraper-launch', 'permission:scraping.run']);
         Route::get('/campaigns/{campaign}', [ScrapingCampaignsController::class, 'show'])
-            ->middleware('throttle:scraper-list');
+            ->middleware('throttle:scraper-list')->middleware('permission:companies.view');
         Route::put('/campaigns/{campaign}', [ScrapingCampaignsController::class, 'update'])
             ->middleware(['throttle:scraper-launch', 'permission:scraping.run']);
         Route::delete('/campaigns/{campaign}', [ScrapingCampaignsController::class, 'destroy'])
@@ -536,15 +538,15 @@ Route::prefix('v1')->group(function () {
         Route::post('/campaigns/{campaign}/unarchive', [ScrapingCampaignsController::class, 'unarchive'])
             ->middleware(['throttle:scraper-launch', 'permission:scraping.run']);
         Route::get('/campaigns/{campaign}/stats', [ScrapingCampaignsController::class, 'stats'])
-            ->middleware('throttle:scraper-list');
+            ->middleware('throttle:scraper-list')->middleware('permission:companies.view');
 
         // --- Collectes (DM0-COL) : alias de /campaigns, même contrôleur, mêmes droits ----
         Route::get('/collectes', [ScrapingCampaignsController::class, 'index'])
-            ->middleware('throttle:scraper-list');
+            ->middleware('throttle:scraper-list')->middleware('permission:companies.view');
         Route::post('/collectes', [ScrapingCampaignsController::class, 'store'])
             ->middleware(['throttle:scraper-launch', 'permission:scraping.run']);
         Route::get('/collectes/{campaign}', [ScrapingCampaignsController::class, 'show'])
-            ->middleware('throttle:scraper-list');
+            ->middleware('throttle:scraper-list')->middleware('permission:companies.view');
         Route::put('/collectes/{campaign}', [ScrapingCampaignsController::class, 'update'])
             ->middleware(['throttle:scraper-launch', 'permission:scraping.run']);
         Route::delete('/collectes/{campaign}', [ScrapingCampaignsController::class, 'destroy'])
@@ -562,7 +564,7 @@ Route::prefix('v1')->group(function () {
         Route::post('/collectes/{campaign}/unarchive', [ScrapingCampaignsController::class, 'unarchive'])
             ->middleware(['throttle:scraper-launch', 'permission:scraping.run']);
         Route::get('/collectes/{campaign}/stats', [ScrapingCampaignsController::class, 'stats'])
-            ->middleware('throttle:scraper-list');
+            ->middleware('throttle:scraper-list')->middleware('permission:companies.view');
 
         // --- Lot L6 — Console CRM v2 ---------------------------------------
         //
@@ -580,11 +582,11 @@ Route::prefix('v1')->group(function () {
         // Référentiels géographiques (régions, départements) : alimentent les
         // listes déroulantes de filtre. Servis depuis la BASE, pas recopiés
         // dans le frontend — une liste recopiée finit toujours par diverger.
-        Route::get('/referentiels/geo', [ReferentielsGeoController::class, 'index']);
+        Route::get('/referentiels/geo', [ReferentielsGeoController::class, 'index'])->middleware('permission:companies.view');
 
         Route::middleware('crm-console')->prefix('crm')->group(function () {
-            Route::get('/contacts-hub', [ContactsHubController::class, 'index']);
-            Route::get('/contacts-hub/counts', [ContactsHubController::class, 'counts']);
+            Route::get('/contacts-hub', [ContactsHubController::class, 'index'])->middleware('permission:companies.view');
+            Route::get('/contacts-hub/counts', [ContactsHubController::class, 'counts'])->middleware('permission:companies.view');
             // G1-B : corbeille douce. `corbeille` AVANT `/contacts/{contactId}` (sinon pris pour un identifiant).
             // G1-C : ajout rapide. Avant `/contacts/{contactId}` (sinon `doublons` serait pris pour un identifiant).
             Route::get('/contacts/doublons', [ContactsGestesController::class, 'doublons'])->middleware(['throttle:scraper-list', 'permission:companies.view']);
@@ -605,11 +607,11 @@ Route::prefix('v1')->group(function () {
             // N12 (03/10/2026) — provenance tiers d'une personne : rôle owner
             // SEULEMENT (contrôlé par le contrôleur, 403 pour tout autre rôle).
             Route::get('/contacts/{contactId}/provenances-tiers', [ProvenancesTiersController::class, 'index'])
-                ->whereNumber('contactId');
+                ->whereNumber('contactId')->middleware('permission:companies.view');
             // N13 (03/10/2026) — propositions venues d'un tiers : rôle owner
             // SEULEMENT (contrôlé par le contrôleur, 403 pour tout autre rôle).
             // Aucune route ne CRÉE de proposition : rien n'est branché à Partners.
-            Route::get('/propositions', [PropositionsController::class, 'index']);
+            Route::get('/propositions', [PropositionsController::class, 'index'])->middleware('permission:companies.view');
             // `permission:` (garde F36-001) EN PLUS du contrôle owner du contrôleur.
             Route::post('/propositions/{id}/accepter', [PropositionsController::class, 'accepter'])
                 ->whereNumber('id')
@@ -618,10 +620,10 @@ Route::prefix('v1')->group(function () {
                 ->whereNumber('id')
                 ->middleware('permission:companies.update');
 
-            Route::get('/candidates', [CandidatesController::class, 'index']);
-            Route::get('/candidates/counts', [CandidatesController::class, 'counts']);
+            Route::get('/candidates', [CandidatesController::class, 'index'])->middleware('permission:companies.view');
+            Route::get('/candidates/counts', [CandidatesController::class, 'counts'])->middleware('permission:companies.view');
 
-            Route::get('/persons/{personKey}/timeline', [PersonTimelineController::class, 'show']);
+            Route::get('/persons/{personKey}/timeline', [PersonTimelineController::class, 'show'])->middleware('permission:companies.view');
 
             // Lot G2-A — « Mes tâches » (cahier G1-G2 § 8). `rappel-matin`
             // précède `{id}` (contraint aux chiffres) ; le réglage est refusé (409).
@@ -636,24 +638,24 @@ Route::prefix('v1')->group(function () {
 
             // Lot L4-C — « Personnes (lettre et guide) ». Les segments fixes
             // (`counts`, `export`) précèdent `{id}`, contraint aux chiffres.
-            Route::get('/personnes', [PersonnesController::class, 'index']);
-            Route::get('/personnes/counts', [PersonnesController::class, 'counts'])->middleware('delai-sql:120');
+            Route::get('/personnes', [PersonnesController::class, 'index'])->middleware('permission:companies.view');
+            Route::get('/personnes/counts', [PersonnesController::class, 'counts'])->middleware('delai-sql:120')->middleware('permission:companies.view');
             Route::get('/personnes/export', [PersonnesController::class, 'export'])
                 ->middleware(['throttle:scraper-list', 'permission:data.export', 'delai-sql:300']);
             // PR-A (L2-back) — API de LECTURE des origines. Derrière l'interrupteur
             // `origines.lecture_enabled` (éteint → 404) ET la fonction d'espace
             // `origines.lecture` (L6). Segments fixes AVANT `{personneId}`.
-            Route::get('/origines/apercu', [OriginesController::class, 'apercu'])->middleware(['throttle:scraper-list', 'delai-sql:120']);
-            Route::get('/origines/par-reseau', [OriginesController::class, 'parReseau'])->middleware(['throttle:scraper-list', 'delai-sql:120']);
-            Route::get('/origines/par-mot', [OriginesController::class, 'parMot'])->middleware(['throttle:scraper-list', 'delai-sql:120']);
-            Route::get('/origines/par-guide', [OriginesController::class, 'parGuide'])->middleware(['throttle:scraper-list', 'delai-sql:120']);
-            Route::get('/origines/tendance', [OriginesController::class, 'tendance'])->middleware(['throttle:scraper-list', 'delai-sql:120']);
-            Route::get('/origines/personnes', [OriginesController::class, 'personnes'])->middleware(['throttle:scraper-list', 'delai-sql:120']);
+            Route::get('/origines/apercu', [OriginesController::class, 'apercu'])->middleware(['throttle:scraper-list', 'delai-sql:120'])->middleware('permission:companies.view');
+            Route::get('/origines/par-reseau', [OriginesController::class, 'parReseau'])->middleware(['throttle:scraper-list', 'delai-sql:120'])->middleware('permission:companies.view');
+            Route::get('/origines/par-mot', [OriginesController::class, 'parMot'])->middleware(['throttle:scraper-list', 'delai-sql:120'])->middleware('permission:companies.view');
+            Route::get('/origines/par-guide', [OriginesController::class, 'parGuide'])->middleware(['throttle:scraper-list', 'delai-sql:120'])->middleware('permission:companies.view');
+            Route::get('/origines/tendance', [OriginesController::class, 'tendance'])->middleware(['throttle:scraper-list', 'delai-sql:120'])->middleware('permission:companies.view');
+            Route::get('/origines/personnes', [OriginesController::class, 'personnes'])->middleware(['throttle:scraper-list', 'delai-sql:120'])->middleware('permission:companies.view');
             Route::get('/origines/export', [OriginesController::class, 'export'])
                 ->middleware(['throttle:origines-export', 'permission:data.export', 'permission:contacts.view_pii', 'delai-sql:300']);
             Route::get('/personnes/{personneId}/origines', [OriginesController::class, 'historique'])
-                ->whereNumber('personneId')->middleware(['throttle:origines-historique', 'delai-sql:120']);
-            Route::get('/personnes/{personneId}', [PersonnesController::class, 'show'])->whereNumber('personneId');
+                ->whereNumber('personneId')->middleware(['throttle:origines-historique', 'delai-sql:120'])->middleware('permission:companies.view');
+            Route::get('/personnes/{personneId}', [PersonnesController::class, 'show'])->whereNumber('personneId')->middleware('permission:companies.view');
             Route::post('/personnes/{personneId}/taches', [PersonnesController::class, 'storeTache'])
                 ->whereNumber('personneId')
                 ->middleware('permission:companies.update');
@@ -673,11 +675,11 @@ Route::prefix('v1')->group(function () {
             // un mot courant pouvant tenir 8 s, des rafales parallèles
             // affameraient les autres écrans (relecture sécurité de la #287).
             Route::get('/entreprises/choix', [ChoixEntrepriseController::class, 'index'])
-                ->middleware(['throttle:60,1', 'delai-sql:8']);
+                ->middleware(['throttle:60,1', 'delai-sql:8'])->middleware('permission:companies.view');
 
             // `/arbitrage/{activityId}/…` : les segments fixes précèdent, aucun
             // conflit possible avec un identifiant numérique.
-            Route::get('/arbitrage', [ArbitrageController::class, 'index']);
+            Route::get('/arbitrage', [ArbitrageController::class, 'index'])->middleware('permission:companies.view');
             Route::post('/arbitrage/{activityId}/attach', [ArbitrageController::class, 'attach'])
                 ->whereNumber('activityId')
                 ->middleware('permission:companies.update');
@@ -692,7 +694,7 @@ Route::prefix('v1')->group(function () {
             // les MÊMES requêtes que leurs écrans. Appelée par le menu, sur
             // tous les écrans, toutes les 60 s : trois secondes au plus, un
             // compteur qui les dépasse vaut `null` (pas de pastille).
-            Route::get('/a-traiter/compteurs', [ATraiterController::class, 'compteurs'])->middleware('delai-sql:3');
+            Route::get('/a-traiter/compteurs', [ATraiterController::class, 'compteurs'])->middleware('delai-sql:3')->middleware('permission:companies.view');
         });
 
         // --- Phase 2 (stubs, retournent 501 Not Implemented) ---------------

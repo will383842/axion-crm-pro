@@ -64,7 +64,7 @@ test.describe('Navigation smoke', () => {
     // Lot G2-D : la barre d'onglets du tableau de bord (Mes tâches, Affaires) porte aussi un lien « Tableau de
     // bord » hors démo ; on cible la barre LATÉRALE, c'est ce que le test dit.
     await expect(
-      page.getByRole('navigation', { name: 'Navigation principale' }).getByRole('link', { name: /Tableau de bord/i }),
+      page.getByRole('navigation', { name: 'Navigation principale' }).getByRole('link', { name: /^Accueil$/ }),
     ).toBeVisible();
   });
 
@@ -78,19 +78,19 @@ test.describe('Navigation smoke', () => {
     await expect(page.getByRole('link', { name: 'Contacts', exact: true })).toHaveCount(1);
   });
 
-  // Audit UX lot 18 (2026-10-03) — la Roumanie vit sous « Technique », repliée.
-  test('sidebar : entreprises en Roumanie sous « Technique »', async ({ page }) => {
-    await page.goto('/');
-    await ouvrir(page, 'Technique');
-    await expect(page.getByRole('link', { name: 'Entreprises en Roumanie' })).toBeVisible();
+  // V1-28 — plus d'entrée « Roumanie » : l'ancienne adresse mène au filtre Pays de la liste des entreprises.
+  test('sidebar : aucune entrée « Roumanie », l’ancienne adresse redirige vers /companies?pays=RO', async ({ page }) => {
+    await page.goto('/international/roumanie');
+    await expect(page).toHaveURL(/\/companies\?.*pays=RO/);
+    await expect(page.getByRole('link', { name: /Roumanie/ })).toHaveCount(0);
   });
 
   test('sidebar : médias et journalistes sous « Presse »', async ({ page }) => {
     await page.goto('/');
-    await ouvrir(page, 'Presse');
+    await ouvrir(page, 'Presse et réseaux');
     await expect(page.getByRole('link', { name: 'Médias', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Journalistes' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Communiqués envoyés' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Envois et retombées' })).toBeVisible();
   });
 
   test('page médias : se charge sans erreur', async ({ page }) => {
@@ -101,34 +101,34 @@ test.describe('Navigation smoke', () => {
   test('sidebar : audiences et listes sous « Ciblage »', async ({ page }) => {
     await page.goto('/');
     await ouvrir(page, 'Ciblage');
-    await expect(page.getByRole('link', { name: 'Audiences', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Segments', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Listes', exact: true })).toBeVisible();
   });
 
-  test('sidebar : carte de France et collectes sous « Alimenter la base »', async ({ page }) => {
+  test('sidebar : carte de France et collectes sous « Collecte »', async ({ page }) => {
     await page.goto('/');
-    await ouvrir(page, 'Alimenter la base');
+    await ouvrir(page, 'Collecte');
     await expect(page.getByRole('link', { name: 'Carte de France' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Collectes' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Collectes d’entreprises', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Campagnes' })).toHaveCount(0);
   });
 
-  test('sidebar : « Technique » est REPLIÉE à l’arrivée, et parle français', async ({ page }) => {
+  test('sidebar : « Administration technique » est REPLIÉE à l’arrivée, et parle français', async ({ page }) => {
     await page.goto('/');
-    const technique = page.getByRole('button', { name: 'Technique', exact: true });
+    const technique = page.getByRole('button', { name: 'Administration technique', exact: true });
     await expect(technique).toHaveAttribute('aria-expanded', 'false');
     await expect(page.getByRole('link', { name: 'Moteurs d’IA' })).toBeHidden();
-    await ouvrir(page, 'Technique');
+    await ouvrir(page, 'Administration technique');
     await expect(page.getByRole('link', { name: 'Moteurs d’IA' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Serveurs relais' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Santé du système' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'État des serveurs du CRM' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'LLM Router' })).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'Proxies' })).toHaveCount(0);
   });
 
   test('sidebar : Réglages', async ({ page }) => {
     await page.goto('/');
-    await ouvrir(page, 'Réglages');
+    await ouvrir(page, 'Réglages et conformité');
     await expect(page.getByRole('link', { name: 'Utilisateurs' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Paramètres' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Demandes RGPD' })).toBeVisible();
@@ -136,7 +136,7 @@ test.describe('Navigation smoke', () => {
 
   test('sidebar : rangée (lot 2 UX) — sections + Technique, aucun cadenas', async ({ page }) => {
     await page.goto('/');
-    const sections = ['À traiter', 'Ma base', 'Presse', 'Réseaux', 'Ciblage', 'Alimenter la base', 'Réglages', 'Technique'];
+    const sections = ['À traiter', 'Ma base', 'Collecte', 'Ciblage', 'Presse et réseaux', 'Réglages et conformité', 'Administration technique'];
     for (const titre of sections) {
       await expect(page.getByRole('button', { name: titre, exact: true })).toBeVisible();
     }

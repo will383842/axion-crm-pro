@@ -562,7 +562,8 @@ test('R3 — --dry-run n exécute AUCUN UPDATE (même annulé) ni transaction d 
 
     $r = evsLancer(['--dry-run' => true]);
 
-    $ecritures = array_filter($requetes, fn (string $s): bool => preg_match('/^(update|insert|delete|set local)\b/', $s) === 1);
+    // V1-23 : le passage « essai » est noté au journal commun `collecte_passages` (mode essai) ; c'est la seule écriture admise.
+    $ecritures = array_filter($requetes, fn (string $s): bool => preg_match('/^(update|insert|delete|set local)\b/', $s) === 1 && ! str_contains($s, '"collecte_passages"'));
     expect($r['code'])->toBe(0)
         ->and($ecritures)->toBe([])
         ->and($transactions)->toBe(0)

@@ -28,7 +28,12 @@ vi.mock('@tanstack/react-router', () => ({
     select({ location: { pathname: '/' } }),
 }));
 
-vi.mock('@/lib/api', () => ({ api: { get: () => Promise.resolve({ data: {} }), post: () => Promise.resolve({ data: {} }) } }));
+vi.mock('@/lib/api', async () => {
+  const { TOUS_LES_DROITS } = await import('../helpers/droits-menu');
+  return { api: { get: () => Promise.resolve({ data: { permissions: TOUS_LES_DROITS } }), post: () => Promise.resolve({ data: {} }) } };
+});
+
+import { TOUS_LES_DROITS } from '../helpers/droits-menu';
 
 const { Sidebar } = await import('@/components/layout/Sidebar');
 const { AuthShell } = await import('@/features/auth/LoginPage');
@@ -36,6 +41,7 @@ const { CONSOLE_FEATURES_KEY } = await import('@/features/crm-console/useConsole
 
 function afficherBarre() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  client.setQueryData(['auth', 'me'], { permissions: TOUS_LES_DROITS }); // V1-29 : menu filtré par droit, connus dès le premier rendu
   client.setQueryData(CONSOLE_FEATURES_KEY, {
     console_v2: true,
     universes: { business: true, vivier: false },
@@ -70,7 +76,7 @@ describe('D28-012 — la barre latérale', () => {
     // Les groupes du lot 2 UX (accueil + six sections + Technique), énumérés d'après
     // `src/components/layout/Sidebar.tsx` : si l'un disparaît de la barre, cette
     // garde le dit au lieu de compter à l'aveugle.
-    for (const groupe of ['Accueil', 'À traiter', 'Ma base', 'Presse', 'Réseaux', 'Ciblage', 'Alimenter la base', 'Réglages', 'Technique']) {
+    for (const groupe of ['Accueil', 'À traiter', 'Ma base', 'Presse et réseaux', 'Collecte', 'Ciblage', 'Réglages et conformité', 'Administration technique']) {
       const repere = screen.queryByRole('navigation', { name: groupe });
       expect(
         repere !== null,

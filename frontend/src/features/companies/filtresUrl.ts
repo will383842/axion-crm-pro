@@ -17,7 +17,6 @@
 
 import {
   CONFIANCE_EMAIL_OPTIONS,
-  COUNTRY_OPTIONS,
   ELIGIBILITE_OPTIONS,
   JOIGNABILITE_OPTIONS,
   NATURE_OPTIONS,
@@ -152,7 +151,8 @@ const REGLES: Record<keyof Filter, Regle> = {
   department_code: (v) => /^(\d{2}|2[AB]|97\d)$/.test(v),
   region_code: (v) => /^\d{2}$/.test(v),
   sector_main: parmi(SECTEUR_OPTIONS),
-  country_code: parmi(COUNTRY_OPTIONS),
+  // Les pays présents viennent de l'API (`/companies/pays`) : on vérifie la FORME (ISO 3166-1 alpha-2), pas une liste.
+  country_code: (v) => /^[A-Z]{2}$/.test(v),
   best_email_confidence: parmi(CONFIANCE_EMAIL_OPTIONS),
   eligible_campagne: parmi(ELIGIBILITE_OPTIONS),
   entity_nature: parmi(NATURE_OPTIONS),
@@ -181,7 +181,7 @@ export function nafApplicable(valeur: string): string {
  * `quality_badge` : le nom de la colonne en base, employé par le lien du
  * tableau de bord jusqu'au 2026-10-02 ; le filtre s'appelle `quality`.
  */
-const ALIAS: Record<string, keyof Filter> = { quality_badge: 'quality' };
+const ALIAS: Record<string, keyof Filter> = { quality_badge: 'quality', pays: 'country_code' };
 
 /**
  * Le routeur décode les valeurs de l'adresse comme du JSON : `?department_code=75`
@@ -210,7 +210,9 @@ export function validerRechercheEntreprises(brut: Record<string, unknown>): Rech
         ? `0${texte}`
         : cle === 'naf'
           ? nafApplicable(texte)
-          : texte;
+          : cle === 'country_code'
+            ? texte.toUpperCase()
+            : texte;
     if (normalise === '') return;
     if (REGLES[cle](normalise)) sortie[cle] = normalise;
   };

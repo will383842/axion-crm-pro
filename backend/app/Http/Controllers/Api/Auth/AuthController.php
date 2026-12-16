@@ -125,6 +125,10 @@ class AuthController extends ApiController
         return $this->ok([
             'user' => $user->only(['id', 'email', 'name', 'locale', 'timezone', 'current_workspace_id', 'totp_enabled_at', 'first_login_completed_at', 'onboarding_tour_completed_at']),
             'roles' => $user->getRoleNames(),
+            // V1-29 — les droits du compte, en LECTURE SEULE : la source unique est
+            // `PermissionsAndRolesSeeder`. Le menu et les boutons du CRM s'y filtrent ;
+            // la décision reste au serveur (403 sur chaque route).
+            'permissions' => $user->getAllPermissions()->pluck('name')->sort()->values(),
             'workspace' => $espace,
             'two_factor_method' => CodesConnexionCourriel::methode($user),
         ]);

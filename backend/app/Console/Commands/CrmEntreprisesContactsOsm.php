@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\Entreprises\ContactsOsmSiret;
 use App\Crm\EspaceProspection;
 use Illuminate\Console\Command;
@@ -18,6 +19,8 @@ use Throwable;
  */
 class CrmEntreprisesContactsOsm extends Command
 {
+    use JournaliseLaCommande;
+
     protected $signature = 'crm:entreprises:contacts-osm
                             {--osm= : CSV siret,telephone,email,site extrait d OpenStreetMap (ref:FR:SIRET)}
                             {--apply : Écrit les ajouts (sans cette option : essai à blanc, rien n est écrit)}

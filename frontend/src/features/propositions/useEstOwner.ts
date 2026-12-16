@@ -28,3 +28,17 @@ export function useEstOwner(): boolean {
   });
   return estOwner(data);
 }
+
+/**
+ * Comme `useEstOwner`, mais dit aussi si la réponse est encore attendue : l'écran « À traiter » ne doit pas
+ * annoncer un refus pendant qu'il ne sait pas encore qui est connecté.
+ */
+export function useEstOwnerEtat(): { estOwner: boolean; enAttente: boolean } {
+  const { data, isPending } = useQuery<MeRoles>({
+    queryKey: ['auth', 'me'],
+    queryFn: async () => (await api.get<MeRoles>('/auth/me')).data,
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+  return { estOwner: estOwner(data), enAttente: isPending };
+}

@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Crm\Brave\QuotaBrave;
 use App\Crm\Brave\RechercheBrave;
+use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\Federations\AppartenanceSite;
 use App\Crm\FichesProtegees;
 use App\Services\Domain\DomainFinderService;
@@ -69,6 +70,8 @@ use stdClass;
  */
 class CrmFederationsTrouverSites extends Command
 {
+    use JournaliseLaCommande;
+
     public const SIGNATURE_PLANIFIEE = 'crm:federations:trouver-sites';
 
     public const METHODE = 'brave-federations';

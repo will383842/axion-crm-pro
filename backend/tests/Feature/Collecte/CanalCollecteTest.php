@@ -111,3 +111,19 @@ test('les travaux ne s’effacent jamais (DELETE refusé)', function () {
     $id = ccTravail($ws);
     expect(fn () => DB::table('collecte_travaux')->where('id', $id)->delete())->toThrow(QueryException::class);
 });
+
+test('tirer et résultat filtrent aussi explicitement sur workspace_id, en plus de la RLS', function () {
+    $ws = ccOuvrir();
+    $id = ccTravail($ws);
+    $sql = [];
+    DB::listen(function ($q) use (&$sql) {
+        $sql[] = ['sql' => $q->sql, 'bindings' => $q->bindings];
+    });
+    ccPoster(CC_TIRER, ['executeur' => 'n'])->assertOk();
+    ccPoster(CC_RESULTAT, ['travail_id' => $id, 'issue' => 'reussi', 'compteurs' => ['pages' => 1]])->assertOk();
+    $cibles = array_filter($sql, fn ($q) => str_contains($q['sql'], 'collecte_travaux') && preg_match('/^\s*(select|update)/i', $q['sql']) === 1);
+    expect($cibles)->not->toBeEmpty();
+    foreach ($cibles as $q) {
+        expect($q['sql'])->toContain('workspace_id')->and($q['bindings'])->toContain($ws);
+    }
+});

@@ -29,6 +29,19 @@ describe('robots.txt', () => {
     expect(crawlDelay(txt)).toBe(7000);
     expect(crawlDelay('User-agent: *\nDisallow:')).toBe(0);
   });
+  it('gère les jokers * et $', () => {
+    const t = 'User-agent: *\nDisallow: /*.pdf$\nDisallow: /a*/prive\nAllow: /\n';
+    expect(robotsAutorise(t, '/doc/x.pdf')).toBe(false);
+    expect(robotsAutorise(t, '/doc/x.pdf?v=1')).toBe(true);
+    expect(robotsAutorise(t, '/abc/prive')).toBe(false);
+    expect(robotsAutorise(t, '/b/prive')).toBe(true);
+  });
+  it('plusieurs lignes User-agent successives forment un seul groupe', () => {
+    const t = 'User-agent: bot\nUser-agent: *\nDisallow: /x\nCrawl-delay: 5\n\nUser-agent: autre\nDisallow: /y\n';
+    expect(robotsAutorise(t, '/x')).toBe(false);
+    expect(robotsAutorise(t, '/y')).toBe(true);
+    expect(crawlDelay(t)).toBe(5000);
+  });
   it('un robots.txt vide autorise', () => {
     expect(robotsAutorise('', '/x')).toBe(true);
   });
@@ -77,5 +90,45 @@ describe('exécution d’un travail', () => {
       expect(r.issue).toBe('echec');
       expect(d.lire).not.toHaveBeenCalled();
     }
+  });
+});
+
+describe('robots.txt : disponibilité et délai', () => {
+  const robots = (r: { statut: number; corps: string } | Error) =>
+    deps({ lire: vi.fn(async (url: string) => { if (url.endsWith('/robots.txt')) { if (r instanceof Error) throw r; return r; } return { statut: 200, corps: '' }; }) });
+  it('échoue en robots_indisponible sur 5xx, erreur réseau ou autre statut', async () => {
+    for (const r of [{ statut: 500, corps: '' }, { statut: 503, corps: '' }, { statut: 302, corps: '' }, new Error('réseau')]) {
+      const d = robots(r);
+      const res = await executerTravail(travail, ['/'], d);
+      expect(res).toEqual({ issue: 'echec', compteurs: { robots_indisponible: 1 } });
+      expect(d.lire).toHaveBeenCalledTimes(1);
+    }
+  });
+  it('tout est permis seulement pour 404 et 410', async () => {
+    for (const statut of [404, 410]) {
+      const res = await executerTravail(travail, ['/'], robots({ statut, corps: '' }));
+      expect(res.issue).toBe('reussi');
+      expect(res.compteurs['pages']).toBe(1);
+    }
+  });
+  it('plafonne le Crawl-delay à 60 s : au-delà, échec robots_delai', async () => {
+    const d = robots({ statut: 200, corps: 'User-agent: *\nCrawl-delay: 61' });
+    expect(await executerTravail(travail, ['/'], d)).toEqual({ issue: 'echec', compteurs: { robots_delai: 1 } });
+    const ok = await executerTravail(travail, ['/a', '/b'], robots({ statut: 200, corps: 'User-agent: *\nCrawl-delay: 60' }));
+    expect(ok.issue).toBe('reussi');
+  });
+});
+
+describe('contrat de lire', () => {
+  it('l’IP validée par l’anti-SSRF est épinglée : lire la reçoit', async () => {
+    const d = deps({ ssrf: vi.fn(async () => ({ ok: true, ip: '203.0.113.7' })) });
+    await executerTravail(travail, ['/a'], d);
+    for (const [, opts] of d.lire.mock.calls as unknown as [string, { ip?: string }][]) expect(opts).toEqual({ ip: '203.0.113.7' });
+  });
+  it('aucune redirection n’est suivie : un 3xx n’entraîne aucune autre lecture et compte comme erreur', async () => {
+    const d = deps({ lire: vi.fn(async (url: string) => (url.endsWith('/robots.txt') ? { statut: 404, corps: '' } : { statut: 302, corps: '' })) });
+    const r = await executerTravail(travail, ['/a'], d);
+    expect(d.lire).toHaveBeenCalledTimes(2);
+    expect(r.compteurs['erreurs']).toBe(1);
   });
 });

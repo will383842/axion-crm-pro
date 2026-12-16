@@ -38,6 +38,8 @@ const V110_PUBLIQUES = [
     'POST api/internal/site-sync/gdpr' => 'Volet RGPD du même canal : même HMAC, même drapeau.',
     'POST api/internal/email/zeptomail' => 'Webhook de rebonds : jeton partagé, 503 sans MAIL_WEBHOOK_TOKEN.',
     'POST api/internal/partners/v1/ping' => 'Canal partenaires : VerificateurCanalPartners, fermé par défaut.',
+    'POST api/internal/collecte/v1/tirer' => 'Canal collecte/v1 (exécuteur) : VerificateurCanalCollecte, HMAC + nonce, fermé par défaut.',
+    'POST api/internal/collecte/v1/resultat' => 'Même canal collecte/v1 : même signature, même drapeau.',
     // Fichiers privés : Laravel refuse toute URL sans signature valide (ServeFile / ReceiveFile).
     'GET storage/{path}' => 'URL temporaire signée exigée (404 en production sans signature).',
     'PUT storage/{path}' => 'Dépôt par URL temporaire signée exigée, même contrôle.',

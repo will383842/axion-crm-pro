@@ -19,14 +19,21 @@ export interface Resultat {
   compteurs: Record<string, number>;
 }
 
+/**
+ * Contrat de `lire` (à respecter par toute implémentation, Playwright compris) :
+ *  - AUCUNE redirection n'est suivie : un 3xx est rendu tel quel (statut + corps), compté comme erreur ; l'exécuteur ne lit jamais `Location` ;
+ *  - l'IP validée par `ssrf` (`ip`) est ÉPINGLÉE : la connexion se fait sur cette IP, sans nouvelle résolution DNS (anti-rebinding) ;
+ *  - une erreur réseau lève une exception.
+ */
 export interface Dependances {
-  ssrf: (url: string) => Promise<{ ok: boolean; reason?: string }>;
-  lire: (url: string) => Promise<{ statut: number; corps: string }>;
+  ssrf: (url: string) => Promise<{ ok: boolean; reason?: string; ip?: string }>;
+  lire: (url: string, options?: { ip?: string | undefined }) => Promise<{ statut: number; corps: string }>;
   attendre: (ms: number) => Promise<void>;
 }
 
 export const DELAI_MIN_MS = 3000;
 export const PLAFOND_PAGES = 50;
+export const PLAFOND_CRAWL_DELAY_MS = 60_000;
 const HOTE_PUBLIC = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/i;
 
 export function signerRequete(secret: string, chemin: string, corps: string, ts: number, nonce: string): Record<string, string> {
@@ -40,12 +47,20 @@ export function signerRequete(secret: string, chemin: string, corps: string, ts:
   };
 }
 
-interface Regle { autorise: boolean; chemin: string }
+interface Regle { autorise: boolean; chemin: string; motif: RegExp }
 
+function motifRobots(chemin: string): RegExp {
+  const fin = chemin.endsWith('$');
+  const corps = (fin ? chemin.slice(0, -1) : chemin).split('*').map((m) => m.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*');
+  return new RegExp(`^${corps}${fin ? '$' : ''}`);
+}
+
+/** Groupe « * » : des lignes User-agent successives forment UN groupe, qui vaut si l'une d'elles est « * ». */
 function groupeEtoile(txt: string): { regles: Regle[]; delai: number } {
   const regles: Regle[] = [];
   let delai = 0;
   let actif = false;
+  let enTete = false; // la ligne précédente était un User-agent
   for (const brute of txt.split(/\r?\n/)) {
     const ligne = brute.replace(/#.*/, '').trim();
     const i = ligne.indexOf(':');
@@ -53,11 +68,14 @@ function groupeEtoile(txt: string): { regles: Regle[]; delai: number } {
     const cle = ligne.slice(0, i).trim().toLowerCase();
     const val = ligne.slice(i + 1).trim();
     if (cle === 'user-agent') {
-      actif = val === '*';
-    } else if (!actif) {
+      actif = enTete ? actif || val === '*' : val === '*';
+      enTete = true;
       continue;
-    } else if (cle === 'disallow' && val !== '') regles.push({ autorise: false, chemin: val });
-    else if (cle === 'allow' && val !== '') regles.push({ autorise: true, chemin: val });
+    }
+    enTete = false;
+    if (!actif) continue;
+    if (cle === 'disallow' && val !== '') regles.push({ autorise: false, chemin: val, motif: motifRobots(val) });
+    else if (cle === 'allow' && val !== '') regles.push({ autorise: true, chemin: val, motif: motifRobots(val) });
     else if (cle === 'crawl-delay') {
       const n = Number(val);
       if (Number.isFinite(n) && n > 0) delai = Math.round(n * 1000);
@@ -66,11 +84,11 @@ function groupeEtoile(txt: string): { regles: Regle[]; delai: number } {
   return { regles, delai };
 }
 
-/** La règle la plus longue gagne ; à égalité, « autorisé ». Aucun groupe « * » = tout est permis. */
+/** La règle la plus longue gagne ; à égalité, « autorisé ». Jokers * et $ gérés. Aucun groupe « * » = tout est permis. */
 export function robotsAutorise(txt: string, chemin: string): boolean {
   let meilleure: Regle | null = null;
   for (const r of groupeEtoile(txt).regles) {
-    if (!chemin.startsWith(r.chemin)) continue;
+    if (!r.motif.test(chemin)) continue;
     if (meilleure === null || r.chemin.length > meilleure.chemin.length || (r.chemin.length === meilleure.chemin.length && r.autorise)) meilleure = r;
   }
   return meilleure === null ? true : meilleure.autorise;
@@ -93,11 +111,21 @@ export async function executerTravail(
   const plafond = Math.min(options.plafondPages ?? PLAFOND_PAGES, PLAFOND_PAGES);
 
   const urlRobots = `${origine}/robots.txt`;
-  if (!(await d.ssrf(urlRobots)).ok) return echec('ssrf_refuse');
-  const rob = await d.lire(urlRobots);
+  const robotsSsrf = await d.ssrf(urlRobots);
+  if (!robotsSsrf.ok) return echec('ssrf_refuse');
+  let rob: { statut: number; corps: string };
+  try {
+    rob = await d.lire(urlRobots, { ip: robotsSsrf.ip });
+  } catch {
+    return echec('robots_indisponible');
+  }
   if (rob.statut === 401 || rob.statut === 403 || rob.statut === 429) return echec('robots_acces');
+  // Tout est permis seulement si robots.txt n'existe pas (404, 410) ; 5xx, redirection ou autre : on ne devine pas.
+  if (rob.statut !== 200 && rob.statut !== 404 && rob.statut !== 410) return echec('robots_indisponible');
   const txt = rob.statut === 200 ? rob.corps : '';
-  const delai = Math.max(DELAI_MIN_MS, crawlDelay(txt));
+  const delaiRobots = crawlDelay(txt);
+  if (delaiRobots > PLAFOND_CRAWL_DELAY_MS) return echec('robots_delai');
+  const delai = Math.max(DELAI_MIN_MS, delaiRobots);
 
   const compteurs: Record<string, number> = { pages: 0, refus_robots: 0, refus_ssrf: 0, erreurs: 0 };
   let premiere = true;
@@ -109,15 +137,16 @@ export async function executerTravail(
       continue;
     }
     const url = origine + chemin;
-    if (!(await d.ssrf(url)).ok) {
+    const verif = await d.ssrf(url);
+    if (!verif.ok) {
       compteurs['refus_ssrf']!++;
       continue;
     }
     if (!premiere) await d.attendre(delai);
     premiere = false;
-    const r = await d.lire(url);
+    const r = await d.lire(url, { ip: verif.ip });
     compteurs['pages']!++;
-    if (r.statut >= 400) compteurs['erreurs']!++;
+    if (r.statut >= 300) compteurs['erreurs']!++;
   }
   return { issue: 'reussi', compteurs };
 }

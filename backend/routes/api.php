@@ -60,6 +60,7 @@ use App\Http\Controllers\Api\TagsController;
 use App\Http\Controllers\Api\UsersController;
 use App\Http\Controllers\Api\WorkspaceController;
 use App\Http\Controllers\Internal\PartnersPingController;
+use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
 use App\Http\Controllers\Internal\ScraperResultController;
 use App\Http\Controllers\Internal\SiteGdprController;
 use App\Http\Controllers\Internal\SiteSyncController;
@@ -773,4 +774,10 @@ Route::prefix('internal')->group(function () {
     Route::post('/partners/v1/ping', PartnersPingController::class)
         ->middleware(['throttle:partners', VerificateurCanalPartners::class])
         ->name('internal.partners.ping');
+
+    // V2-21 — réception signée d'un apporteur sous contrat (ADR V2-18). Même canal N11 ;
+    // drapeau `CRM_PARTNERS_RESEAU_APPORTEUR_SYNCHRO` fermé (défaut) = 503.
+    Route::post('/partners/v1/reseau-apporteur-synchro', ReseauApporteurSynchroController::class)
+        ->middleware(['throttle:partners', VerificateurCanalPartners::class])
+        ->name('internal.partners.reseau-apporteur-synchro');
 });

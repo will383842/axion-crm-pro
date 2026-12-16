@@ -1,0 +1,198 @@
+<?php
+
+/**
+ * V3-08a — réception signée de `reseau_complement_entreprise` (« Compléter » une entreprise, liste fermée, sans personne).
+ * Données fictives seulement. Drapeau fermé = 503 ; jamais d'écrasement ; type inconnu = 422 ; aucune personne.
+ */
+
+use App\Providers\CanalPartnersServiceProvider;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
+use Tests\TestCase;
+
+uses(TestCase::class, RefreshDatabase::class);
+
+const CPL_ROUTE = '/api/internal/partners/v1/reseau-complement-entreprise';
+const CPL_KID = 'prod-2026-12';
+const CPL_APPORTEUR = 'apporteur-fixture-0001';
+
+function cplSecret(): string
+{
+    return hash('sha256', 'fixture-complements');
+}
+
+function cplConfigurer(bool $drapeau): void
+{
+    config([
+        'crm.partners.mode' => 'actif',
+        'crm.partners.entrant_secrets' => CPL_KID . ':' . cplSecret(),
+        'crm.partners.sortant_secrets' => '',
+        'crm.partners.api3_tokens' => '',
+        'crm.partners.kid_essai' => '',
+        'crm.partners.reseau_complement_entreprise' => $drapeau,
+        'crm.ingest.max_clock_skew_seconds' => 300,
+        'crm.ingest.replay_store' => 'array',
+        'crm.ingest.business_workspace' => 'axion-ia',
+    ]);
+    (new CanalPartnersServiceProvider(app()))->boot();
+}
+
+function cplEspace(): string
+{
+    $id = DB::table('workspaces')->where('slug', 'axion-ia')->value('id');
+    if ($id !== null) {
+        return (string) $id;
+    }
+    $id = (string) Str::uuid();
+    DB::table('workspaces')->insert(['id' => $id, 'slug' => 'axion-ia', 'name' => 'Axion-IA', 'settings' => '{}', 'cost_cap_eur' => 100, 'is_active' => true, 'created_at' => now(), 'updated_at' => now()]);
+
+    return $id;
+}
+
+function cplApporteur(string $ref = CPL_APPORTEUR): void
+{
+    $reseau = DB::table('workspaces')->where('slug', 'reseau-apporteurs')->value('id');
+    DB::statement("SELECT set_config('app.current_workspace_id', ?, false)", [$reseau]);
+    DB::table('reseau_apporteurs')->insert(['workspace_id' => $reseau, 'reference_externe' => $ref, 'type' => 'societe', 'statut' => 'actif']);
+    DB::statement("SELECT set_config('app.current_workspace_id', '', false)");
+}
+
+/** @param array<string, mixed> $corps */
+function cplAppel(array $corps, ?string $cle = null): TestResponse
+{
+    $json = json_encode($corps, JSON_THROW_ON_ERROR);
+    $cle ??= 'cpl-' . Str::lower(Str::random(16));
+    static $decalage = 0;
+    $ts = (string) (time() + $decalage++);
+    $signature = hash_hmac('sha256', $ts . '.POST ' . CPL_ROUTE . '.' . $cle . '.' . $json, cplSecret());
+
+    return test()->call('POST', CPL_ROUTE, [], [], [], [
+        'CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json',
+        'HTTP_X_PARTNERS_TIMESTAMP' => $ts, 'HTTP_X_PARTNERS_KID' => CPL_KID,
+        'HTTP_IDEMPOTENCY_KEY' => $cle, 'HTTP_X_PARTNERS_SIGNATURE' => $signature,
+    ], $json);
+}
+
+/** @return array<string, mixed> */
+function cplCorps(array $plus = []): array
+{
+    return $plus + [
+        'apporteur_ref' => CPL_APPORTEUR,
+        'complement_ref' => 'complement-fixture-0001',
+        'emis_le' => '2026-12-10T10:00:00Z',
+        'siren' => '123456789',
+        'complements' => [['type' => 'telephone', 'valeur' => '0102030405']],
+    ];
+}
+
+function cplEntreprise(array $plus = []): int
+{
+    return (int) DB::table('companies')->insertGetId($plus + ['workspace_id' => cplEspace(), 'siren' => '123456789', 'siret' => '12345678900012',
+        'denomination' => 'Société Fictive Test', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
+}
+
+beforeEach(function () {
+    cplConfigurer(true);
+    cplEspace();
+    cplApporteur();
+});
+
+test('V3-08a drapeau fermé (défaut) : 503, rien n’est écrit', function () {
+    cplEntreprise();
+    cplConfigurer(false);
+    cplAppel(cplCorps())->assertStatus(503);
+    expect(DB::table('propositions_champs')->count())->toBe(0)->and(DB::table('companies')->value('phone'))->toBeNull();
+});
+
+test('V3-08a le drapeau est fermé par défaut dans la configuration', function () {
+    $defaut = (static fn () => include base_path('config/crm.php'))();
+    expect($defaut['partners']['reseau_complement_entreprise'])->toBeFalse();
+});
+
+test('V3-08a sans signature : 401', function () {
+    $this->postJson(CPL_ROUTE, cplCorps())->assertStatus(401);
+});
+
+test('V3-08a valeur manuelle intacte : un complément différent devient une proposition « apporteur »', function () {
+    cplEntreprise(['phone' => '0499999999', 'field_origins' => json_encode(['phone' => \App\Crm\Taxonomy::FIELD_ORIGIN_MANUELLE])]);
+
+    cplAppel(cplCorps())->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:1_proposee');
+
+    expect(DB::table('companies')->value('phone'))->toBe('0499999999');
+    $p = DB::table('propositions_champs')->first();
+    expect($p->entite)->toBe('entreprise')->and($p->champ)->toBe('phone')->and($p->origine)->toBe('apporteur')
+        ->and($p->valeur_proposee)->toBe('0102030405')->and($p->valeur_actuelle)->toBe('0499999999')
+        ->and($p->reference_externe)->toBe(CPL_APPORTEUR . ':complement-fixture-0001')->and($p->statut)->toBe('en_attente');
+});
+
+test('V3-08a un champ vide est rempli, jamais un champ renseigné', function () {
+    cplEntreprise(['city' => 'Lyon']);
+
+    cplAppel(cplCorps(['complements' => [
+        ['type' => 'telephone', 'valeur' => '0102030405'],
+        ['type' => 'ville', 'valeur' => 'Paris'],
+    ]]))->assertOk();
+
+    expect(DB::table('companies')->value('phone'))->toBe('0102030405')->and(DB::table('companies')->value('city'))->toBe('Lyon');
+    expect(DB::table('propositions_champs')->where('champ', 'city')->value('valeur_proposee'))->toBe('Paris');
+});
+
+test('V3-08a le même complément rejoué ne crée pas de seconde proposition', function () {
+    cplEntreprise(['phone' => '0499999999']);
+    cplAppel(cplCorps())->assertOk();
+    cplAppel(cplCorps())->assertOk();
+
+    expect(DB::table('propositions_champs')->count())->toBe(1);
+});
+
+test('V3-08a type inconnu : 422, rien n’est écrit', function (string $type) {
+    cplEntreprise(['phone' => '0499999999']);
+    cplAppel(cplCorps(['complements' => [['type' => $type, 'valeur' => 'x']]]))->assertStatus(422);
+    expect(DB::table('propositions_champs')->count())->toBe(0);
+})->with(['dirigeant', 'email', 'siren', 'iban', 'role']);
+
+test('V3-08a aucune personne : une clé contact ou nom est refusée en 422', function (string $cle) {
+    cplEntreprise();
+    cplAppel(cplCorps([$cle => ['nom' => 'Exemple']]))->assertStatus(422);
+    expect(DB::table('contacts')->count())->toBe(0)->and(DB::table('propositions_champs')->count())->toBe(0);
+})->with(['contact', 'dirigeant', 'nom', 'commission']);
+
+test('V3-08a un type valide mais valeur vide ou trop longue : 422', function () {
+    cplEntreprise();
+    cplAppel(cplCorps(['complements' => [['type' => 'telephone', 'valeur' => '']]]))->assertStatus(422);
+    cplAppel(cplCorps(['complements' => [['type' => 'ville', 'valeur' => str_repeat('v', 101)]]]))->assertStatus(422);
+    cplAppel(cplCorps(['complements' => []]))->assertStatus(422);
+});
+
+test('V3-08a entreprise inconnue : aucune fiche n’est créée', function () {
+    cplAppel(cplCorps())->assertOk()->assertJsonPath('resultat', 'entreprise_inconnue');
+    expect(DB::table('companies')->count())->toBe(0)->and(DB::table('propositions_champs')->count())->toBe(0);
+});
+
+test('V3-08a fiche à la corbeille : ni proposition ni restauration', function () {
+    cplEntreprise(['phone' => '0499999999', 'deleted_at' => now()]);
+    cplAppel(cplCorps())->assertOk()->assertJsonPath('resultat', 'fiche_a_la_corbeille');
+    expect(DB::table('propositions_champs')->count())->toBe(0)->and(DB::table('companies')->value('deleted_at'))->not->toBeNull();
+});
+
+test('V3-08a apporteur inconnu : 422', function () {
+    cplEntreprise();
+    cplAppel(cplCorps(['apporteur_ref' => 'apporteur-inconnu-9999']))->assertStatus(422);
+    expect(DB::table('propositions_champs')->count())->toBe(0);
+});
+
+test('V3-08a SIRET et SIREN incohérents, ou aucun des deux : 422', function () {
+    cplEntreprise();
+    cplAppel(cplCorps(['siret' => '99999999900012']))->assertStatus(422);
+    $corps = cplCorps();
+    unset($corps['siren']);
+    cplAppel($corps)->assertStatus(422);
+});
+
+test('V3-08a la route du canal est enregistrée en POST, signée', function () {
+    $route = collect(Route::getRoutes()->getRoutes())->first(fn ($r) => $r->uri() === 'api/internal/partners/v1/reseau-complement-entreprise');
+    expect($route)->not->toBeNull()->and($route->methods())->toBe(['POST'])
+        ->and($route->gatherMiddleware())->toContain(\App\Http\Middleware\VerificateurCanalPartners::class);
+});

@@ -310,6 +310,7 @@ Route::prefix('v1')->group(function () {
             ->middleware(['throttle:scraper-list', 'permission:data.export', 'delai-sql:300']);
         Route::get('/prospects-apporteurs/{prospect}', [ProspectsApporteursController::class, 'show'])->whereUuid('prospect')->middleware('permission:companies.view');
         Route::put('/prospects-apporteurs/{prospect}', [ProspectsApporteursController::class, 'update'])->whereUuid('prospect')->middleware('permission:companies.update');
+        Route::post('/prospects-apporteurs/{prospect}/opposition', [ProspectsApporteursController::class, 'opposer'])->whereUuid('prospect')->middleware('permission:companies.update');
         Route::post('/prospects-apporteurs/{prospect}/rattacher', [ProspectsApporteursController::class, 'rattacher'])->whereUuid('prospect')->middleware('permission:companies.update');
 
         // Médias & Journalistes (chantier base médias)

@@ -62,6 +62,12 @@ interface DepotSocle
     public function plafondEspace(string $workspaceId): int;
 
     /**
+     * ENV-PLAFOND : plafond DUR de l'espace (ligne `plafond.dur_max` de `envoi_reglages`, posée par le seul responsable du projet).
+     * Absent ou illisible : 300 (inchangé). Jamais au-dessus de 5000. Lecture seule.
+     */
+    public function plafondDur(string $workspaceId): int;
+
+    /**
      * À appeler SOUS le verrou, en DERNIER contrôle juste avant `reserverInjection`, dans la même transaction : butée en base
      * (`envoi_compteur_espace`, D7). Vrai = une place d'espace est prise ; faux = plafond (borné à 300) atteint ou nul, rien d'écrit.
      * Une réservation libérée rend sa place par `envoi_injection_liberer`.

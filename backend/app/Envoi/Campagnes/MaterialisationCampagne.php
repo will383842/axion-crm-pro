@@ -3,7 +3,6 @@
 namespace App\Envoi\Campagnes;
 
 use App\Envoi\Depot\DepotSocle;
-use App\Envoi\PasserelleLocale;
 use App\Envoi\Sequence\FenetreHoraire;
 use App\Envoi\Sequence\JoursOuvres;
 use App\Envoi\Verdicts\EcrivainVerdicts;
@@ -111,7 +110,7 @@ final class MaterialisationCampagne
                 break;
             }
             $curseurLu = (int) $ligne->curseur;
-            $p = min((int) config('envoi.plafond_jour'), $this->socle->plafondEspace($ws), PasserelleLocale::PLAFOND_MAX);
+            $p = min((int) config('envoi.plafond_jour'), $this->socle->plafondEspace($ws), $this->socle->plafondDur($ws));
             if ($p <= 0) {
                 throw new MaterialisationRefusee('plafond_nul', true, 'Le plafond par jour est nul : rien n\'est planifié.');
             }

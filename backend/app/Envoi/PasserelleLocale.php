@@ -54,6 +54,12 @@ final class PasserelleLocale implements ConsultationAcceptation, ServeurEnvoi
     /** Borne haute V0 des plafonds (par espace et global) : au-delà, la configuration est rejetée. */
     public const PLAFOND_MAX = 300;
 
+    /** ENV-PLAFOND : butée absolue du plafond dur réglable (jamais dépassée, même si la ligne de réglage dit plus). */
+    public const PLAFOND_ABSOLU = 5000;
+
+    /** Clé de `envoi_reglages` (valeur posée par le seul responsable du projet, jamais par l'API) ; absente = 300. */
+    public const CLE_PLAFOND_DUR = 'plafond.dur_max';
+
     /**
      * Une réservation sans issue au-delà de ce délai passe en `a_verifier`. 60 minutes : bien plus que le délai d'un
      * appel SMTP lent ou d'une reprise, pour qu'une réservation encore VIVANTE ne soit pas périmée sous les pieds de son worker.
@@ -94,8 +100,9 @@ final class PasserelleLocale implements ConsultationAcceptation, ServeurEnvoi
         // Fournisseur résolu UNE fois, AVANT le verrou (jamais de DNS sous verrou), puis réutilisé par refus() et noter().
         $fournisseur = $this->chauffe?->preparer($message)
             ?? ($this->tentatives !== null ? $this->resolveur?->fournisseurDe($message->destinataire, $message->workspaceId) : null);
-        $plafond = $this->plafond($this->plafondJour);
-        $global = $this->plafond($this->plafondGlobal ?? self::PLAFOND_MAX);
+        $dur = max(1, min($this->depot->plafondDur($ws), self::PLAFOND_ABSOLU)); // 300 tant que rien n'est posé
+        $plafond = $this->plafond($this->plafondJour, $dur);
+        $global = $this->plafond($this->plafondGlobal ?? self::PLAFOND_MAX, $dur);
 
         // (A) Transaction COURTE sous le verrou du jour : portes, chauffe, plafonds, puis RÉSERVATION (elle compte). COMMIT.
         $perimee = false; // la réservation de CETTE clé vient d'être périmée ici (alerte déjà émise : le séquenceur n'en émet pas une seconde)
@@ -154,7 +161,7 @@ final class PasserelleLocale implements ConsultationAcceptation, ServeurEnvoi
             }
             // Butée en base (D7) : DERNIER contrôle avant la réservation, même transaction. Un refus rend un report SANS lever
             // (une exception défairait les péremptions et leurs alertes) ; aucune ligne de journal ni de compteur global ne reste.
-            if (! $this->depot->reserverPlaceEspace($ws, $jour, min($plafond, $this->depot->plafondEspace($ws), self::PLAFOND_MAX))) {
+            if (! $this->depot->reserverPlaceEspace($ws, $jour, min($plafond, $this->depot->plafondEspace($ws), $dur))) {
                 return ResultatInjection::reporte($jour->modify('+1 day'));
             }
             $this->depot->reserverInjection($ws, $jour, $message->cleIdempotence, $this->instant(), $ressources);
@@ -331,11 +338,11 @@ final class PasserelleLocale implements ConsultationAcceptation, ServeurEnvoi
         return $this->reelActif instanceof \Closure ? (bool) ($this->reelActif)() : $this->reelActif;
     }
 
-    private function plafond(int|\Closure $valeur): int
+    private function plafond(int|\Closure $valeur, int $max): int
     {
         $n = $valeur instanceof \Closure ? (int) $valeur() : $valeur;
-        if ($n < 0 || $n > self::PLAFOND_MAX) {
-            throw EnvoiRefuse::plafondInvalide($n, self::PLAFOND_MAX);
+        if ($n < 0 || $n > $max) {
+            throw EnvoiRefuse::plafondInvalide($n, $max);
         }
 
         return $n;

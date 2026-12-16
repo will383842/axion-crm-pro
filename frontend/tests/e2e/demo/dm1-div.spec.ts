@@ -20,7 +20,7 @@ function surveillerRequetesExternes(page: Page): string[] {
 test.describe('collectes en démo', () => {
   test('ouvrir une collecte en cours : sa progression est visible', async ({ page }) => {
     await ouvrirDemo(page, '/collectes');
-    await expect(page.getByRole('heading', { level: 1, name: 'Collectes' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Collectes d’entreprises' })).toBeVisible();
     await page.getByRole('link', { name: /Rhône — PME artisanat/ }).first().click();
     await expect(page.getByRole('heading', { level: 1, name: /Rhône — PME artisanat/ })).toBeVisible();
     await expect(page.getByText(/620/).first()).toBeVisible();

@@ -1,0 +1,57 @@
+/**
+ * V1-29 — LES PAGES DANS Ctrl+K, générées du registre du menu (`navigationRegistre.ts`).
+ *
+ * Aucune liste de pages n'est écrite ici : une page existe dans la recherche si et seulement si son entrée
+ * existe dans le menu, avec les MÊMES drapeaux et les MÊMES permissions (`construireMenu`). Une page que le
+ * menu cache (drapeau fermé, droit manquant) n'est donc jamais proposée : aucun résultat ne mène à un 403.
+ */
+import { construireMenu, type DrapeauxMenu } from './navigationRegistre';
+
+export interface PageRecherche {
+  /** Identifiant stable pour la liste (l'adresse). */
+  id: string;
+  /** « Aller à Entreprises ». */
+  libelle: string;
+  to: string;
+  section: string;
+  /** Section + synonymes : les mots qui trouvent la page sans être dans son nom. */
+  motsCles: string[];
+  frequente: boolean;
+}
+
+export function pagesDeRecherche(drapeaux: DrapeauxMenu, permissions?: ReadonlySet<string>): PageRecherche[] {
+  return construireMenu(drapeaux, undefined, undefined, permissions).flatMap((s) =>
+    s.items.map((e) => ({
+      id: e.to,
+      libelle: `Aller à ${e.label}`,
+      to: e.to,
+      section: s.title,
+      motsCles: [s.title, ...(e.synonymes ?? [])],
+      frequente: e.frequente === true,
+    })),
+  );
+}
+
+/** Minuscules, sans accents ni apostrophes typographiques : « Roumanie », « d’où » et « d'ou » se valent. */
+export function normaliser(texte: string): string {
+  return texte
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .replace(/[’']/g, ' ')
+    .toLowerCase()
+    .trim();
+}
+
+/** Chaque mot tapé doit se retrouver dans le libellé, la section ou un synonyme (début de mot ou milieu). */
+export function filtrerPages(pages: PageRecherche[], saisie: string): PageRecherche[] {
+  const mots = normaliser(saisie).split(/\s+/).filter(Boolean);
+  if (mots.length === 0) return [];
+  return pages.filter((p) => {
+    const meule = normaliser([p.libelle, ...p.motsCles].join(' '));
+    return mots.every((m) => meule.includes(m));
+  });
+}
+
+export function pagesFrequentes(pages: PageRecherche[]): PageRecherche[] {
+  return pages.filter((p) => p.frequente);
+}

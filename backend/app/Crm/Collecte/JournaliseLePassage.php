@@ -3,6 +3,7 @@
 namespace App\Crm\Collecte;
 
 use App\Support\WorkspaceContext;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Throwable;
@@ -22,6 +23,8 @@ use Throwable;
  * - Le `systeme` doit être une clé de `RegistreCollectes` (liste fermée). Chaque passage note aussi le contact
  *   de l'exécuteur au registre (début, fin, et `battementDuPassage()` à la demande) ; une panne de cette note
  *   est signalée (`report`) sans jamais bloquer la collecte ni masquer son exception.
+ * - Une panne du journal (ouverture ou clôture) est signalée (`report`) sans bloquer la collecte, sans la faire
+ *   échouer ni masquer son exception ; seul le refus de doublon `dedup_key` (23505) remonte.
  * - L'espace de travail précédent est restauré à la sortie (`WorkspaceContext::run`).
  * - Si la collecte lève une exception : issue « echec », motif réduit à la CLASSE de l'exception (jamais son
  *   message, qui pourrait citer une adresse), puis l'exception repart.
@@ -45,14 +48,25 @@ trait JournaliseLePassage
         // L'espace de travail est posé pour le passage puis RESTAURÉ (même si la collecte lève une exception).
         return WorkspaceContext::run($espaceId, function () use ($espaceId, $systeme, $mode, $declencheur, $collecte, $dedupKey): string {
             $id = (string) Str::uuid();
-            DB::table('collecte_passages')->insert([
-                'id' => $id,
-                'workspace_id' => $espaceId,
-                'systeme' => $systeme,
-                'mode' => $mode,
-                'declencheur' => $declencheur,
-                'dedup_key' => $dedupKey,
-            ]);
+            // Une panne du journal (hors refus de doublon) est signalée et n'empêche JAMAIS la collecte.
+            $ouvert = false;
+
+            try {
+                self::ecritureSousSavepoint(fn () => DB::table('collecte_passages')->insert([
+                    'id' => $id,
+                    'workspace_id' => $espaceId,
+                    'systeme' => $systeme,
+                    'mode' => $mode,
+                    'declencheur' => $declencheur,
+                    'dedup_key' => $dedupKey,
+                ]));
+                $ouvert = true;
+            } catch (Throwable $e) {
+                if (self::estUnRefusDeDoublon($e)) {
+                    throw $e; // le double clic doit rester refusé
+                }
+                report($e);
+            }
             $this->battementDuPassage();
 
             $compteurs = [];
@@ -67,14 +81,20 @@ trait JournaliseLePassage
                 $erreur = $e;
             }
 
-            WorkspaceContext::set($espaceId); // la collecte a pu changer d'espace : on y revient pour clore le passage
-            DB::table('collecte_passages')->where('id', $id)->update([
-                'fin_le' => DB::raw('GREATEST(now(), debut_le)'),
-                'issue' => $issue,
-                'compteurs' => json_encode(self::compteursSansDonneePersonnelle($compteurs), JSON_FORCE_OBJECT),
-                'motif_arret' => $motif,
-            ]);
-            $this->battementDuPassage();
+            if ($ouvert) {
+                try {
+                    WorkspaceContext::set($espaceId); // la collecte a pu changer d'espace : on y revient pour clore le passage
+                    self::ecritureSousSavepoint(fn () => DB::table('collecte_passages')->where('id', $id)->update([
+                        'fin_le' => DB::raw('GREATEST(now(), debut_le)'),
+                        'issue' => $issue,
+                        'compteurs' => json_encode(self::compteursSansDonneePersonnelle($compteurs), JSON_FORCE_OBJECT),
+                        'motif_arret' => $motif,
+                    ]));
+                } catch (Throwable $e) {
+                    report($e);
+                }
+                $this->battementDuPassage();
+            }
 
             if ($erreur !== null) {
                 throw $erreur;
@@ -82,6 +102,34 @@ trait JournaliseLePassage
 
             return $id;
         });
+    }
+
+    /**
+     * Exécute l'écriture du journal. Sous une transaction englobante, un SAVEPOINT isole l'échec : sans lui, une
+     * erreur d'écriture du journal avorterait la transaction de l'appelant (PostgreSQL 25P02) et ferait échouer
+     * la collecte. L'exception est relancée après le retour au SAVEPOINT (à l'appelant de décider).
+     */
+    private static function ecritureSousSavepoint(callable $ecriture): void
+    {
+        if (DB::transactionLevel() === 0) {
+            $ecriture();
+
+            return;
+        }
+        DB::unprepared('SAVEPOINT journal_collecte');
+        try {
+            $ecriture();
+            DB::unprepared('RELEASE SAVEPOINT journal_collecte');
+        } catch (Throwable $e) {
+            DB::unprepared('ROLLBACK TO SAVEPOINT journal_collecte');
+
+            throw $e;
+        }
+    }
+
+    private static function estUnRefusDeDoublon(Throwable $e): bool
+    {
+        return $e instanceof QueryException && (string) $e->getCode() === '23505';
     }
 
     /**

@@ -210,7 +210,7 @@ export function MediaListPage() {
   const lastPage = data?.meta.last_page ?? 1;
 
   // Lot 3 — indicateurs sur TOUTE la sélection (serveur), plus sur la page.
-  const { data: stats } = useQuery<MediaStats>({
+  const statsQuery = useQuery<MediaStats>({
     queryKey: ["media-stats", filtreInterroge],
     queryFn: async () => {
       const params = new URLSearchParams(filterParams(filtreInterroge));
@@ -218,6 +218,9 @@ export function MediaListPage() {
     },
     staleTime: 5 * 60 * 1000,
   });
+  const stats = statsQuery.data;
+  // V1-11 — « calcul en cours » ne doit pas masquer un échec de /media/stats.
+  const echecStats = statsQuery.error !== null && stats === undefined;
   const kpis = useMemo(() => {
     if (stats === undefined || stats.total === 0) {
       return { sitePct: null, emailPct: null, topType: "—", topTypeN: 0 };
@@ -265,20 +268,25 @@ export function MediaListPage() {
         }
       />
 
+      {echecStats ? (
+        <div className="mb-3">
+          <QueryErrorState error={statsQuery.error} contexte="les indicateurs de la sélection" onRetry={() => void statsQuery.refetch()} />
+        </div>
+      ) : null}
       <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <KpiCard tone="sky" label="Total" value={total.toLocaleString("fr-FR")} sublabel={`Page ${page} · ${rows.length} affichés`} />
         <KpiCard
           tone="violet"
           label="Avec site vérifié"
           value={kpis.sitePct === null ? "—" : `${kpis.sitePct}%`}
-          sublabel={stats ? `${stats.avec_site_fiable.toLocaleString("fr-FR")} sur ${stats.total.toLocaleString("fr-FR")}` : "calcul en cours"}
+          sublabel={stats ? `${stats.avec_site_fiable.toLocaleString("fr-FR")} sur ${stats.total.toLocaleString("fr-FR")}` : (echecStats ? "indisponible" : "calcul en cours")}
           {...(kpis.sitePct !== null ? { progress: kpis.sitePct } : {})}
         />
         <KpiCard
           tone="emerald"
           label="Avec email"
           value={kpis.emailPct === null ? "—" : `${kpis.emailPct}%`}
-          sublabel={stats ? `${stats.avec_email.toLocaleString("fr-FR")} sur ${stats.total.toLocaleString("fr-FR")}` : "calcul en cours"}
+          sublabel={stats ? `${stats.avec_email.toLocaleString("fr-FR")} sur ${stats.total.toLocaleString("fr-FR")}` : (echecStats ? "indisponible" : "calcul en cours")}
           {...(kpis.emailPct !== null ? { progress: kpis.emailPct } : {})}
         />
         <KpiCard

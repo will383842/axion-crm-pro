@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\EspaceProspection;
 use App\Crm\Insee\MiseAJourMensuelle;
 use App\Services\Insee\HttpInseeClient;
@@ -45,6 +46,8 @@ use Illuminate\Support\Facades\DB;
  */
 class CrmInseeMiseAJourMensuelle extends Command
 {
+    use JournaliseLaCommande;
+
     public const SIGNATURE_PLANIFIEE = 'crm:insee:mise-a-jour-mensuelle';
 
     /** Plafond de `--memoire-max` en Mo (1 To) : le calcul en octets reste un entier. */

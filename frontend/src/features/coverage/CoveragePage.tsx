@@ -115,6 +115,9 @@ export function CoveragePage() {
     () => (level === 'department' ? cells : departements.data?.cells ?? []),
     [level, cells, departements.data],
   );
+  // V1-11 — hors niveau « Départements », la carte dépend de cette seconde
+  // lecture : si elle échoue, on le dit au lieu de dessiner une France sans couverture.
+  const echecCarte = level !== 'department' && departements.error !== null && departements.data === undefined;
   const scoreVisible = scoreAffichable(data?.quality_a_recalculer_pct);
   // P0-3 — une panne n'est pas une France vide : la carte cède la place à l'erreur.
   const echec = error !== null && data === undefined;
@@ -259,6 +262,13 @@ export function CoveragePage() {
           {/* La reserve d'espace fait EXACTEMENT la hauteur de la carte
               (h-[640px], cf. FranceCoverageMap) : le chargement differe ne
               doit pas produire de decalage de mise en page a l'arrivee. */}
+          {echecCarte ? (
+            <QueryErrorState
+              error={departements.error}
+              contexte="la carte des départements"
+              onRetry={() => void departements.refetch()}
+            />
+          ) : (
           <Suspense
             fallback={
               <div
@@ -280,6 +290,7 @@ export function CoveragePage() {
               }}
             />
           </Suspense>
+          )}
         </div>
 
         <aside className="flex flex-col gap-4">

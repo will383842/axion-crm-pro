@@ -17,14 +17,14 @@ function makePhase2User(): User
         'name' => 'P2 WS',
     ]);
 
-    return User::create([
+    return accorderLectureEspace(User::create([
         'id' => (string) Str::uuid(),
         'email' => 'p2-' . Str::random(4) . '@test.local',
         'name' => 'P2',
         'password_hash' => Hash::make('SomePass!1234'),
         'current_workspace_id' => $workspace->id,
         'first_login_completed_at' => now(),
-    ]);
+    ]));
 }
 
 // ⚠️ Sprint 19.7 : `/api/v1/campaigns` N'EST PLUS un bouchon Phase 2. La route

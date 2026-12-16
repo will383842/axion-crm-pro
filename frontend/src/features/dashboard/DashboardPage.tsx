@@ -196,9 +196,9 @@ export function DashboardPage() {
   return (
     <div className="flex min-w-0 flex-col gap-8">
       <header className="min-w-0">
-        {/* « Tableau de bord » : le mot du menu et du fil d'Ariane, sur la ligne de la date. */}
+        {/* « Accueil » : le mot du menu et du fil d'Ariane, sur la ligne de la date. */}
         <p className="text-sm font-medium text-slate-500">
-          <span>Tableau de bord</span> · {dateDuJour(jourAffiche(data?.aujourdhui))}
+          <span>Accueil</span> · {dateDuJour(jourAffiche(data?.aujourdhui))}
         </p>
         <h1 className="mt-1 text-3xl font-bold tracking-tight text-slate-900 md:text-4xl">
           {firstName ? `Bonjour ${firstName}` : 'Bienvenue'}

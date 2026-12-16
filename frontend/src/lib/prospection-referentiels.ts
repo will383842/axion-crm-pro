@@ -58,17 +58,6 @@ export const TAILLE_OPTIONS: OptionReferentiel[] = optionsReferentiel(TAILLES, '
 export const REGION_OPTIONS: OptionReferentiel[] = optionsReferentiel(REGIONS, 'Toutes régions');
 
 /**
- * Prospection internationale : sans ce filtre, les fiches étrangères restent
- * noyées dans les 4,29 M de fiches françaises et aucune campagne ne peut les
- * viser. « Tous pays » laisse le comportement historique inchangé.
- */
-export const COUNTRY_OPTIONS: OptionReferentiel[] = [
-  { value: '', label: 'Tous pays' },
-  { value: 'FR', label: 'France' },
-  { value: 'RO', label: 'Roumanie' },
-];
-
-/**
  * Nature de l'entité — une association et une entreprise ne se prospectent pas
  * de la même façon, et le vocabulaire est celui de la base (`entity_nature`).
  *

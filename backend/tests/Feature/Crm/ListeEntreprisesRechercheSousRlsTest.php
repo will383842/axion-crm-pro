@@ -64,14 +64,14 @@ function lersOperateur(string $nom): User
         'settings' => [],
     ]);
 
-    $utilisateur = User::create([
+    $utilisateur = accorderLectureEspace(User::create([
         'id' => (string) Str::uuid(),
         'email' => 'lers-' . Str::lower(Str::random(6)) . '@example.invalid',
         'name' => 'Operateur ' . $nom,
         'password_hash' => Hash::make('PasswordTest12345!'),
         'current_workspace_id' => $espace->id,
         'first_login_completed_at' => now(),
-    ]);
+    ]));
 
     DB::table('user_workspaces')->insertOrIgnore([
         'user_id' => $utilisateur->id,

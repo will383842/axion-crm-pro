@@ -152,7 +152,7 @@ interface Screen {
 }
 
 const SCREENS: readonly Screen[] = [
-  { url: '/', name: 'Tableau de bord', shot: '01-dashboard.png' },
+  { url: '/', name: 'Accueil', shot: '01-dashboard.png' },
   { url: '/companies', name: 'Entreprises', shot: '02-companies.png' },
   { url: `/companies/${ABSENT_UUID}`, name: 'Entreprise — fiche', shot: '03-company-detail.png', detailOnAbsentRecord: true },
   // ⚠️ D22-005 — quand `CRM_CONSOLE_V2_ENABLED` est à true (le cas ici), cette
@@ -167,7 +167,7 @@ const SCREENS: readonly Screen[] = [
   { url: `/media/${ABSENT_UUID}`, name: 'Média — fiche', shot: '07-media-detail.png', detailOnAbsentRecord: true },
   { url: '/journalists', name: 'Journalistes', shot: '08-journalists.png' },
   { url: '/coverage', name: 'Couverture territoriale', shot: '09-coverage.png' },
-  { url: '/scraper-runs', name: 'Historique des collectes', shot: '10-scraper-runs.png' },
+  { url: '/scraper-runs', name: 'Passages', shot: '10-scraper-runs.png' },
   { url: '/llm/router', name: 'LLM — routeur', shot: '11-llm-router.png' },
   { url: '/llm/proxy-providers', name: 'LLM — fournisseurs proxy', shot: '12-llm-proxy-providers.png' },
   { url: '/llm/rotations', name: 'LLM — rotations', shot: '13-llm-rotations.png' },
@@ -176,14 +176,14 @@ const SCREENS: readonly Screen[] = [
   { url: '/audit-logs', name: "Journal d'audit", shot: '16-audit-logs.png' },
   { url: '/users', name: 'Utilisateurs', shot: '17-users.png' },
   { url: '/settings', name: 'Réglages', shot: '18-settings.png' },
-  { url: '/collectes', name: 'Collectes', shot: '19-campaigns.png' },
+  { url: '/collectes', name: 'Collectes d’entreprises', shot: '19-campaigns.png' },
   { url: '/collectes/new', name: 'Collecte — assistant', shot: '20-campaigns-new.png' },
   { url: `/collectes/${ABSENT_UUID}`, name: 'Collecte — détail', shot: '21-campaign-detail.png', detailOnAbsentRecord: true },
   { url: '/tags', name: 'Étiquettes', shot: '22-tags.png' },
-  { url: '/audiences', name: 'Audiences', shot: '23-audiences.png' },
+  { url: '/audiences', name: 'Segments', shot: '23-audiences.png' },
   { url: '/audiences/new', name: 'Audience — constructeur', shot: '24-audiences-new.png' },
   { url: `/audiences/${ABSENT_UUID}`, name: 'Audience — détail', shot: '25-audience-detail.png', detailOnAbsentRecord: true },
-  { url: '/admin/observability', name: 'Santé du système', shot: '26-admin-observability.png' },
+  { url: '/admin/observability', name: 'État des serveurs du CRM', shot: '26-admin-observability.png' },
   // ── Console CRM v2 (lot L6) — les 4 écrans du critère de sortie ─────────
   { url: '/console/contacts', name: 'Console v2 — hub contacts', shot: '27-console-contacts.png' },
   { url: '/console/vivier', name: 'Console v2 — vivier candidats', shot: '28-console-vivier.png' },

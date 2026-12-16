@@ -166,7 +166,8 @@ export function RootLayout() {
       <Drawer
         open={mobileSidebarOpen}
         onClose={() => setMobileSidebarOpen(false)}
-        title="Navigation"
+        title="Menu"
+        libelleFermer="Fermer le menu"
         width="sm"
       >
         <div className="-mx-6 -my-4">
@@ -225,7 +226,7 @@ export function RootLayout() {
         title="Recherche"
         size="md"
       >
-        <GlobalSearch />
+        <GlobalSearch ecouteRaccourci={false} />
       </Modal>
 
     </div>

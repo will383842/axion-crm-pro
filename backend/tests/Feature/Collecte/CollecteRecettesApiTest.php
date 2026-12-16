@@ -101,13 +101,24 @@ test('R3 versions : plus récente d\'abord, sans la définition, sans l\'emprein
     expect(array_keys($r->json('data.0')))->toEqualCanonicalizing(['version', 'etat', 'moteur', 'origine', 'auteur', 'cree_le', 'cout_claude_micro']);
 });
 
+/** @return array<string,mixed> recette.v2 valide pour le domaine donné (fictif). */
+function crDefinitionValide(string $domaine): array
+{
+    return [
+        'format' => 'recette.v2', 'site' => $domaine, 'moteur' => 'http',
+        'decouverte' => ['mode' => 'sitemap', 'depart' => "https://{$domaine}/sitemap.xml"],
+        'fiche' => ['champs' => ['nom' => [['css' => 'h1']], 'email' => [['css' => '.contact']]]],
+        'controle' => ['champs_attendus' => ['nom', 'email'], 'seuil_casse_pct' => 50],
+    ];
+}
+
 test('R4 import par le propriétaire : version suivante, origine ecran, auteur, parente et audit', function () {
     [$e] = crEspace();
     $p = crCompte($e, 'owner');
-    $s = crSite($e);
+    $s = crSite($e, 'exemple.test');
     crRecette($e, $s, 1);
 
-    $def = ['format' => 'recette.v2', 'site' => 'exemple.test', 'moteur' => 'http'];
+    $def = crDefinitionValide('exemple.test');
     $this->actingAs($p)->postJson("/api/v1/collecte/sites/{$s}/recettes", ['definition' => $def])
         ->assertCreated()->assertJsonPath('data.version', 2)->assertJsonPath('data.origine', 'ecran')->assertJsonPath('data.etat', 'brouillon');
     $ligne = DB::table('collecte_recettes')->where('site_id', $s)->where('version', 2)->first();
@@ -171,3 +182,42 @@ test('R7 liste des sites : recherche côté serveur (domaine ou nom), total, pag
     $r = $this->actingAs($v)->getJson('/api/v1/collecte/sites?q=' . rawurlencode('%'))->assertOk();
     expect($r->json('total'))->toBe(0);
 });
+
+test(
+    'R8 import validé par ValidateurRecette : domaine du site, clic, définition ; 422 avec erreurs {chemin: message} ; rien écrit',
+    function () {
+        [$e] = crEspace();
+        $a = crCompte($e, 'admin');
+        $s = crSite($e, 'exemple.test');
+        $url = "/api/v1/collecte/sites/{$s}/recettes";
+
+        // Domaine de la recette différent du site enregistré.
+        $r = $this->actingAs($a)->postJson($url, ['definition' => crDefinitionValide('autre.exemple.test')])->assertStatus(422);
+        expect($r->json('erreurs'))->toBeArray()->toHaveKey('site');
+        expect($r->json('erreurs.site'))->toBeString();
+
+        // URL de découverte hors du domaine du site.
+        $hors = crDefinitionValide('exemple.test');
+        $hors['decouverte']['depart'] = 'https://ailleurs.example.net/sitemap.xml';
+        $this->actingAs($a)->postJson($url, ['definition' => $hors])->assertStatus(422)->assertJsonPath('erreurs.decouverte\.depart', fn ($m) => is_string($m));
+
+        // Étape de clic alors que le site ne l'autorise pas.
+        $clic = crDefinitionValide('exemple.test');
+        $clic['moteur'] = 'navigateur';
+        $clic['decouverte'] = ['mode' => 'listes', 'depart' => 'https://exemple.test/liste', 'etapes_liste' => [['action' => 'cliquer', 'selecteur' => '.plus']]];
+        $r = $this->actingAs($a)->postJson($url, ['definition' => $clic])->assertStatus(422);
+        expect(array_keys($r->json('erreurs')))->toContain('decouverte.etapes_liste.0');
+        expect(DB::table('collecte_recettes')->count())->toBe(0);
+
+        // Le même clic passe quand le site l'autorise ; une définition valide est enregistrée.
+        DB::table('collecte_sites')->where('id', $s)->update(['clic_autorise' => true]);
+        $this->actingAs($a)->postJson($url, ['definition' => $clic])->assertCreated();
+        expect(DB::table('collecte_recettes')->count())->toBe(1);
+
+        // Plus de plafond de 200 000 octets propre au contrôleur : le validateur borne la taille (32 Ko).
+        $gros = crDefinitionValide('exemple.test');
+        $gros['fiche']['champs']['nom'] = array_fill(0, 3000, ['css' => 'h1']);
+        $r = $this->actingAs($a)->postJson($url, ['definition' => $gros])->assertStatus(422);
+        expect($r->json('erreurs'))->toHaveKey('definition');
+    },
+);

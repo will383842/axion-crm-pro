@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\EspaceProspection;
 use App\Crm\Opco\EnrichissementOpco;
 use App\Crm\Opco\FenetreOpco;
@@ -34,6 +35,8 @@ use Illuminate\Support\Facades\DB;
  */
 class CrmEnrichirOpco extends Command
 {
+    use JournaliseLaCommande;
+
     protected $signature = 'crm:enrichir-opco'
         . ' {--dry-run : essai à blanc — lit la table SIRO et donne le bilan chiffré, n écrit RIEN}'
         . ' {--limite=0 : lignes du fichier traitées au plus (0 = sans limite) ; le passage reprendra ensuite}'

@@ -62,7 +62,7 @@ export function FileLinkedinPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="File LinkedIn" subtitle="Prêt à cliquer : vous ouvrez le profil et vous agissez vous-même sur LinkedIn." />
+      <PageHeader title="À contacter sur LinkedIn" subtitle="Prêt à cliquer : vous ouvrez le profil et vous agissez vous-même sur LinkedIn." />
       <div role="status" aria-live="polite" className="text-sm text-slate-700 dark:text-slate-200">
         Restants aujourd’hui : {d.restants.jour} · cette semaine : {d.restants.semaine}
       </div>

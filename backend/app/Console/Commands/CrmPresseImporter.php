@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Crm\Campagnes\AdressePresseFiable;
+use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\Doublons\FusionFiches;
 use App\Crm\Personnes\NatureEmail;
 use App\Crm\Presse\EtiquettesMedia;
@@ -115,6 +116,8 @@ use Throwable;
  */
 class CrmPresseImporter extends Command
 {
+    use JournaliseLaCommande;
+
     protected $signature = 'crm:presse:importer
                             {file : Fichier JSONL, une ligne par média (hors dépôt)}
                             {--dry-run : Tout parcourir paquet par paquet, annuler chaque paquet, et afficher le bilan}

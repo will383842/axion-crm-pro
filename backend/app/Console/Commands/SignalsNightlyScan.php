@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Collecte\JournaliseLaCommande;
 use Illuminate\Console\Command;
 
 /**
@@ -11,6 +12,8 @@ use Illuminate\Console\Command;
  */
 class SignalsNightlyScan extends Command
 {
+    use JournaliseLaCommande;
+
     protected $signature = 'signals:nightly-scan';
 
     protected $description = 'Scanne sources officielles pour détecter nouveaux signaux business.';

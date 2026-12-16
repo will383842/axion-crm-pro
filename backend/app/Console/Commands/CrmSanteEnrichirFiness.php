@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\EspaceProspection;
 use App\Crm\Sante\EnrichissementFinessSante;
 use Illuminate\Console\Command;
@@ -21,6 +22,8 @@ use Throwable;
  */
 class CrmSanteEnrichirFiness extends Command
 {
+    use JournaliseLaCommande;
+
     protected $signature = 'crm:sante:enrichir-finess
                             {fichier : etablissements.csv FINESS brut (séparateur point-virgule)}
                             {--apply : Ajoute les informations (sans cette option : essai à blanc, rien n est écrit)}

@@ -7,7 +7,7 @@
  * Important : préserve les `data-tour` attributes pour l'onboarding Joyride
  * (data-tour="sidebar", "nav-dashboard", "nav-companies", "nav-settings").
  */
-import { useRef, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useRouterState } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
@@ -69,6 +69,7 @@ import {
   LIBELLES_COMPTEUR,
   libelleTotalATraiter,
   totalDesCompteurs,
+  avecTotalATraiter,
   useCompteursATraiter,
   type CleCompteur,
   type CompteursATraiter,
@@ -254,7 +255,8 @@ export function Sidebar({ collapsed, onToggleCollapse, pleineLargeur = false }: 
   const feu = feuAffiche(etatEnvois);
   // Les pastilles « À traiter » : la route vit derrière le drapeau de la
   // console, on ne la demande donc que console ouverte.
-  const { data: compteurs } = useCompteursATraiter(features.console_v2);
+  const { data: compteursLus } = useCompteursATraiter(features.console_v2);
+  const compteurs = useMemo(() => avecTotalATraiter(compteursLus), [compteursLus]);
 
   // PLUSIEURS sections peuvent être ouvertes (V1-28, décision du 16/12) : toutes le sont à l'arrivée, sauf
   // celles que le registre marque `repliee` (Administration technique). Un mur de liens n'en résulte plus : le

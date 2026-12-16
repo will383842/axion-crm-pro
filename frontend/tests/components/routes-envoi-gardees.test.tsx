@@ -252,8 +252,7 @@ const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
   // regroupe les anciens « Presse » et « Réseaux », plus de section Envoi ; console fermée, « Mes tâches » et « Affaires »
   // (drapeau console_v2) sont cachées.
   ['/', 'Accueil'],
-  ['/doublons', 'Doublons à vérifier'],
-  ['/rgpd/effacements', 'Demandes des personnes'],
+  ['/a-traiter', 'À traiter'],
   ['/companies', 'Entreprises'],
   ['/contacts', 'Contacts'],
   ['/media', 'Médias'],
@@ -297,7 +296,9 @@ const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
 // Filet modifié : pourquoi — V1-28 menu intermédiaire : sections ouvertes ensemble, icônes distinctes, libellés renommés,
 // section Envoi retirée. Empreintes recalées après comparaison du HTML rendu main / branche (seuls changements : libellés, sections
 // ouvertes ensemble, icônes distinctes, Presse et Réseaux regroupés, Roumanie retirée, entrées renommées/réordonnées).
-const EMPREINTE_BARRE = 'dd6734f0c25466f289e4ceb8ef99be6292d1aa8875dd265f1aed0e17b875c7a0';
+// Filet modifié : pourquoi — V1-30 : les quatre entrées de « À traiter » (doublons, personnes à rattacher, propositions,
+// demandes des personnes) deviennent UNE entrée « À traiter » ; seules ces lignes de la barre changent. Empreintes recalées.
+const EMPREINTE_BARRE = '71f28a67233c7a1b64bda8f4c287d90ceb5d9cbfa94338414894995f4092ec41';
 const EMPREINTE_EN_TETE = '86c431569957790ceb75e26e9bea78eca245a5627e382c0088599dc3c1c56645';
 
 describe('Sans Envoi — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
@@ -333,16 +334,14 @@ const MENU_CONSOLE_OUVERTE: ReadonlyArray<readonly [string, string]> = [
   ['/', 'Accueil'],
   ['/taches', 'Mes tâches'],
   ['/affaires', 'Affaires'],
-  ['/doublons', 'Doublons à vérifier'],
-  ['/console/arbitrage', 'Personnes à rattacher'],
-  ['/rgpd/effacements', 'Demandes des personnes'],
+  ['/a-traiter', 'À traiter'],
   ['/companies', 'Entreprises'],
   ['/console/contacts', 'Contacts'],
   ['/console/lettre-et-guide', 'Newsletter et guide'],
   ['/origines', 'D’où viennent les contacts'],
-  ...MENU_D_AUJOURD_HUI.slice(5),
+  ...MENU_D_AUJOURD_HUI.slice(4),
 ];
-const EMPREINTE_BARRE_CONSOLE_OUVERTE = '39661471713bd9c932eefbe79ffee3e5ab6ebf0497ab3490fa151603cb476f97';
+const EMPREINTE_BARRE_CONSOLE_OUVERTE = 'de48723a538ad97ae224ea50df241d053fc0bdff33ecff471bc095b9f11c9075';
 
 describe('Sans Envoi, console ouverte — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
   it('mêmes entrées, même ordre, mêmes libellés ; même HTML de la barre et de l’en-tête', async () => {

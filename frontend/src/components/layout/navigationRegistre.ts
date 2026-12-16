@@ -87,10 +87,8 @@ export const ENTREES_REGISTRE: EntreeRegistre[] = [
   { section: 'accueil', to: '/taches', label: 'Mes tâches', ordre: 2, icone: 'taches', drapeaux: ['console_v2'] },
   { section: 'accueil', to: '/affaires', label: 'Affaires', ordre: 3, icone: 'affaires', drapeaux: ['console_v2'] },
 
-  { section: 'a-traiter', to: '/doublons', label: 'Doublons à vérifier', ordre: 1, icone: 'doublons', compteur: 'doublons' },
-  { section: 'a-traiter', to: '/console/arbitrage', label: 'Personnes à rattacher', ordre: 2, icone: 'arbitrage', drapeaux: ['console_v2'], compteur: 'a_rattacher' },
-  { section: 'a-traiter', to: '/console/propositions', label: 'Propositions à valider', ordre: 3, icone: 'propositions', drapeaux: ['console_v2', 'owner'], compteur: 'propositions' },
-  { section: 'a-traiter', to: '/rgpd/effacements', label: 'Demandes des personnes', ordre: 4, icone: 'effacements', compteur: 'demandes_rgpd' },
+  // V1-30 : un seul écran à onglets (Doublons, Personnes, Propositions, Effacements, Arbitrage) ; la pastille est la somme des files.
+  { section: 'a-traiter', to: '/a-traiter', label: 'À traiter', ordre: 1, icone: 'doublons', compteur: 'a_traiter' },
 
   { section: 'ma-base', to: '/companies', label: 'Entreprises', ordre: 1, icone: 'entreprises', dataTour: 'nav-companies' },
   { section: 'ma-base', to: '/console/contacts', label: 'Contacts', ordre: 2, icone: 'contacts', drapeaux: ['console_v2'] },

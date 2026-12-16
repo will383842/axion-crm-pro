@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Crm\Annuaire\EnrichissementAnnuaire;
 use App\Crm\Annuaire\SourceAnnuaire;
+use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\EspaceProspection;
 use App\Crm\Insee\MiseAJourMensuelle;
 use App\Crm\TraitementsLourds;
@@ -36,6 +37,8 @@ use Illuminate\Support\Facades\DB;
  */
 class CrmPublicAnnuaireOfficiel extends Command
 {
+    use JournaliseLaCommande;
+
     public const SIGNATURE_PLANIFIEE = 'crm:public:annuaire-officiel';
 
     protected $signature = self::SIGNATURE_PLANIFIEE

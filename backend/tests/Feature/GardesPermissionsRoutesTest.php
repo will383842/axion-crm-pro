@@ -75,6 +75,7 @@ const V110_COMPTE_SEUL = [
     'GET api/v1/workspace' => 'Son espace courant, lu au démarrage de l interface (nom, réglages).',
     'GET api/v1/config/features' => 'Drapeaux d affichage lus au démarrage, aucune donnée métier.',
     'GET api/v1/dashboard/stats' => 'Accueil : 409 lisible si le compte n a aucun espace ; chiffres agrégés seulement.',
+    'GET api/v1/secteurs' => 'Secteurs actifs pour les filtres : référentiel global, aucune donnée d espace.',
     // Stubs Phase 2 : le contrôleur entier rend 501 (déjà nommés par F36-001).
     'GET|POST|PUT|PATCH|DELETE|OPTIONS api/v1/cold-email{any?}' => 'Stub : 501 sur toute méthode.',
     'GET|POST|PUT|PATCH|DELETE|OPTIONS api/v1/linkedin{any?}' => 'Stub : 501 sur toute méthode.',

@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\Auth\MagicLinkController;
 use App\Http\Controllers\Api\Auth\PasswordChangeController;
 use App\Http\Controllers\Api\Auth\PasswordResetController;
 use App\Http\Controllers\Api\Auth\TwoFactorController;
+use App\Http\Controllers\Api\CollecteSitesController;
 use App\Http\Controllers\Api\CompaniesController;
 use App\Http\Controllers\Api\CompanyRelationController;
 use App\Http\Controllers\Api\CompanyTachesController;
@@ -54,6 +55,7 @@ use App\Http\Controllers\Api\RotationsController;
 use App\Http\Controllers\Api\SavedViewsController;
 use App\Http\Controllers\Api\ScraperRunsController;
 use App\Http\Controllers\Api\ScrapingCampaignsController;
+use App\Http\Controllers\Api\SecteursController;
 use App\Http\Controllers\Api\TagsController;
 use App\Http\Controllers\Api\UsersController;
 use App\Http\Controllers\Api\WorkspaceController;
@@ -156,6 +158,17 @@ Route::prefix('v1')->group(function () {
         // qui correspond l'emportant. Deux implementations vides du meme point
         // d'entree, dont une invisible -- on n'en garde qu'une, la vraie.
 
+        // V1-42 — sites de collecte. Lecture : companies.view ; réglages, ajout, archivage : scraping.config ;
+        // essai (opérateur) : scraping.run ; dépense Claude : llm.view_usage.
+        Route::get('/collecte/depense-claude', [CollecteSitesController::class, 'depenseClaude'])->middleware('permission:llm.view_usage');
+        Route::get('/collecte/sites', [CollecteSitesController::class, 'index'])->middleware('permission:companies.view');
+        Route::post('/collecte/sites', [CollecteSitesController::class, 'store'])->middleware(['throttle:scraper-launch', 'permission:scraping.config']);
+        Route::get('/collecte/sites/{site}', [CollecteSitesController::class, 'show'])->whereUuid('site')->middleware('permission:companies.view');
+        Route::put('/collecte/sites/{site}/reglages', [CollecteSitesController::class, 'reglages'])->whereUuid('site')->middleware('permission:scraping.config');
+        Route::post('/collecte/sites/{site}/archiver', [CollecteSitesController::class, 'archiver'])->whereUuid('site')->middleware('permission:scraping.config');
+        Route::get('/collecte/sites/{site}/passages', [CollecteSitesController::class, 'passages'])->whereUuid('site')->middleware('permission:companies.view');
+        Route::post('/collecte/sites/{site}/passages', [CollecteSitesController::class, 'lancer'])->whereUuid('site')->middleware(['throttle:scraper-launch', 'permission:scraping.run']);
+
         // Workspace + users
         Route::get('/workspace', [WorkspaceController::class, 'show']);
         Route::put('/workspace', [WorkspaceController::class, 'update'])
@@ -186,6 +199,13 @@ Route::prefix('v1')->group(function () {
         Route::delete('/users/{user}', [UsersController::class, 'destroy'])
             ->middleware('permission:users.manage');
 
+        // V2-05b — secteurs : les filtres lisent les actifs (tout compte connecté) ; l'écran de
+        // réglage (référentiel GLOBAL) exige `workspaces.manage`. Aucune route de suppression.
+        Route::get('/secteurs', [SecteursController::class, 'actifs']);
+        Route::get('/reglages/secteurs', [SecteursController::class, 'index'])->middleware('permission:workspaces.manage');
+        Route::post('/reglages/secteurs', [SecteursController::class, 'store'])->middleware('permission:workspaces.manage');
+        Route::put('/reglages/secteurs/{code}', [SecteursController::class, 'update'])->middleware('permission:workspaces.manage');
+
         // Companies
         Route::get('/companies', [CompaniesController::class, 'index'])->middleware('permission:companies.view');
         // /companies/export DOIT précéder /companies/{company} (sinon "export" pris pour un id).
@@ -209,6 +229,8 @@ Route::prefix('v1')->group(function () {
             ->middleware('permission:companies.create');
         // Lot 3 : indicateurs sur toute la base — AVANT /companies/{company}.
         Route::get('/companies/stats', [CompaniesController::class, 'stats'])->middleware('permission:companies.view');
+        // V1-31 : les pays PRÉSENTS dans l'espace (filtre Pays) — AVANT /companies/{company}.
+        Route::get('/companies/pays', [CompaniesController::class, 'pays'])->middleware('permission:companies.view');
         Route::get('/companies/{company}', [CompaniesController::class, 'show'])->middleware('permission:companies.view');
         Route::put('/companies/{company}', [CompaniesController::class, 'update'])
             ->middleware('permission:companies.update');

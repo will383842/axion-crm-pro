@@ -19,6 +19,9 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { LIBELLES_DE_CHEMIN, SEGMENTS_OMIS, libelleDeChemin } from '@/components/layout/AutoBreadcrumbs';
 
+/** Routes qui ne font que rediriger : elles n'affichent jamais de fil d'Ariane. */
+const REDIRECTIONS_SANS_FIL: ReadonlySet<string> = new Set(['/international/roumanie']);
+
 const racine = path.dirname(fileURLToPath(import.meta.url));
 const sourceArbre = readFileSync(path.resolve(racine, '../../src/app/routeTree.tsx'), 'utf8');
 
@@ -69,7 +72,9 @@ describe('D23-006 — table des libellés du fil d’Ariane', () => {
     const sansLibelle = [...new Set(cheminsDeLaCoquille().map(prefixeStatique))]
       // Un préfixe déclaré SANS ÉCRAN (`/console/personnes` devant l'identifiant
       // d'une fiche) est omis du fil : il n'a pas de libellé à porter.
-      .filter((chemin) => LIBELLES_DE_CHEMIN[chemin] === undefined && !SEGMENTS_OMIS.has(chemin));
+      .filter((chemin) => LIBELLES_DE_CHEMIN[chemin] === undefined && !SEGMENTS_OMIS.has(chemin))
+      // V1-31 : une adresse qui REDIRIGE aussitôt (jamais affichée) n'a pas de fil, donc pas de libellé.
+      .filter((chemin) => !REDIRECTIONS_SANS_FIL.has(chemin));
 
     expect(
       sansLibelle.length,

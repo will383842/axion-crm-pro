@@ -1,7 +1,8 @@
 import { Newspaper } from 'lucide-react';
 import { useParams, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Card, EmptyState, Spinner, cn } from "@/components/ui";
+import { useState } from "react";
+import { Card, EmptyState, Spinner, Tabs, cn, type TabItem } from "@/components/ui";
 import { api } from "@/lib/api";
 import { MEDIA_TYPE_OPTIONS, type MediaItem } from "./MediaListPage";
 import { ConsignerEchange, HistoriqueEchanges, type TimelineItem } from "./JournalPresse";
@@ -55,8 +56,11 @@ function typeLabel(v: string | null): string {
   return MEDIA_TYPE_OPTIONS.find((o) => o.value === v)?.label ?? v ?? "—";
 }
 
+export type OngletFiche = "tout" | "fiche" | "journalistes" | "echanges";
+
 export function MediaDetailPage() {
   const { mediaId } = useParams({ strict: false });
+  const [onglet, setOnglet] = useState<OngletFiche>("tout");
 
   const { data: reponse, isLoading, isError } = useQuery<ShowResponse>({
     queryKey: ["media", mediaId],
@@ -84,6 +88,12 @@ export function MediaDetailPage() {
 
   const data = reponse.data;
   const timeline = reponse.timeline ?? [];
+  const onglets: Array<TabItem<OngletFiche>> = [
+    { id: "tout", label: "Vue d’ensemble" },
+    { id: "fiche", label: "Fiche" },
+    { id: "journalistes", label: "Journalistes", ...(data.journalists?.length ? { count: data.journalists.length } : {}) },
+    { id: "echanges", label: "Échanges", ...(timeline.length ? { count: timeline.length } : {}) },
+  ];
 
   const familyLabel =
     data.media_family === "audiovisual_production"
@@ -150,6 +160,9 @@ export function MediaDetailPage() {
         ) : null}
       </div>
 
+      <Tabs items={onglets} value={onglet} onChange={setOnglet} className="mb-4" />
+
+      {onglet === "fiche" || onglet === "tout" ? (
       <div className="grid gap-6 lg:grid-cols-3">
         {/* Fiche */}
         <Card className="lg:col-span-2">
@@ -207,8 +220,10 @@ export function MediaDetailPage() {
           </ul>
         </Card>
       </div>
+      ) : null}
 
       {/* Journalistes */}
+      {onglet === "journalistes" || onglet === "tout" ? (
       <Card className="mt-6">
         <h2 className="mb-3 text-sm font-semibold text-slate-900 dark:text-white">
           Journalistes {data.journalists?.length ? `(${data.journalists.length})` : ""}
@@ -241,12 +256,14 @@ export function MediaDetailPage() {
           </p>
         )}
       </Card>
+      ) : null}
 
       {/* ── Suivi presse ────────────────────────────────────────────────
           « Qu'est-ce qu'on leur a envoyé, et quand ». L'historique agrège les
           échanges de la rédaction ET ceux de ses journalistes : un communiqué
           envoyé à un journaliste du Mémorial est un échange avec Le Mémorial.
           Chaque ligne dit « via Untel » quand elle est passée par une personne. */}
+      {onglet === "echanges" || onglet === "tout" ? (
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <ConsignerEchange endpoint={`/media/${mediaId}/activities`} queryKey={["media", mediaId]} />
         <HistoriqueEchanges
@@ -254,9 +271,10 @@ export function MediaDetailPage() {
           vide="Aucun échange consigné avec cette rédaction — ni avec ses journalistes. Le premier communiqué envoyé apparaîtra ici."
         />
       </div>
+      ) : null}
 
       {/* Émissions / médias enfants */}
-      {data.children && data.children.length > 0 ? (
+      {(onglet === "fiche" || onglet === "tout") && data.children && data.children.length > 0 ? (
         <Card className="mt-6">
           <h2 className="mb-3 text-sm font-semibold text-slate-900 dark:text-white">Émissions / médias liés ({data.children.length})</h2>
           <ul className="flex flex-wrap gap-2">

@@ -79,7 +79,7 @@ function universAutorisesParLeSchema(string $table): array
     // portée ajoutée au CHECK sans y être déclarée comme canal reste donc
     // exigée partout, comme avant. Témoin : le test « les portées de canal
     // sont bien dans le CHECK » plus bas.
-    $univers = array_values(array_diff(array_unique($trouves[1]), Taxonomy::OPT_OUT_SCOPES_CANAL));
+    $univers = array_values(array_diff(array_unique($trouves[1]), Taxonomy::OPT_OUT_SCOPES_CANAL, Taxonomy::OPT_OUT_SCOPES_RESEAU));
     sort($univers);
 
     return $univers;
@@ -229,12 +229,12 @@ test('L4-C — les portées de CANAL retirées de l’inventaire des univers son
     // valeur inexistante — ou qui en avalerait une vraie — passerait inaperçue.
     $brutes = porteesBrutesDuSchema('opt_out');
 
-    foreach (Taxonomy::OPT_OUT_SCOPES_CANAL as $canal) {
+    foreach (array_merge(Taxonomy::OPT_OUT_SCOPES_CANAL, Taxonomy::OPT_OUT_SCOPES_RESEAU) as $canal) {
         $this->assertContains($canal, $brutes, "la portée de canal « {$canal} » n’est pas dans opt_out_scope_check");
     }
 
     // Et la soustraction ne retire QUE les canaux.
-    expect(array_values(array_diff($brutes, Taxonomy::OPT_OUT_SCOPES_CANAL)))
+    expect(array_values(array_diff($brutes, Taxonomy::OPT_OUT_SCOPES_CANAL, Taxonomy::OPT_OUT_SCOPES_RESEAU)))
         ->toBe(universAutorisesParLeSchema('opt_out'));
 });
 

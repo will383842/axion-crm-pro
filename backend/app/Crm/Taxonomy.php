@@ -501,6 +501,16 @@ final class Taxonomy
     public const OPT_OUT_SCOPES_CANAL = ['lettre'];
 
     /**
+     * V2-26m — portée du réseau d'apporteurs (ADR V2-18), admise par le CHECK de `opt_out.scope` et de
+     * `crm_outbound_events.scope`. Ce n'est PAS un univers de prospection : le CRM ne prospecte pas le réseau.
+     * Les gardes d'univers la retirent, comme les portées de canal, et seulement elle. Aucun code ne l'écrit
+     * encore (migration seule).
+     *
+     * @var list<string>
+     */
+    public const OPT_OUT_SCOPES_RESEAU = ['reseau'];
+
+    /**
      * Événements du site orientés vers les PERSONNES (table `personnes`) quand
      * `crm.ingest.personnes_enabled` est ouvert. La lettre et le guide
      * seulement : c'est le périmètre de la décision de Will du 2026-09-24, et

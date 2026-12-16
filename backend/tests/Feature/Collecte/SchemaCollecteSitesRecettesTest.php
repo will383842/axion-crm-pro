@@ -68,6 +68,7 @@ test('1 colonnes de collecte_sites : types, nullabilité, défauts', function ()
         'cible_defaut' => 'YES', 'qualite_defaut' => 'YES', 'clic_autorise' => 'NO', 'respect_robots' => 'NO', 'plafond_jour' => 'YES',
         'plafond_passage' => 'NO', 'delai_ms' => 'NO', 'concurrence' => 'NO', 'plage_horaire' => 'NO', 'jours' => 'NO',
         'remplissage_reference' => 'YES', 'cgu_lues_le' => 'YES', 'cree_par' => 'YES', 'cree_le' => 'NO', 'modifie_le' => 'NO',
+        'actif' => 'YES', 'jours_semaine' => 'YES', 'clientele_defaut' => 'YES',
     ];
     expect($cols->keys()->sort()->values()->all())->toBe(collect(array_keys($attendu))->sort()->values()->all());
     foreach ($attendu as $nom => $nul) {
@@ -107,7 +108,7 @@ test('3 RLS forcée, droits, déclencheurs et unicités', function () {
             expect((bool) DB::selectOne('SELECT has_table_privilege(?, ?, ?) AS ok', [$app, 'public.' . $t, $droit])->ok)->toBe($ok, "{$t} {$droit}");
         }
     }
-    foreach (['collecte_sites_un_domaine_par_espace', 'collecte_recettes_une_version_par_site', 'collecte_recettes_site_fk'] as $c) {
+    foreach (['collecte_sites_un_domaine_par_espace', 'collecte_recettes_une_version_par_site', 'collecte_recettes_site_fk', 'collecte_recettes_parente_fk', 'collecte_passages_site_fk', 'collecte_recettes_auteur_long', 'collecte_sites_plage_ordre'] as $c) {
         expect(DB::selectOne('SELECT 1 AS e FROM pg_constraint WHERE conname = ?', [$c]))->not->toBeNull($c);
     }
     foreach (['collecte_sites_pas_de_suppression', 'collecte_sites_pas_de_truncate', 'collecte_recettes_ajout_seul', 'collecte_recettes_pas_de_truncate'] as $trg) {
@@ -124,7 +125,7 @@ test('4 site : ajout légal, valeurs refusées (23514), doublon de domaine (2350
             'statut' => ['statut' => 'supprime'], 'plafond 0' => ['plafond_jour' => 0], 'plafond négatif' => ['plafond_jour' => -5],
             'passage 0' => ['plafond_passage' => 0], 'passage 20001' => ['plafond_passage' => 20001], 'délai 999' => ['delai_ms' => 999],
             'concurrence 0' => ['concurrence' => 0], 'concurrence 3' => ['concurrence' => 3], 'plage' => ['plage_horaire' => '9h-19h'],
-            'jours vide' => ['jours' => '{}'], 'jour 8' => ['jours' => '{1,8}'], 'référence non objet' => ['remplissage_reference' => '[1]'],
+            'plage inversée' => ['plage_horaire' => '19:00-09:00'], 'jours vide' => ['jours' => '{}'], 'jour 8' => ['jours' => '{1,8}'], 'référence non objet' => ['remplissage_reference' => '[1]'],
         ];
         foreach ($mauvaises as $nom => $plus) {
             expect(csrEtat(csrCode($mode, $ws, fn () => DB::table('collecte_sites')->insert(csrSite($ws, $plus)))))->toBe('23514', "{$mode} {$nom}");
@@ -161,7 +162,7 @@ test('6 recette : ajout légal, valeurs refusées, version unique par site, site
         $mauvaises = [
             'format' => ['format' => 'recette.v1'], 'moteur' => ['moteur' => 'curl'], 'état' => ['etat' => 'inconnu'], 'origine' => ['origine' => 'robot'],
             'empreinte' => ['empreinte' => 'xyz'], 'version 0' => ['version' => 0], 'coût négatif' => ['cout_claude_micro' => -1],
-            'parente après' => ['version' => 2, 'version_parente' => 3], 'définition liste' => ['definition' => '[]'],
+            'parente après' => ['version' => 2, 'version_parente' => 3], 'auteur trop long' => ['auteur' => str_repeat('x', 101)], 'définition liste' => ['definition' => '[]'],
         ];
         foreach ($mauvaises as $nom => $plus) {
             expect(csrEtat(csrCode($mode, $ws, fn () => DB::table('collecte_recettes')->insert(csrRecette($ws, $s['id'], $plus)))))->toBe('23514', "{$mode} {$nom}");
@@ -169,6 +170,8 @@ test('6 recette : ajout légal, valeurs refusées, version unique par site, site
         DB::table('collecte_recettes')->insert(csrRecette($ws, $s['id']));
         expect(csrEtat(csrCode($mode, $ws, fn () => DB::table('collecte_recettes')->insert(csrRecette($ws, $s['id'])))))->toBe('23505', "{$mode} version en double");
         expect(csrEtat(csrCode($mode, $ws, fn () => DB::table('collecte_recettes')->insert(csrRecette($ws, $sAutre['id'])))))->toBe('23503', "{$mode} site d'un autre espace");
+        expect(csrEtat(csrCode($mode, $ws, fn () => DB::table('collecte_recettes')->insert(csrRecette($ws, $s['id'], ['version' => 2, 'version_parente' => 1])))))->toBeNull("{$mode} parente existante");
+        expect(csrEtat(csrCode($mode, $ws, fn () => DB::table('collecte_recettes')->insert(csrRecette($ws, $s['id'], ['version' => 5, 'version_parente' => 4])))))->toBe('23503', "{$mode} parente inexistante");
     }
 });
 
@@ -220,4 +223,36 @@ test('8 RLS : un espace ne lit ni n écrit les sites et recettes d un autre', fu
 test('9 la migration est additive : aucun DROP ni DELETE de données, down() inerte', function () {
     $code = preg_replace('#/\*.*?\*/#s', '', (string) file_get_contents(database_path('migrations/2026_12_14_000200_collecte_sites_recettes.php')));
     expect($code)->not->toMatch('/\bDROP\s+(TABLE|COLUMN|SCHEMA|INDEX|CONSTRAINT)\b|\bDELETE\s+FROM\b|\bTRUNCATE\s+TABLE\b/i');
+});
+
+test('10 colonnes ajoutées : actif, jours_semaine, clientele_defaut suivent statut, jours, cible_defaut (une seule vérité)', function () {
+    $ws = csrEspace();
+    $s = csrSite($ws, ['statut' => 'actif', 'cible_defaut' => 'pme', 'jours' => '{1,3}']);
+    DB::table('collecte_sites')->insert($s);
+    $l = DB::table('collecte_sites')->where('id', $s['id'])->first();
+    expect((bool) $l->actif)->toBeTrue()->and($l->jours_semaine)->toBe('{1,3}')->and($l->clientele_defaut)->toBe('pme');
+    DB::table('collecte_sites')->where('id', $s['id'])->update(['statut' => 'archive']);
+    expect((bool) DB::table('collecte_sites')->where('id', $s['id'])->value('actif'))->toBeFalse();
+    expect(csrEtat(csrCode('proprio', $ws, fn () => DB::table('collecte_sites')->where('id', $s['id'])->update(['actif' => true]))))->not->toBeNull();
+});
+
+test('11 collecte_passages : site_id doit désigner un site du même espace (FK composite)', function () {
+    $ws = csrEspace();
+    $autre = csrEspace();
+    $s = csrSite($ws);
+    $sAutre = csrSite($autre);
+    DB::table('collecte_sites')->insert($s);
+    DB::table('collecte_sites')->insert($sAutre);
+    $passage = fn (string $site) => ['id' => (string) Str::uuid(), 'workspace_id' => $ws, 'site_id' => $site, 'systeme' => 'sites', 'mode' => 'essai', 'declencheur' => 'commande'];
+    foreach (CSR_MODES as $mode) {
+        expect(csrCode($mode, $ws, fn () => DB::table('collecte_passages')->insert($passage($s['id']))))->toBeNull("{$mode} site du même espace");
+        expect(csrEtat(csrCode($mode, $ws, fn () => DB::table('collecte_passages')->insert($passage($sAutre['id'])))))->toBe('23503', "{$mode} site d'un autre espace");
+        expect(csrEtat(csrCode($mode, $ws, fn () => DB::table('collecte_passages')->insert($passage((string) Str::uuid())))))->toBe('23503', "{$mode} site inconnu");
+    }
+    expect((bool) DB::selectOne("SELECT convalidated AS v FROM pg_constraint WHERE conname = 'collecte_passages_site_fk'")->v)->toBeTrue();
+});
+
+test('12 la colonne etat de collecte_recettes est documentée « état initial seulement »', function () {
+    $c = (string) DB::selectOne("SELECT col_description('public.collecte_recettes'::regclass, (SELECT attnum FROM pg_attribute WHERE attrelid = 'public.collecte_recettes'::regclass AND attname = 'etat')) AS c")->c;
+    expect($c)->toContain('état initial seulement');
 });

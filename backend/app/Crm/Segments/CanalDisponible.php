@@ -34,12 +34,12 @@ final class CanalDisponible
     /** Pose le critère sur une requête portant sur `commerciaux_collectes`. */
     public static function appliquer(Builder $requete, string $canal): Builder
     {
-        $requete->whereNull('fusionnee_dans')->whereNull('oppose_le')->whereNull('efface_le')
-            ->whereRaw('NOT commerciaux_collectes_opposee(workspace_id, telephone, url)');
+        $requete->whereNull('commerciaux_collectes.fusionnee_dans')->whereNull('commerciaux_collectes.oppose_le')->whereNull('commerciaux_collectes.efface_le')
+            ->whereRaw('NOT commerciaux_collectes_opposee(commerciaux_collectes.workspace_id, commerciaux_collectes.telephone, commerciaux_collectes.url)');
 
         return match ($canal) {
-            self::TELEPHONE => $requete->whereNotNull('telephone'),
-            self::SMS => $requete->where('telephone', '~', self::MOBILE),
+            self::TELEPHONE => $requete->whereNotNull('commerciaux_collectes.telephone'),
+            self::SMS => $requete->where('commerciaux_collectes.telephone', '~', self::MOBILE),
             self::EMAIL => $requete->whereRaw('1 = 0'),
             default => throw new InvalidArgumentException("Canal inconnu : « {$canal} »."),
         };

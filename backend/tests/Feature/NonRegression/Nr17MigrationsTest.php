@@ -52,6 +52,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_02_000170_envoi_reputation_constats.php',
     // Filet modifié : pourquoi — envoi RR-0 : élargit deux listes fermées (canal `releve`, geste `annulation`), contraintes NOT VALID, ajout seul ; down() inerte par conception (un retour arrière reposerait l'ancienne liste et échouerait dès qu'une ligne `releve` ou `annulation` existe).
     '2026_12_11_000100_envoi_retours_reactions.php',
+    // Filet modifié : pourquoi — V2-05m : table `referentiel_secteurs`, ajout seul (triggers anti-DELETE/TRUNCATE, REVOKE) ; down() inerte par conception (le référentiel est conservé, jamais de suppression, REGLES-SOCLE S8).
+    '2026_12_16_000100_referentiel_secteurs.php',
     // Filet modifié : pourquoi — G3-0 : double authentification par courriel, ajout seul ; down() inerte (un retour arrière désactiverait la double authentification par courriel et effacerait des données de sécurité).
     '2026_12_08_000200_double_auth_courriel.php',
     '2026_11_10_000060_envoi_evenements.php',
@@ -178,6 +180,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_14_000100_collecte_passages.php',
     // Filet modifié : pourquoi — V1-35 : sites de collecte (jamais supprimés) et versions de recettes (UPDATE/DELETE/TRUNCATE refusés) ; les retirer effacerait des réglages et des recettes ; down() inerte, up() rejouable.
     '2026_12_14_000200_collecte_sites_recettes.php',
+    // Filet modifié : pourquoi — V1-40 : journal par site des réglages (UPDATE/DELETE/TRUNCATE refusés) ; le retirer effacerait l'historique des réglages ; down() inerte, up() rejouable.
+    '2026_12_16_000100_collecte_sites_journal.php',
     // Filet modifié : pourquoi — PONT-LINKEDIN PL-M0B : plafonds et arrêt de la voie S en ajout seul ; les retirer effacerait l'historique des arrêts ; down() inerte, up() rejouable.
     '2026_12_09_000140_pl_plafonds_arret.php',
     // Filet modifié : pourquoi — FINI-M0B : attestations du serveur réel, AJOUT SEUL (table, déclencheur, droits) ; la retirer effacerait les attestations ; down() inerte, up() rejouable.

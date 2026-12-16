@@ -5,7 +5,7 @@
  * (« où aller, qui contacter, qui relancer ») :
  *  - Événements : `GET /evenements` avec ses filtres ;
  *  - Organisateurs : la liste Entreprises PRÉ-FILTRÉE sur le tag de provenance
- *    (même principe que l'onglet Roumanie : aucun endpoint en double) ;
+ *    (même principe que le filtre Pays : aucun endpoint en double) ;
  *  - Relances à faire : `GET /evenements?relance=a_faire`.
  */
 import { useQuery } from "@tanstack/react-query";

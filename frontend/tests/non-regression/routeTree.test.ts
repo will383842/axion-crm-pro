@@ -56,3 +56,12 @@ describe('NR-21 : les adresses d’écran existent toujours', () => {
     expect(SOURCE).toContain('redirect(');
   });
 });
+
+describe('V1-30 : l’écran « À traiter » à onglets', () => {
+  it('la route /a-traiter existe, et les quatre anciennes adresses restent déclarées (elles redirigent)', () => {
+    const presentes = declarees();
+    for (const a of ['/a-traiter', '/doublons', '/rgpd/effacements', '/console/arbitrage', '/console/propositions']) {
+      expect(presentes.has(a), a).toBe(true);
+    }
+  });
+});

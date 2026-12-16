@@ -168,6 +168,8 @@ describe('Collecte — droits et entrée active', () => {
   it('« Vue d’ensemble » (/collecte) : correspondance exacte, éteinte sur /collecte/passages', () => {
     expect(entreeActive('/collecte', '/collecte')).toBe(true);
     expect(entreeActive('/collecte', '/collecte/passages')).toBe(false);
+    expect(entreeActive('/collecte', '/collecte/systemes')).toBe(true);
+    expect(entreeActive('/collecte', '/collecte/systemes/google_places')).toBe(true);
     expect(entreeActive('/collecte/passages', '/collecte/passages')).toBe(true);
     expect(entreeActive('/collectes', '/collectes/42')).toBe(true);
   });

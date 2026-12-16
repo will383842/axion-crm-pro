@@ -252,8 +252,7 @@ const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
   // regroupe les anciens « Presse » et « Réseaux », plus de section Envoi ; console fermée, « Mes tâches » et « Affaires »
   // (drapeau console_v2) sont cachées.
   ['/', 'Accueil'],
-  ['/doublons', 'Doublons à vérifier'],
-  ['/rgpd/effacements', 'Demandes des personnes'],
+  ['/a-traiter', 'À traiter'],
   ['/companies', 'Entreprises'],
   ['/contacts', 'Contacts'],
   ['/media', 'Médias'],
@@ -298,11 +297,13 @@ const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
 // Filet modifié : pourquoi — V1-28 menu intermédiaire : sections ouvertes ensemble, icônes distinctes, libellés renommés,
 // section Envoi retirée. Empreintes recalées après comparaison du HTML rendu main / branche (seuls changements : libellés, sections
 // ouvertes ensemble, icônes distinctes, Presse et Réseaux regroupés, Roumanie retirée, entrées renommées/réordonnées).
-const EMPREINTE_BARRE = 'ae91fc7fb3077468a2a1d4fffe48dc209007a9afecd5d66bc9258b33e164fac5';
 // Filet modifié : pourquoi — V1-32/34 : « Vue d’ensemble » et « Passages » (ex-/scraper-runs) entrent dans « Collecte ». Voulu.
-// Filet modifié : pourquoi — V1-29 : le bouton du téléphone devient « Menu » (icône + mot, cible de 44 px) au lieu d'une icône seule.
-// Seul changement du HTML de l'en-tête ; rien n'y touche à Envoi.
+// Fusion avec main (V1-30) : empreintes recalées après cumul des deux changements de la barre.
+// Filet modifié : pourquoi — V1-30 : les quatre entrées de « À traiter » (doublons, personnes à rattacher, propositions,
+// demandes des personnes) deviennent UNE entrée « À traiter » ; seules ces lignes de la barre changent. Empreintes recalées.
+const EMPREINTE_BARRE = '98a456a5aed8330dff8cadfec862df0bcb7c4e3e0003522aec68a4c0fa9a7137';
 const EMPREINTE_EN_TETE = '5a165ed65e73b212d5ffb0f546349c08da34edd2bd00de78f96da55f6e781f2c';
+// Filet modifié : pourquoi — V1-29 : le bouton du téléphone devient « Menu » (icône + mot, cible de 44 px) au lieu d'une icône seule.
 
 describe('Sans Envoi — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
   it('mêmes entrées, même ordre, mêmes libellés', async () => {
@@ -337,16 +338,14 @@ const MENU_CONSOLE_OUVERTE: ReadonlyArray<readonly [string, string]> = [
   ['/', 'Accueil'],
   ['/taches', 'Mes tâches'],
   ['/affaires', 'Affaires'],
-  ['/doublons', 'Doublons à vérifier'],
-  ['/console/arbitrage', 'Personnes à rattacher'],
-  ['/rgpd/effacements', 'Demandes des personnes'],
+  ['/a-traiter', 'À traiter'],
   ['/companies', 'Entreprises'],
   ['/console/contacts', 'Contacts'],
   ['/console/lettre-et-guide', 'Newsletter et guide'],
   ['/origines', 'D’où viennent les contacts'],
-  ...MENU_D_AUJOURD_HUI.slice(5),
+  ...MENU_D_AUJOURD_HUI.slice(4),
 ];
-const EMPREINTE_BARRE_CONSOLE_OUVERTE = '37bca0a342b5cc0f86140b4f08d512c2ff2910542d5707542afd52ff62a7c56a';
+const EMPREINTE_BARRE_CONSOLE_OUVERTE = '1c9c2de88a0dac393ca96f94ace726837899da1f9c39ca8f439b247d2d380908';
 
 describe('Sans Envoi, console ouverte — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
   it('mêmes entrées, même ordre, mêmes libellés ; même HTML de la barre et de l’en-tête', async () => {

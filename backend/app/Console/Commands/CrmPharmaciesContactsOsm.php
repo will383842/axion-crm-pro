@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\EspaceProspection;
 use App\Crm\Pharmacies\ContactsOsm;
 use Illuminate\Console\Command;
@@ -18,6 +19,8 @@ use Throwable;
  */
 class CrmPharmaciesContactsOsm extends Command
 {
+    use JournaliseLaCommande;
+
     protected $signature = 'crm:pharmacies:contacts-osm
                             {--osm= : CSV lat,lon,cp,telephone,email,site extrait d OpenStreetMap}
                             {--apply : Écrit les ajouts (sans cette option : essai à blanc, rien n est écrit)}

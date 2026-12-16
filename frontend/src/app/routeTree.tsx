@@ -14,7 +14,7 @@ import { EvenementsPage } from '@/features/evenements/EvenementsPage';
 import { EvenementDetailPage } from '@/features/evenements/EvenementDetailPage';
 import { FederationsPage } from '@/features/federations/FederationsPage';
 import { FederationDetailPage } from '@/features/federations/FederationDetailPage';
-import { DoublonsPage } from '@/features/doublons/DoublonsPage';
+import { ATraiterPage, ongletDeLAdresse, type OngletATraiter } from '@/features/a-traiter/ATraiterPage';
 import { ListesManuellesPage } from '@/features/listes/ListesManuellesPage';
 import { ListeManuelleDetailPage } from '@/features/listes/ListeManuelleDetailPage';
 // D22-005 — la route `/contacts` ne monte plus l'écran directement : elle passe
@@ -33,7 +33,6 @@ import { LlmRouterPage } from '@/features/llm/LlmRouterPage';
 import { ProxyProvidersPage } from '@/features/llm/ProxyProvidersPage';
 import { RotationsPage } from '@/features/llm/RotationsPage';
 import { RgpdRequestsPage } from '@/features/rgpd/RgpdRequestsPage';
-import { EffacementsDemandesPage } from '@/features/rgpd/EffacementsDemandesPage';
 import { OriginesPage } from '@/features/origines/OriginesPage';
 import { FileLinkedinPage } from '@/features/prospection-linkedin/FileLinkedinPage';
 import { AiActRegisterPage } from '@/features/rgpd/AiActRegisterPage';
@@ -65,8 +64,6 @@ import { ObservabilityPage } from '@/features/observability/ObservabilityPage';
 // qui décidera si `/console/*` y est redirigé ou reste l'adresse de la v2.
 import { ContactsHubPage } from '@/features/crm-console/ContactsHubPage';
 import { CandidatesPage } from '@/features/crm-console/CandidatesPage';
-import { ArbitragePage } from '@/features/crm-console/ArbitragePage';
-import { PropositionsPage } from '@/features/propositions/PropositionsPage';
 import { PersonTimelinePage } from '@/features/crm-console/PersonTimelinePage';
 import { PersonnesPage } from '@/features/crm-console/PersonnesPage';
 import { PersonneDetailPage } from '@/features/crm-console/PersonneDetailPage';
@@ -191,7 +188,22 @@ const evenementDetailRoute = createRoute({ getParentRoute: () => layoutRoute, pa
 const federationsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/federations', component: FederationsPage });
 const federationDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/federations/$companyId', component: FederationDetailPage });
 // 2026-09-30 — chantier 5 : la file des doublons à vérifier.
-const doublonsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/doublons', component: DoublonsPage });
+// V1-30 : l'écran « À traiter » à onglets ; les anciennes adresses (doublons, effacements, arbitrage, propositions)
+// redirigent vers l'onglet correspondant (`redirigerVersOnglet`).
+const aTraiterRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: '/a-traiter',
+  component: ATraiterPage,
+  validateSearch: (recherche: Record<string, unknown>): { onglet?: OngletATraiter } =>
+    recherche.onglet === undefined ? {} : { onglet: ongletDeLAdresse(recherche.onglet) },
+});
+function versOnglet(onglet: OngletATraiter) {
+  return () => {
+    // eslint-disable-next-line @typescript-eslint/only-throw-error
+    throw redirect({ to: '/a-traiter', search: { onglet } as never, replace: true });
+  };
+}
+const doublonsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/doublons', beforeLoad: versOnglet('doublons') });
 // 2026-09-30 — listes manuelles : des fiches choisies à la main, sous un nom.
 const listesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/listes', component: ListesManuellesPage });
 const listeDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/listes/$listeId', component: ListeManuelleDetailPage });
@@ -217,7 +229,7 @@ const llmRouterRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/
 const proxyProvidersRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/llm/proxy-providers', component: ProxyProvidersPage });
 const rotationsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/llm/rotations', component: RotationsPage });
 const rgpdRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/rgpd/requests', component: RgpdRequestsPage });
-const effacementsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/rgpd/effacements', component: EffacementsDemandesPage });
+const effacementsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/rgpd/effacements', beforeLoad: versOnglet('effacements') });
 const fileLinkedinRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/prospection-linkedin', component: FileLinkedinPage });
 const originesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/origines', component: OriginesPage });
 const aiActRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/rgpd/ai-act', component: AiActRegisterPage });
@@ -267,9 +279,9 @@ const observabilityRoute = createRoute({ getParentRoute: () => layoutRoute, path
 // Lot L6 — Console CRM v2
 const consoleContactsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/contacts', component: ContactsHubPage });
 const consoleVivierRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/vivier', component: CandidatesPage });
-const consoleArbitrageRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/arbitrage', component: ArbitragePage });
+const consoleArbitrageRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/arbitrage', beforeLoad: versOnglet('arbitrage') });
 // N13 (03/10/2026) — valeurs venues d'un tiers, à accepter ou refuser (owner seul).
-const consolePropositionsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/propositions', component: PropositionsPage });
+const consolePropositionsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/propositions', beforeLoad: versOnglet('propositions') });
 const consolePersonRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/personnes/$personKey', component: PersonTimelinePage });
 // Lot L4-C — « Personnes (lettre et guide) » : liste et fiche. Chemin distinct
 // de `/console/personnes/$personKey` (fiche 360° tous univers).
@@ -484,6 +496,7 @@ export const routeTree = rootRoute.addChildren([
     evenementDetailRoute,
     federationsRoute,
     federationDetailRoute,
+    aTraiterRoute,
     doublonsRoute,
     listesRoute,
     listeDetailRoute,

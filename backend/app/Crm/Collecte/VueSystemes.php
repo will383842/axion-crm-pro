@@ -7,6 +7,7 @@ use DateTimeImmutable;
 use DateTimeInterface;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Contracts\Console\Kernel as ConsoleKernel;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Throwable;
@@ -37,7 +38,7 @@ final class VueSystemes
     /** Nombre de passages rendus par la liste d'un système. */
     public const PASSAGES_MAX = 20;
 
-    public function __construct(private readonly RegistreCollectes $registre, private readonly Schedule $planning) {}
+    public function __construct(private readonly RegistreCollectes $registre) {}
 
     /**
      * @return array{data: list<array<string, mixed>>, menu: array<string, int>}
@@ -149,8 +150,10 @@ final class VueSystemes
     {
         $commandes = RegistreCollectes::SYSTEMES[$cle]['commandes'] ?? [];
         $meilleur = null;
+        // Hors console (requête web), routes/console.php n'est pas chargé : on l'amorce (idempotent), comme ListeFeuVert.
+        app(ConsoleKernel::class)->bootstrap();
         /** @var Event $evenement */
-        foreach ($this->planning->events() as $evenement) {
+        foreach (app(Schedule::class)->events() as $evenement) {
             $texte = (string) $evenement->command;
             foreach ($commandes as $commande) {
                 if (preg_match('/(?:^|\s)' . preg_quote($commande, '/') . '(?:\s|$)/', $texte) !== 1) {

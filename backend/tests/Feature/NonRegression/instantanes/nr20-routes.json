@@ -33,6 +33,7 @@
     "GET /api/v1/collectes/{campaign}/stats | api,auth,first-login,permission,throttle,workspace",
     "GET /api/v1/companies | api,auth,first-login,permission,workspace",
     "GET /api/v1/companies/export | api,auth,delai-sql,first-login,permission,throttle,workspace",
+    "GET /api/v1/companies/pays | api,auth,first-login,permission,workspace",
     "GET /api/v1/companies/stats | api,auth,first-login,permission,workspace",
     "GET /api/v1/companies/{company} | api,auth,first-login,permission,workspace",
     "GET /api/v1/companies/{company}/evenements | api,auth,first-login,permission,workspace",

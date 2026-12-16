@@ -92,7 +92,9 @@ describe('Navigation cible — arborescence', () => {
     expect(chemins('ciblage')).toEqual(['/audiences', '/listes']);
     // V1-32/34 : « Vue d’ensemble » et « Passages » (ex-/scraper-runs, qui redirige) rejoignent la section Collecte.
     expect(chemins('collecte')).toEqual(['/collectes', '/collecte', '/collecte/passages', '/coverage']);
-    // V1-28 : plus aucune entrée « Roumanie » — l'adresse redirige vers /companies?pays=RO.
+    // V1-28 / V1-31 : plus aucune entrée « Roumanie » ni « Pays » dans le menu — l'adresse redirige vers
+    // /companies?pays=RO (redirection couverte par tests/screens/redirections-anciennes-adresses.test.ts),
+    // et le filtre Pays de la liste est alimenté par GET /companies/pays (tests/screens/EntreprisesPaysVues.test.tsx).
     const tous = sections.flatMap((s) => s.items.map((i) => i.to));
     expect(tous).not.toContain('/international/roumanie');
   });
@@ -168,10 +170,8 @@ const ECRAN_DE: Record<string, string> = {
   '/': 'features/dashboard/DashboardPage.tsx',
   '/taches': 'features/crm/taches/MesTachesPage.tsx',
   '/affaires': 'features/crm/affaires/AffairesPage.tsx',
-  '/doublons': 'features/doublons/DoublonsPage.tsx',
-  '/rgpd/effacements': 'features/rgpd/EffacementsDemandesPage.tsx',
+  '/a-traiter': 'features/a-traiter/ATraiterPage.tsx',
   '/origines': 'features/origines/OriginesPage.tsx',
-  '/console/arbitrage': 'features/crm-console/ArbitragePage.tsx',
   '/companies': 'features/companies/CompaniesListPage.tsx',
   '/console/contacts': 'features/crm-console/ContactsHubPage.tsx',
   '/contacts': 'features/contacts/ContactsListPage.tsx',

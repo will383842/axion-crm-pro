@@ -32,10 +32,10 @@ const SOURCE = ['Sidebar.tsx', 'navigationRegistre.ts']
 const ENTREES_ATTENDUES: [string, string][] = [
   ['/', 'Accueil'], ['/admin/observability', 'État des serveurs du CRM'], ['/audiences', 'Segments'],
   ['/audit-logs', 'Journal des actions'], ['/collectes', 'Collectes d’entreprises'], ['/companies', 'Entreprises'],
-  ['/console/arbitrage', 'Personnes à rattacher'], ['/console/contacts', 'Contacts'],
-  ['/console/lettre-et-guide', 'Newsletter et guide'], ['/console/propositions', 'Propositions à valider'],
+  ['/a-traiter', 'À traiter'], ['/console/contacts', 'Contacts'],
+  ['/console/lettre-et-guide', 'Newsletter et guide'],
   ['/console/vivier', 'Candidats'], ['/contacts', 'Contacts'], ['/coverage', 'Carte de France'],
-  ['/doublons', 'Doublons à vérifier'], ['/evenements', 'Événements'], ['/federations', 'Fédérations et ordres'],
+  ['/evenements', 'Événements'], ['/federations', 'Fédérations et ordres'],
   ['/journalists', 'Journalistes'], ['/listes', 'Listes'],
   ['/llm/proxy-providers', 'Serveurs relais'], ['/llm/rotations', 'Rotation des accès'],
   ['/llm/router', 'Moteurs d’IA'], ['/media', 'Médias'], ['/presse/envois', 'Envois et retombées'],

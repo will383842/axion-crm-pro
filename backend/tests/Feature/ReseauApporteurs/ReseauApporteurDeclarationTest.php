@@ -114,7 +114,7 @@ test('V3-06 entreprise absente : créée (SIREN déduit du SIRET), contact d’o
     $c = DB::table('contacts')->first();
     expect($c->company_id)->toBe($e->id)->and($c->last_name)->toBe('Exemple')->and($c->discovery_source)->toBe('apporteur');
     $p = DB::table('contacts_provenances_tiers')->first();
-    expect($p->origine)->toBe('apporteur')->and($p->reference_externe)->toBe('declaration-fixture-0001')
+    expect($p->origine)->toBe('apporteur')->and($p->reference_externe)->toBe(DEC_APPORTEUR . ':declaration-fixture-0001')
         ->and($p->information_tiers_version)->toBe('information-article-14/v5')->and($p->contact_id)->toBe($c->id);
 });
 
@@ -176,6 +176,36 @@ test('V3-06 une personne opposée n’est pas créée', function () {
     decAppel(decCorps())->assertOk();
 
     expect(DB::table('contacts')->count())->toBe(0)->and(DB::table('contacts_provenances_tiers')->count())->toBe(0);
+});
+
+test('V3-06 deux apporteurs avec la même référence de déclaration visent deux personnes distinctes', function () {
+    decApporteur('apporteur-fixture-0002');
+    decAppel(decCorps())->assertOk();
+    decAppel(decCorps(contact: ['prenom' => 'Sam', 'nom' => 'Autre', 'email' => 'sam@exemple.test', 'telephone' => '0611223344'], plus: ['apporteur_ref' => 'apporteur-fixture-0002']))
+        ->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:contact_cree');
+
+    expect(DB::table('contacts')->count())->toBe(2);
+    expect(DB::table('contacts_provenances_tiers')->pluck('reference_externe')->sort()->values()->all())
+        ->toBe(['apporteur-fixture-0001:declaration-fixture-0001', 'apporteur-fixture-0002:declaration-fixture-0001']);
+    expect(DB::table('propositions_champs')->where('entite', 'personne')->count())->toBe(0);
+});
+
+test('V3-06 une référence de déclaration très longue tient dans la colonne (≤ 200) et reste stable', function () {
+    $longue = str_repeat('d', 200);
+    decAppel(decCorps(plus: ['declaration_ref' => $longue]))->assertOk();
+    decAppel(decCorps(plus: ['declaration_ref' => $longue]))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:contact_rapproche');
+
+    expect(DB::table('contacts')->count())->toBe(1)->and(strlen((string) DB::table('contacts_provenances_tiers')->value('reference_externe')))->toBeLessThanOrEqual(200);
+});
+
+test('V3-06 un contact retrouvé par sa provenance puis opposé : aucune proposition, aucune modification', function () {
+    decAppel(decCorps())->assertOk();
+    DB::table('opt_out')->insert(['email_hash' => hash('sha256', 'alex@exemple.test'), 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
+
+    decAppel(decCorps(contact: ['telephone' => '0607080910']))->assertOk()->assertJsonPath('resultat', 'entreprise_rapprochee:contact_oppose');
+
+    expect(DB::table('propositions_champs')->where('entite', 'personne')->count())->toBe(0)
+        ->and(DB::table('contacts')->value('phone'))->toBe('0102030405');
 });
 
 test('V3-06 apporteur inconnu : refusé en 422, rien n’est écrit', function () {

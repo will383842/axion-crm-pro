@@ -16,7 +16,7 @@ use stdClass;
  *  - AUCUN ÉCRASEMENT : un champ vide d'une fiche existante est rempli, un champ renseigné et différent devient une
  *    proposition (`Propositions::proposer`, origine `apporteur`), jamais une écriture.
  *  - CONTACT d'origine apporteur : la référence de la déclaration est gardée dans
- *    `contacts_provenances_tiers.reference_externe` (aucune colonne neuve) ; la même référence retrouve le même contact.
+ *    `contacts_provenances_tiers.reference_externe` (aucune colonne neuve) ; `apporteur:déclaration` (deux apporteurs peuvent réutiliser la même référence) retrouve le même contact.
  *    Une personne opposée (univers business) n'est ni créée ni modifiée.
  *  - Aucun e-mail envoyé, aucune commission calculée (garde V2-19), rien n'est supprimé.
  */
@@ -96,14 +96,15 @@ final class DeclarationApporteurIngest
             return 'sans_contact';
         }
         $ref = (string) $d['declaration_ref'];
+        $refExterne = $this->referenceExterne((string) $d['apporteur_ref'], $ref);
         $version = $d['information_version'] ?? null;
 
         $deja = DB::table('contacts_provenances_tiers')->where('workspace_id', $workspaceId)->where('origine', self::ORIGINE)
-            ->where('reference_externe', $ref)->first();
+            ->where('reference_externe', $refExterne)->first();
         $contact = $deja === null ? null : DB::table('contacts')->where('workspace_id', $workspaceId)->where('id', $deja->contact_id)->lockForUpdate()->first();
 
-        if ($contact === null && $this->estOppose($c['email'] ?? null, $c['telephone'] ?? null)) {
-            return 'contact_oppose'; // l'opposition gagne : ni création ni modification
+        if ($this->estOppose($c['email'] ?? null, $c['telephone'] ?? null)) {
+            return 'contact_oppose'; // l'opposition gagne (contact nouveau OU déjà retrouvé par sa provenance) : aucune proposition
         }
         if ($contact === null && ! empty($c['email'])) {
             $contact = DB::table('contacts')->where('workspace_id', $workspaceId)->where('email', $c['email'])->lockForUpdate()->first();
@@ -114,6 +115,9 @@ final class DeclarationApporteurIngest
                 [$c['prenom'] ?? null, $c['nom'], $companyId],
             )->h;
             $contact = DB::table('contacts')->where('workspace_id', $workspaceId)->where('normalized_hash', $hash)->lockForUpdate()->first();
+        }
+        if ($contact instanceof stdClass && $this->estOppose($contact->email, $contact->phone)) {
+            return 'contact_oppose'; // coordonnées déjà enregistrées de la personne
         }
         if ($contact instanceof stdClass && $contact->deleted_at !== null) {
             return 'contact_a_la_corbeille'; // jamais restauré
@@ -151,7 +155,7 @@ final class DeclarationApporteurIngest
                 'workspace_id' => $workspaceId,
                 'contact_id' => $contactId,
                 'origine' => self::ORIGINE,
-                'reference_externe' => $ref,
+                'reference_externe' => $refExterne,
                 'information_tiers_version' => $version,
                 'recu_le' => now(),
                 'created_at' => now(),
@@ -160,6 +164,14 @@ final class DeclarationApporteurIngest
         }
 
         return $statut;
+    }
+
+    /** Colonne `reference_externe` ≤ 200 : `apporteur:déclaration`, la déclaration étant condensée (SHA-256) si l'ensemble est trop long. */
+    private function referenceExterne(string $apporteur, string $declaration): string
+    {
+        $ref = $apporteur . ':' . $declaration;
+
+        return strlen($ref) <= 200 ? $ref : $apporteur . ':' . hash('sha256', $declaration);
     }
 
     /** Opposition (univers business) sur l'adresse OU le téléphone — même requête que `DossierClientIngest::estOppose`. */

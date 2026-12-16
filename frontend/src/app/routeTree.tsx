@@ -40,6 +40,7 @@ import { AiActRegisterPage } from '@/features/rgpd/AiActRegisterPage';
 import { AuditLogsPage } from '@/features/rgpd/AuditLogsPage';
 import { UsersPage } from '@/features/users/UsersPage';
 import { SettingsPage } from '@/features/settings/SettingsPage';
+import { SecteursPage } from '@/features/reglages/SecteursPage';
 import { NotFoundPage } from '@/features/misc/NotFoundPage';
 import { PasEncoreLivrePage } from '@/features/misc/PasEncoreLivrePage';
 // Sprint 19.7 — Collectes (ex-« campaigns » ; DM0-COL)
@@ -232,6 +233,7 @@ const aiActRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/rgpd
 const auditRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/audit-logs', component: AuditLogsPage });
 const usersRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/users', component: UsersPage });
 const settingsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/settings', component: SettingsPage });
+const secteursRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/reglages/secteurs', component: SecteursPage });
 
 // Sprint 19.7 — Campagnes de scraping (live)
 const collectesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collectes', component: CollectesListePage });
@@ -515,6 +517,7 @@ export const routeTree = rootRoute.addChildren([
     auditRoute,
     usersRoute,
     settingsRoute,
+    secteursRoute,
     collectesRoute,
     collectesNewRoute,
     collecteDetailRoute,

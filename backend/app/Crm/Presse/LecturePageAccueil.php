@@ -296,7 +296,7 @@ final class LecturePageAccueil
             $contenu = '';
             if ($r['statut'] === self::STATUT_INJOIGNABLE) {
                 $statutOrigine = self::STATUT_INJOIGNABLE;
-            } elseif ($r['statut'] === self::STATUT_ILLISIBLE || $r['code'] >= 500) {
+            } elseif ($r['statut'] === self::STATUT_ILLISIBLE || $r['statut'] === self::STATUT_TROP_GROS || $r['code'] >= 500) {
                 $statutOrigine = self::STATUT_ROBOTS;
             } elseif ($r['code'] >= 200 && $r['code'] < 300) {
                 $contenu = $r['corps'];
@@ -344,7 +344,9 @@ final class LecturePageAccueil
                 if ($p['statut'] === self::STATUT_AUTRE_SITE) {
                     $resultats[$cible] = self::echec(self::STATUT_AUTRE_SITE) + ['redirection' => $p['url'] ?? ''];
                 } elseif ($p['statut'] !== self::STATUT_LU) {
-                    $resultats[$cible] = self::echec($p['statut']);
+                    // `trop-gros` n'est distingué que pour un sitemap ; une page trop
+                    // grosse reste `illisible` (statut déjà compté et testé).
+                    $resultats[$cible] = self::echec($p['statut'] === self::STATUT_TROP_GROS && ! $xml ? self::STATUT_ILLISIBLE : $p['statut']);
                 } elseif ($p['code'] < 200 || $p['code'] >= 300) {
                     $resultats[$cible] = self::echec(self::STATUT_INJOIGNABLE);
                 } else {

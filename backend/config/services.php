@@ -75,10 +75,11 @@ return [
         'places' => [
             'api_key' => env('GOOGLE_PLACES_API_KEY'),
             'cache_ttl_days' => (int) env('GOOGLE_PLACES_CACHE_TTL_DAYS', 30),
-            // Sprint H12 — Quota mensuel max d'appels (free tier ~$200 crédit/mois
-            // ≈ 11500 Text Search Pro). Au-delà, GooglePlacesClient skip + marque
-            // signals.google_places_pending=true pour retraitement le mois suivant.
-            'monthly_quota_limit' => (int) env('GOOGLE_PLACES_MONTHLY_QUOTA_LIMIT', 11500),
+            // Sprint H12 — Quota mensuel max d'appels. PR 0 : le défaut passe à 0
+            // (aucun appel) pour couper la dépense dormante ; il faut le monter
+            // explicitement dans le .env pour réactiver Google Places. Au-delà,
+            // GooglePlacesClient skip + marque signals.google_places_pending=true.
+            'monthly_quota_limit' => (int) env('GOOGLE_PLACES_MONTHLY_QUOTA_LIMIT', 0),
             // Sprint H14 — Smart skip : ne pas appeler Google Places si l'entreprise
             // a DÉJÀ email exploitable + phone + website. Économise quota sans
             // perdre de leads exploitables (la note Google + photos sont "nice to
@@ -178,8 +179,8 @@ return [
      | `cles` : alias vers la valeur de la variable d'environnement du compte.
      | `cles_enrichissement` : liste ORDONNEE des alias a utiliser ; quand un
      | compte n'a plus de credit, on passe au suivant. Seul l'alias est ecrit
-     | dans les journaux, jamais la cle. Le modele est fixe : la table de prix
-     | (`PrixClaude`) ne connait que celui-la. Apres modification : `config:cache`.
+     | dans les journaux, jamais la cle. Le modele doit avoir un prix : la table
+     | (`PrixClaude`) ne connait que Haiku 5.5 et Sonnet 5.5. Apres modification : `config:cache`.
      | --------------------------------------------------------------------- */
     'anthropic' => [
         'cles' => [
@@ -198,6 +199,9 @@ return [
             explode(',', (string) env('CRM_CLAUDE_DOMAINES_BLOQUES', '')),
         ))),
         'plafond_total_usd' => env('CRM_CLAUDE_PLAFOND_TOTAL_USD') !== null ? (float) env('CRM_CLAUDE_PLAFOND_TOTAL_USD') : null,
+        // Plafond « recettes » (création et réparation), séparé de l'enrichissement : 20 $ par mois par défaut (`PrixClaude`),
+        // relevé par le responsable du projet seul, dans le `.env`.
+        'plafond_recettes_mois_usd' => env('CRM_CLAUDE_PLAFOND_RECETTES_MOIS_USD') !== null ? (float) env('CRM_CLAUDE_PLAFOND_RECETTES_MOIS_USD') : null,
     ],
 
 ];

@@ -103,7 +103,15 @@ final class TransportSmtpTunnel implements TransportInjection
 
             return 250;
         } catch (TransportException $e) {
-            $code = $e instanceof UnexpectedResponseException && $e->getCode() >= 100 && $e->getCode() < 600 ? (int) $e->getCode() : 0;
+            // symfony/mailer >= 7.4.27 : si le EHLO/HELO est refusé et que le TLS est exigé, il enveloppe la réponse du serveur
+            // dans une TransportException « TLS required but neither TLS or STARTTLS are in use. » (code 0) : le 5xx est alors
+            // dans getPrevious(). On ne remonte QUE dans ce cas précis (jamais pour AUTH refusé, ni les autres coupures).
+            $source = $e;
+            if (! $e instanceof UnexpectedResponseException && str_starts_with($e->getMessage(), 'TLS required but neither TLS or STARTTLS')
+                && $e->getPrevious() instanceof UnexpectedResponseException) {
+                $source = $e->getPrevious();
+            }
+            $code = $source instanceof UnexpectedResponseException && $source->getCode() >= 100 && $source->getCode() < 600 ? (int) $source->getCode() : 0;
             // 5xx avant MAIL FROM (bannière, EHLO, STARTTLS) : refus de la connexion, pas du message.
             if ($code >= 500 && ! $t->donneesEngagees && ! $t->mailEmis) {
                 throw new RefusConnexion;

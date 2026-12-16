@@ -60,12 +60,27 @@ test('rattrapage : compte sans écrire, puis change le type sans rien effacer', 
     mediaZZ($ws, 'ZZ Le Podcast du matin', 'portail_web');
     mediaZZ($ws, 'ZZ Journal Quotidien', 'presse_quotidien');
 
-    Artisan::call('crm:presse:rattraper-podcasts');
+    Artisan::call('crm:presse:rattraper-podcasts', ['--espace' => $ws]);
     expect(DB::table('media')->where('media_type', 'podcast')->count())->toBe(0);
 
-    Artisan::call('crm:presse:rattraper-podcasts', ['--appliquer' => true]);
+    Artisan::call('crm:presse:rattraper-podcasts', ['--espace' => $ws, '--appliquer' => true]);
     expect(DB::table('media')->where('media_type', 'podcast')->pluck('name')->all())->toBe(['ZZ Le Podcast du matin'])
         ->and(DB::table('media')->count())->toBe(2);
+});
+
+test('rattrapage : un 2e espace n\'est ni compté ni modifié', function () {
+    [, $ws] = compteMediasPodcast();
+    $autre = (string) Str::uuid();
+    Workspace::create(['id' => $autre, 'slug' => 'zz-autre-' . Str::random(6), 'name' => 'ZZ Autre']);
+    mediaZZ($ws, 'ZZ Podcast Mien', 'blog');
+    mediaZZ($autre, 'ZZ Podcast Autre', 'blog');
+
+    Artisan::call('crm:presse:rattraper-podcasts', ['--espace' => $ws]);
+    expect(Artisan::output())->toContain('1 média(s) à rattraper');
+
+    Artisan::call('crm:presse:rattraper-podcasts', ['--espace' => $ws, '--appliquer' => true]);
+    expect(DB::table('media')->where('workspace_id', $ws)->value('media_type'))->toBe('podcast')
+        ->and(DB::table('media')->where('workspace_id', $autre)->value('media_type'))->toBe('blog');
 });
 
 test('filtre par catégorie et compteurs par catégorie', function () {

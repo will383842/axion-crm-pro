@@ -170,7 +170,30 @@ it('la base refuse de désactiver non_classe', function () {
 it('le rôle applicatif peut lire, ajouter et modifier, mais jamais supprimer', function () {
     $droits = fn (string $d) => (bool) DB::selectOne("SELECT has_table_privilege('axion_app', 'public.referentiel_secteurs', ?) AS ok", [$d])->ok;
 
-    expect($droits('SELECT'))->toBeTrue()->and($droits('INSERT'))->toBeTrue()->and($droits('UPDATE'))->toBeTrue();
+    // L'UPDATE est accordé PAR COLONNE (jamais `code`) : `has_table_privilege` ne voit que le droit sur toute la table.
+    $colonne = fn (string $c) => (bool) DB::selectOne("SELECT has_column_privilege('axion_app', 'public.referentiel_secteurs', ?, 'UPDATE') AS ok", [$c])->ok;
+
+    expect($droits('SELECT'))->toBeTrue()->and($droits('INSERT'))->toBeTrue();
+    expect($colonne('libelle'))->toBeTrue()->and($colonne('actif'))->toBeTrue()->and($colonne('ordre'))->toBeTrue();
+    expect($colonne('code'))->toBeFalse();
+    expect($droits('UPDATE'))->toBeFalse();
     expect($droits('DELETE'))->toBeFalse()->and($droits('TRUNCATE'))->toBeFalse();
     expect(DB::table('pg_policies')->where('tablename', 'referentiel_secteurs')->whereIn('cmd', ['INSERT', 'UPDATE'])->count())->toBe(2);
+});
+
+it('verrou optimiste : un If-Match périmé donne 409 et ne change rien ; un jeton à jour passe', function () {
+    $owner = compteSecteursV205b('owner');
+
+    $jeton = $this->actingAs($owner)->putJson('/api/v1/reglages/secteurs/btp', ['libelle' => 'Construction'])->assertOk()->headers->get('ETag');
+    expect($jeton)->not->toBeNull();
+
+    $this->actingAs($owner)->putJson('/api/v1/reglages/secteurs/btp', ['libelle' => 'Bâtiment'])->assertOk();
+
+    $this->actingAs($owner)->withHeaders(['If-Match' => $jeton])
+        ->putJson('/api/v1/reglages/secteurs/btp', ['libelle' => 'Saisie périmée'])->assertStatus(409);
+    expect((string) DB::table('referentiel_secteurs')->where('code', 'btp')->value('libelle'))->toBe('Bâtiment');
+
+    $frais = $this->actingAs($owner)->putJson('/api/v1/reglages/secteurs/btp', ['actif' => true])->assertOk()->headers->get('ETag');
+    $this->actingAs($owner)->withHeaders(['If-Match' => $frais])
+        ->putJson('/api/v1/reglages/secteurs/btp', ['libelle' => 'Construction'])->assertOk();
 });

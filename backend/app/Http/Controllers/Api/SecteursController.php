@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Crm\Referentiels\ReferentielSecteurs;
 use App\Crm\Taxonomy;
+use App\Http\Controllers\Concerns\VerrouOptimiste;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -18,6 +20,8 @@ use Illuminate\Support\Str;
  */
 class SecteursController extends ApiController
 {
+    use VerrouOptimiste;
+
     /** Pour les filtres : les secteurs actifs seulement. */
     public function actifs(): JsonResponse
     {
@@ -72,6 +76,8 @@ class SecteursController extends ApiController
         if ($ligne === null) {
             return response()->json(['message' => 'Secteur introuvable.'], 404);
         }
+        // Verrou optimiste (G43-005) : sans `If-Match`, rien ne change ; avec un jeton périmé, 409 AVANT toute écriture.
+        $this->refuserSiVersionPerimee($r, $this->modeleDeLigne($ligne));
 
         $maj = [];
         if ($r->has('libelle')) {
@@ -102,7 +108,30 @@ class SecteursController extends ApiController
             return response()->json(['message' => 'Secteur introuvable.'], 404);
         }
 
-        return $this->ok(['code' => $ligne->code, 'libelle' => $ligne->libelle, 'actif' => (bool) $ligne->actif]);
+        // Le jeton de l'état d'APRÈS : pas de `show()` ici, la réponse du PUT est le seul endroit où le remettre.
+        return $this->avecJetonDeVersion(
+            $this->ok(['code' => $ligne->code, 'libelle' => $ligne->libelle, 'actif' => (bool) $ligne->actif]),
+            $this->modeleDeLigne($ligne),
+        );
+    }
+
+    /** La table n'a pas de modèle Eloquent : on habille la ligne lue pour que le trait calcule son jeton. */
+    private function modeleDeLigne(object $ligne): Model
+    {
+        $modele = new class extends Model
+        {
+            protected $table = 'referentiel_secteurs';
+
+            protected $primaryKey = 'code';
+
+            public $incrementing = false;
+
+            protected $keyType = 'string';
+
+            public $timestamps = false;
+        };
+
+        return $modele->newFromBuilder((array) $ligne);
     }
 
     /** @return array<string, array{libelle: string, actif: bool}> */

@@ -52,7 +52,7 @@ final class SemeurTablesScopees
      *
      * @var list<string>
      */
-    public const APPEND_SEUL_AVEC_FK = ['envoi_injections_smtp', 'envoi_boites', 'envoi_oppositions', 'envoi_liens_desinscription', 'envoi_evenements', 'envoi_rattachements', 'envoi_reponses', 'envoi_reponses_classements', 'envoi_echecs_releve', 'envoi_messages_envoyes', 'envoi_chauffe_jours', 'envoi_pauses', 'envoi_inscriptions_evenements', 'envoi_feu_vert_preuves', 'envoi_temoins_journees', 'envoi_campagnes', 'envoi_campagnes_journal', 'envoi_campagne_codes', 'envoi_modeles', 'envoi_modele_versions', 'envoi_reputation_constats', 'envoi_temoins_acces', 'envoi_oppositions_registre', 'envoi_oppositions_linkedin', 'pl_prospects', 'pl_journal', 'pl_plafonds', 'pl_arret', 'collecte_sites', 'collecte_recettes', 'collecte_sites_journal', 'collecte_passages', 'commerciaux_collectes', 'commerciaux_collectes_sources', 'commerciaux_collectes_oppositions', 'commerciaux_collectes_historique', 'reseau_apporteurs', 'envoi_regles_alerte', 'envoi_alertes_reglees', 'envoi_identite_versions', 'envoi_tentatives', 'envoi_domaines_rappels_dmarc', 'envoi_sequences_gestes', 'envoi_essais_blanc', 'envoi_feu_vert_decisions', 'envoi_injections_locales', 'envoi_oppositions_imports', 'envoi_campagnes_materialisations', 'envoi_boites_acces_imap', 'envoi_retraits_demandes', 'envoi_kumo_injections', 'envoi_kumo_etat', 'envoi_kumo_5xx', 'envoi_ips',
+    public const APPEND_SEUL_AVEC_FK = ['envoi_injections_smtp', 'envoi_boites', 'envoi_oppositions', 'envoi_liens_desinscription', 'envoi_evenements', 'envoi_rattachements', 'envoi_reponses', 'envoi_reponses_classements', 'envoi_echecs_releve', 'envoi_messages_envoyes', 'envoi_chauffe_jours', 'envoi_pauses', 'envoi_inscriptions_evenements', 'envoi_feu_vert_preuves', 'envoi_temoins_journees', 'envoi_campagnes', 'envoi_campagnes_journal', 'envoi_campagne_codes', 'envoi_modeles', 'envoi_modele_versions', 'envoi_reputation_constats', 'envoi_temoins_acces', 'envoi_oppositions_registre', 'envoi_oppositions_linkedin', 'pl_prospects', 'pl_journal', 'pl_plafonds', 'pl_arret', 'collecte_sites', 'collecte_recettes', 'collecte_sites_journal', 'collecte_passages', 'commerciaux_collectes', 'commerciaux_collectes_sources', 'commerciaux_collectes_oppositions', 'commerciaux_collectes_oppositions_canaux', 'commerciaux_collectes_bases', 'commerciaux_collectes_historique', 'reseau_apporteurs', 'envoi_regles_alerte', 'envoi_alertes_reglees', 'envoi_identite_versions', 'envoi_tentatives', 'envoi_domaines_rappels_dmarc', 'envoi_sequences_gestes', 'envoi_essais_blanc', 'envoi_feu_vert_decisions', 'envoi_injections_locales', 'envoi_oppositions_imports', 'envoi_campagnes_materialisations', 'envoi_boites_acces_imap', 'envoi_retraits_demandes', 'envoi_kumo_injections', 'envoi_kumo_etat', 'envoi_kumo_5xx', 'envoi_ips',
         'envoi_attestations_serveur_reel',
         'envoi_boites_codes_ajout',
     ];
@@ -241,8 +241,9 @@ final class SemeurTablesScopees
         'commerciaux_collectes_sources',
         // V2-01 : registre d'opposition (empreintes sha256, ajout seul, sans FK) : APPEND_SEUL_AVEC_FK.
         'commerciaux_collectes_oppositions',
-        // V2-01 : historique des anciennes valeurs (téléphone, nom), ajout seul, sans FK : APPEND_SEUL_AVEC_FK.
-        'commerciaux_collectes_historique',
+        // V2-47/48 : oppositions et bases légales par canal (FK commercial), ajout seul : APPEND_SEUL_AVEC_FK.
+        'commerciaux_collectes_oppositions_canaux',
+        'commerciaux_collectes_bases', 'commerciaux_collectes_historique',
         // Envoi R17 : constats de réputation (ajout seul + FK workspaces) : APPEND_SEUL_AVEC_FK.
         'envoi_reputation_constats',
         // Envoi R08 : campagnes (parent) puis journal et codes (FK composite) : APPEND_SEUL_AVEC_FK.
@@ -1041,6 +1042,20 @@ final class SemeurTablesScopees
             'site_id' => $idSiteCollecte,
             'url' => 'https://zz-' . $marque . '.exemple.test/agent',
             'passage_id' => $idPassageCollecte,
+        ]);
+        $inserer('commerciaux_collectes_oppositions', [
+            'nature' => 'url',
+            'empreinte' => hash('sha256', 'zz-' . $marque),
+        ]);
+        $inserer('commerciaux_collectes_oppositions_canaux', [
+            'commercial_id' => $idCommercialCollecte,
+            'canal' => 'sms',
+            'source' => 'zz',
+        ]);
+        $inserer('commerciaux_collectes_bases', [
+            'commercial_id' => $idCommercialCollecte,
+            'canal' => 'email',
+            'base_legale' => 'interet_legitime_b2b',
         ]);
         $inserer('pl_plafonds', [
             'expediteur_user_id' => $user,

@@ -199,7 +199,10 @@ test(
         // URL de découverte hors du domaine du site.
         $hors = crDefinitionValide('exemple.test');
         $hors['decouverte']['depart'] = 'https://ailleurs.example.net/sitemap.xml';
-        $this->actingAs($a)->postJson($url, ['definition' => $hors])->assertStatus(422)->assertJsonPath('erreurs.decouverte\.depart', fn ($m) => is_string($m));
+        // La clé « decouverte.depart » contient un point : on la lit dans le tableau (assertJsonPath la prendrait pour un chemin imbriqué).
+        $rh = $this->actingAs($a)->postJson($url, ['definition' => $hors])->assertStatus(422);
+        expect($rh->json('erreurs'))->toHaveKey('decouverte.depart');
+        expect($rh->json('erreurs')['decouverte.depart'])->toBeString();
 
         // Étape de clic alors que le site ne l'autorise pas.
         $clic = crDefinitionValide('exemple.test');

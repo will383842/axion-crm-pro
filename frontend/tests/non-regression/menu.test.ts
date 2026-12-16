@@ -10,6 +10,9 @@
  * Filet modifié : pourquoi — V1-28 : menu lu d'un registre (lecture des deux fichiers) ; l'entrée « Entreprises en
  * Roumanie » est retirée VOULUE (l'adresse redirige vers /companies?pays=RO, décision du responsable du projet, maquette M-A).
  *
+ * Filet modifié : pourquoi — V1-28, menu intermédiaire (équipe du 16/12, 13-DECISIONS § 3.2) : libellés en français simple
+ * (Accueil, Segments, Passages, Collectes d’entreprises, Envois et retombées, État des serveurs du CRM) ; adresses inchangées.
+ *
  * Retirer ou renommer une entrée fait rougir ; en AJOUTER est permis (le lot
  * DM0-COQ ajoutera le sélecteur de produit sans toucher aux entrées du CRM).
  */
@@ -24,17 +27,17 @@ const SOURCE = ['Sidebar.tsx', 'navigationRegistre.ts']
   .replace(/\/\/.*$/gm, '');
 
 const ENTREES_ATTENDUES: [string, string][] = [
-  ['/', 'Tableau de bord'], ['/admin/observability', 'Santé du système'], ['/audiences', 'Audiences'],
-  ['/audit-logs', 'Journal des actions'], ['/collectes', 'Collectes'], ['/companies', 'Entreprises'],
+  ['/', 'Accueil'], ['/admin/observability', 'État des serveurs du CRM'], ['/audiences', 'Segments'],
+  ['/audit-logs', 'Journal des actions'], ['/collectes', 'Collectes d’entreprises'], ['/companies', 'Entreprises'],
   ['/console/arbitrage', 'Personnes à rattacher'], ['/console/contacts', 'Contacts'],
   ['/console/lettre-et-guide', 'Newsletter et guide'], ['/console/propositions', 'Propositions à valider'],
   ['/console/vivier', 'Candidats'], ['/contacts', 'Contacts'], ['/coverage', 'Carte de France'],
   ['/doublons', 'Doublons à vérifier'], ['/evenements', 'Événements'], ['/federations', 'Fédérations et ordres'],
   ['/journalists', 'Journalistes'], ['/listes', 'Listes'],
   ['/llm/proxy-providers', 'Serveurs relais'], ['/llm/rotations', 'Rotation des accès'],
-  ['/llm/router', 'Moteurs d’IA'], ['/media', 'Médias'], ['/presse/envois', 'Communiqués envoyés'],
+  ['/llm/router', 'Moteurs d’IA'], ['/media', 'Médias'], ['/presse/envois', 'Envois et retombées'],
   ['/rgpd/ai-act', 'Registre de l’IA'], ['/rgpd/requests', 'Demandes RGPD'],
-  ['/scraper-runs', 'Historique des collectes'], ['/settings', 'Paramètres'], ['/tags', 'Étiquettes'],
+  ['/scraper-runs', 'Passages'], ['/settings', 'Paramètres'], ['/tags', 'Étiquettes'],
   ['/users', 'Utilisateurs'],
 ];
 

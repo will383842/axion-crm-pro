@@ -64,7 +64,7 @@ test.describe('Navigation smoke', () => {
     // Lot G2-D : la barre d'onglets du tableau de bord (Mes tâches, Affaires) porte aussi un lien « Tableau de
     // bord » hors démo ; on cible la barre LATÉRALE, c'est ce que le test dit.
     await expect(
-      page.getByRole('navigation', { name: 'Navigation principale' }).getByRole('link', { name: /Tableau de bord/i }),
+      page.getByRole('navigation', { name: 'Navigation principale' }).getByRole('link', { name: /^Accueil$/ }),
     ).toBeVisible();
   });
 
@@ -87,10 +87,10 @@ test.describe('Navigation smoke', () => {
 
   test('sidebar : médias et journalistes sous « Presse »', async ({ page }) => {
     await page.goto('/');
-    await ouvrir(page, 'Presse');
+    await ouvrir(page, 'Presse et réseaux');
     await expect(page.getByRole('link', { name: 'Médias', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Journalistes' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Communiqués envoyés' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Envois et retombées' })).toBeVisible();
   });
 
   test('page médias : se charge sans erreur', async ({ page }) => {
@@ -101,7 +101,7 @@ test.describe('Navigation smoke', () => {
   test('sidebar : audiences et listes sous « Ciblage »', async ({ page }) => {
     await page.goto('/');
     await ouvrir(page, 'Ciblage');
-    await expect(page.getByRole('link', { name: 'Audiences', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Segments', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Listes', exact: true })).toBeVisible();
   });
 
@@ -109,7 +109,7 @@ test.describe('Navigation smoke', () => {
     await page.goto('/');
     await ouvrir(page, 'Collecte');
     await expect(page.getByRole('link', { name: 'Carte de France' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Collectes', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Collectes d’entreprises', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Campagnes' })).toHaveCount(0);
   });
 
@@ -121,7 +121,7 @@ test.describe('Navigation smoke', () => {
     await ouvrir(page, 'Administration technique');
     await expect(page.getByRole('link', { name: 'Moteurs d’IA' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Serveurs relais' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Santé du système' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'État des serveurs du CRM' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'LLM Router' })).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'Proxies' })).toHaveCount(0);
   });
@@ -136,7 +136,7 @@ test.describe('Navigation smoke', () => {
 
   test('sidebar : rangée (lot 2 UX) — sections + Technique, aucun cadenas', async ({ page }) => {
     await page.goto('/');
-    const sections = ['À traiter', 'Ma base', 'Collecte', 'Ciblage', 'Presse', 'Réseaux', 'Réglages et conformité', 'Administration technique'];
+    const sections = ['À traiter', 'Ma base', 'Collecte', 'Ciblage', 'Presse et réseaux', 'Réglages et conformité', 'Administration technique'];
     for (const titre of sections) {
       await expect(page.getByRole('button', { name: titre, exact: true })).toBeVisible();
     }

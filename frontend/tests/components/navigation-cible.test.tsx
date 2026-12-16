@@ -71,10 +71,9 @@ describe('Navigation cible — arborescence', () => {
       'Accueil',
       'À traiter',
       'Ma base',
+      'Presse et réseaux',
       'Collecte',
       'Ciblage',
-      'Presse',
-      'Réseaux',
       'Réglages et conformité',
       'Administration technique',
     ]);
@@ -141,7 +140,7 @@ describe('Navigation cible — « Technique » repliée', () => {
 
   it('le tableau de bord reste visible sans en-tête de section à ouvrir', () => {
     afficherBarre('/companies');
-    expect(screen.getByText('Tableau de bord')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Accueil' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Accueil' })).toBeNull();
   });
 });
@@ -157,6 +156,7 @@ const SRC = path.resolve(racine, '../../src');
 const ECRAN_DE: Record<string, string> = {
   '/': 'features/dashboard/DashboardPage.tsx',
   '/taches': 'features/crm/taches/MesTachesPage.tsx',
+  '/affaires': 'features/crm/affaires/AffairesPage.tsx',
   '/doublons': 'features/doublons/DoublonsPage.tsx',
   '/rgpd/effacements': 'features/rgpd/EffacementsDemandesPage.tsx',
   '/origines': 'features/origines/OriginesPage.tsx',

@@ -71,23 +71,26 @@ export const SECTIONS_REGISTRE: SectionRegistre[] = [
   { id: 'accueil', title: 'Accueil', ordre: 0, sansTitre: true },
   { id: 'a-traiter', title: 'À traiter', ordre: 10 },
   { id: 'ma-base', title: 'Ma base', ordre: 20 },
-  { id: 'collecte', title: 'Collecte', ordre: 30 },
-  { id: 'ciblage', title: 'Ciblage', ordre: 40 },
-  { id: 'presse', title: 'Presse', ordre: 50 },
-  { id: 'reseaux', title: 'Réseaux', ordre: 60 },
-  { id: 'envoi', title: 'Envoi', ordre: 70, produit: 'envoi' },
+  { id: 'presse', title: 'Presse et réseaux', ordre: 30 },
+  { id: 'collecte', title: 'Collecte', ordre: 40 },
+  { id: 'ciblage', title: 'Ciblage', ordre: 50 },
   { id: 'reglages', title: 'Réglages et conformité', ordre: 80 },
   { id: 'technique', title: 'Administration technique', ordre: 90, repliee: true },
 ];
 
+// Menu INTERMÉDIAIRE V1 (décision de l’équipe du 16/12, 13-DECISIONS-EQUIPE-OPUS.md § 3.2) : aucune adresse
+// changée, aucune route inventée. La section Envoi n’est plus dans ce menu : on y entre par le sélecteur de
+// produit, qui affiche la barre d’Envoi (`navigationEnvoi.tsx`).
 export const ENTREES_REGISTRE: EntreeRegistre[] = [
-  { section: 'accueil', to: '/', label: 'Tableau de bord', ordre: 1, icone: 'accueil', dataTour: 'nav-dashboard' },
-  { section: 'accueil', to: '/taches', label: 'Mes tâches', ordre: 2, icone: 'taches' },
+  { section: 'accueil', to: '/', label: 'Accueil', ordre: 1, icone: 'accueil', dataTour: 'nav-dashboard' },
+  // /crm/taches et /crm/affaires vivent dans le groupe crm-console : sans console_v2 ces écrans sont en erreur.
+  { section: 'accueil', to: '/taches', label: 'Mes tâches', ordre: 2, icone: 'taches', drapeaux: ['console_v2'] },
+  { section: 'accueil', to: '/affaires', label: 'Affaires', ordre: 3, icone: 'affaires', drapeaux: ['console_v2'] },
 
   { section: 'a-traiter', to: '/doublons', label: 'Doublons à vérifier', ordre: 1, icone: 'doublons', compteur: 'doublons' },
   { section: 'a-traiter', to: '/console/arbitrage', label: 'Personnes à rattacher', ordre: 2, icone: 'arbitrage', drapeaux: ['console_v2'], compteur: 'a_rattacher' },
   { section: 'a-traiter', to: '/console/propositions', label: 'Propositions à valider', ordre: 3, icone: 'propositions', drapeaux: ['console_v2', 'owner'], compteur: 'propositions' },
-  { section: 'a-traiter', to: '/rgpd/effacements', label: 'Effacements demandés', ordre: 4, icone: 'rgpd', compteur: 'demandes_rgpd' },
+  { section: 'a-traiter', to: '/rgpd/effacements', label: 'Effacements demandés', ordre: 4, icone: 'effacements', compteur: 'demandes_rgpd' },
 
   { section: 'ma-base', to: '/companies', label: 'Entreprises', ordre: 1, icone: 'entreprises', dataTour: 'nav-companies' },
   { section: 'ma-base', to: '/console/contacts', label: 'Contacts', ordre: 2, icone: 'contacts', drapeaux: ['console_v2'] },
@@ -95,34 +98,29 @@ export const ENTREES_REGISTRE: EntreeRegistre[] = [
   { section: 'ma-base', to: '/console/lettre-et-guide', label: 'Newsletter et guide', ordre: 3, icone: 'lettre', drapeaux: ['console_v2'] },
   { section: 'ma-base', to: '/origines', label: 'Origines des contacts', ordre: 4, icone: 'origines', drapeaux: ['console_v2'] },
   { section: 'ma-base', to: '/console/vivier', label: 'Candidats', ordre: 5, icone: 'candidats', drapeaux: ['console_v2', 'vivier'] },
-  // V2-31 livrera l'écran ; d'ici là le drapeau reste fermé (aucun lien vers une page absente).
-  { section: 'ma-base', to: '/apporteurs', label: 'Apporteurs (réseau)', ordre: 6, icone: 'apporteurs', drapeaux: ['apporteurs_reseau'] },
-
-  { section: 'collecte', to: '/collectes', label: 'Collectes', ordre: 1, icone: 'collectes', dataTour: 'nav-campaigns' },
-  { section: 'collecte', to: '/coverage', label: 'Carte de France', ordre: 2, icone: 'carte' },
-  { section: 'collecte', to: '/scraper-runs', label: 'Historique des collectes', ordre: 3, icone: 'passages' },
-
-  { section: 'ciblage', to: '/audiences', label: 'Audiences', ordre: 1, icone: 'audiences' },
-  { section: 'ciblage', to: '/listes', label: 'Listes', ordre: 2, icone: 'listes' },
-  { section: 'ciblage', to: '/prospection-linkedin', label: 'File LinkedIn', ordre: 3, icone: 'linkedin', drapeaux: ['linkedin'] },
+  // L’écran /apporteurs n’existe pas encore (V2) : le drapeau reste fermé, aucun lien vers une page absente.
+  { section: 'ma-base', to: '/apporteurs', label: 'Apporteurs sous contrat', ordre: 6, icone: 'apporteurs', drapeaux: ['apporteurs_reseau'] },
 
   { section: 'presse', to: '/media', label: 'Médias', ordre: 1, icone: 'medias' },
   { section: 'presse', to: '/journalists', label: 'Journalistes', ordre: 2, icone: 'journalistes' },
-  { section: 'presse', to: '/presse/envois', label: 'Communiqués envoyés', ordre: 3, icone: 'envois' },
+  { section: 'presse', to: '/presse/envois', label: 'Envois et retombées', ordre: 3, icone: 'envois' },
+  { section: 'presse', to: '/federations', label: 'Fédérations et ordres', ordre: 4, icone: 'federations' },
+  { section: 'presse', to: '/evenements', label: 'Événements', ordre: 5, icone: 'evenements' },
 
-  { section: 'reseaux', to: '/federations', label: 'Fédérations et ordres', ordre: 1, icone: 'federations' },
-  { section: 'reseaux', to: '/evenements', label: 'Événements', ordre: 2, icone: 'evenements' },
+  { section: 'collecte', to: '/collectes', label: 'Collectes d’entreprises', ordre: 1, icone: 'collectes', dataTour: 'nav-campaigns' },
+  { section: 'collecte', to: '/coverage', label: 'Carte de France', ordre: 2, icone: 'carte' },
+  { section: 'collecte', to: '/scraper-runs', label: 'Passages', ordre: 3, icone: 'passages' },
 
-  { section: 'envoi', to: '/envoi/campagnes', label: 'Campagnes', ordre: 1, icone: 'campagnes', drapeaux: ['envoi'] },
-  { section: 'envoi', to: '/envoi/reponses', label: 'Réponses', ordre: 2, icone: 'reponses', drapeaux: ['envoi'], compteurEnvoi: 'reponses_a_traiter' },
-  { section: 'envoi', to: '/envoi/domaines', label: 'Domaines', ordre: 3, icone: 'domaines', drapeaux: ['envoi'] },
+  { section: 'ciblage', to: '/audiences', label: 'Segments', ordre: 1, icone: 'segments' },
+  { section: 'ciblage', to: '/listes', label: 'Listes', ordre: 2, icone: 'listes' },
+  { section: 'ciblage', to: '/prospection-linkedin', label: 'À contacter sur LinkedIn', ordre: 3, icone: 'linkedin', drapeaux: ['linkedin'] },
 
   { section: 'reglages', to: '/settings', label: 'Paramètres', ordre: 1, icone: 'parametres', dataTour: 'nav-settings' },
   { section: 'reglages', to: '/users', label: 'Utilisateurs', ordre: 2, icone: 'utilisateurs' },
   { section: 'reglages', to: '/tags', label: 'Étiquettes', ordre: 3, icone: 'etiquettes' },
   { section: 'reglages', to: '/rgpd/requests', label: 'Demandes RGPD', ordre: 4, icone: 'rgpd' },
 
-  { section: 'technique', to: '/admin/observability', label: 'Santé du système', ordre: 1, icone: 'sante' },
+  { section: 'technique', to: '/admin/observability', label: 'État des serveurs du CRM', ordre: 1, icone: 'sante' },
   { section: 'technique', to: '/llm/router', label: 'Moteurs d’IA', ordre: 2, icone: 'moteurs' },
   { section: 'technique', to: '/llm/proxy-providers', label: 'Serveurs relais', ordre: 3, icone: 'relais' },
   { section: 'technique', to: '/llm/rotations', label: 'Rotation des accès', ordre: 4, icone: 'rotation' },

@@ -30,7 +30,6 @@ import {
   ChevronRight,
   ChevronsRight,
   Lock,
-  Globe,
   Hash,
   Users2,
   Newspaper,
@@ -46,6 +45,12 @@ import {
   ListChecks,
   Inbox,
   Linkedin,
+  Briefcase,
+  Target,
+  List,
+  UserX,
+  Handshake,
+  History,
 } from 'lucide-react';
 import { cn, Tooltip } from '@/components/ui';
 import { WorkspaceSelector } from './WorkspaceSelector';
@@ -132,15 +137,15 @@ export interface NavSection {
  */
 const icone = (I: typeof LayoutDashboard) => <I className="h-4 w-4" />;
 
-/** Icône de chaque clé du registre (`navigationRegistre.ts`). V1-29 les rendra toutes distinctes. */
-const ICONES: Record<string, typeof LayoutDashboard> = {
-  accueil: LayoutDashboard, taches: ListChecks, doublons: CopyCheck, arbitrage: Scale, propositions: Inbox,
-  rgpd: ShieldCheck, entreprises: Building2, contacts: Users2, 'contacts-ancien': UsersIcon, lettre: Mail,
-  origines: Compass, candidats: GraduationCap, apporteurs: Network, collectes: Megaphone, carte: MapIcon,
-  passages: Activity, audiences: Users2, listes: ListChecks, linkedin: Linkedin, medias: Newspaper,
-  journalistes: Mic, envois: Send, federations: Landmark, evenements: CalendarDays, campagnes: Send,
-  reponses: Mail, domaines: Globe, parametres: SettingsIcon, utilisateurs: UserCog, etiquettes: Hash,
-  sante: Activity, moteurs: Bot, relais: Network, rotation: RotateCw, 'registre-ia': FileText, journal: ScrollText,
+/** Icône de chaque clé du registre (`navigationRegistre.ts`) : UNE icône distincte par entrée (test navigation-registre). */
+export const ICONES: Record<string, typeof LayoutDashboard> = {
+  accueil: LayoutDashboard, taches: ListChecks, affaires: Briefcase, doublons: CopyCheck, arbitrage: Scale,
+  propositions: Inbox, effacements: UserX, entreprises: Building2, contacts: Users2, 'contacts-ancien': UsersIcon,
+  lettre: Mail, origines: Compass, candidats: GraduationCap, apporteurs: Handshake, collectes: Megaphone,
+  carte: MapIcon, passages: History, segments: Target, listes: List, linkedin: Linkedin, medias: Newspaper,
+  journalistes: Mic, envois: Send, federations: Landmark, evenements: CalendarDays, parametres: SettingsIcon,
+  utilisateurs: UserCog, etiquettes: Hash, rgpd: ShieldCheck, sante: Activity, moteurs: Bot, relais: Network,
+  rotation: RotateCw, 'registre-ia': FileText, journal: ScrollText,
 };
 
 /** Identifiant de la section repliée par défaut — lu par la garde. */
@@ -251,26 +256,26 @@ export function Sidebar({ collapsed, onToggleCollapse, pleineLargeur = false }: 
   // console, on ne la demande donc que console ouverte.
   const { data: compteurs } = useCompteursATraiter(features.console_v2);
 
-  // UNE seule section ouverte à la fois : ouvrir la suivante referme la
-  // précédente. Sur neuf sections (avant l'étape 0) dépliées en permanence, la navigation
-  // devenait un mur de liens où plus rien ne se distinguait.
+  // PLUSIEURS sections peuvent être ouvertes (V1-28, décision du 16/12) : toutes le sont à l'arrivée, sauf
+  // celles que le registre marque `repliee` (Administration technique). Un mur de liens n'en résulte plus : le
+  // menu intermédiaire tient en 7 sections de 3 à 6 entrées.
   //
-  // L'état de départ n'est PAS arbitraire : on ouvre la section qui contient
-  // la page courante. Arriver sur un écran dont l'entrée de menu est repliée
-  // donnerait l'impression d'avoir quitté l'application.
+  // La section de la page courante est TOUJOURS ouverte à l'arrivée : arriver sur un écran dont l'entrée de
+  // menu est repliée donnerait l'impression d'avoir quitté l'application.
   const sectionDeLaPage = sections.find((s) =>
     s.items.some((i) => (i.to === '/' ? router === '/' : router === i.to || router.startsWith(`${i.to}/`))),
   );
-  const [sectionOuverte, setSectionOuverte] = useState<string | null>(sectionDeLaPage?.id ?? sections[0]?.id ?? null);
+  const [ouvertes, setOuvertes] = useState<ReadonlySet<string>>(
+    () => new Set([...sections.filter((s) => s.repliee !== true).map((s) => s.id), ...(sectionDeLaPage ? [sectionDeLaPage.id] : [])]),
+  );
 
-  // La navigation peut aussi venir d'ailleurs (recherche globale, lien
-  // interne, retour arrière) : la section suit alors la page, sinon le menu
-  // dirait le contraire de l'écran.
+  // La navigation peut aussi venir d'ailleurs (recherche globale, lien interne, retour arrière) : la section
+  // de la page s'ouvre alors, sinon le menu dirait le contraire de l'écran. Les autres ne bougent pas.
   const derniereSectionSuivie = useRef<string | null>(sectionDeLaPage?.id ?? null);
   if (sectionDeLaPage !== undefined && derniereSectionSuivie.current !== sectionDeLaPage.id) {
     derniereSectionSuivie.current = sectionDeLaPage.id;
-    if (sectionOuverte !== sectionDeLaPage.id) {
-      setSectionOuverte(sectionDeLaPage.id);
+    if (!ouvertes.has(sectionDeLaPage.id)) {
+      setOuvertes(new Set([...ouvertes, sectionDeLaPage.id]));
     }
   }
 
@@ -333,9 +338,14 @@ export function Sidebar({ collapsed, onToggleCollapse, pleineLargeur = false }: 
             compteursEnvoi={compteursEnvoi}
             feu={feu}
             identite={identite}
-            ouverte={sectionOuverte === section.id}
+            ouverte={ouvertes.has(section.id)}
             onBasculer={() =>
-              setSectionOuverte((actuelle) => (actuelle === section.id ? null : section.id))
+              setOuvertes((avant) => {
+                const apres = new Set(avant);
+                if (apres.has(section.id)) apres.delete(section.id);
+                else apres.add(section.id);
+                return apres;
+              })
             }
           />
         ))}

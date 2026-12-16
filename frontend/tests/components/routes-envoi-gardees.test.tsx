@@ -248,29 +248,29 @@ describe('Routes du CRM et des écrans communs créées « en attente »', () =>
  * renommée fait rougir.
  */
 const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
-  // V1-28 : menu lu du registre (`navigationRegistre.ts`) — « Collecte » regroupe les anciens « Alimenter
-  // la base » et l'historique ; plus d'entrée « Roumanie » (redirection vers le filtre Pays).
-  ['/', 'Tableau de bord'],
-  ['/taches', 'Mes tâches'],
+  // V1-28 (menu intermédiaire, équipe du 16/12) : menu lu du registre (`navigationRegistre.ts`), « Presse et réseaux »
+  // regroupe les anciens « Presse » et « Réseaux », plus de section Envoi ; console fermée, « Mes tâches » et « Affaires »
+  // (drapeau console_v2) sont cachées.
+  ['/', 'Accueil'],
   ['/doublons', 'Doublons à vérifier'],
   ['/rgpd/effacements', 'Effacements demandés'],
   ['/companies', 'Entreprises'],
   ['/contacts', 'Contacts'],
-  ['/collectes', 'Collectes'],
-  ['/coverage', 'Carte de France'],
-  ['/scraper-runs', 'Historique des collectes'],
-  ['/audiences', 'Audiences'],
-  ['/listes', 'Listes'],
   ['/media', 'Médias'],
   ['/journalists', 'Journalistes'],
-  ['/presse/envois', 'Communiqués envoyés'],
+  ['/presse/envois', 'Envois et retombées'],
   ['/federations', 'Fédérations et ordres'],
   ['/evenements', 'Événements'],
+  ['/collectes', 'Collectes d’entreprises'],
+  ['/coverage', 'Carte de France'],
+  ['/scraper-runs', 'Passages'],
+  ['/audiences', 'Segments'],
+  ['/listes', 'Listes'],
   ['/settings', 'Paramètres'],
   ['/users', 'Utilisateurs'],
   ['/tags', 'Étiquettes'],
   ['/rgpd/requests', 'Demandes RGPD'],
-  ['/admin/observability', 'Santé du système'],
+  ['/admin/observability', 'État des serveurs du CRM'],
   ['/llm/router', 'Moteurs d’IA'],
   ['/llm/proxy-providers', 'Serveurs relais'],
   ['/llm/rotations', 'Rotation des accès'],
@@ -294,6 +294,8 @@ const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
 // pour la pastille « Demandes RGPD » de L3c-0 (valeurs relevées sur la CI).
 // Filet modifié : pourquoi — PR-C : l'entrée « Effacements demandés » (À traiter, avec la pastille déplacée de « Demandes RGPD »)
 // et, console ouverte, « Origines des contacts » (Ma base). Empreintes recalées ci-dessous.
+// Filet modifié : pourquoi — V1-28 menu intermédiaire : sections ouvertes ensemble, icônes distinctes, libellés renommés,
+// section Envoi retirée. Empreintes recalées sur la CI.
 const EMPREINTE_BARRE = 'be8b31f4747d97bc8f70350e8a845b791aa4b6d55aef9d8e88adec222289d682';
 const EMPREINTE_EN_TETE = '86c431569957790ceb75e26e9bea78eca245a5627e382c0088599dc3c1c56645';
 
@@ -327,8 +329,9 @@ describe('Sans Envoi — le menu est IDENTIQUE à aujourd’hui (instantané)', 
  */
 /** Les trois entrées de la console, à leur place, puis le reste à l'identique. */
 const MENU_CONSOLE_OUVERTE: ReadonlyArray<readonly [string, string]> = [
-  ['/', 'Tableau de bord'],
+  ['/', 'Accueil'],
   ['/taches', 'Mes tâches'],
+  ['/affaires', 'Affaires'],
   ['/doublons', 'Doublons à vérifier'],
   ['/console/arbitrage', 'Personnes à rattacher'],
   ['/rgpd/effacements', 'Effacements demandés'],
@@ -336,7 +339,7 @@ const MENU_CONSOLE_OUVERTE: ReadonlyArray<readonly [string, string]> = [
   ['/console/contacts', 'Contacts'],
   ['/console/lettre-et-guide', 'Newsletter et guide'],
   ['/origines', 'Origines des contacts'],
-  ...MENU_D_AUJOURD_HUI.slice(6),
+  ...MENU_D_AUJOURD_HUI.slice(5),
 ];
 const EMPREINTE_BARRE_CONSOLE_OUVERTE = 'b3cd881c28dc7612639d93c10768a8fa82ab86ad92614aa45e5839f5724c6ad7';
 

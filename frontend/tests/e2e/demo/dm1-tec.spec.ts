@@ -7,8 +7,8 @@ import { test, expect } from '@playwright/test';
 import { controleAxe, ouvrirDemo, passage360 } from './outils';
 
 const PAGES: Array<{ chemin: string; titre: string }> = [
-  { chemin: '/scraper-runs', titre: 'Historique des collectes' },
-  { chemin: '/admin/observability', titre: 'Santé du système' },
+  { chemin: '/scraper-runs', titre: 'Passages' },
+  { chemin: '/admin/observability', titre: 'État des serveurs du CRM' },
   { chemin: '/llm/router', titre: 'Moteurs d’IA' },
   { chemin: '/llm/proxy-providers', titre: 'Serveurs relais' },
   { chemin: '/llm/rotations', titre: 'Rotation des accès' },

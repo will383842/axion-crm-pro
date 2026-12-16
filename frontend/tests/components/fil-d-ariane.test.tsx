@@ -111,7 +111,7 @@ describe('D23-006 — table des libellés du fil d’Ariane', () => {
   });
 
   it('libelleDeChemin rend le libellé de la table, pas le segment brut', () => {
-    expect(libelleDeChemin('/admin/observability')).toBe('Santé du système');
+    expect(libelleDeChemin('/admin/observability')).toBe('État des serveurs du CRM');
     expect(libelleDeChemin('/console/vivier')).toBe('Candidats');
     // Un identifiant ne nomme rien : le fil dit « Fiche », plus « #42 ».
     expect(libelleDeChemin('/companies/42')).toBe('Fiche');

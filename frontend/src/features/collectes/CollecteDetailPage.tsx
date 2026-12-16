@@ -207,7 +207,7 @@ export function CollecteDetailPage() {
     <div>
       <PageHeader
         breadcrumbs={[
-          { label: 'Collectes', to: '/collectes' },
+          { label: 'Collectes d’entreprises', to: '/collectes' },
           { label: campaign.name },
         ]}
         badge={

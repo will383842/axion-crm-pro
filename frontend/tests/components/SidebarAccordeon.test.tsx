@@ -1,9 +1,9 @@
 /**
  * LA BARRE LATÉRALE EN ACCORDÉON.
  *
- * Neuf sections dépliées en permanence formaient un mur de liens où plus rien
- * ne se distinguait — le constat de Will : « on n'y comprend rien, c'est le
- * bazar ». Une seule section reste ouverte : en ouvrir une referme l'autre.
+ * V1-28 (décision de l'équipe du 16/12) : PLUSIEURS sections restent ouvertes ensemble (le menu intermédiaire
+ * tient en 7 sections courtes) ; seule celle que le registre marque `repliee` (Administration technique) est
+ * fermée à l'arrivée. Chaque section se plie et se déplie seule, sans toucher aux autres.
  *
  * Ces tests portent sur le COMPORTEMENT, pas sur l'apparence : qu'une section
  * s'ouvre est visible à l'œil, mais que la précédente se referme VRAIMENT ne
@@ -82,17 +82,28 @@ describe('Barre latérale — accordéon', () => {
     expect(estOuverte('Ma base')).toBe(true);
   });
 
-  it('ouvrir une section referme la précédente', async () => {
+  it('plusieurs sections sont ouvertes ensemble à l’arrivée ; seule Administration technique est repliée', () => {
+    afficher('/companies');
+
+    for (const titre of ['À traiter', 'Ma base', 'Presse et réseaux', 'Collecte', 'Ciblage', 'Réglages et conformité']) {
+      expect(estOuverte(titre), titre).toBe(true);
+    }
+    expect(estOuverte('Administration technique')).toBe(false);
+  });
+
+  it('plier une section ne touche pas aux autres', async () => {
     const user = userEvent.setup();
     afficher('/companies');
 
-    expect(estOuverte('Ma base')).toBe(true);
-
     await user.click(screen.getByRole('button', { name: /Ciblage/i }));
 
-    // ⬇️ C'est la règle demandée : une seule à la fois.
-    expect(estOuverte('Ciblage')).toBe(true);
-    expect(estOuverte('Ma base')).toBe(false);
+    // ⬇️ La règle demandée : chaque section vit seule.
+    expect(estOuverte('Ciblage')).toBe(false);
+    expect(estOuverte('Ma base')).toBe(true);
+
+    await user.click(screen.getByRole('button', { name: /Administration technique/i }));
+    expect(estOuverte('Administration technique')).toBe(true);
+    expect(estOuverte('Ma base')).toBe(true);
   });
 
   it('recliquer sur la section ouverte la referme', async () => {
@@ -110,7 +121,7 @@ describe('Barre latérale — accordéon', () => {
     const user = userEvent.setup();
     afficher('/companies');
 
-    await user.click(screen.getByRole('button', { name: /Ciblage/i }));
+    await user.click(screen.getByRole('button', { name: /^Ma base$/ }));
 
     // `hidden` retire du flux ET de l'ordre de tabulation : une entrée
     // invisible mais focusable est un piège pour la navigation au clavier.

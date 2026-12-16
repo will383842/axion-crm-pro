@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\DB;
  *   des passages ou d'une table d'événements à venir (plan 05 §2.3). Documenté aussi par COMMENT ON COLUMN.
  * - `actif`, `jours_semaine`, `clientele_defaut` : noms vus dans les maquettes, rendus en colonnes CALCULÉES (une seule vérité : `statut`, `jours`,
  *   `cible_defaut`), jamais écrites ; l'état « archivé » est `statut = 'archive'`.
- * - `collecte_passages.site_id` (créée par V1-20, déjà fusionnée) reçoit ici sa clé étrangère composite (workspace_id, site_id), posée NOT VALID puis validée ;
+ * - `collecte_passages.site_id` (créée par V1-20, déjà fusionnée) reçoit ici ses clés étrangères composites (workspace_id, site_id) et (site_id, recette_version), posées NOT VALID puis validée ;
  *   la migration V1-20 n'est pas réécrite. `down()` reste inerte : retirer cette clé retirerait une protection (liste NR-17 des retours inertes voulus).
  * - Les listes de secteurs, cibles et qualités ne sont pas vérifiées ici (tables de référence venant plus tard).
  * - Les noms et réseaux réels de sites ne vivent jamais dans le dépôt public (fixtures `exemple.test`).
@@ -47,10 +47,10 @@ return new class extends Migration
                 jours                  SMALLINT[]  NOT NULL DEFAULT '{1,2,3,4,5}' CHECK (cardinality(jours) BETWEEN 1 AND 7 AND jours <@ ARRAY[1,2,3,4,5,6,7]::SMALLINT[]),
                 remplissage_reference  JSONB       NULL CHECK (remplissage_reference IS NULL OR jsonb_typeof(remplissage_reference) = 'object'),
                 cgu_lues_le            DATE        NULL,
-                cree_par               UUID        NULL REFERENCES users(id),
+                cree_par               UUID        NULL REFERENCES users(id) ON DELETE SET NULL,
                 cree_le                TIMESTAMPTZ NOT NULL DEFAULT now(),
                 modifie_le             TIMESTAMPTZ NOT NULL DEFAULT now(),
-                CONSTRAINT collecte_sites_plage_ordre CHECK (split_part(plage_horaire, '-', 1) <= split_part(plage_horaire, '-', 2)),
+                CONSTRAINT collecte_sites_plage_ordre CHECK (split_part(plage_horaire, '-', 1) < split_part(plage_horaire, '-', 2)),
                 CONSTRAINT collecte_sites_un_domaine_par_espace UNIQUE (workspace_id, domaine),
                 CONSTRAINT collecte_sites_espace_id UNIQUE (workspace_id, id)
             )
@@ -114,11 +114,20 @@ return new class extends Migration
         DB::statement("COMMENT ON TABLE collecte_sites IS 'Un site collecté et ses réglages ; jamais supprimé (statut archive).'");
         DB::statement("COMMENT ON TABLE collecte_recettes IS 'Versions de recettes de collecte, ajout seul (UPDATE/DELETE/TRUNCATE refusés).'");
 
-        // Clé étrangère composite de collecte_passages (V1-20) vers les sites : posée ici, sans réécrire la migration de V1-20.
-        if (DB::selectOne("SELECT 1 AS e FROM pg_constraint WHERE conname = 'collecte_passages_site_fk'") === null) {
-            DB::statement('ALTER TABLE collecte_passages ADD CONSTRAINT collecte_passages_site_fk FOREIGN KEY (workspace_id, site_id) REFERENCES collecte_sites (workspace_id, id) NOT VALID');
+        // Clés étrangères composites de collecte_passages (V1-20) : posées ici, sans réécrire la migration de V1-20.
+        $cles = [
+            'collecte_passages_site_fk' => ['(workspace_id, site_id)', 'collecte_sites (workspace_id, id)', 'site_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM collecte_sites s WHERE s.workspace_id = p.workspace_id AND s.id = p.site_id)'],
+            'collecte_passages_recette_fk' => ['(site_id, recette_version)', 'collecte_recettes (site_id, version)', 'site_id IS NOT NULL AND recette_version IS NOT NULL AND NOT EXISTS (SELECT 1 FROM collecte_recettes r WHERE r.site_id = p.site_id AND r.version = p.recette_version)'],
+        ];
+        foreach ($cles as $nom => [$colonnes, $cible, $orphelin]) {
+            if (DB::selectOne("SELECT 1 AS e FROM pg_constraint WHERE conname = ? AND conrelid = 'public.collecte_passages'::regclass", [$nom]) === null) {
+                DB::statement("ALTER TABLE collecte_passages ADD CONSTRAINT {$nom} FOREIGN KEY {$colonnes} REFERENCES {$cible} NOT VALID");
+            }
+            if (DB::selectOne("SELECT 1 AS e FROM collecte_passages p WHERE {$orphelin} LIMIT 1") !== null) {
+                throw new RuntimeException("V1-35 : des lignes de collecte_passages n'ont pas de site ou de recette correspondant ({$nom}) ; corriger ces lignes avant de relancer la migration.");
+            }
+            DB::statement("ALTER TABLE collecte_passages VALIDATE CONSTRAINT {$nom}");
         }
-        DB::statement('ALTER TABLE collecte_passages VALIDATE CONSTRAINT collecte_passages_site_fk');
 
         $roleApplicatif = (string) config('database.connections.pgsql_app.username', 'axion_app');
         if ($roleApplicatif !== '' && DB::selectOne('SELECT 1 AS e FROM pg_roles WHERE rolname = ?', [$roleApplicatif]) !== null) {

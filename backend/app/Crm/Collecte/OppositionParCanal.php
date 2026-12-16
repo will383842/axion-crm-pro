@@ -2,7 +2,10 @@
 
 namespace App\Crm\Collecte;
 
+use App\Crm\ProvenanceTiers\EmpreinteTelephone;
+use App\Crm\Telephone\NormaliseurTelephone;
 use App\Envoi\Conformite\RegistreOppositionManuel;
+use App\Support\EligibiliteCampagne;
 use App\Support\ListeSuppression;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -13,7 +16,13 @@ use InvalidArgumentException;
  *
  * - Une opposition ne supprime RIEN : elle ajoute une ligne (`commerciaux_collectes_oppositions_canaux`, ajout seul) ; un déclencheur en base
  *   retire alors le canal de `canaux_disponibles`. Le commercial, son téléphone et son empreinte d'e-mail restent.
- * - Sources d'opposition lues : liste de suppression (adresse), registre manuel (adresse, domaine, téléphone), oppositions déjà posées sur la fiche.
+ * - Sources d'opposition lues : liste de suppression ET table globale `opt_out` (adresse : MÊME vérification que les campagnes,
+ *   `EligibiliteCampagne::peutRecevoir` ; téléphone : `opt_out.phone` toutes écritures et `opt_out.phone_hash` HMAC), registre manuel
+ *   (adresse, domaine, téléphone), registre durable des fiches effacées, oppositions déjà posées sur la fiche.
+ * - Téléphone : TOUJOURS ramené à la forme internationale de l'ingestion (`NormaliseurTelephone::internationale`, DOM compris) à l'inscription
+ *   comme à la lecture ; empreinte HMAC (`EmpreinteTelephone`), jamais un sha256 sans clé. Numéro illisible : `appel` et `sms` sont FERMÉS.
+ * - ⚠️ `canaux_disponibles` ne suffit JAMAIS à autoriser un envoi : c'est une liste dérivée à l'écriture, périmée dès qu'une opposition
+ *   arrive ailleurs (opt_out, désinscription, registre). Tout envoi revérifie au moment d'envoyer : {@see self::peutContacter()}.
  * - Un numéro au registre ferme `appel` ET `sms` (même numéro, même personne). Une adresse ou un domaine ferme `email` seulement.
  * - Aucun envoi, aucun appel : ce service ne fait que lire des listes et écrire des oppositions.
  * - Hypothèse (fiche V2-47 introuvable dans docs/) : le contrôle se fait à l'ingestion ; V2-03/04 appelle `appliquerALIngestion()`.
@@ -22,20 +31,21 @@ final class OppositionParCanal
 {
     public const CANAUX = ['email', 'sms', 'appel'];
 
-    /** Numéro E.164 normalisé (espaces, points et tirets retirés), ou exception au message français. */
+    /** Numéro E.164 au format de l'ingestion (DOM compris), ou exception au message français. */
     public static function normaliserTelephone(string $numero): string
     {
-        $n = (string) preg_replace('/[\s.\-()]/', '', trim($numero));
-        if (preg_match('/^\+[1-9][0-9]{6,14}$/', $n) !== 1) {
+        $n = NormaliseurTelephone::internationale($numero);
+        if ($n === null || preg_match('/^\+[1-9][0-9]{6,14}$/', $n) !== 1) {
             throw new InvalidArgumentException('Numéro invalide (format international attendu, exemple : +33100000000).');
         }
 
         return $n;
     }
 
+    /** Empreinte HMAC à clé (jamais un sha256 nu : l'espace des numéros s'inverse en quelques minutes). */
     public static function empreinteTelephone(string $e164): string
     {
-        return hash('sha256', $e164);
+        return EmpreinteTelephone::de($e164);
     }
 
     /**
@@ -67,7 +77,8 @@ final class OppositionParCanal
         if ($email !== null && trim($email) !== '') {
             $adresse = mb_strtolower(trim($email));
             $empreinte = ListeSuppression::empreinte($adresse);
-            if (ListeSuppression::estSupprimee($adresse)
+            if (! EligibiliteCampagne::peutRecevoir($adresse, 'business') // opt_out (global) + liste de suppression
+                || (bool) DB::selectOne('SELECT commerciaux_collectes_opposee(?::uuid, NULL, NULL, ?) AS o', [$workspaceId, $empreinte])->o
                 || RegistreOppositionManuel::refuse($workspaceId, $adresse, null)
                 || DB::table('envoi_oppositions_registre')->where('workspace_id', $workspaceId)->where('portee', 'adresse')->where('empreinte', $empreinte)->exists()) {
                 $poses[] = 'email';
@@ -77,13 +88,10 @@ final class OppositionParCanal
             try {
                 $n = self::normaliserTelephone($telephone);
             } catch (InvalidArgumentException) {
-                $n = null; // numéro illisible : pas de correspondance possible, la validation relève de l'ingestion
+                $n = null;
             }
-            // Registre d'empreintes V2-01 : un numéro déjà opposé (même fiche effacée depuis) reste fermé.
-            if ($n !== null && (bool) DB::selectOne('SELECT commerciaux_collectes_opposee(?::uuid, ?, NULL) AS o', [$workspaceId, $n])->o) {
-                array_push($poses, 'appel', 'sms');
-            }
-            if ($n !== null && DB::table('envoi_oppositions_registre')->where('workspace_id', $workspaceId)->where('portee', 'telephone')->where('empreinte', self::empreinteTelephone($n))->exists()) {
+            if ($n === null || $this->telephoneOppose($workspaceId, $n, $telephone)) {
+                // Illisible : on ne sait pas qui c'est, on ne l'appelle ni ne lui écrit par SMS. Fermer, jamais ouvrir.
                 array_push($poses, 'appel', 'sms');
             }
         }
@@ -100,6 +108,41 @@ final class OppositionParCanal
         sort($poses);
 
         return $poses;
+    }
+
+    /** Numéro opposé : registre durable des fiches, registre manuel (HMAC, ou ancien sha256), opt_out global (écritures et empreinte). */
+    private function telephoneOppose(string $workspaceId, string $e164, string $brut): bool
+    {
+        if ((bool) DB::selectOne('SELECT commerciaux_collectes_opposee(?::uuid, ?, NULL, NULL) AS o', [$workspaceId, $e164])->o) {
+            return true; // registre V2-01 : un numéro déjà opposé reste fermé, même fiche effacée depuis
+        }
+        $empreintes = [self::empreinteTelephone($e164), hash('sha256', $e164)]; // sha256 : lecture seulement, ancien format, ne rien laisser passer
+        if (DB::table('envoi_oppositions_registre')->where('workspace_id', $workspaceId)->where('portee', 'telephone')->whereIn('empreinte', $empreintes)->exists()) {
+            return true;
+        }
+        $hashs = array_values(array_unique(array_merge(NormaliseurTelephone::empreintesARechercher($brut), NormaliseurTelephone::empreintesARechercher($e164))));
+        $variantes = array_values(array_unique(array_merge(ListeSuppression::variantesTelephone($brut), ListeSuppression::variantesTelephone($e164))));
+        $q = DB::table('opt_out')->where('scope', 'business')->where(function ($w) use ($hashs, $variantes): void {
+            $w->whereIn('phone_hash', $hashs);
+            if ($variantes !== []) {
+                $w->orWhereRaw("regexp_replace(phone, '[^0-9]', '', 'g') IN (" . implode(', ', array_fill(0, count($variantes), '?')) . ')', $variantes);
+            }
+        });
+
+        return $q->exists();
+    }
+
+    /**
+     * À appeler AU MOMENT D'ENVOYER (ou d'appeler) : vrai seulement si le canal n'est opposé nulle part à cet instant.
+     * `canaux_disponibles` peut être périmé : il ne remplace jamais ce contrôle.
+     */
+    public function peutContacter(string $workspaceId, string $canal, ?string $email, ?string $telephone, ?string $commercialId = null): bool
+    {
+        if (! in_array($canal, self::CANAUX, true)) {
+            return false;
+        }
+
+        return ! in_array($canal, $this->canauxOpposes($workspaceId, $email, $telephone, $commercialId), true);
     }
 
     /** Pose une opposition sur la fiche (idempotent, ajout seul). */

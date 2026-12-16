@@ -6,6 +6,7 @@ use App\Contracts\BanGeocoder;
 use App\Crm\Insee\LigneFicheInsee;
 use App\Crm\Referentiels\Classement;
 use App\Crm\Taxonomy;
+use App\Crm\Telephone\NormaliseurTelephone;
 use Illuminate\Support\Facades\Cache;
 
 /**
@@ -86,7 +87,7 @@ final class NormaliseFiche
             return strlen($international) >= 8 && strlen($international) <= 15 ? '+' . $international : null;
         }
 
-        return preg_match('/^0[1-9]\d{8}$/D', $chiffres) === 1 ? '+33' . substr($chiffres, 1) : null;
+        return preg_match('/^0[1-9]\d{8}$/D', $chiffres) === 1 ? NormaliseurTelephone::internationale($chiffres) : null; // DOM : leur indicatif (+262, +590…)
     }
 
     public static function email(string $brut): ?string

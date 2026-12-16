@@ -57,11 +57,12 @@ test('V2-46 canaux_disponibles est dérivé des coordonnées : aucune, mobile, f
 });
 
 test('V2-46 la valeur est recalculée quand la coordonnée arrive plus tard, et ne se pose pas à la main', function () {
-    $c = cnxCommercial();
-    DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['telephone' => '+33612345679']);
-    expect(cnxCanaux($c['id']))->toBe(['appel', 'sms']);
-    DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['canaux_disponibles' => '{email}']);
-    expect(cnxCanaux($c['id']))->toBe(['appel', 'sms']);
+    // Le téléphone ne peut plus arriver après coup (garde V2-01 : il ne fait que passer à NULL) : c'est l'empreinte d'e-mail qui arrive.
+    $c = cnxCommercial(['telephone' => '+33612345679']);
+    DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['email_empreinte' => hash('sha256', 'tard@exemple.test')]);
+    expect(cnxCanaux($c['id']))->toBe(['appel', 'email', 'sms']);
+    DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['canaux_disponibles' => '{sms}']);
+    expect(cnxCanaux($c['id']))->toBe(['appel', 'email', 'sms']);
     expect(cnxRefuse(fn () => DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['email_empreinte' => 'pas-une-empreinte'])))->toBe('23514');
 });
 
@@ -115,4 +116,42 @@ test('rôle applicatif : une opposition insérée sous RLS recalcule le commerci
     } finally {
         DB::rollBack();
     }
+});
+
+test('V2-46 SMS aussi pour les mobiles d\'outre-mer, pas pour leurs fixes', function () {
+    foreach (['+262692123456', '+262639123456', '+590690123456', '+590691123456', '+594694123456', '+596696123456', '+596697123456'] as $tel) {
+        expect(cnxCanaux(cnxCommercial(['telephone' => $tel])['id']))->toBe(['appel', 'sms'], $tel);
+    }
+    foreach (['+262262123456', '+590590123456', '+594594123456', '+596596123456', '+590692123456'] as $tel) {
+        expect(cnxCanaux(cnxCommercial(['telephone' => $tel])['id']))->toBe(['appel'], $tel);
+    }
+});
+
+test('effacement : vide email_empreinte et canaux_disponibles, garde l\'opposition durable (e-mail et téléphone), rien d\'autre ne bouge', function () {
+    $empreinte = hash('sha256', 'efface@exemple.test');
+    $c = cnxCommercial(['telephone' => '+33612345690', 'email_empreinte' => $empreinte, 'nom' => 'Nom Fictif']);
+    expect(cnxCanaux($c['id']))->toBe(['appel', 'email', 'sms']);
+    DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['efface_le' => now(), 'telephone' => null, 'nom' => null, 'email_empreinte' => null]);
+    $l = DB::table('commerciaux_collectes')->where('id', $c['id'])->first();
+    expect($l->email_empreinte)->toBeNull()->and($l->canaux_disponibles)->toBe('{}')->and($l->telephone)->toBeNull();
+    expect(DB::table('commerciaux_collectes_oppositions')->where('workspace_id', $c['workspace_id'])->where('nature', 'email')->where('empreinte', $empreinte)->count())->toBe(1)
+        ->and((bool) DB::selectOne('SELECT commerciaux_collectes_opposee(?::uuid, NULL, NULL, ?) AS o', [$c['workspace_id'], $empreinte])->o)->toBeTrue()
+        ->and((bool) DB::selectOne('SELECT commerciaux_collectes_opposee(?::uuid, ?, NULL, NULL) AS o', [$c['workspace_id'], '+33612345690'])->o)->toBeTrue();
+    // une fiche effacée ne peut pas retrouver d'empreinte, ni voir un autre champ bouger
+    expect(cnxRefuse(fn () => DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['email_empreinte' => $empreinte])))->not->toBeNull()
+        ->and(cnxRefuse(fn () => DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['departement' => '75'])))->not->toBeNull();
+    // l'e-mail effacé ne peut pas être recollecté (SQLSTATE CC001)
+    $autre = ['id' => (string) Str::uuid(), 'workspace_id' => $c['workspace_id'], 'site_id' => $c['site_id'], 'url' => 'https://exemple.test/autre', 'moteur' => 'http', 'email_empreinte' => $empreinte];
+    expect(cnxRefuse(fn () => DB::table('commerciaux_collectes')->insert($autre)))->toBe('CC001');
+});
+
+test('effacer sans opposition préalable ne supprime ni ne bloque : canaux_disponibles passe à {}', function () {
+    $c = cnxCommercial(['telephone' => '+33612345691', 'email_empreinte' => hash('sha256', 'x@exemple.test')]);
+    DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['efface_le' => now()]);
+    expect(cnxCanaux($c['id']))->toBe([]);
+});
+
+test('rattrapage sous RLS : la migration recalcule les fiches existantes espace par espace', function () {
+    $src = file_get_contents(database_path('migrations/2026_12_17_040200_commerciaux_collectes_canaux.php'));
+    expect($src)->toContain("set_config('app.current_workspace_id'");
 });

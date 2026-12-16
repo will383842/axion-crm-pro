@@ -1,6 +1,10 @@
 <?php
 
+use App\Crm\Collecte\Moteur\NormaliseFiche;
 use App\Crm\Collecte\OppositionParCanal;
+use App\Crm\Collecte\RecopieOppositionsCanal;
+use App\Crm\ProvenanceTiers\EmpreinteTelephone;
+use App\Crm\Telephone\NormaliseurTelephone;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Support\ListeSuppression;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -13,6 +17,8 @@ use Tests\TestCase;
  * Une opposition ne supprime rien. Adresses et numéros fictifs.
  */
 uses(TestCase::class, RefreshDatabase::class);
+
+beforeEach(fn () => config()->set('crm.provenance_tiers.cle_empreinte_telephone', str_repeat('k', 32)));
 
 function opcEspace(): array
 {
@@ -127,4 +133,79 @@ test('une fiche opposée ou effacée n\'a aucun canal et reste fermée à l\'ing
 
     // un numéro déjà opposé (registre d'empreintes) ferme appel et sms même sur une nouvelle fiche
     expect($o->canauxOpposes($ws, null, '+33612345697'))->toBe(['appel', 'sms']);
+});
+
+test('même format que l\'ingestion, DOM compris, à l\'inscription et à la lecture', function () {
+    foreach (['06 92 12 34 56' => '+262692123456', '+33 6 92 12 34 56' => '+262692123456', '0639123456' => '+262639123456', '0690 12 34 56' => '+590690123456',
+        '06 94 12 34 56' => '+594694123456', '0696123456' => '+596696123456', '0612345678' => '+33612345678', '+44 20 7946 0958' => '+442079460958'] as $brut => $attendu) {
+        expect(NormaliseurTelephone::internationale($brut))->toBe($attendu, $brut)
+            ->and(NormaliseFiche::telephone($brut))->toBe($attendu, $brut);
+    }
+    expect(NormaliseurTelephone::internationale('abc'))->toBeNull();
+    [$ws] = opcEspace();
+    $o = new OppositionParCanal;
+    $o->inscrireTelephone($ws, '06 92 12 34 56', 'm', 'test'); // saisi en national
+    expect($o->canauxOpposes($ws, null, '+262692123456'))->toBe(['appel', 'sms'])   // lu comme l'ingestion l'écrit
+        ->and($o->canauxOpposes($ws, null, '0692 12 34 56'))->toBe(['appel', 'sms'])
+        ->and(DB::table('envoi_oppositions_registre')->where('workspace_id', $ws)->where('portee', 'telephone')->value('empreinte'))->toBe(EmpreinteTelephone::de('+262692123456'));
+});
+
+test('empreinte HMAC : sans clé rien ne s\'écrit, et l\'empreinte n\'est pas un sha256 nu', function () {
+    [$ws] = opcEspace();
+    expect(OppositionParCanal::empreinteTelephone('+33612345600'))->not->toBe(hash('sha256', '+33612345600'));
+    config()->set('crm.provenance_tiers.cle_empreinte_telephone', '');
+    expect(fn () => (new OppositionParCanal)->inscrireTelephone($ws, '+33612345600', 'm', 'test'))->toThrow(RuntimeException::class);
+});
+
+test('un numéro illisible ferme appel et sms (jamais ouvert)', function () {
+    [$ws] = opcEspace();
+    $o = new OppositionParCanal;
+    expect($o->canauxOpposes($ws, 'a@societe.exemple.test', 'pas un numéro'))->toBe(['appel', 'sms'])
+        ->and($o->canauxOpposes($ws, 'a@societe.exemple.test', '06 12'))->toBe(['appel', 'sms']);
+});
+
+test('la table globale opt_out ferme l\'e-mail (même vérification que les campagnes) et le téléphone (écriture ou HMAC)', function () {
+    [$ws] = opcEspace();
+    $o = new OppositionParCanal;
+    DB::table('opt_out')->insert(['email' => null, 'email_hash' => ListeSuppression::empreinte('optout@societe.exemple.test'), 'scope' => 'business', 'source' => 'test', 'reason' => 'test', 'created_at' => now()]);
+    expect($o->canauxOpposes($ws, 'OptOut@societe.exemple.test', null))->toBe(['email']);
+    DB::table('opt_out')->insert(['phone' => '06 12 34 56 01', 'scope' => 'business', 'source' => 'test', 'reason' => 'test', 'created_at' => now()]);
+    expect($o->canauxOpposes($ws, null, '+33612345601'))->toBe(['appel', 'sms']);
+    DB::table('opt_out')->insert(['phone_hash' => EmpreinteTelephone::de('0612345602'), 'scope' => 'business', 'source' => 'test', 'reason' => 'test', 'created_at' => now()]);
+    expect($o->canauxOpposes($ws, null, '+33 6 12 34 56 02'))->toBe(['appel', 'sms'])
+        ->and($o->canauxOpposes($ws, null, '+33612345603'))->toBe([]);
+});
+
+test('canaux_disponibles ne suffit pas : l\'envoi revérifie et refuse une opposition arrivée après le calcul', function () {
+    [$ws, $site] = opcEspace();
+    $id = opcCommercial($ws, $site, ['telephone' => '+33612345604', 'email_empreinte' => ListeSuppression::empreinte('tard@societe.exemple.test')]);
+    expect(opcCanaux($id))->toBe('{appel,email,sms}'); // liste dérivée : « tout ouvert »
+    $o = new OppositionParCanal;
+    expect($o->peutContacter($ws, 'email', 'tard@societe.exemple.test', '+33612345604', $id))->toBeTrue();
+    // l'opposition arrive AILLEURS (opt_out, désinscription) : la liste de la fiche n'est pas recalculée
+    DB::table('opt_out')->insert(['email' => null, 'email_hash' => ListeSuppression::empreinte('tard@societe.exemple.test'), 'scope' => 'business', 'source' => 'test', 'reason' => 'test', 'created_at' => now()]);
+    expect(opcCanaux($id))->toBe('{appel,email,sms}')
+        ->and($o->peutContacter($ws, 'email', 'tard@societe.exemple.test', '+33612345604', $id))->toBeFalse()
+        ->and($o->peutContacter($ws, 'sms', 'tard@societe.exemple.test', '+33612345604', $id))->toBeTrue()
+        ->and($o->peutContacter($ws, 'fax', null, null))->toBeFalse();
+});
+
+test('rattachement d\'un doublon : ses oppositions par canal sont recopiées sur la survivante, sans rien retirer', function () {
+    [$ws, $site] = opcEspace();
+    $o = new OppositionParCanal;
+    $survivant = opcCommercial($ws, $site, ['telephone' => '+33612345605', 'email_empreinte' => ListeSuppression::empreinte('s@societe.exemple.test')]);
+    $doublon = opcCommercial($ws, $site, ['telephone' => '+33612345606']);
+    $o->enregistrer($ws, $doublon, 'sms', 'demande_personne');
+    $o->enregistrer($ws, $doublon, 'appel', 'demande_personne');
+    $o->enregistrer($ws, $survivant, 'appel', 'autre');
+    $r = new RecopieOppositionsCanal;
+    expect($r->recopier($ws, $doublon, $survivant))->toBe(1)
+        ->and($r->recopier($ws, $doublon, $survivant))->toBe(0)
+        ->and($r->recopier($ws, $doublon, $doublon))->toBe(0)
+        ->and(opcCanaux($survivant))->toBe('{email}')
+        ->and(DB::table('commerciaux_collectes_oppositions_canaux')->where('commercial_id', $doublon)->count())->toBe(2)
+        ->and(DB::table('commerciaux_collectes_oppositions_canaux')->where('commercial_id', $survivant)->where('canal', 'appel')->value('source'))->toBe('autre');
+    // autre espace : rien n'est copié
+    [$ws2] = opcEspace();
+    expect($r->recopier($ws2, $doublon, $survivant))->toBe(0);
 });

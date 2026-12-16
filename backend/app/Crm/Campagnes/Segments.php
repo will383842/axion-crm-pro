@@ -2,9 +2,12 @@
 
 namespace App\Crm\Campagnes;
 
+use App\Crm\Collecte\OppositionParCanal;
 use App\Crm\FichesProtegees;
 use App\Socle\Espace\FonctionsEspace;
 use App\Support\WorkspaceContext;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 
 /**
@@ -152,5 +155,92 @@ final class Segments
     public static function tagOrganisateurs(): string
     {
         return self::tag(self::ORGANISATEURS_EVENEMENTS);
+    }
+
+    /**
+     * V2-49 — critère « canal disponible » d'un segment de contacts (commerciaux collectés). Liste FERMÉE.
+     * `sms` est PRÉPARÉ pour plus tard : accepté comme critère, aucun compte SMS, aucune action d'envoi.
+     *
+     * @var list<string>
+     */
+    public const CANAUX_CRITERE = ['email', 'sms', 'appel'];
+
+    /** Canaux préparés seulement (rien ne part par eux). @var list<string> */
+    public const CANAUX_PREPARES = ['sms'];
+
+    /** Valide le critère « canal » ; hors liste : 422. */
+    public static function canalCritere(mixed $canal): string
+    {
+        if (! is_string($canal) || ! in_array($canal, self::CANAUX_CRITERE, true)) {
+            throw ValidationException::withMessages(['canal' => 'Canal inconnu : choisir email, sms ou appel.']);
+        }
+
+        return $canal;
+    }
+
+    public static function canalPrepare(string $canal): bool
+    {
+        return in_array($canal, self::CANAUX_PREPARES, true);
+    }
+
+    /**
+     * Parmi ces fiches, celles qui peuvent figurer dans un segment de contacts pour ce canal. Lecture seule, FERMÉ en cas de doute.
+     * Exclues : fiche inconnue ou d'un autre espace, effacée, opposée, fusionnée dans une autre ; canal absent de `canaux_disponibles` ;
+     * canal opposé AUJOURD'HUI (registre, opt_out, oppositions de la fiche) : `canaux_disponibles` est une liste dérivée, périmée
+     * dès qu'une opposition arrive ailleurs, elle ne suffit donc jamais (ADR « canaux_disponibles ne suffit jamais »).
+     *
+     * @param  list<string>  $ids
+     * @return list<string> sous-ensemble de `$ids`, même ordre
+     */
+    public static function contactsEligibles(string $espaceId, string $canal, array $ids): array
+    {
+        self::canalCritere($canal);
+        if ($ids === []) {
+            return [];
+        }
+        $fiches = DB::table('commerciaux_collectes')->where('workspace_id', $espaceId)->whereIn('id', $ids)
+            ->get(['id', 'telephone', 'email_empreinte', 'canaux_disponibles', 'oppose_le', 'efface_le', 'fusionnee_dans'])->keyBy('id');
+        $opposition = new OppositionParCanal;
+        $retenues = [];
+        foreach ($ids as $id) {
+            $f = $fiches->get($id);
+            if ($f === null || $f->oppose_le !== null || $f->efface_le !== null || $f->fusionnee_dans !== null) {
+                continue;
+            }
+            if (! in_array($canal, self::tableauPostgres($f->canaux_disponibles), true)) {
+                continue;
+            }
+            if (! $opposition->peutContacter($espaceId, $canal, null, $f->telephone, $id)) {
+                continue;
+            }
+            if ($canal === 'email' && is_string($f->email_empreinte) && $f->email_empreinte !== ''
+                && (bool) DB::selectOne('SELECT commerciaux_collectes_opposee(?::uuid, NULL, NULL, ?) AS o', [$espaceId, $f->email_empreinte])->o) {
+                continue;
+            }
+            $retenues[] = $id;
+        }
+
+        return $retenues;
+    }
+
+    /**
+     * Un segment de contacts ne contient jamais un opposé : si l'une des fiches ne peut pas y figurer, le segment est refusé (422).
+     *
+     * @param  list<string>  $ids
+     */
+    public static function refuserSiOpposes(string $espaceId, string $canal, array $ids): void
+    {
+        $refusees = array_values(array_diff($ids, self::contactsEligibles($espaceId, $canal, $ids)));
+        if ($refusees !== []) {
+            throw ValidationException::withMessages(['contacts' => count($refusees) . ' fiche(s) opposée(s), effacée(s) ou sans ce canal : segment refusé.']);
+        }
+    }
+
+    /** @return list<string> */
+    private static function tableauPostgres(mixed $brut): array
+    {
+        $texte = is_string($brut) ? trim($brut, '{}') : '';
+
+        return $texte === '' ? [] : explode(',', $texte);
     }
 }

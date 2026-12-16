@@ -101,13 +101,29 @@ final class Freins
 
     public const PAUSE = 2;
 
-    public static function freinHumain(int $reponsesEnAttente, int $pauseA = Seuils::HUMAIN_PAUSE_A): int
+    public static function freinHumain(int $reponsesEnAttente, int $pauseA = Seuils::HUMAIN_PAUSE_A, int $ralentirAuDela = Seuils::HUMAIN_RALENTIR_AU_DELA): int
     {
         if ($reponsesEnAttente >= $pauseA) {
             return self::PAUSE;
         }
 
-        return $reponsesEnAttente > Seuils::HUMAIN_RALENTIR_AU_DELA ? self::RALENTI : self::NORMAL;
+        return $reponsesEnAttente > $ralentirAuDela ? self::RALENTI : self::NORMAL;
+    }
+
+    /**
+     * Seuils du frein humain PROPORTIONNELS au volume d'envois des 7 derniers jours : la pause monte de 15 à 30 au plus, jamais sous
+     * la table fixe. Un réglage plus strict (`$pauseReglee` < 15) est gardé tel quel. Le ralentissement vaut les deux tiers de la pause
+     * (10 à la table fixe). Sans envoi connu : la table fixe.
+     *
+     * @return array{ralentir: int, pause: int}
+     */
+    public static function seuilsHumains(int $envoyes7j, int $pauseReglee = Seuils::HUMAIN_PAUSE_A): array
+    {
+        $pause = $pauseReglee < Seuils::HUMAIN_PAUSE_A || $envoyes7j <= 0
+            ? $pauseReglee
+            : min(Seuils::HUMAIN_PAUSE_PLAFOND, max(Seuils::HUMAIN_PAUSE_A, (int) ceil($envoyes7j * Seuils::HUMAIN_PART_ENVOIS)));
+
+        return ['ralentir' => (int) ceil($pause * 2 / 3), 'pause' => $pause];
     }
 
     /** Tableau de bord non validé : jours CIVILS de Paris depuis la dernière validation (jamais validé = oui). ALERTE seulement. */

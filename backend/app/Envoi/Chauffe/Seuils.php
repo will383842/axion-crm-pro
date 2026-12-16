@@ -55,6 +55,16 @@ final class Seuils
 
     public const HUMAIN_PAUSE_A = 15;
 
+    /**
+     * Frein humain proportionnel au volume (ENV-REPONSES, HYPOTHÈSE à confirmer en banc par le responsable du projet) :
+     * la pause monte avec les envois des 7 derniers jours (cette part), sans jamais dépasser HUMAIN_PAUSE_PLAFOND ni descendre
+     * sous la table fixe. Un réglage d'espace plus strict que la table fixe n'est JAMAIS desserré. Sans envoi : table fixe.
+     * Seules les réponses qu'une personne doit lire comptent (les absences, refus et STOP sans équivoque sont classés par règles).
+     */
+    public const HUMAIN_PART_ENVOIS = 0.15;
+
+    public const HUMAIN_PAUSE_PLAFOND = 30;
+
     /** Quota multiplié par ce facteur quand le frein humain ralentit. */
     public const HUMAIN_FACTEUR_RALENTI = 0.5;
 

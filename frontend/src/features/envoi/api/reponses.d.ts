@@ -294,6 +294,9 @@ export interface operations {
                     "application/json": {
                         data: components["schemas"]["ReponseResume"][];
                         meta: components["schemas"]["Pagination"];
+                        par_classement?: {
+                            [key: string]: number;
+                        };
                         par_file: {
                             a_rattacher: number;
                             a_traiter: number;

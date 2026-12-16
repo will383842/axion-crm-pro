@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\Emails\CacheDomaines;
 use App\Crm\Emails\Dns\ResolveurDns;
 use App\Crm\Emails\Dns\ResolveurDnsUdp;
@@ -74,6 +75,8 @@ use Throwable;
  */
 class CrmEmailsVerifier extends Command
 {
+    use JournaliseLaCommande;
+
     protected $signature = 'crm:emails:verifier
                             {--dry-run : Tout calculer (DNS compris, en lecture), ne RIEN écrire}
                             {--workspace= : Identifiant ou slug de l\'espace (défaut : l\'espace business des campagnes)}

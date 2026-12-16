@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Contracts\LLMClient;
+use App\Crm\Collecte\JournaliseLaCommande;
 use App\Data\LLM\LLMRequestData;
 use App\Models\Journalist;
 use App\Models\Media;
@@ -33,6 +34,8 @@ use Illuminate\Support\Facades\Log;
  */
 class JournalistsScrapeOurs extends Command
 {
+    use JournaliseLaCommande;
+
     protected $signature = 'journalists:scrape-ours {--limit=200} {--batch=25} {--editorial : Cible uniquement la presse éditoriale (journal/revue/portail/agence/tv/radio/blog), pas les boîtes de production}';
 
     /** Types de médias où l'on trouve des journalistes/signatures (exclut prod. audiovisuelle + émissions). */

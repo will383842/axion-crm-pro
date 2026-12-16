@@ -27,7 +27,7 @@ test('elle est amorcée avec tous les secteurs de Taxonomy, plus ia, tous actifs
     }
     expect($lignes)->toHaveKey('ia');
     expect(DB::table('referentiel_secteurs')->where('actif', false)->count())->toBe(0);
-    expect(DB::table('referentiel_secteurs')->count())->toBe(count(Taxonomy::SECTEURS) + 1);
+    expect(DB::table('referentiel_secteurs')->count())->toBe(count(array_unique([...array_keys(Taxonomy::SECTEURS), 'ia'])));
 });
 
 test('la RLS est posée et forcée', function () {
@@ -37,8 +37,8 @@ test('la RLS est posée et forcée', function () {
 });
 
 test('DELETE et TRUNCATE sont refusés ; retirer un secteur = le passer inactif', function () {
-    expect(fn () => DB::table('referentiel_secteurs')->where('code', 'btp')->delete())->toThrow(Exception::class);
-    expect(fn () => DB::statement('TRUNCATE referentiel_secteurs'))->toThrow(Exception::class);
+    expect(fn () => DB::transaction(fn () => DB::table('referentiel_secteurs')->where('code', 'btp')->delete()))->toThrow(Exception::class);
+    expect(fn () => DB::transaction(fn () => DB::statement('TRUNCATE referentiel_secteurs')))->toThrow(Exception::class);
 
     DB::table('referentiel_secteurs')->where('code', 'btp')->update(['actif' => false]);
     expect((bool) DB::table('referentiel_secteurs')->where('code', 'btp')->value('actif'))->toBeFalse();

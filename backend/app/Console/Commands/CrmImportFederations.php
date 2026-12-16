@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\Doublons\FusionFiches;
 use App\Crm\Federations\EtiquettesFederation;
 use App\Crm\Referentiels\Classement;
@@ -117,6 +118,8 @@ use Throwable;
  */
 class CrmImportFederations extends Command
 {
+    use JournaliseLaCommande;
+
     public const SOURCE = 'federations-2026';
 
     protected $signature = 'crm:import-federations

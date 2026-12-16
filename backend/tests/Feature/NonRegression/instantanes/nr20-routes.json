@@ -70,6 +70,8 @@
     "GET /api/v1/crm/personnes/{personneId}/origines | api,auth,crm-console,delai-sql,first-login,permission,throttle,workspace",
     "GET /api/v1/crm/persons/{personKey}/timeline | api,auth,crm-console,first-login,permission,workspace",
     "GET /api/v1/crm/propositions | api,auth,crm-console,first-login,permission,workspace",
+    "GET /api/v1/crm/reseau-apporteurs | api,auth,crm-console,first-login,permission,workspace",
+    "GET /api/v1/crm/reseau-apporteurs/{id} | api,auth,crm-console,first-login,permission,workspace",
     "GET /api/v1/crm/taches | api,auth,crm-console,first-login,permission,workspace",
     "GET /api/v1/dashboard/stats | api,auth,first-login,workspace",
     "GET /api/v1/doublons | api,auth,first-login,permission,workspace",

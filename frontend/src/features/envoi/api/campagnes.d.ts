@@ -483,6 +483,13 @@ export interface operations {
                             inscrits: number;
                             /** @description Personnes de la cible. */
                             membres: number;
+                            /** @description Compteurs du repli sur l'adresse générale (sous-comptes, hors somme des autres cases). */
+                            repli?: {
+                                /** @description Personnes écartées par le plafond journalier du repli. */
+                                ecartes_plafond: number;
+                                /** @description Personnes retenues par le repli. */
+                                retenus: number;
+                            };
                             motif: string | null;
                         } | null;
                         sequence: {

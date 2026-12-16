@@ -18,6 +18,7 @@ use App\Crm\Annuaire\EnrichissementAnnuaire;
 use App\Crm\EspaceProspection;
 use App\Crm\Insee\MiseAJourMensuelle;
 use App\Envoi\Dns\ControleDnsCommande;
+use App\Envoi\Imap\ReleveFourreToutCommande;
 use App\Envoi\Imap\ReleveImapCommande;
 use App\Support\BattementPlanificateur;
 use Illuminate\Console\Application as ConsoleApplication;
@@ -594,6 +595,7 @@ Schedule::command('envoi:relancer-effets-opposition')
 // Lecture seule de la boîte ; n'écrit que des ajouts (curseur, événements). Aucune migration touchée.
 ConsoleApplication::starting(static function (ConsoleApplication $artisan): void {
     $artisan->resolve(ReleveImapCommande::class);
+    $artisan->resolve(ReleveFourreToutCommande::class); // ENV-RELEVE-N : à la demande, non planifiée
 });
 Schedule::command(ReleveImapCommande::SIGNATURE_PLANIFIEE)
     ->everyMinute()

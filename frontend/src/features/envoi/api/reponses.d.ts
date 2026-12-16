@@ -294,6 +294,7 @@ export interface operations {
                     "application/json": {
                         data: components["schemas"]["ReponseResume"][];
                         meta: components["schemas"]["Pagination"];
+                        /** @description Décompte par classe dans la file demandée (indépendant du filtre `classement`). */
                         par_classement?: {
                             [key: string]: number;
                         };

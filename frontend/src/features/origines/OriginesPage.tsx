@@ -72,7 +72,7 @@ export function OriginesPage() {
     <div>
       <PageHeader
         surTitre="Ma base"
-        title="Origines des contacts"
+        title="D’où viennent les contacts"
         subtitle="D’où viennent vos contacts : famille d’origine, réseau, mot en commentaire. Chaque contact garde TOUTES ses origines."
       />
       <Filtrage filtres={filtres} maj={maj} erreur={erreurLocale} reinit={() => setFiltres(FILTRES_VIDES)} />

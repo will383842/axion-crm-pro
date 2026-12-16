@@ -261,6 +261,11 @@ services:
     # en tete de fichier : 10 Mio x 5 = 50 Mio par conteneur, jamais plus.
     logging: *journal
     command: php artisan horizon
+    # V1-16 : plafond de memoire du conteneur (serveur CRM de 4 Go). Il couvre
+    # TOUS les superviseurs Horizon (chaque processus plafonne a 192-256 Mo) ;
+    # 2 Go laissent le reste de la machine (postgres, redis, api) respirer.
+    # A reajuster apres une mesure `docker stats` en production.
+    mem_limit: 2g
     env_file: .env
     environment:
       DB_HOST: postgres

@@ -1,9 +1,9 @@
 /**
  * LA BARRE LATÉRALE EN ACCORDÉON.
  *
- * Neuf sections dépliées en permanence formaient un mur de liens où plus rien
- * ne se distinguait — le constat de Will : « on n'y comprend rien, c'est le
- * bazar ». Une seule section reste ouverte : en ouvrir une referme l'autre.
+ * V1-28 (décision de l'équipe du 16/12) : PLUSIEURS sections restent ouvertes ensemble (le menu intermédiaire
+ * tient en 7 sections courtes) ; seule celle que le registre marque `repliee` (Administration technique) est
+ * fermée à l'arrivée. Chaque section se plie et se déplie seule, sans toucher aux autres.
  *
  * Ces tests portent sur le COMPORTEMENT, pas sur l'apparence : qu'une section
  * s'ouvre est visible à l'œil, mais que la précédente se referme VRAIMENT ne
@@ -26,7 +26,12 @@ vi.mock('@tanstack/react-router', () => ({
     select({ location: { pathname: cheminCourant } }),
 }));
 
-vi.mock('@/lib/api', () => ({ api: { get: () => Promise.resolve({ data: {} }) } }));
+vi.mock('@/lib/api', async () => {
+  const { TOUS_LES_DROITS } = await import('../helpers/droits-menu');
+  return { api: { get: () => Promise.resolve({ data: { permissions: TOUS_LES_DROITS } }) } };
+});
+
+import { TOUS_LES_DROITS } from '../helpers/droits-menu';
 
 const { Sidebar } = await import('@/components/layout/Sidebar');
 const { CONSOLE_FEATURES_KEY } = await import('@/features/crm-console/useConsoleFeatures');
@@ -34,6 +39,7 @@ const { CONSOLE_FEATURES_KEY } = await import('@/features/crm-console/useConsole
 function afficher(chemin = '/') {
   cheminCourant = chemin;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  client.setQueryData(['auth', 'me'], { permissions: TOUS_LES_DROITS }); // V1-29 : menu filtré par droit, connus dès le premier rendu
   client.setQueryData(CONSOLE_FEATURES_KEY, {
     console_v2: true,
     universes: { business: true, vivier: false },
@@ -82,17 +88,28 @@ describe('Barre latérale — accordéon', () => {
     expect(estOuverte('Ma base')).toBe(true);
   });
 
-  it('ouvrir une section referme la précédente', async () => {
+  it('plusieurs sections sont ouvertes ensemble à l’arrivée ; seule Administration technique est repliée', () => {
+    afficher('/companies');
+
+    for (const titre of ['À traiter', 'Ma base', 'Presse et réseaux', 'Collecte', 'Ciblage', 'Réglages et conformité']) {
+      expect(estOuverte(titre), titre).toBe(true);
+    }
+    expect(estOuverte('Administration technique')).toBe(false);
+  });
+
+  it('plier une section ne touche pas aux autres', async () => {
     const user = userEvent.setup();
     afficher('/companies');
 
-    expect(estOuverte('Ma base')).toBe(true);
-
     await user.click(screen.getByRole('button', { name: /Ciblage/i }));
 
-    // ⬇️ C'est la règle demandée : une seule à la fois.
-    expect(estOuverte('Ciblage')).toBe(true);
-    expect(estOuverte('Ma base')).toBe(false);
+    // ⬇️ La règle demandée : chaque section vit seule.
+    expect(estOuverte('Ciblage')).toBe(false);
+    expect(estOuverte('Ma base')).toBe(true);
+
+    await user.click(screen.getByRole('button', { name: /Administration technique/i }));
+    expect(estOuverte('Administration technique')).toBe(true);
+    expect(estOuverte('Ma base')).toBe(true);
   });
 
   it('recliquer sur la section ouverte la referme', async () => {
@@ -110,7 +127,7 @@ describe('Barre latérale — accordéon', () => {
     const user = userEvent.setup();
     afficher('/companies');
 
-    await user.click(screen.getByRole('button', { name: /Ciblage/i }));
+    await user.click(screen.getByRole('button', { name: /^Ma base$/ }));
 
     // `hidden` retire du flux ET de l'ordre de tabulation : une entrée
     // invisible mais focusable est un piège pour la navigation au clavier.
@@ -135,6 +152,7 @@ describe('Barre latérale — espace Envoi', () => {
   function afficherEnvoi(chemin: string) {
     cheminCourant = chemin;
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    client.setQueryData(['auth', 'me'], { permissions: TOUS_LES_DROITS }); // V1-29 : menu filtré par droit, connus dès le premier rendu
     client.setQueryData(CONSOLE_FEATURES_KEY, {
       console_v2: false,
       universes: { business: false, vivier: false },
@@ -165,5 +183,43 @@ describe('Barre latérale — espace Envoi', () => {
   it('« Santé des envois » porte le point de feu, dit en toutes lettres', () => {
     afficherEnvoi('/envoi/campagnes');
     expect(screen.getByRole('img', { name: 'État des envois : normaux' })).toBeInTheDocument();
+  });
+});
+
+// V1-28 — l'état des sections ouvertes n'est pas gardé d'un espace à l'autre (CRM → Envoi → CRM).
+describe('Barre latérale — changement d’espace', () => {
+  it('revenir d’Envoi au CRM repart de l’état de départ (les sections repliées par l’utilisateur se rouvrent)', async () => {
+    const user = userEvent.setup();
+    cheminCourant = '/companies';
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    client.setQueryData(['auth', 'me'], { permissions: TOUS_LES_DROITS }); // V1-29 : menu filtré par droit, connus dès le premier rendu
+    client.setQueryData(CONSOLE_FEATURES_KEY, {
+      console_v2: true,
+      universes: { business: true, vivier: false },
+      produits: { crm: 'actif', envoi: 'actif' },
+    });
+    client.setQueryData(['envoi', 'compteurs'], { reponses_a_traiter: 0, alertes_ouvertes: 0 });
+    client.setQueryData(['envoi', 'etat'], { etat: 'actif', feu: 'vert', depuis: '2027-01-12T08:00:00+01:00', par: null, motif: null });
+    // Un élément NEUF à chaque rendu : rendre deux fois la même référence ferait sauter le rendu à React, et le
+    // changement d'adresse (simulé par `cheminCourant`) ne serait jamais lu par la barre.
+    const arbre = () => (
+      <QueryClientProvider client={client}>
+        <Sidebar collapsed={false} onToggleCollapse={() => {}} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(arbre());
+
+    await user.click(screen.getByRole('button', { name: /^Ma base$/ }));
+    expect(estOuverte('Ma base')).toBe(false);
+
+    cheminCourant = '/envoi/campagnes';
+    rerender(arbre());
+    expect(screen.queryByRole('button', { name: /^Ma base$/ })).toBeNull();
+
+    cheminCourant = '/companies';
+    rerender(arbre());
+    expect(estOuverte('Ma base')).toBe(true);
+    expect(estOuverte('Presse et réseaux')).toBe(true);
+    expect(estOuverte('Administration technique')).toBe(false);
   });
 });

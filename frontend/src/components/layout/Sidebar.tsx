@@ -30,7 +30,6 @@ import {
   ChevronRight,
   ChevronsRight,
   Lock,
-  Globe,
   Hash,
   Users2,
   Newspaper,
@@ -46,10 +45,18 @@ import {
   ListChecks,
   Inbox,
   Linkedin,
+  Briefcase,
+  Target,
+  List,
+  UserX,
+  Handshake,
+  History,
 } from 'lucide-react';
 import { cn, Tooltip } from '@/components/ui';
+import { fileLinkedinDisponible } from './useDrapeauxMenu';
 import { WorkspaceSelector } from './WorkspaceSelector';
 import { SelecteurProduit, PastilleProduit } from './SelecteurProduit';
+import { construireMenu, DRAPEAUX_FERMES, type DrapeauxMenu } from './navigationRegistre';
 import { sectionsEnvoi, LIBELLES_COMPTEUR_ENVOI, type CleCompteurEnvoi } from './navigationEnvoi';
 import { useProduitCourant, type Produit } from '@/features/socle/produit/useProduitCourant';
 import { dernierEspace, type EspaceProduit } from '@/features/socle/produit/dernierePage';
@@ -59,6 +66,7 @@ import { useConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
 import type { ConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
 import { PastilleCompteur } from '@/features/a-traiter/PastilleCompteur';
 import { useEstOwner } from '@/features/propositions/useEstOwner';
+import { useMesPermissions } from '@/lib/permissions';
 import {
   LIBELLES_COMPTEUR,
   libelleTotalATraiter,
@@ -92,6 +100,10 @@ export interface NavSection {
   items: NavItem[];
   /** Section sans en-tête, toujours dépliée (le tableau de bord seul). */
   sansTitre?: boolean;
+  /** Repliée à l'arrivée (lue du registre). */
+  repliee?: boolean;
+  /** Couleur de l'espace : Envoi garde son turquoise. */
+  produit?: 'envoi';
 }
 
 /**
@@ -127,149 +139,50 @@ export interface NavSection {
  */
 const icone = (I: typeof LayoutDashboard) => <I className="h-4 w-4" />;
 
-const SECTION_ACCUEIL: NavSection = {
-  id: 'accueil',
-  title: 'Accueil',
-  sansTitre: true,
-  items: [
-    { to: '/', label: 'Tableau de bord', icon: icone(LayoutDashboard), dataTour: 'nav-dashboard' },
-    { to: '/taches', label: 'Mes tâches', icon: icone(ListChecks) },
-  ],
+/** Icône de chaque clé du registre (`navigationRegistre.ts`) : UNE icône distincte par entrée (test navigation-registre). */
+export const ICONES: Record<string, typeof LayoutDashboard> = {
+  accueil: LayoutDashboard, taches: ListChecks, affaires: Briefcase, doublons: CopyCheck, arbitrage: Scale,
+  propositions: Inbox, effacements: UserX, entreprises: Building2, contacts: Users2, 'contacts-ancien': UsersIcon,
+  lettre: Mail, origines: Compass, candidats: GraduationCap, apporteurs: Handshake, collectes: Megaphone,
+  carte: MapIcon, passages: History, segments: Target, listes: List, linkedin: Linkedin, medias: Newspaper,
+  journalistes: Mic, envois: Send, federations: Landmark, evenements: CalendarDays, parametres: SettingsIcon,
+  utilisateurs: UserCog, etiquettes: Hash, rgpd: ShieldCheck, sante: Activity, moteurs: Bot, relais: Network,
+  rotation: RotateCw, 'registre-ia': FileText, journal: ScrollText,
 };
-
-/**
- * « À traiter » et « Ma base » sont construites au RUNTIME : elles dépendent
- * du drapeau `console_v2` (le hub `/console/contacts` ou l'ancienne liste
- * `/contacts` — jamais les deux) et de l'univers « vivier » : une entrée qui
- * mène à un 403 n'a pas à exister (conception §2.2).
- */
-function sectionATraiter(features: ConsoleFeatures, owner: boolean): NavSection {
-  return {
-    id: 'a-traiter',
-    title: 'À traiter',
-    items: [
-      { to: '/doublons', label: 'Doublons à vérifier', icon: icone(CopyCheck), compteur: 'doublons' },
-      ...(features.console_v2
-        ? [{ to: '/console/arbitrage', label: 'Personnes à rattacher', icon: icone(Scale), compteur: 'a_rattacher' as const }]
-        : []),
-      // N13 (03/10/2026) : réservé au propriétaire — le serveur répond 403 à
-      // tout autre rôle, l'entrée n'a donc pas à exister pour eux.
-      ...(features.console_v2 && owner
-        ? [{ to: '/console/propositions', label: 'Propositions à valider', icon: icone(Inbox), compteur: 'propositions' as const }]
-        : []),
-      // Demandes d'effacement ouvertes : rien n'est supprimé, la personne est déjà mise à l'écart.
-      { to: '/rgpd/effacements', label: 'Effacements demandés', icon: icone(ShieldCheck), compteur: 'demandes_rgpd' as const },
-    ],
-  };
-}
-
-function sectionMaBase(features: ConsoleFeatures): NavSection {
-  const items: NavItem[] = [
-    { to: '/companies', label: 'Entreprises', icon: icone(Building2), dataTour: 'nav-companies' },
-  ];
-  if (features.console_v2) {
-    items.push(
-      { to: '/console/contacts', label: 'Contacts', icon: icone(Users2) },
-      // La page porte les abonnés de la lettre ET les demandeurs du guide.
-      { to: '/console/lettre-et-guide', label: 'Newsletter et guide', icon: icone(Mail) },
-      { to: '/origines', label: 'Origines des contacts', icon: icone(Compass) },
-    );
-    if (features.universes.vivier) {
-      items.push({ to: '/console/vivier', label: 'Candidats', icon: icone(GraduationCap) });
-    }
-  } else {
-    items.push({ to: '/contacts', label: 'Contacts', icon: icone(UsersIcon) });
-  }
-  return { id: 'ma-base', title: 'Ma base', items };
-}
-
-const SECTIONS_FIXES: NavSection[] = [
-  {
-    id: 'presse',
-    title: 'Presse',
-    items: [
-      { to: '/media', label: 'Médias', icon: icone(Newspaper) },
-      { to: '/journalists', label: 'Journalistes', icon: icone(Mic) },
-      { to: '/presse/envois', label: 'Communiqués envoyés', icon: icone(Send) },
-    ],
-  },
-  {
-    id: 'reseaux',
-    title: 'Réseaux',
-    items: [
-      { to: '/federations', label: 'Fédérations et ordres', icon: icone(Landmark) },
-      { to: '/evenements', label: 'Événements', icon: icone(CalendarDays) },
-    ],
-  },
-  {
-    id: 'ciblage',
-    title: 'Ciblage',
-    items: [
-      { to: '/audiences', label: 'Audiences', icon: icone(Users2) },
-      { to: '/listes', label: 'Listes', icon: icone(ListChecks) },
-    ],
-  },
-  {
-    id: 'alimenter',
-    title: 'Alimenter la base',
-    items: [
-      { to: '/collectes', label: 'Collectes', icon: icone(Megaphone), dataTour: 'nav-campaigns' },
-      { to: '/coverage', label: 'Carte de France', icon: icone(MapIcon) },
-    ],
-  },
-  {
-    id: 'reglages',
-    title: 'Réglages',
-    items: [
-      { to: '/settings', label: 'Paramètres', icon: icone(SettingsIcon), dataTour: 'nav-settings' },
-      { to: '/users', label: 'Utilisateurs', icon: icone(UserCog) },
-      { to: '/tags', label: 'Étiquettes', icon: icone(Hash) },
-      { to: '/rgpd/requests', label: 'Demandes RGPD', icon: icone(ShieldCheck) },
-    ],
-  },
-  {
-    id: 'technique',
-    title: 'Technique',
-    items: [
-      { to: '/international/roumanie', label: 'Entreprises en Roumanie', icon: icone(Globe) },
-      { to: '/scraper-runs', label: 'Historique des collectes', icon: icone(Activity) },
-      { to: '/admin/observability', label: 'Santé du système', icon: icone(Activity) },
-      { to: '/llm/router', label: 'Moteurs d’IA', icon: icone(Bot) },
-      { to: '/llm/proxy-providers', label: 'Serveurs relais', icon: icone(Network) },
-      { to: '/llm/rotations', label: 'Rotation des accès', icon: icone(RotateCw) },
-      { to: '/rgpd/ai-act', label: 'Registre de l’IA', icon: icone(FileText) },
-      { to: '/audit-logs', label: 'Journal des actions', icon: icone(ScrollText) },
-    ],
-  },
-];
 
 /** Identifiant de la section repliée par défaut — lu par la garde. */
 export const SECTION_TECHNIQUE = 'technique';
 
-/** L'arborescence complète du menu, pour l'écran et pour les gardes. */
-export function sectionsDeNavigation(features: ConsoleFeatures, owner = false, linkedin = false): NavSection[] {
-  const fixes = linkedin
-    ? SECTIONS_FIXES.map((s) =>
-        s.id === 'ciblage'
-          ? { ...s, items: [...s.items, { to: '/prospection-linkedin', label: 'File LinkedIn', icon: icone(Linkedin) }] }
-          : s,
-      )
-    : SECTIONS_FIXES;
-  return [SECTION_ACCUEIL, sectionATraiter(features, owner), sectionMaBase(features), ...fixes];
+/**
+ * L'arborescence complète du menu, pour l'écran et pour les gardes. Elle est LUE du registre
+ * (`navigationRegistre.ts`) : ici on ne fait que poser les icônes.
+ */
+export function sectionsDeNavigation(
+  features: ConsoleFeatures,
+  owner = false,
+  linkedin = false,
+  autres: Partial<Pick<DrapeauxMenu, 'envoi' | 'apporteurs_reseau'>> = {},
+  /** V1-29 — les droits du compte. Absent : pas de filtre (gardes) ; présent, même vide : seules les entrées permises. */
+  permissions?: ReadonlySet<string>,
+): NavSection[] {
+  const drapeaux: DrapeauxMenu = {
+    ...DRAPEAUX_FERMES,
+    console_v2: features.console_v2,
+    vivier: features.universes?.vivier === true,
+    owner,
+    linkedin,
+    ...autres,
+  };
+  return construireMenu(drapeaux, undefined, undefined, permissions).map(({ items, ...section }) => ({
+    ...section,
+    items: items.map(({ icone: cle, section: _s, ordre: _o, drapeaux: _d, sauf: _x, permission: _p, ...item }) => ({
+      ...item,
+      icon: icone(ICONES[cle] ?? LayoutDashboard),
+    })),
+  }));
 }
 
-/**
- * LI-D2 — l'entrée « File LinkedIn » n'existe que si le serveur sert la file : 404 (module absent), refus ou
- * erreur quelconque => pas d'entrée (échec fermé). Lecture seule, aucun effet.
- */
-export async function fileLinkedinDisponible(): Promise<boolean> {
-  try {
-    await api.get('/prospection-linkedin/file');
-    return true;
-  } catch {
-    return false;
-  }
-}
+export { fileLinkedinDisponible };
 
 /**
  * DM0-COQ — l'espace dont la barre montre le menu (ADR-14 : un produit à la
@@ -302,6 +215,7 @@ export function Sidebar({ collapsed, onToggleCollapse, pleineLargeur = false }: 
   const router = useRouterState({ select: (s) => s.location.pathname });
   const features = useConsoleFeatures();
   const owner = useEstOwner();
+  const { permissions } = useMesPermissions();
   // DM0-COQ — un produit à la fois. Sans Envoi (production d'Axion
   // aujourd'hui), `identite` est faux et la barre est EXACTEMENT celle d'avant
   // (empreinte HTML gardée par `tests/components/routes-envoi-gardees.test.tsx`).
@@ -327,7 +241,7 @@ export function Sidebar({ collapsed, onToggleCollapse, pleineLargeur = false }: 
     staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
   });
-  const sections = espace === 'envoi' ? sectionsEnvoi(features) : sectionsDeNavigation(features, owner, linkedin === true);
+  const sections = espace === 'envoi' ? sectionsEnvoi(features) : sectionsDeNavigation(features, owner, linkedin === true, { envoi: visibles.envoi }, permissions);
   const dansEnvoi = espace === 'envoi' && visibles.envoi;
   const { data: compteursEnvoi } = useCompteursEnvoi(dansEnvoi);
   const { data: etatEnvois } = useEtatEnvois(dansEnvoi);
@@ -336,26 +250,50 @@ export function Sidebar({ collapsed, onToggleCollapse, pleineLargeur = false }: 
   // console, on ne la demande donc que console ouverte.
   const { data: compteurs } = useCompteursATraiter(features.console_v2);
 
-  // UNE seule section ouverte à la fois : ouvrir la suivante referme la
-  // précédente. Sur neuf sections (avant l'étape 0) dépliées en permanence, la navigation
-  // devenait un mur de liens où plus rien ne se distinguait.
+  // PLUSIEURS sections peuvent être ouvertes (V1-28, décision du 16/12) : toutes le sont à l'arrivée, sauf
+  // celles que le registre marque `repliee` (Administration technique). Un mur de liens n'en résulte plus : le
+  // menu intermédiaire tient en 7 sections de 3 à 6 entrées.
   //
-  // L'état de départ n'est PAS arbitraire : on ouvre la section qui contient
-  // la page courante. Arriver sur un écran dont l'entrée de menu est repliée
-  // donnerait l'impression d'avoir quitté l'application.
+  // La section de la page courante est TOUJOURS ouverte à l'arrivée : arriver sur un écran dont l'entrée de
+  // menu est repliée donnerait l'impression d'avoir quitté l'application.
   const sectionDeLaPage = sections.find((s) =>
     s.items.some((i) => (i.to === '/' ? router === '/' : router === i.to || router.startsWith(`${i.to}/`))),
   );
-  const [sectionOuverte, setSectionOuverte] = useState<string | null>(sectionDeLaPage?.id ?? sections[0]?.id ?? null);
+  const departOuvertes = (): ReadonlySet<string> =>
+    new Set([...sections.filter((s) => s.repliee !== true).map((s) => s.id), ...(sectionDeLaPage ? [sectionDeLaPage.id] : [])]);
+  const [etatOuvertes, setEtatOuvertes] = useState<{ espace: string; ouvertes: ReadonlySet<string>; connues: ReadonlySet<string> }>(() => ({
+    espace,
+    ouvertes: departOuvertes(),
+    connues: new Set(sections.map((s) => s.id)),
+  }));
+  // Les sections du CRM et celles d'Envoi n'ont pas les mêmes identifiants : changer d'espace repart du départ de l'espace atteint.
+  if (etatOuvertes.espace !== espace) {
+    setEtatOuvertes({ espace, ouvertes: departOuvertes(), connues: new Set(sections.map((s) => s.id)) });
+  }
+  // V1-29 — le menu se filtre par droit : une section peut ARRIVER après le premier rendu (les droits
+  // se lisent dans `/auth/me`). Une section vue pour la première fois prend son état de départ (ouverte,
+  // sauf si le registre la marque repliée) ; celles que l'utilisateur a déjà pliées ou dépliées ne bougent pas.
+  const nouvelles = sections.filter((s) => !etatOuvertes.connues.has(s.id));
+  if (etatOuvertes.espace === espace && nouvelles.length > 0) {
+    setEtatOuvertes({
+      espace,
+      ouvertes: new Set([...etatOuvertes.ouvertes, ...nouvelles.filter((s) => s.repliee !== true || s.id === sectionDeLaPage?.id).map((s) => s.id)]),
+      connues: new Set([...etatOuvertes.connues, ...nouvelles.map((s) => s.id)]),
+    });
+  }
+  const ouvertes = etatOuvertes.espace === espace ? etatOuvertes.ouvertes : departOuvertes();
+  const setOuvertes = (suite: ReadonlySet<string> | ((avant: ReadonlySet<string>) => ReadonlySet<string>)) =>
+    setEtatOuvertes((e) => ({ ...e, espace, ouvertes: typeof suite === 'function' ? suite(e.espace === espace ? e.ouvertes : departOuvertes()) : suite }));
 
-  // La navigation peut aussi venir d'ailleurs (recherche globale, lien
-  // interne, retour arrière) : la section suit alors la page, sinon le menu
-  // dirait le contraire de l'écran.
+  // La navigation peut aussi venir d'ailleurs (recherche globale, lien interne, retour arrière) : la section
+  // de la page s'ouvre alors, sinon le menu dirait le contraire de l'écran. Les autres ne bougent pas.
   const derniereSectionSuivie = useRef<string | null>(sectionDeLaPage?.id ?? null);
   if (sectionDeLaPage !== undefined && derniereSectionSuivie.current !== sectionDeLaPage.id) {
     derniereSectionSuivie.current = sectionDeLaPage.id;
-    if (sectionOuverte !== sectionDeLaPage.id) {
-      setSectionOuverte(sectionDeLaPage.id);
+    // Mise à jour fonctionnelle : une section arrivée dans le même rendu (droits lus plus tard) ne doit pas être écrasée.
+    const idPage = sectionDeLaPage.id;
+    if (!ouvertes.has(idPage)) {
+      setOuvertes((avant) => new Set([...avant, idPage]));
     }
   }
 
@@ -394,7 +332,7 @@ export function Sidebar({ collapsed, onToggleCollapse, pleineLargeur = false }: 
           </Link>
         ) : (
           <>
-            <Link to="/" className="flex items-center gap-2 px-1 py-0.5">
+            <Link to="/" className={cn('flex items-center gap-2 px-1 py-0.5', pleineLargeur && 'min-h-[44px]')}>
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-brand-600 to-brand-700 text-sm font-bold text-white shadow-sm">
                 A
               </span>
@@ -402,7 +340,7 @@ export function Sidebar({ collapsed, onToggleCollapse, pleineLargeur = false }: 
             </Link>
           </>
         )}
-        {deuxProduits && <SelecteurProduit espace={espace} reduit={collapsed} />}
+        {deuxProduits && <SelecteurProduit espace={espace} reduit={collapsed} tactile={pleineLargeur} />}
         {!collapsed && <WorkspaceSelector />}
       </div>
 
@@ -418,9 +356,15 @@ export function Sidebar({ collapsed, onToggleCollapse, pleineLargeur = false }: 
             compteursEnvoi={compteursEnvoi}
             feu={feu}
             identite={identite}
-            ouverte={sectionOuverte === section.id}
+            ouverte={ouvertes.has(section.id)}
+            tactile={pleineLargeur}
             onBasculer={() =>
-              setSectionOuverte((actuelle) => (actuelle === section.id ? null : section.id))
+              setOuvertes((avant) => {
+                const apres = new Set(avant);
+                if (apres.has(section.id)) apres.delete(section.id);
+                else apres.add(section.id);
+                return apres;
+              })
             }
           />
         ))}
@@ -456,6 +400,7 @@ function NavSectionBlock({
   feu,
   identite,
   ouverte,
+  tactile = false,
   onBasculer,
 }: {
   section: NavSection;
@@ -466,6 +411,8 @@ function NavSectionBlock({
   feu: FeuEnvois;
   identite: boolean;
   ouverte: boolean;
+  /** Dans le tiroir du téléphone : cibles d'au moins 44 px. */
+  tactile?: boolean;
   onBasculer: () => void;
 }) {
   // Barre réduite : il n'y a plus de titre sur lequel cliquer, et masquer les
@@ -503,7 +450,8 @@ function NavSectionBlock({
             aria-controls={idListe}
             className={cn(
               'flex w-full items-center gap-1 rounded-md px-2 py-1 text-[13px] font-semibold uppercase tracking-wide transition',
-              'text-sidebar-fg-muted hover:bg-white/10 hover:text-white',
+              tactile && 'min-h-[44px]',
+              section.produit === 'envoi' ? 'text-teal-300 hover:bg-white/10' : 'text-sidebar-fg-muted hover:bg-white/10 hover:text-white',
             )}
           >
             <ChevronRight
@@ -532,6 +480,7 @@ function NavSectionBlock({
                 }
                 feu={item.pointDeFeu === true ? feu : undefined}
                 identite={identite}
+                tactile={tactile}
               />
             </li>
           ))}
@@ -548,7 +497,9 @@ function SidebarNavLink({
   nombre,
   feu,
   identite = false,
+  tactile = false,
 }: {
+  tactile?: boolean;
   item: NavItem;
   collapsed: boolean;
   currentPath: string;
@@ -573,6 +524,7 @@ function SidebarNavLink({
       {...(item.dataTour ? { 'data-tour': item.dataTour } : {})}
       className={cn(
         'group flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-medium transition',
+        tactile && 'min-h-[44px]',
         active
           ? identite
             ? 'relative bg-produit-pale text-produit-fonce before:absolute before:inset-y-1 before:left-0 before:w-[3px] before:rounded-full before:bg-produit [&_[data-pastille-compteur]]:bg-produit'

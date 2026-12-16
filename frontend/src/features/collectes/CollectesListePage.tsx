@@ -161,7 +161,7 @@ export function CollectesListePage() {
   return (
     <div>
       <PageHeader
-        title="Collectes"
+        title="Collectes d’entreprises"
         subtitle="Vos collectes d’entreprises."
         badge={<LiveBadge label="En direct" refreshLabel="Mis à jour toutes les 10 secondes" />}
         actions={

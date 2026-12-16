@@ -8,7 +8,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Button, Modal } from '@/components/ui';
+import { Button, Modal, QueryErrorState } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { ChampSaisie } from './ChampSaisie';
@@ -55,6 +55,8 @@ export function AjoutRapideContact({ open, onClose }: { open: boolean; onClose: 
       return (await api.get<DoublonsReponse>(`/crm/contacts/doublons?${params.toString()}`)).data;
     },
   });
+  // « Aucun doublon » ne doit jamais être affirmé quand la recherche a échoué (V1-11).
+  const echecDoublons = assezPourChercher && doublons.error !== null && doublons.data === undefined;
   const propositions = assezPourChercher ? (doublons.data?.data ?? []) : [];
 
   const envoyer = useMutation({
@@ -137,6 +139,12 @@ export function AjoutRapideContact({ open, onClose }: { open: boolean; onClose: 
                 <li key={e}>{e}</li>
               ))}
             </ul>
+          </div>
+        ) : null}
+
+        {echecDoublons ? (
+          <div className="sm:col-span-2">
+            <QueryErrorState error={doublons.error} contexte="la recherche de doublons" onRetry={() => void doublons.refetch()} />
           </div>
         ) : null}
 

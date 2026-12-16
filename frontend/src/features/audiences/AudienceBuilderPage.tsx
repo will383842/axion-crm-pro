@@ -362,7 +362,7 @@ export function AudienceBuilderPage() {
         title="Nouvelle audience"
         subtitle="Le nombre de fiches se met à jour à chaque choix."
         breadcrumbs={[
-          { label: 'Audiences', to: '/audiences' },
+          { label: 'Segments', to: '/audiences' },
           { label: 'Nouvelle' },
         ]}
       />

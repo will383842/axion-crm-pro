@@ -1,3 +1,5 @@
+// Filet modifié : pourquoi — V1-30 : les entrées doublons / rattachements / propositions deviennent l'unique entrée « À traiter »
+// (/a-traiter) ; les onglets se filtrent par droit dans l'écran. Aucune assertion « ne voit pas » n'est retirée.
 /**
  * V1-29 — le menu se filtre par PERMISSION, pas par rôle. Un test par rôle.
  *
@@ -58,7 +60,7 @@ describe('V1-29 — le témoin de lecture du semeur', () => {
 describe('V1-29 — le menu par rôle', () => {
   it('propriétaire : tout, y compris Administration technique et Propositions à valider', () => {
     const a = adresses('owner');
-    for (const to of ['/users', '/audit-logs', '/console/propositions', '/admin/observability', '/llm/router', '/rgpd/requests', '/prospection-linkedin']) expect(a).toContain(to);
+    for (const to of ['/users', '/audit-logs', '/a-traiter', '/admin/observability', '/llm/router', '/rgpd/requests', '/prospection-linkedin']) expect(a).toContain(to);
     expect(menuDu('owner').some((s) => s.id === 'technique')).toBe(true);
   });
 
@@ -74,14 +76,14 @@ describe('V1-29 — le menu par rôle', () => {
 
   it('opérateur : travaille (entreprises, doublons, rattachements), ne voit ni Utilisateurs, ni Journal, ni technique', () => {
     const a = adresses('operator');
-    for (const to of ['/companies', '/doublons', '/console/arbitrage', '/collectes']) expect(a).toContain(to);
+    for (const to of ['/companies', '/a-traiter', '/collectes']) expect(a).toContain(to);
     for (const to of ['/users', '/audit-logs', '/admin/observability', '/llm/router', '/console/propositions', '/prospection-linkedin']) expect(a).not.toContain(to);
   });
 
   it('lecteur : ni Utilisateurs, ni Conformité, ni Journal, ni technique, ni rattachements à traiter', () => {
     const a = adresses('viewer');
     for (const to of ['/users', '/audit-logs', '/rgpd/requests', '/rgpd/effacements', '/rgpd/ai-act', '/console/arbitrage', '/console/propositions', '/admin/observability']) expect(a).not.toContain(to);
-    for (const to of ['/', '/companies', '/doublons', '/media', '/settings']) expect(a).toContain(to);
+    for (const to of ['/', '/companies', '/a-traiter', '/media', '/settings']) expect(a).toContain(to);
   });
 
   it.each(ROLES)('%s : aucune entrée visible ne demande un droit que le rôle n’a pas', (role) => {

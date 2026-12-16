@@ -66,3 +66,27 @@ describe('DM0-COL — /campaigns devient /collectes', () => {
     expect(r.params).toEqual({ collecteId: '42' });
   });
 });
+
+/**
+ * V1-30 — les anciennes adresses de « À traiter » mènent à l'onglet correspondant de `/a-traiter`.
+ * Même méthode : on joue le `beforeLoad` et on lit la redirection jetée.
+ */
+describe('V1-30 — les anciennes adresses de « À traiter » redirigent vers leur onglet', () => {
+  function versLOnglet(chemin: string) {
+    const r = redirection(chemin) as { to?: string; search?: Record<string, string> };
+    return { to: r.to, onglet: r.search?.onglet };
+  }
+
+  it.each([
+    ['/doublons', 'doublons'],
+    ['/rgpd/effacements', 'effacements'],
+    ['/console/arbitrage', 'arbitrage'],
+    ['/console/propositions', 'propositions'],
+  ])('%s mène à /a-traiter, onglet « %s »', (chemin, onglet) => {
+    expect(versLOnglet(chemin)).toEqual({ to: '/a-traiter', onglet });
+  });
+
+  it('la route /a-traiter existe', () => {
+    expect(ROUTES.some((r) => r.options?.path === '/a-traiter')).toBe(true);
+  });
+});

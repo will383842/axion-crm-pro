@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\EspaceProspection;
 use App\Crm\Insee\FamillesInsee;
 use App\Crm\Insee\ImportFamilles;
@@ -44,6 +45,8 @@ use Illuminate\Support\Facades\DB;
  */
 class CrmInseeImporterFamilles extends Command
 {
+    use JournaliseLaCommande;
+
     public const SIGNATURE = 'crm:insee:importer-familles';
 
     /** Fin de la fenêtre de lancement (19:00), heure de Paris. */

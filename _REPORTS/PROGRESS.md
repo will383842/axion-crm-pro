@@ -3,7 +3,7 @@
 # Axion CRM Pro — Sprint 1 → S12 Progress
 
 > Autopilot run started 2026-05-16. Mode `MOCK_MODE=true` par défaut.
-> Référence : `_PROMPTS/PROMPT_AUTOPILOT_SPRINT_1_TO_12.md`.
+> Référence : `_ARCHIVE/_PROMPTS/PROMPT_AUTOPILOT_SPRINT_1_TO_12.md`.
 
 ## Tableau de bord global
 

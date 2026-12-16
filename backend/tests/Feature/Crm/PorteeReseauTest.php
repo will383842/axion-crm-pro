@@ -34,7 +34,7 @@ test('une portée inconnue reste refusée', function () {
     $refus = false;
     DB::beginTransaction();
     try {
-        DB::statement("INSERT INTO opt_out (email_hash, scope) VALUES ('h-test-reseau', 'inconnue')");
+        DB::statement("INSERT INTO opt_out (email_hash, scope, source) VALUES ('h-test-reseau', 'inconnue', 'test')");
     } catch (Throwable) {
         $refus = true;
     }

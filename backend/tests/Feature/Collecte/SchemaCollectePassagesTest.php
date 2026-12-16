@@ -29,13 +29,20 @@ function cpassLigne(string $ws, array $plus = []): array
     return $plus + ['id' => (string) Str::uuid(), 'workspace_id' => $ws, 'systeme' => 'sites', 'mode' => 'essai', 'declencheur' => 'ecran'];
 }
 
+/** Insère des lignes de préparation avec le contexte d espace posé (RLS forcée : robuste si le propriétaire n est pas superuser). */
+function cpassInserer(string $ws, array $lignes): void
+{
+    WorkspaceContext::set($ws);
+    DB::table('collecte_passages')->insert($lignes);
+}
+
 /** Rend null (accepté, puis annulé) ou « SQLSTATE|message ». */
 function cpassCode(string $mode, string $ws, Closure $f): ?string
 {
     try {
         DB::transaction(function () use ($mode, $ws, $f) {
+            WorkspaceContext::set($ws);
             if ($mode === 'app') {
-                WorkspaceContext::set($ws);
                 DB::statement('SET LOCAL ROLE "' . str_replace('"', '""', (string) config('database.connections.pgsql_app.username')) . '"');
             }
             $f();
@@ -97,6 +104,8 @@ test('4 ajout légal et valeurs refusées (23514)', function () {
             ['mode' => 'autre'], ['moteur' => 'curl'], ['declencheur' => 'robot'], ['issue' => 'inconnue'], ['systeme' => 'Sites'],
             ['recette_version' => 0], ['fin_le' => '2000-01-01 00:00:00+00', 'debut_le' => '2001-01-01 00:00:00+00'],
             ['compteurs' => json_encode(['x' => 'a@exemple.test'])], ['compteurs' => json_encode(['x' => str_repeat('a', 5000)])],
+            ['compteurs' => json_encode([1, 2, 3])], ['compteurs' => json_encode('texte')], ['compteurs' => 'null'],
+            ['motif_arret' => 'refus de a@exemple.test'], ['motif_arret' => str_repeat('a', 301)],
         ];
         foreach ($mauvaises as $i => $plus) {
             expect(cpassEtat(cpassCode($mode, $ws, fn () => DB::table('collecte_passages')->insert(cpassLigne($ws, $plus)))))->toBe('23514', "{$mode} #{$i}");
@@ -111,9 +120,9 @@ test('5 un seul passage par double clic (23505), deux espaces distincts permis',
     foreach (CPASS_MODES as $mode) {
         $ws = cpassEspace();
         $ws2 = cpassEspace();
-        DB::table('collecte_passages')->insert(cpassLigne($ws, ['dedup_key' => 'double-clic-' . $mode]));
+        cpassInserer($ws, cpassLigne($ws, ['dedup_key' => 'double-clic-' . $mode]));
         expect(cpassEtat(cpassCode($mode, $ws, fn () => DB::table('collecte_passages')->insert(cpassLigne($ws, ['dedup_key' => 'double-clic-' . $mode])))))->toBe('23505');
-        DB::table('collecte_passages')->insert(cpassLigne($ws2, ['dedup_key' => 'double-clic-' . $mode]));
+        cpassInserer($ws2, cpassLigne($ws2, ['dedup_key' => 'double-clic-' . $mode]));
         expect(cpassCode($mode, $ws, fn () => DB::table('collecte_passages')->insert([cpassLigne($ws), cpassLigne($ws)])))->toBeNull('sans clé : plusieurs permis');
     }
 });
@@ -122,23 +131,24 @@ test('6 aucune purge possible : DELETE et TRUNCATE refusés, UPDATE de clôture 
     foreach (CPASS_MODES as $mode) {
         $ws = cpassEspace();
         $l = cpassLigne($ws);
-        DB::table('collecte_passages')->insert($l);
+        cpassInserer($ws, $l);
         expect(cpassCode($mode, $ws, fn () => DB::table('collecte_passages')->where('id', $l['id'])->update(['issue' => 'reussi', 'fin_le' => DB::raw("debut_le + interval '1 minute'")])))->toBeNull("{$mode} clôture");
         expect(cpassCode($mode, $ws, fn () => DB::table('collecte_passages')->where('id', $l['id'])->delete()))->not->toBeNull("{$mode} DELETE");
         expect(cpassCode($mode, $ws, fn () => DB::statement('TRUNCATE collecte_passages')))->not->toBeNull("{$mode} TRUNCATE");
+        WorkspaceContext::set($ws);
         expect(DB::table('collecte_passages')->where('id', $l['id'])->count())->toBe(1);
     }
     // Le propriétaire (superuser) est arrêté par le déclencheur, pas seulement par les droits.
     $ws = cpassEspace();
     $l = cpassLigne($ws);
-    DB::table('collecte_passages')->insert($l);
+    cpassInserer($ws, $l);
     expect(cpassCode('proprio', $ws, fn () => DB::table('collecte_passages')->where('id', $l['id'])->delete()))->toContain('jamais purgé');
 });
 
 test('7 RLS : un espace ne lit ni n écrit les passages d un autre', function () {
     $a = cpassEspace();
     $b = cpassEspace();
-    DB::table('collecte_passages')->insert(cpassLigne($a, ['dedup_key' => 'passage-espace-a']));
+    cpassInserer($a, [cpassLigne($a, ['dedup_key' => 'passage-espace-a'])]);
     $lu = null;
     $ecriture = cpassCode('app', $b, function () use (&$lu, $a) {
         $lu = DB::table('collecte_passages')->where('workspace_id', $a)->count();
@@ -150,6 +160,11 @@ test('7 RLS : un espace ne lit ni n écrit les passages d un autre', function ()
         $vu = DB::table('collecte_passages')->where('workspace_id', $a)->count();
     });
     expect($vu)->toBe(0);
+});
+
+test('8 bis lance_par : ON DELETE SET NULL (colonne facultative, la suppression d un utilisateur ne bloque pas le journal)', function () {
+    $r = DB::selectOne("SELECT confdeltype FROM pg_constraint WHERE conrelid = to_regclass('public.collecte_passages') AND contype = 'f' AND confrelid = to_regclass('public.users')");
+    expect($r)->not->toBeNull()->and($r->confdeltype)->toBe('n');
 });
 
 test('8 la migration est additive : aucun DROP ni DELETE, down() inerte', function () {

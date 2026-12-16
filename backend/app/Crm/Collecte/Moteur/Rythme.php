@@ -64,7 +64,7 @@ final class Rythme
     /**
      * Une requête au rythme du site. Rend la réponse du transport, ou un refus `arret:<motif>` sans requête.
      *
-     * @param  'html'|'json'|'xml'  $type
+     * @param  'html'|'json'|'xml'|'texte'  $type
      * @return array{code: int, corps: string, finale: string, refus: ?string, entetes: array<string, string>}
      */
     public function lire(Transport $t, string $url, string $type = 'html'): array

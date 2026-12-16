@@ -74,7 +74,7 @@ test('2 chaque route collecte porte une permission', function () {
             expect(collect($route->gatherMiddleware())->contains(fn ($m) => is_string($m) && str_starts_with($m, 'permission:')), $route->uri())->toBeTrue();
         }
     }
-    expect($vues)->toBe(8);
+    expect($vues)->toBe(9); // 8 (V1-42) + analyse (V1-43b)
 });
 
 test('3 viewer : lit la liste, les réglages, les passages et la dépense ; ne change rien', function () {

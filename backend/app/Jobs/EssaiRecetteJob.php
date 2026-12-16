@@ -168,7 +168,7 @@ class EssaiRecetteJob implements ShouldQueue
      * @param  \stdClass  $site  ligne `collecte_sites`
      * @return array<string, mixed>
      */
-    private static function reglagesDuRythme(\stdClass $site): array
+    public static function reglagesDuRythme(\stdClass $site): array
     {
         [$debut, $fin] = array_map('trim', explode('-', (string) ($site->plage_horaire ?? '00:00-24:00')) + [1 => '24:00']);
 

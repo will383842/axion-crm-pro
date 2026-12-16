@@ -9,8 +9,7 @@ import { PasswordResetPage } from '@/features/auth/PasswordResetPage';
 import { DashboardPage } from '@/features/dashboard/DashboardPage';
 import { CompaniesListPage } from '@/features/companies/CompaniesListPage';
 import { CompanyDetailPage } from '@/features/companies/CompanyDetailPage';
-import { validerRechercheEntreprises } from '@/features/companies/filtresUrl';
-import { RoumaniePage } from '@/features/international/RoumaniePage';
+import { validerRechercheEntreprises, type RechercheEntreprises } from '@/features/companies/filtresUrl';
 import { EvenementsPage } from '@/features/evenements/EvenementsPage';
 import { EvenementDetailPage } from '@/features/evenements/EvenementDetailPage';
 import { FederationsPage } from '@/features/federations/FederationsPage';
@@ -168,7 +167,15 @@ const companiesRoute = createRoute({
 });
 const companyDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/companies/$companyId', component: CompanyDetailPage });
 const contactsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/contacts', component: ContactsRoute });
-const roumanieRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/international/roumanie', component: RoumaniePage });
+// V1-28 : plus d'entrée « Roumanie » — le filtre Pays de la liste des entreprises la remplace.
+const roumanieRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: '/international/roumanie',
+  beforeLoad: () => {
+    // eslint-disable-next-line @typescript-eslint/only-throw-error
+    throw redirect({ to: '/companies', search: { pays: 'RO' } as unknown as RechercheEntreprises, replace: true });
+  },
+});
 // 03/10/2026 — `?onglet=relances` : la carte « Événements à relancer » de
 // l'accueil ouvre directement l'onglet « Relances à faire ».
 const evenementsRoute = createRoute({

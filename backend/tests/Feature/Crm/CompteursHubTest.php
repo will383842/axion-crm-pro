@@ -54,14 +54,14 @@ beforeEach(function () {
 
 function compteursUser(string $workspaceId, string $email = 'compteurs@example.invalid'): User
 {
-    $user = User::create([
+    $user = accorderLectureEspace(User::create([
         'id' => (string) Str::uuid(),
         'email' => $email,
         'name' => 'Opérateur',
         'password_hash' => Hash::make('PasswordTest12345!'),
         'current_workspace_id' => $workspaceId,
         'first_login_completed_at' => now(),
-    ]);
+    ]));
 
     DB::table('user_workspaces')->insertOrIgnore([
         'user_id' => $user->id,

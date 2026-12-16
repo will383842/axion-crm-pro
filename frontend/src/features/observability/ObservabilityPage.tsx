@@ -78,7 +78,7 @@ function SanteDuSysteme() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Santé du système"
+        title="État des serveurs du CRM"
         subtitle="Les traitements automatiques tournent-ils bien ? Quotas, archivages, erreurs."
       />
 

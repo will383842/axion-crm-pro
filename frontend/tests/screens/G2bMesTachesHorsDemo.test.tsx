@@ -120,6 +120,7 @@ describe('G2-B — menu', () => {
     const items = sectionsDeNavigation({ console_v2: true, universes: { business: true, vivier: false } }).flatMap((s) => s.items);
     const entree = items.find((i) => i.to === '/taches');
     expect(entree?.label).toBe('Mes tâches');
-    expect(items.find((i) => i.to === '/affaires')).toBeUndefined();
+    // V1-28 : « Affaires » rejoint le menu (même drapeau console_v2 que « Mes tâches »).
+    expect(items.find((i) => i.to === '/affaires')?.label).toBe('Affaires');
   });
 });

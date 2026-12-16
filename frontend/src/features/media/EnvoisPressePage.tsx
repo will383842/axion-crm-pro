@@ -83,7 +83,7 @@ export function EnvoisPressePage() {
   return (
     <div>
       <PageHeader
-        title="Communiqués envoyés"
+        title="Envois et retombées"
         subtitle="Ce qui est parti à la presse, à qui, et quand — envois, relances, réponses et retombées."
         actions={
           produits.envoi === "actif" ? (

@@ -17,14 +17,14 @@ function makeSearchUser(): User
         'name' => 'Search WS',
     ]);
 
-    return User::create([
+    return accorderLectureEspace(User::create([
         'id' => (string) Str::uuid(),
         'email' => 'srch' . Str::random(4) . '@test.local',
         'name' => 'Search',
         'password_hash' => Hash::make('SomePass!1234'),
         'current_workspace_id' => $workspace->id,
         'first_login_completed_at' => now(),
-    ]);
+    ]));
 }
 
 test('GET /search sans auth → 401', function () {

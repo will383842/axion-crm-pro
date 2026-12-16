@@ -74,7 +74,7 @@ function OngletRecette({ id, domaine }: { id: string; domaine: string }) {
   if (edition) return <RecetteEditeur id={id} domaine={domaine} courante={recette.data?.definition ?? null} peutRegler={droits.regler} onFini={() => setEdition(false)} />;
   return (
     <div className="space-y-4">
-      <Button variant="secondary" disabled={!droits.regler || recette.isLoading} onClick={() => setEdition(true)}>{recette.data ? 'Modifier la recette à l’écran' : 'Écrire la recette à l’écran'}</Button>
+      <Button variant="secondary" disabled={!droits.regler || recette.isLoading || recette.isError} onClick={() => setEdition(true)}>{recette.data ? 'Modifier la recette à l’écran' : 'Écrire la recette à l’écran'}</Button>
       {recette.error !== null && recette.data === undefined ? (
         <QueryErrorState error={recette.error} contexte="la recette" onRetry={() => void recette.refetch()} />
       ) : recette.isLoading ? <Chargement nom="la recette" /> : recette.data == null ? (

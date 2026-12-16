@@ -55,10 +55,22 @@ describe('V4-14 — écran', () => {
   });
 
   it('une erreur 422 du serveur affiche le chemin fautif', async () => {
-    await monter([], RECETTE, () => HttpResponse.json({ message: 'x', errors: { 'decouverte.depart': ['L’URL doit rester dans le domaine du site.'] } }, { status: 422 }));
+    await monter([], RECETTE, () => HttpResponse.json({ message: 'x', erreurs: { 'decouverte.depart': 'L’URL doit rester dans le domaine du site.' } }, { status: 422 }));
     await userEvent.click(await screen.findByRole('button', { name: 'Modifier la recette à l’écran' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Enregistrer une nouvelle version' }));
     expect(await screen.findByText(/decouverte\.depart/)).toBeInTheDocument();
+    expect(screen.getByText(/L’URL doit rester dans le domaine du site\./)).toBeInTheDocument();
+  });
+
+  it('lecture de la recette en échec : le bouton d’édition reste désactivé', async () => {
+    await renderScreen(<SiteDetailPage />, { path: '/collecte/sites/$siteId', url: `/collecte/sites/${ID}`, handlers: [
+      http.get(apiUrl('/auth/me'), () => HttpResponse.json({ permissions: ['companies.view', 'scraping.config'], roles: ['owner'] })),
+      http.get(apiUrl(`/collecte/sites/${ID}`), () => HttpResponse.json({ data: site })),
+      http.get(apiUrl(`/collecte/sites/${ID}/recette`), () => HttpResponse.json({ message: 'panne' }, { status: 500 })),
+    ] });
+    const b = await screen.findByRole('button', { name: /la recette à l’écran/ });
+    await waitFor(() => expect(screen.queryByText(/Chargement/)).not.toBeInTheDocument());
+    expect(b).toBeDisabled();
   });
 
   it('sans recette : « Écrire la recette à l’écran »', async () => {

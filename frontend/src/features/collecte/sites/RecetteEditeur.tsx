@@ -20,7 +20,7 @@ export function RecetteEditeur({ id, domaine, courante, peutRegler, onFini }: { 
       onFini();
     },
   });
-  const erreurs = (enregistrer.error as { response?: { data?: { errors?: Record<string, string[]> } } } | null)?.response?.data?.errors;
+  const erreurs = (enregistrer.error as { response?: { data?: { erreurs?: Record<string, string> } } } | null)?.response?.data?.erreurs;
   const pagine = f.mode === 'pagination' || f.mode === 'api_json';
   return (
     <form aria-label="Éditeur de recette" className="space-y-3" onSubmit={(e) => { e.preventDefault(); enregistrer.mutate(); }}>
@@ -74,7 +74,7 @@ export function RecetteEditeur({ id, domaine, courante, peutRegler, onFini }: { 
         </div>
         <label className="block text-sm">Seuil de casse (%)<Input type="number" value={f.seuil} onChange={(e) => maj({ seuil: e.target.value })} /></label>
       </fieldset>
-      {erreurs ? <ul role="alert" className="text-sm text-rose-700">{Object.entries(erreurs).map(([c, m]) => <li key={c}>{c} : {m.join(' ')}</li>)}</ul>
+      {erreurs ? <ul role="alert" className="text-sm text-rose-700">{Object.entries(erreurs).map(([c, m]) => <li key={c}>{c} : {m}</li>)}</ul>
         : enregistrer.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(enregistrer.error) ?? 'La recette n’a pas pu être enregistrée.'}</p> : null}
       <div className="flex gap-2">
         <Button type="submit" disabled={!peutRegler} loading={enregistrer.isPending}>Enregistrer une nouvelle version</Button>

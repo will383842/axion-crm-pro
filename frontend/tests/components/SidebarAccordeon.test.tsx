@@ -192,22 +192,24 @@ describe('Barre latérale — changement d’espace', () => {
     });
     client.setQueryData(['envoi', 'compteurs'], { reponses_a_traiter: 0, alertes_ouvertes: 0 });
     client.setQueryData(['envoi', 'etat'], { etat: 'actif', feu: 'vert', depuis: '2027-01-12T08:00:00+01:00', par: null, motif: null });
-    const arbre = (
+    // Un élément NEUF à chaque rendu : rendre deux fois la même référence ferait sauter le rendu à React, et le
+    // changement d'adresse (simulé par `cheminCourant`) ne serait jamais lu par la barre.
+    const arbre = () => (
       <QueryClientProvider client={client}>
         <Sidebar collapsed={false} onToggleCollapse={() => {}} />
       </QueryClientProvider>
     );
-    const { rerender } = render(arbre);
+    const { rerender } = render(arbre());
 
     await user.click(screen.getByRole('button', { name: /^Ma base$/ }));
     expect(estOuverte('Ma base')).toBe(false);
 
     cheminCourant = '/envoi/campagnes';
-    rerender(arbre);
+    rerender(arbre());
     expect(screen.queryByRole('button', { name: /^Ma base$/ })).toBeNull();
 
     cheminCourant = '/companies';
-    rerender(arbre);
+    rerender(arbre());
     expect(estOuverte('Ma base')).toBe(true);
     expect(estOuverte('Presse et réseaux')).toBe(true);
     expect(estOuverte('Administration technique')).toBe(false);

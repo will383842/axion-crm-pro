@@ -595,3 +595,14 @@ test('26 fusion dans une survivante opposée : les anciens téléphones de l his
         }))->toBeNull("{$mode} fusion dans opposée");
     }
 });
+
+test('27 opposition et changement de téléphone dans le même UPDATE : refusé (P0001), le nouveau numéro ne peut pas échapper au registre', function () {
+    foreach (CCO_MODES as $mode) {
+        [$ws, $site] = ccoEspaceSite();
+        $c = ccoCommercial($ws, $site, ['telephone' => '+33100000110']);
+        DB::table('commerciaux_collectes')->insert($c);
+        expect(ccoCode($mode, $ws, fn () => DB::table('commerciaux_collectes')->where('id', $c['id'])->update(['oppose_le' => now(), 'telephone' => '+33100000111'])))->toBe('P0001', $mode)
+            ->and(DB::table('commerciaux_collectes')->where('id', $c['id'])->value('oppose_le'))->toBeNull()
+            ->and(DB::table('commerciaux_collectes')->where('id', $c['id'])->value('telephone'))->toBe('+33100000110');
+    }
+});

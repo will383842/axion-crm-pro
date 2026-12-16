@@ -223,7 +223,7 @@ return new class extends Migration
                             OR (NEW.empreinte_page IS DISTINCT FROM OLD.empreinte_page AND NEW.empreinte_page IS NOT NULL) THEN
                             RAISE EXCEPTION 'commerciaux_collectes : ces colonnes ne peuvent que passer à NULL (effacement)';
                         END IF;
-                    ELSIF OLD.oppose_le IS NOT NULL THEN
+                    ELSIF OLD.oppose_le IS NOT NULL OR NEW.oppose_le IS NOT NULL THEN
                         -- Fiche opposée (non effacée) : données figées.
                         IF NEW.nom IS DISTINCT FROM OLD.nom OR NEW.telephone IS DISTINCT FROM OLD.telephone OR NEW.code_postal IS DISTINCT FROM OLD.code_postal
                             OR NEW.departement IS DISTINCT FROM OLD.departement OR NEW.region IS DISTINCT FROM OLD.region OR NEW.region_methode IS DISTINCT FROM OLD.region_methode

@@ -111,6 +111,9 @@ ecouteurs_ok() { # refuse tout listener autre que http 127.0.0.1:8000, IPv6 et t
   return 0
 }
 chk "API locale: seul listener http 127.0.0.1:8000" ecouteurs_ok "$D/kumomta/init.lua"
+# ENV-POOL-C : l'IP de sortie vient d'une table de sources, jamais d'un repli ; init.lua ne lit pas l'en-tete (retire en amont).
+chk "ENV-POOL-C: source inconnue = erreur, pas d'IP par defaut" bash -c "grep -Eq \"SOURCES\\[source_name\\] *\" '$D/kumomta/init.lua' && grep -Eq 'source de sortie inconnue' '$D/kumomta/init.lua'"
+nochk "ENV-POOL-C: init.lua ne lit pas X-Envoi-Source" grep -Eiq 'x-envoi-source[^ ]*\)|get_first_named_header' "$D/kumomta/init.lua"
 for v in "listen = \"${V6ANY}:8000\"," "listen = \"[${COL}${COL}1]:8000\"," "listen = \"${Z4}:8000\"," 'listen = "192.0.2.3:8000",' 'listen = "127.0.0.1:9000",'; do
   sed "s|^\( *\)listen = .*|\1$v|" "$D/kumomta/init.lua" >"$tmp.lua"; nochk "temoin: listener refuse ($v)" ecouteurs_ok "$tmp.lua"
 done

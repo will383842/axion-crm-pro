@@ -6,7 +6,8 @@ from email.utils import getaddresses
 from .config import Config, normaliser_domaine, verifier
 from .file_kumo import ErreurFile, FileKumo
 
-ENTETE_RETIRE = re.compile(rb"(?i)^(x-tenant|return-path)[ \t]*:")
+ENTETE_RETIRE = re.compile(rb"(?i)^(x-tenant|return-path|x-envoi-source)[ \t]*:")
+ENTETE_SOURCE = "x-envoi-source"   # ENV-POOL-C : choix de l'IP de sortie, contrôlé puis retiré avant le départ
 VERBES = frozenset({"EHLO", "HELO", "NOOP", "RSET", "QUIT", "STARTTLS", "AUTH", "MAIL", "RCPT", "DATA"})
 ADRESSE = re.compile(r"^<([^<>\s]+@[^<>\s@]+)>(\s.*)?$")
 EN_TETES_ACCUSE = frozenset({"disposition-notification-to", "return-receipt-to", "errors-to"})   # détournent les retours
@@ -15,7 +16,7 @@ AVANT_TLS = {"EHLO", "HELO", "NOOP", "QUIT", "STARTTLS", "RSET"}
 
 
 def retirer_x_tenant(message: bytes) -> bytes:
-    """Retire les en-têtes X-Tenant et Return-Path fournis par le client (lignes repliées comprises)."""
+    """Retire les en-têtes X-Tenant, Return-Path et X-Envoi-Source fournis par le client (lignes repliées comprises)."""
     tete, sep, corps = message.partition(b"\r\n\r\n")
     sortie, saute = [], False
     for l in tete.split(b"\r\n"):
@@ -260,9 +261,10 @@ class Session:
         refus = self._controle_entetes(msg)
         if refus:
             return [refus], None
+        source = next((v.strip().lower() for n, v in entetes(msg) if n == ENTETE_SOURCE), None)   # unique si la table est posée
         msg = retirer_x_tenant(msg)
         try:
-            self.file.deposer(self.cfg.comptes[self.authc]["espace"], mf, rcpt, msg)
+            self.file.deposer(self.cfg.comptes[self.authc]["espace"], mf, rcpt, msg, source)
         except ErreurFile:
             return ["451 4.3.0 file indisponible"], None
         return ["250 2.0.0 en file"], None
@@ -280,6 +282,17 @@ class Session:
             return "550 5.7.1 en-tete From exige"
         if len(froms) > 1:
             return "550 5.7.1 plusieurs en-tetes From"
+        sources = [v for n, v in ent if n == ENTETE_SOURCE]
+        if not self.cfg.sources:                          # mode historique (une seule IP) : rien à choisir ; l'en-tête est quand même retiré
+            return self._controle_adresses(ent, froms)
+        if len(sources) != 1:
+            return "550 5.7.1 un seul en-tete X-Envoi-Source exige"
+        dom_from = adresses(froms[0])
+        if not dom_from or not all(self.cfg.source_autorisee(d, sources[0]) for d in dom_from):
+            return "550 5.7.1 source non autorisee pour ce domaine"
+        return self._controle_adresses(ent, froms)
+
+    def _controle_adresses(self, ent, froms) -> str | None:
         autorises = self.cfg.domaines_registre(self.cfg.comptes[self.authc]["espace"])
         for n, v in ent:
             if n not in EN_TETES_ADRESSES:

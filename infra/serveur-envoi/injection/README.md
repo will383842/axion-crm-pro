@@ -35,3 +35,8 @@ Tests : `cd infra/serveur-envoi/injection && python3 -m unittest discover -s tes
 - Tout refus qui coupe la session (pipelining après STARTTLS, client qui ne lit pas, durée maximale, trop de connexions, fin de ligne invalide) finit par `transport.abort()` après l'écriture de la réponse ; seul `QUIT` ferme proprement.
 - En-têtes `Disposition-Notification-To`, `Return-Receipt-To`, `Errors-To` : refus 550 (ils détourneraient accusés et retours). L'en-tête `From` est EXIGÉ (550 sinon).
 - Une IPv6 « mappée » sur IPv4 (préfixe ffff, 96 bits) vaut son IPv4 : adresse du pair, `ips_autorisees` et `ip_ecoute`, règle anti-joker comprise (le réseau mappé qui couvre tout l'IPv4 est refusé comme un réseau IPv4 complet).
+
+## ENV-POOL-C (source d'envoi)
+- En-tête `X-Envoi-Source: <nom de la source>` = IP de sortie voulue. Contrôlé quand `sources` (config : `{domaine: [sources]}`) est posé : exactement un en-tête, et la source doit être autorisée pour CHAQUE domaine du From, sinon 550 (domaine absent de la table = aucune source).
+- L'en-tête est RETIRÉ (lignes repliées, casse libre ; le corps n'est pas touché) avant le dépôt ; le nom part en meta (`source`) puis en `tenant` KumoMTA, et `kumomta/init.lua` en tire le pool d'IP. Source inconnue de `init.lua` : pas de pool, le message ne part pas.
+- Sans `sources` (mode historique, une seule IP) : rien n'est exigé, l'en-tête éventuel est quand même retiré. En production à plusieurs IP, `sources` DOIT être posé.

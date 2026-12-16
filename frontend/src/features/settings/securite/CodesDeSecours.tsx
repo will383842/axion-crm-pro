@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Card, CardEyebrow, CardHeader, CardTitle, Button } from '@/components/ui';
+import { Card, CardEyebrow, CardHeader, CardTitle, Button, QueryErrorState } from '@/components/ui';
 import { api } from '@/lib/api';
 import { DemandeCode, messageCode } from './DemandeCode';
 
@@ -25,6 +25,11 @@ export function CodesDeSecours() {
         Ils permettent d’entrer si vous n’avez plus accès à votre boîte e-mail. Chacun ne sert qu’une fois.
         {etat.data ? ` Il vous en reste ${etat.data.restants}.` : ''}
       </p>
+      {etat.error !== null && etat.data === undefined ? (
+        <div className="mb-4">
+          <QueryErrorState error={etat.error} contexte="le nombre de codes de secours" onRetry={() => void etat.refetch()} />
+        </div>
+      ) : null}
       {codes !== null ? (
         <ul className="mb-4 grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-3">
           {codes.map((c) => (

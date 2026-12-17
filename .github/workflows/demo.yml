@@ -91,9 +91,30 @@ jobs:
           path: frontend/dist-demo/
           retention-days: 7
           if-no-files-found: error
+      - name: Cache des navigateurs Playwright (audit vitesse 2026-12-17)
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          # La version de Playwright est figée par le lockfile : même lockfile = même navigateur.
+          key: ms-playwright-${{ runner.os }}-${{ hashFiles('frontend/pnpm-lock.yaml') }}
       - name: Navigateur Chromium pour Playwright
         working-directory: frontend
-        run: pnpm exec playwright install --with-deps chromium
+        # Audit vitesse 2026-12-17 — flake d'infra mesuré : `apt-get update` rendait
+        # « packages.microsoft.com … is no longer signed » (exit 100), dépôt tiers
+        # préinstallé sur le runner et inutile ici. On le retire, on sépare les
+        # dépendances système (apt) du navigateur (en cache ci-dessus), et on rejoue
+        # 3 fois. Un vrai défaut échoue 3 fois et reste rouge.
+        run: |
+          set -uo pipefail
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          for essai in 1 2 3; do
+            if pnpm exec playwright install-deps chromium && pnpm exec playwright install chromium; then
+              exit 0
+            fi
+            echo "::warning::installation Playwright en échec (tentative $essai/3)"
+            sleep $((essai * 15))
+          done
+          exit 1
       - name: E2E de démo (BLOQUANT)
         working-directory: frontend
         # Rapporteurs pris dans la configuration (liste + html dans

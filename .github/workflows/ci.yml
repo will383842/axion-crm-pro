@@ -616,6 +616,91 @@ jobs:
           exit "$code"
 
   # ═══════════════════════════════════════════════════════════════════════════
+  # AUDIT VITESSE (2026-12-17) — RETOUR PHP RAPIDE POUR LES BROUILLONS.
+  #
+  # Mesure (300 derniers runs de ce workflow) : 23 runs « prêts », sur 13
+  # branches, ont rougi sur PHPStan (17) ou Pint (6) — des erreurs découvertes
+  # SEULEMENT au passage « prêt pour relecture », car le brouillon ne joue rien.
+  # Chacune coûte un correctif poussé puis un run complet rejoué (~12 min).
+  #
+  # Ce job ne tourne QUE sur un brouillon, dure ~1,5 min (pas de Postgres, pas
+  # de Pest) et n'est PAS un contrôle exigé : aucun job ne l'attend (`needs`),
+  # le verdict n'en dépend pas, les 4 contrôles exigés sont inchangés. Au
+  # passage « prêt », c'est la part 1 de `backend` qui rejoue PHPStan et Pint
+  # (BLOQUANTS). Retour arrière : supprimer ce job.
+  # Garde : backend/tests/Unit/CiVitesseCorrectifsSursTest.php
+  # ═══════════════════════════════════════════════════════════════════════════
+  qualite-php-brouillon:
+    name: Brouillon — PHPStan + Pint rapides (informatif)
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft == true }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10  # F38-008 — plafond anti-gel (PHPStan ≈ 50 s mesuré dans la part 1)
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Base de comparaison du contrôle Pint (fichiers modifiés seulement).
+          fetch-depth: 0
+
+      - name: Setup PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo, pdo_pgsql, redis, intl, mbstring, bcmath, zip
+          coverage: none
+          tools: composer:v2
+
+      - name: Cache composer
+        uses: actions/cache@v6
+        with:
+          path: backend/vendor
+          key: composer-${{ hashFiles('backend/composer.lock') }}
+
+      - name: Préparer l'arborescence Laravel inscriptible
+        run: |
+          set -euo pipefail
+          mkdir -p backend/bootstrap/cache \
+                   backend/storage/app/private \
+                   backend/storage/framework/cache/data \
+                   backend/storage/framework/sessions \
+                   backend/storage/framework/testing \
+                   backend/storage/framework/views \
+                   backend/storage/logs
+          cp .env.example backend/.env
+
+      - name: Install
+        working-directory: backend
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: PHPStan niveau 8 (même commande que la part 1)
+        working-directory: backend
+        run: composer analyse
+
+      - name: Pint — fichiers PHP modifiés (même contrôle que la part 1)
+        # Lancé même si PHPStan est rouge : un seul run donne les deux listes.
+        if: ${{ !cancelled() }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          base="${BASE_SHA:-}"
+          if [ -z "$base" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            base="$(git merge-base origin/main HEAD 2>/dev/null || true)"
+          fi
+          if [ -z "$base" ]; then
+            echo "Aucune base de comparaison disponible — rien à contrôler."
+            exit 0
+          fi
+          mapfile -t files < <(git diff --name-only --diff-filter=ACMR "$base"...HEAD -- ':(glob)backend/**/*.php' | sed 's|^backend/||')
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "Aucun fichier PHP modifié — contrôle Pint sans objet."
+            exit 0
+          fi
+          printf 'Fichiers contrôlés (%d) :\n' "${#files[@]}"
+          printf '  - %s\n' "${files[@]}"
+          cd backend
+          ./vendor/bin/pint --test "${files[@]}"
+
+  # ═══════════════════════════════════════════════════════════════════════════
   # BACKEND EN 2 PARTS + VERDICT.
   #
   # `backend` est une MATRICE de 2 parts (la suite Pest durait ~9 min en un seul

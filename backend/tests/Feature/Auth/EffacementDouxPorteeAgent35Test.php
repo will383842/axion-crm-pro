@@ -415,8 +415,14 @@ test('B10-016-PORTEE PLAFOND — les lectures DB::table aveugles a deleted_at n 
         // la référence, l'`external_ref` encore porté par une absorbée — toutes
         // DOIVENT voir la corbeille (une absorbée y est, et garde ses clés).
         // 33 -> 35 : G4-ENVOI : une opposition survit à la corbeille, ces deux lectures ignorent deleted_at volontairement
-        'companies' => 35,
-        'contacts' => 34,
+        // Filet modifié : pourquoi — V3-06 : companies 35 -> 37 et contacts 34 -> 37, APRÈS examen.
+        // `DeclarationApporteurIngest` lit `companies` (SIRET puis SIREN) et `contacts` (provenance, e-mail,
+        // empreinte de nom) SANS filtrer la corbeille, volontairement : une fiche ou une personne à la corbeille
+        // doit être RETROUVÉE pour n'être ni recréée en double ni restaurée (le code renvoie
+        // `fiche_a_la_corbeille` / `contact_a_la_corbeille`). Même raison que `DossierClientIngest` ci-dessus.
+        // Les lectures de `workspaces` du contrôleur, elles, filtrent `deleted_at` : plafond inchangé.
+        'companies' => 37,
+        'contacts' => 37,
         'email_audiences' => 0,
         'health_practitioners' => 2,
         'journalists' => 1,
@@ -483,7 +489,8 @@ test('B10-016-PORTEE PLAFOND — les lectures DB::table aveugles a deleted_at n 
     // 104 -> 108 le 2026-10-25 : les quatre lectures `companies` de la
     // relecture #341 (plafond ci-dessus).
     // 108 -> 110 : G4-ENVOI : une opposition survit à la corbeille, ces deux lectures ignorent deleted_at volontairement
-    expect(count($aveugles))->toBeLessThanOrEqual(110);
+    // 110 -> 115 : V3-06, les deux lectures `companies` et les trois lectures `contacts` ci-dessus.
+    expect(count($aveugles))->toBeLessThanOrEqual(115);
 });
 
 /**

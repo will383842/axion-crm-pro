@@ -120,3 +120,26 @@ it('documente PASSERELLE_KUMO_URL en marqueur dans RUNBOOK.md, sans vraie valeur
     expect($texte)->toContain('PASSERELLE_KUMO_URL=<')
         ->and(preg_match('/PASSERELLE_KUMO_URL=(?!<)\S/', $texte))->toBe(0);
 });
+
+// ENV-JOURJ-N : procédure pour 12 domaines et 3 IP, en lot, avec un modèle de tableau de suivi (sans valeur réelle).
+it('couvre 12 domaines et 3 IP avec les commandes en lot et le tableau de suivi', function () {
+    $texte = (string) file_get_contents(x9Racine() . '/docs/envoi/JOUR-J.md');
+
+    foreach (range(1, 12) as $n) {
+        expect(preg_match_all("/^<DOMAINE_ENVOI_{$n}> <IP_ENVOI_[123]>$/m", $texte))->toBe(1, "paire du domaine {$n}")
+            ->and(substr_count($texte, "| {$n} | `<DOMAINE_ENVOI_{$n}>`"))->toBe(1, "ligne de suivi du domaine {$n}");
+    }
+    foreach (['envoi:ip-inventaire', 'envoi:domaine-ip', 'envoi:domaine-adaptateur', '## Commandes en lot', '## Tableau de suivi'] as $morceau) {
+        expect($texte)->toContain($morceau);
+    }
+    expect(array_keys(Artisan::all()))->toContain('envoi:ip-inventaire', 'envoi:domaine-ip', 'envoi:domaine-adaptateur');
+});
+
+it('ne met dans JOUR-J.md aucune IP hors documentation', function () {
+    $texte = (string) file_get_contents(x9Racine() . '/docs/envoi/JOUR-J.md');
+
+    preg_match_all('/\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/', $texte, $ips);
+    foreach ($ips[0] as $ip) {
+        expect(str_starts_with($ip, '192.0.2.') || str_starts_with($ip, '198.51.100.') || $ip === '127.0.0.1')->toBeTrue("IP hors RFC 5737 (hors boucle locale) : {$ip}");
+    }
+});

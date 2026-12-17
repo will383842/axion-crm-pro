@@ -46,10 +46,27 @@ class TwoFactorService
     }
 
     /**
-     * @return array{secret: string, qr_url: string}
+     * Durcissement de l'enrôlement : une 2FA déjà active ne se remplace qu'après
+     * franchissement du second facteur dans la session courante.
+     *
+     * @throws ReenrolementRefuse
      */
-    public function startEnrolment(User $user): array
+    private function exigerEnrolementPermis(User $user, bool $secondFacteurFranchi): void
     {
+        if ($user->totp_enabled_at !== null && ! $secondFacteurFranchi) {
+            throw new ReenrolementRefuse('La double authentification est déjà active.');
+        }
+    }
+
+    /**
+     * @return array{secret: string, qr_url: string}
+     *
+     * @throws ReenrolementRefuse
+     */
+    public function startEnrolment(User $user, bool $secondFacteurFranchi = false): array
+    {
+        $this->exigerEnrolementPermis($user, $secondFacteurFranchi);
+
         $secret = $this->g2fa->generateSecretKey();
         $user->totp_secret = $secret;
         $user->save();
@@ -66,9 +83,13 @@ class TwoFactorService
 
     /**
      * @return list<string> codes de secours, à montrer une seule fois puis perdus
+     *
+     * @throws ReenrolementRefuse
      */
-    public function confirmEnrolment(User $user, string $oneTimeCode): array
+    public function confirmEnrolment(User $user, string $oneTimeCode, bool $secondFacteurFranchi = false): array
     {
+        $this->exigerEnrolementPermis($user, $secondFacteurFranchi);
+
         $secret = $user->totp_secret;
         if (! $secret) {
             throw ValidationException::withMessages(['code' => "L'enrôlement 2FA n'a pas été commencé."]);

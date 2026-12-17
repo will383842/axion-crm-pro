@@ -303,6 +303,7 @@ export const TYPES_MEDIA = [
   { code: "web", libelle: "Presse en ligne" },
   { code: "blog", libelle: "Blog" },
   { code: "production", libelle: "Production audiovisuelle" },
+  { code: "podcast", libelle: "Podcast" },
 ] as const satisfies readonly EntreeReferentiel[];
 
 export type CleTypeMedia = (typeof TYPES_MEDIA)[number]['code'];

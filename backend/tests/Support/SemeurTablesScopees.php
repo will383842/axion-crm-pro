@@ -52,7 +52,7 @@ final class SemeurTablesScopees
      *
      * @var list<string>
      */
-    public const APPEND_SEUL_AVEC_FK = ['envoi_injections_smtp', 'envoi_boites', 'envoi_oppositions', 'envoi_liens_desinscription', 'envoi_evenements', 'envoi_rattachements', 'envoi_reponses', 'envoi_reponses_classements', 'envoi_echecs_releve', 'envoi_messages_envoyes', 'envoi_chauffe_jours', 'envoi_pauses', 'envoi_inscriptions_evenements', 'envoi_feu_vert_preuves', 'envoi_temoins_journees', 'envoi_campagnes', 'envoi_campagnes_journal', 'envoi_campagne_codes', 'envoi_modeles', 'envoi_modele_versions', 'envoi_reputation_constats', 'envoi_temoins_acces', 'envoi_oppositions_registre', 'envoi_oppositions_linkedin', 'pl_prospects', 'pl_journal', 'pl_plafonds', 'pl_arret', 'collecte_sites', 'collecte_recettes', 'collecte_sites_journal', 'collecte_passages', 'commerciaux_collectes', 'commerciaux_collectes_sources', 'commerciaux_collectes_oppositions', 'commerciaux_collectes_oppositions_canaux', 'commerciaux_collectes_bases', 'commerciaux_collectes_historique', 'reseau_apporteurs', 'envoi_regles_alerte', 'envoi_alertes_reglees', 'envoi_identite_versions', 'envoi_tentatives', 'envoi_domaines_rappels_dmarc', 'envoi_sequences_gestes', 'envoi_essais_blanc', 'envoi_feu_vert_decisions', 'envoi_injections_locales', 'envoi_oppositions_imports', 'envoi_campagnes_materialisations', 'envoi_boites_acces_imap', 'envoi_retraits_demandes', 'envoi_kumo_injections', 'envoi_kumo_etat', 'envoi_kumo_5xx', 'envoi_ips',
+    public const APPEND_SEUL_AVEC_FK = ['envoi_injections_smtp', 'envoi_boites', 'envoi_oppositions', 'envoi_liens_desinscription', 'envoi_evenements', 'envoi_rattachements', 'envoi_reponses', 'envoi_reponses_classements', 'envoi_echecs_releve', 'envoi_messages_envoyes', 'envoi_chauffe_jours', 'envoi_pauses', 'envoi_inscriptions_evenements', 'envoi_feu_vert_preuves', 'envoi_temoins_journees', 'envoi_campagnes', 'envoi_campagnes_journal', 'envoi_campagne_codes', 'envoi_modeles', 'envoi_modele_versions', 'envoi_reputation_constats', 'envoi_temoins_acces', 'envoi_oppositions_registre', 'envoi_oppositions_linkedin', 'pl_prospects', 'pl_journal', 'pl_plafonds', 'pl_arret', 'collecte_sites', 'collecte_recettes', 'collecte_sites_journal', 'collecte_passages', 'commerciaux_collectes', 'commerciaux_collectes_sources', 'commerciaux_collectes_oppositions', 'commerciaux_collectes_oppositions_canaux', 'commerciaux_collectes_bases', 'commerciaux_collectes_historique', 'reseau_apporteurs', 'envoi_regles_alerte', 'envoi_alertes_reglees', 'envoi_identite_versions', 'envoi_tentatives', 'envoi_domaines_rappels_dmarc', 'envoi_sequences_gestes', 'envoi_essais_blanc', 'envoi_feu_vert_decisions', 'envoi_injections_locales', 'envoi_oppositions_imports', 'envoi_campagnes_materialisations', 'envoi_boites_acces_imap', 'envoi_retraits_demandes', 'envoi_kumo_injections', 'envoi_kumo_etat', 'envoi_kumo_5xx', 'envoi_ips', 'envoi_pools', 'envoi_pool_membres', 'envoi_affectations',
         'envoi_attestations_serveur_reel',
         'envoi_boites_codes_ajout',
     ];
@@ -279,6 +279,10 @@ final class SemeurTablesScopees
         'envoi_boites_acces_imap',
         // FINI-M0B : codes d'ajout de boîte (ajout seul + FK workspaces et users : APPEND_SEUL_AVEC_FK).
         'envoi_boites_codes_ajout',
+        // ENV-POOL-A : pool d'envoi (ajout seul + FK workspaces) ; APRÈS envoi_ips, envoi_domaines, envoi_boites et envoi_inscriptions.
+        'envoi_pools',
+        'envoi_pool_membres',
+        'envoi_affectations',
         'envoi_injections_smtp',
         'envoi_controles_dns',
         // Envoi P0 L6 : retours IMAP (ajout seul + FK workspaces : APPEND_SEUL_AVEC_FK) et curseurs.
@@ -1158,6 +1162,25 @@ final class SemeurTablesScopees
             'empreinte' => 'zz',
             'demande_empreinte' => 'zz',
             'expire_le' => '2099-01-01 00:00:00+00',
+        ]);
+        $poolId = (string) Str::uuid();
+        $poolIpId = (string) Str::uuid();
+        $inserer('envoi_ips', ['id' => $poolIpId, 'ref' => '192.0.2.2', 'flux' => 'prospection', 'auteur' => 'zz']);
+        $inserer('envoi_pools', ['id' => $poolId, 'nom' => 'zz-pool', 'flux' => 'prospection', 'auteur' => 'zz']);
+        // Triplet cohérent (triggers ENV-POOL-A) : domaine et IP du flux du pool, boîte @domaine, tous trois membres.
+        $poolDomaine = 'zz-pool.example.invalid';
+        $poolBoiteId = (string) Str::uuid();
+        $inserer('envoi_domaines', ['nom' => $poolDomaine, 'achete_le' => '2026-01-01', 'flux' => 'prospection']);
+        $inserer('envoi_boites', [
+            'id' => $poolBoiteId, 'adresse' => 'zz-' . $marque . '@' . $poolDomaine, 'hote' => 'smtp.exemple.test', 'port' => 587,
+            'chiffrement' => 'starttls', 'identifiants_chiffres' => 'zz-chiffre',
+        ]);
+        $inserer('envoi_pool_membres', ['id' => (string) Str::uuid(), 'pool_id' => $poolId, 'type' => 'ip', 'ip_id' => $poolIpId, 'auteur' => 'zz']);
+        $inserer('envoi_pool_membres', ['id' => (string) Str::uuid(), 'pool_id' => $poolId, 'type' => 'domaine', 'domaine_nom' => $poolDomaine, 'auteur' => 'zz']);
+        $inserer('envoi_pool_membres', ['id' => (string) Str::uuid(), 'pool_id' => $poolId, 'type' => 'boite', 'boite_id' => $poolBoiteId, 'auteur' => 'zz']);
+        $inserer('envoi_affectations', [
+            'id' => (string) Str::uuid(), 'inscription_id' => $inscription, 'pool_id' => $poolId, 'ip_id' => $poolIpId,
+            'domaine_nom' => $poolDomaine, 'boite_id' => $poolBoiteId, 'auteur' => 'zz',
         ]);
         $idInjection = (string) Str::uuid();
         $inserer('envoi_injections_smtp', [

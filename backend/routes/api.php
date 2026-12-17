@@ -53,6 +53,7 @@ use App\Http\Controllers\Api\ObservabilityController;
 use App\Http\Controllers\Api\Phase2\ColdEmailController;
 use App\Http\Controllers\Api\Phase2\LinkedInController;
 use App\Http\Controllers\Api\PresseEnvoisController;
+use App\Http\Controllers\Api\ProspectsSegmentsController;
 use App\Http\Controllers\Api\ProxyProvidersController;
 use App\Http\Controllers\Api\ReferentielsGeoController;
 use App\Http\Controllers\Api\RgpdRequestsController;
@@ -189,6 +190,9 @@ Route::prefix('v1')->group(function () {
         Route::get('/collecte/sites/{site}/recette', [CollecteRecettesController::class, 'courante'])->whereUuid('site')->middleware('permission:companies.view');
         Route::get('/collecte/sites/{site}/recettes', [CollecteRecettesController::class, 'versions'])->whereUuid('site')->middleware('permission:companies.view');
         Route::post('/collecte/sites/{site}/recettes', [CollecteRecettesController::class, 'importer'])->whereUuid('site')->middleware(['throttle:scraper-launch', 'permission:scraping.config']);
+        // V2-14 — segments de contacts par canal (E-16) : aperçu et création, `companies.update`, aucune action d'envoi.
+        Route::post('/prospects-segments/apercu', [ProspectsSegmentsController::class, 'apercu'])->middleware(['permission:companies.update', 'throttle:60,1']);
+        Route::post('/prospects-segments', [ProspectsSegmentsController::class, 'creer'])->middleware(['permission:companies.update', 'throttle:30,1']);
 
         // Workspace + users
         Route::get('/workspace', [WorkspaceController::class, 'show']);

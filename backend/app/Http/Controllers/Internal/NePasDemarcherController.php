@@ -53,7 +53,7 @@ class NePasDemarcherController extends ApiController
         }
 
         $slug = (string) config('crm.ingest.business_workspace', 'axion-ia');
-        $espace = DB::table('workspaces')->where('slug', $slug)->value('id');
+        $espace = DB::table('workspaces')->whereNull('deleted_at')->where('slug', $slug)->value('id');
         if ($espace === null) {
             return response()->json(['error' => 'workspace_introuvable'], 503);
         }

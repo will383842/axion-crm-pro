@@ -20,7 +20,8 @@ import {
   type RotationAcces,
   type ReperesSante,
 } from '../../donnees/crm/technique';
-import { maintenant } from '../../horloge';
+import { decalage, maintenant } from '../../horloge';
+import type { PassageJournal, SystemeCollecte } from '@/features/collecte/types';
 import { api, delai, erreur, paginer, repondreEtatForce } from '../../outils';
 
 /** Branche la zone `technique` sur `demoDb` (une seule fois ; les gestes de session sont rejoués). */
@@ -176,4 +177,31 @@ export const handlers: HttpHandler[] = [
     if (force) return force;
     return HttpResponse.json({ data: registre().tous() });
   }),
+
+  // ── Collecte (V1-27) : systèmes du registre et leurs passages (données inventées) ──
+  http.get(api('/collecte/systemes'), async ({ request }) => {
+    await delai();
+    const force = await repondreEtatForce(request, { data: [], menu: { systemes: 0, en_marche: 0, anomalies: 0, fermes: 0 } });
+    if (force) return force;
+    return HttpResponse.json({ data: SYSTEMES_DEMO(), menu: { systemes: 4, en_marche: 1, anomalies: 1, fermes: 1 } });
+  }),
+  http.get(api('/collecte/systemes/:cle/passages'), async ({ params }) => {
+    await delai();
+    const cle = String(params['cle']);
+    if (!SYSTEMES_DEMO().some((x) => x.cle === cle)) return erreur(404, 'systeme_inconnu', 'Système de collecte inconnu.');
+    const passagesDemo: PassageJournal[] =
+      cle === 'signaux'
+        ? [{ id: 'demo-passage-1', mode: 'essai', moteur: 'http', declencheur: 'planifie', debut_le: decalage({ heures: -10 }), fin_le: decalage({ heures: -10, minutes: 5 }), issue: 'reussi', compteurs: { pages_lues: 12 }, motif_arret: null }]
+        : [];
+    return HttpResponse.json({ data: passagesDemo });
+  }),
 ];
+
+function SYSTEMES_DEMO(): SystemeCollecte[] {
+  return [
+    { cle: 'signaux', libelle: 'Signaux (balayage de nuit)', executeur: 'laravel', etat: 'en_marche', dernier_contact: decalage({ minutes: -3 }), version: '1.0.0', ferme_par_drapeau: false, anomalie: false, dernier_passage: { debut_le: decalage({ heures: -10 }), fin_le: decalage({ heures: -10, minutes: 5 }), issue: 'reussi', mode: 'essai' }, prochain_passage: decalage({ heures: 14 }) },
+    { cle: 'presse', libelle: 'Presse et médias', executeur: 'laravel', etat: 'arrete', dernier_contact: decalage({ jours: -2 }), version: null, ferme_par_drapeau: false, anomalie: true, dernier_passage: { debut_le: decalage({ jours: -2 }), fin_le: decalage({ jours: -2, minutes: 1 }), issue: 'echec', mode: 'essai' }, prochain_passage: decalage({ heures: 20 }) },
+    { cle: 'google_places', libelle: 'Google Places (reprise)', executeur: 'laravel', etat: 'arrete', dernier_contact: null, version: null, ferme_par_drapeau: true, anomalie: false, dernier_passage: null, prochain_passage: null },
+    { cle: 'navigateur', libelle: 'Exécuteur navigateur (Playwright)', executeur: 'navigateur', etat: 'arrete', dernier_contact: null, version: null, ferme_par_drapeau: false, anomalie: false, dernier_passage: null, prochain_passage: null },
+  ];
+}

@@ -30,6 +30,7 @@ const V110_PUBLIQUES = [
     'POST api/v1/auth/password/reset' => 'Le jeton de réinitialisation EST la preuve.',
     // Jeton à usage unique dans l'URL.
     'GET api/v1/rgpd/export/{token}' => 'Export RGPD remis par lien à jeton, throttle + délai SQL.',
+    'GET notice-collecte' => 'Notice d information RGPD (art. 14) des personnes collectées : page publique, sans session, aucune donnée de compte.',
     'GET desinscription/{jeton}' => 'Désinscription d un destinataire, qui n a pas de compte : jeton signé.',
     'POST desinscription/{jeton}' => 'Confirmation de la même désinscription : même jeton signé.',
     // Canaux machine à machine : signature vérifiée dans le contrôleur ou le middleware.

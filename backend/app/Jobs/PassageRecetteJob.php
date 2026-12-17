@@ -1,0 +1,298 @@
+<?php
+
+namespace App\Jobs;
+
+use App\Crm\Collecte\AlertesCollecte;
+use App\Crm\Collecte\IngestionCommerciauxCollectes;
+use App\Crm\Collecte\Moteur\Decouverte;
+use App\Crm\Collecte\Moteur\Extraction;
+use App\Crm\Collecte\Moteur\LecturesDuJour;
+use App\Crm\Collecte\Moteur\NormaliseFiche;
+use App\Crm\Collecte\Moteur\Rythme;
+use App\Crm\Collecte\Moteur\Transport;
+use App\Crm\Collecte\Recette\ValidateurRecette;
+use App\Jobs\Concerns\RunsInWorkspace;
+use Closure;
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Foundation\Bus\Dispatchable;
+use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Str;
+use Throwable;
+
+/**
+ * V2-15 — PASSAGE RÉEL d'une recette sur un site (mode `reel`), gardé de bout en bout.
+ *
+ * Refusé AVANT toute lecture (aucune requête vers le site) si : l'interrupteur `COLLECTE_SITES_REEL_ENABLED` est fermé,
+ * la notice publique (route `notice.collecte`) ou la mention au registre des traitements est absente (V2-12), le site
+ * n'est pas `actif`, ou la recette est absente ou invalide.
+ *
+ * - Plafond PAR SITE : `plafond_passage` (ce passage) et `plafond_jour` (compte du jour, via `Rythme`).
+ * - Reprise idempotente : le passage se reprend par son identifiant ; une clé de dédoublonnage (site, recette, jour UTC)
+ *   empêche un second passage planifié le même jour ; l'ingestion ne crée jamais deux fois la même page.
+ * - Détection de casse PAR TRANCHE de N fiches (réglage du site `tranche_casse`, défaut 50) : le remplissage de chaque
+ *   champ de la tranche est comparé à `remplissage_reference` ; en dessous de la moitié de la référence, arrêt
+ *   « recette_a_reparer » et la tranche n'est PAS ingérée (données douteuses).
+ * Aucune prise de contact (D9), aucune suppression : seuls des ajouts et la clôture du passage.
+ */
+class PassageRecetteJob implements ShouldQueue
+{
+    use Dispatchable, InteractsWithQueue, Queueable, RunsInWorkspace, SerializesModels;
+
+    public const TRANCHE_DEFAUT = 50;
+
+    /** Une tranche est cassée si un champ rempli à la référence tombe sous cette part de la référence. */
+    public const SEUIL_CASSE = 0.5;
+
+    private const CHAMPS = ['nom', 'prenom', 'telephone', 'email', 'code_postal', 'ville', 'departement', 'region', 'secteur'];
+
+    private const REFUS_SITE = ['http_403', 'http_429', 'defi', 'robots_acces', 'robots_delai'];
+
+    public int $tries = 1;
+
+    /** Sous le `retry_after` de la file (600 s) : sinon la file relance un passage encore en cours (copie en double). */
+    public int $timeout = 590;
+
+    /** Budget de lecture (secondes) : au-delà, arrêt propre « duree_max » (issue `pause`), le passage reprend au suivant. */
+    public const DUREE_MAX = 540;
+
+    public function __construct(public readonly string $siteId, public readonly ?string $passageId = null, public readonly string $declencheur = 'planifie') {}
+
+    /** Motif de refus, ou null si le passage peut partir. Pas d'accès base. */
+    public static function refus(?\stdClass $site): ?string
+    {
+        return match (true) {
+            config('collecte.sites_reel_enabled') !== true => 'interrupteur_ferme',
+            ! Route::has('notice.collecte') => 'notice_absente',
+            ! is_file(base_path('../docs/crm/registre-traitements-collecte.md')) => 'registre_absent',
+            $site === null => 'site_inconnu',
+            $site->statut !== 'actif' => 'site_non_actif',
+            default => null,
+        };
+    }
+
+    public function handle(): void
+    {
+        $this->inWorkspace($this->espaceDuJob(), function (): void {
+            $espace = (string) $this->espaceDuJob();
+            $site = DB::table('collecte_sites')->where('workspace_id', $espace)->where('id', $this->siteId)->first();
+            $recette = $site === null ? null : DB::table('collecte_recettes')->where('workspace_id', $espace)->where('site_id', $this->siteId)->orderByDesc('version')->first();
+            $passage = $this->ouvrirPassage($espace, $recette?->version);
+            if ($passage === null) {
+                return; // déjà passé aujourd'hui (clé de dédoublonnage) : rien à faire
+            }
+            $motif = self::refus($site) ?? ($recette === null ? 'recette_absente' : null);
+            if ($motif !== null || $site === null || $recette === null) {
+                $motif ??= 'recette_absente';
+                $this->clore($espace, $passage, ['issue' => $motif === 'recette_absente' ? 'arrete_recette_cassee' : 'arrete_manuel', 'arret' => $motif, 'compteurs' => ['requetes' => 0]], $recette?->version);
+
+                return;
+            }
+            $faites = 0;
+            $ingere = ['crees' => 0, 'mis_a_jour' => 0, 'rattaches' => 0, 'rejetes' => 0, 'opposes' => 0];
+            try {
+                $definition = json_decode((string) $recette->definition, true) ?: [];
+                $reference = is_string($site->remplissage_reference) ? (json_decode($site->remplissage_reference, true) ?: null) : null;
+                $accepter = function (array $lot) use ($espace, $passage, &$ingere): void {
+                    // `_champs` (fiche normalisée, pour le contrôle de casse) ne part jamais vers l'ingestion.
+                    $lignes = array_map(static fn (array $l): array => array_diff_key($l, ['_champs' => 1]) + ['passage_id' => $passage], $lot);
+                    foreach ((new IngestionCommerciauxCollectes)->recevoir($espace, $this->siteId, array_values($lignes)) as $k => $n) {
+                        $ingere[$k] += $n;
+                    }
+                };
+                $r = LecturesDuJour::sous($this->siteId, function () use ($espace, $site, $definition, $reference, $accepter, &$faites): array {
+                    return self::passer(
+                        (string) $site->domaine,
+                        $definition,
+                        EssaiRecetteJob::reglagesDuRythme($site),
+                        $reference,
+                        max(1, (int) ($site->tranche_casse ?? self::TRANCHE_DEFAUT)),
+                        (int) $site->plafond_passage,
+                        LecturesDuJour::faits($espace, $this->siteId),
+                        $accepter,
+                        null,
+                        null,
+                        (bool) $site->clic_autorise,
+                        $faites,
+                    );
+                });
+                $this->clore($espace, $passage, $r + ['compteurs' => $r['compteurs'] + $ingere], (int) $recette->version);
+            } catch (LockTimeoutException) {
+                $this->clore($espace, $passage, ['issue' => 'pause', 'arret' => 'lecture_en_cours', 'compteurs' => ['requetes' => 0]], (int) $recette->version);
+            } catch (Throwable $e) {
+                $this->clore($espace, $passage, ['issue' => 'echec', 'arret' => 'erreur_passage', 'compteurs' => ['requetes' => $faites, 'erreur_classe' => 1]], (int) $recette->version);
+            }
+        });
+    }
+
+    /** La file a tué le job : le passage ouvert est clos en échec, jamais laissé « en cours ». */
+    public function failed(?Throwable $e = null): void
+    {
+        $this->inWorkspace($this->espaceDuJob(), function (): void {
+            $espace = (string) $this->espaceDuJob();
+            $q = DB::table('collecte_passages')->where('workspace_id', $espace)->where('site_id', $this->siteId)
+                ->where('mode', 'reel')->where('issue', 'en_cours')->whereNull('fin_le');
+            foreach (($this->passageId !== null ? $q->where('id', $this->passageId) : $q)->pluck('id') as $id) {
+                $this->clore($espace, (string) $id, ['issue' => 'echec', 'arret' => 'erreur_passage', 'compteurs' => ['requetes' => 0]]);
+            }
+        });
+    }
+
+    /**
+     * Le passage, sans base de données : `$accepter` reçoit chaque tranche saine (lot prêt pour l'ingestion).
+     *
+     * @param  array<string, mixed>  $recette
+     * @param  array<string, mixed>  $reglages
+     * @param  array<string, float>|null  $reference  `remplissage_reference` du site (null : pas de contrôle possible)
+     * @param  Closure(list<array<string, mixed>>): void  $accepter
+     * @return array{issue: string, arret: ?string, compteurs: array<string, int>}
+     */
+    public static function passer(string $domaine, array $recette, array $reglages, ?array $reference, int $tranche, int $plafondPassage, int $faitsAujourdhui, Closure $accepter, ?Closure $dormir = null, ?Closure $garde = null, bool $clicAutorise = false, ?int &$faites = null, int $dureeMax = self::DUREE_MAX): array
+    {
+        $debut = microtime(true);
+        $faites = 0;
+        $c = ['requetes' => 0, 'pages' => 0, 'fiches' => 0, 'tranches' => 0, 'fiches_gardees' => 0, 'refus' => 0];
+        // Par référence : un `fn` figerait `$c` à sa valeur initiale (compteurs toujours à zéro).
+        $fin = static function (string $issue, ?string $arret) use (&$c): array {
+            return ['issue' => $issue, 'arret' => $arret, 'compteurs' => $c];
+        };
+        if (($recette['moteur'] ?? null) === 'navigateur') {
+            return $fin('arrete_recette_cassee', 'moteur_navigateur');
+        }
+        if ((new ValidateurRecette)->valider($recette, $domaine, $clicAutorise) !== []) {
+            return $fin('arrete_recette_cassee', 'recette_invalide');
+        }
+        $transport = new Transport($domaine, 180, 10, null, $garde);
+        $rythme = new Rythme(['plafond_passage' => $plafondPassage] + $reglages, $faitsAujourdhui, $dormir);
+        $d = (array) $recette['decouverte'];
+        $trouve = (new Decouverte($transport, $rythme, $domaine))->decouvrir($d);
+        $c['requetes'] = $faites = $trouve['pages'];
+        $arret = $trouve['arret'];
+        $sources = ($d['mode'] ?? null) === 'api_json' ? $trouve['elements'] : $trouve['urls'];
+        $champs = (array) ($recette['fiche']['champs'] ?? []);
+        $norme = new NormaliseFiche(null, false); // aucun géocodeur : pas de sortie vers un service tiers
+        /** @var list<array<string, mixed>> $lot */
+        $lot = [];
+
+        $clore = function () use (&$lot, &$c, $reference, $accepter): ?string {
+            if ($lot === []) {
+                return null;
+            }
+            $c['tranches']++;
+            if ($reference !== null && self::trancheCassee($lot, $reference)) {
+                $lot = [];
+
+                return 'recette_a_reparer';
+            }
+            $accepter($lot);
+            $c['fiches_gardees'] += count($lot);
+            $lot = [];
+
+            return null;
+        };
+
+        foreach ($sources as $source) {
+            if ($arret === null && microtime(true) - $debut > $dureeMax) {
+                $arret = 'duree_max';
+            }
+            if ($arret !== null) {
+                break;
+            }
+            $url = null;
+            if (is_array($source)) {
+                $brut = (new Extraction('', $source))->extraire($champs);
+            } else {
+                $lu = $rythme->lire($transport, (string) $source, 'html');
+                $c['requetes'] = $faites = $c['requetes'] + 1;
+                $arret = $rythme->etat()['arret'];
+                if ($lu['refus'] !== null || $lu['code'] < 200 || $lu['code'] >= 300) {
+                    // V2-16 : page refusée par le site (403, 429, défi, robots) ; une requête non faite (arrêt) n'en est pas une.
+                    if (! str_starts_with((string) $lu['refus'], 'arret:') && ($lu['refus'] !== null || in_array($lu['code'], [403, 429], true))) {
+                        $c['refus']++;
+                    }
+                    $arret ??= str_starts_with((string) $lu['refus'], 'arret:') ? substr((string) $lu['refus'], 6) : null;
+
+                    continue;
+                }
+                $brut = (new Extraction($lu['corps']))->extraire($champs);
+                $url = (string) $source;
+            }
+            $c['pages']++;
+            $fiche = $norme->normaliser($brut);
+            if ($fiche === null) {
+                continue;
+            }
+            $c['fiches']++;
+            $lot[] = ['url' => $url, 'nom' => $fiche['nom'], 'telephone' => $fiche['telephone'], 'code_postal' => $fiche['code_postal'], 'moteur' => 'http', '_champs' => $fiche];
+            if (count($lot) >= $tranche && ($casse = $clore()) !== null) {
+                return $fin('arrete_recette_cassee', $casse);
+            }
+        }
+        // Dernière tranche, incomplète : pas de contrôle de casse (trop peu de fiches pour conclure), ingérée telle quelle.
+        if ($lot !== []) {
+            $c['tranches']++;
+            $accepter($lot);
+            $c['fiches_gardees'] += count($lot);
+        }
+
+        return $fin(match (true) {
+            $arret === 'plafond_jour' => 'arrete_plafond_jour',
+            $arret === 'plafond_passage' => 'arrete_plafond_passage',
+            in_array($arret, self::REFUS_SITE, true) => 'arrete_refus_site',
+            $arret === 'duree_max' => 'pause',
+            $arret !== null && $c['fiches'] === 0 => 'pause',
+            $c['fiches'] > 0 => 'reussi',
+            default => 'echec',
+        }, $arret);
+    }
+
+    /**
+     * Vrai si un champ normalement rempli (référence > 0) tombe, sur la tranche, sous SEUIL_CASSE × référence.
+     *
+     * @param  list<array<string, mixed>>  $lot
+     * @param  array<string, mixed>  $reference
+     */
+    public static function trancheCassee(array $lot, array $reference): bool
+    {
+        foreach (self::CHAMPS as $champ) {
+            $ref = (float) ($reference[$champ] ?? 0);
+            if ($ref <= 0) {
+                continue;
+            }
+            $remplis = count(array_filter($lot, static fn (array $l): bool => ($l['_champs'][$champ] ?? null) !== null && $l['_champs'][$champ] !== ''));
+            if ($remplis / count($lot) < $ref * self::SEUIL_CASSE) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function ouvrirPassage(string $espace, mixed $version): ?string
+    {
+        if ($this->passageId !== null) {
+            return DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $this->passageId)->where('site_id', $this->siteId)->exists() ? $this->passageId : null;
+        }
+        $cle = $this->declencheur === 'planifie' ? 'passage:' . $this->siteId . ':' . ($version ?? 0) . ':' . now('UTC')->format('Ymd') : null;
+        $id = (string) Str::uuid();
+        $ligne = ['id' => $id, 'workspace_id' => $espace, 'systeme' => 'sites', 'site_id' => $this->siteId, 'recette_version' => $version,
+            'mode' => 'reel', 'moteur' => 'http', 'declencheur' => $this->declencheur, 'dedup_key' => $cle];
+
+        return DB::table('collecte_passages')->insertOrIgnore($ligne) === 1 ? $id : null;
+    }
+
+    /** @param  array<string, mixed>  $r */
+    private function clore(string $espace, string $passage, array $r, ?int $version = null): void
+    {
+        DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $passage)->update([
+            'fin_le' => DB::raw('GREATEST(now(), debut_le)'), 'issue' => $r['issue'], 'recette_version' => $version,
+            'compteurs' => json_encode(array_filter($r['compteurs'], 'is_int'), JSON_FORCE_OBJECT),
+            'motif_arret' => isset($r['arret']) ? mb_substr(str_replace('@', '', (string) $r['arret']), 0, 300) : null,
+        ]);
+        (new AlertesCollecte)->apresPassage($espace, $passage); // V2-16 : jamais bloquant
+    }
+}

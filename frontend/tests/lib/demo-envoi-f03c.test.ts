@@ -105,7 +105,7 @@ describe('démo — chauffe', () => {
     expect(json!['paliers'].map((p: any) => p.palier)).toEqual(['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8']);
     expect(json!['ressources'].length).toBeGreaterThan(0);
     for (const r of json!['ressources']) {
-      expect(Object.keys(r).sort()).toEqual(['envoyes_aujourdhui', 'id', 'jours_avant_palier_suivant', 'jours_effectifs', 'libelle', 'motif_tenue', 'palier', 'peut_reculer', 'tenu_jusqu_au', 'total_palier', 'type']);
+      expect(Object.keys(r).sort()).toEqual(['en_pause', 'envoyes_aujourdhui', 'id', 'jours_avant_palier_suivant', 'jours_effectifs', 'libelle', 'motif_pause', 'motif_tenue', 'palier', 'peut_pauser', 'peut_reculer', 'plaintes_7j', 'rebonds_durs_7j', 'tenu_jusqu_au', 'total_palier', 'type']);
     }
   });
 

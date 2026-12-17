@@ -81,7 +81,8 @@ class PassageRecetteJob implements ShouldQueue
                 return; // déjà passé aujourd'hui (clé de dédoublonnage) : rien à faire
             }
             $motif = self::refus($site) ?? ($recette === null ? 'recette_absente' : null);
-            if ($motif !== null) {
+            if ($motif !== null || $site === null || $recette === null) {
+                $motif ??= 'recette_absente';
                 $this->clore($espace, $passage, ['issue' => $motif === 'recette_absente' ? 'arrete_recette_cassee' : 'arrete_manuel', 'arret' => $motif, 'compteurs' => ['requetes' => 0]], $recette?->version);
 
                 return;
@@ -94,7 +95,7 @@ class PassageRecetteJob implements ShouldQueue
                 $accepter = function (array $lot) use ($espace, $passage, &$ingere): void {
                     // `_champs` (fiche normalisée, pour le contrôle de casse) ne part jamais vers l'ingestion.
                     $lignes = array_map(static fn (array $l): array => array_diff_key($l, ['_champs' => 1]) + ['passage_id' => $passage], $lot);
-                    foreach ((new IngestionCommerciauxCollectes)->recevoir($espace, $this->siteId, $lignes) as $k => $n) {
+                    foreach ((new IngestionCommerciauxCollectes)->recevoir($espace, $this->siteId, array_values($lignes)) as $k => $n) {
                         $ingere[$k] += $n;
                     }
                 };
@@ -168,6 +169,7 @@ class PassageRecetteJob implements ShouldQueue
         $sources = ($d['mode'] ?? null) === 'api_json' ? $trouve['elements'] : $trouve['urls'];
         $champs = (array) ($recette['fiche']['champs'] ?? []);
         $norme = new NormaliseFiche(null, false); // aucun géocodeur : pas de sortie vers un service tiers
+        /** @var list<array<string, mixed>> $lot */
         $lot = [];
 
         $clore = function () use (&$lot, &$c, $reference, $accepter): ?string {
@@ -212,7 +214,7 @@ class PassageRecetteJob implements ShouldQueue
                 continue;
             }
             $c['fiches']++;
-            $lot[] = ['url' => $url ?? ($fiche['url'] ?? null), 'nom' => $fiche['nom'], 'telephone' => $fiche['telephone'], 'code_postal' => $fiche['code_postal'], 'moteur' => 'http', '_champs' => $fiche];
+            $lot[] = ['url' => $url, 'nom' => $fiche['nom'], 'telephone' => $fiche['telephone'], 'code_postal' => $fiche['code_postal'], 'moteur' => 'http', '_champs' => $fiche];
             if (count($lot) >= $tranche && ($casse = $clore()) !== null) {
                 return $fin('arrete_recette_cassee', $casse);
             }

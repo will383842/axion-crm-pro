@@ -4,6 +4,7 @@
  * V2-36dm — `envoi_domaines.flux` admet « reseau ». Migration seule : les flux existants restent admis, rien d'autre ne l'est.
  */
 
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -44,7 +45,7 @@ test('V2-36dm un domaine « reseau » est accepté, comme prospection, lettre et
 
 test('V2-36dm un flux inconnu reste refusé par la base', function (string $flux) {
     $ws = fluxEspace();
-    expect(fn () => fluxPoser($ws, 'domaine-x.exemple.test', $flux))->toThrow(\Illuminate\Database\QueryException::class);
+    expect(fn () => fluxPoser($ws, 'domaine-x.exemple.test', $flux))->toThrow(QueryException::class);
 })->with(['Reseau', 'reseaux', 'courrier', '']);
 
 test('V2-36dm aucune ligne réécrite : une ligne antérieure garde son flux et la migration se rejoue', function () {

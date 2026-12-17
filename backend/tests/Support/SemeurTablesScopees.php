@@ -1043,10 +1043,6 @@ final class SemeurTablesScopees
             'url' => 'https://zz-' . $marque . '.exemple.test/agent',
             'passage_id' => $idPassageCollecte,
         ]);
-        $inserer('commerciaux_collectes_oppositions', [
-            'nature' => 'url',
-            'empreinte' => hash('sha256', 'zz-' . $marque),
-        ]);
         $inserer('commerciaux_collectes_oppositions_canaux', [
             'commercial_id' => $idCommercialCollecte,
             'canal' => 'sms',

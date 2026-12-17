@@ -26,8 +26,8 @@ class ProspectsSegmentsController extends ApiController
     /** Registre de critères (K-sexies : ajouter un critère = une entrée). */
     public const CRITERES = ['site_id', 'departement', 'region'];
 
-    /** Fiches examinées au plus pour un compte (au-delà : `partiel`). */
-    private const PLAFOND_EXAMEN = 20000;
+    /** Fiches examinées au plus pour un aperçu (chacune coûte plusieurs requêtes ; au-delà : `partiel`). */
+    private const PLAFOND_EXAMEN = 500;
 
     private const LOT = 500;
 
@@ -141,21 +141,18 @@ class ProspectsSegmentsController extends ApiController
             $base->whereIn('region', $criteres['region']);
         }
         $correspondants = (clone $base)->count();
-        $avecCanal = (clone $base)->whereRaw('? = ANY(canaux_disponibles)', [$canal]);
+
+        $ids = (clone $base)->orderBy('id')->limit(self::PLAFOND_EXAMEN + 1)->pluck('id');
+        $partiel = $ids->count() > self::PLAFOND_EXAMEN;
+        $ids = $ids->take(self::PLAFOND_EXAMEN);
 
         $compte = 0;
-        $examines = 0;
-        $partiel = false;
-        foreach ((clone $avecCanal)->orderBy('id')->limit(self::PLAFOND_EXAMEN)->pluck('id')->chunk(self::LOT) as $ids) {
-            $examines += $ids->count();
-            $compte += count(Segments::contactsEligibles($espace, $canal, array_values($ids->map(fn ($i) => (string) $i)->all())));
-        }
-        if ($examines >= self::PLAFOND_EXAMEN) {
-            $partiel = true;
+        foreach ($ids->chunk(self::LOT) as $lot) {
+            $compte += count(Segments::contactsEligibles($espace, $canal, array_values($lot->map(fn ($i) => (string) $i)->all())));
         }
 
         return [
-            'canal' => $canal, 'compte' => $compte, 'exclus' => max(0, $correspondants - $compte), 'correspondants' => $correspondants,
+            'canal' => $canal, 'compte' => $compte, 'exclus' => max(0, $ids->count() - $compte), 'correspondants' => $correspondants,
             'partiel' => $partiel, 'prepare' => Segments::canalPrepare($canal), 'appels_plus_tard' => $canal === 'appel',
         ];
     }

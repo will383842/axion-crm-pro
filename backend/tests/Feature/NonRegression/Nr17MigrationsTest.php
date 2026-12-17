@@ -188,7 +188,7 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_17_040100_envoi_oppositions_registre_telephone.php',
     // Filet modifié : pourquoi — V2-46/47/48 : canaux, oppositions et bases légales par canal des commerciaux collectés (ajout seul) ; les retirer effacerait des oppositions ; down() inerte, up() rejouable.
     '2026_12_17_040200_commerciaux_collectes_canaux.php',
-    // Filet modifié : pourquoi — V2-13 : segments de prospects (DELETE/TRUNCATE refusés, rangés par archive_le) ; les retirer effacerait des segments ; down() inerte, up() rejouable.
+    // Filet modifié : pourquoi — V2-14 : segments de prospects (DELETE/TRUNCATE refusés, rangés par archive_le) ; les retirer effacerait des segments ; down() inerte, up() rejouable.
     '2026_12_17_030100_segments_prospects.php',
     // Filet modifié : pourquoi — V1-40 : journal par site des réglages (UPDATE/DELETE/TRUNCATE refusés) ; le retirer effacerait l'historique des réglages ; down() inerte, up() rejouable.
     '2026_12_16_000100_collecte_sites_journal.php',

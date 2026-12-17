@@ -252,7 +252,7 @@ final class SemeurTablesScopees
         'commerciaux_collectes_bases', 'commerciaux_collectes_historique',
         // V2-06 : classement (auto / manuel), sans FK, DELETE refusé : APPEND_SEUL_AVEC_FK.
         'commerciaux_collectes_classement',
-        // V2-13 : segments de prospects (ajout + rangement, DELETE gardé) : APPEND_SEUL_AVEC_FK.
+        // V2-14 : segments de prospects (ajout + rangement, DELETE gardé) : APPEND_SEUL_AVEC_FK.
         'segments_prospects',
         // Envoi R17 : constats de réputation (ajout seul + FK workspaces) : APPEND_SEUL_AVEC_FK.
         'envoi_reputation_constats',

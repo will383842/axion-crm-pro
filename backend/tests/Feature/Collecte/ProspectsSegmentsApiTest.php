@@ -129,3 +129,20 @@ test('6 un autre espace ne compte jamais', function () {
     $u = psCompte($ws, 'admin');
     $this->actingAs($u)->postJson('/api/v1/prospects-segments/apercu', ['canal' => 'appel'])->assertOk()->assertJsonPath('data.compte', 0)->assertJsonPath('data.correspondants', 0);
 });
+
+test('plafond de l\'aperçu : partiel seulement au-delà de 500 fiches, exclus ne compte que les fiches examinées', function () {
+    [$ws, $site] = psEspace();
+    $u = psCompte($ws, 'admin');
+    $lignes = [];
+    for ($i = 0; $i < 501; $i++) {
+        $lignes[] = ['id' => (string) Str::uuid(), 'workspace_id' => $ws, 'site_id' => $site, 'url' => 'https://exemple.test/p/' . $i, 'moteur' => 'http'];
+    }
+    DB::table('commerciaux_collectes')->insert(array_slice($lignes, 0, 500));
+
+    $r = $this->actingAs($u)->postJson('/api/v1/prospects-segments/apercu', ['canal' => 'appel'])->assertOk();
+    $r->assertJsonPath('data.partiel', false)->assertJsonPath('data.correspondants', 500)->assertJsonPath('data.exclus', 500);
+
+    DB::table('commerciaux_collectes')->insert($lignes[500]);
+    $r = $this->actingAs($u)->postJson('/api/v1/prospects-segments/apercu', ['canal' => 'appel'])->assertOk();
+    $r->assertJsonPath('data.partiel', true)->assertJsonPath('data.correspondants', 501)->assertJsonPath('data.exclus', 500);
+});

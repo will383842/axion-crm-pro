@@ -26,7 +26,7 @@ class CrmPresseRattraperPodcasts extends Command
     public function handle(): int
     {
         $espace = (string) ($this->option('espace') ?: config('crm.ingest.business_workspace'));
-        $id = Str::isUuid($espace) ? $espace : DB::table('workspaces')->where('slug', $espace)->value('id');
+        $id = Str::isUuid($espace) ? $espace : DB::table('workspaces')->whereNull('deleted_at')->where('slug', $espace)->value('id');
         if (! $id) {
             $this->error("Espace introuvable : {$espace}.");
 

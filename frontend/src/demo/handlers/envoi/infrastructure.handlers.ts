@@ -246,6 +246,7 @@ function sommeJours(listes: JourActivite[][]): JourActivite[] {
 
 type PalierChauffe = components['schemas']['PalierTable']['palier'];
 type RessourceChauffe = components['schemas']['RessourceChauffe'];
+type AdresseEnvoi = components['schemas']['AdresseEnvoi'];
 type Goulot = components['schemas']['GoulotChauffe'];
 type Termes = components['schemas']['TermesChauffe'];
 type ChauffeDomaine = NonNullable<Domaine['chauffe']>;
@@ -402,6 +403,23 @@ export const handlers: HttpHandler[] = [
     const force = await repondreEtatForce(request, { data: [] });
     if (force) return force;
     return HttpResponse.json({ data: demoDb.boites.tous() });
+  }),
+
+  // ENV-ECRAN-BOITES : AVANT `/envoi/boites/:id`, sinon « adresses » serait lu comme un identifiant de boîte.
+  http.get(api('/envoi/boites/adresses'), async () => {
+    await delai();
+    donnees();
+    const data: AdresseEnvoi[] = demoDb.boites.tous().map((b) => {
+      const domaine = demoDb.domaines.trouver(b.domaine_id ?? '');
+      const suspendue = b.statut === 'suspendue';
+      return {
+        id: b.id, adresse: b.adresse, domaine: domaine?.nom ?? b.adresse.split('@')[1] ?? '', palier: domaine?.chauffe?.palier ?? 'P8',
+        envoyes_aujourdhui: b.envoyes_aujourdhui, limite_envoi: 125, plaintes_7j: 0, rebonds_durs_7j: 0,
+        etat: suspendue ? 'en_pause' : 'active', motif: suspendue ? 'suspension_manuelle' : null,
+        chauffe_id: `domaine:${b.domaine_id ?? ''}`, peut_reculer: !suspendue && (domaine?.chauffe?.palier ?? 'P1') !== 'P1', peut_pauser: !suspendue,
+      };
+    });
+    return HttpResponse.json({ data });
   }),
 
   // Au palier 0, une boîte s'ajoute par commande locale : ni l'ajout ni le test de connexion ne passent par l'écran.

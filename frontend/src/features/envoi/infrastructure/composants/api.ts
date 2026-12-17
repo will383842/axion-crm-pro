@@ -30,6 +30,7 @@ export type FicheBoite = Json<'lireBoite'>;
 export type FicheDomaine = Json<'lireDomaine'>;
 export type Chauffe = Json<'lireChauffe'>;
 export type RessourceChauffe = Chauffe['ressources'][number];
+export type AdresseEnvoi = components['schemas']['AdresseEnvoi'];
 
 /** Plafond d'envois par boîte et par jour en V0 (décision du responsable du projet). */
 export const PLAFOND_PAR_BOITE = 150;
@@ -43,11 +44,13 @@ export const CLES = {
   sante: (id: string) => ['envoi', 'serveurs', id, 'sante'] as const,
   configuration: ['envoi', 'configuration'] as const,
   chauffe: ['envoi', 'chauffe'] as const,
+  adresses: ['envoi', 'boites', 'adresses'] as const,
 };
 
 const lire = async <T,>(chemin: string): Promise<T> => (await api.get<T>(chemin)).data;
 
 export const useBoites = () => useQuery({ queryKey: CLES.boites, queryFn: async () => (await lire<{ data: Boite[] }>('/envoi/boites')).data });
+export const useAdressesEnvoi = () => useQuery({ queryKey: CLES.adresses, queryFn: async () => (await lire<{ data: AdresseEnvoi[] }>('/envoi/boites/adresses')).data });
 export const useBoite = (id: string) => useQuery({ queryKey: CLES.boite(id), queryFn: () => lire<FicheBoite>(`/envoi/boites/${id}`) });
 export const useDomaines = () => useQuery({ queryKey: CLES.domaines, queryFn: () => lire<ListeDomaines>('/envoi/domaines') });
 export const useDomaine = (id: string) => useQuery({ queryKey: CLES.domaine(id), queryFn: () => lire<FicheDomaine>(`/envoi/domaines/${id}`) });

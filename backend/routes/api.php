@@ -64,6 +64,7 @@ use App\Http\Controllers\Api\TagsController;
 use App\Http\Controllers\Api\UsersController;
 use App\Http\Controllers\Api\WorkspaceController;
 use App\Http\Controllers\Internal\CollecteCanalController;
+use App\Http\Controllers\Internal\NePasDemarcherController;
 use App\Http\Controllers\Internal\PartnersPingController;
 use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
 use App\Http\Controllers\Internal\ScraperResultController;
@@ -777,6 +778,12 @@ Route::prefix('internal')->group(function () {
     Route::post('/site-sync/gdpr', [SiteGdprController::class, 'store'])
         ->middleware(['throttle:internal', 'delai-sql:300'])
         ->name('internal.site-sync.gdpr');
+
+    // V2-39 — liste des entreprises à ne pas démarcher (SIREN/SIRET + date de fin, sans motif). Même signature que `site-sync`,
+    // drapeau `CRM_NE_PAS_DEMARCHER_ENABLED` fermé par défaut (503, rien n'est écrit).
+    Route::post('/ne-pas-demarcher', [NePasDemarcherController::class, 'store'])
+        ->middleware(['throttle:internal', 'delai-sql:300'])
+        ->name('internal.ne-pas-demarcher');
 
     // Étape 0, ligne 3 ter (F18) — rebonds et plaintes du service d'envoi
     // transactionnel → liste de suppression. Jeton partagé dans l'URL (`?t=`),

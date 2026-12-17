@@ -141,10 +141,10 @@ final class DepotSocleDb implements DepotSocle
     {
         try {
             return DB::transaction(function () use ($workspaceId, $adresse): bool {
-                $sirens = WorkspaceContext::run($workspaceId, fn (): array => DB::table('envoi_inscriptions as i')
+                $sirens = array_values(WorkspaceContext::run($workspaceId, fn (): array => DB::table('envoi_inscriptions as i')
                     ->join('companies as c', fn ($j) => $j->on('c.id', '=', 'i.entreprise_id')->on('c.workspace_id', '=', 'i.workspace_id'))
                     ->where('i.workspace_id', $workspaceId)->where('i.empreinte_adresse', ListeSuppression::empreinte($adresse))
-                    ->whereNotNull('c.siren')->distinct()->pluck('c.siren')->map(static fn ($s): string => trim((string) $s))->all());
+                    ->whereNotNull('c.siren')->distinct()->pluck('c.siren')->map(static fn ($s): string => trim((string) $s))->all()));
 
                 return $sirens !== [] && NePasDemarcher::exclues($workspaceId, $sirens) !== [];
             });

@@ -617,10 +617,10 @@ final class SelectionDestinataires
             }
             $console = $normalisees === [] ? [] : GardeConsoleClient::exclues($ws, $normalisees);
             // V2-39 : entreprises à ne pas démarcher, par SIREN (candidats et fiches), UNE lecture pour le lot.
-            $nePasDemarcher = NePasDemarcher::exclues($ws, array_values(array_merge(
+            $nePasDemarcher = NePasDemarcher::exclues($ws, array_merge(
                 array_map(static fn (array $c): string => (string) ($c['siren'] ?? ''), array_values($candidats)),
                 array_map(static fn (mixed $s): string => (string) $s, array_values($sirens)),
-            )));
+            ));
 
             $seqContacts = $this->inscrits('contact_id', $ws, $contacts, 'bigint');
             $seqEmpreintes = $this->inscrits('empreinte_adresse', $ws, $empreintes, 'text');

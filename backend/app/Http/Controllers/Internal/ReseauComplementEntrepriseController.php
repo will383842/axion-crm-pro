@@ -1,0 +1,91 @@
+<?php
+
+namespace App\Http\Controllers\Internal;
+
+use App\Crm\Ingest\ReseauComplementIngest;
+use App\Http\Controllers\Controller;
+use App\Support\Partners\IdempotencePartners;
+use App\Support\WorkspaceContext;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
+
+/**
+ * V3-08a — `POST /api/internal/partners/v1/reseau-complement-entreprise` : « Compléter » une entreprise (liste fermée,
+ * sans personne). Canal N11 (signature, anti-rejeu, idempotence). Drapeau `CRM_PARTNERS_RESEAU_COMPLEMENT_ENTREPRISE`
+ * fermé (défaut) = 503. Corps à clés FERMÉES et types fermés : tout le reste (contact, dirigeant, IBAN…) = 422.
+ * Le traitement est dans `ReseauComplementIngest`.
+ */
+class ReseauComplementEntrepriseController extends Controller
+{
+    public const ROUTE = 'reseau-complement-entreprise';
+
+    public function __construct(private readonly ReseauComplementIngest $ingest) {}
+
+    public function __invoke(Request $request): JsonResponse
+    {
+        if (config('crm.partners.reseau_complement_entreprise') !== true) {
+            return response()->json(['erreur' => 'canal_ferme'], 503);
+        }
+
+        $d = $request->json()->all();
+        $v = Validator::make($d, [
+            'apporteur_ref' => ['required', 'string', 'regex:/^[A-Za-z0-9_:-]{8,128}$/'],
+            'complement_ref' => ['required', 'string', 'min:1', 'max:64'],
+            'emis_le' => ['required', 'string', 'regex:/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/'],
+            'siret' => ['nullable', 'string', 'regex:/^\d{14}$/'],
+            'siren' => ['nullable', 'string', 'regex:/^\d{9}$/'],
+            'complements' => ['required', 'array', 'min:1', 'max:' . count(ReseauComplementIngest::TYPES)],
+            'complements.*' => ['array'],
+            'complements.*.type' => ['required', 'string', 'in:' . implode(',', array_keys(ReseauComplementIngest::TYPES))],
+            'complements.*.valeur' => ['required', 'string', 'min:1', 'max:200'],
+        ]);
+        $complements = is_array($d['complements'] ?? null) ? $d['complements'] : [];
+        $inconnues = array_diff(array_keys($d), ['apporteur_ref', 'complement_ref', 'emis_le', 'siret', 'siren', 'complements']);
+        foreach ($complements as $c) {
+            if (is_array($c)) {
+                $inconnues = array_merge($inconnues, array_diff(array_keys($c), ['type', 'valeur']));
+            }
+        }
+        $types = array_column(array_filter($complements, 'is_array'), 'type');
+        $formatInvalide = false;
+        foreach ($complements as $c) {
+            if (is_array($c) && is_string($c['type'] ?? null) && is_string($c['valeur'] ?? null)
+                && isset(ReseauComplementIngest::FORMATS[$c['type']])
+                && preg_match(ReseauComplementIngest::FORMATS[$c['type']], $c['valeur']) !== 1) {
+                $formatInvalide = true;
+            }
+        }
+        $doublon = count($types) !== count(array_unique($types));
+        $sirenSiret = ($d['siret'] ?? null) === null && ($d['siren'] ?? null) === null
+            || (($d['siret'] ?? null) !== null && ($d['siren'] ?? null) !== null && substr((string) $d['siret'], 0, 9) !== $d['siren']);
+        if ($v->fails() || $formatInvalide || $inconnues !== [] || $doublon || $sirenSiret) {
+            return response()->json(['erreur' => 'corps_invalide'], 422);
+        }
+        try {
+            $quand = CarbonImmutable::parse((string) $d['emis_le'])->utc()->toDateTimeImmutable();
+        } catch (\Throwable) {
+            return response()->json(['erreur' => 'corps_invalide'], 422);
+        }
+
+        $reseau = DB::table('workspaces')->where('slug', ReseauApporteurSynchroController::ESPACE_SLUG)->value('id');
+        $cible = DB::table('workspaces')->where('slug', (string) config('crm.ingest.business_workspace'))->value('id');
+        if (! is_string($reseau) || ! is_string($cible)) {
+            return response()->json(['erreur' => 'espace_absent'], 503);
+        }
+        $connu = WorkspaceContext::run($reseau, fn (): bool => DB::table('reseau_apporteurs')
+            ->where('workspace_id', $reseau)->where('reference_externe', $d['apporteur_ref'])->exists());
+        if (! $connu) {
+            return response()->json(['erreur' => 'apporteur_inconnu'], 422);
+        }
+
+        return IdempotencePartners::executer(
+            $request,
+            self::ROUTE,
+            fn (): array => [200, mb_substr(WorkspaceContext::run($cible, fn (): string => DB::transaction(fn (): string => $this->ingest->ingerer($cible, $d, $quand))), 0, IdempotencePartners::RESUME_MAX)],
+            fn (int $code, ?string $resume): array => $code === 200 ? ['ok' => true, 'resultat' => $resume] : ['ok' => false],
+        );
+    }
+}

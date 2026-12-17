@@ -70,6 +70,7 @@ use App\Http\Controllers\Internal\NePasDemarcherController;
 use App\Http\Controllers\Internal\PartnersPingController;
 use App\Http\Controllers\Internal\ReseauApporteurDeclarationController;
 use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
+use App\Http\Controllers\Internal\ReseauComplementEntrepriseController;
 use App\Http\Controllers\Internal\ScraperResultController;
 use App\Http\Controllers\Internal\SiteGdprController;
 use App\Http\Controllers\Internal\SiteSyncController;
@@ -834,4 +835,9 @@ Route::prefix('internal')->group(function () {
     Route::post('/partners/v1/reseau-apporteur-declaration', ReseauApporteurDeclarationController::class)
         ->middleware(['throttle:partners', VerificateurCanalPartners::class])
         ->name('internal.partners.reseau-apporteur-declaration');
+
+    // V3-08a — « Compléter » une entreprise (liste fermée, sans personne). Drapeau `CRM_PARTNERS_RESEAU_COMPLEMENT_ENTREPRISE` fermé = 503.
+    Route::post('/partners/v1/reseau-complement-entreprise', ReseauComplementEntrepriseController::class)
+        ->middleware(['throttle:partners', VerificateurCanalPartners::class])
+        ->name('internal.partners.reseau-complement-entreprise');
 });

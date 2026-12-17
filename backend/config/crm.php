@@ -255,6 +255,8 @@ return [
         'reseau_apporteur_synchro' => env('CRM_PARTNERS_RESEAU_APPORTEUR_SYNCHRO', false),
         // V3-06 : déclarations d'entreprise et de contact par un apporteur. Fermé par défaut (503).
         'reseau_apporteur_declaration' => env('CRM_PARTNERS_RESEAU_APPORTEUR_DECLARATION', false),
+        // V3-08a : compléments d'entreprise (« Compléter ») par un apporteur. Fermé par défaut (503).
+        'reseau_complement_entreprise' => env('CRM_PARTNERS_RESEAU_COMPLEMENT_ENTREPRISE', false),
     ],
 
     /*

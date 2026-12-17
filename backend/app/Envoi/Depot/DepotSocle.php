@@ -69,7 +69,7 @@ interface DepotSocle
 
     /**
      * À appeler SOUS le verrou, en DERNIER contrôle juste avant `reserverInjection`, dans la même transaction : butée en base
-     * (`envoi_compteur_espace`, D7). Vrai = une place d'espace est prise ; faux = plafond (borné à 300) atteint ou nul, rien d'écrit.
+     * (`envoi_compteur_espace`, D7). Vrai = une place d'espace est prise ; faux = plafond (borné au plafond dur) atteint ou nul, rien d'écrit.
      * Une réservation libérée rend sa place par `envoi_injection_liberer`.
      */
     public function reserverPlaceEspace(string $workspaceId, DateTimeImmutable $jour, int $plafond): bool;

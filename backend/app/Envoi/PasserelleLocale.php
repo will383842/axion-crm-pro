@@ -103,7 +103,9 @@ final class PasserelleLocale implements ConsultationAcceptation, ServeurEnvoi
         $fournisseur = $this->chauffe?->preparer($message)
             ?? ($this->tentatives !== null ? $this->resolveur?->fournisseurDe($message->destinataire, $message->workspaceId) : null);
         $dur = max(1, min($this->depot->plafondDur($ws), self::PLAFOND_ABSOLU)); // 300 tant que rien n'est posé
-        $plafond = $this->plafond($this->plafondJour, $dur);
+        // Le dur ne peut que RESSERRER : contrôle 0..max(dur, 300) (toujours <= 5000), puis min(plafond du jour, dur).
+        // Un dur posé plus bas que ENVOI_PLAFOND_JOUR borne donc l'injection au lieu de la bloquer ; 301 reste refusé par défaut.
+        $plafond = min($this->plafond($this->plafondJour, max($dur, self::PLAFOND_MAX)), $dur);
         $global = $this->plafond($this->plafondGlobal ?? self::PLAFOND_MAX, max(1, min($this->borneGlobale, self::PLAFOND_ABSOLU)));
 
         // (A) Transaction COURTE sous le verrou du jour : portes, chauffe, plafonds, puis RÉSERVATION (elle compte). COMMIT.

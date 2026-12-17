@@ -100,3 +100,17 @@ test('le nom de la clé n\'est écrit en dur nulle part ailleurs que dans sa con
     sort($litteraux);
     expect($litteraux)->toBe(['DepotSocle.php', 'PasserelleLocale.php']); // DepotSocle : commentaire seul
 });
+
+test('un plafond dur posé PLUS BAS que le plafond du jour resserre (borné), il ne bloque pas toute injection', function () {
+    $depot = new DepotMemoire;
+    $depot->plafondDur = 2;
+    // Plafond du jour 200 (sous la borne par défaut 300), dur 2 : min(200, 2) = 2 => 2 messages acceptés, le 3e reporté.
+    $faux = new FauxServeurEnvoi;
+    $p = passerelleDur($faux, $depot, 200);
+    expect($p->injecter(msgDur('a'))->accepte)->toBeTrue()->and($p->injecter(msgDur('b'))->accepte)->toBeTrue()
+        ->and($p->injecter(msgDur('c'))->accepte)->toBeFalse()
+        ->and($faux->appels)->toBe(2);
+    // Les bornes restent : négatif refusé, au-delà de la borne (300 par défaut, ou le dur s'il est plus haut) refusé.
+    expect(fn () => passerelleDur(new FauxServeurEnvoi, $depot, -1)->injecter(msgDur()))->toThrow(EnvoiRefuse::class, 'Plafond')
+        ->and(fn () => passerelleDur(new FauxServeurEnvoi, $depot, 301)->injecter(msgDur()))->toThrow(EnvoiRefuse::class, 'Plafond');
+});

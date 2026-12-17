@@ -12,7 +12,12 @@ use Illuminate\Support\Facades\DB;
  * `envoi_reglages` (clé `plafond.dur_max`, filtre explicite sur l'espace). Absent, illisible, < 1 : 300 (le défaut, INCHANGÉ).
  * Jamais plus de 5000, quoi qu'écrive la ligne. La valeur n'est posée que par le responsable du projet, en configuration :
  * aucune route d'API, aucun code applicatif ne l'écrit (`DepotReglages::durcir` ne pose que `regles.*`).
- * Aucune ligne existante n'est modifiée. down() inerte.
+ *
+ * « Posée par le seul responsable » est en outre GARANTI EN BASE (ex-migration 000200, fusionnée ici : une seule migration par PR).
+ * Le rôle applicatif a INSERT/UPDATE sur `envoi_reglages` (clés `regles.*`). Un trigger BEFORE INSERT OR UPDATE refuse donc toute
+ * écriture de la clé `plafond.dur_max` (ou son renommage vers cette clé) quand `current_user` est le rôle applicatif : seule une
+ * connexion propriétaire (configuration, hors application) peut la poser.
+ * Aucune ligne existante n'est modifiée. down() inerte, up() rejouable (CREATE OR REPLACE, trigger reposé à l'identique).
  */
 return new class extends Migration
 {
@@ -52,8 +57,33 @@ return new class extends Migration
             $role = '"' . str_replace('"', '""', $nom) . '"';
             DB::statement('GRANT EXECUTE ON FUNCTION public.envoi_compteur_espace_reserver_v2(UUID, DATE, INTEGER) TO ' . $role);
         }
+
+        $this->gardeEcriture($nom);
     }
 
-    /** Retour arrière INERTE : la fonction est conservée. */
+    /** Trigger de garde : le rôle applicatif ne peut ni poser ni renommer vers `plafond.dur_max`. */
+    private function gardeEcriture(string $nom): void
+    {
+        $role = $nom !== '' ? DB::selectOne('SELECT 1 AS e FROM pg_roles WHERE rolname = ?', [$nom]) : null;
+        $cible = $role !== null ? str_replace("'", "''", $nom) : '';
+
+        // Rôle applicatif absent : cible vide, le trigger ne refuse personne (rien à garder).
+        DB::unprepared(<<<SQL
+            CREATE OR REPLACE FUNCTION envoi_reglages_garde_plafond_dur() RETURNS trigger AS \$f\$
+            BEGIN
+                IF NEW.cle = 'plafond.dur_max' AND current_user = '{$cible}' THEN
+                    RAISE EXCEPTION 'plafond.dur_max : réglage posé par le seul responsable du projet (écriture applicative refusée)'
+                        USING ERRCODE = 'insufficient_privilege';
+                END IF;
+                RETURN NEW;
+            END;
+            \$f\$ LANGUAGE plpgsql;
+            DROP TRIGGER IF EXISTS envoi_reglages_garde_plafond_dur ON public.envoi_reglages;
+            CREATE TRIGGER envoi_reglages_garde_plafond_dur BEFORE INSERT OR UPDATE ON public.envoi_reglages
+                FOR EACH ROW EXECUTE FUNCTION envoi_reglages_garde_plafond_dur();
+        SQL);
+    }
+
+    /** Retour arrière INERTE : la fonction et le trigger sont conservés (les retirer rouvrirait l'écriture applicative). */
     public function down(): void {}
 };

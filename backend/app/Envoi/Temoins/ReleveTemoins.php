@@ -142,10 +142,10 @@ final class ReleveTemoins
             return [];
         }
 
-        return WorkspaceContext::run($ws, fn (): array => DB::table('envoi_messages_envoyes')
+        return WorkspaceContext::run($ws, fn (): array => array_values(DB::table('envoi_messages_envoyes')
             ->where('workspace_id', $ws)
             ->whereIn('message_id_empreinte', $empreintes)
             ->where('empreinte_destinataire', ListeSuppression::empreinte($acces->adresse))
-            ->pluck('id_injection')->map(fn ($i): string => (string) $i)->all());
+            ->pluck('id_injection')->map(fn ($i): string => (string) $i)->all()));
     }
 }

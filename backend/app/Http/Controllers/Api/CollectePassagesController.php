@@ -113,7 +113,7 @@ class CollectePassagesController extends ApiController
             }
             $a = DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $passage)->first(['id', 'issue', 'motif_arret']);
 
-            return response()->json(['data' => ['id' => $a->id, 'issue' => $a->issue, 'motif_arret' => $a->motif_arret]]);
+            return response()->json(['data' => ['id' => $a?->id, 'issue' => $a?->issue, 'motif_arret' => $a?->motif_arret]]);
         });
     }
 
@@ -155,7 +155,7 @@ class CollectePassagesController extends ApiController
     /** null : pas de clé ; false : clé invalide. */
     private function cle(Request $r, string $site): string|false|null
     {
-        $brute = $r->header('Idempotency-Key', $r->input('cle'));
+        $brute = ($r->header('Idempotency-Key') ?? $r->input('cle'));
         if ($brute === null || $brute === '') {
             return null;
         }

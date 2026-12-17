@@ -314,10 +314,14 @@ test('B15-002 — l’inventaire des points de lecture est BALAYE, jamais recopi
     // Filet modifié : pourquoi — V2-46/47 (#883, 2026-12-16) : +1. `Crm\Collecte\OppositionParCanal` LIT `opt_out`
     // (adresse et téléphone, même vérification que les campagnes) avant d'accepter une fiche collectée. Lecture
     // seule : il n'écrit, n'efface ni ne modifie rien dans cette table.
+    // Filet modifié : pourquoi — V3-06 : +1. `Crm\Ingest\DeclarationApporteurIngest` LIT `opt_out` (adresse et
+    // téléphone, portée `business`, même requête que `DossierClientIngest`) : une personne opposée n'est ni créée ni
+    // modifiée par une déclaration d'apporteur. Lecture seule : il n'écrit, n'efface ni ne modifie rien dans cette table.
     expect($fichiers)->toBe([
         'app/Console/Commands/CrmEmailsVerifier.php',
         'app/Console/Commands/CrmPersonnesRattacherDepuisDossiers.php',
         'app/Crm/Collecte/OppositionParCanal.php',
+        'app/Crm/Ingest/DeclarationApporteurIngest.php',
         'app/Crm/Ingest/DossierClientIngest.php',
         'app/Crm/Ingest/PersonnesIngestService.php',
         'app/Crm/Ingest/SiteSyncIngestService.php',

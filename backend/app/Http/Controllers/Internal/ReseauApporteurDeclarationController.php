@@ -69,8 +69,8 @@ class ReseauApporteurDeclarationController extends Controller
             return response()->json(['erreur' => 'corps_invalide'], 422);
         }
 
-        $reseau = DB::table('workspaces')->where('slug', ReseauApporteurSynchroController::ESPACE_SLUG)->value('id');
-        $cible = DB::table('workspaces')->where('slug', (string) config('crm.ingest.business_workspace'))->value('id');
+        $reseau = DB::table('workspaces')->where('slug', ReseauApporteurSynchroController::ESPACE_SLUG)->whereNull('deleted_at')->value('id');
+        $cible = DB::table('workspaces')->where('slug', (string) config('crm.ingest.business_workspace'))->whereNull('deleted_at')->value('id');
         if (! is_string($reseau) || ! is_string($cible)) {
             return response()->json(['erreur' => 'espace_absent'], 503);
         }

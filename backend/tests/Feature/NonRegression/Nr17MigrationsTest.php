@@ -192,6 +192,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_17_110100_reseau_apporteurs.php',
     // Filet modifié : pourquoi — V2-35 : table des propositions de rapprochement de candidats (jamais supprimées : DELETE/TRUNCATE refusés) ; les retirer effacerait des décisions humaines ; down() inerte, up() rejouable.
     '2026_12_17_120100_candidats_rapprochements.php',
+    // Filet modifié : pourquoi — V2-38 : liste des entreprises à ne pas démarcher (UPDATE/DELETE/TRUNCATE refusés) ; la retirer effacerait des oppositions reçues ; down() inerte, up() rejouable.
+    '2026_12_17_110200_entreprises_ne_pas_demarcher.php',
     // Filet modifié : pourquoi — PONT-LINKEDIN PL-M0B : plafonds et arrêt de la voie S en ajout seul ; les retirer effacerait l'historique des arrêts ; down() inerte, up() rejouable.
     '2026_12_09_000140_pl_plafonds_arret.php',
     // Filet modifié : pourquoi — FINI-M0B : attestations du serveur réel, AJOUT SEUL (table, déclencheur, droits) ; la retirer effacerait les attestations ; down() inerte, up() rejouable.
@@ -224,6 +226,8 @@ const NR17_RETOUR_REFUSE_SI_DONNEES = [
     '2026_12_13_000100_depenses_claude_jour.php',
     // Filet modifié : pourquoi — V2-29 : la liste de types de crm_outbound_events est élargie (ajout seul) ; le retour repose l'ancienne liste, mais REFUSE dès qu'une ligne `reseau_apporteur_changed` existe (jamais d'effacement).
     '2026_12_17_060200_crm_outbound_type_reseau_apporteur.php',
+    // Filet modifié : pourquoi — V2-26m : portée « reseau » ajoutée aux CHECK de opt_out et crm_outbound_events (élargissement) ; le down() rétrécit les CHECK mais REFUSE s'il existe une ligne « reseau » (trace d'une volonté, jamais effacée ni requalifiée).
+    '2026_12_17_110100_portee_reseau_opt_out_et_evenements.php',
 ];
 
 /** @return list<string> noms de fichiers (sans dossier), triés */

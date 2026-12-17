@@ -54,7 +54,11 @@ class PassageRecetteJob implements ShouldQueue
 
     public int $tries = 1;
 
-    public int $timeout = 3000;
+    /** Sous le `retry_after` de la file (600 s) : sinon la file relance un passage encore en cours (copie en double). */
+    public int $timeout = 590;
+
+    /** Budget de lecture (secondes) : au-delà, arrêt propre « duree_max » (issue `pause`), le passage reprend au suivant. */
+    public const DUREE_MAX = 540;
 
     public function __construct(public readonly string $siteId, public readonly ?string $passageId = null, public readonly string $declencheur = 'planifie') {}
 
@@ -82,7 +86,8 @@ class PassageRecetteJob implements ShouldQueue
                 return; // déjà passé aujourd'hui (clé de dédoublonnage) : rien à faire
             }
             $motif = self::refus($site) ?? ($recette === null ? 'recette_absente' : null);
-            if ($motif !== null) {
+            if ($motif !== null || $site === null || $recette === null) {
+                $motif ??= 'recette_absente';
                 $this->clore($espace, $passage, ['issue' => $motif === 'recette_absente' ? 'arrete_recette_cassee' : 'arrete_manuel', 'arret' => $motif, 'compteurs' => ['requetes' => 0]], $recette?->version);
 
                 return;
@@ -95,7 +100,7 @@ class PassageRecetteJob implements ShouldQueue
                 $accepter = function (array $lot) use ($espace, $passage, &$ingere): void {
                     // `_champs` (fiche normalisée, pour le contrôle de casse) ne part jamais vers l'ingestion.
                     $lignes = array_map(static fn (array $l): array => array_diff_key($l, ['_champs' => 1]) + ['passage_id' => $passage], $lot);
-                    foreach ((new IngestionCommerciauxCollectes)->recevoir($espace, $this->siteId, $lignes) as $k => $n) {
+                    foreach ((new IngestionCommerciauxCollectes)->recevoir($espace, $this->siteId, array_values($lignes)) as $k => $n) {
                         $ingere[$k] += $n;
                     }
                 };
@@ -146,8 +151,9 @@ class PassageRecetteJob implements ShouldQueue
      * @param  Closure(list<array<string, mixed>>): void  $accepter
      * @return array{issue: string, arret: ?string, compteurs: array<string, int>}
      */
-    public static function passer(string $domaine, array $recette, array $reglages, ?array $reference, int $tranche, int $plafondPassage, int $faitsAujourdhui, Closure $accepter, ?Closure $dormir = null, ?Closure $garde = null, bool $clicAutorise = false, ?int &$faites = null): array
+    public static function passer(string $domaine, array $recette, array $reglages, ?array $reference, int $tranche, int $plafondPassage, int $faitsAujourdhui, Closure $accepter, ?Closure $dormir = null, ?Closure $garde = null, bool $clicAutorise = false, ?int &$faites = null, int $dureeMax = self::DUREE_MAX): array
     {
+        $debut = microtime(true);
         $faites = 0;
         $c = ['requetes' => 0, 'pages' => 0, 'fiches' => 0, 'tranches' => 0, 'fiches_gardees' => 0, 'refus' => 0];
         // Par référence : un `fn` figerait `$c` à sa valeur initiale (compteurs toujours à zéro).
@@ -169,6 +175,7 @@ class PassageRecetteJob implements ShouldQueue
         $sources = ($d['mode'] ?? null) === 'api_json' ? $trouve['elements'] : $trouve['urls'];
         $champs = (array) ($recette['fiche']['champs'] ?? []);
         $norme = new NormaliseFiche(null, false); // aucun géocodeur : pas de sortie vers un service tiers
+        /** @var list<array<string, mixed>> $lot */
         $lot = [];
 
         $clore = function () use (&$lot, &$c, $reference, $accepter): ?string {
@@ -189,6 +196,9 @@ class PassageRecetteJob implements ShouldQueue
         };
 
         foreach ($sources as $source) {
+            if ($arret === null && microtime(true) - $debut > $dureeMax) {
+                $arret = 'duree_max';
+            }
             if ($arret !== null) {
                 break;
             }
@@ -217,7 +227,7 @@ class PassageRecetteJob implements ShouldQueue
                 continue;
             }
             $c['fiches']++;
-            $lot[] = ['url' => $url ?? ($fiche['url'] ?? null), 'nom' => $fiche['nom'], 'telephone' => $fiche['telephone'], 'code_postal' => $fiche['code_postal'], 'moteur' => 'http', '_champs' => $fiche];
+            $lot[] = ['url' => $url, 'nom' => $fiche['nom'], 'telephone' => $fiche['telephone'], 'code_postal' => $fiche['code_postal'], 'moteur' => 'http', '_champs' => $fiche];
             if (count($lot) >= $tranche && ($casse = $clore()) !== null) {
                 return $fin('arrete_recette_cassee', $casse);
             }
@@ -233,6 +243,7 @@ class PassageRecetteJob implements ShouldQueue
             $arret === 'plafond_jour' => 'arrete_plafond_jour',
             $arret === 'plafond_passage' => 'arrete_plafond_passage',
             in_array($arret, self::REFUS_SITE, true) => 'arrete_refus_site',
+            $arret === 'duree_max' => 'pause',
             $arret !== null && $c['fiches'] === 0 => 'pause',
             $c['fiches'] > 0 => 'reussi',
             default => 'echec',

@@ -76,7 +76,10 @@ final class IngestionCommerciauxCollectes
         return (bool) DB::selectOne('SELECT commerciaux_collectes_opposee(?, ?, ?) AS o', [$ws, $tel, $url])->o;
     }
 
-    /** @param  array<string, mixed>  $ligne */
+    /**
+     * @param  array<string, mixed>  $ligne
+     * @param  array{crees: int, mis_a_jour: int, rattaches: int, rejetes: int, opposes: int}  $bilan
+     */
     private function une(string $ws, string $site, string $url, array $ligne, array &$bilan): void
     {
         $tel = NormaliseurTelephone::internationale(is_string($ligne['telephone'] ?? null) ? $ligne['telephone'] : null);
@@ -89,6 +92,7 @@ final class IngestionCommerciauxCollectes
 
             return;
         }
+        $id = (string) Str::uuid();
         $cp = is_string($ligne['code_postal'] ?? null) && preg_match('/^\d{5}$/', trim($ligne['code_postal'])) === 1 ? trim($ligne['code_postal']) : null;
         $champs = [
             'nom' => self::nom($ligne['nom'] ?? null),
@@ -104,7 +108,6 @@ final class IngestionCommerciauxCollectes
         $parPage = $existant !== null && $existant->site_id === $site && $existant->url === $url;
 
         if ($existant === null) {
-            $id = (string) Str::uuid();
             $ligneNeuve = ['id' => $id, 'workspace_id' => $ws, 'site_id' => $site, 'url' => $url, 'moteur' => $moteur, 'clic_utilise' => $clic] + $champs;
             // Filet si une autre session a gagné malgré le verrou : on ne lève pas, on relit.
             if (DB::table('commerciaux_collectes')->insertOrIgnore($ligneNeuve) === 1) {
@@ -153,8 +156,10 @@ final class IngestionCommerciauxCollectes
         );
     }
 
-    /** Fiche connue : même page du site, sinon même numéro dans l'espace ; on rejoint la survivante d'une fusion (même espace). */
-    private function trouver(string $ws, string $site, string $url, ?string $tel): ?object
+    /**
+     * Fiche connue : même page du site, sinon même numéro dans l'espace ; on rejoint la survivante d'une fusion (même espace).
+     */
+    private function trouver(string $ws, string $site, string $url, ?string $tel): ?\stdClass
     {
         $base = fn () => DB::table('commerciaux_collectes')->where('workspace_id', $ws);
         $existant = $base()->where('site_id', $site)->where('url', $url)->first();

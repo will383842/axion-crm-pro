@@ -98,7 +98,7 @@ class ReseauEnrichissementContactController extends Controller
         }
         // Plafond : avant l'exécuteur (un 4xx y serait mémorisé), après le rejeu et l'opposition (ni l'un ni l'autre n'y compte).
         $nouveau = WorkspaceContext::run($cible, fn (): bool => ! $this->ingest->dejaRecu($cible, $d['event_id'])
-            && ! $this->ingest->estOppose($d['personne']['email'] ?? null, $d['personne']['telephone'] ?? null));
+            && ! $this->ingest->estOppose($cible, $d['personne']['email'] ?? null, $d['personne']['telephone'] ?? null, ReseauEnrichissementIngest::siren($d['entreprise'])));
         if ($nouveau && $this->ingest->plafondAtteint($d['apporteur_ref'])) {
             return response()->json(['erreur' => 'plafond'], 429);
         }

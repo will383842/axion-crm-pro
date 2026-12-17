@@ -4,9 +4,12 @@ namespace App\Crm\Ingest;
 
 use App\Crm\Doublons\Rapprochement;
 use App\Crm\FichesProtegees;
+use App\Crm\Opposition\StatutOpposition;
 use App\Support\ListeSuppression;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use stdClass;
 
 /**
  * MC-03 — réception d'un contact transmis par un apporteur (`reseau_enrichissement_contact`, plan 14 §3-4).
@@ -35,23 +38,44 @@ final class ReseauEnrichissementIngest
         return (int) Cache::get(self::cle($apporteurRef), 0) >= (int) config('crm.ingest.reseau_enrichissements_plafond', 100);
     }
 
-    /** Opposition (univers business) sur l'adresse OU le téléphone : celles de la transmission, puis celles des fiches retrouvées. */
-    public function estOppose(?string $email, ?string $telephone): bool
+    /**
+     * Opposition sur l'adresse, le SIREN OU le téléphone. Adresse et SIREN : `StatutOpposition::pourLignes` (SEULE source :
+     * STOP, `opt_out` business/lettre (et portées ajoutées là), demandes art. 21, `email_suppressions`, registre d'opposition
+     * (adresse, domaine, SIREN), `personnes.opposition_at`). Téléphone : `StatutOpposition` ne lit aucun numéro, d'où la
+     * seule lecture gardée ici (`opt_out.phone`, portée business, toutes écritures du numéro). À appeler dans le contexte
+     * de l'espace (`WorkspaceContext::run`) : le registre et les STOP sont sous RLS.
+     */
+    public function estOppose(string $espace, ?string $email, ?string $telephone, ?string $siren = null): bool
     {
         $email = $email !== null && trim($email) !== '' ? $email : null;
+        $siren = $siren !== null && trim($siren) !== '' ? $siren : null;
+        if (($email !== null || $siren !== null)
+            && (new StatutOpposition)->pourLignes($espace, [0 => ['email' => $email, 'siren' => $siren]])[0]['opposee']) {
+            return true;
+        }
         $variantes = $telephone !== null ? ListeSuppression::variantesTelephone($telephone) : [];
-        if ($email === null && $variantes === []) {
+        if ($variantes === []) {
             return false;
         }
 
-        return DB::table('opt_out')->where('scope', 'business')->where(function ($q) use ($email, $variantes): void {
-            if ($email !== null) {
-                $q->orWhere('email_hash', ListeSuppression::empreinte($email));
-            }
-            if ($variantes !== []) {
-                $q->orWhereRaw("regexp_replace(phone, '[^0-9]', '', 'g') IN (" . implode(', ', array_fill(0, count($variantes), '?')) . ')', $variantes);
-            }
-        })->exists();
+        return DB::table('opt_out')->where('scope', 'business')
+            ->whereRaw("regexp_replace(phone, '[^0-9]', '', 'g') IN (" . implode(', ', array_fill(0, count($variantes), '?')) . ')', $variantes)
+            ->exists();
+    }
+
+    /**
+     * SIREN de l'entreprise transmise : le SIREN, sinon les 9 premiers chiffres du SIRET.
+     *
+     * @param  array<string, mixed>  $entreprise
+     */
+    public static function siren(array $entreprise): ?string
+    {
+        $siren = is_string($entreprise['siren'] ?? null) ? $entreprise['siren'] : '';
+        if ($siren === '' && is_string($entreprise['siret'] ?? null)) {
+            $siren = substr($entreprise['siret'], 0, 9);
+        }
+
+        return $siren !== '' ? $siren : null;
     }
 
     /**
@@ -70,9 +94,10 @@ final class ReseauEnrichissementIngest
         $r = RapprochementApporteur::evaluer($this->entrante($d), $trouve['fiches'], $trouve['contacts'], false, $trouve['partages']);
         // Opposition : la transmission, puis SEULEMENT les contacts rapprochés de CETTE personne (candidats contact, même
         // e-mail, même nom). Les autres contacts de l'entreprise (collègues) ne comptent jamais : leur opposition ne vaut que pour eux.
-        $opposee = $this->estOppose($personne['email'] ?? null, $personne['telephone'] ?? null);
+        // Le SIREN transmis compte aussi (registre d'opposition « organisation » : l'entreprise refuse toute prospection).
+        $opposee = $this->estOppose($espace, $personne['email'] ?? null, $personne['telephone'] ?? null, self::siren($d['entreprise']));
         foreach ($this->contactsDeLaPersonne($trouve['contacts_fiches'], $r['contacts'], $personne) as $c) {
-            $opposee = $opposee || $this->estOppose($c->email, $c->phone);
+            $opposee = $opposee || $this->estOppose($espace, $c->email, $c->phone);
         }
         $base = ['workspace_id' => $espace, 'event_id' => $d['event_id'], 'subject_ref' => $d['subject_ref'], 'apporteur_ref' => $d['apporteur_ref'],
             'type' => $type, 'information_tiers_version' => $d['information_art14']['version'], 'recu_le' => now(), 'created_at' => now(), 'updated_at' => now()];
@@ -111,10 +136,10 @@ final class ReseauEnrichissementIngest
      * Contacts des fiches retrouvées qui sont la personne transmise : candidats contact du rapprochement, même e-mail,
      * ou même nom normalisé. Un collègue (autre nom, autre e-mail) n'en fait jamais partie.
      *
-     * @param  list<object>  $contactsFiches
+     * @param  list<stdClass>  $contactsFiches
      * @param  list<array<string, mixed>>  $candidatsContact
      * @param  ?array<string, mixed>  $personne
-     * @return list<object>
+     * @return list<stdClass>
      */
     private function contactsDeLaPersonne(array $contactsFiches, array $candidatsContact, ?array $personne): array
     {
@@ -125,7 +150,7 @@ final class ReseauEnrichissementIngest
         $email = mb_strtolower(trim((string) ($personne['email'] ?? '')));
         $nom = RapprochementApporteur::normaliserNom(trim((string) ($personne['prenom'] ?? '') . ' ' . (string) ($personne['nom'] ?? '')));
 
-        return array_values(array_filter($contactsFiches, static fn (object $c): bool => in_array((int) $c->id, $ids, true)
+        return array_values(array_filter($contactsFiches, static fn (stdClass $c): bool => in_array((int) $c->id, $ids, true)
             || ($email !== '' && mb_strtolower(trim((string) $c->email)) === $email)
             || ($nom !== '' && RapprochementApporteur::normaliserNom(trim((string) $c->first_name . ' ' . (string) $c->last_name)) === $nom)));
     }
@@ -149,7 +174,10 @@ final class ReseauEnrichissementIngest
             ->update(['statut' => 'remplacee', 'updated_at' => now()]);
     }
 
-    /** @param array<string, mixed> $d */
+    /**
+     * @param  array<string, mixed>  $d
+     * @return array<string, mixed>
+     */
     private function entrante(array $d): array
     {
         $e = $d['entreprise'];
@@ -165,12 +193,12 @@ final class ReseauEnrichissementIngest
      *
      * @param  array<string, mixed>  $e
      * @param  ?array<string, mixed>  $p
-     * @return array{fiches: list<array<string, mixed>>, contacts: list<array<string, mixed>>, contacts_fiches: list<object>, partages: list<string>}
+     * @return array{fiches: list<array<string, mixed>>, contacts: list<array<string, mixed>>, contacts_fiches: list<stdClass>, partages: list<string>}
      */
     private function rapprocher(string $espace, array $e, ?array $p): array
     {
         $domaine = Rapprochement::domaineSite($e['site_web'] ?? null);
-        $partages = $domaine === null ? [] : DB::table('adresses_partagees')->where('workspace_id', $espace)->where('domaine', $domaine)->pluck('domaine')->all();
+        $partages = $domaine === null ? [] : DB::table('adresses_partagees')->where('workspace_id', $espace)->where('domaine', $domaine)->pluck('domaine')->map(static fn ($x): string => (string) $x)->all();
         $lignes = DB::table('companies')->where('workspace_id', $espace)->where(function ($q) use ($e, $domaine): void {
             if (! empty($e['siret'])) {
                 $q->orWhere('siret', $e['siret']);
@@ -183,11 +211,11 @@ final class ReseauEnrichissementIngest
             }
             $q->orWhereRaw('(denomination_normalized % normalize_name(?) AND (postcode = ? OR lower(city) = lower(?)))', [$e['denomination'], (string) ($e['code_postal'] ?? ''), (string) ($e['ville'] ?? '')]);
         })->limit(self::LIMITE_CANDIDATS)->get();
-        $fiches = $lignes->map(static fn (object $c): array => ['entite' => 'entreprise', 'id' => (int) $c->id, 'siren' => $c->siren, 'siret' => $c->siret, 'nom' => $c->denomination,
+        $fiches = $lignes->map(static fn (stdClass $c): array => ['entite' => 'entreprise', 'id' => (int) $c->id, 'siren' => $c->siren, 'siret' => $c->siret, 'nom' => $c->denomination,
             'code_postal' => $c->postcode, 'ville' => $c->city, 'site_web' => $c->website, 'telephone' => $c->phone, 'a_la_corbeille' => $c->deleted_at !== null,
             'protegee' => FichesProtegees::estProtegee((int) $c->id)])->all();
 
-        $contacts = collect();
+        $contacts = new Collection;
         if ($p !== null) {
             $contacts = DB::table('contacts')->where('workspace_id', $espace)->where(function ($q) use ($p, $lignes): void {
                 $q->whereIn('company_id', $lignes->pluck('id')->all());
@@ -196,10 +224,10 @@ final class ReseauEnrichissementIngest
                 }
             })->limit(self::LIMITE_CANDIDATS * 3)->get();
         }
-        $vus = $contacts->map(static fn (object $c): array => ['id' => (int) $c->id, 'entreprise_id' => $c->company_id === null ? null : (int) $c->company_id, 'prenom' => $c->first_name,
+        $vus = $contacts->map(static fn (stdClass $c): array => ['id' => (int) $c->id, 'entreprise_id' => $c->company_id === null ? null : (int) $c->company_id, 'prenom' => $c->first_name,
             'nom' => $c->last_name, 'email' => $c->email, 'telephone' => $c->phone, 'a_la_corbeille' => $c->deleted_at !== null])->all();
 
-        return ['fiches' => $fiches, 'contacts' => $vus, 'contacts_fiches' => $contacts->all(), 'partages' => $partages];
+        return ['fiches' => array_values($fiches), 'contacts' => array_values($vus), 'contacts_fiches' => array_values($contacts->all()), 'partages' => array_values($partages)];
     }
 
     private static function cle(string $apporteurRef): string

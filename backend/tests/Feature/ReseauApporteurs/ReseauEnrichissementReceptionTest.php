@@ -9,6 +9,7 @@
 use App\Providers\CanalPartnersServiceProvider;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -181,6 +182,40 @@ test('MC-03 opposition (e-mail) : statut opposee, charge vidée, rien de nominat
 
 test('MC-03 opposition (téléphone, autre écriture du numéro) : opposee', function () {
     DB::table('opt_out')->insert(['phone' => '06 00 00 00 00', 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
+    enrAppel(enrCorps(personne: ['email' => null]))->assertOk()->assertJsonPath('status', 'opposee');
+});
+
+/** Une source d'opposition lue par `StatutOpposition` (au-delà de `opt_out` business), pour l'adresse fictive donnée. */
+function mc03Opposer(string $source, string $email): void
+{
+    $ws = mc03Espace();
+    $h = hash('sha256', mb_strtolower(trim($email)));
+    match ($source) {
+        'registre_adresse' => DB::table('envoi_oppositions_registre')->insert(['workspace_id' => $ws, 'portee' => 'adresse', 'empreinte' => $h,
+            'valeur' => null, 'valeur_chiffree' => Crypt::encryptString($email), 'motif' => 'test', 'auteur' => 'test']),
+        'registre_siren' => DB::table('envoi_oppositions_registre')->insert(['workspace_id' => $ws, 'portee' => 'organisation',
+            'empreinte' => hash('sha256', '123456782'), 'valeur' => '123456782', 'valeur_chiffree' => null, 'motif' => 'test', 'auteur' => 'test']),
+        'email_suppressions' => DB::table('email_suppressions')->insert(['scope' => 'business', 'email_hash' => $h, 'reason' => 'complaint', 'source' => 'test', 'occurrences' => 1]),
+        'personne_ecartee' => DB::table('personnes')->insert(['workspace_id' => $ws, 'person_key' => hash('sha256', 'mc03|' . $email), 'email' => $email,
+            'email_hash' => $h, 'email_nature' => 'pro', 'premiere_source' => 'newsletter', 'premiere_source_at' => now(), 'derniere_interaction_at' => now(),
+            'legal_basis' => 'consent', 'opposition_at' => now(), 'created_at' => now(), 'updated_at' => now()]),
+        'opt_out_lettre' => DB::table('opt_out')->insert(['email_hash' => $h, 'scope' => 'lettre', 'source' => 'test', 'reason' => 'test']),
+    };
+}
+
+test('MC-03 opposition lue comme StatutOpposition (registre, liste de refus, mise à l’écart, lettre) : opposee, rien de nominatif', function (string $source) {
+    mc03Opposer($source, 'jeanne@exemple.test');
+
+    enrAppel(enrCorps())->assertOk()->assertJsonPath('status', 'opposee');
+    expect(DB::table('reseau_enrichissements')->value('statut'))->toBe('opposee');
+    expect(json_encode(DB::table('reseau_enrichissements')->get()))->not->toContain('jeanne');
+})->with(['registre_adresse', 'registre_siren', 'email_suppressions', 'personne_ecartee', 'opt_out_lettre']);
+
+test('MC-03 opposition d’un contact rapproché lue comme StatutOpposition (registre) : opposee', function () {
+    $e = (int) DB::table('companies')->insertGetId(['workspace_id' => mc03Espace(), 'siren' => '123456782', 'denomination' => 'Nom Existant', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
+    DB::table('contacts')->insert(['workspace_id' => mc03Espace(), 'company_id' => $e, 'first_name' => 'Jeanne', 'last_name' => 'Exemple', 'email' => 'ancien@exemple.test', 'discovery_source' => 'test', 'sources' => '[]', 'metadata' => '{}']);
+    mc03Opposer('registre_adresse', 'ancien@exemple.test');
+
     enrAppel(enrCorps(personne: ['email' => null]))->assertOk()->assertJsonPath('status', 'opposee');
 });
 

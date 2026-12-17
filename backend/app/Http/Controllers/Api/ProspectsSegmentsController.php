@@ -46,7 +46,7 @@ class ProspectsSegmentsController extends ApiController
     public function creer(Request $r): JsonResponse
     {
         $espace = $this->espaceOu403();
-        $auteur = (string) ($r->user()?->id ?? abort(401));
+        $auteur = (string) ($r->user()->id ?? abort(401));
         [$canal, $criteres] = $this->lire($r);
         $nom = $r->input('nom');
         if (! is_string($nom) || trim($nom) === '' || mb_strlen(trim($nom)) > 200) {
@@ -148,7 +148,7 @@ class ProspectsSegmentsController extends ApiController
         $partiel = false;
         foreach ((clone $avecCanal)->orderBy('id')->limit(self::PLAFOND_EXAMEN)->pluck('id')->chunk(self::LOT) as $ids) {
             $examines += $ids->count();
-            $compte += count(Segments::contactsEligibles($espace, $canal, $ids->map(fn ($i) => (string) $i)->all()));
+            $compte += count(Segments::contactsEligibles($espace, $canal, array_values($ids->map(fn ($i) => (string) $i)->all())));
         }
         if ($examines >= self::PLAFOND_EXAMEN) {
             $partiel = true;

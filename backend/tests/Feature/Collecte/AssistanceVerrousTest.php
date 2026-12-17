@@ -65,7 +65,11 @@ test('M1 site archivé ou passage réel refusé : aucun essai lancé', function 
     [, $op, $s] = avEspaceEtSite('operator', ['statut' => 'archive']);
 
     $this->actingAs($op)->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'essai'])->assertStatus(409);
-    $this->actingAs($op)->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'reel'])->assertStatus(409);
+    // Le passage réel est réservé au propriétaire : l'opérateur reçoit 403, jamais de lancement.
+    $this->actingAs($op)->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'reel'])->assertStatus(403);
+    // Le propriétaire, lui, est refusé en 409 (site archivé).
+    [, $proprio, $s2] = avEspaceEtSite('owner', ['statut' => 'archive']);
+    $this->actingAs($proprio)->postJson("/api/v1/collecte/sites/{$s2}/passages", ['mode' => 'reel'])->assertStatus(409);
     Queue::assertNothingPushed();
 });
 

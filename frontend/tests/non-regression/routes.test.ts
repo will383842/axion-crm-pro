@@ -120,6 +120,8 @@ const ECARTS_CONNUS: string[] = [
   'POST /api/v1/envoi/reponses/{p}/repondre',
   'GET /api/v1/rgpd/oppositions/export',
   'POST /api/v1/crm/propositions/{p}/{p}',
+  // V2-15b — pilotage d'un passage (pause / reprise / arrêt) : l'action est une variable côté écran ; les 3 routes existent côté serveur (nr20-routes.json).
+  'POST /api/v1/collecte/passages/{p}/{p}',
   // DM2-ASS — création de campagne.
   'GET /api/v1/envoi/creation/boites',
   'GET /api/v1/envoi/creation/cibles',

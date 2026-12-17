@@ -39,10 +39,14 @@ beforeEach(function () {
         'newsletter' => ['newsletter', 'qualifie', 'FR', null, 'entreprise', 'sans_contact'],
     ];
     $this->ids = [];
+    // SIREN FIXES et distincts : un tirage `random_int` sur 100 000 valeurs a
+    // donné deux fois le même SIREN à deux fiches FR (run 49988792412,
+    // `companies_workspace_id_siren_key`) et cassé la CI au hasard.
+    $sirenSuivant = 941800000;
     foreach ($jeu as $repere => [$relation, $etape, $pays, $taille, $nature, $joignabilite]) {
         $fiche = Company::create([
             'workspace_id' => $this->workspace->id,
-            'siren' => $pays === 'FR' ? (string) random_int(941800000, 941899999) : null,
+            'siren' => $pays === 'FR' ? (string) $sirenSuivant++ : null,
             'foreign_id' => $pays === 'FR' ? null : 'zz-' . $repere,
             'country_code' => $pays,
             'denomination' => 'ZZ ' . $repere,

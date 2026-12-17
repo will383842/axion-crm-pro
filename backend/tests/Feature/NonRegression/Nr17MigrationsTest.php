@@ -200,6 +200,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_07_000140_envoi_boites_codes_ajout.php',
     // Filet modifié : pourquoi — FINI-M0A : inventaire des IP d'envoi, AJOUT SEUL (table, déclencheurs, droits) ; la retirer effacerait l'inventaire ; down() inerte, up() rejouable.
     '2026_12_07_000100_envoi_ips.php',
+    // Filet modifié : pourquoi — ENV-POOL-A : pools, membres et affectations d'envoi, AJOUT SEUL (tables, déclencheurs, droits) ; les retirer effacerait les affectations de fils ; down() inerte, up() rejouable.
+    '2026_12_17_000100_envoi_pools.php',
     // Filet modifié : pourquoi — FINI-M0A : rattachement domaine → IP (colonne nullable, FK NOT VALID, fonction), AJOUT SEUL ; le retirer effacerait les rattachements posés ; down() inerte, up() rejouable.
     '2026_12_07_000110_envoi_domaines_ip.php',
     // Filet modifié : pourquoi — envoi L0a : colonne repli_generique, CHECK une étape et gardes, AJOUTS SEULS ; il n'y a aucune donnée à défaire et les retirer rouvrirait le repli sans garde ; down() inerte, up() rejouable.
@@ -218,6 +220,8 @@ const NR17_RETOUR_INERTE_VOULU = [
  */
 const NR17_RETOUR_REFUSE_SI_DONNEES = [
     '2026_12_13_000100_depenses_claude_jour.php',
+    // Filet modifié : pourquoi — V2-29 : la liste de types de crm_outbound_events est élargie (ajout seul) ; le retour repose l'ancienne liste, mais REFUSE dès qu'une ligne `reseau_apporteur_changed` existe (jamais d'effacement).
+    '2026_12_17_060200_crm_outbound_type_reseau_apporteur.php',
 ];
 
 /** @return list<string> noms de fichiers (sans dossier), triés */

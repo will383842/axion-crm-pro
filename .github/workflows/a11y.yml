@@ -151,6 +151,16 @@ jobs:
           E2E_PREVIEW: 'true'
           E2E_BASE_URL: http://127.0.0.1:4173
         run: pnpm exec playwright test tests/e2e/navigation.spec.ts --project=chromium --reporter=line
+      # V1-47 — parcours de bout en bout R-01 à R-05 de la section Collecte (API simulée, données inventées) : BLOQUANT.
+      # Les trois nouvelles pages de Collecte sont aussi mesurées par axe dans `a11y.spec.ts` (étape ci-dessus).
+      # R-03/R-04 figent l'état « grisé » de Analyser / Essayer / Créer avec Claude tant que le moteur #872 n'est pas intégré :
+      # ils devront être COMPLÉTÉS (jamais affaiblis ni retirés) à l'arrivée de #872.
+      - name: Run collecte parcours E2E R-01..R-05 (BLOQUANT)
+        working-directory: frontend
+        env:
+          E2E_PREVIEW: 'true'
+          E2E_BASE_URL: http://127.0.0.1:4173
+        run: pnpm exec playwright test tests/e2e/collecte-parcours.spec.ts --project=chromium --reporter=line
       - uses: actions/upload-artifact@v4
         if: always()
         with:

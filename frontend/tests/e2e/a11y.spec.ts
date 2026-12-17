@@ -29,7 +29,7 @@
  *  · les impacts `moderate` et `minor` (axe en remonte ; ils ne bloquent pas).
  *  · le mode sombre : il n'existe plus (`src/lib/theme.ts` force le clair a
  *    l'amorcage) — pinne par le test « CONSTAT » en bas de fichier.
- *  · les 33 autres ecrans de route du produit. Quatre ecrans sur 37.
+ *  · les autres ecrans de route du produit (V1-47 : sept ecrans mesures, dont les trois de la section Collecte).
  */
 import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
@@ -180,6 +180,10 @@ const ECRANS: readonly Ecran[] = [
   { url: '/coverage', titre: 'Carte de France', repere: 'Aucune', charge: LISTE_VIDE },
   // Sous-chaine SANS lettre accentuee : le titre reel est « Demandes RGPD ».
   { url: '/rgpd/requests', titre: 'RGPD', repere: 'RGPD', charge: LISTE_VIDE },
+  // V1-47 — les trois nouvelles pages de la section Collecte (états vides ; « Sites de commerciaux » et « Passages » : V1-34, V1-44).
+  { url: '/collecte', titre: 'Vue d’ensemble', repere: 'aucun système', charge: LISTE_VIDE },
+  { url: '/collecte/sites', titre: 'Sites de commerciaux', repere: 'Aucun site pour le moment', charge: LISTE_VIDE },
+  { url: '/collecte/passages', titre: 'Passages', repere: 'Passages', charge: LISTE_VIDE },
 ];
 
 interface Bilan {

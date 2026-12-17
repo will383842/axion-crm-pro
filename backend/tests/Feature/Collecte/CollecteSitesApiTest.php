@@ -74,8 +74,8 @@ test('2 chaque route collecte porte une permission', function () {
             expect(collect($route->gatherMiddleware())->contains(fn ($m) => is_string($m) && str_starts_with($m, 'permission:')), $route->uri())->toBeTrue();
         }
     }
-    // Filet modifié : pourquoi — train-1 : +2 routes (V1-32/34 : collecte/systemes et collecte/systemes/{cle}/passages, #864) ; train-2 : +2 routes (analyse V1-43b, recette assistée V1-43c). Toutes avec permission, aucune retirée.
-    expect($vues)->toBe(15);
+    // Filet modifié : pourquoi — train-1 : +2 routes (V1-32/34 : collecte/systemes et collecte/systemes/{cle}/passages, #864) ; V1-43b/43c : +2 routes (analyse, recette assistée). Toutes avec permission, aucune retirée.
+    expect($vues)->toBe(18); // + 3 pilotages de passage (V2-15b : pause, reprise, arrêt)
 });
 
 test('3 viewer : lit la liste, les réglages, les passages et la dépense ; ne change rien', function () {
@@ -183,19 +183,25 @@ test('9 archiver : statut archive, rien d\'effacé, audit ; absent de la liste s
     $this->actingAs($p)->putJson("/api/v1/collecte/sites/{$s}/reglages", ['statut' => 'brouillon'])->assertOk();
 });
 
-test('10 passage réel : 409 avec motif tant que COLLECTE_SITES_REEL_ENABLED est fermé, rien écrit', function () {
+test('10 passage réel : l\'opérateur reçoit 403 (propriétaire seul) ; le propriétaire 409 avec motif tant que COLLECTE_SITES_REEL_ENABLED est fermé, rien écrit', function () {
     [$e] = csEspace();
     $o = csCompte($e, 'operator');
+    $p = csCompte($e, 'owner');
     $s = csSite($e);
 
-    $this->actingAs($o)->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'reel'])
+    // Opérateur : 403, interrupteur fermé ou ouvert, jamais de ligne écrite.
+    $this->actingAs($o)->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'reel'])->assertStatus(403);
+    // Propriétaire : le refus est un 409 lisible, interrupteur fermé.
+    $this->actingAs($p)->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'reel'])
         ->assertStatus(409)->assertJsonPath('motif', fn ($m) => str_contains($m, 'COLLECTE_SITES_REEL_ENABLED'));
     expect(DB::table('collecte_passages')->count())->toBe(0);
     expect(DB::table('audit_logs')->where('event_type', 'COLLECTE_SITE_ESSAI')->count())->toBe(0);
 
-    // Interrupteur ouvert : toujours aucun passage réel (moteur non branché), jamais de ligne écrite.
+    // Interrupteur ouvert : l'opérateur reste à 403 ; le propriétaire est refusé (409) tant que le site n'est pas prêt
+    // (notice, registre, essai réussi) ; jamais de ligne écrite.
     config(['collecte.sites_reel_enabled' => true]);
-    $this->actingAs($o)->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'reel'])->assertStatus(501);
+    $this->actingAs($o)->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'reel'])->assertStatus(403);
+    $this->actingAs($p)->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'reel'])->assertStatus(409)->assertJsonStructure(['motif']);
     expect(DB::table('collecte_passages')->count())->toBe(0);
     $this->actingAs($o)->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'nimporte'])->assertStatus(422);
 });

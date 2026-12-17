@@ -68,6 +68,8 @@ import { ObservabilityPage } from '@/features/observability/ObservabilityPage';
 // qui décidera si `/console/*` y est redirigé ou reste l'adresse de la v2.
 import { ContactsHubPage } from '@/features/crm-console/ContactsHubPage';
 import { CandidatesPage } from '@/features/crm-console/CandidatesPage';
+import { ApporteursPage } from '@/features/apporteurs/ApporteursPage';
+import { ApporteurFichePage } from '@/features/apporteurs/ApporteurFichePage';
 import { PersonTimelinePage } from '@/features/crm-console/PersonTimelinePage';
 import { PersonnesPage } from '@/features/crm-console/PersonnesPage';
 import { PersonneDetailPage } from '@/features/crm-console/PersonneDetailPage';
@@ -88,6 +90,7 @@ import { DestinatairesPage } from '@/features/envoi/conformite/DestinatairesPage
 import { ReponsesPage } from '@/features/envoi/reponses/ReponsesPage';
 import { ReponsesARattacherPage } from '@/features/envoi/reponses/ReponsesARattacherPage';
 import { ReponsesTraiteesPage } from '@/features/envoi/reponses/ReponsesTraiteesPage';
+import { AdressesEnvoiPage } from '@/features/envoi/infrastructure/AdressesEnvoiPage';
 import { BoitesPage } from '@/features/envoi/infrastructure/BoitesPage';
 import { BoitePage } from '@/features/envoi/infrastructure/BoitePage';
 import { DomainesPage } from '@/features/envoi/infrastructure/DomainesPage';
@@ -297,6 +300,9 @@ const observabilityRoute = createRoute({ getParentRoute: () => layoutRoute, path
 // Lot L6 — Console CRM v2
 const consoleContactsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/contacts', component: ContactsHubPage });
 const consoleVivierRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/vivier', component: CandidatesPage });
+// V2-31 — apporteurs sous contrat, lecture seule.
+const apporteursRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/apporteurs', component: ApporteursPage });
+const apporteurFicheRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/apporteurs/$apporteurId', component: ApporteurFichePage });
 const consoleArbitrageRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/arbitrage', beforeLoad: versOnglet('arbitrage') });
 // N13 (03/10/2026) — valeurs venues d'un tiers, à accepter ou refuser (owner seul).
 const consolePropositionsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/propositions', beforeLoad: versOnglet('propositions') });
@@ -474,6 +480,7 @@ const envoiReponsesRoute = createRoute({ getParentRoute: () => layoutRoute, path
 const envoiReponsesARattacherRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/reponses/a-rattacher', beforeLoad: gardeEnvoi, component: ReponsesARattacherPage });
 const envoiReponsesTraiteesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/reponses/traitees', beforeLoad: gardeEnvoi, component: ReponsesTraiteesPage });
 const envoiBoitesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/boites', beforeLoad: gardeEnvoi, component: BoitesPage });
+const envoiAdressesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/boites/adresses', beforeLoad: gardeEnvoi, component: AdressesEnvoiPage });
 const envoiBoiteRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/boites/$boiteId', beforeLoad: gardeEnvoi, component: BoitePage });
 const envoiDomainesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/domaines', beforeLoad: gardeEnvoi, component: DomainesPage });
 const envoiDomaineRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/domaines/$domaineId', beforeLoad: gardeEnvoi, component: DomainePage });
@@ -558,6 +565,8 @@ export const routeTree = rootRoute.addChildren([
     observabilityRoute,
     consoleContactsRoute,
     consoleVivierRoute,
+    apporteursRoute,
+    apporteurFicheRoute,
     consoleArbitrageRoute,
     consolePropositionsRoute,
     consolePersonRoute,
@@ -584,6 +593,7 @@ export const routeTree = rootRoute.addChildren([
     envoiReponsesARattacherRoute,
     envoiReponsesTraiteesRoute,
     envoiBoitesRoute,
+    envoiAdressesRoute,
     envoiBoiteRoute,
     envoiDomainesRoute,
     envoiDomaineRoute,

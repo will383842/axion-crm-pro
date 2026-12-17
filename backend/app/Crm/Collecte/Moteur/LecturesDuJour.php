@@ -18,10 +18,11 @@ final class LecturesDuJour
     /** Durée du verrou : au-delà du temps maximal d'une lecture (budget du transport : 120 s). */
     public const VERROU_SECONDES = 240;
 
+    /** Le « jour » vient de l'horloge applicative (la même que la clé du compteur de cache), pas de `now()` SQL. */
     public static function faits(string $espace, string $site): int
     {
         $passages = (int) DB::table('collecte_passages')->where('workspace_id', $espace)->where('site_id', $site)
-            ->whereRaw("debut_le >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'")->sum(DB::raw("COALESCE((compteurs->>'requetes')::int, 0)"));
+            ->where('debut_le', '>=', now('UTC')->startOfDay()->toIso8601String())->sum(DB::raw("COALESCE((compteurs->>'requetes')::int, 0)"));
 
         return $passages + (int) Cache::get(self::cle($site), 0);
     }
@@ -42,19 +43,38 @@ final class LecturesDuJour
      * @param  Closure(): T  $f
      * @return T
      *
+     * `$passage` : le passage qui lit, noté tant que le verrou est tenu (l'analyse et la création assistée n'en notent aucun).
+     *
      * @throws LockTimeoutException une lecture est déjà en cours pour ce site
      */
-    public static function sous(string $site, Closure $f): mixed
+    public static function sous(string $site, Closure $f, ?string $passage = null): mixed
     {
         $verrou = Cache::lock('collecte:site-lecture:' . $site, self::VERROU_SECONDES);
         if (! $verrou->get()) {
             throw new LockTimeoutException;
         }
+        if ($passage !== null) {
+            Cache::put(self::cleTenant($site), $passage, self::VERROU_SECONDES);
+        }
         try {
             return $f();
         } finally {
+            if ($passage !== null && self::tenuPar($site, $passage)) { // verrou expiré puis repris : ne pas effacer le jeton d'un autre
+                Cache::forget(self::cleTenant($site));
+            }
             $verrou->release();
         }
+    }
+
+    /** Vrai si le verrou du site est tenu par une lecture de CE passage (et non par une analyse ou un autre passage). */
+    public static function tenuPar(string $site, string $passage): bool
+    {
+        return Cache::get(self::cleTenant($site)) === $passage;
+    }
+
+    private static function cleTenant(string $site): string
+    {
+        return 'collecte:site-lecture-passage:' . $site;
     }
 
     private static function cle(string $site): string

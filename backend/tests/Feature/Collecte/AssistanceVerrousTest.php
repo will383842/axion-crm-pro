@@ -65,7 +65,11 @@ test('M1 site archivé ou passage réel refusé : aucun essai lancé', function 
     [, $op, $s] = avEspaceEtSite('operator', ['statut' => 'archive']);
 
     $this->actingAs($op)->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'essai'])->assertStatus(409);
-    $this->actingAs($op)->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'reel'])->assertStatus(409);
+    // Le passage réel est réservé au propriétaire : l'opérateur reçoit 403, jamais de lancement.
+    $this->actingAs($op)->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'reel'])->assertStatus(403);
+    // Le propriétaire, lui, est refusé en 409 (site archivé).
+    [, $proprio, $s2] = avEspaceEtSite('owner', ['statut' => 'archive']);
+    $this->actingAs($proprio)->postJson("/api/v1/collecte/sites/{$s2}/passages", ['mode' => 'reel'])->assertStatus(409);
     Queue::assertNothingPushed();
 });
 
@@ -109,7 +113,7 @@ test('M2 failed() clôt le passage resté ouvert (mort du worker, délai dépass
 test('M3 analyse : le compte du jour est passé à Rythme (plafond_jour respecté, aucune requête)', function () {
     [$e, $op, $s] = avEspaceEtSite('operator', ['plafond_jour' => 2]);
     DB::table('collecte_passages')->insert(['id' => (string) Str::uuid(), 'workspace_id' => $e, 'systeme' => 'sites', 'site_id' => $s, 'mode' => 'essai',
-        'declencheur' => 'ecran', 'debut_le' => DB::raw('now()'), 'compteurs' => json_encode(['requetes' => 2])]);
+        'declencheur' => 'ecran', 'debut_le' => now('UTC'), 'compteurs' => json_encode(['requetes' => 2])]);
     Http::fake();
 
     $this->actingAs($op)->postJson("/api/v1/collecte/sites/{$s}/analyse")->assertOk()->assertJsonPath('data.arret', 'plafond_jour');

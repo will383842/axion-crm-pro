@@ -58,6 +58,7 @@ export const MEDIA_TYPE_OPTIONS = [
   { value: "agence_presse", label: "Agence de presse" },
   { value: "portail_web", label: "Portail / site d’information" },
   { value: "blog", label: "Blog" },
+  { value: "podcast", label: "Podcast" },
   { value: "production_audiovisuelle", label: "Production audiovisuelle" },
 ];
 

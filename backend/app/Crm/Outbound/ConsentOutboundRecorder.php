@@ -73,7 +73,7 @@ final class ConsentOutboundRecorder
      * un contrat que l'autre bout tient pour ouvert — et le CHECK SQL, lui,
      * continuerait de l'accepter.
      */
-    public const EVENT_TYPES = ['consent_optout', 'consent_optin', 'erasure'];
+    public const EVENT_TYPES = ['consent_optout', 'consent_optin', 'erasure', 'reseau_apporteur_changed'];
 
     /**
      * Les types DÉCLARÉS que le CRM n'émet pas, et qu'il assume de ne pas

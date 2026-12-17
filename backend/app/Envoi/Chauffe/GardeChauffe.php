@@ -184,6 +184,11 @@ final class GardeChauffe
                 return 'pause:' . $p->motif;
             }
         }
+        // ENV-FREINS : le domaine d'envoi de CE message est-il en pause ? Lui seul est bloqué ; les autres domaines continuent.
+        $motifDomaine = $this->depot->domaineEnPause($ws, Fournisseur::domaine($m->expediteur));
+        if ($motifDomaine !== null) {
+            return 'pause:' . $motifDomaine;
+        }
         $s = $this->seuils($ws);
         $humain = $this->freinHumain($ws, $s, $maintenant);
         if ($humain === Freins::PAUSE) {
@@ -297,7 +302,57 @@ final class GardeChauffe
             $this->alerterUneFoisParJour($ws, 'tableau_non_valide_alerte', $jour, 'Tableau de bord d’envoi non validé', 'Le tableau de bord n’a pas été validé depuis ' . (int) $s['homme_mort_jours'] . ' jours (ou jamais). L’envoi n’est pas arrêté : valider par envoi:valider-tableau.');
         }
 
+        $this->evaluerDomaines($ws, $maintenant);
+
         return array_values(array_filter($decisions, fn (DecisionFrein $d): bool => $this->declarer($ws, $d, $maintenant)));
+    }
+
+    /**
+     * ENV-FREINS : freins PAR DOMAINE, en taux, en plus du frein global (qui reste actif, inchangé). Un domaine fautif passe en
+     * pause seul ; la décision est prise sur ses propres chiffres, jamais sur ceux des autres.
+     *
+     * @return list<string> domaines mis en pause par cette évaluation
+     */
+    public function evaluerDomaines(string $ws, DateTimeImmutable $maintenant): array
+    {
+        $jour = JourEnvoi::de($maintenant);
+        $pauses = [];
+        foreach (array_keys($this->depot->domainesDeLEspace($ws, $jour)) as $domaine) {
+            $motif = FreinsDomaine::decider($this->depot->mesuresDomaine($ws, $domaine, $jour));
+            if ($motif !== null && $this->pauserDomaine($ws, $domaine, $motif, 'freins', $maintenant)) {
+                $pauses[] = $domaine;
+            }
+        }
+
+        return $pauses;
+    }
+
+    /** Un message est arrivé en indésirables chez un témoin du DOMAINE d'envoi : ce domaine seul en pause. */
+    public function indesirableTemoinDomaine(string $ws, string $domaine, ?DateTimeImmutable $maintenant = null, ?string $auteur = null): bool
+    {
+        return $this->pauserDomaine($ws, $domaine, DecisionFrein::DOMAINE_TEMOIN, $auteur ?? 'freins', $maintenant ?? now()->toDateTimeImmutable());
+    }
+
+    /**
+     * Relève des témoins : NOTRE message (identifié par son injection) est en indésirables. Le domaine d'envoi réservé pour cette
+     * injection (journal) est mis en pause seul. Injection sans domaine connu : aucune pause de domaine (la pause du fournisseur,
+     * posée par {@see self::indesirableChezTemoin}, reste le seul effet).
+     */
+    public function indesirableTemoinParInjection(string $ws, string $idInjection, ?DateTimeImmutable $maintenant = null, ?string $auteur = null): bool
+    {
+        $domaine = $this->depot->domaineDeLInjection($ws, $idInjection);
+
+        return $domaine !== null && $this->indesirableTemoinDomaine($ws, $domaine, $maintenant, $auteur);
+    }
+
+    private function pauserDomaine(string $ws, string $domaine, string $motif, string $auteur, DateTimeImmutable $maintenant): bool
+    {
+        if (! $this->depot->pauseDomaine($ws, $domaine, $motif, $auteur, JourEnvoi::de($maintenant))) {
+            return false;
+        }
+        $this->alerte?->envoyer("Envoi en pause pour le domaine {$domaine} : {$motif}", 'Un frein automatique a mis CE domaine en pause ; les autres continuent. Traiter la cause (textes, liste, réputation) avant toute levée humaine.', 'envoi', 'critique');
+
+        return true;
     }
 
     /**

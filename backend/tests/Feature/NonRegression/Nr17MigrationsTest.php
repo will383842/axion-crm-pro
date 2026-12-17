@@ -220,6 +220,8 @@ const NR17_RETOUR_INERTE_VOULU = [
  */
 const NR17_RETOUR_REFUSE_SI_DONNEES = [
     '2026_12_13_000100_depenses_claude_jour.php',
+    // Filet modifié : pourquoi — V2-29 : la liste de types de crm_outbound_events est élargie (ajout seul) ; le retour repose l'ancienne liste, mais REFUSE dès qu'une ligne `reseau_apporteur_changed` existe (jamais d'effacement).
+    '2026_12_17_060200_crm_outbound_type_reseau_apporteur.php',
 ];
 
 /** @return list<string> noms de fichiers (sans dossier), triés */

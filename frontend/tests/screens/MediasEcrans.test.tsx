@@ -35,9 +35,9 @@ describe('Médias à onglets', () => {
   });
 
   it('journalistes à rattacher : pile B, un bouton par candidat', async () => {
-    await renderScreen(<MediasHubPage />, { path: '/medias', url: '/medias?onglet=a-rattacher', handlers: [getJson('/journalists/rattachement', RATTACHEMENT)] });
+    await renderScreen(<MediasHubPage />, { path: '/medias', url: '/medias?onglet=a-rattacher', handlers: [getJson('/journalists/rattachement', RATTACHEMENT), getJson('/auth/me', { permissions: ['companies.view', 'companies.update'] })] });
     expect(await screen.findByText('Gazette Exemple')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Rattacher à ce média/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Rattacher à ce média/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /Une évidence\s*1/ })).toBeInTheDocument();
   });
 

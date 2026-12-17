@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Envoi\Conformite\LecteurAdressesEcartees;
 use App\Envoi\Conformite\LecteurOppositions;
 use App\Support\MasquageCoordonnees;
 use App\Support\WorkspaceContext;
@@ -48,6 +49,20 @@ class EnvoiConformiteController extends ApiController
                 'inscrite_le' => $l['survenue_le'],
                 'source' => LecteurOppositions::SOURCE,
             ], $r['data']),
+            'meta' => $this->meta($page, $parPage, $r['total']),
+            'resume' => $lecteur->resume($ws),
+        ]);
+    }
+
+    /** Adresses écartées (rebond définitif, plainte, STOP, opposition) des fiches de l'espace. Lecture seule. */
+    public function adressesEcartees(Request $request, LecteurAdressesEcartees $lecteur): JsonResponse
+    {
+        $v = $request->validate(['motif' => ['nullable', 'string', 'in:' . implode(',', LecteurAdressesEcartees::MOTIFS)]]);
+        [$ws, $q, $page, $parPage] = $this->entree($request);
+        $r = $lecteur->page($ws, $v['motif'] ?? null, $q, $page, $parPage, ! MasquageCoordonnees::requis());
+
+        return response()->json([
+            'data' => $r['data'],
             'meta' => $this->meta($page, $parPage, $r['total']),
             'resume' => $lecteur->resume($ws),
         ]);

@@ -1,12 +1,15 @@
 <?php
 
+use App\Crm\Collecte\Moteur\LecturesDuJour;
 use App\Jobs\PassageRecetteJob;
 use App\Models\User;
 use App\Models\Workspace;
+use Carbon\Carbon;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
@@ -23,6 +26,8 @@ beforeEach(function () {
     config(['collecte.sites_reel_enabled' => true]);
     Queue::fake();
 });
+
+afterEach(fn () => Carbon::setTestNow());
 
 function cpCompte(string $espace, string $role): User
 {
@@ -247,4 +252,37 @@ test('12 verrou pris par une analyse (aucun passage) pendant la reprise : le pas
     $l = DB::table('collecte_passages')->where('id', $p)->first();
     expect($l->issue)->toBe('pause')->and($l->motif_arret)->toBe('lecture_en_cours');
     $verrou->release();
+});
+
+test('13 le VRAI job note son passage dans le verrou du site pendant qu\'il lit (jeton posé par le code, pas à la main)', function () {
+    config(['collecte.sites_reel_enabled' => true]);
+    Carbon::setTestNow('2026-12-16 10:00:00'); // dans la plage horaire du rythme
+    [$e, $s] = cpSitePret();
+    $p = cpPassage($e, $s);
+    DB::table('collecte_sites')->where('id', $s)->update(['domaine' => 'exemple.test']);
+    $def = json_encode([
+        'format' => 'recette.v2', 'site' => 'exemple.test', 'moteur' => 'http',
+        'decouverte' => ['mode' => 'pagination', 'filtre_url' => '/fiche/\d+$', 'pagination' => ['modele' => 'https://exemple.test/liste?p={n}', 'max_pages' => 2, 'arret_si_vide' => true]],
+        'fiche' => ['champs' => [
+            'nom' => [['css' => 'h1']],
+            'telephone' => [['regex' => '0[1-9](?:[ .]?\d{2}){4}']],
+            'email' => [['attr' => 'a.mel@href']],
+        ]],
+        'controle' => ['champs_attendus' => ['nom', 'telephone'], 'seuil_casse_pct' => 50],
+    ]);
+    DB::table('collecte_recettes')->insert([ // table en ajout seul : une version 2
+        'id' => (string) Str::uuid(), 'workspace_id' => $e, 'site_id' => $s, 'version' => 2, 'definition' => $def,
+        'empreinte' => hash('sha256', $def), 'moteur' => 'http', 'origine' => 'ecran', 'auteur' => 'test',
+    ]);
+    $vu = [];
+    Http::fake(function () use (&$vu, $s, $p) {
+        $vu[] = LecturesDuJour::tenuPar($s, $p);
+
+        return Http::response('', 404);
+    });
+
+    (new PassageRecetteJob($s, $p, 'ecran'))->pourEspace($e)->handle();
+
+    expect($vu)->not->toBeEmpty()->and(array_unique($vu))->toBe([true])
+        ->and(LecturesDuJour::tenuPar($s, $p))->toBeFalse(); // le jeton est levé à la fin de la lecture
 });

@@ -59,7 +59,7 @@ final class LecturesDuJour
         try {
             return $f();
         } finally {
-            if ($passage !== null) {
+            if ($passage !== null && self::tenuPar($site, $passage)) { // verrou expiré puis repris : ne pas effacer le jeton d'un autre
                 Cache::forget(self::cleTenant($site));
             }
             $verrou->release();

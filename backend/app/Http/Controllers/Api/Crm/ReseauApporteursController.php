@@ -53,7 +53,7 @@ class ReseauApporteursController extends ConsoleController
 
     private function dansEspace(callable $fn): JsonResponse
     {
-        $espace = DB::table('workspaces')->where('slug', ReseauApporteurSynchroController::ESPACE_SLUG)->value('id');
+        $espace = DB::table('workspaces')->where('slug', ReseauApporteurSynchroController::ESPACE_SLUG)->whereNull('deleted_at')->value('id');
         if (! is_string($espace)) {
             return response()->json(['data' => [], 'meta' => ['total' => 0]]);
         }

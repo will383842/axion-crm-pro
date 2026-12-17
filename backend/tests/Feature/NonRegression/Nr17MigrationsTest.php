@@ -214,6 +214,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_12_000100_envoi_repli_generique.php',
     // Filet modifié : pourquoi — envoi L0b : index unique partiel « un repli par entreprise », AJOUT D'INDEX SEUL ; le retirer rouvrirait plusieurs messages de repli par entreprise ; down() inerte, up() rejouable.
     '2026_12_12_000110_envoi_inscriptions_repli_entreprise_unique.php',
+    // Filet modifié : pourquoi — V2-36m : population « reseau » et colonne reseau_apporteur_id nullable sur envoi_inscriptions, AJOUTS SEULS ; les retirer rejetterait des inscriptions déjà valides ; down() inerte, up() rejouable.
+    '2026_12_17_120100_envoi_population_reseau.php',
 ];
 
 /**

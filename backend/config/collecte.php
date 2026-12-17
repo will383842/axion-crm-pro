@@ -1,0 +1,11 @@
+<?php
+
+/*
+ * Collecte par site (V1-35 à V1-42). Interrupteur FERMÉ par défaut : tant qu'il l'est,
+ * aucun site ne passe « actif » et aucun passage réel n'est accepté.
+ */
+return [
+    'sites_reel_enabled' => (bool) env('COLLECTE_SITES_REEL_ENABLED', false),
+    // V2-15 : planification des passages réels. FERMÉE par défaut ; s'ajoute à `sites_reel_enabled`.
+    'sites_planifiee' => (bool) env('COLLECTE_SITES_PLANIFIEE', false),
+];

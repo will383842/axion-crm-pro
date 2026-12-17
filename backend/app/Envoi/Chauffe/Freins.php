@@ -101,13 +101,26 @@ final class Freins
 
     public const PAUSE = 2;
 
-    public static function freinHumain(int $reponsesEnAttente, int $pauseA = Seuils::HUMAIN_PAUSE_A): int
+    public static function freinHumain(int $reponsesEnAttente, int $pauseA = Seuils::HUMAIN_PAUSE_A, int $ralentirAuDela = Seuils::HUMAIN_RALENTIR_AU_DELA): int
     {
         if ($reponsesEnAttente >= $pauseA) {
             return self::PAUSE;
         }
 
-        return $reponsesEnAttente > Seuils::HUMAIN_RALENTIR_AU_DELA ? self::RALENTI : self::NORMAL;
+        return $reponsesEnAttente > $ralentirAuDela ? self::RALENTI : self::NORMAL;
+    }
+
+    /**
+     * Seuils du frein humain : JAMAIS desserrés. La pause reste celle de la table fixe (15) ; un réglage plus strict est gardé.
+     * (Aucune montée proportionnelle au volume : un plafond supérieur à main desserrerait un frein.)
+     *
+     * @return array{ralentir: int, pause: int}
+     */
+    public static function seuilsHumains(int $envoyes7j, int $pauseReglee = Seuils::HUMAIN_PAUSE_A): array
+    {
+        $pause = min($pauseReglee, Seuils::HUMAIN_PAUSE_A);
+
+        return ['ralentir' => (int) ceil($pause * 2 / 3), 'pause' => $pause];
     }
 
     /** Tableau de bord non validé : jours CIVILS de Paris depuis la dernière validation (jamais validé = oui). ALERTE seulement. */

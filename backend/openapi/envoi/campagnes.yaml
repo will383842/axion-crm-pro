@@ -171,6 +171,13 @@ paths:
                             oneOf: [{ type: string }, { type: 'null' }]
                           inscrits: { type: integer, minimum: 0, description: "Personnes déjà préparées." }
                           membres: { type: integer, minimum: 0, description: "Personnes de la cible." }
+                          repli:
+                            type: object
+                            description: "Compteurs du repli sur l'adresse générale (sous-comptes, hors somme des autres cases)."
+                            required: [retenus, ecartes_plafond]
+                            properties:
+                              retenus: { type: integer, minimum: 0, description: "Personnes retenues par le repli." }
+                              ecartes_plafond: { type: integer, minimum: 0, description: "Personnes écartées par le plafond journalier du repli." }
                       - { type: 'null' }
                   par_boite:
                     type: array

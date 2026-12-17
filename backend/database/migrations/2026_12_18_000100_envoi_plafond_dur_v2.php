@@ -77,7 +77,7 @@ return new class extends Migration
                 END IF;
                 RETURN NEW;
             END;
-            \$f\$ LANGUAGE plpgsql;
+            \$f\$ LANGUAGE plpgsql SET search_path = pg_catalog, public;
             DROP TRIGGER IF EXISTS envoi_reglages_garde_plafond_dur ON public.envoi_reglages;
             CREATE TRIGGER envoi_reglages_garde_plafond_dur BEFORE INSERT OR UPDATE ON public.envoi_reglages
                 FOR EACH ROW EXECUTE FUNCTION envoi_reglages_garde_plafond_dur();

@@ -220,6 +220,16 @@ final class SiteSyncIngestService
      */
     private function enregistrerOppositionReseau(SiteSyncEvent $event, string $workspaceId, string $activityRef): IngestOutcome
     {
+        // Sans adresse exploitable, `recordOpposition()` ne pose AUCUNE ligne : accuser `opted_out` serait mentir au
+        // site et perdre le STOP en silence. On refuse (422 : l'outbox marque `gave_up` et alerte), sans rien écrire.
+        if ($event->emailHash() === null) {
+            throw SiteSyncRejection::invalid(
+                'reseau_stop_sans_adresse',
+                'STOP de la lettre réseau sans adresse : aucune opposition ne peut être enregistrée.',
+                ['subject_ref' => $event->subjectRef],
+            );
+        }
+
         $this->recordOpposition($event, 'reseau');
 
         $activityId = (int) DB::table('activities')->insertGetId([

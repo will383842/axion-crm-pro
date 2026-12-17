@@ -6,9 +6,9 @@
  * Adresses en `*.example.test` uniquement (dépôt PUBLIC). Aucun envoi réel.
  */
 
+use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Outbound\ConsentOutboundRecorder;
 use App\Crm\Outbound\OutboundRejection;
-use App\Crm\Opposition\StatutOpposition;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;

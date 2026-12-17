@@ -1182,3 +1182,15 @@ test('réception : le motif du subject_ref apporteur est ancré strictement (mod
     expect(preg_match($m[1], 'site:apporteur:' . Str::uuid()))->toBe(1);
     expect(preg_match($m[1], 'site:apporteur:' . Str::uuid() . "\n"))->toBe(0);
 });
+
+test('réception : un STOP réseau SANS adresse est refusé (422 explicite), jamais accusé en silence', function () {
+    $evenement = reseauStop();
+    unset($evenement['person']['email']);
+
+    $reponse = siteSyncPost($evenement);
+
+    // Sans adresse, aucune ligne `opt_out` ne peut être posée : répondre `opted_out` mentirait au site.
+    $reponse->assertStatus(422)->assertJsonPath('error', 'reseau_stop_sans_adresse');
+    expect(DB::table('opt_out')->count())->toBe(0)
+        ->and(DB::table('activities')->count())->toBe(0);
+});

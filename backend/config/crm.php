@@ -183,6 +183,15 @@ return [
     ],
 
     /*
+    | V2-39 — réception signée de la liste des entreprises à ne pas démarcher
+    | (`POST /api/internal/ne-pas-demarcher`, signature du canal site, secret `crm.ingest.hmac_secret`).
+    | `enabled` : à false (défaut), l'endpoint répond 503 et n'écrit RIEN.
+    */
+    'ne_pas_demarcher' => [
+        'enabled' => env('CRM_NE_PAS_DEMARCHER_ENABLED', false),
+    ],
+
+    /*
     | N11 — SOCLE DU FUTUR CANAL AXION PARTNERS (aucune route métier).
     |
     | `mode` : `off` (défaut) | `essai` | `actif`. En `off`, la seule route du

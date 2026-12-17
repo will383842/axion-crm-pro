@@ -157,3 +157,14 @@ test('planification fermée par drapeau : le passage est sauté tant que COLLECT
     $console = (string) file_get_contents(base_path('routes/console.php'));
     expect($console)->toContain("config('collecte.sites_planifiee') !== true")->and($console)->toContain('PassageRecetteJob');
 });
+
+test('budget de durée : au-delà, arrêt propre « duree_max » (pause), et le timeout reste sous le retry_after de la file', function () {
+    fauxSite(4, fn () => true);
+
+    $r = PassageRecetteJob::passer('exemple.test', recettePassage(), ['delai_ms' => 500], null, 50, 100, 0, static function (array $lot): void {},
+        static function (int $ms): void {}, null, false, $faites, -1);
+
+    expect($r['issue'])->toBe('pause')->and($r['arret'])->toBe('duree_max')->and($r['compteurs']['fiches'])->toBe(0);
+    expect((new PassageRecetteJob('s'))->timeout)->toBeLessThan((int) config('queue.connections.redis.retry_after'))
+        ->and(PassageRecetteJob::DUREE_MAX)->toBeLessThan((new PassageRecetteJob('s'))->timeout);
+});

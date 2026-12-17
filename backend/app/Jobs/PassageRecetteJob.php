@@ -53,7 +53,11 @@ class PassageRecetteJob implements ShouldQueue
 
     public int $tries = 1;
 
-    public int $timeout = 3000;
+    /** Sous le `retry_after` de la file (600 s) : sinon la file relance un passage encore en cours (copie en double). */
+    public int $timeout = 590;
+
+    /** Budget de lecture (secondes) : au-delà, arrêt propre « duree_max » (issue `pause`), le passage reprend au suivant. */
+    public const DUREE_MAX = 540;
 
     public function __construct(public readonly string $siteId, public readonly ?string $passageId = null, public readonly string $declencheur = 'planifie') {}
 
@@ -146,8 +150,9 @@ class PassageRecetteJob implements ShouldQueue
      * @param  Closure(list<array<string, mixed>>): void  $accepter
      * @return array{issue: string, arret: ?string, compteurs: array<string, int>}
      */
-    public static function passer(string $domaine, array $recette, array $reglages, ?array $reference, int $tranche, int $plafondPassage, int $faitsAujourdhui, Closure $accepter, ?Closure $dormir = null, ?Closure $garde = null, bool $clicAutorise = false, ?int &$faites = null): array
+    public static function passer(string $domaine, array $recette, array $reglages, ?array $reference, int $tranche, int $plafondPassage, int $faitsAujourdhui, Closure $accepter, ?Closure $dormir = null, ?Closure $garde = null, bool $clicAutorise = false, ?int &$faites = null, int $dureeMax = self::DUREE_MAX): array
     {
+        $debut = microtime(true);
         $faites = 0;
         $c = ['requetes' => 0, 'pages' => 0, 'fiches' => 0, 'tranches' => 0, 'fiches_gardees' => 0];
         // Par référence : un `fn` figerait `$c` à sa valeur initiale (compteurs toujours à zéro).
@@ -190,6 +195,9 @@ class PassageRecetteJob implements ShouldQueue
         };
 
         foreach ($sources as $source) {
+            if ($arret === null && microtime(true) - $debut > $dureeMax) {
+                $arret = 'duree_max';
+            }
             if ($arret !== null) {
                 break;
             }
@@ -230,6 +238,7 @@ class PassageRecetteJob implements ShouldQueue
             $arret === 'plafond_jour' => 'arrete_plafond_jour',
             $arret === 'plafond_passage' => 'arrete_plafond_passage',
             in_array($arret, self::REFUS_SITE, true) => 'arrete_refus_site',
+            $arret === 'duree_max' => 'pause',
             $arret !== null && $c['fiches'] === 0 => 'pause',
             $c['fiches'] > 0 => 'reussi',
             default => 'echec',

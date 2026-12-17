@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { ICONES } from '@/components/layout/Sidebar';
+import { ICONES, entreeActive } from '@/components/layout/Sidebar';
 import { DRAPEAUX_FERMES, SECTIONS_REGISTRE, ENTREES_REGISTRE, construireMenu } from '@/components/layout/navigationRegistre';
 
 const OUVERT = { ...DRAPEAUX_FERMES, console_v2: true, vivier: true };
@@ -47,7 +47,7 @@ describe('V1-28 — le registre du menu', () => {
     const menu = construireMenu({ ...OUVERT, linkedin: true, owner: true });
     const label = (to: string) => menu.flatMap((s) => s.items).find((i) => i.to === to)?.label;
     expect(label('/')).toBe('Accueil');
-    expect(label('/scraper-runs')).toBe('Passages');
+    expect(label('/collecte/passages')).toBe('Passages'); // V1-34 : ex-/scraper-runs (qui redirige)
     expect(label('/collectes')).toBe('Collectes d’entreprises');
     expect(label('/presse/envois')).toBe('Envois et retombées');
     expect(label('/audiences')).toBe('Segments');
@@ -110,7 +110,7 @@ function adressesDeLArbre(): Set<string> {
  * Entrées dont l'écran n'existe PAS encore : elles sont derrière un drapeau fermé par défaut, donc invisibles.
  * Quand l'écran arrive (V2), la route entre dans routeTree.tsx et cette liste doit s'ARRÊTER d'y figurer.
  */
-const ECRANS_A_VENIR: Record<string, keyof typeof DRAPEAUX_FERMES> = { '/apporteurs': 'apporteurs_reseau' };
+const ECRANS_A_VENIR: Record<string, keyof typeof DRAPEAUX_FERMES> = {};
 
 describe('V1-28 — chaque adresse du menu mène à un écran qui existe', () => {
   const arbre = adressesDeLArbre();
@@ -156,5 +156,21 @@ describe('V1-28 — une icône distincte par entrée', () => {
         parIcone.set(icone, `${e.label} (${e.to})`);
       }
     }
+  });
+});
+
+describe('Collecte — droits et entrée active', () => {
+  it('« Passages » exige companies.view (comme avant), pas scraping.run', () => {
+    const e = ENTREES_REGISTRE.find((i) => i.to === '/collecte/passages');
+    expect(e?.permission).toBe('companies.view');
+  });
+
+  it('« Vue d’ensemble » (/collecte) : correspondance exacte, éteinte sur /collecte/passages', () => {
+    expect(entreeActive('/collecte', '/collecte')).toBe(true);
+    expect(entreeActive('/collecte', '/collecte/passages')).toBe(false);
+    expect(entreeActive('/collecte', '/collecte/systemes')).toBe(true);
+    expect(entreeActive('/collecte', '/collecte/systemes/google_places')).toBe(true);
+    expect(entreeActive('/collecte/passages', '/collecte/passages')).toBe(true);
+    expect(entreeActive('/collectes', '/collectes/42')).toBe(true);
   });
 });

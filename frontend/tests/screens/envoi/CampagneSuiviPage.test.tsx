@@ -483,3 +483,29 @@ describe('B8-B — démo : une campagne par code', () => {
     expect(demoDb.campagnes.tous().some((c) => String(c.id).startsWith('cmp-blq-'))).toBe(false);
   });
 });
+
+describe('ENV-UI — compteurs du repli sur l’adresse générale', () => {
+  const prep = (repli?: { retenus: number; ecartes_plafond: number }) => (f: Record<string, unknown>) => ({
+    ...f,
+    preparation: { etat: 'terminee', motif: null, inscrits: 10, membres: 12, ...(repli ? { repli } : {}) },
+  });
+
+  it('affiche les personnes retenues par le repli et celles écartées par son plafond', async () => {
+    fixerFiche('cmp-01', prep({ retenus: 4, ecartes_plafond: 2 }));
+    await pret('cmp-01');
+    const bandeau = await screen.findByTestId('bandeau-repli');
+    expect(bandeau).toHaveTextContent('4 personnes retenues');
+    expect(bandeau).toHaveTextContent('2 écartées par le plafond du jour');
+  });
+
+  it('rien d’affiché quand les compteurs sont nuls ou absents', async () => {
+    fixerFiche('cmp-01', prep({ retenus: 0, ecartes_plafond: 0 }));
+    await pret('cmp-01');
+    expect(screen.queryByTestId('bandeau-repli')).not.toBeInTheDocument();
+    cleanup();
+    surcharges = [];
+    fixerFiche('cmp-01', prep());
+    await pret('cmp-01');
+    expect(screen.queryByTestId('bandeau-repli')).not.toBeInTheDocument();
+  });
+});

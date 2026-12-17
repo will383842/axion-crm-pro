@@ -43,7 +43,7 @@ function enrConfigurer(bool $drapeau, int $plafond = 100): void
     Cache::flush();
 }
 
-function enrEspace(): string
+function mc03Espace(): string
 {
     $id = DB::table('workspaces')->where('slug', 'axion-ia')->value('id');
     if ($id !== null) {
@@ -91,7 +91,7 @@ function enrCorps(array $entreprise = [], ?array $personne = [], array $plus = [
 
 beforeEach(function () {
     enrConfigurer(true);
-    enrEspace();
+    mc03Espace();
 });
 
 test('MC-03 drapeau fermé : 503, rien n’est écrit', function () {
@@ -145,7 +145,7 @@ test('MC-03 transmission valide, aucune fiche connue : file à valider, action �
 });
 
 test('MC-03 fiche existante au même SIREN : « mettre_a_jour », candidat certain, fiche inchangée', function () {
-    DB::table('companies')->insert(['workspace_id' => enrEspace(), 'siren' => '123456782', 'denomination' => 'Nom Existant', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
+    DB::table('companies')->insert(['workspace_id' => mc03Espace(), 'siren' => '123456782', 'denomination' => 'Nom Existant', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
 
     enrAppel(enrCorps())->assertOk();
 
@@ -185,8 +185,8 @@ test('MC-03 opposition (téléphone, autre écriture du numéro) : opposee', fun
 });
 
 test('MC-03 opposition portée par la coordonnée déjà enregistrée d’un contact rapproché : opposee', function () {
-    $e = (int) DB::table('companies')->insertGetId(['workspace_id' => enrEspace(), 'siren' => '123456782', 'denomination' => 'Nom Existant', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
-    DB::table('contacts')->insert(['workspace_id' => enrEspace(), 'company_id' => $e, 'first_name' => 'Jeanne', 'last_name' => 'Exemple', 'email' => 'ancien@exemple.test', 'discovery_source' => 'test', 'sources' => '[]', 'metadata' => '{}']);
+    $e = (int) DB::table('companies')->insertGetId(['workspace_id' => mc03Espace(), 'siren' => '123456782', 'denomination' => 'Nom Existant', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
+    DB::table('contacts')->insert(['workspace_id' => mc03Espace(), 'company_id' => $e, 'first_name' => 'Jeanne', 'last_name' => 'Exemple', 'email' => 'ancien@exemple.test', 'discovery_source' => 'test', 'sources' => '[]', 'metadata' => '{}']);
     DB::table('opt_out')->insert(['email_hash' => hash('sha256', 'ancien@exemple.test'), 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
 
     enrAppel(enrCorps(personne: ['email' => null]))->assertOk()->assertJsonPath('status', 'opposee');
@@ -222,8 +222,8 @@ test('MC-03 SIREN et SIRET Luhn valides : mis en file', function () {
 });
 
 test('MC-03 un collègue opposé dans la même entreprise ne bloque pas la transmission d’une autre personne', function () {
-    $e = (int) DB::table('companies')->insertGetId(['workspace_id' => enrEspace(), 'siren' => '123456782', 'denomination' => 'Nom Existant', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
-    DB::table('contacts')->insert(['workspace_id' => enrEspace(), 'company_id' => $e, 'first_name' => 'Paul', 'last_name' => 'Autre', 'email' => 'paul@exemple.test', 'phone' => '0611111111', 'discovery_source' => 'test', 'sources' => '[]', 'metadata' => '{}']);
+    $e = (int) DB::table('companies')->insertGetId(['workspace_id' => mc03Espace(), 'siren' => '123456782', 'denomination' => 'Nom Existant', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
+    DB::table('contacts')->insert(['workspace_id' => mc03Espace(), 'company_id' => $e, 'first_name' => 'Paul', 'last_name' => 'Autre', 'email' => 'paul@exemple.test', 'phone' => '0611111111', 'discovery_source' => 'test', 'sources' => '[]', 'metadata' => '{}']);
     DB::table('opt_out')->insert(['email_hash' => hash('sha256', 'paul@exemple.test'), 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
     DB::table('opt_out')->insert(['phone' => '06 11 11 11 11', 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
 

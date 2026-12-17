@@ -103,7 +103,7 @@ final class RapprochementApporteur
 
         if ($candidats === [] && $candContacts === []) {
             $action = 'creer';
-        } elseif ($doute || ($retenue === null && $candidats !== []) || ($candidats === [] && $candContacts !== [] && $contactsCertains === [])) {
+        } elseif ($doute || $retenue === null) {
             $action = 'a_arbitrer';
         } else {
             $action = 'mettre_a_jour';
@@ -115,7 +115,12 @@ final class RapprochementApporteur
         return self::resultat($action === 'a_arbitrer' ? 'a_arbitrer' : 'a_valider', $action, $candidats, $candContacts, $creerAutorise, $protegee);
     }
 
-    /** @return list<array<string, mixed>> */
+    /**
+     * @param  array<string, mixed>  $e
+     * @param  list<array<string, mixed>>  $fiches
+     * @param  list<string>  $partages
+     * @return list<array<string, mixed>>
+     */
     private static function candidatsEntreprise(array $e, array $fiches, array $partages): array
     {
         $siren = self::chiffresLuhn($e['siren'] ?? null, 9);
@@ -173,7 +178,11 @@ final class RapprochementApporteur
         return $trouves;
     }
 
-    /** @return list<array<string, mixed>> */
+    /**
+     * @param  array<string, mixed>  $p
+     * @param  list<array<string, mixed>>  $contacts
+     * @return list<array<string, mixed>>
+     */
     private static function candidatsContact(array $p, array $contacts, ?int $entrepriseId, string $standard): array
     {
         $email = mb_strtolower(trim((string) ($p['email'] ?? '')));
@@ -285,18 +294,31 @@ final class RapprochementApporteur
         return ListeSuppression::variantesTelephone((string) $t);
     }
 
+    /**
+     * @param  array<string, mixed>  $f
+     * @return array<string, mixed>
+     */
     private static function candidat(array $f, string $motif, float $score, string $force): array
     {
         return ['entite' => (string) ($f['entite'] ?? 'entreprise'), 'id' => (int) $f['id'], 'motif' => $motif, 'score' => $score,
             'force' => $force, 'a_la_corbeille' => (bool) ($f['a_la_corbeille'] ?? false), 'protegee' => (bool) ($f['protegee'] ?? false)];
     }
 
+    /**
+     * @param  array<string, mixed>  $c
+     * @return array<string, mixed>
+     */
     private static function candidatContact(array $c, string $motif, float $score, string $force): array
     {
         return ['entite' => 'personne', 'id' => (int) $c['id'], 'entreprise_id' => isset($c['entreprise_id']) ? (int) $c['entreprise_id'] : null,
             'motif' => $motif, 'score' => $score, 'force' => $force, 'a_la_corbeille' => (bool) ($c['a_la_corbeille'] ?? false)];
     }
 
+    /**
+     * @param  list<array<string, mixed>>  $cand
+     * @param  list<array<string, mixed>>  $contacts
+     * @return array{statut: string, action_proposee: ?string, candidats: list<array<string, mixed>>, contacts: list<array<string, mixed>>, creer_autorise: bool, fiche_protegee: bool, empreinte: string}
+     */
     private static function resultat(string $statut, ?string $action, array $cand, array $contacts, bool $creer, bool $protegee): array
     {
         return ['statut' => $statut, 'action_proposee' => $action, 'candidats' => $cand, 'contacts' => $contacts,

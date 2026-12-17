@@ -128,6 +128,10 @@ describe('§8.2 — les redirections écrites', () => {
     expect(redirectionJetee('/analytics').to).toBe('/');
   });
 
+  it('V1-34 — /scraper-runs mène à /collecte/passages (l’écran Passages absorbe l’ancien historique)', () => {
+    expect(redirectionJetee('/scraper-runs').to).toBe('/collecte/passages');
+  });
+
   it('la cible /pas-encore-livre existe et lit son lot dans l’adresse', () => {
     const route = routeDuChemin('/pas-encore-livre');
     const valider = (route.options as { validateSearch?: (r: unknown) => unknown }).validateSearch;

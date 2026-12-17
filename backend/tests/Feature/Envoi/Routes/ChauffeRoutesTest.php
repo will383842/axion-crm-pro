@@ -111,7 +111,11 @@ test('aucun geste ne fait monter un palier : une seule action, reculer, et le pa
     $s = semerChauffe($this);
     $chauffe = array_filter($this->routesEnvoi(), fn ($r) => str_starts_with($r[1], '/api/v1/envoi/chauffe'));
     sort($chauffe);
-    expect(array_values($chauffe))->toBe([['GET', '/api/v1/envoi/chauffe'], ['POST', '/api/v1/envoi/chauffe/exemple/reculer']]);
+    // ENV-ECRAN-N : deux gestes, tous deux prudents (reculer, mettre en pause) ; aucune route ne monte, n'avance, ni ne lève.
+    expect(array_values($chauffe))->toBe([['GET', '/api/v1/envoi/chauffe'], ['POST', '/api/v1/envoi/chauffe/exemple/pause'], ['POST', '/api/v1/envoi/chauffe/exemple/reculer']]);
+    foreach ($chauffe as [, $uri]) {
+        expect($uri)->not->toMatch('/monter|avancer|lever|reprendre|reprise/');
+    }
     $proprio = $this->compte($s['ws'], 'owner');
     $avant = array_column($this->actingAs($proprio)->getJson('/api/v1/envoi/chauffe')->json('ressources'), 'palier', 'id');
     $this->actingAs($proprio)->postJson('/api/v1/envoi/chauffe/domaine:chauffe-a.exemple.test/reculer')->assertOk();
@@ -151,4 +155,51 @@ test('deux boîtes du même domaine forment une seule ressource nommée par le d
     expect($apres)->toHaveCount(1)->and(rangPalier($apres[0]['palier']))->toBeLessThan(3)
         ->and(WorkspaceContext::run($s['ws']->id, fn () => DB::table('envoi_chauffe_reculs')->where('ressource', 'chauffe-a.exemple.test')->count()))->toBe(1);
     $this->actingAs($proprio)->postJson('/api/v1/envoi/chauffe/domaine:' . $s['boite'] . '/reculer')->assertNotFound();
+});
+
+test('ENV-ECRAN-N : la lecture porte plaintes, rebonds durs et état de pause du domaine ; une IP n\'a ni plaintes ni pause propre', function () {
+    $s = semerChauffe($this);
+    $d = 'chauffe-a.exemple.test';
+    $jour = JourEnvoi::de(new DateTimeImmutable('now'));
+    WorkspaceContext::run($s['ws']->id, function () use ($s, $d, $jour) {
+        foreach (['plaintes', 'plaintes', 'rebonds_durs'] as $i => $col) {
+            DB::table('envoi_journal_commandes')->insert(['workspace_id' => $s['ws']->id, 'commande' => 'retour_applique', 'auteur' => 'test',
+                'details' => json_encode(['colonne' => $col, 'domaine' => $d, 'id' => "e{$i}"]), 'jour' => $jour->format('Y-m-d')]);
+        }
+    });
+    $j = $this->actingAs($this->compte($s['ws'], 'admin'))->getJson('/api/v1/envoi/chauffe')->assertOk()->json();
+    expect(ContratOpenApiEnvoi::ecartsReponse('infrastructure.yaml', '/envoi/chauffe', 'get', 200, $j))->toBe([]);
+    $parId = array_column($j['ressources'], null, 'id');
+    expect($parId["domaine:{$d}"]['plaintes_7j'])->toBe(2)->and($parId["domaine:{$d}"]['rebonds_durs_7j'])->toBe(1)
+        ->and($parId["domaine:{$d}"]['en_pause'])->toBeFalse()->and($parId["domaine:{$d}"]['peut_pauser'])->toBeTrue()
+        ->and($parId['ip:ip-a']['plaintes_7j'])->toBeNull()->and($parId['ip:ip-a']['en_pause'])->toBeFalse()->and($parId['ip:ip-a']['peut_pauser'])->toBeFalse();
+});
+
+test('ENV-ECRAN-N : pauser met le domaine seul en pause (journal), idempotent, sans toucher aux autres ressources', function () {
+    Http::preventStrayRequests();
+    $s = semerChauffe($this);
+    $d = 'chauffe-a.exemple.test';
+    $proprio = $this->compte($s['ws'], 'owner');
+    $r = $this->actingAs($proprio)->postJson("/api/v1/envoi/chauffe/domaine:{$d}/pause")->assertOk();
+    expect(ContratOpenApiEnvoi::ecartsReponse('infrastructure.yaml', '/envoi/chauffe/{id}/pause', 'post', 200, $r->json()))->toBe([]);
+    expect($r->json('en_pause'))->toBeTrue()->and($r->json('peut_pauser'))->toBeFalse()->and($r->json('motif_pause'))->not->toBeNull();
+    $this->actingAs($proprio)->postJson("/api/v1/envoi/chauffe/domaine:{$d}/pause")->assertOk();
+    $lignes = WorkspaceContext::run($s['ws']->id, fn () => DB::table('envoi_journal_commandes')->where('workspace_id', $s['ws']->id)->where('commande', 'pause_domaine')->count());
+    expect($lignes)->toBe(1)->and($this->resolutions)->toBe(0);
+    $apres = array_column($this->actingAs($proprio)->getJson('/api/v1/envoi/chauffe')->json('ressources'), null, 'id');
+    expect($apres['ip:ip-a']['en_pause'])->toBeFalse()->and($apres["domaine:{$d}"]['en_pause'])->toBeTrue();
+});
+
+test('ENV-ECRAN-N : pauser est réservé au propriétaire (403), refuse une IP (422) et ignore l\'espace voisin (404)', function () {
+    $s = semerChauffe($this);
+    $d = 'chauffe-a.exemple.test';
+    foreach (['admin', 'operator', 'viewer'] as $role) {
+        $this->actingAs($this->compte($s['ws'], $role))->postJson("/api/v1/envoi/chauffe/domaine:{$d}/pause")->assertForbidden();
+    }
+    $proprio = $this->compte($s['ws'], 'owner');
+    $this->actingAs($proprio)->postJson('/api/v1/envoi/chauffe/ip:ip-a/pause')->assertStatus(422);
+    $this->actingAs($proprio)->postJson('/api/v1/envoi/chauffe/ip:ip-autre/pause')->assertNotFound();
+    $this->actingAs($proprio)->postJson('/api/v1/envoi/chauffe/domaine:inconnu.exemple.test/pause')->assertNotFound();
+    $n = WorkspaceContext::run($s['ws']->id, fn () => DB::table('envoi_journal_commandes')->where('workspace_id', $s['ws']->id)->where('commande', 'pause_domaine')->count());
+    expect($n)->toBe(0);
 });

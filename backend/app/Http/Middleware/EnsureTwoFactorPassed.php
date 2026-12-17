@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Services\Auth\CodeCourriel\CodesConnexionCourriel;
+use App\Services\Auth\ReenrolementRefuse;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -38,11 +39,19 @@ class EnsureTwoFactorPassed
     private const ALLOW_LIST = [
         'api/v1/auth/me',
         'api/v1/auth/logout',
-        'api/v1/auth/2fa/setup',
-        'api/v1/auth/2fa/confirm',
         'api/v1/auth/2fa/verify',
         'api/v1/auth/code-email/verifier',
         'api/v1/auth/code-email/renvoyer',
+    ];
+
+    /**
+     * Enrôlement : exempté seulement tant qu'aucune 2FA TOTP n'est active.
+     *
+     * @var list<string>
+     */
+    private const ENROLEMENT = [
+        'api/v1/auth/2fa/setup',
+        'api/v1/auth/2fa/confirm',
     ];
 
     public function handle(Request $request, Closure $next): Response
@@ -56,6 +65,17 @@ class EnsureTwoFactorPassed
 
         if (in_array($request->path(), self::ALLOW_LIST, true)) {
             return $next($request);
+        }
+
+        if (in_array($request->path(), self::ENROLEMENT, true)) {
+            if ($user->totp_enabled_at === null || self::franchieDansSession($request)) {
+                return $next($request);
+            }
+
+            return response()->json([
+                'error' => ReenrolementRefuse::CODE_ERREUR,
+                'message' => 'La double authentification est déjà active.',
+            ], 403);
         }
 
         if ($this->franchie($request)) {
@@ -79,6 +99,19 @@ class EnsureTwoFactorPassed
             // Requête par jeton d'API : pas de session, donc pas de 2FA de session.
             // Le jeton est un secret porteur, déjà soumis à `auth:sanctum`.
             return $request->user()?->currentAccessToken() !== null;
+        }
+
+        return self::franchieDansSession($request);
+    }
+
+    /**
+     * Le second facteur a-t-il été franchi dans la SESSION courante (et pas encore expiré) ?
+     * Sans session (jeton d'API), la réponse est non.
+     */
+    public static function franchieDansSession(Request $request): bool
+    {
+        if (! $request->hasSession()) {
+            return false;
         }
 
         $passeA = $request->session()->get('2fa_passed_at');

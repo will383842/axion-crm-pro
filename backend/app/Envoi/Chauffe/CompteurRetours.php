@@ -18,7 +18,7 @@ use DateTimeImmutable;
 final class CompteurRetours implements AppliquerRetour
 {
     /** type d'événement de retour => colonne du compteur. Liste FERMÉE. */
-    public const TYPES = ['rebond_dur' => 'rebonds_durs', 'plainte' => 'plaintes', 'reponse' => 'reponses'];
+    public const TYPES = ['rebond_dur' => 'rebonds_durs', 'plainte' => 'plaintes', 'reponse' => 'reponses', 'refus_5_7x' => 'refus_5_7x', 'reponse_stop' => 'stop'];
 
     public function __construct(
         private readonly DepotChauffe $depot,
@@ -33,6 +33,6 @@ final class CompteurRetours implements AppliquerRetour
             return;
         }
         $instant = $this->maintenant === null ? now()->toDateTimeImmutable() : DateTimeImmutable::createFromInterface(($this->maintenant)());
-        $this->depot->compterRetour($workspaceId, $evenement->id, $colonne, JourEnvoi::de($instant), $this->resolveur->fournisseurDe($evenement->adresse, $workspaceId));
+        $this->depot->compterRetour($workspaceId, $evenement->id, $colonne, JourEnvoi::de($instant), $this->resolveur->fournisseurDe($evenement->adresse, $workspaceId), $this->depot->domaineDeLInjection($workspaceId, $evenement->idInjection));
     }
 }

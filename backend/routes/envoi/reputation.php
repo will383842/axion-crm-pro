@@ -9,3 +9,6 @@ Route::get('/envoi/reputation', [EnvoiReputationController::class, 'index'])
     ->middleware('permission:users.manage');
 Route::post('/envoi/reputation/constats', [EnvoiReputationController::class, 'store'])
     ->middleware('permission:workspaces.manage');
+// ENV-REPUTATION-N : saisie groupée (12 domaines au plus), tout ou rien ; un constat « mauvaise » retient la chauffe (pause).
+Route::post('/envoi/reputation/constats/lot', [EnvoiReputationController::class, 'lot'])
+    ->middleware('permission:workspaces.manage');

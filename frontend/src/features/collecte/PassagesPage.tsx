@@ -68,7 +68,7 @@ export function PassagesPage({ siteId }: { siteId: string }) {
         <div className="flex flex-wrap items-center gap-3">
           <Button
             iconLeft={<Play className="h-4 w-4" />}
-            disabled={!proprietaire || lancer.isPending}
+            disabled={lancer.isPending ? true : !proprietaire}
             title={proprietaire ? undefined : RESERVE_AU_PROPRIETAIRE}
             onClick={() => lancer.mutate()}
           >

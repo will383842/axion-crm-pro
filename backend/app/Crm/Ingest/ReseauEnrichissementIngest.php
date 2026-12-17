@@ -16,6 +16,8 @@ use Illuminate\Support\Facades\DB;
  * nominatif gardé ; définitif, déclencheur MC-01m) → plafond par apporteur → rapprochement (`RapprochementApporteur`)
  * → ordre des transmissions d'un même interlocuteur (la plus ancienne devient `remplacee`).
  * Le compteur de plafond est un compteur de cache 24 h, clé = empreinte de la référence : aucune trace, aucun journal.
+ * Limites assumées du plafond : il est incrémenté DANS la transaction de l'exécuteur d'idempotence (si elle est annulée,
+ * l'unité reste consommée) et le test-puis-incrément n'est pas atomique (une rafale peut dépasser un peu le plafond).
  */
 final class ReseauEnrichissementIngest
 {
@@ -65,8 +67,11 @@ final class ReseauEnrichissementIngest
         $type = $d['entreprise']['est_media'] ? 'media' : ($personne !== null ? 'entreprise_interlocuteur' : 'entreprise');
 
         $trouve = $this->rapprocher($espace, $d['entreprise'], $personne);
+        $r = RapprochementApporteur::evaluer($this->entrante($d), $trouve['fiches'], $trouve['contacts'], false, $trouve['partages']);
+        // Opposition : la transmission, puis SEULEMENT les contacts rapprochés de CETTE personne (candidats contact, même
+        // e-mail, même nom). Les autres contacts de l'entreprise (collègues) ne comptent jamais : leur opposition ne vaut que pour eux.
         $opposee = $this->estOppose($personne['email'] ?? null, $personne['telephone'] ?? null);
-        foreach ($trouve['contacts_fiches'] as $c) {
+        foreach ($this->contactsDeLaPersonne($trouve['contacts_fiches'], $r['contacts'], $personne) as $c) {
             $opposee = $opposee || $this->estOppose($c->email, $c->phone);
         }
         $base = ['workspace_id' => $espace, 'event_id' => $d['event_id'], 'subject_ref' => $d['subject_ref'], 'apporteur_ref' => $d['apporteur_ref'],
@@ -79,26 +84,50 @@ final class ReseauEnrichissementIngest
             return 'opposee';
         }
 
-        $r = RapprochementApporteur::evaluer($this->entrante($d), $trouve['fiches'], $trouve['contacts'], false, $trouve['partages']);
         $charge = array_diff_key($d, array_flip(['event_id', 'event_type', 'schema_version', 'subject_ref', 'apporteur_ref', 'attestation_art13', 'information_art14']));
         $candidats = array_map(static fn (array $c): array => array_intersect_key($c, array_flip(['entite', 'id', 'motif', 'score', 'a_la_corbeille'])), $r['candidats']);
         $candidats = array_merge($candidats, array_map(static fn (array $c): array => array_intersect_key($c, array_flip(['entite', 'id', 'motif', 'score', 'a_la_corbeille'])), $r['contacts']));
 
         // Ordre : une transmission plus récente du même interlocuteur remplace l'ancienne encore en attente ; arrivée en retard, elle est gardée remplacee.
         $statut = $r['statut'];
-        if ($this->existeUnePlusRecente($espace, (string) $d['carnet_ref'], (int) $d['sequence'])) {
+        $enRetard = $this->existeUnePlusRecente($espace, (string) $d['carnet_ref'], (int) $d['sequence']);
+        if ($enRetard) {
             $statut = 'remplacee';
-        } else {
-            $this->remplacerLesAnciennes($espace, (string) $d['carnet_ref'], (int) $d['sequence']);
         }
         if (! $this->inserer($base + ['charge' => json_encode($charge, JSON_THROW_ON_ERROR), 'candidats' => json_encode($candidats, JSON_THROW_ON_ERROR),
             'action_proposee' => $r['action_proposee'] ?? 'a_arbitrer', 'statut' => $statut])) {
-            return 'noop_idempotent';
+            return 'noop_idempotent'; // insertion ignorée (rejeu concurrent) : rien n'a été remplacé
+        }
+        if (! $enRetard) {
+            $this->remplacerLesAnciennes($espace, (string) $d['carnet_ref'], (int) $d['sequence']);
         }
         Cache::add(self::cle((string) $d['apporteur_ref']), 0, self::FENETRE_PLAFOND);
         Cache::increment(self::cle((string) $d['apporteur_ref']));
 
         return 'queued';
+    }
+
+    /**
+     * Contacts des fiches retrouvées qui sont la personne transmise : candidats contact du rapprochement, même e-mail,
+     * ou même nom normalisé. Un collègue (autre nom, autre e-mail) n'en fait jamais partie.
+     *
+     * @param  list<object>  $contactsFiches
+     * @param  list<array<string, mixed>>  $candidatsContact
+     * @param  ?array<string, mixed>  $personne
+     * @return list<object>
+     */
+    private function contactsDeLaPersonne(array $contactsFiches, array $candidatsContact, ?array $personne): array
+    {
+        if ($personne === null) {
+            return [];
+        }
+        $ids = array_map(static fn (array $c): int => (int) $c['id'], $candidatsContact);
+        $email = mb_strtolower(trim((string) ($personne['email'] ?? '')));
+        $nom = RapprochementApporteur::normaliserNom(trim((string) ($personne['prenom'] ?? '') . ' ' . (string) ($personne['nom'] ?? '')));
+
+        return array_values(array_filter($contactsFiches, static fn (object $c): bool => in_array((int) $c->id, $ids, true)
+            || ($email !== '' && mb_strtolower(trim((string) $c->email)) === $email)
+            || ($nom !== '' && RapprochementApporteur::normaliserNom(trim((string) $c->first_name . ' ' . (string) $c->last_name)) === $nom)));
     }
 
     /** @param array<string, mixed> $ligne */

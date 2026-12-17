@@ -1,6 +1,12 @@
-import type { ReactNode } from 'react';
+import { createContext, useContext, type ReactNode } from 'react';
 import { cn } from './cn';
 import { Breadcrumbs, type Crumb } from './Breadcrumbs';
+
+/**
+ * V1-30 — un écran monté DANS un onglet (écran « À traiter ») ne porte pas le titre de la page : le `h1` est celui
+ * de l'écran hôte, le titre de l'écran monté passe en `h2`. Hors de ce contexte, rien ne change (`h1`).
+ */
+export const TitreDansOngletContext = createContext(false);
 
 export interface PageHeaderProps {
   title: ReactNode;
@@ -19,6 +25,8 @@ export interface PageHeaderProps {
 }
 
 export function PageHeader({ title, subtitle, eyebrow, surTitre, badge, actions, breadcrumbs, gradient = true, className }: PageHeaderProps) {
+  const dansOnglet = useContext(TitreDansOngletContext);
+  const Titre = dansOnglet ? 'h2' : 'h1';
   return (
     <header className={cn('mb-6 flex flex-wrap items-end justify-between gap-4', className)}>
       <div className="min-w-0 flex-1">
@@ -30,7 +38,7 @@ export function PageHeader({ title, subtitle, eyebrow, surTitre, badge, actions,
         {eyebrow ? (
           <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{eyebrow}</div>
         ) : null}
-        <h1
+        <Titre
           className={cn(
             'text-2xl font-semibold tracking-tight md:text-3xl',
             gradient
@@ -39,7 +47,7 @@ export function PageHeader({ title, subtitle, eyebrow, surTitre, badge, actions,
           )}
         >
           {title}
-        </h1>
+        </Titre>
         {subtitle ? <p className="mt-1 max-w-3xl text-sm text-slate-500 dark:text-slate-400">{subtitle}</p> : null}
       </div>
       {/*

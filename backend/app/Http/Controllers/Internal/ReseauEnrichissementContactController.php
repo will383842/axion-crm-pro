@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Internal;
 
+use App\Crm\Ingest\RapprochementApporteur;
 use App\Crm\Ingest\ReseauEnrichissementIngest;
 use App\Http\Controllers\Controller;
 use App\Support\Partners\IdempotencePartners;
@@ -74,10 +75,20 @@ class ReseauEnrichissementContactController extends Controller
         if ($v->fails() || (($e['siret'] ?? null) !== null && ($e['siren'] ?? null) !== null && substr((string) $e['siret'], 0, 9) !== $e['siren'])) {
             return response()->json(['erreur' => 'corps_invalide'], 422);
         }
+        // SIREN/SIRET : clé de Luhn exigée (RapprochementApporteur ignore les autres ; un identifiant faux créerait un doublon).
+        if (($e['siren'] ?? null) !== null && RapprochementApporteur::chiffresLuhn($e['siren'], 9) === null) {
+            return response()->json(['erreur' => 'corps_invalide'], 422);
+        }
+        if (($e['siret'] ?? null) !== null && ! self::siretValide((string) $e['siret'])) {
+            return response()->json(['erreur' => 'corps_invalide'], 422);
+        }
+        if (array_key_exists('personne', $d) && $d['personne'] === []) {
+            return response()->json(['erreur' => 'corps_invalide'], 422); // objet vide : ni personne, ni absence (jamais 500)
+        }
         if ($p !== [] && empty($p['email']) && empty($p['telephone'])) {
             return response()->json(['erreur' => 'corps_invalide'], 422); // personne sans moyen de contact : jamais transmise
         }
-        if (($e['est_media'] ?? false) === true && $d['personne'] !== null) {
+        if (($e['est_media'] ?? false) === true && ($d['personne'] ?? null) !== null) {
             return response()->json(['erreur' => 'hors_perimetre'], 422); // v1 : pas de journaliste personne
         }
 
@@ -98,5 +109,15 @@ class ReseauEnrichissementContactController extends Controller
             fn (): array => [200, WorkspaceContext::run($cible, fn (): string => $this->ingest->recevoir($cible, $d))],
             fn (int $code, ?string $resume): array => $code === 200 ? ['status' => $resume] : ['erreur' => 'refuse'],
         );
+    }
+
+    /** SIRET : clé de Luhn, sauf l'exception connue de La Poste (SIREN 356000000 : somme des chiffres multiple de 5). */
+    private static function siretValide(string $siret): bool
+    {
+        if (RapprochementApporteur::chiffresLuhn($siret, 14) !== null) {
+            return true;
+        }
+
+        return str_starts_with($siret, '356000000') && array_sum(str_split($siret)) % 5 === 0;
     }
 }

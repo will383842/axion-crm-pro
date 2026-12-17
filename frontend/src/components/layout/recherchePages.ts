@@ -32,7 +32,7 @@ export function pagesDeRecherche(drapeaux: DrapeauxMenu, permissions?: ReadonlyS
   );
 }
 
-/** Minuscules, sans accents ni apostrophes typographiques : « Roumanie », « d’où » et « d'ou » se valent. */
+/** Minuscules, sans accents ni apostrophes typographiques : « Où », « d’où » et « d'ou » se valent. */
 export function normaliser(texte: string): string {
   return texte
     .normalize('NFD')

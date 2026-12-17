@@ -47,3 +47,25 @@ export function filtreDeLaVue(vue: VueSauvegardee): Filter {
   }
   return filtreDepuisRecherche(brut);
 }
+
+/** Renommer une vue : le serveur répond 409 si le nom est déjà pris. */
+export async function renommerVue(id: number, nom: string): Promise<VueSauvegardee> {
+  const { data } = await api.put<{ data: VueSauvegardee }>(`/saved-views/${id}`, { name: nom.trim() });
+  return data.data;
+}
+
+/** Mettre une vue par défaut (le serveur retire le défaut des autres) ou le retirer. */
+export async function definirVueParDefaut(id: number, parDefaut: boolean): Promise<VueSauvegardee> {
+  const { data } = await api.put<{ data: VueSauvegardee }>(`/saved-views/${id}`, { is_default: parDefaut });
+  return data.data;
+}
+
+/** Supprimer une vue : ne touche AUCUNE entreprise, seulement le filtre enregistré. */
+export async function supprimerVue(id: number): Promise<void> {
+  await api.delete(`/saved-views/${id}`);
+}
+
+/** Aucun filtre renseigné : l'écran est « nu » et peut ouvrir la vue par défaut. */
+export function filtreVide(filtre: Filter): boolean {
+  return Object.keys(EMPTY_FILTER).every((cle) => filtre[cle as keyof Filter] === '');
+}

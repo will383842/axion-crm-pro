@@ -27,8 +27,3 @@ parameters:
     reportUnmatchedIgnoredErrors: true
     ignoreErrors:
         - identifier: missingType.generics
-        # Trait posé en V1-21, utilisé pour l'instant par une seule commande de test : aucune commande de collecte
-        # ne l'emploie encore. À retirer en V1-23.
-        -
-            identifier: trait.unused
-            path: app/Crm/Collecte/JournaliseLePassage.php

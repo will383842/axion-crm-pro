@@ -22,15 +22,17 @@ use LogicException;
  *
  *   - Les décisions sont CITÉES dans le texte de la ligne d'audit : D2 pour `clic_autorise`,
  *     D1 pour `respect_robots`.
- *   - Un auteur (uuid) est obligatoire. Les réglages de `REGLAGES_PROPRIETAIRE` (et la sortie
- *     d'archive) sont réservés au rôle `owner` de l'espace : sinon `interdit`, sans écriture ni audit.
+ *   - Un auteur (uuid) est obligatoire et doit être membre ACTIF de l'espace (non révoqué) avec un rôle
+ *     d'écriture (`ROLES_ECRITURE`) pour changer QUELQUE réglage que ce soit : sinon `interdit` pour chaque
+ *     champ demandé, sans écriture, audit ni journal. Les réglages de `REGLAGES_PROPRIETAIRE` (et la sortie
+ *     d'archive) sont en plus réservés au rôle `owner`.
  *   - `actif` est refusé tant que l'interrupteur `collecte.sites_reel_enabled` (COLLECTE_SITES_REEL_ENABLED)
  *     est fermé (défaut : fermé).
  *   - Les champs texte libres ne sont jamais recopiés dans `audit_logs.path` : « modifie ».
  *   - `lire()` / `modifier()` échouent si un contexte d'espace est posé et diffère de l'espace demandé.
- *
- * V1-40 reste PARTIEL (aucune migration dans ce lot) :
- *   - `decision_ref` (colonne) et le journal PAR SITE : absents de `collecte_sites`, à faire dans une PR avec migration.
+ *   - Journal PAR SITE : chaque champ changé écrit une ligne `collecte_sites_journal` (avant, après, par,
+ *     `decision_ref`) dans la MÊME transaction que le réglage et l'audit. Texte libre : avant/après non recopiés (NULL).
+ *   - Bornes hautes applicatives : `plafond_jour` ≤ PLAFOND_JOUR_MAX, `delai_ms` ≤ DELAI_MS_MAX.
  */
 final class ReglagesSite
 {
@@ -52,7 +54,15 @@ final class ReglagesSite
     /** Réglages que seul le rôle `owner` de l'espace peut changer. */
     public const REGLAGES_PROPRIETAIRE = ['clic_autorise', 'respect_robots', 'plafond_jour', 'plafond_passage'];
 
-    /** Décision citée dans l'audit quand le réglage change. */
+    /** Rôles de l'espace autorisés à changer un réglage (`viewer` : lecture seule). */
+    public const ROLES_ECRITURE = ['owner', 'admin', 'operator'];
+
+    /** Bornes hautes (la base ne borne que le bas). */
+    public const PLAFOND_JOUR_MAX = 100000;
+
+    public const DELAI_MS_MAX = 600000;
+
+    /** Décision citée dans l'audit et le journal quand le réglage change. */
     public const DECISIONS = ['clic_autorise' => 'D2', 'respect_robots' => 'D1'];
 
     /** Champs texte libres : leur valeur n'est jamais écrite dans `audit_logs.path`. */
@@ -100,6 +110,14 @@ final class ReglagesSite
         $voulu = self::normaliser($changements);
 
         return DB::transaction(function () use ($espace, $siteId, $voulu, $auteur) {
+            // Appartenance et droit d'écriture, pour TOUS les réglages, avant même de chercher le site.
+            $role = $this->roleActif($espace, $auteur);
+            if (! in_array($role, self::ROLES_ECRITURE, true)) {
+                $motif = $role === null ? 'auteur sans appartenance active à cet espace' : 'rôle en lecture seule';
+
+                return ['statut' => 'interdit', 'erreurs' => array_fill_keys(array_map('strval', array_keys($voulu)), $motif), 'avant' => [], 'apres' => [], 'audit_id' => null];
+            }
+
             $ligne = DB::table('collecte_sites')->where('workspace_id', $espace)->where('id', $siteId)
                 ->lockForUpdate()->first(self::MODIFIABLES);
             if ($ligne === null) {
@@ -132,7 +150,7 @@ final class ReglagesSite
             if (array_key_exists('statut', $apres) && $avant['statut'] === 'archive') {
                 $interdits['statut'] = 'sortir de l\'archive est réservé au propriétaire de l\'espace';
             }
-            if ($interdits !== [] && ! $this->estProprietaire($espace, $auteur)) {
+            if ($interdits !== [] && $role !== 'owner') {
                 return ['statut' => 'interdit', 'erreurs' => $interdits, 'avant' => [], 'apres' => [], 'audit_id' => null];
             }
 
@@ -142,6 +160,21 @@ final class ReglagesSite
             }
             DB::table('collecte_sites')->where('workspace_id', $espace)->where('id', $siteId)
                 ->update($maj + ['modifie_le' => DB::raw('now()')]);
+
+            $journal = [];
+            foreach ($apres as $champ => $v) {
+                $libre = in_array($champ, self::TEXTES_LIBRES, true);
+                $journal[] = [
+                    'workspace_id' => $espace,
+                    'site_id' => $siteId,
+                    'champ' => $champ,
+                    'avant' => $libre ? null : json_encode($avant[$champ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+                    'apres' => $libre ? null : json_encode($v, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+                    'par' => $auteur,
+                    'decision_ref' => self::DECISIONS[$champ] ?? null,
+                ];
+            }
+            DB::table('collecte_sites_journal')->insert($journal);
 
             $auditId = $this->audit->record([
                 'workspace_id' => $espace,
@@ -156,10 +189,13 @@ final class ReglagesSite
         });
     }
 
-    private function estProprietaire(string $espace, string $auteur): bool
+    /** Rôle de l'auteur dans l'espace (null : pas membre, ou membre révoqué). */
+    private function roleActif(string $espace, string $auteur): ?string
     {
-        return DB::table('user_workspaces')->where('workspace_id', $espace)->where('user_id', $auteur)
-            ->where('role_slug', 'owner')->whereNull('revoked_at')->exists();
+        $role = DB::table('user_workspaces')->where('workspace_id', $espace)->where('user_id', $auteur)
+            ->whereNull('revoked_at')->value('role_slug');
+
+        return is_string($role) ? $role : null;
     }
 
     private static function verifierContexte(string $espace): void
@@ -186,9 +222,9 @@ final class ReglagesSite
                 'secteur_defaut', 'cible_defaut', 'qualite_defaut' => $v === null || (is_string($v) && trim($v) !== '') ? null : 'texte non vide, ou vide',
                 'statut' => in_array($v, self::STATUTS, true) ? null : 'statut inconnu',
                 'clic_autorise', 'respect_robots' => is_bool($v) ? null : 'oui ou non attendu',
-                'plafond_jour' => $v === null || (is_int($v) && $v > 0) ? null : 'entier positif, ou vide (pas de plafond)',
+                'plafond_jour' => $v === null || (is_int($v) && $v > 0 && $v <= self::PLAFOND_JOUR_MAX) ? null : 'entier entre 1 et ' . self::PLAFOND_JOUR_MAX . ', ou vide (pas de plafond)',
                 'plafond_passage' => is_int($v) && $v >= 1 && $v <= 20000 ? null : 'entier entre 1 et 20000',
-                'delai_ms' => is_int($v) && $v >= 1000 ? null : 'au moins 1000 ms',
+                'delai_ms' => is_int($v) && $v >= 1000 && $v <= self::DELAI_MS_MAX ? null : 'entre 1000 et ' . self::DELAI_MS_MAX . ' ms',
                 'concurrence' => is_int($v) && $v >= 1 && $v <= 2 ? null : '1 ou 2',
                 'plage_horaire' => self::plageValide($v) ? null : 'plage HH:MM-HH:MM, début avant fin',
                 'jours' => self::joursValides($v) ? null : 'de 1 à 7 jours, chacun entre 1 et 7',
@@ -259,7 +295,7 @@ final class ReglagesSite
     private static function plageValide(mixed $v): bool
     {
         return is_string($v)
-            && preg_match('/^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/', $v) === 1
+            && preg_match('/^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/D', $v) === 1
             && strcmp(substr($v, 0, 5), substr($v, 6, 5)) < 0;
     }
 
@@ -279,7 +315,7 @@ final class ReglagesSite
 
     private static function dateValide(mixed $v): bool
     {
-        if (! is_string($v) || preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) !== 1) {
+        if (! is_string($v) || preg_match('/^\d{4}-\d{2}-\d{2}$/D', $v) !== 1) {
             return false;
         }
         [$a, $m, $j] = array_map('intval', explode('-', $v));

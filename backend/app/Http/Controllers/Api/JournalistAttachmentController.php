@@ -120,6 +120,9 @@ class JournalistAttachmentController extends ApiController
             ->get();
 
         $resultats = [];
+        // Compteurs des trois piles : calculés sur TOUS les groupes, AVANT le
+        // filtre par pile — sinon l'onglet affiché écrase les deux autres à 0.
+        $volumes = ['a' => 0, 'b' => 0, 'c' => 0];
         foreach ($groupes as $groupe) {
             $raw = (string) $groupe->media_raw;
 
@@ -133,6 +136,8 @@ class JournalistAttachmentController extends ApiController
                         && $candidats[1]->similarite < self::SEUIL_EVIDENCE);
                 $pile = $evidence ? 'b' : 'c';
             }
+
+            $volumes[$pile]++;
 
             if ($pileVoulue !== null && $pileVoulue !== 'all' && $pile !== $pileVoulue) {
                 continue;
@@ -159,7 +164,7 @@ class JournalistAttachmentController extends ApiController
                 // Les trois volumes, toujours renvoyés : c'est ce qui permet à
                 // l'écran d'annoncer « il reste 37 arbitrages » plutôt qu'une
                 // barre de progression qui ne dit pas ce qu'elle mesure.
-                'piles' => $this->volumes($resultats),
+                'piles' => $volumes,
             ],
         ]);
     }
@@ -422,20 +427,6 @@ class JournalistAttachmentController extends ApiController
             ->whereNotNull('media_raw')
             ->distinct()
             ->count('media_raw');
-    }
-
-    /**
-     * @param  list<array{pile: string, nb_contacts: int}>  $resultats
-     * @return array<string, int>
-     */
-    private function volumes(array $resultats): array
-    {
-        $v = ['a' => 0, 'b' => 0, 'c' => 0];
-        foreach ($resultats as $r) {
-            $v[$r['pile']] = ($v[$r['pile']] ?? 0) + 1;
-        }
-
-        return $v;
     }
 
     private function normaliser(string $texte): string

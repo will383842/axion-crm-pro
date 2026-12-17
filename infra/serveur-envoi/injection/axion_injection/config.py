@@ -54,6 +54,7 @@ class Config:
     registre: dict = field(default_factory=dict)         # couche 3 : espace -> [MAIL FROM]
     domaines_envoi: set = field(default_factory=set)     # couche 4
     domaines_interdits: set = field(default_factory=set)
+    sources: dict = field(default_factory=dict)          # ENV-POOL-C : domaine d'envoi -> [sources (IP de sortie) autorisées]
     max_taille: int = 10_000_000
     max_connexions: int = 100            # plafond de connexions simultanées
     duree_max_session: float = 600.0     # durée totale maximale d'une session (s)
@@ -72,6 +73,7 @@ class Config:
                 raise ValueError("ips_autorisees ne peut pas couvrir tout l'espace d'adresses")
         self.domaines_envoi = {normaliser_domaine(d) for d in self.domaines_envoi}
         self.domaines_interdits = {normaliser_domaine(d) for d in self.domaines_interdits}
+        self.sources = {normaliser_domaine(d): {str(x).strip().lower() for x in v} for d, v in self.sources.items()}
         self.registre = {e: {a.strip().lower() for a in v} for e, v in self.registre.items()}
         # Empreinte de secours (compte inconnu) : MÊME nombre d'itérations que les vrais comptes,
         # pour que la durée ne révèle pas l'existence d'un compte.
@@ -87,6 +89,10 @@ class Config:
 
     def domaines_registre(self, espace: str) -> set:
         return {normaliser_domaine(a.rpartition("@")[2]) for a in self.registre.get(espace, set())}
+
+    def source_autorisee(self, domaine: str, source: str) -> bool:
+        """Fermé par défaut : domaine absent de la table = aucune source."""
+        return source.strip().lower() in self.sources.get(normaliser_domaine(domaine), set())
 
     def domaine_interdit(self, d: str) -> bool:
         d = normaliser_domaine(d)

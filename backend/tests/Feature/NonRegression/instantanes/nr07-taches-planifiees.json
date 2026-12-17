@@ -40,6 +40,16 @@
         "sauts": 1
     },
     {
+        "tache": "closure:collecte-sites-passages",
+        "horaire": "0 2 * * *",
+        "fuseau": "Europe/Paris",
+        "verrou_minutes": 60,
+        "en_arriere_plan": false,
+        "un_seul_serveur": true,
+        "conditions": 0,
+        "sauts": 2
+    },
+    {
         "tache": "closure:crm:planificateur:battement",
         "horaire": "* * * * *",
         "fuseau": "Europe/Paris",

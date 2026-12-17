@@ -182,8 +182,14 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_14_000200_collecte_sites_recettes.php',
     // Filet modifié : pourquoi — V2-01 : commerciaux collectés (suppression seulement par fusion de doublons, gardée en base) et sources en ajout seul ; les retirer effacerait des commerciaux et leurs pages ; down() inerte, up() rejouable.
     '2026_12_16_000200_commerciaux_collectes.php',
+    // Filet modifié : pourquoi — V2-10 : portée « telephone » du registre d'opposition (contraintes élargies, ajout seul intact) ; le retirer rejetterait des oppositions déjà inscrites ; down() inerte, up() rejouable.
+    '2026_12_17_040100_envoi_oppositions_registre_telephone.php',
+    // Filet modifié : pourquoi — V2-46/47/48 : canaux, oppositions et bases légales par canal des commerciaux collectés (ajout seul) ; les retirer effacerait des oppositions ; down() inerte, up() rejouable.
+    '2026_12_17_040200_commerciaux_collectes_canaux.php',
     // Filet modifié : pourquoi — V1-40 : journal par site des réglages (UPDATE/DELETE/TRUNCATE refusés) ; le retirer effacerait l'historique des réglages ; down() inerte, up() rejouable.
     '2026_12_16_000100_collecte_sites_journal.php',
+    // Filet modifié : pourquoi — V2-20 : espace « reseau-apporteurs » et table des apporteurs sous contrat (jamais supprimés : DELETE/TRUNCATE refusés) ; les retirer effacerait des apporteurs ; down() inerte, up() rejouable.
+    '2026_12_17_110100_reseau_apporteurs.php',
     // Filet modifié : pourquoi — PONT-LINKEDIN PL-M0B : plafonds et arrêt de la voie S en ajout seul ; les retirer effacerait l'historique des arrêts ; down() inerte, up() rejouable.
     '2026_12_09_000140_pl_plafonds_arret.php',
     // Filet modifié : pourquoi — FINI-M0B : attestations du serveur réel, AJOUT SEUL (table, déclencheur, droits) ; la retirer effacerait les attestations ; down() inerte, up() rejouable.

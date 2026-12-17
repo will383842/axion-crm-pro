@@ -11,6 +11,9 @@ use InvalidArgumentException;
  *  - DKIM : un sélecteur par domaine ; DMARC : rapports agrégés (rua) ;
  *  - par IP : A du nom HELO et PTR = HELO (PTR = HELO = A).
  * Un couple n'entre en rotation que si son SPF autorise l'IP (voir admisEnRotation).
+ *
+ * LIMITE : un enregistrement TXT SPF dépasse 255 caractères (limite d'une chaîne DNS) au-delà d'environ 12 IP par
+ * domaine ; il faudrait alors le découper en plusieurs chaînes ou aplatir/include — non géré ici.
  */
 final class PlanDnsPool
 {
@@ -27,6 +30,15 @@ final class PlanDnsPool
     {
         if ($domaines === [] || $ips === [] || $couples === []) {
             throw new InvalidArgumentException('au moins un domaine, une IP et un couple');
+        }
+        if (preg_match('/^[a-z0-9-]{1,63}$/', $selecteur) !== 1) {
+            throw new InvalidArgumentException('sélecteur DKIM invalide');
+        }
+        if (count($domaines) !== count(array_unique($domaines))) {
+            throw new InvalidArgumentException('domaines en double');
+        }
+        if (count($ips) !== count(array_unique($ips))) {
+            throw new InvalidArgumentException('deux IP au même nom HELO');
         }
         foreach ($domaines as $d) {
             self::nom($d);
@@ -63,9 +75,12 @@ final class PlanDnsPool
         return $lignes;
     }
 
-    /** Un couple n'entre en rotation que si le contrôle de CE couple a un SPF juste (4 points « ok »). */
-    public static function admisEnRotation(RapportControle $rapport): bool
+    /** Un couple n'entre en rotation que si le contrôle de CE couple a un SPF juste (4 points « ok ») ET porte sur CE domaine. */
+    public static function admisEnRotation(RapportControle $rapport, string $domaine): bool
     {
+        if ($rapport->domaine !== $domaine) {
+            return false;
+        }
         foreach (self::POINTS_SPF as $code) {
             if ($rapport->statutDe($code) !== 'ok') {
                 return false;

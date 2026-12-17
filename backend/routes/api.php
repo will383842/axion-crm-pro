@@ -70,6 +70,7 @@ use App\Http\Controllers\Internal\NePasDemarcherController;
 use App\Http\Controllers\Internal\PartnersPingController;
 use App\Http\Controllers\Internal\ReseauApporteurDeclarationController;
 use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
+use App\Http\Controllers\Internal\ReseauEnrichissementContactController;
 use App\Http\Controllers\Internal\ScraperResultController;
 use App\Http\Controllers\Internal\SiteGdprController;
 use App\Http\Controllers\Internal\SiteSyncController;
@@ -834,4 +835,9 @@ Route::prefix('internal')->group(function () {
     Route::post('/partners/v1/reseau-apporteur-declaration', ReseauApporteurDeclarationController::class)
         ->middleware(['throttle:partners', VerificateurCanalPartners::class])
         ->name('internal.partners.reseau-apporteur-declaration');
+
+    // MC-03 — contact transmis par un apporteur (file « À valider »). Drapeau `CRM_INGEST_RESEAU_ENRICHISSEMENTS_ENABLED` fermé = 503.
+    Route::post('/partners/v1/reseau-enrichissement-contact', ReseauEnrichissementContactController::class)
+        ->middleware(['throttle:partners', VerificateurCanalPartners::class])
+        ->name('internal.partners.reseau-enrichissement-contact');
 });

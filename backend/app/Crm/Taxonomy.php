@@ -404,6 +404,23 @@ final class Taxonomy
     ];
 
     /**
+     * MC-01m — file « À valider » des contacts transmis par les apporteurs (`reseau_enrichissements`, plan 14 §2.2).
+     * Listes fermées : chaque valeur est aussi dans un CHECK de la migration (test de cohérence).
+     *
+     * @var list<string>
+     */
+    public const ENRICHISSEMENT_TYPES = ['entreprise', 'entreprise_interlocuteur', 'media'];
+
+    /** @var list<string> */
+    public const ENRICHISSEMENT_ACTIONS = ['creer', 'mettre_a_jour', 'a_arbitrer'];
+
+    /** @var list<string> */
+    public const ENRICHISSEMENT_STATUTS = ['a_valider', 'a_arbitrer', 'validee', 'refusee', 'opposee', 'remplacee', 'annulee', 'effacee'];
+
+    /** @var list<string> */
+    public const ENRICHISSEMENT_GESTES = ['fiche_creee', 'champ_rempli', 'champ_remplace', 'provenance_ajoutee', 'rattachement', 'annulation'];
+
+    /**
      * PROVENANCE D'UNE INFORMATION VENUE D'UN TIERS (N12, 03/10/2026) —
      * vocabulaire EXACT du contrat Axion Partners, à ne pas traduire ni
      * renommer : l'information a été apportée par un `apporteur`, un

@@ -311,9 +311,13 @@ test('B15-002 — l’inventaire des points de lecture est BALAYE, jamais recopi
     // `opt_out` en portée `business` (jamais le vivier) pour ne jamais lier ni solder une personne opposée
     // (même garde que C1 dans `DossierClientIngest`). Lecture seule : il n'écrit, n'efface ni ne modifie rien
     // dans cette table ; l'effacement couvre `personnes` comme avant. À blanc par défaut.
+    // Filet modifié : pourquoi — V2-46/47 (#883, 2026-12-16) : +1. `Crm\Collecte\OppositionParCanal` LIT `opt_out`
+    // (adresse et téléphone, même vérification que les campagnes) avant d'accepter une fiche collectée. Lecture
+    // seule : il n'écrit, n'efface ni ne modifie rien dans cette table.
     expect($fichiers)->toBe([
         'app/Console/Commands/CrmEmailsVerifier.php',
         'app/Console/Commands/CrmPersonnesRattacherDepuisDossiers.php',
+        'app/Crm/Collecte/OppositionParCanal.php',
         'app/Crm/Ingest/DossierClientIngest.php',
         'app/Crm/Ingest/PersonnesIngestService.php',
         'app/Crm/Ingest/SiteSyncIngestService.php',

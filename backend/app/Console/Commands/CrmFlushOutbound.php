@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Crm\Outbound\ConsentOutboundRecorder;
+use App\Crm\Outbound\ReseauApporteurOutbound;
 use Illuminate\Console\Command;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Carbon;
@@ -133,7 +134,8 @@ class CrmFlushOutbound extends Command
         // l'état nominal d'avant-bascule, une décision et non une panne. Une
         // alerte qui part toujours n'est plus une alerte.
         $url = trim((string) config('crm.outbound.site_webhook_url', ''));
-        if ($url === '') {
+        $urlReseau = trim((string) config('crm.outbound.reseau_webhook_url', ''));
+        if ($url === '' && $urlReseau === '') {
             $message = 'crm.outbound.destination_absente : CRM_OUTBOUND_ENABLED est a true mais '
                 . 'SITE_CRM_WEBHOOK_URL est vide. Le canal est ouvert dans le sens site -> CRM et '
                 . 'ferme dans le sens CRM -> site : les oppositions decidees dans la console '
@@ -186,7 +188,7 @@ class CrmFlushOutbound extends Command
         $counts = ['sent' => 0, 'deferred' => 0, 'failed' => 0, 'gave_up' => 0];
 
         foreach ($due as $row) {
-            $counts[$this->dispatchOne($row, $url, $secret)]++;
+            $counts[$this->dispatchOne($row, $this->destination($row, $url, $urlReseau), $secret)]++;
         }
 
         $this->info(sprintf(
@@ -200,11 +202,27 @@ class CrmFlushOutbound extends Command
         return self::SUCCESS;
     }
 
+    /** V2-29 : routage par type — le type réseau a sa propre destination, les autres vont au site. */
+    private function destination(stdClass $row, string $url, string $urlReseau): string
+    {
+        return (string) $row->event_type === ReseauApporteurOutbound::EVENT_TYPE ? $urlReseau : $url;
+    }
+
     /**
      * @return 'sent'|'deferred'|'failed'|'gave_up'
      */
     private function dispatchOne(stdClass $row, string $url, string $secret): string
     {
+        if ($url === '') {
+            // Refus TRACÉ : ni essai consommé ni POST ; la ligne reste due (backoff, alerte après 6 h).
+            $variable = (string) $row->event_type === ReseauApporteurOutbound::EVENT_TYPE
+                ? 'SITE_CRM_RESEAU_WEBHOOK_URL'
+                : 'SITE_CRM_WEBHOOK_URL';
+            Log::error('crm.outbound.destination_absente_pour_type', ['event_id' => (string) $row->event_id, 'event_type' => (string) $row->event_type]);
+
+            return $this->reporter($row, 'destination absente : ' . $variable . ' est vide');
+        }
+
         // 🔴 B14-008 : `schema_version` en tête, comme à l'entrée. Le contrat
         // était versionné dans un seul sens ; l'ajout mesuré du 2026-08-22 est
         // sans risque pour le récepteur actuel, dont le parseur
@@ -212,7 +230,7 @@ class CrmFlushOutbound extends Command
         // sept clés attendues et IGNORE les autres — il n'y a aucun refus de
         // clé inconnue de ce côté-là. La signature HMAC porte sur le corps réel,
         // elle suit donc l'ajout sans coordination.
-        $body = json_encode([
+        $body = json_encode((string) $row->event_type === ReseauApporteurOutbound::EVENT_TYPE ? ReseauApporteurOutbound::corps($row) : [
             'schema_version' => ConsentOutboundRecorder::SCHEMA_VERSION,
             'event_id' => (string) $row->event_id,
             'event_type' => (string) $row->event_type,

@@ -77,12 +77,15 @@ final class BudgetChauffe
      * @param  list<DateTimeImmutable>  $reculsDomaine
      * @param  ?int  $capaciteReponse  null tant que le serveur ne la calcule pas
      */
-    public static function duJourComplet(array $joursIp, array $reculsIp, array $joursDomaine, array $reculsDomaine, DateTimeImmutable $jour, int $nbBoites, ?int $capaciteReponse = null): BudgetJour
+    public static function duJourComplet(array $joursIp, array $reculsIp, array $joursDomaine, array $reculsDomaine, DateTimeImmutable $jour, int $nbBoites, ?int $capaciteReponse = null, ?int $plafondDomaine = null, ?int $plafondIp = null): BudgetJour
     {
-        $ip = CourbeChauffe::quotaRessourceEtendu(CourbeChauffe::jourDeChauffeAvecReculs($joursIp, $reculsIp, $jour));
-        $domaine = CourbeChauffe::quotaRessourceEtendu(CourbeChauffe::jourDeChauffeAvecReculs($joursDomaine, $reculsDomaine, $jour));
+        // ENV-COURBE : null = 300 (comportement inchangé) ; sinon réglage du propriétaire (voir PlafondsChauffe), courbes au-delà de P8.
+        $plafondDomaine ??= PasserelleLocale::PLAFOND_MAX;
+        $plafondIp ??= PasserelleLocale::PLAFOND_MAX;
+        $ip = CourbeChauffe::quotaIpHaut(CourbeChauffe::jourDeChauffeAvecReculs($joursIp, $reculsIp, $jour), $plafondIp);
+        $domaine = CourbeChauffe::quotaDomaineHaut(CourbeChauffe::jourDeChauffeAvecReculs($joursDomaine, $reculsDomaine, $jour), $plafondDomaine);
         $boites = max(0, $nbBoites) * CourbeChauffe::PLAFOND_BOITE_JOUR;
-        $serveur = PasserelleLocale::PLAFOND_MAX;
+        $serveur = max(PasserelleLocale::PLAFOND_MAX, $plafondDomaine, $plafondIp);
         /** @var array<string, int> $termes */
         $termes = [self::GOULOT_SERVEUR => $serveur, self::GOULOT_BOITES => $boites, self::RESSOURCE_IP => $ip, self::RESSOURCE_DOMAINE => $domaine];
         if ($capaciteReponse !== null) {

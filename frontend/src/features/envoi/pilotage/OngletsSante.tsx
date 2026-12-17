@@ -9,6 +9,7 @@ export const ONGLETS: readonly OngletDeNavigation[] = [
   { to: '/envoi/sante/chercher', libelle: 'Chercher un envoi' },
   { to: '/envoi/sante/feu-vert', libelle: 'Feu vert' },
   { to: '/envoi/sante/reputation', libelle: 'Réputation' },
+  { to: '/envoi/sante/reputation/lot', libelle: 'Saisie groupée' },
   { to: '/envoi/sante/inscriptions', libelle: 'Inscriptions' },
 ];
 

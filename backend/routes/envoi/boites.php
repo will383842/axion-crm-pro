@@ -6,6 +6,8 @@ use Illuminate\Support\Facades\Route;
 // T-BOITES (D3) : contrat openapi/envoi/infrastructure.yaml. Identifiants de boîte = UUID (tout autre format : 404, sans requête).
 Route::middleware('permission:users.manage')->group(function () {
     Route::get('/envoi/boites', [EnvoiBoitesController::class, 'lister']);
+    // ENV-ECRAN-BOITES : lecture seule. Le segment fixe précède `{id}` (UUID seulement) ; « Reculer » passe par /envoi/chauffe, la pause par `suspendre`.
+    Route::get('/envoi/boites/adresses', [EnvoiBoitesController::class, 'adresses']);
     Route::get('/envoi/boites/{id}', [EnvoiBoitesController::class, 'lire'])->whereUuid('id');
     Route::post('/envoi/boites/{id}/suspendre', [EnvoiBoitesController::class, 'suspendre'])->whereUuid('id');
 });

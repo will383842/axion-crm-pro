@@ -320,6 +320,18 @@ function BandeauPreparation({ fiche }: { fiche: FicheCampagne }) {
   );
 }
 
+/** Compteurs du repli sur l'adresse générale (sous-comptes de la préparation) : affichés dès qu'ils ne sont pas nuls. */
+export function BandeauRepli({ fiche }: { fiche: FicheCampagne }) {
+  const r = fiche.preparation?.repli;
+  if (r === undefined || (r.retenus === 0 && r.ecartes_plafond === 0)) return null;
+  return (
+    <p data-testid="bandeau-repli" role="status" className="mb-4 rounded-lg bg-slate-50 px-4 py-2 text-sm text-slate-800">
+      <strong className="font-semibold">Repli sur l’adresse générale :</strong> {nombre(r.retenus)} {r.retenus > 1 ? 'personnes retenues' : 'personne retenue'}
+      {r.ecartes_plafond > 0 ? `, ${nombre(r.ecartes_plafond)} ${r.ecartes_plafond > 1 ? 'écartées' : 'écartée'} par le plafond du jour` : ''}.
+    </p>
+  );
+}
+
 export function CampagneSuiviPage() {
   const { campagneId } = useParams({ strict: false });
   const [onglet, setOnglet] = useState<Onglet>('progression');
@@ -389,6 +401,7 @@ export function CampagneSuiviPage() {
       ) : null}
       {blocage !== null ? <BandeauBlocage blocage={blocage} /> : null}
       <BandeauPreparation fiche={fiche} />
+      <BandeauRepli fiche={fiche} />
       <div className="mb-4 max-w-full overflow-x-auto">
         <Tabs items={onglets} value={onglet} onChange={setOnglet} />
       </div>

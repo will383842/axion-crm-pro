@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use RuntimeException;
 
@@ -23,6 +24,9 @@ abstract class TestCase extends BaseTestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        // État statique : un test qui échoue entre set() et clear() ne doit pas imposer son espace aux suivants.
+        WorkspaceContext::clear();
 
         $base = (string) $this->app['db']->connection()->getDatabaseName();
 

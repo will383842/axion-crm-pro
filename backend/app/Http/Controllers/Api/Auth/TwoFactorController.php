@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Api\Auth;
 
 use App\Http\Controllers\Api\ApiController;
+use App\Http\Middleware\EnsureTwoFactorPassed;
+use App\Services\Auth\ReenrolementRefuse;
 use App\Services\Auth\TwoFactorService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -27,7 +29,11 @@ class TwoFactorController extends ApiController
             return response()->json(['error' => 'unauthenticated'], 401);
         }
 
-        return $this->ok($this->service->startEnrolment($user));
+        try {
+            return $this->ok($this->service->startEnrolment($user, EnsureTwoFactorPassed::franchieDansSession($request)));
+        } catch (ReenrolementRefuse $e) {
+            return $this->reenrolementRefuse($e);
+        }
     }
 
     /**
@@ -47,7 +53,15 @@ class TwoFactorController extends ApiController
         if (! $user) {
             return response()->json(['error' => 'unauthenticated'], 401);
         }
-        $recoveryCodes = $this->service->confirmEnrolment($user, (string) $request->input('code'));
+        try {
+            $recoveryCodes = $this->service->confirmEnrolment(
+                $user,
+                (string) $request->input('code'),
+                EnsureTwoFactorPassed::franchieDansSession($request),
+            );
+        } catch (ReenrolementRefuse $e) {
+            return $this->reenrolementRefuse($e);
+        }
 
         return $this->ok(['recovery_codes' => $recoveryCodes]);
     }
@@ -77,5 +91,13 @@ class TwoFactorController extends ApiController
         $request->session()->put('2fa_passed_at', now()->toIso8601String());
 
         return $this->ok(['verified' => true]);
+    }
+
+    private function reenrolementRefuse(ReenrolementRefuse $e): JsonResponse
+    {
+        return response()->json([
+            'error' => ReenrolementRefuse::CODE_ERREUR,
+            'message' => $e->getMessage(),
+        ], 403);
     }
 }

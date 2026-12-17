@@ -68,6 +68,7 @@ final class Taxonomy
         'web' => 'Presse en ligne',
         'blog' => 'Blog',
         'production' => 'Production audiovisuelle',
+        'podcast' => 'Podcast',
     ];
 
     /**
@@ -90,6 +91,25 @@ final class Taxonomy
         'portail_web' => 'web',
         'blog' => 'blog',
         'production_audiovisuelle' => 'production',
+        'podcast' => 'podcast',
+    ];
+
+    /**
+     * CATÉGORIES DE MÉDIAS (V2-51) — le regroupement des types techniques que
+     * montrent les filtres et les compteurs de l'écran Médias. Liste fermée dans
+     * le code : clé => libellé et `media.media_type` qui la composent. Chaque
+     * type de `MEDIA_TYPE_VERS_ETIQUETTE` est dans UNE seule catégorie (garde de test).
+     *
+     * @var array<string, array{libelle: string, types: list<string>}>
+     */
+    public const MEDIA_CATEGORIES = [
+        'presse-ecrite' => ['libelle' => 'Presse écrite', 'types' => ['presse_quotidien', 'presse_hebdo', 'presse_mensuel', 'presse_revue', 'presse_journal', 'presse_autre']],
+        'radio' => ['libelle' => 'Radio', 'types' => ['radio']],
+        'television' => ['libelle' => 'Télévision', 'types' => ['tv', 'tv_emission']],
+        'agence' => ['libelle' => 'Agences de presse', 'types' => ['agence_presse']],
+        'web' => ['libelle' => 'Web et blogs', 'types' => ['portail_web', 'blog']],
+        'podcast' => ['libelle' => 'Podcasts', 'types' => ['podcast']],
+        'production' => ['libelle' => 'Production audiovisuelle', 'types' => ['production_audiovisuelle']],
     ];
 
     /**

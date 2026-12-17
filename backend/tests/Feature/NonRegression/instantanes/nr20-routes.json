@@ -233,6 +233,8 @@
     "POST /api/v1/prospection-linkedin/prospects | api,auth,first-login,permission,workspace",
     "POST /api/v1/prospection-linkedin/prospects/{id}/gestes | api,auth,first-login,permission,workspace",
     "POST /api/v1/prospection-linkedin/reprise | api,auth,first-login,permission,workspace",
+    "POST /api/v1/prospects-segments | api,auth,first-login,permission,throttle,workspace",
+    "POST /api/v1/prospects-segments/apercu | api,auth,first-login,permission,throttle,workspace",
     "POST /api/v1/proxy-providers/{p}/test | api,auth,first-login,permission,workspace",
     "POST /api/v1/reglages/secteurs | api,auth,first-login,permission,workspace",
     "POST /api/v1/rgpd/requests | api,auth,first-login,permission,workspace",

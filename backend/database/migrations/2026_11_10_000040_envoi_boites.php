@@ -84,6 +84,12 @@ return new class extends Migration
         if (DB::selectOne("SELECT to_regclass('public.envoi_inscriptions') AS t")->t !== null) {
             DB::statement('ALTER TABLE envoi_inscriptions DROP CONSTRAINT IF EXISTS envoi_inscriptions_boite_workspace_fk');
         }
+        // Clés de ENV-POOL-A (membres et affectations) ; les tables et les lignes restent.
+        foreach (['envoi_pool_membres', 'envoi_affectations'] as $table) {
+            if (DB::selectOne('SELECT to_regclass(?) AS t', ['public.' . $table])->t !== null) {
+                DB::statement("ALTER TABLE {$table} DROP CONSTRAINT IF EXISTS {$table}_workspace_id_boite_id_fkey");
+            }
+        }
         DB::statement('DROP TABLE IF EXISTS envoi_boites');
         DB::statement('DROP FUNCTION IF EXISTS envoi_boites_aucun_effacement()');
     }

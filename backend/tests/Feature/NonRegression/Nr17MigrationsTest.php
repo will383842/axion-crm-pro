@@ -188,8 +188,14 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_17_040200_commerciaux_collectes_canaux.php',
     // Filet modifié : pourquoi — V1-40 : journal par site des réglages (UPDATE/DELETE/TRUNCATE refusés) ; le retirer effacerait l'historique des réglages ; down() inerte, up() rejouable.
     '2026_12_16_000100_collecte_sites_journal.php',
+    // Filet modifié : pourquoi — V2-17b : file des travaux de collecte tirés par l'exécuteur (DELETE/TRUNCATE refusés, jamais purgée) ; la retirer effacerait la file et son historique ; down() inerte, up() rejouable.
+    '2026_12_17_090100_collecte_travaux.php',
     // Filet modifié : pourquoi — V2-20 : espace « reseau-apporteurs » et table des apporteurs sous contrat (jamais supprimés : DELETE/TRUNCATE refusés) ; les retirer effacerait des apporteurs ; down() inerte, up() rejouable.
     '2026_12_17_110100_reseau_apporteurs.php',
+    // Filet modifié : pourquoi — V2-35 : table des propositions de rapprochement de candidats (jamais supprimées : DELETE/TRUNCATE refusés) ; les retirer effacerait des décisions humaines ; down() inerte, up() rejouable.
+    '2026_12_17_120100_candidats_rapprochements.php',
+    // Filet modifié : pourquoi — V2-38 : liste des entreprises à ne pas démarcher (UPDATE/DELETE/TRUNCATE refusés) ; la retirer effacerait des oppositions reçues ; down() inerte, up() rejouable.
+    '2026_12_17_110200_entreprises_ne_pas_demarcher.php',
     // Filet modifié : pourquoi — PONT-LINKEDIN PL-M0B : plafonds et arrêt de la voie S en ajout seul ; les retirer effacerait l'historique des arrêts ; down() inerte, up() rejouable.
     '2026_12_09_000140_pl_plafonds_arret.php',
     // Filet modifié : pourquoi — FINI-M0B : attestations du serveur réel, AJOUT SEUL (table, déclencheur, droits) ; la retirer effacerait les attestations ; down() inerte, up() rejouable.
@@ -208,6 +214,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_12_000100_envoi_repli_generique.php',
     // Filet modifié : pourquoi — envoi L0b : index unique partiel « un repli par entreprise », AJOUT D'INDEX SEUL ; le retirer rouvrirait plusieurs messages de repli par entreprise ; down() inerte, up() rejouable.
     '2026_12_12_000110_envoi_inscriptions_repli_entreprise_unique.php',
+    // Filet modifié : pourquoi — V2-36m : population « reseau » et colonne reseau_apporteur_id nullable sur envoi_inscriptions, AJOUTS SEULS ; les retirer rejetterait des inscriptions déjà valides ; down() inerte, up() rejouable.
+    '2026_12_17_120100_envoi_population_reseau.php',
 ];
 
 /**

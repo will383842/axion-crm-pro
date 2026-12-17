@@ -16,6 +16,7 @@ import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useP
 import { OngletsReponses } from './OngletsReponses';
 import { ConfirmationCrm, type ConfirmationGeste } from './composants/ConfirmationCrm';
 import { DetailReponse } from './composants/DetailReponse';
+import { FiltreClasses } from './composants/FiltreClasses';
 import { ListeReponses } from './composants/ListeReponses';
 import { useClasser, useListeReponses } from './composants/requetes';
 import type { Classement } from './composants/libelles';
@@ -30,7 +31,8 @@ function estSaisie(cible: EventTarget | null): boolean {
 
 export function ReponsesPage() {
   const produit = useProduitCourant();
-  const liste = useListeReponses('a_traiter');
+  const [classe, setClasse] = useState<Classement | ''>('');
+  const liste = useListeReponses('a_traiter', '', classe);
   const classer = useClasser();
   const [choix, setChoix] = useState<string | null>(null);
   const [stopOuvert, setStopOuvert] = useState(false);
@@ -109,6 +111,8 @@ export function ReponsesPage() {
               <KpiCard label="À rattacher" value={parFile?.a_rattacher ?? 0} sublabel="adresse inconnue" tone="violet" />
             </Link>
           </div>
+
+          <FiltreClasses parClassement={liste.data?.par_classement} choisie={classe} onChoisir={setClasse} />
 
           <div className="mt-4">
             {confirmation ? <ConfirmationCrm confirmation={confirmation} /> : null}

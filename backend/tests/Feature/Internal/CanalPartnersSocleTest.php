@@ -616,18 +616,23 @@ test('le contrôle de démarrage est enregistré parmi les fournisseurs', functi
 
 // ─── Aucune lecture par une route ────────────────────────────────────────
 
-test('une seule route sous partners : le ping, en POST, limiteur dédié puis vérificateur', function () {
+// Filet modifié : pourquoi — V2-21 ajoute la route métier `reseau-apporteur-synchro` (ADR V2-18) ; la liste des routes Partners
+// reste FERMÉE (ping + cette route), chacune en POST, limiteur dédié puis vérificateur.
+test('seules routes sous partners : le ping et reseau-apporteur-synchro, en POST, limiteur dédié puis vérificateur', function () {
     $routes = collect(Route::getRoutes()->getRoutes())
         ->filter(fn ($route) => str_contains($route->uri(), 'partners'))
         ->values();
 
-    expect($routes)->toHaveCount(1);
-    $route = $routes->first();
-    expect($route->uri())->toBe('api/internal/partners/v1/ping')
-        ->and($route->methods())->toBe(['POST'])
-        ->and($route->gatherMiddleware())->toContain(VerificateurCanalPartners::class)
-        ->and($route->gatherMiddleware())->toContain('throttle:partners')
-        ->and($route->gatherMiddleware())->not->toContain('throttle:internal');
+    expect($routes->map(fn ($r) => $r->uri())->sort()->values()->all())->toBe([
+        'api/internal/partners/v1/ping',
+        'api/internal/partners/v1/reseau-apporteur-synchro',
+    ]);
+    foreach ($routes as $route) {
+        expect($route->methods())->toBe(['POST'])
+            ->and($route->gatherMiddleware())->toContain(VerificateurCanalPartners::class)
+            ->and($route->gatherMiddleware())->toContain('throttle:partners')
+            ->and($route->gatherMiddleware())->not->toContain('throttle:internal');
+    }
 });
 
 test('aucun point dans les routes Partners (le point sépare les parties de la chaîne signée)', function () {

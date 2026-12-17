@@ -99,6 +99,32 @@ class EnvoiChauffeController extends ApiController
     }
 
     /**
+     * Met UN domaine en pause (propriétaire seul) : geste prudent, idempotent, journalisé par `pauseDomaine`.
+     * Une adresse IP n'a pas de pause propre (422) ; une ressource d'un autre espace est inconnue (404). Aucune route ne lève la pause ni ne fait monter.
+     */
+    public function pauser(Request $request, string $id): JsonResponse
+    {
+        $ws = (string) WorkspaceContext::current();
+        $jour = JourEnvoi::de(new DateTimeImmutable('now'));
+        [$type, $cle] = explode(':', $id, 2) + [1 => ''];
+        $connue = null;
+        foreach ($this->ressourcesConnues($ws, $jour) as $r) {
+            if ($r['type'] === $type && $r['cle'] === $cle) {
+                $connue = $r;
+            }
+        }
+        if ($connue === null) {
+            return response()->json(['error' => 'non_trouve', 'message' => 'Cette ressource de chauffe est introuvable.'], 404);
+        }
+        if ($type !== BudgetChauffe::RESSOURCE_DOMAINE) {
+            return response()->json(['error' => 'pause_ip_impossible', 'message' => 'Une adresse IP ne se met pas en pause seule : mettez en pause le domaine ou la boîte.'], 422);
+        }
+        $this->depot->pauseDomaine($ws, $cle, 'Pause demandée par le propriétaire', (string) $request->user()?->id, new DateTimeImmutable('now'));
+
+        return response()->json($this->vue($ws, $type, $cle, $connue['envoyes'], $jour)['ressource']);
+    }
+
+    /**
      * Ressources comptées pour l'espace (une ligne par type et par clé) et messages envoyés aujourd'hui.
      *
      * @return list<array{type: string, cle: string, envoyes: int}>
@@ -138,6 +164,9 @@ class EnvoiChauffeController extends ApiController
                 break;
             }
         }
+        $estDomaine = $type === BudgetChauffe::RESSOURCE_DOMAINE;
+        $mesures = $estDomaine ? $this->depot->mesuresDomaine($ws, $cle, $jour) : null;
+        $motifPause = $estDomaine ? $this->depot->domaineEnPause($ws, $cle) : null;
         $reculAujourdhui = false;
         foreach ($reculs as $r) {
             $reculAujourdhui = $reculAujourdhui || $r->format('Y-m-d') === $jour->format('Y-m-d');
@@ -157,6 +186,11 @@ class EnvoiChauffeController extends ApiController
                 'tenu_jusqu_au' => null,
                 'motif_tenue' => null,
                 'peut_reculer' => $palier !== 'P1' && ! $reculAujourdhui,
+                'plaintes_7j' => $mesures['plaintes7j'] ?? null,
+                'rebonds_durs_7j' => $mesures['rebonds7j'] ?? null,
+                'en_pause' => $motifPause !== null,
+                'motif_pause' => $motifPause,
+                'peut_pauser' => $estDomaine && $motifPause === null,
             ],
         ];
     }

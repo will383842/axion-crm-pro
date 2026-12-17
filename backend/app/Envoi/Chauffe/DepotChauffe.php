@@ -458,7 +458,7 @@ final class DepotChauffe
             ->join('envoi_journal_commandes as r', fn ($j) => $j->on('r.workspace_id', '=', 'c.workspace_id')->on('r.cle_idempotence', '=', 'c.cle_idempotence'))
             ->where('c.workspace_id', $ws)->where('c.commande', 'injection_issue')->where('r.commande', 'injection')
             ->whereRaw("c.details::jsonb->>'id_injection' = ?", [$idInjection])
-            ->value(DB::raw("r.details::jsonb->>'domaine'")));
+            ->selectRaw("r.details::jsonb->>'domaine' as domaine")->value('domaine'));
 
         return is_string($d) && $d !== '' ? $d : null;
     }

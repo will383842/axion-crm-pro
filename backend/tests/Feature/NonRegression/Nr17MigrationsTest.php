@@ -182,6 +182,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_14_000200_collecte_sites_recettes.php',
     // Filet modifié : pourquoi — V2-01 : commerciaux collectés (suppression seulement par fusion de doublons, gardée en base) et sources en ajout seul ; les retirer effacerait des commerciaux et leurs pages ; down() inerte, up() rejouable.
     '2026_12_16_000200_commerciaux_collectes.php',
+    // Filet modifié : pourquoi — V2-06 : classement des commerciaux collectés (DELETE/TRUNCATE refusés, correction manuelle jamais retirée) ; le retirer effacerait des corrections humaines ; down() inerte, up() rejouable.
+    '2026_12_17_120200_commerciaux_collectes_classement.php',
     // Filet modifié : pourquoi — V2-10 : portée « telephone » du registre d'opposition (contraintes élargies, ajout seul intact) ; le retirer rejetterait des oppositions déjà inscrites ; down() inerte, up() rejouable.
     '2026_12_17_040100_envoi_oppositions_registre_telephone.php',
     // Filet modifié : pourquoi — V2-46/47/48 : canaux, oppositions et bases légales par canal des commerciaux collectés (ajout seul) ; les retirer effacerait des oppositions ; down() inerte, up() rejouable.
@@ -216,6 +218,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_12_000100_envoi_repli_generique.php',
     // Filet modifié : pourquoi — envoi L0b : index unique partiel « un repli par entreprise », AJOUT D'INDEX SEUL ; le retirer rouvrirait plusieurs messages de repli par entreprise ; down() inerte, up() rejouable.
     '2026_12_12_000110_envoi_inscriptions_repli_entreprise_unique.php',
+    // Filet modifié : pourquoi — V2-36m : population « reseau » et colonne reseau_apporteur_id nullable sur envoi_inscriptions, AJOUTS SEULS ; les retirer rejetterait des inscriptions déjà valides ; down() inerte, up() rejouable.
+    '2026_12_17_120100_envoi_population_reseau.php',
 ];
 
 /**

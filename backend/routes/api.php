@@ -68,6 +68,7 @@ use App\Http\Controllers\Api\WorkspaceController;
 use App\Http\Controllers\Internal\CollecteCanalController;
 use App\Http\Controllers\Internal\NePasDemarcherController;
 use App\Http\Controllers\Internal\PartnersPingController;
+use App\Http\Controllers\Internal\ReseauApporteurDeclarationController;
 use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
 use App\Http\Controllers\Internal\ScraperResultController;
 use App\Http\Controllers\Internal\SiteGdprController;
@@ -183,8 +184,8 @@ Route::prefix('v1')->group(function () {
         Route::post('/collecte/passages/{passage}/arret', [CollectePassagesController::class, 'arret'])->whereUuid('passage')->middleware('permission:scraping.run');
         // V1-43b — analyse automatique d'un site (lectures sortantes : scraping.run, au plus 10 par minute).
         Route::post('/collecte/sites/{site}/analyse', [CollecteAssistanceController::class, 'analyser'])->whereUuid('site')->middleware(['permission:scraping.run', 'throttle:10,1']);
-        // V1-43c — création assistée par Claude (dépense : scraping.config, au plus 5 par minute ; plafond mensuel = 409).
-        Route::post('/collecte/sites/{site}/recette-assistee', [CollecteAssistanceController::class, 'creer'])->whereUuid('site')->middleware(['permission:scraping.config', 'throttle:5,1']);
+        // V1-43c — création assistée par Claude (dépense : scraping.assist, propriétaire seulement, au plus 5 par minute ; plafond mensuel = 409).
+        Route::post('/collecte/sites/{site}/recette-assistee', [CollecteAssistanceController::class, 'creer'])->whereUuid('site')->middleware(['permission:scraping.assist', 'throttle:5,1']);
         // V1-44 — recette courante, versions, import par l'écran (lecture : companies.view ; import : scraping.config).
         Route::get('/collecte/sites/{site}/recette', [CollecteRecettesController::class, 'courante'])->whereUuid('site')->middleware('permission:companies.view');
         Route::get('/collecte/sites/{site}/recettes', [CollecteRecettesController::class, 'versions'])->whereUuid('site')->middleware('permission:companies.view');
@@ -828,4 +829,9 @@ Route::prefix('internal')->group(function () {
     Route::post('/partners/v1/reseau-apporteur-synchro', ReseauApporteurSynchroController::class)
         ->middleware(['throttle:partners', VerificateurCanalPartners::class])
         ->name('internal.partners.reseau-apporteur-synchro');
+
+    // V3-06 — déclarations d'apporteurs (entreprise + contact). Drapeau `CRM_PARTNERS_RESEAU_APPORTEUR_DECLARATION` fermé = 503.
+    Route::post('/partners/v1/reseau-apporteur-declaration', ReseauApporteurDeclarationController::class)
+        ->middleware(['throttle:partners', VerificateurCanalPartners::class])
+        ->name('internal.partners.reseau-apporteur-declaration');
 });

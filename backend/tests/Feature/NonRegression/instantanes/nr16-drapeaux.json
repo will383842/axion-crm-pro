@@ -16,6 +16,7 @@
     "CRM_CLAUDE_PLAFOND_RECHERCHE_WEB_USD": "(aucun défaut)",
     "CRM_CLAUDE_PLAFOND_TOTAL_USD": "(aucun défaut)",
     "CRM_COLLECTE_CANAL_ENABLED": "false",
+    "CRM_COLLECTE_EXPIRATION_MINUTES": "60",
     "CRM_COLLECTE_HMAC_SECRET": "''",
     "CRM_COLLECTE_WORKSPACE": "'axion-ia'",
     "CRM_CONSOLE_V2_ENABLED": "false",

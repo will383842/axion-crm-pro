@@ -103,7 +103,7 @@ final class CollecteCanalController extends Controller
     /** @param Closure(string): JsonResponse $f reçoit l'id de l'espace configuré */
     private function dansEspace(Closure $f): JsonResponse
     {
-        $ws = DB::table('workspaces')->where('slug', (string) config('crm.collecte.workspace_slug'))->value('id');
+        $ws = DB::table('workspaces')->whereNull('deleted_at')->where('slug', (string) config('crm.collecte.workspace_slug'))->value('id');
         if (! is_string($ws)) {
             return response()->json(['erreur' => 'espace_inconnu'], 503);
         }

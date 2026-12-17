@@ -34,6 +34,7 @@ use App\Http\Controllers\Api\Crm\PersonnesController;
 use App\Http\Controllers\Api\Crm\PersonTimelineController;
 use App\Http\Controllers\Api\Crm\PropositionsController;
 use App\Http\Controllers\Api\Crm\ProvenancesTiersController;
+use App\Http\Controllers\Api\Crm\ReseauApporteursController;
 use App\Http\Controllers\Api\Crm\TachesController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\DoublonsController;
@@ -63,6 +64,7 @@ use App\Http\Controllers\Api\SecteursController;
 use App\Http\Controllers\Api\TagsController;
 use App\Http\Controllers\Api\UsersController;
 use App\Http\Controllers\Api\WorkspaceController;
+use App\Http\Controllers\Internal\CollecteCanalController;
 use App\Http\Controllers\Internal\NePasDemarcherController;
 use App\Http\Controllers\Internal\PartnersPingController;
 use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
@@ -70,6 +72,7 @@ use App\Http\Controllers\Internal\ScraperResultController;
 use App\Http\Controllers\Internal\SiteGdprController;
 use App\Http\Controllers\Internal\SiteSyncController;
 use App\Http\Controllers\Internal\ZeptoMailWebhookController;
+use App\Http\Middleware\VerificateurCanalCollecte;
 use App\Http\Middleware\VerificateurCanalPartners;
 use Illuminate\Support\Facades\Route;
 
@@ -671,6 +674,9 @@ Route::prefix('v1')->group(function () {
             // Lot L4-C — « Personnes (lettre et guide) ». Les segments fixes
             // (`counts`, `export`) précèdent `{id}`, contraint aux chiffres.
             Route::get('/personnes', [PersonnesController::class, 'index'])->middleware('permission:companies.view');
+            // V2-31 — apporteurs sous contrat, LECTURE seule (aucune écriture ici).
+            Route::get('/reseau-apporteurs', [ReseauApporteursController::class, 'index'])->middleware('permission:companies.view');
+            Route::get('/reseau-apporteurs/{id}', [ReseauApporteursController::class, 'show'])->middleware('permission:companies.view');
             Route::get('/personnes/counts', [PersonnesController::class, 'counts'])->middleware('delai-sql:120')->middleware('permission:companies.view');
             Route::get('/personnes/export', [PersonnesController::class, 'export'])
                 ->middleware(['throttle:scraper-list', 'permission:data.export', 'delai-sql:300']);
@@ -789,6 +795,15 @@ Route::prefix('internal')->group(function () {
     Route::post('/email/zeptomail', [ZeptoMailWebhookController::class, 'store'])
         ->middleware('throttle:internal')
         ->name('internal.email.zeptomail');
+
+    // V2-17b — canal collecte/v1 : l'exécuteur tire un travail et renvoie son résultat. FERMÉ par défaut
+    // (`CRM_COLLECTE_CANAL_ENABLED=false` → 503), signé, nonce à usage unique. N'écrit que dans `collecte_travaux`.
+    Route::post('/collecte/v1/tirer', [CollecteCanalController::class, 'tirer'])
+        ->middleware(['throttle:internal', VerificateurCanalCollecte::class])
+        ->name('internal.collecte.tirer');
+    Route::post('/collecte/v1/resultat', [CollecteCanalController::class, 'resultat'])
+        ->middleware(['throttle:internal', VerificateurCanalCollecte::class])
+        ->name('internal.collecte.resultat');
 
     // Lot N11 — SOCLE du futur canal Axion Partners, FERMÉ par défaut
     // (`CRM_PARTNERS_MODE=off` → le 404 d'une route absente). Une seule route,

@@ -183,6 +183,23 @@ return [
     ],
 
     /*
+    |--------------------------------------------------------------------------
+    | V2-17b — canal signé collecte/v1 (l'exécuteur de collecte tire, renvoie)
+    |--------------------------------------------------------------------------
+    | FERMÉ par défaut : drapeau à false = 503, rien n'est lu ni écrit. Signature
+    | X-Collecte-Signature = hex(HMAC-SHA256(secret, "<ts>.<MÉTHODE> <chemin>.<nonce>.<corps>")),
+    | en-têtes X-Collecte-Timestamp et X-Collecte-Nonce ; nonce rejoué = 401.
+    | `workspace_slug` : espace servi (décision du CRM, jamais de l'exécuteur).
+    */
+    'collecte' => [
+        'enabled' => env('CRM_COLLECTE_CANAL_ENABLED', false),
+        'hmac_secret' => env('CRM_COLLECTE_HMAC_SECRET', ''),
+        'workspace_slug' => env('CRM_COLLECTE_WORKSPACE', 'axion-ia'),
+        // Un travail « tire » sans résultat depuis plus de N minutes passe en « echec » (jamais re-servi).
+        'expiration_minutes' => (int) env('CRM_COLLECTE_EXPIRATION_MINUTES', 60),
+    ],
+
+    /*
     | V2-39 — réception signée de la liste des entreprises à ne pas démarcher
     | (`POST /api/internal/ne-pas-demarcher`, signature du canal site, secret `crm.ingest.hmac_secret`).
     | `enabled` : à false (défaut), l'endpoint répond 503 et n'écrit RIEN.

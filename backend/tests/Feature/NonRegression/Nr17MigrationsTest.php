@@ -188,6 +188,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_17_040200_commerciaux_collectes_canaux.php',
     // Filet modifié : pourquoi — V1-40 : journal par site des réglages (UPDATE/DELETE/TRUNCATE refusés) ; le retirer effacerait l'historique des réglages ; down() inerte, up() rejouable.
     '2026_12_16_000100_collecte_sites_journal.php',
+    // Filet modifié : pourquoi — V2-17b : file des travaux de collecte tirés par l'exécuteur (DELETE/TRUNCATE refusés, jamais purgée) ; la retirer effacerait la file et son historique ; down() inerte, up() rejouable.
+    '2026_12_17_090100_collecte_travaux.php',
     // Filet modifié : pourquoi — V2-20 : espace « reseau-apporteurs » et table des apporteurs sous contrat (jamais supprimés : DELETE/TRUNCATE refusés) ; les retirer effacerait des apporteurs ; down() inerte, up() rejouable.
     '2026_12_17_110100_reseau_apporteurs.php',
     // Filet modifié : pourquoi — V2-35 : table des propositions de rapprochement de candidats (jamais supprimées : DELETE/TRUNCATE refusés) ; les retirer effacerait des décisions humaines ; down() inerte, up() rejouable.

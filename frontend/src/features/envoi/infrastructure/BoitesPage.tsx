@@ -13,6 +13,7 @@ import { BOUTON_TACTILE } from './composants/Formulaire';
 import { LIBELLE_STATUT, nombre, pourcent } from './composants/format';
 import { Jauge, PastilleFeu } from './composants/Pastilles';
 import { useDroitsBoites } from './composants/permissions';
+import { OngletsBoites } from './OngletsBoites';
 
 function phrase(boites: Boite[]): string {
   const compte = (s: Boite['statut']) => boites.filter((b) => b.statut === s).length;
@@ -66,6 +67,7 @@ export function BoitesPage() {
         phrase={requete.data && requete.data.length > 0 ? <><strong>{requete.data.length} boîte{requete.data.length > 1 ? 's' : ''}</strong> · {phrase(requete.data)}.</> : undefined}
         actions={ajouter}
       />
+      <OngletsBoites />
       <Etats
         requete={requete}
         contexte="les boîtes d’envoi"

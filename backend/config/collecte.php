@@ -6,4 +6,6 @@
  */
 return [
     'sites_reel_enabled' => (bool) env('COLLECTE_SITES_REEL_ENABLED', false),
+    // V2-15 : planification des passages réels. FERMÉE par défaut ; s'ajoute à `sites_reel_enabled`.
+    'sites_planifiee' => (bool) env('COLLECTE_SITES_PLANIFIEE', false),
 ];

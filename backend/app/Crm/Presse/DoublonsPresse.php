@@ -76,6 +76,7 @@ final class DoublonsPresse
         'agence_presse' => 'agence',
         'portail_web' => 'web',
         'blog' => 'web',
+        'podcast' => 'podcast',
     ];
 
     /**

@@ -183,6 +183,32 @@ return [
     ],
 
     /*
+    |--------------------------------------------------------------------------
+    | V2-17b — canal signé collecte/v1 (l'exécuteur de collecte tire, renvoie)
+    |--------------------------------------------------------------------------
+    | FERMÉ par défaut : drapeau à false = 503, rien n'est lu ni écrit. Signature
+    | X-Collecte-Signature = hex(HMAC-SHA256(secret, "<ts>.<MÉTHODE> <chemin>.<nonce>.<corps>")),
+    | en-têtes X-Collecte-Timestamp et X-Collecte-Nonce ; nonce rejoué = 401.
+    | `workspace_slug` : espace servi (décision du CRM, jamais de l'exécuteur).
+    */
+    'collecte' => [
+        'enabled' => env('CRM_COLLECTE_CANAL_ENABLED', false),
+        'hmac_secret' => env('CRM_COLLECTE_HMAC_SECRET', ''),
+        'workspace_slug' => env('CRM_COLLECTE_WORKSPACE', 'axion-ia'),
+        // Un travail « tire » sans résultat depuis plus de N minutes passe en « echec » (jamais re-servi).
+        'expiration_minutes' => (int) env('CRM_COLLECTE_EXPIRATION_MINUTES', 60),
+    ],
+
+    /*
+    | V2-39 — réception signée de la liste des entreprises à ne pas démarcher
+    | (`POST /api/internal/ne-pas-demarcher`, signature du canal site, secret `crm.ingest.hmac_secret`).
+    | `enabled` : à false (défaut), l'endpoint répond 503 et n'écrit RIEN.
+    */
+    'ne_pas_demarcher' => [
+        'enabled' => env('CRM_NE_PAS_DEMARCHER_ENABLED', false),
+    ],
+
+    /*
     | N11 — SOCLE DU FUTUR CANAL AXION PARTNERS (aucune route métier).
     |
     | `mode` : `off` (défaut) | `essai` | `actif`. En `off`, la seule route du
@@ -225,6 +251,8 @@ return [
         'sortant_secrets' => env('CRM_PARTNERS_SORTANT_SECRETS', ''),
         'api3_tokens' => env('CRM_PARTNERS_API3_TOKENS', ''),
         'kid_essai' => env('CRM_PARTNERS_KID_ESSAI', ''),
+        // V2-21 : réception des apporteurs sous contrat. Fermé par défaut (503).
+        'reseau_apporteur_synchro' => env('CRM_PARTNERS_RESEAU_APPORTEUR_SYNCHRO', false),
     ],
 
     /*
@@ -437,6 +465,9 @@ return [
 
     'outbound' => [
         'site_webhook_url' => env('SITE_CRM_WEBHOOK_URL', ''),
+        // V2-29 : destination du SEUL type `reseau_apporteur_changed` (abonnement à la lettre réseau).
+        // Vide = refus tracé (la ligne reste en attente, rien ne part).
+        'reseau_webhook_url' => env('SITE_CRM_RESEAU_WEBHOOK_URL', ''),
         'max_attempts' => (int) env('CRM_OUTBOUND_MAX_ATTEMPTS', 8),
         'timeout_seconds' => (int) env('CRM_OUTBOUND_TIMEOUT', 10),
         'batch_size' => (int) env('CRM_OUTBOUND_BATCH', 100),

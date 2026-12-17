@@ -1,0 +1,132 @@
+/**
+ * V1-43/44 — écrans « Sites de commerciaux » : types et mots français.
+ * Routes : voir `api.ts`.
+ */
+export type StatutSite = 'brouillon' | 'essai' | 'actif' | 'en_pause' | 'archive';
+
+export const LIBELLE_STATUT: Record<StatutSite, string> = {
+  brouillon: 'Brouillon',
+  essai: 'À l’essai',
+  actif: 'Actif',
+  en_pause: 'En pause',
+  archive: 'Archivé',
+};
+
+export interface SiteResume {
+  id: string;
+  domaine: string;
+  nom: string | null;
+  reseau: string | null;
+  statut: StatutSite;
+  cree_le: string;
+  modifie_le: string;
+}
+
+export interface SiteReglages {
+  id: string;
+  domaine: string;
+  nom: string | null;
+  reseau: string | null;
+  statut: StatutSite;
+  clic_autorise: boolean;
+  respect_robots: boolean;
+  plafond_jour: number | null;
+  plafond_passage: number;
+  delai_ms: number;
+  concurrence: number;
+  plage_horaire: string;
+}
+
+export interface Passage {
+  id: string;
+  systeme: string;
+  recette_version: number | null;
+  mode: 'essai' | 'reel';
+  moteur: string | null;
+  declencheur: string | null;
+  debut_le: string | null;
+  fin_le: string | null;
+  issue: string | null;
+  compteurs: Record<string, number> | null;
+  motif_arret: string | null;
+}
+
+/**
+ * Issues réelles d'un passage : la table `collecte_passages` est PARTAGÉE avec les autres systèmes de collecte
+ * (CHECK `issue` de la migration V1-20). Toute issue inconnue s'affiche en clair via `libelleIssue`, jamais vide.
+ */
+export const LIBELLE_ISSUE: Record<string, string> = {
+  en_cours: 'En cours',
+  reussi: 'Réussi',
+  echec: 'Échec',
+  arrete_plafond_jour: 'Arrêté : plafond du jour atteint',
+  arrete_plafond_passage: 'Arrêté : plafond du passage atteint',
+  arrete_refus_site: 'Arrêté : le site refuse la lecture',
+  arrete_recette_cassee: 'Arrêté : la recette ne fonctionne plus',
+  arrete_manuel: 'Arrêté à la main',
+  pause: 'En pause',
+};
+
+export function libelleIssue(issue: string | null): string {
+  if (issue === null || issue === '') return '—';
+  return LIBELLE_ISSUE[issue] ?? `Issue inconnue (${issue})`;
+}
+
+/** Page de la liste des sites, avec le total côté serveur (recherche et pages se font sur le serveur). */
+export interface PageSites {
+  data: SiteResume[];
+  page: number;
+  limite: number;
+  total: number;
+}
+
+/** Recette courante (`data: null` si le site n’en a pas encore). */
+export interface Recette {
+  version: number;
+  etat: string;
+  moteur: 'http' | 'navigateur';
+  origine: 'auto' | 'claude' | 'developpeur' | 'ecran';
+  definition: Record<string, unknown>;
+  cree_le: string;
+}
+
+/** Une ligne de l’historique des versions. */
+export interface VersionRecette {
+  version: number;
+  etat: string;
+  moteur: string;
+  origine: string;
+  auteur: string;
+  cree_le: string;
+  cout_claude_micro: number | null;
+}
+
+export const LIBELLE_ORIGINE: Record<string, string> = {
+  auto: 'Automatique',
+  claude: 'Claude',
+  developpeur: 'Développeur',
+  ecran: 'Import depuis l’écran',
+};
+
+/** Rapport d'analyse d'un site (PR #872 : `POST /collecte/sites/{site}/analyse`) ; seuls les champs lus ici sont typés. */
+export interface Analyse {
+  robots?: { statut: string; interdit_racine?: boolean };
+  arret?: string | null;
+  [champ: string]: unknown;
+}
+
+export interface DepenseClaude {
+  mois: string;
+  unite: 'micro';
+  total_micro: number;
+}
+
+export function formaterMicro(n: number): string {
+  return `${new Intl.NumberFormat('fr-FR').format(n)} micro-unités`;
+}
+
+export function formaterDate(iso: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
+}

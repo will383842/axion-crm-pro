@@ -188,6 +188,14 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_17_040200_commerciaux_collectes_canaux.php',
     // Filet modifié : pourquoi — V1-40 : journal par site des réglages (UPDATE/DELETE/TRUNCATE refusés) ; le retirer effacerait l'historique des réglages ; down() inerte, up() rejouable.
     '2026_12_16_000100_collecte_sites_journal.php',
+    // Filet modifié : pourquoi — V2-17b : file des travaux de collecte tirés par l'exécuteur (DELETE/TRUNCATE refusés, jamais purgée) ; la retirer effacerait la file et son historique ; down() inerte, up() rejouable.
+    '2026_12_17_090100_collecte_travaux.php',
+    // Filet modifié : pourquoi — V2-20 : espace « reseau-apporteurs » et table des apporteurs sous contrat (jamais supprimés : DELETE/TRUNCATE refusés) ; les retirer effacerait des apporteurs ; down() inerte, up() rejouable.
+    '2026_12_17_110100_reseau_apporteurs.php',
+    // Filet modifié : pourquoi — V2-35 : table des propositions de rapprochement de candidats (jamais supprimées : DELETE/TRUNCATE refusés) ; les retirer effacerait des décisions humaines ; down() inerte, up() rejouable.
+    '2026_12_17_120100_candidats_rapprochements.php',
+    // Filet modifié : pourquoi — V2-38 : liste des entreprises à ne pas démarcher (UPDATE/DELETE/TRUNCATE refusés) ; la retirer effacerait des oppositions reçues ; down() inerte, up() rejouable.
+    '2026_12_17_110200_entreprises_ne_pas_demarcher.php',
     // Filet modifié : pourquoi — PONT-LINKEDIN PL-M0B : plafonds et arrêt de la voie S en ajout seul ; les retirer effacerait l'historique des arrêts ; down() inerte, up() rejouable.
     '2026_12_09_000140_pl_plafonds_arret.php',
     // Filet modifié : pourquoi — FINI-M0B : attestations du serveur réel, AJOUT SEUL (table, déclencheur, droits) ; la retirer effacerait les attestations ; down() inerte, up() rejouable.
@@ -198,6 +206,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_07_000140_envoi_boites_codes_ajout.php',
     // Filet modifié : pourquoi — FINI-M0A : inventaire des IP d'envoi, AJOUT SEUL (table, déclencheurs, droits) ; la retirer effacerait l'inventaire ; down() inerte, up() rejouable.
     '2026_12_07_000100_envoi_ips.php',
+    // Filet modifié : pourquoi — ENV-POOL-A : pools, membres et affectations d'envoi, AJOUT SEUL (tables, déclencheurs, droits) ; les retirer effacerait les affectations de fils ; down() inerte, up() rejouable.
+    '2026_12_17_000100_envoi_pools.php',
     // Filet modifié : pourquoi — FINI-M0A : rattachement domaine → IP (colonne nullable, FK NOT VALID, fonction), AJOUT SEUL ; le retirer effacerait les rattachements posés ; down() inerte, up() rejouable.
     '2026_12_07_000110_envoi_domaines_ip.php',
     // Filet modifié : pourquoi — envoi L0a : colonne repli_generique, CHECK une étape et gardes, AJOUTS SEULS ; il n'y a aucune donnée à défaire et les retirer rouvrirait le repli sans garde ; down() inerte, up() rejouable.
@@ -216,6 +226,10 @@ const NR17_RETOUR_INERTE_VOULU = [
  */
 const NR17_RETOUR_REFUSE_SI_DONNEES = [
     '2026_12_13_000100_depenses_claude_jour.php',
+    // Filet modifié : pourquoi — V2-29 : la liste de types de crm_outbound_events est élargie (ajout seul) ; le retour repose l'ancienne liste, mais REFUSE dès qu'une ligne `reseau_apporteur_changed` existe (jamais d'effacement).
+    '2026_12_17_060200_crm_outbound_type_reseau_apporteur.php',
+    // Filet modifié : pourquoi — V2-26m : portée « reseau » ajoutée aux CHECK de opt_out et crm_outbound_events (élargissement) ; le down() rétrécit les CHECK mais REFUSE s'il existe une ligne « reseau » (trace d'une volonté, jamais effacée ni requalifiée).
+    '2026_12_17_110100_portee_reseau_opt_out_et_evenements.php',
 ];
 
 /** @return list<string> noms de fichiers (sans dossier), triés */

@@ -113,7 +113,7 @@ test('les CHECK en base correspondent exactement à App\\Crm\\Taxonomy', functio
     socleExpectCheck('tags_category_check', Taxonomy::TAG_CATEGORIES);
     // Deux UNIVERS et une portée de CANAL (lot L4-C : se désabonner de la
     // lettre ne ferme plus le CRM à la personne).
-    socleExpectCheck('opt_out_scope_check', array_merge(['business', 'vivier'], Taxonomy::OPT_OUT_SCOPES_CANAL));
+    socleExpectCheck('opt_out_scope_check', array_merge(['business', 'vivier'], Taxonomy::OPT_OUT_SCOPES_RESEAU, Taxonomy::OPT_OUT_SCOPES_CANAL));
     socleExpectCheck('personnes_email_nature_check', Taxonomy::PERSONNE_EMAIL_NATURES);
     socleExpectCheck('personnes_legal_basis_check', Taxonomy::LEGAL_BASES);
     socleExpectCheck('abonnements_canal_check', Taxonomy::ABONNEMENT_CANAUX);

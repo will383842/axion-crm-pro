@@ -10,7 +10,7 @@ namespace App\Envoi\Chauffe;
 final class FreinsDomaine
 {
     /**
-     * @param array{envoyes7j: int, plaintes7j: int, rebonds7j: int, rebondsJour: int, refus57x24h: int, stop7j: int, temoin: bool} $m
+     * @param  array{envoyes7j: int, plaintes7j: int, rebonds7j: int, rebondsJour: int, refus57x24h: int, stop7j: int, temoin: bool}  $m
      * @return string|null motif {@see DecisionFrein} (DOMAINE_*), ou null
      */
     public static function decider(array $m): ?string

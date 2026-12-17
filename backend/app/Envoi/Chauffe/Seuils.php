@@ -76,6 +76,22 @@ final class Seuils
     /** Quota du DOMAINE d'envoi par jour = ce facteur × le quota d'une boîte (créer des boîtes ne contourne pas la montée). */
     public const DOMAINE_FACTEUR = 3;
 
+    /**
+     * ENV-FREINS — freins PAR DOMAINE d'envoi, en TAUX (plan R2 §4.5). Valeurs PROPOSÉES, à confirmer par écrit par le responsable ;
+     * elles s'ajoutent au frein global ci-dessus, qui reste actif tel quel. Pas de réglage par espace : constantes seulement.
+     */
+    public const DOMAINE_PLAINTES_TAUX_MAX = 0.001;
+
+    public const DOMAINE_PLAINTES_ENVOIS_MIN = 500;
+
+    /** Refus 5.7.x (politique / réputation) répétés sur 24 h vers les destinataires d'un domaine : pause de ce domaine. */
+    public const DOMAINE_REFUS_57X_MAX = 3;
+
+    /** Réponses « STOP » : plus de 1 % des envois du domaine sur 7 jours (dès 100 envois) = pause de ce domaine. */
+    public const DOMAINE_STOP_TAUX_MAX = 0.01;
+
+    public const DOMAINE_STOP_ENVOIS_MIN = 100;
+
     public const NOMS = [
         'rebonds_durs_taux_max', 'rebonds_durs_jour_max', 'homme_mort_jours',
         'humain_pause_a', 'reponse_ratio_min', 'jour_effectif_part',

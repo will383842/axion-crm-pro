@@ -453,6 +453,27 @@ paths:
       responses:
         '403': { $ref: './commun.yaml#/components/responses/Erreur' }
         '409': { $ref: './commun.yaml#/components/responses/Erreur' }
+  /envoi/boites/adresses:
+    get:
+      operationId: listerAdressesEnvoi
+      summary: Adresses d'envoi, une ligne par boîte (lecture seule)
+      description: |
+        Onglet « Adresses d'envoi » : domaine, palier, envoyés sur la limite, plaintes, rebonds durs, état et motif.
+        « Reculer » passe par `/envoi/chauffe/{id}/reculer` (avec `chauffe_id`), « Mettre en pause » par `/envoi/boites/{id}/suspendre`.
+        Il n'existe aucune route pour monter. Plaintes et refus sont comptés par domaine.
+      responses:
+        '403': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '200':
+          description: Une ligne par boîte de l'espace courant.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/AdresseEnvoi' }
   /envoi/chauffe:
     get:
       operationId: lireChauffe
@@ -571,6 +592,28 @@ components:
               enum: [frein, manuel, inactivite]
             - type: 'null'
         peut_reculer: { type: boolean }
+    AdresseEnvoi:
+      type: object
+      required:
+        [id, adresse, domaine, palier, envoyes_aujourdhui, limite_envoi, plaintes_7j, rebonds_durs_7j, etat, motif,
+         chauffe_id, peut_reculer, peut_pauser]
+      properties:
+        id: { $ref: './commun.yaml#/components/schemas/Identifiant' }
+        adresse: { type: string }
+        domaine: { type: string }
+        palier: { $ref: './commun.yaml#/components/schemas/PalierChauffe' }
+        envoyes_aujourdhui: { type: integer, minimum: 0 }
+        limite_envoi: { type: integer, minimum: 1 }
+        plaintes_7j: { type: integer, minimum: 0 }
+        rebonds_durs_7j: { type: integer, minimum: 0 }
+        etat: { type: string, enum: [active, en_pause, bloquee, marquee_spam] }
+        motif:
+          oneOf: [{ type: string }, { type: 'null' }]
+        chauffe_id:
+          description: Identifiant de la ressource de chauffe à reculer (`domaine:<nom>`).
+          type: string
+        peut_reculer: { type: boolean }
+        peut_pauser: { type: boolean }
     PalierTable:
       type: object
       required: [palier, jours_min, jours_max, total_jour]

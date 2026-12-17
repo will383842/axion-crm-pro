@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Crm\Collecte\AlertesCollecte;
 use App\Crm\Collecte\IngestionCommerciauxCollectes;
 use App\Crm\Collecte\Moteur\Decouverte;
 use App\Crm\Collecte\Moteur\Extraction;
@@ -154,7 +155,7 @@ class PassageRecetteJob implements ShouldQueue
     {
         $debut = microtime(true);
         $faites = 0;
-        $c = ['requetes' => 0, 'pages' => 0, 'fiches' => 0, 'tranches' => 0, 'fiches_gardees' => 0];
+        $c = ['requetes' => 0, 'pages' => 0, 'fiches' => 0, 'tranches' => 0, 'fiches_gardees' => 0, 'refus' => 0];
         // Par référence : un `fn` figerait `$c` à sa valeur initiale (compteurs toujours à zéro).
         $fin = static function (string $issue, ?string $arret) use (&$c): array {
             return ['issue' => $issue, 'arret' => $arret, 'compteurs' => $c];
@@ -209,6 +210,10 @@ class PassageRecetteJob implements ShouldQueue
                 $c['requetes'] = $faites = $c['requetes'] + 1;
                 $arret = $rythme->etat()['arret'];
                 if ($lu['refus'] !== null || $lu['code'] < 200 || $lu['code'] >= 300) {
+                    // V2-16 : page refusée par le site (403, 429, défi, robots) ; une requête non faite (arrêt) n'en est pas une.
+                    if (! str_starts_with((string) $lu['refus'], 'arret:') && ($lu['refus'] !== null || in_array($lu['code'], [403, 429], true))) {
+                        $c['refus']++;
+                    }
                     $arret ??= str_starts_with((string) $lu['refus'], 'arret:') ? substr((string) $lu['refus'], 6) : null;
 
                     continue;
@@ -288,5 +293,6 @@ class PassageRecetteJob implements ShouldQueue
             'compteurs' => json_encode(array_filter($r['compteurs'], 'is_int'), JSON_FORCE_OBJECT),
             'motif_arret' => isset($r['arret']) ? mb_substr(str_replace('@', '', (string) $r['arret']), 0, 300) : null,
         ]);
+        (new AlertesCollecte)->apresPassage($espace, $passage); // V2-16 : jamais bloquant
     }
 }

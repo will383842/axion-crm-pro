@@ -56,11 +56,11 @@ function decEspace(): string
 }
 
 /** Pose l'apporteur dans l'espace du réseau (la déclaration doit venir d'un apporteur connu). */
-function decApporteur(string $ref = DEC_APPORTEUR): void
+function decApporteur(string $ref = DEC_APPORTEUR, string $statut = 'actif'): void
 {
     $reseau = DB::table('workspaces')->where('slug', 'reseau-apporteurs')->value('id');
     DB::statement("SELECT set_config('app.current_workspace_id', ?, false)", [$reseau]);
-    DB::table('reseau_apporteurs')->insert(['workspace_id' => $reseau, 'reference_externe' => $ref, 'type' => 'societe', 'statut' => 'actif']);
+    DB::table('reseau_apporteurs')->insert(['workspace_id' => $reseau, 'reference_externe' => $ref, 'type' => 'societe', 'statut' => $statut]);
     DB::statement("SELECT set_config('app.current_workspace_id', '', false)");
 }
 
@@ -214,6 +214,20 @@ test('V3-06 un contact retrouvé par sa provenance puis opposé : aucune proposi
 test('V3-06 apporteur inconnu : refusé en 422, rien n’est écrit', function () {
     decAppel(decCorps(plus: ['apporteur_ref' => 'apporteur-inconnu-9999']))->assertStatus(422);
     expect(DB::table('companies')->count())->toBe(0);
+});
+
+test('V3-06 apporteur non actif (termine, suspendu, en_attente) : refusé en 422 apporteur_inactif, rien n’est écrit', function (string $statut) {
+    $ref = 'apporteur-' . $statut . '-0001';
+    decApporteur($ref, $statut);
+    decAppel(decCorps(plus: ['apporteur_ref' => $ref]))->assertStatus(422)->assertJsonPath('erreur', 'apporteur_inactif');
+    expect(DB::table('companies')->count())->toBe(0)->and(DB::table('contacts')->count())->toBe(0)
+        ->and(DB::table('contacts_provenances_tiers')->count())->toBe(0);
+})->with(['termine', 'suspendu', 'en_attente']);
+
+test('V3-06 contact retrouvé par e-mail sans tenir compte de la casse : pas de doublon', function () {
+    decAppel(decCorps(contact: ['email' => 'alex@exemple.test']))->assertOk();
+    decAppel(decCorps(contact: ['prenom' => 'Autre', 'nom' => 'Nom', 'email' => 'ALEX@Exemple.TEST'], plus: ['declaration_ref' => 'declaration-fixture-0002']))->assertOk();
+    expect(DB::table('contacts')->count())->toBe(1);
 });
 
 test('V3-06 clés fermées : IBAN, commission ou pièce d’identité refusés en 422', function (string $cle) {

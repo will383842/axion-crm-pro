@@ -15,6 +15,7 @@ import {
   Newspaper, Ban,
 } from 'lucide-react';
 import { api, messageApiLisible } from '@/lib/api';
+import { SegmentContactsCarte } from './SegmentContactsCarte';
 import {
   JOIGNABILITES,
   NATURES,
@@ -850,6 +851,9 @@ export function AudienceBuilderPage() {
           </Card>
         </aside>
       </form>
+
+      {/* V2-14 — segment de contacts (commerciaux collectés) avec choix du canal. */}
+      <SegmentContactsCarte />
     </div>
   );
 }

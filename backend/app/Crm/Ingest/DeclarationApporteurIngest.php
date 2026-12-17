@@ -193,7 +193,7 @@ final class DeclarationApporteurIngest
             return 'contact_oppose'; // l'opposition gagne (contact nouveau OU déjà retrouvé par sa provenance) : aucune proposition
         }
         if ($contact === null && ! empty($c['email'])) {
-            $contact = DB::table('contacts')->where('workspace_id', $workspaceId)->where('email', $c['email'])->lockForUpdate()->first();
+            $contact = DB::table('contacts')->where('workspace_id', $workspaceId)->whereRaw('email = ?::citext', [trim((string) $c['email'])])->lockForUpdate()->first();
         }
         if ($contact === null && ! empty($c['nom'])) {
             $hash = (string) DB::selectOne(

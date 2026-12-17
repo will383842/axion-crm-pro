@@ -317,6 +317,7 @@ final class ReleveImap
                 self::empreinteMessage($m), // clé STABLE (ni UID, ni UIDVALIDITY) : un retour n'est compté qu'une fois
                 $m->sujet,
                 $m->corps,
+                $m->statutDsn,
             ));
         }
 

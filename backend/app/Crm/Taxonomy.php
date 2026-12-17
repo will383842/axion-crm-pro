@@ -68,6 +68,7 @@ final class Taxonomy
         'web' => 'Presse en ligne',
         'blog' => 'Blog',
         'production' => 'Production audiovisuelle',
+        'podcast' => 'Podcast',
     ];
 
     /**
@@ -90,6 +91,25 @@ final class Taxonomy
         'portail_web' => 'web',
         'blog' => 'blog',
         'production_audiovisuelle' => 'production',
+        'podcast' => 'podcast',
+    ];
+
+    /**
+     * CATÉGORIES DE MÉDIAS (V2-51) — le regroupement des types techniques que
+     * montrent les filtres et les compteurs de l'écran Médias. Liste fermée dans
+     * le code : clé => libellé et `media.media_type` qui la composent. Chaque
+     * type de `MEDIA_TYPE_VERS_ETIQUETTE` est dans UNE seule catégorie (garde de test).
+     *
+     * @var array<string, array{libelle: string, types: list<string>}>
+     */
+    public const MEDIA_CATEGORIES = [
+        'presse-ecrite' => ['libelle' => 'Presse écrite', 'types' => ['presse_quotidien', 'presse_hebdo', 'presse_mensuel', 'presse_revue', 'presse_journal', 'presse_autre']],
+        'radio' => ['libelle' => 'Radio', 'types' => ['radio']],
+        'television' => ['libelle' => 'Télévision', 'types' => ['tv', 'tv_emission']],
+        'agence' => ['libelle' => 'Agences de presse', 'types' => ['agence_presse']],
+        'web' => ['libelle' => 'Web et blogs', 'types' => ['portail_web', 'blog']],
+        'podcast' => ['libelle' => 'Podcasts', 'types' => ['podcast']],
+        'production' => ['libelle' => 'Production audiovisuelle', 'types' => ['production_audiovisuelle']],
     ];
 
     /**
@@ -499,6 +519,16 @@ final class Taxonomy
      * @var list<string>
      */
     public const OPT_OUT_SCOPES_CANAL = ['lettre'];
+
+    /**
+     * V2-26m — portée du réseau d'apporteurs (ADR V2-18), admise par le CHECK de `opt_out.scope` et de
+     * `crm_outbound_events.scope`. Ce n'est PAS un univers de prospection : le CRM ne prospecte pas le réseau.
+     * Les gardes d'univers la retirent, comme les portées de canal, et seulement elle. Aucun code ne l'écrit
+     * encore (migration seule).
+     *
+     * @var list<string>
+     */
+    public const OPT_OUT_SCOPES_RESEAU = ['reseau'];
 
     /**
      * Événements du site orientés vers les PERSONNES (table `personnes`) quand

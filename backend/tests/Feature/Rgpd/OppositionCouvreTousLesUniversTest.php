@@ -79,7 +79,7 @@ function universAutorisesParLeSchema(string $table): array
     // portée ajoutée au CHECK sans y être déclarée comme canal reste donc
     // exigée partout, comme avant. Témoin : le test « les portées de canal
     // sont bien dans le CHECK » plus bas.
-    $univers = array_values(array_diff(array_unique($trouves[1]), Taxonomy::OPT_OUT_SCOPES_CANAL));
+    $univers = array_values(array_diff(array_unique($trouves[1]), Taxonomy::OPT_OUT_SCOPES_CANAL, Taxonomy::OPT_OUT_SCOPES_RESEAU));
     sort($univers);
 
     return $univers;
@@ -229,12 +229,12 @@ test('L4-C — les portées de CANAL retirées de l’inventaire des univers son
     // valeur inexistante — ou qui en avalerait une vraie — passerait inaperçue.
     $brutes = porteesBrutesDuSchema('opt_out');
 
-    foreach (Taxonomy::OPT_OUT_SCOPES_CANAL as $canal) {
+    foreach (array_merge(Taxonomy::OPT_OUT_SCOPES_CANAL, Taxonomy::OPT_OUT_SCOPES_RESEAU) as $canal) {
         $this->assertContains($canal, $brutes, "la portée de canal « {$canal} » n’est pas dans opt_out_scope_check");
     }
 
     // Et la soustraction ne retire QUE les canaux.
-    expect(array_values(array_diff($brutes, Taxonomy::OPT_OUT_SCOPES_CANAL)))
+    expect(array_values(array_diff($brutes, Taxonomy::OPT_OUT_SCOPES_CANAL, Taxonomy::OPT_OUT_SCOPES_RESEAU)))
         ->toBe(universAutorisesParLeSchema('opt_out'));
 });
 
@@ -311,9 +311,21 @@ test('B15-002 — l’inventaire des points de lecture est BALAYE, jamais recopi
     // `opt_out` en portée `business` (jamais le vivier) pour ne jamais lier ni solder une personne opposée
     // (même garde que C1 dans `DossierClientIngest`). Lecture seule : il n'écrit, n'efface ni ne modifie rien
     // dans cette table ; l'effacement couvre `personnes` comme avant. À blanc par défaut.
+    // Filet modifié : pourquoi — V2-46/47 (#883, 2026-12-16) : +1. `Crm\Collecte\OppositionParCanal` LIT `opt_out`
+    // (adresse et téléphone, même vérification que les campagnes) avant d'accepter une fiche collectée. Lecture
+    // seule : il n'écrit, n'efface ni ne modifie rien dans cette table.
+    // Filet modifié : pourquoi — V2-49 (#922, 2026-12-17) : +1. `Crm\Campagnes\Segments` LIT `opt_out` et
+    // `email_suppressions` en portée `business` (jamais le vivier), par empreinte, pour EXCLURE d'un segment toute
+    // fiche opposée sur le canal choisi. Lecture seule : il n'écrit, n'efface ni ne modifie rien dans ces tables.
+    // Filet modifié : pourquoi — V3-06 : +1. `Crm\Ingest\DeclarationApporteurIngest` LIT `opt_out` (adresse et
+    // téléphone, portée `business`, même requête que `DossierClientIngest`) : une personne opposée n'est ni créée ni
+    // modifiée par une déclaration d'apporteur. Lecture seule : il n'écrit, n'efface ni ne modifie rien dans cette table.
     expect($fichiers)->toBe([
         'app/Console/Commands/CrmEmailsVerifier.php',
         'app/Console/Commands/CrmPersonnesRattacherDepuisDossiers.php',
+        'app/Crm/Campagnes/Segments.php',
+        'app/Crm/Collecte/OppositionParCanal.php',
+        'app/Crm/Ingest/DeclarationApporteurIngest.php',
         'app/Crm/Ingest/DossierClientIngest.php',
         'app/Crm/Ingest/PersonnesIngestService.php',
         'app/Crm/Ingest/SiteSyncIngestService.php',

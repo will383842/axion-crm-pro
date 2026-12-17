@@ -1,7 +1,7 @@
 # Sprint Pipeline 360° Hardening — Verification Fixes Log
 
 > Changelog des patches appliqués post-audit verification.
-> Audit master : `_AUDIT/PROMPT-PROSPECTION-PIPELINE-360-HARDENING-VERIFICATION-2026-05-17.md`
+> Audit master : `_ARCHIVE/_AUDIT/PROMPT-PROSPECTION-PIPELINE-360-HARDENING-VERIFICATION-2026-05-17.md`
 > Date : 2026-05-17 / 2026-05-18
 
 ## Verdict pré-fixes

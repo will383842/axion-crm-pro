@@ -14,7 +14,7 @@
 | MOCKS-STRATEGY.md | ✅ tableau 15 services |
 | `_REPORTS/PROGRESS.md` | ✅ 12 sprints listés |
 | `_REPORTS/VALIDATION_PLAN.md` | ✅ 8 niveaux validation honnêtes |
-| `_AUDIT/AUDIT_1_2026-05-17.md` à `AUDIT_3_*.md` | ✅ 3 audits internes documentés |
+| `_ARCHIVE/_AUDIT/AUDIT_1_2026-05-17.md` à `AUDIT_3_*.md` | ✅ 3 audits internes documentés |
 
 ## Forces
 

@@ -14,6 +14,16 @@ Route::get('/', fn () => response()->json([
     'docs' => '/docs',
 ]));
 
+// V2-12 — notice d'information publique des personnes collectées (RGPD art. 14), sans session ni cookie.
+Route::get('/notice-collecte', fn () => response()->view('public.notice-collecte', [
+    'responsable' => config('notice.responsable'),
+    'contact' => config('notice.contact'),
+    'valide' => config('notice.valide'),
+    'duree' => config('notice.duree'),
+    'maj' => config('notice.maj'),
+]))->withoutMiddleware([EncryptCookies::class, AddQueuedCookiesToResponse::class, StartSession::class, ShareErrorsFromSession::class, ValidateCsrfToken::class])
+    ->name('notice.collecte');
+
 // Envoi P0 L5 : désinscription publique. Sans session, sans cookie, sans jeton CSRF :
 // le jeton signé de l'URL est l'autorisation (le POST « one-click » RFC 8058 vient d'un client de messagerie).
 Route::middleware([])->withoutMiddleware([

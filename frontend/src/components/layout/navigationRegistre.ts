@@ -118,8 +118,11 @@ export const ENTREES_REGISTRE: EntreeRegistre[] = [
   { section: 'presse', to: '/evenements', label: 'Événements', ordre: 5, icone: 'evenements', permission: 'companies.view' },
 
   { section: 'collecte', to: '/collectes', label: 'Collectes d’entreprises', ordre: 1, icone: 'collectes', dataTour: 'nav-campaigns', permission: 'companies.view', frequente: true, synonymes: ['import', 'scraping'] },
-  { section: 'collecte', to: '/coverage', label: 'Carte de France', ordre: 2, icone: 'carte', permission: 'companies.view' },
-  { section: 'collecte', to: '/scraper-runs', label: 'Passages', ordre: 3, icone: 'passages', permission: 'companies.view' },
+  // V1-32/34 : « Vue d’ensemble » lit /collecte/* (droit « scraping.run ») ; « Passages » (ex-/scraper-runs, qui redirige) garde « companies.view ».
+  { section: 'collecte', to: '/collecte', label: 'Vue d’ensemble', ordre: 2, icone: 'vue-ensemble', permission: 'scraping.run' },
+  { section: 'collecte', to: '/collecte/sites', label: 'Sites de commerciaux', ordre: 3, icone: 'sites', permission: 'companies.view' },
+  { section: 'collecte', to: '/collecte/passages', label: 'Passages', ordre: 4, icone: 'passages', permission: 'companies.view' },
+  { section: 'collecte', to: '/coverage', label: 'Carte de France', ordre: 5, icone: 'carte', permission: 'companies.view' },
 
   { section: 'ciblage', to: '/audiences', label: 'Segments', ordre: 1, icone: 'segments', permission: 'companies.view' },
   { section: 'ciblage', to: '/listes', label: 'Listes', ordre: 2, icone: 'listes', permission: 'companies.view' },

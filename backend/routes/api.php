@@ -9,6 +9,10 @@ use App\Http\Controllers\Api\Auth\MagicLinkController;
 use App\Http\Controllers\Api\Auth\PasswordChangeController;
 use App\Http\Controllers\Api\Auth\PasswordResetController;
 use App\Http\Controllers\Api\Auth\TwoFactorController;
+use App\Http\Controllers\Api\CollecteAssistanceController;
+use App\Http\Controllers\Api\CollecteController;
+use App\Http\Controllers\Api\CollectePassagesController;
+use App\Http\Controllers\Api\CollecteRecettesController;
 use App\Http\Controllers\Api\CollecteSitesController;
 use App\Http\Controllers\Api\CompaniesController;
 use App\Http\Controllers\Api\CompanyRelationController;
@@ -30,6 +34,7 @@ use App\Http\Controllers\Api\Crm\PersonnesController;
 use App\Http\Controllers\Api\Crm\PersonTimelineController;
 use App\Http\Controllers\Api\Crm\PropositionsController;
 use App\Http\Controllers\Api\Crm\ProvenancesTiersController;
+use App\Http\Controllers\Api\Crm\ReseauApporteursController;
 use App\Http\Controllers\Api\Crm\TachesController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\DoublonsController;
@@ -48,6 +53,7 @@ use App\Http\Controllers\Api\ObservabilityController;
 use App\Http\Controllers\Api\Phase2\ColdEmailController;
 use App\Http\Controllers\Api\Phase2\LinkedInController;
 use App\Http\Controllers\Api\PresseEnvoisController;
+use App\Http\Controllers\Api\ProspectsSegmentsController;
 use App\Http\Controllers\Api\ProxyProvidersController;
 use App\Http\Controllers\Api\ReferentielsGeoController;
 use App\Http\Controllers\Api\RgpdRequestsController;
@@ -59,12 +65,16 @@ use App\Http\Controllers\Api\SecteursController;
 use App\Http\Controllers\Api\TagsController;
 use App\Http\Controllers\Api\UsersController;
 use App\Http\Controllers\Api\WorkspaceController;
+use App\Http\Controllers\Internal\CollecteCanalController;
+use App\Http\Controllers\Internal\NePasDemarcherController;
 use App\Http\Controllers\Internal\PartnersPingController;
+use App\Http\Controllers\Internal\ReseauApporteurDeclarationController;
 use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
 use App\Http\Controllers\Internal\ScraperResultController;
 use App\Http\Controllers\Internal\SiteGdprController;
 use App\Http\Controllers\Internal\SiteSyncController;
 use App\Http\Controllers\Internal\ZeptoMailWebhookController;
+use App\Http\Middleware\VerificateurCanalCollecte;
 use App\Http\Middleware\VerificateurCanalPartners;
 use Illuminate\Support\Facades\Route;
 
@@ -167,7 +177,22 @@ Route::prefix('v1')->group(function () {
         Route::put('/collecte/sites/{site}/reglages', [CollecteSitesController::class, 'reglages'])->whereUuid('site')->middleware('permission:scraping.config');
         Route::post('/collecte/sites/{site}/archiver', [CollecteSitesController::class, 'archiver'])->whereUuid('site')->middleware('permission:scraping.config');
         Route::get('/collecte/sites/{site}/passages', [CollecteSitesController::class, 'passages'])->whereUuid('site')->middleware('permission:companies.view');
-        Route::post('/collecte/sites/{site}/passages', [CollecteSitesController::class, 'lancer'])->whereUuid('site')->middleware(['throttle:scraper-launch', 'permission:scraping.run']);
+        Route::post('/collecte/sites/{site}/passages', [CollectePassagesController::class, 'lancer'])->whereUuid('site')->middleware(['throttle:scraper-launch', 'permission:scraping.run']);
+        // V2-15b — pilotage d'un passage réel : pause, reprise, arrêt (le lancement réel est réservé au propriétaire dans le contrôleur).
+        Route::post('/collecte/passages/{passage}/pause', [CollectePassagesController::class, 'pause'])->whereUuid('passage')->middleware('permission:scraping.run');
+        Route::post('/collecte/passages/{passage}/reprise', [CollectePassagesController::class, 'reprise'])->whereUuid('passage')->middleware('permission:scraping.run');
+        Route::post('/collecte/passages/{passage}/arret', [CollectePassagesController::class, 'arret'])->whereUuid('passage')->middleware('permission:scraping.run');
+        // V1-43b — analyse automatique d'un site (lectures sortantes : scraping.run, au plus 10 par minute).
+        Route::post('/collecte/sites/{site}/analyse', [CollecteAssistanceController::class, 'analyser'])->whereUuid('site')->middleware(['permission:scraping.run', 'throttle:10,1']);
+        // V1-43c — création assistée par Claude (dépense : scraping.assist, propriétaire seulement, au plus 5 par minute ; plafond mensuel = 409).
+        Route::post('/collecte/sites/{site}/recette-assistee', [CollecteAssistanceController::class, 'creer'])->whereUuid('site')->middleware(['permission:scraping.assist', 'throttle:5,1']);
+        // V1-44 — recette courante, versions, import par l'écran (lecture : companies.view ; import : scraping.config).
+        Route::get('/collecte/sites/{site}/recette', [CollecteRecettesController::class, 'courante'])->whereUuid('site')->middleware('permission:companies.view');
+        Route::get('/collecte/sites/{site}/recettes', [CollecteRecettesController::class, 'versions'])->whereUuid('site')->middleware('permission:companies.view');
+        Route::post('/collecte/sites/{site}/recettes', [CollecteRecettesController::class, 'importer'])->whereUuid('site')->middleware(['throttle:scraper-launch', 'permission:scraping.config']);
+        // V2-14 — segments de contacts par canal (E-16) : aperçu et création, `companies.update`, aucune action d'envoi.
+        Route::post('/prospects-segments/apercu', [ProspectsSegmentsController::class, 'apercu'])->middleware(['permission:companies.update', 'throttle:60,1']);
+        Route::post('/prospects-segments', [ProspectsSegmentsController::class, 'creer'])->middleware(['permission:companies.update', 'throttle:30,1']);
 
         // Workspace + users
         Route::get('/workspace', [WorkspaceController::class, 'show']);
@@ -549,6 +574,12 @@ Route::prefix('v1')->group(function () {
         Route::get('/campaigns/{campaign}/stats', [ScrapingCampaignsController::class, 'stats'])
             ->middleware('throttle:scraper-list')->middleware('permission:companies.view');
 
+        // --- V1-27 : systèmes de collecte (registre) et leurs passages — lecture seule, droit « scraping.run » ---
+        Route::get('/collecte/systemes', [CollecteController::class, 'systemes'])
+            ->middleware(['throttle:scraper-list', 'permission:scraping.run']);
+        Route::get('/collecte/systemes/{cle}/passages', [CollecteController::class, 'passages'])
+            ->middleware(['throttle:scraper-list', 'permission:scraping.run']);
+
         // --- Collectes (DM0-COL) : alias de /campaigns, même contrôleur, mêmes droits ----
         Route::get('/collectes', [ScrapingCampaignsController::class, 'index'])
             ->middleware('throttle:scraper-list')->middleware('permission:companies.view');
@@ -648,6 +679,9 @@ Route::prefix('v1')->group(function () {
             // Lot L4-C — « Personnes (lettre et guide) ». Les segments fixes
             // (`counts`, `export`) précèdent `{id}`, contraint aux chiffres.
             Route::get('/personnes', [PersonnesController::class, 'index'])->middleware('permission:companies.view');
+            // V2-31 — apporteurs sous contrat, LECTURE seule (aucune écriture ici).
+            Route::get('/reseau-apporteurs', [ReseauApporteursController::class, 'index'])->middleware('permission:companies.view');
+            Route::get('/reseau-apporteurs/{id}', [ReseauApporteursController::class, 'show'])->middleware('permission:companies.view');
             Route::get('/personnes/counts', [PersonnesController::class, 'counts'])->middleware('delai-sql:120')->middleware('permission:companies.view');
             Route::get('/personnes/export', [PersonnesController::class, 'export'])
                 ->middleware(['throttle:scraper-list', 'permission:data.export', 'delai-sql:300']);
@@ -754,12 +788,27 @@ Route::prefix('internal')->group(function () {
         ->middleware(['throttle:internal', 'delai-sql:300'])
         ->name('internal.site-sync.gdpr');
 
+    // V2-39 — liste des entreprises à ne pas démarcher (SIREN/SIRET + date de fin, sans motif). Même signature que `site-sync`,
+    // drapeau `CRM_NE_PAS_DEMARCHER_ENABLED` fermé par défaut (503, rien n'est écrit).
+    Route::post('/ne-pas-demarcher', [NePasDemarcherController::class, 'store'])
+        ->middleware(['throttle:internal', 'delai-sql:300'])
+        ->name('internal.ne-pas-demarcher');
+
     // Étape 0, ligne 3 ter (F18) — rebonds et plaintes du service d'envoi
     // transactionnel → liste de suppression. Jeton partagé dans l'URL (`?t=`),
     // 503 tant que `MAIL_WEBHOOK_TOKEN` est absent, n'envoie rien.
     Route::post('/email/zeptomail', [ZeptoMailWebhookController::class, 'store'])
         ->middleware('throttle:internal')
         ->name('internal.email.zeptomail');
+
+    // V2-17b — canal collecte/v1 : l'exécuteur tire un travail et renvoie son résultat. FERMÉ par défaut
+    // (`CRM_COLLECTE_CANAL_ENABLED=false` → 503), signé, nonce à usage unique. N'écrit que dans `collecte_travaux`.
+    Route::post('/collecte/v1/tirer', [CollecteCanalController::class, 'tirer'])
+        ->middleware(['throttle:internal', VerificateurCanalCollecte::class])
+        ->name('internal.collecte.tirer');
+    Route::post('/collecte/v1/resultat', [CollecteCanalController::class, 'resultat'])
+        ->middleware(['throttle:internal', VerificateurCanalCollecte::class])
+        ->name('internal.collecte.resultat');
 
     // Lot N11 — SOCLE du futur canal Axion Partners, FERMÉ par défaut
     // (`CRM_PARTNERS_MODE=off` → le 404 d'une route absente). Une seule route,
@@ -780,4 +829,9 @@ Route::prefix('internal')->group(function () {
     Route::post('/partners/v1/reseau-apporteur-synchro', ReseauApporteurSynchroController::class)
         ->middleware(['throttle:partners', VerificateurCanalPartners::class])
         ->name('internal.partners.reseau-apporteur-synchro');
+
+    // V3-06 — déclarations d'apporteurs (entreprise + contact). Drapeau `CRM_PARTNERS_RESEAU_APPORTEUR_DECLARATION` fermé = 503.
+    Route::post('/partners/v1/reseau-apporteur-declaration', ReseauApporteurDeclarationController::class)
+        ->middleware(['throttle:partners', VerificateurCanalPartners::class])
+        ->name('internal.partners.reseau-apporteur-declaration');
 });

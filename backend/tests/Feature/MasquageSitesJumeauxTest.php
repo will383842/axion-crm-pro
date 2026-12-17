@@ -700,12 +700,15 @@ test('BALAYAGE : aucune route GET de l API ne sert une coordonnee en clair a un 
     // api/v1/collectes/{campaign}/stats (même contrôleur, même action que les
     // deux lignes ci-dessus : aucun angle mort nouveau, le plafond passe de 7 à 9).
     //
+    // train-1 (V1-32/34, #864) : +1, api/v1/collecte/systemes/{cle}/passages (journal de passages d'un système de collecte,
+    // aucune coordonnée de personne, paramètre {cle} non fabriqué par ce jeu de données) : le plafond passe de 9 à 10.
+    //
     // Le chiffre est FIGÉ : une huitième route non visitée rougit ce test et
     // oblige soit à fournir la substitution, soit à dire ici pourquoi on s'en
     // passe. Sans ce gel, l'angle mort grandirait en silence — et c'est
     // exactement comme ça qu'on hérite d'un constat rouvert six mois plus tard.
     $this->assertLessThanOrEqual(
-        9,
+        10,
         count($nonRemplies),
         "Routes GET non visitees faute de substitution de parametre :\n"
         . implode("\n", array_keys($nonRemplies)),

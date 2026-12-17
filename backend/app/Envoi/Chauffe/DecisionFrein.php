@@ -29,6 +29,17 @@ final class DecisionFrein
     /** R17 : un constat de réputation « mauvaise » (Postmaster, SNDS, JMRP, Orange) => pause vers CE fournisseur seulement. */
     public const REPUTATION_MAUVAISE = 'reputation_mauvaise';
 
+    /** ENV-FREINS : motifs d'une pause de DOMAINE (ce domaine seul ; les autres continuent). */
+    public const DOMAINE_PLAINTES = 'domaine_plaintes_trop_nombreuses';
+
+    public const DOMAINE_REBONDS = 'domaine_rebonds_durs_trop_nombreux';
+
+    public const DOMAINE_REFUS_57X = 'domaine_refus_57x_repetes';
+
+    public const DOMAINE_STOP = 'domaine_reponses_stop_trop_nombreuses';
+
+    public const DOMAINE_TEMOIN = 'domaine_indesirable_chez_un_temoin';
+
     public function __construct(
         public readonly string $motif,
         public readonly ?string $fournisseur = null,

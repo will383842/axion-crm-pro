@@ -228,11 +228,26 @@ return new class extends Migration
                 FOR EACH ROW EXECUTE FUNCTION envoi_affectations_coherence();
         SQL);
 
+        // Clés vers `envoi_boites` : repose si le retour de 2026_11_10_000040 les a retirées (aller-retour NR-17).
+        DB::unprepared(<<<'SQL'
+            DO $$
+            BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE contype = 'f' AND conrelid = 'envoi_pool_membres'::regclass AND confrelid = 'envoi_boites'::regclass) THEN
+                    ALTER TABLE envoi_pool_membres ADD CONSTRAINT envoi_pool_membres_workspace_id_boite_id_fkey
+                        FOREIGN KEY (workspace_id, boite_id) REFERENCES envoi_boites (workspace_id, id);
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE contype = 'f' AND conrelid = 'envoi_affectations'::regclass AND confrelid = 'envoi_boites'::regclass) THEN
+                    ALTER TABLE envoi_affectations ADD CONSTRAINT envoi_affectations_workspace_id_boite_id_fkey
+                        FOREIGN KEY (workspace_id, boite_id) REFERENCES envoi_boites (workspace_id, id);
+                END IF;
+            END $$;
+        SQL);
+
         $roleApplicatif = (string) config('database.connections.pgsql_app.username', 'axion_app');
         if ($roleApplicatif !== '' && DB::selectOne('SELECT 1 AS e FROM pg_roles WHERE rolname = ?', [$roleApplicatif]) !== null) {
             $role = '"' . str_replace('"', '""', $roleApplicatif) . '"';
             foreach (['envoi_pools', 'envoi_pool_membres', 'envoi_affectations'] as $table) {
-                DB::statement("REVOKE DELETE, TRUNCATE ON public.{$table} FROM {$role}");
+                DB::statement("REVOKE ALL ON public.{$table} FROM {$role}");
                 DB::statement("GRANT SELECT, INSERT ON public.{$table} TO {$role}");
             }
             DB::statement("GRANT UPDATE (ferme_le) ON public.envoi_pools TO {$role}");

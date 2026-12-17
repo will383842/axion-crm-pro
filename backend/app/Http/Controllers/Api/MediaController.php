@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Crm\Presse\SiteMedia;
 use App\Crm\Sites\QuarantaineSite;
+use App\Crm\Taxonomy;
 use App\Models\Media;
 use App\Support\EligibiliteCampagne;
 use App\Support\MasquageCoordonnees;
@@ -141,6 +142,12 @@ class MediaController extends ApiController
             ->allowedFilters(...[
                 AllowedFilter::exact('media_type'),
                 AllowedFilter::exact('media_family'),
+                // V2-53 — catégorie de médias (liste fermée `Taxonomy::MEDIA_CATEGORIES`) ;
+                // une catégorie inconnue ne rend rien.
+                AllowedFilter::callback('categorie', function ($query, $value) {
+                    $types = Taxonomy::MEDIA_CATEGORIES[(string) (is_array($value) ? ($value[0] ?? '') : $value)]['types'] ?? [];
+                    $types === [] ? $query->whereRaw('1 = 0') : $query->whereIn('media.media_type', $types);
+                }),
                 AllowedFilter::exact('email_confidence'),
                 AllowedFilter::exact('periodicity'),
                 AllowedFilter::exact('editorial_theme'),
@@ -212,14 +219,14 @@ class MediaController extends ApiController
      */
     public function stats(Request $r): JsonResponse
     {
-        $vide = ['total' => 0, 'avec_site_fiable' => 0, 'avec_email' => 0, 'top_type' => null];
+        $vide = ['par_categorie' => [], 'total' => 0, 'avec_site_fiable' => 0, 'avec_email' => 0, 'top_type' => null];
         $espace = $this->espaceCourantOuNull();
         if ($espace === null || $espace === '' || ! Schema::hasTable('media')) {
             return $this->ok($vide);
         }
 
         $filtres = $r->query('filter', []);
-        $cle = 'crm:media:stats:v1:' . $espace . ':' . md5((string) json_encode(is_array($filtres) ? $filtres : []));
+        $cle = 'crm:media:stats:v2:' . $espace . ':' . md5((string) json_encode(is_array($filtres) ? $filtres : []));
         // Le filtre est lu de la requête COURANTE : on construit la requête
         // ICI, pas dans la fermeture — le recalcul différé de `flexible`
         // tourne après la réponse.
@@ -236,7 +243,15 @@ class MediaController extends ApiController
                 $top = (clone $base)->selectRaw('media.media_type, count(*) AS n')
                     ->groupBy('media.media_type')->orderByDesc('n')->first();
 
+                $parType = (clone $base)->reorder()->selectRaw('media.media_type, count(*) AS n')
+                    ->groupBy('media.media_type')->pluck('n', 'media_type');
+                $parCategorie = [];
+                foreach (Taxonomy::MEDIA_CATEGORIES as $cle => $cat) {
+                    $parCategorie[$cle] = (int) collect($cat['types'])->sum(fn ($t) => (int) ($parType[$t] ?? 0));
+                }
+
                 return [
+                    'par_categorie' => $parCategorie,
                     'total' => (int) ($ligne->total ?? 0),
                     'avec_site_fiable' => (int) ($ligne->avec_site_fiable ?? 0),
                     'avec_email' => (int) ($ligne->avec_email ?? 0),

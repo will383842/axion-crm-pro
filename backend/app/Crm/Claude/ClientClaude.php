@@ -29,6 +29,9 @@ class ClientClaude
 {
     public const POSTE_RECHERCHE = 'recherche-web';
 
+    /** Poste « création de recette » (V1-43c) : sortie plus longue (une recette de 4 000 jetons au plus). */
+    public const POSTE_RECETTE = 'recette';
+
     private const URL = 'https://api.anthropic.com/v1/messages';
 
     /**
@@ -60,7 +63,7 @@ class ClientClaude
         }
 
         $recherche = $poste === self::POSTE_RECHERCHE;
-        $maxTokens = $recherche ? 300 : 100;
+        $maxTokens = $recherche ? 300 : ($poste === self::POSTE_RECETTE ? 4000 : 100);
         $reserve = PrixClaude::coutMaximal((int) ceil(strlen($prompt) / 3) + ($recherche ? 50_000 : 0), $maxTokens, $recherche ? 1 : 0, $modele);
         if (! ($this->reserver)($poste, $reserve)) {
             throw new ErreurClaude(ErreurClaude::BUDGET, 'Budget Claude atteint : aucun appel.');

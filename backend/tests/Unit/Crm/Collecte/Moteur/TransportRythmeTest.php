@@ -286,3 +286,27 @@ test('plage horaire qui passe minuit (22 h à 6 h)', function (string $heure, ?s
     'matin, fermé' => ['2026-12-16 10:00:00', 'hors_plage', '2026-12-16T21:00:00+00:00'],
     'fin de plage, fermé' => ['2026-12-16 06:00:00', 'hors_plage', '2026-12-16T21:00:00+00:00'],
 ]);
+
+test('m1 plage horaire à la minute près', function (string $heure, bool $ouvert) {
+    Carbon::setTestNow(Carbon::parse($heure, 'Europe/Paris'));
+    $r = rythmeTest(['debut_min' => 9 * 60 + 30, 'fin_min' => 18 * 60 + 15]);
+
+    expect($r->peutDemander())->toBe($ouvert)->and($r->etat()['arret'])->toBe($ouvert ? null : 'hors_plage');
+})->with([
+    'avant 9h30' => ['2026-12-16 09:29:59', false],
+    '9h30' => ['2026-12-16 09:30:00', true],
+    '18h14' => ['2026-12-16 18:14:59', true],
+    '18h15' => ['2026-12-16 18:15:00', false],
+]);
+
+test('m1 jours autorisés (1 = lundi) : hors jour = hors_plage, reprise au prochain jour ouvert', function (string $heure, bool $ouvert, ?string $reprise) {
+    Carbon::setTestNow(Carbon::parse($heure, 'Europe/Paris'));
+    $r = rythmeTest(['debut_min' => 9 * 60, 'fin_min' => 19 * 60, 'jours' => [1, 2, 3, 4, 5]]);
+
+    expect($r->peutDemander())->toBe($ouvert)->and($r->etat())->toMatchArray(['arret' => $ouvert ? null : 'hors_plage', 'reprise' => $reprise]);
+})->with([
+    'mercredi' => ['2026-12-16 10:00:00', true, null],
+    'samedi' => ['2026-12-19 10:00:00', false, '2026-12-21T08:00:00+00:00'],
+    'dimanche soir' => ['2026-12-20 20:00:00', false, '2026-12-21T08:00:00+00:00'],
+    'vendredi soir' => ['2026-12-18 20:00:00', false, '2026-12-21T08:00:00+00:00'],
+]);

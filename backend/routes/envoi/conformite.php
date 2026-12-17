@@ -12,6 +12,8 @@ use Illuminate\Support\Facades\Route;
 Route::middleware('permission:users.manage')->group(function () {
     Route::get('/envoi/desinscriptions', [EnvoiConformiteController::class, 'desinscriptions']);
     Route::get('/envoi/opposition', [EnvoiConformiteController::class, 'opposition']);
+    // ENV-ECARTEES : adresses écartées (rebond définitif, plainte, STOP, opposition), lecture seule, rien n'est supprimé.
+    Route::get('/envoi/adresses-ecartees', [EnvoiConformiteController::class, 'adressesEcartees']);
 });
 
 // R05b : export du registre (propriétaire ET data.export, 2 par heure) et « Puis-je écrire à… ? » (users.manage, 30 par minute).

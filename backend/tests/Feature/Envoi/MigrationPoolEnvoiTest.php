@@ -62,7 +62,7 @@ function mpeInscription(string $ws): string
     DB::table('envoi_sequences')->insert(['id' => $seq, 'workspace_id' => $ws, 'nom' => 'S ' . $seq]);
     DB::table('envoi_inscriptions')->insert([
         'id' => $ins, 'workspace_id' => $ws, 'sequence_id' => $seq, 'contact_id' => 1, 'entreprise_id' => 1,
-        'empreinte_adresse' => str_repeat('a', 64), 'prochaine_echeance' => '2026-12-01 10:00:00+01', 'version_figee' => '{}',
+        'empreinte_adresse' => hash('sha256', $ins), 'prochaine_echeance' => '2026-12-01 10:00:00+01', 'version_figee' => '{}',
     ]);
 
     return $ins;
@@ -213,16 +213,32 @@ test('POOL-A 7 cloisonnement : un espace ne voit, n’écrit ni ne référence r
         DB::statement('RESET ROLE');
     }
     // Clé étrangère composite : un membre ne peut pointer ni l'IP, ni la boîte, ni le pool d'un autre espace (même propriétaire).
-    $croise = fn (array $v) => fn () => DB::table('envoi_pool_membres')->insert(array_merge(
-        ['id' => (string) Str::uuid(), 'workspace_id' => $b['ws'], 'pool_id' => $b['pool'], 'auteur' => 'test'],
-        $v,
-    ));
-    expect(mpeCode('proprio', $b['ws'], $croise(['type' => 'ip', 'ip_id' => $a['ip']])))->toBe('23503');
-    expect(mpeCode('proprio', $b['ws'], $croise(['type' => 'boite', 'boite_id' => $a['boite']])))->toBe('23503');
-    expect(mpeCode('proprio', $b['ws'], $croise(['type' => 'domaine', 'domaine_nom' => $a['dom']])))->toBe('23503');
-    expect(mpeCode('proprio', $b['ws'], fn () => DB::table('envoi_pool_membres')->insert(
-        ['id' => (string) Str::uuid(), 'workspace_id' => $b['ws'], 'pool_id' => $a['pool'], 'type' => 'ip', 'ip_id' => $b['ip'], 'auteur' => 'test'],
-    )))->toBe('23503');
+    // Le déclencheur de cohérence (BEFORE) refuse d'abord (23514, « flux non défini ») : on le vérifie, puis on le
+    // désactive DANS la transaction annulée pour que la clé étrangère (23503) soit réellement exercée.
+    $croise = fn (array $v, bool $sansDeclencheur) => fn () => DB::transaction(function () use ($b, $v, $sansDeclencheur) {
+        if ($sansDeclencheur) {
+            DB::statement('ALTER TABLE envoi_pool_membres DISABLE TRIGGER envoi_pool_membres_coherence_ins');
+        }
+        DB::table('envoi_pool_membres')->insert(array_merge(
+            ['id' => (string) Str::uuid(), 'workspace_id' => $b['ws'], 'pool_id' => $b['pool'], 'auteur' => 'test'],
+            $v,
+        ));
+    });
+    $cas = [
+        ['type' => 'ip', 'ip_id' => $a['ip']],
+        ['type' => 'boite', 'boite_id' => $a['boite']],
+        ['type' => 'domaine', 'domaine_nom' => $a['dom']],
+    ];
+    expect(mpeCode('proprio', $b['ws'], $croise($cas[0], false)))->toBe('23514');
+    foreach ($cas as $v) {
+        expect(mpeCode('proprio', $b['ws'], $croise($v, true)))->toBe('23503');
+    }
+    expect(mpeCode('proprio', $b['ws'], function () use ($a, $b) {
+        DB::statement('ALTER TABLE envoi_pool_membres DISABLE TRIGGER envoi_pool_membres_coherence_ins');
+        DB::table('envoi_pool_membres')->insert(
+            ['id' => (string) Str::uuid(), 'workspace_id' => $b['ws'], 'pool_id' => $a['pool'], 'type' => 'ip', 'ip_id' => $b['ip'], 'auteur' => 'test'],
+        );
+    }))->toBe('23503');
 })->with(MPE_MODES);
 
 test('POOL-A 8 rôle applicatif : droits limités (pas de DELETE/TRUNCATE, UPDATE par colonnes)', function () {

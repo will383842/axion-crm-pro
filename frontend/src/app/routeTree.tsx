@@ -27,6 +27,7 @@ import { MediaDetailPage } from '@/features/media/MediaDetailPage';
 import { JournalistsListPage } from '@/features/media/JournalistsListPage';
 import { JournalistDetailPage } from '@/features/media/JournalistDetailPage';
 import { EnvoisPressePage } from '@/features/media/EnvoisPressePage';
+import { MediasHubPage, ongletMediasDeLAdresse, type OngletMedias } from '@/features/media/MediasHubPage';
 import { CoveragePage } from '@/features/coverage/CoveragePage';
 import { ScraperRunsPage } from '@/features/scraping/ScraperRunsPage';
 import { LlmRouterPage } from '@/features/llm/LlmRouterPage';
@@ -39,12 +40,17 @@ import { AiActRegisterPage } from '@/features/rgpd/AiActRegisterPage';
 import { AuditLogsPage } from '@/features/rgpd/AuditLogsPage';
 import { UsersPage } from '@/features/users/UsersPage';
 import { SettingsPage } from '@/features/settings/SettingsPage';
+import { SecteursPage } from '@/features/reglages/SecteursPage';
 import { NotFoundPage } from '@/features/misc/NotFoundPage';
 import { PasEncoreLivrePage } from '@/features/misc/PasEncoreLivrePage';
 // Sprint 19.7 — Collectes (ex-« campaigns » ; DM0-COL)
 import { CollectesListePage } from '@/features/collectes/CollectesListePage';
 import { CollecteAssistantPage } from '@/features/collectes/CollecteAssistantPage';
 import { CollecteDetailPage } from '@/features/collectes/CollecteDetailPage';
+import { CollecteVueEnsemblePage } from '@/features/collecte/CollecteVueEnsemblePage';
+import { CollecteSystemePage } from '@/features/collecte/CollecteSystemePage';
+import { SitesListePage } from '@/features/collecte/sites/SitesListePage';
+import { SiteDetailPage } from '@/features/collecte/sites/SiteDetailPage';
 // Sprint Pipeline 360° — Tags Manager + Audiences
 import { TagsManagerPage } from '@/features/tags/TagsManagerPage';
 import { AudiencesListPage } from '@/features/audiences/AudiencesListPage';
@@ -62,6 +68,8 @@ import { ObservabilityPage } from '@/features/observability/ObservabilityPage';
 // qui décidera si `/console/*` y est redirigé ou reste l'adresse de la v2.
 import { ContactsHubPage } from '@/features/crm-console/ContactsHubPage';
 import { CandidatesPage } from '@/features/crm-console/CandidatesPage';
+import { ApporteursPage } from '@/features/apporteurs/ApporteursPage';
+import { ApporteurFichePage } from '@/features/apporteurs/ApporteurFichePage';
 import { PersonTimelinePage } from '@/features/crm-console/PersonTimelinePage';
 import { PersonnesPage } from '@/features/crm-console/PersonnesPage';
 import { PersonneDetailPage } from '@/features/crm-console/PersonneDetailPage';
@@ -82,6 +90,7 @@ import { DestinatairesPage } from '@/features/envoi/conformite/DestinatairesPage
 import { ReponsesPage } from '@/features/envoi/reponses/ReponsesPage';
 import { ReponsesARattacherPage } from '@/features/envoi/reponses/ReponsesARattacherPage';
 import { ReponsesTraiteesPage } from '@/features/envoi/reponses/ReponsesTraiteesPage';
+import { AdressesEnvoiPage } from '@/features/envoi/infrastructure/AdressesEnvoiPage';
 import { BoitesPage } from '@/features/envoi/infrastructure/BoitesPage';
 import { BoitePage } from '@/features/envoi/infrastructure/BoitePage';
 import { DomainesPage } from '@/features/envoi/infrastructure/DomainesPage';
@@ -91,6 +100,8 @@ import { ConfigurationPage } from '@/features/envoi/infrastructure/Configuration
 import { ChauffePage } from '@/features/envoi/infrastructure/ChauffePage';
 import { SantePage } from '@/features/envoi/pilotage/SantePage';
 import { ReputationPage } from '@/features/envoi/pilotage/ReputationPage';
+import { ReputationLotPage } from '@/features/envoi/pilotage/ReputationLotPage';
+import { AdressesEcarteesPage } from '@/features/envoi/conformite/AdressesEcarteesPage';
 import { ChercherEnvoiPage } from '@/features/envoi/pilotage/ChercherEnvoiPage';
 import { FeuVertPage } from '@/features/envoi/pilotage/FeuVertPage';
 import { DesinscriptionsPage } from '@/features/envoi/conformite/DesinscriptionsPage';
@@ -206,12 +217,31 @@ const doublonsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/d
 const listesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/listes', component: ListesManuellesPage });
 const listeDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/listes/$listeId', component: ListeManuelleDetailPage });
 const mediaRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/media', component: MediaListPage });
+// V2-58 : l'écran Médias à onglets ; l'entrée de menu reste derrière le drapeau `medias_ecrans`.
+const mediasHubRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: '/medias',
+  component: MediasHubPage,
+  validateSearch: (recherche: Record<string, unknown>): { onglet?: OngletMedias } =>
+    recherche.onglet === undefined ? {} : { onglet: ongletMediasDeLAdresse(recherche.onglet) },
+});
 const mediaDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/media/$mediaId', component: MediaDetailPage });
 const journalistsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/journalists', component: JournalistsListPage });
 const journalistDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/journalists/$journalistId', component: JournalistDetailPage });
 const envoisPresseRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/presse/envois', component: EnvoisPressePage });
 const coverageRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/coverage', component: CoveragePage });
-const scraperRunsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/scraper-runs', component: ScraperRunsPage });
+// V1-34 — l'écran « Passages » absorbe l'ancien `/scraper-runs` (qui redirige, mêmes données).
+const collecteVueEnsembleRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collecte', component: CollecteVueEnsemblePage });
+const collecteSystemeRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collecte/systemes/$cle', component: CollecteSystemePage });
+const collectePassagesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collecte/passages', component: ScraperRunsPage });
+const scraperRunsRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: '/scraper-runs',
+  beforeLoad: () => {
+    // eslint-disable-next-line @typescript-eslint/only-throw-error
+    throw redirect({ to: '/collecte/passages', replace: true });
+  },
+});
 const llmRouterRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/llm/router', component: LlmRouterPage });
 const proxyProvidersRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/llm/proxy-providers', component: ProxyProvidersPage });
 const rotationsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/llm/rotations', component: RotationsPage });
@@ -223,11 +253,15 @@ const aiActRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/rgpd
 const auditRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/audit-logs', component: AuditLogsPage });
 const usersRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/users', component: UsersPage });
 const settingsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/settings', component: SettingsPage });
+const secteursRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/reglages/secteurs', component: SecteursPage });
 
 // Sprint 19.7 — Campagnes de scraping (live)
 const collectesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collectes', component: CollectesListePage });
 const collectesNewRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collectes/new', component: CollecteAssistantPage });
 const collecteDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collectes/$collecteId', component: CollecteDetailPage });
+// V1-43/44 — sites de commerciaux
+const collecteSitesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collecte/sites', component: SitesListePage });
+const collecteSiteDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/collecte/sites/$siteId', component: SiteDetailPage });
 
 // DM0-COL — anciennes adresses `/campaigns…`, gardées 6 mois (jusqu'au
 // 2027-05-01) : elles mènent aux `/collectes…`. Le mot « campagnes » est
@@ -266,6 +300,9 @@ const observabilityRoute = createRoute({ getParentRoute: () => layoutRoute, path
 // Lot L6 — Console CRM v2
 const consoleContactsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/contacts', component: ContactsHubPage });
 const consoleVivierRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/vivier', component: CandidatesPage });
+// V2-31 — apporteurs sous contrat, lecture seule.
+const apporteursRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/apporteurs', component: ApporteursPage });
+const apporteurFicheRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/apporteurs/$apporteurId', component: ApporteurFichePage });
 const consoleArbitrageRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/arbitrage', beforeLoad: versOnglet('arbitrage') });
 // N13 (03/10/2026) — valeurs venues d'un tiers, à accepter ou refuser (owner seul).
 const consolePropositionsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/propositions', beforeLoad: versOnglet('propositions') });
@@ -443,6 +480,7 @@ const envoiReponsesRoute = createRoute({ getParentRoute: () => layoutRoute, path
 const envoiReponsesARattacherRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/reponses/a-rattacher', beforeLoad: gardeEnvoi, component: ReponsesARattacherPage });
 const envoiReponsesTraiteesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/reponses/traitees', beforeLoad: gardeEnvoi, component: ReponsesTraiteesPage });
 const envoiBoitesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/boites', beforeLoad: gardeEnvoi, component: BoitesPage });
+const envoiAdressesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/boites/adresses', beforeLoad: gardeEnvoi, component: AdressesEnvoiPage });
 const envoiBoiteRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/boites/$boiteId', beforeLoad: gardeEnvoi, component: BoitePage });
 const envoiDomainesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/domaines', beforeLoad: gardeEnvoi, component: DomainesPage });
 const envoiDomaineRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/domaines/$domaineId', beforeLoad: gardeEnvoi, component: DomainePage });
@@ -456,6 +494,8 @@ const envoiFeuVertRoute = createRoute({ getParentRoute: () => layoutRoute, path:
 const envoiSequencesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sequences', beforeLoad: gardeEnvoi, component: SequencesPage });
 const envoiSequenceRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sequences/$sequenceId', beforeLoad: gardeEnvoi, component: SequencePage });
 const envoiInscriptionsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sante/inscriptions', beforeLoad: gardeEnvoi, component: InscriptionsPage });
+const envoiReputationLotRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sante/reputation/lot', beforeLoad: gardeEnvoi, component: ReputationLotPage });
+const envoiAdressesEcarteesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/desinscriptions/ecartees', beforeLoad: gardeEnvoi, component: AdressesEcarteesPage });
 const envoiDesinscriptionsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/desinscriptions', beforeLoad: gardeEnvoi, component: DesinscriptionsPage });
 const envoiAlertesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/alertes', beforeLoad: gardeEnvoi, component: AlertesEnvoiPage });
 const envoiReglagesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/reglages', beforeLoad: gardeEnvoi, component: ReglagesEnvoiPage });
@@ -489,11 +529,15 @@ export const routeTree = rootRoute.addChildren([
     listeDetailRoute,
     mediaRoute,
     mediaDetailRoute,
+    mediasHubRoute,
     journalistsRoute,
     envoisPresseRoute,
     journalistDetailRoute,
     coverageRoute,
     scraperRunsRoute,
+    collecteVueEnsembleRoute,
+    collecteSystemeRoute,
+    collectePassagesRoute,
     llmRouterRoute,
     proxyProvidersRoute,
     rotationsRoute,
@@ -505,9 +549,12 @@ export const routeTree = rootRoute.addChildren([
     auditRoute,
     usersRoute,
     settingsRoute,
+    secteursRoute,
     collectesRoute,
     collectesNewRoute,
     collecteDetailRoute,
+    collecteSitesRoute,
+    collecteSiteDetailRoute,
     campaignsRedirectRoute,
     campaignsNewRedirectRoute,
     campaignDetailRedirectRoute,
@@ -518,6 +565,8 @@ export const routeTree = rootRoute.addChildren([
     observabilityRoute,
     consoleContactsRoute,
     consoleVivierRoute,
+    apporteursRoute,
+    apporteurFicheRoute,
     consoleArbitrageRoute,
     consolePropositionsRoute,
     consolePersonRoute,
@@ -544,6 +593,7 @@ export const routeTree = rootRoute.addChildren([
     envoiReponsesARattacherRoute,
     envoiReponsesTraiteesRoute,
     envoiBoitesRoute,
+    envoiAdressesRoute,
     envoiBoiteRoute,
     envoiDomainesRoute,
     envoiDomaineRoute,
@@ -552,6 +602,8 @@ export const routeTree = rootRoute.addChildren([
     envoiChauffeRoute,
     envoiSanteRoute,
     envoiReputationRoute,
+    envoiReputationLotRoute,
+    envoiAdressesEcarteesRoute,
     envoiChercherRoute,
     envoiFeuVertRoute,
     envoiSequencesRoute,

@@ -1,16 +1,18 @@
 /**
  * L8-F08 — « Chauffe » : montée en douceur par adresse IP et par domaine.
- * Une seule action : reculer d'un palier (jamais d'avance). Un terme sans valeur
+ * Deux gestes, tous deux prudents : reculer d'un palier, mettre un domaine en pause (jamais d'avance, jamais de reprise ici).
+ * ENV-ECRAN-N : montée sur 12 semaines, plaintes, rebonds durs et état de pause. Un terme sans valeur
  * s'affiche « non calculé », jamais 0.
  */
 import { useState } from 'react';
 import { Button, EmptyState, KpiCard, Modal } from '@/components/ui';
-import { useChauffe, useReculerChauffe, type Chauffe, type RessourceChauffe } from './composants/api';
+import { useChauffe, usePauserChauffe, useReculerChauffe, type Chauffe, type RessourceChauffe } from './composants/api';
 import { Entete } from './composants/Entete';
 import { Etats } from './composants/Etats';
 import { BOUTON_TACTILE } from './composants/Formulaire';
 import { dateCourte, messageErreur } from './composants/format';
 import { Jauge } from './composants/Pastilles';
+import { courbe12Semaines } from './composants/courbe';
 
 type Terme = Chauffe['goulot']['terme'];
 
@@ -46,7 +48,9 @@ type Retour = { genre: 'fait' | 'deja' | 'erreur'; texte: string };
 
 function CarteRessource({ r }: { r: RessourceChauffe }) {
   const reculer = useReculerChauffe();
+  const pauser = usePauserChauffe();
   const [confirmer, setConfirmer] = useState(false);
+  const [confirmerPause, setConfirmerPause] = useState(false);
   const [retour, setRetour] = useState<Retour | null>(null);
 
   function lancer() {
@@ -62,9 +66,21 @@ function CarteRessource({ r }: { r: RessourceChauffe }) {
     });
   }
 
+  function mettreEnPause() {
+    setConfirmerPause(false);
+    pauser.mutate(r.id, {
+      onSuccess: () => setRetour({ genre: 'fait', texte: `${r.libelle} est en pause : plus aucun envoi n’en part tant qu’une personne ne la lève pas.` }),
+      onError: (e) => setRetour({ genre: 'erreur', texte: messageErreur(e) }),
+    });
+  }
+
   return (
     <section aria-label={`Chauffe de ${r.libelle}`} className="space-y-3 rounded-xl bg-white p-4 ring-1 ring-slate-200">
-      <h3 className="break-all text-lg font-bold text-slate-900">{r.libelle}</h3>
+      <h3 className="break-all text-lg font-bold text-slate-900">
+        {r.libelle}
+        {r.en_pause ? <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 align-middle text-xs font-semibold text-amber-900">En pause</span> : null}
+      </h3>
+      {r.en_pause && r.motif_pause ? <p className="text-sm text-slate-700">Motif : {r.motif_pause}</p> : null}
       <Jauge libelle="Montée" valeur={r.jours_effectifs} max={Math.max(r.jours_effectifs, 30)} texte={`palier ${r.palier}, jour ${r.jours_effectifs}`} />
       <dl className="grid grid-cols-2 gap-2 text-sm md:grid-cols-3">
         <div><dt className="text-xs text-slate-500">Volume du jour</dt><dd className="font-semibold text-slate-900">{r.envoyes_aujourdhui} <span className="font-normal text-slate-600">prévu : {r.total_palier}</span></dd></div>
@@ -73,7 +89,12 @@ function CarteRessource({ r }: { r: RessourceChauffe }) {
           <dt className="text-xs text-slate-500">Tenu jusqu’au</dt>
           <dd className="font-semibold text-slate-900">{r.tenu_jusqu_au ? dateCourte(r.tenu_jusqu_au) : '—'}{r.motif_tenue ? <span className="font-normal text-slate-600"> ({MOTIF[r.motif_tenue]})</span> : null}</dd>
         </div>
+        {r.plaintes_7j != null ? <div><dt className="text-xs text-slate-500">Plaintes (7 jours)</dt><dd className="font-semibold text-slate-900">{r.plaintes_7j}</dd></div> : null}
+        {r.rebonds_durs_7j != null ? <div><dt className="text-xs text-slate-500">Rebonds durs (7 jours)</dt><dd className="font-semibold text-slate-900">{r.rebonds_durs_7j}</dd></div> : null}
       </dl>
+      {r.peut_pauser ? (
+        <Button variant="secondary" className={BOUTON_TACTILE} aria-label={`Mettre en pause : ${r.libelle}`} loading={pauser.isPending} onClick={() => setConfirmerPause(true)}>Mettre en pause</Button>
+      ) : null}
       {r.peut_reculer ? (
         <Button variant="secondary" className={BOUTON_TACTILE} aria-label={`Reculer d’un palier : ${r.libelle}`} loading={reculer.isPending} onClick={() => setConfirmer(true)}>Reculer d’un palier</Button>
       ) : null}
@@ -89,6 +110,15 @@ function CarteRessource({ r }: { r: RessourceChauffe }) {
       >
         <p className="text-sm text-slate-700">La ressource ralentit, le budget du jour baisse. Un seul recul est possible par jour et par ressource.</p>
       </Modal>
+      <Modal
+        open={confirmerPause}
+        onClose={() => setConfirmerPause(false)}
+        title={`Mettre ${r.libelle} en pause ?`}
+        size="sm"
+        footer={<><Button variant="secondary" onClick={() => setConfirmerPause(false)}>Annuler</Button><Button onClick={mettreEnPause}>Mettre en pause</Button></>}
+      >
+        <p className="text-sm text-slate-700">Ce domaine n’envoie plus rien. Les autres domaines continuent. La pause ne se lève pas depuis cet écran.</p>
+      </Modal>
     </section>
   );
 }
@@ -99,6 +129,27 @@ function Groupe({ id, titre, ressources }: { id: string; titre: string; ressourc
     <section aria-labelledby={id} className="space-y-3">
       <h2 id={id} className="text-lg font-bold text-slate-900">{titre}</h2>
       <div className="grid gap-4 lg:grid-cols-2">{ressources.map((r) => <CarteRessource key={r.id} r={r} />)}</div>
+    </section>
+  );
+}
+
+/** Montée sur 12 semaines : 12 lignes en liste (pas de tableau large), lisibles à 390 px. Lecture seule. */
+function Semaines({ paliers }: { paliers: Chauffe['paliers'] }) {
+  const lignes = courbe12Semaines(paliers);
+  if (lignes.length === 0) return null;
+  return (
+    <section aria-labelledby="douze-semaines" className="rounded-xl bg-white p-4 ring-1 ring-slate-200">
+      <h2 id="douze-semaines" className="text-lg font-bold text-slate-900">Montée sur 12 semaines</h2>
+      <p className="text-xs text-slate-500">À raison de 5 jours d’envoi par semaine. Un jour sans envoi ne fait pas avancer la montée.</p>
+      <ol className="mt-2 divide-y divide-slate-100 text-sm">
+        {lignes.map((l) => (
+          <li key={l.semaine} className="flex flex-wrap items-baseline justify-between gap-x-3 py-1.5">
+            <span className="font-medium text-slate-900">Semaine {l.semaine}</span>
+            <span className="text-slate-600">{l.palier}</span>
+            <span className="font-semibold text-slate-900">{l.total_jour} <span className="font-normal text-slate-600">envois par jour</span></span>
+          </li>
+        ))}
+      </ol>
     </section>
   );
 }
@@ -127,6 +178,7 @@ function Contenu({ chauffe }: { chauffe: Chauffe }) {
         </dl>
       </section>
       <p className="text-sm text-slate-700">La montée se compte en jours d’envoi effectifs : un jour sans envoi ne fait pas avancer le palier.</p>
+      <Semaines paliers={chauffe.paliers} />
       <Groupe id="groupe-ip" titre="Adresses IP" ressources={chauffe.ressources.filter((r) => r.type === 'ip')} />
       <Groupe id="groupe-domaines" titre="Domaines" ressources={chauffe.ressources.filter((r) => r.type === 'domaine')} />
       <section aria-labelledby="paliers" className="rounded-xl bg-white p-4 ring-1 ring-slate-200">

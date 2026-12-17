@@ -6,9 +6,14 @@ Toutes les commandes citées existent (`php artisan list`) ; un test (`Variables
 Dans toute la procédure, `<ID_ESPACE>` est l'identifiant de l'espace de travail du CRM.
 
 Le dépôt est public : les vraies valeurs ne vont **jamais** dans le dépôt, seulement sur les serveurs. Dans ce document,
-chaque valeur à acheter ou à poser est un marqueur : `<DOMAINE_ENVOI_1>`, `<IP_ENVOI_1>`, `<IP_GESTION>`,
+chaque valeur à acheter ou à poser est un marqueur : `<DOMAINE_ENVOI_1>` à `<DOMAINE_ENVOI_12>`, `<IP_ENVOI_1>` à `<IP_ENVOI_3>`, `<IP_GESTION>`,
 `<SERVEUR_ENVOI>`, `<SELECTEUR_DKIM>`, `<HELO_1>`, `<FOURNISSEUR_TEMOIN>`. Remplacer chaque marqueur par la vraie
 valeur sur le serveur, jamais dans une PR. Exemples : `*.example.test`, `192.0.2.0/24`.
+
+**Cible : 12 domaines d'envoi et 3 IP** (4 domaines par IP : `<DOMAINE_ENVOI_1>` à `_4` sur `<IP_ENVOI_1>`, `_5` à `_8` sur
+`<IP_ENVOI_2>`, `_9` à `_12` sur `<IP_ENVOI_3>`). Un seul domaine et une seule IP restent possibles : les mêmes étapes, une seule ligne.
+Les gestes répétés se font **en lot** (section « Commandes en lot ») et se cochent dans le **tableau de suivi** (section finale,
+à copier HORS dépôt).
 
 ## À ACHETER / À FAIRE PAR LE FONDATEUR
 
@@ -16,20 +21,20 @@ Aucun prix, aucun secret, aucune référence d'achat dans cette liste. Cocher ch
 
 | # | À acheter ou à faire | Marqueur de la valeur obtenue | Étape |
 |---|---|---|---|
-| 1 | Acheter le ou les **domaines d'envoi** (distincts du domaine principal) | `<DOMAINE_ENVOI_1>` | J-30 |
+| 1 | Acheter les **12 domaines d'envoi** (distincts du domaine principal) | `<DOMAINE_ENVOI_1>` à `<DOMAINE_ENVOI_12>` | J-30 |
 | 2 | Acheter le **serveur d'envoi** (Ubuntu 24.04, distinct de la prod du CRM) | `<IP_GESTION>` | J-30 |
-| 3 | Obtenir au moins une **IP d'envoi dédiée** (IPv4 unique, hors route par défaut) | `<IP_ENVOI_1>` | J-30 |
+| 3 | Obtenir **3 IP d'envoi dédiées** (IPv4 uniques, hors route par défaut) | `<IP_ENVOI_1>` à `<IP_ENVOI_3>` | J-30 |
 | 4 | Faire **ouvrir le port 25 sortant** chez l'hébergeur (réponse écrite de l'hébergeur) | — | J-30 |
-| 5 | Publier chez le registraire : **SPF, DKIM, DMARC** de `<DOMAINE_ENVOI_1>` | `<SELECTEUR_DKIM>` | J-21 |
-| 6 | Faire poser chez l'hébergeur le **PTR** (DNS inverse) de `<IP_ENVOI_1>` vers `<HELO_1>`, puis publier le A de `<HELO_1>` | `<HELO_1>` | J-21 |
-| 7 | S'inscrire à **Postmaster Tools** (Google) et à **SNDS / JMRP** (Microsoft) pour `<DOMAINE_ENVOI_1>` et `<IP_ENVOI_1>` | — | J-21 |
+| 5 | Publier chez le registraire : **SPF, DKIM, DMARC** de chacun des 12 domaines (le SPF d'un domaine liste son IP) | `<SELECTEUR_DKIM>` | J-21 |
+| 6 | Faire poser chez l'hébergeur le **PTR** (DNS inverse) de chaque IP (`<IP_ENVOI_1>` à `_3`) vers son nom (`<HELO_1>` à `<HELO_3>`), puis publier le A de chaque nom | `<HELO_1>` à `<HELO_3>` | J-21 |
+| 7 | S'inscrire à **Postmaster Tools** (Google) et à **SNDS / JMRP** (Microsoft) pour les 12 domaines et les 3 IP | — | J-21 |
 | 8 | Créer les **boîtes témoins** chez les fournisseurs à tester (jamais d'adresse dans le dépôt) | `<FOURNISSEUR_TEMOIN>` | J-20 |
 | 9 | Prendre la **décision juridique D11** (adresses générales, repli) : écrite, datée ; sans elle `envoi.repli_generique` reste éteint | — | avant J0 |
 | 10 | Donner le **feu vert écrit** à l'écran « Feu vert », puis poser `ENVOI_REEL_ACTIF=true` soi-même | — | J0 |
 
 Variables de l'envoi (toutes posées dans le `.env` du serveur du CRM, jamais dans le dépôt ; le modèle est `.env.example`) :
-`ENVOI_REEL_ACTIF`, `ENVOI_PLAFOND_JOUR`, `ENVOI_RELEVE_ACTIF`, `ENVOI_TEMOINS_RELEVE_ACTIF`,
-`ENVOI_PLAFOND_GLOBAL_JOUR`, `ENVOI_CLE_EMPREINTE`, `ENVOI_CLES_CODES_CAMPAGNE`, `ENVOI_CLE_CODES_CAMPAGNE_VERSION`,
+`ENVOI_REEL_ACTIF`, `ENVOI_PLAFOND_JOUR`, `ENVOI_RELEVE_ACTIF`, `ENVOI_FOURRE_TOUT_ESPACE`, `ENVOI_FOURRE_TOUT_BOITES`, `ENVOI_TEMOINS_RELEVE_ACTIF`,
+`ENVOI_PLAFOND_GLOBAL_JOUR`, `ENVOI_CHAUFFE_PLAFOND_DOMAINE_JOUR`, `ENVOI_CHAUFFE_PLAFOND_IP_JOUR`, `ENVOI_CLE_EMPREINTE`, `ENVOI_CLES_CODES_CAMPAGNE`, `ENVOI_CLE_CODES_CAMPAGNE_VERSION`,
 `ENVOI_CLE_DESINSCRIPTION`, `ENVOI_DESINSCRIPTION_VALIDITE_JOURS`, `ENVOI_DESINSCRIPTION_HOTE`,
 `ENVOI_DESINSCRIPTION_URL_APP`, `ENVOI_DESINSCRIPTION_URL_API`, `ENVOI_CONTACT_DESINSCRIPTION`, `ENVOI_K1_ACTIF`,
 `ENVOI_SERVEUR_URLS`, `ENVOI_SERVEUR_SECRETS`, `ENVOI_SERVEUR_CLE_ID`, `ENVOI_SERVEUR_CLE_IDS`,
@@ -62,17 +67,66 @@ Variables de l'envoi (toutes posées dans le `.env` du serveur du CRM, jamais da
 
 ## J-21 — IP inscrites et domaines reliés
 - Commandes : `php artisan envoi:ip-inventaire <ID_ESPACE> ajouter <IP_ENVOI_1> --flux=prospection` (`--flux=lettre` pour une IP de la lettre ; sans `--flux`, la commande refuse), puis
-  `php artisan envoi:domaine-ip <ID_ESPACE> <DOMAINE_ENVOI_1> <IP_ENVOI_1>`.
+  `php artisan envoi:domaine-ip <ID_ESPACE> <DOMAINE_ENVOI_1> <IP_ENVOI_1>`. Pour 12 domaines et 3 IP : voir « Commandes en lot ».
 - Poser `ENVOI_LISTES_IPS` (`<IP_ENVOI_1>@<ID_ESPACE>`) et `ENVOI_LISTES_NON_FIABLE_BLOQUE_APRES_MINUTES`.
 - Contrôle : chaque IP d'envoi est inscrite, chaque domaine est relié à une IP, puis
   `php artisan envoi:listes-noires:controler` ne signale aucune IP listée.
 - Retour arrière : « Tout arrêter » (`php artisan envoi:tout-arreter <ID_ESPACE>`). Ne PAS vider `ENVOI_LISTES_IPS` : une IP non déclarée n'est plus surveillée par la garde des listes noires (`GardeListes.php:12`), vider la liste ouvre la garde au lieu de la fermer.
+
+## Commandes en lot (12 domaines, 3 IP)
+À lancer depuis `backend/` sur le serveur du CRM, **après** avoir remplacé les marqueurs. Chaque commande est répétée sans variante :
+elle refuse seule un doublon ou une IP inconnue. S'arrêter à la première erreur (`set -e`), jamais « passer au suivant ».
+Les listes ci-dessous sont des exemples : les vraies valeurs ne sont que dans le terminal du serveur.
+
+```bash
+set -e
+ESPACE=<ID_ESPACE>
+IPS="<IP_ENVOI_1> <IP_ENVOI_2> <IP_ENVOI_3>"
+# Inscrire les 3 IP (prospection).
+for ip in $IPS; do php artisan envoi:ip-inventaire "$ESPACE" ajouter "$ip" --flux=prospection; done
+# Relier chaque domaine à son IP : 4 domaines par IP (paires « domaine ip »).
+while read -r domaine ip; do php artisan envoi:domaine-ip "$ESPACE" "$domaine" "$ip"; done <<'PAIRES'
+<DOMAINE_ENVOI_1> <IP_ENVOI_1>
+<DOMAINE_ENVOI_2> <IP_ENVOI_1>
+<DOMAINE_ENVOI_3> <IP_ENVOI_1>
+<DOMAINE_ENVOI_4> <IP_ENVOI_1>
+<DOMAINE_ENVOI_5> <IP_ENVOI_2>
+<DOMAINE_ENVOI_6> <IP_ENVOI_2>
+<DOMAINE_ENVOI_7> <IP_ENVOI_2>
+<DOMAINE_ENVOI_8> <IP_ENVOI_2>
+<DOMAINE_ENVOI_9> <IP_ENVOI_3>
+<DOMAINE_ENVOI_10> <IP_ENVOI_3>
+<DOMAINE_ENVOI_11> <IP_ENVOI_3>
+<DOMAINE_ENVOI_12> <IP_ENVOI_3>
+PAIRES
+```
+
+- `ENVOI_LISTES_IPS` : une entrée par IP, `<IP_ENVOI_1>@<ID_ESPACE>,<IP_ENVOI_2>@<ID_ESPACE>,<IP_ENVOI_3>@<ID_ESPACE>`.
+- `ENVOI_DNS_DOMAINES` : un objet par domaine (`selecteur`, `helo`, `ip`), les 12 entrées dans le même JSON.
+- Contrôle du lot : `php artisan envoi:controle-dns` (les 12 domaines verts) puis `php artisan envoi:listes-noires:controler`
+  (aucune des 3 IP listée). Un seul rouge : ne pas poursuivre, corriger la ligne du tableau de suivi.
+- Retour arrière du lot : `php artisan envoi:ip-inventaire <ID_ESPACE> retirer <IP_ENVOI_n>` pour une IP, après
+  « Tout arrêter » ; ne pas vider `ENVOI_LISTES_IPS` (voir plus haut).
+- Bascule du J0, en lot : après le feu vert et la pose de `ENVOI_REEL_ACTIF=true` par le fondateur, **un domaine d'abord** ;
+  les 11 autres seulement après la confirmation de réception du premier :
+
+```bash
+php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo   # premier domaine, seul
+```
+  Chaque domaine suivant (cocher le tableau de suivi entre deux) : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_n> kumo`, un à la fois.
+  Arrêt d'un domaine : même commande avec `faux`.
 
 ## J-20 — attestation du serveur réel et preuves des 22 points
 - Commande : `php artisan envoi:serveur-reel-attester <ID_ESPACE> atteste --motif="<motif de 10 à 500 caractères, sans adresse>"`,
   puis fournir les preuves des 22 points à l'écran « Feu vert ».
 - Contrôle : la liste de feu vert est complète sauf le feu vert final.
 - Retour arrière : `php artisan envoi:serveur-reel-attester <ID_ESPACE> retire` ; le feu vert reste refusé.
+
+## J-20 — boîtes fourre-tout
+- Une boîte fourre-tout par domaine d'envoi (12 au plus), relevée par la même relève IMAP que les témoins (mêmes interrupteurs, éteints par défaut).
+- Dans le `.env` du serveur uniquement : `ENVOI_FOURRE_TOUT_ESPACE` (identifiant de l'espace) et `ENVOI_FOURRE_TOUT_BOITES`
+  (JSON `{"domaine":"identifiant-de-boîte"}`). Jamais de valeur réelle dans le dépôt ; les accès IMAP restent chiffrés (`DepotAccesImap`).
+- Variables vides : aucune boîte relevée.
 
 ## J-20 — témoins
 - Commandes : `php artisan envoi:temoin-ajouter <ID_ESPACE> <FOURNISSEUR_TEMOIN>` puis
@@ -116,3 +170,24 @@ Variables de l'envoi (toutes posées dans le `.env` du serveur du CRM, jamais da
 2. Le drapeau ensuite : remettre `ENVOI_REEL_ACTIF=false`, redémarrer (`PLAN-FIN-ENVOI.md:456`).
 3. Reprise : commande locale `php artisan envoi:reprendre <ID_ESPACE>` seule (jamais par l'écran).
 - Contrôle : plus aucune injection dans le journal après l'arrêt.
+
+## Tableau de suivi (modèle à copier HORS dépôt)
+Copier ce tableau dans un fichier privé (jamais dans une PR) ; remplacer les marqueurs par les vraies valeurs **là seulement**.
+Cocher (`x`) chaque case quand le **contrôle** de l'étape est vert. Un domaine ne passe à `kumo` que si toute sa ligne est cochée.
+
+| # | Domaine | IP | SPF/DKIM/DMARC | PTR + A | Postmaster / SNDS | `domaine-ip` | `controle-dns` vert | Liste noire OK | Témoins verts | `kumo` posé |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | `<DOMAINE_ENVOI_1>` | `<IP_ENVOI_1>` | | | | | | | | |
+| 2 | `<DOMAINE_ENVOI_2>` | `<IP_ENVOI_1>` | | | | | | | | |
+| 3 | `<DOMAINE_ENVOI_3>` | `<IP_ENVOI_1>` | | | | | | | | |
+| 4 | `<DOMAINE_ENVOI_4>` | `<IP_ENVOI_1>` | | | | | | | | |
+| 5 | `<DOMAINE_ENVOI_5>` | `<IP_ENVOI_2>` | | | | | | | | |
+| 6 | `<DOMAINE_ENVOI_6>` | `<IP_ENVOI_2>` | | | | | | | | |
+| 7 | `<DOMAINE_ENVOI_7>` | `<IP_ENVOI_2>` | | | | | | | | |
+| 8 | `<DOMAINE_ENVOI_8>` | `<IP_ENVOI_2>` | | | | | | | | |
+| 9 | `<DOMAINE_ENVOI_9>` | `<IP_ENVOI_3>` | | | | | | | | |
+| 10 | `<DOMAINE_ENVOI_10>` | `<IP_ENVOI_3>` | | | | | | | | |
+| 11 | `<DOMAINE_ENVOI_11>` | `<IP_ENVOI_3>` | | | | | | | | |
+| 12 | `<DOMAINE_ENVOI_12>` | `<IP_ENVOI_3>` | | | | | | | | |
+
+Une ligne par IP, à part : `<IP_ENVOI_1>`, `<IP_ENVOI_2>`, `<IP_ENVOI_3>` — inscrite (`ip-inventaire`), dans `ENVOI_LISTES_IPS`, PTR posé, non listée.

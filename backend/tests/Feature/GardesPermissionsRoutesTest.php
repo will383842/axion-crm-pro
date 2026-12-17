@@ -13,6 +13,7 @@ use App\Models\Workspace;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Routing\Route as RouteDef;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -30,14 +31,18 @@ const V110_PUBLIQUES = [
     'POST api/v1/auth/password/reset' => 'Le jeton de réinitialisation EST la preuve.',
     // Jeton à usage unique dans l'URL.
     'GET api/v1/rgpd/export/{token}' => 'Export RGPD remis par lien à jeton, throttle + délai SQL.',
+    'GET notice-collecte' => 'Notice d information RGPD (art. 14) des personnes collectées : page publique, sans session, aucune donnée de compte.',
     'GET desinscription/{jeton}' => 'Désinscription d un destinataire, qui n a pas de compte : jeton signé.',
     'POST desinscription/{jeton}' => 'Confirmation de la même désinscription : même jeton signé.',
     // Canaux machine à machine : signature vérifiée dans le contrôleur ou le middleware.
     'POST api/internal/scraper-result' => 'Workers de collecte : HMAC (HmacSignature), secret vide = refus.',
     'POST api/internal/site-sync' => 'Site vitrine : HMAC, 503 tant que CRM_INGEST_ENABLED est faux.',
     'POST api/internal/site-sync/gdpr' => 'Volet RGPD du même canal : même HMAC, même drapeau.',
+    'POST api/internal/ne-pas-demarcher' => 'Liste des entreprises à ne pas démarcher (SIREN/SIRET seulement) : même HMAC que site-sync, drapeau CRM_NE_PAS_DEMARCHER_ENABLED fermé par défaut (503).',
     'POST api/internal/email/zeptomail' => 'Webhook de rebonds : jeton partagé, 503 sans MAIL_WEBHOOK_TOKEN.',
     'POST api/internal/partners/v1/ping' => 'Canal partenaires : VerificateurCanalPartners, fermé par défaut.',
+    'POST api/internal/collecte/v1/tirer' => 'Canal collecte/v1 (exécuteur) : VerificateurCanalCollecte, HMAC + nonce, fermé par défaut.',
+    'POST api/internal/collecte/v1/resultat' => 'Même canal collecte/v1 : même signature, même drapeau.',
     'POST api/internal/partners/v1/reseau-apporteur-synchro' => 'Canal partenaires : VerificateurCanalPartners (HMAC, anti-rejeu), drapeau fermé par défaut (503).',
     'POST api/internal/partners/v1/reseau-enrichissement-contact' => 'Canal partenaires (MC-03) : VerificateurCanalPartners, drapeau fermé = 503.',
     'POST api/internal/partners/v1/reseau-apporteur-declaration' => 'Canal partenaires (V3-06) : VerificateurCanalPartners, drapeau fermé = 503.',
@@ -211,4 +216,45 @@ test('V1-10 — TÉMOIN : un compte LECTURE SEULE lit toujours les entreprises',
 
     // Les quatre rôles semés portent `companies.view` : la garde ne ferme rien aux rôles réels.
     $this->actingAs(v110Membre('viewer'))->getJson('/api/v1/companies')->assertOk();
+});
+
+// ---------------------------------------------------------------------------
+// Recette assistée par Claude : dépense, droit DÉDIÉ `scraping.assist` (propriétaire seul).
+// ---------------------------------------------------------------------------
+
+test('V1-10 — la recette assistée (dépense Claude) porte la permission dédiée scraping.assist, pas scraping.config', function () {
+    $route = collect(Route::getRoutes()->getRoutes())
+        ->first(fn (RouteDef $r) => $r->uri() === 'api/v1/collecte/sites/{site}/recette-assistee' && in_array('POST', $r->methods(), true));
+
+    expect($route)->not->toBeNull();
+    $mw = $route->gatherMiddleware();
+    expect($mw)->toContain('permission:scraping.assist')->not->toContain('permission:scraping.config');
+});
+
+test('V1-10 — la recette assistée : l’administrateur et l’opérateur reçoivent 403, le propriétaire passe la garde', function () {
+    $this->seed(PermissionsAndRolesSeeder::class);
+    $site = (string) Str::uuid();
+
+    foreach (['admin', 'operator', 'viewer'] as $role) {
+        $this->actingAs(v110Membre($role))->postJson("/api/v1/collecte/sites/{$site}/recette-assistee", ['url' => 'https://exemple.test/a'])
+            ->assertForbidden();
+    }
+
+    // Le propriétaire passe la garde : site inconnu = 404 (et non 403).
+    $this->actingAs(v110Membre('owner'))->postJson("/api/v1/collecte/sites/{$site}/recette-assistee", ['url' => 'https://exemple.test/a'])
+        ->assertNotFound();
+});
+
+test('V1-10 — la migration scraping.assist est rejouable et ne donne le droit qu’au propriétaire', function () {
+    $this->seed(PermissionsAndRolesSeeder::class);
+    $migration = require database_path('migrations/2026_12_17_120100_permission_scraping_assist.php');
+    $migration->up();
+    $migration->up();
+
+    $roles = DB::table('role_has_permissions as rp')
+        ->join('permissions as p', 'p.id', '=', 'rp.permission_id')
+        ->join('roles as r', 'r.id', '=', 'rp.role_id')
+        ->where('p.name', 'scraping.assist')->orderBy('r.name')->pluck('r.name')->all();
+
+    expect($roles)->toBe(['owner']);
 });

@@ -1,3 +1,5 @@
+> ⚠️ **PÉRIMÉ — voir le plan courant.** Ce document n'est plus tenu à jour ; il ne décrit pas l'état actuel du dépôt. Le plan courant se lit dans le code, les workflows et les gardes de non-régression.
+
 # TODO — Axion CRM Pro
 
 > **Ce fichier n'est pas la source de vérité du dépôt.** Il n'en a aucune, et
@@ -110,8 +112,8 @@ par une garde à ce jour.
 | Fichier | Ce qu'il prétend | Ce qui est |
 |---|---|---|
 | `_REPORTS/PROGRESS.md` | S2 « en cours », S3 à S12 « pending » | Le produit sert en production depuis le 17 mai |
-| `_AUDIT/TODO-AXION-CRM-PRO.md` | Second fichier TODO, arrêté au 2026-05-18 | Deux listes de tâches concurrentes, aucune à jour |
-| `_PROMPTS/PROMPT_AUTOPILOT_SPRINT_1_TO_12.md` | Plan de sprints à dérouler | Les sprints sont derrière nous |
+| `_ARCHIVE/_AUDIT/TODO-AXION-CRM-PRO.md` | Second fichier TODO, arrêté au 2026-05-18 | Deux listes de tâches concurrentes, aucune à jour |
+| `_ARCHIVE/_PROMPTS/PROMPT_AUTOPILOT_SPRINT_1_TO_12.md` | Plan de sprints à dérouler | Les sprints sont derrière nous |
 | `poc/SYNTHESIS.md` | « 1 / 5 POCs validés », décision d'avant-projet | Les quatre POCs restants n'ont jamais été rejoués, et le produit s'est construit sans eux |
 
 ⚠️ `backend/config/crm.php` renvoie en tête à un ordre de mission situé sous

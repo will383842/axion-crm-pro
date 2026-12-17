@@ -1,0 +1,3 @@
+{
+    "commerciaux_collectes_classement.auto_regles": "hors-portee: noms des règles de classement appliquées (recette, naf, mots, qualite_mots, cible_mots), jamais une valeur de personne"
+}

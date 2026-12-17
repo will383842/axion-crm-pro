@@ -389,7 +389,8 @@ class ImportMediaPressKit extends Command
             str_contains($h, 'télévision') || str_contains($h, 'tv') => 'tv',
             str_contains($h, 'radio') => 'radio',
             str_contains($h, 'blog') => 'blog',
-            str_contains($h, 'podcast') || str_contains($h, 'youtube')
+            str_contains($h, 'podcast') => 'podcast',
+            str_contains($h, 'youtube')
                 || str_contains($h, 'newsletter') || str_contains($h, 'pure player')
                 || str_contains($h, 'web') => 'portail_web',
             str_contains($h, 'magazine') => 'presse_revue',

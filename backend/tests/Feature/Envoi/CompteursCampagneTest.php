@@ -341,6 +341,6 @@ test('L6-A préparation : etat, motif, inscrits, membres ; exclus_preparation = 
         [$c, $s] = cptCampagne($ws);
         DB::table('envoi_campagnes_materialisations')->insert(['campagne_id' => $c, 'workspace_id' => $ws, 'sequence_id' => $s, 'compteurs' => json_encode(['membres' => 10, 'retenus' => 7, 'inscrits' => 5])]);
         $r = cptPour($mode, $ws, $c);
-        expect($r['preparation'])->toBe(['etat' => 'en_cours', 'motif' => null, 'inscrits' => 5, 'membres' => 10], $mode)->and($r['exclus_preparation'])->toBe(3, $mode);
+        expect($r['preparation'])->toBe(['etat' => 'en_cours', 'motif' => null, 'inscrits' => 5, 'membres' => 10, 'repli' => ['retenus' => 0, 'ecartes_plafond' => 0]], $mode)->and($r['exclus_preparation'])->toBe(3, $mode);
     }
 });

@@ -26,6 +26,8 @@ export interface DrapeauxMenu {
   envoi: boolean;
   /** « Apporteurs (réseau) » : reste fermé tant que V2-31 n'est pas en ligne. */
   apporteurs_reseau: boolean;
+  /** « Médias » à onglets (V2-58) : fermé par défaut, l'ancien écran reste en place. */
+  medias_ecrans: boolean;
 }
 
 export const DRAPEAUX_FERMES: DrapeauxMenu = {
@@ -35,6 +37,7 @@ export const DRAPEAUX_FERMES: DrapeauxMenu = {
   linkedin: false,
   envoi: false,
   apporteurs_reseau: false,
+  medias_ecrans: false,
 };
 
 export interface SectionRegistre {
@@ -107,15 +110,19 @@ export const ENTREES_REGISTRE: EntreeRegistre[] = [
   // L’écran /apporteurs n’existe pas encore (V2) : le drapeau reste fermé, aucun lien vers une page absente.
   { section: 'ma-base', to: '/apporteurs', label: 'Apporteurs sous contrat', ordre: 6, icone: 'apporteurs', drapeaux: ['apporteurs_reseau'] },
 
-  { section: 'presse', to: '/media', label: 'Médias', ordre: 1, icone: 'medias', permission: 'companies.view' },
+  { section: 'presse', to: '/media', label: 'Médias', ordre: 1, icone: 'medias', sauf: 'medias_ecrans', permission: 'companies.view' },
+  { section: 'presse', to: '/medias', label: 'Médias', ordre: 1, icone: 'medias', drapeaux: ['medias_ecrans'], permission: 'companies.view' },
   { section: 'presse', to: '/journalists', label: 'Journalistes', ordre: 2, icone: 'journalistes', permission: 'companies.view' },
   { section: 'presse', to: '/presse/envois', label: 'Envois et retombées', ordre: 3, icone: 'envois', permission: 'companies.view' },
   { section: 'presse', to: '/federations', label: 'Fédérations et ordres', ordre: 4, icone: 'federations', permission: 'companies.view' },
   { section: 'presse', to: '/evenements', label: 'Événements', ordre: 5, icone: 'evenements', permission: 'companies.view' },
 
   { section: 'collecte', to: '/collectes', label: 'Collectes d’entreprises', ordre: 1, icone: 'collectes', dataTour: 'nav-campaigns', permission: 'companies.view', frequente: true, synonymes: ['import', 'scraping'] },
-  { section: 'collecte', to: '/coverage', label: 'Carte de France', ordre: 2, icone: 'carte', permission: 'companies.view' },
-  { section: 'collecte', to: '/scraper-runs', label: 'Passages', ordre: 3, icone: 'passages', permission: 'companies.view' },
+  // V1-32/34 : « Vue d’ensemble » lit /collecte/* (droit « scraping.run ») ; « Passages » (ex-/scraper-runs, qui redirige) garde « companies.view ».
+  { section: 'collecte', to: '/collecte', label: 'Vue d’ensemble', ordre: 2, icone: 'vue-ensemble', permission: 'scraping.run' },
+  { section: 'collecte', to: '/collecte/sites', label: 'Sites de commerciaux', ordre: 3, icone: 'sites', permission: 'companies.view' },
+  { section: 'collecte', to: '/collecte/passages', label: 'Passages', ordre: 4, icone: 'passages', permission: 'companies.view' },
+  { section: 'collecte', to: '/coverage', label: 'Carte de France', ordre: 5, icone: 'carte', permission: 'companies.view' },
 
   { section: 'ciblage', to: '/audiences', label: 'Segments', ordre: 1, icone: 'segments', permission: 'companies.view' },
   { section: 'ciblage', to: '/listes', label: 'Listes', ordre: 2, icone: 'listes', permission: 'companies.view' },

@@ -433,21 +433,102 @@ final class DepotChauffe
      * Applique UN événement de retour, une seule fois (clé = identifiant de l'événement, dans le journal) :
      * vrai si le compteur a été incrémenté, faux si l'événement était déjà compté.
      */
-    public function compterRetour(string $ws, string $idEvenement, string $colonne, DateTimeImmutable $jour, string $fournisseur): bool
+    public function compterRetour(string $ws, string $idEvenement, string $colonne, DateTimeImmutable $jour, string $fournisseur, ?string $domaine = null): bool
     {
-        return WorkspaceContext::run($ws, fn (): bool => DB::transaction(function () use ($ws, $idEvenement, $colonne, $jour, $fournisseur): bool {
+        return WorkspaceContext::run($ws, fn (): bool => DB::transaction(function () use ($ws, $idEvenement, $colonne, $jour, $fournisseur, $domaine): bool {
             $nouveau = DB::affectingStatement(
                 "INSERT INTO envoi_journal_commandes (workspace_id, commande, auteur, details, jour, cle_idempotence)
                  VALUES (?, 'retour_applique', 'retours', ?, ?, ?)
                  ON CONFLICT (workspace_id, cle_idempotence) WHERE commande = 'retour_applique' AND cle_idempotence IS NOT NULL DO NOTHING",
-                [$ws, json_encode(['colonne' => $colonne], JSON_THROW_ON_ERROR), $jour->format('Y-m-d'), $idEvenement],
+                [$ws, json_encode(array_filter(['colonne' => $colonne, 'domaine' => $domaine], 'is_string'), JSON_THROW_ON_ERROR), $jour->format('Y-m-d'), $idEvenement],
             );
-            if ($nouveau > 0) {
+            // Les signaux B2B (refus 5.7.x, STOP) ne vivent que dans le journal (par domaine) : aucun compteur global neuf.
+            if ($nouveau > 0 && in_array($colonne, ['rebonds_durs', 'plaintes', 'reponses'], true)) {
                 $this->incrementer($ws, self::BOITE_RETOURS, $jour, $fournisseur, $colonne);
             }
 
             return $nouveau > 0;
         }));
+    }
+
+    /** Domaine d'envoi d'une injection, d'après sa réservation (journal) : null si inconnue (le signal reste alors global seulement). */
+    public function domaineDeLInjection(string $ws, string $idInjection): ?string
+    {
+        $d = WorkspaceContext::run($ws, fn () => DB::table('envoi_journal_commandes as c')
+            ->join('envoi_journal_commandes as r', fn ($j) => $j->on('r.workspace_id', '=', 'c.workspace_id')->on('r.cle_idempotence', '=', 'c.cle_idempotence'))
+            ->where('c.workspace_id', $ws)->where('c.commande', 'injection_issue')->where('r.commande', 'injection')
+            ->whereRaw("c.details::jsonb->>'id_injection' = ?", [$idInjection])
+            ->selectRaw("r.details::jsonb->>'domaine' as domaine")->value('domaine'));
+
+        return is_string($d) && $d !== '' ? $d : null;
+    }
+
+    /**
+     * Mesures d'UN domaine d'envoi pour les freins par domaine : envois et signaux sur 7 jours glissants se terminant à $jour.
+     *
+     * @return array{envoyes7j: int, plaintes7j: int, rebonds7j: int, rebondsJour: int, refus57x24h: int, stop7j: int, temoin: bool}
+     */
+    public function mesuresDomaine(string $ws, string $domaine, DateTimeImmutable $jour): array
+    {
+        return WorkspaceContext::run($ws, function () use ($ws, $domaine, $jour): array {
+            $debut = $this->debutFenetre($jour)->format('Y-m-d');
+            $fin = $jour->format('Y-m-d');
+            $envoyes = (int) $this->lignesDomaineParBoite($ws)->whereBetween('c.jour', [$debut, $fin])
+                ->whereRaw("split_part(lower(b.adresse), '@', 2) = ?", [strtolower($domaine)])->sum('c.envoyes');
+            $signal = fn (string $colonne, string $de, string $a): int => (int) DB::table('envoi_journal_commandes')
+                ->where('workspace_id', $ws)->where('commande', 'retour_applique')->whereBetween('jour', [$de, $a])
+                ->whereRaw("details::jsonb->>'colonne' = ?", [$colonne])->whereRaw("lower(details::jsonb->>'domaine') = ?", [strtolower($domaine)])->count();
+
+            return [
+                'envoyes7j' => $envoyes, 'plaintes7j' => $signal('plaintes', $debut, $fin), 'rebonds7j' => $signal('rebonds_durs', $debut, $fin),
+                'rebondsJour' => $signal('rebonds_durs', $fin, $fin), 'refus57x24h' => $signal('refus_5_7x', $fin, $fin), 'stop7j' => $signal('stop', $debut, $fin),
+                'temoin' => false,
+            ];
+        });
+    }
+
+    /** Motif de la pause de ce domaine, ou null s'il n'est pas en pause (la dernière ligne gagne : pause_domaine / pause_domaine_levee). */
+    public function domaineEnPause(string $ws, string $domaine): ?string
+    {
+        $l = WorkspaceContext::run($ws, fn () => DB::table('envoi_journal_commandes')->where('workspace_id', $ws)
+            ->whereIn('commande', ['pause_domaine', 'pause_domaine_levee'])->whereRaw("lower(details::jsonb->>'domaine') = ?", [strtolower($domaine)])
+            ->orderByDesc('id')->first(['commande', 'details']));
+
+        return $l !== null && $l->commande === 'pause_domaine' ? (string) (json_decode((string) $l->details, true)['motif'] ?? 'pause') : null;
+    }
+
+    /**
+     * Met CE domaine seul en pause (journal d'abord : c'est lui qui bloque l'envoi, même hors pool), puis le sort du tour du pool
+     * s'il en est membre. Vrai si la pause est neuve. Jamais de levée automatique : {@see self::leverPauseDomaine()}.
+     */
+    public function pauseDomaine(string $ws, string $domaine, string $motif, string $auteur, DateTimeImmutable $jour): bool
+    {
+        if ($this->domaineEnPause($ws, $domaine) !== null) {
+            return false;
+        }
+
+        return WorkspaceContext::run($ws, function () use ($ws, $domaine, $motif, $auteur, $jour): bool {
+            DB::transaction(function () use ($ws, $domaine, $motif, $auteur, $jour): void {
+                DB::table('envoi_journal_commandes')->insert(['workspace_id' => $ws, 'commande' => 'pause_domaine', 'auteur' => $auteur,
+                    'details' => json_encode(['domaine' => strtolower($domaine), 'motif' => $motif], JSON_THROW_ON_ERROR), 'jour' => $jour->format('Y-m-d')]);
+                DB::table('envoi_pool_membres')->where('workspace_id', $ws)->where('type', 'domaine')->where('domaine_nom', strtolower($domaine))
+                    ->where('etat', 'actif')->update(['etat' => 'pause']);
+            });
+
+            return true;
+        });
+    }
+
+    /** Levée HUMAINE d'une pause de domaine (le pool n'est pas rouvert ici : décision à part). */
+    public function leverPauseDomaine(string $ws, string $domaine, string $par, DateTimeImmutable $jour): bool
+    {
+        if ($this->domaineEnPause($ws, $domaine) === null) {
+            return false;
+        }
+        WorkspaceContext::run($ws, fn () => DB::table('envoi_journal_commandes')->insert(['workspace_id' => $ws, 'commande' => 'pause_domaine_levee', 'auteur' => $par,
+            'details' => json_encode(['domaine' => strtolower($domaine)], JSON_THROW_ON_ERROR), 'jour' => $jour->format('Y-m-d')]));
+
+        return true;
     }
 
     /**

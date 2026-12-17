@@ -242,6 +242,8 @@ return [
         'sortant_secrets' => env('CRM_PARTNERS_SORTANT_SECRETS', ''),
         'api3_tokens' => env('CRM_PARTNERS_API3_TOKENS', ''),
         'kid_essai' => env('CRM_PARTNERS_KID_ESSAI', ''),
+        // V2-21 : réception des apporteurs sous contrat. Fermé par défaut (503).
+        'reseau_apporteur_synchro' => env('CRM_PARTNERS_RESEAU_APPORTEUR_SYNCHRO', false),
     ],
 
     /*
@@ -454,6 +456,9 @@ return [
 
     'outbound' => [
         'site_webhook_url' => env('SITE_CRM_WEBHOOK_URL', ''),
+        // V2-29 : destination du SEUL type `reseau_apporteur_changed` (abonnement à la lettre réseau).
+        // Vide = refus tracé (la ligne reste en attente, rien ne part).
+        'reseau_webhook_url' => env('SITE_CRM_RESEAU_WEBHOOK_URL', ''),
         'max_attempts' => (int) env('CRM_OUTBOUND_MAX_ATTEMPTS', 8),
         'timeout_seconds' => (int) env('CRM_OUTBOUND_TIMEOUT', 10),
         'batch_size' => (int) env('CRM_OUTBOUND_BATCH', 100),

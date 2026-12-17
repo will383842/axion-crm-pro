@@ -52,7 +52,7 @@ final class SemeurTablesScopees
      *
      * @var list<string>
      */
-    public const APPEND_SEUL_AVEC_FK = ['envoi_injections_smtp', 'envoi_boites', 'envoi_oppositions', 'envoi_liens_desinscription', 'envoi_evenements', 'envoi_rattachements', 'envoi_reponses', 'envoi_reponses_classements', 'envoi_echecs_releve', 'envoi_messages_envoyes', 'envoi_chauffe_jours', 'envoi_pauses', 'envoi_inscriptions_evenements', 'envoi_feu_vert_preuves', 'envoi_temoins_journees', 'envoi_campagnes', 'envoi_campagnes_journal', 'envoi_campagne_codes', 'envoi_modeles', 'envoi_modele_versions', 'envoi_reputation_constats', 'envoi_temoins_acces', 'envoi_oppositions_registre', 'envoi_oppositions_linkedin', 'pl_prospects', 'pl_journal', 'pl_plafonds', 'pl_arret', 'collecte_sites', 'collecte_recettes', 'collecte_sites_journal', 'collecte_passages', 'collecte_travaux', 'envoi_regles_alerte', 'envoi_alertes_reglees', 'envoi_identite_versions', 'envoi_tentatives', 'envoi_domaines_rappels_dmarc', 'envoi_sequences_gestes', 'envoi_essais_blanc', 'envoi_feu_vert_decisions', 'envoi_injections_locales', 'envoi_oppositions_imports', 'envoi_campagnes_materialisations', 'envoi_boites_acces_imap', 'envoi_retraits_demandes', 'envoi_kumo_injections', 'envoi_kumo_etat', 'envoi_kumo_5xx', 'envoi_ips',
+    public const APPEND_SEUL_AVEC_FK = ['envoi_injections_smtp', 'envoi_boites', 'envoi_oppositions', 'envoi_liens_desinscription', 'envoi_evenements', 'envoi_rattachements', 'envoi_reponses', 'envoi_reponses_classements', 'envoi_echecs_releve', 'envoi_messages_envoyes', 'envoi_chauffe_jours', 'envoi_pauses', 'envoi_inscriptions_evenements', 'envoi_feu_vert_preuves', 'envoi_temoins_journees', 'envoi_campagnes', 'envoi_campagnes_journal', 'envoi_campagne_codes', 'envoi_modeles', 'envoi_modele_versions', 'envoi_reputation_constats', 'envoi_temoins_acces', 'envoi_oppositions_registre', 'envoi_oppositions_linkedin', 'pl_prospects', 'pl_journal', 'pl_plafonds', 'pl_arret', 'collecte_sites', 'collecte_recettes', 'collecte_sites_journal', 'collecte_passages', 'collecte_travaux', 'commerciaux_collectes', 'commerciaux_collectes_sources', 'commerciaux_collectes_oppositions', 'commerciaux_collectes_oppositions_canaux', 'commerciaux_collectes_bases', 'commerciaux_collectes_historique', 'reseau_apporteurs', 'envoi_regles_alerte', 'envoi_alertes_reglees', 'envoi_identite_versions', 'envoi_tentatives', 'envoi_domaines_rappels_dmarc', 'envoi_sequences_gestes', 'envoi_essais_blanc', 'envoi_feu_vert_decisions', 'envoi_injections_locales', 'envoi_oppositions_imports', 'envoi_campagnes_materialisations', 'envoi_boites_acces_imap', 'envoi_retraits_demandes', 'envoi_kumo_injections', 'envoi_kumo_etat', 'envoi_kumo_5xx', 'envoi_ips', 'envoi_pools', 'envoi_pool_membres', 'envoi_affectations',
         'envoi_attestations_serveur_reel',
         'envoi_boites_codes_ajout',
     ];
@@ -234,8 +234,18 @@ final class SemeurTablesScopees
         'collecte_recettes',
         // V1-40 : journal par site des réglages (ajout seul + FK composite vers `collecte_sites`) : APPEND_SEUL_AVEC_FK.
         'collecte_sites_journal',
+        // V2-20 : apporteurs sous contrat (jamais supprimés, FK workspaces) : APPEND_SEUL_AVEC_FK.
+        'reseau_apporteurs',
         // V1-20 : journal commun des collectes, jamais purgé (ajout seul + FK workspaces) : APPEND_SEUL_AVEC_FK.
         'collecte_passages',
+        // V2-01 : commerciaux collectés (FK site) puis leurs sources (FK commercial, site, passage) : APPEND_SEUL_AVEC_FK (DELETE gardé).
+        'commerciaux_collectes',
+        'commerciaux_collectes_sources',
+        // V2-01 : registre d'opposition (empreintes sha256, ajout seul, sans FK) : APPEND_SEUL_AVEC_FK.
+        'commerciaux_collectes_oppositions',
+        // V2-47/48 : oppositions et bases légales par canal (FK commercial), ajout seul : APPEND_SEUL_AVEC_FK.
+        'commerciaux_collectes_oppositions_canaux',
+        'commerciaux_collectes_bases', 'commerciaux_collectes_historique',
         // Envoi R17 : constats de réputation (ajout seul + FK workspaces) : APPEND_SEUL_AVEC_FK.
         'envoi_reputation_constats',
         // Envoi R08 : campagnes (parent) puis journal et codes (FK composite) : APPEND_SEUL_AVEC_FK.
@@ -271,6 +281,10 @@ final class SemeurTablesScopees
         'envoi_boites_acces_imap',
         // FINI-M0B : codes d'ajout de boîte (ajout seul + FK workspaces et users : APPEND_SEUL_AVEC_FK).
         'envoi_boites_codes_ajout',
+        // ENV-POOL-A : pool d'envoi (ajout seul + FK workspaces) ; APRÈS envoi_ips, envoi_domaines, envoi_boites et envoi_inscriptions.
+        'envoi_pools',
+        'envoi_pool_membres',
+        'envoi_affectations',
         'envoi_injections_smtp',
         'envoi_controles_dns',
         // Envoi P0 L6 : retours IMAP (ajout seul + FK workspaces : APPEND_SEUL_AVEC_FK) et curseurs.
@@ -1007,11 +1021,49 @@ final class SemeurTablesScopees
             'apres' => '4000',
             'par' => $user,
         ]);
+        $idPassageCollecte = (string) Str::uuid();
+        $inserer('reseau_apporteurs', [
+            'reference_externe' => 'zz-ref-' . $marque,
+            'type' => 'societe',
+        ]);
         $inserer('collecte_passages', [
-            'id' => (string) Str::uuid(),
+            'id' => $idPassageCollecte,
             'systeme' => 'sites',
             'mode' => 'essai',
             'declencheur' => 'commande',
+        ]);
+        $idCommercialCollecte = (string) Str::uuid();
+        $inserer('commerciaux_collectes', [
+            'id' => $idCommercialCollecte,
+            'site_id' => $idSiteCollecte,
+            'url' => 'https://zz-' . $marque . '.exemple.test/agent',
+            'moteur' => 'http',
+        ]);
+        $inserer('commerciaux_collectes_oppositions', [
+            'nature' => 'url',
+            'empreinte' => hash('sha256', 'zz-' . $marque),
+        ]);
+        $inserer('commerciaux_collectes_historique', [
+            'commercial_id' => $idCommercialCollecte,
+            'champ' => 'nom',
+            'valeur' => 'zz-' . $marque,
+        ]);
+        $inserer('commerciaux_collectes_sources', [
+            'id' => (string) Str::uuid(),
+            'commercial_id' => $idCommercialCollecte,
+            'site_id' => $idSiteCollecte,
+            'url' => 'https://zz-' . $marque . '.exemple.test/agent',
+            'passage_id' => $idPassageCollecte,
+        ]);
+        $inserer('commerciaux_collectes_oppositions_canaux', [
+            'commercial_id' => $idCommercialCollecte,
+            'canal' => 'sms',
+            'source' => 'zz',
+        ]);
+        $inserer('commerciaux_collectes_bases', [
+            'commercial_id' => $idCommercialCollecte,
+            'canal' => 'email',
+            'base_legale' => 'interet_legitime_b2b',
         ]);
         $inserer('pl_plafonds', [
             'expediteur_user_id' => $user,
@@ -1118,6 +1170,25 @@ final class SemeurTablesScopees
             'empreinte' => 'zz',
             'demande_empreinte' => 'zz',
             'expire_le' => '2099-01-01 00:00:00+00',
+        ]);
+        $poolId = (string) Str::uuid();
+        $poolIpId = (string) Str::uuid();
+        $inserer('envoi_ips', ['id' => $poolIpId, 'ref' => '192.0.2.2', 'flux' => 'prospection', 'auteur' => 'zz']);
+        $inserer('envoi_pools', ['id' => $poolId, 'nom' => 'zz-pool', 'flux' => 'prospection', 'auteur' => 'zz']);
+        // Triplet cohérent (triggers ENV-POOL-A) : domaine et IP du flux du pool, boîte @domaine, tous trois membres.
+        $poolDomaine = 'zz-pool.example.invalid';
+        $poolBoiteId = (string) Str::uuid();
+        $inserer('envoi_domaines', ['nom' => $poolDomaine, 'achete_le' => '2026-01-01', 'flux' => 'prospection']);
+        $inserer('envoi_boites', [
+            'id' => $poolBoiteId, 'adresse' => 'zz-' . $marque . '@' . $poolDomaine, 'hote' => 'smtp.exemple.test', 'port' => 587,
+            'chiffrement' => 'starttls', 'identifiants_chiffres' => 'zz-chiffre',
+        ]);
+        $inserer('envoi_pool_membres', ['id' => (string) Str::uuid(), 'pool_id' => $poolId, 'type' => 'ip', 'ip_id' => $poolIpId, 'auteur' => 'zz']);
+        $inserer('envoi_pool_membres', ['id' => (string) Str::uuid(), 'pool_id' => $poolId, 'type' => 'domaine', 'domaine_nom' => $poolDomaine, 'auteur' => 'zz']);
+        $inserer('envoi_pool_membres', ['id' => (string) Str::uuid(), 'pool_id' => $poolId, 'type' => 'boite', 'boite_id' => $poolBoiteId, 'auteur' => 'zz']);
+        $inserer('envoi_affectations', [
+            'id' => (string) Str::uuid(), 'inscription_id' => $inscription, 'pool_id' => $poolId, 'ip_id' => $poolIpId,
+            'domaine_nom' => $poolDomaine, 'boite_id' => $poolBoiteId, 'auteur' => 'zz',
         ]);
         $idInjection = (string) Str::uuid();
         $inserer('envoi_injections_smtp', [

@@ -109,6 +109,7 @@ export const ENTREES_REGISTRE: EntreeRegistre[] = [
   { section: 'ma-base', to: '/console/vivier', label: 'Candidats', ordre: 5, icone: 'candidats', drapeaux: ['console_v2', 'vivier'], permission: 'companies.view' },
   // V2-31 : l’écran /apporteurs existe (lecture seule) ; le drapeau suit la console v2 (fermé par défaut).
   { section: 'ma-base', to: '/apporteurs', label: 'Apporteurs sous contrat', ordre: 6, icone: 'apporteurs', drapeaux: ['apporteurs_reseau'] },
+  { section: 'ma-base', to: '/prospects-apporteurs', label: 'Prospects apporteurs d’affaires', ordre: 7, icone: 'prospects-apporteurs', permission: 'companies.view', synonymes: ['commerciaux', 'collecte'] },
 
   { section: 'presse', to: '/media', label: 'Médias', ordre: 1, icone: 'medias', sauf: 'medias_ecrans', permission: 'companies.view' },
   { section: 'presse', to: '/medias', label: 'Médias', ordre: 1, icone: 'medias', drapeaux: ['medias_ecrans'], permission: 'companies.view' },

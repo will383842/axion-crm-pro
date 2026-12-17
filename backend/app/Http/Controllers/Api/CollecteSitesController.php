@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Crm\Collecte\ReglagesSite;
+use App\Jobs\EssaiRecetteJob;
 use App\Services\Audit\AuditHashChain;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -38,11 +39,18 @@ class CollecteSitesController extends ApiController
         if (! $r->boolean('archives')) {
             $q->where('statut', '<>', 'archive');
         }
+        $recherche = trim((string) $r->query('q', ''));
+        if ($recherche !== '') {
+            // Les jokers du LIKE sont du texte ordinaire (échappés), la casse et les accents de `nom` ne comptent pas.
+            $motif = '%' . str_replace(['!', '%', '_'], ['!!', '!%', '!_'], mb_substr($recherche, 0, 100)) . '%';
+            $q->where(fn ($w) => $w->whereRaw("domaine::text ILIKE ? ESCAPE '!'", [$motif])->orWhereRaw("unaccent(coalesce(nom, '')) ILIKE unaccent(?) ESCAPE '!'", [$motif]));
+        }
+        $total = (clone $q)->count();
         [$limite, $page] = $this->pagination($r);
         $sites = $q->orderBy('domaine')->offset(($page - 1) * $limite)->limit($limite)
             ->get(['id', 'domaine', 'nom', 'reseau', 'statut', 'cree_le', 'modifie_le']);
 
-        return response()->json(['data' => $sites, 'page' => $page, 'limite' => $limite]);
+        return response()->json(['data' => $sites, 'page' => $page, 'limite' => $limite, 'total' => $total]);
     }
 
     public function show(string $site): JsonResponse
@@ -171,6 +179,9 @@ class CollecteSitesController extends ApiController
                 'status' => 202,
                 'payload_hash' => hash('sha256', json_encode(['site' => $site, 'passage' => $id, 'mode' => 'essai'], JSON_THROW_ON_ERROR)),
             ]);
+
+            // L'essai part APRÈS le commit : jamais avant que le passage et l'audit soient écrits.
+            dispatch((new EssaiRecetteJob($site, null, $id))->pourEspace($espace)->afterCommit());
 
             return response()->json(['data' => ['id' => $id, 'mode' => 'essai', 'issue' => 'en_cours']], 202);
         });

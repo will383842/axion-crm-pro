@@ -182,6 +182,10 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_14_000200_collecte_sites_recettes.php',
     // Filet modifié : pourquoi — V2-01 : commerciaux collectés (suppression seulement par fusion de doublons, gardée en base) et sources en ajout seul ; les retirer effacerait des commerciaux et leurs pages ; down() inerte, up() rejouable.
     '2026_12_16_000200_commerciaux_collectes.php',
+    // Filet modifié : pourquoi — V2-10 : portée « telephone » du registre d'opposition (contraintes élargies, ajout seul intact) ; le retirer rejetterait des oppositions déjà inscrites ; down() inerte, up() rejouable.
+    '2026_12_17_040100_envoi_oppositions_registre_telephone.php',
+    // Filet modifié : pourquoi — V2-46/47/48 : canaux, oppositions et bases légales par canal des commerciaux collectés (ajout seul) ; les retirer effacerait des oppositions ; down() inerte, up() rejouable.
+    '2026_12_17_040200_commerciaux_collectes_canaux.php',
     // Filet modifié : pourquoi — V1-40 : journal par site des réglages (UPDATE/DELETE/TRUNCATE refusés) ; le retirer effacerait l'historique des réglages ; down() inerte, up() rejouable.
     '2026_12_16_000100_collecte_sites_journal.php',
     // Filet modifié : pourquoi — V2-20 : espace « reseau-apporteurs » et table des apporteurs sous contrat (jamais supprimés : DELETE/TRUNCATE refusés) ; les retirer effacerait des apporteurs ; down() inerte, up() rejouable.
@@ -198,6 +202,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_07_000140_envoi_boites_codes_ajout.php',
     // Filet modifié : pourquoi — FINI-M0A : inventaire des IP d'envoi, AJOUT SEUL (table, déclencheurs, droits) ; la retirer effacerait l'inventaire ; down() inerte, up() rejouable.
     '2026_12_07_000100_envoi_ips.php',
+    // Filet modifié : pourquoi — ENV-POOL-A : pools, membres et affectations d'envoi, AJOUT SEUL (tables, déclencheurs, droits) ; les retirer effacerait les affectations de fils ; down() inerte, up() rejouable.
+    '2026_12_17_000100_envoi_pools.php',
     // Filet modifié : pourquoi — FINI-M0A : rattachement domaine → IP (colonne nullable, FK NOT VALID, fonction), AJOUT SEUL ; le retirer effacerait les rattachements posés ; down() inerte, up() rejouable.
     '2026_12_07_000110_envoi_domaines_ip.php',
     // Filet modifié : pourquoi — envoi L0a : colonne repli_generique, CHECK une étape et gardes, AJOUTS SEULS ; il n'y a aucune donnée à défaire et les retirer rouvrirait le repli sans garde ; down() inerte, up() rejouable.
@@ -216,6 +222,8 @@ const NR17_RETOUR_INERTE_VOULU = [
  */
 const NR17_RETOUR_REFUSE_SI_DONNEES = [
     '2026_12_13_000100_depenses_claude_jour.php',
+    // Filet modifié : pourquoi — V2-29 : la liste de types de crm_outbound_events est élargie (ajout seul) ; le retour repose l'ancienne liste, mais REFUSE dès qu'une ligne `reseau_apporteur_changed` existe (jamais d'effacement).
+    '2026_12_17_060200_crm_outbound_type_reseau_apporteur.php',
 ];
 
 /** @return list<string> noms de fichiers (sans dossier), triés */

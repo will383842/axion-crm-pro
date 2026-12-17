@@ -50,6 +50,7 @@ interface LigneIp { id: string; serveur_id: string; adresse: string; flux: FluxE
 interface LigneReglages extends ReglagesBoite { id: string }
 interface LigneExpiration { id: string; le: string }
 interface LigneRecul { id: string; jour: string }
+interface LignePause { id: string }
 interface LigneChauffeIp { id: string; chauffe: NonNullable<Domaine['chauffe']> }
 interface LigneTest { id: string; fait_le: string; etapes: Array<{ libelle: string; ok: boolean }> }
 
@@ -67,6 +68,8 @@ interface DonneesInfra {
   tests: LigneTest[];
   /** Ressources déjà reculées, avec le jour du recul (un seul recul par jour). */
   reculs: LigneRecul[];
+  /** Domaines mis en pause depuis l'écran (clé `domaine:<id>`) ; jamais levés par cet écran. */
+  pauses: LignePause[];
   /** Chauffe propre à chaque adresse IP (clé `ip:<adresse>`), indépendante de celle du domaine. */
   chauffes_ip: LigneChauffeIp[];
 }
@@ -146,7 +149,7 @@ function fabrique(alea: Alea): DonneesInfra {
     etapes: ETAPES_TEST.map((libelle) => ({ libelle, ok: true })),
   }));
 
-  return { jours, dns, listes, versions, ips: [], reglages, expirations, tests, reculs: [], chauffes_ip: [] };
+  return { jours, dns, listes, versions, ips: [], reglages, expirations, tests, reculs: [], pauses: [], chauffes_ip: [] };
 }
 
 function donnees(): DonneesInfra {
@@ -159,6 +162,7 @@ const ipsDb = () => (donnees(), demoDb.zone<LigneIp>('infrastructure', 'ips'));
 const reglagesDb = () => (donnees(), demoDb.zone<LigneReglages>('infrastructure', 'reglages'));
 const expirationsDb = () => (donnees(), demoDb.zone<LigneExpiration>('infrastructure', 'expirations'));
 const chauffesIpDb = () => (donnees(), demoDb.zone<LigneChauffeIp>('infrastructure', 'chauffes_ip'));
+const pausesDb = () => (donnees(), demoDb.zone<LignePause>('infrastructure', 'pauses'));
 const reculsDb = () => (donnees(), demoDb.zone<LigneRecul>('infrastructure', 'reculs'));
 const testsDb = () => (donnees(), demoDb.zone<LigneTest>('infrastructure', 'tests'));
 
@@ -242,6 +246,7 @@ function sommeJours(listes: JourActivite[][]): JourActivite[] {
 
 type PalierChauffe = components['schemas']['PalierTable']['palier'];
 type RessourceChauffe = components['schemas']['RessourceChauffe'];
+type AdresseEnvoi = components['schemas']['AdresseEnvoi'];
 type Goulot = components['schemas']['GoulotChauffe'];
 type Termes = components['schemas']['TermesChauffe'];
 type ChauffeDomaine = NonNullable<Domaine['chauffe']>;
@@ -262,6 +267,7 @@ const PLAFOND_SERVEUR = 400;
 const CAPACITE_REPONSE = 300;
 
 function ressource(id: string, type: 'ip' | 'domaine', libelle: string, c: ChauffeDomaine, envoyes: number, reculeAujourdhui: boolean): RessourceChauffe {
+  const enPause = type === 'domaine' && pausesDb().trouver(id) !== undefined;
   const index = Math.max(0, PALIERS.findIndex((p) => p.palier === c.palier));
   const courant = PALIERS[index] ?? PALIERS[0]!;
   return {
@@ -276,6 +282,11 @@ function ressource(id: string, type: 'ip' | 'domaine', libelle: string, c: Chauf
     tenu_jusqu_au: c.tenu_jusqu_au,
     motif_tenue: c.tenu_jusqu_au ? 'manuel' : null,
     peut_reculer: index > 0 && !reculeAujourdhui,
+    plaintes_7j: type === 'domaine' ? 0 : null,
+    rebonds_durs_7j: type === 'domaine' ? 0 : null,
+    en_pause: enPause,
+    motif_pause: enPause ? 'Pause demandée par le propriétaire' : null,
+    peut_pauser: type === 'domaine' && !enPause,
   };
 }
 
@@ -392,6 +403,23 @@ export const handlers: HttpHandler[] = [
     const force = await repondreEtatForce(request, { data: [] });
     if (force) return force;
     return HttpResponse.json({ data: demoDb.boites.tous() });
+  }),
+
+  // ENV-ECRAN-BOITES : AVANT `/envoi/boites/:id`, sinon « adresses » serait lu comme un identifiant de boîte.
+  http.get(api('/envoi/boites/adresses'), async () => {
+    await delai();
+    donnees();
+    const data: AdresseEnvoi[] = demoDb.boites.tous().map((b) => {
+      const domaine = demoDb.domaines.trouver(b.domaine_id ?? '');
+      const suspendue = b.statut === 'suspendue';
+      return {
+        id: b.id, adresse: b.adresse, domaine: domaine?.nom ?? b.adresse.split('@')[1] ?? '', palier: domaine?.chauffe?.palier ?? 'P8',
+        envoyes_aujourdhui: b.envoyes_aujourdhui, limite_envoi: 125, plaintes_7j: 0, rebonds_durs_7j: 0,
+        etat: suspendue ? 'en_pause' : 'active', motif: suspendue ? 'suspension_manuelle' : null,
+        chauffe_id: `domaine:${b.domaine_id ?? ''}`, peut_reculer: !suspendue && (domaine?.chauffe?.palier ?? 'P1') !== 'P1', peut_pauser: !suspendue,
+      };
+    });
+    return HttpResponse.json({ data });
   }),
 
   // Au palier 0, une boîte s'ajoute par commande locale : ni l'ajout ni le test de connexion ne passent par l'écran.
@@ -704,6 +732,16 @@ export const handlers: HttpHandler[] = [
     reculsDb().ajouter({ id, jour: jourIso(0) });
     const apres = ressourcesChauffe().find((r) => r.id === id);
     return HttpResponse.json(apres ?? courante);
+  }),
+
+  http.post(api('/envoi/chauffe/:id/pause'), async ({ params }) => {
+    await delai();
+    const id = String(params['id']);
+    const courante = ressourcesChauffe().find((r) => r.id === id);
+    if (!courante) return erreur(404, 'non_trouve', 'Cette ressource n’est pas en chauffe.');
+    if (courante.type !== 'domaine') return erreur(422, 'pause_ip_impossible', 'Une adresse IP ne se met pas en pause seule : mettez en pause le domaine ou la boîte.');
+    if (!pausesDb().trouver(id)) pausesDb().ajouter({ id });
+    return HttpResponse.json(ressourcesChauffe().find((r) => r.id === id) ?? courante);
   }),
 
   // ── Listes noires ─────────────────────────────────────────────────────────

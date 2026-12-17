@@ -1,0 +1,14 @@
+<?php
+
+/**
+ * V2-12 — notice d'information (RGPD art. 14) des personnes dont les coordonnées professionnelles sont collectées.
+ * Valeurs fournies par l'environnement : le dépôt est public, aucune identité réelle n'y est écrite.
+ */
+return [
+    'responsable' => env('NOTICE_RESPONSABLE', '[nom du responsable de traitement à renseigner]'),
+    'contact' => env('NOTICE_CONTACT', '[adresse de contact à renseigner]'),
+    'valide' => (bool) env('NOTICE_VALIDEE', false),
+    // Valeur à valider par le responsable du projet : la notice reste « non validée » par défaut.
+    'duree' => env('NOTICE_DUREE', '3 ans après le dernier contact'),
+    'maj' => '2026-12-16',
+];

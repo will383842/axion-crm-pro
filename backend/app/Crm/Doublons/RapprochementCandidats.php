@@ -53,7 +53,8 @@ final class RapprochementCandidats
     {
         $empreinte = self::EMPREINTE;
 
-        return DB::select(
+        /** @var list<object{reference_id: int, doublon_id: int, empreinte: string}> $paires */
+        $paires = DB::select(
             "WITH actifs AS (
                 SELECT c.id, c.created_at, {$empreinte} AS empreinte,
                        row_number() OVER (PARTITION BY {$empreinte} ORDER BY c.created_at, c.id) AS rang
@@ -67,6 +68,8 @@ final class RapprochementCandidats
             ORDER BY r.id, d.id",
             [$workspaceId, $avant],
         );
+
+        return $paires;
     }
 
     /** Confirme une proposition en attente (rien d'autre n'est modifié). Faux si elle n'est plus en attente. */

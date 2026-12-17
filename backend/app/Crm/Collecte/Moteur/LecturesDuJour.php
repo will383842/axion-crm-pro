@@ -18,10 +18,11 @@ final class LecturesDuJour
     /** Durée du verrou : au-delà du temps maximal d'une lecture (budget du transport : 120 s). */
     public const VERROU_SECONDES = 240;
 
+    /** Le « jour » vient de l'horloge applicative (la même que la clé du compteur de cache), pas de `now()` SQL. */
     public static function faits(string $espace, string $site): int
     {
         $passages = (int) DB::table('collecte_passages')->where('workspace_id', $espace)->where('site_id', $site)
-            ->whereRaw("debut_le >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'")->sum(DB::raw("COALESCE((compteurs->>'requetes')::int, 0)"));
+            ->where('debut_le', '>=', now('UTC')->startOfDay()->toIso8601String())->sum(DB::raw("COALESCE((compteurs->>'requetes')::int, 0)"));
 
         return $passages + (int) Cache::get(self::cle($site), 0);
     }

@@ -45,7 +45,7 @@ class EssaiRecetteJob implements ShouldQueue
 
     public int $tries = 1;
 
-    public int $timeout = 600;
+    public int $timeout = 590;
 
     public function __construct(public readonly string $siteId, public readonly ?int $version = null, public readonly ?string $passageId = null) {}
 

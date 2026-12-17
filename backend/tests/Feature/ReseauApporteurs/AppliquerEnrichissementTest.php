@@ -186,3 +186,23 @@ it('refuse un e-mail déjà porté par un autre contact, sans doublon', function
     expect(ap4Motif($ws, $enr))->toBe(EnrichissementRefuse::CONFLIT_IDENTIFIANT)
         ->and(WorkspaceContext::run($ws, fn () => DB::table('contacts')->where('workspace_id', $ws)->count()))->toBe(1);
 });
+
+it('contact rapproché sans e-mail dont l\'e-mail transmis est déjà porté par un autre contact : conflit, rien d\'écrit', function (): void {
+    $ws = ap4Espace();
+    $id = ap4Fiche($ws);
+    $contact = static fn (array $v): int => WorkspaceContext::run($ws, fn (): int => (int) DB::table('contacts')->insertGetId($v + ['workspace_id' => $ws, 'company_id' => $id,
+        'discovery_source' => 'test', 'sources' => '[]', 'metadata' => '{}', 'legal_basis' => 'legitimate_interest_b2b', 'created_at' => now(), 'updated_at' => now()]));
+    $rapproche = $contact(['last_name' => 'Exemple', 'email' => null]);
+    $contact(['last_name' => 'Autre', 'email' => 'Jeanne@Exemple.test']); // casse différente : la comparaison l'ignore
+    $candidats = json_encode([['entite' => 'entreprise', 'id' => $id, 'motif' => 'meme_siren', 'score' => 1.0, 'a_la_corbeille' => false],
+        ['entite' => 'personne', 'id' => $rapproche, 'motif' => 'meme_nom', 'score' => 1.0, 'a_la_corbeille' => false]]);
+    $enr = ap4File($ws, ['candidats' => $candidats, 'action_proposee' => 'mettre_a_jour']);
+
+    expect(ap4Motif($ws, $enr))->toBe(EnrichissementRefuse::CONFLIT_IDENTIFIANT);
+
+    $c = ap4Lire($ws, 'contacts', ['id' => $rapproche]);
+    expect($c->email)->toBeNull()->and($c->phone)->toBeNull()->and($c->title)->toBeNull()
+        ->and(WorkspaceContext::run($ws, fn () => DB::table('contacts')->where('workspace_id', $ws)->count()))->toBe(2)
+        ->and(WorkspaceContext::run($ws, fn () => DB::table('contacts_provenances_tiers')->where('workspace_id', $ws)->count()))->toBe(0)
+        ->and(ap4Lire($ws, 'reseau_enrichissements', ['id' => $enr])->statut)->toBe('a_valider');
+});

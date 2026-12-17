@@ -618,10 +618,10 @@ jobs:
   # ═══════════════════════════════════════════════════════════════════════════
   # AUDIT VITESSE (2026-12-17) — RETOUR PHP RAPIDE POUR LES BROUILLONS.
   #
-  # Mesure (300 derniers runs de ce workflow) : sur 38 runs « prêts » rouges,
-  # 23 l'étaient pour PHPStan (17) ou Pint (6) — des erreurs découvertes
+  # Mesure (300 derniers runs de ce workflow) : 23 runs « prêts », sur 13
+  # branches, ont rougi sur PHPStan (17) ou Pint (6) — des erreurs découvertes
   # SEULEMENT au passage « prêt pour relecture », car le brouillon ne joue rien.
-  # Chaque aller-retour coûte un run complet (~10 min) + une relance.
+  # Chacune coûte un correctif poussé puis un run complet rejoué (~12 min).
   #
   # Ce job ne tourne QUE sur un brouillon, dure ~1,5 min (pas de Postgres, pas
   # de Pest) et n'est PAS un contrôle exigé : aucun job ne l'attend (`needs`),

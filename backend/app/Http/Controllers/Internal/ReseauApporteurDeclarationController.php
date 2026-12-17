@@ -74,10 +74,13 @@ class ReseauApporteurDeclarationController extends Controller
         if (! is_string($reseau) || ! is_string($cible)) {
             return response()->json(['erreur' => 'espace_absent'], 503);
         }
-        $connu = WorkspaceContext::run($reseau, fn (): bool => DB::table('reseau_apporteurs')
-            ->where('workspace_id', $reseau)->where('reference_externe', $d['apporteur_ref'])->exists());
-        if (! $connu) {
+        $statut = WorkspaceContext::run($reseau, fn () => DB::table('reseau_apporteurs')
+            ->where('workspace_id', $reseau)->where('reference_externe', $d['apporteur_ref'])->value('statut'));
+        if ($statut === null) {
             return response()->json(['erreur' => 'apporteur_inconnu'], 422);
+        }
+        if ($statut !== 'actif') { // termine, suspendu, en_attente : refus, rien n'est écrit
+            return response()->json(['erreur' => 'apporteur_inactif'], 422);
         }
 
         return IdempotencePartners::executer(

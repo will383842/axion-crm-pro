@@ -190,6 +190,7 @@ final class RegistreCollectes
         'coverage:refresh-matrix' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:campagne:destinataires' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'crm:campagne:retours' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'crm:candidats-rapprocher' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:canaux:etat' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:claude:cles' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:compte:double-auth' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',

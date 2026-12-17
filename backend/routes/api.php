@@ -67,6 +67,7 @@ use App\Http\Controllers\Api\WorkspaceController;
 use App\Http\Controllers\Internal\CollecteCanalController;
 use App\Http\Controllers\Internal\NePasDemarcherController;
 use App\Http\Controllers\Internal\PartnersPingController;
+use App\Http\Controllers\Internal\ReseauApporteurDeclarationController;
 use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
 use App\Http\Controllers\Internal\ScraperResultController;
 use App\Http\Controllers\Internal\SiteGdprController;
@@ -824,4 +825,9 @@ Route::prefix('internal')->group(function () {
     Route::post('/partners/v1/reseau-apporteur-synchro', ReseauApporteurSynchroController::class)
         ->middleware(['throttle:partners', VerificateurCanalPartners::class])
         ->name('internal.partners.reseau-apporteur-synchro');
+
+    // V3-06 — déclarations d'apporteurs (entreprise + contact). Drapeau `CRM_PARTNERS_RESEAU_APPORTEUR_DECLARATION` fermé = 503.
+    Route::post('/partners/v1/reseau-apporteur-declaration', ReseauApporteurDeclarationController::class)
+        ->middleware(['throttle:partners', VerificateurCanalPartners::class])
+        ->name('internal.partners.reseau-apporteur-declaration');
 });

@@ -109,7 +109,7 @@ test('M2 failed() clôt le passage resté ouvert (mort du worker, délai dépass
 test('M3 analyse : le compte du jour est passé à Rythme (plafond_jour respecté, aucune requête)', function () {
     [$e, $op, $s] = avEspaceEtSite('operator', ['plafond_jour' => 2]);
     DB::table('collecte_passages')->insert(['id' => (string) Str::uuid(), 'workspace_id' => $e, 'systeme' => 'sites', 'site_id' => $s, 'mode' => 'essai',
-        'declencheur' => 'ecran', 'debut_le' => now('UTC'), 'compteurs' => json_encode(['requetes' => 2])]);
+        'declencheur' => 'ecran', 'debut_le' => DB::raw('now()'), 'compteurs' => json_encode(['requetes' => 2])]);
     Http::fake();
 
     $this->actingAs($op)->postJson("/api/v1/collecte/sites/{$s}/analyse")->assertOk()->assertJsonPath('data.arret', 'plafond_jour');

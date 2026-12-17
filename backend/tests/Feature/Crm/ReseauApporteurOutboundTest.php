@@ -104,3 +104,11 @@ test('deux changements en attente ne font qu\'un message, le plus récent gagne'
     expect($b)->toBe($a);
     expect(json_decode(DB::table('crm_outbound_events')->value('payload'), true))->toBe(['newsletter_reseau' => false]);
 });
+
+test('le retour de la migration refuse dès qu\'une ligne réseau existe, sans rien effacer', function () {
+    (new ReseauApporteurOutbound(new ConsentOutboundRecorder))->abonnementLettreChange(RESEAU_UUID, true);
+    $migration = require database_path('migrations/2026_12_17_060200_crm_outbound_type_reseau_apporteur.php');
+
+    expect(fn () => $migration->down())->toThrow(RuntimeException::class);
+    expect(DB::table('crm_outbound_events')->where('event_type', 'reseau_apporteur_changed')->count())->toBe(1);
+});

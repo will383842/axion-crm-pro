@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Presse\SiteMedia;
 use App\Crm\Sites\CurseurTraitement;
@@ -62,6 +63,8 @@ use Throwable;
  */
 class CrmEntreprisesVerifierSites extends Command
 {
+    use JournaliseLaCommande;
+
     protected $signature = 'crm:entreprises:verifier-sites
                             {--dry-run : Essai à blanc : les sites sont lus, rien n\'est écrit (ni marqueur, ni curseur)}
                             {--limite= : Ne traiter que N fiches au plus}

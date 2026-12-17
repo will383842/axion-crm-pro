@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\Presse\ClassementMedia;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Presse\MediaIncertain;
@@ -83,6 +84,8 @@ use Throwable;
  */
 class CrmPresseClasserMedias extends Command
 {
+    use JournaliseLaCommande;
+
     protected $signature = 'crm:presse:classer-medias
                             {--appliquer : Écrire (sans cette option : essai à blanc, rien n\'est écrit)}
                             {--dry-run : Essai à blanc explicite (c\'est déjà le défaut)}

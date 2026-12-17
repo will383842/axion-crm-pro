@@ -9,6 +9,10 @@ use App\Http\Controllers\Api\Auth\MagicLinkController;
 use App\Http\Controllers\Api\Auth\PasswordChangeController;
 use App\Http\Controllers\Api\Auth\PasswordResetController;
 use App\Http\Controllers\Api\Auth\TwoFactorController;
+use App\Http\Controllers\Api\CollecteAssistanceController;
+use App\Http\Controllers\Api\CollecteController;
+use App\Http\Controllers\Api\CollecteRecettesController;
+use App\Http\Controllers\Api\CollecteSitesController;
 use App\Http\Controllers\Api\CompaniesController;
 use App\Http\Controllers\Api\CompanyRelationController;
 use App\Http\Controllers\Api\CompanyTachesController;
@@ -54,10 +58,12 @@ use App\Http\Controllers\Api\RotationsController;
 use App\Http\Controllers\Api\SavedViewsController;
 use App\Http\Controllers\Api\ScraperRunsController;
 use App\Http\Controllers\Api\ScrapingCampaignsController;
+use App\Http\Controllers\Api\SecteursController;
 use App\Http\Controllers\Api\TagsController;
 use App\Http\Controllers\Api\UsersController;
 use App\Http\Controllers\Api\WorkspaceController;
 use App\Http\Controllers\Internal\PartnersPingController;
+use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
 use App\Http\Controllers\Internal\ScraperResultController;
 use App\Http\Controllers\Internal\SiteGdprController;
 use App\Http\Controllers\Internal\SiteSyncController;
@@ -155,6 +161,25 @@ Route::prefix('v1')->group(function () {
         // qui correspond l'emportant. Deux implementations vides du meme point
         // d'entree, dont une invisible -- on n'en garde qu'une, la vraie.
 
+        // V1-42 — sites de collecte. Lecture : companies.view ; réglages, ajout, archivage : scraping.config ;
+        // essai (opérateur) : scraping.run ; dépense Claude : llm.view_usage.
+        Route::get('/collecte/depense-claude', [CollecteSitesController::class, 'depenseClaude'])->middleware('permission:llm.view_usage');
+        Route::get('/collecte/sites', [CollecteSitesController::class, 'index'])->middleware('permission:companies.view');
+        Route::post('/collecte/sites', [CollecteSitesController::class, 'store'])->middleware(['throttle:scraper-launch', 'permission:scraping.config']);
+        Route::get('/collecte/sites/{site}', [CollecteSitesController::class, 'show'])->whereUuid('site')->middleware('permission:companies.view');
+        Route::put('/collecte/sites/{site}/reglages', [CollecteSitesController::class, 'reglages'])->whereUuid('site')->middleware('permission:scraping.config');
+        Route::post('/collecte/sites/{site}/archiver', [CollecteSitesController::class, 'archiver'])->whereUuid('site')->middleware('permission:scraping.config');
+        Route::get('/collecte/sites/{site}/passages', [CollecteSitesController::class, 'passages'])->whereUuid('site')->middleware('permission:companies.view');
+        Route::post('/collecte/sites/{site}/passages', [CollecteSitesController::class, 'lancer'])->whereUuid('site')->middleware(['throttle:scraper-launch', 'permission:scraping.run']);
+        // V1-43b — analyse automatique d'un site (lectures sortantes : scraping.run, au plus 10 par minute).
+        Route::post('/collecte/sites/{site}/analyse', [CollecteAssistanceController::class, 'analyser'])->whereUuid('site')->middleware(['permission:scraping.run', 'throttle:10,1']);
+        // V1-43c — création assistée par Claude (dépense : scraping.config, au plus 5 par minute ; plafond mensuel = 409).
+        Route::post('/collecte/sites/{site}/recette-assistee', [CollecteAssistanceController::class, 'creer'])->whereUuid('site')->middleware(['permission:scraping.config', 'throttle:5,1']);
+        // V1-44 — recette courante, versions, import par l'écran (lecture : companies.view ; import : scraping.config).
+        Route::get('/collecte/sites/{site}/recette', [CollecteRecettesController::class, 'courante'])->whereUuid('site')->middleware('permission:companies.view');
+        Route::get('/collecte/sites/{site}/recettes', [CollecteRecettesController::class, 'versions'])->whereUuid('site')->middleware('permission:companies.view');
+        Route::post('/collecte/sites/{site}/recettes', [CollecteRecettesController::class, 'importer'])->whereUuid('site')->middleware(['throttle:scraper-launch', 'permission:scraping.config']);
+
         // Workspace + users
         Route::get('/workspace', [WorkspaceController::class, 'show']);
         Route::put('/workspace', [WorkspaceController::class, 'update'])
@@ -184,6 +209,13 @@ Route::prefix('v1')->group(function () {
             ->middleware('permission:users.manage');
         Route::delete('/users/{user}', [UsersController::class, 'destroy'])
             ->middleware('permission:users.manage');
+
+        // V2-05b — secteurs : les filtres lisent les actifs (tout compte connecté) ; l'écran de
+        // réglage (référentiel GLOBAL) exige `workspaces.manage`. Aucune route de suppression.
+        Route::get('/secteurs', [SecteursController::class, 'actifs']);
+        Route::get('/reglages/secteurs', [SecteursController::class, 'index'])->middleware('permission:workspaces.manage');
+        Route::post('/reglages/secteurs', [SecteursController::class, 'store'])->middleware('permission:workspaces.manage');
+        Route::put('/reglages/secteurs/{code}', [SecteursController::class, 'update'])->middleware('permission:workspaces.manage');
 
         // Companies
         Route::get('/companies', [CompaniesController::class, 'index'])->middleware('permission:companies.view');
@@ -528,6 +560,12 @@ Route::prefix('v1')->group(function () {
         Route::get('/campaigns/{campaign}/stats', [ScrapingCampaignsController::class, 'stats'])
             ->middleware('throttle:scraper-list')->middleware('permission:companies.view');
 
+        // --- V1-27 : systèmes de collecte (registre) et leurs passages — lecture seule, droit « scraping.run » ---
+        Route::get('/collecte/systemes', [CollecteController::class, 'systemes'])
+            ->middleware(['throttle:scraper-list', 'permission:scraping.run']);
+        Route::get('/collecte/systemes/{cle}/passages', [CollecteController::class, 'passages'])
+            ->middleware(['throttle:scraper-list', 'permission:scraping.run']);
+
         // --- Collectes (DM0-COL) : alias de /campaigns, même contrôleur, mêmes droits ----
         Route::get('/collectes', [ScrapingCampaignsController::class, 'index'])
             ->middleware('throttle:scraper-list')->middleware('permission:companies.view');
@@ -753,4 +791,10 @@ Route::prefix('internal')->group(function () {
     Route::post('/partners/v1/ping', PartnersPingController::class)
         ->middleware(['throttle:partners', VerificateurCanalPartners::class])
         ->name('internal.partners.ping');
+
+    // V2-21 — réception signée d'un apporteur sous contrat (ADR V2-18). Même canal N11 ;
+    // drapeau `CRM_PARTNERS_RESEAU_APPORTEUR_SYNCHRO` fermé (défaut) = 503.
+    Route::post('/partners/v1/reseau-apporteur-synchro', ReseauApporteurSynchroController::class)
+        ->middleware(['throttle:partners', VerificateurCanalPartners::class])
+        ->name('internal.partners.reseau-apporteur-synchro');
 });

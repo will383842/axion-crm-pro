@@ -56,6 +56,40 @@ class ModeleLivre(unittest.TestCase):
             self.assertEqual(noms_reels(ok), [], ok)
 
 
+class DebitParIp(unittest.TestCase):
+    """ENV-SHAPING : ~2500 messages par IP et par jour, répartis par fournisseur (hypothèses à confirmer au banc)."""
+
+    def erreurs(self, modifie):
+        m = copy.deepcopy(charge())
+        modifie(m)
+        return v.valider(m)
+
+    def test_le_modele_livre_vise_2500_par_ip_et_par_jour(self):
+        m = charge()
+        self.assertEqual(m["ip"]["plafond_jour"], 2500)
+        self.assertEqual(sum(f["part_jour_pourcent"] for f in m["fournisseur"].values()), 100)
+
+    def test_chaque_fournisseur_peut_ecouler_sa_part_dans_la_fenetre(self):
+        m = charge()
+        for nom, f in m["fournisseur"].items():
+            part = m["ip"]["plafond_jour"] * f["part_jour_pourcent"] / 100
+            self.assertGreaterEqual(f["debit_max_par_heure"] * m["ip"]["fenetre_heures"], part, nom)
+
+    def test_debit_trop_faible_pour_la_part_refuse(self):
+        self.assertTrue(self.erreurs(lambda m: m["fournisseur"]["gmail"].update(debit_max_par_heure=10, debit_max_par_minute=1)))
+
+    def test_parts_dont_la_somme_n_est_pas_100_refusees(self):
+        self.assertTrue(self.erreurs(lambda m: m["fournisseur"]["gmail"].update(part_jour_pourcent=10)))
+
+    def test_section_ip_obligatoire_et_bornee(self):
+        self.assertTrue(self.erreurs(lambda m: m.pop("ip")))
+        self.assertTrue(self.erreurs(lambda m: m["ip"].update(plafond_jour=0)))
+        self.assertTrue(self.erreurs(lambda m: m["ip"].update(plafond_jour=100000)))
+        self.assertTrue(self.erreurs(lambda m: m["ip"].update(fenetre_heures=25)))
+        self.assertTrue(self.erreurs(lambda m: m["ip"].update(plafond_jour=True)))
+        self.assertTrue(self.erreurs(lambda m: m["ip"].update(inconnue=1)))
+
+
 class ModelesInvalides(unittest.TestCase):
     def erreurs(self, modifie):
         m = copy.deepcopy(charge())

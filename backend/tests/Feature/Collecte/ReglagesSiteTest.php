@@ -196,8 +196,10 @@ test('9 un non-propriétaire qui change un réglage réservé reçoit « interdi
 
     $res = (new ReglagesSite)->modifier($ws, $site, ['clic_autorise' => true, 'respect_robots' => false, 'plafond_jour' => 50, 'plafond_passage' => 100, 'delai_ms' => 4000], $u);
 
+    // Un lecteur (viewer) n'a aucun droit d'écriture : le réglage ordinaire est interdit lui aussi.
+    $attendus = $role === 'viewer' ? [...ReglagesSite::REGLAGES_PROPRIETAIRE, 'delai_ms'] : ReglagesSite::REGLAGES_PROPRIETAIRE;
     expect($res['statut'])->toBe('interdit')
-        ->and(array_keys($res['erreurs']))->toEqualCanonicalizing(ReglagesSite::REGLAGES_PROPRIETAIRE)
+        ->and(array_keys($res['erreurs']))->toEqualCanonicalizing($attendus)
         ->and(ReglagesSite::REGLAGES_PROPRIETAIRE)->toEqualCanonicalizing(['clic_autorise', 'respect_robots', 'plafond_jour', 'plafond_passage'])
         ->and(DB::table('audit_logs')->count())->toBe($n);
     $relu = (new ReglagesSite)->lire($ws, $site);
@@ -303,4 +305,111 @@ test('16 les champs texte libres ne sont jamais écrits dans audit_logs.path : �
     expect($path)->toContain('nom: modifie')->toContain('reseau: modifie')->toContain('secteur_defaut: modifie')
         ->toContain('cible_defaut: modifie')->toContain('qualite_defaut: modifie')->toContain('delai_ms: 3000 -> 4000')
         ->not->toContain('confidentiel')->not->toContain('secret')->not->toContain('Secteur X')->not->toContain('Cible Y')->not->toContain('Qualite Z');
+});
+
+/** Lignes du journal d'un site, lues avec le contexte de son espace (RLS forcée). */
+function rsJournal(string $ws, string $site): array
+{
+    WorkspaceContext::set($ws);
+    $l = DB::table('collecte_sites_journal')->where('site_id', $site)->orderBy('champ')->get()->map(fn ($r) => (array) $r)->all();
+    WorkspaceContext::clear();
+
+    return $l;
+}
+
+test('17 tout réglage, même ordinaire, est interdit à un inconnu, un membre révoqué ou un lecteur ; rien écrit', function (string $qui) {
+    $ws = rsEspace();
+    $site = rsSite($ws);
+    $auteur = match ($qui) {
+        'inconnu' => (string) Str::uuid(),
+        'revoque' => tap(rsUser($ws, 'admin'), fn ($u) => DB::table('user_workspaces')->where('user_id', $u)->update(['revoked_at' => now()])),
+        'viewer' => rsUser($ws, 'viewer'),
+    };
+    $n = DB::table('audit_logs')->count();
+
+    $res = (new ReglagesSite)->modifier($ws, $site, ['delai_ms' => 4000, 'nom' => 'Autre nom'], $auteur);
+
+    expect($res['statut'])->toBe('interdit')
+        ->and(array_keys($res['erreurs']))->toEqualCanonicalizing(['delai_ms', 'nom'])
+        ->and(DB::table('audit_logs')->count())->toBe($n)
+        ->and((new ReglagesSite)->lire($ws, $site)['delai_ms'])->toBe(3000)
+        ->and(rsJournal($ws, $site))->toBe([]);
+})->with(['inconnu', 'revoque', 'viewer']);
+
+test('18 cloisonnement : le propriétaire d un autre espace ne peut rien régler ici', function (string $mode) {
+    $ws = rsEspace();
+    $autre = rsEspace();
+    $site = rsSite($ws);
+    $proprioAutre = rsUser($autre);
+
+    $res = rsSous($mode, $ws, fn () => (new ReglagesSite)->modifier($ws, $site, ['delai_ms' => 4000], $proprioAutre));
+
+    expect($res['statut'])->toBe('interdit')
+        ->and((new ReglagesSite)->lire($ws, $site)['delai_ms'])->toBe(3000)
+        ->and(rsJournal($ws, $site))->toBe([]);
+})->with(['app', 'proprio']);
+
+test('19 plafond_jour et delai_ms ont une borne haute', function () {
+    expect(ReglagesSite::valider(['plafond_jour' => ReglagesSite::PLAFOND_JOUR_MAX, 'delai_ms' => ReglagesSite::DELAI_MS_MAX]))->toBe([])
+        ->and(array_keys(ReglagesSite::valider(['plafond_jour' => ReglagesSite::PLAFOND_JOUR_MAX + 1, 'delai_ms' => ReglagesSite::DELAI_MS_MAX + 1])))
+        ->toEqualCanonicalizing(['plafond_jour', 'delai_ms'])
+        ->and(ReglagesSite::valider(['plafond_jour' => PHP_INT_MAX]))->toHaveKey('plafond_jour')
+        ->and(ReglagesSite::valider(['delai_ms' => PHP_INT_MAX]))->toHaveKey('delai_ms')
+        ->and(ReglagesSite::valider(['plafond_jour' => 0]))->toHaveKey('plafond_jour')
+        ->and(ReglagesSite::valider(['delai_ms' => 999]))->toHaveKey('delai_ms');
+});
+
+test('20 une fin de ligne après la plage ou la date est refusée (modificateur D), rien écrit', function () {
+    $ws = rsEspace();
+    $site = rsSite($ws);
+
+    expect(ReglagesSite::valider(['plage_horaire' => "09:00-19:00\n"]))->toHaveKey('plage_horaire')
+        ->and(ReglagesSite::valider(['cgu_lues_le' => "2026-01-01\n"]))->toHaveKey('cgu_lues_le')
+        ->and(ReglagesSite::valider(['plage_horaire' => '09:00-19:00', 'cgu_lues_le' => '2026-01-01']))->toBe([]);
+    $res = (new ReglagesSite)->modifier($ws, $site, ['plage_horaire' => "10:00-18:00\n"], rsUser($ws));
+    expect($res['statut'])->toBe('invalide')->and((new ReglagesSite)->lire($ws, $site)['plage_horaire'])->toBe('09:00-19:00');
+});
+
+test('21 modifier() écrit le journal par site dans la même transaction (avant, après, par, décision)', function (string $mode) {
+    $ws = rsEspace();
+    $site = rsSite($ws);
+    $u = rsUser($ws);
+
+    $res = rsSous($mode, $ws, fn () => (new ReglagesSite)->modifier($ws, $site, ['respect_robots' => false, 'clic_autorise' => true, 'delai_ms' => 5000, 'nom' => 'Nom confidentiel', 'plafond_jour' => 10], $u));
+
+    expect($res['statut'])->toBe('modifie');
+    $j = collect(rsJournal($ws, $site))->keyBy('champ');
+    expect($j->keys()->all())->toBe(['clic_autorise', 'delai_ms', 'nom', 'plafond_jour', 'respect_robots']);
+    foreach ($j as $l) {
+        expect($l['workspace_id'])->toBe($ws)->and($l['par'])->toBe($u)->and($l['le'])->not->toBeNull();
+    }
+    expect(json_decode($j['respect_robots']['avant']))->toBeTrue()->and(json_decode($j['respect_robots']['apres']))->toBeFalse()
+        ->and($j['respect_robots']['decision_ref'])->toBe('D1')
+        ->and($j['clic_autorise']['decision_ref'])->toBe('D2')
+        ->and(json_decode($j['delai_ms']['avant']))->toBe(3000)->and(json_decode($j['delai_ms']['apres']))->toBe(5000)
+        ->and($j['delai_ms']['decision_ref'])->toBeNull()
+        ->and(json_decode($j['plafond_jour']['avant']))->toBeNull()->and(json_decode($j['plafond_jour']['apres']))->toBe(10)
+        // Texte libre : la valeur n'est jamais recopiée dans le journal.
+        ->and($j['nom']['avant'])->toBeNull()->and($j['nom']['apres'])->toBeNull()
+        ->and(json_encode($j->all()))->not->toContain('confidentiel');
+})->with(['app', 'proprio']);
+
+test('22 sans changement, refusé ou invalide : aucune ligne de journal ; si l audit échoue, le journal est annulé', function () {
+    $ws = rsEspace();
+    $site = rsSite($ws);
+    $u = rsUser($ws);
+    $panne = new class extends AuditHashChain
+    {
+        public function record(array $row): int
+        {
+            throw new RuntimeException('audit indisponible');
+        }
+    };
+
+    (new ReglagesSite)->modifier($ws, $site, ['respect_robots' => true], $u);
+    (new ReglagesSite)->modifier($ws, $site, ['delai_ms' => 10], $u);
+    (new ReglagesSite)->modifier($ws, $site, ['respect_robots' => false], rsUser($ws, 'operator'));
+    expect(fn () => (new ReglagesSite($panne))->modifier($ws, $site, ['delai_ms' => 4000], $u))->toThrow(RuntimeException::class);
+
+    expect(rsJournal($ws, $site))->toBe([]);
 });

@@ -432,10 +432,10 @@ test('L6-B 3 préparation : en_cours avec progression, bloquee avec motif, termi
         cpbPreparation($ws, $terminee, 'terminee', null, 30, 30, 30);
         [$aucune] = cpbCampagne($ws);
         $voir = fn (string $id) => cpbSous($mode, fn () => $this->actingAs($u)->getJson(SUIV_BASE . "/{$id}"))->assertOk();
-        expect($voir($enCours)->json('preparation'))->toBe(['etat' => 'en_cours', 'motif' => null, 'inscrits' => 20, 'membres' => 30]);
-        expect($voir($bloquee)->json('preparation'))->toBe(['etat' => 'bloquee', 'motif' => 'jours_non_applicables', 'inscrits' => 4, 'membres' => 30]);
+        expect($voir($enCours)->json('preparation'))->toBe(['etat' => 'en_cours', 'motif' => null, 'inscrits' => 20, 'membres' => 30, 'repli' => ['retenus' => 0, 'ecartes_plafond' => 0]]);
+        expect($voir($bloquee)->json('preparation'))->toBe(['etat' => 'bloquee', 'motif' => 'jours_non_applicables', 'inscrits' => 4, 'membres' => 30, 'repli' => ['retenus' => 0, 'ecartes_plafond' => 0]]);
         $t = $voir($terminee);
-        expect($t->json('preparation'))->toBe(['etat' => 'terminee', 'motif' => null, 'inscrits' => 30, 'membres' => 30])
+        expect($t->json('preparation'))->toBe(['etat' => 'terminee', 'motif' => null, 'inscrits' => 30, 'membres' => 30, 'repli' => ['retenus' => 0, 'ecartes_plafond' => 0]])
             ->and(ContratOpenApiEnvoi::ecartsReponse('campagnes.yaml', '/envoi/campagnes/{id}', 'get', 200, $t->json()))->toBe([]);
         $a = $voir($aucune);
         expect($a->json())->toHaveKey('preparation')->and($a->json('preparation'))->toBeNull()

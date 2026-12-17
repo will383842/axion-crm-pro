@@ -683,6 +683,10 @@ function mamNettoyer(array $e): void
     $owner = mamProprio();
     $owner->transaction(function () use ($owner, $e): void {
         // Nettoyage du TEST (données semées ici) — le produit ne supprime rien.
+        // V1-23 : le passage noté au journal (jamais purgé par le produit) est retiré ICI seulement, avec l'espace semé par ce test.
+        $owner->statement('ALTER TABLE collecte_passages DISABLE TRIGGER USER');
+        $owner->table('collecte_passages')->where('workspace_id', $e['id'])->delete();
+        $owner->statement('ALTER TABLE collecte_passages ENABLE TRIGGER USER');
         foreach (['insee_mises_a_jour', 'companies'] as $table) {
             $owner->table($table)->where('workspace_id', $e['id'])->delete();
         }

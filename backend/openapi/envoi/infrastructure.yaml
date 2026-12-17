@@ -527,6 +527,27 @@ paths:
         '403': { $ref: './commun.yaml#/components/responses/Erreur' }
         '404': { $ref: './commun.yaml#/components/responses/Erreur' }
         '409': { $ref: './commun.yaml#/components/responses/Erreur' }
+  /envoi/chauffe/{id}/pause:
+    post:
+      operationId: pauserChauffe
+      summary: Mettre un domaine en pause
+      description: |
+        Propriétaire seul. Seul `domaine:<nom>` est accepté : une adresse IP n'a pas de pause propre (422).
+        Le geste est idempotent : un domaine déjà en pause reste en pause. La levée n'a pas de route ici.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: La ressource après la mise en pause.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RessourceChauffe' }
+        '403': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '404': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '422': { $ref: './commun.yaml#/components/responses/Erreur' }
   /envoi/listes-noires:
     get:
       operationId: listerListesNoires
@@ -592,6 +613,18 @@ components:
               enum: [frein, manuel, inactivite]
             - type: 'null'
         peut_reculer: { type: boolean }
+        plaintes_7j:
+          description: Plaintes sur 7 jours glissants (domaine seulement ; nul pour une adresse IP, non mesurée).
+          oneOf: [{ type: integer, minimum: 0 }, { type: 'null' }]
+        rebonds_durs_7j:
+          description: Rebonds durs sur 7 jours glissants (domaine seulement ; nul pour une adresse IP).
+          oneOf: [{ type: integer, minimum: 0 }, { type: 'null' }]
+        en_pause:
+          description: Vrai si la ressource est en pause (domaine seulement ; une IP n'a pas de pause propre).
+          type: boolean
+        motif_pause:
+          oneOf: [{ type: string }, { type: 'null' }]
+        peut_pauser: { type: boolean }
     AdresseEnvoi:
       type: object
       required:

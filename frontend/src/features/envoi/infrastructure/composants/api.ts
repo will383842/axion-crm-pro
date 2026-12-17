@@ -85,4 +85,5 @@ export const useAjouterIp = () =>
 export const useAppliquerConfiguration = () => useGeste((_: void) => poster<Configuration>('/envoi/configuration/appliquer'));
 export const useRevenirConfiguration = () => useGeste((numero: number) => poster<Configuration>(`/envoi/configuration/versions/${numero}/revenir`));
 export const useLancerTest = () => useGeste((id: string) => poster<SanteServeur>(`/envoi/serveurs/${id}/test`));
+export const usePauserChauffe = () => useGeste((id: string) => poster<RessourceChauffe>(`/envoi/chauffe/${id}/pause`));
 export const useReculerChauffe = () => useGeste((id: string) => poster<RessourceChauffe>(`/envoi/chauffe/${id}/reculer`));

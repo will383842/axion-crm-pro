@@ -14,7 +14,6 @@ use App\Console\Commands\EnvoiRejouerCommandes;
 use App\Console\Commands\EnvoiTemoinsReleve;
 use App\Console\Commands\PartmanMaintenir;
 use App\Console\Commands\RgpdVerificationsEnAttente;
-use App\Jobs\PassageRecetteJob;
 use App\Crm\Annuaire\EnrichissementAnnuaire;
 use App\Crm\EspaceProspection;
 use App\Crm\Insee\MiseAJourMensuelle;

@@ -263,8 +263,11 @@ const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
   ['/federations', 'Fédérations et ordres'],
   ['/evenements', 'Événements'],
   ['/collectes', 'Collectes d’entreprises'],
+  ['/collecte', 'Vue d’ensemble'],
+  // Filet modifié : pourquoi — V1-43/44 : entrée « Sites de commerciaux » AJOUTÉE (aucune retirée).
+  ['/collecte/sites', 'Sites de commerciaux'],
+  ['/collecte/passages', 'Passages'],
   ['/coverage', 'Carte de France'],
-  ['/scraper-runs', 'Passages'],
   ['/audiences', 'Segments'],
   ['/listes', 'Listes'],
   ['/settings', 'Paramètres'],
@@ -298,10 +301,13 @@ const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
 // Filet modifié : pourquoi — V1-28 menu intermédiaire : sections ouvertes ensemble, icônes distinctes, libellés renommés,
 // section Envoi retirée. Empreintes recalées après comparaison du HTML rendu main / branche (seuls changements : libellés, sections
 // ouvertes ensemble, icônes distinctes, Presse et Réseaux regroupés, Roumanie retirée, entrées renommées/réordonnées).
+// Filet modifié : pourquoi — V1-32/34 : « Vue d’ensemble » et « Passages » (ex-/scraper-runs) entrent dans « Collecte ». Voulu.
+// Fusion avec main (V1-30) : empreintes recalées après cumul des deux changements de la barre.
 // Filet modifié : pourquoi — V1-30 : les quatre entrées de « À traiter » (doublons, personnes à rattacher, propositions,
 // demandes des personnes) deviennent UNE entrée « À traiter » ; seules ces lignes de la barre changent. Empreintes recalées.
-// Filet modifié : pourquoi — V2-08 : « Prospects apporteurs d’affaires » entre dans la barre (empreintes recalées, valeurs relevées).
-const EMPREINTE_BARRE = '657c6ccc039db51d01c34f2f57beea184a267e36bbc7386aab357023d5b82a69';
+// Filet modifié : pourquoi — train-1 : fusion V1-32/34 + V1-43/44 (Vue d’ensemble, Sites de commerciaux, Passages) ; empreintes recalées, valeurs relevées.
+// Filet modifié : pourquoi — V2-08 (après fusion de main) : « Prospects apporteurs d’affaires » entre dans la barre ; empreintes recalées, valeurs relevées.
+const EMPREINTE_BARRE = 'aa2b5fce5c3c7db46c31633cc5496097d1725c43fc1329fc3a4a23e35f119bdc';
 const EMPREINTE_EN_TETE = '5a165ed65e73b212d5ffb0f546349c08da34edd2bd00de78f96da55f6e781f2c';
 // Filet modifié : pourquoi — V1-29 : le bouton du téléphone devient « Menu » (icône + mot, cible de 44 px) au lieu d'une icône seule.
 
@@ -345,7 +351,7 @@ const MENU_CONSOLE_OUVERTE: ReadonlyArray<readonly [string, string]> = [
   ['/origines', 'D’où viennent les contacts'],
   ...MENU_D_AUJOURD_HUI.slice(4),
 ];
-const EMPREINTE_BARRE_CONSOLE_OUVERTE = '2d02ad4c03d5659c74a2722596253846209956e394f64007b3f32a256bd29daf';
+const EMPREINTE_BARRE_CONSOLE_OUVERTE = '674bef306f110ebf5bea3eef394d89c3bdfbf370dfeeeb2623ecd2cf44ac9037';
 
 describe('Sans Envoi, console ouverte — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
   it('mêmes entrées, même ordre, mêmes libellés ; même HTML de la barre et de l’en-tête', async () => {

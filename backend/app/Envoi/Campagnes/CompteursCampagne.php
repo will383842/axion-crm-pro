@@ -87,7 +87,8 @@ final class CompteursCampagne
             FROM f GROUP BY cid
         )
         SELECT camp.cid AS campagne_id, g.*, mat.etat AS prep_etat, mat.motif AS prep_motif, mat.compteurs->>'inscrits' AS prep_inscrits,
-            mat.compteurs->>'membres' AS prep_membres, mat.compteurs->>'retenus' AS prep_retenus
+            mat.compteurs->>'membres' AS prep_membres, mat.compteurs->>'retenus' AS prep_retenus,
+            mat.compteurs->>'retenus_repli_generique' AS prep_repli_retenus, mat.compteurs->>'repli_generique_plafond' AS prep_repli_ecartes
         FROM camp LEFT JOIN g ON g.cid = camp.cid
             LEFT JOIN envoi_campagnes_materialisations mat ON mat.campagne_id = camp.cid AND mat.workspace_id = :ws
         SQL;
@@ -159,12 +160,14 @@ final class CompteursCampagne
     }
 
     /**
-     * @param  object{prep_etat: ?string, prep_motif: ?string, prep_inscrits: ?string, prep_membres: ?string, prep_retenus: ?string}  $l
+     * @param  object{prep_etat: ?string, prep_motif: ?string, prep_inscrits: ?string, prep_membres: ?string, prep_retenus: ?string, prep_repli_retenus?: ?string, prep_repli_ecartes?: ?string}  $l
      * @return array<string, mixed>
      */
     private static function exposer(object $l): array
     {
-        $preparation = $l->prep_etat === null ? null : ['etat' => $l->prep_etat, 'motif' => $l->prep_motif, 'inscrits' => (int) $l->prep_inscrits, 'membres' => (int) $l->prep_membres];
+        $preparation = $l->prep_etat === null ? null : ['etat' => $l->prep_etat, 'motif' => $l->prep_motif, 'inscrits' => (int) $l->prep_inscrits, 'membres' => (int) $l->prep_membres,
+            // Compteurs du repli sur l'adresse générale (sous-comptes, jamais ajoutés aux autres) : retenus par le repli / écartés par son plafond du jour.
+            'repli' => ['retenus' => (int) ($l->prep_repli_retenus ?? 0), 'ecartes_plafond' => (int) ($l->prep_repli_ecartes ?? 0)]];
         $n = [];
         foreach (self::CLES as $k) {
             $n[$k] = (int) (((array) $l)[$k] ?? 0);

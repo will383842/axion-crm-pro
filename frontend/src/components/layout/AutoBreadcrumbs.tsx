@@ -46,6 +46,7 @@ const LABELS: Record<string, string> = {
   '/console/lettre-et-guide': 'Newsletter et guide',
   '/console/vivier': 'Candidats',
   '/prospects-apporteurs': 'Prospects apporteurs d’affaires',
+  '/apporteurs': 'Apporteurs sous contrat',
   // Presse
   '/media': 'Médias',
   '/medias': 'Médias',
@@ -60,10 +61,13 @@ const LABELS: Record<string, string> = {
   '/listes': 'Listes',
   // Alimenter la base
   '/collectes': 'Collectes d’entreprises',
+  '/collecte/sites': 'Sites de commerciaux',
   '/collectes/new': 'Nouvelle collecte',
   // Anciennes adresses (redirigées vers /collectes, gardées jusqu'au 2027-05-01).
   '/campaigns': 'Collectes d’entreprises',
   '/campaigns/new': 'Nouvelle collecte',
+  '/collecte': 'Vue d’ensemble',
+  '/collecte/passages': 'Passages',
   '/coverage': 'Carte de France',
   // Réglages
   '/settings': 'Paramètres',
@@ -113,6 +117,7 @@ const LABELS: Record<string, string> = {
   '/envoi/reponses/a-rattacher': 'Réponses à rattacher',
   '/envoi/reponses/traitees': 'Réponses traitées',
   '/envoi/boites': 'Boîtes d’envoi',
+  '/envoi/boites/adresses': 'Adresses d’envoi',
   '/envoi/domaines': 'Domaines',
   '/envoi/serveurs': 'Serveurs et adresses IP',
   '/envoi/serveurs/configuration': 'Configuration',
@@ -121,6 +126,8 @@ const LABELS: Record<string, string> = {
   '/envoi/sante/chercher': 'Chercher un envoi',
   '/envoi/sante/feu-vert': 'Feu vert',
   '/envoi/sante/reputation': 'Réputation',
+  '/envoi/sante/reputation/lot': 'Saisie groupée',
+  '/envoi/desinscriptions/ecartees': 'Adresses écartées',
   '/envoi/sante/inscriptions': 'Inscriptions',
   '/envoi/desinscriptions': 'Désinscriptions',
   '/envoi/alertes': 'Alertes d’envoi',
@@ -155,6 +162,7 @@ const SEGMENTS_SANS_ECRAN: ReadonlySet<string> = new Set([
   '/console/personnes',
   '/presse',
   '/reglages',
+  '/collecte/systemes',
 ]);
 
 /** Exposé pour la garde : segments omis du fil. */

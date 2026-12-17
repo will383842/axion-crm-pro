@@ -24,6 +24,13 @@ final class RecepteurRetoursFreins implements RecepteurRetours
 
     public function recevoir(string $workspaceId, RetourDetecte $retour): void
     {
+        // Refus de politique 5.7.x : le classificateur le range en « auto_reponse » (ce n'est PAS une adresse morte, aucun arrêt),
+        // mais il compte pour le frein PAR DOMAINE (`refus_5_7x`).
+        if ($retour->classe === ClasseRetour::AutoReponse && $retour->codeDsn !== null && preg_match('/^5\.7\.\d{1,3}$/', $retour->codeDsn) === 1) {
+            $this->freins->appliquer($workspaceId, new EvenementEnvoi($retour->cle . '#refus57x', 'refus_5_7x', $retour->idInjection, $retour->adresse));
+
+            return;
+        }
         $type = self::TYPES[$retour->classe->value] ?? null;
         if ($type === null) {
             return;

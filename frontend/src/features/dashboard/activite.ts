@@ -39,10 +39,13 @@ export const EVENEMENTS: Record<string, string> = {
   MOT_DE_PASSE_MODIFIE: 'Mot de passe modifié',
   FUSION_FICHES_ANNULEE: 'Fusion de fiches annulée',
   FUSION_DOUBLONS_FIN: 'Fusion des doublons terminée',
+  PROSPECTS_SEGMENT_CREE: 'Segment de prospects créé',
   RECLASSEMENT_ETIQUETTES_SUPPRIMEES: 'Étiquettes retirées après reclassement',
   COLLECTE_SITE_AJOUT: 'Site de collecte ajouté',
   COLLECTE_SITE_ESSAI: 'Essai de collecte demandé pour un site',
   REGLAGES_SITE: 'Réglages d’un site de collecte modifiés',
+  COLLECTE_RECETTE_IMPORT: 'Recette de collecte importée',
+  COLLECTE_RECETTE_CLAUDE: 'Recette de collecte créée avec l’aide de Claude',
   // Codes de `business_events` (journal métier, `AuditLogger::log`), lus par
   // « Santé du système › 50 derniers événements ». La garde
   // `tests/lib/evenements-metier-codes-serveur.test.ts` exige une phrase pour

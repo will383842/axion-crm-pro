@@ -24,7 +24,7 @@ export interface DrapeauxMenu {
   linkedin: boolean;
   /** L'espace Envoi existe pour cet utilisateur. */
   envoi: boolean;
-  /** « Apporteurs (réseau) » : reste fermé tant que V2-31 n'est pas en ligne. */
+  /** « Apporteurs (réseau) » : ouvert avec la console v2 (V2-31, lecture seule). */
   apporteurs_reseau: boolean;
   /** « Médias » à onglets (V2-58) : fermé par défaut, l'ancien écran reste en place. */
   medias_ecrans: boolean;
@@ -107,7 +107,7 @@ export const ENTREES_REGISTRE: EntreeRegistre[] = [
   { section: 'ma-base', to: '/console/lettre-et-guide', label: 'Newsletter et guide', ordre: 3, icone: 'lettre', drapeaux: ['console_v2'], permission: 'companies.view', synonymes: ['newsletter', 'lettre', 'guide', 'abonnés'] },
   { section: 'ma-base', to: '/origines', label: 'D’où viennent les contacts', ordre: 4, icone: 'origines', drapeaux: ['console_v2'], permission: 'companies.view' },
   { section: 'ma-base', to: '/console/vivier', label: 'Candidats', ordre: 5, icone: 'candidats', drapeaux: ['console_v2', 'vivier'], permission: 'companies.view' },
-  // L’écran /apporteurs n’existe pas encore (V2) : le drapeau reste fermé, aucun lien vers une page absente.
+  // V2-31 : l’écran /apporteurs existe (lecture seule) ; le drapeau suit la console v2 (fermé par défaut).
   { section: 'ma-base', to: '/apporteurs', label: 'Apporteurs sous contrat', ordre: 6, icone: 'apporteurs', drapeaux: ['apporteurs_reseau'] },
   { section: 'ma-base', to: '/prospects-apporteurs', label: 'Prospects apporteurs d’affaires', ordre: 7, icone: 'prospects-apporteurs', permission: 'companies.view', synonymes: ['commerciaux', 'collecte'] },
 
@@ -119,8 +119,11 @@ export const ENTREES_REGISTRE: EntreeRegistre[] = [
   { section: 'presse', to: '/evenements', label: 'Événements', ordre: 5, icone: 'evenements', permission: 'companies.view' },
 
   { section: 'collecte', to: '/collectes', label: 'Collectes d’entreprises', ordre: 1, icone: 'collectes', dataTour: 'nav-campaigns', permission: 'companies.view', frequente: true, synonymes: ['import', 'scraping'] },
-  { section: 'collecte', to: '/coverage', label: 'Carte de France', ordre: 2, icone: 'carte', permission: 'companies.view' },
-  { section: 'collecte', to: '/scraper-runs', label: 'Passages', ordre: 3, icone: 'passages', permission: 'companies.view' },
+  // V1-32/34 : « Vue d’ensemble » lit /collecte/* (droit « scraping.run ») ; « Passages » (ex-/scraper-runs, qui redirige) garde « companies.view ».
+  { section: 'collecte', to: '/collecte', label: 'Vue d’ensemble', ordre: 2, icone: 'vue-ensemble', permission: 'scraping.run' },
+  { section: 'collecte', to: '/collecte/sites', label: 'Sites de commerciaux', ordre: 3, icone: 'sites', permission: 'companies.view' },
+  { section: 'collecte', to: '/collecte/passages', label: 'Passages', ordre: 4, icone: 'passages', permission: 'companies.view' },
+  { section: 'collecte', to: '/coverage', label: 'Carte de France', ordre: 5, icone: 'carte', permission: 'companies.view' },
 
   { section: 'ciblage', to: '/audiences', label: 'Segments', ordre: 1, icone: 'segments', permission: 'companies.view' },
   { section: 'ciblage', to: '/listes', label: 'Listes', ordre: 2, icone: 'listes', permission: 'companies.view' },

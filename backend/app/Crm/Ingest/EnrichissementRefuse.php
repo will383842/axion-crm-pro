@@ -1,0 +1,41 @@
+<?php
+
+namespace App\Crm\Ingest;
+
+use RuntimeException;
+
+/**
+ * MC-04 — une validation d'apporteur est refusée ; aucune fiche n'a été touchée (transaction annulée).
+ * `motif` est une valeur fermée que MC-06 traduira en réponse (409 / 422), sans jamais citer d'apporteur.
+ */
+final class EnrichissementRefuse extends RuntimeException
+{
+    public const INTROUVABLE = 'introuvable';
+
+    public const DEJA_DECIDEE = 'deja_decidee';
+
+    /** Opposition trouvée au moment de valider : la charge est vidée, l'état est définitif (409 « opposee »). */
+    public const OPPOSEE = 'opposee';
+
+    /** Type média, ou candidat journaliste / apporteur : hors périmètre v1 (refus seulement). */
+    public const HORS_PERIMETRE = 'hors_perimetre';
+
+    /** Plusieurs candidats, ou clés contradictoires : un humain doit choisir une cible (ou confirmer une création). */
+    public const ARBITRAGE_REQUIS = 'arbitrage_requis';
+
+    public const CIBLE_INCONNUE = 'cible_inconnue';
+
+    /** Cible à la corbeille : jamais restaurée automatiquement. */
+    public const FICHE_A_LA_CORBEILLE = 'fiche_a_la_corbeille';
+
+    /** « Créer » est interdit quand un candidat certain existe. */
+    public const CREATION_INTERDITE = 'creation_interdite';
+
+    /** SIREN/SIRET ou e-mail différent de celui de la fiche, ou déjà porté ailleurs : jamais remplacé. */
+    public const CONFLIT_IDENTIFIANT = 'conflit_identifiant';
+
+    public function __construct(public readonly string $motif)
+    {
+        parent::__construct('Enrichissement refusé : ' . $motif);
+    }
+}

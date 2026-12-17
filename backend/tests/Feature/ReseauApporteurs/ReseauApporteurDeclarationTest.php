@@ -7,6 +7,7 @@
  */
 
 use App\Providers\CanalPartnersServiceProvider;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -235,4 +236,28 @@ test('V3-06 clés fermées : IBAN, commission ou pièce d’identité refusés e
 test('V3-06 version d’information absente ou insuffisante : le contact est créé mais exclu des campagnes par la règle existante', function () {
     decAppel(decCorps(plus: ['information_version' => 'information-article-14/v4']))->assertOk();
     expect(DB::table('contacts_provenances_tiers')->value('information_tiers_version'))->toBe('information-article-14/v4');
+});
+
+/**
+ * V3-06b — « deux fiches possibles pour un même SIREN » est INATTEIGNABLE sur le vrai schéma : `UNIQUE (workspace_id, siren)`
+ * (`2026_05_16_000003`) vaut aussi pour les fiches à la corbeille. Aucune branche d'arbitrage n'est donc écrite. Si cette
+ * unicité disparaît un jour, ce test rougit : il faudra alors un arbitrage humain (jamais de choix ni de fusion automatique).
+ */
+test('V3-06b vrai schéma : deux fiches du même SIREN ne coexistent jamais, même l’une à la corbeille', function () {
+    DB::table('companies')->insert(['workspace_id' => decEspace(), 'siren' => '123456789', 'siret' => '12345678900099', 'denomination' => 'À la corbeille', 'deleted_at' => now(), 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
+
+    $doublon = fn () => DB::transaction(fn () => DB::table('companies')->insert(['workspace_id' => decEspace(), 'siren' => '123456789', 'siret' => '12345678900012', 'denomination' => 'Vivante', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']));
+
+    expect($doublon)->toThrow(QueryException::class, 'companies_workspace_id_siren_key');
+    expect(DB::table('companies')->count())->toBe(1);
+});
+
+test('V3-06b déclaration d’un autre établissement (SIRET) d’un SIREN connu : va sur la seule fiche, sans écrasement ni fusion', function () {
+    $fiche = (int) DB::table('companies')->insertGetId(['workspace_id' => decEspace(), 'siren' => '123456789', 'siret' => '12345678900012', 'denomination' => 'Siège', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
+
+    decAppel(decCorps(['siret' => '12345678900099', 'siren' => '123456789', 'denomination' => 'Autre Nom']))->assertOk();
+
+    expect(DB::table('companies')->count())->toBe(1)
+        ->and(DB::table('companies')->where('id', $fiche)->value('denomination'))->toBe('Siège')
+        ->and(DB::table('propositions_champs')->where('champ', 'denomination')->value('valeur_proposee'))->toBe('Autre Nom');
 });

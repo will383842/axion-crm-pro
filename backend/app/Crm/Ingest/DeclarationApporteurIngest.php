@@ -18,14 +18,11 @@ use stdClass;
  *  - CONTACT d'origine apporteur : la référence de la déclaration est gardée dans
  *    `contacts_provenances_tiers.reference_externe` (aucune colonne neuve) ; `apporteur:déclaration` (deux apporteurs peuvent réutiliser la même référence) retrouve le même contact.
  *    Une personne opposée (univers business) n'est ni créée ni modifiée.
- *  - V3-06b : SIREN partagé par plusieurs fiches (sans SIRET qui tranche) → ligne dans l'arbitrage, jamais de choix ni de fusion automatique.
  *  - Aucun e-mail envoyé, aucune commission calculée (garde V2-19), rien n'est supprimé.
  */
 final class DeclarationApporteurIngest
 {
     public const ORIGINE = 'apporteur';
-
-    public const EVENT_TYPE = 'declaration_apporteur';
 
     private const CHAMPS_ENTREPRISE = ['denomination', 'address', 'postcode', 'city', 'phone'];
 
@@ -42,44 +39,11 @@ final class DeclarationApporteurIngest
         $siret = isset($e['siret']) ? (string) $e['siret'] : null;
         $ref = (string) $d['declaration_ref'];
 
-        $fiches = [];
+        $fiche = null;
         if ($siret !== null) {
-            $fiches = DB::table('companies')->where('workspace_id', $workspaceId)->where('siret', $siret)->lockForUpdate()->get()->all();
+            $fiche = DB::table('companies')->where('workspace_id', $workspaceId)->where('siret', $siret)->lockForUpdate()->first();
         }
-        if ($fiches === []) {
-            $fiches = DB::table('companies')->where('workspace_id', $workspaceId)->where('siren', $siren)->orderBy('id')->lockForUpdate()->get()->all();
-        }
-
-        // V3-06b : deux fiches possibles (plusieurs établissements d'un même SIREN) → jamais de choix au hasard,
-        // jamais de fusion : l'humain tranche dans l'arbitrage (rattacher ou refuser).
-        $vivantes = array_values(array_filter($fiches, static fn (stdClass $f): bool => $f->deleted_at === null));
-        if (count($vivantes) > 1) {
-            return $this->versArbitrage($workspaceId, $d, $siren, $vivantes, $quand);
-        }
-
-        // une fiche vivante prime sur une fiche à la corbeille de même SIREN (sinon la déclaration serait perdue)
-        return $this->appliquer($workspaceId, $d, $quand, $vivantes[0] ?? $fiches[0] ?? null);
-    }
-
-    /**
-     * V3-06b : applique la déclaration à la fiche choisie par l'humain (mêmes règles que la réception : aucun écrasement).
-     *
-     * @param  array<string, mixed>  $d
-     */
-    public function appliquerApresArbitrage(string $workspaceId, int $companyId, array $d, DateTimeImmutable $quand): string
-    {
-        $fiche = DB::table('companies')->where('workspace_id', $workspaceId)->where('id', $companyId)->lockForUpdate()->first();
-
-        return $this->appliquer($workspaceId, $d, $quand, $fiche instanceof stdClass ? $fiche : null);
-    }
-
-    /** @param array<string, mixed> $d */
-    private function appliquer(string $workspaceId, array $d, DateTimeImmutable $quand, ?stdClass $fiche): string
-    {
-        $e = $d['entreprise'];
-        $siren = isset($e['siren']) ? (string) $e['siren'] : substr((string) $e['siret'], 0, 9);
-        $siret = isset($e['siret']) ? (string) $e['siret'] : null;
-        $ref = (string) $d['declaration_ref'];
+        $fiche ??= DB::table('companies')->where('workspace_id', $workspaceId)->where('siren', $siren)->lockForUpdate()->first();
 
         if ($fiche instanceof stdClass && $fiche->deleted_at !== null) {
             return 'fiche_a_la_corbeille';
@@ -100,56 +64,6 @@ final class DeclarationApporteurIngest
         }
 
         return $statut . ':' . $this->contact($workspaceId, $id, $d, $quand);
-    }
-
-    /**
-     * Dépose la déclaration en attente (activité sans sujet, `pending_match`) : la file « Personnes à rattacher » la montre.
-     *
-     * @param  array<string, mixed>  $d
-     * @param  list<stdClass>  $candidates
-     */
-    private function versArbitrage(string $workspaceId, array $d, string $siren, array $candidates, DateTimeImmutable $quand): string
-    {
-        $externalRef = $this->referenceExterne((string) $d['apporteur_ref'], (string) $d['declaration_ref']);
-        if (DB::table('activities')->where('workspace_id', $workspaceId)->where('kind', self::EVENT_TYPE)->where('external_ref', $externalRef)->exists()) {
-            return 'a_arbitrer'; // même déclaration rejouée : une seule ligne en attente
-        }
-        // Une personne opposée ne laisse aucune coordonnée dans la file d'arbitrage (comme `contact()`).
-        if (is_array($d['contact'] ?? null) && $this->estOppose($d['contact']['email'] ?? null, $d['contact']['telephone'] ?? null)) {
-            unset($d['contact']);
-        }
-        $e = $d['entreprise'];
-        $pending = array_filter([
-            'denomination' => $e['denomination'] ?? null,
-            'postcode' => $e['postcode'] ?? null,
-            'city' => $e['city'] ?? null,
-            'siren' => $siren,
-            'motif' => 'deux_fiches_possibles',
-            'origine' => self::ORIGINE,
-            'first_name' => $d['contact']['prenom'] ?? null,
-            'last_name' => $d['contact']['nom'] ?? null,
-            'candidats' => array_map(static fn (stdClass $f): array => [
-                'id' => (int) $f->id, 'denomination' => $f->denomination ?? null, 'siret' => $f->siret ?? null,
-                'postcode' => $f->postcode ?? null, 'city' => $f->city ?? null,
-            ], $candidates),
-        ], static fn (mixed $v): bool => $v !== null);
-
-        DB::table('activities')->insert([
-            'workspace_id' => $workspaceId,
-            'contact_id' => null,
-            'type' => self::EVENT_TYPE,
-            'kind' => self::EVENT_TYPE,
-            'occurred_at' => $quand->format(DATE_ATOM),
-            'person_key' => null,
-            'external_ref' => $externalRef,
-            'subject_type' => null,
-            'subject_id' => null,
-            'title' => 'Déclaration d’un apporteur — à rattacher (deux fiches possibles)',
-            'payload' => json_encode(['source' => self::ORIGINE, 'pending_match' => $pending, 'declaration' => $d], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-            'created_at' => now(),
-        ]);
-
-        return 'a_arbitrer';
     }
 
     /** @param array<string, mixed> $e */

@@ -207,20 +207,8 @@ function ArbitrageCard({
   const [reason, setReason] = useState('');
 
   const match = row.pending_match;
-  // V3-06b : « 2 fiches possibles » — l'humain choisit l'une des fiches proposées, ou refuse. Rien n'est fusionné.
-  const candidats = match.candidats ?? [];
-  const parApporteur = candidats.length > 0;
-  const [choisie, setChoisie] = useState<number | null>(null);
 
   const rattacher = () => {
-    if (parApporteur) {
-      if (choisie === null) {
-        setErreurEntreprise('Choisissez l’une des fiches possibles.');
-        return;
-      }
-      onAttach(choisie);
-      return;
-    }
     if (entreprise === null) {
       setErreurEntreprise('Choisissez une entreprise dans la liste.');
       return;
@@ -232,11 +220,6 @@ function ArbitrageCard({
     <Card>
       <div className="text-sm font-semibold text-slate-900 dark:text-white">
         {match.denomination ?? 'Entreprise non nommée'}
-        {parApporteur ? (
-          <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
-            Proposé par un apporteur
-          </span>
-        ) : null}
       </div>
       <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
         {row.title ?? row.kind} · {dateLisible(row.occurred_at)}
@@ -249,44 +232,19 @@ function ArbitrageCard({
       </dl>
 
       <div className="mt-3 flex flex-wrap items-end gap-2">
-        {parApporteur ? (
-          <fieldset className="w-full" disabled={busy}>
-            <legend className="text-xs text-slate-500 dark:text-slate-400">
-              Deux fiches ou plus correspondent à cette déclaration : choisissez la bonne, ou refusez.
-            </legend>
-            {candidats.map((c) => (
-              <label key={c.id} className="mt-1 flex items-center gap-2 text-sm">
-                <input
-                  type="radio"
-                  name={`candidat-${row.activity_id}`}
-                  checked={choisie === c.id}
-                  onChange={() => {
-                    setChoisie(c.id);
-                    setErreurEntreprise(null);
-                  }}
-                />
-                <span>
-                  {[c.denomination, c.siret, [c.postcode, c.city].filter(Boolean).join(' ')].filter(Boolean).join(' · ')}
-                </span>
-              </label>
-            ))}
-            {erreurEntreprise !== null ? <p role="alert" className="mt-1 text-xs text-red-600">{erreurEntreprise}</p> : null}
-          </fieldset>
-        ) : (
-          <ChoixEntreprise
-            className="w-full sm:w-80"
-            valeur={entreprise}
-            onChange={(choix) => {
-              setEntreprise(choix);
-              if (choix !== null) setErreurEntreprise(null);
-            }}
-            suggestion={{ nom: match.denomination, codePostal: match.postcode }}
-            erreur={erreurEntreprise}
-            disabled={busy}
-          />
-        )}
+        <ChoixEntreprise
+          className="w-full sm:w-80"
+          valeur={entreprise}
+          onChange={(choix) => {
+            setEntreprise(choix);
+            if (choix !== null) setErreurEntreprise(null);
+          }}
+          suggestion={{ nom: match.denomination, codePostal: match.postcode }}
+          erreur={erreurEntreprise}
+          disabled={busy}
+        />
         <Button variant="primary" size="sm" className="max-md:h-11" disabled={busy} onClick={rattacher}>
-          {parApporteur ? 'Rattacher à cette fiche' : 'Rattacher'}
+          Rattacher
         </Button>
 
         <label className="flex flex-1 flex-col gap-1 text-xs text-slate-500 dark:text-slate-400">
@@ -304,7 +262,7 @@ function ArbitrageCard({
           disabled={busy || reason.trim().length < 3}
           onClick={() => onDismiss(reason.trim())}
         >
-          {parApporteur ? 'Refuser' : 'Écarter'}
+          Écarter
         </Button>
       </div>
     </Card>

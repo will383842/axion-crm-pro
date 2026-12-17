@@ -6,14 +6,12 @@
  * contacts_provenances_tiers.reference_externe ; propositions sans écrasement ; aucune commission.
  */
 
-use App\Crm\Ingest\RattachementEnAttente;
 use App\Providers\CanalPartnersServiceProvider;
-use App\Support\WorkspaceContext;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
-use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -241,90 +239,25 @@ test('V3-06 version d’information absente ou insuffisante : le contact est cr�
 });
 
 /**
- * Le schéma actuel porte `UNIQUE (workspace_id, siren)` : deux établissements d'un même SIREN ne peuvent pas
- * coexister. Pour exercer la défense de l'ingestion, le test lève cette contrainte DANS sa transaction
- * (annulée en fin de test) ; aucune migration n'est touchée.
+ * V3-06b — « deux fiches possibles pour un même SIREN » est INATTEIGNABLE sur le vrai schéma : `UNIQUE (workspace_id, siren)`
+ * (`2026_05_16_000003`) vaut aussi pour les fiches à la corbeille. Aucune branche d'arbitrage n'est donc écrite. Si cette
+ * unicité disparaît un jour, ce test rougit : il faudra alors un arbitrage humain (jamais de choix ni de fusion automatique).
  */
-function decLeverUniciteSiren(): void
-{
-    DB::statement('ALTER TABLE companies DROP CONSTRAINT IF EXISTS companies_workspace_id_siren_key');
-    // Idem : `activities_kind_check` ne connaît pas encore `declaration_apporteur` (écart signalé dans la PR).
-    DB::statement('ALTER TABLE activities DROP CONSTRAINT IF EXISTS activities_kind_check');
-}
+test('V3-06b vrai schéma : deux fiches du même SIREN ne coexistent jamais, même l’une à la corbeille', function () {
+    DB::table('companies')->insert(['workspace_id' => decEspace(), 'siren' => '123456789', 'siret' => '12345678900099', 'denomination' => 'À la corbeille', 'deleted_at' => now(), 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
 
-/** @return array{0: int, 1: int} deux établissements fictifs du même SIREN */
-function decDeuxFiches(): array
-{
-    decLeverUniciteSiren();
-    $ids = [];
-    foreach (['12345678900012' => 'Siège', '12345678900099' => 'Agence'] as $siret => $nom) {
-        $ids[] = (int) DB::table('companies')->insertGetId(['workspace_id' => decEspace(), 'siren' => '123456789', 'siret' => $siret, 'denomination' => $nom, 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
-    }
+    $doublon = fn () => DB::transaction(fn () => DB::table('companies')->insert(['workspace_id' => decEspace(), 'siren' => '123456789', 'siret' => '12345678900012', 'denomination' => 'Vivante', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']));
 
-    return [$ids[0], $ids[1]];
-}
-
-test('V3-06b deux fiches possibles : mise en attente, rien n’est écrit ni fusionné, rejeu = une seule ligne', function () {
-    decDeuxFiches();
-    $corps = decCorps(['siret' => null, 'siren' => '123456789', 'denomination' => 'Autre Nom']);
-
-    decAppel($corps)->assertOk()->assertJsonPath('resultat', 'a_arbitrer');
-    decAppel($corps)->assertOk();
-
-    expect(DB::table('companies')->count())->toBe(2)
-        ->and(DB::table('contacts')->count())->toBe(0)
-        ->and(DB::table('propositions_champs')->count())->toBe(0);
-    $lignes = DB::table('activities')->where('kind', 'declaration_apporteur')->get();
-    expect($lignes)->toHaveCount(1)->and($lignes[0]->subject_id)->toBeNull();
-    $pending = json_decode((string) $lignes[0]->payload, true)['pending_match'];
-    expect($pending['motif'])->toBe('deux_fiches_possibles')->and($pending['candidats'])->toHaveCount(2);
+    expect($doublon)->toThrow(QueryException::class, 'companies_workspace_id_siren_key');
+    expect(DB::table('companies')->count())->toBe(1);
 });
 
-test('V3-06b l’humain rattache à l’une des fiches : déclaration appliquée sans écrasement', function () {
-    [$siege] = decDeuxFiches();
-    decAppel(decCorps(['siret' => null, 'siren' => '123456789', 'denomination' => 'Autre Nom']))->assertOk();
-    $activite = (int) DB::table('activities')->where('kind', 'declaration_apporteur')->value('id');
+test('V3-06b déclaration d’un autre établissement (SIRET) d’un SIREN connu : va sur la seule fiche, sans écrasement ni fusion', function () {
+    $fiche = (int) DB::table('companies')->insertGetId(['workspace_id' => decEspace(), 'siren' => '123456789', 'siret' => '12345678900012', 'denomination' => 'Siège', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
 
-    $res = WorkspaceContext::run(decEspace(), fn () => DB::transaction(fn () => app(RattachementEnAttente::class)->rattacher(decEspace(), $activite, $siege, 'utilisateur-fictif')));
+    decAppel(decCorps(['siret' => '12345678900099', 'siren' => '123456789', 'denomination' => 'Autre Nom']))->assertOk();
 
-    expect($res['company_id'])->toBe($siege)->and($res['contact_created'])->toBeTrue();
-    expect(DB::table('companies')->where('id', $siege)->value('denomination'))->toBe('Siège');
-    expect(DB::table('propositions_champs')->where('champ', 'denomination')->value('valeur_proposee'))->toBe('Autre Nom');
-    expect(DB::table('activities')->where('id', $activite)->value('subject_id'))->toBe($siege);
-    expect(DB::table('companies')->count())->toBe(2);
-});
-
-test('V3-06b une fiche qui n’est pas candidate est refusée (409), la déclaration reste en attente', function () {
-    decDeuxFiches();
-    $autre = (int) DB::table('companies')->insertGetId(['workspace_id' => decEspace(), 'siren' => '987654321', 'denomination' => 'Hors sujet', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
-    decAppel(decCorps(['siret' => null, 'siren' => '123456789']))->assertOk();
-    $activite = (int) DB::table('activities')->where('kind', 'declaration_apporteur')->value('id');
-
-    expect(fn () => WorkspaceContext::run(decEspace(), fn () => DB::transaction(fn () => app(RattachementEnAttente::class)->rattacher(decEspace(), $activite, $autre, 'utilisateur-fictif'))))
-        ->toThrow(HttpException::class);
-    expect(DB::table('activities')->where('id', $activite)->value('subject_id'))->toBeNull()
-        ->and(DB::table('contacts')->count())->toBe(0);
-});
-
-test('V3-06b une fiche à la corbeille + une vivante (même SIREN) : la déclaration va sur la vivante', function () {
-    decLeverUniciteSiren();
-    DB::table('companies')->insert(['workspace_id' => decEspace(), 'siren' => '123456789', 'siret' => '12345678900099', 'denomination' => 'Supprimée', 'deleted_at' => now(), 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
-    $vivante = (int) DB::table('companies')->insertGetId(['workspace_id' => decEspace(), 'siren' => '123456789', 'siret' => '12345678900012', 'denomination' => 'Vivante', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
-
-    decAppel(decCorps(['siret' => null, 'siren' => '123456789']))->assertOk()->assertJsonPath('resultat', fn ($r) => str_starts_with((string) $r, 'entreprise_rapprochee'));
-
-    expect(DB::table('contacts')->count())->toBe(1)
-        ->and((int) DB::table('contacts_provenances_tiers')->count())->toBe(1)
-        ->and(DB::table('companies')->count())->toBe(2)
-        ->and(DB::table('companies')->where('id', $vivante)->exists())->toBeTrue();
-});
-
-test('V3-06b personne opposée + deux fiches : aucune coordonnée ni nom dans la file d’arbitrage', function () {
-    DB::table('opt_out')->insert(['email_hash' => hash('sha256', 'alex@exemple.test'), 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
-    decDeuxFiches();
-
-    decAppel(decCorps(['siret' => null, 'siren' => '123456789']))->assertOk()->assertJsonPath('resultat', 'a_arbitrer');
-
-    $brut = (string) DB::table('activities')->where('kind', 'declaration_apporteur')->value('payload');
-    expect($brut)->not->toContain('alex@exemple.test')->not->toContain('0102030405')->not->toContain('Alex')->not->toContain('Exemple');
+    expect(DB::table('companies')->count())->toBe(1)
+        ->and(DB::table('companies')->where('id', $fiche)->value('denomination'))->toBe('Siège')
+        ->and(DB::table('propositions_champs')->where('champ', 'denomination')->value('valeur_proposee'))->toBe('Autre Nom');
 });

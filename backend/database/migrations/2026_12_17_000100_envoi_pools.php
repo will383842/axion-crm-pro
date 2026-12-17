@@ -152,11 +152,9 @@ return new class extends Migration
                 v_ferme TIMESTAMPTZ;
                 v_flux  TEXT;
                 v_autre TEXT;
-                v_trouve BOOLEAN := true;
             BEGIN
                 SELECT p.ferme_le, p.flux INTO v_ferme, v_flux
                   FROM envoi_pools p WHERE p.workspace_id = NEW.workspace_id AND p.id = NEW.pool_id;
-                v_trouve := FOUND; -- pool d'un autre espace : la clé étrangère composite le refuse (23503)
                 IF v_ferme IS NOT NULL THEN
                     IF TG_OP = 'INSERT' THEN
                         RAISE EXCEPTION 'envoi_pool_membres : pool fermé, aucun membre ne peut y être ajouté' USING ERRCODE = '23514';
@@ -167,15 +165,12 @@ return new class extends Migration
                 IF TG_OP = 'INSERT' THEN
                     IF NEW.type = 'ip' THEN
                         SELECT i.flux INTO v_autre FROM envoi_ips i WHERE i.workspace_id = NEW.workspace_id AND i.id = NEW.ip_id;
-                        v_trouve := v_trouve AND FOUND;
                     ELSIF NEW.type = 'domaine' THEN
                         SELECT d.flux INTO v_autre FROM envoi_domaines d WHERE d.workspace_id = NEW.workspace_id AND d.nom = NEW.domaine_nom;
-                        v_trouve := v_trouve AND FOUND;
                     ELSE
                         v_autre := v_flux; -- envoi_boites n'a pas de colonne flux : le flux d'une boîte suit son domaine (voir affectations)
                     END IF;
-                    -- IP ou domaine introuvable dans CET espace : la clé étrangère composite le refuse (23503), pas de doublon d'erreur.
-                    IF v_trouve AND v_autre IS DISTINCT FROM v_flux THEN
+                    IF v_autre IS DISTINCT FROM v_flux THEN
                         RAISE EXCEPTION 'envoi_pool_membres : le flux du membre (%) diffère de celui du pool (%)', COALESCE(v_autre, 'non défini'), v_flux USING ERRCODE = '23514';
                     END IF;
                 END IF;
@@ -252,7 +247,7 @@ return new class extends Migration
         if ($roleApplicatif !== '' && DB::selectOne('SELECT 1 AS e FROM pg_roles WHERE rolname = ?', [$roleApplicatif]) !== null) {
             $role = '"' . str_replace('"', '""', $roleApplicatif) . '"';
             foreach (['envoi_pools', 'envoi_pool_membres', 'envoi_affectations'] as $table) {
-                DB::statement("REVOKE UPDATE, DELETE, TRUNCATE ON public.{$table} FROM {$role}");
+                DB::statement("REVOKE ALL ON public.{$table} FROM {$role}");
                 DB::statement("GRANT SELECT, INSERT ON public.{$table} TO {$role}");
             }
             DB::statement("GRANT UPDATE (ferme_le) ON public.envoi_pools TO {$role}");

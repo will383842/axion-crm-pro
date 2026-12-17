@@ -210,6 +210,7 @@ final class RegistreCollectes
         'crm:pharmacies:ecarter-fermees' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:pharmacies:rapport-enrichissement' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:presse:doublons' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:presse:rattraper-podcasts' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:presse:reparer-media-incertain' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:recalculer-quality-score' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:referentiels:charger-naf' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',

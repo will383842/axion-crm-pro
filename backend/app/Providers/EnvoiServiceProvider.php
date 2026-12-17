@@ -140,6 +140,8 @@ class EnvoiServiceProvider extends ServiceProvider
             fn (): ?string => WorkspaceContext::current(),
             $app->make(GardeChauffe::class),
             $app->make(DepotTentatives::class),
+            null,
+            (int) config('envoi.plafond_global_borne'),
         ));
 
         // M3 — relève IMAP branchée. Ordre de la chaîne (docs/envoi/rebonds-plaintes-k11.md) : 1. CRM (arrêts permanents,

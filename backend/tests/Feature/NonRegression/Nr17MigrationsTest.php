@@ -40,6 +40,9 @@ const NR17_DERNIERE_ANCIENNE = '2026_11_01_999999';
  * soit rejouable deux fois (idempotent) à la place de l’aller-retour-aller.
  */
 const NR17_RETOUR_INERTE_VOULU = [
+    // Filet modifié : pourquoi — ENV-PLAFOND (PR #904) : fonction `envoi_compteur_espace_reserver_v2` et trigger de garde de `plafond.dur_max`,
+    // ajout seul ; down() inerte par conception (retirer le trigger rouvrirait l'écriture applicative du plafond dur, un DROP est interdit) ; up() rejouable.
+    '2026_12_18_000100_envoi_plafond_dur_v2.php',
     '2026_11_10_000011_envoi_journal_commandes.php',
     '2026_11_10_000013_envoi_garde_drapeaux_compteurs.php',
     '2026_11_11_000100_envoi_serveurs.php',

@@ -314,9 +314,13 @@ test('B15-002 — l’inventaire des points de lecture est BALAYE, jamais recopi
     // Filet modifié : pourquoi — V2-46/47 (#883, 2026-12-16) : +1. `Crm\Collecte\OppositionParCanal` LIT `opt_out`
     // (adresse et téléphone, même vérification que les campagnes) avant d'accepter une fiche collectée. Lecture
     // seule : il n'écrit, n'efface ni ne modifie rien dans cette table.
+    // Filet modifié : pourquoi — V2-49 (#922, 2026-12-17) : +1. `Crm\Campagnes\Segments` LIT `opt_out` et
+    // `email_suppressions` en portée `business` (jamais le vivier), par empreinte, pour EXCLURE d'un segment toute
+    // fiche opposée sur le canal choisi. Lecture seule : il n'écrit, n'efface ni ne modifie rien dans ces tables.
     expect($fichiers)->toBe([
         'app/Console/Commands/CrmEmailsVerifier.php',
         'app/Console/Commands/CrmPersonnesRattacherDepuisDossiers.php',
+        'app/Crm/Campagnes/Segments.php',
         'app/Crm/Collecte/OppositionParCanal.php',
         'app/Crm/Ingest/DossierClientIngest.php',
         'app/Crm/Ingest/PersonnesIngestService.php',

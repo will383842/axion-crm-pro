@@ -200,7 +200,7 @@ final class Segments
             return [];
         }
         // Fermé en cas de doute : un identifiant qui n'est pas un UUID n'est jamais une fiche (et ne doit pas faire lever 22P02).
-        $valides = array_values(array_filter($ids, static fn ($id): bool => is_string($id) && Str::isUuid($id)));
+        $valides = array_values(array_filter($ids, static fn (string $id): bool => Str::isUuid($id)));
         if ($valides === []) {
             return [];
         }

@@ -243,6 +243,7 @@ final class RegistreCollectes
         'envoi:rejouer-commandes' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:relancer-effets-opposition' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:releve-imap' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:releve-fourre-tout' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:reprendre' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:retraits:envoyer' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:sante' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',

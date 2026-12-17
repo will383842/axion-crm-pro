@@ -77,6 +77,65 @@ final class CourbeChauffe
     ];
 
     /**
+     * ENV-COURBE — suite de la table au-delà de P8 (300), pour le DOMAINE : P9 350, P10 400, P11 450, P12 500
+     * (5 jours effectifs chacun, +50 par palier comme P4-P8). HYPOTHÈSES à confirmer au banc : aucune source.
+     * Servie seulement si le réglage du propriétaire (PlafondsChauffe) la libère ; défaut = P8, 300.
+     *
+     * @var list<array{jusqua: ?int, palier: string, total: int}>
+     */
+    public const PALIERS_DOMAINE_HAUTS = [
+        ['jusqua' => 45, 'palier' => 'P9', 'total' => 350],
+        ['jusqua' => 50, 'palier' => 'P10', 'total' => 400],
+        ['jusqua' => 55, 'palier' => 'P11', 'total' => 450],
+        ['jusqua' => null, 'palier' => 'P12', 'total' => 500],
+    ];
+
+    /**
+     * ENV-COURBE — courbe PROPRE à l'IP au-delà de P8 : 500, 750, 1000, 1500, 2000, 2500 (5 jours effectifs chacun).
+     * Une IP monte plus lentement qu'un domaine à volume égal : paliers plus larges, plus longs. HYPOTHÈSES à confirmer au banc.
+     *
+     * @var list<array{jusqua: ?int, palier: string, total: int}>
+     */
+    public const PALIERS_IP_HAUTS = [
+        ['jusqua' => 45, 'palier' => 'P9', 'total' => 500],
+        ['jusqua' => 50, 'palier' => 'P10', 'total' => 750],
+        ['jusqua' => 55, 'palier' => 'P11', 'total' => 1000],
+        ['jusqua' => 60, 'palier' => 'P12', 'total' => 1500],
+        ['jusqua' => 65, 'palier' => 'P13', 'total' => 2000],
+        ['jusqua' => null, 'palier' => 'P14', 'total' => 2500],
+    ];
+
+    /** Budget total d'un DOMAINE, table P1-P12, jamais au-delà de $plafond (réglage borné à [300, 500]). */
+    public static function quotaDomaineHaut(int $jourDeChauffe, int $plafond): int
+    {
+        return self::quotaHaut(self::PALIERS_DOMAINE_HAUTS, $jourDeChauffe, $plafond, PlafondsChauffe::DOMAINE_MAX);
+    }
+
+    /** Budget total d'une IP, table P1-P8 puis courbe propre jusqu'à P14, jamais au-delà de $plafond (borné à [300, 2500]). */
+    public static function quotaIpHaut(int $jourDeChauffe, int $plafond): int
+    {
+        return self::quotaHaut(self::PALIERS_IP_HAUTS, $jourDeChauffe, $plafond, PlafondsChauffe::IP_MAX);
+    }
+
+    /** @param list<array{jusqua: ?int, palier: string, total: int}> $suite */
+    private static function quotaHaut(array $suite, int $jourDeChauffe, int $plafond, int $borneHaute): int
+    {
+        $jour = max(1, $jourDeChauffe);
+        $plafond = max(PasserelleLocale::PLAFOND_MAX, min($plafond, $borneHaute));
+        $total = self::ligne($jour, self::PALIERS_ETENDUS)['total'];
+        if ($jour > 40) {
+            foreach ($suite as $p) {
+                $total = $p['total'];
+                if ($p['jusqua'] === null || $jour <= $p['jusqua']) {
+                    break;
+                }
+            }
+        }
+
+        return min($total, $plafond);
+    }
+
+    /**
      * Jour de chauffe de $jour avec les RECULS (table P1-P8) : un recul ramène d'UN palier vers le bas (au premier
      * jour du palier précédent ; en P1, il est sans effet), puis les {@see self::JOURS_VERTS_APRES_RECUL} jours
      * effectifs suivants ne font pas avancer le compteur. Un recul daté de $jour s'applique ce jour-là, avant

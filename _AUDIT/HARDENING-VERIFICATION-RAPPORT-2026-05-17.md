@@ -1,7 +1,7 @@
 # Sprint Pipeline 360° Hardening — Rapport de vérification
 
 > Audit profond bout-en-bout des 16 commits livrés 2026-05-17 + auto-fix + push + deploy.
-> Audit master : `_AUDIT/PROMPT-PROSPECTION-PIPELINE-360-HARDENING-VERIFICATION-2026-05-17.md`
+> Audit master : `_ARCHIVE/_AUDIT/PROMPT-PROSPECTION-PIPELINE-360-HARDENING-VERIFICATION-2026-05-17.md`
 > Mode : autopilot total Claude Opus 4.7 — exécution 2026-05-18.
 > Sister doc : `_AUDIT/HARDENING-VERIFICATION-FIXES-2026-05-17.md`
 

@@ -123,3 +123,6 @@ d503ad6185be3afdd57c1b0de99916ccf9d3ede1:backend/tests/Feature/Crm/ContactsFiche
 
 # F3-B1 (#705) : constante de test fictive du 1er commit de la branche (faux positif generic-api-key, valeur fictive).
 7f2c5cbd180faafa82f10a187c29b66577cd55cd:backend/tests/Feature/Envoi/Routes/BoitesAjoutTest.php:generic-api-key:24
+
+# V2-17b (#885) : constante de test fictive du 1er commit de la branche (faux positif generic-api-key, valeur fictive).
+8b78b93b20d300d17f7ef30f6a7eee0b369d5172:backend/tests/Feature/Collecte/CanalCollecteTest.php:generic-api-key:16

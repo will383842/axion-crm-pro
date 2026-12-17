@@ -4,6 +4,7 @@
  * Maquette : `maquettes/desinscriptions.html`.
  */
 import { useState } from 'react';
+import { Link } from '@tanstack/react-router';
 import { Download } from 'lucide-react';
 import { Button, KpiCard, PageHeader } from '@/components/ui';
 import { exporterRegistre, useRegistre } from './composants/api';
@@ -38,6 +39,7 @@ export function DesinscriptionsPage() {
         subtitle={`${resume?.total ?? '…'} oppositions, jamais effacées. Partagées avec le CRM.`}
         actions={
           <>
+            <Link to="/envoi/desinscriptions/ecartees" className={`${CLASSE_BOUTON_MOBILE} inline-flex items-center rounded-lg border border-slate-300 px-3 text-sm font-medium`}>Adresses écartées</Link>
             <BoutonInscrire />
             <BoutonImporterListe />
             <Button variant="secondary" iconLeft={<Download className="h-4 w-4" aria-hidden />} className={CLASSE_BOUTON_MOBILE} onClick={() => void exporter()}>

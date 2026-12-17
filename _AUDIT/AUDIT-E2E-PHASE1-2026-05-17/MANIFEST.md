@@ -8,7 +8,7 @@
 ## Méthodologie
 
 - 4 sub-agents Explore lancés en parallèle (backend / frontend / workers / sécurité+conformité)
-- Phases 1-11 du prompt `PROMPT_AUDIT_E2E_POST_IMPLEMENTATION.md` consolidées en 11 rapports
+- Phases 1-11 du prompt `_ARCHIVE/_PROMPTS/PROMPT_AUDIT_E2E_POST_IMPLEMENTATION.md` consolidées en 11 rapports
 - Pondération phases : sécurité ×1.5, tests ×1.5, backend ×1.5, autres ×1.0 (cf. prompt § 12.A)
 - **Limitation honnête** : aucune commande shell exécutée (`composer test`, `pnpm test`, `docker compose up`).
   Cet environnement (sandbox Windows) n'a ni PHP/Composer/Node/Docker actifs. L'audit est

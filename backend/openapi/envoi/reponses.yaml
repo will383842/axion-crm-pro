@@ -49,6 +49,10 @@ paths:
                       a_traiter: { type: integer, minimum: 0 }
                       a_rattacher: { type: integer, minimum: 0 }
                       traitees: { type: integer, minimum: 0 }
+                  par_classement:
+                    type: object
+                    description: Décompte par classe dans la file demandée (indépendant du filtre `classement`).
+                    additionalProperties: { type: integer, minimum: 0 }
   /envoi/reponses/{id}:
     get:
       operationId: lireReponse

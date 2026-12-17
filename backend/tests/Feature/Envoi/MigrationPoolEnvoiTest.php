@@ -62,7 +62,7 @@ function mpeInscription(string $ws): string
     DB::table('envoi_sequences')->insert(['id' => $seq, 'workspace_id' => $ws, 'nom' => 'S ' . $seq]);
     DB::table('envoi_inscriptions')->insert([
         'id' => $ins, 'workspace_id' => $ws, 'sequence_id' => $seq, 'contact_id' => 1, 'entreprise_id' => 1,
-        'empreinte_adresse' => str_repeat('a', 64), 'prochaine_echeance' => '2026-12-01 10:00:00+01', 'version_figee' => '{}',
+        'empreinte_adresse' => hash('sha256', $ins), 'prochaine_echeance' => '2026-12-01 10:00:00+01', 'version_figee' => '{}',
     ]);
 
     return $ins;

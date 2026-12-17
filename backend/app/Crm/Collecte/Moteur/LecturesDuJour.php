@@ -43,19 +43,38 @@ final class LecturesDuJour
      * @param  Closure(): T  $f
      * @return T
      *
+     * `$passage` : le passage qui lit, noté tant que le verrou est tenu (l'analyse et la création assistée n'en notent aucun).
+     *
      * @throws LockTimeoutException une lecture est déjà en cours pour ce site
      */
-    public static function sous(string $site, Closure $f): mixed
+    public static function sous(string $site, Closure $f, ?string $passage = null): mixed
     {
         $verrou = Cache::lock('collecte:site-lecture:' . $site, self::VERROU_SECONDES);
         if (! $verrou->get()) {
             throw new LockTimeoutException;
         }
+        if ($passage !== null) {
+            Cache::put(self::cleTenant($site), $passage, self::VERROU_SECONDES);
+        }
         try {
             return $f();
         } finally {
+            if ($passage !== null) {
+                Cache::forget(self::cleTenant($site));
+            }
             $verrou->release();
         }
+    }
+
+    /** Vrai si le verrou du site est tenu par une lecture de CE passage (et non par une analyse ou un autre passage). */
+    public static function tenuPar(string $site, string $passage): bool
+    {
+        return Cache::get(self::cleTenant($site)) === $passage;
+    }
+
+    private static function cleTenant(string $site): string
+    {
+        return 'collecte:site-lecture-passage:' . $site;
     }
 
     private static function cle(string $site): string

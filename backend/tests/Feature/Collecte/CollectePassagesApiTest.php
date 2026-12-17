@@ -206,6 +206,7 @@ test('10 pause puis reprise rapide : le second job (verrou pris par le premier) 
     $p = cpPassage($e, $s);
     $verrou = Cache::lock('collecte:site-lecture:' . $s, 60); // le premier job lit encore (il ne voit la pause qu'en fin de tranche)
     expect($verrou->get())->toBeTrue();
+    Cache::put('collecte:site-lecture-passage:' . $s, $p, 60); // noté par le premier job, qui lit CE passage
 
     $this->actingAs($op)->postJson("/api/v1/collecte/passages/{$p}/pause")->assertOk();
     $this->actingAs($o)->postJson("/api/v1/collecte/passages/{$p}/reprise")->assertOk();
@@ -229,5 +230,21 @@ test('11 verrou pris par un AUTRE passage du site : le passage reste mis en paus
 
     $l = DB::table('collecte_passages')->where('id', $p)->first();
     expect($l->issue)->toBe('pause')->and($l->motif_arret)->toBe('lecture_en_cours')->and($autre)->not->toBe($p);
+    $verrou->release();
+});
+
+test('12 verrou pris par une analyse (aucun passage) pendant la reprise : le passage repasse en pause « lecture_en_cours », jamais « en cours » sans job', function () {
+    config(['collecte.sites_reel_enabled' => true]);
+    [$e, $s] = cpSitePret();
+    $o = cpCompte($e, 'owner');
+    $p = cpPassage($e, $s, ['issue' => 'pause', 'motif_arret' => 'pause_demandee', 'fin_le' => now()]);
+    $verrou = Cache::lock('collecte:site-lecture:' . $s, 60); // l'analyse (ou la création assistée) lit : verrou sans jeton de passage
+    expect($verrou->get())->toBeTrue();
+
+    $this->actingAs($o)->postJson("/api/v1/collecte/passages/{$p}/reprise")->assertOk();
+    (new PassageRecetteJob($s, $p, 'ecran'))->pourEspace($e)->handle();
+
+    $l = DB::table('collecte_passages')->where('id', $p)->first();
+    expect($l->issue)->toBe('pause')->and($l->motif_arret)->toBe('lecture_en_cours');
     $verrou->release();
 });

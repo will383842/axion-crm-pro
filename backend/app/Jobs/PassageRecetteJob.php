@@ -123,7 +123,7 @@ class PassageRecetteJob implements ShouldQueue
                         (bool) $site->clic_autorise,
                         $faites,
                     );
-                });
+                }, $passage);
                 $this->clore($espace, $passage, $r + ['compteurs' => $r['compteurs'] + $ingere], (int) $recette->version);
             } catch (InterruptionDemandee) {
                 // L'état (pause / arrêt manuel) est déjà écrit par l'écran : le job n'y touche pas.
@@ -297,8 +297,9 @@ class PassageRecetteJob implements ShouldQueue
         $repris = DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $passage)
             ->where('issue', 'en_cours')->where('motif_arret', 'reprise_demandee')->exists();
 
-        return $repris && ! DB::table('collecte_passages')->where('workspace_id', $espace)->where('site_id', $this->siteId)
-            ->where('id', '<>', $passage)->whereIn('issue', ['en_cours', 'pause'])->whereNull('fin_le')->exists();
+        // Le verrou doit être tenu par un job de CE passage. S'il l'est par une analyse ou une création assistée (aucune ligne
+        // `collecte_passages`), aucun job ne lit ce passage : on garde l'écriture « pause » plutôt que de le laisser « en cours » sans job.
+        return $repris && LecturesDuJour::tenuPar($this->siteId, $passage);
     }
 
     private function ouvrirPassage(string $espace, mixed $version): ?string

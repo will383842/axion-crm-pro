@@ -8,11 +8,12 @@
  *
  * Une pile est une aide au tri, jamais un verdict : rien n'est rattaché sans un clic.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Button, Card, EmptyState, Spinner, Tabs, type TabItem } from '@/components/ui';
+import { Button, Card, EmptyState, Input, Spinner, Tabs, type TabItem } from '@/components/ui';
 import { api } from '@/lib/api';
+import { useMesPermissions } from '@/lib/permissions';
 
 export type Pile = 'b' | 'c' | 'a';
 
@@ -33,7 +34,7 @@ export interface GroupeARattacher {
 
 interface Reponse {
   data: GroupeARattacher[];
-  meta: { total: number; piles?: Record<Pile, number> };
+  meta: { total: number; last_page?: number; current_page?: number; piles?: Record<Pile, number> };
 }
 
 export const PILES: ReadonlyArray<{ id: Pile; label: string; aide: string }> = [
@@ -42,13 +43,58 @@ export const PILES: ReadonlyArray<{ id: Pile; label: string; aide: string }> = [
   { id: 'a', label: 'Aucun média nommé', aide: 'La chaîne ne nomme pas de média : il s’agit de recherche, pas d’arbitrage.' },
 ];
 
+/** Recherche d'un média à la main (API existante `GET /media?filter[name]=`), avec bouton Rattacher si permis. */
+function RechercheMedia({ mediaRaw, peutRattacher, enCours, onRattacher }: {
+  mediaRaw: string; peutRattacher: boolean; enCours: boolean; onRattacher: (mediaId: number) => void;
+}) {
+  const [saisie, setSaisie] = useState('');
+  const [terme, setTerme] = useState('');
+  type ReponseMedia = { data: Array<{ id: number; name: string; city: string | null }> };
+  const resultats = useQuery<ReponseMedia>({
+    queryKey: ['journalistes', 'rattachement', 'recherche', terme],
+    enabled: terme.length >= 2,
+    queryFn: async () => (await api.get<ReponseMedia>('/media', { params: { 'filter[name]': terme, per_page: 10 } })).data,
+  });
+  return (
+    <div className="mt-2 space-y-2" aria-label={`Recherche d’un média pour ${mediaRaw}`}>
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => { e.preventDefault(); setTerme(saisie.trim()); }}
+      >
+        <Input aria-label="Chercher un média" placeholder="Chercher un média…" value={saisie} onChange={(e) => setSaisie(e.target.value)} />
+        <Button type="submit" size="sm" variant="secondary">Chercher</Button>
+      </form>
+      {terme.length >= 2 && resultats.data && resultats.data.data.length === 0 ? (
+        <p className="text-sm text-slate-500">Aucun média trouvé.</p>
+      ) : null}
+      <ul className="space-y-1">
+        {(resultats.data?.data ?? []).map((m) => (
+          <li key={m.id} className="flex items-center justify-between gap-2 text-sm">
+            <span>{m.name}{m.city ? ` — ${m.city}` : ''}</span>
+            {peutRattacher ? (
+              <Button size="sm" variant="secondary" disabled={enCours} onClick={() => onRattacher(m.id)}>Rattacher</Button>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export function JournalistesARattacherPage() {
   const [pile, setPile] = useState<Pile>('b');
+  const [page, setPage] = useState(1);
+  const { a } = useMesPermissions();
+  const peutRattacher = a('companies.update');
   const qc = useQueryClient();
   const requete = useQuery<Reponse>({
-    queryKey: ['journalistes', 'rattachement', pile],
-    queryFn: async () => (await api.get<Reponse>('/journalists/rattachement', { params: { pile } })).data,
+    queryKey: ['journalistes', 'rattachement', pile, page],
+    queryFn: async () => (await api.get<Reponse>('/journalists/rattachement', { params: { pile, page } })).data,
   });
+  const derniere = requete.data?.meta.last_page;
+  useEffect(() => {
+    if (derniere !== undefined && derniere >= 1 && page > derniere) setPage(derniere);
+  }, [derniere, page]);
   const rattacher = useMutation({
     mutationFn: async (v: { media_raw: string; media_id: number }) => api.post('/journalists/rattachement', v),
     onSuccess: () => {
@@ -68,7 +114,7 @@ export function JournalistesARattacherPage() {
 
   return (
     <div>
-      <Tabs items={items} value={pile} onChange={setPile} variant="pills" className="mb-3" />
+      <Tabs items={items} value={pile} onChange={(p) => { setPile(p); setPage(1); }} variant="pills" className="mb-3" />
       <p className="mb-4 text-sm text-slate-500">{courante?.aide}</p>
       {requete.isPending ? (
         <div className="flex h-32 items-center justify-center"><Spinner /></div>
@@ -86,20 +132,30 @@ export function JournalistesARattacherPage() {
                   {g.nb_contacts} contact{g.nb_contacts > 1 ? 's' : ''}
                 </div>
                 {g.candidats.length === 0 ? (
-                  <p className="text-sm text-slate-500">Aucun média proposé.</p>
+                  <>
+                    <p className="text-sm text-slate-500">Aucun média proposé.</p>
+                    <RechercheMedia
+                      mediaRaw={g.media_raw}
+                      peutRattacher={peutRattacher}
+                      enCours={rattacher.isPending}
+                      onRattacher={(media_id) => rattacher.mutate({ media_raw: g.media_raw, media_id })}
+                    />
+                  </>
                 ) : (
                   <ul className="space-y-1">
                     {g.candidats.map((c) => (
                       <li key={c.id} className="flex items-center justify-between gap-2 text-sm">
                         <span>{c.name}{c.city ? ` — ${c.city}` : ''}</span>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          disabled={rattacher.isPending}
-                          onClick={() => rattacher.mutate({ media_raw: g.media_raw, media_id: c.id })}
-                        >
-                          Rattacher à ce média
-                        </Button>
+                        {peutRattacher ? (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={rattacher.isPending}
+                            onClick={() => rattacher.mutate({ media_raw: g.media_raw, media_id: c.id })}
+                          >
+                            Rattacher à ce média
+                          </Button>
+                        ) : null}
                       </li>
                     ))}
                   </ul>
@@ -109,6 +165,15 @@ export function JournalistesARattacherPage() {
           ))}
         </ul>
       )}
+      {(requete.data?.meta.last_page ?? 1) > 1 ? (
+        <div className="mt-4 flex items-center justify-between text-sm text-slate-500">
+          <span>Page {page} / {requete.data?.meta.last_page}</span>
+          <div className="flex gap-2">
+            <Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>← Précédent</Button>
+            <Button size="sm" variant="secondary" disabled={page >= (requete.data?.meta.last_page ?? 1)} onClick={() => setPage((p) => p + 1)}>Suivant →</Button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

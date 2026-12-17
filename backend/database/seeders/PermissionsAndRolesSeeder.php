@@ -17,6 +17,8 @@ class PermissionsAndRolesSeeder extends Seeder
             ['name' => 'companies.delete',      'description' => 'Supprimer entreprises'],
             ['name' => 'scraping.run',          'description' => 'Lancer scraping'],
             ['name' => 'scraping.config',       'description' => 'Configurer sources scraping'],
+            // Déclarée aussi par la migration 2026_12_17_120100 (bases déjà semées) ; propriétaire seulement.
+            ['name' => 'scraping.assist',       'description' => 'Lancer la création de recette assistée par Claude (dépense)'],
             ['name' => 'llm.config',            'description' => 'Configurer LLM router'],
             ['name' => 'llm.view_usage',        'description' => 'Voir usage LLM'],
             ['name' => 'proxies.config',        'description' => 'Configurer proxies'],

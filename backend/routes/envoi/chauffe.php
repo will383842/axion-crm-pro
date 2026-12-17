@@ -9,3 +9,6 @@ use Illuminate\Support\Facades\Route;
 Route::get('/envoi/chauffe', [EnvoiChauffeController::class, 'index'])->middleware('permission:users.manage');
 Route::post('/envoi/chauffe/{id}/reculer', [EnvoiChauffeController::class, 'reculer'])
     ->where('id', '(ip|domaine):[A-Za-z0-9._-]{1,100}')->middleware('permission:workspaces.manage');
+// ENV-ECRAN-N : mise en pause d'UN domaine (propriétaire seul), sens prudent comme `reculer` ; aucune route « monter », aucune levée ici.
+Route::post('/envoi/chauffe/{id}/pause', [EnvoiChauffeController::class, 'pauser'])
+    ->where('id', '(ip|domaine):[A-Za-z0-9._-]{1,100}')->middleware('permission:workspaces.manage');

@@ -453,6 +453,27 @@ paths:
       responses:
         '403': { $ref: './commun.yaml#/components/responses/Erreur' }
         '409': { $ref: './commun.yaml#/components/responses/Erreur' }
+  /envoi/boites/adresses:
+    get:
+      operationId: listerAdressesEnvoi
+      summary: Adresses d'envoi, une ligne par boîte (lecture seule)
+      description: |
+        Onglet « Adresses d'envoi » : domaine, palier, envoyés sur la limite, plaintes, rebonds durs, état et motif.
+        « Reculer » passe par `/envoi/chauffe/{id}/reculer` (avec `chauffe_id`), « Mettre en pause » par `/envoi/boites/{id}/suspendre`.
+        Il n'existe aucune route pour monter. Plaintes et refus sont comptés par domaine.
+      responses:
+        '403': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '200':
+          description: Une ligne par boîte de l'espace courant.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/AdresseEnvoi' }
   /envoi/chauffe:
     get:
       operationId: lireChauffe
@@ -506,6 +527,27 @@ paths:
         '403': { $ref: './commun.yaml#/components/responses/Erreur' }
         '404': { $ref: './commun.yaml#/components/responses/Erreur' }
         '409': { $ref: './commun.yaml#/components/responses/Erreur' }
+  /envoi/chauffe/{id}/pause:
+    post:
+      operationId: pauserChauffe
+      summary: Mettre un domaine en pause
+      description: |
+        Propriétaire seul. Seul `domaine:<nom>` est accepté : une adresse IP n'a pas de pause propre (422).
+        Le geste est idempotent : un domaine déjà en pause reste en pause. La levée n'a pas de route ici.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: La ressource après la mise en pause.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RessourceChauffe' }
+        '403': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '404': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '422': { $ref: './commun.yaml#/components/responses/Erreur' }
   /envoi/listes-noires:
     get:
       operationId: listerListesNoires
@@ -571,6 +613,40 @@ components:
               enum: [frein, manuel, inactivite]
             - type: 'null'
         peut_reculer: { type: boolean }
+        plaintes_7j:
+          description: Plaintes sur 7 jours glissants (domaine seulement ; nul pour une adresse IP, non mesurée).
+          oneOf: [{ type: integer, minimum: 0 }, { type: 'null' }]
+        rebonds_durs_7j:
+          description: Rebonds durs sur 7 jours glissants (domaine seulement ; nul pour une adresse IP).
+          oneOf: [{ type: integer, minimum: 0 }, { type: 'null' }]
+        en_pause:
+          description: Vrai si la ressource est en pause (domaine seulement ; une IP n'a pas de pause propre).
+          type: boolean
+        motif_pause:
+          oneOf: [{ type: string }, { type: 'null' }]
+        peut_pauser: { type: boolean }
+    AdresseEnvoi:
+      type: object
+      required:
+        [id, adresse, domaine, palier, envoyes_aujourdhui, limite_envoi, plaintes_7j, rebonds_durs_7j, etat, motif,
+         chauffe_id, peut_reculer, peut_pauser]
+      properties:
+        id: { $ref: './commun.yaml#/components/schemas/Identifiant' }
+        adresse: { type: string }
+        domaine: { type: string }
+        palier: { $ref: './commun.yaml#/components/schemas/PalierChauffe' }
+        envoyes_aujourdhui: { type: integer, minimum: 0 }
+        limite_envoi: { type: integer, minimum: 1 }
+        plaintes_7j: { type: integer, minimum: 0 }
+        rebonds_durs_7j: { type: integer, minimum: 0 }
+        etat: { type: string, enum: [active, en_pause, bloquee, marquee_spam] }
+        motif:
+          oneOf: [{ type: string }, { type: 'null' }]
+        chauffe_id:
+          description: Identifiant de la ressource de chauffe à reculer (`domaine:<nom>`).
+          type: string
+        peut_reculer: { type: boolean }
+        peut_pauser: { type: boolean }
     PalierTable:
       type: object
       required: [palier, jours_min, jours_max, total_jour]

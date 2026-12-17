@@ -2,6 +2,7 @@
 
 use App\Crm\Outbound\ConsentOutboundRecorder;
 use App\Crm\Outbound\OutboundRejection;
+use App\Crm\Outbound\ReseauApporteurOutbound;
 use App\Crm\Rgpd\SiteGdprService;
 use App\Models\User;
 use App\Models\Workspace;
@@ -504,7 +505,10 @@ test('B14-008 — chaque type du vocabulaire sortant est réellement émettable,
     $typesDuSite = ['consent_optout', 'consent_optin', 'erasure'];
     $scopesDuSite = ['business', 'vivier'];
 
-    expect($typesDuSite === ConsentOutboundRecorder::EVENT_TYPES)->toBeTrue(
+    // V2-29 : un type de plus, à DESTINATION SÉPARÉE (SITE_CRM_RESEAU_WEBHOOK_URL), hors vocabulaire du site.
+    $typesReseau = ['reseau_apporteur_changed'];
+
+    expect(array_merge($typesDuSite, $typesReseau) === ConsentOutboundRecorder::EVENT_TYPES)->toBeTrue(
         'Le vocabulaire émis (ConsentOutboundRecorder::EVENT_TYPES = '
         . implode(', ', ConsentOutboundRecorder::EVENT_TYPES) . ') ne correspond plus à celui que le site '
         . 'accepte (' . implode(', ', $typesDuSite) . '). Geste : ajouter le type des DEUX côtés — ici, dans '
@@ -523,8 +527,14 @@ test('B14-008 — chaque type du vocabulaire sortant est réellement émettable,
     // la constante sans la migration correspondante (QueryException), et
     // l'inverse (une valeur retirée de la constante mais toujours en base).
     $emis = [];
+    config(['crm.outbound.reseau_webhook_url' => 'https://reseau.test/hook']);
+    Http::fake([OUTBOUND_TEST_URL => Http::response(['ok' => true], 200), 'https://reseau.test/hook' => Http::response(['ok' => true], 200)]);
     foreach (ConsentOutboundRecorder::EVENT_TYPES as $type) {
-        (new ConsentOutboundRecorder)->recordForEmail($type, $type . '@example.test', 'business');
+        if (in_array($type, $typesReseau, true)) {
+            (new ReseauApporteurOutbound(new ConsentOutboundRecorder))->abonnementLettreChange('3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b', true);
+        } else {
+            (new ConsentOutboundRecorder)->recordForEmail($type, $type . '@example.test', 'business');
+        }
         $this->artisan('crm:flush-outbound')->assertExitCode(0);
         $emis[] = $type;
     }

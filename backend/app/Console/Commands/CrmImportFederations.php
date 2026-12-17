@@ -6,6 +6,7 @@ use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\Doublons\FusionFiches;
 use App\Crm\Federations\EtiquettesFederation;
 use App\Crm\Referentiels\Classement;
+use App\Crm\Referentiels\ReferentielSecteurs;
 use App\Crm\Scraping\ScrapedRecord;
 use App\Crm\Scraping\ScrapedRecordIngestService;
 use App\Crm\Scraping\ScrapeIngestOutcome;
@@ -624,7 +625,7 @@ class CrmImportFederations extends Command
         $principal = $l['secteurs'][0] ?? null;
         if ($principal !== null) {
             $actuel = $fiche->sector_main ?? null;
-            $utile = is_string($actuel) && $actuel !== Taxonomy::SECTEUR_NON_CLASSE && array_key_exists($actuel, Taxonomy::SECTEURS);
+            $utile = is_string($actuel) && $actuel !== Taxonomy::SECTEUR_NON_CLASSE && array_key_exists($actuel, ReferentielSecteurs::liste());
             $deCetImport = ($origines['sector_main'] ?? null) === self::ORIGINE_SECTEUR;
             if (! $utile) {
                 $maj['sector_main'] = $principal;

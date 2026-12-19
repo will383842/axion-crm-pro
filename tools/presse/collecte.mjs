@@ -9,7 +9,8 @@ const MODELE = process.env.MODELE || 'claude-haiku-5-5';
 const INTERDITS = /(ouest-france|letelegramme|lesechos|lanouvellerepublique|tvtours|rcf\.fr|ajis|ajspi|linkedin|facebook|instagram|youtube)/i;
 // Réserve d'extraction écrite sur le site : on n'exploite pas la page.
 const RESERVE = /(fouille de textes et de donn|text and data mining|(extraction|aspiration|scraping|collecte automatis)[^.]{0,120}(interdit|prohib)|(interdit|prohib)[^.]{0,120}(extraction|aspiration|scraping|collecte automatis))/i;
-const LIENS = /(contact|ours|redaction|rédaction|equipe|équipe|mentions|qui-sommes|a-propos|about)/i;
+const LIENS = /(contact|ours|redaction|rédaction|equipe|équipe|team|staff|journaliste|auteur|author|animateur|presentateur|emission|chroniqueur|correspondant|agence|locale|presse|mentions|qui-sommes|a-propos|about|annuaire|membres)/i;
+const MAX_PAGES = 25;
 
 const robotsCache = new Map();
 async function get(url) {
@@ -56,7 +57,7 @@ function lireRobots(texte) {
 }
 
 const enTexte = (html) =>
-  html
+  [...html.matchAll(/"(?:email|telephone)"\s*:\s*"(?:mailto:)?([^"]{6,80})"/gi)].map((m) => ' ' + m[1]).join('') + ' ' + html
     .replace(/<(script|style|svg|noscript)[\s\S]*?<\/\1>/gi, ' ')
     .replace(/<a\s[^>]*href=["'](mailto|tel):([^"'?]+)[^>]*>/gi, ' $2 ')
     .replace(/<[^>]+>/g, ' ')
@@ -76,24 +77,43 @@ async function lire(url) {
   return { html, texte, url: r.url };
 }
 
+// Parcours en largeur : page de départ, liens utiles, puis liens utiles de ces pages, et plan du site.
 async function pagesDuSite(depart) {
   const premiere = await lire(depart);
   if (premiere.refus) return { pages: [], refus: premiere.refus };
-  const hote = new URL(premiere.url).hostname;
-  const liens = new Set();
-  for (const m of premiere.html.matchAll(/href=["']([^"'#]+)["']/gi)) {
+  const { hostname: hote, origin } = new URL(premiere.url);
+  const vus = new Set([depart, premiere.url]);
+  const file = [];
+  const ajouter = (href, base) => {
     try {
-      const u = new URL(m[1], premiere.url);
-      if (u.hostname === hote && LIENS.test(u.pathname) && u.href !== premiere.url) liens.add(u.href);
+      const u = new URL(href.replace(/&amp;/g, '&'), base);
+      u.hash = '';
+      if (u.hostname === hote && LIENS.test(u.pathname) && !/\.(pdf|jpe?g|png|gif|webp|css|js|xml|zip|mp[34])$/i.test(u.pathname) && !vus.has(u.href)) {
+        vus.add(u.href);
+        file.push(u.href);
+      }
     } catch { /* lien illisible */ }
-  }
+  };
+  const liensDe = (p) => { for (const m of p.html.matchAll(/href=["']([^"']+)["']/gi)) ajouter(m[1], p.url); };
+  if (premiere.url !== origin + '/') ajouter(origin + '/contact', origin);
+  liensDe(premiere);
+  try {
+    if (await autorise(origin + '/sitemap.xml')) {
+      const r = await get(origin + '/sitemap.xml');
+      if (r.ok) for (const m of (await r.text()).slice(0, 2000000).matchAll(/<loc>\s*([^<\s]+)/g)) ajouter(m[1], origin);
+    }
+  } catch { /* pas de plan du site */ }
+  // Les pages de contact et d'équipe d'abord.
+  const rang = (u) => (/(contact|ours|redaction|equipe|team|journaliste)/i.test(u) ? 0 : 1);
   const pages = [premiere];
-  for (const lien of [...liens].slice(0, 4)) {
+  let essais = 0;
+  while (file.length && pages.length < MAX_PAGES && essais++ < MAX_PAGES + 10) {
+    file.sort((a, b) => rang(a) - rang(b) || a.length - b.length);
     try {
-      const p = await lire(lien);
+      const p = await lire(file.shift());
       // Une clause trouvée dans les mentions légales vaut pour tout le site.
       if (p.refus === 'reserve') return { pages: [], refus: 'reserve' };
-      if (!p.refus) pages.push(p);
+      if (!p.refus) { pages.push(p); liensDe(p); }
     } catch { /* page en erreur */ }
   }
   return { pages };
@@ -133,29 +153,45 @@ const aUnMx = async (email) => {
 async function traiter(url, bilan) {
   const { pages, refus } = await pagesDuSite(url);
   if (refus) { bilan[refus]++; return null; }
-  const texte = pages.map((p) => `[${p.url}]\n${p.texte.slice(0, 15000)}`).join('\n\n').slice(0, 50000);
-  if (!/@|\b0[1-9]([ .]?\d\d){4}/.test(texte)) { bilan.sansCoordonnees++; return null; }
-  const res = await extraire(texte);
-  const bas = texte.toLowerCase();
-  const chiffres = texte.replace(/\D/g, '');
+  const lots = [];
+  const lignes = new Set();
+  for (const p of pages) {
+    const bloc = `[${p.url}]\n${p.texte.slice(0, 30000)}\n\n`;
+    if (!/@|\b0[1-9]([ .]?\d\d){4}|journalist|rédact|présent|animat|chroniqu/i.test(bloc) || lignes.has(p.texte)) continue;
+    lignes.add(p.texte);
+    if (!lots.length || lots.at(-1).length + bloc.length > 80000) lots.push('');
+    lots[lots.length - 1] += bloc;
+  }
+  if (!lots.length) { bilan.sansCoordonnees++; return null; }
   const contacts = [];
-  for (const c of res.contacts || []) {
-    // Garde anti-invention : la coordonnée doit figurer telle quelle dans la page lue.
-    const email = (c.email || '').trim().toLowerCase();
-    c.email = email && bas.includes(email) && email.includes('@') && (await aUnMx(email)) ? email : '';
-    const tel = (c.telephone || '').replace(/\D/g, '').replace(/^33/, '');
-    if (!tel || tel.length < 9 || !chiffres.includes(tel.replace(/^0/, ''))) c.telephone = '';
-    if (c.email || c.telephone || c.nom) {
-      c.source = pages.find((p) => c.email && p.texte.toLowerCase().includes(c.email))?.url || pages[0].url;
-      contacts.push(c);
+  const deja = new Map();
+  let media = null;
+  for (const texte of lots.slice(0, 5)) {
+    let res;
+    try { res = await extraire(texte); } catch (e) { if (e.fatal) throw e; bilan.lotsEnErreur++; continue; }
+    media ||= res.media;
+    const bas = texte.toLowerCase();
+    const chiffres = texte.replace(/\D/g, '');
+    for (const c of res.contacts || []) {
+      // Garde anti-invention : la coordonnée doit figurer telle quelle dans la page lue.
+      const email = (c.email || '').trim().toLowerCase();
+      c.email = email && bas.includes(email) && email.includes('@') && (await aUnMx(email)) ? email : '';
+      const tel = (c.telephone || '').replace(/\D/g, '').replace(/^33/, '');
+      if (!tel || tel.length < 9 || !chiffres.includes(tel.replace(/^0/, ''))) c.telephone = '';
+      if (!(c.email || c.telephone || c.nom)) continue;
+      c.source = pages.find((p) => (c.email && p.texte.toLowerCase().includes(c.email)) || (c.nom && p.texte.toLowerCase().includes(c.nom.toLowerCase())))?.url || pages[0].url;
+      const cle = c.nom ? `${c.prenom} ${c.nom}`.toLowerCase() : c.email || c.telephone;
+      const vu = deja.get(cle);
+      if (vu) { vu.email ||= c.email; vu.telephone ||= c.telephone; vu.fonction ||= c.fonction; }
+      else { deja.set(cle, c); contacts.push(c); }
     }
   }
   bilan.lus++;
-  return { site: url, media: res.media, contacts, releve_le: new Date().toISOString().slice(0, 10) };
+  return { site: url, media, contacts, releve_le: new Date().toISOString().slice(0, 10) };
 }
 
 const urls = readFileSync(new URL('./urls.txt', import.meta.url), 'utf8').split(/\r?\n/).filter((l) => l.startsWith('http'));
-const bilan = { total: urls.length, lus: 0, interdit: 0, reserve: 0, erreur: 0, sansCoordonnees: 0 };
+const bilan = { total: urls.length, lus: 0, interdit: 0, reserve: 0, erreur: 0, sansCoordonnees: 0, lotsEnErreur: 0 };
 const resultats = [];
 let i = 0, stop = null;
 await Promise.all(Array.from({ length: 12 }, async () => {

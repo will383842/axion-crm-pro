@@ -112,7 +112,7 @@ ${texte}
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: MODELE, max_tokens: 8000, messages: [{ role: 'user', content: consigne }] }),
+    body: JSON.stringify({ model: MODELE, max_tokens: 16000, messages: [{ role: 'user', content: consigne }] }),
     signal: AbortSignal.timeout(120000),
   });
   const j = await r.json();
@@ -158,7 +158,7 @@ const urls = readFileSync(new URL('./urls.txt', import.meta.url), 'utf8').split(
 const bilan = { total: urls.length, lus: 0, interdit: 0, reserve: 0, erreur: 0, sansCoordonnees: 0 };
 const resultats = [];
 let i = 0, stop = null;
-await Promise.all(Array.from({ length: 6 }, async () => {
+await Promise.all(Array.from({ length: 12 }, async () => {
   while (i < urls.length && !stop) {
     const url = urls[i++];
     try {

@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Sites\FiltreMetier;
 use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -14,7 +15,8 @@ use Illuminate\Support\Facades\DB;
  */
 class CrmMesureCouvertureContacts extends Command
 {
-    protected $signature = 'crm:mesure:couverture-contacts';
+    protected $signature = 'crm:mesure:couverture-contacts
+                            {--metier= : Seulement la ligne de ce métier (clé, ex. experts-comptables)}';
 
     protected $description = 'Mesure la couverture site / e-mail / téléphone des entreprises et des médias. Lecture seule.';
 
@@ -22,12 +24,22 @@ class CrmMesureCouvertureContacts extends Command
 
     public function handle(): int
     {
+        $metier = $this->option('metier');
+        if (! FiltreMetier::valide($metier)) {
+            $this->error(FiltreMetier::REFUS);
+
+            return self::FAILURE;
+        }
         $slug = (string) config('crm.ingest.business_workspace', 'axion-ia');
         $espace = DB::table('workspaces')->where('slug', $slug)->whereNull('deleted_at')->value('id');
         if ($espace === null) {
             $this->error('Espace business introuvable.');
 
             return self::FAILURE;
+        }
+
+        if (is_string($metier)) {
+            return $this->mesurerMetier((string) $espace, $metier);
         }
 
         [$entreprises, $medias] = WorkspaceContext::run((string) $espace, function () use ($espace): array {
@@ -53,6 +65,41 @@ class CrmMesureCouvertureContacts extends Command
             ['type', 'total', 'site', 'site_verifie', 'email', 'telephone', 'verifie_sans_email'],
             array_map(static fn (object $l): array => array_values((array) $l), $medias),
         );
+
+        return self::SUCCESS;
+    }
+
+    /** La ventilation d'un métier (filtre par NAF) : une ligne de nombres. */
+    private function mesurerMetier(string $espace, string $metier): int
+    {
+        [$filtre, $codes] = FiltreMetier::sql('c', $metier);
+        $site = "(c.website IS NOT NULL AND btrim(c.website) <> '')";
+        $verifie = "(c.metadata -> 'site_entreprise' ->> 'statut') IN " . self::VERIFIES;
+        $generique = "(c.email_generic IS NOT NULL AND btrim(c.email_generic) <> '')";
+        $nominatif = "EXISTS (SELECT 1 FROM contacts ct WHERE ct.company_id = c.id AND ct.deleted_at IS NULL
+                      AND ct.email IS NOT NULL AND btrim(ct.email::text) <> '')";
+        $sql = "SELECT count(*) AS total,
+                count(*) FILTER (WHERE {$site}) AS site,
+                count(*) FILTER (WHERE {$verifie}) AS site_verifie,
+                count(*) FILTER (WHERE {$generique}) AS email_generique,
+                count(*) FILTER (WHERE {$nominatif}) AS email_nominatif,
+                count(*) FILTER (WHERE {$generique} OR {$nominatif}) AS email_au_moins_un,
+                count(*) FILTER (WHERE c.phone IS NOT NULL AND btrim(c.phone) <> '') AS telephone
+              FROM companies c WHERE c.workspace_id = ? AND c.deleted_at IS NULL{$filtre}";
+
+        $ligne = WorkspaceContext::run($espace, function () use ($sql, $espace, $codes): array {
+            DB::beginTransaction();
+            try {
+                DB::statement('SET TRANSACTION READ ONLY');
+                DB::statement("SET LOCAL statement_timeout = '300s'");
+
+                return (array) DB::selectOne($sql, [$espace, ...$codes]);
+            } finally {
+                DB::rollBack();
+            }
+        });
+
+        $this->table(['metier', ...array_keys($ligne)], [[$metier, ...array_values($ligne)]]);
 
         return self::SUCCESS;
     }

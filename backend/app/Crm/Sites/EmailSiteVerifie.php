@@ -386,8 +386,10 @@ final class EmailSiteVerifie
      *
      * @return array{0: string, 1: list<int|string>}
      */
-    public static function selectionSql(string $workspaceId, int $curseur, int $limite): array
+    public static function selectionSql(string $workspaceId, int $curseur, int $limite, ?string $metier = null): array
     {
+        [$filtre, $codes] = FiltreMetier::sql('c', $metier);
+
         return [
             "SELECT c.id, c.website, c.website_method, c.email_generic,
                     c.metadata -> '" . SiteFiable::CLE . "' AS marqueur,
@@ -398,10 +400,10 @@ final class EmailSiteVerifie
                 AND c.id > ?
                 AND c.website IS NOT NULL AND btrim(c.website) <> ''
                 AND " . SiteFiable::fiableSql('c') . '
-                AND ' . self::sansEmailFiableSql('c') . '
+                AND ' . self::sansEmailFiableSql('c') . $filtre . '
               ORDER BY c.id
               LIMIT ?',
-            [$workspaceId, $curseur, $limite],
+            [$workspaceId, $curseur, ...$codes, $limite],
         ];
     }
 

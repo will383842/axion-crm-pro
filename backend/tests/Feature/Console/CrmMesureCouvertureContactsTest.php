@@ -102,3 +102,28 @@ it('mesure la couverture des entreprises et des médias, sans rien écrire', fun
 
     expect([DB::table('companies')->count(), DB::table('media')->count(), DB::table('contacts')->count()])->toBe($avant);
 });
+
+it('--metier : ventile un métier par son NAF, naf_rev2 ou naf avec ou sans point, sans rien écrire', function () {
+    $verif = json_encode(['site_entreprise' => ['statut' => 'verifie']]);
+    mcSociete($this->espace, ['naf' => '69.20Z', 'website' => 'https://a.example.test', 'metadata' => $verif, 'email_generic' => 'contact@a.example.test', 'phone' => '0100000000']);
+    $b = mcSociete($this->espace, ['naf' => '6920Z', 'website' => 'https://b.example.test']);
+    DB::table('contacts')->insert(['workspace_id' => $this->espace, 'company_id' => $b, 'last_name' => 'ZZ', 'email' => 'p@b.example.test', 'created_at' => now(), 'updated_at' => now()]);
+    mcSociete($this->espace, ['naf' => '69.20Z']);
+    // code de 1993 converti : compté par naf_rev2.
+    mcSociete($this->espace, ['naf' => '74.1C', 'naf_rev2' => '69.20Z', 'phone' => '0100000000']);
+    // exclues : supprimée, autre métier.
+    mcSociete($this->espace, ['naf' => '69.20Z', 'deleted_at' => now()]);
+    mcSociete($this->espace, ['naf' => '62.01Z', 'email_generic' => 'contact@c.example.test']);
+    $avant = DB::table('companies')->count();
+
+    expect(Artisan::call('crm:mesure:couverture-contacts', ['--metier' => 'experts-comptables']))->toBe(0);
+    // metier|total|site|site_verifie|email_generique|email_nominatif|email_au_moins_un|telephone
+    expect(mcLignes(Artisan::output(), 'metier')['experts-comptables'])
+        ->toBe(['experts-comptables', '4', '2', '1', '1', '1', '2', '2'])
+        ->and(DB::table('companies')->count())->toBe($avant);
+});
+
+it('--metier inconnu : erreur, aucun tableau', function () {
+    expect(Artisan::call('crm:mesure:couverture-contacts', ['--metier' => 'zz-inconnu']))->toBe(1)
+        ->and(Artisan::output())->toContain('Métier inconnu')->not->toContain('total');
+});

@@ -205,9 +205,9 @@ final class CandidatsSite
     }
 
     /** Clé du curseur : une par périmètre (toutes les fiches, ou une audience). */
-    public static function cleCurseur(?int $audience): string
+    public static function cleCurseur(?int $audience, ?string $metier = null): string
     {
-        return self::TRAITEMENT . ($audience === null ? '' : ':audience:' . $audience);
+        return self::TRAITEMENT . ($audience === null ? '' : ':audience:' . $audience) . FiltreMetier::suffixeCurseur($metier);
     }
 
     /**
@@ -222,7 +222,7 @@ final class CandidatsSite
      *
      * @return array{0: string, 1: list<int|string>}
      */
-    public static function selectionSql(string $workspaceId, int $curseur, int $limite, ?int $audience): array
+    public static function selectionSql(string $workspaceId, int $curseur, int $limite, ?int $audience, ?string $metier = null): array
     {
         $liaisons = [$workspaceId, $curseur];
         $membres = '';
@@ -230,6 +230,8 @@ final class CandidatsSite
             $membres = ' AND EXISTS (SELECT 1 FROM audience_members am WHERE am.audience_id = ? AND am.company_id = c.id)';
             $liaisons[] = $audience;
         }
+        [$filtre, $codes] = FiltreMetier::sql('c', $metier);
+        array_push($liaisons, ...$codes);
         $liaisons[] = $limite;
         $m = "c.metadata -> '" . SiteFiable::CLE . "'";
 
@@ -251,7 +253,7 @@ final class CandidatsSite
                 AND {$m} ->> 'statut' IN ('" . SiteMedia::NON_CONFORME . "', '" . SiteMedia::INJOIGNABLE . "')
                 AND ({$m} -> 'candidats') IS NULL
                 AND c.siren IS NOT NULL
-                AND c.website IS NOT NULL AND btrim(c.website) <> ''{$membres}
+                AND c.website IS NOT NULL AND btrim(c.website) <> ''{$membres}{$filtre}
               ORDER BY c.id
               LIMIT ?",
             $liaisons,

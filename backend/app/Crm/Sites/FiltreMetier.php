@@ -6,7 +6,8 @@ use App\Crm\Referentiels\Metiers;
 
 /**
  * L'option `--metier=<clé>` des traitements par lots : un filtre sur
- * `companies.naf` (jamais sur l'étiquette) et un curseur PROPRE au métier —
+ * `companies.naf_rev2` (la maille des métiers, `Metiers`) OU `companies.naf`,
+ * jamais sur l'étiquette, et un curseur PROPRE au métier —
  * un lot filtré n'avance ni ne recule le curseur général.
  */
 final class FiltreMetier
@@ -27,7 +28,11 @@ final class FiltreMetier
 
     /**
      * La condition SQL (précédée de ` AND `) sur la fiche `$alias`, et ses
-     * liaisons. Le NAF est accepté avec et sans point (`69.20Z`, `6920Z`).
+     * liaisons. `naf_rev2` porte le code rév. 2 d'une fiche restée au code de
+     * 1993 (`74.1C` → `69.20Z`) ; `naf`, lui, sert la fiche pas encore
+     * reclassée (`naf_rev2` vide) et est accepté avec et sans point
+     * (`69.20Z`, `6920Z`). Pas d'index sur `naf_rev2` : le parcours reste borné
+     * par le curseur sur `id`.
      *
      * @return array{0: string, 1: list<string>}
      */
@@ -36,15 +41,16 @@ final class FiltreMetier
         if ($cle === null) {
             return ['', []];
         }
-        $codes = [];
-        foreach (Metiers::sousClasses($cle) as $code) {
-            $codes[] = $code;
-            $codes[] = str_replace('.', '', $code);
-        }
-        if ($codes === []) {
+        $rev2 = Metiers::sousClasses($cle);
+        if ($rev2 === []) {
             return [' AND false', []];
         }
+        $naf = [...$rev2, ...str_replace('.', '', $rev2)];
+        $marques = static fn (array $codes): string => implode(', ', array_fill(0, count($codes), '?'));
 
-        return [" AND {$alias}.naf IN (" . implode(', ', array_fill(0, count($codes), '?')) . ')', $codes];
+        return [
+            " AND ({$alias}.naf IN ({$marques($naf)}) OR {$alias}.naf_rev2 IN ({$marques($rev2)}))",
+            [...$naf, ...$rev2],
+        ];
     }
 }

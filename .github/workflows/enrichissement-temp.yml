@@ -30,6 +30,7 @@ jobs:
           ETAPE=$(cat tools/enrichissement/etape)
           case "$ETAPE" in
             mesure) CMD='crm:mesure:couverture-contacts' ;;
+            sites-blanc) CMD='crm:entreprises:verifier-sites --dry-run --limite=200' ;;
             *) exit 1 ;;
           esac
           SSH="ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=10 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null $SRV_USER@$HOST"

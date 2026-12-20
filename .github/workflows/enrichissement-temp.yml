@@ -30,6 +30,7 @@ jobs:
           ETAPE=$(cat tools/enrichissement/etape)
           case "$ETAPE" in
             mesure) CMD='crm:mesure:couverture-contacts' ;;
+            mesure-ec) CMD='crm:mesure:couverture-contacts --metier=experts-comptables' ;;
             sites-blanc) CMD='crm:entreprises:verifier-sites --dry-run --limite=200' ;;
             sites) CMD='crm:entreprises:verifier-sites --limite=5000 --jusqua=18:50' ;;
             email-blanc) CMD='crm:entreprises:email-site-verifie --dry-run --limite=600' ;;

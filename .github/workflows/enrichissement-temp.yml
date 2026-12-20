@@ -31,7 +31,7 @@ jobs:
           case "$ETAPE" in
             mesure) CMD='crm:mesure:couverture-contacts' ;;
             mesure-ec) CMD='crm:mesure:couverture-contacts --metier=experts-comptables' ;;
-            sites-ec) CMD='crm:entreprises:verifier-sites --metier=experts-comptables --limite=7000 --jusqua=18:50' ;;
+            sites-ec) CMD='crm:entreprises:verifier-sites --metier=experts-comptables --limite=7000 --forcer --jusqua=00:30' ;;
             email-blanc-ec) CMD='crm:entreprises:email-site-verifie --metier=experts-comptables --dry-run --limite=7000' ;;
             sites-blanc) CMD='crm:entreprises:verifier-sites --dry-run --limite=200' ;;
             sites) CMD='crm:entreprises:verifier-sites --limite=5000 --jusqua=18:50' ;;

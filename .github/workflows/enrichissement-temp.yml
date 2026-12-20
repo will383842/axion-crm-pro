@@ -1,0 +1,39 @@
+name: Enrichissement (temporaire)
+
+# Branche de travail uniquement, jamais fusionnée. Journal : nombres seulement.
+on:
+  push:
+    branches: [enrichissement/emails]
+    paths: ['tools/enrichissement/**', '.github/workflows/enrichissement-temp.yml']
+
+permissions:
+  contents: read
+
+concurrency: enrichissement
+
+jobs:
+  etape:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v6
+      - uses: webfactory/ssh-agent@v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+      - env:
+          HOST: ${{ secrets.HETZNER_HOST }}
+          SRV_USER: ${{ secrets.HETZNER_USER || 'root' }}
+          DOSSIER: ${{ secrets.HETZNER_PROJECT_PATH || '/opt/axion-crm-pro' }}
+        run: |
+          set -euo pipefail
+          ETAPE=$(cat tools/enrichissement/etape)
+          case "$ETAPE" in
+            mesure) CMD='crm:mesure:couverture-contacts' ;;
+            *) exit 1 ;;
+          esac
+          SSH="ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=10 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null $SRV_USER@$HOST"
+          CHARGE=$($SSH "cut -d' ' -f1 /proc/loadavg")
+          echo "Charge du serveur : $CHARGE"
+          awk -v c="$CHARGE" 'BEGIN { exit (c > 3) }'
+          $SSH "cd '$DOSSIER' && docker compose exec -u root -T api nice -n 10 php artisan $CMD < /dev/null"

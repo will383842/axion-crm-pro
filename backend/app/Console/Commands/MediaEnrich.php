@@ -25,6 +25,12 @@ use Illuminate\Support\Facades\DB;
  *   - conserve la liste COMPLÈTE dans socials.contact_channels (0 canal perdu) ;
  *   - marque socials.contacts_scraped_at (reprise incrémentale, sans migration).
  *
+ * Options de ciblage (sans option : comportement inchangé, celui de la tâche planifiée) :
+ *   --sans-email    seulement les médias dont l'email est vide ou NULL ;
+ *   --site-verifie  seulement les médias dont la fiche (companies.metadata.site_media.statut)
+ *                   vaut `verifie` ou `trouve-verifie` ;
+ *   --dry-run       les sites sont lus, AUCUNE écriture en base ; le bilan ne donne que des nombres.
+ *
  * Shardé (id % shards) + curseur id + borné (--limit) → run parallèle supervisé (systemd).
  * Les JOURNALISTES/présentateurs sont extraits séparément par `journalists:scrape-ours`.
  */
@@ -32,7 +38,7 @@ class MediaEnrich extends Command
 {
     use JournaliseLaCommande;
 
-    protected $signature = 'media:enrich {--shards=1} {--shard=0} {--limit=0} {--batch=50} {--refresh} {--autonomous}';
+    protected $signature = 'media:enrich {--shards=1} {--shard=0} {--limit=0} {--batch=50} {--refresh} {--autonomous} {--sans-email} {--site-verifie} {--dry-run}';
 
     protected $description = 'Scrape le site des médias pour récolter emails + téléphones (0 email douteux).';
 
@@ -88,6 +94,9 @@ class MediaEnrich extends Command
         $batch = max(1, (int) $this->option('batch'));
         $refresh = (bool) $this->option('refresh');
         $autonomousOnly = (bool) $this->option('autonomous');
+        $sansEmail = (bool) $this->option('sans-email');
+        $siteVerifie = (bool) $this->option('site-verifie');
+        $dryRun = (bool) $this->option('dry-run');
 
         $lastId = 0;
         $processed = 0;
@@ -104,6 +113,14 @@ class MediaEnrich extends Command
             }
             if ($autonomousOnly) {
                 $q->whereNull('company_id');
+            }
+            if ($sansEmail) {
+                $q->where(fn ($e) => $e->whereNull('email')->orWhere('email', ''));
+            }
+            if ($siteVerifie) {
+                $q->whereExists(fn ($c) => $c->selectRaw('1')->from('companies')
+                    ->whereColumn('companies.id', 'media.company_id')
+                    ->whereRaw("COALESCE(companies.metadata -> 'site_media' ->> 'statut', '') IN ('verifie', 'trouve-verifie')"));
             }
             if (! $refresh) {
                 // Pas d'opérateur jsonb `?` (confondu avec un placeholder PDO) : `->>` est sûr.
@@ -165,7 +182,9 @@ class MediaEnrich extends Command
                     $enriched++;
                 }
 
-                DB::table('media')->where('id', $m->id)->update($update);
+                if (! $dryRun) {
+                    DB::table('media')->where('id', $m->id)->update($update);
+                }
             }
 
             if ($limit > 0 && $processed >= $limit) {
@@ -173,7 +192,11 @@ class MediaEnrich extends Command
             }
         }
 
-        $this->info("Médias traités : {$processed}, enrichis (email/tél posé) : {$enriched}.");
+        if ($dryRun) {
+            $this->info("Simulation — médias lus : {$processed}, auraient été enrichis (email/tél à poser) : {$enriched}.");
+        } else {
+            $this->info("Médias traités : {$processed}, enrichis (email/tél posé) : {$enriched}.");
+        }
 
         return self::SUCCESS;
     }

@@ -8,6 +8,7 @@ use App\Crm\Propositions\Propositions;
 use App\Crm\Scraping\EmailMxValidator;
 use App\Crm\Sites\CurseurTraitement;
 use App\Crm\Sites\EmailSiteVerifie;
+use App\Crm\Sites\FiltreMetier;
 use App\Crm\Sites\SiteFiable;
 use App\Crm\Sites\VerificationSite;
 use App\Crm\Taxonomy;
@@ -76,6 +77,7 @@ class CrmEntreprisesEmailSiteVerifie extends Command
 {
     protected $signature = 'crm:entreprises:email-site-verifie
                             {--dry-run : Essai à blanc : les sites sont lus, rien n\'est écrit (ni adresse, ni proposition, ni curseur)}
+                            {--metier= : Seulement les fiches de ce métier (clé, ex. experts-comptables) ; curseur propre au métier}
                             {--limite= : Ne traiter que N fiches au plus}
                             {--jusqua= : Arrêt propre à HH:MM, heure de Paris (19:00 au plus sans --forcer)}
                             {--forcer : Passer outre la fenêtre de lancement (essai)}
@@ -139,6 +141,12 @@ class CrmEntreprisesEmailSiteVerifie extends Command
         $this->mx = $mx;
         $this->confiance = $confiance;
         $this->propositions = $propositions;
+        $metier = $this->option('metier');
+        if (! FiltreMetier::valide($metier)) {
+            $this->error(FiltreMetier::REFUS);
+
+            return self::FAILURE;
+        }
         $dryRun = (bool) $this->option('dry-run');
         $forcer = (bool) $this->option('forcer');
         $limite = $this->entier('limite', 1, PHP_INT_MAX);
@@ -196,7 +204,8 @@ class CrmEntreprisesEmailSiteVerifie extends Command
 
     private function parcourir(bool $dryRun, ?int $limite, int $paquet, LecturePageAccueil $lecteur, ?CarbonInterface $fin): int
     {
-        $cle = EmailSiteVerifie::TRAITEMENT;
+        $metier = $this->option('metier');
+        $cle = EmailSiteVerifie::TRAITEMENT . FiltreMetier::suffixeCurseur($metier);
         $this->bilan = array_fill_keys(array_keys(self::LIBELLES), 0);
 
         if ((bool) $this->option('depuis-debut') && ! $dryRun) {
@@ -219,7 +228,7 @@ class CrmEntreprisesEmailSiteVerifie extends Command
                 if ($combien <= 0) {
                     break;
                 }
-                [$sql, $liaisons] = EmailSiteVerifie::selectionSql($this->workspaceId, $curseur, $combien);
+                [$sql, $liaisons] = EmailSiteVerifie::selectionSql($this->workspaceId, $curseur, $combien, $metier);
                 $fiches = array_values(DB::select($sql, $liaisons));
                 if ($fiches === []) {
                     $termine = true;
@@ -234,7 +243,7 @@ class CrmEntreprisesEmailSiteVerifie extends Command
         $apres = $this->compterFiches($depart, $plafond);
 
         Log::info('crm.entreprises.email_site_verifie', $this->bilan + [
-            'dry_run' => $dryRun, 'curseur' => $curseur, 'lignes_avant' => $avant['toutes'], 'lignes_apres' => $apres['toutes'],
+            'dry_run' => $dryRun, 'metier' => $metier, 'curseur' => $curseur, 'lignes_avant' => $avant['toutes'], 'lignes_apres' => $apres['toutes'],
             'vivantes_avant' => $avant['vivantes'], 'vivantes_apres' => $apres['vivantes'],
         ]);
         $this->info($dryRun
@@ -249,7 +258,7 @@ class CrmEntreprisesEmailSiteVerifie extends Command
         $lignes[] = ['fiches vivantes avant', $avant['vivantes']];
         $lignes[] = ['fiches vivantes après', $apres['vivantes']];
         $this->table(['compteur', 'nombre'], $lignes);
-        $this->line("Curseur : fiche {$depart} → fiche {$curseur}.");
+        $this->line("Curseur : fiche {$depart} → fiche {$curseur}" . ($metier !== null ? " (métier {$metier})" : '') . '.');
         if ($arretHeure && $fin !== null) {
             $this->warn('Arrêt à ' . $fin->format('H:i') . " (heure de Paris) : {$this->bilan['paquets']} paquet(s) validé(s), reprise au curseur au prochain lancement.");
         } elseif ($termine) {

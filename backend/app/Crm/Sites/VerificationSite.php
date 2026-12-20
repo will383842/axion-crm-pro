@@ -94,9 +94,9 @@ final class VerificationSite
     }
 
     /** Clé du curseur : une par périmètre (toutes les fiches, ou une audience). */
-    public static function cleCurseur(?int $audience): string
+    public static function cleCurseur(?int $audience, ?string $metier = null): string
     {
-        return self::TRAITEMENT . ($audience === null ? '' : ':audience:' . $audience);
+        return self::TRAITEMENT . ($audience === null ? '' : ':audience:' . $audience) . FiltreMetier::suffixeCurseur($metier);
     }
 
     /**
@@ -111,7 +111,7 @@ final class VerificationSite
      *
      * @return array{0: string, 1: list<int|string>}
      */
-    public static function selectionSql(string $workspaceId, int $curseur, int $limite, ?int $audience): array
+    public static function selectionSql(string $workspaceId, int $curseur, int $limite, ?int $audience, ?string $metier = null): array
     {
         $liaisons = [$workspaceId, $curseur];
         $membres = '';
@@ -119,6 +119,8 @@ final class VerificationSite
             $membres = ' AND EXISTS (SELECT 1 FROM audience_members am WHERE am.audience_id = ? AND am.company_id = c.id)';
             $liaisons[] = $audience;
         }
+        [$filtre, $codes] = FiltreMetier::sql('c', $metier);
+        array_push($liaisons, ...$codes);
         $liaisons[] = $limite;
 
         return [
@@ -133,7 +135,7 @@ final class VerificationSite
                 AND c.id > ?
                 AND " . SiteFiable::nonVerifieSql('c') . "
                 AND c.siren IS NOT NULL
-                AND c.website IS NOT NULL AND btrim(c.website) <> ''{$membres}
+                AND c.website IS NOT NULL AND btrim(c.website) <> ''{$membres}{$filtre}
               ORDER BY c.id
               LIMIT ?",
             $liaisons,

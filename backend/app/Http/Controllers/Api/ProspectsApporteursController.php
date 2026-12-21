@@ -128,6 +128,19 @@ class ProspectsApporteursController extends ApiController
         $this->ficheOu404($espace, $prospect);
         abort_if($this->actifs($espace)->where('id', $vers)->doesntExist(), 404);
 
+        try {
+            return $this->rattacherEnTransaction($espace, $prospect, $vers, $r);
+        } catch (QueryException $e) {
+            // Garde V2-01 : SQLSTATE CC001 = url d'une source déjà au registre d'opposition. Transaction annulée, rien n'est modifié.
+            if ($this->sqlState($e) === 'CC001') {
+                return response()->json(['message' => 'numero oppose'], 409);
+            }
+            throw $e;
+        }
+    }
+
+    private function rattacherEnTransaction(string $espace, string $prospect, string $vers, Request $r): JsonResponse
+    {
         return DB::transaction(function () use ($espace, $prospect, $vers, $r) {
             // Verrou sur les deux fiches (ordre des identifiants, contre l'interblocage), puis contrôle DANS la transaction :
             // une opposition, un effacement ou un rattachement posé entre-temps arrête l'opération.

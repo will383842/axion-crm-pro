@@ -221,3 +221,21 @@ test('10 rattacher : les oppositions par canal du doublon sont recopiées sur la
             ->and(DB::table($table)->where('commercial_id', $doublon)->count())->toBe(2);
     }
 });
+
+test('11 rattacher : url d\'une source du doublon déjà au registre (SQLSTATE CC001) rend 409, transaction annulée, rien n\'est modifié', function () {
+    $a = paEspace();
+    paCompte($a, 'owner');
+    [, $principal] = paProspect($a);
+    [, $doublon] = paProspect($a);
+    $url = (string) DB::table('commerciaux_collectes_sources')->where('commercial_id', $doublon)->value('url');
+    // L'url de la source du doublon entre au registre d'opposition (ex. autre fiche opposée ou effacée portant la même page).
+    DB::statement('SELECT commerciaux_collectes_inscrire_opposition(?, NULL, ?)', [$a, $url]);
+    $avant = DB::table('commerciaux_collectes_sources')->count();
+
+    $this->postJson("/api/v1/prospects-apporteurs/{$doublon}/rattacher", ['vers' => $principal])
+        ->assertStatus(409)->assertJsonPath('message', 'numero oppose');
+
+    expect(DB::table('commerciaux_collectes')->where('id', $doublon)->value('fusionnee_dans'))->toBeNull()
+        ->and(DB::table('commerciaux_collectes_sources')->count())->toBe($avant)
+        ->and(DB::table('commerciaux_collectes_sources')->where('commercial_id', $principal)->count())->toBe(1);
+});

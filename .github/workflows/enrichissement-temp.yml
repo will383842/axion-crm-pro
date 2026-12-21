@@ -34,6 +34,7 @@ jobs:
             sites-ec) CMD='crm:entreprises:verifier-sites --metier=experts-comptables --limite=7000 --forcer --jusqua=00:30' ;;
             email-blanc-ec) CMD='crm:entreprises:email-site-verifie --metier=experts-comptables --dry-run --limite=7000 --forcer --jusqua=00:45' ;;
             email-ec) CMD='crm:entreprises:email-site-verifie --metier=experts-comptables --limite=7000 --jusqua=18:50' ;;
+            prouve-blanc-ec) CMD='crm:entreprises:chercher-site-prouve --metier=experts-comptables --dry-run --limite=200 --jusqua=18:50' ;;
             sites-blanc) CMD='crm:entreprises:verifier-sites --dry-run --limite=200' ;;
             sites) CMD='crm:entreprises:verifier-sites --limite=5000 --jusqua=18:50' ;;
             email-blanc) CMD='crm:entreprises:email-site-verifie --dry-run --limite=600' ;;

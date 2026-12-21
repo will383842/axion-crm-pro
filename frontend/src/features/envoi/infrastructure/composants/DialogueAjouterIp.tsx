@@ -18,6 +18,7 @@ export function prochaineAdresseLibre(utilisees: readonly string[]): string {
 }
 
 export function DialogueAjouterIp({ ouvert, fermer }: { ouvert: boolean; fermer: () => void }) {
+  const DEMO = import.meta.env.VITE_DEMO === '1'; // lu au rendu : pré-remplissage réservé à la démo
   const serveurs = useServeurs();
   const domaines = useDomaines();
   const ajouter = useAjouterIp();
@@ -31,7 +32,7 @@ export function DialogueAjouterIp({ ouvert, fermer }: { ouvert: boolean; fermer:
   const liste = serveurs.data ?? [];
   const serveurId = serveurChoisi || liste[0]?.id || '';
   const domaineId = domaineChoisi || domaines.data?.data[0]?.id || '';
-  const adresse = adresseSaisie ?? prochaineAdresseLibre(liste.flatMap((s) => s.adresses_ip.map((i) => i.adresse)));
+  const adresse = adresseSaisie ?? (DEMO ? prochaineAdresseLibre(liste.flatMap((s) => s.adresses_ip.map((i) => i.adresse))) : '');
   const occupe = ajouter.isPending || appliquer.isPending;
 
   const envoyer = async (avecApplication: boolean) => {
@@ -64,7 +65,7 @@ export function DialogueAjouterIp({ ouvert, fermer }: { ouvert: boolean; fermer:
         <ChampChoix label="Serveur" value={serveurId} onChange={(e) => setServeur(e.target.value)}>
           {liste.map((s) => <option key={s.id} value={s.id}>{s.nom}</option>)}
         </ChampChoix>
-        <ChampTexte label="Adresse IP" value={adresse} onChange={(e) => setAdresse(e.target.value)} inputMode="decimal" autoComplete="off" aide="En démonstration : plages de documentation seulement (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24)." />
+        <ChampTexte label="Adresse IP" value={adresse} onChange={(e) => setAdresse(e.target.value)} inputMode="decimal" autoComplete="off" {...(DEMO ? { aide: 'En démonstration : plages de documentation seulement (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24).' } : {})} />
         <ChampChoix label="Flux" value={flux} onChange={(e) => setFlux(e.target.value as FluxEnvoi)}>
           <option value="prospection">Prospection</option>
           <option value="lettre">Lettre d’information</option>

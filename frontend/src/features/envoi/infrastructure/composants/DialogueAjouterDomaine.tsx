@@ -8,6 +8,7 @@ import { TableauDns } from './BlocsDomaine';
 
 export function DialogueAjouterDomaine({ ouvert, fermer }: { ouvert: boolean; fermer: () => void }) {
   const ajouter = useAjouterDomaine();
+  const DEMO = import.meta.env.VITE_DEMO === '1'; // lu au rendu : textes d'exemple réservés à la démo
   const [nom, setNom] = useState('');
   const [dns, setDns] = useState<EnregistrementDns[] | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
@@ -51,7 +52,7 @@ export function DialogueAjouterDomaine({ ouvert, fermer }: { ouvert: boolean; fe
         <TableauDns dns={dns} />
       ) : (
         <div className="space-y-3">
-          <ChampTexte label="Nom du domaine" value={nom} placeholder="prospection-e.example" onChange={(e) => setNom(e.target.value)} autoComplete="off" aide="En démonstration, les domaines finissent par « .example »." />
+          <ChampTexte label="Nom du domaine" value={nom} placeholder={DEMO ? 'prospection-e.example' : undefined} onChange={(e) => setNom(e.target.value)} autoComplete="off" {...(DEMO ? { aide: 'En démonstration, les domaines finissent par « .example ».' } : {})} />
           {erreur ? <MessageErreur>{erreur}</MessageErreur> : null}
         </div>
       )}

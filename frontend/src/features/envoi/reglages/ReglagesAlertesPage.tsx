@@ -97,7 +97,7 @@ function Formulaire({ initial }: { initial: ReglagesAlertes }) {
               type="email"
               value={brouillon.seconde_adresse ?? ''}
               onChange={(e) => setBrouillon((b) => ({ ...b, seconde_adresse: e.target.value === '' ? null : e.target.value }))}
-              placeholder="relais@example.test"
+              placeholder={import.meta.env.VITE_DEMO === '1' ? 'relais@example.test' : undefined}
               className={CLASSE_CHAMP}
             />
           </div>

@@ -55,7 +55,7 @@ export function ChercherEnvoiPage() {
       <form role="search" onSubmit={chercher} className="mt-4 flex flex-wrap items-end gap-3">
         <label className="min-w-0 flex-1 text-sm font-medium text-slate-800">
           Adresse e-mail
-          <input type="search" value={saisie} onChange={(e) => setSaisie(e.target.value)} placeholder="prenom.nom@example.test" autoComplete="off"
+          <input type="search" value={saisie} onChange={(e) => setSaisie(e.target.value)} placeholder={import.meta.env.VITE_DEMO === '1' ? 'prenom.nom@example.test' : undefined} autoComplete="off"
             className="mt-1 block h-11 w-full rounded-lg border border-slate-300 px-3 text-sm md:h-9" />
         </label>
         <Button type="submit" variant="primary" className="min-h-11 md:min-h-9" iconLeft={<Search className="h-4 w-4" aria-hidden />}>Chercher</Button>

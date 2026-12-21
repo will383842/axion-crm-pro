@@ -564,8 +564,78 @@ paths:
                   data:
                     type: array
                     items: { $ref: '#/components/schemas/ListeNoire' }
+  /envoi/mise-en-route:
+    get:
+      operationId: lireMiseEnRoute
+      summary: Mise en route des envois (lecture seule, sept étapes)
+      description: |
+        Lit la base seulement : aucun appel réseau, aucune interrogation DNS, aucune écriture.
+        Ne rend jamais d'hôte, de secret ni de valeur de configuration (booléens seulement).
+      parameters:
+        - name: domaine_id
+          in: query
+          required: false
+          description: Domaine à examiner ; le premier par nom si absent.
+          schema: { type: string, maxLength: 64 }
+      responses:
+        '200':
+          description: Les sept étapes, dans l'ordre.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MiseEnRoute' }
+        '401': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '403': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '404': { $ref: './commun.yaml#/components/responses/Erreur' }
 components:
   schemas:
+    MiseEnRoute:
+      type: object
+      required: [domaines, domaine_id, envois_reels_actifs, resume, etapes]
+      properties:
+        domaines:
+          description: Pour le sélecteur, triés par nom.
+          type: array
+          items:
+            type: object
+            required: [id, nom]
+            properties:
+              id: { type: string }
+              nom: { type: string }
+        domaine_id:
+          description: Domaine choisi ; nul si l'espace n'a aucun domaine.
+          type: [string, 'null']
+        envois_reels_actifs: { type: boolean }
+        resume:
+          type: object
+          required: [prets, a_faire, a_verifier]
+          properties:
+            prets: { type: integer }
+            a_faire: { type: integer }
+            a_verifier: { type: integer }
+        etapes:
+          type: array
+          minItems: 7
+          maxItems: 7
+          items: { $ref: '#/components/schemas/EtapeMiseEnRoute' }
+    EtapeMiseEnRoute:
+      type: object
+      additionalProperties: false
+      required: [code, titre, etat, detail, que_faire, lien]
+      properties:
+        code: { type: string, enum: [domaine, dns, signature, boite, serveur, chauffe, test] }
+        titre: { type: string }
+        etat: { type: string, enum: [pret, a_faire, a_verifier] }
+        detail: { type: string }
+        que_faire: { type: [string, 'null'] }
+        lien:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [libelle, vers]
+              properties:
+                libelle: { type: string }
+                vers: { type: string, pattern: '^/envoi/' }
+            - type: 'null'
     TermeGoulot:
       type: string
       enum: [courbe_ip, courbe_domaine, plafond_boites, plafond_serveur, capacite_reponse]

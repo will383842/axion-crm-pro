@@ -40,7 +40,7 @@ export function PuisJeEcrire() {
       <form onSubmit={(e) => void verifier(e)} className="flex flex-col gap-2 sm:flex-row sm:items-end">
         <div className="min-w-0 flex-1">
           <Etiquette htmlFor={id}>Adresse ou domaine</Etiquette>
-          <input id={id} type="text" value={saisie} onChange={(e) => setSaisie(e.target.value)} placeholder="prenom@entreprise.example" className={CLASSE_CHAMP} autoComplete="off" />
+          <input id={id} type="text" value={saisie} onChange={(e) => setSaisie(e.target.value)} placeholder={import.meta.env.VITE_DEMO === '1' ? 'prenom@entreprise.example' : undefined} className={CLASSE_CHAMP} autoComplete="off" />
         </div>
         <Button type="submit" loading={enCours} className={CLASSE_BOUTON_MOBILE}>
           Vérifier

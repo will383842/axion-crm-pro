@@ -29,18 +29,36 @@ final class PopulationsDemandees
     /**
      * « Tout le monde » : une adresse d'apporteur au contrat ne reçoit QUE la lettre du réseau, jamais en plus la prospection.
      * Retire du lot de prospection toute empreinte déjà retenue dans le flux réseau (`$empreintesReseau`, empreintes seules, jamais d'adresse) ;
-     * le retrait est compté (`doublon`), jamais silencieux.
+     * le retrait est compté, jamais silencieux : dans `doublon` (l'invariant `membres = retenus + Σ MOTIFS` reste vrai, `doublon` et `retenus`
+     * bougent du même nombre) et, pour distinguer la cause, dans le sous-compte `doublon_inter_flux` (hors de la somme, comme
+     * `retenus_repli_generique`). Si un destinataire retiré était un repli générique, `retenus_repli_generique` baisse d'autant (quand la clé existe).
+     *
+     * ATTENTION : ne traite qu'UNE page de prospection (`curseurSuivant` conservé). Ce n'est correct que si l'appelant passe les empreintes de TOUT
+     * le flux réseau, pas celles de sa propre page. `PopulationsDemandees` n'est branchée nulle part encore.
      *
      * @param  list<string>  $empreintesReseau
      */
     public static function sansDoublonInterFlux(LotDestinataires $prospection, array $empreintesReseau): LotDestinataires
     {
         $deja = array_flip($empreintesReseau);
-        $gardes = array_values(array_filter($prospection->destinataires, static fn (Destinataire $d): bool => ! isset($deja[$d->empreinte])));
+        $gardes = [];
+        $replisRetires = 0;
+        foreach ($prospection->destinataires as $d) {
+            if (isset($deja[$d->empreinte])) {
+                $replisRetires += $d->repliGenerique ? 1 : 0;
+
+                continue;
+            }
+            $gardes[] = $d;
+        }
         $retires = count($prospection->destinataires) - count($gardes);
         $compteurs = $prospection->compteurs;
         $compteurs['doublon'] = ($compteurs['doublon'] ?? 0) + $retires;
+        $compteurs['doublon_inter_flux'] = ($compteurs['doublon_inter_flux'] ?? 0) + $retires;
         $compteurs['retenus'] = count($gardes);
+        if (array_key_exists('retenus_repli_generique', $compteurs)) {
+            $compteurs['retenus_repli_generique'] = max(0, $compteurs['retenus_repli_generique'] - $replisRetires);
+        }
 
         return new LotDestinataires($gardes, $compteurs, $prospection->curseurSuivant);
     }

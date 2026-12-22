@@ -8,12 +8,14 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use PHPUnit\Framework\ExpectationFailedException;
 use Tests\Support\ContratOpenApiEnvoi;
 
 /** PR-11 (C6) — PUT /envoi/boites/{id}/acces-imap : secret de relève saisi depuis la console. Données fictives, aucun réseau. */
 uses(BaseRoutesEnvoi::class)->group('envoi');
 
-const AI_SECRET = 'secret-de-test-inventé-pr11';
+/** ASCII seul : un caractère accentué serait écrit \u00e9 par json_encode et rendrait les assertions « absent » aveugles. */
+const AI_SECRET = 'secret-de-test-invente-pr11';
 
 /** @return array{0: object, 1: string} espace et boîte */
 function aiBoite(object $t, ?object $ws = null): array
@@ -66,6 +68,14 @@ test('propriétaire : 200 au contrat, accès posé et chiffré, le secret n\'est
     $this->getJson("/api/v1/envoi/boites/$id/acces-imap")->assertStatus(405);
     expect($this->getJson("/api/v1/envoi/boites/$id")->getContent())->not->toContain(AI_SECRET)->not->toContain('identifiant_chiffre');
     expect($this->resolutions)->toBe(0);
+});
+
+test('témoin : si le secret figurait dans une réponse JSON, les assertions le verraient', function () {
+    expect(AI_SECRET)->toMatch('/^[\x20-\x7e]+$/');
+    $fuite = response()->json(['echo' => AI_SECRET])->getContent();
+    expect($fuite)->toContain(AI_SECRET)
+        ->and(json_encode(['echo' => AI_SECRET], JSON_UNESCAPED_SLASHES))->toContain(AI_SECRET);
+    expect(fn () => expect($fuite)->not->toContain(AI_SECRET))->toThrow(ExpectationFailedException::class);
 });
 
 test('une erreur de validation ne renvoie jamais le secret', function () {

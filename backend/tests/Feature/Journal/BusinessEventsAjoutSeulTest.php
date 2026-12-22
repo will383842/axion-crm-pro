@@ -15,7 +15,7 @@ function jeEvenement(string $action = 'zz.test', ?string $ressource = '42'): arr
     $ws = (string) Str::uuid();
     $user = (string) Str::uuid();
     DB::table('workspaces')->insert(['id' => $ws, 'name' => 'Je', 'slug' => 'je-' . substr($ws, 0, 8), 'created_at' => now(), 'updated_at' => now()]);
-    DB::table('users')->insert(['id' => $user, 'name' => 'Je', 'email' => 'je-' . substr($user, 0, 8) . '@example.invalid', 'password' => 'x', 'created_at' => now(), 'updated_at' => now()]);
+    DB::table('users')->insert(['id' => $user, 'name' => 'Je', 'email' => 'je-' . substr($user, 0, 8) . '@example.invalid', 'password_hash' => 'x', 'created_at' => now(), 'updated_at' => now()]);
     $id = (int) DB::table('business_events')->insertGetId([
         'workspace_id' => $ws, 'actor_user_id' => $user, 'action' => $action,
         'resource_type' => 'company', 'resource_id' => $ressource, 'context' => '{"k":1}', 'created_at' => now(),
@@ -72,7 +72,7 @@ test('UPDATE de resource_id seul est accepté (fusion et défusion)', function (
 test('actor_user_id vers NULL est accepté, toute autre valeur est refusée', function () {
     [, $user, $id] = jeEvenement();
     $autre = (string) Str::uuid();
-    DB::table('users')->insert(['id' => $autre, 'name' => 'Je2', 'email' => 'je2-' . substr($autre, 0, 8) . '@example.invalid', 'password' => 'x', 'created_at' => now(), 'updated_at' => now()]);
+    DB::table('users')->insert(['id' => $autre, 'name' => 'Je2', 'email' => 'je2-' . substr($autre, 0, 8) . '@example.invalid', 'password_hash' => 'x', 'created_at' => now(), 'updated_at' => now()]);
     expect(jeRefuse(fn () => DB::statement('UPDATE business_events SET actor_user_id = ? WHERE id = ?', [$autre, $id])))->toBeTrue()
         ->and(DB::update('UPDATE business_events SET actor_user_id = NULL WHERE id = ?', [$id]))->toBe(1);
     // Un acteur déjà NULL ne peut pas être « réattribué ».

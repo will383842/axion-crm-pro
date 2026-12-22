@@ -22,6 +22,15 @@ return new class extends Migration
 
     public const INDEX = 'idx_business_events_journal';
 
+    /**
+     * `CONCURRENTLY` est refusé DANS une transaction. En production la migration tourne hors transaction
+     * (`$withinTransaction = false`) ; le filet NR-17 rejoue up()/down() dans la transaction de test : forme ordinaire.
+     */
+    private static function concurremment(): string
+    {
+        return DB::transactionLevel() === 0 ? ' CONCURRENTLY' : '';
+    }
+
     public function up(): void
     {
         if (! Schema::hasTable('business_events')) {
@@ -35,9 +44,9 @@ return new class extends Migration
                 [self::INDEX],
             );
             if ($invalide !== null && (bool) $invalide->invalide) {
-                DB::statement('DROP INDEX CONCURRENTLY IF EXISTS ' . self::INDEX);
+                DB::statement('DROP INDEX' . self::concurremment() . ' IF EXISTS ' . self::INDEX);
             }
-            DB::statement('CREATE INDEX CONCURRENTLY IF NOT EXISTS ' . self::INDEX . ' ON business_events (workspace_id, created_at DESC, id DESC)');
+            DB::statement('CREATE INDEX' . self::concurremment() . ' IF NOT EXISTS ' . self::INDEX . ' ON business_events (workspace_id, created_at DESC, id DESC)');
 
             DB::unprepared(<<<'SQL'
                 CREATE OR REPLACE FUNCTION business_events_ajout_seul() RETURNS trigger AS $f$
@@ -81,7 +90,7 @@ return new class extends Migration
                 DROP TRIGGER IF EXISTS business_events_ajout_seul ON business_events;
                 DROP FUNCTION IF EXISTS business_events_ajout_seul();
             SQL);
-            DB::statement('DROP INDEX CONCURRENTLY IF EXISTS ' . self::INDEX);
+            DB::statement('DROP INDEX' . self::concurremment() . ' IF EXISTS ' . self::INDEX);
         } finally {
             DB::statement('RESET lock_timeout');
         }

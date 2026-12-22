@@ -56,4 +56,9 @@ final class SelectionRefusee extends \RuntimeException
     {
         return new self('taille_invalide', false, 'La taille du lot est de 1 à 500 et le curseur positif ou nul.');
     }
+
+    public static function adressesApporteursIndisponibles(): self
+    {
+        return new self('adresses_apporteurs_indisponibles', false, 'Aucune source d\'adresses des apporteurs n\'est branchée : la lettre du réseau ne part vers personne.');
+    }
 }

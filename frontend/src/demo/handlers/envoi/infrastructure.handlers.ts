@@ -396,6 +396,27 @@ async function etatDeFiche(request: Request): Promise<Response | null> {
 }
 
 export const handlers: HttpHandler[] = [
+  // C1b : mise en route (lecture seule, données fictives en *.example, envois fermés).
+  http.get(api('/envoi/mise-en-route'), async ({ request }) => {
+    await delai();
+    const domaines = [{ id: '1', nom: 'prospection-a.example' }, { id: '2', nom: 'prospection-b.example' }];
+    const choisi = new URL(request.url).searchParams.get('domaine_id') ?? '1';
+    const d = domaines.find((x) => x.id === choisi);
+    if (!d) return HttpResponse.json({ error: 'introuvable', message: 'Ressource introuvable.' }, { status: 404 });
+    const e = (code: string, titre: string, etat: 'pret' | 'a_faire' | 'a_verifier', detail: string, lien: { libelle: string; vers: string } | null = null) => ({ code, titre, etat, detail, que_faire: null, lien });
+    const etapes = [
+      e('domaine', 'Domaine', 'pret', `${d.nom} enregistré`),
+      e('dns', 'Réglages DNS', 'a_verifier', 'Aucun contrôle DNS récent.', { libelle: 'Voir le domaine', vers: `/envoi/domaines/${d.id}` }),
+      e('signature', 'Signature', 'a_faire', 'La signature DKIM n’est pas vérifiée.', { libelle: 'Créer la signature', vers: `/envoi/domaines/${d.id}` }),
+      e('boite', 'Boîte', 'pret', 'Une boîte active a son accès de lecture.'),
+      e('serveur', 'Serveur', 'a_faire', 'Ce domaine passe encore par le faux serveur.', { libelle: 'Saisir le code', vers: '/envoi/serveurs' }),
+      e('chauffe', 'Chauffe', 'a_verifier', 'Aucun envoi ces 14 derniers jours.', { libelle: 'Voir la chauffe', vers: '/envoi/chauffe' }),
+      e('test', 'Test', 'a_verifier', 'Aucun essai à blanc réussi depuis moins de 7 jours.', { libelle: 'Préparer l’essai', vers: '/envoi/sante/feu-vert' }),
+    ];
+    const n = (etat: string) => etapes.filter((x) => x.etat === etat).length;
+    return HttpResponse.json({ domaines, domaine_id: d.id, envois_reels_actifs: false, resume: { prets: n('pret'), a_faire: n('a_faire'), a_verifier: n('a_verifier') }, etapes });
+  }),
+
   // ── Boîtes ────────────────────────────────────────────────────────────────
   http.get(api('/envoi/boites'), async ({ request }) => {
     await delai();

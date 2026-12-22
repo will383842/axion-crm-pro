@@ -77,6 +77,8 @@
     "GET /api/v1/crm/personnes/{personneId} | api,auth,crm-console,first-login,permission,workspace",
     "GET /api/v1/crm/personnes/{personneId}/origines | api,auth,crm-console,delai-sql,first-login,permission,throttle,workspace",
     "GET /api/v1/crm/persons/{personKey}/chronologie | api,auth,crm-console,first-login,permission,workspace",
+    "GET /api/v1/crm/persons/{personKey}/textes/reponse/{id} | App\\Http\\Middleware\\LimiteLectureTexte,api,auth,crm-console,first-login,permission,workspace",
+    "GET /api/v1/crm/persons/{personKey}/textes/{genre}/{id} | App\\Http\\Middleware\\LimiteLectureTexte,api,auth,crm-console,first-login,permission,workspace",
     "GET /api/v1/crm/persons/{personKey}/timeline | api,auth,crm-console,first-login,permission,workspace",
     "GET /api/v1/crm/propositions | api,auth,crm-console,first-login,permission,workspace",
     "GET /api/v1/crm/reseau-apporteurs | api,auth,crm-console,first-login,permission,workspace",

@@ -40,6 +40,8 @@ const NR17_DERNIERE_ANCIENNE = '2026_11_01_999999';
  * soit rejouable deux fois (idempotent) à la place de l’aller-retour-aller.
  */
 const NR17_RETOUR_INERTE_VOULU = [
+    // Filet modifié : nouvelles tables envoi_departs, envoi_contenus_envoyes, envoi_registre_envois — envoi M1 PR-5 : registre et anti-doublon, ajout seul (DELETE/TRUNCATE refusés, RLS) ; down() inerte par conception (un registre d'envois ne se supprime pas) ; up() rejouable.
+    '2026_12_22_000500_envoi_registre.php',
     // Filet modifié : pourquoi — nouvelle table envoi_cles_personnes, envoi M0 PR-4 : clés de chiffrement par personne, ajout seul (déclencheur DELETE/TRUNCATE refusés, RLS) ; down() inerte par conception (perdre une clé rendrait des données illisibles) ; up() rejouable.
     '2026_12_22_000100_envoi_cles_personnes.php',
     // Filet modifié : pourquoi — ENV-PLAFOND (PR #904) : fonction `envoi_compteur_espace_reserver_v2` et trigger de garde de `plafond.dur_max`,

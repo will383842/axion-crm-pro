@@ -59,6 +59,7 @@ final class SemeurTablesScopees
         'envoi_departs',
         'envoi_contenus_envoyes',
         'envoi_registre_envois',
+        'envoi_lectures_contenu',
     ];
 
     /**
@@ -302,6 +303,7 @@ final class SemeurTablesScopees
         'envoi_departs',
         'envoi_contenus_envoyes',
         'envoi_registre_envois',
+        'envoi_lectures_contenu',
         // ENV-POOL-A : pool d'envoi (ajout seul + FK workspaces) ; APRÈS envoi_ips, envoi_domaines, envoi_boites et envoi_inscriptions.
         'envoi_pools',
         'envoi_pool_membres',
@@ -1236,6 +1238,7 @@ final class SemeurTablesScopees
             'id' => (string) Str::uuid(), 'depart_id' => $departId, 'contenu_id' => $contenuId,
             'empreinte_destinataire' => hash('sha256', 'zz-dest-' . $marque), 'origine' => 'individuel',
         ]);
+        $inserer('envoi_lectures_contenu', ['contenu_id' => $contenuId, 'user_id' => $user, 'portee' => 'objet', 'motif' => 'zz']);
         $inserer('envoi_boites_codes_ajout', [
             'user_id' => $user,
             'empreinte' => 'zz',

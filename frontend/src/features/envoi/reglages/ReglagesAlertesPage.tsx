@@ -10,6 +10,9 @@ import { useAlerteDeTest, useEnregistrerReglesAlertes, useReglesAlertes, type Re
 import { Annonce, Bloc, CLASSE_BOUTON_MOBILE, CLASSE_CHAMP, Etat, Etiquette, messageDErreur } from '@/features/envoi/conformite/composants/commun';
 import { OngletsReglages } from './OngletsReglages';
 
+// Lu à l'appel (et non au chargement du module) pour que les tests puissent le simuler.
+const enDemo = () => import.meta.env.VITE_DEMO === '1';
+
 const CANAUX = [
   { cle: 'console', libelle: 'Console' },
   { cle: 'email', libelle: 'E-mail' },
@@ -97,7 +100,7 @@ function Formulaire({ initial }: { initial: ReglagesAlertes }) {
               type="email"
               value={brouillon.seconde_adresse ?? ''}
               onChange={(e) => setBrouillon((b) => ({ ...b, seconde_adresse: e.target.value === '' ? null : e.target.value }))}
-              placeholder="relais@example.test"
+              placeholder={enDemo() ? 'relais@example.test' : undefined}
               className={CLASSE_CHAMP}
             />
           </div>

@@ -29,6 +29,7 @@ use App\Http\Controllers\Api\Crm\CandidatesController;
 use App\Http\Controllers\Api\Crm\ChoixEntrepriseController;
 use App\Http\Controllers\Api\Crm\ContactsGestesController;
 use App\Http\Controllers\Api\Crm\ContactsHubController;
+use App\Http\Controllers\Api\Crm\FicheChronologieController;
 use App\Http\Controllers\Api\Crm\OriginesController;
 use App\Http\Controllers\Api\Crm\PersonnesController;
 use App\Http\Controllers\Api\Crm\PersonTimelineController;
@@ -656,6 +657,7 @@ Route::prefix('v1')->group(function () {
                 ->middleware(['throttle:origines-export', 'permission:data.export', 'permission:contacts.view_pii', 'delai-sql:300']);
             Route::post('/persons/{personKey}/appels', [ContactsGestesController::class, 'appel'])->middleware('permission:companies.update');
             Route::post('/persons/{personKey}/rappel', [ContactsGestesController::class, 'rappel'])->middleware('permission:companies.update');
+            Route::post('/persons/{personKey}/notes', [ContactsGestesController::class, 'note'])->middleware('permission:companies.update');
             // N12 (03/10/2026) — provenance tiers d'une personne : rôle owner
             // SEULEMENT (contrôlé par le contrôleur, 403 pour tout autre rôle).
             Route::get('/contacts/{contactId}/provenances-tiers', [ProvenancesTiersController::class, 'index'])
@@ -676,6 +678,7 @@ Route::prefix('v1')->group(function () {
             Route::get('/candidates/counts', [CandidatesController::class, 'counts'])->middleware('permission:companies.view');
 
             Route::get('/persons/{personKey}/timeline', [PersonTimelineController::class, 'show'])->middleware('permission:companies.view');
+            Route::get('/persons/{personKey}/chronologie', [FicheChronologieController::class, 'index'])->middleware('permission:companies.view');
 
             // Lot G2-A — « Mes tâches » (cahier G1-G2 § 8). `rappel-matin`
             // précède `{id}` (contraint aux chiffres) ; le réglage est refusé (409).

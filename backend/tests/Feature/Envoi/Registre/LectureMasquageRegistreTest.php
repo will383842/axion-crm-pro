@@ -254,3 +254,13 @@ test('rejouer 000500 après 000600 : le rôle applicatif garde UPDATE sur masque
     expect($droit('masque_le'))->toBeTrue()->and($droit('masque_par'))->toBeTrue()->and($droit('masque_motif'))->toBeTrue()
         ->and($droit('texte_chiffre'))->toBeFalse();
 });
+
+test('sans clé d\'empreinte configurée : 500 fermé (lecture et export), rien déchiffré ni journalisé', function () {
+    $c = lmrEnvoi($this->ws, $this->operateur);
+    config(['envoi.cle_empreinte_personnes' => '']);
+    $r = lmrLire($this, $this->operateur, $c);
+    $r->assertStatus(500);
+    expect($r->getContent())->not->toContain('Voici')->not->toContain('Objet de test');
+    lmrExporter($this, $this->operateur)->assertStatus(500);
+    expect(DB::table('envoi_lectures_contenu')->count())->toBe(0);
+});

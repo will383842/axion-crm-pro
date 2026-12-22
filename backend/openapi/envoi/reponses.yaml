@@ -26,6 +26,13 @@ paths:
           in: query
           required: false
           schema: { $ref: './commun.yaml#/components/schemas/ClassementReponse' }
+        - name: contact_id
+          in: query
+          required: false
+          description: |
+            Ne rend que les réponses de ce contact (id d'injection de l'événement, dernier rattachement manuel, ou geste « fiche »).
+            Les comptes `par_file` et `par_classement` suivent le filtre. Contact d'un autre espace : liste vide.
+          schema: { type: integer, minimum: 1 }
         - $ref: './commun.yaml#/components/parameters/Recherche'
         - $ref: './commun.yaml#/components/parameters/Page'
         - $ref: './commun.yaml#/components/parameters/ParPage'
@@ -53,6 +60,11 @@ paths:
                     type: object
                     description: Décompte par classe dans la file demandée (indépendant du filtre `classement`).
                     additionalProperties: { type: integer, minimum: 0 }
+        '422':
+          description: "`contact_id` invalide (entier strictement positif attendu)."
+          content:
+            application/json:
+              schema: { $ref: './commun.yaml#/components/schemas/Erreur' }
   /envoi/reponses/{id}:
     get:
       operationId: lireReponse

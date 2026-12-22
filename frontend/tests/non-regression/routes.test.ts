@@ -68,6 +68,7 @@ const PHOTO = resolve(RACINE, '../backend/tests/Feature/NonRegression/instantane
 // existent (T-SEQ) mais la photo NR-20 n'est pas régénérée (elle ne liste aucune route Envoi). Les quatre lignes
 // restent. La liste reste FERMÉE : tout autre appel sans route fait toujours rougir.
 // Filet modifié : pourquoi. ENV-ECARTEES et ENV-REPUTATION-N : écran Adresses écartées (lecture) et saisie groupée de réputation (lot). Les routes serveur existent (conformite.php, reputation.php) mais la photo NR-20 ne liste aucune route Envoi (module absent en production), mêmes raisons que R18. Liste toujours fermée, aucune ligne retirée.
+// Filet modifié : pourquoi. Lot 4 (Accueil) : « Réponses sur 30 jours » lit `GET /envoi/resultats/courbe`. La route serveur existe (`backend/routes/envoi/resultats.php`, `users.manage`) mais la photo NR-20 ne liste aucune route Envoi (module absent en production), mêmes raisons que `GET /envoi/resultats`. Une ligne ajoutée, aucune retirée ; la liste reste FERMÉE.
 const ECARTS_CONNUS: string[] = [
   'POST /api/v1/doublons/fusions/{p}/annuler',
   // DM2-CAM — liste, calendrier et suivi des campagnes.
@@ -99,6 +100,7 @@ const ECARTS_CONNUS: string[] = [
   'GET /api/v1/envoi/envois/chercher',
   'GET /api/v1/envoi/feu-vert',
   'GET /api/v1/envoi/resultats',
+  'GET /api/v1/envoi/resultats/courbe',
   'GET /api/v1/envoi/sante',
   'POST /api/v1/envoi/feu-vert/{p}/fait',
   'POST /api/v1/envoi/sante/test',

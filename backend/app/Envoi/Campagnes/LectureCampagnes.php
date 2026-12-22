@@ -36,7 +36,7 @@ final class LectureCampagnes
                 ->orderByDesc('cree_le')->orderBy('id')->offset(($page - 1) * $parPage)->limit($parPage)->get();
             $filtre = $statut === null ? $total : $parStatut[$statut];
 
-            $compteurs = (new CompteursCampagne)->pourListe($ws, array_values(array_map(static fn (\stdClass $l): string => (string) $l->id, $lignes->all())));
+            $compteurs = (new CompteursCampagne)->pourListe($ws, array_values(array_map(static fn (\stdClass $l): string => (string) $l->id, $lignes->all())), true);
             $blocages = (new RaisonBlocage)->pour($ws, array_values($lignes->all()));
 
             return [
@@ -68,7 +68,7 @@ final class LectureCampagnes
     {
         return WorkspaceContext::run($ws, function () use ($ws, $id): array {
             $c = DB::table('envoi_campagnes')->where('workspace_id', $ws)->where('id', $id)->first() ?? throw CampagneRefusee::introuvable();
-            $n = (new CompteursCampagne)->pour($ws, $id);
+            $n = (new CompteursCampagne)->pourListe($ws, [$id], true)[$id];
             $blocage = (new RaisonBlocage)->pour($ws, [$c])[$c->id] ?? null;
             $ids = self::boites($c->boites);
             $adresses = $ids === [] ? [] : DB::table('envoi_boites')->where('workspace_id', $ws)->whereIn('id', $ids)->pluck('adresse', 'id')->all();
@@ -132,7 +132,7 @@ final class LectureCampagnes
         return [
             'id' => $c->id, 'nom' => $c->nom, 'statut' => $c->statut,
             'cible' => ['type' => $cible['type'], 'reference' => $cible['reference'], 'libelle' => $cible['libelle'], 'total' => 0],
-            'envoyes' => (int) ($compteurs['envoyes'] ?? 0), 'total' => (int) ($compteurs['inscrits'] ?? 0), 'reponses' => (int) ($compteurs['reponses'] ?? 0), 'reponses_interessees' => 0,
+            'envoyes' => (int) ($compteurs['envoyes'] ?? 0), 'total' => (int) ($compteurs['inscrits'] ?? 0), 'reponses' => (int) ($compteurs['reponses'] ?? 0), 'reponses_interessees' => (int) ($compteurs['reponses_interessees'] ?? 0),
             'prochain_envoi_le' => $c->envoi_prevu_le === null ? null : CarbonImmutable::parse($c->envoi_prevu_le)->utc()->toIso8601ZuluString(),
             'cree_le' => CarbonImmutable::parse($c->cree_le)->utc()->toIso8601ZuluString(),
             'boites' => self::boites($c->boites), 'etapes' => (int) $c->nb_etapes,

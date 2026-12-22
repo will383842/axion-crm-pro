@@ -11,8 +11,10 @@ Fichier : `docs/requetes/V1-14c-fiche-entreprise.sql` (SELECT uniquement, aucune
 - `:workspace_id` : UUID de l'espace de travail concerné.
 
 ## Lancement (psql, transaction en lecture seule)
+Lancer depuis la racine du dépôt : le chemin de `\i` est relatif au répertoire courant de psql.
 ```bash
 psql "$URL_BASE_LECTURE" -v siren="'<SIREN>'" -v workspace_id="'<UUID>'" <<'SQL'
+\set ON_ERROR_STOP on
 BEGIN READ ONLY;
 SET LOCAL app.current_workspace_id = '<UUID>';  -- exigé par la sécurité par ligne (RLS)
 \i docs/requetes/V1-14c-fiche-entreprise.sql
@@ -22,12 +24,16 @@ SQL
 (`SET LOCAL` ne modifie aucune donnée ; `READ ONLY` refuse toute écriture.) Utiliser de préférence un rôle de lecture.
 
 ## Lecture du résultat (colonne `bloc`)
-- `declaration` : lignes « ne pas démarcher » ; la plus récente par SIRET fait foi ; `fin_le` vide = sans fin. Aucune ligne = aucune déclaration reçue.
-- `fiche` : la fiche entreprise ; `client_ref` ≠ `aucun` = fiche client synchronisée depuis la console.
+Le résultat est trié : colonne `ordre` (rang du bloc), puis le rang dans le bloc. Colonnes : `ordre`, `bloc`, `cle`, `detail`, `en_vigueur`, `fin_le`, `date_ref`.
+- `declaration` : lignes « ne pas démarcher », triées par SIRET (SIREN entier d'abord) puis de la plus récente à la plus ancienne (`date_ref` = date de réception). La table est en ajout seul : exclure, lever, ré-exclure donne 3 lignes ; la **première ligne de chaque SIRET** fait foi. `en_vigueur` = `oui` si `fin_le` est vide ou non échue, `non` sinon. Aucune ligne = aucune déclaration reçue.
+- `fiche` : la fiche entreprise ; `client_ref` ≠ `aucun` = fiche client synchronisée depuis la console. Une fiche supprimée est rendue quand même (`supprimee=true`) : dans ce cas, les blocs `etiquette`, `contacts` et `trace` portent aussi sur cette fiche supprimée.
 - `etiquette` : étiquettes ; les `src:*` sont des fiches protégées (suppression refusée).
-- `drapeau` : `tout_arreter=true` = envoi coupé pour l'espace ; `mode_temoins`, date de feu vert.
+- `drapeau` : `tout_arreter=true` = envoi coupé pour l'espace ; `detail` donne `mode_temoins` et la date de feu vert.
 - `contacts` : nombre de contacts (aucune donnée personnelle rendue).
 - `trace` : 50 derniers événements CRM de la fiche (nature, titre, date).
 
 ## Confidentialité
 Ne pas coller le résultat ni le SIREN dans une PR, une issue ou un fichier du dépôt (dépôt public).
+
+## Garde automatique
+Un test (`backend/tests/Feature/Docs/RequeteFicheEntrepriseV114cTest.php`) vérifie la forme du fichier (lecture seule, tri, `en_vigueur`, jointures cloisonnées par espace). Il n'exécute pas la requête : sur un espace vide, le résultat attendu est le seul bloc `drapeau` (s'il existe une ligne d'envoi pour l'espace) et le bloc `contacts` avec le compteur `0`.

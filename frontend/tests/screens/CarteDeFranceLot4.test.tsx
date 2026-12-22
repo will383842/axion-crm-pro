@@ -9,6 +9,7 @@ import userEvent from '@testing-library/user-event';
 import { CoveragePage } from '@/features/coverage/CoveragePage';
 import { RaccourcisCarte } from '@/features/coverage/RaccourcisCarte';
 import { type Cell } from '@/features/coverage/statsCouverture';
+import { handlers as fauxServeur } from '@/demo/handlers/crm/alimenter.handlers';
 import { renderScreen } from '../helpers/renderScreen';
 import { getJson, getStatus, getPending } from '../msw/handlers';
 
@@ -116,5 +117,12 @@ describe('RaccourcisCarte — cellules départementales pas prêtes', () => {
     await rendre('erreur');
     expect(await screen.findByText(/Carte des départements indisponible/)).toBeVisible();
     expect(await screen.findByRole('button', { name: /département 73/ })).toBeDisabled();
+  });
+});
+
+describe('Carte de France — faux serveur de la démo', () => {
+  it('sert /coverage/next-zone : la prochaine zone est proposée, sans réponse en échec', async () => {
+    await renderScreen(<CoveragePage />, { path: '/coverage', handlers: fauxServeur });
+    expect(await screen.findByRole('button', { name: /Prochaine zone conseillée : département \d+/ })).toBeVisible();
   });
 });

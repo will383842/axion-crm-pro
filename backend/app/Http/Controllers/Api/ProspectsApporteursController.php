@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Collecte\OppositionParCanal;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Services\Audit\AuditHashChain;
 use App\Support\MasquageCoordonnees;
@@ -66,6 +67,9 @@ class ProspectsApporteursController extends ApiController
         $ligne = $this->ficheOu404($espace, $prospect);
         $ligne->sources = DB::table('commerciaux_collectes_sources')->where('workspace_id', $espace)->where('commercial_id', $prospect)
             ->orderBy('vu_le')->get(['site_id', 'url', 'vu_le']);
+        // Provenance : nombre de sites distincts où la fiche a été vue (site d'origine compris) ; canaux déjà opposés.
+        $ligne->vu_sur_sites = $ligne->sources->pluck('site_id')->push($ligne->site_id)->unique()->count();
+        $ligne->oppositions = $this->canauxOpposes($espace, $prospect);
 
         return response()->json(['data' => $this->masque($ligne)]);
     }
@@ -126,6 +130,35 @@ class ProspectsApporteursController extends ApiController
             }
             throw $e;
         }
+    }
+
+    /** @return list<string> */
+    private function canauxOpposes(string $espace, string $prospect): array
+    {
+        if (! Schema::hasTable('commerciaux_collectes_oppositions_canaux')) {
+            return [];
+        }
+
+        return DB::table('commerciaux_collectes_oppositions_canaux')->where('workspace_id', $espace)->where('commercial_id', $prospect)
+            ->orderBy('canal')->pluck('canal')->all();
+    }
+
+    /** Pose une opposition sur un canal : définitive (ajout seul, aucune route de retrait), idempotente, rien n'est effacé. */
+    public function opposer(Request $r, string $prospect): JsonResponse
+    {
+        $espace = $this->espaceOu403();
+        $v = validator($r->json()->all(), ['canal' => ['required', 'in:email,sms,appel']]);
+        if ($v->fails()) {
+            return response()->json(['message' => 'Données invalides.', 'erreurs' => $v->errors()->toArray()], 422);
+        }
+        $this->ficheOu404($espace, $prospect);
+        $canal = (string) $v->validated()['canal'];
+        DB::transaction(function () use ($espace, $prospect, $canal, $r): void {
+            (new OppositionParCanal)->enregistrer($espace, $prospect, $canal, 'fiche');
+            $this->journal($espace, $r, 'PROSPECT_APPORTEUR_OPPOSE', $prospect, ['canal' => $canal]);
+        });
+
+        return response()->json(['data' => ['id' => $prospect, 'oppositions' => $this->canauxOpposes($espace, $prospect)]]);
     }
 
     private function sqlState(QueryException $e): ?string

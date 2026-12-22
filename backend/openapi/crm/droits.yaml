@@ -1,0 +1,45 @@
+openapi: 3.1.0
+info:
+  title: CRM — droits
+  version: 0.1.0
+  description: |
+    Matrice rôles × permissions, en lecture seule. Permission `users.manage`.
+    Aucun compte ni donnée d'espace dans la réponse. Fiche L8-10.
+servers:
+  - url: /api/v1
+paths:
+  /crm/droits:
+    get:
+      operationId: lireDroits
+      summary: Rôles, permissions et libellés français
+      responses:
+        '200':
+          description: Matrice complète, lue en base.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [roles, permissions]
+                properties:
+                  roles:
+                    type: array
+                    description: Du rôle le plus large au plus étroit.
+                    items:
+                      type: object
+                      required: [nom, libelle, permissions]
+                      properties:
+                        nom: { type: string }
+                        libelle: { type: string }
+                        permissions: { type: array, items: { type: string }, description: "Noms de permissions, triés." }
+                  permissions:
+                    type: array
+                    description: Catalogue trié par nom.
+                    items:
+                      type: object
+                      required: [nom, libelle]
+                      properties:
+                        nom: { type: string }
+                        libelle: { type: string }
+        '401': { description: Non connecté. }
+        '403': { description: Permission `users.manage` absente. }
+        '404': { description: Console CRM v2 fermée (`crm.console_v2`). }

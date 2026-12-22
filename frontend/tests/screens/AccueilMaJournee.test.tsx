@@ -98,6 +98,14 @@ describe('Accueil — Campagnes en cours', () => {
     });
     expect(await screen.findByText('Aucune campagne en cours.')).toBeVisible();
   });
+
+  it('courbe en erreur : message « Courbe indisponible », sans faux graphique', async () => {
+    await renderScreen(<CampagnesEnCours />, {
+      handlers: [getJson('/envoi/campagnes', CAMPAGNES), getStatus('/envoi/resultats/courbe', 500)],
+    });
+    expect(await screen.findByText('Courbe indisponible pour le moment.')).toBeVisible();
+    expect(screen.queryByRole('img', { name: /Réponses sur 30 jours/ })).toBeNull();
+  });
 });
 
 describe('Accueil — état d’erreur par compteur', () => {
@@ -169,6 +177,27 @@ describe('Accueil — montage dans DashboardPage', () => {
     await screen.findByTestId('carte-envoi-aujourdhui');
     expect(screen.queryByRole('heading', { name: 'Campagnes en cours' })).toBeNull();
     expect(screen.queryByText(/Courbe indisponible/)).toBeNull();
+    expect(appels).toBe(0);
+  });
+
+  it('sans companies.view : Ma journée non montée et aucun appel à /crm/taches ni /crm/affaires', async () => {
+    let appels = 0;
+    const { http, HttpResponse } = await import('msw');
+    const { apiUrl } = await import('../msw/handlers');
+    await renderScreen(<DashboardPage />, {
+      path: '/',
+      handlers: [
+        getJson('/auth/me', { ...ME_FIXTURE, permissions: ['users.manage'] }),
+        http.get(apiUrl('/crm/taches'), () => { appels += 1; return HttpResponse.json({}, { status: 403 }); }),
+        http.get(apiUrl('/crm/affaires'), () => { appels += 1; return HttpResponse.json({}, { status: 403 }); }),
+        ...base().filter((h) => !String(h.info.path).includes('/crm/')),
+      ],
+    });
+    await screen.findByTestId('carte-envoi-aujourdhui');
+    await screen.findByRole('heading', { name: 'Campagnes en cours' });
+    expect(screen.queryByRole('heading', { name: 'Ma journée' })).toBeNull();
+    expect(screen.queryByText(/Tâches du jour : indisponible|Affaires à relancer : indisponible/)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
     expect(appels).toBe(0);
   });
 

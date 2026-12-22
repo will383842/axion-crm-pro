@@ -176,7 +176,9 @@ export function DashboardPage() {
   const features = useConsoleFeatures();
   // DM1-ACC — la carte « Envoi aujourd'hui » n'existe que si Envoi est actif pour l'espace.
   const envoiActif = useProduits().envoi === 'actif';
-  const peutVoirCampagnes = useMesPermissions().a(P.gererUtilisateurs);
+  const permissions = useMesPermissions();
+  const peutVoirCampagnes = permissions.a(P.gererUtilisateurs);
+  const peutVoirMaJournee = permissions.a(P.voirEntreprises);
 
   const { data, isLoading, refetch, error } = useQuery({
     queryKey: ['dashboard-stats'],
@@ -218,7 +220,8 @@ export function DashboardPage() {
       ) : (
         <>
           {/* « Réponses » : déjà dans la carte « Envoi aujourd'hui » (un seul endroit par information). */}
-          <MaJournee envoiActif={envoiActif} afficherReponses={false} />
+          {/* Les routes /crm/taches et /crm/affaires exigent `companies.view` : sans ce droit, le bloc n'est pas monté (pas de 403). */}
+          {peutVoirMaJournee ? <MaJournee envoiActif={envoiActif} afficherReponses={false} /> : null}
           {/* Les routes campagnes et courbe exigent `users.manage` : sans ce droit, le bloc n'est pas monté (pas de 403). */}
           {envoiActif && peutVoirCampagnes ? <CampagnesEnCours /> : null}
           {features.console_v2 ? <AFaire consoleOuverte /> : null}

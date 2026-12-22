@@ -320,6 +320,9 @@ test('B15-002 — l’inventaire des points de lecture est BALAYE, jamais recopi
     // Filet modifié : pourquoi — V3-06 : +1. `Crm\Ingest\DeclarationApporteurIngest` LIT `opt_out` (adresse et
     // téléphone, portée `business`, même requête que `DossierClientIngest`) : une personne opposée n'est ni créée ni
     // modifiée par une déclaration d'apporteur. Lecture seule : il n'écrit, n'efface ni ne modifie rien dans cette table.
+    // Filet modifié : pourquoi — MC-03 : +1. `Crm\Ingest\ReseauEnrichissementIngest` LIT `opt_out` par TÉLÉPHONE seulement
+    // (portée `business`) ; l'adresse et le SIREN passent par `StatutOpposition`. Une personne opposée n'est jamais mise en
+    // file. Lecture seule : il n'écrit, n'efface ni ne modifie rien dans cette table.
     expect($fichiers)->toBe([
         'app/Console/Commands/CrmEmailsVerifier.php',
         'app/Console/Commands/CrmPersonnesRattacherDepuisDossiers.php',
@@ -328,6 +331,7 @@ test('B15-002 — l’inventaire des points de lecture est BALAYE, jamais recopi
         'app/Crm/Ingest/DeclarationApporteurIngest.php',
         'app/Crm/Ingest/DossierClientIngest.php',
         'app/Crm/Ingest/PersonnesIngestService.php',
+        'app/Crm/Ingest/ReseauEnrichissementIngest.php',
         'app/Crm/Ingest/SiteSyncIngestService.php',
         'app/Crm/Joignabilite/Joignabilite.php',
         'app/Crm/Opposition/StatutOpposition.php',

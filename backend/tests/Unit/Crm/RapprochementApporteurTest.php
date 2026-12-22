@@ -187,3 +187,14 @@ test('SIREN commun avec un SIRET seulement d’un côté : reste certain', funct
 
     expect($r['candidats'][0]['force'])->toBe('certain')->and($r['action_proposee'])->toBe('mettre_a_jour');
 });
+
+test('contact trouvé sans fiche entreprise retenue : a_arbitrer, jamais mettre_a_jour (garde MC-03)', function () {
+    $p = ['prenom' => 'Zoe', 'nom' => 'Martin', 'email' => null, 'telephone' => '0611223344'];
+    $probable = R::evaluer(raEntrante(['personne' => $p, 'denomination' => 'Zzz']), [], [raContact(5, 2, ['telephone' => '+33 6 11 22 33 44'])]);
+    expect($probable['contacts'][0]['force'])->toBe('probable')
+        ->and($probable['action_proposee'])->toBe('a_arbitrer');
+
+    $p2 = ['prenom' => 'Zoe', 'nom' => 'Martin', 'email' => 'zoe@exemple.test', 'telephone' => null];
+    $certain = R::evaluer(raEntrante(['personne' => $p2, 'denomination' => 'Zzz']), [], [raContact(5, 2, ['email' => 'zoe@exemple.test'])]);
+    expect($certain['action_proposee'])->toBe('a_arbitrer');
+});

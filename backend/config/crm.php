@@ -169,6 +169,9 @@ return [
         // synchro ne change JAMAIS l'étape d'une fiche.
         'dossier_client_stage' => env('CRM_SYNC_DOSSIER_CLIENT_STAGE', false),
         'hmac_secret' => env('SITE_SYNC_HMAC_SECRET', ''),
+        // MC-03 : réception des contacts transmis par les apporteurs. Fermé par défaut (503). Plafond par apporteur sur 24 h (429).
+        'reseau_enrichissements_enabled' => env('CRM_INGEST_RESEAU_ENRICHISSEMENTS_ENABLED', false),
+        'reseau_enrichissements_plafond' => env('CRM_INGEST_RESEAU_ENRICHISSEMENTS_PLAFOND', 100),
         'business_workspace' => env('CRM_INGEST_BUSINESS_WORKSPACE', 'axion-ia'),
         // Fenêtre de tolérance de l'horodatage signé, en secondes. Variable
         // absente → 300. Variable posée → entier de 1 à 3600, sinon

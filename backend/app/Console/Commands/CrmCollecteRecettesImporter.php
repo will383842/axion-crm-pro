@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Crm\Collecte\Moteur\LecturesDuJour;
 use App\Crm\Collecte\Recette\LecteurRecettesPrivees;
 use App\Jobs\EssaiRecetteJob;
+use App\Models\Workspace;
 use App\Services\Audit\AuditHashChain;
 use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
@@ -43,6 +44,12 @@ class CrmCollecteRecettesImporter extends Command
             return self::INVALID;
         }
         $espace = strtolower($espace);
+        // Lecture par le modèle (SoftDeletes appliqué : un espace supprimé est inconnu), jamais par DB::table.
+        if ($espace !== '' && ! Workspace::query()->whereKey($espace)->exists()) {
+            $this->error('Espace inconnu.');
+
+            return self::INVALID;
+        }
         try {
             $entrees = $lecteur->lire((string) $this->argument('chemin'));
         } catch (InvalidArgumentException $e) {

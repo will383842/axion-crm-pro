@@ -122,7 +122,7 @@ final class GestesCampagne
     /**
      * Copie en BROUILLON (version 1, sans séquence, sans date) : jamais une campagne validée. Une clé rejouée rend la même copie.
      *
-     * @param  array{nom: string, garder_cible: bool, garder_messages: bool}  $options
+     * @param  array{nom: string, garder_cible: bool, garder_messages: bool, exclure_deja_recus?: bool}  $options
      */
     public function dupliquer(string $ws, string $id, array $options, string $auteur, ?string $cle): \stdClass
     {
@@ -135,6 +135,9 @@ final class GestesCampagne
                 ? (array) json_decode($source->cible, true)
                 : ['type' => 'liste', 'reference' => 'a-choisir', 'libelle' => 'À choisir'];
             $saisie = $options['garder_messages'] ? (array) json_decode($source->saisie, true) : [];
+            if ($options['garder_messages'] && ($options['exclure_deja_recus'] ?? true) === false) {
+                $saisie['exclure_deja_recus'] = false;   // coché (défaut) = rien à écrire : la matérialisation exclut tant que la saisie ne dit pas « false »
+            }
             $copie = $this->depot->creer($ws, $options['nom'], $cible, self::boites($source->boites), (int) $source->nb_etapes, $saisie, $auteur);
             $this->noter($ws, 'campagne.dupliquer', $auteur, ['cle' => $cle, 'source' => $id, 'copie' => $copie]);
 

@@ -469,7 +469,7 @@ export const handlers: HttpHandler[] = [
     if (!c) return introuvable();
     const corps = (await request.json().catch(() => ({}))) as { nom?: unknown; garder_cible?: unknown; garder_messages?: unknown; exclure_deja_recus?: unknown };
     const nom = typeof corps.nom === 'string' && corps.nom.trim() !== '' ? corps.nom.trim() : `${c.nom} (copie)`;
-    const exclure = corps.exclure_deja_recus === true;
+    const exclure = corps.exclure_deja_recus !== false;
     const copie: Campagne = {
       ...structuredClone(c),
       id: prochainIdentifiant(),

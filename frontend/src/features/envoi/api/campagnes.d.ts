@@ -613,7 +613,10 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @default false */
+                    /**
+                     * @description Coché par défaut : les destinataires déjà au registre pour le même message sont classés « deja_recu » (comptés, jamais supprimés).
+                     * @default true
+                     */
                     exclure_deja_recus?: boolean;
                     /** @default true */
                     garder_cible?: boolean;

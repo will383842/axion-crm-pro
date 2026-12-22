@@ -440,7 +440,7 @@ function DialogueDupliquer({ campagne, onClose }: { campagne: Campagne; onClose:
   const [nom, setNom] = useState(`${campagne.nom} (copie)`);
   const [garderCible, setGarderCible] = useState(true);
   const [garderMessages, setGarderMessages] = useState(true);
-  const [exclure, setExclure] = useState(false);
+  const [exclure, setExclure] = useState(true);
 
   return (
     <Modal

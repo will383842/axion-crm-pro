@@ -99,12 +99,13 @@ describe('Changer la date — champs vidés et focus', () => {
     await user.click(within(ligne).getByRole('button', { name: /^Dupliquer/ }));
     const dialogue = await screen.findByRole('dialog');
     const case_ = within(dialogue).getByRole('checkbox', { name: /Exclure ceux qui ont déjà reçu/ });
+    expect(case_).toBeChecked();   // cochée par défaut
     case_.focus();
     await user.keyboard(' ');
     const apres = within(dialogue).getByRole('checkbox', { name: /Exclure ceux qui ont déjà reçu/ });
     expect(apres).toBe(case_);
     expect(apres).toHaveFocus();
-    expect(apres).toBeChecked();
+    expect(apres).not.toBeChecked();
   });
 });
 

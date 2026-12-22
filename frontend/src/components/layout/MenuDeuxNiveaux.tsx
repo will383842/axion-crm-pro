@@ -186,7 +186,11 @@ export function MenuDeuxNiveaux({ rubriques, chemin, pastilles, vues = [], feu, 
               <ul className="flex flex-col gap-0.5">
                 {vues.map((v) => (
                   <li key={v.id}>
-                    <Link to={v.to} search={v.search} className="block truncate rounded-lg px-2 py-1.5 text-sm text-sidebar-fg hover:bg-white/10 hover:text-white">
+                    <Link
+                      to={v.to}
+                      search={v.search}
+                      className={cn('block truncate rounded-lg px-2 py-1.5 text-sm text-sidebar-fg hover:bg-white/10 hover:text-white', pleineLargeur && 'flex min-h-[44px] items-center')}
+                    >
                       {v.nom}
                     </Link>
                   </li>

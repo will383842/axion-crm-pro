@@ -110,7 +110,8 @@ export function ReponsesPage() {
       ) : null}
 
       {liste.isPending ? (
-        <div role="status" aria-label="Chargement en cours" className="mt-4 space-y-3">
+        <div role="status" aria-label="Chargement des réponses…" className="mt-4 space-y-3">
+          <p className="text-sm text-slate-600">Chargement des réponses…</p>
           <Skeleton className="h-24 w-full" />
           <Skeleton className="h-72 w-full" />
         </div>

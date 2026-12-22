@@ -551,6 +551,16 @@ export const handlers: HttpHandler[] = [
     return HttpResponse.json({ cells, quality_a_recalculer_pct: 8 });
   }),
 
+  // Prochaine zone conseillée (lot 4) : en démo, le premier département métropolitain encore sans entreprise.
+  http.get(api('/coverage/next-zone'), async () => {
+    await delai();
+    const zone = couverture()
+      .filtrer((c) => c.level === 'department' && c.total === 0 && c.code.length === 2)
+      .map((c) => c.code)
+      .sort()[0];
+    return HttpResponse.json({ zone: zone === undefined ? null : { department: zone } });
+  }),
+
   http.post(api('/coverage/launch'), async ({ request }) => {
     await delai();
     const corps = (await request.json().catch(() => ({}))) as { department?: string; limit?: number };

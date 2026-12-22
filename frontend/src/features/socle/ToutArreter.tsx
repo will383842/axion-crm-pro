@@ -27,8 +27,8 @@ import { libelleEspace, type MeAvecEspace } from '@/components/layout/WorkspaceS
 import { CLE_ME } from './produits/useProduits';
 import { CLE_COMPTEURS_ENVOI, CLE_ETAT_ENVOIS, useEtatEnvois, type EtatEnvois } from './EtatEnvois';
 
-/** Montrer « Tout arrêter » aussi dans l'espace CRM (si Will le demande). */
-export const TOUT_ARRETER_AUSSI_DANS_LE_CRM = false;
+/** « Tout arrêter » aussi dans l'espace CRM (décision du responsable du projet : à portée dès que l'espace Envoi est visible). */
+export const TOUT_ARRETER_AUSSI_DANS_LE_CRM = true;
 
 /** Où montrer « Tout arrêter », le feu et le bandeau : dans Envoi, et dans le CRM si la constante le dit. */
 export function montrerToutArreter(produit: string, envoiVisible: boolean): boolean {

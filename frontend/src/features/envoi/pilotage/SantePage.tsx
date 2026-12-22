@@ -100,6 +100,11 @@ export function SantePage() {
             <section aria-labelledby="h-controles">
               <h2 id="h-controles" className="mb-3 text-lg font-bold text-slate-900">Contrôles</h2>
               <TableauControles donnees={s} />
+              <nav aria-label="Voir aussi" className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+                <Link to="/envoi/domaines" className="text-produit hover:underline">Domaines et listes noires</Link>
+                <Link to="/envoi/chauffe" className="text-produit hover:underline">Chauffe</Link>
+                <Link to="/envoi/alertes" className="text-produit hover:underline">Arrêts et alertes</Link>
+              </nav>
             </section>
 
             <section aria-labelledby="h-temoins">

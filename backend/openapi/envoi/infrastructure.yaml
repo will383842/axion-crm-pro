@@ -377,6 +377,24 @@ paths:
                   data:
                     type: array
                     items: { $ref: './commun.yaml#/components/schemas/ServeurResume' }
+  /envoi/mise-en-route:
+    get:
+      operationId: lireMiseEnRoute
+      summary: Mise en route de l'envoi, étape par étape (lecture seule, sans réseau)
+      parameters:
+        - name: domaine_id
+          in: query
+          required: false
+          schema: { type: string, maxLength: 64 }
+      responses:
+        '200':
+          description: Les sept étapes pour le domaine choisi.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MiseEnRoute' }
+        '401': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '403': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '404': { $ref: './commun.yaml#/components/responses/Erreur' }
   /envoi/serveurs/{id}/sante:
     get:
       operationId: lireSanteServeur
@@ -566,6 +584,53 @@ paths:
                     items: { $ref: '#/components/schemas/ListeNoire' }
 components:
   schemas:
+    EtapeMiseEnRoute:
+      type: object
+      additionalProperties: false
+      required: [code, titre, etat, detail, que_faire, lien]
+      properties:
+        code: { type: string, enum: [domaine, dns, signature, boite, serveur, chauffe, test] }
+        titre: { type: string }
+        etat: { type: string, enum: [pret, a_faire, a_verifier] }
+        detail: { type: string }
+        que_faire:
+          oneOf: [{ type: string }, { type: 'null' }]
+        lien:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [libelle, vers]
+              properties:
+                libelle: { type: string }
+                vers: { type: string, pattern: '^/envoi/' }
+            - type: 'null'
+    MiseEnRoute:
+      type: object
+      required: [domaines, domaine_id, envois_reels_actifs, resume, etapes]
+      properties:
+        domaines:
+          type: array
+          items:
+            type: object
+            required: [id, nom]
+            properties:
+              id: { type: string }
+              nom: { type: string }
+        domaine_id:
+          oneOf: [{ type: string }, { type: 'null' }]
+        envois_reels_actifs: { type: boolean }
+        resume:
+          type: object
+          required: [prets, a_faire, a_verifier]
+          properties:
+            prets: { type: integer }
+            a_faire: { type: integer }
+            a_verifier: { type: integer }
+        etapes:
+          type: array
+          minItems: 7
+          maxItems: 7
+          items: { $ref: '#/components/schemas/EtapeMiseEnRoute' }
     TermeGoulot:
       type: string
       enum: [courbe_ip, courbe_domaine, plafond_boites, plafond_serveur, capacite_reponse]

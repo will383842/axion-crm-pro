@@ -29,7 +29,7 @@ paths:
           schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
       responses:
         '200':
-          description: Une page du fil.
+          description: "Une page du fil. Vide (`data: []`, `suivant: null`) si la personne est mise à l'écart ou si son effacement est demandé."
           content:
             application/json:
               schema:
@@ -49,11 +49,11 @@ components:
       type: object
       required: [id, genre, univers, le, texte_disponible]
       properties:
-        id: { type: string }
+        id: { type: string, description: "Unique par genre et univers. Pour `envoi` : préfixe `m-` (message) ou `i-` (inscription sans message)." }
         genre: { type: string, enum: [envoi, reponse, rebond, opposition, appel, note, tache, etat] }
         univers: { type: string, enum: [business, vivier] }
         le: { type: string, format: date-time, description: Instant UTC (Z). }
-        titre: { type: string }
+        titre: { type: string, description: "Libellé fixe (Appel, Note, Réponse), nom de campagne, ou — pour `tache` et `etat` — le titre saisi librement dans l'activité (déjà exposé par l'ancienne chronologie). Jamais un corps, objet, extrait ni compte rendu." }
         etat: { type: string }
         campagne: { type: string }
         reponse_id: { type: integer }

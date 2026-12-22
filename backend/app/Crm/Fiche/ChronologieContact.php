@@ -28,6 +28,13 @@ final class ChronologieContact
     {
         $curseur = $avant === null ? null : self::decoder($avant);
         $parPage = max(1, min(self::PAR_PAGE_MAX, $parPage));
+        // Personne mise à l'écart ou dont l'effacement est demandé (dans l'un des espaces lus) : fil VIDÉ, jamais un 404/403
+        // qui révélerait l'état (même réponse qu'une personne sans historique). Rien n'est supprimé.
+        foreach (array_filter([$business, $vivier]) as $espace) {
+            if (WorkspaceContext::run($espace, fn (): bool => $this->ecartee($espace, $personKey))) {
+                return ['data' => [], 'suivant' => null];
+            }
+        }
         $lignes = $business === null ? [] : WorkspaceContext::run($business, fn (): array => $this->business($business, $personKey, $curseur, $parPage + 1));
         if ($vivier !== null) {
             $lignes = array_merge($lignes, WorkspaceContext::run($vivier, fn (): array => $this->activites($vivier, 'vivier', $personKey, [], $curseur, $parPage + 1)));
@@ -42,6 +49,11 @@ final class ChronologieContact
             'data' => array_map(static fn (array $l): array => $l['entree'], $lignes),
             'suivant' => $suite && $dernier !== null ? self::encoder([$dernier['t'], $dernier['ordre'], $dernier['k']]) : null,
         ];
+    }
+
+    private function ecartee(string $ws, string $personKey): bool
+    {
+        return DB::selectOne("SELECT 1 AS x FROM contacts WHERE workspace_id = ? AND person_key = ? AND metadata ?? 'mis_a_l_ecart_le' LIMIT 1", [$ws, $personKey]) !== null;
     }
 
     /**
@@ -69,7 +81,7 @@ final class ChronologieContact
         $pop = implode(' OR ', $morceaux);
         $parFiche = $contacts === [] ? 'false' : 'f.contact_id IN (' . implode(',', array_fill(0, count($contacts), '?')) . ')';
 
-        $envois = "SELECT 'envoi' AS genre, COALESCE(m.id, i.id)::text AS k, COALESCE(m.maj_le, i.arretee_le, i.inscrite_le) AS quand,
+        $envois = "SELECT 'envoi' AS genre, CASE WHEN m.id IS NOT NULL THEN 'm-' || m.id::text ELSE 'i-' || i.id::text END AS k, COALESCE(m.maj_le, i.arretee_le, i.inscrite_le) AS quand,
                 CASE WHEN m.statut = 'envoye' THEN 'parti' WHEN m.statut = 'refuse' THEN 'refuse' WHEN i.statut <> 'active' THEN 'annule' ELSE 'en_file' END AS etat,
                 COALESCE(ca.nom, sq.nom) AS titre, COALESCE(ca.nom, sq.nom) AS campagne, NULL::bigint AS reponse_id, false AS texte
             FROM envoi_inscriptions i
@@ -180,7 +192,7 @@ final class ChronologieContact
     {
         $j = json_decode((string) base64_decode(strtr($avant, '-_', '+/'), true), true);
         if (! is_array($j) || count($j) !== 3 || ! is_int($j[0] ?? null) || ! is_string($j[1] ?? null) || ! is_string($j[2] ?? null)
-            || preg_match('#^[a-z]+/(business|vivier)$#', $j[1]) !== 1 || preg_match('/^[0-9a-f-]{1,40}$/', $j[2]) !== 1) {
+            || preg_match('#^[a-z]+/(business|vivier)$#', $j[1]) !== 1 || preg_match('/^([mi]-)?[0-9a-f-]{1,40}$/', $j[2]) !== 1) {
             throw new InvalidArgumentException('Curseur illisible.');
         }
 

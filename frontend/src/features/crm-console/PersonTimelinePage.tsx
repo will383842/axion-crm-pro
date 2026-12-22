@@ -13,22 +13,28 @@
  */
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useParams } from '@tanstack/react-router';
+import { Link, useParams } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { Button, Card, CardTitle, EmptyState, Modal, PageHeader, QueryErrorState, StatusPill, type StatusTone } from '@/components/ui';
 import { api, qualifierErreur } from '@/lib/api';
 import {
   ETAT_ENVOI_LIBELLES,
+  RAISON_ECRIRE_LIBELLES,
   dateFr,
   erreursDeChamps,
   libelleProvenance,
   messageServeur,
+  type EnvoiFiche,
   type EtatEnvoi,
   type FicheDetail,
 } from '@/features/contacts/ajout-rapide/types';
+import { permissionsDe, PERMISSION_GERER_ESPACE, PERMISSION_MODIFIER_ENTREPRISES } from '@/features/origines/droits';
+import { CanauxFiche } from './fiche/CanauxFiche';
 import { ChronologieFiche } from './fiche/ChronologieFiche';
+import { EtatProspectionBadge } from './fiche/EtatProspectionBadge';
+import { NoteFiche } from './fiche/NoteFiche';
 import { ConsoleGate, ConsoleListSkeleton } from './ConsoleGate';
-import { LIFECYCLE_LABELS, type LifecycleStage, type TimelineResponse } from './types';
+import { LIFECYCLE_LABELS, type LifecycleStage, type TimelineResponse, type TimelineSubject } from './types';
 
 /** Ce que la fiche ajoute à la réponse d'historique (absent : l'écran reste celui d'avant). */
 type ReponseFiche = TimelineResponse & { fiche?: FicheDetail };
@@ -50,6 +56,14 @@ function PersonTimelineContent() {
     queryKey: ['crm', 'person-timeline', personKey],
     queryFn: async () => (await api.get<ReponseFiche>(`/crm/persons/${personKey}/timeline`)).data,
   });
+  // Le serveur reste l'autorité : l'écran cache seulement les gestes que le droit ne permet pas.
+  const moi = useQuery({
+    queryKey: ['auth', 'me'],
+    queryFn: async () => (await api.get<{ roles?: string[]; permissions?: string[] }>('/auth/me')).data,
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+  const droits = permissionsDe(moi.data);
 
   if (timeline.isLoading) {
     return (
@@ -76,10 +90,16 @@ function PersonTimelineContent() {
     );
   }
 
-  const identity = data.subjects[0];
+  const fiche = data.fiche;
+  const efface = fiche?.efface === true;
+  // Écartée ou effacée : aucun geste, pas même « Restaurer » (il n'y a pas de retour arrière).
+  const fermee = efface || (fiche?.ecart ?? null) !== null;
+  const sujets = sujetsAffiches(data.subjects, fiche);
+  const entreprise = sujets.find((s) => s.type === 'contact' && s.id === fiche?.contact_id)?.company ?? null;
+  const identity = sujets[0];
   const displayName =
     identity === undefined
-      ? 'Personne'
+      ? efface ? 'Personne effacée' : 'Personne'
       : [identity.first_name, identity.last_name].filter(Boolean).join(' ') || 'Personne';
 
   return (
@@ -88,21 +108,30 @@ function PersonTimelineContent() {
         surTitre="CRM Pro"
         title={displayName}
         subtitle="Tout ce qui concerne cette personne."
-        actions={data.fiche === undefined ? undefined : <ActionsFiche fiche={data.fiche} personKey={personKey} />}
+        actions={
+          fiche === undefined || fermee ? undefined : (
+            <>
+              {fiche.efface !== undefined && droits.has(PERMISSION_MODIFIER_ENTREPRISES) ? <NoteFiche personKey={personKey} /> : null}
+              <ActionsFiche fiche={fiche} personKey={personKey} />
+            </>
+          )
+        }
       />
-      {data.fiche?.retire_le != null ? <BandeauCorbeille fiche={data.fiche} personKey={personKey} /> : null}
+      {fiche !== undefined && fermee ? <BandeauFermee fiche={fiche} /> : null}
+      {fiche !== undefined && !fermee && fiche.retire_le !== null ? <BandeauCorbeille fiche={fiche} personKey={personKey} /> : null}
 
       <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
         <div className="flex flex-col gap-4">
           <Card>
             <CardTitle>Identité</CardTitle>
-            {data.subjects.length === 0 ? (
+            {fiche?.etat_prospection !== undefined && <EtatProspectionBadge etat={fiche.etat_prospection} />}
+            {sujets.length === 0 ? (
               <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-                Aucune fiche dans les bases auxquelles vous avez accès.
+                {efface ? 'L’identité de cette personne a été effacée à sa demande.' : 'Aucune fiche dans les bases auxquelles vous avez accès.'}
               </p>
             ) : (
               <ul className="mt-2 flex flex-col gap-3 text-xs text-slate-600 dark:text-slate-300">
-                {data.subjects.map((subject) => (
+                {sujets.map((subject) => (
                   <li key={`${subject.universe}-${subject.type}-${subject.id}`}>
                     <div className="font-medium text-slate-900 dark:text-white">
                       {[subject.first_name, subject.last_name].filter(Boolean).join(' ')}
@@ -111,9 +140,7 @@ function PersonTimelineContent() {
                     {data.fiche !== undefined && subject.type === 'contact' && (
                       <>
                         {data.fiche.fonction !== '' && <div>{data.fiche.fonction}</div>}
-                        <div>
-                          Étape : {LIFECYCLE_LABELS[data.fiche.etape] ?? data.fiche.etape} · Provenance : {libelleProvenance(data.fiche.provenance)}
-                        </div>
+                        <div>Provenance : {libelleProvenance(data.fiche.provenance)}</div>
                         {data.fiche.rappel_le !== null && (
                           <div className="font-medium text-slate-900">
                             Rappel prévu le {dateFr(data.fiche.rappel_le)}
@@ -122,7 +149,8 @@ function PersonTimelineContent() {
                         )}
                       </>
                     )}
-                    {subject.company !== undefined && subject.company !== null && (
+                    {/* L'entreprise de la fiche a son propre bloc : elle n'est pas répétée ici. */}
+                    {subject.company !== undefined && subject.company !== null && subject.company !== entreprise && (
                       <div className="text-slate-400">{subject.company.denomination ?? subject.company.siren}</div>
                     )}
                   </li>
@@ -130,6 +158,11 @@ function PersonTimelineContent() {
               </ul>
             )}
           </Card>
+
+          {fiche !== undefined && !efface && <BlocEntreprise fiche={fiche} entreprise={entreprise} />}
+          {fiche?.canaux !== undefined && !efface && (
+            <CanauxFiche personKey={personKey} canauxFiche={fiche.canaux} peutEcarter={!fermee && droits.has(PERMISSION_GERER_ESPACE)} />
+          )}
 
           <Card>
             <CardTitle>Base</CardTitle>
@@ -210,6 +243,41 @@ function UniverseLine({
 
 // ── DM1-CON : ce que la fiche ajoute ────────────────────────────────────────
 
+/** Une personne écartée ou à la corbeille n'est plus dans `subjects` : son identité vient alors de la fiche. */
+function sujetsAffiches(sujets: TimelineSubject[], fiche: FicheDetail | undefined): TimelineSubject[] {
+  if (fiche === undefined || fiche.efface === true || sujets.some((s) => s.type === 'contact')) return sujets;
+  return [{ universe: 'business', type: 'contact', id: fiche.contact_id, first_name: fiche.first_name, last_name: fiche.last_name, email: fiche.email || null }, ...sujets];
+}
+
+function BandeauFermee({ fiche }: { fiche: FicheDetail }) {
+  const efface = fiche.efface === true;
+  return (
+    <div role="status" aria-label={efface ? 'Personne effacée' : 'Personne mise à l’écart'} className="mb-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-amber-200">
+      {efface ? 'Personne effacée : aucune action n’est possible.' : `Mis à l’écart le ${dateFr(fiche.ecart?.le)}. Aucune action n’est possible ; rien n’est supprimé.`}
+    </div>
+  );
+}
+
+function BlocEntreprise({ fiche, entreprise }: { fiche: FicheDetail; entreprise: NonNullable<TimelineSubject['company']> | null }) {
+  const nom = entreprise?.denomination ?? (fiche.organisation || entreprise?.siren || '—');
+  return (
+    <section aria-label="Entreprise">
+      <Card>
+        <CardTitle>Entreprise</CardTitle>
+        <div className="mt-2 flex flex-col gap-1 text-xs text-slate-600 dark:text-slate-300">
+          {entreprise === null ? (
+            <span>{nom}</span>
+          ) : (
+            <Link to="/companies/$companyId" params={{ companyId: String(entreprise.id) }} className="text-brand-700 underline">{nom}</Link>
+          )}
+          {entreprise?.siren ? <span>SIREN : {entreprise.siren}</span> : null}
+          <span>Étape : {LIFECYCLE_LABELS[fiche.etape] ?? fiche.etape}</span>
+        </div>
+      </Card>
+    </section>
+  );
+}
+
 function PeutOnEcrire({ fiche }: { fiche: FicheDetail }) {
   const { verdict, raison } = fiche.droit_ecrire;
   const mot = verdict === 'oui' ? 'Oui' : verdict === 'non' ? 'Non' : 'Avec prudence';
@@ -222,10 +290,21 @@ function PeutOnEcrire({ fiche }: { fiche: FicheDetail }) {
           <StatusPill tone={ton}>{verdict === 'oui' ? 'Joignable' : verdict === 'non' ? 'Ne pas écrire' : 'À surveiller'}</StatusPill>
         </div>
         <p className="mt-2 text-sm font-semibold text-slate-900">{mot}</p>
-        <p className="text-xs text-slate-600">{raison}</p>
+        <p className="text-xs text-slate-600">{RAISON_ECRIRE_LIBELLES[raison] ?? raison}</p>
       </Card>
     </section>
   );
+}
+
+/** Une ligne du tableau, quelle que soit la forme reçue (serveur ou démo). */
+function ligneEnvoi(e: EnvoiFiche) {
+  if ('message' in e) return { cle: e.id, message: e.message, raison: e.raison, le: e.le };
+  return {
+    cle: `${e.inscription_id}-${e.etape}`,
+    message: `${e.campagne ?? 'Campagne sans nom'} · message ${Math.max(1, e.etape)}`,
+    raison: e.dernier_recours ? 'Adresse générique de l’entreprise, en dernier recours' : '',
+    le: e.date,
+  };
 }
 
 function EtatDesMessages({ fiche }: { fiche: FicheDetail }) {
@@ -248,8 +327,8 @@ function EtatDesMessages({ fiche }: { fiche: FicheDetail }) {
                 </tr>
               </thead>
               <tbody>
-                {fiche.envois.map((e) => (
-                  <tr key={e.id} className="border-t border-slate-100 align-top">
+                {fiche.envois.map((e) => ({ etat: e.etat, ...ligneEnvoi(e) })).map((e) => (
+                  <tr key={e.cle} className="border-t border-slate-100 align-top">
                     <td className="py-2 pr-3 text-slate-900">{e.message}</td>
                     <td className="py-2 pr-3">
                       <StatusPill tone={TON_ENVOI[e.etat]}>{ETAT_ENVOI_LIBELLES[e.etat]}</StatusPill>

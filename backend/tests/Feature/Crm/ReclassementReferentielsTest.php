@@ -20,6 +20,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\AuditLogsSansGarde;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -481,7 +482,7 @@ test('sous axion_app (RLS), la commande reclasse et etiquette les fiches de son 
             // de journal qu'il a écrite casserait la chaîne vérifiée par
             // d'autres tests (`ChaineAuditSecretTest`, `RunbookDisquePleinTest`).
             // On la retire : elle n'existe que pour ce test.
-            $proprio->table('audit_logs')->where('workspace_id', $e['id'])->delete();
+            AuditLogsSansGarde::executer(fn () => $proprio->table('audit_logs')->where('workspace_id', $e['id'])->delete(), $proprio);
             $proprio->table('workspaces')->where('id', $e['id'])->delete();
         }
         DB::connection('pgsql_app')->select('SELECT set_config(?, ?, false)', ['app.current_workspace_id', '']);

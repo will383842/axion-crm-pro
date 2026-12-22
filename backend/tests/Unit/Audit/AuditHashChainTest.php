@@ -3,6 +3,7 @@
 use App\Services\Audit\AuditHashChain;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\AuditLogsSansGarde;
 
 uses(RefreshDatabase::class);
 
@@ -156,7 +157,7 @@ test('verifyChain detects tampering', function () {
     $id = $chain->record(['method' => 'POST', 'path' => '/y', 'status' => 200, 'ip' => '127.0.0.1', 'payload_hash' => 'y']);
 
     // Tamper : modifie le path d'une ligne sans recalculer le hash.
-    DB::table('audit_logs')->where('id', $id)->update(['path' => '/TAMPERED']);
+    AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->where('id', $id)->update(['path' => '/TAMPERED']));
 
     expect($chain->verifyChain())->toBeFalse();
 });
@@ -173,7 +174,7 @@ test('verifyChain detects tampering on event_type (the HTTP verb)', function () 
     $id = $chain->record(['method' => 'DELETE', 'path' => '/y', 'status' => 200, 'ip' => '127.0.0.1', 'payload_hash' => 'y']);
 
     // Un DELETE maquillé en GET : le cas d'effacement de traces par excellence.
-    DB::table('audit_logs')->where('id', $id)->update(['event_type' => 'GET']);
+    AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->where('id', $id)->update(['event_type' => 'GET']));
 
     expect($chain->verifyChain())->toBeFalse();
 });
@@ -184,7 +185,7 @@ test('verifyChain detects a rewritten prev_hash link', function () {
     $id = $chain->record(['method' => 'POST', 'path' => '/y', 'status' => 200, 'ip' => '127.0.0.1', 'payload_hash' => 'y']);
 
     // Casser le maillon déclaré (p. ex. après suppression d'une ligne gênante).
-    DB::table('audit_logs')->where('id', $id)->update(['prev_hash' => str_repeat('0', 64)]);
+    AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->where('id', $id)->update(['prev_hash' => str_repeat('0', 64)]));
 
     expect($chain->verifyChain())->toBeFalse();
 });

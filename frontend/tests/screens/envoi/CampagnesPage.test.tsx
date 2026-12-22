@@ -37,7 +37,8 @@ describe('CampagnesPage — liste', () => {
     expect(await ligne(/Organisateurs Rhône-Alpes/)).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /En cours\s*2/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /Brouillons\s*2/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Nouvelle campagne' })).toBeInTheDocument();
+    // CRM2-01 : la création de campagne n'a qu'une porte, l'en-tête de l'application.
+    expect(screen.queryByRole('button', { name: 'Nouvelle campagne' })).not.toBeInTheDocument();
   });
 
   it('filtre par statut', async () => {
@@ -140,10 +141,12 @@ describe('CampagnesPage — liste', () => {
     expect(document.body.textContent).not.toMatch(/\bclics?\b/i);
   });
 
-  it('état vide : propose de créer une campagne', async () => {
+  it('état vide : renvoie au bouton « Nouvelle campagne » de l’en-tête (seule porte)', async () => {
     definirEtatForce('vide');
     await ouvrir();
     expect(await screen.findByText('Aucune campagne pour l’instant')).toBeInTheDocument();
+    expect(screen.getByText(/« Nouvelle campagne » en haut de la page/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Nouvelle campagne' })).not.toBeInTheDocument();
   });
 
   it('état d’erreur : message en français et bouton Réessayer', async () => {

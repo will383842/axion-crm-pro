@@ -181,6 +181,8 @@ final class RegistreCollectes
      * @var array<string, string>
      */
     public const HORS_COLLECTE = [
+        'crm:volume-fictif' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:volume-mesurer' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'anomaly:detect' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'app:pentest-self-check' => 'auto-contrôle de sécurité de l\'application',
         'audiences:full-refresh' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
@@ -193,11 +195,13 @@ final class RegistreCollectes
         'crm:candidats-rapprocher' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:canaux:etat' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:claude:cles' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:collecte:recettes-importer' => 'import de recettes (réglages) depuis un fichier privé : aucune donnée de prospect collectée, la collecte reste aux exécuteurs',
         'crm:compte:double-auth' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:mesure:couverture-contacts' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:doublons-personnes' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:doublons:detecter' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:doublons:fusionner' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:droits:verifier' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:enrichissement:perimetre' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:entreprises:rechauffer-cache' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:etiquettes:inventaire' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',

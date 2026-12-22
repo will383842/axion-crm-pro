@@ -481,7 +481,18 @@ const envoiResultatsRoute = createRoute({ getParentRoute: () => layoutRoute, pat
 // Offre « Envoi seul » : le carnet de destinataires (ADR-11 § 11.5).
 const envoiDestinatairesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/campagnes/destinataires', beforeLoad: gardeEnvoi, component: DestinatairesPage });
 const envoiCampagneRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/campagnes/$campagneId', beforeLoad: gardeEnvoi, component: CampagneSuiviPage });
-const envoiReponsesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/reponses', beforeLoad: gardeEnvoi, component: ReponsesPage });
+// Lot 3 F11 : `?contact_id=` (entier > 0) filtre l'écran sur un contact (lien depuis sa fiche) ; toute autre valeur est ignorée.
+const envoiReponsesRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: '/envoi/reponses',
+  beforeLoad: gardeEnvoi,
+  component: ReponsesPage,
+  validateSearch: (recherche: Record<string, unknown>): { contact_id?: number } => {
+    const brut = recherche.contact_id;
+    const valeur = typeof brut === 'string' && /^[1-9][0-9]{0,14}$/.test(brut) ? Number(brut) : brut;
+    return typeof valeur === 'number' && Number.isSafeInteger(valeur) && valeur > 0 ? { contact_id: valeur } : {};
+  },
+});
 const envoiReponsesARattacherRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/reponses/a-rattacher', beforeLoad: gardeEnvoi, component: ReponsesARattacherPage });
 const envoiReponsesTraiteesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/reponses/traitees', beforeLoad: gardeEnvoi, component: ReponsesTraiteesPage });
 const envoiBoitesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/boites', beforeLoad: gardeEnvoi, component: BoitesPage });

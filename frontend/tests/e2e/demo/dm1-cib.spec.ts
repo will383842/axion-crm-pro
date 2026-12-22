@@ -35,7 +35,7 @@ test.describe('DM1-CIB — ciblage', () => {
     await expect(page.getByRole('status', { name: 'Critères en une phrase' })).toContainText('SAUF Étiquette contient clients-2026');
 
     await page.getByRole('textbox', { name: /^Nom( \*)?$/ }).fill('BTP hors clients');
-    await page.getByRole('button', { name: /Créer/ }).first().click();
+    await page.locator('main').getByRole('button', { name: /Créer/ }).first().click();
     await expect(page).toHaveURL(/\/audiences\/\d+/);
     await page.reload();
     await expect(page.getByRole('heading', { level: 1, name: 'BTP hors clients' })).toBeVisible();

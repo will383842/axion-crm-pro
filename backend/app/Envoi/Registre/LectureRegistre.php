@@ -43,7 +43,7 @@ final class LectureRegistre
         if ($droit === null) {
             throw new AccessDeniedHttpException;
         }
-        if ($ligne->empreinte_destinataire !== EmpreinteRegistre::calculer($ws, $personne)) {
+        if (! hash_equals((string) $ligne->empreinte_destinataire, EmpreinteRegistre::calculer($ws, $personne))) {
             throw new NotFoundHttpException;
         }
         if ($objetSeul) {

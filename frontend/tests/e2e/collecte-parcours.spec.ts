@@ -45,8 +45,10 @@ test.describe('R-01 — chaque entrée de Collecte : titre = libellé = fil d’
       await simuler(page, 'owner', TOUT);
       await page.goto(e.adresse);
       await expect(page.getByRole('heading', { level: 1 })).toHaveText(e.libelle);
-      await expect(page.getByRole('navigation', { name: 'Fil d\'Ariane' })).toContainText(e.libelle);
-      await expect(page.getByRole('link', { name: e.libelle, exact: true }).first()).toBeVisible();
+      // CRM2-01 : l'en-tête minimal porte le titre de la page courante (le fil d'Ariane n'y est plus).
+      await expect(page.getByRole('banner').locator('[data-titre-page]')).toHaveText(e.libelle);
+      // CRM2-01 : le menu n'a plus d'entrée « Vue d'ensemble » ni « Passages » ; la rubrique « Collecte » reste ouverte dessus.
+      await expect(page.getByRole('button', { name: 'Collecte', exact: true })).toHaveAttribute('aria-expanded', 'true');
     });
   }
   test('/scraper-runs redirige vers /collecte/passages', async ({ page }) => {

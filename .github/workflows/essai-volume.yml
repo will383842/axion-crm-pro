@@ -49,6 +49,20 @@ jobs:
           coverage: none
           tools: composer:v2
 
+      - name: Préparer l'arborescence Laravel inscriptible
+        # Ni `bootstrap/cache` ni `storage/**` ne sont versionnés : sans eux, `composer install`
+        # échoue dès `artisan package:discover`. Même préparation que `ci.yml`.
+        run: |
+          set -euo pipefail
+          mkdir -p backend/bootstrap/cache \
+                   backend/storage/app/private \
+                   backend/storage/framework/cache/data \
+                   backend/storage/framework/sessions \
+                   backend/storage/framework/testing \
+                   backend/storage/framework/views \
+                   backend/storage/logs
+          cp .env.example backend/.env
+
       - name: Installer les dépendances
         working-directory: backend
         run: composer install --no-interaction --prefer-dist --no-progress
@@ -77,7 +91,6 @@ jobs:
       - name: Migrer la base jetable
         working-directory: backend
         run: |
-          cp ../.env.example .env
           php artisan key:generate --force
           php artisan migrate --force
 

@@ -91,3 +91,15 @@ test('L8-13 — la cible make essai-volume existe et est locale', function () {
 
     expect($m)->toMatch('/^essai-volume:/m')->and($m)->toContain('crm:volume-mesurer');
 });
+
+test('L8-13 — témoin : bootstrap/cache et .env sont préparés AVANT composer install', function () {
+    $w = workflowSansCommentairesL813();
+    $install = strpos($w, 'composer install');
+
+    expect($install)->not->toBeFalse();
+    foreach (['mkdir -p backend/bootstrap/cache', 'backend/storage/logs', 'cp .env.example backend/.env'] as $attendu) {
+        $pos = strpos($w, $attendu);
+        expect($pos)->not->toBeFalse('L8-13 : « ' . $attendu . ' » absent du workflow.');
+        expect($pos)->toBeLessThan($install, 'L8-13 : « ' . $attendu . ' » doit précéder composer install.');
+    }
+});

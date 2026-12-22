@@ -86,4 +86,7 @@ final class MiseAEcart
             'updated_at' => now(),
         ]);
     }
+
+    /** Motif posé par l'effacement (art. 17) : égal à `SiteGdprService::MOTIF` et au littéral de `GdprErasureService`. */
+    public const MOTIF_EFFACEMENT = 'demande_effacement';
 }

@@ -1,11 +1,12 @@
 /**
  * V2-09 — fiche d'un prospect apporteur d'affaires (écran E-11) : provenance (« vu sur N sites »), correction, opposition par canal, rattachement.
- * Une opposition est DÉFINITIVE : aucun bouton pour la retirer. Un conflit (409) est affiché, jamais avalé ; la correction reste après rechargement
- * parce qu'on relit la fiche au serveur. Un rattachement ne supprime rien. Le serveur filtre l'espace et la permission.
+ * Une opposition est DÉFINITIVE : aucun bouton pour la retirer. Un conflit (409) est affiché, jamais avalé : le PUT envoie `updated_at`
+ * (verrou optimiste), donc une fiche modifiée entre-temps est refusée au lieu d'être écrasée. Vider le téléphone n'est pas une correction :
+ * le champ vide n'est pas envoyé. Un rattachement ne supprime rien ; ensuite on ouvre la fiche principale (l'ancienne n'est plus servie). Le serveur filtre l'espace et la permission.
  */
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useParams } from '@tanstack/react-router';
+import { useNavigate, useParams } from '@tanstack/react-router';
 import { Card, Input, PageHeader, QueryErrorState, Spinner } from '@/components/ui';
 import { api } from '@/lib/api';
 
@@ -20,6 +21,7 @@ interface Fiche {
   region: string | null;
   vu_sur_sites: number;
   oppositions: string[];
+  updated_at: string | null;
   sources: { site_id: string; url: string; vu_le: string | null }[];
 }
 
@@ -32,12 +34,14 @@ const CANAUX: { cle: 'email' | 'sms' | 'appel'; libelle: string }[] = [
 function messageErreur(e: unknown): string {
   const r = (e as { response?: { status?: number; data?: { message?: string } } }).response;
   if (r?.status === 409) return r.data?.message === 'numero oppose' ? 'Ce numéro est opposé : la modification est refusée.' : (r.data?.message ?? 'Conflit : la fiche a changé.');
+  if (r?.status === 422) return 'Données refusées : vérifiez le numéro (format international, exemple +33100000000).';
   return r?.data?.message ?? 'L’action a échoué.';
 }
 
 export function ProspectFichePage() {
   const { prospectId } = useParams({ strict: false }) as { prospectId: string };
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const cle = ['prospect-apporteur', prospectId];
   const fiche = useQuery({ queryKey: cle, queryFn: async () => (await api.get<{ data: Fiche }>(`/prospects-apporteurs/${prospectId}`)).data.data });
   const [nom, setNom] = useState<string | null>(null);
@@ -49,8 +53,8 @@ export function ProspectFichePage() {
   const echec = (e: unknown) => { setMessage(null); setErreur(messageErreur(e)); };
 
   const corriger = useMutation({
-    mutationFn: async (corps: Record<string, string | null>) => (await api.put(`/prospects-apporteurs/${prospectId}`, corps)).data,
-    onSuccess: apres('Correction enregistrée.'), onError: echec,
+    mutationFn: async (corps: Record<string, string | null>) => (await api.put(`/prospects-apporteurs/${prospectId}`, { ...corps, updated_at: fiche.data?.updated_at ?? null })).data,
+    onSuccess: () => { setNom(null); setTel(null); apres('Correction enregistrée.')(); }, onError: echec,
   });
   const opposer = useMutation({
     mutationFn: async (canal: string) => (await api.post(`/prospects-apporteurs/${prospectId}/opposition`, { canal })).data,
@@ -58,7 +62,13 @@ export function ProspectFichePage() {
   });
   const rattacher = useMutation({
     mutationFn: async () => (await api.post(`/prospects-apporteurs/${prospectId}/rattacher`, { vers: vers.trim() })).data,
-    onSuccess: apres('Fiche rattachée (rien n’a été supprimé).'), onError: echec,
+    onSuccess: () => {
+      // La fiche rattachée n'est plus servie (404) : on ouvre la fiche principale, sans relire l'ancienne.
+      const cible = vers.trim();
+      qc.removeQueries({ queryKey: cle });
+      void navigate({ to: '/prospects-apporteurs/$prospectId', params: { prospectId: cible } });
+    },
+    onError: echec,
   });
 
   if (fiche.isPending) return <div className="flex justify-center py-12"><Spinner /></div>;
@@ -88,8 +98,8 @@ export function ProspectFichePage() {
           <label className="flex flex-col gap-1 text-xs font-semibold">Téléphone
             <Input aria-label="Téléphone" value={tel ?? f.telephone ?? ''} placeholder="+33…" onChange={(e) => setTel(e.target.value)} className="w-48" />
           </label>
-          <button type="button" disabled={corriger.isPending || (nom === null && tel === null)} className="rounded border px-3 py-1.5 text-sm disabled:opacity-50"
-            onClick={() => corriger.mutate({ ...(nom !== null ? { nom } : {}), ...(tel !== null ? { telephone: tel === '' ? null : tel } : {}) })}>
+          <button type="button" disabled={corriger.isPending || (nom === null && (tel === null || tel.trim() === ''))} className="rounded border px-3 py-1.5 text-sm disabled:opacity-50"
+            onClick={() => corriger.mutate({ ...(nom !== null ? { nom } : {}), ...(tel !== null && tel.trim() !== '' ? { telephone: tel.trim() } : {}) })}>
             Enregistrer la correction
           </button>
         </div>

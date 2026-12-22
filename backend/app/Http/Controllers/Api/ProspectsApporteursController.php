@@ -69,7 +69,7 @@ class ProspectsApporteursController extends ApiController
             ->orderBy('vu_le')->get(['site_id', 'url', 'vu_le']);
         // Provenance : nombre de sites distincts où la fiche a été vue (site d'origine compris) ; canaux déjà opposés.
         $ligne->vu_sur_sites = $ligne->sources->pluck('site_id')->push($ligne->site_id)->unique()->count();
-        $ligne->oppositions = $this->canauxOpposes($espace, $prospect);
+        $ligne->oppositions = $this->canauxFermes($espace, $prospect, $ligne->telephone); // avant masque() : le numéro réel est lu
 
         return response()->json(['data' => $this->masque($ligne)]);
     }
@@ -99,6 +99,20 @@ class ProspectsApporteursController extends ApiController
             return response()->json(['message' => 'Données invalides.', 'erreurs' => $v->errors()->toArray()], 422);
         }
         $maj = $v->validated();
+        if (array_key_exists('telephone', $maj)) {
+            if ($maj['telephone'] === null) {
+                // Vider un numéro n'est pas une correction (l'effacement est un geste à part) : refus net, rien n'est écrit.
+                return response()->json(['message' => 'Données invalides.', 'erreurs' => ['telephone' => 'un numéro ne se vide pas ici ; l\'effacement est un geste à part']], 422);
+            }
+            try {
+                $maj['telephone'] = OppositionParCanal::normaliserTelephone($maj['telephone']);
+                OppositionParCanal::empreinteTelephone($maj['telephone']);
+            } catch (\InvalidArgumentException) {
+                return response()->json(['message' => 'Données invalides.', 'erreurs' => ['telephone' => 'numéro invalide (format international attendu)']], 422);
+            } catch (\RuntimeException) {
+                return response()->json(['message' => 'Contrôle des oppositions indisponible (clé d\'empreinte non configurée) : rien n\'a été modifié.'], 503);
+            }
+        }
         if (array_key_exists('region', $maj)) {
             $maj['region_methode'] = $maj['region'] === null ? null : 'manuelle';
         }
@@ -113,8 +127,21 @@ class ProspectsApporteursController extends ApiController
                 abort_if($verrouillee === null, 404);
                 $this->refuserSiVersionPerimee($r, (new class extends Model {})->setRawAttributes((array) $verrouillee));
                 DB::table('commerciaux_collectes')->where('workspace_id', $espace)->where('id', $prospect)->update($maj);
-                // Un numéro déjà opposé (opt_out, registre d'envoi) ferme tout de suite appel et sms sur la fiche.
-                if (array_key_exists('telephone', $maj) && $maj['telephone'] !== null) {
+                if (array_key_exists('telephone', $maj)) {
+                    // L'opposition suit la PERSONNE : une opposition appel/sms posée sur la fiche inscrit l'ancien ET le nouveau numéro
+                    // au registre de l'espace (ajout seul), pour que la collecte ne rouvre jamais l'un ou l'autre. Fermer, jamais ouvrir.
+                    $poses = $this->canauxOpposes($espace, $prospect);
+                    if ($verrouillee->telephone !== $maj['telephone'] && array_intersect(['appel', 'sms'], $poses) !== []) {
+                        $registre = new OppositionParCanal;
+                        foreach (array_filter([$verrouillee->telephone, $maj['telephone']]) as $numero) {
+                            try {
+                                $registre->inscrireTelephone($espace, $numero, 'opposition de la fiche prospect', 'fiche');
+                            } catch (\InvalidArgumentException) {
+                                // ancien numéro illisible : la lecture le ferme déjà (appel et sms)
+                            }
+                        }
+                    }
+                    // Un numéro déjà opposé (opt_out, registre d'envoi) ferme tout de suite appel et sms sur la fiche.
                     (new OppositionParCanal)->appliquerALIngestion($espace, $prospect, null, $maj['telephone']);
                 }
                 $this->journal($espace, $r, 'PROSPECT_APPORTEUR_CORRIGE', $prospect, array_keys($maj));
@@ -132,6 +159,24 @@ class ProspectsApporteursController extends ApiController
         }
     }
 
+    /**
+     * Canaux fermés pour l'écran : oppositions de la fiche + ce que les registres (espace, opt_out global) ferment déjà pour son numéro.
+     * Clé d'empreinte absente : on ne sait pas, donc appel et sms sont montrés fermés (jamais ouverts à tort).
+     *
+     * @return list<string>
+     */
+    private function canauxFermes(string $espace, string $prospect, ?string $telephone): array
+    {
+        try {
+            return (new OppositionParCanal)->canauxOpposes($espace, null, $telephone, $prospect);
+        } catch (\RuntimeException) {
+            $fermes = array_unique(array_merge($this->canauxOpposes($espace, $prospect), ['appel', 'sms']));
+            sort($fermes);
+
+            return $fermes;
+        }
+    }
+
     /** @return list<string> */
     private function canauxOpposes(string $espace, string $prospect): array
     {
@@ -139,8 +184,10 @@ class ProspectsApporteursController extends ApiController
             return [];
         }
 
-        return DB::table('commerciaux_collectes_oppositions_canaux')->where('workspace_id', $espace)->where('commercial_id', $prospect)
-            ->orderBy('canal')->pluck('canal')->all();
+        $canaux = DB::table('commerciaux_collectes_oppositions_canaux')->where('workspace_id', $espace)->where('commercial_id', $prospect)
+            ->orderBy('canal')->pluck('canal')->map(fn ($c) => (string) $c)->all();
+
+        return array_values($canaux);
     }
 
     /** Pose une opposition sur un canal : définitive (ajout seul, aucune route de retrait), idempotente, rien n'est effacé. */

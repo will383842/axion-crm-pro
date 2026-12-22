@@ -116,3 +116,77 @@ test('correction du téléphone vers un numéro du registre d’envoi : appel et
     $oppositions = $this->getJson("/api/v1/prospects-apporteurs/{$p}")->assertOk()->json('data.oppositions');
     expect($oppositions)->toContain('appel')->toContain('sms');
 });
+
+test('opposition appel puis téléphone corrigé : l’ancien ET le nouveau numéro restent fermés, la fiche garde l’opposition', function () {
+    $e = pfiEspace();
+    pfiCompte($e, 'admin');
+    $p = pfiProspect($e); // téléphone d'origine +33612345670
+    $this->postJson("/api/v1/prospects-apporteurs/{$p}/opposition", ['canal' => 'appel'])->assertOk();
+
+    $this->putJson("/api/v1/prospects-apporteurs/{$p}", ['telephone' => '+33698765440'])->assertOk();
+
+    $service = new OppositionParCanal;
+    expect($service->canauxOpposes($e, null, '+33612345670'))->toContain('appel')->toContain('sms'); // ancien numéro revu par la collecte
+    expect($service->canauxOpposes($e, null, '+33698765440'))->toContain('appel');
+    expect($this->getJson("/api/v1/prospects-apporteurs/{$p}")->json('data.oppositions'))->toContain('appel');
+
+    // Combinaison : un second numéro libre ne rouvre rien (fermé, jamais ouvert).
+    $this->putJson("/api/v1/prospects-apporteurs/{$p}", ['telephone' => '+33698765441', 'nom' => 'Agent Corrigé'])->assertOk();
+    expect($this->getJson("/api/v1/prospects-apporteurs/{$p}")->json('data.oppositions'))->toContain('appel');
+    expect($service->canauxOpposes($e, null, '+33698765440'))->toContain('appel');
+});
+
+test('opposition email : posée, conservée après un changement de téléphone', function () {
+    $e = pfiEspace();
+    pfiCompte($e, 'admin');
+    $p = pfiProspect($e);
+    $this->postJson("/api/v1/prospects-apporteurs/{$p}/opposition", ['canal' => 'email'])->assertOk()->assertJsonPath('data.oppositions', ['email']);
+    $this->putJson("/api/v1/prospects-apporteurs/{$p}", ['telephone' => '+33698765442'])->assertOk();
+    expect($this->getJson("/api/v1/prospects-apporteurs/{$p}")->json('data.oppositions'))->toBe(['email']);
+});
+
+test('téléphone vidé : 422 net, rien n’est effacé', function () {
+    $e = pfiEspace();
+    pfiCompte($e, 'admin');
+    $p = pfiProspect($e);
+    $this->putJson("/api/v1/prospects-apporteurs/{$p}", ['telephone' => null])->assertStatus(422);
+    expect(DB::table('commerciaux_collectes')->where('id', $p)->value('telephone'))->toBe('+33612345670');
+});
+
+test('numéro non normalisable : 422, jamais 500, rien n’est écrit', function () {
+    $e = pfiEspace();
+    pfiCompte($e, 'admin');
+    $p = pfiProspect($e);
+    $this->putJson("/api/v1/prospects-apporteurs/{$p}", ['nom' => 'Autre', 'telephone' => '+3361234'])->assertStatus(422);
+    expect(DB::table('commerciaux_collectes')->where('id', $p)->value('nom'))->toBe('Agent Test');
+});
+
+test('clé d’empreinte absente : 503 explicite, rien n’est écrit', function () {
+    config()->set('crm.provenance_tiers.cle_empreinte_telephone', '');
+    $e = pfiEspace();
+    pfiCompte($e, 'admin');
+    $p = pfiProspect($e);
+    $this->putJson("/api/v1/prospects-apporteurs/{$p}", ['nom' => 'Autre', 'telephone' => '+33698765443'])->assertStatus(503);
+    expect(DB::table('commerciaux_collectes')->where('id', $p)->value('nom'))->toBe('Agent Test');
+});
+
+test('la fiche montre un canal déjà fermé ailleurs (opt_out global, registre de l’espace) mais pas le registre d’un AUTRE espace', function () {
+    $e = pfiEspace();
+    $autre = pfiEspace();
+    pfiCompte($e, 'admin');
+    $p = pfiProspect($e);
+    // Registre d'un autre espace : sans effet ici.
+    (new OppositionParCanal)->inscrireTelephone($autre, '+33612345670', 'test', 'test');
+    expect($this->getJson("/api/v1/prospects-apporteurs/{$p}")->json('data.oppositions'))->toBe([]);
+    // Registre de CET espace : fermé.
+    (new OppositionParCanal)->inscrireTelephone($e, '+33612345670', 'test', 'test');
+    expect($this->getJson("/api/v1/prospects-apporteurs/{$p}")->json('data.oppositions'))->toBe(['appel', 'sms']);
+});
+
+test('opt_out global : fermé dans tous les espaces', function () {
+    $e = pfiEspace();
+    pfiCompte($e, 'viewer');
+    $p = pfiProspect($e);
+    DB::table('opt_out')->insert(['phone' => '+33612345670', 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
+    expect($this->getJson("/api/v1/prospects-apporteurs/{$p}")->json('data.oppositions'))->toBe(['appel', 'sms']);
+});

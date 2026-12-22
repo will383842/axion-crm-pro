@@ -35,6 +35,17 @@ function peuplerVolume(int $n = 2000): void
     expect(Artisan::call('crm:volume-fictif', ['--fiches' => $n, '--espace' => 'volume-fictif']))->toBe(0);
 }
 
+/**
+ * Une ligne dans chacune des trois tables de `matrice_droits`. Vides, elles peuvent n'occuper aucune page :
+ * EXPLAIN omet alors « Buffers » selon l'état du cache et du VACUUM, et le test rougit au hasard.
+ */
+function peuplerMatriceDroits(): void
+{
+    $role = DB::table('roles')->insertGetId(['name' => 'role-fictif']);
+    $permission = DB::table('permissions')->insertGetId(['name' => 'permission.fictive']);
+    DB::table('role_has_permissions')->insert(['role_id' => $role, 'permission_id' => $permission]);
+}
+
 function mesurer(string $sortie, int $repetitions = 3): int
 {
     return Artisan::call('crm:volume-mesurer', ['--repetitions' => $repetitions, '--sortie' => $sortie]);
@@ -42,6 +53,7 @@ function mesurer(string $sortie, int $repetitions = 3): int
 
 it('le rapport contient chaque requête de la liste fermée avec p50, p95 et plan', function (): void {
     peuplerVolume();
+    peuplerMatriceDroits();
     expect(mesurer($this->sortie))->toBe(0);
 
     $rapport = json_decode((string) file_get_contents($this->sortie), true, 512, JSON_THROW_ON_ERROR);

@@ -44,11 +44,37 @@ final class LecteurRecettesPrivees
             $sortie[] = [
                 'domaine' => is_string($domaine) ? $domaine : '',
                 'clic_autorise' => is_array($e) && ($e['clic_autorise'] ?? false) === true,
-                'recette' => is_array($recette) ? $recette : [],
+                'recette' => is_array($recette) ? self::alias($recette) : [],
             ];
         }
 
         return $sortie;
+    }
+
+    /**
+     * Le fichier d'exemple versionné n'a pas le droit de porter la clé « nom » (garde données personnelles) :
+     * la clé « identite » y désigne le champ de fiche « nom » du contrat recette.v2. Un fichier privé qui écrit
+     * « nom » reste lu tel quel.
+     *
+     * @param  array<array-key, mixed>  $recette
+     * @return array<array-key, mixed>
+     */
+    private static function alias(array $recette): array
+    {
+        $champs = $recette['fiche']['champs'] ?? null;
+        if (is_array($champs) && array_key_exists('identite', $champs) && ! array_key_exists('nom', $champs)) {
+            $renomme = [];
+            foreach ($champs as $cle => $valeur) {
+                $renomme[$cle === 'identite' ? 'nom' : $cle] = $valeur;
+            }
+            $recette['fiche']['champs'] = $renomme;
+        }
+        $attendus = $recette['controle']['champs_attendus'] ?? null;
+        if (is_array($attendus) && array_is_list($attendus) && in_array('identite', $attendus, true) && ! in_array('nom', $attendus, true)) {
+            $recette['controle']['champs_attendus'] = array_map(static fn ($c) => $c === 'identite' ? 'nom' : $c, $attendus);
+        }
+
+        return $recette;
     }
 
     /**

@@ -15,7 +15,7 @@
         "properties": {
           "domaine": { "type": "string", "description": "Domaine du site, celui enregistre dans collecte_sites ; doit etre egal a recette.site." },
           "clic_autorise": { "type": "boolean", "default": false, "description": "Le site autorise des etapes de clic (moteur navigateur) ; attend l'executeur V2-17d." },
-          "recette": { "type": "object", "description": "Definition recette.v2, controlee par ValidateurRecette (V1-36)." }
+          "recette": { "type": "object", "description": "Definition recette.v2, controlee par ValidateurRecette (V1-36). Dans le fichier, la cle de fiche.champs \"identite\" (et sa mention dans controle.champs_attendus) est lue comme le champ \"nom\" ; \"nom\" reste accepte dans un fichier prive." }
         }
       }
     }

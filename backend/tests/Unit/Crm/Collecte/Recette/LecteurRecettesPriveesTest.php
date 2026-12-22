@@ -14,7 +14,7 @@ function fichierPrive(array $contenu): string
     return $f;
 }
 
-/** Même contenu que `docs/collecte/recettes-privees.exemple.md` (inventé). */
+/** Même contenu que `docs/collecte/recettes-privees.exemple.json` (inventé), clé « identite » = champ « nom ». */
 function exempleInvente(): array
 {
     return [
@@ -78,6 +78,17 @@ test('l\'exemple du dépôt est lu et valide', function () {
     $l = new LecteurRecettesPrivees;
     $e = $l->lire(fichierPrive(exempleInvente()));
     expect($e)->toHaveCount(1)->and($l->erreurs($e[0]))->toBe([]);
+});
+
+test('le fichier d\'exemple du dépôt est lu, valide, sans clé nominative, et « identite » devient « nom »', function () {
+    $chemin = base_path('../docs/collecte/recettes-privees.exemple.json');
+    expect((string) file_get_contents($chemin))->not->toMatch('/"(nom|prenom|prénom|first_name|last_name|full_name|fullname|nom_complet)"\s*:/i');
+    $l = new LecteurRecettesPrivees;
+    $e = $l->lire($chemin);
+    expect($e)->toHaveCount(1)
+        ->and($e[0]['recette']['fiche']['champs'])->toHaveKey('nom')->not->toHaveKey('identite')
+        ->and($e[0]['recette']['controle']['champs_attendus'])->toBe(['nom', 'telephone'])
+        ->and($l->erreurs($e[0]))->toBe([]);
 });
 
 test('format global faux, fichier absent ou trop gros → exception', function () {

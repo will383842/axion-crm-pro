@@ -25,18 +25,28 @@ final class LectureRegistre
 
     private const LIEN = '~(?:<)?(?:https?://|mailto:)[^\s<>"]*(?:d[ée]sinscription|unsubscribe)[^\s<>"]*(?:>)?~iu';
 
+    private const ANCRE = '~<a\b[^>]*href\s*=\s*["\'][^"\']*(?:d[ée]sinscription|unsubscribe)[^"\']*["\'][^>]*>.*?</a>~isu';
+
     public function __construct(private readonly CoffreClesPersonnes $coffre) {}
 
     /** @return array{contenu_id: string, statut: string, message: ?string, objet: ?string, texte: ?string} */
-    public function lire(User $user, string $ws, string $contenuId, string $personne, string $motif): array
+    public function lire(User $user, string $ws, string $contenuId, string $personne, string $motif, bool $objetSeul = false): array
     {
         $ligne = WorkspaceContext::run($ws, fn () => $this->requete($ws)->where('c.id', $contenuId)->first());
-        if ($ligne === null || $ligne->empreinte_destinataire !== ListeSuppression::empreinte($personne)) {
+        if ($ligne === null) {
             throw new NotFoundHttpException;
         }
+        // Le droit se juge sur la ligne trouvée par son identifiant SEUL, AVANT de comparer la personne : sans droit, la réponse (403) ne dépend pas
+        // de l'adresse proposée, donc personne ne peut tester des adresses (404 = « pas elle », 403 = « c'est elle »).
         $droit = $this->droit($user, $ligne);
         if ($droit === null) {
             throw new AccessDeniedHttpException;
+        }
+        if ($ligne->empreinte_destinataire !== ListeSuppression::empreinte($personne)) {
+            throw new NotFoundHttpException;
+        }
+        if ($objetSeul) {
+            $droit = 'objet';   // l'export ne rend que l'objet : on ne déchiffre ni ne journalise le texte
         }
         $sortie = ['contenu_id' => $contenuId, 'statut' => 'masque', 'message' => self::MASQUE, 'objet' => null, 'texte' => null];
         if ($ligne->masque_le !== null) {
@@ -47,6 +57,9 @@ final class LectureRegistre
             $sortie['texte'] = $droit === 'texte' ? self::nettoyer($this->coffre->dechiffrer($ws, $personne, (string) $ligne->texte_chiffre)) : null;
         } catch (CleDetruite) {
             return ['statut' => 'cle_detruite', 'message' => 'clé détruite', 'objet' => null, 'texte' => null] + $sortie;
+        } catch (\RuntimeException) {
+            // Clé absente, chiffré illisible ou configuration invalide : une ligne en défaut ne fait pas échouer la lecture ni tout l'export ; rien n'est journalisé.
+            return ['statut' => 'illisible', 'message' => 'texte illisible', 'objet' => null, 'texte' => null] + $sortie;
         }
         WorkspaceContext::run($ws, fn () => DB::table('envoi_lectures_contenu')->insert([
             'workspace_id' => $ws, 'user_id' => $user->id, 'contenu_id' => $contenuId,
@@ -69,7 +82,7 @@ final class LectureRegistre
         foreach ($lignes as $l) {
             $lu = $l->contenu_id === null ? null : ($this->droit($user, $l) === null
                 ? ['statut' => 'sans_droit', 'objet' => null]
-                : $this->lire($user, $ws, (string) $l->contenu_id, $personne, 'export d\'accès'));
+                : $this->lire($user, $ws, (string) $l->contenu_id, $personne, 'export d\'accès', true));
             $sortie[] = [
                 'id' => $l->id, 'parti_le' => $l->parti_le, 'origine' => $l->origine, 'campagne_id' => $l->campagne_id,
                 'sequence_id' => $l->sequence_id, 'etape' => $l->etape,
@@ -83,6 +96,7 @@ final class LectureRegistre
     /** Retire les liens de désinscription et l'en-tête List-Unsubscribe. */
     public static function nettoyer(string $texte): string
     {
+        $texte = (string) preg_replace(self::ANCRE, '', $texte);   // le lien entier, son texte compris, pas seulement l'adresse
         $texte = (string) preg_replace('~^[ \t]*List-Unsubscribe(?:-Post)?:.*(?:\R|$)~mi', '', $texte);
 
         return (string) preg_replace(self::LIEN, '', $texte);

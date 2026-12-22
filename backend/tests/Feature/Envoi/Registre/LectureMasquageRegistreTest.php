@@ -1,10 +1,13 @@
 <?php
 
 use App\Envoi\Chiffrement\CoffreClesPersonnes;
+use App\Envoi\Registre\LectureRegistre;
 use App\Envoi\Registre\MasquageRegistre;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Support\ListeSuppression;
+use App\Support\WorkspaceContext;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Feature\Envoi\Routes\BaseRoutesEnvoi;
@@ -22,10 +25,11 @@ beforeEach(function () {
     $this->owner = $this->compte($this->ws, 'owner');
     $this->operateur = $this->compte($this->ws, 'operator');
     $this->lecteur = $this->compte($this->ws, 'viewer');
+    $this->admin = $this->compte($this->ws, 'admin');
 });
 
 /** Un envoi chiffré dans le registre ; renvoie l'identifiant du contenu. */
-function lmrEnvoi(Workspace $ws, User $auteur, string $origine = 'campagne', string $personne = LMR_PERSONNE): string
+function lmrEnvoi(Workspace $ws, User $auteur, string $origine = 'campagne', string $personne = LMR_PERSONNE, ?string $objetBrut = null): string
 {
     $coffre = app(CoffreClesPersonnes::class);
     $depart = (string) Str::uuid();
@@ -34,16 +38,37 @@ function lmrEnvoi(Workspace $ws, User $auteur, string $origine = 'campagne', str
     DB::table('envoi_departs')->insert(['id' => $depart, 'workspace_id' => $ws->id, 'user_id' => $auteur->id, 'cle_depart' => 'cle-' . $depart,
         'empreinte_destinataire' => $emp, 'empreinte_message' => hash('sha256', $depart)]);
     DB::table('envoi_contenus_envoyes')->insert(['id' => $contenu, 'workspace_id' => $ws->id, 'depart_id' => $depart,
-        'objet_chiffre' => $coffre->chiffrer($ws->id, $personne, 'Objet de test'), 'texte_chiffre' => $coffre->chiffrer($ws->id, $personne, LMR_TEXTE)]);
+        'objet_chiffre' => $objetBrut ?? $coffre->chiffrer($ws->id, $personne, 'Objet de test'), 'texte_chiffre' => $coffre->chiffrer($ws->id, $personne, LMR_TEXTE)]);
     DB::table('envoi_registre_envois')->insert(['id' => (string) Str::uuid(), 'workspace_id' => $ws->id, 'depart_id' => $depart,
         'empreinte_destinataire' => $emp, 'contenu_id' => $contenu, 'origine' => $origine]);
 
     return $contenu;
 }
 
-function lmrLire(object $t, User $qui, string $contenu, string $motif = 'relecture')
+function lmrLire(object $t, User $qui, string $contenu, string $motif = 'relecture', string $personne = LMR_PERSONNE)
 {
-    return $t->actingAs($qui)->getJson('/api/v1/envoi/registre/contenus/' . $contenu . '?' . http_build_query(['personne' => LMR_PERSONNE, 'motif' => $motif]));
+    return $t->actingAs($qui)->postJson('/api/v1/envoi/registre/contenus/' . $contenu . '/lecture', ['personne' => $personne, 'motif' => $motif]);
+}
+
+function lmrExporter(object $t, User $qui, array $corps = ['personne' => LMR_PERSONNE])
+{
+    return $t->actingAs($qui)->postJson('/api/v1/envoi/registre/export', $corps);
+}
+
+/** Vrai si la base refuse l'écriture (point de sauvegarde : la transaction du test reste utilisable). */
+function lmrRefuse(Closure $f): bool
+{
+    DB::statement('SAVEPOINT lmr');
+    try {
+        $f();
+        DB::statement('RELEASE SAVEPOINT lmr');
+
+        return false;
+    } catch (QueryException) {
+        DB::statement('ROLLBACK TO SAVEPOINT lmr');
+
+        return true;
+    }
 }
 
 test('403 sans contacts.view_pii, aucune ligne de journal', function () {
@@ -91,15 +116,14 @@ test('export d\'accès conforme à l\'openapi, limité à la personne, droits pa
     lmrEnvoi($this->ws, $this->operateur);
     lmrEnvoi($this->ws, $this->operateur, 'boite_externe');
     lmrEnvoi($this->ws, $this->operateur, 'campagne', 'autre@exemple.test');
-    $url = '/api/v1/envoi/registre/export?personne=' . urlencode(LMR_PERSONNE);
-    $this->actingAs($this->lecteur)->getJson($url)->assertForbidden();
-    $this->actingAs($this->owner)->getJson('/api/v1/envoi/registre/export')->assertStatus(422);
-    $r = $this->actingAs($this->owner)->getJson($url)->assertOk();
+    lmrExporter($this, $this->lecteur)->assertForbidden();
+    lmrExporter($this, $this->owner, [])->assertStatus(422);
+    $r = lmrExporter($this, $this->owner)->assertOk();
     expect($r->json('data'))->toHaveCount(2)
-        ->and(ContratOpenApiEnvoi::ecartsReponse('registre.yaml', '/envoi/registre/export', 'get', 200, $r->json()))->toBe([])
+        ->and(ContratOpenApiEnvoi::ecartsReponse('registre.yaml', '/envoi/registre/export', 'post', 200, $r->json()))->toBe([])
         ->and(collect($r->json('data'))->pluck('objet')->all())->toBe(['Objet de test', 'Objet de test']);
     $lu = lmrLire($this, $this->owner, lmrEnvoi($this->ws, $this->operateur))->assertOk()->json();
-    expect(ContratOpenApiEnvoi::ecartsReponse('registre.yaml', '/envoi/registre/contenus/{id}', 'get', 200, $lu))->toBe([]);
+    expect(ContratOpenApiEnvoi::ecartsReponse('registre.yaml', '/envoi/registre/contenus/{id}/lecture', 'post', 200, $lu))->toBe([]);
 });
 
 test('architecture : aucun déchiffrement ni lecture du texte chiffré hors LectureRegistre', function () {
@@ -115,4 +139,94 @@ test('architecture : aucun déchiffrement ni lecture du texte chiffré hors Lect
         }
     }
     expect($hors)->toBe([])->and(file_exists(app_path('Envoi/Registre/LectureRegistre.php')))->toBeTrue();
+});
+
+test('l\'adresse et le motif ne sont lus que dans le corps : en query string ils sont ignorés (422)', function () {
+    $c = lmrEnvoi($this->ws, $this->operateur);
+    $this->actingAs($this->operateur)->postJson('/api/v1/envoi/registre/contenus/' . $c . '/lecture?' . http_build_query(['personne' => LMR_PERSONNE, 'motif' => 'relecture']))->assertStatus(422);
+    $this->actingAs($this->owner)->postJson('/api/v1/envoi/registre/export?' . http_build_query(['personne' => LMR_PERSONNE]))->assertStatus(422);
+    expect(DB::table('envoi_lectures_contenu')->count())->toBe(0);
+});
+
+test('isolation entre espaces : un contenu d\'un autre espace donne 404 et l\'export ne voit rien de l\'autre espace', function () {
+    $c = lmrEnvoi($this->ws, $this->operateur);
+    $autre = $this->espace(true);
+    $ownerB = $this->compte($autre, 'owner');
+    lmrLire($this, $ownerB, $c)->assertNotFound();
+    expect(lmrExporter($this, $ownerB)->assertOk()->json('data'))->toBe([])
+        ->and(DB::table('envoi_lectures_contenu')->count())->toBe(0);
+});
+
+test('personne qui ne correspond pas : 404 sans aucune ligne de journal (pour qui a le droit)', function () {
+    $c = lmrEnvoi($this->ws, $this->operateur);
+    lmrLire($this, $this->operateur, $c, 'relecture', 'une-autre@exemple.test')->assertNotFound();
+    expect(DB::table('envoi_lectures_contenu')->count())->toBe(0);
+});
+
+test('sans droit, la réponse ne dépend pas de l\'adresse proposée : 403 pour la bonne comme pour la mauvaise (aucun test d\'adresse possible)', function () {
+    $c = lmrEnvoi($this->ws, $this->operateur);
+    lmrLire($this, $this->lecteur, $c, 'relecture', LMR_PERSONNE)->assertForbidden();
+    lmrLire($this, $this->lecteur, $c, 'relecture', 'une-autre@exemple.test')->assertForbidden();
+    lmrLire($this, $this->lecteur, (string) Str::uuid(), 'relecture', LMR_PERSONNE)->assertNotFound();
+    expect(DB::table('envoi_lectures_contenu')->count())->toBe(0);
+});
+
+test('clé détruite : statut cle_detruite, aucun texte, aucune ligne de journal des lectures', function () {
+    $c = lmrEnvoi($this->ws, $this->operateur);
+    expect(app(CoffreClesPersonnes::class)->detruire($this->ws->id, LMR_PERSONNE, 'decision-fictive-2026', $this->owner->id))->toBe(1);
+    lmrLire($this, $this->operateur, $c)->assertOk()->assertJsonPath('data.statut', 'cle_detruite')->assertJsonPath('data.texte', null)->assertJsonPath('data.objet', null);
+    expect(DB::table('envoi_lectures_contenu')->count())->toBe(0);
+});
+
+test('chiffré illisible : statut illisible (pas de 500), aucune ligne de journal ; l\'export continue pour les autres lignes', function () {
+    $mauvais = lmrEnvoi($this->ws, $this->operateur, 'campagne', LMR_PERSONNE, 'pas-du-base64!');
+    lmrEnvoi($this->ws, $this->operateur);
+    lmrLire($this, $this->operateur, $mauvais)->assertOk()->assertJsonPath('data.statut', 'illisible')->assertJsonPath('data.texte', null);
+    expect(DB::table('envoi_lectures_contenu')->count())->toBe(0);
+    $r = lmrExporter($this, $this->owner)->assertOk();
+    expect(collect($r->json('data'))->pluck('statut')->sort()->values()->all())->toBe(['illisible', 'ok'])
+        ->and(ContratOpenApiEnvoi::ecartsReponse('registre.yaml', '/envoi/registre/export', 'post', 200, $r->json()))->toBe([])
+        ->and(DB::table('envoi_lectures_contenu')->count())->toBe(1);
+});
+
+test('l\'export ne lit que l\'objet : toutes les lignes du journal ont la portée « objet », même avec le droit sur le texte', function () {
+    lmrEnvoi($this->ws, $this->operateur);                    // campagne : le propriétaire a le droit sur le texte
+    lmrEnvoi($this->ws, $this->operateur, 'boite_externe');   // boîte externe : le propriétaire n'a que l'objet
+    lmrExporter($this, $this->owner)->assertOk();
+    expect(DB::table('envoi_lectures_contenu')->pluck('portee')->all())->toBe(['objet', 'objet']);
+    lmrLire($this, $this->owner, lmrEnvoi($this->ws, $this->operateur))->assertOk();   // une lecture unitaire garde sa portée complète
+    expect(DB::table('envoi_lectures_contenu')->where('portee', 'objet_texte')->count())->toBe(1);
+});
+
+test('boîte externe lue par un admin qui n\'en est pas l\'auteur (contacts.view_pii sans workspaces.manage) : 403', function () {
+    setPermissionsTeamId($this->ws->id);
+    expect($this->admin->can('contacts.view_pii'))->toBeTrue()->and($this->admin->can('workspaces.manage'))->toBeFalse();
+    $c = lmrEnvoi($this->ws, $this->operateur, 'boite_externe');
+    lmrLire($this, $this->admin, $c)->assertForbidden();
+    expect(DB::table('envoi_lectures_contenu')->count())->toBe(0);
+});
+
+test('masquage : une ligne au journal des commandes (qui, quel contenu), sans le motif en clair', function () {
+    $c = lmrEnvoi($this->ws, $this->operateur);
+    app(MasquageRegistre::class)->masquer($this->ws->id, $c, $this->owner->id, 'demande très particulière');
+    app(MasquageRegistre::class)->masquer($this->ws->id, $c, $this->owner->id, 'deuxième fois');   // déjà masqué : rien de plus
+    $lignes = DB::table('envoi_journal_commandes')->where('workspace_id', $this->ws->id)->where('commande', 'masquage_contenu_registre')->get();
+    expect($lignes)->toHaveCount(1)->and(json_encode($lignes))->toContain($c)->not->toContain('très particulière');
+});
+
+test('base : un masquage exige un auteur connu et un motif de 1 à 200 caractères (CHECK + clé étrangère)', function () {
+    $c = lmrEnvoi($this->ws, $this->operateur);
+    $masquer = fn (array $v) => fn () => WorkspaceContext::run($this->ws->id, fn () => DB::table('envoi_contenus_envoyes')->where('id', $c)->update(['masque_le' => now()] + $v));
+    expect(lmrRefuse($masquer([])))->toBeTrue()                                                                          // ni auteur ni motif
+        ->and(lmrRefuse($masquer(['masque_par' => $this->owner->id])))->toBeTrue()                                       // pas de motif
+        ->and(lmrRefuse($masquer(['masque_par' => $this->owner->id, 'masque_motif' => '   '])))->toBeTrue()              // motif vide
+        ->and(lmrRefuse($masquer(['masque_par' => $this->owner->id, 'masque_motif' => str_repeat('x', 201)])))->toBeTrue() // trop long
+        ->and(lmrRefuse($masquer(['masque_par' => (string) Str::uuid(), 'masque_motif' => 'ok'])))->toBeTrue()            // auteur inconnu
+        ->and(lmrRefuse($masquer(['masque_par' => $this->owner->id, 'masque_motif' => 'ok'])))->toBeFalse();
+});
+
+test('liens de désinscription en HTML : l\'ancre entière (adresse et texte du lien) est retirée', function () {
+    $nettoye = LectureRegistre::nettoyer("Bonjour\n<a href=\"https://app.exemple.test/desinscription/jeton123\">Se désinscrire</a>\n<a href='https://app.exemple.test/unsubscribe?t=1'>Unsubscribe</a>\nCordialement");
+    expect($nettoye)->toContain('Bonjour')->toContain('Cordialement')
+        ->not->toContain('Se désinscrire')->not->toContain('Unsubscribe')->not->toContain('jeton123')->not->toContain('<a ');
 });

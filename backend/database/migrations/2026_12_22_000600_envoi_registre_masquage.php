@@ -22,6 +22,16 @@ return new class extends Migration
                         CHECK (masque_le IS NOT NULL OR (masque_par IS NULL AND masque_motif IS NULL));
                 END IF;
             END $c$;
+            -- Règle inverse tenue par la base (et plus seulement par MasquageRegistre) : un masquage porte un auteur et un motif de 1 à 200 caractères.
+            DO $c$ BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'envoi_contenus_envoyes_masque_regle') THEN
+                    ALTER TABLE envoi_contenus_envoyes ADD CONSTRAINT envoi_contenus_envoyes_masque_regle
+                        CHECK (masque_le IS NULL OR (masque_par IS NOT NULL AND masque_motif IS NOT NULL AND char_length(btrim(masque_motif)) BETWEEN 1 AND 200));
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'envoi_contenus_envoyes_masque_par_fk') THEN
+                    ALTER TABLE envoi_contenus_envoyes ADD CONSTRAINT envoi_contenus_envoyes_masque_par_fk FOREIGN KEY (masque_par) REFERENCES users (id);
+                END IF;
+            END $c$;
 
             CREATE TABLE IF NOT EXISTS envoi_lectures_contenu (
                 id           UUID        PRIMARY KEY DEFAULT gen_random_uuid(),

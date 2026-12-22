@@ -8,27 +8,47 @@ info:
 servers:
   - url: /api/v1
 paths:
-  /envoi/registre/contenus/{id}:
-    get:
+  /envoi/registre/contenus/{id}/lecture:
+    post:
       operationId: lireContenuRegistre
       summary: Lire l'objet et le texte d'un envoi (motif obligatoire)
+      description: |
+        POST à corps JSON : l'adresse de la personne et le motif ne passent jamais dans l'URL (journaux d'accès, historique du navigateur).
+        Sans droit sur la ligne : 403, quelle que soit la personne proposée. Avec droit : 404 si la personne ne correspond pas.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
-        - { name: personne, in: query, required: true, schema: { type: string, minLength: 3, maxLength: 320 } }
-        - { name: motif, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [personne, motif]
+              properties:
+                personne: { type: string, minLength: 3, maxLength: 320 }
+                motif: { type: string, minLength: 1, maxLength: 200 }
       responses:
         '200':
-          description: Contenu lu, masqué (« contenu masqué ») ou dont la clé a été détruite.
+          description: Contenu lu, masqué (« contenu masqué »), dont la clé a été détruite (`cle_detruite`) ou illisible (`illisible`).
           content: { application/json: { schema: { $ref: '#/components/schemas/ContenuLu' } } }
         '403': { description: Droit insuffisant. }
         '404': { description: Contenu inconnu pour cette personne. }
         '422': { description: Motif ou personne manquant. }
   /envoi/registre/export:
-    get:
+    post:
       operationId: exporterRegistrePersonne
       summary: Export d'accès — envois et objets pour une personne
-      parameters:
-        - { name: personne, in: query, required: true, schema: { type: string, minLength: 3, maxLength: 320 } }
+      description: |
+        POST à corps JSON (aucune adresse dans l'URL). Ne rend que les objets : le texte n'est ni déchiffré ni journalisé par l'export.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [personne]
+              properties:
+                personne: { type: string, minLength: 3, maxLength: 320 }
       responses:
         '200':
           description: Envois de la personne ; objet nul s'il est masqué, illisible ou hors des droits de l'appelant.
@@ -51,7 +71,7 @@ components:
           required: [contenu_id, statut, message, objet, texte]
           properties:
             contenu_id: { type: string, format: uuid }
-            statut: { type: string, enum: [ok, masque, cle_detruite] }
+            statut: { type: string, enum: [ok, masque, cle_detruite, illisible] }
             message: { type: [string, 'null'] }
             objet: { type: [string, 'null'] }
             texte: { type: [string, 'null'] }
@@ -65,5 +85,5 @@ components:
         campagne_id: { type: [string, 'null'] }
         sequence_id: { type: [string, 'null'] }
         etape: { type: [integer, 'null'] }
-        statut: { type: string, enum: [ok, masque, cle_detruite, sans_droit, sans_contenu] }
+        statut: { type: string, enum: [ok, masque, cle_detruite, illisible, sans_droit, sans_contenu] }
         objet: { type: [string, 'null'] }

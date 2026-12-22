@@ -384,6 +384,8 @@ final class Taxonomy
         // reconstruit par `2026_10_25_000010_synchro_dossier_client`). La ligne
         // de timeline garde l'ANCIENNE valeur de chaque champ remplacé.
         'dossier_client_synchro',
+        // Note interne saisie depuis la fiche contact (CRM v2 lot 3, F10) ; CHECK élargi par `2026_12_22_000400`.
+        'note',
     ];
 
     /**

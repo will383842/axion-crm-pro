@@ -5,11 +5,14 @@ import { Link } from '@tanstack/react-router';
 import { Card, EmptyState, QueryErrorState, Skeleton, Tooltip, cn } from '@/components/ui';
 import { api, qualifierErreur } from '@/lib/api';
 import { useConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
+import { P, useMesPermissions } from '@/lib/permissions';
 import { useProduits } from '@/features/socle/produits/useProduits';
 import { OngletsTableauDeBord } from './OngletsTableauDeBord';
 import { tachesEtAffairesDisponibles } from '@/features/crm/taches/disponible';
 import { AFaire } from './components/AFaire';
+import { CampagnesEnCours } from './components/CampagnesEnCours';
 import { CarteEnvoiAujourdhui } from './components/CarteEnvoiAujourdhui';
+import { MaJournee } from './components/MaJournee';
 import { MesAudiences } from './components/MesAudiences';
 import { SizeDistributionChart } from './components/SizeDistributionChart';
 import { etatQualite } from './qualite';
@@ -173,6 +176,9 @@ export function DashboardPage() {
   const features = useConsoleFeatures();
   // DM1-ACC — la carte « Envoi aujourd'hui » n'existe que si Envoi est actif pour l'espace.
   const envoiActif = useProduits().envoi === 'actif';
+  const permissions = useMesPermissions();
+  const peutVoirCampagnes = permissions.a(P.gererUtilisateurs);
+  const peutVoirMaJournee = permissions.a(P.voirEntreprises);
 
   const { data, isLoading, refetch, error } = useQuery({
     queryKey: ['dashboard-stats'],
@@ -213,6 +219,11 @@ export function DashboardPage() {
         </Card>
       ) : (
         <>
+          {/* « Réponses » : déjà dans la carte « Envoi aujourd'hui » (un seul endroit par information). */}
+          {/* Les routes /crm/taches et /crm/affaires exigent `companies.view` : sans ce droit, le bloc n'est pas monté (pas de 403). */}
+          {peutVoirMaJournee ? <MaJournee envoiActif={envoiActif} afficherReponses={false} /> : null}
+          {/* Les routes campagnes et courbe exigent `users.manage` : sans ce droit, le bloc n'est pas monté (pas de 403). */}
+          {envoiActif && peutVoirCampagnes ? <CampagnesEnCours /> : null}
           {features.console_v2 ? <AFaire consoleOuverte /> : null}
           {envoiActif ? <CarteEnvoiAujourdhui /> : null}
 

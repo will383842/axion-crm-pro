@@ -40,7 +40,7 @@ function riSousRls(): void
     DB::statement('SET LOCAL ROLE axion_app');
 }
 
-function riFichier(array $entrees): string
+function recFichier(array $entrees): string
 {
     $f = tempnam(sys_get_temp_dir(), 'ri');
     file_put_contents($f, json_encode(['format' => 'recettes-privees.v1', 'sites' => $entrees]));
@@ -61,7 +61,7 @@ test('--appliquer sous la RLS : écrit la version suivante dans le bon espace, a
     $b = riEspace();
     $sa = riSite($a);
     riSite($b); // même domaine dans un autre espace : jamais touché
-    $f = riFichier([riEntree()]);
+    $f = recFichier([riEntree()]);
     riSousRls();
 
     $this->artisan('crm:collecte:recettes-importer', ['chemin' => $f, '--appliquer' => true, '--espace' => $a, '--sans-reseau' => true])->assertExitCode(0);
@@ -83,16 +83,16 @@ test('--appliquer : espace invalide ou inconnu, site absent, archivé ou clic no
     $nav['recette']['fiche']['etapes'] = [['action' => 'cliquer', 'selecteur' => 'button.voir', 'si_present' => true]];
     $nav['clic_autorise'] = true;
 
-    $f = riFichier([riEntree()]);
+    $f = recFichier([riEntree()]);
     riSousRls();
     $this->artisan('crm:collecte:recettes-importer', ['chemin' => $f, '--appliquer' => true, '--espace' => 'pas-un-uuid'])->assertExitCode(2);
     $this->artisan('crm:collecte:recettes-importer', ['chemin' => $f, '--appliquer' => true, '--espace' => (string) Str::uuid()])->assertExitCode(2);
     $this->artisan('crm:collecte:recettes-importer', ['chemin' => $f, '--appliquer' => true, '--espace' => $a, '--sans-reseau' => true])
         ->expectsOutputToContain('site absent ou archivé')->assertExitCode(0);
-    $g = riFichier([riEntree([], 'ancien.test')]);
+    $g = recFichier([riEntree([], 'ancien.test')]);
     $this->artisan('crm:collecte:recettes-importer', ['chemin' => $g, '--appliquer' => true, '--espace' => $a, '--sans-reseau' => true])
         ->expectsOutputToContain('site absent ou archivé')->assertExitCode(0);
-    $h = riFichier([$nav]);
+    $h = recFichier([$nav]);
     $this->artisan('crm:collecte:recettes-importer', ['chemin' => $h, '--appliquer' => true, '--espace' => $a, '--sans-reseau' => true])
         ->expectsOutputToContain('clic n\'est pas autorisé')->assertExitCode(0);
 
@@ -103,8 +103,8 @@ test('--appliquer : espace invalide ou inconnu, site absent, archivé ou clic no
 test('essai réseau : jamais sans espace, jamais sur un site archivé ou inconnu', function () {
     $a = riEspace();
     riSite($a, 'ancien.test', ['statut' => 'archive']);
-    $f = riFichier([riEntree()]); // exemple.test : non enregistré
-    $g = riFichier([riEntree([], 'ancien.test')]);
+    $f = recFichier([riEntree()]); // exemple.test : non enregistré
+    $g = recFichier([riEntree([], 'ancien.test')]);
     riSousRls();
 
     $this->artisan('crm:collecte:recettes-importer', ['chemin' => $f])->expectsOutputToContain('aucune lecture réseau')->assertExitCode(0);
@@ -120,7 +120,7 @@ test('essai à blanc sur un site enregistré : plafond du jour atteint → aucun
     $a = riEspace();
     riSite($a, 'exemple.test', ['plafond_jour' => 1]);
     Cache::put('collecte:lectures-jour:' . DB::table('collecte_sites')->value('id') . ':' . now('UTC')->format('Ymd'), 5);
-    $f = riFichier([riEntree()]);
+    $f = recFichier([riEntree()]);
     Http::fake(['*' => Http::response('', 404)]);
     riSousRls();
 

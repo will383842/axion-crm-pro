@@ -6,6 +6,9 @@ import { cn } from '@/components/ui/cn';
 import { demanderPuisJeEcrire, type PuisJeEcrire as Reponse } from './api';
 import { Annonce, Bloc, CLASSE_BOUTON_MOBILE, CLASSE_CHAMP, Etiquette, messageDErreur } from './commun';
 
+// Lu à l'appel (et non au chargement du module) pour que les tests puissent le simuler.
+const enDemo = () => import.meta.env.VITE_DEMO === '1';
+
 const ASPECT = {
   oui: { libelle: 'Oui', icone: CheckCircle2, classe: 'bg-emerald-50 text-emerald-900' },
   non: { libelle: 'Non', icone: XCircle, classe: 'bg-rose-50 text-rose-900' },
@@ -40,7 +43,7 @@ export function PuisJeEcrire() {
       <form onSubmit={(e) => void verifier(e)} className="flex flex-col gap-2 sm:flex-row sm:items-end">
         <div className="min-w-0 flex-1">
           <Etiquette htmlFor={id}>Adresse ou domaine</Etiquette>
-          <input id={id} type="text" value={saisie} onChange={(e) => setSaisie(e.target.value)} placeholder="prenom@entreprise.example" className={CLASSE_CHAMP} autoComplete="off" />
+          <input id={id} type="text" value={saisie} onChange={(e) => setSaisie(e.target.value)} placeholder={enDemo() ? 'prenom@entreprise.example' : undefined} className={CLASSE_CHAMP} autoComplete="off" />
         </div>
         <Button type="submit" loading={enCours} className={CLASSE_BOUTON_MOBILE}>
           Vérifier

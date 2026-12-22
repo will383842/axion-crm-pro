@@ -62,7 +62,8 @@ final class ChronologieContact
      */
     private function business(string $ws, string $personKey, ?array $curseur, int $limite): array
     {
-        $contacts = array_values(DB::table('contacts')->where('workspace_id', $ws)->where('person_key', $personKey)->pluck('id')->map(fn ($v): int => (int) $v)->all());
+        // Les contacts retirés (corbeille) restent dans le fil : leur historique ne disparaît pas. Lecture consciente de `deleted_at`.
+        $contacts = array_values(DB::table('contacts')->where('workspace_id', $ws)->where('person_key', $personKey)->select(['id', 'deleted_at'])->get()->map(fn ($c): int => (int) $c->id)->all());
         $personnes = array_values(DB::table('personnes')->where('workspace_id', $ws)->where('person_key', $personKey)->pluck('id')->map(fn ($v): int => (int) $v)->all());
         $lignes = $this->activites($ws, 'business', $personKey, $contacts, $curseur, $limite);
         if ($contacts === [] && $personnes === []) {

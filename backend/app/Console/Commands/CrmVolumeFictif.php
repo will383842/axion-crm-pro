@@ -31,9 +31,7 @@ class CrmVolumeFictif extends Command
             return self::FAILURE;
         }
 
-        // Lectures SQL volontairement aveugles à `deleted_at` : une fiche à la corbeille compte quand même
-        // (verrou « base réelle », reprise, unicité).
-        $ws = DB::scalar('select id from workspaces where slug = ?', [self::ESPACE]);
+        $ws = DB::table('workspaces')->where('slug', self::ESPACE)->value('id');
         $horsEspace = (int) DB::scalar(
             'select count(*) from (select 1 from contacts where workspace_id is distinct from ?::uuid limit ?) t',
             [$ws, VerrousVolume::FICHES_HORS_ESPACE_MAX + 1],
@@ -46,10 +44,8 @@ class CrmVolumeFictif extends Command
             getenv('VOLUME_FICTIF_AUTORISE') === false ? null : (string) getenv('VOLUME_FICTIF_AUTORISE'),
             $horsEspace,
         );
-        if ($refus === [] && $ws !== null && DB::scalar(
-            "select exists(select 1 from contacts where workspace_id = ?::uuid and (external_ref is null or external_ref not like 'volume-fictif:%'))",
-            [$ws],
-        )) {
+        if ($refus === [] && $ws !== null && DB::table('contacts')->where('workspace_id', $ws)
+            ->where(fn ($q) => $q->whereNull('external_ref')->orWhere('external_ref', 'not like', 'volume-fictif:%'))->exists()) {
             $refus[] = 'l\'espace contient des fiches non fictives.';
         }
         if ($refus !== []) {
@@ -61,7 +57,7 @@ class CrmVolumeFictif extends Command
         }
 
         if ($ws === null) {
-            $ws = DB::scalar('insert into workspaces (slug, name) values (?, ?) returning id', [self::ESPACE, 'Volume fictif']);
+            $ws = DB::table('workspaces')->insertGetId(['slug' => self::ESPACE, 'name' => 'Volume fictif'], 'id');
         }
         $ws = (string) $ws;
         DB::select("select set_config('app.current_workspace_id', ?, false)", [$ws]);
@@ -81,7 +77,7 @@ class CrmVolumeFictif extends Command
     private function plage(string $ws, string $type, int $cible, int $paquet): void
     {
         $table = $type === 'societes' ? 'companies' : 'contacts';
-        $existant = (int) DB::scalar("select count(*) from {$table} where workspace_id = ?::uuid", [$ws]);
+        $existant = (int) DB::table($table)->where('workspace_id', $ws)->count();
         for ($debut = $existant + 1; $debut <= $cible; $debut += $paquet) {
             $fin = min($debut + $paquet - 1, $cible);
             $type === 'societes' ? $this->societes($ws, $debut, $fin) : $this->contacts($ws, $debut, $fin, $cible);

@@ -131,8 +131,9 @@ test('opposition sur tous les canaux (e-mail, lettre, réseau, téléphone) → 
     config(['crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('k', 32)]);
     DB::table('contacts')->where('id', $this->contact)->update(['phone' => '+33100000042']);
     $mail = 'zoe@societe-a.example.test';
+    // Un STOP, pas un art. 21 : depuis F5, l'art. 21 ferme tous les canaux d'un coup et le téléphone ne serait plus testé.
     foreach (['business', 'lettre', 'reseau'] as $scope) {
-        DB::table('opt_out')->insert(['email' => $mail, 'email_hash' => ListeSuppression::empreinte($mail), 'scope' => $scope, 'source' => 'test', 'reason' => 'gdpr_art21', 'created_at' => now()]);
+        DB::table('opt_out')->insert(['email' => $mail, 'email_hash' => ListeSuppression::empreinte($mail), 'scope' => $scope, 'source' => 'test', 'reason' => 'stop', 'created_at' => now()]);
     }
     expect(f7Fiche($this, $this->cle)['etat_prospection'])->not->toBe('ecarte');
     app(OppositionParCanal::class)->inscrireTelephone($this->ws, '+33100000042', 'test', 'zz');

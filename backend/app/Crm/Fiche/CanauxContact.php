@@ -18,6 +18,8 @@ use Throwable;
  * Une ligne par canal (`email`, `appel`, `sms`, `lettre`, `reseau`). Granularité réelle : `appel` et `sms` partagent le registre
  * téléphone. Une erreur de lecture rend `inconnu` (traité comme opposé). Le geste « mettre à l'écart » n'inscrit qu'au registre :
  * rien n'est supprimé, aucune levée n'existe. Valeurs masquées À LA SOURCE sans `contacts.view_pii`.
+ * Corbeille (`deleted_at`) : une coordonnée supprimée n'est jamais AFFICHÉE, mais elle compte toujours pour l'état d'opposition
+ * et pour la mise à l'écart (une opposition survit à la corbeille).
  */
 final class CanauxContact
 {
@@ -33,20 +35,14 @@ final class CanauxContact
     public function lire(string $ws, string $personKey): array
     {
         return WorkspaceContext::run($ws, function () use ($ws, $personKey): array {
-            [$emails, $tels, $generique] = $this->coordonnees($ws, $personKey);
+            ['emails' => $emails, 'tels' => $tels, 'email' => $email, 'tel' => $tel, 'generique' => $generique, 'efface' => $efface] = $this->coordonnees($ws, $personKey);
             try {
-                $etats = DB::transaction(fn (): array => $this->etats($ws, $personKey, $emails, $tels));
+                $etats = DB::transaction(fn (): array => $this->etats($ws, $personKey, $emails, $tels, $efface));
             } catch (Throwable) {
                 $etats = array_fill_keys(self::CANAUX, ['inconnu', []]); // échec fermé
             }
             $masquer = MasquageCoordonnees::requis();
-            $valeurs = [
-                'email' => $emails[0] ?? null,
-                'appel' => $tels[0] ?? null,
-                'sms' => $tels[0] ?? null,
-                'lettre' => $emails[0] ?? null,
-                'reseau' => $emails[0] ?? null,
-            ];
+            $valeurs = ['email' => $email, 'appel' => $tel, 'sms' => $tel, 'lettre' => $email, 'reseau' => $email];
             $ecartable = ['email' => $emails === [] ? null : 'email', 'appel' => $tels === [] ? null : 'telephone', 'sms' => $tels === [] ? null : 'telephone'];
             $canaux = [];
             foreach (self::CANAUX as $c) {
@@ -77,7 +73,7 @@ final class CanauxContact
         }
 
         return WorkspaceContext::run($ws, function () use ($ws, $personKey, $cible, $auteur): bool {
-            [$emails, $tels] = $this->coordonnees($ws, $personKey);
+            ['emails' => $emails, 'tels' => $tels] = $this->coordonnees($ws, $personKey); // corbeille comprise
             $valeurs = $cible === 'email' ? $emails : $tels;
             if ($valeurs === []) {
                 throw new InvalidArgumentException('Aucune coordonnée à mettre à l’écart.');
@@ -98,23 +94,41 @@ final class CanauxContact
         });
     }
 
-    /** @return array{0: list<string>, 1: list<string>, 2: ?string} adresses, téléphones, adresse générique */
+    /**
+     * `emails` et `tels` : TOUTES les coordonnées, corbeille comprise (opposition, mise à l'écart). `email`, `tel` et `generique` :
+     * les seules affichables, d'un contact et d'une entreprise hors corbeille.
+     *
+     * @return array{emails: list<string>, tels: list<string>, email: ?string, tel: ?string, generique: ?string, efface: bool}
+     */
     private function coordonnees(string $ws, string $personKey): array
     {
-        $lignes = DB::table('contacts')->where('workspace_id', $ws)->where('person_key', $personKey)->orderBy('id')->get(['email', 'phone', 'company_id']);
-        $emails = $tels = [];
+        $lignes = DB::table('contacts')->where('workspace_id', $ws)->where('person_key', $personKey)->orderBy('id')
+            ->get(['email', 'phone', 'company_id', 'deleted_at', DB::raw("metadata ->> 'motif' AS motif")]);
+        $emails = $tels = $entreprises = [];
+        $email = $tel = null;
+        $efface = false;
         foreach ($lignes as $l) {
+            $vivant = $l->deleted_at === null;
+            $efface = $efface || $l->motif === LectureTexte::MOTIF_EFFACEMENT;
             if (is_string($l->email) && trim($l->email) !== '') {
-                $emails[mb_strtolower(trim($l->email))] = true;
+                $emails[] = $e = mb_strtolower(trim($l->email));
+                $email ??= $vivant ? $e : null;
             }
             if (is_string($l->phone) && trim($l->phone) !== '') {
-                $tels[trim($l->phone)] = true;
+                $tels[] = $t = trim($l->phone);
+                $tel ??= $vivant ? $t : null;
+            }
+            if ($vivant) {
+                $entreprises[] = $l->company_id;
             }
         }
-        $generique = $lignes->isEmpty() ? null : DB::table('companies')->where('workspace_id', $ws)->whereIn('id', $lignes->pluck('company_id'))
-            ->whereNotNull('email_generic')->value('email_generic');
+        $generique = $entreprises === [] ? null : DB::table('companies')->where('workspace_id', $ws)->whereIn('id', $entreprises)
+            ->whereNull('deleted_at')->whereNotNull('email_generic')->value('email_generic');
 
-        return [array_map('strval', array_keys($emails)), array_map('strval', array_keys($tels)), is_string($generique) ? $generique : null];
+        return [
+            'emails' => array_values(array_unique($emails)), 'tels' => array_values(array_unique($tels)),
+            'email' => $email, 'tel' => $tel, 'generique' => is_string($generique) ? $generique : null, 'efface' => $efface,
+        ];
     }
 
     /**
@@ -122,7 +136,7 @@ final class CanauxContact
      * @param  list<string>  $tels
      * @return array<string, array{0: string, 1: list<string>}>
      */
-    private function etats(string $ws, string $personKey, array $emails, array $tels): array
+    private function etats(string $ws, string $personKey, array $emails, array $tels, bool $efface): array
     {
         $etat = array_fill_keys(self::CANAUX, ['ouvert', []]);
         $pose = static function (string $canal, string $motif) use (&$etat): void {
@@ -149,6 +163,14 @@ final class CanauxContact
         foreach ($tels as $t) {
             foreach ($this->parCanal->canauxOpposes($ws, null, $t) as $c) {
                 $pose($c, 'registre');
+            }
+        }
+        // Un effacement ou un art. 21 n'écrit que les univers (`business`, `vivier`), jamais les portées `lettre` et `reseau`
+        // (`Taxonomy::OPT_OUT_SCOPES_CANAL`) : il vaut pour TOUS les canaux, sans quoi ces deux-là s'afficheraient ouverts.
+        if ($efface || in_array('art21', $etat['email'][1], true)
+            || DB::table('personnes')->where('workspace_id', $ws)->where('person_key', $personKey)->whereNotNull('opposition_at')->exists()) {
+            foreach (self::CANAUX as $c) {
+                $pose($c, 'art21');
             }
         }
 

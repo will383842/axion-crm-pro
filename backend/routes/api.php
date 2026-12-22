@@ -79,6 +79,7 @@ use App\Http\Controllers\Internal\ScraperResultController;
 use App\Http\Controllers\Internal\SiteGdprController;
 use App\Http\Controllers\Internal\SiteSyncController;
 use App\Http\Controllers\Internal\ZeptoMailWebhookController;
+use App\Http\Middleware\LimiteLectureTexte;
 use App\Http\Middleware\VerificateurCanalCollecte;
 use App\Http\Middleware\VerificateurCanalPartners;
 use Illuminate\Support\Facades\Route;
@@ -681,8 +682,8 @@ Route::prefix('v1')->group(function () {
 
             Route::get('/persons/{personKey}/timeline', [PersonTimelineController::class, 'show'])->middleware('permission:companies.view');
             Route::get('/persons/{personKey}/chronologie', [FicheChronologieController::class, 'index'])->middleware('permission:companies.view');
-            Route::get('/persons/{personKey}/textes/reponse/{id}', [FicheTexteController::class, 'reponse'])->whereNumber('id')->middleware(['permission:users.manage', 'permission:contacts.view_pii', 'throttle:fiche-texte']);
-            Route::get('/persons/{personKey}/textes/{genre}/{id}', [FicheTexteController::class, 'activite'])->whereIn('genre', ['appel', 'note'])->whereNumber('id')->middleware(['permission:contacts.view_pii', 'throttle:fiche-texte']);
+            Route::get('/persons/{personKey}/textes/reponse/{id}', [FicheTexteController::class, 'reponse'])->whereNumber('id')->middleware(['permission:users.manage', 'permission:contacts.view_pii', LimiteLectureTexte::class]);
+            Route::get('/persons/{personKey}/textes/{genre}/{id}', [FicheTexteController::class, 'activite'])->whereIn('genre', ['appel', 'note'])->whereNumber('id')->middleware(['permission:contacts.view_pii', LimiteLectureTexte::class]);
             Route::get('/persons/{personKey}/canaux', [FicheCanauxController::class, 'index'])->middleware('permission:companies.view');
             Route::post('/persons/{personKey}/canaux/{cible}/ecarter', [FicheCanauxController::class, 'ecarter'])->middleware('permission:workspaces.manage');
 

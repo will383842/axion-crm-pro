@@ -34,6 +34,7 @@ import { Button, LiveBadge, Modal, PageHeader, QueryErrorState, Stat } from '@/c
 // mene, Rollup en fait une dependance statique de l'entree et Vite la
 // prefetche. Seul `import()` coupe l'arete.
 
+import { RaccourcisCarte } from './RaccourcisCarte';
 import { scoreAffichable, statsCouverture, type Cell, type Level } from './statsCouverture';
 
 const FranceCoverageMap = lazy(async () => ({
@@ -118,6 +119,11 @@ export function CoveragePage() {
   // V1-11 — hors niveau « Départements », la carte dépend de cette seconde
   // lecture : si elle échoue, on le dit au lieu de dessiner une France sans couverture.
   const echecCarte = level !== 'department' && departements.error !== null && departements.data === undefined;
+  const etatCellules = echecCarte
+    ? 'erreur'
+    : level === 'department'
+      ? data === undefined ? 'chargement' : 'pret'
+      : departements.data === undefined ? 'chargement' : 'pret';
   const scoreVisible = scoreAffichable(data?.quality_a_recalculer_pct);
   // P0-3 — une panne n'est pas une France vide : la carte cède la place à l'erreur.
   const echec = error !== null && data === undefined;
@@ -306,6 +312,16 @@ export function CoveragePage() {
           ) : (
             <HintCard />
           )}
+
+          <RaccourcisCarte
+            cells={cellulesCarte}
+            etatCellules={etatCellules}
+            selected={selected}
+            onSelect={(code) => {
+              setLevel('department');
+              setSelected(code);
+            }}
+          />
 
           <TopList top={stats.top} selected={selected} onSelect={setSelected} />
         </aside>

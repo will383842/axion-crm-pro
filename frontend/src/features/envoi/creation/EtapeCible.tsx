@@ -9,7 +9,7 @@ import { cn } from '@/components/ui';
 
 type TypeAffiche = CibleProposee['type'];
 
-const LIBELLE_TYPE: Record<TypeAffiche, string> = { etiquette: 'Étiquette', audience: 'Audience', liste: 'Liste', carnet: 'Entreprise' };
+const LIBELLE_TYPE: Record<TypeAffiche, string> = { etiquette: 'Étiquette', audience: 'Audience', liste: 'Liste', carnet: 'Entreprise', tous: 'Tous les contacts' };
 
 export function EtapeCible({
   saisie,

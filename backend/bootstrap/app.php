@@ -28,8 +28,13 @@ return Application::configure(basePath: dirname(__DIR__))
         web: __DIR__ . '/../routes/web.php',
         api: __DIR__ . '/../routes/api.php',
         commands: __DIR__ . '/../routes/console.php',
-        channels: __DIR__ . '/../routes/channels.php',
         health: '/up',
+    )
+    // Canaux de diffusion : `withRouting(channels:)` poserait `/broadcasting/auth` avec le seul groupe
+    // `web`, sans la garde de révocation (L8-05). On l'enregistre donc ici, avec la garde.
+    ->withBroadcasting(
+        __DIR__ . '/../routes/channels.php',
+        ['middleware' => ['web', 'auth:sanctum', SessionsRevoquees::class]],
     )
     ->withMiddleware(function (Middleware $middleware) {
         // Import des listes de refus : le champ `contenu` n'est jamais rogné (voir la classe).

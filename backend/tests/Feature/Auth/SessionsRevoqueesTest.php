@@ -4,6 +4,7 @@ use App\Http\Middleware\SessionsRevoquees;
 use App\Models\User;
 use App\Models\Workspace;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Route;
@@ -200,4 +201,26 @@ test('migration : colonne nullable, down() inerte', function () {
     $migration->up();
     $migration->down();
     expect(Schema::hasColumn('users', 'sessions_valides_depuis'))->toBeTrue();
+});
+
+test('/broadcasting/auth porte la garde de révocation (middleware de la route)', function () {
+    $route = app('router')->getRoutes()->match(
+        Request::create('/broadcasting/auth', 'POST'),
+    );
+
+    expect($route->gatherMiddleware())->toContain(SessionsRevoquees::class);
+});
+
+test('/broadcasting/auth : session révoquée = 401, session récente = pas de 401', function () {
+    $user = sessionsRevoqueesUtilisateur('2026-12-22 12:00:00+00');
+
+    sessionOuverteLe($this, $user, '2026-12-22 11:00:00+00')
+        ->postJson('/broadcasting/auth', ['socket_id' => '1.1', 'channel_name' => 'private-user.' . $user->id])
+        ->assertUnauthorized();
+
+    $this->app['auth']->forgetGuards();
+    $recent = sessionOuverteLe($this, $user, '2026-12-22 13:00:00+00')
+        ->postJson('/broadcasting/auth', ['socket_id' => '1.1', 'channel_name' => 'private-user.' . $user->id]);
+
+    expect($recent->getStatusCode())->not->toBe(401);
 });

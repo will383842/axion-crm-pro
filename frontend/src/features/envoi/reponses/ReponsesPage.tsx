@@ -117,9 +117,6 @@ export function ReponsesPage() {
         </div>
       ) : liste.isError ? (
         <div className="mt-4">
-          <p role="alert" className="mb-2 text-sm font-medium text-red-700">
-            Erreur : les réponses n’ont pas pu être relevées.
-          </p>
           <QueryErrorState error={liste.error} contexte="les réponses" onRetry={() => void liste.refetch()} />
         </div>
       ) : (

@@ -26,10 +26,12 @@ describe('Réponses (lot 5) — états', () => {
     expect(screen.getByRole('status', { name: 'Chargement des réponses…' })).toHaveTextContent('Chargement des réponses…');
   });
 
-  it('erreur : « les réponses n’ont pas pu être relevées » et Réessayer', async () => {
+  it('erreur : une seule alerte (un seul message, via le contexte) et Réessayer', async () => {
     definirEtatForce('erreur');
     await reponses();
-    expect(await screen.findByText(/Erreur : les réponses n’ont pas pu être relevées\./)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/les réponses/);
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.queryByText(/Erreur : les réponses n’ont pas pu être relevées/)).toBeNull();
     expect(screen.getByRole('button', { name: /Réessayer/ })).toBeInTheDocument();
   });
 

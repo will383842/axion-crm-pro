@@ -54,7 +54,7 @@ final class CreationController extends Controller
 
     public function estimation(Request $r, string $id): JsonResponse
     {
-        $cible = $r->validate(['type' => ['required', 'in:liste,audience,etiquette,carnet'], 'reference' => ['required', 'string', 'max:200']]);
+        $cible = $r->validate(['type' => ['required', 'in:liste,audience,etiquette,carnet,tous'], 'reference' => ['required', 'string', 'max:200']]);
 
         return $this->garde(function () use ($r, $id, $cible): JsonResponse {
             $this->assistant->lire($this->ws($r), $id);

@@ -56,6 +56,9 @@ final class SemeurTablesScopees
         'envoi_attestations_serveur_reel',
         'envoi_boites_codes_ajout',
         'envoi_cles_personnes',
+        'envoi_departs',
+        'envoi_contenus_envoyes',
+        'envoi_registre_envois',
     ];
 
     /**
@@ -295,6 +298,10 @@ final class SemeurTablesScopees
         'envoi_boites_codes_ajout',
         // Envoi M0 PR-4 : clés de chiffrement par personne (ajout seul + FK workspaces : APPEND_SEUL_AVEC_FK).
         'envoi_cles_personnes',
+        // Envoi M1 PR-5 : registre des départs, contenus chiffrés, registre des envois (ajout seul + FK workspaces : APPEND_SEUL_AVEC_FK) ; départs AVANT contenus AVANT registre.
+        'envoi_departs',
+        'envoi_contenus_envoyes',
+        'envoi_registre_envois',
         // ENV-POOL-A : pool d'envoi (ajout seul + FK workspaces) ; APRÈS envoi_ips, envoi_domaines, envoi_boites et envoi_inscriptions.
         'envoi_pools',
         'envoi_pool_membres',
@@ -1217,6 +1224,17 @@ final class SemeurTablesScopees
         $inserer('envoi_cles_personnes', [
             'empreinte_personne' => hash('sha256', 'zz-' . $marque),
             'cle_enveloppee' => 'zz-enveloppee',
+        ]);
+        $departId = (string) Str::uuid();
+        $contenuId = (string) Str::uuid();
+        $inserer('envoi_departs', [
+            'id' => $departId, 'user_id' => $user, 'cle_depart' => 'zz-' . $marque,
+            'empreinte_destinataire' => hash('sha256', 'zz-dest-' . $marque), 'empreinte_message' => hash('sha256', 'zz-msg-' . $marque),
+        ]);
+        $inserer('envoi_contenus_envoyes', ['id' => $contenuId, 'depart_id' => $departId, 'objet_chiffre' => 'zz', 'texte_chiffre' => 'zz']);
+        $inserer('envoi_registre_envois', [
+            'id' => (string) Str::uuid(), 'depart_id' => $departId, 'contenu_id' => $contenuId,
+            'empreinte_destinataire' => hash('sha256', 'zz-dest-' . $marque), 'origine' => 'individuel',
         ]);
         $inserer('envoi_boites_codes_ajout', [
             'user_id' => $user,

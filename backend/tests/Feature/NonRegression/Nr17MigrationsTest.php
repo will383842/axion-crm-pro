@@ -40,7 +40,7 @@ const NR17_DERNIERE_ANCIENNE = '2026_11_01_999999';
  * soit rejouable deux fois (idempotent) à la place de l’aller-retour-aller.
  */
 const NR17_RETOUR_INERTE_VOULU = [
-    // Filet modifié : nouvelle table envoi_cles_personnes — envoi M0 PR-4 : clés de chiffrement par personne, ajout seul (déclencheur DELETE/TRUNCATE refusés, RLS) ; down() inerte par conception (perdre une clé rendrait des données illisibles) ; up() rejouable.
+    // Filet modifié : pourquoi — nouvelle table envoi_cles_personnes, envoi M0 PR-4 : clés de chiffrement par personne, ajout seul (déclencheur DELETE/TRUNCATE refusés, RLS) ; down() inerte par conception (perdre une clé rendrait des données illisibles) ; up() rejouable.
     '2026_12_22_000100_envoi_cles_personnes.php',
     // Filet modifié : pourquoi — ENV-PLAFOND (PR #904) : fonction `envoi_compteur_espace_reserver_v2` et trigger de garde de `plafond.dur_max`,
     // ajout seul ; down() inerte par conception (retirer le trigger rouvrirait l'écriture applicative du plafond dur, un DROP est interdit) ; up() rejouable.

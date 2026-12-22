@@ -384,6 +384,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/envoi/mise-en-route": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Mise en route de l'envoi, étape par étape (lecture seule, sans réseau) */
+        get: operations["lireMiseEnRoute"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/envoi/serveurs": {
         parameters: {
             query?: never;
@@ -590,6 +607,19 @@ export interface components {
             /** @description Phrase en français, au vouvoiement, affichable telle quelle. */
             message: string;
         };
+        EtapeMiseEnRoute: {
+            /** @enum {string} */
+            code: "domaine" | "dns" | "signature" | "boite" | "serveur" | "chauffe" | "test";
+            detail: string;
+            /** @enum {string} */
+            etat: "pret" | "a_faire" | "a_verifier";
+            lien: {
+                libelle: string;
+                vers: string;
+            } | null;
+            que_faire: string | null;
+            titre: string;
+        };
         /**
          * @description Feu de santé (vert bon, ambre attention, rouge arrêté, bleu en montée, gris inconnu).
          * @enum {string}
@@ -645,6 +675,20 @@ export interface components {
             /** @description Fiche « que faire » en français (vide si l'élément est propre). */
             que_faire: string | null;
             verifie_le: components["schemas"]["Horodatage"];
+        };
+        MiseEnRoute: {
+            domaine_id: string | null;
+            domaines: {
+                id: string;
+                nom: string;
+            }[];
+            envois_reels_actifs: boolean;
+            etapes: components["schemas"]["EtapeMiseEnRoute"][];
+            resume: {
+                a_faire: number;
+                a_verifier: number;
+                prets: number;
+            };
         };
         /** @description Pendant l'absence, la boîte n'envoie plus et les réponses automatiques sont mises de côté. */
         ModeAbsence: {
@@ -1374,6 +1418,31 @@ export interface operations {
                     };
                 };
             };
+        };
+    };
+    lireMiseEnRoute: {
+        parameters: {
+            query?: {
+                domaine_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Les sept étapes pour le domaine choisi. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MiseEnRoute"];
+                };
+            };
+            401: components["responses"]["Erreur"];
+            403: components["responses"]["Erreur"];
+            404: components["responses"]["Erreur"];
         };
     };
     listerServeurs: {

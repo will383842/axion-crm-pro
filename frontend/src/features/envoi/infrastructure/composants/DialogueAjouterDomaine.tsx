@@ -6,6 +6,9 @@ import { BOUTON_TACTILE, ChampTexte, MessageErreur } from './Formulaire';
 import { messageErreur } from './format';
 import { TableauDns } from './BlocsDomaine';
 
+// Lu à l'appel (et non au chargement du module) pour que les tests puissent le simuler.
+const enDemo = () => import.meta.env.VITE_DEMO === '1';
+
 export function DialogueAjouterDomaine({ ouvert, fermer }: { ouvert: boolean; fermer: () => void }) {
   const ajouter = useAjouterDomaine();
   const [nom, setNom] = useState('');
@@ -51,7 +54,7 @@ export function DialogueAjouterDomaine({ ouvert, fermer }: { ouvert: boolean; fe
         <TableauDns dns={dns} />
       ) : (
         <div className="space-y-3">
-          <ChampTexte label="Nom du domaine" value={nom} placeholder="prospection-e.example" onChange={(e) => setNom(e.target.value)} autoComplete="off" aide="En démonstration, les domaines finissent par « .example »." />
+          <ChampTexte label="Nom du domaine" value={nom} {...(enDemo() ? { placeholder: 'prospection-e.example' } : {})} onChange={(e) => setNom(e.target.value)} autoComplete="off" {...(enDemo() ? { aide: 'En démonstration, les domaines finissent par « .example ».' } : {})} />
           {erreur ? <MessageErreur>{erreur}</MessageErreur> : null}
         </div>
       )}

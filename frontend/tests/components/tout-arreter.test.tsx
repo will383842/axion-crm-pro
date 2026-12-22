@@ -142,14 +142,17 @@ describe('Sans Envoi — pas de « Tout arrêter »', () => {
     expect(screen.queryByRole('link', { name: /état des envois/i })).toBeNull();
   });
 
-  it('dans le CRM avec Envoi actif, absent aussi tant que Will ne l’a pas demandé', async () => {
-    expect(TOUT_ARRETER_AUSSI_DANS_LE_CRM).toBe(false);
+  // Filet modifié : pourquoi — décision du responsable du projet : « Tout arrêter » est aussi à portée depuis le CRM
+  // dès que l'espace Envoi est visible. La garde reste aussi stricte dans l'autre sens : sans espace Envoi, le test
+  // ci-dessus exige toujours son absence ; ici on exige sa présence (une commande de sécurité ne doit pas manquer).
+  it('dans le CRM avec Envoi actif, présent aussi (décision du responsable du projet)', async () => {
+    expect(TOUT_ARRETER_AUSSI_DANS_LE_CRM).toBe(true);
     const vue = await renderScreen(<p>Contenu</p>, {
       path: '/companies',
       withLayout: true,
       handlers: [getJson('/config/features', FEATURES_LES_DEUX_PRODUITS), ...handlersEnvoi()],
     });
     await waitFor(() => expect(vue.queryClient.getQueryState(['crm', 'features'])?.status).toBe('success'));
-    expect(screen.queryByRole('button', { name: /tout arrêter/i })).toBeNull();
+    expect(await screen.findByRole('button', { name: /tout arrêter/i })).toBeInTheDocument();
   });
 });

@@ -55,6 +55,10 @@ final class SemeurTablesScopees
     public const APPEND_SEUL_AVEC_FK = ['envoi_injections_smtp', 'envoi_boites', 'envoi_oppositions', 'envoi_liens_desinscription', 'envoi_evenements', 'envoi_rattachements', 'envoi_reponses', 'envoi_reponses_classements', 'envoi_echecs_releve', 'envoi_messages_envoyes', 'envoi_chauffe_jours', 'envoi_pauses', 'envoi_inscriptions_evenements', 'envoi_feu_vert_preuves', 'envoi_temoins_journees', 'envoi_campagnes', 'envoi_campagnes_journal', 'envoi_campagne_codes', 'envoi_modeles', 'envoi_modele_versions', 'envoi_reputation_constats', 'envoi_temoins_acces', 'envoi_oppositions_registre', 'envoi_oppositions_linkedin', 'pl_prospects', 'pl_journal', 'pl_plafonds', 'pl_arret', 'collecte_sites', 'collecte_recettes', 'collecte_sites_journal', 'collecte_passages', 'collecte_travaux', 'commerciaux_collectes', 'commerciaux_collectes_sources', 'commerciaux_collectes_oppositions', 'commerciaux_collectes_oppositions_canaux', 'commerciaux_collectes_bases', 'commerciaux_collectes_historique', 'commerciaux_collectes_classement', 'reseau_apporteurs', 'reseau_enrichissements', 'reseau_enrichissements_journal', 'candidats_rapprochements', 'segments_prospects', 'envoi_regles_alerte', 'envoi_alertes_reglees', 'envoi_identite_versions', 'envoi_tentatives', 'envoi_domaines_rappels_dmarc', 'envoi_sequences_gestes', 'envoi_essais_blanc', 'envoi_feu_vert_decisions', 'envoi_injections_locales', 'envoi_oppositions_imports', 'envoi_campagnes_materialisations', 'envoi_boites_acces_imap', 'envoi_retraits_demandes', 'envoi_kumo_injections', 'envoi_kumo_etat', 'envoi_kumo_5xx', 'envoi_ips', 'envoi_pools', 'envoi_pool_membres', 'envoi_affectations', 'entreprises_ne_pas_demarcher',
         'envoi_attestations_serveur_reel',
         'envoi_boites_codes_ajout',
+        'envoi_cles_personnes',
+        'envoi_departs',
+        'envoi_contenus_envoyes',
+        'envoi_registre_envois',
     ];
 
     /**
@@ -292,12 +296,20 @@ final class SemeurTablesScopees
         'envoi_boites_acces_imap',
         // FINI-M0B : codes d'ajout de boîte (ajout seul + FK workspaces et users : APPEND_SEUL_AVEC_FK).
         'envoi_boites_codes_ajout',
+        // Envoi M0 PR-4 : clés de chiffrement par personne (ajout seul + FK workspaces : APPEND_SEUL_AVEC_FK).
+        'envoi_cles_personnes',
+        // Envoi M1 PR-5 : registre des départs, contenus chiffrés, registre des envois (ajout seul + FK workspaces : APPEND_SEUL_AVEC_FK) ; départs AVANT contenus AVANT registre.
+        'envoi_departs',
+        'envoi_contenus_envoyes',
+        'envoi_registre_envois',
         // ENV-POOL-A : pool d'envoi (ajout seul + FK workspaces) ; APRÈS envoi_ips, envoi_domaines, envoi_boites et envoi_inscriptions.
         'envoi_pools',
         'envoi_pool_membres',
         'envoi_affectations',
         'envoi_injections_smtp',
         'envoi_controles_dns',
+        // Envoi C4 : paramètres DNS attendus et dernier résultat (mise à jour permise, jamais de DELETE applicatif).
+        'envoi_domaines_parametres_dns',
         // Envoi P0 L6 : retours IMAP (ajout seul + FK workspaces : APPEND_SEUL_AVEC_FK) et curseurs.
         'envoi_evenements',
         'envoi_curseurs_imap',
@@ -912,6 +924,10 @@ final class SemeurTablesScopees
             'controle_le' => '2026-11-11 06:00:00+00',
             'pret' => false,
         ]);
+        $inserer('envoi_domaines_parametres_dns', [
+            'domaine' => 'zz-' . $marque . '.example.test',
+            'role' => 'spf',
+        ]);
         $inserer('envoi_temoins', [
             'empreinte' => hash('sha256', 'zz-' . $marque),
             'libelle' => 'zz',
@@ -1204,6 +1220,21 @@ final class SemeurTablesScopees
             'dossier' => 'INBOX',
             'identifiant_chiffre' => 'zz',
             'actif' => true,
+        ]);
+        $inserer('envoi_cles_personnes', [
+            'empreinte_personne' => hash('sha256', 'zz-' . $marque),
+            'cle_enveloppee' => 'zz-enveloppee',
+        ]);
+        $departId = (string) Str::uuid();
+        $contenuId = (string) Str::uuid();
+        $inserer('envoi_departs', [
+            'id' => $departId, 'user_id' => $user, 'cle_depart' => 'zz-' . $marque,
+            'empreinte_destinataire' => hash('sha256', 'zz-dest-' . $marque), 'empreinte_message' => hash('sha256', 'zz-msg-' . $marque),
+        ]);
+        $inserer('envoi_contenus_envoyes', ['id' => $contenuId, 'depart_id' => $departId, 'objet_chiffre' => 'zz', 'texte_chiffre' => 'zz']);
+        $inserer('envoi_registre_envois', [
+            'id' => (string) Str::uuid(), 'depart_id' => $departId, 'contenu_id' => $contenuId,
+            'empreinte_destinataire' => hash('sha256', 'zz-dest-' . $marque), 'origine' => 'individuel',
         ]);
         $inserer('envoi_boites_codes_ajout', [
             'user_id' => $user,

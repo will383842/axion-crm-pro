@@ -1,0 +1,54 @@
+{
+    "admin": [
+        "audit.view",
+        "companies.create",
+        "companies.delete",
+        "companies.update",
+        "companies.view",
+        "contacts.view_pii",
+        "data.export",
+        "llm.config",
+        "llm.view_usage",
+        "proxies.config",
+        "rgpd.view",
+        "rgpd.view_pii",
+        "scraping.config",
+        "scraping.run",
+        "users.manage"
+    ],
+    "operator": [
+        "companies.create",
+        "companies.update",
+        "companies.view",
+        "contacts.view_pii",
+        "data.export",
+        "llm.view_usage",
+        "rgpd.view",
+        "scraping.run"
+    ],
+    "owner": [
+        "audit.view",
+        "companies.create",
+        "companies.delete",
+        "companies.update",
+        "companies.view",
+        "contacts.view_pii",
+        "data.export",
+        "llm.config",
+        "llm.view_usage",
+        "proxies.config",
+        "rgpd.handle",
+        "rgpd.view",
+        "rgpd.view_pii",
+        "scraping.assist",
+        "scraping.config",
+        "scraping.run",
+        "users.manage",
+        "workspaces.manage"
+    ],
+    "viewer": [
+        "companies.view",
+        "llm.view_usage",
+        "rgpd.view"
+    ]
+}

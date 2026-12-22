@@ -32,12 +32,12 @@ export interface Raccourcis {
 
 const RACINE = ['envoi', 'reponses'] as const;
 
-export function useListeReponses(file: FileReponses, q = '', classement = '') {
+export function useListeReponses(file: FileReponses, q = '', classement = '', contactId: number | null = null) {
   return useQuery({
-    queryKey: [...RACINE, 'liste', file, q, classement],
+    queryKey: [...RACINE, 'liste', file, q, classement, ...(contactId !== null ? [contactId] : [])],
     queryFn: async () => {
       const { data } = await api.get<ListeReponses>('/envoi/reponses', {
-        params: { file, par_page: 100, ...(q !== '' ? { q } : {}), ...(classement !== '' ? { classement } : {}) },
+        params: { file, par_page: 100, ...(q !== '' ? { q } : {}), ...(classement !== '' ? { classement } : {}), ...(contactId !== null ? { contact_id: contactId } : {}) },
       });
       return data;
     },

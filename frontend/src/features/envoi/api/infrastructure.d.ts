@@ -45,6 +45,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/envoi/boites/{id}/acces-imap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Poser l'accès de relève (IMAP) d'une boîte
+         * @description Permission requise, `workspaces.manage` (403 sinon). ÉCRITURE SEULE : le mot de passe est chiffré,
+         *     jamais relu, jamais renvoyé ni journalisé ; aucune connexion IMAP n'est ouverte. Hôte de la liste
+         *     fermée, port 993. Boîte d'un autre espace : 404.
+         */
+        put: operations["poserAccesImapBoite"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/envoi/boites/{id}/reactiver": {
         parameters: {
             query?: never;
@@ -357,7 +379,7 @@ export interface paths {
         put?: never;
         /**
          * Vérifier les enregistrements DNS
-         * @description R15 — propriétaire seul. Lecture par le résolveur local, limitée à 6 appels par minute et par compte (429 au-delà).
+         * @description R15 — propriétaire seul. Lit en base le dernier résultat du contrôle DNS (écrit par la tâche planifiée `envoi:controle-dns`) : aucun appel réseau dans la requête. Limitée à 6 appels par minute et par compte (429 au-delà).
          *     N'interroge que les domaines de l'espace courant : domaine d'un autre espace ou inconnu = 404.
          */
         post: operations["verifierDns"];
@@ -480,6 +502,17 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Accès de relève d'une boîte. Écriture seule ; le mot de passe n'est jamais relu. */
+        AccesImapBoite: {
+            /** @enum {string} */
+            hote: "imap.gmail.com" | "imap.mail.yahoo.com" | "imap.orange.fr" | "outlook.office365.com";
+            /** Format: email */
+            identifiant: string;
+            /** @enum {integer} */
+            port: 993;
+            /** Format: password */
+            secret: string;
+        };
         AdresseEnvoi: {
             adresse: string;
             /** @description Identifiant de la ressource de chauffe à reculer (`domaine:<nom>`). */
@@ -947,6 +980,39 @@ export interface operations {
             404: components["responses"]["Erreur"];
         };
     };
+    poserAccesImapBoite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Identifiant"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccesImapBoite"];
+            };
+        };
+        responses: {
+            /** @description Accès posé (la dernière ligne fait foi). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        acces: "pose";
+                    };
+                };
+            };
+            403: components["responses"]["Erreur"];
+            404: components["responses"]["Erreur"];
+            422: components["responses"]["Erreur"];
+            429: components["responses"]["Erreur"];
+        };
+    };
     reactiverBoite: {
         parameters: {
             query?: never;
@@ -1388,8 +1454,17 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /**
+                         * @description État du dernier contrôle : jamais (jamais contrôlé), perime (plus de 48 h), incomplet (un enregistrement non contrôlé), ko (point bloquant).
+                         * @enum {string}
+                         */
+                        controle: "ok" | "ko" | "jamais" | "perime" | "incomplet";
+                        /** Format: date-time */
+                        controle_le: string | null;
                         dns: components["schemas"]["EnregistrementDns"][];
+                        message: string;
                         pause: boolean;
+                        /** @description Vrai seulement si tous les enregistrements du plan ont été contrôlés, sans point bloquant en échec, il y a moins de 48 h. */
                         pret: boolean;
                     };
                 };

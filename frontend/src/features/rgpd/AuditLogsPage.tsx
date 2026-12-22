@@ -1,5 +1,6 @@
 import { useId, useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { ScrollText, ShieldCheck } from 'lucide-react';
 import {
   Button,
@@ -18,6 +19,7 @@ import {
   TableScroll,
 } from '@/components/ui';
 import { api } from '@/lib/api';
+import { useConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
 import { toast } from 'sonner';
 
 type Severity = 'info' | 'warning' | 'error' | 'critical';
@@ -66,6 +68,7 @@ export function AuditLogsPage() {
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<AuditLog | null>(null);
   const idGravite = useId();
+  const { console_v2: consoleOuverte } = useConsoleFeatures();
 
   const list = useQuery({
     queryKey: ['audit-logs'],
@@ -109,14 +112,17 @@ export function AuditLogsPage() {
         title="Journal des actions"
         subtitle="Qui a fait quoi, et quand. Rien ne peut y être effacé."
         actions={
-          <Button
-            variant="primary"
-            iconLeft={<ShieldCheck className="h-3.5 w-3.5" />}
-            loading={verifyMut.isPending}
-            onClick={() => verifyMut.mutate()}
-          >
-            Vérifier que rien n’a été modifié
-          </Button>
+          <>
+            {consoleOuverte ? <Link to="/console/journal" className="text-sm font-medium text-produit underline">Journal du CRM</Link> : null}
+            <Button
+              variant="primary"
+              iconLeft={<ShieldCheck className="h-3.5 w-3.5" />}
+              loading={verifyMut.isPending}
+              onClick={() => verifyMut.mutate()}
+            >
+              Vérifier que rien n’a été modifié
+            </Button>
+          </>
         }
       />
 

@@ -70,6 +70,7 @@ import { ObservabilityPage } from '@/features/observability/ObservabilityPage';
 // qui décidera si `/console/*` y est redirigé ou reste l'adresse de la v2.
 import { ContactsHubPage } from '@/features/crm-console/ContactsHubPage';
 import { CandidatesPage } from '@/features/crm-console/CandidatesPage';
+import { JournalPage } from '@/features/crm-console/journal/JournalPage';
 import { ApporteursPage } from '@/features/apporteurs/ApporteursPage';
 import { ApporteurFichePage } from '@/features/apporteurs/ApporteurFichePage';
 import { PersonTimelinePage } from '@/features/crm-console/PersonTimelinePage';
@@ -305,6 +306,8 @@ const observabilityRoute = createRoute({ getParentRoute: () => layoutRoute, path
 // Lot L6 — Console CRM v2
 const consoleContactsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/contacts', component: ContactsHubPage });
 const consoleVivierRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/vivier', component: CandidatesPage });
+// L8-08 — journal du CRM (lecture seule, droit `audit.view`).
+const consoleJournalRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/journal', component: JournalPage });
 // V2-31 — apporteurs sous contrat, lecture seule.
 const apporteursRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/apporteurs', component: ApporteursPage });
 const apporteurFicheRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/apporteurs/$apporteurId', component: ApporteurFichePage });
@@ -584,6 +587,7 @@ export const routeTree = rootRoute.addChildren([
     observabilityRoute,
     consoleContactsRoute,
     consoleVivierRoute,
+    consoleJournalRoute,
     apporteursRoute,
     apporteurFicheRoute,
     consoleArbitrageRoute,

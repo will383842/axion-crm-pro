@@ -4,6 +4,7 @@ use App\Models\User;
 use App\Models\Workspace;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
@@ -259,4 +260,51 @@ test('8 un compte sans contacts.view_pii ne voit pas le téléphone en clair (li
 
     paCompte($a, 'owner');
     expect($this->getJson("/api/v1/prospects-apporteurs/{$p}")->assertOk()->json('data.telephone'))->toBe('+33688888888');
+});
+
+test('12 deux corrections dans la même seconde : la seconde, avec le jeton périmé, est refusée (409)', function () {
+    $a = paEspace();
+    paCompte($a, 'owner');
+    [, $p] = paProspect($a);
+    // Horloge applicative figée : sans horloge précise côté base, les trois écritures portent la même valeur à la seconde.
+    Carbon::setTestNow('2026-06-01 10:00:00');
+    try {
+        $this->putJson("/api/v1/prospects-apporteurs/{$p}", ['nom' => 'Zéro'])->assertOk();
+        $vue = $this->getJson("/api/v1/prospects-apporteurs/{$p}")->assertOk()->json('data.updated_at');
+        $this->putJson("/api/v1/prospects-apporteurs/{$p}", ['nom' => 'A', 'updated_at' => $vue])->assertOk();
+        $this->putJson("/api/v1/prospects-apporteurs/{$p}", ['nom' => 'B', 'updated_at' => $vue])->assertStatus(409);
+    } finally {
+        Carbon::setTestNow();
+    }
+    expect(DB::table('commerciaux_collectes')->where('id', $p)->value('nom'))->toBe('A');
+});
+
+test('13 la recherche q ne révèle pas le téléphone à un compte sans contacts.view_pii', function () {
+    $a = paEspace();
+    paCompte($a, 'viewer');
+    paProspect($a, ['telephone' => '+33677777777', 'nom' => 'Agent Sept']);
+    expect($this->getJson('/api/v1/prospects-apporteurs?q=%2B33677777777')->assertOk()->json('total'))->toBe(0);
+    expect($this->getJson('/api/v1/prospects-apporteurs?q=Agent+Sept')->assertOk()->json('total'))->toBe(1);
+
+    paCompte($a, 'owner');
+    expect($this->getJson('/api/v1/prospects-apporteurs?q=%2B33677777777')->assertOk()->json('total'))->toBe(1);
+});
+
+test('14 compte avec data.export et companies.update mais sans contacts.view_pii : ni export, ni update, ni rattacher ne livrent le numéro', function () {
+    $a = paEspace();
+    $u = paCompte($a, 'viewer');
+    $u->givePermissionTo(['data.export', 'companies.update']);
+    $u->forgetCachedPermissions();
+    expect($u->fresh()->can('contacts.view_pii'))->toBeFalse();
+    [, $p] = paProspect($a, ['telephone' => '+33655555555']);
+    [, $autre] = paProspect($a, ['telephone' => '+33644444444']);
+
+    $csv = $this->get('/api/v1/prospects-apporteurs/export')->assertOk()->streamedContent();
+    expect($csv)->toContain('Agent Test')->not->toContain('+33655555555')->not->toContain('+33644444444');
+
+    $rep = $this->putJson("/api/v1/prospects-apporteurs/{$p}", ['nom' => 'Corrigé', 'telephone' => '+33633333333'])->assertOk()->getContent();
+    expect($rep)->toContain('Corrig\\u00e9')->not->toContain('+33633333333');
+
+    $rep = $this->postJson("/api/v1/prospects-apporteurs/{$autre}/rattacher", ['vers' => $p])->assertOk()->getContent();
+    expect($rep)->not->toContain('+33633333333');
 });

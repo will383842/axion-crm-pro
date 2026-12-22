@@ -45,7 +45,7 @@ class ProspectsApporteursController extends ApiController
         }
         if (is_string($mot = $r->query('q')) && trim($mot) !== '') {
             $motif = '%' . addcslashes(mb_substr(trim($mot), 0, 100), '\\%_') . '%';
-            $q->where(fn ($w) => $w->where('nom', 'ilike', $motif)->orWhere('telephone', 'ilike', $motif)->orWhere('url', 'ilike', $motif));
+            $q->where(fn ($w) => $w->where('nom', 'ilike', $motif)->orWhere('url', 'ilike', $motif)->when(! MasquageCoordonnees::requis(), fn ($x) => $x->orWhere('telephone', 'ilike', $motif)));
         }
         $limite = max(1, min(self::LIMITE_MAX, (int) $r->query('limite', 50)));
         $page = max(1, (int) $r->query('page', 1));
@@ -98,10 +98,16 @@ class ProspectsApporteursController extends ApiController
         if (array_key_exists('region', $maj)) {
             $maj['region_methode'] = $maj['region'] === null ? null : 'manuelle';
         }
-        $maj['modifie_le'] = now();
+        // Horloge précise (microsecondes, avance à chaque écriture) : `now()` du query builder est tronqué à la seconde.
+        $maj['modifie_le'] = DB::raw('clock_timestamp()');
 
         try {
             return DB::transaction(function () use ($espace, $prospect, $maj, $r) {
+                // Contrôle du jeton refait DANS la transaction, sur la ligne verrouillée : deux PUT concurrents ne passent pas ensemble.
+                $verrouillee = DB::table('commerciaux_collectes')->where('workspace_id', $espace)->where('id', $prospect)
+                    ->whereNull('fusionnee_dans')->whereNull('oppose_le')->whereNull('efface_le')->lockForUpdate()->first(self::COLONNES);
+                abort_if($verrouillee === null, 404);
+                $this->refuserSiVersionPerimee($r, (new class extends Model {})->setRawAttributes((array) $verrouillee));
                 DB::table('commerciaux_collectes')->where('workspace_id', $espace)->where('id', $prospect)->update($maj);
                 $this->journal($espace, $r, 'PROSPECT_APPORTEUR_CORRIGE', $prospect, array_keys($maj));
 
@@ -185,7 +191,7 @@ class ProspectsApporteursController extends ApiController
                 );
             }
             DB::table('commerciaux_collectes')->where('workspace_id', $espace)->where('id', $prospect)
-                ->update(['fusionnee_dans' => $vers, 'modifie_le' => now()]);
+                ->update(['fusionnee_dans' => $vers, 'modifie_le' => DB::raw('clock_timestamp()')]);
             $this->journal($espace, $r, 'PROSPECT_APPORTEUR_RATTACHE', $prospect, ['vers' => $vers]);
 
             return response()->json(['data' => $this->masque($this->ficheOu404($espace, $vers))]);

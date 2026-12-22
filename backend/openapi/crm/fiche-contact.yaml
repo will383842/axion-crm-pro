@@ -95,6 +95,30 @@ paths:
         '410': { description: "Personne effacée (seulement si le texte demandé est bien le sien ; sinon 404) ou texte vide." }
         '429': { description: Limiteur `fiche-texte`. }
         '503': { description: Journal indisponible ; aucun texte rendu. }
+  /persons/{personKey}/canaux:
+    get:
+      operationId: canauxContact
+      summary: Coordonnées et opposition par canal
+      description: Permission `companies.view`. Valeurs masquées sans `contacts.view_pii`. `appel` et `sms` partagent le registre téléphone ; `inconnu` vaut opposé.
+      parameters:
+        - { name: personKey, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f]{64}$' } }
+      responses:
+        '200': { description: "`{canaux: [{canal, valeur, etat (ouvert|oppose|inconnu), motifs[], ecartable (email|telephone|null)}], generique: {valeur, dernier_recours}|null}`" }
+        '403': { description: Permission absente. }
+        '404': { description: Clé de personne invalide. }
+  /persons/{personKey}/canaux/{cible}/ecarter:
+    post:
+      operationId: ecarterCanal
+      summary: Mettre à l'écart l'e-mail ou le téléphone (appel et SMS ensemble)
+      description: Permission `workspaces.manage`. Ajout seul au registre d'opposition ; aucune levée par l'API. L'e-mail prévient le site, le téléphone non.
+      parameters:
+        - { name: personKey, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f]{64}$' } }
+        - { name: cible, in: path, required: true, schema: { type: string, enum: [email, telephone] } }
+      responses:
+        '201': { description: "`{cible, canaux, etat: oppose}`" }
+        '403': { description: Permission absente. }
+        '409': { description: Déjà opposé. }
+        '422': { description: "Cible non prise en charge (`sms` seul, `appel` seul, `lettre`) ou aucune coordonnée." }
 components:
   schemas:
     EntreeChronologie:

@@ -20,12 +20,12 @@ beforeEach(function () {
 /** 4 fiches de l'espace : 1 opposée (adresse générique), 1 en corbeille, 2 propres. */
 function ctaFiches(string $ws): void
 {
-    $base = ['workspace_id' => $ws, 'denomination' => 'Société fictive'];
+    $base = ['workspace_id' => $ws, 'denomination' => 'Société fictive', 'deleted_at' => null]; // mêmes colonnes partout : un insert groupé l'exige
     DB::table('companies')->insert([
         $base + ['siren' => '600000001', 'email_generic' => 'opposee@cta.example.test'],
         $base + ['siren' => '600000002', 'email_generic' => 'propre1@cta.example.test'],
         $base + ['siren' => '600000003', 'email_generic' => 'propre2@cta.example.test'],
-        $base + ['siren' => '600000004', 'email_generic' => 'corbeille@cta.example.test', 'deleted_at' => now()],
+        array_merge($base, ['siren' => '600000004', 'email_generic' => 'corbeille@cta.example.test', 'deleted_at' => now()]),
     ]);
     (new RegistreOppositionManuel)->inscrire($ws, 'adresse', 'opposee@cta.example.test', 'test', 'test');
 }

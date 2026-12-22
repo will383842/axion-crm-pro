@@ -16,7 +16,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Drawer, GlobalSearch, Modal } from '@/components/ui';
-import { Sidebar } from '@/components/layout/Sidebar';
+import { MenuLateral } from '@/components/layout/MenuDeuxNiveaux';
 import { Header } from '@/components/layout/Header';
 import { libelleDeChemin } from '@/components/layout/AutoBreadcrumbs';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
@@ -31,8 +31,6 @@ import { BandeauEnvoisArretes, montrerToutArreter } from '@/features/socle/ToutA
 interface MeResponse {
   user: { id: string; current_workspace_id: string | null };
 }
-
-const SIDEBAR_COLLAPSED_KEY = 'axion-crm:sidebar:collapsed';
 
 export function RootLayout() {
   const { data: me } = useQuery<MeResponse>({
@@ -49,28 +47,6 @@ export function RootLayout() {
     const cleanup = subscribeWorkspaceNotifications(me.user.current_workspace_id);
     return cleanup;
   }, [me?.user?.current_workspace_id]);
-
-  // Sidebar collapsed state — persisté en localStorage
-  const [collapsed, setCollapsed] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    try {
-      return window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
-
-  const toggleCollapsed = () => {
-    setCollapsed((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? '1' : '0');
-      } catch {
-        /* ignore */
-      }
-      return next;
-    });
-  };
 
   // Mobile drawer state
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -159,7 +135,7 @@ export function RootLayout() {
 
       {/* Desktop sidebar */}
       <div className="sticky top-0 hidden h-screen lg:flex">
-        <Sidebar collapsed={collapsed} onToggleCollapse={toggleCollapsed} />
+        <MenuLateral />
       </div>
 
       {/* Mobile sidebar Drawer */}
@@ -174,7 +150,7 @@ export function RootLayout() {
           {/* D30-005 — `pleineLargeur` : dans le tiroir, la barre suit la
               largeur du panneau. Ses 260 px fixes laissaient 115 px de bande
               morte sur un téléphone de 375 px. */}
-          <Sidebar collapsed={false} onToggleCollapse={() => setMobileSidebarOpen(false)} pleineLargeur />
+          <MenuLateral />
         </div>
       </Drawer>
 

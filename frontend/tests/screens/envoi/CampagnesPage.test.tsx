@@ -37,7 +37,8 @@ describe('CampagnesPage — liste', () => {
     expect(await ligne(/Organisateurs Rhône-Alpes/)).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /En cours\s*2/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /Brouillons\s*2/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Nouvelle campagne' })).toBeInTheDocument();
+    // CRM2-01 : la création de campagne n'a qu'une porte, l'en-tête de l'application.
+    expect(screen.queryByRole('button', { name: 'Nouvelle campagne' })).not.toBeInTheDocument();
   });
 
   it('filtre par statut', async () => {

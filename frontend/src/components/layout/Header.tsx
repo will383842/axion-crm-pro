@@ -1,21 +1,23 @@
 /**
  * Header sticky — Axion CRM Pro 2026
  *
- * Layout : [hamburger mobile] Breadcrumbs | [Search desktop / IconButton mobile] [Bell] [UserMenu]
+ * Layout : [hamburger mobile] Titre de la page | [Search] [Bell] [UserMenu] [Nouvelle campagne]
+ *
+ * CRM2-01 — en-tête minimal : le titre de la page à gauche, et à droite UN SEUL bouton « Nouvelle campagne »,
+ * la seule porte de création de campagne de l'interface. « Tout arrêter » et le feu des envois vivent
+ * désormais dans le panneau E-mails du menu.
  *
  * Important :
  *  - `data-tour="global-search"` préservé (onboarding Joyride).
  *  - GlobalSearch réutilisé tel quel. Plus de sélecteur de thème (lot 2 UX).
  */
-import { Menu, Search as SearchIcon } from 'lucide-react';
+import { Link, useRouterState } from '@tanstack/react-router';
+import { Menu, Plus, Search as SearchIcon } from 'lucide-react';
 import { GlobalSearch, IconButton } from '@/components/ui';
-import { AutoBreadcrumbs } from './AutoBreadcrumbs';
+import { libelleDeChemin } from './AutoBreadcrumbs';
 import { NotificationsBell } from './NotificationsBell';
 import { UserMenu } from './UserMenu';
-import { useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { useProduitsVisibles } from '@/features/socle/produits/useProduits';
-import { FeuDesEnvois } from '@/features/socle/EtatEnvois';
-import { ToutArreter, montrerToutArreter } from '@/features/socle/ToutArreter';
 
 export interface HeaderProps {
   onOpenMobileSidebar: () => void;
@@ -23,12 +25,8 @@ export interface HeaderProps {
 }
 
 export function Header({ onOpenMobileSidebar, onOpenMobileSearch }: HeaderProps) {
-  // DM0-COQ — sans Envoi (production d'Axion aujourd'hui), rien de ce qui suit
-  // n'est rendu : l'en-tête est EXACTEMENT celui d'avant (empreinte HTML
-  // gardée par `tests/components/routes-envoi-gardees.test.tsx`).
-  const produit = useProduitCourant();
   const visibles = useProduitsVisibles();
-  const arret = montrerToutArreter(produit, visibles.envoi);
+  const titre = libelleDeChemin(useRouterState({ select: (s) => s.location.pathname }));
   return (
     <header
       // Bleu profond, comme la barre latérale : navigation et repères se lisent
@@ -52,10 +50,10 @@ export function Header({ onOpenMobileSidebar, onOpenMobileSearch }: HeaderProps)
         <span>Menu</span>
       </button>
 
-      {/* Breadcrumbs auto */}
-      <div className="min-w-0 flex-1 truncate">
-        <AutoBreadcrumbs />
-      </div>
+      {/* Titre de la page courante (le fil d'Ariane complet n'est plus affiché ici). */}
+      <p data-titre-page className="min-w-0 flex-1 truncate text-sm font-semibold text-white">
+        {titre}
+      </p>
 
       {/* Recherche desktop */}
       <div data-tour="global-search" className="hidden flex-1 max-w-md md:block">
@@ -83,13 +81,6 @@ export function Header({ onOpenMobileSidebar, onOpenMobileSearch }: HeaderProps)
         non-lues, etats d'echec, aveu sur le marquage non implemente) vit
         desormais dans `NotificationsBell`.
       */}
-      {arret ? (
-        <>
-          <FeuDesEnvois />
-          <ToutArreter />
-        </>
-      ) : null}
-
       <NotificationsBell />
 
       {/* Lot 2 UX — le sélecteur clair/sombre est RETIRÉ : pas de mode sombre
@@ -97,6 +88,17 @@ export function Header({ onOpenMobileSidebar, onOpenMobileSearch }: HeaderProps)
 
       {/* User menu */}
       <UserMenu />
+
+      {/* Seule porte de création de campagne (la route n'existe que si l'espace Envoi est visible). */}
+      {visibles.envoi ? (
+        <Link
+          to="/envoi/campagnes/nouvelle"
+          className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg bg-brand-600 px-3 text-sm font-semibold text-white transition hover:bg-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+        >
+          <Plus className="h-4 w-4" aria-hidden />
+          Nouvelle campagne
+        </Link>
+      ) : null}
     </header>
   );
 }

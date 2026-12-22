@@ -1,0 +1,53 @@
+<?php
+
+// V1-45 — lecture du JSON privé de recettes : données INVENTÉES (exemple.test), aucun réseau, aucune base.
+
+use App\Crm\Collecte\Recette\LecteurRecettesPrivees;
+use Tests\TestCase;
+
+function fichierPrive(array $contenu): string
+{
+    $f = tempnam(sys_get_temp_dir(), 'rp');
+    file_put_contents($f, json_encode($contenu));
+
+    return $f;
+}
+
+function entreeInventee(array $surcharge = []): array
+{
+    return array_replace_recursive(json_decode((string) file_get_contents(base_path('../docs/collecte/recettes-privees.exemple.json')), true)['sites'][0], $surcharge);
+}
+
+test('l\'exemple du dépôt est lu et valide', function () {
+    $l = new LecteurRecettesPrivees;
+    $e = $l->lire(base_path('../docs/collecte/recettes-privees.exemple.json'));
+    expect($e)->toHaveCount(1)->and($l->erreurs($e[0]))->toBe([]);
+});
+
+test('format global faux, fichier absent ou trop gros → exception', function () {
+    $l = new LecteurRecettesPrivees;
+    expect(fn () => $l->lire('/nulle/part.json'))->toThrow(InvalidArgumentException::class);
+    expect(fn () => $l->lire(fichierPrive(['format' => 'autre', 'sites' => []])))->toThrow(InvalidArgumentException::class);
+    expect(fn () => $l->lire(fichierPrive(['format' => 'recettes-privees.v1', 'sites' => 'x'])))->toThrow(InvalidArgumentException::class);
+    expect(fn () => $l->lire(fichierPrive(['format' => 'recettes-privees.v1', 'sites' => array_fill(0, 201, [])])))->toThrow(InvalidArgumentException::class);
+});
+
+test('une entrée fausse est signalée sans bloquer les autres', function () {
+    $l = new LecteurRecettesPrivees;
+    $mauvaise = entreeInventee(['domaine' => 'autre.test']); // recette.site ≠ domaine
+    $f = fichierPrive(['format' => 'recettes-privees.v1', 'sites' => [entreeInventee(), $mauvaise, ['domaine' => 5]]]);
+    $e = $l->lire($f);
+    expect($e)->toHaveCount(3)
+        ->and($l->erreurs($e[0]))->toBe([])
+        ->and($l->erreurs($e[1]))->not->toBe([])
+        ->and($l->erreurs($e[2]))->toBe(['recette : objet JSON attendu']);
+});
+
+test('l\'import à blanc n\'écrit rien et n\'essaie pas le clic', function () {
+    $nav = entreeInventee(['recette' => ['moteur' => 'navigateur', 'fiche' => ['etapes' => [['action' => 'cliquer', 'selecteur' => 'button.voir', 'si_present' => true]]]], 'clic_autorise' => true]);
+    $f = fichierPrive(['format' => 'recettes-privees.v1', 'sites' => [entreeInventee(), $nav]]);
+    $this->artisan('crm:collecte:recettes-importer', ['chemin' => $f, '--sans-reseau' => true])
+        ->expectsOutputToContain('ESSAI À BLANC')
+        ->expectsOutputToContain('clic en attente de l\'exécuteur (V2-17d)')
+        ->assertExitCode(0);
+})->uses(TestCase::class);

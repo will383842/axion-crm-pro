@@ -1,0 +1,20 @@
+{
+  "format": "recettes-privees.v1",
+  "sites": [
+    {
+      "domaine": "exemple.test",
+      "clic_autorise": false,
+      "recette": {
+        "format": "recette.v2",
+        "site": "exemple.test",
+        "moteur": "http",
+        "decouverte": { "mode": "sitemap", "depart": "https://exemple.test/sitemap.xml", "filtre_url": "^/conseiller/[a-z0-9-]+$" },
+        "fiche": { "champs": {
+          "nom": [{ "jsonld": "familyName" }, { "css": "h1 .nom" }],
+          "telephone": [{ "attr": "a[href^='tel:']@href" }]
+        } },
+        "controle": { "champs_attendus": ["nom", "telephone"], "seuil_casse_pct": 50 }
+      }
+    }
+  ]
+}

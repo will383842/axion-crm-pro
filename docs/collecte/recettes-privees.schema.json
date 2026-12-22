@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "recettes-privees.v1 (fichier PRIVE, hors depot)",
+  "type": "object",
+  "required": ["format", "sites"],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": "recettes-privees.v1" },
+    "sites": {
+      "type": "array", "maxItems": 200,
+      "items": {
+        "type": "object",
+        "required": ["domaine", "recette"],
+        "additionalProperties": false,
+        "properties": {
+          "domaine": { "type": "string", "description": "Domaine du site, celui enregistre dans collecte_sites ; doit etre egal a recette.site." },
+          "clic_autorise": { "type": "boolean", "default": false, "description": "Le site autorise des etapes de clic (moteur navigateur) ; attend l'executeur V2-17d." },
+          "recette": { "type": "object", "description": "Definition recette.v2, controlee par ValidateurRecette (V1-36)." }
+        }
+      }
+    }
+  },
+  "x-usage": "php artisan crm:collecte:recettes-importer /chemin/prive.json [--sans-reseau] [--appliquer --espace=UUID]. Sans --appliquer : essai a blanc, rien n'est ecrit. Ne jamais versionner le fichier reel (dossier _PRIVE/ ignore par git)."
+}

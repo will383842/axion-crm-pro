@@ -19,7 +19,7 @@ const ecran = () => renderScreen(<ProspectFichePage />, {
 const lire = http.get(apiUrl(`/prospects-apporteurs/${ID}`), () => HttpResponse.json({ data: fiche }));
 
 describe('ProspectFichePage', () => {
-  it('envoie updated_at au PUT, ne vide jamais le téléphone, affiche le conflit 409', async () => {
+  it('le PUT porte updated_at, ne vide jamais le téléphone, affiche le conflit 409', async () => {
     const corps: Record<string, unknown>[] = [];
     server.use(lire, http.put(apiUrl(`/prospects-apporteurs/${ID}`), async ({ request }) => {
       corps.push((await request.json()) as Record<string, unknown>);

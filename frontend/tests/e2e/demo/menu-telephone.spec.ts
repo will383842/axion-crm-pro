@@ -18,7 +18,9 @@ test.describe('V1-29 — menu du téléphone', () => {
     const tiroir = page.getByRole('dialog');
     await expect(tiroir.getByRole('heading', { name: 'Menu', exact: true })).toBeVisible();
 
+    // Menu à deux niveaux (CRM2-01) : les entrées sont dans le panneau de la rubrique, qu'on ouvre d'abord.
     // Les droits arrivent de /auth/me : tant qu'ils manquent, le menu n'affiche que l'essentiel.
+    await tiroir.getByRole('button', { name: 'Ma base', exact: true }).click();
     await expect(tiroir.getByRole('link', { name: 'Entreprises', exact: true })).toBeVisible();
     const liens = tiroir.locator('nav a:visible');
     const n = await liens.count();

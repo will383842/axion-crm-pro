@@ -32,10 +32,12 @@ final class ControleurDns
         // DKIM
         // v=DKIM1 est facultatif (RFC 6376) : on retient tout TXT qui porte une étiquette p=.
         $dkim = [];
+        $dkimLu = null;
         foreach ($this->dns->txt($c->selecteur . '._domainkey.' . $c->domaine) as $t) {
             $e = $this->etiquettes($t);
             if (isset($e['p']) || stripos(trim($t), 'v=DKIM1') === 0) {
                 $dkim = $e;
+                $dkimLu = $t;
                 break;
             }
         }
@@ -82,7 +84,8 @@ final class ControleurDns
             $lookupsRebond = 0;
             $motsRebond = $this->mecanismesSpf($spfRebond[0], $lookupsRebond, 0, [$nomRebond => true]);
         }
-        $r['bounce_mx_present'] = $ok($this->dns->mx($nomRebond) !== []);
+        $mxRebond = array_map('strval', $this->dns->mx($nomRebond));
+        $r['bounce_mx_present'] = $ok($mxRebond !== []);
         $r['bounce_spf_autorise_ip'] = $ok($this->spfAutorise($motsRebond, $c->ip));
 
         $points = [];
@@ -90,7 +93,11 @@ final class ControleurDns
             $points[] = new PointControle($code, $r[$code]);
         }
 
-        return new RapportControle($c->domaine, $points);
+        $lues = array_filter([
+            'spf' => $spf[0] ?? null, 'dkim' => $dkimLu, 'dmarc' => $dm[0] ?? null, 'bounce_mx' => $mxRebond[0] ?? null,
+        ], fn ($v) => $v !== null);
+
+        return new RapportControle($c->domaine, $points, array_map('strval', $lues));
     }
 
     /** @return list<string> TXT commençant par $debut (insensible à la casse) */

@@ -50,8 +50,8 @@ vi.mock('@/components/layout/Header', () => ({
   ),
 }));
 
-vi.mock('@/components/layout/Sidebar', () => ({
-  Sidebar: ({ pleineLargeur = false }: { pleineLargeur?: boolean }) => (
+vi.mock('@/components/layout/MenuDeuxNiveaux', () => ({
+  MenuLateral: ({ pleineLargeur = false }: { pleineLargeur?: boolean }) => (
     <div data-testid="barre" data-pleine-largeur={String(pleineLargeur)} />
   ),
 }));
@@ -159,7 +159,7 @@ describe('D30-005 — le tiroir de navigation mobile', () => {
         'Elle retombe alors à `w-[260px]` dans un panneau plus large : mesure du ' +
         '2026-08-22, 115 px de bande morte sur un téléphone de 375 px, ni barre ' +
         'ni voile, où le tapotement ne fait rien. GESTE : repasser ' +
-        '`pleineLargeur` au `<Sidebar>` du `<Drawer>` de ' +
+        '`pleineLargeur` au `<MenuLateral>` du `<Drawer>` de ' +
         '`src/app/RootLayout.tsx`.',
     ).toBe(true);
   });

@@ -104,7 +104,7 @@ final class LectureRegistre
     public function dejaRecu(string $ws, string $personne, string $empreinteMessage): bool
     {
         // Fermé par défaut : une empreinte vide ou mal formée ne correspondrait à rien et laisserait partir un doublon.
-        if (preg_match('/\A[0-9a-f]{64}\z/i', $empreinteMessage) !== 1) {
+        if (preg_match('/\A[0-9a-f]{64}\z', $empreinteMessage) !== 1) {
             throw EnvoiRefuse::empreinteInvalide();
         }
         $emp = EmpreinteRegistre::calculer($ws, $personne);

@@ -102,7 +102,7 @@ test('garde fermée : une empreinte vide ou mal formée est refusée, jamais aut
     } catch (EnvoiRefuse $e) {
         expect($e->estAttente())->toBeFalse()->and($e->estOpposition())->toBeFalse()->and($e->getCode())->toBe(EnvoiRefuse::EMPREINTE_INVALIDE);
     }
-})->with(['vide' => [''], 'courte' => ['abc123'], 'non hexadécimale' => [str_repeat('z', 64)], 'trop longue' => [str_repeat('a', 65)]]);
+})->with(['vide' => [''], 'courte' => ['abc123'], 'non hexadécimale' => [str_repeat('z', 64)], 'trop longue' => [str_repeat('a', 65)], 'majuscules' => [strtoupper(hash('sha256', 'm1'))]]);
 
 test('LectureRegistre::dejaRecu refuse aussi une empreinte invalide (fermé par défaut)', function () {
     expect(fn () => app(LectureRegistre::class)->dejaRecu($this->ws->id, GD_PERSONNE, ''))->toThrow(EnvoiRefuse::class);

@@ -9,6 +9,7 @@ function fichierPrive(array $contenu): string
 {
     $f = tempnam(sys_get_temp_dir(), 'rp');
     file_put_contents($f, json_encode($contenu));
+    $GLOBALS['fichiersPrivesTest'][] = $f;
 
     return $f;
 }
@@ -17,6 +18,13 @@ function entreeInventee(array $surcharge = []): array
 {
     return array_replace_recursive(json_decode((string) file_get_contents(base_path('../docs/collecte/recettes-privees.exemple.json')), true)['sites'][0], $surcharge);
 }
+
+afterEach(function () {
+    foreach ($GLOBALS['fichiersPrivesTest'] ?? [] as $f) {
+        @unlink($f);
+    }
+    $GLOBALS['fichiersPrivesTest'] = [];
+});
 
 test('l\'exemple du dépôt est lu et valide', function () {
     $l = new LecteurRecettesPrivees;
@@ -51,3 +59,12 @@ test('l\'import à blanc n\'écrit rien et n\'essaie pas le clic', function () {
         ->expectsOutputToContain('clic en attente de l\'exécuteur (V2-17d)')
         ->assertExitCode(0);
 })->uses(TestCase::class);
+
+test('l\'affichage des erreurs ne recopie ni clé inconnue ni texte cité', function () {
+    $l = new LecteurRecettesPrivees;
+    $e = entreeInventee();
+    $e['recette']['CLE_SECRETE_XYZ'] = 1;
+    $e['recette']['fiche']['champs']['CHAMP_SECRET_XYZ'] = [['css' => 'h1']];
+    $texte = implode("\n", $l->erreursAffichables($e));
+    expect($texte)->not->toBe('')->and($texte)->not->toContain('SECRET_XYZ');
+});

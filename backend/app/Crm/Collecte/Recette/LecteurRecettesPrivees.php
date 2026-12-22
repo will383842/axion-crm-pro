@@ -54,7 +54,7 @@ final class LecteurRecettesPrivees
     /**
      * Erreurs de validation d'une entrée (liste vide = valide). Le domaine qui fait foi est celui de l'entrée.
      *
-     * @param  array{domaine: string, clic_autorise: bool, recette: array<string, mixed>}  $entree
+     * @param  array{domaine: string, clic_autorise: bool, recette: array<array-key, mixed>}  $entree
      * @return list<string> « chemin : message »
      */
     public function erreurs(array $entree): array
@@ -65,6 +65,30 @@ final class LecteurRecettesPrivees
         $res = [];
         foreach ((new ValidateurRecette)->valider($entree['recette'], $entree['domaine'], $entree['clic_autorise']) as $e) {
             $res[] = ($e['chemin'] === '' ? 'recette' : $e['chemin']) . ' : ' . $e['message'];
+        }
+
+        return $res;
+    }
+
+    /**
+     * Les erreurs pour l'AFFICHAGE : jamais le nom d'une clé inconnue ni le texte cité entre guillemets (ils viennent du fichier privé).
+     *
+     * @param  array{domaine: string, clic_autorise: bool, recette: array<array-key, mixed>}  $entree
+     * @return list<string>
+     */
+    public function erreursAffichables(array $entree): array
+    {
+        if ($entree['recette'] === [] || array_is_list($entree['recette'])) {
+            return ['recette : objet JSON attendu'];
+        }
+        $res = [];
+        foreach ((new ValidateurRecette)->valider($entree['recette'], $entree['domaine'], $entree['clic_autorise']) as $e) {
+            $chemin = (string) $e['chemin'];
+            if (in_array($e['code'], ['cle_inconnue', 'champ_inconnu'], true)) {
+                $chemin = ($p = strrpos($chemin, '.')) === false ? '…' : substr($chemin, 0, $p) . '.…';
+            }
+            $message = (string) preg_replace('/«[^»]*»/u', '« … »', (string) $e['message']);
+            $res[] = ($chemin === '' ? 'recette' : $chemin) . ' : ' . $message;
         }
 
         return $res;

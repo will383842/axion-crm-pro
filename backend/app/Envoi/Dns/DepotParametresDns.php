@@ -80,6 +80,10 @@ final class DepotParametresDns
             $plusAncien = $plusAncien === null || $d < $plusAncien ? $d : $plusAncien;
         }
 
+        if ($plusAncien === null) {
+            return null;
+        }
+
         return ['points' => array_map('strval', $tous), 'controle_le' => $plusAncien, 'roles' => $lignes->count()];
     }
 }

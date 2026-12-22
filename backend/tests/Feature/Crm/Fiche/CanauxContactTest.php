@@ -5,6 +5,7 @@
  */
 
 use App\Crm\Collecte\OppositionParCanal;
+use App\Crm\Rgpd\SiteGdprService;
 use App\Envoi\Gardes\DemandeEnvoi;
 use App\Envoi\Gardes\EnvoiAutorise;
 use App\Models\User;
@@ -100,6 +101,47 @@ test('art. 21 : tous les canaux opposés', function () {
     app(OppositionParCanal::class)->inscrireTelephone($this->ws, F5_TEL, 'test', 'zz');
     $c = f5Canaux($this);
     expect($c['email']['motifs'])->toContain('art21')->and($c['appel']['etat'])->toBe('oppose');
+});
+
+test('effacement (univers seuls, sans portée lettre ni reseau) et art. 21 : lettre et reseau opposés aussi', function (string $cas) {
+    if ($cas === 'art21') {
+        f5Opt('business', 'gdpr_art21');
+    } else {
+        config(['crm.ingest.business_workspace' => F::slug($this->ws)]);
+        app(SiteGdprService::class)->erase($this->cle, F5_MAIL);
+        expect(DB::table('opt_out')->whereIn('scope', ['lettre', 'reseau'])->count())->toBe(0);
+    }
+    foreach (f5Canaux($this) as $canal) {
+        expect($canal['etat'])->toBe('oppose')->and($canal['motifs'])->toContain('art21');
+    }
+})->with(['art21', 'effacement']);
+
+test('corbeille : coordonnée jamais affichée, mais opposition gardée et mise à l\'écart complète', function () {
+    $ancien = 'ancienne@societe-b.example.test';
+    $retiree = F::fiche($this->ws, 'ZZ Entreprise B', ['email_generic' => 'contact@societe-b.example.test', 'deleted_at' => now()]);
+    DB::table('contacts')->where('id', $this->contact)->update(['email' => $ancien, 'phone' => '+33100000043', 'company_id' => $retiree, 'deleted_at' => now()]);
+    $lire = fn () => $this->getJson("/api/v1/crm/persons/{$this->cle}/canaux")->assertOk();
+
+    // Tout est à la corbeille : rien à afficher, le geste reste possible.
+    expect($lire()->getContent())->not->toContain('societe-b')->not->toContain('+33100000043')->and($lire()->json('generique'))->toBeNull();
+    expect(f5Canaux($this)['email'])->toMatchArray(['valeur' => null, 'etat' => 'ouvert', 'ecartable' => 'email']);
+
+    // Un contact vivant de la même personne, rattaché à une entreprise à la corbeille : son adresse seule s'affiche.
+    F::contact($this->ws, $retiree, 'Zoe', 'Martin-Bis', ['person_key' => $this->cle, 'email' => F5_MAIL, 'phone' => F5_TEL]);
+    expect(f5Canaux($this)['email']['valeur'])->toBe(F5_MAIL)->and(f5Canaux($this)['appel']['valeur'])->toBe(F5_TEL)
+        ->and($lire()->getContent())->not->toContain('societe-b');
+
+    // L'écart couvre aussi l'adresse du contact à la corbeille.
+    $this->postJson("/api/v1/crm/persons/{$this->cle}/canaux/email/ecarter")->assertCreated();
+    expect(DB::table('envoi_oppositions_registre')->where('portee', 'adresse')->pluck('empreinte')->sort()->values()->all())
+        ->toBe(collect([F5_MAIL, $ancien])->map(fn (string $m): string => ListeSuppression::empreinte($m))->sort()->values()->all());
+});
+
+test('corbeille : le STOP d\'une adresse supprimée vaut toujours pour la personne', function () {
+    DB::table('contacts')->where('id', $this->contact)->update(['deleted_at' => now()]);
+    F::contact($this->ws, $this->entreprise, 'Zoe', 'Martin-Bis', ['person_key' => $this->cle, 'email' => 'nouvelle@societe-a.example.test']);
+    f5Opt('business');
+    expect(f5Canaux($this)['email'])->toMatchArray(['valeur' => 'nouvelle@societe-a.example.test', 'etat' => 'oppose']);
 });
 
 test('erreur de lecture : inconnu, traité comme opposé', function () {

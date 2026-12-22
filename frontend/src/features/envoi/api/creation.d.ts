@@ -636,7 +636,7 @@ export interface components {
             ok: true;
         };
         /** @enum {string} */
-        TypeCible: "liste" | "audience" | "etiquette" | "carnet";
+        TypeCible: "liste" | "audience" | "etiquette" | "carnet" | "tous";
         VersionMessage: {
             corps: string;
             modifie_le: components["schemas"]["Horodatage"];

@@ -4,7 +4,7 @@
         migrate seed fresh db-rebuild-local db-rebuild-check \
         test test-backend test-frontend test-workers test-e2e \
         lint typecheck audit pentest dr-drill ign-import-2026 \
-        cache-clear queue-flush keys-rotate stop-all
+        cache-clear queue-flush keys-rotate stop-all essai-volume
 
 help: ## Affiche cette aide
 	@grep -E '^[a-zA-Z_-]+:.*?##' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2}'
@@ -166,6 +166,12 @@ pentest: ## OWASP self-check
 # ligne d'aide. Tant qu'il n'est pas fait, cette ligne annonce 24 h.
 dr-drill: ## DR drill (RPO réel ≤ 24 h — sauvegarde quotidienne —, RTO ≤ 4 h)
 	bash infra/scripts/dr-drill.sh
+
+# --- Essai de volume (LOCAL, base jetable, données fictives) ---------------
+# L'autorisation n'est JAMAIS posée dans ce fichier : l'exploitant l'exporte lui-même (voir load-tests/LOAD-TEST-RUNBOOK.md).
+essai-volume: ## Essai de volume local : 500 000 fiches FICTIVES puis mesures (base locale seulement)
+	cd backend && ENVOI_REEL_ACTIF=false php artisan crm:volume-fictif --fiches=500000 --espace=volume-fictif
+	cd backend && ENVOI_REEL_ACTIF=false php artisan crm:volume-mesurer --repetitions=20 --sortie=storage/app/volume-mesures.json
 
 # --- Imports + maintenance -------------------------------------------------
 ign-import-2026: ## Import IGN AdminExpress COG 2026

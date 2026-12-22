@@ -359,7 +359,7 @@ final class DepotCampagnes
             $cible = (array) $c['cible'];
             $json = json_encode($cible, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
             if (array_diff(array_keys($cible), ['type', 'reference', 'libelle']) !== [] || count($cible) !== 3
-                || ! in_array($cible['type'] ?? null, ['liste', 'audience', 'etiquette', 'carnet'], true)) {
+                || ! in_array($cible['type'] ?? null, ['liste', 'audience', 'etiquette', 'carnet', 'tous'], true)) {
                 throw CampagneRefusee::contenu('cible = type, reference, libelle seulement');
             }
             if (! is_string($cible['reference']) || ! is_string($cible['libelle']) || trim($cible['reference']) === '' || trim($cible['libelle']) === '') {

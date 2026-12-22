@@ -174,3 +174,19 @@ entretient la croyance qu'un banc de charge existe.
 La garde `backend/tests/Feature/Infra/BancDeChargeNeViseJamaisLaProductionTest.php`
 tient l'entre-deux : elle n'oblige personne à jouer le banc, mais elle interdit
 que ce mode d'emploi vise de nouveau la production ou nomme un compte humain.
+
+## Essai de volume (500 000 fiches fictives)
+
+Cet essai de volume est distinct du banc HTTP ci-dessus : il mesure la base, sur des données FICTIVES générées sur place
+(`.invalid`, SIREN invalides, aucun téléphone). Il ne vise jamais un serveur réel.
+
+- **En CI** : workflow `.github/workflows/essai-volume.yml` (hebdomadaire et `workflow_dispatch`, jamais sur
+  une PR). Base jetable du runner, ni secret, ni accès distant, ni environnement protégé. Le rapport
+  `volume-mesures.json` est conservé 30 jours en artefact.
+- **En local** : `make essai-volume`, sur une base locale jetable. L'autorisation n'est écrite dans aucun
+  fichier : l'exploitant exporte lui-même la variable `VOLUME_FICTIF_AUTORISE` (valeur 1) dans son shell.
+- **REFUS** : les commandes `crm:volume-fictif` et `crm:volume-mesurer` refusent si `APP_ENV=production`,
+  si `ENVOI_REEL_ACTIF=true`, si l'hôte de base sort de la liste fermée, sans l'autorisation, ou si la base
+  contient plus de 1 000 fiches hors de l'espace `volume-fictif`.
+- Le premier rapport est une mesure, pas un verdict : un dépassement de seuil ouvre une fiche de correction.
+- Garde : `backend/tests/Feature/Infra/EssaiVolumeNeViseJamaisLaProductionTest.php`.

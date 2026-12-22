@@ -128,7 +128,12 @@ test('2. fiche : présente (actif, retiré par la console), absente (mis à l’
     fgFin();
     DB::update("UPDATE contacts SET metadata = '{\"mis_a_l_ecart_le\":\"2026-11-01\"}'::jsonb WHERE id = ?", [$this->contactA]);
     fgRole($mode);
-    expect(fgTimeline($this, $this->cle))->not->toHaveKey('fiche');
+    // Lot 3 F7 (conception §2.1) : « mise à l'écart, jamais de disparition » — la fiche est RENDUE, avec `ecart`, et plus aucun droit d'écrire.
+    $r = fgTimeline($this, $this->cle);
+    expect($r['fiche']['contact_id'])->toBe($this->contactA)
+        ->and($r['fiche']['ecart']['le'])->toBe('2026-11-01')
+        ->and($r['fiche']['droit_ecrire']['verdict'])->toBe('non')
+        ->and($r['fiche']['etat_prospection'])->toBe('ecarte');
 })->with(['app', 'proprio']);
 
 test('2b. personne opposée : droit_ecrire « non / opposition »', function () {

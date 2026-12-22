@@ -6,9 +6,10 @@ use Illuminate\Support\Facades\DB;
 /**
  * Envoi M1 (PR-5) — registre des départs et anti-doublon. AJOUT SEUL.
  *  - `envoi_departs` : un départ par message ; UNIQUE (espace, clé de départ) ; index unique partiel (espace, destinataire, message)
- *    tant que l'issue n'est pas `abandonne`. UPDATE permis seulement en_cours → parti et en_cours → abandonne (motif exigé).
+ *    tant que l'issue n'est pas `abandonne`. UPDATE permis seulement en_cours → parti et en_cours → abandonne (motif exigé) ; `maj_le` est posé par le déclencheur.
  *  - `envoi_contenus_envoyes` : objet et texte TOUJOURS chiffrés (coffre de PR-4) ; seul `masque_le` peut être posé (NULL → date).
- *  - `envoi_registre_envois` : contrat PC 3 (+ `workspace_id`). Les identifiants de personne, entreprise, média, campagne… n'ont
+ *  - `envoi_registre_envois` : contrat PC 3 (+ `workspace_id`). UPDATE et DELETE refusés même au propriétaire ; `contenu_id` doit
+ *    appartenir au MÊME départ (clé étrangère composite `(workspace_id, depart_id, contenu_id)`). Les identifiants de personne, entreprise, média, campagne… n'ont
  *    volontairement pas de clé étrangère : le registre doit survivre à la suppression de ces fiches.
  * DELETE et TRUNCATE refusés sur les 3 tables ; droits par colonne ; RLS ENABLE + FORCE par espace.
  * down() inerte : aucun DROP. up() rejouable.
@@ -45,6 +46,7 @@ return new class extends Migration
                 texte_chiffre  TEXT        NOT NULL,
                 masque_le      TIMESTAMPTZ NULL,
                 CONSTRAINT envoi_contenus_envoyes_espace_id UNIQUE (workspace_id, id),
+                CONSTRAINT envoi_contenus_envoyes_espace_depart_id UNIQUE (workspace_id, depart_id, id),
                 CONSTRAINT envoi_contenus_envoyes_depart FOREIGN KEY (workspace_id, depart_id) REFERENCES envoi_departs (workspace_id, id)
             );
 
@@ -66,7 +68,7 @@ return new class extends Migration
                 inscription_id         UUID        NULL,
                 etape                  INTEGER     NULL,
                 CONSTRAINT envoi_registre_envois_depart FOREIGN KEY (workspace_id, depart_id) REFERENCES envoi_departs (workspace_id, id),
-                CONSTRAINT envoi_registre_envois_contenu FOREIGN KEY (workspace_id, contenu_id) REFERENCES envoi_contenus_envoyes (workspace_id, id)
+                CONSTRAINT envoi_registre_envois_contenu FOREIGN KEY (workspace_id, depart_id, contenu_id) REFERENCES envoi_contenus_envoyes (workspace_id, depart_id, id)
             );
             CREATE INDEX IF NOT EXISTS envoi_registre_envois_depart_idx ON envoi_registre_envois (workspace_id, depart_id);
             CREATE INDEX IF NOT EXISTS envoi_registre_envois_dest_idx ON envoi_registre_envois (workspace_id, empreinte_destinataire, parti_le);
@@ -78,6 +80,7 @@ return new class extends Migration
                        AND NEW.id = OLD.id AND NEW.workspace_id = OLD.workspace_id AND NEW.user_id = OLD.user_id
                        AND NEW.cle_depart = OLD.cle_depart AND NEW.empreinte_destinataire = OLD.empreinte_destinataire
                        AND NEW.empreinte_message = OLD.empreinte_message AND NEW.cree_le = OLD.cree_le THEN
+                        NEW.maj_le := now();
                         RETURN NEW;
                     END IF;
                     RAISE EXCEPTION 'envoi_departs : transition refusée (seuls en_cours vers parti ou abandonne sont permis)';
@@ -110,7 +113,7 @@ return new class extends Migration
         DB::unprepared(<<<'SQL'
             CREATE TRIGGER envoi_departs_garde BEFORE UPDATE OR DELETE ON envoi_departs FOR EACH ROW EXECUTE FUNCTION envoi_registre_garde();
             CREATE TRIGGER envoi_contenus_envoyes_garde BEFORE UPDATE OR DELETE ON envoi_contenus_envoyes FOR EACH ROW EXECUTE FUNCTION envoi_registre_garde();
-            CREATE TRIGGER envoi_registre_envois_garde BEFORE DELETE ON envoi_registre_envois FOR EACH ROW EXECUTE FUNCTION envoi_registre_garde();
+            CREATE TRIGGER envoi_registre_envois_garde BEFORE UPDATE OR DELETE ON envoi_registre_envois FOR EACH ROW EXECUTE FUNCTION envoi_registre_garde();
         SQL);
 
         $roleApplicatif = (string) config('database.connections.pgsql_app.username', 'axion_app');

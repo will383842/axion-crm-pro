@@ -144,23 +144,39 @@ test('isolement entre espaces et droits par colonne sous le rôle applicatif', f
     [$ws1, $u1] = srgEspace();
     [$ws2, $u2] = srgEspace();
     $d1 = srgDepart($ws1, $u1);
-    srgDepart($ws2, $u2);
+    $d2 = srgDepart($ws2, $u2);
     DB::table('envoi_contenus_envoyes')->insert(['workspace_id' => $ws1, 'depart_id' => $d1, 'objet_chiffre' => 'zz', 'texte_chiffre' => 'zz']);
+    DB::table('envoi_registre_envois')->insert(['workspace_id' => $ws1, 'depart_id' => $d1, 'empreinte_destinataire' => hash('sha256', 'd1'), 'origine' => 'individuel']);
+    DB::table('envoi_registre_envois')->insert(['workspace_id' => $ws2, 'depart_id' => $d2, 'empreinte_destinataire' => hash('sha256', 'd2'), 'origine' => 'individuel']);
 
     $vus = srgRoleApp(function () use ($ws1) {
         DB::statement("SELECT set_config('app.current_workspace_id', ?, true)", [$ws1]);
 
-        return [DB::table('envoi_departs')->count(), DB::table('envoi_contenus_envoyes')->count()];
+        return [DB::table('envoi_departs')->count(), DB::table('envoi_contenus_envoyes')->count(), DB::table('envoi_registre_envois')->count()];
     });
-    expect($vus)->toBe([1, 1]);
+    expect($vus)->toBe([1, 1, 1]);
     expect(srgRoleApp(function () {
         DB::statement("SELECT set_config('app.current_workspace_id', '', true)");
 
-        return DB::table('envoi_departs')->count();
-    }))->toBe(0);
+        return [DB::table('envoi_departs')->count(), DB::table('envoi_contenus_envoyes')->count(), DB::table('envoi_registre_envois')->count()];
+    }))->toBe([0, 0, 0]);
+
+    // INSERT vers un autre espace que celui de la session : refusé par WITH CHECK, sur les 3 tables.
+    $contenu2 = (string) Str::uuid();
+    $inserts = [
+        'envoi_departs' => ['id' => (string) Str::uuid(), 'workspace_id' => $ws2, 'user_id' => $u2, 'cle_depart' => 'x-' . $contenu2, 'empreinte_destinataire' => hash('sha256', 'x'), 'empreinte_message' => hash('sha256', 'y')],
+        'envoi_contenus_envoyes' => ['id' => $contenu2, 'workspace_id' => $ws2, 'depart_id' => $d2, 'objet_chiffre' => 'zz', 'texte_chiffre' => 'zz'],
+        'envoi_registre_envois' => ['id' => (string) Str::uuid(), 'workspace_id' => $ws2, 'depart_id' => $d2, 'empreinte_destinataire' => hash('sha256', 'z'), 'origine' => 'individuel'],
+    ];
+    foreach ($inserts as $table => $ligne) {
+        srgRefuse(fn () => srgRoleApp(function () use ($table, $ligne, $ws1) {
+            DB::statement("SELECT set_config('app.current_workspace_id', ?, true)", [$ws1]);
+            DB::table($table)->insert($ligne);
+        }), 'row-level security');
+    }
 
     foreach (['envoi_departs', 'envoi_contenus_envoyes', 'envoi_registre_envois'] as $t) {
-        expect(DB::selectOne('SELECT relrowsecurity AS a, relforcerowsecurity AS f FROM pg_class WHERE relname = ?', [$t]))->toHaveProperty('f', true);
+        expect(DB::selectOne('SELECT relrowsecurity AS a, relforcerowsecurity AS f FROM pg_class WHERE relname = ?', [$t]))->toHaveProperty('f', true)->toHaveProperty('a', true);
         $role = (string) config('database.connections.pgsql_app.username');
         expect(DB::selectOne("SELECT has_table_privilege(?, ?, 'DELETE') AS d", [$role, $t])->d)->toBeFalse();
     }
@@ -168,4 +184,43 @@ test('isolement entre espaces et droits par colonne sous le rôle applicatif', f
     expect(DB::selectOne("SELECT has_column_privilege(?, 'envoi_departs', 'cle_depart', 'UPDATE') AS u", [$role])->u)->toBeFalse()
         ->and(DB::selectOne("SELECT has_column_privilege(?, 'envoi_departs', 'issue', 'UPDATE') AS u", [$role])->u)->toBeTrue()
         ->and(DB::selectOne("SELECT has_table_privilege(?, 'envoi_registre_envois', 'UPDATE') AS u", [$role])->u)->toBeFalse();
+});
+
+test('le registre des envois est en ajout seul, y compris pour le propriétaire (UPDATE refusé)', function () {
+    [$ws, $user] = srgEspace();
+    $depart = srgDepart($ws, $user);
+    $id = (string) Str::uuid();
+    DB::table('envoi_registre_envois')->insert(['id' => $id, 'workspace_id' => $ws, 'depart_id' => $depart, 'empreinte_destinataire' => hash('sha256', 'd'), 'origine' => 'individuel']);
+    expect(DB::selectOne("SELECT pg_get_triggerdef(t.oid) AS d FROM pg_trigger t WHERE t.tgname = 'envoi_registre_envois_garde'")->d)->toContain('UPDATE');
+
+    srgRefuse(fn () => DB::table('envoi_registre_envois')->where('id', $id)->update(['origine' => 'presse']), 'ajout seul');
+    srgRefuse(fn () => DB::table('envoi_registre_envois')->where('id', $id)->update(['empreinte_destinataire' => hash('sha256', 'autre')]), 'ajout seul');
+    expect(DB::table('envoi_registre_envois')->where('id', $id)->value('origine'))->toBe('individuel');
+});
+
+test('un contenu ne peut être rattaché au registre que par le départ qui le porte (clé composite)', function () {
+    [$ws, $user] = srgEspace();
+    $a = srgDepart($ws, $user);
+    $b = srgDepart($ws, $user);
+    $contenuA = (string) Str::uuid();
+    DB::table('envoi_contenus_envoyes')->insert(['id' => $contenuA, 'workspace_id' => $ws, 'depart_id' => $a, 'objet_chiffre' => 'zz', 'texte_chiffre' => 'zz']);
+    $ligne = fn (string $depart, ?string $contenu) => ['id' => (string) Str::uuid(), 'workspace_id' => $ws, 'depart_id' => $depart, 'contenu_id' => $contenu, 'empreinte_destinataire' => hash('sha256', 'd'), 'origine' => 'campagne'];
+
+    srgRefuse(fn () => DB::table('envoi_registre_envois')->insert($ligne($b, $contenuA)), 'foreign key');
+    DB::table('envoi_registre_envois')->insert($ligne($a, $contenuA));
+    DB::table('envoi_registre_envois')->insert($ligne($b, null));
+    expect(DB::table('envoi_registre_envois')->count())->toBe(2);
+});
+
+test('maj_le est tenu par la base à chaque transition de envoi_departs', function () {
+    [$ws, $user] = srgEspace();
+    $a = srgDepart($ws, $user, ['cree_le' => '2020-01-01 00:00:00+00', 'maj_le' => '2020-01-01 00:00:00+00']);
+    $b = srgDepart($ws, $user, ['cree_le' => '2020-01-01 00:00:00+00', 'maj_le' => '2020-01-01 00:00:00+00']);
+    DB::table('envoi_departs')->where('id', $a)->update(['issue' => 'parti']);
+    DB::table('envoi_departs')->where('id', $b)->update(['issue' => 'abandonne', 'motif_abandon' => 'test', 'maj_le' => '2001-01-01 00:00:00+00']);
+
+    foreach ([$a, $b] as $id) {
+        $ligne = DB::selectOne('SELECT maj_le > cree_le AS apres, maj_le > now() - interval \'1 minute\' AS recent FROM envoi_departs WHERE id = ?', [$id]);
+        expect($ligne->apres)->toBeTrue()->and($ligne->recent)->toBeTrue();
+    }
 });

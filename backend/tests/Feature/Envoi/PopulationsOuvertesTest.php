@@ -1,10 +1,7 @@
 <?php
 
-use App\Envoi\Campagnes\Destinataire;
 use App\Envoi\Campagnes\DestinataireReseau;
 use App\Envoi\Campagnes\LotApporteurs;
-use App\Envoi\Campagnes\LotDestinataires;
-use App\Envoi\Campagnes\PopulationsDemandees;
 use App\Envoi\Campagnes\SelectionApporteurs;
 use App\Envoi\Campagnes\SelectionRefusee;
 use App\Support\ListeSuppression;
@@ -15,7 +12,7 @@ use Illuminate\Support\Str;
 use Tests\TestCase;
 
 /*
- * V2-36 — populations ouvertes (D6, K-quater) : « tous les contacts », « un segment », « tous les apporteurs », « tout le monde ».
+ * V2-36 — apporteurs au contrat (D6, K-quater, Q2) : « tous les apporteurs » ; les flux et « tout le monde » sont dans V2-36b.
  * Chaque destinataire part par SON flux et garde ses exclusions ; les prospects apporteurs collectés restent exclus (D9).
  * LECTURE SEULE, aucun envoi. Données fictives (*.example.test).
  */
@@ -27,33 +24,6 @@ function popEspace(string $slug = 'po'): string
     DB::table('workspaces')->insert(['id' => $id, 'name' => 'Po', 'slug' => $slug . '-' . substr($id, 0, 8), 'created_at' => now(), 'updated_at' => now()]);
 
     return $id;
-}
-
-function popFiche(string $ws, string $email, ?string $siren = null): int
-{
-    static $n = 0;
-    $n++;
-    $co = (int) DB::table('companies')->insertGetId(['workspace_id' => $ws, 'siren' => $siren ?? '55555555' . $n % 10, 'denomination' => 'Société fictive ' . $n]);
-
-    return (int) DB::table('contacts')->insertGetId(['workspace_id' => $ws, 'company_id' => $co, 'first_name' => 'Prenom', 'last_name' => 'Nom' . $n, 'email' => $email]);
-}
-
-/** Lot « prospection » bâti à la main (une ligne par fiche de l'espace) : cette PR ne dépend pas du type de cible « tous ». */
-function popLotTous(string $ws): LotDestinataires
-{
-    $lignes = DB::table('contacts')->where('workspace_id', $ws)->orderBy('id')->get(['id', 'company_id', 'email']);
-    $dests = $lignes->map(static fn (object $c): Destinataire => new Destinataire('entreprises', (int) $c->id, (int) $c->company_id, null, ListeSuppression::empreinte((string) $c->email)))->all();
-
-    return new LotDestinataires($dests, ['membres' => count($dests), 'retenus' => count($dests), 'doublon' => 0], null);
-}
-
-/** @return list<int> */
-function popContacts(LotDestinataires $l): array
-{
-    $ids = array_map(static fn (Destinataire $d): int => $d->contactId, $l->destinataires);
-    sort($ids);
-
-    return $ids;
 }
 
 function popTousPasOpposes(): Closure
@@ -169,31 +139,6 @@ test('V2-36 les prospects apporteurs collectés ne reçoivent pas la lettre du r
     $lot = popLotApporteurs($r, [$a => 'a@po-r5.example.test']);
 
     expect($lot->compteurs['membres'])->toBe(1)->and(count($lot->destinataires))->toBe(1);
-});
-
-/* ---- Flux et « tout le monde » ---- */
-
-test('V2-36 chaque population a SON flux ; inconnue = refus', function () {
-    expect(PopulationsDemandees::flux('tous_les_contacts'))->toBe(['prospection'])
-        ->and(PopulationsDemandees::flux('segment'))->toBe(['prospection'])
-        ->and(PopulationsDemandees::flux('tous_les_apporteurs'))->toBe(['reseau'])
-        ->and(PopulationsDemandees::flux('tout_le_monde'))->toBe(['prospection', 'reseau']);
-    expect(fn () => PopulationsDemandees::flux('prospects_apporteurs'))->toThrow(SelectionRefusee::class);
-});
-
-test('V2-36 « tout le monde » : une adresse d\'apporteur ne reçoit que la lettre réseau, comptée en doublon côté prospection', function () {
-    $ws = popEspace();
-    $r = popReseau();
-    $contactSeul = popFiche($ws, 'seul@po-r6.example.test');
-    popFiche($ws, 'apporteur@po-r6.example.test');
-    $a = popApporteur($r);
-
-    $prospection = popLotTous($ws);
-    $reseau = popLotApporteurs($r, [$a => 'Apporteur@po-r6.example.test']);
-    $net = PopulationsDemandees::sansDoublonInterFlux($prospection, $reseau);
-
-    expect(popContacts($net))->toBe([$contactSeul])->and($net->compteurs['doublon'])->toBe(1)->and($net->compteurs['retenus'])->toBe(1)
-        ->and(count($reseau->destinataires))->toBe(1);
 });
 
 /* ---- Correctifs de relecture (#952) ---- */

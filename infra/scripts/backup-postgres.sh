@@ -63,6 +63,10 @@ MIN_SIZE_BYTES=10000
 # L8-14 : `SAUVEGARDE_ESSAI_LOCAL=1` (essai de restauration en CI) saute SEULEMENT ces
 # deux contrôles d'envoi, puisque le script sortira avant tout envoi hors site.
 # Sans la variable, rien ne change.
+if [ "${SAUVEGARDE_ESSAI_LOCAL:-}" = "1" ] && { [ -z "${CI:-}" ] || [ -e /opt/axion-crm-pro/.env ]; }; then
+    echo "❌ SAUVEGARDE_ESSAI_LOCAL=1 refusé : réservé à la CI (CI absent ou /opt/axion-crm-pro/.env présent)." >&2
+    exit 1
+fi
 if [ "${SAUVEGARDE_ESSAI_LOCAL:-}" != "1" ]; then
     if [ -z "$SB_PASSWORD" ]; then
         echo "❌ SB_PASSWORD non défini (vérifie /opt/axion-crm-pro/.env)" >&2

@@ -102,3 +102,14 @@ test('L8-14 — le workflow n’a aucun secret, aucun hôte réel, une borne de 
     }
     expect($texte)->toContain('essai-restauration-ci.sh');
 });
+
+test('L8-14 — secret d’audit jetable avant migrate, chaîne non vide, partman comparé, option réservée à la CI', function () {
+    $wf = (string) file_get_contents(racineL814() . '/' . L814_WORKFLOW);
+    expect(strpos($wf, 'openssl rand -hex 32'))->toBeLessThan(strpos($wf, 'php artisan migrate'));
+    expect($wf)->toContain('GITHUB_ENV')->toContain('droits-role-applicatif.sql');
+
+    $essai = codeL814(L814_ESSAI);
+    expect($essai)->toContain('partman.part_config')->toContain('FROM audit_logs');
+
+    expect(codeL814(L814_SAUVEGARDE))->toContain('[ -z "${CI:-}" ]')->toContain('/opt/axion-crm-pro/.env');
+});

@@ -57,6 +57,12 @@ done
 log "  ✓ comptages égaux sur $NB tables"
 [ "$(sql "$BASE_RESTAUREE" "SELECT count(*) FROM contacts")" -gt 0 ] || { log "❌ contacts vide : la source n'a pas été remplie."; exit 2; }
 
+# pg_partman : la maintenance des partitions d'audit_logs en dépend après restauration.
+a=$(sql "$BASE_SOURCE" "SELECT count(*) FROM partman.part_config")
+b=$(sql "$BASE_RESTAUREE" "SELECT count(*) FROM partman.part_config")
+[ "$a" = "$b" ] || { log "❌ écart sur partman.part_config : source=$a restaurée=$b"; exit 4; }
+log "  ✓ partman.part_config égale ($a)"
+
 log "5/7 Le rôle applicatif lit contacts"
 docker exec "$PG_CONTENEUR" psql -U "$DB_USER" -d "$BASE_RESTAUREE" -v ON_ERROR_STOP=1 -q \
     -c "SET ROLE $DB_APP_USER; SELECT count(*) FROM contacts;" >/dev/null \
@@ -64,6 +70,9 @@ docker exec "$PG_CONTENEUR" psql -U "$DB_USER" -d "$BASE_RESTAUREE" -v ON_ERROR_
 log "  ✓ lecture permise"
 
 log "6/7 audit:verify-chain sur la base restaurée"
+: "${AUDIT_HASH_CHAIN_SECRET:?AUDIT_HASH_CHAIN_SECRET doit être défini (secret jetable du run)}"
+[ "$(sql "$BASE_RESTAUREE" "SELECT count(*) FROM audit_logs")" -gt 0 ] \
+    || { log "❌ audit_logs vide après restauration : la vérification ne prouverait rien."; exit 6; }
 (cd "$RACINE/backend" && DB_DATABASE="$BASE_RESTAUREE" php artisan audit:verify-chain) \
     || { log "❌ chaîne d'audit invalide après restauration."; exit 6; }
 

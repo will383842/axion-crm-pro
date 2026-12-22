@@ -9,6 +9,7 @@ on:
     paths:
       - 'infra/scripts/backup-postgres.sh'
       - 'infra/scripts/restore-postgres.sh'
+      - 'infra/scripts/droits-role-applicatif.sql'
       - 'infra/scripts/essai-restauration-ci.sh'
       - '.github/workflows/essai-restauration.yml'
 
@@ -84,8 +85,16 @@ jobs:
           VOLUME_FICTIF_AUTORISE: '1'
         run: |
           set -euo pipefail
+          # Secret jetable, propre à ce run, posé AVANT migrate : le même sert à écrire
+          # les lignes d'audit et à les vérifier. Ni secret du dépôt, ni valeur de dev.
+          SECRET="$(openssl rand -hex 32)"
+          echo "::add-mask::$SECRET"
+          echo "AUDIT_HASH_CHAIN_SECRET=$SECRET" >> "$GITHUB_ENV"
+          export AUDIT_HASH_CHAIN_SECRET="$SECRET"
           php artisan migrate --force
           php artisan crm:volume-fictif --fiches=2000 --paquet=1000
+          # La chaîne d'audit doit contenir des lignes AVANT la sauvegarde.
+          php artisan tinker --execute='$c = app(\App\Services\Audit\AuditHashChain::class); foreach ([1,2,3] as $i) { $c->record(["method" => "GET", "path" => "/essai/".$i, "status" => 200]); }'
 
       - name: Essai de restauration
         run: bash infra/scripts/essai-restauration-ci.sh

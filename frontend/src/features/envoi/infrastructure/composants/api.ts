@@ -87,3 +87,10 @@ export const useRevenirConfiguration = () => useGeste((numero: number) => poster
 export const useLancerTest = () => useGeste((id: string) => poster<SanteServeur>(`/envoi/serveurs/${id}/test`));
 export const usePauserChauffe = () => useGeste((id: string) => poster<RessourceChauffe>(`/envoi/chauffe/${id}/pause`));
 export const useReculerChauffe = () => useGeste((id: string) => poster<RessourceChauffe>(`/envoi/chauffe/${id}/reculer`));
+
+export type MiseEnRoute = components['schemas']['MiseEnRoute'];
+export const useMiseEnRoute = (domaineId?: string) =>
+  useQuery({
+    queryKey: ['envoi', 'mise-en-route', domaineId ?? null] as const,
+    queryFn: () => lire<MiseEnRoute>(domaineId ? `/envoi/mise-en-route?domaine_id=${encodeURIComponent(domaineId)}` : '/envoi/mise-en-route'),
+  });

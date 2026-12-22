@@ -105,6 +105,7 @@ import { ReputationLotPage } from '@/features/envoi/pilotage/ReputationLotPage';
 import { AdressesEcarteesPage } from '@/features/envoi/conformite/AdressesEcarteesPage';
 import { ChercherEnvoiPage } from '@/features/envoi/pilotage/ChercherEnvoiPage';
 import { FeuVertPage } from '@/features/envoi/pilotage/FeuVertPage';
+import { MiseEnRoutePage } from '@/features/envoi/pilotage/MiseEnRoutePage';
 import { DesinscriptionsPage } from '@/features/envoi/conformite/DesinscriptionsPage';
 import { AlertesEnvoiPage } from '@/features/envoi/conformite/AlertesEnvoiPage';
 import { SequencesPage } from '@/features/envoi/sequences/SequencesPage';
@@ -492,6 +493,7 @@ const envoiChauffeRoute = createRoute({ getParentRoute: () => layoutRoute, path:
 const envoiSanteRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sante', beforeLoad: gardeEnvoi, component: SantePage });
 const envoiChercherRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sante/chercher', beforeLoad: gardeEnvoi, component: ChercherEnvoiPage });
 const envoiReputationRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sante/reputation', beforeLoad: gardeEnvoi, component: ReputationPage });
+const envoiMiseEnRouteRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sante/mise-en-route', beforeLoad: gardeEnvoi, component: MiseEnRoutePage });
 const envoiFeuVertRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sante/feu-vert', beforeLoad: gardeEnvoi, component: FeuVertPage });
 const envoiSequencesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sequences', beforeLoad: gardeEnvoi, component: SequencesPage });
 const envoiSequenceRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sequences/$sequenceId', beforeLoad: gardeEnvoi, component: SequencePage });
@@ -609,6 +611,7 @@ export const routeTree = rootRoute.addChildren([
     envoiAdressesEcarteesRoute,
     envoiChercherRoute,
     envoiFeuVertRoute,
+    envoiMiseEnRouteRoute,
     envoiSequencesRoute,
     envoiSequenceRoute,
     envoiInscriptionsRoute,

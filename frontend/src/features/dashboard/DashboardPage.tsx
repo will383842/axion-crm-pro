@@ -5,6 +5,7 @@ import { Link } from '@tanstack/react-router';
 import { Card, EmptyState, QueryErrorState, Skeleton, Tooltip, cn } from '@/components/ui';
 import { api, qualifierErreur } from '@/lib/api';
 import { useConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
+import { P, useMesPermissions } from '@/lib/permissions';
 import { useProduits } from '@/features/socle/produits/useProduits';
 import { OngletsTableauDeBord } from './OngletsTableauDeBord';
 import { tachesEtAffairesDisponibles } from '@/features/crm/taches/disponible';
@@ -175,6 +176,7 @@ export function DashboardPage() {
   const features = useConsoleFeatures();
   // DM1-ACC — la carte « Envoi aujourd'hui » n'existe que si Envoi est actif pour l'espace.
   const envoiActif = useProduits().envoi === 'actif';
+  const peutVoirCampagnes = useMesPermissions().a(P.gererUtilisateurs);
 
   const { data, isLoading, refetch, error } = useQuery({
     queryKey: ['dashboard-stats'],
@@ -215,8 +217,10 @@ export function DashboardPage() {
         </Card>
       ) : (
         <>
-          <MaJournee envoiActif={envoiActif} />
-          {envoiActif ? <CampagnesEnCours /> : null}
+          {/* « Réponses » : déjà dans la carte « Envoi aujourd'hui » (un seul endroit par information). */}
+          <MaJournee envoiActif={envoiActif} afficherReponses={false} />
+          {/* Les routes campagnes et courbe exigent `users.manage` : sans ce droit, le bloc n'est pas monté (pas de 403). */}
+          {envoiActif && peutVoirCampagnes ? <CampagnesEnCours /> : null}
           {features.console_v2 ? <AFaire consoleOuverte /> : null}
           {envoiActif ? <CarteEnvoiAujourdhui /> : null}
 

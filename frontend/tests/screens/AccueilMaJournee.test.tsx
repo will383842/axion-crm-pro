@@ -8,7 +8,8 @@ import { screen, within } from '@testing-library/react';
 import { MaJournee } from '@/features/dashboard/components/MaJournee';
 import { CampagnesEnCours } from '@/features/dashboard/components/CampagnesEnCours';
 import { renderScreen } from '../helpers/renderScreen';
-import { COMPTEURS_ENVOI, getJson, getStatus } from '../msw/handlers';
+import { DashboardPage } from '@/features/dashboard/DashboardPage';
+import { CONSOLE_FEATURES_OPEN, COMPTEURS_ENVOI, FEATURES_LES_DEUX_PRODUITS, ME_FIXTURE, getJson, getStatus, handlersEnvoi } from '../msw/handlers';
 
 const TACHES = {
   aujourdhui: '2027-01-12',
@@ -49,7 +50,8 @@ describe('Accueil — Ma journée', () => {
     expect(await screen.findByText('7 réponses à lire')).toBeVisible();
     expect(screen.getByText('2 tâches aujourd’hui')).toBeVisible();
     expect(screen.getByText('1 affaire à relancer')).toBeVisible();
-    expect(screen.getByRole('link', { name: 'Nouvelle campagne' })).toHaveAttribute('href', '/envoi/campagnes/nouvelle');
+    // Décision : l'en-tête reste la porte unique de « Nouvelle campagne » (#960), pas de second bouton ici.
+    expect(screen.queryByRole('link', { name: 'Nouvelle campagne' })).toBeNull();
   });
 
   it('liste du jour triée par heure, sans tâche faite ni montant', async () => {
@@ -95,5 +97,85 @@ describe('Accueil — Campagnes en cours', () => {
       handlers: [getJson('/envoi/campagnes', { ...CAMPAGNES, data: [] }), getJson('/envoi/resultats/courbe', { data: [] })],
     });
     expect(await screen.findByText('Aucune campagne en cours.')).toBeVisible();
+  });
+});
+
+describe('Accueil — état d’erreur par compteur', () => {
+  it('tâches en échec : le compteur le dit, jamais « 0 tâche »', async () => {
+    await renderScreen(<MaJournee envoiActif={false} />, { handlers: [getStatus('/crm/taches', 500), getJson('/crm/affaires', AFFAIRES)] });
+    const c = await screen.findByTestId('compteur-taches');
+    expect(c).toHaveTextContent(/indisponible/i);
+    expect(c).not.toHaveTextContent(/^0 /);
+    expect(screen.queryByText(/0 tâche/)).toBeNull();
+  });
+
+  it('affaires en échec : le compteur le dit, pas de squelette éternel', async () => {
+    await renderScreen(<MaJournee envoiActif={false} />, { handlers: [getJson('/crm/taches', TACHES), getStatus('/crm/affaires', 500)] });
+    expect(await screen.findByTestId('compteur-affaires')).toHaveTextContent(/indisponible/i);
+    expect(screen.getByTestId('compteur-taches')).toHaveTextContent('2 tâches aujourd’hui');
+  });
+
+  it('réponses en échec : le compteur le dit', async () => {
+    await renderScreen(<MaJournee envoiActif />, {
+      handlers: [getJson('/crm/taches', TACHES), getJson('/crm/affaires', AFFAIRES), getStatus('/envoi/compteurs', 500)],
+    });
+    expect(await screen.findByTestId('compteur-reponses')).toHaveTextContent(/indisponible/i);
+  });
+
+  it('réponses : compteur masqué quand la page les montre déjà ailleurs', async () => {
+    await renderScreen(<MaJournee envoiActif afficherReponses={false} />, {
+      handlers: [getJson('/crm/taches', TACHES), getJson('/crm/affaires', AFFAIRES), getJson('/envoi/compteurs', COMPTEURS_ENVOI)],
+    });
+    await screen.findByText('2 tâches aujourd’hui');
+    expect(screen.queryByTestId('compteur-reponses')).toBeNull();
+  });
+});
+
+describe('Accueil — montage dans DashboardPage', () => {
+  const STATS = { companies_total: 10, size_distribution: {}, quality_avg: 10, quality_a_recalculer_pct: 0, period_label: '30 derniers jours' };
+  const base = () => [
+    getJson('/config/features', { ...FEATURES_LES_DEUX_PRODUITS, ...CONSOLE_FEATURES_OPEN }),
+    getJson('/dashboard/stats', STATS),
+    getJson('/audiences', { data: [], meta: { total: 0 } }),
+    getJson('/crm/taches', TACHES),
+    getJson('/crm/affaires', AFFAIRES),
+    getJson('/envoi/campagnes', CAMPAGNES),
+    getJson('/envoi/resultats/courbe', COURBE),
+    ...handlersEnvoi(),
+  ];
+
+  it('avec le droit users.manage : campagnes en cours montrées', async () => {
+    await renderScreen(<DashboardPage />, {
+      path: '/',
+      handlers: [getJson('/auth/me', { ...ME_FIXTURE, permissions: ['users.manage'] }), ...base()],
+    });
+    expect(await screen.findByRole('heading', { name: 'Campagnes en cours' })).toBeVisible();
+  });
+
+  it('sans le droit : ni bloc campagnes ni courbe, et aucun appel qui rendrait 403', async () => {
+    let appels = 0;
+    const { http, HttpResponse } = await import('msw');
+    const { apiUrl } = await import('../msw/handlers');
+    await renderScreen(<DashboardPage />, {
+      path: '/',
+      handlers: [
+        getJson('/auth/me', { ...ME_FIXTURE, permissions: ['companies.view'] }),
+        http.get(apiUrl('/envoi/campagnes'), () => { appels += 1; return HttpResponse.json({}, { status: 403 }); }),
+        http.get(apiUrl('/envoi/resultats/courbe'), () => { appels += 1; return HttpResponse.json({}, { status: 403 }); }),
+        ...base().filter((h) => !String(h.info.path).includes('/envoi/campagnes') && !String(h.info.path).includes('/envoi/resultats')),
+      ],
+    });
+    await screen.findByRole('heading', { name: 'Ma journée' });
+    await screen.findByTestId('carte-envoi-aujourdhui');
+    expect(screen.queryByRole('heading', { name: 'Campagnes en cours' })).toBeNull();
+    expect(screen.queryByText(/Courbe indisponible/)).toBeNull();
+    expect(appels).toBe(0);
+  });
+
+  it('le nombre de réponses à lire n’apparaît qu’une fois, et un seul « Nouvelle campagne » au plus', async () => {
+    await renderScreen(<DashboardPage />, { path: '/', handlers: [getJson('/auth/me', { ...ME_FIXTURE, permissions: ['users.manage'] }), ...base()] });
+    await screen.findByText('7 réponses à traiter');
+    expect(screen.queryByText('7 réponses à lire')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Nouvelle campagne' })).toBeNull();
   });
 });

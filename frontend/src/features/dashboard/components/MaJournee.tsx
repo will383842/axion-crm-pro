@@ -1,7 +1,7 @@
 /**
- * LOT 4 — « Ma journée » de l'Accueil (maquette validée, PR #960) : le bouton « Nouvelle campagne », trois
+ * LOT 4 — « Ma journée » de l'Accueil (maquette validée, PR #960) : trois
  * compteurs et la liste des tâches du jour. Routes existantes seulement (`/crm/taches`, `/crm/affaires`,
- * `/envoi/compteurs`) ; aucun montant n'est lu ni affiché.
+ * `/envoi/compteurs`) ; aucun montant n'est lu ni affiché. Pas de bouton « Nouvelle campagne » ici : l'en-tête reste la porte unique.
  *
  * « Affaires à relancer » = affaires ouvertes dont la signature prévue est passée.
  * Réponses à lire : seulement si Envoi est actif (même compteur que le menu).
@@ -15,8 +15,16 @@ import { useCompteursEnvoi } from '@/features/socle/EtatEnvois';
 
 const pluriel = (n: number, un: string, plusieurs: string): string => `${n.toLocaleString('fr-FR')} ${n > 1 ? plusieurs : un}`;
 
-function Compteur({ texte, to, testId }: { texte: string | null; to: string; testId: string }) {
+/** `texte` : `null` = en chargement ; la valeur `'erreur'` = le serveur n'a pas pu compter (jamais un faux 0). */
+function Compteur({ texte, to, testId, libelle }: { texte: string | null; to: string; testId: string; libelle: string }) {
   if (texte === null) return <Skeleton className="h-8 w-40" />;
+  if (texte === 'erreur') {
+    return (
+      <span data-testid={testId} className="rounded-full bg-slate-100 px-4 py-1.5 text-sm font-semibold text-slate-600">
+        {`${libelle} : indisponible pour le moment`}
+      </span>
+    );
+  }
   return (
     <Link to={to} data-testid={testId} className="rounded-full bg-brand-50 px-4 py-1.5 text-sm font-semibold text-brand-700 hover:bg-brand-100">
       {texte}
@@ -24,7 +32,7 @@ function Compteur({ texte, to, testId }: { texte: string | null; to: string; tes
   );
 }
 
-export function MaJournee({ envoiActif }: { envoiActif: boolean }) {
+export function MaJournee({ envoiActif, afficherReponses = true }: { envoiActif: boolean; afficherReponses?: boolean }) {
   const taches = useTaches();
   const affaires = useAffaires();
   const compteurs = useCompteursEnvoi(envoiActif);
@@ -38,28 +46,26 @@ export function MaJournee({ envoiActif }: { envoiActif: boolean }) {
 
   return (
     <section aria-labelledby="titre-ma-journee" className="flex flex-col gap-3.5">
-      <div className="flex flex-wrap items-center gap-3">
-        <h2 id="titre-ma-journee" className="mr-auto text-lg font-bold text-slate-900">
-          Ma journée
-        </h2>
-        {envoiActif ? (
-          <Link
-            to="/envoi/campagnes/nouvelle"
-            className="inline-flex h-11 items-center rounded-xl bg-brand-600 px-5 text-sm font-semibold text-white hover:bg-brand-700 md:h-9"
-          >
-            Nouvelle campagne
-          </Link>
-        ) : null}
-      </div>
+      <h2 id="titre-ma-journee" className="text-lg font-bold text-slate-900">
+        Ma journée
+      </h2>
       <div className="flex flex-wrap gap-2">
-        {envoiActif && typeof reponses === 'number' ? (
-          <Compteur testId="compteur-reponses" to="/envoi/reponses" texte={pluriel(reponses, 'réponse à lire', 'réponses à lire')} />
+        {envoiActif && afficherReponses && compteurs.isError ? (
+          <Compteur testId="compteur-reponses" to="/envoi/reponses" libelle="Réponses à lire" texte="erreur" />
+        ) : envoiActif && afficherReponses && typeof reponses === 'number' ? (
+          <Compteur testId="compteur-reponses" to="/envoi/reponses" libelle="Réponses à lire" texte={pluriel(reponses, 'réponse à lire', 'réponses à lire')} />
         ) : null}
-        <Compteur testId="compteur-taches" to="/taches" texte={taches.isPending ? null : pluriel(duJour.length, 'tâche aujourd’hui', 'tâches aujourd’hui')} />
+        <Compteur
+          testId="compteur-taches"
+          to="/taches"
+          libelle="Tâches du jour"
+          texte={taches.isError ? 'erreur' : taches.isPending ? null : pluriel(duJour.length, 'tâche aujourd’hui', 'tâches aujourd’hui')}
+        />
         <Compteur
           testId="compteur-affaires"
           to="/affaires"
-          texte={aRelancer === undefined ? null : pluriel(aRelancer, 'affaire à relancer', 'affaires à relancer')}
+          libelle="Affaires à relancer"
+          texte={affaires.isError ? 'erreur' : aRelancer === undefined ? null : pluriel(aRelancer, 'affaire à relancer', 'affaires à relancer')}
         />
       </div>
       <Card padding="lg">

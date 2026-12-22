@@ -43,11 +43,6 @@ class CrmCollecteRecettesImporter extends Command
             return self::INVALID;
         }
         $espace = strtolower($espace);
-        if ($espace !== '' && ! DB::table('workspaces')->where('id', $espace)->exists()) {
-            $this->error('Espace inconnu.');
-
-            return self::INVALID;
-        }
         try {
             $entrees = $lecteur->lire((string) $this->argument('chemin'));
         } catch (InvalidArgumentException $e) {

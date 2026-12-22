@@ -21,6 +21,7 @@ use Spatie\Permission\Traits\HasRoles;
  * @property ?string $current_workspace_id UUID
  * @property string $locale NOT NULL, défaut 'fr' — colonne réelle depuis 2026_05_16_000002, jamais annotée
  * @property string $timezone NOT NULL, défaut 'Europe/Paris' — idem
+ * @property ?CarbonInterface $sessions_valides_depuis L8-05 : sessions et jetons antérieurs refusés (NULL = aucun effet)
  * @property ?CarbonInterface $deleted_at SoftDeletes — la colonne existe depuis l'origine
  * @property ?CarbonInterface $first_login_completed_at
  * @property ?CarbonInterface $onboarding_tour_completed_at
@@ -124,6 +125,7 @@ class User extends Authenticatable
             'last_login_at' => 'datetime',
             'last_failed_login_at' => 'datetime',
             'locked_until' => 'datetime',
+            'sessions_valides_depuis' => 'datetime',
             'totp_recovery_codes' => 'encrypted:array',
             'totp_secret' => 'encrypted',
         ];

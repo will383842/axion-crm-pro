@@ -7,6 +7,7 @@ use App\Http\Middleware\EnsureCrmConsoleV2;
 use App\Http\Middleware\EnsureProduitEnvoi;
 use App\Http\Middleware\EnsureTwoFactorPassed;
 use App\Http\Middleware\LimiteDureeRequetesSql;
+use App\Http\Middleware\SessionsRevoquees;
 use App\Http\Middleware\SetCurrentWorkspace;
 use App\Http\Middleware\TrimStringsSaufImportOpposition;
 use App\Services\Auth\AuthService;
@@ -119,6 +120,7 @@ return Application::configure(basePath: dirname(__DIR__))
             remove: [SubstituteBindings::class],
             append: [
                 SetCurrentWorkspace::class,
+                SessionsRevoquees::class,
                 SubstituteBindings::class,
                 EnforceFirstLoginSetup::class,
                 EnsureTwoFactorPassed::class,

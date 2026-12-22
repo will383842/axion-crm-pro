@@ -43,6 +43,58 @@ paths:
         '403': { description: Permission `companies.view` absente, ou aucun univers accessible. }
         '404': { description: Clé de personne invalide. }
         '422': { description: "`par_page` hors 1 à 100, ou curseur illisible." }
+  /persons/{personKey}/textes/reponse/{id}:
+    get:
+      operationId: texteReponse
+      summary: Lire l'objet et le texte d'une réponse (journalisé)
+      description: |
+        Permissions `users.manage` ET `contacts.view_pii`. Throttle `fiche-texte` (30/min par compte).
+        Une ligne de journal (`audit_logs`) par lecture : qui, quoi, quand, jamais le texte. Journal fermé en cas d'échec : 503, aucun texte.
+      parameters:
+        - { name: personKey, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f]{64}$' } }
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: Texte lu.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [objet, texte, le]
+                properties:
+                  objet: { type: string }
+                  texte: { type: string }
+                  le: { type: string, format: date-time }
+        '403': { description: Permission absente. }
+        '404': { description: Identifiant étranger à cette personne ou à cet espace. }
+        '410': { description: "Personne effacée (`raison: efface`) ou texte non conservé (`raison: texte_non_conserve`)." }
+        '429': { description: Limiteur `fiche-texte`. }
+        '503': { description: Journal indisponible ; aucun texte rendu. }
+  /persons/{personKey}/textes/{genre}/{id}:
+    get:
+      operationId: texteActivite
+      summary: Lire le compte rendu d'un appel ou une note (journalisé)
+      description: Permission `contacts.view_pii`. Mêmes règles de journal, de limiteur et d'erreurs que la lecture d'une réponse. Un contact mis à l'écart reste lisible (journalisé).
+      parameters:
+        - { name: personKey, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f]{64}$' } }
+        - { name: genre, in: path, required: true, schema: { type: string, enum: [appel, note] } }
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: Texte lu.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [texte, le]
+                properties:
+                  texte: { type: string }
+                  le: { type: string, format: date-time }
+        '403': { description: Permission absente. }
+        '404': { description: Identifiant étranger à cette personne ou à cet espace. }
+        '410': { description: Personne effacée ou texte vide. }
+        '429': { description: Limiteur `fiche-texte`. }
+        '503': { description: Journal indisponible ; aucun texte rendu. }
 components:
   schemas:
     EntreeChronologie:

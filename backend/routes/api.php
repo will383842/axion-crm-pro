@@ -30,6 +30,7 @@ use App\Http\Controllers\Api\Crm\ChoixEntrepriseController;
 use App\Http\Controllers\Api\Crm\ContactsGestesController;
 use App\Http\Controllers\Api\Crm\ContactsHubController;
 use App\Http\Controllers\Api\Crm\FicheChronologieController;
+use App\Http\Controllers\Api\Crm\FicheTexteController;
 use App\Http\Controllers\Api\Crm\OriginesController;
 use App\Http\Controllers\Api\Crm\PersonnesController;
 use App\Http\Controllers\Api\Crm\PersonTimelineController;
@@ -679,6 +680,8 @@ Route::prefix('v1')->group(function () {
 
             Route::get('/persons/{personKey}/timeline', [PersonTimelineController::class, 'show'])->middleware('permission:companies.view');
             Route::get('/persons/{personKey}/chronologie', [FicheChronologieController::class, 'index'])->middleware('permission:companies.view');
+            Route::get('/persons/{personKey}/textes/reponse/{id}', [FicheTexteController::class, 'reponse'])->whereNumber('id')->middleware(['permission:users.manage', 'permission:contacts.view_pii', 'throttle:fiche-texte']);
+            Route::get('/persons/{personKey}/textes/{genre}/{id}', [FicheTexteController::class, 'activite'])->whereIn('genre', ['appel', 'note'])->whereNumber('id')->middleware(['permission:contacts.view_pii', 'throttle:fiche-texte']);
 
             // Lot G2-A — « Mes tâches » (cahier G1-G2 § 8). `rappel-matin`
             // précède `{id}` (contraint aux chiffres) ; le réglage est refusé (409).

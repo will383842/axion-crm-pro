@@ -1264,7 +1264,8 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    flux: components["schemas"]["FluxEnvoi"];
+                    /** @enum {string} */
+                    flux: "prospection" | "lettre" | "reseau";
                     nom: string;
                 };
             };

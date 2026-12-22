@@ -235,7 +235,7 @@ paths:
               required: [nom, flux]
               properties:
                 nom: { type: string }
-                flux: { $ref: './commun.yaml#/components/schemas/FluxEnvoi' }
+                flux: { type: string, enum: [prospection, lettre, reseau] }
       responses:
         '403': { $ref: './commun.yaml#/components/responses/Erreur' }
         '422': { $ref: './commun.yaml#/components/responses/Erreur' }

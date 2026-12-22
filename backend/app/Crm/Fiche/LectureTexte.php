@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\DB;
  *
  * Résultat : `['statut' => 200, 'corps' => …]` ou `['statut' => 404|410|503, 'raison' => …]`.
  * Le journal est écrit AVANT de rendre le texte ; s'il échoue, aucun texte ne sort (503). Un contact mis à l'écart reste
- * lisible (Q3) ; une personne effacée (motif `demande_effacement`) répond 410. Le texte n'est jamais écrit dans le journal.
+ * lisible (Q3) ; une personne effacée (motif `demande_effacement`) répond 410, mais seulement si le texte demandé est bien le sien (sinon 404 : on n'apprend rien sur une personne étrangère). Le texte n'est jamais écrit dans le journal.
  */
 final class LectureTexte
 {
@@ -27,27 +27,49 @@ final class LectureTexte
      */
     public function lire(array $espaces, string $utilisateur, string $ip, string $personKey, string $genre, int $id): array
     {
+        // 1. Le texte doit appartenir à CETTE personne (sinon 404, identique pour un id étranger : rien n'est appris sur la personne).
+        $trouve = null;
+        foreach ($espaces as $ws) {
+            if (WorkspaceContext::run($ws, fn (): bool => $this->appartient($ws, $personKey, $genre, $id))) {
+                $trouve = $ws;
+                break;
+            }
+        }
+        if ($trouve === null) {
+            return ['statut' => 404, 'raison' => 'introuvable'];
+        }
+        // 2. Personne effacée (dans n'importe quel espace accessible) : 410, avant tout déchiffrement.
         foreach ($espaces as $ws) {
             if (WorkspaceContext::run($ws, fn (): bool => $this->efface($ws, $personKey))) {
                 return ['statut' => 410, 'raison' => 'efface'];
             }
         }
-        foreach ($espaces as $ws) {
-            $r = $genre === 'reponse' ? $this->reponse($ws, $personKey, $id) : $this->activite($ws, $personKey, $genre, $id);
-            if ($r === null) {
-                continue;
-            }
-            if (isset($r['statut'])) {
-                return $r;
-            }
-            if (! $this->journal->consigner($ws, $utilisateur, $personKey, $genre, $id, $ip)) {
-                return ['statut' => 503, 'raison' => 'journal_indisponible'];
-            }
-
-            return ['statut' => 200, 'corps' => $r];
+        $r = $genre === 'reponse' ? $this->reponse($trouve, $id) : $this->activite($trouve, $personKey, $genre, $id);
+        if ($r === null) {
+            return ['statut' => 404, 'raison' => 'introuvable'];
+        }
+        if (isset($r['statut'])) {
+            return $r;
+        }
+        if (! $this->journal->consigner($trouve, $utilisateur, $personKey, $genre, $id, $ip)) {
+            return ['statut' => 503, 'raison' => 'journal_indisponible'];
         }
 
-        return ['statut' => 404, 'raison' => 'introuvable'];
+        return ['statut' => 200, 'corps' => $r];
+    }
+
+    /** Le texte (réponse, appel ou note) est-il bien celui de cette personne dans cet espace ? À appeler sous le contexte d'espace. */
+    private function appartient(string $ws, string $personKey, string $genre, int $id): bool
+    {
+        if ($genre === 'reponse') {
+            return in_array($id, array_column($this->envois->pour($ws, $personKey)['reponses'], 'id'), true);
+        }
+
+        return DB::selectOne(
+            'SELECT 1 AS x FROM activities a WHERE a.workspace_id = ? AND a.id = ? AND a.kind = ?
+               AND (a.person_key = ? OR a.contact_id IN (SELECT id FROM contacts WHERE workspace_id = ? AND person_key = ?))',
+            [$ws, $id, $genre === 'appel' ? 'call' : 'note', $personKey, $ws, $personKey],
+        ) !== null;
     }
 
     private function efface(string $ws, string $personKey): bool
@@ -57,12 +79,9 @@ final class LectureTexte
     }
 
     /** @return array<string, mixed>|null  null = pas dans cet espace ; `statut` présent = refus */
-    private function reponse(string $ws, string $personKey, int $id): ?array
+    private function reponse(string $ws, int $id): ?array
     {
-        return WorkspaceContext::run($ws, function () use ($ws, $personKey, $id): ?array {
-            if (! in_array($id, array_column($this->envois->pour($ws, $personKey)['reponses'], 'id'), true)) {
-                return null;
-            }
+        return WorkspaceContext::run($ws, function () use ($ws, $id): ?array {
             $l = DB::selectOne('SELECT objet_chiffre, extrait_chiffre, recue_le, conserver_jusqu_au FROM envoi_reponses WHERE workspace_id = ? AND id = ?', [$ws, $id]);
             if ($l === null) {
                 return null;

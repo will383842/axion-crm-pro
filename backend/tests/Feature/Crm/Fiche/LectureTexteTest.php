@@ -81,7 +81,11 @@ beforeEach(function () {
 
 test('reponse : un opérateur sans users.manage → 403 et aucune ligne de journal', function () {
     $id = f4Reponse($this->ws, $this->contact);
-    $this->actingAs(f4Acteur($this->ws, 'operator'));
+    $operateur = f4Acteur($this->ws, 'operator');
+    setPermissionsTeamId($this->ws);
+    // Le 403 doit venir de users.manage seul : l'opérateur a bien contacts.view_pii.
+    expect($operateur->can('contacts.view_pii'))->toBeTrue()->and($operateur->can('users.manage'))->toBeFalse();
+    $this->actingAs($operateur);
     f4Lire($this, $this->cle, "reponse/{$id}")->assertForbidden();
     expect(f4Lignes())->toBe(0);
 });
@@ -107,12 +111,25 @@ test('reponse lue par un admin : objet et texte déchiffrés, une ligne de journ
     expect(f4Lignes())->toBe(1)->and(json_encode(DB::table('audit_logs')->get()))->not->toContain('Texte secret');
 });
 
-test('journal en échec (exception) → 503 et aucun texte', function () {
-    $id = f4Activite($this->ws, $this->cle, 'call');
+test('journal en échec (exception) → 503 et aucun texte, pour réponse, appel et note', function (string $genre) {
+    $id = $genre === 'reponse' ? f4Reponse($this->ws, $this->contact) : f4Activite($this->ws, $this->cle, $genre === 'appel' ? 'call' : 'note');
     $this->mock(AuditHashChain::class, fn ($m) => $m->shouldReceive('record')->andThrow(new RuntimeException('journal indisponible')));
-    $r = f4Lire($this, $this->cle, "appel/{$id}");
+    $r = f4Lire($this, $this->cle, "{$genre}/{$id}");
     $r->assertStatus(503);
-    expect($r->getContent())->not->toContain('Compte rendu secret');
+    expect($r->getContent())->not->toContain('Compte rendu secret')->not->toContain('Texte secret')->not->toContain('Objet secret');
+})->with(['reponse', 'appel', 'note']);
+
+test('la ligne de journal dit qui, dans quel espace et quel texte (chemin), jamais le texte', function () {
+    $acteur = f4Acteur($this->ws, 'admin');
+    $this->actingAs($acteur);
+    $id = f4Activite($this->ws, $this->cle, 'call');
+    f4Lire($this, $this->cle, "appel/{$id}")->assertOk();
+    $ligne = DB::table('audit_logs')->where('event_type', 'fiche.texte_lu')->first();
+    expect($ligne)->not->toBeNull()
+        ->and((string) $ligne->user_id)->toBe((string) $acteur->id)
+        ->and((string) $ligne->workspace_id)->toBe($this->ws)
+        ->and((string) $ligne->path)->toBe("persons/{$this->cle}/textes/appel/{$id}")
+        ->and(json_encode($ligne))->not->toContain('Compte rendu secret');
 });
 
 test('id d\'un autre contact ou d\'un autre espace → 404', function () {
@@ -126,10 +143,13 @@ test('id d\'un autre contact ou d\'un autre espace → 404', function () {
     expect(f4Lignes())->toBe(0);
 });
 
-test('personne effacée → 410', function () {
+test('personne effacée → 410 pour SON texte ; un id étranger reste 404 (on n\'apprend pas qu\'une personne est effacée)', function () {
     $id = f4Activite($this->ws, $this->cle, 'note');
+    $etranger = f4Activite($this->ws, hash('sha256', 'zz-f4-autre-personne'), 'note');
     DB::table('contacts')->where('id', $this->contact)->update(['deleted_at' => now(), 'metadata' => json_encode(['mis_a_l_ecart_le' => now()->toIso8601String(), 'motif' => 'demande_effacement'])]);
     f4Lire($this, $this->cle, "note/{$id}")->assertStatus(410);
+    f4Lire($this, $this->cle, "note/{$etranger}")->assertNotFound();
+    f4Lire($this, $this->cle, 'note/999999999')->assertNotFound();
     expect(f4Lignes())->toBe(0);
 });
 
@@ -150,6 +170,19 @@ test('contact mis à l\'écart → lecture permise et journalisée (Q3)', functi
 
 test('31e lecture dans la minute → 429', function () {
     $id = f4Activite($this->ws, $this->cle, 'call');
+    foreach (range(1, 30) as $i) {
+        f4Lire($this, $this->cle, "appel/{$id}")->assertOk();
+    }
+    f4Lire($this, $this->cle, "appel/{$id}")->assertStatus(429);
+});
+
+test('les refus 403 ne consomment pas le quota : 40 refus sur « reponse », puis 30 lectures permises, la 31e → 429', function () {
+    $id = f4Activite($this->ws, $this->cle, 'call');
+    $rep = f4Reponse($this->ws, $this->contact);
+    $this->actingAs(f4Acteur($this->ws, 'operator'));   // contacts.view_pii oui, users.manage non
+    foreach (range(1, 40) as $i) {
+        f4Lire($this, $this->cle, "reponse/{$rep}")->assertForbidden();
+    }
     foreach (range(1, 30) as $i) {
         f4Lire($this, $this->cle, "appel/{$id}")->assertOk();
     }

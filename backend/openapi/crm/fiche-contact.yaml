@@ -66,8 +66,8 @@ paths:
                   texte: { type: string }
                   le: { type: string, format: date-time }
         '403': { description: Permission absente. }
-        '404': { description: Identifiant étranger à cette personne ou à cet espace. }
-        '410': { description: "Personne effacée (`raison: efface`) ou texte non conservé (`raison: texte_non_conserve`)." }
+        '404': { description: "Identifiant étranger à cette personne ou à cet espace. Limite connue : l'appartenance d'une réponse se vérifie parmi les 200 réponses les plus récentes de la personne (`EnvoisContact::LIMITE`) ; au-delà, une réponse qui existe répond 404." }
+        '410': { description: "Personne effacée (`raison: efface`, seulement si le texte demandé est bien le sien ; sinon 404) ou texte non conservé (`raison: texte_non_conserve`)." }
         '429': { description: Limiteur `fiche-texte`. }
         '503': { description: Journal indisponible ; aucun texte rendu. }
   /persons/{personKey}/textes/{genre}/{id}:
@@ -92,7 +92,7 @@ paths:
                   le: { type: string, format: date-time }
         '403': { description: Permission absente. }
         '404': { description: Identifiant étranger à cette personne ou à cet espace. }
-        '410': { description: Personne effacée ou texte vide. }
+        '410': { description: "Personne effacée (seulement si le texte demandé est bien le sien ; sinon 404) ou texte vide." }
         '429': { description: Limiteur `fiche-texte`. }
         '503': { description: Journal indisponible ; aucun texte rendu. }
 components:

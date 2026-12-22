@@ -306,7 +306,7 @@ export interface components {
         /** @enum {string} */
         StatutCampagne: "brouillon" | "a_valider" | "programmee" | "en_cours" | "en_pause" | "terminee" | "arretee";
         /** @enum {string} */
-        TypeCible: "liste" | "audience" | "etiquette" | "carnet";
+        TypeCible: "liste" | "audience" | "etiquette" | "carnet" | "tous";
         /** @enum {string} */
         TypeEvenementEnvoi: "remis" | "rebond_dur" | "rebond_mou" | "plainte" | "desinscription" | "reponse";
     };

@@ -177,9 +177,9 @@ final class AssistantCreation
     /** @return array<string, mixed> */
     private function cible(mixed $cible): array
     {
-        if (! is_array($cible) || ! in_array($cible['type'] ?? null, ['liste', 'audience', 'etiquette', 'carnet'], true)
+        if (! is_array($cible) || ! in_array($cible['type'] ?? null, ['liste', 'audience', 'etiquette', 'carnet', 'tous'], true)
             || ! is_string($cible['reference'] ?? null) || trim($cible['reference']) === '') {
-            throw ErreurCreation::invalide('validation', 'La cible a un type connu (liste, audience, etiquette, carnet) et une référence.');
+            throw ErreurCreation::invalide('validation', 'La cible a un type connu (liste, audience, etiquette, carnet, tous) et une référence.');
         }
         if (str_contains(json_encode($cible, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), '@')) {
             throw ErreurCreation::invalide('validation', 'La cible ne contient aucune adresse e-mail : choisissez une liste, une audience ou une étiquette.');

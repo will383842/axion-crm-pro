@@ -4,7 +4,6 @@ namespace App\Envoi\Dns;
 
 use App\Envoi\Depot\DepotSocleDb;
 use App\Support\WorkspaceContext;
-use DateTimeImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -21,7 +20,7 @@ final class ControleDnsCommande extends Command
     public function handle(): int
     {
         $dns = app()->bound(ResolveurDns::class) ? app(ResolveurDns::class) : new ResolveurDnsSysteme;
-        $controle = new ControleQuotidien($dns, new DepotControlesDnsDb, new DepotSocleDb, fn () => new DateTimeImmutable('now'), new DepotParametresDns);
+        $controle = new ControleQuotidien($dns, new DepotControlesDnsDb, new DepotSocleDb, fn () => now()->toDateTimeImmutable(), new DepotParametresDns);
         /** @var array<string, array<string, string>> $config */
         $config = (array) config('envoi.dns.domaines', []);
 

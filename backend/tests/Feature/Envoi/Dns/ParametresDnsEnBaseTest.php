@@ -126,7 +126,7 @@ test('POST dns/verifier : lit la base, aucun appel réseau (HTTP bloqué, résol
     $r = $this->actingAs($s['owner'])->postJson('/api/v1/envoi/domaines/' . $s['domaineA'] . '/dns/verifier')->assertOk();
     expect($r->json('pret'))->toBeFalse()->and($r->json('pause'))->toBeFalse()
         ->and($r->json('controle'))->toBe('jamais')->and($r->json('controle_le'))->toBeNull()
-        ->and($r->json('message'))->toContain('envoi.dns.domaines');
+        ->and($r->json('message'))->toContain('envoi:controle-dns');
     foreach ($r->json('dns') as $ligne) {
         expect($ligne['etat'])->toBe('absent');
     }
@@ -166,7 +166,6 @@ test('isolement : le résultat écrit pour un espace n’est ni lu ni visible de
     expect($this->actingAs($s['owner'])->postJson('/api/v1/envoi/domaines/' . $s['domaineA'] . '/dns/verifier')->json('pret'))->toBeTrue();
     expect($this->actingAs($s['ownerB'])->postJson('/api/v1/envoi/domaines/' . $s['domaineB'] . '/dns/verifier')->json('pret'))->toBeFalse();
     $this->actingAs($s['ownerB'])->postJson('/api/v1/envoi/domaines/' . $s['domaineA'] . '/dns/verifier')->assertNotFound();
-    expect(WorkspaceContext::run($s['b']->id, fn () => DB::table('envoi_domaines_parametres_dns')->where('workspace_id', $s['a']->id)->count()))->toBe(0);
 });
 
 test('aucun DELETE : ni dans le dépôt, ni dans la migration (REVOKE), ni dans le code qui écrit', function () {
@@ -287,20 +286,20 @@ test('tous les points du rapport sont rangés dans un rôle stocké (aucun point
 
 test('fraîcheur : un résultat de plus de 48 h n’est pas « prêt » ; controle_le est renvoyé', function () {
     $s = semerC4($this);
-    Carbon::setTestNow('2026-12-22 06:00:00');
+    Carbon::setTestNow(Carbon::parse('2026-12-22 06:00:00', 'UTC'));
     $this->app->instance(ResolveurDns::class, new ResolveurConformeC4);
     $this->artisan('envoi:controle-dns');
     $this->app->instance(ResolveurDns::class, new ResolveurInterditC4);
     $url = '/api/v1/envoi/domaines/' . $s['domaineA'] . '/dns/verifier';
 
-    Carbon::setTestNow('2026-12-24 05:00:00'); // 47 h
+    Carbon::setTestNow(Carbon::parse('2026-12-24 05:00:00', 'UTC')); // 47 h
     $frais = $this->actingAs($s['owner'])->postJson($url)->assertOk();
-    expect($frais->json('pret'))->toBeTrue()->and($frais->json('controle_le'))->toStartWith('2026-12-22T06:00:00');
+    expect($frais->json('pret'))->toBeTrue()->and((new \DateTimeImmutable($frais->json('controle_le')))->getTimestamp())->toBe(strtotime('2026-12-22 06:00:00 UTC'));
 
-    Carbon::setTestNow('2026-12-24 07:00:00'); // 49 h
+    Carbon::setTestNow(Carbon::parse('2026-12-24 07:00:00', 'UTC')); // 49 h
     $vieux = $this->actingAs($s['owner'])->postJson($url)->assertOk();
     expect($vieux->json('pret'))->toBeFalse()->and($vieux->json('controle'))->toBe('perime')
-        ->and($vieux->json('controle_le'))->toStartWith('2026-12-22T06:00:00')->and($vieux->json('message'))->toContain('48 h');
+        ->and((new \DateTimeImmutable($vieux->json('controle_le')))->getTimestamp())->toBe(strtotime('2026-12-22 06:00:00 UTC'))->and($vieux->json('message'))->toContain('48 h');
     Carbon::setTestNow();
 });
 

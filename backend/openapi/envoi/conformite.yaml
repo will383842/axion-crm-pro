@@ -555,7 +555,13 @@ components:
         pression_max_par_organisation_30j:
           type: integer
           minimum: 1
-          description: Nombre maximal de messages vers une même organisation sur 30 jours (pression commerciale).
+          maximum: 10
+          description: Nombre maximal de messages vers une même organisation sur 30 jours (pression commerciale). Défaut 3.
+        delai_recontact_jours:
+          type: integer
+          minimum: 30
+          maximum: 365
+          description: Délai minimal, en jours, avant de recontacter une même personne (30 par défaut). Ne peut que monter ; facultatif en écriture.
         heure_de: { type: string, examples: ['09:00'] }
         heure_a: { type: string, examples: ['17:30'] }
         jours_ouvres_seulement:

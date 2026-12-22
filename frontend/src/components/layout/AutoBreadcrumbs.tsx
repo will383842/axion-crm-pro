@@ -125,6 +125,7 @@ const LABELS: Record<string, string> = {
   '/envoi/sante': 'Santé des envois',
   '/envoi/sante/chercher': 'Chercher un envoi',
   '/envoi/sante/feu-vert': 'Feu vert',
+  '/envoi/sante/mise-en-route': 'Mise en route',
   '/envoi/sante/reputation': 'Réputation',
   '/envoi/sante/reputation/lot': 'Saisie groupée',
   '/envoi/desinscriptions/ecartees': 'Adresses écartées',

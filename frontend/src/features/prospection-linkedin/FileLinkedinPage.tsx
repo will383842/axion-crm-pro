@@ -46,15 +46,23 @@ export function FileLinkedinPage() {
     const s = statutHttp(file.error);
     if (s === 404 || s === 403) {
       return (
+        <div className="space-y-4">
+        <PageHeader title="À contacter sur LinkedIn" />
         <div role="alert" className="rounded-xl border-2 border-dashed border-amber-200 px-6 py-12 text-center dark:border-amber-900">
           <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{s === 404 ? 'Module éteint' : 'Accès réservé'}</h2>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
             {s === 404 ? 'Le module de prospection LinkedIn n’est pas activé pour cet espace.' : 'Seul le propriétaire de l’espace peut ouvrir cette file.'}
           </p>
         </div>
+        </div>
       );
     }
-    return <Erreur onRetry={() => void file.refetch()} />;
+    return (
+      <div className="space-y-4">
+        <PageHeader title="À contacter sur LinkedIn" />
+        <Erreur onRetry={() => void file.refetch()} />
+      </div>
+    );
   }
   const d: FileDuJour = file.data;
   const cartes = d.prospects.filter((p) => !retires.has(p.id));

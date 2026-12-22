@@ -22,6 +22,9 @@ class EnvoiReglagesController extends ApiController
     private const CHAMPS_REGLES = ['pause_si_refus_pct', 'pause_si_plaintes_pour_mille', 'test_du_matin_bloquant', 'frein_reponses_par_jour',
         'pression_max_par_organisation_30j', 'heure_de', 'heure_a', 'jours_ouvres_seulement'];
 
+    /** Champ facultatif en écriture (anciens clients), toujours présent en lecture. */
+    private const CHAMP_DELAI = 'delai_recontact_jours';
+
     public function __construct(private readonly DepotReglages $depot) {}
 
     public function regles(): JsonResponse
@@ -38,7 +41,7 @@ class EnvoiReglagesController extends ApiController
             return $this->erreur('validation', $faute);
         }
 
-        return $this->durcir(array_intersect_key($d, array_flip(self::CHAMPS_REGLES)), $r, fn () => $this->vueRegles());
+        return $this->durcir(array_intersect_key($d, array_flip([...self::CHAMPS_REGLES, self::CHAMP_DELAI])), $r, fn () => $this->vueRegles());
     }
 
     public function reglages(): JsonResponse
@@ -152,7 +155,7 @@ class EnvoiReglagesController extends ApiController
     /** @return array<string, mixed> */
     private function vueRegles(): array
     {
-        return array_intersect_key($this->depot->effectives($this->ws()), array_flip(self::CHAMPS_REGLES));
+        return array_intersect_key($this->depot->effectives($this->ws()), array_flip([...self::CHAMPS_REGLES, self::CHAMP_DELAI]));
     }
 
     /** @return array<string, mixed> */

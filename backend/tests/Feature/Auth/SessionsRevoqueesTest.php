@@ -1,10 +1,12 @@
 <?php
 
+use App\Http\Middleware\SessionsRevoquees;
 use App\Models\User;
 use App\Models\Workspace;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -75,16 +77,96 @@ test('colonne NULL : aucun effet, même sans connecte_le', function () {
 });
 
 test('jeton créé avant sessions_valides_depuis : 401 ; créé après : 200', function () {
-    $user = sessionsRevoqueesUtilisateur('2026-12-22 12:00:00+00');
+    // Instants nettement séparés, écrits dans le fuseau de l'application (la colonne n'en porte pas).
+    $depuis = now()->subHour();
+    $user = sessionsRevoqueesUtilisateur($depuis->toDateTimeString());
     $ancien = $user->createToken('ancien')->plainTextToken;
     $recent = $user->createToken('recent')->plainTextToken;
-    $id = explode('|', $recent)[0];
-    DB::table('personal_access_tokens')->where('id', explode('|', $ancien)[0])->update(['created_at' => '2026-12-22 11:00:00+00']);
-    DB::table('personal_access_tokens')->where('id', $id)->update(['created_at' => '2026-12-22 13:00:00+00']);
+    DB::table('personal_access_tokens')->where('id', explode('|', $ancien)[0])->update(['created_at' => now()->subHours(3)]);
+    DB::table('personal_access_tokens')->where('id', explode('|', $recent)[0])->update(['created_at' => now()->addMinutes(5)]);
 
     $this->withToken($ancien)->getJson('/api/v1/auth/me')->assertUnauthorized();
     $this->app['auth']->forgetGuards();
     $this->withToken($recent)->getJson('/api/v1/auth/me')->assertOk();
+});
+
+test('jeton créé à la seconde exacte de la révocation : 401 (borne fermée)', function () {
+    $depuis = now()->subHour()->startOfSecond();
+    $user = sessionsRevoqueesUtilisateur($depuis->toDateTimeString());
+    $jeton = $user->createToken('pile')->plainTextToken;
+    DB::table('personal_access_tokens')->where('id', explode('|', $jeton)[0])->update(['created_at' => $depuis]);
+
+    $this->withToken($jeton)->getJson('/api/v1/auth/me')->assertUnauthorized();
+});
+
+test('session ouverte à la seconde exacte de la révocation : 401 (borne fermée)', function () {
+    $user = sessionsRevoqueesUtilisateur('2026-12-22 12:00:00+00');
+    sessionOuverteLe($this, $user, '2026-12-22 12:00:00+00')->getJson('/api/v1/auth/me')->assertUnauthorized();
+});
+
+test('session révoquée : refusée ET invalidée (la marque et le garde sont vidés)', function () {
+    $user = sessionsRevoqueesUtilisateur('2026-12-22 12:00:00+00');
+    sessionOuverteLe($this, $user, '2026-12-22 11:00:00+00')->getJson('/api/v1/auth/me')->assertUnauthorized();
+
+    expect(session()->has('connecte_le'))->toBeFalse();
+});
+
+test('session révoquée : la même session peut se reconnecter (POST /auth/login = 200)', function () {
+    $user = sessionsRevoqueesUtilisateur('2026-12-22 12:00:00+00');
+    $avant = time();
+
+    sessionOuverteLe($this, $user, '2026-12-22 11:00:00+00')
+        ->withHeader('X-CSRF-TOKEN', 'jeton-csrf-fictif')
+        ->postJson('/api/v1/auth/login', ['email' => $user->email, 'password' => 'MotDePasseFictif12345!'])
+        ->assertOk();
+
+    expect((int) session('connecte_le'))->toBeGreaterThanOrEqual($avant);
+});
+
+test('session révoquée : la déconnexion aboutit (pas de 401 sans issue)', function () {
+    $user = sessionsRevoqueesUtilisateur('2026-12-22 12:00:00+00');
+
+    sessionOuverteLe($this, $user, '2026-12-22 11:00:00+00')
+        ->withHeader('X-CSRF-TOKEN', 'jeton-csrf-fictif')
+        ->postJson('/api/v1/auth/logout')
+        ->assertSuccessful();
+});
+
+test('connexion par lien magique après la révocation : connecte_le posé, /auth/me = 200', function () {
+    $user = sessionsRevoqueesUtilisateur(now()->subHour()->toDateTimeString());
+    $jeton = Str::random(64);
+    DB::table('magic_links')->insert([
+        'id' => (string) Str::uuid(),
+        'user_id' => $user->id,
+        'email' => $user->email,
+        'token_hash' => hash('sha256', $jeton),
+        'expires_at' => now()->addMinutes(10),
+        'created_at' => now(),
+    ]);
+    $avant = time();
+
+    $this->withHeader('Origin', $this->domaineStateful)
+        ->withSession(['_token' => 'jeton-csrf-fictif'])
+        ->withHeader('X-CSRF-TOKEN', 'jeton-csrf-fictif')
+        ->postJson('/api/v1/auth/magic-link/verify', ['token' => $jeton])
+        ->assertOk();
+
+    expect((int) session('connecte_le'))->toBeGreaterThanOrEqual($avant);
+
+    $this->withHeader('Origin', $this->domaineStateful)->getJson('/api/v1/auth/me')->assertOk();
+});
+
+test('Horizon et Telescope (groupe web) portent la garde de révocation', function () {
+    expect(config('horizon.middleware'))->toContain(SessionsRevoquees::class)
+        ->and(config('telescope.middleware'))->toContain(SessionsRevoquees::class);
+});
+
+test('une route du groupe Horizon refuse une session révoquée et accepte une session récente', function () {
+    Route::middleware((array) config('horizon.middleware'))->get('/_sonde-horizon', fn () => response()->json(['ok' => true]));
+
+    $user = sessionsRevoqueesUtilisateur('2026-12-22 12:00:00+00');
+    sessionOuverteLe($this, $user, '2026-12-22 11:00:00+00')->getJson('/_sonde-horizon')->assertUnauthorized();
+    sessionOuverteLe($this, $user, '2026-12-22 13:00:00+00')->getJson('/_sonde-horizon')->assertOk();
 });
 
 test('jeton avec colonne NULL : aucun effet', function () {

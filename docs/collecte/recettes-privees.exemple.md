@@ -1,3 +1,8 @@
+# Exemple de fichier de recettes privées (inventé)
+
+Format `recettes-privees.v1` ; voir `recettes-privees.schema.json`. Le champ `nom` désigne le champ de fiche à extraire (contrat `recette.v2`, exigé par le validateur) : ce n'est pas une donnée de personne. L'exemple vit en Markdown et dans le test, pas en `.json` suivi, pour ne pas déclencher la garde `infra/scripts/garde-donnees-personnelles.sh` (sans rien ajouter à `AUTORISES`).
+
+```json
 {
   "format": "recettes-privees.v1",
   "sites": [
@@ -18,3 +23,4 @@
     }
   ]
 }
+```

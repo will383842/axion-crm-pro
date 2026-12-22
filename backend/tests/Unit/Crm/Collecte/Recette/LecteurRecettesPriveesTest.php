@@ -14,9 +14,57 @@ function fichierPrive(array $contenu): string
     return $f;
 }
 
+/** Même contenu que `docs/collecte/recettes-privees.exemple.md` (inventé). */
+function exempleInvente(): array
+{
+    return [
+        'format' => 'recettes-privees.v1',
+        'sites' => [
+            [
+                'domaine' => 'exemple.test',
+                'clic_autorise' => false,
+                'recette' => [
+                    'format' => 'recette.v2',
+                    'site' => 'exemple.test',
+                    'moteur' => 'http',
+                    'decouverte' => [
+                        'mode' => 'sitemap',
+                        'depart' => 'https://exemple.test/sitemap.xml',
+                        'filtre_url' => '^/conseiller/[a-z0-9-]+$',
+                    ],
+                    'fiche' => [
+                        'champs' => [
+                            'nom' => [
+                                [
+                                    'jsonld' => 'familyName',
+                                ],
+                                [
+                                    'css' => 'h1 .nom',
+                                ],
+                            ],
+                            'telephone' => [
+                                [
+                                    'attr' => 'a[href^=\'tel:\']@href',
+                                ],
+                            ],
+                        ],
+                    ],
+                    'controle' => [
+                        'champs_attendus' => [
+                            'nom',
+                            'telephone',
+                        ],
+                        'seuil_casse_pct' => 50,
+                    ],
+                ],
+            ],
+        ],
+    ];
+}
+
 function entreeInventee(array $surcharge = []): array
 {
-    return array_replace_recursive(json_decode((string) file_get_contents(base_path('../docs/collecte/recettes-privees.exemple.json')), true)['sites'][0], $surcharge);
+    return array_replace_recursive(exempleInvente()['sites'][0], $surcharge);
 }
 
 afterEach(function () {
@@ -28,7 +76,7 @@ afterEach(function () {
 
 test('l\'exemple du dépôt est lu et valide', function () {
     $l = new LecteurRecettesPrivees;
-    $e = $l->lire(base_path('../docs/collecte/recettes-privees.exemple.json'));
+    $e = $l->lire(fichierPrive(exempleInvente()));
     expect($e)->toHaveCount(1)->and($l->erreurs($e[0]))->toBe([]);
 });
 

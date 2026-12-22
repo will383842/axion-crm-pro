@@ -35,6 +35,7 @@ function l806Compte(string $espaceId, string $role): User
     ]);
     setPermissionsTeamId($espaceId);
     $u->assignRole($role);
+    l806Appartenance($u, $espaceId, $role);
 
     return $u;
 }
@@ -152,7 +153,7 @@ test('fermeture de compte : les jetons sont révoqués', function () {
 
 function l806Appartenance(User $u, string $espaceId, string $role): void
 {
-    DB::table('user_workspaces')->insert([
+    DB::table('user_workspaces')->insertOrIgnore([
         'user_id' => $u->id, 'workspace_id' => $espaceId, 'role_slug' => $role,
         'invited_at' => now(), 'joined_at' => now(), 'revoked_at' => null,
     ]);
@@ -272,4 +273,17 @@ test('soi : journal en échec → 503 et rien n’est révoqué', function () {
 
     expect(l806Jetons($moi))->toBe(1)
         ->and($moi->fresh()->sessions_valides_depuis)->toBeNull();
+});
+
+test('tiers : current_workspace_id = espace mais aucune ligne user_workspaces → 404, rien n’est révoqué', function () {
+    $admin = l806Compte($this->espace->id, 'admin');
+    $cible = l806Compte($this->espace->id, 'viewer');
+    DB::table('user_workspaces')->where('user_id', $cible->id)->delete();
+    $cible->createToken('t');
+
+    $this->actingAs($admin)->postJson('/api/v1/users/' . $cible->id . '/sessions/fermer')->assertNotFound();
+
+    expect(l806Jetons($cible))->toBe(1)
+        ->and($cible->fresh()->sessions_valides_depuis)->toBeNull()
+        ->and(DB::table('business_events')->where('action', 'sessions.fermees')->count())->toBe(0);
 });

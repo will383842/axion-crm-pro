@@ -31,9 +31,9 @@ class SessionsController extends ApiController
         if ($espace === null || $espaceCible === '' || $espaceCible !== (string) $espace) {
             abort(404);
         }
-        $revoquee = DB::table('user_workspaces')->where('user_id', $user->getKey())
-            ->where('workspace_id', $espace)->whereNotNull('revoked_at')->exists();
-        if ($revoquee) {
+        $membre = DB::table('user_workspaces')->where('user_id', $user->getKey())
+            ->where('workspace_id', $espace)->whereNull('revoked_at')->exists();
+        if (! $membre) {
             abort(404);
         }
 

@@ -1,0 +1,91 @@
+name: Essai de restauration à blanc
+
+# L8-14 : sauvegarde LOCALE (aucun envoi hors site) puis restauration dans un conteneur
+# jetable, avec fiches fictives. Aucun secret, aucun hôte réel.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'infra/scripts/backup-postgres.sh'
+      - 'infra/scripts/restore-postgres.sh'
+      - 'infra/scripts/essai-restauration-ci.sh'
+      - '.github/workflows/essai-restauration.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: essai-restauration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  essai:
+    name: Sauvegarde locale puis restauration à blanc
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45  # anti-gel (F38-008)
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: '5432'
+      DB_DATABASE: axion_crm_test
+      DB_USERNAME: axion
+      DB_PASSWORD: axion_dev_only
+      DB_APP_USERNAME: axion_app
+      DB_APP_PASSWORD: axion_app_test_only
+      ENVOI_REEL_ACTIF: 'false'
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo, pdo_pgsql, redis, intl, mbstring, bcmath, zip
+          coverage: none
+          tools: composer:v2
+
+      - name: Installer les dépendances et préparer Laravel
+        run: |
+          set -euo pipefail
+          mkdir -p backend/bootstrap/cache backend/storage/framework/{cache/data,sessions,views} backend/storage/logs
+          cp .env.example backend/.env
+          cd backend && composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Démarrer Postgres (image du projet)
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          IMG="ghcr.io/${{ github.repository_owner }}/axion-crm-pro-postgres:16-3.5-vector-partman"
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker pull "$IMG" || docker build -f Dockerfile.postgres -t "$IMG" .
+          docker run -d --name axion-ci-postgres --network host --shm-size=1g \
+            -e POSTGRES_USER=axion -e POSTGRES_PASSWORD=axion_dev_only -e POSTGRES_DB=axion_crm_test \
+            -e POSTGRES_INITDB_ARGS="--encoding=UTF-8 --lc-collate=C --lc-ctype=C" \
+            "$IMG" -c fsync=off -c max_connections=300
+          for i in $(seq 1 90); do
+            if docker exec -e PGPASSWORD=axion_dev_only axion-ci-postgres \
+                 psql -h 127.0.0.1 -U axion -d axion_crm_test -tAc 'select 1' >/dev/null 2>&1 \
+               && docker logs axion-ci-postgres 2>&1 | grep -q 'database system is ready to accept connections'; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs axion-ci-postgres | tail -50
+          exit 1
+
+      - name: Migrer et remplir de fiches fictives
+        working-directory: backend
+        env:
+          VOLUME_FICTIF_AUTORISE: '1'
+        run: |
+          set -euo pipefail
+          php artisan migrate --force
+          php artisan crm:volume-fictif --fiches=2000 --paquet=1000
+
+      - name: Essai de restauration
+        run: bash infra/scripts/essai-restauration-ci.sh

@@ -60,13 +60,18 @@ RETENTION_REMOTE_DAYS=30
 MIN_SIZE_BYTES=10000
 
 # --- Validation ---
-if [ -z "$SB_PASSWORD" ]; then
-    echo "❌ SB_PASSWORD non défini (vérifie /opt/axion-crm-pro/.env)" >&2
-    exit 1
-fi
-if ! command -v sshpass >/dev/null 2>&1; then
-    echo "❌ sshpass non installé. Lance : apt install -y sshpass" >&2
-    exit 1
+# L8-14 : `SAUVEGARDE_ESSAI_LOCAL=1` (essai de restauration en CI) saute SEULEMENT ces
+# deux contrôles d'envoi, puisque le script sortira avant tout envoi hors site.
+# Sans la variable, rien ne change.
+if [ "${SAUVEGARDE_ESSAI_LOCAL:-}" != "1" ]; then
+    if [ -z "$SB_PASSWORD" ]; then
+        echo "❌ SB_PASSWORD non défini (vérifie /opt/axion-crm-pro/.env)" >&2
+        exit 1
+    fi
+    if ! command -v sshpass >/dev/null 2>&1; then
+        echo "❌ sshpass non installé. Lance : apt install -y sshpass" >&2
+        exit 1
+    fi
 fi
 
 # --- Préparation ---
@@ -388,6 +393,20 @@ rm -f "$BACKUP_DIR/$BACKUP_FILE"
 BACKUP_FILE="$BACKUP_FILE.enc"
 SIZE=$(stat -c%s "$BACKUP_DIR/$BACKUP_FILE")
 log "✅ Chiffrée et relue : $BACKUP_FILE ($SIZE bytes)"
+
+# --- L8-14 : essai local — sortie AVANT tout envoi hors site ---------------
+# Après dump, contrôles de droits et d'extensions, chiffrement et relecture. L'archive
+# chiffrée reste dans $BACKUP_DIR pour `essai-restauration-ci.sh`. Aucun scp/sftp, aucune
+# rotation. Les contrôles ratés font échouer l'essai.
+if [ "${SAUVEGARDE_ESSAI_LOCAL:-}" = "1" ]; then
+    log "Essai local (SAUVEGARDE_ESSAI_LOCAL=1) : aucun envoi hors site."
+    if [ "$DROITS_OK" -eq 0 ] || [ "$EXTENSIONS_OK" -eq 0 ]; then
+        log "❌ Essai local : droits (DROITS_OK=$DROITS_OK) ou extensions (EXTENSIONS_OK=$EXTENSIONS_OK) manquants."
+        exit 1
+    fi
+    log "✅ Archive prête : $BACKUP_DIR/$BACKUP_FILE"
+    exit 0
+fi
 
 # --- Upload Storage Box ---
 log "Uploading to Storage Box ($SB_HOST:$SB_PATH)..."

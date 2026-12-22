@@ -10,9 +10,9 @@ import { api, delai, erreur, filtrerTexte, lireRecherche, repondreEtatForce } fr
 
 const FILE: FileDuJour = {
   prospects: [
-    { id: 'li-1', profil: 'https://www.linkedin.com/in/demo-profil-1/', entreprise: 'Atelier Exemple', score: 82, texte: 'Bonjour, votre atelier m’a intéressé : échangeons si vous le souhaitez.' },
-    { id: 'li-2', profil: 'https://www.linkedin.com/in/demo-profil-2/', entreprise: 'Maison Modèle', score: 74, texte: 'Bonjour, je suis votre actualité avec intérêt. Seriez-vous ouvert à un échange ?' },
-    { id: 'li-3', profil: 'https://www.linkedin.com/in/demo-profil-3/', entreprise: null, score: 61, texte: null },
+    { id: 'li-1', profil: 'https://profil-demo-1.example.test/', entreprise: 'Atelier Exemple', score: 82, texte: 'Bonjour, votre atelier m’a intéressé : échangeons si vous le souhaitez.' },
+    { id: 'li-2', profil: 'https://profil-demo-2.example.test/', entreprise: 'Maison Modèle', score: 74, texte: 'Bonjour, je suis votre actualité avec intérêt. Seriez-vous ouvert à un échange ?' },
+    { id: 'li-3', profil: 'https://profil-demo-3.example.test/', entreprise: null, score: 61, texte: null },
   ],
   raison: null,
   arret: false,

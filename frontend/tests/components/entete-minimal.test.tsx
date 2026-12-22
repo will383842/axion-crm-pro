@@ -23,9 +23,10 @@ vi.mock('@/features/socle/produits/useProduits', () => ({
   useProduitsVisibles: () => ({ crm: true, envoi: etat.envoi }),
 }));
 vi.mock('@/features/socle/produit/useProduitCourant', () => ({ useProduitCourant: () => (etat.chemin.startsWith('/envoi') ? 'envoi' : 'crm') }));
-vi.mock('@/features/socle/ToutArreter', () => ({
+// La vraie règle `montrerToutArreter` est gardée : seul le bouton (réseau) est remplacé.
+vi.mock('@/features/socle/ToutArreter', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   ToutArreter: () => <button type="button">Tout arrêter</button>,
-  montrerToutArreter: (produit: string, envoi: boolean) => envoi && produit === 'envoi',
 }));
 vi.mock('@/features/socle/EtatEnvois', () => ({ FeuDesEnvois: () => <span data-feu /> }));
 
@@ -53,6 +54,16 @@ describe('CRM2-01 — en-tête minimal', () => {
 
   it('garde « Tout arrêter » et le feu des envois visibles dans l’en-tête d’Envoi, sur toute page', () => {
     for (const chemin of ['/envoi/reponses', '/envoi/domaines', '/envoi/serveurs']) {
+      etat.chemin = chemin;
+      const { container, unmount } = monter();
+      expect(screen.getByRole('button', { name: 'Tout arrêter' })).toBeInTheDocument();
+      expect(container.querySelector('[data-feu]')).not.toBeNull();
+      unmount();
+    }
+  });
+
+  it('garde « Tout arrêter » et le feu aussi depuis le CRM, dès que l’espace Envoi est visible', () => {
+    for (const chemin of ['/companies', '/contacts', '/']) {
       etat.chemin = chemin;
       const { container, unmount } = monter();
       expect(screen.getByRole('button', { name: 'Tout arrêter' })).toBeInTheDocument();

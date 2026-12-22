@@ -93,7 +93,7 @@ export function CampagnesPage() {
         </div>
       ) : aucune ? (
         <div className="mt-4">
-          <EmptyState title="Aucune campagne pour l’instant" description="Choisissez une étiquette, une audience ou une liste, puis créez votre première campagne." />
+          <EmptyState title="Aucune campagne pour l’instant" description="Pour créer votre première campagne, utilisez le bouton « Nouvelle campagne » en haut de la page." />
         </div>
       ) : (
         <>

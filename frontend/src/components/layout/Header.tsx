@@ -5,8 +5,8 @@
  *
  * CRM2-01 — en-tête minimal : le titre de la page à gauche, et à droite UN SEUL bouton « Nouvelle campagne »,
  * la seule porte de création de campagne de l'interface. « Tout arrêter » et le feu des envois restent
- * visibles en PERMANENCE dans l'en-tête de l'espace Envoi, sur toute page et sur mobile (commande de sécurité :
- * jamais cachée derrière un panneau). Le CRM reste régi par `TOUT_ARRETER_AUSSI_DANS_LE_CRM` (point ouvert).
+ * visibles en PERMANENCE dans l'en-tête dès que l'espace Envoi est visible (depuis le CRM aussi), sur toute page et sur mobile (commande de sécurité :
+ * jamais cachée derrière un panneau).
  *
  * Important :
  *  - `data-tour="global-search"` préservé (onboarding Joyride).

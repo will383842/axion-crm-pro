@@ -21,7 +21,7 @@ final class ControleDnsCommande extends Command
     public function handle(): int
     {
         $dns = app()->bound(ResolveurDns::class) ? app(ResolveurDns::class) : new ResolveurDnsSysteme;
-        $controle = new ControleQuotidien($dns, new DepotControlesDnsDb, new DepotSocleDb, fn () => new DateTimeImmutable('now'));
+        $controle = new ControleQuotidien($dns, new DepotControlesDnsDb, new DepotSocleDb, fn () => new DateTimeImmutable('now'), new DepotParametresDns);
         /** @var array<string, array<string, string>> $config */
         $config = (array) config('envoi.dns.domaines', []);
 

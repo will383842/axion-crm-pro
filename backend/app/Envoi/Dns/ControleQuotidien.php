@@ -22,6 +22,7 @@ final class ControleQuotidien
         private readonly DepotControlesDns $controles,
         private readonly DepotSocle $journal,
         private readonly Closure $maintenant,
+        private readonly ?DepotParametresDns $parametres = null,
     ) {}
 
     public function controler(string $workspaceId, ConfigurationDomaine $c): RapportControle
@@ -29,6 +30,8 @@ final class ControleQuotidien
         $quand = ($this->maintenant)();
         $rapport = (new ControleurDns($this->dns))->controler($c);
         $this->controles->enregistrer($workspaceId, $rapport, $quand);
+
+        $this->parametres?->ecrire($workspaceId, $c, $rapport, $this->valeursLues($c), $quand);
 
         if ($rapport->pause()) {
             $this->journal->journaliser($workspaceId, 'pause_domaine_dmarc_absent', self::AUTEUR, ['domaine' => $c->domaine]);
@@ -38,5 +41,23 @@ final class ControleQuotidien
         }
 
         return $rapport;
+    }
+
+    /**
+     * Première valeur lue par rôle (tâche planifiée seulement : c'est elle qui a le droit d'interroger le réseau).
+     *
+     * @return array<string, string>
+     */
+    private function valeursLues(ConfigurationDomaine $c): array
+    {
+        $premier = fn (array $l, string $prefixe = ''): ?string => collect($l)->first(fn ($v) => $prefixe === '' || stripos((string) $v, $prefixe) === 0);
+        $lues = [
+            'spf' => $premier($this->dns->txt($c->domaine), 'v=spf1'),
+            'dkim' => $premier($this->dns->txt($c->selecteur . '._domainkey.' . $c->domaine)),
+            'dmarc' => $premier($this->dns->txt('_dmarc.' . $c->domaine), 'v=DMARC1'),
+            'bounce_mx' => $premier(array_map('strval', $this->dns->mx('bounce.' . $c->domaine))),
+        ];
+
+        return array_map('strval', array_filter($lues, fn ($v) => $v !== null));
     }
 }

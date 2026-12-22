@@ -9,11 +9,11 @@ use App\Envoi\Configuration\SourceConfigurationDb;
 use App\Envoi\Configuration\StatutVersion;
 use App\Envoi\Configuration\ValidateurPaquet;
 use App\Envoi\Dns\ConfigurationDomaine;
-use App\Envoi\Dns\ControleurDns;
-use App\Envoi\Dns\DepotControlesDns;
+use App\Envoi\Dns\DepotParametresDns;
 use App\Envoi\Dns\EnregistrementDns;
 use App\Envoi\Dns\PlanDns;
-use App\Envoi\Dns\ResolveurDns;
+use App\Envoi\Dns\PointControle;
+use App\Envoi\Dns\RapportControle;
 use App\Support\WorkspaceContext;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
@@ -48,7 +48,7 @@ final class EcrituresInfrastructure
     ];
 
     public function __construct(
-        private readonly DepotControlesDns $controles,
+        private readonly DepotParametresDns $parametres,
         private readonly DepotVersions $versions,
         private readonly GenerateurConfiguration $generateur,
     ) {}
@@ -78,11 +78,12 @@ final class EcrituresInfrastructure
     }
 
     /**
-     * Contrôle DNS (lecture) d'un domaine de CET espace ; null si inconnu de l'espace (aucune interrogation alors).
+     * Contrôle DNS d'un domaine de CET espace ; null si inconnu de l'espace. LECTURE EN BASE SEULEMENT : aucun appel réseau
+     * (le contrôle réseau est la tâche planifiée `envoi:controle-dns`, qui écrit ici son résultat). Jamais contrôlé : « absent », non prêt.
      *
      * @return ?array{pret: bool, pause: bool, dns: list<array<string, string>>}
      */
-    public function verifierDns(string $ws, int $id, ResolveurDns $dns, DateTimeImmutable $quand): ?array
+    public function verifierDns(string $ws, int $id): ?array
     {
         $nom = $this->nomDomaine($ws, $id);
         if ($nom === null) {
@@ -95,18 +96,11 @@ final class EcrituresInfrastructure
             $c = new ConfigurationDomaine($nom, (string) ($p['selecteur'] ?? self::SELECTEUR), (string) ($p['helo'] ?? 'mail.' . $nom), (string) ($p['ip'] ?? self::IP_MODELE));
         } catch (InvalidArgumentException) {
             $c = new ConfigurationDomaine($nom, self::SELECTEUR, 'mail.' . $nom, self::IP_MODELE);
-            $p = null;
         }
-        $rapport = (new ControleurDns($dns))->controler($c);
-        $this->controles->enregistrer($ws, $rapport, $quand);
-        // Sans paramètres locaux, l'adresse du modèle ne prouve rien : le domaine n'est pas marqué vérifié.
-        if ($p !== null && $rapport->pret()) {
-            $this->controles->marquerVerifie($ws, $nom, $quand);
-        }
-        $points = $rapport->enTableau();
-        $plan = $this->plan($c, $points);
+        $points = $this->parametres->pointsDe($ws, $nom);
+        $rapport = new RapportControle($nom, array_map(fn ($code, $statut) => new PointControle((string) $code, $statut), array_keys($points ?? []), $points ?? []));
 
-        return ['pret' => $rapport->pret(), 'pause' => $rapport->pause(), 'dns' => $plan];
+        return ['pret' => $points !== null && $rapport->pret(), 'pause' => $rapport->pause(), 'dns' => $this->plan($c, $points ?? [])];
     }
 
     /**

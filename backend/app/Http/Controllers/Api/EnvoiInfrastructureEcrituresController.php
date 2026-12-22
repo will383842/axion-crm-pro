@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Api;
 
-use App\Envoi\Dns\ResolveurDns;
 use App\Envoi\Dns\ResolveurDnsSysteme;
 use App\Envoi\Infrastructure\EcrituresInfrastructure;
 use App\Envoi\Infrastructure\LectureInfrastructure;
@@ -38,9 +37,9 @@ class EnvoiInfrastructureEcrituresController extends ApiController
         return response()->json(['domaine' => $this->lecture->domaine($ws, (string) $r['id'])['domaine'] ?? null, 'dns' => $r['dns']], $r['cree'] ? 201 : 200);
     }
 
-    public function verifierDns(string $id, ResolveurDns $dns): JsonResponse
+    public function verifierDns(string $id): JsonResponse
     {
-        $r = $this->ecritures->verifierDns($this->ws(), (int) $id, $dns, new DateTimeImmutable('now'));
+        $r = $this->ecritures->verifierDns($this->ws(), (int) $id);
 
         return $r === null ? $this->introuvable() : response()->json($r);
     }

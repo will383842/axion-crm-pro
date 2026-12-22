@@ -177,7 +177,7 @@ final class AssistantCreation
     /** @return array<string, mixed> */
     private function cible(mixed $cible): array
     {
-        if (! is_array($cible) || ! in_array($cible['type'] ?? null, ['liste', 'audience', 'etiquette', 'carnet'], true)
+        if (! is_array($cible) || ! in_array($cible['type'] ?? null, ['liste', 'audience', 'etiquette', 'carnet', 'tous'], true)
             || ! is_string($cible['reference'] ?? null) || trim($cible['reference']) === '') {
             throw ErreurCreation::invalide('validation', 'La cible a un type connu (liste, audience, etiquette, carnet) et une référence.');
         }

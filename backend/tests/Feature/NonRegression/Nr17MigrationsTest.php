@@ -197,6 +197,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_16_000100_collecte_sites_journal.php',
     // Filet modifié : pourquoi — V2-17b : file des travaux de collecte tirés par l'exécuteur (DELETE/TRUNCATE refusés, jamais purgée) ; la retirer effacerait la file et son historique ; down() inerte, up() rejouable.
     '2026_12_17_090100_collecte_travaux.php',
+    // Filet modifié : pourquoi — V2-36 : type de cible « tous » admis sur `envoi_campagnes.cible` (contrainte élargie, ajout seul) ; la resserrer rejetterait des campagnes « tous » valides ; down() inerte, up() rejouable.
+    '2026_12_22_000100_envoi_campagnes_cible_tous.php',
     // Filet modifié : pourquoi — V2-20 : espace « reseau-apporteurs » et table des apporteurs sous contrat (jamais supprimés : DELETE/TRUNCATE refusés) ; les retirer effacerait des apporteurs ; down() inerte, up() rejouable.
     '2026_12_17_110100_reseau_apporteurs.php',
     // Filet modifié : pourquoi — MC-01m : file « À valider » des contacts transmis (jamais supprimée) et son journal (ajout seul) ; les retirer effacerait des transmissions et des gestes ; down() inerte, up() rejouable.

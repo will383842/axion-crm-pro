@@ -6,8 +6,10 @@
  */
 
 use App\Crm\Volume\VerrousVolume;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -135,8 +137,86 @@ it('n\'écrit rien hors de l\'espace volume-fictif', function (): void {
     expect(DB::table('contacts')->where('workspace_id', '!=', idEspace())->count())->toBe(0);
 });
 
-it('aucune inscription d\'envoi active ni message réservé', function (): void {
+it('la commande refuse en production et n\'écrit rien', function (): void {
+    config(['app.env' => 'production']);
+    expect(generer(50))->toBe(1);
+    expect(idEspace())->toBeNull();
+});
+
+it('la commande refuse si l\'envoi réel est actif et n\'écrit rien', function (): void {
+    config(['envoi.reel_actif' => true]);
+    expect(generer(50))->toBe(1);
+    expect(idEspace())->toBeNull();
+});
+
+it('la commande refuse un hôte de base hors liste et n\'écrit rien', function (): void {
+    $connexion = config('database.default');
+    config(["database.connections.{$connexion}.host" => 'db.exemple.invalid']);
+    expect(generer(50))->toBe(1);
+    expect(idEspace())->toBeNull();
+});
+
+it('chaque verrou refuse seul : tous les autres sont au vert', function (): void {
+    // Garde-fou du test : sans verrou actif, la commande passe (sinon les refus ci-dessus ne prouveraient rien).
+    expect(generer(50))->toBe(0);
+    expect(idEspace())->not->toBeNull();
+});
+
+it('un paquet qui échoue est annulé en bloc : pas de fiche sans activités ni événements', function (): void {
+    DB::unprepared(<<<'SQL'
+        create function zz_panne_volume() returns trigger language plpgsql as $$
+        begin
+            if new.resource_id = '1500' then raise exception 'panne simulée'; end if;
+            return new;
+        end $$;
+        create trigger zz_panne_volume before insert on business_events
+            for each row execute function zz_panne_volume();
+        SQL);
+
+    expect(fn () => Artisan::call('crm:volume-fictif', ['--fiches' => 2000, '--paquet' => 1000, '--espace' => ESPACE_VOLUME]))
+        ->toThrow(QueryException::class);
+
+    $ws = idEspace();
+    expect(DB::table('contacts')->where('workspace_id', $ws)->count())->toBe(1000);
+    expect(DB::table('business_events')->where('workspace_id', $ws)->count())->toBe(1000);
+    expect(DB::table('activities')->where('workspace_id', $ws)->count())->toBe(4000);
+});
+
+it('l\'espace courant de la session est remis à vide même après une erreur', function (): void {
+    DB::unprepared(<<<'SQL'
+        create function zz_panne_volume() returns trigger language plpgsql as $$
+        begin raise exception 'panne simulée'; end $$;
+        create trigger zz_panne_volume before insert on business_events
+            for each row execute function zz_panne_volume();
+        SQL);
+
+    expect(fn () => generer(50))->toThrow(QueryException::class);
+
+    expect((string) DB::scalar("select current_setting('app.current_workspace_id', true)"))->toBe('');
+});
+
+it('aucune inscription d\'envoi active ni message réservé n\'est touché par la commande', function (): void {
+    // Lignes témoins posées AVANT : la commande ne doit ni les modifier ni en ajouter.
+    $ws = (string) DB::table('workspaces')->insertGetId(['slug' => 'autre', 'name' => 'Autre'], 'id');
+    $co = DB::table('companies')->insertGetId(['workspace_id' => $ws, 'siren' => '000000001', 'denomination' => 'X'], 'id');
+    $ct = DB::table('contacts')->insertGetId(['workspace_id' => $ws, 'company_id' => $co, 'last_name' => 'Témoin'], 'id');
+    $sequence = (string) Str::uuid();
+    DB::table('envoi_sequences')->insert(['id' => $sequence, 'workspace_id' => $ws, 'nom' => 'Témoin']);
+    $inscription = (string) Str::uuid();
+    DB::table('envoi_inscriptions')->insert([
+        'id' => $inscription, 'workspace_id' => $ws, 'sequence_id' => $sequence, 'contact_id' => $ct, 'entreprise_id' => $co,
+        'empreinte_adresse' => hash('sha256', 'temoin'), 'statut' => 'active', 'prochaine_echeance' => now(),
+        'version_figee' => json_encode(['etapes' => [1]]),
+    ]);
+    DB::table('envoi_messages')->insert([
+        'workspace_id' => $ws, 'inscription_id' => $inscription, 'etape' => 1, 'statut' => 'reserve',
+        'message_id' => '<temoin@exemple.invalid>',
+    ]);
+
     generer();
-    expect(DB::table('envoi_inscriptions')->where('statut', 'active')->count())->toBe(0);
-    expect(DB::table('envoi_messages')->where('statut', 'reserve')->count())->toBe(0);
+
+    expect(DB::table('envoi_inscriptions')->count())->toBe(1);
+    expect(DB::table('envoi_inscriptions')->where('statut', 'active')->count())->toBe(1);
+    expect(DB::table('envoi_messages')->count())->toBe(1);
+    expect(DB::table('envoi_messages')->where('statut', 'reserve')->count())->toBe(1);
 });

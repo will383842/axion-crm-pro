@@ -63,9 +63,12 @@ class CrmVolumeFictif extends Command
         DB::select("select set_config('app.current_workspace_id', ?, false)", [$ws]);
 
         $societes = (int) ceil($fiches / 4);
-        $this->plage($ws, 'societes', $societes, $paquet);
-        $this->plage($ws, 'contacts', $fiches, $paquet);
-        DB::select("select set_config('app.current_workspace_id', '', false)");
+        try {
+            $this->plage($ws, 'societes', $societes, $paquet);
+            $this->plage($ws, 'contacts', $fiches, $paquet);
+        } finally {
+            DB::select("select set_config('app.current_workspace_id', '', false)");
+        }
         $this->info("Espace volume-fictif : {$fiches} fiches.");
 
         return self::SUCCESS;
@@ -98,6 +101,15 @@ class CrmVolumeFictif extends Command
     private function contacts(string $ws, int $a, int $b, int $fiches): void
     {
         $societes = (int) ceil($fiches / 4);
+        // Un paquet = une transaction : contacts, activités et événements entrent ensemble ou pas du tout
+        // (la reprise se base sur le nombre de contacts).
+        DB::transaction(function () use ($ws, $a, $b, $societes): void {
+            $this->ecrirePaquet($ws, $a, $b, $societes);
+        });
+    }
+
+    private function ecrirePaquet(string $ws, int $a, int $b, int $societes): void
+    {
         DB::statement(<<<'SQL'
             insert into contacts (workspace_id, company_id, last_name, email, email_status, external_ref)
             select ?::uuid, co.id, 'Fiche ' || g.n, 'c' || g.n || '@volume.invalid', 'unknown', 'volume-fictif:ct:' || g.n

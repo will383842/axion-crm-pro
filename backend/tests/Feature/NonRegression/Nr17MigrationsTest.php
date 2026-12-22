@@ -199,6 +199,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_17_090100_collecte_travaux.php',
     // Filet modifié : pourquoi — V2-20 : espace « reseau-apporteurs » et table des apporteurs sous contrat (jamais supprimés : DELETE/TRUNCATE refusés) ; les retirer effacerait des apporteurs ; down() inerte, up() rejouable.
     '2026_12_17_110100_reseau_apporteurs.php',
+    // Filet modifié : pourquoi — MC-01m : file « À valider » des contacts transmis (jamais supprimée) et son journal (ajout seul) ; les retirer effacerait des transmissions et des gestes ; down() inerte, up() rejouable.
+    '2026_12_17_070100_reseau_enrichissements.php',
     // Filet modifié : pourquoi — V2-35 : table des propositions de rapprochement de candidats (jamais supprimées : DELETE/TRUNCATE refusés) ; les retirer effacerait des décisions humaines ; down() inerte, up() rejouable.
     '2026_12_17_120100_candidats_rapprochements.php',
     // Filet modifié : pourquoi — V2-38 : liste des entreprises à ne pas démarcher (UPDATE/DELETE/TRUNCATE refusés) ; la retirer effacerait des oppositions reçues ; down() inerte, up() rejouable.

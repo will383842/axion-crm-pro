@@ -164,6 +164,35 @@ paths:
               schema: { $ref: '#/components/schemas/ReglagesBoite' }
         '501': { $ref: './commun.yaml#/components/responses/Erreur' }
         '404': { $ref: './commun.yaml#/components/responses/Erreur' }
+  /envoi/boites/{id}/acces-imap:
+    put:
+      operationId: poserAccesImapBoite
+      summary: Poser l'accès de relève (IMAP) d'une boîte
+      description: |
+        Permission requise, `workspaces.manage` (403 sinon). ÉCRITURE SEULE : le mot de passe est chiffré,
+        jamais relu, jamais renvoyé ni journalisé ; aucune connexion IMAP n'est ouverte. Hôte de la liste
+        fermée, port 993. Boîte d'un autre espace : 404.
+      parameters:
+        - $ref: './commun.yaml#/components/parameters/Identifiant'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccesImapBoite' }
+      responses:
+        '200':
+          description: Accès posé (la dernière ligne fait foi).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [acces]
+                properties:
+                  acces: { type: string, enum: [pose] }
+        '403': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '404': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '422': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '429': { $ref: './commun.yaml#/components/responses/Erreur' }
   /envoi/boites/{id}/suspendre:
     post:
       operationId: suspendreBoite
@@ -235,7 +264,7 @@ paths:
               required: [nom, flux]
               properties:
                 nom: { type: string }
-                flux: { $ref: './commun.yaml#/components/schemas/FluxEnvoi' }
+                flux: { type: string, enum: [prospection, lettre, reseau] }
       responses:
         '403': { $ref: './commun.yaml#/components/responses/Erreur' }
         '422': { $ref: './commun.yaml#/components/responses/Erreur' }
@@ -771,6 +800,13 @@ components:
           oneOf: [{ type: string, format: date }, { type: 'null' }]
         message:
           oneOf: [{ type: string }, { type: 'null' }]
+    AccesImapBoite:
+      type: object
+      description: Accès de relève d'une boîte. Écriture seule ; le mot de passe n'est jamais relu.
+      required: [hote, port, identifiant, secret]
+      # Style compact voulu (garde contrat-envoi-f03c : pas de `hote:` / `port:` en début de ligne).
+      properties:
+        { hote: { type: string, enum: [imap.gmail.com, imap.mail.yahoo.com, imap.orange.fr, outlook.office365.com] }, port: { type: integer, enum: [993] }, identifiant: { type: string, format: email }, secret: { type: string, format: password, writeOnly: true, minLength: 1, maxLength: 512 } }
     DemandeAjoutBoite:
       type: object
       description: Demande d'ajout d'une boîte, sans le mot de passe.

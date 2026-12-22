@@ -19,13 +19,16 @@ use InvalidArgumentException;
  */
 class EnvoiInfrastructureEcrituresController extends ApiController
 {
+    /** Flux admis pour un DOMAINE (contrainte envoi_domaines_flux_valide) ; les IP restent prospection/lettre. */
+    private const FLUX_DOMAINE = ['prospection', 'lettre', 'reseau'];
+
     public function __construct(private readonly EcrituresInfrastructure $ecritures, private readonly LectureInfrastructure $lecture) {}
 
     public function ajouterDomaine(Request $request): JsonResponse
     {
-        $v = Validator::make($request->all(), ['nom' => ['required', 'string', 'max:600'], 'flux' => ['required', 'in:prospection,lettre']]);
+        $v = Validator::make($request->all(), ['nom' => ['required', 'string', 'max:600'], 'flux' => ['required', 'string', 'in:' . implode(',', self::FLUX_DOMAINE)]]);
         if ($v->fails()) {
-            return $this->invalide('Le nom du domaine et le flux (prospection ou lettre) sont attendus.');
+            return $this->invalide('Le nom du domaine et le flux (prospection, lettre ou reseau) sont attendus.');
         }
         $ws = $this->ws();
         try {

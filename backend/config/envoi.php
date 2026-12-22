@@ -42,6 +42,9 @@ return [
     'plafond_global_borne' => (int) env('ENVOI_PLAFOND_GLOBAL_BORNE', 300),
     // Clé HMAC des empreintes de témoins. Jamais dans le dépôt : posée dans l'environnement.
     'cle_empreinte' => (string) env('ENVOI_CLE_EMPREINTE', ''),
+    // Clé HMAC DÉDIÉE des empreintes de personnes du coffre de clés (32 caractères au moins ; jamais dans le dépôt, jamais APP_KEY).
+    // Stable : la changer rend les clés existantes introuvables. Vide => le coffre refuse (fermé).
+    'cle_empreinte_personnes' => (string) env('ENVOI_CLE_EMPREINTE_PERSONNES', ''),
     // R08 — clés HMAC des codes de validation de campagne : JSON {"version":"clé"} dans l'environnement, jamais dans le dépôt.
     // 32 caractères au moins par clé ; vide => aucun code émis ni accepté. `cle_codes_campagne_version` = clé active à l'émission
     // (les anciennes versions restent lues pour vérifier les codes encore vivants).

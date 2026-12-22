@@ -136,6 +136,19 @@ test('POST /envoi/domaines : domaine et flux enregistrés, plan DNS rendu, aucun
     expect($r->getContent())->toContain('{IP_ENVOI}')->and($r->getContent())->not->toMatch('/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/');
 });
 
+test('POST /envoi/domaines : le flux « reseau » est admis et gardé tel quel en base (colonne envoi_domaines.flux)', function () {
+    $s = semerR15($this);
+    $this->app->instance(ResolveurDns::class, new FauxResolveurDnsR15);
+    $this->actingAs($s['owner'])->postJson('/api/v1/envoi/domaines', ['nom' => 'reseau-fictif-flux.fr', 'flux' => 'reseau'])->assertCreated();
+    expect(WorkspaceContext::run($s['espace']->id, fn () => DB::table('envoi_domaines')->where('nom', 'reseau-fictif-flux.fr')->value('flux')))->toBe('reseau');
+});
+
+test('POST /envoi/domaines : flux vide ou hors liste refusé (422), rien écrit', function (mixed $flux) {
+    $s = semerR15($this);
+    $this->actingAs($s['owner'])->postJson('/api/v1/envoi/domaines', ['nom' => 'flux-refuse-fictif.fr', 'flux' => $flux])->assertStatus(422);
+    expect(compterDomaines($s['espace']->id, 'flux-refuse-fictif.fr'))->toBe(0);
+})->with(['vide' => [''], 'majuscule' => ['Reseau'], 'inconnu' => ['pub'], 'tableau' => [['reseau']]]);
+
 test('rejeu de POST /envoi/domaines : pas de doublon, même identifiant', function () {
     $s = semerR15($this);
     $a = $this->actingAs($s['owner'])->postJson('/api/v1/envoi/domaines', ['nom' => 'rejeu-fictif-r15.fr', 'flux' => 'prospection'])->assertCreated()->json();

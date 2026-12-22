@@ -13,6 +13,9 @@ import { OngletsReglages } from './OngletsReglages';
 
 type Nombre = ChampNombre;
 
+const DELAI_MIN = 30;
+const DELAI_MAX = 365;
+
 const NOMBRES = CHAMPS_NOMBRE;
 
 const LIBELLES: Record<Nombre, string> = {
@@ -29,13 +32,26 @@ function Formulaire({ actuel }: { actuel: ReglesPrudence }) {
   const enregistrer = useEnregistrerRegles();
   // Texte saisi tel quel : un champ vidé n'est JAMAIS converti en 0 (durcissement irréversible).
   const [texte, setTexte] = useState<Partial<Record<Nombre, string>>>({});
+  const [texteDelai, setTexteDelai] = useState<string | undefined>(undefined);
   useEffect(() => {
     setBrouillon(actuel);
     setTexte({});
+    setTexteDelai(undefined);
   }, [actuel]);
   const invalides = NOMBRES.filter((c) => texte[c] !== undefined && !saisiePermise(c, texte[c]));
 
-  const refus = [...verifierDurcissement(actuel, brouillon), ...invalides.map((c) => `${LIBELLES[c]} : indiquez ${exigence(c)}.`)];
+  // Délai de recontact : minimum de 30 jours, au plus 365, et il ne peut que monter (champ facultatif côté contrat).
+  const delaiActuel = actuel.delai_recontact_jours ?? DELAI_MIN;
+  const delaiSaisi = texteDelai ?? String(brouillon.delai_recontact_jours ?? delaiActuel);
+  const delaiNombre = Number(delaiSaisi);
+  const refusDelai: string[] = [];
+  if (delaiSaisi.trim() === '' || !Number.isInteger(delaiNombre) || delaiNombre < DELAI_MIN || delaiNombre > DELAI_MAX) {
+    refusDelai.push(`Délai avant de recontacter une personne : indiquez un nombre entier de ${DELAI_MIN} à ${DELAI_MAX} jours.`);
+  } else if (delaiNombre < delaiActuel) {
+    refusDelai.push(`Le délai avant de recontacter une personne ne peut que monter (actuellement ${delaiActuel} jours).`);
+  }
+
+  const refus = [...verifierDurcissement(actuel, brouillon), ...invalides.map((c) => `${LIBELLES[c]} : indiquez ${exigence(c)}.`), ...refusDelai];
   // Règles réellement actives : seuils renseignés (valeur permise, 0,5 compte) + test du matin toujours actif.
   const actives = NOMBRES.filter((c) => valeurPermise(c, actuel[c])).length + (actuel.test_du_matin_bloquant ? 1 : 0);
   const modifie = JSON.stringify(actuel) !== JSON.stringify(brouillon);
@@ -82,6 +98,29 @@ function Formulaire({ actuel }: { actuel: ReglesPrudence }) {
           {nombre('pause_si_plaintes_pour_mille', 'Pause de la campagne si plus de … plainte(s) pour 1 000 messages', 'pour 1 000', 0.5)}
           {nombre('frein_reponses_par_jour', 'Frein « réponses en attente » : au plus … réponses à traiter par jour avant de ralentir', 'par jour')}
           {nombre('pression_max_par_organisation_30j', 'Pression commerciale : au plus … messages par organisation sur 30 jours', 'messages')}
+          <div>
+            <Etiquette htmlFor={`${id}-delai`}>Délai : au moins … jours avant de recontacter une même personne</Etiquette>
+            <div className="flex items-center gap-2">
+              <input
+                id={`${id}-delai`}
+                type="number"
+                inputMode="numeric"
+                min={DELAI_MIN}
+                max={DELAI_MAX}
+                step={1}
+                value={delaiSaisi}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setTexteDelai(v);
+                  const n = Number(v);
+                  if (v.trim() !== '' && Number.isInteger(n) && n >= DELAI_MIN && n <= DELAI_MAX) setBrouillon((b) => ({ ...b, delai_recontact_jours: n }));
+                }}
+                className={`${CLASSE_CHAMP} max-w-28`}
+              />
+              <span className="text-sm text-slate-600">jours</span>
+            </div>
+            <p className="mt-1 text-xs text-slate-500">Valeur actuelle : {delaiActuel} (de 30 à 365 jours, durcissable, jamais assouplie).</p>
+          </div>
         </div>
         <p className="mt-3 text-sm text-slate-700">Si le test du matin échoue : rien ne part. Cette règle est toujours active.</p>
       </Bloc>

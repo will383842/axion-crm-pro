@@ -67,8 +67,6 @@ class RouteServiceProvider extends ServiceProvider
                 fn (Request $r) => Limit::perMinute(60)->by($nom . '|' . (optional($r->user())->id ?: $r->ip())),
             );
         }
-        // Lot 3 F4 : lecture d'un texte depuis la fiche, 30 par minute et par compte (limiteur dédié, pas celui de la collecte).
-        RateLimiter::for('fiche-texte', fn (Request $r) => Limit::perMinute(30)->by('fiche-texte|' . (optional($r->user())->id ?: $r->ip())));
         // Envoi R05 : export du registre d'opposition (2 par heure et par compte) ; « Puis-je écrire à… ? » (30 par minute et par compte).
         RateLimiter::for('envoi-opposition-export', fn (Request $r) => Limit::perHour(2)->by('envoi-opposition-export|' . (optional($r->user())->id ?: $r->ip())));
         // Envoi P1-LN-B : import des listes de refus (simulation et confirmation), 30 par minute et par compte.

@@ -605,6 +605,8 @@ test('BALAYAGE : aucune route GET de l API ne sert une coordonnee en clair a un 
         'site' => '00000000-0000-4000-8000-000000000042',
         // V2-08 : un prospect apporteur d'affaires, son téléphone doit être masqué au viewer.
         'prospect' => $this->prospectId,
+        // Lot 3 F4 : texte lu depuis la fiche (appel ou note). Identifiant 1 inconnu : refus ou 404, route jouée ; le plafond des routes non visitées reste à 10.
+        'genre' => 'note',
     ];
 
     $cibles = [];

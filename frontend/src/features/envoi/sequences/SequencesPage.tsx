@@ -14,7 +14,7 @@ export function SequencesPage() {
   const lignes = requete.data?.sequences ?? [];
   return (
     <div>
-      <PageHeader title="Séquences" surTitre="Envoi" subtitle="Vos suites de un à trois messages. Les chiffres sont des compteurs : aucune personne n’est affichée ici." />
+      <PageHeader title="Séquences" surTitre="Envoi" subtitle="Créées à la programmation d’une campagne (1 à 3 messages). Les chiffres sont des compteurs : aucune personne n’est affichée ici." />
       <OngletsCampagnes />
       {requete.isPending ? (
         <div role="status" aria-busy="true" aria-label="Chargement des séquences" className="mt-4 space-y-2">

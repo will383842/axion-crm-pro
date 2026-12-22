@@ -147,3 +147,129 @@ test('fermeture de compte : les jetons sont révoqués', function () {
     expect(DB::table('business_events')->where('action', 'compte.ferme')->count())->toBe(1)
         ->and(DB::table('business_events')->where('action', 'sessions.fermees')->count())->toBe(0);
 });
+
+/* Correctifs de relecture L8-06 : cloisonnement et geste « soi ». */
+
+function l806Appartenance(User $u, string $espaceId, string $role): void
+{
+    DB::table('user_workspaces')->insert([
+        'user_id' => $u->id, 'workspace_id' => $espaceId, 'role_slug' => $role,
+        'invited_at' => now(), 'joined_at' => now(), 'revoked_at' => null,
+    ]);
+}
+
+test('tiers sans espace courant : 404, rien n’est révoqué', function () {
+    $admin = l806Compte($this->espace->id, 'admin');
+    $cible = l806Compte($this->espace->id, 'viewer');
+    DB::table('users')->where('id', $cible->id)->update(['current_workspace_id' => null]);
+    $cible->createToken('t');
+
+    $this->actingAs($admin)->postJson('/api/v1/users/' . $cible->id . '/sessions/fermer')->assertNotFound();
+
+    expect(l806Jetons($cible))->toBe(1)
+        ->and($cible->fresh()->sessions_valides_depuis)->toBeNull()
+        ->and(DB::table('business_events')->where('action', 'sessions.fermees')->count())->toBe(0);
+});
+
+test('tiers multi-espaces, owner ailleurs : 403, rien n’est révoqué', function () {
+    $autre = Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'ws-l806c', 'name' => 'C', 'settings' => []]);
+    $admin = l806Compte($this->espace->id, 'admin');
+    $cible = l806Compte($this->espace->id, 'viewer');
+    l806Appartenance($cible, $this->espace->id, 'viewer');
+    l806Appartenance($cible, $autre->id, 'owner');
+    $cible->createToken('t');
+
+    $this->actingAs($admin)->postJson('/api/v1/users/' . $cible->id . '/sessions/fermer')->assertForbidden();
+
+    expect(l806Jetons($cible))->toBe(1)
+        ->and($cible->fresh()->sessions_valides_depuis)->toBeNull()
+        ->and(DB::table('business_events')->where('action', 'sessions.fermees')->count())->toBe(0);
+});
+
+test('tiers multi-espaces dont l’appartenance ailleurs est révoquée : accepté', function () {
+    $autre = Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'ws-l806d', 'name' => 'D', 'settings' => []]);
+    $admin = l806Compte($this->espace->id, 'admin');
+    $cible = l806Compte($this->espace->id, 'viewer');
+    l806Appartenance($cible, $this->espace->id, 'viewer');
+    l806Appartenance($cible, $autre->id, 'viewer');
+    DB::table('user_workspaces')->where('user_id', $cible->id)->where('workspace_id', $autre->id)->update(['revoked_at' => now()]);
+    $cible->createToken('t');
+
+    $this->actingAs($admin)->postJson('/api/v1/users/' . $cible->id . '/sessions/fermer')->assertOk();
+
+    expect(l806Jetons($cible))->toBe(0);
+});
+
+test('tiers : appartenance révoquée dans l’espace courant → 404', function () {
+    $admin = l806Compte($this->espace->id, 'admin');
+    $cible = l806Compte($this->espace->id, 'viewer');
+    l806Appartenance($cible, $this->espace->id, 'viewer');
+    DB::table('user_workspaces')->where('user_id', $cible->id)->update(['revoked_at' => now()]);
+    $cible->createToken('t');
+
+    $this->actingAs($admin)->postJson('/api/v1/users/' . $cible->id . '/sessions/fermer')->assertNotFound();
+
+    expect(l806Jetons($cible))->toBe(1);
+});
+
+test('soi par la route tiers : mes autres jetons tombent, le journal dit « soi »', function () {
+    $moi = l806Compte($this->espace->id, 'admin');
+    $moi->createToken('autre');
+
+    $this->actingAs($moi)->postJson('/api/v1/users/' . $moi->id . '/sessions/fermer')->assertOk();
+
+    expect(l806Jetons($moi))->toBe(0);
+    $l = DB::table('business_events')->where('action', 'sessions.fermees')->get();
+    expect($l)->toHaveCount(1)
+        ->and((string) $l[0]->context)->toContain('soi');
+});
+
+test('soi : le jeton courant survit, les autres tombent', function () {
+    $moi = l806Compte($this->espace->id, 'operator');
+    $a = $moi->createToken('courant')->plainTextToken;
+    $moi->createToken('b');
+    Carbon::setTestNow(Carbon::parse('2026-12-22 12:30:00', 'UTC'));
+
+    $this->withToken($a)->postJson('/api/v1/auth/sessions/fermer-toutes')->assertOk()->assertJsonPath('fermees', 1);
+
+    expect(l806Jetons($moi))->toBe(1);
+    Auth::forgetGuards();
+    $this->withToken($a)->getJson('/api/v1/auth/me')->assertOk();
+});
+
+test('soi : la session courante reste utilisable à la requête suivante', function () {
+    $moi = l806Compte($this->espace->id, 'operator');
+    l806Session($this, $moi, '2026-12-22 11:00:00+00')->postJson('/api/v1/auth/sessions/fermer-toutes')->assertOk();
+    $marque = session('connecte_le');
+
+    Auth::forgetGuards();
+    $this->flushSession();
+    $this->withHeader('Origin', $this->domaine)
+        ->withSession(['_token' => 'csrf-fictif', 'connecte_le' => $marque])
+        ->actingAs($moi->fresh(), 'web')->getJson('/api/v1/auth/me')->assertOk();
+});
+
+test('soi : une ligne de journal « soi », sans IP', function () {
+    $moi = l806Compte($this->espace->id, 'operator');
+    l806Session($this, $moi, '2026-12-22 11:00:00+00')->postJson('/api/v1/auth/sessions/fermer-toutes')->assertOk();
+
+    $l = DB::table('business_events')->where('action', 'sessions.fermees')->get();
+    expect($l)->toHaveCount(1)
+        ->and($l[0]->resource_id)->toBe((string) $moi->id)
+        ->and((string) $l[0]->context)->toContain('soi')
+        ->and((string) $l[0]->context)->not->toContain('10.20.30.40');
+});
+
+test('soi : journal en échec → 503 et rien n’est révoqué', function () {
+    $moi = l806Compte($this->espace->id, 'operator');
+    $moi->createToken('autre');
+    DB::unprepared(<<<'SQL'
+        CREATE FUNCTION zz_l806_echec() RETURNS trigger AS $f$ BEGIN RAISE EXCEPTION 'journal simulé en échec'; END $f$ LANGUAGE plpgsql;
+        CREATE TRIGGER zz_l806 BEFORE INSERT ON business_events FOR EACH ROW EXECUTE FUNCTION zz_l806_echec();
+    SQL);
+
+    l806Session($this, $moi, '2026-12-22 11:00:00+00')->postJson('/api/v1/auth/sessions/fermer-toutes')->assertStatus(503);
+
+    expect(l806Jetons($moi))->toBe(1)
+        ->and($moi->fresh()->sessions_valides_depuis)->toBeNull();
+});

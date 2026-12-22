@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\Auth\DeconnexionPartout;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 /** CRM v2 · L8-06 — gestes « déconnecter partout ». */
 class SessionsController extends ApiController
@@ -23,13 +24,33 @@ class SessionsController extends ApiController
 
     public function fermerTiers(Request $r, User $user): JsonResponse
     {
-        // 404 hors espace (jamais 403 : il confirmerait l'existence) ; owner protégé (403).
-        $this->refuserHorsEspace($user, 'current_workspace_id');
-        $this->authorize('gererCompte', $user);
+        // Cloisonnement strict : un compte SANS espace courant, d'un autre espace, ou dont
+        // l'appartenance à l'espace courant est révoquée → 404 (jamais 403 : il confirmerait l'existence).
+        $espace = $this->espaceCourantOuNull();
+        $espaceCible = (string) ($user->current_workspace_id ?? '');
+        if ($espace === null || $espaceCible === '' || $espaceCible !== (string) $espace) {
+            abort(404);
+        }
+        $revoquee = DB::table('user_workspaces')->where('user_id', $user->getKey())
+            ->where('workspace_id', $espace)->whereNotNull('revoked_at')->exists();
+        if ($revoquee) {
+            abort(404);
+        }
 
+        // Geste sur soi : même effet que « fermer toutes mes autres sessions ».
         $moi = $r->user();
         if ($moi !== null && (string) $moi->getKey() === (string) $user->getKey()) {
             return $this->ok(['fermees' => $this->service->fermerMesAutres($moi, $r)]);
+        }
+
+        $this->authorize('gererCompte', $user);
+
+        // La révocation vaut pour TOUS les espaces du compte : si celui-ci appartient (non révoqué)
+        // à un autre espace, l'acteur n'a pas autorité pour l'y déconnecter → 403.
+        $ailleurs = DB::table('user_workspaces')->where('user_id', $user->getKey())
+            ->where('workspace_id', '!=', $espace)->whereNull('revoked_at')->exists();
+        if ($ailleurs) {
+            abort(403);
         }
 
         return $this->ok(['fermees' => $this->service->fermerTiers($user)]);

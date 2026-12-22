@@ -22,6 +22,8 @@ export interface EntreeNiveau2 {
 export interface Rubrique {
   id: string;
   label: string;
+  /** Pages de la rubrique sans entrée de menu (ex. `/collecte` et ses sous-pages) : la rubrique reste ouverte dessus. */
+  aussi?: string[];
   /** Rubrique sans niveau 2 : lien direct. */
   to?: string;
   entrees: EntreeNiveau2[];
@@ -36,6 +38,7 @@ interface RubriqueSource {
   id: string;
   label: string;
   to?: string;
+  aussi?: string[];
   /** Le lien direct suit le droit et les drapeaux de la source. */
   source?: Source;
   entrees: Source[];
@@ -90,6 +93,7 @@ export const NIVEAU_1: RubriqueSource[] = [
   {
     id: 'presse',
     label: 'Presse',
+    aussi: ['/federations'],
     entrees: [
       duRegistre('/media', 'Médias'),
       duRegistre('/medias', 'Médias'),
@@ -101,6 +105,7 @@ export const NIVEAU_1: RubriqueSource[] = [
   {
     id: 'collecte',
     label: 'Collecte',
+    aussi: ['/collecte'],
     entrees: [duRegistre('/collectes', 'Recherches'), duRegistre('/collecte/sites', 'Sites'), duRegistre('/prospection-linkedin', 'LinkedIn')],
   },
   { id: 'rapports', label: 'Rapports', entrees: [duRegistre('/coverage', 'Carte de France'), duRegistre('/origines', 'Origines')] },
@@ -131,10 +136,10 @@ const nu = ({ drapeaux: _d, sauf: _s, permission: _p, ...e }: Source): EntreeNiv
 
 /** Les rubriques visibles. Une rubrique à niveau 2 dont plus aucune entrée ne reste disparaît. */
 export function construireRubriques(drapeaux: DrapeauxMenu, permissions?: ReadonlySet<string>): Rubrique[] {
-  return NIVEAU_1.flatMap((r) => {
+  return NIVEAU_1.flatMap((r): Rubrique[] => {
     if (r.source) return visible(r.source, drapeaux, permissions) ? [{ id: r.id, label: r.label, ...(r.to ? { to: r.to } : {}), entrees: [] }] : [];
     const entrees = r.entrees.filter((e) => visible(e, drapeaux, permissions)).map(nu);
-    return entrees.length > 0 ? [{ id: r.id, label: r.label, entrees }] : [];
+    return entrees.length > 0 ? [{ id: r.id, label: r.label, ...(r.aussi ? { aussi: r.aussi } : {}), entrees }] : [];
   });
 }
 
@@ -149,6 +154,6 @@ export function adresseActive(rubriques: Rubrique[], chemin: string): string | n
 /** La rubrique qui s'ouvre seule selon l'URL. */
 export function rubriqueActive(rubriques: Rubrique[], chemin: string): string | null {
   const to = adresseActive(rubriques, chemin);
-  if (to === null) return null;
+  if (to === null) return rubriques.find((r) => r.aussi?.some((a) => correspond(a, chemin)))?.id ?? null;
   return rubriques.find((r) => r.to === to || r.entrees.some((e) => e.to === to))?.id ?? null;
 }

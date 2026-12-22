@@ -97,6 +97,10 @@ describe('CRM2-01 — rubrique active selon l’URL', () => {
     ['/coverage', 'rapports'],
     ['/audit-logs', 'reglages'],
     ['/envoi/reglages/identite', 'reglages'],
+    ['/collecte', 'collecte'],
+    ['/collecte/passages', 'collecte'],
+    ['/collecte/sites/5', 'collecte'],
+    ['/federations/9', 'presse'],
   ])('%s ouvre %s', (chemin, attendu) => {
     expect(rubriqueActive(rubriques(), chemin)).toBe(attendu);
   });

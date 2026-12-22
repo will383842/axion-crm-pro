@@ -60,6 +60,13 @@ describe('Fiche : blocs', () => {
     expect(document.body.textContent).not.toMatch(/€|montant/i);
   });
 
+  it('téléphone opposé et e-mail à vérifier : l’absence d’opposition n’est dite que pour l’e-mail', async () => {
+    await monter({ fiche: { canaux: CANAUX.map((c) => (c.ecartable === 'telephone' ? { ...c, etat: 'oppose', motifs: ['registre'] } : c)) } });
+    expect(bloc('Coordonnées et oppositions')).toHaveTextContent('Opposé');
+    expect(bloc('Peut-on lui écrire ?')).toHaveTextContent('Aucune opposition connue par e-mail : à vérifier avant tout envoi.');
+    expect(bloc('Peut-on lui écrire ?')).not.toHaveTextContent(/Aucune opposition connue(?! par e-mail)/);
+  });
+
   it('canaux : une ligne par canal, inconnu vaut opposé, adresse générique à part', async () => {
     await monter();
     const canaux = bloc('Coordonnées et oppositions');

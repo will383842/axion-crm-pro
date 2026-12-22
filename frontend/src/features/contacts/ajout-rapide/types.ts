@@ -180,7 +180,7 @@ export const RAISON_ECRIRE_LIBELLES: Record<string, string> = {
   opposition: 'Cette personne s’est opposée.',
   ecarte: 'Cette personne a été mise à l’écart.',
   efface: 'Cette personne a été effacée.',
-  verifier_avant_envoi: 'Aucune opposition connue : à vérifier avant tout envoi.',
+  verifier_avant_envoi: 'Aucune opposition connue par e-mail : à vérifier avant tout envoi.',
 };
 
 /** Ce que la fiche ajoute à la chronologie d'une personne (champ `fiche` de la réponse). */

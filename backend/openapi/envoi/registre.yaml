@@ -1,0 +1,69 @@
+openapi: 3.1.0
+info:
+  title: Envoi — registre des envois (lecture et export d'accès)
+  version: 0.1.0
+  description: |
+    Lecture du texte envoyé (seule porte de déchiffrement : `LectureRegistre`, journalisée sans le texte) et export d'accès
+    pour une personne. Le texte est privé de ses liens de désinscription ; un contenu masqué n'est pas déchiffré.
+servers:
+  - url: /api/v1
+paths:
+  /envoi/registre/contenus/{id}:
+    get:
+      operationId: lireContenuRegistre
+      summary: Lire l'objet et le texte d'un envoi (motif obligatoire)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: personne, in: query, required: true, schema: { type: string, minLength: 3, maxLength: 320 } }
+        - { name: motif, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
+      responses:
+        '200':
+          description: Contenu lu, masqué (« contenu masqué ») ou dont la clé a été détruite.
+          content: { application/json: { schema: { $ref: '#/components/schemas/ContenuLu' } } }
+        '403': { description: Droit insuffisant. }
+        '404': { description: Contenu inconnu pour cette personne. }
+        '422': { description: Motif ou personne manquant. }
+  /envoi/registre/export:
+    get:
+      operationId: exporterRegistrePersonne
+      summary: Export d'accès — envois et objets pour une personne
+      parameters:
+        - { name: personne, in: query, required: true, schema: { type: string, minLength: 3, maxLength: 320 } }
+      responses:
+        '200':
+          description: Envois de la personne ; objet nul s'il est masqué, illisible ou hors des droits de l'appelant.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties: { data: { type: array, items: { $ref: '#/components/schemas/EnvoiRegistre' } } }
+        '403': { description: Droit insuffisant. }
+        '422': { description: Personne manquante. }
+components:
+  schemas:
+    ContenuLu:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [contenu_id, statut, message, objet, texte]
+          properties:
+            contenu_id: { type: string, format: uuid }
+            statut: { type: string, enum: [ok, masque, cle_detruite] }
+            message: { type: [string, 'null'] }
+            objet: { type: [string, 'null'] }
+            texte: { type: [string, 'null'] }
+    EnvoiRegistre:
+      type: object
+      required: [id, parti_le, origine, statut, objet]
+      properties:
+        id: { type: string, format: uuid }
+        parti_le: { type: string }
+        origine: { type: string, enum: [campagne, sequence, individuel, presse, boite_externe] }
+        campagne_id: { type: [string, 'null'] }
+        sequence_id: { type: [string, 'null'] }
+        etape: { type: [integer, 'null'] }
+        statut: { type: string, enum: [ok, masque, cle_detruite, sans_droit, sans_contenu] }
+        objet: { type: [string, 'null'] }

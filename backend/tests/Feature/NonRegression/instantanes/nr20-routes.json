@@ -83,6 +83,8 @@
     "GET /api/v1/crm/taches | api,auth,crm-console,first-login,permission,workspace",
     "GET /api/v1/dashboard/stats | api,auth,first-login,workspace",
     "GET /api/v1/doublons | api,auth,first-login,permission,workspace",
+    "GET /api/v1/envoi/registre/contenus/{id} | api,auth,first-login,permission,produit-envoi,workspace",
+    "GET /api/v1/envoi/registre/export | api,auth,first-login,permission,produit-envoi,workspace",
     "GET /api/v1/evenements | api,auth,first-login,permission,workspace",
     "GET /api/v1/evenements/{event} | api,auth,first-login,permission,workspace",
     "GET /api/v1/federations | api,auth,first-login,permission,workspace",

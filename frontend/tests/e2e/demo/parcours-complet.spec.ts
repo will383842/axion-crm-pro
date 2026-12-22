@@ -58,7 +58,7 @@ const REDIRECTIONS: Array<[string, string]> = [
   ['/analytics', '/'], ['/envoi', '/envoi/campagnes'],
 ];
 
-/** Défaut D1 (voir PR) : le menu appelle `/prospection-linkedin/file`, sans réponse de démo (501). */
+/** D1 (corrigé) : le menu appelle `/prospection-linkedin/file` ; il a son propre test ci-dessous. */
 const BRUIT_CONNU_D1 = '/prospection-linkedin/file';
 
 interface Surveillance {
@@ -68,14 +68,6 @@ interface Surveillance {
   echecs: string[];
 }
 
-/** Défauts propres à une route : la raison s'affiche dans le rapport (`test.fixme`). */
-const DEFAUTS_CONNUS: Record<string, string> = {
-  '/prospects-apporteurs': 'D3 : GET /prospects-apporteurs → 501, pas de gestionnaire de démo.',
-  '/collecte/sites': 'D4 : GET /collecte/sites → 501, pas de gestionnaire de démo.',
-  '/reglages/secteurs': 'D5 : GET /reglages/secteurs → 501, pas de gestionnaire de démo.',
-  '/apporteurs': 'D6 : GET /crm/reseau-apporteurs → 501, pas de gestionnaire de démo.',
-  '/prospection-linkedin': 'D2 : la file LinkedIn répond 501 en démo, l’écran affiche une erreur sans titre h1.',
-};
 
 function surveillerConsole(page: Page): Surveillance {
   const suivi: Surveillance = { erreurs: [], echecs: [] };
@@ -111,7 +103,6 @@ async function verifierPage(page: Page, chemin: string, suivi: Surveillance): Pr
 test.describe('parcours complet — toutes les routes (démo)', () => {
   for (const chemin of ROUTES_STATIQUES) {
     test(`route ${chemin} : charge, h1, aucun texte cassé, console propre`, async ({ page }) => {
-      test.fixme(chemin === '/prospection-linkedin', DEFAUTS_CONNUS[chemin] ?? '');
       const suivi = surveillerConsole(page);
       await verifierPage(page, chemin, suivi);
     });
@@ -119,8 +110,6 @@ test.describe('parcours complet — toutes les routes (démo)', () => {
 
   for (const chemin of ROUTES_STATIQUES) {
     test(`route ${chemin} : aucune réponse en échec du faux serveur`, async ({ page }) => {
-      const connu = DEFAUTS_CONNUS[chemin];
-      test.fixme(connu !== undefined, connu ?? '');
       const suivi = surveillerConsole(page);
       await ouvrirDemo(page, chemin, { offre: 'les-deux' });
       await attendreChargement(page);
@@ -130,7 +119,6 @@ test.describe('parcours complet — toutes les routes (démo)', () => {
   }
 
   test('D1 · le menu n’appelle plus une adresse sans réponse de démo (/prospection-linkedin/file)', async ({ page }) => {
-    test.fixme(true, 'D1 : GET /prospection-linkedin/file → 501 sur chaque page (useDrapeauxMenu.ts:21), aucun gestionnaire MSW de démo.');
     const suivi = surveillerConsole(page);
     await ouvrirDemo(page, '/', { offre: 'les-deux' });
     await attendreChargement(page);
@@ -142,8 +130,6 @@ test.describe('parcours complet — toutes les routes (démo)', () => {
       const suivi = surveillerConsole(page);
       await ouvrirDemo(page, liste, { offre: 'les-deux' });
       await attendreChargement(page);
-      const connu = DEFAUTS_CONNUS[liste];
-      test.fixme(connu !== undefined, connu ?? '');
       const chercher = async (): Promise<string | undefined> => {
         const hrefs = await page.locator('main a[href]').evaluateAll((els) => els.map((e) => e.getAttribute('href') ?? ''));
         return hrefs.find((h) => h.startsWith(prefixe) && !/\/(nouveau|nouvelle|new|calendrier|resultats|messages|destinataires|adresses|configuration)$/.test(h) && h.length > prefixe.length);
@@ -174,6 +160,8 @@ test.describe('parcours complet — toutes les routes (démo)', () => {
 
 test.describe('parcours complet — six scénarios (démo)', () => {
   test('1 · menu à deux niveaux : aucun lien ne mène à une page vide ou 404', async ({ page }) => {
+    // ~40 pages visitées l'une après l'autre, avec la latence simulée du faux serveur.
+    test.setTimeout(180_000);
     const suivi = surveillerConsole(page);
     const hrefs: string[] = [];
     for (const [offre, depart] of [['les-deux', '/'], ['envoi', '/envoi/campagnes']] as const) {

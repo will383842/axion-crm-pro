@@ -59,6 +59,8 @@ export const EVENEMENTS: Record<string, string> = {
   'compte.appareil.retire': 'Compte : appareil de confiance retiré',
   'compte.double_auth.methode': 'Compte : méthode de double authentification changée',
   'compte.codes_secours.regeneres': 'Compte : codes de secours régénérés',
+  'envoi.confirmation.accordee': 'Envoi : geste sensible confirmé par un code',
+  'envoi.confirmation.refusee': 'Envoi : geste sensible refusé, code non valide',
   'company.tags_synced': 'Étiquettes synchronisées',
   'company.archived': 'Fiche archivée',
   'envoi.recherche': 'Recherche d’un envoi par adresse',

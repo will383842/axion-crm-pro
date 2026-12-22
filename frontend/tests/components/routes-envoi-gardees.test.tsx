@@ -109,6 +109,7 @@ const ROUTES_ENVOI: ReadonlyArray<readonly [string, string, string?]> = [
   ['/envoi/sante', 'DM2-PIL', 'Santé des envois'],
   ['/envoi/sante/chercher', 'DM2-PIL', 'Chercher un envoi'],
   ['/envoi/sante/feu-vert', 'DM2-PIL', 'Feu vert'],
+  ['/envoi/sante/mise-en-route', 'C1B', 'Mise en route'],
   // S2-ROUTEUR : pages d'attente, remplies par F-SEQ et K14-ECRAN (livrées : titre en 3e élément).
   ['/envoi/sequences', 'F-SEQ', 'Séquences'],
   ['/envoi/sequences/seq-01', 'F-SEQ', 'Présentation en trois messages (démo)'],

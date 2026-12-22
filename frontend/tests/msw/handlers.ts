@@ -276,6 +276,9 @@ export const defaultHandlers: HttpHandler[] = [
   // `onUnhandledRequest: 'error'` pour une raison etrangere a ce qu'il teste.
   // Corps NEUTRE : aucune notification, aucune non lue.
   getJson('/notifications', { data: [], unread_count: 0 }),
+  // Lot 4 (Accueil) — « Ma journée » lit les tâches et les affaires. Corps NEUTRES : rien de prévu.
+  getJson('/crm/taches', { aujourdhui: '2027-01-12', data: [], rappel_matin: false }),
+  getJson('/crm/affaires', { aujourdhui: '2027-01-12', data: [] }),
   // 2026-09-30 — les listes manuelles sont lues par la fiche entreprise et par
   // le constructeur d'audiences, qui demande aussi l'aperçu des destinataires.
   // Corps NEUTRES : aucune liste, aucun destinataire. Un test qui porte SUR

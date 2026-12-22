@@ -9,7 +9,9 @@ import { useProduits } from '@/features/socle/produits/useProduits';
 import { OngletsTableauDeBord } from './OngletsTableauDeBord';
 import { tachesEtAffairesDisponibles } from '@/features/crm/taches/disponible';
 import { AFaire } from './components/AFaire';
+import { CampagnesEnCours } from './components/CampagnesEnCours';
 import { CarteEnvoiAujourdhui } from './components/CarteEnvoiAujourdhui';
+import { MaJournee } from './components/MaJournee';
 import { MesAudiences } from './components/MesAudiences';
 import { SizeDistributionChart } from './components/SizeDistributionChart';
 import { etatQualite } from './qualite';
@@ -213,6 +215,8 @@ export function DashboardPage() {
         </Card>
       ) : (
         <>
+          <MaJournee envoiActif={envoiActif} />
+          {envoiActif ? <CampagnesEnCours /> : null}
           {features.console_v2 ? <AFaire consoleOuverte /> : null}
           {envoiActif ? <CarteEnvoiAujourdhui /> : null}
 

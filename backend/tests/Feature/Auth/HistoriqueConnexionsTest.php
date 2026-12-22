@@ -5,6 +5,7 @@ use App\Models\Workspace;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -186,4 +187,29 @@ test('sans users.manage : 403', function () {
 
     $this->actingAs(l807Compte($this->espace->id, 'operator'))
         ->getJson('/api/v1/users/' . $cible->id . '/connexions')->assertForbidden();
+});
+
+test('identifiant de compte mal formé : 404, pas 500', function () {
+    $this->actingAs(l807Compte($this->espace->id, 'admin'))
+        ->getJson('/api/v1/users/abc/connexions')->assertNotFound();
+});
+
+test('santé du système : un viewer n’y lit ni les connexions d’un collègue, ni aucun contexte', function () {
+    Cache::flush();
+    $collegue = l807Compte($this->espace->id, 'admin');
+    l807Connexion($this, $collegue)->assertOk();
+    expect(l807Lignes())->toHaveCount(1);
+    $this->flushSession(); // la session du collègue ne doit pas servir au viewer
+    DB::table('business_events')->insert([
+        'workspace_id' => $this->espace->id, 'action' => 'audience.refreshed', 'resource_type' => 'audience',
+        'resource_id' => '2', 'created_at' => now(), 'context' => json_encode(['detail' => 'contexte-fictif']),
+    ]);
+
+    $r = $this->actingAs(l807Compte($this->espace->id, 'viewer'))->getJson('/api/v1/observability/summary')->assertOk();
+
+    // Témoin : l'événement métier, lui, est bien rendu.
+    expect(array_column($r->json('data.recent_events'), 'action'))->toBe(['audience.refreshed'])
+        ->and($r->json('data.recent_events.0'))->not->toHaveKey('context')
+        ->and($r->getContent())->not->toContain('empreinte_ip')->not->toContain('contexte-fictif')
+        ->not->toContain((string) $collegue->id);
 });

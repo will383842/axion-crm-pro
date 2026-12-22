@@ -504,12 +504,6 @@ parameters:
 			path: app/Http/Controllers/Api/ObservabilityController.php
 
 		-
-			message: '#^Method App\\Http\\Controllers\\Api\\ObservabilityController\:\:recentBusinessEvents\(\) should return list\<array\<string, mixed\>\> but returns array\<int, array\{id\: mixed, action\: mixed, resource_type\: mixed, resource_id\: mixed, context\: mixed, created_at\: mixed\}\>\.$#'
-			identifier: return.type
-			count: 1
-			path: app/Http/Controllers/Api/ObservabilityController.php
-
-		-
 			message: '#^Strict comparison using \!\=\= between mixed and null will always evaluate to true\.$#'
 			identifier: notIdentical.alwaysTrue
 			count: 1

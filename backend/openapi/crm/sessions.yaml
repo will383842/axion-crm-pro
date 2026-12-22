@@ -6,6 +6,8 @@ info:
     Gestes « déconnecter partout ». Chaque geste écrit une ligne `sessions.fermees` dans le journal
     (écriture stricte : journal en échec → 503, rien n'est révoqué). Aucune adresse IP n'est journalisée. Fiche L8-06.
     Historique des connexions : lecture seule, sans adresse IP ni empreinte. Fiche L8-07.
+    Une ligne est écrite dès que le mot de passe ou le lien est validé, AVANT le second facteur :
+    une tentative arrêtée au second facteur y figure donc aussi.
 servers:
   - url: /api/v1
 paths:
@@ -68,7 +70,7 @@ components:
       schema: { type: integer, minimum: 1, maximum: 30, default: 30 }
   responses:
     Connexions:
-      description: Connexions réussies (mot de passe ou lien reçu par courriel).
+      description: Connexions dont le mot de passe ou le lien reçu par courriel a été validé, que le second facteur ait ensuite été passé ou non.
       content:
         application/json:
           schema:

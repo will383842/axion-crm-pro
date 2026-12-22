@@ -357,7 +357,7 @@ export interface paths {
         put?: never;
         /**
          * Vérifier les enregistrements DNS
-         * @description R15 — propriétaire seul. Lecture par le résolveur local, limitée à 6 appels par minute et par compte (429 au-delà).
+         * @description R15 — propriétaire seul. Lit en base le dernier résultat du contrôle DNS (écrit par la tâche planifiée `envoi:controle-dns`) : aucun appel réseau dans la requête. Limitée à 6 appels par minute et par compte (429 au-delà).
          *     N'interroge que les domaines de l'espace courant : domaine d'un autre espace ou inconnu = 404.
          */
         post: operations["verifierDns"];

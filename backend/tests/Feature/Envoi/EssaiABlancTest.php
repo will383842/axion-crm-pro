@@ -28,7 +28,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
-use Tests\Support\AuteurRegistre;
+use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -38,7 +38,7 @@ function essaiComptages(): array
 {
     $tables = collect(DB::select("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name LIKE 'envoi\\_%' AND table_name <> 'envoi_essais_blanc' ORDER BY 1"))
         ->pluck('table_name')->all();
-    $tables = array_merge($tables, ['contacts', 'personnes', 'email_suppressions', 'opt_out', 'crm_outbound_events', 'companies', 'workspaces', 'tags', 'company_tag', 'fonctions_espace']);
+    $tables = array_merge($tables, ['contacts', 'personnes', 'email_suppressions', 'opt_out', 'crm_outbound_events', 'companies', 'workspaces', 'tags', 'company_tag', 'fonctions_espace', 'users', 'roles', 'model_has_roles']);
     $n = [];
     foreach ($tables as $t) {
         if (Schema::hasTable($t)) {
@@ -50,7 +50,7 @@ function essaiComptages(): array
 }
 
 beforeEach(function () {
-    $this->ws = AuteurRegistre::espace('zz-essai');
+    $this->ws = F::espace('zz-essai');
     config([
         'envoi.reel_actif' => false, 'envoi.cle_empreinte' => 'cle-de-test-seulement', 'envoi.cle_desinscription' => str_repeat('k', 40), 'envoi.desinscription_hote' => 'app',
         'envoi.desinscription_hotes' => ['app' => 'https://app.example.test', 'api' => 'https://api.example.test'],

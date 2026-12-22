@@ -10,7 +10,6 @@ use App\Envoi\Simulateur\FauxServeurEnvoi;
 use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
-use Tests\Support\AuteurRegistre;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
@@ -65,7 +64,7 @@ test('aucune requête HTTP et aucun flux réseau pendant l\'essai', function () 
         stream_wrapper_register($schema, EspionneFlux::class);
     }
 
-    $rapport = app(EssaiABlanc::class)->executer(AuteurRegistre::espace('zz-essai-reseau'), 'test-essai');
+    $rapport = app(EssaiABlanc::class)->executer(F::espace('zz-essai-reseau'), 'test-essai');
 
     Http::assertNothingSent();
     expect(EspionneFlux::$ouvertures)->toBe(0)->and($rapport->reussi())->toBeTrue();

@@ -245,7 +245,11 @@ final class Sequenceur
                 return self::DEJA;
             }
             $this->enregistrerEnvoye($ins, $rang, $plan['messageId'], $plan['idRegistre'], $res->idInjection);
-            $this->consignerDepart($ins, $rang, $maintenant, $plan['message'], $plan['corps'], $plan['variables']);
+            if ($res->anterieur) {
+                $this->consignerDepart($ins, $rang, $maintenant); // accepté lors d'un appel précédent : le texte parti n'est plus connu
+            } else {
+                $this->consignerDepart($ins, $rang, $maintenant, $plan['message'], $plan['corps'], $plan['variables']);
+            }
             if ($ins->statut === 'active' && (int) $ins->etape_courante === $rang) {
                 $this->avancer($ins, $rang, $plan['version'], $plan['messageId'], $plan['references'], $plan['fenetre'], $maintenant);
             }
@@ -632,16 +636,16 @@ final class Sequenceur
     }
 
     /**
-     * Une séquence n'a pas d'auteur : le départ est porté par le propriétaire de l'espace ; à défaut (espace jetable de l'essai à blanc)
-     * par un propriétaire de la plateforme. Aucun propriétaire : refus fermé, rien ne part.
+     * Une séquence n'a pas d'auteur : le départ est porté par le propriétaire de CET espace, jamais d'un autre (attribution
+     * définitive, cloisonnement). Aucun propriétaire : refus fermé, rien ne part.
      */
     private static function auteur(string $ws): string
     {
         $id = DB::table('model_has_roles as m')->join('roles as r', 'r.id', '=', 'm.role_id')->join('users as u', 'u.id', '=', 'm.model_id')
-            ->where('r.name', 'owner')->where('m.model_type', User::class)->whereNull('u.deleted_at')
-            ->orderByRaw('(m.team_id = ?) DESC, u.created_at, u.id', [$ws])->value('u.id');
+            ->where('r.name', 'owner')->where('m.model_type', User::class)->where('m.team_id', $ws)->whereNull('u.deleted_at')
+            ->orderBy('u.created_at')->orderBy('u.id')->value('u.id');
 
-        return is_string($id) ? $id : throw new RuntimeException('Registre des départs : aucun propriétaire pour porter le départ, rien ne part.');
+        return is_string($id) ? $id : throw new RuntimeException('Registre des départs : aucun propriétaire dans l\'espace pour porter le départ, rien ne part.');
     }
 
     private function abandonnerDepart(\stdClass $ins, int $rang, string $motif): void

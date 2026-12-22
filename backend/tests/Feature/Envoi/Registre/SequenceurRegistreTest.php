@@ -10,6 +10,7 @@ use App\Envoi\Depot\DepotSocleDb;
 use App\Envoi\Exceptions\EnvoiRefuse;
 use App\Envoi\Exceptions\InjectionIncertaine;
 use App\Envoi\Exceptions\RefusDefinitifServeur;
+use App\Envoi\JourEnvoi;
 use App\Envoi\PasserelleLocale;
 use App\Envoi\Registre\LectureRegistre;
 use App\Envoi\Sequence\ComposeurSequence;
@@ -67,6 +68,12 @@ function srgInscrire(object $t): string
     return (new Inscriptions(new LecteurFicheDb))->inscrire($t->ws, $sid, $t->contact, $t->t);
 }
 
+/** La vraie passerelle devant le faux serveur. */
+function srgPasserelle(object $t): PasserelleLocale
+{
+    return new PasserelleLocale($t->faux, new DepotSocleDb, true, 300, fn () => $t->t, $t->ws, 300, fn () => WorkspaceContext::current());
+}
+
 /** Un tour du séquenceur ; sans serveur fourni : la vraie passerelle devant le faux serveur. */
 function srgTour(object $t, ?ServeurEnvoi $serveur = null): array
 {
@@ -79,7 +86,7 @@ function srgTour(object $t, ?ServeurEnvoi $serveur = null): array
             return "Message-ID: {$d->messageId}\r\n\r\n{$d->corps}";
         }
     };
-    $serveur ??= new PasserelleLocale($t->faux, new DepotSocleDb, true, 300, fn () => $t->t, $t->ws, 300, fn () => WorkspaceContext::current());
+    $serveur ??= srgPasserelle($t);
 
     return (new Sequenceur($serveur, new LecteurFicheDb, $composeur, new ParametresExpedition(SRG_DOMAINE, 'from@' . SRG_DOMAINE, 'ZZ SAS')))->executer($t->ws, $t->t);
 }
@@ -127,6 +134,62 @@ test('2 tours = 1 envoi : second tour sans effet, puis reprise après plantage c
         ->and($espion->appels)->toBe(1)
         ->and(DB::table('envoi_messages')->value('statut'))->toBe('envoye')
         ->and(DB::table('envoi_registre_envois')->count())->toBe(1);
+});
+
+/** Un tour qui plante APRÈS `$avant` et avant la conclusion ; puis le prénom change et deux heures passent. */
+function srgPlanter(object $t, Closure $avant): void
+{
+    expect(srgTour($t, new ServeurEspion(function (MessageAEnvoyer $m) use ($avant): never {
+        $avant($m);
+        throw new RuntimeException('plantage');
+    })))->toBe([Sequenceur::ERREUR => 1])->and(DB::table('envoi_messages')->value('statut'))->toBe('reserve');
+    DB::table('contacts')->where('id', $t->contact)->update(['first_name' => 'Camille']);
+    $t->t = $t->t->modify('+2 hours');
+}
+
+test('reprise d\'un message déjà accepté : le registre ne garde AUCUN texte (jamais celui recomposé avec le prénom du moment)', function (string $cas) {
+    srgPlanter($this, function (MessageAEnvoyer $m) use ($cas): void {
+        if ($cas === 'passerelle') {
+            srgPasserelle($this)->injecter($m);
+
+            return;
+        }
+        $this->faux->injecter($m);   // le serveur a accepté, la passerelle ne l'a pas noté : il dédoublonne au rejeu
+        if ($cas === 'reservee') {
+            (new DepotSocleDb)->reserverInjection($this->ws, JourEnvoi::de($this->t), $m->cleIdempotence, $this->t);
+        }
+    });
+    expect(srgTour($this))->toBe([Sequenceur::ENVOYE => 1])
+        ->and($this->faux->etat()->injectes)->toBe(1)   // un seul message parti
+        ->and(srgIssue($this->ins))->toBe('parti')
+        ->and(DB::table('envoi_registre_envois')->sole()->contenu_id)->toBeNull()
+        ->and(DB::table('envoi_contenus_envoyes')->count())->toBe(0);
+})->with(['passerelle', 'reservee', 'serveur seul']);
+
+test('le serveur vient VRAIMENT d\'être appelé (plantage avant l\'appel, ou report) : le texte parti est consigné', function (bool $plantage) {
+    if ($plantage) {
+        srgPlanter($this, fn () => null);
+    } else {
+        $this->faux->pause();
+        expect(srgTour($this))->toBe([Sequenceur::REPORTE => 1]);
+        $this->faux->reprise();
+        DB::table('contacts')->where('id', $this->contact)->update(['first_name' => 'Camille']);
+        $this->t = $this->t->modify('+1 day');
+    }
+    expect(srgTour($this))->toBe([Sequenceur::ENVOYE => 1]);
+    Gate::before(fn () => true);
+    $lu = app(LectureRegistre::class)->lire(User::findOrFail($this->auteur), $this->ws, DB::table('envoi_registre_envois')->sole()->contenu_id, SRG_ADRESSE, 'test');
+    expect($lu['texte'])->toBe('Bonjour Camille');
+})->with(['plantage avant l\'appel' => [true], 'report puis envoi' => [false]]);
+
+test('espace sans propriétaire : rien ne part ni ne se réserve, même si un AUTRE espace en a un', function () {
+    AuteurRegistre::espace('zz-srg-autre');
+    DB::table('model_has_roles')->where('team_id', $this->ws)->delete();
+
+    expect(srgTour($this))->toBe([Sequenceur::ERREUR => 1])
+        ->and($this->faux->appels)->toBe(0)
+        ->and(DB::table('envoi_messages')->count())->toBe(0)
+        ->and(DB::table('envoi_departs')->count())->toBe(0);
 });
 
 test('GardeDepart : le même message par une AUTRE séquence est refusé avant toute réservation', function () {

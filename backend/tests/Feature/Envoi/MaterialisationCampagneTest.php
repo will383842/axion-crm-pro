@@ -600,3 +600,12 @@ test('X1-L2b-C 15 même campagne, drapeau allumé : seules les unités du résea
         matInvariants($mat);
     }
 });
+
+test('ENV-PLAFOND : un plafond dur posé plus bas que le plafond du jour borne la planification (2 par jour, jamais 20)', function () {
+    DB::table('envoi_reglages')->insert(['workspace_id' => $this->ws, 'cle' => 'plafond.dur_max', 'valeur' => '2', 'auteur' => 'test']);
+    $p = matProgrammee($this->ws, 10);
+    $r = matRun('proprio', $this->ws, $p['id']);
+    $seq = DB::table('envoi_campagnes')->where('id', $p['id'])->value('sequence_id');
+    $parJour = matParJour($this->ws, $seq);
+    expect($r->etat)->toBe('terminee')->and(max($parJour))->toBe(2)->and(array_sum($parJour))->toBe(10);
+});

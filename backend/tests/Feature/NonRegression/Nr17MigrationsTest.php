@@ -43,6 +43,10 @@ const NR17_RETOUR_INERTE_VOULU = [
     // Filet modifié : pourquoi — ENV-PLAFOND (PR #904) : fonction `envoi_compteur_espace_reserver_v2` et trigger de garde de `plafond.dur_max`,
     // ajout seul ; down() inerte par conception (retirer le trigger rouvrirait l'écriture applicative du plafond dur, un DROP est interdit) ; up() rejouable.
     '2026_12_18_000100_envoi_plafond_dur_v2.php',
+    // Filet modifié : pourquoi — CRM v2 lot 3 F10 : `note` ajouté à `activities_kind_check` (NOT VALID puis VALIDATE hors transaction), ajout seul ;
+    // down() inerte par conception (reposer l'ancienne liste échouerait dès qu'une ligne `note` existe, ou obligerait à réécrire des lignes) ; up() rejouable.
+    '2026_12_22_000400_activities_kind_note.php',
+    '2026_12_22_000410_activities_kind_note_validate.php',
     '2026_11_10_000011_envoi_journal_commandes.php',
     '2026_11_10_000013_envoi_garde_drapeaux_compteurs.php',
     '2026_11_11_000100_envoi_serveurs.php',

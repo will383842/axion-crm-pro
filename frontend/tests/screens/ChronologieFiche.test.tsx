@@ -28,15 +28,14 @@ function serveur(texte: () => Response | ReturnType<typeof HttpResponse.json>, v
       vues.push(`${String(params.genre)}/${String(params.id)}`);
       return texte();
     }),
-    http.get(apiUrl(`/crm/persons/${CLE}/textes/reponse/:id`), () => texte()),
   ];
 }
 const ok = () => HttpResponse.json({ objet: 'Objet fictif', texte: SECRET, le: '2026-11-02T10:00:00Z' });
 
-async function monter(permissions: string[], texte = ok) {
+async function monter(permissions: string[], texte = ok, vues: string[] = []) {
   await renderScreen(<ChronologieFiche personKey={CLE} contactId={42} />, {
     path: '/console/personnes/$personKey', url: `/console/personnes/${CLE}`,
-    handlers: [moi(permissions), ...serveur(texte)],
+    handlers: [moi(permissions), ...serveur(texte, vues)],
   });
   await screen.findByText('Titre 7');
 }
@@ -53,10 +52,22 @@ describe('ChronologieFiche', () => {
   });
 
   it('aucun texte rendu avant le clic, puis le texte au clic', async () => {
-    await monter(['contacts.view_pii', 'users.manage']);
+    const vues: string[] = [];
+    await monter(['contacts.view_pii', 'users.manage'], ok, vues);
     expect(screen.queryByText(SECRET)).toBeNull();
+    expect(vues).toEqual([]);
     await userEvent.click(screen.getAllByRole("button", { name: /Lire/ })[0]!);
     expect(await screen.findByText(SECRET)).toBeTruthy();
+    expect(vues).toEqual(['appel/7']);
+  });
+
+  it('« Lire » d’une réponse appelle textes/reponse/9 (reponse_id)', async () => {
+    const vues: string[] = [];
+    await monter(['contacts.view_pii', 'users.manage'], ok, vues);
+    expect(vues).toEqual([]);
+    await userEvent.click(screen.getAllByRole('button', { name: /Lire/ })[1]!); // appel, réponse, note
+    expect(await screen.findByText(SECRET)).toBeTruthy();
+    expect(vues).toEqual(['reponse/9']);
   });
 
   it('pagination « Voir plus »', async () => {

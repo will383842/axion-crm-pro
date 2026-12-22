@@ -5,7 +5,6 @@ namespace App\Envoi\Registre;
 use App\Envoi\Chiffrement\CleDetruite;
 use App\Envoi\Chiffrement\CoffreClesPersonnes;
 use App\Models\User;
-use App\Support\ListeSuppression;
 use App\Support\MasquageCoordonnees;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
@@ -18,6 +17,7 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  *  - campagne, séquence, individuel, presse : `contacts.view_pii` (objet et texte) ;
  *  - boîte externe : l'auteur du départ voit tout ; le propriétaire (`workspaces.manage`) ne voit que l'objet.
  * Chaque déchiffrement écrit une ligne dans `envoi_lectures_contenu` (sans texte). Un contenu masqué n'est jamais déchiffré.
+ * La personne est retrouvée par EmpreinteRegistre (HMAC à clé dédiée par espace), jamais par un sha256 nu de son adresse.
  */
 final class LectureRegistre
 {
@@ -42,7 +42,7 @@ final class LectureRegistre
         if ($droit === null) {
             throw new AccessDeniedHttpException;
         }
-        if ($ligne->empreinte_destinataire !== ListeSuppression::empreinte($personne)) {
+        if ($ligne->empreinte_destinataire !== EmpreinteRegistre::calculer($ws, $personne)) {
             throw new NotFoundHttpException;
         }
         if ($objetSeul) {
@@ -77,7 +77,7 @@ final class LectureRegistre
     public function exporter(User $user, string $ws, string $personne): array
     {
         $lignes = WorkspaceContext::run($ws, fn () => $this->requete($ws)
-            ->where('r.empreinte_destinataire', ListeSuppression::empreinte($personne))->orderBy('r.parti_le')->get());
+            ->where('r.empreinte_destinataire', EmpreinteRegistre::calculer($ws, $personne))->orderBy('r.parti_le')->get());
         $sortie = [];
         foreach ($lignes as $l) {
             $lu = $l->contenu_id === null ? null : ($this->droit($user, $l) === null

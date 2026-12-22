@@ -1,6 +1,7 @@
 <?php
 
 use App\Envoi\Chiffrement\CoffreClesPersonnes;
+use App\Envoi\Registre\EmpreinteRegistre;
 use App\Envoi\Registre\LectureRegistre;
 use App\Envoi\Registre\MasquageRegistre;
 use App\Models\User;
@@ -29,12 +30,12 @@ beforeEach(function () {
 });
 
 /** Un envoi chiffré dans le registre ; renvoie l'identifiant du contenu. */
-function lmrEnvoi(Workspace $ws, User $auteur, string $origine = 'campagne', string $personne = LMR_PERSONNE, ?string $objetBrut = null): string
+function lmrEnvoi(Workspace $ws, User $auteur, string $origine = 'campagne', string $personne = LMR_PERSONNE, ?string $objetBrut = null, ?string $empreinte = null): string
 {
     $coffre = app(CoffreClesPersonnes::class);
     $depart = (string) Str::uuid();
     $contenu = (string) Str::uuid();
-    $emp = ListeSuppression::empreinte($personne);
+    $emp = $empreinte ?? EmpreinteRegistre::calculer($ws->id, $personne);
     DB::table('envoi_departs')->insert(['id' => $depart, 'workspace_id' => $ws->id, 'user_id' => $auteur->id, 'cle_depart' => 'cle-' . $depart,
         'empreinte_destinataire' => $emp, 'empreinte_message' => hash('sha256', $depart)]);
     DB::table('envoi_contenus_envoyes')->insert(['id' => $contenu, 'workspace_id' => $ws->id, 'depart_id' => $depart,
@@ -229,4 +230,27 @@ test('liens de désinscription en HTML : l\'ancre entière (adresse et texte du 
     $nettoye = LectureRegistre::nettoyer("Bonjour\n<a href=\"https://app.exemple.test/desinscription/jeton123\">Se désinscrire</a>\n<a href='https://app.exemple.test/unsubscribe?t=1'>Unsubscribe</a>\nCordialement");
     expect($nettoye)->toContain('Bonjour')->toContain('Cordialement')
         ->not->toContain('Se désinscrire')->not->toContain('Unsubscribe')->not->toContain('jeton123')->not->toContain('<a ');
+});
+
+test('empreinte HMAC : une ligne écrite avec le sha256 nu de l\'adresse n\'est ni lue (404) ni exportée', function () {
+    $c = lmrEnvoi($this->ws, $this->operateur, 'campagne', LMR_PERSONNE, null, ListeSuppression::empreinte(LMR_PERSONNE));
+    lmrLire($this, $this->owner, $c)->assertNotFound();
+    expect(lmrExporter($this, $this->owner)->assertOk()->json('data'))->toBe([])
+        ->and(DB::table('envoi_lectures_contenu')->count())->toBe(0);
+});
+
+test('empreinte HMAC : la ligne écrite avec EmpreinteRegistre de l\'espace est lue et exportée', function () {
+    $c = lmrEnvoi($this->ws, $this->operateur);
+    expect(DB::table('envoi_registre_envois')->where('contenu_id', $c)->value('empreinte_destinataire'))
+        ->toBe(EmpreinteRegistre::calculer($this->ws->id, LMR_PERSONNE));
+    lmrLire($this, $this->owner, $c)->assertOk()->assertJsonPath('data.statut', 'ok');
+    expect(lmrExporter($this, $this->owner)->assertOk()->json('data'))->toHaveCount(1);
+});
+
+test('rejouer 000500 après 000600 : le rôle applicatif garde UPDATE sur masque_le, masque_par et masque_motif (verdict #978, point 4)', function () {
+    $role = (string) config('database.connections.pgsql_app.username');
+    (require database_path('migrations/2026_12_22_000500_envoi_registre.php'))->up();
+    $droit = fn (string $col) => DB::selectOne("SELECT has_column_privilege(?, 'envoi_contenus_envoyes', ?, 'UPDATE') AS u", [$role, $col])->u;
+    expect($droit('masque_le'))->toBeTrue()->and($droit('masque_par'))->toBeTrue()->and($droit('masque_motif'))->toBeTrue()
+        ->and($droit('texte_chiffre'))->toBeFalse();
 });

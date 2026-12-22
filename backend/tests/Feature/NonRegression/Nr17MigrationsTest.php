@@ -40,9 +40,10 @@ const NR17_DERNIERE_ANCIENNE = '2026_11_01_999999';
  * soit rejouable deux fois (idempotent) à la place de l’aller-retour-aller.
  */
 const NR17_RETOUR_INERTE_VOULU = [
-    // Filet modifié : nouvelle table envoi_domaines_parametres_dns — Envoi C4 (PR-10) : paramètres DNS en base, ajout seul (RLS FORCE, REVOKE DELETE/TRUNCATE) ;
+    // Filet modifié : pourquoi — nouvelle table envoi_domaines_parametres_dns, Envoi C4 (PR-10) : paramètres DNS en base, ajout seul (RLS FORCE, REVOKE DELETE/TRUNCATE) ;
     // down() inerte par conception (retirer la table effacerait les résultats de contrôle, un DROP est interdit) ; up() rejouable (IF NOT EXISTS).
-    '2026_12_22_000100_envoi_domaines_parametres_dns.php',
+    // Numéro 000200 : 000100 est pris par envoi_cles_personnes (PR #953).
+    '2026_12_22_000200_envoi_domaines_parametres_dns.php',
     // Filet modifié : pourquoi — ENV-PLAFOND (PR #904) : fonction `envoi_compteur_espace_reserver_v2` et trigger de garde de `plafond.dur_max`,
     // ajout seul ; down() inerte par conception (retirer le trigger rouvrirait l'écriture applicative du plafond dur, un DROP est interdit) ; up() rejouable.
     '2026_12_18_000100_envoi_plafond_dur_v2.php',

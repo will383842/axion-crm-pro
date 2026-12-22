@@ -9,6 +9,7 @@ use App\Envoi\Dns\ResolveurDnsSysteme;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Support\WorkspaceContext;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\Support\ContratOpenApiEnvoi;
@@ -196,7 +197,8 @@ test('POST dns/verifier avec le VRAI résolveur lié : lecture en base, aucun r�
     expect($appels)->toBe(0);
 });
 
-test('POST dns/verifier : lit le dernier résultat écrit par la tâche planifiée (C4), sans résolveur ni écriture', function () {
+test('POST dns/verifier : un seul rôle contrôlé (SPF) ne suffit pas, le résultat est « incomplet » et jamais « prêt »', function () {
+    Carbon::setTestNow('2026-12-22 12:00:00');
     $s = semerR15($this);
     $nom = DOM_R15;
     $faux = new FauxResolveurDnsR15;
@@ -207,7 +209,9 @@ test('POST dns/verifier : lit le dernier résultat écrit par la tâche planifi�
     ]));
     $r = $this->actingAs($s['owner'])->postJson('/api/v1/envoi/domaines/' . $s['domaine'] . '/dns/verifier')->assertOk();
     $etats = array_column($r->json('dns'), 'etat', 'role');
-    expect($faux->appels)->toBe(0)->and($r->json('pret'))->toBeTrue()->and($etats['spf'])->toBe('ok')->and($etats['dkim'])->toBe('absent');
+    expect($faux->appels)->toBe(0)->and($r->json('pret'))->toBeFalse()->and($r->json('controle'))->toBe('incomplet')
+        ->and($etats['spf'])->toBe('ok')->and($etats['dkim'])->toBe('absent');
+    Carbon::setTestNow();
     expect(WorkspaceContext::run($s['espace']->id, fn () => DB::table('envoi_domaines')->where('id', $s['domaine'])->value('spf_verifie_le')))->toBeNull();
     expect(WorkspaceContext::run($s['espace']->id, fn () => DB::table('envoi_controles_dns')->where('domaine', $nom)->count()))->toBe(0);
 });

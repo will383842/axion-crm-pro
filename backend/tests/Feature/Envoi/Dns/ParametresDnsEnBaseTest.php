@@ -2,12 +2,21 @@
 
 namespace Tests\Feature\Envoi\Dns;
 
+use App\Envoi\Depot\DepotSocleDb;
+use App\Envoi\Dns\ConfigurationDomaine;
+use App\Envoi\Dns\ControleQuotidien;
+use App\Envoi\Dns\ControleurDns;
+use App\Envoi\Dns\DepotControlesDnsDb;
+use App\Envoi\Dns\DepotParametresDns;
+use App\Envoi\Dns\PlanDns;
 use App\Envoi\Dns\ResolveurDns;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Support\WorkspaceContext;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 use Tests\Feature\Envoi\Routes\BaseRoutesEnvoi;
 
 uses(BaseRoutesEnvoi::class)->group('envoi');
@@ -115,7 +124,9 @@ test('POST dns/verifier : lit la base, aucun appel réseau (HTTP bloqué, résol
     Http::preventStrayRequests();
     $this->app->instance(ResolveurDns::class, new ResolveurInterditC4);
     $r = $this->actingAs($s['owner'])->postJson('/api/v1/envoi/domaines/' . $s['domaineA'] . '/dns/verifier')->assertOk();
-    expect($r->json('pret'))->toBeFalse()->and($r->json('pause'))->toBeFalse();
+    expect($r->json('pret'))->toBeFalse()->and($r->json('pause'))->toBeFalse()
+        ->and($r->json('controle'))->toBe('jamais')->and($r->json('controle_le'))->toBeNull()
+        ->and($r->json('message'))->toContain('envoi.dns.domaines');
     foreach ($r->json('dns') as $ligne) {
         expect($ligne['etat'])->toBe('absent');
     }
@@ -128,7 +139,7 @@ test('la tâche planifiée écrit le résultat ; la requête HTTP le relit sans 
     $this->artisan('envoi:controle-dns');
 
     $lignes = WorkspaceContext::run($s['a']->id, fn () => DB::table('envoi_domaines_parametres_dns')->where('domaine', DOM_C4)->get()->keyBy('role'));
-    expect($lignes->keys()->sort()->values()->all())->toBe(['bounce_mx', 'dkim', 'dmarc', 'spf'])
+    expect($lignes->keys()->sort()->values()->all())->toBe(['bounce_mx', 'bounce_spf', 'dkim', 'dmarc', 'helo', 'mta_sts', 'ptr', 'spf', 'tls_rpt'])
         ->and($lignes['spf']->conforme)->toBeTrue()
         ->and($lignes['spf']->valeur_lue)->toStartWith('v=spf1')
         ->and($lignes['spf']->valeur_attendue)->toBe('v=spf1 ip4:192.0.2.10 -all')
@@ -138,9 +149,10 @@ test('la tâche planifiée écrit le résultat ; la requête HTTP le relit sans 
     Http::preventStrayRequests();
     $this->app->instance(ResolveurDns::class, new ResolveurInterditC4);
     $r = $this->actingAs($s['owner'])->postJson('/api/v1/envoi/domaines/' . $s['domaineA'] . '/dns/verifier')->assertOk();
-    expect($r->json('pret'))->toBeTrue();
+    expect($r->json('pret'))->toBeTrue()->and($r->json('controle'))->toBe('ok')->and($r->json('controle_le'))->not->toBeNull();
     $etats = array_column($r->json('dns'), 'etat', 'role');
-    expect($etats['spf'])->toBe('ok')->and($etats['dkim'])->toBe('ok');
+    expect($etats['spf'])->toBe('ok')->and($etats['dkim'])->toBe('ok')->and($etats['ptr'])->toBe('ok')->and($etats['helo'])->toBe('ok')->and($etats['bounce_spf'])->toBe('ok');
+    expect(json_encode($r->json()))->not->toContain('valeur_lue');
 });
 
 test('isolement : le résultat écrit pour un espace n’est ni lu ni visible depuis l’autre', function () {
@@ -160,6 +172,159 @@ test('isolement : le résultat écrit pour un espace n’est ni lu ni visible de
 test('aucun DELETE : ni dans le dépôt, ni dans la migration (REVOKE), ni dans le code qui écrit', function () {
     $depot = (string) file_get_contents(app_path('Envoi/Dns/DepotParametresDns.php'));
     expect(stripos($depot, 'delete'))->toBeFalse()->and(stripos($depot, 'truncate'))->toBeFalse();
-    $migration = (string) file_get_contents(database_path('migrations/2026_12_22_000100_envoi_domaines_parametres_dns.php'));
+    $migration = (string) file_get_contents(database_path('migrations/2026_12_22_000200_envoi_domaines_parametres_dns.php'));
     expect($migration)->toContain('REVOKE DELETE, TRUNCATE')->and($migration)->toContain('FORCE ROW LEVEL SECURITY');
+});
+
+/** Résolveur « tout va bien » sauf le PTR (ne correspond pas au HELO). */
+final class ResolveurPtrKoC4 implements ResolveurDns
+{
+    private readonly ResolveurConformeC4 $base;
+
+    public function __construct()
+    {
+        $this->base = new ResolveurConformeC4;
+    }
+
+    public function txt(string $nom): array
+    {
+        return $this->base->txt($nom);
+    }
+
+    public function a(string $nom): array
+    {
+        return $this->base->a($nom);
+    }
+
+    public function aaaa(string $nom): array
+    {
+        return [];
+    }
+
+    public function ptr(string $ip): array
+    {
+        return ['autre-nom.' . DOM_C4];
+    }
+
+    public function mx(string $nom): array
+    {
+        return $this->base->mx($nom);
+    }
+
+    public function politiqueMtaSts(string $domaine): ?string
+    {
+        return null;
+    }
+}
+
+/** Compte les interrogations DNS. */
+final class ResolveurCompteurC4 implements ResolveurDns
+{
+    public int $appels = 0;
+
+    public function __construct(private readonly ResolveurDns $base) {}
+
+    public function txt(string $nom): array
+    {
+        $this->appels++;
+
+        return $this->base->txt($nom);
+    }
+
+    public function a(string $nom): array
+    {
+        $this->appels++;
+
+        return $this->base->a($nom);
+    }
+
+    public function aaaa(string $nom): array
+    {
+        $this->appels++;
+
+        return $this->base->aaaa($nom);
+    }
+
+    public function ptr(string $ip): array
+    {
+        $this->appels++;
+
+        return $this->base->ptr($ip);
+    }
+
+    public function mx(string $nom): array
+    {
+        $this->appels++;
+
+        return $this->base->mx($nom);
+    }
+
+    public function politiqueMtaSts(string $domaine): ?string
+    {
+        $this->appels++;
+
+        return $this->base->politiqueMtaSts($domaine);
+    }
+}
+
+test('SPF, DKIM et DMARC conformes mais PTR en échec : pret faux, la ligne ptr est « different »', function () {
+    $s = semerC4($this);
+    $this->app->instance(ResolveurDns::class, new ResolveurPtrKoC4);
+    $this->artisan('envoi:controle-dns');
+    $this->app->instance(ResolveurDns::class, new ResolveurInterditC4);
+    $r = $this->actingAs($s['owner'])->postJson('/api/v1/envoi/domaines/' . $s['domaineA'] . '/dns/verifier')->assertOk();
+    $etats = array_column($r->json('dns'), 'etat', 'role');
+    expect($r->json('pret'))->toBeFalse()->and($r->json('controle'))->toBe('ko')
+        ->and($etats['spf'])->toBe('ok')->and($etats['dkim'])->toBe('ok')->and($etats['dmarc'])->toBe('ok')
+        ->and($etats['ptr'])->toBe('different');
+});
+
+test('tous les points du rapport sont rangés dans un rôle stocké (aucun point jeté)', function () {
+    $codes = array_merge(...array_values(DepotParametresDns::POINTS));
+    expect(array_diff(PlanDns::codesPointsDeControle(), $codes))->toBe([])->and(array_diff($codes, PlanDns::codesPointsDeControle()))->toBe([])
+        ->and(array_keys(DepotParametresDns::POINTS))->toBe(array_keys(DepotParametresDns::ROLES));
+});
+
+test('fraîcheur : un résultat de plus de 48 h n’est pas « prêt » ; controle_le est renvoyé', function () {
+    $s = semerC4($this);
+    Carbon::setTestNow('2026-12-22 06:00:00');
+    $this->app->instance(ResolveurDns::class, new ResolveurConformeC4);
+    $this->artisan('envoi:controle-dns');
+    $this->app->instance(ResolveurDns::class, new ResolveurInterditC4);
+    $url = '/api/v1/envoi/domaines/' . $s['domaineA'] . '/dns/verifier';
+
+    Carbon::setTestNow('2026-12-24 05:00:00'); // 47 h
+    $frais = $this->actingAs($s['owner'])->postJson($url)->assertOk();
+    expect($frais->json('pret'))->toBeTrue()->and($frais->json('controle_le'))->toStartWith('2026-12-22T06:00:00');
+
+    Carbon::setTestNow('2026-12-24 07:00:00'); // 49 h
+    $vieux = $this->actingAs($s['owner'])->postJson($url)->assertOk();
+    expect($vieux->json('pret'))->toBeFalse()->and($vieux->json('controle'))->toBe('perime')
+        ->and($vieux->json('controle_le'))->toStartWith('2026-12-22T06:00:00')->and($vieux->json('message'))->toContain('48 h');
+    Carbon::setTestNow();
+});
+
+test('le contrôle quotidien ne refait aucune requête DNS pour les valeurs lues', function () {
+    $s = semerC4($this);
+    $c = new ConfigurationDomaine(DOM_C4, 's1', 'mail.' . DOM_C4, '192.0.2.10');
+    $seul = new ResolveurCompteurC4(new ResolveurConformeC4);
+    (new ControleurDns($seul))->controler($c);
+    $lot = new ResolveurCompteurC4(new ResolveurConformeC4);
+    (new ControleQuotidien($lot, new DepotControlesDnsDb, new DepotSocleDb, fn () => new \DateTimeImmutable('now'), new DepotParametresDns))->controler($s['a']->id, $c);
+    expect($lot->appels)->toBe($seul->appels);
+});
+
+test('si l’écriture des paramètres échoue, le contrôle quotidien continue : le domaine est quand même marqué vérifié', function () {
+    $s = semerC4($this);
+    DB::statement('ALTER TABLE envoi_domaines_parametres_dns RENAME TO envoi_domaines_parametres_dns_hs');
+    $c = new ConfigurationDomaine(DOM_C4, 's1', 'mail.' . DOM_C4, '192.0.2.10');
+    $rapport = (new ControleQuotidien(new ResolveurConformeC4, new DepotControlesDnsDb, new DepotSocleDb, fn () => new \DateTimeImmutable('now'), new DepotParametresDns))->controler($s['a']->id, $c);
+    expect($rapport->pret())->toBeTrue()
+        ->and(WorkspaceContext::run($s['a']->id, fn () => DB::table('envoi_controles_dns')->where('domaine', DOM_C4)->count()))->toBe(1)
+        ->and(WorkspaceContext::run($s['a']->id, fn () => DB::table('envoi_domaines')->where('id', $s['domaineA'])->value('spf_verifie_le')))->not->toBeNull();
+});
+
+test('la colonne cle_publique, jamais écrite, n’existe plus ; la migration porte le numéro 000200', function () {
+    expect(Schema::hasColumn('envoi_domaines_parametres_dns', 'cle_publique'))->toBeFalse()
+        ->and(file_exists(database_path('migrations/2026_12_22_000100_envoi_domaines_parametres_dns.php')))->toBeFalse();
 });

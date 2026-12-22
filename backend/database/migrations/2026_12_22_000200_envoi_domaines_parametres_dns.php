@@ -7,7 +7,8 @@ use Illuminate\Support\Facades\DB;
  * Envoi C4 (PR-10) — paramètres DNS ATTENDUS par domaine d'envoi et par espace, et dernier résultat du contrôle.
  * AJOUT SEUL : une table nouvelle, aucune donnée existante lue, réécrite ni effacée. Aucune fonction SQL (donc aucun
  * `search_path` à fixer). Le rôle applicatif lit, insère et met à jour : jamais de DELETE ni de TRUNCATE.
- * Une ligne par (espace, domaine, rôle) : spf, dkim, dmarc ou bounce_mx. `down()` inerte ; `up()` rejouable.
+ * Une ligne par (espace, domaine, rôle) : TOUS les rôles du plan (spf, dkim, dmarc, helo, ptr, mta_sts, tls_rpt, bounce_mx, bounce_spf), pour que
+ * `pret` porte sur le rapport complet. Table = DERNIER état seulement (l'historique reste dans `envoi_controles_dns`, ajout seul). `down()` inerte ; `up()` rejouable.
  */
 return new class extends Migration
 {
@@ -18,10 +19,9 @@ return new class extends Migration
                 id               BIGSERIAL   PRIMARY KEY,
                 workspace_id     UUID        NOT NULL REFERENCES workspaces(id),
                 domaine          TEXT        NOT NULL,
-                role             TEXT        NOT NULL CHECK (role IN ('spf', 'dkim', 'dmarc', 'bounce_mx')),
+                role             TEXT        NOT NULL CHECK (role IN ('spf', 'dkim', 'dmarc', 'helo', 'ptr', 'mta_sts', 'tls_rpt', 'bounce_mx', 'bounce_spf')),
                 valeur_attendue  TEXT        NOT NULL DEFAULT '',
                 selecteur_dkim   TEXT,
-                cle_publique     TEXT,
                 valeur_lue       TEXT,
                 conforme         BOOLEAN,
                 points           TEXT        NOT NULL DEFAULT '{}', -- JSON en texte : code du point => statut (garde RGPD : pas de JSONB)

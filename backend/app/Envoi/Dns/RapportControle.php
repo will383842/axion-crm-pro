@@ -4,10 +4,14 @@ namespace App\Envoi\Dns;
 
 final class RapportControle
 {
-    /** @param list<PointControle> $resultats */
+    /**
+     * @param  list<PointControle>  $resultats
+     * @param  array<string, string>  $valeursLues  rôle (spf, dkim, dmarc, bounce_mx) => première valeur lue, par CE contrôle (aucune seconde requête DNS)
+     */
     public function __construct(
         public readonly string $domaine,
         public readonly array $resultats,
+        public readonly array $valeursLues = [],
     ) {}
 
     public function statutDe(string $code): ?string

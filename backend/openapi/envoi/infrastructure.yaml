@@ -310,10 +310,13 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [dns, pret, pause]
+                required: [dns, pret, pause, controle, controle_le, message]
                 properties:
-                  pret: { type: boolean }
+                  pret: { type: boolean, description: "Vrai seulement si tous les enregistrements du plan ont été contrôlés, sans point bloquant en échec, il y a moins de 48 h." }
                   pause: { type: boolean }
+                  controle: { type: string, enum: [ok, ko, jamais, perime, incomplet], description: "État du dernier contrôle : jamais (jamais contrôlé), perime (plus de 48 h), incomplet (un enregistrement non contrôlé), ko (point bloquant)." }
+                  controle_le: { type: string, format: date-time, nullable: true }
+                  message: { type: string }
                   dns:
                     type: array
                     items: { $ref: '#/components/schemas/EnregistrementDns' }

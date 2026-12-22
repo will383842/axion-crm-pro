@@ -22,7 +22,12 @@ vi.mock('@/components/layout/UserMenu', () => ({ UserMenu: () => <span /> }));
 vi.mock('@/features/socle/produits/useProduits', () => ({
   useProduitsVisibles: () => ({ crm: true, envoi: etat.envoi }),
 }));
-vi.mock('@/features/socle/produit/useProduitCourant', () => ({ useProduitCourant: () => 'crm' }));
+vi.mock('@/features/socle/produit/useProduitCourant', () => ({ useProduitCourant: () => (etat.chemin.startsWith('/envoi') ? 'envoi' : 'crm') }));
+vi.mock('@/features/socle/ToutArreter', () => ({
+  ToutArreter: () => <button type="button">Tout arrêter</button>,
+  montrerToutArreter: (produit: string, envoi: boolean) => envoi && produit === 'envoi',
+}));
+vi.mock('@/features/socle/EtatEnvois', () => ({ FeuDesEnvois: () => <span data-feu /> }));
 
 const { Header } = await import('@/components/layout/Header');
 
@@ -46,9 +51,22 @@ describe('CRM2-01 — en-tête minimal', () => {
     expect(boutons[0]).toHaveAttribute('href', '/envoi/campagnes/nouvelle');
   });
 
-  it('ne porte ni « Tout arrêter » ni le feu des envois (ils vivent dans le panneau E-mails)', () => {
-    monter();
+  it('garde « Tout arrêter » et le feu des envois visibles dans l’en-tête d’Envoi, sur toute page', () => {
+    for (const chemin of ['/envoi/reponses', '/envoi/domaines', '/envoi/serveurs']) {
+      etat.chemin = chemin;
+      const { container, unmount } = monter();
+      expect(screen.getByRole('button', { name: 'Tout arrêter' })).toBeInTheDocument();
+      expect(container.querySelector('[data-feu]')).not.toBeNull();
+      unmount();
+    }
+  });
+
+  it('sans l’espace Envoi : ni « Tout arrêter » ni feu', () => {
+    etat.envoi = false;
+    etat.chemin = '/companies';
+    const { container } = monter();
     expect(screen.queryByRole('button', { name: 'Tout arrêter' })).toBeNull();
+    expect(container.querySelector('[data-feu]')).toBeNull();
   });
 
   it('sans l’espace Envoi, pas de bouton (la route n’existe pas pour ce compte)', () => {

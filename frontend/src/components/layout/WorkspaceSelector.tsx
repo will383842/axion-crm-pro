@@ -35,7 +35,7 @@ export function libelleEspace(me: MeAvecEspace | undefined): string {
   return 'Espace';
 }
 
-export function WorkspaceSelector() {
+export function WorkspaceSelector({ reduit = false }: { reduit?: boolean } = {}) {
   const { data } = useQuery<MeAvecEspace>({
     queryKey: ['auth', 'me'],
     queryFn: async () => (await api.get<MeAvecEspace>('/auth/me')).data,
@@ -48,9 +48,9 @@ export function WorkspaceSelector() {
   return (
     // Ce bloc vit DANS la barre latérale : il suit ses jetons, pas ceux du
     // contenu. Plus de bouton : il n'y a rien à ouvrir.
-    <div className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5" data-testid="espace-courant" title={libelle}>
+    <div className={reduit ? 'flex w-full items-center justify-center py-1.5' : 'flex w-full items-center gap-2 rounded-lg px-2 py-1.5'} data-testid="espace-courant" title={libelle}>
       <Avatar name={libelle} size="xs" />
-      <span className="flex-1 truncate text-xs font-medium text-sidebar-fg">{libelle}</span>
+      <span className={reduit ? 'sr-only' : 'flex-1 truncate text-xs font-medium text-sidebar-fg'}>{libelle}</span>
     </div>
   );
 }

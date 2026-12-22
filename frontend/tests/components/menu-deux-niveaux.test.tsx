@@ -166,3 +166,27 @@ describe('CRM2-01 — permissions et drapeaux', () => {
     expect(contacts?.to).toBe('/contacts');
   });
 });
+
+describe('CRM2-01 — tiroir du téléphone (pleineLargeur)', () => {
+  it('suit la largeur du tiroir au lieu des 296 px fixes, et garde des cibles de 44 px', () => {
+    const { container } = render(<MenuDeuxNiveaux rubriques={rubriques()} chemin="/envoi/campagnes" pastilles={{}} pleineLargeur />);
+    const racine = container.firstElementChild as HTMLElement;
+    expect(racine.className).toContain('w-full');
+    expect(racine.className).not.toContain('shrink-0');
+    const niveau2 = screen.getByRole('navigation', { name: 'E-mails' });
+    expect(niveau2.className).toContain('flex-1');
+    expect(niveau2.className).not.toContain('w-56');
+    for (const lien of within(niveau2).getAllByRole('link')) expect(lien.className).toContain('min-h-[44px]');
+  });
+
+  it('sur le bureau : largeurs fixes inchangées', () => {
+    const { container } = render(<MenuDeuxNiveaux rubriques={rubriques()} chemin="/envoi/campagnes" pastilles={{}} />);
+    expect((container.firstElementChild as HTMLElement).className).toContain('shrink-0');
+    expect(screen.getByRole('navigation', { name: 'E-mails' }).className).toContain('w-56');
+  });
+
+  it('pose en haut de la barre ce que le menu branché lui confie (espace, produit)', () => {
+    render(<MenuDeuxNiveaux rubriques={rubriques()} chemin="/" pastilles={{}} haut={<div data-testid="haut" />} />);
+    expect(within(screen.getByRole('navigation', { name: 'Navigation principale' })).getByTestId('haut')).toBeInTheDocument();
+  });
+});

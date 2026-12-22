@@ -150,7 +150,7 @@ export function RootLayout() {
           {/* D30-005 — `pleineLargeur` : dans le tiroir, la barre suit la
               largeur du panneau. Ses 260 px fixes laissaient 115 px de bande
               morte sur un téléphone de 375 px. */}
-          <MenuLateral />
+          <MenuLateral pleineLargeur />
         </div>
       </Drawer>
 

@@ -4,8 +4,9 @@
  * Layout : [hamburger mobile] Titre de la page | [Search] [Bell] [UserMenu] [Nouvelle campagne]
  *
  * CRM2-01 — en-tête minimal : le titre de la page à gauche, et à droite UN SEUL bouton « Nouvelle campagne »,
- * la seule porte de création de campagne de l'interface. « Tout arrêter » et le feu des envois vivent
- * désormais dans le panneau E-mails du menu.
+ * la seule porte de création de campagne de l'interface. « Tout arrêter » et le feu des envois restent
+ * visibles en PERMANENCE dans l'en-tête de l'espace Envoi, sur toute page et sur mobile (commande de sécurité :
+ * jamais cachée derrière un panneau). Le CRM reste régi par `TOUT_ARRETER_AUSSI_DANS_LE_CRM` (point ouvert).
  *
  * Important :
  *  - `data-tour="global-search"` préservé (onboarding Joyride).
@@ -17,7 +18,10 @@ import { GlobalSearch, IconButton } from '@/components/ui';
 import { libelleDeChemin } from './AutoBreadcrumbs';
 import { NotificationsBell } from './NotificationsBell';
 import { UserMenu } from './UserMenu';
+import { useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { useProduitsVisibles } from '@/features/socle/produits/useProduits';
+import { FeuDesEnvois } from '@/features/socle/EtatEnvois';
+import { ToutArreter, montrerToutArreter } from '@/features/socle/ToutArreter';
 
 export interface HeaderProps {
   onOpenMobileSidebar: () => void;
@@ -25,6 +29,7 @@ export interface HeaderProps {
 }
 
 export function Header({ onOpenMobileSidebar, onOpenMobileSearch }: HeaderProps) {
+  const produit = useProduitCourant();
   const visibles = useProduitsVisibles();
   const titre = libelleDeChemin(useRouterState({ select: (s) => s.location.pathname }));
   return (
@@ -81,6 +86,13 @@ export function Header({ onOpenMobileSidebar, onOpenMobileSearch }: HeaderProps)
         non-lues, etats d'echec, aveu sur le marquage non implemente) vit
         desormais dans `NotificationsBell`.
       */}
+      {montrerToutArreter(produit, visibles.envoi) ? (
+        <>
+          <FeuDesEnvois />
+          <ToutArreter />
+        </>
+      ) : null}
+
       <NotificationsBell />
 
       {/* Lot 2 UX — le sélecteur clair/sombre est RETIRÉ : pas de mode sombre

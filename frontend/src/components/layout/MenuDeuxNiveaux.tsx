@@ -18,7 +18,11 @@ import { useConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
 import { useEstOwner } from '@/features/propositions/useEstOwner';
 import { useMesPermissions } from '@/lib/permissions';
 import { PointDeFeu, feuAffiche, useCompteursEnvoi, useEtatEnvois, type FeuEnvois } from '@/features/socle/EtatEnvois';
-import { ToutArreter } from '@/features/socle/ToutArreter';
+import { SelecteurProduit } from './SelecteurProduit';
+import { WorkspaceSelector } from './WorkspaceSelector';
+import { espaceDeLaBarre } from './espaceDeLaBarre';
+import { useProduitCourant } from '@/features/socle/produit/useProduitCourant';
+import { dernierEspace } from '@/features/socle/produit/dernierePage';
 import { useProduitsVisibles } from '@/features/socle/produits/useProduits';
 import { CLE_VUES, chargerVues, filtreDeLaVue } from '@/features/companies/vues/vuesSauvegardees';
 import { rechercheDepuisFiltre } from '@/features/companies/filtresUrl';
@@ -53,12 +57,16 @@ export interface MenuDeuxNiveauxProps {
   feu?: FeuEnvois;
   /** Le bouton « Tout arrêter » existant, posé en bas du panneau E-mails. */
   blocEnvois?: ReactNode;
+  /** Espace de travail et sélecteur de produit, posés en haut de la barre étroite. */
+  haut?: ReactNode;
+  /** Tiroir du téléphone : le menu suit la largeur du panneau au lieu de ses 296 px fixes (D30-005). */
+  pleineLargeur?: boolean;
 }
 
 const libelleTotal = (n: number) => `${n} à traiter`;
 const somme = (...n: Array<number | null | undefined>) => n.reduce<number>((t, v) => t + (typeof v === 'number' ? v : 0), 0);
 
-export function MenuDeuxNiveaux({ rubriques, chemin, pastilles, vues = [], feu, blocEnvois }: MenuDeuxNiveauxProps) {
+export function MenuDeuxNiveaux({ rubriques, chemin, pastilles, vues = [], feu, blocEnvois, haut, pleineLargeur = false }: MenuDeuxNiveauxProps) {
   // Choix manuel valable pour UNE page : changer de page rend la main à l'URL.
   const [choix, setChoix] = useState<{ chemin: string; id: string | null } | null>(null);
   const [creerOuvert, setCreerOuvert] = useState(false);
@@ -71,7 +79,7 @@ export function MenuDeuxNiveaux({ rubriques, chemin, pastilles, vues = [], feu, 
 
   return (
     <div
-      className="flex h-screen shrink-0 bg-sidebar text-sidebar-fg"
+      className={cn('flex bg-sidebar text-sidebar-fg', pleineLargeur ? 'h-screen w-full min-w-0' : 'h-screen shrink-0')}
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
           setChoix({ chemin, id: null });
@@ -80,6 +88,7 @@ export function MenuDeuxNiveaux({ rubriques, chemin, pastilles, vues = [], feu, 
       }}
     >
       <nav aria-label="Navigation principale" className="flex w-[72px] shrink-0 flex-col items-stretch gap-1 border-r border-sidebar-border px-1.5 py-3">
+        {haut}
         <div className="relative mb-2">
           <button
             type="button"
@@ -108,7 +117,8 @@ export function MenuDeuxNiveaux({ rubriques, chemin, pastilles, vues = [], feu, 
             const Icone = ICONES[r.id] ?? Home;
             const estActive = r.id === delUrl;
             const classes = cn(
-              'relative flex w-full flex-col items-center gap-0.5 rounded-lg px-1 py-2 text-[11px] font-medium leading-tight transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60',
+              'relative flex w-full flex-col items-center gap-0.5 rounded-lg px-1 py-2 text-xs font-medium leading-tight transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60',
+              pleineLargeur && 'min-h-[44px]',
               estActive ? 'bg-sidebar-active text-white ring-1 ring-white/15' : 'text-sidebar-fg hover:bg-white/10 hover:text-white',
             );
             const contenu = (
@@ -142,7 +152,7 @@ export function MenuDeuxNiveaux({ rubriques, chemin, pastilles, vues = [], feu, 
       </nav>
 
       {rubrique && (
-        <nav id={`menu-niveau2-${rubrique.id}`} aria-label={rubrique.label} className="flex w-56 shrink-0 flex-col border-r border-sidebar-border px-2 py-3">
+        <nav id={`menu-niveau2-${rubrique.id}`} aria-label={rubrique.label} className={cn('flex flex-col border-r border-sidebar-border px-2 py-3', pleineLargeur ? 'min-w-0 flex-1' : 'w-56 shrink-0')}>
           <h2 className="px-2 pb-2 text-sm font-semibold text-white">{rubrique.label}</h2>
           <ul className="flex flex-col gap-0.5">
             {rubrique.entrees.map((e) => {
@@ -159,6 +169,7 @@ export function MenuDeuxNiveaux({ rubriques, chemin, pastilles, vues = [], feu, 
                     aria-current={estActive ? 'page' : undefined}
                     className={cn(
                       'flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60',
+                      pleineLargeur && 'min-h-[44px]',
                       estActive ? 'bg-sidebar-active text-white ring-1 ring-white/15' : 'text-sidebar-fg hover:bg-white/10 hover:text-white',
                     )}
                   >
@@ -185,7 +196,7 @@ export function MenuDeuxNiveaux({ rubriques, chemin, pastilles, vues = [], feu, 
           )}
           {rubrique.id === 'emails' && (
             <div data-testid="bloc-etat-envois" className="mt-auto flex flex-col gap-2 border-t border-sidebar-border pt-3">
-              <Link to="/envoi/sante" className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-sidebar-fg hover:bg-white/10 hover:text-white">
+              <Link to="/envoi/sante" className={cn('flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-sidebar-fg hover:bg-white/10 hover:text-white', pleineLargeur && 'min-h-[44px]')}>
                 {feu && <PointDeFeu feu={feu} />}
                 <span>État des envois</span>
               </Link>
@@ -199,7 +210,8 @@ export function MenuDeuxNiveaux({ rubriques, chemin, pastilles, vues = [], feu, 
 }
 
 /** Le menu branché sur l'application : droits, drapeaux, pastilles, vues enregistrées. */
-export function MenuLateral() {
+export function MenuLateral({ pleineLargeur = false }: { pleineLargeur?: boolean } = {}) {
+  const produitCourant = useProduitCourant();
   const chemin = useRouterState({ select: (s) => s.location.pathname });
   const features = useConsoleFeatures();
   const owner = useEstOwner();
@@ -222,14 +234,22 @@ export function MenuLateral() {
     permissions,
   );
   const vues: VueMenu[] = (vuesLues ?? []).map((v) => ({ id: v.id, nom: v.name, to: '/companies', search: rechercheDepuisFiltre(filtreDeLaVue(v)) }));
+  const espace = espaceDeLaBarre(produitCourant, visibles, dernierEspace());
+  const haut = (
+    <div className="mb-2 flex flex-col items-center gap-1 border-b border-sidebar-border pb-2">
+      <WorkspaceSelector reduit />
+      {visibles.crm && visibles.envoi ? <SelecteurProduit espace={espace} reduit tactile={pleineLargeur} /> : null}
+    </div>
+  );
   return (
     <MenuDeuxNiveaux
+      haut={haut}
+      pleineLargeur={pleineLargeur}
       rubriques={rubriques}
       chemin={chemin}
       pastilles={{ ...(avecTotalATraiter(compteursLus) ?? {}), ...(compteursEnvoi ?? {}) }}
       vues={vues}
       feu={feuAffiche(etat)}
-      blocEnvois={visibles.envoi ? <ToutArreter /> : null}
     />
   );
 }

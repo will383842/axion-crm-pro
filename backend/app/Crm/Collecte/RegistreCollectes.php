@@ -279,6 +279,7 @@ final class RegistreCollectes
         'media:sync-from-companies' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
         'naf:import' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
         'origines:masquer-commentaire-ref' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
+        'origines:releve-allumage' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
         'produits:activer' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'produits:suspendre' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'prospection-linkedin:releve' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',

@@ -21,6 +21,9 @@ final class ReglesPrudence
 
     public const JOURS = 'jours';
 
+    /** Un minimum ne peut que MONTER (délai de recontact). */
+    public const MIN = 'min';
+
     public const JOURS_OUVRES = ['lun', 'mar', 'mer', 'jeu', 'ven'];
 
     /** @return array<string, string> champ => sens */
@@ -30,6 +33,7 @@ final class ReglesPrudence
             'pause_si_refus_pct' => self::MAX, 'pause_si_plaintes_pour_mille' => self::MAX, 'frein_reponses_par_jour' => self::MAX,
             'pression_max_par_organisation_30j' => self::MAX, 'plafond_jour' => self::MAX, 'heure_de' => self::HEURE_DEBUT,
             'heure_a' => self::HEURE_FIN, 'jours_ouvres_seulement' => self::VRAI, 'test_du_matin_bloquant' => self::VRAI, 'jours' => self::JOURS,
+            'delai_recontact_jours' => self::MIN,
         ];
     }
 
@@ -39,7 +43,7 @@ final class ReglesPrudence
         return [
             'pause_si_refus_pct' => 2.0, 'pause_si_plaintes_pour_mille' => 1.0, 'test_du_matin_bloquant' => true,
             'frein_reponses_par_jour' => 15, 'pression_max_par_organisation_30j' => 3, 'heure_de' => '08:00', 'heure_a' => '19:00',
-            'jours_ouvres_seulement' => true, 'plafond_jour' => (int) config('envoi.plafond_jour', 20), 'jours' => self::JOURS_OUVRES,
+            'jours_ouvres_seulement' => true, 'plafond_jour' => (int) config('envoi.plafond_jour', 20), 'jours' => self::JOURS_OUVRES, 'delai_recontact_jours' => 30,
         ];
     }
 
@@ -61,6 +65,7 @@ final class ReglesPrudence
             $d = $demande[$champ];
             $ok = match ($sens) {
                 self::MAX => is_numeric($d) && (float) $d <= (float) $a + 1e-9,
+                self::MIN => is_numeric($d) && (float) $d >= (float) $a - 1e-9,
                 self::HEURE_DEBUT => is_string($d) && strcmp($d, (string) $a) >= 0,
                 self::HEURE_FIN => is_string($d) && strcmp($d, (string) $a) <= 0,
                 self::VRAI => $d === true || $a !== true,
@@ -89,7 +94,13 @@ final class ReglesPrudence
                 return "« {$c} » doit être un nombre entre 0 et 100.";
             }
         }
-        foreach (['frein_reponses_par_jour', 'pression_max_par_organisation_30j', 'plafond_jour'] as $c) {
+        if (isset($r['delai_recontact_jours']) && (! is_int($r['delai_recontact_jours']) || $r['delai_recontact_jours'] < 30 || $r['delai_recontact_jours'] > 365)) {
+            return '« delai_recontact_jours » doit être un entier entre 30 et 365.';
+        }
+        if (isset($r['pression_max_par_organisation_30j']) && (! is_int($r['pression_max_par_organisation_30j']) || $r['pression_max_par_organisation_30j'] < 1 || $r['pression_max_par_organisation_30j'] > 10)) {
+            return '« pression_max_par_organisation_30j » doit être un entier entre 1 et 10.';
+        }
+        foreach (['frein_reponses_par_jour', 'plafond_jour'] as $c) {
             if (isset($r[$c]) && (! is_int($r[$c]) || $r[$c] < ($c === 'frein_reponses_par_jour' ? 0 : 1) || $r[$c] > 100000)) {
                 return "« {$c} » doit être un entier positif.";
             }

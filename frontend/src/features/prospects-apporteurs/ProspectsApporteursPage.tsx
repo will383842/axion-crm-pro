@@ -5,6 +5,7 @@
  */
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { Handshake } from 'lucide-react';
 import { Card, EmptyState, Input, PageHeader, QueryErrorState, Spinner } from '@/components/ui';
 import { api } from '@/lib/api';
@@ -93,7 +94,7 @@ export function ProspectsApporteursPage() {
             <tbody>
               {lignes.map((p) => (
                 <tr key={p.id} data-testid={`prospect-${p.id}`} className="border-b border-slate-100 dark:border-slate-800">
-                  <td className="py-2 pr-3">{p.nom ?? '—'}</td>
+                  <td className="py-2 pr-3"><Link to="/prospects-apporteurs/$prospectId" params={{ prospectId: p.id }} className="underline">{p.nom ?? '—'}</Link></td>
                   <td className="py-2 pr-3">{p.telephone ?? '—'}</td>
                   <td className="py-2 pr-3">{[p.code_postal, p.departement, p.region].filter(Boolean).join(' · ') || '—'}</td>
                   <td className="py-2">{domaines.get(p.site_id) ?? '—'}</td>

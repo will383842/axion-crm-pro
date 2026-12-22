@@ -59,7 +59,7 @@ test('propriétaire : 200 au contrat, accès posé et chiffré, le secret n\'est
         ->and(app(DepotAccesImap::class)->decrire($ws->id, $id))->toBe(['hote' => 'imap.gmail.com', 'port' => 993, 'dossier' => 'INBOX'])
         ->and(app(DepotAccesImap::class)->parametres($ws->id, $id)['password'])->toBe(AI_SECRET);
     $stocke = json_encode(DB::table('envoi_boites_acces_imap')->get());
-    $audit = DB::table('audit_logs')->get()->map(fn ($x) => json_encode($x))->implode("\n");
+    $audit = DB::table('audit_logs')->get()->map(fn ($x) => json_encode($x, JSON_UNESCAPED_SLASHES))->implode("\n");
     expect($stocke)->not->toContain(AI_SECRET)->and($audit)->not->toContain(AI_SECRET)->toContain("envoi/boites/$id/acces-imap");
     Log::shouldNotHaveReceived('error', fn ($m, $c = []) => str_contains($m . json_encode($c), AI_SECRET));
     // Aucune lecture du secret par l'API : ni GET sur la route, ni champ dans la fiche de la boîte.

@@ -259,6 +259,7 @@
     "PUT /api/v1/companies/{company}/relation | api,auth,first-login,permission,workspace",
     "PUT /api/v1/contacts/{contact} | api,auth,first-login,permission,workspace",
     "PUT /api/v1/crm/taches/rappel-matin | api,auth,crm-console,first-login,permission,workspace",
+    "PUT /api/v1/envoi/boites/{id}/acces-imap | api,auth,first-login,permission,produit-envoi,throttle,workspace",
     "PUT /api/v1/linkedin{any?} | api,auth,first-login,workspace",
     "PUT /api/v1/listes-manuelles/{liste} | api,auth,first-login,permission,workspace",
     "PUT /api/v1/llm/use-cases/{useCase} | api,auth,first-login,permission,workspace",

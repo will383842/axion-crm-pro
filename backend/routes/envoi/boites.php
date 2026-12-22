@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\EnvoiBoiteAccesImapController;
 use App\Http\Controllers\Api\EnvoiBoitesController;
 use Illuminate\Support\Facades\Route;
 
@@ -25,3 +26,7 @@ Route::middleware('permission:workspaces.manage')->group(function () {
     Route::post('/envoi/boites/test-connexion', [EnvoiBoitesController::class, 'serveurReelRequis']);
     Route::put('/envoi/boites/{id}/reglages', [EnvoiBoitesController::class, 'serveurReelRequis']);
 });
+
+// PR-11 (C6) : secret de relève (accès IMAP) saisi depuis la console, propriétaire seul. Écriture seule, jamais relue ; aucune connexion IMAP.
+Route::put('/envoi/boites/{id}/acces-imap', [EnvoiBoiteAccesImapController::class, 'poser'])->whereUuid('id')
+    ->middleware(['permission:workspaces.manage', 'throttle:envoi-infra-ecriture']);

@@ -8,7 +8,9 @@ use App\Envoi\Campagnes\FiltreOrigine;
 use App\Envoi\Campagnes\FiltreOrigineContenu;
 use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Campagnes\SelectionRefusee;
+use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\CampagneRefusee;
+use App\Envoi\PasserelleLocale;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
@@ -47,6 +49,7 @@ final class AssistantCreation
         private readonly ?\Closure $horloge = null,
         private readonly int $lignesMax = self::LIGNES_MAX,
         private readonly ?SelectionDestinataires $selection = null,
+        private readonly ?DepotSocle $socle = null,
     ) {}
 
     /** @return array<string, mixed> */
@@ -114,8 +117,10 @@ final class AssistantCreation
             if (array_key_exists('boites', $corps)) {
                 $changes['boites'] = array_values((array) $corps['boites']);
             }
-            if (array_key_exists('plafond_jour', $corps) && (! is_int($corps['plafond_jour']) || $corps['plafond_jour'] < 1 || $corps['plafond_jour'] > 300)) {
-                throw ErreurCreation::invalide('validation', 'Le plafond par jour est un entier de 1 à 300.');
+            // ENV-PLAFOND : même borne que la passerelle (plafond dur de l'espace, 300 tant que rien n'est posé).
+            $dur = $this->socle?->plafondDur($ws) ?? PasserelleLocale::PLAFOND_MAX;
+            if (array_key_exists('plafond_jour', $corps) && (! is_int($corps['plafond_jour']) || $corps['plafond_jour'] < 1 || $corps['plafond_jour'] > $dur)) {
+                throw ErreurCreation::invalide('validation', 'Le plafond par jour est un entier de 1 à ' . $dur . '.');
             }
         } elseif ($etape === 4) {
             $this->programmation($corps);

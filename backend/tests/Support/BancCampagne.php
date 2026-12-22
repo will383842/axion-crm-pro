@@ -90,6 +90,7 @@ final class BancCampagne
         Carbon::setTestNow(self::jour('06:00'));   // l'horloge de l'application = le jour fictif (verdicts datés du même jour) ; le test la rend dans afterEach
         $ws = (string) Str::uuid();
         DB::table('workspaces')->insert(['id' => $ws, 'slug' => 'banc-' . substr(str_replace('-', '', $ws), 0, 10), 'name' => 'Banc campagne', 'settings' => '{}', 'cost_cap_eur' => 100, 'is_active' => true, 'created_at' => now(), 'updated_at' => now()]);
+        AuteurRegistre::pour($ws);
         $banc = new self($ws);
         DB::table('workspaces')->where('id', $ws)->update(['settings' => json_encode(['produits' => ['envoi' => 'actif']])]);
         app(DepotReglages::class)->enregistrerIdentite($ws, [

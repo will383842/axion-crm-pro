@@ -34,6 +34,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Monolog\Handler\TestHandler;
+use Tests\Support\AuteurRegistre;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
@@ -93,8 +94,8 @@ function d2Reponse(string $ws, string $boite): int
 }
 
 beforeEach(function () {
-    $this->a = F::espace('zz-d2-a');
-    $this->b = F::espace('zz-d2-b');
+    $this->a = AuteurRegistre::espace('zz-d2-a');
+    $this->b = AuteurRegistre::espace('zz-d2-b');
     $this->boiteA = d2Boite($this->a, 'envoi@societe-a.example.test');
     $this->boiteB = d2Boite($this->b, 'envoi@societe-b.example.test');
 });

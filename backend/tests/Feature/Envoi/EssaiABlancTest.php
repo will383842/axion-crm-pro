@@ -28,7 +28,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
-use Tests\Support\DoublonsFixtures as F;
+use Tests\Support\AuteurRegistre;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -50,7 +50,7 @@ function essaiComptages(): array
 }
 
 beforeEach(function () {
-    $this->ws = F::espace('zz-essai');
+    $this->ws = AuteurRegistre::espace('zz-essai');
     config([
         'envoi.reel_actif' => false, 'envoi.cle_empreinte' => 'cle-de-test-seulement', 'envoi.cle_desinscription' => str_repeat('k', 40), 'envoi.desinscription_hote' => 'app',
         'envoi.desinscription_hotes' => ['app' => 'https://app.example.test', 'api' => 'https://api.example.test'],

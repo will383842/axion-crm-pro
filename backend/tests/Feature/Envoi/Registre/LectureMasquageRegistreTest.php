@@ -133,6 +133,8 @@ test('architecture : aucun déchiffrement ni lecture du texte chiffré hors Lect
         $nom = str_replace('\\', '/', (string) $f);
         $src = $f->getExtension() === 'php' ? (string) file_get_contents((string) $f) : '';
         $coffre = str_contains($src, 'CoffreClesPersonnes') && str_contains($src, '->dechiffrer(');
+        // PR-8 : le séquenceur ÉCRIT le contenu chiffré ; toute autre mention de la table chez lui (lecture, mise à jour) reste interdite.
+        $src = str_ends_with($nom, 'Envoi/Sequence/Sequenceur.php') ? str_replace("DB::table('envoi_contenus_envoyes')->insert([", '', $src) : $src;
         $table = str_contains($src, 'envoi_contenus_envoyes') && ! str_ends_with($nom, 'Envoi/Registre/MasquageRegistre.php');
         if (($coffre || $table)
             && ! str_ends_with($nom, 'Envoi/Registre/LectureRegistre.php') && ! str_ends_with($nom, 'Envoi/Chiffrement/CoffreClesPersonnes.php')) {

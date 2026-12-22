@@ -247,6 +247,7 @@ final class RegistreCollectes
         'envoi:lever-pause' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:listes-noires:controler' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:perimer-reservations' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:registre-rattraper' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:rejouer-commandes' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:relancer-effets-opposition' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:releve-imap' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',

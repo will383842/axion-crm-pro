@@ -46,6 +46,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Tests\Support\AuteurRegistre;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\Support\ServeurAvantInjection;
 use Tests\Support\ServeurEspion;
@@ -73,7 +74,7 @@ function seqComposeur(): ComposeurSequence
 }
 
 beforeEach(function () {
-    $this->ws = F::espace('zz-envoi-l1');
+    $this->ws = AuteurRegistre::espace('zz-envoi-l1');
     $this->lundi = new DateTimeImmutable('2026-11-16 10:00:00', new DateTimeZone('Europe/Paris'));
     FonctionsEspace::regler($this->ws, 'federations', true);
     // Le mode témoins ne s'éteint que par la commande locale (déclencheur envoi_drapeaux_garde) : on passe par elle.

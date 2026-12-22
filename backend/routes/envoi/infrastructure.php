@@ -13,6 +13,7 @@ Route::middleware('permission:users.manage')->group(function () {
     Route::get('/envoi/serveurs', [EnvoiInfrastructureController::class, 'serveurs']);
     Route::get('/envoi/serveurs/{id}/sante', [EnvoiInfrastructureController::class, 'santeServeur'])->whereNumber('id');
     Route::get('/envoi/configuration', [EnvoiInfrastructureController::class, 'configuration']);
+    Route::get('/envoi/mise-en-route', [EnvoiInfrastructureController::class, 'miseEnRoute']);
 });
 
 // R15 : écritures LIMITÉES, PROPRIÉTAIRE seul (`workspaces.manage` ; l'opérateur reçoit 403). Rien n'écrit dans un DNS ni sur un serveur,

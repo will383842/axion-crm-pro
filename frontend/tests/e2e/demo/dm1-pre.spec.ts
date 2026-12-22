@@ -39,7 +39,7 @@ test.describe('presse et réseaux en démo', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Envois et retombées' })).toBeVisible();
     await expect(page.getByTestId('compteurs-communiques')).toBeVisible();
     await expect(page.getByRole('link', { name: 'Envoyer un communiqué' })).toHaveCount(0);
-    await page.locator('#main').getByRole('combobox').first().selectOption('press_coverage');
+    await page.locator('#main').getByRole('radio', { name: 'Retombée' }).click();
     await expect(page.getByRole('cell', { name: 'Retombée publiée' }).first()).toBeVisible();
     await controleAxe(page);
     await passage360(page);

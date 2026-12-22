@@ -40,11 +40,19 @@ const NR17_DERNIERE_ANCIENNE = '2026_11_01_999999';
  * soit rejouable deux fois (idempotent) à la place de l’aller-retour-aller.
  */
 const NR17_RETOUR_INERTE_VOULU = [
+    // Filet modifié : pourquoi — nouvelle table envoi_domaines_parametres_dns, Envoi C4 (PR-10) : paramètres DNS en base, ajout seul (RLS FORCE, REVOKE DELETE/TRUNCATE) ;
+    // down() inerte par conception (retirer la table effacerait les résultats de contrôle, un DROP est interdit) ; up() rejouable (IF NOT EXISTS).
+    // Numéro 000200 : 000100 est pris par envoi_cles_personnes (déjà dans main).
+    '2026_12_22_000200_envoi_domaines_parametres_dns.php',
     // Filet modifié : pourquoi — nouvelle table envoi_cles_personnes, envoi M0 PR-4 : clés de chiffrement par personne, ajout seul (déclencheur DELETE/TRUNCATE refusés, RLS) ; down() inerte par conception (perdre une clé rendrait des données illisibles) ; up() rejouable.
     '2026_12_22_000100_envoi_cles_personnes.php',
     // Filet modifié : pourquoi — ENV-PLAFOND (PR #904) : fonction `envoi_compteur_espace_reserver_v2` et trigger de garde de `plafond.dur_max`,
     // ajout seul ; down() inerte par conception (retirer le trigger rouvrirait l'écriture applicative du plafond dur, un DROP est interdit) ; up() rejouable.
     '2026_12_18_000100_envoi_plafond_dur_v2.php',
+    // Filet modifié : pourquoi — CRM v2 lot 3 F10 : `note` ajouté à `activities_kind_check` (NOT VALID puis VALIDATE hors transaction), ajout seul ;
+    // down() inerte par conception (reposer l'ancienne liste échouerait dès qu'une ligne `note` existe, ou obligerait à réécrire des lignes) ; up() rejouable.
+    '2026_12_22_000400_activities_kind_note.php',
+    '2026_12_22_000410_activities_kind_note_validate.php',
     '2026_11_10_000011_envoi_journal_commandes.php',
     '2026_11_10_000013_envoi_garde_drapeaux_compteurs.php',
     '2026_11_11_000100_envoi_serveurs.php',

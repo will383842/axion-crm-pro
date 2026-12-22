@@ -39,7 +39,7 @@ function messageErreur(e: unknown): string {
 }
 
 export function ProspectFichePage() {
-  const { prospectId } = useParams({ strict: false }) as { prospectId: string };
+  const { prospectId } = useParams({ strict: false });
   const qc = useQueryClient();
   const navigate = useNavigate();
   const cle = ['prospect-apporteur', prospectId];
@@ -53,15 +53,15 @@ export function ProspectFichePage() {
   const echec = (e: unknown) => { setMessage(null); setErreur(messageErreur(e)); };
 
   const corriger = useMutation({
-    mutationFn: async (corps: Record<string, string | null>) => (await api.put(`/prospects-apporteurs/${prospectId}`, { ...corps, updated_at: fiche.data?.updated_at ?? null })).data,
+    mutationFn: async (corps: Record<string, string | null>) => (await api.put<unknown>(`/prospects-apporteurs/${prospectId}`, { ...corps, updated_at: fiche.data?.updated_at ?? null })).data,
     onSuccess: () => { setNom(null); setTel(null); apres('Correction enregistrée.')(); }, onError: echec,
   });
   const opposer = useMutation({
-    mutationFn: async (canal: string) => (await api.post(`/prospects-apporteurs/${prospectId}/opposition`, { canal })).data,
+    mutationFn: async (canal: string) => (await api.post<unknown>(`/prospects-apporteurs/${prospectId}/opposition`, { canal })).data,
     onSuccess: apres('Opposition enregistrée : elle est définitive.'), onError: echec,
   });
   const rattacher = useMutation({
-    mutationFn: async () => (await api.post(`/prospects-apporteurs/${prospectId}/rattacher`, { vers: vers.trim() })).data,
+    mutationFn: async () => (await api.post<unknown>(`/prospects-apporteurs/${prospectId}/rattacher`, { vers: vers.trim() })).data,
     onSuccess: () => {
       // La fiche rattachée n'est plus servie (404) : on ouvre la fiche principale, sans relire l'ancienne.
       const cible = vers.trim();

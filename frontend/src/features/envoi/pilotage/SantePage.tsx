@@ -14,6 +14,7 @@ import { Chargement, Panne, Vide } from './composants/Etats';
 import { Feu, libelleFeu, type EtatFeu } from './composants/Feu';
 import { libelleMotifPause } from '@/features/envoi/conformite/composants/typesAlerte';
 import { MessageEnvoiFerme } from './composants/EnvoiFerme';
+import { TableauControles } from './composants/TableauControles';
 import { TemoinsFournisseurs, type LigneTemoins } from './composants/TemoinsFournisseurs';
 import { formaterHeure, formaterNombre, formaterPourcent, part } from './composants/formats';
 
@@ -95,6 +96,11 @@ export function SantePage() {
               <Card><div className="text-xs text-slate-600">Test du matin</div><div className="text-2xl font-bold">{s.test_du_matin.temoins_ok}<small className="text-sm font-normal text-slate-600"> / {s.test_du_matin.temoins_total} témoins</small></div><div className="mt-2"><Feu etat={s.test_du_matin.etat} /></div></Card>
               <Card><div className="text-xs text-slate-600">Alertes ouvertes</div><div className="text-2xl font-bold">{s.alertes}</div><div className="mt-2 text-xs text-slate-600">dans la cloche et par e-mail</div></Card>
             </div>
+
+            <section aria-labelledby="h-controles">
+              <h2 id="h-controles" className="mb-3 text-lg font-bold text-slate-900">Contrôles</h2>
+              <TableauControles donnees={s} />
+            </section>
 
             <section aria-labelledby="h-temoins">
               <h2 id="h-temoins" className="mb-3 text-lg font-bold text-slate-900">Témoins par fournisseur (14 jours)</h2>

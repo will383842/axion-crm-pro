@@ -62,9 +62,13 @@ final class ChronologieContact
      */
     private function business(string $ws, string $personKey, ?array $curseur, int $limite): array
     {
-        $contacts = array_values(DB::table('contacts')->where('workspace_id', $ws)->where('person_key', $personKey)->pluck('id')->map(fn ($v): int => (int) $v)->all());
+        // Les contacts retirés (corbeille) restent dans le fil : leur historique ne disparaît pas, mais les lignes qui
+        // les concernent portent `contact_retire` (lecture consciente de `deleted_at`, utilisée pour ce drapeau).
+        $fiches = DB::table('contacts')->where('workspace_id', $ws)->where('person_key', $personKey)->select(['id', 'deleted_at'])->get();
+        $contacts = array_values($fiches->map(fn ($c): int => (int) $c->id)->all());
+        $retires = array_values($fiches->filter(fn ($c): bool => $c->deleted_at !== null)->map(fn ($c): int => (int) $c->id)->all());
         $personnes = array_values(DB::table('personnes')->where('workspace_id', $ws)->where('person_key', $personKey)->pluck('id')->map(fn ($v): int => (int) $v)->all());
-        $lignes = $this->activites($ws, 'business', $personKey, $contacts, $curseur, $limite);
+        $lignes = $this->activites($ws, 'business', $personKey, $contacts, $curseur, $limite, $retires);
         if ($contacts === [] && $personnes === []) {
             return $lignes;
         }
@@ -83,14 +87,14 @@ final class ChronologieContact
 
         $envois = "SELECT 'envoi' AS genre, CASE WHEN m.id IS NOT NULL THEN 'm-' || m.id::text ELSE 'i-' || i.id::text END AS k, COALESCE(m.maj_le, i.arretee_le, i.inscrite_le) AS quand,
                 CASE WHEN m.statut = 'envoye' THEN 'parti' WHEN m.statut = 'refuse' THEN 'refuse' WHEN i.statut <> 'active' THEN 'annule' ELSE 'en_file' END AS etat,
-                COALESCE(ca.nom, sq.nom) AS titre, COALESCE(ca.nom, sq.nom) AS campagne, NULL::bigint AS reponse_id, false AS texte
+                COALESCE(ca.nom, sq.nom) AS titre, COALESCE(ca.nom, sq.nom) AS campagne, NULL::bigint AS reponse_id, false AS texte, {$this->retire('i.contact_id', $retires)} AS retire
             FROM envoi_inscriptions i
             LEFT JOIN envoi_sequences sq ON sq.workspace_id = i.workspace_id AND sq.id = i.sequence_id
             LEFT JOIN envoi_campagnes ca ON ca.workspace_id = i.workspace_id AND ca.id = sq.campagne_id
             LEFT JOIN envoi_messages m ON m.workspace_id = i.workspace_id AND m.inscription_id = i.id
             WHERE i.workspace_id = ? AND ({$pop})";
         $evenements = "SELECT CASE WHEN x.evenement = 'rebond_dur' THEN 'rebond' ELSE 'opposition' END AS genre, x.id::text AS k, x.recu_le AS quand,
-                x.evenement AS etat, x.evenement AS titre, NULL::text AS campagne, NULL::bigint AS reponse_id, false AS texte
+                x.evenement AS etat, x.evenement AS titre, NULL::text AS campagne, NULL::bigint AS reponse_id, false AS texte, {$this->retire('i.contact_id', $retires)} AS retire
             FROM envoi_inscriptions_evenements x
             JOIN envoi_inscriptions i ON i.workspace_id = x.workspace_id AND i.id = x.inscription_id
             WHERE x.workspace_id = ? AND x.evenement <> 'reponse' AND ({$pop})";
@@ -100,7 +104,8 @@ final class ChronologieContact
             SELECT 'reponse' AS genre, r.id::text AS k, r.recue_le AS quand,
                 CASE WHEN c.geste = 'annulation' THEN COALESCE(s.classement, 'a_rattacher') ELSE COALESCE(c.classement, 'a_rattacher') END AS etat,
                 'Réponse' AS titre, NULL::text AS campagne, r.id AS reponse_id,
-                (r.extrait_chiffre IS NOT NULL AND (r.conserver_jusqu_au IS NULL OR r.conserver_jusqu_au >= current_date)) AS texte
+                (r.extrait_chiffre IS NOT NULL AND (r.conserver_jusqu_au IS NULL OR r.conserver_jusqu_au >= current_date)) AS texte,
+                {$this->retire('f.contact_id', $retires)} AS retire
             FROM envoi_reponses r
             JOIN envoi_evenements e ON e.id = r.evenement_id AND e.workspace_id = r.workspace_id
             LEFT JOIN LATERAL (SELECT t.id_injection FROM envoi_rattachements t WHERE t.workspace_id = r.workspace_id AND t.evenement_id = e.id ORDER BY t.id DESC LIMIT 1) t ON true
@@ -125,9 +130,10 @@ final class ChronologieContact
      *
      * @param  list<int>  $contacts
      * @param  array{0: int, 1: string, 2: int|string}|null  $curseur
+     * @param  list<int>  $retires  contacts à la corbeille (drapeau `contact_retire`)
      * @return list<array<string, mixed>>
      */
-    private function activites(string $ws, string $univers, string $personKey, array $contacts, ?array $curseur, int $limite): array
+    private function activites(string $ws, string $univers, string $personKey, array $contacts, ?array $curseur, int $limite, array $retires = []): array
     {
         $cible = 'a.person_key = ?';
         $params = [$ws, $personKey];
@@ -140,7 +146,8 @@ final class ChronologieContact
                 CASE WHEN a.kind = 'task' THEN CASE WHEN a.done_at IS NULL THEN 'a_faire' ELSE 'fait' END END AS etat,
                 CASE a.kind WHEN 'call' THEN 'Appel' WHEN 'note' THEN 'Note' ELSE a.title END AS titre,
                 NULL::text AS campagne, NULL::bigint AS reponse_id,
-                (a.kind IN ('call', 'note') AND COALESCE(a.content, '') <> '') AS texte
+                (a.kind IN ('call', 'note') AND COALESCE(a.content, '') <> '') AS texte,
+                {$this->retire('a.contact_id', $retires)} AS retire
             FROM activities a
             WHERE a.workspace_id = ? AND a.kind IN ('call', 'note', 'task', 'stage_changed') AND ({$cible})";
 
@@ -175,10 +182,21 @@ final class ChronologieContact
                 'reponse_id' => $l->reponse_id === null ? null : (int) $l->reponse_id,
             ], static fn ($v): bool => $v !== null);
             $entree['texte_disponible'] = in_array($l->texte, [true, 't', 'true', 1, '1'], true);
+            $entree['contact_retire'] = in_array($l->retire, [true, 't', 'true', 1, '1'], true);
             $sortie[] = ['t' => (int) $l->t, 'ordre' => (string) $l->ordre, 'k' => (string) $l->k, 'entree' => $entree];
         }
 
         return $sortie;
+    }
+
+    /**
+     * Fragment SQL « cette colonne désigne un contact à la corbeille » (entiers seulement : aucune valeur externe).
+     *
+     * @param  list<int>  $retires
+     */
+    private function retire(string $colonne, array $retires): string
+    {
+        return $retires === [] ? 'false' : "COALESCE({$colonne} IN (" . implode(',', array_map('intval', $retires)) . '), false)';
     }
 
     /** @param  array{0: int, 1: string, 2: string}  $cle */

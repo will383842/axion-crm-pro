@@ -379,7 +379,7 @@ export interface paths {
         put?: never;
         /**
          * Vérifier les enregistrements DNS
-         * @description R15 — propriétaire seul. Lecture par le résolveur local, limitée à 6 appels par minute et par compte (429 au-delà).
+         * @description R15 — propriétaire seul. Lit en base le dernier résultat du contrôle DNS (écrit par la tâche planifiée `envoi:controle-dns`) : aucun appel réseau dans la requête. Limitée à 6 appels par minute et par compte (429 au-delà).
          *     N'interroge que les domaines de l'espace courant : domaine d'un autre espace ou inconnu = 404.
          */
         post: operations["verifierDns"];
@@ -1454,8 +1454,17 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /**
+                         * @description État du dernier contrôle : jamais (jamais contrôlé), perime (plus de 48 h), incomplet (un enregistrement non contrôlé), ko (point bloquant).
+                         * @enum {string}
+                         */
+                        controle: "ok" | "ko" | "jamais" | "perime" | "incomplet";
+                        /** Format: date-time */
+                        controle_le: string | null;
                         dns: components["schemas"]["EnregistrementDns"][];
+                        message: string;
                         pause: boolean;
+                        /** @description Vrai seulement si tous les enregistrements du plan ont été contrôlés, sans point bloquant en échec, il y a moins de 48 h. */
                         pret: boolean;
                     };
                 };

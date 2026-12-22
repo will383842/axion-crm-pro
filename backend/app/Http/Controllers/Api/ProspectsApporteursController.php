@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Services\Audit\AuditHashChain;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -25,9 +27,11 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  */
 class ProspectsApporteursController extends ApiController
 {
+    use VerrouOptimiste;
+
     private const LIMITE_MAX = 100;
 
-    private const COLONNES = ['id', 'site_id', 'url', 'nom', 'telephone', 'code_postal', 'departement', 'region', 'region_methode', 'moteur', 'absente_depuis', 'first_info_at', 'cree_le', 'modifie_le'];
+    private const COLONNES = ['id', 'site_id', 'url', 'nom', 'telephone', 'code_postal', 'departement', 'region', 'region_methode', 'moteur', 'absente_depuis', 'first_info_at', 'cree_le', 'modifie_le', 'modifie_le as updated_at'];
 
     public function __construct(private readonly AuditHashChain $audit) {}
 
@@ -69,7 +73,9 @@ class ProspectsApporteursController extends ApiController
     public function update(Request $r, string $prospect): JsonResponse
     {
         $espace = $this->espaceOu403();
-        $this->ficheOu404($espace, $prospect);
+        $courante = $this->ficheOu404($espace, $prospect);
+        // G43-005 — verrou optimiste : deux corrections concurrentes ne s'écrasent pas en silence (If-Match ou `updated_at`).
+        $this->refuserSiVersionPerimee($r, (new class extends Model {})->setRawAttributes((array) $courante));
         $regles = [
             'nom' => ['string', 'max:200'],
             'telephone' => ['nullable', 'regex:/^\+[1-9][0-9]{6,14}$/D'],
@@ -77,8 +83,9 @@ class ProspectsApporteursController extends ApiController
             'departement' => ['nullable', 'regex:/^(0[1-9]|1[0-9]|2[1-9]|[3-8][0-9]|9[0-5]|2A|2B|97[1-6])$/D'],
             'region' => ['nullable', 'string', 'min:1', 'max:100'],
         ];
-        $envoyes = array_intersect_key($r->json()->all(), $regles);
-        $inconnus = array_diff(array_keys($r->json()->all()), array_keys($regles));
+        $corps = array_diff_key($r->json()->all(), ['updated_at' => 1]); // `updated_at` = jeton du verrou, pas une correction
+        $envoyes = array_intersect_key($corps, $regles);
+        $inconnus = array_diff(array_keys($corps), array_keys($regles));
         if ($envoyes === [] || $inconnus !== []) {
             return response()->json(['message' => 'Données invalides.', 'erreurs' => ['champs' => 'champs permis : ' . implode(', ', array_keys($regles))]], 422);
         }

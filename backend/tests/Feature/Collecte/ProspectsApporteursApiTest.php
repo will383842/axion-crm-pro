@@ -239,3 +239,13 @@ test('11 rattacher : url d\'une source du doublon déjà au registre (SQLSTATE C
         ->and(DB::table('commerciaux_collectes_sources')->count())->toBe($avant)
         ->and(DB::table('commerciaux_collectes_sources')->where('commercial_id', $principal)->count())->toBe(1);
 });
+
+test('7 corriger : version périmée refusée (verrou optimiste), version à jour acceptée', function () {
+    $a = paEspace();
+    paCompte($a, 'owner');
+    [, $p] = paProspect($a);
+    $vue = $this->getJson("/api/v1/prospects-apporteurs/{$p}")->assertOk()->json('data.updated_at');
+    $this->putJson("/api/v1/prospects-apporteurs/{$p}", ['nom' => 'Premier', 'updated_at' => $vue])->assertOk();
+    $this->putJson("/api/v1/prospects-apporteurs/{$p}", ['nom' => 'Second', 'updated_at' => $vue])->assertStatus(409);
+    expect(DB::table('commerciaux_collectes')->where('id', $p)->value('nom'))->toBe('Premier');
+});

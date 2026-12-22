@@ -85,7 +85,11 @@ class CrmDroitsVerifier extends Command
         return self::FAILURE;
     }
 
-    /** Compare la matrice globale en base à l'instantané figé ; renvoie une ligne par écart (noms de rôles/permissions). */
+    /**
+     * Compare la matrice globale en base à l'instantané figé ; renvoie une ligne par écart (noms de rôles/permissions).
+     *
+     * @return list<string>
+     */
     private function ecartsMatrice(): array
     {
         $chemin = base_path('tests/Feature/Droits/instantanes/matrice-droits.json');

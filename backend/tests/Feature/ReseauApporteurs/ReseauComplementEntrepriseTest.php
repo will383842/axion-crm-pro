@@ -241,6 +241,18 @@ test('V3-08a apporteur inconnu : 422', function () {
     expect(DB::table('propositions_champs')->count())->toBe(0);
 });
 
+test('V3-08a apporteur non actif : 422 apporteur_inactif, rien n’est écrit', function (string $statut) {
+    cplEntreprise(['phone' => '0499999999']);
+    cplApporteur('apporteur-fixture-0002');
+    $reseau = DB::table('workspaces')->where('slug', 'reseau-apporteurs')->value('id');
+    DB::statement("SELECT set_config('app.current_workspace_id', ?, false)", [$reseau]);
+    DB::table('reseau_apporteurs')->where('reference_externe', 'apporteur-fixture-0002')->update(['statut' => $statut]);
+    DB::statement("SELECT set_config('app.current_workspace_id', '', false)");
+
+    cplAppel(cplCorps(['apporteur_ref' => 'apporteur-fixture-0002']))->assertStatus(422)->assertJsonPath('erreur', 'apporteur_inactif');
+    expect(DB::table('propositions_champs')->count())->toBe(0);
+})->with(['termine', 'suspendu']);
+
 test('V3-08a SIRET et SIREN incohérents, ou aucun des deux : 422', function () {
     cplEntreprise();
     cplAppel(cplCorps(['siret' => '99999999900012']))->assertStatus(422);

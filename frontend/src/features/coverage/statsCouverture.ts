@@ -44,3 +44,11 @@ export function statsCouverture(cells: Cell[], level: Level) {
   return { totalAll, withScore, covered, denom, pct, top };
 }
 
+
+/**
+ * « Prochaine zone conseillée » (lot 4) : la première zone SANS aucune entreprise en base (plus petit code).
+ * Règle volontairement simple et vérifiable ; `null` quand toutes les zones rendues sont déjà couvertes.
+ */
+export function prochaineZone(cells: readonly Cell[]): Cell | null {
+  return [...cells].filter((c) => Number(c.total ?? 0) === 0).sort((a, b) => a.code.localeCompare(b.code))[0] ?? null;
+}

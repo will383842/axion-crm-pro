@@ -34,6 +34,7 @@ import { Button, LiveBadge, Modal, PageHeader, QueryErrorState, Stat } from '@/c
 // mene, Rollup en fait une dependance statique de l'entree et Vite la
 // prefetche. Seul `import()` coupe l'arete.
 
+import { RaccourcisCarte } from './RaccourcisCarte';
 import { scoreAffichable, statsCouverture, type Cell, type Level } from './statsCouverture';
 
 const FranceCoverageMap = lazy(async () => ({
@@ -306,6 +307,15 @@ export function CoveragePage() {
           ) : (
             <HintCard />
           )}
+
+          <RaccourcisCarte
+            cells={cellulesCarte}
+            selected={selected}
+            onSelect={(code) => {
+              setLevel('department');
+              setSelected(code);
+            }}
+          />
 
           <TopList top={stats.top} selected={selected} onSelect={setSelected} />
         </aside>

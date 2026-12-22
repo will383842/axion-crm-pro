@@ -17,7 +17,14 @@ use Throwable;
  *
  * Verdicts : ETEINT (v3 éteint, état d'origine), ALLUME (v3 allumé et cohérent),
  * INCOHERENT (lecture ou masquage allumés alors que v3 est éteint : ils restent
- * inertes, mais le réglage est à corriger). Sortie toujours 0 : c'est un relevé.
+ * inertes, mais le réglage est à corriger ; OU v3 allumé alors que la colonne
+ * `personnes.origines` ou la table d'archive est absente ou illisible : migration
+ * non passée). Sortie 0 pour toute erreur de LECTURE de la base (relevé).
+ *
+ * Cloisonnement : les comptes sont donnés TOUS ESPACES CONFONDUS, sans aucun
+ * identifiant ; un relevé d'exploitation lancé par le responsable du projet. Si la
+ * sécurité par ligne devenait stricte sans variable de session, ces comptes
+ * tomberaient à 0 : le relevé ne filtre donc pas par espace, et c'est voulu.
  */
 class OriginesReleveAllumage extends Command
 {
@@ -42,8 +49,8 @@ class OriginesReleveAllumage extends Command
         $this->line('ORIGINES_HMAC_KEY | ' . ($clePosee ? 'pose' : 'absent (repli APP_KEY)'));
 
         $this->line('## Base (comptes seulement)');
-        $this->ligne('colonne personnes.origines', fn () => Schema::hasColumn('personnes', 'origines') ? 'presente' : 'ABSENTE');
-        $this->ligne('table personne_origines_archive', fn () => Schema::hasTable('personne_origines_archive') ? 'presente' : 'ABSENTE');
+        $colonne = $this->ligne('colonne personnes.origines', fn () => Schema::hasColumn('personnes', 'origines') ? 'presente' : 'ABSENTE');
+        $table = $this->ligne('table personne_origines_archive', fn () => Schema::hasTable('personne_origines_archive') ? 'presente' : 'ABSENTE');
         $this->ligne('personnes avec origines', fn () => Schema::hasColumn('personnes', 'origines')
             ? (string) DB::table('personnes')->whereNotNull('origines')->count() : 'colonne absente');
         $this->ligne("lignes d'archive", fn () => Schema::hasTable('personne_origines_archive')
@@ -55,14 +62,24 @@ class OriginesReleveAllumage extends Command
             $this->warn('ATTENTION : ORIGINES_HMAC_KEY absente, repli sur APP_KEY (poser une clé dédiée avant l\'allumage).');
         }
 
-        $verdict = (! $v3 && ($lecture || $masquage)) ? 'INCOHERENT' : ($v3 ? 'ALLUME' : 'ETEINT');
+        $baseComplete = $colonne === 'presente' && $table === 'presente';
+        if ($v3 && ! $baseComplete) {
+            $this->warn('ATTENTION : v3 allumé mais la colonne ou la table d\'archive n\'est pas confirmée présente (migration non passée ?).');
+        }
+
+        $verdict = match (true) {
+            ! $v3 && ($lecture || $masquage) => 'INCOHERENT',
+            $v3 && ! $baseComplete => 'INCOHERENT',
+            $v3 => 'ALLUME',
+            default => 'ETEINT',
+        };
         $this->line("VERDICT={$verdict}");
 
         return self::SUCCESS;
     }
 
     /** @param callable():string $mesure */
-    private function ligne(string $nom, callable $mesure): void
+    private function ligne(string $nom, callable $mesure): string
     {
         try {
             $valeur = $mesure();
@@ -70,5 +87,7 @@ class OriginesReleveAllumage extends Command
             $valeur = 'lecture impossible';
         }
         $this->line("{$nom} : {$valeur}");
+
+        return $valeur;
     }
 }

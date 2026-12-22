@@ -26,22 +26,14 @@ import {
   type EtatEnvoi,
   type FicheDetail,
 } from '@/features/contacts/ajout-rapide/types';
+import { ChronologieFiche } from './fiche/ChronologieFiche';
 import { ConsoleGate, ConsoleListSkeleton } from './ConsoleGate';
-import { LIFECYCLE_LABELS, type LifecycleStage, type TimelineEntry, type TimelineResponse } from './types';
+import { LIFECYCLE_LABELS, type LifecycleStage, type TimelineResponse } from './types';
 
 /** Ce que la fiche ajoute à la réponse d'historique (absent : l'écran reste celui d'avant). */
 type ReponseFiche = TimelineResponse & { fiche?: FicheDetail };
 
 const TON_ENVOI: Record<EtatEnvoi, StatusTone> = { en_file: 'info', parti: 'success', refuse: 'danger', repondu: 'success', annule: 'neutral' };
-const POINT_PAR_TYPE: Record<string, string> = {
-  message_envoi: 'bg-sky-500',
-  message_refuse: 'bg-rose-500',
-  reponse: 'bg-emerald-500',
-  appel: 'bg-amber-500',
-  rendez_vous: 'bg-violet-500',
-  questionnaire: 'bg-violet-500',
-  note: 'bg-slate-400',
-};
 
 export function PersonTimelinePage() {
   return (
@@ -159,36 +151,32 @@ function PersonTimelineContent() {
         </div>
 
         <div className="flex flex-col gap-4">
-        <section aria-label="Historique">
-        <Card>
-          <CardTitle>Historique</CardTitle>
-          {/* D25-011 — `data.data` vient d'une reponse d'API que rien ne valide
-              a l'execution : sans `?.`, une clef absente jette et emporte tout
-              l'ecran (timeline ET l'encart « univers » au-dessus). On accepte
-              ici de confondre « absent » et « vide » : l'ecran ne sait de toute
-              facon pas distinguer les deux, et un ecran blanc est pire.
-              Mesure du 2026-08-22. */}
-          {(data.data?.length ?? 0) === 0 ? (
-            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Aucun échange enregistré.</p>
-          ) : (
-            <ol className="mt-3 flex flex-col gap-3">
-              {data.data.map((entry) => (
-                <li key={`${entry.universe}-${entry.id}`} className="border-l-2 border-slate-200 pl-3 dark:border-slate-700">
-                  <div className="flex items-center gap-2 text-xs text-slate-400">
-                    {data.fiche !== undefined && <PointHistorique entree={entry} />}
-                    {data.fiche !== undefined ? dateFr(entry.occurred_at) : (entry.occurred_at ?? '—')}
-                  </div>
-                  <div className="text-sm text-slate-900 dark:text-white">{entry.title ?? entry.kind}</div>
-                  <div className="text-xs text-slate-400">
-                    {entry.universe === 'vivier' ? 'Candidats' : 'Clients et prospects'}
-                    {entry.external_ref !== null && <> · {entry.external_ref}</>}
-                  </div>
-                </li>
-              ))}
-            </ol>
-          )}
-        </Card>
-        </section>
+        {data.fiche !== undefined ? (
+          <ChronologieFiche personKey={personKey} contactId={data.fiche.contact_id} />
+        ) : (
+          <section aria-label="Historique">
+            <Card>
+              <CardTitle>Historique</CardTitle>
+              {/* D25-011 — `data.data` n'est pas validé à l'exécution : `?.` évite l'écran blanc. */}
+              {(data.data?.length ?? 0) === 0 ? (
+                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Aucun échange enregistré.</p>
+              ) : (
+                <ol className="mt-3 flex flex-col gap-3">
+                  {data.data.map((entry) => (
+                    <li key={`${entry.universe}-${entry.id}`} className="border-l-2 border-slate-200 pl-3 dark:border-slate-700">
+                      <div className="text-xs text-slate-400">{entry.occurred_at ?? '—'}</div>
+                      <div className="text-sm text-slate-900 dark:text-white">{entry.title ?? entry.kind}</div>
+                      <div className="text-xs text-slate-400">
+                        {entry.universe === 'vivier' ? 'Candidats' : 'Clients et prospects'}
+                        {entry.external_ref !== null && <> · {entry.external_ref}</>}
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </Card>
+          </section>
+        )}
         {data.fiche !== undefined && <EtatDesMessages fiche={data.fiche} />}
         </div>
       </div>
@@ -221,10 +209,6 @@ function UniverseLine({
 }
 
 // ── DM1-CON : ce que la fiche ajoute ────────────────────────────────────────
-
-function PointHistorique({ entree }: { entree: TimelineEntry }) {
-  return <span aria-hidden className={`inline-block h-2 w-2 rounded-full ${POINT_PAR_TYPE[entree.kind ?? ''] ?? 'bg-slate-300'}`} />;
-}
 
 function PeutOnEcrire({ fiche }: { fiche: FicheDetail }) {
   const { verdict, raison } = fiche.droit_ecrire;

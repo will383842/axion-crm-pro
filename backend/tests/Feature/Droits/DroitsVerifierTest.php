@@ -96,3 +96,54 @@ test('un rôle abaissé donne 403 à la requête suivante', function () {
 
     $this->getJson('/api/v1/users')->assertForbidden();
 });
+
+test('une permission directe donnée à un compte fait échouer la commande', function () {
+    $u = compteDroits($this->espace->id, 'viewer');
+    $permission = DB::table('permissions')->where('name', 'users.manage')->first();
+    DB::table('model_has_permissions')->insert([
+        'permission_id' => $permission->id, 'model_type' => $u->getMorphClass(),
+        'model_id' => $u->id, 'team_id' => $this->espace->id,
+    ]);
+
+    expect(Artisan::call('crm:droits:verifier'))->toBe(1)
+        ->and(Artisan::output())->toContain((string) $u->id)->not->toContain('@example.test');
+});
+
+test('un rôle Spatie sur un lien révoqué ou absent fait échouer la commande', function () {
+    $revoque = compteDroits($this->espace->id, 'owner');
+    DB::table('user_workspaces')->where('user_id', $revoque->id)->update(['revoked_at' => now()]);
+    $sansLien = compteDroits($this->espace->id, 'admin');
+    DB::table('user_workspaces')->where('user_id', $sansLien->id)->delete();
+    $sain = compteDroits($this->espace->id, 'viewer');
+
+    expect(Artisan::call('crm:droits:verifier'))->toBe(1);
+    $sortie = Artisan::output();
+    expect($sortie)->toContain((string) $revoque->id)->toContain((string) $sansLien->id)
+        ->and($sortie)->not->toContain((string) $sain->id);
+});
+
+test('un rôle d’équipe nommé viewer ne passe pas pour le rôle global', function () {
+    $u = compteDroits($this->espace->id, 'viewer');
+    $perm = DB::table('permissions')->where('name', 'users.manage')->first();
+    $roleEquipe = DB::table('roles')->insertGetId([
+        'name' => 'viewer', 'guard_name' => 'web', 'team_id' => $this->espace->id,
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+    DB::table('role_has_permissions')->insert(['permission_id' => $perm->id, 'role_id' => $roleEquipe]);
+    DB::table('model_has_roles')->where('model_id', $u->id)->update(['role_id' => $roleEquipe]);
+
+    expect(Artisan::call('crm:droits:verifier'))->toBe(1)
+        ->and(Artisan::output())->toContain((string) $u->id);
+});
+
+test('une matrice de production qui s’écarte de l’instantané fait échouer la commande', function () {
+    compteDroits($this->espace->id, 'viewer');
+    expect(Artisan::call('crm:droits:verifier'))->toBe(0);
+
+    $viewer = DB::table('roles')->whereNull('team_id')->where('name', 'viewer')->value('id');
+    $export = DB::table('permissions')->where('name', 'data.export')->value('id');
+    DB::table('role_has_permissions')->insert(['permission_id' => $export, 'role_id' => $viewer]);
+
+    expect(Artisan::call('crm:droits:verifier'))->toBe(1)
+        ->and(Artisan::output())->toContain('viewer')->toContain('data.export');
+});

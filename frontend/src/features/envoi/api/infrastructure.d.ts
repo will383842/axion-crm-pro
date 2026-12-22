@@ -1220,6 +1220,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /** @enum {string} */
                     flux: "prospection" | "lettre" | "reseau";
                     nom: string;
                 };

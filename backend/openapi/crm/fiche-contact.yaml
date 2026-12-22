@@ -99,7 +99,7 @@ paths:
     get:
       operationId: canauxContact
       summary: Coordonnées et opposition par canal
-      description: Permission `companies.view`. Valeurs masquées sans `contacts.view_pii`. `appel` et `sms` partagent le registre téléphone ; `inconnu` vaut opposé.
+      description: Permission `companies.view`. Valeurs masquées sans `contacts.view_pii`. `appel` et `sms` partagent le registre téléphone ; `inconnu` vaut opposé. Une coordonnée à la corbeille n'est jamais affichée (`valeur` null) mais compte pour `etat` et `ecartable`.
       parameters:
         - { name: personKey, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f]{64}$' } }
       responses:

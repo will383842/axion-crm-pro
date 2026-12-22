@@ -68,6 +68,12 @@ final class EnvoiRefuse extends RuntimeException
         return new self('Mode témoins : destinataire hors de la liste des témoins.', self::ATTENTE);
     }
 
+    /** Refus définitif : la personne a déjà reçu ce message (registre anti-doublon). Ne dit rien de la personne. */
+    public static function dejaRecu(): self
+    {
+        return new self('Message déjà reçu par la personne : aucun nouvel envoi.', self::OPPOSITION);
+    }
+
     public static function cleEmpreinteAbsente(): self
     {
         return new self('Clé d\'empreinte des témoins absente (ENVOI_CLE_EMPREINTE) : refus.');

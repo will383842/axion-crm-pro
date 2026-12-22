@@ -93,6 +93,21 @@ final class LectureRegistre
         return $sortie;
     }
 
+    /**
+     * Anti-doublon : cette personne a-t-elle déjà reçu CE message (`empreinte_message` du départ) ? Lecture du registre seule :
+     * rien n'est déchiffré ni journalisé. Un contenu masqué (`masque_le`) ou à clé détruite compte comme reçu : le masquage
+     * cache le texte, jamais le fait de l'envoi.
+     */
+    public function dejaRecu(string $ws, string $personne, string $empreinteMessage): bool
+    {
+        $emp = EmpreinteRegistre::calculer($ws, $personne);
+
+        return WorkspaceContext::run($ws, fn (): bool => $this->requete($ws)
+            ->where('r.empreinte_destinataire', $emp)
+            ->where('d.empreinte_message', $empreinteMessage)
+            ->exists());
+    }
+
     /** Retire les liens de désinscription et l'en-tête List-Unsubscribe. */
     public static function nettoyer(string $texte): string
     {

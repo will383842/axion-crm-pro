@@ -9,6 +9,9 @@ import { useAjouterIp, useAppliquerConfiguration, useDomaines, useServeurs, type
 import { BOUTON_TACTILE, ChampChoix, ChampTexte, MessageErreur } from './Formulaire';
 import { messageErreur } from './format';
 
+// Lu à l'appel (et non au chargement du module) pour que les tests puissent le simuler.
+const enDemo = () => import.meta.env.VITE_DEMO === '1';
+
 export function prochaineAdresseLibre(utilisees: readonly string[]): string {
   for (let n = 10; n < 250; n += 1) {
     const candidate = `192.0.2.${n}`;
@@ -31,7 +34,7 @@ export function DialogueAjouterIp({ ouvert, fermer }: { ouvert: boolean; fermer:
   const liste = serveurs.data ?? [];
   const serveurId = serveurChoisi || liste[0]?.id || '';
   const domaineId = domaineChoisi || domaines.data?.data[0]?.id || '';
-  const adresse = adresseSaisie ?? prochaineAdresseLibre(liste.flatMap((s) => s.adresses_ip.map((i) => i.adresse)));
+  const adresse = adresseSaisie ?? (enDemo() ? prochaineAdresseLibre(liste.flatMap((s) => s.adresses_ip.map((i) => i.adresse))) : '');
   const occupe = ajouter.isPending || appliquer.isPending;
 
   const envoyer = async (avecApplication: boolean) => {
@@ -64,7 +67,7 @@ export function DialogueAjouterIp({ ouvert, fermer }: { ouvert: boolean; fermer:
         <ChampChoix label="Serveur" value={serveurId} onChange={(e) => setServeur(e.target.value)}>
           {liste.map((s) => <option key={s.id} value={s.id}>{s.nom}</option>)}
         </ChampChoix>
-        <ChampTexte label="Adresse IP" value={adresse} onChange={(e) => setAdresse(e.target.value)} inputMode="decimal" autoComplete="off" aide="En démonstration : plages de documentation seulement (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24)." />
+        <ChampTexte label="Adresse IP" value={adresse} onChange={(e) => setAdresse(e.target.value)} inputMode="decimal" autoComplete="off" {...(enDemo() ? { aide: 'En démonstration : plages de documentation seulement (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24).' } : {})} />
         <ChampChoix label="Flux" value={flux} onChange={(e) => setFlux(e.target.value as FluxEnvoi)}>
           <option value="prospection">Prospection</option>
           <option value="lettre">Lettre d’information</option>

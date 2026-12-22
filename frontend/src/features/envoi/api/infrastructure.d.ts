@@ -1387,8 +1387,17 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /**
+                         * @description État du dernier contrôle : jamais (jamais contrôlé), perime (plus de 48 h), incomplet (un enregistrement non contrôlé), ko (point bloquant).
+                         * @enum {string}
+                         */
+                        controle: "ok" | "ko" | "jamais" | "perime" | "incomplet";
+                        /** Format: date-time */
+                        controle_le: string | null;
                         dns: components["schemas"]["EnregistrementDns"][];
+                        message: string;
                         pause: boolean;
+                        /** @description Vrai seulement si tous les enregistrements du plan ont été contrôlés, sans point bloquant en échec, il y a moins de 48 h. */
                         pret: boolean;
                     };
                 };

@@ -1220,7 +1220,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    flux: components["schemas"]["FluxEnvoi"];
+                    flux: "prospection" | "lettre" | "reseau";
                     nom: string;
                 };
             };

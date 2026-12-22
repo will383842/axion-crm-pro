@@ -1,19 +1,21 @@
 /** DM2-INF — « Ajouter un domaine » : rend les enregistrements DNS à créer. */
 import { useState } from 'react';
 import { Modal, Button } from '@/components/ui';
-import { useAjouterDomaine, type EnregistrementDns } from './api';
-import { BOUTON_TACTILE, ChampTexte, MessageErreur } from './Formulaire';
+import { useAjouterDomaine, type EnregistrementDns, type FluxDomaine } from './api';
+import { BOUTON_TACTILE, ChampChoix, ChampTexte, MessageErreur } from './Formulaire';
 import { messageErreur } from './format';
 import { TableauDns } from './BlocsDomaine';
 
 export function DialogueAjouterDomaine({ ouvert, fermer }: { ouvert: boolean; fermer: () => void }) {
   const ajouter = useAjouterDomaine();
   const [nom, setNom] = useState('');
+  const [flux, setFlux] = useState<FluxDomaine>('prospection');
   const [dns, setDns] = useState<EnregistrementDns[] | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
 
   const fermerTout = () => {
     setNom('');
+    setFlux('prospection');
     setDns(null);
     setErreur(null);
     fermer();
@@ -22,7 +24,7 @@ export function DialogueAjouterDomaine({ ouvert, fermer }: { ouvert: boolean; fe
   const envoyer = async () => {
     setErreur(null);
     try {
-      const r = await ajouter.mutateAsync(nom.trim());
+      const r = await ajouter.mutateAsync({ nom: nom.trim(), flux });
       setDns(r.dns);
     } catch (e) {
       setErreur(messageErreur(e));
@@ -52,6 +54,11 @@ export function DialogueAjouterDomaine({ ouvert, fermer }: { ouvert: boolean; fe
       ) : (
         <div className="space-y-3">
           <ChampTexte label="Nom du domaine" value={nom} placeholder="prospection-e.example" onChange={(e) => setNom(e.target.value)} autoComplete="off" aide="En démonstration, les domaines finissent par « .example »." />
+          <ChampChoix label="Flux" value={flux} onChange={(e) => setFlux(e.target.value as FluxDomaine)}>
+            <option value="prospection">Prospection</option>
+            <option value="lettre">Lettre d’information</option>
+            <option value="reseau">Réseau d’apporteurs</option>
+          </ChampChoix>
           {erreur ? <MessageErreur>{erreur}</MessageErreur> : null}
         </div>
       )}

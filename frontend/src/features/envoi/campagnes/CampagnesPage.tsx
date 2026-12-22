@@ -90,14 +90,11 @@ export function CampagnesPage() {
         </div>
       ) : requete.isError ? (
         <div className="mt-4">
-          <p role="alert" className="mb-2 text-sm font-medium text-red-700">
-            Erreur : les campagnes n’ont pas pu être chargées.
-          </p>
           <QueryErrorState error={requete.error} contexte="la liste des campagnes" onRetry={() => void requete.refetch()} />
         </div>
       ) : aucune ? (
         <div className="mt-4">
-          <EmptyState title="Aucune campagne pour l’instant" description="Aucune campagne. Créez la première." />
+          <EmptyState title="Aucune campagne pour l’instant" description="Créez la première avec « Nouvelle campagne » en haut de la page." />
         </div>
       ) : (
         <>
@@ -116,7 +113,8 @@ export function CampagnesPage() {
             <KpiCard
               label="Réponses (30 j)"
               value={nombre(tuiles.reponses)}
-              sublabel={`${nombre(tuiles.interessees)} ${tuiles.interessees > 1 ? 'intéressés' : 'intéressé'}`}
+              // « 30 j » = réponses des campagnes CRÉÉES dans les 30 derniers jours (pas de date par réponse) : à dire.
+              sublabel={`${nombre(tuiles.interessees)} ${tuiles.interessees > 1 ? 'intéressés' : 'intéressé'} · campagnes des 30 derniers jours`}
             />
           </div>
 

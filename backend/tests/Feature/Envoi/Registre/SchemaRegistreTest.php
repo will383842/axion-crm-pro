@@ -18,11 +18,12 @@ const REGSCH_COLONNES_REGISTRE = [
 function regschRoleApp(Closure $f): mixed
 {
     DB::statement('SET LOCAL ROLE "' . str_replace('"', '""', (string) config('database.connections.pgsql_app.username')) . '"');
-    try {
-        return $f();
-    } finally {
-        DB::statement('RESET ROLE');
-    }
+    // Pas de `finally` : si $f() échoue, la transaction est interrompue et RESET ROLE masquerait l'erreur réelle.
+    // Le ROLLBACK TO SAVEPOINT de regschRefuse annule le SET LOCAL ROLE.
+    $r = $f();
+    DB::statement('RESET ROLE');
+
+    return $r;
 }
 
 /** @return array{0: string, 1: string} [espace, utilisateur] */
@@ -223,4 +224,20 @@ test('maj_le est tenu par la base à chaque transition de envoi_departs', functi
         $ligne = DB::selectOne('SELECT maj_le > cree_le AS apres, maj_le > now() - interval \'1 minute\' AS recent FROM envoi_departs WHERE id = ?', [$id]);
         expect($ligne->apres)->toBeTrue()->and($ligne->recent)->toBeTrue();
     }
+});
+
+test('rejouer up() ne retire pas les droits UPDATE posés après coup sur les colonnes ajoutées de envoi_contenus_envoyes (000600)', function () {
+    $role = (string) config('database.connections.pgsql_app.username');
+    $q = '"' . str_replace('"', '""', $role) . '"';
+    // Ce que fait une migration ultérieure (000600 : masque_par, masque_motif) : une colonne ajoutée et son droit UPDATE.
+    DB::statement('ALTER TABLE envoi_contenus_envoyes ADD COLUMN IF NOT EXISTS regsch_ajoutee TEXT NULL');
+    DB::statement("GRANT UPDATE (regsch_ajoutee) ON public.envoi_contenus_envoyes TO {$q}");
+
+    (require database_path('migrations/2026_12_22_000500_envoi_registre.php'))->up();
+
+    $droit = fn (string $col) => DB::selectOne("SELECT has_column_privilege(?, 'envoi_contenus_envoyes', ?, 'UPDATE') AS u", [$role, $col])->u;
+    expect($droit('regsch_ajoutee'))->toBeTrue()
+        ->and($droit('masque_le'))->toBeTrue()
+        ->and($droit('objet_chiffre'))->toBeFalse()
+        ->and($droit('texte_chiffre'))->toBeFalse();
 });

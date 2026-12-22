@@ -41,55 +41,65 @@ final class SelectionApporteurs
         if ($taille < 1 || $taille > self::TAILLE_MAX || ($apres !== '' && preg_match($uuid, $apres) !== 1) || preg_match($uuid, $ws) !== 1) {
             throw SelectionRefusee::tailleInvalide();
         }
+        $racine = DB::transactionLevel() === 0;
         try {
-            $membres = WorkspaceContext::run($ws, fn (): array => DB::select(
-                "SELECT id::text AS id, (statut = 'actif' AND contrat_signe_le IS NOT NULL AND contrat_signe_le <= CURRENT_DATE
-                        AND (contrat_fin_le IS NULL OR contrat_fin_le >= CURRENT_DATE)) AS au_contrat
-                   FROM reseau_apporteurs WHERE workspace_id = ? AND id::text > ? ORDER BY id::text LIMIT ?",
-                [$ws, $apres, $taille],
-            ));
-            $curseur = count($membres) === $taille ? (string) $membres[$taille - 1]->id : null;
-            $compteurs = array_fill_keys(self::MOTIFS, 0) + ['membres' => count($membres), 'retenus' => 0];
+            // UN SEUL contexte d'espace et UNE transaction en lecture seule pour tout le bloc : `reseau_apporteurs`, `rgpd_requests` et
+            // `envoi_inscriptions` (FORCE ROW LEVEL SECURITY) ne rendent rien sans contexte, ce qui laisserait tout le monde passer.
+            [$membres, $curseur, $compteurs, $lignes, $oppositions, $rgpd, $inscrits] = WorkspaceContext::run($ws, fn (): array => DB::transaction(function () use ($ws, $apres, $taille, $racine): array {
+                if ($racine) {
+                    DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+                }
+                $membres = DB::select(
+                    "SELECT id::text AS id, (statut = 'actif' AND contrat_signe_le IS NOT NULL AND contrat_signe_le <= CURRENT_DATE
+                            AND (contrat_fin_le IS NULL OR contrat_fin_le >= CURRENT_DATE)) AS au_contrat
+                       FROM reseau_apporteurs WHERE workspace_id = ? AND id::text > ? ORDER BY id::text LIMIT ?",
+                    [$ws, $apres, $taille],
+                );
+                $curseur = count($membres) === $taille ? (string) $membres[$taille - 1]->id : null;
+                $compteurs = array_fill_keys(self::MOTIFS, 0) + ['membres' => count($membres), 'retenus' => 0];
 
-            $contrat = [];
-            foreach ($membres as $m) {
-                if (self::vrai($m->au_contrat)) {
-                    $contrat[] = (string) $m->id;
-                } else {
-                    $compteurs['hors_contrat']++;
+                $contrat = [];
+                foreach ($membres as $m) {
+                    if (self::vrai($m->au_contrat)) {
+                        $contrat[] = (string) $m->id;
+                    } else {
+                        $compteurs['hors_contrat']++;
+                    }
                 }
-            }
-            $brutes = $contrat === [] ? [] : ($this->adresses)($contrat);
+                $brutes = $contrat === [] ? [] : ($this->adresses)($contrat);
 
-            $lignes = [];
-            foreach ($contrat as $id) {
-                $a = $brutes[$id] ?? null;
-                if (is_string($a) && trim($a) !== '') {
-                    $lignes[$id] = ['email' => $a, 'siren' => null];
-                } else {
-                    $compteurs['sans_adresse']++;
+                $lignes = [];
+                foreach ($contrat as $id) {
+                    $a = $brutes[$id] ?? null;
+                    if (is_string($a) && trim($a) !== '') {
+                        $lignes[$id] = ['email' => $a, 'siren' => null];
+                    } else {
+                        $compteurs['sans_adresse']++;
+                    }
                 }
-            }
-            $oppositions = $lignes === [] ? [] : ($this->lecteurOpposition ?? fn (string $w, array $l): array => (new StatutOpposition)->pourLignes($w, $l))($ws, $lignes);
-            $formes = [];
-            foreach ($lignes as $l) {
-                array_push($formes, ...FormesAdresse::variantes($l['email']));
-            }
-            $rgpd = [];
-            if ($formes !== []) {
-                foreach (DB::select(
-                    "SELECT DISTINCT subject_email::text AS adresse FROM rgpd_requests WHERE workspace_id = ? AND status IN ('pending','processing') AND subject_email = ANY(?::citext[])",
-                    [$ws, self::tableau($formes)],
-                ) as $r) {
-                    $rgpd[mb_strtolower((string) $r->adresse)] = true;
+                $oppositions = $lignes === [] ? [] : ($this->lecteurOpposition ?? fn (string $w, array $l): array => (new StatutOpposition)->pourLignes($w, $l))($ws, $lignes);
+                $formes = [];
+                foreach ($lignes as $l) {
+                    array_push($formes, ...FormesAdresse::variantes($l['email']));
                 }
-            }
-            $inscrits = [];
-            if ($lignes !== []) {
-                foreach (DB::select("SELECT reseau_apporteur_id::text AS v FROM envoi_inscriptions WHERE workspace_id = ? AND statut = 'active' AND reseau_apporteur_id = ANY(?::uuid[])", [$ws, self::tableau(array_keys($lignes))]) as $r) {
-                    $inscrits[(string) $r->v] = true;
+                $rgpd = [];
+                if ($formes !== []) {
+                    foreach (DB::select(
+                        "SELECT DISTINCT subject_email::text AS adresse FROM rgpd_requests WHERE workspace_id = ? AND status IN ('pending','processing') AND subject_email = ANY(?::citext[])",
+                        [$ws, self::tableau($formes)],
+                    ) as $r) {
+                        $rgpd[mb_strtolower((string) $r->adresse)] = true;
+                    }
                 }
-            }
+                $inscrits = [];
+                if ($lignes !== []) {
+                    foreach (DB::select("SELECT reseau_apporteur_id::text AS v FROM envoi_inscriptions WHERE workspace_id = ? AND statut = 'active' AND reseau_apporteur_id = ANY(?::uuid[])", [$ws, self::tableau(array_keys($lignes))]) as $r) {
+                        $inscrits[(string) $r->v] = true;
+                    }
+                }
+
+                return [$membres, $curseur, $compteurs, $lignes, $oppositions, $rgpd, $inscrits];
+            }));
         } catch (QueryException $e) {
             throw $e->getCode() === '57014' ? SelectionRefusee::lectureTropLongue() : SelectionRefusee::lectureOppositionImpossible($e);
         } catch (SelectionRefusee $e) {

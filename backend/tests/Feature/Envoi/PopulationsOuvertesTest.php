@@ -281,3 +281,37 @@ test('V2-36 « tout le monde » : une adresse d\'apporteur ne reçoit que la let
     expect(poContacts($net))->toBe([$contactSeul])->and($net->compteurs['doublon'])->toBe(1)->and($net->compteurs['retenus'])->toBe(1)
         ->and(count($reseau->destinataires))->toBe(1);
 });
+
+/* ---- Correctifs de relecture (#952) ---- */
+
+test('V2-36 « tous les apporteurs » SANS contexte d\'espace (job, commande) : RGPD en cours et déjà-inscrit excluent, sous RLS réelle', function () {
+    $r = poReseau();
+    $libre = poApporteur($r);
+    $rgpd = poApporteur($r);
+    $inscrit = poApporteur($r);
+    DB::table('rgpd_requests')->insert(['workspace_id' => $r, 'type' => 'opposition', 'status' => 'pending', 'subject_email' => 'rgpd@po-r6.example.test']);
+    $seq = (string) Str::uuid();
+    DB::table('envoi_sequences')->insert(['id' => $seq, 'workspace_id' => $r, 'nom' => 'Séquence fictive']);
+    DB::table('envoi_inscriptions')->insert(['workspace_id' => $r, 'sequence_id' => $seq, 'population' => 'reseau', 'reseau_apporteur_id' => $inscrit, 'contact_id' => null, 'entreprise_id' => null,
+        'empreinte_adresse' => ListeSuppression::empreinte('ins@po-r6.example.test'), 'statut' => 'active', 'prochaine_echeance' => now()->addDay(), 'version_figee' => '{}']);
+
+    DB::statement('SET LOCAL ROLE axion_app'); // rôle non-propriétaire : ENABLE + FORCE ROW LEVEL SECURITY s'appliquent
+    WorkspaceContext::clear(); // l'appelant (job, commande) n'a posé aucun contexte
+    try {
+        $lot = poLotApporteurs($r, [$libre => 'libre@po-r6.example.test', $rgpd => 'rgpd@po-r6.example.test', $inscrit => 'ins@po-r6.example.test']);
+    } finally {
+        DB::statement('RESET ROLE');
+    }
+
+    expect(array_map(static fn ($d) => $d->apporteurId, $lot->destinataires))->toBe([$libre])
+        ->and($lot->compteurs['rgpd_en_cours'])->toBe(1)->and($lot->compteurs['deja_en_sequence'])->toBe(1)
+        ->and(WorkspaceContext::current())->toBeNull(); // le contexte de l'appelant est restauré
+});
+
+test('V2-36 le contrat OpenAPI et les types front connaissent la cible « tous »', function () {
+    $yaml = (string) file_get_contents(base_path('openapi/envoi/commun.yaml'));
+    expect($yaml)->toMatch('/enum: \[liste, audience, etiquette, carnet, tous\]/');
+    foreach (['commun', 'campagnes', 'creation'] as $f) {
+        expect((string) file_get_contents(base_path("../frontend/src/features/envoi/api/{$f}.d.ts")))->toContain('TypeCible: "liste" | "audience" | "etiquette" | "carnet" | "tous";');
+    }
+});

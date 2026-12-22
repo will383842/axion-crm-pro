@@ -210,6 +210,28 @@ class ContactsGestesController extends ConsoleController
     }
 
     /**
+     * F10 — le contact d'une personne pour une NOTE interne. Distinct de `contactPourGeste()` : une note n'écrit à personne, elle est donc
+     * permise sur un contact OPPOSÉ ; elle reste refusée sur un contact mis à l'écart (`ecarte`) ou effacé (`efface`).
+     * Rend le contact, ou le code d'erreur (`introuvable`, `ecarte`, `efface`).
+     */
+    private function contactPourNote(string $workspaceId, string $personKey): \stdClass|string
+    {
+        if (preg_match('/^[0-9a-f]{64}$/', $personKey) !== 1) {
+            return 'introuvable';
+        }
+        $ecart = DB::selectOne("SELECT metadata->>'motif' AS motif FROM contacts WHERE workspace_id = ? AND person_key = ? AND metadata ?? 'mis_a_l_ecart_le' ORDER BY id DESC LIMIT 1", [$workspaceId, $personKey]);
+        if ($ecart !== null) {
+            return $ecart->motif === 'demande_effacement' ? 'efface' : 'ecarte';
+        }
+        $c = DB::selectOne(
+            'SELECT id, person_key FROM contacts WHERE workspace_id = ? AND person_key = ? AND deleted_at IS NULL ORDER BY id DESC LIMIT 1',
+            [$workspaceId, $personKey],
+        );
+
+        return $c ?? 'introuvable';
+    }
+
+    /**
      * Écrit une activité ; `insertOrIgnore` (anti double clic). Rend [id, créée ?].
      *
      * @param  array<string, mixed>  $ligne
@@ -244,6 +266,32 @@ class ContactsGestesController extends ConsoleController
             ]);
 
             return response()->json(['activity_id' => $id, 'deja_consignee' => ! $cree], $cree ? 201 : 200);
+        });
+    }
+
+    /** Consigner une note interne (kind `note`) sur la fiche d'une personne. Le texte n'est jamais renvoyé ni journalisé. */
+    public function note(Request $request, string $personKey): JsonResponse
+    {
+        Gate::forUser($this->currentUser($request))->authorize('modifier', Contact::class);
+        $workspaceId = $this->businessWorkspace($request);
+        $d = $request->validate(['texte' => ['required', 'string', 'min:1', 'max:5000']]);
+        $userId = $this->currentUser($request)->getKey();
+
+        return WorkspaceContext::run($workspaceId, function () use ($workspaceId, $personKey, $d, $userId): JsonResponse {
+            $c = $this->contactPourNote($workspaceId, $personKey);
+            if ($c === 'introuvable') {
+                return response()->json(['error' => 'introuvable', 'message' => 'Personne introuvable.'], 404);
+            }
+            if (is_string($c)) {
+                return response()->json(['error' => $c, 'message' => $c === 'efface' ? 'Cette personne a été effacée : aucune note possible.' : 'Cette personne a été mise à l’écart : aucune note possible.'], 409);
+            }
+            [$id, $cree] = $this->consigner($workspaceId, 'console:contact:' . $c->id . ':note:' . now()->format('Y-m-d\TH:i') . ':' . substr(sha1((string) $d['texte']), 0, 12), [
+                'user_id' => $userId, 'contact_id' => $c->id, 'person_key' => $c->person_key, 'type' => 'note', 'kind' => 'note',
+                'subject_type' => 'contact', 'subject_id' => $c->id, 'title' => 'Note', 'content' => (string) $d['texte'],
+                'payload' => json_encode(['surface' => 'fiche:note'], JSON_THROW_ON_ERROR),
+            ]);
+
+            return response()->json(['id' => $id], $cree ? 201 : 200);
         });
     }
 

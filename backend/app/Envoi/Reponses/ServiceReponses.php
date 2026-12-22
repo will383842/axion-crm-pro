@@ -55,12 +55,13 @@ final class ServiceReponses
         SQL;
 
     /** @return array{data: array<array<string, mixed>>, meta: array<string, int>, par_file: array<string, int>, par_classement: array<string, int>} */
-    public function lister(string $ws, string $file, ?string $classement, ?string $recherche, int $page, int $parPage): array
+    public function lister(string $ws, string $file, ?string $classement, ?string $recherche, int $page, int $parPage, ?int $contactId = null): array
     {
-        return WorkspaceContext::run($ws, function () use ($ws, $file, $classement, $recherche, $page, $parPage): array {
+        return WorkspaceContext::run($ws, function () use ($ws, $file, $classement, $recherche, $page, $parPage, $contactId): array {
             $filtre = self::filtreFile($file);
-            $params = [$ws];
-            $sql = 'SELECT * FROM (' . self::BASE . ') x WHERE ' . $filtre;
+            [$condContact, $paramsContact] = self::filtreContact($ws, $contactId);
+            $params = [$ws, ...$paramsContact];
+            $sql = 'SELECT * FROM (' . self::BASE . ') x WHERE ' . $filtre . $condContact;
             if ($classement !== null) {
                 $sql .= ' AND classement = ?';
                 $params[] = $classement;
@@ -76,13 +77,13 @@ final class ServiceReponses
                 'SELECT count(*) FILTER (WHERE ' . self::filtreFile('a_traiter') . ') AS a_traiter,
                         count(*) FILTER (WHERE ' . self::filtreFile('a_rattacher') . ') AS a_rattacher,
                         count(*) FILTER (WHERE ' . self::filtreFile('traitees') . ') AS traitees
-                 FROM (' . self::BASE . ') x',
-                [$ws],
+                 FROM (' . self::BASE . ') x WHERE true' . $condContact,
+                [$ws, ...$paramsContact],
             );
 
             $classes = DB::select(
-                'SELECT classement, count(*) AS n FROM (' . self::BASE . ') x WHERE ' . $filtre . ' GROUP BY classement',
-                [$ws],
+                'SELECT classement, count(*) AS n FROM (' . self::BASE . ') x WHERE ' . $filtre . $condContact . ' GROUP BY classement',
+                [$ws, ...$paramsContact],
             );
 
             return [
@@ -127,6 +128,29 @@ final class ServiceReponses
             }
             $this->effets->appliquer($ws, $l, $classement, false);
         });
+    }
+
+    /**
+     * Lot 3 F11 — restreint la file aux réponses d'UN contact, par les trois chemins de rattachement : l'id d'injection de l'événement,
+     * le DERNIER rattachement manuel de l'événement, le dernier geste « fiche ». Espace posé sur chaque table : un contact d'un autre
+     * espace ne rend rien. Sans contact : aucune condition (comportement inchangé).
+     *
+     * @return array{0: string, 1: list<int|string>} condition à suffixer (commence par « AND ») et ses paramètres
+     */
+    private static function filtreContact(string $ws, ?int $contactId): array
+    {
+        if ($contactId === null) {
+            return ['', []];
+        }
+        $messages = 'JOIN envoi_messages m ON m.workspace_id = %1$s.workspace_id AND m.id_injection = %1$s.id_injection::text
+                     JOIN envoi_inscriptions i ON i.workspace_id = m.workspace_id AND i.id = m.inscription_id';
+        $sql = ' AND (x.contact_id = ?
+            OR x.evenement_id IN (SELECT e.id FROM envoi_evenements e ' . sprintf($messages, 'e') . ' WHERE e.workspace_id = ? AND i.contact_id = ?)
+            OR x.evenement_id IN (SELECT t.evenement_id FROM envoi_rattachements t ' . sprintf($messages, 't') . '
+                                  WHERE t.workspace_id = ? AND i.contact_id = ?
+                                    AND t.id = (SELECT max(t2.id) FROM envoi_rattachements t2 WHERE t2.workspace_id = t.workspace_id AND t2.evenement_id = t.evenement_id)))';
+
+        return [$sql, [$contactId, $ws, $contactId, $ws, $contactId]];
     }
 
     private static function filtreFile(string $file): string

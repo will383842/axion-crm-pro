@@ -4,9 +4,7 @@
  * Les réponses sont l'indicateur principal : aucune mesure de clic ici.
  */
 import { useDeferredValue, useMemo, useState } from 'react';
-import { useNavigate } from '@tanstack/react-router';
-import { Plus } from 'lucide-react';
-import { Button, EmptyState, KpiCard, PageHeader, QueryErrorState, SearchInput, Skeleton, Tabs } from '@/components/ui';
+import { EmptyState, KpiCard, PageHeader, QueryErrorState, SearchInput, Skeleton, Tabs } from '@/components/ui';
 import { OngletsCampagnes } from './OngletsCampagnes';
 import { useCampagnes, type StatutCampagne } from './api';
 import { TableauCampagnes } from './composants/TableauCampagnes';
@@ -34,7 +32,6 @@ const LIBELLE_FILTRE: Record<Filtre, string> = {
 };
 
 export function CampagnesPage() {
-  const navigate = useNavigate();
   const [recherche, setRecherche] = useState('');
   const [filtre, setFiltre] = useState<Filtre>('toutes');
   const requete = useCampagnes(useDeferredValue(recherche));
@@ -80,11 +77,6 @@ export function CampagnesPage() {
         title="Campagnes"
         surTitre="Envoi"
         subtitle="Vos envois en cours, programmés et terminés. Les réponses sont l’indicateur qui compte."
-        actions={
-          <Button iconLeft={<Plus className="h-4 w-4" aria-hidden />} className="max-md:h-11" onClick={() => void navigate({ to: '/envoi/campagnes/nouvelle' })}>
-            Nouvelle campagne
-          </Button>
-        }
       />
       <OngletsCampagnes />
 
@@ -101,7 +93,7 @@ export function CampagnesPage() {
         </div>
       ) : aucune ? (
         <div className="mt-4">
-          <EmptyState title="Aucune campagne pour l’instant" description="Choisissez une étiquette, une audience ou une liste, puis créez votre première campagne." />
+          <EmptyState title="Aucune campagne pour l’instant" description="Pour créer votre première campagne, utilisez le bouton « Nouvelle campagne » en haut de la page." />
         </div>
       ) : (
         <>

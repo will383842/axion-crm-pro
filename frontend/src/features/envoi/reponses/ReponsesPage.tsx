@@ -9,7 +9,7 @@
  * 3 (absent), S (STOP). Ils ne jouent pas pendant la saisie d'un texte.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from '@tanstack/react-router';
+import { Link, useSearch } from '@tanstack/react-router';
 import { Inbox } from 'lucide-react';
 import { EmptyState, KpiCard, PageHeader, QueryErrorState, Skeleton } from '@/components/ui';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
@@ -29,10 +29,18 @@ function estSaisie(cible: EventTarget | null): boolean {
   return cible.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(cible.tagName);
 }
 
+/** Lot 3 F11 : `contact_id` de l'adresse (entier > 0), sinon aucun filtre. */
+function lireContact(valeur: unknown): number | null {
+  const n = typeof valeur === 'string' && /^[1-9][0-9]{0,14}$/.test(valeur) ? Number(valeur) : valeur;
+  return typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
 export function ReponsesPage() {
   const produit = useProduitCourant();
+  const recherche: Record<string, unknown> = useSearch({ strict: false });
+  const contactId = lireContact(recherche['contact_id']);
   const [classe, setClasse] = useState<Classement | ''>('');
-  const liste = useListeReponses('a_traiter', '', classe);
+  const liste = useListeReponses('a_traiter', '', classe, contactId);
   const classer = useClasser();
   const [choix, setChoix] = useState<string | null>(null);
   const [stopOuvert, setStopOuvert] = useState(false);
@@ -92,6 +100,14 @@ export function ReponsesPage() {
         subtitle={liste.isSuccess ? (total === 0 ? 'Rien à traiter pour le moment.' : `${total} ${total > 1 ? 'réponses' : 'réponse'} à traiter. Répondez sans quitter l’outil.`) : 'Répondez sans quitter l’outil.'}
       />
       <OngletsReponses />
+      {contactId !== null ? (
+        <p role="status" className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-sky-50 px-3 py-2 text-sm text-sky-900">
+          <span>Affichage filtré sur un contact : seuls ses retours « à traiter » (un seul contact, pas toute la personne s’il figure dans plusieurs entreprises).</span>
+          <Link to="/envoi/reponses" search={{}} className="font-medium underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-produit">
+            Tout voir
+          </Link>
+        </p>
+      ) : null}
 
       {liste.isPending ? (
         <div role="status" aria-label="Chargement en cours" className="mt-4 space-y-3">

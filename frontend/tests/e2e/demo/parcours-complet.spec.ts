@@ -250,22 +250,24 @@ test.describe('parcours complet — six scénarios (démo)', () => {
       await ouvrirDemo(page, depart, { offre });
       const menu = page.getByRole('navigation', { name: 'Navigation principale' });
       // Les droits arrivent de /auth/me : on attend que le menu soit complet avant de le lire.
-      await expect(menu.locator('a[href^="/"]').nth(5)).toBeVisible();
+      await expect(menu.locator('li[data-niveau1]').nth(5)).toBeVisible();
       await attendreReseauCalme(page);
-      // Niveau 1 : on déplie les sections repliées ; niveau 2 : les liens.
-      const repliees = menu.locator('button[aria-expanded="false"]');
-      for (let i = (await repliees.count()) - 1; i >= 0; i -= 1) await repliees.nth(i).click();
-      hrefs.push(...(await menu.locator('a[href^="/"]').evaluateAll((els) => els.map((e) => e.getAttribute('href') ?? ''))));
+      // Niveau 1 : on ouvre les rubriques une à une (un seul panneau à la fois) ; niveau 2 : on lit les liens.
+      const bloc = menu.locator('xpath=..');
+      const rubriques = menu.locator('li[data-niveau1] button');
+      for (let i = 0; i < (await rubriques.count()); i += 1) {
+        if ((await rubriques.nth(i).getAttribute('aria-expanded')) !== 'true') await rubriques.nth(i).click();
+        hrefs.push(...(await bloc.locator('a[href^="/"]').evaluateAll((els) => els.map((e) => e.getAttribute('href') ?? ''))));
+      }
     }
     const uniques = [...new Set(hrefs)];
     // Chaque lien du menu vise une route déclarée dans routeTree.
     const horsRouteTree = uniques.filter((h) => !ROUTE_TREE.has(new URL(h, 'http://x').pathname));
     expect(horsRouteTree, 'liens du menu sans route').toEqual([]);
-    // Chaque entrée du registre du menu est affichée (sauf les absences connues en démo) : une entrée retirée se voit.
+    // Chaque entrée du menu à deux niveaux (CRM2-01) est affichée (sauf les absences connues en démo) : une entrée retirée se voit.
     const registre = [
-      ...adressesDeclarees('components/layout/navigationRegistre.ts', 'to'),
-      ...adressesDeclarees('components/layout/navigationEnvoi.tsx', 'to'),
-    ];
+      ...readFileSync(path.join(SRC, 'components/layout/navigationDeuxNiveaux.ts'), 'utf8').matchAll(/\b(?:duRegistre|envoi)\('(\/[^']*)'/g),
+    ].map((m) => m[1] ?? '');
     const manquantes = [...new Set(registre)].filter((to) => !uniques.includes(to) && ABSENTES_DU_MENU_EN_DEMO[to] === undefined);
     expect(manquantes, 'entrées du registre absentes du menu').toEqual([]);
     for (const href of uniques) {

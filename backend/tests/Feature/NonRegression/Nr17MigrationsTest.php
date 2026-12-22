@@ -40,6 +40,8 @@ const NR17_DERNIERE_ANCIENNE = '2026_11_01_999999';
  * soit rejouable deux fois (idempotent) à la place de l’aller-retour-aller.
  */
 const NR17_RETOUR_INERTE_VOULU = [
+    // Filet modifié : nouvelles tables envoi_departs, envoi_contenus_envoyes, envoi_registre_envois — envoi M1 PR-5 : registre et anti-doublon, ajout seul (DELETE/TRUNCATE refusés, RLS) ; down() inerte par conception (un registre d'envois ne se supprime pas) ; up() rejouable.
+    '2026_12_22_000500_envoi_registre.php',
     // Filet modifié : pourquoi — nouvelle table envoi_domaines_parametres_dns, Envoi C4 (PR-10) : paramètres DNS en base, ajout seul (RLS FORCE, REVOKE DELETE/TRUNCATE) ;
     // down() inerte par conception (retirer la table effacerait les résultats de contrôle, un DROP est interdit) ; up() rejouable (IF NOT EXISTS).
     // Numéro 000200 : 000100 est pris par envoi_cles_personnes (déjà dans main).

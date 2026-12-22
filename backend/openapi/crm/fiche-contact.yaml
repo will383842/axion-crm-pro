@@ -110,3 +110,4 @@ components:
         campagne: { type: string }
         reponse_id: { type: integer }
         texte_disponible: { type: boolean }
+        contact_retire: { type: boolean, description: "Vrai si la ligne concerne un contact à la corbeille (`deleted_at` renseigné) : son historique reste dans le fil." }

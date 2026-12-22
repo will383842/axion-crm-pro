@@ -212,6 +212,20 @@ test('tâche à faire / faite et changement d\'état : état, titre saisi libre 
     expect(array_column($r, 'etat'))->toBe(['a_faire', 'fait'])->and(array_column($r, 'titre'))->toBe(['Rappeler jeudi', 'Déjà fait']);
 });
 
+test('contact à la corbeille : son historique reste dans le fil, marqué contact_retire', function () {
+    $e2 = F::fiche($this->ws, 'ZZ Entreprise B');
+    $retire = F::contact($this->ws, $e2, 'Zoe', 'Martin', ['person_key' => $this->cle]);
+    DB::table('contacts')->where('id', $retire)->update(['deleted_at' => now()]);
+    $vivant = f3cActivite($this->ws, $this->cle, 'call', '2026-06-01 09:00:00+00', ['contact_id' => $this->contact]);
+    $ancien = f3cActivite($this->ws, $this->cle, 'note', '2026-06-02 09:00:00+00', ['contact_id' => $retire]);
+    f3cInscription($this->ws, $retire, $e2, 'arretee');
+    $r = collect(f3cGet($this, $this->cle)->assertOk()->json('data'));
+    expect($r->firstWhere('id', (string) $ancien)['contact_retire'])->toBeTrue()
+        ->and($r->firstWhere('id', (string) $vivant)['contact_retire'])->toBeFalse()
+        ->and($r->firstWhere('genre', 'envoi')['contact_retire'])->toBeTrue()
+        ->and($r)->toHaveCount(3);
+});
+
 test('texte_disponible : faux si la conservation est dépassée ; vrai sinon pour appel et note', function () {
     $ins = f3cInscription($this->ws, $this->contact, $this->entreprise);
     $inj = (string) DB::table('envoi_injections_locales')->insertGetId(['workspace_id' => $this->ws, 'cle_idempotence' => 'zz-f3c-' . Str::uuid(), 'adaptateur' => 'faux'], 'id_injection');

@@ -163,9 +163,6 @@ const ECARTS_CONNUS: string[] = [
   // Filet modifié : pourquoi — écart décidé par le pilotage (escalade de #680, tranchée par le fondateur), deux entrées seulement.
   'POST /api/v1/envoi/boites',
   'POST /api/v1/envoi/boites/ajout/code',
-  // PR-11 (C6) — secret de relève saisi depuis la console : appel littéral dans AccesReleveBoite.tsx ; route servie par ce même lot.
-  // Filet modifié : route d'écriture du secret de relève.
-  'PUT /api/v1/envoi/boites/{p}/acces-imap',
   // V1-43 — analyse d'un site et création avec Claude : routes écrites par la PR #872 (branche claude/v1-41-43-essai),
   // pas encore intégrée ; les boutons restent grisés (MOTIF_ASSISTANCE) tant qu'elle ne l'est pas.
   // Filet modifié : pourquoi — deux appels littéraux vers des routes d'une PR sœur ; ces deux lignes partent à son intégration.

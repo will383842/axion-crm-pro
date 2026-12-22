@@ -9,7 +9,7 @@
  *
  * Fixtures : le faux serveur de la démo (même `handlers` que les e2e).
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
@@ -29,7 +29,12 @@ async function monter() {
 }
 
 describe('ServeursPage — ajout d’une adresse IP', () => {
-  beforeEach(() => demoDb.reinitialiser());
+  // Pré-remplissage réservé à la démo.
+  beforeEach(() => {
+    vi.stubEnv('VITE_DEMO', '1');
+    demoDb.reinitialiser();
+  });
+  afterEach(() => vi.unstubAllEnvs());
 
   it('montre les serveurs et leurs adresses de documentation', async () => {
     await monter();

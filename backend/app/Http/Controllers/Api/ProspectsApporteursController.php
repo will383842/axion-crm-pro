@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Services\Audit\AuditHashChain;
+use App\Support\MasquageCoordonnees;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
@@ -49,7 +50,7 @@ class ProspectsApporteursController extends ApiController
         $limite = max(1, min(self::LIMITE_MAX, (int) $r->query('limite', 50)));
         $page = max(1, (int) $r->query('page', 1));
         $total = (clone $q)->count();
-        $lignes = $q->orderBy('nom')->orderBy('id')->offset(($page - 1) * $limite)->limit($limite)->get(self::COLONNES);
+        $lignes = $q->orderBy('nom')->orderBy('id')->offset(($page - 1) * $limite)->limit($limite)->get(self::COLONNES)->map(fn ($l) => $this->masque($l))->all();
 
         // Liste par site de collecte : les sites de l'espace qui portent au moins une fiche, avec leur effectif.
         $sites = DB::table('commerciaux_collectes as c')->join('collecte_sites as s', fn ($j) => $j->on('s.id', '=', 'c.site_id')->on('s.workspace_id', '=', 'c.workspace_id'))
@@ -66,7 +67,7 @@ class ProspectsApporteursController extends ApiController
         $ligne->sources = DB::table('commerciaux_collectes_sources')->where('workspace_id', $espace)->where('commercial_id', $prospect)
             ->orderBy('vu_le')->get(['site_id', 'url', 'vu_le']);
 
-        return response()->json(['data' => $ligne]);
+        return response()->json(['data' => $this->masque($ligne)]);
     }
 
     /** Corrige les champs saisis à la main ; une région posée ici est marquée « manuelle ». */
@@ -104,7 +105,7 @@ class ProspectsApporteursController extends ApiController
                 DB::table('commerciaux_collectes')->where('workspace_id', $espace)->where('id', $prospect)->update($maj);
                 $this->journal($espace, $r, 'PROSPECT_APPORTEUR_CORRIGE', $prospect, array_keys($maj));
 
-                return response()->json(['data' => $this->ficheOu404($espace, $prospect)]);
+                return response()->json(['data' => $this->masque($this->ficheOu404($espace, $prospect))]);
             });
         } catch (UniqueConstraintViolationException) {
             return response()->json(['message' => 'Ce numéro est déjà porté par une autre fiche de cet espace.'], 409);
@@ -187,7 +188,7 @@ class ProspectsApporteursController extends ApiController
                 ->update(['fusionnee_dans' => $vers, 'modifie_le' => now()]);
             $this->journal($espace, $r, 'PROSPECT_APPORTEUR_RATTACHE', $prospect, ['vers' => $vers]);
 
-            return response()->json(['data' => $this->ficheOu404($espace, $vers)]);
+            return response()->json(['data' => $this->masque($this->ficheOu404($espace, $vers))]);
         });
     }
 
@@ -204,11 +205,21 @@ class ProspectsApporteursController extends ApiController
             fputcsv($out, ['Nom', 'Téléphone', 'Code postal', 'Département', 'Région', 'Page', 'Première information']);
             $this->actifs($espace)->orderBy('nom')->orderBy('id')->chunk(500, function ($lignes) use ($out) {
                 foreach ($lignes as $l) {
+                    $l = $this->masque($l);
                     fputcsv($out, array_map(self::neutraliser(...), [$l->nom, $l->telephone, $l->code_postal, $l->departement, $l->region, $l->url, $l->first_info_at]));
                 }
             });
             fclose($out);
         }, 'prospects-apporteurs-' . now()->format('Y-m-d') . '.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    /** Téléphone masqué pour un compte sans `contacts.view_pii` (la porte du dépôt ne connaît que la clé `phone`). */
+    private function masque(\stdClass $l): \stdClass
+    {
+        $a = MasquageCoordonnees::masquerTableauSiRequis(['phone' => $l->telephone] + (array) $l);
+        $l->telephone = $a['phone'];
+
+        return $l;
     }
 
     /** Une cellule qui commencerait par = + - @ (ou tabulation) serait lue comme une formule : on la préfixe. */

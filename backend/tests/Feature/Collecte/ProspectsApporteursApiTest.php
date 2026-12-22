@@ -249,3 +249,14 @@ test('7 corriger : version périmée refusée (verrou optimiste), version à jou
     $this->putJson("/api/v1/prospects-apporteurs/{$p}", ['nom' => 'Second', 'updated_at' => $vue])->assertStatus(409);
     expect(DB::table('commerciaux_collectes')->where('id', $p)->value('nom'))->toBe('Premier');
 });
+
+test('8 un compte sans contacts.view_pii ne voit pas le téléphone en clair (liste, fiche, export)', function () {
+    $a = paEspace();
+    paCompte($a, 'viewer');
+    [, $p] = paProspect($a, ['telephone' => '+33688888888']);
+    expect($this->getJson('/api/v1/prospects-apporteurs')->assertOk()->getContent())->not->toContain('+33688888888');
+    expect($this->getJson("/api/v1/prospects-apporteurs/{$p}")->assertOk()->getContent())->not->toContain('+33688888888');
+
+    paCompte($a, 'owner');
+    expect($this->getJson("/api/v1/prospects-apporteurs/{$p}")->assertOk()->json('data.telephone'))->toBe('+33688888888');
+});

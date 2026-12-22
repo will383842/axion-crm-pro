@@ -105,10 +105,10 @@ export function Header({ onOpenMobileSidebar, onOpenMobileSearch }: HeaderProps)
       {visibles.envoi ? (
         <Link
           to="/envoi/campagnes/nouvelle"
-          className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg bg-brand-600 px-3 text-sm font-semibold text-white transition hover:bg-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+          className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 max-sm:min-w-[44px] max-sm:justify-center sm:min-h-[36px] rounded-lg bg-brand-600 px-3 text-sm font-semibold text-white transition hover:bg-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
         >
           <Plus className="h-4 w-4" aria-hidden />
-          Nouvelle campagne
+          <span className="max-sm:sr-only">Nouvelle campagne</span>
         </Link>
       ) : null}
     </header>

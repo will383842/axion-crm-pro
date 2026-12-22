@@ -41,6 +41,7 @@ import { FileLinkedinPage } from '@/features/prospection-linkedin/FileLinkedinPa
 import { AiActRegisterPage } from '@/features/rgpd/AiActRegisterPage';
 import { AuditLogsPage } from '@/features/rgpd/AuditLogsPage';
 import { UsersPage } from '@/features/users/UsersPage';
+import { DroitsPage } from '@/features/users/DroitsPage';
 import { SettingsPage } from '@/features/settings/SettingsPage';
 import { SecteursPage } from '@/features/reglages/SecteursPage';
 import { NotFoundPage } from '@/features/misc/NotFoundPage';
@@ -308,6 +309,7 @@ const consoleContactsRoute = createRoute({ getParentRoute: () => layoutRoute, pa
 const consoleVivierRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/vivier', component: CandidatesPage });
 // L8-08 — journal du CRM (lecture seule, droit `audit.view`).
 const consoleJournalRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/journal', component: JournalPage });
+const consoleDroitsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/droits', component: DroitsPage });
 // V2-31 — apporteurs sous contrat, lecture seule.
 const apporteursRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/apporteurs', component: ApporteursPage });
 const apporteurFicheRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/apporteurs/$apporteurId', component: ApporteurFichePage });
@@ -588,6 +590,7 @@ export const routeTree = rootRoute.addChildren([
     consoleContactsRoute,
     consoleVivierRoute,
     consoleJournalRoute,
+    consoleDroitsRoute,
     apporteursRoute,
     apporteurFicheRoute,
     consoleArbitrageRoute,

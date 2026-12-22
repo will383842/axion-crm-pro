@@ -13,6 +13,8 @@ export type Domaine = communComponents['schemas']['DomaineResume'];
 export type Serveur = communComponents['schemas']['ServeurResume'];
 export type PolitiqueDmarc = communComponents['schemas']['PolitiqueDmarc'];
 export type FluxEnvoi = communComponents['schemas']['FluxEnvoi'];
+/** Flux d'un DOMAINE (les adresses IP restent prospection/lettre). */
+export type FluxDomaine = FluxEnvoi | 'reseau';
 export type EtatFeu = communComponents['schemas']['EtatFeu'];
 export type EvenementEnvoi = communComponents['schemas']['EvenementEnvoi'];
 export type ReponseResume = communComponents['schemas']['ReponseResume'];
@@ -75,7 +77,7 @@ export const useSuspendreBoite = () => useGeste((id: string) => poster<Boite>(`/
 export const useReactiverBoite = () => useGeste((id: string) => poster<Boite>(`/envoi/boites/${id}/reactiver`));
 export const useEnregistrerReglages = (id: string) =>
   useGeste((r: ReglagesBoite) => mettre<ReglagesBoite>(`/envoi/boites/${id}/reglages`, r));
-export const useAjouterDomaine = () => useGeste((nom: string) => poster<{ domaine: Domaine; dns: EnregistrementDns[] }>('/envoi/domaines', { nom }));
+export const useAjouterDomaine = () => useGeste((c: { nom: string; flux: FluxDomaine }) => poster<{ domaine: Domaine; dns: EnregistrementDns[] }>('/envoi/domaines', { nom: c.nom, flux: c.flux }));
 export const useVerifierDns = (id: string) => useGeste((_: void) => poster<{ dns: EnregistrementDns[] }>(`/envoi/domaines/${id}/dns/verifier`));
 export const useAvancerDmarc = (id: string) => useGeste((c: { politique: PolitiqueDmarc; rappel_le?: string }) => poster<Domaine>(`/envoi/domaines/${id}/dmarc`, c));
 export const useAjouterIp = () =>
@@ -87,3 +89,10 @@ export const useRevenirConfiguration = () => useGeste((numero: number) => poster
 export const useLancerTest = () => useGeste((id: string) => poster<SanteServeur>(`/envoi/serveurs/${id}/test`));
 export const usePauserChauffe = () => useGeste((id: string) => poster<RessourceChauffe>(`/envoi/chauffe/${id}/pause`));
 export const useReculerChauffe = () => useGeste((id: string) => poster<RessourceChauffe>(`/envoi/chauffe/${id}/reculer`));
+
+export type MiseEnRoute = components['schemas']['MiseEnRoute'];
+export const useMiseEnRoute = (domaineId?: string) =>
+  useQuery({
+    queryKey: ['envoi', 'mise-en-route', domaineId ?? null] as const,
+    queryFn: () => lire<MiseEnRoute>(domaineId ? `/envoi/mise-en-route?domaine_id=${encodeURIComponent(domaineId)}` : '/envoi/mise-en-route'),
+  });

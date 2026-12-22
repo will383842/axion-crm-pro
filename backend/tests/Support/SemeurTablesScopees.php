@@ -308,6 +308,8 @@ final class SemeurTablesScopees
         'envoi_affectations',
         'envoi_injections_smtp',
         'envoi_controles_dns',
+        // Envoi C4 : paramètres DNS attendus et dernier résultat (mise à jour permise, jamais de DELETE applicatif).
+        'envoi_domaines_parametres_dns',
         // Envoi P0 L6 : retours IMAP (ajout seul + FK workspaces : APPEND_SEUL_AVEC_FK) et curseurs.
         'envoi_evenements',
         'envoi_curseurs_imap',
@@ -921,6 +923,10 @@ final class SemeurTablesScopees
             'domaine' => 'zz-' . $marque . '.example.test',
             'controle_le' => '2026-11-11 06:00:00+00',
             'pret' => false,
+        ]);
+        $inserer('envoi_domaines_parametres_dns', [
+            'domaine' => 'zz-' . $marque . '.example.test',
+            'role' => 'spf',
         ]);
         $inserer('envoi_temoins', [
             'empreinte' => hash('sha256', 'zz-' . $marque),

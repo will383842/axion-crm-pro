@@ -119,12 +119,24 @@ return new class extends Migration
         $roleApplicatif = (string) config('database.connections.pgsql_app.username', 'axion_app');
         if ($roleApplicatif !== '' && DB::selectOne('SELECT 1 AS e FROM pg_roles WHERE rolname = ?', [$roleApplicatif]) !== null) {
             $role = '"' . str_replace('"', '""', $roleApplicatif) . '"';
+            // Rejouabilité : une migration ultérieure (000600) ajoute des colonnes à envoi_contenus_envoyes et donne UPDATE dessus.
+            // Rejouer ce up() ne doit pas retirer ces droits : on les relève avant le REVOKE et on les redonne après. Les colonnes
+            // d'origine (texte et objet chiffrés…) ne sont jamais concernées.
+            $ajoutees = array_map(fn ($l) => (string) $l->c, DB::select(<<<'SQL'
+                SELECT a.attname AS c FROM pg_attribute a
+                WHERE a.attrelid = 'public.envoi_contenus_envoyes'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+                  AND a.attname NOT IN ('id', 'workspace_id', 'depart_id', 'objet_chiffre', 'texte_chiffre', 'masque_le')
+                  AND has_column_privilege(?, a.attrelid, a.attnum, 'UPDATE')
+            SQL, [$roleApplicatif]));
             foreach (['envoi_departs', 'envoi_contenus_envoyes', 'envoi_registre_envois'] as $t) {
                 DB::statement("REVOKE ALL ON public.{$t} FROM {$role}");
                 DB::statement("GRANT SELECT, INSERT ON public.{$t} TO {$role}");
             }
             DB::statement("GRANT UPDATE (issue, motif_abandon, etape, maj_le) ON public.envoi_departs TO {$role}");
             DB::statement("GRANT UPDATE (masque_le) ON public.envoi_contenus_envoyes TO {$role}");
+            foreach ($ajoutees as $c) {
+                DB::statement('GRANT UPDATE ("' . str_replace('"', '""', $c) . "\") ON public.envoi_contenus_envoyes TO {$role}");
+            }
         }
     }
 

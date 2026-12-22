@@ -56,6 +56,8 @@ final class SemeurTablesScopees
         'envoi_attestations_serveur_reel',
         'envoi_boites_codes_ajout',
         'envoi_cles_personnes',
+        // CRM v2 L8-01 : journal métier, ajout seul (déclencheur DELETE/TRUNCATE/UPDATE) + FK workspaces.
+        'business_events',
         'envoi_departs',
         'envoi_contenus_envoyes',
         'envoi_registre_envois',

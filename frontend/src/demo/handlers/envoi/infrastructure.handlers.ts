@@ -519,8 +519,9 @@ export const handlers: HttpHandler[] = [
   http.post(api('/envoi/domaines'), async ({ request }) => {
     await delai();
     donnees();
-    const corps = (await request.json().catch(() => ({}))) as { nom?: string };
+    const corps = (await request.json().catch(() => ({}))) as { nom?: string; flux?: string };
     const nom = (corps.nom ?? '').trim().toLowerCase();
+    if (!['prospection', 'lettre', 'reseau'].includes(corps.flux ?? '')) return erreur(422, 'validation', 'Le flux du domaine est attendu : prospection, lettre ou reseau.');
     if (!REGEX_DOMAINE_DEMO.test(nom)) return erreur(422, 'validation', 'En démonstration, seuls les domaines finissant par « .example » sont acceptés.');
     if (demoDb.domaines.filtrer((d) => d.nom === nom).length > 0) return erreur(422, 'validation', 'Ce domaine est déjà dans la liste.');
     const limite = DOMAINES_PAR_SERVEUR * Math.max(1, demoDb.serveurs.compter());

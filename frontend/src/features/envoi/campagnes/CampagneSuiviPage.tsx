@@ -10,6 +10,7 @@ import { Link, useParams } from '@tanstack/react-router';
 import { Card, EmptyState, KpiCard, PageHeader, QueryErrorState, Skeleton, StatusPill, Tabs } from '@/components/ui';
 import { useCampagne, type FicheCampagne } from './api';
 import { BarreProgression } from './composants/BarreProgression';
+import { CompteursRepli, type RepliCompteurs } from './composants/CompteursRepli';
 import { GestesCampagne } from './composants/GestesCampagne';
 import { TableauDestinataires } from './composants/TableauDestinataires';
 import { dateRelative, jourEtMois, nombre, pourcentage, STATUT_LIBELLE, STATUT_TON } from './composants/libelles';
@@ -99,6 +100,7 @@ function Progression({ fiche }: { fiche: FicheCampagne }) {
   return (
     <div className="space-y-6">
       <CartesCompteurs compteurs={compteurs} />
+      <CompteursRepli repli={(compteurs as { repli?: RepliCompteurs | null }).repli} />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Tuile id="tuile-envoyes">
           <KpiCard label="Envoyés" value={nombre(c.envoyes)} sublabel={`sur ${nombre(c.total)} · ${pourcentage(c.total === 0 ? 0 : (c.envoyes / c.total) * 100, 0)}`} />

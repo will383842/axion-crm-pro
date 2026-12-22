@@ -31,9 +31,9 @@ paths:
         '200':
           description: Contenu lu, masqué (« contenu masqué »), dont la clé a été détruite (`cle_detruite`) ou illisible (`illisible`).
           content: { application/json: { schema: { $ref: '#/components/schemas/ContenuLu' } } }
-        '403': { description: Droit insuffisant. }
-        '404': { description: Contenu inconnu pour cette personne. }
-        '422': { description: Motif ou personne manquant. }
+        '403': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '404': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '422': { $ref: './commun.yaml#/components/responses/Erreur' }
   /envoi/registre/export:
     post:
       operationId: exporterRegistrePersonne
@@ -58,8 +58,8 @@ paths:
                 type: object
                 required: [data]
                 properties: { data: { type: array, items: { $ref: '#/components/schemas/EnvoiRegistre' } } }
-        '403': { description: Droit insuffisant. }
-        '422': { description: Personne manquante. }
+        '403': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '422': { $ref: './commun.yaml#/components/responses/Erreur' }
 components:
   schemas:
     ContenuLu:

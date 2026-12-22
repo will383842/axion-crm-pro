@@ -255,6 +255,8 @@ const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
   ['/a-traiter', 'À traiter'],
   ['/companies', 'Entreprises'],
   ['/contacts', 'Contacts'],
+  // Filet modifié : pourquoi — V2-08 : l'entrée « Prospects apporteurs d’affaires » (Ma base) ; entrée AJOUTÉE, aucune retirée.
+  ['/prospects-apporteurs', 'Prospects apporteurs d’affaires'],
   ['/media', 'Médias'],
   ['/journalists', 'Journalistes'],
   ['/presse/envois', 'Envois et retombées'],
@@ -304,7 +306,8 @@ const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
 // Filet modifié : pourquoi — V1-30 : les quatre entrées de « À traiter » (doublons, personnes à rattacher, propositions,
 // demandes des personnes) deviennent UNE entrée « À traiter » ; seules ces lignes de la barre changent. Empreintes recalées.
 // Filet modifié : pourquoi — train-1 : fusion V1-32/34 + V1-43/44 (Vue d’ensemble, Sites de commerciaux, Passages) ; empreintes recalées, valeurs relevées.
-const EMPREINTE_BARRE = 'b5759a6df27327e443cf0267b1d25ae961c5f403515738d91d4296f4daa4f28f';
+// Filet modifié : pourquoi — V2-08 (après fusion de main) : « Prospects apporteurs d’affaires » entre dans la barre ; empreintes recalées, valeurs relevées.
+const EMPREINTE_BARRE = 'aa2b5fce5c3c7db46c31633cc5496097d1725c43fc1329fc3a4a23e35f119bdc';
 const EMPREINTE_EN_TETE = '5a165ed65e73b212d5ffb0f546349c08da34edd2bd00de78f96da55f6e781f2c';
 // Filet modifié : pourquoi — V1-29 : le bouton du téléphone devient « Menu » (icône + mot, cible de 44 px) au lieu d'une icône seule.
 
@@ -348,7 +351,7 @@ const MENU_CONSOLE_OUVERTE: ReadonlyArray<readonly [string, string]> = [
   ['/origines', 'D’où viennent les contacts'],
   ...MENU_D_AUJOURD_HUI.slice(4),
 ];
-const EMPREINTE_BARRE_CONSOLE_OUVERTE = '44fd2df44aaf61a9b9b39faa16a55438b33d23d3ecb250fd3dfa589aaf884a6d';
+const EMPREINTE_BARRE_CONSOLE_OUVERTE = '674bef306f110ebf5bea3eef394d89c3bdfbf370dfeeeb2623ecd2cf44ac9037';
 
 describe('Sans Envoi, console ouverte — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
   it('mêmes entrées, même ordre, mêmes libellés ; même HTML de la barre et de l’en-tête', async () => {

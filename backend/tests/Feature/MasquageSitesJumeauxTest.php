@@ -76,6 +76,8 @@ const JUM_MAIL_CANDIDAT = 'alex.candidat@jumeaux-vivier.test';
 const JUM_TEL_CANDIDAT = '+33655555555';
 const JUM_MAIL_ORPHELIN = 'orphelin@jumeaux-arbitrage.test';
 const JUM_TEL_ORPHELIN = '+33666666666';
+// V2-08 : téléphone d'un prospect apporteur d'affaires (fictif).
+const JUM_TEL_PROSPECT = '+33677777777';
 // Lot L4-C — une personne de la lettre, SANS entreprise.
 const JUM_MAIL_PERSONNE = 'lettre.abonne@jumeaux-lettre.test';
 
@@ -90,6 +92,7 @@ function jumeauxValeursEnClair(): array
         JUM_MAIL_CANDIDAT, JUM_TEL_CANDIDAT,
         JUM_MAIL_ORPHELIN, JUM_TEL_ORPHELIN,
         JUM_MAIL_PERSONNE,
+        JUM_TEL_PROSPECT,
     ];
 }
 
@@ -289,6 +292,15 @@ beforeEach(function () {
         'company_id' => $this->companyId,
         'contact_id' => $this->contactId,
         'workspace_id' => $this->workspace->id,
+    ]);
+
+    // V2-08 : un prospect apporteur d'affaires (site de collecte + fiche avec téléphone).
+    $siteProspect = (string) Str::uuid();
+    DB::table('collecte_sites')->insert(['id' => $siteProspect, 'workspace_id' => $this->workspace->id, 'domaine' => 'prospect.exemple.test']);
+    $this->prospectId = (string) Str::uuid();
+    DB::table('commerciaux_collectes')->insert([
+        'id' => $this->prospectId, 'workspace_id' => $this->workspace->id, 'site_id' => $siteProspect,
+        'url' => 'https://prospect.exemple.test/agent/1', 'moteur' => 'http', 'nom' => 'ZZ PROSPECT', 'telephone' => JUM_TEL_PROSPECT,
     ]);
 
     // 2026-09-30 : une LISTE MANUELLE qui porte la fiche ET la personne, pour
@@ -591,6 +603,8 @@ test('BALAYAGE : aucune route GET de l API ne sert une coordonnee en clair a un 
         'id' => 1,
         // V1-42 : sites de collecte (réglages et passages d'un site ; aucune coordonnée de contact). Identifiant inconnu : 404, route jouée.
         'site' => '00000000-0000-4000-8000-000000000042',
+        // V2-08 : un prospect apporteur d'affaires, son téléphone doit être masqué au viewer.
+        'prospect' => $this->prospectId,
     ];
 
     $cibles = [];

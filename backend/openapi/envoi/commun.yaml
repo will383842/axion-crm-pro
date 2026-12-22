@@ -73,7 +73,7 @@ components:
       enum: [brouillon, a_valider, programmee, en_cours, en_pause, terminee, arretee]
     TypeCible:
       type: string
-      enum: [liste, audience, etiquette, carnet, tous]
+      enum: [liste, audience, etiquette, carnet]
     CibleCampagne:
       type: object
       required: [type, reference, libelle, total]

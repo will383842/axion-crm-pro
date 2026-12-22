@@ -310,7 +310,7 @@ export interface components {
          */
         TypeAlerte: "taux_refus" | "plainte" | "liste_noire" | "boite_ralentie" | "test_matin" | "reponse_interessee" | "quota_atteint" | "temoin_indesirable" | "reponses_en_baisse" | "reports_en_hausse" | "homme_mort" | "sante_silencieuse" | "reponses_non_traitees" | "reputation_mauvaise";
         /** @enum {string} */
-        TypeCible: "liste" | "audience" | "etiquette" | "carnet" | "tous";
+        TypeCible: "liste" | "audience" | "etiquette" | "carnet";
         /** @enum {string} */
         TypeEvenementEnvoi: "remis" | "rebond_dur" | "rebond_mou" | "plainte" | "desinscription" | "reponse";
         VersionMessage: {

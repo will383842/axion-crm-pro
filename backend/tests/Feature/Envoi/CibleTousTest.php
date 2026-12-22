@@ -129,7 +129,7 @@ test('V2-36 les prospects apporteurs collectés (D9) ne sont jamais dans « tous
     expect(cibContacts($lot))->toBe([$contact])->and($lot->compteurs['membres'])->toBe(1);
 });
 
-test('V2-36 « tous les contacts » : curseur, et type inconnu toujours refusé', function () {
+test('V2-36 « tous les contacts » : curseur, et population « personnes » toujours refusée', function () {
     $ws = cibEspace();
     cibFiche($ws, 'a@po13.example.test');
     cibFiche($ws, 'b@po14.example.test');

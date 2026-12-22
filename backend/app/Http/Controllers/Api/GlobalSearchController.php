@@ -311,7 +311,7 @@ class GlobalSearchController extends ApiController
         }
 
         return $this->sur('reseau_apporteurs', function () use ($terme): array {
-            $espace = DB::table('workspaces')->where('slug', 'reseau-apporteurs')->value('id');
+            $espace = DB::table('workspaces')->where('slug', 'reseau-apporteurs')->whereNull('deleted_at')->value('id');
             if (! is_string($espace)) {
                 return [];
             }

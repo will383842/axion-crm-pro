@@ -41,7 +41,7 @@ function rgeProspect(string $espace, array $plus = []): string
     DB::table('collecte_sites')->insert(['id' => $site, 'workspace_id' => $espace, 'domaine' => 's-' . Str::lower(Str::random(8)) . '.exemple.test']);
     $id = (string) Str::uuid();
     DB::table('commerciaux_collectes')->insert($plus + ['id' => $id, 'workspace_id' => $espace, 'site_id' => $site,
-        'url' => 'https://exemple.test/agent/' . Str::lower(Str::random(8)), 'moteur' => 'http', 'nom' => 'Zorglub Agent', 'telephone' => '+33612345678']);
+        'url' => 'https://exemple.test/agent/' . Str::lower(Str::random(8)), 'moteur' => 'http', 'nom' => 'Zorglub Agent', 'telephone' => $plus['telephone'] ?? '+33612345678']);
 
     return $id;
 }
@@ -71,10 +71,11 @@ test('un prospect d\'un autre espace, opposé, effacé ou rattaché est absent',
     $e = rgeEspace();
     $autre = rgeEspace();
     rgeProspect($autre);
-    rgeProspect($e, ['oppose_le' => now()]);
-    rgeProspect($e, ['efface_le' => now()]);
+    rgeProspect($e, ['oppose_le' => now(), 'telephone' => '+33612345601']);
+    $efface = rgeProspect($e, ['telephone' => '+33612345603']);
+    DB::table('commerciaux_collectes')->where('id', $efface)->update(['efface_le' => now()]);
     $principal = rgeProspect($e);
-    rgeProspect($e, ['fusionnee_dans' => $principal, 'nom' => 'Zorglub Doublon']);
+    rgeProspect($e, ['fusionnee_dans' => $principal, 'nom' => 'Zorglub Doublon', 'telephone' => '+33612345602']);
     rgeCompte($e, 'viewer');
     $ids = array_column($this->getJson('/api/v1/search?q=Zorglub')->json('prospects_apporteurs'), 'id');
     expect($ids)->toBe([$principal]);
@@ -83,7 +84,7 @@ test('un prospect d\'un autre espace, opposé, effacé ou rattaché est absent',
 test('les apporteurs sous contrat : absents si le drapeau est fermé, présents sinon (référence seule)', function () {
     $e = rgeEspace();
     rgeCompte($e, 'viewer');
-    $espaceReseau = (string) Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'reseau-apporteurs', 'name' => 'Réseau'])->id;
+    $espaceReseau = (string) DB::table('workspaces')->where('slug', 'reseau-apporteurs')->value('id');
     DB::table('reseau_apporteurs')->insert(['workspace_id' => $espaceReseau, 'reference_externe' => 'zz-ref-rge-0001', 'type' => 'societe']);
     config(['crm.console_v2' => false]);
     expect($this->getJson('/api/v1/search?q=zz-ref-rge')->json('apporteurs'))->toBe([]);

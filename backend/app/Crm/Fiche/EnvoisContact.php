@@ -2,6 +2,7 @@
 
 namespace App\Crm\Fiche;
 
+use App\Models\Contact;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -28,7 +29,8 @@ final class EnvoisContact
     public function pour(string $ws, string $personKey): array
     {
         return WorkspaceContext::run($ws, function () use ($ws, $personKey): array {
-            $contacts = array_values(DB::table('contacts')->where('workspace_id', $ws)->where('person_key', $personKey)->pluck('id')->map(fn ($v): int => (int) $v)->all());
+            // `withTrashed` : une personne mise à l'écart (corbeille douce) garde son historique d'envois, la fiche doit le montrer.
+            $contacts = array_values(Contact::withTrashed()->where('workspace_id', $ws)->where('person_key', $personKey)->pluck('id')->map(fn ($v): int => (int) $v)->all());
             $personnes = array_values(DB::table('personnes')->where('workspace_id', $ws)->where('person_key', $personKey)->pluck('id')->map(fn ($v): int => (int) $v)->all());
             if ($contacts === [] && $personnes === []) {
                 return ['envois' => [], 'reponses' => []];

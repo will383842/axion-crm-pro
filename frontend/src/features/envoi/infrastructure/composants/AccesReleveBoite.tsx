@@ -5,7 +5,7 @@
  */
 import { useState, type FormEvent } from 'react';
 import { isAxiosError } from 'axios';
-import { Button } from '@/components/ui';
+import { Button, Modal } from '@/components/ui';
 import { api } from '@/lib/api';
 import { BOUTON_TACTILE, ChampChoix, ChampTexte, MessageErreur, MessageSucces } from './Formulaire';
 
@@ -21,7 +21,7 @@ function message(erreur: unknown): string {
   return 'L’accès n’a pas pu être enregistré. Réessayez dans un instant.';
 }
 
-export function AccesReleveBoite({ boiteId }: { boiteId: string }) {
+function Formulaire({ boiteId, fermer }: { boiteId: string; fermer: () => void }) {
   const [hote, setHote] = useState<(typeof HOTES_IMAP)[number]>(HOTES_IMAP[0]);
   const [identifiant, setIdentifiant] = useState('');
   const [secret, setSecret] = useState('');
@@ -47,21 +47,31 @@ export function AccesReleveBoite({ boiteId }: { boiteId: string }) {
   };
 
   return (
-    <section aria-label="Accès de relève" className="mt-6 rounded-xl bg-white p-4 ring-1 ring-slate-200">
-      <h2 className="text-sm font-semibold text-slate-900">Accès de relève (IMAP)</h2>
-      <p className="mb-3 text-xs text-slate-600">Sert à lire les réponses de cette boîte. Le mot de passe s’enregistre sans jamais être relu ni affiché.</p>
-      <form className="space-y-3" onSubmit={(e) => { void envoyer(e); }} autoComplete="off">
-        <ChampChoix label="Serveur de relève" value={hote} onChange={(e) => setHote(e.target.value as (typeof HOTES_IMAP)[number])}>
-          {HOTES_IMAP.map((h) => <option key={h} value={h}>{h}</option>)}
-        </ChampChoix>
-        <ChampTexte label="Identifiant de relève" type="email" value={identifiant} onChange={(e) => setIdentifiant(e.target.value)} autoComplete="off" />
-        <ChampTexte label="Mot de passe de relève" type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="new-password" />
-        {pose && !erreur ? <MessageSucces>{MESSAGE_ACCES_POSE}</MessageSucces> : null}
-        {erreur ? <MessageErreur>{erreur}</MessageErreur> : null}
-        <div className="flex justify-end">
-          <Button type="submit" variant="primary" className={BOUTON_TACTILE} loading={occupe} disabled={identifiant.trim() === '' || secret === ''}>Enregistrer l’accès</Button>
-        </div>
-      </form>
-    </section>
+    <form className="space-y-3" onSubmit={(e) => { void envoyer(e); }} autoComplete="off">
+      <ChampChoix label="Serveur de relève" value={hote} onChange={(e) => setHote(e.target.value as (typeof HOTES_IMAP)[number])}>
+        {HOTES_IMAP.map((h) => <option key={h} value={h}>{h}</option>)}
+      </ChampChoix>
+      <ChampTexte label="Identifiant de relève" type="email" value={identifiant} onChange={(e) => setIdentifiant(e.target.value)} autoComplete="off" />
+      <ChampTexte label="Mot de passe de relève" type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="new-password" />
+      {pose && !erreur ? <MessageSucces>{MESSAGE_ACCES_POSE}</MessageSucces> : null}
+      {erreur ? <MessageErreur>{erreur}</MessageErreur> : null}
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="secondary" className={BOUTON_TACTILE} onClick={fermer}>Fermer</Button>
+        <Button type="submit" variant="primary" className={BOUTON_TACTILE} loading={occupe} disabled={identifiant.trim() === '' || secret === ''}>Enregistrer l’accès</Button>
+      </div>
+    </form>
+  );
+}
+
+/** Bouton seul tant que le modal est fermé : la fiche n'affiche aucun champ de secret au repos. */
+export function AccesReleveBoite({ boiteId }: { boiteId: string }) {
+  const [ouvert, setOuvert] = useState(false);
+  return (
+    <div className="mt-6">
+      <Button variant="secondary" className={BOUTON_TACTILE} onClick={() => setOuvert(true)}>Saisir l’accès de relève</Button>
+      <Modal open={ouvert} onClose={() => setOuvert(false)} title="Accès de relève" description="Sert à lire les réponses de cette boîte. Le secret s’enregistre sans jamais être relu ni affiché.">
+        {ouvert ? <Formulaire boiteId={boiteId} fermer={() => setOuvert(false)} /> : null}
+      </Modal>
+    </div>
   );
 }

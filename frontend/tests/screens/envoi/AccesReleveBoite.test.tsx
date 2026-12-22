@@ -26,6 +26,7 @@ async function monter(permissions: string[], statut = 200) {
 }
 
 async function remplir(u: ReturnType<typeof userEvent.setup>) {
+  await u.click(await screen.findByRole('button', { name: 'Saisir l’accès de relève' }));
   await u.type(await screen.findByLabelText('Identifiant de relève'), 'releve@boites.example.test');
   await u.type(screen.getByLabelText('Mot de passe de relève'), SECRET);
 }
@@ -36,10 +37,11 @@ describe('AccesReleveBoite', () => {
   it('propriétaire : champ mot de passe vide, envoi PUT, secret vidé puis jamais réaffiché', async () => {
     const u = userEvent.setup();
     const corps = await monter(['users.manage', 'workspaces.manage']);
-    const champ = await screen.findByLabelText('Mot de passe de relève');
-    expect(champ).toHaveAttribute('type', 'password');
-    expect(champ).toHaveValue('');
+    expect(await screen.findByRole('button', { name: 'Saisir l’accès de relève' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Mot de passe de relève')).toBeNull();
     await remplir(u);
+    const champ = screen.getByLabelText('Mot de passe de relève');
+    expect(champ).toHaveAttribute('type', 'password');
     await u.click(screen.getByRole('button', { name: 'Enregistrer l’accès' }));
     expect(await screen.findByText(/Accès de relève enregistré/)).toBeInTheDocument();
     expect(corps).toEqual([{ hote: 'imap.gmail.com', port: 993, identifiant: 'releve@boites.example.test', secret: SECRET }]);
@@ -60,11 +62,13 @@ describe('AccesReleveBoite', () => {
 
   it('sans la permission workspaces.manage : aucun formulaire', async () => {
     await monter(['users.manage']);
-    expect(screen.queryByLabelText('Mot de passe de relève')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Saisir l’accès de relève' })).toBeNull();
   });
 
   it('bouton grisé tant que l’identifiant ou le mot de passe manque', async () => {
+    const u = userEvent.setup();
     await monter(['users.manage', 'workspaces.manage']);
+    await u.click(await screen.findByRole('button', { name: 'Saisir l’accès de relève' }));
     expect(await screen.findByRole('button', { name: 'Enregistrer l’accès' })).toBeDisabled();
   });
 });

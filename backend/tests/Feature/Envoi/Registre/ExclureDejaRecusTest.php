@@ -4,6 +4,7 @@ use App\Crm\Emails\Dns\ResolveurDns;
 use App\Envoi\Campagnes\ConstructionSequence;
 use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\MaterialisationCampagne;
+use App\Envoi\Campagnes\MaterialisationRefusee;
 use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Creation\ServiceMessagesTypes;
 use App\Envoi\Depot\DepotSocle;
@@ -77,11 +78,11 @@ function edrDepart(string $ws, string $email, string $empreinteMessage, string $
         'motif_abandon' => $issue === 'abandonne' ? 'test' : null]);
 }
 
-function edrMaterialiser(array $p): object
+function edrMaterialiser(array $p, int $tailleLot = MaterialisationCampagne::TAILLE_LOT): object
 {
     app()->instance(ResolveurDns::class, new ResolveurDnsSimule([]));
     MaterialisationCampagne::$niveauTolere = DB::transactionLevel();
-    $service = new MaterialisationCampagne(app(DepotCampagnes::class), new SelectionDestinataires, app(ConstructionSequence::class), app(DepotSocle::class));
+    $service = new MaterialisationCampagne(app(DepotCampagnes::class), new SelectionDestinataires, app(ConstructionSequence::class), app(DepotSocle::class), $tailleLot);
 
     return $service->materialiser($p['ws'], $p['id'], edrLundi());
 }
@@ -140,4 +141,63 @@ test('dupliquer : l\'option décochée est mémorisée dans la copie ; cochée (
         ->and($saisie(['nom' => 'B', 'exclure_deja_recus' => true]))->toBe(['objet' => 'Bonjour'])
         ->and($saisie(['nom' => 'C', 'exclure_deja_recus' => false]))->toBe(['objet' => 'Bonjour', 'exclure_deja_recus' => false]);
     $this->actingAs($u)->postJson("/api/v1/envoi/campagnes/{$source}/dupliquer", ['nom' => 'D', 'exclure_deja_recus' => 'oui'])->assertStatus(422);
+});
+
+test('contrat de l\'empreinte du message : sha256(« message-type| » + id en minuscules), 64 hexadécimaux, insensible à la casse (à garder alignée sur le futur écrivain du registre)', function () {
+    $id = '0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0';
+    expect(DejaRecus::empreinteMessage($id))->toBe(hash('sha256', 'message-type|' . strtolower($id)))
+        ->and(DejaRecus::empreinteMessage($id))->toMatch('/^[0-9a-f]{64}$/')
+        ->and(DejaRecus::empreinteMessage($id))->toBe(DejaRecus::empreinteMessage(strtolower($id)));
+});
+
+test('« abandonne » n\'a rien reçu : il n\'est pas compté, même pour le même message', function () {
+    config(['envoi.plafond_jour' => 20]);
+    $p = edrProgrammee(EDR_EMAILS);
+    edrDepart($p['ws'], EDR_EMAILS[0], DejaRecus::empreinteMessage($p['message']), 'abandonne');
+    $r = edrMaterialiser($p);
+    expect($r->compteurs)->not->toHaveKey('deja_recu')->and($r->inscrits)->toBe(4);
+});
+
+test('le compteur deja_recu se cumule sur plusieurs lots (lots de 2)', function () {
+    config(['envoi.plafond_jour' => 20]);
+    $p = edrProgrammee(EDR_EMAILS);
+    $meme = DejaRecus::empreinteMessage($p['message']);
+    foreach ([0, 1, 2] as $i) {
+        edrDepart($p['ws'], EDR_EMAILS[$i], $meme);
+    }
+    $r = edrMaterialiser($p, 2);
+    expect($r->compteurs['deja_recu'])->toBe(3)->and($r->compteurs['membres'])->toBe(4)->and($r->compteurs['retenus'])->toBe(1)->and($r->inscrits)->toBe(1);
+});
+
+test('registre illisible : refus réessayable « registre_indisponible », aucune inscription, rien de supprimé', function () {
+    config(['envoi.plafond_jour' => 20]);
+    $p = edrProgrammee(EDR_EMAILS);
+    DB::beginTransaction();   // point de sauvegarde : la requête en échec n'abîme pas la transaction du test
+    $refus = null;
+    try {
+        DB::statement('ALTER TABLE envoi_departs RENAME TO envoi_departs_indispo');
+        edrMaterialiser($p);
+    } catch (MaterialisationRefusee $e) {
+        $refus = $e;
+    } finally {
+        DB::rollBack();   // annule aussi le renommage
+    }
+    expect($refus)->not->toBeNull()->and($refus->motif)->toBe('registre_indisponible')->and($refus->reessayable)->toBeTrue()
+        ->and(DB::table('envoi_inscriptions')->where('workspace_id', $p['ws'])->count())->toBe(0)
+        ->and(DB::table('contacts')->where('workspace_id', $p['ws'])->count())->toBe(4);
+});
+
+test('garder_messages = false avec l\'option cochée : saisie vide, donc aucune exclusion (pas de message à comparer) ; cochée ou non, la copie ne porte pas la clé', function () {
+    $espace = Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'edr-' . Str::random(8), 'name' => 'Espace Edr', 'settings' => ['produits' => ['envoi' => 'actif']]]);
+    $u = User::create(['id' => (string) Str::uuid(), 'email' => 'owner-' . Str::random(6) . '@exemple.test', 'name' => 'Compte Test',
+        'password_hash' => password_hash('MotDePasseDeTest2026!', PASSWORD_BCRYPT, ['cost' => 4]), 'current_workspace_id' => $espace->id, 'first_login_completed_at' => now()]);
+    setPermissionsTeamId($espace->id);
+    $u->assignRole('owner');
+    $source = (string) Str::uuid();
+    DB::table('envoi_campagnes')->insert(['id' => $source, 'workspace_id' => $espace->id, 'nom' => 'Source', 'cible' => json_encode(['type' => 'liste', 'reference' => 'l', 'libelle' => 'L']),
+        'boites' => '{' . Str::uuid() . '}', 'nb_etapes' => 2, 'saisie' => json_encode(['objet' => 'Bonjour']), 'cree_par' => 'responsable']);
+    foreach ([true, false] as $i => $exclure) {
+        $copie = $this->actingAs($u)->postJson("/api/v1/envoi/campagnes/{$source}/dupliquer", ['nom' => 'M' . $i, 'garder_messages' => false, 'exclure_deja_recus' => $exclure])->assertCreated()->json('id');
+        expect(json_decode((string) DB::table('envoi_campagnes')->where('id', $copie)->value('saisie'), true))->toBe([]);
+    }
 });

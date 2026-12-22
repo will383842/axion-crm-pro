@@ -7,7 +7,7 @@ namespace App\Envoi\Campagnes;
  * Jamais de QueryException brute : `erreur_base` garde l'exception d'origine en `getPrevious()`.
  *
  * Motifs : reglage_non_applique, statut_non_materialisable, cible_non_supportee, population_non_ouverte, campagne_introuvable (non réessayables),
- * plafond_nul, horizon_plein, concurrence, lecture_impossible, construction_a_reessayer (réessayables), erreur_base.
+ * plafond_nul, horizon_plein, concurrence, lecture_impossible, construction_a_reessayer, registre_indisponible (lecture du registre des envois impossible) (réessayables), erreur_base.
  * Aucun de ces motifs n'est écrit dans la ligne de matérialisation (la liste fermée de la base ne les connaît pas) : rien n'est écrit.
  */
 final class MaterialisationRefusee extends \RuntimeException

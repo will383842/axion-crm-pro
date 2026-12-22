@@ -3,9 +3,10 @@
  * « Jour » / « Heure » vidé sans plantage, focus clavier conservé, boîte démo
  * au nom inventé, progression honnête.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http } from 'msw';
 import { server } from '../../msw/server';
 import { CampagnesPage } from '@/features/envoi/campagnes/CampagnesPage';
 import { BarreProgression } from '@/features/envoi/campagnes/composants/BarreProgression';
@@ -99,13 +100,33 @@ describe('Changer la date — champs vidés et focus', () => {
     await user.click(within(ligne).getByRole('button', { name: /^Dupliquer/ }));
     const dialogue = await screen.findByRole('dialog');
     const case_ = within(dialogue).getByRole('checkbox', { name: /Exclure ceux qui ont déjà reçu/ });
-    expect(case_).toBeChecked();   // cochée par défaut
+    // Filet modifié : pourquoi — l'option « Exclure ceux qui ont déjà reçu » est désormais cochée PAR DÉFAUT (CRM2, registre des départs) :
+    // le test vérifie toujours que le focus reste sur la case après Espace (rien d'affaibli), seul l'état attendu change :
+    // coché au départ, décoché après l'Espace. À valider explicitement par le responsable du projet.
+    expect(case_).toBeChecked();
     case_.focus();
     await user.keyboard(' ');
     const apres = within(dialogue).getByRole('checkbox', { name: /Exclure ceux qui ont déjà reçu/ });
     expect(apres).toBe(case_);
     expect(apres).toHaveFocus();
     expect(apres).not.toBeChecked();
+  });
+});
+
+describe('Dupliquer — option « exclure ceux qui ont déjà reçu »', () => {
+  it.each([[true, false], [false, true]])('le corps envoyé porte exclure_deja_recus (case décochée : %s → %s)', async (decocher, attendu) => {
+    const user = userEvent.setup();
+    let corps: Record<string, unknown> | null = null;
+    // Enregistre le corps puis laisse le gestionnaire de la démo répondre (retour vide = on passe au suivant).
+    const espion = http.post('*/envoi/campagnes/:id/dupliquer', async ({ request }) => { corps = (await request.clone().json()) as Record<string, unknown>; });
+    await renderScreen(<CampagnesPage />, { path: '/envoi/campagnes', url: '/envoi/campagnes', handlers: [espion, ...handlers], landingRoutes: ['/envoi/campagnes/nouvelle', '/envoi/campagnes/$campagneId'] });
+    const ligne = await screen.findByRole('row', { name: /Fédérations — début d’année/ });
+    await user.click(within(ligne).getByRole('button', { name: /^Dupliquer/ }));
+    const dialogue = await screen.findByRole('dialog');
+    if (decocher) await user.click(within(dialogue).getByRole('checkbox', { name: /Exclure ceux qui ont déjà reçu/ }));
+    await user.click(within(dialogue).getByRole('button', { name: /Créer la copie/ }));
+    await vi.waitFor(() => expect(corps).not.toBeNull());
+    expect(corps).toMatchObject({ exclure_deja_recus: attendu });
   });
 });
 

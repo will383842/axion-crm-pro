@@ -72,7 +72,11 @@ test('le refus est définitif (pas une attente) et ne dépend pas de l\'espace v
         app(GardeDepart::class)->verifier($this->ws->id, GD_PERSONNE, hash('sha256', 'm1'));
         $this->fail('refus attendu');
     } catch (EnvoiRefuse $e) {
-        expect($e->estAttente())->toBeFalse()->and($e->getMessage())->not->toContain(GD_PERSONNE);
+        expect($e->estAttente())->toBeFalse()
+            ->and($e->estOpposition())->toBeFalse()   // un doublon n'est JAMAIS une opposition
+            ->and($e->estDejaRecu())->toBeTrue()
+            ->and($e->getCode())->toBe(EnvoiRefuse::DEJA_RECU)
+            ->and($e->getMessage())->not->toContain(GD_PERSONNE);
     }
     app(GardeDepart::class)->verifier($autre->id, GD_PERSONNE, hash('sha256', 'm1'));   // autre espace : rien reçu
     expect(true)->toBeTrue();
@@ -87,4 +91,19 @@ test('la garde ne lit que le registre : aucune écriture, aucun déchiffrement j
 
     expect(DB::table('envoi_lectures_contenu')->count())->toBe(0)
         ->and(config('envoi.reel_actif'))->toBeFalse();
+});
+
+test('garde fermée : une empreinte vide ou mal formée est refusée, jamais autorisée', function (string $empreinte) {
+    gdParti($this->ws, $this->owner->id, GD_PERSONNE, hash('sha256', 'm1'));
+
+    expect(fn () => app(GardeDepart::class)->verifier($this->ws->id, GD_PERSONNE, $empreinte))->toThrow(EnvoiRefuse::class);
+    try {
+        app(GardeDepart::class)->verifier($this->ws->id, GD_PERSONNE, $empreinte);
+    } catch (EnvoiRefuse $e) {
+        expect($e->estAttente())->toBeFalse()->and($e->estOpposition())->toBeFalse()->and($e->getCode())->toBe(EnvoiRefuse::EMPREINTE_INVALIDE);
+    }
+})->with(['vide' => [''], 'courte' => ['abc123'], 'non hexadécimale' => [str_repeat('z', 64)], 'trop longue' => [str_repeat('a', 65)]]);
+
+test('LectureRegistre::dejaRecu refuse aussi une empreinte invalide (fermé par défaut)', function () {
+    expect(fn () => app(LectureRegistre::class)->dejaRecu($this->ws->id, GD_PERSONNE, ''))->toThrow(EnvoiRefuse::class);
 });

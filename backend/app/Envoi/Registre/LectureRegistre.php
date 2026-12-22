@@ -4,6 +4,7 @@ namespace App\Envoi\Registre;
 
 use App\Envoi\Chiffrement\CleDetruite;
 use App\Envoi\Chiffrement\CoffreClesPersonnes;
+use App\Envoi\Exceptions\EnvoiRefuse;
 use App\Models\User;
 use App\Support\MasquageCoordonnees;
 use App\Support\WorkspaceContext;
@@ -97,9 +98,15 @@ final class LectureRegistre
      * Anti-doublon : cette personne a-t-elle déjà reçu CE message (`empreinte_message` du départ) ? Lecture du registre seule :
      * rien n'est déchiffré ni journalisé. Un contenu masqué (`masque_le`) ou à clé détruite compte comme reçu : le masquage
      * cache le texte, jamais le fait de l'envoi.
+     *
+     * @throws EnvoiRefuse si l'empreinte du message n'est pas 64 caractères hexadécimaux
      */
     public function dejaRecu(string $ws, string $personne, string $empreinteMessage): bool
     {
+        // Fermé par défaut : une empreinte vide ou mal formée ne correspondrait à rien et laisserait partir un doublon.
+        if (preg_match('/\A[0-9a-f]{64}\z/i', $empreinteMessage) !== 1) {
+            throw EnvoiRefuse::empreinteInvalide();
+        }
         $emp = EmpreinteRegistre::calculer($ws, $personne);
 
         return WorkspaceContext::run($ws, fn (): bool => $this->requete($ws)

@@ -13,7 +13,7 @@ final class GardeDepart
 {
     public function __construct(private readonly LectureRegistre $registre) {}
 
-    /** @throws EnvoiRefuse si la personne a déjà reçu ce message */
+    /** @throws EnvoiRefuse si la personne a déjà reçu ce message (DEJA_RECU) ou si l'empreinte est vide/mal formée (EMPREINTE_INVALIDE) */
     public function verifier(string $ws, string $personne, string $empreinteMessage): void
     {
         if ($this->registre->dejaRecu($ws, $personne, $empreinteMessage)) {

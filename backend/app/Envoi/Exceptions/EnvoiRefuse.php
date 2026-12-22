@@ -16,6 +16,12 @@ final class EnvoiRefuse extends RuntimeException
     /** Code d'un refus DÉFINITIF pour opposition (STOP, liste de suppression) : ni attente, ni plafond, jamais de renvoi. */
     public const OPPOSITION = 4203;
 
+    /** Code d'un refus DÉFINITIF pour doublon (la personne a déjà reçu ce message) : ce n'est PAS une opposition. */
+    public const DEJA_RECU = 4204;
+
+    /** Code d'un refus DÉFINITIF : empreinte de message vide ou mal formée (garde fermée par défaut). */
+    public const EMPREINTE_INVALIDE = 4205;
+
     /** Vrai si l'alerte « issue incertaine » a déjà été émise par la passerelle pour ce même incident (réservation périmée). */
     public bool $alerteDejaEmise = false;
 
@@ -71,7 +77,25 @@ final class EnvoiRefuse extends RuntimeException
     /** Refus définitif : la personne a déjà reçu ce message (registre anti-doublon). Ne dit rien de la personne. */
     public static function dejaRecu(): self
     {
-        return new self('Message déjà reçu par la personne : aucun nouvel envoi.', self::OPPOSITION);
+        return new self('Message déjà reçu par la personne : aucun nouvel envoi.', self::DEJA_RECU);
+    }
+
+    /** Vrai pour un doublon (code propre, distinct de l'opposition) : refus définitif, sans attente ni plafond. */
+    public function estDejaRecu(): bool
+    {
+        return $this->getCode() === self::DEJA_RECU;
+    }
+
+    /** Refus définitif : l'empreinte du message n'est pas 64 caractères hexadécimaux, donc le doublon ne peut pas être vérifié. */
+    public static function empreinteInvalide(): self
+    {
+        return new self('Empreinte de message invalide (64 caractères hexadécimaux attendus) : refus.', self::EMPREINTE_INVALIDE);
+    }
+
+    /** Vrai si l'empreinte de message fournie est vide ou mal formée. */
+    public function estEmpreinteInvalide(): bool
+    {
+        return $this->getCode() === self::EMPREINTE_INVALIDE;
     }
 
     public static function cleEmpreinteAbsente(): self

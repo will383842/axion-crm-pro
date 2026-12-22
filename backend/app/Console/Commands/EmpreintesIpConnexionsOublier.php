@@ -14,9 +14,9 @@ use Illuminate\Support\Facades\Log;
  * AUCUNE ligne n'est supprimée : la connexion reste (date, méthode, appareil), seule la clé
  * `empreinte_ip` de `context` passe à `null`. Espace par espace : `business_events` porte une RLS.
  *
- * ⚠️ Le déclencheur « ajout seul » (L8-01) refuse aujourd'hui toute modification de `context` : tant
- * qu'il n'a pas d'exception pour ce geste, la base refuse. La commande ne le contourne pas : elle
- * échoue bruyamment (journal `critical`, code ≠ 0). Voir CRM2-LOT8-EXPLOITATION.md §2.2.
+ * Le déclencheur « ajout seul » (L8-01) accepte ce seul changement de `context` depuis la migration
+ * 2026_12_22_000750. Si la base refuse quand même, la commande échoue bruyamment (journal `critical`,
+ * code ≠ 0). Voir CRM2-LOT8-EXPLOITATION.md §2.2.
  */
 class EmpreintesIpConnexionsOublier extends Command
 {

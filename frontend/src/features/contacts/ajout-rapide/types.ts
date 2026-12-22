@@ -144,13 +144,44 @@ export const ETAT_ENVOI_LIBELLES: Record<EtatEnvoi, string> = {
   annule: 'Annulé',
 };
 
-export interface EnvoiFiche {
+/** Forme de la démo (phrase toute faite). */
+interface EnvoiRedige {
   id: string;
   message: string;
   etat: EtatEnvoi;
   raison: string;
   le: string | null;
 }
+
+/** Forme du serveur (`App\Crm\Fiche\EnvoisContact`, lot 3 F7). */
+interface EnvoiServeur {
+  inscription_id: string;
+  campagne: string | null;
+  etape: number;
+  etat: EtatEnvoi;
+  date: string;
+  dernier_recours: boolean;
+}
+
+export type EnvoiFiche = EnvoiRedige | EnvoiServeur;
+
+export type EtatProspection = 'efface' | 'ecarte' | 'cliente' | 'demande' | 'repondu' | 'contacte' | 'en_file' | 'a_contacter';
+
+export interface CanalFiche {
+  canal: 'email' | 'appel' | 'sms' | 'lettre' | 'reseau';
+  valeur: string | null;
+  etat: 'ouvert' | 'oppose' | 'inconnu';
+  motifs: string[];
+  ecartable: 'email' | 'telephone' | null;
+}
+
+/** Les raisons de `droit_ecrire` que le serveur envoie en code ; une phrase passe telle quelle. */
+export const RAISON_ECRIRE_LIBELLES: Record<string, string> = {
+  opposition: 'Cette personne s’est opposée.',
+  ecarte: 'Cette personne a été mise à l’écart.',
+  efface: 'Cette personne a été effacée.',
+  verifier_avant_envoi: 'Aucune opposition connue : à vérifier avant tout envoi.',
+};
 
 /** Ce que la fiche ajoute à la chronologie d'une personne (champ `fiche` de la réponse). */
 export interface FicheDetail {
@@ -167,6 +198,11 @@ export interface FicheDetail {
   envois: EnvoiFiche[];
   rappel_le: string | null;
   rappel_note: string | null;
+  /** Lot 3 F7 — absents d'une ancienne API (et de la démo) : les blocs et gestes correspondants ne s'affichent pas. */
+  canaux?: CanalFiche[];
+  ecart?: { le: string; motif: string } | null;
+  efface?: boolean;
+  etat_prospection?: EtatProspection;
 }
 
 export interface CorbeilleLigne {

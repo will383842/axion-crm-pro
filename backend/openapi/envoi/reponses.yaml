@@ -60,6 +60,11 @@ paths:
                     type: object
                     description: Décompte par classe dans la file demandée (indépendant du filtre `classement`).
                     additionalProperties: { type: integer, minimum: 0 }
+        '422':
+          description: "`contact_id` invalide (entier strictement positif attendu)."
+          content:
+            application/json:
+              schema: { $ref: './commun.yaml#/components/schemas/Erreur' }
   /envoi/reponses/{id}:
     get:
       operationId: lireReponse

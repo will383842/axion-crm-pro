@@ -10,7 +10,6 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearch } from '@tanstack/react-router';
-import { useQuery } from '@tanstack/react-query';
 import { Inbox } from 'lucide-react';
 import { EmptyState, KpiCard, PageHeader, QueryErrorState, Skeleton } from '@/components/ui';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
@@ -19,8 +18,7 @@ import { ConfirmationCrm, type ConfirmationGeste } from './composants/Confirmati
 import { DetailReponse } from './composants/DetailReponse';
 import { FiltreClasses } from './composants/FiltreClasses';
 import { ListeReponses } from './composants/ListeReponses';
-import { useClasser, type ListeReponses as DonneesListe } from './composants/requetes';
-import { api } from '@/lib/api';
+import { useClasser, useListeReponses } from './composants/requetes';
 import type { Classement } from './composants/libelles';
 import { CLASSEMENTS_AVEC_TACHE, nomComplet } from './composants/libelles';
 
@@ -37,28 +35,12 @@ function lireContact(valeur: unknown): number | null {
   return typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
-/**
- * La file « à traiter », éventuellement restreinte à un contact. Même clé de cache que `useListeReponses` (préfixe
- * `envoi/reponses/liste`) : les gestes qui la rafraîchissent la rafraîchissent aussi. Sans contact, la requête est celle d'avant.
- */
-function useListeDuContact(classement: Classement | '', contactId: number | null) {
-  return useQuery({
-    queryKey: ['envoi', 'reponses', 'liste', 'a_traiter', '', classement, contactId],
-    queryFn: async () => {
-      const { data } = await api.get<DonneesListe>('/envoi/reponses', {
-        params: { file: 'a_traiter', par_page: 100, ...(classement !== '' ? { classement } : {}), ...(contactId !== null ? { contact_id: contactId } : {}) },
-      });
-      return data;
-    },
-  });
-}
-
 export function ReponsesPage() {
   const produit = useProduitCourant();
   const recherche: Record<string, unknown> = useSearch({ strict: false });
   const contactId = lireContact(recherche['contact_id']);
   const [classe, setClasse] = useState<Classement | ''>('');
-  const liste = useListeDuContact(classe, contactId);
+  const liste = useListeReponses('a_traiter', '', classe, contactId);
   const classer = useClasser();
   const [choix, setChoix] = useState<string | null>(null);
   const [stopOuvert, setStopOuvert] = useState(false);
@@ -120,7 +102,7 @@ export function ReponsesPage() {
       <OngletsReponses />
       {contactId !== null ? (
         <p role="status" className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-sky-50 px-3 py-2 text-sm text-sky-900">
-          <span>Affichage filtré sur un contact.</span>
+          <span>Affichage filtré sur un contact : seuls ses retours « à traiter » (un seul contact, pas toute la personne s’il figure dans plusieurs entreprises).</span>
           <Link to="/envoi/reponses" search={{}} className="font-medium underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-produit">
             Tout voir
           </Link>

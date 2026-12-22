@@ -81,7 +81,8 @@ export function CampagnesPage() {
       <OngletsCampagnes />
 
       {requete.isPending ? (
-        <div role="status" aria-busy="true" aria-label="Chargement des campagnes" className="mt-4 space-y-2">
+        <div role="status" aria-busy="true" aria-label="Chargement des campagnes…" className="mt-4 space-y-2">
+          <p className="text-sm text-slate-600">Chargement des campagnes…</p>
           <Skeleton className="h-24 w-full" />
           <Skeleton className="h-12 w-full" />
           <Skeleton className="h-12 w-full" />
@@ -89,19 +90,22 @@ export function CampagnesPage() {
         </div>
       ) : requete.isError ? (
         <div className="mt-4">
+          <p role="alert" className="mb-2 text-sm font-medium text-red-700">
+            Erreur : les campagnes n’ont pas pu être chargées.
+          </p>
           <QueryErrorState error={requete.error} contexte="la liste des campagnes" onRetry={() => void requete.refetch()} />
         </div>
       ) : aucune ? (
         <div className="mt-4">
-          <EmptyState title="Aucune campagne pour l’instant" description="Pour créer votre première campagne, utilisez le bouton « Nouvelle campagne » en haut de la page." />
+          <EmptyState title="Aucune campagne pour l’instant" description="Aucune campagne. Créez la première." />
         </div>
       ) : (
         <>
-          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div data-testid="tuiles-campagnes" className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <KpiCard
               label="En cours"
               value={tuiles.enCours.length}
-              sublabel={tuiles.enCours.length > 0 ? `${nombre(tuiles.envoyes)} / ${nombre(tuiles.total)} envoyés` : 'Aucun envoi en cours'}
+              sublabel={tuiles.enCours.length > 0 ? `${nombre(tuiles.envoyes)} / ${nombre(tuiles.total)}` : 'Aucun envoi en cours'}
             />
             <KpiCard
               label="Programmées"
@@ -112,7 +116,7 @@ export function CampagnesPage() {
             <KpiCard
               label="Réponses (30 j)"
               value={nombre(tuiles.reponses)}
-              sublabel={`${nombre(tuiles.interessees)} intéressées · campagnes des 30 derniers jours`}
+              sublabel={`${nombre(tuiles.interessees)} ${tuiles.interessees > 1 ? 'intéressés' : 'intéressé'}`}
             />
           </div>
 

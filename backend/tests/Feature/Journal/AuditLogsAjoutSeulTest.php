@@ -55,6 +55,22 @@ test('UPDATE et DELETE sont refusés directement sur une partition existante', f
         ->and(alRefuse(fn () => DB::statement("DELETE FROM {$partition} WHERE id = ?", [$id])))->toBeTrue();
 });
 
+test('TRUNCATE est refusé directement sur une partition existante', function () {
+    $partition = alPartitionDe($id = alLigne());
+    expect(alRefuse(fn () => DB::statement("TRUNCATE {$partition}")))->toBeTrue()
+        ->and(DB::table('audit_logs')->where('id', $id)->count())->toBe(1);
+});
+
+test('TRUNCATE est refusé sur une partition créée APRÈS la migration, une fois db:partman-maintenir passé', function () {
+    DB::statement("CREATE TABLE audit_logs_zz_trunc PARTITION OF audit_logs FOR VALUES FROM ('2041-01-01') TO ('2041-02-01')");
+    $id = (int) DB::table('audit_logs')->insertGetId([
+        'event_type' => 'al.trunc', 'current_hash' => 'x', 'prev_hash' => str_repeat('0', 64), 'created_at' => '2041-01-15 10:00:00+00',
+    ]);
+    expect(Artisan::call('db:partman-maintenir'))->toBe(0)
+        ->and(alRefuse(fn () => DB::statement('TRUNCATE audit_logs_zz_trunc')))->toBeTrue()
+        ->and(DB::table('audit_logs')->where('id', $id)->count())->toBe(1);
+});
+
 test('une partition créée APRÈS la migration hérite de la garde (création + db:partman-maintenir)', function () {
     DB::statement("CREATE TABLE audit_logs_zz_apres PARTITION OF audit_logs FOR VALUES FROM ('2040-01-01') TO ('2040-02-01')");
     $id = (int) DB::table('audit_logs')->insertGetId([
@@ -68,7 +84,8 @@ test('une partition créée APRÈS la migration hérite de la garde (création +
     $sansGarde = DB::select(<<<'SQL'
         SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
         WHERE i.inhparent = 'public.audit_logs'::regclass
-          AND NOT EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = c.oid AND t.tgname = 'audit_logs_ajout_seul' AND NOT t.tgisinternal)
+          AND (NOT EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = c.oid AND t.tgname = 'audit_logs_ajout_seul' AND NOT t.tgisinternal)
+           OR NOT EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = c.oid AND t.tgname = 'audit_logs_pas_de_truncate' AND NOT t.tgisinternal))
     SQL);
     expect($sansGarde)->toBe([]);
 });

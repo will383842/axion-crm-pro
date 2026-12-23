@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\Auth\CodeEmailController;
 use App\Http\Controllers\Api\Auth\MagicLinkController;
 use App\Http\Controllers\Api\Auth\PasswordChangeController;
 use App\Http\Controllers\Api\Auth\PasswordResetController;
+use App\Http\Controllers\Api\Auth\SessionsController;
 use App\Http\Controllers\Api\Auth\TwoFactorController;
 use App\Http\Controllers\Api\CollecteAssistanceController;
 use App\Http\Controllers\Api\CollecteController;
@@ -102,6 +103,7 @@ Route::prefix('v1')->group(function () {
     Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:login');
     Route::post('/auth/logout', [AuthController::class, 'logout'])->middleware('auth:sanctum');
     Route::get('/auth/me', [AuthController::class, 'me'])->middleware('auth:sanctum');
+    Route::post('/auth/sessions/fermer-toutes', [SessionsController::class, 'fermerToutes'])->middleware('auth:sanctum');
     Route::post('/auth/onboarding/complete', [AuthController::class, 'completeOnboardingTour'])->middleware('auth:sanctum');
     Route::post('/auth/2fa/verify', [TwoFactorController::class, 'verify'])->middleware('throttle:login');
     Route::post('/auth/code-email/verifier', [CodeEmailController::class, 'verifier'])->middleware(['auth:sanctum', 'throttle:login']);
@@ -234,6 +236,8 @@ Route::prefix('v1')->group(function () {
         Route::put('/users/{user}', [UsersController::class, 'update'])
             ->middleware('permission:users.manage');
         Route::delete('/users/{user}', [UsersController::class, 'destroy'])
+            ->middleware('permission:users.manage');
+        Route::post('/users/{user}/sessions/fermer', [SessionsController::class, 'fermerTiers'])
             ->middleware('permission:users.manage');
 
         // V2-05b — secteurs : les filtres lisent les actifs (tout compte connecté) ; l'écran de

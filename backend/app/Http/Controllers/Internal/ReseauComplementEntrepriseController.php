@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Internal;
 
+use App\Crm\Ingest\EcartsReseauApporteur;
 use App\Crm\Ingest\ReseauComplementIngest;
 use App\Http\Controllers\Controller;
 use App\Support\Partners\IdempotencePartners;
@@ -22,7 +23,7 @@ class ReseauComplementEntrepriseController extends Controller
 {
     public const ROUTE = 'reseau-complement-entreprise';
 
-    public function __construct(private readonly ReseauComplementIngest $ingest) {}
+    public function __construct(private readonly ReseauComplementIngest $ingest, private readonly EcartsReseauApporteur $ecarts) {}
 
     public function __invoke(Request $request): JsonResponse
     {
@@ -78,6 +79,8 @@ class ReseauComplementEntrepriseController extends Controller
         $statut = WorkspaceContext::run($reseau, fn () => DB::table('reseau_apporteurs')
             ->where('workspace_id', $reseau)->where('reference_externe', $d['apporteur_ref'])->value('statut'));
         if ($statut === null) {
+            $this->ecarts->noter($reseau, EcartsReseauApporteur::FICHE_INTROUVABLE, (string) $d['apporteur_ref'], 'reference');
+
             return response()->json(['erreur' => 'apporteur_inconnu'], 422);
         }
         if ($statut !== 'actif') { // terminé, suspendu, en attente : refus, rien n'est écrit

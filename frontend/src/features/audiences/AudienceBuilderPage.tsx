@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { api, messageApiLisible } from '@/lib/api';
 import { SegmentContactsCarte } from './SegmentContactsCarte';
+import { ApporteursSegmentCarte } from './apporteurs/ApporteursSegmentCarte';
 import {
   JOIGNABILITES,
   NATURES,
@@ -854,6 +855,8 @@ export function AudienceBuilderPage() {
 
       {/* V2-14 — segment de contacts (commerciaux collectés) avec choix du canal. */}
       <SegmentContactsCarte />
+      {/* V2-14b — segment d'apporteurs, critères du registre. */}
+      <ApporteursSegmentCarte />
     </div>
   );
 }

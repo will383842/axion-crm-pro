@@ -457,7 +457,9 @@ test('B10-016-PORTEE PLAFOND — les lectures DB::table aveugles a deleted_at n 
         // 20 -> 21 : L8-11, APRÈS examen : le verrou anti-production et la reprise doivent voir la corbeille.
         // 21 -> 22 : L8-07, APRÈS examen : `rgpd:empreintes-ip-connexions` parcourt tous les espaces et DOIT voir ceux
         // à la corbeille : sinon leurs empreintes d'IP ne seraient jamais effacées au bout de 12 mois.
-        'workspaces' => 22,
+        // 22 -> 23 : #1045, APRÈS examen : `DepotSanteDb::serveursActifs` DOIT voir les espaces à la corbeille :
+        // un serveur d'envoi resté actif doit rester surveillé. Le total (121) ne bouge pas.
+        'workspaces' => 23,
     ];
 
     $tables = b10pTablesAEffacementDoux();

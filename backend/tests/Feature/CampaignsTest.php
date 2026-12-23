@@ -6,6 +6,7 @@ use App\Models\ScrapingCampaign;
 use App\Models\User;
 use App\Models\Workspace;
 use Database\Seeders\PermissionsAndRolesSeeder;
+use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Queue;
@@ -249,6 +250,62 @@ test('start — prise au même instant par le planificateur → 422 invalid_stat
         ScrapingCampaign::flushEventListeners();
     }
 })->with(['scheduled', 'draft']);
+
+/** La mise en file échoue ; `$avant` est joué juste avant l'échec. */
+function campagneFileEnPanne(?Closure $avant = null): void
+{
+    $file = Mockery::mock(Dispatcher::class);
+    $file->shouldReceive('dispatch')->once()->andReturnUsing(static function () use ($avant): void {
+        $avant?->__invoke();
+        throw new RuntimeException('file injoignable');
+    });
+    app()->instance(Dispatcher::class, $file);
+}
+
+test('start — mise en file en échec → 503 clair, la collecte retrouve son état précédent', function (string $statut, ?string $debut) {
+    [$u, $w] = makeCampaignUser();
+    $c = ScrapingCampaign::create([
+        'workspace_id' => $w->id, 'created_by' => $u->id,
+        'name' => 'C', 'status' => $statut, 'scheduled_at' => now()->addDay(), 'started_at' => $debut,
+        'paused_at' => '2026-01-06 10:00:00', 'paused_reason' => 'manual',
+        'sources' => ['insee'], 'zones' => [['type' => 'department', 'code' => '75']],
+    ]);
+    $etat = fn (): array => $c->fresh()->only(['status', 'scheduled_at', 'started_at', 'paused_at', 'paused_reason']);
+    $avant = $etat();
+    campagneFileEnPanne();
+
+    $r = $this->actingAs($u)->postJson("/api/v1/campaigns/{$c->id}/start")
+        ->assertStatus(503)
+        ->assertJsonPath('error', 'mise_en_file_impossible')
+        ->assertJsonPath('status', $statut);
+    expect($etat())->toEqual($avant)
+        ->and($r->json('message'))->toContain('état précédent')->not->toContain('injoignable');
+})->with([
+    'brouillon' => ['draft', null],
+    'programmée' => ['scheduled', null],
+    'déjà datée' => ['draft', '2026-01-05 10:00:00'],
+]);
+
+test('start — mise en file en échec, collecte changée entre-temps → 503, ce changement reste', function (array $changement) {
+    [$u, $w] = makeCampaignUser();
+    $c = ScrapingCampaign::create([
+        'workspace_id' => $w->id, 'created_by' => $u->id,
+        'name' => 'C', 'status' => 'draft',
+        'sources' => ['insee'], 'zones' => [['type' => 'department', 'code' => '75']],
+    ]);
+    campagneFileEnPanne(static fn () => ScrapingCampaign::query()->whereKey($c->id)->update($changement));
+
+    $r = $this->actingAs($u)->postJson("/api/v1/campaigns/{$c->id}/start")
+        ->assertStatus(503)
+        ->assertJsonPath('error', 'mise_en_file_impossible')
+        ->assertJsonPath('status', $changement['status']);
+    expect($c->fresh()->only(array_keys($changement)))->toEqual((new ScrapingCampaign)->forceFill($changement)->only(array_keys($changement)))
+        ->and($r->json('message'))->toContain('modifiée entre-temps');
+})->with([
+    'annulée' => [['status' => 'cancelled']],
+    'en pause' => [['status' => 'paused', 'paused_reason' => 'manual']],
+    'relancée' => [['status' => 'running', 'started_at' => '2026-01-05 10:00:00']],
+]);
 
 test('start — completed → 422 invalid_state', function () {
     [$u, $w] = makeCampaignUser();

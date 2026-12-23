@@ -8,9 +8,11 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from .file_disque import FilePleine, alerter, sante
 from .relais import EvenementRefuse
 
 TAILLE_MAX = 1 << 20
+TYPES_KUMO = ("Reception", "Delivery", "Bounce", "TransientFailure", "Expiration")  # les 5 du hook Lua
 ENTETE_SECRET = "X-Axion-Relais-Secret"  # secret Lua -> relais (distinct du secret relais -> passerelle)
 CONNEXIONS_MAX = 32  # connexions simultanees : au-dela, 503 immediat (Kumo reessaie)
 DELAI_MAX = 10  # secondes : un client lent ou muet ne bloque jamais le relais
@@ -65,6 +67,16 @@ class PuitsHttp:
             raise IOError("passerelle indisponible") from e
 
 
+def _controler(rec):
+    """Forme attendue d'un enregistrement Kumo. Le motif du refus ne reprend jamais son contenu."""
+    if not isinstance(rec, dict) or rec.get("type") not in TYPES_KUMO:
+        alerter("loghook_type_inconnu", "enregistrement refuse (400)")
+        raise ValueError("type inconnu")
+    if not all(isinstance(rec.get(k) or {}, dict) for k in ("meta", "response")):
+        alerter("loghook_forme_invalide", "enregistrement refuse (400)")
+        raise ValueError("forme invalide")
+
+
 class _Serveur(ThreadingHTTPServer):
     """Un fil par connexion (un client lent ne bloque pas les autres), au plus `max_connexions` a la fois."""
     daemon_threads = True
@@ -83,6 +95,9 @@ class _Serveur(ThreadingHTTPServer):
             return
         super().process_request(request, client_address)
 
+    def handle_error(self, request, client_address):
+        alerter("loghook_erreur_connexion")  # pas de trace : elle pourrait porter du contenu
+
     def process_request_thread(self, request, client_address):
         try:
             super().process_request_thread(request, client_address)
@@ -90,14 +105,27 @@ class _Serveur(ThreadingHTTPServer):
             self._places.release()
 
 
-def creer(relais, secret, port=0, max_connexions=CONNEXIONS_MAX):
-    """Ecouteur local. `secret` obligatoire (>= 32 caracteres) : sans lui, le relais ne demarre pas."""
+def creer(relais, secret, port=0, max_connexions=CONNEXIONS_MAX, file=None, taille_max=TAILLE_MAX):
+    """Ecouteur local. `secret` obligatoire (>= 32 caracteres) : sans lui, le relais ne demarre pas.
+    Avec `file` (service) : ecriture sur disque puis 200 ; sans : transmission synchrone (tests K7)."""
     if not _secret_valide(secret):
         raise ValueError("secret Lua -> relais absent ou trop court (32 caracteres minimum)")
     attendu = secret.encode()
 
     class H(BaseHTTPRequestHandler):
         timeout = DELAI_MAX
+
+        def do_GET(self):
+            """Sonde de sante : compteurs seulement. 503 = a regarder."""
+            if self.path != "/sante" or file is None:
+                return self._rep(404)
+            ok, etat = sante(relais, file)
+            corps = json.dumps(dict(etat, statut="ok" if ok else "degrade")).encode()
+            self.send_response(200 if ok else 503)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(corps)))
+            self.end_headers()
+            self.wfile.write(corps)
 
         def do_POST(self):
             # Controle AVANT toute lecture du corps : un autre processus local ne forge ni rebond ni reception.
@@ -106,9 +134,18 @@ def creer(relais, secret, port=0, max_connexions=CONNEXIONS_MAX):
                 return self._rep(403)
             try:
                 n = int(self.headers.get("Content-Length", "0"))
-                if not 0 < n <= TAILLE_MAX:
+                if not 0 < n <= taille_max:
+                    if n > taille_max:
+                        alerter("loghook_charge_trop_grosse", "%d octets refuses (400)" % n)
                     return self._rep(400)  # jamais 413 : Kumo le rejouerait sans fin (451)
-                relais.traiter(json.loads(self.rfile.read(n)))
+                rec = json.loads(self.rfile.read(n))
+                if file is None:
+                    relais.traiter(rec)
+                else:
+                    _controler(rec)
+                    red = relais.preparer(rec)
+                    if red is not None:
+                        file.deposer(red)
             except (ValueError, TypeError, AttributeError):
                 return self._rep(400)
             except IOError:

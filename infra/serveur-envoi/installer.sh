@@ -14,7 +14,7 @@ SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CIBLE=/opt/axion-envoi
 VALEURS="${AXION_VALEURS:-/etc/axion-envoi/valeurs.env}"
 REEL=0; for a in "$@"; do [[ "$a" == "--oui" ]] && REEL=1; done   # n'importe quel ordre des drapeaux
-# Log hook K7 : DESACTIVE par defaut (aucun relais en service, K7-D5). Jamais active sans ce drapeau explicite.
+# Log hook K7 : DESACTIVE par defaut. Active (hook ET service du relais) seulement par ce drapeau explicite.
 LOGHOOK=0; for a in "$@"; do [[ "$a" == "--avec-loghook" ]] && LOGHOOK=1; done
 agir() { echo "+ $*"; if [[ $REEL == 1 ]]; then "$@"; fi; }
 # shellcheck source=lib/rendu.sh
@@ -29,6 +29,12 @@ for v in IP_ENVOI IP_GESTION IP_CRM_PROD IP_RESOLVEUR IP_TUNNEL IP_TUNNEL_ADMIN 
   [[ -n "${!v:-}" ]] || { echo "valeur manquante : $v" >&2; exit 1; }
 done
 valider_valeurs   # forme de CHAQUE valeur ; set -e arrete tout si une seule est fautive
+# Relais : les secrets sont poses a la main AVANT (loghook/INSTALLATION.md), sinon rien n'est modifie.
+if [[ $REEL == 1 && $LOGHOOK == 1 ]]; then
+  for f in /etc/axion-loghook/relais.secret /etc/axion-loghook/passerelle.secret /etc/axion-envoi/loghook/relais.secret; do
+    [[ -s $f ]] || { echo "secret absent : $f (voir loghook/INSTALLATION.md)" >&2; exit 1; }
+  done
+fi
 
 tmpd="$(umask 077; mktemp -d)"; trap 'rm -r -- "${tmpd:?}"' EXIT
 
@@ -111,7 +117,16 @@ if [[ $REEL == 1 ]]; then
   install -m 0600 "$tmpd/wg0.conf" /etc/wireguard/wg0.conf
   install -m 0644 "$tmpd/nftables.conf" /etc/nftables.conf
   install -m 0644 "$SRC/kumomta-envoi.service" /etc/systemd/system/kumomta-envoi.service
+  # Relais du log hook (K7-D5) : demarre AVANT le redemarrage de KumoMTA.
+  if [[ $LOGHOOK == 1 ]]; then
+    id -u axion-loghook >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin axion-loghook
+    install -d -m 0755 "$CIBLE/loghook" "$CIBLE/loghook/axion_loghook" "$CIBLE/loghook/rebonds"
+    install -m 0644 "$SRC"/loghook/axion_loghook/*.py "$CIBLE/loghook/axion_loghook/"
+    install -m 0644 "$SRC"/loghook/rebonds/*.toml "$CIBLE/loghook/rebonds/"
+    install -m 0644 "$SRC/axion-loghook.service" /etc/systemd/system/axion-loghook.service
+  fi
   systemctl daemon-reload
+  if [[ $LOGHOOK == 1 ]]; then systemctl enable axion-loghook.service; systemctl restart axion-loghook.service; fi
   # NB : le jeu de regles nftables.conf commence par `flush ruleset` (voir RUNBOOK).
   systemctl enable --now wg-quick@wg0.service nftables.service
   # Relance : wg0.conf change -> reload (sans couper le tunnel) ; pare-feu recharge.

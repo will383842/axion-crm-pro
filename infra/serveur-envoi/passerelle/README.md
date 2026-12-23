@@ -34,6 +34,7 @@ Les `donnees` des événements peuvent contenir des adresses e-mail (données de
 ## Garde-fous locaux (lot 1 bis) — à déployer AVANT `ENVOI_REEL_ACTIF`
 `/etc/axion-envoi/passerelle/limites.json` (modèle : `limites.example.json`), `root:root 0644`, monté en **lecture seule** ; le CRM n'a aucune route pour l'écrire. Absent, invalide ou modifiable par le groupe ou les autres : **503** `limites_indisponibles`.
 - **422** `from_interdit` (domaine From/Return-Path hors liste, suspendu ou interdit) ou `lien_interdit` (lien ou image hors `hotes_liens`, partie illisible). `hotes_liens` doit contenir l'hôte de désinscription de chaque domaine.
+- Le HTML est lu par un analyseur HTML5 (`masterminds/html5`, extensions PHP `dom` et `iconv`). **Refusés d'office** : balisage bancal, `<script>`, `<svg>`, `<math>`, `<noscript>`, `<template>`, `<iframe>`, `<?…?>`, CDATA, échappement CSS et `image-set`. Les gabarits du CRM doivent donc être bien formés.
 - **429** `plafond` : jour (civil, Europe/Paris) et heure par espace, jour par domaine expéditeur, jour global. Pose une **pause** (`pause_abus`) que la reprise du CRM ne lève pas : `php bin/lever-pause-abus.php <uuid-espace>` sur le serveur, après avoir relevé le plafond.
 - **429** `debit` : simple freinage à la minute (tous espaces), sans pause.
 - Monter un palier = éditer `limites.json` (et `version`, visible dans `GET /v1/sante`). Les plafonds du serveur restent supérieurs ou égaux à ceux du CRM.

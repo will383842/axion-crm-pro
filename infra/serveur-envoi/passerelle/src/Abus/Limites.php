@@ -48,6 +48,7 @@ final class Limites
             }
         }
 
+        /** @var array{version:int,domaines_from:list<string>,hotes_liens:list<string>,domaines_interdits:list<string>,domaines_suspendus:list<string>,plafonds:array{jour:int,heure:int,domaine_jour:int,global_jour:int},debit_minute:int} $d */
         return $d;
     }
 

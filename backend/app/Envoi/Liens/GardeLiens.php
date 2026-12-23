@@ -54,7 +54,7 @@ final class GardeLiens
             return;
         }
         if ($contenu !== [] || $morts !== []) {
-            // Rien à corriger quand seul l'hôte est muet : on réessaie bientôt, sans alerter la campagne.
+            // Rien à corriger quand seul l'hôte est muet : on réessaie bientôt.
             throw new RefusContenu([...$contenu, ...$morts], $contenu === [], $aSuivre, $etat['en_panne'], $etat['sans_passage'], $muets);
         }
         Log::warning('envoi.liens_en_attente', ['workspace_id' => $ws, 'inscription_id' => $ins->id, 'hotes' => $etat['a_verifier']]);

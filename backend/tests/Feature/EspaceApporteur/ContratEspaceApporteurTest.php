@@ -7,6 +7,7 @@
 use App\Crm\EspaceApporteur\Annuaire;
 use App\Crm\EspaceApporteur\DemandeRecherche;
 use App\Crm\EspaceApporteur\NomsDePersonnes;
+use App\Support\EspaceApporteur\VoisinsDepartements;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -68,7 +69,7 @@ test('V4-04 — tous les exemples du contrat passent leur schéma', function () 
     $exemples = v404Contrat()->exemples;
     expect($exemples)->not->toBeEmpty();
     foreach ($exemples as $e) {
-        expect(v404Ecarts($e->definition, $e->corps))->toBe([], $e->nom);
+        expect(v404Ecarts($e->definition, $e->corps))->toBe([], $e->titre);
     }
     expect(array_unique(array_column($exemples, 'definition')))->toEqualCanonicalizing(array_values(array_diff(array_keys(get_object_vars(v404Contrat()->{'$defs'})), ['entreprise'])));
 });
@@ -80,8 +81,8 @@ test('V4-04 — chaque demande d’exemple est acceptée par l’API, et sa vrai
         }
         $geste = str_replace('_demande', '', $e->definition);
         $r = v404Appeler($geste, $e->corps);
-        expect($r->status())->toBe(200, $e->nom)
-            ->and(v404Ecarts($geste . '_reponse', json_decode((string) $r->getContent())))->toBe([], $e->nom);
+        expect($r->status())->toBe(200, $e->titre)
+            ->and(v404Ecarts($geste . '_reponse', json_decode((string) $r->getContent())))->toBe([], $e->titre);
     }
 });
 
@@ -133,6 +134,14 @@ test('V4-04 — les bornes du contrat sont celles du code', function () {
         ->and($d->recherche_demande->properties->page->maximum)->toBe(DemandeRecherche::PAGE_MAX)
         ->and($d->recherche_reponse->properties->par_page->const)->toBe(Annuaire::PAR_PAGE)
         ->and($d->recherche_reponse->properties->total_borne->maximum)->toBe(Annuaire::TOTAL_MAX);
+});
+
+test('V4-04 — le contrat admet exactement les départements que l’API connaît', function () {
+    $d = v404Contrat()->{'$defs'}->recherche_demande->properties;
+    $essais = [...array_map(fn (int $n): string => sprintf('%02d', $n), range(0, 99)), '2A', '2B', '2C', '2a', ...array_map('strval', range(960, 999))];
+    foreach ([$d->departement_reference->pattern, $d->filtres->properties->departements->items->pattern] as $motif) {
+        expect(array_values(array_filter($essais, fn (string $c): bool => preg_match('/' . $motif . '/D', $c) === 1)))->toEqualCanonicalizing(VoisinsDepartements::codes());
+    }
 });
 
 test('V4-04 — une dénomination masquée passe le schéma, et son libellé est celui du contrat', function () {

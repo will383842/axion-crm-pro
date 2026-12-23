@@ -25,6 +25,14 @@ final class DebitEspace
 
     private const CLE = 'canal-espace:debit-annuaire';
 
+    /** Un entier écrit en chiffres seulement (« 20000abc » n'en est pas un) ; toute autre valeur vaut 0, donc tout est refusé. */
+    private static function plafondJour(): int
+    {
+        $plafond = config('crm.espace_apporteur.plafond_jour');
+
+        return (is_int($plafond) || is_string($plafond)) && preg_match('/^[0-9]{1,9}$/D', trim((string) $plafond)) === 1 ? (int) trim((string) $plafond) : 0;
+    }
+
     /**
      * @param  Closure(Carbon): int  $dejaServis  appels déjà admis depuis cet instant, d'après le journal
      * @return int 0 si l'appel passe, sinon le nombre de secondes à attendre (au moins 1)
@@ -55,7 +63,7 @@ final class DebitEspace
             }
             $jour = self::CLE . ':' . Carbon::now('UTC')->format('Ymd');
             $appels = (int) ($magasin->get($jour) ?? $dejaServis(Carbon::now('UTC')->startOfDay()));
-            if ($appels >= (int) config('crm.espace_apporteur.plafond_jour')) {
+            if ($appels >= self::plafondJour()) {
                 return max(1, Carbon::now('UTC')->addDay()->startOfDay()->getTimestamp() - Carbon::now('UTC')->getTimestamp());
             }
             $magasin->put($jour, $appels + 1, 172800);

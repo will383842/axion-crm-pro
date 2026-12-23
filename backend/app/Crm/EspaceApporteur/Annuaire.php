@@ -76,9 +76,9 @@ final class Annuaire
     private const COMMUNE = '(CASE WHEN commune_code IS NULL THEN insee ELSE commune_code END)';
 
     private const COLONNES = ['id', 'siren', 'siret', 'denomination', 'enseigne', 'naf', 'naf_rev2', 'sector_main', 'effectif_range',
-        'city', 'city_name', 'department_code', 'email_generic', 'phone', 'website', 'website_method', 'metadata'];
+        'city', 'city_name', 'department_code', 'email_generic', 'phone', 'website', 'website_method', 'linkedin_url', 'signals', 'metadata'];
 
-    public function __construct(private readonly OppositionsEntreprise $oppositions, private readonly NomsDePersonnes $personnes) {}
+    public function __construct(private readonly OppositionsEntreprise $oppositions, private readonly PersonnesDeLaFiche $personnes) {}
 
     /** @return array{version: string, page: int, par_page: int, total_borne: int, avertissement: ?string, entreprises: list<array<string, ?string>>} */
     public function rechercher(string $workspaceId, DemandeRecherche $demande): array
@@ -198,7 +198,7 @@ final class Annuaire
     private function base(string $workspaceId): Builder
     {
         return DB::table('companies')->select(self::COLONNES)->selectRaw(LibellesNaf::sqlLibelleSousClasse() . ' AS naf_libelle')
-            ->selectRaw("signals -> 'contact_channels' AS canaux, signals -> 'legal' -> 'dirigeants' AS dirigeants")
+            ->selectRaw("signals -> 'legal' -> 'dirigeants' AS dirigeants")
             ->where('workspace_id', $workspaceId)->whereRaw(self::PRESENTABLE);
     }
 
@@ -211,11 +211,11 @@ final class Annuaire
      */
     private function presentables(string $workspaceId, array $lignes): array
     {
-        $ecartees = $this->oppositions->ecartees($workspaceId, $lignes);
+        $personnes = $lignes === [] ? [] : $this->personnes->lire($workspaceId, $lignes);
+        $ecartees = $this->oppositions->ecartees($workspaceId, $lignes, $personnes);
         $lignes = array_values(array_filter($lignes, static fn (stdClass $l): bool => ! isset($ecartees[(int) $l->id])));
-        $connus = $this->personnes->connus($workspaceId, $lignes);
         foreach ($lignes as $l) {
-            $noms = $connus[(int) $l->id] ?? [];
+            $noms = NomsDePersonnes::connus($personnes[(int) $l->id] ?? [], $l->dirigeants);
             $l->nom_masque = NomsDePersonnes::contient($l->denomination, $noms);
             $l->enseigne = NomsDePersonnes::contient($l->enseigne, $noms) ? null : $l->enseigne;
             $l->website = NomsDePersonnes::siteContient($l->website, $noms) ? null : $l->website;

@@ -57,7 +57,7 @@
       "properties": {
         "departement_reference": {
           "type": "string",
-          "pattern": "^([0-9]{2}|2[AB]|97[1-46])$",
+          "pattern": "^(0[1-9]|1[0-9]|2[1-9AB]|[3-8][0-9]|9[0-5]|97[1-46])$",
           "description": "Sert au tri « proximite », ne filtre pas."
         },
         "filtres": {
@@ -69,7 +69,7 @@
               "maxItems": 20,
               "items": {
                 "type": "string",
-                "pattern": "^([0-9]{2}|2[AB]|97[1-46])$"
+                "pattern": "^(0[1-9]|1[0-9]|2[1-9AB]|[3-8][0-9]|9[0-5]|97[1-46])$"
               },
               "description": "Départements."
             },
@@ -446,7 +446,7 @@
   },
   "exemples": [
     {
-      "nom": "Recherche par secteur, près de l’Isère",
+      "titre": "Recherche par secteur, près de l’Isère",
       "definition": "recherche_demande",
       "corps": {
         "departement_reference": "38",
@@ -465,7 +465,7 @@
       }
     },
     {
-      "nom": "Recherche par NAF sans point et commune, par nom",
+      "titre": "Recherche par NAF sans point et commune, par nom",
       "definition": "recherche_demande",
       "corps": {
         "filtres": {
@@ -481,7 +481,7 @@
       }
     },
     {
-      "nom": "Recherche par texte et départements",
+      "titre": "Recherche par texte et départements",
       "definition": "recherche_demande",
       "corps": {
         "filtres": {
@@ -494,7 +494,7 @@
       }
     },
     {
-      "nom": "Résultat",
+      "titre": "Résultat",
       "definition": "recherche_reponse",
       "corps": {
         "version": "v1",
@@ -535,7 +535,7 @@
       }
     },
     {
-      "nom": "Recherche trop large",
+      "titre": "Recherche trop large",
       "definition": "recherche_reponse",
       "corps": {
         "version": "v1",
@@ -562,7 +562,7 @@
       }
     },
     {
-      "nom": "Aucun résultat",
+      "titre": "Aucun résultat",
       "definition": "recherche_reponse",
       "corps": {
         "version": "v1",
@@ -574,14 +574,14 @@
       }
     },
     {
-      "nom": "Demande de fiche",
+      "titre": "Demande de fiche",
       "definition": "fiche_demande",
       "corps": {
         "siret": "10000000900017"
       }
     },
     {
-      "nom": "Fiche",
+      "titre": "Fiche",
       "definition": "fiche_reponse",
       "corps": {
         "siren": "100000009",
@@ -601,28 +601,28 @@
       }
     },
     {
-      "nom": "400, champ inconnu",
+      "titre": "400, champ inconnu",
       "definition": "erreur",
       "corps": {
         "erreur": "requete_invalide"
       }
     },
     {
-      "nom": "400, aucun filtre",
+      "titre": "400, aucun filtre",
       "definition": "erreur",
       "corps": {
         "erreur": "filtre_requis"
       }
     },
     {
-      "nom": "429",
+      "titre": "429",
       "definition": "erreur",
       "corps": {
         "erreur": "debit_depasse"
       }
     },
     {
-      "nom": "503",
+      "titre": "503",
       "definition": "erreur",
       "corps": {
         "erreur": "indisponible"

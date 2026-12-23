@@ -10,6 +10,7 @@ use App\Crm\Telephone\NormaliseurTelephone;
 use App\Support\LinkedinSlug;
 use App\Support\ListeSuppression;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 use stdClass;
 
 /**
@@ -19,38 +20,61 @@ use stdClass;
  * toutes les formes que lit `OppositionParCanal` (opt_out, registre en HMAC et en ancien sha256) ; registre des
  * commerciaux collectés (téléphone, adresse).
  *
- * Les coordonnées de `signals.contact_channels` (téléphones, adresses, clés de `details`, sites, LinkedIn) comptent comme
- * celles de la fiche (décision du responsable du projet). LinkedIn : un profil de personne est cherché au registre des
- * profils ; une page d'entreprise n'a pas de registre.
+ * UNE OPPOSITION EST VUE OÙ QUE LA COORDONNÉE SOIT RANGÉE (décision du responsable du projet) : colonnes de la fiche,
+ * `signals.contact_channels` (téléphones, adresses, clés de `details`, sites, LinkedIn), site légal et formulaire de contact,
+ * personnes et médias reliés ({@see PersonnesDeLaFiche}). Tout le reste de `signals` et de `metadata` est fouillé aussi : ce
+ * qui y ressemble à une coordonnée est jugé. LinkedIn : un profil de personne est cherché au registre des profils ; une page
+ * d'entreprise n'a pas de registre. Colonne ou canal ajouté : voir `TableauNomsEtOppositionsTest`.
  *
- * Un téléphone, un site, une adresse ou un LinkedIn RENSEIGNÉ mais ILLISIBLE écarte la fiche : on ne peut pas vérifier son opposition.
+ * Hors texte libre, un téléphone, un site, une adresse ou un LinkedIn RENSEIGNÉ mais ILLISIBLE écarte la fiche : on ne peut pas vérifier son opposition.
  * Toute erreur de lecture remonte : l'appelant répond 503.
  */
 final class OppositionsEntreprise
 {
+    /** Coordonnées jugées par appel aux registres : borne le nombre de paramètres SQL. */
+    private const LOT = 1000;
+
     private const SEPARATEURS = '~[;,|/]|\bou\b|\bet\b|\R~iu';
 
     public function __construct(private readonly StatutOpposition $statuts) {}
 
     /**
-     * @param  list<stdClass>  $lignes  fiches portant id, siren, email_generic, phone, website, canaux (JSON)
+     * @param  list<stdClass>  $lignes  fiches portant id, siren, email_generic, phone, website, linkedin_url, signals et metadata (JSON)
+     * @param  array<int, list<stdClass>>  $personnes  lignes de `PersonnesDeLaFiche`, par fiche
      * @return array<int, true> id => true
      */
-    public function ecartees(string $workspaceId, array $lignes): array
+    public function ecartees(string $workspaceId, array $lignes, array $personnes): array
     {
-        $ecartees = $sujets = $telephones = $profils = [];
+        $ecartees = $sujets = $telephones = $profils = $urls = [];
         $exclues = NePasDemarcher::exclues($workspaceId, array_map(static fn (stdClass $l): string => (string) $l->siren, $lignes));
         foreach ($lignes as $l) {
             $id = (int) $l->id;
-            $canaux = self::canaux($l->canaux);
-            $numeros = $canaux === null ? null : self::reunir(self::telephones(...), [(string) $l->phone, ...$canaux['telephones']]);
-            $adresses = $canaux === null ? null : self::reunir(self::adresses(...), [(string) $l->email_generic, ...$canaux['adresses']]);
-            $hotes = $canaux === null ? null : self::reunir(self::hotes(...), [(string) $l->website, ...$canaux['sites'], ...$canaux['linkedin']]);
-            $siens = $canaux === null ? null : self::reunir(self::profils(...), $canaux['linkedin']);
-            if ($numeros === null || $adresses === null || $hotes === null || $siens === null || isset($exclues[trim((string) $l->siren)])) {
+            $signals = json_decode((string) $l->signals, true);
+            $signals = is_array($signals) ? $signals : [];
+            $canaux = self::canaux($signals['contact_channels'] ?? null);
+            $siennes = $personnes[$id] ?? [];
+            $libres = self::fouiller([$signals, json_decode((string) $l->metadata, true)]);
+            $sites = [(string) $l->website, self::ecrit($signals['legal']['siteweb'] ?? null), self::ecrit($signals['contact_form_url'] ?? null), ...self::colonne($siennes, 'site'), ...($canaux['sites'] ?? [])];
+            $liens = [(string) $l->linkedin_url, ...($canaux['linkedin'] ?? [])];
+            $liensDesPersonnes = self::colonne($siennes, 'linkedin');
+            $numeros = self::reunir(self::telephones(...), [(string) $l->phone, ...self::colonne($siennes, 'phone'), ...($canaux['telephones'] ?? [])]);
+            $adresses = self::reunir(self::adresses(...), [(string) $l->email_generic, ...self::colonne($siennes, 'email'), ...($canaux['adresses'] ?? [])]);
+            $hotes = self::reunir(self::hotes(...), [...$sites, ...$liens]);
+            $siens = self::reunir(self::profils(...), [...$liens, ...$liensDesPersonnes]);
+            if ($canaux === null || $numeros === null || $adresses === null || $hotes === null || $siens === null || isset($exclues[trim((string) $l->siren)])) {
                 $ecartees[$id] = true;
 
                 continue;
+            }
+            // Texte libre, ou profil rangé parmi les sites : jugé s'il se lit, sans écarter la fiche s'il ne se lit pas.
+            array_push($numeros, ...$libres['telephones']);
+            array_push($adresses, ...$libres['adresses']);
+            foreach ([...$libres['urls'], ...$sites] as $url) {
+                array_push($hotes, ...(self::hotes($url) ?? []));
+                array_push($siens, ...(stripos($url, 'linkedin.') === false ? [] : self::profils($url) ?? []));
+            }
+            foreach (array_filter([...$sites, ...$liens, ...$liensDesPersonnes, ...$libres['urls']]) as $url) {
+                $urls[hash('sha256', self::rogner($url))][] = $id;
             }
             $sujets[$id . '|siren'] = ['email' => null, 'siren' => (string) $l->siren];
             foreach (array_values(array_unique($adresses)) as $i => $adresse) {
@@ -60,31 +84,39 @@ final class OppositionsEntreprise
                 // Le domaine du site, jugé comme un domaine d'adresse (registre « domaine » et ses parents).
                 $sujets[$id . '|s' . $i] = ['email' => 'x@' . $hote, 'siren' => null];
             }
-            foreach ($siens as $profil) {
+            foreach (array_unique($siens) as $profil) {
                 $profils[$profil][] = $id;
             }
             foreach ($numeros as [$brut, $e164]) {
                 $telephones[] = [$id, $brut, $e164];
             }
         }
-        foreach ($this->statuts->pourLignes($workspaceId, $sujets) as $cle => $statut) {
-            if ($statut['opposee']) {
-                $ecartees[(int) explode('|', (string) $cle)[0]] = true;
+        foreach (array_chunk($sujets, self::LOT, true) as $lot) {
+            foreach ($this->statuts->pourLignes($workspaceId, $lot) as $cle => $statut) {
+                if ($statut['opposee']) {
+                    $ecartees[(int) explode('|', (string) $cle)[0]] = true;
+                }
+            }
+            $ecartees += $this->adressesDesCommerciaux($workspaceId, $lot);
+        }
+        foreach (array_chunk(array_map('strval', array_keys($profils)), self::LOT) as $lot) {
+            foreach (array_keys(array_filter($this->statuts->profilsOpposes($workspaceId, $lot))) as $profil) {
+                $ecartees += array_fill_keys($profils[$profil], true);
             }
         }
-
-        $opposes = $profils === [] ? [] : $this->statuts->profilsOpposes($workspaceId, array_map('strval', array_keys($profils)));
-        foreach (array_keys(array_filter($opposes)) as $profil) {
-            $ecartees += array_fill_keys($profils[$profil], true);
+        foreach (array_chunk($telephones, self::LOT) as $lot) {
+            $ecartees += $this->telephonesOpposes($workspaceId, $lot);
+        }
+        foreach (array_chunk($urls, self::LOT, true) as $lot) {
+            $ecartees += $this->chezLesCommerciaux($workspaceId, 'url', $lot);
         }
 
-        return $ecartees + $this->telephonesOpposes($workspaceId, $telephones) + $this->adressesDesCommerciaux($workspaceId, $sujets);
+        return $ecartees;
     }
 
     /** @return array{telephones: list<string>, adresses: list<string>, sites: list<string>, linkedin: list<string>}|null null : forme inattendue, donc oppositions invérifiables */
-    private static function canaux(mixed $json): ?array
+    private static function canaux(mixed $canaux): ?array
     {
-        $canaux = $json === null ? null : json_decode((string) $json, true);
         if ($canaux === null) {
             return ['telephones' => [], 'adresses' => [], 'sites' => [], 'linkedin' => []];
         }
@@ -100,9 +132,61 @@ final class OppositionsEntreprise
             }
         }
         array_push($lus['adresses'], ...array_keys($lus['details']));
-        $textes = static fn (array $valeurs): array => array_values(array_map(static fn (mixed $v): string => is_scalar($v) ? (string) $v : ($v === null ? '' : 'illisible'), $valeurs));
+        $textes = static fn (array $valeurs): array => array_values(array_map(self::ecrit(...), $valeurs));
 
         return ['telephones' => $textes($lus['telephones']), 'adresses' => $textes($lus['adresses']), 'sites' => $textes($lus['sites']), 'linkedin' => $textes($lus['linkedin'])];
+    }
+
+    /** Une valeur de JSON, en texte ; une forme inattendue devient une valeur illisible. */
+    private static function ecrit(mixed $v): string
+    {
+        return is_scalar($v) ? (string) $v : ($v === null ? '' : 'illisible');
+    }
+
+    /**
+     * @param  list<stdClass>  $personnes
+     * @return list<string>
+     */
+    private static function colonne(array $personnes, string $colonne): array
+    {
+        return array_values(array_unique(array_map(static fn (stdClass $p): string => (string) $p->{$colonne}, $personnes)));
+    }
+
+    /**
+     * Ce qui ressemble à une coordonnée dans tous les textes et toutes les clés d'un JSON.
+     *
+     * @param  array<mixed>  $json
+     * @return array{telephones: list<array{string, string}>, adresses: list<string>, urls: list<string>}
+     */
+    private static function fouiller(array $json): array
+    {
+        $textes = [];
+        $pile = [$json];
+        while ($pile !== []) {
+            foreach (array_pop($pile) as $cle => $valeur) {
+                $textes[] = (string) $cle;
+                if (is_array($valeur)) {
+                    $pile[] = $valeur;
+                } elseif (is_string($valeur)) {
+                    $textes[] = $valeur;
+                }
+            }
+        }
+        $texte = implode("\n", $textes);
+        $trouver = static fn (string $motif): array => preg_match_all($motif, $texte, $m) === false ? throw new RuntimeException('Annuaire : texte libre illisible.') : array_values(array_unique($m[0]));
+        $urls = $trouver('~(?:https?://|www\.|(?<![\w.-])(?:[a-z]{2,3}\.)?linkedin\.com/)[^\s"<>]+~iu');
+        $adresses = $trouver('~[^\s@<>()\[\]"\':;,|/]{1,64}@[^\s@<>()\[\]"\':;,|/?]{1,250}\.\p{L}[\p{L}\p{N}-]+~u');
+        // Numéro français (dix chiffres exactement : deux numéros qui se suivent restent deux), puis tout numéro en « + ».
+        $numeros = [...$trouver('~(?<!\d)(?:(?:\+|00)\d{2,3}[ .\x{00A0}-]?(?:\(0\))?|0)[ .\x{00A0}-]?[1-9](?:[ ./\x{00A0}-]{0,3}\d){8}(?!\d)~u'), ...$trouver('~\+\d(?:[ .()/\x{00A0}-]{0,3}\d){7,14}(?!\d)~u')];
+        $telephones = [];
+        foreach ($numeros as $numero) {
+            $e164 = NormaliseurTelephone::internationale($numero);
+            if ($e164 !== null) {
+                $telephones[] = [$numero, $e164];
+            }
+        }
+
+        return ['telephones' => $telephones, 'adresses' => $adresses, 'urls' => array_map(static fn (string $u): string => rtrim($u, '.,;:!)]}\''), $urls)];
     }
 
     /**

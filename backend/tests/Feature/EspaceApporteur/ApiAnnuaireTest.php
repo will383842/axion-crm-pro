@@ -641,7 +641,7 @@ test('V4-03 — plafond par jour : au-delà, 429 jusqu’au lendemain', function
 test('V4-03 — plafond par jour mal réglé : tout est refusé', function (mixed $plafond) {
     config(['crm.espace_apporteur.plafond_jour' => $plafond]);
     v403Chercher(['naf' => ['62.01Z']])->assertStatus(429);
-})->with([0, -1, 'beaucoup', null]);
+})->with([0, -1, 'beaucoup', null, '20000abc', '2e4', '20 000', 20000.5, true, '', '99999999999']);
 
 test('V4-03 — aucune réponse n’est mise en cache, aucun en-tête de limite ne trahit un canal ouvert', function () {
     foreach ([v403Chercher(['naf' => ['62.01Z']]), v403Appeler(V403_FICHE, ['siret' => '1']), v403Appeler(V403_FICHE, ['siret' => v403Siret('9999999990001')])] as $r) {

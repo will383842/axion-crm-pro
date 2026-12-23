@@ -2,21 +2,25 @@
 
 namespace App\Crm\EspaceApporteur;
 
-use Illuminate\Database\Query\JoinClause;
-use Illuminate\Support\Facades\DB;
+use App\Services\Legal\MentionsLegalesScraperService;
 use Illuminate\Support\Str;
 use stdClass;
 
 /**
  * V4-03 — une société (EURL, SCI…) peut porter le nom d'une personne. Décision du responsable du projet : ce nom est
- * MASQUÉ quand il contient celui d'une personne connue de la fiche. LECTURE SEULE, par lots.
+ * MASQUÉ quand il contient celui d'une personne connue de la fiche ({@see PersonnesDeLaFiche}, et les dirigeants de
+ * `signals.legal`). LE DOUTE MASQUE. Aucune lecture en base ici.
  *
- * Personnes connues : contacts de la fiche (corbeille comprise), contacts reliés par une affaire, personnes rattachées,
- * dirigeants de `signals.legal`. Nom vide : le champ prénom est lu à sa place. Un prénom connu comme tel ne masque pas seul
- * (décision du responsable du projet).
- * Une boîte de service RECONNUE (« contact », « compta »…) n'est pas une personne ; une boîte non reconnue l'est peut-être.
- * Le doute masque : une partie du nom suffit. De quatre lettres au moins, elle est cherchée partout, même collée à un autre
- * mot ; de deux ou trois lettres, comme mot entier, hors particules. Limite : « LIBAT » n'est pas masqué par « Li ».
+ * Nom SAISI ou reçu : une partie du nom suffit. De quatre lettres au moins, elle est cherchée partout, même collée à un autre
+ * mot ; de deux ou trois lettres, comme mot entier, hors particules. Un prénom connu comme tel ne masque pas seul (décision
+ * du responsable du projet) ; il tient lieu de nom si le nom est vide ou réduit à une initiale.
+ *
+ * Nom FABRIQUÉ depuis une adresse e-mail (mentions légales) : l'ordre prénom / nom est inconnu, donc tout est cherché. Un
+ * bloc (« camillefictivon ») peut coller les deux : six lettres communes, ou un mot de la société (deux lettres au moins)
+ * contenu dans le bloc, suffisent ; et s'il est seul, quatre lettres communes à l'un de ses bouts. Seule une boîte dont le nom ENTIER est un mot-clé de
+ * service (« contact », « compta »…) n'est pas une personne.
+ *
+ * Limites : « LIBAT » n'est pas masqué par « Li » ; un prénom et un nom inversés à la saisie ne se voient que si le nom est en capitales.
  */
 final class NomsDePersonnes
 {
@@ -26,34 +30,53 @@ final class NomsDePersonnes
     private const PARTICULES = ['de', 'du', 'la', 'le', 'el', 'al', 'di', 'da', 'do', 'et', 'en', 'ou', 'st', 'te',
         'des', 'del', 'den', 'der', 'dos', 'von', 'van', 'ter', 'ten', 'les', 'las', 'los', 'ben', 'bin', 'ibn', 'ste', 'della', 'dello', 'degli', 'delle', 'dalla'];
 
+    /** Mots d'une société ou d'une adresse web qui ne disent rien d'une personne : ignorés quand on les cherche DANS un bloc. */
+    private const SANS_PERSONNE = ['sci', 'sas', 'sarl', 'sasu', 'eurl', 'snc', 'scp', 'scm', 'sca', 'sa', 'gie', 'ets', 'cie', 'www', 'http', 'https', 'com', 'net', 'org', 'fr', 'eu', 'html', 'php'];
+
+    private const ORIGINE_FABRIQUEE = 'mentions-legales';
+
     /**
-     * @param  list<stdClass>  $lignes  fiches portant id et dirigeants (JSON)
-     * @return array<int, list<string>> id => noms connus
+     * @param  list<stdClass>  $personnes  lignes de `PersonnesDeLaFiche`
+     * @param  mixed  $dirigeants  `signals.legal.dirigeants`, en JSON
+     * @return list<array{string, bool}> [nom, fabriqué depuis une adresse]
      */
-    public function connus(string $workspaceId, array $lignes): array
+    public static function connus(array $personnes, mixed $dirigeants): array
     {
         $noms = [];
-        foreach ($lignes as $l) {
-            $dirigeants = json_decode((string) $l->dirigeants, true);
-            foreach (is_array($dirigeants) ? $dirigeants : [] as $d) {
-                $noms[(int) $l->id][] = is_array($d) ? self::nom($d['first_name'] ?? $d['prenom'] ?? null, implode(' ', array_filter([$d['last_name'] ?? null, $d['nom'] ?? null], is_string(...)))) : (is_string($d) ? $d : '');
-            }
+        $dirigeants = json_decode((string) $dirigeants, true);
+        foreach (is_array($dirigeants) ? $dirigeants : [] as $d) {
+            $noms[] = [is_array($d) ? self::nom($d['first_name'] ?? $d['prenom'] ?? null, implode(' ', array_filter([$d['last_name'] ?? null, $d['nom'] ?? null], is_string(...)))) : (is_string($d) ? $d : ''), false];
         }
-        $ids = array_map(static fn (stdClass $l): int => (int) $l->id, $lignes);
-        $sansBoitesDeService = "NOT (COALESCE(c.metadata ->> 'kind', '') = 'service' AND COALESCE(c.role, 'Service') <> 'Service')";
-        $lectures = [
-            DB::table('contacts as c')->whereIn('c.company_id', $ids)->whereRaw($sansBoitesDeService)->select(['c.company_id']),
-            DB::table('deals as d')->join('contacts as c', static fn (JoinClause $j) => $j->on('c.id', '=', 'd.primary_contact_id')->on('c.workspace_id', '=', 'd.workspace_id'))
-                ->whereIn('d.company_id', $ids)->whereRaw($sansBoitesDeService)->select(['d.company_id']),
-            DB::table('personnes as c')->whereIn('c.company_id', $ids)->select(['c.company_id']),
-        ];
-        foreach ($lectures as $lecture) {
-            foreach ($lecture->where('c.workspace_id', $workspaceId)->addSelect(['c.first_name', 'c.last_name'])->distinct()->get() as $p) {
-                $noms[(int) $p->company_id][] = self::nom($p->first_name, $p->last_name);
+        foreach ($personnes as $p) {
+            $fabrique = $p->origine === self::ORIGINE_FABRIQUEE || in_array($p->nature, ['service', 'person'], true);
+            if (! $fabrique || $p->nature === 'dirigeant') {
+                $noms[] = [self::nom($p->prenom, $p->nom), false];
+            } elseif (! self::boiteDeService($p)) {
+                $noms[] = [$p->prenom . ' ' . $p->nom, true];
+            }
+            // Le dirigeant a pu être reconnu à son seul prénom : l'adresse porte alors le nom d'un autre.
+            $local = $fabrique ? (string) strstr(mb_strtolower((string) $p->email), '@', true) : '';
+            if ($local !== '' && ! in_array($local, self::motsDeService(), true)) {
+                $noms[] = [$p->nature === 'dirigeant' && mb_strlen((string) $p->prenom) >= 3 ? str_replace(mb_strtolower((string) $p->prenom), ' ', $local) : $local, true];
             }
         }
 
         return $noms;
+    }
+
+    /** Une boîte que le classement n'a pas su ranger (rôle « Service ») reste un doute. */
+    private static function boiteDeService(stdClass $p): bool
+    {
+        return $p->nature === 'service' && ($p->role ?? 'Service') !== 'Service' && trim((string) $p->prenom) === ''
+            && in_array(mb_strtolower(trim((string) $p->nom)), self::motsDeService(), true);
+    }
+
+    /** @return list<string> */
+    private static function motsDeService(): array
+    {
+        static $mots = null;
+
+        return $mots ??= array_merge(...array_values(MentionsLegalesScraperService::SERVICE_ROLE_MAP));
     }
 
     /** Le nom ; à défaut le champ prénom. Le prénom répété en tête ou en fin du champ nom est retiré : seul, il ne masque pas. */
@@ -61,8 +84,9 @@ final class NomsDePersonnes
     {
         $prenom = is_string($prenom) ? trim($prenom) : '';
         $nom = is_string($nom) ? trim($nom) : '';
-        if (self::mots($nom) === '') {
-            return $prenom;
+        $capitales = static fn (string $t): bool => preg_match('/^\P{L}*\p{Lu}[\P{L}\p{Lu}]*\p{Lu}\P{L}*$/u', $t) === 1;
+        if (preg_match('/[a-z]{2}/', self::mots($nom)) !== 1 || ($capitales($prenom) && ! $capitales($nom))) {
+            return trim($prenom . ' ' . $nom);
         }
         $motif = preg_quote($prenom, '/');
 
@@ -72,7 +96,7 @@ final class NomsDePersonnes
     /**
      * Le site tel qu'on le lit : octets codés et domaine accentué décodés, sinon un nom y passerait sous une autre écriture.
      *
-     * @param  list<string>  $noms
+     * @param  list<array{string, bool}>  $noms
      */
     public static function siteContient(?string $site, array $noms): bool
     {
@@ -85,12 +109,12 @@ final class NomsDePersonnes
         return self::contient($site, $noms) || self::contient($lisible, $noms);
     }
 
-    /** @param  list<string>  $noms */
+    /** @param  list<array{string, bool}>  $noms */
     public static function contient(?string $texte, array $noms): bool
     {
         $texte = self::mots((string) $texte);
         $colle = str_replace(' ', '', $texte);
-        foreach ($texte === '' ? [] : $noms as $nom) {
+        foreach ($texte === '' ? [] : $noms as [$nom, $fabrique]) {
             $nom = self::mots($nom);
             if ($nom === '') {
                 continue;
@@ -98,9 +122,16 @@ final class NomsDePersonnes
             if (str_contains(" {$texte} ", " {$nom} ")) {
                 return true;
             }
-            foreach ([str_replace(' ', '', $nom), ...explode(' ', $nom)] as $partie) {
+            $parties = explode(' ', $nom);
+            foreach ([str_replace(' ', '', $nom), ...$parties] as $partie) {
                 $trouvee = strlen($partie) >= 4 ? str_contains($colle, $partie) : strlen($partie) >= 2 && str_contains(" {$texte} ", " {$partie} ");
                 if ($trouvee && ! in_array($partie, self::PARTICULES, true)) {
+                    return true;
+                }
+            }
+            $blocs = $fabrique ? array_diff($parties, self::motsDeService()) : [];
+            foreach ($blocs as $bloc) {
+                if (self::blocCommun($bloc, count($blocs) === 1, $texte, $colle)) {
                     return true;
                 }
             }
@@ -109,9 +140,29 @@ final class NomsDePersonnes
         return false;
     }
 
-    /** Minuscules sans accents ; tout le reste sépare les mots. */
+    /** Un bloc tiré d'une adresse (« camillefictivon », « jxu ») et une société ont-ils un nom en commun ? */
+    private static function blocCommun(string $bloc, bool $seul, string $texte, string $colle): bool
+    {
+        if ($seul && strlen($bloc) >= 4 && (str_contains($colle, substr($bloc, 0, 4)) || str_contains($colle, substr($bloc, -4)))) {
+            return true;
+        }
+        for ($i = 0; $i + 6 <= strlen($bloc); $i++) {
+            if (str_contains($colle, substr($bloc, $i, 6))) {
+                return true;
+            }
+        }
+        foreach (array_diff(explode(' ', $texte), self::PARTICULES, self::SANS_PERSONNE) as $mot) {
+            if (strlen($mot) >= 2 && str_contains($bloc, $mot)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Minuscules sans accents ; tout le reste, chiffres compris, sépare les mots. */
     private static function mots(string $texte): string
     {
-        return trim((string) preg_replace('/[^a-z0-9]+/', ' ', strtolower(Str::ascii($texte))));
+        return trim((string) preg_replace('/[^a-z]+/', ' ', strtolower(Str::ascii($texte))));
     }
 }

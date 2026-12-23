@@ -62,6 +62,9 @@ final class ReglagesSite
 
     public const DELAI_MS_MAX = 600000;
 
+    /** Refus d'une plage que le planificateur (un départ par heure, à l'heure pile) ne servirait jamais. */
+    public const PLAGE_SANS_HEURE_PILE = 'cette plage ne contient aucune heure pile : les passages partent à l\'heure pile (09:00, 10:00…), ce site ne serait jamais lu. Exemple accepté : 09:00-10:00';
+
     /** Décision citée dans l'audit et le journal quand le réglage change. */
     public const DECISIONS = ['clic_autorise' => 'D2', 'respect_robots' => 'D1'];
 
@@ -226,7 +229,11 @@ final class ReglagesSite
                 'plafond_passage' => is_int($v) && $v >= 1 && $v <= 20000 ? null : 'entier entre 1 et 20000',
                 'delai_ms' => is_int($v) && $v >= 1000 && $v <= self::DELAI_MS_MAX ? null : 'entre 1000 et ' . self::DELAI_MS_MAX . ' ms',
                 'concurrence' => is_int($v) && $v >= 1 && $v <= 2 ? null : '1 ou 2',
-                'plage_horaire' => self::plageValide($v) ? null : 'plage HH:MM-HH:MM, début avant fin',
+                'plage_horaire' => match (true) {
+                    ! self::plageValide($v) => 'plage HH:MM-HH:MM, début avant fin',
+                    ! self::contientHeurePile((string) $v) => self::PLAGE_SANS_HEURE_PILE,
+                    default => null,
+                },
                 'jours' => self::joursValides($v) ? null : 'de 1 à 7 jours, chacun entre 1 et 7',
                 'cgu_lues_le' => $v === null || self::dateValide($v) ? null : 'date AAAA-MM-JJ, ou vide',
                 default => 'réglage inconnu ou non modifiable',
@@ -297,6 +304,14 @@ final class ReglagesSite
         return is_string($v)
             && preg_match('/^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/D', $v) === 1
             && strcmp(substr($v, 0, 5), substr($v, 6, 5)) < 0;
+    }
+
+    /** La plage (valide, HH:MM-HH:MM, fin exclue) contient-elle au moins une heure pile ? */
+    public static function contientHeurePile(string $plage): bool
+    {
+        [$debut, $fin] = array_map(static fn (string $h): int => (int) substr($h, 0, 2) * 60 + (int) substr($h, 3, 2), explode('-', $plage) + [1 => '']);
+
+        return (int) ceil($debut / 60) * 60 < $fin;
     }
 
     private static function joursValides(mixed $v): bool

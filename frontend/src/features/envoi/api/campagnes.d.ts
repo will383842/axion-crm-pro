@@ -156,6 +156,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/envoi/campagnes/{id}/liens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Messages retenus par le contrôle des liens et autorisations passées (lecture seule)
+         * @description Effectifs par message de la séquence et par ensemble d'hôtes, sans nommer personne. `hotes` est l'ensemble exact à renvoyer à
+         *     `forcer-liens`. `peut_autoriser` : la personne connectée est propriétaire ET opérateur de la plateforme. En mode `avertir`,
+         *     le contrôle des liens signale sans retenir, sauf un hôte suspendu (liste noire) ou un lien de désinscription injoignable. Une autorisation est sans effet tant que l'hôte n'est pas autorisé sur le serveur d'envoi (limites.json).
+         */
+        get: operations["lireLiensCampagne"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/envoi/campagnes/{id}/pause": {
         parameters: {
             query?: never;
@@ -231,6 +253,15 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AutorisationLiens: {
+            /** @description Faux si la campagne a été réécrite depuis, ou si son auteur n'est plus opérateur. */
+            en_vigueur: boolean;
+            hotes: string[];
+            id: number;
+            le: components["schemas"]["Horodatage"];
+            motif: string;
+            par: string;
+        };
         /**
          * @description Campagne telle que le suivi la montre (R09). Par rapport à `CampagneResume` : `ab_objet` est retiré (pas de test A/B)
          *     et `etapes` va de 1 à 3. Au palier 0, `envoi_ferme` est vrai : « en_cours » n'existe pas, l'écran dit
@@ -324,6 +355,41 @@ export interface components {
          * @example cmp-01
          */
         Identifiant: string;
+        LiensCampagne: {
+            /** @description La plus récente d'abord, 100 au plus. */
+            autorisations: components["schemas"]["AutorisationLiens"][];
+            maintenant: components["schemas"]["Horodatage"];
+            /**
+             * @description Mode RÉEL : toujours `bloquer` quand l'envoi réel est actif.
+             * @enum {string}
+             */
+            mode: "avertir" | "bloquer";
+            peut_autoriser: boolean;
+            retenus: components["schemas"]["LiensRetenus"][];
+            /** @description Un lien vers ce domaine reste refusé, même autorisé. */
+            site_principal: string;
+            total_retenus: number;
+        };
+        LiensRetenus: {
+            autorisable: boolean;
+            /** @description Une autorisation en vigueur couvre exactement ces hôtes. */
+            autorise: boolean;
+            etape: number;
+            hotes: string[];
+            messages: number;
+            motifs: {
+                /**
+                 * @description Codes de `App\Envoi\Liens\MotifLien`, plus `autre`. Les trois derniers avant `autre` tiennent à l'état de l'hôte : rien
+                 *     à corriger ni à autoriser.
+                 * @enum {string}
+                 */
+                code: "premier_message" | "hors_domaine" | "site_principal" | "raccourcisseur" | "traqueur" | "liste_noire" | "illisible" | "variable" | "hote_suspendu" | "lien_injoignable" | "controle_en_attente" | "autre";
+                hote: string | null;
+            }[];
+            prochain_essai_le: components["schemas"]["Horodatage"];
+            raison_refus: ("motif_interdit" | "site_principal" | "hotes_incertains" | "hote_suspendu" | "lien_injoignable" | "controle_en_attente") | null;
+            retenu_depuis: components["schemas"]["Horodatage"];
+        };
         Pagination: {
             page: number;
             pages: number;
@@ -721,6 +787,30 @@ export interface operations {
             409: components["responses"]["Erreur"];
             422: components["responses"]["Erreur"];
             429: components["responses"]["Erreur"];
+        };
+    };
+    lireLiensCampagne: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Identifiant"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description État des liens de la campagne */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiensCampagne"];
+                };
+            };
+            403: components["responses"]["Erreur"];
+            404: components["responses"]["Erreur"];
         };
     };
     mettreCampagneEnPause: {

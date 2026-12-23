@@ -14,6 +14,7 @@ import { gestesPermis } from '@/features/envoi/campagnes/composants/GestesCampag
 import { demoDb } from '../../base';
 import { decalage, FUSEAU_DEMO, maintenant } from '../../horloge';
 import { api, delai, erreur, etatForce, filtrerTexte, lireRecherche, paginer, repondreEtatForce } from '../../outils';
+import { handlersLiens } from './liens-campagne';
 
 import type { Campagne, Destinataire, EvenementEnvoi } from '../../donnees/types';
 
@@ -338,6 +339,7 @@ const GESTES_OUVERTS: Record<string, readonly Campagne['statut'][]> = Object.fro
 );
 
 export const handlers: HttpHandler[] = [
+  ...handlersLiens,
   http.get(api('/envoi/campagnes'), async ({ request }) => {
     await delai();
     const forcee = await repondreEtatForce(request, { data: [], meta: paginer([], request).meta, par_statut: {}, maintenant: maintenant().toISOString() });

@@ -64,7 +64,7 @@ use LogicException;
 final class EffacementCoordonneesFiches
 {
     /** Empreinte du nom d'une fiche personne, NON salée : comparée dans la même requête, jamais stockée. */
-    private const CLE_NOM = "encode(digest(normalize_name(coalesce(first_name, '') || '_' || last_name), 'sha256'), 'hex')";
+    public const CLE_NOM = "encode(digest(normalize_name(coalesce(first_name, '') || '_' || last_name), 'sha256'), 'hex')";
 
     /**
      * Prédicat des deux index partiels des canaux. `jsonb_exists` et non
@@ -184,23 +184,31 @@ final class EffacementCoordonneesFiches
                 continue;
             }
 
-            $portable = false;
-            foreach ($variantes as $v) {
-                if (preg_match('/^0[67]\d{8}$/', $v) === 1) {
-                    $portable = true;
-                }
-            }
-            // Le STANDARD d'une organisation : son téléphone, ou un téléphone
-            // de ses canaux (E2) — les deux disent « joindre l'organisation ».
-            $standard = self::existe(self::fichesAuNumero($variantes, $workspaceId))
-                || self::existe(self::fichesAuxCanaux([], $variantes, $workspaceId));
-
-            if ($portable || ! $standard) {
+            if (self::numeroDUnePersonne($telephone, $workspaceId)) {
                 $personnels[] = $telephone;
             }
         }
 
         return $personnels;
+    }
+
+    /** Ce numéro peut-il être celui d'une personne : un portable, ou un numéro qui n'est le standard d'aucune organisation ? */
+    public static function numeroDUnePersonne(string $telephone, ?string $workspaceId = null): bool
+    {
+        $variantes = self::variantes([$telephone]);
+        if ($variantes === []) {
+            return false; // trop court : il viserait n'importe qui
+        }
+        foreach ($variantes as $v) {
+            if (preg_match('/^0[67]\d{8}$/', $v) === 1) {
+                return true;
+            }
+        }
+
+        // Le STANDARD d'une organisation : son téléphone, ou un téléphone
+        // de ses canaux (E2) — les deux disent « joindre l'organisation ».
+        return ! self::existe(self::fichesAuNumero($variantes, $workspaceId))
+            && ! self::existe(self::fichesAuxCanaux([], $variantes, $workspaceId));
     }
 
     /**

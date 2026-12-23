@@ -3,6 +3,7 @@
 namespace App\Crm\Contacts;
 
 use App\Crm\Identite\CleDePersonne;
+use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\StatutOpposition;
 use App\Support\AuditLogger;
 use App\Support\MasquageCoordonnees;
@@ -285,6 +286,7 @@ final class AjoutContact
             }
             throw $e;
         }
+        EcartTelephone::suivreCorrection($workspaceId, $cibleId, $cible, $maj, (string) (auth()->id() ?? 'ajout_contact'));
         AuditLogger::log('contact.ajoute', [
             'workspace_id' => $workspaceId, 'resource_type' => 'contact', 'resource_id' => $cibleId, 'provenance' => $provenance, 'fusion' => true,
         ]);

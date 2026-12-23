@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Scraping\EtapesCollecte;
 use App\Events\ScraperRunCancelled;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Http\Requests\StoreScrapingCampaignRequest;
@@ -30,7 +31,7 @@ use Illuminate\Support\Facades\Schema;
  *  DELETE /campaigns/{id}           → soft delete
  *  POST   /campaigns/{id}/start     → status=running, dispatch LaunchCampaignJob
  *  POST   /campaigns/{id}/pause     → status=paused
- *  POST   /campaigns/{id}/resume    → status=running, dispatch monitor
+ *  POST   /campaigns/{id}/resume    → status=running, dispatch LaunchCampaignJob (zones restantes) ou monitor
  *  POST   /campaigns/{id}/cancel    → status=cancelled, cancel runs en cours
  *  GET    /campaigns/{id}/stats     → live aggregation
  */
@@ -503,14 +504,25 @@ class ScrapingCampaignsController extends ApiController
 
     /**
      * « Démarrer » et « Reprendre ». L'état lu est revérifié par l'écriture (comme `campaigns:start-scheduled`) : changée
-     * entre-temps, la collecte ne part pas deux fois. Un nouveau départ met en file le lancement, avec son jeton ; sinon, le suivi seul.
+     * entre-temps, la collecte ne part pas deux fois. Un nouveau départ met en file le lancement, avec son jeton. Une reprise aussi,
+     * avec le MÊME jeton et sans toucher au curseur, s'il reste des zones à faire partir (jamais parties, ou reportées par la pause) ;
+     * sinon, le suivi seul.
      */
     private function partir(ScrapingCampaign $campaign, string $geste, bool $nouveauDepart): JsonResponse
     {
         $depart = $nouveauDepart ? now() : $campaign->started_at;
-        $prise = ScrapingCampaign::query()->whereKey($campaign->id)
-            ->where('status', $campaign->status)->where('paused_reason', $campaign->paused_reason)
-            ->update(['status' => 'running', 'paused_at' => null, 'paused_reason' => null] + ($nouveauDepart ? ['started_at' => $depart, 'runs_total' => 0] : []));
+        [$prise, $jeton] = DB::transaction(static function () use ($campaign, $nouveauDepart, $depart): array {
+            $prise = ScrapingCampaign::query()->whereKey($campaign->id)
+                ->where('status', $campaign->status)->where('paused_reason', $campaign->paused_reason)->where('paused_at', $campaign->paused_at?->format('Y-m-d H:i:s.uP'))
+                ->update(['status' => 'running', 'paused_at' => null, 'paused_reason' => null] + ($nouveauDepart ? ['started_at' => $depart, 'runs_total' => 0] : []));
+            // La pause qui s'achève ne compte pas dans la durée maximale.
+            if ($prise === 1 && ! $nouveauDepart && $campaign->paused_at !== null) {
+                $pause = max(0, (int) $campaign->paused_at->diffInSeconds(now(), false));
+                ScrapingCampaign::noterSuivi($campaign->id, ['pauses_s' => (int) $campaign->donneeDeSuivi('pauses_s') + $pause]);
+            }
+
+            return [$prise, ScrapingCampaign::jetonEnBase($campaign->id)];
+        });
         if ($prise === 0) {
             $statut = ScrapingCampaign::query()->whereKey($campaign->id)->value('status') ?? $campaign->status;
 
@@ -522,9 +534,11 @@ class ScrapingCampaignsController extends ApiController
         }
 
         try {
-            dispatch(($nouveauDepart
-                ? (new LaunchCampaignJob($campaign->id))->auDepart($campaign->fromDateTime($depart))
-                : new MonitorCampaignProgressJob($campaign->id))->pourEspace((string) $campaign->workspace_id));
+            $espace = (string) $campaign->workspace_id;
+            $lancement = (new LaunchCampaignJob($campaign->id))->pourEspace($espace)->auDepart($jeton);
+            $lancement->relanceLeSuivi = ! $nouveauDepart && $campaign->runs_total >= count(EtapesCollecte::prevues($campaign));
+            $suiviSeul = $lancement->relanceLeSuivi && ! EtapesCollecte::reportees($campaign->id)->exists();
+            dispatch($suiviSeul ? (new MonitorCampaignProgressJob($campaign->id))->devenirLeSuiviActif()->pourEspace($espace) : $lancement);
         } catch (\Throwable $e) {
             return $this->rendreApresEchecDeFile($campaign, $geste, $depart, $nouveauDepart, $e);
         }
@@ -539,10 +553,18 @@ class ScrapingCampaignsController extends ApiController
      */
     private function rendreApresEchecDeFile(ScrapingCampaign $campaign, string $geste, ?\DateTimeInterface $depart, bool $nouveauDepart, \Throwable $e): JsonResponse
     {
-        $rendue = ScrapingCampaign::query()->whereKey($campaign->id)->where('status', 'running')->where('started_at', $depart)
-            ->whereNull('paused_at')->whereNull('paused_reason')
-            ->when($nouveauDepart, static fn ($q) => $q->where('runs_total', 0))
-            ->update($campaign->only(['status', 'paused_at', 'paused_reason']) + ($nouveauDepart ? $campaign->only(['started_at', 'runs_total']) : [])) === 1;
+        $rendue = DB::transaction(static function () use ($campaign, $depart, $nouveauDepart): bool {
+            $rendue = ScrapingCampaign::query()->whereKey($campaign->id)->where('status', 'running')->where('started_at', $depart)
+                ->whereNull('paused_at')->whereNull('paused_reason')
+                ->when($nouveauDepart, static fn ($q) => $q->where('runs_total', 0))
+                ->update($campaign->only(['status', 'paused_at', 'paused_reason']) + ($nouveauDepart ? $campaign->only(['started_at', 'runs_total']) : [])) === 1;
+            if ($rendue && ! $nouveauDepart) {
+                // La pause continue : elle sera comptée à la vraie reprise.
+                ScrapingCampaign::noterSuivi($campaign->id, ['pauses_s' => (int) $campaign->donneeDeSuivi('pauses_s')]);
+            }
+
+            return $rendue;
+        });
         Log::error('Collecte : mise en file impossible.', ['geste' => $geste, 'workspace_id' => (string) $campaign->workspace_id,
             'campaign_id' => $campaign->id, 'exception' => $e::class, 'rendue' => $rendue]);
 

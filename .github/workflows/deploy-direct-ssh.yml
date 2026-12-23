@@ -502,6 +502,51 @@ jobs:
           fi
           echo "::endgroup::"
 
+          echo "::group::cle CRM_OPT_OUT_PHONE_HMAC_KEY (créée sur le serveur si absente ou vide, et sans empreinte en base)"
+          # Sans cette clé, aucun téléphone opposé ne se lit et aucun appel n'est proposé. Une AUTRE clé rendrait muettes les
+          # oppositions déjà inscrites : on n'écrase jamais, et on ne crée que si la base ne porte encore aucune empreinte.
+          # La valeur n'est JAMAIS affichée (ni écho, ni mode trace, ni argument SSH, ni secret GitHub). Rien ici n'arrête le déploiement.
+          if [ -f .env ]; then
+            LIGNE_TEL='^[[:space:]]*(export[[:space:]]+)?CRM_OPT_OUT_PHONE_HMAC_KEY[[:space:]]*='
+            VIDE_TEL="${LIGNE_TEL}[[:space:]]*(\"\"|'')?([[:space:]]+#.*)?[[:space:]]*\$"
+            PLEINES_TEL=$(grep -E "$LIGNE_TEL" .env | grep -Evc "$VIDE_TEL" || true)
+            if [ "$PLEINES_TEL" != 0 ]; then
+              CLE_TEL=$(grep -E "$LIGNE_TEL" .env | grep -Ev "$VIDE_TEL" | tail -n 1 | sed -E "s/${LIGNE_TEL}//; s/[[:space:]]+#.*\$//; s/^[[:space:]]+//; s/[[:space:]]+\$//; s/^\"(.*)\"\$/\\1/; s/^'(.*)'\$/\\1/")
+              if [ "${#CLE_TEL}" -lt 32 ]; then
+                echo "::warning::CRM_OPT_OUT_PHONE_HMAC_KEY : trop courte (32 caractères au moins), rien écrit ; aucun appel ne sera proposé"
+              elif [ "$(grep -E "$LIGNE_TEL" .env | tail -n 1 | grep -Ec "$VIDE_TEL" || true)" != 0 ]; then
+                echo "::warning::CRM_OPT_OUT_PHONE_HMAC_KEY : présente, mais une ligne vide la suit et l'annule, rien écrit"
+              else
+                echo "CRM_OPT_OUT_PHONE_HMAC_KEY : présente"
+              fi
+              unset CLE_TEL
+            else
+              if grep -Eq "$LIGNE_TEL" .env; then echo "CRM_OPT_OUT_PHONE_HMAC_KEY : vide"; else echo "CRM_OPT_OUT_PHONE_HMAC_KEY : absente"; fi
+              # Lecture seule, un nombre et rien d'autre. Un rôle soumis au cloisonnement ne verrait pas tout : il rend une réponse vide, donc un échec.
+              EMPREINTES_TEL=$(timeout 60 docker compose exec -T -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=20000' postgres \
+                psql -X -U axion -d axion_crm -v ON_ERROR_STOP=1 -tAc "SELECT CASE WHEN (SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user) THEN (SELECT count(*) FROM opt_out WHERE phone_hash IS NOT NULL) + (SELECT count(*) FROM envoi_oppositions_registre WHERE portee = 'telephone') END" </dev/null 2>/dev/null || echo "echec")
+              case "$EMPREINTES_TEL" in
+                0)
+                  CLE_TEL=$(openssl rand -hex 32 || true)
+                  if [ "${#CLE_TEL}" -ne 64 ]; then
+                    echo "::warning::CRM_OPT_OUT_PHONE_HMAC_KEY : génération échouée, .env non touché"
+                  else
+                    sed -i --follow-symlinks -E "/${VIDE_TEL}/d" .env
+                    if [ -s .env ] && [ -n "$(tail -c1 .env)" ]; then printf '\n' >> .env; fi
+                    printf 'CRM_OPT_OUT_PHONE_HMAC_KEY=%s\n' "$CLE_TEL" >> .env
+                    echo "CRM_OPT_OUT_PHONE_HMAC_KEY : créée (64 caractères hexadécimaux)"
+                  fi
+                  unset CLE_TEL
+                  ;;
+                ''|*[!0-9]*) echo "::warning::CRM_OPT_OUT_PHONE_HMAC_KEY : empreintes de téléphone illisibles en base, rien créé ; aucun appel ne sera proposé" ;;
+                *) echo "::warning::CRM_OPT_OUT_PHONE_HMAC_KEY : ${EMPREINTES_TEL} empreinte(s) de téléphone déjà en base, rien créé : remettre la clé d'origine" ;;
+              esac
+            fi
+          else
+            echo "CRM_OPT_OUT_PHONE_HMAC_KEY : .env absent, rien fait"
+          fi
+          echo "::endgroup::"
+
           echo "::group::docker compose build + up"
           # Best effort : les services construits localement n'ont pas d'image à
           # tirer, un échec de pull ne doit pas arrêter le déploiement.

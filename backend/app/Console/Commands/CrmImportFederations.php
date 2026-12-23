@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Crm\Collecte\JournaliseLaCommande;
+use App\Crm\Contacts\MetadonneesContact;
 use App\Crm\Doublons\FusionFiches;
 use App\Crm\Federations\EtiquettesFederation;
 use App\Crm\Referentiels\Classement;
@@ -789,22 +790,16 @@ class CrmImportFederations extends Command
                 continue;
             }
             $contact = DB::table('contacts')->where('company_id', $companyId)->where('email', $p['email'])
-                ->whereNull('deleted_at')->first(['id', 'metadata']);
+                ->whereNull('deleted_at')->first(['id']);
             if ($contact === null) {
                 continue;
             }
-            $meta = json_decode(is_string($contact->metadata) ? $contact->metadata : '{}', true);
-            $meta = is_array($meta) ? $meta : [];
-            $nouveau = array_merge($meta, [
+            // Ces clés seulement : le reste du contenu, dont une opposition arrivée entre-temps, n'est jamais réécrit.
+            MetadonneesContact::poser((int) $contact->id, [
                 'email_type' => 'nominatif',
                 'domaine_verifie' => $p['email_verifie_le'] !== null,
                 'domaine_verifie_le' => $p['email_verifie_le'],
             ]);
-            if ($nouveau !== $meta) {
-                DB::table('contacts')->where('id', $contact->id)->update([
-                    'metadata' => json_encode($nouveau, JSON_THROW_ON_ERROR),
-                ]);
-            }
         }
     }
 

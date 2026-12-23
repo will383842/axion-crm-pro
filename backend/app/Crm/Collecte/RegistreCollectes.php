@@ -55,7 +55,9 @@ final class RegistreCollectes
             'executeur' => self::EXECUTEUR_LARAVEL,
             'commandes' => [
                 'crm:entreprises:chercher-site-prouve',
+                'crm:entreprises:chercher-site-sans-site',
                 'crm:entreprises:email-site-verifie',
+                'crm:entreprises:telephone-site-verifie',
                 'crm:entreprises:verifier-sites',
                 'prospection:find-websites',
             ],

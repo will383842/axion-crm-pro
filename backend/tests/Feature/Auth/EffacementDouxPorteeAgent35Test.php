@@ -591,14 +591,15 @@ test('B10-016-PORTEE COLONNES MORTES — deux tables recoivent un deleted_at par
     // retour de `opposer()`, paramètres de `erase()`). Mêmes gestes, aucune
     // suppression nouvelle : seules les lignes ont bougé.
     // V4-15 (2026-12-23) : 116 -> 117, un `use` ajouté au-dessus. Même geste.
+    // V4-15, numéro partagé (2026-12-23) : 117 -> 119, 249 -> 251 et 140/162 -> 142/164 (deux `use`, un commentaire). Mêmes gestes.
     expect($sites)->toBe([
         'app/Console/Commands/ImportMediaMerge.php:197',
-        'app/Crm/Presse/LienJournalisteContact.php:117',
+        'app/Crm/Presse/LienJournalisteContact.php:119',
         'app/Crm/Rgpd/MiseAEcart.php:59',
         'app/Crm/Rgpd/MiseAEcart.php:80',
-        'app/Crm/Rgpd/SiteGdprService.php:248',
-        'app/Services/Rgpd/GdprErasureService.php:140',
-        'app/Services/Rgpd/GdprErasureService.php:162',
+        'app/Crm/Rgpd/SiteGdprService.php:251',
+        'app/Services/Rgpd/GdprErasureService.php:142',
+        'app/Services/Rgpd/GdprErasureService.php:164',
     ]);
 });
 

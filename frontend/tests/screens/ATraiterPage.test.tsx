@@ -112,6 +112,23 @@ describe('À traiter — compteur illisible et titres', () => {
   });
 });
 
+describe('À traiter — compteurs réservés au propriétaire', () => {
+  // Le serveur rend `null` pour ces deux compteurs à tout autre rôle : ce n'est pas une panne de lecture.
+  const RESERVES = { doublons: 0, a_rattacher: 0, propositions: null, demandes_rgpd: null };
+
+  it('NON PROPRIÉTAIRE : « Rien à traiter », sans alerte de compteur illisible', async () => {
+    await monter({ handlers: [getJson('/crm/a-traiter/compteurs', RESERVES), getJson('/auth/me', VIEWER)] });
+    expect(await screen.findByText('Rien à traiter pour le moment.')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(/pastille du menu est partielle/)).toBeNull();
+  });
+
+  it('NON PROPRIÉTAIRE : un compteur de SES files en échec reste signalé', async () => {
+    await monter({ handlers: [getJson('/crm/a-traiter/compteurs', { ...RESERVES, doublons: null }), getJson('/auth/me', VIEWER)] });
+    expect(await screen.findByRole('alert')).toHaveTextContent('la pastille du menu est partielle');
+  });
+});
+
 describe('À traiter — les onglets', () => {
   it('l’adresse choisit l’onglet ; une valeur inconnue retombe sur « Doublons »', async () => {
     expect(ongletDeLAdresse('arbitrage')).toBe('arbitrage');

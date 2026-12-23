@@ -30,6 +30,10 @@ describe('doitReessayer', () => {
     expect(doitReessayer(0, reponse(403))).toBe(false);
   });
 
+  it('404 (fiche introuvable) : jamais de nouvel essai, l’écran le dit tout de suite', () => {
+    expect(doitReessayer(0, reponse(404))).toBe(false);
+  });
+
   it('500 : nouvel essai, deux fois au plus', () => {
     expect(doitReessayer(0, reponse(500))).toBe(true);
     expect(doitReessayer(1, reponse(500))).toBe(true);

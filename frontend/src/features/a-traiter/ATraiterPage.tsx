@@ -57,7 +57,8 @@ export function ATraiterPage() {
 
   const total = lus?.a_traiter;
   // Un compteur illisible (`null`) ne vaut pas 0 : le total est alors partiel, et « Rien à traiter » serait faux.
-  const illisibles = lus === undefined ? [] : CLES_ONGLETS_A_TRAITER.filter((c) => lus[c] === null);
+  // « Propositions » et « Effacements » : le serveur rend `null` à tout autre rôle que propriétaire. Ce n'est pas une panne.
+  const illisibles = lus === undefined ? [] : CLES_ONGLETS_A_TRAITER.filter((c) => lus[c] === null && (owner.estOwner || (c !== 'propositions' && c !== 'demandes_rgpd')));
   const partiel = illisibles.length > 0;
   let resume: string;
   if (!consoleOuverte) resume = 'Les chiffres ne sont pas affichés tant que la console n’est pas ouverte.';

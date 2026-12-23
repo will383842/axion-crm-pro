@@ -35,6 +35,8 @@ class SessionsController extends ApiController
     /** Les connexions d'un compte de l'espace (`users.manage`, posée sur la route). */
     public function connexions(Request $r, User $user): JsonResponse
     {
+        $this->refuserHorsEspace($user, 'current_workspace_id');
+
         return $this->historique($r, (string) $user->getKey(), $this->espaceDuMembre($user));
     }
 

@@ -14,7 +14,8 @@ use stdClass;
  * numériques, types fermés en base) : « comparer puis écrire » avec l'empreinte de ce que l'écran a montré, décision définitive.
  *
  *  - Une valeur saisie à la main gagne toujours : aucun désaccord n'est ouvert contre elle, et la saisir ferme ceux qui attendaient.
- *  - Une opposition gagne toujours : fiche opposée ou effacée = ni montrée, ni décidable ; numéro opposé = jamais repris.
+ *  - Une opposition gagne toujours : fiche opposée ou effacée = ni montrée, ni décidable ; numéro opposé = jamais repris. Un numéro proposé
+ *    d'une personne opposée (appel, SMS) est opposé partout ailleurs, même écarté ; seule sa fiche peut le reprendre, et elle reste fermée.
  *  - Une question déjà posée n'est pas reposée (même valeur déjà proposée, déjà remplacée, ou portée par un doublon déjà rattaché).
  *  - Un numéro détenu par une autre fiche n'est pas un désaccord (l'espace n'admet un numéro qu'une fois) : c'est un doublon possible.
  */
@@ -181,7 +182,8 @@ final class PropositionsCommerciaux
         }
         if ($p->champ === 'telephone') {
             EcritureProspect::exigerControle();
-            if (NumeroOppose::parmi($espace, [$valeur])) {
+            // Vu sur les pages de cette personne opposée : la reprise reste possible, sa fiche reste fermée. Toute autre raison refuse.
+            if (NumeroOppose::parmi($espace, [$valeur], (string) $fiche->id)) {
                 throw new DecisionRefusee('Ce numéro est opposé : il ne peut pas être repris.');
             }
         }

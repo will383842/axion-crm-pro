@@ -17,6 +17,8 @@ use RuntimeException;
  * - Toutes les listes : `opt_out` (globale, TOUTES portées), registre manuel de l'espace, registre durable des fiches opposées.
  * - Les fiches elles-mêmes : un numéro que portait une personne opposée (appel, SMS ou un de ses autres numéros refusé dans une liste) reste
  *   opposé, même si l'opposition est arrivée après la correction, ou sans clé d'empreinte (rien n'a alors pu être inscrit au registre).
+ *   De même un numéro seulement VU sur une de ses pages (`commerciaux_collectes_valeurs`), jamais retenu ou écarté par « Garder ». Il n'est
+ *   pas inscrit au registre : la même fiche peut encore le reprendre (« Remplacer »), et elle reste fermée.
  * - Clé d'empreinte absente : exception, jamais « non opposé ».
  */
 final class NumeroOppose
@@ -30,12 +32,13 @@ final class NumeroOppose
      * Un de ces numéros est-il opposé ?
      *
      * @param  list<string>  $numeros
+     * @param  string|null  $repriseSur  fiche qui veut reprendre un numéro vu sur ses propres pages : cette seule raison ne le lui refuse pas
      *
      * @throws RuntimeException clé d'empreinte absente
      */
-    public static function parmi(string $espace, array $numeros): bool
+    public static function parmi(string $espace, array $numeros, ?string $repriseSur = null): bool
     {
-        return self::lesquels($espace, $numeros) !== [];
+        return self::lesquels($espace, $numeros, $repriseSur) !== [];
     }
 
     /**
@@ -46,11 +49,11 @@ final class NumeroOppose
      *
      * @throws RuntimeException clé d'empreinte absente
      */
-    public static function lesquels(string $espace, array $numeros): array
+    public static function lesquels(string $espace, array $numeros, ?string $repriseSur = null): array
     {
         $opposes = [];
         foreach (array_chunk(array_values(array_unique($numeros)), self::LOT) as $lot) {
-            $opposes = [...$opposes, ...self::dansLesListes($espace, $lot), ...self::portesParUnePersonneOpposee($espace, $lot)];
+            $opposes = [...$opposes, ...self::dansLesListes($espace, $lot), ...self::connusDUnePersonneOpposee($espace, $lot, $repriseSur)];
         }
 
         return array_values(array_unique($opposes));
@@ -95,13 +98,13 @@ final class NumeroOppose
     }
 
     /**
-     * Numéros qu'une personne opposée A PORTÉS (historique), ou qu'elle porte sous une autre écriture. Celui qu'elle porte tel quel n'est pas
-     * rendu : la collecte le rattache à sa fiche, où chaque canal garde sa propre opposition.
+     * Numéros qu'une personne opposée A PORTÉS (historique), qu'elle porte sous une autre écriture, ou vus sur ses pages sans être retenus.
+     * Celui qu'elle porte tel quel n'est pas rendu : la collecte le rattache à sa fiche, où chaque canal garde sa propre opposition.
      *
      * @param  list<string>  $numeros
      * @return list<string>
      */
-    private static function portesParUnePersonneOpposee(string $espace, array $numeros): array
+    private static function connusDUnePersonneOpposee(string $espace, array $numeros, ?string $repriseSur): array
     {
         $formes = $actuelles = []; // écriture → numéros demandés
         foreach ($numeros as $numero) {
@@ -122,10 +125,25 @@ final class NumeroOppose
             ->whereIn('telephone', array_map('strval', array_keys($actuelles)))->get(['id', 'telephone']) as $l) {
             $porteuses[(string) $l->id] = [...$porteuses[(string) $l->id] ?? [], ...$actuelles[(string) $l->telephone]];
         }
-        if ($porteuses === []) {
+        // Chaque valeur retenue est notée elle aussi : celle que la fiche porte encore ne dit rien de plus, elle est écartée dès la requête.
+        $vues = []; // fiche → numéros demandés, vus sur ses pages
+        foreach (DB::table('commerciaux_collectes_valeurs as v')->join('commerciaux_collectes as c', 'c.id', '=', 'v.commercial_id')
+            ->where('v.workspace_id', $espace)->where('v.champ', 'telephone')->whereIn('v.valeur', array_map('strval', array_keys($formes)))
+            ->whereRaw('c.telephone IS DISTINCT FROM v.valeur')->distinct()->get(['v.commercial_id', 'v.valeur']) as $l) {
+            $vues[(string) $l->commercial_id] = [...$vues[(string) $l->commercial_id] ?? [], ...$formes[(string) $l->valeur]];
+        }
+        if ($porteuses === [] && $vues === []) {
             return [];
         }
-        $personnes = OppositionParCanal::personnes($espace, array_map('strval', array_keys($porteuses)));
+        $personnes = OppositionParCanal::personnes($espace, array_map('strval', array_keys($porteuses + $vues)));
+        foreach ($vues as $fiche => $demandes) {
+            if ($repriseSur !== null && in_array(strtolower($repriseSur), $personnes[$fiche]['fiches'], true)) {
+                continue;
+            }
+            // Porté aujourd'hui par une autre fiche de la même personne, sous n'importe quelle écriture : même règle que pour la sienne.
+            $portes = array_merge([], ...array_values(array_intersect_key($formes, array_flip($personnes[$fiche]['actuels']))));
+            $porteuses[$fiche] = [...$porteuses[$fiche] ?? [], ...array_diff($demandes, $portes)];
+        }
         $autres = array_values(array_unique(array_merge([], ...array_values(array_map(static fn (array $p): array => $p['numeros'], $personnes)))));
         $refuses = array_merge([], ...array_map(static fn (array $lot): array => self::dansLesListes($espace, $lot), array_chunk($autres, self::LOT)));
         $opposes = [];

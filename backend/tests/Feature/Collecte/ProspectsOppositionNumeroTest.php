@@ -16,9 +16,11 @@ use App\Services\Dedup\DeduplicationService;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Database\Seeders\PermissionsAndRolesSeeder;
+use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
@@ -324,6 +326,101 @@ test('export : une colonne « Oppositions » dit la même chose que chaque fiche
     }
 });
 
+// ── Numéro vu sur la page de la personne, mais seulement PROPOSÉ (jamais retenu sur sa fiche) ────────────────────────
+
+/** Fiches joignables sur ce numéro, par appel ou par SMS. @return list<string> */
+function ponJoignables(string $e, string $numero): array
+{
+    $ids = DB::table('commerciaux_collectes')->where('workspace_id', $e)->where('telephone', $numero)->pluck('id')->map(fn ($i) => (string) $i)->all();
+
+    return [...Segments::contactsEligibles($e, 'appel', $ids), ...Segments::contactsEligibles($e, 'sms', $ids)];
+}
+
+dataset('proposes', ['mobile' => ['+33687654321', '0687654321'], 'fixe' => ['+33412345678', '04 12 34 56 78'], 'mobile d\'outre-mer' => ['+262692123456', '0692123456']]);
+
+test('un numéro seulement proposé d\'une personne opposée n\'est joignable nulle part, quel que soit l\'ordre', function (array $gestes, string $canal, string $numero, string $national) {
+    [$e, $site] = ponEspace();
+    [$a, $b] = ponRecevoir($e, $site, ['a', PON_LIBRE], ['b', '+33612345679']);
+    foreach ($gestes as $geste) {
+        match ($geste) {
+            'proposer' => ponRecevoir($e, $site, ['a', $numero]),
+            'proposer sur le doublon' => ponRecevoir($e, $site, ['b', $numero]),
+            'opposer' => $this->postJson("/api/v1/prospects-apporteurs/{$a}/opposition", ['canal' => $canal])->assertOk(),
+            'opposer le doublon' => $this->postJson("/api/v1/prospects-apporteurs/{$b}/opposition", ['canal' => $canal])->assertOk(),
+            'rattacher' => $this->postJson("/api/v1/prospects-apporteurs/{$b}/rattacher", ['vers' => $a])->assertOk(),
+            'garder' => ponTrancher($this, $a, 'garder')->assertOk(),
+            'revoir ailleurs' => ponRecevoir($e, $site, ['z', $national]),
+        };
+    }
+    expect(DB::table('commerciaux_collectes_valeurs')->where('valeur', $numero)->whereIn('commercial_id', [$a, $b])->exists())->toBeTrue()
+        ->and(DB::table('commerciaux_collectes')->whereIn('id', [$a, $b])->where('telephone', $numero)->exists())->toBeFalse()
+        ->and(DB::table('commerciaux_collectes')->where('url', 'https://exemple.test/z')->exists())->toBeTrue()
+        ->and(ponJoignables($e, $numero))->toBe([]);
+})->with([
+    'proposé, opposé, revu' => [['proposer', 'opposer', 'revoir ailleurs']],
+    'opposé, proposé, revu' => [['opposer', 'proposer', 'revoir ailleurs']],
+    'revu, proposé, opposé' => [['revoir ailleurs', 'proposer', 'opposer']],
+    'opposé, revu, proposé' => [['opposer', 'revoir ailleurs', 'proposer']],
+    'écarté par Garder, puis opposé' => [['proposer', 'garder', 'opposer', 'revoir ailleurs']],
+    'opposé, puis écarté par Garder' => [['proposer', 'opposer', 'garder', 'revoir ailleurs']],
+    'proposé sur une fiche rattachée' => [['proposer sur le doublon', 'rattacher', 'opposer', 'revoir ailleurs']],
+    'rattachée après l\'opposition' => [['opposer', 'proposer sur le doublon', 'rattacher', 'revoir ailleurs']],
+    'opposition demandée sur la fiche rattachée' => [['proposer', 'opposer le doublon', 'rattacher', 'revoir ailleurs']],
+])->with(['appel', 'sms'])->with('proposes');
+
+/** Tranche le désaccord de téléphone de cette fiche. */
+function ponTrancher($test, string $fiche, string $choix)
+{
+    $p = collect($test->getJson("/api/v1/prospects-apporteurs/propositions?prospect={$fiche}")->assertOk()->json('data'))->firstWhere('champ', 'telephone');
+
+    return $test->postJson("/api/v1/prospects-apporteurs/propositions/{$p['id']}/decision", ['choix' => $choix, 'empreinte' => $p['empreinte']]);
+}
+
+test('« Remplacer » après l\'opposition reste possible sur la même fiche, qui reste fermée', function (string $canal, string $numero, string $national) {
+    [$e, $site] = ponEspace();
+    [$a] = ponRecevoir($e, $site, ['a', PON_LIBRE], ['a', $numero]);
+    $this->postJson("/api/v1/prospects-apporteurs/{$a}/opposition", ['canal' => $canal])->assertOk();
+    ponTrancher($this, $a, 'remplacer')->assertOk();
+    expect(DB::table('commerciaux_collectes')->where('id', $a)->value('telephone'))->toBe($numero);
+    ponAttendreFermee($this, $e, $a);
+    ponRecevoir($e, $site, ['y', $national], ['z', PON_LIBRE]); // les deux numéros, sur d'autres pages
+    expect([...ponJoignables($e, $numero), ...ponJoignables($e, PON_LIBRE)])->toBe([]);
+    ponAttendreFermee($this, $e, $a);
+})->with(['appel', 'sms'])->with('proposes');
+
+test('« Remplacer » vers un numéro proposé d\'une AUTRE personne opposée : 409, rien ne change', function (bool $rattachee) {
+    [$e, $site] = ponEspace();
+    [$a, $b, $c] = ponRecevoir($e, $site, ['a', PON_LIBRE], ['b', '+33612345679'], ['c', '+33612345670'], ['a', '+33687654321'], ['b', '+33687654321']);
+    if ($rattachee) {
+        $this->postJson("/api/v1/prospects-apporteurs/{$b}/rattacher", ['vers' => $c])->assertOk();
+    }
+    $this->postJson("/api/v1/prospects-apporteurs/{$b}/opposition", ['canal' => 'appel'])->assertOk();
+    ponTrancher($this, $a, 'remplacer')->assertStatus(409);
+    expect(DB::table('commerciaux_collectes')->where('id', $a)->value('telephone'))->toBe(PON_LIBRE);
+})->with([true, false]);
+
+test('un numéro proposé que porte une fiche rattachée à la même personne n\'ajoute aucun canal fermé', function () {
+    [$e, $site] = ponEspace();
+    [$a, $b] = ponRecevoir($e, $site, ['a', PON_LIBRE], ['b', '+33687654321'], ['a', '+33687654321']);
+    $this->postJson("/api/v1/prospects-apporteurs/{$b}/rattacher", ['vers' => $a])->assertOk();
+    $this->postJson("/api/v1/prospects-apporteurs/{$a}/opposition", ['canal' => 'sms'])->assertOk()->assertJsonPath('data.oppositions', ['sms']);
+    expect(Segments::contactsEligibles($e, 'appel', [$a]))->toBe([$a]);
+});
+
+test('témoins : sans opposition téléphonique, ou dans un autre espace, un numéro proposé reste libre ; le numéro actuel garde ses canaux', function () {
+    [$e2, $site2] = ponEspace();
+    [$autre] = ponRecevoir($e2, $site2, ['a', PON_LIBRE], ['a', '+33687654321']);
+    $this->postJson("/api/v1/prospects-apporteurs/{$autre}/opposition", ['canal' => 'appel'])->assertOk();
+    [$e, $site] = ponEspace();
+    [$a] = ponRecevoir($e, $site, ['a', PON_LIBRE], ['a', '+33687654321']);
+    $this->postJson("/api/v1/prospects-apporteurs/{$a}/opposition", ['canal' => 'email'])->assertOk();
+    ponRecevoir($e, $site, ['z', '0687654321']);
+    expect(ponJoignables($e, '+33687654321'))->toHaveCount(2)
+        ->and($this->postJson("/api/v1/prospects-apporteurs/{$a}/opposition", ['canal' => 'sms'])->assertOk()->json('data.oppositions'))->toBe(['email', 'sms'])
+        ->and(Segments::contactsEligibles($e, 'appel', [$a]))->toBe([$a])
+        ->and(ponJoignables($e, '+33687654321'))->toBe([]);
+});
+
 // ── Deux connexions réelles, sous le rôle applicatif ────────────────────────
 
 /** Données VALIDÉES par le propriétaire (les autres processus ne voient pas la transaction du test). @return array{0: string, 1: list<string>} */
@@ -452,8 +549,8 @@ test('interblocage avec un autre geste sur la même paire : 409 et rien d\'écri
         $empreinte = PropositionsCommerciaux::empreinte($o->table('commerciaux_collectes_propositions')->find($id), $o->table('commerciaux_collectes')->find($a), $o->table('commerciaux_collectes')->find($b));
         $u = (new User)->forceFill(['id' => (string) Str::uuid(), 'current_workspace_id' => $e]);
         $signal = random_int(1_000_000, 2_000_000_000);
-        // Il attend moins que `deadlock_timeout` (1 s) : c'est le geste testé, bloqué le premier, que la base annule.
-        $ouvrier = ponOuvrier(['geste' => 'croiser', 'espace' => $e, 'premiere' => $b, 'seconde' => $a, 'signal' => $signal, 'attendre_us' => 500_000]);
+        // Il attend que le geste testé soit bloqué : bloqué le premier, c'est lui que la base annule.
+        $ouvrier = ponOuvrier(['geste' => 'croiser', 'espace' => $e, 'premiere' => $b, 'seconde' => $a, 'signal' => $signal]);
         for ($i = 0, $tient = false; $i < 1600 && ! $tient; $i++) {
             usleep(5_000);
             $tient = DB::selectOne("SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' AND objid = ? AND granted", [$signal])->n > 0;
@@ -477,3 +574,39 @@ test('interblocage avec un autre geste sur la même paire : 409 et rien d\'écri
         ponNettoyer($e);
     }
 })->with(['rattacher', 'decider']);
+
+test('interblocage pendant une opposition : elle est rejouée et jamais perdue', function (string $canal) {
+    $this->mock(AuditHashChain::class)->shouldReceive('record')->once()->andReturn(1);
+    [$e, [$gardee, $doublon]] = ponValider('+33687654321');
+    $o = DB::connection('pgsql_owner');
+    $o->table('commerciaux_collectes')->where('id', $doublon)->update(['fusionnee_dans' => $gardee]);
+    $avant = DB::getDefaultConnection();
+    try {
+        $signal = random_int(1_000_000, 2_000_000_000);
+        // L'opposition verrouille le doublon puis la fiche gardée ; l'ouvrier, l'inverse. Bloquée la première, c'est elle que la base annule.
+        $ouvrier = ponOuvrier(['geste' => 'croiser', 'espace' => $e, 'premiere' => $gardee, 'seconde' => $doublon, 'signal' => $signal]);
+        for ($i = 0, $tient = false; $i < 1600 && ! $tient; $i++) {
+            usleep(5_000);
+            $tient = DB::selectOne("SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' AND objid = ? AND granted", [$signal])->n > 0;
+        }
+        expect($tient)->toBeTrue('l\'autre geste n\'est pas en cours');
+
+        $annulees = 0;
+        Event::listen(function (TransactionRolledBack $x) use (&$annulees): void {
+            $annulees += $x->connectionName === 'pgsql_app' ? 1 : 0;
+        });
+        DB::setDefaultConnection('pgsql_app');
+        $r = Request::create('/', 'POST', content: json_encode(['canal' => $canal], JSON_THROW_ON_ERROR), server: ['CONTENT_TYPE' => 'application/json']);
+        $reponse = WorkspaceContext::run($e, fn () => app(ProspectsApporteursController::class)->opposer($r, $doublon));
+        expect(ponResultat($ouvrier))->toBe('fait')
+            ->and($annulees)->toBeGreaterThan(0, 'témoin : la base doit avoir annulé le premier essai') // parfois deux : la reprise peut devancer l'autre
+            ->and($reponse->getStatusCode())->toBe(200)->and($reponse->getData(true)['data'])->toBe(['id' => $gardee, 'oppositions' => [$canal]])
+            ->and($o->table('commerciaux_collectes_oppositions_canaux')->where('workspace_id', $e)->get(['commercial_id', 'canal'])->map(fn ($l) => (array) $l)->all())
+            ->toBe([['commercial_id' => $gardee, 'canal' => $canal]])
+            ->and(WorkspaceContext::run($e, fn () => Segments::contactsEligibles($e, $canal, [$gardee])))->toBe([]);
+    } finally {
+        DB::setDefaultConnection($avant);
+        DB::connection('pgsql_app')->disconnect();
+        ponNettoyer($e);
+    }
+})->with(['appel', 'sms']);

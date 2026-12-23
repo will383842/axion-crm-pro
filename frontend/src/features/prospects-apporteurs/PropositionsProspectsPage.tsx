@@ -2,12 +2,12 @@
  * V2-04 — « Informations à vérifier » : la collecte a vu une information différente de celle de la fiche, ou deux fiches qui se ressemblent.
  * L'écran montre les deux côtés avec leur origine et leur date ; la personne décide : garder, remplacer, plus tard. Rien ne change sans elle.
  * « Garder », « Remplacer » et la fusion renvoient l'EMPREINTE de ce qui est affiché : si la fiche a changé, le serveur n'écrit rien (409) et la
- * liste est relue. Une fusion demande une confirmation : elle masque l'autre fiche (gardée entière en base).
+ * liste est relue. Un compte en lecture seule ne voit aucun de ces gestes (`SiDroit`). Une fusion demande une confirmation : elle masque l'autre fiche (gardée entière en base).
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearch } from '@tanstack/react-router';
-import { Button, Card, EmptyState, PageHeader, QueryErrorState, SegmentedControl, Spinner } from '@/components/ui';
+import { Button, Card, EmptyState, PageHeader, QueryErrorState, SegmentedControl, SiDroit, Spinner } from '@/components/ui';
 import { formaterDate } from '@/features/collecte/types';
 import { api, messageApiLisible } from '@/lib/api';
 import { LIBELLES_CHAMPS, LigneOrigine, type ValeurVue } from './origines';
@@ -200,6 +200,7 @@ function CarteProposition({ p, occupe, onDecider }: { p: PropositionProspect; oc
           <Cote titre="Sur la fiche"><Valeur v={a.champs[p.champ]} /><Oppositions f={a} /></Cote>
           <Cote titre="Trouvé par la collecte"><Valeur v={p.proposee} /></Cote>
         </div>
+        <SiDroit droit="modifier">
         <div className="mt-3 flex flex-wrap gap-2">
           {p.decidable ? (
             <>
@@ -209,6 +210,7 @@ function CarteProposition({ p, occupe, onDecider }: { p: PropositionProspect; oc
           ) : <p className="self-center text-xs text-amber-700 dark:text-amber-300">Votre compte ne voit pas les numéros en entier : une autre personne doit décider.</p>}
           {plusTard}
         </div>
+        </SiDroit>
       </Card>
     );
   }
@@ -232,6 +234,7 @@ function CarteProposition({ p, occupe, onDecider }: { p: PropositionProspect; oc
           </Cote>
         ))}
       </div>
+      <SiDroit droit="modifier">
       {aConfirmer === null ? (
         <div ref={choixFusion} className="mt-3 flex flex-wrap gap-2">
           {bouton('Même personne : garder la fiche A', () => setAConfirmer('A'))}
@@ -252,6 +255,7 @@ function CarteProposition({ p, occupe, onDecider }: { p: PropositionProspect; oc
           </div>
         </div>
       )}
+      </SiDroit>
     </Card>
   );
 }

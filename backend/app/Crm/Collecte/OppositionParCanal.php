@@ -85,7 +85,7 @@ final class OppositionParCanal
                 $poses[] = 'email';
             }
         }
-        $personne = $commercialId === null ? ['canaux' => [], 'numeros' => [], 'emails' => []] : self::personne($workspaceId, $commercialId);
+        $personne = $commercialId === null ? ['canaux' => [], 'numeros' => [], 'emails' => [], 'actuels' => [], 'fiches' => []] : self::personne($workspaceId, $commercialId);
         if ($telephone !== null && trim($telephone) !== '') {
             array_unshift($personne['numeros'], $telephone);
         }
@@ -149,8 +149,9 @@ final class OppositionParCanal
      * L'opposition suit la PERSONNE : une fiche, celle à laquelle elle est rattachée et toutes celles qui lui sont rattachées, de proche en
      * proche. Rend les canaux fermés posés sur l'une d'elles, leurs empreintes d'e-mail et tous leurs numéros, actuels et ANCIENS (un refus peut
      * arriver après une correction ou une fusion). Une seule fiche opposée ou effacée en entier : aucun canal n'est ouvert.
+     * `actuels` : les seuls numéros portés aujourd'hui ; `fiches` : les identifiants de la personne.
      *
-     * @return array{canaux: list<string>, numeros: list<string>, emails: list<string>}
+     * @return array{canaux: list<string>, numeros: list<string>, emails: list<string>, actuels: list<string>, fiches: list<string>}
      */
     public static function personne(string $workspaceId, string $commercialId): array
     {
@@ -159,12 +160,12 @@ final class OppositionParCanal
 
     /**
      * @param  list<string>  $fiches
-     * @return array<string, array{canaux: list<string>, numeros: list<string>, emails: list<string>}> par identifiant en minuscules, comme la base le rend
+     * @return array<string, array{canaux: list<string>, numeros: list<string>, emails: list<string>, actuels: list<string>, fiches: list<string>}> par identifiant en minuscules, comme la base le rend
      */
     public static function personnes(string $workspaceId, array $fiches): array
     {
         $racines = array_values(array_unique(array_map('strtolower', $fiches)));
-        $canaux = $numeros = $emails = array_fill_keys($racines, []);
+        $canaux = $numeros = $emails = $actuels = $membresDe = array_fill_keys($racines, []);
         if ($fiches === []) {
             return [];
         }
@@ -182,7 +183,8 @@ final class OppositionParCanal
             ['{' . implode(',', $racines) . '}', $workspaceId, $workspaceId, $workspaceId],
         ) as $l) {
             $membres[(string) $l->id][] = $racine = (string) $l->racine;
-            $numeros[$racine][] = (string) $l->telephone;
+            $membresDe[$racine][] = (string) $l->id;
+            $numeros[$racine][] = $actuels[$racine][] = (string) $l->telephone;
             $emails[$racine][] = trim((string) $l->email_empreinte);
             if ($l->fermee) {
                 $canaux[$racine] = self::CANAUX;
@@ -204,7 +206,8 @@ final class OppositionParCanal
 
         $personnes = [];
         foreach ($racines as $racine) {
-            $personnes[$racine] = ['canaux' => $propres($canaux[$racine]), 'numeros' => $propres($numeros[$racine]), 'emails' => $propres($emails[$racine])];
+            $personnes[$racine] = ['canaux' => $propres($canaux[$racine]), 'numeros' => $propres($numeros[$racine]), 'emails' => $propres($emails[$racine]),
+                'actuels' => $propres($actuels[$racine]), 'fiches' => $propres($membresDe[$racine])];
         }
 
         return $personnes;

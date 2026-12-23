@@ -4,7 +4,8 @@
  * Ouvrier de test de concurrence des prospects apporteurs : processus séparé, connexion séparée, sous le rôle applicatif (RLS active).
  * Usage : php ouvrier_prospects.php '<json>' avec {geste, espace, cle, …}. Écrit une ligne JSON {"role": …, "resultat": …}.
  *   rattacher : {doublon, principale, signal, tenir_us} : fusionne, prend le verrou consultatif `signal`, attend, puis valide ;
- *   croiser   : {premiere, seconde, signal, attendre_us} : verrouille une fiche, prend `signal`, attend, puis verrouille l'autre ;
+ *   croiser   : {premiere, seconde, signal} : verrouille une fiche, prend `signal`, attend qu'une autre session soit bloquée derrière lui, puis
+ *               verrouille l'autre fiche (la session bloquée la première est celle que la base annule) ;
  *   decider   : {proposition, choix, empreinte, depart} : attend l'heure de départ, puis tranche.
  */
 
@@ -39,7 +40,11 @@ $resultat = WorkspaceContext::run($o['espace'], function () use ($o): string {
             $verrouiller = fn (string $id) => DB::table('commerciaux_collectes')->where('id', $id)->lockForUpdate()->first(['id']);
             $verrouiller($o['premiere']);
             DB::select('SELECT pg_advisory_xact_lock(?)', [$o['signal']]);
-            usleep($o['attendre_us']);
+            $bloquee = 'SELECT count(*) AS n FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))';
+            for ($i = 0; $i < 4000 && DB::selectOne($bloquee)->n === 0; $i++) {
+                usleep(5_000);
+            }
+            usleep(200_000); // bien moins que `deadlock_timeout` (1 s) : l'autre session s'en aperçoit la première
             $verrouiller($o['seconde']);
 
             return 'fait';

@@ -15,8 +15,9 @@ use Tests\TestCase;
  * V2-04 — une opposition gagne toujours, QUEL QUE SOIT L'ORDRE DES GESTES, et n'est jamais refusée.
  *
  * Le tableau joue TOUTES les suites (toutes les parties, dans tous les ordres) de ces cinq gestes, avec au moins une opposition :
- * corriger, remplacer, fusionner, recollecter (les anciens numéros, ailleurs), opposer. Chaque suite finit par une recollecte de chaque
- * numéro que la personne a porté, sur une autre page. Aucune fiche portant l'un d'eux ne doit alors être contactable.
+ * corriger, remplacer, fusionner, recollecter (les anciens numéros et le numéro proposé, ailleurs), opposer. Chaque suite finit par une recollecte de chaque
+ * numéro que la personne a porté, ou que sa page a seulement PROPOSÉ, sur une autre page. Aucune fiche portant l'un d'eux ne doit alors
+ * être contactable. « Remplacer » reste possible après l'opposition.
  * Numéros et noms inventés.
  */
 uses(TestCase::class, RefreshDatabase::class);
@@ -92,14 +93,20 @@ function posGeste($t, string $geste, array &$portes, string $refus, string $cibl
         if ($t->putJson("/api/v1/prospects-apporteurs/{$f}", ['telephone' => POS_CORRIGE])->assertOk()) {
             $portes[$f][] = POS_CORRIGE;
         }
-    } elseif ($geste === 'remplacer' && posDecider($t, $a, 'conflit', ['choix' => 'remplacer'])) {
-        $portes[$a][] = POS_A_PROPOSE;
+    } elseif ($geste === 'remplacer') {
+        $enAttente = DB::table('commerciaux_collectes_propositions')->where('commercial_id', $a)->where('champ', 'telephone')->where('statut', 'en_attente')->exists();
+        $pris = DB::table('commerciaux_collectes')->where('workspace_id', $t->espace)->where('telephone', POS_A_PROPOSE)->exists();
+        if (posDecider($t, $a, 'conflit', ['choix' => 'remplacer'])) {
+            $portes[$a][] = POS_A_PROPOSE;
+        } elseif ($enAttente && ! $pris) {
+            $erreurs[] = 'remplacement refusé';
+        }
     } elseif ($geste === 'fusionner') {
         if (! posDecider($t, $a, 'fusion', ['choix' => 'fusionner', 'principale' => $gardee === 'A' ? $a : $b], $b)) {
             $erreurs[] = 'fusion refusée';
         }
     } elseif ($geste === 'recollecter') {
-        foreach (array_unique(array_merge(...array_values($portes))) as $i => $numero) {
+        foreach (array_values(array_unique([...array_merge(...array_values($portes)), POS_A_PROPOSE])) as $i => $numero) {
             posCollecter($t, "avant-{$i}", $numero);
         }
     } elseif ($geste === 'opposer') {
@@ -141,6 +148,9 @@ function posRecollecterPuisLire($t, array $portes, string $refus, string $cible)
     // La personne qui s'est opposée : la fiche visée, et l'autre si elles ont été réunies. Tous ses numéros, sur d'autres pages.
     $reunies = posVivante($a) === posVivante($b);
     $personne = $reunies ? array_merge($portes[$a], $portes[$b]) : $portes[$cible === 'A' ? $a : $b];
+    if ($reunies || $cible === 'A') {
+        $personne[] = POS_A_PROPOSE; // vu sur sa page, retenu ou non
+    }
     foreach (array_values(array_unique($personne)) as $i => $numero) {
         posCollecter($t, "apres-{$i}", $numero);
     }

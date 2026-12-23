@@ -83,7 +83,18 @@ function RappelDuMatin({ actif }: { actif: boolean }) {
   const [local, setLocal] = useState<boolean | null>(null);
   // Un 409 (rappel_indisponible) au premier essai : on masque l'interrupteur, sans réessayer.
   const indisponible = rappel.isError && qualifierErreur(rappel.error).status === 409;
-  if (refuse('modifier')) return null;
+  // Lecture seule : pas d'interrupteur, mais l'état du rappel reste lisible.
+  if (refuse('modifier')) {
+    return (
+      <Card padding="lg" className="flex items-start gap-3">
+        <BellRing className="mt-0.5 h-5 w-5 shrink-0 text-slate-500" aria-hidden />
+        <div className="min-w-0 flex-1">
+          <h2 className="text-lg font-bold text-slate-900">Rappel du matin</h2>
+          <p className="mt-1 text-sm text-slate-600">{actif ? 'Activé' : 'Désactivé'}</p>
+        </div>
+      </Card>
+    );
+  }
   if (indisponible) {
     return (
       <Card padding="lg" className="flex items-start gap-3">

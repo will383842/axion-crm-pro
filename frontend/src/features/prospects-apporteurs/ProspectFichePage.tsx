@@ -89,7 +89,15 @@ export function ProspectFichePage() {
         </ul>
       </Card>
 
-      <SiDroit droit="modifier">
+      <SiDroit
+        droit="modifier"
+        sinon={
+          <Card padding="md" className="mb-6">
+            <h2 className="mb-3 text-sm font-semibold">Téléphone</h2>
+            <p className="text-sm" data-testid="telephone-en-lecture">{f.telephone ?? '—'}</p>
+          </Card>
+        }
+      >
       <Card padding="md" className="mb-6">
         <h2 className="mb-3 text-sm font-semibold">Corriger</h2>
         <div className="flex flex-wrap items-end gap-3">

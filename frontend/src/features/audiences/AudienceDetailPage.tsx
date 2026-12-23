@@ -12,6 +12,7 @@ import {
   RefreshCw, Trash2, Users2, Zap, Mail, Building, Send,
 } from 'lucide-react';
 import { api, messageApiLisible } from '@/lib/api';
+import { useMesPermissions } from '@/lib/permissions';
 import { libelleReferentiel } from '@/lib/prospection-referentiels';
 import { SECTEURS, TAILLES } from '@/lib/referentiels.generated';
 import {
@@ -410,6 +411,7 @@ function MembersTab({
  */
 function DestinatairesTab({ audience }: { audience: EmailAudience }) {
   const qc = useQueryClient();
+  const lectureSeule = useMesPermissions().refuse('modifier');
   const [reglage, setReglage] = useState<ReglageDestinataires>(audience.destinataires ?? REGLAGE_PAR_DEFAUT);
   const listeExigee = (audience.criteria.all ?? []).some(
     (c) => c.field === 'liste_manuelle' && c.op === 'in',
@@ -433,7 +435,10 @@ function DestinatairesTab({ audience }: { audience: EmailAudience }) {
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
       <Card padding="md" className="space-y-4">
-        <ReglageDestinatairesChamps valeur={reglage} onChange={setReglage} listeExigee={listeExigee} />
+        <fieldset disabled={lectureSeule} className="min-w-0" aria-label="Réglage des destinataires">
+          <ReglageDestinatairesChamps valeur={reglage} onChange={setReglage} listeExigee={listeExigee} />
+        </fieldset>
+        {lectureSeule ? <p className="text-sm text-slate-600">Votre compte est en lecture seule : ce réglage n’est pas modifiable.</p> : null}
         <Button
           droit="modifier"
           variant="primary"

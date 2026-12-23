@@ -36,7 +36,7 @@ class ClientClaude
 
     /**
      * @param  \Closure(string,int):bool  $reserver  (poste, micro) : false = borne atteinte
-     * @param  \Closure(string,int,int):void  $regler  (poste, réservé, réel)
+     * @param  \Closure(string,int,int,int=,int=):void  $regler  (poste, réservé, réel, jetons d'entrée cache compris, jetons de sortie)
      */
     public function __construct(
         private readonly RotationCles $rotation,
@@ -142,7 +142,13 @@ class ClientClaude
         $usage = (array) ($rep->json('usage') ?? []);
         $cout = PrixClaude::cout($modele, $usage);
         // Le coût réel remplace la réservation, même si la sortie est ensuite rejetée.
-        ($this->regler)($poste, $reserve, $cout['micro']);
+        ($this->regler)(
+            $poste,
+            $reserve,
+            $cout['micro'],
+            (int) ($usage['input_tokens'] ?? 0) + (int) ($usage['cache_creation_input_tokens'] ?? 0) + (int) ($usage['cache_read_input_tokens'] ?? 0),
+            (int) ($usage['output_tokens'] ?? 0),
+        );
 
         $texte = '';
         foreach ((array) ($rep->json('content') ?? []) as $bloc) {

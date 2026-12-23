@@ -40,6 +40,7 @@ export const EVENEMENTS: Record<string, string> = {
   FUSION_FICHES_ANNULEE: 'Fusion de fiches annulée',
   FUSION_DOUBLONS_FIN: 'Fusion des doublons terminée',
   PROSPECTS_SEGMENT_CREE: 'Segment de prospects créé',
+  PROSPECT_PROPOSITION_DECIDEE: 'Information à vérifier tranchée sur un prospect',
   RECLASSEMENT_ETIQUETTES_SUPPRIMEES: 'Étiquettes retirées après reclassement',
   COLLECTE_LANCEE: 'Collecte du serveur lancée depuis l’écran',
   COLLECTE_SITE_AJOUT: 'Site de collecte ajouté',

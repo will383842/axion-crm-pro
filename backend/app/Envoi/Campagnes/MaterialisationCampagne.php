@@ -218,7 +218,7 @@ final class MaterialisationCampagne
                     throw new \RuntimeException('étape 1 de la séquence introuvable');
                 }
                 $ids = array_map(static fn (Destinataire $d): int => $d->contactId, $lot->destinataires);
-                $adresses = DB::table('contacts')->where('workspace_id', $ws)->whereIn('id', $ids)->pluck('email', 'id');
+                $adresses = DB::table('contacts')->where('workspace_id', $ws)->whereNull('deleted_at')->whereIn('id', $ids)->pluck('email', 'id');
                 $parContact = [];
                 foreach ($adresses as $id => $email) {
                     if (is_string($email) && trim($email) !== '') {

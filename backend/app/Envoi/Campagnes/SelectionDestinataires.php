@@ -27,6 +27,7 @@ use Illuminate\Support\Facades\DB;
  *    dans la fiche, lecture non tronquée, adresse de la liste blanche, mêmes exclusions qu'un nommé, jamais de repli passé ni d'adresse
  *    partagée par plusieurs fiches. Interrupteur éteint ou illisible = comportement d'avant, à l'identique.
  *  - Ordre strict des motifs : PRIORITE. Le dédoublonnage par empreinte ne vaut que DANS le lot.
+ *  - « Exclure aussi » (`ExclusionsLibres`) : motif `saisies`, APRÈS les motifs de PRIORITE ; illisible = refus, jamais ignoré.
  *  - Aucune adresse n'est rendue : seulement des identifiants et l'empreinte.
  */
 final class SelectionDestinataires
@@ -40,7 +41,7 @@ final class SelectionDestinataires
     public const DELAI_SQL_MS = 3000;
 
     public const MOTIFS = ['opposition', 'rgpd_en_cours', 'presse', 'client_console', 'deja_en_sequence', 'doublon',
-        'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', 'ne_pas_demarcher', 'hors_reseau'];
+        'sans_contact', 'sans_adresse', 'sans_entreprise', 'fiche_supprimee', 'generique_cible', 'entreprise_deja_couverte', 'ne_pas_demarcher', 'saisies', 'hors_reseau'];
 
     public const PRIORITE = ['opposition', 'rgpd_en_cours', 'presse', 'client_console', 'deja_en_sequence', 'doublon']; // ordre strict
 
@@ -90,6 +91,12 @@ final class SelectionDestinataires
             throw SelectionRefusee::cibleNonSupportee(); // la colonne `cible` n'en garde pas trace : on ne devine pas
         }
 
+        try {
+            $exclusions = ExclusionsLibres::deSaisie($saisie);
+        } catch (\InvalidArgumentException) {
+            throw SelectionRefusee::exclusionsIllisibles();
+        }
+
         // Filtre « réseau d'origine » : il ne peut que RESTREINDRE. Forme invalide ou porte fermée = refus (jamais ignoré : ce serait élargir la cible).
         try {
             $filtre = FiltreOrigine::depuisColonne($campagne->filtre_origine);
@@ -110,7 +117,7 @@ final class SelectionDestinataires
         if ($repliOuvert) {
             $compteurs['retenus_repli_generique'] = 0; // sous-compte, hors de la somme `membres = retenus + Σ MOTIFS`
         }
-        $destinataires = $this->choisir($ws, $membres, $compteurs, $filtre, $contenu, $repliOuvert);
+        $destinataires = $this->choisir($ws, $membres, $compteurs, $exclusions, $filtre, $contenu, $repliOuvert);
         $compteurs['retenus'] = count($destinataires);
 
         return new LotDestinataires($destinataires, $compteurs, $curseur);
@@ -205,7 +212,7 @@ final class SelectionDestinataires
      * @param  array<string, int>  $compteurs  modifié en place
      * @return list<Destinataire>
      */
-    private function choisir(string $ws, array $membres, array &$compteurs, ?FiltreOrigine $filtre = null, ?FiltreOrigineContenu $contenu = null, bool $repliOuvert = false): array
+    private function choisir(string $ws, array $membres, array &$compteurs, ExclusionsLibres $exclusions, ?FiltreOrigine $filtre = null, ?FiltreOrigineContenu $contenu = null, bool $repliOuvert = false): array
     {
         $idsCibles = [];
         $idsEntreprises = [];
@@ -223,12 +230,12 @@ final class SelectionDestinataires
         $unites = [];
         foreach ($membres as $m) {
             if ($m->contact_id !== null) {
-                $unites[] = $this->uniteCiblee($m, $cibles[(int) $m->contact_id] ?? null, $compteurs);
+                $unites[] = $this->uniteCiblee($m, $cibles[(int) $m->contact_id] ?? null, $compteurs, $exclusions);
             } elseif (self::vrai($m->couverte)) {
                 $compteurs['entreprise_deja_couverte']++;
                 $unites[] = null;
             } else {
-                $unites[] = $this->uniteEntreprise($entreprises[(int) $m->company_id] ?? null, $compteurs, $repliOuvert);
+                $unites[] = $this->uniteEntreprise($entreprises[(int) $m->company_id] ?? null, $compteurs, $exclusions, $repliOuvert);
             }
         }
 
@@ -265,7 +272,7 @@ final class SelectionDestinataires
             $choisi = null;
             $motifs = [];
             foreach ($u['candidats'] as $c) {
-                $m = $this->motifPrioritaire($c, $u, $ex, isset($opposes[$c['contact_id']]));
+                $m = $this->motifPrioritaire($c, $u, $ex, isset($opposes[$c['contact_id']])) ?? ($c['exclu'] ? 'saisies' : null);
                 if ($m === null) {
                     $choisi = $choisi ?? $c; // candidats triés par contact_id : le premier sans motif est le plus petit
                 } else {
@@ -390,7 +397,7 @@ final class SelectionDestinataires
      * @param  array<string, int>  $compteurs
      * @return array<string, mixed>
      */
-    private function uniteCiblee(\stdClass $m, ?\stdClass $c, array &$compteurs): array
+    private function uniteCiblee(\stdClass $m, ?\stdClass $c, array &$compteurs, ExclusionsLibres $exclusions): array
     {
         $direct = static fn (string $motif): array => ['motif_direct' => $motif];
         $motif = match (true) {
@@ -408,6 +415,7 @@ final class SelectionDestinataires
 
         return ['entreprise_id' => (int) $c->o_id, 'siren' => $c->siren === null ? null : (string) $c->siren, 'ciblee' => true, 'siren_oppose' => false,
             'candidats' => [['contact_id' => (int) $c->id, 'entreprise_id' => (int) $c->o_id, 'email' => (string) $c->email, 'siren' => $c->siren === null ? null : (string) $c->siren,
+                'exclu' => $exclusions->touche([$c->denomination, $c->enseigne], [$c->website, $c->domaine_general], (string) $c->email),
                 'presse' => self::vrai($c->contact_presse) || self::vrai($c->fiche_presse)]]];
     }
 
@@ -419,7 +427,7 @@ final class SelectionDestinataires
      * @param  array<string, int>  $compteurs
      * @return array<string, mixed>
      */
-    private function uniteEntreprise(?array $e, array &$compteurs, bool $repliOuvert = false): array
+    private function uniteEntreprise(?array $e, array &$compteurs, ExclusionsLibres $exclusions, bool $repliOuvert = false): array
     {
         if ($e === null || $e['supprimee']) {
             $compteurs['fiche_supprimee']++;
@@ -430,7 +438,8 @@ final class SelectionDestinataires
         $generiques = [];
         $generique = $e['a_generique_fiche'];
         foreach ($e['contacts'] as $k) {
-            $candidat = ['contact_id' => $k['contact_id'], 'entreprise_id' => $e['id'], 'email' => $k['email'], 'siren' => $e['siren'], 'presse' => $k['contact_presse'] || $e['fiche_presse']];
+            $candidat = ['contact_id' => $k['contact_id'], 'entreprise_id' => $e['id'], 'email' => $k['email'], 'siren' => $e['siren'], 'presse' => $k['contact_presse'] || $e['fiche_presse'],
+                'exclu' => $exclusions->touche($e['noms'], $e['sites'], $k['email'])];
             if (QualificationEmail::type($k['email']) !== 'nominatif') {
                 $generique = true;
                 if ($repliOuvert && RepliGenerique::admise($k['email'])) { // `admise` exige déjà « générique » : jamais une adresse nominative
@@ -476,7 +485,7 @@ final class SelectionDestinataires
     }
 
     /**
-     * Motif d'exclusion d'un candidat de REPLI : mêmes exclusions qu'un nommé (PRIORITE), puis repli déjà fait un jour (tous statuts) =
+     * Motif d'exclusion d'un candidat de REPLI : mêmes exclusions qu'un nommé (PRIORITE, « Exclure aussi »), puis repli déjà fait un jour (tous statuts) =
      * `deja_en_sequence`, puis adresse portée par plusieurs fiches (D10) = `sans_contact`. null = retenu.
      *
      * @param  array<string, mixed>  $c
@@ -486,6 +495,7 @@ final class SelectionDestinataires
     private function motifRepli(array $c, array $u, array $ex): ?string
     {
         return $this->motifPrioritaire($c, $u, $ex)
+            ?? ($c['exclu'] ? 'saisies' : null)
             ?? (($ex['repli_passe'][$c['entreprise_id']] ?? false) ? 'deja_en_sequence' : null)
             ?? (($ex['partagees'][QualificationEmail::normaliser($c['email'])] ?? false) ? 'sans_contact' : null);
     }
@@ -521,7 +531,7 @@ final class SelectionDestinataires
         }
         $lignes = DB::select(
             'SELECT c.id, c.company_id, c.email::text AS email, (c.deleted_at IS NOT NULL) AS c_supprime,
-                    o.id AS o_id, o.siren, (o.deleted_at IS NOT NULL) AS o_supprimee,
+                    o.id AS o_id, o.siren, o.denomination, o.enseigne, o.website, split_part(o.email_generic, \'@\', 2) AS domaine_general, (o.deleted_at IS NOT NULL) AS o_supprimee,
                     ' . GardePresse::estContactPresseSql('c') . ' AS contact_presse, NOT ' . GardePresse::conditionSql('o.id') . ' AS fiche_presse
                FROM contacts c LEFT JOIN companies o ON o.id = c.company_id AND o.workspace_id = c.workspace_id
               WHERE c.workspace_id = ? AND c.id = ANY(?::bigint[])',
@@ -547,7 +557,7 @@ final class SelectionDestinataires
             return [];
         }
         $lignes = DB::select(
-            'SELECT o.id AS entreprise_id, o.siren, (o.deleted_at IS NOT NULL) AS o_supprimee,
+            'SELECT o.id AS entreprise_id, o.siren, o.denomination, o.enseigne, o.website, split_part(o.email_generic, \'@\', 2) AS domaine_general, (o.deleted_at IS NOT NULL) AS o_supprimee,
                     NOT ' . GardePresse::conditionSql('o.id') . ' AS fiche_presse,
                     (o.email_generic IS NOT NULL AND btrim(o.email_generic) <> \'\') AS a_generique_fiche,
                     k.id AS contact_id, k.email, k.contact_presse
@@ -566,7 +576,7 @@ final class SelectionDestinataires
         foreach ($lignes as $l) {
             $id = (int) $l->entreprise_id;
             $par[$id] ??= ['id' => $id, 'siren' => $l->siren === null ? null : (string) $l->siren, 'supprimee' => self::vrai($l->o_supprimee), 'fiche_presse' => self::vrai($l->fiche_presse),
-                'a_generique_fiche' => self::vrai($l->a_generique_fiche), 'contacts' => []];
+                'a_generique_fiche' => self::vrai($l->a_generique_fiche), 'noms' => [$l->denomination, $l->enseigne], 'sites' => [$l->website, $l->domaine_general], 'contacts' => []];
             if ($l->contact_id !== null) {
                 $par[$id]['contacts'][] = ['contact_id' => (int) $l->contact_id, 'email' => (string) $l->email, 'contact_presse' => self::vrai($l->contact_presse)];
             }

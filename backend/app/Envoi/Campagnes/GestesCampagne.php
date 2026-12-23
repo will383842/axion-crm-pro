@@ -135,6 +135,7 @@ final class GestesCampagne
                 ? (array) json_decode($source->cible, true)
                 : ['type' => 'liste', 'reference' => 'a-choisir', 'libelle' => 'À choisir'];
             $saisie = $options['garder_messages'] ? (array) json_decode($source->saisie, true) : [];
+            unset($saisie['contenu']['debut_le']);   // la date de la source ne vaut pas pour la copie : passée, elle partirait dès la validation
             unset($saisie['exclure_deja_recus']);   // le choix du geste l'emporte sur celui de la source ; absent = exclure
             if (($options['exclure_deja_recus'] ?? true) === false) {   // gardé même sans les messages : l'assistant le relit
                 $saisie['exclure_deja_recus'] = false;

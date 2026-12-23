@@ -149,13 +149,28 @@ function trouverCible(cible: Cible): CibleProposee | undefined {
   return toutesLesCibles(entreprise).find((c) => c.type === cible.type && c.reference === cible.reference);
 }
 
-/** Combien d'adresses retirent des exclusions saisies à la main (adresse, domaine, organisation). */
+/** Comme le serveur (`ExclusionsLibres`) : un élément illisible bloque, il n'est jamais ignoré. */
+const EXCLUSIONS_ILLISIBLES = 'Un élément de « Exclure aussi » est illisible : écrivez des noms d’organisation (2 caractères au moins) ou des domaines comme exemple.fr, séparés par une virgule, jamais une adresse e-mail (100 éléments au plus).';
+function exclusionsIllisibles(cible: Cible | undefined): boolean {
+  const liste = cible?.exclusions_libres ?? [];
+  return liste.length > 100 || liste.some((e) => e.includes('@') || normaliser(e).replace(/[^a-z0-9]/g, '').length < 2);
+}
+
+/** Comme le serveur (`DateDepart`) : le motif d'une date de départ passée, à l'heure de Paris. */
+function departPasse(c: ContenuEtape): string | null {
+  if (c.depart_immediat === true || !c.debut_le || Date.parse(c.debut_le) > Date.parse(MAINTENANT_ISO)) return null;
+  const le = new Date(c.debut_le);
+  const dit = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', ...o }).format(le);
+  return `La date de départ est passée (${dit({ day: '2-digit', month: '2-digit', year: 'numeric' })} à ${dit({ hour: '2-digit', minute: '2-digit' })}, heure de Paris) : choisissez une nouvelle date, ou « Dès la validation ».`;
+}
+
+/** Combien d'adresses retirent des exclusions saisies à la main (domaine, organisation). */
 function retraitsSaisis(jetons: readonly string[] | undefined, joignables: number): number {
   const total = (jetons ?? [])
     .flatMap((j) => j.split(/[,;\n]/))
     .map((j) => j.trim())
     .filter((j) => j !== '')
-    .reduce((n, j) => n + (j.includes('@') && !j.startsWith('@') ? 1 : /^@?[^\s@]+\.[a-z]{2,}$/i.test(j) ? 6 : 4), 0);
+    .reduce((n, j) => n + (/^[^\s@]+\.[a-z]{2,}$/i.test(j) ? 6 : 4), 0);
   return Math.min(total, joignables);
 }
 
@@ -411,6 +426,11 @@ function controlesDuBrouillon(b: BrouillonDemo): { controles: Controle[]; bloqua
   if (c.depart_immediat === false && !c.debut_le) {
     controles.push({ code: 'depart_a_choisir', libelle: 'Jour de départ', etat: 'bloquant', detail: 'Choisissez le jour de départ, ou « Dès la validation ».' });
   }
+  const passee = departPasse(c);
+  if (passee !== null) controles.push({ code: 'depart_passe', libelle: 'Date de départ', etat: 'bloquant', detail: passee });
+  if ((cible?.exclusions_libres ?? []).length > 0) {
+    controles.push({ code: 'exclusions_saisies', libelle: 'Vos exclusions (« Exclure aussi »)', etat: 'ok', detail: `${estimation.exclusions['saisies'] ?? 0} personne(s) écartée(s) de plus.` });
+  }
   return { controles, bloquants: controles.filter((x) => x.etat === 'bloquant').length };
 }
 
@@ -509,6 +529,7 @@ export const handlers: HttpHandler[] = [
     const corps = await lire<ContenuEtape>(request);
     const etrangeres = Object.keys(corps).filter((cle) => !(CLES_ETAPE[etape] ?? []).includes(cle));
     if (etrangeres.length > 0) return erreur(422, 'validation', `Réglage inconnu à l’étape ${etape} : ${etrangeres.join(', ')}. Rien n’a été enregistré.`);
+    if (exclusionsIllisibles(corps.cible)) return erreur(422, 'exclusions_illisibles', `${EXCLUSIONS_ILLISIBLES} Rien n’a été enregistré.`);
     if (JSON.stringify(corps.cible ?? null).includes('@')) return erreur(422, 'validation', 'La cible ne contient aucune adresse e-mail : choisissez une liste, une audience ou une étiquette.');
     if (etape === 2 && corps.sequence !== undefined && corps.sequence.length === 0) {
       return erreur(422, 'validation', 'Choisissez au moins un message.');
@@ -523,6 +544,8 @@ export const handlers: HttpHandler[] = [
     if (contenu.exclure_deja_recus === true) delete contenu.exclure_deja_recus; // comme le serveur : rendu seulement à `false`
     // Date effacée, ou départ immédiat : celle d'avant ne reste pas.
     if (contenu.debut_le === null || contenu.depart_immediat === true) delete contenu.debut_le;
+    const passee = etape === 3 ? departPasse(contenu) : null;
+    if (passee !== null) return erreur(422, 'depart_passe', `${passee} Rien n’a été enregistré.`);
     const nom = corps.nom !== undefined && corps.nom.trim() !== '' ? corps.nom.trim() : b.nom;
     const faites = [...new Set([...b.etapes_faites, etape])].sort();
     const maj = zone().brouillons.modifier(b.id, { nom, contenu, version: (b.version ?? 1) + 1, etape_courante: etape, etapes_faites: faites, mis_a_jour_le: MAINTENANT_ISO });

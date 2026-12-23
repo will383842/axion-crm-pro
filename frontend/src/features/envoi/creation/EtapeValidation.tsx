@@ -88,6 +88,7 @@ export function EtapeValidation({
       onChangement();
     } catch (e) {
       setErreur(messageDErreur(e, 'Le code n’a pas pu être vérifié. Réessayez dans un instant.'));
+      onChangement(); // date passée : le serveur a rendu la campagne au brouillon, sa version a changé
     } finally {
       setEnCours(false);
     }

@@ -97,17 +97,28 @@ export function Assistant({
   const zoneEtape = useRef<HTMLDivElement>(null);
   const premierRendu = useRef(true);
 
-  const estimation = useEstimation(brouillonId, cibleDeContrat(saisie));
+  // Le serveur n'estime que la cible ENREGISTRÉE : avant le premier enregistrement, aucune requête (chacune laisse une ligne au journal).
+  const brouillonEstimable = enregistreA !== null ? brouillonId : null;
+  const estimation = useEstimation(brouillonEstimable, cibleDeContrat(saisie));
   const messages = useMessagesTypes(false);
   const contexte = useContexte();
   const restant = estimation.data?.restant ?? null;
 
+  // Écran quitté : une réponse tardive ne doit plus y ramener la personne.
+  const affiche = useRef(true);
+  useEffect(() => {
+    affiche.current = true;
+    return () => { affiche.current = false; };
+  }, []);
+
+  /** Le brouillon naît au premier enregistrement (vrai changement, ou « Continuer »), jamais à l'ouverture. */
   const assurerBrouillon = useCallback(async (): Promise<string> => {
     if (idRef.current !== null) return idRef.current;
     creationRef.current ??= creerBrouillon(saisieRef.current.nom.trim() === '' ? 'Nouvelle campagne' : saisieRef.current.nom).then((b) => {
       idRef.current = b.id;
       versionRef.current = b.version ?? 1;
       contenuConnu.current = empreinte(b);
+      if (!affiche.current) return b.id;
       setBrouillonId(b.id);
       void navigate({
         to: '/envoi/campagnes/nouvelle',
@@ -272,12 +283,6 @@ export function Assistant({
     },
   });
 
-  // Le serveur n'estime que pour un brouillon : une cible choisie (ou pré-remplie par l'adresse) le crée.
-  const aUneCible = saisie.cible !== null;
-  useEffect(() => {
-    if (aUneCible) void assurerBrouillon().catch(() => { /* « Continuer » redira l'échec. */ });
-  }, [aUneCible, assurerBrouillon]);
-
   // Le focus suit l'étape (clavier et lecteur d'écran), sauf à l'ouverture.
   useEffect(() => {
     if (premierRendu.current) {
@@ -354,7 +359,7 @@ export function Assistant({
           ) : null}
           <fieldset disabled={modifieAilleurs} className="min-w-0">
             {etape === 1 ? (
-              <EtapeCible saisie={saisie} modifier={modifier} cibles={cibles} brouillonId={brouillonId} rechoisir={rechoisirCible && saisie.cible === null} suite={() => { changerEtape(2, true); }} />
+              <EtapeCible saisie={saisie} modifier={modifier} cibles={cibles} brouillonId={brouillonEstimable} rechoisir={rechoisirCible && saisie.cible === null} suite={() => { changerEtape(2, true); }} />
             ) : null}
             {etape === 2 ? (
               <EtapeMessage

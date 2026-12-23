@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Envoi;
 
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Feature\Envoi\Routes\BaseRoutesEnvoi;
@@ -16,12 +17,14 @@ uses(BaseRoutesEnvoi::class)->group('envoi');
 const AES = '/api/v1/envoi/brouillons';
 
 beforeEach(function () {
+    Carbon::setTestNow(Carbon::parse('2027-01-12 09:00:00', 'UTC'));   // le « maintenant » du test d'écran : les dates de la fixture restent à venir
     $this->ws = $this->espace(true);
     $this->owner = $this->compte($this->ws, 'owner');
     $this->actingAs($this->owner);
     $r = $this->postJson(AES, ['nom' => 'Essai'])->assertCreated();
     $this->id = $r->json('id');
 });
+afterEach(fn () => Carbon::setTestNow());
 
 /** @param array<string, mixed> $corps */
 function aesEtape(int $etape, array $corps)

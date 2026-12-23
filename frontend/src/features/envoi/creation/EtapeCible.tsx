@@ -4,6 +4,7 @@ import { Button, Skeleton } from '@/components/ui';
 import { Bloc, CHAMP, Puces } from './composants';
 import { CaseDejaRecus } from '../campagnes/composants/CaseDejaRecus';
 import { useEstimation, type CibleProposee } from './api';
+import { messageErreur } from '../infrastructure/composants/format';
 import { CIBLE_TOUS, cibleDeContrat, estReseau, type PublicVise, type Saisie } from './saisie';
 import { PublicReseau } from './PublicReseau';
 import { CriteresApporteurs } from '@/features/audiences/apporteurs/CriteresApporteurs';
@@ -32,6 +33,7 @@ export function EtapeCible({
   saisie: Saisie;
   modifier: (patch: Partial<Saisie>) => void;
   cibles: readonly CibleProposee[];
+  /** Brouillon dont l'étape 1 est enregistrée ; `null` : rien à estimer encore. */
   brouillonId: string | null;
   suite: () => void;
   /** Brouillon rouvert sans cible (copie sans ses destinataires) : on invite à la choisir de nouveau. */
@@ -139,6 +141,10 @@ export function EtapeCible({
                 {rechoisir ? <strong className="block text-slate-900">Choisissez de nouveau les destinataires.</strong> : null}
                 Choisissez une cible pour voir combien d’adresses sont joignables.
               </p>
+            ) : brouillonId === null ? (
+              <p className="text-sm text-slate-600">Le nombre de personnes joignables s’affichera à votre premier changement, ou en revenant ici après « Continuer ».</p>
+            ) : estimation.isError ? (
+              <p className="text-sm text-rose-800">{messageErreur(estimation.error, 'Le nombre de personnes joignables n’a pas pu être calculé.')}</p>
             ) : e === undefined ? (
               <Skeleton className="h-10 w-full" />
             ) : (
@@ -160,6 +166,7 @@ export function EtapeCible({
                 )}
                 {saisie.reseaux.length > 0 ? <p className="mt-1 text-xs text-slate-600">{MENTION_ESTIMATION}</p> : null}
                 {saisies > 0 ? <p className="mt-1 text-xs text-slate-600">{saisies.toLocaleString('fr-FR')} de plus selon vos exclusions.</p> : null}
+                {evaluees && saisies === 0 && saisie.exclusionsLibres.trim() !== '' ? <p className="mt-1 text-xs text-slate-600">Vos exclusions ne retirent personne de plus : vérifiez leur orthographe.</p> : null}
               </>
             )}
           </div>
@@ -174,20 +181,8 @@ export function EtapeCible({
               aria-describedby="exclusions-libres-aide"
               onChange={(ev) => { modifier({ exclusionsLibres: ev.target.value }); }}
             />
-            <span id="exclusions-libres-aide" className="mt-1 block text-xs text-slate-600">Organisation ou domaine (jamais une adresse e-mail), séparés par une virgule.</span>
+            <span id="exclusions-libres-aide" className="mt-1 block text-xs text-slate-600">Organisations (mots entiers du nom ou de l’enseigne) ou domaines comme exemple.fr (adresse e-mail ou site), séparés par une virgule. Jamais une adresse e-mail.</span>
           </div>
-
-          <label className="mt-4 flex min-h-11 items-start gap-2 text-sm text-slate-900">
-            <input
-              type="checkbox"
-              className="mt-0.5 h-4 w-4 accent-[var(--color-produit)]"
-              checked={saisie.reverifier}
-              onChange={(ev) => { modifier({ reverifier: ev.target.checked }); }}
-            />
-            <span>
-              Revérifier les adresses vues il y a plus de 30 jours avant l’envoi
-            </span>
-          </label>
 
           <CaseDejaRecus
             libelle="Exclure ceux qui ont déjà reçu le premier message"

@@ -609,3 +609,17 @@ test('ENV-PLAFOND : un plafond dur posé plus bas que le plafond du jour borne l
     $parJour = matParJour($this->ws, $seq);
     expect($r->etat)->toBe('terminee')->and(max($parJour))->toBe(2)->and(array_sum($parJour))->toBe(10);
 });
+
+test('« Exclure aussi » : les personnes exclues ne sont pas inscrites, et comptées ; une exclusion illisible n’inscrit personne', function (string $mode) {
+    $ws = matEspace();
+    $c = matProgrammee($ws, 3, ['cible' => ['exclusions_libres' => ['maison exclue']]]);
+    DB::table('companies')->where('id', DB::table('contacts')->where('id', $c['contacts'][0])->value('company_id'))->update(['denomination' => 'Maison Exclue SARL']);
+    matRun($mode, $ws, $c['id']);
+    $sequence = DB::table('envoi_campagnes')->where('id', $c['id'])->value('sequence_id');
+    expect(DB::table('envoi_inscriptions')->where('sequence_id', $sequence)->orderBy('contact_id')->pluck('contact_id')->all())->toBe(array_slice($c['contacts'], 1))
+        ->and(json_decode((string) DB::table('envoi_campagnes_materialisations')->where('campagne_id', $c['id'])->value('compteurs'), true))->toMatchArray(['membres' => 3, 'retenus' => 2, 'saisies' => 1]);
+
+    $illisible = matProgrammee($ws, 2, ['cible' => ['exclusions_libres' => ['?']]]);
+    expect(matMotif(fn () => matRun($mode, $ws, $illisible['id'])))->toBe('exclusions_illisibles')
+        ->and(DB::table('envoi_inscriptions')->whereIn('contact_id', $illisible['contacts'])->count())->toBe(0);
+})->with(MAT_MODES);

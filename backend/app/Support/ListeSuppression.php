@@ -28,6 +28,9 @@ final class ListeSuppression
     /** Adresse syntaxiquement invalide. */
     public const SYNTAXE_INVALIDE = 'invalid_syntax';
 
+    /** Indicatifs d'outre-mer dont le numéro national garde neuf chiffres après le 0. */
+    public const INDICATIFS_OUTRE_MER = ['262', '508', '590', '594', '596'];
+
     /**
      * Nombre de rebonds TEMPORAIRES avant suppression.
      *
@@ -56,7 +59,10 @@ final class ListeSuppression
      * et tirets seuls retirés). Une opposition donnée en « 06 12 34 56 78 »
      * ne reconnaissait donc pas « +33 6 12 34 56 78 », « 0033 6… » ni
      * « +33 (0)6… ». On compare les CHIFFRES de la colonne à toutes les formes
-     * françaises du numéro ; hors de France, les chiffres seuls.
+     * françaises du numéro ; hors de France, les chiffres seuls (avec et sans « 00 »).
+     *
+     * Outre-mer (2026-12-23) : « 0692… », « +33 692… » et « +262 692… » sont le
+     * MÊME numéro. La forme nationale, quand elle existe, est toujours la première.
      *
      * @return list<string>
      */
@@ -67,23 +73,46 @@ final class ListeSuppression
             return [];
         }
 
-        // Forme nationale française à dix chiffres, quelle que soit l'écriture.
-        $national = null;
+        // Forme nationale à dix chiffres, quelle que soit l'écriture.
+        $national = $indicatif = null;
         if (preg_match('/^0[1-9]\d{8}$/', $chiffres) === 1) {
             $national = $chiffres;
-        } elseif (preg_match('/^(?:0033|33)0?([1-9]\d{8})$/', $chiffres, $m) === 1) {
-            $national = '0' . $m[1];
+        } elseif (preg_match('/^(?:00)?(33|' . implode('|', self::INDICATIFS_OUTRE_MER) . ')0?([1-9]\d{8})$/', $chiffres, $m) === 1) {
+            [$indicatif, $national] = [$m[1], '0' . $m[2]];
         }
 
         if ($national === null) {
-            return [$chiffres];
+            $nu = str_starts_with($chiffres, '00') ? substr($chiffres, 2) : $chiffres;
+
+            return $nu === '' ? [$chiffres] : [$nu, '00' . $nu];
         }
 
-        $abonne = substr($national, 1);
+        $outreMer = match (true) {
+            preg_match('/^0(26[239]|69[23]|639)/', $national) === 1 => '262',
+            preg_match('/^0(590|69[01])/', $national) === 1 => '590',
+            preg_match('/^0[56]94/', $national) === 1 => '594',
+            preg_match('/^0(596|69[67])/', $national) === 1 => '596',
+            str_starts_with($national, '0508') => '508',
+            default => null,
+        };
 
-        return array_values(array_unique([
-            $national, '33' . $abonne, '0033' . $abonne, '330' . $abonne, '00330' . $abonne,
-        ]));
+        return self::ecritures($national, array_values(array_unique(array_filter(['33', $indicatif, $outreMer]))));
+    }
+
+    /**
+     * Un numéro national sous ces indicatifs, en chiffres : 0X, puis 33X, 0033X, 330X, 00330X…
+     *
+     * @param  list<string>  $indicatifs
+     * @return list<string>
+     */
+    public static function ecritures(string $national, array $indicatifs): array
+    {
+        $formes = [$national];
+        foreach ($indicatifs as $i) {
+            array_push($formes, $i . substr($national, 1), '00' . $i . substr($national, 1), $i . $national, '00' . $i . $national);
+        }
+
+        return $formes;
     }
 
     /**

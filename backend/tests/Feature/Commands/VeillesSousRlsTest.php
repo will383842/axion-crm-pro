@@ -11,6 +11,7 @@
 use App\Envoi\Sante\Constat;
 use App\Envoi\Sante\DepotSante;
 use App\Envoi\Sante\EmetteurAlerteSante;
+use App\Envoi\Sante\EmetteurAlerteSocle;
 use App\Envoi\Sante\MesuresSante;
 use App\Envoi\Sante\SondeSante;
 use App\Support\WorkspaceContext;
@@ -18,6 +19,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -110,6 +112,25 @@ test('anomaly:detect voit le coût de chaque espace, comparé à SON plafond', f
     expect(vrlsAnomalies($role))->toBe([['kind' => 'llm_cost_near_cap', 'workspace_id' => $a, 'value' => 9.0, 'threshold' => 8.0]]);
 })->with('rôles');
 
+test('anomaly:detect : un plafond de coût à 0 veut dire « pas de plafond » (comme LLMRouterService), donc aucune alerte', function (string $role) {
+    vrlsCout(vrlsEspace(0), 50);
+
+    expect(vrlsAnomalies($role))->toBe([]);
+})->with('rôles');
+
+test('anomaly:detect : le message dit les seuils réellement appliqués, pas une moyenne qui n’existe pas', function () {
+    vrlsCout(vrlsEspace(10), 9);
+    config(['alertes.actif' => false]);
+    $corps = '';
+    Log::shouldReceive('critical')->once()->andReturnUsing(function (string $m, array $c) use (&$corps): void {
+        $corps = $c['corps'];
+    });
+    Log::shouldReceive('warning', 'info', 'error', 'debug');
+    Artisan::call('anomaly:detect');
+
+    expect($corps)->not->toContain('moyenne mobile')->toContain('15 %')->toContain('20 passages')->toContain('80 %')->toContain('depuis minuit');
+});
+
 test('anomaly:detect se tait quand tout va bien', function (string $role) {
     $ws = vrlsEspace();
     vrlsPassages($ws, 1, 24);
@@ -129,6 +150,52 @@ test('la liste des serveurs actifs couvre tous les espaces, chacun une fois, san
     expect(vrlsSous($role, fn (): array => app(DepotSante::class)->serveursActifs()))
         ->toBe([[$espaces[0], 'src-a'], [$espaces[0], 'src-b'], [$espaces[1], 'src-c']]);
 })->with('rôles');
+
+test('l’expéditeur des alertes est comparé aux boîtes et domaines de TOUS les espaces, corbeille comprise', function (string $role) {
+    [$a, $b, $c] = [vrlsEspace(), vrlsEspace(), vrlsEspace()];
+    DB::table('envoi_domaines')->insert(['workspace_id' => $b, 'nom' => 'news.prospect.example', 'achete_le' => '2026-01-01']);
+    DB::table('envoi_domaines')->insert(['workspace_id' => $c, 'nom' => 'corbeille.example', 'achete_le' => '2026-01-01']);
+    DB::table('envoi_boites')->insert(['workspace_id' => $a, 'adresse' => 'Commercial@Autre.Example', 'hote' => 'smtp.exemple.test', 'port' => 587, 'chiffrement' => 'starttls', 'identifiants_chiffres' => 'x']);
+    DB::table('workspaces')->where('id', $c)->update(['deleted_at' => now()]);
+    $adresses = ['alertes@app.prospect.example', 'commercial@autre.example', 'alertes@corbeille.example', 'alertes@app.example.test'];
+
+    expect(vrlsSous($role, fn (): array => array_map(EmetteurAlerteSocle::expediteurEstDeProspection(...), $adresses)))->toBe([true, true, true, false]);
+
+    // L'espace courant de l'appelant est rendu, côté PHP comme côté PostgreSQL.
+    WorkspaceContext::run($a, function () use ($a, $adresses): void {
+        EmetteurAlerteSocle::expediteurEstDeProspection($adresses[3]);
+        expect(WorkspaceContext::current())->toBe($a)
+            ->and(DB::selectOne("SELECT current_setting('app.current_workspace_id', true) AS e")->e)->toBe($a);
+    });
+})->with('rôles');
+
+test('alerte de santé refusée ou invérifiable : rien ne part, et son contenu reste dans une trace critique', function (string $cas) {
+    Mail::fake();
+    config(['alertes.actif' => true, 'alertes.email.destinataire' => 'resp@example.test', 'mail.from.address' => 'alertes@app.prospect.example']);
+    $ws = vrlsEspace();
+    DB::table('envoi_domaines')->insert(['workspace_id' => $ws, 'nom' => 'prospect.example', 'achete_le' => '2026-01-01']);
+    if ($cas === 'panne de lecture') {
+        config(['mail.from.address' => 'alertes@app.example.test']);
+        DB::statement('ALTER TABLE envoi_domaines RENAME TO envoi_domaines_absente'); // annulé avec la transaction du test
+    }
+    $traces = [];
+    Log::shouldReceive('critical')->andReturnUsing(function (string $m, array $c) use (&$traces): void {
+        $traces[] = $c;
+    });
+    Log::shouldReceive('warning', 'info', 'error', 'debug');
+    $emis = vrlsSous('app', function () use ($ws): bool {
+        DB::beginTransaction(); // la lecture en panne ne casse que ce point de reprise, pas la transaction du test
+        try {
+            return app(EmetteurAlerteSocle::class)->alerter($ws, 'src', new Constat('disque', Constat::CRITIQUE, 'disque libre : 5 %'));
+        } finally {
+            DB::rollBack();
+        }
+    });
+
+    expect($emis)->toBeFalse()->and($traces)->toHaveCount(1)
+        ->and($traces[0])->toMatchArray(['workspace_id' => $ws, 'source' => 'src', 'code' => 'disque', 'gravite' => Constat::CRITIQUE, 'detail' => 'disque libre : 5 %']);
+    Mail::assertNothingSent();
+})->with(['expéditeur de prospection', 'panne de lecture']);
 
 test('envoi:supervision-sante sonde les serveurs de chaque espace et alerte', function (string $role) {
     $espaces = [vrlsEspace(), vrlsEspace()];

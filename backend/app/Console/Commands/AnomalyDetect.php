@@ -8,11 +8,9 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Anomaly detector (15 min) — détecte les déviations vs baseline 7j moyenne mobile :
- * - taux d'échec scraping > 15 %
- * - latence p95 LLM > 5s
- * - coût LLM/h > kill-switch workspace
- * - taux email invalid > 30 %
+ * Anomaly detector (15 min) — deux contrôles à SEUIL FIXE (aucune moyenne n'est calculée) :
+ * - taux d'échec des collectes sur 1 h > 15 %, tous espaces réunis, à partir de 20 passages ;
+ * - coût LLM de l'espace depuis minuit > 80 % de son plafond (`cost_cap_eur` ; 0 = pas de plafond, comme `LLMRouterService`).
  * Si anomalie détectée → alerte (cloche + e-mail) + journal d'application.
  *
  * 🔴 PENDANT DES MOIS, CETTE COMMANDE N'A ALERTE PERSONNE (audit 360, 21/08).
@@ -45,7 +43,7 @@ class AnomalyDetect extends Command
 
     protected $signature = 'anomaly:detect';
 
-    protected $description = 'Détecte les anomalies sur les métriques métier vs baseline 7j.';
+    protected $description = 'Détecte les anomalies de collecte (échecs sur 1 h) et de coût LLM (depuis minuit), à seuils fixes.';
 
     public function handle(): int
     {
@@ -69,7 +67,7 @@ class AnomalyDetect extends Command
                 WHERE workspace_id = ? AND created_at >= date_trunc('day', now())
             SQL, [$espace])->total_eur ?? 0);
             $cap = (float) DB::table('workspaces')->where('id', $espace)->value('cost_cap_eur');
-            if ($cout > $cap * 0.8) {
+            if ($cap > 0 && $cout > $cap * 0.8) {
                 $couts[] = ['kind' => 'llm_cost_near_cap', 'workspace_id' => $espace, 'value' => $cout, 'threshold' => $cap * 0.8];
             }
 
@@ -121,7 +119,7 @@ class AnomalyDetect extends Command
 
 Detecteur : `anomaly:detect`, toutes les 15 min.'
             . '
-Les valeurs sont comparees a la moyenne mobile 7 jours.',
+Seuils fixes : echecs de collecte > 15 % sur 1 h (tous espaces reunis, au moins 20 passages) ; cout LLM depuis minuit > 80 % du plafond de l\'espace (0 = pas de plafond).',
             'crm',
             'critique',
             null,

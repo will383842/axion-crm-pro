@@ -802,7 +802,7 @@ class HookLuaDurci(unittest.TestCase):
         self.assertIn("loghook.config_file(domain)", init)
         self.assertIn("function M.config_file(domain)", self.LUA)
         handler = init.split("kumo.on('get_queue_config'", 1)[1].split("\nend)", 1)[0]
-        self.assertRegex(handler, r"return kumo\.make_queue_config \{ egress_pool = tenant \}")
+        self.assertRegex(handler, r"return kumo\.make_queue_config \{ egress_pool = source \}")
         self.assertNotRegex(handler, r"return nil")
 
     def test_i2_file_du_hook_a_une_expiration(self):

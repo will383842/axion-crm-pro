@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\ParcourtLesEspaces;
 use App\Services\Email\EmailConfidenceService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -15,6 +16,8 @@ use Illuminate\Support\Facades\DB;
  */
 class MediaScoreConfidence extends Command
 {
+    use ParcourtLesEspaces;
+
     protected $signature = 'media:score-confidence {--limit=0} {--batch=2000} {--refresh}';
 
     protected $description = 'Calcule la confiance email A/B/C des médias (même barème que les contacts).';
@@ -26,6 +29,11 @@ class MediaScoreConfidence extends Command
 
     public function handle(): int
     {
+        return $this->dansChaqueEspace(fn (string $espace): int => $this->noter($espace));
+    }
+
+    private function noter(string $espace): int
+    {
         $limit = (int) $this->option('limit');
         $batch = max(100, (int) $this->option('batch'));
         $refresh = (bool) $this->option('refresh');
@@ -35,6 +43,7 @@ class MediaScoreConfidence extends Command
 
         while (true) {
             $q = DB::table('media')
+                ->where('workspace_id', $espace)
                 ->whereNull('deleted_at')
                 ->whereNotNull('email')
                 ->where('id', '>', $lastId);

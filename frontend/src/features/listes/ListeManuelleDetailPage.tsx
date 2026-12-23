@@ -303,7 +303,7 @@ export function ListeManuelleDetailPage() {
                   </td>
                   <td className="px-4 py-2.5">
                     <span className="inline-flex items-center gap-1.5">
-                      {m.type === 'personne' ? <User className="h-3.5 w-3.5 text-slate-400" /> : <Building className="h-3.5 w-3.5 text-slate-400" />}
+                      {m.type === 'personne' ? <User className="h-3.5 w-3.5 text-slate-500" /> : <Building className="h-3.5 w-3.5 text-slate-500" />}
                       {m.type === 'personne' ? `${m.first_name ?? ''} ${m.last_name ?? ''}`.trim() : 'Organisation'}
                       {m.role !== null && m.role !== '' ? <span className="text-xs text-slate-500">· {m.role}</span> : null}
                     </span>
@@ -395,7 +395,7 @@ function ImportFichier({ listeId, onImporte }: { listeId: number; onImporte: () 
   return (
     <Card padding="md" className="mb-6">
       <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-        <FileUp className="h-4 w-4 text-slate-400" /> Importer un fichier
+        <FileUp className="h-4 w-4 text-slate-500" /> Importer un fichier
       </div>
       <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">
         CSV ou JSONL : une ligne par fiche — SIREN, identifiant CRM (<code>organisation:123</code>, <code>contact:45</code>, colonnes

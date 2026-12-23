@@ -151,7 +151,7 @@ function PersonTimelineContent() {
                     )}
                     {/* L'entreprise de la fiche a son propre bloc : elle n'est pas répétée ici. */}
                     {subject.company !== undefined && subject.company !== null && subject.company !== entreprise && (
-                      <div className="text-slate-400">{subject.company.denomination ?? subject.company.siren}</div>
+                      <div className="text-slate-500">{subject.company.denomination ?? subject.company.siren}</div>
                     )}
                   </li>
                 ))}
@@ -197,9 +197,9 @@ function PersonTimelineContent() {
                 <ol className="mt-3 flex flex-col gap-3">
                   {data.data.map((entry) => (
                     <li key={`${entry.universe}-${entry.id}`} className="border-l-2 border-slate-200 pl-3 dark:border-slate-700">
-                      <div className="text-xs text-slate-400">{entry.occurred_at ?? '—'}</div>
+                      <div className="text-xs text-slate-500">{entry.occurred_at ?? '—'}</div>
                       <div className="text-sm text-slate-900 dark:text-white">{entry.title ?? entry.kind}</div>
-                      <div className="text-xs text-slate-400">
+                      <div className="text-xs text-slate-500">
                         {entry.universe === 'vivier' ? 'Candidats' : 'Clients et prospects'}
                         {entry.external_ref !== null && <> · {entry.external_ref}</>}
                       </div>

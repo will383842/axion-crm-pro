@@ -111,7 +111,7 @@ export function ProspectFichePage() {
           {CANAUX.map((c) => {
             const oppose = f.oppositions.includes(c.cle);
             return (
-              <li key={c.cle} className={oppose ? 'text-slate-400' : ''} data-testid={`canal-${c.cle}`}>
+              <li key={c.cle} className={oppose ? 'text-slate-500' : ''} data-testid={`canal-${c.cle}`}>
                 <span>{c.libelle}</span>{' '}
                 {oppose ? <strong>Opposé</strong> : (
                   <button type="button" disabled={opposer.isPending} className="ml-2 rounded border px-2 py-0.5 text-xs" aria-label={`Poser l’opposition ${c.cle}`}

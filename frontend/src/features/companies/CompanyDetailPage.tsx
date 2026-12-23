@@ -357,7 +357,7 @@ export function CompanyDetailPage() {
               </div>
               <svg
                 viewBox="0 0 20 20"
-                className={cn('h-4 w-4 text-slate-400 transition-transform', showRaw && 'rotate-180')}
+                className={cn('h-4 w-4 text-slate-500 transition-transform', showRaw && 'rotate-180')}
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="2"
@@ -446,5 +446,5 @@ function Item({ label, children, wide }: { label: string; children: React.ReactN
 }
 
 function Dot() {
-  return <span aria-hidden className="text-slate-300 dark:text-slate-600">·</span>;
+  return <span aria-hidden className="text-slate-500 dark:text-slate-600">·</span>;
 }

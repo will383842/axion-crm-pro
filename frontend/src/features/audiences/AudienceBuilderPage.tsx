@@ -409,7 +409,7 @@ export function AudienceBuilderPage() {
             </Field>
             <Field label="Description (optionnel)">
               <textarea
-                className="min-h-[70px] w-full rounded-lg bg-white px-3 py-2 text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
+                className="min-h-[70px] w-full rounded-lg bg-white px-3 py-2 text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
                 placeholder="Pour quelle campagne ? Quel objectif ?"
                 maxLength={500}
                 aria-describedby="compteur-description-audience"
@@ -683,7 +683,7 @@ export function AudienceBuilderPage() {
                 onChange={(e) => setQualityMin(Number(e.target.value))}
                 className="w-full accent-sky-600"
               />
-              <div className="flex justify-between text-xs text-slate-400">
+              <div className="flex justify-between text-xs text-slate-500">
                 <span>0</span><span>25</span><span>50</span><span>75</span><span>100</span>
               </div>
             </Field>
@@ -694,7 +694,7 @@ export function AudienceBuilderPage() {
                 onChange={(e) => setHasEmail(e.target.checked)}
                 className="h-4 w-4 rounded accent-sky-600"
               />
-              <Mail className="h-4 w-4 text-slate-400" />
+              <Mail className="h-4 w-4 text-slate-500" />
               A au moins un contact avec email
             </label>
           </Card>
@@ -804,9 +804,9 @@ export function AudienceBuilderPage() {
                 <ul className="space-y-1">
                   {conditionsRecap.map(({ bloc, c }, i) => (
                     <li key={i} className="rounded-md bg-slate-50 px-2 py-1 text-xs font-mono text-slate-600 dark:bg-slate-800/60 dark:text-slate-400">
-                      <span className="text-slate-400">{bloc}</span>{' '}
+                      <span className="text-slate-500">{bloc}</span>{' '}
                       <span className="text-slate-900 dark:text-white">{c.field}</span>{' '}
-                      <span className="text-slate-400">{c.op}</span>{' '}
+                      <span className="text-slate-500">{c.op}</span>{' '}
                       <span className="text-sky-700 dark:text-sky-300">
                         {Array.isArray(c.value)
                           ? `[${c.value.length}]`
@@ -894,7 +894,7 @@ function ChipsMultiSelect({
   return (
     <div className="space-y-2">
       {selected.length === 0 && placeholder ? (
-        <div className="text-xs italic text-slate-400">{placeholder}</div>
+        <div className="text-xs italic text-slate-500">{placeholder}</div>
       ) : null}
       {filtre !== undefined ? (
         <Input
@@ -955,7 +955,7 @@ function PreviewStat({ label, value, tone }: { label: string; value: number; ton
 function SectionHeading({ icon, title }: { icon?: React.ReactNode; title: string }) {
   return (
     <div className="flex items-center gap-2">
-      {icon ? <span className="text-slate-400">{icon}</span> : null}
+      {icon ? <span className="text-slate-500">{icon}</span> : null}
       <h2 className="text-sm font-semibold tracking-tight text-slate-900 dark:text-white">{title}</h2>
     </div>
   );

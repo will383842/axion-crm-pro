@@ -117,7 +117,7 @@ export function ProxyProvidersPage() {
                     '—'
                   )}
                   {p.last_health_check_at ? (
-                    <span className="ml-1 text-xs text-slate-400">
+                    <span className="ml-1 text-xs text-slate-500">
                       {new Date(p.last_health_check_at).toLocaleString('fr-FR')}
                     </span>
                   ) : null}

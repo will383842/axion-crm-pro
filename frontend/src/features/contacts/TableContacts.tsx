@@ -103,7 +103,7 @@ export function TableContacts({ lignes, orgsCochees, personnesCochees, onBascule
                     );
                   })}
                   {(c.contacts ?? []).length > 3 ? (
-                    <span className="mt-1 block pl-6 text-xs text-slate-400">
+                    <span className="mt-1 block pl-6 text-xs text-slate-500">
                       {`+${(c.contacts ?? []).length - 3} ${(c.contacts ?? []).length - 3 > 1 ? 'autres' : 'autre'}`}
                     </span>
                   ) : null}
@@ -123,7 +123,7 @@ export function TableContacts({ lignes, orgsCochees, personnesCochees, onBascule
                         {tagLabel(slug)}
                       </span>
                     ))}
-                    {etiquettes.length > 3 ? <span className="text-xs text-slate-400">+{etiquettes.length - 3}</span> : null}
+                    {etiquettes.length > 3 ? <span className="text-xs text-slate-500">+{etiquettes.length - 3}</span> : null}
                   </span>
                 </td>
                 <td className="px-4 py-3 text-slate-500 dark:text-slate-400">{jour(c.updated_at)}</td>

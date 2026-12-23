@@ -233,7 +233,7 @@ export function AuditLogsPage() {
                   <div role="cell" className="truncate text-xs font-mono text-slate-500">
                     {l.ip ?? '—'}
                   </div>
-                  <div role="cell" className="truncate font-mono text-xs text-slate-400">
+                  <div role="cell" className="truncate font-mono text-xs text-slate-500">
                     {l.current_hash.slice(0, 12)}…
                   </div>
                 </button>

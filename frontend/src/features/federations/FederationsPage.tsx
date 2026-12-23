@@ -294,7 +294,7 @@ export function FederationsPage() {
                           {f.tete.denomination ?? `Organisme #${f.tete.id}`}
                         </Link>
                       ) : (
-                        <span className="text-slate-400">—</span>
+                        <span className="text-slate-500">—</span>
                       )}
                     </td>
                     <td className="px-3 py-2">

@@ -358,7 +358,7 @@ function MembersTab({
               <tr key={m.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                 <td className="px-4 py-2.5">
                   <div className="flex items-center gap-1.5">
-                    <Building className="h-3.5 w-3.5 text-slate-400" />
+                    <Building className="h-3.5 w-3.5 text-slate-500" />
                     <span className="font-medium text-slate-900 dark:text-white">{m.denomination}</span>
                   </div>
                 </td>
@@ -381,7 +381,7 @@ function MembersTab({
                       </span>
                     </div>
                   ) : (
-                    <span className="text-xs italic text-slate-400">aucun email</span>
+                    <span className="text-xs italic text-slate-500">aucun email</span>
                   )}
                 </td>
               </tr>
@@ -480,7 +480,7 @@ function CriteriaTab({ audience }: { audience: EmailAudience }) {
             {lignes.map((l, i) => (
               <li key={i} className="text-sm text-slate-700 dark:text-slate-300">
                 {l.bloc === 'Doit correspondre' ? null : (
-                  <span className="mr-1 text-xs font-medium uppercase tracking-wide text-slate-400">{l.bloc}</span>
+                  <span className="mr-1 text-xs font-medium uppercase tracking-wide text-slate-500">{l.bloc}</span>
                 )}
                 <span className="font-medium text-slate-900 dark:text-white">{l.libelle}</span>
                 {l.valeur !== '' ? <> : {l.valeur}</> : null}

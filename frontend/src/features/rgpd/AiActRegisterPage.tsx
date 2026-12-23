@@ -190,7 +190,7 @@ export function AiActRegisterPage() {
                   {e.status ? (
                     <StatusPill tone={STATUS_TONE[e.status] ?? 'neutral'}>{e.status}</StatusPill>
                   ) : (
-                    <span className="text-xs text-slate-400">—</span>
+                    <span className="text-xs text-slate-500">—</span>
                   )}
                 </div>
                 <div role="cell" className="truncate text-slate-600 dark:text-slate-300">

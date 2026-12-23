@@ -344,7 +344,7 @@ export function ContactsListPage() {
                           href={`mailto:${c.email}`}
                           className="inline-flex items-center gap-1.5 truncate text-slate-900 hover:underline dark:text-slate-200"
                         >
-                          <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          <Mail className="h-3.5 w-3.5 shrink-0 text-slate-500" />
                           <span className="truncate">{c.email}</span>
                         </a>
                         {c.email_status ? (
@@ -354,14 +354,14 @@ export function ContactsListPage() {
                         ) : null}
                       </div>
                     ) : (
-                      <span className="text-slate-400">—</span>
+                      <span className="text-slate-500">—</span>
                     )}
                   </div>
                   <div>
                     {scoreTone && c.email_score !== null && c.email_score !== undefined ? (
                       <StatusPill tone={scoreTone as StatusTone}>{c.email_score}</StatusPill>
                     ) : (
-                      <span className="text-slate-400">—</span>
+                      <span className="text-slate-500">—</span>
                     )}
                   </div>
                   <div className="truncate text-slate-600 dark:text-slate-300">
@@ -370,7 +370,7 @@ export function ContactsListPage() {
                         href={`tel:${c.phone}`}
                         className="inline-flex items-center gap-1.5 hover:underline"
                       >
-                        <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        <Phone className="h-3.5 w-3.5 shrink-0 text-slate-500" />
                         {c.phone}
                       </a>
                     ) : (

@@ -317,7 +317,7 @@ export function RgpdRequestsPage() {
                     {!peutTraiter && <span className="mt-1 block text-xs text-slate-600">{RESERVE_AU_PROPRIETAIRE}</span>}
                     </>
                   ) : (
-                    <span className="text-xs text-slate-400">—</span>
+                    <span className="text-xs text-slate-500">—</span>
                   )}
                 </div>
               </div>

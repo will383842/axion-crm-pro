@@ -160,9 +160,9 @@ function PersonneDetailContent() {
               <div>
                 {personne.email ?? '—'} <BadgeOpposee opposition={personne.opposition} />
               </div>
-              <div className="text-slate-400">{NATURE_EMAIL_LABELS[personne.email_nature]}</div>
-              <div className="text-slate-400">Base légale : {baseLegale(personne.legal_basis)}</div>
-              <div className="text-slate-400">Conservée : aucune suppression automatique</div>
+              <div className="text-slate-500">{NATURE_EMAIL_LABELS[personne.email_nature]}</div>
+              <div className="text-slate-500">Base légale : {baseLegale(personne.legal_basis)}</div>
+              <div className="text-slate-500">Conservée : aucune suppression automatique</div>
               <Link
                 to="/console/personnes/$personKey"
                 params={{ personKey: personne.person_key }}
@@ -187,7 +187,7 @@ function PersonneDetailContent() {
                   {abonnement.desabonne_at !== null && <div>Désabonné le {formatDate(abonnement.desabonne_at)}</div>}
                 </>
               )}
-              <p className="mt-1 text-xs text-slate-400">
+              <p className="mt-1 text-xs text-slate-500">
                 Copie du consentement : la preuve (texte, horodatage, double confirmation) reste sur le site.
               </p>
             </div>
@@ -267,7 +267,7 @@ function PersonneDetailContent() {
               <ul className="mt-3 flex flex-col gap-2">
                 {taches.map((t) => (
                   <li key={t.id} className="flex items-center justify-between gap-2 text-xs">
-                    <span className={t.done_at !== null ? 'text-slate-400 line-through' : 'text-slate-800 dark:text-slate-100'}>
+                    <span className={t.done_at !== null ? 'text-slate-500 line-through' : 'text-slate-800 dark:text-slate-100'}>
                       {t.title} {t.due_at !== null && <>· échéance {formatDate(t.due_at)}</>}
                     </span>
                     {t.done_at === null && (
@@ -291,7 +291,7 @@ function PersonneDetailContent() {
               <ol className="mt-3 flex flex-col gap-3">
                 {timeline.map((entry) => (
                   <li key={entry.id} className="border-l-2 border-slate-200 pl-3 dark:border-slate-700">
-                    <div className="text-xs text-slate-400">{formatDate(entry.occurred_at)}</div>
+                    <div className="text-xs text-slate-500">{formatDate(entry.occurred_at)}</div>
                     <div className="text-sm text-slate-900 dark:text-white">{entry.title ?? entry.kind}</div>
                   </li>
                 ))}

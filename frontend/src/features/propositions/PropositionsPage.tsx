@@ -212,7 +212,7 @@ function CarteProposition({
                 <span className="sr-only">Valeur actuelle : </span>
                 {p.valeur_actuelle ?? '(vide)'}
               </span>
-              <span aria-hidden="true" className="text-slate-400">
+              <span aria-hidden="true" className="text-slate-500">
                 →
               </span>
               <span className="break-words font-semibold text-slate-900 dark:text-white">

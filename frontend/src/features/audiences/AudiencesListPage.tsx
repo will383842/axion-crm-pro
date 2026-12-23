@@ -212,7 +212,7 @@ function AudienceCard({
             <button
               type="button"
               aria-label="Actions"
-              className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
+              className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
             >
               <MoreVertical className="h-4 w-4" />
             </button>

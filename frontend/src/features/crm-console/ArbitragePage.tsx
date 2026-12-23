@@ -272,7 +272,7 @@ function ArbitrageCard({
 function Field({ label, value }: { label: string; value: string | null | undefined }) {
   return (
     <div className="flex gap-2">
-      <dt className="text-slate-400">{label}</dt>
+      <dt className="text-slate-500">{label}</dt>
       <dd className="font-medium">{value !== undefined && value !== null && value !== '' ? value : '—'}</dd>
     </div>
   );

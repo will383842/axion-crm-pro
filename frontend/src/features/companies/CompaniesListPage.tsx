@@ -649,7 +649,7 @@ export function CompaniesListPage() {
                 maxLength={LONGUEUR_MAX_NAF}
                 onChange={(e) => setFilterAndReset({ naf: e.target.value })}
                 placeholder="68.31Z"
-                className="h-9 w-28 rounded-lg bg-white px-3 font-mono text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-400 focus:ring-2 focus:ring-slate-300 focus:outline-none"
+                className="h-9 w-28 rounded-lg bg-white px-3 font-mono text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:ring-2 focus:ring-slate-300 focus:outline-none"
               />
             </Champ>
             {/* Retrouver un SEGMENT constitué (campagne, import, sélection) :
@@ -662,7 +662,7 @@ export function CompaniesListPage() {
                 maxLength={LONGUEUR_MAX_ETIQUETTE}
                 onChange={(e) => setFilterAndReset({ tag: e.target.value })}
                 placeholder="implantation-ro…"
-                className="h-9 w-44 rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-400 focus:ring-2 focus:ring-slate-300 focus:outline-none"
+                className="h-9 w-44 rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:ring-2 focus:ring-slate-300 focus:outline-none"
               />
             </Champ>
             {/* « Ce qui est arrivé depuis lundi » — la question la plus

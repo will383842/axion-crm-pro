@@ -142,7 +142,7 @@ function TableEvenements({ rows }: { rows: EvenementResume[] }) {
               </td>
               <td className="px-3 py-2">
                 {e.organisateurs.length === 0 ? (
-                  <span className="text-slate-400">—</span>
+                  <span className="text-slate-500">—</span>
                 ) : (
                   e.organisateurs.map((o) => (
                     <div key={o.id}>

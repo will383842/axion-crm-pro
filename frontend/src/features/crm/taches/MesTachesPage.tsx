@@ -82,7 +82,7 @@ function RappelDuMatin({ actif }: { actif: boolean }) {
   if (indisponible) {
     return (
       <Card padding="lg" className="flex items-start gap-3">
-        <BellRing className="mt-0.5 h-5 w-5 shrink-0 text-slate-400" aria-hidden />
+        <BellRing className="mt-0.5 h-5 w-5 shrink-0 text-slate-500" aria-hidden />
         <div className="min-w-0 flex-1">
           <h2 className="text-lg font-bold text-slate-900">Rappel du matin</h2>
           <p role="status" className="mt-1 text-sm text-slate-600">

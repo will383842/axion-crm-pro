@@ -96,7 +96,7 @@ export function TachesCrmCard({ companyId }: { companyId: number }) {
                 <div
                   className={
                     t.done
-                      ? 'font-medium text-slate-400 line-through dark:text-slate-500'
+                      ? 'font-medium text-slate-500 line-through dark:text-slate-500'
                       : 'font-medium text-slate-900 dark:text-white'
                   }
                 >

@@ -79,7 +79,7 @@ export function EtiquettesCard({
                 <button
                   type="button"
                   aria-label={`Retirer l'étiquette ${t.name}`}
-                  className="rounded-full text-slate-400 hover:text-rose-600 focus-visible:ring-2 focus-visible:ring-slate-400 dark:hover:text-rose-400"
+                  className="rounded-full text-slate-500 hover:text-rose-600 focus-visible:ring-2 focus-visible:ring-slate-400 dark:hover:text-rose-400"
                   disabled={modifier.isPending}
                   onClick={() => modifier.mutate({ slug: t.slug, action: 'remove' })}
                 >

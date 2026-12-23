@@ -44,7 +44,7 @@ export function ChronologieFiche({ personKey, contactId }: { personKey: string; 
           <ol className="mt-3 flex flex-col gap-3">
             {entrees.map((e) => (
               <li key={`${e.univers}-${e.genre}-${e.id}`} className="border-l-2 border-slate-200 pl-3 dark:border-slate-700">
-                <div className="text-xs text-slate-400">{dateFr(e.le)}</div>
+                <div className="text-xs text-slate-500">{dateFr(e.le)}</div>
                 <div className="text-sm text-slate-900 dark:text-white">{e.titre ?? e.genre}</div>
                 {e.texte_disponible && voirPii && (e.genre === 'appel' || e.genre === 'note') ? (
                   <LireTexte personKey={personKey} genre={e.genre} id={e.id} />

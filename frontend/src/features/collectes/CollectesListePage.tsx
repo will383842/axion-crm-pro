@@ -323,7 +323,7 @@ function CampaignCard({
             <button
               type="button"
               aria-label="Actions"
-              className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
+              className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
             >
               <MoreVertical className="h-4 w-4" />
             </button>
@@ -364,7 +364,7 @@ function CampaignCard({
 
       {/* Zones */}
       <div className="flex flex-wrap items-center gap-1.5">
-        <MapIcon className="h-3 w-3 text-slate-400" />
+        <MapIcon className="h-3 w-3 text-slate-500" />
         {(campaign.zones ?? []).slice(0, 6).map((z, i) => (
           <span
             key={`${z.type}-${z.code}-${i}`}
@@ -386,7 +386,7 @@ function CampaignCard({
           </span>
           <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
             <span className="font-semibold text-slate-900 dark:text-white">{campaign.companies_created}</span>
-            <span className="text-slate-400"> / {campaign.max_companies}</span>
+            <span className="text-slate-500"> / {campaign.max_companies}</span>
           </span>
         </div>
         <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
@@ -408,7 +408,7 @@ function CampaignCard({
           </span>
           <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
             <span className="font-semibold text-slate-900 dark:text-white">{campaign.elapsed_minutes}</span>
-            <span className="text-slate-400"> / {campaign.max_duration_minutes} min</span>
+            <span className="text-slate-500"> / {campaign.max_duration_minutes} min</span>
           </span>
         </div>
         <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">

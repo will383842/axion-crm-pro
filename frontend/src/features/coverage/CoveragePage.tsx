@@ -492,7 +492,7 @@ function SelectionCard({
         </div>
         <button
           onClick={onClose}
-          className="rounded-full p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+          className="rounded-full p-1 text-slate-500 transition hover:bg-slate-100 hover:text-slate-700"
           aria-label="Désélectionner"
         >
           <svg viewBox="0 0 20 20" className="h-4 w-4"><path d="M6 6l8 8M14 6l-8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
@@ -569,7 +569,7 @@ function TopList({
     <div className="rounded-2xl bg-white/80 p-4 ring-1 ring-slate-200/60 shadow-[var(--shadow-card)] backdrop-blur-sm">
       <div className="mb-3 flex items-center justify-between">
         <div className="text-sm font-semibold text-slate-900">Top zones</div>
-        <div className="text-xs font-medium uppercase tracking-wider text-slate-400">Triées · entreprises</div>
+        <div className="text-xs font-medium uppercase tracking-wider text-slate-500">Triées · entreprises</div>
       </div>
       {!hasData ? (
         <div className="rounded-xl bg-slate-50 p-4 text-center">

@@ -521,7 +521,7 @@ export function ScraperRunsPage() {
             <div className="flex items-center justify-between border-t border-slate-100 bg-white/60 px-4 py-3 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-400">
               <span>
                 Page {currentPage} / {totalPages}
-                <span className="mx-2 text-slate-300 dark:text-slate-700">·</span>
+                <span className="mx-2 text-slate-500 dark:text-slate-700">·</span>
                 {filtered.length} passages
               </span>
               <div className="flex items-center gap-1">
@@ -664,10 +664,10 @@ function RunRow({
         {stat ? (
           <>
             <span className="font-medium">{stat.created}</span>
-            <span className="text-slate-400">/{stat.target || '?'}</span>
+            <span className="text-slate-500">/{stat.target || '?'}</span>
           </>
         ) : (
-          <span className="text-slate-400">—</span>
+          <span className="text-slate-500">—</span>
         )}
       </div>
       <Tooltip content={formatAbsolute(run.started_at)}>
@@ -734,7 +734,7 @@ function RunDrawerContent({ run }: { run: Run }) {
           Source · Zone
         </div>
         <div className="mt-1 text-base font-medium text-slate-900 dark:text-white">
-          {run.source} <span className="text-slate-400 dark:text-slate-500">·</span> {getZone(run)}
+          {run.source} <span className="text-slate-500 dark:text-slate-500">·</span> {getZone(run)}
         </div>
       </div>
 

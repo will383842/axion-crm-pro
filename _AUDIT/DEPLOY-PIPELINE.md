@@ -71,6 +71,7 @@ push sur main
          │     ├─ export COMPOSE_FILE  ← l'overlay de production, pour TOUT le script
          │     ├─ git fetch + git reset --hard sur le SHA validé par la CI
          │     ├─ upsert INSEE_API_KEY dans le .env du serveur
+         │     ├─ clé des téléphones opposés : créée si absente ou vide et sans empreinte en base
          │     ├─ pull + up (services applicatifs, puis postgres/redis)
          │     ├─ migrate --force  (BLOQUANT)
          │     ├─ cache:clear
@@ -100,6 +101,13 @@ export COMPOSE_FILE="docker-compose.yml:docker-compose.prod.yml"
 # ensuite relu et comparé ; s'il diffère, le job échoue.
 git fetch --all --prune
 git reset --hard "$EXPECTED_SHA"
+
+# Clé des téléphones opposés (`CRM_OPT_OUT_PHONE_HMAC_KEY`) : jamais écrasée,
+# jamais affichée. Créée seulement si elle est absente ou vide ET si cette
+# lecture (seule) rend 0 empreinte. Échec de lecture : rien n'est créé, et le
+# déploiement continue. AVANT `up` : les conteneurs recréés la lisent.
+EMPREINTES_TEL=$(timeout 60 docker compose exec -T -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=20000' postgres \
+  psql -X -U axion -d axion_crm -v ON_ERROR_STOP=1 -tAc "SELECT CASE WHEN (SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user) THEN (SELECT count(*) FROM opt_out WHERE phone_hash IS NOT NULL) + (SELECT count(*) FROM envoi_oppositions_registre WHERE portee = 'telephone') END" </dev/null 2>/dev/null || echo "echec")
 
 # Les services applicatifs. `--build` reconstruit aussi le frontend.
 # `--no-deps` empêche d'emporter postgres et redis par `depends_on`.

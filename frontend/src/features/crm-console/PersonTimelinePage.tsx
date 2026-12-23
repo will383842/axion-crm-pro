@@ -450,6 +450,13 @@ function ActionsFiche({ fiche, personKey }: { fiche: FicheDetail; personKey: str
     onError: (e) => enEchec(e, 'Le rappel n’a pas pu être planifié.'),
   });
 
+  // V4-15 : le serveur refuse ces deux gestes (409) sauf si le téléphone est « ouvert » ; on ne les propose alors pas. Ancienne API : le canal.
+  const telephone = fiche.etat_telephone ?? (fiche.canaux?.some((c) => c.canal === 'appel' && c.etat === 'oppose') ? 'oppose' : 'ouvert');
+  const refuseAppel = telephone !== 'ouvert';
+  const raisonTelephone =
+    telephone !== 'oppose' ? 'Oppositions au téléphone illisibles : aucun appel pour le moment.'
+      : fiche.motif_telephone === 'numero' ? 'Ce numéro ne doit pas être appelé.' : 'Cette personne refuse d’être appelée.';
+
   const alerte =
     erreurs.length > 0 ? (
       <div role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800 ring-1 ring-rose-200">
@@ -472,15 +479,19 @@ function ActionsFiche({ fiche, personKey }: { fiche: FicheDetail; personKey: str
       <Button variant="secondary" onClick={() => ouvrir('modifier')}>
         Modifier
       </Button>
-      <Button variant="secondary" onClick={() => ouvrir('rappel')}>
-        Planifier un rappel
-      </Button>
+      {refuseAppel ? <span className="self-center text-sm text-rose-800">{raisonTelephone}</span> : (
+        <Button variant="secondary" onClick={() => ouvrir('rappel')}>
+          Planifier un rappel
+        </Button>
+      )}
       <Button droit="supprimer" variant="secondary" disabled={fiche.retire_le !== null} onClick={() => ouvrir('retirer')}>
         Retirer
       </Button>
-      <Button variant="primary" onClick={() => ouvrir('appel')}>
-        Noter un appel
-      </Button>
+      {refuseAppel ? null : (
+        <Button variant="primary" onClick={() => ouvrir('appel')}>
+          Noter un appel
+        </Button>
+      )}
 
       <Modal open={fenetre === 'modifier'} onClose={fermer} title="Modifier la fiche" footer={pied(() => modifier.mutate(), modifier.isPending, 'Enregistrer')}>
         <div className="grid gap-3 sm:grid-cols-2">

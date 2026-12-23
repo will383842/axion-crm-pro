@@ -41,6 +41,8 @@ interface Contact {
   company_id?: number | null;
   company?: { id: number; denomination?: string | null } | null;
   opposition?: OppositionStatut;
+  // V4-15 — seul « ouvert » donne un lien d'appel : absent ou inconnu, on ne sait pas si la personne refuse.
+  etat_telephone?: 'ouvert' | 'oppose' | 'inconnu';
 }
 
 interface ContactsResponse {
@@ -365,7 +367,14 @@ export function ContactsListPage() {
                     )}
                   </div>
                   <div className="truncate text-slate-600 dark:text-slate-300">
-                    {c.phone ? (
+                    {c.phone && c.etat_telephone !== 'ouvert' ? (
+                      <>
+                        <div className="truncate">{c.phone}</div>
+                        <div className="whitespace-normal text-xs text-rose-800 dark:text-rose-200">
+                          {c.etat_telephone === 'oppose' ? 'Ne pas appeler : refus enregistré' : 'Ne pas appeler : oppositions illisibles'}
+                        </div>
+                      </>
+                    ) : c.phone ? (
                       <a
                         href={`tel:${c.phone}`}
                         className="inline-flex items-center gap-1.5 hover:underline"

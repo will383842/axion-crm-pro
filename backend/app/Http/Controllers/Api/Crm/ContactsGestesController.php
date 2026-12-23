@@ -6,6 +6,7 @@ use App\Crm\Contacts\AjoutContact;
 use App\Crm\Contacts\GestesContact;
 use App\Crm\Contacts\ImportContacts;
 use App\Crm\Opposition\StatutOpposition;
+use App\Crm\Opposition\StatutTelephone;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\Contact;
 use App\Support\AuditLogger;
@@ -178,8 +179,10 @@ class ContactsGestesController extends ConsoleController
     /**
      * G1-E — le contact actif d'une personne, pour un geste (appel, rappel). Échec FERMÉ : introuvable, mis à l'écart,
      * retiré, opposé ou verdict d'opposition impossible → `null` (l'appelant rend 404, jamais d'oracle).
+     * V4-15 : une personne qui refuse d'être appelée, ou dont on ne peut pas le savoir, rend la raison ({@see StatutTelephone}) ; la note
+     * et la modification restent possibles.
      */
-    private function contactPourGeste(string $workspaceId, string $personKey): ?\stdClass
+    private function contactPourGeste(string $workspaceId, string $personKey): \stdClass|string|null
     {
         if (preg_match('/^[0-9a-f]{64}$/', $personKey) !== 1) {
             return null;
@@ -206,7 +209,23 @@ class ContactsGestesController extends ConsoleController
             return null;
         }
 
-        return ($v[$c->id]['opposee'] ?? true) === true ? null : $c;
+        if (($v[$c->id]['opposee'] ?? true) === true) {
+            return null;
+        }
+        $telephone = (new StatutTelephone)->pourContact($workspaceId, (int) $c->id);
+
+        return $telephone['etat'] === StatutTelephone::OUVERT ? $c : $telephone['motif'] ?? $telephone['etat'];
+    }
+
+    /** Le refus d'un appel ou d'un rappel, en clair. */
+    private function gesteRefuse(?string $raison): JsonResponse
+    {
+        return match ($raison) {
+            null => response()->json(['error' => 'introuvable', 'message' => 'Personne introuvable.'], 404),
+            StatutTelephone::NUMERO => response()->json(['error' => 'telephone_oppose', 'message' => 'Ce numéro ne doit pas être appelé : aucun appel ni rappel possible. Vous pouvez ajouter une note.'], 409),
+            StatutTelephone::PERSONNE => response()->json(['error' => 'telephone_oppose', 'message' => 'Cette personne refuse d’être appelée : aucun appel ni rappel possible. Vous pouvez ajouter une note.'], 409),
+            default => response()->json(['error' => 'telephone_inconnu', 'message' => 'Les oppositions au téléphone sont illisibles : aucun appel ni rappel possible pour le moment. Vous pouvez ajouter une note.'], 409),
+        };
     }
 
     /**
@@ -256,8 +275,8 @@ class ContactsGestesController extends ConsoleController
 
         return WorkspaceContext::run($workspaceId, function () use ($workspaceId, $personKey, $d, $userId): JsonResponse {
             $c = $this->contactPourGeste($workspaceId, $personKey);
-            if ($c === null) {
-                return response()->json(['error' => 'introuvable', 'message' => 'Personne introuvable.'], 404);
+            if (! $c instanceof \stdClass) {
+                return $this->gesteRefuse($c);
             }
             [$id, $cree] = $this->consigner($workspaceId, 'console:contact:' . $c->id . ':call:' . now()->format('Y-m-d\TH:i') . ':' . substr(sha1((string) $d['compte_rendu']), 0, 12), [
                 'user_id' => $userId, 'contact_id' => $c->id, 'person_key' => $c->person_key, 'type' => 'call', 'kind' => 'call',
@@ -308,8 +327,8 @@ class ContactsGestesController extends ConsoleController
 
         return WorkspaceContext::run($workspaceId, function () use ($workspaceId, $personKey, $d, $userId, $note, $echeance): JsonResponse {
             $c = $this->contactPourGeste($workspaceId, $personKey);
-            if ($c === null) {
-                return response()->json(['error' => 'introuvable', 'message' => 'Personne introuvable.'], 404);
+            if (! $c instanceof \stdClass) {
+                return $this->gesteRefuse($c);
             }
             [$id, $cree] = $this->consigner($workspaceId, 'console:contact:' . $c->id . ':rappel:' . now()->format('Y-m-d\TH:i') . ':' . substr(sha1($d['le'] . '|' . $note), 0, 12), [
                 'user_id' => $userId, 'contact_id' => $c->id, 'person_key' => $c->person_key, 'type' => 'task', 'kind' => 'task',

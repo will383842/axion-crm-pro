@@ -3,6 +3,7 @@
 namespace App\Crm\Collecte;
 
 use App\Crm\Campagnes\Segments;
+use App\Crm\Opposition\EcartTelephone;
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Telephone\NormaliseurTelephone;
 use App\Crm\Telephone\NumerosDuChamp;
@@ -51,13 +52,16 @@ final class OppositionParCanal
     }
 
     /**
-     * Inscrit un numéro au registre d'opposition (portée « telephone »). Idempotent, ajout seul.
+     * Inscrit un numéro au registre d'opposition (portée « telephone »). Idempotent, ajout seul. Les fiches qui le portent sont marquées :
+     * le refus survit au remplacement du numéro ({@see EcartTelephone}).
      */
     public function inscrireTelephone(string $workspaceId, string $numero, string $motif, string $auteur): void
     {
-        foreach (self::numerosAInscrire($numero) as $n) {
+        $numeros = self::numerosAInscrire($numero);
+        foreach ($numeros as $n) {
             $this->inscrireForme($workspaceId, $n, $motif, $auteur);
         }
+        EcartTelephone::marquerPorteurs($numeros, $workspaceId);
     }
 
     /**

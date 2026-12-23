@@ -96,6 +96,18 @@ final class LecturePageAccueil
     /** Redirection vers un AUTRE hôte (V1-18, sur demande) : à relire par `lire()`, robots.txt du nouvel hôte compris. */
     public const STATUT_AUTRE_SITE = 'redirige_autre_site';
 
+    /**
+     * `cause` d'une adresse PAS LUE pour une raison passagère (rien n'est su de la page) ; absente quand la réponse vaut jugement (404,
+     * interdit par robots.txt, adresse refusée par la garde SSRF, certificat invalide).
+     */
+    public const CAUSE_DNS = 'dns';
+
+    public const CAUSE_RESEAU = 'reseau';
+
+    public const CAUSE_SERVEUR = 'serveur';
+
+    public const CAUSE_ROBOTS = 'robots-illisible';
+
     /** Origines dont le robots.txt est gardé en mémoire, au plus. */
     private const ROBOTS_CACHE_MAX = 500;
 
@@ -108,7 +120,7 @@ final class LecturePageAccueil
     /** @var callable(int): void */
     private $dormir;
 
-    /** @var array<string, array{statut: ?string, contenu: string, delai: float, lu_a: int}> origine → robots.txt jugé */
+    /** @var array<string, array{statut: ?string, cause: ?string, contenu: string, delai: float, lu_a: int}> origine → robots.txt jugé */
     private array $robots = [];
 
     /**
@@ -258,7 +270,7 @@ final class LecturePageAccueil
      * (Ne vaut que pour une page ou un sitemap, pas pour robots.txt lui-même.)
      *
      * @param  list<string>  $cibles
-     * @return array<string, array{statut: string, zones: array<string, string>, structure: array{articles: int, dates: int, articles_texte?: int, dates_texte?: int}, code?: int, finale?: string, corps?: string, redirection?: string}>
+     * @return array<string, array{statut: string, zones: array<string, string>, structure: array{articles: int, dates: int, articles_texte?: int, dates_texte?: int}, code?: int, finale?: string, corps?: string, redirection?: string, cause?: string}>
      */
     public function lire(array $cibles, bool $avecCorps = false, bool $xml = false, bool $arretAutreSite = false): array
     {
@@ -296,11 +308,14 @@ final class LecturePageAccueil
         foreach ($aDemander as $i => $origine) {
             $r = $robots[$i];
             $statutOrigine = null;
+            $cause = null;
             $contenu = '';
             if ($r['statut'] === self::STATUT_INJOIGNABLE) {
                 $statutOrigine = self::STATUT_INJOIGNABLE;
+                $cause = $r['cause'] ?? null;
             } elseif ($r['statut'] === self::STATUT_ILLISIBLE || $r['statut'] === self::STATUT_TROP_GROS || $r['code'] >= 500) {
                 $statutOrigine = self::STATUT_ROBOTS;
+                $cause = self::CAUSE_ROBOTS;
             } elseif ($r['code'] >= 200 && $r['code'] < 300) {
                 $contenu = $r['corps'];
             }
@@ -308,7 +323,7 @@ final class LecturePageAccueil
             if ($delai > self::CRAWL_DELAY_MAX) {
                 $statutOrigine = self::STATUT_ROBOTS;
             }
-            $juges[$origine] = ['statut' => $statutOrigine, 'contenu' => $contenu, 'delai' => $delai, 'lu_a' => $maintenant];
+            $juges[$origine] = ['statut' => $statutOrigine, 'cause' => $cause, 'contenu' => $contenu, 'delai' => $delai, 'lu_a' => $maintenant];
             if (strlen($contenu) <= self::ROBOTS_CACHE_OCTETS) {
                 $this->robots[$origine] = $juges[$origine];
             }
@@ -316,10 +331,10 @@ final class LecturePageAccueil
         $attenteMs = $this->delaiMs;
         $files = [];
         foreach ($origines as $origine) {
-            ['statut' => $statutOrigine, 'contenu' => $contenu, 'delai' => $delai] = $juges[$origine];
+            ['statut' => $statutOrigine, 'cause' => $cause, 'contenu' => $contenu, 'delai' => $delai] = $juges[$origine];
             foreach ($parOrigine[$origine] as $cible) {
                 if ($statutOrigine !== null) {
-                    $resultats[$cible] = self::echec($statutOrigine);
+                    $resultats[$cible] = self::echec($statutOrigine, $cause);
                 } elseif (! self::robotsAutorise($contenu, $this->agentRobots, self::cheminRobots($cible))['autorise']) {
                     $resultats[$cible] = self::echec(self::STATUT_ROBOTS);
                 } else {
@@ -353,9 +368,9 @@ final class LecturePageAccueil
                 } elseif ($p['statut'] !== self::STATUT_LU) {
                     // `trop-gros` n'est distingué que pour un sitemap ; une page trop
                     // grosse reste `illisible` (statut déjà compté et testé).
-                    $resultats[$cible] = self::echec($p['statut'] === self::STATUT_TROP_GROS && ! $xml ? self::STATUT_ILLISIBLE : $p['statut']);
+                    $resultats[$cible] = self::echec($p['statut'] === self::STATUT_TROP_GROS && ! $xml ? self::STATUT_ILLISIBLE : $p['statut'], $p['cause'] ?? null);
                 } elseif ($p['code'] < 200 || $p['code'] >= 300) {
-                    $resultats[$cible] = self::echec(self::STATUT_INJOIGNABLE);
+                    $resultats[$cible] = self::echec(self::STATUT_INJOIGNABLE, $p['code'] >= 500 || in_array($p['code'], [408, 429], true) ? self::CAUSE_SERVEUR : null);
                 } else {
                     // `code` (2xx ici) et `finale` (l'URL d'arrivée après les
                     // redirections) : `SiteMedia` exige que l'arrivée soit le
@@ -378,7 +393,7 @@ final class LecturePageAccueil
      * gros, type refusé, encodage inconnu) ou `injoignable`.
      *
      * @param  list<string>  $urls
-     * @return array<int, array{statut: string, code: int, corps: string, url?: string}>
+     * @return array<int, array{statut: string, code: int, corps: string, url?: string, cause?: string}>
      */
     private function recuperer(array $urls, int $max, bool $html, bool $xml = false, bool $arretAutreSite = false): array
     {
@@ -390,7 +405,8 @@ final class LecturePageAccueil
             foreach ($courantes as $i => $url) {
                 $v = SsrfGuard::verifier($url, self::PORTS);
                 if (! $v['ok']) {
-                    $sorties[$i] = ['statut' => self::STATUT_INJOIGNABLE, 'code' => 0, 'corps' => ''];
+                    $sorties[$i] = ['statut' => self::STATUT_INJOIGNABLE, 'code' => 0, 'corps' => '']
+                        + ($v['reason'] === 'dns_no_records' ? ['cause' => self::CAUSE_DNS] : []);
 
                     continue;
                 }
@@ -446,7 +462,9 @@ final class LecturePageAccueil
                 if ($depasse || isset($refus[$i])) {
                     $sorties[$i] = ['statut' => $depasse ? self::STATUT_TROP_GROS : $refus[$i], 'code' => 0, 'corps' => ''];
                 } elseif (! $r instanceof Response) {
-                    $sorties[$i] = ['statut' => self::STATUT_INJOIGNABLE, 'code' => 0, 'corps' => ''];
+                    // Certificat refusé (curl 51, 60) : c'est la réponse du site, pas une panne.
+                    $certificat = $r instanceof \Throwable && preg_match('/cURL error (?:51|60)\b/', $r->getMessage()) === 1;
+                    $sorties[$i] = ['statut' => self::STATUT_INJOIGNABLE, 'code' => 0, 'corps' => ''] + ($certificat ? [] : ['cause' => self::CAUSE_RESEAU]);
                 } elseif ($r->status() >= 300 && $r->status() < 400 && $r->header('Location') !== '') {
                     if ($sauts[$i] >= self::REDIRECTIONS_MAX) {
                         $sorties[$i] = ['statut' => self::STATUT_INJOIGNABLE, 'code' => 0, 'corps' => ''];
@@ -608,10 +626,10 @@ final class LecturePageAccueil
         return $sortie;
     }
 
-    /** @return array{statut: string, zones: array<string, string>, structure: array{articles: int, dates: int, articles_texte?: int, dates_texte?: int}} */
-    private static function echec(string $statut): array
+    /** @return array{statut: string, zones: array<string, string>, structure: array{articles: int, dates: int, articles_texte?: int, dates_texte?: int}, cause?: string} */
+    private static function echec(string $statut, ?string $cause = null): array
     {
-        return ['statut' => $statut, 'zones' => [], 'structure' => ['articles' => 0, 'dates' => 0]];
+        return ['statut' => $statut, 'zones' => [], 'structure' => ['articles' => 0, 'dates' => 0]] + ($cause === null ? [] : ['cause' => $cause]);
     }
 
     /**

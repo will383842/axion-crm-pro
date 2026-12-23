@@ -1,0 +1,45 @@
+openapi: 3.1.0
+info:
+  title: CRM — lancement d'une collecte
+  version: 0.1.0
+  description: |
+    Lancer depuis l'écran une collecte de la liste blanche du serveur (V3-12). Permission `scraping.run`,
+    débit `scraper-launch`. Aucune commande libre : seul un identifiant de la liste est accepté.
+servers:
+  - url: /api/v1
+paths:
+  /collecte/systemes/{cle}/lancer:
+    post:
+      operationId: lancerCollecte
+      summary: Met en file une collecte de la liste blanche
+      parameters:
+        - { name: cle, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [collecte]
+              properties:
+                collecte: { type: string, enum: [cppap, spel, agences, arcom, emissions] }
+      responses:
+        '202':
+          description: Passage ouvert et mis en file.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [id, duree_max_s]
+                    properties:
+                      id: { type: string, format: uuid }
+                      duree_max_s: { type: integer }
+        '403': { description: Droit `scraping.run` absent. }
+        '404': { description: Système inconnu. }
+        '409': { description: "`motif` : `interrupteur_ferme` ou `deja_en_cours`." }
+        '422': { description: Collecte hors de la liste blanche de ce système. }
+        '429': { description: Trop de lancements. }

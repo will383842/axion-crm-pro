@@ -12,6 +12,8 @@ export type Campagne = components['schemas']['CampagneSuivi'];
 export type Destinataire = components['schemas']['Destinataire'];
 export type EtatDestinataire = components['schemas']['EtatDestinataire'];
 export type StatutCampagne = components['schemas']['StatutCampagne'];
+export type LiensCampagne = components['schemas']['LiensCampagne'];
+export type LiensRetenus = components['schemas']['LiensRetenus'];
 export type EvenementEnvoi = components['schemas']['EvenementEnvoi'];
 
 type Reponse<K extends keyof operations> = operations[K] extends { responses: { 200: { content: { 'application/json': infer R } } } } ? R : never;
@@ -76,6 +78,33 @@ export function useDestinataires(id: string, params: ParamsDestinataires, actif:
     queryFn: () => listerDestinataires(id, params),
     enabled: actif,
     placeholderData: keepPreviousData,
+  });
+}
+
+/** ENV-L5B — messages retenus par le contrôle des liens et autorisations passées. */
+export function useLiensCampagne(id: string) {
+  return useQuery({
+    queryKey: [...CLE, 'liens', id],
+    queryFn: async () => (await api.get<LiensCampagne>(`/envoi/campagnes/${encodeURIComponent(id)}/liens`)).data,
+    retry: false,
+  });
+}
+
+/** « Autoriser ces liens » : `hotes` est l'ensemble EXACT rendu par la lecture. Le code de confirmation est demandé par `api.ts`. */
+export function useAutoriserLiens(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (corps: { motif: string; hotes: string[] }) =>
+      (await api.post<{ hotes: string[]; avertissement: string }>(`/envoi/campagnes/${encodeURIComponent(id)}/forcer-liens`, corps)).data,
+    // L'autorisation est acquise : on la montre tout de suite, sans attendre le rechargement (lent ou en échec, il ferait taire le succès).
+    onSuccess: ({ hotes }) => {
+      const vises = [...hotes].sort().join('|');
+      client.setQueryData<LiensCampagne>([...CLE, 'liens', id], (avant) => avant && {
+        ...avant,
+        retenus: avant.retenus.map((g) => (g.autorisable && [...g.hotes].sort().join('|') === vises ? { ...g, autorise: true } : g)),
+      });
+      void client.invalidateQueries({ queryKey: [...CLE, 'liens', id] });
+    },
   });
 }
 

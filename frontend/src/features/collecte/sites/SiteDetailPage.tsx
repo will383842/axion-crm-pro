@@ -9,7 +9,8 @@ import {
 } from './api';
 import { RecetteEditeur } from './RecetteEditeur';
 import { ReparationClaude, useReparation } from './ReparationClaude';
-import { LIBELLE_ORIGINE, LIBELLE_STATUT, formaterDate, libelleIssue, motifPlage, type SiteReglages } from './types';
+import { etatDuPassage } from '../motifs';
+import { LIBELLE_ISSUE, LIBELLE_ORIGINE, LIBELLE_STATUT, formaterDate, libelleIssue, motifPlage, type SiteReglages } from './types';
 
 type Onglet = 'recette' | 'versions' | 'essai' | 'reglages' | 'passages';
 const ONGLETS: Array<{ id: Onglet; label: string }> = [
@@ -205,7 +206,7 @@ function OngletPassages({ id }: { id: string }) {
       {p.data.map((l) => (
         <li key={l.id} className="flex flex-wrap justify-between gap-2 px-4 py-3 text-sm">
           <span>{l.mode === 'essai' ? 'Essai' : 'Réel'} · {formaterDate(l.debut_le)}</span>
-          <span>{libelleIssue(l.issue)}{l.motif_arret ? ` · ${l.motif_arret}` : ''}</span>
+          <span>{l.issue !== null && l.issue in LIBELLE_ISSUE ? etatDuPassage(LIBELLE_ISSUE, l.issue, l.motif_arret) : libelleIssue(l.issue)}</span>
         </li>
       ))}
     </ul>

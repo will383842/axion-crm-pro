@@ -22,7 +22,10 @@ final class CanalEmail
         )));
     }
 
-    /** Ne casse jamais son appelant : une panne d'envoi est journalisée et rendue en `false`. */
+    /**
+     * Ne casse jamais son appelant : une panne d'envoi est journalisée et rendue en `false`.
+     * `false` aussi quand le transport accepte sans rien faire partir (`log`, `array` hors tests) : sinon l'alerte serait acquittée.
+     */
     public function envoyer(string $titre, string $corps, ?string $lien): bool
     {
         $adresses = self::adresses();
@@ -33,9 +36,14 @@ final class CanalEmail
         }
 
         try {
-            Mail::to($adresses)->send(new AlerteMail($titre, $corps, $lien));
+            $remis = Mail::to($adresses)->send(new AlerteMail($titre, $corps, $lien));
+            // Secours (`failover`) qui contient `log` : seul un message vraiment remis porte l'échange avec le serveur.
+            if (self::transportSans((array) config('mail.mailers', []), (string) config('mail.default'), []) || (string) $remis?->getDebug() !== '') {
+                return true;
+            }
+            Log::warning('Alerte par e-mail NON PARTIE : le transport configuré (MAIL_MAILER) n’envoie aucun courriel.');
 
-            return true;
+            return false;
         } catch (\Throwable $e) {
             Log::error('Alerte par e-mail impossible.', ['exception' => $e::class]);
 

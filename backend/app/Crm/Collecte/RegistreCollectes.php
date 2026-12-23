@@ -246,6 +246,8 @@ final class RegistreCollectes
         'envoi:evaluer-freins' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:ip-inventaire' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:lever-pause' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:liens:listes' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:liens:sonde' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:listes-noires:controler' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:perimer-reservations' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:rebonds-observes' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',

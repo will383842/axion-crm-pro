@@ -1,0 +1,9 @@
+{
+    "version": 1,
+    "domaines_from": ["client.example.test", "sans-cle.example.test"],
+    "hotes_liens": ["client.example.test"],
+    "domaines_interdits": [],
+    "domaines_suspendus": [],
+    "plafonds": { "jour": 100, "heure": 100, "domaine_jour": 100, "global_jour": 100 },
+    "debit_minute": 100
+}

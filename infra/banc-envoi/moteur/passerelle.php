@@ -17,7 +17,7 @@ $entetes = [];
 foreach (getallheaders() as $k => $v) {
     $entetes[strtolower($k)][] = $v;
 }
-$passerelle = new Passerelle\Passerelle($stockage, $kumo, ['11111111-1111-4111-8111-111111111111' => (string) getenv('BANC_CLE')], sources: $sources);
+$passerelle = new Passerelle\Passerelle($stockage, $kumo, ['11111111-1111-4111-8111-111111111111' => (string) getenv('BANC_CLE')], limites: '/banc/limites.json', sources: $sources);
 $rep = $passerelle->traiter(new Passerelle\Requete($_SERVER['REQUEST_METHOD'], $_SERVER['REQUEST_URI'], (string) file_get_contents('php://input'), $entetes));
 http_response_code($rep->statut);
 foreach ($rep->entetes as $k => $v) {

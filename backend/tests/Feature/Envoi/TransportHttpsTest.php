@@ -13,6 +13,7 @@ use App\Envoi\Serveur\Kumo\CoupureTransport;
 use App\Envoi\Serveur\Kumo\EchecAuthentification;
 use App\Envoi\Serveur\Kumo\InjectionRetiree;
 use App\Envoi\Serveur\Kumo\InterrogeurEtatHttps;
+use App\Envoi\Serveur\Kumo\RefusGardeFou;
 use App\Envoi\Serveur\Kumo\RegistreMemoire;
 use App\Envoi\Serveur\Kumo\TransportHttpsSigne;
 use App\Envoi\Serveur\ServeurEnvoiKumo;
@@ -129,6 +130,11 @@ test('2. chaque statut donne le bon code ou la bonne exception', function () {
         [504, ['erreur' => 'issue_incertaine'], fn ($e) => $e instanceof CoupureTransport && $e->apresData === true],
         [409, ['erreur' => 'id_injection_deja_utilise'], fn ($e) => $e instanceof CoupureTransport && $e->apresData === true],
         [409, ['erreur' => 'retire'], fn ($e) => $e instanceof InjectionRetiree],
+        // ENV-L1B : refus des garde-fous du serveur, sans code SMTP (le message et le contact ne sont pas en cause).
+        ...array_map(
+            fn (array $c): array => [$c[0], ['erreur' => $c[1]], fn ($e) => $e instanceof RefusGardeFou && $e->motif === $c[1]],
+            [[422, 'from_interdit'], [422, 'lien_interdit'], [429, 'plafond'], [429, 'pause_abus'], [429, 'debit'], [503, 'limites_indisponibles']],
+        ),
     ];
     foreach ($exceptions as [$statut, $json, $verif]) {
         $this->rep = httpsReponse($json, $statut);
@@ -228,14 +234,26 @@ test('2g. VRAIE passerelle : 503, puis même clé et message RECOMPOSÉ = accept
     });
     $sources = (string) tempnam(sys_get_temp_dir(), 'envoi-2g-');
     file_put_contents($sources, '{"ip-1":"192.0.2.1"}');
+    // Garde-fous du serveur (ENV-L1B) : limites valides et seule forme de message admise. HTML sans balise : l'analyseur
+    // HTML5 de la passerelle n'est pas dans le vendor du backend.
+    $limites = $sources . '.limites.json';
+    file_put_contents($limites, json_encode([
+        'version' => 1, 'domaines_from' => ['client.example.test'], 'hotes_liens' => ['client.example.test'],
+        'domaines_interdits' => [], 'domaines_suspendus' => [],
+        'plafonds' => ['jour' => 9, 'heure' => 9, 'domaine_jour' => 9, 'global_jour' => 9], 'debit_minute' => 9,
+    ], JSON_THROW_ON_ERROR));
+    chmod($limites, 0644);
+    $partie = fn (string $type): string => "--=_essai\r\nContent-Type: text/{$type}; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nBonjour\r\n";
+    $brut = strstr(HTTPS_CORPS, "\r\n\r\n", true) . "\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"=_essai\"\r\n\r\n"
+        . $partie('plain') . $partie('html') . "--=_essai--\r\n";
     $moteur = new FauxKumo;
-    $passerelle = new Passerelle\Passerelle(new Stockage(':memory:', fn (): int => time(), false), $moteur, [$this->ws => 'secret-de-test'], sources: new Sources($sources));
+    $passerelle = new Passerelle\Passerelle(new Stockage(':memory:', fn (): int => time(), false), $moteur, [$this->ws => 'secret-de-test'], limites: $limites, sources: new Sources($sources));
     $this->rep = function (Request $r) use ($passerelle) {
         $rep = $passerelle->traiter(new Requete($r->method(), (string) parse_url($r->url(), PHP_URL_PATH), $r->body(), array_change_key_case($r->headers())));
 
         return Http::response($rep->corps, $rep->statut, $rep->entetes);
     };
-    $message = fn (string $jour): MessageAEnvoyer => new MessageAEnvoyer($this->ws, 'temoin@example.test', 'a@client.example.test', 'Bonjour', "Message-ID: <{$jour}@client.example.test>\r\n" . HTTPS_CORPS, 'cle-1', HTTPS_ID, HTTPS_VERP);
+    $message = fn (string $jour): MessageAEnvoyer => new MessageAEnvoyer($this->ws, 'temoin@example.test', 'a@client.example.test', 'Bonjour', "Message-ID: <{$jour}@client.example.test>\r\n" . $brut, 'cle-1', HTTPS_ID, HTTPS_VERP);
     $kumo = new ServeurEnvoiKumo($this->ws, 'srv1', ($this->transport)(), new InterrogeurEtatHttps(app(ClientServeurEnvoiHmac::class), $this->ws, 'srv1'), new RegistreMemoire, app(CommandeurServeur::class), new DepotMemoire, str_repeat('A', 40));
 
     try {
@@ -249,6 +267,7 @@ test('2g. VRAIE passerelle : 503, puis même clé et message RECOMPOSÉ = accept
     } finally {
         spl_autoload_unregister($charger);
         unlink($sources);
+        unlink($limites);
     }
 });
 

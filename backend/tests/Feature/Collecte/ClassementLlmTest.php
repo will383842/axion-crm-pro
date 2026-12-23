@@ -222,6 +222,65 @@ it('n\'a dans sa liste fermée ni nom de famille ou prénom courant, ni mot mal 
             . 'jardin maison bois prevost tailleur cordier couturier garnier barbier fermier cuisinier potier verrier marc paul pierre rose olivier laurent victor martin'))))->toBe([]);
 });
 
+it('ne prend pas pour un domaine une ville, une région ou un mot courant après une virgule ou en début de phrase', function (string $texte, string $attendu) {
+    expect(MotsMetier::extraire(['nom' => 'Zoé Fictive', 'texte' => $texte]))->toBe($attendu === '' ? null : 'Texte : ' . $attendu);
+})->with([
+    'ville' => ['Traiteur, Paris', 'traiteur'],
+    'ville en minuscules' => ['traiteur,paris', 'traiteur'],
+    'région' => ['Vente de vin ; Alsace', 'vin vente'],
+    'île' => ['Menuiserie | Corsica', 'menuiserie'],
+    'pro' => ['Assurance, pro et particulier', 'assurance particulier'],
+    'tech' => ['Recrutement · tech', 'recrutement'],
+    'info' => ['Imprimerie, info au bureau', 'imprimerie'],
+    'point écrit en mot' => ['Courtier en assurance, point info ouvert', 'assurance courtier'],
+    'nouvelle phrase' => ['Traiteur. Paris et environs', 'traiteur'],
+    'vrai point' => ['traiteur.paris', ''],
+    'vrai point, chiffres' => ['traiteur75.info', ''],
+    'vrai point, capitales' => ['TRAITEUR.PRO', ''],
+    'vrai point espacé' => ['traiteur . alsace', ''],
+    'vrai point puis espace, en minuscules' => ['traiteur. paris', ''],
+    'extension sans autre sens' => ['traiteur, fr', ''],
+]);
+
+it('connaît au moins un métier par famille d\'activité, et envoie les expressions entières', function (string $texte, string $attendu) {
+    expect(MotsMetier::extraire(['nom' => 'Zoé Fictive', 'texte' => $texte]))->toBe('Texte : ' . $attendu);
+})->with([
+    'vin' => ['Vente de vins et spiritueux', 'vin spiritueux vente'],
+    'textile' => ['Textile et habillement', 'textile habillement'],
+    'ameublement' => ['Ameublement, literie', 'ameublement literie'],
+    'bijouterie' => ['Bijouterie-joaillerie', 'bijouterie joaillerie'],
+    'action sociale' => ['Structure d\'action sociale', 'action sociale'],
+    'action sociale au pluriel' => ['Actions sociales locales', 'action sociale'],
+    'médico-social' => ['Direction d\'EHPAD', 'ehpad'],
+    'pêche' => ['Aquaculture', 'aquaculture'],
+    'travaux publics' => ['Travaux publics', 'travaux travaux publics'],
+    'services à la personne' => ['Aide à domicile', 'domicile aide a domicile'],
+    'administration' => ['Mairie', 'mairie'],
+    'interprofessionnel' => ['Chambre de commerce', 'commerce chambre de commerce'],
+]);
+
+it('n\'envoie une expression que si aucun de ses mots n\'est le nom de la fiche', function () {
+    expect(MotsMetier::extraire(['nom' => 'Zoé Sociale', 'texte' => 'action sociale']))->toBeNull()
+        ->and(MotsMetier::extraire(['nom' => 'Zoé Fictive', 'texte' => 'action de Zoé sociale']))->toBeNull();
+});
+
+it('ne fait sortir que des mots de ses listes, même d\'une page qui les contient tous', function () {
+    $listes = [...explode(' ', MotsMetier::METIER . ' ' . MotsMetier::CONTEXTE), ...explode(' ', implode(' ', MotsMetier::EXPRESSIONS))];
+    $page = implode(' marc inventé rue du test ', [...explode(' ', MotsMetier::METIER), ...MotsMetier::EXPRESSIONS]);
+    $sortie = '';
+    foreach (str_split(iconv('UTF-8', 'ASCII//TRANSLIT', $page), 3500) as $bout) {
+        $sortie .= ' ' . Str::after((string) MotsMetier::extraire(['nom' => 'Zoé Fictive', 'texte' => $bout]), 'Texte : ');
+    }
+    expect(array_values(array_diff(explode(' ', trim($sortie)), $listes)))->toBe([])
+        ->and(array_filter(MotsMetier::EXPRESSIONS, static fn (string $e): bool => preg_match('/^[a-z]+( [a-z]+)+$/', $e) !== 1))->toBe([])
+        ->and(array_unique(MotsMetier::EXPRESSIONS))->toBe(MotsMetier::EXPRESSIONS);
+});
+
+it('cite Anthropic parmi les destinataires du registre des traitements, seulement si le classement est actif', function () {
+    $registre = (string) file_get_contents(base_path('../docs/crm/registre-traitements-collecte.md'));
+    expect($registre)->toMatch('/^\| Destinataires \|[^|]*Anthropic[^|]*seulement si[^|]*activé[^|]*\|$/mu');
+});
+
 it('n\'envoie rien si la page ne contient aucun mot de métier, ou seulement le nom de la fiche', function (array $fiche) {
     cllReponse();
     cllForcer($this->ws, $fiche);

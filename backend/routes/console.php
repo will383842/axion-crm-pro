@@ -645,6 +645,7 @@ require __DIR__ . '/console/envoi-verdicts.php';
 require __DIR__ . '/console/envoi-transport.php';
 require __DIR__ . '/console/envoi-releve.php';
 require __DIR__ . '/console/envoi-reactions.php';
+require __DIR__ . '/console/envoi-liens.php';
 
 // V2-15 — passage réel quotidien des sites actifs (un job par site). FERMÉ par `COLLECTE_SITES_PLANIFIEE` (faux par défaut) :
 // `skip` ici, et le job refuse lui-même (interrupteur réel, notice, registre). La clé du jour empêche un second passage planifié.

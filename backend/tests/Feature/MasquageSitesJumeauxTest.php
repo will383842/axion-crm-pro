@@ -303,6 +303,16 @@ beforeEach(function () {
         'url' => 'https://prospect.exemple.test/agent/1', 'moteur' => 'http', 'nom' => 'ZZ PROSPECT', 'telephone' => JUM_TEL_PROSPECT,
     ]);
 
+    // V2-16b : une recette de collecte réelle, pour que le balayage visite `/collecte/recettes/{recette}/reparation`
+    // (réglages de lecture, taux et dépense ; aucune coordonnée de personne).
+    $definition = json_encode(['format' => 'recette.v2']);
+    $this->recetteId = (string) Str::uuid();
+    DB::table('collecte_recettes')->insert([
+        'id' => $this->recetteId, 'workspace_id' => $this->workspace->id, 'site_id' => $siteProspect, 'version' => 1,
+        'definition' => $definition, 'empreinte' => hash('sha256', $definition), 'moteur' => 'http',
+        'etat' => 'brouillon', 'origine' => 'developpeur', 'auteur' => 'test',
+    ]);
+
     // 2026-09-30 : une LISTE MANUELLE qui porte la fiche ET la personne, pour
     // que le balayage visite `/listes-manuelles/{liste}` et ses membres (qui
     // rendent l'adresse générique et celle de la personne).
@@ -605,6 +615,8 @@ test('BALAYAGE : aucune route GET de l API ne sert une coordonnee en clair a un 
         'site' => '00000000-0000-4000-8000-000000000042',
         // V2-08 : un prospect apporteur d'affaires, son téléphone doit être masqué au viewer.
         'prospect' => $this->prospectId,
+        // V2-16b : réparation d'une recette de collecte (identifiant réel, réponse 200).
+        'recette' => $this->recetteId,
         // Lot 3 F4 : texte lu depuis la fiche (appel ou note). Identifiant 1 inconnu : refus ou 404, route jouée ; le plafond des routes non visitées reste à 10.
         'genre' => 'note',
     ];

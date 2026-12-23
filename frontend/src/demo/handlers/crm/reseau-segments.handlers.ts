@@ -7,7 +7,7 @@ import type { CritereApporteur, Criteres } from '@/features/audiences/apporteurs
 import { api, delai, erreur, repondreEtatForce } from '../../outils';
 
 const REGISTRE: CritereApporteur[] = [
-  { nom: 'ca_periode', libelle: 'CA sur la période (€)', type: 'intervalle', source: 'indicateurs.ventes', periode: true },
+  { nom: 'ca_periode', libelle: 'CA HT sur la période (€)', type: 'intervalle', source: 'indicateurs.ventes', periode: true },
   { nom: 'cooptations', libelle: 'Nombre de cooptations', type: 'intervalle', source: 'indicateurs.cooptations', periode: false },
   { nom: 'departement', libelle: 'Département', type: 'liste', source: 'indicateurs.departement', periode: false },
 ];

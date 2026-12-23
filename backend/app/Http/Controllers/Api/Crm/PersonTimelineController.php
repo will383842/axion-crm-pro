@@ -6,7 +6,9 @@ use App\Crm\Console\ConsoleAccess;
 use App\Crm\Fiche\CanauxContact;
 use App\Crm\Fiche\EnvoisContact;
 use App\Crm\Fiche\EtatProspection;
+use App\Crm\Ingest\DementiPresentation;
 use App\Crm\Opposition\StatutOpposition;
+use App\Crm\Opposition\StatutTelephone;
 use App\Crm\Rgpd\MiseAEcart;
 use App\Support\MasquageCoordonnees;
 use App\Support\WorkspaceContext;
@@ -138,9 +140,10 @@ class PersonTimelineController extends ConsoleController
             $efface = false;
             $ecart = null;
             $lignes = DB::select(
-                "SELECT metadata ->> 'mis_a_l_ecart_le' AS le, metadata ->> 'motif' AS motif FROM contacts
-                 WHERE workspace_id = ? AND person_key = ? AND metadata ?? 'mis_a_l_ecart_le' ORDER BY id DESC",
-                [$workspaceId, $personKey],
+                "SELECT COALESCE(metadata ->> 'mis_a_l_ecart_le', metadata ->> 'presentation_dementie_le') AS le,
+                        CASE WHEN metadata ?? 'mis_a_l_ecart_le' THEN metadata ->> 'motif' ELSE ? END AS motif FROM contacts
+                 WHERE workspace_id = ? AND person_key = ? AND (metadata ?? 'mis_a_l_ecart_le' OR metadata ?? 'presentation_dementie_le') ORDER BY id DESC",
+                [DementiPresentation::MOTIF, $workspaceId, $personKey],
             );
             foreach ($lignes as $l) {
                 if ($l->motif === MiseAEcart::MOTIF_EFFACEMENT) {
@@ -166,6 +169,8 @@ class PersonTimelineController extends ConsoleController
                     'droit_ecrire' => ['verdict' => 'non', 'raison' => 'efface'],
                     'envois' => [],
                     'canaux' => [],
+                    'etat_telephone' => StatutTelephone::OPPOSE,
+                    'motif_telephone' => StatutTelephone::PERSONNE,
                     'rappel_le' => null,
                     'rappel_note' => null,
                     'ecart' => null,
@@ -193,6 +198,7 @@ class PersonTimelineController extends ConsoleController
             $classements = array_column($historique['reponses'], 'classement');
             $affaire = $c->company_id !== null && DB::table('deals')->where('workspace_id', $workspaceId)->where('company_id', $c->company_id)
                 ->whereIn('etape', ['rendez_vous', 'devis', 'gagne'])->exists();
+            $telephone = (new StatutTelephone)->pourContact($workspaceId, (int) $c->id);
             $toutOppose = $canaux !== [] && count(array_filter($canaux, static fn (array $k): bool => $k['etat'] === 'oppose')) === count($canaux);
 
             return [
@@ -212,6 +218,10 @@ class PersonTimelineController extends ConsoleController
                 },
                 'envois' => array_slice($historique['envois'], 0, 5),
                 'canaux' => $canaux,
+                // Le verdict même que l'appel et le rappel recevront : l'écran ne propose pas ce que le serveur refuserait (409).
+                'etat_telephone' => $telephone['etat'],
+                // `numero` : seul ce numéro est opposé, on ne dit pas que la personne a refusé.
+                'motif_telephone' => $telephone['motif'],
                 'rappel_le' => $rappel?->le,
                 'rappel_note' => $rappel?->title,
                 'ecart' => $ecart,

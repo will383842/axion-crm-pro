@@ -1,0 +1,246 @@
+# Contrat du réseau d'apporteurs : site ↔ CRM (`partners/v1`)
+
+Exemples **fictifs**. Chaque bloc précédé d'une ligne `exemple:` est rejoué contre le code par
+`backend/tests/Feature/Internal/ContratReseauPartnersTest.php` : un exemple faux fait échouer la suite.
+
+**Tout est éteint par défaut** : canal, drapeaux, clés du site, adresses de retour, émission.
+
+## 1. Règles communes aux routes entrantes (site → CRM)
+
+`POST /api/internal/partners/v1/<route>`, corps JSON de 256 Kio au plus.
+
+| En-tête | Valeur |
+|---|---|
+| `X-Partners-Timestamp` | secondes Unix, à 300 s près |
+| `X-Partners-Kid` | identifiant de la clé du site (`CRM_PARTNERS_SITE_SECRETS`) |
+| `Idempotency-Key` | `^[A-Za-z0-9_:-]{8,128}$` |
+| `X-Partners-Signature` | `hex(HMAC-SHA256(secret, "<horodatage>.POST <chemin>.<Idempotency-Key>.<corps brut>"))` |
+
+Une clé du site n'ouvre que les routes nommées dans `CRM_PARTNERS_SITE_ROUTES` ; ailleurs elle reçoit le même 401 qu'une clé inconnue.
+
+| Réponse | Sens | Que faire côté site |
+|---|---|---|
+| 200 `{"ok":true,"resultat":…}` | traité | fini |
+| 401 | clé, signature, horloge, route non ouverte, ou copie exacte d'une requête déjà reçue | corriger le réglage ; signer de nouveau avec un horodatage neuf |
+| 404 | canal éteint (`CRM_PARTNERS_MODE=off`) | attendre |
+| 409 `cle_reutilisee` | même clé, corps différent | défaut côté site |
+| 422 `corps_invalide` | corps refusé, tout champ inconnu compris | défaut côté site |
+| 422 `apporteur_inconnu`, `apporteur_inactif`, `declaration_inconnue` | rien n'est écrit **ni mémorisé** | la même clé peut repasser plus tard |
+| 429 | plus de 600 requêtes par minute et par IP | attendre |
+| 503 `canal_ferme`, `espace_absent` | drapeau de la route fermé | attendre, même clé |
+
+### Décisions
+
+- **Idempotence sans limite de durée** : une clé n'expire jamais. Même clé et même corps : la réponse d'origine, avec
+  `Idempotent-Replayed: true`. La clé est propre à une route.
+- **Limite : 600 requêtes par minute et par IP**, toutes routes du canal réunies.
+- **`information_version` : `information-article-14/v5` dès le premier envoi.** Absente, plus ancienne ou d'un autre format, la
+  déclaration est reçue, mais la personne n'entre dans aucune campagne.
+- **Statut `suspendu` : hors campagnes, déclarations et compléments refusés** (`apporteur_inactif`). De même pour `en_attente`
+  et `termine`. La synchro, les indicateurs et le démenti restent acceptés.
+- **`emis_le`** : date et heure d'émission, ISO 8601 avec fuseau. Pour la synchro et les indicateurs, le plus récent gagne.
+- `apporteur_ref` et `reference_externe` valent `site:apporteur:<uuid>`. Le CRM admet d'autres formes, mais ses événements
+  sortants (§ 7) ne savent désigner que celle-là.
+
+## 2. `reseau-apporteur-synchro` — la fiche de l'apporteur
+
+Drapeau `CRM_PARTNERS_RESEAU_APPORTEUR_SYNCHRO`. `type` : `particulier` ou `societe`. `statut` : `en_attente`, `actif`, `suspendu` ou
+`termine`. Les deux dates du contrat (`AAAA-MM-JJ`) sont facultatives. Aucun nom, IBAN, adresse ni commission.
+
+<!-- exemple: demande reseau-apporteur-synchro -->
+```json
+{
+  "reference_externe": "site:apporteur:00000000-0000-4000-8000-000000000001",
+  "type": "particulier",
+  "statut": "actif",
+  "contrat_signe_le": "2026-11-02",
+  "contrat_fin_le": null,
+  "emis_le": "2026-12-01T09:00:00Z"
+}
+```
+
+`resultat` : `cree`, `mis_a_jour`, ou `ignore` (message pas plus récent, ou contredit une correction faite au CRM : écart noté).
+
+<!-- exemple: reponse reseau-apporteur-synchro -->
+```json
+{ "ok": true, "resultat": "cree" }
+```
+
+## 3. `reseau-apporteur-indicateurs` — ventes et cooptations
+
+Drapeau `CRM_PARTNERS_RESEAU_APPORTEUR_INDICATEURS`. L'apporteur doit être connu (§ 2). `departement` est facultatif.
+
+**`ventes[]` = totaux par jour**, une ligne par jour au plus, 3 660 lignes au plus :
+
+- `jour` = date du **paiement intégral de la commande** ;
+- `nombre` = nombre de **commandes entièrement payées** ce jour-là (pas de factures) ;
+- `ca_centimes` = leur total **hors taxes, net des avoirs, plafonné à la base de la commande**, en centimes, entier.
+
+Chaque message porte l'**état complet**, qui **remplace** le précédent : un jour absent n'a plus de vente. `[]` = aucune vente.
+
+<!-- exemple: demande reseau-apporteur-indicateurs -->
+```json
+{
+  "reference_externe": "site:apporteur:00000000-0000-4000-8000-000000000001",
+  "departement": "69",
+  "cooptations": 2,
+  "ventes": [
+    { "jour": "2026-11-20", "nombre": 1, "ca_centimes": 150000 },
+    { "jour": "2026-12-04", "nombre": 3, "ca_centimes": 420000 }
+  ],
+  "emis_le": "2026-12-05T02:00:00Z"
+}
+```
+
+<!-- exemple: reponse reseau-apporteur-indicateurs -->
+```json
+{ "ok": true, "resultat": "cree" }
+```
+
+`resultat` : `cree`, `mis_a_jour` ou `ignore` (pas plus récent).
+
+## 4. `reseau-apporteur-declaration` — une entreprise et son contact
+
+Drapeau `CRM_PARTNERS_RESEAU_APPORTEUR_DECLARATION`. Apporteur `actif` seulement.
+
+- `declaration_ref` : 1 à 200 signes, stable ; le démenti (§ 6) la reprend.
+- `entreprise` : `siret` ou `siren` obligatoire ; facultatifs : `denomination`, `address`, `postcode`, `city`, `phone`.
+- `contact` : facultatif. Champs `prenom`, `nom`, `email`, `telephone`, `fonction`, tous facultatifs ; sans `nom`, une personne inconnue
+  n'est pas créée. **L'exemple ne montre ni `nom` ni `prenom`** (dépôt public) : ils s'ajoutent à côté de `email`.
+
+<!-- exemple: demande reseau-apporteur-declaration -->
+```json
+{
+  "apporteur_ref": "site:apporteur:00000000-0000-4000-8000-000000000001",
+  "declaration_ref": "00000000-0000-4000-8000-000000000003",
+  "emis_le": "2026-12-10T10:00:00Z",
+  "information_version": "information-article-14/v5",
+  "entreprise": { "siret": "12345678200010", "denomination": "Société Fictive", "city": "Lyon" },
+  "contact": { "email": "contact.fictif@example.test", "telephone": "0100000001", "fonction": "Direction" }
+}
+```
+
+Réponse, `nom` et `prenom` ajoutés :
+
+<!-- exemple: reponse reseau-apporteur-declaration -->
+```json
+{ "ok": true, "resultat": "entreprise_creee:contact_cree" }
+```
+
+`resultat` : `entreprise_creee` ou `entreprise_rapprochee`, puis `:` et l'un de `contact_cree`, `contact_rapproche`, `sans_contact`,
+`contact_sans_nom`, `contact_oppose`, `contact_a_la_corbeille` ; ou `fiche_a_la_corbeille` seul. Rien n'est jamais écrasé : une valeur
+différente devient une proposition à valider.
+
+## 5. `reseau-complement-entreprise` — compléter une entreprise
+
+Drapeau `CRM_PARTNERS_RESEAU_COMPLEMENT_ENTREPRISE`. Apporteur `actif` seulement, entreprise déjà connue, aucune personne.
+`type` : `telephone`, `adresse`, `code_postal`, `ville` ou `page_linkedin` (page d'entreprise), une fois chacun.
+
+<!-- exemple: demande reseau-complement-entreprise -->
+```json
+{
+  "apporteur_ref": "site:apporteur:00000000-0000-4000-8000-000000000001",
+  "complement_ref": "complement-fictif-0001",
+  "emis_le": "2026-12-11T10:00:00Z",
+  "siret": "12345678200010",
+  "complements": [
+    { "type": "code_postal", "valeur": "69001" },
+    { "type": "ville", "valeur": "Villeurbanne" }
+  ]
+}
+```
+
+<!-- exemple: reponse reseau-complement-entreprise -->
+```json
+{ "ok": true, "resultat": "entreprise_rapprochee:1_rempli_1_proposee" }
+```
+
+`resultat` : `entreprise_inconnue`, `fiche_a_la_corbeille`, ou `entreprise_rapprochee:<n>_rempli_<n>_proposee`.
+
+## 6. `reseau-apporteur-dementi` — présentation démentie
+
+Drapeau `CRM_PARTNERS_RESEAU_APPORTEUR_DEMENTI`. L'entreprise ou la personne déclarée dit que la présentation n'a pas eu lieu.
+Les quatre champs sont obligatoires, aucun autre n'est admis : ni nom, ni adresse, ni texte libre.
+
+| Champ | Règle |
+|---|---|
+| `apporteur_ref` | celui de la déclaration |
+| `declaration_ref` | celui de la déclaration, à l'identique |
+| `dementi_par` | `entreprise` ou `personne` |
+| `emis_le` | date et heure du démenti |
+
+<!-- exemple: demande reseau-apporteur-dementi -->
+```json
+{
+  "apporteur_ref": "site:apporteur:00000000-0000-4000-8000-000000000001",
+  "declaration_ref": "00000000-0000-4000-8000-000000000003",
+  "dementi_par": "personne",
+  "emis_le": "2026-12-20T10:00:00Z"
+}
+```
+
+<!-- exemple: reponse reseau-apporteur-dementi -->
+```json
+{ "ok": true, "resultat": "presentation_dementie" }
+```
+
+- **Effet** : le contact déclaré sort de toute campagne et de la file d'appels ; l'historique montre « Présentation démentie ».
+  Rien n'est supprimé, et **aucune opposition n'est écrite** : si la personne s'oppose aussi, le site l'envoie par son canal habituel.
+- **Second signalement** de la même déclaration : 200, `resultat` = `deja_dementie`, rien ne change.
+- **Inconnu** : 422 `{"erreur":"declaration_inconnue"}`. La déclaration n'est pas arrivée, ou aucun contact n'a été enregistré avec
+  elle (`sans_contact`, `contact_sans_nom`, `contact_oppose`…) : il n'y a alors personne à écarter. Non mémorisé.
+- Accepté quel que soit le statut de l'apporteur. Il n'existe pas d'annulation.
+
+## 7. Événements sortants (CRM → site)
+
+Émis par `crm:flush-outbound`, si `CRM_OUTBOUND_ENABLED=true` **et** si l'adresse est posée. En-têtes `X-Crm-Timestamp` et
+`X-Crm-Signature` = `hex(HMAC-SHA256(SITE_SYNC_HMAC_SECRET, "<horodatage>.<corps brut>"))`.
+
+Réponses attendues : 2xx = reçu ; 422 = refus définitif, abandonné ; 401, 408, 429, 502, 503, 504 ou site injoignable = réessayé sans
+limite ; autre = 8 essais. `event_id` identifie l'événement : le site doit ignorer un doublon.
+
+### `consent_optout`, vers `SITE_CRM_WEBHOOK_URL`
+
+Portées `business` et `vivier` : huit champs, inchangés. **Portée `reseau` : les mêmes, plus `subject_ref`** ; `person_key` est `null`.
+
+<!-- exemple: sortant consent_optout -->
+```json
+{
+  "schema_version": 1,
+  "event_id": "00000000-0000-4000-8000-0000000000e1",
+  "event_type": "consent_optout",
+  "person_key": null,
+  "email_hash": "<sha256 de l'adresse en minuscules, 64 signes hexadécimaux>",
+  "scope": "reseau",
+  "origin": "crm",
+  "occurred_at": "2026-12-21T10:00:00+01:00",
+  "subject_ref": "site:apporteur:00000000-0000-4000-8000-000000000001"
+}
+```
+
+- Émis quand un apporteur se désinscrit d'une campagne du réseau ou y répond STOP. Émis aussi, **en plus** de `business`, quand il
+  s'oppose à tout (art. 21, effacement, registre d'opposition), **même si son adresse était déjà opposée à la prospection**, y compris
+  par le site : `business` ne repart alors pas, `reseau` part. Se désinscrire de la prospection reste `business` seul.
+- Le CRM ne connaît pas l'adresse des apporteurs : il les reconnaît par leurs inscriptions aux campagnes du réseau. Pour une adresse
+  jamais inscrite, seule la portée `business` part, et le site rapproche par `email_hash`.
+- Une opposition reçue du site ne lui est jamais renvoyée.
+
+### `reseau_apporteur_changed`, vers `SITE_CRM_RESEAU_WEBHOOK_URL`
+
+Changement d'abonnement à la lettre du réseau. **`newsletter_reseau` : nom définitif, booléen, à la racine.** Aucune adresse, aucun hash.
+
+<!-- exemple: sortant reseau_apporteur_changed -->
+```json
+{
+  "schema_version": 1,
+  "event_id": "00000000-0000-4000-8000-0000000000e2",
+  "event_type": "reseau_apporteur_changed",
+  "subject_ref": "site:apporteur:00000000-0000-4000-8000-000000000001",
+  "newsletter_reseau": false,
+  "origin": "crm",
+  "occurred_at": "2026-12-21T10:00:00+01:00"
+}
+```
+
+Une émission par changement réel, écrite dans la même transaction que lui. Le seul changement que le CRM sache faire aujourd'hui est la
+désinscription : `false` accompagne donc chaque `consent_optout` de portée `reseau`. `true` est réservé.

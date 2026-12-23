@@ -30,7 +30,7 @@ class ScrapingCampaignResource extends JsonResource
             'max_companies' => $this->max_companies,
             'max_duration_minutes' => $this->max_duration_minutes,
             'max_requests_per_minute' => $this->max_requests_per_minute,
-            'per_source_limits' => $this->per_source_limits,
+            'per_source_limits' => $this->limitesParSource(),
 
             // Planning
             'scheduled_at' => $this->scheduled_at,

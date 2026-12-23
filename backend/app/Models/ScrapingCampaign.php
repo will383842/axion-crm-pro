@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Sprint 19.7 — Campagnes de scraping.
@@ -102,6 +103,43 @@ class ScrapingCampaign extends Model
             ->where('started_at', $this->started_at?->format('Y-m-d H:i:s.uP'));
     }
 
+    /**
+     * Donnée interne du départ en cours : `pauses_s` (secondes passées en pause), `prochain_depart` (heure Unix de la prochaine place
+     * libre pour une zone), `suivi` (jeton du suivi actif). Rangée dans `per_source_limits`, sous une clé que l'API ne montre pas,
+     * faute de colonne dédiée. Notée pour un autre départ, elle ne vaut plus rien.
+     */
+    public function donneeDeSuivi(string $cle): int|string|null
+    {
+        $suivi = $this->per_source_limits[self::CLE_SUIVI] ?? null;
+
+        return is_array($suivi) && ($suivi['depart'] ?? null) === $this->jetonDepart() ? ($suivi[$cle] ?? null) : null;
+    }
+
+    /** @param  array<string, int|string>  $donnees  ajoutées aux données du départ en cours, sous verrou ; les limites par source restent telles quelles */
+    public static function noterSuivi(int $id, array $donnees): void
+    {
+        DB::transaction(static function () use ($id, $donnees): void {
+            $campaign = self::query()->lockForUpdate()->findOrFail($id);
+            $limites = $campaign->per_source_limits ?? [];
+            $depart = $campaign->jetonDepart();
+            $deja = is_array($limites[self::CLE_SUIVI] ?? null) && ($limites[self::CLE_SUIVI]['depart'] ?? null) === $depart ? $limites[self::CLE_SUIVI] : [];
+            $limites[self::CLE_SUIVI] = $donnees + $deja + ['depart' => $depart];
+            self::query()->whereKey($id)->update(['per_source_limits' => json_encode($limites, JSON_THROW_ON_ERROR)]);
+        });
+    }
+
+    /** @return array<array-key, mixed>|null les limites par source, sans les données de suivi */
+    public function limitesParSource(): ?array
+    {
+        $limites = $this->per_source_limits;
+        if ($limites === null || ! array_key_exists(self::CLE_SUIVI, $limites)) {
+            return $limites;
+        }
+        unset($limites[self::CLE_SUIVI]);
+
+        return $limites === [] ? null : $limites;
+    }
+
     protected function casts(): array
     {
         return [
@@ -134,6 +172,8 @@ class ScrapingCampaign extends Model
     ];
 
     public const ALLOWED_ZONE_TYPES = ['department', 'region', 'city'];
+
+    private const CLE_SUIVI = '_suivi';
 
     /** Date de départ dépassée de plus de 24 h : jamais démarrée d'elle-même, l'opérateur la reprend ou l'annule. */
     public const PAUSE_DEPART_DEPASSE = 'depart_depasse';
@@ -184,16 +224,17 @@ class ScrapingCampaign extends Model
     }
 
     /**
-     * Minutes écoulées depuis started_at (live si running, figé sinon).
+     * Minutes écoulées depuis started_at (live si running, figé sinon), sans le temps passé en pause.
      */
     public function getElapsedMinutesAttribute(): int
     {
         if (! $this->started_at) {
             return 0;
         }
-        $end = $this->finished_at ?? now();
+        // `paused_at` est vidé à la reprise : présent, la collecte est en pause, ou a été annulée pendant une pause.
+        $end = ($this->status === 'running' ? null : $this->paused_at) ?? $this->finished_at ?? now();
 
-        return max(0, (int) $this->started_at->diffInMinutes($end, false));
+        return max(0, intdiv((int) $this->started_at->diffInSeconds($end, false) - (int) $this->donneeDeSuivi('pauses_s'), 60));
     }
 
     public function getRemainingMinutesAttribute(): int

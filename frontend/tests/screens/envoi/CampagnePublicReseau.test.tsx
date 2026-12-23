@@ -195,7 +195,7 @@ describe('segments : critères apporteurs', () => {
     await waitFor(() => { expect(screen.getByRole('combobox', { name: 'Ajouter un critère' })).toHaveFocus(); });
   });
 
-  it('démo : « CA sur la période » sans période est refusé, comme par le vrai serveur', async () => {
+  it('démo : « CA HT sur la période » sans période est refusé, comme par le vrai serveur', async () => {
     demoDb.reinitialiser();
     const user = await ouvrir();
     await user.click(screen.getByRole('button', { name: '+ Ajouter un critère apporteur' }));

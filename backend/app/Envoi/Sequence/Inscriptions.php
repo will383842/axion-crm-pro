@@ -76,7 +76,8 @@ final class Inscriptions
                     ->where('id', '<>', $inscriptionId)->orderBy('id')->lockForUpdate()->pluck('id')->map(fn ($v): string => (string) $v)->all());
                 $n += $this->arreter($ws, $memeAdresse, Evenement::MOTIF_ADRESSE, $maintenant);
             }
-            if (in_array($evenement, Evenement::PROPAGENT_A_L_ENTREPRISE, true)) {
+            // Sans entreprise (apporteur du réseau), « même entreprise » deviendrait « sans entreprise » : tout le réseau serait arrêté.
+            if ($ins->entreprise_id !== null && in_array($evenement, Evenement::PROPAGENT_A_L_ENTREPRISE, true)) {
                 $autres = array_values(DB::table('envoi_inscriptions')->where('workspace_id', $ws)
                     ->where('entreprise_id', $ins->entreprise_id)->where('statut', 'active')
                     ->where('id', '<>', $inscriptionId)->orderBy('id')->lockForUpdate()->pluck('id')->map(fn ($v): string => (string) $v)->all());
@@ -90,6 +91,9 @@ final class Inscriptions
     /** Ajout seul, idempotent (une ligne par inscription et par événement). */
     public static function tracer(string $ws, \stdClass $ins, string $evenement, DateTimeImmutable $maintenant): void
     {
+        if ($ins->entreprise_id === null) {
+            return; // apporteur du réseau : la trace exige une entreprise ; `arretee` et le registre d'opposition suffisent à l'adresse
+        }
         DB::table('envoi_inscriptions_evenements')->insertOrIgnore([
             'workspace_id' => $ws, 'inscription_id' => $ins->id, 'entreprise_id' => $ins->entreprise_id,
             'empreinte_adresse' => $ins->empreinte_adresse, 'evenement' => $evenement, 'recu_le' => $maintenant->format('c'),

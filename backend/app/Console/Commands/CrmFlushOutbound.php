@@ -3,8 +3,10 @@
 namespace App\Console\Commands;
 
 use App\Crm\Outbound\ConsentOutboundRecorder;
+use App\Crm\Outbound\OppositionSortante;
 use App\Crm\Outbound\ReseauApporteurOutbound;
 use Illuminate\Console\Command;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -162,12 +164,23 @@ class CrmFlushOutbound extends Command
         $limit = (int) ($this->option('limit') ?? config('crm.outbound.batch_size', 100));
         $limit = max(1, $limit);
 
+        // Une ligne sans adresse de destination n'entre pas dans le lot : elle y prendrait la place des oppositions qui, elles, peuvent
+        // partir. Elle reste due, sans essai consommé, et part au premier passage qui suit le réglage de l'adresse.
+        $sansDestination = match ('') {
+            $urlReseau => ['=', 'SITE_CRM_RESEAU_WEBHOOK_URL'],
+            $url => ['<>', 'SITE_CRM_WEBHOOK_URL'],
+            default => null,
+        };
+        if ($sansDestination !== null && ! (bool) $this->option('dry-run')) {
+            $this->tracerSansDestination($this->dues()->where('event_type', $sansDestination[0], ReseauApporteurOutbound::EVENT_TYPE), $sansDestination[1]);
+        }
+
         /** @var list<stdClass> $due */
-        $due = DB::table('crm_outbound_events')
-            ->whereIn('status', ['pending', 'failed'])
-            ->where(function ($q): void {
-                $q->whereNull('next_attempt_at')->orWhere('next_attempt_at', '<=', now());
-            })
+        $due = $this->dues()
+            ->when($urlReseau === '', fn ($q) => $q->where('event_type', '<>', ReseauApporteurOutbound::EVENT_TYPE))
+            ->when($url === '', fn ($q) => $q->where('event_type', ReseauApporteurOutbound::EVENT_TYPE))
+            // Une opposition réseau dont la référence manque encore attend elle aussi : elle passe après celles qui peuvent partir.
+            ->orderByRaw("(event_type = 'consent_optout' AND scope = 'reseau' AND payload ->> 'subject_ref' IS NULL)")
             ->orderBy('id')
             ->limit($limit)
             ->get()
@@ -202,6 +215,25 @@ class CrmFlushOutbound extends Command
         return self::SUCCESS;
     }
 
+    private function dues(): Builder
+    {
+        return DB::table('crm_outbound_events')->whereIn('status', ['pending', 'failed'])
+            ->where(fn ($q) => $q->whereNull('next_attempt_at')->orWhere('next_attempt_at', '<=', now()));
+    }
+
+    /** Refus TRACÉ : ni essai consommé, ni report. Une seule ligne de journal par passage, avec l'âge de la plus ancienne. */
+    private function tracerSansDestination(Builder $lignes, string $variable): void
+    {
+        $retenues = (int) (clone $lignes)->count();
+        if ($retenues === 0) {
+            return;
+        }
+        $ancienne = Carbon::parse((string) (clone $lignes)->min('created_at'));
+        $lignes->update(['last_error' => 'destination absente : ' . $variable . ' est vide', 'updated_at' => now()]);
+        Log::error('crm.outbound.destination_absente_pour_type', ['variable' => $variable, 'retenues' => $retenues, 'age_heures' => $ancienne->diffInHours(now())]);
+        $this->warn(sprintf('%d événement(s) retenus : %s est vide.', $retenues, $variable));
+    }
+
     /** V2-29 : routage par type — le type réseau a sa propre destination, les autres vont au site. */
     private function destination(stdClass $row, string $url, string $urlReseau): string
     {
@@ -213,14 +245,16 @@ class CrmFlushOutbound extends Command
      */
     private function dispatchOne(stdClass $row, string $url, string $secret): string
     {
-        if ($url === '') {
-            // Refus TRACÉ : ni essai consommé ni POST ; la ligne reste due (backoff, alerte après 6 h).
-            $variable = (string) $row->event_type === ReseauApporteurOutbound::EVENT_TYPE
-                ? 'SITE_CRM_RESEAU_WEBHOOK_URL'
-                : 'SITE_CRM_WEBHOOK_URL';
-            Log::error('crm.outbound.destination_absente_pour_type', ['event_id' => (string) $row->event_id, 'event_type' => (string) $row->event_type]);
+        // V2-26 : le site retrouve l'apporteur par `subject_ref`. Sans elle, l'opposition n'est ni envoyée ni perdue : elle attend.
+        $sujet = [];
+        if ((string) $row->event_type === 'consent_optout' && (string) $row->scope === 'reseau') {
+            $ref = (json_decode((string) $row->payload, true)['subject_ref'] ?? null) ?? (new OppositionSortante)->completerReseau((string) $row->event_id, (string) $row->email_hash);
+            if (! is_string($ref)) {
+                Log::error('crm.outbound.apporteur_introuvable', ['event_id' => (string) $row->event_id]);
 
-            return $this->reporter($row, 'destination absente : ' . $variable . ' est vide');
+                return $this->reporter($row, 'subject_ref inconnue : aucun apporteur relié à cette empreinte');
+            }
+            $sujet = ['subject_ref' => $ref];
         }
 
         // 🔴 B14-008 : `schema_version` en tête, comme à l'entrée. Le contrat
@@ -239,7 +273,7 @@ class CrmFlushOutbound extends Command
             'scope' => (string) $row->scope,
             'origin' => (string) $row->origin,
             'occurred_at' => Carbon::parse((string) $row->created_at)->toIso8601String(),
-        ], JSON_THROW_ON_ERROR);
+        ] + $sujet, JSON_THROW_ON_ERROR);
 
         $timestamp = (string) time();
 

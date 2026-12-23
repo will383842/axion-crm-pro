@@ -11,5 +11,5 @@
  */
 return [
     'actif' => filter_var(env('COLLECTE_GITHUB_ACTIF', false), FILTER_VALIDATE_BOOL),
-    'jeton' => env('COLLECTE_GITHUB_JETON'),
+    'jeton' => env('COLLECTE_GITHUB_JETON') ?: null, // ligne vide du .env = absent
 ];

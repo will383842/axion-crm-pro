@@ -65,6 +65,8 @@ final class SemeurTablesScopees
         'envoi_contenus_envoyes',
         'envoi_registre_envois',
         'envoi_lectures_contenu',
+        // V4-01 : journal des appels de l'annuaire (ajout seul + FK workspaces).
+        'espace_apporteur_journal',
     ];
 
     /**
@@ -258,6 +260,8 @@ final class SemeurTablesScopees
         'candidats_rapprochements',
         // V2-38 : entreprises à ne pas démarcher (ajout seul + FK workspaces) : APPEND_SEUL_AVEC_FK.
         'entreprises_ne_pas_demarcher',
+        // V4-01 : journal des appels de l'annuaire (ajout seul + FK workspaces) : APPEND_SEUL_AVEC_FK.
+        'espace_apporteur_journal',
         // V1-20 : journal commun des collectes, jamais purgé (ajout seul + FK workspaces) : APPEND_SEUL_AVEC_FK.
         'collecte_passages',
         // V2-01 : commerciaux collectés (FK site) puis leurs sources (FK commercial, site, passage) : APPEND_SEUL_AVEC_FK (DELETE gardé).
@@ -1073,6 +1077,7 @@ final class SemeurTablesScopees
             'siren' => '123456782',
             'empreinte' => hash('sha256', 'semeur'),
         ]);
+        $inserer('espace_apporteur_journal', ['geste' => 'recherche', 'requete_id' => (string) Str::uuid(), 'statut' => 200, 'duree_ms' => 1]);
         $inserer('segments_prospects', ['id' => (string) Str::uuid(), 'nom' => 'zz-' . $marque, 'canal' => 'sms']);
         $idPassageCollecte = (string) Str::uuid();
         $inserer('candidats_rapprochements', [

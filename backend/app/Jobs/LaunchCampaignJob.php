@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Crm\Scraping\EtapesCollecte;
 use App\Jobs\Concerns\PorteLeDepart;
 use App\Jobs\Concerns\RunsInWorkspace;
 use App\Models\ScraperRun;
@@ -35,6 +36,9 @@ use Illuminate\Support\Facades\Log;
  * mise en file est prise par un UPDATE conditionné (toujours en cours, même départ, curseur inchangé), dans la même
  * transaction que l'envoi en file. Tâche en double : elle ne trouve rien à prendre. Erreur ou arrêt brutal : la zone est rendue
  * et une nouvelle tentative reprend à celle-ci, sans rejouer les précédentes.
+ *
+ * « Reprendre » remet cette tâche en file, avec le même jeton : elle fait d'abord repartir les zones reportées par la pause
+ * (`EtapesCollecte`), puis continue au curseur. Morte en route, elle met la collecte en pause (`failed()`), donc reprenable.
  */
 class LaunchCampaignJob implements ShouldQueue
 {
@@ -44,14 +48,11 @@ class LaunchCampaignJob implements ShouldQueue
 
     public int $timeout = 600;
 
-    /** Sources de découverte traitées par LaunchZoneScrapingJob (Laravel queue). */
-    private const DISCOVERY_SOURCES_BACKEND = ['insee', 'france_travail'];
-
-    /** Sources de découverte traitées par Node BullMQ workers. */
-    private const DISCOVERY_SOURCES_NODE = ['google_maps', 'pages_jaunes'];
-
-    /** Sources d'enrichissement (jamais dispatchées comme discovery). */
-    private const ENRICHMENT_ONLY_SOURCES = ['annuaire-entreprises', 'bodacc', 'ban'];
+    /**
+     * Posé par « Reprendre » quand toutes les zones étaient parties : le suivi s'est arrêté avec la pause, cette tâche le relance.
+     * Propriété DÉCLARÉE, comme `$depart` (tâches déjà en file).
+     */
+    public bool $relanceLeSuivi = false;
 
     public function __construct(public readonly int $campaignId) {}
 
@@ -77,6 +78,38 @@ class LaunchCampaignJob implements ShouldQueue
         $this->inWorkspace($espace, fn () => $this->lancer());
     }
 
+    /**
+     * Tâche morte (erreur, délai dépassé, processus tué) : sans ceci, la collecte restait « en cours » sans que rien n'avance.
+     * Arrêtée ou relancée entre-temps, ou lancement en réalité complet : on n'y touche pas. Journal sans le message de l'erreur.
+     */
+    public function failed(\Throwable $e): void
+    {
+        $contexte = ['campaign_id' => $this->campaignId, 'exception' => $e::class];
+        try {
+            $espace = $this->espaceDuJob() ?? $this->espaceDepuisLaLigne('scraping_campaigns', $this->campaignId);
+            $enPause = $this->inWorkspace($espace, function (): bool {
+                $campaign = ScrapingCampaign::find($this->campaignId);
+                if (! $campaign || ! $campaign->estDuDepart($this->depart)) {
+                    return false;
+                }
+                $total = count(EtapesCollecte::prevues($campaign));
+                if (! $this->relanceLeSuivi && $total > 0 && $campaign->runs_total >= $total && ! EtapesCollecte::reportees($campaign->id)->exists()) {
+                    return false;
+                }
+
+                return $campaign->departEnCours()->update([
+                    'status' => 'paused', 'paused_at' => now(), 'paused_reason' => ScrapingCampaign::PAUSE_LANCEMENT_INTERROMPU,
+                ]) === 1;
+            });
+            Log::error('LaunchCampaignJob : lancement interrompu.', $contexte + ['en_pause' => $enPause]);
+        } catch (\Throwable $autre) {
+            Log::critical(
+                'LaunchCampaignJob : lancement interrompu, et mise en pause impossible. La collecte peut rester « en cours » : la mettre en pause, puis « Reprendre ».',
+                $contexte + ['cause' => $autre::class],
+            );
+        }
+    }
+
     private function lancer(): void
     {
         /** @var ScrapingCampaign|null $campaign */
@@ -95,9 +128,8 @@ class LaunchCampaignJob implements ShouldQueue
             return;
         }
 
-        // Tâche mise en file avant ce lot : pas de jeton, elle suit le départ en cours.
-        $depart = $this->depart ?? $campaign->jetonDepart();
-        if ($campaign->jetonDepart() !== $depart) {
+        // Tâche mise en file avant les jetons : elle suit le départ en cours.
+        if (! $campaign->estDuDepart($this->depart)) {
             Log::info('LaunchCampaignJob: departure superseded, skip', ['campaign_id' => $campaign->id]);
 
             return;
@@ -108,15 +140,28 @@ class LaunchCampaignJob implements ShouldQueue
 
         $discoverySources = array_filter(
             $campaign->sources ?? [],
-            fn ($s) => in_array($s, self::DISCOVERY_SOURCES_BACKEND, true)
-            || in_array($s, self::DISCOVERY_SOURCES_NODE, true),
+            fn ($s) => in_array($s, [...EtapesCollecte::SOURCES_BACKEND, ...EtapesCollecte::SOURCES_NODE], true),
         );
         $denominator = max(1, count($campaign->zones ?? []) * max(1, count($discoverySources)));
         $limite = max(10, min(1000, (int) ceil($campaign->max_companies / $denominator)));
 
-        $etapes = $this->etapes($campaign);
+        $etapes = EtapesCollecte::prevues($campaign);
         $total = count($etapes);
+        Log::info('LaunchCampaignJob: plan', [
+            'campaign_id' => $campaign->id, 'etapes' => $total,
+            'sources_ignorees' => array_values(array_diff($campaign->sources ?? [], $discoverySources)),
+        ]);
         if ($total === 0) {
+            $this->suivre($campaign);
+
+            return;
+        }
+
+        $rang = 0;
+        foreach (EtapesCollecte::reportees($campaign->id)->orderBy('id')->get() as $releve) {
+            $rang += (int) EtapesCollecte::reprendre($campaign, $releve, $rang * $delayPerRequestSec);
+        }
+        if ($this->relanceLeSuivi) {
             $this->suivre($campaign);
 
             return;
@@ -124,10 +169,9 @@ class LaunchCampaignJob implements ShouldQueue
 
         // Un `runs_total` au-delà du plan n'est pas un curseur de ce lancement : on repart du début.
         $attendu = $campaign->runs_total;
-        for ($i = $attendu > $total ? 0 : $attendu; $i < $total; $attendu = ++$i) {
-            $prise = DB::transaction(function () use ($campaign, $depart, $attendu, $etapes, $i, $total, $limite, $delayPerRequestSec): bool {
-                $prise = ScrapingCampaign::query()->whereKey($campaign->id)
-                    ->where('status', 'running')->where('started_at', $depart)->where('runs_total', $attendu)
+        for ($i = $attendu > $total ? 0 : $attendu; $i < $total; $attendu = ++$i, $rang++) {
+            $prise = DB::transaction(function () use ($campaign, $attendu, $etapes, $i, $total, $limite, $rang, $delayPerRequestSec): bool {
+                $prise = $campaign->departEnCours()->where('runs_total', $attendu)
                     ->update(['runs_total' => $i + 1]);
                 if ($prise === 0) {
                     return false;
@@ -136,7 +180,7 @@ class LaunchCampaignJob implements ShouldQueue
                 if ($i === $total - 1) {
                     $this->suivre($campaign);
                 }
-                $this->envoyer($campaign, $etapes[$i], $limite, $i * $delayPerRequestSec, $depart);
+                $this->envoyer($campaign, $etapes[$i], $limite, $rang * $delayPerRequestSec);
 
                 return true;
             });
@@ -148,61 +192,13 @@ class LaunchCampaignJob implements ShouldQueue
         }
     }
 
-    /**
-     * Les mises en file de cette campagne (zone × source de découverte), dans un ordre stable : le curseur en dépend.
-     *
-     * @return list<array{zone: array<string, mixed>, source: string}>
-     */
-    private function etapes(ScrapingCampaign $campaign): array
-    {
-        $etapes = [];
-        foreach ($campaign->zones ?? [] as $zone) {
-            $zoneType = $zone['type'] ?? null;
-            if (! $zoneType || ! ($zone['code'] ?? null)) {
-                continue;
-            }
-
-            foreach ($campaign->sources ?? [] as $source) {
-                // Sources d'enrichissement : jamais dispatchées comme discovery
-                if (in_array($source, self::ENRICHMENT_ONLY_SOURCES, true)) {
-                    Log::info('LaunchCampaignJob: enrichment-only source skipped (waterfall handles it)', [
-                        'campaign_id' => $campaign->id, 'source' => $source,
-                    ]);
-
-                    continue;
-                }
-
-                // Pour l'instant, seules les zones type=department sont supportées
-                if ($zoneType !== 'department') {
-                    Log::info('LaunchCampaignJob: zone type unsupported, skip', [
-                        'campaign_id' => $campaign->id, 'zone_type' => $zoneType,
-                    ]);
-
-                    continue;
-                }
-
-                if (! in_array($source, [...self::DISCOVERY_SOURCES_BACKEND, ...self::DISCOVERY_SOURCES_NODE], true)) {
-                    Log::info('LaunchCampaignJob: unknown source, skip', [
-                        'campaign_id' => $campaign->id, 'source' => $source,
-                    ]);
-
-                    continue;
-                }
-
-                $etapes[] = ['zone' => $zone, 'source' => $source];
-            }
-        }
-
-        return $etapes;
-    }
-
     /** @param  array{zone: array<string, mixed>, source: string}  $etape */
-    private function envoyer(ScrapingCampaign $campaign, array $etape, int $limite, int $delai, ?string $depart): void
+    private function envoyer(ScrapingCampaign $campaign, array $etape, int $limite, int $delai): void
     {
         ['zone' => $zone, 'source' => $source] = $etape;
 
         // Sources Phase B (Node BullMQ) en mode mock : un run annulé, pour la traçabilité à l'écran.
-        if (in_array($source, self::DISCOVERY_SOURCES_NODE, true) && (bool) env('MOCK_SCRAPERS', true)) {
+        if (in_array($source, EtapesCollecte::SOURCES_NODE, true) && (bool) env('MOCK_SCRAPERS', true)) {
             ScraperRun::create([
                 'workspace_id' => $campaign->workspace_id,
                 'campaign_id' => $campaign->id,
@@ -238,7 +234,7 @@ class LaunchCampaignJob implements ShouldQueue
             $limite,
             $campaign->id,
             $source,
-        ))->pourEspace((string) $campaign->workspace_id)->auDepart($depart)->beforeCommit())
+        ))->pourEspace((string) $campaign->workspace_id)->auDepart($campaign->jetonDepart())->beforeCommit())
             ->delay(now()->addSeconds($delai));
     }
 

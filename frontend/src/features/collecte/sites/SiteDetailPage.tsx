@@ -9,7 +9,7 @@ import {
 } from './api';
 import { RecetteEditeur } from './RecetteEditeur';
 import { ReparationClaude, useReparation } from './ReparationClaude';
-import { LIBELLE_ORIGINE, LIBELLE_STATUT, formaterDate, libelleIssue, type SiteReglages } from './types';
+import { LIBELLE_ORIGINE, LIBELLE_STATUT, formaterDate, libelleIssue, motifPlage, type SiteReglages } from './types';
 
 type Onglet = 'recette' | 'versions' | 'essai' | 'reglages' | 'passages';
 const ONGLETS: Array<{ id: Onglet; label: string }> = [
@@ -154,10 +154,15 @@ function OngletReglages({ site }: { site: SiteReglages }) {
   const [delai, setDelai] = useState(String(site.delai_ms));
   const [plafond, setPlafond] = useState(String(site.plafond_passage));
   const [robots, setRobots] = useState(site.respect_robots);
+  const [plage, setPlage] = useState(site.plage_horaire);
+  // Une plage déjà enregistrée et refusée depuis est signalée, mais n'empêche pas de changer les autres réglages.
+  const erreurPlage = motifPlage(plage.trim());
+  const plageChangee = plage.trim() !== site.plage_horaire;
   const maj = useMutation({
     mutationFn: () => changerReglages(site.id, {
       nom: nom.trim() === '' ? null : nom.trim(),
       delai_ms: Number(delai),
+      ...(plageChangee ? { plage_horaire: plage.trim() } : {}),
       // Réservés au propriétaire : un admin ne les envoie pas (le serveur répondrait 403).
       ...(droits.proprietaire ? { plafond_passage: Number(plafond), respect_robots: robots } : {}),
     }),
@@ -170,9 +175,11 @@ function OngletReglages({ site }: { site: SiteReglages }) {
   const erreurs = (maj.error as { response?: { data?: { erreurs?: Record<string, string> } } } | null)?.response?.data?.erreurs;
   const lecture = !droits.regler;
   return (
-    <form className="max-w-md space-y-3" onSubmit={(e) => { e.preventDefault(); maj.mutate(); }}>
+    <form className="max-w-md space-y-3" onSubmit={(e) => { e.preventDefault(); if (!(plageChangee && erreurPlage)) maj.mutate(); }}>
       <label className="block text-sm font-medium">Nom affiché<Input value={nom} disabled={lecture} onChange={(e) => setNom(e.target.value)} /></label>
       <label className="block text-sm font-medium">Pause entre deux pages (millisecondes)<Input type="number" value={delai} disabled={lecture} onChange={(e) => setDelai(e.target.value)} /></label>
+      <label className="block text-sm font-medium">Plage horaire de lecture (heure de Paris)<Input value={plage} disabled={lecture} invalid={erreurPlage !== null} aria-invalid={erreurPlage !== null} aria-describedby={erreurPlage ? 'erreur-plage' : undefined} placeholder="09:00-19:00" onChange={(e) => setPlage(e.target.value)} /></label>
+      {erreurPlage ? <p id="erreur-plage" role="alert" className="text-sm text-rose-700">{erreurPlage}</p> : null}
       <label className="block text-sm font-medium">Fiches au plus par passage<Input type="number" value={plafond} disabled={lecture || !droits.proprietaire} onChange={(e) => setPlafond(e.target.value)} /></label>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={robots} disabled={lecture || !droits.proprietaire} onChange={(e) => setRobots(e.target.checked)} />Respecter le fichier robots.txt du site</label>
       {droits.charges && !lecture && !droits.proprietaire ? <p className="text-xs text-slate-600">Les champs grisés (fiches par passage, robots.txt) sont réservés au propriétaire de l’espace.</p> : null}
@@ -180,7 +187,7 @@ function OngletReglages({ site }: { site: SiteReglages }) {
       {archive.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(archive.error) ?? 'Le site n’a pas pu être archivé.'}</p> : null}
       {maj.isSuccess ? <p role="status" className="text-sm text-emerald-800">Réglages enregistrés.</p> : null}
       <div className="flex gap-2">
-        <Button type="submit" disabled={lecture} loading={maj.isPending}>Enregistrer</Button>
+        <Button type="submit" disabled={lecture || (plageChangee && erreurPlage !== null)} loading={maj.isPending}>Enregistrer</Button>
         <Button type="button" variant="destructive" disabled={lecture || site.statut === 'archive'} loading={archive.isPending} onClick={() => archive.mutate()}>Archiver le site</Button>
       </div>
       {lecture && droits.motif('scraping.config', droits.regler) ? <p className="text-xs text-slate-600">Lecture seule. {droits.motif('scraping.config', droits.regler)}</p> : null}

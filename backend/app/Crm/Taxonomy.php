@@ -305,7 +305,7 @@ final class Taxonomy
      * @var array<string, array{tag: string, libelle: string}>
      */
     public const RENDEZ_VOUS_TYPES = [
-        'diagnostic' => ['tag' => 'rdv:diagnostic', 'libelle' => 'Diagnostic IA'],
+        'diagnostic' => ['tag' => 'rdv:diagnostic', 'libelle' => 'Premier échange'],
         'echange_projet' => ['tag' => 'rdv:echange-projet', 'libelle' => 'Échange projet'],
         'salon' => ['tag' => 'rdv:salon', 'libelle' => 'Salon'],
     ];

@@ -4,6 +4,7 @@
 -- dkim/generer-dkim.sh. Echec ferme : sans cle lisible, le message est REFUSE (451), jamais
 -- envoye non signe.
 local kumo = require 'kumo'
+local etiquettes = require 'etiquettes'
 
 local REP_CLES = '/etc/axion-envoi/dkim'
 
@@ -64,7 +65,8 @@ local function signer(msg)
   msg:dkim_sign(signeur)
 end
 
-kumo.on('smtp_server_message_received', function(msg) signer(msg) end)
-kumo.on('http_message_generated', function(msg) signer(msg) end)
+-- Etiquettes D'ABORD (en-tetes retires), signature ENSUITE.
+kumo.on('smtp_server_message_received', function(msg) etiquettes.poser(msg) signer(msg) end)
+kumo.on('http_message_generated', function(msg) etiquettes.poser(msg) signer(msg) end)
 
 return { ENTETES_SIGNES = ENTETES_SIGNES, ENTETES_SURSIGNES = ENTETES_SURSIGNES }

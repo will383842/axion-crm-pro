@@ -36,7 +36,9 @@ use Throwable;
  *   - aucun : marqueur `recherche_site` {etape: candidats, resultat: aucun} ;
  *     la fiche n'est plus reprise ;
  *   - PAS LU (DNS, délai, 5xx, robots.txt illisible : `PreuveSiren::pasLu`) :
- *     rien n'est écrit, la fiche sera reprise au prochain lancement ;
+ *     aucun résultat n'est écrit, la fiche sera reprise. Le jour de panne est
+ *     compté (`metadata.recherche_site_pannes`) : après trois jours différents,
+ *     elle passe après les autres, pour qu'un petit `--limite` avance ;
  *     `PANNES_MAX` fiches de suite dont aucun candidat n'a pu être lu : le
  *     réseau est en cause, le lot s'arrête ;
  *   - sans SIREN : rien ne pourrait être prouvé ; ni lue, ni marquée ;
@@ -184,9 +186,7 @@ class CrmEntreprisesChercherSiteSansSite extends Command
                 if ($combien <= 0) {
                     break;
                 }
-                [$sql, $liaisons] = PerimetreEnrichissement::selectionSql($this->workspaceId, $lot, count($this->nonMarquees) + $combien);
-                $fiches = array_values(array_filter(DB::select($sql, $liaisons), fn (stdClass $f): bool => ! isset($this->nonMarquees[(int) $f->id])));
-                $fiches = array_slice($fiches, 0, $combien);
+                $fiches = $this->selectionner($lot, $combien) ?: $this->selectionner($lot, $combien, true);
                 if ($fiches === []) {
                     break;
                 }
@@ -217,13 +217,22 @@ class CrmEntreprisesChercherSiteSansSite extends Command
         return $code;
     }
 
+    /** @return list<stdClass> */
+    private function selectionner(int $lot, int $combien, bool $enPanne = false): array
+    {
+        [$sql, $liaisons] = PerimetreEnrichissement::selectionSql($this->workspaceId, $lot, count($this->nonMarquees) + $combien, $enPanne);
+        $fiches = array_values(array_filter(DB::select($sql, $liaisons), fn (stdClass $f): bool => ! isset($this->nonMarquees[(int) $f->id])));
+
+        return array_slice($fiches, 0, $combien);
+    }
+
     /** @param  list<stdClass>  $fiches */
     private function traiterPaquet(array $fiches, int $lot, PreuveSiren $preuve, bool $dryRun): void
     {
         $sigles = DB::table('companies')->where('workspace_id', $this->workspaceId)->whereNull('deleted_at')
             ->whereIn('id', array_map(static fn (stdClass $f): int => (int) $f->id, $fiches))
             ->selectRaw("id, metadata ->> 'sigle' AS sigle")->pluck('sigle', 'id');
-        $trouves = [];
+        $trouves = $enPanne = [];
         foreach ($fiches as $f) {
             $siren = (string) preg_replace('/\D/', '', (string) $f->siren);
             if (strlen($siren) !== 9) {
@@ -248,6 +257,7 @@ class CrmEntreprisesChercherSiteSansSite extends Command
                 // Un candidat au moins n'a pas été lu : on ne sait pas, la fiche reste à chercher.
                 $this->bilan['pas_lues']++;
                 $this->nonMarquees[(int) $f->id] = true;
+                $enPanne[] = (int) $f->id;
                 if ($this->pannesDeSuite >= self::PANNES_MAX) {
                     break;
                 }
@@ -278,6 +288,7 @@ class CrmEntreprisesChercherSiteSansSite extends Command
                 $this->bilan[$n === 0 ? 'ecartees' : ($trouve === null ? 'sans_site' : 'prouvees')]++;
             }
             if (! $dryRun) {
+                $this->compterPannes($enPanne);
                 DB::commit();
             }
         } catch (Throwable $e) {
@@ -320,6 +331,29 @@ class CrmEntreprisesChercherSiteSansSite extends Command
                 ...$this->gardeLiaisons($id),
             ],
         );
+    }
+
+    /**
+     * Un essai par jour au plus ; la date est toujours celle du dernier.
+     *
+     * @param  list<int>  $ids
+     */
+    private function compterPannes(array $ids): void
+    {
+        $cle = PerimetreEnrichissement::PANNES;
+        foreach ($ids as $id) {
+            try {
+                DB::transaction(fn (): int => DB::update(
+                    'UPDATE companies SET metadata = ' . self::objetSql('metadata') . " || jsonb_build_object('{$cle}', jsonb_build_object(
+                        'n', COALESCE((metadata #>> '{{$cle},n}')::int, 0) + CASE WHEN metadata #>> '{{$cle},le}' = ? THEN 0 ELSE 1 END, 'le', ?::text))
+                      WHERE " . self::gardeSql(),
+                    [$this->aujourdhui, $this->aujourdhui, ...$this->gardeLiaisons($id)],
+                ));
+            } catch (Throwable $e) {
+                // Un compte manqué ne fait pas perdre les sites trouvés du paquet.
+                Log::warning('crm:entreprises:chercher-site-sans-site panne non comptée', ['fiche' => $id, 'exception' => $e::class]);
+            }
+        }
     }
 
     private function compterEligibles(int $id): int

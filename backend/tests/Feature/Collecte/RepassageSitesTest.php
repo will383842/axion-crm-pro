@@ -5,7 +5,9 @@
  * rejeu, cloisonnement. Site factice local (`Http::fake`, domaine d'exemple), fiches et numéros inventés.
  */
 
+use App\Crm\Collecte\Moteur\LecturesDuJour;
 use App\Crm\Collecte\Moteur\Rythme;
+use App\Crm\Collecte\ReglagesSite;
 use App\Jobs\EssaiRecetteJob;
 use App\Jobs\PassageRecetteJob;
 use App\Models\User;
@@ -20,6 +22,8 @@ use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -396,6 +400,12 @@ it('horaire : pendant un an, chaque jour ouvert d\'un site a au moins un départ
         'sans 10:00, fermé le lundi' => ['debut_min' => 14 * 60, 'fin_min' => 16 * 60, 'jours' => [2, 4]] + $reglages,
         'nuit et week-end' => ['debut_min' => 0, 'fin_min' => 5 * 60, 'jours' => [6, 7]] + $reglages,
     ];
+    // Plages courtes : acceptées par la validation, elles sont servies ; refusées, elles ne le seraient jamais.
+    $courtes = ['09:59-10:01' => true, '09:15-10:01' => true, '09:15-09:45' => false, '09:15-10:00' => false];
+    foreach ($courtes as $plage => $acceptee) {
+        expect(ReglagesSite::valider(['plage_horaire' => $plage]) === [])->toBe($acceptee, $plage);
+        $sites[$plage] = EssaiRecetteJob::reglagesDuRythme((object) ['delai_ms' => 1000, 'concurrence' => 1, 'plage_horaire' => $plage, 'jours' => '{1,2,3,4,5}', 'plafond_jour' => null]);
+    }
     $e = rpTache($nom);
 
     $servis = array_fill_keys(array_keys($sites), []);
@@ -409,6 +419,10 @@ it('horaire : pendant un an, chaque jour ouvert d\'un site a au moins un départ
         }
     }
 
+    foreach (array_keys($courtes, false, true) as $refusee) {
+        expect($servis[$refusee])->toBe([]);
+        unset($servis[$refusee], $attendus[$refusee]);
+    }
     expect(count($attendus['par défaut']))->toBe(261)->and(array_map(fn (array $j): array => array_keys($j), $servis) === array_map(fn (array $j): array => array_keys($j), $attendus))->toBeTrue();
 })->with('passages planifiés');
 
@@ -486,6 +500,105 @@ it('une recette publiée dans la journée ne donne pas un second passage ; un re
     DB::table('collecte_recettes')->insert(['id' => (string) Str::uuid(), 'version' => 2, 'empreinte' => str_repeat('b', 64)] + $v1);
     expect($lancer())->toBe(0);
 });
+
+/** Joue la tâche `$nom` une fois à cette heure de Paris ; rend le nombre de lectures de la liste du site. */
+function rpDepart(string $nom, string $ws, string $heure): int
+{
+    Carbon::setTestNow(Carbon::parse($heure, 'Europe/Paris'));
+    rpFauxSite([1, 2]);
+    WorkspaceContext::clear();
+    rpTache($nom)->run(app());
+    WorkspaceContext::set($ws);
+
+    return rpLectures('/liste?p=1');
+}
+
+it('site déjà en lecture à l\'heure du départ : la clé est rendue, l\'heure suivante sert le site, une seule fois', function (string $nom, string $interrupteur) {
+    [$ws, $site] = rpSite();
+    rpFauxSite([1, 2]);
+    rpPasser($ws, $site); // le re-passage ne vise que les sites déjà collectés
+    config([$interrupteur => true]);
+
+    expect(LecturesDuJour::sous($site, fn (): int => rpDepart($nom, $ws, '2026-12-16 10:00')))->toBe(0);
+    $p = DB::table('collecte_passages')->where('site_id', $site)->where('declencheur', 'planifie')->sole(); // la ligne reste, tracée
+    expect($p->issue)->toBe('arrete_manuel')->and($p->motif_arret)->toBe('lecture_en_cours')->and($p->dedup_key)->toBeNull()->and($p->fin_le)->not->toBeNull()
+        ->and(DB::table('collecte_passages')->where('site_id', $site)->whereIn('issue', ['en_cours', 'pause'])->count())->toBe(0) // rien d'ouvert : lancement manuel possible
+        ->and(rpDepart($nom, $ws, '2026-12-16 11:00'))->toBe(1)
+        ->and(rpDepart($nom, $ws, '2026-12-16 12:00'))->toBe(0)
+        ->and(rpDepart($nom, $ws, '2026-12-17 10:00'))->toBe($nom === 'collecte-sites-passages' ? 1 : 0);
+})->with('passages planifiés');
+
+it('site déjà en lecture : un passage lancé à l\'écran, repris ou non planifié, garde « pause »', function () {
+    [$ws, $site] = rpSite();
+    rpFauxSite([1, 2]);
+    $p = LecturesDuJour::sous($site, fn (): stdClass => rpPasser($ws, $site));
+    expect($p->issue)->toBe('pause')->and($p->motif_arret)->toBe('lecture_en_cours');
+
+    DB::table('collecte_passages')->where('id', $p->id)->update(['issue' => 'en_cours', 'declencheur' => 'planifie', 'dedup_key' => 'passage:essai:20261216', 'fin_le' => null]);
+    LecturesDuJour::sous($site, fn () => (new PassageRecetteJob($site, $p->id))->pourEspace($ws)->handle());
+    WorkspaceContext::set($ws);
+    $repris = DB::table('collecte_passages')->where('id', $p->id)->sole();
+    expect($repris->issue)->toBe('pause')->and($repris->dedup_key)->toBe('passage:essai:20261216');
+});
+
+it('re-passage en retard dans la file : la semaine est revérifiée au moment de lire, pas seulement le jour', function () {
+    [$ws, $site] = rpSite();
+    rpFauxSite([1, 2]);
+    rpPasser($ws, $site);
+    config(['collecte.repassage_planifie' => true]);
+    Queue::fake();
+    rpDepart('collecte-sites-repassage', $ws, '2027-01-04 10:00'); // lundi : file arrêtée, deux départs en attente
+    rpDepart('collecte-sites-repassage', $ws, '2027-01-04 11:00');
+    $jobs = Queue::pushed(PassageRecetteJob::class)->map(fn (PassageRecetteJob $j): PassageRecetteJob => unserialize(serialize($j)));
+    expect($jobs)->toHaveCount(2);
+
+    $jouer = function (PassageRecetteJob $j, string $heure) use ($ws): int {
+        Carbon::setTestNow(Carbon::parse($heure, 'Europe/Paris'));
+        rpFauxSite([1, 2]);
+        $j->handle();
+        WorkspaceContext::set($ws);
+
+        return rpLectures('/liste?p=1');
+    };
+    expect($jouer($jobs[0], '2027-01-04 18:00'))->toBe(1)
+        ->and($jouer($jobs[1], '2027-01-05 09:00'))->toBe(0)
+        ->and($jouer((new PassageRecetteJob($site))->pourEspace($ws), '2027-01-05 10:00'))->toBe(1) // le passage quotidien, lui, reste au jour
+        ->and($jouer($jobs[1], '2027-01-11 09:00'))->toBe(1); // nouvelle semaine
+});
+
+it('plafond du jour : compté sur le jour de Paris, comme la clé, sans jamais le dépasser', function () {
+    [$ws, $site] = rpSite();
+    $passage = fn (string $debut, int $n) => DB::table('collecte_passages')->insert(['id' => (string) Str::uuid(), 'workspace_id' => $ws, 'systeme' => 'sites', 'site_id' => $site, 'mode' => 'reel', 'declencheur' => 'ecran',
+        'debut_le' => Carbon::parse($debut, 'Europe/Paris')->toIso8601String(), 'fin_le' => Carbon::parse($debut, 'Europe/Paris')->toIso8601String(), 'issue' => 'reussi', 'compteurs' => json_encode(['requetes' => $n])]);
+    $passage('2027-01-03 23:59', 100); // la veille à Paris
+    $passage('2027-01-04 00:10', 7); // encore la veille en UTC
+    Carbon::setTestNow(Carbon::parse('2027-01-03 23:50', 'Europe/Paris'));
+    LecturesDuJour::compter($site, 50);
+    Carbon::setTestNow(Carbon::parse('2027-01-04 00:20', 'Europe/Paris'));
+    LecturesDuJour::compter($site, 2);
+
+    expect(LecturesDuJour::faits($ws, $site))->toBe(9);
+    Carbon::setTestNow(Carbon::parse('2027-01-04 05:00', 'Europe/Paris')); // après minuit UTC : même jour, même compte
+    expect(LecturesDuJour::faits($ws, $site))->toBe(9);
+
+    DB::table('collecte_sites')->where('id', $site)->update(['plage_horaire' => '00:00-06:00', 'plafond_jour' => 9]);
+    rpFauxSite([1, 2]);
+    expect(rpPasser($ws, $site)->issue)->toBe('arrete_plafond_jour')->and(rpLectures('/liste?p=1'))->toBe(0);
+});
+
+it('plage déjà enregistrée sans heure pile : jamais servie, avertissement au journal une fois par jour', function (string $nom, string $interrupteur) {
+    [$ws, $site] = rpSite();
+    rpFauxSite([1, 2]);
+    rpPasser($ws, $site);
+    DB::table('collecte_sites')->where('id', $site)->update(['plage_horaire' => '09:15-09:45']);
+    config([$interrupteur => true]);
+    Log::spy();
+
+    foreach (['2026-12-16 09:00', '2026-12-16 10:00', '2026-12-17 10:00'] as $heure) {
+        expect(rpDepart($nom, $ws, $heure))->toBe(0);
+    }
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $m, array $c): bool => str_contains($m, 'aucune heure pile') && $c === ['site_id' => $site, 'plage_horaire' => '09:15-09:45'])->twice();
+})->with('passages planifiés');
 
 it('deux lancements concurrents, en processus réels sous le rôle applicatif : un seul passage', function () {
     $proprio = DB::connection('pgsql_owner'); // hors de la transaction du test : les processus doivent voir les données

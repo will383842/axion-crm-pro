@@ -667,7 +667,7 @@ Schedule::call(static function (): void {
     foreach (DB::table('workspaces')->pluck('id') as $espace) {
         WorkspaceContext::run((string) $espace, static function () use ($espace): void {
             foreach (PassageRecetteJob::aServir((string) $espace, true) as $site) {
-                dispatch((new PassageRecetteJob($site))->pourEspace((string) $espace));
+                dispatch((new PassageRecetteJob($site))->commeRepassage()->pourEspace((string) $espace));
             }
         });
     }

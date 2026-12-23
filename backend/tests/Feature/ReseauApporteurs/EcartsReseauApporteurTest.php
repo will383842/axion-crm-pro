@@ -9,12 +9,14 @@ use App\Crm\Ingest\EcartsReseauApporteur;
 use App\Providers\CanalPartnersServiceProvider;
 use App\Services\Audit\AuditHashChain;
 use App\Socle\Alertes\AlerteMail;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -154,6 +156,14 @@ test('V2-32 le CRM et le site finissent d’accord : aucun écart et la synchro 
     expect(ecEcarts())->toHaveCount(0)->and(DB::table('reseau_apporteurs')->value('statut'))->toBe('termine');
 });
 
+test('V2-32 fiche modifiée dans le CRM mais jamais synchronisée : le message s’applique, aucun écart', function () {
+    ecSynchro()->assertOk();
+    DB::table('reseau_apporteurs')->update(['statut' => 'suspendu', 'derniere_synchro_le' => null, 'modifie_le' => now()->addMinute()]);
+
+    ecSynchro(['statut' => 'termine', 'emis_le' => '2026-12-11T10:00:00Z'])->assertJson(['resultat' => 'mis_a_jour']);
+    expect(ecEcarts())->toHaveCount(0)->and(DB::table('reseau_apporteurs')->value('statut'))->toBe('termine');
+});
+
 test('V2-32 version plus ancienne : un écart par champ différent, aucun si le contenu est égal', function () {
     ecSynchro()->assertOk();
 
@@ -226,6 +236,14 @@ test('V2-32 opposition générale déjà posée : l’inscription d’un apporte
     expect(ecEcarts())->toHaveCount(1);
 });
 
+test('V2-32 un message qui porte lui-même l’opposition ne contredit rien : aucun écart', function () {
+    $sujet = 'site:apporteur:' . Str::uuid();
+    ecSite('opt_out', $sujet, ['payload' => ['scope' => 'reseau']])->assertOk();
+
+    ecSite('newsletter_optin', $sujet, ['schema_version' => 2, 'opposition' => ['actif' => true, 'date' => '2026-12-10T10:00:00Z']])->assertOk();
+    expect(ecEcarts())->toHaveCount(0);
+});
+
 test('V2-32 une inscription hors réseau n’est pas un écart, même si l’opposition réseau existe', function () {
     DB::table('opt_out')->insert(['email_hash' => hash('sha256', EC_ADRESSE), 'scope' => 'reseau', 'source' => 'test', 'created_at' => now()]);
 
@@ -239,6 +257,7 @@ test('V2-32 une alerte par jour, groupée ; les écarts suivants partent le lend
     ecPoserEcarts($ws, 3);
     Artisan::call('reseau:alerter-ecarts');
     ecPoserEcarts($ws, 2, 'ref-suite');
+    Cache::flush(); // sans le regroupement de 15 minutes du socle, seule la borne du jour retient la seconde alerte
     Artisan::call('reseau:alerter-ecarts');
     Mail::assertSent(AlerteMail::class, 1);
     expect(ecCorpsDuCourriel())->toContain('apporteurs du réseau : 3.');
@@ -304,15 +323,27 @@ test('V2-32 alerte en panne : la réception répond, l’écart reste et repart 
 });
 
 test('V2-32 journal en panne : la réception garde sa réponse et sa transaction', function () {
-    ecSynchro()->assertOk();
-    $this->mock(AuditHashChain::class)->shouldReceive('record')->andReturnUsing(
-        // Vraie erreur SQL, pour notre ligne seulement (le journal générique des requêtes passe aussi par ce service).
-        fn (array $ligne): int => $ligne['method'] === 'reseau.ecart_synchro' ? count(DB::select('SELECT 1 / 0')) : 1,
-    );
+    // Le simulacre est posé AVANT la première requête : Laravel garde l'instance du contrôleur sur la route.
+    $essais = 0;
+    $this->mock(AuditHashChain::class)->shouldReceive('record')->andReturnUsing(function (array $ligne) use (&$essais): int {
+        if ($ligne['method'] !== EcartsReseauApporteur::EVENEMENT) {
+            return 1; // le journal générique des requêtes passe aussi par ce service
+        }
+        $essais++;
+
+        return count(DB::select("SELECT 'zz-valeur-liee'::int")); // vraie erreur SQL, dont le message recopie une valeur
+    });
+    $journal = Log::spy();
+    ecSynchro()->assertOk()->assertJson(['resultat' => 'cree']);
+    expect($essais)->toBe(0);
 
     ecSynchro(['statut' => 'en_attente', 'emis_le' => '2026-12-09T10:00:00Z'], 'ec-cle-panne-0001')->assertOk()->assertJson(['resultat' => 'ignore']);
 
-    expect(DB::table('partners_idempotence')->where('cle_idempotence', 'ec-cle-panne-0001')->count())->toBe(1);
+    expect($essais)->toBe(1)->and(ecEcarts())->toHaveCount(0)
+        ->and(DB::table('partners_idempotence')->where('cle_idempotence', 'ec-cle-panne-0001')->count())->toBe(1);
+    // L'erreur est signalée par sa classe seule, jamais par son message.
+    $journal->shouldHaveReceived('error')->once()->withArgs(fn (string $message, array $contexte): bool => str_contains($message, 'écart non noté')
+        && $contexte === ['type' => 'version_ancienne', 'champ' => 'statut', 'exception' => QueryException::class]);
 });
 
 test('V2-32 cloisonnement : les écarts d’un autre espace ne sont ni comptés ni pris pour des doublons', function () {

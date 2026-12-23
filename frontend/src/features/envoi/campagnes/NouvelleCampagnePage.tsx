@@ -45,7 +45,8 @@ export function NouvelleCampagnePage() {
     />
   );
 
-  if (cibles.isError || brouillon.isError) {
+  // Une relecture en panne ne ferme pas l'assistant ouvert : sa saisie serait perdue.
+  if ((cibles.isError && cibles.data === undefined) || (brouillon.isError && brouillon.data === undefined)) {
     return (
       <div>
         {entete}

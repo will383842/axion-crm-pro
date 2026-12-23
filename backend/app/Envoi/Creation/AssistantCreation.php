@@ -27,8 +27,10 @@ final class AssistantCreation
 {
     public const ETAPES_MAX = 5;
 
-    /** Clés lues par chaque étape ; les autres sont ignorées. */
-    private const CLES = [1 => ['nom', 'cible', 'reseau'], 2 => ['sequence', 'repli'], 3 => ['boites', 'plafond_jour'], 4 => ['depart_immediat', 'debut_le', 'jours', 'heures'], 5 => []];
+    /** Clés de chaque étape, telles que l'écran les envoie ; toute autre est REFUSÉE : l'ignorer perdrait une saisie sans le dire. */
+    private const CLES = [1 => ['nom', 'cible', 'reseau'], 2 => ['sequence', 'repli'], 3 => [...self::CLES_DEPART, 'boites', 'plafond_jour'], 4 => [], 5 => []];
+
+    private const CLES_DEPART = ['depart_immediat', 'debut_le', 'jours', 'heures'];
 
     /** V2-36e — publics qui passent par le flux « reseau » ; le brouillon les garde, sans cible de prospection. */
     private const PUBLICS_RESEAU = ['apporteurs' => 'Apporteurs du réseau', 'tout_le_monde' => 'Tout le monde'];
@@ -106,6 +108,10 @@ final class AssistantCreation
         if (in_array($corps['nom'] ?? null, [null, ''], true)) {
             unset($corps['nom']);
         }
+        $etrangeres = array_diff(array_keys($corps), self::CLES[$etape]);
+        if ($etrangeres !== []) {
+            throw ErreurCreation::invalide('validation', 'Réglage inconnu à l\'étape ' . $etape . ' : ' . mb_substr(implode(', ', $etrangeres), 0, 200) . '. Rien n\'a été enregistré.');
+        }
         foreach (self::CLES[$etape] as $cle) {
             if (array_key_exists($cle, $corps)) {
                 $contenu[$cle] = $corps[$cle];
@@ -138,8 +144,13 @@ final class AssistantCreation
                     }
                 }
             }
-        } elseif ($etape === 2 && array_key_exists('sequence', $corps)) {
-            $changes['nb_etapes'] = $this->sequence($corps['sequence']);
+        } elseif ($etape === 2) {
+            if (array_key_exists('sequence', $corps)) {
+                $changes['nb_etapes'] = $this->sequence($corps['sequence']);
+            }
+            if (array_key_exists('repli', $corps)) {
+                $contenu['repli'] = $this->repli($corps['repli']);
+            }
         } elseif ($etape === 3) {
             if (array_key_exists('boites', $corps)) {
                 $changes['boites'] = array_values((array) $corps['boites']);
@@ -149,12 +160,18 @@ final class AssistantCreation
             if (array_key_exists('plafond_jour', $corps) && (! is_int($corps['plafond_jour']) || $corps['plafond_jour'] < 1 || $corps['plafond_jour'] > $dur)) {
                 throw ErreurCreation::invalide('validation', 'Le plafond par jour est un entier de 1 à ' . $dur . '.');
             }
-        } elseif ($etape === 4) {
             $this->programmation($corps);
+            // Valeur effacée à l'écran (null), ou départ immédiat : la date d'avant ne reste pas, la préparation la suivrait.
+            foreach (self::CLES_DEPART as $cle) {
+                if (($contenu[$cle] ?? null) === null || ($cle === 'debut_le' && ($contenu['depart_immediat'] ?? false) === true)) {
+                    unset($contenu[$cle]);
+                }
+            }
         }
         $saisie['contenu'] = $contenu;
         $saisie['etapes_faites'] = array_values(array_unique([...($saisie['etapes_faites'] ?? []), $etape]));
         sort($saisie['etapes_faites']);
+        $saisie['etape_courante'] = $etape;
         $changes['saisie'] = $saisie;
         try {
             $nouvelle = $this->depot->modifier($ws, $id, $version, $changes);
@@ -183,6 +200,9 @@ final class AssistantCreation
         } else {
             unset($contenu['reseau']);
         }
+        if (isset($contenu['repli'])) {
+            $contenu['repli'] = (object) $contenu['repli'];
+        }
         $contenu['cible'] = $this->cibleAffichee($c, $contenu);
         if ($contenu['cible'] === null) {
             unset($contenu['cible']);
@@ -193,7 +213,8 @@ final class AssistantCreation
 
         return [
             'id' => $c->id, 'nom' => $c->nom, 'version' => (int) $c->version, 'statut' => $c->statut,
-            'etape_courante' => min(self::ETAPES_MAX, ($fait === [] ? 0 : max($fait)) + 1), 'etapes_faites' => $fait,
+            // Brouillon : la dernière étape enregistrée, on rouvre là où l'on était (l'enregistrement est automatique, il ne vaut pas « Continuer »).
+            'etape_courante' => ($c->statut === 'brouillon' ? $saisie['etape_courante'] ?? null : null) ?? min(self::ETAPES_MAX, ($fait === [] ? 0 : max($fait)) + 1), 'etapes_faites' => $fait,
             'contenu' => (object) $contenu,
             'mis_a_jour_le' => Carbon::parse($c->maj_le)->toIso8601String(),
             'campagne_id' => $valide ? $c->id : null,
@@ -246,6 +267,9 @@ final class AssistantCreation
             || ! is_string($texte) || mb_strlen($texte) > 20000) {
             throw $refus();
         }
+
+        // Borne vide : le cadre l'a changée en null, le contrat et l'écran attendent un texte.
+        $periode = $periode === null ? null : array_map(static fn (mixed $v): mixed => $v ?? '', $periode);
 
         return ['public' => $public, 'criteres' => $criteres, 'periode' => $periode, 'texte' => $texte];
     }
@@ -325,6 +349,21 @@ final class AssistantCreation
         }
 
         return count($sequence);
+    }
+
+    /**
+     * Valeurs de repli par champ. Une valeur vide arrive à null : elle est gardée vide, comme saisie.
+     *
+     * @return array<string, string>
+     */
+    private function repli(mixed $repli): array
+    {
+        $repli = is_array($repli) ? array_map(static fn (mixed $v): mixed => $v ?? '', $repli) : null;
+        if ($repli === null || array_filter($repli, static fn (mixed $v): bool => ! is_string($v)) !== []) {
+            throw ErreurCreation::invalide('validation', 'Chaque valeur de repli est un texte.');
+        }
+
+        return $repli;
     }
 
     /** @param array<string, mixed> $c */
@@ -645,7 +684,7 @@ final class AssistantCreation
     }
 
     /**
-     * Les 7 contrôles. Un contrôle non évalué ici est « attention », jamais « ok » : le constat peut freiner, jamais libérer.
+     * Les 7 contrôles (et, s'il y a lieu, départ et filtre d'origine). Un contrôle non évalué ici est « attention », jamais « ok » : le constat peut freiner, jamais libérer.
      *
      * @return array{controles: list<array<string, string|null>>, bloquants: int}
      */
@@ -698,6 +737,10 @@ final class AssistantCreation
             ),
         ];
 
+        // Programmée sans date : la préparation partirait aussitôt, alors que l'écran n'affiche aucun départ.
+        if (($contenu['depart_immediat'] ?? null) === false && ! isset($contenu['debut_le'])) {
+            $liste[] = $c7('depart_a_choisir', 'Jour de départ', 'bloquant', 'Choisissez le jour de départ, ou « Dès la validation ».');
+        }
         array_push($liste, ...$this->controlesFiltreOrigine($ws, $c, $c7));
 
         return ['controles' => $liste, 'bloquants' => count(array_filter($liste, static fn (array $x): bool => $x['etat'] === 'bloquant'))];

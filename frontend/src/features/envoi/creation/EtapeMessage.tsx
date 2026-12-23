@@ -24,8 +24,10 @@ export function EtapeMessage({
   saisie: Saisie;
   /** Brouillon déjà enregistré : les champs sont alors comptés sur les vrais destinataires de la cible. */
   brouillonId: string | null;
-  modifier: (patch: Partial<Saisie>) => void;
-  suite: () => Promise<void>;
+  /** `proposee` : valeur mise par l'écran, pas saisie par la personne. */
+  modifier: (patch: Partial<Saisie>, proposee?: boolean) => void;
+  /** Enregistre puis passe à la suite ; un refus est dit par l'assistant. */
+  suite: () => void;
   retour: () => void;
   /** Enregistre le brouillon (au besoin) et rend son identifiant. */
   assurerBrouillon: () => Promise<string>;
@@ -34,7 +36,7 @@ export function EtapeMessage({
   const capacites = capacitesDe(useContexte().data);
   // Les capacités rejoignent la saisie : le contenu enregistré en dépend (jamais d'`objet_b` refusé).
   useEffect(() => {
-    if (capacites.ab !== saisie.capacites.ab || capacites.boites !== saisie.capacites.boites || capacites.plafond !== saisie.capacites.plafond) modifier({ capacites });
+    if (capacites.ab !== saisie.capacites.ab || capacites.boites !== saisie.capacites.boites || capacites.plafond !== saisie.capacites.plafond) modifier({ capacites }, true);
   }, [capacites.ab, capacites.boites, capacites.plafond]); // eslint-disable-line react-hooks/exhaustive-deps
   const liste = messages.data?.data ?? [];
   const connu = (id: string) => liste.some((m) => m.id === id);
@@ -52,7 +54,7 @@ export function EtapeMessage({
   const neuve = saisie.sequence.some((l) => l.message_id === MESSAGE_A_CHOISIR);
   useEffect(() => {
     if (!neuve || messageRelance === undefined) return;
-    modifier({ sequence: saisie.sequence.map((l) => (l.message_id === MESSAGE_A_CHOISIR ? { ...l, message_id: messageRelance.id } : l)) });
+    modifier({ sequence: saisie.sequence.map((l) => (l.message_id === MESSAGE_A_CHOISIR ? { ...l, message_id: messageRelance.id } : l)) }, true);
   }, [neuve, messageRelance?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const premier = liste.find((m) => m.id === saisie.sequence[0]?.message_id);
   const objetA = versionUtilisee(premier)?.objet ?? '';
@@ -66,7 +68,7 @@ export function EtapeMessage({
     modifier({ ab: actif, ...(actif && saisie.objetB.trim() === '' ? { objetB: propose } : {}) });
   };
 
-  const continuer = async () => {
+  const continuer = () => {
     setErreur(null);
     const bloques = (champs.data?.champs ?? []).filter((c) => c.bloquant);
     if (bloques.length > 0) {
@@ -82,11 +84,7 @@ export function EtapeMessage({
       setErreur('Écrivez la version B de l’objet, ou désactivez le test A/B.');
       return;
     }
-    try {
-      await suite();
-    } catch (e) {
-      setErreur(messageErreur(e, 'Le brouillon n’a pas pu être enregistré. Réessayez dans un instant.'));
-    }
+    suite();
   };
 
   const envoyerTest = async () => {
@@ -252,7 +250,7 @@ export function EtapeMessage({
       {retourTest ? <p role="status" className="mt-4 text-sm text-slate-700">{retourTest}</p> : null}
 
       <div className="mt-6 flex flex-wrap gap-2">
-        <Button variant="primary" onClick={() => { void continuer(); }}>Continuer : quand</Button>
+        <Button variant="primary" onClick={continuer}>Continuer : quand</Button>
         <Button variant="secondary" iconLeft={<Send className="h-4 w-4" aria-hidden />} onClick={() => { setTestOuvert(true); }}>M’envoyer un test</Button>
         <Button variant="ghost" onClick={retour}>Retour</Button>
       </div>

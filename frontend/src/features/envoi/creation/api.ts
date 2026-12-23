@@ -228,8 +228,12 @@ export async function creerBrouillon(nom: string): Promise<Brouillon> {
 }
 
 /** `If-Match` : la version lue (verrou optimiste du serveur : 428 sans, 409 périmée). */
-export async function enregistrerEtape(id: string, etape: number, contenu: ContenuEtape, version: number): Promise<Brouillon> {
-  return (await api.put<Brouillon>(`/envoi/brouillons/${id}/etapes/${etape}`, contenu, { headers: { 'If-Match': String(version) } })).data;
+export async function enregistrerEtape(id: string, etape: number, contenu: ContenuEtape, version: number, fermeture = false): Promise<Brouillon> {
+  return (await api.put<Brouillon>(`/envoi/brouillons/${id}/etapes/${etape}`, contenu, {
+    headers: { 'If-Match': String(version) },
+    // Page qui se ferme : `keepalive` laisse la requête aller au bout, un XHR serait coupé.
+    ...(fermeture ? { adapter: 'fetch' as const, fetchOptions: { keepalive: true } } : {}),
+  })).data;
 }
 
 /** Le brouillon a été modifié ailleurs (409 de version) : réessayer échouera toujours, il faut le relire. Les autres 409 (campagne figée…) gardent leur motif. */
@@ -246,8 +250,9 @@ export async function envoyerTestCampagne(id: string, etape: number): Promise<st
   return r.data.message ?? 'Test envoyé à vos adresses de test.';
 }
 
-export async function demanderCode(id: string): Promise<{ envoye_a: string; expire_le: string }> {
-  return (await api.post<{ envoye_a: string; expire_le: string }>(`/envoi/brouillons/${id}/validation/code`)).data;
+/** `If-Match` : on ne demande jamais un code pour un contenu qu'on n'a pas vu. */
+export async function demanderCode(id: string, version: number): Promise<{ envoye_a: string; expire_le: string }> {
+  return (await api.post<{ envoye_a: string; expire_le: string }>(`/envoi/brouillons/${id}/validation/code`, undefined, { headers: { 'If-Match': String(version) } })).data;
 }
 
 export async function validerCampagne(id: string, code: string): Promise<{ campagne: { id: string; nom: string }; annulable_jusqua: string }> {

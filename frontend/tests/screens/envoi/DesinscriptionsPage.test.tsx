@@ -54,6 +54,16 @@ describe('Désinscriptions (DM2-CNF)', () => {
     expect(within(rangee).getByText('Téléphone')).toBeVisible();
   });
 
+  it('démo : un numéro opposé figure au registre, masqué', async () => {
+    const user = userEvent.setup();
+    await ouvrir();
+    const numero = demoDb.opposition.tous().find((o) => o.portee === 'telephone')!;
+    expect(numero.valeur).toMatch(/\*{3}/);
+    await user.type(await screen.findByLabelText('Rechercher dans le registre'), 'fiche');
+    const rangee = (await screen.findByText(numero.valeur)).closest('tr')!;
+    expect(within(rangee).getByText('Téléphone')).toBeVisible();
+  });
+
   it('« Puis-je écrire à… ? » répond « non » avec le motif pour une adresse opposée', async () => {
     const user = userEvent.setup();
     await ouvrir();

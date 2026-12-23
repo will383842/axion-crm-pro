@@ -260,6 +260,8 @@ const NR17_RETOUR_INERTE_VOULU = [
  * l'aller-retour-aller (base de test vide : le retour est alors réel).
  */
 const NR17_RETOUR_REFUSE_SI_DONNEES = [
+    // Filet modifié : pourquoi — V4-12 : nouvelle table reseau_apporteur_historique (ajout seul) ; le retour la retire si elle est vide, REFUSE dès qu'un événement existe (jamais de purge).
+    '2026_12_22_000820_reseau_apporteur_historique.php',
     '2026_12_13_000100_depenses_claude_jour.php',
     // Filet modifié : pourquoi — ENV-L5B : nouvelle table envoi_liens_forcages (trace des forçages, ajout seul) ; le retour retire la table vide, mais REFUSE dès qu'un forçage est tracé.
     '2026_12_22_000770_envoi_liens_forcages.php',

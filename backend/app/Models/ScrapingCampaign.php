@@ -87,8 +87,11 @@ class ScrapingCampaign extends Model
 
     public const ALLOWED_ZONE_TYPES = ['department', 'region', 'city'];
 
+    /** Date de départ dépassée de plus de 24 h : jamais démarrée d'elle-même, l'opérateur la reprend ou l'annule. */
+    public const PAUSE_DEPART_DEPASSE = 'depart_depasse';
+
     public const ALLOWED_PAUSED_REASONS = [
-        'quota_companies', 'quota_duration', 'manual', 'rate_limit',
+        'quota_companies', 'quota_duration', 'manual', 'rate_limit', self::PAUSE_DEPART_DEPASSE,
     ];
 
     // ------------------------------------------------------------------

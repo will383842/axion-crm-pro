@@ -201,6 +201,7 @@ export const PAUSED_REASON_LABEL: Record<string, string> = {
   quota_duration: 'Quota durée atteint',
   manual: 'Pause manuelle',
   rate_limit: 'Limite de taux dépassée',
+  depart_depasse: 'Date de départ dépassée de plus de 24 h : collecte non démarrée. « Reprendre » la lance, « Annuler » la clôt.',
 };
 
 export function statusToTone(s: CampaignStatus): 'success' | 'warning' | 'danger' | 'info' | 'pending' | 'running' | 'neutral' {

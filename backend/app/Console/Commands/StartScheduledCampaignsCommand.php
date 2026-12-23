@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\ParcourtLesEspaces;
 use App\Jobs\LaunchCampaignJob;
 use App\Models\ScrapingCampaign;
 use Illuminate\Console\Command;
@@ -9,6 +10,11 @@ use Illuminate\Support\Facades\Schema;
 
 class StartScheduledCampaignsCommand extends Command
 {
+    use ParcourtLesEspaces;
+
+    /** Au-delà, une collecte programmée n'est plus démarrée d'elle-même. */
+    private const RETARD_MAX_HEURES = 24;
+
     protected $signature = 'campaigns:start-scheduled';
 
     protected $description = 'Démarre les campagnes scheduled dont scheduled_at <= now() (cron * * * * *)';
@@ -21,10 +27,25 @@ class StartScheduledCampaignsCommand extends Command
             return self::SUCCESS;
         }
 
+        return $this->dansChaqueEspaceActif(fn (string $espace): int => $this->demarrer($espace));
+    }
+
+    private function demarrer(string $espace): int
+    {
+        // Une date dépassée depuis trop longtemps (planificateur arrêté, tâche restée aveugle) ne part jamais seule :
+        // la collecte se met en pause, avec son motif à l'écran. « Reprendre » la lance, « Annuler » la clôt.
+        $limite = now()->subHours(self::RETARD_MAX_HEURES);
+        $depassees = ScrapingCampaign::query()
+            ->where('workspace_id', $espace)
+            ->where('status', 'scheduled')
+            ->where('scheduled_at', '<', $limite)
+            ->update(['status' => 'paused', 'paused_at' => now(), 'paused_reason' => ScrapingCampaign::PAUSE_DEPART_DEPASSE]);
+
         $count = 0;
         ScrapingCampaign::query()
+            ->where('workspace_id', $espace)
             ->where('status', 'scheduled')
-            ->where('scheduled_at', '<=', now())
+            ->whereBetween('scheduled_at', [$limite, now()])
             ->chunkById(50, function ($campaigns) use (&$count) {
                 foreach ($campaigns as $campaign) {
                     $campaign->update([
@@ -37,7 +58,7 @@ class StartScheduledCampaignsCommand extends Command
                 }
             });
 
-        $this->info("Démarré {$count} campagne(s) scheduled.");
+        $this->info("Démarré {$count} campagne(s) scheduled ; {$depassees} en pause (date de départ dépassée).");
 
         return self::SUCCESS;
     }

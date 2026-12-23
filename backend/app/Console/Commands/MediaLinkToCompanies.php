@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\ParcourtLesEspaces;
 use App\Crm\Doublons\Rapprochement;
 use App\Crm\Presse\QualificationPresse;
 use Illuminate\Console\Command;
@@ -50,63 +51,82 @@ use Illuminate\Support\Facades\DB;
  */
 class MediaLinkToCompanies extends Command
 {
-    protected $signature = 'media:link-to-companies {--dry-run : Compte les rattachements sans écrire en base}';
+    use ParcourtLesEspaces;
+
+    protected $signature = 'media:link-to-companies {--dry-run : Compte les rattachements sans écrire en base}
+        {--limit=0 : Par espace, maximum de rattachements par SIREN, puis par nom, puis de paires déposées (0 = illimité)}';
 
     protected $description = 'Rattache les médias autonomes à leur entreprise éditrice (SIREN exact ou nom exact UNIQUE).';
 
     public function handle(): int
     {
-        $dryRun = (bool) $this->option('dry-run');
+        return $this->dansChaqueEspaceActif(fn (string $espace): int => $this->option('dry-run')
+            ? $this->reportDryRun($espace)
+            : $this->rattacher($espace));
+    }
 
-        if ($dryRun) {
-            return $this->reportDryRun();
-        }
+    private function rattacher(string $espace): int
+    {
+        $limite = max(0, (int) $this->option('limit')) ?: null; // LIMIT NULL = sans borne
 
         // (a) SIREN exact — match unique garanti par UNIQUE(workspace_id, siren).
         $bySiren = DB::affectingStatement(<<<'SQL'
             UPDATE media m
             SET company_id = c.id,
                 updated_at = now()
-            FROM companies c
-            WHERE m.company_id IS NULL
-              AND m.deleted_at IS NULL
-              AND m.siren IS NOT NULL
-              AND c.siren = m.siren
-              AND c.workspace_id = m.workspace_id
-              AND c.deleted_at IS NULL
-        SQL);
+            FROM (
+                SELECT m1.id AS media_id, c1.id
+                FROM media m1
+                JOIN companies c1 ON c1.siren = m1.siren AND c1.workspace_id = m1.workspace_id AND c1.deleted_at IS NULL
+                WHERE m1.workspace_id = ?
+                  AND m1.company_id IS NULL
+                  AND m1.deleted_at IS NULL
+                ORDER BY m1.id
+                LIMIT ?::bigint
+            ) c
+            WHERE m.id = c.media_id
+        SQL, [$espace, $limite]);
 
         // (b) Nom exact UNIQUE — groupé HAVING count(*)=1 (anti-ambiguïté), ensembliste.
         //     Le prefiltre `IN (noms des médias encore autonomes)` borne l'agrégat aux
         //     seuls noms réellement candidats (media est petit vs 4,3M companies).
+        //     Un média que son SIREN désigne (en attente si `--limit`) n'est jamais pris par son nom.
         $byName = DB::affectingStatement(<<<'SQL'
             UPDATE media m
-            SET company_id = u.company_id,
+            SET company_id = x.company_id,
                 updated_at = now()
             FROM (
-                SELECT c.workspace_id,
-                       c.denomination_normalized AS norm,
+              SELECT m1.id, u.company_id
+              FROM media m1
+              JOIN (
+                SELECT c.denomination_normalized AS norm,
                        min(c.id)                 AS company_id
                 FROM companies c
-                WHERE c.deleted_at IS NULL
+                WHERE c.workspace_id = ?
+                  AND c.deleted_at IS NULL
                   AND c.denomination_normalized IS NOT NULL
                   AND c.denomination_normalized <> ''
                   AND c.denomination_normalized IN (
                         SELECT normalize_name(COALESCE(NULLIF(m2.publisher, ''), m2.name))
                         FROM media m2
-                        WHERE m2.company_id IS NULL
+                        WHERE m2.workspace_id = ?
+                          AND m2.company_id IS NULL
                           AND m2.deleted_at IS NULL
                   )
-                GROUP BY c.workspace_id, c.denomination_normalized
+                GROUP BY c.denomination_normalized
                 HAVING count(*) = 1
-            ) u
-            WHERE m.company_id IS NULL
-              AND m.deleted_at IS NULL
-              AND m.workspace_id = u.workspace_id
-              AND normalize_name(COALESCE(NULLIF(m.publisher, ''), m.name)) = u.norm
-        SQL);
+              ) u ON normalize_name(COALESCE(NULLIF(m1.publisher, ''), m1.name)) = u.norm
+              WHERE m1.workspace_id = ?
+                AND m1.company_id IS NULL
+                AND m1.deleted_at IS NULL
+                AND NOT EXISTS (SELECT 1 FROM companies s WHERE s.siren = m1.siren AND s.workspace_id = m1.workspace_id AND s.deleted_at IS NULL)
+              ORDER BY m1.id
+              LIMIT ?::bigint
+            ) x
+            WHERE m.id = x.id
+        SQL, [$espace, $espace, $espace, $limite]);
 
-        [$deposees, $ambigues] = $this->deposerPairesTitreEditeur(false);
+        [$deposees, $ambigues] = $this->deposerPairesTitreEditeur($espace, false, $limite);
 
         $this->info("✓ Rattachement média→entreprise : {$bySiren} par SIREN exact, {$byName} par nom exact unique ; {$deposees} paire(s) titre ↔ éditeur déposée(s) dans « Doublons à vérifier » ({$ambigues} ambiguë(s), non déposée(s)).");
 
@@ -120,7 +140,7 @@ class MediaLinkToCompanies extends Command
      *
      * @return array{0: int, 1: int} paires déposées (ou à déposer, à blanc), ambiguës
      */
-    private function deposerPairesTitreEditeur(bool $aBlanc): array
+    private function deposerPairesTitreEditeur(string $espace, bool $aBlanc, ?int $limite = null): array
     {
         $paires = DB::select(
             "SELECT f.workspace_id, f.id AS provisoire, array_agg(DISTINCT c.id) AS editeurs
@@ -129,14 +149,18 @@ class MediaLinkToCompanies extends Command
                                AND f.foreign_id LIKE '" . QualificationPresse::PREFIXE_ANCRE_MEDIA . "%'
                JOIN companies c ON c.siren = m.siren AND c.workspace_id = m.workspace_id
                                AND c.deleted_at IS NULL AND c.id <> f.id
-              WHERE m.deleted_at IS NULL AND m.siren IS NOT NULL
+              WHERE m.workspace_id = ? AND m.deleted_at IS NULL AND m.siren IS NOT NULL
               GROUP BY f.workspace_id, f.id
               ORDER BY f.id",
+            [$espace],
         );
 
         $deposees = 0;
         $ambigues = 0;
         foreach ($paires as $p) {
+            if ($limite !== null && $deposees >= $limite) {
+                break;
+            }
             $editeurs = array_values(array_filter(array_map('intval', explode(',', trim((string) $p->editeurs, '{}')))));
             if (count($editeurs) !== 1) {
                 $ambigues++;
@@ -184,17 +208,19 @@ class MediaLinkToCompanies extends Command
      * Compte, sans écrire, les 4 catégories : SIREN / nom-unique / ambigus / sans match.
      * Reproduit la logique séquentielle réelle (SIREN d'abord, nom sur le reliquat).
      */
-    private function reportDryRun(): int
+    private function reportDryRun(string $espace): int
     {
-        $this->warn('DRY-RUN : aucune écriture en base.');
+        $this->warn("DRY-RUN : aucune écriture en base (espace {$espace}).");
 
         $total = (int) DB::table('media')
+            ->where('workspace_id', $espace)
             ->whereNull('company_id')
             ->whereNull('deleted_at')
             ->count();
 
         // (a) médias qui matcheraient par SIREN exact (unique par contrainte).
         $bySiren = (int) DB::table('media as m')
+            ->where('m.workspace_id', $espace)
             ->whereNull('m.company_id')
             ->whereNull('m.deleted_at')
             ->whereNotNull('m.siren')
@@ -215,7 +241,8 @@ class MediaLinkToCompanies extends Command
                 SELECT m.workspace_id,
                        normalize_name(COALESCE(NULLIF(m.publisher, ''), m.name)) AS norm
                 FROM media m
-                WHERE m.company_id IS NULL
+                WHERE m.workspace_id = ?
+                  AND m.company_id IS NULL
                   AND m.deleted_at IS NULL
                   AND NOT (
                       m.siren IS NOT NULL AND EXISTS (
@@ -229,7 +256,8 @@ class MediaLinkToCompanies extends Command
             grp AS (
                 SELECT c.workspace_id, c.denomination_normalized AS norm, count(*) AS n
                 FROM companies c
-                WHERE c.deleted_at IS NULL
+                WHERE c.workspace_id = ?
+                  AND c.deleted_at IS NULL
                   AND c.denomination_normalized <> ''
                   AND c.denomination_normalized IN (SELECT norm FROM cand WHERE norm <> '')
                 GROUP BY c.workspace_id, c.denomination_normalized
@@ -241,7 +269,7 @@ class MediaLinkToCompanies extends Command
             FROM cand
             LEFT JOIN grp g ON g.workspace_id = cand.workspace_id AND g.norm = cand.norm
             WHERE cand.norm <> ''
-        SQL);
+        SQL, [$espace, $espace]);
 
         $uniqueMatch = (int) ($row->unique_match ?? 0);
         $ambiguous = (int) ($row->ambiguous ?? 0);
@@ -252,7 +280,7 @@ class MediaLinkToCompanies extends Command
         $this->line("   • Nom exact UNIQUE     : {$uniqueMatch}  (seraient rattachés)");
         $this->line("   • Nom AMBIGU (>1)      : {$ambiguous}  (NON rattachés, garde-fou)");
         $this->line("   • Sans correspondance  : {$noMatch}");
-        [$aDeposer, $ambigues] = $this->deposerPairesTitreEditeur(true);
+        [$aDeposer, $ambigues] = $this->deposerPairesTitreEditeur($espace, true);
         $this->line("   • Paires titre ↔ éditeur à déposer dans « Doublons à vérifier » : {$aDeposer} ({$ambigues} ambiguë(s), non déposées)");
 
         return self::SUCCESS;

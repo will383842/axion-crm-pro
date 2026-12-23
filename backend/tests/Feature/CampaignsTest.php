@@ -262,6 +262,21 @@ test('resume — paused → running + monitor dispatched', function () {
     expect($c->fresh()->paused_reason)->toBeNull();
 });
 
+test('resume — une collecte jamais partie (date dépassée) est réellement lancée, avec ses plafonds', function () {
+    [$u, $w] = makeCampaignUser();
+    $c = ScrapingCampaign::create([
+        'workspace_id' => $w->id, 'created_by' => $u->id, 'name' => 'C', 'status' => 'paused', 'max_duration_minutes' => 30,
+        'sources' => ['insee'], 'zones' => [['type' => 'department', 'code' => '75']],
+        'scheduled_at' => now()->subDays(3), 'paused_at' => now(), 'paused_reason' => ScrapingCampaign::PAUSE_DEPART_DEPASSE,
+    ]);
+    Queue::fake();
+
+    $this->actingAs($u)->postJson("/api/v1/campaigns/{$c->id}/resume")->assertOk()->assertJsonPath('status', 'running');
+
+    Queue::assertPushed(LaunchCampaignJob::class, 1);
+    expect($c->fresh()->started_at)->not->toBeNull()->and($c->fresh()->shouldAutoPause())->toBeNull();
+});
+
 test('cancel — running → cancelled + runs cancelled', function () {
     [$u, $w] = makeCampaignUser();
     $c = ScrapingCampaign::create([

@@ -72,6 +72,7 @@ export const EVENEMENTS: Record<string, string> = {
   'collecte.github.lancement_echec': 'Collecte sur GitHub : lancement en échec',
   'envoi.confirmation.accordee': 'Envoi : geste sensible confirmé par un code',
   'envoi.confirmation.refusee': 'Envoi : geste sensible refusé, code non valide',
+  'envoi.liens.force': 'Envoi : lien signalé autorisé à la main pour une campagne',
   'company.tags_synced': 'Étiquettes synchronisées',
   'company.archived': 'Fiche archivée',
   'envoi.recherche': 'Recherche d’un envoi par adresse',

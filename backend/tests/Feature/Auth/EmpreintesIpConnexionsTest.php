@@ -78,7 +78,8 @@ test('au-delà de 12 mois l’empreinte passe à NULL ; la ligne et le reste du 
 });
 
 test('la durée vient de la configuration ; une durée invalide n’efface rien', function () {
-    expect(config('crm.journaux.empreinte_ip_mois'))->toBe(12);
+    // Convertie : l'environnement (`.env`) donne le texte '12', le défaut l'entier 12.
+    expect((int) config('crm.journaux.empreinte_ip_mois'))->toBe(12);
     $id = eicLigne($this->espace, now()->subMonths(4));
 
     foreach (['', 'abc', 0, -1] as $invalide) {

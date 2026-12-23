@@ -2,12 +2,15 @@
 
 namespace App\Crm\Outbound;
 
+use Closure;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use PDOException;
 use RuntimeException;
+use stdClass;
 use Throwable;
 
 /**
@@ -24,7 +27,9 @@ use Throwable;
  *  - le payload reste LOCAL et n'a jamais d'adresse : motif et canal seulement, plus `subject_ref` pour le réseau ;
  *  - portée `reseau` (V2-26) : un événement par apporteur connu de l'adresse ({@see ApporteursConnus}), et le changement
  *    d'abonnement `newsletter_reseau` avec lui (V2-30). Référence inconnue : l'opposition est mise en file quand même,
- *    l'émission attend la référence ({@see self::completerReseau()}). Une opposition GÉNÉRALE vaut aussi pour le réseau.
+ *    l'émission attend la référence ({@see self::completerReseau()}) ;
+ *  - une opposition GÉNÉRALE vaut aussi pour le réseau ({@see self::etendreAuReseau()}). C'est le GESTE en cours qui le dit, jamais
+ *    la première ligne `opt_out` : elle peut venir d'une prospection, d'une campagne ou du site, et `opt_out` ne la double pas.
  *
  * Ne pas appeler depuis le code d'ingestion venu du site (`app/Crm/Ingest/`, `SiteGdprService`) : une
  * garde de structure le vérifie.
@@ -62,6 +67,9 @@ final class OppositionSortante
     /** Oppositions à TOUTE communication, lettre du réseau comprise. Un lien de prospection ou une plainte n'en est pas une. */
     public const SOURCES_GENERALES = ['gdpr_art21_console', 'gdpr_erasure', 'registre_manuel'];
 
+    /** Gestes généraux => source de la ligne `reseau` qu'ils posent. */
+    private const GESTES_GENERAUX = ['rgpd_art21' => 'gdpr_art21_console', 'rgpd_art17' => 'gdpr_erasure', 'registre_manuel' => 'registre_manuel'];
+
     /** Une source est-elle née au CRM (liste blanche) ? */
     public static function sourceEstCrm(?string $source): bool
     {
@@ -78,9 +86,10 @@ final class OppositionSortante
     /**
      * Met en file `consent_optout` pour (empreinte, portée). LÈVE en cas d'erreur.
      *
+     * @param  bool  $reprendreAbandonnes  portée `reseau` : reprendre aussi un événement abandonné (`gave_up`)
      * @return ?string l'`event_id`, ou null si rien ne part (origine site, source inconnue, déjà signalé)
      */
-    public function signaler(string $empreinte, string $portee, string $motif, string $canal): ?string
+    public function signaler(string $empreinte, string $portee, string $motif, string $canal, bool $reprendreAbandonnes = true): ?string
     {
         if (preg_match('/^[0-9a-f]{64}$/', $empreinte) !== 1) {
             throw new InvalidArgumentException('Empreinte invalide : 64 caractères hexadécimaux minuscules attendus.');
@@ -92,28 +101,23 @@ final class OppositionSortante
             throw new InvalidArgumentException('Motif inconnu.');
         }
 
-        return DB::transaction(function () use ($empreinte, $portee, $motif, $canal): ?string {
-            // Ferme la course « deux gestes lisent rien puis insèrent deux fois » : le verrou de ligne du
-            // recorder ne couvre pas le cas où aucune ligne n'existe encore.
-            DB::select(
-                'select pg_advisory_xact_lock(hashtextextended(?, 0))',
-                ['crm_outbound|consent_optout|' . $portee . '|' . $empreinte],
-            );
+        return DB::transaction(function () use ($empreinte, $portee, $motif, $canal, $reprendreAbandonnes): ?string {
+            self::verrouiller($empreinte, $portee);
 
             $source = self::source($empreinte, $portee);
-            if ($source === null && $portee === 'reseau') {
-                $generale = self::source($empreinte, 'business');
-                $source = in_array($generale, self::SOURCES_GENERALES, true) ? $generale : null;
+            if ($portee === 'business') {
+                // AVANT l'anti-boucle : l'origine de la ligne `business` ne dit rien du réseau. Un échec ici ne retient pas `business`.
+                $generale = self::GESTES_GENERAUX[$motif] ?? ($motif !== 'rattrapage' && in_array($source, self::SOURCES_GENERALES, true) ? $source : null);
+                if ($generale !== null) {
+                    $this->sansBloquer($empreinte, 'reseau', $motif, fn (): ?string => $this->etendreAuReseau($empreinte, $generale, $motif, $canal));
+                }
             }
 
             if (! self::sourceEstCrm($source)) {
                 return null; // anti-boucle : absente ou venue du site
             }
             if ($portee === 'reseau') {
-                return $this->emettreReseau($empreinte, $motif, $canal);
-            }
-            if ($portee === 'business' && in_array($source, self::SOURCES_GENERALES, true) && ApporteursConnus::references($empreinte) !== []) {
-                $this->signalerSansBloquer($empreinte, 'reseau', $motif, $canal); // un échec ici ne retient pas la portée business
+                return $this->emettreReseau($empreinte, $motif, $canal, $reprendreAbandonnes);
             }
 
             $dejaSignale = DB::table('crm_outbound_events')
@@ -144,21 +148,90 @@ final class OppositionSortante
         return is_string($source) ? $source : null;
     }
 
-    /** Un événement par apporteur de cette adresse, sauf ceux déjà signalés. @return ?string le premier `event_id` créé */
-    private function emettreReseau(string $empreinte, string $motif, string $canal): ?string
+    /** Ferme la course « deux gestes lisent rien puis insèrent deux fois » : le verrou de ligne du recorder ne couvre pas une ligne absente. */
+    private static function verrouiller(string $empreinte, string $portee): void
     {
+        DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['crm_outbound|consent_optout|' . $portee . '|' . $empreinte]);
+    }
+
+    /**
+     * Une opposition générale ferme aussi la lettre du réseau : pose la ligne `reseau` si elle manque, puis signale. Rien pour une adresse
+     * qui n'est celle d'aucun apporteur connu (le rattrapage y revient), ni si la ligne `reseau` vient du site (anti-boucle).
+     */
+    public function etendreAuReseau(string $empreinte, string $sourceGenerale, string $motif, string $canal, bool $reprendreAbandonnes = true): ?string
+    {
+        if (ApporteursConnus::references($empreinte) === []) {
+            return null;
+        }
+
+        return DB::transaction(function () use ($empreinte, $sourceGenerale, $motif, $canal, $reprendreAbandonnes): ?string {
+            self::verrouiller($empreinte, 'reseau');
+            $source = self::source($empreinte, 'reseau');
+            if ($source === null) {
+                DB::table('opt_out')->insert(['email' => null, 'email_hash' => $empreinte, 'scope' => 'reseau', 'source' => $sourceGenerale, 'created_at' => now()]);
+                $source = $sourceGenerale;
+            }
+
+            return self::sourceEstCrm($source) ? $this->emettreReseau($empreinte, $motif, $canal, $reprendreAbandonnes) : null;
+        });
+    }
+
+    /**
+     * Où en est le signalement de cette opposition ? `a_emettre`, `fini`, `abandonne` (`gave_up`), `refuse` (refus 422 du site). Portée
+     * `reseau` : apporteur par apporteur, lettre comprise ; ce qui reste à servir l'emporte.
+     */
+    public static function etatSignalement(string $empreinte, string $portee): string
+    {
+        $refs = $portee === 'reseau' ? ApporteursConnus::references($empreinte) : [];
+        $etats = array_merge(
+            array_map(static fn (?string $ref): string => self::etatConsentement($empreinte, $portee, $ref), $refs ?: [null]),
+            array_map(self::etatLettre(...), $refs),
+        );
+
+        return array_values(array_intersect(['a_emettre', 'abandonne', 'refuse'], $etats))[0] ?? 'fini';
+    }
+
+    private static function etatConsentement(string $empreinte, string $portee, ?string $ref): string
+    {
+        return self::etat(DB::table('crm_outbound_events')->where('event_type', 'consent_optout')->where('email_hash', $empreinte)->where('scope', $portee)
+            ->when($ref !== null, fn ($q) => $q->whereRaw("payload ->> 'subject_ref' = ?", [$ref]))->get(['status', 'last_error']));
+    }
+
+    private static function etatLettre(string $ref): string
+    {
+        return self::etat(DB::table('crm_outbound_events')->where('event_type', ReseauApporteurOutbound::EVENT_TYPE)->where('person_key', $ref)->whereRaw("payload ->> 'newsletter_reseau' = 'false'")->get(['status', 'last_error']));
+    }
+
+    /** @param  Collection<int, stdClass>  $evenements */
+    private static function etat(Collection $evenements): string
+    {
+        return match (true) {
+            $evenements->isEmpty() => 'a_emettre',
+            $evenements->contains(fn ($e): bool => in_array($e->status, ['pending', 'failed', 'sent'], true)) => 'fini',
+            $evenements->contains(fn ($e): bool => str_starts_with((string) $e->last_error, 'HTTP 422')) => 'refuse',
+            default => 'abandonne',
+        };
+    }
+
+    /**
+     * Un événement par apporteur de cette adresse, sauf ceux déjà signalés, et la désinscription de la lettre avec lui. Un geste neuf
+     * reprend ce qui a été abandonné ; le rattrapage, seulement si on le lui demande, et jamais un refus 422.
+     *
+     * @return ?string le premier `event_id` créé
+     */
+    private function emettreReseau(string $empreinte, string $motif, string $canal, bool $reprendreAbandonnes = true): ?string
+    {
+        $aEmettre = array_merge(['a_emettre'], $reprendreAbandonnes ? ['abandonne'] : [], $motif === 'rattrapage' ? [] : ['refuse']);
         $premier = null;
         foreach (ApporteursConnus::references($empreinte) ?: [null] as $ref) {
-            $deja = DB::table('crm_outbound_events')->where('event_type', 'consent_optout')->where('email_hash', $empreinte)->where('scope', 'reseau')
-                ->whereIn('status', ['pending', 'failed', 'sent'])
-                ->when($ref !== null, fn ($q) => $q->whereRaw("payload ->> 'subject_ref' = ?", [$ref]))->exists();
-            if ($deja) {
-                continue;
+            if (in_array(self::etatConsentement($empreinte, 'reseau', $ref), $aEmettre, true)) {
+                $id = (new ConsentOutboundRecorder)->record('consent_optout', $empreinte, 'reseau', null, ['motif' => $motif, 'canal' => $canal] + ($ref === null ? [] : ['subject_ref' => $ref]));
+                $premier ??= $id;
             }
-            $id = (new ConsentOutboundRecorder)->record('consent_optout', $empreinte, 'reseau', null, ['motif' => $motif, 'canal' => $canal] + ($ref === null ? [] : ['subject_ref' => $ref]));
-            $premier ??= $id;
-            if ($ref !== null) {
-                (new ReseauApporteurOutbound(new ConsentOutboundRecorder))->abonnementLettreChange((string) ReseauApporteurOutbound::uuidDe($ref), false);
+            // Chacun son état : l'un a pu partir et l'autre être abandonné.
+            if ($ref !== null && in_array(self::etatLettre($ref), $aEmettre, true)) {
+                $id = (new ReseauApporteurOutbound(new ConsentOutboundRecorder))->abonnementLettreChange((string) ReseauApporteurOutbound::uuidDe($ref), false);
+                $premier ??= $id;
             }
         }
 
@@ -172,7 +245,7 @@ final class OppositionSortante
     public function completerReseau(string $eventId, string $empreinte): ?string
     {
         if (ApporteursConnus::references($empreinte) !== []) {
-            DB::transaction(fn (): ?string => $this->emettreReseau($empreinte, 'rattrapage', 'rattrapage'));
+            DB::transaction(fn (): ?string => $this->emettreReseau($empreinte, 'rattrapage', 'rattrapage', false));
         }
         $ref = DB::table('crm_outbound_events')->where('event_id', $eventId)->selectRaw("payload ->> 'subject_ref' AS ref")->value('ref');
 
@@ -192,8 +265,14 @@ final class OppositionSortante
      */
     public function signalerSansBloquer(string $empreinte, string $portee, string $motif, string $canal): ?string
     {
+        return $this->sansBloquer($empreinte, $portee, $motif, fn (): ?string => $this->signaler($empreinte, $portee, $motif, $canal));
+    }
+
+    /** @param  Closure(): ?string  $emission  dans sa propre transaction (point de sauvegarde) */
+    private function sansBloquer(string $empreinte, string $portee, string $motif, Closure $emission): ?string
+    {
         try {
-            return $this->signaler($empreinte, $portee, $motif, $canal);
+            return $emission();
         } catch (Throwable $e) {
             // JAMAIS l'exception brute : voir exceptionSansFuite().
             $court = substr($empreinte, 0, 12);

@@ -72,9 +72,9 @@ Drapeau `CRM_PARTNERS_RESEAU_APPORTEUR_INDICATEURS`. L'apporteur doit être conn
 
 **`ventes[]` = totaux par jour**, une ligne par jour au plus, 3 660 lignes au plus :
 
-- `jour` = date du **paiement intégral** de la facture ;
-- `nombre` = nombre de factures **entièrement payées** ce jour-là ;
-- `ca_centimes` = leur total, en centimes, entier.
+- `jour` = date du **paiement intégral de la commande** ;
+- `nombre` = nombre de **commandes entièrement payées** ce jour-là (pas de factures) ;
+- `ca_centimes` = leur total **hors taxes, net des avoirs, plafonné à la base de la commande**, en centimes, entier.
 
 Chaque message porte l'**état complet**, qui **remplace** le précédent : un jour absent n'a plus de vente. `[]` = aucune vente.
 
@@ -219,7 +219,8 @@ Portées `business` et `vivier` : huit champs, inchangés. **Portée `reseau` : 
 ```
 
 - Émis quand un apporteur se désinscrit d'une campagne du réseau ou y répond STOP. Émis aussi, **en plus** de `business`, quand il
-  s'oppose à tout (art. 21, effacement, registre d'opposition). Se désinscrire de la prospection reste `business` seul.
+  s'oppose à tout (art. 21, effacement, registre d'opposition), **même si son adresse était déjà opposée à la prospection**, y compris
+  par le site : `business` ne repart alors pas, `reseau` part. Se désinscrire de la prospection reste `business` seul.
 - Le CRM ne connaît pas l'adresse des apporteurs : il les reconnaît par leurs inscriptions aux campagnes du réseau. Pour une adresse
   jamais inscrite, seule la portée `business` part, et le site rapproche par `email_hash`.
 - Une opposition reçue du site ne lui est jamais renvoyée.

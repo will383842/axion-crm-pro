@@ -19,7 +19,6 @@ final class ApporteursConnus
     public static function references(string $empreinte): array
     {
         $refs = self::lire(static fn (Builder $q): array => $q->where('i.empreinte_adresse', $empreinte)
-            ->join('reseau_apporteurs as a', static fn ($j) => $j->on('a.id', '=', 'i.reseau_apporteur_id')->on('a.workspace_id', '=', 'i.workspace_id'))
             ->distinct()->pluck('a.reference_externe')->all());
         $refs = array_filter(array_map(strtolower(...), $refs), static fn (string $r): bool => ReseauApporteurOutbound::uuidDe($r) !== null);
         sort($refs);
@@ -27,10 +26,11 @@ final class ApporteursConnus
         return array_values(array_unique($refs));
     }
 
-    /** @return list<string> empreintes de tous les apporteurs déjà inscrits à une campagne du réseau */
+    /** @return list<string> empreintes de tous les apporteurs connus (déjà inscrits à une campagne du réseau, référence du contrat) */
     public static function empreintes(): array
     {
-        return self::lire(static fn (Builder $q): array => $q->distinct()->pluck('i.empreinte_adresse')->all());
+        return self::lire(static fn (Builder $q): array => $q->whereRaw('a.reference_externe ~* ?', ['^' . ReseauApporteurOutbound::PREFIXE_REF . '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'])
+            ->distinct()->pluck('i.empreinte_adresse')->all());
     }
 
     /**
@@ -43,7 +43,9 @@ final class ApporteursConnus
 
         return $espace === null ? [] : WorkspaceContext::run($espace, static fn (): array => array_values(array_map(
             static fn (mixed $v): string => trim((string) $v),
-            $lecture(DB::table('envoi_inscriptions as i')->where('i.workspace_id', $espace)->where('i.population', 'reseau')),
+            $lecture(DB::table('envoi_inscriptions as i')
+                ->join('reseau_apporteurs as a', static fn ($j) => $j->on('a.id', '=', 'i.reseau_apporteur_id')->on('a.workspace_id', '=', 'i.workspace_id'))
+                ->where('i.workspace_id', $espace)->where('i.population', 'reseau')),
         )));
     }
 }

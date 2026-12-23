@@ -50,7 +50,7 @@ export function FileContactReglages() {
   });
 
   if (lecture.error !== null && lecture.data === undefined) {
-    // 403 : pas le propriétaire. 404 : serveur sans cette route (démo). Dans les deux cas, pas de carte.
+    // 403 : pas le propriétaire. 404 : serveur sans cette route. Dans les deux cas, pas de carte.
     return [403, 404].includes(
       qualifierErreur(lecture.error).status ?? 0,
     ) ? null : (

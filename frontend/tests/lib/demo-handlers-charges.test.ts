@@ -53,6 +53,7 @@ describe('handlers de démo — chargement', () => {
       'GET */api/v1/envoi/etat',
       'POST */api/v1/envoi/arret-general',
       'GET */api/v1/envoi/compteurs',
+      'GET */api/v1/reglages/file-contact',
     ]) {
       expect(cles, attendue).toContain(attendue);
     }

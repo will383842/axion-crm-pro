@@ -26,7 +26,7 @@ export interface CompanyRowProps {
   company: CompanyRowData;
   /** Sélection multiple — absente si l'écran n'en propose pas. */
   selectionnee?: boolean;
-  onBasculerSelection?: (id: number) => void;
+  onBasculerSelection?: ((id: number) => void) | undefined;
   onEnrich?: (id: number) => void;
   onExport?: (id: number) => void;
   onDelete?: (id: number) => void;

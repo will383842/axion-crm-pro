@@ -488,7 +488,7 @@ export function ScraperRunsPage() {
           {/* D30-002 — conteneur a defilement horizontal. Sans lui, les 876 px
               de largeur minimale de ce tableau etaient coupes net par le
               `overflow-hidden` de la Card, sans aucun moyen de les atteindre. */}
-          <TableScroll template={RUNS_GRID}>
+          <TableScroll aria-label="Passages" template={RUNS_GRID}>
           {/* Header (sticky) */}
           <div
             className="sticky top-0 z-10 grid gap-3 border-b border-slate-200/70 bg-slate-50/80 px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-slate-500 backdrop-blur dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-400"

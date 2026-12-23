@@ -18,6 +18,7 @@ import {
   SiDroit,
 } from "@/components/ui";
 import { api } from "@/lib/api";
+import { useMesPermissions } from "@/lib/permissions";
 import { useAntiRebond } from "@/hooks/useAntiRebond";
 import {
   versOptions,
@@ -127,6 +128,9 @@ export function CompaniesListPage() {
     },
   });
 
+  // Aucune action possible sur une sélection (ni étiquette, ni liste, ni export) : cases grisées.
+  const { refuse } = useMesPermissions();
+  const cochable = !(refuse("modifier") && refuse("exporter"));
   const basculerSelection = (id: number) => {
     setSelection((actuelle) => {
       const suivante = new Set(actuelle);
@@ -799,6 +803,7 @@ export function CompaniesListPage() {
             <div role="columnheader" className="flex items-center justify-center">
               <input
                 type="checkbox"
+                disabled={!cochable}
                 checked={rows.length > 0 && rows.every((r) => selection.has(r.id))}
                 onChange={(e) =>
                   setSelection(e.target.checked ? new Set(rows.map((r) => r.id)) : new Set())
@@ -843,7 +848,7 @@ export function CompaniesListPage() {
                     <CompanyRow
                       company={c}
                       selectionnee={selection.has(c.id)}
-                      onBasculerSelection={basculerSelection}
+                      onBasculerSelection={cochable ? basculerSelection : undefined}
                       rangAria={vrow.index + 2}
                     />
                   </div>

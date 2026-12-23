@@ -139,7 +139,7 @@ export function AiActRegisterPage() {
           {/* D30-002 — conteneur a defilement horizontal. Sans lui, les 1002 px
               de largeur minimale de ce tableau etaient coupes net par le
               `overflow-hidden` de la Card, sans aucun moyen de les atteindre. */}
-          <TableScroll tableau template={GRID}>
+          <TableScroll aria-label="Registre de l’IA" tableau template={GRID}>
           <div
             role="row"
             className={cn(

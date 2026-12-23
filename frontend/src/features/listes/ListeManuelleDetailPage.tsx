@@ -18,6 +18,7 @@ import { toast } from 'sonner';
 import { Building, Download, FileUp, Pencil, Trash2, User } from 'lucide-react';
 import { Button, Card, EmptyState, Input, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
 import { api } from '@/lib/api';
+import { useMesPermissions } from '@/lib/permissions';
 import {
   MOTIFS_REJET,
   chargerTousLesMembres,
@@ -60,6 +61,8 @@ export function ListeManuelleDetailPage() {
   // DM1-CIB — l'export (liste, sélection) ne paraît que si le serveur l'annonce
   // (`meta.gestes_ciblage`) ; le vrai serveur ne l'envoie pas : page d'avant.
   const exportVisible = membres.data?.meta.gestes_ciblage === true;
+
+  const cochable = !useMesPermissions().refuse('modifier') || exportVisible;
 
   const rafraichir = () => {
     void qc.invalidateQueries({ queryKey: ['liste-manuelle', id] });
@@ -284,6 +287,7 @@ export function ListeManuelleDetailPage() {
                 <th className="w-10 px-4 py-2.5">
                   <input
                     type="checkbox"
+                    disabled={!cochable}
                     aria-label="Cocher toute la page"
                     checked={lignes.every((m) => cochees.has(m.id))}
                     onChange={(e) => setCochees(e.target.checked ? new Set(lignes.map((m) => m.id)) : new Set())}
@@ -301,6 +305,7 @@ export function ListeManuelleDetailPage() {
                   <td className="px-4 py-2.5">
                     <input
                       type="checkbox"
+                      disabled={!cochable}
                       aria-label={`Cocher ${m.type === 'personne' ? `${m.first_name ?? ''} ${m.last_name ?? ''}` : (m.denomination ?? 'la fiche')}`}
                       checked={cochees.has(m.id)}
                       onChange={() => basculer(m.id)}

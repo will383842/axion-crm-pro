@@ -13,9 +13,11 @@ import { toast } from 'sonner';
 import { ListChecks, Plus, RotateCcw } from 'lucide-react';
 import { Button, Card, EmptyState, Input, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
 import { api } from '@/lib/api';
+import { useMesPermissions } from '@/lib/permissions';
 import { chargerListes, creerListe, messageServeur, type ListeManuelle } from './listes';
 
 export function ListesManuellesPage() {
+  const lectureSeule = useMesPermissions().refuse('modifier');
   const qc = useQueryClient();
   const [corbeille, setCorbeille] = useState(false);
   const [nom, setNom] = useState('');
@@ -119,7 +121,9 @@ export function ListesManuellesPage() {
           description={
             corbeille
               ? 'Une liste mise à la corbeille reste ici, avec ses fiches, et peut en sortir.'
-              : 'Créez une liste, puis cochez des fiches dans Entreprises ou Contacts, ou importez un fichier.'
+              : lectureSeule
+                ? 'Les listes créées par votre équipe apparaîtront ici.'
+                : 'Créez une liste, puis cochez des fiches dans Entreprises ou Contacts, ou importez un fichier.'
           }
         />
       ) : (

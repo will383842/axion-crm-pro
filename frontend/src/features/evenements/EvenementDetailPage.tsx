@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { api } from "@/lib/api";
 import { COMPTEURS_A_TRAITER_KEY } from "@/features/a-traiter/compteurs";
+import { RelanceEnLecture } from "./RelanceEnLecture";
 import { useMesPermissions } from "@/lib/permissions";
 
 import type { EvenementResume } from "./EvenementsPage";
@@ -234,6 +235,7 @@ export function EvenementDetailPage() {
                 {libelle(INTERVENTIONS, e.intervention)}
               </Pastille>
             </div>
+            {lectureSeule && <RelanceEnLecture relance={e.prochaine_relance_at} note={e.demarche_note} />}
             {form && !lectureSeule && (
               <form
                 className="space-y-3"

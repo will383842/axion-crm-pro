@@ -66,6 +66,7 @@ export interface EmailAudience {
 // Page
 // ---------------------------------------------------------------------------
 export function AudiencesListPage() {
+  const lectureSeule = useMesPermissions().refuse('modifier');
   const navigate = useNavigate();
   const qc = useQueryClient();
 
@@ -140,7 +141,7 @@ export function AudiencesListPage() {
         <EmptyState
           icon={<Users2 className="h-8 w-8" />}
           title="Aucune audience pour l'instant"
-          description="Créez une audience pour cibler des entreprises par département, taille ou secteur."
+          description={lectureSeule ? 'Les audiences créées par votre équipe apparaîtront ici.' : 'Créez une audience pour cibler des entreprises par département, taille ou secteur.'}
           action={
             <Button
               droit="modifier"

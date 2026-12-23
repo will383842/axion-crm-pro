@@ -23,6 +23,7 @@ import {
   tonIntervention,
 } from "@/features/evenements/libelles";
 import { api } from "@/lib/api";
+import { RelanceEnLecture } from "@/features/evenements/RelanceEnLecture";
 import { useMesPermissions } from "@/lib/permissions";
 
 import type { FederationResume } from "./FederationsPage";
@@ -339,7 +340,7 @@ export function FederationDetailPage() {
             {f.contacts.length === 0 ? (
               <p className="text-sm text-slate-500">Aucune personne connue.</p>
             ) : (
-              <div role="group" aria-label="Tableau défilant" tabIndex={0} className="overflow-x-auto">
+              <div role="group" aria-label="Contacts de la fédération" tabIndex={0} className="overflow-x-auto">
                 <table className="min-w-full text-sm">
                   <thead className="text-left text-xs text-slate-500 uppercase">
                     <tr>
@@ -412,6 +413,7 @@ export function FederationDetailPage() {
             <div className="mb-3">
               <Pastille ton={tonPartenariat(f.partenariat)}>{libelle(PARTENARIATS, f.partenariat)}</Pastille>
             </div>
+            {lectureSeule && <RelanceEnLecture relance={f.partenariat_relance_at} note={f.partenariat_note} />}
             {form && !lectureSeule && (
               <form
                 className="space-y-3"

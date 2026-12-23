@@ -330,7 +330,7 @@ export function UsersPage() {
           {/* D30-002 — conteneur a defilement horizontal. Sans lui, les 1020 px
               de largeur minimale de ce tableau etaient coupes net par le
               `overflow-hidden` de la Card, sans aucun moyen de les atteindre. */}
-          <TableScroll template={GRID}>
+          <TableScroll aria-label="Utilisateurs" template={GRID}>
           <div
             className={cn(
               'sticky top-0 z-10 grid items-center gap-3 border-b border-slate-200 bg-slate-50/80 px-4 py-3 text-xs font-semibold uppercase tracking-wider text-slate-600 backdrop-blur',

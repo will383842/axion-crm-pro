@@ -181,7 +181,7 @@ export function AuditLogsPage() {
           {/* D30-002 — conteneur a defilement horizontal. Sans lui, les 1104 px
               de largeur minimale de ce tableau etaient coupes net par le
               `overflow-hidden` de la Card, sans aucun moyen de les atteindre. */}
-          <TableScroll tableau template={grille}>
+          <TableScroll aria-label="Journal des actions" tableau template={grille}>
           <div
             role="row"
             className={cn(

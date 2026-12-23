@@ -103,7 +103,7 @@ function TableEvenements({ rows }: { rows: EvenementResume[] }) {
     );
   }
   return (
-    <div role="group" aria-label="Tableau défilant" tabIndex={0} className="overflow-x-auto rounded-lg border border-slate-200">
+    <div role="group" aria-label="Tableau des événements" tabIndex={0} className="overflow-x-auto rounded-lg border border-slate-200">
       <table className="min-w-full text-sm">
         <thead className="bg-slate-50 text-left text-xs text-slate-500 uppercase">
           <tr>
@@ -398,7 +398,7 @@ function OngletOrganisateurs() {
               description="Aucun organisateur pour cette nature."
             />
           ) : (
-          <div role="group" aria-label="Tableau défilant" tabIndex={0} className="overflow-x-auto rounded-lg border border-slate-200">
+          <div role="group" aria-label="Tableau des organisateurs" tabIndex={0} className="overflow-x-auto rounded-lg border border-slate-200">
             <table className="min-w-full text-sm">
               <thead className="bg-slate-50 text-left text-xs text-slate-500 uppercase">
                 <tr>

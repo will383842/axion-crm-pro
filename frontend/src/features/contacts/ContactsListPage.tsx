@@ -264,7 +264,7 @@ export function ContactsListPage() {
           {/* D30-002 — conteneur a defilement horizontal. Sans lui, les 1062 px
               de largeur minimale de ce tableau etaient coupes net par le
               `overflow-hidden` de la Card, sans aucun moyen de les atteindre. */}
-          <TableScroll template={GRID}>
+          <TableScroll aria-label="Contacts" template={GRID}>
           <div
             role="row"
             className={cn(

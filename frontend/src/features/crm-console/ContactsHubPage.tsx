@@ -27,6 +27,7 @@ import {
 } from '@/components/ui';
 import type { TabItem } from '@/components/ui';
 import { api } from '@/lib/api';
+import { useMesPermissions } from '@/lib/permissions';
 import { usePaysOptions } from '@/features/companies/pays';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { PROSPECTION_STATUS_OPTIONS } from '@/lib/prospection-referentiels';
@@ -67,6 +68,8 @@ export function ContactsHubPage() {
 }
 
 function ContactsHubContent() {
+  const { refuse } = useMesPermissions();
+  const cochable = !(refuse('modifier') && refuse('exporter'));
   const [tab, setTab] = useState<TabId>('tous');
   const [temperature, setTemperature] = useState<Temperature>('actifs');
   const [search, setSearch] = useState('');
@@ -359,6 +362,7 @@ function ContactsHubContent() {
             ) : null}
             <TableContacts
               lignes={rows}
+              cochable={cochable}
               orgsCochees={orgsCochees}
               personnesCochees={personnesCochees}
               onBasculerOrg={(id) => setOrgsCochees((e) => basculer(e, id))}

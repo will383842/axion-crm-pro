@@ -459,7 +459,9 @@ test('B10-016-PORTEE PLAFOND — les lectures DB::table aveugles a deleted_at n 
         // à la corbeille : sinon leurs empreintes d'IP ne seraient jamais effacées au bout de 12 mois.
         // 22 -> 23 : #1045, APRÈS examen : `DepotSanteDb::serveursActifs` DOIT voir les espaces à la corbeille :
         // un serveur d'envoi resté actif doit rester surveillé. Le total (121) ne bouge pas.
-        'workspaces' => 23,
+        // 23 -> 24 : #1051, APRÈS examen : `EmetteurAlerteSocle` DOIT voir les espaces à la corbeille :
+        // leurs domaines restent des domaines de prospection, interdits comme expéditeur d'alerte.
+        'workspaces' => 24,
     ];
 
     $tables = b10pTablesAEffacementDoux();

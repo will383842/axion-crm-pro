@@ -685,11 +685,16 @@ return [
     |    GRATUITES `crm:entreprises:chercher-site-sans-site` et
     |    `crm:entreprises:telephone-site-verifie`. Fermé, seul leur --dry-run
     |    est possible. Il n'inscrit rien au planificateur.
+    |  - claude_recherche_web_active (V3-17, A) et claude_arbitrage_actif
+    |    (V3-17, B et C) : appels PAYANTS à Claude. Chacun exige EN PLUS
+    |    payant_actif. Fermé, seul --dry-run est possible (aucun appel).
     */
     'enrichissement' => [
         'payant_actif' => (bool) env('CRM_ENRICHISSEMENT_PAYANT_ACTIF', false),
         'annuaires_actifs' => (bool) env('CRM_ENRICHISSEMENT_ANNUAIRES_ACTIFS', false),
         'recherche_site_active' => (bool) env('CRM_RECHERCHE_SITE_ACTIVE', false),
+        'claude_recherche_web_active' => (bool) env('CRM_CLAUDE_RECHERCHE_WEB_ACTIVE', false),
+        'claude_arbitrage_actif' => (bool) env('CRM_CLAUDE_ARBITRAGE_ACTIF', false),
     ],
 
 ];

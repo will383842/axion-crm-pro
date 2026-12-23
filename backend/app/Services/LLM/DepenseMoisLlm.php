@@ -10,8 +10,9 @@ use Illuminate\Support\Facades\DB;
  * Calcul PARTAGÉ : `LLMRouterService` coupe l'IA dessus et `anomaly:detect` alerte dessus. Deux calculs pourraient diverger,
  * et l'IA se couper sans alerte.
  *
- * Ce n'est pas le seul calcul du dépôt : `ClassementLlm::moisPermet` garde le sien, plus prudent (mois en UTC, coût réservé avant
- * l'appel, plafond 0 = fermé). Il ne coupe que le classement des commerciaux, et `anomaly:detect` n'alerte pas dessus.
+ * Ce n'est pas le seul calcul du dépôt : `ClassementLlm::moisPermet` et `AppelClaude::moisPermet` (V3-17) gardent le leur, plus
+ * prudent (mois en UTC, coût réservé avant l'appel, plafond 0 = fermé). Ils ne coupent que le classement des commerciaux, et la
+ * recherche et l'arbitrage de sites par Claude ; `anomaly:detect` n'alerte pas dessus.
  */
 final readonly class DepenseMoisLlm
 {

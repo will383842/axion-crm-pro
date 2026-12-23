@@ -79,10 +79,37 @@ final class PerimetreEnrichissement
         ];
     }
 
-    /** Espace (1re liaison), exclusions 1.3 et tranche du lot. */
-    private static function conditionSql(int $lot): string
+    /**
+     * V3-17 : les fiches du lot que l'étape gratuite a cherchées SANS résultat
+     * (`etape` = `candidats`, `resultat` = `aucun`), même ordre. Écartées dès
+     * ici : personne physique ou forme inconnue, et site vidé à la main.
+     *
+     * @return array{0: string, 1: list<mixed>}
+     */
+    public static function selectionSansResultatSql(string $workspaceId, int $lot, int $limite): array
     {
-        $marqueur = "(c.metadata -> '" . self::MARQUEUR . "') IS NULL";
+        return [
+            'SELECT c.id FROM companies c WHERE ' . self::conditionSql($lot, self::sansResultatSql()) . ' ORDER BY ' . self::ordreSql() . ' LIMIT ?',
+            [$workspaceId, $limite],
+        ];
+    }
+
+    /** @return array{0: string, 1: list<mixed>} */
+    public static function compteSansResultatSql(string $workspaceId, int $lot): array
+    {
+        return ['SELECT count(*) AS n FROM companies c WHERE ' . self::conditionSql($lot, self::sansResultatSql()), [$workspaceId]];
+    }
+
+    private static function sansResultatSql(): string
+    {
+        return "c.metadata -> '" . self::MARQUEUR . "' ->> 'etape' = 'candidats' AND c.metadata -> '" . self::MARQUEUR . "' ->> 'resultat' = 'aucun'"
+            . " AND COALESCE(c.field_origins ->> 'website', '') NOT IN ('declared', 'manual') AND " . FicheEnvoyable::conditionSql();
+    }
+
+    /** Espace (1re liaison), exclusions 1.3 et tranche du lot. `$marqueur` : par défaut, fiche jamais cherchée. */
+    private static function conditionSql(int $lot, ?string $marqueur = null): string
+    {
+        $marqueur ??= "(c.metadata -> '" . self::MARQUEUR . "') IS NULL";
         $motifs = "'" . MiseAJourMensuelle::MOTIF_NON_DIFFUSIBLE . "', '" . MiseAJourMensuelle::MOTIF_FERMETURE . "'";
 
         return "c.workspace_id = ?

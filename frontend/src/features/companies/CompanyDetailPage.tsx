@@ -25,6 +25,7 @@ import { ContactsCard, type ContactItem } from './components/ContactsCard';
 import { RecuDeLaConsoleCard, type ContactAvecRole, type RecuConsole } from './components/RecuDeLaConsoleCard';
 import { QualityScoreCard } from './components/QualityScoreCard';
 import { EnrichmentTimeline, deriveTimelineFromSignals } from './components/EnrichmentTimeline';
+import { ApporteursEchangesCard } from './components/ApporteursEchangesCard';
 import { EvenementsCard } from './components/EvenementsCard';
 import { TachesCrmCard } from './components/TachesCrmCard';
 import { EtiquettesCard, type EtiquetteFiche } from './components/EtiquettesCard';
@@ -250,7 +251,7 @@ export function CompanyDetailPage() {
         </div>
       </header>
 
-      <div className="grid gap-6 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* LEFT COLUMN (2/3) */}
         <div className="space-y-6 lg:col-span-2">
           <Card padding="md">
@@ -336,6 +337,9 @@ export function CompanyDetailPage() {
           </Card>
 
           <EnrichmentTimeline steps={timeline} />
+
+          {/* V4-13 — propriétaire seul : la carte ne rend rien pour un autre rôle. */}
+          <ApporteursEchangesCard companyId={c.id} />
 
           {/* DM1-ENT — ces cartes ne s'affichent que si le serveur fournit le
               champ : le vrai `GET /companies/{id}` ne les sert pas encore, et une
@@ -436,7 +440,7 @@ export function CompanyDetailPage() {
 
 function Item({ label, children, wide }: { label: string; children: React.ReactNode; wide?: boolean }) {
   return (
-    <div className={wide ? 'col-span-2' : ''}>
+    <div className={`min-w-0 break-words ${wide ? 'col-span-2' : ''}`}>
       <dt className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
         {label}
       </dt>

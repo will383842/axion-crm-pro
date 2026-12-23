@@ -35,6 +35,11 @@ use Throwable;
  *     ne bougent pas ;
  *   - aucun : marqueur `recherche_site` {etape: candidats, resultat: aucun} ;
  *     la fiche n'est plus reprise ;
+ *   - PAS LU (DNS, délai, 5xx, robots.txt illisible : `PreuveSiren::pasLu`) :
+ *     rien n'est écrit, la fiche sera reprise au prochain lancement ;
+ *     `PANNES_MAX` fiches de suite dont aucun candidat n'a pu être lu : le
+ *     réseau est en cause, le lot s'arrête ;
+ *   - sans SIREN : rien ne pourrait être prouvé ; ni lue, ni marquée ;
  *   - fiche devenue protégée ou dotée d'un site entre la lecture et
  *     l'écriture : écartée (même WHERE que la lecture).
  *
@@ -70,10 +75,15 @@ class CrmEntreprisesChercherSiteSansSite extends Command
 
     private const ORIGINE_CHAMP = 'candidat';
 
+    /** Fiches de suite entièrement en panne avant l'arrêt du lot. */
+    private const PANNES_MAX = 10;
+
     private const LIBELLES = [
         'fiches_lues' => 'fiches lues',
         'prouvees' => 'sites prouvés par le SIREN',
         'sans_site' => 'toujours sans site (aucun candidat prouvé)',
+        'pas_lues' => 'pas lues (panne du réseau ou du site) : non marquées, à reprendre',
+        'sans_siren' => 'ignorées (fiche sans SIREN) : ni lues, ni marquées',
         'ecartees' => 'écartées (fiche protégée ou site rempli pendant la lecture)',
         'erreurs' => 'erreurs (non marquées)',
         'paquets' => 'paquets validés',
@@ -81,6 +91,11 @@ class CrmEntreprisesChercherSiteSansSite extends Command
 
     /** @var array<string, int> */
     private array $bilan = [];
+
+    /** @var array<int, true> fiches traitées mais NON marquées : la sélection les rend encore, on les saute */
+    private array $nonMarquees = [];
+
+    private int $pannesDeSuite = 0;
 
     private string $workspaceId = '';
 
@@ -150,7 +165,8 @@ class CrmEntreprisesChercherSiteSansSite extends Command
         $disque = app()->bound(GardeDisque::class) ? app(GardeDisque::class) : GardeDisque::depuisConfig();
         $this->bilan = array_fill_keys(array_keys(self::LIBELLES), 0);
         $avant = $this->compterFiches();
-        $vues = [];
+        $this->nonMarquees = [];
+        $this->pannesDeSuite = 0;
         $code = self::SUCCESS;
         try {
             while (true) {
@@ -168,17 +184,19 @@ class CrmEntreprisesChercherSiteSansSite extends Command
                 if ($combien <= 0) {
                     break;
                 }
-                // Les fiches déjà vues (écartées, ou à blanc) ne sont pas marquées : on les saute.
-                [$sql, $liaisons] = PerimetreEnrichissement::selectionSql($this->workspaceId, $lot, count($vues) + $combien);
-                $fiches = array_values(array_filter(DB::select($sql, $liaisons), static fn (stdClass $f): bool => ! isset($vues[(int) $f->id])));
+                [$sql, $liaisons] = PerimetreEnrichissement::selectionSql($this->workspaceId, $lot, count($this->nonMarquees) + $combien);
+                $fiches = array_values(array_filter(DB::select($sql, $liaisons), fn (stdClass $f): bool => ! isset($this->nonMarquees[(int) $f->id])));
                 $fiches = array_slice($fiches, 0, $combien);
                 if ($fiches === []) {
                     break;
                 }
-                foreach ($fiches as $f) {
-                    $vues[(int) $f->id] = true;
-                }
                 $this->traiterPaquet($fiches, $lot, $preuve, $dryRun);
+                if ($this->pannesDeSuite >= self::PANNES_MAX) {
+                    $this->error('Arrêt, pannes en série : ' . self::PANNES_MAX . ' fiches de suite non lues, le réseau est en cause. Aucune n\'est marquée : relancer plus tard.');
+                    Log::warning('crm:entreprises:chercher-site-sans-site arrêt : pannes en série');
+                    $code = self::FAILURE;
+                    break;
+                }
             }
         } catch (Throwable $e) {
             $this->error('INTERROMPU : ' . $e::class . '. Les paquets validés restent.');
@@ -207,16 +225,36 @@ class CrmEntreprisesChercherSiteSansSite extends Command
             ->selectRaw("id, metadata ->> 'sigle' AS sigle")->pluck('sigle', 'id');
         $trouves = [];
         foreach ($fiches as $f) {
-            $this->bilan['fiches_lues']++;
             $siren = (string) preg_replace('/\D/', '', (string) $f->siren);
-            $trouves[(int) $f->id] = null;
+            if (strlen($siren) !== 9) {
+                $this->bilan['sans_siren']++;
+                $this->nonMarquees[(int) $f->id] = true;
+
+                continue;
+            }
+            $this->bilan['fiches_lues']++;
+            $trouve = null;
+            $lus = $pannes = 0;
             foreach (CandidatsSite::domaines($f->denomination, $f->enseigne, $sigles[$f->id] ?? null, null) as $hote) {
                 $url = 'https://' . $hote . '/';
                 if (($p = $preuve->prouver($siren, $url)) !== null) {
-                    $trouves[(int) $f->id] = [$url, $p];
+                    $trouve = [$url, $p];
                     break;
                 }
+                $preuve->pasLu() ? $pannes++ : $lus++;
             }
+            $this->pannesDeSuite = $trouve === null && $pannes > 0 && $lus === 0 ? $this->pannesDeSuite + 1 : 0;
+            if ($trouve === null && $pannes > 0) {
+                // Un candidat au moins n'a pas été lu : on ne sait pas, la fiche reste à chercher.
+                $this->bilan['pas_lues']++;
+                $this->nonMarquees[(int) $f->id] = true;
+                if ($this->pannesDeSuite >= self::PANNES_MAX) {
+                    break;
+                }
+
+                continue;
+            }
+            $trouves[(int) $f->id] = $trouve;
         }
         // Une transaction par paquet ; à blanc : aucune écriture, un count au même WHERE.
         if (! $dryRun) {
@@ -230,8 +268,12 @@ class CrmEntreprisesChercherSiteSansSite extends Command
                 } catch (Throwable $e) {
                     Log::warning('crm:entreprises:chercher-site-sans-site écriture en erreur', ['fiche' => $id, 'exception' => $e::class]);
                     $this->bilan['erreurs']++;
+                    $this->nonMarquees[$id] = true;
 
                     continue;
+                }
+                if ($dryRun || $n === 0) {
+                    $this->nonMarquees[$id] = true;
                 }
                 $this->bilan[$n === 0 ? 'ecartees' : ($trouve === null ? 'sans_site' : 'prouvees')]++;
             }

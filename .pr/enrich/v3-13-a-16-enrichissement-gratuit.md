@@ -15,3 +15,10 @@ Interrupteur unique : `CRM_RECHERCHE_SITE_ACTIVE` (faux). Éteint, seul `--dry-r
 - Une colonne `metadata` valant `[]` perdait le marqueur, et la fiche était recherchée à chaque lancement.
 - Un site proposé puis accepté héritait de la confiance de l'ancien site (méthode non devinée, ou marqueur `verifie`) : il prend la méthode `guess-propose`, et l'ancienne preuve est rangée dans `ancien`.
 - Le même numéro écrit autrement (`+33…`) ouvrait une proposition inutile.
+
+## Corrigé après la première relecture
+
+- Téléphone : l'éditeur doit être annoncé (« éditeur : », « site édité par »…). « Service client », « nous contacter » et « éditeur de solutions web » ne comptent plus. Sont aussi écartés le délégué à la protection des données, le directeur de la publication et les numéros étrangers écrits « (+32) » ou « 00 32 ». Tableau : `tests/Unit/Crm/TelephoneMentionsLegalesTest.php`.
+- Site : une page pas lue (DNS, délai, 5xx, robots.txt illisible) ne marque plus la fiche ; dix fiches de suite en panne arrêtent le lot. Une fiche sans SIREN n'est ni lue ni marquée.
+- Oppositions : le refus donné à la presse compte, et l'opposition est relue à l'acceptation d'un téléphone ou d'une adresse (`ValeurOpposee`). Sans clé d'empreinte des téléphones, un téléphone proposé ne peut plus être accepté.
+- `field_origins_at.phone` est daté ; la sélection ne grandit plus à chaque paquet.

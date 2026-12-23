@@ -11,8 +11,10 @@ use App\Models\User;
 use App\Services\Audit\AuditHashChain;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
+use RuntimeException;
 use stdClass;
 
 /**
@@ -51,6 +53,10 @@ use stdClass;
  * sont verrouillées dans la même transaction : deux décisions simultanées
  * (double clic, deux propositions sur un même champ) se suivent, et la
  * seconde trouve l'état changé.
+ *
+ * UNE VALEUR OPPOSÉE N'EST JAMAIS ÉCRITE : un téléphone ou une adresse opposés
+ * depuis la proposition sont refusés à l'acceptation (`PropositionImpossible`,
+ * 409) ; oppositions illisibles : refusés aussi. « Refuser » reste possible.
  *
  * Rien n'est branché : aucune route publique n'appelle `proposer()`. Le
  * service est prêt pour le futur canal Partners.
@@ -630,6 +636,7 @@ final class Propositions
                 if ($empreinteVue === null || ! hash_equals(self::empreinte($entite, $fiche, $champ), $empreinteVue)) {
                     throw new FicheModifiee('La fiche a changé depuis l’affichage : rechargez la page avant de décider.');
                 }
+                self::refuserSiOpposee($workspaceId, $entite, $fiche, $champ, (string) $p->valeur_proposee);
                 $remplacee = self::texte($fiche->{$champ} ?? null);
                 $origines = self::origines($fiche->field_origins ?? null);
                 $originePrecedente = isset($origines[$champ]) && is_string($origines[$champ]) ? $origines[$champ] : null;
@@ -704,6 +711,31 @@ final class Propositions
             ]);
             self::oublierApresCommit($workspaceId);
         }));
+    }
+
+    /**
+     * L'opposition est relue au moment d'écrire : la file peut attendre des semaines.
+     *
+     * @throws PropositionImpossible
+     */
+    private static function refuserSiOpposee(string $workspaceId, string $entite, stdClass $fiche, string $champ, string $valeur): void
+    {
+        if ($champ === 'phone') {
+            $entreprise = $entite === self::ENTREPRISE ? (int) $fiche->id : ($fiche->company_id === null ? null : (int) $fiche->company_id);
+            try {
+                $opposee = ValeurOpposee::telephones($workspaceId, $entreprise, [$valeur]) !== [];
+            } catch (QueryException $e) {
+                throw $e;
+            } catch (RuntimeException) {
+                // Clé d'empreinte absente : on ne peut pas savoir, donc on n'écrit pas.
+                throw new PropositionImpossible('Les oppositions téléphoniques sont illisibles (clé d’empreinte absente) : ce numéro ne peut pas être accepté.');
+            }
+        } else {
+            $opposee = $champ === 'email_generic' && ValeurOpposee::email($workspaceId, $valeur);
+        }
+        if ($opposee) {
+            throw new PropositionImpossible('Cette coordonnée est opposée ou sur une liste de refus : elle ne peut pas être écrite. Refusez la proposition.');
+        }
     }
 
     /**

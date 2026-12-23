@@ -116,8 +116,9 @@ class EnvoiCampagnesController extends ApiController
         if (! is_string($nom) || trim($nom) === '' || mb_strlen(trim($nom)) > 200) {
             return $this->erreur('validation', 'Le nom de la copie compte de 1 à 200 caractères.', 422);
         }
-        // `exclure_deja_recus` : sans destinataire (palier 0) il n'y a personne à exclure ; l'option est acceptée et sans effet.
-        $options = ['nom' => trim($nom), 'garder_cible' => $corps['garder_cible'] ?? true, 'garder_messages' => $corps['garder_messages'] ?? true];
+        // `exclure_deja_recus` (coché par défaut) : mémorisée dans la copie ; la matérialisation classe « deja_recu » ceux que le registre connaît pour ce message.
+        $options = ['nom' => trim($nom), 'garder_cible' => $corps['garder_cible'] ?? true, 'garder_messages' => $corps['garder_messages'] ?? true,
+            'exclure_deja_recus' => $corps['exclure_deja_recus'] ?? true];
 
         return $this->geste($request, fn (string $ws, string $par, ?string $cle) => $gestes->dupliquer($ws, $id, $options, $par, $cle), 201);
     }

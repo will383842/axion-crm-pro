@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Crm\Taxonomy;
+use App\Support\WorkspaceContext;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 
@@ -15,9 +16,12 @@ use Illuminate\Support\Facades\DB;
  * Les tags posés ici sont `is_locked = true` : les non-admins ne peuvent ni les
  * modifier ni les supprimer.
  *
- * Ce seeder est IDEMPOTENT (upsert sur `(workspace_id, slug)`) et ne supprime
- * jamais rien : un tag retiré du référentiel doit être traité par une revue
- * explicite, pas par un `php artisan db:seed`.
+ * Ce seeder est IDEMPOTENT (clé `(workspace_id, slug)`, aucune ligne réécrite
+ * si rien ne change) et ne supprime jamais rien : un tag retiré du référentiel
+ * doit être traité par une revue explicite, pas par un `php artisan db:seed`.
+ * Un nom ou une couleur modifiés par une personne sont gardés : seul un ancien
+ * nom OFFICIEL (`ANCIENS_NOMS`) est remplacé. Pour renommer sans rien créer :
+ * `crm:etiquettes:renommer`.
  *
  * ⚠️ Trois namespaces ne sont PAS énumérables et ne figurent donc pas ici :
  *   - `geo:`        (geo:dept-38, geo:region-ara…) — posé par l'auto-tagger
@@ -126,49 +130,136 @@ class GovernedTagsSeeder extends Seeder
         'cand-mobilite:deplacement-ok' => ['name' => 'Accepte les déplacements', 'category' => 'candidate'],
     ];
 
+    /**
+     * Noms que CE référentiel a portés, par clé stable. Un nom en base absent
+     * d'ici et différent du nom actuel est celui d'une personne : on n'y touche
+     * pas. ⚠️ Changer un libellé plus haut = ajouter ici l'ancien, sinon les
+     * étiquettes déjà en base ne suivront pas.
+     *
+     * @var array<string, list<string>>
+     */
+    public const ANCIENS_NOMS = [
+        'rdv:diagnostic' => ['Rendez-vous — Diagnostic IA'],
+        'src:scraping-insee' => ['Collecte — INSEE'],
+        'src:scraping-gplaces' => ['Collecte — Google Places'],
+        'src:scraping-google-search' => ['Collecte — Google Search'],
+        'src:scraping-mentions-legales' => ['Collecte — mentions légales'],
+    ];
+
     public function run(): void
     {
-        $vivierId = DB::table('workspaces')
-            ->where('slug', Taxonomy::VIVIER_WORKSPACE_SLUG)
-            ->value('id');
-
-        $businessIds = DB::table('workspaces')
-            ->where('slug', '!=', Taxonomy::VIVIER_WORKSPACE_SLUG)
-            ->whereNull('deleted_at')
-            ->pluck('id');
-
-        foreach ($businessIds as $workspaceId) {
-            $this->upsert((string) $workspaceId, self::BUSINESS_TAGS + self::scrapingTags());
-        }
-
-        if ($vivierId !== null) {
-            $this->upsert((string) $vivierId, self::VIVIER_TAGS);
+        foreach (self::parEspace() as $workspaceId => $tags) {
+            self::dansEspace($workspaceId, function () use ($workspaceId, $tags): void {
+                self::renommer($workspaceId, $tags, true);
+                $this->completer($workspaceId, $tags);
+            });
         }
     }
 
     /**
+     * Les espaces servis, chacun avec SES étiquettes : tous les espaces
+     * business non supprimés, et le vivier.
+     *
+     * @return array<string, array<string, array{name: string, category: string}>>
+     */
+    public static function parEspace(): array
+    {
+        $espaces = [];
+        foreach (DB::table('workspaces')->whereNull('deleted_at')->orderBy('id')->pluck('slug', 'id') as $id => $slug) {
+            $espaces[(string) $id] = $slug === Taxonomy::VIVIER_WORKSPACE_SLUG
+                ? self::VIVIER_TAGS
+                : self::BUSINESS_TAGS + self::scrapingTags();
+        }
+
+        return $espaces;
+    }
+
+    /**
+     * Sous le contexte de l'espace (sans lui, la RLS rend ses étiquettes
+     * invisibles et refuse l'écriture au rôle `axion_app`), tout ou rien.
+     *
+     * @template T
+     *
+     * @param  \Closure(): T  $action
+     * @return T
+     */
+    public static function dansEspace(string $workspaceId, \Closure $action): mixed
+    {
+        return WorkspaceContext::run($workspaceId, static fn () => DB::transaction($action));
+    }
+
+    /**
+     * Remplace les anciens noms officiels par le nom actuel. N'écrit que `name`
+     * (et rien du tout si `$ecrire` est faux). À appeler dans `dansEspace()`.
+     *
+     * @param  array<string, array{name: string, category: string}>  $tags
+     * @return array{renommages: list<string>, personnalises: int} une ligne « clé : ancien → nouveau » par étiquette
+     */
+    public static function renommer(string $workspaceId, array $tags, bool $ecrire): array
+    {
+        $bilan = ['renommages' => [], 'personnalises' => 0];
+        $enBase = DB::table('tags')->where('workspace_id', $workspaceId)
+            ->whereIn('slug', array_keys($tags))->orderBy('slug')->pluck('name', 'slug');
+
+        foreach ($enBase as $slug => $ancien) {
+            $slug = (string) $slug;
+            $nouveau = $tags[$slug]['name'];
+            if ($ancien === $nouveau) {
+                continue;
+            }
+            if (! in_array($ancien, self::anciensNoms($slug), true)) {
+                $bilan['personnalises']++;
+
+                continue;
+            }
+            // Condition sur l'ancien nom : une saisie faite entre-temps gagne.
+            $fait = ! $ecrire || DB::table('tags')->where('workspace_id', $workspaceId)
+                ->where('slug', $slug)->where('name', $ancien)
+                ->update(['name' => $nouveau, 'updated_at' => now()]) > 0;
+            if ($fait) {
+                $bilan['renommages'][] = "{$slug} : {$ancien} → {$nouveau}";
+            }
+        }
+
+        return $bilan;
+    }
+
+    /** @return list<string> */
+    private static function anciensNoms(string $slug): array
+    {
+        $noms = self::ANCIENS_NOMS[$slug] ?? [];
+        // Nom posé par `scraping:backfill-src-tags` : le slug de la source.
+        if (str_starts_with($slug, 'src:scraping-')) {
+            $noms[] = 'Collecte — ' . substr($slug, strlen('src:scraping-'));
+        }
+
+        return $noms;
+    }
+
+    /**
+     * Crée les étiquettes manquantes et réaligne la gouvernance (catégorie,
+     * type, verrou) de celles qui s'en écartent. Jamais le nom ni la couleur.
+     *
      * @param  array<string, array{name: string, category: string}>  $tags
      */
-    private function upsert(string $workspaceId, array $tags): void
+    private function completer(string $workspaceId, array $tags): void
     {
         $now = now();
 
         foreach ($tags as $slug => $tag) {
-            DB::table('tags')->upsert(
-                [[
-                    'workspace_id' => $workspaceId,
-                    'slug' => $slug,
-                    'name' => $tag['name'],
-                    'category' => $tag['category'],
-                    'kind' => 'auto',
-                    'rules' => '{}',
-                    'is_locked' => true,
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ]],
-                ['workspace_id', 'slug'],
-                ['name', 'category', 'kind', 'is_locked', 'updated_at'],
-            );
+            $gouvernance = ['category' => $tag['category'], 'kind' => 'auto', 'is_locked' => true];
+            DB::table('tags')->insertOrIgnore($gouvernance + [
+                'workspace_id' => $workspaceId,
+                'slug' => $slug,
+                'name' => $tag['name'],
+                'rules' => '{}',
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+            DB::table('tags')->where('workspace_id', $workspaceId)->where('slug', $slug)
+                ->where(static fn ($q) => $q->where('category', '!=', $tag['category'])
+                    ->orWhere('kind', '!=', 'auto')->orWhere('is_locked', false))
+                ->update($gouvernance + ['updated_at' => $now]);
         }
     }
 

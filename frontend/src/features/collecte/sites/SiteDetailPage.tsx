@@ -8,6 +8,7 @@ import {
   ESSAI_DISPONIBLE, MOTIF_ESSAI, archiverSite, changerReglages, importerRecette, lancerEssai, lireRecette, lireSite, listerPassages, listerVersions, useDroitsSites,
 } from './api';
 import { RecetteEditeur } from './RecetteEditeur';
+import { ReparationClaude, useReparation } from './ReparationClaude';
 import { LIBELLE_ORIGINE, LIBELLE_STATUT, formaterDate, libelleIssue, type SiteReglages } from './types';
 
 type Onglet = 'recette' | 'versions' | 'essai' | 'reglages' | 'passages';
@@ -22,7 +23,10 @@ const Chargement = ({ nom }: { nom: string }) => <div role="status" aria-label={
 export function SiteDetailPage() {
   const siteId = useParams({ strict: false }).siteId ?? '';
   const [onglet, setOnglet] = useState<Onglet>('recette');
+  const [versReparation, setVersReparation] = useState(false);
   const site = useQuery({ queryKey: ['collecte-site', siteId], queryFn: () => lireSite(siteId), retry: false });
+  const recette = useQuery({ queryKey: ['collecte-recette', siteId], queryFn: () => lireRecette(siteId), retry: false });
+  const reparation = useReparation(recette.data?.id);
 
   if (site.isLoading) return <Chargement nom="le site" />;
   if (site.error !== null || !site.data) return <QueryErrorState error={site.error} contexte="ce site" onRetry={() => void site.refetch()} />;
@@ -40,8 +44,14 @@ export function SiteDetailPage() {
           </div>
         }
       />
+      {reparation.data?.a_reparer ? (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <span>Recette à réparer : elle ne lit plus ce site comme avant.</span>
+          <Button variant="secondary" onClick={() => { setOnglet('recette'); setVersReparation(true); }}>Voir la réparation avec Claude</Button>
+        </div>
+      ) : null}
       <Tabs items={ONGLETS} value={onglet} onChange={setOnglet} />
-      {onglet === 'recette' ? <OngletRecette id={siteId} domaine={s.domaine} /> : null}
+      {onglet === 'recette' ? <OngletRecette id={siteId} domaine={s.domaine} versReparation={versReparation} /> : null}
       {onglet === 'versions' ? <OngletVersions id={siteId} /> : null}
       {onglet === 'essai' ? <OngletEssai id={siteId} archive={s.statut === 'archive'} /> : null}
       {onglet === 'reglages' ? <OngletReglages site={s} /> : null}
@@ -50,7 +60,7 @@ export function SiteDetailPage() {
   );
 }
 
-function OngletRecette({ id, domaine }: { id: string; domaine: string }) {
+function OngletRecette({ id, domaine, versReparation }: { id: string; domaine: string; versReparation: boolean }) {
   const qc = useQueryClient();
   const [edition, setEdition] = useState(false);
   const droits = useDroitsSites();
@@ -86,6 +96,7 @@ function OngletRecette({ id, domaine }: { id: string; domaine: string }) {
           <pre role="group" aria-label="Contenu de la recette" tabIndex={0} className="mt-2 max-h-96 overflow-auto rounded-lg bg-slate-50 p-3 text-xs">{JSON.stringify(recette.data.definition, null, 2)}</pre>
         </div>
       )}
+      {recette.data?.id ? <ReparationClaude siteId={id} recetteId={recette.data.id} focus={versReparation} /> : null}
       <div className="space-y-2">
         <label className="block text-sm font-medium text-slate-800" htmlFor="import-recette">Importer une recette (texte collé)</label>
         <textarea id="import-recette" className="h-32 w-full rounded-lg border border-slate-300 p-2 font-mono text-xs" value={texte} onChange={(e) => setTexte(e.target.value)} />

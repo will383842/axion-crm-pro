@@ -94,6 +94,8 @@ class MagicLinkController extends ApiController
             'last_login_user_agent' => substr((string) $request->userAgent(), 0, 255),
         ])->save();
 
+        AuthService::journaliserConnexion('lien_magique', $request, $user); // L8-07
+
         // Pendant 30 minutes, cette session peut changer le mot de passe sans
         // l'ancien (cf. `PasswordChangeController`).
         PasswordChangeController::marquerSessionParLien($request);

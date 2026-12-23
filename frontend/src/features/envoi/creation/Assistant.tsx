@@ -11,7 +11,7 @@ import { EtapeDepart } from './EtapeDepart';
 import { EtapeControles } from './EtapeControles';
 import { EtapeValidation } from './EtapeValidation';
 import { Recapitulatif } from './Recapitulatif';
-import { cibleDeContrat, contenuEtape, premierJourOuvre, saisieDepuis, SAISIE_INITIALE, type Saisie } from './saisie';
+import { appliquer, cibleDeContrat, contenuEtape, estReseau, premierJourOuvre, saisieDepuis, SAISIE_INITIALE, type Saisie } from './saisie';
 import { creerBrouillon, enregistrerEtape, useContexte, useEstimation, useMessagesTypes, type Brouillon, type CibleProposee } from './api';
 import { messageErreur } from '../infrastructure/composants/format';
 import { heureDeParis, jourDeParis } from './outils';
@@ -22,11 +22,14 @@ export function Assistant({
   cibles,
   brouillonInitial,
   cibleInitiale,
+  publicInitial,
 }: {
   cibles: readonly CibleProposee[];
   brouillonInitial: Brouillon | null;
   /** Cible pré-remplie par l'adresse (`?etiquette=` ou `?entreprise=`). */
   cibleInitiale: CibleProposee | null;
+  /** Ouvre directement sur ce public (espace sans aucune cible du CRM). */
+  publicInitial?: 'apporteurs';
 }) {
   const navigate = useNavigate();
   const [saisie, setSaisie] = useState<Saisie>(() =>
@@ -34,11 +37,12 @@ export function Assistant({
       ? saisieDepuis(brouillonInitial)
       : cibleInitiale
         ? { ...SAISIE_INITIALE, cible: { type: cibleInitiale.type, reference: cibleInitiale.reference, libelle: cibleInitiale.libelle }, nom: `Campagne ${cibleInitiale.libelle}` }
-        : SAISIE_INITIALE,
+        : { ...SAISIE_INITIALE, public: publicInitial ?? SAISIE_INITIALE.public },
   );
   // Brouillon rouvert (par ex. copie sans ses destinataires) mais sans cible : on le dit.
-  const [rechoisirCible] = useState(() => brouillonInitial !== null && saisieDepuis(brouillonInitial).cible === null);
-  const reprise = brouillonInitial ? Math.min(5, Math.max(1, brouillonInitial.etape_courante)) : 1;
+  const [rechoisirCible] = useState(() => brouillonInitial !== null && saisieDepuis(brouillonInitial).cible === null && !brouillonInitial.contenu.reseau);
+  // Sans cible du CRM, on ne reprend qu'à l'étape 1.
+  const reprise = brouillonInitial?.contenu.cible ? Math.min(5, Math.max(1, brouillonInitial.etape_courante)) : 1;
   const [etape, setEtape] = useState(reprise);
   const [plusLoin, setPlusLoin] = useState(reprise);
   const [bloquants, setBloquants] = useState<number | null>(null);
@@ -55,6 +59,9 @@ export function Assistant({
   const idRef = useRef<string | null>(brouillonId);
   const creationRef = useRef<Promise<string> | null>(null);
   const sale = useRef(false);
+  /** Dernier enregistrement lancé : les suivants attendent leur tour, le serveur garde donc toujours la dernière saisie. */
+  const dernier = useRef<Promise<void>>(Promise.resolve());
+  const enVol = useRef(0);
   const minuterie = useRef<number | null>(null);
   const zoneEtape = useRef<HTMLDivElement>(null);
   const premierRendu = useRef(true);
@@ -85,17 +92,31 @@ export function Assistant({
         window.clearTimeout(minuterie.current);
         minuterie.current = null;
       }
-      sale.current = false;
-      const id = await assurerBrouillon();
-      const b = await enregistrerEtape(id, numero, contenuEtape(numero, saisieRef.current));
-      setEnregistreA(heureDeParis(b.mis_a_jour_le));
-      setVersion((v) => v + 1);
+      const tour = dernier.current.catch(() => undefined).then(async () => {
+        const id = await assurerBrouillon();
+        sale.current = false;
+        try {
+          const b = await enregistrerEtape(id, numero, contenuEtape(numero, saisieRef.current));
+          setEnregistreA(heureDeParis(b.mis_a_jour_le));
+          setVersion((v) => v + 1);
+        } catch (e) {
+          sale.current = true;
+          throw e;
+        }
+      });
+      dernier.current = tour;
+      enVol.current += 1;
+      try {
+        await tour;
+      } finally {
+        enVol.current -= 1;
+      }
     },
     [assurerBrouillon],
   );
 
   const modifier = useCallback((patch: Partial<Saisie>) => {
-    setSaisie((s) => ({ ...s, ...patch }));
+    setSaisie((s) => appliquer(s, patch));
     sale.current = true;
     setBloquants(null);
   }, []);
@@ -129,19 +150,27 @@ export function Assistant({
     setEtape(n);
     setPlusLoin((p) => Math.max(p, n));
   };
-  const avancer = async (de: number) => {
-    await sauver(de);
-    aller(de + 1);
+  const avancer = async (de: number, vers = de + 1) => {
+    // Une saisie faite pendant l'enregistrement repart avant de changer d'étape : rien d'affiché ne reste non enregistré.
+    do await sauver(de); while (sale.current);
+    aller(vers);
   };
   /** « Continuer » des étapes 1 et 3 : si l'enregistrement échoue, on le dit au lieu de ne rien faire. */
-  const continuer = (de: number) => {
+  const continuer = (de: number, vers = de + 1) => {
     setErreurSuite(null);
-    void avancer(de).catch((e: unknown) => {
+    void avancer(de, vers).catch((e: unknown) => {
       setErreurSuite(messageErreur(e, 'Le brouillon n’a pas pu être enregistré. Vous restez sur cette étape : réessayez dans un instant.'));
     });
   };
 
-  const accessible = bloquants !== null && bloquants === 0 ? 5 : Math.min(4, plusLoin);
+  /** Par la frise : on ne quitte pas l'étape de la cible sans l'avoir enregistrée, sinon une autre cible serait validée. */
+  const ouvrirEtape = (n: number) => {
+    if (etape === 1 && n > 1 && (sale.current || enVol.current > 0)) continuer(1, n);
+    else aller(n);
+  };
+
+  // Au réseau, ou sans cible, tout se joue à l'étape 1 : ni message, ni départ, ni envoi.
+  const accessible = estReseau(saisie) || saisie.cible === null ? 1 : bloquants !== null && bloquants === 0 ? 5 : Math.min(4, plusLoin);
 
   const nomsMessages = useMemo(
     () => saisie.sequence.map((l) => messages.data?.data.find((m) => m.id === l.message_id)?.nom).filter((n): n is string => n !== undefined),
@@ -154,7 +183,7 @@ export function Assistant({
 
   return (
     <div>
-      <Frise courante={etape} accessible={accessible} onAller={aller} />
+      <Frise courante={etape} accessible={accessible} onAller={ouvrirEtape} />
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div ref={zoneEtape} tabIndex={-1} className="min-w-0 outline-none">
           {erreurSuite !== null ? (

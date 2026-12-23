@@ -452,26 +452,31 @@ class ObservabilityController extends Controller
         }
     }
 
-    /** @return list<array<string, mixed>> */
+    /**
+     * Lisible par les quatre rôles (`companies.view`) : ni les connexions (réservées à
+     * `users.manage`, L8-07), ni le `context` brut (empreintes d'IP) n'en sortent.
+     *
+     * @return list<array<string, mixed>>
+     */
     private function recentBusinessEvents(string $workspaceId): array
     {
         try {
             $this->borner();
 
-            return DB::table('business_events')
+            return array_values(DB::table('business_events')
                 ->where('workspace_id', $workspaceId)
+                ->where('action', '!=', 'connexion')
                 ->orderByDesc('created_at')
                 ->limit(50)
-                ->get(['id', 'action', 'resource_type', 'resource_id', 'context', 'created_at'])
+                ->get(['id', 'action', 'resource_type', 'resource_id', 'created_at'])
                 ->map(fn ($r) => [
                     'id' => $r->id,
                     'action' => $r->action,
                     'resource_type' => $r->resource_type,
                     'resource_id' => $r->resource_id,
-                    'context' => is_string($r->context) ? json_decode($r->context, true) : $r->context,
                     'created_at' => $r->created_at,
                 ])
-                ->all();
+                ->all());
         } catch (\Throwable $e) {
             // F39-007 — un flux d'activité vide raconte « il ne se passe rien »,
             // ce qui est la lecture la plus rassurante et la moins verifiable.

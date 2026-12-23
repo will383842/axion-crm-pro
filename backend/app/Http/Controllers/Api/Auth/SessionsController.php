@@ -24,6 +24,8 @@ class SessionsController extends ApiController
 
     public function fermerTiers(Request $r, User $user): JsonResponse
     {
+        $this->refuserHorsEspace($user, 'current_workspace_id');
+
         // Cloisonnement strict : un compte SANS espace courant, d'un autre espace, ou dont
         // l'appartenance à l'espace courant est révoquée → 404 (jamais 403 : il confirmerait l'existence).
         $espace = $this->espaceCourantOuNull();

@@ -57,6 +57,7 @@ class ReseauAValiderController extends ConsoleController
         'cible_inconnue' => 'La cible choisie n\'est pas une fiche candidate.',
         'aucune_candidate' => 'Aucune fiche à mettre à jour pour cette transmission : rien n\'a été écrit.',
         'hors_perimetre' => 'Cette transmission ne peut être que refusée.',
+        'siren_requis' => 'Une entreprise ne se crée pas sans SIREN ni SIRET : rattachez la personne à une fiche existante, ou refusez la transmission. Rien n\'a été écrit.',
         'personne_absente' => 'Aucune personne n\'a été transmise.',
         'champ_sans_conflit' => 'Un champ accepté n\'est pas en conflit.',
         'lot_invalide' => 'Ce lot ne peut plus recevoir de validation.',

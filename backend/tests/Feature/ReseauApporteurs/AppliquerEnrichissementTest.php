@@ -428,12 +428,12 @@ it('sous le rôle applicatif (RLS) : applique dans son espace, ne voit pas la fi
 const AP4_CARNET = 'site:carnet-interlocuteur:00000000-0000-4000-8000-0000000000c1';
 
 /** Passe par la VRAIE réception (rapprochement compris) ; rend le numéro de la ligne en file. */
-function ap4Recevoir(string $ws, array $personne = [], array $entreprise = []): int
+function ap4Recevoir(string $ws, array $personne = [], array $entreprise = [], string $carnet = AP4_CARNET, int $sequence = 1768903200000): int
 {
     $id = (string) Str::uuid();
     WorkspaceContext::run($ws, fn (): string => app(ReseauEnrichissementIngest::class)->recevoir($ws, [
-        'event_id' => $id, 'event_type' => 'reseau_enrichissement_contact', 'schema_version' => 1, 'occurred_at' => '2026-12-17T10:00:00Z', 'sequence' => 1768903200000,
-        'subject_ref' => 'site:transmission:' . $id, 'carnet_ref' => AP4_CARNET, 'apporteur_ref' => 'site:apporteur:' . Str::uuid(),
+        'event_id' => $id, 'event_type' => 'reseau_enrichissement_contact', 'schema_version' => 1, 'occurred_at' => '2026-12-17T10:00:00Z', 'sequence' => $sequence,
+        'subject_ref' => 'site:transmission:' . $id, 'carnet_ref' => $carnet, 'apporteur_ref' => 'site:apporteur:' . Str::uuid(),
         'entreprise' => $entreprise + ['siren' => '123456782', 'siret' => null, 'denomination' => 'Exemple SAS', 'code_postal' => '75000', 'ville' => 'Paris', 'site_web' => null, 'est_media' => false],
         'personne' => $personne + ['prenom' => 'Jeanne', 'nom' => 'Exemple', 'fonction' => 'Directrice', 'email' => 'jeanne@exemple.test', 'telephone' => '0600000000'],
         'attestation_art13' => true, 'information_art14' => ['version' => 'information-article-14/v5'],
@@ -655,3 +655,216 @@ it('refuse un SIREN qui n\'est pas celui du SIRET de la fiche ; l\'accepte s\'il
     'autre SIREN' => ['98765432100017', EnrichissementRefuse::CONFLIT_IDENTIFIANT, null],
     'même SIREN' => ['12345678200010', 'aucun', '123456782'],
 ]);
+
+it('créer une entreprise sans SIREN ni SIRET : refus explicite avant toute écriture, la ligne reste en file ; la rattacher reste possible', function (): void {
+    $ws = ap4Espace();
+    $enr = ap4Recevoir($ws, [], ['siren' => null]);
+    expect(ap4Motif($ws, $enr))->toBe(EnrichissementRefuse::SIREN_REQUIS)
+        ->and(ap4Lire($ws, 'reseau_enrichissements', ['id' => $enr])->statut)->toBe('a_valider')
+        ->and(WorkspaceContext::run($ws, fn (): int => DB::table('companies')->count() + DB::table('contacts')->count() + DB::table('reseau_enrichissements_journal')->count()))->toBe(0);
+
+    // Le SIRET seul suffit, et une fiche déjà connue n'a pas besoin d'un SIREN transmis.
+    ap4Appliquer($ws, ap4Recevoir($ws, [], ['siren' => null, 'siret' => '12345678200010']));
+    expect(ap4Lire($ws, 'companies', ['siren' => '123456782'])->siret)->toBe('12345678200010');
+    $ws = ap4Espace();
+    $id = ap4Fiche($ws, ['postcode' => '75000', 'city' => 'Paris']);
+    ap4Appliquer($ws, ap4Recevoir($ws, [], ['siren' => null]), ['entreprise_id' => $id]);
+    expect((int) ap4Lire($ws, 'contacts', ['workspace_id' => $ws, 'email' => 'jeanne@exemple.test'])->company_id)->toBe($id);
+});
+
+// ── LE TABLEAU DU CARNET : nombre de transmissions × statut des précédentes × moment du refus × voie × coordonnée visée. ──
+// Chaque transmission donne une AUTRE adresse, un AUTRE numéro et un AUTRE employeur : seul le carnet relie la personne à ses anciennes coordonnées.
+
+const AP4_STATUTS = ['a_valider', 'a_arbitrer', 'remplacee', 'refusee', 'annulee', 'validee', 'opposee'];
+const AP4_VOIES = ['adresse', 'téléphone', 'effacement', 'ne pas appeler'];
+const AP4_EMPLOYEURS = [['123456782', 'Exemple SAS', '75000', 'Paris'], ['732829320', 'Modele Industrie', '13000', 'Marseille'], ['552100554', 'Fictive Conseil', '59000', 'Lille']];
+
+/** @return array{email: string, telephone: string} */
+function ap4Coordonnees(int $n): array
+{
+    return ['email' => "adresse{$n}@exemple.test", 'telephone' => '060000000' . $n];
+}
+
+/** La n-ième transmission du carnet, par la vraie réception. */
+function ap4Transmettre(string $ws, int $n, bool $memeEmployeur = false): int
+{
+    [$siren, $nom, $cp, $ville] = AP4_EMPLOYEURS[$memeEmployeur ? 0 : $n - 1];
+
+    return ap4Recevoir($ws, ap4Coordonnees($n), ['siren' => $siren, 'denomination' => $nom, 'code_postal' => $cp, 'ville' => $ville], AP4_CARNET, 1768903200000 + $n);
+}
+
+/** Mène une transmission à l'état voulu, par la vraie décision quand elle existe. Une ligne déjà opposée le reste. */
+function ap4Mener(string $ws, int $enr, string $statut): void
+{
+    if (ap4Lire($ws, 'reseau_enrichissements', ['id' => $enr])->statut === 'opposee') {
+        return;
+    }
+    if (in_array($statut, ['validee', 'annulee'], true)) {
+        if (ap4Motif($ws, $enr) === EnrichissementRefuse::OPPOSEE || $statut === 'validee') {
+            return;
+        }
+        $l = ap4Lire($ws, 'reseau_enrichissements', ['id' => $enr]);
+        WorkspaceContext::run($ws, function () use ($l): void { // « Annuler ce lot » (MC-05) : les fiches créées vont à la corbeille
+            DB::table('contacts')->where('id', $l->cible_contact_id)->update(['deleted_at' => now()]);
+            DB::table('companies')->where('id', $l->cible_entreprise_id)->update(['deleted_at' => now()]);
+        });
+    }
+    if ($statut === 'opposee') {
+        WorkspaceContext::run($ws, fn () => app(ReseauEnrichissementIngest::class)->ecarterCarnet($ws, AP4_CARNET));
+    } elseif ($statut !== 'remplacee') { // `remplacee` : la réception suivante s'en charge
+        WorkspaceContext::run($ws, fn () => DB::table('reseau_enrichissements')->where('id', $enr)
+            ->update(['statut' => $statut] + ($statut === 'refusee' ? ['decidee_par' => (string) Str::uuid(), 'decidee_le' => now()] : [])));
+    }
+}
+
+/** La personne refuse, par une seule voie et une seule de ses coordonnées. */
+function ap4RefuserPar(string $ws, string $voie, int $n): void
+{
+    $c = ap4Coordonnees($n);
+    if ($voie === 'adresse') {
+        DB::table('opt_out')->insert(['email_hash' => hash('sha256', $c['email']), 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
+    } elseif ($voie === 'téléphone') {
+        DB::table('opt_out')->insert(['phone' => $c['telephone'], 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
+    } else {
+        // Le refus est noté sur la fiche qui porte cette adresse : celle née du carnet, sinon une fiche d'une autre source, sous un autre nom.
+        $fiche = WorkspaceContext::run($ws, fn () => DB::table('contacts')->where('workspace_id', $ws)->where('email', $c['email'])->value('id'));
+        $fiche ??= ap4Contact($ws, ap4Ailleurs($ws), ['first_name' => 'Autre', 'last_name' => 'Nom', 'email' => $c['email'], 'person_key' => CleDePersonne::pour($c['email'])]);
+        $marquees = WorkspaceContext::run($ws, fn (): int => $voie === 'effacement' ? MiseAEcart::contacts([(int) $fiche], MiseAEcart::MOTIF_EFFACEMENT) : (int) EcartTelephone::marquerFiche($ws, (int) $fiche));
+        if ($marquees === 0) { // fiche déjà à la corbeille (lot annulé) : l'effacement ne la marque pas, seule l'adresse inscrite dans tous les cas en garde trace
+            expect($voie)->toBe('effacement');
+            ap4RefuserPar($ws, 'adresse', $n);
+        }
+    }
+}
+
+/**
+ * Joue le carnet entier et rend la dernière transmission, à décider.
+ *
+ * @param  list<string>  $statuts  des transmissions précédentes
+ * @param  ?int  $moment  nombre de transmissions déjà reçues quand arrive `$geste`
+ */
+function ap4Carnet(string $ws, array $statuts, ?int $moment = null, ?Closure $geste = null, bool $memeEmployeur = false): int
+{
+    $enr = 0;
+    $lignes = [];
+    foreach ([...$statuts, null] as $i => $statut) {
+        if ($moment === $i && $geste !== null) {
+            $geste();
+        }
+        $enr = $lignes[] = ap4Transmettre($ws, $i + 1, $memeEmployeur);
+        if ($statut !== null) {
+            ap4Mener($ws, $enr, $statut);
+        }
+    }
+    // La réception suivante a remplacé celles qui attendaient : le tableau veut aussi les voir encore en attente.
+    foreach ($statuts as $i => $statut) {
+        if (in_array($statut, ['a_valider', 'a_arbitrer'], true)) {
+            ap4Mener($ws, $lignes[$i], $statut);
+        }
+    }
+    if ($moment === count($statuts) + 1 && $geste !== null) {
+        $geste();
+    }
+
+    return $enr;
+}
+
+/** @return list<list<string>> tous les enchaînements de statuts des transmissions précédentes */
+function ap4Enchainements(int $precedentes, array $statuts): array
+{
+    return $precedentes === 0 ? [[]] : array_merge([], ...array_map(static fn (array $debut): array => array_map(static fn (string $s): array => [...$debut, $s], $statuts), ap4Enchainements($precedentes - 1, $statuts)));
+}
+
+it('TABLEAU DU CARNET : opposée par une ancienne ou la nouvelle coordonnée, la personne n\'est jamais créée ni enrichie', function (int $transmissions, string $voie): void {
+    $photo = fn (string $ws): string => WorkspaceContext::run($ws, fn (): string => json_encode(array_map(static fn (string $t): array => DB::table($t)->where('workspace_id', $ws)->orderBy('id')->get()->all(), ['companies', 'contacts', 'contacts_provenances_tiers', 'reseau_enrichissements_journal', 'propositions_champs'])));
+    $fautes = [];
+    $cas = 0;
+    foreach (ap4Enchainements($transmissions - 1, AP4_STATUTS) as $statuts) {
+        foreach (range(0, $transmissions) as $moment) {
+            foreach (array_unique([1, $transmissions]) as $visee) {
+                // Trois transmissions : chaque case (statuts × moment × coordonnée) est jouée par une voie, à tour de rôle.
+                $tour = array_search($statuts[0] ?? '', AP4_STATUTS, true) + array_search($statuts[1] ?? '', AP4_STATUTS, true) + $moment + $visee;
+                if ($transmissions === 3 && AP4_VOIES[$tour % 4] !== $voie) {
+                    continue;
+                }
+                foreach ($transmissions === 3 ? [false] : [false, true] as $memeEmployeur) {
+                    $ws = ap4Espace();
+                    $enr = ap4Carnet($ws, $statuts, $moment, fn () => ap4RefuserPar($ws, $voie, $visee), $memeEmployeur);
+                    $avant = $photo($ws);
+                    $motif = ap4Motif($ws, $enr);
+                    $l = ap4Lire($ws, 'reseau_enrichissements', ['id' => $enr]);
+                    if (! in_array($motif, [EnrichissementRefuse::OPPOSEE, EnrichissementRefuse::DEJA_DECIDEE], true) || [$l->statut, $l->charge, $l->candidats] !== ['opposee', '{}', '[]'] || $photo($ws) !== $avant) {
+                        $fautes[] = implode(' > ', [...$statuts, "refus après {$moment}", "coordonnée {$visee}", $memeEmployeur ? 'même employeur' : 'autre employeur', $motif, $l->statut]);
+                    }
+                    $cas++;
+                    DB::table('opt_out')->delete(); // liste globale : l'espace suivant repart de zéro
+                }
+            }
+        }
+    }
+    expect($fautes)->toBe([])->and($cas)->toBeGreaterThanOrEqual([1 => 4, 2 => 84, 3 => 90][$transmissions]);
+})->with([1, 2, 3])->with(AP4_VOIES);
+
+it('TABLEAU DU CARNET, témoin : sans refus, avec une homonyme refusée ailleurs, ou un autre carnet opposé, la personne est créée', function (int $transmissions, string $temoin): void {
+    $fautes = [];
+    foreach (ap4Enchainements($transmissions - 1, array_values(array_diff(AP4_STATUTS, ['opposee']))) as $statuts) {
+        foreach ($temoin === 'sans refus' ? [null] : [0, $transmissions] as $moment) {
+            $ws = ap4Espace();
+            $enr = ap4Carnet($ws, $statuts, $moment, function () use ($ws, $temoin): void {
+                if ($temoin === 'homonyme') {
+                    $c = ['contact' => ap4Contact($ws, ap4Ailleurs($ws), ['email' => 'ancienne@exemple.test', 'phone' => '0699999999'])];
+                    ap4Refuser($ws, 'opposée', $c, false);
+                    ap4Refuser($ws, 'ne pas appeler', $c, false);
+                } else {
+                    DB::table('opt_out')->insert(['email_hash' => hash('sha256', 'autre@exemple.test'), 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
+                    $autre = ap4Recevoir($ws, ['email' => 'autre@exemple.test', 'telephone' => '0611111111'], ['siren' => '542065479', 'denomination' => 'Autre Maison', 'code_postal' => '33000', 'ville' => 'Bordeaux'], 'site:carnet-interlocuteur:00000000-0000-4000-8000-0000000000c2');
+                    expect(ap4Lire($ws, 'reseau_enrichissements', ['id' => $autre])->statut)->toBe('opposee');
+                }
+            });
+            $motif = ap4Motif($ws, $enr);
+            if ($motif !== 'aucun' || ap4Lire($ws, 'contacts', ['workspace_id' => $ws, 'email' => ap4Coordonnees($transmissions)['email']]) === null) {
+                $fautes[] = implode(' > ', [...$statuts, 'geste après ' . ($moment ?? '-'), $motif]);
+            }
+            DB::table('opt_out')->delete();
+        }
+    }
+    expect($fautes)->toBe([]);
+})->with([1, 2, 3])->with(['sans refus', 'homonyme', 'autre carnet']);
+
+it('carnet : la personne est aussi reconnue par ce que ses autres transmissions avaient trouvé, ou par le registre des retraits', function (Closure $preparer): void {
+    $ws = ap4Espace();
+    $id = ap4Fiche($ws, ['siren' => null, 'foreign_id' => 'ancre-test-1', 'country_code' => 'FR', 'postcode' => '75000', 'city' => 'Paris']);
+    $contact = ap4Contact($ws, $id, ['email' => 'ancienne@exemple.test', 'phone' => '0699999999']);
+    ap4Transmettre($ws, 1); // même nom, entreprise probable : la seconde transmission, chez un autre employeur, ne la voit plus
+    WorkspaceContext::run($ws, fn () => $preparer($ws, ['contact' => $contact]));
+    ap4ExigerOpposee($ws, ap4Transmettre($ws, 2));
+})->with([
+    'opposée par une troisième adresse' => [fn (string $ws, array $c) => ap4Refuser($ws, 'opposée', $c, false)],
+    'ne pas appeler' => [fn (string $ws, array $c) => ap4Refuser($ws, 'ne pas appeler', $c, false)],
+    'retirée pour de bon' => [fn (string $ws, array $c) => ap4Refuser($ws, 'retirée', $c, true)],
+]);
+
+it('carnet : fiche née d\'un lot annulé, puis effacée à la demande de la personne sous une adresse corrigée entre-temps : jamais recréée', function (): void {
+    $ws = ap4Espace();
+    $enr = ap4Carnet($ws, ['annulee'], 1, fn () => WorkspaceContext::run($ws, function (): void {
+        $fiche = (int) DB::table('contacts')->value('id');
+        DB::table('contacts')->where('id', $fiche)->update(['email' => 'corrigee@exemple.test', 'phone' => null, 'person_key' => null, 'metadata' => json_encode(['motif' => MiseAEcart::MOTIF_EFFACEMENT])]);
+    }));
+    expect(ap4Motif($ws, $enr))->toBe(EnrichissementRefuse::OPPOSEE)
+        ->and(ap4Lire($ws, 'contacts', ['email' => ap4Coordonnees(2)['email']]))->toBeNull();
+});
+
+it('carnet : une transmission sans personne, ou l\'ancien numéro d\'un standard partagé', function (): void {
+    // L'entreprise seule, après le refus de la personne du même carnet : tout le carnet est fermé.
+    $ws = ap4Espace();
+    ap4Transmettre($ws, 1);
+    DB::table('opt_out')->insert(['email_hash' => hash('sha256', ap4Coordonnees(1)['email']), 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
+    ap4ExigerOpposee($ws, ap4File($ws, [], null));
+    DB::table('opt_out')->delete();
+
+    // Un collègue d'un autre nom partageait l'ancien numéro : son refus d'adresse ne vaut que pour lui.
+    $ws = ap4Espace();
+    $collegue = ap4Contact($ws, ap4Ailleurs($ws), ['first_name' => 'Paul', 'last_name' => 'Autre', 'email' => 'ancienne@exemple.test', 'phone' => ap4Coordonnees(1)['telephone']]);
+    ap4Refuser($ws, 'opposée', ['contact' => $collegue], false);
+    expect(ap4Motif($ws, ap4Carnet($ws, ['refusee'])))->toBe('aucun');
+});

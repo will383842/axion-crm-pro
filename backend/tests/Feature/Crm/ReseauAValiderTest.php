@@ -291,6 +291,12 @@ it('identifiant ou adresse portés par une fiche à la corbeille : le message le
     mc06Valider($this, B::file($this->ws, [], [], ['siren' => '987654324']))->assertStatus(409)->assertJsonPath('erreur', 'fiche_a_la_corbeille');
 });
 
+it('créer une entreprise sans SIREN ni SIRET : 422, et le message dit quoi faire', function (): void {
+    $enr = B::file($this->ws, [], [], ['siren' => null]);
+    $r = mc06Valider($this, $enr)->assertStatus(422)->assertJsonPath('erreur', 'siren_requis');
+    expect($r->json('message'))->toContain('SIREN')->and(B::lire($this->ws, 'reseau_enrichissements', ['id' => $enr])->statut)->toBe('a_valider');
+});
+
 it('entreprise proche qui refuse toute prospection : « créer » le dit, sans parler de doublon', function (): void {
     $id = B::fiche($this->ws, ['siren' => '987654324']);
     B::dans($this->ws, fn () => app(RegistreOppositionManuel::class)->inscrire($this->ws, 'organisation', '987654324', 'test', 'test'));

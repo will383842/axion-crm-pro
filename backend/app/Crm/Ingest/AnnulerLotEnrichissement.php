@@ -240,7 +240,7 @@ final class AnnulerLotEnrichissement
             foreach (array_intersect(self::meneuses($journal, Propositions::PERSONNE, $id), ['email', 'phone']) as $champ) {
                 $r = $remontee->pour(Propositions::PERSONNE, $f, $champ);
                 if ($r !== null) {
-                    $personnes[] = (object) ([$champ => $r['valeur']] + $r['suivent'] + ['id' => 0, 'email' => null, 'phone' => null, 'person_key' => null, 'metadata' => null]);
+                    $personnes[] = (object) ([$champ => $r['valeur']] + $r['suivent'] + ['id' => 0, 'email' => null, 'phone' => null, 'person_key' => null]);
                 }
             }
             $siren = DB::table('companies')->where('workspace_id', $espace)->where('id', $f->company_id)->first(['siren', 'deleted_at'])?->siren;

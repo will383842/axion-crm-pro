@@ -37,6 +37,9 @@ final class EnrichissementRefuse extends RuntimeException
     /** « Créer » est interdit quand un candidat certain existe. */
     public const CREATION_INTERDITE = 'creation_interdite';
 
+    /** Entreprise à créer sans SIREN ni SIRET : une fiche a toujours une ancre. La ligne reste en file ; la rattacher à une fiche reste possible. */
+    public const SIREN_REQUIS = 'siren_requis';
+
     /** SIREN/SIRET ou e-mail différent de celui de la fiche, ou déjà porté ailleurs ; ou personne de même nom déjà dans l'entreprise. */
     public const CONFLIT_IDENTIFIANT = 'conflit_identifiant';
 

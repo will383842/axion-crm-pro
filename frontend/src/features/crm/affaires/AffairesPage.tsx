@@ -117,12 +117,12 @@ function FenetreRaison({ affaire, onFermer }: { affaire: Affaire | null; onFerme
 function AffairesPageDemo() {
   const produit = useProduitCourant();
   const { data, isLoading, error, refetch } = useAffaires();
-  const deplacer = useDeplacerAffaire();
+  const deplacer = useDeplacerAffaire(() => toast.error('L’affaire n’a pas été déplacée.'));
   const [aPerdre, setAPerdre] = useState<Affaire | null>(null);
 
   function onDeplacer(affaire: Affaire, etape: EtapeAffaire) {
     if (etape === 'perdu') setAPerdre(affaire);
-    else deplacer.mutate({ id: affaire.id, etape }, { onError: () => toast.error('L’affaire n’a pas été déplacée.') });
+    else deplacer.mutate({ id: affaire.id, etape });
   }
 
   const resume = data ? resumer(data.data, data.aujourdhui) : null;

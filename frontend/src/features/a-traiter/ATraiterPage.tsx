@@ -35,6 +35,9 @@ export const ONGLETS_A_TRAITER: ReadonlyArray<{ id: OngletATraiter; label: strin
   { id: 'arbitrage', label: 'Personnes à rattacher', compteur: 'a_rattacher' },
 ];
 
+/** Files du propriétaire seul. */
+const COMPTEURS_RESERVES: ReadonlySet<CleCompteur> = new Set<CleCompteur>(['propositions', 'demandes_rgpd']);
+
 /** L'onglet demandé par l'adresse, vérifié : une adresse écrite à la main n'est pas sûre. */
 export function ongletDeLAdresse(valeur: unknown): OngletATraiter {
   return ONGLETS_A_TRAITER.find((o) => o.id === valeur)?.id ?? 'doublons';
@@ -57,12 +60,15 @@ export function ATraiterPage() {
 
   const total = lus?.a_traiter;
   // Un compteur illisible (`null`) ne vaut pas 0 : le total est alors partiel, et « Rien à traiter » serait faux.
-  // « Propositions » et « Effacements » : le serveur rend `null` à tout autre rôle que propriétaire. Ce n'est pas une panne.
-  const illisibles = lus === undefined ? [] : CLES_ONGLETS_A_TRAITER.filter((c) => lus[c] === null && (owner.estOwner || (c !== 'propositions' && c !== 'demandes_rgpd')));
-  const partiel = illisibles.length > 0;
+  const illisibles = lus === undefined ? [] : CLES_ONGLETS_A_TRAITER.filter((c) => lus[c] === null);
+  // Compteurs réservés : le serveur rend `null` à tout autre rôle que propriétaire, ce n'est pas une panne. On ne
+  // les ignore que si le rôle a été LU : un rôle illisible laisse le doute, donc l'alerte.
+  const autreRole = owner.roleLu && !owner.estOwner;
+  const partiel = illisibles.some((c) => !autreRole || !COMPTEURS_RESERVES.has(c));
+  const enLecture = compteurs.isPending || (owner.enAttente && illisibles.some((c) => COMPTEURS_RESERVES.has(c)));
   let resume: string;
   if (!consoleOuverte) resume = 'Les chiffres ne sont pas affichés tant que la console n’est pas ouverte.';
-  else if (compteurs.isPending) resume = 'Lecture des chiffres…';
+  else if (enLecture) resume = 'Lecture des chiffres…';
   else if (compteurs.isError) resume = 'Les chiffres n’ont pas pu être lus pour le moment.';
   else if (typeof total !== 'number') resume = 'Les chiffres ne sont pas disponibles pour le moment.';
   else if (partiel) {
@@ -81,17 +87,17 @@ export function ATraiterPage() {
           <Erreur onRetry={() => void compteurs.refetch()} />
         </div>
       ) : null}
-      {consoleOuverte && !compteurs.isPending && !compteurs.isError && partiel ? (
+      {consoleOuverte && !enLecture && !compteurs.isError && partiel ? (
         <div role="alert" data-compteur-illisible className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
           Un compteur n’a pas pu être lu, donc la pastille du menu est partielle. Les onglets restent ouverts : vérifiez-les un par un.
         </div>
       ) : null}
-      {consoleOuverte && !compteurs.isPending && !compteurs.isError && !partiel && total === 0 ? (
+      {consoleOuverte && !enLecture && !compteurs.isError && !partiel && total === 0 ? (
         <div className="mb-4">
           <Vide titre="Rien à traiter" description="Aucun doublon, aucune proposition ni aucune demande n’attend. Les onglets restent ouverts si vous voulez tout revoir." />
         </div>
       ) : null}
-      {consoleOuverte && compteurs.isPending ? <Chargement texte="Lecture des chiffres…" /> : null}
+      {consoleOuverte && enLecture ? <Chargement texte="Lecture des chiffres…" /> : null}
 
       <Tabs
         items={items}

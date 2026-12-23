@@ -127,6 +127,27 @@ describe('À traiter — compteurs réservés au propriétaire', () => {
     await monter({ handlers: [getJson('/crm/a-traiter/compteurs', { ...RESERVES, doublons: null }), getJson('/auth/me', VIEWER)] });
     expect(await screen.findByRole('alert')).toHaveTextContent('la pastille du menu est partielle');
   });
+
+  it('PROPRIÉTAIRE : un compteur réservé en panne est signalé', async () => {
+    await monter({ handlers: [getJson('/crm/a-traiter/compteurs', RESERVES), getJson('/auth/me', OWNER)] });
+    expect(await screen.findByRole('alert')).toHaveTextContent('la pastille du menu est partielle');
+    expect(screen.queryByText('Rien à traiter pour le moment.')).toBeNull();
+  });
+
+  it('RÔLE ILLISIBLE (panne de /auth/me) : le doute est signalé, jamais « Rien à traiter »', async () => {
+    await monter({ handlers: [getJson('/crm/a-traiter/compteurs', RESERVES), getStatus('/auth/me', 500)] });
+    expect(await screen.findByRole('alert')).toHaveTextContent('la pastille du menu est partielle');
+    expect(screen.queryByText('Rien à traiter pour le moment.')).toBeNull();
+  });
+
+  it('RÔLE ENCORE ATTENDU : « Lecture des chiffres… », ni alerte ni « Rien à traiter »', async () => {
+    await monter({ handlers: [getJson('/crm/a-traiter/compteurs', { ...RESERVES, doublons: 4 }), http.get(apiUrl('/auth/me'), () => new Promise(() => {}))] });
+    // La pastille de l'onglet prouve que les compteurs, eux, sont arrivés.
+    expect(await screen.findByRole('tab', { name: /^Doublons\s*4$/ })).toBeInTheDocument();
+    expect(screen.getAllByText('Lecture des chiffres…').length).toBeGreaterThan(0);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(/éléments à traiter/)).toBeNull();
+  });
 });
 
 describe('À traiter — les onglets', () => {

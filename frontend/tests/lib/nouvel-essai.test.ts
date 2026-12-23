@@ -40,6 +40,12 @@ describe('doitReessayer', () => {
     expect(doitReessayer(NOUVEAUX_ESSAIS_MAX, reponse(500))).toBe(false);
   });
 
+  it.each([429, 503])('%i (panne passagère) : nouvel essai, deux fois au plus', (status) => {
+    expect(doitReessayer(0, reponse(status))).toBe(true);
+    expect(doitReessayer(1, reponse(status))).toBe(true);
+    expect(doitReessayer(NOUVEAUX_ESSAIS_MAX, reponse(status))).toBe(false);
+  });
+
   it('pas de réponse du serveur (réseau, délai) : nouvel essai', () => {
     expect(doitReessayer(0, new Error('Network Error'))).toBe(true);
     expect(doitReessayer(0, null)).toBe(true);

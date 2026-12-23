@@ -47,8 +47,6 @@ api.interceptors.request.use(async (config) => {
 // que la redirection marchait. Le contrat du serveur est écrit ici, une fois.
 type ReponseErreurApi = { error?: string; message?: string; methode?: string };
 
-const REFUS_ANGLAIS: ReadonlySet<string> = new Set(['User does not have the right permissions.', 'This action is unauthorized.']);
-
 api.interceptors.response.use(
   (resp) => resp,
   async (error: unknown) => {
@@ -60,12 +58,6 @@ api.interceptors.response.use(
       corps.message = MESSAGE_REFUS;
     }
     const code = erreur?.response?.data?.error;
-
-    // Les refus de droits du serveur arrivent en anglais et les écrans affichent son message tel quel.
-    const donnees = erreur?.response?.data;
-    if (status === 403 && donnees?.message !== undefined && REFUS_ANGLAIS.has(donnees.message)) {
-      donnees.message = 'Vous n’avez pas le droit de faire cela.';
-    }
 
     // `prefer-promise-reject-errors` : on rejette avec une valeur dont le type
     // est établi, jamais avec un `unknown`. Le rejet reste l'objet d'origine

@@ -226,6 +226,30 @@ test('start — draft → running + LaunchCampaignJob dispatched', function () {
     Queue::assertPushed(LaunchCampaignJob::class);
 });
 
+test('start — prise au même instant par le planificateur → 422 invalid_state, un seul départ', function (string $statut) {
+    [$u, $w] = makeCampaignUser();
+    $c = ScrapingCampaign::create([
+        'workspace_id' => $w->id, 'created_by' => $u->id,
+        'name' => 'C', 'status' => $statut, 'scheduled_at' => now()->subMinute(),
+        'sources' => ['insee'], 'zones' => [['type' => 'department', 'code' => '75']],
+    ]);
+    Queue::fake();
+    // Juste après la lecture de la collecte par le contrôleur, le planificateur la démarre.
+    $depart = now()->subSeconds(5)->startOfSecond();
+    ScrapingCampaign::retrieved(static fn (ScrapingCampaign $m) => $m->status === $statut
+        ? ScrapingCampaign::query()->whereKey($m->id)->update(['status' => 'running', 'started_at' => $depart]) : null);
+    try {
+        $this->actingAs($u)->postJson("/api/v1/campaigns/{$c->id}/start")
+            ->assertStatus(422)
+            ->assertJsonPath('error', 'invalid_state')
+            ->assertJsonPath('status', 'running');
+        expect($c->fresh()->started_at->equalTo($depart))->toBeTrue();
+        Queue::assertNothingPushed();
+    } finally {
+        ScrapingCampaign::flushEventListeners();
+    }
+})->with(['scheduled', 'draft']);
+
 test('start — completed → 422 invalid_state', function () {
     [$u, $w] = makeCampaignUser();
     $c = ScrapingCampaign::create([

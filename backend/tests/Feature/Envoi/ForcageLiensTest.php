@@ -215,3 +215,48 @@ test('ENV-L5B porte : « clients » exige un domaine d\'envoi réservé, la fich
     config(['envoi.liens.domaines_clients' => [FL_DOMAINE]]);
     expect(flPorte($this, 'https://principal.example.test', [], $entreprise))->toBe([]);
 });
+
+/** Un hôte et son état de surveillance. */
+function flHote($t, string $hote, array $etat): void
+{
+    DB::table('envoi_liens_hotes')->insert(['workspace_id' => $t->ws, 'hote' => $hote, 'vu_le' => now(), 'cree_le' => now()->subDays(5)] + $etat);
+}
+
+test('ENV-L5B forçage : 409 et phrase claire si l\'hôte est suspendu, injoignable ou pas encore contrôlé ; rien d\'écrit', function (?array $etat, string $code, string $phrase) {
+    config(['envoi.liens.surveillance_active' => true, 'envoi.liens.sonde_active' => true]);
+    flHote($this, 'sain.example.test', ['non_liste_le' => now(), 'joignable_le' => now(), 'sonde_statut' => 'joignable']);
+    if ($etat !== null) {
+        flHote($this, FL_DOMAINE, array_map(fn ($v) => $v === 'maintenant' ? now() : $v, $etat));
+    }
+    $r = flForcer($this, ['hotes' => ['sain.example.test', strtoupper(FL_DOMAINE)]])->assertStatus(409)->assertJsonPath('error', $code);
+    expect($r->json('message'))->toContain(FL_DOMAINE)->toContain($phrase)->not->toContain('sain.example.test')
+        ->and(DB::table('envoi_liens_forcages')->count())->toBe(0)
+        ->and(DB::table('business_events')->where('action', 'envoi.liens.force')->count())->toBe(0);
+})->with([
+    'suspendu' => [['suspendu_le' => 'maintenant', 'non_liste_le' => 'maintenant', 'joignable_le' => 'maintenant', 'sonde_statut' => 'joignable'], 'hote_suspendu', 'liste noire'],
+    'injoignable' => [['non_liste_le' => 'maintenant', 'sonde_statut' => 'injoignable'], 'lien_injoignable', 'ne répond pas'],
+    'suspendu ET injoignable : la suspension d\'abord' => [['suspendu_le' => 'maintenant', 'sonde_statut' => 'injoignable'], 'hote_suspendu', 'liste noire'],
+    'jamais contrôlé' => [null, 'controle_en_attente', 'pas encore'],
+    'contrôle trop ancien' => [['non_liste_le' => '2026-01-01 00:00:00+00', 'joignable_le' => 'maintenant', 'sonde_statut' => 'joignable'], 'controle_en_attente', 'pas encore'],
+]);
+
+test('ENV-L5B forçage : le 409 tombe AVANT de demander un code ; un parent suspendu compte ; un autre espace ne compte pas', function () {
+    flHote($this, 'example.test', ['suspendu_le' => now()]);
+    $forcer = fn () => $this->actingAs($this->user)->withSession(['2fa_passed_at' => now()->toIso8601String()])->postJson(
+        "/api/v1/envoi/campagnes/{$this->campagne}/forcer-liens",
+        ['motif' => 'Lien voulu par le responsable', 'hotes' => [FL_DOMAINE]],
+        ['Origin' => 'http://localhost'],
+    );
+    $forcer()->assertStatus(409)->assertJsonPath('error', 'hote_suspendu');
+    WorkspaceContext::set($this->ws);
+    DB::table('envoi_liens_hotes')->where('hote', 'example.test')->update(['suspendu_le' => null]);
+    $autre = (string) Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'fl-' . Str::random(8), 'name' => 'Autre espace', 'settings' => []])->id;
+    WorkspaceContext::run($autre, fn () => DB::table('envoi_liens_hotes')->insert(['workspace_id' => $autre, 'hote' => FL_DOMAINE, 'suspendu_le' => now(), 'vu_le' => now(), 'cree_le' => now()]));
+    $forcer()->assertForbidden()->assertJsonPath('error', 'confirmation_requise');
+});
+
+test('ENV-L5B forçage : hôtes contrôlés et sains, surveillance allumée => autorisé', function () {
+    config(['envoi.liens.surveillance_active' => true, 'envoi.liens.sonde_active' => true]);
+    flHote($this, FL_DOMAINE, ['non_liste_le' => now(), 'joignable_le' => now(), 'sonde_statut' => 'joignable']);
+    flForcer($this)->assertCreated();
+});

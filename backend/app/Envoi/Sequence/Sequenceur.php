@@ -120,6 +120,8 @@ final class Sequenceur
 
     private const ACTION_CONTENU_REFUSE = 'envoi.campagne.contenu_refuse';
 
+    private const ACTION_HOTE_INJOIGNABLE = 'envoi.campagne.hote_injoignable';
+
     public function __construct(
         private readonly ServeurEnvoi $serveur,
         private readonly LecteurFiche $fiches,
@@ -134,12 +136,26 @@ final class Sequenceur
     /** @var list<array{0: string, 1: array<string, mixed>}> alertes critiques en attente du COMMIT de la transaction en cours */
     private array $alertes = [];
 
+    /** @var list<string> hôtes sans contrôle récent, pour TOUS les messages retenus du cycle en cours */
+    private array $hotesEnPanne = [];
+
     /**
      * Traite toutes les inscriptions échues de l'espace courant.
      *
      * @return array<string, int> compte par résultat
      */
     public function executer(string $ws, DateTimeImmutable $maintenant, int $limite = 100): array
+    {
+        $this->hotesEnPanne = [];
+        try {
+            return $this->cycle($ws, $maintenant, $limite);
+        } finally {
+            $this->alerterSurveillanceEnPanne($ws); // même si le cycle s'interrompt : les messages déjà retenus attendent deux heures
+        }
+    }
+
+    /** @return array<string, int> */
+    private function cycle(string $ws, DateTimeImmutable $maintenant, int $limite): array
     {
         // Une séquence EN PAUSE (dernier geste de `envoi_sequences_gestes`, D6) est sautée ici : ses inscriptions ne sont pas
         // traitées, donc leur compteur de reports ne bouge pas. Le geste est lu AVANT le traitement, puis RELU avant chaque inscription (une pause posée en plein cycle arrête les suivantes) : le stop gagne toujours.
@@ -169,6 +185,17 @@ final class Sequenceur
         }
 
         return $bilan;
+    }
+
+    /** Une fois le cycle fini : l'alerte est limitée à une par heure, elle doit donc citer d'un coup les hôtes de tous les messages. */
+    private function alerterSurveillanceEnPanne(string $ws): void
+    {
+        $hotes = array_values(array_unique($this->hotesEnPanne));
+        $this->hotesEnPanne = [];
+        if ($hotes !== []) {
+            sort($hotes);
+            AlerteLiens::critique('attente:' . $ws, 'envoi.liens_surveillance_en_panne : des messages attendent, leurs liens n\'ont plus de contrôle favorable récent. Vérifier envoi:liens:listes et envoi:liens:sonde ; un hôte suspendu ne peut être repris que listes allumées (ENVOI_LIENS_SURVEILLANCE_ACTIVE).', ['workspace_id' => $ws, 'hotes' => $hotes]);
+        }
     }
 
     /** Dernier geste de la séquence de l'inscription (`envoi_sequences_gestes`, D6) : `pause` => séquence en pause. */
@@ -223,8 +250,11 @@ final class Sequenceur
                 }, $maintenant);
             }
             if ($e->estAttente()) {
-                // Report d'ATTENTE (envoi réel éteint, arrêt général, mode témoins) : ni compteur, ni alerte, ni limite.
-                return $this->conclure($plan, fn (\stdClass $ins): string => $this->reporter($ins, $plan['rang'], $e->getMessage(), $plan['fenetre'], $maintenant), $maintenant);
+                // Report d'ATTENTE (envoi réel éteint, arrêt général, mode témoins) : ni compteur, ni alerte, ni limite. Le débit du
+                // serveur d'envoi donne son propre délai : le message repart dès qu'il est passé, dans la fenêtre.
+                $quand = $e->reessayerDansSecondes === null ? null : $plan['fenetre']->prochain($maintenant->modify("+{$e->reessayerDansSecondes} seconds"));
+
+                return $this->conclure($plan, fn (\stdClass $ins): string => $this->reporter($ins, $plan['rang'], $e->getMessage(), $plan['fenetre'], $maintenant, $quand), $maintenant);
             }
 
             return $this->conclure($plan, fn (\stdClass $ins): string => $this->reporterAvecPlafond($ins, $plan['rang'], $e->getMessage(), $plan['fenetre'], $maintenant), $maintenant);
@@ -543,19 +573,19 @@ final class Sequenceur
     /**
      * ENV-L5B : le contenu, ou l'état d'un lien, retient le message. Ni compteur d'échecs ni compteur de reports, inscription toujours
      * active. UNE alerte par campagne et nature de refus (jamais par destinataire). Un hôte suspendu ou muet a déjà son alerte
-     * (`DepotHotesLiens`) ; une attente due à une surveillance qui ne contrôle plus alerte ICI, car la tâche en panne ne le peut pas.
+     * (`DepotHotesLiens`), complétée UNE fois par campagne qui attend un hôte muet. Une surveillance qui ne contrôle plus alerte en fin
+     * de cycle, car la tâche en panne ne le peut pas.
      */
     private function reporterContenu(string $ws, string $inscriptionId, RefusContenu $e, DateTimeImmutable $maintenant): string
     {
         try {
-            $enPanne = $e->hotesEnPanne;
+            array_push($this->hotesEnPanne, ...$e->hotesEnPanne); // dite en fin de cycle
             // Un premier constat peut suivre l'allumage de la surveillance ; s'il dure plus d'un passage de chaque tâche, c'est une panne.
             foreach ($e->hotesSansPassage as $repere => $hote) {
                 if (AlerteLiens::dure($ws . '|' . $repere, self::DELAI_PREMIER_PASSAGE_MINUTES)) {
-                    $enPanne[] = $hote;
+                    $this->hotesEnPanne[] = $hote;
                 }
             }
-            $enPanne = array_values(array_unique($enPanne));
             $heures = $e->attente ? self::REPORT_ATTENTE_LIEN_HEURES : self::REPORT_CONTENU_HEURES;
             DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('id', $inscriptionId)->where('statut', 'active')->update([
                 'derniere_erreur' => mb_substr(MotifLien::PREFIXE . implode(MotifLien::SEPARATEUR, $e->motifs), 0, 500),
@@ -563,11 +593,10 @@ final class Sequenceur
                 'prochaine_echeance' => $maintenant->modify("+{$heures} hours")->format('c'),
             ]);
             (new DepotHotesLiens)->enregistrer($ws, $e->hotesAVerifier); // la transaction du départ est défaite : c'est ici qu'on l'écrit
-            if ($enPanne !== []) {
-                AlerteLiens::critique('attente:' . $ws, 'envoi.liens_surveillance_en_panne : des messages attendent, leurs liens n\'ont plus de contrôle favorable récent. Vérifier envoi:liens:listes et envoi:liens:sonde ; un hôte suspendu ne peut être repris que listes allumées (ENVOI_LIENS_SURVEILLANCE_ACTIVE).', ['workspace_id' => $ws, 'hotes' => $enPanne]);
-            }
             if (! $e->attente) {
                 $this->alerterContenuUneFois($ws, $inscriptionId, $e);
+            } else {
+                $this->alerterHotesInjoignables($ws, $inscriptionId, $e->hotesInjoignables);
             }
         } catch (Throwable $autre) {
             Log::error('envoi.sequenceur_refus_contenu_non_note', ['workspace_id' => $ws, 'inscription_id' => $inscriptionId, 'erreur' => $autre::class]);
@@ -583,21 +612,57 @@ final class Sequenceur
      */
     private function alerterContenuUneFois(string $ws, string $inscriptionId, RefusContenu $e): void
     {
+        $natures = array_values(array_unique(array_map(fn (string $m) => (string) preg_replace('/« .*? »/u', '« »', $m), $e->motifs)));
+        sort($natures);
+        $this->alerterCampagneUneFois(
+            $ws,
+            $inscriptionId,
+            self::ACTION_CONTENU_REFUSE,
+            hash('sha256', implode("\n", $natures)),
+            'envoi.campagne_contenu_refuse : le contenu bloque les départs, correction requise.',
+            ['motifs' => $e->motifs],
+        );
+    }
+
+    /**
+     * L'alerte de la sonde part une fois par panne : une campagne qui se met à attendre plus tard passerait inaperçue. Une par campagne et
+     * par hôte, jamais une par essai.
+     *
+     * @param  list<string>  $hotes
+     */
+    private function alerterHotesInjoignables(string $ws, string $inscriptionId, array $hotes): void
+    {
+        foreach ($hotes as $hote) {
+            $this->alerterCampagneUneFois(
+                $ws,
+                $inscriptionId,
+                self::ACTION_HOTE_INJOIGNABLE,
+                $hote,
+                'envoi.campagne_hote_injoignable : les messages de la campagne attendent un hôte de lien qui ne répond pas.',
+                ['hote' => $hote],
+            );
+        }
+    }
+
+    /**
+     * Mémoire : le journal métier, écrit APRÈS l'alerte (une alerte en double plutôt que perdue).
+     *
+     * @param  array<string, mixed>  $contexte
+     */
+    private function alerterCampagneUneFois(string $ws, string $inscriptionId, string $action, string $repere, string $message, array $contexte): void
+    {
         $s = DB::table('envoi_inscriptions AS i')->join('envoi_sequences AS s', fn ($j) => $j->on('s.id', 'i.sequence_id')->on('s.workspace_id', 'i.workspace_id'))
             ->where('i.workspace_id', $ws)->where('i.id', $inscriptionId)->first(['s.id', 's.campagne_id']);
         if ($s === null) {
             return;
         }
         [$type, $id] = $s->campagne_id === null ? ['envoi_sequence', (string) $s->id] : ['envoi_campagne', (string) $s->campagne_id];
-        $natures = array_values(array_unique(array_map(fn (string $m) => (string) preg_replace('/« .*? »/u', '« »', $m), $e->motifs)));
-        sort($natures);
-        $repere = hash('sha256', implode("\n", $natures));
-        if (DB::table('business_events')->where('workspace_id', $ws)->where('resource_type', $type)->where('resource_id', $id)->where('action', self::ACTION_CONTENU_REFUSE)
+        if (DB::table('business_events')->where('workspace_id', $ws)->where('resource_type', $type)->where('resource_id', $id)->where('action', $action)
             ->where('context->repere', $repere)->exists()) {
             return;
         }
-        Log::critical('envoi.campagne_contenu_refuse : le contenu bloque les départs, correction requise.', ['workspace_id' => $ws, $type => $id, 'motifs' => $e->motifs]);
-        AuditLogger::log(self::ACTION_CONTENU_REFUSE, ['workspace_id' => $ws, 'resource_type' => $type, 'resource_id' => $id, 'motifs' => $e->motifs, 'repere' => $repere]);
+        Log::critical($message, ['workspace_id' => $ws, $type => $id] + $contexte);
+        AuditLogger::log($action, ['workspace_id' => $ws, 'resource_type' => $type, 'resource_id' => $id, 'repere' => $repere] + $contexte);
     }
 
     /**
@@ -1006,11 +1071,11 @@ final class Sequenceur
         return $this->arreter($ins, self::MOTIF_ISSUE_INCERTAINE, $maintenant);
     }
 
-    private function reporter(\stdClass $ins, int $rang, string $motif, FenetreHoraire $fenetre, DateTimeImmutable $maintenant): string
+    private function reporter(\stdClass $ins, int $rang, string $motif, FenetreHoraire $fenetre, DateTimeImmutable $maintenant, ?DateTimeImmutable $quand = null): string
     {
         DB::table('envoi_messages')->where('inscription_id', $ins->id)->where('etape', $rang)
             ->update(['statut' => 'reporte', 'refus' => $motif, 'maj_le' => $maintenant->format('c')]);
-        $this->echeance($ins, $fenetre->echeance($maintenant, 1));
+        $this->echeance($ins, $quand ?? $fenetre->echeance($maintenant, 1));
 
         return self::REPORTE;
     }

@@ -30,7 +30,6 @@ const ABSENTES_DU_MENU_EN_DEMO: Record<string, string> = {
   '/console/vivier': 'drapeau `vivier` fermé en démo.',
   '/apporteurs': 'drapeau `apporteurs_reseau` fermé en démo.',
   '/medias': 'drapeau `medias_ecrans` fermé par défaut.',
-  '/prospection-linkedin': 'drapeau `linkedin` : ouvert seulement si la file répond (défaut D1).',
 };
 
 const MOTIFS_INTERDITS = /\bundefined\b|\bNaN\b|\[object Object\]/;
@@ -85,9 +84,6 @@ const REDIRECTIONS: Array<[string, string]> = [
   ['/analytics', '/'], ['/envoi', '/envoi/campagnes'],
 ];
 
-/** Défaut D1 (voir PR) : le menu appelle `/prospection-linkedin/file`, sans réponse de démo (501). */
-const BRUIT_CONNU_D1 = '/prospection-linkedin/file';
-
 interface Surveillance {
   /** Erreurs JavaScript et messages d'erreur de la console (hors « Failed to load resource »). */
   erreurs: string[];
@@ -95,14 +91,8 @@ interface Surveillance {
   echecs: string[];
 }
 
-/** Défauts propres à une route : la raison s'affiche dans le rapport (`test.fixme`). */
-const DEFAUTS_CONNUS: Record<string, string> = {
-  '/prospects-apporteurs': 'D3 : GET /prospects-apporteurs → 501, pas de gestionnaire de démo.',
-  '/collecte/sites': 'D4 : GET /collecte/sites → 501, pas de gestionnaire de démo.',
-  '/reglages/secteurs': 'D5 : GET /reglages/secteurs → 501, pas de gestionnaire de démo.',
-  '/apporteurs': 'D6 : GET /crm/reseau-apporteurs → 501, pas de gestionnaire de démo.',
-  '/prospection-linkedin': 'D2 : la file LinkedIn répond 501 en démo, l’écran affiche une erreur sans titre h1.',
-};
+/** Défauts propres à une route : la raison s'affiche dans le rapport (`test.fixme`). Aucun aujourd'hui (D1 à D7 réparés). */
+const DEFAUTS_CONNUS: Record<string, string> = {};
 
 function surveillerConsole(page: Page): Surveillance {
   const suivi: Surveillance = { erreurs: [], echecs: [] };
@@ -137,14 +127,6 @@ async function attendreReseauCalme(page: Page): Promise<void> {
   }, { message: 'des requêtes ne se terminent pas', intervals: [250], timeout: 10_000 }).toBe(true);
 }
 
-/** Défaut D7 : l'étape « Qui reçoit ? » appelle `/crm/origines/par-guide`, sans réponse de démo (501). */
-const BRUIT_CONNU_D7 = '/crm/origines/par-guide';
-
-/** Les échecs HTTP d'une page, sans le bruit D1 ni D7 (qui ont chacun leur propre test). */
-function echecsDeLaPage(suivi: Surveillance): string[] {
-  return suivi.echecs.filter((e) => !e.includes(BRUIT_CONNU_D1) && !e.includes(BRUIT_CONNU_D7));
-}
-
 async function attendreChargement(page: Page): Promise<void> {
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0, { timeout: 10_000 });
   await expect(page.locator('[role="status"][aria-label^="Chargement"]')).toHaveCount(0, { timeout: 10_000 });
@@ -162,7 +144,6 @@ async function verifierPage(page: Page, chemin: string, suivi: Surveillance): Pr
 test.describe('parcours complet — toutes les routes (démo)', () => {
   for (const chemin of ROUTES_STATIQUES) {
     test(`route ${chemin} : charge, h1, aucun texte cassé, console propre`, async ({ page }) => {
-      test.fixme(chemin === '/prospection-linkedin', DEFAUTS_CONNUS[chemin] ?? '');
       const suivi = surveillerConsole(page);
       await verifierPage(page, chemin, suivi);
     });
@@ -176,16 +157,15 @@ test.describe('parcours complet — toutes les routes (démo)', () => {
       await ouvrirDemo(page, chemin, { offre: 'les-deux' });
       await attendreChargement(page);
       await attendreReseauCalme(page);
-      expect(echecsDeLaPage(suivi), `${chemin} : réponses en échec`).toEqual([]);
+      expect(suivi.echecs, `${chemin} : réponses en échec`).toEqual([]);
     });
   }
 
-  // D1 : GET /prospection-linkedin/file → 501 sur chaque page (useDrapeauxMenu.ts:21), aucun gestionnaire MSW de démo.
-  test.fixme('D1 · le menu n’appelle plus une adresse sans réponse de démo (/prospection-linkedin/file)', async ({ page }) => {
+  test('D1 · le menu n’appelle plus une adresse sans réponse de démo (/prospection-linkedin/file)', async ({ page }) => {
     const suivi = surveillerConsole(page);
     await ouvrirDemo(page, '/', { offre: 'les-deux' });
     await attendreChargement(page);
-    expect(suivi.echecs.filter((e) => e.includes(BRUIT_CONNU_D1))).toEqual([]);
+    expect(suivi.echecs).toEqual([]);
   });
 
   for (const [route, liste, prefixe] of ROUTES_A_PARAMETRE) {
@@ -217,13 +197,12 @@ test.describe('parcours complet — toutes les routes (démo)', () => {
     });
   }
 
-  // D7 : GET /crm/origines/par-guide → 501 sur /envoi/campagnes/nouvelle (FiltreReseau), aucun gestionnaire MSW de démo.
-  test.fixme('D7 · la création de campagne n’appelle plus une adresse sans réponse de démo (/crm/origines/par-guide)', async ({ page }) => {
+  test('D7 · la création de campagne n’appelle plus une adresse sans réponse de démo (/crm/origines/par-guide)', async ({ page }) => {
     const suivi = surveillerConsole(page);
     await ouvrirDemo(page, '/envoi/campagnes/nouvelle', { offre: 'les-deux' });
     await attendreChargement(page);
     await attendreReseauCalme(page);
-    expect(suivi.echecs.filter((e) => e.includes(BRUIT_CONNU_D7))).toEqual([]);
+    expect(suivi.echecs).toEqual([]);
   });
 
   test('la liste des routes parcourues suit src/app/routeTree.tsx', () => {
@@ -293,7 +272,7 @@ test.describe('parcours complet — six scénarios (démo)', () => {
     await expect(page.locator('main')).toContainText(nom.split(/\s+/)[0] ?? nom);
     expect(await page.locator('main').innerText()).not.toMatch(MOTIFS_INTERDITS);
     expect(suivi.erreurs, 'erreurs console').toEqual([]);
-    expect(echecsDeLaPage(suivi), 'réponses en échec').toEqual([]);
+    expect(suivi.echecs, 'réponses en échec').toEqual([]);
   });
 
   test('3 · carte de France', async ({ page }) => {

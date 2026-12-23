@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Exceptions;
 
+use App\Envoi\Serveur\Kumo\RefusGardeFou;
 use RuntimeException;
 
 /** Refus de la passerelle locale : rien n'est parti. */
@@ -21,6 +22,14 @@ final class EnvoiRefuse extends RuntimeException
 
     /** Code d'un refus DÉFINITIF : empreinte de message vide ou mal formée (garde fermée par défaut). */
     public const EMPREINTE_INVALIDE = 4205;
+
+    /** Débit du serveur d'envoi : délai par défaut et bornes du nouvel essai, quoi que dise `Retry-After` (non signé). */
+    private const DEBIT_DELAI_MIN_SECONDES = 60;
+
+    private const DEBIT_DELAI_MAX_SECONDES = 3600;
+
+    /** Attente COURTE : délai (secondes, borné) avant un nouvel essai le jour même ; null = au jour ouvré suivant. */
+    public ?int $reessayerDansSecondes = null;
 
     /** Vrai si l'alerte « issue incertaine » a déjà été émise par la passerelle pour ce même incident (réservation périmée). */
     public bool $alerteDejaEmise = false;
@@ -64,10 +73,18 @@ final class EnvoiRefuse extends RuntimeException
         return new self("Envoi réel refusé par l'aiguilleur : {$raison} (aucune connexion tentée).", self::ATTENTE);
     }
 
-    /** Refus d'un garde-fou du serveur d'envoi (plafond, domaine, lien) : attente, jamais d'écartement du contact. */
-    public static function gardeFouServeur(string $motif): self
+    /**
+     * Refus d'un garde-fou du serveur d'envoi (plafond, domaine, lien) : attente, jamais d'écartement du contact. Seul le débit à la
+     * minute se lève tout seul en quelques instants : lui seul porte un délai court.
+     */
+    public static function gardeFouServeur(string $motif, ?int $delaiDemande = null): self
     {
-        return new self("Refusé par le serveur d'envoi (garde-fou : {$motif}) : rien n'est parti.", self::ATTENTE);
+        $e = new self("Refusé par le serveur d'envoi (garde-fou : {$motif}) : rien n'est parti.", self::ATTENTE);
+        if ($motif === RefusGardeFou::DEBIT) {
+            $e->reessayerDansSecondes = max(self::DEBIT_DELAI_MIN_SECONDES, min(self::DEBIT_DELAI_MAX_SECONDES, $delaiDemande ?? 0));
+        }
+
+        return $e;
     }
 
     public static function toutArreter(): self

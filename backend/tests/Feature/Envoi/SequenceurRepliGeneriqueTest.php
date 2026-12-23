@@ -24,6 +24,7 @@ use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\AuteurRegistre;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
@@ -33,7 +34,7 @@ const SQR_DOMAINE = 'zz-envoi.example.invalid';
 const SQR_GENERIQUE = 'contact@zz-repli.example.invalid';
 
 beforeEach(function () {
-    $this->ws = F::espace('zz-envoi-l5b');
+    $this->ws = AuteurRegistre::espace('zz-envoi-l5b');
     $this->lundi = new DateTimeImmutable('2026-11-16 10:00:00', new DateTimeZone('Europe/Paris'));
     FonctionsEspace::regler($this->ws, 'federations', true);
     (new DepotSocleDb)->eteindreTemoins($this->ws, 'test-sequenceur-repli');

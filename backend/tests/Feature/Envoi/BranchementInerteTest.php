@@ -40,6 +40,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use Tests\Support\AuteurRegistre;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
@@ -62,7 +63,7 @@ final class BiRetraitReel implements RetraitEnvoisEnFile
 function biMontage(): array
 {
     Http::preventStrayRequests();
-    $ws = F::espace('zz-bi');
+    $ws = AuteurRegistre::espace('zz-bi');
     $domaine = 'bi-' . Str::lower(Str::random(6)) . '.example.test';
     DB::table('envoi_domaines')->insert(['workspace_id' => $ws, 'nom' => $domaine, 'achete_le' => '2026-01-01']);
     WorkspaceContext::run($ws, fn () => DB::selectOne('SELECT envoi_domaine_adaptateur_changer(?, ?, ?, ?)', [$ws, $domaine, 'kumo', 'auteur-test']));

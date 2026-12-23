@@ -41,14 +41,15 @@ final class DepotHotesLiens
 
     /**
      * Ce que l'état des hôtes impose à un message. `en_panne` : les hôtes que la surveillance aurait déjà dû contrôler de nouveau.
+     * `sans_passage` : hôtes anciens sans passage depuis un jour ou plus ; panne, ou surveillance tout juste allumée : l'appelant tranche.
      *
      * @param  list<string>  $liens  hôtes des liens
      * @param  list<string>  $nus  domaines écrits sans lien : seule une suspension les concerne
-     * @return array{suspendus: list<string>, injoignables: list<string>, a_verifier: list<string>, en_panne: list<string>}
+     * @return array{suspendus: list<string>, injoignables: list<string>, a_verifier: list<string>, en_panne: list<string>, sans_passage: list<string>}
      */
     public function etat(string $ws, array $liens, array $nus): array
     {
-        $vide = ['suspendus' => [], 'injoignables' => [], 'a_verifier' => [], 'en_panne' => []];
+        $vide = ['suspendus' => [], 'injoignables' => [], 'a_verifier' => [], 'en_panne' => [], 'sans_passage' => []];
         $tous = array_values(array_unique([...$liens, ...$nus]));
         if ($tous === [] || ! self::pret()) {
             return $vide;
@@ -75,26 +76,39 @@ final class DepotHotesLiens
             $injoignable = $sonde && $l !== null && $l->sonde_statut === 'injoignable';
             if ($injoignable) {
                 $r['injoignables'][] = $hote;
-                if (! self::recent($l->sonde_controle_le, self::TOLERANCE_SONDE_MIN)) {
-                    $r['en_panne'][] = $hote; // la sonde ne tourne plus : personne ne constatera son retour
+                $etat = self::retard($l, $l->sonde_controle_le, self::TOLERANCE_SONDE_MIN); // personne ne constaterait son retour
+                if ($etat !== null) {
+                    $r[$etat][] = $hote;
                 }
             }
-            $manques = array_filter([
-                $listes && ! self::recent($l?->non_liste_le, self::TOLERANCE_LISTES_MIN) ? [$l?->non_liste_le, self::TOLERANCE_LISTES_MIN] : null,
-                $sonde && ! $injoignable && ! self::recent($l?->joignable_le, self::TOLERANCE_SONDE_MIN) ? [$l?->joignable_le, self::TOLERANCE_SONDE_MIN] : null,
-            ]);
-            if ($manques === []) {
+            $retards = [];
+            if ($listes && ! self::recent($l?->non_liste_le, self::TOLERANCE_LISTES_MIN)) {
+                $retards[] = self::retard($l, $l?->non_liste_le, self::TOLERANCE_LISTES_MIN);
+            }
+            if ($sonde && ! $injoignable && ! self::recent($l?->joignable_le, self::TOLERANCE_SONDE_MIN)) {
+                // La date du PASSAGE, pas du dernier succès : un hôte muet que la sonde visite encore n'est pas une panne de la surveillance.
+                $retards[] = self::retard($l, $l?->sonde_controle_le, self::TOLERANCE_SONDE_MIN);
+            }
+            if ($retards === []) {
                 continue;
             }
             $r['a_verifier'][] = $hote;
-            // Un hôte tout juste inscrit (ou sorti des contrôles depuis longtemps) attend normalement son premier passage.
-            $suivi = $l !== null && self::recent($l->vu_le, self::VU_DEPUIS_JOURS * 1440);
-            if ($suivi && array_filter($manques, fn (array $m): bool => ! self::recent($m[0] ?? $l->cree_le, $m[1])) !== []) {
-                $r['en_panne'][] = $hote;
+            foreach (array_filter($retards) as $etat) {
+                $r[$etat][] = $hote;
             }
         }
 
         return array_map(fn (array $h) => array_values(array_unique($h)), $r);
+    }
+
+    /** @return 'en_panne'|'sans_passage'|null null = rien d'anormal (à jour, tout juste inscrit, ou sorti des contrôles depuis longtemps) */
+    private static function retard(?\stdClass $l, mixed $dernier, int $tolerance): ?string
+    {
+        if ($l === null || ! self::recent($l->vu_le, self::VU_DEPUIS_JOURS * 1440) || self::recent($dernier ?? $l->cree_le, $tolerance)) {
+            return null;
+        }
+
+        return self::recent($dernier, 1440) ? 'en_panne' : 'sans_passage';
     }
 
     /** @param  list<string>  $hotes  noms non valables ignorés ; un hôte connu est seulement marqué « vu » */

@@ -16,6 +16,7 @@ use App\Envoi\Contrat\ResultatInjection;
 use App\Envoi\Contrat\ServeurEnvoi;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Depot\DepotSocleDb;
+use App\Envoi\Dns\ResolveurDns as ResolveurAdresses;
 use App\Envoi\Exceptions\EnvoiRefuse;
 use App\Envoi\Exceptions\InjectionIncertaine;
 use App\Envoi\Exceptions\RefusDefinitifServeur;
@@ -46,6 +47,7 @@ use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Tests\Support\AuteurRegistre;
@@ -1462,3 +1464,54 @@ test('ENV-L5B relecture : lien mort => essai toutes les 2 h, aucune alerte de ca
     $rejouer();
     expect($alertes())->toBe(2);
 });
+
+/** Rejoue les inscriptions données tout de suite. */
+function seqRejouer($t, string ...$ids): void
+{
+    DB::table('envoi_inscriptions')->whereIn('id', $ids)->update(['prochaine_echeance' => $t->maintenant->format('c')]);
+    ($t->seq)()->executer($t->ws, $t->maintenant);
+}
+
+test('ENV-L5B relecture 2 : un hôte injoignable oublié depuis 90 jours est de nouveau sondé, puis le message passe', function () {
+    $ins = seqAttenteLien($this, 'oublie@zz-client.example.invalid');
+    config(['envoi.liens.surveillance_active' => false, 'envoi.liens.sonde_active' => true, 'envoi.liens.mode' => 'bloquer', 'envoi.reel_actif' => false]);
+    DB::table('envoi_liens_hotes')->insert(['workspace_id' => $this->ws, 'hote' => SEQ_DOMAINE, 'sonde_statut' => 'injoignable', 'sonde_echecs' => 3,
+        'vu_le' => now()->subDays(91), 'cree_le' => now()->subDays(200), 'sonde_controle_le' => now()->subDays(91)]);
+    // La séquence ne fait pas revoir l'hôte (cas du lien de désinscription, absent du gabarit).
+    DB::table('envoi_sequence_etapes')->where('workspace_id', $this->ws)->update(['corps' => 'Bonjour']);
+
+    seqRejouer($this, $ins);
+    expect(seqEtat($ins)->derniere_erreur)->toContain(MotifLien::LienInjoignable->texte(SEQ_DOMAINE));
+
+    app()->instance(ResolveurAdresses::class, Mockery::mock(ResolveurAdresses::class, ['a' => ['93.184.215.14'], 'aaaa' => []]));
+    Http::fake(['*' => Http::response('', 200)]);
+    $this->artisan('envoi:liens:sonde')->assertSuccessful();
+    seqRejouer($this, $ins);
+    expect(seqMessages($ins)[0]->statut ?? null)->toBe('envoye');
+});
+
+test('ENV-L5B relecture 2 : la sonde passe mais l\'hôte ne répond pas encore 3 fois => attente sans fausse alerte de panne', function () {
+    $ins = seqAttenteLien($this, 'muet@zz-client.example.invalid');
+    config(['envoi.liens.surveillance_active' => false, 'envoi.liens.sonde_active' => true]);
+    DB::table('envoi_liens_hotes')->insert(['workspace_id' => $this->ws, 'hote' => SEQ_DOMAINE, 'sonde_statut' => 'douteux', 'sonde_echecs' => 2,
+        'joignable_le' => now()->subMinutes(175), 'sonde_controle_le' => now()->subMinutes(55), 'vu_le' => now(), 'cree_le' => now()->subDays(5)]);
+    Log::spy();
+    seqRejouer($this, $ins);
+    expect(seqEtat($ins)->derniere_erreur)->toContain(MotifLien::ControleEnAttente->texte(SEQ_DOMAINE));
+    Log::shouldNotHaveReceived('critical');
+});
+
+test('ENV-L5B relecture 2 : interrupteur tout juste allumé sur un hôte ancien => pas d\'alerte ; toujours rien à l\'essai suivant => alerte', function (string $allume, ?int $dernierJours) {
+    $ins = seqAttenteLien($this, 'allumage@zz-client.example.invalid');
+    config(['envoi.liens.surveillance_active' => $allume === 'liste', 'envoi.liens.sonde_active' => $allume === 'sonde']);
+    $dernier = $dernierJours === null ? null : now()->subDays($dernierJours);
+    DB::table('envoi_liens_hotes')->insert(['workspace_id' => $this->ws, 'hote' => SEQ_DOMAINE, 'vu_le' => now(), 'cree_le' => now()->subDays(60)]
+        + ($allume === 'liste' ? ['non_liste_le' => $dernier, 'liste_controle_le' => $dernier] : ['joignable_le' => $dernier, 'sonde_controle_le' => $dernier]));
+    Log::spy();
+    seqRejouer($this, $ins);
+    Log::shouldNotHaveReceived('critical');
+    $this->maintenant = $this->maintenant->modify('+2 hours');
+    $this->travel(2)->hours();
+    seqRejouer($this, $ins);
+    Log::shouldHaveReceived('critical')->withArgs(fn (string $m) => str_starts_with($m, 'envoi.liens_surveillance_en_panne'))->once();
+})->with(['liste', 'sonde'])->with(['jamais contrôlé' => null, 'contrôlé il y a 30 jours' => 30]);

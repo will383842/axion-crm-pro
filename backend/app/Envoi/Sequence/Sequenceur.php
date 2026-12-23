@@ -545,6 +545,10 @@ final class Sequenceur
     private function reporterContenu(string $ws, string $inscriptionId, RefusContenu $e, DateTimeImmutable $maintenant): string
     {
         try {
+            $enPanne = $e->hotesEnPanne;
+            if ($e->hotesSansPassage !== [] && $this->attendaitDeja($ws, $inscriptionId, $maintenant)) {
+                $enPanne = array_values(array_unique([...$enPanne, ...$e->hotesSansPassage]));
+            }
             $heures = $e->attente ? self::REPORT_ATTENTE_LIEN_HEURES : self::REPORT_CONTENU_HEURES;
             DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('id', $inscriptionId)->where('statut', 'active')->update([
                 'derniere_erreur' => mb_substr(MotifLien::PREFIXE . implode(MotifLien::SEPARATEUR, $e->motifs), 0, 500),
@@ -552,8 +556,8 @@ final class Sequenceur
                 'prochaine_echeance' => $maintenant->modify("+{$heures} hours")->format('c'),
             ]);
             (new DepotHotesLiens)->enregistrer($ws, $e->hotesAVerifier); // la transaction du départ est défaite : c'est ici qu'on l'écrit
-            if ($e->hotesEnPanne !== []) {
-                AlerteLiens::critique('attente:' . $ws, 'envoi.liens_surveillance_en_panne : des messages attendent, leurs liens n\'ont plus de contrôle favorable récent. Vérifier envoi:liens:listes et envoi:liens:sonde.', ['workspace_id' => $ws, 'hotes' => $e->hotesEnPanne]);
+            if ($enPanne !== []) {
+                AlerteLiens::critique('attente:' . $ws, 'envoi.liens_surveillance_en_panne : des messages attendent, leurs liens n\'ont plus de contrôle favorable récent. Vérifier envoi:liens:listes et envoi:liens:sonde.', ['workspace_id' => $ws, 'hotes' => $enPanne]);
             }
             if (! $e->attente) {
                 $this->alerterContenuUneFois($ws, $inscriptionId, $e);
@@ -563,6 +567,19 @@ final class Sequenceur
         }
 
         return self::REPORTE;
+    }
+
+    /**
+     * Le message attendait-il déjà un contrôle à l'essai précédent ? Un premier refus peut suivre l'allumage de la surveillance ; au
+     * suivant, elle a eu le temps de passer. Lu AVANT que le nouveau refus ne remplace l'ancien.
+     */
+    private function attendaitDeja(string $ws, string $inscriptionId, DateTimeImmutable $maintenant): bool
+    {
+        $i = DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('id', $inscriptionId)->first(['derniere_erreur', 'derniere_erreur_le']);
+
+        return $i?->derniere_erreur_le !== null
+            && (str_contains((string) $i->derniere_erreur, MotifLien::ControleEnAttente->debut()) || str_contains((string) $i->derniere_erreur, MotifLien::LienInjoignable->debut()))
+            && new DateTimeImmutable((string) $i->derniere_erreur_le) <= $maintenant->modify('-' . self::REPORT_ATTENTE_LIEN_HEURES . ' hours');
     }
 
     /**

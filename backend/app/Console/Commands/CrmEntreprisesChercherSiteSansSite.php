@@ -38,8 +38,10 @@ use Throwable;
  *   - aucun : marqueur `recherche_site` {etape: candidats, resultat: aucun} ;
  *     la fiche n'est plus reprise ;
  *   - PAS LU (DNS, délai, 5xx, robots.txt illisible : `PreuveSiren::pasLu`) :
- *     la fiche n'est pas marquée, elle sera reprise au prochain lancement ;
- *     seule la panne est comptée (`EssaisFiche::POSTE_GRATUIT`, une par jour) ;
+ *     aucun résultat n'est écrit, la fiche sera reprise. Le jour de panne est
+ *     compté (`EssaisFiche::POSTE_GRATUIT`, une fois par jour) : après trois
+ *     jours différents, elle passe après les autres, pour qu'un petit
+ *     `--limite` avance ;
  *     `PANNES_MAX` fiches de suite dont aucun candidat n'a pu être lu : le
  *     réseau est en cause, le lot s'arrête. Une fiche déjà connue en panne ne
  *     compte pas dans la série : elle bloquerait chaque lancement ;
@@ -198,9 +200,7 @@ class CrmEntreprisesChercherSiteSansSite extends Command
                 if ($combien <= 0) {
                     break;
                 }
-                [$sql, $liaisons] = PerimetreEnrichissement::selectionSql($this->workspaceId, $lot, count($this->nonMarquees) + $combien, $seulement);
-                $fiches = array_values(array_filter(DB::select($sql, $liaisons), fn (stdClass $f): bool => ! isset($this->nonMarquees[(int) $f->id])));
-                $fiches = array_slice($fiches, 0, $combien);
+                $fiches = $this->selectionner($lot, $combien, $seulement) ?: $this->selectionner($lot, $combien, $seulement, true);
                 if ($fiches === []) {
                     break;
                 }
@@ -229,6 +229,18 @@ class CrmEntreprisesChercherSiteSansSite extends Command
         $this->line("Comptage des fiches : identique ({$avant} avant, {$apres} après).");
 
         return $code;
+    }
+
+    /**
+     * @param  list<int>|null  $seulement  `--fiches`
+     * @return list<stdClass>
+     */
+    private function selectionner(int $lot, int $combien, ?array $seulement, bool $enPanne = false): array
+    {
+        [$sql, $liaisons] = PerimetreEnrichissement::selectionSql($this->workspaceId, $lot, count($this->nonMarquees) + $combien, $enPanne, $seulement);
+        $fiches = array_values(array_filter(DB::select($sql, $liaisons), fn (stdClass $f): bool => ! isset($this->nonMarquees[(int) $f->id])));
+
+        return array_slice($fiches, 0, $combien);
     }
 
     /** @param  list<stdClass>  $fiches */
@@ -287,7 +299,7 @@ class CrmEntreprisesChercherSiteSansSite extends Command
             // Une opposition a pu arriver pendant la lecture des sites.
             $trouves = array_diff_key($trouves, array_flip($this->ecarterOpposees(array_keys($trouves), ! $dryRun)));
             if (! $dryRun) {
-                EssaisFiche::compterPannesGratuites($this->workspaceId, array_keys(array_diff_key($enPanne, array_flip($this->ecarterOpposees(array_keys($enPanne), true)))));
+                $this->compterPannes(array_keys(array_diff_key($enPanne, array_flip($this->ecarterOpposees(array_keys($enPanne), true)))));
             }
             foreach ($trouves as $id => $trouve) {
                 try {
@@ -360,6 +372,27 @@ class CrmEntreprisesChercherSiteSansSite extends Command
         $this->nonMarquees += array_fill_keys($opposees, true);
 
         return $opposees;
+    }
+
+    /**
+     * Les pannes du paquet, seulement pour les fiches restées éligibles (lignes déjà verrouillées par `ecarterOpposees`).
+     *
+     * @param  list<int>  $ids
+     */
+    private function compterPannes(array $ids): void
+    {
+        foreach ($ids as $id) {
+            try {
+                DB::transaction(function () use ($id): void {
+                    if ($this->compterEligibles($id) > 0) {
+                        EssaisFiche::compterPannesGratuites($this->workspaceId, [$id]);
+                    }
+                });
+            } catch (Throwable $e) {
+                // Un compte manqué ne fait pas perdre les sites trouvés du paquet.
+                Log::warning('crm:entreprises:chercher-site-sans-site panne non comptée', ['fiche' => $id, 'exception' => $e::class]);
+            }
+        }
     }
 
     private function compterEligibles(int $id): int

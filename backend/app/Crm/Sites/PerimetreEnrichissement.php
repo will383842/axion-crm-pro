@@ -38,6 +38,12 @@ final class PerimetreEnrichissement
     /** Clé du marqueur dans `companies.metadata`. */
     public const MARQUEUR = 'recherche_site';
 
+    /** Clé du compteur de pannes dans `companies.metadata` : {n: jours en panne, le: dernier essai}. Jamais un résultat. Tenu par `EssaisFiche`. */
+    public const PANNES = 'recherche_site_pannes';
+
+    /** Jours en panne à partir desquels une fiche passe après les autres. */
+    public const PANNES_DURABLES = 3;
+
     /** @var list<int> */
     public const LOTS = [1, 2, 3, 4, 5, 6, 7];
 
@@ -53,16 +59,22 @@ final class PerimetreEnrichissement
     /**
      * Les fiches du lot `$lot`, dans l'ordre de traitement.
      *
+     * Les fiches durablement en panne (`PANNES_DURABLES` jours) n'y sont pas :
+     * `$enPanne` les rend, elles seules, la plus anciennement essayée d'abord.
+     * Deux requêtes, pour que la première garde l'ordre de son index.
+     *
      * @param  list<int>|null  $seulement  se limiter à ces fiches, dans l'ordre donné
      * @return array{0: string, 1: list<mixed>}
      */
-    public static function selectionSql(string $workspaceId, int $lot, int $limite, ?array $seulement = null): array
+    public static function selectionSql(string $workspaceId, int $lot, int $limite, bool $enPanne = false, ?array $seulement = null): array
     {
+        $durable = "COALESCE(c.metadata #> '{" . self::PANNES . ",n}' >= '" . self::PANNES_DURABLES . "'::jsonb, false)";
+
         return [
             'SELECT c.id, c.siren, c.denomination, c.enseigne, c.effectif_range, c.region_code
                FROM companies c
-              WHERE ' . self::conditionSql($lot) . ($seulement === null ? '' : ' AND c.id = ANY(?::bigint[])') . '
-              ORDER BY ' . ($seulement === null ? '' : 'array_position(?::bigint[], c.id), ') . self::ordreSql() . '
+              WHERE ' . self::conditionSql($lot) . ' AND ' . ($enPanne ? '' : 'NOT ') . $durable . ($seulement === null ? '' : ' AND c.id = ANY(?::bigint[])') . '
+              ORDER BY ' . ($seulement === null ? '' : 'array_position(?::bigint[], c.id), ') . ($enPanne ? "c.metadata #>> '{" . self::PANNES . ",le}', c.id" : self::ordreSql()) . '
               LIMIT ?',
             [$workspaceId, ...($seulement === null ? [] : [self::liste($seulement), self::liste($seulement)]), $limite],
         ];

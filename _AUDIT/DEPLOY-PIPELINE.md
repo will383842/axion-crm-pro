@@ -72,6 +72,7 @@ push sur main
          │     ├─ git fetch + git reset --hard sur le SHA validé par la CI
          │     ├─ upsert INSEE_API_KEY dans le .env du serveur
          │     ├─ clé des téléphones opposés : créée si absente ou vide et sans empreinte en base
+         │     ├─ adresse de la console du site : posée depuis le secret, s'il existe
          │     ├─ pull + up (services applicatifs, puis postgres/redis)
          │     ├─ migrate --force  (BLOQUANT)
          │     ├─ cache:clear
@@ -108,6 +109,14 @@ git reset --hard "$EXPECTED_SHA"
 # déploiement continue. AVANT `up` : les conteneurs recréés la lisent.
 EMPREINTES_TEL=$(timeout 60 docker compose exec -T -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=20000' postgres \
   psql -X -U axion -d axion_crm -v ON_ERROR_STOP=1 -tAc "SELECT CASE WHEN (SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user) THEN (SELECT count(*) FROM opt_out WHERE phone_hash IS NOT NULL) + (SELECT count(*) FROM envoi_oppositions_registre WHERE portee = 'telephone') END" </dev/null 2>/dev/null || echo "echec")
+
+# Adresse de la console du site (`CONSOLE_SITE_URL`) : si le secret GitHub du
+# même nom existe, sa ligne est posée ou mise à jour dans le `.env` ; sinon rien
+# n'est touché, et le journal le dit. Jamais affichée ni passée en argument :
+# elle arrive par l'entrée standard. Refusée si elle n'est pas en https ou porte
+# un blanc, un retour à la ligne, un identifiant ou un paramètre. Le `.env` est
+# remplacé d'un coup, droits et propriétaire gardés ; un échec le laisse intact.
+# Retirer le secret n'efface pas la ligne : la vider à la main sur le serveur.
 
 # Les services applicatifs. `--build` reconstruit aussi le frontend.
 # `--no-deps` empêche d'emporter postgres et redis par `depends_on`.
@@ -221,6 +230,7 @@ Secrets (`Settings` → `Secrets and variables` → `Actions` → *New repositor
 | `HETZNER_HOST` | IP ou nom d'hôte Hetzner | ✅ le job échoue si absent |
 | `HETZNER_USER` | Utilisateur SSH | ❌ défaut `root` |
 | `HETZNER_PROJECT_PATH` | Chemin du dépôt sur le serveur | ❌ défaut `/opt/axion-crm-pro` |
+| `CONSOLE_SITE_URL` | Adresse de base de la console du site (jamais écrite dans ce dépôt) | ❌ absent = `.env` du serveur non touché |
 | `INSEE_API_KEY` | Clé INSEE, réinjectée dans le `.env` du serveur à chaque déploiement | ❌ le pas est sauté si vide |
 
 Les deux premiers sont vérifiés par une étape dédiée **avant** toute connexion.

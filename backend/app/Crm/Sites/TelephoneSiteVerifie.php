@@ -29,7 +29,8 @@ use Illuminate\Support\Str;
  *     contacter » ou « éditeur de solutions web » n'annoncent personne : ce
  *     peut être l'hébergeur. Sur les mentions légales, tout mot « héberg… »
  *     compte ; ailleurs, non (« hébergement en gîte » est un métier) ;
- *   - prestataire (agence web), délégué à la protection des données, autorité
+ *   - prestataire (agence web, y compris sous un titre seul sur sa ligne :
+ *     « Conception et réalisation »), délégué à la protection des données, autorité
  *     (CNIL, médiateur) ; fax ;
  *   - directeur de la publication, une personne : tout numéro de sa ligne, et
  *     un mobile sur les suivantes.
@@ -88,15 +89,21 @@ final class TelephoneSiteVerifie
         . '|\bdelegue(?:e)? a la protection|\bdpo\b|\bdpd\b|\bdata protection officer'
         . '|\bcnil\b|commission nationale de l.informatique|\bmediat(?:eur|rice|ion)s?\b|\bconciliateur|\bdgccrf\b|\bbloctel\b';
 
+    /** Un métier du web, seul mot d'un titre avec sa précision. « Réalisations », au pluriel, est la rubrique d'un artisan. */
+    private const METIER_WEB = '(?:(?:conception|realisation|creation|developpement|(?:web ?)?design|integration|graphisme|referencement)(?: (?:web|graphique|technique|informatique|numerique|digitale?))?|credits(?: du site)?)';
+
+    /** Un titre d'agence web SEUL sur sa ligne : « Conception et réalisation », jamais « Conception et réalisation de cuisines ». */
+    private const TITRE_TIERS = '(?:^|\n)[^a-z\n]{0,6}' . self::METIER_WEB . '(?: ?(?:et|&|,|\/|\+|-|\|) ?' . self::METIER_WEB . ')*[^a-z0-9\n]{0,3}(?=\n)';
+
     private const DIRECTEUR = '\b(?:directeur|directrice|responsable) de (?:la )?(?:publication|redaction)|\b(?:directeur|directrice)s? (?:editorial|des publications)';
 
     /**
      * L'éditeur ANNONCÉ, et lui seul : « éditeur : », « éditeur du site : », « (site) édité par », « édition du site » et « propriétaire du
-     * site » en titre ou suivis de « : ». Jamais « hébergeur et éditeur : », ni un logiciel édité par un tiers.
+     * site » en titre SEUL sur sa ligne ou suivis de « : » (« Le propriétaire du site s'engage… » n'annonce personne). Jamais « hébergeur et éditeur : », ni un logiciel édité par un tiers.
      */
     private const EDITEUR = '(?<!hebergeur et )(?<!hebergeur & )(?<!hebergeur, )(?<!hebergeur\/)(?<!hebergeur \/ )\bediteur(?: (?:du|de ce|de notre) (?:present )?site(?: (?:web|internet))?)? ?:'
         . '|(?:^|\n) ?edite(?:e)? par\b|\bsite\b(?:(?!heberg|logiciel|solution|outil|cms|theme)[^\n]){0,120}?\bedite(?:e)? par\b'
-        . '|(?:^|[\n.;|]) ?(?:l.|le )?(?:edition|proprietaire) du (?:present )?site\b|\b(?:edition|proprietaire) du (?:present )?site(?: (?:web|internet))? ?:';
+        . '|(?:^|\n)[^a-z\n]{0,6}(?:l.|le )?(?:edition|proprietaire) du (?:present )?site(?: (?:web|internet))?[^a-z0-9\n]{0,3}(?=\n)|\b(?:edition|proprietaire) du (?:present )?site(?: (?:web|internet))? ?:';
 
     /**
      * Les numéros de la page, forme nationale => motif de rejet (null : gardé),
@@ -229,7 +236,7 @@ final class TelephoneSiteVerifie
             return self::MOTIF_TIERS;
         }
 
-        return self::derniere(self::TIERS, $proche) > $editeur ? self::MOTIF_TIERS : null;
+        return self::derniere(self::TIERS . '|' . self::TITRE_TIERS, $proche) > $editeur ? self::MOTIF_TIERS : null;
     }
 
     /** Position de la dernière occurrence, -1 si aucune. */
@@ -247,6 +254,8 @@ final class TelephoneSiteVerifie
             $html = (string) mb_convert_encoding($html, 'UTF-8', 'Windows-1252');
         }
         $html = (string) preg_replace('#<(script|style|noscript|template)\b[^>]*>.*?</\1\s*>|<!--.*?-->#is', ' ', $html);
+        // Un saut de ligne du code n'en est pas un à l'écran : il ferait d'un bout de phrase un titre.
+        $html = (string) preg_replace('/[\r\n]+/', ' ', $html);
         $html = (string) preg_replace_callback(
             '#<a\b[^>]*?\bhref\s*=\s*["\']?\s*tel:([^"\'<>]{3,40})[^>]*>#i',
             static fn (array $m): string => ' ' . rawurldecode($m[1]) . ' ',

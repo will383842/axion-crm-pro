@@ -49,12 +49,25 @@ test('mentions légales : le bon numéro, ou aucun', function (string $texte, ?s
     'site hébergé, logiciel édité par' => ['Site hébergé par ZZ Cloud, avec un outil édité par ZZ Soft, 01 99 00 00 02', null],
     'éditeur du logiciel' => ['Éditeur : Menuiserie ZZ SARL, 01 99 00 00 01|Éditeur du logiciel : ZZ Soft, 01 99 00 00 02', '0199000001'],
     'hébergeur pour le compte du propriétaire' => ['Hébergeur : ZZ Cloud, choisi par le propriétaire du site, 01 99 00 00 02', null],
+    'phrase sur le propriétaire du site' => ['Hébergeur : ZZ Cloud, 10 rue Fictive|Le propriétaire du site s’engage à respecter la loi. Assistance : 01 99 00 00 02', null],
+    'phrase sur le propriétaire, coupée dans le code' => ["Hébergeur : ZZ Cloud, 10 rue Fictive|Le propriétaire du site\ns’engage à respecter la loi. Assistance : 01 99 00 00 02", null],
+    'phrase sur l édition du site' => ['Hébergeur : ZZ Cloud. L’édition du site web suit la loi. Assistance : 01 99 00 00 02', null],
+    'propriétaire du site, en titre' => ['Hébergeur : ZZ Cloud, 01 99 00 00 02|Le propriétaire du site|Menuiserie ZZ|01 99 00 00 01', '0199000001'],
     'stockage confié à un prestataire' => ['Prestataire technique assurant le stockage : ZZ Cloud, 01 99 00 00 02', null],
 
     // ── Agence web ──
     'agence web avant l éditeur' => ['Conception et réalisation du site : ZZ Agence, 01 99 00 00 02|Éditeur : Menuiserie ZZ SARL, 01 99 00 00 01', '0199000001'],
     'agence web après l éditeur' => ['Éditeur : Menuiserie ZZ SARL, 01 99 00 00 01|Site réalisé par ZZ Agence — 01 99 00 00 02', '0199000001'],
     'création, annonce courte' => ['Création : ZZ Agence, 01 99 00 00 02', null],
+    'titre seul, agence à la ligne' => ['Éditeur : Menuiserie ZZ, 06 99 00 00 01|Conception et réalisation|ZZ Agence, 10 rue Fictive|01 99 00 00 02', '0699000001'],
+    'titre seul, un mot' => ['Éditeur : Menuiserie ZZ, 06 99 00 00 01|Webdesign|ZZ Agence|01 99 00 00 02', '0699000001'],
+    'titre seul, création' => ['Éditeur : Menuiserie ZZ, 06 99 00 00 01|Création|ZZ Agence|01 99 00 00 02', '0699000001'],
+    'titre seul, numéroté et qualifié' => ['Éditeur : Menuiserie ZZ, 06 99 00 00 01|3. Conception graphique, développement & intégration web :|ZZ Agence|01 99 00 00 02', '0699000001'],
+    'titre seul, crédits' => ['Éditeur : Menuiserie ZZ, 06 99 00 00 01|Crédits|ZZ Agence|01 99 00 00 02', '0699000001'],
+    'titre seul, puis l éditeur' => ['Développement|ZZ Agence, 01 99 00 00 02|Éditeur : Menuiserie ZZ, 01 99 00 00 01', '0199000001'],
+    'métier : conception et réalisation de cuisines' => ['Éditeur : Menuiserie ZZ|Conception et réalisation de cuisines|01 99 00 00 01', '0199000001'],
+    'métier, coupé dans le code de la page' => ["Éditeur : Menuiserie ZZ, spécialiste de la\nconception et réalisation\nde cuisines, 01 99 00 00 01", '0199000001'],
+    'menu : réalisations' => ['Réalisations|Créations|Menuiserie ZZ|01 99 00 00 01', '0199000001'],
     'agence nommée après son numéro' => ['ZZ Studio 01 99 00 00 02 (agence web)', null],
 
     // ── Délégué à la protection des données, médiateur, autorité ──
@@ -91,4 +104,6 @@ test('hors des mentions légales : mêmes refus pour l hébergeur et les tiers, 
     'pied de page, hébergeur puis service client' => ['Hébergement : ZZ Cloud. Service client : 01 99 00 00 02', null],
     'hébergeur, puis nous contacter' => ['Hébergeur : ZZ Cloud|Nous contacter : 01 99 00 00 02', null],
     'délégué à la protection des données' => ['Délégué à la protection des données : 01 99 00 00 02', null],
+    'pied de page, agence sous un titre seul' => ['Menuiserie ZZ, 01 99 00 00 01|Conception et réalisation|ZZ Agence|01 99 00 00 02', '0199000001'],
+    'métier : conception et réalisation de cuisines' => ['Conception et réalisation de cuisines|Menuiserie ZZ|01 99 00 00 01', '0199000001'],
 ]);

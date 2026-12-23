@@ -13,6 +13,7 @@ use App\Crm\Propositions\PropositionImpossible;
 use App\Crm\Propositions\Propositions;
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Sites\SiteFiable;
+use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Models\User;
 use App\Services\Audit\AuditHashChain;
 use App\Support\ListeSuppression;
@@ -167,7 +168,7 @@ test('téléphone d une personne opposé entre-temps : jamais écrit', function 
 
 test('adresse opposée ou supprimée entre-temps : jamais écrite', function (Closure $opposer) {
     $ws = F::espace('zz-p5a-mail');
-    $id = F::fiche($ws, 'ZZ Mail', ['email_generic' => 'ancien@zz.example.invalid']);
+    $id = F::fiche($ws, 'ZZ Mail', ['siren' => '732829320', 'email_generic' => 'ancien@zz.example.invalid']);
 
     expect(fn () => psaAccepterApres($ws, 'entreprise', $id, 'email_generic', 'contact@zz.example.invalid', $opposer))->toThrow(PropositionImpossible::class)
         ->and((string) DB::table('companies')->where('id', $id)->value('email_generic'))->toBe('ancien@zz.example.invalid');
@@ -176,7 +177,19 @@ test('adresse opposée ou supprimée entre-temps : jamais écrite', function (Cl
     'opt_out' => [fn () => DB::table('opt_out')->insert([
         'scope' => 'business', 'email_hash' => ListeSuppression::empreinte('contact@zz.example.invalid'), 'source' => 'zz', 'created_at' => now(),
     ])],
+    'organisation opposée par son SIREN' => [fn (string $ws) => app(RegistreOppositionManuel::class)->inscrire($ws, 'organisation', '732 829 320', 'zz', 'zz')],
 ]);
+
+test('adresse : l opposition d une AUTRE organisation, ou d un autre espace, n empêche rien', function () {
+    $ws = F::espace('zz-p5a-siren');
+    $id = F::fiche($ws, 'ZZ Voisine', ['siren' => '732829320', 'email_generic' => 'ancien@zz.example.invalid']);
+
+    psaAccepterApres($ws, 'entreprise', $id, 'email_generic', 'contact@zz.example.invalid', function () use ($ws) {
+        app(RegistreOppositionManuel::class)->inscrire($ws, 'organisation', '552100554', 'zz', 'zz');
+        app(RegistreOppositionManuel::class)->inscrire(F::espace('zz-p5a-siren-b'), 'organisation', '732829320', 'zz', 'zz');
+    });
+    expect((string) DB::table('companies')->where('id', $id)->value('email_generic'))->toBe('contact@zz.example.invalid');
+});
 
 test('valeur non opposée : l acceptation écrit toujours ; refuser reste possible quand elle est opposée', function () {
     $ws = F::espace('zz-p5a-libre');

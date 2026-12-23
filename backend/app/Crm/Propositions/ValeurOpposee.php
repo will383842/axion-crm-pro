@@ -44,9 +44,9 @@ final class ValeurOpposee
         return array_values(array_unique($opposes));
     }
 
-    /** L'adresse est-elle opposée ou sur une liste de refus, sous n'importe laquelle de ses formes (`StatutOpposition`) ? */
-    public static function email(string $workspaceId, string $email): bool
+    /** L'adresse (sous n'importe laquelle de ses formes), son domaine ou l'organisation (`$siren`) sont-ils opposés (`StatutOpposition`) ? */
+    public static function email(string $workspaceId, string $email, ?string $siren): bool
     {
-        return (new StatutOpposition)->pourLignes($workspaceId, [['email' => $email, 'siren' => null]])[0]['opposee'];
+        return (new StatutOpposition)->pourLignes($workspaceId, [['email' => $email, 'siren' => $siren]])[0]['opposee'];
     }
 }

@@ -25,8 +25,8 @@ use stdClass;
  *    dans la série : elle n'apprend rien sur le réseau, et dix sites morts
  *    arrêteraient sinon chaque lancement au même endroit.
  *
- * Compteur dans `metadata.essais_claude_<poste>` {n, le}, retiré quand la fiche
- * est finie. Une instance par exécution.
+ * Compteur dans `metadata.essais_claude_<poste>` {n, le} (étape gratuite :
+ * `PerimetreEnrichissement::PANNES`), retiré quand la fiche est finie. Une instance par exécution.
  */
 final class EssaisFiche
 {
@@ -52,7 +52,8 @@ final class EssaisFiche
 
     public static function cle(string $poste): string
     {
-        return 'essais_claude_' . str_replace('-', '_', $poste);
+        // L'étape gratuite a son propre compteur, déjà en ligne : un seul pour les deux.
+        return $poste === self::POSTE_GRATUIT ? PerimetreEnrichissement::PANNES : 'essais_claude_' . str_replace('-', '_', $poste);
     }
 
     /** Le nombre d'essais manqués, pour le tri (table `companies c`). */

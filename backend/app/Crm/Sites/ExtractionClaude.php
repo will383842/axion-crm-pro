@@ -141,9 +141,9 @@ final class ExtractionClaude
 
     /**
      * L'adresse rendue par Claude, si elle figure telle quelle dans `$texte` et
-     * qu'elle est une générique du site, ni opposée ni sans courrier ; sinon null.
+     * qu'elle est une générique du site, ni opposée (l'organisation `$siren` comprise) ni sans courrier ; sinon null.
      */
-    public function email(string $brut, string $texte, string $site): ?string
+    public function email(string $brut, string $texte, string $site, string $siren): ?string
     {
         $brut = trim($brut);
         if ($brut === '' || preg_match('/(?<![a-z0-9._%+\-])' . preg_quote($brut, '/') . '(?![a-z0-9\-]|\.[a-z0-9])/i', $texte) !== 1) {
@@ -152,7 +152,7 @@ final class ExtractionClaude
         $email = mb_strtolower($brut);
 
         return EmailSiteVerifie::juger($email, $site)[0] === EmailSiteVerifie::GENERIQUE
-            && ! $this->adresseOpposee($email) && $this->mx->isDeliverable($email) ? $email : null;
+            && ! $this->adresseOpposee($email, $siren) && $this->mx->isDeliverable($email) ? $email : null;
     }
 
     /** Le numéro (forme nationale) aux mêmes conditions, règles de `TelephoneSiteVerifie` ; sinon null. */
@@ -200,7 +200,7 @@ final class ExtractionClaude
         $this->essais->lu();
         $this->bilan['fiches_lues']++;
         $texte = $page === null ? '' : TextePage::lisible($page['corps'], self::TEXTE_MAX);
-        $extrait = ExtraitCoordonnees::rediger($texte, $this->opposees($id, $texte));
+        $extrait = ExtraitCoordonnees::rediger($texte, $this->opposees($id, $texte, (string) $f->siren));
         $valeurs = [];
         if ($page === null || $extrait === '') {
             $this->bilan['sans_appel']++;
@@ -231,7 +231,7 @@ final class ExtractionClaude
                 $valeur = match (true) {
                     ! str_contains($extrait, trim($brut)) => null, // jamais envoyée : inventée, retirée ou d'une personne
                     $champ === 'phone' => $this->telephone($brut, $texte, $page['corps'], $page['mentions'], $id),
-                    default => $this->email($brut, $texte, $site),
+                    default => $this->email($brut, $texte, $site, (string) $f->siren),
                 };
                 $valeur === null ? $this->bilan['rejets']++ : $valeurs[$champ] = $valeur;
             }
@@ -246,17 +246,17 @@ final class ExtractionClaude
      *
      * @return list<string>
      */
-    private function opposees(int $id, string $texte): array
+    private function opposees(int $id, string $texte, string $siren): array
     {
         $valeurs = ExtraitCoordonnees::valeurs($texte);
-        $adresses = array_filter($valeurs['adresses'], fn (string $a): bool => $this->adresseOpposee(mb_strtolower($a)));
+        $adresses = array_filter($valeurs['adresses'], fn (string $a): bool => $this->adresseOpposee(mb_strtolower($a), $siren));
 
         return [...array_values($adresses), ...ValeurOpposee::telephones($this->workspaceId, $id, $valeurs['numeros'])];
     }
 
-    private function adresseOpposee(string $email): bool
+    private function adresseOpposee(string $email, string $siren): bool
     {
-        return ! EligibiliteCampagne::peutRecevoir($email) || ValeurOpposee::email($this->workspaceId, $email);
+        return ! EligibiliteCampagne::peutRecevoir($email) || ValeurOpposee::email($this->workspaceId, $email, $siren);
     }
 
     /**
@@ -306,7 +306,7 @@ final class ExtractionClaude
         $ecrit = $this->fiches->sousVerrou($this->workspaceId, (int) $f->id, function () use ($f, &$valeurs, &$aEcrire, $origines, $page, $preuve, $jour): int {
             // La valeur elle-même : son opposition a pu arriver pendant l'appel.
             foreach ($valeurs as $champ => $valeur) {
-                if ($champ === 'phone' ? ValeurOpposee::telephones($this->workspaceId, (int) $f->id, [$valeur]) !== [] : $this->adresseOpposee($valeur)) {
+                if ($champ === 'phone' ? ValeurOpposee::telephones($this->workspaceId, (int) $f->id, [$valeur]) !== [] : $this->adresseOpposee($valeur, (string) $f->siren)) {
                     unset($valeurs[$champ]);
                     $this->bilan['rejets']++;
                 }

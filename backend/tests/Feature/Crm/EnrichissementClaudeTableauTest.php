@@ -28,6 +28,7 @@ use App\Crm\Sites\PerimetreEnrichissement;
 use App\Crm\Sites\PreuveSiren;
 use App\Crm\Sites\RechercheSiteClaude;
 use App\Crm\Sites\ReleveCible;
+use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Services\Domain\DomainFinderService;
 use App\Services\Email\EmailConfidenceService;
 use App\Support\ListeSuppression;
@@ -419,6 +420,44 @@ test('C : numéro ou adresse opposés pendant l appel : la valeur n est pas écr
 
     expect(C::ligne($id)->phone)->toBeNull()->and(C::ligne($id)->email_generic)->toBe('contact@zz-tab1.test')
         ->and(json_decode((string) C::ligne($id)->field_origins_at, true))->toHaveKey('email_generic')->not->toHaveKey('phone');
+});
+
+test('C : organisation opposée par son SIREN avant, pendant la lecture ou pendant l appel : rien n est écrit', function (string $moment, int $envois) {
+    $id = tabFiche('C', $this->espace, 1, ['siren' => '732829320']);
+    $opposer = function (string $quand) use ($moment): void {
+        $quand === $moment && app(RegistreOppositionManuel::class)->inscrire($this->espace, 'organisation', '732829320', 'zz', 'zz');
+    };
+    $bonne = tabReponse('C');
+    $opposer('avant');
+    tabReseau([static function () use ($bonne, $opposer): array {
+        $opposer('appel');
+
+        return $bonne();
+    }], [tabSite(1) => static function () use ($opposer, $id): array {
+        $opposer('lecture');
+
+        return [200, tabPage($id, 1)];
+    }]);
+
+    expect(tabLancer('C')['code'])->toBe(0)->and(C::$envois)->toHaveCount($envois)
+        ->and(tabEcrit('C', $id))->toBeFalse()->and(tabFinie('C', $id))->toBeFalse();
+})->with(['avant' => ['avant', 0], 'pendant la lecture' => ['lecture', 0], 'pendant l appel' => ['appel', 1]]);
+
+test('C : une adresse n est retenue que si l organisation de la fiche (SIREN) n est pas opposée', function () {
+    app(RegistreOppositionManuel::class)->inscrire($this->espace, 'organisation', '732829320', 'zz', 'zz');
+    $extraction = new ExtractionClaude(
+        $this->espace,
+        new AppelClaude($this->espace, new BudgetClaude, RotationCles::depuisConfig(), fn (): bool => false),
+        new PreuveSiren(new LecturePageAccueil(1, 1, 0), app(DomainFinderService::class)),
+        app(FicheEnvoyable::class),
+        app(Propositions::class),
+        app(EmailMxValidator::class),
+        app(EmailConfidenceService::class),
+    );
+    $adresse = 'contact@zz-tab1.test';
+
+    expect($extraction->email($adresse, $adresse, tabSite(1), '732829320'))->toBeNull()
+        ->and($extraction->email($adresse, $adresse, tabSite(1), '552100554'))->toBe($adresse);
 });
 
 test('étape gratuite : opposition arrivée avant ou pendant la lecture : aucune page lue ou rien d écrit', function (bool $avantLecture) {

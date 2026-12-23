@@ -62,7 +62,14 @@ final class ClientServeurEnvoiHmac implements CommandeurServeur, TireurEvenement
             $parametres['epoque'] = $etat['epoque']; // la passerelle répond 409 si sa base n'est plus la même
         }
         $requete = http_build_query($parametres);
-        ['statut' => $statut, 'json' => $json] = $this->appeler($prep, $workspaceId, 'GET', SignatureEnvoi::CHEMIN_EVENEMENTS, $requete, '', [409]);
+        ['statut' => $statut, 'json' => $json] = $this->appeler($prep, $workspaceId, 'GET', SignatureEnvoi::CHEMIN_EVENEMENTS, $requete, '', [409, 410, 500]);
+        $erreur = $json['erreur'] ?? null;
+        if (($statut === 410 && $erreur === 'rejeu_hors_fenetre') || ($statut === 500 && $erreur === 'sequence_incoherente')) {
+            throw new SequenceServeurPerdue($erreur);
+        }
+        if ($statut === 410 || $statut === 500) {
+            throw ServeurEnvoiRefuse::motif('réponse en erreur (statut ' . $statut . ').');
+        }
         if ($statut === 409) {
             if (($json['erreur'] ?? null) !== 'curseur_desynchronise') {
                 throw ServeurEnvoiRefuse::motif('réponse en erreur (statut 409).'); // ex. nonce rejoué : pas une dérive de curseur
@@ -149,12 +156,23 @@ final class ClientServeurEnvoiHmac implements CommandeurServeur, TireurEvenement
         return ['epoque' => is_string($epoque) ? $epoque : null, 'bloque' => $ligne?->tirage_bloque_le !== null];
     }
 
-    /** Alerte critique, arrêt du tirage de CE serveur (persistant), puis exception : le lot n'est jamais utilisé. */
-    private function bloquerTirage(string $workspaceId, string $source, string $motif): never
+    /** Arrêt persistant du tirage de CE serveur jusqu'à intervention humaine. */
+    public function arreterTirage(string $workspaceId, string $source, string $motif): void
     {
         Log::critical('envoi.serveur_desynchronise : tirage arrêté, intervention humaine requise.', ['workspace_id' => $workspaceId, 'source' => $source, 'motif' => $motif]);
         WorkspaceContext::run($workspaceId, fn () => DB::table('envoi_serveurs')->where('workspace_id', $workspaceId)->where('source', $source)
             ->update(['tirage_bloque_le' => now(), 'tirage_bloque_motif' => $motif]));
+    }
+
+    public function tirageArrete(string $workspaceId, string $source): bool
+    {
+        return $this->etatTirage($workspaceId, $source)['bloque'];
+    }
+
+    /** Alerte critique, arrêt du tirage de CE serveur (persistant), puis exception : le lot n'est jamais utilisé. */
+    private function bloquerTirage(string $workspaceId, string $source, string $motif): never
+    {
+        $this->arreterTirage($workspaceId, $source, $motif);
 
         throw ServeurEnvoiRefuse::motif('désynchronisation constatée : tirage arrêté pour ce serveur.');
     }

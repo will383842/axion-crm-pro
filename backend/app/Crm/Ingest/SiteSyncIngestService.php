@@ -950,7 +950,7 @@ final class SiteSyncIngestService
 
     /**
      * Titre LISIBLE d'un rendez-vous dont le site a précisé le type ou le
-     * besoin (2026-10-04) : « Rendez-vous pris — Diagnostic IA · Besoin :
+     * besoin (2026-10-04) : « Rendez-vous pris — Premier échange · Besoin :
      * audit ». C'est le titre que la console affiche dans l'historique de la
      * fiche (personne, timeline 360°). Sans aucun des deux champs : null, et
      * le titre reste celui d'avant (« calendly booked »).

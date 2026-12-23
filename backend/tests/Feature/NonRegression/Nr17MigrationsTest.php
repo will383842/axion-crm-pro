@@ -247,6 +247,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_17_130100_envoi_flux_reseau.php',
     // Filet modifié : pourquoi — V2-36 : type de cible « tous » admis sur `envoi_campagnes.cible` (contrainte élargie, ajout seul) ; la resserrer rejetterait des campagnes « tous » valides ; down() inerte, up() rejouable.
     '2026_12_22_000100_envoi_campagnes_cible_tous.php',
+    // Filet modifié : pourquoi — V2-36c : indicateurs des apporteurs et journal des validations (DELETE/TRUNCATE refusés) ; les retirer effacerait des données ; down() inerte, up() rejouable.
+    '2026_12_22_000760_reseau_apporteurs_indicateurs.php',
 ];
 
 /**
@@ -263,6 +265,8 @@ const NR17_RETOUR_REFUSE_SI_DONNEES = [
     '2026_12_17_060200_crm_outbound_type_reseau_apporteur.php',
     // Filet modifié : pourquoi — V2-26m : portée « reseau » ajoutée aux CHECK de opt_out et crm_outbound_events (élargissement) ; le down() rétrécit les CHECK mais REFUSE s'il existe une ligne « reseau » (trace d'une volonté, jamais effacée ni requalifiée).
     '2026_12_17_110100_portee_reseau_opt_out_et_evenements.php',
+    // Filet modifié : pourquoi — V2-36d : flux « reseau » ajouté au CHECK de envoi_ips (élargissement) ; le down() repose l'ancienne liste mais REFUSE s'il existe une IP « reseau » (jamais d'effacement).
+    '2026_12_22_000740_envoi_ips_flux_reseau.php',
 ];
 
 /** @return list<string> noms de fichiers (sans dossier), triés */

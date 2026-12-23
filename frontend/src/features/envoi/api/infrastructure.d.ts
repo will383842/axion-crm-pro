@@ -80,6 +80,8 @@ export interface paths {
          * Réactiver une boîte suspendue
          * @description Permission requise, `workspaces.manage` (403 sinon). Refusée (409) tant
          *     qu'une pause de frein ou une pause automatique est active.
+         *     ENV-L4B : en-tête `X-Code-Confirmation` exigé (code de double authentification, à usage unique) ; 403 `double_auth_requise`,
+         *     `confirmation_requise` ou `confirmation_refusee`, 429 `trop_d_essais`.
          */
         post: operations["reactiverBoite"];
         delete?: never;
@@ -1028,6 +1030,7 @@ export interface operations {
             403: components["responses"]["Erreur"];
             404: components["responses"]["Erreur"];
             409: components["responses"]["Erreur"];
+            429: components["responses"]["Erreur"];
         };
     };
     enregistrerReglagesBoite: {

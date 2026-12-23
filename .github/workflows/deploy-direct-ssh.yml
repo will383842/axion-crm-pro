@@ -40,6 +40,9 @@ on:
       - '**/*.md'
       # Un changement purement CI/workflow ne doit pas redéployer l'app.
       - '.github/workflows/**'
+      # Les tests NE SONT PAS ignorés : `ci.yml` ne tourne sur main que d'ici, et
+      # un correctif de test doit débloquer un déploiement refusé. De plus
+      # l'application lit un fichier sous backend/tests/. Garde : CiCapaciteTest.php
   workflow_dispatch:
     inputs:
       skip_migrate:
@@ -51,6 +54,7 @@ permissions:
   contents: read
 
 concurrency:
+  # JAMAIS d'annulation d'un déploiement en cours (migration à moitié jouée).
   group: deploy-direct-ssh
   cancel-in-progress: false
 

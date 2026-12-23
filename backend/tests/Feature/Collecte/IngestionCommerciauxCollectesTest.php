@@ -213,3 +213,73 @@ it('remonte les compteurs du lot (créés, mis à jour, rattachés, rejetés) ma
         ->and($r['rattaches'])->toBe(1)
         ->and($r['rejetes'])->toBe(1);
 });
+
+/** @return array{0: array<string, int>, 1: list<array<string, string>>} [bilan, propositions signalées] */
+function ingSignaler(string $ws, string $site, array ...$lignes): array
+{
+    $recues = [];
+    $bilan = (new IngestionCommerciauxCollectes)->recevoir($ws, $site, ingLot(...$lignes), function (array $p) use (&$recues): void {
+        $recues[] = $p;
+    });
+
+    return [$bilan, $recues];
+}
+
+it('V2-04 : une valeur différente est signalée en conflit et la fiche reste intacte', function () {
+    [$ws, $site] = ingEspaceSite();
+    ingSignaler($ws, $site, ['url' => 'https://exemple.test/a', 'nom' => 'Agent Fictif', 'telephone' => '0612345678', 'code_postal' => '38000']);
+    [$r, $p] = ingSignaler($ws, $site, ['url' => 'https://exemple.test/a', 'nom' => 'Autre Fictif', 'telephone' => '0687654321', 'code_postal' => '69000']);
+    $l = DB::table('commerciaux_collectes')->first();
+
+    expect($r['conflits'])->toBe(3)->and($r['fusions_proposees'])->toBe(0)
+        ->and($l->nom)->toBe('Agent Fictif')->and($l->telephone)->toBe('+33612345678')->and($l->code_postal)->toBe('38000');
+    expect($p)->toBe([
+        ['type' => 'conflit', 'commercial_id' => $l->id, 'champ' => 'nom', 'valeur_proposee' => 'Autre Fictif'],
+        ['type' => 'conflit', 'commercial_id' => $l->id, 'champ' => 'telephone', 'valeur_proposee' => '+33687654321'],
+        ['type' => 'conflit', 'commercial_id' => $l->id, 'champ' => 'code_postal', 'valeur_proposee' => '69000'],
+    ]);
+});
+
+it('V2-04 : une valeur identique, à la casse près, ou absente n\'est pas un conflit', function () {
+    [$ws, $site] = ingEspaceSite();
+    ingSignaler($ws, $site, ['url' => 'https://exemple.test/a', 'nom' => 'Agent Fictif', 'telephone' => '0612345678']);
+    [$r, $p] = ingSignaler($ws, $site, ['url' => 'https://exemple.test/a', 'nom' => 'AGENT FICTIF', 'telephone' => '+33 6 12 34 56 78', 'code_postal' => '38000']);
+
+    expect($r['conflits'])->toBe(0)->and($p)->toBe([]);
+});
+
+it('V2-04 : le numéro d\'une autre fiche propose une fusion sans jamais fusionner', function () {
+    [$ws, $site] = ingEspaceSite();
+    ingSignaler($ws, $site, ['url' => 'https://exemple.test/a'], ['url' => 'https://exemple.test/b', 'telephone' => '0612345678']);
+    [$r, $p] = ingSignaler($ws, $site, ['url' => 'https://exemple.test/a', 'telephone' => '0612345678']);
+    $a = DB::table('commerciaux_collectes')->where('url', 'https://exemple.test/a')->first();
+    $b = DB::table('commerciaux_collectes')->where('url', 'https://exemple.test/b')->value('id');
+
+    expect($r['fusions_proposees'])->toBe(1)->and($r['conflits'])->toBe(0)
+        ->and($a->telephone)->toBeNull()->and($a->fusionnee_dans)->toBeNull()
+        ->and(DB::table('commerciaux_collectes')->count())->toBe(2)
+        ->and($p)->toBe([['type' => 'fusion', 'commercial_id' => $a->id, 'autre_id' => $b, 'motif' => 'meme_telephone']]);
+});
+
+it('V2-04 : une fiche nouvelle de même nom et même code postal propose une fusion', function () {
+    [$ws, $site] = ingEspaceSite();
+    ingSignaler($ws, $site, ['url' => 'https://exemple.test/a', 'nom' => 'Agent Fictif', 'code_postal' => '38000']);
+    [$r, $p] = ingSignaler($ws, $site, ['url' => 'https://exemple.test/b', 'nom' => 'agent fictif', 'code_postal' => '38000']);
+    [$r2] = ingSignaler($ws, $site, ['url' => 'https://exemple.test/c', 'nom' => 'Agent Fictif', 'code_postal' => '69000']);
+
+    expect($r['crees'])->toBe(1)->and($r['fusions_proposees'])->toBe(1)->and($p[0]['motif'])->toBe('meme_nom_code_postal')
+        ->and($r2['fusions_proposees'])->toBe(0)
+        ->and(DB::table('commerciaux_collectes')->whereNotNull('fusionnee_dans')->count())->toBe(0);
+});
+
+it('V2-04 : ni conflit ni fusion proposés avec une fiche opposée ou un numéro opposé', function () {
+    [$ws, $site] = ingEspaceSite();
+    ingSignaler($ws, $site, ['url' => 'https://exemple.test/a', 'nom' => 'Agent Fictif', 'code_postal' => '38000']);
+    DB::table('commerciaux_collectes')->update(['oppose_le' => now()]);
+    [$r, $p] = ingSignaler($ws, $site, ['url' => 'https://exemple.test/b', 'nom' => 'Agent Fictif', 'code_postal' => '38000']);
+    expect($r['fusions_proposees'])->toBe(0)->and($p)->toBe([]);
+
+    DB::table('opt_out')->insert(['phone' => '0687654321', 'scope' => 'business', 'source' => 'test', 'created_at' => now()]);
+    [$r, $p] = ingSignaler($ws, $site, ['url' => 'https://exemple.test/b', 'telephone' => '0687654321']);
+    expect($r['conflits'])->toBe(0)->and($p)->toBe([]);
+});

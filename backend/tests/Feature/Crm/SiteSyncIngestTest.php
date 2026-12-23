@@ -1048,7 +1048,7 @@ test('RDV — un diagnostic pose l’étiquette rdv:diagnostic et un titre lisib
 
     $activity = DB::table('activities')->first();
     expect($activity->kind)->toBe('calendly_booked')
-        ->and($activity->title)->toBe('Rendez-vous pris — Diagnostic IA · Besoin : audit');
+        ->and($activity->title)->toBe('Rendez-vous pris — Premier échange · Besoin : audit');
 });
 
 test('RDV — échange projet et salon posent chacun leur étiquette', function (string $type, string $etiquette, string $libelle) {
@@ -1097,7 +1097,8 @@ test('RDV — chaque type de rendez-vous a son étiquette au référentiel gouve
 
     foreach (Taxonomy::RENDEZ_VOUS_TYPES as $type => $spec) {
         expect(array_key_exists($spec['tag'], $referential))->toBeTrue("étiquette absente du référentiel : {$spec['tag']} ({$type})")
-            ->and($referential[$spec['tag']]['category'])->toBe(Taxonomy::TAG_NAMESPACES['rdv']);
+            ->and($referential[$spec['tag']]['category'])->toBe(Taxonomy::TAG_NAMESPACES['rdv'])
+            ->and($referential[$spec['tag']]['name'])->toBe('Rendez-vous — ' . $spec['libelle']);
     }
 });
 

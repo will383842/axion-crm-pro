@@ -54,7 +54,9 @@ final class PuisJeEcrire
         $dejaEnvoye = DB::table('envoi_messages as m')->join('envoi_inscriptions as i', 'i.id', '=', 'm.inscription_id')
             ->where('m.workspace_id', $workspaceId)->where('i.empreinte_adresse', ListeSuppression::empreinte($adresse))->where('m.statut', 'envoye')->exists();
         // Domaine et entité expéditrice de l'espace : le premier domaine d'envoi connu et le nom de l'espace (aucun n'est envoyé).
-        $domaine = (string) DB::table('envoi_domaines')->where('workspace_id', $workspaceId)->orderBy('nom')->value('nom');
+        // Jamais un domaine « reseau » (V2-36d) : il est réservé au réseau d'apporteurs, la porte le refuserait en prospection.
+        $domaine = (string) DB::table('envoi_domaines')->where('workspace_id', $workspaceId)
+            ->whereRaw("flux IS DISTINCT FROM 'reseau'")->orderBy('nom')->value('nom');
         $entite = (string) Workspace::query()->whereKey($workspaceId)->value('name');
 
         $verdict = EnvoiAutorise::verifier(new DemandeEnvoi(

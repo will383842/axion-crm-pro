@@ -1,7 +1,7 @@
 import { createContext } from '../browser/launcher';
-import * as cheerio from 'cheerio';
 import type { ScraperImplementation, ScrapeRequestJob } from './base';
 import type { ScrapeResult } from '../bridge/result-sender';
+import { textesDesElements } from '../utils/html';
 import { ensureSsrf } from '../utils/ssrf-guard';
 
 const C_LEVEL_TITLES = [
@@ -59,13 +59,10 @@ export class PlaywrightDirectionFinder implements ScraperImplementation {
           visitedUrls.push(url);
 
           const html = await page.content();
-          const $ = cheerio.load(html);
 
-          $('*').each((_, el) => {
-            const text = $(el).text();
-            if (text.length < 6 || text.length > 200) return;
+          for (const text of textesDesElements(html, 6, 200)) {
             const match = text.match(C_LEVEL_RE);
-            if (!match) return;
+            if (!match) continue;
             const personName = this.extractPersonName(text);
             if (personName) {
               findings.push({
@@ -75,7 +72,7 @@ export class PlaywrightDirectionFinder implements ScraperImplementation {
                 confidence: 65,
               });
             }
-          });
+          }
         } catch {
           // skip
         }

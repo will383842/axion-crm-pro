@@ -171,6 +171,7 @@ paths:
                             oneOf: [{ type: string }, { type: 'null' }]
                           inscrits: { type: integer, minimum: 0, description: "Personnes déjà préparées." }
                           membres: { type: integer, minimum: 0, description: "Personnes de la cible." }
+                          deja_recu: { type: integer, minimum: 1, description: "« Ont déjà reçu ce message » : personnes écartées de la préparation car le registre des envois dit qu'elles ont déjà reçu le premier message (absent : aucune)." }
                           repli:
                             type: object
                             description: "Compteurs du repli sur l'adresse générale (sous-comptes, hors somme des autres cases)."
@@ -319,7 +320,7 @@ paths:
                 nom: { type: string }
                 garder_cible: { type: boolean, default: true }
                 garder_messages: { type: boolean, default: true }
-                exclure_deja_recus: { type: boolean, default: false }
+                exclure_deja_recus: { type: boolean, default: true, description: 'Coché par défaut : les destinataires déjà au registre pour le même message sont classés « deja_recu » (comptés, jamais supprimés). Le choix est gardé même sans les messages. Décoché, un message identique reste arrêté au départ.' }
       responses:
         '201': { $ref: '#/components/responses/Campagne' }
         '404': { $ref: './commun.yaml#/components/responses/Erreur' }

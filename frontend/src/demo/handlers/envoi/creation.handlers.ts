@@ -317,7 +317,7 @@ function lireBrouillon(id: string): BrouillonDemo | undefined {
     nom: campagne.nom,
     etape_courante: 1,
     etapes_faites: [],
-    contenu: { nom: campagne.nom, cible: { type: cible.type, reference: cible.reference, libelle: cible.libelle } },
+    contenu: { nom: campagne.nom, cible: { type: cible.type, reference: cible.reference, libelle: cible.libelle }, ...(campagne.exclure_deja_recus === false ? { exclure_deja_recus: false } : {}) },
     mis_a_jour_le: MAINTENANT_ISO,
     campagne_id: null,
     annulable_jusqua: null,
@@ -496,6 +496,7 @@ export const handlers: HttpHandler[] = [
     // `origine` absente : le filtre déjà enregistré reste.
     const filtre = b.contenu.cible?.origine;
     if (corps.cible !== undefined && !('origine' in corps.cible) && filtre) contenu.cible = { ...corps.cible, origine: filtre };
+    if (contenu.exclure_deja_recus === true) delete contenu.exclure_deja_recus; // comme le serveur : rendu seulement à `false`
     const nom = corps.nom !== undefined && corps.nom.trim() !== '' ? corps.nom.trim() : b.nom;
     const faites = [...new Set([...b.etapes_faites, ...Array.from({ length: Math.max(0, etape - 1) }, (_x, i) => i + 1)])].sort();
     const maj = zone().brouillons.modifier(b.id, { nom, contenu, etape_courante: etape, etapes_faites: faites, mis_a_jour_le: MAINTENANT_ISO });

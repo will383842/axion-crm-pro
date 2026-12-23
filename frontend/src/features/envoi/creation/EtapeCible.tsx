@@ -2,6 +2,7 @@
 import { useMemo, useState } from 'react';
 import { Button, Skeleton } from '@/components/ui';
 import { Bloc, CHAMP, Puces } from './composants';
+import { CaseDejaRecus } from '../campagnes/composants/CaseDejaRecus';
 import { useEstimation, type CibleProposee } from './api';
 import { CIBLE_TOUS, cibleDeContrat, estReseau, type PublicVise, type Saisie } from './saisie';
 import { PublicReseau } from './PublicReseau';
@@ -187,6 +188,12 @@ export function EtapeCible({
               Revérifier les adresses vues il y a plus de 30 jours avant l’envoi
             </span>
           </label>
+
+          <CaseDejaRecus
+            libelle="Exclure ceux qui ont déjà reçu le premier message"
+            valeur={saisie.exclureDejaRecus}
+            onChange={(v) => { modifier({ exclureDejaRecus: v, exclureModifie: true }); }}
+          />
 
           <div className="mt-6 flex flex-wrap gap-2">
             <Button variant="primary" disabled={saisie.cible === null} onClick={suite}>

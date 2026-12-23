@@ -12,6 +12,8 @@ use App\Crm\Ingest\AnnulerLotEnrichissement;
 use App\Crm\Ingest\AppliquerEnrichissement;
 use App\Crm\Ingest\EnrichissementRefuse;
 use App\Crm\Ingest\RattachementsDepuis;
+use App\Crm\Ingest\ReseauEnrichissementIngest;
+use App\Crm\Ingest\SituationEnrichissement;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Propositions\Propositions;
@@ -315,6 +317,34 @@ it('une ligne du lot est opposée ou effacée entre-temps : son état reste, le 
     expect((array) B::lire($ws, 'reseau_enrichissements', ['id' => $un]))->toBe($avant)->and(B::lire($ws, 'reseau_enrichissements', ['id' => $deux])->statut)->toBe('annulee')
         ->and(B::lire($ws, 'companies', ['id' => $a])->city)->toBeNull()->and(B::lire($ws, 'companies', ['id' => $b])->city)->toBeNull();
 })->with(['opposee', 'effacee']);
+
+it('opposition arrivée depuis : annuler ferme tout le carnet de la personne, et le lot reste lisible au journal', function (): void {
+    $ws = $this->ws;
+    $carnet = 'site:carnet-interlocuteur:00000000-0000-4000-8000-0000000000c9';
+    [$un, $deux] = [B::file($ws), B::file($ws, [], ['email' => 'autre@exemple.test', 'telephone' => null])];
+    B::dans($ws, fn () => DB::update("UPDATE reseau_enrichissements SET charge = jsonb_set(charge, '{carnet_ref}', to_jsonb(?::text))", [$carnet]));
+    $lot = mc05Appliquer($ws, $un, $this->owner);
+    DB::table('opt_out')->insert(['email_hash' => hash('sha256', 'jeanne@exemple.test'), 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
+    mc05Annuler($ws, $lot, $this->owner);
+    foreach ([$un, $deux] as $enr) {
+        $l = B::lire($ws, 'reseau_enrichissements', ['id' => $enr]);
+        expect($l->statut)->toBe('opposee')->and($l->charge)->toBe('{}')->and($l->lot_id)->toBe(ReseauEnrichissementIngest::empreinteCarnet($carnet));
+    }
+    $vu = B::dans($ws, fn (): array => app(SituationEnrichissement::class)->journal($ws, 1, 50))['data'];
+    expect(array_column($vu, 'lot_id'))->toBe([$lot])
+        // La marque du carnet n'est pas un lot : on ne peut pas l'annuler.
+        ->and(mc05Motif($ws, ReseauEnrichissementIngest::empreinteCarnet($carnet), $this->owner))->toBe(EnrichissementRefuse::INTROUVABLE);
+});
+
+it('une ligne du lot a perdu son numéro de lot en devenant opposée : ce qu\'elle avait écrit est remonté quand même', function (): void {
+    $ws = $this->ws;
+    $id = B::fiche($ws, ['city' => null]);
+    $enr = B::file($ws, ['candidats' => B::candidats($id), 'action_proposee' => 'mettre_a_jour'], null);
+    $lot = mc05Appliquer($ws, $enr, $this->owner);
+    B::dans($ws, fn () => app(AppliquerEnrichissement::class)->ecarter($ws, $enr, 'site:carnet-interlocuteur:00000000-0000-4000-8000-0000000000ca'));
+    mc05Annuler($ws, $lot, $this->owner);
+    expect(B::lire($ws, 'companies', ['id' => $id])->city)->toBeNull()->and(mc05Motif($ws, $lot, $this->owner))->toBe(EnrichissementRefuse::LOT_DEJA_ANNULE);
+});
 
 it('une même transmission validée dans deux lots : seules les propositions ouvertes par CE lot sont refermées', function (): void {
     $ws = $this->ws;

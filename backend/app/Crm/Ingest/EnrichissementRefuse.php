@@ -58,7 +58,14 @@ final class EnrichissementRefuse extends RuntimeException
     /** MC-05 : plus de 90 jours (410). */
     public const LOT_TROP_ANCIEN = 'lot_trop_ancien';
 
-    public function __construct(public readonly string $motif)
+    /** Précision : ce qui bloque est à la corbeille (fiche proche, ou qui porte déjà l'identifiant). La restaurer est un geste humain. */
+    public const A_LA_CORBEILLE = 'fiche_a_la_corbeille';
+
+    /** Précision : une entreprise proche refuse toute prospection. */
+    public const ENTREPRISE_OPPOSEE = 'entreprise_opposee';
+
+    /** @param  self::A_LA_CORBEILLE|self::ENTREPRISE_OPPOSEE|null  $precision  pour que le message dise la vraie raison */
+    public function __construct(public readonly string $motif, public readonly ?string $precision = null)
     {
         parent::__construct('Enrichissement refusé : ' . $motif);
     }

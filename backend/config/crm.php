@@ -179,6 +179,9 @@ return [
         // Recopie le classement de l'inventaire (`tests/Feature/Rgpd/colonnes-json/`) ; un test exige qu'ils soient égaux. Ne passe à
         // « couverte » qu'avec l'inventaire, dans la PR qui couvre la colonne : décision du responsable du projet.
         'reseau_enrichissements_charge_classement' => 'hors-portee',
+        // Même verrou pour `reseau_enrichissements_journal` (`valeur_avant`, `valeur_apres` : e-mail et téléphone en texte). Il ne passe à
+        // « couverte » que dans la PR où l'export ET l'effacement lisent ce journal ; un test regarde leur code.
+        'reseau_enrichissements_journal_classement' => 'hors-portee',
         'reseau_enrichissements_plafond' => env('CRM_INGEST_RESEAU_ENRICHISSEMENTS_PLAFOND', 100),
         'business_workspace' => env('CRM_INGEST_BUSINESS_WORKSPACE', 'axion-ia'),
         // Fenêtre de tolérance de l'horodatage signé, en secondes. Variable

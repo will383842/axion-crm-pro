@@ -26,6 +26,7 @@ final class BancMicroCrm
             'crm.console_v2' => true,
             'crm.ingest.reseau_enrichissements_enabled' => true,
             'crm.ingest.reseau_enrichissements_charge_classement' => 'couverte',
+            'crm.ingest.reseau_enrichissements_journal_classement' => 'couverte',
             'crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('k', 32),
             'crm.person_key.secret' => str_repeat('p', 32),
         ]);

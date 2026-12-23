@@ -76,7 +76,7 @@ final class SituationEnrichissement
 
         return [
             'id' => (int) $l->id, 'type' => $l->type, 'statut' => $l->statut, 'action_proposee' => $l->action_proposee, 'recu_le' => $l->recu_le,
-            'decidee_le' => $l->decidee_le, 'lot_id' => $l->lot_id, 'empreinte' => EmpreinteSituation::de($espace, $l),
+            'decidee_le' => $l->decidee_le, 'lot_id' => $l->statut === 'opposee' ? null : $l->lot_id, 'empreinte' => EmpreinteSituation::de($espace, $l),
             'transmis' => $transmis === [] ? null : array_map(static fn (?array $v): ?array => $v === null ? null : self::masquer($v), $transmis),
             'entreprises_candidates' => array_values($entreprises->map(static fn (Company $m): array => $rendre(Propositions::ENTREPRISE, $m))->all()),
             'personnes_candidates' => array_values($personnes->map(static fn (Contact $m): array => $rendre(Propositions::PERSONNE, $m))->all()),
@@ -91,12 +91,14 @@ final class SituationEnrichissement
         $lignes = $q->orderByDesc('decidee_le')->orderByDesc('id')->forPage($page, $parPage)
             ->get(['id', 'type', 'statut', 'lot_id', 'cible_entreprise_id', 'cible_contact_id', 'decidee_par', 'decidee_le']);
         $gestes = DB::table('reseau_enrichissements_journal')->where('workspace_id', $espace)->whereIn('enrichissement_id', $lignes->pluck('id')->all())->orderBy('id')
-            ->get(['enrichissement_id', 'entite', 'entite_id', 'geste', 'champ', 'valeur_avant', 'valeur_apres', 'origine_avant', 'par', 'le'])->groupBy('enrichissement_id');
+            ->get(['enrichissement_id', 'lot_id', 'entite', 'entite_id', 'geste', 'champ', 'valeur_avant', 'valeur_apres', 'origine_avant', 'par', 'le'])->groupBy('enrichissement_id');
         $comptes = User::query()->withTrashed()->whereIn('id', [...$lignes->pluck('decidee_par')->filter()->all(), ...$gestes->flatten()->pluck('par')->filter()->all()])->pluck('name', 'id');
         $limite = now()->subDays(AnnulerLotEnrichissement::JOURS);
 
         return ['total' => $total, 'data' => array_values($lignes->map(static fn (stdClass $l): array => [
-            'id' => (int) $l->id, 'type' => $l->type, 'statut' => $l->statut, 'lot_id' => $l->lot_id, 'decidee_le' => $l->decidee_le, 'decidee_par' => $comptes[$l->decidee_par] ?? null,
+            'id' => (int) $l->id, 'type' => $l->type, 'statut' => $l->statut,
+            // Sur une ligne opposée, `lot_id` marque un carnet fermé, pas un lot : le lot se lit dans ses gestes.
+            'lot_id' => $l->statut === 'opposee' ? ($gestes[$l->id] ?? collect())->first()?->lot_id : $l->lot_id, 'decidee_le' => $l->decidee_le, 'decidee_par' => $comptes[$l->decidee_par] ?? null,
             'entreprise_id' => $l->cible_entreprise_id === null ? null : (int) $l->cible_entreprise_id, 'contact_id' => $l->cible_contact_id === null ? null : (int) $l->cible_contact_id,
             'annulable' => $l->statut === 'validee' && $limite->lte((string) $l->decidee_le),
             'gestes' => array_values(($gestes[$l->id] ?? collect())->map(static fn (stdClass $g): array => [
@@ -179,7 +181,7 @@ final class SituationEnrichissement
 
     /**
      * Ce que ferait la validation (mêmes règles que `AppliquerEnrichissement`) : `identique`, `rempli`, `conflit` (à accepter ou laisser en
-     * proposition), `bloquant` (identifiant différent : la validation sera refusée), `laisse` (reste dans la file).
+     * proposition), `bloquant` (identifiant différent, ou SIREN qui contredit le SIRET de la fiche : la validation sera refusée), `laisse` (reste dans la file).
      */
     private static function effet(stdClass $fiche, string $champ, string $colonne, ?string $avant, string $nouvelle, int $entreprise): string
     {
@@ -195,7 +197,7 @@ final class SituationEnrichissement
             in_array($champ, self::ACCEPTABLES, true) => $avant === null && ! $protege ? 'rempli' : 'conflit',
             in_array($colonne, ['first_name', 'last_name'], true) => 'laisse',
             $colonne === 'website' => $avant === null && ! $protege && ! SiteFiable::marqueurVerifie($fiche->metadata ?? null) && preg_match('#^https?://#i', $nouvelle) === 1 ? 'rempli' : 'laisse',
-            $avant !== null => 'bloquant',
+            $avant !== null, $colonne === 'siren' && AppliquerEnrichissement::sirenIncoherent($fiche, $nouvelle) => 'bloquant',
             default => $protege ? 'laisse' : 'rempli',
         };
     }

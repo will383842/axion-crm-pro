@@ -8,6 +8,8 @@
 
 use App\Crm\Ingest\NomApporteur;
 use App\Crm\Ingest\SituationEnrichissement;
+use App\Crm\Opposition\EcartTelephone;
+use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Models\User;
 use App\Support\WorkspaceContext;
 use Database\Seeders\PermissionsAndRolesSeeder;
@@ -248,6 +250,61 @@ it('409 doublon_certain : SIREN ou adresse déjà portés, ou « créer » alors
     mc06Valider($this, B::file($this->ws, ['candidats' => B::candidats($id), 'action_proposee' => 'mettre_a_jour']), ['action' => 'mettre_a_jour', 'valeurs_modifiees' => ['personne' => ['email' => 'prise@exemple.test']]])
         ->assertStatus(409)->assertJsonPath('erreur', 'doublon_certain');
 });
+
+it('nom corrigé par l\'humain : la personne opposée est retrouvée sous le nom reçu ET sous le nom corrigé', function (string $connue, bool $opposee): void {
+    $id = B::fiche($this->ws);
+    $contact = B::contact($this->ws, $id, ['last_name' => $connue]);
+    if ($opposee) {
+        B::dans($this->ws, fn () => EcartTelephone::marquerFiche($this->ws, $contact));
+    }
+    // Vue à la réception sous un autre nom, ou arrivée depuis : elle n'est pas parmi les candidates.
+    $enr = B::file($this->ws, ['candidats' => B::candidats($id), 'action_proposee' => 'mettre_a_jour']);
+    $r = mc06Valider($this, $enr, ['action' => 'rattacher', 'cible_entreprise_id' => $id, 'valeurs_modifiees' => ['personne' => ['nom' => 'Corrigé']]]);
+    if ($connue === 'Tierce' || ! $opposee) {
+        expect($r->json('erreur'))->not->toBe('opposee'); // témoins : une collègue, ou personne sans refus
+
+        return;
+    }
+    $r->assertStatus(409)->assertJsonPath('erreur', 'opposee');
+    expect(B::dans($this->ws, fn () => DB::table('contacts')->count()))->toBe(1);
+})->with(['nom reçu' => ['Exemple', true], 'nom corrigé' => ['Corrigé', true], 'collègue opposée' => ['Tierce', true], 'nom reçu, sans refus' => ['Exemple', false]]);
+
+it('une fiche proche à la corbeille : « rattacher » à une autre reste possible, « créer » dit la vraie raison', function (): void {
+    $vivante = B::fiche($this->ws, ['siren' => '987654324']);
+    $jetee = B::fiche($this->ws, ['siren' => '732829320', 'deleted_at' => now()]);
+    $candidats = (string) json_encode(array_map(fn (int $id): array => ['entite' => 'entreprise', 'id' => $id, 'motif' => 'nom_ville_fort', 'score' => 0.85, 'a_la_corbeille' => $id === $jetee], [$vivante, $jetee]));
+    $enr = B::file($this->ws, ['candidats' => $candidats, 'action_proposee' => 'a_arbitrer', 'statut' => 'a_arbitrer']);
+    $avant = B::photo($this->ws);
+    $r = mc06Valider($this, $enr, ['action' => 'creer'])->assertStatus(409)->assertJsonPath('erreur', 'fiche_a_la_corbeille');
+    expect($r->json('message'))->toContain('à la corbeille');
+    // Affichée à la corbeille, puis choisie : rien n'a « changé depuis l'affichage ».
+    mc06Valider($this, $enr, ['action' => 'rattacher', 'cible_entreprise_id' => $jetee])->assertStatus(409)->assertJsonPath('erreur', 'fiche_a_la_corbeille');
+    expect(B::photo($this->ws))->toBe($avant);
+    mc06Valider($this, $enr, ['action' => 'rattacher', 'cible_entreprise_id' => $vivante])->assertOk();
+    expect((int) B::lire($this->ws, 'contacts', ['last_name' => 'Exemple'])->company_id)->toBe($vivante);
+});
+
+it('identifiant ou adresse portés par une fiche à la corbeille : le message le dit', function (): void {
+    $jetee = B::fiche($this->ws, ['deleted_at' => now()]);
+    mc06Valider($this, B::file($this->ws))->assertStatus(409)->assertJsonPath('erreur', 'fiche_a_la_corbeille');
+    B::contact($this->ws, $jetee, ['last_name' => 'Tierce', 'email' => 'jeanne@exemple.test', 'deleted_at' => now()]);
+    mc06Valider($this, B::file($this->ws, [], [], ['siren' => '987654324']))->assertStatus(409)->assertJsonPath('erreur', 'fiche_a_la_corbeille');
+});
+
+it('entreprise proche qui refuse toute prospection : « créer » le dit, sans parler de doublon', function (): void {
+    $id = B::fiche($this->ws, ['siren' => '987654324']);
+    B::dans($this->ws, fn () => app(RegistreOppositionManuel::class)->inscrire($this->ws, 'organisation', '987654324', 'test', 'test'));
+    $candidats = (string) json_encode([['entite' => 'entreprise', 'id' => $id, 'motif' => 'nom_ville_fort', 'score' => 0.85, 'a_la_corbeille' => false]]);
+    mc06Valider($this, B::file($this->ws, ['candidats' => $candidats, 'action_proposee' => 'a_arbitrer', 'statut' => 'a_arbitrer'], null))->assertStatus(409)->assertJsonPath('erreur', 'entreprise_opposee');
+});
+
+it('SIREN qui contredit le SIRET de la fiche : annoncé bloquant, et la validation est bien refusée', function (string $siret, string $effet): void {
+    $id = B::fiche($this->ws, ['siren' => null, 'siret' => $siret, 'foreign_id' => 'ancrage-test-6']);
+    $enr = B::file($this->ws, ['candidats' => B::candidats($id), 'action_proposee' => 'mettre_a_jour'], null);
+    $champs = array_column($this->getJson(MC06 . "/{$enr}")->assertOk()->json('data.entreprises_candidates.0.champs'), 'effet', 'champ');
+    expect($champs['entreprise.siren'])->toBe($effet);
+    mc06Valider($this, $enr, ['action' => 'mettre_a_jour'])->assertStatus($effet === 'bloquant' ? 409 : 200);
+})->with(['contredit' => ['98765432400011', 'bloquant'], 'concorde' => [B::SIREN . '00011', 'rempli']]);
 
 it('« mettre à jour » sans fiche candidate : refusé, jamais une création à la place', function (): void {
     $enr = B::file($this->ws);

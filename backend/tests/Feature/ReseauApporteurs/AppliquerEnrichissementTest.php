@@ -11,7 +11,9 @@ use App\Crm\FichesProtegees;
 use App\Crm\Identite\CleDePersonne;
 use App\Crm\Ingest\AppliquerEnrichissement;
 use App\Crm\Ingest\EnrichissementRefuse;
+use App\Crm\Ingest\ReseauEnrichissementIngest;
 use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Rgpd\MiseAEcart;
 use App\Crm\Sites\SiteFiable;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Support\WorkspaceContext;
@@ -27,6 +29,7 @@ beforeEach(function (): void {
         // Verrous levés POUR LE TEST : en vrai, le drapeau est faux et la colonne `charge` hors-portée (test « éteint » ci-dessous).
         'crm.ingest.reseau_enrichissements_enabled' => true,
         'crm.ingest.reseau_enrichissements_charge_classement' => 'couverte',
+        'crm.ingest.reseau_enrichissements_journal_classement' => 'couverte',
         'crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('k', 32),
         'crm.person_key.secret' => str_repeat('p', 32),
     ]);
@@ -265,6 +268,7 @@ it('est ÉTEINT : refus sans rien lire ni écrire si le drapeau est fermé, ou s
 })->with([
     'drapeau fermé' => ['crm.ingest.reseau_enrichissements_enabled', false],
     'charge hors-portée' => ['crm.ingest.reseau_enrichissements_charge_classement', 'hors-portee'],
+    'journal hors-portée' => ['crm.ingest.reseau_enrichissements_journal_classement', 'hors-portee'],
 ]);
 
 it('numéro opposé, quelle que soit la liste ou l\'écriture : rien n\'est écrit', function (Closure $opposer): void {
@@ -418,3 +422,236 @@ it('sous le rôle applicatif (RLS) : applique dans son espace, ne voit pas la fi
         DB::statement('RESET ROLE');
     }
 });
+
+// ── LE TABLEAU : moyen de reconnaître la personne × état × décision. Vraie réception, puis décision. ──
+
+const AP4_CARNET = 'site:carnet-interlocuteur:00000000-0000-4000-8000-0000000000c1';
+
+/** Passe par la VRAIE réception (rapprochement compris) ; rend le numéro de la ligne en file. */
+function ap4Recevoir(string $ws, array $personne = [], array $entreprise = []): int
+{
+    $id = (string) Str::uuid();
+    WorkspaceContext::run($ws, fn (): string => app(ReseauEnrichissementIngest::class)->recevoir($ws, [
+        'event_id' => $id, 'event_type' => 'reseau_enrichissement_contact', 'schema_version' => 1, 'occurred_at' => '2026-12-17T10:00:00Z', 'sequence' => 1768903200000,
+        'subject_ref' => 'site:transmission:' . $id, 'carnet_ref' => AP4_CARNET, 'apporteur_ref' => 'site:apporteur:' . Str::uuid(),
+        'entreprise' => $entreprise + ['siren' => '123456782', 'siret' => null, 'denomination' => 'Exemple SAS', 'code_postal' => '75000', 'ville' => 'Paris', 'site_web' => null, 'est_media' => false],
+        'personne' => $personne + ['prenom' => 'Jeanne', 'nom' => 'Exemple', 'fonction' => 'Directrice', 'email' => 'jeanne@exemple.test', 'telephone' => '0600000000'],
+        'attestation_art13' => true, 'information_art14' => ['version' => 'information-article-14/v5'],
+    ]));
+
+    return (int) ap4Lire($ws, 'reseau_enrichissements', ['event_id' => $id])->id;
+}
+
+/** Une entreprise sans rapport avec la transmission : jamais candidate. */
+function ap4Ailleurs(string $ws): int
+{
+    return ap4Fiche($ws, ['siren' => '987654321', 'denomination' => 'Sans Rapport', 'postcode' => '13000', 'city' => 'Marseille']);
+}
+
+/**
+ * La personne DÉJÀ connue. Une seule chose la relie à la transmission ; le refus portera sur une AUTRE de ses coordonnées.
+ *
+ * @return array{contact: int, entreprise: int, candidate: bool}
+ */
+function ap4Connue(string $ws, string $moyen): array
+{
+    $probable = ['siren' => null, 'foreign_id' => 'ancre-test-1', 'country_code' => 'FR', 'postcode' => '75000', 'city' => 'Paris'];
+    $entreprise = match ($moyen) {
+        'nom, entreprise choisie' => ap4Fiche($ws, ['postcode' => '75000']),
+        'nom, entreprise probable' => ap4Fiche($ws, $probable),
+        'nom, entreprise à la corbeille' => ap4Fiche($ws, $probable + ['deleted_at' => now()]),
+        default => ap4Ailleurs($ws),
+    };
+    $contact = ap4Contact($ws, $entreprise, match ($moyen) {
+        'même e-mail' => ['first_name' => 'Autre', 'last_name' => 'Nom', 'email' => 'Jeanne@Exemple.test', 'phone' => '06 99 99 99 99'],
+        'même numéro' => ['email' => 'ancienne@exemple.test', 'phone' => '+33 6 00 00 00 00'],
+        'même carnet' => ['first_name' => 'Autre', 'last_name' => 'Nom', 'email' => 'ancienne@exemple.test', 'phone' => '06 99 99 99 99'],
+        default => ['first_name' => 'JEANNE', 'last_name' => 'exemple', 'email' => 'ancienne@exemple.test', 'phone' => '06 99 99 99 99'],
+    });
+    if ($moyen === 'même carnet') {
+        ap4File($ws, ['statut' => 'validee', 'decidee_par' => (string) Str::uuid(), 'decidee_le' => now(), 'cible_entreprise_id' => $entreprise, 'cible_contact_id' => $contact]);
+    }
+
+    return ['contact' => $contact, 'entreprise' => $entreprise, 'candidate' => str_starts_with($moyen, 'nom')];
+}
+
+/** @param array{contact: int, entreprise: int, candidate: bool} $c */
+function ap4Refuser(string $ws, string $etat, array $c, bool $registre): void
+{
+    WorkspaceContext::run($ws, function () use ($ws, $etat, $c, $registre): void {
+        if ($etat === 'opposée') {
+            DB::table('opt_out')->insert(['email_hash' => hash('sha256', 'ancienne@exemple.test'), 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
+            DB::table('opt_out')->insert(['phone' => '0699999999', 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
+        } elseif ($etat === 'ne pas appeler') {
+            EcartTelephone::marquerFiche($ws, $c['contact']);
+        } elseif ($registre) {
+            // Retirée pour de bon : la fiche n'existe plus, seul le registre (nom + organisme, SIREN ou ancre) s'en souvient.
+            DB::statement('INSERT INTO contacts_retires (workspace_id, siren, country_code, foreign_id, cle_nom)
+                SELECT c.workspace_id, e.siren, e.country_code, e.foreign_id, contacts_retires_empreinte(c.first_name, c.last_name) FROM contacts c JOIN companies e ON e.id = c.company_id WHERE c.id = ?', [$c['contact']]);
+            DB::table('contacts')->where('id', $c['contact'])->delete();
+        } else {
+            MiseAEcart::contacts([$c['contact']], MiseAEcart::MOTIF_EFFACEMENT); // effacement demandé : corbeille et marque
+        }
+    });
+}
+
+/** @return array<string, mixed> le choix de l'humain */
+function ap4Choix(string $decision, array $c, ?int $base): array
+{
+    return match ($decision) {
+        'créer' => ['creer_nouvelle' => true],
+        'mettre à jour' => [],
+        'rattacher' => $c['candidate'] ? ['entreprise_id' => $c['entreprise'], 'contact_id' => $c['contact']] : ['entreprise_id' => $base],
+    };
+}
+
+const AP4_MOYENS = ['même e-mail', 'même numéro', 'nom, entreprise choisie', 'nom, entreprise probable', 'nom, entreprise à la corbeille', 'même carnet'];
+const AP4_DECISIONS = ['créer', 'mettre à jour', 'rattacher'];
+
+it('TABLEAU : personne opposée ou retirée, jamais recréée ni enrichie, quelle que soit la décision', function (string $moyen, string $etat, string $quand): void {
+    foreach (AP4_DECISIONS as $decision) {
+        $ws = ap4Espace();
+        $c = ap4Connue($ws, $moyen);
+        // Hors candidate : l'entreprise transmise existe déjà (à compléter), sauf pour « créer » où elle est nouvelle.
+        $base = $c['candidate'] || $decision === 'créer' ? null : ap4Fiche($ws, ['city' => null]);
+        $registre = $c['candidate'] || $moyen === 'même carnet';
+        if ($quand === 'avant la réception') {
+            ap4Refuser($ws, $etat, $c, $registre);
+        }
+        $enr = ap4Recevoir($ws);
+        if ($quand !== 'avant la réception') {
+            expect(ap4Lire($ws, 'reseau_enrichissements', ['id' => $enr])->statut)->toBeIn(['a_valider', 'a_arbitrer']);
+            ap4Refuser($ws, $etat, $c, $registre);
+        }
+
+        $photo = fn (): string => WorkspaceContext::run($ws, fn (): string => json_encode([DB::table('companies')->orderBy('id')->get(), DB::table('contacts')->orderBy('id')->get()]));
+        $avant = $photo();
+        $motif = ap4Motif($ws, $enr, ap4Choix($decision, $c, $base));
+        $ligne = ap4Lire($ws, 'reseau_enrichissements', ['id' => $enr]);
+        // Opposée dès la réception : la ligne est déjà fermée (`deja_decidee`). Sinon la décision la ferme.
+        expect([$decision, $motif, $ligne->statut, $ligne->charge, $ligne->candidats])->toBeIn([
+            [$decision, EnrichissementRefuse::OPPOSEE, 'opposee', '{}', '[]'], [$decision, EnrichissementRefuse::DEJA_DECIDEE, 'opposee', '{}', '[]'],
+        ])->and($photo())->toBe($avant)->and(ap4Propositions($ws))->toBe([])
+            ->and(WorkspaceContext::run($ws, fn (): int => DB::table('reseau_enrichissements_journal')->count() + DB::table('contacts_provenances_tiers')->count()))->toBe(0);
+        DB::table('opt_out')->delete(); // liste globale : l'espace suivant repart de zéro
+    }
+})->with(AP4_MOYENS)->with(['opposée', 'ne pas appeler', 'retirée'])->with(['avant la réception', 'entre réception et décision']);
+
+it('TABLEAU, témoin : sans refus, les mêmes personnes connues ne ferment jamais la transmission', function (string $moyen, array $attendus): void {
+    foreach (AP4_DECISIONS as $n => $decision) {
+        $ws = ap4Espace();
+        $c = ap4Connue($ws, $moyen);
+        $base = $c['candidate'] || $decision === 'créer' ? null : ap4Fiche($ws, ['city' => null]);
+        $enr = ap4Recevoir($ws);
+        expect([$decision, ap4Motif($ws, $enr, ap4Choix($decision, $c, $base))])->toBe([$decision, $attendus[$n]])
+            ->and(ap4Lire($ws, 'reseau_enrichissements', ['id' => $enr])->statut)->not->toBe('opposee');
+    }
+})->with([
+    ['même e-mail', [EnrichissementRefuse::CONFLIT_IDENTIFIANT, EnrichissementRefuse::ARBITRAGE_REQUIS, EnrichissementRefuse::ARBITRAGE_REQUIS]],
+    ['même numéro', ['aucun', 'aucun', 'aucun']],
+    ['nom, entreprise choisie', [EnrichissementRefuse::CREATION_INTERDITE, EnrichissementRefuse::CONFLIT_IDENTIFIANT, EnrichissementRefuse::CONFLIT_IDENTIFIANT]],
+    ['nom, entreprise probable', ['aucun', EnrichissementRefuse::ARBITRAGE_REQUIS, EnrichissementRefuse::CIBLE_INCONNUE]],
+    ['nom, entreprise à la corbeille', [EnrichissementRefuse::CREATION_INTERDITE, EnrichissementRefuse::ARBITRAGE_REQUIS, EnrichissementRefuse::FICHE_A_LA_CORBEILLE]],
+    ['même carnet', ['aucun', 'aucun', 'aucun']],
+]);
+
+it('TABLEAU : une homonyme refusée dans une AUTRE entreprise, non candidate, ne bloque personne', function (string $etat): void {
+    foreach (AP4_DECISIONS as $decision) {
+        $ws = ap4Espace();
+        $ailleurs = ap4Ailleurs($ws);
+        $c = ['contact' => ap4Contact($ws, $ailleurs, ['email' => 'ancienne@exemple.test', 'phone' => '0699999999']), 'entreprise' => $ailleurs, 'candidate' => false];
+        $base = $decision === 'créer' ? null : ap4Fiche($ws, ['city' => null]);
+        ap4Refuser($ws, $etat, $c, true);
+        $enr = ap4Recevoir($ws);
+        expect([$decision, ap4Motif($ws, $enr, ap4Choix($decision, $c, $base))])->toBe([$decision, 'aucun'])
+            ->and(ap4Lire($ws, 'contacts', ['email' => 'jeanne@exemple.test'])->last_name)->toBe('Exemple');
+        DB::table('opt_out')->delete();
+    }
+})->with(['opposée', 'ne pas appeler', 'retirée']);
+
+it('numéro partagé avec un collègue d\'un autre nom : son refus d\'adresse ne vaut que pour lui, son refus d\'appel vaut pour le numéro', function (): void {
+    foreach (['opposée' => 'aucun', 'ne pas appeler' => EnrichissementRefuse::OPPOSEE] as $etat => $attendu) {
+        $ws = ap4Espace();
+        $ailleurs = ap4Ailleurs($ws);
+        $c = ['contact' => ap4Contact($ws, $ailleurs, ['first_name' => 'Paul', 'last_name' => 'Autre', 'email' => 'ancienne@exemple.test', 'phone' => '0600000000']), 'entreprise' => $ailleurs, 'candidate' => false];
+        ap4Refuser($ws, $etat, $c, false);
+        expect(ap4Motif($ws, ap4Recevoir($ws)))->toBe($attendu);
+        DB::table('opt_out')->delete();
+    }
+});
+
+it('opposition trouvée à la décision : tout le carnet est fermé, et ce qui arrive ensuite aussi', function (): void {
+    $ws = ap4Espace();
+    $ancienne = ap4File($ws, ['statut' => 'remplacee']);
+    $enr = ap4File($ws);
+    DB::table('opt_out')->insert(['email_hash' => hash('sha256', 'jeanne@exemple.test'), 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
+    expect(ap4Motif($ws, $enr))->toBe(EnrichissementRefuse::OPPOSEE);
+    // Fermée par la DÉCISION elle-même, sans attendre une nouvelle réception.
+    expect(ap4Lire($ws, 'reseau_enrichissements', ['id' => $ancienne])->statut)->toBe('opposee');
+    $suivante = ap4Recevoir($ws, ['nom' => 'Autrement', 'email' => 'nouvelle@exemple.test', 'telephone' => null]);
+    foreach ([$ancienne, $enr, $suivante] as $id) {
+        $l = ap4Lire($ws, 'reseau_enrichissements', ['id' => $id]);
+        expect([$l->statut, $l->charge, $l->candidats])->toBe(['opposee', '{}', '[]']);
+    }
+});
+
+it('personne entrée dans le CRM APRÈS la réception (inconnue des candidats), puis refusée : reconnue à la décision', function (string $moyen): void {
+    foreach (AP4_DECISIONS as $decision) {
+        $ws = ap4Espace();
+        $base = $decision === 'créer' ? null : ap4Fiche($ws, ['city' => null]);
+        $enr = ap4Recevoir($ws);
+        $c = ap4Connue($ws, $moyen);
+        ap4Refuser($ws, 'opposée', $c, false);
+        ap4ExigerOpposee($ws, $enr, ap4Choix($decision, $c, $base));
+        DB::table('opt_out')->delete();
+    }
+})->with(['même e-mail', 'même numéro']);
+
+it('personne reconnue à la réception (même e-mail), puis supprimée pour de bon avant la décision : jamais recréée', function (): void {
+    foreach (AP4_DECISIONS as $decision) {
+        $ws = ap4Espace();
+        $c = ap4Connue($ws, 'même e-mail');
+        $base = $decision === 'créer' ? null : ap4Fiche($ws, ['city' => null]);
+        $enr = ap4Recevoir($ws);
+        ap4Refuser($ws, 'retirée', $c, true);
+        ap4ExigerOpposee($ws, $enr, ap4Choix($decision, $c, $base));
+    }
+});
+
+it('« créer une autre fiche » : refusé, sans rien fermer, si une entreprise candidate est à la corbeille, ou refuse elle-même toute prospection', function (Closure $preparer): void {
+    $ws = ap4Espace();
+    $id = ap4Fiche($ws, $preparer($ws) + ['denomination' => 'Exemple SAS', 'postcode' => '75000', 'city' => 'Paris']);
+    $enr = ap4Recevoir($ws, [], ['siren' => null]);
+    expect(ap4Motif($ws, $enr, ['creer_nouvelle' => true]))->toBe(EnrichissementRefuse::CREATION_INTERDITE)
+        ->and(ap4Lire($ws, 'reseau_enrichissements', ['id' => $enr])->statut)->toBe('a_arbitrer')
+        ->and(WorkspaceContext::run($ws, fn (): array => DB::table('companies')->pluck('id')->all()))->toBe([$id]);
+})->with([
+    'corbeille' => [fn (string $ws): array => ['siren' => null, 'foreign_id' => 'ancre-test-3', 'deleted_at' => now()]],
+    'organisation opposée' => [function (string $ws): array {
+        WorkspaceContext::run($ws, fn () => app(RegistreOppositionManuel::class)->inscrire($ws, 'organisation', '732829320', 'test', 'test'));
+
+        return ['siren' => '732829320'];
+    }],
+]);
+
+it('« créer une autre fiche » : une personne de même nom retirée à la main (corbeille) d\'une entreprise probable n\'est pas recréée', function (): void {
+    $ws = ap4Espace();
+    $c = ap4Connue($ws, 'nom, entreprise probable');
+    $enr = ap4Recevoir($ws);
+    WorkspaceContext::run($ws, fn () => DB::table('contacts')->where('id', $c['contact'])->update(['deleted_at' => now()]));
+    expect(ap4Motif($ws, $enr, ['creer_nouvelle' => true]))->toBe(EnrichissementRefuse::CONFLIT_IDENTIFIANT)
+        ->and(ap4Lire($ws, 'reseau_enrichissements', ['id' => $enr])->statut)->toBe('a_arbitrer')
+        ->and(ap4Lire($ws, 'contacts', ['email' => 'jeanne@exemple.test']))->toBeNull();
+});
+
+it('refuse un SIREN qui n\'est pas celui du SIRET de la fiche ; l\'accepte s\'il lui correspond', function (string $siret, string $motif, ?string $siren): void {
+    $ws = ap4Espace();
+    $id = ap4Fiche($ws, ['siren' => null, 'siret' => $siret, 'foreign_id' => 'ancre-test-2', 'city' => null]);
+    $enr = ap4File($ws, ['candidats' => ap4Candidat($id, 'meme_domaine'), 'action_proposee' => 'mettre_a_jour'], null);
+    expect(ap4Motif($ws, $enr))->toBe($motif);
+    $f = ap4Lire($ws, 'companies', ['id' => $id]);
+    expect($f->siren)->toBe($siren)->and($f->siret)->toBe($siret)->and($f->city)->toBe($siren === null ? null : 'Paris');
+})->with([
+    'autre SIREN' => ['98765432100017', EnrichissementRefuse::CONFLIT_IDENTIFIANT, null],
+    'même SIREN' => ['12345678200010', 'aucun', '123456782'],
+]);

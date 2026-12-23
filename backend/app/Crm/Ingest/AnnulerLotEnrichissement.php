@@ -75,12 +75,14 @@ final class AnnulerLotEnrichissement
             DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['reseau_enrichissements:' . $espace]);
         }
         $verrou = static fn (Builder $q): Builder => $apercu ? $q : $q->lockForUpdate();
-        $file = array_values($verrou(DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('lot_id', $lot)->orderBy('id'))
+        $journal = array_values(DB::table('reseau_enrichissements_journal')->where('workspace_id', $espace)->where('lot_id', $lot)->orderByDesc('id')->get()->all());
+        // Le journal fait foi : une transmission opposée depuis porte dans `lot_id` la marque de son carnet fermé, plus son lot.
+        $file = array_values($verrou(DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where(static fn (Builder $q): Builder => $q
+            ->whereIn('id', array_unique(array_column($journal, 'enrichissement_id')))->orWhere(static fn (Builder $w): Builder => $w->where('lot_id', $lot)->where('statut', '!=', 'opposee')))->orderBy('id'))
             ->get(['id', 'statut', 'charge', 'cible_entreprise_id', 'cible_contact_id', 'decidee_le'])->all());
         if ($file === []) {
             throw new EnrichissementRefuse(EnrichissementRefuse::INTROUVABLE);
         }
-        $journal = array_values(DB::table('reseau_enrichissements_journal')->where('workspace_id', $espace)->where('lot_id', $lot)->orderByDesc('id')->get()->all());
         if (in_array('annulation', array_column($journal, 'geste'), true)) {
             throw new EnrichissementRefuse(EnrichissementRefuse::LOT_DEJA_ANNULE);
         }
@@ -92,7 +94,7 @@ final class AnnulerLotEnrichissement
         }
 
         $touchees = $this->touchees($file, $journal);
-        $contexte = $this->contexte($espace, $lot, $touchees);
+        $contexte = $this->contexte($espace, $lot, $touchees, array_map('intval', array_column($file, 'id')));
         $remontee = new RemonteeDesChamps($contexte['historique'], $contexte['lots'], $contexte['ecartees']);
         // Avant les fiches : accepter une proposition verrouille dans ce sens (proposition, puis fiche).
         $liees = $this->propositionsLiees($espace, $journal, $contexte, $verrou);
@@ -160,20 +162,23 @@ final class AnnulerLotEnrichissement
      * L'histoire de ces fiches, tous lots confondus, et les lots déjà annulés (celui-ci compris).
      *
      * @param  array<string, array<int, int>>  $touchees
+     * @param  list<int>  $duLot  ses transmissions
      * @return array{historique: list<stdClass>, lots: list<string>, ecartees: list<int>, enrichissements: list<int>, references: list<string>}
      */
-    private function contexte(string $espace, string $lot, array $touchees): array
+    private function contexte(string $espace, string $lot, array $touchees, array $duLot): array
     {
         [$entreprises, $personnes] = [array_keys($touchees[Propositions::ENTREPRISE]), array_keys($touchees[Propositions::PERSONNE])];
         $historique = array_values(DB::table('reseau_enrichissements_journal')->where('workspace_id', $espace)->where(static fn (Builder $q): Builder => $q
             ->where(static fn (Builder $w): Builder => $w->where('entite', Propositions::ENTREPRISE)->whereIn('entite_id', $entreprises))
             ->orWhere(static fn (Builder $w): Builder => $w->where('entite', Propositions::PERSONNE)->whereIn('entite_id', $personnes)))->orderBy('id')->get()->all());
-        $lignes = DB::table('reseau_enrichissements')->where('workspace_id', $espace)->whereNotNull('lot_id')->where(static fn (Builder $q): Builder => $q
+        $lignes = DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where(static fn (Builder $q): Builder => $q
             ->whereIn('cible_entreprise_id', $entreprises)->orWhereIn('cible_contact_id', $personnes)->orWhereIn('id', array_unique(array_column($historique, 'enrichissement_id'))))
-            ->orderBy('id')->get(['id', 'lot_id', 'subject_ref', 'statut']);
-        $lots = [$lot, ...DB::table('reseau_enrichissements_journal')->where('workspace_id', $espace)->whereIn('lot_id', $lignes->pluck('lot_id')->unique()->all())
-            ->where('geste', 'annulation')->distinct()->pluck('lot_id')->all()];
-        $annulees = $lignes->whereIn('lot_id', $lots);
+            ->orderBy('id')->get(['id', 'subject_ref', 'statut']);
+        // Chaque transmission annulée a sa ligne `annulation`.
+        $annulations = DB::table('reseau_enrichissements_journal')->where('workspace_id', $espace)->whereIn('enrichissement_id', $lignes->pluck('id')->all())
+            ->where(static fn (Builder $q): Builder => $q->where('geste', 'annulation')->orWhere('lot_id', $lot))->distinct()->get(['lot_id', 'enrichissement_id']);
+        $lots = array_unique([$lot, ...$annulations->pluck('lot_id')->all()]);
+        $annulees = $lignes->whereIn('id', [...$annulations->pluck('enrichissement_id')->all(), ...$duLot]);
 
         return ['historique' => $historique, 'lots' => array_values(array_map('strval', $lots)),
             'ecartees' => array_values(array_map('intval', $lignes->whereIn('statut', self::DEFINITIFS)->pluck('id')->all())),
@@ -235,7 +240,7 @@ final class AnnulerLotEnrichissement
             foreach (array_intersect(self::meneuses($journal, Propositions::PERSONNE, $id), ['email', 'phone']) as $champ) {
                 $r = $remontee->pour(Propositions::PERSONNE, $f, $champ);
                 if ($r !== null) {
-                    $personnes[] = (object) ([$champ => $r['valeur']] + $r['suivent'] + ['id' => 0, 'email' => null, 'phone' => null, 'person_key' => null]);
+                    $personnes[] = (object) ([$champ => $r['valeur']] + $r['suivent'] + ['id' => 0, 'email' => null, 'phone' => null, 'person_key' => null, 'metadata' => null]);
                 }
             }
             $siren = DB::table('companies')->where('workspace_id', $espace)->where('id', $f->company_id)->first(['siren', 'deleted_at'])?->siren;
@@ -447,8 +452,13 @@ final class AnnulerLotEnrichissement
         if (in_array($ligne->statut, self::DEFINITIFS, true)) {
             return;
         }
-        $opposee = $personneOpposee || $this->transmissionOpposee($espace, $ligne);
-        DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $ligne->id)
-            ->update(($opposee ? ['statut' => 'opposee', 'charge' => '{}', 'candidats' => '[]'] : ['statut' => 'annulee']) + ['updated_at' => now()]);
+        if ($personneOpposee || $this->transmissionOpposee($espace, $ligne)) {
+            // Comme à la validation : rien de nominatif n'est gardé, et tout son carnet est fermé.
+            $carnet = json_decode((string) $ligne->charge, true, 512, JSON_THROW_ON_ERROR)['carnet_ref'] ?? null;
+            $this->appliquer->ecarter($espace, (int) $ligne->id, is_string($carnet) ? $carnet : null);
+
+            return;
+        }
+        DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $ligne->id)->update(['statut' => 'annulee', 'updated_at' => now()]);
     }
 }

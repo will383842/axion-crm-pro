@@ -22,7 +22,8 @@ use Illuminate\Support\Facades\DB;
  * lecture) ; les POST exigent en plus `companies.update`. ÉTEINT : 503 partout tant que la réception est fermée.
  *
  * Listes de paramètres FERMÉES : tout filtre ou tri par apporteur, comme tout paramètre inconnu, est un 422 (garde MC-09).
- * Refus : 404 hors de l'espace ; 409 `situation_changee`, `opposee`, `doublon_certain`, `lot_deja_annule` ; 410 `lot_trop_ancien` ; 422 le reste.
+ * Refus : 404 hors de l'espace ; 409 `situation_changee`, `opposee`, `doublon_certain`, `fiche_a_la_corbeille`,
+ * `entreprise_opposee`, `lot_deja_annule` ; 410 `lot_trop_ancien` ; 422 le reste.
  */
 class ReseauAValiderController extends ConsoleController
 {
@@ -34,7 +35,7 @@ class ReseauAValiderController extends ConsoleController
         EnrichissementRefuse::INTROUVABLE => [404, 'introuvable'],
         EnrichissementRefuse::DEJA_DECIDEE => [409, 'situation_changee'],
         EnrichissementRefuse::SITUATION_CHANGEE => [409, 'situation_changee'],
-        EnrichissementRefuse::FICHE_A_LA_CORBEILLE => [409, 'situation_changee'],
+        EnrichissementRefuse::FICHE_A_LA_CORBEILLE => [409, 'fiche_a_la_corbeille'],
         EnrichissementRefuse::OPPOSEE => [409, 'opposee'],
         EnrichissementRefuse::CREATION_INTERDITE => [409, 'doublon_certain'],
         EnrichissementRefuse::CONFLIT_IDENTIFIANT => [409, 'doublon_certain'],
@@ -48,6 +49,8 @@ class ReseauAValiderController extends ConsoleController
         'situation_changee' => 'La situation a changé depuis l\'affichage : rechargez avant de décider.',
         'opposee' => 'Cette personne ou cette entreprise s\'est opposée : la transmission est écartée, rien n\'a été écrit.',
         'doublon_certain' => 'Une fiche porte déjà cet identifiant ou cette adresse : rien n\'a été écrit.',
+        'fiche_a_la_corbeille' => 'Une fiche proche est à la corbeille : restaurez-la, ou refusez la transmission. Rien n\'a été écrit.',
+        'entreprise_opposee' => 'Une entreprise proche refuse toute prospection : rien n\'a été écrit.',
         'lot_deja_annule' => 'Ce lot est déjà annulé.',
         'lot_trop_ancien' => 'Ce lot a plus de 90 jours : il ne s\'annule plus.',
         'arbitrage_requis' => 'Plusieurs fiches possibles : choisissez la cible.',
@@ -204,7 +207,7 @@ class ReseauAValiderController extends ConsoleController
         try {
             return $this->ok($geste());
         } catch (EnrichissementRefuse $e) {
-            [$code, $erreur] = self::REFUS[$e->motif] ?? [422, $e->motif];
+            [$code, $erreur] = $e->precision === null ? (self::REFUS[$e->motif] ?? [422, $e->motif]) : [409, $e->precision];
 
             return $this->refus($erreur, $code);
         }

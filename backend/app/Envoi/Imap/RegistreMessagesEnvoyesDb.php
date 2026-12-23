@@ -17,6 +17,28 @@ final class RegistreMessagesEnvoyesDb implements RegistreMessagesEnvoyes
 
     private const UUID = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i';
 
+    /** Empreinte (SHA-256) du destinataire UNIQUE d'une injection, sans lire aucune adresse ; null si inconnue ou ambiguë. */
+    public function empreinteParInjection(string $workspaceId, string $idInjection): ?string
+    {
+        $registre = DB::table('envoi_messages_envoyes')->where('workspace_id', $workspaceId);
+        if (preg_match(self::UUID, $idInjection) === 1) {
+            $empreintes = (clone $registre)->where('id_injection', strtolower($idInjection))->distinct()->limit(2)->pluck('empreinte_destinataire');
+            if ($empreintes->isNotEmpty()) {
+                return $empreintes->count() === 1 ? trim((string) $empreintes->first()) : null;
+            }
+        }
+        $messageIds = DB::table('envoi_messages')->where('workspace_id', $workspaceId)
+            ->where(fn ($q) => $q->where('id_injection', $idInjection)->orWhere('id_injection_serveur', $idInjection))
+            ->distinct()->limit(2)->pluck('message_id');
+        if ($messageIds->count() !== 1) {
+            return null;
+        }
+        $empreinte = $registre->where('message_id_empreinte', hash('sha256', 'mid:' . trim((string) $messageIds->first(), " \t\r\n<>")))
+            ->value('empreinte_destinataire');
+
+        return $empreinte === null ? null : trim((string) $empreinte);
+    }
+
     public function retrouverParInjection(string $workspaceId, string $idInjection): ?MessageOrigine
     {
         // Jamais « la première ligne » : si l'injection a plusieurs destinataires différents, c'est ambigu => null

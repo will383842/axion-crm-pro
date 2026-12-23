@@ -58,6 +58,7 @@ final class SemeurTablesScopees
         'envoi_attestations_serveur_reel',
         'envoi_boites_codes_ajout',
         'envoi_cles_personnes',
+        'envoi_evenements_serveur',
         // CRM v2 L8-01 : journal métier, ajout seul (déclencheur DELETE/TRUNCATE/UPDATE) + FK workspaces.
         'business_events',
         'envoi_departs',
@@ -326,6 +327,8 @@ final class SemeurTablesScopees
         'envoi_domaines_parametres_dns',
         // Envoi P0 L6 : retours IMAP (ajout seul + FK workspaces : APPEND_SEUL_AVEC_FK) et curseurs.
         'envoi_evenements',
+        // ENV-L1-EVT : événements tirés du serveur d'envoi (FK workspaces).
+        'envoi_evenements_serveur',
         'envoi_curseurs_imap',
         'envoi_rattachements',
         // Envoi R12 : texte chiffré des réponses et leurs classements (ajout seul + FK workspaces).
@@ -1304,6 +1307,9 @@ final class SemeurTablesScopees
             'cle_idempotence' => 'zz-' . $marque,
         ]);
 
+        $inserer('envoi_evenements_serveur', [
+            'source' => 'semeur', 'epoque' => str_repeat('a', 16), 'sequence' => 1, 'event_id' => 'semeur:1', 'type' => 'livre', 'id_injection' => '',
+        ]);
         $id['envoi_evenements'] = $insererAvecId('envoi_evenements', [
             'boite' => 'zz-' . $marque,
             'uid_validity' => 1,

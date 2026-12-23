@@ -158,6 +158,9 @@ Route::prefix('v1')->group(function () {
         // sous la garde serveur `produit-envoi` (404 si l'espace n'a pas le produit). Mêmes middlewares de groupe qu'ici.
         require __DIR__ . '/envoi.php';
 
+        // V4-18 : collectes GitHub Actions (module séparé, propriétaire seul).
+        require __DIR__ . '/collecte-github.php';
+
         // PONT-LINKEDIN LI-C : API de la file « prêt à cliquer » (drapeau éteint ⇒ 404 ; propriétaire seul).
         require __DIR__ . '/prospection-linkedin.php';
 

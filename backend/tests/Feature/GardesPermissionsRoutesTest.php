@@ -260,3 +260,16 @@ test('V1-10 — la migration scraping.assist est rejouable et ne donne le droit 
 
     expect($roles)->toBe(['owner']);
 });
+
+test('V1-10 — V4-18 : les collectes GitHub Actions sont gardées, et seul le propriétaire passe', function () {
+    $this->seed(PermissionsAndRolesSeeder::class);
+    foreach (['GET' => 'api/v1/collecte/github', 'POST' => 'api/v1/collecte/github/{cle}/lancer'] as $methode => $uri) {
+        $route = collect(Route::getRoutes()->getRoutes())->first(fn (RouteDef $r) => $r->uri() === $uri && in_array($methode, $r->methods(), true));
+        expect($route)->not->toBeNull();
+        expect($route->gatherMiddleware())->toContain('permission:scraping.run');
+    }
+
+    foreach (['admin', 'operator', 'viewer'] as $role) {
+        $this->actingAs(v110Membre($role))->getJson('/api/v1/collecte/github')->assertForbidden();
+    }
+});

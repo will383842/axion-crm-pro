@@ -16,8 +16,8 @@ final class TransportHttpsSigne implements TransportInjection
 {
     private const MAX_MESSAGE_OCTETS = 1_048_576;
 
-    /** 503 qui se lèvent d'eux-mêmes ou par réglage : report d'ATTENTE, jamais plafonné. */
-    private const ERREURS_ATTENTE = ['espace_en_pause', 'source_requise', 'sources_invalides'];
+    /** 503 après lesquels on réessaie : report d'ATTENTE, jamais plafonné, le contact n'est jamais écarté. */
+    private const ERREURS_ATTENTE = ['espace_en_pause', 'source_requise', 'sources_invalides', 'indisponible', 'injection_en_cours'];
 
     public function __construct(private readonly ClientServeurEnvoiHmac $client) {}
 
@@ -43,7 +43,7 @@ final class TransportHttpsSigne implements TransportInjection
             429 => self::codeSmtp($json, 400, 499),
             422 => self::codeSmtp($json, 500, 599),
             503 => in_array($json['erreur'] ?? null, self::ERREURS_ATTENTE, true)
-                ? throw new InjectionEnAttente
+                ? throw new InjectionEnAttente($json['erreur'])
                 : throw new CoupureTransport(false),
             504 => throw new CoupureTransport(true),
             409 => ($json['erreur'] ?? null) === 'retire'

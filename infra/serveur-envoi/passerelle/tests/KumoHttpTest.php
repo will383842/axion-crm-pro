@@ -97,10 +97,21 @@ final class KumoHttpTest extends TestCase
         $this->assertCount(1, $r);
         $this->assertSame('/api/inject/v1', $r[0]['chemin']);
         $this->assertSame('a@example.test', $r[0]['corps']['envelope_sender']);
-        $this->assertSame(['b@example.test'], $r[0]['corps']['recipients'] ?? array_column($r[0]['corps']['recipients'], 'email'));
+        $this->assertSame([['email' => 'b@example.test']], $r[0]['corps']['recipients']); // le moteur refuse une chaîne (422)
+        $this->assertSame('Static', $r[0]['corps']['template_dialect']); // jamais un gabarit : « {{ x }} » part tel quel
+        $this->assertFalse($r[0]['corps']['trace_headers']['supplemental_header']); // pas de X-KumoRef
         $this->assertStringContainsString('X-Campaign: '.self::INJ, json_encode($r[0]['corps']));
         // En-têtes ajoutés EN TÊTE du bloc d'en-têtes : aucune ligne vide avant ceux du message.
         $this->assertSame('X-Tenant: '.self::WS_A.".ip-1\r\nX-Campaign: ".self::INJ."\r\nSubject: x\r\n\r\nhi", $r[0]['corps']['content']);
+    }
+
+    public function test_faux_moteur_refuse_un_destinataire_en_chaine_comme_le_vrai(): void
+    {
+        $this->demarrer();
+        $ctx = stream_context_create(['http' => ['method' => 'POST', 'header' => 'Content-Type: application/json',
+            'content' => '{"envelope_sender":"a@example.test","recipients":["b@example.test"],"content":"x"}', 'ignore_errors' => true]]);
+        file_get_contents($this->base.'/api/inject/v1', false, $ctx);
+        $this->assertStringContainsString(' 422', $http_response_header[0]);
     }
 
     public function test_injection_5xx_est_une_exception_jamais_acceptee(): void

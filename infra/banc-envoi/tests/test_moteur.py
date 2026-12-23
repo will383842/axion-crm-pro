@@ -20,6 +20,34 @@ class TestMoteur(unittest.TestCase):
         self.assertEqual(S["kumomta"]["image"], serveur["image"])
         self.assertIn("../serveur-envoi/kumomta:/opt/kumomta/etc/policy:ro", S["kumomta"]["volumes"])
 
+    def test_capacites_minimales_au_banc_et_sur_le_serveur(self):
+        serveur = yaml.safe_load((BANC.parent / "serveur-envoi/docker-compose.yml").read_text())["services"]["kumomta"]
+        for s in (S["kumomta"], serveur):
+            self.assertEqual(s["cap_drop"], ["ALL"])
+            self.assertEqual(sorted(s.get("cap_add", [])), ["NET_BIND_SERVICE", "SETGID", "SETUID"])
+            self.assertNotIn("privileged", s)
+        for nom in ("passerelle", "scenarios"):
+            self.assertNotIn("cap_add", S[nom], nom)
+
+    def test_pas_de_faux_vert_quand_toute_injection_echoue(self):
+        import io, contextlib, scenarios
+        def jouer(code):
+            sauve = (scenarios.injecter, scenarios.commande, scenarios.recu)
+            scenarios.injecter = lambda *a, **k: code
+            scenarios.commande = lambda *a, **k: 200
+            scenarios.recu = lambda *a, **k: None
+            sortie = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(sortie):
+                    scenarios.main()
+            finally:
+                scenarios.injecter, scenarios.commande, scenarios.recu = sauve
+            return sortie.getvalue()
+        # 422 partout : K10-3 n'a rien injecté et K10-6 n'a pas le refus attendu.
+        sortie = jouer(422)
+        self.assertIn("ROUGE K10-3", sortie)
+        self.assertIn("ROUGE K10-6", sortie)
+
     def test_envoi_reel_jamais_pose(self):
         for f in [BANC / "docker-compose.moteur.yml", BANC / "lancer-moteur.sh", *(BANC / "moteur").glob("*")]:
             if f.is_file():
@@ -29,7 +57,7 @@ class TestMoteur(unittest.TestCase):
         import email, scenarios
         bon = "From: a@x.test\nDKIM-Signature: v=1\n\nx"
         self.assertTrue(scenarios.etiquettes_absentes(email.message_from_string(bon)))
-        for entete in ("X-Tenant: e.ip-1\n", "X-Campaign: c\n", "X-Envoi-Source: ip-1\n"):
+        for entete in ("X-Tenant: e.ip-1\n", "X-Campaign: c\n", "X-Envoi-Source: ip-1\n", "X-KumoRef: eyI=\n"):
             self.assertFalse(scenarios.etiquettes_absentes(email.message_from_string(entete + bon)))
         self.assertFalse(scenarios.etiquettes_absentes(email.message_from_string("X: 1\n\n" + bon)))
 

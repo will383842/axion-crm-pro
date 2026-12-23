@@ -55,8 +55,10 @@ final class KumoHttp implements Kumo
         $entetes = 'X-Tenant: '.$ws.'.'.$source."\r\nX-Campaign: ".$id."\r\n";
         $rep = $this->appeler('POST', '/api/inject/v1', [
             'envelope_sender' => (string) ($p['mail_from'] ?? ''),
-            'recipients' => [(string) ($p['rcpt_to'] ?? '')],
+            'recipients' => [['email' => (string) ($p['rcpt_to'] ?? '')]], // une chaîne nue = 422
             'content' => $entetes.(string) ($p['message'] ?? ''),
+            'template_dialect' => 'Static', // défaut Jinja : « {{ x }} » disparaîtrait, « {% » ferait un 422
+            'trace_headers' => ['supplemental_header' => false], // pas d'en-tête X-KumoRef (destinataire en base64)
         ], true);
         if (($rep['fail_count'] ?? 0) !== 0) {
             throw new \RuntimeException('kumo_refus_partiel'); // 200 avec refus (politique Lua) : jamais « accepté »

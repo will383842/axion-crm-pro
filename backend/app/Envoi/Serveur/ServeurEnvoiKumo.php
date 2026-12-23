@@ -14,6 +14,8 @@ use App\Envoi\Contrat\ServeurEnvoi;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\EnvoiRefuse;
 use App\Envoi\Exceptions\RefusDefinitifServeur;
+use App\Envoi\Sante\Constat;
+use App\Envoi\Sante\EmetteurAlerteSante;
 use App\Envoi\Serveur\Contrat\CommandeurServeur;
 use App\Envoi\Serveur\Kumo\CoupureTransport;
 use App\Envoi\Serveur\Kumo\EchecAuthentification;
@@ -26,6 +28,7 @@ use App\Envoi\Serveur\Kumo\TransportInjection;
 use App\Envoi\Serveur\Kumo\TransportSmtpTunnel;
 use Closure;
 use DateTimeImmutable;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -134,10 +137,11 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, ServeurEnvoi
             }
 
             return $this->incertain($cle, $id, $jeton);
-        } catch (InjectionEnAttente) {
-            // Pause ou sources à régler côté passerelle : rien n'est parti. Sans échéance, la même clé repart au
-            // prochain passage ; report d'ATTENTE, donc jamais de compteur ni d'arrêt de l'inscription.
+        } catch (InjectionEnAttente $a) {
+            // La passerelle demande d'attendre : rien n'est parti. Sans échéance, la même clé repart au prochain
+            // passage ; report d'ATTENTE, donc jamais de compteur ni d'arrêt de l'inscription.
             $this->noter($cle, $id, 'reporte', $jeton);
+            $this->alerterAttente($a->motif);
 
             return ResultatInjection::reporte(($this->horloge)()->modify('tomorrow'));
         } catch (InjectionRetiree) {
@@ -351,6 +355,23 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, ServeurEnvoi
             $this->registre->fixerPause($this->workspaceId, true); // fail-safe : posée AVANT la commande, même si elle échoue
             $this->commander('pause');
         }
+    }
+
+    /**
+     * Attente qui peut durer sans que personne le voie (moteur en panne, clé DKIM absente, sources mal réglées) :
+     * UNE alerte par espace et par cause et par heure, jamais une par destinataire. Une pause voulue n'alerte pas.
+     */
+    private function alerterAttente(string $motif): void
+    {
+        if ($motif === 'espace_en_pause' || ! Cache::add('envoi:kumo:attente:' . $this->workspaceId . ':' . $motif, 1, 3600)) {
+            return;
+        }
+        app(EmetteurAlerteSante::class)->alerter($this->workspaceId, $this->source, new Constat(
+            'injection_en_attente_' . $motif,
+            Constat::ATTENTION,
+            'Le serveur d\'envoi demande d\'attendre (' . $motif . '). Rien n\'est parti et aucun contact n\'est écarté : '
+            . 'les envois repartiront seuls une fois la cause levée. Vérifier le serveur d\'envoi.',
+        ));
     }
 
     private function verrouFerme(): bool

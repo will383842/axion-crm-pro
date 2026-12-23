@@ -86,7 +86,9 @@ nochk "aucun tag mobile (latest/:tag)"   grep -Eq 'image: *[^@ ]+:[A-Za-z0-9._-]
 chk  "M2 compose: restart unless-stopped" grep -Eq '^ *restart: *(unless-stopped|"unless-stopped")$' "$D/docker-compose.yml"
 nochk "M2 compose: pas de restart no"    grep -Eq '^ *restart: *"?no"?' "$D/docker-compose.yml"
 chk  "m6 compose: cap_drop ALL"          grep -Eq '^ *cap_drop: *\[ *ALL *\]' "$D/docker-compose.yml"
-nochk "m6 compose: ni cap_add ni privileged" grep -Eq '^ *(cap_add|privileged)' "$D/docker-compose.yml"
+chk  "m6 compose: cap_add = SETGID, SETUID, NET_BIND_SERVICE seulement" grep -Eq '^ *cap_add: *\[ *SETGID, *SETUID, *NET_BIND_SERVICE *\]' "$D/docker-compose.yml"
+chk  "m6 compose: un seul cap_add"  test "$(grep -c 'cap_add:' "$D/docker-compose.yml")" = 1
+nochk "m6 compose: pas de privileged" grep -Eq '^ *privileged' "$D/docker-compose.yml"
 nochk "compose: aucun port publie"       grep -Eq '^ *ports:' "$D/docker-compose.yml"
 S="$D/kumomta-envoi.service"
 chk  "M2 systemd: Type=simple (processus au premier plan)" grep -Eq '^Type=simple$' "$S"

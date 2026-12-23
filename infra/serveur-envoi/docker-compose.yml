@@ -10,10 +10,11 @@ services:
     restart: unless-stopped
     stop_grace_period: 60s
     read_only: true
-    # Aucune capacite : l'API ecoute en 127.0.0.1:8000 (port > 1024) et l'envoi SMTP
-    # est SORTANT (port 25 distant) ; aucun bind < 1024 n'est necessaire. Verifier au
-    # premier demarrage : RUNBOOK, section « Verifier le durcissement ».
+    # Trois capacites, pas une de plus : le lanceur officiel demarre en root puis passe a
+    # l'utilisateur kumod (SETGID, SETUID ; sans elles : « drop_privs: setgid: EPERM ») ;
+    # NET_BIND_SERVICE est aussi exigee au demarrage (essaye avec le vrai moteur).
     cap_drop: [ALL]
+    cap_add: [SETGID, SETUID, NET_BIND_SERVICE]
     security_opt: ["no-new-privileges:true"]
     tmpfs: ["/tmp"]
     # Cles DKIM : lues par le groupe dedie 10025 (cles 0640 root:10025, dossiers 0750), jamais

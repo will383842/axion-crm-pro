@@ -924,6 +924,11 @@ Route::prefix('internal')->group(function () {
         ->middleware(['throttle:partners', VerificateurCanalPartners::class])
         ->name('internal.partners.reseau-apporteur-dementi');
 
+    // V3-05 — présentation démentie. Drapeau `CRM_PARTNERS_RESEAU_APPORTEUR_DEMENTI` fermé = 503.
+    Route::post('/partners/v1/reseau-apporteur-dementi', ReseauApporteurDementiController::class)
+        ->middleware(['throttle:partners', VerificateurCanalPartners::class])
+        ->name('internal.partners.reseau-apporteur-dementi');
+
     // V4-02 — canal « espace apporteur », ÉTEINT par défaut (`CRM_ESPACE_APPORTEUR_MODE=off` → 404 vide).
     Route::middleware([LimiteCanalEspace::class, VerificateurCanalEspace::class])->prefix('espace-apporteur/v1')->group(function () {
         Route::post('/ping', [EspaceApporteurController::class, 'ping'])->name('internal.espace-apporteur.ping');

@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 // Faux KumoMTA HTTP (tests seulement) : `php -S 127.0.0.1:<port> routeur.php`. Écrit chaque requête reçue
-// (une ligne JSON) dans le fichier FAUX_KUMO_JOURNAL ; FAUX_KUMO_MODE : ok | 500 | 400 | lent.
+// (une ligne JSON) dans le fichier FAUX_KUMO_JOURNAL ; FAUX_KUMO_MODE : ok | 500 | 400 | lent | echec_partiel |
+// refus_delete_ip1 (500 sur la levée de la suspension de ip-1).
+// Comme KumoMTA : une suspension par tenant (la nouvelle REMPLACE l'ancienne) ; DELETE d'un id inconnu = 404.
 $journal = (string) getenv('FAUX_KUMO_JOURNAL');
 $mode = (string) getenv('FAUX_KUMO_MODE') ?: 'ok';
 $chemin = (string) parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
@@ -29,8 +31,43 @@ if ($mode === '400') {
 
     return;
 }
-if ($chemin === '/api/admin/suspend/v1' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-    echo json_encode(['id' => 'susp-'.bin2hex(random_bytes(4))]);
+if ($mode === 'echec_partiel') {
+    echo '{"success_count":0,"fail_count":1}';
+
+    return;
+}
+if ($chemin === '/api/inject/v1') {
+    // Comme KumoMTA : `recipients` est une liste d'objets {email} ; une chaîne nue = 422.
+    foreach ((array) (json_decode($corps, true)['recipients'] ?? null) as $r) {
+        if (! is_array($r) || ! is_string($r['email'] ?? null)) {
+            http_response_code(422);
+            echo '{}';
+
+            return;
+        }
+    }
+}
+if ($chemin === '/api/admin/suspend/v1') {
+    $fichier = $journal.'.susp';
+    $susp = is_file($fichier) ? (array) json_decode((string) file_get_contents($fichier), true) : []; // tenant => id
+    $d = (array) json_decode($corps, true);
+    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        $susp[(string) ($d['tenant'] ?? '')] = $id = 'susp-'.substr((string) strrchr((string) ($d['tenant'] ?? ''), '.'), 1).'-'.bin2hex(random_bytes(4)); // triés par source
+        file_put_contents($fichier, json_encode($susp), LOCK_EX);
+        echo json_encode(['id' => $id]);
+
+        return;
+    }
+    $tenant = array_search($d['id'] ?? null, $susp, true);
+    if ($tenant === false) {
+        http_response_code(404);
+    } elseif ($mode === 'refus_delete_ip1' && str_ends_with((string) $tenant, '.ip-1')) {
+        http_response_code(500);
+    } else {
+        unset($susp[$tenant]);
+        file_put_contents($fichier, json_encode($susp), LOCK_EX);
+    }
+    echo '{}';
 
     return;
 }

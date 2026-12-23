@@ -52,9 +52,15 @@ maintenant tenue par une garde.
 ```
 push sur main
    │
-   ├─ job « ci » : .github/workflows/ci.yml appelé en workflow_call
+   ├─ job « decision » : la CI complète a-t-elle déjà réussi sur ce MÊME arbre git ?
+   │     (« non » dans le doute ; variable de dépôt CI_REUTILISATION_DESACTIVEE=true
+   │      pour toujours rejouer la CI)
+   │
+   ├─ job « ci-complete » (sauté si « oui ») : .github/workflows/ci.yml en workflow_call
    │     6 jobs BLOQUANTS — config-prod · caddyfile-valide · scripts-executables
    │                      · backend (PHPStan 8 + Pint + Pest) · frontend · workers
+   │
+   ├─ job « ci », la porte : échoue sauf CI verte OU réutilisation prouvée
    │
    └─ job « deploy » — needs: [ci]  +  if: needs.ci.result == 'success'
          │  (aucun déploiement ne part sur une CI rouge : c'est le durcissement

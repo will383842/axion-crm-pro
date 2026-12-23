@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\ParcourtLesEspaces;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -20,11 +21,18 @@ use Illuminate\Support\Facades\DB;
  */
 class ExtractMediaFromCompanies extends Command
 {
+    use ParcourtLesEspaces;
+
     protected $signature = 'media:extract-from-companies';
 
     protected $description = 'Extrait les médias (par NAF) depuis la table companies vers la table media (idempotent).';
 
     public function handle(): int
+    {
+        return $this->dansChaqueEspace(fn (string $espace): int => $this->extraire($espace));
+    }
+
+    private function extraire(string $espace): int
     {
         $sql = <<<'SQL'
             INSERT INTO media (
@@ -55,7 +63,7 @@ class ExtractMediaFromCompanies extends Command
             FROM (
                 SELECT *, regexp_replace(upper(coalesce(naf,'')), '[^0-9A-Z]', '', 'g') AS n
                 FROM companies
-                WHERE deleted_at IS NULL AND denomination IS NOT NULL
+                WHERE workspace_id = ? AND deleted_at IS NULL AND denomination IS NOT NULL
             ) c
             LEFT JOIN media m ON m.company_id = c.id AND m.source = 'naf-extract'
             WHERE m.id IS NULL
@@ -63,12 +71,12 @@ class ExtractMediaFromCompanies extends Command
         SQL;
 
         $this->info('Extraction des médias depuis companies (par NAF)…');
-        $inserted = DB::affectingStatement($sql);
+        $inserted = DB::affectingStatement($sql, [$espace]);
         $this->info("✓ {$inserted} médias extraits/ajoutés.");
 
-        $total = DB::table('media')->count();
-        $withSite = DB::table('media')->whereNotNull('website')->count();
-        $this->info("Total médias en base : {$total} (dont {$withSite} avec un site web).");
+        $total = DB::table('media')->where('workspace_id', $espace)->count();
+        $withSite = DB::table('media')->where('workspace_id', $espace)->whereNotNull('website')->count();
+        $this->info("Total médias de l'espace : {$total} (dont {$withSite} avec un site web).");
 
         return self::SUCCESS;
     }

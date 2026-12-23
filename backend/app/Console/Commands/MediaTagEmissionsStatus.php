@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\Workspace;
+use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -45,15 +46,21 @@ class MediaTagEmissionsStatus extends Command
 
     public function handle(): int
     {
-        $limit = max(0, (int) $this->option('limit'));
-        $dryRun = (bool) $this->option('dry-run');
-
         $workspaceId = $this->option('workspace') ?: Workspace::query()->orderBy('created_at')->value('id');
         if (! $workspaceId) {
             $this->error('Aucun workspace cible (base vide ?). Passez --workspace=UUID.');
 
             return self::FAILURE;
         }
+
+        // Hors espace courant, la RLS ne montre aucune émission : la commande finirait en succès sans rien faire.
+        return WorkspaceContext::run((string) $workspaceId, fn (): int => $this->controler((string) $workspaceId));
+    }
+
+    private function controler(string $workspaceId): int
+    {
+        $limit = max(0, (int) $this->option('limit'));
+        $dryRun = (bool) $this->option('dry-run');
 
         if ($dryRun) {
             $this->warn('DRY-RUN : aucune écriture en base.');

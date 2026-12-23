@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\Workspace;
+use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -75,15 +76,21 @@ class ImportMediaEmissionsFromWikidata extends Command
 
     public function handle(): int
     {
-        $limit = max(0, (int) $this->option('limit'));
-        $dryRun = (bool) $this->option('dry-run');
-
         $workspaceId = $this->option('workspace') ?: Workspace::query()->orderBy('created_at')->value('id');
         if (! $workspaceId) {
             $this->error('Aucun workspace cible (base vide ?). Passez --workspace=UUID.');
 
             return self::FAILURE;
         }
+
+        // Sous le rôle applicatif, la RLS refuse toute écriture hors espace courant (42501).
+        return WorkspaceContext::run((string) $workspaceId, fn (): int => $this->importer((string) $workspaceId));
+    }
+
+    private function importer(string $workspaceId): int
+    {
+        $limit = max(0, (int) $this->option('limit'));
+        $dryRun = (bool) $this->option('dry-run');
 
         if ($dryRun) {
             $this->warn('DRY-RUN : aucune écriture en base.');

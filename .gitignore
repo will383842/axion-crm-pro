@@ -114,3 +114,6 @@ __pycache__/
 # V1-45 : recettes de collecte REELLES (noms de sites, selecteurs) = dossier PRIVE, jamais dans ce depot public.
 /_PRIVE/
 /backend/_PRIVE/
+
+# Banc d envoi : cles DKIM jetables
+infra/banc-envoi/.dkim-banc/

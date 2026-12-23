@@ -7,6 +7,7 @@ namespace Passerelle\Tests;
 use Passerelle\Injection\RefusKumo;
 use Passerelle\Kumo;
 use Passerelle\KumoHttp;
+use Passerelle\Sources;
 use Passerelle\Stockage;
 use PHPUnit\Framework\TestCase;
 
@@ -36,13 +37,22 @@ final class KumoHttpTest extends TestCase
         $this->stockage = new Stockage($this->db, fn (): int => 1_800_000_000, false);
     }
 
+    private function sources(): Sources
+    {
+        if (! is_file($this->db.'.sources')) {
+            file_put_contents($this->db.'.sources', '{"ip-1":"192.0.2.1"}');
+        }
+
+        return new Sources($this->db.'.sources');
+    }
+
     protected function tearDown(): void
     {
         if (is_resource($this->serveur)) {
             proc_terminate($this->serveur);
             proc_close($this->serveur);
         }
-        foreach ([$this->journal, $this->db, $this->db.'-wal', $this->db.'-shm'] as $f) {
+        foreach ([$this->journal, $this->db, $this->db.'-wal', $this->db.'-shm', $this->db.'.sources', $this->journal.'.susp'] as $f) {
             @unlink($f);
         }
     }
@@ -66,7 +76,7 @@ final class KumoHttpTest extends TestCase
         }
         $this->base = "http://127.0.0.1:$port";
 
-        return new KumoHttp($this->base, $this->stockage);
+        return new KumoHttp($this->base, $this->stockage, $this->sources());
     }
 
     /** @return list<array{methode:string,chemin:string,corps:mixed}> */
@@ -82,28 +92,40 @@ final class KumoHttpTest extends TestCase
     public function test_injection_envoie_inject_v1_avec_campagne(): void
     {
         $k = $this->demarrer();
-        $k->executer(self::WS_A, 'injecter', ['mail_from' => 'a@example.test', 'rcpt_to' => 'b@example.test', 'message' => "Subject: x\r\n\r\nhi", 'id_injection' => self::INJ]);
+        $k->executer(self::WS_A, 'injecter', ['mail_from' => 'a@example.test', 'rcpt_to' => 'b@example.test', 'message' => "Subject: x\r\n\r\nhi", 'id_injection' => self::INJ, 'source' => 'ip-1']);
         $r = $this->requetes();
         $this->assertCount(1, $r);
         $this->assertSame('/api/inject/v1', $r[0]['chemin']);
         $this->assertSame('a@example.test', $r[0]['corps']['envelope_sender']);
-        $this->assertSame(['b@example.test'], $r[0]['corps']['recipients'] ?? array_column($r[0]['corps']['recipients'], 'email'));
+        $this->assertSame([['email' => 'b@example.test']], $r[0]['corps']['recipients']); // le moteur refuse une chaîne (422)
+        $this->assertSame('Static', $r[0]['corps']['template_dialect']); // jamais un gabarit : « {{ x }} » part tel quel
+        $this->assertFalse($r[0]['corps']['trace_headers']['supplemental_header']); // pas de X-KumoRef
         $this->assertStringContainsString('X-Campaign: '.self::INJ, json_encode($r[0]['corps']));
-        $this->assertStringContainsString(self::WS_A, json_encode($r[0]['corps']));
+        // En-têtes ajoutés EN TÊTE du bloc d'en-têtes : aucune ligne vide avant ceux du message.
+        $this->assertSame('X-Tenant: '.self::WS_A.".ip-1\r\nX-Campaign: ".self::INJ."\r\nSubject: x\r\n\r\nhi", $r[0]['corps']['content']);
+    }
+
+    public function test_faux_moteur_refuse_un_destinataire_en_chaine_comme_le_vrai(): void
+    {
+        $this->demarrer();
+        $ctx = stream_context_create(['http' => ['method' => 'POST', 'header' => 'Content-Type: application/json',
+            'content' => '{"envelope_sender":"a@example.test","recipients":["b@example.test"],"content":"x"}', 'ignore_errors' => true]]);
+        file_get_contents($this->base.'/api/inject/v1', false, $ctx);
+        $this->assertStringContainsString(' 422', $http_response_header[0]);
     }
 
     public function test_injection_5xx_est_une_exception_jamais_acceptee(): void
     {
         $k = $this->demarrer('500');
         $this->expectException(\RuntimeException::class);
-        $k->executer(self::WS_A, 'injecter', ['mail_from' => 'a@example.test', 'rcpt_to' => 'b@example.test', 'message' => 'x', 'id_injection' => self::INJ]);
+        $k->executer(self::WS_A, 'injecter', ['mail_from' => 'a@example.test', 'rcpt_to' => 'b@example.test', 'message' => 'x', 'id_injection' => self::INJ, 'source' => 'ip-1']);
     }
 
     public function test_injection_4xx_est_un_refus_definitif(): void
     {
         $k = $this->demarrer('400');
         try {
-            $k->executer(self::WS_A, 'injecter', ['mail_from' => 'a@example.test', 'rcpt_to' => 'b@example.test', 'message' => 'x', 'id_injection' => self::INJ]);
+            $k->executer(self::WS_A, 'injecter', ['mail_from' => 'a@example.test', 'rcpt_to' => 'b@example.test', 'message' => 'x', 'id_injection' => self::INJ, 'source' => 'ip-1']);
             $this->fail('refus attendu');
         } catch (RefusKumo $e) {
             $this->assertFalse($e->temporaire());
@@ -112,7 +134,7 @@ final class KumoHttpTest extends TestCase
 
     public function test_connexion_refusee_est_une_exception(): void
     {
-        $k = new KumoHttp('http://127.0.0.1:1', $this->stockage);
+        $k = new KumoHttp('http://127.0.0.1:1', $this->stockage, $this->sources());
         $this->expectException(\RuntimeException::class);
         $k->executer(self::WS_A, 'pause', []);
     }
@@ -126,7 +148,7 @@ final class KumoHttpTest extends TestCase
         $this->assertCount(2, $r);
         foreach ($r as $q) {
             $this->assertSame('/api/admin/suspend/v1', $q['chemin']);
-            $this->assertSame(self::WS_A, $q['corps']['tenant']);
+            $this->assertSame(self::WS_A.'.ip-1', $q['corps']['tenant']);
         }
         $this->assertCount(2, $this->stockage->suspensionsActives(self::WS_A));
         $this->assertSame(['levees' => 2], $k->executer(self::WS_A, 'reprise', []));
@@ -135,6 +157,37 @@ final class KumoHttpTest extends TestCase
         $this->assertSame('DELETE', $r[2]['methode']);
         $this->assertSame('DELETE', $r[3]['methode']);
         $this->assertSame([], $this->stockage->suspensionsActives(self::WS_A));
+    }
+
+    /** @return array<string,string> suspensions encore actives côté (faux) moteur, tenant => id */
+    private function suspensionsDuMoteur(): array
+    {
+        return (array) json_decode((string) @file_get_contents($this->journal.'.susp'), true);
+    }
+
+    public function test_reprise_404_suspension_expiree_notee_levee_et_suite(): void
+    {
+        $k = $this->demarrer();
+        $this->stockage->noterSuspension(self::WS_A, 'susp-expiree'); // inconnue du moteur : 30 j passés ou redémarrage
+        $k->executer(self::WS_A, 'pause', []);
+        $this->assertSame(['levees' => 2], $k->executer(self::WS_A, 'reprise', []));
+        $this->assertSame([], $this->stockage->suspensionsActives(self::WS_A));
+        $this->assertSame([], $this->suspensionsDuMoteur());
+    }
+
+    public function test_reprise_autre_erreur_leve_les_suivantes_puis_signale(): void
+    {
+        $k = $this->demarrer('refus_delete_ip1');
+        file_put_contents($this->db.'.sources', '{"ip-1":"192.0.2.1","ip-2":"192.0.2.2"}');
+        $k->executer(self::WS_A, 'pause', []);
+        try {
+            $k->executer(self::WS_A, 'reprise', []);
+            $this->fail('échec attendu');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('kumo_injoignable', $e->getMessage());
+        }
+        $this->assertSame([self::WS_A.'.ip-1'], array_keys($this->suspensionsDuMoteur())); // ip-2 est levée
+        $this->assertSame(array_values($this->suspensionsDuMoteur()), $this->stockage->suspensionsActives(self::WS_A));
     }
 
     public function test_suspension_notee_perimee_nouvelle_pause_rappelle_kumo(): void
@@ -186,14 +239,90 @@ final class KumoHttpTest extends TestCase
     {
         $k = $this->demarrer();
         $cibles = [self::INJ, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'];
+        foreach ($cibles as $c) {
+            $this->stockage->reserverInjection(self::WS_A, $c, 'e');
+        }
         $k->executer(self::WS_A, 'retrait', ['cibles' => $cibles]);
         $r = $this->requetes();
         $this->assertCount(3, $r);
         foreach ($r as $i => $q) {
             $this->assertSame('/api/admin/bounce/v1', $q['chemin']);
             $this->assertSame($cibles[$i], $q['corps']['campaign']);
-            $this->assertSame(self::WS_A, $q['corps']['tenant']);
+            $this->assertArrayNotHasKey('tenant', $q['corps']); // toutes les sources d'un coup
         }
+    }
+
+    public function test_retrait_ignore_la_cible_d_un_autre_espace(): void
+    {
+        $k = $this->demarrer();
+        $this->stockage->reserverInjection(self::WS_B, self::INJ, 'e');
+        $k->executer(self::WS_A, 'retrait', ['cibles' => [self::INJ]]);
+        $this->assertCount(0, $this->requetes());
+    }
+
+    public function test_pause_suspend_chaque_source(): void
+    {
+        $k = $this->demarrer();
+        file_put_contents($this->db.'.sources', '{"ip-1":"192.0.2.1","ip-2":"192.0.2.2"}');
+        $k->executer(self::WS_A, 'pause', []);
+        $this->assertSame([self::WS_A.'.ip-1', self::WS_A.'.ip-2'], array_column(array_column($this->requetes(), 'corps'), 'tenant'));
+    }
+
+    /** @return array{0: list<string>, 1: ?string} tenants suspendus, message de l'erreur signalée */
+    private function pauser(KumoHttp $k): array
+    {
+        $avant = count($this->requetes());
+        $erreur = null;
+        try {
+            $k->executer(self::WS_A, 'pause', []);
+        } catch (\RuntimeException $e) {
+            $erreur = $e->getMessage();
+        }
+
+        return [array_map(static fn (array $r): string => substr($r['corps']['tenant'], 37), array_slice($this->requetes(), $avant)), $erreur];
+    }
+
+    public function test_pause_avec_une_ip_fausse_suspend_chaque_source_puis_signale(): void
+    {
+        $k = $this->demarrer();
+        file_put_contents($this->db.'.sources', '{"ip-1":"192.0.2.1","ip-2":"192.0.2.300","A.b":"192.0.2.3"}');
+        $this->assertSame([['ip-1', 'ip-2'], 'sources_invalides'], $this->pauser($k));
+        $this->assertCount(2, $this->stockage->suspensionsActives(self::WS_A)); // l'espace reste fermé
+    }
+
+    public function test_pause_fichier_illisible_suspend_les_derniers_noms_valides_puis_signale(): void
+    {
+        $k = $this->demarrer();
+        file_put_contents($this->db.'.sources', '{"ip-1":"192.0.2.1","ip-2":"192.0.2.2"}');
+        $this->assertSame([['ip-1', 'ip-2'], null], $this->pauser($k));
+        foreach (['{"ip-1":', '', '[]', '["192.0.2.1"]'] as $illisible) {
+            file_put_contents($this->db.'.sources', $illisible);
+            $this->assertSame([['ip-1', 'ip-2'], 'sources_invalides'], $this->pauser($k), $illisible);
+        }
+        unlink($this->db.'.sources');
+        $this->assertSame([['ip-1', 'ip-2'], 'sources_invalides'], $this->pauser(new KumoHttp($this->base, $this->stockage, new Sources($this->db.'.sources'))));
+    }
+
+    public function test_pause_suspend_aussi_une_source_renommee_qui_a_pu_servir(): void
+    {
+        $k = $this->demarrer();
+        $this->pauser($k);
+        file_put_contents($this->db.'.sources', '{"ip-11":"192.0.2.1"}'); // le moteur peut encore lire l'ancienne liste
+        $this->assertSame([['ip-11', 'ip-1'], null], $this->pauser($k));
+    }
+
+    public function test_pause_sans_aucun_nom_connu_est_un_echec_signale(): void
+    {
+        $k = $this->demarrer();
+        file_put_contents($this->db.'.sources', 'x');
+        $this->assertSame([[], 'sources_invalides'], $this->pauser($k));
+    }
+
+    public function test_injection_refusee_par_le_moteur_en_200_jamais_acceptee(): void
+    {
+        $k = $this->demarrer('echec_partiel');
+        $this->expectException(\RuntimeException::class);
+        $k->executer(self::WS_A, 'injecter', ['mail_from' => 'a@example.test', 'rcpt_to' => 'b@example.test', 'message' => "S: x\r\n\r\n", 'id_injection' => self::INJ, 'source' => 'ip-1']);
     }
 
     public function test_retrait_liste_vide_exception_zero_requete(): void
@@ -212,11 +341,11 @@ final class KumoHttpTest extends TestCase
     public function test_hote_non_local_refuse_a_la_construction(): void
     {
         $this->expectException(\InvalidArgumentException::class);
-        new KumoHttp('http://10.0.0.1:8000', $this->stockage);
+        new KumoHttp('http://10.0.0.1:8000', $this->stockage, $this->sources());
     }
 
     public function test_delai_maximal_respecte_la_borne(): void
     {
-        $this->assertLessThan(Kumo::DELAI_MAX_SECONDES, (new KumoHttp('http://127.0.0.1:8000', $this->stockage))->delaiMaximal());
+        $this->assertLessThan(Kumo::DELAI_MAX_SECONDES, (new KumoHttp('http://127.0.0.1:8000', $this->stockage, $this->sources()))->delaiMaximal());
     }
 }

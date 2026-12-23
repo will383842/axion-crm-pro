@@ -9,7 +9,7 @@ use RuntimeException;
 use stdClass;
 
 /**
- * V2-07 / V2-04 — les deux seules écritures humaines sur une fiche collectée, partagées par la correction, le rattachement et la
+ * V2-07 / V2-04 — les écritures humaines sur une fiche collectée, partagées par la correction, le rattachement, l'opposition et la
  * décision d'une proposition. À appeler DANS une transaction. Rien n'est effacé : la base garde chaque valeur remplacée
  * (`commerciaux_collectes_historique`) et une fiche rattachée reste entière, marquée `fusionnee_dans`.
  */
@@ -61,15 +61,16 @@ final class EcritureProspect
     }
 
     /**
-     * Canaux fermés EFFECTIFS, pour l'écran : oppositions de la fiche + ce que les registres (espace, opt_out global) ferment déjà pour son numéro.
+     * Canaux fermés EFFECTIFS, pour l'écran : oppositions de la personne + ce que les registres ferment pour ses numéros (anciens et fiches rattachées compris).
      * Clé d'empreinte absente : on ne sait pas, donc appel et sms sont montrés fermés (jamais ouverts à tort).
      *
      * @return list<string>
      */
     public static function canauxFermes(string $espace, string $prospect, ?string $telephone): array
     {
-        if ($telephone !== null && ! self::controlePossible()) {
-            $fermes = array_values(array_unique(array_merge(self::canauxOpposes($espace, $prospect), ['appel', 'sms'])));
+        if (! self::controlePossible()) {
+            $personne = OppositionParCanal::personne($espace, $prospect);
+            $fermes = array_values(array_unique([...$personne['canaux'], ...($telephone !== null || $personne['numeros'] !== [] ? ['appel', 'sms'] : [])]));
             sort($fermes);
 
             return $fermes;
@@ -81,12 +82,20 @@ final class EcritureProspect
     /** Pose sur `$cible` les canaux fermés EFFECTIFS de `$source` (registres lus avec son numéro). Ajout seul : ferme, jamais n'ouvre. */
     private static function poserFermetures(string $espace, string $source, ?string $telephone, string $cible): void
     {
-        if ($telephone !== null && ! self::controlePossible()) {
-            throw new DecisionRefusee('Contrôle des oppositions indisponible (clé d\'empreinte non configurée) : rien n\'a été modifié.', 503);
+        if ($telephone !== null || OppositionParCanal::personne($espace, $source)['numeros'] !== []) {
+            self::exigerControle();
         }
         $registre = new OppositionParCanal;
         foreach ($registre->canauxOpposes($espace, null, $telephone, $source) as $canal) {
             $registre->enregistrer($espace, $cible, $canal, 'opposition_du_numero');
+        }
+    }
+
+    /** @throws DecisionRefusee 503 : clé d'empreinte absente, l'appelant annule tout */
+    public static function exigerControle(): void
+    {
+        if (! self::controlePossible()) {
+            throw new DecisionRefusee('Contrôle des oppositions indisponible (clé d\'empreinte non configurée) : rien n\'a été modifié.', 503);
         }
     }
 
@@ -100,6 +109,32 @@ final class EcritureProspect
         }
 
         return true;
+    }
+
+    /**
+     * Pose une opposition sur un canal. La fiche est relue VERROUILLÉE : si une fusion l'a rattachée entre-temps (ou avant), l'opposition va
+     * sur la fiche gardée, jamais sur le doublon masqué.
+     *
+     * @return string|null la fiche qui porte l'opposition ; null = fiche introuvable, ou déjà opposée ou effacée en entier
+     */
+    public static function opposer(string $espace, string $prospect, string $canal): ?string
+    {
+        $id = $prospect;
+        $vues = [];
+        do {
+            $vues[] = $id;
+            $fiche = DB::table('commerciaux_collectes')->where('workspace_id', $espace)->where('id', $id)->lockForUpdate()->first(['oppose_le', 'efface_le', 'fusionnee_dans']);
+            if ($fiche === null) {
+                return null;
+            }
+            $id = $fiche->fusionnee_dans ?? $id;
+        } while (! in_array($id, $vues, true));
+        if ($id === $prospect && ($fiche->oppose_le !== null || $fiche->efface_le !== null)) {
+            return null;
+        }
+        (new OppositionParCanal)->enregistrer($espace, $id, $canal, 'fiche');
+
+        return $id;
     }
 
     /**

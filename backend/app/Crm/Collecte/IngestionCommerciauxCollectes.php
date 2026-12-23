@@ -2,16 +2,13 @@
 
 namespace App\Crm\Collecte;
 
-use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Telephone\NormaliseurTelephone;
-use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Closure;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
-use RuntimeException;
 
 /**
  * V2-03 / V2-04 — INGESTION des commerciaux collectés (`commerciaux_collectes` et `commerciaux_collectes_sources`).
@@ -30,8 +27,8 @@ use RuntimeException;
  * CONSTATÉ à ce passage ; la file ne pose qu'une fois la même question. L'origine de chaque valeur est notée (`OriginesCommerciaux`).
  * Les valeurs signalées sont des données personnelles : l'appelant ne les journalise pas.
  *
- * Hypothèses : la région n'est pas déduite (pas de référentiel dans le code) ; une opposition est cherchée dans `opt_out`
- * (empreinte HMAC, toutes portées) sous toutes les formes du numéro. Clé d'empreinte absente → exception (on n'ingère pas un
+ * Hypothèses : la région n'est pas déduite (pas de référentiel dans le code) ; une opposition est cherchée par `NumeroOppose`
+ * (toutes listes, toutes portées, toutes écritures). Clé d'empreinte absente → exception (on n'ingère pas un
  * numéro que l'on ne sait pas contrôler).
  */
 final class IngestionCommerciauxCollectes
@@ -106,14 +103,16 @@ final class IngestionCommerciauxCollectes
     {
         $propositions = [];
         $tel = NormaliseurTelephone::internationale(is_string($ligne['telephone'] ?? null) ? $ligne['telephone'] : null);
-        if ($tel !== null && self::numeroOppose($ligne['telephone'])) {
-            $tel = null;
-            $bilan['opposes']++;
-        }
+        $oppose = $tel !== null && NumeroOppose::parmi($ws, [$ligne['telephone'], $tel]);
         if ($this->registreOppose($ws, $tel, $url)) {
+            // Page ou numéro d'une fiche opposée ou effacée : rien n'est recréé.
             $bilan['opposes']++;
 
             return [];
+        }
+        if ($oppose) {
+            $tel = null;
+            $bilan['opposes']++;
         }
         $id = (string) Str::uuid();
         $cp = is_string($ligne['code_postal'] ?? null) && preg_match('/^\d{5}$/', trim($ligne['code_postal'])) === 1 ? trim($ligne['code_postal']) : null;
@@ -248,45 +247,6 @@ final class IngestionCommerciauxCollectes
         }
 
         return $existant;
-    }
-
-    /** Le numéro, sous toutes ses formes, figure-t-il dans le registre d'oppositions ? */
-    public static function numeroOppose(string $brut): bool
-    {
-        $cle = config('crm.provenance_tiers.cle_empreinte_telephone');
-        if (! is_string($cle) || strlen($cle) < EmpreinteTelephone::LONGUEUR_MINIMALE_CLE) {
-            throw new RuntimeException('Clé d\'empreinte des téléphones absente : ingestion refusée.');
-        }
-        $empreintes = NormaliseurTelephone::empreintesARechercher($brut);
-
-        if ($empreintes !== [] && DB::table('opt_out')->whereIn('phone_hash', $empreintes)->exists()) {
-            return true;
-        }
-
-        // Opposition inscrite en clair (SiteGdprService::optOutTelephone) : on compare les chiffres seuls.
-        $variantes = self::variantesChiffres($brut);
-
-        return $variantes !== [] && DB::table('opt_out')->whereNotNull('phone')
-            ->whereRaw("regexp_replace(phone, '[^0-9]', '', 'g') IN (" . implode(', ', array_fill(0, count($variantes), '?')) . ')', $variantes)
-            ->exists();
-    }
-
-    /** @return list<string> chiffres seuls : forme saisie, 0X, 33X, 0033X, 330X et indicatifs d'outre-mer. */
-    private static function variantesChiffres(string $brut): array
-    {
-        $v = ListeSuppression::variantesTelephone($brut);
-        $national = NormaliseurTelephone::normaliser($brut);
-        if ($national !== null) {
-            $reste = substr($national, 1);
-            $v = array_merge($v, ListeSuppression::variantesTelephone($national), [$national, '33' . $reste, '0033' . $reste]);
-            $international = NormaliseurTelephone::internationale($brut);
-            if ($international !== null) {
-                $chiffres = (string) preg_replace('/\D/', '', $international);
-                $v = array_merge($v, [$chiffres, '00' . $chiffres]);
-            }
-        }
-
-        return array_values(array_unique(array_filter($v, static fn (string $x): bool => $x !== '')));
     }
 
     private static function url(mixed $brut): ?string

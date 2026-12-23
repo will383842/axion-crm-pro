@@ -17,8 +17,8 @@ use InvalidArgumentException;
  * - Une opposition ne supprime RIEN : elle ajoute une ligne (`commerciaux_collectes_oppositions_canaux`, ajout seul) ; un déclencheur en base
  *   retire alors le canal de `canaux_disponibles`. Le commercial, son téléphone et son empreinte d'e-mail restent.
  * - Sources d'opposition lues : liste de suppression ET table globale `opt_out` (adresse : MÊME vérification que les campagnes,
- *   `EligibiliteCampagne::peutRecevoir` ; téléphone : `opt_out.phone` toutes écritures et `opt_out.phone_hash` HMAC), registre manuel
- *   (adresse, domaine, téléphone), registre durable des fiches effacées, oppositions déjà posées sur la fiche.
+ *   `EligibiliteCampagne::peutRecevoir` ; téléphone : {@see NumeroOppose}, toutes écritures et toutes portées), registre manuel
+ *   (adresse, domaine, téléphone), registre durable des fiches effacées, oppositions de la personne ({@see self::personne()}).
  * - Téléphone : TOUJOURS ramené à la forme internationale de l'ingestion (`NormaliseurTelephone::internationale`, DOM compris) à l'inscription
  *   comme à la lecture ; empreinte HMAC (`EmpreinteTelephone`), jamais un sha256 sans clé. Numéro illisible : `appel` et `sms` sont FERMÉS.
  * - ⚠️ `canaux_disponibles` ne suffit JAMAIS à autoriser un envoi : c'est une liste dérivée à l'écriture, périmée dès qu'une opposition
@@ -84,25 +84,13 @@ final class OppositionParCanal
                 $poses[] = 'email';
             }
         }
-        if ($telephone !== null && trim($telephone) !== '') {
-            try {
-                $n = self::normaliserTelephone($telephone);
-            } catch (InvalidArgumentException) {
-                $n = null;
-            }
-            if ($n === null || $this->telephoneOppose($workspaceId, $n, $telephone)) {
-                // Illisible : on ne sait pas qui c'est, on ne l'appelle ni ne lui écrit par SMS. Fermer, jamais ouvrir.
-                array_push($poses, 'appel', 'sms');
-            }
-        }
-        if ($commercialId !== null) {
-            // Fiche opposée ou effacée : aucun canal n'est ouvert.
-            $fiche = DB::table('commerciaux_collectes')->where('workspace_id', $workspaceId)->where('id', $commercialId)->first(['oppose_le', 'efface_le']);
-            if ($fiche !== null && ($fiche->oppose_le !== null || $fiche->efface_le !== null)) {
-                array_push($poses, ...self::CANAUX);
-            }
-            $deja = DB::table('commerciaux_collectes_oppositions_canaux')->where('workspace_id', $workspaceId)->where('commercial_id', $commercialId)->pluck('canal')->all();
-            $poses = array_merge($poses, $deja);
+        $personne = $commercialId === null ? ['canaux' => [], 'numeros' => []] : self::personne($workspaceId, $commercialId);
+        $poses = array_merge($poses, $personne['canaux']);
+        $numeros = array_values(array_unique($telephone !== null && trim($telephone) !== '' ? [$telephone, ...$personne['numeros']] : $personne['numeros']));
+        // Illisible : on ne sait pas qui c'est, on ne l'appelle ni ne lui écrit par SMS. Fermer, jamais ouvrir.
+        $illisibles = array_filter($numeros, static fn (string $n): bool => NormaliseurTelephone::internationale($n) === null);
+        if ($illisibles !== [] || NumeroOppose::parmi($workspaceId, $numeros)) {
+            array_push($poses, 'appel', 'sms');
         }
         $poses = array_values(array_unique($poses));
         sort($poses);
@@ -110,26 +98,35 @@ final class OppositionParCanal
         return $poses;
     }
 
-    /** Numéro opposé : registre durable des fiches, registre manuel (HMAC, ou ancien sha256), opt_out global (écritures et empreinte). */
-    private function telephoneOppose(string $workspaceId, string $e164, string $brut): bool
+    /**
+     * L'opposition suit la PERSONNE : une fiche, celle à laquelle elle est rattachée et toutes celles qui lui sont rattachées, de proche en
+     * proche. Rend les canaux fermés posés sur l'une d'elles, et tous leurs numéros, actuels et ANCIENS (un refus peut arriver après une
+     * correction ou une fusion). Une seule fiche opposée ou effacée en entier : aucun canal n'est ouvert.
+     *
+     * @return array{canaux: list<string>, numeros: list<string>}
+     */
+    public static function personne(string $workspaceId, string $commercialId): array
     {
-        if ((bool) DB::selectOne('SELECT commerciaux_collectes_opposee(?::uuid, ?, NULL, NULL) AS o', [$workspaceId, $e164])->o) {
-            return true; // registre V2-01 : un numéro déjà opposé reste fermé, même fiche effacée depuis
-        }
-        $empreintes = [self::empreinteTelephone($e164), hash('sha256', $e164)]; // sha256 : lecture seulement, ancien format, ne rien laisser passer
-        if (DB::table('envoi_oppositions_registre')->where('workspace_id', $workspaceId)->where('portee', 'telephone')->whereIn('empreinte', $empreintes)->exists()) {
-            return true;
-        }
-        $hashs = array_values(array_unique(array_merge(NormaliseurTelephone::empreintesARechercher($brut), NormaliseurTelephone::empreintesARechercher($e164))));
-        $variantes = array_values(array_unique(array_merge(ListeSuppression::variantesTelephone($brut), ListeSuppression::variantesTelephone($e164))));
-        $q = DB::table('opt_out')->where('scope', 'business')->where(function ($w) use ($hashs, $variantes): void {
-            $w->whereIn('phone_hash', $hashs);
-            if ($variantes !== []) {
-                $w->orWhereRaw("regexp_replace(phone, '[^0-9]', '', 'g') IN (" . implode(', ', array_fill(0, count($variantes), '?')) . ')', $variantes);
-            }
-        });
+        $fiches = DB::select(
+            'WITH RECURSIVE haut(id) AS (
+                SELECT ?::uuid
+                UNION SELECT c.fusionnee_dans FROM commerciaux_collectes c JOIN haut ON c.id = haut.id WHERE c.workspace_id = ? AND c.fusionnee_dans IS NOT NULL
+             ), toutes(id) AS (
+                SELECT id FROM haut
+                UNION SELECT c.id FROM commerciaux_collectes c JOIN toutes ON c.fusionnee_dans = toutes.id WHERE c.workspace_id = ?
+             )
+             SELECT c.id, c.telephone, (c.oppose_le IS NOT NULL OR c.efface_le IS NOT NULL) AS fermee
+             FROM commerciaux_collectes c JOIN toutes USING (id) WHERE c.workspace_id = ?',
+            [$commercialId, $workspaceId, $workspaceId, $workspaceId],
+        );
+        $ids = array_column($fiches, 'id');
+        $canaux = in_array(true, array_column($fiches, 'fermee'), true) ? self::CANAUX
+            : DB::table('commerciaux_collectes_oppositions_canaux')->where('workspace_id', $workspaceId)->whereIn('commercial_id', $ids)->pluck('canal')->all();
+        $anciens = DB::table('commerciaux_collectes_historique')->where('workspace_id', $workspaceId)->whereIn('commercial_id', $ids)
+            ->where('champ', 'telephone')->whereNotNull('valeur')->pluck('valeur')->all();
+        $chaines = static fn (array $v): array => array_values(array_unique(array_map('strval', array_filter($v))));
 
-        return $q->exists();
+        return ['canaux' => $chaines($canaux), 'numeros' => $chaines([...array_column($fiches, 'telephone'), ...$anciens])];
     }
 
     /**

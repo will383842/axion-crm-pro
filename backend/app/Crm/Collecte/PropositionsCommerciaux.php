@@ -5,7 +5,6 @@ namespace App\Crm\Collecte;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
-use RuntimeException;
 use stdClass;
 
 /**
@@ -181,12 +180,8 @@ final class PropositionsCommerciaux
             }
         }
         if ($p->champ === 'telephone') {
-            try {
-                $oppose = IngestionCommerciauxCollectes::numeroOppose($valeur);
-            } catch (RuntimeException) {
-                throw new DecisionRefusee('Contrôle des oppositions indisponible (clé d\'empreinte non configurée) : rien n\'a été modifié.', 503);
-            }
-            if ($oppose) {
+            EcritureProspect::exigerControle();
+            if (NumeroOppose::parmi($espace, [$valeur])) {
                 throw new DecisionRefusee('Ce numéro est opposé : il ne peut pas être repris.');
             }
         }

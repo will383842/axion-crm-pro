@@ -175,7 +175,7 @@ class ProspectsApporteursController extends ApiController
         }
     }
 
-    /** Pose une opposition sur un canal : définitive (ajout seul, aucune route de retrait), idempotente, rien n'est effacé. */
+    /** Pose une opposition sur un canal : définitive (ajout seul, aucune route de retrait), idempotente, rien n'est effacé. Fiche rattachée à une autre : posée sur la fiche gardée. */
     public function opposer(Request $r, string $prospect): JsonResponse
     {
         $espace = $this->espaceOu403();
@@ -183,14 +183,17 @@ class ProspectsApporteursController extends ApiController
         if ($v->fails()) {
             return response()->json(['message' => 'Données invalides.', 'erreurs' => $v->errors()->toArray()], 422);
         }
-        $this->ficheOu404($espace, $prospect);
         $canal = (string) $v->validated()['canal'];
-        DB::transaction(function () use ($espace, $prospect, $canal, $r): void {
-            (new OppositionParCanal)->enregistrer($espace, $prospect, $canal, 'fiche');
-            $this->journal($espace, $r, 'PROSPECT_APPORTEUR_OPPOSE', $prospect, ['canal' => $canal]);
-        });
+        // Rejouée si une fusion simultanée provoque un interblocage : une opposition ne se perd pas.
+        $fiche = DB::transaction(function () use ($espace, $prospect, $canal, $r): string {
+            $fiche = EcritureProspect::opposer($espace, $prospect, $canal);
+            abort_if($fiche === null, 404);
+            $this->journal($espace, $r, 'PROSPECT_APPORTEUR_OPPOSE', $fiche, ['canal' => $canal, 'demandee_sur' => $prospect]);
 
-        return response()->json(['data' => ['id' => $prospect, 'oppositions' => EcritureProspect::canauxOpposes($espace, $prospect)]]);
+            return $fiche;
+        }, 3);
+
+        return response()->json(['data' => ['id' => $fiche, 'oppositions' => EcritureProspect::canauxOpposes($espace, $fiche)]]);
     }
 
     private function sqlState(QueryException $e): ?string

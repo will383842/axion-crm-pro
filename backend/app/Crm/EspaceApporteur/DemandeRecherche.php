@@ -39,6 +39,10 @@ final readonly class DemandeRecherche
     public static function lire(string $corps): self
     {
         $champs = self::objet(json_decode($corps, false, 8), ['departement_reference', 'filtres', 'tri', 'page']);
+        // Un champ présent mais nul est une demande mal formée : seul un champ ABSENT prend sa valeur par défaut.
+        if (in_array(null, $champs, true)) {
+            throw RequeteAnnuaireRefusee::invalide();
+        }
         $page = $champs['page'] ?? 1;
         $tri = $champs['tri'] ?? 'proximite';
         $reference = $champs['departement_reference'] ?? null;

@@ -144,12 +144,25 @@ test('V4-03 — demande refusée : 400 avec son code, journalisée sans les filt
     'tri inconnu' => [V403_RECHERCHE, ['filtres' => ['naf' => ['62.01Z']], 'tri' => 'id'], 'requete_invalide'],
     'page 0' => [V403_RECHERCHE, ['filtres' => ['naf' => ['62.01Z']], 'page' => 0], 'requete_invalide'],
     'page 26' => [V403_RECHERCHE, ['filtres' => ['naf' => ['62.01Z']], 'page' => 26], 'requete_invalide'],
+    'page nulle' => [V403_RECHERCHE, ['filtres' => ['naf' => ['62.01Z']], 'page' => null], 'requete_invalide'],
     'page en texte' => [V403_RECHERCHE, ['filtres' => ['naf' => ['62.01Z']], 'page' => '2'], 'requete_invalide'],
     'pas du JSON' => [V403_RECHERCHE, 'naf=62.01Z', 'requete_invalide'],
     'fiche vide' => [V403_FICHE, [], 'requete_invalide'],
     'fiche par SIREN' => [V403_FICHE, ['siren' => '100000001'], 'requete_invalide'],
     'SIRET à clé fausse' => [V403_FICHE, ['siret' => '10000000100011'], 'requete_invalide'],
     'SIRET et autre champ' => [V403_FICHE, ['siret' => '10000000000008', 'page' => 1], 'requete_invalide'],
+]);
+
+test('V4-03 — coordonnées lisibles et sans opposition : la fiche reste visible', function (array $valeurs) {
+    $siren = v403Valeur(v403Fiche($valeurs));
+    expect(v403Sirens(v403Chercher(['naf' => ['62.01Z']])))->toBe([$siren]);
+})->with([
+    'deux numéros' => [['phone' => '01 99 00 00 08 / 01 99 00 00 09']],
+    'numéro à barres' => [['phone' => '01/99/00/00/08']],
+    'numéro étranger' => [['phone' => '+32 2 000 00 00']],
+    'deux adresses' => [['email_generic' => 'a@libre.example, b@libre.example']],
+    'site sans protocole' => [['website' => 'www.libre.example']],
+    'association' => [['legal_form' => '9220']],
 ]);
 
 test('V4-03 — chaque filtre retient sa fiche et écarte l’autre', function (array $filtres, array $valeurs) {
@@ -228,6 +241,28 @@ test('V4-03 — écartées de la recherche ET de la fiche, même réponse vide p
     'adresse opposée' => [['email_generic' => 'contact@societe.example'], fn () => DB::table('opt_out')->insert(['email_hash' => hash('sha256', 'contact@societe.example'), 'scope' => 'business', 'source' => 'test'])],
     'téléphone opposé en clair' => [['phone' => '01 99 00 00 04'], fn () => DB::table('opt_out')->insert(['phone' => '+33199000004', 'scope' => 'business', 'source' => 'test'])],
     'téléphone au registre' => [['phone' => '01 99 00 00 05'], fn () => DB::table('envoi_oppositions_registre')->insert(['workspace_id' => $this->ws, 'portee' => 'telephone', 'empreinte' => OppositionParCanal::empreinteTelephone('+33199000005'), 'valeur_chiffree' => 'fictif', 'motif' => 'fictif', 'auteur' => 'test'])],
+    'forme 2110' => [['legal_form' => '2110'], null],
+    'forme 2210' => [['legal_form' => '2210'], null],
+    'forme 2310' => [['legal_form' => '2310'], null],
+    'forme 3999' => [['legal_form' => '3999'], null],
+    'forme 8888' => [['legal_form' => '8888'], null],
+    'forme 9999' => [['legal_form' => '9999'], null],
+    'forme 571' => [['legal_form' => '571'], null],
+    'nom masqué [ND]' => [['denomination' => '[ND] [ND]'], null],
+    'archive non_diffusible' => [['archive_reason' => 'non_diffusible'], null],
+    'archive duplicate' => [['archive_reason' => 'duplicate'], null],
+    'archive manual' => [['archive_reason' => 'manual'], null],
+    'hors de France' => [['country_code' => 'BE'], null],
+    'ancienne empreinte du téléphone au registre' => [['phone' => '01 99 00 00 05'], fn () => DB::table('envoi_oppositions_registre')->insert(['workspace_id' => $this->ws, 'portee' => 'telephone', 'empreinte' => hash('sha256', '+33199000005'), 'valeur_chiffree' => 'fictif', 'motif' => 'fictif', 'auteur' => 'test'])],
+    'second des deux numéros opposé' => [['phone' => '01 99 00 00 09 / 01 99 00 00 01'], fn () => DB::table('opt_out')->insert(['phone_hash' => NormaliseurTelephone::empreinte('0199000001'), 'scope' => 'business', 'source' => 'test'])],
+    'téléphone illisible' => [['phone' => 'voir accueil'], null],
+    'téléphone opposé chez les commerciaux' => [['phone' => '01 99 00 00 05'], fn () => DB::table('commerciaux_collectes_oppositions')->insert(['workspace_id' => $this->ws, 'nature' => 'telephone', 'empreinte' => hash('sha256', '+33199000005')])],
+    'site avec espace en tête' => [['website' => ' https://oppose.example'], fn () => DB::table('envoi_oppositions_registre')->insert(['workspace_id' => $this->ws, 'portee' => 'domaine', 'empreinte' => hash('sha256', 'oppose.example'), 'valeur' => 'oppose.example', 'motif' => 'fictif', 'auteur' => 'test'])],
+    'site sans protocole' => [['website' => '//oppose.example/x'], fn () => DB::table('envoi_oppositions_registre')->insert(['workspace_id' => $this->ws, 'portee' => 'domaine', 'empreinte' => hash('sha256', 'oppose.example'), 'valeur' => 'oppose.example', 'motif' => 'fictif', 'auteur' => 'test'])],
+    'site illisible' => [['website' => 'pas un site'], null],
+    'seconde adresse sur un domaine opposé' => [['email_generic' => 'a@libre.example; b@oppose.example'], fn () => DB::table('envoi_oppositions_registre')->insert(['workspace_id' => $this->ws, 'portee' => 'domaine', 'empreinte' => hash('sha256', 'oppose.example'), 'valeur' => 'oppose.example', 'motif' => 'fictif', 'auteur' => 'test'])],
+    'adresse illisible' => [['email_generic' => 'contact chez societe'], null],
+    'adresse opposée chez les commerciaux' => [['email_generic' => 'contact@societe.example'], fn () => DB::table('commerciaux_collectes_oppositions')->insert(['workspace_id' => $this->ws, 'nature' => 'email', 'empreinte' => hash('sha256', 'contact@societe.example')])],
     'téléphone opposé' => [['phone' => '01 99 00 00 01'], fn () => DB::table('opt_out')->insert(['phone_hash' => NormaliseurTelephone::empreinte('0199000001'), 'scope' => 'business', 'source' => 'test'])],
 ]);
 
@@ -379,7 +414,7 @@ test('V4-03 — chaque requête SQL est coupée à 3 secondes', function () {
 test('V4-03 — les conditions sont, mot pour mot, celles des index de V4-01', function (string $constante) {
     $migration = require database_path('migrations/2026_12_22_000810_annuaire_index_et_journal.php');
     expect((new ReflectionClassConstant(Annuaire::class, $constante))->getValue())->toBe((new ReflectionClassConstant($migration, $constante))->getValue());
-})->with(['PRESENTABLE', 'SITE_FIABLE', 'COMMUNE']);
+})->with(['FORMES', 'PRESENTABLE', 'SITE_FIABLE', 'COMMUNE']);
 
 test('V4-03 — le SIRET n’entre ni dans l’URL ni dans un journal applicatif', function () {
     $siret = v403Valeur(v403Fiche(), 'siret');

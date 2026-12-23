@@ -71,6 +71,7 @@ use App\Http\Controllers\Api\TagsController;
 use App\Http\Controllers\Api\UsersController;
 use App\Http\Controllers\Api\WorkspaceController;
 use App\Http\Controllers\Internal\CollecteCanalController;
+use App\Http\Controllers\Internal\EspaceAnnuaireController;
 use App\Http\Controllers\Internal\EspaceApporteurController;
 use App\Http\Controllers\Internal\NePasDemarcherController;
 use App\Http\Controllers\Internal\PartnersPingController;
@@ -869,6 +870,9 @@ Route::prefix('internal')->group(function () {
     // V4-02 — canal « espace apporteur », ÉTEINT par défaut (`CRM_ESPACE_APPORTEUR_MODE=off` → 404 vide).
     Route::middleware(['throttle:espace-apporteur', VerificateurCanalEspace::class])->prefix('espace-apporteur/v1')->group(function () {
         Route::post('/ping', [EspaceApporteurController::class, 'ping'])->name('internal.espace-apporteur.ping');
+        // V4-03 — annuaire (lecture), en POST : aucun critère ni SIRET dans l'URL.
+        Route::post('/annuaire/recherche', [EspaceAnnuaireController::class, 'recherche'])->name('internal.espace-apporteur.annuaire.recherche');
+        Route::post('/annuaire/fiche', [EspaceAnnuaireController::class, 'fiche'])->name('internal.espace-apporteur.annuaire.fiche');
         // Attrape-tout : sans lui, le routeur répondrait autrement (405, message) que le canal.
         Route::any('/{reste?}', [EspaceApporteurController::class, 'absente'])->where('reste', '.*')
             ->name('internal.espace-apporteur.absente');

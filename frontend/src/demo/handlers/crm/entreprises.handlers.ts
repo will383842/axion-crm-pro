@@ -273,7 +273,7 @@ export const handlers: HttpHandler[] = [
     if (force) return force;
     const e = demoDb.entreprises.trouver(String(params['id']));
     if (!e) return erreur(404, 'introuvable', 'Cette entreprise n’existe pas.');
-    const connu = { id: 'ap-1', nom: 'Apporteur APP-DEMO-001' };
+    const connu = { id: 'ap-1', nom: 'Apporteur APP-DEMO-001', reference: 'APP-DEMO-001' };
     const data: PeriodeApporteur[] =
       e.id % 3 === 0
         ? []
@@ -281,7 +281,7 @@ export const handlers: HttpHandler[] = [
             { etat: 'declaree', du: '2026-02-03T09:00:00Z', au: '2026-02-10T09:00:00Z', siret: null, apporteur: connu },
             { etat: 'reservee', du: '2026-02-10T09:00:00Z', au: '2026-05-11T09:00:00Z', siret: null, apporteur: connu },
             { etat: 'echue', du: '2026-05-11T09:00:00Z', au: null, siret: null, apporteur: connu },
-            { etat: 'declaree', du: '2026-06-02T09:00:00Z', au: null, siret: null, apporteur: { id: null, nom: 'apporteur inconnu' } },
+            { etat: 'declaree', du: '2026-06-02T09:00:00Z', au: null, siret: null, apporteur: { id: null, nom: 'apporteur inconnu', reference: 'site:apporteur:00000000-0000-4000-8000-00000000000b' } },
           ];
     return HttpResponse.json({ data });
   }),

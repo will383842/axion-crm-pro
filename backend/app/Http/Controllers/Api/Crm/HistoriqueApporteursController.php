@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\Crm;
 
+use App\Crm\Ingest\ReseauAttributionIngest;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
 use App\Support\WorkspaceContext;
@@ -19,7 +20,8 @@ use stdClass;
  * `WorkspaceContext` : la RLS reste entière. Ni compte, ni agrégat, ni liste par apporteur.
  *
  * `reseau_apporteurs` ne garde aucun nom (ADR V2-18) : le nom affiché est « Apporteur <référence> », ou
- * « apporteur inconnu » tant que sa fiche n'est pas arrivée.
+ * « apporteur inconnu » tant qu'aucune fiche ne porte exactement la même référence. La référence reçue est toujours
+ * rendue telle quelle, quelle que soit sa forme.
  */
 class HistoriqueApporteursController extends ConsoleController
 {
@@ -43,14 +45,24 @@ class HistoriqueApporteursController extends ConsoleController
             return $this->ok(['data' => []]);
         }
 
-        // Fin d'une période = état suivant du même apporteur sur le même établissement ; sans suite : null.
+        // Fin d'une période = état suivant du même apporteur, sur le même établissement. Un SIRET absent d'un côté ou de
+        // l'autre vaut pour tous les établissements du SIREN ; deux SIRET différents restent séparés. Ce n'est pas un
+        // regroupement (absent ~ A, absent ~ B, mais A ≠ B) : un `LEAD ... PARTITION BY` ne peut pas le dire.
+        // À date égale, le rang de l'état départage, puis `id`, ici comme dans le tri final.
+        $etats = '{' . implode(',', ReseauAttributionIngest::ETATS) . '}';
         $lignes = WorkspaceContext::run($reseau, fn () => DB::table('reseau_apporteur_historique AS h')
             ->leftJoin('reseau_apporteurs AS a', fn ($j) => $j->on('a.workspace_id', '=', 'h.workspace_id')->on('a.reference_externe', '=', 'h.apporteur_ref'))
             ->where('h.workspace_id', $reseau)
             ->where('h.siren', $fiche->siren)
-            ->orderBy('h.survenu_le')->orderBy('h.id')
-            ->select(['h.etat', 'h.siret', 'h.survenu_le', 'a.id AS apporteur_id', 'a.reference_externe'])
-            ->selectRaw('LEAD(h.survenu_le) OVER (PARTITION BY h.apporteur_ref, h.siret ORDER BY h.survenu_le, h.id) AS fin')
+            ->select(['h.etat', 'h.siret', 'h.survenu_le', 'h.apporteur_ref', 'a.id AS apporteur_id'])
+            ->selectRaw(<<<'SQL'
+                (SELECT s.survenu_le FROM reseau_apporteur_historique AS s
+                 WHERE s.workspace_id = h.workspace_id AND s.siren = h.siren AND s.apporteur_ref = h.apporteur_ref
+                   AND (s.siret = h.siret OR s.siret IS NULL OR h.siret IS NULL)
+                   AND (s.survenu_le, array_position(?::text[], s.etat), s.id) > (h.survenu_le, array_position(?::text[], h.etat), h.id)
+                 ORDER BY s.survenu_le LIMIT 1) AS fin
+                SQL, [$etats, $etats])
+            ->orderBy('h.survenu_le')->orderByRaw('array_position(?::text[], h.etat)', [$etats])->orderBy('h.id')
             ->get());
 
         return $this->ok(['data' => $lignes->map(static fn (stdClass $l): array => [
@@ -60,7 +72,8 @@ class HistoriqueApporteursController extends ConsoleController
             'siret' => $l->siret,
             'apporteur' => [
                 'id' => $l->apporteur_id,
-                'nom' => $l->apporteur_id === null ? self::INCONNU : 'Apporteur ' . $l->reference_externe,
+                'nom' => $l->apporteur_id === null ? self::INCONNU : 'Apporteur ' . $l->apporteur_ref,
+                'reference' => (string) $l->apporteur_ref,
             ],
         ])->values()->all()]);
     }

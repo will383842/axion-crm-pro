@@ -156,7 +156,14 @@ Tous les champs sont obligatoires sauf `siret`. Les deux niveaux sont **fermés*
 
 - **Rejeu** : même `event_id`, même contenu = 200 `noop_idempotent`, sans effet.
 - **Conflit** : même `event_id`, contenu différent = 422 `event_id_contenu_different` ; la première ligne reste.
-- **Ordre libre** : une ligne reçue avant la fiche de l'apporteur est gardée (« apporteur inconnu » à l'écran).
+- **Ordre libre** : une ligne reçue avant la fiche de l'apporteur est gardée (« apporteur inconnu » et sa référence à
+  l'écran). De même si la fiche de l'apporteur porte une référence d'une autre forme : la jointure est exacte.
+- **Fin d'une période** : la date de l'état suivant du même apporteur pour ce SIREN. Une ligne sans SIRET se ferme
+  au prochain état, quel que soit son SIRET ; une ligne avec SIRET se ferme au prochain état du même SIRET **ou**
+  sans SIRET. Deux SIRET différents restent séparés.
+- **Même date** : le rang de l'état départage, puis l'ordre d'arrivée. Rang, **à confirmer avec le site** :
+  `declaree` < `reservee` < `validee` < `etendue` < `affectee` < `forcee` < `echue` < `reprise`
+  (ouverture, puis prolongation ou réattribution, puis fin).
 - **Stockage** : `reseau_apporteur_historique`, espace « reseau-apporteurs », ajout seul, RLS forcée.
 - **Lecture** : `GET /api/v1/companies/{id}/historique-apporteurs`, rôle owner seulement, une entreprise à la
   fois. Jamais de compte, d'agrégat ni de liste par apporteur.

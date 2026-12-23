@@ -5,6 +5,7 @@
  * sur la fiche entreprise, propriétaire seul. Données fictives seulement (dépôt PUBLIC).
  */
 
+use App\Crm\Ingest\ReseauAttributionIngest;
 use App\Support\WorkspaceContext;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -208,10 +209,150 @@ test('V4-13 lecture : périodes par ordre de date, nom par jointure, « apporteu
 
     $r = $this->getJson("/api/v1/companies/{$id}/historique-apporteurs")->assertOk();
     expect($r->json())->toBe(['data' => [
-        ['etat' => 'declaree', 'du' => '2026-12-01T09:00:00Z', 'au' => '2026-12-10T09:00:00Z', 'siret' => null, 'apporteur' => ['id' => $apporteur, 'nom' => 'Apporteur ' . RAT_REF_A]],
-        ['etat' => 'reservee', 'du' => '2026-12-05T09:00:00Z', 'au' => null, 'siret' => '12345678200010', 'apporteur' => ['id' => null, 'nom' => 'apporteur inconnu']],
-        ['etat' => 'echue', 'du' => '2026-12-10T09:00:00Z', 'au' => null, 'siret' => null, 'apporteur' => ['id' => $apporteur, 'nom' => 'Apporteur ' . RAT_REF_A]],
+        ['etat' => 'declaree', 'du' => '2026-12-01T09:00:00Z', 'au' => '2026-12-10T09:00:00Z', 'siret' => null, 'apporteur' => ['id' => $apporteur, 'nom' => 'Apporteur ' . RAT_REF_A, 'reference' => RAT_REF_A]],
+        ['etat' => 'reservee', 'du' => '2026-12-05T09:00:00Z', 'au' => null, 'siret' => '12345678200010', 'apporteur' => ['id' => null, 'nom' => 'apporteur inconnu', 'reference' => RAT_REF_B]],
+        ['etat' => 'echue', 'du' => '2026-12-10T09:00:00Z', 'au' => null, 'siret' => null, 'apporteur' => ['id' => $apporteur, 'nom' => 'Apporteur ' . RAT_REF_A, 'reference' => RAT_REF_A]],
     ]]);
+});
+
+const RAT_SIRET_1 = '12345678200010';
+const RAT_SIRET_2 = '12345678200028';
+
+/**
+ * Envoie chaque ligne `[état, date, SIRET, référence]` par la vraie route signée, dans l'ordre donné, puis rend les
+ * périodes lues sur la fiche : `[état, du, au, SIRET]`, dates réduites au jour UTC.
+ *
+ * @param  list<array{0: string, 1: string, 2?: ?string, 3?: string}>  $lignes
+ * @return list<array{0: string, 1: string, 2: ?string, 3: ?string}>
+ */
+function ratPeriodes(array $lignes): array
+{
+    $id = ratConnecter();
+    foreach ($lignes as $i => $l) {
+        ratPoster(ratCharge(
+            ['etat' => $l[0], 'le' => $l[1], 'siret' => $l[2] ?? null, 'apporteur_ref' => $l[3] ?? RAT_REF_A],
+            ['event_id' => "presentation-{$i}:{$l[0]}"],
+        ))->assertOk()->assertJsonPath('result.status', 'created');
+    }
+
+    return array_map(
+        static fn (array $p): array => [$p['etat'], substr($p['du'], 0, 10), $p['au'] === null ? null : substr($p['au'], 0, 10), $p['siret']],
+        test()->getJson("/api/v1/companies/{$id}/historique-apporteurs")->assertOk()->json('data'),
+    );
+}
+
+test('V4-13 périodes : le SIRET qui manque d’un côté ne laisse jamais une période ouverte', function (array $lignes, array $attendu) {
+    expect(ratPeriodes($lignes))->toBe($attendu);
+})->with([
+    'absent puis présent' => [
+        [['declaree', '2026-12-01T09:00:00Z'], ['reservee', '2026-12-05T09:00:00Z', RAT_SIRET_1], ['echue', '2026-12-10T09:00:00Z', RAT_SIRET_1]],
+        [['declaree', '2026-12-01', '2026-12-05', null], ['reservee', '2026-12-05', '2026-12-10', RAT_SIRET_1], ['echue', '2026-12-10', null, RAT_SIRET_1]],
+    ],
+    'présent puis absent' => [
+        [['reservee', '2026-12-01T09:00:00Z', RAT_SIRET_1], ['echue', '2026-12-10T09:00:00Z']],
+        [['reservee', '2026-12-01', '2026-12-10', RAT_SIRET_1], ['echue', '2026-12-10', null, null]],
+    ],
+    'une ligne sans SIRET ferme les deux établissements' => [
+        [['reservee', '2026-12-01T09:00:00Z', RAT_SIRET_1], ['reservee', '2026-12-02T09:00:00Z', RAT_SIRET_2], ['echue', '2026-12-10T09:00:00Z']],
+        [['reservee', '2026-12-01', '2026-12-10', RAT_SIRET_1], ['reservee', '2026-12-02', '2026-12-10', RAT_SIRET_2], ['echue', '2026-12-10', null, null]],
+    ],
+    'une ligne sans SIRET se ferme au premier des deux établissements' => [
+        [['declaree', '2026-12-01T09:00:00Z'], ['reservee', '2026-12-04T09:00:00Z', RAT_SIRET_2], ['reservee', '2026-12-06T09:00:00Z', RAT_SIRET_1]],
+        [['declaree', '2026-12-01', '2026-12-04', null], ['reservee', '2026-12-04', null, RAT_SIRET_2], ['reservee', '2026-12-06', null, RAT_SIRET_1]],
+    ],
+]);
+
+test('V4-13 périodes : deux SIRET différents restent séparés', function () {
+    expect(ratPeriodes([
+        ['reservee', '2026-12-01T09:00:00Z', RAT_SIRET_1],
+        ['reservee', '2026-12-03T09:00:00Z', RAT_SIRET_2],
+        ['echue', '2026-12-08T09:00:00Z', RAT_SIRET_1],
+    ]))->toBe([
+        ['reservee', '2026-12-01', '2026-12-08', RAT_SIRET_1],
+        ['reservee', '2026-12-03', null, RAT_SIRET_2],
+        ['echue', '2026-12-08', null, RAT_SIRET_1],
+    ]);
+});
+
+test('V4-13 périodes : deux apporteurs entrelacés sur le même établissement ne se ferment pas l’un l’autre', function (?string $siret) {
+    expect(ratPeriodes([
+        ['declaree', '2026-12-01T09:00:00Z', $siret, RAT_REF_A],
+        ['declaree', '2026-12-02T09:00:00Z', $siret, RAT_REF_B],
+        ['echue', '2026-12-06T09:00:00Z', $siret, RAT_REF_A],
+        ['reservee', '2026-12-07T09:00:00Z', $siret, RAT_REF_B],
+    ]))->toBe([
+        ['declaree', '2026-12-01', '2026-12-06', $siret],
+        ['declaree', '2026-12-02', '2026-12-07', $siret],
+        ['echue', '2026-12-06', null, $siret],
+        ['reservee', '2026-12-07', null, $siret],
+    ]);
+})->with(['avec SIRET' => [RAT_SIRET_1], 'sans SIRET' => [null]]);
+
+test('V4-13 périodes : même date reçue dans le désordre, le rang de l’état départage', function (array $lignes, array $attendu) {
+    expect(ratPeriodes($lignes))->toBe($attendu);
+})->with([
+    'réservée reçue avant déclarée' => [
+        [['reservee', '2026-12-01'], ['declaree', '2026-12-01']],
+        [['declaree', '2026-11-30', '2026-11-30', null], ['reservee', '2026-11-30', null, null]],
+    ],
+    'échue reçue avant réservée' => [
+        [['echue', '2026-12-01'], ['reservee', '2026-12-01']],
+        [['reservee', '2026-11-30', '2026-11-30', null], ['echue', '2026-11-30', null, null]],
+    ],
+    // Le tri seul ne suffit pas : ici c'est la fin de la période qui dépend du rang.
+    'la suite d’un jour partagé ferme le dernier état, pas le premier' => [
+        [['reservee', '2026-12-01'], ['declaree', '2026-12-01'], ['echue', '2026-12-10']],
+        [['declaree', '2026-11-30', '2026-11-30', null], ['reservee', '2026-11-30', '2026-12-09', null], ['echue', '2026-12-09', null, null]],
+    ],
+    'SIRET absent d’un côté, le même jour' => [
+        [['echue', '2026-12-01'], ['reservee', '2026-12-01', RAT_SIRET_1]],
+        [['reservee', '2026-11-30', '2026-11-30', RAT_SIRET_1], ['echue', '2026-11-30', null, null]],
+    ],
+]);
+
+test('V4-13 périodes : les 8 états du même jour, reçus à l’envers, sortent dans l’ordre du cycle de vie', function () {
+    $lus = ratPeriodes(array_map(static fn (string $e): array => [$e, '2026-12-01T09:00:00Z'], array_reverse(ReseauAttributionIngest::ETATS)));
+
+    expect(array_column($lus, 0))->toBe(['declaree', 'reservee', 'validee', 'etendue', 'affectee', 'forcee', 'echue', 'reprise'])
+        // Seul le dernier état reste sans fin.
+        ->and(array_column($lus, 2))->toBe([...array_fill(0, 7, '2026-12-01'), null]);
+});
+
+test('V4-13 périodes : même date et même état, l’ordre d’arrivée départage', function () {
+    expect(ratPeriodes([['etendue', '2026-12-01T09:00:00Z', RAT_SIRET_1], ['etendue', '2026-12-01T09:00:00Z']]))->toBe([
+        ['etendue', '2026-12-01', '2026-12-01', RAT_SIRET_1],
+        ['etendue', '2026-12-01', null, null],
+    ]);
+});
+
+test('V4-13 contrat : le rang des états écrit dans la documentation est celui du code', function () {
+    $contrat = (string) file_get_contents(base_path('../docs/contrats/synchro-site-crm.md'));
+    expect($contrat)->toContain('`' . implode('` < `', ReseauAttributionIngest::ETATS) . '`')
+        ->toContain('à confirmer avec le site');
+});
+
+test('V4-13 lecture : une référence d’apporteur d’une autre forme reste lisible, sans erreur', function (string $forme) {
+    $id = ratConnecter();
+    // La fiche existe, mais Partners l'a envoyée sous une autre forme : la jointure ne trouve rien.
+    DB::table('reseau_apporteurs')->insert(['workspace_id' => ratReseau(), 'reference_externe' => $forme, 'type' => 'societe']);
+    ratLigne();
+
+    $r = $this->getJson("/api/v1/companies/{$id}/historique-apporteurs")->assertOk();
+    expect($r->json('data.0.apporteur'))->toBe(['id' => null, 'nom' => 'apporteur inconnu', 'reference' => RAT_REF_A]);
+})->with([
+    'texte libre' => ['ref-fixture-0001'],
+    'UUID nu' => ['00000000-0000-4000-8000-00000000000a'],
+    'casse différente' => ['site:apporteur:00000000-0000-4000-8000-00000000000A'],
+]);
+
+test('V4-13 lecture : une ligne d’historique dont la référence a une autre forme est rendue telle quelle', function () {
+    $id = ratConnecter();
+    // La table refuse cette forme aujourd'hui ; la lecture ne doit pas en dépendre (transaction du test, annulée).
+    DB::statement('ALTER TABLE reseau_apporteur_historique DROP CONSTRAINT reseau_apporteur_historique_apporteur_ref_check');
+    ratLigne(['apporteur_ref' => 'ref-fixture-0001']);
+
+    $r = $this->getJson("/api/v1/companies/{$id}/historique-apporteurs")->assertOk();
+    expect($r->json('data.0.apporteur'))->toBe(['id' => null, 'nom' => 'apporteur inconnu', 'reference' => 'ref-fixture-0001']);
 });
 
 test('V4-13 lecture : 403 pour tout autre rôle, sans rien révéler', function (string $role) {

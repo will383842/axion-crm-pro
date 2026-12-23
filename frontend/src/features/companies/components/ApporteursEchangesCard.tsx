@@ -18,8 +18,8 @@ export interface PeriodeApporteur {
   /** Date de l'état suivant du même apporteur ; `null` si aucun n'est connu. */
   au: string | null;
   siret: string | null;
-  /** `id` nul : la fiche de l'apporteur n'est pas encore arrivée (« apporteur inconnu »). */
-  apporteur: { id: string | null; nom: string };
+  /** `id` nul : aucune fiche ne porte cette référence (« apporteur inconnu »). `reference` : reçue, forme libre. */
+  apporteur: { id: string | null; nom: string; reference: string };
 }
 
 const LIBELLES: Record<EtatAttribution, string> = {
@@ -83,7 +83,10 @@ function Contenu({ companyId }: { companyId: number }) {
               </div>
               <div className="min-w-0 break-words sm:text-right">
                 {p.apporteur.id === null ? (
-                  <span className="text-slate-500 dark:text-slate-400">{p.apporteur.nom}</span>
+                  <div className="text-slate-500 dark:text-slate-400">
+                    <div>{p.apporteur.nom}</div>
+                    <div className="font-mono text-xs break-all">{p.apporteur.reference}</div>
+                  </div>
                 ) : (
                   <Link
                     to="/apporteurs/$apporteurId"

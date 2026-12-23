@@ -26,8 +26,14 @@ final class ReseauAttributionIngest
 
     public const SCHEMA_VERSION = 4;
 
-    /** Les 8 états convenus avec le site (mêmes valeurs que le CHECK de la table). */
-    public const ETATS = ['declaree', 'reservee', 'validee', 'echue', 'reprise', 'etendue', 'affectee', 'forcee'];
+    /**
+     * Les 8 états convenus avec le site (mêmes valeurs que le CHECK de la table).
+     *
+     * L'ORDRE COMPTE : c'est le rang du cycle de vie, qui départage deux états de même date à la lecture. D'abord
+     * l'ouverture, puis ce qui la prolonge ou la réattribue, enfin ce qui la termine. À confirmer avec le site ;
+     * même ordre dans `docs/contrats/synchro-site-crm.md` (un test compare les deux).
+     */
+    public const ETATS = ['declaree', 'reservee', 'validee', 'etendue', 'affectee', 'forcee', 'echue', 'reprise'];
 
     private const CLES = ['schema_version', 'event_id', 'event_type', 'occurred_at', 'subject_ref', 'payload'];
 

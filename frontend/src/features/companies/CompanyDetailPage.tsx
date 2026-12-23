@@ -251,7 +251,7 @@ export function CompanyDetailPage() {
         </div>
       </header>
 
-      <div className="grid gap-6 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* LEFT COLUMN (2/3) */}
         <div className="space-y-6 lg:col-span-2">
           <Card padding="md">
@@ -440,7 +440,7 @@ export function CompanyDetailPage() {
 
 function Item({ label, children, wide }: { label: string; children: React.ReactNode; wide?: boolean }) {
   return (
-    <div className={wide ? 'col-span-2' : ''}>
+    <div className={`min-w-0 break-words ${wide ? 'col-span-2' : ''}`}>
       <dt className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
         {label}
       </dt>

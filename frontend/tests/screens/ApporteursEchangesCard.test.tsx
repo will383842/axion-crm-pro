@@ -14,11 +14,13 @@ const API = '/companies/42/historique-apporteurs';
 const TITRE = 'Historique des apporteurs';
 const OWNER = getJson('/auth/me', { roles: ['owner'] });
 
+const INCONNUE = 'site:apporteur:00000000-0000-4000-8000-00000000000b';
+
 const PERIODES = {
   data: [
-    { etat: 'declaree', du: '2026-12-01T09:00:00Z', au: '2026-12-09T23:30:00Z', siret: null, apporteur: { id: 'ap-1', nom: 'Apporteur REF-FICTIVE-1' } },
-    { etat: 'reservee', du: '2026-12-09T23:30:00Z', au: null, siret: '12345678200010', apporteur: { id: null, nom: 'apporteur inconnu' } },
-    { etat: 'echue', du: '2026-12-12T09:00:00Z', au: null, siret: null, apporteur: { id: 'ap-1', nom: 'Apporteur REF-FICTIVE-1' } },
+    { etat: 'declaree', du: '2026-12-01T09:00:00Z', au: '2026-12-09T23:30:00Z', siret: null, apporteur: { id: 'ap-1', nom: 'Apporteur REF-FICTIVE-1', reference: 'REF-FICTIVE-1' } },
+    { etat: 'reservee', du: '2026-12-09T23:30:00Z', au: null, siret: '12345678200010', apporteur: { id: null, nom: 'apporteur inconnu', reference: INCONNUE } },
+    { etat: 'echue', du: '2026-12-12T09:00:00Z', au: null, siret: null, apporteur: { id: 'ap-1', nom: 'Apporteur REF-FICTIVE-1', reference: 'REF-FICTIVE-1' } },
   ],
 };
 
@@ -53,6 +55,27 @@ describe('ApporteursEchangesCard', () => {
       // Un état final n'est pas « en cours » : une date seule.
       expect.stringMatching(/Échue.*Le 12 décembre 2026/),
     ]);
+  });
+
+  it.each([
+    ['site:apporteur:<uuid>', INCONNUE],
+    ['texte libre', 'ref-fixture-0001'],
+    ['UUID nu', '00000000-0000-4000-8000-00000000000b'],
+  ])('apporteur inconnu, référence « %s » : lisible en entier, sans lien ni erreur', async (_forme, reference) => {
+    const ligne = { ...PERIODES.data[1], apporteur: { id: null, nom: 'apporteur inconnu', reference } };
+    await monter([OWNER, getJson(API, { data: [ligne] })]);
+
+    expect(await screen.findByText('apporteur inconnu')).toBeVisible();
+    expect(screen.getByText(reference)).toBeVisible();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('apporteur connu : la référence est déjà dans le nom, elle n’est pas répétée', async () => {
+    await monter([OWNER, getJson(API, { data: [PERIODES.data[0]] })]);
+
+    expect(await screen.findByRole('link', { name: 'Apporteur REF-FICTIVE-1' })).toBeVisible();
+    expect(screen.queryByText('REF-FICTIVE-1')).not.toBeInTheDocument();
   });
 
   it('clavier : la fiche de l’apporteur connu s’ouvre avec Entrée ; un inconnu n’a pas de lien', async () => {

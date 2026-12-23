@@ -26,7 +26,8 @@ use Throwable;
  *    envoyé) pour (empreinte, portée), rien de plus n'est écrit ;
  *  - le payload reste LOCAL et n'a jamais d'adresse : motif et canal seulement, plus `subject_ref` pour le réseau ;
  *  - portée `reseau` (V2-26) : un événement par apporteur connu de l'adresse ({@see ApporteursConnus}), et le changement
- *    d'abonnement `newsletter_reseau` avec lui (V2-30). Référence inconnue : l'opposition est mise en file quand même,
+ *    d'abonnement `newsletter_reseau` avec lui (V2-30), une fois par opposition : l'apporteur a pu se réinscrire avec une autre
+ *    adresse, une lettre fermée pour la première ne vaut pas pour la seconde. Référence inconnue : l'opposition est mise en file quand même,
  *    l'émission attend la référence ({@see self::completerReseau()}) ;
  *  - une opposition GÉNÉRALE vaut aussi pour le réseau ({@see self::etendreAuReseau()}). C'est le GESTE en cours qui le dit, jamais
  *    la première ligne `opt_out` : elle peut venir d'une prospection, d'une campagne ou du site, et `opt_out` ne la double pas.
@@ -185,7 +186,7 @@ final class OppositionSortante
         $refs = $portee === 'reseau' ? ApporteursConnus::references($empreinte) : [];
         $etats = array_merge(
             array_map(static fn (?string $ref): string => self::etatConsentement($empreinte, $portee, $ref), $refs ?: [null]),
-            array_map(self::etatLettre(...), $refs),
+            array_map(static fn (string $ref): string => self::etatLettre($empreinte, $ref), $refs),
         );
 
         return array_values(array_intersect(['a_emettre', 'abandonne', 'refuse'], $etats))[0] ?? 'fini';
@@ -197,9 +198,11 @@ final class OppositionSortante
             ->when($ref !== null, fn ($q) => $q->whereRaw("payload ->> 'subject_ref' = ?", [$ref]))->get(['status', 'last_error']));
     }
 
-    private static function etatLettre(string $ref): string
+    /** Lettre fermée POUR cette opposition : celle d'une autre adresse du même apporteur ne compte pas. */
+    private static function etatLettre(string $empreinte, string $ref): string
     {
-        return self::etat(DB::table('crm_outbound_events')->where('event_type', ReseauApporteurOutbound::EVENT_TYPE)->where('person_key', $ref)->whereRaw("payload ->> 'newsletter_reseau' = 'false'")->get(['status', 'last_error']));
+        return self::etat(DB::table('crm_outbound_events')->where('event_type', ReseauApporteurOutbound::EVENT_TYPE)->where('person_key', $ref)->whereRaw("payload ->> 'newsletter_reseau' = 'false'")
+            ->whereRaw('payload ->> ? = ?', [ReseauApporteurOutbound::cleOpposition($empreinte), 'true'])->get(['status', 'last_error']));
     }
 
     /** @param  Collection<int, stdClass>  $evenements */
@@ -229,8 +232,8 @@ final class OppositionSortante
                 $premier ??= $id;
             }
             // Chacun son état : l'un a pu partir et l'autre être abandonné.
-            if ($ref !== null && in_array(self::etatLettre($ref), $aEmettre, true)) {
-                $id = (new ReseauApporteurOutbound(new ConsentOutboundRecorder))->abonnementLettreChange((string) ReseauApporteurOutbound::uuidDe($ref), false);
+            if ($ref !== null && in_array(self::etatLettre($empreinte, $ref), $aEmettre, true)) {
+                $id = (new ReseauApporteurOutbound(new ConsentOutboundRecorder))->abonnementLettreChange((string) ReseauApporteurOutbound::uuidDe($ref), false, $empreinte);
                 $premier ??= $id;
             }
         }

@@ -68,6 +68,15 @@ return [
     'desinscription_prefixe' => (string) (env('ENVOI_DESINSCRIPTION_PREFIXE') ?: 'desinscription'),
     // Adresse de contact générique affichée sur la page de refus d'un lien expiré (facultative).
     'contact_desinscription' => (string) env('ENVOI_CONTACT_DESINSCRIPTION', ''),
+    // ENV-L5B — contrôle des liens du message final. « avertir » (défaut) journalise seulement ; toute autre valeur BLOQUE.
+    'liens' => [
+        'mode' => (string) env('ENVOI_CONTROLE_LIENS', 'avertir'),
+        'site_principal' => (string) (env('ENVOI_LIENS_SITE_PRINCIPAL') ?: 'axion-ia.com'),
+        'hotes_listes' => array_values(array_filter(array_map('trim', explode(',', (string) env('ENVOI_LIENS_HOTES_LISTES', ''))))),
+        'domaines_clients' => array_values(array_filter(array_map('trim', explode(',', (string) env('ENVOI_LIENS_DOMAINES_CLIENTS', ''))))),
+    ],
+    // Identifiants (UUID) des opérateurs plateforme, seuls à pouvoir forcer. Vide = personne.
+    'operateurs_plateforme' => array_values(array_filter(array_map('trim', explode(',', (string) env('ENVOI_OPERATEURS_PLATEFORME', ''))))),
     // K1 — serveur d'envoi (ADR K0 D3/D7). TOUT vient de l'environnement ; jamais de fichier ni de secret dans le
     // dépôt. L'adresse n'est PAS lue en base. Appels réels bloqués tant que `reel_actif` est faux.
     // Interrupteur PROPRE à K1 (faux par défaut), en plus de `reel_actif` : les deux doivent être vrais.

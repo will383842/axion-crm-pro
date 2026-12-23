@@ -15,6 +15,7 @@ use App\Envoi\Exceptions\InjectionIncertaine;
 use App\Envoi\Exceptions\RefusDefinitifServeur;
 use App\Envoi\Gardes\DemandeEnvoi;
 use App\Envoi\Gardes\EnvoiAutorise;
+use App\Envoi\Liens\GardeLiens;
 use App\Envoi\Message\ComposeurMessage;
 use App\Envoi\Message\LecteurVariables;
 use App\Envoi\Message\LecteurVariablesDb;
@@ -444,6 +445,8 @@ final class Sequenceur
             $references,
             $variables,
         ));
+        // ENV-L5B : sur le message FINAL, à chaque départ. Refus = transaction défaite, inscription reportée, jamais écartée.
+        (new GardeLiens)->exiger($ws, $ins, $rang, $brut, $this->expedition->domaine, $variables);
 
         return [
             'ins' => $ins, 'rang' => $rang, 'version' => $version, 'messageId' => $messageId, 'references' => $references, 'fenetre' => $fenetre,

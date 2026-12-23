@@ -62,6 +62,10 @@ return [
         'app' => (string) env('ENVOI_DESINSCRIPTION_URL_APP', ''),
         'api' => (string) env('ENVOI_DESINSCRIPTION_URL_API', ''),
     ],
+    // ENV-L1-DESINSC — lien sur `<préfixe>.<domaine d'envoi>` (domaines de `envoi_domaines` seulement). Faux par défaut : lien
+    // inchangé, aucun contrôle d'hôte. À allumer APRÈS les CNAME et le TLS. Ne plus changer le préfixe ensuite (liens envoyés).
+    'desinscription_par_domaine' => filter_var(env('ENVOI_DESINSCRIPTION_PAR_DOMAINE', false), FILTER_VALIDATE_BOOLEAN) === true,
+    'desinscription_prefixe' => (string) (env('ENVOI_DESINSCRIPTION_PREFIXE') ?: 'desinscription'),
     // Adresse de contact générique affichée sur la page de refus d'un lien expiré (facultative).
     'contact_desinscription' => (string) env('ENVOI_CONTACT_DESINSCRIPTION', ''),
     // K1 — serveur d'envoi (ADR K0 D3/D7). TOUT vient de l'environnement ; jamais de fichier ni de secret dans le

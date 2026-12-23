@@ -10,8 +10,9 @@ name: Deploy direct SSH Hetzner
 # `php artisan migrate --force || true` laissait un déploiement VERT alors que
 # la migration avait échoué (piège consigné en mémoire).
 # MAINTENANT :
-#   1. le job `ci` (workflow réutilisable `ci.yml`) doit être VERT — `needs`
-#      + `if: needs.ci.result == 'success'` sur le job `deploy` ;
+#   1. la porte `ci` doit être VERTE — `needs: [ci]` + `needs.ci.result == 'success'`
+#      sur `deploy`. Elle exige `ci.yml` vert (job `ci-complete`) OU la preuve que
+#      cette CI complète a déjà réussi sur le MÊME arbre git (job `decision`) ;
 #   2. le serveur est remis EXACTEMENT sur le SHA qui a passé la CI (plus de
 #      `reset --hard origin/main` non déterministe), et le SHA servi est vérifié ;
 #   3. `migrate --force` est BLOQUANT : migration en échec = déploiement en échec ;
@@ -60,6 +61,89 @@ concurrency:
 
 jobs:
   # ---------------------------------------------------------------------------
+  # DÉCISION (lot E1) — la CI complète a-t-elle DÉJÀ réussi sur ce même arbre git ?
+  # « oui » seulement si tout est prouvé : poussée sur main, PR fusionnée de ce
+  # dépôt, dernier run `ci.yml` de sa tête vert, artefact `ci-complete-<arbre>`
+  # non expiré (publié par `preuve-ci-complete`, donc jamais en brouillon ni avec
+  # des tests workers allégés). Tout le reste (erreur, doute, absence) = CI complète.
+  # Retour arrière SANS code : variable de dépôt CI_REUTILISATION_DESACTIVEE=true.
+  # Aucun secret, lecture seule. Garde : backend/tests/Feature/Infra/CiReutilisationTest.php
+  # ---------------------------------------------------------------------------
+  decision:
+    name: Décision — CI déjà prouvée sur cet arbre ?
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      reutilisable: ${{ steps.decider.outputs.reutilisable }}
+    steps:
+      - id: decider
+        name: Décider (« non » dans le doute)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPOT: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          EVENEMENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DESACTIVEE: ${{ vars.CI_REUTILISATION_DESACTIVEE }}
+          ATTENTE: '10'
+        run: |
+          set -uo pipefail
+          finir() { # finir <oui|non> <motif>
+            echo "reutilisable=$1" >> "$GITHUB_OUTPUT"
+            echo "CI réutilisable : $1 — $2" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+          api() { timeout 20 gh api "$@" 2>/dev/null; }
+          sha_valide() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
+
+          case "${DESACTIVEE}" in ''|false) ;; *) finir non "désactivée par la variable de dépôt" ;; esac
+          if [ "$EVENEMENT" != "push" ] || [ "$REF" != "refs/heads/main" ]; then
+            finir non "pas une poussée sur main"
+          fi
+          arbre="$(api "repos/$DEPOT/git/commits/$SHA" | jq -r '.tree.sha')" || finir non "arbre illisible"
+          sha_valide "$arbre" || finir non "arbre illisible"
+
+          # La PR dont la fusion a produit CE commit (l'API peut avoir quelques secondes de retard),
+          # puis le DERNIER run ci.yml de sa tête, attendu s'il se termine (2 min au plus).
+          tete=""; run=""; motif="aucune PR fusionnée de ce dépôt pour ce commit"
+          for essai in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            if [ -z "$tete" ]; then
+              tete="$(api "repos/$DEPOT/commits/$SHA/pulls" | jq -r --arg sha "$SHA" --arg depot "$DEPOT" \
+                '[.[] | select(.merged_at != null and .merge_commit_sha == $sha and .base.ref == "main" and .head.repo.full_name == $depot)]
+                 | if length == 1 then .[0].head.sha else "" end')" || tete=""
+              sha_valide "$tete" || tete=""
+            fi
+            if [ -n "$tete" ]; then
+              dernier="$(api "repos/$DEPOT/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$tete&per_page=100" \
+                | jq -c '.workflow_runs | max_by(.run_number) // empty')" || finir non "runs illisibles"
+              [ -n "$dernier" ] || finir non "aucun run ci.yml pour la tête de la PR"
+              if [ "$(jq -r '.status' <<< "$dernier")" = "completed" ]; then
+                run="$(jq -r --arg tete "$tete" --arg depot "$DEPOT" \
+                  'select(.path == ".github/workflows/ci.yml" and .event == "pull_request" and .conclusion == "success"
+                     and .head_sha == $tete and .repository.full_name == $depot and .head_repository.full_name == $depot) | .id' <<< "$dernier")"
+                [[ "$run" =~ ^[0-9]+$ ]] || finir non "dernier run ci.yml de la PR non conforme ou non vert"
+                break
+              fi
+              motif="run ci.yml de la PR encore en cours"
+            elif [ "$essai" -ge 3 ]; then
+              break
+            fi
+            sleep "$ATTENTE"
+          done
+          [ -n "$run" ] || finir non "$motif"
+
+          # La preuve : l'artefact de CE run, au nom de l'arbre EXACT de main.
+          nom="ci-complete-$arbre"
+          valides="$(api "repos/$DEPOT/actions/runs/$run/artifacts?name=$nom&per_page=100" \
+            | jq -r --arg nom "$nom" '[.artifacts[] | select(.name == $nom and .expired == false)] | length')" || finir non "artefacts illisibles"
+          [ "$valides" = "1" ] || finir non "pas de preuve valide pour l'arbre $arbre (run $run)"
+          finir oui "arbre $arbre, CI complète verte du run $run"
+
+  # ---------------------------------------------------------------------------
   # GATE — la CI complète (Pest + PHPStan + Pint + front + workers) doit passer
   # AVANT toute action sur la production. `needs` ne fonctionnant qu'à
   # l'intérieur d'un même workflow, ci.yml est appelé ici comme workflow
@@ -76,8 +160,11 @@ jobs:
   # ⚠️ Ce job-ci N'A PAS de `timeout-minutes` et NE PEUT PAS en avoir : GitHub
   # refuse la cle sur un job qui appelle un workflow reutilisable (`uses:`).
   # Les bornes des six jobs de `ci.yml` s'appliquent a sa place.
-  ci:
+  # Sautée UNIQUEMENT si `decision` a réussi ET répondu « oui ».
+  ci-complete:
     name: CI (gate bloquant)
+    needs: [decision]
+    if: ${{ !cancelled() && (needs.decision.result != 'success' || needs.decision.outputs.reutilisable != 'oui') }}
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
@@ -86,53 +173,47 @@ jobs:
       pull-requests: read
     secrets: inherit
 
+  # LA PORTE — tourne toujours et ÉCHOUE sauf dans deux cas : CI jouée et verte, ou
+  # CI sautée PARCE QUE la réutilisation est prouvée. Un simple « skipped » est refusé.
+  ci:
+    name: Porte — CI verte ou réutilisation prouvée
+    needs: [decision, ci-complete]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Vérifier la porte (BLOQUANT)
+        env:
+          RESULTAT_CI: ${{ needs.ci-complete.result }}
+          RESULTAT_DECISION: ${{ needs.decision.result }}
+          REUTILISABLE: ${{ needs.decision.outputs.reutilisable }}
+        run: |
+          set -uo pipefail
+          echo "ci-complete=${RESULTAT_CI} decision=${RESULTAT_DECISION} reutilisable=${REUTILISABLE}"
+          if [ "$RESULTAT_CI" = "success" ]; then
+            echo "CI complète verte."; exit 0
+          fi
+          if [ "$RESULTAT_CI" = "skipped" ] && [ "$RESULTAT_DECISION" = "success" ] && [ "$REUTILISABLE" = "oui" ]; then
+            echo "CI déjà verte sur cet arbre : réutilisée."; exit 0
+          fi
+          echo "::error::Ni CI verte, ni réutilisation prouvée : aucun déploiement."
+          exit 1
+
   deploy:
     name: SSH Hetzner + pull + migrate + restart
     timeout-minutes: 60  # F38-008 (SSH + pull + migrate + redemarrage + sante)
     needs: [ci]
-    if: ${{ needs.ci.result == 'success' }}
+    # `!cancelled()` : sans fonction d'état, GitHub ajoute un `success()` implicite qui
+    # remonte TOUTE la chaîne et sauterait ce job quand `ci-complete` est sautée.
+    if: ${{ !cancelled() && needs.ci.result == 'success' }}
     runs-on: ubuntu-24.04
-    # Permissions du job (lecture seule) : `contents: read` pour le dépôt, `actions: read`
-    # pour la mesure E1 (lecture des artefacts). Aucune écriture.
     permissions:
       contents: read
-      actions: read
     environment:
       name: production-direct-ssh
       url: https://app.axion-crm-pro.com
     steps:
-      # Lot E1 « CI allégée » — OBSERVATION SEULE : n'influence ni `needs: [ci]`
-      # ni `if`, ne bloque jamais (continue-on-error), ne lit aucun secret.
-      # Retour arrière : retirer cette étape et le bloc `permissions` ci-dessus.
-      - name: Mesure E1 — la CI réutilisable pour cet arbre ? (observation)
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.sha }}
-        run: |
-          set -u
-          reponse="non"
-          detail="aucun artefact trouvé"
-          arbre="$(gh api "repos/${GITHUB_REPOSITORY}/git/commits/${SHA}" --jq '.tree.sha' 2>/dev/null || true)"
-          if [ -n "${arbre}" ]; then
-            detail="arbre ${arbre} : aucun artefact trouvé"
-            lignes="$(gh api -X GET "repos/${GITHUB_REPOSITORY}/actions/artifacts" -f name="ci-arbre-${arbre}" -f per_page=30 \
-              --jq '.artifacts[] | select(.expired == false) | .workflow_run.id' 2>/dev/null || true)"
-            for run_id in ${lignes}; do
-              ok="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}" --jq \
-                'select(.path == ".github/workflows/ci.yml" and .event == "pull_request" and .conclusion == "success" and .head_repository.full_name == "'"${GITHUB_REPOSITORY}"'") | .id' 2>/dev/null || true)"
-              if [ -n "${ok}" ]; then
-                reponse="oui"; detail="arbre ${arbre} : run ci.yml vert n°${ok}"; break
-              fi
-              detail="arbre ${arbre} : artefact trouvé mais run non conforme"
-            done
-          fi
-          echo "Mesure E1 : la CI aurait pu être réutilisée : ${reponse} (${detail})"
-          {
-            echo "### Mesure E1 (observation, rien n'est décidé ici)"
-            echo "la CI aurait pu être réutilisée : ${reponse} — ${detail}"
-          } >> "$GITHUB_STEP_SUMMARY"
-
       - name: Validate secrets present
         run: |
           set -e

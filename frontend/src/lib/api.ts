@@ -54,6 +54,11 @@ api.interceptors.response.use(
   async (error: unknown) => {
     const erreur = isAxiosError(error) ? (error as AxiosError<ReponseErreurApi>) : null;
     const status = erreur?.response?.status;
+    // Traduit ICI, une fois : plusieurs écrans affichent `message` tel quel.
+    const corps = erreur?.response?.data;
+    if (status === 403 && corps?.message !== undefined && REFUS_EN_ANGLAIS.has(corps.message)) {
+      corps.message = MESSAGE_REFUS;
+    }
     const code = erreur?.response?.data?.error;
 
     // Les refus de droits du serveur arrivent en anglais et les écrans affichent son message tel quel.
@@ -231,6 +236,10 @@ export const MESSAGES_DES_CODES: Readonly<Record<string, string>> = {
     'Les étiquettes automatiques ou proposées par l’IA ne se suppriment pas : elles reviendraient seules.',
   requete_trop_longue: 'La recherche prend trop de temps. Affinez les filtres.',
 };
+
+/** Les deux refus 403 que le serveur écrit en anglais (Spatie et les politiques Laravel). */
+const REFUS_EN_ANGLAIS = new Set(['User does not have the right permissions.', 'This action is unauthorized.']);
+export const MESSAGE_REFUS = 'Vous n’avez pas les droits pour cette action.';
 
 export function messageApiLisible(err: unknown): string | null {
   if (typeof err !== 'object' || err === null) return null;

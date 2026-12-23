@@ -28,6 +28,8 @@ final class RefusSequenceur
         EnvoiAutorise::IP_LISTE_NOIRE,
         EnvoiAutorise::DOMAINE_TROP_JEUNE,
         EnvoiAutorise::DOMAINE_INCONNU,
+        EnvoiAutorise::DOMAINE_AUTRE_FLUX, // V2-36d : réglage de l'espace, jamais un fait lié à la personne
+        EnvoiAutorise::FLUX_INCONNU,
         EnvoiAutorise::ENTITE_ABSENTE,
         EnvoiAutorise::SEGMENT_FERME,
     ];

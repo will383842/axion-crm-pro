@@ -84,6 +84,14 @@ enum MotifLien: string
         };
     }
 
+    /** Hôte cité par un texte noté ; null s'il n'en cite pas (ou s'il cite le nom d'une variable). */
+    public static function hoteDe(string $texte): ?string
+    {
+        $motif = self::depuis($texte);
+
+        return $motif !== null && $motif !== self::Variable && preg_match('/« (\S+) »/u', $texte, $m) === 1 ? $m[1] : null;
+    }
+
     /** L'opérateur peut-il autoriser ce motif (niveau 2) ? Le site principal reste refusé même autorisé. */
     public function autorisable(): bool
     {

@@ -144,7 +144,7 @@ final class LectureLiens
         $motifs = [];
         foreach ($textes as $texte) {
             $motif = MotifLien::depuis($texte);
-            $hote = $motif !== null && $motif !== MotifLien::Variable && preg_match('/« (\S+) »/u', $texte, $m) === 1 ? $m[1] : null;
+            $hote = MotifLien::hoteDe($texte);
             $code = $motif === null ? self::AUTRE : $motif->value;
             $motifs[$code . '|' . $hote] = ['code' => $code, 'hote' => $hote];
         }

@@ -58,6 +58,40 @@ Variables de l'envoi (toutes posées dans le `.env` du serveur du CRM, jamais da
   `curl -s http://127.0.0.1:8000/api/check-liveness/` répond.
 - Retour arrière : arrêter le service sur le serveur ; `ENVOI_SERVEUR_URLS` reste vide.
 
+## J-21 — ordre de mise en service : la passerelle AVANT le CRM
+
+Toujours dans cet ordre, et de même à chaque mise à jour qui touche les deux. `ENVOI_REEL_ACTIF` reste `false` des deux côtés.
+
+1. **Serveur d'envoi** : `/etc/axion-envoi/sources.json`, puis `limites.json`, puis le code de la passerelle.
+2. **Contrôle** : `/v1/sante` répond depuis le serveur du CRM. Avec les garde-fous, `limites_version` doit y figurer ; absent = fichier manquant ou refusé.
+3. **CRM** ensuite.
+
+Pourquoi : dans l'ordre inverse, le CRM parlerait à un serveur sans garde-fou.
+**Aucun envoi entre les étapes 1 et 3** : un CRM pas encore à jour ne reconnaît pas un refus comme `lien_interdit`. Il le compte comme un échec, et arrête le contact au dixième, au lieu d'attendre.
+Si l'envoi réel tourne déjà : `php artisan envoi:tout-arreter <ID_ESPACE>` avant l'étape 1, `php artisan envoi:reprendre <ID_ESPACE>` après l'étape 3.
+Retour arrière : « Tout arrêter », puis le CRM d'abord, la passerelle ensuite.
+
+### Liste `hotes_liens` (fichier `limites.json`)
+
+**Arrive avec le lot ENV-L1B (PR #1013, reprise dans le lot D #1058).** Tant qu'il n'est pas déployé, ce fichier n'est lu par personne.
+
+- Fichier `/etc/axion-envoi/passerelle/limites.json`, à écrire d'après `infra/serveur-envoi/passerelle/limites.example.json` : `root:root`, `0644`, lecture seule pour la passerelle. Le CRM ne peut pas l'écrire.
+- Clés toutes obligatoires, aucune autre admise : `version`, `domaines_from`, `hotes_liens`, `domaines_interdits`, `domaines_suspendus`, `plafonds` (`jour`, `heure`, `domaine_jour`, `global_jour`), `debit_minute`.
+- `hotes_liens` : noms d'hôtes seuls, en minuscules, sans `https://`. Y mettre l'hôte de **désinscription** de chaque domaine d'envoi, les hôtes du **pied de message**, et tout hôte autorisé à l'écran « Liens » d'une campagne : une autorisation du CRM est sans effet si l'hôte manque ici.
+- Hôte absent de la liste : refus 422 `lien_interdit`. Fichier absent, invalide ou modifiable par d'autres : refus 503 `limites_indisponibles`. Dans les deux cas rien ne part, et les messages attendent.
+- Après un plafond atteint : relever le plafond, puis `php bin/lever-pause-abus.php <ID_ESPACE>` dans le dossier de la passerelle. La reprise du CRM ne lève pas cette pause.
+
+## J-21 — retours du serveur (log hook)
+
+Sans lui, aucun rebond ne remonte au CRM. **Éteint par défaut.** Procédure complète : `infra/serveur-envoi/loghook/INSTALLATION.md`.
+
+- **Règle d'accès** : `loghook.php` est servi sur `127.0.0.1` seulement, par un bloc nginx à part (`listen 127.0.0.1:8081`), jamais sur le 443. Le code refuse aussi toute autre adresse, et tout appel sans le bon secret.
+- **Règles de classement** : `loghook/rebonds/*.toml`. La première qui correspond gagne ; `defaut_bounce` et `defaut_transitoire` sont obligatoires.
+- **Correspondance des espaces (`carte_espaces`)** : ce n'est pas une table de la base, mais un fichier JSON du serveur d'envoi, `{"étiquette":"<ID_ESPACE>"}`, dont le **chemin** est donné par `AXION_LOGHOOK_CARTE` dans `/etc/axion-loghook/relais.env`. Inutile pour les messages venus de la passerelle : l'étiquette y est déjà l'identifiant de l'espace (`kumomta/etiquettes.lua`). À remplir seulement si une étiquette n'est pas un identifiant ; sinon le retour est mis de côté (`sans_espace`), sans être perdu, et rejoué une fois le fichier corrigé et le relais redémarré.
+- Commande : `./installer.sh --oui --avec-loghook`, à garder à **chaque** relance (sans ce drapeau, le hook s'éteint).
+- Contrôle : sur le serveur d'envoi, `curl -fsS http://127.0.0.1:2580/sante` répond sans erreur.
+- Retour arrière : `./installer.sh --oui` ; le relais vide sa file.
+
 ## J-21 — DNS publiés
 - Geste : publier SPF, DKIM, DMARC, PTR et HELO (lignes 5 et 6 du tableau) ; poser `ENVOI_DNS_DOMAINES`
   (`{"<DOMAINE_ENVOI_1>":{"selecteur":"<SELECTEUR_DKIM>","helo":"<HELO_1>","ip":"<IP_ENVOI_1>"}}`).
@@ -209,6 +243,13 @@ Une ligne par IP, à part : `<IP_ENVOI_1>`, `<IP_ENVOI_2>`, `<IP_ENVOI_3>` — i
 ## Contrôle des liens (ENV-L5B)
 
 - `ENVOI_CONTROLE_LIENS` : `avertir` (défaut, journalise) ou `bloquer`. Dès que `ENVOI_REEL_ACTIF` est vrai, le blocage s'impose, quelle que soit cette valeur.
+- **Passer `ENVOI_CONTROLE_LIENS` à `bloquer`**, avant J-1, pour voir les refus pendant l'essai et non au premier vrai départ :
+  1. en `avertir`, corriger d'abord ce que le journal signale (`envoi.liens_signales`, `envoi.liens_injoignables`, `envoi.liens_a_verifier`) ;
+  2. poser `ENVOI_CONTROLE_LIENS=bloquer` dans le `.env` du CRM, puis `php artisan config:clear && php artisan queue:restart` ;
+  3. contrôle : l'onglet « Liens » d'une campagne n'affiche plus la mention du mode « avertir ». Toute valeur autre que `avertir` bloque, même mal écrite.
+  Retour arrière : remettre `avertir` ; sans effet dès que `ENVOI_REEL_ACTIF` est vrai.
+- Hôte injoignable : une alerte quand la sonde le constate, puis une par campagne qui l'attend (jamais une à chaque essai).
+- « Autoriser ces liens » est refusé tant qu'un des hôtes est suspendu, injoignable ou sans contrôle récent : attendre, puis recommencer.
 - `ENVOI_LIENS_SITE_PRINCIPAL`, `ENVOI_LIENS_HOTES_LISTES` (hôtes signalés), `ENVOI_LIENS_DOMAINES_CLIENTS` (domaines réservés aux clients).
 - `ENVOI_OPERATEURS_PLATEFORME` : identifiants des opérateurs autorisés à forcer (vide = personne).
 - `ENVOI_LIENS_SURVEILLANCE_ACTIVE` (faux) : DBL et SURBL toutes les 15 minutes, site principal compris. Hôte listé = messages qui le portent suspendus, alerte, reprise manuelle par un opérateur. Exige un résolveur DNS LOCAL (ni le relais DNS de Docker, ni un résolveur public) : sinon tout est « douteux » et les messages avec lien attendent. À allumer au moins une heure avant le premier départ, puis vérifier `envoi:liens:listes` (code 0). Un passage en échec donne une alerte critique (une par heure au plus) ; si plus aucun contrôle favorable n'arrive, le séquenceur alerte aussi quand des messages attendent.

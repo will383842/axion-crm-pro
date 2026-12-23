@@ -16,7 +16,9 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use Symfony\Component\Yaml\Yaml;
 use Tests\Support\ConfirmationForteAccordee;
+use Tests\Support\ContratOpenApiEnvoi;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class)->group('envoi');
@@ -214,4 +216,41 @@ test('ENV-L5B porte : « clients » exige un domaine d\'envoi réservé, la fich
     expect(flPorte($this, 'https://principal.example.test', [], $entreprise))->not->toBe([]);
     config(['envoi.liens.domaines_clients' => [FL_DOMAINE]]);
     expect(flPorte($this, 'https://principal.example.test', [], $entreprise))->toBe([]);
+});
+
+test('ENV-L5B suites : autoriser un hôte suspendu, injoignable ou pas encore contrôlé => 409 en clair, rien d\'écrit ; permis une fois l\'hôte en règle', function (string $code, array $etat, string $phrase) {
+    config(['envoi.liens.surveillance_active' => $code === 'controle_en_attente', 'envoi.liens.sonde_active' => $code === 'lien_injoignable']);
+    if ($etat !== []) {
+        DB::table('envoi_liens_hotes')->insert($etat + ['workspace_id' => $this->ws, 'hote' => FL_DOMAINE]);
+    }
+    $r = flForcer($this, ['hotes' => ['partenaire.example.test', strtoupper(FL_DOMAINE)]])->assertStatus(409)->assertJsonPath('error', $code);
+    expect($r->json('message'))->toContain(FL_DOMAINE)->toContain($phrase)
+        ->and(ContratOpenApiEnvoi::ecarts('commun.yaml', 'Erreur', $r->json()))->toBe([])
+        ->and(Yaml::parseFile(base_path('openapi/envoi/campagnes.yaml'))['paths']['/envoi/campagnes/{id}/forcer-liens']['post']['responses'])->toHaveKey('409')
+        ->and(DB::table('envoi_liens_forcages')->count())->toBe(0)
+        ->and(DB::table('business_events')->where('action', 'envoi.liens.force')->count())->toBe(0);
+
+    $bon = ['suspendu_le' => null, 'non_liste_le' => now(), 'sonde_statut' => 'joignable', 'joignable_le' => now(), 'sonde_controle_le' => now()];
+    foreach ([FL_DOMAINE, 'partenaire.example.test'] as $hote) {
+        DB::table('envoi_liens_hotes')->updateOrInsert(['workspace_id' => $this->ws, 'hote' => $hote], $bon);
+    }
+    flForcer($this, ['hotes' => ['partenaire.example.test', FL_DOMAINE]])->assertCreated();
+})->with([
+    'suspendu' => ['hote_suspendu', ['suspendu_le' => '2026-11-15 10:00:00+00'], 'liste noire'],
+    'injoignable' => ['lien_injoignable', ['sonde_statut' => 'injoignable'], 'ne répond pas'],
+    'jamais contrôlé' => ['controle_en_attente', [], 'contrôle'],
+    'contrôle trop ancien' => ['controle_en_attente', ['non_liste_le' => '2026-01-01 10:00:00+00'], 'contrôle'],
+]);
+
+test('ENV-L5B suites : le domaine parent suspendu bloque aussi, un autre espace non, et aucun code n\'est demandé pour rien', function () {
+    $sansCode = fn () => $this->actingAs($this->user)->withSession(['2fa_passed_at' => now()->toIso8601String()])->postJson(
+        "/api/v1/envoi/campagnes/{$this->campagne}/forcer-liens",
+        ['motif' => 'Lien voulu par le responsable', 'hotes' => [FL_DOMAINE]],
+        ['Origin' => 'http://localhost'],
+    );
+    $autre = Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'fl-' . Str::random(8), 'name' => 'Autre espace', 'settings' => []])->id;
+    DB::table('envoi_liens_hotes')->insert(['workspace_id' => $autre, 'hote' => FL_DOMAINE, 'suspendu_le' => now()]);
+    $sansCode()->assertForbidden()->assertJsonPath('error', 'confirmation_requise');
+    DB::table('envoi_liens_hotes')->insert(['workspace_id' => $this->ws, 'hote' => 'example.test', 'suspendu_le' => now()]);
+    $sansCode()->assertStatus(409)->assertJsonPath('error', 'hote_suspendu');
 });

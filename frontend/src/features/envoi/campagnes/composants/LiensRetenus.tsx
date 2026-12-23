@@ -48,6 +48,16 @@ const PHRASE_REFUS: Record<Raison, (site: string) => string> = {
   controle_en_attente: () => 'Rien à corriger : les messages repartiront seuls dès que le site aura été contrôlé.',
 };
 
+/** Ce qui débloque le groupe. Quand le message a AUSSI un défaut à lui, l'attente du site ne suffit pas : ne pas la promettre. */
+function phraseRefus(g: Groupe, site: string): string {
+  const raison = g.raison_refus ?? 'motif_interdit';
+  if (raison !== 'lien_injoignable' && raison !== 'controle_en_attente') return PHRASE_REFUS[raison](site);
+  if (g.motifs.some((m) => m.code === 'site_principal')) return PHRASE_REFUS.site_principal(site);
+  if (!g.motifs.some((m) => m.code === 'hors_domaine' || m.code === 'premier_message')) return PHRASE_REFUS[raison](site);
+  const quand = raison === 'lien_injoignable' ? 'le site répondra' : 'le site aura été contrôlé';
+  return `Les messages ne repartiront pas seuls : quand ${quand}, il faudra encore autoriser ces liens.`;
+}
+
 /** L'étiquette du groupe : attendre n'est pas « non autorisable ». */
 function Etat({ groupe: g }: { groupe: Groupe }) {
   if (g.autorise) return <StatusPill tone="success">Autorisés</StatusPill>;
@@ -123,7 +133,7 @@ function CarteGroupe({ groupe: g, liens, onAutoriser }: { groupe: Groupe; liens:
         <p className="mt-3 text-sm text-slate-700">
           Sites concernés (hôtes) : <Sites hotes={g.hotes} />
         </p>
-        {!g.autorisable ? <p className="mt-2 text-sm text-rose-800">{PHRASE_REFUS[g.raison_refus ?? 'motif_interdit'](liens.site_principal)}</p> : null}
+        {!g.autorisable ? <p className="mt-2 text-sm text-rose-800">{phraseRefus(g, liens.site_principal)}</p> : null}
         {g.autorise ? <p className="mt-2 text-sm text-slate-700">Le contrôle est refait au prochain essai, une fois l’hôte autorisé sur le serveur d’envoi.</p> : null}
       </Card>
     </li>

@@ -117,6 +117,8 @@ final class Sequenceur
 
     private const ACTION_CONTENU_REFUSE = 'envoi.campagne.contenu_refuse';
 
+    private const ACTION_HOTE_INJOIGNABLE = 'envoi.campagne.hote_injoignable';
+
     public function __construct(
         private readonly ServeurEnvoi $serveur,
         private readonly LecteurFiche $fiches,
@@ -540,7 +542,8 @@ final class Sequenceur
     /**
      * ENV-L5B : le contenu, ou l'état d'un lien, retient le message. Ni compteur d'échecs ni compteur de reports, inscription toujours
      * active. UNE alerte par campagne et nature de refus (jamais par destinataire). Un hôte suspendu ou muet a déjà son alerte
-     * (`DepotHotesLiens`) ; une attente due à une surveillance qui ne contrôle plus alerte ICI, car la tâche en panne ne le peut pas.
+     * (`DepotHotesLiens`), mais elle a pu partir avant cette campagne : un hôte muet alerte donc aussi une fois par campagne. Une
+     * attente due à une surveillance qui ne contrôle plus alerte ICI, car la tâche en panne ne le peut pas.
      */
     private function reporterContenu(string $ws, string $inscriptionId, RefusContenu $e, DateTimeImmutable $maintenant): string
     {
@@ -561,6 +564,8 @@ final class Sequenceur
             }
             if (! $e->attente) {
                 $this->alerterContenuUneFois($ws, $inscriptionId, $e);
+            } else {
+                $this->alerterHotesMuetsUneFois($ws, $inscriptionId, $e);
             }
         } catch (Throwable $autre) {
             Log::error('envoi.sequenceur_refus_contenu_non_note', ['workspace_id' => $ws, 'inscription_id' => $inscriptionId, 'erreur' => $autre::class]);
@@ -571,7 +576,8 @@ final class Sequenceur
 
     /**
      * Le message attendait-il déjà un contrôle à l'essai précédent ? Un premier refus peut suivre l'allumage de la surveillance ; au
-     * suivant, elle a eu le temps de passer. Lu AVANT que le nouveau refus ne remplace l'ancien.
+     * suivant, elle a eu le temps de passer. Lu AVANT que le nouveau refus ne remplace l'ancien. Un envoi réussi depuis a résolu cette
+     * attente (`derniere_erreur` n'est jamais effacée) : elle ne compte plus.
      */
     private function attendaitDeja(string $ws, string $inscriptionId, DateTimeImmutable $maintenant): bool
     {
@@ -579,7 +585,9 @@ final class Sequenceur
 
         return $i?->derniere_erreur_le !== null
             && (str_contains((string) $i->derniere_erreur, MotifLien::ControleEnAttente->debut()) || str_contains((string) $i->derniere_erreur, MotifLien::LienInjoignable->debut()))
-            && new DateTimeImmutable((string) $i->derniere_erreur_le) <= $maintenant->modify('-' . self::REPORT_ATTENTE_LIEN_HEURES . ' hours');
+            && new DateTimeImmutable((string) $i->derniere_erreur_le) <= $maintenant->modify('-' . self::REPORT_ATTENTE_LIEN_HEURES . ' hours')
+            && ! DB::table('envoi_messages')->where('workspace_id', $ws)->where('inscription_id', $inscriptionId)->where('statut', 'envoye')
+                ->where('maj_le', '>', $i->derniere_erreur_le)->exists();
     }
 
     /**
@@ -589,21 +597,52 @@ final class Sequenceur
      */
     private function alerterContenuUneFois(string $ws, string $inscriptionId, RefusContenu $e): void
     {
+        $natures = array_values(array_unique(array_map(fn (string $m) => (string) preg_replace('/« .*? »/u', '« »', $m), $e->motifs)));
+        sort($natures);
+        $this->alerterCampagneUneFois(
+            $ws,
+            $inscriptionId,
+            self::ACTION_CONTENU_REFUSE,
+            implode("\n", $natures),
+            'envoi.campagne_contenu_refuse : le contenu bloque les départs, correction requise.',
+            ['motifs' => $e->motifs],
+        );
+    }
+
+    /** Une alerte par campagne et par hôte injoignable, jamais une à chaque essai. Les hôtes sont lus dans les motifs du refus. */
+    private function alerterHotesMuetsUneFois(string $ws, string $inscriptionId, RefusContenu $e): void
+    {
+        foreach ($e->motifs as $motif) {
+            $hote = MotifLien::depuis($motif) === MotifLien::LienInjoignable ? MotifLien::hoteDe($motif) : null;
+            if ($hote !== null) {
+                $this->alerterCampagneUneFois(
+                    $ws,
+                    $inscriptionId,
+                    self::ACTION_HOTE_INJOIGNABLE,
+                    $hote,
+                    'envoi.campagne_hote_injoignable : une campagne attend un hôte de lien qui ne répond pas ; ses messages repartiront quand il répondra.',
+                    ['hote' => $hote],
+                );
+            }
+        }
+    }
+
+    /** @param  array<string, mixed>  $detail  journalisé et joint à l'alerte */
+    private function alerterCampagneUneFois(string $ws, string $inscriptionId, string $action, string $memoire, string $message, array $detail): void
+    {
         $s = DB::table('envoi_inscriptions AS i')->join('envoi_sequences AS s', fn ($j) => $j->on('s.id', 'i.sequence_id')->on('s.workspace_id', 'i.workspace_id'))
             ->where('i.workspace_id', $ws)->where('i.id', $inscriptionId)->first(['s.id', 's.campagne_id']);
         if ($s === null) {
             return;
         }
         [$type, $id] = $s->campagne_id === null ? ['envoi_sequence', (string) $s->id] : ['envoi_campagne', (string) $s->campagne_id];
-        $natures = array_values(array_unique(array_map(fn (string $m) => (string) preg_replace('/« .*? »/u', '« »', $m), $e->motifs)));
-        sort($natures);
-        $repere = hash('sha256', implode("\n", $natures));
-        if (DB::table('business_events')->where('workspace_id', $ws)->where('resource_type', $type)->where('resource_id', $id)->where('action', self::ACTION_CONTENU_REFUSE)
+        $repere = hash('sha256', $memoire);
+        if (DB::table('business_events')->where('workspace_id', $ws)->where('resource_type', $type)->where('resource_id', $id)->where('action', $action)
             ->where('context->repere', $repere)->exists()) {
             return;
         }
-        Log::critical('envoi.campagne_contenu_refuse : le contenu bloque les départs, correction requise.', ['workspace_id' => $ws, $type => $id, 'motifs' => $e->motifs]);
-        AuditLogger::log(self::ACTION_CONTENU_REFUSE, ['workspace_id' => $ws, 'resource_type' => $type, 'resource_id' => $id, 'motifs' => $e->motifs, 'repere' => $repere]);
+        Log::critical($message, ['workspace_id' => $ws, $type => $id] + $detail);
+        AuditLogger::log($action, ['workspace_id' => $ws, 'resource_type' => $type, 'resource_id' => $id, 'repere' => $repere] + $detail);
     }
 
     /**

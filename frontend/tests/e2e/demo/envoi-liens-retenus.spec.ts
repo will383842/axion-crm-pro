@@ -40,6 +40,7 @@ test.describe('démo — liens retenus (ENV-L5B)', () => {
     const liste = page.getByRole('list', { name: 'Messages retenus à cause de leurs liens' });
     await expect(liste.getByText(/Départs suspendus/)).toBeVisible();
     await expect(liste.getByText(/repartiront seuls/)).toHaveCount(2);
+    await expect(liste.getByText(/ne repartiront pas seuls.*il faudra encore autoriser/)).toHaveCount(1);
     await expect(page.getByRole('button', { name: /^Autoriser/ })).toHaveCount(0);
     await controleAxe(page);
   });

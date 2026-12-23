@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\Api;
 
 use App\Envoi\Liens\ControleurLiens;
+use App\Envoi\Liens\DepotHotesLiens;
 use App\Envoi\Liens\GardeLiens;
 use App\Envoi\Liens\LectureLiens;
+use App\Envoi\Liens\MotifLien;
 use App\Models\User;
 use App\Services\Auth\ConfirmationForte;
 use App\Support\AuditLogger;
@@ -64,13 +66,14 @@ class EnvoiForcageLiensController extends ApiController
         if ($campagne === null) {
             return $this->refus('introuvable', 'Campagne introuvable.', 404);
         }
-        $refus = $confirmation->exiger($request, $user, 'envoi.confirmation', ['droit' => 'envoi.forcer']);
+        $hotes = array_values(array_unique(array_map(fn (string $h) => strtolower($h), array_values($hotes))));
+        sort($hotes);
+        $refus = $this->refusHotes($ws, $hotes) // avant la confirmation : aucun code n'est demandé pour rien
+            ?? $confirmation->exiger($request, $user, 'envoi.confirmation', ['droit' => 'envoi.forcer']);
         if ($refus !== null) {
             return $refus;
         }
 
-        $hotes = array_values(array_unique(array_map(fn (string $h) => strtolower($h), array_values($hotes))));
-        sort($hotes);
         DB::table('envoi_liens_forcages')->insert([
             'workspace_id' => $ws, 'campagne_id' => $id, 'campagne_version' => (int) $campagne->version,
             'empreinte_contenu' => (string) GardeLiens::empreinteContenu($ws, $id), 'empreinte_hotes' => ControleurLiens::empreinteHotes($hotes),
@@ -83,6 +86,28 @@ class EnvoiForcageLiensController extends ApiController
             'avertissement' => 'Ce forçage reste sans effet tant que ces hôtes ne sont pas autorisés sur le serveur d’envoi (limites.json). '
                 . 'Un lien vers le domaine principal (' . config('envoi.liens.site_principal') . ') reste refusé, même forcé.',
         ], 201);
+    }
+
+    /**
+     * Autoriser un hôte que la porte retient de toute façon ferait croire que les messages vont partir : refusé, dans l'ordre de
+     * gravité, sur le même état que la porte (`DepotHotesLiens::etat`).
+     *
+     * @param  list<string>  $hotes
+     */
+    private function refusHotes(string $ws, array $hotes): ?JsonResponse
+    {
+        $etat = (new DepotHotesLiens)->etat($ws, $hotes, []);
+        $noms = static fn (string $cle): string => implode(', ', $etat[$cle]);
+
+        return match (true) {
+            $etat['suspendus'] !== [] => $this->refus(MotifLien::HoteSuspendu->value, 'Rien n’a été autorisé. Suspendu, car sur une liste noire : '
+                . $noms('suspendus') . '. Un opérateur doit d’abord lever la suspension.', 409),
+            $etat['injoignables'] !== [] => $this->refus(MotifLien::LienInjoignable->value, 'Rien n’a été autorisé. Ce site ne répond pas : '
+                . $noms('injoignables') . '. Autorisez ces liens quand il répondra.', 409),
+            $etat['a_verifier'] !== [] => $this->refus(MotifLien::ControleEnAttente->value, 'Rien n’a été autorisé. Pas encore de contrôle favorable récent : '
+                . $noms('a_verifier') . '. Réessayez après le prochain contrôle.', 409),
+            default => null,
+        };
     }
 
     /** La console porte un `TransientToken` (cookie) ; un jeton d'API est un `PersonalAccessToken`. */

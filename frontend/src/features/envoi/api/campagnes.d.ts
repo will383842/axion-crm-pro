@@ -124,6 +124,8 @@ export interface paths {
          * @description Réservé à l'opérateur plateforme (liste d'identifiants posée dans l'environnement), jamais par jeton d'API. En-tête
          *     `X-Code-Confirmation` exigé. 403 `operateur_requis`, `jeton_refuse`, `confirmation_requise` ou `confirmation_refusee`.
          *     Le forçage est lié au contenu de la campagne et à l'ensemble exact des hôtes ; les motifs non forçables restent bloquants.
+         *     409 si un hôte n'est pas en état de partir, avant toute demande de code et sans rien écrire : `hote_suspendu` (lui ou un domaine
+         *     parent, sur une liste noire), `lien_injoignable`, ou `controle_en_attente` (surveillance allumée, aucun contrôle favorable récent).
          */
         post: operations["forcerLiensCampagne"];
         delete?: never;
@@ -759,6 +761,7 @@ export interface operations {
             };
             403: components["responses"]["Erreur"];
             404: components["responses"]["Erreur"];
+            409: components["responses"]["Erreur"];
             422: components["responses"]["Erreur"];
             429: components["responses"]["Erreur"];
         };

@@ -164,6 +164,41 @@ describe('Suivi de campagne — liens retenus', () => {
     expect(document.body.textContent).not.toMatch(/hote_suspendu|lien_injoignable|controle_en_attente/);
   });
 
+  // --- suites de #1046 ---
+
+  it('site hors domaine ET muet : attendre ne suffit pas, il faudra encore autoriser', async () => {
+    await ouvrir('cmp-04');
+    const deux = (await groupes())[3]!;
+    expect(deux).toHaveTextContent('partenaire-muet.example ne répond pas');
+    expect(deux).toHaveTextContent('partenaire-muet.example, qui n’est pas votre domaine d’envoi');
+    expect(deux).toHaveTextContent('Les messages ne repartiront pas seuls');
+    expect(deux).toHaveTextContent('il faudra encore autoriser ces liens');
+    expect(deux).not.toHaveTextContent(/repartiront seuls|Rien à autoriser/);
+    expect(within(deux).queryByRole('button', { name: /^Autoriser/ })).toBeNull();
+  });
+
+  it.each([
+    ['premier message à froid et site muet', 'lien_injoignable', 'premier_message', /ne repartiront pas seuls.*répondra.*encore autoriser/],
+    ['hors domaine et site pas encore contrôlé', 'controle_en_attente', 'hors_domaine', /ne repartiront pas seuls.*contrôlé.*encore autoriser/],
+    ['site principal et site muet', 'lien_injoignable', 'site_principal', /reste refusé, même autorisé\. Retirez-le/],
+  ] as const)('%s : aucune promesse de départ automatique', async (_nom, raison, autre, attendu) => {
+    const base = liensDemo('cmp-04');
+    const retenu = { ...base.retenus[1]!, motifs: [{ code: autre, hote: autre === 'premier_message' ? null : 'x.example' }, { code: raison, hote: 'x.example' }], raison_refus: raison };
+    await ouvrir('cmp-04', [http.get(LIENS, () => HttpResponse.json({ ...base, retenus: [retenu] }))]);
+    const [seul] = await groupes();
+    expect(seul).toHaveTextContent(attendu);
+    expect(seul).not.toHaveTextContent(/repartiront seuls/);
+  });
+
+  it('refus 409 (site devenu muet entre-temps) : la phrase du serveur s’affiche, rien n’est annoncé', async () => {
+    const succes = vi.spyOn(toast, 'success');
+    const message = 'Rien n’a été autorisé. Ce site ne répond pas : partenaire.example. Autorisez ces liens quand il répondra.';
+    const user = await ouvrir('cmp-01', [http.post(api('/envoi/campagnes/:id/forcer-liens'), () => HttpResponse.json({ error: 'lien_injoignable', message }, { status: 409 }))]);
+    const dialogue = await autoriserPremier(user);
+    expect(await within(dialogue).findByRole('alert')).toHaveTextContent(message);
+    expect(succes).not.toHaveBeenCalled();
+  });
+
   it('mode « avertir » : dit aussi ce qui est retenu quand même', async () => {
     await ouvrir('cmp-04', [http.get(LIENS, () => HttpResponse.json({ ...liensDemo('cmp-04'), mode: 'avertir' }))]);
     expect(await screen.findByText(/signale les liens à risque sans retenir.*sauf.*liste noire.*désinscription/)).toBeInTheDocument();

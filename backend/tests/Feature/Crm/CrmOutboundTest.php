@@ -503,7 +503,8 @@ test('B14-008 — chaque type du vocabulaire sortant est réellement émettable,
     // accepté par le site est l'ensemble `EVENT_TYPES` de inbound.ts:133 et
     // `SCOPES` de inbound.ts:134.
     $typesDuSite = ['consent_optout', 'consent_optin', 'erasure'];
-    $scopesDuSite = ['business', 'vivier'];
+    // V2-26 : `reseau` ajouté ; le récepteur du site (V2-27) doit l'admettre AVANT d'ouvrir l'émission.
+    $scopesDuSite = ['business', 'vivier', 'reseau'];
 
     // V2-29 : un type de plus, à DESTINATION SÉPARÉE (SITE_CRM_RESEAU_WEBHOOK_URL), hors vocabulaire du site.
     $typesReseau = ['reseau_apporteur_changed'];

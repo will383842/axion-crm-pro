@@ -29,6 +29,10 @@ use App\Http\Controllers\Api\Crm\CandidatesController;
 use App\Http\Controllers\Api\Crm\ChoixEntrepriseController;
 use App\Http\Controllers\Api\Crm\ContactsGestesController;
 use App\Http\Controllers\Api\Crm\ContactsHubController;
+use App\Http\Controllers\Api\Crm\FicheCanauxController;
+use App\Http\Controllers\Api\Crm\FicheChronologieController;
+use App\Http\Controllers\Api\Crm\FicheTexteController;
+use App\Http\Controllers\Api\Crm\JournalController;
 use App\Http\Controllers\Api\Crm\OriginesController;
 use App\Http\Controllers\Api\Crm\PersonnesController;
 use App\Http\Controllers\Api\Crm\PersonTimelineController;
@@ -53,6 +57,7 @@ use App\Http\Controllers\Api\ObservabilityController;
 use App\Http\Controllers\Api\Phase2\ColdEmailController;
 use App\Http\Controllers\Api\Phase2\LinkedInController;
 use App\Http\Controllers\Api\PresseEnvoisController;
+use App\Http\Controllers\Api\ProspectsApporteursController;
 use App\Http\Controllers\Api\ProspectsSegmentsController;
 use App\Http\Controllers\Api\ProxyProvidersController;
 use App\Http\Controllers\Api\ReferentielsGeoController;
@@ -70,10 +75,12 @@ use App\Http\Controllers\Internal\NePasDemarcherController;
 use App\Http\Controllers\Internal\PartnersPingController;
 use App\Http\Controllers\Internal\ReseauApporteurDeclarationController;
 use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
+use App\Http\Controllers\Internal\ReseauComplementEntrepriseController;
 use App\Http\Controllers\Internal\ScraperResultController;
 use App\Http\Controllers\Internal\SiteGdprController;
 use App\Http\Controllers\Internal\SiteSyncController;
 use App\Http\Controllers\Internal\ZeptoMailWebhookController;
+use App\Http\Middleware\LimiteLectureTexte;
 use App\Http\Middleware\VerificateurCanalCollecte;
 use App\Http\Middleware\VerificateurCanalPartners;
 use Illuminate\Support\Facades\Route;
@@ -327,6 +334,16 @@ Route::prefix('v1')->group(function () {
             ->middleware('permission:companies.update');
         Route::delete('/contacts/{contact}', [ContactsController::class, 'destroy'])
             ->middleware('permission:companies.delete');
+
+        // V2-07 — prospects apporteurs d'affaires. Lecture : companies.view ; corriger / rattacher : companies.update ;
+        // export : data.export. /export AVANT /{prospect}.
+        Route::get('/prospects-apporteurs', [ProspectsApporteursController::class, 'index'])->middleware('permission:companies.view');
+        Route::get('/prospects-apporteurs/export', [ProspectsApporteursController::class, 'export'])
+            ->middleware(['throttle:scraper-list', 'permission:data.export', 'delai-sql:300']);
+        Route::get('/prospects-apporteurs/{prospect}', [ProspectsApporteursController::class, 'show'])->whereUuid('prospect')->middleware('permission:companies.view');
+        Route::put('/prospects-apporteurs/{prospect}', [ProspectsApporteursController::class, 'update'])->whereUuid('prospect')->middleware('permission:companies.update');
+        Route::post('/prospects-apporteurs/{prospect}/opposition', [ProspectsApporteursController::class, 'opposer'])->whereUuid('prospect')->middleware('permission:companies.update');
+        Route::post('/prospects-apporteurs/{prospect}/rattacher', [ProspectsApporteursController::class, 'rattacher'])->whereUuid('prospect')->middleware('permission:companies.update');
 
         // Médias & Journalistes (chantier base médias)
         // /media/export DOIT précéder /media/{media} (sinon "export" pris pour un id).
@@ -625,6 +642,7 @@ Route::prefix('v1')->group(function () {
         Route::get('/referentiels/geo', [ReferentielsGeoController::class, 'index'])->middleware('permission:companies.view');
 
         Route::middleware('crm-console')->prefix('crm')->group(function () {
+            Route::get('/journal', [JournalController::class, 'index'])->middleware('permission:audit.view');
             Route::get('/contacts-hub', [ContactsHubController::class, 'index'])->middleware('permission:companies.view');
             Route::get('/contacts-hub/counts', [ContactsHubController::class, 'counts'])->middleware('permission:companies.view');
             // G1-B : corbeille douce. `corbeille` AVANT `/contacts/{contactId}` (sinon pris pour un identifiant).
@@ -644,6 +662,7 @@ Route::prefix('v1')->group(function () {
                 ->middleware(['throttle:origines-export', 'permission:data.export', 'permission:contacts.view_pii', 'delai-sql:300']);
             Route::post('/persons/{personKey}/appels', [ContactsGestesController::class, 'appel'])->middleware('permission:companies.update');
             Route::post('/persons/{personKey}/rappel', [ContactsGestesController::class, 'rappel'])->middleware('permission:companies.update');
+            Route::post('/persons/{personKey}/notes', [ContactsGestesController::class, 'note'])->middleware('permission:companies.update');
             // N12 (03/10/2026) — provenance tiers d'une personne : rôle owner
             // SEULEMENT (contrôlé par le contrôleur, 403 pour tout autre rôle).
             Route::get('/contacts/{contactId}/provenances-tiers', [ProvenancesTiersController::class, 'index'])
@@ -664,6 +683,11 @@ Route::prefix('v1')->group(function () {
             Route::get('/candidates/counts', [CandidatesController::class, 'counts'])->middleware('permission:companies.view');
 
             Route::get('/persons/{personKey}/timeline', [PersonTimelineController::class, 'show'])->middleware('permission:companies.view');
+            Route::get('/persons/{personKey}/chronologie', [FicheChronologieController::class, 'index'])->middleware('permission:companies.view');
+            Route::get('/persons/{personKey}/textes/reponse/{id}', [FicheTexteController::class, 'reponse'])->whereNumber('id')->middleware(['permission:users.manage', 'permission:contacts.view_pii', LimiteLectureTexte::class]);
+            Route::get('/persons/{personKey}/textes/{genre}/{id}', [FicheTexteController::class, 'activite'])->whereIn('genre', ['appel', 'note'])->whereNumber('id')->middleware(['permission:contacts.view_pii', LimiteLectureTexte::class]);
+            Route::get('/persons/{personKey}/canaux', [FicheCanauxController::class, 'index'])->middleware('permission:companies.view');
+            Route::post('/persons/{personKey}/canaux/{cible}/ecarter', [FicheCanauxController::class, 'ecarter'])->middleware('permission:workspaces.manage');
 
             // Lot G2-A — « Mes tâches » (cahier G1-G2 § 8). `rappel-matin`
             // précède `{id}` (contraint aux chiffres) ; le réglage est refusé (409).
@@ -834,4 +858,9 @@ Route::prefix('internal')->group(function () {
     Route::post('/partners/v1/reseau-apporteur-declaration', ReseauApporteurDeclarationController::class)
         ->middleware(['throttle:partners', VerificateurCanalPartners::class])
         ->name('internal.partners.reseau-apporteur-declaration');
+
+    // V3-08a — « Compléter » une entreprise (liste fermée, sans personne). Drapeau `CRM_PARTNERS_RESEAU_COMPLEMENT_ENTREPRISE` fermé = 503.
+    Route::post('/partners/v1/reseau-complement-entreprise', ReseauComplementEntrepriseController::class)
+        ->middleware(['throttle:partners', VerificateurCanalPartners::class])
+        ->name('internal.partners.reseau-complement-entreprise');
 });

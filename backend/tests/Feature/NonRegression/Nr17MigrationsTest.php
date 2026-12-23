@@ -40,6 +40,27 @@ const NR17_DERNIERE_ANCIENNE = '2026_11_01_999999';
  * soit rejouable deux fois (idempotent) à la place de l’aller-retour-aller.
  */
 const NR17_RETOUR_INERTE_VOULU = [
+    // Filet modifié : pourquoi — L8-05 : colonne `users.sessions_valides_depuis`, ajout seul ; down() inerte par conception (jamais de DROP COLUMN) ; up() rejouable.
+    '2026_12_22_000720_users_sessions_valides_depuis.php',
+    // Filet modifié : pourquoi — CRM v2 L8-02 : `audit_logs` en ajout seul (déclencheur DELETE/TRUNCATE/UPDATE sur la mère partitionnée) ; down() inerte par conception (retirer le déclencheur rouvrirait la falsification du journal, un DROP est interdit) ; up() rejouable.
+    '2026_12_22_000710_audit_logs_ajout_seul.php',
+    // Filet modifié : pourquoi — envoi M2 PR-6 : colonnes masque_par/masque_motif et table envoi_lectures_contenu (journal des déchiffrements), ajout seul (triggers, RLS) ; down() inerte par conception (un journal de lectures ne se supprime pas) ; up() rejouable.
+    '2026_12_22_000600_envoi_registre_masquage.php',
+    // Filet modifié : nouvelles tables envoi_departs, envoi_contenus_envoyes, envoi_registre_envois — envoi M1 PR-5 : registre et anti-doublon, ajout seul (DELETE/TRUNCATE refusés, RLS) ; down() inerte par conception (un registre d'envois ne se supprime pas) ; up() rejouable.
+    '2026_12_22_000500_envoi_registre.php',
+    // Filet modifié : pourquoi — nouvelle table envoi_domaines_parametres_dns, Envoi C4 (PR-10) : paramètres DNS en base, ajout seul (RLS FORCE, REVOKE DELETE/TRUNCATE) ;
+    // down() inerte par conception (retirer la table effacerait les résultats de contrôle, un DROP est interdit) ; up() rejouable (IF NOT EXISTS).
+    // Numéro 000200 : 000100 est pris par envoi_cles_personnes (déjà dans main).
+    '2026_12_22_000200_envoi_domaines_parametres_dns.php',
+    // Filet modifié : pourquoi — nouvelle table envoi_cles_personnes, envoi M0 PR-4 : clés de chiffrement par personne, ajout seul (déclencheur DELETE/TRUNCATE refusés, RLS) ; down() inerte par conception (perdre une clé rendrait des données illisibles) ; up() rejouable.
+    '2026_12_22_000100_envoi_cles_personnes.php',
+    // Filet modifié : pourquoi — ENV-PLAFOND (PR #904) : fonction `envoi_compteur_espace_reserver_v2` et trigger de garde de `plafond.dur_max`,
+    // ajout seul ; down() inerte par conception (retirer le trigger rouvrirait l'écriture applicative du plafond dur, un DROP est interdit) ; up() rejouable.
+    '2026_12_18_000100_envoi_plafond_dur_v2.php',
+    // Filet modifié : pourquoi — CRM v2 lot 3 F10 : `note` ajouté à `activities_kind_check` (NOT VALID puis VALIDATE hors transaction), ajout seul ;
+    // down() inerte par conception (reposer l'ancienne liste échouerait dès qu'une ligne `note` existe, ou obligerait à réécrire des lignes) ; up() rejouable.
+    '2026_12_22_000400_activities_kind_note.php',
+    '2026_12_22_000410_activities_kind_note_validate.php',
     '2026_11_10_000011_envoi_journal_commandes.php',
     '2026_11_10_000013_envoi_garde_drapeaux_compteurs.php',
     '2026_11_11_000100_envoi_serveurs.php',
@@ -196,6 +217,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_17_090100_collecte_travaux.php',
     // Filet modifié : pourquoi — V2-20 : espace « reseau-apporteurs » et table des apporteurs sous contrat (jamais supprimés : DELETE/TRUNCATE refusés) ; les retirer effacerait des apporteurs ; down() inerte, up() rejouable.
     '2026_12_17_110100_reseau_apporteurs.php',
+    // Filet modifié : pourquoi — MC-01m : file « À valider » des contacts transmis (jamais supprimée) et son journal (ajout seul) ; les retirer effacerait des transmissions et des gestes ; down() inerte, up() rejouable.
+    '2026_12_17_070100_reseau_enrichissements.php',
     // Filet modifié : pourquoi — V2-35 : table des propositions de rapprochement de candidats (jamais supprimées : DELETE/TRUNCATE refusés) ; les retirer effacerait des décisions humaines ; down() inerte, up() rejouable.
     '2026_12_17_120100_candidats_rapprochements.php',
     // Filet modifié : pourquoi — V2-38 : liste des entreprises à ne pas démarcher (UPDATE/DELETE/TRUNCATE refusés) ; la retirer effacerait des oppositions reçues ; down() inerte, up() rejouable.
@@ -220,6 +243,10 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_12_000110_envoi_inscriptions_repli_entreprise_unique.php',
     // Filet modifié : pourquoi — V2-36m : population « reseau » et colonne reseau_apporteur_id nullable sur envoi_inscriptions, AJOUTS SEULS ; les retirer rejetterait des inscriptions déjà valides ; down() inerte, up() rejouable.
     '2026_12_17_120100_envoi_population_reseau.php',
+    // Filet modifié : pourquoi — V2-36dm : la contrainte de envoi_domaines.flux admet aussi « reseau », ÉLARGISSEMENT seul ; la resserrer rejetterait des domaines déjà valides ; down() inerte, up() rejouable.
+    '2026_12_17_130100_envoi_flux_reseau.php',
+    // Filet modifié : pourquoi — V2-36 : type de cible « tous » admis sur `envoi_campagnes.cible` (contrainte élargie, ajout seul) ; la resserrer rejetterait des campagnes « tous » valides ; down() inerte, up() rejouable.
+    '2026_12_22_000100_envoi_campagnes_cible_tous.php',
 ];
 
 /**
@@ -236,6 +263,8 @@ const NR17_RETOUR_REFUSE_SI_DONNEES = [
     '2026_12_17_060200_crm_outbound_type_reseau_apporteur.php',
     // Filet modifié : pourquoi — V2-26m : portée « reseau » ajoutée aux CHECK de opt_out et crm_outbound_events (élargissement) ; le down() rétrécit les CHECK mais REFUSE s'il existe une ligne « reseau » (trace d'une volonté, jamais effacée ni requalifiée).
     '2026_12_17_110100_portee_reseau_opt_out_et_evenements.php',
+    // Filet modifié : pourquoi — V2-36d : flux « reseau » ajouté au CHECK de envoi_ips (élargissement) ; le down() repose l'ancienne liste mais REFUSE s'il existe une IP « reseau » (jamais d'effacement).
+    '2026_12_22_000740_envoi_ips_flux_reseau.php',
 ];
 
 /** @return list<string> noms de fichiers (sans dossier), triés */

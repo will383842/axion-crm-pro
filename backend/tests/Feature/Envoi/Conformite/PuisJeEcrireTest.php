@@ -76,6 +76,20 @@ test('adresse en règle : peut vrai, motif null, et RIEN d’autre dans la répo
         ->and(ContratOpenApiEnvoi::ecarts('conformite.yaml', 'ReponsePuisJeEcrire', $r->json()))->toBe([]);
 });
 
+test('V2-36d un domaine « reseau » de l’espace ne change jamais la réponse, même classé avant', function (string $nom) {
+    r05pFicheEnRegle($this, 'ok@zz-client.example.invalid');
+    DB::table('envoi_domaines')->insert(['workspace_id' => $this->espace->id, 'nom' => $nom, 'achete_le' => '2026-01-01', 'flux' => 'reseau']);
+    $r = $this->actingAs($this->admin)->postJson(R05P, ['adresse' => 'ok@zz-client.example.invalid'])->assertOk();
+    expect($r->json())->toBe(['peut' => true, 'motif' => null]);
+})->with(['classé avant' => ['aa-reseau.example.invalid'], 'classé après' => ['zz-reseau.example.invalid']]);
+
+test('V2-36d un espace qui n’a qu’un domaine « reseau » répond comme un espace sans domaine d’envoi', function () {
+    r05pFicheEnRegle($this, 'ok@zz-client.example.invalid');
+    DB::table('envoi_domaines')->where('workspace_id', $this->espace->id)->update(['flux' => 'reseau']);
+    $r = $this->actingAs($this->admin)->postJson(R05P, ['adresse' => 'ok@zz-client.example.invalid'])->assertOk();
+    expect($r->json())->toBe(['peut' => false, 'motif' => 'conditions_envoi']);
+});
+
 test('opposition de l’espace : peut faux, motif « opposition »', function () {
     $ref = InscriptionsEnvoi::creer($this->espace->id, 'non@zz-client.example.invalid');
     app(EnregistrerOpposition::class)->executer($this->espace->id, $ref, 'page');

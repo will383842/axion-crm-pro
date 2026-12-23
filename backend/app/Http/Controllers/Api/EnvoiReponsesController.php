@@ -26,6 +26,11 @@ class EnvoiReponsesController extends ApiController
         }
         $parPage = min(100, max(1, (int) $request->query('par_page', 25)));
         $q = $request->query('q');
+        // Lot 3 F11 : filtre optionnel sur un contact (entier strictement positif, au plus 18 chiffres : tient dans un bigint).
+        $contact = $request->query('contact_id');
+        if ($request->has('contact_id') && (! is_string($contact) || preg_match('/^[1-9][0-9]{0,17}$/', $contact) !== 1)) {
+            return $this->erreur('validation', 'Le contact demandé n’est pas valide.', 422);
+        }
 
         return response()->json($this->service->lister(
             $this->espace(),
@@ -34,6 +39,7 @@ class EnvoiReponsesController extends ApiController
             is_string($q) ? $q : null,
             max(1, (int) $request->query('page', 1)),
             $parPage,
+            $contact === null ? null : (int) $contact,
         ));
     }
 

@@ -45,6 +45,7 @@ const LABELS: Record<string, string> = {
   '/console/contacts': 'Contacts',
   '/console/lettre-et-guide': 'Newsletter et guide',
   '/console/vivier': 'Candidats',
+  '/prospects-apporteurs': 'Prospects apporteurs d’affaires',
   '/apporteurs': 'Apporteurs sous contrat',
   // Presse
   '/media': 'Médias',
@@ -124,6 +125,7 @@ const LABELS: Record<string, string> = {
   '/envoi/sante': 'Santé des envois',
   '/envoi/sante/chercher': 'Chercher un envoi',
   '/envoi/sante/feu-vert': 'Feu vert',
+  '/envoi/sante/mise-en-route': 'Mise en route',
   '/envoi/sante/reputation': 'Réputation',
   '/envoi/sante/reputation/lot': 'Saisie groupée',
   '/envoi/desinscriptions/ecartees': 'Adresses écartées',

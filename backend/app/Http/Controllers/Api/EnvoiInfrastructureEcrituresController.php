@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Api;
 
-use App\Envoi\Dns\ResolveurDns;
 use App\Envoi\Dns\ResolveurDnsSysteme;
 use App\Envoi\Infrastructure\EcrituresInfrastructure;
 use App\Envoi\Infrastructure\LectureInfrastructure;
@@ -20,13 +19,16 @@ use InvalidArgumentException;
  */
 class EnvoiInfrastructureEcrituresController extends ApiController
 {
+    /** Flux admis pour un DOMAINE (contrainte envoi_domaines_flux_valide) ; les IP restent prospection/lettre. */
+    private const FLUX_DOMAINE = ['prospection', 'lettre', 'reseau'];
+
     public function __construct(private readonly EcrituresInfrastructure $ecritures, private readonly LectureInfrastructure $lecture) {}
 
     public function ajouterDomaine(Request $request): JsonResponse
     {
-        $v = Validator::make($request->all(), ['nom' => ['required', 'string', 'max:600'], 'flux' => ['required', 'in:prospection,lettre']]);
+        $v = Validator::make($request->all(), ['nom' => ['required', 'string', 'max:600'], 'flux' => ['required', 'string', 'in:' . implode(',', self::FLUX_DOMAINE)]]);
         if ($v->fails()) {
-            return $this->invalide('Le nom du domaine et le flux (prospection ou lettre) sont attendus.');
+            return $this->invalide('Le nom du domaine et le flux (prospection, lettre ou reseau) sont attendus.');
         }
         $ws = $this->ws();
         try {
@@ -38,9 +40,9 @@ class EnvoiInfrastructureEcrituresController extends ApiController
         return response()->json(['domaine' => $this->lecture->domaine($ws, (string) $r['id'])['domaine'] ?? null, 'dns' => $r['dns']], $r['cree'] ? 201 : 200);
     }
 
-    public function verifierDns(string $id, ResolveurDns $dns): JsonResponse
+    public function verifierDns(string $id): JsonResponse
     {
-        $r = $this->ecritures->verifierDns($this->ws(), (int) $id, $dns, new DateTimeImmutable('now'));
+        $r = $this->ecritures->verifierDns($this->ws(), (int) $id);
 
         return $r === null ? $this->introuvable() : response()->json($r);
     }

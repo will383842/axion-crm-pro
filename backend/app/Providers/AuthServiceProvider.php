@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Envoi\Droits\DroitsEnvoi;
 use App\Models\AuditLog;
 use App\Models\Company;
 use App\Models\Contact;
@@ -23,6 +24,7 @@ use App\Policies\TagPolicy;
 use App\Policies\UserPolicy;
 use App\Policies\WorkspacePolicy;
 use Illuminate\Foundation\Support\Providers\AuthServiceProvider as ServiceProvider;
+use Illuminate\Support\Facades\Gate;
 
 class AuthServiceProvider extends ServiceProvider
 {
@@ -43,5 +45,9 @@ class AuthServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->registerPolicies();
+
+        foreach (DroitsEnvoi::DROITS as $droit => $permission) {
+            Gate::define($droit, static fn (User $u): bool => $u->can($permission));
+        }
     }
 }

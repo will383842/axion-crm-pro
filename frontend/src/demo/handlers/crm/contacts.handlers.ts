@@ -495,6 +495,23 @@ export const handlers: HttpHandler[] = [
     return HttpResponse.json(reponseFiche(f));
   }),
 
+  // Lot 3 F8 : chronologie (même source que l'historique ci-dessus, aucun texte, une seule page).
+  http.get(api('/crm/persons/:cle/chronologie'), async ({ params }) => {
+    await delai();
+    const f = fiche(String(params['cle']));
+    if (!f) return erreur(404, 'non_trouve', 'Cette personne n’existe pas.');
+    const genres: Record<string, string> = { message_envoi: 'envoi', message_refuse: 'envoi', reponse: 'reponse', appel: 'appel', note: 'note' };
+    const data = reponseFiche(f).data.map((e) => ({
+      id: String(e.id),
+      genre: genres[e.kind ?? ''] ?? 'etat',
+      univers: e.universe,
+      le: e.occurred_at ?? '',
+      titre: e.title ?? undefined,
+      texte_disponible: false,
+    }));
+    return HttpResponse.json({ data, suivant: null });
+  }),
+
   http.post(api('/crm/persons/:cle/appels'), async ({ request, params }) => {
     await delai();
     const f = fiche(String(params['cle']));

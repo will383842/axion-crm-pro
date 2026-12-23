@@ -106,7 +106,7 @@ export function TwoFactorPage() {
       await api.post('/auth/2fa/verify', { code });
       navigate({ to: '/' });
     } catch {
-      toast.error('Code invalide');
+      toast.error('Code incorrect ou déjà utilisé. Attendez le code suivant.');
     } finally {
       setLoading(false);
     }

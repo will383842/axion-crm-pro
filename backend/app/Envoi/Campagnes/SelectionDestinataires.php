@@ -128,7 +128,7 @@ final class SelectionDestinataires
         $ref = (string) ($cible['reference'] ?? '');
         $numerique = ctype_digit($ref) && strlen($ref) < 18;
         $introuvable = SelectionRefusee::cibleIntrouvable();
-        if ($type !== 'etiquette' && ! $numerique) {
+        if ($type !== 'etiquette' && $type !== 'tous' && ! $numerique) {
             throw $introuvable; // type inconnu (« personnes » compris) ou référence invalide : même refus
         }
 
@@ -174,6 +174,14 @@ final class SelectionDestinataires
                       WHERE ct.tag_id = ? AND ct.company_id > ?
                       ORDER BY ct.company_id LIMIT ?',
                     [$ws, (int) $tag->id, $apres, $taille],
+                );
+                break;
+            case 'tous':
+                // V2-36 « tous les contacts du CRM » : toutes les fiches de L'ESPACE, jugées une à une (règle E7 : un nominatif par fiche).
+                // Mêmes exclusions que toute cible. Les prospects apporteurs collectés (`commerciaux_collectes`) ne sont PAS dans `companies` : exclus (D9).
+                $lignes = DB::select(
+                    'SELECT id AS cle, NULL::bigint AS contact_id, id AS company_id, false AS couverte FROM companies WHERE workspace_id = ? AND deleted_at IS NULL AND id > ? ORDER BY id LIMIT ?',
+                    [$ws, $apres, $taille],
                 );
                 break;
             case 'carnet':

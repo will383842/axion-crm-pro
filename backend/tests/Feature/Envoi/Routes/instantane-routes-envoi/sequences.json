@@ -38,6 +38,7 @@
         "middlewares": [
             "api",
             "auth:sanctum",
+            "confirmation-forte:envoi.lancer",
             "first-login",
             "permission:workspaces.manage",
             "workspace"

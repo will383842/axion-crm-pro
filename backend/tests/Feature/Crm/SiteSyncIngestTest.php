@@ -1048,7 +1048,7 @@ test('RDV — un diagnostic pose l’étiquette rdv:diagnostic et un titre lisib
 
     $activity = DB::table('activities')->first();
     expect($activity->kind)->toBe('calendly_booked')
-        ->and($activity->title)->toBe('Rendez-vous pris — Diagnostic IA · Besoin : audit');
+        ->and($activity->title)->toBe('Rendez-vous pris — Premier échange · Besoin : audit');
 });
 
 test('RDV — échange projet et salon posent chacun leur étiquette', function (string $type, string $etiquette, string $libelle) {
@@ -1097,6 +1097,101 @@ test('RDV — chaque type de rendez-vous a son étiquette au référentiel gouve
 
     foreach (Taxonomy::RENDEZ_VOUS_TYPES as $type => $spec) {
         expect(array_key_exists($spec['tag'], $referential))->toBeTrue("étiquette absente du référentiel : {$spec['tag']} ({$type})")
-            ->and($referential[$spec['tag']]['category'])->toBe(Taxonomy::TAG_NAMESPACES['rdv']);
+            ->and($referential[$spec['tag']]['category'])->toBe(Taxonomy::TAG_NAMESPACES['rdv'])
+            ->and($referential[$spec['tag']]['name'])->toBe('Rendez-vous — ' . $spec['libelle']);
     }
+});
+
+// V2-26 — STOP de la lettre du réseau d'apporteurs (portée reseau).
+/** Le STOP de la lettre réseau tel que le site l'émet : sans fiche d'entreprise ni consentement. */
+function reseauStop(array $overrides = []): array
+{
+    $evenement = siteSyncEvent(array_replace_recursive([
+        'event_type' => 'opt_out',
+        'form_type' => null,
+        'source_slug' => 'site-reseau-lettre',
+        'subject_ref' => 'site:apporteur:' . Str::uuid(),
+        'payload' => ['scope' => 'reseau'],
+    ], $overrides));
+    unset($evenement['company'], $evenement['consent']);
+
+    return $evenement;
+}
+
+test('réception : le STOP de la lettre réseau (subject_ref site:apporteur:<uuid>) crée une opposition portée reseau', function () {
+    siteSyncPost(reseauStop())->assertOk();
+
+    $ligne = DB::table('opt_out')->first();
+    expect($ligne->scope)->toBe('reseau')
+        ->and($ligne->email)->toBeNull()
+        ->and($ligne->email_hash)->toBe(hash('sha256', 'zz.test@example.invalid'));
+    // Ni fiche créée, ni opposition générale : seule la lettre réseau est visée.
+    expect(DB::table('opt_out')->where('scope', 'business')->count())->toBe(0);
+});
+
+test('réception : anti-boucle, un STOP réseau venu du site ne repart jamais vers le site', function () {
+    siteSyncPost(reseauStop())->assertOk();
+
+    expect(DB::table('crm_outbound_events')->count())->toBe(0);
+});
+
+test('réception : la charge ne choisit pas sa destination (portée reseau déclarée sans subject_ref apporteur)', function () {
+    siteSyncPost(reseauStop(['subject_ref' => 'site:submission:' . Str::uuid()]))->assertOk();
+
+    expect(DB::table('opt_out')->where('scope', 'reseau')->count())->toBe(0);
+});
+
+test('réception : un STOP réseau rejoué ne duplique pas l\'opposition', function () {
+    $evenement = reseauStop();
+    siteSyncPost($evenement)->assertOk();
+    siteSyncPost($evenement)->assertOk();
+
+    expect(DB::table('opt_out')->where('scope', 'reseau')->count())->toBe(1);
+});
+
+test('réception : un STOP réseau n\'entre jamais dans l\'arbitrage business et ne copie aucune donnée de l\'apporteur', function () {
+    $reponse = siteSyncPost(reseauStop());
+    $reponse->assertOk();
+
+    expect($reponse->json('result.status'))->not->toBe('pending_match');
+    expect(DB::table('opt_out')->where('scope', 'reseau')->count())->toBe(1);
+    expect(DB::table('activities')->whereRaw("payload -> 'pending_match' IS NOT NULL")->count())->toBe(0);
+    // Aucune adresse, téléphone ni nom en clair dans la timeline (minimisation).
+    foreach (DB::table('activities')->pluck('payload') as $payload) {
+        expect(mb_strtolower((string) $payload))->not->toContain('example.invalid')->not->toContain('+33600000000')->not->toContain('zz test');
+    }
+    expect(DB::table('activities')->whereNull('subject_id')->whereNotNull('person_key')->count())->toBe(0);
+    // Ni fiche entreprise, ni contact créés pour l'apporteur.
+    expect(DB::table('contacts')->count())->toBe(0);
+});
+
+test('réception : un STOP réseau rejoué rend noop_idempotent, sans activité en double', function () {
+    $evenement = reseauStop();
+    siteSyncPost($evenement)->assertOk();
+    $reponse = siteSyncPost($evenement);
+
+    expect($reponse->json('result.status'))->toBe('noop_idempotent');
+    expect(DB::table('activities')->count())->toBe(1);
+});
+
+test('réception : le motif du subject_ref apporteur est ancré strictement (modificateur D, pas de \$ permissif)', function () {
+    // SiteSyncEvent::requiredString() rogne déjà l'espace de fin : le saut de ligne final n'est pas atteignable par HTTP.
+    // Défense en profondeur : le motif lui-même refuse « …<uuid>\n » grâce au modificateur D.
+    $source = (string) file_get_contents(app_path('Crm/Ingest/SiteSyncIngestService.php'));
+    preg_match("#preg_match\\('(/\\^site:apporteur:[^']+)'#", $source, $m);
+    expect($m[1] ?? null)->toEndWith('$/iD');
+    expect(preg_match($m[1], 'site:apporteur:' . Str::uuid()))->toBe(1);
+    expect(preg_match($m[1], 'site:apporteur:' . Str::uuid() . "\n"))->toBe(0);
+});
+
+test('réception : un STOP réseau SANS adresse est refusé (422 explicite), jamais accusé en silence', function () {
+    $evenement = reseauStop();
+    unset($evenement['person']['email']);
+
+    $reponse = siteSyncPost($evenement);
+
+    // Sans adresse, aucune ligne `opt_out` ne peut être posée : répondre `opted_out` mentirait au site.
+    $reponse->assertStatus(422)->assertJsonPath('error', 'reseau_stop_sans_adresse');
+    expect(DB::table('opt_out')->count())->toBe(0)
+        ->and(DB::table('activities')->count())->toBe(0);
 });

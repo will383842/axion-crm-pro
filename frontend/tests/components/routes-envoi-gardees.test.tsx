@@ -19,6 +19,7 @@
  */
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   RouterProvider,
@@ -109,6 +110,7 @@ const ROUTES_ENVOI: ReadonlyArray<readonly [string, string, string?]> = [
   ['/envoi/sante', 'DM2-PIL', 'Santé des envois'],
   ['/envoi/sante/chercher', 'DM2-PIL', 'Chercher un envoi'],
   ['/envoi/sante/feu-vert', 'DM2-PIL', 'Feu vert'],
+  ['/envoi/sante/mise-en-route', 'C1B', 'Mise en route'],
   // S2-ROUTEUR : pages d'attente, remplies par F-SEQ et K14-ECRAN (livrées : titre en 3e élément).
   ['/envoi/sequences', 'F-SEQ', 'Séquences'],
   ['/envoi/sequences/seq-01', 'F-SEQ', 'Présentation en trois messages (démo)'],
@@ -243,89 +245,98 @@ describe('Routes du CRM et des écrans communs créées « en attente »', () =>
 // ---------------------------------------------------------------------------
 
 /**
- * Le menu relevé sur `main` le 01/11/2026 (avant DM0-COQ), drapeau console
- * fermé — la configuration servie par défaut. Une entrée de plus, de moins ou
- * renommée fait rougir.
+ * Le menu à deux niveaux (CRM2-01, structure validée le 20/12), console fermée — la configuration servie par
+ * défaut, Envoi absent. Une entrée de plus, de moins ou renommée fait rougir.
+ *
+ * Filet modifié : pourquoi — le nouveau menu fait foi (décision du responsable du projet). La garde est la même :
+ * sans Envoi, le menu est figé (liste exacte des rubriques et des adresses, puis empreinte du HTML), et RIEN
+ * d'Envoi ne s'y voit (ni rubrique « E-mails », ni « Envoi » dans les réglages, ni « Nouvelle campagne »,
+ * ni « Tout arrêter »). Ancienne liste : 27 adresses à plat ; nouvelle liste : rubriques puis adresses de chaque panneau.
  */
-const MENU_D_AUJOURD_HUI: ReadonlyArray<readonly [string, string]> = [
-  // V1-28 (menu intermédiaire, équipe du 16/12) : menu lu du registre (`navigationRegistre.ts`), « Presse et réseaux »
-  // regroupe les anciens « Presse » et « Réseaux », plus de section Envoi ; console fermée, « Mes tâches » et « Affaires »
-  // (drapeau console_v2) sont cachées.
-  ['/', 'Accueil'],
-  ['/a-traiter', 'À traiter'],
-  ['/companies', 'Entreprises'],
-  ['/contacts', 'Contacts'],
-  ['/media', 'Médias'],
-  ['/journalists', 'Journalistes'],
-  ['/presse/envois', 'Envois et retombées'],
-  ['/federations', 'Fédérations et ordres'],
-  ['/evenements', 'Événements'],
-  ['/collectes', 'Collectes d’entreprises'],
-  ['/collecte', 'Vue d’ensemble'],
-  // Filet modifié : pourquoi — V1-43/44 : entrée « Sites de commerciaux » AJOUTÉE (aucune retirée).
-  ['/collecte/sites', 'Sites de commerciaux'],
-  ['/collecte/passages', 'Passages'],
-  ['/coverage', 'Carte de France'],
-  ['/audiences', 'Segments'],
-  ['/listes', 'Listes'],
-  ['/settings', 'Paramètres'],
-  ['/tags', 'Étiquettes'],
-  ['/users', 'Utilisateurs'],
-  ['/rgpd/requests', 'Demandes RGPD'],
-  ['/rgpd/ai-act', 'Registre de l’IA'],
-  ['/audit-logs', 'Journal des actions'],
-  ['/admin/observability', 'État des serveurs du CRM'],
-  ['/llm/router', 'Moteurs d’IA'],
-  ['/llm/proxy-providers', 'Serveurs relais'],
-  ['/llm/rotations', 'Rotation des accès'],
-];
+const RUBRIQUES_D_AUJOURD_HUI = ['accueil', 'a-faire', 'ma-base', 'presse', 'collecte', 'rapports', 'reglages'];
+const MENU_D_AUJOURD_HUI: Readonly<Record<string, ReadonlyArray<readonly [string, string]>>> = {
+  accueil: [['/', 'Accueil']],
+  'a-faire': [['/a-traiter', 'À traiter']],
+  'ma-base': [
+    ['/companies', 'Entreprises'],
+    ['/contacts', 'Contacts'],
+    ['/listes', 'Listes'],
+  ],
+  presse: [
+    ['/media', 'Médias'],
+    ['/journalists', 'Journalistes'],
+    ['/presse/envois', 'Envois presse'],
+    ['/evenements', 'Événements'],
+  ],
+  collecte: [
+    ['/collectes', 'Recherches'],
+    ['/collecte/sites', 'Sites'],
+  ],
+  rapports: [['/coverage', 'Carte de France']],
+  reglages: [
+    ['/settings', 'Général'],
+    ['/users', 'Utilisateurs'],
+    ['/tags', 'Étiquettes'],
+    ['/rgpd/requests', 'Données personnelles'],
+    ['/audit-logs', 'Journal des actions'],
+    ['/admin/observability', 'Technique'],
+  ],
+};
+
+/** Lit TOUT le menu : les rubriques de la barre, puis les adresses de chaque panneau (on ouvre chaque rubrique). */
+async function lireLeMenu(): Promise<{ rubriques: string[]; entrees: Record<string, Array<[string | null, string | undefined]>> }> {
+  const nav = screen.getByRole('navigation', { name: 'Navigation principale' });
+  const lignes = [...nav.querySelectorAll('li[data-niveau1]')];
+  const entrees: Record<string, Array<[string | null, string | undefined]>> = {};
+  for (const li of lignes) {
+    const id = li.getAttribute('data-niveau1') as string;
+    const lien = li.querySelector('a');
+    if (lien) {
+      entrees[id] = [[lien.getAttribute('href'), lien.textContent?.trim()]];
+      continue;
+    }
+    await userEvent.click(li.querySelector('button') as HTMLElement);
+    const panneau = document.getElementById(`menu-niveau2-${id}`) as HTMLElement;
+    entrees[id] = [...panneau.querySelectorAll('a')].map((a) => [a.getAttribute('href'), a.textContent?.trim()]);
+  }
+  return { rubriques: lignes.map((li) => li.getAttribute('data-niveau1') as string), entrees };
+}
 
 /**
- * Empreintes SHA-256 du HTML de la barre latérale (`<aside>`) et de l'en-tête
- * (`<header role="banner">`), rendus sur `/companies` avec les handlers par
- * défaut, relevées sur `main` (6dddcf1) avant DM0-COQ. Sans Envoi, DM0-COQ ne
- * doit RIEN changer à ces deux blocs — pas une classe, pas un attribut.
+ * Empreintes SHA-256 du HTML du menu (barre étroite + panneau ouvert, rendus sur `/companies` avec les handlers par
+ * défaut) et de l'en-tête (`<header role="banner">`). Sans Envoi, rien d'Envoi ne doit y apparaître — pas une classe,
+ * pas un attribut.
  *
- * ⚠️ Si un lot ultérieur change volontairement la barre ou l'en-tête du CRM,
- * il met ces empreintes à jour et l'écrit dans sa PR (« Filet modifié :
- * pourquoi »).
+ * Filet modifié : pourquoi — le menu à deux niveaux (CRM2-01) et l'en-tête minimal remplacent la barre latérale et
+ * l'ancien en-tête : empreintes recalées sur le nouveau rendu (valeurs relevées). Le principe est inchangé : tout
+ * changement du menu ou de l'en-tête sans Envoi fait rougir ce test et doit être écrit dans la PR.
  */
-// Filet modifié : pourquoi — empreintes recalées (barre et en-tête) car périmées sur `main`
-// depuis les lots de démo DM1/DM2 (constaté en corrigeant le doublon de route
-// `GET /companies` qui empêchait ce fichier de se charger), puis la barre à nouveau recalée
-// pour la pastille « Demandes RGPD » de L3c-0 (valeurs relevées sur la CI).
-// Filet modifié : pourquoi — PR-C : l'entrée « Effacements demandés » (À traiter, avec la pastille déplacée de « Demandes RGPD »)
-// et, console ouverte, « Origines des contacts » (Ma base). Empreintes recalées ci-dessous.
-// Filet modifié : pourquoi — V1-28 menu intermédiaire : sections ouvertes ensemble, icônes distinctes, libellés renommés,
-// section Envoi retirée. Empreintes recalées après comparaison du HTML rendu main / branche (seuls changements : libellés, sections
-// ouvertes ensemble, icônes distinctes, Presse et Réseaux regroupés, Roumanie retirée, entrées renommées/réordonnées).
-// Filet modifié : pourquoi — V1-32/34 : « Vue d’ensemble » et « Passages » (ex-/scraper-runs) entrent dans « Collecte ». Voulu.
-// Fusion avec main (V1-30) : empreintes recalées après cumul des deux changements de la barre.
-// Filet modifié : pourquoi — V1-30 : les quatre entrées de « À traiter » (doublons, personnes à rattacher, propositions,
-// demandes des personnes) deviennent UNE entrée « À traiter » ; seules ces lignes de la barre changent. Empreintes recalées.
-// Filet modifié : pourquoi — train-1 : fusion V1-32/34 + V1-43/44 (Vue d’ensemble, Sites de commerciaux, Passages) ; empreintes recalées, valeurs relevées.
-const EMPREINTE_BARRE = 'b5759a6df27327e443cf0267b1d25ae961c5f403515738d91d4296f4daa4f28f';
-const EMPREINTE_EN_TETE = '5a165ed65e73b212d5ffb0f546349c08da34edd2bd00de78f96da55f6e781f2c';
-// Filet modifié : pourquoi — V1-29 : le bouton du téléphone devient « Menu » (icône + mot, cible de 44 px) au lieu d'une icône seule.
+const EMPREINTE_BARRE = '99ba8651fcb1cb45c5c0354b2be8ec0f25f5a42cb164567115807baf6df7084e';
+const EMPREINTE_EN_TETE = 'da67bb3d602dde7f4ae404dfe344c471e9e3eda40670182fb2200f868a740b9b';
+
+/** Le bloc de menu : la barre étroite et son panneau (le parent de la `nav` principale). */
+const blocMenu = () => screen.getByRole('navigation', { name: 'Navigation principale' }).parentElement?.outerHTML ?? '';
 
 describe('Sans Envoi — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
-  it('mêmes entrées, même ordre, mêmes libellés', async () => {
+  it('mêmes rubriques, mêmes entrées, même ordre, mêmes libellés', async () => {
     const vue = await renderScreen(<p>Contenu</p>, { path: '/companies', withLayout: true });
     await waitFor(() => expect(vue.queryClient.getQueryState(['crm', 'features'])?.status).toBe('success'));
-    const nav = screen.getByRole('navigation', { name: 'Navigation principale' });
-    const entrees = [...nav.querySelectorAll('a')].map((a) => [a.getAttribute('href'), a.textContent?.trim()]);
-    expect(entrees).toEqual(MENU_D_AUJOURD_HUI.map(([to, libelle]) => [to, libelle]));
+    const menu = await lireLeMenu();
+    expect(menu.rubriques).toEqual(RUBRIQUES_D_AUJOURD_HUI);
+    expect(menu.entrees).toEqual(Object.fromEntries(Object.entries(MENU_D_AUJOURD_HUI).map(([id, l]) => [id, l.map(([to, libelle]) => [to, libelle])])));
     expect(screen.queryByRole('navigation', { name: 'Choisir le produit' })).toBeNull();
     expect(screen.queryByRole('button', { name: /tout arrêter/i })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Nouvelle campagne' })).toBeNull();
+    expect(document.querySelector('a[href^="/envoi"]')).toBeNull();
   });
 
-  it('la barre latérale et l’en-tête rendent le MÊME HTML qu’avant DM0-COQ', async () => {
+  it('le menu et l’en-tête rendent le MÊME HTML qu’à la livraison du menu à deux niveaux', async () => {
     const vue = await renderScreen(<p>Contenu</p>, { path: '/companies', withLayout: true });
     await screen.findAllByText('Will Test');
     await waitFor(() => expect(vue.queryClient.getQueryState(['crm', 'features'])?.status).toBe('success'));
-    const barre = document.querySelector('aside')?.outerHTML ?? '';
+    const barre = blocMenu();
     const enTete = document.querySelector('header[role="banner"]')?.outerHTML ?? '';
-    expect(createHash('sha256').update(barre).digest('hex'), 'Barre latérale modifiée sans Envoi').toBe(EMPREINTE_BARRE);
+    expect(createHash('sha256').update(barre).digest('hex'), 'Menu modifié sans Envoi').toBe(EMPREINTE_BARRE);
     expect(createHash('sha256').update(enTete).digest('hex'), 'En-tête modifié sans Envoi').toBe(EMPREINTE_EN_TETE);
   });
 });
@@ -336,33 +347,47 @@ describe('Sans Envoi — le menu est IDENTIQUE à aujourd’hui (instantané)', 
  * barre relevées sur `main` (6dddcf1) avant DM0-COQ ; l'en-tête est le même
  * que console fermée.
  */
-/** Les trois entrées de la console, à leur place, puis le reste à l'identique. */
-const MENU_CONSOLE_OUVERTE: ReadonlyArray<readonly [string, string]> = [
-  ['/', 'Accueil'],
-  ['/taches', 'Mes tâches'],
-  ['/affaires', 'Affaires'],
-  ['/a-traiter', 'À traiter'],
-  ['/companies', 'Entreprises'],
-  ['/console/contacts', 'Contacts'],
-  ['/console/lettre-et-guide', 'Newsletter et guide'],
-  ['/origines', 'D’où viennent les contacts'],
-  ...MENU_D_AUJOURD_HUI.slice(4),
-];
-const EMPREINTE_BARRE_CONSOLE_OUVERTE = '44fd2df44aaf61a9b9b39faa16a55438b33d23d3ecb250fd3dfa589aaf884a6d';
+/**
+ * Les entrées que la console ouvre, à leur place, puis le reste à l'identique.
+ * Filet modifié : pourquoi — même passage au menu à deux niveaux ; la console ajoute « Affaires » (lien direct),
+ * « Tâches », le contact de la console, « Apporteurs » et « Origines » ; rien d'Envoi.
+ */
+const MENU_CONSOLE_OUVERTE: Readonly<Record<string, ReadonlyArray<readonly [string, string]>>> = {
+  ...MENU_D_AUJOURD_HUI,
+  'a-faire': [
+    ['/taches', 'Tâches'],
+    ['/a-traiter', 'À traiter'],
+  ],
+  'ma-base': [
+    ['/companies', 'Entreprises'],
+    ['/console/contacts', 'Contacts'],
+    ['/apporteurs', 'Apporteurs'],
+    ['/listes', 'Listes'],
+  ],
+  affaires: [['/affaires', 'Affaires']],
+  rapports: [
+    ['/coverage', 'Carte de France'],
+    ['/origines', 'Origines'],
+  ],
+};
+const RUBRIQUES_CONSOLE_OUVERTE = ['accueil', 'a-faire', 'ma-base', 'affaires', 'presse', 'collecte', 'rapports', 'reglages'];
+const EMPREINTE_BARRE_CONSOLE_OUVERTE = '7780c5d90e4b882abd9dc9fefaadb1e5141c74e6458916d0e217efaa87ce3ad9';
 
 describe('Sans Envoi, console ouverte — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
-  it('mêmes entrées, même ordre, mêmes libellés ; même HTML de la barre et de l’en-tête', async () => {
+  it('mêmes rubriques, entrées et libellés ; même HTML du menu et de l’en-tête', async () => {
     const vue = await renderScreen(<p>Contenu</p>, { path: '/companies', withLayout: true, consoleFeatures: 'open' });
     await screen.findAllByText('Will Test');
     await waitFor(() => expect(vue.queryClient.getQueryState(['crm', 'features'])?.status).toBe('success'));
-    const nav = screen.getByRole('navigation', { name: 'Navigation principale' });
-    const entrees = [...nav.querySelectorAll('a')].map((a) => [a.getAttribute('href'), a.textContent?.trim()]);
-    expect(entrees).toEqual(MENU_CONSOLE_OUVERTE.map(([to, libelle]) => [to, libelle]));
+    // L'empreinte se prend AVANT d'ouvrir les rubriques une à une.
+    const barre = blocMenu();
+    const enTete = document.querySelector('header[role="banner"]')?.outerHTML ?? '';
+    expect(createHash('sha256').update(barre).digest('hex'), 'Menu modifié sans Envoi').toBe(EMPREINTE_BARRE_CONSOLE_OUVERTE);
+    expect(createHash('sha256').update(enTete).digest('hex'), 'En-tête modifié sans Envoi').toBe(EMPREINTE_EN_TETE);
+    const menu = await lireLeMenu();
+    expect(menu.rubriques).toEqual(RUBRIQUES_CONSOLE_OUVERTE);
+    expect(menu.entrees).toEqual(Object.fromEntries(Object.entries(MENU_CONSOLE_OUVERTE).map(([id, l]) => [id, l.map(([to, libelle]) => [to, libelle])])));
     expect(screen.queryByRole('navigation', { name: 'Choisir le produit' })).toBeNull();
     expect(screen.queryByRole('button', { name: /tout arrêter/i })).toBeNull();
-    const barre = document.querySelector('aside')?.outerHTML ?? '';
-    const enTete = document.querySelector('header[role="banner"]')?.outerHTML ?? '';
-    expect(createHash('sha256').update(barre).digest('hex'), 'Barre latérale modifiée sans Envoi').toBe(EMPREINTE_BARRE_CONSOLE_OUVERTE);
-    expect(createHash('sha256').update(enTete).digest('hex'), 'En-tête modifié sans Envoi').toBe(EMPREINTE_EN_TETE);
+    expect(document.querySelector('a[href^="/envoi"]')).toBeNull();
   });
 });

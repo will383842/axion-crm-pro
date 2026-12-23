@@ -15,6 +15,8 @@ import { EvenementDetailPage } from '@/features/evenements/EvenementDetailPage';
 import { FederationsPage } from '@/features/federations/FederationsPage';
 import { FederationDetailPage } from '@/features/federations/FederationDetailPage';
 import { ATraiterPage, ongletDeLAdresse, type OngletATraiter } from '@/features/a-traiter/ATraiterPage';
+import { ProspectsApporteursPage } from '@/features/prospects-apporteurs/ProspectsApporteursPage';
+import { ProspectFichePage } from '@/features/prospects-apporteurs/ProspectFichePage';
 import { ListesManuellesPage } from '@/features/listes/ListesManuellesPage';
 import { ListeManuelleDetailPage } from '@/features/listes/ListeManuelleDetailPage';
 // D22-005 — la route `/contacts` ne monte plus l'écran directement : elle passe
@@ -104,6 +106,7 @@ import { ReputationLotPage } from '@/features/envoi/pilotage/ReputationLotPage';
 import { AdressesEcarteesPage } from '@/features/envoi/conformite/AdressesEcarteesPage';
 import { ChercherEnvoiPage } from '@/features/envoi/pilotage/ChercherEnvoiPage';
 import { FeuVertPage } from '@/features/envoi/pilotage/FeuVertPage';
+import { MiseEnRoutePage } from '@/features/envoi/pilotage/MiseEnRoutePage';
 import { DesinscriptionsPage } from '@/features/envoi/conformite/DesinscriptionsPage';
 import { AlertesEnvoiPage } from '@/features/envoi/conformite/AlertesEnvoiPage';
 import { SequencesPage } from '@/features/envoi/sequences/SequencesPage';
@@ -214,6 +217,8 @@ function versOnglet(onglet: OngletATraiter) {
 }
 const doublonsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/doublons', beforeLoad: versOnglet('doublons') });
 // 2026-09-30 — listes manuelles : des fiches choisies à la main, sous un nom.
+const prospectsApporteursRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/prospects-apporteurs', component: ProspectsApporteursPage });
+const prospectFicheRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/prospects-apporteurs/$prospectId', component: ProspectFichePage });
 const listesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/listes', component: ListesManuellesPage });
 const listeDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/listes/$listeId', component: ListeManuelleDetailPage });
 const mediaRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/media', component: MediaListPage });
@@ -476,7 +481,18 @@ const envoiResultatsRoute = createRoute({ getParentRoute: () => layoutRoute, pat
 // Offre « Envoi seul » : le carnet de destinataires (ADR-11 § 11.5).
 const envoiDestinatairesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/campagnes/destinataires', beforeLoad: gardeEnvoi, component: DestinatairesPage });
 const envoiCampagneRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/campagnes/$campagneId', beforeLoad: gardeEnvoi, component: CampagneSuiviPage });
-const envoiReponsesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/reponses', beforeLoad: gardeEnvoi, component: ReponsesPage });
+// Lot 3 F11 : `?contact_id=` (entier > 0) filtre l'écran sur un contact (lien depuis sa fiche) ; toute autre valeur est ignorée.
+const envoiReponsesRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: '/envoi/reponses',
+  beforeLoad: gardeEnvoi,
+  component: ReponsesPage,
+  validateSearch: (recherche: Record<string, unknown>): { contact_id?: number } => {
+    const brut = recherche.contact_id;
+    const valeur = typeof brut === 'string' && /^[1-9][0-9]{0,14}$/.test(brut) ? Number(brut) : brut;
+    return typeof valeur === 'number' && Number.isSafeInteger(valeur) && valeur > 0 ? { contact_id: valeur } : {};
+  },
+});
 const envoiReponsesARattacherRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/reponses/a-rattacher', beforeLoad: gardeEnvoi, component: ReponsesARattacherPage });
 const envoiReponsesTraiteesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/reponses/traitees', beforeLoad: gardeEnvoi, component: ReponsesTraiteesPage });
 const envoiBoitesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/boites', beforeLoad: gardeEnvoi, component: BoitesPage });
@@ -490,6 +506,7 @@ const envoiChauffeRoute = createRoute({ getParentRoute: () => layoutRoute, path:
 const envoiSanteRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sante', beforeLoad: gardeEnvoi, component: SantePage });
 const envoiChercherRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sante/chercher', beforeLoad: gardeEnvoi, component: ChercherEnvoiPage });
 const envoiReputationRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sante/reputation', beforeLoad: gardeEnvoi, component: ReputationPage });
+const envoiMiseEnRouteRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sante/mise-en-route', beforeLoad: gardeEnvoi, component: MiseEnRoutePage });
 const envoiFeuVertRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sante/feu-vert', beforeLoad: gardeEnvoi, component: FeuVertPage });
 const envoiSequencesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sequences', beforeLoad: gardeEnvoi, component: SequencesPage });
 const envoiSequenceRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/sequences/$sequenceId', beforeLoad: gardeEnvoi, component: SequencePage });
@@ -526,6 +543,8 @@ export const routeTree = rootRoute.addChildren([
     aTraiterRoute,
     doublonsRoute,
     listesRoute,
+    prospectsApporteursRoute,
+    prospectFicheRoute,
     listeDetailRoute,
     mediaRoute,
     mediaDetailRoute,
@@ -606,6 +625,7 @@ export const routeTree = rootRoute.addChildren([
     envoiAdressesEcarteesRoute,
     envoiChercherRoute,
     envoiFeuVertRoute,
+    envoiMiseEnRouteRoute,
     envoiSequencesRoute,
     envoiSequenceRoute,
     envoiInscriptionsRoute,

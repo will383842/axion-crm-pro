@@ -117,6 +117,13 @@ final class DepotMemoire implements DepotSocle
 
     public int $plafondEspace = 300;
 
+    public int $plafondDur = 300;
+
+    public function plafondDur(string $workspaceId): int
+    {
+        return $this->plafondDur;
+    }
+
     public function plafondEspace(string $workspaceId): int
     {
         return $this->plafondEspace;
@@ -125,7 +132,8 @@ final class DepotMemoire implements DepotSocle
     public function reserverPlaceEspace(string $workspaceId, DateTimeImmutable $jour, int $plafond): bool
     {
         $j = $jour->format('Y-m-d');
-        if (min($plafond, 300) < 1 || ($this->placesEspace[$j] ?? 0) >= min($plafond, 300)) {
+        $m = min($plafond, $this->plafondDur);
+        if ($m < 1 || ($this->placesEspace[$j] ?? 0) >= $m) {
             return false;
         }
         $this->placesEspace[$j] = ($this->placesEspace[$j] ?? 0) + 1;

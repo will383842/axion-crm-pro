@@ -62,6 +62,8 @@ paths:
       description: |
         Permission requise, `workspaces.manage` (403 sinon). Refusée (409) tant
         qu'un frein, l'arrêt général ou une pause automatique est actif.
+        ENV-L4B : en-tête `X-Code-Confirmation` exigé (code de double authentification, à usage unique) ; 403 `double_auth_requise`,
+        `confirmation_requise` ou `confirmation_refusee`, 429 `trop_d_essais`.
       parameters:
         - $ref: './commun.yaml#/components/parameters/Identifiant'
       responses:
@@ -73,6 +75,7 @@ paths:
         '403': { $ref: './commun.yaml#/components/responses/Erreur' }
         '404': { $ref: './commun.yaml#/components/responses/Erreur' }
         '409': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '429': { $ref: './commun.yaml#/components/responses/Erreur' }
 components:
   schemas:
     StatutSequence:

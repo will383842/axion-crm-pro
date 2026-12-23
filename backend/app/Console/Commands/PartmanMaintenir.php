@@ -260,6 +260,12 @@ class PartmanMaintenir extends Command
             [$table],
         );
 
+        // L8-02 : les partitions créées par la maintenance ne reçoivent pas le déclencheur TRUNCATE (instruction) de
+        // la mère. On le pose ici, sans toucher aux données (fonction créée par la migration 2026_12_22_000710).
+        if ($table === 'public.audit_logs' && DB::scalar("SELECT to_regproc('public.audit_logs_garder_partitions') IS NOT NULL")) {
+            DB::select('SELECT public.audit_logs_garder_partitions()');
+        }
+
         $horizonApres = $this->horizon($table);
 
         if ($horizonApres === null) {

@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\EnvoiBoiteAccesImapController;
 use App\Http\Controllers\Api\EnvoiBoitesController;
 use Illuminate\Support\Facades\Route;
 
@@ -11,7 +12,8 @@ Route::middleware('permission:users.manage')->group(function () {
     Route::get('/envoi/boites/{id}', [EnvoiBoitesController::class, 'lire'])->whereUuid('id');
     Route::post('/envoi/boites/{id}/suspendre', [EnvoiBoitesController::class, 'suspendre'])->whereUuid('id');
 });
-Route::post('/envoi/boites/{id}/reactiver', [EnvoiBoitesController::class, 'reactiver'])->whereUuid('id')->middleware('permission:workspaces.manage');
+Route::post('/envoi/boites/{id}/reactiver', [EnvoiBoitesController::class, 'reactiver'])->whereUuid('id')
+    ->middleware(['permission:workspaces.manage', 'confirmation-forte:envoi.forcer']); // ENV-L4B
 
 // F3-B1 : ajout par l'écran, propriétaire seul (`workspaces.manage`, 403 sinon), en deux temps (code de confirmation puis création).
 Route::middleware('permission:workspaces.manage')->group(function () {
@@ -25,3 +27,7 @@ Route::middleware('permission:workspaces.manage')->group(function () {
     Route::post('/envoi/boites/test-connexion', [EnvoiBoitesController::class, 'serveurReelRequis']);
     Route::put('/envoi/boites/{id}/reglages', [EnvoiBoitesController::class, 'serveurReelRequis']);
 });
+
+// PR-11 (C6) : secret de relève (accès IMAP) saisi depuis la console, propriétaire seul. Écriture seule, jamais relue ; aucune connexion IMAP.
+Route::put('/envoi/boites/{id}/acces-imap', [EnvoiBoiteAccesImapController::class, 'poser'])->whereUuid('id')
+    ->middleware(['permission:workspaces.manage', 'throttle:envoi-infra-ecriture']);

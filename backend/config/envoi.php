@@ -38,8 +38,13 @@ return [
     'chauffe_plafond_ip_jour' => (int) env('ENVOI_CHAUFFE_PLAFOND_IP_JOUR', 300),
     // Plafond GLOBAL (tous espaces), en plus du plafond par espace.
     'plafond_global_jour' => (int) env('ENVOI_PLAFOND_GLOBAL_JOUR', 20),
+    // Borne du plafond GLOBAL, distincte du plafond dur d'un espace (`plafond.dur_max`) : 300 par défaut, 5000 au plus (code).
+    'plafond_global_borne' => (int) env('ENVOI_PLAFOND_GLOBAL_BORNE', 300),
     // Clé HMAC des empreintes de témoins. Jamais dans le dépôt : posée dans l'environnement.
     'cle_empreinte' => (string) env('ENVOI_CLE_EMPREINTE', ''),
+    // Clé HMAC DÉDIÉE des empreintes de personnes du coffre de clés (32 caractères au moins ; jamais dans le dépôt, jamais APP_KEY).
+    // Stable : la changer rend les clés existantes introuvables. Vide => le coffre refuse (fermé).
+    'cle_empreinte_personnes' => (string) env('ENVOI_CLE_EMPREINTE_PERSONNES', ''),
     // R08 — clés HMAC des codes de validation de campagne : JSON {"version":"clé"} dans l'environnement, jamais dans le dépôt.
     // 32 caractères au moins par clé ; vide => aucun code émis ni accepté. `cle_codes_campagne_version` = clé active à l'émission
     // (les anciennes versions restent lues pour vérifier les codes encore vivants).
@@ -57,6 +62,10 @@ return [
         'app' => (string) env('ENVOI_DESINSCRIPTION_URL_APP', ''),
         'api' => (string) env('ENVOI_DESINSCRIPTION_URL_API', ''),
     ],
+    // ENV-L1-DESINSC — lien sur `<préfixe>.<domaine d'envoi>` (domaines de `envoi_domaines` seulement). Faux par défaut : lien
+    // inchangé, aucun contrôle d'hôte. À allumer APRÈS les CNAME et le TLS. Ne plus changer le préfixe ensuite (liens envoyés).
+    'desinscription_par_domaine' => filter_var(env('ENVOI_DESINSCRIPTION_PAR_DOMAINE', false), FILTER_VALIDATE_BOOLEAN) === true,
+    'desinscription_prefixe' => (string) (env('ENVOI_DESINSCRIPTION_PREFIXE') ?: 'desinscription'),
     // Adresse de contact générique affichée sur la page de refus d'un lien expiré (facultative).
     'contact_desinscription' => (string) env('ENVOI_CONTACT_DESINSCRIPTION', ''),
     // K1 — serveur d'envoi (ADR K0 D3/D7). TOUT vient de l'environnement ; jamais de fichier ni de secret dans le

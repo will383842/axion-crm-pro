@@ -7,6 +7,7 @@ use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Envoi\EmpreinteTemoin;
 use App\Envoi\Exceptions\TemoinRefuse;
 use App\Envoi\JourEnvoi;
+use App\Envoi\PasserelleLocale;
 use App\Envoi\Reglages\ReglesPrudence;
 use App\Envoi\Sequence\Evenement;
 use App\Support\EligibiliteCampagne;
@@ -184,10 +185,20 @@ final class DepotSocleDb implements DepotSocle
         });
     }
 
+    public function plafondDur(string $workspaceId): int
+    {
+        return WorkspaceContext::run($workspaceId, function () use ($workspaceId): int {
+            $v = DB::table('envoi_reglages')->where('workspace_id', $workspaceId)->where('cle', PasserelleLocale::CLE_PLAFOND_DUR)->value('valeur');
+            $n = is_string($v) && preg_match('/^[0-9]{1,5}$/', $v) === 1 ? (int) $v : 0;
+
+            return $n >= 1 ? min($n, PasserelleLocale::PLAFOND_ABSOLU) : PasserelleLocale::PLAFOND_MAX;
+        });
+    }
+
     public function reserverPlaceEspace(string $workspaceId, DateTimeImmutable $jour, int $plafond): bool
     {
         return WorkspaceContext::run($workspaceId, fn (): bool => (bool) (DB::selectOne(
-            'SELECT envoi_compteur_espace_reserver(?::uuid, ?::date, ?::int) AS r',
+            'SELECT envoi_compteur_espace_reserver_v2(?::uuid, ?::date, ?::int) AS r',
             [$workspaceId, $jour->format('Y-m-d'), $plafond],
         )->r ?? false));
     }

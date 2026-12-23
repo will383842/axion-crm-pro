@@ -51,17 +51,19 @@ import {
   List,
   UserX,
   Handshake,
+  UserSearch,
   History,
   Gauge,
 } from 'lucide-react';
 import { cn, Tooltip } from '@/components/ui';
 import { fileLinkedinDisponible } from './useDrapeauxMenu';
+import { espaceDeLaBarre } from './espaceDeLaBarre';
 import { WorkspaceSelector } from './WorkspaceSelector';
 import { SelecteurProduit, PastilleProduit } from './SelecteurProduit';
 import { construireMenu, DRAPEAUX_FERMES, type DrapeauxMenu } from './navigationRegistre';
 import { sectionsEnvoi, LIBELLES_COMPTEUR_ENVOI, type CleCompteurEnvoi } from './navigationEnvoi';
-import { useProduitCourant, type Produit } from '@/features/socle/produit/useProduitCourant';
-import { dernierEspace, type EspaceProduit } from '@/features/socle/produit/dernierePage';
+import { useProduitCourant } from '@/features/socle/produit/useProduitCourant';
+import { dernierEspace } from '@/features/socle/produit/dernierePage';
 import { useProduitsVisibles } from '@/features/socle/produits/useProduits';
 import { PointDeFeu, feuAffiche, useCompteursEnvoi, useEtatEnvois, type CompteursEnvoi, type FeuEnvois } from '@/features/socle/EtatEnvois';
 import { useConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
@@ -146,7 +148,7 @@ const icone = (I: typeof LayoutDashboard) => <I className="h-4 w-4" />;
 export const ICONES: Record<string, typeof LayoutDashboard> = {
   accueil: LayoutDashboard, taches: ListChecks, affaires: Briefcase, doublons: CopyCheck, arbitrage: Scale,
   propositions: Inbox, effacements: UserX, entreprises: Building2, contacts: Users2, 'contacts-ancien': UsersIcon,
-  lettre: Mail, origines: Compass, candidats: GraduationCap, apporteurs: Handshake, collectes: Megaphone,
+  lettre: Mail, origines: Compass, candidats: GraduationCap, apporteurs: Handshake, 'prospects-apporteurs': UserSearch, collectes: Megaphone,
   carte: MapIcon, 'vue-ensemble': Gauge, passages: History, sites: Store, segments: Target, listes: List, linkedin: Linkedin, medias: Newspaper,
   journalistes: Mic, envois: Send, federations: Landmark, evenements: CalendarDays, parametres: SettingsIcon,
   utilisateurs: UserCog, etiquettes: Hash, rgpd: ShieldCheck, sante: Activity, moteurs: Bot, relais: Network,
@@ -187,17 +189,7 @@ export function sectionsDeNavigation(
 
 export { fileLinkedinDisponible };
 
-/**
- * DM0-COQ — l'espace dont la barre montre le menu (ADR-14 : un produit à la
- * fois). Un écran COMMUN (utilisateurs, journal, RGPD, compte) garde la barre
- * du dernier produit parcouru.
- */
-export function espaceDeLaBarre(produit: Produit, visibles: Record<EspaceProduit, boolean>, dernier: EspaceProduit | null): EspaceProduit {
-  if (produit === 'envoi' && visibles.envoi) return 'envoi';
-  if (produit === 'commun' && dernier !== null && visibles[dernier]) return dernier;
-  if (visibles.crm) return 'crm';
-  return visibles.envoi ? 'envoi' : 'crm';
-}
+export { espaceDeLaBarre } from './espaceDeLaBarre';
 
 export interface SidebarProps {
   collapsed: boolean;

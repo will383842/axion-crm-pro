@@ -181,6 +181,8 @@ final class RegistreCollectes
      * @var array<string, string>
      */
     public const HORS_COLLECTE = [
+        'crm:volume-fictif' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:volume-mesurer' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'anomaly:detect' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'app:pentest-self-check' => 'auto-contrôle de sécurité de l\'application',
         'audiences:full-refresh' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
@@ -193,11 +195,13 @@ final class RegistreCollectes
         'crm:candidats-rapprocher' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:canaux:etat' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:claude:cles' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:collecte:recettes-importer' => 'import de recettes (réglages) depuis un fichier privé : aucune donnée de prospect collectée, la collecte reste aux exécuteurs',
         'crm:compte:double-auth' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:mesure:couverture-contacts' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:doublons-personnes' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:doublons:detecter' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:doublons:fusionner' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:droits:verifier' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:enrichissement:perimetre' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:entreprises:rechauffer-cache' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:etiquettes:inventaire' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
@@ -243,6 +247,7 @@ final class RegistreCollectes
         'envoi:lever-pause' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:listes-noires:controler' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:perimer-reservations' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:registre-rattraper' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:rejouer-commandes' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:relancer-effets-opposition' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:releve-imap' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
@@ -279,6 +284,7 @@ final class RegistreCollectes
         'media:sync-from-companies' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
         'naf:import' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
         'origines:masquer-commentaire-ref' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
+        'origines:releve-allumage' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
         'produits:activer' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'produits:suspendre' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'prospection-linkedin:releve' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',

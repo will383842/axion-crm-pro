@@ -273,6 +273,11 @@ export interface operations {
         parameters: {
             query?: {
                 classement?: components["schemas"]["ClassementReponse"];
+                /**
+                 * @description Ne rend que les réponses de ce contact (id d'injection de l'événement, dernier rattachement manuel, ou geste « fiche »).
+                 *     Les comptes `par_file` et `par_classement` suivent le filtre. Contact d'un autre espace : liste vide.
+                 */
+                contact_id?: number;
                 file?: "a_traiter" | "a_rattacher" | "traitees";
                 page?: components["parameters"]["Page"];
                 par_page?: components["parameters"]["ParPage"];
@@ -304,6 +309,15 @@ export interface operations {
                             traitees: number;
                         };
                     };
+                };
+            };
+            /** @description `contact_id` invalide (entier strictement positif attendu). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Erreur"];
                 };
             };
         };

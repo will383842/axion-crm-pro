@@ -421,8 +421,12 @@ test('B10-016-PORTEE PLAFOND — les lectures DB::table aveugles a deleted_at n 
         // doit être RETROUVÉE pour n'être ni recréée en double ni restaurée (le code renvoie
         // `fiche_a_la_corbeille` / `contact_a_la_corbeille`). Même raison que `DossierClientIngest` ci-dessus.
         // Les lectures de `workspaces` du contrôleur, elles, filtrent `deleted_at` : plafond inchangé.
-        'companies' => 37,
-        'contacts' => 37,
+        // 37 -> 38 : V3-08a, APRES examen : `ReseauComplementIngest` retrouve l'entreprise par SIRET puis SIREN et
+        // DOIT voir la corbeille (une fiche à la corbeille n'est ni proposée ni restaurée : le test
+        // `ReseauComplementEntrepriseTest` le prouve).
+        'companies' => 38,
+        // 37 -> 38 : L8-11, APRÈS examen : le verrou anti-production et la reprise doivent voir la corbeille.
+        'contacts' => 38,
         'email_audiences' => 0,
         'health_practitioners' => 2,
         'journalists' => 1,
@@ -448,7 +452,10 @@ test('B10-016-PORTEE PLAFOND — les lectures DB::table aveugles a deleted_at n 
         // voir les espaces à la corbeille : leurs demandes sont toujours en
         // base, et une demande d'effacement ne cesse pas d'exister parce que
         // son espace a été mis à la corbeille.
-        'workspaces' => 18,
+        // 18 -> 20 : V3-08a, APRES examen : le contrôleur du complément résout l'espace du réseau et l'espace cible par
+        // leur slug ; ce sont des espaces techniques fixes, leur éventuelle corbeille n'y change rien (même patron V3-06).
+        // 20 -> 21 : L8-11, APRÈS examen : le verrou anti-production et la reprise doivent voir la corbeille.
+        'workspaces' => 21,
     ];
 
     $tables = b10pTablesAEffacementDoux();
@@ -490,7 +497,9 @@ test('B10-016-PORTEE PLAFOND — les lectures DB::table aveugles a deleted_at n 
     // relecture #341 (plafond ci-dessus).
     // 108 -> 110 : G4-ENVOI : une opposition survit à la corbeille, ces deux lectures ignorent deleted_at volontairement
     // 110 -> 115 : V3-06, les deux lectures `companies` et les trois lectures `contacts` ci-dessus.
-    expect(count($aveugles))->toBeLessThanOrEqual(115);
+    // 115 -> 118 : V3-08a (plafonds `companies` +1 et `workspaces` +2 ci-dessus).
+    // 118 -> 120 : L8-11 (plafonds `contacts` +1 et `workspaces` +1 ci-dessus).
+    expect(count($aveugles))->toBeLessThanOrEqual(120);
 });
 
 /**

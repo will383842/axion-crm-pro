@@ -28,6 +28,7 @@ use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\AuteurRegistre;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\Support\ServeurEspion;
 use Tests\TestCase;
@@ -37,7 +38,7 @@ uses(TestCase::class, RefreshDatabase::class);
 const F2A_ADRESSE = 'dest@client.example.test';
 
 beforeEach(function () {
-    $this->ws = F::espace('zz-variables-f2a');
+    $this->ws = AuteurRegistre::espace('zz-variables-f2a');
     config(['envoi.cle_desinscription' => str_repeat('k', 40), 'envoi.desinscription_hote' => 'app', 'envoi.desinscription_hotes' => ['app' => 'https://app.example.test', 'api' => 'https://api.example.test']]);
     $this->lundi = new DateTimeImmutable('2026-11-16 10:00:00', new DateTimeZone('Europe/Paris'));
     FonctionsEspace::regler($this->ws, 'federations', true);

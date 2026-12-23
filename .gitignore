@@ -110,3 +110,7 @@ __pycache__/
 # (archives-depot-public-axion-crm-pro/, le 2026-12-13) : ne plus les publier ici.
 /_IMPORTS/
 /_SESSIONS/
+
+# V1-45 : recettes de collecte REELLES (noms de sites, selecteurs) = dossier PRIVE, jamais dans ce depot public.
+/_PRIVE/
+/backend/_PRIVE/

@@ -323,7 +323,7 @@ export interface ContenusAccords {
  * `Taxonomy::RENDEZ_VOUS_TYPES` côté API : étiquette `rdv:<valeur>` → libellé.
  */
 export const RENDEZ_VOUS_LABELS: Record<string, string> = {
-  diagnostic: 'Diagnostic IA',
+  diagnostic: 'Premier échange',
   'echange-projet': 'Échange projet',
   salon: 'Salon',
 };
@@ -349,4 +349,25 @@ export function tagLabel(slug: string): string {
   };
 
   return `${namespaces[namespace ?? ''] ?? namespace ?? ''} · ${value}`;
+}
+
+// ── Lot 3 F8 — chronologie de la fiche (contrat : backend/openapi/crm/fiche-contact.yaml) ──
+
+export type GenreTexte = 'appel' | 'note' | 'reponse';
+
+export interface EntreeChronologie {
+  id: string;
+  genre: 'envoi' | 'reponse' | 'rebond' | 'opposition' | 'appel' | 'note' | 'tache' | 'etat';
+  univers: 'business' | 'vivier';
+  le: string;
+  titre?: string;
+  etat?: string;
+  campagne?: string;
+  reponse_id?: number;
+  texte_disponible: boolean;
+}
+
+export interface ReponseChronologie {
+  data: EntreeChronologie[];
+  suivant: string | null;
 }

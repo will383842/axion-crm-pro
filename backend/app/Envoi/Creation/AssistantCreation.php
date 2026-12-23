@@ -8,7 +8,9 @@ use App\Envoi\Campagnes\FiltreOrigine;
 use App\Envoi\Campagnes\FiltreOrigineContenu;
 use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Campagnes\SelectionRefusee;
+use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\CampagneRefusee;
+use App\Envoi\PasserelleLocale;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
@@ -47,6 +49,7 @@ final class AssistantCreation
         private readonly ?\Closure $horloge = null,
         private readonly int $lignesMax = self::LIGNES_MAX,
         private readonly ?SelectionDestinataires $selection = null,
+        private readonly ?DepotSocle $socle = null,
     ) {}
 
     /** @return array<string, mixed> */
@@ -114,8 +117,10 @@ final class AssistantCreation
             if (array_key_exists('boites', $corps)) {
                 $changes['boites'] = array_values((array) $corps['boites']);
             }
-            if (array_key_exists('plafond_jour', $corps) && (! is_int($corps['plafond_jour']) || $corps['plafond_jour'] < 1 || $corps['plafond_jour'] > 300)) {
-                throw ErreurCreation::invalide('validation', 'Le plafond par jour est un entier de 1 à 300.');
+            // ENV-PLAFOND : même borne que la passerelle (plafond dur de l'espace, 300 tant que rien n'est posé).
+            $dur = $this->socle?->plafondDur($ws) ?? PasserelleLocale::PLAFOND_MAX;
+            if (array_key_exists('plafond_jour', $corps) && (! is_int($corps['plafond_jour']) || $corps['plafond_jour'] < 1 || $corps['plafond_jour'] > $dur)) {
+                throw ErreurCreation::invalide('validation', 'Le plafond par jour est un entier de 1 à ' . $dur . '.');
             }
         } elseif ($etape === 4) {
             $this->programmation($corps);
@@ -172,9 +177,9 @@ final class AssistantCreation
     /** @return array<string, mixed> */
     private function cible(mixed $cible): array
     {
-        if (! is_array($cible) || ! in_array($cible['type'] ?? null, ['liste', 'audience', 'etiquette', 'carnet'], true)
+        if (! is_array($cible) || ! in_array($cible['type'] ?? null, ['liste', 'audience', 'etiquette', 'carnet', 'tous'], true)
             || ! is_string($cible['reference'] ?? null) || trim($cible['reference']) === '') {
-            throw ErreurCreation::invalide('validation', 'La cible a un type connu (liste, audience, etiquette, carnet) et une référence.');
+            throw ErreurCreation::invalide('validation', 'La cible a un type connu (liste, audience, etiquette, carnet, tous) et une référence.');
         }
         if (str_contains(json_encode($cible, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), '@')) {
             throw ErreurCreation::invalide('validation', 'La cible ne contient aucune adresse e-mail : choisissez une liste, une audience ou une étiquette.');
@@ -436,6 +441,9 @@ final class AssistantCreation
             $type === 'etiquette' => $this->requeteEtiquette($ws, $reference),
             $type === 'carnet' && $numerique => DB::table('companies')->where('workspace_id', $ws)->where('id', (int) $reference)
                 ->select(['id as cle', 'email_generic as email', DB::raw('NULL as email2'), 'siren as siren']), // G4-ENVOI : une opposition survit à la corbeille, cette lecture ignore deleted_at volontairement
+            // V2-36a : « tous » = fiches de l'espace hors corbeille (même périmètre que le comptage), adresse générique + SIREN
+            $type === 'tous' => DB::table('companies')->where('workspace_id', $ws)->whereNull('deleted_at')
+                ->select(['id as cle', 'email_generic as email', DB::raw('NULL as email2'), 'siren as siren']),
             default => null,
         };
         if ($requete === null) {
@@ -443,7 +451,7 @@ final class AssistantCreation
         }
         if ($type === 'etiquette') {
             $colonneCle = 'company_tag.company_id';
-        } elseif ($type === 'carnet') {
+        } elseif ($type === 'carnet' || $type === 'tous') {
             $colonneCle = 'id';
         }
 
@@ -555,6 +563,7 @@ final class AssistantCreation
             $type === 'audience' && $numerique => DB::table('audience_members')->where('workspace_id', $ws)->where('audience_id', (int) $reference)->count(),
             $type === 'etiquette' => DB::table('company_tag')->join('tags', 'tags.id', '=', 'company_tag.tag_id')->where('tags.workspace_id', $ws)->where('tags.slug', $reference)->count(),
             $type === 'carnet' && $numerique => DB::table('companies')->where('workspace_id', $ws)->where('id', (int) $reference)->count(),
+            $type === 'tous' => DB::table('companies')->where('workspace_id', $ws)->whereNull('deleted_at')->count(),
             default => 0,
         };
     }

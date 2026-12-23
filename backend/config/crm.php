@@ -245,6 +245,16 @@ return [
     | n'est acceptée qu'en mode `essai` ; en `actif`, elle reçoit le même 401
     | qu'une clé inconnue.
     |
+    | Clés du SITE (il signe avec les siennes, même contrat) :
+    |   - `site_secrets` : même format et mêmes règles, deux places PROPRES au
+    |     site (rotation) ; vide (défaut) = aucune clé du site. Ni identifiant ni
+    |     secret partagé avec un autre réglage, sinon refus de démarrage ;
+    |   - `site_routes` : routes ouvertes à ces clés, séparées par des virgules,
+    |     parmi `ConfigurationCanalPartners::ROUTES`. Un nom inconnu fait refuser
+    |     le démarrage ; vide = aucune. Ailleurs (ping compris), une clé du site
+    |     reçoit le même 401 qu'une clé inconnue.
+    | `kid_essai` ne désigne jamais une clé du site.
+    |
     | Valeurs BRUTES (aucune conversion ici) : la validation vit dans
     | `App\Support\Partners\ConfigurationCanalPartners`.
     */
@@ -254,6 +264,8 @@ return [
         'sortant_secrets' => env('CRM_PARTNERS_SORTANT_SECRETS', ''),
         'api3_tokens' => env('CRM_PARTNERS_API3_TOKENS', ''),
         'kid_essai' => env('CRM_PARTNERS_KID_ESSAI', ''),
+        'site_secrets' => env('CRM_PARTNERS_SITE_SECRETS', ''),
+        'site_routes' => env('CRM_PARTNERS_SITE_ROUTES', 'reseau-apporteur-synchro'),
         // V2-21 : réception des apporteurs sous contrat. Fermé par défaut (503).
         'reseau_apporteur_synchro' => env('CRM_PARTNERS_RESEAU_APPORTEUR_SYNCHRO', false),
         // V3-06 : déclarations d'entreprise et de contact par un apporteur. Fermé par défaut (503).

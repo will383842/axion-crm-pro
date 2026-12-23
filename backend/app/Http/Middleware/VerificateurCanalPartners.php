@@ -78,7 +78,8 @@ use Throwable;
  *      calcul de signature ;
  *   3. `X-Partners-Kid` au format fermé, cherché dans la liste des clés
  *      entrantes ACCEPTÉES dans ce mode (la clé d'essai ne l'est qu'en
- *      `essai`) ;
+ *      `essai` ; une clé du SITE ne l'est que sur les routes de
+ *      `CRM_PARTNERS_SITE_ROUTES`, d'après la route résolue par le routeur) ;
  *   4. `Idempotency-Key` au format fermé (sinon la signature ne peut pas être
  *      calculée) ;
  *   5. `X-Partners-Signature` (comparaison à temps constant, `HmacSignature`) ;
@@ -130,9 +131,9 @@ final class VerificateurCanalPartners
 
         // 3. Clé choisie par identifiant, dans la liste fermée du mode courant.
         $kid = self::entete($request, 'X-Partners-Kid');
-        $secret = $configuration->secretEntrantPour($kid);
+        $secret = $configuration->secretEntrantPour($kid, $request->route()?->getName());
         if ($secret === null) {
-            return self::refus($request, 'identifiant de clé inconnu ou non accepté dans ce mode');
+            return self::refus($request, 'identifiant de clé inconnu ou non accepté dans ce mode ou sur cette route');
         }
 
         // 4. Clé d'idempotence : elle fait partie de ce qui est signé.

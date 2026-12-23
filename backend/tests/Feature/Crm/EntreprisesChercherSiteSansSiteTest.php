@@ -18,7 +18,9 @@
  *     seul `--dry-run` passe ;
  *  9. site PAS LU (délai, 5xx, robots.txt illisible) : la fiche n'est pas
  *     marquée, elle reste à chercher ; des pannes en série arrêtent le lot ;
- * 10. fiche sans SIREN : jamais lue, jamais marquée.
+ * 10. fiche sans SIREN : jamais lue, jamais marquée ;
+ * 11. fiche en panne trois jours différents : elle passe après les autres,
+ *     sans jamais être marquée « aucun site ».
  *
  * AUCUN réseau : `Http::fake`. Fixtures FICTIVES (noms « ZZ », domaines `.test`).
  */
@@ -32,6 +34,7 @@ use App\Crm\Sites\SiteFiable;
 use App\Services\Domain\DomainFinderService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
@@ -446,4 +449,95 @@ test('la sélection ne grandit pas à chaque paquet : seules les fiches non marq
 
     $r = sssLancer(['--paquet' => '1']);
     expect($r['sortie'])->toMatch('/toujours sans site[^|]*\|\s*3\b/u')->and($limites)->toBe([1, 1, 1, 1]);
+});
+
+/** Le réseau : les hôtes de `$pannes` ne répondent pas, le reste est en 404. Les hôtes demandés vont dans `$hotes`. */
+function sssReseauEnPanne(array $pannes, array &$hotes): void
+{
+    Http::fake(function (Request $q) use ($pannes, &$hotes) {
+        $hote = (string) parse_url($q->url(), PHP_URL_HOST);
+        $hotes[] = $hote;
+
+        return in_array($hote, $pannes, true) ? throw new ConnectionException('cURL error 28: Operation timed out') : Http::response('', 404);
+    });
+}
+
+function sssPannes(int $id): ?array
+{
+    return json_decode((string) sssLigne($id)->metadata, true)[PerimetreEnrichissement::PANNES] ?? null;
+}
+
+test('fiche en panne trois jours différents : elle passe après les autres, --limite 1 avance, jamais marquée', function () {
+    $morte = sssFiche($this->espace, 'ZZ MORTE FICTIVE');
+    $suivante = sssFiche($this->espace, 'ZZ SUIVANTE FICTIVE');
+    $avant = (string) sssLigne($morte)->updated_at;
+    $hotes = [];
+    sssReseauEnPanne(['zzmortefictive.test'], $hotes);
+
+    sssLancer(['--limite' => '1']);
+    sssLancer(['--limite' => '1']); // le même jour : un seul essai compté
+    expect(sssPannes($morte))->toMatchArray(['n' => 1, 'le' => '2026-10-06']);
+    foreach (['2026-10-07', '2026-10-08'] as $jour) {
+        Carbon::setTestNow(Carbon::parse("{$jour} 10:00:00", 'Europe/Paris'));
+        sssLancer(['--limite' => '1']);
+    }
+    expect(sssPannes($morte))->toMatchArray(['n' => 3, 'le' => '2026-10-08'])
+        ->and(sssRecherche($suivante))->toBeNull()
+        ->and($hotes)->not->toContain('zzsuivantefictive.test');
+
+    sssLancer(['--limite' => '1']);
+    expect(sssRecherche($suivante))->toMatchArray(['resultat' => 'aucun'])
+        ->and(sssRecherche($morte))->toBeNull()
+        ->and((string) sssLigne($morte)->updated_at)->toBe($avant);
+
+    // Les autres sont faites : la fiche en panne est reprise.
+    $hotes = [];
+    sssLancer(['--limite' => '1']);
+    expect($hotes)->toContain('zzmortefictive.test')->and(sssRecherche($morte))->toBeNull();
+});
+
+test('fiches en panne durable : reprises à tour de rôle, la plus anciennement essayée d abord ; prouvée dès que le site répond', function () {
+    $recente = sssFiche($this->espace, 'ZZ RECENTE FICTIVE', ['metadata' => json_encode([PerimetreEnrichissement::PANNES => ['n' => 3, 'le' => '2026-10-05']])]);
+    $ancienne = sssFiche($this->espace, 'ZZ ANCIENNE FICTIVE', ['metadata' => json_encode(['autre' => 1, PerimetreEnrichissement::PANNES => ['n' => 12, 'le' => '2026-10-01']])]);
+    sssReseau(['https://zzanciennefictive.test/' => sssPage('SIREN ' . sssLigne($ancienne)->siren)]);
+
+    sssLancer(['--limite' => '1']);
+
+    expect(sssLigne($ancienne)->website)->toBe('https://zzanciennefictive.test/')
+        ->and(json_decode((string) sssLigne($ancienne)->metadata, true)['autre'])->toBe(1)
+        ->and(sssRecherche($recente))->toBeNull();
+});
+
+test('pannes en série : comptées aussi, sinon dix sites morts en tête bloqueraient le lot pour toujours', function () {
+    foreach (range(1, 10) as $i) {
+        sssFiche($this->espace, "ZZ MORTE{$i} FICTIVE");
+    }
+    $suivante = sssFiche($this->espace, 'ZZ SUIVANTE FICTIVE');
+    // Tous les candidats d'une fiche morte sont en panne ; la suivante répond.
+    Http::fake(fn (Request $q) => str_contains($q->url(), 'morte') ? throw new ConnectionException('cURL error 28: Operation timed out') : Http::response('', 404));
+
+    foreach (['2026-10-06', '2026-10-07', '2026-10-08'] as $jour) {
+        Carbon::setTestNow(Carbon::parse("{$jour} 10:00:00", 'Europe/Paris'));
+        expect(sssLancer()['code'])->toBe(1)->and(sssRecherche($suivante))->toBeNull();
+    }
+    sssLancer(['--limite' => '1']);
+
+    expect(sssRecherche($suivante))->toMatchArray(['resultat' => 'aucun']);
+});
+
+test('--dry-run ne compte aucune panne ; une fiche fermée pendant la lecture non plus', function () {
+    $id = sssFiche($this->espace, 'ZZ BLANCHE FICTIVE');
+    $hotes = [];
+    sssReseauEnPanne(['zzblanchefictive.test'], $hotes);
+    sssLancer(['--dry-run' => true]);
+    expect($hotes)->toContain('zzblanchefictive.test')->and(sssPannes($id))->toBeNull();
+
+    Http::swap(new HttpFactory);
+    Http::fake(function () use ($id) {
+        DB::table('companies')->where('id', $id)->update(['insee_ferme_le' => '2026-10-01']);
+
+        throw new ConnectionException('cURL error 28: Operation timed out');
+    });
+    sssLancer();
+    expect(sssPannes($id))->toBeNull();
 });

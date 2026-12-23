@@ -22,3 +22,9 @@ Interrupteur unique : `CRM_RECHERCHE_SITE_ACTIVE` (faux). Éteint, seul `--dry-r
 - Site : une page pas lue (DNS, délai, 5xx, robots.txt illisible) ne marque plus la fiche ; dix fiches de suite en panne arrêtent le lot. Une fiche sans SIREN n'est ni lue ni marquée.
 - Oppositions : le refus donné à la presse compte, et l'opposition est relue à l'acceptation d'un téléphone ou d'une adresse (`ValeurOpposee`). Sans clé d'empreinte des téléphones, un téléphone proposé ne peut plus être accepté.
 - `field_origins_at.phone` est daté ; la sélection ne grandit plus à chaque paquet.
+
+## Suites de la deuxième relecture
+
+- Téléphone : un titre d'agence web seul sur sa ligne (« Conception et réalisation », « Webdesign »…) ouvre une zone de tiers. « Le propriétaire du site s'engage… » n'annonce plus l'éditeur : il faut un titre seul ou un libellé suivi de « : ». Un saut de ligne du code de la page ne vaut plus un saut de ligne à l'écran.
+- Pannes : chaque jour de panne est compté dans `companies.metadata.recherche_site_pannes` ({n, le}). À partir de trois jours différents, la fiche passe après toutes les autres, puis à tour de rôle. Elle n'est jamais marquée « aucun site ».
+- Oppositions : l'opposition d'une organisation (SIREN) empêche aussi d'accepter une adresse proposée.

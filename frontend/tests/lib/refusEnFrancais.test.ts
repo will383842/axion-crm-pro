@@ -19,4 +19,11 @@ describe('403 en français', () => {
     const erreur = await api.get('/interdit').catch((e: unknown) => e);
     expect(messageApiLisible(erreur)).toBe('Réservé au propriétaire.');
   });
+
+  it('ne traduit que les refus 403', async () => {
+    const phrase = 'This action is unauthorized.';
+    server.use(http.get(apiUrl('/interdit'), () => HttpResponse.json({ message: phrase }, { status: 500 })));
+    const erreur = await api.get('/interdit').catch((e: unknown) => e);
+    expect(messageApiLisible(erreur)).toBe(phrase);
+  });
 });

@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import type { NouvelleTache, ReponseTaches, Tache } from './types';
 
@@ -45,6 +46,7 @@ export function useCocherTache() {
   const mutation = useMutation({
     mutationKey: CLE_COCHER,
     mutationFn: async ({ id, faite }: Coche) => (await api.patch<Tache>(`/crm/taches/${id}`, { faite })).data,
+    onError: () => toast.error('La tâche n’a pas été modifiée.'),
     // Le geste reste « en cours » jusqu'à la relecture qui le confirme (promesse attendue).
     onSettled: () => client.invalidateQueries({ queryKey: CLE_TACHES }),
   });

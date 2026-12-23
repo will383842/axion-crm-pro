@@ -505,6 +505,8 @@ export interface operations {
                         }[];
                         /** @description Préparation (matérialisation) de la campagne ; nul si elle n'a pas démarré. */
                         preparation: {
+                            /** @description « Ont déjà reçu ce message » : personnes écartées de la préparation car le registre des envois dit qu'elles ont déjà reçu le premier message (absent : aucune). */
+                            deja_recu?: number;
                             etat: string;
                             /** @description Personnes déjà préparées. */
                             inscrits: number;
@@ -640,7 +642,10 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @default false */
+                    /**
+                     * @description Coché par défaut : les destinataires déjà au registre pour le même message sont classés « deja_recu » (comptés, jamais supprimés). Le choix est gardé même sans les messages. Décoché, un message identique reste arrêté au départ.
+                     * @default true
+                     */
                     exclure_deja_recus?: boolean;
                     /** @default true */
                     garder_cible?: boolean;

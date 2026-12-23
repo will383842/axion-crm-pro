@@ -111,7 +111,7 @@ export function ReglageDestinatairesChamps({
         />
       </div>
 
-      <label className={cn('flex items-center gap-2 text-sm', listeExigee ? 'text-slate-700 dark:text-slate-300' : 'text-slate-400')}>
+      <label className={cn('flex items-center gap-2 text-sm', listeExigee ? 'text-slate-700 dark:text-slate-300' : 'text-slate-500')}>
         <input
           type="checkbox"
           disabled={!listeExigee}

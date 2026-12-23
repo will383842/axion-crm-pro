@@ -3,6 +3,7 @@
 namespace App\Envoi\Creation;
 
 use App\Crm\Opposition\StatutOpposition;
+use App\Crm\ReseauSegments\Criteres;
 use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\FiltreOrigine;
 use App\Envoi\Campagnes\FiltreOrigineContenu;
@@ -26,8 +27,16 @@ final class AssistantCreation
 {
     public const ETAPES_MAX = 5;
 
-    /** Clés lues par chaque étape ; les autres sont ignorées. */
-    private const CLES = [1 => ['nom', 'cible'], 2 => ['sequence', 'repli'], 3 => ['boites', 'plafond_jour'], 4 => ['depart_immediat', 'debut_le', 'jours', 'heures'], 5 => []];
+    /** Clés de chaque étape, telles que l'écran les envoie ; toute autre est REFUSÉE : l'ignorer perdrait une saisie sans le dire. */
+    private const CLES = [1 => ['nom', 'cible', 'reseau', 'exclure_deja_recus'], 2 => ['sequence', 'repli'], 3 => [...self::CLES_DEPART, 'boites', 'plafond_jour'], 4 => [], 5 => []];
+
+    private const CLES_DEPART = ['depart_immediat', 'debut_le', 'jours', 'heures'];
+
+    /** V2-36e — publics qui passent par le flux « reseau » ; le brouillon les garde, sans cible de prospection. */
+    private const PUBLICS_RESEAU = ['apporteurs' => 'Apporteurs du réseau', 'tout_le_monde' => 'Tout le monde'];
+
+    /** Colonne d'un brouillon sans cible : « liste 0 » ne désigne personne. */
+    private const CIBLE_VIDE = ['type' => 'liste', 'reference' => '0'];
 
     private const JOURS = ['lun', 'mar', 'mer', 'jeu', 'ven', 'sam', 'dim'];
 
@@ -55,7 +64,7 @@ final class AssistantCreation
     /** @return array<string, mixed> */
     public function creer(string $ws, string $auteur, string $nom): array
     {
-        $id = $this->depot->sousVerrou($ws, null, fn () => $this->depot->creer($ws, $nom, ['type' => 'liste', 'reference' => '0', 'libelle' => 'À choisir'], [], 1, ['contenu' => [], 'etapes_faites' => []], $auteur));
+        $id = $this->depot->sousVerrou($ws, null, fn () => $this->depot->creer($ws, $nom, self::CIBLE_VIDE + ['libelle' => 'À choisir'], [], 1, ['contenu' => [], 'etapes_faites' => []], $auteur));
 
         return $this->presenter($this->lire($ws, $id));
     }
@@ -94,6 +103,15 @@ final class AssistantCreation
         $saisie = json_decode($c->saisie, true) ?: [];
         $contenu = $saisie['contenu'] ?? [];
         $changes = [];
+        // Nom effacé à l'écran (« '' » arrive à null) : le dernier nom reste. Refuser l'étape entière garderait l'ANCIENNE cible,
+        // que l'écran ne montre plus.
+        if (in_array($corps['nom'] ?? null, [null, ''], true)) {
+            unset($corps['nom']);
+        }
+        $etrangeres = array_diff(array_keys($corps), self::CLES[$etape]);
+        if ($etrangeres !== []) {
+            throw ErreurCreation::invalide('validation', 'Réglage inconnu à l\'étape ' . $etape . ' : ' . mb_substr(implode(', ', $etrangeres), 0, 200) . '. Rien n\'a été enregistré.');
+        }
         foreach (self::CLES[$etape] as $cle) {
             if (array_key_exists($cle, $corps)) {
                 $contenu[$cle] = $corps[$cle];
@@ -110,9 +128,29 @@ final class AssistantCreation
                 }
                 $this->refuserOpposes($ws, $contenu['cible']);
                 $changes['cible'] = array_intersect_key($contenu['cible'], array_flip(['type', 'reference', 'libelle']));
+                unset($contenu['reseau']);
             }
-        } elseif ($etape === 2 && array_key_exists('sequence', $corps)) {
-            $changes['nb_etapes'] = $this->sequence($corps['sequence']);
+            if (array_key_exists('reseau', $corps)) {
+                unset($contenu['reseau']);
+                if ($corps['reseau'] !== null) {
+                    $contenu['reseau'] = $this->reseau($corps['reseau']);
+                }
+                // V2-36e : un public au réseau, ou plus aucune cible choisie, ne laisse AUCUNE cible de prospection.
+                if ($corps['reseau'] !== null || ! array_key_exists('cible', $corps)) {
+                    unset($contenu['cible']);
+                    $changes['cible'] = self::CIBLE_VIDE + ['libelle' => isset($contenu['reseau']) ? self::PUBLICS_RESEAU[$contenu['reseau']['public']] : 'À choisir'];
+                    if (($c->filtre_origine ?? null) !== null || ($c->filtre_origine_contenu ?? null) !== null) {
+                        $changes['filtre_origine'] = $changes['filtre_origine_contenu'] = null;
+                    }
+                }
+            }
+        } elseif ($etape === 2) {
+            if (array_key_exists('sequence', $corps)) {
+                $changes['nb_etapes'] = $this->sequence($corps['sequence']);
+            }
+            if (array_key_exists('repli', $corps)) {
+                $contenu['repli'] = $this->repli($corps['repli']);
+            }
         } elseif ($etape === 3) {
             if (array_key_exists('boites', $corps)) {
                 $changes['boites'] = array_values((array) $corps['boites']);
@@ -122,12 +160,28 @@ final class AssistantCreation
             if (array_key_exists('plafond_jour', $corps) && (! is_int($corps['plafond_jour']) || $corps['plafond_jour'] < 1 || $corps['plafond_jour'] > $dur)) {
                 throw ErreurCreation::invalide('validation', 'Le plafond par jour est un entier de 1 à ' . $dur . '.');
             }
-        } elseif ($etape === 4) {
             $this->programmation($corps);
+            // Valeur effacée à l'écran (null), ou départ immédiat : la date d'avant ne reste pas, la préparation la suivrait.
+            foreach (self::CLES_DEPART as $cle) {
+                if (($contenu[$cle] ?? null) === null || ($cle === 'debut_le' && ($contenu['depart_immediat'] ?? false) === true)) {
+                    unset($contenu[$cle]);
+                }
+            }
+        }
+        // « Exclure ceux qui ont déjà reçu » : rangé hors de `contenu`, là où la matérialisation le lit ; seul « false » est écrit (absent = exclure).
+        if ($etape === 1 && array_key_exists('exclure_deja_recus', $corps)) {
+            if (! is_bool($corps['exclure_deja_recus'])) {
+                throw ErreurCreation::invalide('validation', '« exclure_deja_recus » doit être vrai ou faux.');
+            }
+            unset($saisie['exclure_deja_recus'], $contenu['exclure_deja_recus']);
+            if ($corps['exclure_deja_recus'] === false) {
+                $saisie['exclure_deja_recus'] = false;
+            }
         }
         $saisie['contenu'] = $contenu;
         $saisie['etapes_faites'] = array_values(array_unique([...($saisie['etapes_faites'] ?? []), $etape]));
         sort($saisie['etapes_faites']);
+        $saisie['etape_courante'] = $etape;
         $changes['saisie'] = $saisie;
         try {
             $nouvelle = $this->depot->modifier($ws, $id, $version, $changes);
@@ -150,19 +204,52 @@ final class AssistantCreation
         $valide = in_array($c->statut, ['a_valider', 'programmee'], true);
         $limite = $c->statut === 'programmee' ? $this->finAnnulation($c) : null;
         $contenu = $saisie['contenu'] ?? [];
-        if (isset($contenu['cible']) && is_array($contenu['cible'])) {
+        if (isset($contenu['reseau']) && is_array($contenu['reseau'])) {
+            $r = $contenu['reseau'];
+            $contenu['reseau'] = ['public' => $r['public'], 'criteres' => $r['criteres'] === [] ? (object) [] : $r['criteres'], 'periode' => $r['periode'], 'texte' => $r['texte']];
+        } else {
+            unset($contenu['reseau']);
+        }
+        if (isset($contenu['repli'])) {
+            $contenu['repli'] = (object) $contenu['repli'];
+        }
+        $contenu['cible'] = $this->cibleAffichee($c, $contenu);
+        if ($contenu['cible'] === null) {
+            unset($contenu['cible']);
+        } else {
             // La COLONNE fait foi : la saisie ne sert qu'à l'écran et n'est jamais relue pour décider (ni ici, ni à la sélection).
             $contenu['cible']['origine'] = $this->origineDesColonnes($c);
         }
 
+        if (($saisie['exclure_deja_recus'] ?? true) === false) {
+            $contenu['exclure_deja_recus'] = false;
+        }
+
         return [
             'id' => $c->id, 'nom' => $c->nom, 'version' => (int) $c->version, 'statut' => $c->statut,
-            'etape_courante' => min(self::ETAPES_MAX, ($fait === [] ? 0 : max($fait)) + 1), 'etapes_faites' => $fait,
+            // Brouillon : la dernière étape enregistrée, on rouvre là où l'on était (l'enregistrement est automatique, il ne vaut pas « Continuer »).
+            'etape_courante' => ($c->statut === 'brouillon' ? $saisie['etape_courante'] ?? null : null) ?? min(self::ETAPES_MAX, ($fait === [] ? 0 : max($fait)) + 1), 'etapes_faites' => $fait,
             'contenu' => (object) $contenu,
             'mis_a_jour_le' => Carbon::parse($c->maj_le)->toIso8601String(),
             'campagne_id' => $valide ? $c->id : null,
             'annulable_jusqua' => $limite?->toIso8601String(),
         ];
+    }
+
+    /**
+     * Cible montrée ET contrôlée : celle de la saisie, seulement si la COLONNE (seule lue à l'envoi) désigne la même. Sinon aucune :
+     * on ne valide jamais une autre cible que celle affichée.
+     *
+     * @param  array<string, mixed>  $contenu
+     * @return array<string, mixed>|null
+     */
+    private function cibleAffichee(\stdClass $c, array $contenu): ?array
+    {
+        $saisie = $contenu['cible'] ?? null;
+        $colonne = json_decode((string) $c->cible, true);
+
+        return is_array($saisie) && is_array($colonne) && ($saisie['type'] ?? null) === ($colonne['type'] ?? null)
+            && (string) ($saisie['reference'] ?? '') === (string) ($colonne['reference'] ?? '') ? $saisie : null;
     }
 
     /** Fin de la fenêtre d'annulation (5 minutes après la validation), lue dans le journal. */
@@ -172,6 +259,33 @@ final class AssistantCreation
             ->where('transition', 'a_valider>programmee')->orderByDesc('id')->value('cree_le'));
 
         return $le === null ? null : Carbon::parse($le)->addMinutes(ValidationCampagne::ANNULATION_MINUTES);
+    }
+
+    /**
+     * Brouillon au réseau : forme fermée. Les valeurs des critères sont jugées à l'aperçu et à la validation (saisie en cours).
+     *
+     * @return array{public: string, criteres: array<mixed>, periode: array<mixed>|null, texte: string}
+     */
+    private function reseau(mixed $r): array
+    {
+        $refus = static fn (): ErreurCreation => ErreurCreation::invalide('validation', 'Public au réseau : public (apporteurs ou tout_le_monde), critères du registre, période et texte.');
+        if (! is_array($r) || array_diff(array_keys($r), ['public', 'criteres', 'periode', 'texte']) !== []) {
+            throw $refus();
+        }
+        $public = $r['public'] ?? null;
+        $criteres = $r['criteres'] ?? [];
+        $periode = $r['periode'] ?? null;
+        $texte = $r['texte'] ?? '';
+        if (! is_string($public) || ! isset(self::PUBLICS_RESEAU[$public]) || ! is_array($criteres)
+            || array_diff_key($criteres, Criteres::REGISTRE) !== [] || ($periode !== null && ! is_array($periode))
+            || ! is_string($texte) || mb_strlen($texte) > 20000) {
+            throw $refus();
+        }
+
+        // Borne vide : le cadre l'a changée en null, le contrat et l'écran attendent un texte.
+        $periode = $periode === null ? null : array_map(static fn (mixed $v): mixed => $v ?? '', $periode);
+
+        return ['public' => $public, 'criteres' => $criteres, 'periode' => $periode, 'texte' => $texte];
     }
 
     /** @return array<string, mixed> */
@@ -249,6 +363,21 @@ final class AssistantCreation
         }
 
         return count($sequence);
+    }
+
+    /**
+     * Valeurs de repli par champ. Une valeur vide arrive à null : elle est gardée vide, comme saisie.
+     *
+     * @return array<string, string>
+     */
+    private function repli(mixed $repli): array
+    {
+        $repli = is_array($repli) ? array_map(static fn (mixed $v): mixed => $v ?? '', $repli) : null;
+        if ($repli === null || array_filter($repli, static fn (mixed $v): bool => ! is_string($v)) !== []) {
+            throw ErreurCreation::invalide('validation', 'Chaque valeur de repli est un texte.');
+        }
+
+        return $repli;
     }
 
     /** @param array<string, mixed> $c */
@@ -569,7 +698,7 @@ final class AssistantCreation
     }
 
     /**
-     * Les 7 contrôles. Un contrôle non évalué ici est « attention », jamais « ok » : le constat peut freiner, jamais libérer.
+     * Les 7 contrôles (et, s'il y a lieu, départ et filtre d'origine). Un contrôle non évalué ici est « attention », jamais « ok » : le constat peut freiner, jamais libérer.
      *
      * @return array{controles: list<array<string, string|null>>, bloquants: int}
      */
@@ -579,7 +708,7 @@ final class AssistantCreation
         $c7 = static fn (string $code, string $libelle, string $etat, ?string $detail = null): array => compact('code', 'libelle', 'etat', 'detail');
         $nonEvalue = 'Contrôle fait par la porte d\'envoi au moment du départ ; non évalué à la création.';
 
-        $cible = $contenu['cible'] ?? null;
+        $cible = $this->cibleAffichee($c, $contenu);
         $total = 0;
         $opposes = null; // null = non évalué (estimation trop longue)
         if ($cible !== null) {
@@ -595,7 +724,11 @@ final class AssistantCreation
         $capacite = array_sum(array_column($boites['trouvees'], 'limite_jour'));
 
         $liste = [
-            $c7('cible_non_vide', 'La cible contient des personnes', $restant > 0 ? 'ok' : 'bloquant', $restant > 0 ? null : 'Choisissez une cible qui n\'est pas vide (les personnes opposées ne comptent pas).'),
+            $c7('cible_non_vide', 'La cible contient des personnes', $restant > 0 ? 'ok' : 'bloquant', match (true) {
+                $restant > 0 => null,
+                isset($contenu['reseau']) => 'Campagne adressée au réseau : elle ne se valide pas ici. La partie apporteurs se valide à l\'étape 1, au journal du réseau.',
+                default => 'Choisissez une cible qui n\'est pas vide (les personnes opposées ne comptent pas).',
+            }),
             match (true) {
                 $opposes === null || $total === 0 => $c7('opposition_retiree', 'Les oppositions sont retirées', 'attention', $nonEvalue),
                 $opposes === 0 => $c7('opposition_retiree', 'Les oppositions sont retirées', 'ok'),
@@ -618,6 +751,10 @@ final class AssistantCreation
             ),
         ];
 
+        // Programmée sans date : la préparation partirait aussitôt, alors que l'écran n'affiche aucun départ.
+        if (($contenu['depart_immediat'] ?? null) === false && ! isset($contenu['debut_le'])) {
+            $liste[] = $c7('depart_a_choisir', 'Jour de départ', 'bloquant', 'Choisissez le jour de départ, ou « Dès la validation ».');
+        }
         array_push($liste, ...$this->controlesFiltreOrigine($ws, $c, $c7));
 
         return ['controles' => $liste, 'bloquants' => count(array_filter($liste, static fn (array $x): bool => $x['etat'] === 'bloquant'))];

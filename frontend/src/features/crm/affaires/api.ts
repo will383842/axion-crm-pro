@@ -11,11 +11,16 @@ export function useAffaires() {
   });
 }
 
-export function useDeplacerAffaire() {
+/**
+ * `onRefus` est posé sur la mutation, pas sur `mutate()` : React Query n'appelle le rappel de `mutate()` que pour le
+ * DERNIER geste, et le refus d'un déplacement suivi d'un autre resterait muet.
+ */
+export function useDeplacerAffaire(onRefus?: () => void) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: async ({ id, etape, raison_perte }: { id: string; etape: EtapeAffaire; raison_perte?: string }) =>
       (await api.patch<Affaire>(`/crm/affaires/${id}`, { etape, raison_perte })).data,
+    onError: () => onRefus?.(),
     onSettled: () => client.invalidateQueries({ queryKey: CLE_AFFAIRES }),
   });
 }

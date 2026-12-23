@@ -1,0 +1,27 @@
+[Unit]
+Description=Relais du log hook KumoMTA (ecoute 127.0.0.1:2580)
+After=network.target
+
+[Service]
+User=axion-loghook
+Group=axion-loghook
+WorkingDirectory=/opt/axion-envoi/loghook
+# Reglages facultatifs (AXION_LOGHOOK_PUITS_URL, AXION_LOGHOOK_CARTE...) : voir loghook/INSTALLATION.md
+EnvironmentFile=-/etc/axion-loghook/relais.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -m axion_loghook
+Restart=on-failure
+RestartSec=10
+# File sur disque et etat : /var/lib/axion-loghook (seul dossier inscriptible).
+StateDirectory=axion-loghook
+StateDirectoryMode=0700
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

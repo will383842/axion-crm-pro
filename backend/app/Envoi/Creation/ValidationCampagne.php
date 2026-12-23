@@ -31,8 +31,11 @@ final class ValidationCampagne
         private readonly CanalEmail $canal,
     ) {}
 
-    /** @return array{envoye_a: string, expire_le: string} */
-    public function demanderCode(string $ws, string $userId, string $email, string $id, ?string $cle): array
+    /**
+     * @param  int|null  $version  version du brouillon lue à l'écran : périmée = 409, on ne valide pas un contenu qu'on n'a pas vu
+     * @return array{envoye_a: string, expire_le: string}
+     */
+    public function demanderCode(string $ws, string $userId, string $email, string $id, ?string $cle, ?int $version = null): array
     {
         // Le code est un secret : AVANT toute écriture et tout tirage, on refuse un transport qui le laisserait dans un journal.
         if (! CanalEmail::transportSur()) {
@@ -41,8 +44,11 @@ final class ValidationCampagne
         $this->auteur($ws, $userId, $id);
         $code = sprintf('%06d', random_int(0, 999999));
         // Contrôles, limite des 3 codes, passage en « à valider » et émission du code : UNE transaction sous verrou (pas de course).
-        $ligne = $this->avecVerrou($ws, $id, function () use ($ws, $userId, $id, $cle, $code): int {
+        $ligne = $this->avecVerrou($ws, $id, function () use ($ws, $userId, $id, $cle, $code, $version): int {
             $c = $this->assistant->lire($ws, $id);
+            if ($version !== null && $version !== (int) $c->version) {
+                throw ErreurCreation::conflit('conflit_version', 'Ce brouillon a changé depuis que vous l\'avez ouvert : rechargez-le avant de demander un code.');
+            }
             $this->exigerControles($ws, $c);
             $recents = DB::table('envoi_campagne_codes')->where('workspace_id', $ws)->where('campagne_id', $id)
                 ->where('cree_le', '>', DB::raw("now() - interval '" . self::FENETRE_MINUTES . " minutes'"))->count();

@@ -344,6 +344,8 @@ export function genererEnvoi(contacts: Contact[], entreprises: Entreprise[]): En
       opposition.push({ id: `opp-${String(opposition.length + 1).padStart(2, '0')}`, portee: 'organisation', valeur: organisation ?? de, motif: 'Réponse « stop » (toute l’organisation)', inscrite_le: recue, source: 'reponse_stop' });
     }
   }
+  // Un numéro opposé (mise à l'écart depuis une fiche) : comme le serveur, seule sa forme masquée est donnée.
+  opposition.push({ id: `opp-${String(opposition.length + 1).padStart(2, '0')}`, portee: 'telephone', valeur: '+336******78', motif: 'Mise à l’écart depuis la fiche', inscrite_le: ilYa(12, 10, 0), source: 'manuel' });
   // Une réponse intéressée toute fraîche pour la cloche (« il y a 25 min »).
   const fraiche = reponses.find((r) => r.campagne_id === 'cmp-01' && r.classement === 'interesse' && r.prenom !== 'Paul');
   if (fraiche) {

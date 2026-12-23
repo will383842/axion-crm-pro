@@ -96,7 +96,7 @@ export function TachesCrmCard({ companyId }: { companyId: number }) {
                 <div
                   className={
                     t.done
-                      ? 'font-medium text-slate-400 line-through dark:text-slate-500'
+                      ? 'font-medium text-slate-500 line-through dark:text-slate-500'
                       : 'font-medium text-slate-900 dark:text-white'
                   }
                 >
@@ -112,6 +112,7 @@ export function TachesCrmCard({ companyId }: { companyId: number }) {
               </div>
               {t.done ? null : (
                 <Button
+                  droit="modifier"
                   variant="ghost"
                   size="sm"
                   loading={terminer.isPending && terminer.variables === t.id}
@@ -164,7 +165,7 @@ export function TachesCrmCard({ companyId }: { companyId: number }) {
         </form>
       ) : (
         <div className="mt-3">
-          <Button variant="primary" size="md" full onClick={() => setFormulaireOuvert(true)}>
+          <Button droit="modifier" variant="primary" size="md" full onClick={() => setFormulaireOuvert(true)}>
             Ajouter une tâche CRM
           </Button>
         </div>

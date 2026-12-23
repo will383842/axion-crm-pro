@@ -206,7 +206,7 @@ export function JournalistDetailPage() {
                       /in/{j.linkedin_slug}
                     </a>
                   ) : (
-                    <span className="text-slate-400">—</span>
+                    <span className="text-slate-500">—</span>
                   )}
                 </dd>
               </div>

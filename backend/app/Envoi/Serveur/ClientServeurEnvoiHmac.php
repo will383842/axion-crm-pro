@@ -48,25 +48,37 @@ final class ClientServeurEnvoiHmac implements CommandeurServeur, TireurEvenement
 
     public function __construct(private readonly JournalCommandes $journal, private readonly ResolveurHote $resolveur) {}
 
-    public function tirer(string $workspaceId, string $source, ?string $curseur, int $limite, DateTimeImmutable $depuis): LotSuivi
+    public function tirer(string $workspaceId, string $source, ?string $curseur, int $limite, DateTimeImmutable $depuis, bool $reprise = false): LotSuivi
     {
         $limite = max(1, min($limite, self::MAX_EVENEMENTS));
         $prep = $this->preparer($workspaceId, $source);
-        // Désynchronisation déjà constatée : AUCUN appel tant qu'un humain n'a pas vérifié (jamais d'oubli silencieux).
+        $this->refuserPasserelleJumelle($workspaceId, $source, $prep['cible']['base']);
+        // Désynchronisation déjà constatée : AUCUN appel tant qu'un humain n'a pas vérifié (jamais d'oubli silencieux) ; `$reprise` EST cette vérification.
         $etat = $this->etatTirage($workspaceId, $source);
-        if ($etat['bloque']) {
+        if ($etat['bloque'] && ! $reprise) {
             throw ServeurEnvoiRefuse::motif('tirage arrêté pour ce serveur (désynchronisation constatée) : intervention humaine requise.');
         }
         $parametres = ['curseur' => $curseur ?? '', 'depuis' => DateTimeImmutable::createFromInterface($depuis)->setTimezone(new DateTimeZone('UTC'))->format('c'), 'limite' => $limite];
         if ($etat['epoque'] !== null) {
             $parametres['epoque'] = $etat['epoque']; // la passerelle répond 409 si sa base n'est plus la même
         }
+        if ($reprise) {
+            $parametres = ['depuis' => '', 'reprise' => '1'] + $parametres; // tout ce que le serveur garde encore
+        }
         $requete = http_build_query($parametres);
-        ['statut' => $statut, 'json' => $json] = $this->appeler($prep, $workspaceId, 'GET', SignatureEnvoi::CHEMIN_EVENEMENTS, $requete, '', [409]);
+        ['statut' => $statut, 'json' => $json] = $this->appeler($prep, $workspaceId, 'GET', SignatureEnvoi::CHEMIN_EVENEMENTS, $requete, '', [409, 410, 500]);
+        $erreur = $json['erreur'] ?? null;
+        if (($statut === 410 && $erreur === 'rejeu_hors_fenetre') || ($statut === 500 && $erreur === 'sequence_incoherente')) {
+            throw new SequenceServeurPerdue($erreur, $statut === 410 && is_int($json['curseur_minimal'] ?? null) ? $json['curseur_minimal'] : null);
+        }
+        if ($statut === 410 || $statut === 500) {
+            throw ServeurEnvoiRefuse::motif('réponse en erreur (statut ' . $statut . ').');
+        }
         if ($statut === 409) {
             if (($json['erreur'] ?? null) !== 'curseur_desynchronise') {
                 throw ServeurEnvoiRefuse::motif('réponse en erreur (statut 409).'); // ex. nonce rejoué : pas une dérive de curseur
             }
+            $this->siReprise($reprise, $etat['epoque'], $json['epoque'] ?? null);
             $this->bloquerTirage($workspaceId, $source, 'la passerelle signale un curseur ou une époque désynchronisé (409)');
         }
         $epoque = $json['epoque'] ?? null;
@@ -74,9 +86,12 @@ final class ClientServeurEnvoiHmac implements CommandeurServeur, TireurEvenement
             throw ServeurEnvoiRefuse::motif('réponse invalide (époque).');
         }
         if ($etat['epoque'] !== null && ! hash_equals($etat['epoque'], $epoque)) {
+            $this->siReprise($reprise, $etat['epoque'], $epoque);
             // Base recréée : même si le compteur a rattrapé l'ancien curseur, rien n'est cru ni écrasé en silence.
             $this->bloquerTirage($workspaceId, $source, 'époque de la passerelle changée (base recréée ?)');
         }
+
+        $this->refuserPasserelleJumelle($workspaceId, $source, null, $epoque);
 
         $brut = $json['evenements'] ?? null;
         if (! is_array($brut) || ! array_is_list($brut) || count($brut) > self::MAX_EVENEMENTS || count($brut) > $limite) {
@@ -106,6 +121,40 @@ final class ClientServeurEnvoiHmac implements CommandeurServeur, TireurEvenement
         }
 
         return new LotSuivi($evenements, $suivant, $epoque);
+    }
+
+    /**
+     * En reprise, une AUTRE époque est rendue à l'appelant (il repart du début de cette époque). La MÊME époque avec un curseur
+     * au-delà du dernier numéro (base restaurée d'une copie) est refusée : des numéros déjà rangés désigneraient d'autres
+     * événements, ignorés en silence. Il faut alors recréer la base de la passerelle (nouvelle époque).
+     */
+    private function siReprise(bool $reprise, ?string $connue, mixed $recue): void
+    {
+        if (! $reprise) {
+            return;
+        }
+        if (is_string($recue) && preg_match(self::EPOQUE, $recue) === 1 && $recue !== $connue) {
+            throw new EpoqueServeurChangee($recue);
+        }
+        throw ServeurEnvoiRefuse::motif('même époque mais compteur revenu en arrière (base restaurée ?) : reprise impossible.');
+    }
+
+    /**
+     * Une passerelle sert les événements par ESPACE, pas par source : deux sources actives vers la même passerelle rangeraient
+     * tout en double. Comparées par adresse configurée (avant l'appel), puis par époque (propre à chaque base de passerelle).
+     */
+    private function refuserPasserelleJumelle(string $workspaceId, string $source, ?string $base, ?string $epoque = null): void
+    {
+        $autres = WorkspaceContext::run($workspaceId, fn () => DB::table('envoi_serveurs')->where('workspace_id', $workspaceId)
+            ->where('actif', true)->where('source', '<>', $source)->pluck('epoque_passerelle', 'source'));
+        foreach ($autres as $autre => $sonEpoque) {
+            $p = parse_url(trim($this->propre('urls', (string) $autre)));
+            $port = (int) ($p['port'] ?? 443);
+            $saBase = 'https://' . rtrim(strtolower((string) ($p['host'] ?? '')), '.') . ($port === 443 ? '' : ':' . $port);
+            if ($saBase === $base || ($epoque !== null && $sonEpoque === $epoque)) {
+                throw ServeurEnvoiRefuse::configuration('deux sources actives vers la même passerelle : en désactiver une.');
+            }
+        }
     }
 
     /**
@@ -149,12 +198,23 @@ final class ClientServeurEnvoiHmac implements CommandeurServeur, TireurEvenement
         return ['epoque' => is_string($epoque) ? $epoque : null, 'bloque' => $ligne?->tirage_bloque_le !== null];
     }
 
-    /** Alerte critique, arrêt du tirage de CE serveur (persistant), puis exception : le lot n'est jamais utilisé. */
-    private function bloquerTirage(string $workspaceId, string $source, string $motif): never
+    /** Arrêt persistant du tirage de CE serveur jusqu'à intervention humaine. */
+    public function arreterTirage(string $workspaceId, string $source, string $motif): void
     {
         Log::critical('envoi.serveur_desynchronise : tirage arrêté, intervention humaine requise.', ['workspace_id' => $workspaceId, 'source' => $source, 'motif' => $motif]);
         WorkspaceContext::run($workspaceId, fn () => DB::table('envoi_serveurs')->where('workspace_id', $workspaceId)->where('source', $source)
             ->update(['tirage_bloque_le' => now(), 'tirage_bloque_motif' => $motif]));
+    }
+
+    public function tirageArrete(string $workspaceId, string $source): bool
+    {
+        return $this->etatTirage($workspaceId, $source)['bloque'];
+    }
+
+    /** Alerte critique, arrêt du tirage de CE serveur (persistant), puis exception : le lot n'est jamais utilisé. */
+    private function bloquerTirage(string $workspaceId, string $source, string $motif): never
+    {
+        $this->arreterTirage($workspaceId, $source, $motif);
 
         throw ServeurEnvoiRefuse::motif('désynchronisation constatée : tirage arrêté pour ce serveur.');
     }

@@ -30,9 +30,11 @@ use App\Http\Controllers\Api\Crm\CandidatesController;
 use App\Http\Controllers\Api\Crm\ChoixEntrepriseController;
 use App\Http\Controllers\Api\Crm\ContactsGestesController;
 use App\Http\Controllers\Api\Crm\ContactsHubController;
+use App\Http\Controllers\Api\Crm\DroitsController;
 use App\Http\Controllers\Api\Crm\FicheCanauxController;
 use App\Http\Controllers\Api\Crm\FicheChronologieController;
 use App\Http\Controllers\Api\Crm\FicheTexteController;
+use App\Http\Controllers\Api\Crm\HistoriqueApporteursController;
 use App\Http\Controllers\Api\Crm\JournalController;
 use App\Http\Controllers\Api\Crm\OriginesController;
 use App\Http\Controllers\Api\Crm\PersonnesController;
@@ -73,6 +75,7 @@ use App\Http\Controllers\Api\TagsController;
 use App\Http\Controllers\Api\UsersController;
 use App\Http\Controllers\Api\WorkspaceController;
 use App\Http\Controllers\Internal\CollecteCanalController;
+use App\Http\Controllers\Internal\EspaceApporteurController;
 use App\Http\Controllers\Internal\NePasDemarcherController;
 use App\Http\Controllers\Internal\PartnersPingController;
 use App\Http\Controllers\Internal\ReseauApporteurDeclarationController;
@@ -83,8 +86,10 @@ use App\Http\Controllers\Internal\ScraperResultController;
 use App\Http\Controllers\Internal\SiteGdprController;
 use App\Http\Controllers\Internal\SiteSyncController;
 use App\Http\Controllers\Internal\ZeptoMailWebhookController;
+use App\Http\Middleware\LimiteCanalEspace;
 use App\Http\Middleware\LimiteLectureTexte;
 use App\Http\Middleware\VerificateurCanalCollecte;
+use App\Http\Middleware\VerificateurCanalEspace;
 use App\Http\Middleware\VerificateurCanalPartners;
 use Illuminate\Support\Facades\Route;
 
@@ -158,6 +163,9 @@ Route::prefix('v1')->group(function () {
         // sous la garde serveur `produit-envoi` (404 si l'espace n'a pas le produit). Mêmes middlewares de groupe qu'ici.
         require __DIR__ . '/envoi.php';
 
+        // V4-18 : collectes GitHub Actions (module séparé, propriétaire seul).
+        require __DIR__ . '/collecte-github.php';
+
         // PONT-LINKEDIN LI-C : API de la file « prêt à cliquer » (drapeau éteint ⇒ 404 ; propriétaire seul).
         require __DIR__ . '/prospection-linkedin.php';
 
@@ -197,6 +205,10 @@ Route::prefix('v1')->group(function () {
         Route::post('/collecte/sites/{site}/analyse', [CollecteAssistanceController::class, 'analyser'])->whereUuid('site')->middleware(['permission:scraping.run', 'throttle:10,1']);
         // V1-43c — création assistée par Claude (dépense : scraping.assist, propriétaire seulement, au plus 5 par minute ; plafond mensuel = 409).
         Route::post('/collecte/sites/{site}/recette-assistee', [CollecteAssistanceController::class, 'creer'])->whereUuid('site')->middleware(['permission:scraping.assist', 'throttle:5,1']);
+        // V2-16b — réparation assistée : même droit et même rythme que la création ; validation humaine après essai réussi.
+        Route::get('/collecte/recettes/{recette}/reparation', [CollecteAssistanceController::class, 'reparation'])->whereUuid('recette')->middleware('permission:companies.view');
+        Route::post('/collecte/recettes/{recette}/reparer-avec-claude', [CollecteAssistanceController::class, 'reparer'])->whereUuid('recette')->middleware(['permission:scraping.assist', 'throttle:5,1']);
+        Route::post('/collecte/recettes/{recette}/valider-reparation', [CollecteAssistanceController::class, 'validerReparation'])->whereUuid('recette')->middleware(['permission:scraping.assist', 'throttle:5,1']);
         // V1-44 — recette courante, versions, import par l'écran (lecture : companies.view ; import : scraping.config).
         Route::get('/collecte/sites/{site}/recette', [CollecteRecettesController::class, 'courante'])->whereUuid('site')->middleware('permission:companies.view');
         Route::get('/collecte/sites/{site}/recettes', [CollecteRecettesController::class, 'versions'])->whereUuid('site')->middleware('permission:companies.view');
@@ -236,6 +248,9 @@ Route::prefix('v1')->group(function () {
             ->middleware('permission:users.manage');
         Route::post('/users/{user}/sessions/fermer', [SessionsController::class, 'fermerTiers'])
             ->middleware('permission:users.manage');
+        // L8-07 : `companies.view` est portée par les quatre rôles ; mes connexions restent les miennes.
+        Route::get('/auth/connexions', [SessionsController::class, 'mesConnexions'])->middleware('permission:companies.view');
+        Route::get('/users/{user}/connexions', [SessionsController::class, 'connexions'])->whereUuid('user')->middleware('permission:users.manage');
 
         // V2-05b — secteurs : les filtres lisent les actifs (tout compte connecté) ; l'écran de
         // réglage (référentiel GLOBAL) exige `workspaces.manage`. Aucune route de suppression.
@@ -296,6 +311,10 @@ Route::prefix('v1')->group(function () {
             ->whereNumber('event')
             ->middleware('permission:companies.update');
         Route::get('/companies/{company}/evenements', [EvenementsController::class, 'pourEntreprise'])->middleware('permission:companies.view');
+
+        // V4-13 — historique des apporteurs d'une entreprise : rôle owner SEULEMENT (contrôleur, 403 sinon).
+        Route::get('/companies/{company}/historique-apporteurs', [HistoriqueApporteursController::class, 'index'])
+            ->whereNumber('company')->middleware('permission:companies.view');
 
         // Lot A4 — tâches propres au CRM sur une entreprise (restent dans le CRM).
         Route::get('/companies/{company}/taches', [CompanyTachesController::class, 'index'])
@@ -652,6 +671,7 @@ Route::prefix('v1')->group(function () {
 
         Route::middleware('crm-console')->prefix('crm')->group(function () {
             Route::get('/journal', [JournalController::class, 'index'])->middleware('permission:audit.view');
+            Route::get('/droits', [DroitsController::class, 'index'])->middleware('permission:users.manage');
             Route::get('/contacts-hub', [ContactsHubController::class, 'index'])->middleware('permission:companies.view');
             Route::get('/contacts-hub/counts', [ContactsHubController::class, 'counts'])->middleware('permission:companies.view');
             // G1-B : corbeille douce. `corbeille` AVANT `/contacts/{contactId}` (sinon pris pour un identifiant).
@@ -718,6 +738,7 @@ Route::prefix('v1')->group(function () {
             // V2-36c — segments des apporteurs : nombres seulement, validation journalisée, aucun envoi.
             Route::get('/reseau-segments/criteres', [ReseauSegmentsController::class, 'criteres'])->middleware('permission:companies.view');
             Route::post('/reseau-segments/apercu', [ReseauSegmentsController::class, 'apercu'])->middleware(['permission:companies.update', 'throttle:60,1']);
+            Route::post('/reseau-segments/controle-contenu', [ReseauSegmentsController::class, 'controle'])->middleware(['permission:companies.update', 'throttle:120,1']);
             Route::post('/reseau-segments/validations', [ReseauSegmentsController::class, 'valider'])->middleware(['permission:workspaces.manage', 'throttle:30,1']);
             Route::get('/personnes/counts', [PersonnesController::class, 'counts'])->middleware('delai-sql:120')->middleware('permission:companies.view');
             Route::get('/personnes/export', [PersonnesController::class, 'export'])
@@ -881,4 +902,12 @@ Route::prefix('internal')->group(function () {
     Route::post('/partners/v1/reseau-complement-entreprise', ReseauComplementEntrepriseController::class)
         ->middleware(['throttle:partners', VerificateurCanalPartners::class])
         ->name('internal.partners.reseau-complement-entreprise');
+
+    // V4-02 — canal « espace apporteur », ÉTEINT par défaut (`CRM_ESPACE_APPORTEUR_MODE=off` → 404 vide).
+    Route::middleware([LimiteCanalEspace::class, VerificateurCanalEspace::class])->prefix('espace-apporteur/v1')->group(function () {
+        Route::post('/ping', [EspaceApporteurController::class, 'ping'])->name('internal.espace-apporteur.ping');
+        // Attrape-tout : sans lui, le routeur répondrait autrement (405, message) que le canal.
+        Route::any('/{reste?}', [EspaceApporteurController::class, 'absente'])->where('reste', '.*')
+            ->name('internal.espace-apporteur.absente');
+    });
 });

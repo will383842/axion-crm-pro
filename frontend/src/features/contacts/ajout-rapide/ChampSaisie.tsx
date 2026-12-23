@@ -5,7 +5,7 @@
 import { useId, type ReactNode } from 'react';
 
 const CLS_CONTROLE =
-  'h-11 w-full rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-300 placeholder:text-slate-400 ' +
+  'h-11 w-full rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-300 placeholder:text-slate-500 ' +
   'focus:outline-none focus:ring-2 focus:ring-produit md:h-9';
 
 export function ChampSaisie({

@@ -15,6 +15,9 @@ use Closure;
  *   - api_json : `depart` (avec `{n}` si paginé), les éléments de la première liste trouvée.
  * Toute requête passe par le `Rythme` puis le `Transport` (domaine, SSRF, taille, budget) ; un arrêt du rythme
  * arrête la découverte avec son motif.
+ *
+ * `incomplet` (V3-10) : la liste des fiches peut être partielle (page illisible, robots, maximum atteint) ; l'appelant ne doit
+ * alors conclure à aucune disparition.
  */
 final class Decouverte
 {
@@ -37,6 +40,8 @@ final class Decouverte
 
     private ?string $arret = null;
 
+    private ?string $incomplet = null;
+
     /** @var Closure(): int */
     private Closure $horloge;
 
@@ -48,7 +53,7 @@ final class Decouverte
 
     /**
      * @param  array<string, mixed>  $d  `decouverte` de la recette
-     * @return array{urls: list<string>, elements: list<array<array-key, mixed>>, pages: int, arret: ?string}
+     * @return array{urls: list<string>, elements: list<array<array-key, mixed>>, pages: int, arret: ?string, incomplet: ?string}
      */
     public function decouvrir(array $d): array
     {
@@ -56,6 +61,7 @@ final class Decouverte
         $this->elements = [];
         $this->pages = 0;
         $this->arret = null;
+        $this->incomplet = null;
         $filtre = is_string($d['filtre_url'] ?? null) ? $d['filtre_url'] : null;
         $depart = is_string($d['depart'] ?? null) ? $d['depart'] : '';
         $p = is_array($d['pagination'] ?? null) ? $d['pagination'] : [];
@@ -72,11 +78,14 @@ final class Decouverte
             default => null,
         };
 
-        return ['urls' => array_keys($this->urls), 'elements' => $this->elements, 'pages' => $this->pages, 'arret' => $this->arret];
+        return ['urls' => array_keys($this->urls), 'elements' => $this->elements, 'pages' => $this->pages, 'arret' => $this->arret, 'incomplet' => $this->incomplet];
     }
 
-    /** @param 'html'|'json'|'xml' $type */
-    private function lire(string $url, string $type): ?string
+    /**
+     * @param  'html'|'json'|'xml'  $type
+     * @param  bool  $finPermise  une page absente (404, 410) marque alors la fin normale d'une pagination
+     */
+    private function lire(string $url, string $type, bool $finPermise = false): ?string
     {
         if ($this->arret !== null) {
             return null;
@@ -89,7 +98,14 @@ final class Decouverte
             return null;
         }
 
-        return $r['refus'] === null && $r['code'] >= 200 && $r['code'] < 300 ? $r['corps'] : null;
+        if ($r['refus'] === null && $r['code'] >= 200 && $r['code'] < 300) {
+            return $r['corps'];
+        }
+        if (! ($finPermise && $r['refus'] === null && in_array($r['code'], [404, 410], true))) {
+            $this->incomplet ??= $r['refus'] === 'robots' ? 'robots' : 'page_illisible';
+        }
+
+        return null;
     }
 
     private function sitemap(string $depart, ?string $filtre): void
@@ -102,10 +118,14 @@ final class Decouverte
                 $corps = LecturePageAccueil::decompresser($corps, ZLIB_ENCODING_GZIP, Transport::CORPS_MAX);
             }
             $s = $corps === null ? null : LecteurHonnete::analyserSitemap($corps, $file[$i], $this->domaine);
+            if ($s === null) {
+                $this->incomplet ??= 'page_illisible';
+            }
             $index = $s !== null && $s['index'];
             $fin = ($this->horloge)() + self::BUDGET_PAGE_NS;
             foreach ($s === null ? [] : $s['urls'] as $u) {
                 if (($this->horloge)() > $fin) {
+                    $this->incomplet ??= 'budget_calcul';
                     break;
                 }
                 if (! $index) {
@@ -113,6 +133,8 @@ final class Decouverte
                 } elseif (! isset($vus[$u]) && count($file) < self::SITEMAPS_MAX && Transport::dansLeSite($u, $this->domaine)) {
                     $vus[$u] = true;
                     $file[] = $u;
+                } elseif (! isset($vus[$u])) {
+                    $this->incomplet ??= 'sitemaps_max';
                 }
             }
         }
@@ -126,10 +148,15 @@ final class Decouverte
     {
         for ($n = 1; $n <= $max && count($this->urls) + count($this->elements) < self::URLS_MAX; $n++) {
             $url = str_replace('{n}', (string) $n, $modele);
-            $corps = $this->lire($url, $type);
-            if (($corps === null || $lire($corps, $url) === 0) && ($arretSiVide || $corps === null)) {
+            $corps = $this->lire($url, $type, $n > 1);
+            $nouveaux = $corps === null ? 0 : $lire($corps, $url);
+            if ($nouveaux === 0 && ($arretSiVide || $corps === null)) {
                 return;
             }
+        }
+        // Sortie par le maximum alors que la dernière page donnait encore des fiches : il peut en rester.
+        if (($nouveaux ?? 0) > 0 && str_contains($modele, '{n}')) {
+            $this->incomplet ??= 'max_pages';
         }
     }
 
@@ -142,6 +169,9 @@ final class Decouverte
         }
         $villes = [];
         $this->liens($html, $depart, $filtre, $villes);
+        if (count($villes ?? []) > self::LISTES_MAX) {
+            $this->incomplet ??= 'listes_max';
+        }
         foreach (array_slice(array_keys($villes ?? []), 0, self::LISTES_MAX) as $ville) {
             $page = $this->lire($ville, 'html');
             $page === null || $this->liens($page, $ville, $filtre);
@@ -166,6 +196,7 @@ final class Decouverte
         $n = 0;
         foreach ((new \DOMXPath($dom))->query('//a/@href') ?: [] as $href) {
             if (++$n > 20_000 || ($this->horloge)() > $fin) {
+                $this->incomplet ??= 'budget_calcul';
                 break;
             }
             $u = LecturePageAccueil::resoudre($base, substr(trim((string) $href->nodeValue), 0, 2000));
@@ -183,7 +214,12 @@ final class Decouverte
 
     private function garder(string $url, ?string $filtre): bool
     {
-        if (! Transport::dansLeSite($url, $this->domaine) || count($this->urls) >= self::URLS_MAX) {
+        if (! Transport::dansLeSite($url, $this->domaine)) {
+            return false;
+        }
+        if (count($this->urls) >= self::URLS_MAX) {
+            $this->incomplet ??= 'urls_max';
+
             return false;
         }
         if ($filtre !== null && RegexSure::executer($filtre, $url)['valeur'] === null) {
@@ -197,6 +233,9 @@ final class Decouverte
     private function json(string $corps): int
     {
         $donnees = json_decode($corps, true, 64);
+        if (! is_array($donnees)) {
+            $this->incomplet ??= 'page_illisible';
+        }
         $liste = is_array($donnees) && array_is_list($donnees) ? $donnees : null;
         foreach (is_array($donnees) && $liste === null ? $donnees : [] as $v) {
             if (is_array($v) && array_is_list($v)) {
@@ -205,6 +244,9 @@ final class Decouverte
             }
         }
         $avant = count($this->elements);
+        if (count($liste ?? []) > self::URLS_MAX - $avant) {
+            $this->incomplet ??= 'urls_max';
+        }
         foreach (array_slice($liste ?? [], 0, self::URLS_MAX - $avant) as $e) {
             is_array($e) && $this->elements[] = $e;
         }

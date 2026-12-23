@@ -1,7 +1,7 @@
 # =============================================================================
 # BASELINE PHPStan — dette figée le 2026-08-13, dégonflée le 2026-08-18
 # =============================================================================
-# ÉTAT COURANT (2026-08-18) : 183 entrées / 198 erreurs, niveau 8.
+# ÉTAT COURANT (2026-08-18) : 182 entrées / 197 erreurs, niveau 8.
 # Ces deux nombres sont FIGÉS dans un test Pest — cf.
 # tests/Unit/PhpstanBaselineNeGrossitPasTest.php. Ils ne peuvent que DÉCROÎTRE ;
 # quand tu les fais baisser, mets à jour le test dans le MÊME commit.
@@ -488,12 +488,6 @@ parameters:
 		-
 			message: '#^Method App\\Http\\Controllers\\Api\\ObservabilityController\:\:countHunterMonth\(\) return type has no value type specified in iterable type array\.$#'
 			identifier: missingType.iterableValue
-			count: 1
-			path: app/Http/Controllers/Api/ObservabilityController.php
-
-		-
-			message: '#^Method App\\Http\\Controllers\\Api\\ObservabilityController\:\:recentBusinessEvents\(\) should return list\<array\<string, mixed\>\> but returns array\<int, array\{id\: mixed, action\: mixed, resource_type\: mixed, resource_id\: mixed, context\: mixed, created_at\: mixed\}\>\.$#'
-			identifier: return.type
 			count: 1
 			path: app/Http/Controllers/Api/ObservabilityController.php
 

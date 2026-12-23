@@ -2,10 +2,12 @@
  * ENV-L5B (écran) — messages retenus par le contrôle des liens : motifs en français simple, sites concernés,
  * geste « Autoriser ces liens » (droit, motif, confirmation forte), trace, et les cinq états.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse, type HttpHandler } from 'msw';
+import { toast } from 'sonner';
+import { MESSAGE_REFUS } from '@/lib/api';
 import { CampagneSuiviPage } from '@/features/envoi/campagnes/CampagneSuiviPage';
 import { ConfirmationForte } from '@/features/settings/securite/ConfirmationForte';
 import { handlers } from '@/demo/handlers/envoi/campagnes.handlers';
@@ -34,6 +36,7 @@ describe('Suivi de campagne — liens retenus', () => {
     definirEtatForce(null);
     oublierAutorisationsDemo();
   });
+  afterEach(() => vi.restoreAllMocks());
 
   it('rempli : motif simple, sites, mention du serveur d’envoi, site principal toujours refusé, trace', async () => {
     await ouvrir();
@@ -140,5 +143,80 @@ describe('Suivi de campagne — liens retenus', () => {
     await ouvrir('cmp-01', [http.get(LIENS, () => HttpResponse.json({ error: 'forbidden', message: 'non' }, { status: 403 }))]);
     expect(await screen.findByText('code HTTP 403')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Autoriser/ })).toBeNull();
+  });
+
+  // --- relecture de #1046 ---
+
+  it('hôte suspendu, muet ou pas encore contrôlé : phrase propre, rien à corriger ni à autoriser', async () => {
+    await ouvrir('cmp-04');
+    const [suspendu, mort, attente] = await groupes();
+    expect(suspendu).toHaveTextContent('Départs suspendus');
+    expect(suspendu).toHaveTextContent('liste-noire.example est sur une liste noire');
+    expect(suspendu).toHaveTextContent('opérateur de la plateforme');
+    expect(mort).toHaveTextContent('desinscription.example ne répond pas');
+    expect(mort).toHaveTextContent('repartiront seuls');
+    expect(attente).toHaveTextContent('envoi-demo.example n’a pas de contrôle récent');
+    expect(attente).toHaveTextContent('repartiront seuls');
+    for (const g of [suspendu!, mort!, attente!]) {
+      expect(within(g).queryByRole('button', { name: /^Autoriser/ })).toBeNull();
+      expect(g).not.toHaveTextContent(/Corrigez le message|Non autorisables|défaut qui ne vient pas/);
+    }
+    expect(document.body.textContent).not.toMatch(/hote_suspendu|lien_injoignable|controle_en_attente/);
+  });
+
+  it('mode « avertir » : dit aussi ce qui est retenu quand même', async () => {
+    await ouvrir('cmp-04', [http.get(LIENS, () => HttpResponse.json({ ...liensDemo('cmp-04'), mode: 'avertir' }))]);
+    expect(await screen.findByText(/signale les liens à risque sans retenir.*sauf.*liste noire.*désinscription/)).toBeInTheDocument();
+  });
+
+  async function autoriserPremier(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(within((await groupes())[0]!).getByRole('button', { name: /^Autoriser ces liens/ }));
+    const dialogue = await screen.findByRole('dialog', { name: 'Autoriser ces liens ?' });
+    await user.type(within(dialogue).getByRole('textbox', { name: /Pourquoi/ }), 'Lien voulu par le responsable');
+    await user.click(within(dialogue).getByRole('button', { name: 'Autoriser ces liens' }));
+    return dialogue;
+  }
+
+  it('autorisation réussie mais rechargement en échec : le succès est annoncé, la fenêtre ne se rouvre pas', async () => {
+    const succes = vi.spyOn(toast, 'success');
+    let panne = false;
+    const user = await ouvrir('cmp-01', [
+      http.get(LIENS, () => (panne ? HttpResponse.json({ message: 'x' }, { status: 500 }) : HttpResponse.json(liensDemo('cmp-01')))),
+    ]);
+    await autoriserPremier(user);
+    await user.type(await screen.findByRole('textbox', { name: /Code de l’application/ }), '123456');
+    panne = true;
+    await user.click(screen.getByRole('button', { name: 'Confirmer' }));
+    const reessayer = await screen.findByRole('button', { name: 'Réessayer' });
+    expect(succes).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    panne = false;
+    await user.click(reessayer);
+    await waitFor(async () => expect((await groupes())[0]).toHaveTextContent('Autorisés'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('autorisation réussie, rechargement sans fin : succès annoncé tout de suite, groupe déjà « Autorisés »', async () => {
+    const succes = vi.spyOn(toast, 'success');
+    let bloque = false;
+    const user = await ouvrir('cmp-01', [http.get(LIENS, () => (bloque ? new Promise<never>(() => {}) : HttpResponse.json(liensDemo('cmp-01'))))]);
+    await autoriserPremier(user);
+    await user.type(await screen.findByRole('textbox', { name: /Code de l’application/ }), '123456');
+    bloque = true;
+    await user.click(screen.getByRole('button', { name: 'Confirmer' }));
+    await waitFor(() => expect(succes).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect((await groupes())[0]).toHaveTextContent('Autorisés');
+    expect(within((await groupes())[0]!).queryByRole('button', { name: /^Autoriser/ })).toBeNull();
+  });
+
+  it.each([
+    ['anglais inconnu', { error: 'forbidden', message: 'Forbidden for this team.' }, MESSAGE_REFUS],
+    ['refus propre au geste', { error: 'operateur_requis', message: 'Le forçage est réservé à l’opérateur de la plateforme.' }, 'Le forçage est réservé à l’opérateur de la plateforme.'],
+  ])('403 au geste (%s) : toujours en français', async (_cas, corps, attendu) => {
+    const user = await ouvrir('cmp-01', [http.post(api('/envoi/campagnes/:id/forcer-liens'), () => HttpResponse.json(corps, { status: 403 }))]);
+    const dialogue = await autoriserPremier(user);
+    expect(await within(dialogue).findByRole('alert')).toHaveTextContent(attendu);
+    expect(dialogue).not.toHaveTextContent('Forbidden');
   });
 });

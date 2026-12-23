@@ -9,6 +9,7 @@ import { toast } from 'sonner';
 import { ShieldCheck } from 'lucide-react';
 import { isAxiosError } from 'axios';
 import { Button, Card, EmptyState, Modal, QueryErrorState, Skeleton, StatusPill } from '@/components/ui';
+import { MESSAGE_REFUS } from '@/lib/api';
 import { messageErreur } from '../../infrastructure/composants/format';
 import { useAutoriserLiens, type LiensCampagne, type LiensRetenus as Groupe, type useLiensCampagne } from '../api';
 import { dateRelative, nombre } from './libelles';
@@ -17,26 +18,52 @@ const TACTILE = 'max-md:h-11 max-md:text-sm';
 const MOTIF_MIN = 10;
 const MOTIF_MAX = 500;
 
-/** Une phrase par code de motif ; le code brut ne s'affiche jamais. */
-function phraseMotif({ code, hote }: Groupe['motifs'][number]): string {
-  const site = hote ?? 'un site';
-  switch (code) {
-    case 'premier_message': return 'Il y a un lien dans le premier message envoyé à une personne qui ne vous connaît pas encore.';
-    case 'hors_domaine': return `Un lien mène vers ${site}, qui n’est pas votre domaine d’envoi.`;
-    case 'site_principal': return `Le message renvoie vers votre site principal${hote === null ? '' : ` (${hote})`}.`;
-    case 'raccourcisseur': return `${site} raccourcit les liens : la vraie destination est cachée.`;
-    case 'traqueur': return `Un lien passe par un outil de suivi${hote === null ? '' : ` (${hote})`} au lieu d’aller droit au but.`;
-    case 'liste_noire': return `${site} est signalé sur une liste noire.`;
-    case 'illisible': return `Un lien est illisible ou ne donne qu’une adresse en chiffres${hote === null ? '' : ` (${hote})`}.`;
-    case 'variable': return 'Un champ personnalisé du message fabrique un lien.';
-    default: return 'Le message a aussi un défaut qui ne vient pas de ses liens.';
-  }
+type Motif = Groupe['motifs'][number];
+type Raison = NonNullable<Groupe['raison_refus']>;
+
+const entre = (hote: string | null) => (hote === null ? '' : ` (${hote})`);
+
+/** Une phrase par code de motif ; le code brut ne s'affiche jamais. Un code ajouté au contrat sans phrase ici ne compile pas. */
+const PHRASE_MOTIF: Record<Motif['code'], (hote: string | null) => string> = {
+  premier_message: () => 'Il y a un lien dans le premier message envoyé à une personne qui ne vous connaît pas encore.',
+  hors_domaine: (h) => `Un lien mène vers ${h ?? 'un site'}, qui n’est pas votre domaine d’envoi.`,
+  site_principal: (h) => `Le message renvoie vers votre site principal${entre(h)}.`,
+  raccourcisseur: (h) => `${h ?? 'Un site'} raccourcit les liens : la vraie destination est cachée.`,
+  traqueur: (h) => `Un lien passe par un outil de suivi${entre(h)} au lieu d’aller droit au but.`,
+  liste_noire: (h) => `${h ?? 'Un site'} est signalé sur une liste noire.`,
+  illisible: (h) => `Un lien est illisible ou ne donne qu’une adresse en chiffres${entre(h)}.`,
+  variable: () => 'Un champ personnalisé du message fabrique un lien.',
+  hote_suspendu: (h) => `${h ?? 'Un site'} est sur une liste noire.`,
+  lien_injoignable: (h) => `${h ?? 'Un site'} ne répond pas.`,
+  controle_en_attente: (h) => `${h ?? 'Un site'} n’a pas de contrôle récent.`,
+  autre: () => 'Le message a aussi un défaut qui ne vient pas de ses liens.',
+};
+
+const PHRASE_REFUS: Record<Raison, (site: string) => string> = {
+  site_principal: (site) => `Un lien vers le site principal (${site}) reste refusé, même autorisé. Retirez-le du message.`,
+  hotes_incertains: () => 'Les sites visés changent d’un destinataire à l’autre ou ne se lisent pas : ces liens ne peuvent pas être autorisés. Écrivez une adresse fixe.',
+  motif_interdit: () => 'Ces liens ne peuvent jamais être autorisés. Corrigez le message.',
+  hote_suspendu: () => 'Départs suspendus. Une fois le site sorti de la liste noire, un opérateur de la plateforme lève la suspension à la main.',
+  lien_injoignable: () => 'Rien à autoriser : les messages repartiront seuls dès que le site répondra. Si cela dure, vérifiez son adresse.',
+  controle_en_attente: () => 'Rien à corriger : les messages repartiront seuls dès que le site aura été contrôlé.',
+};
+
+/** L'étiquette du groupe : attendre n'est pas « non autorisable ». */
+function Etat({ groupe: g }: { groupe: Groupe }) {
+  if (g.autorise) return <StatusPill tone="success">Autorisés</StatusPill>;
+  if (g.autorisable) return <StatusPill tone="warning">À décider</StatusPill>;
+  if (g.raison_refus === 'hote_suspendu') return <StatusPill tone="danger">Suspendus</StatusPill>;
+  if (g.raison_refus === 'lien_injoignable' || g.raison_refus === 'controle_en_attente') return <StatusPill tone="warning">En attente</StatusPill>;
+  return <StatusPill tone="danger">Non autorisables</StatusPill>;
 }
 
-function phraseRefus(raison: Groupe['raison_refus'], site: string): string {
-  if (raison === 'site_principal') return `Un lien vers le site principal (${site}) reste refusé, même autorisé. Retirez-le du message.`;
-  if (raison === 'hotes_incertains') return 'Les sites visés changent d’un destinataire à l’autre ou ne se lisent pas : ces liens ne peuvent pas être autorisés. Écrivez une adresse fixe.';
-  return 'Ces liens ne peuvent jamais être autorisés. Corrigez le message.';
+/** Refus 403 que le serveur écrit en français pour CE geste ; tout autre 403 (droits, parfois en anglais) devient la phrase commune. */
+const REFUS_DU_GESTE = new Set(['operateur_requis', 'jeton_refuse', 'double_auth_requise', 'confirmation_requise', 'confirmation_refusee']);
+
+function messageAutorisation(erreur: unknown): string {
+  const code = isAxiosError(erreur) ? (erreur.response?.data as { error?: unknown } | undefined)?.error : undefined;
+  if (isAxiosError(erreur) && erreur.response?.status === 403 && !(typeof code === 'string' && REFUS_DU_GESTE.has(code))) return MESSAGE_REFUS;
+  return messageErreur(erreur, 'L’autorisation n’a pas abouti. Rechargez la page avant de réessayer.');
 }
 
 const messages = (n: number) => `${nombre(n)} ${n > 1 ? 'messages retenus' : 'message retenu'}`;
@@ -76,7 +103,7 @@ function CarteGroupe({ groupe: g, liens, onAutoriser }: { groupe: Groupe; liens:
           <div className="min-w-0">
             <h3 className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-900">
               {nomEtape(g.etape)} · {messages(g.messages)}
-              {g.autorise ? <StatusPill tone="success">Autorisés</StatusPill> : g.autorisable ? <StatusPill tone="warning">À décider</StatusPill> : <StatusPill tone="danger">Non autorisables</StatusPill>}
+              <Etat groupe={g} />
             </h3>
             <p className="mt-1 text-xs text-slate-500">
               Depuis : {dateRelative(g.retenu_depuis, liens.maintenant)} · nouvel essai : {dateRelative(g.prochain_essai_le, liens.maintenant)}
@@ -90,13 +117,13 @@ function CarteGroupe({ groupe: g, liens, onAutoriser }: { groupe: Groupe; liens:
         </div>
         <ul className="mt-3 list-disc space-y-1 break-words pl-5 text-sm text-slate-700" aria-label="Pourquoi">
           {g.motifs.map((m) => (
-            <li key={`${m.code}|${m.hote ?? ''}`}>{phraseMotif(m)}</li>
+            <li key={`${m.code}|${m.hote ?? ''}`}>{PHRASE_MOTIF[m.code](m.hote)}</li>
           ))}
         </ul>
         <p className="mt-3 text-sm text-slate-700">
           Sites concernés (hôtes) : <Sites hotes={g.hotes} />
         </p>
-        {!g.autorisable ? <p className="mt-2 text-sm text-rose-800">{phraseRefus(g.raison_refus, liens.site_principal)}</p> : null}
+        {!g.autorisable ? <p className="mt-2 text-sm text-rose-800">{PHRASE_REFUS[g.raison_refus ?? 'motif_interdit'](liens.site_principal)}</p> : null}
         {g.autorise ? <p className="mt-2 text-sm text-slate-700">Le contrôle est refait au prochain essai, une fois l’hôte autorisé sur le serveur d’envoi.</p> : null}
       </Card>
     </li>
@@ -175,7 +202,7 @@ function DialogueAutoriser({ campagneId, groupe, site, onClose, onFait }: { camp
         </p>
         {autoriser.error !== null ? (
           <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
-            {abandon ? 'Code non saisi. Rien n’a été autorisé.' : messageErreur(autoriser.error, 'L’autorisation n’a pas abouti. Rechargez la page avant de réessayer.')}
+            {abandon ? 'Code non saisi. Rien n’a été autorisé.' : messageAutorisation(autoriser.error)}
           </p>
         ) : null}
       </div>
@@ -235,7 +262,7 @@ export function LiensRetenus({ campagneId, requete }: { campagneId: string; requ
           Messages retenus à cause de leurs liens
         </h2>
         {liens.mode === 'avertir' ? (
-          <p className="rounded-lg bg-slate-100 px-4 py-2 text-sm text-slate-800">Le contrôle signale les liens à risque sans retenir les messages (mode « avertir »).</p>
+          <p className="rounded-lg bg-slate-100 px-4 py-2 text-sm text-slate-800">Le contrôle signale les liens à risque sans retenir les messages (mode « avertir »), sauf un site sur liste noire ou un lien de désinscription qui ne répond pas.</p>
         ) : null}
         {liens.retenus.length === 0 ? (
           <EmptyState title="Aucun message retenu" description="Aucun message de cette campagne n’attend à cause de ses liens." />

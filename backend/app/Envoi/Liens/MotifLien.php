@@ -2,6 +2,8 @@
 
 namespace App\Envoi\Liens;
 
+use App\Envoi\Message\MessageRefuse;
+
 /**
  * ENV-L5B — SEUL endroit où vivent le préfixe d'un refus de contenu noté sur l'inscription et les motifs liés aux liens.
  * Le serveur écrit ces textes (`texte`), la lecture de l'écran les reconnaît (`depuis`), et la valeur de chaque cas est le code du
@@ -26,6 +28,9 @@ enum MotifLien: string
 
     /** Début de `envoi_inscriptions.derniere_erreur` pour un refus de contenu. */
     public const PREFIXE = 'Contenu refusé : ';
+
+    /** Début écrit avant la surveillance des hôtes : des inscriptions le portent encore. */
+    public const ANCIEN_PREFIXE = MessageRefuse::class . ' : ';
 
     /** Entre deux motifs. */
     public const SEPARATEUR = ' ; ';
@@ -83,5 +88,11 @@ enum MotifLien: string
     public function autorisable(): bool
     {
         return $this === self::PremierMessage || $this === self::HorsDomaine;
+    }
+
+    /** Le motif tient à l'état de l'hôte, pas au message : rien à y corriger ni à autoriser. */
+    public function tientALHote(): bool
+    {
+        return in_array($this, [self::HoteSuspendu, self::LienInjoignable, self::ControleEnAttente], true);
     }
 }

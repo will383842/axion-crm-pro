@@ -258,7 +258,7 @@ paths:
       description: |
         Effectifs par message de la séquence et par ensemble d'hôtes, sans nommer personne. `hotes` est l'ensemble exact à renvoyer à
         `forcer-liens`. `peut_autoriser` : la personne connectée est propriétaire ET opérateur de la plateforme. En mode `avertir`,
-        le contrôle des liens signale sans retenir. Une autorisation est sans effet tant que l'hôte n'est pas autorisé sur le serveur d'envoi (limites.json).
+        le contrôle des liens signale sans retenir, sauf un hôte suspendu (liste noire) ou un lien de désinscription injoignable. Une autorisation est sans effet tant que l'hôte n'est pas autorisé sur le serveur d'envoi (limites.json).
       parameters:
         - $ref: './commun.yaml#/components/parameters/Identifiant'
       responses:
@@ -448,7 +448,7 @@ components:
       required: [maintenant, mode, site_principal, peut_autoriser, total_retenus, retenus, autorisations]
       properties:
         maintenant: { $ref: './commun.yaml#/components/schemas/Horodatage' }
-        mode: { type: string, enum: [avertir, bloquer] }
+        mode: { type: string, enum: [avertir, bloquer], description: "Mode RÉEL : toujours `bloquer` quand l'envoi réel est actif." }
         site_principal: { type: string, description: "Un lien vers ce domaine reste refusé, même autorisé." }
         peut_autoriser: { type: boolean }
         total_retenus: { type: integer, minimum: 0 }
@@ -473,13 +473,16 @@ components:
             properties:
               code:
                 type: string
-                enum: [premier_message, hors_domaine, site_principal, raccourcisseur, traqueur, liste_noire, illisible, variable, autre]
+                description: |
+                  Codes de `App\Envoi\Liens\MotifLien`, plus `autre`. Les trois derniers avant `autre` tiennent à l'état de l'hôte : rien
+                  à corriger ni à autoriser.
+                enum: [premier_message, hors_domaine, site_principal, raccourcisseur, traqueur, liste_noire, illisible, variable, hote_suspendu, lien_injoignable, controle_en_attente, autre]
               hote: { type: [string, 'null'] }
         hotes: { type: array, items: { type: string } }
         autorisable: { type: boolean }
         raison_refus:
           oneOf:
-            - { type: string, enum: [motif_interdit, site_principal, hotes_incertains] }
+            - { type: string, enum: [motif_interdit, site_principal, hotes_incertains, hote_suspendu, lien_injoignable, controle_en_attente] }
             - { type: 'null' }
         autorise: { type: boolean, description: Une autorisation en vigueur couvre exactement ces hôtes. }
         retenu_depuis: { $ref: './commun.yaml#/components/schemas/Horodatage' }

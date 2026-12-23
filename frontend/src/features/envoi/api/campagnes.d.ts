@@ -167,7 +167,7 @@ export interface paths {
          * Messages retenus par le contrôle des liens et autorisations passées (lecture seule)
          * @description Effectifs par message de la séquence et par ensemble d'hôtes, sans nommer personne. `hotes` est l'ensemble exact à renvoyer à
          *     `forcer-liens`. `peut_autoriser` : la personne connectée est propriétaire ET opérateur de la plateforme. En mode `avertir`,
-         *     le contrôle des liens signale sans retenir. Une autorisation est sans effet tant que l'hôte n'est pas autorisé sur le serveur d'envoi (limites.json).
+         *     le contrôle des liens signale sans retenir, sauf un hôte suspendu (liste noire) ou un lien de désinscription injoignable. Une autorisation est sans effet tant que l'hôte n'est pas autorisé sur le serveur d'envoi (limites.json).
          */
         get: operations["lireLiensCampagne"];
         put?: never;
@@ -359,7 +359,10 @@ export interface components {
             /** @description La plus récente d'abord, 100 au plus. */
             autorisations: components["schemas"]["AutorisationLiens"][];
             maintenant: components["schemas"]["Horodatage"];
-            /** @enum {string} */
+            /**
+             * @description Mode RÉEL : toujours `bloquer` quand l'envoi réel est actif.
+             * @enum {string}
+             */
             mode: "avertir" | "bloquer";
             peut_autoriser: boolean;
             retenus: components["schemas"]["LiensRetenus"][];
@@ -375,12 +378,16 @@ export interface components {
             hotes: string[];
             messages: number;
             motifs: {
-                /** @enum {string} */
-                code: "premier_message" | "hors_domaine" | "site_principal" | "raccourcisseur" | "traqueur" | "liste_noire" | "illisible" | "variable" | "autre";
+                /**
+                 * @description Codes de `App\Envoi\Liens\MotifLien`, plus `autre`. Les trois derniers avant `autre` tiennent à l'état de l'hôte : rien
+                 *     à corriger ni à autoriser.
+                 * @enum {string}
+                 */
+                code: "premier_message" | "hors_domaine" | "site_principal" | "raccourcisseur" | "traqueur" | "liste_noire" | "illisible" | "variable" | "hote_suspendu" | "lien_injoignable" | "controle_en_attente" | "autre";
                 hote: string | null;
             }[];
             prochain_essai_le: components["schemas"]["Horodatage"];
-            raison_refus: ("motif_interdit" | "site_principal" | "hotes_incertains") | null;
+            raison_refus: ("motif_interdit" | "site_principal" | "hotes_incertains" | "hote_suspendu" | "lien_injoignable" | "controle_en_attente") | null;
             retenu_depuis: components["schemas"]["Horodatage"];
         };
         Pagination: {

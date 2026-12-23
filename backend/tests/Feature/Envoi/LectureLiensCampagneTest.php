@@ -5,19 +5,36 @@
  * Données fictives (example.test). Aucun envoi, aucune écriture.
  */
 
+use App\Crm\FichesProtegees;
+use App\Envoi\Depot\DepotSocleDb;
 use App\Envoi\Liens\ControleurLiens;
 use App\Envoi\Liens\GardeLiens;
+use App\Envoi\Liens\MotifLien;
+use App\Envoi\Message\ControleurContenu;
 use App\Envoi\Message\MessageRefuse;
+use App\Envoi\PasserelleLocale;
+use App\Envoi\Sequence\ComposeurSequence;
+use App\Envoi\Sequence\DemandeComposition;
+use App\Envoi\Sequence\Inscriptions;
+use App\Envoi\Sequence\LecteurFicheDb;
+use App\Envoi\Sequence\ParametresExpedition;
+use App\Envoi\Sequence\Sequenceur;
+use App\Envoi\Simulateur\FauxServeurEnvoi;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Socle\Espace\FonctionsEspace;
+use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use Symfony\Component\Yaml\Yaml;
 use Tests\Support\ConfirmationForteAccordee;
 use Tests\Support\ContratOpenApiEnvoi;
+use Tests\Support\DoublonsFixtures;
+use Tests\Support\LienCampagneSequence;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class)->group('envoi');
@@ -89,7 +106,7 @@ function llRetenue($t, string $corps, array $plus = [], ?array $motifs = null): 
         'id' => $id, 'workspace_id' => $t->ws, 'sequence_id' => $t->sequence, 'contact_id' => $contact, 'entreprise_id' => $entreprise,
         'empreinte_adresse' => hash('sha256', $id), 'prochaine_echeance' => now()->addHour(), 'echecs' => 1,
         'version_figee' => json_encode(['etapes' => [['sujet' => 's', 'corps' => $corps], ['sujet' => 's', 'corps' => $corps]]]),
-        'derniere_erreur' => mb_substr(MessageRefuse::class . ' : ' . implode(' ; ', (array) $motifs), 0, 500), 'derniere_erreur_le' => now(),
+        'derniere_erreur' => mb_substr(MotifLien::PREFIXE . implode(MotifLien::SEPARATEUR, (array) $motifs), 0, 500), 'derniere_erreur_le' => now(),
     ]);
 
     return $id;
@@ -135,6 +152,12 @@ test('ENV-L5B lecture : regroupe par ensemble d\'hôtes, avec les hôtes EXACTS 
     $apres->assertJsonPath('autorisations.0.hotes', $b['hotes'])->assertJsonPath('autorisations.0.motif', 'Lien voulu par le responsable')
         ->assertJsonPath('autorisations.0.par', 'Compte Test')->assertJsonPath('autorisations.0.en_vigueur', true);
     expect(ContratOpenApiEnvoi::ecartsReponse('campagnes.yaml', '/envoi/campagnes/{id}/liens', 'get', 200, $apres->json()))->toBe([]);
+
+    // Compte de l'auteur supprimé depuis : la trace garde son nom et le dit.
+    $lecteur = llCompte($this->ws, 'owner');
+    DB::table('users')->where('id', $this->user->id)->update(['deleted_at' => now()]);
+    llLire($this, $lecteur)->assertOk()->assertJsonPath('autorisations.0.par', 'Compte Test (compte supprimé)');
+    DB::table('users')->where('id', $this->user->id)->update(['deleted_at' => null]);
 
     // Contenu réécrit : l'autorisation reste tracée mais ne vaut plus.
     DB::table('envoi_campagnes')->where('id', $this->campagne)->update(['saisie' => json_encode(['objet' => 'réécrit']), 'version' => 4]);
@@ -204,4 +227,108 @@ test('ENV-L5B lecture : aucune écriture, et chaque table filtre l\'espace', fun
     foreach ($lues as $q) {
         expect($q['query'])->toContain('workspace_id')->and($q['bindings'])->toContain($this->ws);
     }
+});
+
+// --- par le VRAI séquenceur (relecture de #1046) ---------------------------------------------------------------------------
+
+const LL_STOP = 'desinscription.example.test';
+
+/**
+ * Campagne EN COURS avec un destinataire échu par corps de message, puis un passage du vrai `Sequenceur::executer()`. Rien n'est écrit à
+ * la main dans `derniere_erreur`. Le composeur applique le vrai contrôle du contenu et pose un en-tête de désinscription ; aucun envoi
+ * (serveur simulé, qui ne doit recevoir aucun message).
+ */
+function llParLeSequenceur($t, string $corps, bool $relance = false): void
+{
+    $quand = new DateTimeImmutable('2026-11-16 10:00:00', new DateTimeZone('Europe/Paris'));   // lundi, dans la fenêtre
+    $avant = $quand->modify('-3 days')->format('c');
+    FonctionsEspace::regler($t->ws, 'federations', true);
+    (new DepotSocleDb)->eteindreTemoins($t->ws, 'test-lecture-liens');
+    DB::table('envoi_domaines')->insert(['workspace_id' => $t->ws, 'nom' => LL_DOMAINE, 'achete_le' => '2026-01-01', 'dmarc_verifie_le' => $quand->format('c'), 'spf_verifie_le' => $quand->format('c'), 'dkim_verifie_le' => $quand->format('c')]);
+
+    $t->campagne = (string) Str::uuid();
+    DB::table('envoi_campagnes')->insert(['id' => $t->campagne, 'workspace_id' => $t->ws, 'nom' => 'Campagne réelle', 'cible' => json_encode(['type' => 'liste', 'reference' => 'r', 'libelle' => 'l']), 'nb_etapes' => 1, 'cree_par' => 'test']);
+    foreach (['a_valider' => 2, 'programmee' => 3] as $statut => $version) {
+        DB::table('envoi_campagnes')->where('id', $t->campagne)->update(['statut' => $statut, 'version' => $version]);
+    }
+    $t->sequence = LienCampagneSequence::creerSequence(DB::connection(), $t->ws, $t->campagne, 1, ['fenetre_debut' => 9, 'fenetre_fin' => 17]);
+    DB::table('envoi_sequence_etapes')->where('sequence_id', $t->sequence)->update(['corps' => $corps]);
+    DB::table('envoi_campagnes')->where('id', $t->campagne)->update(['sequence_id' => $t->sequence, 'version' => 4]);
+    DB::table('envoi_campagnes_materialisations')->insert(['campagne_id' => $t->campagne, 'workspace_id' => $t->ws, 'sequence_id' => $t->sequence]);
+    DB::table('envoi_campagnes_materialisations')->where('campagne_id', $t->campagne)->update(['etat' => 'terminee', 'terminee_le' => now(), 'compteurs' => json_encode(['inscrits' => 1, 'membres' => 1, 'retenus' => 1])]);
+    DB::table('envoi_campagnes')->where('id', $t->campagne)->update(['statut' => 'en_cours', 'version' => 5]);
+    DB::table('envoi_sequences_gestes')->insert(['workspace_id' => $t->ws, 'sequence_id' => $t->sequence, 'geste' => 'reprise', 'auteur' => 'test']);
+
+    $email = 'dest-' . Str::lower(Str::random(6)) . '@cible.example.test';
+    $entreprise = DoublonsFixtures::fiche($t->ws, 'Société fictive', ['country_code' => 'FR', 'first_info_at' => $avant]);
+    DoublonsFixtures::lier($t->ws, $entreprise, DoublonsFixtures::tag($t->ws, FichesProtegees::TAG_FEDERATIONS));
+    $contact = (int) DB::table('contacts')->insertGetId(['workspace_id' => $t->ws, 'company_id' => $entreprise, 'last_name' => 'Fictif', 'email' => $email, 'email_status' => 'valid', 'created_at' => $avant, 'first_info_at' => $avant]);
+    DB::table('envoi_verdicts_adresse')->insert(['workspace_id' => $t->ws, 'empreinte_adresse' => ListeSuppression::empreinte($email), 'verdict' => 'valide', 'verifie_le' => $avant, 'source' => 'test']);
+    $ins = (new Inscriptions(new LecteurFicheDb))->inscrire($t->ws, $t->sequence, $contact, $quand);
+    if ($relance) {   // une réponse antérieure : relance, donc aucun motif de niveau 2 ne masque l'état de l'hôte
+        DB::table('envoi_inscriptions_evenements')->insert(['workspace_id' => $t->ws, 'inscription_id' => $ins, 'entreprise_id' => $entreprise, 'empreinte_adresse' => ListeSuppression::empreinte($email), 'evenement' => 'reponse']);
+    }
+
+    $composeur = new class implements ComposeurSequence
+    {
+        public function composer(DemandeComposition $d): string
+        {
+            (new ControleurContenu)->exiger([$d->corps]);
+
+            return "Subject: {$d->sujet}\r\nList-Unsubscribe: <https://" . LL_STOP . "/d/jeton>, <mailto:stop@envoi.example.test>\r\n\r\n{$d->corps}\r\nhttps://" . LL_STOP . '/d/jeton';
+        }
+    };
+    $faux = new FauxServeurEnvoi;
+    $bilan = (new Sequenceur(
+        new PasserelleLocale($faux, new DepotSocleDb, true, 300, fn () => $quand, $t->ws, 300, fn () => WorkspaceContext::current()),
+        new LecteurFicheDb,
+        $composeur,
+        new ParametresExpedition(LL_DOMAINE, 'from@' . LL_DOMAINE, 'Société fictive'),
+    ))->executer($t->ws, $quand);
+    expect($bilan)->toBe([Sequenceur::REPORTE => 1])->and($faux->appels)->toBe(0);
+}
+
+test('ENV-L5B lecture : ce que le vrai séquenceur retient est vu par l\'écran, avec son motif', function (string $corps, bool $relance, ?array $hote, array $motif, ?string $raison) {
+    config(['envoi.liens.sonde_active' => true]);
+    $sain = ['joignable_le' => now(), 'sonde_statut' => 'joignable', 'sonde_controle_le' => now()];
+    foreach ([LL_DOMAINE, LL_STOP, 'principal.example.test'] as $h) {
+        DB::table('envoi_liens_hotes')->insert(['workspace_id' => $this->ws, 'hote' => $h] + (($hote[$h] ?? []) + $sain));
+    }
+    llParLeSequenceur($this, $corps, $relance);
+    $r = llLire($this)->assertOk()->assertJsonPath('total_retenus', 1);
+    expect(ContratOpenApiEnvoi::ecartsReponse('campagnes.yaml', '/envoi/campagnes/{id}/liens', 'get', 200, $r->json()))->toBe([])
+        ->and($r->json('retenus.0.motifs'))->toBe([$motif])
+        ->and($r->json('retenus.0.raison_refus'))->toBe($raison)->and($r->json('retenus.0.autorisable'))->toBe($raison === null);
+    if ($motif['hote'] !== null) {
+        expect($r->json('retenus.0.hotes'))->toContain($motif['hote']);
+    }
+})->with([
+    'lien à froid, autorisable' => ['Voir https://envoi.example.test/a', false, null, ['code' => 'premier_message', 'hote' => null], null],
+    'site principal' => ['Voir https://principal.example.test/a', true, null, ['code' => 'site_principal', 'hote' => 'principal.example.test'], 'site_principal'],
+    'refus du contrôle du contenu' => ['Voir https://axion-ia.com', false, null, ['code' => 'site_principal', 'hote' => null], 'site_principal'],
+    'hôte suspendu' => ['Voir https://envoi.example.test/a', true, [LL_DOMAINE => ['suspendu_le' => '2026-11-15 10:00:00+00']], ['code' => 'hote_suspendu', 'hote' => LL_DOMAINE], 'hote_suspendu'],
+    'lien de désinscription mort' => ['Bonjour', false, [LL_STOP => ['sonde_statut' => 'injoignable']], ['code' => 'lien_injoignable', 'hote' => LL_STOP], 'lien_injoignable'],
+    'hôte sans contrôle récent' => ['Voir https://envoi.example.test/a', true, [LL_DOMAINE => ['joignable_le' => '2026-01-01 00:00:00+00']], ['code' => 'controle_en_attente', 'hote' => LL_DOMAINE], 'controle_en_attente'],
+]);
+
+test('ENV-L5B lecture : l\'ancien préfixe et le nouveau sont lus tous les deux', function () {
+    $texte = MotifLien::PremierMessage->texte();
+    llRetenue($this, 'https://envoi.example.test/x', ['derniere_erreur' => 'App\Envoi\Message\MessageRefuse : ' . $texte]);
+    llRetenue($this, 'https://envoi.example.test/x', ['derniere_erreur' => 'Contenu refusé : ' . $texte]);
+    llLire($this)->assertOk()->assertJsonPath('total_retenus', 2)->assertJsonCount(1, 'retenus');
+});
+
+test('ENV-L5B lecture : le mode affiché est le mode RÉEL (« avertir » ne vaut plus en envoi réel)', function (string $regle, bool $reel, string $affiche) {
+    config(['envoi.liens.mode' => $regle, 'envoi.reel_actif' => $reel]);
+    llLire($this)->assertOk()->assertJsonPath('mode', $affiche);
+})->with([['avertir', false, 'avertir'], ['avertir', true, 'bloquer'], ['bloquer', false, 'bloquer']]);
+
+test('ENV-L5B contrat : les codes de motifs du contrat sont ceux de MotifLien, et chaque texte écrit se relit', function () {
+    $contrat = Yaml::parseFile(base_path('openapi/envoi/campagnes.yaml'));
+    $codes = $contrat['components']['schemas']['LiensRetenus']['properties']['motifs']['items']['properties']['code']['enum'];
+    expect($codes)->toBe([...array_column(MotifLien::cases(), 'value'), 'autre']);
+    foreach (MotifLien::cases() as $motif) {
+        expect(MotifLien::depuis($motif->texte('x.example.test')))->toBe($motif);
+    }
+    expect(MotifLien::depuis('Le mot « Grenoble » est interdit dans le message.'))->toBeNull();
 });

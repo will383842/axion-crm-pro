@@ -34,6 +34,16 @@ test.describe('démo — liens retenus (ENV-L5B)', () => {
     await expect(page.getByRole('button', { name: /^Autoriser/ })).toHaveCount(0);
   });
 
+  test('site suspendu, muet ou pas encore contrôlé : rien à autoriser, et l’écran dit quoi attendre', async ({ page }) => {
+    await ouvrirDemo(page, '/envoi/campagnes/cmp-04', { offre: 'envoi' });
+    await page.getByRole('tab', { name: /^Liens/ }).click();
+    const liste = page.getByRole('list', { name: 'Messages retenus à cause de leurs liens' });
+    await expect(liste.getByText(/Départs suspendus/)).toBeVisible();
+    await expect(liste.getByText(/repartiront seuls/)).toHaveCount(2);
+    await expect(page.getByRole('button', { name: /^Autoriser/ })).toHaveCount(0);
+    await controleAxe(page);
+  });
+
   test('téléphone à 360 px : page et fenêtre', async ({ page }) => {
     await ouvrirDemo(page, '/envoi/campagnes/cmp-01', { offre: 'envoi' });
     await page.getByRole('tab', { name: /^Liens/ }).click();

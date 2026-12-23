@@ -33,7 +33,7 @@ class EnvoiForcageLiensController extends ApiController
 
         return response()->json([
             'maintenant' => CarbonImmutable::now()->toIso8601ZuluString(),
-            'mode' => config('envoi.liens.mode') === 'avertir' ? 'avertir' : 'bloquer',
+            'mode' => GardeLiens::bloque() ? 'bloquer' : 'avertir', // le mode RÉEL : l'envoi réel actif bloque toujours
             'site_principal' => (string) config('envoi.liens.site_principal'),
             'peut_autoriser' => $user->can('workspaces.manage') && in_array((string) $user->id, GardeLiens::operateurs(), true)
                 && ! self::jetonDApi($user->currentAccessToken()),

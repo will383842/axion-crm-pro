@@ -1,7 +1,8 @@
 /**
  * Démo d'Envoi — messages retenus par le contrôle des liens et geste « Autoriser ces liens » (ENV-L5B).
  * Contrat : `lireLiensCampagne` et `forcerLiensCampagne` de `backend/openapi/envoi/campagnes.yaml`. Aucun envoi.
- * Montés par `campagnes.handlers.ts`. cmp-01 : le propriétaire opérateur ; cmp-02 : sans le droit d'autoriser ; ailleurs : rien de retenu.
+ * Montés par `campagnes.handlers.ts`. cmp-01 : le propriétaire opérateur ; cmp-02 : sans le droit d'autoriser ;
+ * cmp-04 : sites suspendu, muet ou pas encore contrôlé ; ailleurs : rien de retenu.
  */
 import { http, HttpResponse, type HttpHandler } from 'msw';
 import type { components } from '@/features/envoi/api/campagnes';
@@ -29,6 +30,12 @@ const premier = { code: 'premier_message', hote: null } as const;
 
 function retenusDe(id: string): Retenus[] {
   if (id === 'cmp-02') return [groupe({ messages: 4, motifs: [premier], hotes: [DOMAINE] })];
+  // L'état d'un site retient les messages : rien à corriger ni à autoriser.
+  if (id === 'cmp-04') {
+    const attente = (code: 'hote_suspendu' | 'lien_injoignable' | 'controle_en_attente', hote: string, messages: number) =>
+      groupe({ messages, motifs: [{ code, hote }], hotes: [hote], autorisable: false, raison_refus: code });
+    return [attente('hote_suspendu', 'liste-noire.example', 6), attente('lien_injoignable', 'desinscription.example', 5), attente('controle_en_attente', DOMAINE, 2)];
+  }
   if (id !== 'cmp-01') return [];
   return [
     groupe({ messages: 12, motifs: [{ code: 'hors_domaine', hote: 'partenaire.example' }, premier], hotes: [DOMAINE, 'partenaire.example'] }),

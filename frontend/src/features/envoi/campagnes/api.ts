@@ -96,7 +96,15 @@ export function useAutoriserLiens(id: string) {
   return useMutation({
     mutationFn: async (corps: { motif: string; hotes: string[] }) =>
       (await api.post<{ hotes: string[]; avertissement: string }>(`/envoi/campagnes/${encodeURIComponent(id)}/forcer-liens`, corps)).data,
-    onSuccess: () => client.invalidateQueries({ queryKey: [...CLE, 'liens', id] }),
+    // L'autorisation est acquise : on la montre tout de suite, sans attendre le rechargement (lent ou en échec, il ferait taire le succès).
+    onSuccess: ({ hotes }) => {
+      const vises = [...hotes].sort().join('|');
+      client.setQueryData<LiensCampagne>([...CLE, 'liens', id], (avant) => avant && {
+        ...avant,
+        retenus: avant.retenus.map((g) => (g.autorisable && [...g.hotes].sort().join('|') === vises ? { ...g, autorise: true } : g)),
+      });
+      void client.invalidateQueries({ queryKey: [...CLE, 'liens', id] });
+    },
   });
 }
 

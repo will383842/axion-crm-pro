@@ -6,12 +6,14 @@ use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\GestesCampagne;
 use App\Envoi\Campagnes\MaterialisationCampagne;
 use App\Envoi\Campagnes\MaterialisationRefusee;
+use App\Envoi\Campagnes\ReetalementStock;
 use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Creation\ServiceMessagesTypes;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\CampagneRefusee;
 use App\Envoi\Sequence\Evenement;
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -397,4 +399,78 @@ test('L5-B 15 rien ne part : après l\'arrêt, `envoi:cycle` répond « porte fe
     Artisan::call('envoi:cycle');
 
     expect(Artisan::output())->toContain('porte fermée : rien à faire')->and(DB::table('envoi_messages')->where('workspace_id', $ws)->count())->toBe(0)->and(config('envoi.reel_actif'))->toBeFalse();
+});
+
+/*
+ * Interblocage prouvé le 23/12 (journal de PostgreSQL) : la clôture tenait l'étalement et attendait la ligne de campagne ; le geste
+ * tenait la ligne et attendait l'étalement. Le croisement est rejoué ici sans attente : `pg_try_…` répond tout de suite.
+ */
+test('L5-B 16 croisement arrêt / clôture : la clôture qui va attendre la ligne de campagne ne tient pas l\'étalement', function () {
+    config(['database.connections.cic_geste' => config('database.connections.pgsql_owner'), 'database.connections.cic_cloture' => config('database.connections.pgsql_owner')]);
+    $proprio = DB::connection('pgsql_owner');
+    $geste = DB::connection('cic_geste');
+    [$ws, $camp, $seq] = cicSemer($proprio, 3);
+    try {
+        $geste->select("SELECT set_config('app.current_workspace_id', ?, false)", [$ws]);
+        $geste->beginTransaction();   // le geste a modifié la campagne, sa clôture va demander l'étalement
+        $geste->table('envoi_campagnes')->where('id', $camp)->update(['statut' => 'arretee', 'version' => 5]);
+        $libre = null;
+        DB::connection('cic_cloture')->beforeExecuting(function (string $sql) use ($geste, $ws, &$libre): void {
+            if ($libre === null && preg_match('/FROM envoi_campagnes\b.*FOR SHARE/s', $sql) === 1) {
+                $libre = $geste->selectOne('SELECT pg_try_advisory_xact_lock(hashtextextended(?, 0)) AS ok', ['envoi_etalement:' . $ws])->ok;
+                $geste->commit();   // rend la ligne : la clôture n'attend pas
+            }
+        });
+        DB::setDefaultConnection('cic_cloture');
+
+        $n = app(ClotureInscriptionsCampagne::class)->clore($ws, $camp, new DateTimeImmutable('now'));
+
+        expect($libre)->toBeTrue('interblocage : la clôture tient l\'étalement et demande la ligne tenue par le geste')->and($n)->toBe(3)
+            ->and($proprio->table('envoi_inscriptions')->where('sequence_id', $seq)->where('statut', 'active')->count())->toBe(0);
+    } finally {
+        DB::setDefaultConnection('pgsql');
+        if ($geste->transactionLevel() > 0) {
+            $geste->rollBack();
+        }
+        DB::purge('cic_geste');
+        DB::purge('cic_cloture');
+        cicNettoyer($proprio, $ws);
+    }
+});
+
+test('L5-B 17 un seul ordre partout : après l\'étalement, aucun chemin ne verrouille ni ne modifie la ligne de campagne', function () {
+    $ordre = [];
+    DB::listen(function (QueryExecuted $q) use (&$ordre): void {
+        if (str_starts_with((string) ($q->bindings[0] ?? ''), 'envoi_etalement:')) {
+            $ordre[] = 'etalement';
+        } elseif (preg_match('/FROM envoi_campagnes\b.*\bFOR (NO KEY UPDATE|UPDATE|KEY SHARE|SHARE)\b|^\s*update "?envoi_campagnes"? /is', $q->sql) === 1) {
+            $ordre[] = 'ligne';
+        }
+    });
+    $jouer = function (Closure $f) use (&$ordre): array {
+        $ordre = [];
+        $f();
+
+        return array_values(array_unique($ordre));
+    };
+    $ws = cicEspace();
+    [$a, $b, $vide] = [cicPrete($ws, 2), cicPrete($ws, 2), cicCampagne($ws, cicListe($ws, 2), false)];
+    cicGestes()->lancer($ws, $b, 'le fondateur', null);
+    MaterialisationCampagne::$niveauTolere = DB::transactionLevel();
+
+    expect($jouer(fn () => cicGestes()->arreter($ws, $a, 'le fondateur', null)))->toBe(['ligne', 'etalement'])
+        ->and($jouer(fn () => cicGestes()->terminer($ws, $b, 'le fondateur', null)))->toBe(['ligne', 'etalement'])
+        ->and($jouer(fn () => app(ClotureInscriptionsCampagne::class)->clore($ws, $a, new DateTimeImmutable('now'))))->toBe(['ligne', 'etalement'])
+        ->and($jouer(fn () => app(MaterialisationCampagne::class)->materialiser($ws, $vide, new DateTimeImmutable('2026-11-16 07:00', new DateTimeZone('Europe/Paris')))))->toBe(['ligne', 'etalement'])
+        ->and($jouer(fn () => app(ReetalementStock::class)->reetaler($ws, new DateTimeImmutable('now'))))->toBe(['etalement']);   // lit la campagne sans la verrouiller
+
+    // Liste fermée : un nouveau preneur du verrou d'étalement se déclare ici, avec son ordre vérifié ci-dessus.
+    $preneurs = [];
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(app_path(), FilesystemIterator::SKIP_DOTS)) as $f) {
+        if ($f->getExtension() === 'php' && str_contains((string) file_get_contents($f->getPathname()), "['envoi_etalement:'")) {
+            $preneurs[] = $f->getFilename();
+        }
+    }
+    sort($preneurs);
+    expect($preneurs)->toBe(['ClotureInscriptionsCampagne.php', 'MaterialisationCampagne.php', 'ReetalementStock.php']);
 });

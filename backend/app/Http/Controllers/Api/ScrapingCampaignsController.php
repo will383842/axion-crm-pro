@@ -250,9 +250,10 @@ class ScrapingCampaignsController extends ApiController
         }
 
         // Statut revérifié par l'écriture (comme `campaigns:start-scheduled`) : prise entre-temps, elle ne part pas deux fois.
+        $depart = $campaign->started_at ?? now();
         $prise = ScrapingCampaign::query()->whereKey($campaign->id)->where('status', $campaign->status)->update([
             'status' => 'running',
-            'started_at' => $campaign->started_at ?? now(),
+            'started_at' => $depart,
             'paused_reason' => null,
             'paused_at' => null,
         ]);
@@ -266,8 +267,12 @@ class ScrapingCampaignsController extends ApiController
             ], 422);
         }
 
-        dispatch((new LaunchCampaignJob($campaign->id))
-            ->pourEspace((string) $campaign->workspace_id));
+        try {
+            dispatch((new LaunchCampaignJob($campaign->id))
+                ->pourEspace((string) $campaign->workspace_id));
+        } catch (\Throwable $e) {
+            return $this->rendreApresEchecDeFile($campaign, $depart, $e);
+        }
 
         return $this->ok(new ScrapingCampaignResource($campaign->fresh()));
     }
@@ -536,6 +541,26 @@ class ScrapingCampaignsController extends ApiController
     // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
+
+    /**
+     * Pas en file : « en cours » serait faux. La collecte retrouve l'état lu avant le clic, sauf si quelqu'un l'a changée depuis
+     * (même règle que `campaigns:start-scheduled`). `$campaign` porte encore cet état : l'écriture n'est pas passée par le modèle.
+     */
+    private function rendreApresEchecDeFile(ScrapingCampaign $campaign, \DateTimeInterface $depart, \Throwable $e): JsonResponse
+    {
+        $rendue = ScrapingCampaign::query()->whereKey($campaign->id)->where('status', 'running')->where('started_at', $depart)
+            ->whereNull('paused_at')->whereNull('paused_reason')
+            ->update(['status' => $campaign->status, 'started_at' => $campaign->started_at, 'paused_at' => $campaign->paused_at, 'paused_reason' => $campaign->paused_reason]) === 1;
+        Log::error('campaigns.start : mise en file impossible.', ['workspace_id' => (string) $campaign->workspace_id,
+            'campaign_id' => $campaign->id, 'exception' => $e::class, 'rendue' => $rendue]);
+
+        return response()->json([
+            'error' => 'mise_en_file_impossible',
+            'message' => 'La collecte n\'a pas pu démarrer : la file de travail ne répond pas. '
+                . ($rendue ? 'Elle a retrouvé son état précédent, réessayez dans quelques minutes.' : 'Elle a été modifiée entre-temps, vérifiez son état.'),
+            'status' => $rendue ? $campaign->status : ScrapingCampaign::query()->whereKey($campaign->id)->value('status'),
+        ], 503);
+    }
 
     /**
      * 🔴 CONSTAT B12-001 / F36-005. Cette methode etait FAIL-OPEN : elle rendait

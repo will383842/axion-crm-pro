@@ -26,7 +26,7 @@ final class ClotureInscriptionsCampagne
         return WorkspaceContext::run($ws, fn (): int => DB::transaction(function () use ($ws, $campagneId, $maintenant, $limite): int {
             DB::statement("SET LOCAL lock_timeout = '5s'");
             DB::statement("SET LOCAL statement_timeout = '15000'");
-            DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['envoi_etalement:' . $ws]);   // toujours le dernier verrou
+            // Ordre unique (voir DepotCampagnes::sousVerrou) : la ligne de campagne AVANT l'étalement, comme les gestes, qui l'ont déjà modifiée ici.
             $c = DB::selectOne('SELECT statut, sequence_id FROM envoi_campagnes WHERE workspace_id = ? AND id = ? FOR SHARE', [$ws, $campagneId]);
             if ($c === null || ! in_array($c->statut, ['arretee', 'terminee'], true)) {
                 throw new \LogicException('On ne ferme jamais les inscriptions d\'une campagne vivante.');
@@ -34,6 +34,7 @@ final class ClotureInscriptionsCampagne
             if ($c->sequence_id === null) {
                 return 0;
             }
+            DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['envoi_etalement:' . $ws]);   // toujours le dernier verrou consultatif
 
             // CTE matérialisée : avec « id IN (sous-requête LIMIT … FOR UPDATE) » le planificateur peut réévaluer la sous-requête et fermer PLUS que la limite.
             return DB::update(

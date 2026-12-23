@@ -13,8 +13,8 @@ function v415Reglages(array $autres = []): array
 function v415Candidat(int $id, array $autres = []): array
 {
     return array_merge([
-        'id' => $id, 'personne' => "p{$id}", 'telephone' => '+33199000000', 'base_legale' => 'legitimate_interest_b2b',
-        'entreprise_individuelle' => false, 'opposee' => false, 'exclusions' => [], 'tentatives_30j' => 0,
+        'id' => $id, 'cles' => ["p{$id}"], 'telephone' => '+33199000000', 'base_legale' => 'legitimate_interest_b2b',
+        'comme_personne' => false, 'opposee' => false, 'exclusions' => [], 'tentatives_30j' => 0,
         'tentee_aujourdhui' => false, 'dernier_resultat' => null, 'relance_le' => null,
     ], $autres);
 }
@@ -74,7 +74,7 @@ test('chaque motif d’écart, et rien d’autre n’est proposé', function (ar
     'base absente' => [['base_legale' => null], 'base_legale_absente'],
     'base inconnue' => [['base_legale' => 'autre'], 'base_legale_non_telephone'],
     'consentement lettre' => [['base_legale' => 'consent'], 'base_legale_non_telephone'],
-    'entreprise individuelle' => [['entreprise_individuelle' => true], 'consentement_requis_absent'],
+    'entreprise individuelle' => [['comme_personne' => true], 'consentement_requis_absent'],
     'refus' => [['dernier_resultat' => 'refus'], 'refus'],
     'numéro faux' => [['dernier_resultat' => 'coordonnee_invalide'], 'coordonnee_invalide'],
     'plafond 30 jours' => [['tentatives_30j' => 4], 'plafond_personne'],
@@ -84,7 +84,7 @@ test('chaque motif d’écart, et rien d’autre n’est proposé', function (ar
 ]);
 
 test('plafond par jour : les places restantes seulement, et une personne une seule fois', function () {
-    $candidats = [v415Candidat(1), v415Candidat(2, ['personne' => 'p1']), v415Candidat(3), v415Candidat(4)];
+    $candidats = [v415Candidat(1), v415Candidat(2, ['cles' => ['autre', 'p1']]), v415Candidat(3), v415Candidat(4)];
     $r = (new RegleContact)->evaluer(v415Reglages(['plafond_jour' => 3]), v415Utc('2026-12-22 10:00'), $candidats, 1);
 
     expect($r['proposables'])->toBe([1, 3])
@@ -98,10 +98,16 @@ test('réglages : on peut restreindre, jamais dépasser les bornes', function (a
     'samedi' => [['jours' => [6]]], 'avant 10 h' => [['plages' => [['debut' => '09:00', 'fin' => '12:00']]]],
     'à cheval' => [['plages' => [['debut' => '12:00', 'fin' => '15:00']]]],
     'à l’envers' => [['plages' => [['debut' => '12:00', 'fin' => '11:00']]]],
-    '5 en 30 jours' => [['plafond_personne_30j' => 5]], 'jour négatif' => [['plafond_jour' => -1]],
+    '5 en 30 jours' => [['plafond_personne_30j' => 5]], 'jour négatif' => [['plafond_jour' => -1]], '21 par jour' => [['plafond_jour' => 21]],
     'date fausse' => [['feries_supplementaires' => ['2027-02-30']]], 'actif en texte' => [['actif' => 'oui']],
 ]);
 
 test('les défauts sont valides', function () {
     expect(ReglagesFileContact::erreurs(ReglagesFileContact::DEFAUTS))->toBe([]);
+});
+
+test('aucune fonction de l’extension PHP « calendar », absente de l’image de production', function () {
+    foreach (glob(dirname(__DIR__, 4) . '/app/Crm/FileContact/*.php') ?: [] as $fichier) {
+        expect((string) file_get_contents($fichier))->not->toMatch('/\\b(easter_\\w+|cal_\\w+|jd\\w+|\\w+tojd)\\s*\\(/');
+    }
 });

@@ -73,7 +73,8 @@ final class ReglagesFileContact
         if (! is_array($feries) || count($feries) > 100 || array_filter($feries, static fn ($d): bool => ! self::dateValide($d)) !== []) {
             $e['feries_supplementaires'] = 'Dates au format AAAA-MM-JJ, 100 au plus.';
         }
-        foreach (['plafond_jour' => 500, 'plafond_personne_30j' => self::DEFAUTS['plafond_personne_30j']] as $champ => $max) {
+        foreach (['plafond_jour', 'plafond_personne_30j'] as $champ) {
+            $max = self::DEFAUTS[$champ];
             $v = $r[$champ] ?? null;
             if (! is_int($v) || $v < 0 || $v > $max) {
                 $e[$champ] = "Nombre entier entre 0 et {$max}.";

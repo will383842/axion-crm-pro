@@ -160,7 +160,7 @@ function Formulaire({ initial }: { initial: ReglagesFile }) {
             <Input
               type="number"
               min={0}
-              max={500}
+              max={20}
               value={r.plafond_jour}
               onChange={(e) =>
                 setR({ ...r, plafond_jour: Number(e.target.value) })

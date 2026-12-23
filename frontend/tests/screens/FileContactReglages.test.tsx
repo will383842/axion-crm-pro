@@ -48,6 +48,14 @@ describe("V4-15 — réglages de la file de contact", () => {
     );
   });
 
+  it("le plafond par jour ne se saisit pas au-delà de 20", async () => {
+    vi.spyOn(api, "get").mockResolvedValue({ data: REGLAGES });
+    monter();
+
+    const plafond = await screen.findByLabelText("Personnes par jour");
+    expect(plafond.getAttribute("max")).toBe("20");
+  });
+
   it("sans le droit (403), rien ne s’affiche", async () => {
     const get = vi
       .spyOn(api, "get")

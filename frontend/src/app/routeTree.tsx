@@ -18,6 +18,7 @@ import { FederationDetailPage } from '@/features/federations/FederationDetailPag
 import { ATraiterPage, ongletDeLAdresse, type OngletATraiter } from '@/features/a-traiter/ATraiterPage';
 import { ProspectsApporteursPage } from '@/features/prospects-apporteurs/ProspectsApporteursPage';
 import { ProspectFichePage } from '@/features/prospects-apporteurs/ProspectFichePage';
+import { PropositionsProspectsPage } from '@/features/prospects-apporteurs/PropositionsProspectsPage';
 import { ListesManuellesPage } from '@/features/listes/ListesManuellesPage';
 import { ListeManuelleDetailPage } from '@/features/listes/ListeManuelleDetailPage';
 // D22-005 — la route `/contacts` ne monte plus l'écran directement : elle passe
@@ -221,6 +222,12 @@ function versOnglet(onglet: OngletATraiter) {
 const doublonsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/doublons', beforeLoad: versOnglet('doublons') });
 // 2026-09-30 — listes manuelles : des fiches choisies à la main, sous un nom.
 const prospectsApporteursRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/prospects-apporteurs', component: ProspectsApporteursPage });
+const prospectsAVerifierRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: '/prospects-apporteurs/a-verifier',
+  component: PropositionsProspectsPage,
+  validateSearch: (recherche: Record<string, unknown>): { prospect?: string } => (typeof recherche['prospect'] === 'string' ? { prospect: recherche['prospect'] } : {}),
+});
 const prospectFicheRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/prospects-apporteurs/$prospectId', component: ProspectFichePage });
 const listesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/listes', component: ListesManuellesPage });
 const listeDetailRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/listes/$listeId', component: ListeManuelleDetailPage });
@@ -561,6 +568,7 @@ export const routeTree = rootRoute.addChildren([
     doublonsRoute,
     listesRoute,
     prospectsApporteursRoute,
+    prospectsAVerifierRoute,
     prospectFicheRoute,
     listeDetailRoute,
     mediaRoute,

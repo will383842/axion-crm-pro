@@ -48,6 +48,7 @@ const V110_PUBLIQUES = [
     'POST api/internal/partners/v1/reseau-apporteur-declaration' => 'Canal partenaires (V3-06) : VerificateurCanalPartners, drapeau fermé = 503.',
     'POST api/internal/espace-apporteur/v1/ping' => 'Canal espace apporteur (V4-02) : VerificateurCanalEspace, HMAC + nonce, éteint par défaut (404).',
     'GET|POST|PUT|PATCH|DELETE|OPTIONS api/internal/espace-apporteur/v1/{reste?}' => 'Même canal : attrape-tout, 404 vide derrière le même vérificateur.',
+    'POST api/internal/partners/v1/reseau-apporteur-indicateurs' => 'Canal partenaires (V2-36c) : VerificateurCanalPartners (HMAC, anti-rejeu), drapeau fermé par défaut = 503.',
     // Fichiers privés : Laravel refuse toute URL sans signature valide (ServeFile / ReceiveFile).
     'GET storage/{path}' => 'URL temporaire signée exigée (404 en production sans signature).',
     'PUT storage/{path}' => 'Dépôt par URL temporaire signée exigée, même contrôle.',

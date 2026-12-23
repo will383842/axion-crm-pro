@@ -314,8 +314,47 @@ test('V4-02 — le journal nomme ce canal et sa vraie conséquence, jamais le se
 
     expect(v402Erreurs(fn () => v402Appeler()))->toBe(['canal espace apporteur fermé : ' . $attendu]);
 })->with([
-    'secret court' => ['actif', 'k1:abc', 'CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS — secret « k1 » trop court (32 octets au moins)'],
+    'secret court' => ['actif', 'k1:abc', 'CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS — entrée n°1 : secret trop court (32 octets au moins)'],
     'mode inconnu' => ['Off', '', 'CRM_ESPACE_APPORTEUR_MODE — mode inconnu ; attendu : off, essai ou actif'],
+]);
+
+test('V4-02 — paire écrite à l’envers (secret:kid) : refusée, et le journal ne cite aucune moitié', function (string $secrets, string $attendu) {
+    // 32 caractères hexadécimaux : la valeur a aussi la forme d'un identifiant valide.
+    $secret = substr(v402Secret('envers'), 0, 32);
+    v402Configurer(secrets: str_replace('SECRET', $secret, $secrets));
+
+    $journal = '';
+    Log::listen(function ($m) use (&$journal) {
+        $journal .= $m->message . json_encode($m->context) . "\n";
+    });
+    v402Refuse(v402Appeler(['kid' => $secret, 'secret' => 'k1']));
+
+    expect($journal)->toContain($attendu)->not->toContain($secret);
+})->with([
+    'trop court' => ['SECRET:k1', 'entrée n°1 : secret trop court'],
+    'seconde entrée' => ['k1:' . hash('sha256', 'v402-k1') . ',SECRET:k2', 'entrée n°2 : secret trop court'],
+    'trop pauvre' => ['SECRET:' . str_repeat('ab', 20), 'entrée n°1 : secret trop pauvre'],
+    'préfixe de développement' => ['SECRET:dev-' . hash('sha256', 'v402-dev'), 'entrée n°1 : secret au préfixe de développement'],
+    'en double' => ['SECRET:' . hash('sha256', 'v402-a') . ',SECRET:' . hash('sha256', 'v402-b'), 'entrée n°2 : identifiant en double'],
+]);
+
+test('V4-02 — le même secret sous deux kid : refusé, la clé d’essai ne passe pas sous un autre nom', function (string $mode) {
+    v402Configurer($mode, 'k1:' . v402Secret('k1') . ',essai:' . v402Secret('k1'), 'essai');
+
+    $erreurs = v402Erreurs(fn () => v402Refuse(v402Appeler()));
+    expect($erreurs)->toBe(['canal espace apporteur fermé : CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS — même secret sous deux identifiants']);
+})->with(['actif', 'essai']);
+
+test('V4-02 — jamais les clés d’un autre canal, même recopiée sous une autre écriture', function (Closure $ecrire) {
+    v402Configurer();
+    v402Appeler()->assertOk();
+    config(['crm.collecte.hmac_secret' => $ecrire(v402Secret('k1'))]);
+
+    v402Refuse(v402Appeler());
+})->with([
+    'majuscules' => [fn (string $s) => strtoupper($s)],
+    'base64' => [fn (string $s) => 'base64:' . base64_encode($s)],
+    'base64 sans remplissage' => [fn (string $s) => rtrim(base64_encode($s), '=')],
 ]);
 
 test('V4-02 — jamais les clés d’un autre canal, même rangée dans un tableau', function (string $reglage, string|array $valeur) {

@@ -23,6 +23,10 @@ final class SelectionApporteurs
 {
     public const TAILLE_MAX = 500;
 
+    /** « Au contrat » (Q2) : une seule définition, partagée avec le constructeur de segments (V2-36c). */
+    public const AU_CONTRAT = "(statut = 'actif' AND contrat_signe_le IS NOT NULL AND contrat_signe_le <= CURRENT_DATE
+        AND (contrat_fin_le IS NULL OR contrat_fin_le >= CURRENT_DATE))";
+
     public const MOTIFS = ['hors_contrat', 'sans_adresse', 'opposition', 'rgpd_en_cours', 'deja_en_sequence', 'doublon'];
 
     /**
@@ -50,9 +54,8 @@ final class SelectionApporteurs
                     DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
                 }
                 $membres = DB::select(
-                    "SELECT id::text AS id, (statut = 'actif' AND contrat_signe_le IS NOT NULL AND contrat_signe_le <= CURRENT_DATE
-                            AND (contrat_fin_le IS NULL OR contrat_fin_le >= CURRENT_DATE)) AS au_contrat
-                       FROM reseau_apporteurs WHERE workspace_id = ? AND id::text > ? ORDER BY id::text LIMIT ?",
+                    'SELECT id::text AS id, ' . self::AU_CONTRAT . ' AS au_contrat
+                       FROM reseau_apporteurs WHERE workspace_id = ? AND id::text > ? ORDER BY id::text LIMIT ?',
                     [$ws, $apres, $taille],
                 );
                 $curseur = count($membres) === $taille ? (string) $membres[$taille - 1]->id : null;

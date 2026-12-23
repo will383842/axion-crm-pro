@@ -3,8 +3,10 @@
 namespace App\Envoi\Desinscription;
 
 use App\Support\HmacSignature;
+use App\Support\WorkspaceContext;
 use DateTimeInterface;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 /**
@@ -81,12 +83,70 @@ final class JetonDesinscription
      * Lien complet à placer dans le message et dans l'en-tête List-Unsubscribe. L'hôte est FIXÉ par la
      * configuration (`envoi.desinscription_hote` = app|api, adresses dans `envoi.desinscription_hotes`) :
      * jamais déduit de la requête en cours (en-tête Host, proxy, tâche planifiée). Non configuré = lien refusé.
+     *
+     * ENV-L1-DESINSC : interrupteur `envoi.desinscription_par_domaine` allumé ET domaine d'envoi fourni, l'hôte est
+     * `<préfixe>.<domaine d'envoi>` (https), pour un domaine de `envoi_domaines` de l'espace SEULEMENT (liste fermée).
+     * Interrupteur éteint (défaut) : le domaine est ignoré.
      */
-    public static function url(string $workspaceId, string $reference): string
+    public static function url(string $workspaceId, string $reference, ?string $domaineEnvoi = null): string
     {
-        $base = self::baseHote();
+        $base = $domaineEnvoi !== null && self::parDomaine() ? self::baseDomaine($workspaceId, $domaineEnvoi) : self::baseHote();
 
         return $base . route('envoi.desinscription.page', ['jeton' => self::emettre($workspaceId, $reference)], false);
+    }
+
+    /**
+     * Garde d'hôte des DEUX routes de désinscription (jamais d'une autre). Interrupteur éteint : tout hôte passe, comme avant.
+     * Allumé : les hôtes app et api (liens déjà envoyés), ou `<préfixe>.<domaine>` avec le domaine dans `envoi_domaines` de
+     * l'espace LU DANS LE JETON SIGNÉ. Un domaine retiré reste dans la table (jamais supprimé, S8) : ses liens restent servis.
+     */
+    public static function hoteAccepte(string $hote, string $workspaceId): bool
+    {
+        // Interrupteur rééteint : les liens par domaine déjà envoyés passent aussi (aucun contrôle).
+        if (! self::parDomaine()) {
+            return true;
+        }
+        $hote = strtolower($hote);
+        foreach (self::HOTES as $nom) {
+            $base = self::adresseValide($nom);
+            if ($base !== null && strtolower((string) parse_url($base, PHP_URL_HOST)) === $hote) {
+                return true;
+            }
+        }
+        $prefixe = self::prefixe();
+
+        return $prefixe !== null && str_starts_with($hote, $prefixe . '.')
+            && self::domaineDeLEspace($workspaceId, substr($hote, strlen($prefixe) + 1));
+    }
+
+    private static function parDomaine(): bool
+    {
+        return config('envoi.desinscription_par_domaine') === true;
+    }
+
+    /** Préfixe d'hôte : UNE étiquette DNS, sinon null (aucun lien par domaine émis ni accepté). */
+    private static function prefixe(): ?string
+    {
+        $prefixe = strtolower(trim((string) config('envoi.desinscription_prefixe', '')));
+
+        return preg_match('/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/D', $prefixe) === 1 ? $prefixe : null;
+    }
+
+    private static function domaineDeLEspace(string $workspaceId, string $domaine): bool
+    {
+        return WorkspaceContext::run($workspaceId, fn (): bool => DB::table('envoi_domaines')
+            ->where('workspace_id', $workspaceId)->where('nom', $domaine)->exists());
+    }
+
+    private static function baseDomaine(string $workspaceId, string $domaineEnvoi): string
+    {
+        $prefixe = self::prefixe();
+        $domaine = strtolower($domaineEnvoi);
+        if ($prefixe === null || ! self::domaineDeLEspace($workspaceId, $domaine)) {
+            throw new RuntimeException("Préfixe invalide (envoi.desinscription_prefixe) ou domaine d'envoi inconnu de l'espace : lien non émis.");
+        }
+
+        return 'https://' . $prefixe . '.' . $domaine;
     }
 
     private static function baseHote(): string

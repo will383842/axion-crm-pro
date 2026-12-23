@@ -63,6 +63,7 @@ export const EVENEMENTS: Record<string, string> = {
   'compte.double_auth.confirmation.refusee': 'Compte : changement de la double authentification refusé, code non valide',
   'envoi.confirmation.accordee': 'Envoi : geste sensible confirmé par un code',
   'envoi.confirmation.refusee': 'Envoi : geste sensible refusé, code non valide',
+  'envoi.liens.force': 'Envoi : lien signalé autorisé à la main pour une campagne',
   'company.tags_synced': 'Étiquettes synchronisées',
   'company.archived': 'Fiche archivée',
   'envoi.recherche': 'Recherche d’un envoi par adresse',

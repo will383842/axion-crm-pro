@@ -27,12 +27,32 @@ export function capacitesDe(contexte: unknown): Capacites {
   return { ab: c?.ab === true, boites: c?.boites === true, plafond: c?.plafond === true };
 }
 
+export type PublicVise = 'tout' | 'apporteurs' | 'contacts' | 'segment';
+
+export const CIBLE_TOUS = { type: 'tous', reference: 'tous', libelle: 'Tous les contacts du CRM' } as const;
+
+/** Vrai quand la campagne vise le réseau : elle ne porte alors aucune cible de prospection. */
+export function estReseau(s: Pick<Saisie, 'public' | 'criteres'>): boolean {
+  return s.public === 'tout' || s.public === 'apporteurs' || (s.public === 'segment' && Object.keys(s.criteres).length > 0);
+}
+
+/** Les critères ne valent que pour « segment » : les autres publics prennent tous les apporteurs. */
+export function segmentDe(s: Pick<Saisie, 'public' | 'criteres' | 'periode'>): { criteres: Record<string, unknown>; periode: { du: string; au: string } } {
+  return s.public === 'segment' ? { criteres: s.criteres, periode: s.periode } : { criteres: {}, periode: { du: '', au: '' } };
+}
+
 export interface Saisie {
   /** Capacités de l'envoi ; ne vient jamais d'un brouillon. */
   capacites: Capacites;
   nom: string;
   nomModifie: boolean;
   cible: { type: Cible['type']; reference: string; libelle: string } | null;
+  /** V2-36e — à qui l'on écrit. Avec des critères, « segment » vise les apporteurs (flux « reseau »). */
+  public: PublicVise;
+  criteres: Record<string, unknown>;
+  periode: { du: string; au: string };
+  /** Texte de la lettre du réseau. */
+  texte: string;
   exclusionsLibres: string;
   reverifier: boolean;
   /** Réseaux d'origine retenus (filtre de la cible) ; vide = pas de filtre. */
@@ -61,6 +81,10 @@ export const SAISIE_INITIALE: Saisie = {
   nom: '',
   nomModifie: false,
   cible: null,
+  public: 'segment',
+  criteres: {},
+  periode: { du: '', au: '' },
+  texte: '',
   exclusionsLibres: '',
   reverifier: true,
   reseaux: [],
@@ -116,10 +140,16 @@ export function sequenceDeContrat(s: Saisie): EtapeSequence[] {
 /** Les clés de l'étape, et seulement elles (le serveur ne lit que celles-là). */
 export function contenuEtape(etape: number, s: Saisie): ContenuEtape {
   if (etape === 1) {
+    if (estReseau(s)) {
+      const { criteres, periode } = segmentDe(s);
+      const complete = periode.du !== '' || periode.au !== '';
+      return { nom: s.nom, reseau: { public: s.public === 'tout' ? 'tout_le_monde' : 'apporteurs', criteres, periode: complete ? periode : null, texte: s.texte } };
+    }
     const cible = cibleDeContrat(s);
     const origine = origineDeContrat(s);
     // `origine` ne part qu'ici (étape 1) : l'estimation et les champs gardent la cible sans filtre.
-    return { nom: s.nom, ...(cible ? { cible: { ...cible, ...(origine !== undefined ? { origine } : {}) } } : {}) };
+    // Sans cible choisie, on retire tout public réseau déjà enregistré (une cible envoyée le retire d'elle-même).
+    return { nom: s.nom, ...(cible ? { cible: { ...cible, ...(origine !== undefined ? { origine } : {}) } } : { reseau: null }) };
   }
   if (etape === 2) {
     return { sequence: sequenceDeContrat(s), repli: s.repli };
@@ -143,6 +173,14 @@ export function contenuEtape(etape: number, s: Saisie): ContenuEtape {
 export function saisieDepuis(b: Brouillon): Saisie {
   const c = b.contenu;
   const s: Saisie = { ...SAISIE_INITIALE, nom: b.nom, nomModifie: true };
+  if (c.reseau) {
+    const { criteres, periode } = c.reseau;
+    s.criteres = Array.isArray(criteres) ? {} : criteres;
+    s.periode = { du: periode?.du ?? '', au: periode?.au ?? '' };
+    s.texte = c.reseau.texte;
+    s.public = c.reseau.public === 'tout_le_monde' ? 'tout' : Object.keys(s.criteres).length > 0 ? 'segment' : 'apporteurs';
+  }
+  if (c.cible?.type === 'tous') s.public = 'contacts';
   if (c.cible) {
     s.cible = { type: c.cible.type, reference: c.cible.reference, libelle: c.cible.libelle ?? c.cible.reference };
     s.exclusionsLibres = (c.cible.exclusions_libres ?? []).join(', ');

@@ -745,6 +745,13 @@ components:
           maxItems: 3
           items: { $ref: '#/components/schemas/EtapeSequence' }
         nom: { type: string }
+        reseau:
+          description: >-
+            V2-36e (étape 1). Public au flux « reseau » : le brouillon n'a alors aucune cible de prospection et ne se valide pas
+            par l'assistant. `null` le retire ; une `cible` envoyée le retire aussi.
+          oneOf:
+            - $ref: '#/components/schemas/PublicReseau'
+            - { type: 'null' }
         repli:
           type: object
           description: Valeur de repli saisie pour chaque champ (`prénom`, `entreprise`, `lien_rdv`…).
@@ -764,6 +771,25 @@ components:
           properties:
             de: { type: string, pattern: '^\d{2}:\d{2}$' }
             a: { type: string, pattern: '^\d{2}:\d{2}$' }
+    PublicReseau:
+      type: object
+      required: [public, criteres, periode, texte]
+      additionalProperties: false
+      properties:
+        public: { type: string, enum: [apporteurs, tout_le_monde] }
+        criteres:
+          type: object
+          description: Critères du registre `GET /crm/reseau-segments/criteres` (vide = tous les apporteurs au contrat).
+          additionalProperties: true
+        periode:
+          oneOf:
+            - type: object
+              required: [du, au]
+              properties:
+                du: { type: string }
+                au: { type: string }
+            - { type: 'null' }
+        texte: { type: string, maxLength: 20000 }
     Brouillon:
       type: object
       required: [id, nom, etape_courante, etapes_faites, contenu, mis_a_jour_le]

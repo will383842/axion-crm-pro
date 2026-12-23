@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\Crm;
 
 use App\Crm\ReseauSegments\Criteres;
+use App\Envoi\Campagnes\PopulationsDemandees;
 use App\Envoi\Campagnes\SelectionApporteurs;
 use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
 use App\Support\WorkspaceContext;
@@ -22,7 +23,7 @@ class ReseauSegmentsController extends ConsoleController
     private const SEUIL_AVERTISSEMENT = 10;
 
     /** Objectif chiffré, obligation, avantage d'argent, IBAN, taux, palier ou commission : refusés. */
-    private const CONTENU_INTERDIT = '/\b(objectifs?|quotas?|minimum|obligations?|obligatoires?|oblig[ée]e?s?|obligez|devez|devrez|devriez|tu dois|il faut|il faudra|atteindre|atteignez|primes?|bonus|cadeaux?|r[ée]compenses?|iban|taux|paliers?|commissions?|(?:êtes|es|est|sont|sommes|serez|sera|seront|reste[zs]?) tenue?s? d(?:e\b|[’\'])|attendue?s? de (?:vous|toi|chacun))\b/iu';
+    private const CONTENU_INTERDIT = '/\b(objectifs?|quotas?|minimum|obligations?|obligatoires?|oblig[ée]e?s?|obligez|devez|devrez|devriez|tu dois|il faut|il faudra|atteindre|atteignez|primes?|bonus|cadeaux?|r[ée]compenses?|iban|taux|paliers?|commissions?|(?:êtes|es|est|sont|sommes|serez|sera|seront|reste[zs]?) tenue?s? d(?:e\b(?! ?\d{1,2} ?(?:h(?!\p{L})|heures?\b|:\d))|[’\'])|attendue?s? de (?:vous|toi|chacun))\b/iu';
 
     /** Montant ou ventes annoncés comme à faire : « 500 € à réaliser », « 3 ventes sont attendues ». */
     private const MONTANT_ATTENDU = '/(?:\d|\b(?:deux|trois|quatre|cinq|six|sept|huit|neuf|dix|quinze|vingt|trente|cinquante|cent|mille)\b)[^.!?]{0,40}?(?:€|euros?\b|ventes?\b) (?:(?:sont|est|sera|seront) )?(?:à (?:réaliser|faire)|attendue?s?)\b/iu';
@@ -31,7 +32,13 @@ class ReseauSegmentsController extends ConsoleController
      * Verbe d'incitation (impératif, infinitif, futur) ou but, suivi d'un nombre dans la même phrase.
      * Un fait passé (« a réalisé 500 € ») n'est pas visé.
      */
-    private const BUT_CHIFFRE = '/\b(?:faites|faire|faisons|ferez|vise[zr]|visons|r[ée]alise(?:z|r|rez)|r[ée]alisons|gagne(?:z|r|rez)|gagnons|vende(?:z)|vendre|vendrez|vendons|encaisse(?:z|r)|touche(?:z|r|rez)|cumule(?:z|r)|d[ée]passe(?:z|r)|obtene(?:z)|obtenir|empoche(?:z|r)|d[ée]croche(?:z|r)|signe(?:z|r)|but|cible|d[ée]fi|challenge)\b[^.!?]{0,80}?(?:\d|\b(?:deux|trois|quatre|cinq|six|sept|huit|neuf|dix|quinze|vingt|trente|cinquante|cent|mille)\b)/iu';
+    private const BUT_CHIFFRE = '/\b(?:vise[zr]|visons|r[ée]alise(?:z|r|rez)|r[ée]alisons|gagne(?:z|r|rez)|gagnons|vende(?:z)|vendre|vendrez|vendons|encaisse(?:z|r)|touche(?:z|r|rez)|cumule(?:z|r)|d[ée]passe(?:z|r)|obtene(?:z)|obtenir|empoche(?:z|r)|d[ée]croche(?:z|r)|signe(?:z|r)|but|cible|d[ée]fi|challenge)\b[^.!?]{0,80}?(?:\d|\b(?:deux|trois|quatre|cinq|six|sept|huit|neuf|dix|quinze|vingt|trente|cinquante|cent|mille)\b)/iu';
+
+    /**
+     * « Faire » est un verbe courant (« faire une pause du 24 au 31 ») : il n'est refusé que si le nombre porte un montant,
+     * des ventes, des cooptations, des contrats ou un chiffre d'affaires.
+     */
+    private const FAIRE_CHIFFRE = '/\b(?:faites|faire|faisons|ferez)\b[^.!?]{0,80}?(?:\d(?:[ .,]?\d)*|\b(?:deux|trois|quatre|cinq|six|sept|huit|neuf|dix|quinze|vingt|trente|cinquante|cent|mille)\b) ?(?:\p{L}+ ){0,2}?(?:k?€|euros?\b|ventes?\b|cooptations?\b|contrats?\b|formations?\b|clients?\b|chiffre d[’\']affaires\b|ca\b)/iu';
 
     public function criteres(): JsonResponse
     {
@@ -47,7 +54,18 @@ class ReseauSegmentsController extends ConsoleController
     {
         [$criteres, $periode] = $this->lire($request);
 
-        return response()->json(['data' => $this->dansEspace(fn (string $espace): array => $this->compter($espace, $criteres, $periode))]);
+        $compte = $this->dansEspace(fn (string $espace): array => $this->compter($espace, $criteres, $periode));
+
+        // V2-36e : le flux des apporteurs est choisi ICI, jamais à l'écran.
+        return response()->json(['data' => $compte + ['flux' => PopulationsDemandees::flux('tous_les_apporteurs')[0]]]);
+    }
+
+    /** Garde de contenu pendant la saisie : mêmes règles qu'à la validation, rien n'est écrit. */
+    public function controle(Request $request): JsonResponse
+    {
+        $v = $request->validate(['texte' => ['present', 'nullable', 'string', 'max:20000']]);
+
+        return response()->json(['data' => ['refus' => self::passageInterdit((string) $v['texte'])]]);
     }
 
     public function valider(Request $request): JsonResponse
@@ -90,7 +108,7 @@ class ReseauSegmentsController extends ConsoleController
             $lu = (string) preg_replace('/\p{Cf}/u', '', $lu);
             $lu = \Normalizer::normalize($lu) ?: $lu;
             $lu = (string) preg_replace('/[\s\p{Z}]+/u', ' ', $lu);
-            foreach ([self::CONTENU_INTERDIT, self::BUT_CHIFFRE, self::MONTANT_ATTENDU] as $regle) {
+            foreach ([self::CONTENU_INTERDIT, self::BUT_CHIFFRE, self::FAIRE_CHIFFRE, self::MONTANT_ATTENDU] as $regle) {
                 if (preg_match($regle, $lu, $trouve) === 1) {
                     return $trouve[0];
                 }

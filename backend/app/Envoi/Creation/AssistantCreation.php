@@ -3,6 +3,7 @@
 namespace App\Envoi\Creation;
 
 use App\Crm\Opposition\StatutOpposition;
+use App\Crm\ReseauSegments\Criteres;
 use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\FiltreOrigine;
 use App\Envoi\Campagnes\FiltreOrigineContenu;
@@ -27,7 +28,10 @@ final class AssistantCreation
     public const ETAPES_MAX = 5;
 
     /** Clés lues par chaque étape ; les autres sont ignorées. */
-    private const CLES = [1 => ['nom', 'cible'], 2 => ['sequence', 'repli'], 3 => ['boites', 'plafond_jour'], 4 => ['depart_immediat', 'debut_le', 'jours', 'heures'], 5 => []];
+    private const CLES = [1 => ['nom', 'cible', 'reseau'], 2 => ['sequence', 'repli'], 3 => ['boites', 'plafond_jour'], 4 => ['depart_immediat', 'debut_le', 'jours', 'heures'], 5 => []];
+
+    /** V2-36e — publics qui passent par le flux « reseau » ; le brouillon les garde, sans cible de prospection. */
+    private const PUBLICS_RESEAU = ['apporteurs' => 'Apporteurs du réseau', 'tout_le_monde' => 'Tout le monde'];
 
     private const JOURS = ['lun', 'mar', 'mer', 'jeu', 'ven', 'sam', 'dim'];
 
@@ -110,6 +114,20 @@ final class AssistantCreation
                 }
                 $this->refuserOpposes($ws, $contenu['cible']);
                 $changes['cible'] = array_intersect_key($contenu['cible'], array_flip(['type', 'reference', 'libelle']));
+                unset($contenu['reseau']);
+            }
+            if (array_key_exists('reseau', $corps)) {
+                if ($corps['reseau'] === null) {
+                    unset($contenu['reseau']);
+                } else {
+                    // V2-36e : un public au réseau ne laisse AUCUNE cible de prospection (« liste 0 » ne désigne personne).
+                    $contenu['reseau'] = $this->reseau($corps['reseau']);
+                    unset($contenu['cible']);
+                    $changes['cible'] = ['type' => 'liste', 'reference' => '0', 'libelle' => self::PUBLICS_RESEAU[$contenu['reseau']['public']]];
+                    if (($c->filtre_origine ?? null) !== null || ($c->filtre_origine_contenu ?? null) !== null) {
+                        $changes['filtre_origine'] = $changes['filtre_origine_contenu'] = null;
+                    }
+                }
             }
         } elseif ($etape === 2 && array_key_exists('sequence', $corps)) {
             $changes['nb_etapes'] = $this->sequence($corps['sequence']);
@@ -150,6 +168,12 @@ final class AssistantCreation
         $valide = in_array($c->statut, ['a_valider', 'programmee'], true);
         $limite = $c->statut === 'programmee' ? $this->finAnnulation($c) : null;
         $contenu = $saisie['contenu'] ?? [];
+        if (isset($contenu['reseau']) && is_array($contenu['reseau'])) {
+            $r = $contenu['reseau'];
+            $contenu['reseau'] = ['public' => $r['public'], 'criteres' => $r['criteres'] === [] ? (object) [] : $r['criteres'], 'periode' => $r['periode'], 'texte' => $r['texte']];
+        } else {
+            unset($contenu['reseau']);
+        }
         if (isset($contenu['cible']) && is_array($contenu['cible'])) {
             // La COLONNE fait foi : la saisie ne sert qu'à l'écran et n'est jamais relue pour décider (ni ici, ni à la sélection).
             $contenu['cible']['origine'] = $this->origineDesColonnes($c);
@@ -172,6 +196,30 @@ final class AssistantCreation
             ->where('transition', 'a_valider>programmee')->orderByDesc('id')->value('cree_le'));
 
         return $le === null ? null : Carbon::parse($le)->addMinutes(ValidationCampagne::ANNULATION_MINUTES);
+    }
+
+    /**
+     * Brouillon au réseau : forme fermée. Les valeurs des critères sont jugées à l'aperçu et à la validation (saisie en cours).
+     *
+     * @return array{public: string, criteres: array<mixed>, periode: array<mixed>|null, texte: string}
+     */
+    private function reseau(mixed $r): array
+    {
+        $refus = static fn (): ErreurCreation => ErreurCreation::invalide('validation', 'Public au réseau : public (apporteurs ou tout_le_monde), critères du registre, période et texte.');
+        if (! is_array($r) || array_diff(array_keys($r), ['public', 'criteres', 'periode', 'texte']) !== []) {
+            throw $refus();
+        }
+        $public = $r['public'] ?? null;
+        $criteres = $r['criteres'] ?? [];
+        $periode = $r['periode'] ?? null;
+        $texte = $r['texte'] ?? '';
+        if (! is_string($public) || ! isset(self::PUBLICS_RESEAU[$public]) || ! is_array($criteres)
+            || array_diff_key($criteres, Criteres::REGISTRE) !== [] || ($periode !== null && ! is_array($periode))
+            || ! is_string($texte) || mb_strlen($texte) > 20000) {
+            throw $refus();
+        }
+
+        return ['public' => $public, 'criteres' => $criteres, 'periode' => $periode, 'texte' => $texte];
     }
 
     /** @return array<string, mixed> */
@@ -595,7 +643,11 @@ final class AssistantCreation
         $capacite = array_sum(array_column($boites['trouvees'], 'limite_jour'));
 
         $liste = [
-            $c7('cible_non_vide', 'La cible contient des personnes', $restant > 0 ? 'ok' : 'bloquant', $restant > 0 ? null : 'Choisissez une cible qui n\'est pas vide (les personnes opposées ne comptent pas).'),
+            $c7('cible_non_vide', 'La cible contient des personnes', $restant > 0 ? 'ok' : 'bloquant', match (true) {
+                $restant > 0 => null,
+                isset($contenu['reseau']) => 'Campagne adressée au réseau : elle ne se valide pas ici. La partie apporteurs se valide à l\'étape 1, au journal du réseau.',
+                default => 'Choisissez une cible qui n\'est pas vide (les personnes opposées ne comptent pas).',
+            }),
             match (true) {
                 $opposes === null || $total === 0 => $c7('opposition_retiree', 'Les oppositions sont retirées', 'attention', $nonEvalue),
                 $opposes === 0 => $c7('opposition_retiree', 'Les oppositions sont retirées', 'ok'),

@@ -490,6 +490,9 @@ export const handlers: HttpHandler[] = [
       return erreur(422, 'validation', 'Choisissez au moins un message.');
     }
     const contenu: ContenuEtape = { ...b.contenu, ...corps };
+    // V2-36e : comme le serveur, public réseau et cible du CRM s'excluent.
+    if (corps.cible !== undefined || corps.reseau === null) delete contenu.reseau;
+    if (corps.reseau) delete contenu.cible;
     const nom = corps.nom !== undefined && corps.nom.trim() !== '' ? corps.nom.trim() : b.nom;
     const faites = [...new Set([...b.etapes_faites, ...Array.from({ length: Math.max(0, etape - 1) }, (_x, i) => i + 1)])].sort();
     const maj = zone().brouillons.modifier(b.id, { nom, contenu, etape_courante: etape, etapes_faites: faites, mis_a_jour_le: MAINTENANT_ISO });

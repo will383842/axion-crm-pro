@@ -188,7 +188,37 @@ test('garde de contenu : un fait passé ou une nouvelle reste accepté', functio
     $this->postJson(RS_API . '/validations', ['nom' => 'n', 'texte' => $texte, 'criteres' => []])->assertStatus(201);
 })->with([
     'Le réseau a réalisé 500 € de ventes', 'Compte tenu de la saison, le réseau se retrouve en mars.', '<p>Bonjour,</p><p>Le réseau compte 3 nouveaux membres.</p>',
+    // Faux refus relevés par le VERDICT de la relecture : « faire » ou « tenu de » sans montant ni vente attendue.
+    'Nous allons faire une pause du 24 au 31 décembre.',
+    'Vous pouvez nous faire part de vos remarques avant le 15 mars.',
+    'N’hésitez pas à nous faire signe avant le 15 mars.',
+    'La réunion est tenue de 14 h à 16 h.',
+    'La permanence est tenue de 9h30 à 12h.',
 ]);
+
+// Contre-épreuve : les mêmes tournures restent refusées dès qu'un montant ou des ventes suivent.
+test('garde de contenu : « faire » et « tenu de » restent refusés devant un montant ou des ventes', function (string $texte) {
+    rsConnecter('owner');
+    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'texte' => $texte, 'criteres' => []])->assertStatus(422);
+})->with([
+    'Faites 500 € de ventes en mars', 'Vous allez faire 3 ventes avant le 15 mars', 'Faisons trois nouvelles ventes', 'Vous ferez 5 000 euros en avril',
+    'Faire 500 de chiffre d’affaires', 'Vous êtes tenu de 3 ventes', 'Vous êtes tenu de participer', 'La cotisation est tenue d’être payée',
+]);
+
+test('contrôle en direct : le passage refusé est rendu, rien n’est journalisé', function () {
+    rsConnecter('admin');
+    $this->postJson(RS_API . '/controle-contenu', ['texte' => 'Vous devez vendre'])->assertOk()->assertJsonPath('data.refus', 'devez');
+    $this->postJson(RS_API . '/controle-contenu', ['texte' => 'Des nouvelles du réseau.'])->assertOk()->assertJsonPath('data.refus', null);
+    $this->postJson(RS_API . '/controle-contenu', ['texte' => ''])->assertOk()->assertJsonPath('data.refus', null);
+    expect(WorkspaceContext::run($this->espace, fn () => DB::table('reseau_campagnes_validations')->count()))->toBe(0);
+    rsConnecter('viewer');
+    $this->postJson(RS_API . '/controle-contenu', ['texte' => 'x'])->assertStatus(403);
+});
+
+test('l’aperçu annonce le flux « reseau », choisi par le serveur', function () {
+    rsConnecter('admin');
+    $this->postJson(RS_API . '/apercu', ['criteres' => []])->assertOk()->assertJsonPath('data.flux', 'reseau');
+});
 
 test('le journal des validations refuse UPDATE même au rôle propriétaire (G5)', function () {
     rsConnecter('owner');

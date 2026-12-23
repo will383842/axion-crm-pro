@@ -11,7 +11,7 @@ import { EtapeDepart } from './EtapeDepart';
 import { EtapeControles } from './EtapeControles';
 import { EtapeValidation } from './EtapeValidation';
 import { Recapitulatif } from './Recapitulatif';
-import { cibleDeContrat, contenuEtape, premierJourOuvre, saisieDepuis, SAISIE_INITIALE, type Saisie } from './saisie';
+import { cibleDeContrat, contenuEtape, estReseau, premierJourOuvre, saisieDepuis, SAISIE_INITIALE, type Saisie } from './saisie';
 import { creerBrouillon, enregistrerEtape, useContexte, useEstimation, useMessagesTypes, type Brouillon, type CibleProposee } from './api';
 import { messageErreur } from '../infrastructure/composants/format';
 import { heureDeParis, jourDeParis } from './outils';
@@ -22,11 +22,14 @@ export function Assistant({
   cibles,
   brouillonInitial,
   cibleInitiale,
+  publicInitial,
 }: {
   cibles: readonly CibleProposee[];
   brouillonInitial: Brouillon | null;
   /** Cible pré-remplie par l'adresse (`?etiquette=` ou `?entreprise=`). */
   cibleInitiale: CibleProposee | null;
+  /** Ouvre directement sur ce public (espace sans aucune cible du CRM). */
+  publicInitial?: 'apporteurs';
 }) {
   const navigate = useNavigate();
   const [saisie, setSaisie] = useState<Saisie>(() =>
@@ -34,11 +37,11 @@ export function Assistant({
       ? saisieDepuis(brouillonInitial)
       : cibleInitiale
         ? { ...SAISIE_INITIALE, cible: { type: cibleInitiale.type, reference: cibleInitiale.reference, libelle: cibleInitiale.libelle }, nom: `Campagne ${cibleInitiale.libelle}` }
-        : SAISIE_INITIALE,
+        : { ...SAISIE_INITIALE, public: publicInitial ?? SAISIE_INITIALE.public },
   );
   // Brouillon rouvert (par ex. copie sans ses destinataires) mais sans cible : on le dit.
-  const [rechoisirCible] = useState(() => brouillonInitial !== null && saisieDepuis(brouillonInitial).cible === null);
-  const reprise = brouillonInitial ? Math.min(5, Math.max(1, brouillonInitial.etape_courante)) : 1;
+  const [rechoisirCible] = useState(() => brouillonInitial !== null && saisieDepuis(brouillonInitial).cible === null && !brouillonInitial.contenu.reseau);
+  const reprise = brouillonInitial && !brouillonInitial.contenu.reseau ? Math.min(5, Math.max(1, brouillonInitial.etape_courante)) : 1;
   const [etape, setEtape] = useState(reprise);
   const [plusLoin, setPlusLoin] = useState(reprise);
   const [bloquants, setBloquants] = useState<number | null>(null);
@@ -141,7 +144,8 @@ export function Assistant({
     });
   };
 
-  const accessible = bloquants !== null && bloquants === 0 ? 5 : Math.min(4, plusLoin);
+  // Au réseau, tout se joue à l'étape 1 : ni message, ni départ, ni envoi.
+  const accessible = estReseau(saisie) ? 1 : bloquants !== null && bloquants === 0 ? 5 : Math.min(4, plusLoin);
 
   const nomsMessages = useMemo(
     () => saisie.sequence.map((l) => messages.data?.data.find((m) => m.id === l.message_id)?.nom).filter((n): n is string => n !== undefined),

@@ -41,7 +41,7 @@ final class SourceExpeditionDb
 
     /**
      * `$flux` non nul (L8-ORCH : « prospection ») : seul un domaine étiqueté de ce flux est retenu ; un domaine `flux` NULL ou d'un
-     * autre flux est refusé (aucun expéditeur). Nul : comportement inchangé.
+     * autre flux est refusé (aucun expéditeur). Nul : tout domaine SAUF « reseau » (V2-36d), réservé à qui le demande.
      *
      * @throws RuntimeException
      */
@@ -82,7 +82,8 @@ final class SourceExpeditionDb
     private function domaineEtBoite(string $ws, ?string $flux = null): array
     {
         $lignes = WorkspaceContext::run($ws, fn (): array => [
-            DB::table('envoi_domaines')->where('workspace_id', $ws)->when($flux !== null, fn ($q) => $q->where('flux', $flux))->orderBy('id')->pluck('nom')->all(),
+            DB::table('envoi_domaines')->where('workspace_id', $ws)
+                ->when($flux !== null, fn ($q) => $q->where('flux', $flux), fn ($q) => $q->whereRaw("flux IS DISTINCT FROM 'reseau'"))->orderBy('id')->pluck('nom')->all(),
             DB::table('envoi_boites')->where('workspace_id', $ws)->where('etat', 'active')->orderBy('cree_le')->pluck('adresse')->all(),
         ]);
         [$domaines, $boites] = $lignes;

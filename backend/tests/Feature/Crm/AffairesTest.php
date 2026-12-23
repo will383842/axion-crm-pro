@@ -223,7 +223,7 @@ test('7. V4-19/22 : la liste donne le titre et le rendez-vous Calendly le plus r
     $moi = affActeur($this->espaceA->id, 'operator');
     $e = affEntreprise($this->espaceA->id, '111111111', 'Société fictive A');
     $autre = affEntreprise($this->espaceB->id, '222222222', 'Société fictive B');
-    affAffaire($this->espaceA->id, $e, ['titre' => 'Diagnostic IA']);
+    affAffaire($this->espaceA->id, $e, ['titre' => 'Premier échange']);
     affAffaire($this->espaceA->id, $e);
     $act = fn (string $ws, int $ent, string $kind, string $quand, array $payload = []) => DB::table('activities')->insert([
         'workspace_id' => $ws, 'type' => $kind, 'kind' => $kind, 'occurred_at' => $quand,
@@ -234,7 +234,7 @@ test('7. V4-19/22 : la liste donne le titre et le rendez-vous Calendly le plus r
     $this->actingAs($moi);
 
     $liste = collect($this->getJson('/api/v1/crm/affaires')->json('data'));
-    expect($liste->pluck('titre')->filter()->values()->all())->toBe(['Diagnostic IA']);
+    expect($liste->pluck('titre')->filter()->values()->all())->toBe(['Premier échange']);
     expect($liste->first()['rendez_vous'])->toBe(['date' => '2026-12-20', 'reserve_le' => '2026-12-10', 'annule' => false]);
 
     $act($this->espaceA->id, $e, 'calendly_canceled', '2026-12-11 09:00:00+00', ['subject_ref' => 'site:calendly_event:a']);

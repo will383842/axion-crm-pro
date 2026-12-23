@@ -11,6 +11,16 @@ use DateTimeInterface;
  */
 final class DemandeEnvoi
 {
+    public const FLUX_RESEAU = 'reseau';
+
+    /**
+     * V2-36d : flux admis par la porte. « reseau » (apporteurs au contrat) a trois règles propres, et elles seules : domaine
+     * « reseau » exigé, adresse grand public admise, article 14 sans objet (relation contractuelle).
+     *
+     * @var list<string>
+     */
+    public const FLUX = ['prospection', self::FLUX_RESEAU];
+
     /**
      * @param  list<array<string, mixed>>  $occurrences  voir `EligibiliteAdresse::motif`
      */
@@ -28,5 +38,6 @@ final class DemandeEnvoi
         public readonly bool $premierContact = true,
         public readonly bool $nonInformes = false,
         public readonly bool $repliGenerique = false, // L5a : repli sur l'adresse générale (un `risque/generique` récent n'est admis que pour lui)
+        public readonly string $flux = 'prospection', // V2-36d : voir `FLUX`
     ) {}
 }

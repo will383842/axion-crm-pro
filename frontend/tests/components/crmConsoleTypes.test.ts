@@ -45,7 +45,7 @@ describe('lexique de la console CRM v2', () => {
   });
 
   it('traduit les étiquettes de type de rendez-vous en libellés clairs', () => {
-    expect(tagLabel('rdv:diagnostic')).toBe('Rendez-vous · Diagnostic IA');
+    expect(tagLabel('rdv:diagnostic')).toBe('Rendez-vous · Premier échange');
     expect(tagLabel('rdv:echange-projet')).toBe('Rendez-vous · Échange projet');
     expect(tagLabel('rdv:salon')).toBe('Rendez-vous · Salon');
   });

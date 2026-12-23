@@ -474,7 +474,7 @@ final class Passerelle
         if (count($noms) !== count(array_unique($noms))) {
             return Reponse::erreur(400, 'curseur'); // paramètre en double : ambigu
         }
-        if ($requete === '' || array_diff(array_keys($q), ['curseur', 'depuis', 'limite', 'epoque']) !== []
+        if ($requete === '' || array_diff(array_keys($q), ['curseur', 'depuis', 'limite', 'epoque', 'reprise']) !== []
             || ! isset($q['curseur']) || ! is_string($q['curseur']) || ($q['curseur'] !== '' && preg_match('/^\d{1,15}$/', $q['curseur']) !== 1)) {
             return Reponse::erreur(400, 'curseur');
         }
@@ -494,6 +494,11 @@ final class Passerelle
             if (! hash_equals($epoque, $q['epoque'])) {
                 return $this->desynchronise($ws, $epoque); // le client parle d'une autre base
             }
+        }
+        // Reprise après un 410, demandée par un humain côté CRM (paramètre signé comme les autres) : la borne des 72 h est
+        // levée, celle de la purge reste. Sans ce paramètre, rien ne change.
+        if (isset($q['reprise']) && $q['reprise'] !== '1') {
+            return Reponse::erreur(400, 'reprise');
         }
         $depuis = null;
         if (isset($q['depuis']) && $q['depuis'] !== '') {
@@ -516,7 +521,7 @@ final class Passerelle
                 // ferait perdre sans signal des désinscriptions ou des rebonds durs.
                 return $this->desynchronise($ws, $epoque);
             }
-            $min = $this->stockage()->curseurMinimal($ws, self::REJEU_EVENEMENTS);
+            $min = isset($q['reprise']) ? $this->stockage()->dernierPurge($ws) : $this->stockage()->curseurMinimal($ws, self::REJEU_EVENEMENTS);
             if ($depart < $min) {
                 return Reponse::json(410, ['erreur' => 'rejeu_hors_fenetre', 'curseur_minimal' => $min]);
             }
@@ -533,7 +538,7 @@ final class Passerelle
                 $id = is_array($e['donnees']) ? ($e['donnees']['id_injection'] ?? '') : '';
 
                 // Les « donnees » (adresses possibles) ne sortent pas : K1 ne lit que ces champs. `observation` (K7) :
-                // un rebond dur en observation ne doit alimenter AUCUN frein côté CRM.
+                // un rebond dur en observation compte dans les freins du CRM, mais sa mise à l'écart attend une validation humaine.
                 $obs = is_array($e['donnees']) && ($e['donnees']['observation'] ?? false) === true;
 
                 $sortie = ['event_id' => $ws.':'.$epoque.':'.$e['sequence'], 'seq' => $e['sequence'], 'type' => $e['type'], 'id_injection' => is_string($id) ? $id : ''];

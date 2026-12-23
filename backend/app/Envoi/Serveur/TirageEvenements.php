@@ -19,7 +19,9 @@ use Illuminate\Support\Facades\DB;
  * Le curseur est `max(sequence)` de l'époque mémorisée : chaque événement est écrit avec ses effets dans la MÊME
  * transaction, donc un arrêt au milieu d'un lot reprend au premier événement non traité.
  * Un rebond dur MET À L'ÉCART l'adresse (`email_suppressions`, empreinte seule, rien n'est supprimé) et nourrit les
- * freins ; en observation (K7 : 50 premiers par espace) il est seulement rangé.
+ * freins ; en observation (K7 : 50 premiers par espace) il nourrit les freins, mais sa mise à l'écart attend une validation
+ * humaine (`envoi:rebonds-observes`). Le contrat ne donne pas la date de l'événement : un rattrapage compte les rebonds au
+ * jour de réception (prudent : le frein peut serrer plus tôt, jamais plus tard).
  */
 final class TirageEvenements
 {
@@ -37,29 +39,127 @@ final class TirageEvenements
     /** @return int nombre d'événements nouveaux */
     public function tirer(string $ws, string $source): int
     {
-        $nouveaux = 0;
-        $configuration = 0;
-        for ($lot = 0; $lot < self::LOTS_MAX; $lot++) {
-            $suite = $this->tireur->tirer($ws, $source, $this->curseur($ws, $source), ClientServeurEnvoiHmac::MAX_EVENEMENTS, now()->toDateTimeImmutable()->modify('-30 days'));
-            $evenements = $suite->evenements;
-            usort($evenements, static fn (EvenementSuivi $a, EvenementSuivi $b): int => $a->seq <=> $b->seq);
-            $duLot = 0;
-            foreach ($evenements as $e) {
-                if ($this->ranger($ws, $source, (string) $suite->epoque, $e)) {
-                    $duLot++;
-                    $configuration += $e->type === 'alerte_config' ? 1 : 0;
+        $signaux = [];
+        try {
+            for ($lot = 0; $lot < self::LOTS_MAX; $lot++) {
+                [$recus, $nouveaux] = $this->unLot($ws, $source, false, $signaux);
+                if ($nouveaux === 0 || $recus < ClientServeurEnvoiHmac::MAX_EVENEMENTS) {
+                    break;
                 }
             }
-            $nouveaux += $duLot;
-            if ($duLot === 0 || count($evenements) < ClientServeurEnvoiHmac::MAX_EVENEMENTS) {
-                break;
-            }
-        }
-        if ($configuration > 0) {
-            $this->alerte->envoyer('Serveur d’envoi : authentification à corriger', "{$configuration} refus lié(s) à SPF, DKIM ou DMARC (source {$source}).", 'envoi', 'critique');
+        } finally {
+            $this->signaler($ws, $source, $signaux); // même si un lot suivant échoue : ces événements ne reviendront pas
         }
 
-        return $nouveaux;
+        return $signaux['nouveaux'] ?? 0;
+    }
+
+    /**
+     * Reprise demandée par un humain : vide TOUT le retard, sans la borne des 72 h, alors que le tirage est encore arrêté.
+     * L'appelant ne le débloque qu'au retour : une exception le laisse arrêté, et la relance continue où on en était.
+     * L'époque mémorisée ne change que si la passerelle en a une autre. Ce que la passerelle a déjà purgé est perdu : la perte
+     * est rangée (`perte:<de>-<à>`, type `inconnu`, au numéro de la borne) pour que le curseur la dépasse, et rendue.
+     *
+     * @return array{nouveaux: int, perdus: int}
+     */
+    public function rattraper(string $ws, string $source): array
+    {
+        $signaux = [];
+        $perdus = 0;
+        $bascule = false;
+        try {
+            while (true) {
+                $avant = $this->curseur($ws, $source);
+                try {
+                    [$recus] = $this->unLot($ws, $source, true, $signaux);
+                } catch (EpoqueServeurChangee $e) {
+                    if ($bascule) {
+                        throw ServeurEnvoiRefuse::motif('l’époque change à chaque appel (plusieurs bases derrière la même adresse ?).');
+                    }
+                    $bascule = true;
+                    $this->memoriserEpoque($ws, $source, $e->epoque);
+
+                    continue;
+                } catch (SequenceServeurPerdue $e) {
+                    if ($avant === null || $e->curseurMinimal === null || $e->curseurMinimal <= (int) $avant) {
+                        throw $e;
+                    }
+                    $this->rangerPerte($ws, $source, (int) $avant, $e->curseurMinimal);
+                    $perdus += $e->curseurMinimal - (int) $avant;
+
+                    continue;
+                }
+                if ($recus < ClientServeurEnvoiHmac::MAX_EVENEMENTS) {
+                    break;
+                }
+                if ($this->curseur($ws, $source) === $avant) {
+                    throw ServeurEnvoiRefuse::motif('le curseur n’avance plus.');
+                }
+            }
+        } finally {
+            $this->signaler($ws, $source, $signaux);
+        }
+
+        return ['nouveaux' => $signaux['nouveaux'] ?? 0, 'perdus' => $perdus];
+    }
+
+    /**
+     * @param  array<string, int>  $signaux
+     * @return array{int, int} événements reçus, événements nouveaux
+     */
+    private function unLot(string $ws, string $source, bool $reprise, array &$signaux): array
+    {
+        $suite = $this->tireur->tirer($ws, $source, $this->curseur($ws, $source), ClientServeurEnvoiHmac::MAX_EVENEMENTS, now()->toDateTimeImmutable()->modify('-30 days'), $reprise);
+        $evenements = $suite->evenements;
+        usort($evenements, static fn (EvenementSuivi $a, EvenementSuivi $b): int => $a->seq <=> $b->seq);
+        $nouveaux = 0;
+        foreach ($evenements as $e) {
+            $signes = $this->ranger($ws, $source, (string) $suite->epoque, $e);
+            if ($signes === null) {
+                continue;
+            }
+            $nouveaux++;
+            foreach (['nouveaux', ...$signes] as $signe) {
+                $signaux[$signe] = ($signaux[$signe] ?? 0) + 1;
+            }
+        }
+
+        return [count($evenements), $nouveaux];
+    }
+
+    /** @param array<string, int> $signaux */
+    private function signaler(string $ws, string $source, array $signaux): void
+    {
+        // Source et espace dans le TITRE : le regroupement des alertes ne compare que lui.
+        $ou = self::ou($ws, $source);
+        if (($signaux['alerte_config'] ?? 0) > 0) {
+            $this->alerte->envoyer("Serveur d’envoi : authentification à corriger ({$ou})", "{$signaux['alerte_config']} refus lié(s) à SPF, DKIM ou DMARC.", 'envoi', 'critique');
+        }
+        if (($signaux['a_rattacher'] ?? 0) > 0) {
+            $this->alerte->envoyer("Rebonds durs à rattacher ({$ou})", "{$signaux['a_rattacher']} rebond(s) dur(s) sans destinataire retrouvé : comptés dans les freins, aucune adresse mise à l’écart. Liste : envoi:rebonds-observes.", 'envoi', 'attention');
+        }
+        if (($signaux['observation'] ?? 0) > 0) {
+            $this->alerte->envoyer("Rebonds durs à valider ({$ou})", "{$signaux['observation']} rebond(s) dur(s) en observation : comptés dans les freins, mise à l’écart en attente (envoi:rebonds-observes --appliquer).", 'envoi', 'attention');
+        }
+    }
+
+    public static function ou(string $ws, string $source): string
+    {
+        return "source {$source}, espace " . substr($ws, 0, 8);
+    }
+
+    private function memoriserEpoque(string $ws, string $source, string $epoque): void
+    {
+        WorkspaceContext::run($ws, fn () => DB::table('envoi_serveurs')->where('workspace_id', $ws)->where('source', $source)->update(['epoque_passerelle' => $epoque]));
+    }
+
+    private function rangerPerte(string $ws, string $source, int $apres, int $borne): void
+    {
+        WorkspaceContext::run($ws, fn () => DB::table('envoi_evenements_serveur')->insertOrIgnore([
+            'workspace_id' => $ws, 'source' => $source, 'sequence' => $borne, 'event_id' => 'perte:' . ($apres + 1) . '-' . $borne, 'type' => 'inconnu', 'id_injection' => '',
+            'epoque' => DB::table('envoi_serveurs')->where('workspace_id', $ws)->where('source', $source)->value('epoque_passerelle'),
+        ]));
+        $this->alerte->envoyer('Événements du serveur d’envoi définitivement perdus (' . self::ou($ws, $source) . ')', 'Numéros ' . ($apres + 1) . " à {$borne} purgés avant d’être lus : des rebonds durs peuvent manquer.", 'envoi', 'critique');
     }
 
     private function curseur(string $ws, string $source): ?string
@@ -75,10 +175,10 @@ final class TirageEvenements
         });
     }
 
-    /** @return bool faux si l'événement était déjà rangé (aucun effet rejoué) */
-    private function ranger(string $ws, string $source, string $epoque, EvenementSuivi $e): bool
+    /** @return ?list<string> signaux de l'événement ; null s'il était déjà rangé (aucun effet rejoué) */
+    private function ranger(string $ws, string $source, string $epoque, EvenementSuivi $e): ?array
     {
-        return WorkspaceContext::run($ws, fn (): bool => DB::transaction(function () use ($ws, $source, $epoque, $e): bool {
+        return WorkspaceContext::run($ws, fn (): ?array => DB::transaction(function () use ($ws, $source, $epoque, $e): ?array {
             // Type inconnu de la table : rangé « inconnu » plutôt que de bloquer le curseur pour toujours.
             $type = in_array($e->type, self::TYPES, true) ? $e->type : 'inconnu';
             $sha = $e->idInjection === '' ? null : (new RegistreMessagesEnvoyesDb(AdresseParEmpreinteCrm::trouver(...)))->empreinteParInjection($ws, $e->idInjection);
@@ -89,16 +189,21 @@ final class TirageEvenements
                 'empreinte_destinataire' => $adresse === null ? null : EmpreinteRegistre::calculer($ws, $adresse),
             ]);
             if ($inseres === 0) {
-                return false;
+                return null;
             }
-            if ($type === 'rebond_dur' && ! $e->observation) {
-                if ($sha !== null) {
+            if ($type === 'rebond_dur') {
+                if ($sha !== null && ! $e->observation) {
                     ListeSuppression::inscrireEmpreinte($sha, ListeSuppression::REBOND_DUR, 'serveur-envoi:' . $source);
                 }
+                // Freins DÈS LE PREMIER rebond, observation comprise (décision du responsable du projet) : un frein est réversible.
                 $this->freins->appliquer($ws, new EvenementEnvoi($e->id, 'rebond_dur', $e->idInjection, $adresse ?? ''));
             }
 
-            return true;
+            return array_keys(array_filter([
+                'alerte_config' => $type === 'alerte_config',
+                'a_rattacher' => $type === 'rebond_dur' && $sha === null,
+                'observation' => $type === 'rebond_dur' && $sha !== null && $e->observation,
+            ]));
         }));
     }
 }

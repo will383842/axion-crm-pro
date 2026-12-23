@@ -10,7 +10,8 @@ use RuntimeException;
  */
 final class SequenceServeurPerdue extends RuntimeException
 {
-    public function __construct(public readonly string $motif)
+    /** @param ?int $curseurMinimal premier curseur encore servi (410 seulement) */
+    public function __construct(public readonly string $motif, public readonly ?int $curseurMinimal = null)
     {
         parent::__construct('séquence du serveur d’envoi perdue : ' . $motif . '.');
     }

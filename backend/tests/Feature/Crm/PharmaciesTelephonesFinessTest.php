@@ -106,6 +106,20 @@ it('écarte un numéro en liste d\'opposition, quelle que soit son écriture', f
     expect($sortie)->toContain('écartés pour opposition : 1');
 });
 
+it('écarte l\'organisation opposée par son seul SIREN, jamais celle d\'un autre espace', function () {
+    $espace = F::espace();
+    [$a, $sa] = ficheTel($espace);
+    [$b, $sb] = ficheTel($espace);
+    F::opposerOrganisation($espace, substr($sa, 0, 9));
+    F::opposerOrganisation(F::espace(), substr($sb, 0, 9));
+
+    $sortie = lancerTel($espace, csvTel([['siret' => $sa, 'telephone' => '0140000001'], ['siret' => $sb, 'telephone' => '0140000002']]));
+
+    expect(DB::table('companies')->where('id', $a)->value('phone'))->toBeNull();
+    expect(DB::table('companies')->where('id', $b)->value('phone'))->toBe('0140000002');
+    expect($sortie)->toContain('écartés pour opposition : 1');
+});
+
 it('reçoit le téléphone de l\'officine pour une personne physique (forme 1…, marque d\'import FINESS, ou métadonnée)', function () {
     $espace = F::espace();
     [$a, $sa] = ficheTel($espace, ['legal_form' => ' 1000']);

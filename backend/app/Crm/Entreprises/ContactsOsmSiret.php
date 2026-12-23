@@ -140,7 +140,7 @@ final class ContactsOsmSiret
                 ->where('workspace_id', $workspaceId)
                 ->whereNull('deleted_at')
                 ->whereIn('siret', $morceau)
-                ->select(['id', 'siret', 'phone', 'email_generic', 'legal_form', 'metadata', 'field_origins', 'insee_ferme_le', 'website'])
+                ->select(['id', 'siren', 'siret', 'phone', 'email_generic', 'legal_form', 'metadata', 'field_origins', 'insee_ferme_le', 'website'])
                 ->selectRaw('CASE WHEN ' . FichesProtegees::conditionSql('companies.id', null, 'companies.workspace_id') . ' THEN 1 ELSE 0 END AS non_protegee')
                 ->get();
             foreach ($lignes as $c) {
@@ -148,6 +148,7 @@ final class ContactsOsmSiret
                 $origines = json_decode((string) $c->field_origins, true);
                 $parSiret[(string) $c->siret][] = [
                     'id' => (int) $c->id,
+                    'siren' => (string) $c->siren,
                     'phone' => trim((string) $c->phone),
                     'email' => trim((string) $c->email_generic),
                     'website' => trim((string) $c->website),
@@ -209,9 +210,10 @@ final class ContactsOsmSiret
             $liste = new TelephonesFiness;
             $opposes = $liste->opposes(array_values(array_unique($variantes)));
             $emailsOpposes = $liste->emailsOpposes(array_values(array_unique($emails)));
+            $organisations = TelephonesFiness::organisationsOpposees($workspaceId, array_map(static fn (array $x): string => $x['fiche']['siren'], $lot));
 
             foreach ($lot as $id => $x) {
-                $bloque = false;
+                $bloque = isset($organisations[$id]);
                 foreach ([$x['plan']['phone'] ?? null, $x['fiche']['phone']] as $tel) {
                     if (is_string($tel) && $tel !== '' && array_intersect(ListeSuppression::variantesTelephone($tel), $opposes) !== []) {
                         $bloque = true;

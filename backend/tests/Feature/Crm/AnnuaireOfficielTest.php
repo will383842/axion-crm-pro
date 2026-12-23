@@ -33,6 +33,7 @@ use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
 use App\Crm\TraitementsLourds;
 use App\Models\User;
+use App\Support\ListeSuppression;
 use Carbon\CarbonImmutable;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Console\Scheduling\Schedule;
@@ -305,6 +306,77 @@ test('hors secteur public et non diffusible : jamais enrichis', function () {
         ->and(annuaireLigne($nd['id'])['email_generic'])->toBeNull()
         ->and($sortie)->toContain('hors secteur public : 1')
         ->and($sortie)->toContain('non diffusibles : 1');
+});
+
+// ── Oppositions ───────────────────────────────────────────────────────────
+
+test('organisme OPPOSÉ (SIREN, adresse connue, adresse de l’annuaire) : rien d’écrit ni de proposé, compté', function (string $cas) {
+    $ws = F::espace('zz-annuaire');
+    $a = annuaireFiche($ws, 'ZZ OPPOSE', ['email_generic' => $cas === 'adresse connue' ? 'connue@zz-a.example' : null, 'phone' => '01 99 00 00 09']);
+    $temoin = annuaireFiche($ws, 'ZZ LIBRE');
+    match ($cas) {
+        'siren' => F::opposerOrganisation($ws, $a['siren']),
+        'adresse connue' => ListeSuppression::inscrire('connue@zz-a.example', ListeSuppression::MANUEL, 'test'),
+        'adresse de l’annuaire' => ListeSuppression::inscrire('accueil@zz-a.example', ListeSuppression::MANUEL, 'test'),
+    };
+    annuaireSource([
+        annuaireOrganisme('zz-1', ['siret' => $a['siret']], 'accueil@zz-a.example', '01 99 00 00 01', 'https://www.zz-a.example'),
+        annuaireOrganisme('zz-2', ['siret' => $temoin['siret']], 'accueil@zz-b.example', '01 99 00 00 02', 'https://www.zz-b.example'),
+    ]);
+    $avant = annuaireLigne($a['id']);
+
+    [, $blanc] = annuaireLancer($ws, ['--dry-run' => true]);
+    [$code, $sortie] = annuaireLancer($ws);
+
+    expect($code)->toBe(0)
+        ->and(annuaireLigne($a['id']))->toBe($avant)
+        ->and(DB::table('propositions_champs')->where('workspace_id', $ws)->count())->toBe(0)
+        ->and($blanc)->toContain('opposées : 1')
+        ->and($sortie)->toContain('opposées : 1')
+        ->and(annuaireCompteur($sortie, 'rapprochés par SIRET'))->toBe(1)
+        ->and(annuaireLigne($temoin['id'])['phone'])->toBe('01 99 00 00 02');
+})->with(['siren', 'adresse connue', 'adresse de l’annuaire']);
+
+test('MAIRIE rapprochée par la commune : l’opposition est lue sur le SIREN de la FICHE', function () {
+    $ws = F::espace('zz-annuaire');
+    $siren = F::siren();
+    $commune = F::fiche($ws, 'ZZ COMMUNE', ['siren' => $siren, 'legal_form' => '7210', 'insee' => '99902']);
+    F::opposerOrganisation($ws, $siren);
+    annuaireSource([annuaireMairie('zz-m', '99902', 'mairie@zz-commune.example', '01 99 00 00 02')]);
+
+    [, $sortie] = annuaireLancer($ws);
+
+    expect($sortie)->toContain('opposées : 1')
+        ->and(annuaireLigne($commune)['email_generic'])->toBeNull()
+        ->and(annuaireLigne($commune)['phone'])->toBeNull();
+});
+
+test('opposition inscrite dans un AUTRE espace : la fiche est enrichie', function () {
+    $ws = F::espace('zz-annuaire');
+    $a = annuaireFiche($ws, 'ZZ LIBRE ICI');
+    F::opposerOrganisation(F::espace('zz-autre'), $a['siren']);
+    annuaireSource([annuaireOrganisme('zz-1', ['siret' => $a['siret']], null, '01 99 00 00 01')]);
+
+    [, $sortie] = annuaireLancer($ws);
+
+    expect($sortie)->toContain('opposées : 0')->and(annuaireLigne($a['id'])['phone'])->toBe('01 99 00 00 01');
+});
+
+test('l’opposition est lue UNE fois par paquet, jamais par fiche', function () {
+    $ws = F::espace('zz-annuaire');
+    $organismes = [];
+    foreach (range(1, 5) as $i) {
+        $organismes[] = annuaireOrganisme("zz-{$i}", ['siret' => annuaireFiche($ws, "ZZ {$i}")['siret']], null, "01 99 00 00 1{$i}");
+    }
+    annuaireSource($organismes);
+    $lectures = 0;
+    DB::listen(function ($q) use (&$lectures): void {
+        $lectures += (int) str_contains($q->sql, 'envoi_oppositions_registre');
+    });
+
+    annuaireLancer($ws);
+
+    expect($lectures)->toBe(1);
 });
 
 // ── Jamais d'écrasement ───────────────────────────────────────────────────

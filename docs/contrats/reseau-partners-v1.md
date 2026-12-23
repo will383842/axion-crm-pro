@@ -129,7 +129,8 @@ Réponse, `nom` et `prenom` ajoutés :
 
 `resultat` : `entreprise_creee` ou `entreprise_rapprochee`, puis `:` et l'un de `contact_cree`, `contact_rapproche`, `sans_contact`,
 `contact_sans_nom`, `contact_oppose`, `contact_a_la_corbeille` ; ou `fiche_a_la_corbeille` seul. Rien n'est jamais écrasé : une valeur
-différente devient une proposition à valider.
+différente devient une proposition à valider. Organisation opposée (SIREN au registre des oppositions) : l'entreprise est enregistrée sans
+son téléphone, et le contact rend `contact_oppose`.
 
 ## 5. `reseau-complement-entreprise` — compléter une entreprise
 

@@ -2,6 +2,7 @@
 
 namespace Tests\Support;
 
+use App\Envoi\Conformite\RegistreOppositionManuel;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -35,6 +36,15 @@ final class DoublonsFixtures
         self::$seq++;
 
         return '94' . str_pad((string) (self::$seq % 10000000), 7, '0', STR_PAD_LEFT);
+    }
+
+    /** Oppose une organisation de l'espace par son seul SIREN (registre des oppositions). */
+    public static function opposerOrganisation(string $espace, string $siren): void
+    {
+        DB::table('envoi_oppositions_registre')->insert([
+            'workspace_id' => $espace, 'portee' => 'organisation', 'empreinte' => RegistreOppositionManuel::empreinte($siren),
+            'valeur' => $siren, 'motif' => 'test', 'auteur' => 'test',
+        ]);
     }
 
     /** @param  array<string, mixed>  $attrs */

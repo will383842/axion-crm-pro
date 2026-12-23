@@ -27,6 +27,7 @@ import {
   type TabItem,
   TableScroll,
 } from '@/components/ui';
+import { useMesPermissions } from '@/lib/permissions';
 
 /**
  * D30-002 — le gabarit de colonnes, en UN seul endroit.
@@ -487,7 +488,7 @@ export function ScraperRunsPage() {
           {/* D30-002 — conteneur a defilement horizontal. Sans lui, les 876 px
               de largeur minimale de ce tableau etaient coupes net par le
               `overflow-hidden` de la Card, sans aucun moyen de les atteindre. */}
-          <TableScroll template={RUNS_GRID}>
+          <TableScroll aria-label="Passages" template={RUNS_GRID}>
           {/* Header (sticky) */}
           <div
             className="sticky top-0 z-10 grid gap-3 border-b border-slate-200/70 bg-slate-50/80 px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-slate-500 backdrop-blur dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-400"
@@ -521,7 +522,7 @@ export function ScraperRunsPage() {
             <div className="flex items-center justify-between border-t border-slate-100 bg-white/60 px-4 py-3 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-400">
               <span>
                 Page {currentPage} / {totalPages}
-                <span className="mx-2 text-slate-300 dark:text-slate-700">·</span>
+                <span className="mx-2 text-slate-500 dark:text-slate-700">·</span>
                 {filtered.length} passages
               </span>
               <div className="flex items-center gap-1">
@@ -626,8 +627,9 @@ function RunRow({
   onRetry: () => void;
   retryLoading: boolean;
 }) {
-  const cancellable = isCancellable(run.status);
-  const retryable = isRetryable(run.status);
+  const agir = !useMesPermissions().refuse('lancerCollecte');
+  const cancellable = agir && isCancellable(run.status);
+  const retryable = agir && isRetryable(run.status);
   const stat = getCompaniesStat(run);
 
   return (
@@ -664,10 +666,10 @@ function RunRow({
         {stat ? (
           <>
             <span className="font-medium">{stat.created}</span>
-            <span className="text-slate-400">/{stat.target || '?'}</span>
+            <span className="text-slate-500">/{stat.target || '?'}</span>
           </>
         ) : (
-          <span className="text-slate-400">—</span>
+          <span className="text-slate-500">—</span>
         )}
       </div>
       <Tooltip content={formatAbsolute(run.started_at)}>
@@ -734,7 +736,7 @@ function RunDrawerContent({ run }: { run: Run }) {
           Source · Zone
         </div>
         <div className="mt-1 text-base font-medium text-slate-900 dark:text-white">
-          {run.source} <span className="text-slate-400 dark:text-slate-500">·</span> {getZone(run)}
+          {run.source} <span className="text-slate-500">·</span> {getZone(run)}
         </div>
       </div>
 
@@ -753,7 +755,7 @@ function RunDrawerContent({ run }: { run: Run }) {
           <div className="text-xs font-semibold uppercase tracking-wider text-rose-700 dark:text-rose-300">
             Erreur
           </div>
-          <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-rose-800 dark:text-rose-200">
+          <pre role="group" aria-label="Détail de l’erreur" tabIndex={0} className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-rose-800 dark:text-rose-200">
             {run.error}
           </pre>
         </div>
@@ -764,7 +766,7 @@ function RunDrawerContent({ run }: { run: Run }) {
           <summary className="cursor-pointer text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Données envoyées
           </summary>
-          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-slate-700 dark:text-slate-300">
+          <pre role="group" aria-label="Données envoyées" tabIndex={0} className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-slate-700 dark:text-slate-300">
             {JSON.stringify(payload, null, 2)}
           </pre>
         </details>
@@ -775,7 +777,7 @@ function RunDrawerContent({ run }: { run: Run }) {
           <summary className="cursor-pointer text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Données reçues
           </summary>
-          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-slate-700 dark:text-slate-300">
+          <pre role="group" aria-label="Données reçues" tabIndex={0} className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-slate-700 dark:text-slate-300">
             {JSON.stringify(response, null, 2)}
           </pre>
         </details>

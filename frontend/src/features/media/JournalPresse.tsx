@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, Card, Input } from "@/components/ui";
 import { api } from "@/lib/api";
+import { useMesPermissions } from "@/lib/permissions";
 import { toast } from "sonner";
 
 /**
@@ -76,6 +77,7 @@ export function ConsignerEchange({
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
   const queryClient = useQueryClient();
+  const { refuse } = useMesPermissions();
 
   const consigner = useMutation({
     mutationFn: async () => {
@@ -90,6 +92,7 @@ export function ConsignerEchange({
     onError: () => toast.error("La consignation a échoué"),
   });
 
+  if (refuse("modifier")) return null;
   return (
     <Card>
       <h2 className="mb-4 text-sm font-semibold text-slate-900 dark:text-white">Consigner un échange</h2>
@@ -165,7 +168,7 @@ export function HistoriqueEchanges({
                 {libelleKind(t.kind)}
                 {/* « via Untel » n'est pas décoratif : on ne relance pas un
                     journal comme on relance une personne. */}
-                {t.via ? <span className="text-slate-400"> · via {t.via}</span> : null}
+                {t.via ? <span className="text-slate-500"> · via {t.via}</span> : null}
               </span>
               {t.content && (
                 <p className="mt-1 text-sm whitespace-pre-line text-slate-600 dark:text-slate-300">{t.content}</p>

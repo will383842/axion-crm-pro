@@ -15,12 +15,12 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   return (
     <div className={cn('relative inline-flex w-full', className)}>
       {iconLeft ? (
-        <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400">{iconLeft}</span>
+        <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500">{iconLeft}</span>
       ) : null}
       <input
         ref={ref}
         className={cn(
-          'h-9 w-full rounded-lg bg-white text-sm text-slate-900 ring-1 transition placeholder:text-slate-400',
+          'h-9 w-full rounded-lg bg-white text-sm text-slate-900 ring-1 transition placeholder:text-slate-500',
           'focus:outline-none focus:ring-2',
           'dark:bg-slate-900 dark:text-white',
           iconLeft ? 'pl-8' : 'pl-3',
@@ -32,7 +32,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
         {...rest}
       />
       {iconRight ? (
-        <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400">{iconRight}</span>
+        <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500">{iconRight}</span>
       ) : null}
     </div>
   );

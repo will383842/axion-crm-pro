@@ -4,6 +4,7 @@ namespace App\Envoi\Campagnes;
 
 use App\Envoi\Exceptions\CampagneRefusee;
 use App\Support\WorkspaceContext;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -86,10 +87,11 @@ final class DepotCampagnes
      * @param  array<string, mixed>  $cible  type, reference, libelle (jamais d'adresse e-mail)
      * @param  list<string>  $boites  identifiants de boîtes
      * @param  array<string, mixed>  $saisie  brouillon de saisie, 64 Ko au plus
+     * @param  array{filtre_origine?: mixed, filtre_origine_contenu?: mixed}  $filtres  filtre d'origine d'une copie ; absent = pas de filtre
      */
-    public function creer(string $ws, string $nom, array $cible, array $boites, int $nbEtapes, array $saisie, string $auteur): string
+    public function creer(string $ws, string $nom, array $cible, array $boites, int $nbEtapes, array $saisie, string $auteur, array $filtres = []): string
     {
-        $champs = $this->valider(['nom' => $nom, 'cible' => $cible, 'boites' => $boites, 'nb_etapes' => $nbEtapes, 'saisie' => $saisie]);
+        $champs = $this->valider($filtres + ['nom' => $nom, 'cible' => $cible, 'boites' => $boites, 'nb_etapes' => $nbEtapes, 'saisie' => $saisie]);
 
         return WorkspaceContext::run($ws, function () use ($ws, $champs, $auteur): string {
             $id = (string) Str::uuid();
@@ -184,6 +186,10 @@ final class DepotCampagnes
                         'workspace_id' => $ws, 'campagne_id' => $id, 'transition' => $c->statut . '>' . $vers,
                         'auteur' => $auteur, 'motif' => $motif, 'cle_idempotence' => $cleIdempotence,
                     ]);
+                    if ($vers === 'brouillon') {
+                        // Un code validait le contenu d'AVANT : après un retour au brouillon, plus aucun ne sert. La ligne reste (essais épuisés, seul changement permis).
+                        $this->codesVivants($ws, $id)->update(['tentatives' => self::CODE_TENTATIVES_MAX]);
+                    }
                 });
             } catch (QueryException $e) {
                 if ($e->getCode() === '23505' && $this->rejeu($ws, $id, $vers, $cleIdempotence)) {   // prise entre-temps : déjà appliqué
@@ -250,8 +256,7 @@ final class DepotCampagnes
     public function consommerCode(string $ws, string $campagneId, string $code): bool
     {
         return WorkspaceContext::run($ws, function () use ($ws, $campagneId, $code): bool {
-            $vivants = fn () => DB::table('envoi_campagne_codes')->where('workspace_id', $ws)->where('campagne_id', $campagneId)
-                ->whereNull('consomme_le')->where('expire_le', '>', DB::raw('now()'))->where('tentatives', '<', self::CODE_TENTATIVES_MAX);
+            $vivants = fn () => $this->codesVivants($ws, $campagneId);
             foreach ($vivants()->get(['id', 'empreinte', 'cle_version']) as $ligne) {
                 try {
                     $attendue = self::empreinteCode($code, (int) $ligne->cle_version);
@@ -266,6 +271,13 @@ final class DepotCampagnes
 
             return false;
         });
+    }
+
+    /** Codes encore utilisables : ni consommés, ni expirés, ni épuisés. */
+    private function codesVivants(string $ws, string $campagneId): Builder
+    {
+        return DB::table('envoi_campagne_codes')->where('workspace_id', $ws)->where('campagne_id', $campagneId)
+            ->whereNull('consomme_le')->where('expire_le', '>', DB::raw('now()'))->where('tentatives', '<', self::CODE_TENTATIVES_MAX);
     }
 
     /** HMAC-SHA256 (hex) du code avec la clé serveur de cette version. Clé absente ou de moins de 32 caractères : porte fermée. */

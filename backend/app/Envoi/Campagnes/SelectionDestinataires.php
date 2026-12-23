@@ -93,8 +93,8 @@ final class SelectionDestinataires
 
         try {
             $exclusions = ExclusionsLibres::deSaisie($saisie);
-        } catch (\InvalidArgumentException) {
-            throw SelectionRefusee::exclusionsIllisibles();
+        } catch (\InvalidArgumentException $e) {
+            throw SelectionRefusee::exclusionsIllisibles($e->getMessage());
         }
 
         // Filtre « réseau d'origine » : il ne peut que RESTREINDRE. Forme invalide ou porte fermée = refus (jamais ignoré : ce serait élargir la cible).
@@ -117,10 +117,11 @@ final class SelectionDestinataires
         if ($repliOuvert) {
             $compteurs['retenus_repli_generique'] = 0; // sous-compte, hors de la somme `membres = retenus + Σ MOTIFS`
         }
-        $destinataires = $this->choisir($ws, $membres, $compteurs, $exclusions, $filtre, $contenu, $repliOuvert);
+        $effets = array_fill(0, count($exclusions->elements()), 0);
+        $destinataires = $this->choisir($ws, $membres, $compteurs, $effets, $exclusions, $filtre, $contenu, $repliOuvert);
         $compteurs['retenus'] = count($destinataires);
 
-        return new LotDestinataires($destinataires, $compteurs, $curseur);
+        return new LotDestinataires($destinataires, $compteurs, $curseur, array_values($effets));
     }
 
     /**
@@ -210,9 +211,10 @@ final class SelectionDestinataires
     /**
      * @param  list<\stdClass>  $membres
      * @param  array<string, int>  $compteurs  modifié en place
+     * @param  array<int, int>  $effets  par élément de « Exclure aussi », modifié en place
      * @return list<Destinataire>
      */
-    private function choisir(string $ws, array $membres, array &$compteurs, ExclusionsLibres $exclusions, ?FiltreOrigine $filtre = null, ?FiltreOrigineContenu $contenu = null, bool $repliOuvert = false): array
+    private function choisir(string $ws, array $membres, array &$compteurs, array &$effets, ExclusionsLibres $exclusions, ?FiltreOrigine $filtre = null, ?FiltreOrigineContenu $contenu = null, bool $repliOuvert = false): array
     {
         $idsCibles = [];
         $idsEntreprises = [];
@@ -271,8 +273,12 @@ final class SelectionDestinataires
             }
             $choisi = null;
             $motifs = [];
+            $actifs = []; // éléments de « Exclure aussi » qui écartent, seuls, une adresse de cette unité
             foreach ($u['candidats'] as $c) {
-                $m = $this->motifPrioritaire($c, $u, $ex, isset($opposes[$c['contact_id']])) ?? ($c['exclu'] ? 'saisies' : null);
+                $m = $this->motifPrioritaire($c, $u, $ex, isset($opposes[$c['contact_id']])) ?? ($c['exclu'] !== [] ? 'saisies' : null);
+                foreach ($m === 'saisies' ? $c['exclu'] : [] as $i) {
+                    $actifs[(int) $i] = true;
+                }
                 if ($m === null) {
                     $choisi = $choisi ?? $c; // candidats triés par contact_id : le premier sans motif est le plus petit
                 } else {
@@ -295,9 +301,15 @@ final class SelectionDestinataires
 
                 continue;
             }
+            foreach (array_keys($actifs) as $i) {
+                $effets[$i]++;
+            }
             $repli = false;
             if ($choisi === null && $u['candidats'] === [] && isset($u['repli'])) {
                 $motifRepli = $this->motifRepli($u['repli'], $u, $ex);
+                foreach ($motifRepli === 'saisies' ? $u['repli']['exclu'] : [] as $i) {
+                    $effets[(int) $i]++;
+                }
                 if ($motifRepli === null) {
                     $choisi = $u['repli'];
                     $repli = true;
@@ -415,7 +427,7 @@ final class SelectionDestinataires
 
         return ['entreprise_id' => (int) $c->o_id, 'siren' => $c->siren === null ? null : (string) $c->siren, 'ciblee' => true, 'siren_oppose' => false,
             'candidats' => [['contact_id' => (int) $c->id, 'entreprise_id' => (int) $c->o_id, 'email' => (string) $c->email, 'siren' => $c->siren === null ? null : (string) $c->siren,
-                'exclu' => $exclusions->touche([$c->denomination, $c->enseigne], [$c->website, $c->domaine_general], (string) $c->email),
+                'exclu' => $exclusions->touches([$c->denomination, $c->enseigne], [$c->website, $c->domaine_general], (string) $c->email),
                 'presse' => self::vrai($c->contact_presse) || self::vrai($c->fiche_presse)]]];
     }
 
@@ -439,7 +451,7 @@ final class SelectionDestinataires
         $generique = $e['a_generique_fiche'];
         foreach ($e['contacts'] as $k) {
             $candidat = ['contact_id' => $k['contact_id'], 'entreprise_id' => $e['id'], 'email' => $k['email'], 'siren' => $e['siren'], 'presse' => $k['contact_presse'] || $e['fiche_presse'],
-                'exclu' => $exclusions->touche($e['noms'], $e['sites'], $k['email'])];
+                'exclu' => $exclusions->touches($e['noms'], $e['sites'], $k['email'])];
             if (QualificationEmail::type($k['email']) !== 'nominatif') {
                 $generique = true;
                 if ($repliOuvert && RepliGenerique::admise($k['email'])) { // `admise` exige déjà « générique » : jamais une adresse nominative
@@ -495,7 +507,7 @@ final class SelectionDestinataires
     private function motifRepli(array $c, array $u, array $ex): ?string
     {
         return $this->motifPrioritaire($c, $u, $ex)
-            ?? ($c['exclu'] ? 'saisies' : null)
+            ?? ($c['exclu'] !== [] ? 'saisies' : null)
             ?? (($ex['repli_passe'][$c['entreprise_id']] ?? false) ? 'deja_en_sequence' : null)
             ?? (($ex['partagees'][QualificationEmail::normaliser($c['email'])] ?? false) ? 'sans_contact' : null);
     }

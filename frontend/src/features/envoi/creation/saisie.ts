@@ -36,9 +36,9 @@ export function estReseau(s: Pick<Saisie, 'public' | 'criteres'>): boolean {
   return s.public === 'tout' || s.public === 'apporteurs' || (s.public === 'segment' && Object.keys(s.criteres).length > 0);
 }
 
-/** Les critères ne valent que pour « segment » : les autres publics prennent tous les apporteurs. */
+/** Les critères valent pour « segment » et « apporteurs » (V2-36f) ; « tout le monde » prend tous les apporteurs. */
 export function segmentDe(s: Pick<Saisie, 'public' | 'criteres' | 'periode'>): { criteres: Record<string, unknown>; periode: { du: string; au: string } } {
-  return s.public === 'segment' ? { criteres: s.criteres, periode: s.periode } : { criteres: {}, periode: { du: '', au: '' } };
+  return s.public === 'segment' || s.public === 'apporteurs' ? { criteres: s.criteres, periode: s.periode } : { criteres: {}, periode: { du: '', au: '' } };
 }
 
 export interface Saisie {

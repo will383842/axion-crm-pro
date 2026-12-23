@@ -29,6 +29,7 @@
     "envoi:supervision-sante": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "envoi:temoins-releve": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "envoi:tentatives-archiver": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
+    "envoi:tirer-evenements": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "envoi:verdicts:rafraichir": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "journalists:scrape-ours": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "media:backfill-periodicity": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
@@ -52,6 +53,7 @@
     "retention:prune-scraper-runs": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "retention:purge": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "rgpd:anonymize-ips": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
+    "rgpd:empreintes-ip-connexions": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "rgpd:verifications-en-attente": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "signals:nightly-scan": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)"
 }

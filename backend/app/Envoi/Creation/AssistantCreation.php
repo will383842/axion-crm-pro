@@ -77,9 +77,10 @@ final class AssistantCreation
 
     /**
      * @param  array<string, mixed>  $corps
+     * @param  string|null  $auteur  qui enregistre : l'auteur d'une campagne « à valider » dont la date est passée la rend au brouillon en la corrigeant
      * @return array{0: array<string, mixed>, 1: int}
      */
-    public function enregistrerEtape(string $ws, string $id, int $etape, ?int $version, array $corps): array
+    public function enregistrerEtape(string $ws, string $id, int $etape, ?int $version, array $corps, ?string $auteur = null): array
     {
         if ($etape < 1 || $etape > self::ETAPES_MAX) {
             throw ErreurCreation::introuvable();
@@ -88,21 +89,24 @@ final class AssistantCreation
             throw new ErreurCreation('version_requise', 'L\'en-tête If-Match (version du brouillon lue) est obligatoire.', 428);
         }
 
-        return $this->depot->sousVerrou($ws, $id, fn () => $this->enregistrerEtapeVerrouillee($ws, $id, $etape, $version, $corps));
+        return $this->depot->sousVerrou($ws, $id, fn () => $this->enregistrerEtapeVerrouillee($ws, $id, $etape, $version, $corps, $auteur));
     }
 
     /**
      * @param  array<string, mixed>  $corps
      * @return array{0: array<string, mixed>, 1: int}
      */
-    private function enregistrerEtapeVerrouillee(string $ws, string $id, int $etape, int $version, array $corps): array
+    private function enregistrerEtapeVerrouillee(string $ws, string $id, int $etape, int $version, array $corps, ?string $auteur): array
     {
         $c = $this->lire($ws, $id);
-        if ($c->statut !== 'brouillon') {
-            throw ErreurCreation::conflit('campagne_figee', 'Seul un brouillon se modifie : cette campagne est en cours de validation.');
-        }
         $saisie = json_decode($c->saisie, true) ?: [];
         $contenu = $saisie['contenu'] ?? [];
+        // « À valider » (code demandé) mais date de départ passée : elle ne peut plus être validée. Son auteur la corrige donc, ce qui la rend au
+        // brouillon ; sinon elle resterait coincée après un rechargement de la page. Date encore à venir, ou autre compte : figée, comme avant.
+        $aValider = $c->statut === 'a_valider' && $auteur !== null && $c->cree_par === $auteur && DateDepart::motifPassee(is_array($contenu) ? $contenu : []) !== null;
+        if ($c->statut !== 'brouillon' && ! $aValider) {
+            throw ErreurCreation::conflit('campagne_figee', 'Seul un brouillon se modifie : cette campagne est en cours de validation.');
+        }
         $changes = [];
         // Nom effacé à l'écran (« '' » arrive à null) : le dernier nom reste. Refuser l'étape entière garderait l'ANCIENNE cible,
         // que l'écran ne montre plus.
@@ -188,6 +192,12 @@ final class AssistantCreation
         sort($saisie['etapes_faites']);
         $saisie['etape_courante'] = $etape;
         $changes['saisie'] = $saisie;
+        if ($aValider) {
+            if ($version !== (int) $c->version) {
+                throw ErreurCreation::conflit('conflit_version', 'Cette campagne a changé depuis que vous l\'avez ouverte : rechargez-la.');
+            }
+            $version = $this->rouvrir($ws, $c, (string) $auteur);
+        }
         try {
             $nouvelle = $this->depot->modifier($ws, $id, $version, $changes);
         } catch (CampagneRefusee $e) {
@@ -195,6 +205,20 @@ final class AssistantCreation
         }
 
         return [$this->presenter($this->lire($ws, $id)), $nouvelle];
+    }
+
+    /** « À valider » → « brouillon », journalisé ; les codes déjà envoyés meurent avec (`DepotCampagnes::transitionner`). Rend la nouvelle version. */
+    private function rouvrir(string $ws, \stdClass $c, string $auteur): int
+    {
+        try {
+            if (! $this->depot->transitionner($ws, $c->id, 'brouillon', (int) $c->version, $auteur, 'Date de départ passée, étape corrigée : retour au brouillon', "etape:{$c->id}:{$c->version}")) {
+                throw ErreurCreation::conflit('conflit_version', 'Cette campagne a changé depuis que vous l\'avez ouverte : rechargez-la.');
+            }
+        } catch (CampagneRefusee $e) {
+            throw new ErreurCreation($e->getCode() === 409 ? 'conflit_version' : 'validation', $e->getMessage(), $e->getCode());
+        }
+
+        return (int) $c->version + 1;
     }
 
     /**
@@ -206,7 +230,7 @@ final class AssistantCreation
     {
         $saisie = json_decode($c->saisie, true) ?: [];
         $fait = $saisie['etapes_faites'] ?? [];
-        $valide = in_array($c->statut, ['a_valider', 'programmee'], true);
+        $valide = $c->statut === 'programmee'; // « à valider » n'est pas validée : l'écran rouvert annoncerait à tort « Campagne programmée »
         $limite = $c->statut === 'programmee' ? $this->finAnnulation($c) : null;
         $contenu = $saisie['contenu'] ?? [];
         if (isset($contenu['reseau']) && is_array($contenu['reseau'])) {
@@ -456,6 +480,8 @@ final class AssistantCreation
         $echeance = $this->maintenant() + self::ECHEANCE_SECONDES * 1_000_000_000;
         $selection = $this->selection ?? new SelectionDestinataires;
         $somme = array_fill_keys([...SelectionDestinataires::MOTIFS, 'sans_contact_generique_disponible', 'adresse_invalide', 'adresse_risquee'], 0);
+        $elements = $this->elementsExclus($saisie);
+        $effets = array_fill(0, count($elements), 0);
         $total = 0;
         $retenus = 0;
         $apres = 0;
@@ -487,6 +513,11 @@ final class AssistantCreation
                     $somme[$cle] += $v;
                 }
             }
+            foreach ($lot->effetsExclusions as $i => $n) {
+                if (isset($effets[$i])) { // liste raccourcie entre deux lots : on ne prête pas un effet à un autre élément
+                    $effets[$i] += $n;
+                }
+            }
             $total += $lot->compteurs['membres'];
             $verdicts = $this->verdictsExistants($ws, array_map(static fn ($d): string => $d->empreinte, $lot->destinataires));
             foreach ($lot->destinataires as $d) {
@@ -506,7 +537,8 @@ final class AssistantCreation
             $apres = $lot->curseurSuivant;
         }
 
-        return ['total' => $total, 'exclus' => $total - $retenus, 'restant' => $retenus, 'exclusions' => $somme, 'estimation' => true, 'exclusions_evaluees' => true, 'complet' => $complet];
+        return ['total' => $total, 'exclus' => $total - $retenus, 'restant' => $retenus, 'exclusions' => $somme, 'estimation' => true, 'exclusions_evaluees' => true, 'complet' => $complet]
+            + ($elements === [] ? [] : ['exclusions_par_element' => array_map(static fn (string $e, int $n): array => ['element' => $e, 'ecartees' => $n], $elements, $effets)]);
     }
 
     /** Des exclusions sont saisies (lisibles ou non). */
@@ -516,6 +548,16 @@ final class AssistantCreation
             return ! ExclusionsLibres::deSaisie($saisie)->vide();
         } catch (\InvalidArgumentException) {
             return true;
+        }
+    }
+
+    /** @return list<string> éléments de « Exclure aussi », dans l'ordre ; illisibles : aucun (la sélection les refuse aussitôt) */
+    private function elementsExclus(mixed $saisie): array
+    {
+        try {
+            return ExclusionsLibres::deSaisie($saisie)->elements();
+        } catch (\InvalidArgumentException) {
+            return [];
         }
     }
 
@@ -727,27 +769,20 @@ final class AssistantCreation
     /**
      * Les 7 contrôles (et, s'il y a lieu, départ, « Exclure aussi » et filtre d'origine). Un contrôle non évalué ici est « attention », jamais « ok » : le constat peut freiner, jamais libérer.
      *
+     * @param  array{version: int, total: int, opposes: int|null, exclusions: array{string, string}|null, retenus: int|null}|null  $mesure  lue avant (`mesurerCible`) ; null = lue ici
      * @return array{controles: list<array<string, string|null>>, bloquants: int}
      */
-    public function controles(string $ws, \stdClass $c): array
+    public function controles(string $ws, \stdClass $c, ?array $mesure = null): array
     {
+        if ($mesure !== null && $mesure['version'] !== (int) $c->version) {
+            throw new \LogicException('mesure d\'une autre version de la campagne');
+        }
+        ['total' => $total, 'opposes' => $opposes, 'exclusions' => $exclusions, 'retenus' => $retenus] = $mesure ?? $this->mesurerCible($ws, $c);
         $contenu = (json_decode($c->saisie, true) ?: [])['contenu'] ?? [];
         $c7 = static fn (string $code, string $libelle, string $etat, ?string $detail = null): array => compact('code', 'libelle', 'etat', 'detail');
         $nonEvalue = 'Contrôle fait par la porte d\'envoi au moment du départ ; non évalué à la création.';
 
-        $cible = $this->cibleAffichee($c, $contenu);
-        $total = 0;
-        $opposes = null; // null = non évalué (estimation trop longue)
-        if ($cible !== null) {
-            try {
-                [$total, $opposes] = $this->mesurer($ws, $cible['type'], $cible['reference']);
-            } catch (ErreurCreation) {
-                $total = $this->compter($ws, $cible['type'], $cible['reference']);
-            }
-        }
-        $restant = $total - ($opposes ?? 0);
-        [$exclusions, $retenus] = $cible === null ? [null, null] : $this->controleExclusions($ws, $c, $cible);
-        $restant = $retenus ?? $restant;
+        $restant = $retenus ?? $total - ($opposes ?? 0);
         $boites = $this->boitesChoisies($ws, trim((string) $c->boites, '{}') === '' ? [] : explode(',', trim((string) $c->boites, '{}')));
         $plafond = $contenu['plafond_jour'] ?? null;
         $capacite = array_sum(array_column($boites['trouvees'], 'limite_jour'));
@@ -798,6 +833,30 @@ final class AssistantCreation
     }
 
     /**
+     * La partie LONGUE des contrôles : lecture de la cible (jusqu'à 3 s, le double avec « Exclure aussi »). Elle ne dépend que du contenu de la
+     * campagne, désigné par sa version : elle se lit donc AVANT le verrou de l'espace, qui n'a jamais figé ni les listes ni les oppositions.
+     *
+     * @return array{version: int, total: int, opposes: int|null, exclusions: array{string, string}|null, retenus: int|null} `opposes` null = non évalué (trop long)
+     */
+    public function mesurerCible(string $ws, \stdClass $c): array
+    {
+        $contenu = (json_decode($c->saisie, true) ?: [])['contenu'] ?? [];
+        $cible = $this->cibleAffichee($c, $contenu);
+        $total = 0;
+        $opposes = null;
+        if ($cible !== null) {
+            try {
+                [$total, $opposes] = $this->mesurer($ws, $cible['type'], $cible['reference']);
+            } catch (ErreurCreation) {
+                $total = $this->compter($ws, $cible['type'], $cible['reference']);
+            }
+        }
+        [$exclusions, $retenus] = $cible === null ? [null, null] : $this->controleExclusions($ws, $c, $cible);
+
+        return ['version' => (int) $c->version, 'total' => $total, 'opposes' => $opposes, 'exclusions' => $exclusions, 'retenus' => $retenus];
+    }
+
+    /**
      * « Exclure aussi », mesuré par la sélection réelle. Rien de saisi : [null, null].
      *
      * @param  array<string, mixed>  $cible
@@ -822,8 +881,15 @@ final class AssistantCreation
         $n = (int) $e['exclusions']['saisies'];
         $sur = $e['complet'] ? '' : ' parmi les ' . $e['total'] . ' premières examinées';
 
+        // Élément par élément : un seul sans effet suffit à avertir, même si les autres agissent.
+        $parElement = $e['exclusions_par_element'] ?? [];
+        $detail = implode(' ', array_map(static fn (array $x): string => $x['ecartees'] > 0
+            ? '« ' . $x['element'] . ' » : ' . $x['ecartees'] . '.'
+            : '« ' . $x['element'] . ' » n\'écarte personne : vérifiez son écriture.', $parElement));
+        $sansEffet = in_array(0, array_column($parElement, 'ecartees'), true);
+
         return [
-            $n > 0 ? ['ok', $n . ' personne(s) écartée(s) de plus' . $sur . '.'] : ['attention', 'Personne de plus n\'est écarté' . $sur . ' : vérifiez l\'orthographe de vos exclusions.'],
+            [$sansEffet ? 'attention' : 'ok', ($n > 0 ? $n . ' personne(s) écartée(s) de plus' : 'Personne de plus n\'est écarté') . $sur . '. ' . $detail],
             $e['complet'] ? (int) $e['restant'] : null,
         ];
     }

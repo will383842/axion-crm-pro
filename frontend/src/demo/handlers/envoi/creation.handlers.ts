@@ -149,11 +149,18 @@ function trouverCible(cible: Cible): CibleProposee | undefined {
   return toutesLesCibles(entreprise).find((c) => c.type === cible.type && c.reference === cible.reference);
 }
 
-/** Comme le serveur (`ExclusionsLibres`) : un élément illisible bloque, il n'est jamais ignoré. */
+/** Comme le serveur (`ExclusionsLibres`), en plus simple : un élément illisible bloque, il n'est jamais ignoré. */
 const EXCLUSIONS_ILLISIBLES = 'Un élément de « Exclure aussi » est illisible : écrivez des noms d’organisation (2 caractères au moins) ou des domaines comme exemple.fr, séparés par une virgule, jamais une adresse e-mail (100 éléments au plus).';
+const MOTS_SOCIETE = /^(sas?|sasu|sarl|eurl|groupe|france)$/;
+/** Une étoile ailleurs qu'en tête, ou un domaine mêlé à d'autres mots (sauf un nom de société, « Essai.com SAS »). */
+function domaineMalEcrit(e: string): boolean {
+  const mots = normaliser(e).trim().replace(/^\*\./, '').split(/\s+/);
+  const domaines = mots.filter((m) => /[a-z0-9-]\.[a-z]{2,}/.test(m)).length;
+  return mots.some((m) => m.includes('*')) || (mots.length > 1 && domaines > 0 && (domaines > 1 || mots.filter((m) => MOTS_SOCIETE.test(m)).length !== mots.length - 1));
+}
 function exclusionsIllisibles(cible: Cible | undefined): boolean {
   const liste = cible?.exclusions_libres ?? [];
-  return liste.length > 100 || liste.some((e) => e.includes('@') || normaliser(e).replace(/[^a-z0-9]/g, '').length < 2);
+  return liste.length > 100 || liste.some((e) => e.includes('@') || domaineMalEcrit(e) || normaliser(e).replace(/[^a-z0-9]/g, '').length < 2);
 }
 
 /** Comme le serveur (`DateDepart`) : le motif d'une date de départ passée, à l'heure de Paris. */
@@ -164,21 +171,18 @@ function departPasse(c: ContenuEtape): string | null {
   return `La date de départ est passée (${dit({ day: '2-digit', month: '2-digit', year: 'numeric' })} à ${dit({ hour: '2-digit', minute: '2-digit' })}, heure de Paris) : choisissez une nouvelle date, ou « Dès la validation ».`;
 }
 
-/** Combien d'adresses retirent des exclusions saisies à la main (domaine, organisation). */
-function retraitsSaisis(jetons: readonly string[] | undefined, joignables: number): number {
-  const total = (jetons ?? [])
-    .flatMap((j) => j.split(/[,;\n]/))
-    .map((j) => j.trim())
-    .filter((j) => j !== '')
-    .reduce((n, j) => n + (/^[^\s@]+\.[a-z]{2,}$/i.test(j) ? 6 : 4), 0);
-  return Math.min(total, joignables);
+/** Combien de personnes retire chaque exclusion saisie à la main : 6 par domaine, 4 par organisation, aucune pour « introuvable ». */
+function retraitsSaisis(jetons: readonly string[] | undefined, joignables: number): { element: string; ecartees: number }[] {
+  return (jetons ?? []).map((j) => j.trim()).filter((j) => j !== '')
+    .map((element) => ({ element, ecartees: normaliser(element) === 'introuvable' ? 0 : Math.min(joignables, /^\S+\.[a-z]{2,}\.?$/i.test(element) ? 6 : 4) }));
 }
 
-function estimer(cible: Cible): { total: number; exclus: number; restant: number; exclusions: Record<string, number>; exclusions_evaluees: boolean; complet: boolean } {
+function estimer(cible: Cible): { total: number; exclus: number; restant: number; exclusions: Record<string, number>; exclusions_evaluees: boolean; complet: boolean; exclusions_par_element?: { element: string; ecartees: number }[] } {
   const trouvee = trouverCible(cible);
   const joignables = trouvee?.joignables ?? 0;
   const r = retraitsDOffice(joignables);
-  const saisies = retraitsSaisis(cible.exclusions_libres, joignables);
+  const parElement = retraitsSaisis(cible.exclusions_libres, joignables);
+  const saisies = Math.min(joignables, parElement.reduce((n, x) => n + x.ecartees, 0));
   const exclus = r.opposition + r.clients + r.adresses_partagees + saisies;
   return {
     total: (trouvee?.total ?? 0),
@@ -187,6 +191,7 @@ function estimer(cible: Cible): { total: number; exclus: number; restant: number
     exclusions: { opposition: r.opposition, clients: r.clients, adresses_partagees: r.adresses_partagees, saisies },
     exclusions_evaluees: true,
     complet: true,
+    ...(parElement.length > 0 ? { exclusions_par_element: parElement } : {}),
   };
 }
 
@@ -372,7 +377,7 @@ function analyserLesChamps(cible: Cible, sequence: readonly EtapeSequence[], rep
 function controlesDuBrouillon(b: BrouillonDemo): { controles: Controle[]; bloquants: number } {
   const c = b.contenu;
   const cible = c.cible;
-  const estimation = cible ? estimer(cible) : { restant: 0, exclusions: { opposition: 0, clients: 0 } as Record<string, number> };
+  const estimation: Pick<ReturnType<typeof estimer>, 'restant' | 'exclusions' | 'exclusions_par_element'> = cible ? estimer(cible) : { restant: 0, exclusions: { opposition: 0, clients: 0 } };
   const sequence = c.sequence ?? [];
   const boites = (c.boites ?? []).map((id) => demoDb.boites.trouver(id)).filter((x): x is NonNullable<typeof x> => x !== undefined);
   const controles: Controle[] = [];
@@ -428,8 +433,10 @@ function controlesDuBrouillon(b: BrouillonDemo): { controles: Controle[]; bloqua
   }
   const passee = departPasse(c);
   if (passee !== null) controles.push({ code: 'depart_passe', libelle: 'Date de départ', etat: 'bloquant', detail: passee });
-  if ((cible?.exclusions_libres ?? []).length > 0) {
-    controles.push({ code: 'exclusions_saisies', libelle: 'Vos exclusions (« Exclure aussi »)', etat: 'ok', detail: `${estimation.exclusions['saisies'] ?? 0} personne(s) écartée(s) de plus.` });
+  const parElement = estimation.exclusions_par_element ?? [];
+  if (parElement.length > 0) {
+    const detail = parElement.map((x) => (x.ecartees > 0 ? `« ${x.element} » : ${x.ecartees}.` : `« ${x.element} » n’écarte personne : vérifiez son écriture.`)).join(' ');
+    controles.push({ code: 'exclusions_saisies', libelle: 'Vos exclusions (« Exclure aussi »)', etat: parElement.some((x) => x.ecartees === 0) ? 'attention' : 'ok', detail: `${estimation.exclusions['saisies'] ?? 0} personne(s) écartée(s) de plus. ${detail}` });
   }
   return { controles, bloquants: controles.filter((x) => x.etat === 'bloquant').length };
 }
@@ -524,6 +531,8 @@ export const handlers: HttpHandler[] = [
     const b = lireBrouillon(String(params['id']));
     if (!b) return erreur(404, 'non_trouve', 'Ce brouillon n’existe pas.');
     const etape = Number(params['etape']);
+    // Comme le serveur : figée pendant la validation, sauf si sa date de départ est passée (elle redevient alors un brouillon).
+    if (b.statut === 'programmee' || (b.statut === 'a_valider' && departPasse(b.contenu) === null)) return erreur(409, 'campagne_figee', 'Seul un brouillon se modifie : cette campagne est en cours de validation.');
     const refus = refusVersion(request, b);
     if (refus) return refus;
     const corps = await lire<ContenuEtape>(request);
@@ -548,7 +557,7 @@ export const handlers: HttpHandler[] = [
     if (passee !== null) return erreur(422, 'depart_passe', `${passee} Rien n’a été enregistré.`);
     const nom = corps.nom !== undefined && corps.nom.trim() !== '' ? corps.nom.trim() : b.nom;
     const faites = [...new Set([...b.etapes_faites, etape])].sort();
-    const maj = zone().brouillons.modifier(b.id, { nom, contenu, version: (b.version ?? 1) + 1, etape_courante: etape, etapes_faites: faites, mis_a_jour_le: MAINTENANT_ISO });
+    const maj = zone().brouillons.modifier(b.id, { nom, contenu, statut: 'brouillon', version: (b.version ?? 1) + (b.statut === 'a_valider' ? 2 : 1), etape_courante: etape, etapes_faites: faites, mis_a_jour_le: MAINTENANT_ISO });
     return HttpResponse.json(maj);
   }),
 
@@ -593,6 +602,7 @@ export const handlers: HttpHandler[] = [
     const refus = refusVersion(request, b, false);
     if (refus) return refus;
     if (controlesDuBrouillon(b).bloquants > 0) return erreur(422, 'controles_bloquants', 'Corrigez d’abord les contrôles en rouge.');
+    zone().brouillons.modifier(b.id, { statut: 'a_valider' });
     return HttpResponse.json({ envoye_a: IDENTIFIANTS_DEMO.email, expire_le: decalage({ minutes: 10 }) });
   }),
 
@@ -626,13 +636,16 @@ export const handlers: HttpHandler[] = [
       etapes: Math.min(4, Math.max(1, sequence.length)),
     });
     ajouterSequenceDeCampagne({ id: idCampagne, nom: b.nom, total: estimation.restant, etapes: sequence.length });
-    zone().brouillons.modifier(b.id, { campagne_id: idCampagne, annulable_jusqua: annulable, etape_courante: 5, mis_a_jour_le: MAINTENANT_ISO });
+    zone().brouillons.modifier(b.id, { statut: 'programmee', campagne_id: idCampagne, annulable_jusqua: annulable, etape_courante: 5, mis_a_jour_le: MAINTENANT_ISO });
     return HttpResponse.json({ campagne, annulable_jusqua: annulable });
   }),
 
   http.post(api('/envoi/campagnes/:id/annuler-validation'), async ({ params }) => {
     await delai();
     const id = String(params['id']);
+    // Code demandé, pas encore validé : retour au brouillon (sur le serveur, le brouillon et la campagne ont le même identifiant).
+    const attente = zone().brouillons.trouver(id);
+    if (attente?.statut === 'a_valider') return HttpResponse.json(zone().brouillons.modifier(id, { statut: 'brouillon', version: (attente.version ?? 1) + 1 }));
     const campagne = demoDb.campagnes.trouver(id);
     const b = zone().brouillons.filtrer((x) => x.campagne_id === id)[0];
     if (!campagne || !b) return erreur(404, 'non_trouve', 'Cette campagne n’existe pas.');
@@ -640,7 +653,7 @@ export const handlers: HttpHandler[] = [
       return erreur(409, 'trop_tard', 'La campagne est déjà partie : elle ne peut plus être annulée d’un clic. Mettez-la en pause depuis son suivi.');
     }
     demoDb.campagnes.modifier(id, { statut: 'brouillon', prochain_envoi_le: null });
-    const maj = zone().brouillons.modifier(b.id, { campagne_id: null, annulable_jusqua: null, etape_courante: 5, mis_a_jour_le: MAINTENANT_ISO });
+    const maj = zone().brouillons.modifier(b.id, { statut: 'brouillon', campagne_id: null, annulable_jusqua: null, etape_courante: 5, mis_a_jour_le: MAINTENANT_ISO });
     return HttpResponse.json(maj);
   }),
 

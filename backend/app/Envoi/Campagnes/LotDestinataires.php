@@ -11,10 +11,12 @@ final class LotDestinataires
     /**
      * @param  list<Destinataire>  $destinataires
      * @param  array<string, int>  $compteurs
+     * @param  list<int>  $effetsExclusions  personnes écartées par chaque élément de « Exclure aussi », dans l'ordre saisi (une personne peut l'être par plusieurs)
      */
     public function __construct(
         public readonly array $destinataires,
         public readonly array $compteurs,
         public readonly ?int $curseurSuivant,   // null = fin de la cible
+        public readonly array $effetsExclusions = [],
     ) {}
 }

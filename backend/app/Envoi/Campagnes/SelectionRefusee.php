@@ -42,9 +42,9 @@ final class SelectionRefusee extends \RuntimeException
         return new self('filtre_origine_inactif', false, 'Le filtre par réseau d\'origine est inactif dans cet espace : rien n\'est sélectionné.');
     }
 
-    public static function exclusionsIllisibles(): self
+    public static function exclusionsIllisibles(string $message = ExclusionsLibres::MESSAGE): self
     {
-        return new self('exclusions_illisibles', false, ExclusionsLibres::MESSAGE);
+        return new self('exclusions_illisibles', false, $message);
     }
 
     public static function lectureOrigineImpossible(\Throwable $prev): self

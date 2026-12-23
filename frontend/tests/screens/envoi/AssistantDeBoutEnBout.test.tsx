@@ -18,8 +18,10 @@ import { renderScreen } from '../../helpers/renderScreen';
 const CHEMIN = '/envoi/campagnes/nouvelle';
 const JEU = JSON.parse(readFileSync(path.resolve(__dirname, '../../../../backend/tests/fixtures/envoi/assistant-ecran.json'), 'utf8')) as {
   capacites: Record<string, boolean>;
-  etapes: Array<{ etape: number; corps: ContenuEtape }>;
+  etapes: Array<{ etape: number; corps: ContenuEtape & { nom_campagne?: string } }>;
 };
+/** Corps réellement envoyés : `nom_campagne` du fichier redevient `nom` (voir son `lisez_moi`). */
+const ETAPES = JEU.etapes.map(({ etape, corps: { nom_campagne, ...corps } }) => ({ etape, corps: nom_campagne === undefined ? corps : { ...corps, nom: nom_campagne } }));
 const [M1, M2] = ['0a670dc9-9b95-48c3-935b-86c44317e248', '7c1f3a52-0d0e-4a0b-9a53-2f1f6f0c9b11'] as const;
 
 const MESSAGES = [M1, M2].map((id, i) => ({
@@ -98,7 +100,7 @@ describe('assistant de bout en bout', () => {
 
     // L'enregistrement automatique peut couper une étape en deux : seul compte le dernier corps de chaque passage.
     const passages = envois.filter((e, i) => envois[i + 1]?.etape !== e.etape).map(({ etape, corps }) => ({ etape, corps }));
-    expect(passages).toEqual(JEU.etapes);
+    expect(passages).toEqual(ETAPES);
     expect(envois.map((e) => Number(e.version))).toEqual(envois.map((_e, i) => i + 1));
     const id = serveur().id;
     unmount();

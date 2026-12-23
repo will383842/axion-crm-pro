@@ -66,6 +66,8 @@ export function Assistant({
   const [brouillonId, setBrouillonId] = useState<string | null>(brouillonInitial?.id ?? null);
   const [erreurSuite, setErreurSuite] = useState<string | null>(null);
   const [campagneId, setCampagneId] = useState<string | null>(brouillonInitial?.campagne_id ?? null);
+  // Un code a été demandé : la campagne est figée jusqu'à la validation ou au retour au brouillon.
+  const [aValider, setAValider] = useState(brouillonInitial?.statut === 'a_valider');
 
   // Modifié ailleurs (409) : plus aucun enregistrement ne part, l'écran le dit et ne laisse plus rien saisir jusqu'au rechargement.
   const [modifieAilleurs, setModifieAilleurs] = useState(false);
@@ -186,6 +188,7 @@ export function Assistant({
       // La cible vient d'être enregistrée : le serveur peut maintenant évaluer les exclusions.
       if (numero === 1) void client.invalidateQueries({ queryKey: ['envoi', 'estimation'] });
       setEnregistreA(heureDeParis(b.mis_a_jour_le));
+      setAValider(b.statut === 'a_valider');
       setVersion((v) => v + 1);
     },
     [assurerBrouillon, enFile, client, siModifieAilleurs],
@@ -208,6 +211,7 @@ export function Assistant({
         return;
       }
       versionRef.current = b.version ?? versionRef.current;
+      setAValider(b.statut === 'a_valider');
     }).catch(() => {
       // Version non relue : le prochain enregistrement sera refusé et le dira.
     });
@@ -386,6 +390,7 @@ export function Assistant({
                 saisie={saisie}
                 restant={restant ?? 0}
                 campagneDejaValidee={campagneId}
+                aValider={aValider}
                 retour={() => { changerEtape(4); }}
                 onChangement={() => { setCampagneId(null); setVersion((v) => v + 1); relire(); }}
                 demander={() => demander(brouillonId)}

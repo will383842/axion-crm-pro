@@ -54,6 +54,10 @@ test('chaque étape envoyée par l’écran est acceptée, puis relue telle quel
     expect($this->getJson('/api/v1/envoi/creation/contexte')->assertOk()->json('capacites'))->toBe($jeu['capacites']);
     $attendu = [];
     foreach ($jeu['etapes'] as ['etape' => $etape, 'corps' => $corps]) {
+        if (isset($corps['nom_campagne'])) {   // clé renommée dans le fichier seulement (voir son `lisez_moi`)
+            $corps['nom'] = $corps['nom_campagne'];
+            unset($corps['nom_campagne']);
+        }
         aesEtape($etape, $corps)->assertOk();
         $attendu = array_filter([...$attendu, ...$corps], static fn ($v): bool => $v !== null);
         $lu = aesContenu();

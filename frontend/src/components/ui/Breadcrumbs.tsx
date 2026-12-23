@@ -61,7 +61,7 @@ export function Breadcrumbs({
               </span>
             )}
             {!last ? (
-              <span aria-hidden className={inverse ? 'text-white/30' : 'text-slate-300 dark:text-slate-600'}>
+              <span aria-hidden className={inverse ? 'text-white/30' : 'text-slate-500 dark:text-slate-600'}>
                 /
               </span>
             ) : null}

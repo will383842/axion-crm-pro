@@ -7,6 +7,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { PageHeader } from '@/components/ui';
 import { Chargement, Erreur, Vide } from '@/features/origines/Etats';
+import { useConsoleFeaturesQuery } from '@/features/crm-console/useConsoleFeatures';
+import { useMesPermissions } from '@/lib/permissions';
 import { BoutonArret } from './BoutonArret';
 import { CarteProspect } from './CarteProspect';
 import { lireFile, poserArret, poserGeste, refusDe, statutHttp, type FileDuJour, type Geste } from './api';
@@ -17,7 +19,11 @@ export function FileLinkedinPage() {
   const qc = useQueryClient();
   const [retires, setRetires] = useState<ReadonlySet<string>>(new Set());
   const [bandeau, setBandeau] = useState<string | null>(null);
-  const file = useQuery({ queryKey: CLE_FILE, queryFn: lireFile, retry: false });
+  // R1 — refus ou module éteint déjà connus : même message, sans appel qui échouerait.
+  const { enAttente, refuse } = useMesPermissions();
+  const features = useConsoleFeaturesQuery();
+  const refusConnu = refuse('gererEspace') ? 403 : features.data?.lectures?.linkedin === false ? 404 : null;
+  const file = useQuery({ queryKey: CLE_FILE, queryFn: lireFile, retry: false, enabled: refusConnu === null && !enAttente && !features.isPending });
 
   const geste = useMutation({
     mutationFn: (v: { id: string; geste: Geste; cle: string }) => poserGeste(v.id, v.geste, v.cle),
@@ -41,9 +47,9 @@ export function FileLinkedinPage() {
     onError: () => toast.error('Arrêt ou reprise non enregistré.'),
   });
 
-  if (file.isPending) return <Chargement texte="Chargement de la file…" />;
-  if (file.isError) {
-    const s = statutHttp(file.error);
+  if (enAttente) return <Chargement texte="Chargement de la file…" />;
+  if (refusConnu !== null || file.isError) {
+    const s = refusConnu ?? statutHttp(file.error);
     if (s === 404 || s === 403) {
       return (
         <div className="space-y-4">
@@ -64,6 +70,7 @@ export function FileLinkedinPage() {
       </div>
     );
   }
+  if (file.isPending) return <Chargement texte="Chargement de la file…" />;
   const d: FileDuJour = file.data;
   const cartes = d.prospects.filter((p) => !retires.has(p.id));
   const arretActif = d.arret || bandeau !== null;

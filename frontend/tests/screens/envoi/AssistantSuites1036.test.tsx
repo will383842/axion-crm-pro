@@ -100,6 +100,20 @@ describe('l’écran ne promet que ce que le serveur fait', () => {
     expect(await screen.findByText(/Vos exclusions ne retirent personne de plus/, {}, { timeout: 3000 })).toBeVisible();
   });
 
+  it('effet dit élément par élément : celui qui n’écarte personne est signalé, même si un autre agit', async () => {
+    const { user } = await ouvrir();
+    await user.type(await screen.findByLabelText('Exclure aussi (facultatif)'), '*.fictive.example, introuvable');
+    const effets = await screen.findByRole('list', { name: 'Effet de vos exclusions' }, { timeout: 3000 });
+    await waitFor(() => { expect(effets).toHaveTextContent('« introuvable » n’écarte personne : vérifiez son écriture.'); }, { timeout: 3000 });
+    expect(effets).toHaveTextContent('« *.fictive.example » écarte 6 personnes.');
+  });
+
+  it.each(['exemple.example autre.example', 'exemple.example (siège)', 'ex*mple.example'])('« %s » : refusé en clair, jamais accepté sans effet', async (saisi) => {
+    const { user } = await ouvrir();
+    await user.type(await screen.findByLabelText('Exclure aussi (facultatif)'), saisi);
+    expect(await screen.findByText(/Un élément de « Exclure aussi » est illisible/, {}, { timeout: 3000 })).toBeVisible();
+  });
+
   it('estimation refusée : le motif du serveur, pas un chargement sans fin', async () => {
     const { user } = await ouvrir(LIEN, [http.post('*/envoi/brouillons/*/cible/estimation', () => HttpResponse.json({ error: 'exclusions_illisibles', message: 'Exclusion fictive illisible.' }, { status: 422 }))]);
     await user.type(await screen.findByLabelText('Nom de la campagne'), 'x');
@@ -128,12 +142,67 @@ describe('date de départ passée', () => {
     await waitFor(() => { expect(brouillons().trouver('bro-vieux')!.contenu.debut_le).toBe('2027-01-13T08:15:00.000Z'); });
   });
 
+  it('campagne « à valider » rouverte après la date : « Retour », nouvelle date, puis un nouveau code se demande', async () => {
+    let demandes = 0;
+    brouillons().ajouter({
+      id: 'bro-attente', nom: 'Attente', version: 6, statut: 'a_valider', etape_courante: 4, etapes_faites: [1, 2, 3], mis_a_jour_le: '2027-01-11T10:00:00.000Z', campagne_id: null, annulable_jusqua: null,
+      contenu: { cible, sequence: [{ etape: 1, message_id: 'msg-1', delai_jours: 0 }], depart_immediat: false, debut_le: '2027-01-12T08:15:00.000Z' },
+    });
+    const { user } = await ouvrir(`${CHEMIN}?brouillon=bro-attente`, [
+      // Comme le serveur : l'étape corrigée rend la campagne au brouillon, la version avance de deux.
+      http.put('*/envoi/brouillons/bro-attente/etapes/3', async ({ request }) => {
+        const b = brouillons().trouver('bro-attente')!;
+        if (request.headers.get('If-Match') !== String(b.version)) return HttpResponse.json({ error: 'conflit_version', message: 'périmée' }, { status: 409 });
+        const corps = (await request.json()) as Brouillon['contenu'];
+        return HttpResponse.json(brouillons().modifier(b.id, { version: b.version! + 2, statut: 'brouillon', campagne_id: null, contenu: { ...b.contenu, ...corps } }));
+      }),
+      http.get('*/envoi/brouillons/*/controles', () => {
+        const passee = brouillons().trouver('bro-attente')!.contenu.debut_le === '2027-01-12T08:15:00.000Z';
+        return HttpResponse.json({ controles: passee ? [{ code: 'depart_passe', libelle: 'Date de départ', etat: 'bloquant', detail: 'La date de départ est passée.' }] : [], bloquants: passee ? 1 : 0 });
+      }),
+      http.post('*/envoi/brouillons/*/validation/code', ({ request }) => {
+        demandes += 1;
+        return request.headers.get('If-Match') === String(brouillons().trouver('bro-attente')!.version)
+          ? HttpResponse.json({ envoye_a: 'c***@exemple.example', expire_le: '2027-01-12T09:00:00.000Z' })
+          : HttpResponse.json({ error: 'conflit_version', message: 'périmée' }, { status: 409 });
+      }),
+    ]);
+    expect(await screen.findByText('La date de départ est passée.')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Retour' }));
+    fireEvent.change(await screen.findByLabelText('Jour'), { target: { value: '2027-01-14' } });
+    await user.click(await screen.findByRole('button', { name: /Continuer : vérification/ }));
+    const lancement = await screen.findByRole('button', { name: /Continuer : lancement/ });
+    await waitFor(() => { expect(lancement).toBeEnabled(); });
+    await user.click(lancement);
+    await user.click(await screen.findByRole('button', { name: 'Envoyer le code par e-mail' }));
+    expect(await screen.findByLabelText('Code reçu par e-mail')).toBeVisible();
+    expect(demandes).toBe(1);
+    expect(screen.queryByText(/Modifié ailleurs/)).not.toBeInTheDocument();
+  });
+
+  it('campagne « à valider » rouverte avant la date : l’écran ne la dit pas programmée et propose de la modifier', async () => {
+    brouillons().ajouter({
+      id: 'bro-attente', nom: 'Attente', version: 6, statut: 'a_valider', etape_courante: 4, etapes_faites: [1, 2, 3], mis_a_jour_le: '2027-01-11T10:00:00.000Z', campagne_id: null, annulable_jusqua: null,
+      contenu: { cible, sequence: [{ etape: 1, message_id: 'msg-1', delai_jours: 0 }], depart_immediat: false, debut_le: '2027-01-20T08:15:00.000Z' },
+    });
+    const { user } = await ouvrir(`${CHEMIN}?brouillon=bro-attente`, [http.get('*/envoi/brouillons/*/controles', () => HttpResponse.json({ controles: [], bloquants: 0 }))]);
+    const lancement = await screen.findByRole('button', { name: /Continuer : lancement/ });
+    await waitFor(() => { expect(lancement).toBeEnabled(); });
+    await user.click(lancement);
+    expect(await screen.findByRole('button', { name: 'Envoyer le code par e-mail' })).toBeVisible();
+    expect(screen.queryByText('Campagne programmée')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Modifier la campagne/ }));
+    expect(await screen.findByText(/la campagne est remise en brouillon/)).toBeVisible();
+    expect(brouillons().trouver('bro-attente')).toMatchObject({ statut: 'brouillon', version: 7 });
+    await waitFor(() => { expect(screen.queryByRole('button', { name: /Modifier la campagne/ })).not.toBeInTheDocument(); });
+  });
+
   it('date passée au moment de valider : le brouillon est relu, une nouvelle date s’enregistre sans faux « modifié ailleurs »', async () => {
     const { user } = await ouvrir(LIEN, [
       http.get('*/envoi/brouillons/*/controles', () => HttpResponse.json({ controles: [], bloquants: 0 })),
       http.post('*/envoi/brouillons/:id/valider', ({ params }) => {
         const b = brouillons().trouver(String(params['id']))!;
-        brouillons().modifier(b.id, { version: b.version! + 1 }); // rendu au brouillon par le serveur
+        brouillons().modifier(b.id, { version: b.version! + 1, statut: 'brouillon' }); // rendu au brouillon par le serveur
         return HttpResponse.json({ error: 'depart_passe', message: 'La date de départ est passée : choisissez une nouvelle date.' }, { status: 422 });
       }),
     ]);
@@ -151,6 +220,7 @@ describe('date de départ passée', () => {
     await user.type(await screen.findByLabelText('Code reçu par e-mail'), '123456');
     await user.click(screen.getByRole('button', { name: 'Valider et programmer' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('La date de départ est passée');
+    expect(screen.getByRole('button', { name: 'Envoyer le code par e-mail' })).toBeVisible(); // l'ancien code ne sert plus
     await user.click(screen.getByRole('button', { name: /Quand/ }));
     fireEvent.change(await screen.findByLabelText('Jour'), { target: { value: '2027-01-14' } });
     await continuer(/Continuer : vérification/);

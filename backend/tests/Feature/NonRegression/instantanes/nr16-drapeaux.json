@@ -73,6 +73,7 @@
     "CRM_PERSON_KEY_SECRET": "''",
     "CRM_PROVENANCE_TIERS_ENABLED": "false",
     "CRM_PURGE_ENABLED": "false",
+    "CRM_RECHERCHE_SITE_ACTIVE": "false",
     "CRM_SCRAPE_FUNNEL_ENABLED": "false",
     "CRM_SCRAPE_VALIDATE_MX": "true",
     "CRM_SEGMENTS_OUVERTS": "''",

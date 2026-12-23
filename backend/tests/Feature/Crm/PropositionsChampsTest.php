@@ -40,7 +40,7 @@ use Tests\TestCase;
 uses(TestCase::class, RefreshDatabase::class);
 
 beforeEach(function () {
-    config(['crm.console_v2' => true]);
+    config(['crm.console_v2' => true, 'crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('cle-fictive-', 4)]);
     Cache::flush();
     $this->audits = [];
     $audits = &$this->audits;

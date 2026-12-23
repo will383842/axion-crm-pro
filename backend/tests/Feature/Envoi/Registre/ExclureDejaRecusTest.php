@@ -4,9 +4,11 @@ use App\Crm\Emails\Dns\ResolveurDns;
 use App\Envoi\Campagnes\CompteursCampagne;
 use App\Envoi\Campagnes\ConstructionSequence;
 use App\Envoi\Campagnes\DepotCampagnes;
+use App\Envoi\Campagnes\GestesCampagne;
 use App\Envoi\Campagnes\MaterialisationCampagne;
 use App\Envoi\Campagnes\MaterialisationRefusee;
 use App\Envoi\Campagnes\SelectionDestinataires;
+use App\Envoi\Creation\AssistantCreation;
 use App\Envoi\Creation\ServiceMessagesTypes;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\EnvoiRefuse;
@@ -197,18 +199,14 @@ test('registre illisible : refus réessayable « registre_indisponible », aucun
         ->and(DB::table('contacts')->where('workspace_id', $p['ws'])->count())->toBe(4);
 });
 
-test('garder_messages = false avec l\'option cochée : saisie vide, donc aucune exclusion (pas de message à comparer) ; cochée ou non, la copie ne porte pas la clé', function () {
-    $espace = Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'edr-' . Str::random(8), 'name' => 'Espace Edr', 'settings' => ['produits' => ['envoi' => 'actif']]]);
-    $u = User::create(['id' => (string) Str::uuid(), 'email' => 'owner-' . Str::random(6) . '@exemple.test', 'name' => 'Compte Test',
-        'password_hash' => password_hash('MotDePasseDeTest2026!', PASSWORD_BCRYPT, ['cost' => 4]), 'current_workspace_id' => $espace->id, 'first_login_completed_at' => now()]);
-    setPermissionsTeamId($espace->id);
-    $u->assignRole('owner');
+test('dupliquer SANS garder les messages : le choix de la case est quand même gardé (décochée = false écrit ; cochée = clé absente, donc exclusion)', function () {
+    [$u, $ws] = edrProprietaire();
     $source = (string) Str::uuid();
-    DB::table('envoi_campagnes')->insert(['id' => $source, 'workspace_id' => $espace->id, 'nom' => 'Source', 'cible' => json_encode(['type' => 'liste', 'reference' => 'l', 'libelle' => 'L']),
+    DB::table('envoi_campagnes')->insert(['id' => $source, 'workspace_id' => $ws, 'nom' => 'Source', 'cible' => json_encode(['type' => 'liste', 'reference' => 'l', 'libelle' => 'L']),
         'boites' => '{' . Str::uuid() . '}', 'nb_etapes' => 2, 'saisie' => json_encode(['objet' => 'Bonjour']), 'cree_par' => 'responsable']);
-    foreach ([true, false] as $i => $exclure) {
+    foreach ([[true, []], [false, ['exclure_deja_recus' => false]]] as $i => [$exclure, $attendu]) {
         $copie = $this->actingAs($u)->postJson("/api/v1/envoi/campagnes/{$source}/dupliquer", ['nom' => 'M' . $i, 'garder_messages' => false, 'exclure_deja_recus' => $exclure])->assertCreated()->json('id');
-        expect(json_decode((string) DB::table('envoi_campagnes')->where('id', $copie)->value('saisie'), true))->toBe([]);
+        expect(json_decode((string) DB::table('envoi_campagnes')->where('id', $copie)->value('saisie'), true))->toBe($attendu);
     }
 });
 
@@ -291,14 +289,16 @@ test('clé d\'empreinte absente : refus clair et réessayable, rien n\'est inscr
         $refus = $e;
     }
     expect($refus)->not->toBeNull()->and($refus->motif)->toBe('registre_indisponible')->and($refus->reessayable)->toBeTrue()
-        ->and($refus->getMessage())->toContain('ENVOI_CLE_EMPREINTE_PERSONNES')
+        ->and($refus->getMessage())->toContain('ENVOI_CLE_EMPREINTE_PERSONNES')->toContain('clé secrète')->toContain('repartira seule')
+        ->and($refus->getMessage())->not->toContain('Lecture du registre')->not->toContain('Configuration invalide')
         ->and(DB::table('envoi_inscriptions')->where('workspace_id', $p['ws'])->count())->toBe(0);
 });
 
-/** @return array{0: User, 1: string} un propriétaire et son espace */
-function edrProprietaire(): array
+/** @return array{0: User, 1: string} un propriétaire et son espace (un espace neuf si $ws est nul) */
+function edrProprietaire(?string $ws = null): array
 {
-    $espace = Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'edr-' . Str::random(8), 'name' => 'Espace Edr', 'settings' => ['produits' => ['envoi' => 'actif']]]);
+    $espace = $ws !== null ? Workspace::findOrFail($ws)
+        : Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'edr-' . Str::random(8), 'name' => 'Espace Edr', 'settings' => ['produits' => ['envoi' => 'actif']]]);
     $u = User::create(['id' => (string) Str::uuid(), 'email' => 'owner-' . Str::random(6) . '@exemple.test', 'name' => 'Compte Test',
         'password_hash' => password_hash('MotDePasseDeTest2026!', PASSWORD_BCRYPT, ['cost' => 4]), 'current_workspace_id' => $espace->id, 'first_login_completed_at' => now()]);
     setPermissionsTeamId($espace->id);
@@ -339,4 +339,91 @@ test('écran de la campagne : le suivi rend le nombre de personnes écartées ca
     $b = $banc->campagneSurMemeCible($a);
     expect(app(CompteursCampagne::class)->pour($banc->ws, $b)['preparation']['deja_recu'])->toBe(2)
         ->and(app(CompteursCampagne::class)->pour($banc->ws, $a)['preparation'])->not->toHaveKey('deja_recu');
+});
+
+/** Campagne brouillon rendue « programmee » puis préparée, comme le banc. @return array<string, int> les compteurs de préparation */
+function edrPreparer(BancCampagne $banc, string $id): array
+{
+    $depot = app(DepotCampagnes::class);
+    $depot->transitionner($banc->ws, $id, 'a_valider', (int) DB::table('envoi_campagnes')->where('id', $id)->value('version'), 'banc', 'banc', 'cle-edr-' . Str::random(12));
+    DB::table('envoi_campagnes')->where('id', $id)->update(['statut' => 'programmee', 'version' => DB::raw('version + 1')]);
+    DB::table('envoi_campagnes_journal')->insert(['workspace_id' => $banc->ws, 'campagne_id' => $id, 'transition' => 'a_valider>programmee', 'auteur' => 'banc', 'motif' => 'banc',
+        'cle_idempotence' => 'cle-j-' . Str::random(12), 'cree_le' => DB::raw("now() - interval '10 minutes'")]);
+    MaterialisationCampagne::$niveauTolere = DB::transactionLevel();
+    try {
+        app(MaterialisationCampagne::class)->materialiser($banc->ws, $id, BancCampagne::jour('07:00'));
+    } finally {
+        MaterialisationCampagne::$niveauTolere = 0;
+    }
+
+    return edrCompteurs($id);
+}
+
+/** @param  array{garder_messages?: bool, exclure_deja_recus?: bool}  $options */
+function edrCopier(BancCampagne $banc, string $source, array $options): string
+{
+    return (string) app(GestesCampagne::class)->dupliquer($banc->ws, $source, $options + ['nom' => 'Copie', 'garder_cible' => true, 'garder_messages' => true], 'banc', null)->id;
+}
+
+/** Les étapes 1 (cible et case) et 2 (messages) de l'assistant, avec les messages et la cible de $modele. @param  array<string, mixed>  $case */
+function edrAssistant(BancCampagne $banc, string $id, string $modele, array $case = []): void
+{
+    $m = DB::table('envoi_campagnes')->where('id', $modele)->first();
+    $assistant = app(AssistantCreation::class);
+    $version = (int) DB::table('envoi_campagnes')->where('id', $id)->value('version');
+    [, $version] = $assistant->enregistrerEtape($banc->ws, $id, 1, $version, ['cible' => json_decode((string) $m->cible, true)] + $case);
+    $assistant->enregistrerEtape($banc->ws, $id, 2, $version, ['sequence' => json_decode((string) $m->saisie, true)['contenu']['sequence']]);
+}
+
+test('relecture 1 : A partie, copie B décochée, copie C de B COCHÉE : C exclut les 2 personnes', function () {
+    [$banc, $a] = edrCampagneJouee();
+    $b = edrCopier($banc, $a, ['exclure_deja_recus' => false]);
+    $c = edrCopier($banc, $b, ['exclure_deja_recus' => true]);
+    $compteurs = edrPreparer($banc, $c);
+    expect($compteurs['deja_recu'] ?? 0)->toBe(2)->and($compteurs['inscrits'])->toBe(0);
+});
+
+test('relecture 2 : copie décochée SANS les messages, puis le même message remis par l\'assistant : les 2 personnes sont inscrites', function () {
+    [$banc, $a] = edrCampagneJouee();
+    // Case laissée cochée : tout le monde est écarté (rien n'est inscrit, donc la suite repart du même état).
+    $c = edrCopier($banc, $a, ['garder_messages' => false, 'exclure_deja_recus' => true]);
+    edrAssistant($banc, $c, $a);
+    expect(edrPreparer($banc, $c)['deja_recu'] ?? 0)->toBe(2);
+
+    $b = edrCopier($banc, $a, ['garder_messages' => false, 'exclure_deja_recus' => false]);
+    edrAssistant($banc, $b, $a);
+    $compteurs = edrPreparer($banc, $b);
+    expect($compteurs)->not->toHaveKey('deja_recu')->and($compteurs['inscrits'])->toBe(2);
+});
+
+test('relecture 3 : campagne NEUVE, case décochée dans l\'assistant : les 2 personnes sont inscrites ; sans toucher à la case, elles sont écartées', function () {
+    [$banc, $a] = edrCampagneJouee();
+    $neuve = fn (): string => (string) app(AssistantCreation::class)->creer($banc->ws, 'banc', 'Neuve')['id'];
+    $defaut = $neuve();
+    edrAssistant($banc, $defaut, $a);
+    expect(edrPreparer($banc, $defaut)['deja_recu'] ?? 0)->toBe(2);
+
+    $decochee = $neuve();
+    edrAssistant($banc, $decochee, $a, ['exclure_deja_recus' => false]);
+    $compteurs = edrPreparer($banc, $decochee);
+    expect($compteurs)->not->toHaveKey('deja_recu')->and($compteurs['inscrits'])->toBe(2);
+});
+
+test('relecture 4 : l\'API de la campagne rend le compteur « Ont déjà reçu ce message »', function () {
+    [$banc, $a] = edrCampagneJouee();
+    $b = $banc->campagneSurMemeCible($a);
+    [$u] = edrProprietaire($banc->ws);
+    expect($this->actingAs($u)->getJson("/api/v1/envoi/campagnes/{$b}")->assertOk()->json('preparation.deja_recu'))->toBe(2);
+});
+
+test('case décochée : les personnes sont inscrites, mais GardeDepart arrête le même message au départ (aucun second envoi)', function () {
+    [$banc, $a] = edrCampagneJouee();
+    $b = edrCopier($banc, $a, ['exclure_deja_recus' => false]);
+    expect(edrPreparer($banc, $b)['inscrits'])->toBe(2);
+    $banc->lancer($b);
+    $banc->tic(BancCampagne::jour('11:00'));
+    $sequence = DB::table('envoi_campagnes')->where('id', $b)->value('sequence_id');
+    expect($banc->serveur->appels)->toBe(2)
+        ->and(DB::table('envoi_inscriptions')->where('sequence_id', $sequence)->pluck('motif_arret')->all())->toBe([Sequenceur::MOTIF_DEJA_RECU, Sequenceur::MOTIF_DEJA_RECU])
+        ->and(DB::table('contacts')->where('workspace_id', $banc->ws)->count())->toBe(2);
 });

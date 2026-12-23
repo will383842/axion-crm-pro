@@ -3,6 +3,7 @@
 namespace App\Envoi\Campagnes;
 
 use App\Envoi\Depot\DepotSocle;
+use App\Envoi\Registre\CleEmpreinteAbsente;
 use App\Envoi\Registre\DejaRecus;
 use App\Envoi\Registre\EmpreinteRegistre;
 use App\Envoi\Sequence\FenetreHoraire;
@@ -192,7 +193,7 @@ final class MaterialisationCampagne
         return new LotDestinataires($gardes, $compteurs, $lot->curseurSuivant);
     }
 
-    /** Option « exclure_deja_recus » : active tant que la saisie de la campagne ne dit pas `false` (posé par « dupliquer »). */
+    /** Option « exclure_deja_recus » : active tant que la saisie de la campagne ne dit pas `false` (posé par « dupliquer » ou par l'assistant). */
     private function exclureDejaRecus(\stdClass $c): bool
     {
         $saisie = json_decode((string) $c->saisie, true);
@@ -227,10 +228,11 @@ final class MaterialisationCampagne
 
                 return ['contacts' => $parContact, 'recus' => DejaRecus::parmi($ws, Sequenceur::empreinteMessage((string) $etape->sujet, (string) $etape->corps), array_values($parContact))];
             });
-        } catch (\Throwable $e) {
-            // Une erreur de base reste dans `getPrevious()` ; une configuration fautive (clé d'empreinte absente) se nomme dans le message.
-            $cause = $e instanceof QueryException ? '' : ' ' . $e->getMessage();
-            throw new MaterialisationRefusee('registre_indisponible', true, 'Lecture du registre des envois impossible : rien n\'est inscrit, réessayez.' . $cause, $e);
+        } catch (CleEmpreinteAbsente $e) {
+            throw new MaterialisationRefusee('registre_indisponible', true, 'La clé secrète qui permet de reconnaître les personnes déjà contactées manque ou est trop courte sur le serveur'
+                . ' (réglage ENVOI_CLE_EMPREINTE_PERSONNES). Personne n\'est inscrit. La campagne reste programmée et sa préparation repartira seule une fois la clé posée.', $e);
+        } catch (\Throwable $e) {   // la cause technique reste dans `getPrevious()`
+            throw new MaterialisationRefusee('registre_indisponible', true, 'Lecture du registre des envois impossible : rien n\'est inscrit, réessayez.', $e);
         }
         $gardes = array_values(array_filter($lot->destinataires, static fn (Destinataire $d): bool => ! isset($deja['recus'][$deja['contacts'][$d->contactId] ?? ''])));
         $n = count($lot->destinataires) - count($gardes);

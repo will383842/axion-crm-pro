@@ -16,6 +16,7 @@ import { Ban, CalendarClock, Copy, Pause, Play, Rocket, Square } from 'lucide-re
 import { Button, Modal } from '@/components/ui';
 import { cn } from '@/components/ui/cn';
 import { nouvelleCleIdempotence, texteRefus, useGestesCampagne, type Campagne, type PreparationCampagne } from '../api';
+import { CaseDejaRecus } from './CaseDejaRecus';
 import { ajouterJours, dateRelative, jourDe, parisVersIso, prochainLundi } from './libelles';
 
 type Dialogue = 'pause' | 'reprise' | 'date' | 'dupliquer' | 'terminer' | 'arreter' | null;
@@ -483,9 +484,7 @@ function DialogueDupliquer({ campagne, onClose }: { campagne: Campagne; onClose:
         <Case valeur={garderMessages} onChange={setGarderMessages}>
           Garder les messages
         </Case>
-        <Case valeur={exclure} onChange={setExclure}>
-          Exclure ceux qui ont déjà reçu
-        </Case>
+        <CaseDejaRecus libelle="Exclure ceux qui ont déjà reçu" valeur={exclure} onChange={setExclure} />
       </div>
       <Erreur erreur={dupliquer.error} />
     </Modal>

@@ -328,7 +328,7 @@ function BandeauDejaRecu({ fiche }: { fiche: FicheCampagne }) {
   if (n === 0) return null;
   return (
     <p data-testid="bandeau-deja-recu" role="status" className="mb-4 rounded-lg bg-slate-50 px-4 py-2 text-sm text-slate-800">
-      Déjà reçu : {nombre(n)} {n > 1 ? 'personnes écartées, elles ont' : 'personne écartée, elle a'} déjà reçu ce message.
+      <strong className="font-semibold">Ont déjà reçu ce message :</strong> {nombre(n)} {n > 1 ? 'personnes, écartées' : 'personne, écartée'} de la préparation.
     </p>
   );
 }

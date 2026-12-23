@@ -136,7 +136,7 @@ final class GestesCampagne
                 : ['type' => 'liste', 'reference' => 'a-choisir', 'libelle' => 'À choisir'];
             $saisie = $options['garder_messages'] ? (array) json_decode($source->saisie, true) : [];
             unset($saisie['exclure_deja_recus']);   // le choix du geste l'emporte sur celui de la source ; absent = exclure
-            if ($options['garder_messages'] && ($options['exclure_deja_recus'] ?? true) === false) {
+            if (($options['exclure_deja_recus'] ?? true) === false) {   // gardé même sans les messages : l'assistant le relit
                 $saisie['exclure_deja_recus'] = false;
             }
             $copie = $this->depot->creer($ws, $options['nom'], $cible, self::boites($source->boites), (int) $source->nb_etapes, $saisie, $auteur);

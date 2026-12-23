@@ -317,7 +317,7 @@ function lireBrouillon(id: string): BrouillonDemo | undefined {
     nom: campagne.nom,
     etape_courante: 1,
     etapes_faites: [],
-    contenu: { nom: campagne.nom, cible: { type: cible.type, reference: cible.reference, libelle: cible.libelle } },
+    contenu: { nom: campagne.nom, cible: { type: cible.type, reference: cible.reference, libelle: cible.libelle }, ...(campagne.exclure_deja_recus === false ? { exclure_deja_recus: false } : {}) },
     mis_a_jour_le: MAINTENANT_ISO,
     campagne_id: null,
     annulable_jusqua: null,

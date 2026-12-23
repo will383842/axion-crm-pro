@@ -562,3 +562,17 @@ test('L5B-S schéma : journal en ajout seul, hôte jamais supprimé, retour refu
     $migration = require database_path('migrations/2026_12_22_000840_envoi_liens_surveillance.php');
     expect(fn () => $migration->down())->toThrow(RuntimeException::class);
 });
+
+test('L5B-S sonde : une panne de NOTRE côté n\'efface pas « injoignable » : le lien de désinscription mort retient toujours, même en « avertir »', function () {
+    config(['envoi.liens.surveillance_active' => false, 'envoi.liens.sonde_active' => true, 'envoi.liens.mode' => 'avertir']);
+    slEnregistrer($this, 'stop.example.test');
+    DB::table('envoi_liens_hotes')->where('hote', 'stop.example.test')->update(['sonde_statut' => 'injoignable', 'sonde_echecs' => 3]);
+    slAdresses();
+    Http::fake(fn () => throw new ConnectionException('délai dépassé'));
+    $this->artisan('envoi:liens:sonde')->assertFailed();
+
+    $ins = (object) ['id' => (string) Str::uuid(), 'sequence_id' => (string) Str::uuid(), 'entreprise_id' => 0, 'empreinte_adresse' => hash('sha256', 'x@cible.example.test')];
+    $brut = "Subject: s\r\nList-Unsubscribe: <https://stop.example.test/d/abc>\r\n\r\nSe désinscrire : https://stop.example.test/d/abc";
+    expect(slHote($this, 'stop.example.test')->sonde_statut)->toBe('injoignable')
+        ->and(fn () => (new GardeLiens)->exiger($this->ws, $ins, 2, $brut, 'example.test', []))->toThrow(RefusContenu::class);
+});

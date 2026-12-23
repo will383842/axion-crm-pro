@@ -201,11 +201,11 @@ final class DepotHotesLiens
             ->where('action', $action)->where('context->repere', $repere)->exists();
     }
 
-    /** @param  ?bool  $joignable  null = douteux (panne probable de notre côté) : le compteur d'échecs ne bouge pas */
+    /** @param  ?bool  $joignable  null = douteux (panne probable de notre côté) : ni le compteur d'échecs ni un constat « injoignable » ne bougent */
     public function noterSonde(string $ws, int $id, ?bool $joignable, string $detail): void
     {
         $injoignable = WorkspaceContext::run($ws, fn () => DB::transaction(function () use ($ws, $id, $joignable, $detail): ?\stdClass {
-            $l = DB::table('envoi_liens_hotes')->where('workspace_id', $ws)->where('id', $id)->lockForUpdate()->first(['hote', 'sonde_echecs', 'joignable_le']);
+            $l = DB::table('envoi_liens_hotes')->where('workspace_id', $ws)->where('id', $id)->lockForUpdate()->first(['hote', 'sonde_statut', 'sonde_echecs', 'joignable_le']);
             if ($l === null) {
                 return null;
             }
@@ -215,6 +215,7 @@ final class DepotHotesLiens
             $statut = match (true) {
                 $joignable === true => 'joignable',
                 $joignable === false && $echecs >= max(1, (int) config('envoi.liens.sonde_echecs_max')) => 'injoignable',
+                $joignable === null && $l->sonde_statut === 'injoignable' => 'injoignable', // seule une réponse favorable lève ce constat
                 default => 'douteux',
             };
             $maj = ['sonde_statut' => $statut, 'sonde_echecs' => $echecs, 'sonde_detail' => $detail, 'sonde_controle_le' => now()->format('c')];

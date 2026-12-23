@@ -8,7 +8,7 @@ use Illuminate\Support\Str;
 /**
  * V3-11 — le SEUL texte d'une fiche qui part vers l'IA : des mots d'une liste FERMÉE, jamais le texte de la page.
  *
- * La page dit seulement QUELS mots de la liste partent. Chaque mot envoyé est recopié de la liste, une fois, dans l'ordre de la
+ * La page dit seulement QUELS mots ou expressions de la liste partent. Chaque mot envoyé est recopié de la liste, une fois, dans l'ordre de la
  * liste : ni phrase, ni nom, ni ville, ni chiffre, ni consigne cachée ne peut sortir, même en minuscules ou mal orthographié.
  *
  * Avant la recherche, sur le texte d'ORIGINE et dans cet ordre : téléphones masqués, adresses déguisées contrôlées (au doute, rien
@@ -32,7 +32,33 @@ final class MotsMetier
         . 'comptabilite comptable audit fiscalite paie management strategie recrutement architecture ingenierie ingenieur topographie diagnostic recherche '
         . 'laboratoire marketing publicite communication evenementiel design photographie traduction nettoyage securite gardiennage interim secretariat '
         . 'formation formateur formatrice enseignement coaching scolaire sante medical medicale paramedical pharmacie pharmaceutique dentaire optique '
-        . 'veterinaire handicap culture sport loisir musique spectacle coiffure esthetique beaute domicile jardinage funeraire collectivite administration';
+        . 'veterinaire handicap culture sport loisir musique spectacle coiffure esthetique beaute domicile jardinage funeraire collectivite administration '
+        . 'sylviculture horticulture maraichage apiculture aquaculture pisciculture vin vignoble oenologie spiritueux brasserie boulangerie '
+        . 'patisserie boucherie charcuterie poissonnerie fromagerie chocolaterie confiserie torrefaction textile habillement confection '
+        . 'maroquinerie ameublement meuble mobilier literie ebenisterie papeterie cosmetique parfumerie aeronautique electronique mecanique '
+        . 'outillage siderurgie fonderie ceramique scierie eolien eolienne petrole carburant biomasse zinguerie etancheite platrerie peinture '
+        . 'demolition vitrerie serrurerie domotique piscine garage moto concessionnaire bijouterie joaillerie horlogerie quincaillerie jardinerie '
+        . 'animalerie librairie supermarche negoce importation exportation messagerie taxi ambulance affretement maritime ferroviaire gite voyage '
+        . 'croisiere pizzeria audiovisuelle journalisme cinema radio television podcast telecommunication bourse affacturage tresorerie colocation '
+        . 'lotissement viager notariat avocat huissier brevet lobbying architecte geotechnique metrologie biotechnologie '
+        . 'affichage sondage signaletique graphisme infographie interpretariat domiciliation telemarketing conciergerie reprographie blanchisserie '
+        . 'pressing ecole lycee universite apprentissage tutorat infirmier infirmiere kinesitherapie osteopathie orthophonie podologie psychologie '
+        . 'radiologie audioprothese clinique hopital ehpad creche musee theatre festival fitness danse tatouage toilettage massage mairie '
+        . 'prefecture ministere syndicat federation';
+
+    /**
+     * Expressions qui disent un métier là où aucun de leurs mots seuls ne suffit. Envoyées entières, recopiées d'ici ; pluriels reconnus.
+     *
+     * @var list<string>
+     */
+    public const EXPRESSIONS = [
+        'action sociale', 'aide sociale', 'travail social', 'protection sociale', 'petite enfance', 'protection de l enfance', 'personne agee',
+        'maison de retraite', 'aide a domicile', 'service a la personne', 'garde d enfant', 'soutien scolaire', 'auto ecole', 'bien etre',
+        'travaux publics', 'pompe a chaleur', 'controle technique', 'commerce de gros', 'commerce de detail', 'agence de voyage',
+        'intelligence artificielle', 'propriete intellectuelle', 'commissaire de justice', 'commissariat aux comptes', 'ressources humaines',
+        'relations publiques', 'etude de marche', 'centre d appel', 'travail temporaire', 'dispositif medical', 'salle de sport', 'parc de loisirs',
+        'service public', 'secteur public', 'chambre de commerce', 'chambre des metiers', 'organisation professionnelle',
+    ];
 
     /** Mots de fonction et de clientèle : joints aux précédents, jamais suffisants seuls. */
     public const CONTEXTE = 'agent agente commercial commerciale commerciaux conseiller conseillere conseil courtier courtiere courtage consultant consultante '
@@ -44,7 +70,13 @@ final class MotsMetier
     private const C = '[\p{L}\p{M}\p{N}_%+~-]';
 
     /** Extensions reconnues même après une virgule, un point médian ou « point ». */
-    private const EXTENSIONS = '(?:fr|com|net|org|eu|io|biz|pro|immo|info|app|dev|tv|shop|tech|agency|paris|bzh|corsica|alsace|be|ch|lu|test|example)(?![\p{L}\p{N}])';
+    private const EXTENSIONS = '(?:fr|com|net|org|eu|io|biz|bzh|be|ch|test|example)(?![\p{L}\p{N}])';
+
+    /**
+     * Extensions qui sont aussi un lieu ou un mot courant (« Traiteur, Paris », « assurance, immo ») : un domaine seulement avec un VRAI point.
+     * Suivi d'une espace, ce point finit une phrase (« Traiteur. Paris et environs ») : il ne compte que devant une minuscule.
+     */
+    private const EXTENSIONS_MOTS = '(?-i:pro|immo|info|app|dev|tv|shop|tech|agency|paris|corsica|alsace|lu)(?![\p{L}\p{N}])';
 
     private const LONGUEUR = 4000;
 
@@ -66,12 +98,18 @@ final class MotsMetier
                 return null;
             }
             $lus = [];
+            $suite = ' ';
             foreach (explode(' ', self::plier($texte)) as $mot) {
-                if (! self::estLeNom($mot, $noms)) {
+                $nom = self::estLeNom($mot, $noms);
+                $suite .= ($nom ? '-' : rtrim($mot, 's')) . ' '; // le nom de la fiche coupe une expression
+                if (! $nom) {
                     $lus[$mot] = $lus[rtrim($mot, 's')] = true;
                 }
             }
-            $metier = array_filter(explode(' ', self::METIER), static fn (string $m): bool => isset($lus[$m]));
+            $metier = [
+                ...array_filter(explode(' ', self::METIER), static fn (string $m): bool => isset($lus[$m])),
+                ...array_filter(self::EXPRESSIONS, static fn (string $e): bool => str_contains($suite, ' ' . self::singulier($e) . ' ')),
+            ];
             $contexte = array_filter(explode(' ', self::CONTEXTE), static fn (string $m): bool => isset($lus[$m]));
             $utile = $utile || $metier !== [];
             if ($metier !== [] || $contexte !== []) {
@@ -107,6 +145,7 @@ final class MotsMetier
 
         $c = self::C;
         $ext = self::EXTENSIONS;
+        $mots = self::EXTENSIONS_MOTS;
         $chemin = '[^\s\/]*(?:\s*\/\s*[^\s\/]*)*';
         $t = $t === null ? null : self::remplacer([
             // 1. Téléphones, sauf collés à un mot ou à un lien (ceux-là partent entiers plus bas).
@@ -125,7 +164,7 @@ final class MotsMetier
         return self::remplacer([
             // 3. Domaines et « prenom.nom », espaces autour du point compris, avec leur chemin.
             "/\\s*[·•∙⋅。,;|]\\s*(?={$ext})/iu" => '.',
-            "/(?<!{$c}){$c}++(?:(?:\\.|\\s++\\.\\s*+|\\.\\s++(?=(?:(?-i:\\p{Ll}{2,3})(?!{$c})|{$ext}))){$c}++)++{$chemin}/iu" => ' ',
+            "/(?<!{$c}){$c}++(?:(?:\\.|\\s++\\.\\s*+|\\.\\s++(?=(?:(?-i:\\p{Ll}{2,3})(?!{$c})|{$ext}|{$mots}))){$c}++)++{$chemin}/iu" => ' ',
             '/(?<!\S)\/?(?:in|pub|company|profile|pages)\/\S+/iu' => ' ',
             // 4. Chiffres en dernier, avec le mot auquel ils sont collés (« marc75 »).
             '/[\p{L}\p{M}_-]*\p{N}[\p{L}\p{M}\p{N}_-]*/u' => ' ',
@@ -154,6 +193,11 @@ final class MotsMetier
         }
 
         return false;
+    }
+
+    private static function singulier(string $expression): string
+    {
+        return implode(' ', array_map(static fn (string $m): string => rtrim($m, 's'), explode(' ', $expression)));
     }
 
     /** Minuscules sans accents, mots séparés par une espace. */

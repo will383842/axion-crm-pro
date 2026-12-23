@@ -36,8 +36,9 @@ final class Rythme
     /**
      * @param  array<string, mixed>  $reglages  réglages du site (valeurs bornées ici)
      * @param  (Closure(int): void)|null  $dormir  attente en millisecondes (remplaçable en test)
+     * @param  (Closure(): ?string)|null  $controle  appelé après l'attente, juste avant CHAQUE connexion : un motif non nul arrête le passage
      */
-    public function __construct(array $reglages, private int $faitsAujourdhui = 0, ?Closure $dormir = null)
+    public function __construct(array $reglages, private int $faitsAujourdhui = 0, ?Closure $dormir = null, private readonly ?Closure $controle = null)
     {
         $entier = static fn (string $cle, int $defaut, int $min, int $max): int => max($min, min($max, is_int($reglages[$cle] ?? null) ? $reglages[$cle] : $defaut));
         $fuseau = is_string($reglages['fuseau'] ?? null) && in_array($reglages['fuseau'], timezone_identifiers_list(), true) ? $reglages['fuseau'] : 'Europe/Paris';
@@ -117,6 +118,9 @@ final class Rythme
             }
             ($this->dormir)($ms);
             $this->fenetre = 0;
+        }
+        if ($this->controle !== null && ($motif = ($this->controle)()) !== null) {
+            return $this->arret = $motif;
         }
         $this->passage++;
         $this->faitsAujourdhui++;

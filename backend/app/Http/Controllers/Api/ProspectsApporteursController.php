@@ -44,6 +44,10 @@ class ProspectsApporteursController extends ApiController
         if (is_string($site = $r->query('site_id')) && Str::isUuid($site)) {
             $q->where('site_id', $site);
         }
+        // V3-10 : « plus sur le site » (`absent`) ou « toujours vue » (`present`).
+        if (in_array($presence = $r->query('presence'), ['absent', 'present'], true)) {
+            $presence === 'absent' ? $q->whereNotNull('absente_depuis') : $q->whereNull('absente_depuis');
+        }
         if (is_string($mot = $r->query('q')) && trim($mot) !== '') {
             $motif = '%' . addcslashes(mb_substr(trim($mot), 0, 100), '\\%_') . '%';
             $q->where(fn ($w) => $w->where('nom', 'ilike', $motif)->orWhere('url', 'ilike', $motif)->when(! MasquageCoordonnees::requis(), fn ($x) => $x->orWhere('telephone', 'ilike', $motif)));
@@ -67,6 +71,8 @@ class ProspectsApporteursController extends ApiController
         $ligne = $this->ficheOu404($espace, $prospect);
         $ligne->sources = DB::table('commerciaux_collectes_sources')->where('workspace_id', $espace)->where('commercial_id', $prospect)
             ->orderBy('vu_le')->get(['site_id', 'url', 'vu_le']);
+        // V3-10 : dernière vue, tous sites confondus (null : jamais notée depuis la mise en place).
+        $ligne->derniere_vue_le = DB::table('commerciaux_collectes_vues')->where('workspace_id', $espace)->where('commercial_id', $prospect)->max('vue_le');
         // Provenance : nombre de sites distincts où la fiche a été vue (site d'origine compris) ; canaux déjà opposés.
         $ligne->vu_sur_sites = $ligne->sources->pluck('site_id')->push($ligne->site_id)->unique()->count();
         $ligne->oppositions = $this->canauxFermes($espace, $prospect, $ligne->telephone); // avant masque() : le numéro réel est lu

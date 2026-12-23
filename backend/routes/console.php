@@ -646,3 +646,18 @@ Schedule::call(static function (): void {
     }
 })->name('collecte-sites-passages')->dailyAt('02:00')->withoutOverlapping(60)->onOneServer()
     ->skip(static fn (): bool => config('collecte.sites_planifiee') !== true);
+
+// V3-10 — re-passage hebdomadaire des sites DÉJÀ collectés (dernière vue, « plus sur le site »). ÉTEINT par
+// `COLLECTE_REPASSAGE_PLANIFIE` (faux par défaut). Même job et même clé du jour que le passage ci-dessus.
+Schedule::call(static function (): void {
+    foreach (DB::table('workspaces')->pluck('id') as $espace) {
+        WorkspaceContext::run((string) $espace, static function () use ($espace): void {
+            $sites = DB::table('collecte_sites')->where('workspace_id', $espace)->where('statut', 'actif')
+                ->whereIn('id', DB::table('commerciaux_collectes_sources')->where('workspace_id', $espace)->select('site_id'))->pluck('id');
+            foreach ($sites as $site) {
+                dispatch((new PassageRecetteJob((string) $site))->pourEspace((string) $espace));
+            }
+        });
+    }
+})->name('collecte-sites-repassage')->weeklyOn(0, '03:00')->withoutOverlapping(60)->onOneServer()
+    ->skip(static fn (): bool => config('collecte.repassage_planifie') !== true);

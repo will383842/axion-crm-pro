@@ -85,7 +85,7 @@ export function ProspectsApporteursPage() {
               className="h-9 rounded-md border border-slate-300 bg-white px-2 text-sm dark:border-slate-600 dark:bg-slate-900"
             >
               <option value="">Toutes</option>
-              <option value="present">Encore sur le site</option>
+              <option value="present">Non signalées absentes</option>
               <option value="absent">Plus sur le site</option>
             </select>
           </label>

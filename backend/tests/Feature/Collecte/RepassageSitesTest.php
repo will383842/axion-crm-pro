@@ -9,9 +9,11 @@ use App\Jobs\PassageRecetteJob;
 use App\Models\User;
 use App\Support\WorkspaceContext;
 use Database\Seeders\PermissionsAndRolesSeeder;
+use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Factory;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -21,8 +23,11 @@ use Tests\TestCase;
 uses(TestCase::class, RefreshDatabase::class);
 
 beforeEach(function () {
+    Carbon::setTestNow('2026-12-16 10:00:00'); // dans la plage horaire par défaut du site (09:00-19:00, Paris)
     config(['collecte.sites_reel_enabled' => true, 'crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('k', 40)]);
 });
+
+afterEach(fn () => Carbon::setTestNow());
 
 /** @return array{0: string, 1: string} [espace, site actif avec sa recette] */
 function rpSite(string $domaine = 'exemple.test', ?string $ws = null): array
@@ -33,7 +38,7 @@ function rpSite(string $domaine = 'exemple.test', ?string $ws = null): array
     }
     WorkspaceContext::set($ws);
     $site = (string) Str::uuid();
-    DB::table('collecte_sites')->insert(['id' => $site, 'workspace_id' => $ws, 'domaine' => $domaine, 'statut' => 'essai']);
+    DB::table('collecte_sites')->insert(['id' => $site, 'workspace_id' => $ws, 'domaine' => $domaine, 'statut' => 'essai', 'delai_ms' => 1000, 'concurrence' => 2]);
     DB::table('collecte_recettes')->insert(['id' => (string) Str::uuid(), 'workspace_id' => $ws, 'site_id' => $site, 'version' => 1, 'format' => 'recette.v2', 'moteur' => 'http', 'origine' => 'developpeur', 'auteur' => 'test', 'empreinte' => str_repeat('a', 64), 'definition' => json_encode([
         'format' => 'recette.v2', 'site' => $domaine, 'moteur' => 'http',
         'decouverte' => ['mode' => 'pagination', 'filtre_url' => '/fiche/\d+$', 'pagination' => ['modele' => "https://{$domaine}/liste?p={n}", 'max_pages' => 50, 'arret_si_vide' => true]],
@@ -45,18 +50,38 @@ function rpSite(string $domaine = 'exemple.test', ?string $ws = null): array
     return [$ws, $site];
 }
 
-/** @param  array<int, int|string>  $fiches  numéro de fiche (=> code HTTP ou numéro de téléphone si différent du défaut) */
-function rpFauxSite(array $fiches, string $domaine = 'exemple.test', string $robots = '', array $codes = []): void
+/**
+ * Les fiches non listées répondent 404, sauf réponse donnée dans `$pages` (chemin => réponse), qui l'emporte sur tout le reste.
+ *
+ * @param  list<int>  $fiches  numéros des fiches listées en page 1
+ * @param  array<int, int>  $codes  numéro de fiche listée => code HTTP
+ * @param  array<string, mixed>  $pages
+ */
+function rpFauxSite(array $fiches, string $domaine = 'exemple.test', string $robots = '', array $codes = [], array $pages = []): void
 {
     Http::swap(new Factory);
     $liens = '';
     $faux = ["https://{$domaine}/robots.txt" => Http::response($robots, $robots === '' ? 404 : 200, ['Content-Type' => 'text/plain']), "https://{$domaine}/liste?p=2" => Http::response('', 200, ['Content-Type' => 'text/html'])];
     foreach ($fiches as $n) {
         $liens .= '<a href="/fiche/' . $n . '">f</a>';
-        $faux["https://{$domaine}/fiche/{$n}"] = Http::response('<html><body><h1>Agent ' . $n . '</h1><p>04 00 00 00 ' . sprintf('%02d', $n) . '</p></body></html>', $codes[$n] ?? 200, ['Content-Type' => 'text/html']);
+        $faux["https://{$domaine}/fiche/{$n}"] = rpPage($n, $codes[$n] ?? 200);
     }
     $faux["https://{$domaine}/liste?p=1"] = Http::response($liens, 200, ['Content-Type' => 'text/html']);
-    Http::fake($faux);
+    foreach ($pages as $chemin => $reponse) {
+        $faux["https://{$domaine}{$chemin}"] = $reponse;
+    }
+    Http::fake($faux + ["https://{$domaine}/*" => Http::response('', 404, ['Content-Type' => 'text/html'])]);
+}
+
+function rpPage(int $n, int $code = 200): PromiseInterface
+{
+    return Http::response('<html><body><h1>Agent ' . $n . '</h1><p>04 00 00 00 ' . sprintf('%02d', $n) . '</p></body></html>', $code, ['Content-Type' => 'text/html']);
+}
+
+/** Nombre de requêtes reçues par le site factice pour ce chemin (depuis le dernier `rpFauxSite`). */
+function rpLectures(string $chemin): int
+{
+    return Http::recorded(fn ($requete) => str_ends_with($requete->url(), $chemin))->count();
 }
 
 /** Lance un passage (file synchrone) et rend sa ligne de journal, compteurs décodés. */
@@ -130,7 +155,7 @@ it('une page supprimée (404) encore listée est une disparition ; une liste cou
     rpFauxSite([1, 2, 3, 4]);
     rpPasser($ws, $site);
     rpFauxSite([1, 2, 3, 4], codes: [4 => 404]);
-    expect(rpPasser($ws, $site)->c['disparues'])->toBe(1);
+    expect(rpPasser($ws, $site)->c['disparues'])->toBe(1)->and(rpLectures('/fiche/4'))->toBe(1);
 
     $recette = json_decode((string) DB::table('collecte_recettes')->where('site_id', $site)->value('definition'), true);
     $recette['decouverte']['pagination']['max_pages'] = 1;
@@ -139,6 +164,122 @@ it('une page supprimée (404) encore listée est une disparition ; une liste cou
     $p = rpPasser($ws, $site);
 
     expect($p->motif_arret)->toBe('disparitions_non_marquees:max_pages')->and(rpAbsentes())->toBe(['Agent 4']);
+});
+
+it('liste coupée en page 2 alors que les fiches répondent encore : personne n\'est marqué', function (Closure $page2) {
+    [$ws, $site] = rpSite();
+    rpFauxSite(range(1, 7), pages: ['/liste?p=2' => Http::response('<a href="/fiche/8">f</a><a href="/fiche/9">f</a><a href="/fiche/10">f</a>', 200, ['Content-Type' => 'text/html'])]
+        + ['/fiche/8' => rpPage(8), '/fiche/9' => rpPage(9), '/fiche/10' => rpPage(10)]);
+    rpPasser($ws, $site);
+    expect(DB::table('commerciaux_collectes')->count())->toBe(10);
+
+    rpFauxSite(range(1, 7), pages: ['/liste?p=2' => $page2(), '/fiche/8' => rpPage(8), '/fiche/9' => rpPage(9), '/fiche/10' => rpPage(10)]);
+    $p = rpPasser($ws, $site);
+
+    expect(rpAbsentes())->toBe([])->and($p->issue)->toBe('reussi')->and($p->c['disparues'])->toBe(0)->and($p->c['relues'])->toBe(3)
+        ->and(DB::table('commerciaux_collectes_vues')->whereNotNull('disparue_le')->count())->toBe(0);
+})->with([
+    '200 « Maintenance en cours »' => [fn () => Http::response('<p>Maintenance en cours</p>', 200, ['Content-Type' => 'text/html'])],
+    '200 vide' => [fn () => Http::response('', 200, ['Content-Type' => 'text/html'])],
+    '302 vers la page 1' => [fn () => Http::response('', 302, ['Location' => 'https://exemple.test/liste?p=1'])],
+    '404' => [fn () => Http::response('', 404)],
+]);
+
+it('relecture d\'une fiche manquante : 404 ou 410 la marque, 200 non', function (int $code, array $absentes) {
+    [$ws, $site] = rpSite();
+    rpFauxSite([1, 2, 3, 4]);
+    rpPasser($ws, $site);
+    rpFauxSite([1, 2, 3], pages: ['/fiche/4' => rpPage(4, $code)]);
+    $p = rpPasser($ws, $site);
+
+    expect(rpAbsentes())->toBe($absentes)->and($p->c['presence_complete'])->toBe(1)->and($p->motif_arret)->toBeNull()
+        ->and($p->c['disparues'])->toBe(count($absentes))->and($p->c['relues'])->toBe(1)->and(rpLectures('/fiche/4'))->toBe(1)
+        ->and($p->c['requetes'])->toBe(6); // 2 pages de liste, 3 fiches, 1 relecture
+})->with(['404' => [404, ['Agent 4']], '410' => [410, ['Agent 4']], '200' => [200, []]]);
+
+it('relecture sans réponse claire : passage incomplet, personne n\'est marqué, pas même la fiche en 404', function (Closure $reponse, string $motif) {
+    [$ws, $site] = rpSite();
+    rpFauxSite(range(1, 7));
+    rpPasser($ws, $site);
+    rpFauxSite(range(1, 5), pages: ['/fiche/7' => $reponse()]); // la fiche 6 répond 404
+    $p = rpPasser($ws, $site);
+
+    expect(rpAbsentes())->toBe([])->and($p->issue)->toBe('reussi')->and($p->c['presence_complete'])->toBe(0)
+        ->and($p->motif_arret)->toBe('disparitions_non_marquees:relecture_' . $motif)
+        ->and(DB::table('commerciaux_collectes_vues')->whereNotNull('disparue_le')->count())->toBe(0);
+})->with([
+    '500' => [fn () => Http::response('', 500), 'page_illisible'],
+    '403' => [fn () => Http::response('', 403), 'http_403'],
+    'redirection vers une page qui répond' => [fn () => Http::response('', 302, ['Location' => 'https://exemple.test/fiche/1']), 'redirection'],
+    'redirection vers une page absente' => [fn () => Http::response('', 301, ['Location' => 'https://exemple.test/introuvable']), 'redirection'],
+]);
+
+it('relecture : une simple barre finale ajoutée par le site n\'est pas une autre page', function () {
+    [$ws, $site] = rpSite();
+    rpFauxSite([1, 2, 3, 4]);
+    rpPasser($ws, $site);
+    rpFauxSite([1, 2, 3], pages: ['/fiche/4' => Http::response('', 301, ['Location' => 'https://exemple.test/fiche/4/'])]);
+
+    expect(rpPasser($ws, $site)->c['disparues'])->toBe(1)->and(rpAbsentes())->toBe(['Agent 4']);
+});
+
+it('relecture d\'une fiche à deux pages : marquée seulement quand les deux sont supprimées', function () {
+    [$ws, $site] = rpSite();
+    rpFauxSite([1, 2, 3, 4, 40], pages: ['/fiche/40' => rpPage(4)]);
+    rpPasser($ws, $site);
+    expect(DB::table('commerciaux_collectes')->count())->toBe(4);
+
+    rpFauxSite([1, 2, 3], pages: ['/fiche/40' => rpPage(4)]);
+    expect(rpPasser($ws, $site)->c['disparues'])->toBe(0)->and(rpAbsentes())->toBe([]);
+    rpFauxSite([1, 2, 3]);
+    expect(rpPasser($ws, $site)->c['disparues'])->toBe(1)->and(rpAbsentes())->toBe(['Agent 4']);
+});
+
+it('budget épuisé pendant la relecture : passage incomplet, personne n\'est marqué', function () {
+    [$ws, $site] = rpSite();
+    rpFauxSite(range(1, 7));
+    rpPasser($ws, $site);
+    DB::table('collecte_sites')->where('id', $site)->update(['plafond_passage' => 9]); // robots, 2 listes, 5 fiches : reste 1 relecture sur 2
+    rpFauxSite(range(1, 5));
+    $p = rpPasser($ws, $site);
+
+    expect(rpAbsentes())->toBe([])->and($p->c['relues'])->toBe(1)->and($p->c['presence_complete'])->toBe(0)
+        ->and($p->motif_arret)->toBe('disparitions_non_marquees:relecture_plafond_passage');
+});
+
+it('passage arrêté à l\'écran pendant la relecture : personne n\'est marqué', function () {
+    [$ws, $site] = rpSite();
+    rpFauxSite([1, 2, 3, 4]);
+    rpPasser($ws, $site);
+    rpFauxSite([1, 2, 3], pages: ['/fiche/4' => function () {
+        DB::table('collecte_passages')->where('issue', 'en_cours')->update(['issue' => 'arrete_manuel']);
+
+        return Http::response('', 404);
+    }]);
+
+    expect(rpPasser($ws, $site)->issue)->toBe('arrete_manuel')->and(rpAbsentes())->toBe([]);
+});
+
+it('page listée sans coordonnée lisible : la fiche n\'est pas marquée ; liste en 500 : aucune relecture', function () {
+    [$ws, $site] = rpSite();
+    rpFauxSite([1, 2, 3, 4]);
+    rpPasser($ws, $site);
+    rpFauxSite([1, 2, 3, 4], pages: ['/fiche/4' => Http::response('<p>Page en travaux</p>', 200, ['Content-Type' => 'text/html'])]);
+    $p = rpPasser($ws, $site);
+    expect($p->c['presence_complete'])->toBe(1)->and($p->c['disparues'])->toBe(0)->and(rpAbsentes())->toBe([])->and(rpLectures('/fiche/4'))->toBe(1);
+
+    rpFauxSite([1, 2, 3], pages: ['/liste?p=2' => Http::response('', 500)]);
+    expect(rpPasser($ws, $site)->motif_arret)->toBe('disparitions_non_marquees:page_illisible')->and(rpAbsentes())->toBe([])->and(rpLectures('/fiche/4'))->toBe(0);
+});
+
+it('site refait : toutes les fiches connues manquent (au moins 2), personne n\'est marqué et rien n\'est relu', function () {
+    [$ws, $site] = rpSite();
+    rpFauxSite([1, 2]);
+    rpPasser($ws, $site);
+    rpFauxSite([3, 4]);
+    $p = rpPasser($ws, $site);
+
+    expect($p->motif_arret)->toBe('disparitions_non_marquees:chute_anormale')->and(rpAbsentes())->toBe([])->and(rpLectures('/fiche/1'))->toBe(0);
 });
 
 it('chute anormale du nombre de fiches : personne n\'est marqué', function () {
@@ -187,6 +328,17 @@ it('rejeu du même passage : rien ne change ; une fiche opposée reste écartée
         ->and(DB::table('commerciaux_collectes_vues')->whereNotNull('disparue_le')->count())->toBe(1)
         ->and(DB::table('commerciaux_collectes_vues')->orderBy('commercial_id')->count())->toBe(count(json_decode($avant)))
         ->and(DB::table('commerciaux_collectes')->where('nom', 'Agent 3')->value('absente_depuis'))->toBeNull();
+});
+
+it('rejeu d\'un ancien passage clos : la fiche revue depuis et absente cette fois n\'est ni relue ni marquée', function () {
+    [$ws, $site] = rpSite();
+    rpFauxSite([1, 2, 3, 4]);
+    $ancien = rpPasser($ws, $site);
+    rpPasser($ws, $site);
+    rpFauxSite([1, 2, 3]);
+    rpPasser($ws, $site, $ancien->id);
+
+    expect(rpAbsentes())->toBe([])->and(rpLectures('/fiche/4'))->toBe(0);
 });
 
 it('cloisonnement : un passage ne marque ni ne lit rien dans un autre espace', function () {

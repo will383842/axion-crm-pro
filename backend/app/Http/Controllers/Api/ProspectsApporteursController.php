@@ -44,7 +44,7 @@ class ProspectsApporteursController extends ApiController
         if (is_string($site = $r->query('site_id')) && Str::isUuid($site)) {
             $q->where('site_id', $site);
         }
-        // V3-10 : « plus sur le site » (`absent`) ou « toujours vue » (`present`).
+        // V3-10 : « plus sur le site » (`absent`) ou fiche non signalée absente (`present`), jamais revue comprise.
         if (in_array($presence = $r->query('presence'), ['absent', 'present'], true)) {
             $presence === 'absent' ? $q->whereNotNull('absente_depuis') : $q->whereNull('absente_depuis');
         }

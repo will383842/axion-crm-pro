@@ -814,10 +814,11 @@ export interface operations {
                         };
                         /** @description Faux tant que les exclusions ne sont pas évaluées (alors `exclus` vaut 0, par défaut et non par mesure). */
                         exclusions_evaluees?: boolean;
-                        /** @description Effet de chaque élément de « Exclure aussi », dans l'ordre saisi (absent si rien n'est saisi). Une personne écartée par deux éléments compte dans les deux. `ecartees` à 0 : l'élément n'écarte personne parmi les membres examinés, à signaler. */
+                        /** @description Effet de chaque élément de « Exclure aussi », dans l'ordre saisi (absent si rien n'est saisi). Une personne écartée par deux éléments compte dans les deux. `ecartees` à 0 : l'élément n'écarte personne parmi les membres examinés, à signaler. `restent_contactees` : entreprises où il écarte une adresse, mais qui restent contactées par une autre. */
                         exclusions_par_element?: {
                             ecartees: number;
                             element: string;
+                            restent_contactees: number;
                         }[];
                         restant: number;
                         total: number;

@@ -32,8 +32,8 @@ export interface Estimation {
   exclusions_evaluees?: boolean;
   /** Faux si l'examen a été interrompu : `total` = membres examinés, `restant` = un minimum (« au moins »). */
   complet?: boolean;
-  /** Effet de chaque élément de « Exclure aussi », dans l'ordre saisi ; absent si rien n'est saisi. */
-  exclusions_par_element?: { element: string; ecartees: number }[];
+  /** Effet de chaque élément de « Exclure aussi », dans l'ordre saisi ; absent si rien n'est saisi. `restent_contactees` : entreprises encore contactées par une autre adresse. */
+  exclusions_par_element?: { element: string; ecartees: number; restent_contactees?: number }[];
 }
 
 /** Une audience passée dans l'adresse n'est transmise que si c'est un identifiant (chiffres, moins de 18). */

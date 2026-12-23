@@ -108,6 +108,18 @@ describe('l’écran ne promet que ce que le serveur fait', () => {
     expect(effets).toHaveTextContent('« *.fictive.example » écarte 6 personnes.');
   });
 
+  it.each([[1, '1 entreprise reste contactée'], [3, '3 entreprises restent contactées']])('adresse exclue mais %i entreprise(s) contactée(s) par une autre : on le dit', async (restent, attendu) => {
+    const { user } = await ouvrir(LIEN, [http.post('*/envoi/brouillons/*/cible/estimation', () => HttpResponse.json({
+      total: 9, exclus: 0, restant: 9, exclusions: { saisies: 0 }, exclusions_evaluees: true, complet: true,
+      exclusions_par_element: [{ element: 'fictive.example', ecartees: restent, restent_contactees: restent }, { element: 'autre.example', ecartees: 2, restent_contactees: 0 }],
+    }))]);
+    await user.type(await screen.findByLabelText('Exclure aussi (facultatif)'), 'fictive.example, autre.example');
+    const effets = await screen.findByRole('list', { name: 'Effet de vos exclusions' }, { timeout: 3000 });
+    expect(effets).toHaveTextContent(`« fictive.example » écarte ${restent} ${restent > 1 ? 'personnes' : 'personne'}, mais ${attendu} par une autre adresse que celle exclue.`);
+    expect(effets).toHaveTextContent('« autre.example » écarte 2 personnes.');
+    expect(screen.queryByText(/ne retirent personne de plus/)).not.toBeInTheDocument();
+  });
+
   it.each(['exemple.example autre.example', 'exemple.example (siège)', 'ex*mple.example'])('« %s » : refusé en clair, jamais accepté sans effet', async (saisi) => {
     const { user } = await ouvrir();
     await user.type(await screen.findByLabelText('Exclure aussi (facultatif)'), saisi);

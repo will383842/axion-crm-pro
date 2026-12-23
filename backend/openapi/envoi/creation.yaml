@@ -101,12 +101,14 @@ paths:
                     description: >-
                       Effet de chaque élément de « Exclure aussi », dans l'ordre saisi (absent si rien n'est saisi). Une personne écartée par deux
                       éléments compte dans les deux. `ecartees` à 0 : l'élément n'écarte personne parmi les membres examinés, à signaler.
+                      `restent_contactees` : entreprises où il écarte une adresse, mais qui restent contactées par une autre.
                     items:
                       type: object
-                      required: [element, ecartees]
+                      required: [element, ecartees, restent_contactees]
                       properties:
                         element: { type: string }
                         ecartees: { type: integer, minimum: 0 }
+                        restent_contactees: { type: integer, minimum: 0 }
   /envoi/brouillons/{id}/controles:
     get:
       operationId: lancerControles

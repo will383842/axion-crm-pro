@@ -482,6 +482,8 @@ final class AssistantCreation
         $somme = array_fill_keys([...SelectionDestinataires::MOTIFS, 'sans_contact_generique_disponible', 'adresse_invalide', 'adresse_risquee'], 0);
         $elements = $this->elementsExclus($saisie);
         $effets = array_fill(0, count($elements), 0);
+        $touchees = []; // entreprise => rangs des éléments qui y écartent une adresse, tous lots confondus
+        $contactees = []; // entreprises qui gardent au moins un destinataire joignable
         $total = 0;
         $retenus = 0;
         $apres = 0;
@@ -513,10 +515,13 @@ final class AssistantCreation
                     $somme[$cle] += $v;
                 }
             }
-            foreach ($lot->effetsExclusions as $i => $n) {
+            foreach ($lot->effetsExclusions as $i => $ecartees) { // jamais `$n` : c'est le compteur de lots
                 if (isset($effets[$i])) { // liste raccourcie entre deux lots : on ne prête pas un effet à un autre élément
-                    $effets[$i] += $n;
+                    $effets[$i] += $ecartees;
                 }
+            }
+            foreach ($lot->entreprisesTouchees as $entreprise => $rangs) {
+                $touchees[$entreprise] = ($touchees[$entreprise] ?? []) + array_fill_keys($rangs, true);
             }
             $total += $lot->compteurs['membres'];
             $verdicts = $this->verdictsExistants($ws, array_map(static fn ($d): string => $d->empreinte, $lot->destinataires));
@@ -528,6 +533,7 @@ final class AssistantCreation
                     $somme['adresse_risquee']++;
                 } else {
                     $retenus++;
+                    $contactees[$d->entrepriseId] = true;
                 }
             }
             if ($lot->curseurSuivant === null) {
@@ -537,8 +543,18 @@ final class AssistantCreation
             $apres = $lot->curseurSuivant;
         }
 
+        // Une adresse exclue n'écarte pas l'entreprise si une autre de ses adresses est retenue : à dire, sinon on la croit écartée.
+        $restent = array_fill(0, count($elements), 0);
+        foreach (array_intersect_key($touchees, $contactees) as $rangs) {
+            foreach (array_keys($rangs) as $rang) {
+                if (isset($restent[$rang])) {
+                    $restent[$rang]++;
+                }
+            }
+        }
+
         return ['total' => $total, 'exclus' => $total - $retenus, 'restant' => $retenus, 'exclusions' => $somme, 'estimation' => true, 'exclusions_evaluees' => true, 'complet' => $complet]
-            + ($elements === [] ? [] : ['exclusions_par_element' => array_map(static fn (string $e, int $n): array => ['element' => $e, 'ecartees' => $n], $elements, $effets)]);
+            + ($elements === [] ? [] : ['exclusions_par_element' => array_map(static fn (string $e, int $n, int $r): array => ['element' => $e, 'ecartees' => $n, 'restent_contactees' => $r], $elements, $effets, $restent)]);
     }
 
     /** Des exclusions sont saisies (lisibles ou non). */
@@ -881,15 +897,21 @@ final class AssistantCreation
         $n = (int) $e['exclusions']['saisies'];
         $sur = $e['complet'] ? '' : ' parmi les ' . $e['total'] . ' premières examinées';
 
-        // Élément par élément : un seul sans effet suffit à avertir, même si les autres agissent.
+        // Élément par élément : un seul sans effet, ou une entreprise encore contactée par une autre adresse, suffit à avertir.
         $parElement = $e['exclusions_par_element'] ?? [];
         $detail = implode(' ', array_map(static fn (array $x): string => $x['ecartees'] > 0
-            ? '« ' . $x['element'] . ' » : ' . $x['ecartees'] . '.'
+            ? '« ' . $x['element'] . ' » : ' . $x['ecartees'] . ($x['restent_contactees'] > 0 ? ', mais ' . $x['restent_contactees'] . ' entreprise(s) reste(nt) contactée(s) par une autre adresse que celle exclue' : '') . '.'
             : '« ' . $x['element'] . ' » n\'écarte personne : vérifiez son écriture.', $parElement));
         $sansEffet = in_array(0, array_column($parElement, 'ecartees'), true);
+        $autreAdresse = array_sum(array_column($parElement, 'restent_contactees')) > 0;
+        $resume = match (true) {
+            $n > 0 => $n . ' personne(s) écartée(s) de plus',
+            $autreAdresse => 'Des adresses sont écartées, mais aucune entreprise ne l\'est en entier',
+            default => 'Personne de plus n\'est écarté',
+        };
 
         return [
-            [$sansEffet ? 'attention' : 'ok', ($n > 0 ? $n . ' personne(s) écartée(s) de plus' : 'Personne de plus n\'est écarté') . $sur . '. ' . $detail],
+            [$sansEffet || $autreAdresse ? 'attention' : 'ok', $resume . $sur . '. ' . $detail],
             $e['complet'] ? (int) $e['restant'] : null,
         ];
     }

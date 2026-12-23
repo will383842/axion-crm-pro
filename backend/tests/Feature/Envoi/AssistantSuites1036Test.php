@@ -2,9 +2,11 @@
 
 namespace Tests\Feature\Envoi;
 
+use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\RaisonBlocage;
 use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Campagnes\SelectionRefusee;
+use App\Envoi\Creation\AssistantCreation;
 use App\Socle\Alertes\CourrielTransactionnel;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
@@ -258,7 +260,7 @@ test('exclusions : l’effet est dit élément par élément, avec un avertissem
     as36Etape(1, ['cible' => $cible])->assertOk();
     $e = $this->postJson(AS36 . "/{$this->id}/cible/estimation", $cible)->assertOk();
     expect($e->json('exclusions_par_element'))->toBe([
-        ['element' => 'societe fictive', 'ecartees' => 1], ['element' => 'introuvable', 'ecartees' => 0], ['element' => '*.exclu.example', 'ecartees' => 3],
+        ['element' => 'societe fictive', 'ecartees' => 1, 'restent_contactees' => 0], ['element' => 'introuvable', 'ecartees' => 0, 'restent_contactees' => 0], ['element' => '*.exclu.example', 'ecartees' => 3, 'restent_contactees' => 0],
     ]);
     $c = as36Controles()['exclusions_saisies'];
     expect($c['etat'])->toBe('attention')->and($c['detail'])->toContain('4 personne')->toContain('« societe fictive » : 1')->toContain('« introuvable » n\'écarte personne')->toContain('« *.exclu.example » : 3');
@@ -383,4 +385,120 @@ test('brouillon changé pendant la lecture de la cible : refus, jamais un code p
     });
     $this->postJson(AS36 . "/{$this->id}/validation/code")->assertStatus(409)->assertJsonPath('error', 'conflit_version');
     expect(DB::table('envoi_campagne_codes')->where('campagne_id', $this->id)->count())->toBe($avant);
+});
+
+// ── Plus de 500 fiches : la cible se lit en plusieurs lots ──────────────────
+
+/** Liste de 600 fiches (deux lots) : `$exclues($k)` dit si la fiche n° k (dès 0) est au domaine exclu.example. */
+function as36Grande(\Closure $exclues): int
+{
+    $fiches = [];
+    for ($k = 0; $k < 600; $k++) {
+        $fiches["p{$k}@" . ($exclues($k) ? 'exclu.example' : 'garde.example.test')] = [];
+    }
+    DB::statement('SET session_replication_role = replica');
+    $liste = as36Liste($fiches);
+    DB::statement('SET session_replication_role = origin');
+
+    return $liste;
+}
+
+/** Assistant dont l'horloge est injectée ; le délai SQL réel (3 s) est élargi : un runner lent n'est pas ce qu'on mesure ici. */
+function as36Assistant(?\Closure $horloge = null): void
+{
+    app()->bind(AssistantCreation::class, fn ($app) => new AssistantCreation($app->make(DepotCampagnes::class), $horloge ?? static fn (): int => 0, selection: new SelectionDestinataires(delaiSqlMs: 600_000)));
+}
+
+test('plus de 500 fiches : un dernier élément qui écarte 10 personnes ou plus au 1er lot n’arrête pas la lecture, les effets se cumulent', function () {
+    $liste = as36Grande(static fn (int $k): bool => $k < 12 || $k >= 590);   // 12 au 1er lot, 10 au 2e
+    as36Assistant();
+    $cible = as36Cible($liste, ['introuvable', 'exclu.example']);
+    as36Etape(1, ['cible' => $cible])->assertOk();
+    $e = $this->postJson(AS36 . "/{$this->id}/cible/estimation", $cible)->assertOk();
+    expect($e->json('complet'))->toBeTrue()->and($e->json('total'))->toBe(600)->and($e->json('restant'))->toBe(578)->and($e->json('exclusions.saisies'))->toBe(22)
+        ->and(array_column($e->json('exclusions_par_element'), 'ecartees', 'element'))->toBe(['introuvable' => 0, 'exclu.example' => 22]);
+});
+
+test('plus de 500 fiches : un dernier élément sans effet ne neutralise pas l’échéance, la lecture s’arrête au 2e lot', function () {
+    $liste = as36Grande(static fn (int $k): bool => $k < 12);
+    $appels = 0;
+    as36Assistant(function () use (&$appels): int {
+        return ++$appels === 1 ? 0 : 4_000_000_000;
+    });
+    $cible = as36Cible($liste, ['exclu.example', 'introuvable']);
+    as36Etape(1, ['cible' => $cible])->assertOk();
+    $appels = 0;
+    $e = $this->postJson(AS36 . "/{$this->id}/cible/estimation", $cible)->assertOk();
+    expect($e->json('complet'))->toBeFalse()->and($e->json('total'))->toBe(500)->and($e->json('restant'))->toBe(488)
+        ->and(array_column($e->json('exclusions_par_element'), 'ecartees'))->toBe([12, 0]);
+});
+
+test('plus de 500 fiches toutes exclues : contrôle bloquant, jamais « ok »', function () {
+    $liste = as36Grande(static fn (int $k): bool => true);
+    as36Assistant();
+    as36Etape(1, ['cible' => as36Cible($liste, ['exclu.example'])])->assertOk();
+    $c = as36Controles();
+    expect($c['cible_non_vide']['etat'])->toBe('bloquant')->and($c['exclusions_saisies']['detail'])->toContain('600 personne')->toContain('« exclu.example » : 600')->not->toContain('premières examinées');
+});
+
+// ── Une adresse exclue, l'entreprise contactée par une autre ────────────────
+
+/** Une fiche à deux adresses, la première exclue. Rend [liste, fiche]. @return array{0: int, 1: int} */
+function as36DeuxAdresses(): array
+{
+    $liste = as36Liste(['a.un@exclu.example' => []]);
+    $co = (int) DB::table('contacts')->where('email', 'a.un@exclu.example')->value('company_id');
+    DB::table('contacts')->insert(['workspace_id' => test()->ws->id, 'company_id' => $co, 'first_name' => 'P', 'last_name' => 'Second', 'email' => 'b.deux@autre.example.test']);
+
+    return [$liste, $co];
+}
+
+/** @return array{0: array<string, mixed>, 1: array<string, mixed>} estimation, contrôle « Exclure aussi » */
+function as36Effet(int $liste): array
+{
+    $cible = as36Cible($liste, ['exclu.example']);
+    as36Etape(1, ['cible' => $cible])->assertOk();
+
+    return [test()->postJson(AS36 . '/' . test()->id . '/cible/estimation', $cible)->assertOk()->json(), as36Controles()['exclusions_saisies']];
+}
+
+test('adresse exclue mais entreprise contactée par une autre : dit, jamais « Personne de plus n’est écarté »', function () {
+    [$liste] = as36DeuxAdresses();
+    [$e, $c] = as36Effet($liste);
+    expect($e['restant'])->toBe(1)->and($e['exclusions_par_element'])->toBe([['element' => 'exclu.example', 'ecartees' => 1, 'restent_contactees' => 1]])
+        ->and($c['etat'])->toBe('attention')
+        ->and($c['detail'])->toContain('« exclu.example » : 1, mais 1 entreprise(s) reste(nt) contactée(s) par une autre adresse')->not->toContain('Personne de plus');
+});
+
+test('deux contacts choisis un à un dans la même entreprise, un seul exclu : l’entreprise reste contactée, dit aussi', function () {
+    [$liste, $co] = as36DeuxAdresses();
+    DB::table('listes_manuelles_membres')->where('liste_id', $liste)->update(['retire_le' => now()]);
+    foreach (DB::table('contacts')->where('company_id', $co)->orderBy('id')->pluck('id') as $contact) {
+        DB::table('listes_manuelles_membres')->insert(['workspace_id' => $this->ws->id, 'liste_id' => $liste, 'contact_id' => $contact, 'origine' => 'coche']);
+    }
+    [$e, $c] = as36Effet($liste);
+    expect($e['exclusions']['saisies'])->toBe(1)->and($e['exclusions_par_element'][0])->toMatchArray(['ecartees' => 1, 'restent_contactees' => 1])
+        ->and($c['etat'])->toBe('attention')->and($c['detail'])->toContain('1 personne(s) écartée(s) de plus')->toContain('reste(nt) contactée(s) par une autre adresse');
+});
+
+test('l’autre adresse est opposée ou invalide : l’entreprise n’est plus contactée, l’écran ne le prétend pas', function (string $cas) {
+    [$liste] = as36DeuxAdresses();
+    $empreinte = ListeSuppression::empreinte('b.deux@autre.example.test');
+    $cas === 'opposée'
+        ? DB::table('email_suppressions')->insert(['scope' => 'business', 'email' => 'b.deux@autre.example.test', 'email_hash' => $empreinte, 'reason' => 'manual', 'source' => 'test'])
+        : DB::table('envoi_verdicts_adresse')->insert(['workspace_id' => $this->ws->id, 'empreinte_adresse' => $empreinte, 'verdict' => 'invalide', 'verifie_le' => now(), 'source' => 'test']);
+    [$e, $c] = as36Effet($liste);
+    expect($e['restant'])->toBe(0)->and($e['exclusions_par_element'][0]['restent_contactees'])->toBe(0)->and($c['detail'])->not->toContain('autre adresse');
+})->with(['opposée', 'invalide']);
+
+test('plus de 500 fiches : l’adresse exclue au 1er lot, l’autre retenue au 2e, l’entreprise compte une seule fois', function () {
+    $liste = as36Grande(static fn (int $k): bool => $k === 0);
+    $co = (int) DB::table('contacts')->where('email', 'p0@exclu.example')->value('company_id');
+    DB::table('listes_manuelles_membres')->where('company_id', $co)->update(['contact_id' => DB::table('contacts')->where('company_id', $co)->value('id'), 'company_id' => null]);
+    $second = DB::table('contacts')->insertGetId(['workspace_id' => $this->ws->id, 'company_id' => $co, 'first_name' => 'P', 'last_name' => 'Second', 'email' => 'second@garde.example.test']);
+    DB::table('listes_manuelles_membres')->insert(['workspace_id' => $this->ws->id, 'liste_id' => $liste, 'contact_id' => $second, 'origine' => 'coche']);
+    DB::statement('ANALYZE listes_manuelles_membres, contacts, companies');   // table remplie d'un coup : sans statistiques, le plan est très lent
+    as36Assistant();
+    [$e] = as36Effet($liste);
+    expect($e['total'])->toBe(601)->and($e['exclusions_par_element'][0])->toMatchArray(['ecartees' => 1, 'restent_contactees' => 1]);
 });

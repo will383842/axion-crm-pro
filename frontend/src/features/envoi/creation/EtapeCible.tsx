@@ -23,6 +23,14 @@ const PUBLICS: { id: PublicVise; libelle: string }[] = [
 
 const LIBELLE_TYPE: Record<TypeAffiche, string> = { etiquette: 'Étiquette', audience: 'Audience', liste: 'Liste', carnet: 'Entreprise', tous: 'Tous les contacts' };
 
+type EffetExclusion = NonNullable<NonNullable<ReturnType<typeof useEstimation>['data']>['exclusions_par_element']>[number];
+
+/** À relire : l'élément n'écarte personne, ou l'entreprise reste contactée par une autre adresse. */
+const aSignaler = (x: EffetExclusion) => x.ecartees === 0 || (x.restent_contactees ?? 0) > 0;
+
+const resteContactee = (n: number) =>
+  n === 0 ? '' : `, mais ${n.toLocaleString('fr-FR')} ${n > 1 ? 'entreprises restent contactées' : 'entreprise reste contactée'} par une autre adresse que celle exclue`;
+
 export function EtapeCible({
   saisie,
   modifier,
@@ -171,11 +179,11 @@ export function EtapeCible({
                 {evaluees && parElement.length > 0 ? (
                   <ul aria-label="Effet de vos exclusions" className="mt-1 space-y-0.5 text-xs text-slate-600">
                     {parElement.map((x, i) => (
-                      <li key={i} className={cn('break-words', x.ecartees === 0 && 'font-medium text-amber-900')}>
-                        {x.ecartees === 0 ? <AlertTriangle className="mr-1 inline h-3.5 w-3.5 text-amber-600" aria-hidden /> : null}
+                      <li key={i} className={cn('break-words', aSignaler(x) && 'font-medium text-amber-900')}>
+                        {aSignaler(x) ? <AlertTriangle className="mr-1 inline h-3.5 w-3.5 text-amber-600" aria-hidden /> : null}
                         {x.ecartees === 0
                           ? `« ${x.element} » n’écarte personne${e.complet === false ? ' parmi les personnes examinées' : ''} : vérifiez son écriture.`
-                          : `« ${x.element} » écarte ${x.ecartees.toLocaleString('fr-FR')} ${x.ecartees > 1 ? 'personnes' : 'personne'}.`}
+                          : `« ${x.element} » écarte ${x.ecartees.toLocaleString('fr-FR')} ${x.ecartees > 1 ? 'personnes' : 'personne'}${resteContactee(x.restent_contactees ?? 0)}.`}
                       </li>
                     ))}
                   </ul>

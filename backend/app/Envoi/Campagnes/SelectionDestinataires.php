@@ -118,10 +118,11 @@ final class SelectionDestinataires
             $compteurs['retenus_repli_generique'] = 0; // sous-compte, hors de la somme `membres = retenus + Σ MOTIFS`
         }
         $effets = array_fill(0, count($exclusions->elements()), 0);
-        $destinataires = $this->choisir($ws, $membres, $compteurs, $effets, $exclusions, $filtre, $contenu, $repliOuvert);
+        $touchees = [];
+        $destinataires = $this->choisir($ws, $membres, $compteurs, $effets, $touchees, $exclusions, $filtre, $contenu, $repliOuvert);
         $compteurs['retenus'] = count($destinataires);
 
-        return new LotDestinataires($destinataires, $compteurs, $curseur, array_values($effets));
+        return new LotDestinataires($destinataires, $compteurs, $curseur, array_values($effets), array_map(array_keys(...), $touchees));
     }
 
     /**
@@ -212,9 +213,10 @@ final class SelectionDestinataires
      * @param  list<\stdClass>  $membres
      * @param  array<string, int>  $compteurs  modifié en place
      * @param  array<int, int>  $effets  par élément de « Exclure aussi », modifié en place
+     * @param  array<int, array<int, true>>  $touchees  entreprise => rangs des éléments comptés dans `$effets`, modifié en place
      * @return list<Destinataire>
      */
-    private function choisir(string $ws, array $membres, array &$compteurs, array &$effets, ExclusionsLibres $exclusions, ?FiltreOrigine $filtre = null, ?FiltreOrigineContenu $contenu = null, bool $repliOuvert = false): array
+    private function choisir(string $ws, array $membres, array &$compteurs, array &$effets, array &$touchees, ExclusionsLibres $exclusions, ?FiltreOrigine $filtre = null, ?FiltreOrigineContenu $contenu = null, bool $repliOuvert = false): array
     {
         $idsCibles = [];
         $idsEntreprises = [];
@@ -303,12 +305,14 @@ final class SelectionDestinataires
             }
             foreach (array_keys($actifs) as $i) {
                 $effets[$i]++;
+                $touchees[(int) $u['entreprise_id']][$i] = true;
             }
             $repli = false;
             if ($choisi === null && $u['candidats'] === [] && isset($u['repli'])) {
                 $motifRepli = $this->motifRepli($u['repli'], $u, $ex);
                 foreach ($motifRepli === 'saisies' ? $u['repli']['exclu'] : [] as $i) {
                     $effets[(int) $i]++;
+                    $touchees[(int) $u['entreprise_id']][(int) $i] = true;
                 }
                 if ($motifRepli === null) {
                     $choisi = $u['repli'];

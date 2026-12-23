@@ -100,8 +100,8 @@ final class OppositionsEntreprise
                     $pages[$ecriture][] = $id;
                 }
             }
-            foreach (array_filter(self::colonne($siennes, 'email_hash')) as $empreinte) {
-                $empreintes[trim($empreinte)][] = $id;
+            foreach (array_filter(explode(' ', implode(' ', self::colonne($siennes, 'email_hash')))) as $empreinte) {
+                $empreintes[$empreinte][] = $id;
             }
             foreach ($adresses as $adresse) {
                 foreach (FormesAdresse::variantes($adresse) as $forme) {

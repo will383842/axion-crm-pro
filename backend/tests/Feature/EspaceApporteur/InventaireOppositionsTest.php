@@ -3,7 +3,8 @@
 /*
  * V4-03 — INVENTAIRE EXHAUSTIF, qui rougit si le schéma ou le code change sans être classé :
  *  (a) tout ce qui marque une opposition, un effacement ou une mise à l'écart ;
- *  (b) tout ce qui porte une coordonnée ou un lien, dans toute table reliée à une entreprise (company_id, entreprise_id, siren, siret).
+ *  (b) tout ce qui porte une coordonnée ou un lien, dans toute table reliée à une entreprise (company_id, entreprise_id, siren, siret)
+ *      ou à une personne de l'entreprise (contact_id, personne_id, journalist_id).
  * Chaque entrée est LUE par l'annuaire (`lu(...)` cite le cas de `TableauxEspaceApporteur` qui le prouve), ou EXCLUE avec sa
  * raison (texte). Une entrée rouge se classe ici ; une entrée lue s'ajoute aussi au tableau.
  */
@@ -17,7 +18,7 @@ require_once __DIR__ . '/../../Support/TableauxEspaceApporteur.php';
 uses(TestCase::class, RefreshDatabase::class);
 
 const V403I_MARQUE = 'oppos|opt_?out|ecart|efface|retir|refus|exclu|deleted|anonym|desabon|unsub|suppr|archiv|masqu|bloqu|ferme|radi|diffusible|consent|accord|plainte|rebond|stop|demarch|interdit|joignab|statut|status|etat|motif|reason|raison|resultat|partenariat|stage';
-const V403I_OPPOSITION = 'oppos|opt_?out|ecarte|_ecart|efface|desabon|unsub|anonym|retrait|demarcher|(^|_)dnc';
+const V403I_OPPOSITION = 'oppos|opt_?out|ecarte|_ecart|efface|desabon|unsub|anonym|retrait|demarcher|(^|_)dnc|refus|stop|plainte|bloqu|masqu|blacklist';
 const V403I_COORDONNEE = 'mail|phone|tel(_|$)|telephone|mobile|fax|url|web|site|link|lien|slug|social|twitter|facebook|hash|empreinte|domain|adress|contact|payload|coordonnee|canal';
 
 /** @return array{lu: list<string>} */
@@ -37,7 +38,14 @@ function v403iMarques(): array
     $technique = 'état technique de la coordonnée, pas un refus de la personne';
     $commercial = 'suite commerciale décidée ou notée par nous, pas une opposition';
 
+    $vide = 'table qu’aucun code n’alimente (gardé plus bas)';
+
     return [
+        'abonnements.statut' => lu('personne désabonnée'), 'abonnements.desabonne_at' => 'toujours écrite avec statut = « desabonne »', 'abonnements.motif_desabonnement' => 'idem',
+        'abonnements.consent_at' => $preuve, 'abonnements.consent_text_ref' => $preuve, 'abonnements.consent_version' => $preuve,
+        'email_sends.status' => $vide, 'email_threads.status' => $vide, 'linkedin_invitations.status' => $vide, 'linkedin_messages.status' => $vide, 'linkedin_sequence_runs.status' => $vide,
+        'envoi_reponses_classements.classement' => lu('contact d’une réponse classée STOP'),
+        'personne_origines_archive.archive_le' => 'date de rangement d’une page visitée', 'personne_origines_archive.masque_le' => 'commentaire de page masqué à l’écran, pas la personne',
         'companies.deleted_at' => V403I_FILTRE,
         'companies.archive_reason' => V403I_FILTRE,
         'companies.insee_ferme_le' => V403I_FILTRE,
@@ -51,9 +59,9 @@ function v403iMarques(): array
         'contacts.email_status' => $technique,
         'deals.derniere_tentative_resultat' => $commercial, 'deals.lost_reason_id' => $commercial, 'deals.raison_perte' => $commercial, 'deals.stage_id' => $commercial, 'deals.status' => $commercial,
         'entreprises_ne_pas_demarcher.siren' => 'lue : `NePasDemarcher::exclues`, prouvé par ApiAnnuaireTest',
-        'envoi_inscriptions.motif_arret' => lu('envoi arrêté pour opposition', 'envoi arrêté par la garde d’opposition'),
+        'envoi_inscriptions.motif_arret' => lu('envoi arrêté pour opposition', 'envoi arrêté par la garde d’opposition', 'contact inscrit par une autre fiche, envoi arrêté pour opposition', 'personne inscrite à un envoi, arrêté pour opposition'),
         'envoi_inscriptions.statut' => 'dit seulement que l’envoi est arrêté ; la raison est dans motif_arret, lue',
-        'envoi_inscriptions_evenements.evenement' => lu('réponse STOP à un envoi'),
+        'envoi_inscriptions_evenements.evenement' => lu('réponse STOP à un envoi', 'contact inscrit par une autre fiche, réponse STOP'),
         'federations.partenariat' => $commercial, 'federations.partenariat_note' => $commercial, 'federations.partenariat_relance_at' => $commercial,
         'health_practitioners.deleted_at' => $corbeille . ' ; l’effacement inscrit aussi l’adresse et le numéro à opt_out',
         'journalists.deleted_at' => $corbeille,
@@ -78,6 +86,8 @@ function v403iRegistres(): array
     $jamaisEcrite = 'table qu’aucun code n’alimente (gardé ci-dessous) ; opt_out et email_suppressions la remplacent';
     $registre = 'lue : cherchée par toutes les coordonnées';
     $annexe = 'annexe d’un registre lu : ';
+    $compteur = 'nombre de plaintes par jour ou par domaine d’envoi, sans personne';
+    $contenu = 'texte d’un de nos envois masqué à l’écran';
 
     return [
         'opt_out' => lu('opt_out business', 'opt_out lettre', 'opt_out réseau', 'opt_out téléphone en clair', 'opt_out téléphone en empreinte'),
@@ -93,10 +103,10 @@ function v403iRegistres(): array
         'commerciaux_collectes.oppose_le' => $registre . ' ; la base l’inscrit au registre durable, et `OppositionParCanal::personnes` ferme tous ses canaux',
         'commerciaux_collectes.efface_le' => $registre . ' ; idem',
         'entreprises_ne_pas_demarcher' => 'lue : `NePasDemarcher::exclues`, prouvé par ApiAnnuaireTest',
-        'abonnements.desabonne_at' => 'toujours écrite avec statut = « desabonne »',
-        'abonnements.motif_desabonnement' => 'idem',
-        'abonnements.statut' => lu('personne désabonnée'),
-        'contacts_retires' => 'écrite à chaque suppression PHYSIQUE, techniques comprises : la personne n’est plus sur la fiche, et seule une empreinte de son nom reste. Son opposition est dans opt_out',
+        'contacts_retires' => 'lue : masque le nom, l’enseigne et le site de l’entreprise, sans écarter la fiche (écrite aussi par des suppressions techniques) ; prouvé par TableauNomsEtOppositionsTest',
+        'envoi_chauffe_jours.plaintes' => $compteur, 'envoi_reputation_constats.taux_plaintes' => $compteur, 'envoi_messages.refus' => 'refus technique d’un serveur de courrier, pas de la personne',
+        'envoi_contenus_envoyes.masque_le' => $contenu, 'envoi_contenus_envoyes.masque_motif' => $contenu, 'envoi_contenus_envoyes.masque_par' => $contenu,
+        'envoi_serveurs.tirage_bloque_le' => 'état d’un de nos serveurs', 'envoi_serveurs.tirage_bloque_motif' => 'idem',
         'contacts_retires_cle' => 'clé secrète de l’empreinte ci-dessus',
         'propositions_champs.effacee_le' => 'valeur proposée par un tiers, jamais posée sur la fiche ; acceptée, elle devient une colonne lue',
         'propositions_champs_ecartees' => 'idem ; l’effacement qui l’écarte inscrit l’adresse et le numéro à opt_out',
@@ -114,7 +124,18 @@ function v403iCoordonnees(): array
     $notreSite = 'pages de notre propre site visitées par la personne, pas une coordonnée à elle';
     $trace = 'trace technique d’une collecte : rien n’en est affiché, et ce qui en est retenu est écrit sur la fiche';
 
+    $vide = 'table qu’aucun code n’alimente (gardé plus bas)';
+
     return [
+        'abonnements.canal' => 'canal de NOTRE lettre', 'abonnements.source_slug' => $notreSite, 'abonnements.identifiants_externes' => 'numéros chez un prestataire, toujours vides',
+        'activities.contact_id' => $cle, 'activities.payload' => 'journal des échanges : ce que la personne y a laissé est écrit aussi sur sa ligne `contacts` ou `personnes`, lue, et son opposition au registre',
+        'contacts_provenances_tiers.contact_id' => $cle,
+        'crm_notes.contact_id' => $vide, 'crm_tasks.contact_id' => $vide, 'email_sends.contact_id' => $vide, 'email_threads.contact_id' => $vide,
+        'linkedin_invitations.contact_id' => $vide, 'linkedin_messages.contact_id' => $vide, 'linkedin_sequence_runs.contact_id' => $vide,
+        'envoi_liens_desinscription.contact_id' => $cle, 'envoi_liens_desinscription.empreinte_adresse' => lu('email : contact, ancien lien de désinscription, empreinte seule'),
+        'envoi_reponses_classements.contact_id' => $cle,
+        'fusions_empreintes.contact_id' => $cle, 'fusions_empreintes.empreinte' => 'empreinte d’une valeur remplacée par une fusion, illisible par le rôle applicatif',
+        'personne_origines_archive.origine' => $notreSite,
         'audience_members.contact_id' => $cle,
         'companies.email_generic' => lu('email : email_generic'), 'companies.phone' => lu('telephone : phone'), 'companies.website' => lu('site : website', 'linkedin : website'),
         'companies.linkedin_url' => lu('linkedin : linkedin_url'),
@@ -132,7 +153,7 @@ function v403iCoordonnees(): array
         'contacts.field_origins' => $origine, 'contacts.field_origins_at' => $origine,
         'deals.derniere_tentative_canal' => $mesure, 'deals.nb_tentatives_contact' => $mesure, 'deals.primary_contact_id' => $cle,
         'entreprises_ne_pas_demarcher.empreinte' => 'empreinte du message reçu, pour refuser un rejeu',
-        'envoi_inscriptions.empreinte_adresse' => lu('email : inscription à un envoi, empreinte seule'),
+        'envoi_inscriptions.empreinte_adresse' => lu('email : inscription à un envoi, empreinte seule', 'email : contact inscrit par une autre fiche, empreinte seule', 'email : contact d’une affaire inscrit ailleurs, empreinte seule', 'email : personne inscrite à un envoi, empreinte seule'),
         'envoi_inscriptions.contact_id' => $cle, 'envoi_inscriptions.version_figee' => 'copie de nos textes d’envoi',
         'envoi_inscriptions_evenements.empreinte_adresse' => 'même adresse que son inscription, lue ; ses STOP sont cherchés comme un registre',
         'envoi_registre_envois.contact_id' => $cle, 'envoi_registre_envois.empreinte_destinataire' => 'empreinte à clé d’un envoi passé, sans registre d’opposition comparable ; l’adresse est celle d’une inscription ou d’un contact, lus',
@@ -165,15 +186,15 @@ function v403iClesJson(): array
         'demande_effacement' => lu('contact, demande d’effacement'),
         'retire_console_le' => 'rangement par la console, réversible : le tableau des marques prouve qu’il n’écarte pas', 'retire_console_par' => 'son auteur',
         'ecartee_motif' => 'fiche fermée, posée avec companies.deleted_at, filtré', 'ecartee_le' => 'sa date', 'ecartee_instant' => 'son instant',
-        'mise_a_l_ecart' => 'dans rgpd_requests, table lue', 'opposition' => 'champ reçu du site, écrit dans personnes.opposition_at, lue', 'exclure_deja_recus' => 'réglage d’une campagne',
+        'mise_a_l_ecart' => 'dans rgpd_requests, table lue', 'opposition' => 'champ reçu du site, écrit dans personnes.opposition_at, lue', 'exclure_deja_recus' => 'réglage d’une campagne', 'plaintes_jour' => 'compteur d’une journée d’envoi',
     ];
 }
 
-/** @return list<string> tables ordinaires reliées à une entreprise */
+/** @return list<string> tables ordinaires reliées à une entreprise, ou à une personne de l'entreprise */
 function v403iTablesReliees(): array
 {
     return array_values(array_map(static fn (stdClass $l): string => $l->t, DB::select("SELECT DISTINCT c.table_name AS t FROM information_schema.columns c JOIN information_schema.tables t USING (table_schema, table_name)
-        WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE' AND (c.column_name ~ '(company|entreprise)_id\$' OR c.column_name IN ('siren', 'siret')) ORDER BY 1")));
+        WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE' AND (c.column_name ~ '(company|entreprise|contact|personne|journalist|journaliste)_id\$' OR c.column_name IN ('siren', 'siret')) ORDER BY 1")));
 }
 
 /** @return list<string> « table.colonne » */
@@ -221,7 +242,16 @@ test('V4-03 — inventaire : une colonne nouvelle fait rougir la garde', functio
     'coordonnée' => ['ALTER TABLE companies ADD COLUMN mobile TEXT', V403I_COORDONNEE, true, true, 'companies.mobile'],
     'JSON sans nom parlant' => ['ALTER TABLE media ADD COLUMN divers JSONB', V403I_COORDONNEE, true, true, 'media.divers'],
     'table nouvelle reliée par le SIREN' => ['CREATE TABLE fictive (siren CHAR(9), courriel_email TEXT)', V403I_COORDONNEE, true, true, 'fictive.courriel_email'],
-    'marque hors des tables reliées' => ['ALTER TABLE activities ADD COLUMN opposition_le DATE', V403I_OPPOSITION, false, false, 'activities.opposition_le'],
+    'marque hors des tables reliées' => ['ALTER TABLE tags ADD COLUMN opposition_le DATE', V403I_OPPOSITION, false, false, 'tags.opposition_le'],
+    'refus' => ['ALTER TABLE tags ADD COLUMN refus_le DATE', V403I_OPPOSITION, false, false, 'tags.refus_le'],
+    'stop' => ['ALTER TABLE tags ADD COLUMN stop_le DATE', V403I_OPPOSITION, false, false, 'tags.stop_le'],
+    'plainte' => ['ALTER TABLE tags ADD COLUMN plainte_le DATE', V403I_OPPOSITION, false, false, 'tags.plainte_le'],
+    'blocage' => ['ALTER TABLE tags ADD COLUMN bloque BOOLEAN', V403I_OPPOSITION, false, false, 'tags.bloque'],
+    'masquage' => ['ALTER TABLE tags ADD COLUMN masque BOOLEAN', V403I_OPPOSITION, false, false, 'tags.masque'],
+    'liste noire' => ['ALTER TABLE tags ADD COLUMN blacklisted BOOLEAN', V403I_OPPOSITION, false, false, 'tags.blacklisted'],
+    'table reliée par contact_id' => ['ALTER TABLE activities ADD COLUMN opposition_le DATE', V403I_MARQUE, false, true, 'activities.opposition_le'],
+    'table nouvelle reliée par personne_id' => ['CREATE TABLE fictive (personne_id BIGINT, refus_le DATE)', V403I_MARQUE, false, true, 'fictive.refus_le'],
+    'table nouvelle reliée par journalist_id' => ['CREATE TABLE fictive (journalist_id BIGINT, courriel_email TEXT)', V403I_COORDONNEE, true, true, 'fictive.courriel_email'],
 ]);
 
 /** @return list<string> clés d'un JSON de fiche ou de personne que le code écrit ou interroge, et qui parlent d'opposition */
@@ -244,7 +274,7 @@ function v403iClesDuCode(string $php): array
         array_push($cles, ...$n[1]);
     }
 
-    return array_values(array_unique(array_filter($cles, static fn (string $c): bool => preg_match('/oppos|opt_?out|ecart|efface|retir|retrait|refus|desabon|anonym|masqu|stop|demarch|exclu/i', $c) === 1)));
+    return array_values(array_unique(array_filter($cles, static fn (string $c): bool => preg_match('/oppos|opt_?out|ecart|efface|retir|retrait|refus|desabon|anonym|masqu|stop|demarch|exclu|plainte|bloqu|blacklist/i', $c) === 1)));
 }
 
 test('V4-03 — inventaire (a) : toute clé JSON d’opposition écrite ou lue par le code est classée', function () {
@@ -263,6 +293,9 @@ test('V4-03 — inventaire (a) : toute clé JSON d’opposition écrite ou lue p
     foreach (["\$meta['oppose_par'] = 1;", "metadata->>'oppose_par'", "jsonb_build_object('le', now(), 'oppose_par', 1)", "'metadata' => json_encode(['a' => 1, 'oppose_par' => 1])", "array_key_exists('oppose_par', \$meta)"] as $code) {
         expect(v403iClesDuCode($code))->toBe(['oppose_par']);
     }
+    foreach (['refus_le', 'stop_le', 'plainte_le', 'bloque_le', 'masque_le', 'blacklist'] as $cle) {
+        expect(v403iClesDuCode("\$meta['{$cle}'] = 1;"))->toBe([$cle]);
+    }
 });
 
 test('V4-03 — inventaire : chaque entrée « lue » cite un cas du tableau qui la prouve, chaque exclusion a sa raison', function () {
@@ -278,9 +311,10 @@ test('V4-03 — inventaire : chaque entrée « lue » cite un cas du tableau qui
 });
 
 test('V4-03 — inventaire : les tables exclues parce que jamais alimentées ne le sont toujours pas', function () {
+    $vides = 'unsubscribes|dnc_entries|dnc_lists|crm_notes|crm_tasks|email_sends|email_threads|linkedin_invitations|linkedin_messages|linkedin_sequence_runs';
     $ecritures = [];
     foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(app_path(), FilesystemIterator::SKIP_DOTS)) as $f) {
-        if (preg_match('/table\([\'"](unsubscribes|dnc_entries|dnc_lists)[\'"]\)\s*->\s*(insert|update|upsert)|INSERT\s+INTO\s+(unsubscribes|dnc_)/i', (string) file_get_contents($f->getPathname())) === 1) {
+        if (preg_match('/table\([\'"](' . $vides . ')[\'"]\)(?:(?!;).)*->\s*(insert|update|upsert)|INSERT\s+INTO\s+(' . $vides . ')/is', (string) file_get_contents($f->getPathname())) === 1) {
             $ecritures[] = $f->getFilename();
         }
     }

@@ -115,6 +115,9 @@ final class Sequenceur
 
     private const REPORT_ATTENTE_LIEN_HEURES = 2;
 
+    /** La sonde passe chaque heure et dure dix minutes au plus ; les listes, toutes les 15 minutes. */
+    private const DELAI_PREMIER_PASSAGE_MINUTES = 90;
+
     private const ACTION_CONTENU_REFUSE = 'envoi.campagne.contenu_refuse';
 
     public function __construct(
@@ -546,9 +549,13 @@ final class Sequenceur
     {
         try {
             $enPanne = $e->hotesEnPanne;
-            if ($e->hotesSansPassage !== [] && $this->attendaitDeja($ws, $inscriptionId, $maintenant)) {
-                $enPanne = array_values(array_unique([...$enPanne, ...$e->hotesSansPassage]));
+            // Un premier constat peut suivre l'allumage de la surveillance ; s'il dure plus d'un passage de chaque tâche, c'est une panne.
+            foreach ($e->hotesSansPassage as $repere => $hote) {
+                if (AlerteLiens::dure($ws . '|' . $repere, self::DELAI_PREMIER_PASSAGE_MINUTES)) {
+                    $enPanne[] = $hote;
+                }
             }
+            $enPanne = array_values(array_unique($enPanne));
             $heures = $e->attente ? self::REPORT_ATTENTE_LIEN_HEURES : self::REPORT_CONTENU_HEURES;
             DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('id', $inscriptionId)->where('statut', 'active')->update([
                 'derniere_erreur' => mb_substr(MotifLien::PREFIXE . implode(MotifLien::SEPARATEUR, $e->motifs), 0, 500),
@@ -557,7 +564,7 @@ final class Sequenceur
             ]);
             (new DepotHotesLiens)->enregistrer($ws, $e->hotesAVerifier); // la transaction du départ est défaite : c'est ici qu'on l'écrit
             if ($enPanne !== []) {
-                AlerteLiens::critique('attente:' . $ws, 'envoi.liens_surveillance_en_panne : des messages attendent, leurs liens n\'ont plus de contrôle favorable récent. Vérifier envoi:liens:listes et envoi:liens:sonde.', ['workspace_id' => $ws, 'hotes' => $enPanne]);
+                AlerteLiens::critique('attente:' . $ws, 'envoi.liens_surveillance_en_panne : des messages attendent, leurs liens n\'ont plus de contrôle favorable récent. Vérifier envoi:liens:listes et envoi:liens:sonde ; un hôte suspendu ne peut être repris que listes allumées (ENVOI_LIENS_SURVEILLANCE_ACTIVE).', ['workspace_id' => $ws, 'hotes' => $enPanne]);
             }
             if (! $e->attente) {
                 $this->alerterContenuUneFois($ws, $inscriptionId, $e);
@@ -567,19 +574,6 @@ final class Sequenceur
         }
 
         return self::REPORTE;
-    }
-
-    /**
-     * Le message attendait-il déjà un contrôle à l'essai précédent ? Un premier refus peut suivre l'allumage de la surveillance ; au
-     * suivant, elle a eu le temps de passer. Lu AVANT que le nouveau refus ne remplace l'ancien.
-     */
-    private function attendaitDeja(string $ws, string $inscriptionId, DateTimeImmutable $maintenant): bool
-    {
-        $i = DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('id', $inscriptionId)->first(['derniere_erreur', 'derniere_erreur_le']);
-
-        return $i?->derniere_erreur_le !== null
-            && (str_contains((string) $i->derniere_erreur, MotifLien::ControleEnAttente->debut()) || str_contains((string) $i->derniere_erreur, MotifLien::LienInjoignable->debut()))
-            && new DateTimeImmutable((string) $i->derniere_erreur_le) <= $maintenant->modify('-' . self::REPORT_ATTENTE_LIEN_HEURES . ' hours');
     }
 
     /**

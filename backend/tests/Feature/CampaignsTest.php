@@ -102,6 +102,19 @@ test('store — scheduled_at futur → status scheduled', function () {
         ->assertJsonPath('status', 'scheduled');
 });
 
+test('store puis update — une date envoyée en UTC par l\'écran garde son instant', function () {
+    [$u] = makeCampaignUser();
+    Queue::fake();
+    $recu = now()->addDays(2)->utc()->format('Y-m-d\TH:i:s.000\Z');
+
+    $id = $this->actingAs($u)->postJson('/api/v1/campaigns', validCampaignPayload(['scheduled_at' => $recu]))->assertStatus(201)->json('id');
+    expect(ScrapingCampaign::findOrFail($id)->scheduled_at->equalTo($recu))->toBeTrue();
+
+    ScrapingCampaign::whereKey($id)->update(['status' => 'draft', 'scheduled_at' => null]);
+    $this->actingAs($u)->putJson("/api/v1/campaigns/{$id}", ['scheduled_at' => $recu])->assertOk();
+    expect(ScrapingCampaign::findOrFail($id)->scheduled_at->equalTo($recu))->toBeTrue();
+});
+
 test('store — sources hors whitelist rejetées', function () {
     [$u] = makeCampaignUser();
 

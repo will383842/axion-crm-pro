@@ -12,6 +12,7 @@ use App\Support\WorkspaceContext;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\Connection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -184,4 +185,67 @@ test('l\'erreur d\'un espace n\'arrête pas les autres : les suivants sont servi
     } finally {
         ScrapingCampaign::flushEventListeners();
     }
+});
+
+test('campaigns:start-scheduled : une date reçue en UTC part à l\'heure dite, ni avant ni après', function () {
+    $c = new ScrapingCampaign(['workspace_id' => $this->espaces['a'], 'created_by' => $this->auteur, 'name' => 'Collecte Exemple', 'status' => 'draft', 'sources' => ['insee'], 'zones' => [['type' => 'department', 'code' => '38']]]);
+    $c->setConnection('pgsql_owner')->save();
+    foreach (['2027-01-15T09:00:00.000Z' => '2027-01-15 10:00:00', '2027-07-15T08:00:00.000Z' => '2027-07-15 10:00:00'] as $recu => $paris) {
+        // Création (affectation) puis modification (`update`) : le même chemin d'écriture.
+        $c->update(['status' => 'scheduled', 'scheduled_at' => $recu, 'expires_at' => $recu]);
+        expect(tecProprio()->selectOne("SELECT to_char(scheduled_at AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD HH24:MI:SS') AS h FROM scraping_campaigns WHERE id = ?", [$c->id])->h)->toBe($paris)
+            ->and($c->fresh()->scheduled_at->equalTo($recu))->toBeTrue()->and($c->fresh()->expires_at->equalTo($recu))->toBeTrue();
+    }
+    $c->update(['scheduled_at' => '2027-01-15T09:00:00.000Z', 'expires_at' => null]);
+    try {
+        foreach (['2027-01-15T08:59:00Z' => 'scheduled', '2027-01-15T09:01:00Z' => 'running'] as $heure => $etat) {
+            $this->travelTo(Carbon::parse($heure)->setTimezone('Europe/Paris'));
+            tecJouer('campaigns:start-scheduled');
+            expect(tecValeur('scraping_campaigns', $c->id, 'status'))->toBe($etat);
+        }
+    } finally {
+        $this->travelBack();
+    }
+});
+
+test('campaigns:start-scheduled : ni une collecte expirée, ni une collecte annulée entre la lecture et l\'écriture ne part', function () {
+    $c = fn (array $plus): int => tecLigne('scraping_campaigns', $this->espaces['a'], $plus + ['created_by' => $this->auteur, 'scheduled_at' => now()->subHour()]);
+    $expiree = $c(['expires_at' => now()->subMinute()]);
+    $annulee = $c([]);
+    ScrapingCampaign::retrieved(static fn (ScrapingCampaign $m) => tecProprio()->table('scraping_campaigns')->where('id', $m->id)->update(['status' => 'cancelled']));
+    try {
+        expect(tecJouer('campaigns:start-scheduled'))->toBe(0)
+            ->and(tecValeur('scraping_campaigns', $expiree, 'status'))->toBe('scheduled')
+            ->and(tecValeur('scraping_campaigns', $annulee, 'status'))->toBe('cancelled');
+        Queue::assertNothingPushed();
+    } finally {
+        ScrapingCampaign::flushEventListeners();
+    }
+});
+
+test('rattachement puis synchronisation : le site qu\'un média a déjà n\'est jamais remplacé, sauf média extrait de sa fiche (naf-extract)', function () {
+    $a = $this->espaces['a'];
+    tecLigne('companies', $a, ['siren' => '900000441', 'denomination' => 'Nom Unique Exemple', 'website' => 'https://societe.example']);
+    $parNom = tecLigne('media', $a, ['publisher' => 'Nom Unique Exemple', 'website' => 'https://blog.example', 'website_method' => 'curated']);
+    $parSiren = tecLigne('media', $a, ['siren' => '900000441', 'website' => 'https://titre.example']);
+    $sansSite = tecLigne('media', $a, ['siren' => '900000441']);
+    $extrait = tecLigne('media', $a, ['siren' => '900000441', 'source' => 'naf-extract', 'website' => 'https://ancien.example']);
+
+    expect(tecJouer('media:link-to-companies'))->toBe(0)->and(tecJouer('media:sync-from-companies'))->toBe(0);
+    foreach ([$parNom => 'https://blog.example', $parSiren => 'https://titre.example', $sansSite => 'https://societe.example', $extrait => 'https://societe.example'] as $id => $site) {
+        expect(tecValeur('media', $id, 'company_id'))->not->toBeNull()->and(tecValeur('media', $id, 'website'))->toBe($site);
+    }
+});
+
+test('prospection:score-email-confidence : un contact à la corbeille n\'est pas noté et ne compte pas pour sa société', function () {
+    $s = tecLigne('companies', $this->espaces['a'], ['website' => 'https://editions.example', 'website_method' => 'manual']);
+    $jete = tecLigne('contacts', $this->espaces['a'], ['company_id' => $s, 'email' => 'accueil@editions.example', 'deleted_at' => now()]);
+    $seule = tecLigne('companies', $this->espaces['a'], ['website' => 'https://seule.example', 'website_method' => 'manual']);
+    tecLigne('contacts', $this->espaces['a'], ['company_id' => $s, 'email' => 'exemple@gmail.com']);
+    tecLigne('contacts', $this->espaces['a'], ['company_id' => $seule, 'email' => 'accueil@seule.example', 'deleted_at' => now()]);
+
+    tecJouer('prospection:score-email-confidence');
+    expect(tecValeur('contacts', $jete, 'email_confidence'))->toBeNull()
+        ->and(tecValeur('companies', $s, 'best_email_confidence'))->toBe('C')
+        ->and(tecValeur('companies', $seule, 'best_email_confidence'))->toBeNull();
 });

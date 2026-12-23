@@ -75,6 +75,7 @@ class ScoreEmailConfidence extends Command
             $rows = DB::table('contacts as ct')
                 ->leftJoin('companies as co', 'co.id', '=', 'ct.company_id')
                 ->where('ct.workspace_id', $espace)
+                ->whereNull('ct.deleted_at')
                 ->whereNotNull('ct.email')
                 ->where('ct.id', '>', $lastId)
                 ->when(! $refresh, fn ($q) => $q->whereNull('ct.email_confidence'))
@@ -146,6 +147,7 @@ class ScoreEmailConfidence extends Command
                             $sub->select(DB::raw(1))
                                 ->from('contacts')
                                 ->whereColumn('contacts.company_id', 'co.id')
+                                ->whereNull('contacts.deleted_at')
                                 ->whereNotNull('contacts.email');
                         });
                 })
@@ -164,6 +166,7 @@ class ScoreEmailConfidence extends Command
             $ids = $companies->pluck('id')->all();
             $contactConf = DB::table('contacts')
                 ->whereIn('company_id', $ids)
+                ->whereNull('deleted_at')
                 ->whereNotNull('email')
                 ->get(['company_id', 'email_confidence', 'email', 'discovery_source'])
                 ->groupBy('company_id');

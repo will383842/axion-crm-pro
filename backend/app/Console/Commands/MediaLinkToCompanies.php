@@ -84,7 +84,7 @@ class MediaLinkToCompanies extends Command
                 ORDER BY m1.id
                 LIMIT ?::bigint
             ) c
-            WHERE m.id = c.media_id
+            WHERE m.id = c.media_id AND m.company_id IS NULL
         SQL, [$espace, $limite]);
 
         // (b) Nom exact UNIQUE — groupé HAVING count(*)=1 (anti-ambiguïté), ensembliste.
@@ -123,7 +123,7 @@ class MediaLinkToCompanies extends Command
               ORDER BY m1.id
               LIMIT ?::bigint
             ) x
-            WHERE m.id = x.id
+            WHERE m.id = x.id AND m.company_id IS NULL
         SQL, [$espace, $espace, $espace, $limite]);
 
         [$deposees, $ambigues] = $this->deposerPairesTitreEditeur($espace, false, $limite);

@@ -46,12 +46,15 @@ class StartScheduledCampaignsCommand extends Command
             ->where('workspace_id', $espace)
             ->where('status', 'scheduled')
             ->whereBetween('scheduled_at', [$limite, now()])
+            ->where(static fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))
             ->chunkById(50, function ($campaigns) use (&$count) {
                 foreach ($campaigns as $campaign) {
-                    $campaign->update([
-                        'status' => 'running',
-                        'started_at' => now(),
-                    ]);
+                    // Statut revérifié par l'écriture : annulée ou démarrée à la main entre-temps, elle ne part pas ici.
+                    $prise = ScrapingCampaign::query()->whereKey($campaign->id)->where('status', 'scheduled')
+                        ->update(['status' => 'running', 'started_at' => now()]);
+                    if ($prise === 0) {
+                        continue;
+                    }
                     dispatch((new LaunchCampaignJob($campaign->id))
                         ->pourEspace((string) $campaign->workspace_id));
                     $count++;

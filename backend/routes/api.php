@@ -45,6 +45,7 @@ use App\Http\Controllers\Api\DoublonsController;
 use App\Http\Controllers\Api\EvenementsController;
 use App\Http\Controllers\Api\FeaturesController;
 use App\Http\Controllers\Api\FederationsController;
+use App\Http\Controllers\Api\FileContactReglagesController;
 use App\Http\Controllers\Api\GlobalSearchController;
 use App\Http\Controllers\Api\JournalistAttachmentController;
 use App\Http\Controllers\Api\JournalistsController;
@@ -237,6 +238,10 @@ Route::prefix('v1')->group(function () {
         Route::get('/reglages/secteurs', [SecteursController::class, 'index'])->middleware('permission:workspaces.manage');
         Route::post('/reglages/secteurs', [SecteursController::class, 'store'])->middleware('permission:workspaces.manage');
         Route::put('/reglages/secteurs/{code}', [SecteursController::class, 'update'])->middleware('permission:workspaces.manage');
+
+        // V4-15 — réglages de la future file de contact (propriétaire). Aucun appel ni envoi.
+        Route::get('/reglages/file-contact', [FileContactReglagesController::class, 'show'])->middleware('permission:workspaces.manage');
+        Route::put('/reglages/file-contact', [FileContactReglagesController::class, 'update'])->middleware('permission:workspaces.manage');
 
         // Companies
         Route::get('/companies', [CompaniesController::class, 'index'])->middleware('permission:companies.view');

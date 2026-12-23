@@ -1,0 +1,191 @@
+/**
+ * V4-15 — Réglages de la future file de contact (propriétaire seulement : sans le droit, la carte ne s'affiche pas).
+ * Aucun appel, SMS ni envoi : ces réglages disent seulement qui POURRAIT être proposé, et quand.
+ */
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { api, messageApiLisible, qualifierErreur } from "@/lib/api";
+import {
+  Button,
+  Card,
+  CardEyebrow,
+  CardHeader,
+  CardTitle,
+  Input,
+} from "@/components/ui";
+
+export interface ReglagesFile {
+  actif: boolean;
+  jours: number[];
+  plages: Array<{ debut: string; fin: string }>;
+  feries_supplementaires: string[];
+  plafond_jour: number;
+  plafond_personne_30j: number;
+}
+
+const CLE = ["reglages", "file-contact"] as const;
+const JOURS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi"];
+
+export function FileContactReglages() {
+  const lecture = useQuery({
+    queryKey: CLE,
+    retry: false,
+    queryFn: async () =>
+      (await api.get<ReglagesFile>("/reglages/file-contact")).data,
+  });
+
+  if (lecture.error !== null && lecture.data === undefined) {
+    // 403 : pas le propriétaire. 404 : serveur sans cette route (démo). Dans les deux cas, pas de carte.
+    return [403, 404].includes(
+      qualifierErreur(lecture.error).status ?? 0,
+    ) ? null : (
+      <p className="mt-4 text-sm text-slate-600">
+        Les réglages de la file de contact n’ont pas pu être lus.
+      </p>
+    );
+  }
+  // Réponse vide ou d'une autre forme : rien à afficher, rien à écrire.
+  if (!Array.isArray(lecture.data?.plages)) return null;
+
+  return <Formulaire initial={lecture.data} />;
+}
+
+function Formulaire({ initial }: { initial: ReglagesFile }) {
+  const qc = useQueryClient();
+  const [r, setR] = useState(initial);
+  const [feries, setFeries] = useState(
+    initial.feries_supplementaires.join(", "),
+  );
+
+  const ecrire = useMutation({
+    mutationFn: async () =>
+      (
+        await api.put<ReglagesFile>("/reglages/file-contact", {
+          ...r,
+          feries_supplementaires: feries.split(/[\s,;]+/).filter(Boolean),
+        })
+      ).data,
+    onSuccess: (data) => {
+      qc.setQueryData(CLE, data);
+      toast.success("Réglages enregistrés");
+    },
+    onError: (e) =>
+      toast.error(messageApiLisible(e) ?? "Enregistrement impossible."),
+  });
+
+  const plage = (i: number, champ: "debut" | "fin", valeur: string) =>
+    setR({
+      ...r,
+      plages: r.plages.map((p, j) => (j === i ? { ...p, [champ]: valeur } : p)),
+    });
+
+  return (
+    <Card className="mt-4">
+      <CardHeader>
+        <div>
+          <CardEyebrow>File de contact (à venir)</CardEyebrow>
+          <CardTitle className="mt-1 text-base">Quand et combien</CardTitle>
+        </div>
+      </CardHeader>
+      <form
+        className="space-y-4 text-sm"
+        onSubmit={(e) => {
+          e.preventDefault();
+          ecrire.mutate();
+        }}
+      >
+        <p className="text-slate-600">
+          Aucun appel ni message n’est lancé. Les valeurs de départ, à confirmer
+          par le responsable, sont aussi les limites : on peut les resserrer,
+          pas les élargir. Heure de Paris.
+        </p>
+        <label className="flex items-center gap-2 font-medium">
+          <input
+            type="checkbox"
+            checked={r.actif}
+            onChange={(e) => setR({ ...r, actif: e.target.checked })}
+          />
+          Activer la file de contact
+        </label>
+        <fieldset className="flex flex-wrap gap-3">
+          <legend className="mb-1 font-medium">
+            Jours permis (jamais les jours fériés)
+          </legend>
+          {JOURS.map((nom, i) => (
+            <label key={nom} className="flex items-center gap-1">
+              <input
+                type="checkbox"
+                checked={r.jours.includes(i + 1)}
+                onChange={(e) =>
+                  setR({
+                    ...r,
+                    jours: e.target.checked
+                      ? [...r.jours, i + 1].sort()
+                      : r.jours.filter((j) => j !== i + 1),
+                  })
+                }
+              />
+              {nom}
+            </label>
+          ))}
+        </fieldset>
+        {r.plages.map((p, i) => (
+          <div key={i} className="flex items-center gap-2">
+            <span>Plage {i + 1} : de</span>
+            <Input
+              type="time"
+              aria-label={`Début de la plage ${i + 1}`}
+              value={p.debut}
+              onChange={(e) => plage(i, "debut", e.target.value)}
+            />
+            <span>à</span>
+            <Input
+              type="time"
+              aria-label={`Fin de la plage ${i + 1}`}
+              value={p.fin}
+              onChange={(e) => plage(i, "fin", e.target.value)}
+            />
+          </div>
+        ))}
+        <label className="block">
+          <span className="mb-1 block font-medium">
+            Jours fériés ajoutés (AAAA-MM-JJ, séparés par des virgules)
+          </span>
+          <Input value={feries} onChange={(e) => setFeries(e.target.value)} />
+        </label>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="block">
+            <span className="mb-1 block font-medium">Personnes par jour</span>
+            <Input
+              type="number"
+              min={0}
+              max={500}
+              value={r.plafond_jour}
+              onChange={(e) =>
+                setR({ ...r, plafond_jour: Number(e.target.value) })
+              }
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block font-medium">
+              Tentatives par personne sur 30 jours
+            </span>
+            <Input
+              type="number"
+              min={0}
+              max={4}
+              value={r.plafond_personne_30j}
+              onChange={(e) =>
+                setR({ ...r, plafond_personne_30j: Number(e.target.value) })
+              }
+            />
+          </label>
+        </div>
+        <Button type="submit" variant="primary" loading={ecrire.isPending}>
+          Enregistrer la file de contact
+        </Button>
+      </form>
+    </Card>
+  );
+}

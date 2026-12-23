@@ -6,6 +6,7 @@ use App\Jobs\LaunchZoneScrapingJob;
 use App\Models\ScraperRun;
 use App\Models\ScrapingCampaign;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -47,17 +48,39 @@ final class EtapesCollecte
         return array_values($etapes);
     }
 
-    /** @return Builder<ScraperRun> relevés des zones arrêtées par une pause et pas encore reparties */
+    /** @return Builder<ScraperRun> relevés des zones arrêtées par une pause et pas encore reparties ; un relevé plus récent de la même zone et de la même source l'emporte */
     public static function reportees(int $campaignId): Builder
     {
         return ScraperRun::query()->where('campaign_id', $campaignId)->where('status', 'cancelled')
-            ->where('response_payload->motif_arret', self::MOTIF_PAUSE)->whereNull('response_payload->reprise');
+            ->where('response_payload->motif_arret', self::MOTIF_PAUSE)->whereNull('response_payload->reprise')
+            ->whereRaw('NOT EXISTS (SELECT 1 FROM scraper_runs plus_recent WHERE plus_recent.campaign_id = scraper_runs.campaign_id
+                AND plus_recent.id > scraper_runs.id AND plus_recent.source = scraper_runs.source
+                AND ' . self::zoneSql('plus_recent') . ' = ' . self::zoneSql('scraper_runs') . ')');
+    }
+
+    /**
+     * Prend la prochaine place libre : une zone tous les `60 / max_requests_per_minute` secondes, toutes origines confondues (premier
+     * lancement, suite, zones reportées). Une zone reportée part donc après celles encore en file. À appeler dans la transaction qui
+     * met la zone en file : la collecte reste verrouillée, et un échec rend la place.
+     *
+     * @param  int  $dejaLancees  zones déjà lancées : situe la file d'une collecte partie avant que cette heure soit notée
+     */
+    public static function prendreUnePlace(ScrapingCampaign $campaign, int $dejaLancees): Carbon
+    {
+        $verrouillee = ScrapingCampaign::query()->lockForUpdate()->findOrFail($campaign->id);
+        $ecart = (int) ceil(60 / max(1, $verrouillee->max_requests_per_minute));
+        $libre = $verrouillee->donneeDeSuivi('prochain_depart') ?? (int) $verrouillee->started_at?->getTimestamp() + $dejaLancees * $ecart;
+        // À la seconde supérieure : la file ne connaît que des secondes entières.
+        $place = max((int) ceil((float) now()->format('U.u')), (int) $libre);
+        ScrapingCampaign::noterSuivi($campaign->id, ['prochain_depart' => $place + $ecart]);
+
+        return now()->setTimestamp($place);
     }
 
     /** Remet en file une zone reportée. Faux si une autre tâche l'a prise, ou si la collecte n'est plus en cours sur ce départ. */
-    public static function reprendre(ScrapingCampaign $campaign, ScraperRun $releve, int $delai): bool
+    public static function reprendre(ScrapingCampaign $campaign, ScraperRun $releve): bool
     {
-        return DB::transaction(static function () use ($campaign, $releve, $delai): bool {
+        return DB::transaction(static function () use ($campaign, $releve): bool {
             if ($campaign->departEnCours()->lockForUpdate()->first(['id']) === null
                 || self::reportees($campaign->id)->whereKey($releve->id)->update(['response_payload->reprise' => true]) === 0) {
                 return false;
@@ -75,7 +98,7 @@ final class EtapesCollecte
             $job->dejaTraitees = (int) ($releve->response_payload['reprendre_a'] ?? $releve->response_payload['companies_processed'] ?? 0);
             // `beforeCommit` : en file AVANT la validation de la prise, pour qu'un échec de mise en file l'annule.
             dispatch($job->pourEspace((string) $campaign->workspace_id)->auDepart($campaign->jetonDepart())->beforeCommit())
-                ->delay(now()->addSeconds($delai));
+                ->delay(self::prendreUnePlace($campaign, $campaign->runs_total));
 
             return true;
         });
@@ -97,9 +120,9 @@ final class EtapesCollecte
         foreach (DB::select(
             "SELECT DISTINCT ON (source, zone) source, zone, status, motif FROM (
                 SELECT id, source, status, response_payload->>'motif_arret' AS motif,
-                       COALESCE(request_payload->>'department', request_payload->'zone'->>'code') AS zone
+                       " . self::zoneSql('scraper_runs') . ' AS zone
                   FROM scraper_runs WHERE campaign_id = ?
-             ) releves ORDER BY source, zone, id DESC",
+             ) releves ORDER BY source, zone, id DESC',
             [$campaign->id],
         ) as $r) {
             $finies[self::cle((string) $r->source, (string) $r->zone)] = in_array($r->status, self::STATUTS_FINIS, true) && $r->motif !== self::MOTIF_PAUSE;
@@ -111,6 +134,12 @@ final class EtapesCollecte
         }
 
         return true;
+    }
+
+    /** Zone d'un relevé, quelle que soit la tâche qui l'a écrit. */
+    private static function zoneSql(string $table): string
+    {
+        return "COALESCE({$table}.request_payload->>'department', {$table}.request_payload->'zone'->>'code')";
     }
 
     private static function cle(string $source, string $zone): string

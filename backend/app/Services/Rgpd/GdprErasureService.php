@@ -2,6 +2,8 @@
 
 namespace App\Services\Rgpd;
 
+use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Outbound\OppositionSortante;
 use App\Crm\Presse\LienJournalisteContact;
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
@@ -220,17 +222,8 @@ class GdprErasureService
             // l'opposition sur son adresse et par `contacts_retires`). Et un
             // numéro personnel ici mais standard dans un autre espace ne l'est
             // pas non plus (relecture E2 : jamais par union).
-            foreach ($opposables as $telephone) {
-                if ($telephone !== $phone) {
-                    $this->dedup->addOptOut(
-                        null,
-                        $telephone,
-                        source: $sourceOpposition,
-                        reason: $reason,
-                        scopes: DeduplicationService::UNIVERS_OPPOSITION,
-                    );
-                }
-            }
+            // Ses fiches refusent aussi les appels, même si son numéro est un standard qu'on n'oppose pas.
+            $this->opposerNumeros($email, $telephones, array_values(array_filter($opposables, static fn (string $t): bool => $t !== $phone)), $sourceOpposition, $reason);
 
             // La preuve (« plus rien ne reste ») est DIFFÉRÉE : elle parcourt des
             // tables entières. Le journal ne porte JAMAIS l'adresse en clair.
@@ -238,6 +231,33 @@ class GdprErasureService
 
             return ['deleted' => $deleted, 'opt_out_added' => true, 'verification' => 'aucune', 'personnels' => $personnels];
         });
+    }
+
+    /**
+     * Art. 21 depuis la console : la personne s'oppose sur tous les canaux, donc au téléphone aussi. Mêmes numéros que {@see self::erase()},
+     * sans rien masquer.
+     */
+    public function opposerAuTelephone(string $email, string $source, string $reason): void
+    {
+        $email = strtolower(trim($email));
+        $telephones = EffacementCoordonneesFiches::telephonesDesContacts($email);
+        $opposables = EffacementCoordonneesFiches::releverPartout($email, $telephones, EffacementCoordonneesFiches::clesNomDesContacts($email))['opposables'];
+        $this->opposerNumeros($email, $telephones, $opposables, $source, $reason);
+    }
+
+    /**
+     * Inscrit les numéros opposables, puis ferme toutes les fiches de la personne, doublon sans adresse compris : reconnu à son nom, au même
+     * numéro.
+     *
+     * @param  list<string>  $telephones  tous les siens
+     * @param  list<string>  $opposables
+     */
+    private function opposerNumeros(string $email, array $telephones, array $opposables, string $source, ?string $reason): void
+    {
+        foreach ($opposables as $telephone) {
+            $this->dedup->addOptOut(null, $telephone, source: $source, reason: $reason, scopes: DeduplicationService::UNIVERS_OPPOSITION, marquer: false);
+        }
+        EcartTelephone::marquerPorteurs($telephones, null, PersonneDuRefus::parAdresse($email));
     }
 
     /**

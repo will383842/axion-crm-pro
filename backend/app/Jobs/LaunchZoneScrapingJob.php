@@ -332,7 +332,7 @@ class LaunchZoneScrapingJob implements ShouldQueue
     {
         $campagne = ScrapingCampaign::find($this->campaignId);
         if ($campagne !== null && $campagne->status === 'running' && $campagne->estDuDepart($this->depart)) {
-            EtapesCollecte::reprendre($campagne, $releve, 0);
+            EtapesCollecte::reprendre($campagne, $releve);
         }
     }
 

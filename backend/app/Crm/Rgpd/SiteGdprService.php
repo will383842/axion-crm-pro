@@ -3,6 +3,8 @@
 namespace App\Crm\Rgpd;
 
 use App\Crm\Ingest\PersonnesIngestService;
+use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Taxonomy;
 use App\Services\Audit\AuditHashChain;
 use App\Support\WorkspaceContext;
@@ -209,6 +211,7 @@ final class SiteGdprService
         $email = mb_strtolower(trim($email));
         $emailHash = hash('sha256', $email);
         $ecart = [];
+        $telephone = null;
 
         if (in_array($scope, ['both', 'business'], true)) {
             $businessId = $this->workspaceId((string) config('crm.ingest.business_workspace', 'axion-ia'));
@@ -272,18 +275,11 @@ final class SiteGdprService
                 );
                 $ecart['business'] = $res['bilan'];
 
-                // Anti-réinsertion par téléphone : les numéros PERSONNELS
-                // seulement, et personnels dans CHAQUE espace où on les trouve
-                // (`opt_out.phone` est global : un standard ailleurs n'est pas
-                // opposé).
-                foreach (EffacementCoordonneesFiches::opposablesPartout($email, $res['personnels'], $clesNom, $businessId) as $telephone) {
-                    $this->optOutTelephone($telephone, 'business');
-                }
-
                 // Un rejeu de la même demande ne re-signale pas.
                 if ($res['nouvelle']) {
                     SignalementDemandeEffacement::signaler($businessId, 'site');
                 }
+                $telephone = [$businessId, $telephones, $res['personnels'], $clesNom];
             }
             $this->optOut($email, $emailHash, 'business');
         }
@@ -318,6 +314,20 @@ final class SiteGdprService
                 }
             }
             $this->optOut($email, $emailHash, 'vivier');
+        }
+
+        // Le téléphone EN DERNIER : l'adresse est déjà opposée dans chaque univers. Si une erreur de concurrence remonte d'ici, le site
+        // rejoue sa demande et rien de ce qui précède n'est perdu.
+        if ($telephone !== null) {
+            [$businessId, $telephones, $personnels, $clesNom] = $telephone;
+            // Anti-réinsertion par téléphone : les numéros PERSONNELS
+            // seulement, et personnels dans CHAQUE espace où on les trouve
+            // (`opt_out.phone` est global : un standard ailleurs n'est pas
+            // opposé).
+            foreach (EffacementCoordonneesFiches::opposablesPartout($email, $personnels, $clesNom, $businessId) as $numero) {
+                $this->optOutTelephone($numero, 'business');
+            }
+            EcartTelephone::marquerPorteurs($telephones, null, PersonneDuRefus::parAdresse($email, $personKey));
         }
 
         // La chaîne d'audit porte la PREUVE de la demande — hash, jamais l'email.

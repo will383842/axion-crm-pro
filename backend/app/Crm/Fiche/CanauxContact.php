@@ -4,6 +4,7 @@ namespace App\Crm\Fiche;
 
 use App\Crm\Collecte\OppositionParCanal;
 use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Telephone\NormaliseurTelephone;
 use App\Envoi\Conformite\RegistreOppositionManuel;
@@ -111,12 +112,16 @@ final class CanauxContact
     {
         $cree = EcartTelephone::marquerPersonne($ws, $personKey) > 0;
         ['tels' => $tels, 'ecarte' => $ecarte] = $this->coordonnees($ws, $personKey);
-        if (! $ecarte) {
+        // Connue seulement par une demande (table `personnes`) : son refus n'est pas perdu, son numéro entre au registre.
+        $tels = $tels !== [] ? $tels : DB::table('personnes')->where('workspace_id', $ws)->where('person_key', $personKey)->whereNotNull('phone')->pluck('phone')->map(strval(...))->values()->all();
+        if (! $ecarte && $tels === []) {
             throw new InvalidArgumentException('Aucune coordonnée à mettre à l’écart.'); // aucune fiche
         }
         foreach ($tels as $t) {
             $cree = $this->parCanal->inscrireChamp($ws, $t, self::MOTIF, $auteur) || $cree;
         }
+        // Ses doublons sans clé (même adresse, ou même nom au même numéro), et leurs numéros.
+        EcartTelephone::marquerPorteurs([], $ws, PersonneDuRefus::parAdresse(null, $personKey));
 
         return $cree;
     }

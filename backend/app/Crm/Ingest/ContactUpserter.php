@@ -2,6 +2,7 @@
 
 namespace App\Crm\Ingest;
 
+use App\Crm\Opposition\EcartTelephone;
 use DateTimeInterface;
 use Illuminate\Support\Facades\DB;
 
@@ -176,7 +177,10 @@ final class ContactUpserter
 
         $update['field_origins'] = json_encode($origins, JSON_THROW_ON_ERROR);
 
-        DB::table('contacts')->where('id', $existing->id)->update($update);
+        DB::transaction(static function () use ($workspaceId, $existing, $update): void {
+            DB::table('contacts')->where('id', $existing->id)->update($update);
+            EcartTelephone::suivreCorrection($workspaceId, (int) $existing->id, $existing, $update, 'ingestion');
+        });
 
         $this->rattacherPersonne($workspaceId, $personKey, (int) $existing->id, (int) $existing->company_id);
 

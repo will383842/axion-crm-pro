@@ -139,3 +139,30 @@ test('V4-01 — down() retire les index seuls, le journal reste ; up() est rejou
     $migration->up();
     expect(v401Index())->toBe(V401_INDEX)->and(DB::table('espace_apporteur_journal')->count())->toBe(1);
 });
+
+test('V4-01 — un index resté invalide après sa pose fait ÉCHOUER la migration ; le rejeu le reconstruit', function () {
+    $migration = require database_path(V401_FICHIER);
+    $migration->down();
+    // Même effet qu'une connexion coupée puis rejouée par Laravel : l'index existe, invalide, et IF NOT EXISTS passe.
+    $casser = true;
+    DB::listen(function ($q) use (&$casser) {
+        if ($casser && str_contains($q->sql, 'IF NOT EXISTS idx_companies_annuaire_nom')) {
+            $casser = false;
+            DB::statement("UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'idx_companies_annuaire_nom'::regclass");
+        }
+    });
+
+    expect(fn () => $migration->up())->toThrow(RuntimeException::class, 'idx_companies_annuaire_nom');
+    $migration->up();
+    expect(v401Index())->toBe(V401_INDEX)
+        ->and((bool) DB::selectOne("SELECT indisvalid AS ok FROM pg_index WHERE indexrelid = 'idx_companies_annuaire_nom'::regclass")->ok)->toBeTrue()
+        ->and(DB::selectOne('SHOW lock_timeout')->lock_timeout)->toBe('0');
+});
+
+test('V4-01 — la liste des formes juridiques est fermée : ni personne, ni groupement de personnes, ni code inconnu', function () {
+    $presentable = (string) (new ReflectionClassConstant(require database_path(V401_FICHIER), 'PRESENTABLE'))->getValue();
+    foreach (['1000', '2110', '2210', '2310', '2900', '3999', '8888', '9999'] as $code) {
+        expect($presentable)->not->toContain($code);
+    }
+    expect($presentable)->toContain('|5499|', '|5710|', '|6540|', '|9220|', '[ND]');
+});

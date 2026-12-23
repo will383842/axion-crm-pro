@@ -24,8 +24,33 @@ return new class extends Migration
 {
     public $withinTransaction = false;
 
+    /**
+     * Liste FERMÉE des formes juridiques INSEE admises : des personnes morales. Absents, donc écartés : « 1… » (personnes
+     * physiques), « 2… » (indivisions, sociétés de fait ou en participation) et tout code inconnu.
+     * En expression régulière : au-delà de 100 valeurs, PostgreSQL ne reconnaît plus un IN dans le prédicat d'un index.
+     */
+    private const FORMES = '3110|3120|3205|3210|3220|3290|'
+        . '4110|4120|4130|4140|4150|4160|'
+        . '5191|5192|5193|5194|5195|5196|5202|5203|5306|5307|5308|5309|5370|5385|5410|5415|'
+        . '5422|5426|5430|5431|5432|5442|5443|5451|5453|5454|5455|5458|5459|5460|5470|5485|'
+        . '5498|5499|5505|5510|5515|5520|5522|5525|5530|5531|5532|5542|5543|5546|5547|5548|'
+        . '5551|5552|5553|5554|5555|5558|5559|5560|5570|5585|5599|5605|5610|5615|5620|5622|'
+        . '5625|5630|5631|5632|5642|5643|5646|5647|5648|5651|5652|5653|5654|5655|5658|5659|'
+        . '5660|5670|5685|5699|5710|5720|5770|5785|5800|'
+        . '6100|6210|6220|6316|6317|6318|6411|6511|6521|6532|6533|6534|6535|6536|6537|6538|'
+        . '6539|6540|6541|6542|6543|6544|6551|6554|6558|6560|6561|6562|6563|6564|6565|6566|'
+        . '6567|6568|6569|6571|6572|6573|6574|6575|6576|6577|6578|6585|6588|6589|6595|6596|'
+        . '6597|6598|6599|6901|'
+        . '7111|7112|7113|7120|7150|7160|7171|7172|7179|7190|7210|7220|7225|7229|7230|7312|'
+        . '7313|7321|7322|7323|7331|7340|7341|7342|7343|7344|7345|7346|7347|7348|7349|7351|'
+        . '7352|7353|7354|7355|7356|7357|7361|7362|7363|7364|7365|7366|7367|7371|7372|7373|'
+        . '7378|7379|7381|7382|7383|7384|7385|7389|7410|7430|7450|7470|7490|'
+        . '8110|8120|8130|8140|8150|8160|8170|8190|8210|8250|8290|8310|8311|8410|8420|8450|'
+        . '8470|8490|'
+        . '9110|9150|9210|9220|9221|9222|9223|9224|9230|9240|9260|9300|9900|9970';
+
     private const PRESENTABLE = "deleted_at IS NULL AND siren IS NOT NULL AND denomination IS NOT NULL AND country_code = 'FR'"
-        . " AND legal_form ~ '^[2-9][0-9]{3}$' AND COALESCE(metadata->>'personne_physique', '') <> 'true'"
+        . " AND legal_form ~ '^(" . self::FORMES . ")$' AND denomination NOT LIKE '%[ND]%' AND COALESCE(metadata->>'personne_physique', '') <> 'true'"
         . ' AND insee_non_diffusible_le IS NULL AND insee_ferme_le IS NULL'
         . " AND COALESCE(archive_reason, '') NOT IN ('non_diffusible', 'entreprise_radiee', 'duplicate', 'manual')";
 
@@ -50,19 +75,33 @@ return new class extends Migration
         return DB::transactionLevel() === 0 ? ' CONCURRENTLY' : '';
     }
 
+    /** null : l'index n'existe pas. */
+    private static function valide(string $index): ?bool
+    {
+        $i = DB::selectOne('SELECT indisvalid AS ok FROM pg_index WHERE indexrelid = to_regclass(?)', [$index]);
+
+        return $i === null ? null : (bool) $i->ok;
+    }
+
     public function up(): void
     {
-        foreach (self::INDEX as $nom => [$cle, $couvertes, $condition]) {
-            $invalide = DB::selectOne(
-                'SELECT 1 AS e FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = ? AND NOT i.indisvalid',
-                [$nom],
-            );
-            if ($invalide !== null) {
-                DB::statement('DROP INDEX' . self::concurremment() . ' IF EXISTS ' . $nom);
+        // Une transaction longue déjà ouverte ferait attendre la pose sans fin.
+        DB::statement("SET lock_timeout = '30s'");
+        try {
+            foreach (self::INDEX as $nom => [$cle, $couvertes, $condition]) {
+                if (self::valide($nom) === false) {
+                    DB::statement('DROP INDEX' . self::concurremment() . ' IF EXISTS ' . $nom);
+                }
+                DB::statement('CREATE INDEX' . self::concurremment() . ' IF NOT EXISTS ' . $nom
+                    . ' ON companies (' . $cle . ')' . ($couvertes === null ? '' : ' INCLUDE (' . $couvertes . ')')
+                    . ' WHERE ' . self::PRESENTABLE . ($condition === null ? '' : ' AND ' . $condition));
+                // Connexion coupée pendant la pose : Laravel rejoue l'instruction, IF NOT EXISTS trouve l'index invalide et passe.
+                if (self::valide($nom) !== true) {
+                    throw new RuntimeException($nom . ' est INVALIDE : relancer la migration.');
+                }
             }
-            DB::statement('CREATE INDEX' . self::concurremment() . ' IF NOT EXISTS ' . $nom
-                . ' ON companies (' . $cle . ')' . ($couvertes === null ? '' : ' INCLUDE (' . $couvertes . ')')
-                . ' WHERE ' . self::PRESENTABLE . ($condition === null ? '' : ' AND ' . $condition));
+        } finally {
+            DB::statement('RESET lock_timeout');
         }
 
         DB::transaction(function (): void {

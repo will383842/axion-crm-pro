@@ -161,7 +161,7 @@ final class AppliquerEnrichissement
             }
         }
         foreach ($personnes as $x) {
-            if (self::marqueeOpposee($x) || $this->reception->estOppose($espace, $x->email, $x->phone) || EcartTelephone::marquee($espace, (int) $x->id, $x->person_key)) {
+            if (self::marqueeOpposee($x) || $this->reception->estOppose($espace, $x->email, $x->phone) || EcartTelephone::marquee($espace, (int) $x->id, [$x->person_key])) {
                 return true;
             }
         }

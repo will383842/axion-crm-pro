@@ -4,31 +4,31 @@ namespace App\Envoi\Sante;
 
 use App\Socle\Alertes\Alerte;
 use App\Support\WorkspaceContext;
+use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
  * Alerte transactionnelle par le Socle (cloche + e-mail de l'application). JAMAIS par une boîte de prospection :
- * si l'expéditeur de l'application est une boîte ou un domaine d'envoi, l'alerte est REFUSÉE (journal seul).
+ * si l'expéditeur de l'application est une boîte ou un domaine d'envoi, le COURRIEL est refusé ; la cloche, qui n'a pas
+ * d'expéditeur, sonne quand même et la trace critique reste. La cloche sonne une fois par constat ouvert, pas à chaque passage.
  */
 final class EmetteurAlerteSocle implements EmetteurAlerteSante
 {
-    public function __construct(private readonly Alerte $alerte) {}
+    public function __construct(private readonly Alerte $alerte, private readonly DepotSante $depot = new DepotSanteDb) {}
 
     public function alerter(string $workspaceId, string $source, Constat $constat): bool
     {
         try {
+            $ouvertLe = $this->ouvertLe($workspaceId, $source, $constat->code);
             $refus = self::motifDeRefus();
             if ($refus !== null) {
-                // L'alerte n'est pas perdue : tout son contenu reste dans le journal.
-                Log::critical('[ENVOI] alerte de santé NON ENVOYÉE : ' . $refus, [
+                // L'alerte n'est pas perdue : tout son contenu reste dans le journal, et la cloche sonne.
+                Log::critical('[ENVOI] alerte de santé NON ENVOYÉE par courriel : ' . $refus, [
                     'workspace_id' => $workspaceId, 'source' => $source, 'code' => $constat->code, 'gravite' => $constat->gravite, 'detail' => $constat->detail,
                 ]);
-
-                return false;
             }
-
-            return $this->alerte->envoyer(
+            $message = [
                 // L'ESPACE est dans le titre : le regroupement du Socle (titre + produit + gravité) ne doit pas
                 // absorber, dans sa fenêtre de 15 min, l'alerte d'un espace pour celle d'un autre.
                 'Santé des envois : ' . $constat->code . ' (espace ' . $workspaceId . ', ' . $source . ', ' . $constat->gravite . ($constat->palier === 2 ? ', palier 2' : '') . ')',
@@ -37,11 +37,31 @@ final class EmetteurAlerteSocle implements EmetteurAlerteSante
                 $constat->gravite,
                 '/envoi/sante',
                 ['workspace_id' => $workspaceId, 'source' => $source, 'code' => $constat->code],
-            );
+                $ouvertLe,
+            ];
+            if ($refus !== null) {
+                $this->alerte->sonner(...$message);
+
+                return false; // jamais acquittée sans courriel : retentée au passage suivant
+            }
+
+            return $this->alerte->envoyerJusquAuCourriel(...$message);
         } catch (\Throwable $e) {
             Log::error('[ENVOI] alerte de santé en échec.', ['exception' => $e::class]);
 
             return false;
+        }
+    }
+
+    /** Ouverture du constat en cours : borne de « la cloche a déjà sonné ». Null si aucun constat, ou lecture en panne (la trace critique doit partir). */
+    private function ouvertLe(string $ws, string $source, string $code): ?DateTimeImmutable
+    {
+        try {
+            $depuis = $this->depot->constatsOuverts($ws, $source)[$code]['depuis'] ?? null;
+
+            return $depuis === null ? null : new DateTimeImmutable($depuis);
+        } catch (\Throwable) {
+            return null;
         }
     }
 

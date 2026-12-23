@@ -25,7 +25,7 @@ final class ReleveCible
     ];
 
     /** @param  Closure(string): int  $lancer  lance la commande pour une fiche, rend son code de sortie */
-    public function __construct(private readonly string $workspaceId, private readonly Closure $lancer) {}
+    public function __construct(private readonly string $workspaceId, private readonly Closure $lancer, private readonly FicheEnvoyable $fiches) {}
 
     /** Rétablit un curseur resté déplacé par un arrêt brutal. */
     public function reparer(): void
@@ -35,10 +35,13 @@ final class ReleveCible
         }
     }
 
-    /** Rend le premier code de sortie non nul, sinon 0. */
+    /** Rend le premier code de sortie non nul, sinon 0. Une fiche opposée entre-temps n'est pas relevée. */
     public function fiche(int $id): int
     {
         foreach (self::COMMANDES as $traitement => $commande) {
+            if ($this->fiches->opposees($this->workspaceId, [$id]) !== []) {
+                return 0;
+            }
             [$sql, $liaisons] = $traitement === EmailSiteVerifie::TRAITEMENT
                 ? EmailSiteVerifie::selectionSql($this->workspaceId, $id - 1, 1)
                 : TelephoneSiteVerifie::selectionSql($this->workspaceId, $id - 1, 1);

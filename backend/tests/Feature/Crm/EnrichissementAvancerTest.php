@@ -10,6 +10,7 @@ use App\Crm\Propositions\Propositions;
 use App\Crm\Sites\ArbitrageClaude;
 use App\Crm\Sites\CurseurTraitement;
 use App\Crm\Sites\EmailSiteVerifie;
+use App\Crm\Sites\FicheEnvoyable;
 use App\Crm\Sites\GardeDisque;
 use App\Crm\Sites\ReleveCible;
 use App\Crm\Sites\TelephoneSiteVerifie;
@@ -177,7 +178,7 @@ test('curseur resté déplacé par un arrêt brutal : rétabli au lancement suiv
         $pendant ??= CurseurTraitement::lire($this->espace, EmailSiteVerifie::TRAITEMENT);
 
         return 0;
-    });
+    }, app(FicheEnvoyable::class));
     $releve->fiche($id);
     expect($pendant)->toBe($id - 1)->and(CurseurTraitement::lire($this->espace, EmailSiteVerifie::TRAITEMENT))->toBe(777);
 

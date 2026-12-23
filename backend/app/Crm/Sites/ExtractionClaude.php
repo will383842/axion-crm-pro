@@ -5,9 +5,10 @@ namespace App\Crm\Sites;
 use App\Crm\Claude\AppelClaude;
 use App\Crm\Claude\ArretClaude;
 use App\Crm\Claude\BudgetClaude;
-use App\Crm\Collecte\NumeroOppose;
+use App\Crm\Claude\FicheRetiree;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Propositions\Propositions;
+use App\Crm\Propositions\ValeurOpposee;
 use App\Crm\Scraping\EmailMxValidator;
 use App\Crm\Taxonomy;
 use App\Crm\Telephone\NormaliseurTelephone;
@@ -30,8 +31,12 @@ use stdClass;
  * numéro français ni surtaxé, ni d'hébergeur, de prestataire ou de fax, ni
  * opposé. Champ vide : écrit ; champ vidé à la main : proposition.
  *
- * Le texte est une donnée NON FIABLE : aucun outil, sortie imposée par schéma,
- * adresses nominatives retirées avant l'envoi. Marqueur `metadata.extraction_claude`
+ * Le texte est une donnée NON FIABLE : aucun outil, sortie imposée par schéma.
+ * Seules partent les lignes qui portent une adresse générique ou un numéro, sans
+ * nom de personne ni coordonnée opposée (`ExtraitCoordonnees`). Une page en
+ * PANNE n'est ni payée ni marquée ; essais manqués et arrêt sur pannes :
+ * `EssaisFiche`. L'opposition de la fiche est relue avant chaque envoi et, avec
+ * celle de la valeur (`ValeurOpposee`), sous verrou avant l'écriture. Marqueur `metadata.extraction_claude`
  * {le, v} : une page n'est payée qu'une fois.
  */
 final class ExtractionClaude
@@ -42,7 +47,8 @@ final class ExtractionClaude
 
     public const PAQUET = 40;
 
-    public const TEXTE_MAX = 8000;
+    /** Texte de la page fouillé chez nous (le pied de page compris) ; seul l'extrait part (`ExtraitCoordonnees::MAX`). */
+    public const TEXTE_MAX = 40_000;
 
     public const CAS_USAGE = 'extraction_site_claude';
 
@@ -60,35 +66,43 @@ final class ExtractionClaude
         'telephones' => 'numéros écrits',
         'propositions' => 'propositions (champ vidé à la main)',
         'rejets' => 'réponses rejetées (absentes de la page, opposées, surtaxées, nominatives…)',
+        'en_panne' => 'site en panne : non marquées, à reprendre',
         'exclues' => 'jamais envoyées (opposée, protégée, personne ou modifiée)',
     ];
 
     /** @var array<string, int> */
     public array $bilan;
 
-    private int $derniere = 0;
+    /** @var list<int> vues dans cette exécution : jamais reprises avant la suivante */
+    private array $vues = [];
+
+    private readonly EssaisFiche $essais;
+
+    /** Pages de la fiche en cours qui ont répondu. */
+    private int $pagesLues = 0;
 
     public function __construct(
         private readonly string $workspaceId,
         private readonly AppelClaude $claude,
-        private readonly LecturePageAccueil $lecteur,
+        private readonly PreuveSiren $lecteur,
         private readonly FicheEnvoyable $fiches,
         private readonly Propositions $propositions,
         private readonly EmailMxValidator $mx,
         private readonly EmailConfidenceService $confiance,
     ) {
         $this->bilan = array_fill_keys(array_keys(self::LIBELLES), 0);
+        $this->essais = new EssaisFiche($workspaceId, BudgetClaude::POSTE_EXTRACTION, $fiches);
     }
 
     /** Coût maximal d'une fiche, en micro-dollars. */
     public static function coutMaximal(): int
     {
-        return AppelClaude::coutMaximal(BudgetClaude::POSTE_EXTRACTION, 4 * self::TEXTE_MAX + 1500, (string) json_encode(self::SCHEMA));
+        return AppelClaude::coutMaximal(BudgetClaude::POSTE_EXTRACTION, 4 * ExtraitCoordonnees::MAX + 1500, (string) json_encode(self::SCHEMA));
     }
 
     public static function compter(string $workspaceId): int
     {
-        return (int) DB::selectOne('SELECT count(*) AS n FROM companies c WHERE ' . self::conditionSql(), [$workspaceId, 0])->n;
+        return (int) DB::selectOne('SELECT count(*) AS n FROM companies c WHERE ' . self::conditionSql() . ' AND ' . EssaisFiche::permisSql(BudgetClaude::POSTE_EXTRACTION), [$workspaceId])->n;
     }
 
     /**
@@ -101,7 +115,11 @@ final class ExtractionClaude
         $parcourues = 0;
         while (true) {
             $combien = $limite === null ? self::PAQUET : min(self::PAQUET, $limite - $parcourues);
-            $ids = $combien <= 0 ? [] : DB::select('SELECT c.id FROM companies c WHERE ' . self::conditionSql() . ' ORDER BY c.id LIMIT ?', [$this->workspaceId, $this->derniere, $combien]);
+            $ids = $combien <= 0 ? [] : DB::select(
+                'SELECT c.id FROM companies c WHERE ' . self::conditionSql() . ' AND ' . EssaisFiche::permisSql(BudgetClaude::POSTE_EXTRACTION)
+                    . ' AND c.id <> ALL(?::bigint[]) ORDER BY ' . EssaisFiche::nombreSql(BudgetClaude::POSTE_EXTRACTION) . ', c.id LIMIT ?',
+                [$this->workspaceId, PerimetreEnrichissement::liste($this->vues), $combien],
+            );
             if ($ids === []) {
                 break;
             }
@@ -110,9 +128,8 @@ final class ExtractionClaude
                     if ($arreter()) {
                         break 2;
                     }
-                    $this->fiche((int) $l->id);
-                    $this->derniere = (int) $l->id;
-                    $parcourues++;
+                    $this->vues[] = (int) $l->id;
+                    $parcourues += (int) $this->fiche((int) $l->id);
                 }
             } finally {
                 $this->claude->journaliser(BudgetClaude::POSTE_EXTRACTION, self::CAS_USAGE);
@@ -135,11 +152,11 @@ final class ExtractionClaude
         $email = mb_strtolower($brut);
 
         return EmailSiteVerifie::juger($email, $site)[0] === EmailSiteVerifie::GENERIQUE
-            && EligibiliteCampagne::peutRecevoir($email) && $this->mx->isDeliverable($email) ? $email : null;
+            && ! $this->adresseOpposee($email) && $this->mx->isDeliverable($email) ? $email : null;
     }
 
     /** Le numéro (forme nationale) aux mêmes conditions, règles de `TelephoneSiteVerifie` ; sinon null. */
-    public function telephone(string $brut, string $texte, string $html, bool $mentions): ?string
+    public function telephone(string $brut, string $texte, string $html, bool $mentions, ?int $ficheId = null): ?string
     {
         $brut = trim($brut);
         // Entier dans la page : jamais un morceau de SIRET ou de TVA.
@@ -155,10 +172,11 @@ final class ExtractionClaude
         }
 
         return array_key_exists($numero, $connus) && $connus[$numero] === null
-            && ! NumeroOppose::parmi($this->workspaceId, [$numero]) ? $numero : null;
+            && ValeurOpposee::telephones($this->workspaceId, $ficheId, [$numero]) === [] ? $numero : null;
     }
 
-    private function fiche(int $id): void
+    /** Rend vrai si la fiche est finie ou si un appel a été payé : elle compte dans `--limite`. */
+    private function fiche(int $id): bool
     {
         $f = $this->fiches->lire($this->workspaceId, $id);
         $site = $f === null ? null : LecturePageAccueil::cible((string) $f->website);
@@ -168,45 +186,98 @@ final class ExtractionClaude
             || ! VerificationSite::memeSite((string) ($marqueur['url'] ?? ''), $site)) {
             $this->bilan['exclues']++;
 
-            return;
+            return false;
         }
-        $this->bilan['fiches_lues']++;
+        $this->pagesLues = 0;
         $page = $this->page($site, is_string($marqueur['preuve'] ?? null) ? $marqueur['preuve'] : null);
-        $texte = $page === null ? '' : TextePage::sansAdressesNominatives(TextePage::lisible($page['corps'], self::TEXTE_MAX));
+        if ($page === false) {
+            // Une page utile n'a pas été lue : on ne sait pas, la fiche n'est ni payée ni marquée.
+            $this->bilan['en_panne']++;
+            $this->essais->panne($f, $this->pagesLues === 0);
+
+            return false;
+        }
+        $this->essais->lu();
+        $this->bilan['fiches_lues']++;
+        $texte = $page === null ? '' : TextePage::lisible($page['corps'], self::TEXTE_MAX);
+        $extrait = ExtraitCoordonnees::rediger($texte, $this->opposees($id, $texte));
         $valeurs = [];
-        if ($page === null || preg_match('/@|(?:\d[ .\-]*){9}/', str_replace('[adresse]', '', $texte)) !== 1) {
+        if ($page === null || $extrait === '') {
             $this->bilan['sans_appel']++;
         } else {
-            $reponse = $this->claude->interroger(
-                BudgetClaude::POSTE_EXTRACTION,
-                "Relève dans le texte d'un site l'adresse e-mail générique (contact, info, accueil…) et le numéro de téléphone de l'entreprise qui tient le site. "
-                    . "Recopie-les exactement comme ils sont écrits. Jamais ceux d'une personne, de l'hébergeur, d'un prestataire, ni un fax. Absent ou douteux : chaîne vide.\n"
-                    . TextePage::encadrer($texte),
-                self::SCHEMA,
-            ) ?? [];
+            try {
+                $reponse = $this->claude->interroger(
+                    BudgetClaude::POSTE_EXTRACTION,
+                    "Voici les lignes d'un site qui portent une adresse e-mail ou un numéro ; « […] » remplace des mots retirés. Relève l'adresse e-mail générique (contact, info, accueil…) et le numéro de téléphone de l'entreprise qui tient le site. "
+                        . "Recopie-les exactement comme ils sont écrits. Jamais ceux d'une personne, de l'hébergeur, d'un prestataire, ni un fax. Absent ou douteux : chaîne vide.\n"
+                        . TextePage::encadrer($extrait),
+                    self::SCHEMA,
+                    $this->essais->avantEnvoi($f),
+                ) ?? [];
+            } catch (FicheRetiree) {
+                $this->bilan['exclues']++;
+
+                return false;
+            } catch (ArretClaude $e) {
+                $e->ficheEnCause || $this->essais->rendre($f);
+
+                throw $e;
+            }
             $rendus = ['email_generic' => $reponse['email'] ?? '', 'phone' => $reponse['telephone'] ?? ''];
             foreach ($rendus as $champ => $brut) {
                 if (! is_string($brut) || trim($brut) === '' || trim((string) $f->{$champ}) !== '') {
                     continue;
                 }
-                $valeur = $champ === 'phone' ? $this->telephone($brut, $texte, $page['corps'], $page['mentions']) : $this->email($brut, $texte, $site);
+                $valeur = match (true) {
+                    ! str_contains($extrait, trim($brut)) => null, // jamais envoyée : inventée, retirée ou d'une personne
+                    $champ === 'phone' => $this->telephone($brut, $texte, $page['corps'], $page['mentions'], $id),
+                    default => $this->email($brut, $texte, $site),
+                };
                 $valeur === null ? $this->bilan['rejets']++ : $valeurs[$champ] = $valeur;
             }
         }
         $this->ecrire($f, $valeurs, $page['url'] ?? $site, (string) ($marqueur['preuve'] ?? ''));
+
+        return true;
     }
 
-    /** @return array{url: string, corps: string, mentions: bool}|null */
-    private function page(string $site, ?string $preuve): ?array
+    /**
+     * Les coordonnées de la page qui ne doivent pas partir, telles qu'écrites : opposées, ou sur une liste de refus.
+     *
+     * @return list<string>
+     */
+    private function opposees(int $id, string $texte): array
+    {
+        $valeurs = ExtraitCoordonnees::valeurs($texte);
+        $adresses = array_filter($valeurs['adresses'], fn (string $a): bool => $this->adresseOpposee(mb_strtolower($a)));
+
+        return [...array_values($adresses), ...ValeurOpposee::telephones($this->workspaceId, $id, $valeurs['numeros'])];
+    }
+
+    private function adresseOpposee(string $email): bool
+    {
+        return ! EligibiliteCampagne::peutRecevoir($email) || ValeurOpposee::email($this->workspaceId, $email);
+    }
+
+    /**
+     * @return array{url: string, corps: string, mentions: bool}|false|null null : accueil jugé illisible ; false : une page est en panne
+     *
+     * @phpstan-impure
+     */
+    private function page(string $site, ?string $preuve): array|false|null
     {
         $accueil = $this->lire($site, $site);
-        if ($accueil === null) {
-            return null;
+        if (! is_string($accueil)) {
+            return $accueil;
         }
         $mentions = EmailSiteVerifie::pagePreuve($preuve, VerificationSite::lienMentions($accueil, $site), $site);
         $contact = EmailSiteVerifie::liensContact($accueil, $site, $mentions)[0] ?? null;
         foreach (array_filter([$contact, $mentions]) as $url) {
-            if (($corps = $this->lire($url, $site)) !== null) {
+            $corps = $this->lire($url, $site);
+            if ($corps === false) {
+                return false;
+            }
+            if ($corps !== null) {
                 return ['url' => $url, 'corps' => $corps, 'mentions' => $url === $mentions];
             }
         }
@@ -214,21 +285,33 @@ final class ExtractionClaude
         return ['url' => $site, 'corps' => $accueil, 'mentions' => false];
     }
 
-    private function lire(string $url, string $site): ?string
+    /** Le corps de la page ; null : jugée (404, interdite, autre site) ; false : en panne. */
+    private function lire(string $url, string $site): string|false|null
     {
-        $lu = $this->lecteur->lire([$url], true)[$url] ?? null;
+        $lu = $this->lecteur->page($url);
+        if ($lu === null) {
+            return $this->lecteur->pasLu() ? false : null;
+        }
+        $this->pagesLues++;
 
-        return ($lu['statut'] ?? null) === LecturePageAccueil::STATUT_LU && VerificationSite::motifArrivee($site, (string) ($lu['finale'] ?? '')) === null
-            ? (string) ($lu['corps'] ?? '') : null;
+        return VerificationSite::motifArrivee($site, $lu['finale']) === null ? $lu['corps'] : null;
     }
 
     /** @param  array<string, string>  $valeurs  champ vide sur la fiche => valeur retenue */
     private function ecrire(stdClass $f, array $valeurs, string $page, string $preuve): void
     {
         $origines = json_decode((string) $f->field_origins, true);
-        $aEcrire = array_filter($valeurs, static fn (string $champ): bool => ! in_array($origines[$champ] ?? null, Taxonomy::FIELD_ORIGINS_PROTEGEES, true), ARRAY_FILTER_USE_KEY);
+        $aEcrire = [];
         $jour = Carbon::now(VerificationSite::FUSEAU)->toDateString();
-        $ecrit = DB::transaction(function () use ($f, $valeurs, $aEcrire, $page, $preuve, $jour): bool {
+        $ecrit = $this->fiches->sousVerrou($this->workspaceId, (int) $f->id, function () use ($f, &$valeurs, &$aEcrire, $origines, $page, $preuve, $jour): int {
+            // La valeur elle-même : son opposition a pu arriver pendant l'appel.
+            foreach ($valeurs as $champ => $valeur) {
+                if ($champ === 'phone' ? ValeurOpposee::telephones($this->workspaceId, (int) $f->id, [$valeur]) !== [] : $this->adresseOpposee($valeur)) {
+                    unset($valeurs[$champ]);
+                    $this->bilan['rejets']++;
+                }
+            }
+            $aEcrire = array_filter($valeurs, static fn (string $champ): bool => ! in_array($origines[$champ] ?? null, Taxonomy::FIELD_ORIGINS_PROTEGEES, true), ARRAY_FILTER_USE_KEY);
             CurseurTraitement::ecrire($this->workspaceId, self::TRAITEMENT, (int) $f->id);
             if ($aEcrire === []) {
                 DB::statement("SET LOCAL app.conserver_updated_at = 'on'");
@@ -245,11 +328,12 @@ final class ExtractionClaude
             }
             if ($aEcrire !== []) {
                 $note = isset($aEcrire['email_generic']) ? $this->confiance->score($aEcrire['email_generic'], (string) $f->website) : null;
-                $sql .= 'field_origins = ' . $objet('field_origins') . ' || ?::jsonb, signals = ' . $objet('signals') . ' || ?::jsonb, updated_at = now(),
+                $sql .= 'field_origins = ' . $objet('field_origins') . ' || ?::jsonb, field_origins_at = ' . $objet('field_origins_at') . ' || ?::jsonb, signals = ' . $objet('signals') . ' || ?::jsonb, updated_at = now(),
                     best_email_confidence = CASE WHEN ?::char IS NOT NULL AND (best_email_confidence IS NULL OR best_email_confidence > ?::char) THEN ?::char ELSE best_email_confidence END, ';
                 array_push(
                     $liaisons,
                     json_encode(array_fill_keys(array_keys($aEcrire), Propositions::ORIGINE_SITE_VERIFIE), JSON_THROW_ON_ERROR),
+                    json_encode(array_fill_keys(array_keys($aEcrire), Carbon::now('UTC')->toIso8601String()), JSON_THROW_ON_ERROR),
                     json_encode($signaux, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
                     $note,
                     $note,
@@ -257,16 +341,16 @@ final class ExtractionClaude
                 );
             }
             $n = DB::update(
-                "UPDATE companies AS c SET {$sql}metadata = c.metadata || jsonb_build_object(?::text, ?::jsonb) WHERE " . self::conditionSql() . ' AND c.id = ? AND c.website = ?' . $gardes,
-                [...$liaisons, self::MARQUEUR, json_encode(['le' => $jour, 'v' => self::VERSION], JSON_THROW_ON_ERROR), $this->workspaceId, 0, (int) $f->id, (string) $f->website],
+                "UPDATE companies AS c SET {$sql}metadata = (c.metadata - ?::text) || jsonb_build_object(?::text, ?::jsonb) WHERE " . self::conditionSql() . ' AND c.id = ? AND c.website = ?' . $gardes,
+                [...$liaisons, EssaisFiche::cle(BudgetClaude::POSTE_EXTRACTION), self::MARQUEUR, json_encode(['le' => $jour, 'v' => self::VERSION], JSON_THROW_ON_ERROR), $this->workspaceId, (int) $f->id, (string) $f->website],
             );
             foreach ($n > 0 ? array_diff_key($valeurs, $aEcrire) : [] as $champ => $valeur) {
                 $this->propositions->proposerAutomatisme($this->workspaceId, Propositions::ENTREPRISE, (int) $f->id, $champ, $valeur, Propositions::ORIGINE_SITE_VERIFIE, $page);
             }
 
-            return $n > 0;
+            return $n;
         });
-        if (! $ecrit) {
+        if ($ecrit === 0) {
             $this->bilan['exclues']++;
 
             return;
@@ -276,10 +360,10 @@ final class ExtractionClaude
         $this->bilan['propositions'] += count($valeurs) - count($aEcrire);
     }
 
-    /** Site PROUVÉ (marqueur vérifié), un champ manquant, page jamais payée. Liaisons : espace, dernière fiche vue. */
+    /** Site PROUVÉ (marqueur vérifié), un champ manquant, page jamais payée. Liaison : espace. */
     private static function conditionSql(): string
     {
-        return "c.workspace_id = ? AND c.id > ? AND c.website IS NOT NULL AND btrim(c.website) <> ''
+        return "c.workspace_id = ? AND c.website IS NOT NULL AND btrim(c.website) <> ''
             AND c.metadata -> '" . SiteFiable::CLE . "' ->> 'statut' IN ('" . implode("', '", SiteFiable::STATUTS_VERIFIES) . "')
             AND (COALESCE(btrim(c.phone), '') = '' OR COALESCE(btrim(c.email_generic), '') = '')
             AND (c.metadata -> '" . self::MARQUEUR . "') IS NULL AND " . FicheEnvoyable::conditionSql();

@@ -89,7 +89,7 @@ final class ClaudeFixtures
 
     /**
      * @param  list<array{0: int, 1: array<string, mixed>}|Closure>  $api  réponses, dans l'ordre ; la dernière se répète
-     * @param  array<string, string|array{0: int, 1: string, 2?: array<string, string>}>  $pages
+     * @param  array<string, string|array{0: int, 1: string, 2?: array<string, string>}|Closure>  $pages  une fermeture rend l'une des deux autres formes
      */
     public static function reseau(array $api, array $pages = []): void
     {
@@ -104,6 +104,7 @@ final class ClaudeFixtures
             }
             self::$pages[] = $q->url();
             $p = $pages[$q->url()] ?? [404, ''];
+            $p = $p instanceof Closure ? $p() : $p;
             $p = is_string($p) ? [200, "<!doctype html><html><body>{$p}</body></html>"] : $p;
 
             return Http::response($p[1], $p[0], ($p[2] ?? []) + ['Content-Type' => 'text/html; charset=utf-8']);

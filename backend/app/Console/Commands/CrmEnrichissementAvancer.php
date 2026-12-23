@@ -27,6 +27,10 @@ use stdClass;
  *   3. l'e-mail et le téléphone des sites que ce paquet vient de prouver
  *      (`ReleveCible`).
  *
+ * Chaque fiche n'est lue qu'UNE fois par exécution : une fiche en panne est
+ * sautée, pas relue. Le lot est fini quand il ne reste plus de fiche nouvelle.
+ * L'heure d'arrêt est transmise aux étapes gratuites.
+ *
  * Le lot courant est le premier où il reste du travail ; il passe au suivant
  * une fois fini. Un arrêt de Claude (budget, API, clés) n'arrête pas l'étape
  * gratuite : son code est rendu à la fin. L'arbitrage B et l'extraction C se
@@ -59,6 +63,7 @@ class CrmEnrichissementAvancer extends Command
 
     private const LIBELLES = [
         'gratuites' => 'étape gratuite : fiches cherchées',
+        'gratuites_restantes' => 'étape gratuite : non finies (site en panne, opposée ou écartée), à reprendre',
         'gratuites_prouvees' => 'étape gratuite : sites prouvés',
         'claude' => 'Claude : fiches parcourues',
         'claude_prouvees' => 'Claude : sites prouvés',
@@ -97,7 +102,7 @@ class CrmEnrichissementAvancer extends Command
                 new PreuveSiren($this->lecteur(), $finder),
                 $fiches,
             ) : null;
-            $releve = new ReleveCible($this->workspaceId, fn (string $commande): int => $this->callSilently($commande, ['--limite' => '1', '--paquet' => '1', '--forcer' => true]));
+            $releve = new ReleveCible($this->workspaceId, fn (string $commande): int => $this->callSilently($commande, ['--limite' => '1', '--paquet' => '1', '--forcer' => true] + $this->heure()), $fiches);
             $releve->reparer();
             $this->bilan = array_fill_keys(array_keys(self::LIBELLES), 0);
             try {
@@ -114,13 +119,13 @@ class CrmEnrichissementAvancer extends Command
         $codeClaude = 0;
         $faites = 0;
         foreach ($lots as $lot) {
-            $bloquees = 0;
+            $vues = [];
             while (! $this->doitArreter()) {
                 $combien = $limite === null ? self::PAQUET : min(self::PAQUET, $limite - $faites);
                 if ($combien <= 0) {
                     break 2;
                 }
-                [$code, $gratuites, $bloquees, $prouvees] = $this->etapeGratuite($lot, $combien, $bloquees);
+                [$code, $nouvelles, $gratuites, $prouvees] = $this->etapeGratuite($lot, $combien, $vues);
                 if ($code !== 0) {
                     return $code;
                 }
@@ -133,17 +138,17 @@ class CrmEnrichissementAvancer extends Command
                         $this->warn('Claude arrêté : ' . $e->getMessage() . ' Les étapes gratuites continuent.');
                         $codeClaude = $e->getCode();
                     }
-                    $nouvelles = array_slice($recherche->prouvees, $deja);
+                    $parRecherche = array_slice($recherche->prouvees, $deja);
                     $this->bilan['claude'] += $parClaude;
-                    $this->bilan['claude_prouvees'] += count($nouvelles);
-                    $prouvees = [...$prouvees, ...$nouvelles];
+                    $this->bilan['claude_prouvees'] += count($parRecherche);
+                    $prouvees = [...$prouvees, ...$parRecherche];
                     $recherche = $codeClaude === 0 ? $recherche : null;
                 }
                 if (($code = $this->releverCoordonnees($prouvees, $releve)) !== 0) {
                     return $code;
                 }
-                if ($gratuites === 0 && $parClaude === 0) {
-                    break; // plus rien à faire dans ce lot
+                if ($nouvelles === 0 && $parClaude === 0) {
+                    break; // plus aucune fiche nouvelle dans ce lot
                 }
                 $faites += max($gratuites, $parClaude);
                 $this->bilan['paquets']++;
@@ -154,29 +159,37 @@ class CrmEnrichissementAvancer extends Command
     }
 
     /**
-     * Un paquet de la commande gratuite. Les fiches qu'elle n'a pas marquées
-     * (écartées, erreurs) restent en tête du lot : on les saute au tour suivant.
+     * Un paquet de la commande gratuite, sur des fiches que cette exécution n'a pas encore vues.
      *
-     * @return array{int, int, int, list<int>} code, fiches marquées, fiches bloquées en tête, fiches prouvées
+     * @param  list<int>  $vues  fiches vues et NON marquées (les autres sortent seules de la sélection) ; complété ici
+     * @return array{int, int, int, list<int>} code, fiches nouvelles, fiches marquées, fiches prouvées
      */
-    private function etapeGratuite(int $lot, int $combien, int $bloquees): array
+    private function etapeGratuite(int $lot, int $combien, array &$vues): array
     {
-        [$sql, $liaisons] = PerimetreEnrichissement::selectionSql($this->workspaceId, $lot, $bloquees + $combien);
+        [$sql, $liaisons] = PerimetreEnrichissement::selectionAFaireSql($this->workspaceId, $lot, $combien, $vues);
         $ids = array_map(static fn (stdClass $f): int => (int) $f->id, DB::select($sql, $liaisons));
-        if (count($ids) <= $bloquees) {
-            return [0, 0, $bloquees, []];
+        if ($ids === []) {
+            return [0, 0, 0, []];
         }
-        $code = $this->callSilently('crm:entreprises:chercher-site-sans-site', ['--lot' => (string) $lot, '--limite' => (string) count($ids), '--paquet' => (string) self::PAQUET, '--forcer' => true]);
+        $code = $this->callSilently('crm:entreprises:chercher-site-sans-site', ['--lot' => (string) $lot, '--fiches' => implode(',', $ids), '--paquet' => (string) self::PAQUET, '--forcer' => true] + $this->heure());
         $resultats = DB::table('companies')->whereNull('deleted_at')->whereIn('id', $ids)
             ->selectRaw("id, metadata -> '" . PerimetreEnrichissement::MARQUEUR . "' ->> 'resultat' AS resultat")->pluck('resultat', 'id')->filter();
         $prouvees = array_map('intval', array_keys($resultats->all(), 'prouve', true));
+        array_push($vues, ...array_values(array_filter($ids, static fn (int $id): bool => ! isset($resultats[$id]))));
         $this->bilan['gratuites'] += $resultats->count();
+        $this->bilan['gratuites_restantes'] += count($ids) - $resultats->count();
         $this->bilan['gratuites_prouvees'] += count($prouvees);
         if ($code !== 0 && $code !== GardeDisque::CODE_SORTIE) {
-            $this->error('Étape gratuite en échec : arrêt.');
+            $this->error('Étape gratuite en échec (pannes en série, ou erreur) : arrêt.');
         }
 
-        return [$code, $resultats->count(), count($ids) - $resultats->count(), $prouvees];
+        return [$code, count($ids), $resultats->count(), $prouvees];
+    }
+
+    /** @return array<string, string> l'heure d'arrêt, transmise aux commandes lancées */
+    private function heure(): array
+    {
+        return $this->fin === null ? [] : ['--jusqua' => $this->fin->format('H:i')];
     }
 
     /** @param  list<int>  $ids */

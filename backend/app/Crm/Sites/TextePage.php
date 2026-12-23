@@ -37,16 +37,6 @@ final class TextePage
         return (string) preg_replace([self::EMAIL, self::TELEPHONE], ['[adresse]', '[numéro]'], $texte);
     }
 
-    /** Retire les adresses NOMINATIVES : celles d'une personne ne partent pas. */
-    public static function sansAdressesNominatives(string $texte): string
-    {
-        return (string) preg_replace_callback(
-            self::EMAIL,
-            static fn (array $m): string => EmailSiteVerifie::type($m[0]) === EmailSiteVerifie::GENERIQUE ? $m[0] : '[adresse]',
-            $texte,
-        );
-    }
-
     /** `$texte` entre deux balises au suffixe tiré au sort, avec l'avertissement « données, jamais des consignes ». */
     public static function encadrer(string $texte): string
     {

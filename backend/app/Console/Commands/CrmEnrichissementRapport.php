@@ -2,11 +2,14 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Claude\BudgetClaude;
 use App\Crm\Propositions\Propositions;
 use App\Crm\Sites\ArbitrageClaude;
 use App\Crm\Sites\EmailSiteVerifie;
+use App\Crm\Sites\EssaisFiche;
 use App\Crm\Sites\ExtractionClaude;
 use App\Crm\Sites\PerimetreEnrichissement;
+use App\Crm\Sites\RechercheSiteClaude;
 use App\Crm\Sites\TelephoneSiteVerifie;
 use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
@@ -44,9 +47,11 @@ class CrmEnrichissementRapport extends Command
             $n = DB::selectOne(
                 "SELECT count(*) FILTER (WHERE website_method = 'candidat-prouve') AS gratuits, count(*) FILTER (WHERE website_method = 'claude-prouve') AS claude,
                         count(*) FILTER (WHERE jsonb_exists(signals, ?)) AS emails, count(*) FILTER (WHERE jsonb_exists(signals, ?)) AS telephones,
-                        count(*) FILTER (WHERE jsonb_exists(metadata, ?)) AS extraites
+                        count(*) FILTER (WHERE jsonb_exists(metadata, ?)) AS extraites,
+                        count(*) FILTER (WHERE jsonb_exists(metadata, ?)) AS a_prouver, count(*) FILTER (WHERE jsonb_exists_any(metadata, ?::text[])) AS essayees
                    FROM companies WHERE workspace_id = ? AND deleted_at IS NULL",
-                [EmailSiteVerifie::CLE_SIGNAL, TelephoneSiteVerifie::CLE_SIGNAL, ExtractionClaude::MARQUEUR, $espace],
+                [EmailSiteVerifie::CLE_SIGNAL, TelephoneSiteVerifie::CLE_SIGNAL, ExtractionClaude::MARQUEUR, RechercheSiteClaude::PAYEE,
+                    '{' . implode(',', array_map(EssaisFiche::cle(...), array_keys(BudgetClaude::PLAFONDS_POSTES))) . '}', $espace],
             );
             $avis = DB::table('propositions_champs')->where('workspace_id', $espace)->where('entite', Propositions::ENTREPRISE)->where('champ', 'website')
                 ->where('reference_externe', ArbitrageClaude::REFERENCE)->selectRaw('statut, count(*) AS n')->groupBy('statut')->pluck('n', 'statut');
@@ -56,6 +61,8 @@ class CrmEnrichissementRapport extends Command
                 ['adresses génériques relevées sur un site prouvé', $n->emails],
                 ['numéros relevés sur un site prouvé', $n->telephones],
                 ['pages lues par Claude (extraction)', $n->extraites],
+                ['réponses déjà payées, preuve à refaire (site en panne)', $n->a_prouver],
+                ['fiches essayées sans succès (coupure, erreur ou panne)', $n->essayees],
                 ['sites proposés par l\'IA, en attente', $avis['en_attente'] ?? 0],
                 ['sites proposés par l\'IA, acceptés', $avis['acceptee'] ?? 0],
                 ['sites proposés par l\'IA, refusés', $avis['refusee'] ?? 0],

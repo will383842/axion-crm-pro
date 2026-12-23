@@ -11,6 +11,8 @@ use App\Crm\Scraping\EmailMxValidator;
 use App\Crm\Sites\ArbitrageClaude;
 use App\Crm\Sites\ExtractionClaude;
 use App\Crm\Sites\FicheEnvoyable;
+use App\Crm\Sites\PreuveSiren;
+use App\Services\Domain\DomainFinderService;
 use App\Services\Email\EmailConfidenceService;
 use Illuminate\Console\Command;
 
@@ -34,7 +36,7 @@ class CrmEntreprisesArbitrerSiteClaude extends Command
 
     protected $description = 'Sites probables : avis de Claude (proposition, jamais une écriture) ; sites prouvés : e-mail et téléphone lus dans la page. PAYANT, éteint par défaut.';
 
-    public function handle(FicheEnvoyable $fiches, Propositions $propositions, EmailMxValidator $mx, EmailConfidenceService $confiance): int
+    public function handle(FicheEnvoyable $fiches, Propositions $propositions, EmailMxValidator $mx, EmailConfidenceService $confiance, DomainFinderService $finder): int
     {
         $etape = (string) $this->option('etape');
         $limite = $this->entier('limite');
@@ -46,7 +48,7 @@ class CrmEntreprisesArbitrerSiteClaude extends Command
             return $code;
         }
 
-        return $this->encadrer(function () use ($etape, $limite, $aBlanc, $fiches, $propositions, $mx, $confiance): int {
+        return $this->encadrer(function () use ($etape, $limite, $aBlanc, $fiches, $propositions, $mx, $confiance, $finder): int {
             if ($aBlanc) {
                 $this->info('[À BLANC] aucun appel, aucune écriture.');
                 if ($etape !== 'extraction') {
@@ -64,7 +66,7 @@ class CrmEntreprisesArbitrerSiteClaude extends Command
             }
             $arreter = fn (): bool => $this->doitArreter();
             $claude = new AppelClaude($this->workspaceId, new BudgetClaude, RotationCles::depuisConfig(), $arreter);
-            $lecteur = $this->lecteur();
+            $lecteur = new PreuveSiren($this->lecteur(), $finder);
             foreach ([
                 'arbitrage' => new ArbitrageClaude($this->workspaceId, $claude, $lecteur, $fiches, $propositions),
                 'extraction' => new ExtractionClaude($this->workspaceId, $claude, $lecteur, $fiches, $propositions, $mx, $confiance),

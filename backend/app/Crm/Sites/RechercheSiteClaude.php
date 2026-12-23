@@ -5,6 +5,7 @@ namespace App\Crm\Sites;
 use App\Crm\Claude\AppelClaude;
 use App\Crm\Claude\ArretClaude;
 use App\Crm\Claude\BudgetClaude;
+use App\Crm\Claude\FicheRetiree;
 use App\Crm\FichesProtegees;
 use App\Crm\Pharmacies\SelectionEnrichissement;
 use App\Crm\Presse\LecturePageAccueil;
@@ -29,14 +30,21 @@ use stdClass;
  *   - `aucun`    : aucune adresse recevable ;
  *   - `illisible`: réponse payée mais inexploitable (la fiche n'est pas repayée).
  *
- * Une fiche est écrite dès qu'elle est finie, dans sa propre transaction : un
- * arrêt brutal ne perd jamais plus d'un appel payé.
+ * La réponse payée est écrite dès son arrivée (`metadata.recherche_claude_payee`),
+ * avant la preuve : site en panne ou arrêt brutal, le passage suivant ne refait
+ * que la preuve, sans nouvel appel. Une fiche dont une adresse n'a pas pu être
+ * lue n'est pas marquée. Essais manqués et arrêt sur pannes : `EssaisFiche`.
+ *
+ * L'opposition est relue avant chaque envoi et, sous verrou, avant chaque écriture.
  */
 final class RechercheSiteClaude
 {
     public const ETAPE = 'claude';
 
     public const METHODE = 'claude-prouve';
+
+    /** Adresses payées dont la preuve reste à faire : {adresses, le}. Retirée quand la fiche est finie. */
+    public const PAYEE = 'recherche_claude_payee';
 
     public const ADRESSES_MAX = 3;
 
@@ -59,12 +67,14 @@ final class RechercheSiteClaude
 
     public const LIBELLES = [
         'fiches_lues' => 'fiches envoyées à Claude',
+        'reprises' => 'preuves refaites, réponse déjà payée (aucun appel)',
         'prouvees' => 'sites prouvés par le SIREN',
         'probables' => 'adresses probables, SIREN non trouvé (rien d\'écrit dans le site)',
         'aucune' => 'aucune adresse recevable',
+        'en_panne' => 'site en panne : non marquées, à reprendre sans nouvel appel',
         'illisibles' => 'réponses illisibles (payées)',
         'exclues' => 'jamais envoyées (opposée, protégée, personne ou modifiée)',
-        'ecartees' => 'écartées (fiche modifiée pendant la recherche)',
+        'ecartees' => 'écartées (fiche opposée ou modifiée pendant la recherche) : rien d\'écrit',
     ];
 
     /** @var array<string, int> */
@@ -73,8 +83,10 @@ final class RechercheSiteClaude
     /** @var list<int> fiches dont le site vient d'être prouvé */
     public array $prouvees = [];
 
-    /** @var array<int, true> vues dans cette exécution sans avoir été marquées */
-    private array $sansMarque = [];
+    /** @var list<int> vues dans cette exécution : jamais reprises avant la suivante */
+    private array $vues = [];
+
+    private readonly EssaisFiche $essais;
 
     public function __construct(
         private readonly string $workspaceId,
@@ -83,6 +95,7 @@ final class RechercheSiteClaude
         private readonly FicheEnvoyable $fiches,
     ) {
         $this->bilan = array_fill_keys(array_keys(self::LIBELLES), 0);
+        $this->essais = new EssaisFiche($workspaceId, BudgetClaude::POSTE_RECHERCHE_WEB, $fiches);
     }
 
     /** Coût maximal d'une fiche, en micro-dollars. */
@@ -92,7 +105,7 @@ final class RechercheSiteClaude
     }
 
     /**
-     * Au plus `$limite` fiches du lot. Rend le nombre de fiches parcourues.
+     * Au plus `$limite` fiches du lot, finies ou payées. Rend leur nombre.
      *
      * @param  Closure(): bool  $arreter  interrogé avant chaque fiche
      *
@@ -106,9 +119,8 @@ final class RechercheSiteClaude
             if ($combien <= 0) {
                 break;
             }
-            [$sql, $liaisons] = PerimetreEnrichissement::selectionSansResultatSql($this->workspaceId, $lot, count($this->sansMarque) + $combien);
-            $ids = array_filter(array_map(static fn (stdClass $f): int => (int) $f->id, DB::select($sql, $liaisons)), fn (int $id): bool => ! isset($this->sansMarque[$id]));
-            $ids = array_slice(array_values($ids), 0, $combien);
+            [$sql, $liaisons] = PerimetreEnrichissement::selectionSansResultatSql($this->workspaceId, $lot, $combien, $this->vues);
+            $ids = array_map(static fn (stdClass $f): int => (int) $f->id, DB::select($sql, $liaisons));
             if ($ids === []) {
                 break;
             }
@@ -116,9 +128,8 @@ final class RechercheSiteClaude
                 if ($arreter()) {
                     break 2;
                 }
-                $this->sansMarque[$id] = true;
-                $this->fiche($id, $lot);
-                $parcourues++;
+                $this->vues[] = $id;
+                $parcourues += (int) $this->fiche($id, $lot);
             }
         }
 
@@ -164,46 +175,129 @@ final class RechercheSiteClaude
         return false;
     }
 
-    private function fiche(int $id, int $lot): void
+    /** Rend vrai si la fiche est finie ou vient d'être payée : elle compte dans `--limite`. */
+    private function fiche(int $id, int $lot): bool
     {
         $f = $this->fiches->lire($this->workspaceId, $id);
         if ($f === null) {
             $this->bilan['exclues']++;
 
-            return;
+            return false;
         }
-        try {
-            $reponse = $this->claude->interroger(BudgetClaude::POSTE_RECHERCHE_WEB, self::consigne($f), self::SCHEMA);
-        } finally {
-            $this->claude->journaliser(BudgetClaude::POSTE_RECHERCHE_WEB, self::CAS_USAGE);
+        // Réponse déjà payée, preuve interrompue ou site en panne : on ne refait QUE la preuve.
+        $payees = json_decode((string) $f->metadata, true)[self::PAYEE]['adresses'] ?? null;
+        $candidats = is_array($payees) ? self::recevables($payees) : [];
+        $vientDEtrePayee = $candidats === [];
+        if ($vientDEtrePayee) {
+            $candidats = $this->demander($f, $lot);
+            if ($candidats === null) {
+                return false;
+            }
+            if ($candidats === []) {
+                return true;
+            }
+        } else {
+            $this->bilan['reprises']++;
         }
-        $this->bilan['fiches_lues']++;
-        $candidats = $reponse === null ? [] : self::recevables((array) $reponse['adresses']);
+
         $site = $preuve = null;
+        $lus = $pannes = 0;
         foreach ($candidats as $candidat) {
             if (($preuve = $this->preuve->prouver((string) $f->siren, $candidat)) !== null) {
                 $site = $candidat;
                 break;
             }
+            $this->preuve->pasLu() ? $pannes++ : $lus++;
         }
-        [$resultat, $compteur] = match (true) {
-            $reponse === null => ['illisible', 'illisibles'],
-            $site !== null => ['prouve', 'prouvees'],
-            $candidats !== [] => ['probable', 'probables'],
-            default => ['aucun', 'aucune'],
-        };
-        $recherche = ['etape' => self::ETAPE, 'resultat' => $resultat, 'lot' => $lot, 'le' => self::aujourdhui(), 'v' => self::VERSION]
-            + ($resultat === 'probable' ? ['candidats' => $candidats] : []);
+        if ($site === null && $pannes > 0) {
+            // Une adresse n'a pas été lue : on ne sait pas. La fiche n'est pas marquée, ses adresses payées sont gardées.
+            $this->bilan['en_panne']++;
+            $this->essais->panne($f, $lus === 0, $vientDEtrePayee);
+
+            return $vientDEtrePayee;
+        }
+        $this->essais->lu();
+        $recherche = $this->marqueur($site !== null ? 'prouve' : 'probable', $lot) + ($site !== null ? [] : ['candidats' => $candidats]);
         if ($this->ecrire($id, $lot, $recherche, $site, $preuve) === 0) {
             $this->bilan['ecartees']++;
 
-            return;
+            return true;
         }
-        unset($this->sansMarque[$id]);
-        $this->bilan[$compteur]++;
+        $this->bilan[$site !== null ? 'prouvees' : 'probables']++;
         if ($site !== null) {
             $this->prouvees[] = $id;
         }
+
+        return true;
+    }
+
+    /**
+     * L'appel payé. Sa réponse est écrite AUSSITÔT, avant toute lecture de site : un arrêt brutal ne la fait pas repayer.
+     *
+     * @return list<string>|null les adresses à prouver ; [] : la fiche est finie (ou retirée pendant l'appel) ; null : rien n'est parti
+     */
+    private function demander(stdClass $f, int $lot): ?array
+    {
+        $id = (int) $f->id;
+        try {
+            $reponse = $this->claude->interroger(BudgetClaude::POSTE_RECHERCHE_WEB, self::consigne($f), self::SCHEMA, $this->essais->avantEnvoi($f));
+            $this->bilan['fiches_lues']++;
+            $candidats = array_values(array_filter(
+                $reponse === null ? [] : self::recevables((array) $reponse['adresses']),
+                fn (string $site): bool => ! $this->fiches->siteOppose($this->workspaceId, $f, $site),
+            ));
+            $ecrites = $candidats !== []
+                ? $this->garderPayee($id, $candidats)
+                : $this->ecrire($id, $lot, $this->marqueur($reponse === null ? 'illisible' : 'aucun', $lot), null, null);
+            if ($ecrites === 0) {
+                $this->bilan['ecartees']++;
+
+                return [];
+            }
+            if ($candidats === []) {
+                $this->bilan[$reponse === null ? 'illisibles' : 'aucune']++;
+            }
+
+            return $candidats;
+        } catch (FicheRetiree) {
+            $this->bilan['exclues']++;
+
+            return null;
+        } catch (ArretClaude $e) {
+            $e->ficheEnCause || $this->essais->rendre($f);
+
+            throw $e;
+        } finally {
+            $this->claude->journaliser(BudgetClaude::POSTE_RECHERCHE_WEB, self::CAS_USAGE);
+        }
+    }
+
+    /** @return array<string, mixed> */
+    private function marqueur(string $resultat, int $lot): array
+    {
+        return ['etape' => self::ETAPE, 'resultat' => $resultat, 'lot' => $lot, 'le' => self::aujourdhui(), 'v' => self::VERSION];
+    }
+
+    /**
+     * Les adresses payées, à prouver : le marqueur de recherche ne bouge pas, la fiche reste à finir.
+     *
+     * @param  list<string>  $adresses
+     */
+    private function garderPayee(int $id, array $adresses): int
+    {
+        return $this->fiches->sousVerrou($this->workspaceId, $id, function () use ($id, $adresses): int {
+            DB::statement("SET LOCAL app.conserver_updated_at = 'on'");
+
+            return DB::update(
+                'UPDATE companies SET metadata = (metadata - ?::text) || ?::jsonb WHERE ' . self::gardeSql(),
+                [self::cleEssais(), json_encode([self::PAYEE => ['adresses' => $adresses, 'le' => self::aujourdhui()]], JSON_THROW_ON_ERROR), $id, $this->workspaceId],
+            );
+        });
+    }
+
+    private static function cleEssais(): string
+    {
+        return EssaisFiche::cle(BudgetClaude::POSTE_RECHERCHE_WEB);
     }
 
     private static function consigne(stdClass $f): string
@@ -229,13 +323,13 @@ final class RechercheSiteClaude
             $liaisons = [$site, self::METHODE, CandidatsSite::ORIGINE_CLAUDE, Carbon::now('UTC')->toIso8601String()];
         }
 
-        return DB::transaction(function () use ($id, $lot, $objet, $marqueurs, $colonnes, $liaisons): int {
+        return $this->fiches->sousVerrou($this->workspaceId, $id, function () use ($id, $lot, $objet, $marqueurs, $colonnes, $liaisons): int {
             DB::statement("SET LOCAL app.conserver_updated_at = 'on'");
             CurseurTraitement::ecrire($this->workspaceId, self::TRAITEMENT . $lot, $id);
 
             return DB::update(
-                "UPDATE companies SET {$colonnes}metadata = " . $objet('metadata') . ' || ?::jsonb WHERE ' . self::gardeSql(),
-                [...$liaisons, json_encode($marqueurs, JSON_THROW_ON_ERROR), $id, $this->workspaceId],
+                "UPDATE companies SET {$colonnes}metadata = (" . $objet('metadata') . ' - ?::text - ?::text) || ?::jsonb WHERE ' . self::gardeSql(),
+                [...$liaisons, self::PAYEE, self::cleEssais(), json_encode($marqueurs, JSON_THROW_ON_ERROR), $id, $this->workspaceId],
             );
         });
     }

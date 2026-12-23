@@ -2,6 +2,7 @@
 
 namespace App\Crm\Sites;
 
+use App\Crm\Claude\BudgetClaude;
 use App\Crm\FichesProtegees;
 use App\Crm\Insee\MiseAJourMensuelle;
 use InvalidArgumentException;
@@ -52,18 +53,42 @@ final class PerimetreEnrichissement
     /**
      * Les fiches du lot `$lot`, dans l'ordre de traitement.
      *
+     * @param  list<int>|null  $seulement  se limiter à ces fiches
      * @return array{0: string, 1: list<mixed>}
      */
-    public static function selectionSql(string $workspaceId, int $lot, int $limite): array
+    public static function selectionSql(string $workspaceId, int $lot, int $limite, ?array $seulement = null): array
     {
         return [
             'SELECT c.id, c.siren, c.denomination, c.enseigne, c.effectif_range, c.region_code
                FROM companies c
-              WHERE ' . self::conditionSql($lot) . '
+              WHERE ' . self::conditionSql($lot) . ($seulement === null ? '' : ' AND c.id = ANY(?::bigint[])') . '
               ORDER BY ' . self::ordreSql() . '
               LIMIT ?',
-            [$workspaceId, $limite],
+            [$workspaceId, ...($seulement === null ? [] : [self::liste($seulement)]), $limite],
         ];
+    }
+
+    /**
+     * V3-18 : le prochain paquet de l'étape gratuite, sans les fiches `$vues` ni celles qu'elle ne pourrait pas finir (sans SIREN, ou
+     * site vidé à la main) : elles resteraient en tête du lot.
+     *
+     * @param  list<int>  $vues
+     * @return array{0: string, 1: list<mixed>}
+     */
+    public static function selectionAFaireSql(string $workspaceId, int $lot, int $limite, array $vues): array
+    {
+        return [
+            'SELECT c.id FROM companies c WHERE ' . self::conditionSql($lot) . " AND regexp_replace(c.siren, '\\D', '', 'g') ~ '^[0-9]{9}$'
+                AND COALESCE(c.field_origins ->> 'website', '') NOT IN ('declared', 'manual')
+                AND c.id <> ALL(?::bigint[]) ORDER BY " . self::ordreSql() . ' LIMIT ?',
+            [$workspaceId, self::liste($vues), $limite],
+        ];
+    }
+
+    /** @param  list<int>  $ids */
+    public static function liste(array $ids): string
+    {
+        return '{' . implode(',', $ids) . '}';
     }
 
     /**
@@ -82,15 +107,19 @@ final class PerimetreEnrichissement
     /**
      * V3-17 : les fiches du lot que l'étape gratuite a cherchées SANS résultat
      * (`etape` = `candidats`, `resultat` = `aucun`), même ordre. Écartées dès
-     * ici : personne physique ou forme inconnue, et site vidé à la main.
+     * ici : personne physique ou forme inconnue, site vidé à la main, et fiche
+     * au repos (`EssaisFiche`). D'abord celles dont la réponse est déjà payée
+     * (rien à redépenser), puis les moins essayées.
      *
+     * @param  list<int>  $vues  à ne pas rendre
      * @return array{0: string, 1: list<mixed>}
      */
-    public static function selectionSansResultatSql(string $workspaceId, int $lot, int $limite): array
+    public static function selectionSansResultatSql(string $workspaceId, int $lot, int $limite, array $vues = []): array
     {
         return [
-            'SELECT c.id FROM companies c WHERE ' . self::conditionSql($lot, self::sansResultatSql()) . ' ORDER BY ' . self::ordreSql() . ' LIMIT ?',
-            [$workspaceId, $limite],
+            'SELECT c.id FROM companies c WHERE ' . self::conditionSql($lot, self::sansResultatSql()) . ' AND c.id <> ALL(?::bigint[])
+              ORDER BY (c.metadata -> \'' . RechercheSiteClaude::PAYEE . '\') IS NULL, ' . EssaisFiche::nombreSql(BudgetClaude::POSTE_RECHERCHE_WEB) . ', ' . self::ordreSql() . ' LIMIT ?',
+            [$workspaceId, self::liste($vues), $limite],
         ];
     }
 
@@ -103,7 +132,8 @@ final class PerimetreEnrichissement
     private static function sansResultatSql(): string
     {
         return "c.metadata -> '" . self::MARQUEUR . "' ->> 'etape' = 'candidats' AND c.metadata -> '" . self::MARQUEUR . "' ->> 'resultat' = 'aucun'"
-            . " AND COALESCE(c.field_origins ->> 'website', '') NOT IN ('declared', 'manual') AND " . FicheEnvoyable::conditionSql();
+            . " AND COALESCE(c.field_origins ->> 'website', '') NOT IN ('declared', 'manual') AND " . FicheEnvoyable::conditionSql()
+            . ' AND ' . EssaisFiche::permisSql(BudgetClaude::POSTE_RECHERCHE_WEB);
     }
 
     /** Espace (1re liaison), exclusions 1.3 et tranche du lot. `$marqueur` : par défaut, fiche jamais cherchée. */

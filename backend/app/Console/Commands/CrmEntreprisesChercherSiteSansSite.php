@@ -6,6 +6,7 @@ use App\Crm\FichesProtegees;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Presse\SiteMedia;
 use App\Crm\Sites\CandidatsSite;
+use App\Crm\Sites\FicheEnvoyable;
 use App\Crm\Sites\GardeDisque;
 use App\Crm\Sites\PerimetreEnrichissement;
 use App\Crm\Sites\PreuveSiren;
@@ -39,6 +40,8 @@ use Throwable;
  *     rien n'est écrit, la fiche sera reprise au prochain lancement ;
  *     `PANNES_MAX` fiches de suite dont aucun candidat n'a pu être lu : le
  *     réseau est en cause, le lot s'arrête ;
+ *   - OPPOSÉE (`FicheEnvoyable::opposees`), avant la lecture ou pendant : ni
+ *     lue, ni écrite, ni marquée ;
  *   - sans SIREN : rien ne pourrait être prouvé ; ni lue, ni marquée ;
  *   - fiche devenue protégée ou dotée d'un site entre la lecture et
  *     l'écriture : écartée (même WHERE que la lecture).
@@ -61,6 +64,7 @@ class CrmEntreprisesChercherSiteSansSite extends Command
                             {--dry-run : Essai à blanc : sites lus, rien n\'est écrit}
                             {--limite= : Ne traiter que N fiches au plus}
                             {--jusqua= : Arrêt propre à HH:MM, heure de Paris}
+                            {--fiches= : Seulement ces fiches du lot, identifiants séparés par des virgules (200 au plus ; pour crm:enrichissement:avancer)}
                             {--forcer : Passer outre la fenêtre de lancement (essai)}
                             {--paquet=40 : Fiches par paquet et par transaction (1 à 200)}
                             {--delai-domaine-ms=1500 : Attente entre deux requêtes d\'un même domaine (1000 à 60000)}
@@ -85,6 +89,7 @@ class CrmEntreprisesChercherSiteSansSite extends Command
         'pas_lues' => 'pas lues (panne du réseau ou du site) : non marquées, à reprendre',
         'sans_siren' => 'ignorées (fiche sans SIREN) : ni lues, ni marquées',
         'ecartees' => 'écartées (fiche protégée ou site rempli pendant la lecture)',
+        'opposees' => 'opposées : ni lues, ni écrites, ni marquées',
         'erreurs' => 'erreurs (non marquées)',
         'paquets' => 'paquets validés',
     ];
@@ -112,6 +117,11 @@ class CrmEntreprisesChercherSiteSansSite extends Command
         if (! is_int($lot) || $limite === false || ! is_int($paquet) || ! is_int($delai) || ! is_int($timeout)
             || ($jusqua !== null && preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', (string) $jusqua) !== 1)) {
             $this->error('Options invalides (--lot 1 à 7 obligatoire, --limite ≥ 1, --paquet 1 à 200, --delai-domaine-ms 1000 à 60000, --timeout 1 à 10, --jusqua HH:MM).');
+
+            return self::FAILURE;
+        }
+        if ($this->option('fiches') !== null && preg_match('/^\d{1,18}(,\d{1,18}){0,199}$/', (string) $this->option('fiches')) !== 1) {
+            $this->error('Option invalide : --fiches (identifiants séparés par des virgules, 200 au plus).');
 
             return self::FAILURE;
         }
@@ -168,6 +178,7 @@ class CrmEntreprisesChercherSiteSansSite extends Command
         $this->nonMarquees = [];
         $this->pannesDeSuite = 0;
         $code = self::SUCCESS;
+        $seulement = $this->option('fiches') === null ? null : array_map('intval', explode(',', (string) $this->option('fiches')));
         try {
             while (true) {
                 if ($fin !== null && Carbon::now(VerificationSite::FUSEAU)->greaterThanOrEqualTo($fin)) {
@@ -184,7 +195,7 @@ class CrmEntreprisesChercherSiteSansSite extends Command
                 if ($combien <= 0) {
                     break;
                 }
-                [$sql, $liaisons] = PerimetreEnrichissement::selectionSql($this->workspaceId, $lot, count($this->nonMarquees) + $combien);
+                [$sql, $liaisons] = PerimetreEnrichissement::selectionSql($this->workspaceId, $lot, count($this->nonMarquees) + $combien, $seulement);
                 $fiches = array_values(array_filter(DB::select($sql, $liaisons), fn (stdClass $f): bool => ! isset($this->nonMarquees[(int) $f->id])));
                 $fiches = array_slice($fiches, 0, $combien);
                 if ($fiches === []) {
@@ -224,7 +235,11 @@ class CrmEntreprisesChercherSiteSansSite extends Command
             ->whereIn('id', array_map(static fn (stdClass $f): int => (int) $f->id, $fiches))
             ->selectRaw("id, metadata ->> 'sigle' AS sigle")->pluck('sigle', 'id');
         $trouves = [];
+        $opposees = $this->ecarterOpposees(array_map(static fn (stdClass $f): int => (int) $f->id, $fiches));
         foreach ($fiches as $f) {
+            if (in_array((int) $f->id, $opposees, true)) {
+                continue;
+            }
             $siren = (string) preg_replace('/\D/', '', (string) $f->siren);
             if (strlen($siren) !== 9) {
                 $this->bilan['sans_siren']++;
@@ -262,6 +277,8 @@ class CrmEntreprisesChercherSiteSansSite extends Command
             DB::statement("SET LOCAL app.conserver_updated_at = 'on'");
         }
         try {
+            // Une opposition a pu arriver pendant la lecture des sites.
+            $trouves = array_diff_key($trouves, array_flip($this->ecarterOpposees(array_keys($trouves), ! $dryRun)));
             foreach ($trouves as $id => $trouve) {
                 try {
                     $n = $dryRun ? $this->compterEligibles($id) : DB::transaction(fn (): int => $this->ecrire($id, $lot, $trouve));
@@ -320,6 +337,19 @@ class CrmEntreprisesChercherSiteSansSite extends Command
                 ...$this->gardeLiaisons($id),
             ],
         );
+    }
+
+    /**
+     * @param  list<int>  $ids
+     * @return list<int> les fiches opposées, comptées et sautées
+     */
+    private function ecarterOpposees(array $ids, bool $verrouiller = false): array
+    {
+        $opposees = app(FicheEnvoyable::class)->opposees($this->workspaceId, $ids, $verrouiller);
+        $this->bilan['opposees'] += count($opposees);
+        $this->nonMarquees += array_fill_keys($opposees, true);
+
+        return $opposees;
     }
 
     private function compterEligibles(int $id): int

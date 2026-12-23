@@ -19,6 +19,10 @@ use Throwable;
  *  - la réservation est GARDÉE quand on ne sait pas ce qui a été facturé :
  *    coupure après l'envoi, 5xx, réponse 200 sans décompte de jetons ;
  *  - 429 ou surcharge : 60 s de pause et nouvel essai ; au deuxième, arrêt (5) ;
+ *  - recherche web indisponible chez Claude : arrêt (5), la fiche n'a pas été
+ *    cherchée ;
+ *  - `$avantEnvoi` est joué juste avant CHAQUE envoi, après la réservation : s'il
+ *    lève `FicheRetiree`, rien ne part et la réservation est rendue ;
  *  - sortie illisible : null, la fiche est finie ; à la troisième de suite, arrêt
  *    (5), car c'est alors le format qui ne va plus ;
  *  - budget : arrêt 3 ; autre erreur API ou réseau : 5 ; plus aucune clé : 6.
@@ -53,7 +57,7 @@ final class AppelClaude
         $modele = (string) config('services.anthropic.modele');
         $recherche = $poste === BudgetClaude::POSTE_RECHERCHE_WEB;
 
-        return PrixClaude::coutMaximal(intdiv($longueurConsigne, 3) + 1 + ($recherche ? 50_000 : 0), $recherche ? 300 : 100, $recherche ? 1 : 0, $modele)
+        return PrixClaude::coutMaximal(intdiv($longueurConsigne, 3) + 1 + ($recherche ? 50_000 : 0), ClientClaude::jetonsSortie($poste), $recherche ? 1 : 0, $modele)
             + self::marge($schema);
     }
 
@@ -61,18 +65,20 @@ final class AppelClaude
      * La réponse, ou null si elle est illisible (payée, rien à en tirer).
      *
      * @param  array<string, mixed>  $schema
+     * @param  (Closure(): void)|null  $avantEnvoi
      * @return array<string, mixed>|null
      *
      * @throws ArretClaude
+     * @throws FicheRetiree
      */
-    public function interroger(string $poste, string $consigne, array $schema): ?array
+    public function interroger(string $poste, string $consigne, array $schema, ?Closure $avantEnvoi = null): ?array
     {
         if ($this->illisibles >= self::ILLISIBLES_MAX) {
             throw new ArretClaude('Réponses illisibles à la suite : le format de réponse est à vérifier.', ArretClaude::API);
         }
         while (true) {
             try {
-                $donnees = $this->appeler($poste, $consigne, $schema);
+                $donnees = $this->appeler($poste, $consigne, $schema, $avantEnvoi);
                 $this->illisibles = 0;
 
                 return $donnees;
@@ -80,8 +86,9 @@ final class AppelClaude
                 match ($e->type) {
                     ErreurClaude::BUDGET => throw new ArretClaude('Budget Claude atteint.', ArretClaude::BUDGET),
                     ErreurClaude::AUCUNE_CLE, ErreurClaude::TOUTES_EPUISEES => throw new ArretClaude('Plus aucune clé Claude utilisable.', ArretClaude::PLUS_DE_CLE),
-                    ErreurClaude::PAUSE, ErreurClaude::SORTIE_INVALIDE, ErreurClaude::RECHERCHE => null,
-                    default => throw new ArretClaude("Erreur de l'API Claude ({$e->type}, statut {$e->getCode()}).", ArretClaude::API),
+                    ErreurClaude::PAUSE, ErreurClaude::SORTIE_INVALIDE => null,
+                    ErreurClaude::PAYANT_INACTIF => throw new ArretClaude('Interrupteur payant éteint.', ArretClaude::API),
+                    default => throw new ArretClaude("Erreur de l'API Claude ({$e->type}, statut {$e->getCode()}).", ArretClaude::API, true),
                 };
                 if ($e->type !== ErreurClaude::PAUSE) {
                     $this->illisibles++;
@@ -118,12 +125,13 @@ final class AppelClaude
 
     /**
      * @param  array<string, mixed>  $schema
+     * @param  (Closure(): void)|null  $avantEnvoi
      * @return array<string, mixed>
      */
-    private function appeler(string $poste, string $consigne, array $schema): array
+    private function appeler(string $poste, string $consigne, array $schema, ?Closure $avantEnvoi): array
     {
         $marge = self::marge((string) json_encode($schema));
-        $jour = $regle = $reponse = $erreur = null;
+        $jour = $regle = $reponse = $erreur = $retiree = null;
         $reserve = 0;
         $client = new ClientClaude(
             $this->rotation,
@@ -137,11 +145,14 @@ final class AppelClaude
             static function (string $poste, int $reserve, int $reel, ?int $entree = null, ?int $sortie = null) use (&$regle): void {
                 $regle = ['reel' => $reel, 'entree' => $entree, 'sortie' => $sortie];
             },
+            $avantEnvoi,
         );
         try {
             $reponse = $client->appeler($poste, $consigne, $schema);
         } catch (ErreurClaude $e) {
             $erreur = $e;
+        } catch (FicheRetiree $e) {
+            $retiree = $e;
         } catch (Throwable $e) {
             // La classe seule : le message d'une erreur HTTP peut citer la requête.
             Log::error('Claude : appel interrompu.', ['exception' => $e::class]);
@@ -162,7 +173,7 @@ final class AppelClaude
             );
         }
 
-        return $reponse['donnees'] ?? throw $erreur ?? new ErreurClaude(ErreurClaude::RESEAU, 'Claude : aucune réponse.');
+        return $reponse['donnees'] ?? throw $retiree ?? $erreur ?? new ErreurClaude(ErreurClaude::RESEAU, 'Claude : aucune réponse.');
     }
 
     private function noter(string $poste, int $cout, int $entree, int $sortie, int $recherches, ?string $alias): void

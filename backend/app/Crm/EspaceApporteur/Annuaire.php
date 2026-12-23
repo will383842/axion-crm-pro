@@ -218,7 +218,7 @@ final class Annuaire
             $noms = $connus[(int) $l->id] ?? [];
             $l->nom_masque = NomsDePersonnes::contient($l->denomination, $noms);
             $l->enseigne = NomsDePersonnes::contient($l->enseigne, $noms) ? null : $l->enseigne;
-            $l->website = NomsDePersonnes::contient($l->website, $noms) ? null : $l->website;
+            $l->website = NomsDePersonnes::siteContient($l->website, $noms) ? null : $l->website;
         }
 
         return $lignes;

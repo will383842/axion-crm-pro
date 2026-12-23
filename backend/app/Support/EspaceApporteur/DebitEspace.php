@@ -2,6 +2,7 @@
 
 namespace App\Support\EspaceApporteur;
 
+use Closure;
 use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -11,6 +12,7 @@ use RuntimeException;
  * V4-03 — débit GLOBAL de l'annuaire : 5 requêtes par seconde, rafale de 20. Le débit par apporteur est contrôlé par le
  * site ; aucun apporteur n'est connu ici. S'y ajoute un plafond par jour UTC (`crm.espace_apporteur.plafond_jour`), contre
  * une copie lente de tout l'annuaire ; un plafond absent, faux ou nul refuse tout.
+ * Mémoire perdue en cours de journée : le compte du jour est repris du journal des appels, il ne repart pas de zéro.
  *
  * Seau à jetons réduit à un instant (« prochaine échéance ») : chaque appel l'avance de 200 ms, et l'appel est refusé s'il
  * dépasse la rafale. Même mémoire que l'anti-rejeu du canal ; mémoire indisponible = exception (l'appelant répond 503).
@@ -23,8 +25,11 @@ final class DebitEspace
 
     private const CLE = 'canal-espace:debit-annuaire';
 
-    /** @return int 0 si l'appel passe, sinon le nombre de secondes à attendre (au moins 1) */
-    public static function attente(): int
+    /**
+     * @param  Closure(Carbon): int  $dejaServis  appels déjà admis depuis cet instant, d'après le journal
+     * @return int 0 si l'appel passe, sinon le nombre de secondes à attendre (au moins 1)
+     */
+    public static function attente(Closure $dejaServis): int
     {
         $magasin = Cache::store((string) config('crm.ingest.replay_store', 'redis'));
         $verrous = $magasin->getStore();
@@ -49,7 +54,7 @@ final class DebitEspace
                 return max(1, (int) ceil($exces / 1000));
             }
             $jour = self::CLE . ':' . Carbon::now('UTC')->format('Ymd');
-            $appels = (int) $magasin->get($jour, 0);
+            $appels = (int) ($magasin->get($jour) ?? $dejaServis(Carbon::now('UTC')->startOfDay()));
             if ($appels >= (int) config('crm.espace_apporteur.plafond_jour')) {
                 return max(1, Carbon::now('UTC')->addDay()->startOfDay()->getTimestamp() - Carbon::now('UTC')->getTimestamp());
             }

@@ -6,10 +6,12 @@ use App\Crm\EspaceApporteur\Annuaire;
 use App\Crm\EspaceApporteur\DemandeRecherche;
 use App\Crm\EspaceApporteur\RequeteAnnuaireRefusee;
 use App\Support\EspaceApporteur\DebitEspace;
+use App\Support\EspaceApporteur\DureeAppel;
 use App\Support\WorkspaceContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Sleep;
@@ -59,11 +61,11 @@ final class EspaceAnnuaireController
         $trace = [];
         try {
             $ws = self::espace();
-            $attente = DebitEspace::attente();
+            $attente = DebitEspace::attente(static fn (Carbon $depuis): int => self::dejaServis($ws, $depuis));
             if ($attente > 0) {
                 $reponse = self::erreur('debit_depasse', 429)->withHeaders(['Retry-After' => (string) $attente]);
             } else {
-                [$corps, $trace] = WorkspaceContext::run($ws, static fn (): array => DB::transaction(static fn (): array => $lire($ws)));
+                [$corps, $trace] = DureeAppel::borner(static fn (): array => WorkspaceContext::run($ws, static fn (): array => DB::transaction(static fn (): array => $lire($ws))));
                 $reponse = $corps === null ? new Response('', 404) : new JsonResponse($corps);
             }
         } catch (RequeteAnnuaireRefusee $e) {
@@ -73,7 +75,8 @@ final class EspaceAnnuaireController
         }
 
         try {
-            $ligne = ['geste' => $geste, 'requete_id' => $id, 'statut' => $reponse->getStatusCode(), 'duree_ms' => intdiv(hrtime(true) - $debut, 1_000_000)] + $trace;
+            $ligne = ['geste' => $geste, 'requete_id' => $id, 'statut' => $reponse->getStatusCode(), 'duree_ms' => intdiv(hrtime(true) - $debut, 1_000_000),
+                'cree_le' => Carbon::now('UTC')->format('Y-m-d H:i:s.uP')] + $trace;
             self::journaliser($ws, $ligne);
         } catch (Throwable $e) {
             $reponse = self::panne($e);
@@ -92,6 +95,13 @@ final class EspaceAnnuaireController
         $ws = DB::table('workspaces')->whereNull('deleted_at')->where('slug', (string) config('crm.ingest.business_workspace', 'axion-ia'))->value('id');
 
         return is_string($ws) ? $ws : throw new RuntimeException('Espace de travail introuvable.');
+    }
+
+    /** Appels admis depuis cet instant. Un 429 n'a rien lu : il ne compte pas. */
+    private static function dejaServis(string $ws, Carbon $depuis): int
+    {
+        return WorkspaceContext::run($ws, static fn (): int => DB::table('espace_apporteur_journal')->where('workspace_id', $ws)
+            ->where('cree_le', '>=', $depuis->format('Y-m-d H:i:sP'))->where('statut', '<>', 429)->count());
     }
 
     /** @param  array<string, mixed>  $ligne */

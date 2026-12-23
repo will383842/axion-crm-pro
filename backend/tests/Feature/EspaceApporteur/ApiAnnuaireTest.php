@@ -9,16 +9,23 @@ use App\Crm\EspaceApporteur\Annuaire;
 use App\Crm\EspaceApporteur\NomsDePersonnes;
 use App\Crm\Ingest\RapprochementApporteur;
 use App\Crm\Telephone\NormaliseurTelephone;
+use App\Envoi\Conformite\RegistreOppositionLinkedin;
+use App\Http\Middleware\EspaceApporteurEteint;
 use App\Support\EspaceApporteur\VoisinsDepartements;
+use App\Support\SentryFiltre;
+use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Sentry\Event as EvenementSentry;
+use Sentry\ExceptionDataBag;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -167,6 +174,8 @@ test('V4-03 — coordonnées lisibles et sans opposition : la fiche reste visibl
     'site sans protocole' => [['website' => 'www.libre.example']],
     'association' => [['legal_form' => '9220']],
     'canaux sans opposition' => [['signals' => '{"contact_channels":{"phones":["01 99 00 00 08",""],"emails":["a@libre.example"],"details":{"a@libre.example":{}},"scraped_at":"2026-01-01"}}']],
+    'canaux : site et pages LinkedIn sans opposition' => [['signals' => '{"contact_channels":{"sites":["https://www.libre.example/a","libre.example",""],"linkedin":["https://www.linkedin.com/company/fictive","https://www.linkedin.com/school/fictive/","https://www.linkedin.com/in/camille-fictivon-1"]}}']],
+    'canaux absents' => [['signals' => '{"contact_channels":null}']],
     'canaux vides' => [['signals' => '{"contact_channels":{"phones":[],"emails":[],"details":[]}}']],
 ]);
 
@@ -272,6 +281,15 @@ test('V4-03 — écartées de la recherche ET de la fiche, même réponse vide p
     'canaux : adresse opposée' => [['signals' => '{"contact_channels":{"emails":["Contact@societe.example"]}}'], fn () => DB::table('opt_out')->insert(['email_hash' => hash('sha256', 'contact@societe.example'), 'scope' => 'business', 'source' => 'test'])],
     'canaux : adresse opposée, en clé de détail' => [['signals' => '{"contact_channels":{"details":{"contact@societe.example":{"source":"x"}}}}'], fn () => DB::table('opt_out')->insert(['email_hash' => hash('sha256', 'contact@societe.example'), 'scope' => 'business', 'source' => 'test'])],
     'canaux : domaine opposé' => [['signals' => '{"contact_channels":{"emails":["a@oppose.example"]}}'], fn () => DB::table('envoi_oppositions_registre')->insert(['workspace_id' => $this->ws, 'portee' => 'domaine', 'empreinte' => hash('sha256', 'oppose.example'), 'valeur' => 'oppose.example', 'motif' => 'fictif', 'auteur' => 'test'])],
+    'canaux : site opposé' => [['signals' => '{"contact_channels":{"sites":["https://libre.example","https://www.oppose.example/a"]}}'], fn () => DB::table('envoi_oppositions_registre')->insert(['workspace_id' => $this->ws, 'portee' => 'domaine', 'empreinte' => hash('sha256', 'oppose.example'), 'valeur' => 'oppose.example', 'motif' => 'fictif', 'auteur' => 'test'])],
+    'canaux : site illisible' => [['signals' => '{"contact_channels":{"sites":["pas un site"]}}'], null],
+    'canaux : site qui n’est pas un texte' => [['signals' => '{"contact_channels":{"sites":[["https://libre.example"]]}}'], null],
+    'canaux : profil LinkedIn opposé' => [['signals' => '{"contact_channels":{"linkedin":["https://www.linkedin.com/company/fictive","https://fr.linkedin.com/in/Camille-Fictivon-1/"]}}'], fn () => DB::table('envoi_oppositions_linkedin')->insert(['id' => (string) Str::uuid(), 'workspace_id' => $this->ws, 'empreinte' => RegistreOppositionLinkedin::empreinte('camille-fictivon-1'), 'valeur_chiffree' => 'fictif', 'source' => 'manuel', 'motif' => 'fictif', 'auteur' => 'test'])],
+    'canaux : LinkedIn illisible' => [['signals' => '{"contact_channels":{"linkedin":["https://libre.example/in/camille"]}}'], null],
+    'canaux : LinkedIn sans profil' => [['signals' => '{"contact_channels":{"linkedin":["https://www.linkedin.com/feed"]}}'], null],
+    'canaux : un texte au lieu d’un objet' => [['signals' => '{"contact_channels":"https://libre.example"}'], null],
+    'canaux : une liste au lieu d’un objet' => [['signals' => '{"contact_channels":["a@libre.example"]}'], null],
+    'canaux : sites, forme inattendue' => [['signals' => '{"contact_channels":{"sites":"https://libre.example"}}'], null],
     'canaux : téléphone illisible' => [['signals' => '{"contact_channels":{"phones":["voir accueil"]}}'], null],
     'canaux : forme inattendue' => [['signals' => '{"contact_channels":{"emails":"a@libre.example"}}'], null],
     'téléphone opposé' => [['phone' => '01 99 00 00 01'], fn () => DB::table('opt_out')->insert(['phone_hash' => NormaliseurTelephone::empreinte('0199000001'), 'scope' => 'business', 'source' => 'test'])],
@@ -474,6 +492,14 @@ test('V4-03 — le nom d’une société qui contient celui d’une personne con
     'deux lettres dans un mot' => ['GARAGE XUPER', 'Xu', false],
     'particule seule en commun' => ['LES AMIS DES ARTS', 'des Fictivons', false],
     'aucun rapport' => ['TOLERIE EXEMPLE', 'Fictivon', false],
+    'prénom et nom, collé' => ['SCIFICTIVON', 'Camille Fictivon', true],
+    'prénom et nom de deux lettres' => ['GARAGE XU', 'Camille Xu', true],
+    'nom composé, une partie collée' => ['EXEMPLARDBAT', 'Exemplard-Fictivon', true],
+    'partie de trois lettres, mot entier' => ['GARAGE ROZ', 'Camille Roz', true],
+    'partie de trois lettres collée' => ['ROZBAT', 'Camille Roz', false],
+    'partie de quatre lettres collée' => ['ROZEBAT', 'Camille Roze', true],
+    'particule de deux lettres' => ['LE GARAGE DE LA GARE', 'Camille de La Fictive', false],
+    'initiale' => ['GARAGE X', 'Camille X.', false],
 ]);
 
 test('V4-03 — le nom est cherché partout où la fiche connaît une personne', function (Closure $connaitre) {
@@ -483,12 +509,37 @@ test('V4-03 — le nom est cherché partout où la fiche connaît une personne',
 })->with([
     'contact à la corbeille' => [fn (int $id) => DB::table('contacts')->insert(['workspace_id' => $this->ws, 'company_id' => $id, 'last_name' => 'Fictivon', 'deleted_at' => now()])],
     'personne rattachée' => [fn (int $id) => DB::table('personnes')->insert(['workspace_id' => $this->ws, 'company_id' => $id, 'person_key' => 'p', 'last_name' => 'Fictivon', 'premiere_source' => 'test', 'premiere_source_at' => now(), 'legal_basis' => 'legitimate_interest_b2b'])],
+    'personne rattachée, nom entier dans first_name' => [fn (int $id) => DB::table('personnes')->insert(['workspace_id' => $this->ws, 'company_id' => $id, 'person_key' => 'p', 'first_name' => 'Camille Fictivon', 'premiere_source' => 'test', 'premiere_source_at' => now(), 'legal_basis' => 'legitimate_interest_b2b'])],
+    'contact relié par une affaire seulement' => [fn (int $id) => DB::table('deals')->insert(['workspace_id' => $this->ws, 'company_id' => $id,
+        'primary_contact_id' => DB::table('contacts')->insertGetId(['workspace_id' => $this->ws, 'company_id' => v403Fiche(['naf' => '01.11Z']), 'last_name' => 'Fictivon'])])],
+    'dirigeant, nom entier dans first_name' => [fn (int $id) => DB::table('companies')->where('id', $id)->update(['signals' => '{"legal":{"dirigeants":[{"first_name":"Camille Fictivon","last_name":""}]}}'])],
     'dirigeant connu' => [fn (int $id) => DB::table('companies')->where('id', $id)->update(['signals' => '{"legal":{"dirigeants":[{"role":"gérant","first_name":"Camille","last_name":"FICTIVON"}]}}'])],
+]);
+
+test('V4-03 — le prénom seul ne masque pas ; un nom resté dans le champ prénom, si', function (string $denomination, array $contact, bool $masque) {
+    $id = v403AvecContact($denomination, '', [], $contact);
+    expect(v403Appeler(V403_FICHE, ['siret' => v403Valeur($id, 'siret')])->json('denomination'))->toBe($masque ? NomsDePersonnes::LIBELLE : $denomination);
+})->with([
+    'prénom seul' => ['CAMILLE COIFFURE', ['first_name' => 'Camille', 'last_name' => 'Fictivon'], false],
+    'prénom répété en tête du nom' => ['CAMILLE COIFFURE', ['first_name' => 'Camille', 'last_name' => 'Camille Fictivon'], false],
+    'prénom répété, nom présent' => ['SCIFICTIVON', ['first_name' => 'Camille', 'last_name' => 'Camille Fictivon'], true],
+    'prénom égal au nom' => ['SCI FICTIVON', ['first_name' => 'Fictivon', 'last_name' => 'Fictivon'], true],
+    'partie d’un nom composé égale au prénom' => ['EXEMPLARDBAT', ['first_name' => 'Exemplard', 'last_name' => 'Exemplard-Fictivon'], true],
+    'nom entier dans le champ prénom' => ['SCI FICTIVON', ['first_name' => 'Camille Fictivon', 'last_name' => ''], true],
+    'nom fait d’espaces' => ['SCI FICTIVON', ['first_name' => 'Camille Fictivon', 'last_name' => ' - '], true],
 ]);
 
 test('V4-03 — nom d’une personne d’une autre fiche ou d’un autre espace : rien n’est masqué', function () {
     v403Fiche(['denomination' => 'SCI FICTIVON']);
     v403AvecContact('AUTRE', 'Fictivon', ['naf' => '01.11Z']);
+    // Contacts d'un autre espace, rattachés par erreur à cette fiche ou à l'une de ses affaires.
+    $ailleurs = v403Espace();
+    $ici = (int) DB::table('companies')->where('denomination', 'SCI FICTIVON')->value('id');
+    $contact = DB::table('contacts')->insertGetId(['workspace_id' => $ailleurs, 'company_id' => $ici, 'last_name' => 'Fictivon']);
+    DB::table('deals')->insert(['workspace_id' => $ailleurs, 'company_id' => $ici, 'primary_contact_id' => $contact]);
+    DB::table('deals')->insert(['workspace_id' => $this->ws, 'company_id' => $ici, 'primary_contact_id' => $contact]);
+    DB::table('deals')->insert(['workspace_id' => $ailleurs, 'company_id' => $ici, 'primary_contact_id' => DB::table('contacts')->where('workspace_id', $this->ws)->value('id')]);
+    DB::table('personnes')->insert(['workspace_id' => $ailleurs, 'company_id' => $ici, 'person_key' => 'p', 'last_name' => 'Fictivon', 'premiere_source' => 'test', 'premiere_source_at' => now(), 'legal_basis' => 'legitimate_interest_b2b']);
     expect(v403Chercher(['naf' => ['62.01Z']])->json('entreprises.0.denomination'))->toBe('SCI FICTIVON');
 });
 
@@ -497,6 +548,16 @@ test('V4-03 — enseigne et site qui portent le nom d’une personne connue : nu
     $e = v403Chercher(['naf' => ['62.01Z']])->json('entreprises.0');
     expect([$e['denomination'], $e['enseigne'], $e['site_web']])->toBe(['TOLERIE EXEMPLE', null, null]);
 });
+
+test('V4-03 — site : le nom y est cherché collé, et sous ses écritures codées', function (string $nom, string $site) {
+    v403AvecContact('TOLERIE EXEMPLE', $nom, ['website' => $site]);
+    expect(v403Chercher(['naf' => ['62.01Z']])->json('entreprises.0.site_web'))->toBeNull();
+})->with([
+    'collé' => ['Camille Fictivon', 'https://www.garagefictivon.example'],
+    'codé dans le chemin' => ['Fictivon', 'https://www.libre.example/%46ictivon'],
+    'codé deux fois' => ['Fictivon', 'https://www.libre.example/%2546ictivon'],
+    'domaine accentué' => ['Éfictivé', 'https://www.xn--garagefictiv-gebg.example'],
+]);
 
 test('V4-03 — une boîte de service reconnue n’est pas une personne ; une boîte au nom inconnu reste un doute, donc masque', function (string $role, bool $masque) {
     v403AvecContact('CONTACT EXEMPLE', 'Contact', ['website' => 'https://www.libre.example/contact'], ['role' => $role, 'metadata' => '{"kind":"service"}']);
@@ -597,3 +658,49 @@ test('V4-03 — méthode, chemin et corps sont liés à la signature : une signa
     test()->call('POST', V403_FICHE, [], [], [], ['CONTENT_TYPE' => 'application/json', 'HTTP_X_ESPACE_KID' => 'k1', 'HTTP_X_ESPACE_TIMESTAMP' => $ts,
         'HTTP_X_ESPACE_NONCE' => $nonce, 'HTTP_X_ESPACE_SIGNATURE' => $signature], $corps)->assertStatus(404)->assertContent('');
 });
+
+test('V4-03 — plafond par jour : il survit à la perte de la mémoire de débit', function () {
+    config(['crm.espace_apporteur.plafond_jour' => 2]);
+    $corps = ['filtres' => ['naf' => ['62.01Z']]];
+    v403Appeler(V403_RECHERCHE, $corps)->assertOk();
+    v403Appeler(V403_RECHERCHE, ['filtres' => []])->assertStatus(400);
+    Cache::store('array')->flush();
+    v403Appeler(V403_RECHERCHE, $corps)->assertStatus(429);
+    // Un appel refusé pour le débit n'a rien lu : il ne compte pas.
+    config(['crm.espace_apporteur.plafond_jour' => 3]);
+    Cache::store('array')->flush();
+    v403Appeler(V403_RECHERCHE, $corps)->assertOk();
+});
+
+test('V4-03 — un appel trop long est coupé en entier : 503, journalisé, sans suite pour l’appel d’après', function (string $route, array $corps) {
+    v403Fiche(['siren' => '900000003', 'siret' => v403Siret('9000000030001')]);
+    config(['crm.espace_apporteur.duree_max_ms' => 0]);
+    v403Appeler($route, $corps)->assertStatus(503)->assertExactJson(['erreur' => 'indisponible']);
+    expect((int) DB::table('espace_apporteur_journal')->sole()->statut)->toBe(503)->and(WorkspaceContext::current())->toBeNull();
+
+    config(['crm.espace_apporteur.duree_max_ms' => 10000]);
+    v403Appeler($route, $corps)->assertOk();
+})->with([
+    [V403_RECHERCHE, ['filtres' => ['naf' => ['62.01Z']]]],
+    [V403_FICHE, ['siret' => v403Siret('9000000030001')]],
+]);
+
+test('V4-03 — journal d’audit : une adresse inexacte du canal n’y laisse ni critère ni empreinte', function (string $fin) {
+    $siret = v403Siret('9999999990001');
+    v403Appeler('/api/internal/espace-apporteur/v1' . str_replace('SIRET', $siret, $fin), ['siret' => $siret])->assertStatus(404)->assertContent('');
+
+    $ligne = DB::table('audit_logs')->sole();
+    expect($ligne->payload_hash)->toBe(hash('sha256', '[]'))->and($ligne->path)->toBe(EspaceApporteurEteint::PREFIXE . '/{reste}');
+})->with(['racine' => [''], 'SIRET dans le chemin' => ['/entreprises/fiche/SIRET'], 'chemin codé' => ['/entreprises%2FSIRET']]);
+
+test('V4-03 — supervision : ni corps, ni chemin, ni message d’erreur du canal n’y partent', function (string $chemin) {
+    $e = EvenementSentry::createEvent();
+    $e->setRequest(['url' => 'https://api.exemple.test/' . $chemin . '?siret=zz-valeur', 'method' => 'POST', 'query_string' => 'siret=zz-valeur', 'data' => ['siret' => 'zz-valeur'], 'cookies' => ['a' => 'zz-valeur']]);
+    $e->setExtra(['siret' => 'zz-valeur']);
+    $e->setExceptions([new ExceptionDataBag(new RuntimeException('SQL: siret = zz-valeur'))]);
+    $sorti = SentryFiltre::avantEnvoi($e);
+
+    expect(json_encode([$sorti->getRequest(), $sorti->getExtra(), array_map(fn ($b) => $b->getValue(), $sorti->getExceptions())]))->not->toContain('zz-valeur')
+        ->and($sorti->getRequest())->toBe(['url' => 'https://api.exemple.test/' . EspaceApporteurEteint::PREFIXE, 'method' => 'POST'])
+        ->and($sorti->getExceptions()[0]->getType())->toBe(RuntimeException::class);
+})->with(['api/internal/espace-apporteur/v1/entreprises/fiche', 'api/internal/espace-apporteur/v1/zz-valeur', 'api/internal/espace%2Dapporteur/v1/entreprises/fiche', 'api/internal/espace-apporteur/v1']);

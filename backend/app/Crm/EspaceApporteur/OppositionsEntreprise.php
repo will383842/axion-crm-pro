@@ -7,6 +7,7 @@ use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Telephone\NormaliseurTelephone;
+use App\Support\LinkedinSlug;
 use App\Support\ListeSuppression;
 use Illuminate\Support\Facades\DB;
 use stdClass;
@@ -18,10 +19,11 @@ use stdClass;
  * toutes les formes que lit `OppositionParCanal` (opt_out, registre en HMAC et en ancien sha256) ; registre des
  * commerciaux collectés (téléphone, adresse).
  *
- * Les coordonnées de `signals.contact_channels` (téléphones, adresses, clés de `details`) comptent comme celles de la fiche
- * (décision du responsable du projet).
+ * Les coordonnées de `signals.contact_channels` (téléphones, adresses, clés de `details`, sites, LinkedIn) comptent comme
+ * celles de la fiche (décision du responsable du projet). LinkedIn : un profil de personne est cherché au registre des
+ * profils ; une page d'entreprise n'a pas de registre.
  *
- * Un téléphone, un site ou une adresse RENSEIGNÉ mais ILLISIBLE écarte la fiche : on ne peut pas vérifier son opposition.
+ * Un téléphone, un site, une adresse ou un LinkedIn RENSEIGNÉ mais ILLISIBLE écarte la fiche : on ne peut pas vérifier son opposition.
  * Toute erreur de lecture remonte : l'appelant répond 503.
  */
 final class OppositionsEntreprise
@@ -36,15 +38,16 @@ final class OppositionsEntreprise
      */
     public function ecartees(string $workspaceId, array $lignes): array
     {
-        $ecartees = $sujets = $telephones = [];
+        $ecartees = $sujets = $telephones = $profils = [];
         $exclues = NePasDemarcher::exclues($workspaceId, array_map(static fn (stdClass $l): string => (string) $l->siren, $lignes));
         foreach ($lignes as $l) {
             $id = (int) $l->id;
             $canaux = self::canaux($l->canaux);
             $numeros = $canaux === null ? null : self::reunir(self::telephones(...), [(string) $l->phone, ...$canaux['telephones']]);
             $adresses = $canaux === null ? null : self::reunir(self::adresses(...), [(string) $l->email_generic, ...$canaux['adresses']]);
-            $hote = self::hote((string) $l->website);
-            if ($numeros === null || $adresses === null || $hote === null || isset($exclues[trim((string) $l->siren)])) {
+            $hotes = $canaux === null ? null : self::reunir(self::hotes(...), [(string) $l->website, ...$canaux['sites'], ...$canaux['linkedin']]);
+            $siens = $canaux === null ? null : self::reunir(self::profils(...), $canaux['linkedin']);
+            if ($numeros === null || $adresses === null || $hotes === null || $siens === null || isset($exclues[trim((string) $l->siren)])) {
                 $ecartees[$id] = true;
 
                 continue;
@@ -53,9 +56,12 @@ final class OppositionsEntreprise
             foreach (array_values(array_unique($adresses)) as $i => $adresse) {
                 $sujets[$id . '|a' . $i] = ['email' => $adresse, 'siren' => null];
             }
-            if ($hote !== '') {
+            foreach (array_values(array_unique($hotes)) as $i => $hote) {
                 // Le domaine du site, jugé comme un domaine d'adresse (registre « domaine » et ses parents).
-                $sujets[$id . '|site'] = ['email' => 'x@' . $hote, 'siren' => null];
+                $sujets[$id . '|s' . $i] = ['email' => 'x@' . $hote, 'siren' => null];
+            }
+            foreach ($siens as $profil) {
+                $profils[$profil][] = $id;
             }
             foreach ($numeros as [$brut, $e164]) {
                 $telephones[] = [$id, $brut, $e164];
@@ -67,27 +73,36 @@ final class OppositionsEntreprise
             }
         }
 
+        $opposes = $profils === [] ? [] : $this->statuts->profilsOpposes($workspaceId, array_map('strval', array_keys($profils)));
+        foreach (array_keys(array_filter($opposes)) as $profil) {
+            $ecartees += array_fill_keys($profils[$profil], true);
+        }
+
         return $ecartees + $this->telephonesOpposes($workspaceId, $telephones) + $this->adressesDesCommerciaux($workspaceId, $sujets);
     }
 
-    /** @return array{telephones: list<string>, adresses: list<string>}|null null : forme inattendue, donc oppositions invérifiables */
+    /** @return array{telephones: list<string>, adresses: list<string>, sites: list<string>, linkedin: list<string>}|null null : forme inattendue, donc oppositions invérifiables */
     private static function canaux(mixed $json): ?array
     {
         $canaux = $json === null ? null : json_decode((string) $json, true);
         if ($canaux === null) {
-            return ['telephones' => [], 'adresses' => []];
+            return ['telephones' => [], 'adresses' => [], 'sites' => [], 'linkedin' => []];
         }
-        if (! is_array($canaux)) {
+        // Une liste non vide n'est pas l'objet attendu : ses valeurs ne seraient jugées par personne.
+        if (! is_array($canaux) || ($canaux !== [] && array_is_list($canaux))) {
             return null;
         }
-        [$telephones, $adresses, $details] = [$canaux['phones'] ?? [], $canaux['emails'] ?? [], $canaux['details'] ?? []];
-        if (! is_array($telephones) || ! is_array($adresses) || ! is_array($details)) {
-            return null;
+        $lus = [];
+        foreach (['telephones' => 'phones', 'adresses' => 'emails', 'sites' => 'sites', 'linkedin' => 'linkedin', 'details' => 'details'] as $nom => $cle) {
+            $lus[$nom] = $canaux[$cle] ?? [];
+            if (! is_array($lus[$nom])) {
+                return null;
+            }
         }
-        array_push($adresses, ...array_keys($details));
+        array_push($lus['adresses'], ...array_keys($lus['details']));
         $textes = static fn (array $valeurs): array => array_values(array_map(static fn (mixed $v): string => is_scalar($v) ? (string) $v : ($v === null ? '' : 'illisible'), $valeurs));
 
-        return ['telephones' => $textes($telephones), 'adresses' => $textes($adresses)];
+        return ['telephones' => $textes($lus['telephones']), 'adresses' => $textes($lus['adresses']), 'sites' => $textes($lus['sites']), 'linkedin' => $textes($lus['linkedin'])];
     }
 
     /**
@@ -146,12 +161,12 @@ final class OppositionsEntreprise
         return $adresses === [] && self::rogner($brut) !== '' ? null : $adresses;
     }
 
-    /** L'hôte du site, sans « www. » ; '' : aucun site ; null : illisible. */
-    private static function hote(string $brut): ?string
+    /** @return list<string>|null l'hôte du site, sans « www. » ; vide : aucun site ; null : illisible */
+    private static function hotes(string $brut): ?array
     {
         $site = self::rogner($brut);
         if ($site === '') {
-            return '';
+            return [];
         }
         $site = (string) preg_replace('~^(?:[a-z][a-z0-9+.-]*:)?//~i', '', $site);
         $hote = parse_url('https://' . $site, PHP_URL_HOST);
@@ -159,7 +174,19 @@ final class OppositionsEntreprise
             return null;
         }
 
-        return (string) preg_replace('/^www\./i', '', $hote);
+        return [(string) preg_replace('/^www\./i', '', $hote)];
+    }
+
+    /** @return list<string>|null le profil de personne ; vide : rien, ou une page d'organisation ; null : illisible */
+    private static function profils(string $brut): ?array
+    {
+        $lien = self::rogner($brut);
+        if ($lien === '' || preg_match('~^(?:(?:https?:)?//)?(?:[a-z0-9-]+\.)*linkedin\.com/(?:company|school|showcase|organization)/[^/?#\s]+~i', $lien) === 1) {
+            return [];
+        }
+        $profil = LinkedinSlug::normalize($lien);
+
+        return $profil === null ? null : [$profil];
     }
 
     private static function rogner(string $texte): string

@@ -127,7 +127,7 @@ class AuditHashChainLogger
      */
     private static function corpsAuditable(Request $request): array
     {
-        if ($request->is(EspaceApporteurEteint::PREFIXE . '/*')) {
+        if (EspaceApporteurEteint::vise($request->decodedPath())) {
             return [];
         }
         $corps = $request->all();
@@ -191,6 +191,11 @@ class AuditHashChainLogger
 
         if (! $route instanceof Route) {
             return $chemin;
+        }
+
+        // Canal « espace apporteur », adresse inexacte : elle peut porter un SIRET ou un critère.
+        if ($route->getName() === 'internal.espace-apporteur.absente') {
+            return EspaceApporteurEteint::PREFIXE . '/{reste}';
         }
 
         foreach ($route->parameters() as $nom => $valeur) {

@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * V3-20 — index partiels de la sélection des fiches à enrichir (`App\Crm\Sites\PerimetreEnrichissement`). AJOUT D'INDEX SEUL.
  *
- * Sans eux, aucun index ne porte `effectif_range` : chaque paquet relit toute la table `companies` puis trie. Le prédicat est celui de
+ * Sans eux, aucun index ne porte `effectif_range` en clé : chaque paquet relit toute la table `companies` puis trie. Le prédicat est celui de
  * `conditionSql()`, moins ses deux `NOT EXISTS` (interdits dans un index) ; les colonnes sont celles de `ordreSql()`. Le tout est FIGÉ ici :
  * changer le périmètre exige une nouvelle migration (`EnrichissementIndexTest` lit le plan et rougit sinon).
  *
@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\DB;
  * relirait tout le lot ou tout l'index.
  *
  * Patron de 2026_12_22_000850 : CONCURRENTLY seulement hors transaction (en test, tout tourne dans la transaction de RefreshDatabase,
- * index simple). Un index laissé INVALIDE par une création interrompue est supprimé (lui seul) puis recréé.
+ * index simple). Un index laissé INVALIDE par une création interrompue est supprimé (lui seul) puis recréé ; un index encore invalide après la pose fait échouer la migration.
  * `up()` rejouable (IF NOT EXISTS) ; `down()` réel : il ne retire que ces trois index.
  */
 return new class extends Migration
@@ -47,16 +47,21 @@ return new class extends Migration
     public function up(): void
     {
         $concurrement = $this->concurrement();
-        foreach (self::INDEX as $nom => $tranches) {
-            $invalide = DB::selectOne(
-                'SELECT 1 AS e FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_namespace n ON n.oid = c.relnamespace
-                 WHERE c.relname = ? AND n.nspname = ? AND NOT i.indisvalid',
-                [$nom, 'public'],
-            );
-            if ($invalide !== null) {
-                DB::unprepared("DROP INDEX{$concurrement} IF EXISTS public.{$nom}");
+        // Une transaction longue déjà ouverte ferait attendre la pose sans fin (patron de 2026_12_22_000810).
+        DB::statement("SET lock_timeout = '30s'");
+        try {
+            foreach (self::INDEX as $nom => $tranches) {
+                if ($this->valide($nom) === false) {
+                    DB::unprepared("DROP INDEX{$concurrement} IF EXISTS public.{$nom}");
+                }
+                DB::unprepared("CREATE INDEX{$concurrement} IF NOT EXISTS {$nom} ON public." . self::COLONNES . ' WHERE ' . self::PERIMETRE . " AND {$tranches}");
+                // Connexion coupée pendant la pose : Laravel rejoue l'instruction, IF NOT EXISTS trouve l'index invalide et passe.
+                if ($this->valide($nom) !== true) {
+                    throw new RuntimeException($nom . ' est INVALIDE : relancer la migration.');
+                }
             }
-            DB::unprepared("CREATE INDEX{$concurrement} IF NOT EXISTS {$nom} ON public." . self::COLONNES . ' WHERE ' . self::PERIMETRE . " AND {$tranches}");
+        } finally {
+            DB::statement('RESET lock_timeout');
         }
     }
 
@@ -65,6 +70,14 @@ return new class extends Migration
         foreach (array_keys(self::INDEX) as $nom) {
             DB::unprepared("DROP INDEX{$this->concurrement()} IF EXISTS public.{$nom}");
         }
+    }
+
+    /** null : l'index n'existe pas. */
+    private function valide(string $nom): ?bool
+    {
+        $i = DB::selectOne('SELECT indisvalid AS ok FROM pg_index WHERE indexrelid = to_regclass(?)', ['public.' . $nom]);
+
+        return $i === null ? null : (bool) $i->ok;
     }
 
     private function concurrement(): string

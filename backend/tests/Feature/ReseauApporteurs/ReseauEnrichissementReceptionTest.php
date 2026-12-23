@@ -20,6 +20,7 @@ uses(TestCase::class, RefreshDatabase::class);
 const ENR_ROUTE = '/api/internal/partners/v1/reseau-enrichissement-contact';
 const ENR_KID = 'prod-2026-12';
 const ENR_APPORTEUR = 'site:apporteur:00000000-0000-4000-8000-0000000000a1';
+const ENR_AUTRE_CARNET = 'site:carnet-interlocuteur:00000000-0000-4000-8000-0000000000c2';
 
 function enrSecret(): string
 {
@@ -38,6 +39,7 @@ function enrConfigurer(bool $drapeau, int $plafond = 100): void
         'crm.ingest.reseau_enrichissements_plafond' => $plafond,
         // Verrou RGPD levé POUR LE TEST seulement : la réception est étudiée comme si la décision était prise (le verrou a ses propres tests).
         'crm.ingest.reseau_enrichissements_charge_classement' => 'couverte',
+        'crm.ingest.reseau_enrichissements_journal_classement' => 'couverte',
         'crm.ingest.max_clock_skew_seconds' => 300,
         'crm.ingest.replay_store' => 'array',
         'crm.ingest.business_workspace' => 'axion-ia',
@@ -132,6 +134,32 @@ test('MC-03 verrou RGPD : le classement du code est celui de l’inventaire des 
     expect((require config_path('crm.php'))['ingest']['reseau_enrichissements_charge_classement'] ?? null)->toBe($declare)
         // Écrit en toutes lettres : aucun réglage du serveur ne peut lever le verrou.
         ->and(preg_match("/'reseau_enrichissements_charge_classement' => '(hors-portee|couverte)',/", $source))->toBe(1);
+});
+
+test('MC-03 verrou RGPD : la charge couverte ne suffit pas, le journal (e-mail et téléphone en texte) doit l’être aussi', function () {
+    $reel = (require config_path('crm.php'))['ingest'];
+    foreach ([$reel['reseau_enrichissements_journal_classement'] ?? null, null, '', true, 'hors-portee', 'COUVERTE'] as $valeur) {
+        config(['crm.ingest.reseau_enrichissements_journal_classement' => $valeur]);
+        enrAppel(enrCorps())->assertStatus(503)->assertJsonPath('erreur', 'canal_ferme');
+    }
+    expect(DB::table('reseau_enrichissements')->count())->toBe(0);
+});
+
+test('MC-03 verrou RGPD : le journal ne se déclare couvert que si l’export ET l’effacement le lisent, jamais par l’environnement', function () {
+    // Colonnes en texte : l'inventaire des colonnes JSON ne les voit pas. On regarde donc le code des deux services lui-même.
+    $lisent = array_filter(['GdprErasureService', 'SiteGdprService'], static function (string $service): bool {
+        $fichiers = array_filter(
+            iterator_to_array(new RecursiveIteratorIterator(new RecursiveDirectoryIterator(app_path(), FilesystemIterator::SKIP_DOTS))),
+            static fn (SplFileInfo $f): bool => $f->getFilename() === $service . '.php',
+        );
+        expect($fichiers)->toHaveCount(1);
+
+        return str_contains((string) file_get_contents((string) array_key_first($fichiers)), 'reseau_enrichissements_journal');
+    });
+    $valeur = (require config_path('crm.php'))['ingest']['reseau_enrichissements_journal_classement'] ?? null;
+
+    expect($valeur)->toBe(count($lisent) === 2 ? 'couverte' : 'hors-portee')
+        ->and(preg_match("/'reseau_enrichissements_journal_classement' => '(hors-portee|couverte)',/", (string) file_get_contents(config_path('crm.php'))))->toBe(1);
 });
 
 test('MC-03 sans signature : 401', function () {
@@ -298,10 +326,13 @@ test('MC-03 un collègue opposé dans la même entreprise ne bloque pas la trans
     enrAppel(enrCorps())->assertOk()->assertJsonPath('status', 'queued');
     expect(DB::table('reseau_enrichissements')->value('statut'))->not->toBe('opposee');
 
-    // L'opposition de Paul reste respectée : sa propre transmission (même e-mail, ou même nom sans e-mail) est opposée.
-    enrAppel(enrCorps(personne: ['prenom' => 'Paul', 'nom' => 'Autre', 'email' => 'paul@exemple.test']))->assertOk()->assertJsonPath('status', 'opposee');
-    enrAppel(enrCorps(personne: ['prenom' => 'Paul', 'nom' => 'Autre', 'email' => null, 'telephone' => '0622222222']))->assertOk()->assertJsonPath('status', 'opposee');
-    expect(DB::table('reseau_enrichissements')->where('statut', 'opposee')->count())->toBe(2);
+    // L'opposition de Paul reste respectée : sa propre transmission (même e-mail, ou même nom sans e-mail) est opposée. Paul a son propre
+    // carnet (un carnet = un interlocuteur) : son opposition ne touche pas la transmission de Jeanne, toujours à valider.
+    $paul = ['carnet_ref' => ENR_AUTRE_CARNET];
+    enrAppel(enrCorps(personne: ['prenom' => 'Paul', 'nom' => 'Autre', 'email' => 'paul@exemple.test'], plus: $paul))->assertOk()->assertJsonPath('status', 'opposee');
+    enrAppel(enrCorps(personne: ['prenom' => 'Paul', 'nom' => 'Autre', 'email' => null, 'telephone' => '0622222222'], plus: $paul))->assertOk()->assertJsonPath('status', 'opposee');
+    expect(DB::table('reseau_enrichissements')->where('statut', 'opposee')->count())->toBe(2)
+        ->and(DB::table('reseau_enrichissements')->where('statut', '!=', 'opposee')->count())->toBe(1);
 });
 
 test('MC-03 plafond par apporteur : 429, rien n’est écrit ni mémorisé ; un rejeu ne consomme rien', function () {
@@ -326,8 +357,9 @@ test('MC-03 plafond : une transmission opposée ne consomme pas le plafond', fun
     enrConfigurer(true, 1);
     DB::table('opt_out')->insert(['email_hash' => hash('sha256', 'jeanne@exemple.test'), 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
     enrAppel(enrCorps())->assertOk()->assertJsonPath('status', 'opposee');
-    enrAppel(enrCorps(personne: ['email' => 'autre@exemple.test']))->assertOk()->assertJsonPath('status', 'queued');
-    enrAppel(enrCorps(personne: ['email' => 'autre2@exemple.test']))->assertStatus(429);
+    // D'autres interlocuteurs, donc un autre carnet : celui de la personne opposée reste fermé (tests « même carnet » ci-dessous).
+    enrAppel(enrCorps(personne: ['email' => 'autre@exemple.test'], plus: ['carnet_ref' => ENR_AUTRE_CARNET]))->assertOk()->assertJsonPath('status', 'queued');
+    enrAppel(enrCorps(personne: ['email' => 'autre2@exemple.test'], plus: ['carnet_ref' => ENR_AUTRE_CARNET]))->assertStatus(429);
 });
 
 test('MC-03 transmission plus récente du même interlocuteur : l’ancienne devient remplacee', function () {
@@ -351,4 +383,64 @@ test('MC-03 une transmission déjà validée n’est jamais touchée par une plu
     enrAppel(enrCorps(plus: ['sequence' => 2000]))->assertOk();
 
     expect(DB::table('reseau_enrichissements')->orderBy('id')->pluck('statut')->all())->toBe(['validee', 'a_valider']);
+});
+
+// ── Même carnet = même interlocuteur : une opposition ferme TOUT le carnet, dans les deux ordres d'arrivée ──
+
+/** L'adresse que la personne a refusée ; ses autres transmissions en portent une autre. */
+function mc03RefuserAncienneAdresse(): void
+{
+    DB::table('opt_out')->insert(['email_hash' => hash('sha256', 'refusee@exemple.test'), 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
+}
+
+/** Tout le carnet est opposé, vidé, sans rien de nominatif. */
+function mc03ExigerCarnetFerme(int $lignes): void
+{
+    $l = DB::table('reseau_enrichissements')->orderBy('id')->get();
+    expect($l->pluck('statut')->all())->toBe(array_fill(0, $lignes, 'opposee'))
+        ->and($l->pluck('charge')->unique()->all())->toBe(['{}'])->and($l->pluck('candidats')->unique()->all())->toBe(['[]'])
+        ->and(json_encode($l))->not->toContain('exemple.test')->not->toContain('Jeanne')->not->toContain('carnet-interlocuteur');
+}
+
+test('MC-03 même carnet : l’opposition écarte aussi les transmissions déjà en file (à valider, à arbitrer, remplacée), plus anciennes ou plus récentes', function (int $sequence) {
+    enrAppel(enrCorps(plus: ['sequence' => 1000]))->assertOk();
+    enrAppel(enrCorps(plus: ['sequence' => 2000]))->assertOk();
+    enrAppel(enrCorps(plus: ['sequence' => 2000]))->assertOk();
+    DB::table('reseau_enrichissements')->orderByDesc('id')->limit(1)->update(['statut' => 'a_arbitrer']);
+    expect(DB::table('reseau_enrichissements')->orderBy('id')->pluck('statut')->all())->toBe(['remplacee', 'a_valider', 'a_arbitrer']);
+
+    mc03RefuserAncienneAdresse();
+    enrAppel(enrCorps(personne: ['email' => 'refusee@exemple.test'], plus: ['sequence' => $sequence]))->assertOk()->assertJsonPath('status', 'opposee');
+    mc03ExigerCarnetFerme(4);
+})->with(['opposée plus récente' => 3000, 'opposée arrivée en retard' => 500]);
+
+test('MC-03 même carnet : toute transmission arrivée APRÈS l’opposition est opposée, plus ancienne ou plus récente, même sous une autre adresse', function (int $sequence) {
+    mc03RefuserAncienneAdresse();
+    enrAppel(enrCorps(personne: ['email' => 'refusee@exemple.test'], plus: ['sequence' => 2000]))->assertOk()->assertJsonPath('status', 'opposee');
+    enrAppel(enrCorps(personne: ['nom' => 'Autrement', 'telephone' => '0633333333'], plus: ['sequence' => $sequence]))->assertOk()->assertJsonPath('status', 'opposee');
+    mc03ExigerCarnetFerme(2);
+})->with(['plus ancienne' => 1000, 'plus récente' => 3000]);
+
+test('MC-03 même carnet : ni un autre carnet, ni un autre espace, ni une transmission déjà validée ne sont touchés', function () {
+    enrAppel(enrCorps(personne: ['prenom' => 'Paul', 'email' => 'paul@exemple.test'], plus: ['carnet_ref' => ENR_AUTRE_CARNET]))->assertOk();
+    enrAppel(enrCorps(plus: ['sequence' => 1000]))->assertOk();
+    DB::table('reseau_enrichissements')->orderByDesc('id')->limit(1)->update(['statut' => 'validee', 'decidee_par' => (string) Str::uuid(), 'decidee_le' => now()]);
+    $ailleurs = (string) Str::uuid();
+    DB::table('workspaces')->insert(['id' => $ailleurs, 'slug' => 'mc03-autre', 'name' => 'Autre', 'created_at' => now(), 'updated_at' => now()]);
+    DB::statement("INSERT INTO reseau_enrichissements (workspace_id, event_id, subject_ref, apporteur_ref, type, charge, action_proposee)
+        SELECT ?::uuid, gen_random_uuid(), subject_ref, apporteur_ref, type, charge, action_proposee FROM reseau_enrichissements WHERE statut = 'validee'", [$ailleurs]);
+
+    mc03RefuserAncienneAdresse();
+    enrAppel(enrCorps(personne: ['email' => 'refusee@exemple.test'], plus: ['sequence' => 3000]))->assertOk()->assertJsonPath('status', 'opposee');
+
+    $l = DB::table('reseau_enrichissements')->orderBy('id')->get();
+    expect($l->pluck('statut')->all())->toBe(['a_valider', 'validee', 'a_valider', 'opposee'])
+        ->and($l->take(3)->every(fn (stdClass $x): bool => $x->charge !== '{}'))->toBeTrue();
+});
+
+test('MC-03 marque du carnet fermé : jamais la référence elle-même, ni un numéro de lot possible', function () {
+    mc03RefuserAncienneAdresse();
+    enrAppel(enrCorps(personne: ['email' => 'refusee@exemple.test']))->assertOk();
+    // Rangée dans `lot_id` (colonne libre d'une ligne opposée). Version 8 : un lot de décision est toujours un UUID version 4.
+    expect(DB::table('reseau_enrichissements')->value('lot_id'))->toMatch('/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/');
 });

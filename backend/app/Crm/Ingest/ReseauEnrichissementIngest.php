@@ -18,6 +18,8 @@ use stdClass;
  * Ordre : rejeu (`event_id`) → OPPOSITION vérifiée avant toute écriture (statut `opposee`, charge vidée, rien de
  * nominatif gardé ; définitif, déclencheur MC-01m) → plafond par apporteur → rapprochement (`RapprochementApporteur`)
  * → ordre des transmissions d'un même interlocuteur (la plus ancienne devient `remplacee`).
+ * Un carnet = un interlocuteur : son opposition ferme TOUT le carnet, dans les deux ordres d'arrivée. Les transmissions encore en
+ * file sont écartées avec elle, et toute transmission qui arrive ensuite est opposée, même sous une autre adresse.
  * Le compteur de plafond est un compteur de cache 24 h, clé = empreinte de la référence : aucune trace, aucun journal.
  * Limites assumées du plafond : il est incrémenté DANS la transaction de l'exécuteur d'idempotence (si elle est annulée,
  * l'unité reste consommée) et le test-puis-incrément n'est pas atomique (une rafale peut dépasser un peu le plafond).
@@ -29,13 +31,15 @@ final class ReseauEnrichissementIngest
     private const LIMITE_CANDIDATS = 30;
 
     /**
-     * La réception est-elle ouverte ? Drapeau ouvert ET colonne `charge` classée « couverte » (export et effacement par adresse) :
-     * un drapeau posé par erreur ne suffit jamais. Toute autre valeur ferme.
+     * La réception est-elle ouverte ? Drapeau ouvert ET colonne `charge` ET journal `reseau_enrichissements_journal` (e-mail et téléphone
+     * en texte) classés « couverte » (export et effacement par adresse) : un drapeau posé par erreur ne suffit jamais. Toute autre
+     * valeur ferme.
      */
     public static function ouverte(): bool
     {
         return config('crm.ingest.reseau_enrichissements_enabled') === true
-            && config('crm.ingest.reseau_enrichissements_charge_classement') === 'couverte';
+            && config('crm.ingest.reseau_enrichissements_charge_classement') === 'couverte'
+            && config('crm.ingest.reseau_enrichissements_journal_classement') === 'couverte';
     }
 
     public function dejaRecu(string $espace, string $eventId): bool
@@ -94,6 +98,51 @@ final class ReseauEnrichissementIngest
      */
     public function recevoir(string $espace, array $d): string
     {
+        return DB::transaction(function () use ($espace, $d): string {
+            self::verrouiller($espace);
+
+            return $this->mettreEnFile($espace, $d);
+        });
+    }
+
+    /**
+     * Une réception ou une décision à la fois par espace, jusqu'à la fin de la transaction : sinon une transmission et l'opposition
+     * du même carnet, arrivées ensemble, ne se verraient pas l'une l'autre.
+     */
+    public static function verrouiller(string $espace): void
+    {
+        DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['reseau_enrichissements:' . $espace]);
+    }
+
+    /** Ce carnet a-t-il été fermé par une opposition ? */
+    public function carnetOppose(string $espace, string $carnetRef): bool
+    {
+        return DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('statut', 'opposee')->where('lot_id', self::empreinteCarnet($carnetRef))->exists();
+    }
+
+    /** Ferme le carnet : ses transmissions encore validables (ou remplacées) sont opposées et vidées. Une transmission décidée ne bouge pas. */
+    public function ecarterCarnet(string $espace, string $carnetRef): void
+    {
+        DB::table('reseau_enrichissements')->where('workspace_id', $espace)->whereIn('statut', ['a_valider', 'a_arbitrer', 'remplacee'])
+            ->whereRaw("charge->>'carnet_ref' = ?", [$carnetRef])
+            ->update(['statut' => 'opposee', 'charge' => '{}', 'candidats' => '[]', 'lot_id' => self::empreinteCarnet($carnetRef), 'updated_at' => now()]);
+    }
+
+    /**
+     * Marque d'un carnet fermé, rangée dans `lot_id` (toujours vide sinon sur une ligne opposée) : c'est ce qui reste quand la charge
+     * est vidée. Empreinte à sens unique d'une référence opaque, rien de nominatif. UUID version 8 : jamais confondue avec un lot
+     * de décision (version 4), et aucun journal ne la porte.
+     */
+    public static function empreinteCarnet(string $carnetRef): string
+    {
+        $h = hash('sha256', 'reseau_enrichissements:carnet:' . $carnetRef);
+
+        return substr($h, 0, 8) . '-' . substr($h, 8, 4) . '-8' . substr($h, 12, 3) . '-8' . substr($h, 15, 3) . '-' . substr($h, 18, 12);
+    }
+
+    /** @param  array<string, mixed>  $d */
+    private function mettreEnFile(string $espace, array $d): string
+    {
         if ($this->dejaRecu($espace, (string) $d['event_id'])) {
             return 'noop_idempotent';
         }
@@ -105,7 +154,10 @@ final class ReseauEnrichissementIngest
         // Opposition : la transmission, puis SEULEMENT les contacts rapprochés de CETTE personne (candidats contact, même
         // e-mail, même nom). Les autres contacts de l'entreprise (collègues) ne comptent jamais : leur opposition ne vaut que pour eux.
         // Le SIREN transmis compte aussi (registre d'opposition « organisation » : l'entreprise refuse toute prospection).
-        $opposee = $this->estOppose($espace, $personne['email'] ?? null, $personne['telephone'] ?? null, self::siren($d['entreprise']));
+        // Le carnet aussi : la même personne, transmise sous une autre adresse, reste opposée.
+        $carnet = (string) $d['carnet_ref'];
+        $opposee = $this->carnetOppose($espace, $carnet)
+            || $this->estOppose($espace, $personne['email'] ?? null, $personne['telephone'] ?? null, self::siren($d['entreprise']));
         foreach ($this->contactsDeLaPersonne($trouve['contacts_fiches'], $r['contacts'], $personne) as $c) {
             $opposee = $opposee || $this->estOppose($espace, $c->email, $c->phone);
         }
@@ -113,8 +165,9 @@ final class ReseauEnrichissementIngest
             'type' => $type, 'information_tiers_version' => $d['information_art14']['version'], 'recu_le' => now(), 'created_at' => now(), 'updated_at' => now()];
 
         if ($opposee) {
-            // Rien de nominatif n'est gardé : charge et candidats vides.
-            $this->inserer($base + ['charge' => '{}', 'candidats' => '[]', 'action_proposee' => 'a_arbitrer', 'statut' => 'opposee']);
+            // Rien de nominatif n'est gardé : charge et candidats vides, ici et sur les autres transmissions du carnet encore en file.
+            $this->inserer($base + ['charge' => '{}', 'candidats' => '[]', 'action_proposee' => 'a_arbitrer', 'statut' => 'opposee', 'lot_id' => self::empreinteCarnet($carnet)]);
+            $this->ecarterCarnet($espace, $carnet);
 
             return 'opposee';
         }

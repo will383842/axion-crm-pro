@@ -59,7 +59,8 @@ class EnvoiForcageLiensController extends ApiController
 
         return response()->json([
             'hotes' => $hotes,
-            'avertissement' => 'Ce forçage reste sans effet tant que ces hôtes ne sont pas autorisés sur le serveur d’envoi (limites.json).',
+            'avertissement' => 'Ce forçage reste sans effet tant que ces hôtes ne sont pas autorisés sur le serveur d’envoi (limites.json). '
+                . 'Un lien vers le domaine principal (' . config('envoi.liens.site_principal') . ') reste refusé, même forcé.',
         ], 201);
     }
 

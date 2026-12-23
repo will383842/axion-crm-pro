@@ -4,8 +4,9 @@ namespace App\Envoi\Liens;
 
 /**
  * ENV-L5B — contrôle DÉTERMINISTE des liens du message FINAL (celui qui partirait). Aucun réseau, aucun effet.
- * Un « lien » = `http(s)://…`, `//hôte` ou `www.…` ; un domaine écrit sans cela reste du texte. Le lien de désinscription
- * (en-tête `List-Unsubscribe`) est exclu. Niveau 1 (`bloquants`) : jamais forçable. Niveau 2 (`forcables`) : forçable par
+ * Un « lien » = ce qu'une messagerie peut rendre cliquable : `http(s)://…` (ou `https:/…`, `https:…`), `//hôte`, `www.…`,
+ * un domaine nu SUIVI d'un chemin, une adresse IP. Un domaine nu sans chemin reste du texte, sauf raccourcisseur, traqueur ou
+ * hôte listé (niveau 1 même nu). Les adresses e-mail sont ignorées. Le lien de désinscription (en-tête `List-Unsubscribe`) est exclu. Niveau 1 (`bloquants`) : jamais forçable. Niveau 2 (`forcables`) : forçable par
  * l'opérateur. Niveau 3 (`avertissements`) : signalé seulement.
  * Non couvert ici : interrogation DBL/SURBL et sonde HTTP (« lien injoignable ») ; les hôtes listés viennent de la configuration.
  */
@@ -19,8 +20,25 @@ final class ControleurLiens
 
     private const PREFIXES_TRACEURS = ['click.', 'clicks.', 'track.', 'tracking.', 'trk.', 'redirect.', 'email-tracking.'];
 
+    /** Caractère d'un libellé de domaine (lettres accentuées et caractères invisibles compris : `hote()` normalise). */
+    private const L = '[\p{L}\p{N}\p{M}\p{Cf}_-]';
+
+    private const POINT = '[.\x{3002}\x{FF0E}\x{FF61}]';
+
+    /** Ce qui peut suivre un début de lien. */
+    private const X = '[^\s"\'<>()]';
+
+    /** @var list<string> */
+    private readonly array $hotesListes;
+
+    private readonly string $sitePrincipal;
+
     /** @param  list<string>  $hotesListes  hôtes signalés (DBL, SURBL, liste de l'exploitant) */
-    public function __construct(private readonly array $hotesListes = [], private readonly string $sitePrincipal = 'axion-ia.com') {}
+    public function __construct(array $hotesListes = [], string $sitePrincipal = 'axion-ia.com')
+    {
+        $this->hotesListes = array_map(self::hote(...), $hotesListes);
+        $this->sitePrincipal = self::hote($sitePrincipal);
+    }
 
     /**
      * @param  array<string, string>  $variables  valeurs fusionnées : aucune ne doit produire un lien
@@ -34,25 +52,30 @@ final class ControleurLiens
         if (stripos($brut, 'quoted-printable') !== false) {
             $corps = quoted_printable_decode((string) $corps);
         }
-        $liens = array_values(array_diff(self::liens(html_entity_decode((string) $corps, ENT_QUOTES | ENT_HTML5, 'UTF-8')), [$stop[1] ?? '']));
+        $trouves = self::reperer(html_entity_decode((string) $corps, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $liens = array_values(array_diff($trouves['liens'], [$stop[1] ?? '']));
 
         $bloquants = $forcables = $avertissements = $hotes = [];
         foreach ($variables as $nom => $valeur) {
-            if (self::liens($valeur) !== []) {
+            $dans = self::reperer($valeur);
+            if ($dans['liens'] !== [] || array_filter($dans['nus'], fn (string $d) => $this->interdit(self::hote($d)) !== null) !== []) {
                 $bloquants[] = "La variable « {$nom} » produit un lien : interdit.";
+            }
+        }
+        foreach ($trouves['nus'] as $nu) {
+            $motif = $this->interdit(self::hote($nu));
+            if ($motif !== null) {
+                $bloquants[] = $motif;
             }
         }
         foreach ($liens as $lien) {
             $hote = self::hote($lien);
             $hotes[$hote] = true;
-            if (! str_contains($hote, '.') || filter_var(trim($hote, '[]'), FILTER_VALIDATE_IP) !== false) {
+            // Sans point, IPv6, IPv4 (dernier libellé numérique, comme le lit un navigateur) ou caractère encodé.
+            if (! str_contains($hote, '.') || preg_match('/[%\[\]:]|(^|\.)(\d+|0x[0-9a-f]*)$/', $hote) === 1) {
                 $bloquants[] = "Lien illisible ou vers une adresse IP : « {$hote} ».";
-            } elseif (self::parmi($hote, self::RACCOURCISSEURS)) {
-                $bloquants[] = "Raccourcisseur de liens interdit : « {$hote} ».";
-            } elseif (self::parmi($hote, self::TRACEURS) || array_filter(self::PREFIXES_TRACEURS, fn (string $p) => str_starts_with($hote, $p)) !== []) {
-                $bloquants[] = "Traqueur de liens interdit : « {$hote} ».";
-            } elseif (self::parmi($hote, $this->hotesListes)) {
-                $bloquants[] = "Hôte signalé sur une liste noire : « {$hote} ».";
+            } elseif (($motif = $this->interdit($hote)) !== null) {
+                $bloquants[] = $motif;
             }
             if (self::parmi($hote, [$this->sitePrincipal])) {
                 if ($type !== TypeCampagne::Clients) {
@@ -90,17 +113,57 @@ final class ControleurLiens
         return hash('sha256', implode("\n", $hotes));
     }
 
-    /** @return list<string> */
-    private static function liens(string $texte): array
+    /** Motif de niveau 1 d'un hôte, qu'il soit écrit comme lien ou nu ; null s'il est permis. */
+    private function interdit(string $hote): ?string
     {
-        preg_match_all('#(?:(?:https?:)?[/\\\\]{2}|(?<![\w.@/-])www\.)[^\s"\'<>()]+#i', $texte, $m);
+        return match (true) {
+            self::parmi($hote, self::RACCOURCISSEURS) => "Raccourcisseur de liens interdit : « {$hote} ».",
+            self::parmi($hote, self::TRACEURS),
+            array_filter(self::PREFIXES_TRACEURS, fn (string $p) => str_starts_with($hote, $p)) !== [] => "Traqueur de liens interdit : « {$hote} ».",
+            self::parmi($hote, $this->hotesListes) => "Hôte signalé sur une liste noire : « {$hote} ».",
+            default => null,
+        };
+    }
 
-        return array_values(array_filter(array_map(fn (string $l) => rtrim($l, '.,;:!?'), $m[0]), fn (string $l) => trim($l, '/\\') !== ''));
+    /**
+     * Liens et domaines nus d'un texte. Une analyse en échec rend un lien illisible : le doute bloque.
+     *
+     * @return array{liens: list<string>, nus: list<string>}
+     */
+    private static function reperer(string $texte): array
+    {
+        [$l, $p, $x] = [self::L, self::POINT, self::X];
+        $debut = '(?<![\p{L}\p{N}_.@-])';
+        $nombre = '(?:0x[0-9a-f]+|\d+)';
+        $suite = "(?::\\d{1,5})?(?:[/\\\\]{$x}*+|[?#]{$x}++)";
+        $motif = '~(?:'
+            . "(?:https?:)?[/\\\\]{2}{$x}++"
+            . "|https?:[/\\\\]*+(?![.,;:!?]){$x}++"
+            . "|(?<![\\w.@/-])www\\.{$x}++"
+            // Adresse IP nue : quatre parties, ou une forme hexadécimale (jamais « 4.5/5 » ni « 2.5.1 »).
+            . "|{$debut}(?:(?:{$nombre}{$p}){3}{$nombre}|(?:0x[0-9a-f]+{$p})+{$nombre})(?!{$l}|{$p}{$l}|@)(?:{$suite})?"
+            . "|\\[[0-9a-f]*+:[0-9a-f]*+:[0-9a-f:.]*+\\](?:{$suite})?"
+            . "|{$debut}(?<nu>(?:{$l}++{$p})+(?:xn--[a-z0-9-]++|\\p{L}[\\p{L}\\p{M}\\p{Cf}]++))(?!{$l}|@|{$p}{$l})(?<chemin>{$p}?{$suite})?"
+            . ')~iu';
+        if (preg_match_all($motif, mb_scrub($texte, 'UTF-8'), $m, PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL) === false) {
+            return ['liens' => ['https://illisible'], 'nus' => []];
+        }
+        $liens = $nus = [];
+        foreach ($m as $trouve) {
+            $lien = rtrim((string) $trouve[0], '.,;:!?');
+            if (isset($trouve['nu']) && ! isset($trouve['chemin'])) {
+                $nus[] = $trouve['nu'];
+            } elseif (trim($lien, '/\\') !== '') {
+                $liens[] = $lien;
+            }
+        }
+
+        return ['liens' => $liens, 'nus' => $nus];
     }
 
     private static function hote(string $lien): string
     {
-        $nu = (string) preg_replace('#^(?:https?:)?/+#i', '', str_replace('\\', '/', $lien));
+        $nu = (string) preg_replace('#^(?:https?:)?/*#i', '', str_replace('\\', '/', $lien));
         $hote = rtrim(strtolower((string) parse_url('https://' . $nu, PHP_URL_HOST)), '.');
         $ascii = $hote === '' ? false : idn_to_ascii($hote, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46);
 

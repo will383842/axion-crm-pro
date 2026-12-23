@@ -6,6 +6,7 @@
 
 use App\Envoi\Liens\GardeLiens;
 use App\Envoi\Message\MessageRefuse;
+use App\Models\Company;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Support\WorkspaceContext;
@@ -46,6 +47,31 @@ beforeEach(function () {
     config(['envoi.liens.mode' => 'bloquer', 'envoi.operateurs_plateforme' => [(string) $this->user->id]]);
 });
 
+/** Seconde campagne du même espace, de même contenu saisi, avec sa séquence : rend l'identifiant de la séquence. */
+function flAutreSequence($t): string
+{
+    $campagne = (string) Str::uuid();
+    DB::table('envoi_campagnes')->insert([
+        'id' => $campagne, 'workspace_id' => $t->ws, 'nom' => 'Autre campagne', 'cible' => json_encode(['type' => 'liste', 'reference' => 'r', 'libelle' => 'l']),
+        'nb_etapes' => 1, 'cree_par' => 'test',
+    ]);
+    foreach (['a_valider' => 2, 'programmee' => 3] as $statut => $version) {
+        DB::table('envoi_campagnes')->where('id', $campagne)->update(['statut' => $statut, 'version' => $version]);
+    }
+    $sequence = (string) Str::uuid();
+    DB::table('envoi_sequences')->insert(['id' => $sequence, 'workspace_id' => $t->ws, 'nom' => 'S2', 'fenetre_debut' => 9, 'fenetre_fin' => 17, 'campagne_id' => $campagne]);
+
+    return $sequence;
+}
+
+function flEntreprise($t, string $cycle = 'nouveau'): int
+{
+    $id = (int) Company::create(['workspace_id' => $t->ws, 'siren' => '000000000', 'denomination' => 'Société fictive'])->id;
+    DB::table('companies')->where('id', $id)->update(['lifecycle_stage' => $cycle]);
+
+    return $id;
+}
+
 function flForcer($t, array $corps = [])
 {
     ConfirmationForteAccordee::poser(app());
@@ -58,9 +84,9 @@ function flForcer($t, array $corps = [])
 }
 
 /** Rend les motifs de refus (vide = le message passe). */
-function flPorte($t, string $corps = 'https://envoi.example.test/offre', array $variables = []): array
+function flPorte($t, string $corps = 'https://envoi.example.test/offre', array $variables = [], int $entreprise = 0): array
 {
-    $ins = (object) ['id' => (string) Str::uuid(), 'sequence_id' => $t->sequence, 'entreprise_id' => 0, 'empreinte_adresse' => hash('sha256', 'x@cible.example.test')];
+    $ins = (object) ['id' => (string) Str::uuid(), 'sequence_id' => $t->sequence, 'entreprise_id' => $entreprise, 'empreinte_adresse' => hash('sha256', 'x@cible.example.test')];
     try {
         (new GardeLiens)->exiger($t->ws, $ins, 1, "Subject: s\r\n\r\n{$corps}", FL_DOMAINE, $variables);
     } catch (MessageRefuse $e) {
@@ -119,4 +145,73 @@ test('ENV-L5B forçage sans code de confirmation : 403 et rien d\'écrit', funct
         ['Origin' => 'http://localhost'],
     )->assertForbidden()->assertJsonPath('error', 'confirmation_requise');
     expect(DB::table('envoi_liens_forcages')->count())->toBe(0);
+});
+
+test('ENV-L5B forçage : ne lève JAMAIS le niveau 1, même sur l\'ensemble exact des hôtes forcés', function () {
+    $corps = 'https://envoi.example.test/offre https://bit.ly/x';
+    flForcer($this, ['hotes' => ['bit.ly', FL_DOMAINE]])->assertCreated();
+
+    // Le seul motif restant est le raccourcisseur : le forçage s'est bien appliqué au niveau 2.
+    expect(flPorte($this, $corps))->toBe(['Raccourcisseur de liens interdit : « bit.ly ».']);
+});
+
+test('ENV-L5B forçage : ne vaut que pour SA campagne, à contenu et hôtes égaux', function () {
+    flForcer($this)->assertCreated();
+    expect(flPorte($this))->toBe([]);
+    $this->sequence = flAutreSequence($this);
+    expect(flPorte($this))->not->toBe([]);
+});
+
+test('ENV-L5B porte : chaque lecture filtre l\'espace (la RLS est contournée sous le propriétaire)', function () {
+    flForcer($this)->assertCreated();
+    config(['envoi.liens.domaines_clients' => [FL_DOMAINE]]);
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    flPorte($this);
+    $requetes = DB::getQueryLog();
+    DB::disableQueryLog();
+
+    $tables = [];
+    foreach ($requetes as $q) {
+        if (preg_match('/^select .* from "([a-z_]+)"/s', $q['query'], $m) === 1) {
+            $tables[] = $m[1];
+            expect($q['query'])->toContain('"workspace_id" = ?')->and($q['bindings'])->toContain($this->ws);
+        }
+    }
+    expect($tables)->toContain('envoi_inscriptions_evenements', 'companies', 'envoi_sequences', 'envoi_campagnes', 'envoi_liens_forcages');
+});
+
+test('ENV-L5B forçage : journalisé, et la réponse dit que le domaine principal reste refusé', function () {
+    config(['envoi.liens.site_principal' => 'principal.example.test']);
+    $r = flForcer($this)->assertCreated();
+    expect($r->json('avertissement'))->toContain('principal.example.test')->toContain('reste refusé, même forcé')
+        ->and(DB::table('business_events')->where('workspace_id', $this->ws)->where('action', 'envoi.liens.force')->count())->toBe(1);
+});
+
+test('ENV-L5B porte : une réponse humaine de CETTE adresse fait une relance', function () {
+    $entreprise = flEntreprise($this);
+    $repondre = function (string $adresse) use ($entreprise) {
+        $contact = (int) DB::table('contacts')->insertGetId(['workspace_id' => $this->ws, 'company_id' => $entreprise, 'last_name' => 'Fictif ' . $adresse]);
+        $inscription = (string) Str::uuid();
+        DB::table('envoi_inscriptions')->insert([
+            'id' => $inscription, 'workspace_id' => $this->ws, 'sequence_id' => $this->sequence, 'contact_id' => $contact, 'entreprise_id' => $entreprise,
+            'empreinte_adresse' => hash('sha256', $adresse), 'prochaine_echeance' => now(), 'version_figee' => '{}', 'statut' => 'terminee',
+        ]);
+        DB::table('envoi_inscriptions_evenements')->insert([
+            'workspace_id' => $this->ws, 'inscription_id' => $inscription, 'entreprise_id' => $entreprise,
+            'empreinte_adresse' => hash('sha256', $adresse), 'evenement' => 'reponse',
+        ]);
+    };
+    $repondre('y@cible.example.test');
+    expect(flPorte($this))->not->toBe([]);
+    $repondre('x@cible.example.test');
+    expect(flPorte($this))->toBe([]);
+});
+
+test('ENV-L5B porte : « clients » exige un domaine d\'envoi réservé, la fiche cliente ne suffit pas', function () {
+    config(['envoi.liens.site_principal' => 'principal.example.test', 'envoi.liens.domaines_clients' => ['autre.example.test']]);
+    $entreprise = flEntreprise($this, 'client');
+    expect(flPorte($this, 'https://principal.example.test', [], $entreprise))->not->toBe([]);
+    config(['envoi.liens.domaines_clients' => [FL_DOMAINE]]);
+    expect(flPorte($this, 'https://principal.example.test', [], $entreprise))->toBe([]);
 });

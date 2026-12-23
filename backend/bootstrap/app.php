@@ -8,6 +8,7 @@ use App\Http\Middleware\EnsureProduitEnvoi;
 use App\Http\Middleware\EnsureTwoFactorPassed;
 use App\Http\Middleware\ExigerConfirmationForte;
 use App\Http\Middleware\LimiteDureeRequetesSql;
+use App\Http\Middleware\SessionsRevoquees;
 use App\Http\Middleware\SetCurrentWorkspace;
 use App\Http\Middleware\TrimStringsSaufImportOpposition;
 use App\Services\Auth\AuthService;
@@ -28,8 +29,13 @@ return Application::configure(basePath: dirname(__DIR__))
         web: __DIR__ . '/../routes/web.php',
         api: __DIR__ . '/../routes/api.php',
         commands: __DIR__ . '/../routes/console.php',
-        channels: __DIR__ . '/../routes/channels.php',
         health: '/up',
+    )
+    // Canaux de diffusion : `withRouting(channels:)` poserait `/broadcasting/auth` avec le seul groupe
+    // `web`, sans la garde de révocation (L8-05). On l'enregistre donc ici, avec la garde.
+    ->withBroadcasting(
+        __DIR__ . '/../routes/channels.php',
+        ['middleware' => ['web', 'auth:sanctum', SessionsRevoquees::class]],
     )
     ->withMiddleware(function (Middleware $middleware) {
         // Import des listes de refus : le champ `contenu` n'est jamais rogné (voir la classe).
@@ -120,6 +126,7 @@ return Application::configure(basePath: dirname(__DIR__))
             remove: [SubstituteBindings::class],
             append: [
                 SetCurrentWorkspace::class,
+                SessionsRevoquees::class,
                 SubstituteBindings::class,
                 EnforceFirstLoginSetup::class,
                 EnsureTwoFactorPassed::class,

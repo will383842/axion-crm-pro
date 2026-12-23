@@ -189,7 +189,7 @@ export function ReglagesTechniques() {
                   <ExternalLink className="h-3.5 w-3.5 text-slate-400 transition group-hover:text-slate-700 dark:group-hover:text-slate-200" />
                 </div>
                 <p className="text-xs text-slate-500">{link.description}</p>
-                <p className="mt-2 truncate font-mono text-xs text-slate-400">{link.url}</p>
+                <p className="mt-2 truncate font-mono text-xs text-slate-500">{link.url}</p>
               </a>
             ))}
           </div>

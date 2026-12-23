@@ -106,6 +106,11 @@ final class RaisonBlocage
 
                 continue;
             }
+            if ($m?->etat !== 'terminee' && ! self::exclusionsLisibles($c)) {
+                $sortie[$c->id] = ['code' => 'preparation_bloquee', 'message' => ExclusionsLibres::MESSAGE . ' Rien n’est préparé : dupliquez la campagne et corrigez la copie.'];
+
+                continue;
+            }
             $freins ??= $this->freins($ws);
             if ($freins['arret_general']) {
                 $sortie[$c->id] = ['code' => 'frein_arret_general', 'message' => 'L’arrêt général est armé pour cet espace : rien ne part tant qu’il n’est pas levé.'];
@@ -117,6 +122,17 @@ final class RaisonBlocage
         }
 
         return $sortie;
+    }
+
+    private static function exclusionsLisibles(\stdClass $c): bool
+    {
+        try {
+            ExclusionsLibres::deSaisie(json_decode((string) $c->saisie, true));
+
+            return true;
+        } catch (\InvalidArgumentException) {
+            return false;
+        }
     }
 
     /** Phrase selon le motif ; un motif inconnu reçoit une phrase générique, sans code. */

@@ -5,6 +5,7 @@ namespace App\Envoi\Creation;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\ReseauSegments\Criteres;
 use App\Envoi\Campagnes\DepotCampagnes;
+use App\Envoi\Campagnes\ExclusionsLibres;
 use App\Envoi\Campagnes\FiltreOrigine;
 use App\Envoi\Campagnes\FiltreOrigineContenu;
 use App\Envoi\Campagnes\SelectionDestinataires;
@@ -167,6 +168,10 @@ final class AssistantCreation
                     unset($contenu[$cle]);
                 }
             }
+            $passee = DateDepart::motifPassee($contenu);
+            if ($passee !== null) {
+                throw ErreurCreation::invalide('depart_passe', $passee . ' Rien n\'a été enregistré.');
+            }
         }
         // « Exclure ceux qui ont déjà reçu » : rangé hors de `contenu`, là où la matérialisation le lit ; seul « false » est écrit (absent = exclure).
         if ($etape === 1 && array_key_exists('exclure_deja_recus', $corps)) {
@@ -219,6 +224,7 @@ final class AssistantCreation
         } else {
             // La COLONNE fait foi : la saisie ne sert qu'à l'écran et n'est jamais relue pour décider (ni ici, ni à la sélection).
             $contenu['cible']['origine'] = $this->origineDesColonnes($c);
+            unset($contenu['cible']['reverifier_anciennes']);
         }
 
         if (($saisie['exclure_deja_recus'] ?? true) === false) {
@@ -294,6 +300,13 @@ final class AssistantCreation
         if (! is_array($cible) || ! in_array($cible['type'] ?? null, ['liste', 'audience', 'etiquette', 'carnet', 'tous'], true)
             || ! is_string($cible['reference'] ?? null) || trim($cible['reference']) === '') {
             throw ErreurCreation::invalide('validation', 'La cible a un type connu (liste, audience, etiquette, carnet, tous) et une référence.');
+        }
+        // Ancien réglage d'écran, sans effet : toute adresse vue il y a plus de 20 jours est revérifiée d'office (`EcrivainVerdicts`).
+        unset($cible['reverifier_anciennes']);
+        try {
+            ExclusionsLibres::depuisListe($cible['exclusions_libres'] ?? null);
+        } catch (\InvalidArgumentException $e) {
+            throw ErreurCreation::invalide('exclusions_illisibles', $e->getMessage() . ' Rien n\'a été enregistré.');
         }
         if (str_contains(json_encode($cible, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), '@')) {
             throw ErreurCreation::invalide('validation', 'La cible ne contient aucune adresse e-mail : choisissez une liste, une audience ou une étiquette.');
@@ -386,7 +399,7 @@ final class AssistantCreation
         $ok = (! isset($c['jours']) || (is_array($c['jours']) && array_diff($c['jours'], self::JOURS) === []))
             && (! isset($c['heures']) || (is_array($c['heures']) && preg_match('/^\d{2}:\d{2}$/', (string) ($c['heures']['de'] ?? '')) && preg_match('/^\d{2}:\d{2}$/', (string) ($c['heures']['a'] ?? ''))))
             && (! isset($c['depart_immediat']) || is_bool($c['depart_immediat']))
-            && (! isset($c['debut_le']) || (is_string($c['debut_le']) && strtotime($c['debut_le']) !== false));
+            && (! isset($c['debut_le']) || DateDepart::lire($c['debut_le']) !== null);
         if (! $ok) {
             throw ErreurCreation::invalide('validation', 'Programmation invalide : jours (lun…dim), heures HH:MM, début daté.');
         }
@@ -429,11 +442,12 @@ final class AssistantCreation
         $reference = (string) ($cible['reference'] ?? '');
         $c = $this->lire($ws, $id);
         $enregistree = json_decode((string) $c->cible, true);
-        if (! in_array($type, ['liste', 'audience', 'etiquette'], true) || ! is_array($enregistree)
+        $saisie = json_decode((string) $c->saisie, true);
+        // « tous » et une fiche seule gardent l'ancienne mesure, sauf avec « Exclure aussi » : elle ne connaît pas ces exclusions.
+        if ((! in_array($type, ['liste', 'audience', 'etiquette'], true) && ! $this->aDesExclusions($saisie)) || ! is_array($enregistree)
             || ($enregistree['type'] ?? null) !== $type || (string) ($enregistree['reference'] ?? '') !== $reference) {
             return null;
         }
-        $saisie = json_decode((string) $c->saisie, true);
         $ids = is_array($saisie) && is_array($saisie['contenu'] ?? null) && is_array($saisie['contenu']['cible'] ?? null) ? ($saisie['contenu']['cible']['contact_ids'] ?? null) : null;
         if (is_array($ids) && $ids !== []) {
             return null;
@@ -455,6 +469,9 @@ final class AssistantCreation
             } catch (SelectionRefusee $e) {
                 if ($e->motif === 'filtre_origine_inactif') {
                     throw ErreurCreation::conflit('filtre_origine_inactif', 'Le filtre par réseau d\'origine est inactif dans cet espace : retirez-le ou attendez son ouverture.');
+                }
+                if ($e->motif === 'exclusions_illisibles') {
+                    throw ErreurCreation::invalide('exclusions_illisibles', $e->getMessage());
                 }
                 if ($e->motif === 'lecture_trop_longue') {
                     throw new ErreurCreation('estimation_trop_longue', 'L\'estimation a pris trop de temps : réessayez ou choisissez une cible plus petite.', 503);
@@ -490,6 +507,16 @@ final class AssistantCreation
         }
 
         return ['total' => $total, 'exclus' => $total - $retenus, 'restant' => $retenus, 'exclusions' => $somme, 'estimation' => true, 'exclusions_evaluees' => true, 'complet' => $complet];
+    }
+
+    /** Des exclusions sont saisies (lisibles ou non). */
+    private function aDesExclusions(mixed $saisie): bool
+    {
+        try {
+            return ! ExclusionsLibres::deSaisie($saisie)->vide();
+        } catch (\InvalidArgumentException) {
+            return true;
+        }
     }
 
     /**
@@ -698,7 +725,7 @@ final class AssistantCreation
     }
 
     /**
-     * Les 7 contrôles (et, s'il y a lieu, départ et filtre d'origine). Un contrôle non évalué ici est « attention », jamais « ok » : le constat peut freiner, jamais libérer.
+     * Les 7 contrôles (et, s'il y a lieu, départ, « Exclure aussi » et filtre d'origine). Un contrôle non évalué ici est « attention », jamais « ok » : le constat peut freiner, jamais libérer.
      *
      * @return array{controles: list<array<string, string|null>>, bloquants: int}
      */
@@ -719,6 +746,8 @@ final class AssistantCreation
             }
         }
         $restant = $total - ($opposes ?? 0);
+        [$exclusions, $retenus] = $cible === null ? [null, null] : $this->controleExclusions($ws, $c, $cible);
+        $restant = $retenus ?? $restant;
         $boites = $this->boitesChoisies($ws, trim((string) $c->boites, '{}') === '' ? [] : explode(',', trim((string) $c->boites, '{}')));
         $plafond = $contenu['plafond_jour'] ?? null;
         $capacite = array_sum(array_column($boites['trouvees'], 'limite_jour'));
@@ -727,6 +756,7 @@ final class AssistantCreation
             $c7('cible_non_vide', 'La cible contient des personnes', $restant > 0 ? 'ok' : 'bloquant', match (true) {
                 $restant > 0 => null,
                 isset($contenu['reseau']) => 'Campagne adressée au réseau : elle ne se valide pas ici. La partie apporteurs se valide à l\'étape 1, au journal du réseau.',
+                $retenus !== null => 'Il ne reste personne après « Exclure aussi » et les retraits d\'office : allégez vos exclusions ou élargissez la cible.',
                 default => 'Choisissez une cible qui n\'est pas vide (les personnes opposées ne comptent pas).',
             }),
             match (true) {
@@ -755,9 +785,47 @@ final class AssistantCreation
         if (($contenu['depart_immediat'] ?? null) === false && ! isset($contenu['debut_le'])) {
             $liste[] = $c7('depart_a_choisir', 'Jour de départ', 'bloquant', 'Choisissez le jour de départ, ou « Dès la validation ».');
         }
+        $passee = DateDepart::motifPassee($contenu);
+        if ($passee !== null) {
+            $liste[] = $c7('depart_passe', 'Date de départ', 'bloquant', $passee);
+        }
+        if ($exclusions !== null) {
+            $liste[] = $c7('exclusions_saisies', 'Vos exclusions (« Exclure aussi »)', ...$exclusions);
+        }
         array_push($liste, ...$this->controlesFiltreOrigine($ws, $c, $c7));
 
         return ['controles' => $liste, 'bloquants' => count(array_filter($liste, static fn (array $x): bool => $x['etat'] === 'bloquant'))];
+    }
+
+    /**
+     * « Exclure aussi », mesuré par la sélection réelle. Rien de saisi : [null, null].
+     *
+     * @param  array<string, mixed>  $cible
+     * @return array{0: array{string, string}|null, 1: int|null} [état et détail du contrôle, personnes retenues si la cible a été lue en entier]
+     */
+    private function controleExclusions(string $ws, \stdClass $c, array $cible): array
+    {
+        if (! $this->aDesExclusions(json_decode((string) $c->saisie, true))) {
+            return [null, null];
+        }
+        try {
+            $e = $this->estimerJoignables($ws, $cible, $c->id);
+        } catch (ErreurCreation $x) {
+            if ($x->erreur === 'exclusions_illisibles') {
+                return [['bloquant', $x->getMessage()], null];
+            }
+            $e = null;
+        }
+        if ($e === null) {
+            return [['attention', 'Effet non mesuré ici ; vos exclusions s\'appliquent à la préparation de l\'envoi.'], null];
+        }
+        $n = (int) $e['exclusions']['saisies'];
+        $sur = $e['complet'] ? '' : ' parmi les ' . $e['total'] . ' premières examinées';
+
+        return [
+            $n > 0 ? ['ok', $n . ' personne(s) écartée(s) de plus' . $sur . '.'] : ['attention', 'Personne de plus n\'est écarté' . $sur . ' : vérifiez l\'orthographe de vos exclusions.'],
+            $e['complet'] ? (int) $e['restant'] : null,
+        ];
     }
 
     /**

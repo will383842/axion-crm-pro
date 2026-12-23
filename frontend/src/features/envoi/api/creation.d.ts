@@ -500,7 +500,7 @@ export interface components {
         };
         Cible: {
             exclusions?: ("deja_contactes_90j" | "clients" | "desinscrits" | "opposition" | "rebonds_durs" | "sans_adresse" | "autres_campagnes_en_cours")[];
-            /** @description Organisations ou domaines à exclure en plus (saisie libre). Jamais une adresse e-mail, comme toute la cible (422). */
+            /** @description Organisations ou domaines à exclure en plus (100 au plus), appliqués par la même règle à l'estimation (`exclusions.saisies`), aux contrôles et à la préparation. Organisation : mots entiers qui se suivent dans la dénomination ou l'enseigne. Domaine : adresse du destinataire, site ou adresse générale de la fiche, sous-domaines compris. Élément illisible (dont une adresse e-mail) : 422 `exclusions_illisibles`, jamais ignoré. */
             exclusions_libres?: string[];
             libelle?: string;
             /** @description Filtre d'origine (réseau, mot, guide ; restreint la cible, ne l'élargit jamais). Écrit à l'étape 1 ; rendu depuis les colonnes de la campagne. `null` le retire. Au moins une clé ; une même entrée d'origine doit satisfaire toutes les clés posées. */
@@ -510,8 +510,6 @@ export interface components {
                 reseaux?: string[];
             } | null;
             reference: string;
-            /** @description Revérifier les adresses vues il y a plus de 30 jours avant l'envoi. */
-            reverifier_anciennes?: boolean;
             type: components["schemas"]["TypeCible"];
         };
         CibleCampagne: {
@@ -533,7 +531,7 @@ export interface components {
         ContenuEtape: {
             boites?: components["schemas"]["Identifiant"][];
             cible?: components["schemas"]["Cible"];
-            /** @description Départ programmé. `null` efface la date enregistrée ; un départ immédiat l'efface aussi. */
+            /** @description Départ programmé, à venir (422 `depart_passe` sinon ; sans fuseau écrit, heure de Paris). `null` efface la date enregistrée ; un départ immédiat l'efface aussi. */
             debut_le?: components["schemas"]["Horodatage"] | null;
             /** @description Départ dès la validation (sinon programmé à `debut_le`). */
             depart_immediat?: boolean;
@@ -556,7 +554,7 @@ export interface components {
         };
         Controle: {
             /** @enum {string} */
-            code: "cible_non_vide" | "opposition_retiree" | "lien_desinscription" | "identite_expediteur" | "boites_pretes" | "domaines_sains" | "plafond_respecte" | "depart_a_choisir" | "filtre_origine" | "filtre_origine_estimation";
+            code: "cible_non_vide" | "opposition_retiree" | "lien_desinscription" | "identite_expediteur" | "boites_pretes" | "domaines_sains" | "plafond_respecte" | "depart_a_choisir" | "depart_passe" | "exclusions_saisies" | "filtre_origine" | "filtre_origine_estimation";
             detail: string | null;
             /** @enum {string} */
             etat: "ok" | "attention" | "bloquant";

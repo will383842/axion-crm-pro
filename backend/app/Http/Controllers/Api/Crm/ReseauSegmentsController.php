@@ -22,13 +22,16 @@ class ReseauSegmentsController extends ConsoleController
     private const SEUIL_AVERTISSEMENT = 10;
 
     /** Objectif chiffré, obligation, avantage d'argent, IBAN, taux, palier ou commission : refusés. */
-    private const CONTENU_INTERDIT = '/\b(objectifs?|quotas?|minimum|obligations?|obligatoires?|oblig[ée]e?s?|obligez|devez|devrez|devriez|tu dois|il faut|il faudra|atteindre|atteignez|primes?|bonus|cadeaux?|r[ée]compenses?|iban|taux|paliers?|commissions?)\b/iu';
+    private const CONTENU_INTERDIT = '/\b(objectifs?|quotas?|minimum|obligations?|obligatoires?|oblig[ée]e?s?|obligez|devez|devrez|devriez|tu dois|il faut|il faudra|atteindre|atteignez|primes?|bonus|cadeaux?|r[ée]compenses?|iban|taux|paliers?|commissions?|(?:êtes|es|est|sont|sommes|serez|sera|seront|reste[zs]?) tenue?s? d(?:e\b|[’\'])|attendue?s? de (?:vous|toi|chacun))\b/iu';
+
+    /** Montant ou ventes annoncés comme à faire : « 500 € à réaliser », « 3 ventes sont attendues ». */
+    private const MONTANT_ATTENDU = '/(?:\d|\b(?:deux|trois|quatre|cinq|six|sept|huit|neuf|dix|quinze|vingt|trente|cinquante|cent|mille)\b)[^.!?]{0,40}?(?:€|euros?\b|ventes?\b) (?:(?:sont|est|sera|seront) )?(?:à (?:réaliser|faire)|attendue?s?)\b/iu';
 
     /**
      * Verbe d'incitation (impératif, infinitif, futur) ou but, suivi d'un nombre dans la même phrase.
      * Un fait passé (« a réalisé 500 € ») n'est pas visé.
      */
-    private const BUT_CHIFFRE = '/\b(?:vise[zr]|visons|r[ée]alise(?:z|r|rez)|r[ée]alisons|gagne(?:z|r|rez)|gagnons|vende(?:z)|vendre|vendrez|vendons|encaisse(?:z|r)|touche(?:z|r|rez)|cumule(?:z|r)|d[ée]passe(?:z|r)|obtene(?:z)|obtenir|empoche(?:z|r)|d[ée]croche(?:z|r)|signe(?:z|r)|but|cible|d[ée]fi|challenge)\b[^.!?]{0,80}?(?:\d|\b(?:deux|trois|quatre|cinq|six|sept|huit|neuf|dix|quinze|vingt|trente|cinquante|cent|mille)\b)/iu';
+    private const BUT_CHIFFRE = '/\b(?:faites|faire|faisons|ferez|vise[zr]|visons|r[ée]alise(?:z|r|rez)|r[ée]alisons|gagne(?:z|r|rez)|gagnons|vende(?:z)|vendre|vendrez|vendons|encaisse(?:z|r)|touche(?:z|r|rez)|cumule(?:z|r)|d[ée]passe(?:z|r)|obtene(?:z)|obtenir|empoche(?:z|r)|d[ée]croche(?:z|r)|signe(?:z|r)|but|cible|d[ée]fi|challenge)\b[^.!?]{0,80}?(?:\d|\b(?:deux|trois|quatre|cinq|six|sept|huit|neuf|dix|quinze|vingt|trente|cinquante|cent|mille)\b)/iu';
 
     public function criteres(): JsonResponse
     {
@@ -76,7 +79,7 @@ class ReseauSegmentsController extends ConsoleController
 
     /**
      * Passage refusé, ou null. Le texte est comparé comme il se lit : sans balises ni caractères invisibles,
-     * espaces (insécables comprises) réduites. Une balise compte pour une espace (`vendez<br>3`) puis pour
+     * espaces (insécables comprises) réduites, accents recomposés (NFC). Une balise compte pour une espace (`vendez<br>3`) puis pour
      * rien (`de<b>vez</b>`) : les deux lectures sont vérifiées.
      */
     private static function passageInterdit(string $texte): ?string
@@ -85,8 +88,9 @@ class ReseauSegmentsController extends ConsoleController
             $lu = (string) preg_replace('/<[^<>]*>/u', $balise, $texte);
             $lu = html_entity_decode($lu, ENT_QUOTES | ENT_HTML5, 'UTF-8');
             $lu = (string) preg_replace('/\p{Cf}/u', '', $lu);
+            $lu = \Normalizer::normalize($lu) ?: $lu;
             $lu = (string) preg_replace('/[\s\p{Z}]+/u', ' ', $lu);
-            foreach ([self::CONTENU_INTERDIT, self::BUT_CHIFFRE] as $regle) {
+            foreach ([self::CONTENU_INTERDIT, self::BUT_CHIFFRE, self::MONTANT_ATTENDU] as $regle) {
                 if (preg_match($regle, $lu, $trouve) === 1) {
                     return $trouve[0];
                 }

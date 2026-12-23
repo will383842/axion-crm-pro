@@ -1066,7 +1066,9 @@ final class SemeurTablesScopees
             'candidat_doublon_id' => $insererAvecId('candidates', ['last_name' => 'ZZ Doublon ' . $marque, 'relation_type' => 'candidat_autre']),
             'empreinte_email' => hash('sha256', 'zz-' . $marque),
         ]);
-        $idApporteur = $insererAvecId('reseau_apporteurs', [
+        $idApporteur = (string) Str::uuid();
+        $inserer('reseau_apporteurs', [
+            'id' => $idApporteur,
             'reference_externe' => 'zz-ref-' . $marque,
             'type' => 'societe',
         ]);

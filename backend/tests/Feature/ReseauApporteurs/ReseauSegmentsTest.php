@@ -178,13 +178,16 @@ test('garde de contenu (G1, G2, G12, G17) : texte refusé, rien n’est journali
     // Obligation, y compris découpée par des espaces, des retours à la ligne ou des balises.
     "Vous\u{00A0}devez vendre", 'Vous  devez vendre', "Vous\ndevez vendre", 'Vous <b>devez</b> vendre', 'Vous de<b>vez</b> vendre', 'Vous&nbsp;devez vendre',
     "Vous de\u{00AD}vez vendre", 'Devez-vous vendre ?', 'Vous êtes obligé de vendre', 'Votre ob<i>jec</i>tif', "Visez\u{202F}<strong>500</strong> €",
+    // Tournures sans impératif, ou avec un accent saisi à part (Unicode décomposé).
+    'Faites 500 € de ventes en mars', '500 € à réaliser ce mois-ci', '3 ventes sont attendues de vous', 'Vous êtes tenu de vendre',
+    "Re\u{0301}alisez 500 €",
 ]);
 
 test('garde de contenu : un fait passé ou une nouvelle reste accepté', function (string $texte) {
     rsConnecter('owner');
     $this->postJson(RS_API . '/validations', ['nom' => 'n', 'texte' => $texte, 'criteres' => []])->assertStatus(201);
 })->with([
-    'Le réseau a réalisé 500 € de ventes', '<p>Bonjour,</p><p>Le réseau compte 3 nouveaux membres.</p>',
+    'Le réseau a réalisé 500 € de ventes', 'Compte tenu de la saison, le réseau se retrouve en mars.', '<p>Bonjour,</p><p>Le réseau compte 3 nouveaux membres.</p>',
 ]);
 
 test('le journal des validations refuse UPDATE même au rôle propriétaire (G5)', function () {

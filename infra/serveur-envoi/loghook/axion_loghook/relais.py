@@ -27,6 +27,14 @@ class EvenementRefuse(ValueError):
     """Refus DEFINITIF de la passerelle (400) : on ne rejoue pas, sinon Kumo reessaierait sans fin."""
 
 
+class SecretRefuse(IOError):
+    """La passerelle refuse le secret ou la source (403) : rien n'est retire, a rejouer une fois le reglage corrige."""
+
+
+class EcartesPleins(IOError):
+    """Trop d'enregistrements sans espace : celui-ci reste chez l'appelant."""
+
+
 class EtatCorrompu(Exception):
     """Fichier d'etat illisible : le relais refuse de demarrer (repartir de zero reutiliserait des numeros deja servis)."""
 
@@ -51,6 +59,8 @@ class Relais:
         self.regles, self.puits, self.source = regles, puits, source
         self.fichier_etat, self.carte = fichier_etat, carte_espaces if carte_espaces is not None else {}
         self.ignores = self.sans_espace = 0
+        self.secret_refuse = 0  # 403 rendus au hook depuis le dernier bon secret (tenu par serveur.py)
+        self.passerelle_refuse = False  # la passerelle refuse NOTRE secret ou notre source (403)
         self._verrou = threading.RLock()  # serveur multifil : une seule numerotation / un seul ecrivain d'etat a la fois
         self.journal = collections.deque(maxlen=self.MEMOIRE_MAX)
         self.alertes = collections.deque(maxlen=self.MEMOIRE_MAX)
@@ -83,6 +93,10 @@ class Relais:
         print("ALERTE loghook_etat_corrompu : %s illisible, le relais ne demarre pas (restaurer l'etat, ne pas repartir de zero)"
               % self.fichier_etat, file=sys.stderr)
         raise EtatCorrompu("fichier d'etat du relais illisible") from e
+
+    def sauver(self):
+        """Ecrit l'etat des le demarrage : la cle d'empreinte ne change pas au redemarrage."""
+        self._ecrire()
 
     def _ecrire(self):
         if self.fichier_etat:
@@ -127,6 +141,7 @@ class Relais:
                 try:
                     self._emettre(ws, rec["id"], rec["classe"], rec["meta"], rec["empreinte"], ecarte=rec)
                 except EvenementRefuse:
+                    print("ALERTE loghook_refus_definitif : enregistrement ecarte refuse (400)", file=sys.stderr)
                     continue  # refus definitif : retire de `ecartes` par _emettre, jamais rejoue
                 except IOError:
                     break
@@ -134,24 +149,32 @@ class Relais:
             return n
 
     def traiter(self, rec):
+        red = self.preparer(rec)
+        return None if red is None else self.relayer(red)
+
+    def preparer(self, rec):
+        """Controle et reduit un enregistrement brut ; None s'il est ignore. Sans reseau ni verrou."""
         if not isinstance(rec.get("id"), str) or not 0 < len(rec["id"]) <= 128:
             raise ValueError("enregistrement sans identifiant")  # sinon tous se dedoublonneraient sous « None »
-        type_ = self._classe(rec)
-        if type_ is None:
+        if self._classe(rec) is None:
             self.ignores += 1
             return None
+        return self._reduire(rec)
+
+    def relayer(self, red):
+        """Transmet un enregistrement reduit (IOError : a rejouer ; EvenementRefuse : definitif)."""
         with self._verrou:
-            red = self._reduire(rec)
             ws = self._espace(red)
             if ws is None:  # jamais attribue a un autre espace, jamais jete : gardee de cote (persiste), rejouable (K7-D8)
                 if len(self.ecartes) >= self.ECARTES_MAX:
-                    raise IOError("trop d'enregistrements sans espace : Kumo reessaie")
-                self.sans_espace += 1
-                self.journal.append(("sans_espace", rec["id"]))
-                self.ecartes.append(red)
+                    raise EcartesPleins("trop d'enregistrements sans espace : a reessayer")
+                if red not in self.ecartes:  # un rejeu ne remplit pas la liste deux fois
+                    self.sans_espace += 1
+                    self.journal.append(("sans_espace", red["id"]))
+                    self.ecartes.append(red)
                 self._ecrire()
                 return None
-            return self._emettre(ws, red["id"], type_, red["meta"], red["empreinte"])
+            return self._emettre(ws, red["id"], red["classe"], red["meta"], red["empreinte"])
 
     def _emettre(self, ws, id_, type_, meta, empreinte, ecarte=None):
         if type_ == "inconnu":
@@ -170,7 +193,12 @@ class Relais:
         }
         try:
             self.puits.envoyer(ev)  # IOError => l'appelant rejoue, le numero source est conserve (et l'ecarte reste de cote)
+            self.passerelle_refuse = False
+        except SecretRefuse:
+            self.passerelle_refuse = True
+            raise
         except EvenementRefuse:
+            self.passerelle_refuse = False
             del self._en_attente[cle]  # refus definitif : pas de rejeu (le numero reste consomme : trou REEL, alerte cote passerelle)
             if ecarte is not None:
                 self.ecartes.remove(ecarte)

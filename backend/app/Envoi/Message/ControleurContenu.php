@@ -2,6 +2,9 @@
 
 namespace App\Envoi\Message;
 
+use App\Envoi\Liens\MotifLien;
+use App\Envoi\Liens\RefusContenu;
+
 /**
  * Garde-fou du contenu : renvoie les MOTIFS (lisibles) pour lesquels un message
  * ne doit pas partir. Aucun envoi, aucun effet de bord.
@@ -77,7 +80,7 @@ final class ControleurContenu
 
         if (self::trouve('/(?<![a-z0-9-])axion-ia\.com/i', $tout)
             || self::trouve('/(?<![a-z0-9-])axion-ia\.com/i', $sansBalises)) {
-            $motifs[] = 'Lien ou adresse vers axion-ia.com (domaine principal) interdit : utiliser le domaine d\'envoi.';
+            $motifs[] = MotifLien::CONTENU_SITE_PRINCIPAL . ' (domaine principal) interdit : utiliser le domaine d\'envoi.';
         }
 
         if (self::trouve('/grenoble/iu', $tout) || self::trouve('/grenoble/iu', $sansBalises)) {
@@ -91,7 +94,7 @@ final class ControleurContenu
         }
 
         if ($this->aLienTraque($tout)) {
-            $motifs[] = 'Lien réécrit ou redirigé par un traqueur interdit : les liens doivent pointer directement vers leur destination.';
+            $motifs[] = MotifLien::CONTENU_TRAQUEUR . ' interdit : les liens doivent pointer directement vers leur destination.';
         }
 
         return array_values(array_unique($motifs));
@@ -106,7 +109,7 @@ final class ControleurContenu
     {
         $motifs = $this->analyser($contenus, $piecesJointes, $html);
         if ($motifs !== []) {
-            throw new MessageRefuse($motifs);
+            throw new RefusContenu($motifs);
         }
     }
 

@@ -5,6 +5,7 @@
  */
 import { Link } from '@tanstack/react-router';
 import { Card, EmptyState, PageHeader, QueryErrorState, Skeleton, StatusPill, type StatusTone } from '@/components/ui';
+import { CollectesGithub } from '@/features/collecte-github/CollectesGithub';
 import { etatDeCarte, formaterDate, LIBELLE_ETAT_CARTE, type EtatCarte, type SystemeCollecte } from './types';
 import { useSystemesCollecte } from './useCollecte';
 
@@ -58,6 +59,7 @@ export function CollecteVueEnsemblePage() {
           ))}
         </div>
       )}
+      <CollectesGithub />
     </div>
   );
 }

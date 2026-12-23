@@ -5,7 +5,7 @@ import { Button, Modal } from '@/components/ui';
 import { Bloc, CHAMP, Interrupteur } from './composants';
 import { useChamps, useContexte, useMessagesTypes, envoyerTestCampagne, type MessageTypeEtat } from './api';
 import { messageErreur } from '../infrastructure/composants/format';
-import { capacitesDe, cibleDeContrat, sequenceDeContrat, type Saisie } from './saisie';
+import { MESSAGE_A_CHOISIR, capacitesDe, cibleDeContrat, sequenceDeContrat, type Saisie } from './saisie';
 
 function versionUtilisee(m: MessageTypeEtat | undefined) {
   if (!m) return undefined;
@@ -24,8 +24,10 @@ export function EtapeMessage({
   saisie: Saisie;
   /** Brouillon déjà enregistré : les champs sont alors comptés sur les vrais destinataires de la cible. */
   brouillonId: string | null;
-  modifier: (patch: Partial<Saisie>) => void;
-  suite: () => Promise<void>;
+  /** `proposee` : valeur mise par l'écran, pas saisie par la personne. */
+  modifier: (patch: Partial<Saisie>, proposee?: boolean) => void;
+  /** Enregistre puis passe à la suite ; un refus est dit par l'assistant. */
+  suite: () => void;
   retour: () => void;
   /** Enregistre le brouillon (au besoin) et rend son identifiant. */
   assurerBrouillon: () => Promise<string>;
@@ -34,16 +36,26 @@ export function EtapeMessage({
   const capacites = capacitesDe(useContexte().data);
   // Les capacités rejoignent la saisie : le contenu enregistré en dépend (jamais d'`objet_b` refusé).
   useEffect(() => {
-    if (capacites.ab !== saisie.capacites.ab || capacites.boites !== saisie.capacites.boites || capacites.plafond !== saisie.capacites.plafond) modifier({ capacites });
+    if (capacites.ab !== saisie.capacites.ab || capacites.boites !== saisie.capacites.boites || capacites.plafond !== saisie.capacites.plafond) modifier({ capacites }, true);
   }, [capacites.ab, capacites.boites, capacites.plafond]); // eslint-disable-line react-hooks/exhaustive-deps
   const liste = messages.data?.data ?? [];
-  const champs = useChamps(cibleDeContrat(saisie), sequenceDeContrat(saisie), saisie.repli, brouillonId);
+  const connu = (id: string) => liste.some((m) => m.id === id);
+  const connus = saisie.sequence.every((l) => connu(l.message_id));
+  // Message déjà choisi mais absent de la liste (archivé, ou au-delà des plus récents) : la personne choisit, jamais l'écran.
+  const absent = (id: string) => messages.data !== undefined && id !== MESSAGE_A_CHOISIR && !connu(id);
+  const champs = useChamps(connus ? cibleDeContrat(saisie) : null, sequenceDeContrat(saisie), saisie.repli, brouillonId);
   const [erreur, setErreur] = useState<string | null>(null);
   const [testOuvert, setTestOuvert] = useState(false);
   const [retourTest, setRetourTest] = useState<string | null>(null);
   const [envoiTest, setEnvoiTest] = useState(false);
 
   const messageRelance = liste.find((m) => m.statut === 'valide');
+  // Étape neuve seulement : le premier message validé est proposé.
+  const neuve = saisie.sequence.some((l) => l.message_id === MESSAGE_A_CHOISIR);
+  useEffect(() => {
+    if (!neuve || messageRelance === undefined) return;
+    modifier({ sequence: saisie.sequence.map((l) => (l.message_id === MESSAGE_A_CHOISIR ? { ...l, message_id: messageRelance.id } : l)) }, true);
+  }, [neuve, messageRelance?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const premier = liste.find((m) => m.id === saisie.sequence[0]?.message_id);
   const objetA = versionUtilisee(premier)?.objet ?? '';
 
@@ -56,7 +68,7 @@ export function EtapeMessage({
     modifier({ ab: actif, ...(actif && saisie.objetB.trim() === '' ? { objetB: propose } : {}) });
   };
 
-  const continuer = async () => {
+  const continuer = () => {
     setErreur(null);
     const bloques = (champs.data?.champs ?? []).filter((c) => c.bloquant);
     if (bloques.length > 0) {
@@ -72,11 +84,7 @@ export function EtapeMessage({
       setErreur('Écrivez la version B de l’objet, ou désactivez le test A/B.');
       return;
     }
-    try {
-      await suite();
-    } catch (e) {
-      setErreur(messageErreur(e, 'Le brouillon n’a pas pu être enregistré. Réessayez dans un instant.'));
-    }
+    suite();
   };
 
   const envoyerTest = async () => {
@@ -107,8 +115,11 @@ export function EtapeMessage({
                   id={`message-${i + 1}`}
                   className={CHAMP}
                   value={ligne.message_id}
+                  aria-invalid={absent(ligne.message_id) || undefined}
+                  aria-describedby={absent(ligne.message_id) ? `message-${i + 1}-absent` : undefined}
                   onChange={(ev) => { majLigne(i, { message_id: ev.target.value }); }}
                 >
+                  {messages.data !== undefined && !connu(ligne.message_id) ? <option value={ligne.message_id} disabled>Message à choisir</option> : null}
                   {liste.map((m) => (
                     <option key={m.id} value={m.id} disabled={m.statut !== 'valide'}>
                       {m.statut === 'valide' ? `${m.nom} · v${m.version_validee ?? m.version_courante}` : `${m.nom} (pas encore validé)`}
@@ -138,6 +149,11 @@ export function EtapeMessage({
                 </Button>
               ) : null}
             </div>
+            {absent(ligne.message_id) ? (
+              <p id={`message-${i + 1}-absent`} role="status" className="mt-2 rounded-lg bg-amber-50 p-2 text-sm text-amber-900 ring-1 ring-amber-200">
+                Le message choisi pour ce brouillon n’est plus proposé (archivé ou trop ancien). Rien n’a été remplacé : choisissez un message.
+              </p>
+            ) : null}
             {i > 0 ? <p className="mt-2 text-xs text-slate-600">Part dans le même fil que le premier message (objet précédé de « Re : »).</p> : null}
           </li>
         ))}
@@ -234,7 +250,7 @@ export function EtapeMessage({
       {retourTest ? <p role="status" className="mt-4 text-sm text-slate-700">{retourTest}</p> : null}
 
       <div className="mt-6 flex flex-wrap gap-2">
-        <Button variant="primary" onClick={() => { void continuer(); }}>Continuer : quand</Button>
+        <Button variant="primary" onClick={continuer}>Continuer : quand</Button>
         <Button variant="secondary" iconLeft={<Send className="h-4 w-4" aria-hidden />} onClick={() => { setTestOuvert(true); }}>M’envoyer un test</Button>
         <Button variant="ghost" onClick={retour}>Retour</Button>
       </div>

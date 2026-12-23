@@ -3,7 +3,7 @@ import { CalendarClock, Mail, Share2, Target, Timer } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { dateCourte, dateDeFin, dateLongue, joursNecessaires } from './outils';
 import { libelleReseau } from '@/features/origines/libelles';
-import type { Saisie } from './saisie';
+import { estReseau, type Saisie } from './saisie';
 
 function Ligne({ icone, titre, children }: { icone: ReactNode; titre: string; children: ReactNode }) {
   return (
@@ -50,23 +50,27 @@ export function Recapitulatif({
       </div>
       <div className="divide-y divide-slate-200">
         <Ligne icone={<Target className="h-4 w-4" />} titre="Cible">
-          {saisie.cible ? `${saisie.cible.libelle}${restant !== null ? ` · ${restant.toLocaleString('fr-FR')}` : ''}` : 'Pas encore choisie'}
+          {estReseau(saisie) ? (saisie.public === 'tout' ? 'Tout le monde' : 'Apporteurs (flux réseau)') : saisie.cible ? `${saisie.cible.libelle}${restant !== null ? ` · ${restant.toLocaleString('fr-FR')}` : ''}` : 'Pas encore choisie'}
         </Ligne>
-        {saisie.reseaux.length + saisie.mots.length + saisie.guides.length > 0 ? (
+        {!estReseau(saisie) && saisie.reseaux.length + saisie.mots.length + saisie.guides.length > 0 ? (
           <Ligne icone={<Share2 className="h-4 w-4" />} titre="Réseau d’origine">
             {phraseOrigine(saisie)}
           </Ligne>
         ) : null}
-        <Ligne icone={<Mail className="h-4 w-4" />} titre="Message">
-          {nomsMessages.length > 0 ? nomsMessages.join(', ') : 'Pas encore choisi'}
-          {saisie.ab ? ' · test A/B' : ''}
-        </Ligne>
-        <Ligne icone={<CalendarClock className="h-4 w-4" />} titre="Départ">
-          {saisie.depart === 'immediat' ? 'Dès la validation' : saisie.jour !== '' ? `${dateLongue(saisie.jour)} · ${saisie.heure}` : 'Pas encore choisi'}
-        </Ligne>
-        <Ligne icone={<Timer className="h-4 w-4" />} titre="Fin prévue">
-          {fin ? dateCourte(fin) : '—'}
-        </Ligne>
+        {estReseau(saisie) ? null : (
+          <>
+            <Ligne icone={<Mail className="h-4 w-4" />} titre="Message">
+              {nomsMessages.length > 0 ? nomsMessages.join(', ') : 'Pas encore choisi'}
+              {saisie.ab ? ' · test A/B' : ''}
+            </Ligne>
+            <Ligne icone={<CalendarClock className="h-4 w-4" />} titre="Départ">
+              {saisie.depart === 'immediat' ? 'Dès la validation' : saisie.jour !== '' ? `${dateLongue(saisie.jour)} · ${saisie.heure}` : 'Pas encore choisi'}
+            </Ligne>
+            <Ligne icone={<Timer className="h-4 w-4" />} titre="Fin prévue">
+              {fin ? dateCourte(fin) : '—'}
+            </Ligne>
+          </>
+        )}
       </div>
       <p className="mt-3 text-xs text-slate-600">
         {enregistreA ? `Brouillon enregistré à ${enregistreA}.` : 'Le brouillon s’enregistre tout seul.'}

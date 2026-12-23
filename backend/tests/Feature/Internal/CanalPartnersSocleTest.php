@@ -597,6 +597,24 @@ test('le message de refus ne recopie jamais le secret', function () {
     }
 });
 
+test('paire écrite à l’envers (secret:kid) : le refus nomme l’entrée par son numéro, jamais par sa valeur', function (string $suite) {
+    // 32 caractères hexadécimaux : la valeur a aussi la forme d'un identifiant valide.
+    $secret = substr(hash('sha256', 'n11-envers'), 0, 32);
+    n11Configurer('actif', $secret . ':' . str_replace('SECRET', $secret, $suite), '');
+
+    try {
+        n11Demarrer();
+        $this->fail('Le démarrage aurait dû être refusé.');
+    } catch (RuntimeException $e) {
+        expect($e->getMessage())->toContain('CRM_PARTNERS_ENTRANT_SECRETS — entrée n°')->not->toContain($secret);
+    }
+})->with([
+    'trop court' => ['prod-1'],
+    'trop pauvre' => [str_repeat('ab', 20)],
+    'préfixe de développement' => ['dev-' . hash('sha256', 'n11-dev')],
+    'en double' => [hash('sha256', 'n11-a') . ',SECRET:' . hash('sha256', 'n11-b')],
+]);
+
 test('TÉMOIN : off sans aucun secret démarre ; essai et actif bien configurés démarrent', function () {
     n11Configurer('off', '', '');
     n11Demarrer();

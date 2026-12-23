@@ -27,6 +27,7 @@ concurrency:
 jobs:
   etiquettes:
     name: Étiquettes gouvernées (${{ inputs.mode }})
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

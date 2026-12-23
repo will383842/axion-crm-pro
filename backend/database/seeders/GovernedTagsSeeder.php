@@ -143,6 +143,7 @@ class GovernedTagsSeeder extends Seeder
         'src:scraping-insee' => ['Collecte — INSEE'],
         'src:scraping-gplaces' => ['Collecte — Google Places'],
         'src:scraping-google-search' => ['Collecte — Google Search'],
+        'src:scraping-mentions-legales' => ['Collecte — mentions légales'],
     ];
 
     public function run(): void

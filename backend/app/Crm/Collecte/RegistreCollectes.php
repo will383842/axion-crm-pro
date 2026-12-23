@@ -205,6 +205,7 @@ final class RegistreCollectes
         'crm:enrichissement:perimetre' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:entreprises:rechauffer-cache' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:etiquettes:inventaire' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:etiquettes:renommer' => 'renomme des libellés du référentiel déjà en base : aucune lecture de source tierce',
         'crm:flush-outbound' => 'envoi sortant, pas une collecte',
         'crm:joignabilite:calculer' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:mesure-base-legale' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',

@@ -24,15 +24,29 @@ export interface ReglagesFile {
   plafond_personne_30j: number;
 }
 
+/**
+ * Le jeton de l'état lu. Un serveur mandataire qui compresse réécrit l'en-tête (`W/"…"`, `"…-gzip"`) : on n'en garde
+ * que l'empreinte, sinon chaque enregistrement serait refusé.
+ */
+function jetonLu(entetes: unknown): string | null {
+  const etag = (entetes as Record<string, unknown> | undefined)?.["etag"];
+  return typeof etag === "string"
+    ? (/[0-9a-f]{32}/.exec(etag)?.[0] ?? null)
+    : null;
+}
+
 const CLE = ["reglages", "file-contact"] as const;
 const JOURS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi"];
 
 export function FileContactReglages() {
+  const [relecture, setRelecture] = useState(0);
   const lecture = useQuery({
     queryKey: CLE,
     retry: false,
-    queryFn: async () =>
-      (await api.get<ReglagesFile>("/reglages/file-contact")).data,
+    queryFn: async () => {
+      const r = await api.get<ReglagesFile>("/reglages/file-contact");
+      return { reglages: r.data, jeton: jetonLu(r.headers) };
+    },
   });
 
   if (lecture.error !== null && lecture.data === undefined) {
@@ -46,32 +60,65 @@ export function FileContactReglages() {
     );
   }
   // Réponse vide ou d'une autre forme : rien à afficher, rien à écrire.
-  if (!Array.isArray(lecture.data?.plages)) return null;
+  if (!Array.isArray(lecture.data?.reglages?.plages)) return null;
 
-  return <Formulaire initial={lecture.data} />;
+  return (
+    <Formulaire
+      key={relecture}
+      initial={lecture.data.reglages}
+      jetonInitial={lecture.data.jeton}
+      relire={async () => {
+        await lecture.refetch();
+        setRelecture((n) => n + 1);
+      }}
+    />
+  );
 }
 
-function Formulaire({ initial }: { initial: ReglagesFile }) {
+function Formulaire({
+  initial,
+  jetonInitial,
+  relire,
+}: {
+  initial: ReglagesFile;
+  jetonInitial: string | null;
+  relire: () => Promise<void>;
+}) {
   const qc = useQueryClient();
   const [r, setR] = useState(initial);
+  // L'état sur lequel ce formulaire travaille, pas le dernier lu en arrière-plan.
+  const [jeton, setJeton] = useState(jetonInitial);
   const [feries, setFeries] = useState(
     initial.feries_supplementaires.join(", "),
   );
 
   const ecrire = useMutation({
-    mutationFn: async () =>
-      (
-        await api.put<ReglagesFile>("/reglages/file-contact", {
+    mutationFn: async () => {
+      const reponse = await api.put<ReglagesFile>(
+        "/reglages/file-contact",
+        {
           ...r,
           feries_supplementaires: feries.split(/[\s,;]+/).filter(Boolean),
-        })
-      ).data,
+        },
+        jeton === null ? {} : { headers: { "If-Match": `"${jeton}"` } },
+      );
+      return { reglages: reponse.data, jeton: jetonLu(reponse.headers) };
+    },
     onSuccess: (data) => {
       qc.setQueryData(CLE, data);
+      setJeton(data.jeton);
       toast.success("Réglages enregistrés");
     },
-    onError: (e) =>
-      toast.error(messageApiLisible(e) ?? "Enregistrement impossible."),
+    onError: (e) => {
+      if (qualifierErreur(e).status === 409) {
+        toast.error(
+          "Ces réglages ont été modifiés ailleurs. Rien n’a été enregistré : voici les valeurs actuelles, refaites votre changement.",
+        );
+        return relire();
+      }
+      toast.error(messageApiLisible(e) ?? "Enregistrement impossible.");
+      return undefined;
+    },
   });
 
   const plage = (i: number, champ: "debut" | "fin", valeur: string) =>

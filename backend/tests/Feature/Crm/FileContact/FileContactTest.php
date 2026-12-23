@@ -132,6 +132,34 @@ test('propriétaire : écrit, chaque changement au journal avec avant et après 
     expect($contexte['avant']['actif'])->toBeFalse()->and($contexte['apres']['plafond_jour'])->toBe(5);
 });
 
+test('deux onglets : le second enregistrement est refusé (409) et n’écrase rien', function () {
+    $espace = v415Espace(false);
+    $this->actingAs(v415Membre($espace, 'owner'));
+    $lu = $this->getJson('/api/v1/reglages/file-contact')->assertOk()->headers->get('ETag');
+    expect($lu)->not->toBeNull();
+    $allumee = array_merge(ReglagesFileContact::DEFAUTS, ['actif' => true]);
+    $ecrire = fn (?string $jeton, array $reglages) => $this->withHeaders($jeton === null ? [] : ['If-Match' => $jeton])->putJson('/api/v1/reglages/file-contact', $reglages);
+
+    $apres = $ecrire($lu, $allumee)->assertOk()->headers->get('ETag');            // onglet 1 allume
+    expect($apres)->not->toBe($lu)->and($this->getJson('/api/v1/reglages/file-contact')->headers->get('ETag'))->toBe($apres);
+    $eteinte = $ecrire($apres, ReglagesFileContact::DEFAUTS)->assertOk()->headers->get('ETag'); // puis éteint
+    $ecrire($apres, array_merge($allumee, ['plafond_jour' => 3]))->assertStatus(409)->assertJsonPath('error', 'version_conflict'); // onglet 2 rallumerait
+
+    expect(ReglagesFileContact::lire((string) $espace->id))->toEqual(ReglagesFileContact::DEFAUTS)
+        ->and(DB::table('business_events')->where('workspace_id', $espace->id)->where('action', 'file_contact.reglages_modifies')->count())->toBe(2);
+
+    // Un autre réglage de l'espace n'est pas un conflit.
+    DB::table('workspaces')->where('id', $espace->id)->update(['name' => 'Autre nom', 'settings' => DB::raw("settings || '{\"autre\":1}'")]);
+    $ecrire($eteinte, $allumee)->assertOk();
+});
+
+test('espace à la corbeille : réglages par défaut, donc éteint', function () {
+    $espace = v415Espace();
+    DB::table('workspaces')->where('id', $espace->id)->update(['deleted_at' => now()]);
+
+    expect(ReglagesFileContact::lire((string) $espace->id)['actif'])->toBeFalse();
+});
+
 test('réglages hors bornes refusés (422) ; PUT /workspace ne les écrit ni ne les efface', function () {
     $espace = v415Espace();
     $this->actingAs(v415Membre($espace, 'owner'));
@@ -151,11 +179,11 @@ function v415File(Workspace $espace): array
 
 test('deux fiches d’une même personne : refus, plafond et « une seule fois » suivent la personne', function () {
     $espace = v415Espace();
-    $cle = ['person_key' => 'personne-fictive-1'];
+    $cle = ['person_key' => 'p-un'];
     v415Affaire($espace, '+33199000010', $cle, ['derniere_tentative_resultat' => 'refus', 'nb_tentatives_contact' => 4, 'derniere_tentative_le' => now()->subDays(2), 'status' => 'lost']);
     $deux = v415Affaire($espace, '+33199000011', $cle);
     $trois = v415Affaire($espace, '+33199000012', $cle);
-    $autre = ['person_key' => 'personne-fictive-2'];
+    $autre = ['person_key' => 'p-deux'];
     $a = v415Affaire($espace, '+33199000013', $autre);
     $b = v415Affaire($espace, '+33199000014', $autre);
 

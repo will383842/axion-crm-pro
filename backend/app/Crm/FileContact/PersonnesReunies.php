@@ -5,6 +5,7 @@ namespace App\Crm\FileContact;
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Rgpd\MiseAEcart;
 use App\Crm\Telephone\NormaliseurTelephone;
+use App\Support\LinkedinSlug;
 use App\Support\ListeSuppression;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -14,8 +15,9 @@ use stdClass;
  * V4-15 — réunit toutes les fiches d'une même PERSONNE dans un espace, corbeille comprise. LECTURE SEULE, par lots.
  *
  * Deux fiches sont la même personne quand elles partagent, de proche en proche, une de ces clés : `person_key`, un numéro,
- * une adresse, ou le contact relié par `personnes.contact_id`. Lues dans `contacts` ET dans `personnes`. Refus, plafonds et
- * oppositions se lisent tous sur ce même groupe. Un standard partagé réunit donc ses contacts : on propose trop peu, jamais trop.
+ * une adresse, un profil LinkedIn, le contact relié par `personnes.contact_id` ou la fusion de deux commerciaux. Lues dans
+ * `contacts`, `personnes` ET `commerciaux_collectes` (numéros remplacés compris). Refus, plafonds et oppositions se lisent tous
+ * sur ce même groupe. Un standard partagé réunit donc ses contacts : on propose trop peu, jamais trop.
  *
  * Aucune erreur de lecture n'est attrapée : l'appelant ferme la file.
  */
@@ -23,15 +25,29 @@ final class PersonnesReunies
 {
     private const PAR_REQUETE = 1000;
 
+    private const TABLES = ['contacts', 'personnes', 'commerciaux_collectes'];
+
     private const CHIFFRES = "regexp_replace(phone, '[^0-9]', '', 'g')";
 
-    /** Écritures que ni l'index des adresses ni la comparaison des chiffres ne retrouvent : plusieurs valeurs, alias, espace, accent, texte. */
-    private const IRREGULIERE = "(phone ~ '[^0-9+ ().-]' OR length(regexp_replace(phone, '[^0-9]', '', 'g')) > 15 OR email::text ~ '[^!-~]|[+;,|/]|[.]$')";
+    /** Le profil d'un lien, comme {@see LinkedinSlug} (les liens accentués ou codés sont « irréguliers »). */
+    private const PROFIL = "lower(COALESCE(substring(linkedin_url from '(?i)/in/([^/?#]+)'), btrim(linkedin_url)))";
+
+    /** Numéro qu'une comparaison de chiffres ne retrouve pas : texte, plusieurs numéros, poste, longueur anormale. */
+    private const NUMERO_IRREGULIER = "(phone ~ '[^0-9+ ().-]' OR regexp_replace(phone, '[^0-9]', '', 'g') ~ '^(.{16,}|0[1-9](.{0,7}|.{9,})|(00)?33(.{0,8}|.{11,}))$')";
+
+    /** Adresse que l'index ne retrouve pas : plusieurs valeurs, alias, espace, accent, texte. */
+    private const ADRESSE_IRREGULIERE = "email::text ~ '[^!-~]|[+;,|/<>:\"()]|[.]$'";
+
+    private const LIEN_IRREGULIER = "~ '[^!-~]|%'";
+
+    /** Un numéro français ou d'outre-mer, où qu'il soit dans le texte ; à défaut un numéro étranger, jusqu'au suivant. */
+    private const NUMERO = '~(?:(?:\+|00)(?:33|262|590|594|596|508)[\s.()-]*(?:\(?0\)?)?|33|0)[\s.()-]*[1-9](?:[\s.()-]*\d){8}'
+        . '|(?:\+|00)[1-9](?:[\s.()-]*\d){7,14}?(?=[\s.()-]*(?:\+|00|$)|[\s.()-]+0[1-9])~u';
 
     /** @var array<string, string> clé => clé parente */
     private array $parents = [];
 
-    /** @var array<string, array{tels: array<string, true>, adresses: array<string, true>, ecartee: bool}> par racine */
+    /** @var array<string, array<string, array<array-key, true>>> par racine, puis par genre ({@see self::valeurs()}) */
     private array $faits = [];
 
     /** @var array<string, string> clé à explorer => valeur cherchée */
@@ -55,23 +71,32 @@ final class PersonnesReunies
             $this->noter("c:{$id}", (string) $id);
         }
         while ($this->aExplorer !== []) {
-            $this->irregulieres ??= $this->lireIrregulieres();
             $lot = $this->aExplorer;
             $this->aExplorer = [];
             $this->explorees += array_fill_keys(array_keys($lot), true);
-            $parGenre = ['c' => [], 'p' => [], 'e' => [], 't' => [], 'h' => []];
-            foreach ($lot as $cle => $valeur) {
-                $parGenre[$cle[0]][] = $valeur;
-                foreach ($this->irregulieres[$cle] ?? [] as [$table, $ligne]) {
-                    $this->ranger($table, $ligne);
-                }
-            }
-            foreach ($parGenre as $genre => $valeurs) {
-                foreach (array_chunk($valeurs, self::PAR_REQUETE) as $morceau) {
-                    $this->chercher($genre, $morceau);
-                }
+            foreach ($this->lignes($lot) as [$table, $ligne]) {
+                $this->ranger($table, $ligne);
             }
         }
+    }
+
+    /**
+     * Parmi ces clés, celles que porte DIRECTEMENT une fiche mise à l'écart, sans suivre la personne plus loin : pour les
+     * coordonnées d'une entreprise, que ses contacts partagent sans être une seule personne.
+     *
+     * @param  array<string, string>  $cles  rendues par {@see self::clesDe()}
+     * @return array<string, true>
+     */
+    public function clesEcartees(array $cles): array
+    {
+        $ecartees = [];
+        foreach ($this->lignes($cles) as [, $ligne]) {
+            if ($ligne->ecartee) {
+                $ecartees += array_fill_keys(array_keys(array_intersect_key(self::cles($ligne), $cles)), true);
+            }
+        }
+
+        return $ecartees;
     }
 
     /** La clé du groupe d'un contact déjà chargé. */
@@ -80,69 +105,119 @@ final class PersonnesReunies
         return $this->racine("c:{$contact}");
     }
 
-    /** @return list<string> numéros tels qu'écrits */
-    public function telephones(string $groupe): array
+    /**
+     * Les valeurs d'un groupe, telles qu'écrites. Genres : `tels`, `adresses`, `liens` (LinkedIn), `pages` (d'un commercial),
+     * `empreintes` (adresses), `societes` (identifiants), `ecartee` (non vide : mise à l'écart ou demande d'effacement).
+     *
+     * @return list<string>
+     */
+    public function valeurs(string $groupe, string $genre): array
     {
-        return array_map('strval', array_keys($this->faits[$groupe]['tels'] ?? []));
+        return array_map('strval', array_keys($this->faits[$groupe][$genre] ?? []));
     }
 
-    /** @return list<string> adresses, une par valeur */
-    public function adresses(string $groupe): array
+    /**
+     * Les fiches qui portent ces clés.
+     *
+     * @param  array<string, string>  $cles
+     * @return iterable<array{string, stdClass}> table, ligne
+     */
+    private function lignes(array $cles): iterable
     {
-        return array_map('strval', array_keys($this->faits[$groupe]['adresses'] ?? []));
-    }
-
-    /** Mise à l'écart ou demande d'effacement sur l'une des fiches. */
-    public function ecartee(string $groupe): bool
-    {
-        return $this->faits[$groupe]['ecartee'] ?? false;
-    }
-
-    /** @param  list<string>  $valeurs */
-    private function chercher(string $genre, array $valeurs): void
-    {
-        if ($genre === 'h') {
-            // En deux lectures : l'index des empreintes ne couvre que les fiches hors corbeille.
-            foreach (['deleted_at IS NULL', 'deleted_at IS NOT NULL'] as $etat) {
-                $requete = $this->requete('contacts')->whereNotNull('email')->whereRaw($etat)
-                    ->whereRaw('public.empreinte_adresse_sql(email::text) IN (' . implode(', ', array_fill(0, count($valeurs), '?')) . ')', $valeurs);
-                foreach ($requete->get() as $ligne) {
-                    $this->ranger('contacts', $ligne);
+        $this->irregulieres ??= $this->lireIrregulieres();
+        $parGenre = [];
+        foreach ($cles as $cle => $valeur) {
+            yield from $this->irregulieres[$cle] ?? [];
+            if ($valeur !== '') {
+                $parGenre[$cle[0]][] = $valeur;
+            }
+        }
+        foreach ($parGenre as $genre => $valeurs) {
+            foreach (array_chunk($valeurs, self::PAR_REQUETE) as $morceau) {
+                foreach (self::TABLES as $table) {
+                    foreach ($this->requetes($table, $genre, $morceau) as $requete) {
+                        foreach ($requete->get() as $ligne) {
+                            yield [$table, $ligne];
+                        }
+                    }
                 }
             }
+        }
+    }
 
-            return;
-        }
-        foreach (['contacts', 'personnes'] as $table) {
-            $requete = $this->requete($table);
-            match ($genre) {
-                'c' => $requete->whereIn($table === 'contacts' ? 'id' : 'contact_id', array_map('intval', $valeurs)),
-                'p' => $requete->whereIn('person_key', $valeurs),
-                't' => $requete->whereRaw(self::CHIFFRES . ' = ANY(?::text[])', ['{' . implode(',', array_merge(...array_map(self::chiffres(...), $valeurs))) . '}']),
-                default => $table === 'contacts' ? $requete->whereIn('email', $valeurs)
-                    : $requete->where(static fn (Builder $q) => $q->whereIn('email', $valeurs)->orWhereIn('email_hash', array_map(ListeSuppression::empreinte(...), $valeurs))),
+    /**
+     * @param  list<string>  $valeurs
+     * @return list<Builder>
+     */
+    private function requetes(string $table, string $genre, array $valeurs): array
+    {
+        $requete = $this->requete($table);
+        $chiffres = fn (): string => self::liste(array_merge(...array_map(self::chiffres(...), $valeurs)));
+        $empreintes = fn (): array => array_map(ListeSuppression::empreinte(...), $valeurs);
+        if ($table === 'contacts') {
+            return match ($genre) {
+                'c' => [$requete->whereIn('id', array_map('intval', $valeurs))],
+                'p' => [$requete->whereIn('person_key', $valeurs)],
+                'e' => [$requete->whereIn('email', $valeurs)],
+                't' => [$requete->whereRaw(self::CHIFFRES . ' = ANY(?::text[])', [$chiffres()])],
+                'l' => [$requete->whereNotNull('linkedin_url')->whereRaw(self::PROFIL . ' IN (' . self::places($valeurs) . ')', $valeurs)],
+                // En deux lectures : l'index des empreintes ne couvre que les fiches hors corbeille.
+                'h' => array_map(fn (string $etat): Builder => $this->requete($table)->whereNotNull('email')->whereRaw($etat)
+                    ->whereRaw('public.empreinte_adresse_sql(email::text) IN (' . self::places($valeurs) . ')', $valeurs), ['deleted_at IS NULL', 'deleted_at IS NOT NULL']),
+                default => [],
             };
-            foreach ($requete->get() as $ligne) {
-                $this->ranger($table, $ligne);
-            }
         }
+        if ($table === 'personnes') {
+            return match ($genre) {
+                'c' => [$requete->whereIn('contact_id', array_map('intval', $valeurs))],
+                'p' => [$requete->whereIn('person_key', $valeurs)],
+                'e' => [$requete->where(static fn (Builder $q) => $q->whereIn('email', $valeurs)->orWhereIn('email_hash', $empreintes()))],
+                't' => [$requete->whereRaw(self::CHIFFRES . ' = ANY(?::text[])', [$chiffres()])],
+                'h' => [$requete->whereIn('email_hash', $valeurs)],
+                default => [],
+            };
+        }
+
+        return match ($genre) {
+            'e' => [$requete->whereIn('email_empreinte', $empreintes())],
+            'h' => [$requete->whereIn('email_empreinte', $valeurs)],
+            'k' => [$requete->where(static fn (Builder $q) => $q->whereIn('id', $valeurs)->orWhereIn('fusionnee_dans', $valeurs))],
+            'l' => [$requete->whereRaw("url ~* 'linkedin[.]com/in/'")->whereRaw("lower(substring(url from '(?i)/in/([^/?#]+)')) IN (" . self::places($valeurs) . ')', $valeurs)],
+            't' => [$requete->where(fn (Builder $q) => $q->whereIn('telephone', $valeurs)->orWhereIn('id', DB::table('commerciaux_collectes_historique')
+                ->where('workspace_id', $this->workspaceId)->where('champ', 'telephone')->whereIn('valeur', $valeurs)->select('commercial_id')))],
+            default => [],
+        };
     }
 
     private function requete(string $table): Builder
     {
-        $requete = DB::table($table)->where('workspace_id', $this->workspaceId)->select(['id', 'person_key', 'phone', 'email']);
+        $requete = DB::table($table)->where('workspace_id', $this->workspaceId)->select('id');
 
-        return $table === 'contacts'
-            ? $requete->selectRaw("id AS contact_id, NULL AS email_hash, (metadata ->> 'mis_a_l_ecart_le' IS NOT NULL OR metadata ->> 'motif' IS NOT DISTINCT FROM ?) AS ecartee", [MiseAEcart::MOTIF_EFFACEMENT])
-            : $requete->selectRaw('contact_id, email_hash, opposition_at IS NOT NULL AS ecartee');
+        return match ($table) {
+            'contacts' => $requete->addSelect(['person_key', 'phone', 'email', 'company_id', 'linkedin_url'])
+                ->selectRaw("id AS contact_id, NULL AS email_hash, NULL AS page, NULL AS fusionnee_dans, (metadata ->> 'mis_a_l_ecart_le' IS NOT NULL OR metadata ->> 'motif' IS NOT DISTINCT FROM ?) AS ecartee", [MiseAEcart::MOTIF_EFFACEMENT]),
+            'personnes' => $requete->addSelect(['person_key', 'phone', 'email', 'company_id', 'contact_id', 'email_hash'])
+                ->selectRaw('NULL AS linkedin_url, NULL AS page, NULL AS fusionnee_dans, opposition_at IS NOT NULL AS ecartee'),
+            // Un canal fermé, quel qu'il soit, ferme la personne.
+            default => $requete->addSelect(['fusionnee_dans', 'email_empreinte AS email_hash', 'url AS page'])
+                ->selectRaw("NULL AS person_key, NULL AS email, NULL AS company_id, NULL AS contact_id, CASE WHEN url ~* 'linkedin[.]com/in/' THEN url END AS linkedin_url,
+                    concat_ws(' ; ', telephone, (SELECT string_agg(h.valeur, ' ; ') FROM commerciaux_collectes_historique h WHERE h.workspace_id = commerciaux_collectes.workspace_id
+                        AND h.commercial_id = commerciaux_collectes.id AND h.champ = 'telephone')) AS phone,
+                    (oppose_le IS NOT NULL OR efface_le IS NOT NULL OR EXISTS (SELECT 1 FROM commerciaux_collectes_oppositions_canaux o
+                        WHERE o.workspace_id = commerciaux_collectes.workspace_id AND o.commercial_id = commerciaux_collectes.id)) AS ecartee"),
+        };
     }
 
     /** @return array<string, list<array{string, stdClass}>> */
     private function lireIrregulieres(): array
     {
         $index = [];
-        foreach (['contacts', 'personnes'] as $table) {
-            foreach ($this->requete($table)->whereRaw(self::IRREGULIERE)->get() as $ligne) {
+        foreach ([
+            'contacts' => '(' . self::NUMERO_IRREGULIER . ' OR ' . self::ADRESSE_IRREGULIERE . ' OR linkedin_url ' . self::LIEN_IRREGULIER . ')',
+            'personnes' => '(' . self::NUMERO_IRREGULIER . ' OR ' . self::ADRESSE_IRREGULIERE . ')',
+            'commerciaux_collectes' => "(url ~* 'linkedin[.]com/in/' AND url " . self::LIEN_IRREGULIER . ')',
+        ] as $table => $condition) {
+            foreach ($this->requete($table)->whereRaw($condition)->get() as $ligne) {
                 foreach (array_keys(self::cles($ligne)) as $cle) {
                     $index[$cle][] = [$table, $ligne];
                 }
@@ -167,13 +242,16 @@ final class PersonnesReunies
         if ($groupe === null) {
             return;
         }
-        if (trim((string) $l->phone) !== '') {
-            $this->faits[$groupe]['tels'][(string) $l->phone] = true;
+        foreach (['tels' => $l->phone, 'adresses' => $l->email, 'liens' => $l->linkedin_url, 'pages' => $l->page, 'societes' => $l->company_id, 'ecartee' => $l->ecartee ? '1' : null] as $genre => $valeur) {
+            if (trim((string) $valeur) !== '') {
+                $this->faits[$groupe][$genre][(string) $valeur] = true;
+            }
         }
-        foreach (self::decouperAdresses((string) $l->email) as $adresse) {
-            $this->faits[$groupe]['adresses'][$adresse] = true;
+        foreach (array_keys($cles) as $cle) {
+            if ($cle[0] === 'h') {
+                $this->faits[$groupe]['empreintes'][substr($cle, 2)] = true;
+            }
         }
-        $this->faits[$groupe]['ecartee'] = $this->faits[$groupe]['ecartee'] || (bool) $l->ecartee;
     }
 
     /** @return array<string, string> clé => valeur à chercher, '' s'il n'y a rien à chercher */
@@ -183,38 +261,102 @@ final class PersonnesReunies
         if (trim((string) $l->person_key) !== '') {
             $cles["p:{$l->person_key}"] = (string) $l->person_key;
         }
-        foreach (self::numeros((string) $l->phone) as $e164) {
-            $cles["t:{$e164}"] = $e164;
-        }
-        foreach (self::decouperAdresses((string) $l->email) as $adresse) {
-            foreach (FormesAdresse::variantes($adresse) as $forme) {
-                $cles["e:{$forme}"] = $forme;
-                $cles['h:' . ListeSuppression::empreinte($forme)] = ''; // déjà cherchée par l'adresse
+        if ($l->page !== null) { // un commercial : sa fiche et celle qui l'a absorbée
+            foreach (array_filter([$l->id, $l->fusionnee_dans]) as $id) {
+                $cles["k:{$id}"] = (string) $id;
             }
         }
+        $cles += self::clesDe([(string) $l->phone], [(string) $l->email], [(string) $l->linkedin_url]);
         if ($l->email === null && $l->email_hash !== null) {
-            // Une ligne `personnes` peut n'avoir gardé que l'empreinte de son adresse.
+            // Une ligne peut n'avoir gardé que l'empreinte de son adresse.
             $cles['h:' . trim((string) $l->email_hash)] = trim((string) $l->email_hash);
         }
 
         return $cles;
     }
 
-    /** @return list<string> E.164 ; plusieurs quand le champ en porte plusieurs */
-    private static function numeros(string $brut): array
+    /**
+     * @param  list<string>  $telephones
+     * @param  list<string>  $adresses
+     * @param  list<string>  $liens
+     * @return array<string, string> clé => valeur à chercher
+     */
+    public static function clesDe(array $telephones, array $adresses, array $liens): array
+    {
+        $cles = [];
+        foreach (array_merge([], ...array_map(self::numeros(...), $telephones)) as $e164) {
+            $cles["t:{$e164}"] = $e164;
+        }
+        foreach (array_merge([], ...array_map(self::decouperAdresses(...), $adresses)) as $adresse) {
+            foreach (FormesAdresse::variantes($adresse) as $forme) {
+                $cles["e:{$forme}"] = $forme;
+                $cles['h:' . ListeSuppression::empreinte($forme)] = ''; // déjà cherchée par l'adresse
+            }
+        }
+        foreach ($liens as $lien) {
+            $profil = LinkedinSlug::normalize($lien);
+            if ($profil !== null) {
+                $cles["l:{$profil}"] = $profil;
+            }
+        }
+
+        return $cles;
+    }
+
+    /**
+     * Tous les numéros d'un champ. Le champ entier d'abord ; s'il est illisible, chaque numéro plausible, quel que soit ce qui les sépare.
+     *
+     * @return list<string> E.164
+     */
+    public static function numeros(string $brut): array
     {
         $entier = NormaliseurTelephone::internationale($brut);
-        $morceaux = $entier !== null ? [$entier] : (array) preg_split('/[^\d+\s.\-()\x{00A0}]+/u', $brut);
+        if ($entier !== null) {
+            return [$entier];
+        }
+        $trouves = [];
+        foreach ((array) preg_split('/[^\d+\s.\-()\x{00A0}]+/u', $brut) as $morceau) {
+            $lu = NormaliseurTelephone::internationale((string) $morceau);
+            if ($lu === null) {
+                preg_match_all(self::NUMERO, (string) $morceau, $m);
+                // « 33… » sans le « + » : lisible seulement avec lui.
+                $trouves = array_merge($trouves, array_map(static fn (string $n): ?string => NormaliseurTelephone::internationale(str_starts_with($n, '33') ? "+{$n}" : $n), $m[0]));
+            }
+            $trouves[] = $lu;
+        }
 
-        return array_values(array_unique(array_filter(array_map(static fn (mixed $m): ?string => NormaliseurTelephone::internationale((string) $m), $morceaux))));
+        return array_values(array_unique(array_filter($trouves)));
+    }
+
+    /**
+     * Toutes les écritures lisibles d'un numéro : un registre a pu garder n'importe laquelle.
+     *
+     * @return list<string>
+     */
+    public static function ecritures(string $e164): array
+    {
+        return array_map(static fn (string $c): string => str_starts_with($c, '0') ? $c : "+{$c}", self::chiffres($e164));
     }
 
     /** @return list<string> */
     private static function decouperAdresses(string $brut): array
     {
         $morceaux = (array) preg_split(substr_count($brut, '@') > 1 ? '~[\s\p{Z};,|/]+~u' : '~[;,|/]+~u', $brut);
+        preg_match_all('~[^\s\p{Z};,|/<>:"()@]+@[^\s\p{Z};,|/<>:"()@]+~u', $brut, $m); // « Nom <adresse> »
 
-        return array_values(array_filter(array_map(static fn (mixed $m): string => trim((string) $m), $morceaux), static fn (string $m): bool => str_contains($m, '@')));
+        return array_values(array_unique(array_filter(array_map(static fn (mixed $m): string => trim((string) $m), [...$morceaux, ...$m[0]]), static fn (string $m): bool => str_contains($m, '@'))));
+    }
+
+    /** @param  list<string>  $valeurs */
+    private static function places(array $valeurs): string
+    {
+        return implode(', ', array_fill(0, count($valeurs), '?'));
+    }
+
+    /** @param  list<string>  $chiffres  chiffres seuls : rien à échapper */
+    private static function liste(array $chiffres): string
+    {
+        return '{' . implode(',', $chiffres) . '}';
     }
 
     /** @return list<string> les chiffres d'un numéro E.164 sous toutes ses écritures */
@@ -237,7 +379,7 @@ final class PersonnesReunies
     {
         if (! isset($this->parents[$cle])) {
             $this->parents[$cle] = $cle;
-            $this->faits[$cle] = ['tels' => [], 'adresses' => [], 'ecartee' => false];
+            $this->faits[$cle] = [];
         }
         if (! isset($this->explorees[$cle]) && $valeur !== '') {
             $this->aExplorer[$cle] = $valeur;
@@ -266,11 +408,12 @@ final class PersonnesReunies
         if ($a === $b) {
             return $a;
         }
-        $taille = fn (string $r): int => count($this->faits[$r]['tels']) + count($this->faits[$r]['adresses']);
+        $taille = fn (string $r): int => array_sum(array_map(count(...), $this->faits[$r]));
         [$garde, $joint] = $taille($a) >= $taille($b) ? [$a, $b] : [$b, $a];
         $this->parents[$joint] = $garde;
-        [$g, $j] = [$this->faits[$garde], $this->faits[$joint]];
-        $this->faits[$garde] = ['tels' => $g['tels'] + $j['tels'], 'adresses' => $g['adresses'] + $j['adresses'], 'ecartee' => $g['ecartee'] || $j['ecartee']];
+        foreach ($this->faits[$joint] as $genre => $valeurs) {
+            $this->faits[$garde][$genre] = ($this->faits[$garde][$genre] ?? []) + $valeurs;
+        }
         unset($this->faits[$joint]);
 
         return $garde;

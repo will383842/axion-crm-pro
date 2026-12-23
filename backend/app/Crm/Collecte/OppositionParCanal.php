@@ -113,73 +113,23 @@ final class OppositionParCanal
     /** Numéro opposé : registre durable des fiches, registre manuel (HMAC, ou ancien sha256), opt_out global (écritures et empreinte). */
     private function telephoneOppose(string $workspaceId, string $e164, string $brut): bool
     {
-        return $this->parmiOpposes($workspaceId, [$brut => $e164]) !== [];
-    }
-
-    /**
-     * Même règle que {@see self::canauxOpposes()}, pour une liste : ceux dont l'appel et le SMS sont fermés, illisibles compris.
-     *
-     * @param  list<string>  $numeros  tels qu'écrits
-     * @return array<array-key, true> numéro tel qu'écrit => true (une clé toute en chiffres devient un entier)
-     */
-    public function telephonesOpposes(string $workspaceId, array $numeros): array
-    {
-        $opposes = $lisibles = [];
-        foreach ($numeros as $brut) {
-            if (trim($brut) === '') {
-                continue;
-            }
-            try {
-                $lisibles[$brut] = self::normaliserTelephone($brut);
-            } catch (InvalidArgumentException) {
-                $opposes[$brut] = true;
-            }
+        if ((bool) DB::selectOne('SELECT commerciaux_collectes_opposee(?::uuid, ?, NULL, NULL) AS o', [$workspaceId, $e164])->o) {
+            return true; // registre V2-01 : un numéro déjà opposé reste fermé, même fiche effacée depuis
         }
-        foreach (array_chunk($lisibles, 1000, true) as $lot) {
-            $opposes += $this->parmiOpposes($workspaceId, $lot);
+        $empreintes = [self::empreinteTelephone($e164), hash('sha256', $e164)]; // sha256 : lecture seulement, ancien format, ne rien laisser passer
+        if (DB::table('envoi_oppositions_registre')->where('workspace_id', $workspaceId)->where('portee', 'telephone')->whereIn('empreinte', $empreintes)->exists()) {
+            return true;
         }
-
-        return $opposes;
-    }
-
-    /**
-     * @param  array<array-key, string>  $numeros  écriture d'origine => E.164
-     * @return array<array-key, true>
-     */
-    private function parmiOpposes(string $workspaceId, array $numeros): array
-    {
-        $parE164 = $empreintes = $hashs = $variantes = [];
-        foreach ($numeros as $brut => $e164) {
-            $parE164[$e164][] = $brut;
-            foreach ([self::empreinteTelephone($e164), hash('sha256', $e164)] as $e) { // sha256 : lecture seulement, ancien format, ne rien laisser passer
-                $empreintes[$e][] = $brut;
+        $hashs = array_values(array_unique(array_merge(NormaliseurTelephone::empreintesARechercher($brut), NormaliseurTelephone::empreintesARechercher($e164))));
+        $variantes = array_values(array_unique(array_merge(ListeSuppression::variantesTelephone($brut), ListeSuppression::variantesTelephone($e164))));
+        $q = DB::table('opt_out')->where('scope', 'business')->where(function ($w) use ($hashs, $variantes): void {
+            $w->whereIn('phone_hash', $hashs);
+            if ($variantes !== []) {
+                $w->orWhereRaw("regexp_replace(phone, '[^0-9]', '', 'g') IN (" . implode(', ', array_fill(0, count($variantes), '?')) . ')', $variantes);
             }
-            foreach ([(string) $brut, $e164] as $forme) {
-                foreach (NormaliseurTelephone::empreintesARechercher($forme) as $e) {
-                    $hashs[$e][] = $brut;
-                }
-                foreach (ListeSuppression::variantesTelephone($forme) as $v) {
-                    $variantes[$v][] = $brut;
-                }
-            }
-        }
-        $chiffres = "regexp_replace(phone, '[^0-9]', '', 'g')";
-        $liste = static fn (array $valeurs): string => '{' . implode(',', $valeurs) . '}'; // E.164 ou chiffres seuls : rien à échapper
-        // Registre V2-01 : un numéro déjà opposé reste fermé, même fiche effacée depuis.
-        $trouves = [
-            [$parE164, array_column(DB::select('SELECT n FROM unnest(?::text[]) AS n WHERE commerciaux_collectes_opposee(?::uuid, n, NULL, NULL)', [$liste(array_keys($parE164)), $workspaceId]), 'n')],
-            [$empreintes, DB::table('envoi_oppositions_registre')->where('workspace_id', $workspaceId)->where('portee', 'telephone')->whereIn('empreinte', array_keys($empreintes))->pluck('empreinte')->all()],
-            [$hashs, DB::table('opt_out')->where('scope', 'business')->whereIn('phone_hash', array_keys($hashs))->pluck('phone_hash')->all()],
-            [$variantes, DB::table('opt_out')->where('scope', 'business')->whereRaw("{$chiffres} = ANY(?::text[])", [$liste(array_keys($variantes))])->selectRaw("{$chiffres} AS n")->pluck('n')->all()],
-        ];
-        $opposes = [];
-        foreach ($trouves as [$index, $valeurs]) {
-            foreach ($valeurs as $valeur) {
-                $opposes += array_fill_keys($index[trim((string) $valeur)] ?? [], true);
-            }
-        }
+        });
 
-        return $opposes;
+        return $q->exists();
     }
 
     /**

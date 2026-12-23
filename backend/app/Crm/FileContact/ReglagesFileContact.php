@@ -37,13 +37,13 @@ final class ReglagesFileContact
     ];
 
     /**
-     * Illisible ou hors bornes : défauts, donc interrupteur éteint (échec fermé).
+     * Illisible, hors bornes ou espace à la corbeille : défauts, donc interrupteur éteint (échec fermé).
      *
      * @return array<string, mixed>
      */
     public static function lire(string $workspaceId): array
     {
-        $brut = DB::table('workspaces')->where('id', $workspaceId)->value('settings');
+        $brut = DB::table('workspaces')->where('id', $workspaceId)->whereNull('deleted_at')->value('settings');
         $tous = is_string($brut) ? json_decode($brut, true) : null;
         $poses = is_array($tous) && is_array($tous[self::CLE] ?? null) ? $tous[self::CLE] : [];
         $reglages = array_merge(self::DEFAUTS, array_intersect_key($poses, self::DEFAUTS));

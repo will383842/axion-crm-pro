@@ -424,9 +424,15 @@ test('B10-016-PORTEE PLAFOND — les lectures DB::table aveugles a deleted_at n 
         // 37 -> 38 : V3-08a, APRES examen : `ReseauComplementIngest` retrouve l'entreprise par SIRET puis SIREN et
         // DOIT voir la corbeille (une fiche à la corbeille n'est ni proposée ni restaurée : le test
         // `ReseauComplementEntrepriseTest` le prouve).
-        'companies' => 38,
+        // 38 -> 39 : V4-15, APRÈS examen : `OppositionsFile` lit les coordonnées des entreprises de toutes les fiches d'une
+        // personne et DOIT voir la corbeille (une opposition survit à la corbeille, même raison que G4-ENVOI) : le test
+        // « l’entreprise d’une autre fiche » d'`OppositionsFileTest` le prouve. Rien n'est proposé depuis la corbeille.
+        'companies' => 39,
         // 37 -> 38 : L8-11, APRÈS examen : le verrou anti-production et la reprise doivent voir la corbeille.
-        'contacts' => 38,
+        // 38 -> 39 : V4-15, APRÈS examen : `FileContact::contactsDesSocietes` rattache un refus sans contact à TOUS les contacts
+        // de l'entreprise et DOIT voir la corbeille, sinon le refus d'une fiche supprimée ne suivrait plus la personne. Même
+        // choix dans `PersonnesReunies::requete()`, que ce balayage ne voit pas (nom de table variable).
+        'contacts' => 39,
         'email_audiences' => 0,
         'health_practitioners' => 2,
         'journalists' => 1,

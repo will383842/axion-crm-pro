@@ -2,9 +2,7 @@
 
 namespace App\Crm\FileContact;
 
-use App\Crm\Collecte\OppositionParCanal;
 use App\Crm\NePasDemarcher\NePasDemarcher;
-use App\Crm\Opposition\StatutOpposition;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -16,7 +14,8 @@ use Throwable;
  * aucune fonction d'appel, de SMS ou d'envoi. Aucun écran ne le consomme encore. Échec fermé : toute erreur ⇒ rien.
  *
  * LA PERSONNE, PAS LA FICHE : refus, tentatives et oppositions se lisent sur le même groupe de fiches, celui de
- * {@see PersonnesReunies} (clé de personne, numéro, adresse, contact relié ; corbeille comprise).
+ * {@see PersonnesReunies} (clé de personne, numéro, adresse, profil, contact relié ; corbeille comprise). Une opposition gagne
+ * toujours, où qu'elle soit inscrite : {@see OppositionsFile}.
  *
  * AFFAIRE SANS CONTACT (contact principal retiré) : on ne sait plus qui a refusé. Ses tentatives et son refus valent pour
  * l'entreprise et pour tous ses contacts.
@@ -47,15 +46,11 @@ final class FileContact
     /** Le temps d'une construction. */
     private PersonnesReunies $personnes;
 
-    /** @var array<string, bool> groupe de fiches => opposé, le temps d'une construction */
-    private array $jugees = [];
-
     /** @return array{fermeture: ?string, proposables: list<int>, ecartes: array<int, list<string>>} */
     public function construire(string $workspaceId, ?CarbonImmutable $maintenant = null): array
     {
         $t = $maintenant ?? CarbonImmutable::now('UTC');
         $this->personnes = new PersonnesReunies($workspaceId);
-        $this->jugees = [];
 
         try {
             return WorkspaceContext::run($workspaceId, fn (): array => $this->remplir($workspaceId, $t));
@@ -202,7 +197,7 @@ final class FileContact
     private function candidats(string $workspaceId, array $lignes, array $historique): array
     {
         $this->personnes->charger(array_map(static fn (stdClass $l): int => (int) $l->primary_contact_id, $lignes));
-        $opposees = $this->opposees($workspaceId, $lignes);
+        $opposees = (new OppositionsFile($workspaceId, $this->personnes))->affaires($lignes);
         $exclus = NePasDemarcher::exclues($workspaceId, array_map(static fn (stdClass $l): string => trim((string) $l->siren), $lignes));
         $candidats = [];
         foreach ($lignes as $l) {
@@ -224,50 +219,6 @@ final class FileContact
         }
 
         return $candidats;
-    }
-
-    /**
-     * Les affaires dont la PERSONNE est opposée : une adresse ou un numéro de l'une de ses fiches, une demande d'effacement,
-     * une mise à l'écart ; ou dont l'entreprise l'est.
-     *
-     * @param  list<stdClass>  $lignes
-     * @return array<int, true>
-     */
-    private function opposees(string $workspaceId, array $lignes): array
-    {
-        $sujets = $numeros = $parGroupe = [];
-        foreach ($lignes as $l) {
-            $sujets["{$l->id}|siren"] = ['email' => null, 'siren' => $l->siren];
-            $parGroupe[$this->personnes->groupe((int) $l->primary_contact_id)][] = (int) $l->id;
-        }
-        $aJuger = array_values(array_diff(array_map('strval', array_keys($parGroupe)), array_keys($this->jugees)));
-        foreach ($aJuger as $n => $groupe) {
-            $this->jugees[$groupe] = $this->personnes->ecartee($groupe);
-            $numeros[$groupe] = $this->personnes->telephones($groupe);
-            foreach ($this->personnes->adresses($groupe) as $i => $adresse) {
-                $sujets["g{$n}|{$i}"] = ['email' => $adresse, 'siren' => null];
-            }
-        }
-        $fermes = (new OppositionParCanal)->telephonesOpposes($workspaceId, array_values(array_unique(array_merge([], ...array_values($numeros)))));
-        foreach ($numeros as $groupe => $siens) {
-            $this->jugees[$groupe] = $this->jugees[$groupe] || array_intersect_key(array_flip($siens), $fermes) !== [];
-        }
-        $opposees = [];
-        foreach (array_chunk($sujets, 1000, true) as $lot) {
-            foreach ((new StatutOpposition)->pourLignes($workspaceId, $lot) as $cle => $statut) {
-                $sujet = explode('|', (string) $cle)[0];
-                if ($statut['opposee'] && $sujet[0] === 'g') {
-                    $this->jugees[$aJuger[(int) substr($sujet, 1)]] = true;
-                } elseif ($statut['opposee']) {
-                    $opposees[(int) $sujet] = true;
-                }
-            }
-        }
-        foreach ($parGroupe as $groupe => $ids) {
-            $opposees += $this->jugees[$groupe] ? array_fill_keys($ids, true) : [];
-        }
-
-        return $opposees;
     }
 
     /** Le début du jour civil de Paris. */

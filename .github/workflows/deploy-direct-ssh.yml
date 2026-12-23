@@ -40,14 +40,9 @@ on:
       - '**/*.md'
       # Un changement purement CI/workflow ne doit pas redéployer l'app.
       - '.github/workflows/**'
-      # Des tests SEULS ne changent rien à ce qui est servi (capacité CI,
-      # 2026-12-22) : la PR les a déjà joués. Un seul fichier hors de cette
-      # liste suffit à redéployer. Garde : CiCapaciteTest.php
-      - 'backend/tests/**'
-      - 'frontend/tests/**'
-      - 'workers/tests/**'
-      - '**/*.test.ts'
-      - '**/*.test.tsx'
+      # Les tests NE SONT PAS ignorés : `ci.yml` ne tourne sur main que d'ici, et
+      # un correctif de test doit débloquer un déploiement refusé. De plus
+      # l'application lit un fichier sous backend/tests/. Garde : CiCapaciteTest.php
   workflow_dispatch:
     inputs:
       skip_migrate:

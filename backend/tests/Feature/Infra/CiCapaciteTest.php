@@ -4,7 +4,8 @@
  * CAPACITÉ DE LA CI — ne pas rejouer sur `main` ce que la PR a déjà prouvé.
  *
  * - `demo.yml` et `a11y.yml` (qui appelle `e2e.yml`) : `pull_request` seulement.
- * - `deploy-direct-ssh.yml` : ni documentation ni tests seuls ne redéploient ;
+ * - `deploy-direct-ssh.yml` : la documentation seule ne redéploie pas, des tests
+ *   seuls OUI (un correctif de test débloque un déploiement refusé par la CI) ;
  *   un déploiement en cours n'est JAMAIS annulé.
  */
 
@@ -44,13 +45,22 @@ it('la démo et l\'accessibilité tournent sur pull_request, et sur rien d\'autr
     }
 });
 
-it('documentation et tests seuls ne redéploient pas', function () {
+it('la documentation seule ne redéploie pas', function () {
+    foreach (['README.md', 'docs/envoi/plan.md', 'docs/maquettes/ecran.html', 'backend/AGENTS.md'] as $fichier) {
+        expect(ignoreParLeDeploiement($fichier))->toBeTrue($fichier);
+    }
+});
+
+// `ci.yml` ne tourne sur `main` que par ce workflow (`needs: [ci]`) : ignorer les
+// tests laisserait du code non déployé après leur correctif, et sans vérification.
+it('des tests seuls redéploient, y compris un instantané lu par l\'application', function () {
     foreach ([
-        'README.md', 'docs/envoi/plan.md', 'docs/maquettes/ecran.html', 'backend/AGENTS.md',
         'backend/tests/Feature/ExempleTest.php', 'frontend/tests/lib/exemple.test.ts',
         'frontend/src/features/exemple/Page.test.tsx', 'workers/tests/exemple.test.ts',
+        // Lu par `crm:droits:verifier`, copié dans l'image.
+        'backend/tests/Feature/Droits/instantanes/matrice-droits.json',
     ] as $fichier) {
-        expect(ignoreParLeDeploiement($fichier))->toBeTrue($fichier);
+        expect(ignoreParLeDeploiement($fichier))->toBeFalse($fichier);
     }
 });
 

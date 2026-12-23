@@ -315,6 +315,7 @@ function lireBrouillon(id: string): BrouillonDemo | undefined {
   const b: BrouillonDemo = {
     id: String(campagne.id),
     nom: campagne.nom,
+    version: 1,
     etape_courante: 1,
     etapes_faites: [],
     contenu: { nom: campagne.nom, cible: { type: cible.type, reference: cible.reference, libelle: cible.libelle }, ...(campagne.exclure_deja_recus === false ? { exclure_deja_recus: false } : {}) },
@@ -407,7 +408,24 @@ function controlesDuBrouillon(b: BrouillonDemo): { controles: Controle[]; bloqua
       ? { code: 'plafond_respecte', libelle: 'Plafond non respecté', etat: 'bloquant', detail: `${plafond} par jour demandés, ${capacite} possibles avec ces boîtes.` }
       : { code: 'plafond_respecte', libelle: 'Plafond respecté', etat: 'ok', detail: `${plafond} par jour, ${capacite} possibles.` },
   );
+  if (c.depart_immediat === false && !c.debut_le) {
+    controles.push({ code: 'depart_a_choisir', libelle: 'Jour de départ', etat: 'bloquant', detail: 'Choisissez le jour de départ, ou « Dès la validation ».' });
+  }
   return { controles, bloquants: controles.filter((x) => x.etat === 'bloquant').length };
+}
+
+/** Comme le serveur (`AssistantCreation::CLES`) : une clé d'une autre étape est refusée, jamais ignorée. */
+const CLES_ETAPE: Record<number, readonly string[]> = {
+  1: ['nom', 'cible', 'reseau', 'exclure_deja_recus'],
+  2: ['sequence', 'repli'],
+  3: ['depart_immediat', 'debut_le', 'jours', 'heures', 'boites', 'plafond_jour'],
+};
+
+/** `If-Match` comme le serveur : 428 sans version (sauf si facultative), 409 si elle est périmée. */
+function refusVersion(request: Request, b: BrouillonDemo, obligatoire = true) {
+  const lue = request.headers.get('If-Match');
+  if (lue === null) return obligatoire ? erreur(428, 'version_requise', 'L’en-tête If-Match (version du brouillon lue) est obligatoire.') : null;
+  return lue.replaceAll('"', '') === String(b.version ?? 1) ? null : erreur(409, 'conflit_version', 'Ce brouillon a changé depuis que vous l’avez ouvert : rechargez-le.');
 }
 
 function nouvelIdBrouillon(): string {
@@ -464,6 +482,7 @@ export const handlers: HttpHandler[] = [
     const b: BrouillonDemo = {
       id: nouvelIdBrouillon(),
       nom: nom.trim() === '' ? 'Nouvelle campagne' : nom.trim(),
+      version: 1,
       etape_courante: 1,
       etapes_faites: [],
       contenu: {},
@@ -485,7 +504,12 @@ export const handlers: HttpHandler[] = [
     const b = lireBrouillon(String(params['id']));
     if (!b) return erreur(404, 'non_trouve', 'Ce brouillon n’existe pas.');
     const etape = Number(params['etape']);
+    const refus = refusVersion(request, b);
+    if (refus) return refus;
     const corps = await lire<ContenuEtape>(request);
+    const etrangeres = Object.keys(corps).filter((cle) => !(CLES_ETAPE[etape] ?? []).includes(cle));
+    if (etrangeres.length > 0) return erreur(422, 'validation', `Réglage inconnu à l’étape ${etape} : ${etrangeres.join(', ')}. Rien n’a été enregistré.`);
+    if (JSON.stringify(corps.cible ?? null).includes('@')) return erreur(422, 'validation', 'La cible ne contient aucune adresse e-mail : choisissez une liste, une audience ou une étiquette.');
     if (etape === 2 && corps.sequence !== undefined && corps.sequence.length === 0) {
       return erreur(422, 'validation', 'Choisissez au moins un message.');
     }
@@ -497,9 +521,11 @@ export const handlers: HttpHandler[] = [
     const filtre = b.contenu.cible?.origine;
     if (corps.cible !== undefined && !('origine' in corps.cible) && filtre) contenu.cible = { ...corps.cible, origine: filtre };
     if (contenu.exclure_deja_recus === true) delete contenu.exclure_deja_recus; // comme le serveur : rendu seulement à `false`
+    // Date effacée, ou départ immédiat : celle d'avant ne reste pas.
+    if (contenu.debut_le === null || contenu.depart_immediat === true) delete contenu.debut_le;
     const nom = corps.nom !== undefined && corps.nom.trim() !== '' ? corps.nom.trim() : b.nom;
-    const faites = [...new Set([...b.etapes_faites, ...Array.from({ length: Math.max(0, etape - 1) }, (_x, i) => i + 1)])].sort();
-    const maj = zone().brouillons.modifier(b.id, { nom, contenu, etape_courante: etape, etapes_faites: faites, mis_a_jour_le: MAINTENANT_ISO });
+    const faites = [...new Set([...b.etapes_faites, etape])].sort();
+    const maj = zone().brouillons.modifier(b.id, { nom, contenu, version: (b.version ?? 1) + 1, etape_courante: etape, etapes_faites: faites, mis_a_jour_le: MAINTENANT_ISO });
     return HttpResponse.json(maj);
   }),
 
@@ -537,10 +563,12 @@ export const handlers: HttpHandler[] = [
     return HttpResponse.json({ ok: true, message: 'Test envoyé à vos adresses de test (démonstration : rien n’est parti).' });
   }),
 
-  http.post(api('/envoi/brouillons/:id/validation/code'), async ({ params }) => {
+  http.post(api('/envoi/brouillons/:id/validation/code'), async ({ params, request }) => {
     await delai();
     const b = lireBrouillon(String(params['id']));
     if (!b) return erreur(404, 'non_trouve', 'Ce brouillon n’existe pas.');
+    const refus = refusVersion(request, b, false);
+    if (refus) return refus;
     if (controlesDuBrouillon(b).bloquants > 0) return erreur(422, 'controles_bloquants', 'Corrigez d’abord les contrôles en rouge.');
     return HttpResponse.json({ envoye_a: IDENTIFIANTS_DEMO.email, expire_le: decalage({ minutes: 10 }) });
   }),

@@ -55,10 +55,11 @@ export interface ApercuApporteurs {
   flux: 'reseau';
 }
 
-export function useCompteApporteurs(s: Segment) {
+export function useCompteApporteurs(s: Segment, actif = true) {
   const corps = corpsSegment(s);
   return useQuery({
     queryKey: ['reseau-apercu', corps],
+    enabled: actif,
     retry: false,
     queryFn: async () => (await api.post<{ data: ApercuApporteurs }>('/crm/reseau-segments/apercu', corps)).data.data,
   });

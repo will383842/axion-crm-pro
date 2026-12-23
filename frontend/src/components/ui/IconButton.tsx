@@ -1,8 +1,12 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { forwardRef } from 'react';
+import type { Droit } from '@/lib/permissions';
 import { cn } from './cn';
+import { SiDroit } from './SiDroit';
 
 export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  /** Droit exigé par le serveur pour ce geste : le bouton disparaît pour un compte qui ne l'a pas (R6). */
+  droit?: Droit;
   label: string;
   size?: 'sm' | 'md' | 'lg';
   variant?: 'ghost' | 'subtle' | 'outline';
@@ -17,10 +21,10 @@ const VARIANTS = {
 };
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { label, size = 'md', variant = 'ghost', className, children, ...rest },
+  { label, size = 'md', variant = 'ghost', className, children, droit, ...rest },
   ref,
 ) {
-  return (
+  const bouton = (
     <button
       ref={ref}
       aria-label={label}
@@ -38,4 +42,5 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       {children}
     </button>
   );
+  return droit === undefined ? bouton : <SiDroit droit={droit}>{bouton}</SiDroit>;
 });

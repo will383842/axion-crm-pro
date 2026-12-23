@@ -151,13 +151,13 @@ export function GlobalSearch({ ecouteRaccourci = true }: { ecouteRaccourci?: boo
       <div className="w-full max-w-xl rounded-xl bg-white shadow-2xl dark:bg-slate-800" onClick={(e) => e.stopPropagation()}>
         <Command className="rounded-xl" shouldFilter={false}>
           <div className="flex items-center border-b border-slate-200 px-4 dark:border-slate-700">
-            <IconeRecherche className="mr-2 h-4 w-4 text-slate-400" aria-hidden />
+            <IconeRecherche className="mr-2 h-4 w-4 text-slate-500" aria-hidden />
             <Command.Input
               autoFocus
               value={search}
               onValueChange={setSearch}
               placeholder="Chercher une page, une entreprise ou un contact"
-              className="flex-1 bg-transparent py-3 text-sm outline-none placeholder:text-slate-400"
+              className="flex-1 bg-transparent py-3 text-sm outline-none placeholder:text-slate-500"
             />
             <kbd className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-500 dark:bg-slate-700">Échap</kbd>
           </div>
@@ -240,7 +240,7 @@ export function GlobalSearch({ ecouteRaccourci = true }: { ecouteRaccourci?: boo
                     className="flex cursor-pointer items-center justify-between rounded-md px-3 py-2 text-sm aria-selected:bg-slate-100 dark:aria-selected:bg-slate-700"
                   >
                     <span>{c.denomination ?? c.siren}</span>
-                    <span className="font-mono text-xs text-slate-400">{c.siren}</span>
+                    <span className="font-mono text-xs text-slate-500">{c.siren}</span>
                   </Command.Item>
                 ))}
               </Command.Group>
@@ -263,7 +263,7 @@ export function GlobalSearch({ ecouteRaccourci = true }: { ecouteRaccourci?: boo
                     <span>{[c.first_name, c.last_name].filter(Boolean).join(' ')}</span>
                     {/* Sans le droit contacts.view_pii : ni e-mail ni téléphone, quoi que le serveur envoie. */}
                     {voirCoordonnees && (
-                      <span className="text-xs text-slate-400">{[c.email, c.phone].filter(Boolean).join(' · ') || '—'}</span>
+                      <span className="text-xs text-slate-500">{[c.email, c.phone].filter(Boolean).join(' · ') || '—'}</span>
                     )}
                   </Command.Item>
                 ))}
@@ -281,7 +281,7 @@ export function GlobalSearch({ ecouteRaccourci = true }: { ecouteRaccourci?: boo
                   >
                     <span>{p.nom}</span>
                     {/* Sans le droit contacts.view_pii : aucun téléphone, quoi que le serveur envoie. */}
-                    {voirCoordonnees && p.telephone && <span className="text-xs text-slate-400">{p.telephone}</span>}
+                    {voirCoordonnees && p.telephone && <span className="text-xs text-slate-500">{p.telephone}</span>}
                   </Command.Item>
                 ))}
               </Command.Group>
@@ -297,7 +297,7 @@ export function GlobalSearch({ ecouteRaccourci = true }: { ecouteRaccourci?: boo
                     className="flex cursor-pointer items-center justify-between rounded-md px-3 py-2 text-sm aria-selected:bg-slate-100 dark:aria-selected:bg-slate-700"
                   >
                     <span className="font-mono">{a.reference_externe}</span>
-                    {a.statut && <span className="text-xs text-slate-400">{a.statut}</span>}
+                    {a.statut && <span className="text-xs text-slate-500">{a.statut}</span>}
                   </Command.Item>
                 ))}
               </Command.Group>
@@ -319,7 +319,7 @@ export function GlobalSearch({ ecouteRaccourci = true }: { ecouteRaccourci?: boo
             )}
           </Command.List>
 
-          <div className="flex items-center justify-between border-t border-slate-200 px-3 py-2 text-xs text-slate-400 dark:border-slate-700">
+          <div className="flex items-center justify-between border-t border-slate-200 px-3 py-2 text-xs text-slate-500 dark:border-slate-700">
             <span className="hidden md:inline">{raccourci} pour ouvrir / fermer</span>
             <span>↑↓ naviguer · ↵ ouvrir</span>
           </div>

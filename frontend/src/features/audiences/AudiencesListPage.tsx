@@ -26,6 +26,7 @@ import {
   StatusPill,
   type MenuItem,
 } from '@/components/ui';
+import { useMesPermissions } from '@/lib/permissions';
 
 // ---------------------------------------------------------------------------
 // Types (locaux — gardés ici tant que features/audiences/types.ts n'existe pas)
@@ -65,6 +66,7 @@ export interface EmailAudience {
 // Page
 // ---------------------------------------------------------------------------
 export function AudiencesListPage() {
+  const lectureSeule = useMesPermissions().refuse('modifier');
   const navigate = useNavigate();
   const qc = useQueryClient();
 
@@ -112,6 +114,7 @@ export function AudiencesListPage() {
         subtitle="Des listes d'entreprises et de contacts mises à jour chaque nuit, prêtes pour un envoi."
         actions={
           <Button
+            droit="modifier"
             variant="primary"
             size="md"
             iconLeft={<Plus className="h-4 w-4" />}
@@ -138,9 +141,10 @@ export function AudiencesListPage() {
         <EmptyState
           icon={<Users2 className="h-8 w-8" />}
           title="Aucune audience pour l'instant"
-          description="Créez une audience pour cibler des entreprises par département, taille ou secteur."
+          description={lectureSeule ? 'Les audiences créées par votre équipe apparaîtront ici.' : 'Créez une audience pour cibler des entreprises par département, taille ou secteur.'}
           action={
             <Button
+              droit="modifier"
               variant="primary"
               size="md"
               iconLeft={<Plus className="h-4 w-4" />}
@@ -185,9 +189,13 @@ function AudienceCard({
   onToggle: () => void;
   onDelete: () => void;
 }) {
-  const menuItems: MenuItem[] = [
+  const { refuse } = useMesPermissions();
+  const modifier: MenuItem[] = refuse('modifier') ? [] : [
     { id: 'refresh', label: 'Rafraîchir', icon: <RefreshCw className="h-3.5 w-3.5" />, onSelect: onRefresh },
     { id: 'toggle',  label: audience.is_active ? 'Désactiver' : 'Activer', icon: <Power className="h-3.5 w-3.5" />, onSelect: onToggle },
+  ];
+  const menuItems: MenuItem[] = refuse('supprimer') ? modifier : [
+    ...modifier,
     { id: 'div',     label: '', divider: true },
     { id: 'delete',  label: 'Supprimer', icon: <Trash2 className="h-3.5 w-3.5" />, destructive: true, onSelect: onDelete },
   ];
@@ -207,18 +215,18 @@ function AudienceCard({
             <p className="mt-0.5 line-clamp-2 text-xs text-slate-500 dark:text-slate-400">{audience.description}</p>
           ) : null}
         </Link>
-        <DropdownMenu
+        {menuItems.length > 0 ? <DropdownMenu
           trigger={
             <button
               type="button"
               aria-label="Actions"
-              className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
+              className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
             >
               <MoreVertical className="h-4 w-4" />
             </button>
           }
           items={menuItems}
-        />
+        /> : null}
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -255,6 +263,7 @@ function AudienceCard({
 
       <div className="mt-1 flex items-center gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
         <Button
+          droit="modifier"
           variant="ghost"
           size="sm"
           iconLeft={<RefreshCw className="h-3.5 w-3.5" />}

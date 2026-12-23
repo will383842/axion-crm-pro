@@ -114,7 +114,7 @@ export function EtapeCible({
           </div>
         </>
       ) : null}
-      {saisie.public === 'segment' ? (
+      {saisie.public === 'segment' || saisie.public === 'apporteurs' ? (
         <div className="mt-3">
           {/* « + critère » : un segment d'apporteurs remplace la cible du CRM. Un seul emplacement, pour garder le focus au clavier. */}
           <CriteresApporteurs segment={{ criteres: saisie.criteres, periode: saisie.periode }} changer={(x) => { modifier({ criteres: x.criteres, periode: x.periode, cible: null }); }} />
@@ -174,7 +174,7 @@ export function EtapeCible({
               aria-describedby="exclusions-libres-aide"
               onChange={(ev) => { modifier({ exclusionsLibres: ev.target.value }); }}
             />
-            <span id="exclusions-libres-aide" className="mt-1 block text-xs text-slate-600">Adresse, organisation ou domaine, séparés par une virgule.</span>
+            <span id="exclusions-libres-aide" className="mt-1 block text-xs text-slate-600">Organisation ou domaine (jamais une adresse e-mail), séparés par une virgule.</span>
           </div>
 
           <label className="mt-4 flex min-h-11 items-start gap-2 text-sm text-slate-900">

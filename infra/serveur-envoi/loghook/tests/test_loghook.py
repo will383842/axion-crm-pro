@@ -165,9 +165,11 @@ class Chaine(unittest.TestCase):
                 corps = self.rfile.read(int(self.headers["Content-Length"]))
                 if etat["code"] == 200:
                     recus.append(json.loads(corps))
+                corps = b'{"statut":"ingere"}' if etat["code"] == 200 else b""  # contrat de loghook.php
                 self.send_response(etat["code"])
-                self.send_header("Content-Length", "0")
+                self.send_header("Content-Length", str(len(corps)))
                 self.end_headers()
+                self.wfile.write(corps)
 
             def log_message(self, *a):
                 pass
@@ -375,9 +377,11 @@ class PasserelleRefuse(unittest.TestCase):
             def do_POST(self):
                 self.rfile.read(int(self.headers["Content-Length"]))
                 entetes.append(self.headers.get("X-Axion-Loghook-Secret"))
+                corps = b'{"statut":"ingere"}' if code == 200 else b""  # contrat de loghook.php
                 self.send_response(code)
-                self.send_header("Content-Length", "0")
+                self.send_header("Content-Length", str(len(corps)))
                 self.end_headers()
+                self.wfile.write(corps)
 
             def log_message(self, *a):
                 pass

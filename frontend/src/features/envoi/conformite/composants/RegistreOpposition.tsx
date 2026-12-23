@@ -6,6 +6,9 @@ import { useInscrireOpposition, useRegistre, type Opposition } from './api';
 import { Annonce, Bloc, CLASSE_BOUTON_MOBILE, CLASSE_CHAMP, Etat, Etiquette, messageDErreur } from './commun';
 import { LIBELLE_PORTEE, LIBELLE_SOURCE, dateCourte } from './format';
 
+/** Un numéro s'écarte depuis la fiche de la personne, pas par ce formulaire. */
+type PorteeInscriptible = Exclude<Opposition['portee'], 'telephone'>;
+
 export function BoutonInscrire() {
   const [ouvert, setOuvert] = useState(false);
   return (
@@ -24,7 +27,7 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
   const idMotif = useId();
   const inscrire = useInscrireOpposition();
   const [valeur, setValeur] = useState('');
-  const [portee, setPortee] = useState<Opposition['portee']>('adresse');
+  const [portee, setPortee] = useState<PorteeInscriptible>('adresse');
   const [motif, setMotif] = useState('');
   const [erreur, setErreur] = useState<string | null>(null);
 
@@ -64,7 +67,7 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
         </div>
         <div>
           <Etiquette htmlFor={idPortee}>Portée</Etiquette>
-          <select id={idPortee} value={portee} onChange={(e) => setPortee(e.target.value as Opposition['portee'])} className={CLASSE_CHAMP}>
+          <select id={idPortee} value={portee} onChange={(e) => setPortee(e.target.value as PorteeInscriptible)} className={CLASSE_CHAMP}>
             <option value="adresse">Adresse</option>
             <option value="domaine">Domaine entier</option>
             <option value="organisation">Toute l’organisation</option>
@@ -91,7 +94,7 @@ export function RegistreOpposition({ recherche, onRecherche }: { recherche: stri
               <caption className="sr-only">Registre des oppositions, de la plus récente à la plus ancienne</caption>
               <thead className="text-xs text-slate-500">
                 <tr>
-                  <th scope="col" className="py-2 pr-3 font-medium">Adresse ou domaine</th>
+                  <th scope="col" className="py-2 pr-3 font-medium">Adresse, domaine ou numéro</th>
                   <th scope="col" className="py-2 pr-3 font-medium">Quand</th>
                   <th scope="col" className="py-2 pr-3 font-medium">Comment</th>
                   <th scope="col" className="py-2 font-medium">Portée</th>

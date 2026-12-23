@@ -6,6 +6,7 @@ import { Button } from '@/components/ui';
 import { AuthShell } from './LoginPage';
 import { CodeEmailPage } from './CodeEmailPage';
 import { api } from '@/lib/api';
+import { prendreRetour } from '@/lib/arrivee-console';
 import { toast } from 'sonner';
 
 /**
@@ -104,7 +105,7 @@ export function TwoFactorPage() {
     setLoading(true);
     try {
       await api.post('/auth/2fa/verify', { code });
-      navigate({ to: '/' });
+      navigate(prendreRetour());
     } catch {
       toast.error('Code incorrect ou déjà utilisé. Attendez le code suivant.');
     } finally {
@@ -172,7 +173,7 @@ export function TwoFactorPage() {
           >
             {copie ? 'Copiés' : 'Copier les codes'}
           </Button>
-          <Button type="button" variant="primary" full onClick={() => void navigate({ to: '/' })}>
+          <Button type="button" variant="primary" full onClick={() => void navigate(prendreRetour())}>
             J&apos;ai noté mes codes, continuer
           </Button>
         </div>

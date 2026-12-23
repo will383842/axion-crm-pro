@@ -114,7 +114,7 @@ paths:
                   controles:
                     type: array
                     minItems: 7
-                    maxItems: 7
+                    description: Les 7 contrôles, puis `depart_a_choisir` et le filtre d'origine quand ils s'appliquent.
                     items: { $ref: '#/components/schemas/Controle' }
                   bloquants: { type: integer, minimum: 0 }
   /envoi/brouillons/{id}/apercu:
@@ -170,6 +170,11 @@ paths:
       summary: Envoyer le code de validation par e-mail
       parameters:
         - $ref: './commun.yaml#/components/parameters/Identifiant'
+        - name: If-Match
+          in: header
+          required: false
+          description: Version du brouillon affichée. Si elle est envoyée et périmée, 409 `conflit_version` et aucun code.
+          schema: { type: string }
       responses:
         '200':
           description: Code envoyé.
@@ -595,7 +600,7 @@ components:
             enum: [deja_contactes_90j, clients, desinscrits, opposition, rebonds_durs, sans_adresse, autres_campagnes_en_cours]
         exclusions_libres:
           type: array
-          description: Adresses, organisations ou domaines à exclure en plus (saisie libre).
+          description: Organisations ou domaines à exclure en plus (saisie libre). Jamais une adresse e-mail, comme toute la cible (422).
           items: { type: string }
         origine:
           description: Filtre d'origine (réseau, mot, guide ; restreint la cible, ne l'élargit jamais). Écrit à l'étape 1 ; rendu depuis les colonnes de la campagne. `null` le retire. Au moins une clé ; une même entrée d'origine doit satisfaire toutes les clés posées.
@@ -736,7 +741,10 @@ components:
           oneOf: [{ type: string }, { type: 'null' }]
     ContenuEtape:
       type: object
-      description: Contenu d'une étape ; seules les clés de l'étape sont lues.
+      description: >-
+        Contenu d'une étape. Étape 1 : `nom`, `cible`, `reseau`, `exclure_deja_recus` ; étape 2 : `sequence`, `repli` ; étape 3 : `depart_immediat`,
+        `debut_le`, `jours`, `heures`, `boites`, `plafond_jour` ; étapes 4 et 5 : rien. Une clé d'une autre étape est refusée (422),
+        jamais ignorée.
       properties:
         cible: { $ref: '#/components/schemas/Cible' }
         sequence:
@@ -767,7 +775,9 @@ components:
           type: array
           items: { $ref: './commun.yaml#/components/schemas/Identifiant' }
         plafond_jour: { type: integer, minimum: 1 }
-        debut_le: { $ref: './commun.yaml#/components/schemas/Horodatage' }
+        debut_le:
+          description: Départ programmé. `null` efface la date enregistrée ; un départ immédiat l'efface aussi.
+          oneOf: [{ $ref: './commun.yaml#/components/schemas/Horodatage' }, { type: 'null' }]
         jours: { type: array, items: { type: string, enum: [lun, mar, mer, jeu, ven, sam, dim] } }
         heures:
           type: object
@@ -805,7 +815,11 @@ components:
           minimum: 1
           description: Version à renvoyer dans `If-Match` pour enregistrer une étape (aussi dans l'en-tête `ETag`).
         statut: { $ref: './commun.yaml#/components/schemas/StatutCampagne' }
-        etape_courante: { type: integer, minimum: 1, maximum: 5 }
+        etape_courante:
+          type: integer
+          minimum: 1
+          maximum: 5
+          description: Étape à rouvrir, la dernière enregistrée. Les étapes déjà faites restent ouvertes dans la frise.
         etapes_faites:
           type: array
           items: { type: integer, minimum: 1, maximum: 5 }
@@ -823,7 +837,7 @@ components:
       properties:
         code:
           type: string
-          enum: [cible_non_vide, opposition_retiree, lien_desinscription, identite_expediteur, boites_pretes, domaines_sains, plafond_respecte, filtre_origine, filtre_origine_estimation]
+          enum: [cible_non_vide, opposition_retiree, lien_desinscription, identite_expediteur, boites_pretes, domaines_sains, plafond_respecte, depart_a_choisir, filtre_origine, filtre_origine_estimation]
         libelle: { type: string }
         etat: { type: string, enum: [ok, attention, bloquant] }
         detail: { oneOf: [{ type: string }, { type: 'null' }] }

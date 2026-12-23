@@ -43,7 +43,7 @@ const ROUTES_STATIQUES = [
   '/llm/rotations', '/rgpd/requests', '/origines', '/prospection-linkedin', '/rgpd/ai-act',
   '/audit-logs', '/users', '/settings', '/reglages/secteurs', '/collectes', '/collectes/new',
   '/tags', '/audiences', '/audiences/new', '/admin/observability', '/console/contacts',
-  '/console/vivier', '/apporteurs', '/console/lettre-et-guide', '/taches',
+  '/console/vivier', '/console/journal', '/console/droits', '/apporteurs', '/console/lettre-et-guide', '/taches',
   '/affaires', '/compte',
   '/envoi/campagnes', '/envoi/campagnes/calendrier', '/envoi/campagnes/nouvelle',
   '/envoi/campagnes/messages', '/envoi/campagnes/resultats', '/envoi/campagnes/destinataires',

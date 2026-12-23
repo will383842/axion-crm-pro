@@ -25,10 +25,12 @@ import {
   Card,
   cn,
   CompteurDeSaisie,
+  EmptyState,
   Input,
   PageHeader,
   QueryErrorState,
   SegmentedControl,
+  SiDroit,
   StatusPill,
 } from '@/components/ui';
 import {
@@ -100,7 +102,16 @@ const SOURCE_STATUS_TONE: Record<DiscoverySourceStatus, 'success' | 'warning' | 
   proxies_required: 'warning',
 };
 
+/** R6 — sans le droit de lancer une collecte, le serveur refuse la création : un message, pas de formulaire. */
 export function CollecteAssistantPage() {
+  return (
+    <SiDroit droit="lancerCollecte" sinon={<EmptyState title="Création réservée" description="Votre compte est en lecture seule : vous pouvez consulter les collectes, pas en lancer." />}>
+      <AssistantCollecte />
+    </SiDroit>
+  );
+}
+
+function AssistantCollecte() {
   const navigate = useNavigate();
   const [step, setStep] = useState<Step>(1);
 
@@ -436,7 +447,7 @@ function StepIdentity({
       </Field>
       <Field label="Description (optionnel)">
         <textarea
-          className="min-h-[80px] w-full rounded-lg bg-white px-3 py-2 text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
+          className="min-h-[80px] w-full rounded-lg bg-white px-3 py-2 text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
           placeholder="Notes internes pour l’équipe"
           value={description}
           onChange={(e) => setDescription(e.target.value)}
@@ -555,7 +566,7 @@ function StepZones({
           {filteredCells.length} {zoneType === 'department' ? 'département' : zoneType === 'region' ? 'région' : 'ville'}{filteredCells.length > 1 ? 's' : ''}
           {zoneSearch ? <> pour « <span className="font-medium text-slate-700 dark:text-slate-300">{zoneSearch}</span> »</> : null}
         </span>
-        <span className="text-slate-400">Clic = ajouter / retirer</span>
+        <span className="text-slate-500">Clic = ajouter / retirer</span>
       </div>
 
       {/* Liste */}
@@ -575,17 +586,17 @@ function StepZones({
                 className={cn(
                   'flex items-center justify-between gap-2 rounded-lg px-3 py-1.5 text-left text-sm transition',
                   selected
-                    ? 'bg-sky-500 text-white shadow-sm ring-1 ring-sky-600'
+                    ? 'bg-sky-700 text-white shadow-sm ring-1 ring-sky-700'
                     : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100 hover:ring-slate-300 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-slate-800',
                 )}
               >
                 <span className="min-w-0 truncate">
-                  <span className="font-mono text-xs opacity-70">{cell.code}</span>{' '}
+                  <span className="font-mono text-xs">{cell.code}</span>{' '}
                   <span className="font-medium">{cell.name}</span>
                 </span>
                 <span className={cn(
                   'shrink-0 text-xs tabular-nums',
-                  selected ? 'text-white/80' : 'text-slate-400',
+                  selected ? 'text-white' : 'text-slate-500',
                 )}>
                   {cell.total ? `~${cell.total}` : ''}
                 </span>
@@ -695,7 +706,7 @@ function StepSources({
       </div>
 
       <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-400">
-        <Lock className="mt-0.5 h-4 w-4 shrink-0 text-slate-400 dark:text-slate-500" aria-hidden />
+        <Lock className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" aria-hidden />
         <p>
           <strong className="font-semibold text-slate-700 dark:text-slate-300">Sources à venir.</strong>{' '}
           Google Maps et Pages Jaunes demandent un serveur relais payant (Webshare, ~30 $/mois) :

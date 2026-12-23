@@ -40,6 +40,9 @@ const NR17_DERNIERE_ANCIENNE = '2026_11_01_999999';
  * soit rejouable deux fois (idempotent) à la place de l’aller-retour-aller.
  */
 const NR17_RETOUR_INERTE_VOULU = [
+    // Filet modifié : pourquoi — nouvelle table envoi_evenements_serveur (ENV-L1-EVT, M-E1) : événements du serveur d'envoi, ajout seul (triggers, RLS) ;
+    // down() inerte par conception (le curseur et les rebonds reçus ne se suppriment pas, un DROP est interdit) ; up() rejouable (IF NOT EXISTS).
+    '2026_12_22_000780_envoi_evenements_serveur.php',
     // Filet modifié : pourquoi — L8-05 : colonne `users.sessions_valides_depuis`, ajout seul ; down() inerte par conception (jamais de DROP COLUMN) ; up() rejouable.
     '2026_12_22_000720_users_sessions_valides_depuis.php',
     // Filet modifié : pourquoi — CRM v2 L8-02 : `audit_logs` en ajout seul (déclencheur DELETE/TRUNCATE/UPDATE sur la mère partitionnée) ; down() inerte par conception (retirer le déclencheur rouvrirait la falsification du journal, un DROP est interdit) ; up() rejouable.
@@ -207,6 +210,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_17_120200_commerciaux_collectes_classement.php',
     // Filet modifié : pourquoi — V3-10 : dernière vue des commerciaux collectés (DELETE/TRUNCATE refusés) ; la retirer effacerait des dates ; down() inerte, up() rejouable.
     '2026_12_22_000790_commerciaux_collectes_vues.php',
+    // Filet modifié : pourquoi — V2-04 (reste) : origine de chaque information des commerciaux collectés et propositions à décider (DELETE/TRUNCATE refusés) ; les retirer effacerait des décisions humaines ; down() inerte, up() rejouable.
+    '2026_12_22_000830_commerciaux_collectes_origines_propositions.php',
     // Filet modifié : pourquoi — V2-10 : portée « telephone » du registre d'opposition (contraintes élargies, ajout seul intact) ; le retirer rejetterait des oppositions déjà inscrites ; down() inerte, up() rejouable.
     '2026_12_17_040100_envoi_oppositions_registre_telephone.php',
     // Filet modifié : pourquoi — V2-46/47/48 : canaux, oppositions et bases légales par canal des commerciaux collectés (ajout seul) ; les retirer effacerait des oppositions ; down() inerte, up() rejouable.

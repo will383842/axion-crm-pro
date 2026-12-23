@@ -18,8 +18,12 @@ final class EmetteurAlerteSocle implements EmetteurAlerteSante
     public function alerter(string $workspaceId, string $source, Constat $constat): bool
     {
         try {
-            if (self::expediteurEstDeProspection((string) config('mail.from.address', ''))) {
-                Log::critical('[ENVOI] alerte de santé NON ENVOYÉE : l’expéditeur de l’application est une boîte ou un domaine de prospection.', ['code' => $constat->code]);
+            $refus = self::motifDeRefus();
+            if ($refus !== null) {
+                // L'alerte n'est pas perdue : tout son contenu reste dans le journal.
+                Log::critical('[ENVOI] alerte de santé NON ENVOYÉE : ' . $refus, [
+                    'workspace_id' => $workspaceId, 'source' => $source, 'code' => $constat->code, 'gravite' => $constat->gravite, 'detail' => $constat->detail,
+                ]);
 
                 return false;
             }
@@ -41,6 +45,24 @@ final class EmetteurAlerteSocle implements EmetteurAlerteSante
         }
     }
 
+    /** Motif de refus, ou null si l'expéditeur est sûr. Dans le doute (lecture en panne), on refuse. */
+    private static function motifDeRefus(): ?string
+    {
+        try {
+            return self::expediteurEstDeProspection((string) config('mail.from.address', ''))
+                ? 'l’expéditeur de l’application est illisible, ou est une boîte ou un domaine de prospection.'
+                : null;
+        } catch (\Throwable $e) {
+            return 'impossible de vérifier que l’expéditeur de l’application n’est pas de prospection (' . $e::class . ').';
+        }
+    }
+
+    /**
+     * Lu espace par espace : `envoi_boites` et `envoi_domaines` sont sous RLS forcée, une lecture sans espace ne rend aucune
+     * ligne sous `axion_app`. Espaces à la corbeille compris : leurs domaines restent des domaines de prospection.
+     *
+     * @throws \RuntimeException aucun espace lisible : rien ne permet de conclure
+     */
     public static function expediteurEstDeProspection(string $adresse): bool
     {
         $adresse = mb_strtolower(trim($adresse));
@@ -48,24 +70,23 @@ final class EmetteurAlerteSocle implements EmetteurAlerteSante
         if ($adresse === '' || $domaine === '') {
             return true; // expéditeur illisible : fail-closed
         }
+        $organisation = self::domaineOrganisationnel($domaine);
+        $espaces = DB::table('workspaces')->orderBy('id')->pluck('id');
+        if ($espaces->isEmpty()) {
+            throw new \RuntimeException('aucun espace lisible');
+        }
+        foreach ($espaces as $espace) {
+            $ws = (string) $espace;
+            $trouve = WorkspaceContext::run($ws, static fn (): bool => DB::table('envoi_boites')->where('workspace_id', $ws)->whereRaw('lower(adresse) = ?', [$adresse])->exists()
+                // Même domaine, sous-domaine, ou même domaine ORGANISATIONNEL (même politique DMARC, même réputation).
+                || DB::table('envoi_domaines')->where('workspace_id', $ws)->pluck('nom')
+                    ->contains(static fn ($nom): bool => self::domaineOrganisationnel((string) $nom) === $organisation));
+            if ($trouve) {
+                return true;
+            }
+        }
 
-        return WorkspaceContext::runWithoutScope(
-            'alerte de santé : l’expéditeur de l’application ne doit être ni une boîte ni un domaine de prospection (tous espaces)',
-            function () use ($adresse, $domaine): bool {
-                if (DB::table('envoi_boites')->whereRaw('lower(adresse) = ?', [$adresse])->exists()) {
-                    return true;
-                }
-                $organisation = self::domaineOrganisationnel($domaine);
-                foreach (DB::table('envoi_domaines')->pluck('nom') as $nom) {
-                    // Même domaine, sous-domaine, ou même domaine ORGANISATIONNEL (même politique DMARC, même réputation).
-                    if (self::domaineOrganisationnel(mb_strtolower((string) $nom)) === $organisation) {
-                        return true;
-                    }
-                }
-
-                return false;
-            },
-        );
+        return false;
     }
 
     /** Domaine organisationnel approché : 2 derniers libellés, 3 si le second est un suffixe public courant (co.uk, com.fr…). */

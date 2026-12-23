@@ -15,8 +15,10 @@ import {
   SearchInput,
   cn,
   TableScroll,
+  SiDroit,
 } from "@/components/ui";
 import { api } from "@/lib/api";
+import { useMesPermissions } from "@/lib/permissions";
 import { useAntiRebond } from "@/hooks/useAntiRebond";
 import {
   versOptions,
@@ -126,6 +128,9 @@ export function CompaniesListPage() {
     },
   });
 
+  // Aucune action possible sur une sélection (ni étiquette, ni liste, ni export) : cases grisées.
+  const { refuse } = useMesPermissions();
+  const cochable = !(refuse("modifier") && refuse("exporter"));
   const basculerSelection = (id: number) => {
     setSelection((actuelle) => {
       const suivante = new Set(actuelle);
@@ -385,6 +390,7 @@ export function CompaniesListPage() {
         actions={
           <div className="flex items-center gap-2">
             <Button
+              droit="exporter"
               variant="secondary"
               size="md"
               iconLeft={<DownloadIcon />}
@@ -649,7 +655,7 @@ export function CompaniesListPage() {
                 maxLength={LONGUEUR_MAX_NAF}
                 onChange={(e) => setFilterAndReset({ naf: e.target.value })}
                 placeholder="68.31Z"
-                className="h-9 w-28 rounded-lg bg-white px-3 font-mono text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-400 focus:ring-2 focus:ring-slate-300 focus:outline-none"
+                className="h-9 w-28 rounded-lg bg-white px-3 font-mono text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:ring-2 focus:ring-slate-300 focus:outline-none"
               />
             </Champ>
             {/* Retrouver un SEGMENT constitué (campagne, import, sélection) :
@@ -662,7 +668,7 @@ export function CompaniesListPage() {
                 maxLength={LONGUEUR_MAX_ETIQUETTE}
                 onChange={(e) => setFilterAndReset({ tag: e.target.value })}
                 placeholder="implantation-ro…"
-                className="h-9 w-44 rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-400 focus:ring-2 focus:ring-slate-300 focus:outline-none"
+                className="h-9 w-44 rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:ring-2 focus:ring-slate-300 focus:outline-none"
               />
             </Champ>
             {/* « Ce qui est arrivé depuis lundi » — la question la plus
@@ -738,6 +744,7 @@ export function CompaniesListPage() {
               <span className="font-medium text-slate-700 dark:text-slate-200">
                 {selection.size} sélectionnée{selection.size > 1 ? "s" : ""}
               </span>
+              <SiDroit droit="modifier">
               <input
                 type="text"
                 value={tagAction}
@@ -761,11 +768,12 @@ export function CompaniesListPage() {
               >
                 Retirer
               </Button>
+              </SiDroit>
               {/* 2026-09-30 — les fiches cochées vont dans une liste manuelle. */}
               <AjouterAUneListe companyIds={[...selection]} onAjoute={() => setSelection(new Set())} />
               {/* DM1-ENT — un CSV des seules fiches cochées, seulement si le
                   serveur annonce `filter[ids]` : sinon l'export rendrait toute la liste. */}
-              {exportSelectionAnnonce(data?.meta) ? <ExporterLaSelection ids={[...selection]} /> : null}
+              {exportSelectionAnnonce(data?.meta) ? <SiDroit droit="exporter"><ExporterLaSelection ids={[...selection]} /></SiDroit> : null}
               <Button size="sm" variant="ghost" onClick={() => setSelection(new Set())}>
                 Annuler la sélection
               </Button>
@@ -795,6 +803,7 @@ export function CompaniesListPage() {
             <div role="columnheader" className="flex items-center justify-center">
               <input
                 type="checkbox"
+                disabled={!cochable}
                 checked={rows.length > 0 && rows.every((r) => selection.has(r.id))}
                 onChange={(e) =>
                   setSelection(e.target.checked ? new Set(rows.map((r) => r.id)) : new Set())
@@ -839,7 +848,7 @@ export function CompaniesListPage() {
                     <CompanyRow
                       company={c}
                       selectionnee={selection.has(c.id)}
-                      onBasculerSelection={basculerSelection}
+                      onBasculerSelection={cochable ? basculerSelection : undefined}
                       rangAria={vrow.index + 2}
                     />
                   </div>

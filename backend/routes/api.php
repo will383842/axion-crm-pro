@@ -30,9 +30,11 @@ use App\Http\Controllers\Api\Crm\CandidatesController;
 use App\Http\Controllers\Api\Crm\ChoixEntrepriseController;
 use App\Http\Controllers\Api\Crm\ContactsGestesController;
 use App\Http\Controllers\Api\Crm\ContactsHubController;
+use App\Http\Controllers\Api\Crm\DroitsController;
 use App\Http\Controllers\Api\Crm\FicheCanauxController;
 use App\Http\Controllers\Api\Crm\FicheChronologieController;
 use App\Http\Controllers\Api\Crm\FicheTexteController;
+use App\Http\Controllers\Api\Crm\HistoriqueApporteursController;
 use App\Http\Controllers\Api\Crm\JournalController;
 use App\Http\Controllers\Api\Crm\OriginesController;
 use App\Http\Controllers\Api\Crm\PersonnesController;
@@ -314,6 +316,10 @@ Route::prefix('v1')->group(function () {
             ->whereNumber('event')
             ->middleware('permission:companies.update');
         Route::get('/companies/{company}/evenements', [EvenementsController::class, 'pourEntreprise'])->middleware('permission:companies.view');
+
+        // V4-13 — historique des apporteurs d'une entreprise : rôle owner SEULEMENT (contrôleur, 403 sinon).
+        Route::get('/companies/{company}/historique-apporteurs', [HistoriqueApporteursController::class, 'index'])
+            ->whereNumber('company')->middleware('permission:companies.view');
 
         // Lot A4 — tâches propres au CRM sur une entreprise (restent dans le CRM).
         Route::get('/companies/{company}/taches', [CompanyTachesController::class, 'index'])
@@ -670,6 +676,7 @@ Route::prefix('v1')->group(function () {
 
         Route::middleware('crm-console')->prefix('crm')->group(function () {
             Route::get('/journal', [JournalController::class, 'index'])->middleware('permission:audit.view');
+            Route::get('/droits', [DroitsController::class, 'index'])->middleware('permission:users.manage');
             Route::get('/contacts-hub', [ContactsHubController::class, 'index'])->middleware('permission:companies.view');
             Route::get('/contacts-hub/counts', [ContactsHubController::class, 'counts'])->middleware('permission:companies.view');
             // G1-B : corbeille douce. `corbeille` AVANT `/contacts/{contactId}` (sinon pris pour un identifiant).

@@ -5,11 +5,15 @@
  * rejeu, cloisonnement. Site factice local (`Http::fake`, domaine d'exemple), fiches et numéros inventés.
  */
 
+use App\Crm\Collecte\Moteur\Rythme;
+use App\Jobs\EssaiRecetteJob;
 use App\Jobs\PassageRecetteJob;
 use App\Models\User;
 use App\Support\WorkspaceContext;
+use Cron\CronExpression;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use GuzzleHttp\Promise\PromiseInterface;
+use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Factory;
@@ -362,6 +366,61 @@ it('planification du re-passage : éteinte par défaut, un seul serveur, sans ch
     expect($e)->not->toBeNull()->and($e->onOneServer)->toBeTrue()->and($e->withoutOverlapping)->toBeTrue()
         ->and($e->filtersPass(app()))->toBeFalse();
 });
+
+/** Les deux passages planifiés de la collecte, et l'interrupteur de chacun. */
+dataset('passages planifiés', [
+    'passage quotidien' => ['collecte-sites-passages', 'collecte.sites_planifiee'],
+    're-passage hebdomadaire' => ['collecte-sites-repassage', 'collecte.repassage_planifie'],
+]);
+
+function rpTache(string $nom): Event
+{
+    $e = collect(app(Schedule::class)->events())->first(fn ($e) => $e->description === $nom);
+    expect($e)->toBeInstanceOf(Event::class);
+
+    return $e;
+}
+
+/** Prochain départ de la tâche après `$apres`, lu dans son horaire et son fuseau réels. */
+function rpProchainDepart(Event $e, DateTimeInterface $apres): Carbon
+{
+    return Carbon::instance((new CronExpression($e->expression))->getNextRunDate($apres, 0, false, (string) ($e->timezone instanceof DateTimeZone ? $e->timezone->getName() : $e->timezone)));
+}
+
+it('horaire : pendant un an, chaque départ planifié tombe dans la plage par défaut d\'un site', function (string $nom) {
+    [, $site] = rpSite(); // plage et jours non renseignés : ce sont les valeurs par défaut de la base
+    $reglages = EssaiRecetteJob::reglagesDuRythme(DB::table('collecte_sites')->where('id', $site)->first());
+    expect($reglages)->toMatchArray(['debut_min' => 9 * 60, 'fin_min' => 19 * 60, 'jours' => [1, 2, 3, 4, 5]]);
+    $e = rpTache($nom);
+
+    $refus = [];
+    $depart = rpProchainDepart($e, Carbon::parse('2026-12-31 23:59:00'));
+    for ($n = 0; $depart->year === 2027; $n++, $depart = rpProchainDepart($e, $depart)) {
+        Carbon::setTestNow($depart);
+        (new Rythme($reglages))->peutDemander() || $refus[] = $depart->format('D Y-m-d H:i T');
+    }
+
+    expect($n)->toBeGreaterThanOrEqual(52)->and($refus)->toBe([]);
+})->with('passages planifiés');
+
+it('horaire : lancé à son heure par le planificateur, le passage lit le site au lieu de s\'arrêter sur « hors_plage »', function (string $nom, string $interrupteur) {
+    [$ws, $site] = rpSite();
+    rpFauxSite([1, 2]);
+    rpPasser($ws, $site); // le re-passage ne vise que les sites déjà collectés
+    $e = rpTache($nom);
+    expect($e->filtersPass(app()))->toBeFalse(); // éteint par défaut
+    config([$interrupteur => true]);
+    expect($e->filtersPass(app()))->toBeTrue();
+
+    Carbon::setTestNow(rpProchainDepart($e, now()));
+    WorkspaceContext::clear();
+    $e->run(app());
+
+    WorkspaceContext::set($ws);
+    $p = DB::table('collecte_passages')->where('site_id', $site)->where('declencheur', 'planifie')->sole();
+    expect($p->motif_arret)->toBeNull()->and($p->issue)->toBe('reussi')
+        ->and(json_decode($p->compteurs, true)['fiches'])->toBe(2);
+})->with('passages planifiés');
 
 it('API : filtre « plus sur le site » dans la liste, dates sur la fiche', function () {
     $this->seed(PermissionsAndRolesSeeder::class);

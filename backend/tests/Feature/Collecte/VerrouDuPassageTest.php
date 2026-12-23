@@ -16,6 +16,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -23,6 +24,7 @@ uses(TestCase::class, RefreshDatabase::class);
 
 beforeEach(function () {
     Carbon::setTestNow('2026-12-16 10:00:00');
+    Sleep::fake(); // attente entre deux requêtes notée au lieu d'être dormie ; vraie attente : TransportRythmeTest
     config(['collecte.sites_reel_enabled' => true, 'crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('k', 40)]);
 });
 
@@ -101,6 +103,7 @@ it('un passage plus long que le verrou garde le site pour lui jusqu\'au bout, pu
     expect(vpJouer($ws, $site)->issue)->toBe('reussi')
         ->and($libre)->toBe(array_fill(0, 6, false))
         ->and(vpLibre($site))->toBeTrue();
+    Sleep::assertSequence(array_fill(0, 2, Sleep::for(1000)->milliseconds())); // politesse : 6 requêtes, par fenêtres de 2
 });
 
 it('verrou perdu puis pris par une autre lecture : le passage s\'arrête avant sa requête suivante et ne rend pas le verrou de l\'autre', function () {

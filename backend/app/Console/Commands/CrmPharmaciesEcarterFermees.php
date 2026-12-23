@@ -54,8 +54,8 @@ use Illuminate\Support\Facades\Schema;
  *
  * ── TRAÇABILITÉ, VERROU, RESTAURATION ───────────────────────────────────────
  * Chaque mise à la corbeille laisse une ligne dans `activities` (une par fiche,
- * `subject_type = company`, motif dans `payload`) : `prospection collect`
- * réécrit `metadata` en entier. `--restaurer` (motif optionnel `--motif=`)
+ * `subject_type = company`, motif dans `payload`) : avant le 23/12/2026,
+ * `prospection:collect` réécrivait `metadata` en entier. `--restaurer` (motif optionnel `--motif=`)
  * vide `deleted_at` des seules fiches écartées par cette commande. Verrou
  * `crm:pharmacies:ecarter-fermees` : refus s'il est pris. Après écriture, le
  * total de liste de l'espace est oublié (`TotalListe::oublier`).

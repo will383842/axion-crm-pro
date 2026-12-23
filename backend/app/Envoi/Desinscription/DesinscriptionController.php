@@ -22,9 +22,9 @@ use Illuminate\Support\Facades\RateLimiter;
  */
 final class DesinscriptionController
 {
-    public function page(string $jeton): Response
+    public function page(Request $request, string $jeton): Response
     {
-        $verifie = JetonDesinscription::verifier($jeton, accepterEchu: true);
+        $verifie = $this->verifier($request, $jeton);
         if ($verifie === null || ! InscriptionsEnvoi::existe($verifie['workspace_id'], $verifie['reference'])) {
             return $this->refus();
         }
@@ -42,7 +42,7 @@ final class DesinscriptionController
     {
         // Jeton signé mais échu : accepté. Se désinscrire ne coûte rien, et refuser un
         // lien ancien (message vieux de deux ans) serait un manquement au droit d'opposition.
-        $verifie = JetonDesinscription::verifier($jeton, accepterEchu: true);
+        $verifie = $this->verifier($request, $jeton);
         if ($verifie === null) {
             return $this->refus();
         }
@@ -70,6 +70,18 @@ final class DesinscriptionController
         }
 
         return $this->confirmation();
+    }
+
+    /**
+     * Jeton signé (échu accepté) ET hôte admis pour l'espace du jeton ; sinon null, donc le même refus 404.
+     *
+     * @return array{workspace_id: string, reference: string}|null
+     */
+    private function verifier(Request $request, string $jeton): ?array
+    {
+        $verifie = JetonDesinscription::verifier($jeton, accepterEchu: true);
+
+        return $verifie !== null && JetonDesinscription::hoteAccepte($request->getHost(), $verifie['workspace_id']) ? $verifie : null;
     }
 
     private function confirmation(): Response

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\Crm;
 
+use App\Crm\Entreprises\LienConsoleApporteurs;
 use App\Crm\Ingest\ReseauAttributionIngest;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
@@ -22,6 +23,8 @@ use stdClass;
  * `reseau_apporteurs` ne garde aucun nom (ADR V2-18) : le nom affiché est « Apporteur <référence> », ou
  * « apporteur inconnu » tant qu'aucune fiche ne porte exactement la même référence. La référence reçue est toujours
  * rendue telle quelle, quelle que soit sa forme.
+ *
+ * V3-09 : `lien_console` (adresse dans la console du site) n'est présent que s'il existe ; sinon la clé est absente.
  */
 class HistoriqueApporteursController extends ConsoleController
 {
@@ -39,10 +42,12 @@ class HistoriqueApporteursController extends ConsoleController
         if ($fiche === null) {
             abort(404);
         }
+        $lien = LienConsoleApporteurs::pour($fiche->siren);
+        $plus = $lien === null ? [] : ['lien_console' => $lien];
 
         $reseau = DB::table('workspaces')->where('slug', ReseauApporteurSynchroController::ESPACE_SLUG)->whereNull('deleted_at')->value('id');
         if (! is_string($reseau) || $fiche->siren === null) {
-            return $this->ok(['data' => []]);
+            return $this->ok(['data' => []] + $plus);
         }
 
         // Fin d'une période = état suivant du même apporteur, sur le même établissement. Un SIRET absent d'un côté ou de
@@ -75,7 +80,7 @@ class HistoriqueApporteursController extends ConsoleController
                 'nom' => $l->apporteur_id === null ? self::INCONNU : 'Apporteur ' . $l->apporteur_ref,
                 'reference' => (string) $l->apporteur_ref,
             ],
-        ])->values()->all()]);
+        ])->values()->all()] + $plus);
     }
 
     private static function iso(string $date): string

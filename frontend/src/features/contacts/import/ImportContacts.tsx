@@ -246,7 +246,7 @@ function Rapport({ rapport, onTerminer }: { rapport: RapportImport; onTerminer: 
       {rapport.refusees.length + rapport.doublons.length + rapport.sans_provenance.length > 0 ? (
         <details className="text-xs text-slate-600">
           <summary className="cursor-pointer text-sm font-medium text-slate-700">Voir le détail des lignes non importées</summary>
-          <ul className="mt-2 max-h-48 overflow-auto">
+          <ul aria-label="Lignes écartées" tabIndex={0} className="mt-2 max-h-48 overflow-auto">
             {rapport.refusees.slice(0, 50).map((l) => (
               <li key={`r${l.ligne}`}>
                 Ligne {l.ligne} : {l.raison}

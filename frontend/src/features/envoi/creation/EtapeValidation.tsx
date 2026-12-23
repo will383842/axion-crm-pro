@@ -5,7 +5,7 @@ import { isAxiosError } from 'axios';
 import { CheckCircle2, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui';
 import { Bloc, CHAMP } from './composants';
-import { annulerValidation, demanderCode, validerCampagne } from './api';
+import { annulerValidation, validerCampagne } from './api';
 import { dateLongue, pluriel } from './outils';
 import type { Saisie } from './saisie';
 
@@ -37,6 +37,7 @@ export function EtapeValidation({
   campagneDejaValidee,
   retour,
   onChangement,
+  demander,
 }: {
   brouillonId: string;
   saisie: Saisie;
@@ -45,6 +46,8 @@ export function EtapeValidation({
   campagneDejaValidee: string | null;
   retour: () => void;
   onChangement: () => void;
+  /** Demande le code pour la version affichée du brouillon. */
+  demander: () => Promise<{ envoye_a: string }>;
 }) {
   const [phase, setPhase] = useState<Phase>(campagneDejaValidee ? { nom: 'valide', campagneId: campagneDejaValidee, reste: null } : { nom: 'code' });
   const [codeEnvoye, setCodeEnvoye] = useState<string | null>(null);
@@ -66,7 +69,7 @@ export function EtapeValidation({
     setErreur(null);
     setEnCours(true);
     try {
-      const r = await demanderCode(brouillonId);
+      const r = await demander();
       setCodeEnvoye(r.envoye_a);
     } catch (e) {
       setErreur(messageDErreur(e, 'Le code n’a pas pu être envoyé. Réessayez dans un instant.'));

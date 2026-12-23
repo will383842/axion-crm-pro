@@ -40,7 +40,7 @@ export function PageEnAttente({ title, lot, onglets }: PageEnAttenteProps) {
       <PageHeader title={title} surTitre={NOM_DU_PRODUIT[produit]} />
       {onglets}
       <div className="mt-4 flex items-start gap-3 rounded-xl border border-dashed border-slate-300 bg-white p-6 text-sm text-slate-600">
-        <Hourglass className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+        <Hourglass className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" aria-hidden />
         {produit === 'envoi' ? (
           <p>
             Cette page est en attente : elle arrive avec le lot <strong className="font-semibold text-slate-900">{lot}</strong>.

@@ -15,7 +15,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { toast } from 'sonner';
-import { Button, Card, CardTitle, EmptyState, Modal, PageHeader, QueryErrorState, StatusPill, type StatusTone } from '@/components/ui';
+import { Button, Card, CardTitle, EmptyState, Modal, PageHeader, QueryErrorState, StatusPill, type StatusTone, SiDroit } from '@/components/ui';
 import { api, qualifierErreur } from '@/lib/api';
 import {
   ETAT_ENVOI_LIBELLES,
@@ -112,7 +112,7 @@ function PersonTimelineContent() {
           fiche === undefined || fermee ? undefined : (
             <>
               {fiche.efface !== undefined && droits.has(PERMISSION_MODIFIER_ENTREPRISES) ? <NoteFiche personKey={personKey} /> : null}
-              <ActionsFiche fiche={fiche} personKey={personKey} />
+              <SiDroit droit="modifier"><ActionsFiche fiche={fiche} personKey={personKey} /></SiDroit>
             </>
           )
         }
@@ -151,7 +151,7 @@ function PersonTimelineContent() {
                     )}
                     {/* L'entreprise de la fiche a son propre bloc : elle n'est pas répétée ici. */}
                     {subject.company !== undefined && subject.company !== null && subject.company !== entreprise && (
-                      <div className="text-slate-400">{subject.company.denomination ?? subject.company.siren}</div>
+                      <div className="text-slate-500">{subject.company.denomination ?? subject.company.siren}</div>
                     )}
                   </li>
                 ))}
@@ -197,9 +197,9 @@ function PersonTimelineContent() {
                 <ol className="mt-3 flex flex-col gap-3">
                   {data.data.map((entry) => (
                     <li key={`${entry.universe}-${entry.id}`} className="border-l-2 border-slate-200 pl-3 dark:border-slate-700">
-                      <div className="text-xs text-slate-400">{entry.occurred_at ?? '—'}</div>
+                      <div className="text-xs text-slate-500">{entry.occurred_at ?? '—'}</div>
                       <div className="text-sm text-slate-900 dark:text-white">{entry.title ?? entry.kind}</div>
-                      <div className="text-xs text-slate-400">
+                      <div className="text-xs text-slate-500">
                         {entry.universe === 'vivier' ? 'Candidats' : 'Clients et prospects'}
                         {entry.external_ref !== null && <> · {entry.external_ref}</>}
                       </div>
@@ -315,7 +315,7 @@ function EtatDesMessages({ fiche }: { fiche: FicheDetail }) {
         {fiche.envois.length === 0 ? (
           <p className="mt-2 text-xs text-slate-500">Aucun message envoyé à cette personne.</p>
         ) : (
-          <div className="mt-2 overflow-x-auto">
+          <div role="group" aria-label="Tableau des messages" tabIndex={0} className="mt-2 overflow-x-auto">
             <table className="w-full text-left text-sm">
               <caption className="sr-only">Messages envoyés à cette personne</caption>
               <thead className="text-xs text-slate-500">
@@ -360,7 +360,7 @@ function BandeauCorbeille({ fiche, personKey }: { fiche: FicheDetail; personKey:
   return (
     <div role="status" aria-label="Fiche dans la corbeille" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-amber-200">
       <span>Cette fiche est dans la corbeille depuis le {dateFr(fiche.retire_le)}. Elle n’apparaît plus dans les listes, mais rien n’est supprimé.</span>
-      <Button variant="secondary" size="sm" className="h-11 md:h-8" loading={restaurer.isPending} onClick={() => restaurer.mutate()}>
+      <Button droit="supprimer" variant="secondary" size="sm" className="h-11 md:h-8" loading={restaurer.isPending} onClick={() => restaurer.mutate()}>
         Restaurer
       </Button>
     </div>
@@ -475,7 +475,7 @@ function ActionsFiche({ fiche, personKey }: { fiche: FicheDetail; personKey: str
       <Button variant="secondary" onClick={() => ouvrir('rappel')}>
         Planifier un rappel
       </Button>
-      <Button variant="secondary" disabled={fiche.retire_le !== null} onClick={() => ouvrir('retirer')}>
+      <Button droit="supprimer" variant="secondary" disabled={fiche.retire_le !== null} onClick={() => ouvrir('retirer')}>
         Retirer
       </Button>
       <Button variant="primary" onClick={() => ouvrir('appel')}>

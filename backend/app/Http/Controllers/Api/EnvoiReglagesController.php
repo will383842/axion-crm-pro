@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Envoi\Conformite\LecteurOppositions;
 use App\Envoi\Reglages\AssouplissementRefuse;
 use App\Envoi\Reglages\DepotAlertes;
 use App\Envoi\Reglages\DepotReglages;
@@ -9,7 +10,6 @@ use App\Envoi\Reglages\ReglesPrudence;
 use App\Support\WorkspaceContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 
 /**
  * R14b : réglages d'envoi (contrat openapi/envoi/conformite.yaml). On ne peut que DURCIR (sens porté par ReglesPrudence).
@@ -72,7 +72,8 @@ class EnvoiReglagesController extends ApiController
         $ws = $this->ws();
         $regles = $alertes->regles($ws);
         $canaux = array_values(array_unique(array_merge(...array_map(fn (array $x): array => $x['actif'] ? $x['canaux'] : [], $regles))));
-        $oppositions = (int) WorkspaceContext::run($ws, fn () => DB::table('envoi_oppositions')->where('workspace_id', $ws)->count());
+        // Le même compte que le registre (lien, manuel et import).
+        $oppositions = WorkspaceContext::run($ws, fn (): int => app(LecteurOppositions::class)->resume($ws)['total']);
         // Aucune source automatique ne confirme ces boucles : elles restent « à faire » (jamais un faux « fait »).
         $boucles = array_map(
             fn (string $n): array => ['nom' => $n, 'etat' => 'a_faire', 'detail' => 'À confirmer par le responsable du projet : aucune source automatique ne le vérifie.'],
@@ -108,6 +109,10 @@ class EnvoiReglagesController extends ApiController
     {
         $d = $r->json()->all();
         foreach (['raison_sociale' => 200, 'forme' => 50, 'adresse_postale' => 500, 'signature' => 2000, 'bloc_information' => 4000] as $c => $max) {
+            // Le middleware global change « » en `null` : un champ envoyé vide reste un texte vide.
+            if (array_key_exists($c, $d)) {
+                $d[$c] ??= '';
+            }
             if (! is_string($d[$c] ?? null) || mb_strlen($d[$c]) > $max) {
                 return $this->erreur('validation', "« {$c} » doit être un texte d’au plus {$max} caractères.");
             }

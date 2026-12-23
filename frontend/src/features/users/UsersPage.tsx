@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ShieldCheck, ShieldOff, UserMinus, UserPlus, Users as UsersIcon } from 'lucide-react';
+import { Link } from '@tanstack/react-router';
+import { LogOut, ShieldCheck, ShieldOff, UserMinus, UserPlus, Users as UsersIcon } from 'lucide-react';
 import {
   Avatar,
   Button,
@@ -16,6 +17,9 @@ import {
   TableScroll,
 } from '@/components/ui';
 import { api, messageApiLisible, qualifierErreur } from '@/lib/api';
+import { P, useMesPermissions } from '@/lib/permissions';
+import { ConfirmerDeconnexion } from '@/features/auth/sessions/ConfirmerDeconnexion';
+import { useConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
 import { toast } from 'sonner';
 
 interface UserRow {
@@ -140,6 +144,10 @@ export function UsersPage() {
   const [inviteRole, setInviteRole] = useState('operator');
   // La confirmation de fermeture : on ne ferme jamais un compte sur un seul clic.
   const [aFermer, setAFermer] = useState<UserRow | null>(null);
+  // L8-08 — déconnecter partout : le serveur protège le propriétaire (403) ; ici on n'offre pas le geste.
+  const [aDeconnecter, setADeconnecter] = useState<UserRow | null>(null);
+  const peutGerer = useMesPermissions().a(P.gererUtilisateurs);
+  const { console_v2: consoleOuverte } = useConsoleFeatures();
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['users'],
@@ -295,13 +303,16 @@ export function UsersPage() {
         // La vraie garde est cote serveur, et c'est elle qui protege.
         actions={
           echec ? null : (
-            <Button
-              variant="primary"
-              iconLeft={<UserPlus className="h-3.5 w-3.5" />}
-              onClick={() => setOpen(true)}
-            >
-              Inviter un utilisateur
-            </Button>
+            <>
+              {consoleOuverte && peutGerer ? <Link to="/console/droits" className="text-sm font-medium text-produit underline">Droits par rôle</Link> : null}
+              <Button
+                variant="primary"
+                iconLeft={<UserPlus className="h-3.5 w-3.5" />}
+                onClick={() => setOpen(true)}
+              >
+                Inviter un utilisateur
+              </Button>
+            </>
           )
         }
       />
@@ -330,7 +341,7 @@ export function UsersPage() {
           {/* D30-002 — conteneur a defilement horizontal. Sans lui, les 1020 px
               de largeur minimale de ce tableau etaient coupes net par le
               `overflow-hidden` de la Card, sans aucun moyen de les atteindre. */}
-          <TableScroll template={GRID}>
+          <TableScroll aria-label="Utilisateurs" template={GRID}>
           <div
             className={cn(
               'sticky top-0 z-10 grid items-center gap-3 border-b border-slate-200 bg-slate-50/80 px-4 py-3 text-xs font-semibold uppercase tracking-wider text-slate-600 backdrop-blur',
@@ -427,9 +438,9 @@ export function UsersPage() {
                     responsable qui se verrouille dehors ne peut plus etre
                     rouvert PAR LE PRODUIT. L'ecran cesse simplement d'offrir
                     une action vouee au refus. */}
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {moi?.user.id === u.id ? (
-                    <span className="text-xs text-slate-500">Vous</span>
+                    <span className="text-xs text-slate-600">Vous</span>
                   ) : (
                     <>
                       <select
@@ -437,7 +448,7 @@ export function UsersPage() {
                         value={(u.roles ?? [])[0] ?? 'viewer'}
                         onChange={(e) => roleMut.mutate({ id: u.id, role: e.target.value })}
                         disabled={roleMut.isPending}
-                        className="h-8 rounded-lg bg-white px-2 text-xs text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
+                        className="h-8 max-w-full rounded-lg bg-white px-2 text-xs text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
                       >
                         {ROLE_OPTIONS.map((o) => (
                           <option key={o.value} value={o.value}>
@@ -452,6 +463,16 @@ export function UsersPage() {
                       >
                         Fermer
                       </Button>
+                      {peutGerer && !(u.roles ?? []).includes('owner') ? (
+                        <Button
+                          variant="secondary"
+                          aria-label={`Déconnecter ${u.name} partout`}
+                          onClick={() => setADeconnecter(u)}
+                          iconLeft={<LogOut className="h-3.5 w-3.5" />}
+                        >
+                          Déconnecter
+                        </Button>
+                      ) : null}
                     </>
                   )}
                 </div>
@@ -535,6 +556,16 @@ export function UsersPage() {
           </label>
         </div>
       </Modal>
+
+      {aDeconnecter !== null ? (
+        <ConfirmerDeconnexion
+          titre="Déconnecter cet utilisateur ?"
+          description={`Toutes les sessions de ${aDeconnecter.name} seront fermées, sur tous ses appareils. Son compte reste ouvert : une nouvelle connexion est possible.`}
+          succes="Sessions fermées sur tous ses appareils."
+          geste={() => api.post(`/users/${aDeconnecter.id}/sessions/fermer`)}
+          onClose={() => setADeconnecter(null)}
+        />
+      ) : null}
 
       {/* 🔑 UNE FERMETURE NE SE FAIT PAS SUR UN CLIC. Le geste est reversible
           cote base (`revoked_at` + suppression douce), mais il coupe l'acces a

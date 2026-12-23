@@ -164,21 +164,25 @@ function useContenuOrigine(genre: 'mot' | 'guide', enabled: boolean) {
 export const useMotsOrigine = (enabled = true) => useContenuOrigine('mot', enabled);
 export const useGuidesOrigine = (enabled = true) => useContenuOrigine('guide', enabled);
 
-export function useBrouillon(id: string | null) {
+/** `lecture` : augmenté pour relire le brouillon après une modification faite ailleurs. */
+export function useBrouillon(id: string | null, lecture = 0) {
   return useQuery({
-    queryKey: ['envoi', 'brouillon', id],
+    queryKey: ['envoi', 'brouillon', id, lecture],
     enabled: id !== null,
-    queryFn: async () => (await api.get<Brouillon>(`/envoi/brouillons/${id ?? ''}`)).data,
+    queryFn: () => lireBrouillon(id),
     staleTime: Infinity,
+    // Rouvrir l'assistant relit le brouillon : une version en cache serait refusée à l'enregistrement.
+    gcTime: 0,
   });
 }
 
 export function useEstimation(brouillonId: string | null, cible: Cible | null) {
   return useQuery({
     queryKey: ['envoi', 'estimation', cible],
-    enabled: cible !== null,
+    // Le serveur n'estime que pour un brouillon existant (l'enregistrement automatique le crée).
+    enabled: cible !== null && brouillonId !== null,
     placeholderData: (precedent) => precedent,
-    queryFn: async () => (await api.post<Estimation>(`/envoi/brouillons/${brouillonId ?? 'nouveau'}/cible/estimation`, cible)).data,
+    queryFn: async () => (await api.post<Estimation>(`/envoi/brouillons/${brouillonId ?? ''}/cible/estimation`, cible)).data,
   });
 }
 
@@ -223,8 +227,22 @@ export async function creerBrouillon(nom: string): Promise<Brouillon> {
   return (await api.post<Brouillon>('/envoi/brouillons', { nom })).data;
 }
 
-export async function enregistrerEtape(id: string, etape: number, contenu: ContenuEtape): Promise<Brouillon> {
-  return (await api.put<Brouillon>(`/envoi/brouillons/${id}/etapes/${etape}`, contenu)).data;
+/** `If-Match` : la version lue (verrou optimiste du serveur : 428 sans, 409 périmée). */
+export async function enregistrerEtape(id: string, etape: number, contenu: ContenuEtape, version: number, fermeture = false): Promise<Brouillon> {
+  return (await api.put<Brouillon>(`/envoi/brouillons/${id}/etapes/${etape}`, contenu, {
+    headers: { 'If-Match': String(version) },
+    // Page qui se ferme : `keepalive` laisse la requête aller au bout, un XHR serait coupé.
+    ...(fermeture ? { adapter: 'fetch' as const, fetchOptions: { keepalive: true } } : {}),
+  })).data;
+}
+
+/** Le brouillon a été modifié ailleurs (409 de version) : réessayer échouera toujours, il faut le relire. Les autres 409 (campagne figée…) gardent leur motif. */
+export function estModifieAilleurs(e: unknown): boolean {
+  return isAxiosError<{ error?: string }>(e) && e.response?.status === 409 && e.response.data?.error === 'conflit_version';
+}
+
+export async function lireBrouillon(id: string | null): Promise<Brouillon> {
+  return (await api.get<Brouillon>(`/envoi/brouillons/${id ?? ''}`)).data;
 }
 
 export async function envoyerTestCampagne(id: string, etape: number): Promise<string> {
@@ -232,8 +250,9 @@ export async function envoyerTestCampagne(id: string, etape: number): Promise<st
   return r.data.message ?? 'Test envoyé à vos adresses de test.';
 }
 
-export async function demanderCode(id: string): Promise<{ envoye_a: string; expire_le: string }> {
-  return (await api.post<{ envoye_a: string; expire_le: string }>(`/envoi/brouillons/${id}/validation/code`)).data;
+/** `If-Match` : on ne demande jamais un code pour un contenu qu'on n'a pas vu. */
+export async function demanderCode(id: string, version: number): Promise<{ envoye_a: string; expire_le: string }> {
+  return (await api.post<{ envoye_a: string; expire_le: string }>(`/envoi/brouillons/${id}/validation/code`, undefined, { headers: { 'If-Match': String(version) } })).data;
 }
 
 export async function validerCampagne(id: string, code: string): Promise<{ campagne: { id: string; nom: string }; annulable_jusqua: string }> {

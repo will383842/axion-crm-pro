@@ -9,6 +9,7 @@ use App\Console\Commands\CrmSondeCleDePersonne;
 use App\Console\Commands\CrmSondeNonDiffusibles;
 use App\Console\Commands\CrmSondePersonnes;
 use App\Console\Commands\CrmUsinePousserAgregats;
+use App\Console\Commands\EmpreintesIpConnexionsOublier;
 use App\Console\Commands\EnvoiListesNoiresControler;
 use App\Console\Commands\EnvoiRejouerCommandes;
 use App\Console\Commands\EnvoiTemoinsReleve;
@@ -224,6 +225,10 @@ Schedule::command(CrmSondeNonDiffusibles::SIGNATURE_PLANIFIEE)
     });
 
 Schedule::command('rgpd:anonymize-ips')->dailyAt('04:30');
+
+// L8-07 : l'empreinte d'IP des connexions passe à NULL après 12 mois (`crm.journaux.empreinte_ip_mois`).
+// Aucune ligne supprimée. La commande écrit elle-même au journal `critical` si la base refuse.
+Schedule::command(EmpreintesIpConnexionsOublier::SIGNATURE_PLANIFIEE)->dailyAt('04:35')->withoutOverlapping(60)->onOneServer();
 
 // Envoi K1 : rejeu des commandes non acquittées (idempotent par commande_id ; sans effet tant que
 // ENVOI_REEL_ACTIF et ENVOI_K1_ACTIF ne sont pas vrais).
@@ -624,6 +629,13 @@ Schedule::command('prospection-linkedin:releve')
     ->onOneServer()
     ->skip(static fn (): bool => config('prospection_linkedin.active') !== true);
 
+// V2-32 — écarts site ↔ CRM sur les apporteurs du réseau : une alerte groupée par jour, silence s'il n'y a rien de nouveau.
+// Lit `audit_logs` et n'y ajoute que la trace de l'alerte ; canal : l'alerte du socle.
+Schedule::command('reseau:alerter-ecarts')
+    ->dailyAt('07:40')
+    ->withoutOverlapping(30)
+    ->onOneServer();
+
 // Envoi S0 : planifications d'envoi rangées par fichier (vides tant que L8-ORCH et R06-ARCH ne les remplissent pas).
 require __DIR__ . '/console/envoi-orchestration.php';
 require __DIR__ . '/console/envoi-retention.php';
@@ -661,3 +673,10 @@ Schedule::call(static function (): void {
     }
 })->name('collecte-sites-repassage')->hourly()->withoutOverlapping(60)->onOneServer()
     ->skip(static fn (): bool => config('collecte.repassage_planifie') !== true);
+
+// ENV-L1-EVT — tire les événements du serveur d'envoi (rebonds, livrés, reports). Inerte tant que ENVOI_REEL_ACTIF et
+// ENVOI_K1_ACTIF ne sont pas tous deux vrais ; n'envoie aucun message, ne supprime rien.
+Schedule::command('envoi:tirer-evenements')
+    ->everyMinute()
+    ->withoutOverlapping(10)
+    ->onOneServer();

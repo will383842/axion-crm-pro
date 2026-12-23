@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\EnvoiCampagnesController;
+use App\Http\Controllers\Api\EnvoiForcageLiensController;
 use App\Http\Controllers\Envoi\CreationController;
 use Illuminate\Support\Facades\Route;
 
@@ -21,5 +22,7 @@ Route::middleware('permission:workspaces.manage')->group(function () {
         Route::post("/envoi/campagnes/{id}/{$geste}", [EnvoiCampagnesController::class, $geste])->whereUuid('id')->middleware('confirmation-forte:envoi.lancer');
     }
 });
+// ENV-L5B : forçage des liens. Opérateur plateforme + double authentification, vérifiés dans le contrôleur (avant de consommer un code).
+Route::post('/envoi/campagnes/{id}/forcer-liens', [EnvoiForcageLiensController::class, 'forcer'])->whereUuid('id')->middleware('permission:workspaces.manage');
 // Routes Envoi : domaine « campagnes ». R11 : annulation de la validation (5 minutes), écriture réservée au propriétaire.
 Route::post('/envoi/campagnes/{id}/annuler-validation', [CreationController::class, 'annuler'])->whereUuid('id')->middleware('permission:workspaces.manage');

@@ -77,7 +77,7 @@ export function ProxyProvidersPage() {
           {/* D30-002 — conteneur a defilement horizontal. Sans lui, les 984 px
               de largeur minimale de ce tableau etaient coupes net par le
               `overflow-hidden` de la Card, sans aucun moyen de les atteindre. */}
-          <TableScroll tableau template={GRID}>
+          <TableScroll aria-label="Serveurs relais" tableau template={GRID}>
           <div
             role="row"
             className={cn(
@@ -117,7 +117,7 @@ export function ProxyProvidersPage() {
                     '—'
                   )}
                   {p.last_health_check_at ? (
-                    <span className="ml-1 text-xs text-slate-400">
+                    <span className="ml-1 text-xs text-slate-500">
                       {new Date(p.last_health_check_at).toLocaleString('fr-FR')}
                     </span>
                   ) : null}
@@ -125,6 +125,7 @@ export function ProxyProvidersPage() {
                 <div role="cell" className="text-right tabular-nums">{p.weight}</div>
                 <div role="cell" className="text-right">
                   <Button
+                    droit="reglerRelais"
                     variant="secondary"
                     size="sm"
                     loading={testMut.isPending}

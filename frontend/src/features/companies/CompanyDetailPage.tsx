@@ -25,6 +25,7 @@ import { ContactsCard, type ContactItem } from './components/ContactsCard';
 import { RecuDeLaConsoleCard, type ContactAvecRole, type RecuConsole } from './components/RecuDeLaConsoleCard';
 import { QualityScoreCard } from './components/QualityScoreCard';
 import { EnrichmentTimeline, deriveTimelineFromSignals } from './components/EnrichmentTimeline';
+import { ApporteursEchangesCard } from './components/ApporteursEchangesCard';
 import { EvenementsCard } from './components/EvenementsCard';
 import { TachesCrmCard } from './components/TachesCrmCard';
 import { EtiquettesCard, type EtiquetteFiche } from './components/EtiquettesCard';
@@ -221,6 +222,7 @@ export function CompanyDetailPage() {
 
         <div className="flex items-center gap-2">
           <Button
+            droit="modifier"
             variant="secondary"
             size="md"
             loading={enrichMut.isPending}
@@ -250,7 +252,7 @@ export function CompanyDetailPage() {
         </div>
       </header>
 
-      <div className="grid gap-6 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* LEFT COLUMN (2/3) */}
         <div className="space-y-6 lg:col-span-2">
           <Card padding="md">
@@ -337,6 +339,9 @@ export function CompanyDetailPage() {
 
           <EnrichmentTimeline steps={timeline} />
 
+          {/* V4-13 — propriétaire seul : la carte ne rend rien pour un autre rôle. */}
+          <ApporteursEchangesCard companyId={c.id} />
+
           {/* DM1-ENT — ces cartes ne s'affichent que si le serveur fournit le
               champ : le vrai `GET /companies/{id}` ne les sert pas encore, et une
               carte vide affirmerait à tort « aucun lien », « rien à afficher ». */}
@@ -357,7 +362,7 @@ export function CompanyDetailPage() {
               </div>
               <svg
                 viewBox="0 0 20 20"
-                className={cn('h-4 w-4 text-slate-400 transition-transform', showRaw && 'rotate-180')}
+                className={cn('h-4 w-4 text-slate-500 transition-transform', showRaw && 'rotate-180')}
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="2"
@@ -368,7 +373,7 @@ export function CompanyDetailPage() {
             </button>
             {showRaw ? (
               c.signals && Object.keys(c.signals).length > 0 ? (
-                <pre className="mt-3 max-h-80 overflow-auto rounded-lg bg-slate-50 p-3 text-xs leading-relaxed text-slate-700 ring-1 ring-slate-200 dark:bg-slate-950 dark:text-slate-300 dark:ring-slate-800">
+                <pre role="group" aria-label="Données brutes" tabIndex={0} className="mt-3 max-h-80 overflow-auto rounded-lg bg-slate-50 p-3 text-xs leading-relaxed text-slate-700 ring-1 ring-slate-200 dark:bg-slate-950 dark:text-slate-300 dark:ring-slate-800">
                   {JSON.stringify(c.signals, null, 2)}
                 </pre>
               ) : (
@@ -412,6 +417,7 @@ export function CompanyDetailPage() {
             </CardHeader>
             <div className="flex flex-col gap-2">
               <Button
+                droit="modifier"
                 variant="secondary"
                 size="md"
                 full
@@ -436,7 +442,7 @@ export function CompanyDetailPage() {
 
 function Item({ label, children, wide }: { label: string; children: React.ReactNode; wide?: boolean }) {
   return (
-    <div className={wide ? 'col-span-2' : ''}>
+    <div className={`min-w-0 break-words ${wide ? 'col-span-2' : ''}`}>
       <dt className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
         {label}
       </dt>
@@ -446,5 +452,5 @@ function Item({ label, children, wide }: { label: string; children: React.ReactN
 }
 
 function Dot() {
-  return <span aria-hidden className="text-slate-300 dark:text-slate-600">·</span>;
+  return <span aria-hidden className="text-slate-500 dark:text-slate-600">·</span>;
 }

@@ -22,7 +22,8 @@ export function EtapeDepart({
   retour,
 }: {
   saisie: Saisie;
-  modifier: (patch: Partial<Saisie>) => void;
+  /** `proposee` : valeur mise par l'écran, pas saisie par la personne. */
+  modifier: (patch: Partial<Saisie>, proposee?: boolean) => void;
   restant: number;
   suite: () => void;
   retour: () => void;
@@ -35,7 +36,7 @@ export function EtapeDepart({
   const retires = (!capacites.boites && saisie.boites.length > 0) || (!capacites.plafond && saisie.plafond !== 80);
 
   useEffect(() => {
-    if (capacites.ab !== saisie.capacites.ab || capacites.boites !== saisie.capacites.boites || capacites.plafond !== saisie.capacites.plafond) modifier({ capacites });
+    if (capacites.ab !== saisie.capacites.ab || capacites.boites !== saisie.capacites.boites || capacites.plafond !== saisie.capacites.plafond) modifier({ capacites }, true);
   }, [capacites.ab, capacites.boites, capacites.plafond]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Par défaut : les boîtes prêtes (tant que la personne n'a rien coché ni décoché), seulement si l'envoi sait les appliquer.
@@ -43,7 +44,7 @@ export function EtapeDepart({
     if (capacites.boites && !saisie.boitesChoisies && boites.data) {
       const pretes = boites.data.filter((b) => b.statut === 'prete').map((b) => b.id);
       const capacite = boites.data.filter((b) => pretes.includes(b.id)).reduce((n, b) => n + b.quota_jour, 0);
-      modifier({ boites: pretes, plafond: Math.max(1, Math.min(80, capacite)) });
+      modifier({ boites: pretes, plafond: Math.max(1, Math.min(80, capacite)) }, true);
     }
     // `modifier` est stable pour un rendu donné ; on ne réagit qu'à l'arrivée des boîtes.
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -11,6 +11,7 @@ use App\Crm\Collecte\Moteur\NormaliseFiche;
 use App\Crm\Collecte\Moteur\PresenceSurSite;
 use App\Crm\Collecte\Moteur\Rythme;
 use App\Crm\Collecte\Moteur\Transport;
+use App\Crm\Collecte\Recette\RecetteCourante;
 use App\Crm\Collecte\Recette\ValidateurRecette;
 use App\Jobs\Concerns\RunsInWorkspace;
 use Carbon\CarbonImmutable;
@@ -127,7 +128,7 @@ class PassageRecetteJob implements ShouldQueue
         $this->inWorkspace($this->espaceDuJob(), function (): void {
             $espace = (string) $this->espaceDuJob();
             $site = DB::table('collecte_sites')->where('workspace_id', $espace)->where('id', $this->siteId)->first();
-            $recette = $site === null ? null : DB::table('collecte_recettes')->where('workspace_id', $espace)->where('site_id', $this->siteId)->orderByDesc('version')->first();
+            $recette = $site === null ? null : RecetteCourante::requete($espace, $this->siteId)->orderByDesc('version')->first();
             $motif = self::refus($site) ?? ($recette === null ? 'recette_absente' : null);
             if ($motif === null && $site !== null && $this->passageId === null && $this->declencheur === 'planifie' && ! self::ouvert($site)) {
                 Log::info('Collecte : passage planifié arrivé hors de la plage du site, rien n\'est ouvert.', ['site_id' => $this->siteId]);

@@ -64,7 +64,7 @@ export function DomainePage() {
             </span>
           ) : undefined
         }
-        actions={<Button variant="primary" className={BOUTON_TACTILE} loading={verifier.isPending} onClick={() => verifier.mutate()}>Vérifier les DNS</Button>}
+        actions={fiche ? <Button variant="primary" className={BOUTON_TACTILE} loading={verifier.isPending} onClick={() => verifier.mutate()}>Vérifier les DNS</Button> : undefined}
       />
       <Etats requete={requete} contexte="ce domaine">{(f) => <Contenu fiche={f} />}</Etats>
     </div>

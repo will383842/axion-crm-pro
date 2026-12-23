@@ -42,7 +42,7 @@ final class CreationController extends Controller
 
     public function etape(Request $r, string $id, int $etape): JsonResponse
     {
-        $version = preg_match('/^"?(\d+)"?$/', (string) $r->header('If-Match'), $m) ? (int) $m[1] : null;
+        $version = $this->version($r);
 
         return $this->garde(function () use ($r, $id, $etape, $version): JsonResponse {
             [$b] = $this->assistant->enregistrerEtape($this->ws($r), $id, $etape, $version, (array) $r->json()->all());
@@ -92,7 +92,7 @@ final class CreationController extends Controller
     public function code(Request $r, string $id): JsonResponse
     {
         return $this->garde(function () use ($r, $id): JsonResponse {
-            $res = $this->validation->demanderCode($this->ws($r), (string) $r->user()?->id, (string) $r->user()?->email, $id, $this->cle($r));
+            $res = $this->validation->demanderCode($this->ws($r), (string) $r->user()?->id, (string) $r->user()?->email, $id, $this->cle($r), $this->version($r));
             $this->audit($r, 'envoi.brouillon.code', $id);
 
             return response()->json($res);
@@ -154,6 +154,12 @@ final class CreationController extends Controller
     private function ws(Request $r): string
     {
         return (string) $r->user()?->current_workspace_id;
+    }
+
+    /** Version du brouillon lue par l'écran (`If-Match`, avec ou sans guillemets). */
+    private function version(Request $r): ?int
+    {
+        return preg_match('/^"?(\d+)"?$/', (string) $r->header('If-Match'), $m) ? (int) $m[1] : null;
     }
 
     private function cle(Request $r): ?string

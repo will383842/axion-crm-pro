@@ -7,10 +7,11 @@
  * demande la raison dans une liste courte. Le montant total de chaque colonne
  * est affiché ; la chance de réussite et la signature prévue sont sur la carte.
  */
+import { toast } from 'sonner';
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Briefcase, CalendarClock, CheckCheck, TrendingUp } from 'lucide-react';
-import { Button, Card, EmptyState, KpiCard, Modal, PageHeader, QueryErrorState, Skeleton } from '@/components/ui';
+import { Button, Card, EmptyState, KpiCard, Modal, PageHeader, QueryErrorState, Skeleton, SiDroit } from '@/components/ui';
 import { OngletsTableauDeBord } from '@/features/dashboard/OngletsTableauDeBord';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { useAffaires, useDeplacerAffaire } from './api';
@@ -52,6 +53,7 @@ function CarteAffaire({ affaire, onDeplacer }: { affaire: Affaire; onDeplacer: (
       {affaire.etape === 'perdu' && affaire.raison_perte !== null ? (
         <p className="text-xs text-rose-700">Raison : {affaire.raison_perte}</p>
       ) : null}
+      <SiDroit droit="modifier">
       <select
         aria-label={`Déplacer ${affaire.entreprise} vers…`}
         className={CLASSE_CHAMP}
@@ -67,6 +69,7 @@ function CarteAffaire({ affaire, onDeplacer }: { affaire: Affaire; onDeplacer: (
           </option>
         ))}
       </select>
+      </SiDroit>
     </li>
   );
 }
@@ -116,7 +119,7 @@ function FenetreRaison({ affaire, onFermer }: { affaire: Affaire | null; onFerme
 function AffairesPageDemo() {
   const produit = useProduitCourant();
   const { data, isLoading, error, refetch } = useAffaires();
-  const deplacer = useDeplacerAffaire();
+  const deplacer = useDeplacerAffaire(() => toast.error('L’affaire n’a pas été déplacée.'));
   const [aPerdre, setAPerdre] = useState<Affaire | null>(null);
 
   function onDeplacer(affaire: Affaire, etape: EtapeAffaire) {
@@ -162,7 +165,7 @@ function AffairesPageDemo() {
           </div>
 
           {/* Téléphone : les colonnes s'empilent (aucun défilement horizontal de la page). */}
-          <div className="grid grid-cols-1 gap-4 md:auto-cols-[16rem] md:grid-flow-col md:overflow-x-auto md:pb-2">
+          <div className="grid grid-cols-1 gap-4 md:auto-cols-[16rem] md:grid-cols-none md:grid-flow-col md:overflow-x-auto md:pb-2">
             {ETAPES.map((etape) => {
               const cartes = data.data.filter((a) => a.etape === etape.valeur);
               const id = `colonne-${etape.valeur}`;

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Internal;
 
+use App\Crm\Ingest\ReseauAttributionIngest;
 use App\Crm\Ingest\SiteSyncEvent;
 use App\Crm\Ingest\SiteSyncIngestService;
 use App\Crm\Ingest\SiteSyncRejection;
@@ -34,7 +35,10 @@ use Throwable;
  */
 class SiteSyncController extends ApiController
 {
-    public function __construct(private readonly SiteSyncIngestService $ingest) {}
+    public function __construct(
+        private readonly SiteSyncIngestService $ingest,
+        private readonly ReseauAttributionIngest $attributions,
+    ) {}
 
     public function store(Request $request): JsonResponse
     {
@@ -59,8 +63,10 @@ class SiteSyncController extends ApiController
         try {
             /** @var array<mixed> $raw */
             $raw = $request->json()->all();
-            $event = SiteSyncEvent::fromArray($raw);
-            $outcome = $this->ingest->ingest($event);
+            // V4-13 : l'historique du réseau a son contrat (schéma 4), son espace et son interrupteur.
+            $outcome = ReseauAttributionIngest::concerne($raw)
+                ? $this->attributions->recevoir($raw)
+                : $this->ingest->ingest(SiteSyncEvent::fromArray($raw));
         } catch (SiteSyncRejection $rejection) {
             Log::warning('site-sync refusé', [
                 'code' => $rejection->errorCode,

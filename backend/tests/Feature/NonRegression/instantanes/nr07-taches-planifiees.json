@@ -340,6 +340,16 @@
         "sauts": 1
     },
     {
+        "tache": "envoi:tirer-evenements",
+        "horaire": "* * * * *",
+        "fuseau": "Europe/Paris",
+        "verrou_minutes": 10,
+        "en_arriere_plan": false,
+        "un_seul_serveur": true,
+        "conditions": 0,
+        "sauts": 1
+    },
+    {
         "tache": "envoi:verdicts:rafraichir",
         "horaire": "17 * * * *",
         "fuseau": "Europe/Paris",
@@ -550,6 +560,16 @@
         "sauts": 1
     },
     {
+        "tache": "reseau:alerter-ecarts",
+        "horaire": "40 7 * * *",
+        "fuseau": "Europe/Paris",
+        "verrou_minutes": 30,
+        "en_arriere_plan": false,
+        "un_seul_serveur": true,
+        "conditions": 0,
+        "sauts": 1
+    },
+    {
         "tache": "retention:prune-scraper-runs --days=90",
         "horaire": "20 4 * * *",
         "fuseau": "Europe/Paris",
@@ -578,6 +598,16 @@
         "un_seul_serveur": false,
         "conditions": 0,
         "sauts": 0
+    },
+    {
+        "tache": "rgpd:empreintes-ip-connexions",
+        "horaire": "35 4 * * *",
+        "fuseau": "Europe/Paris",
+        "verrou_minutes": 60,
+        "en_arriere_plan": false,
+        "un_seul_serveur": true,
+        "conditions": 0,
+        "sauts": 1
     },
     {
         "tache": "rgpd:verifications-en-attente",

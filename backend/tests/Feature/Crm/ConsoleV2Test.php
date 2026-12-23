@@ -8,6 +8,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use Tests\Support\OriginesJeu;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -209,6 +210,24 @@ test('drapeau ouvert : /config/features annonce les univers accessibles', functi
         // Aucune ligne user_workspaces vers le vivier → l'entrée de navigation
         // ne doit même pas exister côté frontend.
         ->assertJsonPath('universes.vivier', false);
+});
+
+test('/config/features annonce les lectures fermées : l’écran ne les demande plus (R1, R2)', function () {
+    $lectures = fn () => $this->getJson('/api/v1/config/features')->assertOk()->json('lectures');
+    config(['prospection_linkedin.active' => false, 'origines.lecture_enabled' => false]);
+    expect($lectures())->toBe(['linkedin' => false, 'origines' => false]);
+
+    // Interrupteurs allumés : il faut encore le droit (LinkedIn) et la fonction de l'espace (origines).
+    config(['prospection_linkedin.active' => true, 'origines.lecture_enabled' => true]);
+    $this->user->syncRoles(['viewer']);
+    expect($lectures())->toBe(['linkedin' => false, 'origines' => false]);
+
+    $this->user->syncRoles(['owner']);
+    OriginesJeu::ouvrir($this->workspace->id);
+    expect($lectures())->toBe(['linkedin' => true, 'origines' => true]);
+    // Ce qui est annoncé ouvert répond vraiment : l'annonce et les gardes ne se contredisent pas.
+    $this->getJson('/api/v1/crm/origines/apercu')->assertOk();
+    $this->getJson('/api/v1/prospection-linkedin/file')->assertOk();
 });
 
 // ── 2. HUB DE CONTACTS ──────────────────────────────────────────────────────

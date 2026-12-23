@@ -2,63 +2,141 @@
 
 namespace App\Crm\EspaceApporteur;
 
-use Illuminate\Database\Query\JoinClause;
+use App\Crm\Rgpd\MiseAEcart;
 use Illuminate\Support\Facades\DB;
 use stdClass;
 
 /**
- * V4-03 — toutes les personnes que le CRM relie à une fiche, avec leurs coordonnées. SEULE lecture, partagée par les noms à
- * masquer ({@see NomsDePersonnes}) et par les oppositions ({@see OppositionsEntreprise}). LECTURE SEULE, par lots.
+ * V4-03 — tout ce que le CRM relie à une fiche : personnes, médias, inscriptions à un envoi, transmissions d'apporteurs. SEULE
+ * lecture, partagée par les noms à masquer ({@see NomsDePersonnes}) et par les oppositions ({@see OppositionsEntreprise}).
+ * LECTURE SEULE, par lots.
  *
- * Contacts (de la fiche, ou reliés par une affaire), personnes rattachées, professionnels de santé, journalistes. Les médias
- * de la fiche y sont aussi, pour leurs coordonnées seulement. La corbeille (`deleted_at`) est lue EXPRÈS : une personne
- * retirée reste connue. Toute table qui relie une personne à une entreprise s'ajoute ici, et au tableau de
- * `TableauNomsEtOppositionsTest`.
+ * Chaque ligne porte ses coordonnées (une colonne par nature, plus `libre` : un tableau JSON à fouiller) et `opposee` : une
+ * MARQUE d'opposition posée sur la ligne elle-même. La corbeille (`deleted_at`) est lue EXPRÈS : une personne retirée reste
+ * connue, mais la corbeille seule n'est pas une opposition (la console y range aussi les doublons).
+ *
+ * BORNE : au-delà de `LIGNES_MAX` lignes reliées, la fiche est rendue opposée (on ne peut plus tout vérifier) au lieu de faire
+ * échouer toute la recherche. Table ou colonne ajoutée au CRM : `InventaireOppositionsTest` rougit tant qu'elle n'est pas classée.
  */
 final class PersonnesDeLaFiche
 {
+    public const LIGNES_MAX = 300;
+
+    private const COLONNES = ['prenom', 'nom', 'email', 'email_hash', 'phone', 'linkedin', 'site', 'libre', 'origine', 'nature', 'role', 'opposee'];
+
+    /** Mise à l'écart, opposition de presse ou effacement ; ou STOP de cette personne, même si son adresse a changé depuis. */
+    private const CONTACT_OPPOSE = "jsonb_exists_any(COALESCE(c.metadata, '{}'::jsonb), ARRAY['mis_a_l_ecart_le', 'opposition_presse_le']) OR c.metadata ->> 'motif' = '" . MiseAEcart::MOTIF_EFFACEMENT . "'"
+        . ' OR EXISTS (SELECT 1 FROM envoi_liens_desinscription l JOIN envoi_oppositions o ON o.lien_id = l.id WHERE l.workspace_id = c.workspace_id AND l.contact_id = c.id)';
+
+    /** Opposition, désabonnement, ou accord retiré sans accord plus récent. */
+    private const PERSONNE_OPPOSEE = "p.opposition_at IS NOT NULL OR EXISTS (SELECT 1 FROM abonnements a WHERE a.personne_id = p.id AND a.statut = 'desabonne')"
+        . " OR (SELECT x ->> 'nature' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p.consentements) = 'array' THEN p.consentements ELSE '[]' END) x"
+        . " WHERE x ->> 'nature' IN ('optin', 'retrait') ORDER BY x ->> 'date' DESC, x ->> 'nature' DESC LIMIT 1) = 'retrait'";
+
+    private const INSCRIPTION_OPPOSEE = "i.motif_arret IN ('stop', 'opposition', 'garde:opposition')"
+        . " OR EXISTS (SELECT 1 FROM envoi_inscriptions_evenements e WHERE e.inscription_id = i.id AND e.evenement IN ('stop', 'opposition'))";
+
     /**
      * @param  list<stdClass>  $lignes  fiches portant id et siren
-     * @return array<int, list<stdClass>> id de fiche => lignes {prenom, nom, email, phone, linkedin, site, origine, nature, role}
+     * @return array<int, list<stdClass>> id de fiche => lignes aux colonnes de `COLONNES`
      */
     public function lire(string $workspaceId, array $lignes): array
     {
-        $parSiren = [];
-        foreach ($lignes as $l) {
-            $parSiren[trim((string) $l->siren)][] = (int) $l->id;
-        }
         $ids = array_map(static fn (stdClass $l): int => (int) $l->id, $lignes);
-        $sirens = array_map('strval', array_keys($parSiren));
-        $contact = "c.first_name AS prenom, c.last_name AS nom, c.email, c.phone, c.linkedin_url AS linkedin, NULL AS site, c.discovery_source AS origine, c.metadata ->> 'kind' AS nature, c.role, c.deleted_at";
-        $sansOrigine = 'NULL AS origine, NULL AS nature, NULL AS role';
-        $lectures = [
-            DB::table('contacts as c')->whereIn('c.company_id', $ids)->where('c.workspace_id', $workspaceId)->selectRaw("c.company_id, NULL AS siren, {$contact}"),
-            DB::table('deals as d')->join('contacts as c', static fn (JoinClause $j) => $j->on('c.id', '=', 'd.primary_contact_id')->on('c.workspace_id', '=', 'd.workspace_id'))
-                ->whereIn('d.company_id', $ids)->where('d.workspace_id', $workspaceId)->selectRaw("d.company_id, NULL AS siren, {$contact}"),
-            DB::table('personnes')->whereIn('company_id', $ids)->where('workspace_id', $workspaceId)
-                ->selectRaw("company_id, NULL AS siren, first_name AS prenom, last_name AS nom, email, phone, NULL AS linkedin, NULL AS site, {$sansOrigine}"),
-            DB::table('health_practitioners')->where('workspace_id', $workspaceId)->where(static fn ($q) => $q->whereIn('company_id', $ids)->orWhereIn('siren', $sirens))
-                ->selectRaw("company_id, siren, prenom, nom, email, phone, NULL AS linkedin, NULL AS site, {$sansOrigine}, deleted_at"),
-            DB::table('journalists')->where('workspace_id', $workspaceId)->whereIn('company_id', $ids)
-                ->selectRaw("company_id, NULL AS siren, first_name AS prenom, last_name AS nom, email, phone, linkedin_slug AS linkedin, NULL AS site, {$sansOrigine}, deleted_at"),
-            DB::table('media as m')->join('journalists as j', static fn (JoinClause $x) => $x->on('j.media_id', '=', 'm.id')->on('j.workspace_id', '=', 'm.workspace_id'))
-                ->where('m.workspace_id', $workspaceId)->whereIn('m.company_id', $ids)
-                ->selectRaw("m.company_id, NULL AS siren, j.first_name AS prenom, j.last_name AS nom, j.email, j.phone, j.linkedin_slug AS linkedin, NULL AS site, {$sansOrigine}, j.deleted_at"),
-            DB::table('media')->where('workspace_id', $workspaceId)->whereIn('company_id', $ids)
-                ->selectRaw("company_id, NULL AS siren, NULL AS prenom, NULL AS nom, email, phone, NULL AS linkedin, website AS site, {$sansOrigine}, deleted_at"),
-        ];
         $connues = array_fill_keys($ids, []);
-        foreach ($lectures as $lecture) {
-            foreach ($lecture->get() as $p) {
-                $fiches = $parSiren[trim((string) $p->siren)] ?? [];
-                foreach (array_unique([...$fiches, (int) $p->company_id]) as $id) {
-                    if (isset($connues[$id])) {
-                        $connues[$id][] = $p;
-                    }
-                }
+        $fiches = ['{' . implode(',', $ids) . '}', '{' . implode(',', array_map(static fn (stdClass $l): string => preg_match('/^\d{9}$/', trim((string) $l->siren)) === 1 ? trim((string) $l->siren) : 'NULL', $lignes)) . '}'];
+        foreach (self::lectures() as $sql) {
+            foreach (DB::select($sql, [...$fiches, $workspaceId]) as $p) {
+                $connues[(int) $p->fiche][] = $p;
+            }
+        }
+        foreach ($connues as $id => $siennes) {
+            if (count($siennes) > self::LIGNES_MAX) {
+                $connues[$id] = [(object) (['opposee' => true] + array_fill_keys(self::COLONNES, null))];
             }
         }
 
         return $connues;
+    }
+
+    /** @return list<string> */
+    private static function lectures(): array
+    {
+        $contact = ['prenom' => 'c.first_name', 'nom' => 'c.last_name', 'email' => 'c.email', 'phone' => 'c.phone', 'linkedin' => 'c.linkedin_url', 'origine' => 'c.discovery_source', 'nature' => "c.metadata ->> 'kind'",
+            'role' => 'c.role', 'libre' => 'jsonb_build_array(c.metadata, c.sources, ' . self::lien('c.twitter_url') . ')', 'opposee' => self::CONTACT_OPPOSE];
+        $personne = ['prenom' => 'p.first_name', 'nom' => 'p.last_name', 'email' => 'p.email', 'email_hash' => 'p.email_hash', 'phone' => 'p.phone', 'opposee' => self::PERSONNE_OPPOSEE];
+        $praticien = ['prenom' => 'h.prenom', 'nom' => 'h.nom', 'email' => 'h.email', 'phone' => 'h.phone'];
+        $journaliste = ['prenom' => 'j.first_name', 'nom' => 'j.last_name', 'email' => 'j.email', 'phone' => 'j.phone', 'linkedin' => self::profil('j.linkedin_slug'),
+            'libre' => 'jsonb_build_array(j.socials, ' . self::lien('j.source_url') . ')', 'opposee' => 'j.opt_out'];
+        $media = ['email' => 'm.email', 'phone' => 'm.phone', 'site' => 'm.website', 'libre' => 'jsonb_build_array(m.socials)'];
+        $ailleurs = 'c.workspace_id = f.ws AND c.company_id IS DISTINCT FROM f.fiche';
+        // `media.siren` n'a pas d'index : jointure, et non une lecture par fiche.
+        $parSiren = 'media m ON m.siren = f.siren::bpchar AND m.workspace_id = f.ws AND m.company_id IS DISTINCT FROM f.fiche';
+
+        return [
+            self::parFiche($contact, 'contacts c WHERE c.company_id = f.fiche AND c.workspace_id = f.ws'),
+            self::parFiche($contact, "deals d JOIN contacts c ON c.id = d.primary_contact_id WHERE d.company_id = f.fiche AND d.workspace_id = f.ws AND {$ailleurs}"),
+            self::parFiche($contact, "personnes p JOIN contacts c ON c.id = p.contact_id WHERE p.company_id = f.fiche AND p.workspace_id = f.ws AND {$ailleurs}"),
+            self::parFiche($contact, "journalists j JOIN contacts c ON c.id = j.contact_id WHERE j.company_id = f.fiche AND j.workspace_id = f.ws AND {$ailleurs}"),
+            self::parFiche($contact, "media m JOIN journalists j ON j.media_id = m.id JOIN contacts c ON c.id = j.contact_id WHERE m.company_id = f.fiche AND m.workspace_id = f.ws AND {$ailleurs}"),
+            self::parFiche($personne, 'personnes p WHERE p.company_id = f.fiche AND p.workspace_id = f.ws'),
+            self::parFiche($personne, 'contacts c JOIN personnes p ON p.contact_id = c.id WHERE c.company_id = f.fiche AND p.workspace_id = f.ws AND p.company_id IS DISTINCT FROM f.fiche'),
+            self::parFiche($personne, 'contacts c JOIN personnes p ON p.workspace_id = c.workspace_id AND p.person_key = c.person_key WHERE c.company_id = f.fiche AND p.workspace_id = f.ws'
+                . ' AND p.company_id IS DISTINCT FROM f.fiche AND p.contact_id IS DISTINCT FROM c.id'),
+            self::parFiche($praticien, 'health_practitioners h WHERE h.company_id = f.fiche AND h.workspace_id = f.ws'),
+            self::parFiche($praticien, 'health_practitioners h WHERE h.siren = f.siren::bpchar AND h.workspace_id = f.ws AND h.company_id IS DISTINCT FROM f.fiche'),
+            self::parFiche($journaliste, 'journalists j WHERE j.company_id = f.fiche AND j.workspace_id = f.ws'),
+            self::parFiche($journaliste, 'media m JOIN journalists j ON j.media_id = m.id WHERE m.company_id = f.fiche AND j.workspace_id = f.ws AND j.company_id IS DISTINCT FROM f.fiche'),
+            self::parFiche($journaliste, 'contacts c JOIN journalists j ON j.contact_id = c.id WHERE c.company_id = f.fiche AND j.workspace_id = f.ws AND j.company_id IS DISTINCT FROM f.fiche'),
+            self::parJointure($journaliste, "{$parSiren} JOIN journalists j ON j.media_id = m.id"),
+            self::parFiche($media, 'media m WHERE m.company_id = f.fiche AND m.workspace_id = f.ws'),
+            self::parJointure($media, $parSiren),
+            self::parFiche(['email_hash' => 'i.empreinte_adresse', 'opposee' => self::INSCRIPTION_OPPOSEE], 'envoi_inscriptions i WHERE i.workspace_id = f.ws AND i.entreprise_id = f.fiche'),
+            self::parJointure(['linkedin' => self::profil('l.linkedin_slug')], 'pl_prospects l ON l.siren = f.siren::bpchar AND l.workspace_id = f.ws'),
+            self::parJointure(['libre' => 'jsonb_build_array(r.charge)', 'opposee' => "r.statut IN ('opposee', 'effacee')"], 'reseau_enrichissements r ON r.cible_entreprise_id = f.fiche AND r.workspace_id = f.ws'),
+        ];
+    }
+
+    /**
+     * Une lecture par fiche, dans un index, arrêtée à la borne.
+     *
+     * @param  array<string, string>  $champs
+     */
+    private static function parFiche(array $champs, string $source): string
+    {
+        return 'SELECT f.fiche, x.* FROM ' . self::FICHES . ' CROSS JOIN LATERAL (SELECT ' . self::champs($champs) . " FROM {$source} LIMIT " . (self::LIGNES_MAX + 1) . ') x';
+    }
+
+    /**
+     * Sans index sur le lien : une seule passe pour tout le lot, puis la même borne.
+     *
+     * @param  array<string, string>  $champs
+     */
+    private static function parJointure(array $champs, string $source): string
+    {
+        return 'SELECT * FROM (SELECT f.fiche, row_number() OVER (PARTITION BY f.fiche) AS rang, ' . self::champs($champs) . ' FROM ' . self::FICHES . " JOIN {$source}) x WHERE rang <= " . (self::LIGNES_MAX + 1);
+    }
+
+    private const FICHES = '(SELECT u.fiche, u.siren, w.ws FROM unnest(?::bigint[], ?::text[]) AS u(fiche, siren) CROSS JOIN (SELECT ?::uuid AS ws) w) f';
+
+    /** @param  array<string, string>  $champs */
+    private static function champs(array $champs): string
+    {
+        return implode(', ', array_map(static fn (string $c): string => match (true) {
+            $c === 'opposee' => 'COALESCE(' . ($champs[$c] ?? 'false') . ', false)',
+            isset($champs[$c]) => "({$champs[$c]})::text",
+            default => 'NULL::text',
+        } . " AS {$c}", self::COLONNES));
+    }
+
+    /** Un lien saisi sans « https:// » reste un lien. */
+    private static function lien(string $colonne): string
+    {
+        return "regexp_replace(btrim({$colonne}), '^(https?:)?(//)?', 'https://', 'i')";
+    }
+
+    private static function profil(string $colonne): string
+    {
+        return "'https://www.linkedin.com/in/' || {$colonne}";
     }
 }

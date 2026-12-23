@@ -75,7 +75,7 @@ final class Annuaire
 
     private const COMMUNE = '(CASE WHEN commune_code IS NULL THEN insee ELSE commune_code END)';
 
-    private const COLONNES = ['id', 'siren', 'siret', 'denomination', 'enseigne', 'naf', 'naf_rev2', 'sector_main', 'effectif_range',
+    private const COLONNES = ['id', 'siren', 'siret', 'denomination', 'legal_form', 'enseigne', 'naf', 'naf_rev2', 'sector_main', 'effectif_range',
         'city', 'city_name', 'department_code', 'email_generic', 'phone', 'website', 'website_method', 'linkedin_url', 'signals', 'metadata'];
 
     public function __construct(private readonly OppositionsEntreprise $oppositions, private readonly PersonnesDeLaFiche $personnes) {}
@@ -215,7 +215,7 @@ final class Annuaire
         $ecartees = $this->oppositions->ecartees($workspaceId, $lignes, $personnes);
         $lignes = array_values(array_filter($lignes, static fn (stdClass $l): bool => ! isset($ecartees[(int) $l->id])));
         foreach ($lignes as $l) {
-            $noms = NomsDePersonnes::connus($personnes[(int) $l->id] ?? [], $l->dirigeants);
+            $noms = NomsDePersonnes::connus($personnes[(int) $l->id] ?? [], $l->dirigeants, (string) $l->denomination, (string) $l->legal_form);
             $l->nom_masque = NomsDePersonnes::contient($l->denomination, $noms);
             $l->enseigne = NomsDePersonnes::contient($l->enseigne, $noms) ? null : $l->enseigne;
             $l->website = NomsDePersonnes::siteContient($l->website, $noms) ? null : $l->website;

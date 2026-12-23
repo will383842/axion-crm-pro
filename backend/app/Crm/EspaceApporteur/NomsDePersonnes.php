@@ -18,7 +18,7 @@ use stdClass;
  * Nom FABRIQUÉ depuis une adresse e-mail (mentions légales) : l'ordre prénom / nom est inconnu, donc tout est cherché. Un
  * bloc (« camillefictivon ») peut coller les deux : six lettres communes, ou un mot de la société (deux lettres au moins)
  * contenu dans le bloc, suffisent ; et s'il est seul, quatre lettres communes à l'un de ses bouts. Seule une boîte dont le nom ENTIER est un mot-clé de
- * service (« contact », « compta »…) n'est pas une personne.
+ * service (« contact », « compta »…), ou celui de la société elle-même, n'est pas une personne.
  *
  * Limites : « LIBAT » n'est pas masqué par « Li » ; un prénom et un nom inversés à la saisie ne se voient que si le nom est en capitales.
  */
@@ -38,9 +38,11 @@ final class NomsDePersonnes
     /**
      * @param  list<stdClass>  $personnes  lignes de `PersonnesDeLaFiche`
      * @param  mixed  $dirigeants  `signals.legal.dirigeants`, en JSON
+     * @param  string  $societe  dénomination de la fiche ; vide : aucune boîte n'est reconnue comme la sienne
+     * @param  string  $forme  code INSEE de sa forme juridique
      * @return list<array{string, bool}> [nom, fabriqué depuis une adresse]
      */
-    public static function connus(array $personnes, mixed $dirigeants): array
+    public static function connus(array $personnes, mixed $dirigeants, string $societe = '', string $forme = ''): array
     {
         $noms = [];
         $dirigeants = json_decode((string) $dirigeants, true);
@@ -48,6 +50,9 @@ final class NomsDePersonnes
             $noms[] = [is_array($d) ? self::nom($d['first_name'] ?? $d['prenom'] ?? null, implode(' ', array_filter([$d['last_name'] ?? null, $d['nom'] ?? null], is_string(...)))) : (is_string($d) ? $d : ''), false];
         }
         foreach ($personnes as $p) {
+            if (self::boiteDeLaSociete($p, $societe, $forme)) {
+                continue;
+            }
             $fabrique = $p->origine === self::ORIGINE_FABRIQUEE || in_array($p->nature, ['service', 'person'], true);
             if (! $fabrique || $p->nature === 'dirigeant') {
                 $noms[] = [self::nom($p->prenom, $p->nom), false];
@@ -62,6 +67,23 @@ final class NomsDePersonnes
         }
 
         return $noms;
+    }
+
+    /**
+     * « tolex@tolex.example » pour « TOLEX SAS » : la boîte de la société, pas une personne. Seulement si tout concorde : boîte de
+     * service, nom de la société ENTIER (hors forme juridique), domaine au même nom. LE DOUTE MASQUE : une EURL, une société civile
+     * ou une société d'exercice porte souvent le nom d'une personne, et une personne connue par ailleurs masque toujours.
+     */
+    private static function boiteDeLaSociete(stdClass $p, string $societe, string $forme): bool
+    {
+        $morceaux = explode('@', mb_strtolower((string) $p->email));
+        $mots = array_diff(explode(' ', self::mots($societe)), self::SANS_PERSONNE);
+        $nom = implode('', $mots);
+        $colle = static fn (mixed $t): string => str_replace(' ', '', self::mots((string) $t));
+
+        return $p->nature === 'service' && $p->origine === self::ORIGINE_FABRIQUEE && trim((string) $p->prenom) === '' && count($morceaux) === 2 && strlen($nom) >= 2
+            && preg_match('/^(5498|5485|5785|65)/', $forme) !== 1 && preg_match('/\b(sci|eurl|scp|scm|selarl|selas)\b/', self::mots($societe)) !== 1
+            && $colle($p->nom) === $nom && $colle($morceaux[0]) === $nom && $colle(preg_replace('/\.[^.]+$/', '', $morceaux[1])) === $nom;
     }
 
     /** Une boîte que le classement n'a pas su ranger (rôle « Service ») reste un doute. */

@@ -17,6 +17,7 @@ import { ListesManuellesPage } from '@/features/listes/ListesManuellesPage';
 import { ConsignerEchange } from '@/features/media/JournalPresse';
 import { TagsManagerPage } from '@/features/tags/TagsManagerPage';
 import { DoublonsPage } from '@/features/doublons/DoublonsPage';
+import { PropositionsProspectsPage } from '@/features/prospects-apporteurs/PropositionsProspectsPage';
 import { getJson, getStatus } from '../msw/handlers';
 import { renderScreen } from '../helpers/renderScreen';
 
@@ -28,6 +29,11 @@ const FICHE = { id: 1, siren: '000000000', denomination: 'Atelier Exemple', city
 const AFFAIRE = { id: 1, entreprise_id: null, entreprise: 'Atelier Exemple', titre: null, montant: 100, chance: 50, etape: 'devis', signature_prevue: null, raison_perte: null, rendez_vous: null };
 const TACHE = { id: 1, titre: 'Rappeler', contexte: null, echeance: '2027-01-12', heure: null, faite: false, origine: null };
 
+const VUE = { valeur: '38000', origine: 'collecte', site: 'site.exemple.test', url: 'https://site.exemple.test/a', passage_id: null, passage_le: null, vu_le: '2026-11-03T09:00:00Z', revu_le: '2026-11-03T09:00:00Z' };
+const PROSPECT = { id: 'f-1', site: 'site.exemple.test', url: 'https://site.exemple.test/a', premiere_vue_le: '2026-11-03T09:00:00Z', champs: { nom: null, telephone: null, code_postal: VUE }, oppositions: [] };
+const QUESTION = { recue_le: '2026-12-20T09:00:00Z', reporte_le: null, empreinte: 'e', decidable: true };
+const propositions = (p: object) => getJson('/prospects-apporteurs/propositions', { data: [{ ...QUESTION, ...p }], totaux: { a_decider: 1, plus_tard: 0 }, page: 1, pages: 1 });
+
 interface Cas { nom: string; ecran: ReactNode; handlers: HttpHandler[]; repere: RegExp; gestes: Array<[role: string, nom: RegExp]> }
 const CAS: Cas[] = [
   { nom: 'Listes', ecran: <ListesManuellesPage />, handlers: [getJson('/listes-manuelles', { data: [] })], repere: /Aucune liste/, gestes: [['button', /Créer la liste/], ['textbox', /Nom de la liste/]] },
@@ -38,6 +44,8 @@ const CAS: Cas[] = [
   { nom: 'Fiche média : échange', ecran: <><p>Repère</p><ConsignerEchange endpoint="/x" queryKey={['x']} /></>, handlers: [], repere: /Repère/, gestes: [['button', /Consigner/]] },
   { nom: 'Fiche entreprise : tâches', ecran: <TachesCrmCard companyId={1} />, handlers: [getJson('/companies/1/taches', { data: [{ id: 2, title: 'Relire', done: false, due_at: null }] })], repere: /^Relire$/, gestes: [['button', /Ajouter une tâche CRM/], ['button', /Marquer comme faite/]] },
   { nom: 'Fiche entreprise : étiquettes', ecran: <EtiquettesCard companyId={1} etiquettes={[{ id: 1, slug: 'vip', name: 'VIP', is_locked: false }] as never} />, handlers: [getJson('/tags', { data: [] })], repere: /VIP/, gestes: [['button', /Ajouter/], ['button', /Retirer l'étiquette/]] },
+  { nom: 'Prospects à vérifier : désaccord', ecran: <PropositionsProspectsPage />, handlers: [propositions({ id: 7, type: 'conflit', champ: 'code_postal', motif: null, fiches: [PROSPECT], proposee: { ...VUE, valeur: '69001' } })], repere: /^69001$/, gestes: [['button', /^Garder/], ['button', /^Remplacer/], ['button', /^Plus tard/]] },
+  { nom: 'Prospects à vérifier : fusion', ecran: <PropositionsProspectsPage />, handlers: [propositions({ id: 8, type: 'fusion', champ: null, motif: 'meme_telephone', fiches: [PROSPECT, { ...PROSPECT, id: 'f-2' }] })], repere: /Est-ce la même personne/, gestes: [['button', /garder la fiche A/], ['button', /garder la fiche B/], ['button', /Deux personnes différentes/], ['button', /^Plus tard/]] },
   { nom: 'Doublons', ecran: <DoublonsPage />, handlers: [getJson('/doublons', { data: [{ id: 1, motif: 'nom', motif_libelle: 'Même nom', fusion_auto: false, garde: FICHE, absorbee: { ...FICHE, id: 2 } }], meta: { total: 1, motifs: {}, par_motif: {}, adresses_partagees: {} } })], repere: /Même nom/, gestes: [['button', /^Fusionner$/], ['button', /pas des doublons/]] },
 ];
 

@@ -1,0 +1,89 @@
+openapi: 3.0.3
+info:
+  title: Collectes GitHub Actions lancées depuis l'écran Collecte (V4-18)
+  version: 1.0.0
+  description: >-
+    Propriétaire de l'espace seulement. La branche lancée est toujours `main`. La liste des collectes et de leurs
+    paramètres est fermée (App\Crm\CollecteGithub\Catalogue). Le jeton GitHub n'est jamais renvoyé.
+paths:
+  /collecte/github:
+    get:
+      summary: Collectes autorisées, leurs paramètres et leurs derniers runs
+      responses:
+        '200':
+          description: Liste (répond aussi quand le lancement est éteint ou sans jeton)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Liste' }
+        '401': { description: Sans session }
+        '403': { description: Pas propriétaire }
+  /collecte/github/{cle}/lancer:
+    post:
+      summary: Demander un lancement (confirmation forte)
+      parameters:
+        - { name: cle, in: path, required: true, schema: { type: string } }
+        - { name: X-Code-Confirmation, in: header, required: false, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                parametres:
+                  type: object
+                  additionalProperties: { type: string }
+      responses:
+        '202': { description: Demande acceptée par GitHub }
+        '403': { description: Pas propriétaire, ou confirmation_requise / confirmation_refusee / double_auth_requise }
+        '404': { description: collecte_inconnue }
+        '409': { description: eteint, jeton_absent ou deja_en_cours }
+        '422': { description: parametres_invalides }
+        '429': { description: github_limite, ou trop de codes essayés }
+        '502': { description: github_jeton_refuse, github_droit_insuffisant, github_introuvable, github_parametres_refuses ou github_indisponible }
+components:
+  schemas:
+    Liste:
+      type: object
+      required: [disponible, motif, explication, data]
+      properties:
+        disponible: { type: boolean }
+        motif: { type: string, nullable: true, enum: [eteint, jeton_absent] }
+        explication: { type: string, nullable: true }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Collecte' }
+    Collecte:
+      type: object
+      properties:
+        cle: { type: string }
+        libelle: { type: string }
+        description: { type: string }
+        duree_max_minutes: { type: integer }
+        cout_estime: { type: string, nullable: true, description: Nul quand aucun service payant n'est appelé }
+        parametres:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              type: { type: string, enum: [departement, departements, entier, booleen, choix, empreinte, categories] }
+              libelle: { type: string }
+              defaut: { type: string, nullable: true }
+              min: { type: integer }
+              max: { type: integer }
+              choix: { type: array, items: { type: string } }
+        runs:
+          type: array
+          items:
+            type: object
+            properties:
+              statut: { type: string }
+              conclusion: { type: string, nullable: true }
+              cree_le: { type: string, nullable: true }
+              branche: { type: string, nullable: true }
+        erreur:
+          type: object
+          nullable: true
+          properties:
+            code: { type: string }
+            message: { type: string }

@@ -1,0 +1,65 @@
+/** V4-18 — collectes GitHub : propriétaire seul, boutons gris avec explication, confirmation avant tout envoi. */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
+import type { CollectesGithubReponse } from '@/features/collecte-github/types';
+
+const etat: { roles: string[]; reponse: CollectesGithubReponse } = { roles: [], reponse: { disponible: true, motif: null, explication: null, data: [] } };
+const get = vi.fn((url: string) => Promise.resolve({ data: url === '/auth/me' ? { roles: etat.roles } : etat.reponse }));
+const post = vi.fn(() => Promise.resolve({ data: {} }));
+vi.mock('@/lib/api', async (importer) => ({ ...(await importer<object>()), api: { get: (u: string) => get(u), post: (...a: unknown[]) => post(...(a as [])) } }));
+
+const { CollectesGithub } = await import('@/features/collecte-github/CollectesGithub');
+
+const fiche = {
+  cle: 'prospection-collect', libelle: 'Collecte de test', description: 'Test.', duree_max_minutes: 180, cout_estime: null, erreur: null, runs: [],
+  parametres: { department: { type: 'departement' as const, libelle: 'Département', defaut: null }, limit: { type: 'entier' as const, libelle: 'Limite', defaut: '0' } },
+};
+
+const afficher = () =>
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CollectesGithub />
+    </QueryClientProvider>,
+  );
+
+describe('Collectes GitHub', () => {
+  beforeEach(() => {
+    get.mockClear();
+    post.mockClear();
+    etat.roles = ['owner'];
+    etat.reponse = { disponible: true, motif: null, explication: null, data: [fiche] };
+  });
+
+  it('non-propriétaire : rien n’est affiché ni demandé', async () => {
+    etat.roles = ['admin'];
+    afficher();
+    await waitFor(() => expect(get).toHaveBeenCalledWith('/auth/me'));
+    expect(screen.queryByTestId('collectes-github')).toBeNull();
+    expect(get).not.toHaveBeenCalledWith('/collecte/github');
+  });
+
+  it('jeton absent : bouton gris et explication, sans alerte d’erreur', async () => {
+    etat.reponse = { disponible: false, motif: 'jeton_absent', explication: 'Aucun jeton sur le serveur.', data: [fiche] };
+    afficher();
+    expect(await screen.findByText('Aucun jeton sur le serveur.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Lancer' })).toBeDisabled();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('run en cours : bouton gris', async () => {
+    etat.reponse.data = [{ ...fiche, runs: [{ statut: 'in_progress', conclusion: null, cree_le: null, branche: 'main' }] }];
+    afficher();
+    expect(await screen.findByRole('button', { name: 'Lancer' })).toBeDisabled();
+  });
+
+  it('rien ne part avant la confirmation ; les champs vides ne sont pas envoyés', async () => {
+    afficher();
+    fireEvent.click(await screen.findByRole('button', { name: 'Lancer' }));
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Confirmer le lancement' }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/collecte/github/prospection-collect/lancer', { parametres: { limit: '0' } }));
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+});

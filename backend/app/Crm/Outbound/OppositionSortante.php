@@ -21,7 +21,10 @@ use Throwable;
  *    `gdpr_erasure_bisystem`, `gdpr_erasure_demande_site`), source inconnue ou ancienne : rien ne part ;
  *  - rejeu = une seule ligne : si un événement `consent_optout` existe déjà (en attente, à reprendre ou
  *    envoyé) pour (empreinte, portée), rien de plus n'est écrit ;
- *  - le payload reste LOCAL et n'a jamais d'adresse : motif et canal seulement.
+ *  - le payload reste LOCAL et n'a jamais d'adresse : motif et canal seulement, plus `subject_ref` pour le réseau ;
+ *  - portée `reseau` (V2-26) : un événement par apporteur connu de l'adresse ({@see ApporteursConnus}), et le changement
+ *    d'abonnement `newsletter_reseau` avec lui (V2-30). Référence inconnue : l'opposition est mise en file quand même,
+ *    l'émission attend la référence ({@see self::completerReseau()}). Une opposition GÉNÉRALE vaut aussi pour le réseau.
  *
  * Ne pas appeler depuis le code d'ingestion venu du site (`app/Crm/Ingest/`, `SiteGdprService`) : une
  * garde de structure le vérifie.
@@ -54,7 +57,10 @@ final class OppositionSortante
         'rattrapage',
     ];
 
-    private const PORTEES = ['business', 'vivier'];
+    private const PORTEES = ['business', 'vivier', 'reseau'];
+
+    /** Oppositions à TOUTE communication, lettre du réseau comprise. Un lien de prospection ou une plainte n'en est pas une. */
+    public const SOURCES_GENERALES = ['gdpr_art21_console', 'gdpr_erasure', 'registre_manuel'];
 
     /** Une source est-elle née au CRM (liste blanche) ? */
     public static function sourceEstCrm(?string $source): bool
@@ -80,7 +86,7 @@ final class OppositionSortante
             throw new InvalidArgumentException('Empreinte invalide : 64 caractères hexadécimaux minuscules attendus.');
         }
         if (! in_array($portee, self::PORTEES, true)) {
-            throw new InvalidArgumentException('Portée hors business/vivier.');
+            throw new InvalidArgumentException('Portée hors business/vivier/reseau.');
         }
         if (! in_array($motif, self::MOTIFS, true)) {
             throw new InvalidArgumentException('Motif inconnu.');
@@ -94,15 +100,20 @@ final class OppositionSortante
                 ['crm_outbound|consent_optout|' . $portee . '|' . $empreinte],
             );
 
-            $source = DB::table('opt_out')
-                ->where('scope', $portee)
-                ->where('email_hash', $empreinte)
-                ->orderBy('created_at')
-                ->orderBy('id')
-                ->value('source');
+            $source = self::source($empreinte, $portee);
+            if ($source === null && $portee === 'reseau') {
+                $generale = self::source($empreinte, 'business');
+                $source = in_array($generale, self::SOURCES_GENERALES, true) ? $generale : null;
+            }
 
-            if (! self::sourceEstCrm(is_string($source) ? $source : null)) {
+            if (! self::sourceEstCrm($source)) {
                 return null; // anti-boucle : absente ou venue du site
+            }
+            if ($portee === 'reseau') {
+                return $this->emettreReseau($empreinte, $motif, $canal);
+            }
+            if ($portee === 'business' && in_array($source, self::SOURCES_GENERALES, true) && ApporteursConnus::references($empreinte) !== []) {
+                $this->signalerSansBloquer($empreinte, 'reseau', $motif, $canal); // un échec ici ne retient pas la portée business
             }
 
             $dejaSignale = DB::table('crm_outbound_events')
@@ -123,6 +134,49 @@ final class OppositionSortante
                 ['motif' => $motif, 'canal' => $canal],
             );
         });
+    }
+
+    /** Source de la première ligne `opt_out` : c'est elle qui dit qui a posé l'opposition. */
+    private static function source(string $empreinte, string $portee): ?string
+    {
+        $source = DB::table('opt_out')->where('scope', $portee)->where('email_hash', $empreinte)->orderBy('created_at')->orderBy('id')->value('source');
+
+        return is_string($source) ? $source : null;
+    }
+
+    /** Un événement par apporteur de cette adresse, sauf ceux déjà signalés. @return ?string le premier `event_id` créé */
+    private function emettreReseau(string $empreinte, string $motif, string $canal): ?string
+    {
+        $premier = null;
+        foreach (ApporteursConnus::references($empreinte) ?: [null] as $ref) {
+            $deja = DB::table('crm_outbound_events')->where('event_type', 'consent_optout')->where('email_hash', $empreinte)->where('scope', 'reseau')
+                ->whereIn('status', ['pending', 'failed', 'sent'])
+                ->when($ref !== null, fn ($q) => $q->whereRaw("payload ->> 'subject_ref' = ?", [$ref]))->exists();
+            if ($deja) {
+                continue;
+            }
+            $id = (new ConsentOutboundRecorder)->record('consent_optout', $empreinte, 'reseau', null, ['motif' => $motif, 'canal' => $canal] + ($ref === null ? [] : ['subject_ref' => $ref]));
+            $premier ??= $id;
+            if ($ref !== null) {
+                (new ReseauApporteurOutbound(new ConsentOutboundRecorder))->abonnementLettreChange((string) ReseauApporteurOutbound::uuidDe($ref), false);
+            }
+        }
+
+        return $premier;
+    }
+
+    /**
+     * Référence d'une opposition réseau mise en file avant que l'apporteur ne soit connu : cherchée de nouveau à l'émission, écrite
+     * sur la ligne en attente. null : toujours inconnue, l'événement reste dû.
+     */
+    public function completerReseau(string $eventId, string $empreinte): ?string
+    {
+        if (ApporteursConnus::references($empreinte) !== []) {
+            DB::transaction(fn (): ?string => $this->emettreReseau($empreinte, 'rattrapage', 'rattrapage'));
+        }
+        $ref = DB::table('crm_outbound_events')->where('event_id', $eventId)->selectRaw("payload ->> 'subject_ref' AS ref")->value('ref');
+
+        return is_string($ref) ? $ref : null;
     }
 
     /** Idem {@see self::signaler()} à partir de l'adresse (l'empreinte est calculée ici, l'adresse n'est pas gardée). */

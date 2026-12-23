@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Outbound\ApporteursConnus;
 use App\Crm\Outbound\ConsentOutboundRecorder;
 use App\Crm\Outbound\OppositionSortante;
 use App\Support\WorkspaceContext;
@@ -23,6 +24,9 @@ use Throwable;
  * QUE si l'on PROUVE qu'une demande RGPD d'erasure/opposition de même empreinte existe et qu'AUCUNE demande de
  * même empreinte n'a `metadata.origin = site-sync-gdpr`. Sinon (preuve impossible, demande introuvable ou
  * invisible) elle est exclue et comptée à part (`exclues_origine_douteuse`).
+ *
+ * Portée `reseau` (V2-26) : ses propres lignes, plus les oppositions GÉNÉRALES (`business`) d'un apporteur connu qui n'a pas de
+ * ligne `reseau`. S'il en a une, c'est elle qui fait foi (venue du site : rien ne part).
  *
  * Aucune suppression, aucune modification d'une ligne existante : on ne fait qu'ajouter des lignes d'outbox.
  * Rien ne sort tant que `CRM_OUTBOUND_ENABLED` est faux.
@@ -109,8 +113,13 @@ class CrmOutboundRattraper extends Command
         $demandes = null; // chargé une seule fois, et seulement si une source ambiguë est rencontrée
 
         // Une ligne par (portée, empreinte) : la plus ancienne, dont la source dit qui a posé l'opposition.
-        $lignes = DB::table(DB::raw('(select distinct on (scope, email_hash) scope, email_hash, source, created_at from opt_out '
-            . "where email_hash is not null and scope in ('business', 'vivier') order by scope, email_hash, created_at, id) o"))
+        $premieres = 'select distinct on (scope, email_hash) scope, email_hash, source, created_at from opt_out '
+            . "where email_hash is not null and scope in ('business', 'vivier', 'reseau') order by scope, email_hash, created_at, id";
+        $generales = "'" . implode("', '", OppositionSortante::SOURCES_GENERALES) . "'";
+        $lignes = DB::table(DB::raw("(with p as ({$premieres}) select * from p union all
+                select 'reseau', g.email_hash, g.source, g.created_at from p g where g.scope = 'business' and g.source in ({$generales}) and g.email_hash = any(?::text[])
+                    and not exists (select 1 from p r where r.scope = 'reseau' and r.email_hash = g.email_hash)) o"))
+            ->addBinding('{' . implode(',', ApporteursConnus::empreintes()) . '}', 'from')
             ->where('created_at', '>=', $depuis)
             ->orderBy('created_at')
             ->orderBy('email_hash')

@@ -159,6 +159,8 @@ final class ConsentOutboundRecorder
                 ->where('email_hash', $emailHash)
                 ->where('scope', $scope)
                 ->whereIn('status', ['pending', 'failed'])
+                // Portée réseau : deux apporteurs peuvent partager une adresse, chacun garde son événement.
+                ->when(isset($payload['subject_ref']), fn ($q) => $q->whereRaw("COALESCE(payload ->> 'subject_ref', ?) = ?", [$payload['subject_ref'], $payload['subject_ref']]))
                 ->lockForUpdate()
                 ->first(['event_id', 'payload']);
 

@@ -6,6 +6,7 @@ use App\Crm\Console\ConsoleAccess;
 use App\Crm\Fiche\CanauxContact;
 use App\Crm\Fiche\EnvoisContact;
 use App\Crm\Fiche\EtatProspection;
+use App\Crm\Ingest\DementiPresentation;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Rgpd\MiseAEcart;
 use App\Support\MasquageCoordonnees;
@@ -138,9 +139,10 @@ class PersonTimelineController extends ConsoleController
             $efface = false;
             $ecart = null;
             $lignes = DB::select(
-                "SELECT metadata ->> 'mis_a_l_ecart_le' AS le, metadata ->> 'motif' AS motif FROM contacts
-                 WHERE workspace_id = ? AND person_key = ? AND metadata ?? 'mis_a_l_ecart_le' ORDER BY id DESC",
-                [$workspaceId, $personKey],
+                "SELECT COALESCE(metadata ->> 'mis_a_l_ecart_le', metadata ->> 'presentation_dementie_le') AS le,
+                        CASE WHEN metadata ?? 'mis_a_l_ecart_le' THEN metadata ->> 'motif' ELSE ? END AS motif FROM contacts
+                 WHERE workspace_id = ? AND person_key = ? AND (metadata ?? 'mis_a_l_ecart_le' OR metadata ?? 'presentation_dementie_le') ORDER BY id DESC",
+                [DementiPresentation::MOTIF, $workspaceId, $personKey],
             );
             foreach ($lignes as $l) {
                 if ($l->motif === MiseAEcart::MOTIF_EFFACEMENT) {

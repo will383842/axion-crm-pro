@@ -60,6 +60,7 @@ final class ConfigurationCanalPartners
         'reseau-apporteur-indicateurs',
         'reseau-apporteur-declaration',
         'reseau-complement-entreprise',
+        'reseau-apporteur-dementi',
     ];
 
     /** Deux valeurs au plus : l'ancienne et la nouvelle pendant une rotation. */

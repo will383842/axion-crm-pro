@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Crm\Outbound\ConsentOutboundRecorder;
+use App\Crm\Outbound\OppositionSortante;
 use App\Crm\Outbound\ReseauApporteurOutbound;
 use Illuminate\Console\Command;
 use Illuminate\Http\Client\ConnectionException;
@@ -223,6 +224,18 @@ class CrmFlushOutbound extends Command
             return $this->reporter($row, 'destination absente : ' . $variable . ' est vide');
         }
 
+        // V2-26 : le site retrouve l'apporteur par `subject_ref`. Sans elle, l'opposition n'est ni envoyée ni perdue : elle attend.
+        $sujet = [];
+        if ((string) $row->event_type === 'consent_optout' && (string) $row->scope === 'reseau') {
+            $ref = (json_decode((string) $row->payload, true)['subject_ref'] ?? null) ?? (new OppositionSortante)->completerReseau((string) $row->event_id, (string) $row->email_hash);
+            if (! is_string($ref)) {
+                Log::error('crm.outbound.apporteur_introuvable', ['event_id' => (string) $row->event_id]);
+
+                return $this->reporter($row, 'subject_ref inconnue : aucun apporteur relié à cette empreinte');
+            }
+            $sujet = ['subject_ref' => $ref];
+        }
+
         // 🔴 B14-008 : `schema_version` en tête, comme à l'entrée. Le contrat
         // était versionné dans un seul sens ; l'ajout mesuré du 2026-08-22 est
         // sans risque pour le récepteur actuel, dont le parseur
@@ -239,7 +252,7 @@ class CrmFlushOutbound extends Command
             'scope' => (string) $row->scope,
             'origin' => (string) $row->origin,
             'occurred_at' => Carbon::parse((string) $row->created_at)->toIso8601String(),
-        ], JSON_THROW_ON_ERROR);
+        ] + $sujet, JSON_THROW_ON_ERROR);
 
         $timestamp = (string) time();
 

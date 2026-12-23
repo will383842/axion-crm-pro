@@ -3,6 +3,7 @@
 namespace App\Crm\Presse;
 
 use App\Crm\Campagnes\Segments;
+use App\Crm\Contacts\MetadonneesContact;
 use App\Crm\Relations\PromotionRelation;
 use App\Crm\Taxonomy;
 use App\Models\Company;
@@ -351,7 +352,7 @@ final class QualificationPresse
     public static function completerContact(int $contactId, ?string $externalRef, array $metadata): void
     {
         $contact = DB::table('contacts')->where('id', $contactId)->whereNull('deleted_at')
-            ->first(['id', 'workspace_id', 'external_ref', 'metadata']);
+            ->first(['id', 'workspace_id', 'external_ref']);
         if ($contact === null) {
             return;
         }
@@ -365,20 +366,9 @@ final class QualificationPresse
             $maj['external_ref'] = $externalRef;
         }
 
-        $meta = json_decode(is_string($contact->metadata) ? $contact->metadata : '{}', true);
-        $meta = is_array($meta) ? $meta : [];
-        $nouveau = $meta;
-        foreach ($metadata as $cle => $valeur) {
-            if ($valeur !== null && $valeur !== '' && ! array_key_exists($cle, $nouveau)) {
-                $nouveau[$cle] = $valeur;
-            }
-        }
-        if ($nouveau !== $meta) {
-            $maj['metadata'] = json_encode($nouveau, JSON_THROW_ON_ERROR);
-        }
-
         if ($maj !== []) {
             DB::table('contacts')->where('id', $contactId)->update($maj);
         }
+        MetadonneesContact::completer($contactId, array_filter($metadata, static fn (mixed $valeur): bool => $valeur !== null && $valeur !== ''));
     }
 }

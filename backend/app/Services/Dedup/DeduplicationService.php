@@ -2,6 +2,7 @@
 
 namespace App\Services\Dedup;
 
+use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Telephone\NumerosDuChamp;
 use App\Models\Company;
 use App\Models\Contact;
@@ -382,6 +383,7 @@ class DeduplicationService
                 ]);
             }
         }
+        EcartTelephone::marquerPorteurs($telephones);
     }
 
     /**

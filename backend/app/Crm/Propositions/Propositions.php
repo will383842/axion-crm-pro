@@ -3,6 +3,7 @@
 namespace App\Crm\Propositions;
 
 use App\Crm\FichesProtegees;
+use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Taxonomy;
 use App\Http\Controllers\Api\Crm\ATraiterController;
@@ -491,6 +492,7 @@ final class Propositions
                     'field_origins' => json_encode($origines, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
                     'updated_at' => now(),
                 ]);
+                self::suivreRefus($workspaceId, $entite, $fiche, [$champ => $valeur]);
 
                 return self::REMPLI;
             }
@@ -657,6 +659,7 @@ final class Propositions
                     $maj['website_method'] = (string) $p->origine;
                 }
                 DB::table($table)->where('id', (int) $p->entite_id)->update($maj);
+                self::suivreRefus($workspaceId, $entite, $fiche, $maj);
             }
 
             DB::table('propositions_champs')->where('id', $propositionId)->update([
@@ -745,5 +748,17 @@ final class Propositions
     private static function comparable(string $champ, string $valeur): string
     {
         return $champ === 'phone' ? (ListeSuppression::variantesTelephone($valeur)[0] ?? $valeur) : $valeur;
+    }
+
+    /**
+     * V4-15 — un numéro posé par un tiers sur la fiche d'une personne qui refuse les appels entre au registre.
+     *
+     * @param  array<string, mixed>  $maj
+     */
+    private static function suivreRefus(string $workspaceId, string $entite, stdClass $fiche, array $maj): void
+    {
+        if ($entite === self::PERSONNE) {
+            EcartTelephone::suivreCorrection($workspaceId, (int) $fiche->id, $fiche, $maj, 'proposition');
+        }
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Crm\Rgpd;
 
 use App\Crm\Ingest\PersonnesIngestService;
+use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Taxonomy;
 use App\Services\Audit\AuditHashChain;
 use App\Support\WorkspaceContext;
@@ -276,9 +277,11 @@ final class SiteGdprService
                 // seulement, et personnels dans CHAQUE espace où on les trouve
                 // (`opt_out.phone` est global : un standard ailleurs n'est pas
                 // opposé).
-                foreach (EffacementCoordonneesFiches::opposablesPartout($email, $res['personnels'], $clesNom, $businessId) as $telephone) {
+                $opposables = EffacementCoordonneesFiches::opposablesPartout($email, $res['personnels'], $clesNom, $businessId);
+                foreach ($opposables as $telephone) {
                     $this->optOutTelephone($telephone, 'business');
                 }
+                EcartTelephone::marquerPorteurs($opposables);
 
                 // Un rejeu de la même demande ne re-signale pas.
                 if ($res['nouvelle']) {

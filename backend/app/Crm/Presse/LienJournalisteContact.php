@@ -2,6 +2,8 @@
 
 namespace App\Crm\Presse;
 
+use App\Crm\Contacts\MetadonneesContact;
+use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Telephone\NumerosDuChamp;
 use App\Support\ListeSuppression;
 use Illuminate\Support\Facades\DB;
@@ -49,7 +51,7 @@ final class LienJournalisteContact
             return [];
         }
         $contact = $j->contact_id === null ? null
-            : DB::table('contacts')->where('id', $j->contact_id)->whereNull('deleted_at')->first(['id', 'email', 'phone', 'metadata']);
+            : DB::table('contacts')->where('id', $j->contact_id)->whereNull('deleted_at')->first(['id', 'email', 'phone']);
 
         foreach ([$j->email, $contact?->email] as $email) {
             if (is_string($email) && trim($email) !== '') {
@@ -57,19 +59,17 @@ final class LienJournalisteContact
                 $empreintes[] = ListeSuppression::empreinte($email);
             }
         }
+        $numeros = [];
         foreach ([$j->phone, $contact?->phone] as $telephone) {
             if (is_string($telephone) && trim($telephone) !== '') {
-                array_map(self::opposerTelephone(...), NumerosDuChamp::separes($telephone)); // chaque numéro, avant que ses espaces soient ôtés
+                array_push($numeros, ...NumerosDuChamp::separes($telephone)); // chaque numéro, avant que ses espaces soient ôtés
             }
         }
+        array_map(self::opposerTelephone(...), $numeros);
+        EcartTelephone::marquerPorteurs($numeros);
 
         if ($contact !== null) {
-            $meta = json_decode(is_string($contact->metadata) ? $contact->metadata : '{}', true);
-            $meta = is_array($meta) ? $meta : [];
-            if (! array_key_exists('opposition_presse_le', $meta)) {
-                $meta['opposition_presse_le'] = now()->toDateString();
-                DB::table('contacts')->where('id', $contact->id)->update(['metadata' => json_encode($meta, JSON_THROW_ON_ERROR)]);
-            }
+            MetadonneesContact::completer((int) $contact->id, ['opposition_presse_le' => now()->toDateString()]);
         }
 
         return array_values(array_unique($empreintes));

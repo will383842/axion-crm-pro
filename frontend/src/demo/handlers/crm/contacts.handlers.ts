@@ -476,6 +476,7 @@ export const handlers: HttpHandler[] = [
         joignabilite: 'email_valide',
         email_score: 90,
         phone: null,
+        etat_telephone: 'ouvert',
         linkedin_url: null,
         discovery_source: f.provenance,
         company_id: f.company_id,

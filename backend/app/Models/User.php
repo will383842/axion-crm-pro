@@ -11,6 +11,8 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
+use Laravel\Sanctum\PersonalAccessToken;
+use Laravel\Sanctum\TransientToken;
 use Spatie\Permission\Traits\HasRoles;
 
 /**
@@ -40,7 +42,15 @@ use Spatie\Permission\Traits\HasRoles;
  */
 class User extends Authenticatable
 {
-    use HasApiTokens, HasFactory, HasRoles, Notifiable;
+    /**
+     * Sanctum pose un TransientToken pour une session, un PersonalAccessToken pour un jeton :
+     * le type par défaut du trait (jeton seul) serait faux.
+     *
+     * @use HasApiTokens<PersonalAccessToken|TransientToken>
+     */
+    use HasApiTokens;
+
+    use HasFactory, HasRoles, Notifiable;
 
     /**
      * 🔴 B10-016 — c'est ici que l'ecart coutait le plus cher.

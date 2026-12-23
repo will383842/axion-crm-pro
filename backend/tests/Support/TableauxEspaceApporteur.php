@@ -393,3 +393,75 @@ function v403tMarques(): array
         'transmission d’un apporteur effacée' => fn (int $id, bool $oui) => v403tTransmission($id, $oui ? 'effacee' : 'annulee'),
     ];
 }
+
+/*
+ * Noms à particule — le tableau croise DEUX moitiés indépendantes, qui se rejoignent sur le nom collé (« legall ») :
+ *  - la SOCIÉTÉ : chaque écriture × seule, suivie, précédée ou entourée d'un autre mot → le nom collé est cherché ;
+ *  - la BASE : chaque écriture × seule, suivie ou précédée d'un autre nom × chaque table → le nom collé est trouvé.
+ * Toute paire (écriture de la société, écriture de la base) est donc couverte. Un nom nouveau s'ajoute en une ligne.
+ */
+
+/** @return array<string, array{list<string>, string}> nom collé => [particules, reste] ; une particule finie par « ' » s'élide ; reste accentué */
+function v403tNomsAParticule(): array
+{
+    return [
+        'legall' => [['le'], 'gâll'], 'delattre' => [['de'], 'lâttre'], 'dupre' => [['du'], 'pré'], 'bensaid' => [['ben'], 'saïd'], 'saintmartin' => [['saint'], 'martín'],
+        'macgregor' => [['mac'], 'grégor'], 'aitsaid' => [['ait'], 'saïd'], 'ledu' => [['le'], 'dû'], 'desaint' => [['de'], 'saînt'],
+        'delatour' => [['de', 'la'], 'toûr'], 'vandermeer' => [['van', 'der'], 'méer'], 'vandenberg' => [['van', 'den'], 'bérg'],
+        'dangelo' => [["d'"], 'angélo'], 'lhermite' => [["l'"], 'hérmite'], 'mbarek' => [["m'"], 'bárek'], 'ndiaye' => [["n'"], 'diàye'], 'obrien' => [["o'"], 'brién'],
+        'delisle' => [['de', "l'"], 'îsle'], 'dellorto' => [["dell'"], 'ortò'],
+    ];
+}
+
+/** @return array<string, string> écriture => nom, en minuscules et sans accent, sauf les écritures « accent » */
+function v403tEcrituresDuNom(string $colle): array
+{
+    [$particules, $accentue] = v403tNomsAParticule()[$colle];
+    $reste = Str::ascii($accentue);
+    $assembler = static fn (string $separateur, string $fin): string => implode('', array_map(static fn (string $p): string => rtrim($p, "'") . $separateur, $particules)) . $fin;
+    $ecritures = ['collé' => $colle, 'espace' => $assembler(' ', $reste), 'tiret' => $assembler('-', $reste), 'accent, collé' => $assembler('', $accentue), 'accent, espace' => $assembler(' ', $accentue)];
+    if (str_ends_with(implode('', $particules), "'")) {
+        foreach (['apostrophe' => "'", 'apostrophe courbe' => '’', 'apostrophe et espace' => "' ", 'apostrophe courbe et espace' => '’ '] as $nom => $signe) {
+            $debut = implode('', array_map(static fn (string $p): string => str_ends_with($p, "'") ? rtrim($p, "'") . $signe : $p . ' ', $particules));
+            $ecritures += [$nom => $debut . $reste, "accent, {$nom}" => $debut . $accentue];
+        }
+    }
+    if (count($particules) === 2) {
+        [$p, $q] = [$particules[0], rtrim($particules[1], "'")];
+        $ecritures += ['particules collées' => "{$p}{$q} {$reste}", 'seconde particule collée' => "{$p} {$q}{$reste}", 'espace puis tiret' => "{$p} {$q}-{$reste}", 'tiret puis espace' => "{$p}-{$q} {$reste}"];
+    }
+
+    return $ecritures;
+}
+
+/** @return array<string, string> place => dénomination, « # » pour le nom */
+function v403tPlacesDansLaSociete(): array
+{
+    return ['seul' => '# SAS', 'suivi' => '# BTP SAS', 'précédé' => 'GARAGE #', 'entouré' => 'SARL GARAGE # & FILS', 'suivi d’un tiret' => '#-FICTIVON SAS'];
+}
+
+/** @return array<string, Closure(int, string): mixed> où quelqu'un est rangé => geste(autre fiche, nom) */
+function v403tRangements(): array
+{
+    return [
+        'contact, nom' => fn (int $id, string $n) => v403tContact($id, ['first_name' => 'Camille', 'last_name' => $n]),
+        'contact, prénom' => fn (int $id, string $n) => v403tContact($id, ['first_name' => $n]),
+        'contact, à la corbeille' => fn (int $id, string $n) => v403tContact($id, ['last_name' => $n, 'deleted_at' => now()]),
+        'personne' => fn (int $id, string $n) => DB::table('personnes')->insert(v403tPersonne($id) + ['first_name' => 'Camille', 'last_name' => $n]),
+        'journaliste' => fn (int $id, string $n) => v403tJournaliste(['last_name' => $n]),
+        'professionnel de santé' => fn (int $id, string $n) => DB::table('health_practitioners')->insert(['workspace_id' => test()->ws, 'nom' => $n, 'prenom' => 'Camille']),
+        'commercial collecté' => fn (int $id, string $n) => v403tCommercial(['nom' => "Camille {$n}"], null),
+    ];
+}
+
+/**
+ * Limites ÉCRITES de la recherche dans `contacts` (index sans accent, corbeille hors de la recherche par morceau) : un nom composé
+ * accentué ou à la corbeille, et les écritures rares quand elles sont en plus accentuées ou à la corbeille.
+ */
+function v403tHorsDePortee(string $rangement, string $ecriture, string $place): bool
+{
+    $rare = str_contains($ecriture, 'et espace') || in_array($ecriture, ['particules collées', 'espace puis tiret', 'tiret puis espace'], true);
+    $exacte = str_starts_with($ecriture, 'accent') || $rangement === 'contact, à la corbeille';
+
+    return str_starts_with($rangement, 'contact') && $exacte && ($place !== 'seul' || $rare);
+}

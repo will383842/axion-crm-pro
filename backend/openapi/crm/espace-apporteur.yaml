@@ -37,6 +37,10 @@ paths:
     post:
       operationId: rechercherEntreprisesEspaceApporteur
       summary: Recherche filtrée, triée par proximité ou par nom ; aucune donnée de personne
+      description: |
+        Une page de réseau social ou de messagerie vaut `site_web: null`, sauf si l'adresse dit être celle d'une organisation
+        (`linkedin.com/company/…`). `avec_site_web: true` retient les entreprises dont un site est connu : il peut donc rendre
+        `site_web: null`, quand ce site n'est pas rendu.
       parameters:
         - { name: X-Espace-Timestamp, in: header, required: true, schema: { type: integer } }
         - { name: X-Espace-Kid, in: header, required: true, schema: { type: string } }
@@ -75,6 +79,7 @@ paths:
     post:
       operationId: lireEntrepriseEspaceApporteur
       summary: Une entreprise par son SIRET (dans le corps, jamais dans l'URL)
+      description: "Une page de réseau social ou de messagerie vaut `site_web: null`, comme en recherche."
       parameters:
         - { name: X-Espace-Timestamp, in: header, required: true, schema: { type: integer } }
         - { name: X-Espace-Kid, in: header, required: true, schema: { type: string } }

@@ -22,6 +22,9 @@ final class PersonnesDeLaFiche
 {
     public const LIGNES_MAX = 300;
 
+    /** `nature` d'une ligne de média : ses coordonnées comptent, mais ce n'est pas une personne. */
+    public const MEDIA = 'media';
+
     private const COLONNES = ['prenom', 'nom', 'email', 'email_hash', 'phone', 'linkedin', 'site', 'libre', 'origine', 'nature', 'role', 'opposee'];
 
     private const INSCRIPTION_OPPOSEE = "i.motif_arret IN ('stop', 'opposition', 'garde:opposition')"
@@ -80,7 +83,7 @@ final class PersonnesDeLaFiche
         $praticien = ['prenom' => 'h.prenom', 'nom' => 'h.nom', 'email' => 'h.email', 'phone' => 'h.phone'];
         $journaliste = ['prenom' => 'j.first_name', 'nom' => 'j.last_name', 'email' => 'j.email', 'phone' => 'j.phone', 'linkedin' => self::profil('j.linkedin_slug'),
             'libre' => 'jsonb_build_array(j.socials, ' . self::lien('j.source_url') . ')', 'opposee' => 'j.opt_out'];
-        $media = ['email' => 'm.email', 'phone' => 'm.phone', 'site' => 'm.website', 'libre' => 'jsonb_build_array(m.socials)'];
+        $media = ['nature' => "'" . self::MEDIA . "'", 'email' => 'm.email', 'phone' => 'm.phone', 'site' => 'm.website', 'libre' => 'jsonb_build_array(m.socials)'];
         $ailleurs = 'c.workspace_id = f.ws AND c.company_id IS DISTINCT FROM f.fiche';
         // `media.siren` n'a pas d'index : jointure, et non une lecture par fiche.
         $parSiren = 'media m ON m.siren = f.siren::bpchar AND m.workspace_id = f.ws AND m.company_id IS DISTINCT FROM f.fiche';

@@ -128,7 +128,7 @@
             },
             "avec_site_web": {
               "type": "boolean",
-              "description": "true : avec un site connu ; false : sans site connu ; absent : indifférent."
+              "description": "true : avec un site connu ; false : sans site connu ; absent : indifférent. true peut rendre une entreprise dont `site_web` est null : son site est connu mais n'est pas rendu (page de réseau social, nom d'une personne)."
             },
             "texte": {
               "type": "string",
@@ -248,7 +248,7 @@
             "string",
             "null"
           ],
-          "description": "Adresse http(s) ou sans protocole, sans paramètre. null si le site est inconnu, deviné et jamais vérifié, ou s'il contient le nom d'une personne connue de la fiche."
+          "description": "Adresse http(s) ou sans protocole, sans paramètre. null si le site est inconnu, deviné et jamais vérifié, s'il contient le nom d'une personne connue de la fiche, ou s'il s'agit d'une page de réseau social ou de messagerie (sauf si l'adresse dit être la page d'une organisation, comme linkedin.com/company/…)."
         }
       }
     },
@@ -406,7 +406,7 @@
             "string",
             "null"
           ],
-          "description": "Adresse http(s) ou sans protocole, sans paramètre. null si le site est inconnu, deviné et jamais vérifié, ou s'il contient le nom d'une personne connue de la fiche."
+          "description": "Adresse http(s) ou sans protocole, sans paramètre. null si le site est inconnu, deviné et jamais vérifié, s'il contient le nom d'une personne connue de la fiche, ou s'il s'agit d'une page de réseau social ou de messagerie (sauf si l'adresse dit être la page d'une organisation, comme linkedin.com/company/…)."
         },
         "adresse_commune": {
           "type": [

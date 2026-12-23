@@ -74,6 +74,9 @@ final class Annuaire
     private const SITE_FIABLE = "website <> '' AND (COALESCE(website_method, '') NOT LIKE 'guess%'"
         . " OR COALESCE(metadata -> 'site_entreprise' ->> 'statut', '') IN ('verifie', 'trouve-verifie'))";
 
+    private const RESEAUX = 'linkedin\.com|lnkd\.in|viadeo\.com|xing\.com|facebook\.com|fb\.com|fb\.me|instagram\.com|twitter\.com|x\.com|threads\.net|tiktok\.com|youtube\.com|pinterest\.(com|fr)|about\.me|linktr\.ee|medium\.com|github\.com'
+        . '|wa\.me|wa\.link|whatsapp\.com|t\.me|telegram\.(me|org|dog)|bsky\.(app|social)|snapchat\.com|m\.me|messenger\.com|signal\.(me|group)|threads\.com|vk\.com';
+
     private const COMMUNE = '(CASE WHEN commune_code IS NULL THEN insee ELSE commune_code END)';
 
     private const COLONNES = ['id', 'siren', 'siret', 'denomination', 'legal_form', 'enseigne', 'naf', 'naf_rev2', 'sector_main', 'effectif_range',
@@ -287,14 +290,26 @@ final class Annuaire
 
     /**
      * Le site, sauf deviné et jamais vérifié ; jamais une valeur qui porte une adresse e-mail ou un identifiant, ni un autre
-     * protocole que http(s) : l'appelant en fait un lien. Paramètres et ancre retirés.
+     * protocole que http(s) : l'appelant en fait un lien. Paramètres et ancre retirés. Une adresse de réseau social n'est rendue
+     * que si elle dit être la page d'une organisation : « facebook.com/camille.x » peut être un profil personnel, le doute vaut null.
      */
     private static function site(stdClass $f): ?string
     {
         $site = self::texte(preg_replace('/[?#].*$/su', '', (string) $f->website));
 
         return $site === null || str_contains($site, '@') || preg_match('~^(?!https?://)[a-z][a-z0-9+.-]*://|[\p{Cc}<>"\\\\]~iu', $site) !== 0
-            || SiteFiable::estNonVerifie($f->website_method, $f->metadata) ? null : $site;
+            || self::profilPersonnel($site) || SiteFiable::estNonVerifie($f->website_method, $f->metadata) ? null : $site;
+    }
+
+    private static function profilPersonnel(string $site): bool
+    {
+        $adresse = mb_strtolower(rawurldecode((string) preg_replace('~^(https?:)?//~i', '', $site)));
+        [$hote, $chemin] = [...preg_split('~[/\\\\]+~', $adresse, 2) ?: [], ''];
+        if (preg_match('~(^|\.)(' . self::RESEAUX . ')$~', rtrim((string) preg_replace('/:\d*$/', '', $hote), '.')) !== 1) {
+            return false;
+        }
+
+        return str_contains($chemin, '..') || preg_match('~^(company|school|showcase|pages)/+[^/]~', $chemin) !== 1;
     }
 
     /** Aucune colonne : la date de l'unité légale est gardée dans `metadata` par l'import INSEE (1900-01-01 = inconnue). */

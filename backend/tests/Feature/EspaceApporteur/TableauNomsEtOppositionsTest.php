@@ -85,6 +85,11 @@ test('V4-03 — boîte au nom de la société : ce n’est pas une personne ; au
     'SASU : un seul associé, comme l’EURL' => ['fictivon@fictivon.example', 'FICTIVON SASU', '5720', true],
     'SASU sans le dire dans son nom' => ['fictivon@fictivon.example', 'FICTIVON', '5720', true],
     'SASU dite par son nom seul' => ['fictivon@fictivon.example', 'SASU FICTIVON', '5710', true],
+    'SELAFA' => ['fictivon@fictivon.example', 'FICTIVON', '5585', true],
+    'SELAFA à directoire' => ['fictivon@fictivon.example', 'FICTIVON', '5685', true],
+    'SELCA' => ['fictivon@fictivon.example', 'FICTIVON', '5385', true],
+    'SELAFA dite par son nom seul' => ['fictivon@fictivon.example', 'SELAFA FICTIVON', '5710', true],
+    'SELCA dite par son nom seul' => ['fictivon@fictivon.example', 'FICTIVON SELCA', '5710', true],
     'un contact connu porte ce nom' => ['fictivon@fictivon.example', 'FICTIVON SAS', '5710', true, 'Fictivon'],
     'prénom.nom' => ['camille.fictivon@camillefictivon.example', 'CAMILLE FICTIVON SAS', '5710', true],
 ]);
@@ -138,6 +143,231 @@ test('V4-03 — SAS et SARL, témoins : rien de connu dans l’espace, la socié
     }],
 ]);
 
+/** « LEGALL SAS » et sa boîte, puis quelqu'un sur une AUTRE fiche ; rend la dénomination avant et après. */
+function v403tNomAilleurs(string $mot, Closure $connaitre): array
+{
+    v403tMentions(v403tFiche(['denomination' => strtoupper($mot) . ' SAS']), $mot, [], "{$mot}.example");
+    $avant = v403tLire()['denomination'];
+    $connaitre(v403tAutreFiche());
+
+    return [$avant, v403tLire()['denomination']];
+}
+
+test('V4-03 — nom connu dans l’espace sous une autre écriture : particule, apostrophe, accent, ligature → masquée', function (string $mot, string $nom) {
+    expect(v403tNomAilleurs($mot, fn (int $id) => v403tContact($id, ['last_name' => $nom])))->toBe([strtoupper($mot) . ' SAS', NomsDePersonnes::LIBELLE]);
+})->with([
+    ['legall', 'LE GALL'], ['legall', 'Le Gall'], ['legall', 'le Gall'], ['legall', 'Le-Gall'], ['legall', 'Le Gâll'], ['legall', 'LE GÂLL'],
+    ['legall', 'Le Gall-Fictivon'], ['legall', 'Fictivon Le Gall'],
+    ['dangelo', "D'Angelo"], ['dangelo', "D'ANGELO"], ['dangelo', "d'Angelo"], ['dangelo', 'D’Angelo'], ['dangelo', 'D ANGELO'], ['dangelo', 'D-Angelo'], ['dangelo', "D'Angélo"],
+    ['lhermite', "L'Hermite"], ['ndiaye', "N'Diaye"], ['mbarek', "M'Barek"], ['obrien', "O'Brien"],
+    ['delattre', 'De Lattre'], ['delattre', 'DE LATTRE'], ['delattre', 'de LATTRE'], ['delattre', 'De Lâttre'],
+    ['laroche', 'La Roche'], ['dupre', 'Du Pré'], ['desmarais', 'Des Marais'], ['delrio', 'Del Río'], ['vanberg', 'Van Berg'], ['vonberg', 'von Berg'], ['bensaid', 'Ben Saïd'], ['elkhoury', 'El Khoury'],
+    ['delatour', 'De La Tour'], ['delatour', 'de La Tour'], ['delisle', "De L'Isle"], ['vandermeer', 'VAN DER MEER'], ['saintmartin', 'Saint-Martin'],
+    ['garcia', 'García'], ['garcia', 'GARCÍA'], ['lopez', 'López'], ['nunez', 'Núñez'], ['nunez', 'NÚÑEZ'], ['ibanez', 'Ibáñez'], ['simoes', 'Simões'], ['joao', 'João'], ['araujo', 'Araújo'], ['conceicao', 'Conceição'],
+    ['gonzalez', 'González'], ['angstrom', 'Ångstrom'], ['nicolo', 'Nicolò'], ['zanni', 'Zannì'], ['sorensen', 'Sørensen'],
+    ['lecoeur', 'Lecœur'], ['lecoeur', 'LECŒUR'], ['lecoeur', 'Le Cœur'], ['laetitia', 'Lætitia'],
+]);
+
+test('V4-03 — même chose en prénom, à la corbeille, et dans les quatre autres tables', function (string $mot, Closure $connaitre) {
+    expect(v403tNomAilleurs($mot, $connaitre))->toBe([strtoupper($mot) . ' SAS', NomsDePersonnes::LIBELLE]);
+})->with([
+    'prénom' => ['legall', fn (int $id) => v403tContact($id, ['first_name' => 'Le Gall'])],
+    'corbeille' => ['legall', fn (int $id) => v403tContact($id, ['last_name' => 'LE GALL', 'deleted_at' => now()])],
+    'personne' => ['legall', fn (int $id) => DB::table('personnes')->insert(v403tPersonne($id) + ['first_name' => 'Camille', 'last_name' => 'Le Gall'])],
+    'journaliste' => ['dangelo', fn () => DB::table('journalists')->insert(['workspace_id' => test()->ws, 'first_name' => 'Camille', 'last_name' => "D'Angelo"])],
+    'professionnel de santé' => ['delatour', fn () => DB::table('health_practitioners')->insert(['workspace_id' => test()->ws, 'nom' => 'DE LA TOUR'])],
+    'commercial collecté' => ['lecoeur', fn () => v403tCommercial(['nom' => 'Camille Le Cœur'], null)],
+]);
+
+test('V4-03 — autres écritures, témoins : un nom seulement voisin ne masque pas', function (string $mot, Closure $autre) {
+    expect(v403tNomAilleurs($mot, $autre))->toBe(array_fill(0, 2, strtoupper($mot) . ' SAS'));
+})->with([
+    'même particule, autre nom' => ['legall', fn (int $id) => v403tContact($id, ['last_name' => 'Le Gallo'])],
+    'sans la particule' => ['legall', fn (int $id) => v403tContact($id, ['last_name' => 'Gall'])],
+    'autre table, nom plus long' => ['legall', fn (int $id) => DB::table('personnes')->insert(v403tPersonne($id) + ['last_name' => 'Le Gallo'])],
+    'autre table, deux noms à la suite' => ['legall', fn () => DB::insert("INSERT INTO health_practitioners (workspace_id, nom) VALUES (?, 'Le'), (?, 'Gall')", [test()->ws, test()->ws])],
+]);
+
+test('V4-03 — tableau des particules, côté société : le nom collé est cherché, quelle que soit son écriture et sa place', function (string $colle) {
+    $manquants = [];
+    foreach (v403tEcrituresDuNom($colle) as $ecriture => $nom) {
+        foreach (v403tPlacesDansLaSociete() as $place => $modele) {
+            $denomination = str_replace('#', mb_strtoupper($nom), $modele);
+            $bloc = str_replace(' ', '', trim((string) preg_replace('/\b(sas|sarl)\b/', '', NomsDePersonnes::mots($denomination))));
+            $boite = (object) ['prenom' => null, 'nom' => $bloc, 'email' => "{$bloc}@{$bloc}.example", 'origine' => NomsDePersonnes::ORIGINE_FABRIQUEE, 'nature' => 'service'];
+            $mots = NomsDePersonnes::aVerifier([$boite], $denomination, '5710')['mots'];
+            if (! in_array($colle, $mots, true) || count($mots) > NomsConnusDansLEspace::MOTS_MAX) {
+                $manquants[] = "{$denomination} ({$ecriture}, {$place}) : " . implode(' ', $mots);
+            }
+        }
+    }
+    expect($manquants)->toBe([]);
+})->with(array_keys(v403tNomsAParticule()));
+
+test('V4-03 — tableau des particules, côté base : le nom collé est trouvé, quelle que soit son écriture, sa place et sa table', function (string $colle, string $rangement) {
+    $ws = $this->ws;
+    $autre = v403tAutreFiche();
+    $connu = static fn (): bool => isset(WorkspaceContext::run($ws, fn (): array => (new NomsConnusDansLEspace)->parmi($ws, [$colle => []]))[$colle]);
+    $manquants = $essais = [];
+    foreach (v403tEcrituresDuNom($colle) as $ecriture => $nom) {
+        foreach (['seul' => '#', 'suivi' => '#-Fictivon', 'précédé' => 'Fictivon #'] as $place => $modele) {
+            foreach (v403tHorsDePortee($rangement, $ecriture, $place) ? [] : array_unique([mb_convert_case($nom, MB_CASE_TITLE), mb_strtoupper($nom)]) as $graphie) {
+                $essais[] = $graphie;
+                DB::beginTransaction();
+                v403tRangements()[$rangement]($autre, str_replace('#', $graphie, $modele));
+                $connu() || $manquants[] = str_replace('#', $graphie, $modele) . " ({$ecriture}, {$place})";
+                DB::rollBack();
+            }
+        }
+    }
+    // Témoins : personne, puis des noms seulement voisins.
+    $voisins = $connu() ? ['personne'] : [];
+    foreach (["{$colle}o", "x{$colle}", mb_strtoupper(v403tEcrituresDuNom($colle)['espace']) . 'O'] as $voisin) {
+        DB::beginTransaction();
+        v403tRangements()[$rangement]($autre, $voisin);
+        $connu() && $voisins[] = $voisin;
+        DB::rollBack();
+    }
+    expect($manquants)->toBe([])->and(count($essais))->toBeGreaterThan(5)->and($voisins)->toBe([]);
+})->with(array_keys(v403tNomsAParticule()))->with(array_keys(v403tRangements()));
+
+test('V4-03 — tableau des particules, de bout en bout : société séparée ou collée, seule ou entourée ; visible avant, masquée après', function (string $colle, string $ecriture, string $place) {
+    $denomination = str_replace('#', mb_strtoupper(v403tEcrituresDuNom($colle)[$ecriture]), v403tPlacesDansLaSociete()[$place]);
+    $bloc = str_replace(' ', '', trim((string) preg_replace('/\b(sas|sarl)\b/', '', NomsDePersonnes::mots($denomination))));
+    v403tMentions(v403tFiche(['denomination' => $denomination]), $bloc, [], "{$bloc}.example");
+    // Un nom seulement voisin ne masque pas.
+    v403tContact(v403tAutreFiche(), ['last_name' => strtoupper($colle) . 'O']);
+    $avant = v403tLire()['denomination'];
+    v403tContact(v403tAutreFiche(), ['last_name' => strtoupper($colle)]);
+    expect([$avant, v403tLire()['denomination']])->toBe([$denomination, NomsDePersonnes::LIBELLE]);
+})->with(['legall', 'bensaid', 'dupre', 'ledu', 'vandermeer', 'dangelo', 'obrien'])->with(['collé', 'espace', 'tiret'])->with(['seul', 'suivi', 'précédé', 'entouré']);
+
+test('V4-03 — nom à particule suivi d’un mot, sur une autre fiche : masquée ; un nom voisin ne masque pas', function (string $denomination, string $bloc, string $nom, ?string $voisin) {
+    v403tMentions(v403tFiche(['denomination' => $denomination]), $bloc, [], "{$bloc}.example");
+    if ($voisin !== null) {
+        v403tContact(v403tAutreFiche(), ['last_name' => $voisin]);
+        expect(v403tLire()['denomination'])->toBe($denomination);
+    }
+    v403tContact(v403tAutreFiche(), ['last_name' => $nom]);
+    expect(v403tLire()['denomination'])->toBe(NomsDePersonnes::LIBELLE);
+})->with([
+    ['LE GALL TRANSPORT SAS', 'legalltransport', 'LEGALL', 'LEGALLO'],
+    ['BEN SAID TRAVAUX', 'bensaidtravaux', 'BENSAID', 'BENSAIDI'],
+    ['DE LA TOUR BTP', 'delatourbtp', 'DELATOUR', 'DELATOURNE'],
+    ['MAISON D’ANGELO', 'maisondangelo', 'DANGELO', 'DANGELOT'],
+    // Ces noms collés dépassent la borne d'écritures : masqués d'office, sans témoin visible.
+    ["D'ANGELO BATIMENT", 'dangelobatiment', 'DANGELO', null],
+    ['DE LA TOUR IMMO', 'delatourimmo', 'DELATOUR', null],
+]);
+
+test('V4-03 — formes collées d’une société : un ou deux débuts de nom, puis un mot ; jamais « DE LA » seul', function (string $societe, array $formes) {
+    expect(NomsConnusDansLEspace::formesCollees(explode(' ', $societe)))->toBe($formes);
+})->with([
+    ['le gall transport', ['legall']], ['garage d angelo', ['dangelo']], ['de la tour immo', ['delatour', 'latour']], ['de l isle', ['delisle', 'lisle']], ['dela tour', ['delatour']],
+    ['le du', ['ledu']], ['le du plomberie', ['ledu', 'leduplomberie', 'duplomberie']], ['garage de saint', ['desaint']],
+    ['tolerie exemple', []], ['transport de', []], ['dupont d', []], ['d dupont', []], ['', []],
+]);
+
+test('V4-03 — tableau des particules, sur la même fiche : le contact suffit, sans recherche dans l’espace', function (string $colle) {
+    $manquants = [];
+    foreach (v403tEcrituresDuNom($colle) as $societe) {
+        foreach (v403tPlacesDansLaSociete() as $modele) {
+            foreach (v403tEcrituresDuNom($colle) as $nom) {
+                $denomination = str_replace('#', mb_strtoupper($societe), $modele);
+                NomsDePersonnes::contient($denomination, [[$nom, false]]) || $manquants[] = "{$denomination} / {$nom}";
+            }
+        }
+    }
+    expect($manquants)->toBe([])->and(NomsDePersonnes::contient('GARAGE EXEMPLE', [[$colle, false]]))->toBeFalse();
+})->with(array_keys(v403tNomsAParticule()));
+
+test('V4-03 — accents turcs, slaves et décomposés dans contacts → masquée', function (string $mot, string $nom) {
+    expect(v403tNomAilleurs($mot, fn (int $id) => v403tContact($id, ['last_name' => $nom])))->toBe([strtoupper($mot) . ' SAS', NomsDePersonnes::LIBELLE]);
+})->with([
+    ['sahin', 'Şahin'], ['sahin', 'ŞAHİN'], ['dogan', 'Doğan'], ['yilmaz', 'Yılmaz'], ['yildiz', 'Yıldız'], ['ozturk', 'Öztürk'], ['ozturk', 'ÖZTÜRK'], ['gulsoz', 'Gülsöz'],
+    ['novac', 'Novač'], ['matic', 'Matić'], ['kovacevic', 'Kovačević'], ['simek', 'Šimek'], ['zizka', 'Žizka'], ['pawlowski', 'Pawłowski'], ['kaminski', 'Kamiński'],
+    ['lefevre', (string) Normalizer::normalize('Lefèvre', Normalizer::FORM_D)], ['lefevre', (string) Normalizer::normalize('LEFÈVRE', Normalizer::FORM_D)], ['garcia', (string) Normalizer::normalize('García', Normalizer::FORM_D)],
+]);
+
+test('V4-03 — recherche d’un nom dans l’espace : nombre de lectures borné, par mot et par appel ; au-delà, connu', function () {
+    foreach (['legall', 'dangelo', 'delattre', 'delatour', 'delisle', 'lecoeur', 'vandermeer', 'conceicao', 'menuiserie', 'electricite'] as $mot) {
+        expect(count(NomsConnusDansLEspace::ecritures($mot) ?? []))->toBeGreaterThan(0)->toBeLessThanOrEqual(NomsConnusDansLEspace::ECRITURES_MAX);
+    }
+    expect(NomsConnusDansLEspace::ecritures('menuiseriegeneraleaquitaine'))->toBeNull()
+        ->and(NomsConnusDansLEspace::ecritures(str_repeat('delaeo', 200)))->toBeNull();
+
+    $ws = $this->ws;
+    $lire = function (array $mots) use ($ws): array {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $connus = WorkspaceContext::run($ws, fn (): array => (new NomsConnusDansLEspace)->parmi($ws, array_fill_keys($mots, [])));
+        DB::disableQueryLog();
+        $requetes = array_filter(DB::getQueryLog(), static fn (array $q): bool => str_contains($q['query'], 'contacts'));
+        $ecritures = array_sum(array_map(static fn (array $q): int => str_contains($q['query'], 'e(nom)') ? substr_count((string) $q['bindings'][0], '","') + 1 : 0, $requetes));
+
+        return [array_keys($connus), count($requetes), $ecritures];
+    };
+    // Trop long : rendu connu sans une seule lecture de `contacts`.
+    expect($lire(['menuiseriegeneraleaquitaine']))->toBe([['menuiseriegeneraleaquitaine'], 0, 0]);
+    // Douze mots coûteux : la somme s'arrête, le reste est rendu connu.
+    [$connus, $requetes, $ecritures] = $lire(array_map(static fn (int $n): string => 'delatour' . chr(97 + $n), range(0, NomsConnusDansLEspace::MOTS_MAX - 1)));
+    expect($connus)->not->toBe([])->and(count($connus))->toBeLessThan(NomsConnusDansLEspace::MOTS_MAX)
+        ->and($ecritures)->toBeGreaterThan(0)->toBeLessThanOrEqual(NomsConnusDansLEspace::ECRITURES_PAR_APPEL_MAX)
+        ->and($requetes)->toBeLessThanOrEqual(NomsConnusDansLEspace::RECHERCHES_PAR_APPEL_MAX);
+});
+
+test('V4-03 — noms à particule : les bornes de recherche n’ont pas bougé et tiennent pour chaque nom, seul ou suivi d’un mot', function () {
+    expect([NomsConnusDansLEspace::MOTS_MAX, NomsConnusDansLEspace::ECRITURES_MAX, NomsConnusDansLEspace::ECRITURES_PAR_APPEL_MAX, NomsConnusDansLEspace::RECHERCHES_PAR_APPEL_MAX, NomsConnusDansLEspace::LIGNES_MAX])
+        ->toBe([12, 1200, 3000, 100, 20000]);
+    $ws = $this->ws;
+    foreach (array_keys(v403tNomsAParticule()) as $colle) {
+        expect(count(NomsConnusDansLEspace::ecritures($colle) ?? []))->toBeGreaterThan(0)->toBeLessThanOrEqual(1200);
+        $mots = [...NomsConnusDansLEspace::formesCollees([...explode(' ', NomsDePersonnes::mots(v403tEcrituresDuNom($colle)['espace'])), 'transport']), 'transport', "{$colle}transport"];
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        WorkspaceContext::run($ws, fn (): array => (new NomsConnusDansLEspace)->parmi($ws, array_fill_keys($mots, [])));
+        DB::disableQueryLog();
+        $contacts = array_filter(DB::getQueryLog(), static fn (array $q): bool => str_contains($q['query'], 'contacts'));
+        $exactes = array_filter($contacts, static fn (array $q): bool => str_contains($q['query'], 'e(nom)'));
+        expect(count($contacts))->toBeGreaterThan(0)->toBeLessThanOrEqual(100)
+            ->and(array_sum(array_map(static fn (array $q): int => substr_count((string) $q['bindings'][0], '","') + 1, $exactes)))->toBeGreaterThan(0)->toBeLessThanOrEqual(3000);
+    }
+});
+
+test('V4-03 — avec_site_web : une page de réseau social compte comme un site connu, mais vaut null', function () {
+    v403tFiche(['website' => 'https://wa.me/33199000001']);
+    $ws = $this->ws;
+    $lue = WorkspaceContext::run($ws, fn (): array => app(Annuaire::class)->rechercher($ws, DemandeRecherche::lire('{"filtres":{"naf":["62.01Z"],"avec_site_web":true}}')));
+    expect(array_column($lue['entreprises'], 'site_web', 'siren'))->toBe(['100000009' => null]);
+});
+
+test('V4-03 — personne reliée sans nom saisi : son adresse e-mail suffit à masquer', function (Closure $relier, string $denomination, bool $masque) {
+    $relier(v403tFiche(['denomination' => $denomination]));
+    expect(v403tLire()['denomination'])->toBe($masque ? NomsDePersonnes::LIBELLE : $denomination);
+})->with([
+    'contact, tiret pour nom' => [fn (int $id) => v403tContact($id, ['last_name' => '-', 'email' => 'camille.fictivon@libre.example']), 'SCI FICTIVON', true],
+    'contact, initiale pour nom' => [fn (int $id) => v403tContact($id, ['last_name' => 'F.', 'email' => 'cfictivon@libre.example']), 'SCI FICTIVON', true],
+    'personne' => [fn (int $id) => DB::table('personnes')->insert(v403tPersonne($id) + ['email' => 'fictivon@libre.example']), 'SCI FICTIVON', true],
+    'témoin : boîte de service' => [fn (int $id) => v403tContact($id, ['last_name' => '-', 'email' => 'contact@libre.example']), 'CONTACT EXEMPLE', false],
+    'témoin : adresse sans rapport' => [fn (int $id) => v403tContact($id, ['last_name' => '-', 'email' => 'camille.zzautre@libre.example']), 'SCI FICTIVON', false],
+    'témoin : nom saisi' => [fn (int $id) => v403tContact($id, ['last_name' => 'Zzautre', 'email' => 'fictivon@libre.example']), 'SCI FICTIVON', false],
+    'témoin : boîte d’un média, pas une personne' => [fn (int $id) => v403tMedia($id, ['email' => 'fictivon@libre.example']), 'SAS FICTIVON', false],
+]);
+
+test('V4-03 — site : un profil personnel sur un réseau social vaut null, une page d’organisation reste', function (string $site, bool $visible) {
+    v403tFiche(['website' => $site]);
+    expect(v403tLire()['site_web'])->toBe($visible ? $site : null);
+})->with([
+    ['https://www.linkedin.com/in/camille-zz-1/', false], ['linkedin.com/in/camille-zz-1', false], ['//fr.linkedin.com/IN/camille-zz-1', false], ['https://www.linkedin.com/%69n/camille-zz-1', false],
+    ['https://www.linkedin.com:443/pub/camille-zz/1/2/3', false], ['https://linkedin.com./in/camille-zz-1', false], ['https://www.linkedin.com/company/../in/camille-zz-1', false],
+    ['https://www.facebook.com/camille.zz', false], ['https://m.facebook.com/people/Camille-Zz/1000', false], ['https://x.com/camillezz', false], ['https://www.instagram.com/camillezz/', false],
+    ['https://wa.me/33199000001', false], ['wa.me/33199000001', false], ['https://api.whatsapp.com/send/33199000001', false], ['https://t.me/camillezz', false], ['https://telegram.me/camillezz', false],
+    ['https://bsky.app/profile/camillezz.example', false], ['https://camillezz.bsky.social', false], ['https://www.snapchat.com/add/camillezz', false], ['https://m.me/camillezz', false], ['https://signal.me/eu/zz', false],
+    ['https://www.panorama.me/accueil', true], ['https://www.format.me/accueil', true],
+    ['https://www.linkedin.com/company/exemple', true], ['https://fr.linkedin.com/school/exemple/', true], ['https://www.facebook.com/pages/exemple/1000', true],
+    ['https://www.monlinkedin.com.example/in/accueil', true], ['https://www.tolerie.example/in/accueil', true],
+]);
+
 test('V4-03 — SAS et SARL, doute : ce qui ne se vérifie pas dans la borne masque', function (string $boite, string $denomination, ?Closure $remplir) {
     $id = v403tFiche(['denomination' => $denomination]);
     v403tMentions($id, $boite, [], "{$boite}.example");
@@ -172,7 +402,7 @@ test('V4-03 — la recherche d’un nom dans l’espace passe par un index, sous
         DB::statement('SET LOCAL ROLE "' . config('database.connections.pgsql_app.username') . '"');
         DB::statement('SET LOCAL enable_seqscan = off');
         DB::statement('SET LOCAL enable_indexscan = off');
-        [$sql, $valeurs] = NomsConnusDansLEspace::requeteExacte($ws, 'tolex', []);
+        [$sql, $valeurs] = NomsConnusDansLEspace::requeteExacte($ws, NomsConnusDansLEspace::ecritures('tolex') ?? [], []);
         $plan = implode("\n", array_map(static fn (stdClass $l): string => (string) $l->{'QUERY PLAN'}, DB::select("EXPLAIN {$sql}", $valeurs)));
         $connus = (new NomsConnusDansLEspace)->parmi($ws, ['tolex' => [], 'fictivon' => []]);
         DB::statement('RESET ROLE');

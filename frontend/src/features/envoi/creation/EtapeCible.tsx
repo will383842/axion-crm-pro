@@ -57,6 +57,7 @@ export function EtapeCible({
   const saisies = e?.exclusions['saisies'] ?? 0;
   const evaluees = e?.exclusions_evaluees !== false;
   const parElement = e?.exclusions_par_element ?? [];
+  const examinees = e?.complet === false ? ' parmi les personnes examinées' : '';
   const reseau = estReseau(saisie);
 
   const choisirPublic = (p: PublicVise) => {
@@ -182,8 +183,8 @@ export function EtapeCible({
                       <li key={i} className={cn('break-words', aSignaler(x) && 'font-medium text-amber-900')}>
                         {aSignaler(x) ? <AlertTriangle className="mr-1 inline h-3.5 w-3.5 text-amber-600" aria-hidden /> : null}
                         {x.ecartees === 0
-                          ? `« ${x.element} » n’écarte personne${e.complet === false ? ' parmi les personnes examinées' : ''} : vérifiez son écriture.`
-                          : `« ${x.element} » écarte ${x.ecartees.toLocaleString('fr-FR')} ${x.ecartees > 1 ? 'personnes' : 'personne'}${resteContactee(x.restent_contactees ?? 0)}.`}
+                          ? `« ${x.element} » n’écarte personne${examinees} : vérifiez son écriture.`
+                          : `« ${x.element} » écarte ${x.ecartees.toLocaleString('fr-FR')} ${x.ecartees > 1 ? 'personnes' : 'personne'}${examinees}${resteContactee(x.restent_contactees ?? 0)}.`}
                       </li>
                     ))}
                   </ul>

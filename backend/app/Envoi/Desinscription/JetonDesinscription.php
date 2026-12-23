@@ -90,9 +90,24 @@ final class JetonDesinscription
      */
     public static function url(string $workspaceId, string $reference, ?string $domaineEnvoi = null): string
     {
-        $base = $domaineEnvoi !== null && self::parDomaine() ? self::baseDomaine($workspaceId, $domaineEnvoi) : self::baseHote();
+        return self::base($workspaceId, $domaineEnvoi) . route('envoi.desinscription.page', ['jeton' => self::emettre($workspaceId, $reference)], false);
+    }
 
-        return $base . route('envoi.desinscription.page', ['jeton' => self::emettre($workspaceId, $reference)], false);
+    /**
+     * Adresses de base que porteront les liens émis pour ces domaines d'envoi : celles de `url()`, sans émettre de jeton.
+     * Interrupteur éteint : l'hôte unique, même sans domaine.
+     *
+     * @param  list<string>  $domainesEnvoi
+     * @return list<string>
+     */
+    public static function bases(string $workspaceId, array $domainesEnvoi): array
+    {
+        return array_values(array_unique(self::parDomaine() ? array_map(static fn (string $d): string => self::base($workspaceId, $d), $domainesEnvoi) : [self::base($workspaceId, null)]));
+    }
+
+    private static function base(string $workspaceId, ?string $domaineEnvoi): string
+    {
+        return $domaineEnvoi !== null && self::parDomaine() ? self::baseDomaine($workspaceId, $domaineEnvoi) : self::baseHote();
     }
 
     /**

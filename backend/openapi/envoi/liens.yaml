@@ -4,6 +4,7 @@ info:
   version: 0.1.0
   description: |
     Surveillance des hôtes de liens et du site principal : listes noires DBL et SURBL toutes les 15 minutes, sonde HTTP chaque heure.
+    Dès qu'une campagne est programmée, les hôtes de ses messages (corps, pied, lien de désinscription) sont inscrits au passage suivant.
     Un hôte listé suspend le départ des messages qui le portent ; la reprise est toujours manuelle. Les deux surveillances sont
     éteintes par défaut (réglage du serveur, aucune route ne les allume).
 servers:

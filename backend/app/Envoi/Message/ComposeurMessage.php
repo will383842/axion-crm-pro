@@ -85,7 +85,7 @@ final class ComposeurMessage
         }
 
         $adresseFrom = $d->partieLocale . '@' . $this->domaineEnvoi;
-        $piedTexte = $d->entite . "\n" . $d->adressePostale . "\n\n" . $d->texteArt14
+        $piedTexte = self::pied($d->entite, $d->adressePostale, $d->texteArt14)
             . "\n\nSe désinscrire : " . $d->urlDesinscription;
         $piedHtml = '<hr><p>' . $this->e($d->entite) . '<br>' . nl2br($this->e($d->adressePostale)) . '</p><p>'
             . nl2br($this->e($d->texteArt14)) . '</p><p><a href="' . $this->e($d->urlDesinscription)
@@ -133,6 +133,12 @@ final class ComposeurMessage
         }
 
         return $tete . "\r\n" . $corps;
+    }
+
+    /** Pied de message, sans le lien de désinscription. */
+    public static function pied(string $entite, string $adressePostale, string $texteArt14): string
+    {
+        return $entite . "\n" . $adressePostale . "\n\n" . $texteArt14;
     }
 
     /**

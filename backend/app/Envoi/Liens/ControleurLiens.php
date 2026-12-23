@@ -126,6 +126,12 @@ final class ControleurLiens
         return array_map(fn (array $l) => array_values(array_unique(array_map(self::hote(...), $l))), self::reperer($texte));
     }
 
+    /** Gabarit dont chaque `{{nom|repli}}` prend son repli (ou `$valeur`) : le texte du message, sans lire aucune personne. */
+    public static function avecReplis(string $gabarit, ?string $valeur = null): string
+    {
+        return (string) preg_replace_callback('/\{\{(.*?)\}\}/s', static fn (array $m): string => $valeur ?? trim(explode('|', $m[1], 2)[1] ?? ''), $gabarit);
+    }
+
     private static function decoder(string $brut, string $corps): string
     {
         return html_entity_decode(stripos($brut, 'quoted-printable') !== false ? quoted_printable_decode($corps) : $corps, ENT_QUOTES | ENT_HTML5, 'UTF-8');

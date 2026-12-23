@@ -72,6 +72,7 @@ const V110_COMPTE_SEUL = [
     'POST api/v1/auth/code-email/renvoyer' => 'Redemander ce code.',
     'GET api/v1/auth/password/change' => 'État de son propre mot de passe.',
     'POST api/v1/auth/password/change' => 'Changer son propre mot de passe, quel que soit son rôle.',
+    'POST api/v1/auth/sessions/fermer-toutes' => 'Fermer SES autres sessions et jetons : cible = compte connecté, aucun paramètre de compte (preuve : DeconnexionPartoutTest).',
     'GET api/v1/compte/appareils' => 'Ses propres appareils de confiance (filtré sur user_id).',
     'POST api/v1/compte/appareils/{id}/retirer' => 'Retirer l un de SES appareils (404 sur celui d un autre).',
     'POST api/v1/compte/code' => 'Recevoir un code pour un geste sur son compte.',

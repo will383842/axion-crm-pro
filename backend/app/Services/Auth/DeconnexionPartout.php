@@ -6,7 +6,6 @@ use App\Crm\Journal\JournalActions;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Laravel\Sanctum\PersonalAccessToken;
 
 /**
  * CRM v2 · L8-06 — « déconnecter partout ».
@@ -24,8 +23,8 @@ class DeconnexionPartout
     public function fermerMesAutres(User $moi, Request $requete): int
     {
         $instant = now();
-        $courant = $moi->currentAccessToken();
-        $idCourant = $courant instanceof PersonalAccessToken ? $courant->getKey() : null;
+        // Jeton d'API : son identifiant. Session (jeton transitoire Sanctum, sans identifiant) : null.
+        $idCourant = data_get($moi->currentAccessToken(), 'id');
 
         $nb = DB::transaction(function () use ($moi, $instant, $idCourant): int {
             $this->journal->ecrire('sessions.fermees', 'user', (string) $moi->getKey(), ['portee' => 'soi']);

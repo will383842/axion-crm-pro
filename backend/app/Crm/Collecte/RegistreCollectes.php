@@ -199,6 +199,7 @@ final class RegistreCollectes
         'crm:claude:cles' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:collecte:recettes-importer' => 'import de recettes (réglages) depuis un fichier privé : aucune donnée de prospect collectée, la collecte reste aux exécuteurs',
         'crm:compte:double-auth' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:medias:enrichir-region' => 'enrichissement gratuit codé en avance et ÉTEINT (V3-19), journalisé dans business_events ; à reclasser dans le système « presse » le jour de l’allumage',
         'crm:mesure:couverture-contacts' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:doublons-personnes' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:doublons:detecter' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',

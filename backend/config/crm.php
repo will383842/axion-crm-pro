@@ -685,11 +685,15 @@ return [
     |    GRATUITES `crm:entreprises:chercher-site-sans-site` et
     |    `crm:entreprises:telephone-site-verifie`. Fermé, seul leur --dry-run
     |    est possible. Il n'inscrit rien au planificateur.
+    |  - medias_region_actif (V3-19) : écriture par la commande GRATUITE
+    |    `crm:medias:enrichir-region`. Fermé, seuls son --dry-run et son
+    |    --annuler (retour arrière) sont possibles. Rien au planificateur.
     */
     'enrichissement' => [
         'payant_actif' => (bool) env('CRM_ENRICHISSEMENT_PAYANT_ACTIF', false),
         'annuaires_actifs' => (bool) env('CRM_ENRICHISSEMENT_ANNUAIRES_ACTIFS', false),
         'recherche_site_active' => (bool) env('CRM_RECHERCHE_SITE_ACTIVE', false),
+        'medias_region_actif' => (bool) env('CRM_MEDIAS_ENRICHIR_ACTIF', false),
     ],
 
 ];

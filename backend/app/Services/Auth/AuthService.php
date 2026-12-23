@@ -176,6 +176,8 @@ class AuthService
 
         Auth::login($user, $remember);
         $request->session()->regenerate();
+        // L8-05 : marque d'ouverture, comparée à `users.sessions_valides_depuis`.
+        $request->session()->put('connecte_le', now()->getTimestamp());
 
         return [
             'user' => $user->fresh(),

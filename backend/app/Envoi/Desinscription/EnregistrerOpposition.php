@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Desinscription;
 
+use App\Crm\Outbound\OppositionSortante;
 use App\Services\Dedup\DeduplicationService;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
@@ -61,11 +62,19 @@ final class EnregistrerOpposition
                 if ($inseree !== 1) {
                     return;
                 }
+                $portee = InscriptionsEnvoi::porteeReelle($workspaceId, (string) $inscription->empreinte_adresse, (string) $inscription->portee);
                 // Jamais l'adresse en clair : l'empreinte seule (décision du 2026-08-18).
                 $empreinte = (string) $inscription->empreinte_adresse;
                 // Liste de suppression (blocage des envois) ET opt_out (même geste que CrmCampagneRetours : raison `unsubscribe`).
-                ListeSuppression::inscrireEmpreinte($empreinte, ListeSuppression::MANUEL, 'desinscription_lien', (string) $inscription->portee, ['canal' => $canal]);
-                $this->dedup->addOptOutParEmpreinte($empreinte, null, 'desinscription_lien', 'unsubscribe', [(string) $inscription->portee]);
+                // Le réseau n'est pas un univers d'`email_suppressions` : son `opt_out`, lu par `StatutOpposition`, suffit à tout bloquer.
+                if ($portee !== 'reseau') {
+                    ListeSuppression::inscrireEmpreinte($empreinte, ListeSuppression::MANUEL, 'desinscription_lien', $portee, ['canal' => $canal]);
+                }
+                $this->dedup->addOptOutParEmpreinte($empreinte, null, 'desinscription_lien', 'unsubscribe', [$portee]);
+                if ($portee === 'reseau') {
+                    // Même transaction que le changement ; un échec ne la défait pas, `TerminerEffetsOpposition` reprend.
+                    (new OppositionSortante)->signalerSansBloquer($empreinte, $portee, 'desinscription_lien', $canal);
+                }
             });
 
             $opposition = DB::table('envoi_oppositions')->where('workspace_id', $workspaceId)->where('lien_id', $inscription->id)->first();

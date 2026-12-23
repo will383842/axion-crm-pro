@@ -272,6 +272,8 @@ return [
         'reseau_apporteur_declaration' => env('CRM_PARTNERS_RESEAU_APPORTEUR_DECLARATION', false),
         // V3-08a : compléments d'entreprise (« Compléter ») par un apporteur. Fermé par défaut (503).
         'reseau_complement_entreprise' => env('CRM_PARTNERS_RESEAU_COMPLEMENT_ENTREPRISE', false),
+        // V3-05 : présentation démentie par l'entreprise ou la personne déclarée. Fermé par défaut (503).
+        'reseau_apporteur_dementi' => env('CRM_PARTNERS_RESEAU_APPORTEUR_DEMENTI', false),
         // V2-36c : indicateurs des apporteurs (lus par le constructeur de segments). Fermé par défaut (503).
         'reseau_apporteur_indicateurs' => env('CRM_PARTNERS_RESEAU_APPORTEUR_INDICATEURS', false),
     ],
@@ -685,11 +687,17 @@ return [
     |    GRATUITES `crm:entreprises:chercher-site-sans-site` et
     |    `crm:entreprises:telephone-site-verifie`. Fermé, seul leur --dry-run
     |    est possible. Il n'inscrit rien au planificateur.
+    |  - medias_region_actif (V3-19) : écriture par la commande GRATUITE
+    |    `crm:medias:enrichir-region`. Fermé, seuls son --dry-run et son
+    |    --annuler (retour arrière) sont possibles. Rien au planificateur.
+    |    CONDITION D'ALLUMAGE : reclasser d'abord la commande de
+    |    `RegistreCollectes::HORS_COLLECTE` vers le système « presse ».
     */
     'enrichissement' => [
         'payant_actif' => (bool) env('CRM_ENRICHISSEMENT_PAYANT_ACTIF', false),
         'annuaires_actifs' => (bool) env('CRM_ENRICHISSEMENT_ANNUAIRES_ACTIFS', false),
         'recherche_site_active' => (bool) env('CRM_RECHERCHE_SITE_ACTIVE', false),
+        'medias_region_actif' => (bool) env('CRM_MEDIAS_ENRICHIR_ACTIF', false),
     ],
 
 ];

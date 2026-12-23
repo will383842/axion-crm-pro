@@ -19,9 +19,9 @@ final class Criteres
     private const CA = "(SELECT COALESCE(SUM((v->>'ca_centimes')::bigint), 0) " . self::VENTES . ')';
 
     public const REGISTRE = [
-        'ca_periode' => ['libelle' => 'CA sur la période (€)', 'type' => 'intervalle', 'source' => 'indicateurs.ventes', 'sql' => self::CA . ' / 100.0', 'periode' => true, 'indicateurs' => true],
+        'ca_periode' => ['libelle' => 'CA HT sur la période (€)', 'type' => 'intervalle', 'source' => 'indicateurs.ventes', 'sql' => self::CA . ' / 100.0', 'periode' => true, 'indicateurs' => true],
         'nombre_ventes' => ['libelle' => 'Nombre de ventes sur la période', 'type' => 'intervalle', 'source' => 'indicateurs.ventes', 'sql' => "(SELECT COALESCE(SUM((v->>'nombre')::bigint), 0) " . self::VENTES . ')', 'periode' => true, 'indicateurs' => true],
-        'actif' => ['libelle' => 'Actif (au moins 1 € sur la période)', 'type' => 'booleen', 'source' => 'indicateurs.ventes', 'sql' => self::CA . ' >= 100', 'periode' => true, 'indicateurs' => true],
+        'actif' => ['libelle' => 'Actif (au moins 1 € HT sur la période)', 'type' => 'booleen', 'source' => 'indicateurs.ventes', 'sql' => self::CA . ' >= 100', 'periode' => true, 'indicateurs' => true],
         'cooptations' => ['libelle' => 'Nombre de cooptations', 'type' => 'intervalle', 'source' => 'indicateurs.cooptations', 'sql' => 'i.cooptations', 'periode' => false, 'indicateurs' => true],
         'contresignature' => ['libelle' => 'Date de contresignature', 'type' => 'dates', 'source' => 'apporteurs.contrat_signe_le', 'sql' => 'a.contrat_signe_le', 'periode' => false, 'indicateurs' => false],
         'departement' => ['libelle' => 'Département', 'type' => 'liste', 'source' => 'indicateurs.departement', 'sql' => 'i.departement', 'periode' => false, 'indicateurs' => true],

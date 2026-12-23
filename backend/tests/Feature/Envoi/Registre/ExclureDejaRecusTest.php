@@ -8,14 +8,16 @@ use App\Envoi\Campagnes\MaterialisationRefusee;
 use App\Envoi\Campagnes\SelectionDestinataires;
 use App\Envoi\Creation\ServiceMessagesTypes;
 use App\Envoi\Depot\DepotSocle;
-use App\Envoi\Registre\DejaRecus;
+use App\Envoi\Registre\EmpreinteRegistre;
+use App\Envoi\Sequence\Sequenceur;
 use App\Models\User;
 use App\Models\Workspace;
-use App\Support\ListeSuppression;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\BancCampagne;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\Support\ResolveurDnsSimule;
 use Tests\TestCase;
@@ -28,6 +30,11 @@ uses(TestCase::class, RefreshDatabase::class);
 
 beforeEach(function () {
     $this->seed(PermissionsAndRolesSeeder::class);
+    config(['envoi.cle_empreinte_personnes' => 'cle-fictive-de-test-0123456789-abcdef']);
+});
+
+afterEach(function () {
+    Carbon::setTestNow();
 });
 
 function edrLundi(): DateTimeImmutable
@@ -65,16 +72,16 @@ function edrProgrammee(array $emails, ?bool $exclure = null): array
     DB::table('envoi_campagnes_journal')->insert(['workspace_id' => $ws, 'campagne_id' => $id, 'transition' => 'a_valider>programmee', 'auteur' => 'le fondateur',
         'motif' => 'test', 'cle_idempotence' => 'cle-j-' . Str::random(12), 'cree_le' => DB::raw("now() - interval '10 minutes'")]);
 
-    return ['ws' => $ws, 'id' => $id, 'contacts' => $contacts, 'message' => $etapes[0]['message_id']];
+    return ['ws' => $ws, 'id' => $id, 'contacts' => $contacts, 'message' => Sequenceur::empreinteMessage('Objet 1', 'Corps 1')];
 }
 
-/** Une ligne au registre : le destinataire `$email` a reçu (ou non) le message d'empreinte `$empreinteMessage`. */
+/** Une ligne au registre, écrite comme le Sequenceur : empreinte du destinataire par EmpreinteRegistre (HMAC par espace), du message par Sequenceur::empreinteMessage. */
 function edrDepart(string $ws, string $email, string $empreinteMessage, string $issue = 'parti'): void
 {
     $user = (string) Str::uuid();
     DB::table('users')->insert(['id' => $user, 'name' => 'Edr', 'email' => 'edr-' . substr($user, 0, 8) . '@example.test', 'created_at' => now(), 'updated_at' => now()]);
     DB::table('envoi_departs')->insert(['workspace_id' => $ws, 'user_id' => $user, 'cle_depart' => 'cle-' . Str::uuid(),
-        'empreinte_destinataire' => ListeSuppression::empreinte($email), 'empreinte_message' => $empreinteMessage, 'issue' => $issue,
+        'empreinte_destinataire' => EmpreinteRegistre::calculer($ws, $email), 'empreinte_message' => $empreinteMessage, 'issue' => $issue,
         'motif_abandon' => $issue === 'abandonne' ? 'test' : null]);
 }
 
@@ -96,11 +103,11 @@ const EDR_EMAILS = ['un@ok.example.test', 'deux@ok.example.test', 'trois@ok.exam
 test('exclure_deja_recus par défaut : « parti » ET « en_cours » pour le même message sont classés deja_recu, rien n\'est supprimé', function () {
     config(['envoi.plafond_jour' => 20]);
     $p = edrProgrammee(EDR_EMAILS);
-    $meme = DejaRecus::empreinteMessage($p['message']);
+    $meme = $p['message'];
     edrDepart($p['ws'], EDR_EMAILS[0], $meme, 'parti');
     edrDepart($p['ws'], EDR_EMAILS[1], $meme, 'en_cours');
     edrDepart($p['ws'], EDR_EMAILS[2], $meme, 'abandonne');                       // abandonné : n'a rien reçu
-    edrDepart($p['ws'], EDR_EMAILS[3], DejaRecus::empreinteMessage((string) Str::uuid()));   // un AUTRE message
+    edrDepart($p['ws'], EDR_EMAILS[3], Sequenceur::empreinteMessage('Autre objet', 'Autre corps'));   // un AUTRE message
     $r = edrMaterialiser($p);
     $c = $r->compteurs;
     expect($c['deja_recu'])->toBe(2)->and($c['membres'])->toBe(4)->and($c['retenus'])->toBe(2)->and($r->inscrits)->toBe(2)
@@ -113,7 +120,7 @@ test('exclure_deja_recus par défaut : « parti » ET « en_cours » pour le mê
 test('exclure_deja_recus = false (décoché) : les mêmes destinataires sont inscrits, aucun deja_recu', function () {
     config(['envoi.plafond_jour' => 20]);
     $p = edrProgrammee(EDR_EMAILS, false);
-    edrDepart($p['ws'], EDR_EMAILS[0], DejaRecus::empreinteMessage($p['message']));
+    edrDepart($p['ws'], EDR_EMAILS[0], $p['message']);
     $r = edrMaterialiser($p);
     expect($r->compteurs)->not->toHaveKey('deja_recu')->and($r->inscrits)->toBe(4);
 });
@@ -122,7 +129,7 @@ test('le registre d\'un AUTRE espace ne classe personne', function () {
     config(['envoi.plafond_jour' => 20]);
     $p = edrProgrammee(EDR_EMAILS);
     $autre = edrProgrammee(['x@ok.example.test']);
-    edrDepart($autre['ws'], EDR_EMAILS[0], DejaRecus::empreinteMessage($p['message']));
+    edrDepart($autre['ws'], EDR_EMAILS[0], $p['message']);
     expect(edrMaterialiser($p)->inscrits)->toBe(4);
 });
 
@@ -143,17 +150,18 @@ test('dupliquer : l\'option décochée est mémorisée dans la copie ; cochée (
     $this->actingAs($u)->postJson("/api/v1/envoi/campagnes/{$source}/dupliquer", ['nom' => 'D', 'exclure_deja_recus' => 'oui'])->assertStatus(422);
 });
 
-test('contrat de l\'empreinte du message : sha256(« message-type| » + id en minuscules), 64 hexadécimaux, insensible à la casse (à garder alignée sur le futur écrivain du registre)', function () {
-    $id = '0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0';
-    expect(DejaRecus::empreinteMessage($id))->toBe(hash('sha256', 'message-type|' . strtolower($id)))
-        ->and(DejaRecus::empreinteMessage($id))->toMatch('/^[0-9a-f]{64}$/')
-        ->and(DejaRecus::empreinteMessage($id))->toBe(DejaRecus::empreinteMessage(strtolower($id)));
+test('contrat des empreintes : celles du registre (HMAC par espace, gabarit figé), jamais un sha256 nu ni une empreinte d\'un autre espace', function () {
+    $ws1 = (string) Str::uuid();
+    $ws2 = (string) Str::uuid();
+    expect(EmpreinteRegistre::calculer($ws1, 'un@ok.example.test'))->toMatch('/^[0-9a-f]{64}$/')->not->toBe(hash('sha256', 'un@ok.example.test'))
+        ->not->toBe(EmpreinteRegistre::calculer($ws2, 'un@ok.example.test'))
+        ->and(Sequenceur::empreinteMessage('Objet 1', 'Corps 1'))->toBe(hash('sha256', 'sequence|7|Objet 1|Corps 1'));
 });
 
 test('« abandonne » n\'a rien reçu : il n\'est pas compté, même pour le même message', function () {
     config(['envoi.plafond_jour' => 20]);
     $p = edrProgrammee(EDR_EMAILS);
-    edrDepart($p['ws'], EDR_EMAILS[0], DejaRecus::empreinteMessage($p['message']), 'abandonne');
+    edrDepart($p['ws'], EDR_EMAILS[0], $p['message'], 'abandonne');
     $r = edrMaterialiser($p);
     expect($r->compteurs)->not->toHaveKey('deja_recu')->and($r->inscrits)->toBe(4);
 });
@@ -161,7 +169,7 @@ test('« abandonne » n\'a rien reçu : il n\'est pas compté, même pour le mê
 test('le compteur deja_recu se cumule sur plusieurs lots (lots de 2)', function () {
     config(['envoi.plafond_jour' => 20]);
     $p = edrProgrammee(EDR_EMAILS);
-    $meme = DejaRecus::empreinteMessage($p['message']);
+    $meme = $p['message'];
     foreach ([0, 1, 2] as $i) {
         edrDepart($p['ws'], EDR_EMAILS[$i], $meme);
     }
@@ -200,4 +208,20 @@ test('garder_messages = false avec l\'option cochée : saisie vide, donc aucune 
         $copie = $this->actingAs($u)->postJson("/api/v1/envoi/campagnes/{$source}/dupliquer", ['nom' => 'M' . $i, 'garder_messages' => false, 'exclure_deja_recus' => $exclure])->assertCreated()->json('id');
         expect(json_decode((string) DB::table('envoi_campagnes')->where('id', $copie)->value('saisie'), true))->toBe([]);
     }
+});
+
+test('de bout en bout : après un VRAI départ (Sequenceur + faux serveur), une 2e campagne sur la même cible et le même message classe tout le monde « deja_recu »', function () {
+    config(['envoi.cle_empreinte' => 'cle-de-test-edr', 'envoi.cle_desinscription' => str_repeat('k', 40), 'envoi.desinscription_hote' => 'app',
+        'envoi.desinscription_hotes' => ['app' => 'https://app.example.test', 'api' => 'https://api.example.test'], 'envoi.plafond_jour' => 20]);
+    $banc = BancCampagne::espace();
+    $a = $banc->campagne(2, 1);
+    $banc->lancer($a);
+    $banc->tic(BancCampagne::jour('10:00'));
+    expect($banc->serveur->appels)->toBe(2)->and(DB::table('envoi_departs')->where('workspace_id', $banc->ws)->where('issue', 'parti')->count())->toBe(2);
+
+    $b = $banc->campagneSurMemeCible($a);
+    $c = json_decode((string) DB::table('envoi_campagnes_materialisations')->where('campagne_id', $b)->value('compteurs'), true);
+    expect($c['deja_recu'])->toBe(2)->and($c['retenus'])->toBe(0)->and($c['membres'])->toBe(2)
+        ->and(DB::table('envoi_inscriptions')->where('sequence_id', DB::table('envoi_campagnes')->where('id', $b)->value('sequence_id'))->count())->toBe(0)
+        ->and(DB::table('contacts')->where('workspace_id', $banc->ws)->count())->toBe(2);
 });

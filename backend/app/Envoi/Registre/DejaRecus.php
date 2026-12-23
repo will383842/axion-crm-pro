@@ -7,16 +7,10 @@ use Illuminate\Support\Facades\DB;
 /**
  * Option « exclure_deja_recus » : qui a DÉJÀ reçu (ou est en train de recevoir) CE message, d'après le registre des départs.
  * Lecture seule : le registre est en ajout seul, rien n'y est écrit ici. « abandonne » n'a rien reçu : il ne compte pas.
- * Un message = le message type de l'étape 1 de la campagne ; son empreinte est celle du registre (`envoi_departs.empreinte_message`).
+ * Les empreintes sont celles que le séquenceur écrit (`Sequenceur::empreinteMessage`, `EmpreinteRegistre`) : l'appelant les calcule.
  */
 final class DejaRecus
 {
-    /** Empreinte (64 hexadécimaux) du message type, sans le contenu : le registre ne garde que des empreintes. */
-    public static function empreinteMessage(string $messageId): string
-    {
-        return hash('sha256', 'message-type|' . strtolower($messageId));
-    }
-
     /**
      * À appeler sous le contexte d'espace (RLS). Lecture par paquets bornés.
      *

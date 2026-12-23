@@ -4,8 +4,10 @@ namespace App\Envoi\Campagnes;
 
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Registre\DejaRecus;
+use App\Envoi\Registre\EmpreinteRegistre;
 use App\Envoi\Sequence\FenetreHoraire;
 use App\Envoi\Sequence\JoursOuvres;
+use App\Envoi\Sequence\Sequenceur;
 use App\Envoi\Verdicts\EcrivainVerdicts;
 use App\Envoi\Verdicts\PreparationVerdicts;
 use App\Envoi\Verdicts\VerdictAdresse;
@@ -86,7 +88,7 @@ final class MaterialisationCampagne
             }
         }
         $sequenceId = (string) $sequenceId;
-        $messageExclu = $this->messageADedoublonner($c);
+        $sequenceExclue = $this->exclureDejaRecus($c) ? $sequenceId : null;
         if ($ligne === null) {
             $this->bloquerOuCreer($ws, $id, $sequenceId, null);
         }
@@ -134,7 +136,7 @@ final class MaterialisationCampagne
                     ? new MaterialisationRefusee($e->motif, false, $e->getMessage(), $e)
                     : new MaterialisationRefusee('lecture_impossible', true, $e->getMessage(), $e);
             }
-            $lot = $this->trierParVerdict($ws, $lot, $maintenant, $messageExclu);
+            $lot = $this->trierParVerdict($ws, $lot, $maintenant, $sequenceExclue);
             $inscrits += self::relancer(fn (): int => $this->ecrire($ws, $id, $sequenceId, $curseurLu, $lot, $fenetre, $maintenant, $auPlusTot, $p));
             $ecrit = true;
         }
@@ -148,12 +150,12 @@ final class MaterialisationCampagne
      * `generique` (jamais un autre motif, jamais un `invalide`). `valide` récent et `null` (indéterminé : la porte reste seule juge, le séquenceur reporte) sont inscrits.
      * `retenus` est diminué d'autant : `membres - retenus` reste le total des exclus de préparation.
      */
-    private function trierParVerdict(string $ws, LotDestinataires $lot, DateTimeImmutable $maintenant, ?string $messageExclu = null): LotDestinataires
+    private function trierParVerdict(string $ws, LotDestinataires $lot, DateTimeImmutable $maintenant, ?string $sequenceExclue = null): LotDestinataires
     {
         if ($lot->destinataires === []) {
             return $lot;
         }
-        $lot = $this->classerDejaRecus($ws, $lot, $messageExclu);
+        $lot = $this->classerDejaRecus($ws, $lot, $sequenceExclue);
         if ($lot->destinataires === []) {
             return $lot;
         }
@@ -190,33 +192,45 @@ final class MaterialisationCampagne
         return new LotDestinataires($gardes, $compteurs, $lot->curseurSuivant);
     }
 
-    /**
-     * Option « exclure_deja_recus » (absente ou vraie = active ; seul `false` la coupe) : empreinte du message type de l'étape 1, ou null (option coupée
-     * ou campagne sans message : personne à classer). Lue dans la saisie de la campagne, posée par « dupliquer ».
-     */
-    private function messageADedoublonner(\stdClass $c): ?string
+    /** Option « exclure_deja_recus » : active tant que la saisie de la campagne ne dit pas `false` (posé par « dupliquer »). */
+    private function exclureDejaRecus(\stdClass $c): bool
     {
         $saisie = json_decode((string) $c->saisie, true);
-        $premier = is_array($saisie) ? ($saisie['contenu']['sequence'][0]['message_id'] ?? null) : null;
-        if (! is_array($saisie) || ($saisie['exclure_deja_recus'] ?? true) === false || ! is_string($premier)) {
-            return null;
-        }
 
-        return DejaRecus::empreinteMessage($premier);
+        return ! is_array($saisie) || ($saisie['exclure_deja_recus'] ?? true) !== false;
     }
 
-    /** Les destinataires déjà au registre pour CE message sont classés « deja_recu » : écartés du lot et comptés, jamais supprimés. */
-    private function classerDejaRecus(string $ws, LotDestinataires $lot, ?string $messageExclu): LotDestinataires
+    /**
+     * Les destinataires déjà au registre pour CE message sont classés « deja_recu » : écartés du lot et comptés, jamais supprimés.
+     * « Ce message » = le gabarit figé de l'étape 1 de la séquence (`Sequenceur::empreinteMessage`), « ce destinataire » = `EmpreinteRegistre`
+     * de l'adresse de la fiche : les MÊMES calculs que l'écriture du registre par le séquenceur. Registre ou clé illisible : refus (fermé).
+     */
+    private function classerDejaRecus(string $ws, LotDestinataires $lot, ?string $sequenceId): LotDestinataires
     {
-        if ($messageExclu === null) {
+        if ($sequenceId === null) {
             return $lot;
         }
         try {
-            $deja = WorkspaceContext::run($ws, fn (): array => DejaRecus::parmi($ws, $messageExclu, array_map(static fn (Destinataire $d): string => $d->empreinte, $lot->destinataires)));
+            $deja = WorkspaceContext::run($ws, function () use ($ws, $lot, $sequenceId): array {
+                $etape = DB::selectOne('SELECT sujet, corps FROM envoi_sequence_etapes WHERE workspace_id = ? AND sequence_id = ? AND rang = 1', [$ws, $sequenceId]);
+                if ($etape === null) {
+                    throw new \RuntimeException('étape 1 de la séquence introuvable');
+                }
+                $ids = array_map(static fn (Destinataire $d): int => $d->contactId, $lot->destinataires);
+                $adresses = DB::table('contacts')->where('workspace_id', $ws)->whereIn('id', $ids)->pluck('email', 'id');
+                $parContact = [];
+                foreach ($adresses as $id => $email) {
+                    if (is_string($email) && trim($email) !== '') {
+                        $parContact[(int) $id] = EmpreinteRegistre::calculer($ws, $email);
+                    }
+                }
+
+                return ['contacts' => $parContact, 'recus' => DejaRecus::parmi($ws, Sequenceur::empreinteMessage((string) $etape->sujet, (string) $etape->corps), array_values($parContact))];
+            });
         } catch (\Throwable $e) {
             throw new MaterialisationRefusee('registre_indisponible', true, 'Lecture du registre des envois impossible : rien n\'est inscrit, réessayez.', $e);
         }
-        $gardes = array_values(array_filter($lot->destinataires, static fn (Destinataire $d): bool => ! isset($deja[$d->empreinte])));
+        $gardes = array_values(array_filter($lot->destinataires, static fn (Destinataire $d): bool => ! isset($deja['recus'][$deja['contacts'][$d->contactId] ?? ''])));
         $n = count($lot->destinataires) - count($gardes);
         if ($n === 0) {
             return $lot;

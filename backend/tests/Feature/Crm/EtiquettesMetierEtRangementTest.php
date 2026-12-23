@@ -18,6 +18,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\AuditLogsSansGarde;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -667,7 +668,7 @@ test('COURSE : un lien valide pendant l attente du verrou n est jamais emporte p
         $proprio->table('tags')->where('workspace_id', $espace)->delete();
         // Cette commande a VALIDÉ des lignes de journal : elles casseraient la
         // chaîne vérifiée par d'autres tests. Elles n'existent que pour celui-ci.
-        $proprio->table('audit_logs')->where('workspace_id', $espace)->delete();
+        AuditLogsSansGarde::executer(fn () => $proprio->table('audit_logs')->where('workspace_id', $espace)->delete(), $proprio);
         $proprio->table('workspaces')->where('id', $espace)->delete();
         $proprio->disconnect();
     }
@@ -733,7 +734,7 @@ function emNettoyerSousRls(array $e): void
         $proprio->table('tags')->where('workspace_id', $id)->delete();
         // Lignes de journal VALIDÉES par ce test : elles casseraient la chaîne
         // vérifiée par d'autres tests.
-        $proprio->table('audit_logs')->where('workspace_id', $id)->delete();
+        AuditLogsSansGarde::executer(fn () => $proprio->table('audit_logs')->where('workspace_id', $id)->delete(), $proprio);
     }
     $proprio->table('workspaces')->whereIn('id', [$e['a'], $e['b']])->delete();
     DB::connection('pgsql_app')->select('SELECT set_config(?, ?, false)', ['app.current_workspace_id', '']);

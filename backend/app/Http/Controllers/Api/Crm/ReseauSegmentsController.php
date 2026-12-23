@@ -1,0 +1,119 @@
+<?php
+
+namespace App\Http\Controllers\Api\Crm;
+
+use App\Crm\ReseauSegments\Criteres;
+use App\Envoi\Campagnes\SelectionApporteurs;
+use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
+use App\Support\WorkspaceContext;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * V2-36c — constructeur de segments des apporteurs (K-quater). AUCUN ENVOI n'est déclenché ni préparé ici (G15).
+ * Ne sortent que des NOMBRES : jamais un apporteur ni ses indicateurs (G9). Population : au contrat seulement (Q2).
+ * Valider journalise qui, quand, le texte et les critères (G5) ; sous 10 destinataires, avertissement (G11).
+ * G1, G2, G12, G17 : garde lexicale sur le texte. G7, G8, G14 relèvent du chemin d'envoi (flux « reseau »).
+ */
+class ReseauSegmentsController extends ConsoleController
+{
+    private const SEUIL_AVERTISSEMENT = 10;
+
+    /** Objectif chiffré, obligation, avantage d'argent, IBAN, taux, palier ou commission : refusés. */
+    private const CONTENU_INTERDIT = '/\b(objectifs?|quotas?|minimum|obligations?|obligatoires?|vous devez|vous devrez|il faut|il faudra|atteindre|atteignez|primes?|bonus|cadeaux?|r[ée]compenses?|iban|taux|paliers?|commissions?)\b/iu';
+
+    public function criteres(): JsonResponse
+    {
+        $data = [];
+        foreach (Criteres::REGISTRE as $nom => $c) {
+            $data[] = ['nom' => $nom, 'libelle' => $c['libelle'], 'type' => $c['type'], 'source' => $c['source'], 'periode' => $c['periode']];
+        }
+
+        return response()->json(['data' => $data]);
+    }
+
+    public function apercu(Request $request): JsonResponse
+    {
+        [$criteres, $periode] = $this->lire($request);
+
+        return response()->json(['data' => $this->dansEspace(fn (string $espace): array => $this->compter($espace, $criteres, $periode))]);
+    }
+
+    public function valider(Request $request): JsonResponse
+    {
+        $auteur = (string) ($request->user()->id ?? abort(401));
+        $v = $request->validate(['nom' => ['required', 'string', 'max:200'], 'texte' => ['required', 'string', 'max:20000']]);
+        foreach (['nom', 'texte'] as $champ) {
+            if (preg_match(self::CONTENU_INTERDIT, (string) $v[$champ], $trouve) === 1) {
+                throw ValidationException::withMessages([$champ => 'Contenu refusé (« ' . $trouve[0] . ' ») : ni objectif, ni obligation, ni avantage d’argent, ni barème.']);
+            }
+        }
+        [$criteres, $periode] = $this->lire($request);
+
+        return $this->dansEspace(function (string $espace) use ($v, $criteres, $periode, $auteur): JsonResponse {
+            $compte = $this->compter($espace, $criteres, $periode);
+            if ($compte['compte'] === 0) {
+                return response()->json(['message' => 'Aucun destinataire : rien n’est validé.', 'data' => $compte], 422);
+            }
+            $id = DB::table('reseau_campagnes_validations')->insertGetId([
+                'workspace_id' => $espace, 'nom' => $v['nom'], 'texte' => $v['texte'], 'valide_par' => $auteur,
+                'criteres' => json_encode(['criteres' => (object) $criteres, 'periode' => $periode], JSON_THROW_ON_ERROR),
+                'destinataires' => $compte['compte'], 'avertissement' => $compte['avertissement'],
+            ], 'id');
+
+            return response()->json(['data' => ['id' => $id] + $compte], 201);
+        });
+    }
+
+    /** @return array{0: array<mixed>, 1: array{du: string, au: string}|null} */
+    private function lire(Request $request): array
+    {
+        $criteres = $request->input('criteres', []);
+        if (! is_array($criteres) || ($criteres !== [] && array_is_list($criteres))) {
+            throw ValidationException::withMessages(['criteres' => 'Les critères sont un objet.']);
+        }
+        $p = $request->input('periode');
+        if ($p === null) {
+            return [$criteres, null];
+        }
+        if (! is_array($p) || ! Criteres::estUneDate($p['du'] ?? null) || ! Criteres::estUneDate($p['au'] ?? null) || $p['du'] > $p['au']) {
+            throw ValidationException::withMessages(['periode' => 'Période invalide (du, au).']);
+        }
+
+        return [$criteres, ['du' => (string) $p['du'], 'au' => (string) $p['au']]];
+    }
+
+    /**
+     * @param  array<mixed>  $criteres
+     * @param  array{du: string, au: string}|null  $periode
+     * @return array{compte: int, avertissement: ?string}
+     */
+    private function compter(string $espace, array $criteres, ?array $periode): array
+    {
+        $filtre = Criteres::conditions($criteres, $periode);
+        $conditions = array_merge(['a.workspace_id = ?', SelectionApporteurs::AU_CONTRAT], $filtre['conditions']);
+        $ligne = DB::selectOne(
+            'SELECT count(*) AS n FROM reseau_apporteurs a LEFT JOIN reseau_apporteurs_indicateurs i ON i.workspace_id = a.workspace_id AND i.apporteur_id = a.id WHERE ' . implode(' AND ', $conditions),
+            [$espace, ...$filtre['parametres']],
+        );
+        $compte = (int) ($ligne->n ?? 0);
+
+        return ['compte' => $compte, 'avertissement' => $compte < self::SEUIL_AVERTISSEMENT ? 'moins_de_10_destinataires' : null];
+    }
+
+    /**
+     * @template T
+     *
+     * @param  callable(string): T  $fn
+     * @return T
+     */
+    private function dansEspace(callable $fn): mixed
+    {
+        $espace = DB::table('workspaces')->where('slug', ReseauApporteurSynchroController::ESPACE_SLUG)->whereNull('deleted_at')->value('id');
+        abort_if(! is_string($espace), 503, 'Espace du réseau absent.');
+
+        return WorkspaceContext::run($espace, fn () => $fn($espace));
+    }
+}

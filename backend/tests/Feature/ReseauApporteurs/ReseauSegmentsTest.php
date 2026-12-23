@@ -1,0 +1,170 @@
+<?php
+
+/**
+ * V2-36c — réception des indicateurs, registre de critères et constructeur de segments (K-quater). Références inventées.
+ */
+
+use App\Crm\ReseauSegments\Criteres;
+use App\Providers\CanalPartnersServiceProvider;
+use App\Support\WorkspaceContext;
+use Database\Seeders\PermissionsAndRolesSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
+use Tests\Support\OriginesJeu;
+use Tests\TestCase;
+
+uses(TestCase::class, RefreshDatabase::class);
+
+const RS_ROUTE = '/api/internal/partners/v1/reseau-apporteur-indicateurs';
+const RS_API = '/api/v1/crm/reseau-segments';
+
+beforeEach(function () {
+    $this->seed(PermissionsAndRolesSeeder::class);
+    config([
+        'crm.console_v2' => true,
+        'crm.partners.mode' => 'actif',
+        'crm.partners.entrant_secrets' => 'prod-2026-12:' . hash('sha256', 'fixture-segments'),
+        'crm.partners.sortant_secrets' => '',
+        'crm.partners.api3_tokens' => '',
+        'crm.partners.kid_essai' => '',
+        'crm.partners.reseau_apporteur_indicateurs' => true,
+        'crm.ingest.max_clock_skew_seconds' => 300,
+        'crm.ingest.replay_store' => 'array',
+    ]);
+    (new CanalPartnersServiceProvider(app()))->boot();
+    $this->axion = OriginesJeu::espace('axion-ia');
+    $this->espace = (string) DB::table('workspaces')->where('slug', 'reseau-apporteurs')->value('id');
+    rsApporteur('zz-ref-aaaa-0001', 'actif');
+    rsApporteur('zz-ref-bbbb-0002', 'actif');
+    rsApporteur('zz-ref-cccc-0003', 'termine');
+});
+
+function rsApporteur(string $ref, string $statut): void
+{
+    $ws = test()->espace;
+    WorkspaceContext::run($ws, fn () => DB::table('reseau_apporteurs')->insert(['workspace_id' => $ws, 'reference_externe' => $ref, 'type' => 'societe', 'statut' => $statut, 'contrat_signe_le' => '2026-01-10']));
+}
+
+/** @param array<string, mixed> $plus */
+function rsRecevoir(array $plus = []): TestResponse
+{
+    $corps = $plus + ['reference_externe' => 'zz-ref-aaaa-0001', 'departement' => '38', 'cooptations' => 2, 'emis_le' => '2026-12-10T10:00:00Z',
+        'ventes' => [['jour' => '2026-03-15', 'nombre' => 2, 'ca_centimes' => 150000], ['jour' => '2026-09-01', 'nombre' => 1, 'ca_centimes' => 50000]]];
+    $json = json_encode($corps, JSON_THROW_ON_ERROR);
+    $cle = 'rs-' . Str::lower(Str::random(16));
+    static $decalage = 0;
+    $ts = (string) (time() + $decalage++);
+
+    return test()->call('POST', RS_ROUTE, [], [], [], [
+        'CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json', 'HTTP_X_PARTNERS_TIMESTAMP' => $ts,
+        'HTTP_X_PARTNERS_KID' => 'prod-2026-12', 'HTTP_IDEMPOTENCY_KEY' => $cle,
+        'HTTP_X_PARTNERS_SIGNATURE' => hash_hmac('sha256', $ts . '.POST ' . RS_ROUTE . '.' . $cle . '.' . $json, hash('sha256', 'fixture-segments')),
+    ], $json);
+}
+
+function rsConnecter(string $role): void
+{
+    test()->actingAs(OriginesJeu::utilisateur(test()->axion->id, $role, 'rs.' . $role . '@example.invalid'));
+}
+
+/** @param array<string, mixed> $criteres */
+function rsCompte(array $criteres, ?array $periode = ['du' => '2026-01-01', 'au' => '2026-06-30']): int
+{
+    return (int) test()->postJson(RS_API . '/apercu', array_filter(['criteres' => $criteres, 'periode' => $periode]))->assertOk()->json('data.compte');
+}
+
+test('drapeau fermé : 503, rien n’est écrit', function () {
+    config(['crm.partners.reseau_apporteur_indicateurs' => false]);
+    rsRecevoir()->assertStatus(503);
+    expect(DB::table('reseau_apporteurs_indicateurs')->count())->toBe(0);
+});
+
+test('réception : crée, remplace par plus récent, ignore plus ancien', function () {
+    rsRecevoir()->assertOk()->assertJson(['resultat' => 'cree']);
+    rsRecevoir(['cooptations' => 5, 'emis_le' => '2026-12-11T10:00:00Z'])->assertOk()->assertJson(['resultat' => 'mis_a_jour']);
+    rsRecevoir(['cooptations' => 9, 'emis_le' => '2026-12-09T10:00:00Z'])->assertOk()->assertJson(['resultat' => 'ignore']);
+    expect(DB::table('reseau_apporteurs_indicateurs')->count())->toBe(1)
+        ->and(DB::table('reseau_apporteurs_indicateurs')->value('cooptations'))->toBe(5);
+});
+
+test('réception : clés fermées (G17), référence inconnue, valeurs invalides => 422', function (array $plus) {
+    rsRecevoir($plus)->assertStatus(422);
+    expect(DB::table('reseau_apporteurs_indicateurs')->count())->toBe(0);
+})->with([
+    [['iban' => 'fictif']], [['taux' => 10]], [['palier' => 1]], [['commissions' => []]],
+    [['ventes' => [['jour' => '2026-03-15', 'nombre' => 1, 'ca_centimes' => 1, 'taux' => 5]]]],
+    [['ventes' => [['jour' => '2026-02-31', 'nombre' => 1, 'ca_centimes' => 1]]]],
+    [['ventes' => [['jour' => '2026-03-15', 'nombre' => 1, 'ca_centimes' => 1], ['jour' => '2026-03-15', 'nombre' => 1, 'ca_centimes' => 1]]]],
+    [['reference_externe' => 'zz-ref-inconnue']], [['cooptations' => -1]],
+]);
+
+test('le registre est exposé et aucun critère ne lit l’usage de l’espace (G16)', function () {
+    rsConnecter('viewer');
+    $noms = array_column($this->getJson(RS_API . '/criteres')->assertOk()->json('data'), 'nom');
+    expect($noms)->toBe(array_keys(Criteres::REGISTRE));
+    foreach (Criteres::REGISTRE as $nom => $c) {
+        expect($c)->toHaveKeys(['type', 'source', 'sql'])
+            ->and(Criteres::estInterdit($nom . ' ' . $c['source'] . ' ' . $c['sql']))->toBeFalse();
+    }
+});
+
+test('critères combinables sur la période, population au contrat seulement', function () {
+    rsRecevoir()->assertOk();
+    rsRecevoir(['reference_externe' => 'zz-ref-bbbb-0002', 'departement' => '69', 'cooptations' => 0, 'ventes' => []])->assertOk();
+    rsRecevoir(['reference_externe' => 'zz-ref-cccc-0003'])->assertOk(); // contrat terminé : jamais compté
+    rsConnecter('admin');
+
+    expect(rsCompte([], null))->toBe(2)
+        ->and(rsCompte(['ca_periode' => ['min' => 1000, 'max' => 1500]]))->toBe(1)
+        ->and(rsCompte(['ca_periode' => ['min' => 0, 'max' => 0]]))->toBe(1)
+        ->and(rsCompte(['nombre_ventes' => ['min' => 3]], ['du' => '2026-01-01', 'au' => '2026-12-31']))->toBe(1)
+        ->and(rsCompte(['actif' => true]))->toBe(1)
+        ->and(rsCompte(['actif' => false]))->toBe(1)
+        ->and(rsCompte(['cooptations' => ['min' => 1]], null))->toBe(1)
+        ->and(rsCompte(['departement' => ['69']], null))->toBe(1)
+        ->and(rsCompte(['departement' => ['69'], 'actif' => true]))->toBe(0)
+        ->and(rsCompte(['contresignature' => ['du' => '2026-01-01', 'au' => '2026-01-31']], null))->toBe(2)
+        ->and(rsCompte(['etat_contrat' => ['termine']], null))->toBe(0);
+});
+
+test('sans indicateurs reçus, un apporteur n’est jamais compté à 0 €', function () {
+    rsConnecter('admin');
+    expect(rsCompte(['ca_periode' => ['max' => 0]]))->toBe(0);
+});
+
+test('critère interdit ou inconnu, ou période manquante : 422', function (array $corps) {
+    rsConnecter('admin');
+    $this->postJson(RS_API . '/apercu', $corps)->assertStatus(422);
+})->with([
+    [['criteres' => ['derniere_connexion' => ['min' => 1]]]], [['criteres' => ['inconnu' => true]]],
+    [['criteres' => ['ca_periode' => ['min' => 0]]]], [['criteres' => ['cooptations' => ['min' => 3, 'max' => 1]]]],
+]);
+
+test('validation journalisée (G5), avertissement sous 10 (G11), aucun envoi (G15)', function () {
+    Queue::fake();
+    rsConnecter('owner');
+    $corps = ['nom' => 'Lettre de mars', 'texte' => 'Voici les nouvelles du réseau.', 'criteres' => ['etat_contrat' => ['actif']]];
+
+    $this->postJson(RS_API . '/validations', $corps)->assertStatus(201)->assertJsonPath('data.avertissement', 'moins_de_10_destinataires');
+
+    $ligne = WorkspaceContext::run($this->espace, fn () => DB::table('reseau_campagnes_validations')->first());
+    expect($ligne->texte)->toBe($corps['texte'])->and($ligne->valide_par)->not->toBeNull()->and($ligne->destinataires)->toBe(2)
+        ->and($ligne->flux)->toBe('reseau')->and(DB::table('envoi_inscriptions')->count())->toBe(0);
+    Queue::assertNothingPushed();
+});
+
+test('garde de contenu (G1, G2, G12, G17) : texte refusé, rien n’est journalisé', function (string $texte) {
+    rsConnecter('owner');
+    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'texte' => $texte, 'criteres' => []])->assertStatus(422);
+    expect(WorkspaceContext::run($this->espace, fn () => DB::table('reseau_campagnes_validations')->count()))->toBe(0);
+})->with([
+    'Votre objectif : 500 €', 'Vous devez vendre', 'Il faut relancer', 'Un minimum de 2 ventes', 'Une prime vous attend', 'Votre taux évolue', 'Passez au palier 2',
+]);
+
+test('la validation est réservée à qui gère l’espace', function () {
+    rsConnecter('viewer');
+    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'texte' => 'Bonjour.', 'criteres' => []])->assertStatus(403);
+});

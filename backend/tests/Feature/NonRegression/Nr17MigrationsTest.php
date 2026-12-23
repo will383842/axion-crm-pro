@@ -243,6 +243,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_17_130100_envoi_flux_reseau.php',
     // Filet modifié : pourquoi — V2-36 : type de cible « tous » admis sur `envoi_campagnes.cible` (contrainte élargie, ajout seul) ; la resserrer rejetterait des campagnes « tous » valides ; down() inerte, up() rejouable.
     '2026_12_22_000100_envoi_campagnes_cible_tous.php',
+    // Filet modifié : pourquoi — V2-36c : indicateurs des apporteurs et journal des validations (DELETE/TRUNCATE refusés) ; les retirer effacerait des données ; down() inerte, up() rejouable.
+    '2026_12_22_000760_reseau_apporteurs_indicateurs.php',
 ];
 
 /**

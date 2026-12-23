@@ -186,6 +186,74 @@ final class LimitesTest extends PasserelleTestCase
         $this->assertSame(202, $r->statut, $r->corps);
     }
 
+    /** @return iterable<string,array{string}> lien AUTORISÉ suivi d'une ponctuation française ou d'une espace insécable (verdict du 23/12 09:21) */
+    public static function ponctuations(): iterable
+    {
+        $l = 'https://client.example.test';
+        yield 'insécable avant !' => ["Voir {$l}\u{A0}! ok"];
+        yield 'fine insécable avant ?' => ["Voir {$l}\u{202F}? ok"];
+        yield 'espace fine' => ["Voir {$l}\u{2009}; ok"];
+        yield 'guillemets français, insécables' => ["«\u{A0}{$l}\u{A0}»"];
+        yield 'guillemets français collés' => ["«{$l}»."];
+        yield 'guillemets courbes' => ["“{$l}”"];
+        yield 'apostrophes courbes' => ["‘{$l}’, ok"];
+        yield 'points de suspension' => ["Voir {$l}…"];
+        yield 'tiret long' => ["{$l}— ok"];
+        yield 'gras en texte' => ["**{$l}**"];
+        yield 'port puis guillemet' => ["«{$l}:443»"];
+        yield 'www' => ["«\u{A0}www.client.example.test\u{A0}» et www.client.example.test…"];
+        yield 'protocole cité seul' => ['Le protocole https: est chiffré'];
+        yield 'protocole cité, insécable' => ["Avec https:\u{A0}le lien est chiffré"];
+    }
+
+    #[DataProvider('ponctuations')]
+    public function test_lien_autorise_suivi_de_ponctuation_accepte(string $t): void
+    {
+        $this->ecrireLimites(extra: ['hotes_liens' => ['client.example.test', 'www.client.example.test']]);
+        foreach ([self::alternative(quoted_printable_encode($t)), self::html("<p>{$t}</p>")] as $i => $suite) {
+            $r = $this->injecter(self::uuid(), message: self::ENTETES.$suite);
+            $this->assertSame(202, $r->statut, "partie {$i} : {$r->corps}");
+        }
+    }
+
+    /** @return iterable<string,array{string}> la tolérance ci-dessus n'ouvre rien d'autre */
+    public static function ponctuationsTrompeuses(): iterable
+    {
+        $l = 'https://client.example.test';
+        yield 'arobase après une insécable' => ["{$l}\u{A0}@pirate.example.test"];
+        yield 'arobase après un guillemet' => ["{$l}»@pirate.example.test"];
+        yield 'guillemet au milieu' => ["{$l}».pirate.example.test"];
+        yield 'suspension au milieu' => ["{$l}….pirate.example.test"];
+        yield 'tiret au milieu' => ["{$l}—pirate.example.test"];
+        yield 'espace sans largeur' => ["{$l}\u{200B}.pirate.example.test"];
+        yield 'point idéographique' => ["{$l}\u{3002}pirate.example.test"];
+        yield 'hôte refusé puis insécable' => ["https://pirate.example.test\u{A0}!"];
+        yield 'insécable avant l’hôte' => ["https://\u{A0}pirate.example.test"];
+        yield 'protocole puis barres après une espace' => ['https: //pirate.example.test'];
+        yield 'protocole puis barres après une insécable' => ["https:\u{A0}//pirate.example.test"];
+        yield 'protocole sans barre' => ['https:pirate.example.test'];
+        yield 'hôte vide' => ['https:// ok'];
+    }
+
+    #[DataProvider('ponctuationsTrompeuses')]
+    public function test_ponctuation_trompeuse_refusee(string $t): void
+    {
+        foreach ([self::alternative(quoted_printable_encode($t)), self::html("<p>{$t}</p>")] as $suite) {
+            $this->refus($this->injecter(self::uuid(), message: self::ENTETES.$suite), 422, 'lien_interdit');
+        }
+        $this->assertCount(0, $this->kumo->appels);
+    }
+
+    /** Dans un en-tête, un lecteur peut retirer les blancs entre < et > : « https: » suivi d'une espace y reste refusé. */
+    public function test_entete_plus_strict_que_le_corps(): void
+    {
+        foreach (["X-Essai: <https: pirate.example.test/u>\r\n", "X-Essai: a\x1bb\r\n"] as $entete) {
+            $this->refus($this->injecter(self::uuid(), message: $entete.self::ENTETES.self::alternative()), 422, 'lien_interdit');
+        }
+        $r = $this->injecter(self::uuid(), message: 'Subject: =?UTF-8?B?'.base64_encode("Voir https://client.example.test\u{A0}!")."?=\r\n".self::ENTETES.self::alternative());
+        $this->assertSame(202, $r->statut, $r->corps);
+    }
+
     /** @return iterable<string,array{string}> */
     public static function bornes(): iterable
     {
@@ -287,6 +355,16 @@ final class LimitesTest extends PasserelleTestCase
         $this->assertSame(504, $this->injecter(self::ID_1)->statut);
         $this->kumo->pendant = null;
         $this->refus($this->injecter(self::ID_2), 429, 'plafond');
+    }
+
+    /** Un AUTRE message prend la place rendue : le même identifiant ne prouverait rien (sa place est déjà à lui). */
+    public function test_place_rendue_sert_a_un_autre_message(): void
+    {
+        $this->ecrireLimites(['jour' => 1]);
+        $this->kumo->refus = 451;
+        $this->assertSame(429, $this->injecter(self::ID_1)->statut);
+        $this->kumo->refus = null;
+        $this->assertSame(202, $this->injecter(self::ID_2)->statut);
     }
 
     public function test_debit_minute_429_sans_pause_et_version_dans_sante(): void

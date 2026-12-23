@@ -69,7 +69,7 @@ final class ControleAbus
                 $mime[] = [strtolower($m[1]), trim($m[2])];
             }
             $lisible = iconv_mime_decode($ligne, ICONV_MIME_DECODE_CONTINUE_ON_ERROR, 'UTF-8');
-            if ($lisible === false || ! $this->texte($lisible, false)) {
+            if ($lisible === false || ! $this->texte($lisible, false, false)) {
                 return false;
             }
         }
@@ -114,16 +114,32 @@ final class ControleAbus
         return preg_replace('/&#(x[0-9a-f]+|\d+);?/i', '&#$1;', $t) ?? '';
     }
 
-    private function texte(string $brut, bool $html): bool
+    /**
+     * Texte courant seulement, jamais un attribut : l'hôte s'arrête à la première espace Unicode (l'insécable française),
+     * puis perd sa ponctuation typographique FINALE. Avec une arobase, rien n'est retiré : l'hôte réel serait après elle.
+     */
+    private static function sansPonctuation(string $autorite): string
+    {
+        if (str_contains($autorite, '@')) {
+            return $autorite;
+        }
+
+        return preg_replace(['/\p{Z}.*$/su', '/[»«›‹”“„’‘‚…‐‑‒–—―*.,;:!]+$/Du'], '', $autorite) ?? $autorite;
+    }
+
+    private function texte(string $brut, bool $html, bool $corps = true): bool
     {
         if ($html && ! $this->html($brut, 0)) {
             return false;
         }
         $t = html_entity_decode(self::normaliser($brut), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-        preg_match_all('#(?:https?|ftp):[/\\\\]*([^\s"\'<>()\[\]/\\\\?\#]*)#i', $t, $u);
+        // Dans le corps, « https: » suivi d'un blanc puis d'autre chose que « / » est un mot, pas un lien. Pas dans un en-tête :
+        // un lecteur peut y retirer les blancs entre « < » et « > ».
+        $mot = $corps ? '(?!(?:[ \t\r\n]|\xC2\xA0|\xE2\x80\xAF)++(?![/\\\\]))' : '';
+        preg_match_all('#(?:https?|ftp):'.$mot.'[/\\\\]*([^\s"\'<>()\[\]/\\\\?\#]*)#i', $t, $u);
         preg_match_all('#(?<![a-z0-9.@/-])www\.[^\s"\'<>()\[\]/\\\\?\#:,;!]+#i', $t, $w);
         foreach ([...$u[1], ...$w[0]] as $autorite) {
-            if (! $this->hote($autorite)) {
+            if (! $this->hote(self::sansPonctuation($autorite))) {
                 return false;
             }
         }

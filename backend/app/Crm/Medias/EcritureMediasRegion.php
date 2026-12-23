@@ -35,6 +35,7 @@ final class EcritureMediasRegion
     public function __construct(
         private readonly Propositions $propositions,
         private readonly JournalActions $journal,
+        private readonly OppositionsMedia $oppositions,
         private readonly string $workspaceId,
         private readonly string $region,
         private readonly string $lot,
@@ -42,20 +43,28 @@ final class EcritureMediasRegion
     ) {}
 
     /**
-     * Le site et les coordonnées trouvés. Rend les compteurs à augmenter.
+     * Le site et les coordonnées trouvés. Rend les compteurs à augmenter. Les
+     * oppositions sont RELUES ici, sur les lignes verrouillées : une coordonnée
+     * refusée depuis la lecture n'est ni écrite ni proposée.
      *
+     * @param  stdClass  $lu  la ligne lue au départ (`MediasRegion::selectionSql`)
      * @param  array{url: string, preuve: string, methode: string}  $site
      * @param  array{email?: array{0: string, 1: string}, phone?: array{0: string, 1: string}}  $contacts  champ → [valeur, page]
+     * @param  bool  $incomplet  une page de contact était en panne
      * @return list<string>
      */
-    public function ecrire(int $id, array $site, array $contacts): array
+    public function ecrire(stdClass $lu, array $site, array $contacts, bool $incomplet = false): array
     {
-        $m = $this->mediaLibre($id);
-        $fiche = $m === null || $m->company_id === null ? null : $this->fiche((int) $m->company_id);
-        if ($m === null || ($m->company_id !== null && $fiche === null)) {
+        $id = (int) $lu->id;
+        [$m, $fiche] = $this->relire($lu);
+        if ($m === null) {
             return ['ecartes'];
         }
-        $compteurs = $ecrits = $conflits = [];
+        [$contacts, $compteurs] = $this->oppositions->retirer($m, $fiche, $contacts);
+        if ($incomplet) {
+            $compteurs[] = 'contacts_non_lus';
+        }
+        $ecrits = $conflits = [];
         $libre = static fn (string $champ): bool => trim((string) $m->{$champ}) === '' && ! ($fiche->protegee ?? false)
             && ! in_array($fiche->origines[self::CHAMPS[$champ]] ?? null, Taxonomy::FIELD_ORIGINS_PROTEGEES, true);
         // Sans site écrit, ses coordonnées ne sont pas écrites non plus : elles suivent sa proposition.
@@ -82,7 +91,7 @@ final class EcritureMediasRegion
         $socials = json_decode((string) $m->socials, true);
         $avant = ['website_status' => $m->website_status, 'website_method' => $m->website_method, 'website_checked_at' => $m->website_checked_at,
             'contacts_scraped_at' => is_array($socials) ? ($socials['contacts_scraped_at'] ?? null) : null];
-        $marques = [MediasRegion::CLE => $this->marqueur($siteEcrit ? 'site' : 'propose', $site['preuve'])];
+        $marques = [MediasRegion::CLE => $this->marqueur($siteEcrit ? 'site' : 'propose', $site['preuve']) + ($incomplet ? ['contacts' => 'panne'] : [])];
         $colonnes = $ecrits;
         if ($siteEcrit) {
             $colonnes += ['website_status' => 'found', 'website_method' => $site['methode'], 'website_checked_at' => now(), 'updated_at' => now()];
@@ -98,9 +107,10 @@ final class EcritureMediasRegion
     }
 
     /** Aucun site prouvé : le seul marqueur, pour ne pas chercher deux fois. Rend le compteur à augmenter. */
-    public function sansSite(int $id): string
+    public function sansSite(stdClass $lu): string
     {
-        if ($this->mediaLibre($id) === null) {
+        $id = (int) $lu->id;
+        if ($this->relire($lu)[0] === null) {
             return 'ecartes';
         }
         if (! $this->aBlanc) {
@@ -114,12 +124,21 @@ final class EcritureMediasRegion
         return 'sans_site';
     }
 
+    /** Rien de conclu (`panne`, `change`, `erreur`) : la ligne `media` n'est pas touchée, le prochain passage la reprend. */
+    public function aReprendre(int $id, string $raison): void
+    {
+        if (! $this->aBlanc) {
+            $this->tracer(MediasRegion::EVENEMENT_A_REPRENDRE, $id, ['raison' => $raison]);
+        }
+    }
+
     /**
      * Retour arrière d'un lot : chaque champ qu'il a écrit est revidé s'il porte
      * ENCORE la valeur écrite ; une valeur changée depuis est gardée. Le média
-     * peut alors être cherché à nouveau. Les propositions ouvertes restent.
+     * peut alors être cherché à nouveau, mais seulement avec `--depuis-debut`.
+     * Les propositions ouvertes restent. Un média à la corbeille est sauté et compté.
      *
-     * @return array{medias: int, champs: int, gardes: int}|null null : lot inconnu
+     * @return array{medias: int, champs: int, gardes: int, corbeille: int}|null null : lot inconnu
      */
     public function annuler(): ?array
     {
@@ -129,14 +148,19 @@ final class EcritureMediasRegion
         if ($evenements->isEmpty()) {
             return null;
         }
-        $bilan = ['medias' => 0, 'champs' => 0, 'gardes' => 0];
+        $bilan = ['medias' => 0, 'champs' => 0, 'gardes' => 0, 'corbeille' => 0];
         foreach ($evenements as $e) {
             $contexte = (array) json_decode((string) $e->context, true);
-            $m = DB::table('media')->where('id', (int) $e->resource_id)->where('workspace_id', $this->workspaceId)->whereNull('deleted_at')
-                ->when(! $this->aBlanc, static fn ($q) => $q->lockForUpdate())->first(['id', 'website', 'email', 'phone', 'socials']);
+            $m = DB::table('media')->where('id', (int) $e->resource_id)->where('workspace_id', $this->workspaceId)
+                ->when(! $this->aBlanc, static fn ($q) => $q->lockForUpdate())->first(['id', 'website', 'email', 'phone', 'socials', 'deleted_at']);
             $socials = $m === null ? null : json_decode((string) $m->socials, true);
             // Déjà annulé, ou marqué depuis par un autre lot : rien à défaire.
             if ($m === null || ! is_array($socials) || ($socials[MediasRegion::CLE]['lot'] ?? null) !== $this->lot) {
+                continue;
+            }
+            if ($m->deleted_at !== null) {
+                $bilan['corbeille']++;
+
                 continue;
             }
             $colonnes = [];
@@ -172,13 +196,36 @@ final class EcritureMediasRegion
         return $bilan;
     }
 
+    /**
+     * Le média et sa fiche, verrouillés, s'ils sont restés ceux qu'on a lus : nom, SIREN et éditeur ont servi à
+     * prouver le site et à juger les oppositions. Sinon [null, null], et le média est à reprendre.
+     *
+     * @return array{0: stdClass|null, 1: stdClass|null}
+     */
+    private function relire(stdClass $lu): array
+    {
+        $m = $this->mediaLibre((int) $lu->id);
+        $fiche = $m === null || $m->company_id === null ? null : $this->fiche((int) $m->company_id);
+        $cle = static fn (mixed ...$v): array => array_map(static fn (mixed $x): string => trim((string) $x), $v);
+        if ($m === null || ($m->company_id !== null && $fiche === null)
+            || $cle($m->name, $m->siren, $m->company_id, $fiche?->siren) !== $cle($lu->name, $lu->siren, $lu->company_id, $lu->fiche_siren)) {
+            if ($m !== null) { // sinon il est supprimé, déjà passé ou pourvu d'un site : rien à reprendre
+                $this->aReprendre((int) $lu->id, 'change');
+            }
+
+            return [null, null];
+        }
+
+        return [$m, $fiche];
+    }
+
     /** Le média, verrouillé (sauf à blanc), s'il est toujours vivant, sans site et jamais passé. */
     private function mediaLibre(int $id): ?stdClass
     {
         return DB::table('media')->where('id', $id)->where('workspace_id', $this->workspaceId)->whereNull('deleted_at')
             ->whereRaw("COALESCE(btrim(website), '') = '' AND (socials -> '" . MediasRegion::CLE . "') IS NULL")
             ->when(! $this->aBlanc, static fn ($q) => $q->lockForUpdate())
-            ->first(['id', 'company_id', 'website', 'email', 'phone', 'website_status', 'website_method', 'website_checked_at', 'socials']);
+            ->first(['id', 'name', 'siren', 'company_id', 'website', 'email', 'phone', 'website_status', 'website_method', 'website_checked_at', 'socials']);
     }
 
     /** La fiche ouverte de l'éditeur, avec `origines`, `protegee` et `seul` (elle ne porte que ce média) ; null si elle est fermée. */
@@ -188,7 +235,7 @@ final class EcritureMediasRegion
         $f = DB::table('companies')->where('id', $companyId)->where('workspace_id', $this->workspaceId)
             ->whereNull('deleted_at')->whereNull('insee_ferme_le')->whereNull('insee_non_diffusible_le')
             ->when(! $this->aBlanc, static fn ($q) => $q->sharedLock())
-            ->selectRaw('id, website, email_generic, phone, field_origins, NOT ' . FichesProtegees::conditionSql('companies.id', $tags, 'companies.workspace_id') . ' AS protegee,
+            ->selectRaw('id, siren, legal_form, metadata, website, email_generic, phone, field_origins, NOT ' . FichesProtegees::conditionSql('companies.id', $tags, 'companies.workspace_id') . ' AS protegee,
                 (SELECT count(*) FROM media n WHERE n.company_id = companies.id AND n.deleted_at IS NULL) = 1 AS seul')->first();
         if ($f !== null) {
             $f->origines = (array) json_decode((string) $f->field_origins, true);

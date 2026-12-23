@@ -27,6 +27,8 @@ use App\Crm\Taxonomy;
  *     (planifiée, sans règle d'opposition) ne repasse pas derrière ;
  *   - `business_events` (ajout seul) : le lot, les champs écrits et l'état
  *     d'avant, pour `--annuler`. Adresse et numéro n'y sont qu'en empreinte.
+ *     C'est aussi là qu'est noté un média « à reprendre » (panne) : la ligne
+ *     `media` n'est pas touchée (`repriseSql`).
  */
 final class MediasRegion
 {
@@ -40,6 +42,9 @@ final class MediasRegion
     public const EVENEMENT = 'media.region.enrichi';
 
     public const EVENEMENT_SANS_SITE = 'media.region.sans_site';
+
+    /** Rien n'a été conclu (panne, média ou fiche changés, erreur) : pas de marqueur, repris au prochain passage. */
+    public const EVENEMENT_A_REPRENDRE = 'media.region.a_reprendre';
 
     public const EVENEMENT_ANNULATION = 'media.region.annule';
 
@@ -106,24 +111,57 @@ final class MediasRegion
      */
     public static function selectionSql(string $workspaceId, string $region, ?array $types, int $curseur, int $limite): array
     {
+        [$perimetre, $liaisons] = self::perimetreSql($workspaceId, $region, $types);
+
+        return ["{$perimetre} AND m.id > ? ORDER BY m.id LIMIT ?", [...$liaisons, $curseur, $limite]];
+    }
+
+    /**
+     * Les médias déjà dépassés par le curseur (`$jusqua` compris) dont la
+     * DERNIÈRE trace dit « à reprendre », la plus ancienne d'abord : un site en
+     * panne durable ne prend pas la place des autres. Un média annulé n'en est
+     * pas : sa dernière trace est l'annulation.
+     *
+     * @param  list<string>|null  $types
+     * @return array{0: string, 1: list<int|string>}
+     */
+    public static function repriseSql(string $workspaceId, string $region, ?array $types, int $jusqua, int $limite): array
+    {
+        [$perimetre, $liaisons] = self::perimetreSql($workspaceId, $region, $types);
+        $actions = [self::EVENEMENT, self::EVENEMENT_SANS_SITE, self::EVENEMENT_A_REPRENDRE, self::EVENEMENT_ANNULATION];
+
+        return [
+            "SELECT r.* FROM ({$perimetre} AND m.id <= ?) r
+               JOIN LATERAL (SELECT e.id, e.action FROM business_events e
+                              WHERE e.workspace_id = ? AND e.resource_type = 'media' AND e.resource_id = r.id::text AND e.action IN (" . self::marques($actions) . ')
+                              ORDER BY e.id DESC LIMIT 1) t ON t.action = ?
+              ORDER BY t.id LIMIT ?',
+            [...$liaisons, $jusqua, $workspaceId, ...$actions, self::EVENEMENT_A_REPRENDRE, $limite],
+        ];
+    }
+
+    /**
+     * @param  list<string>|null  $types
+     * @return array{0: string, 1: list<string>}
+     */
+    private static function perimetreSql(string $workspaceId, string $region, ?array $types): array
+    {
         [$dansLaRegion, $liaisons] = self::regionSql($region);
         $types ??= self::types();
         $incertains = "'" . implode("', '", MediaIncertain::TYPES_INCERTAINS) . "'";
 
         return [
-            "SELECT m.id, m.name, m.siren, m.company_id
+            "SELECT m.id, m.name, m.siren, m.company_id, (SELECT s.siren FROM companies s WHERE s.id = m.company_id) AS fiche_siren
                FROM media m
-              WHERE m.workspace_id = ? AND m.id > ? AND m.deleted_at IS NULL
+              WHERE m.workspace_id = ? AND m.deleted_at IS NULL
                 AND {$dansLaRegion}
                 AND m.media_family = 'editorial' AND m.media_type IN (" . self::marques($types) . ")
                 AND NOT (m.source = '" . MediaIncertain::SOURCE_NAF . "' AND m.media_type IN ({$incertains}))
                 AND COALESCE(btrim(m.website), '') = '' AND COALESCE(btrim(m.email::text), '') = ''
                 AND (m.socials -> '" . self::CLE . "') IS NULL
                 AND NOT EXISTS (SELECT 1 FROM companies f WHERE f.id = m.company_id AND (f.deleted_at IS NOT NULL
-                                OR f.insee_ferme_le IS NOT NULL OR f.insee_non_diffusible_le IS NOT NULL))
-              ORDER BY m.id
-              LIMIT ?",
-            [$workspaceId, $curseur, ...$liaisons, ...$types, $limite],
+                                OR f.insee_ferme_le IS NOT NULL OR f.insee_non_diffusible_le IS NOT NULL))",
+            [$workspaceId, ...$liaisons, ...$types],
         ];
     }
 

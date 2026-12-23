@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Crm\Journal\JournalActions;
 use App\Crm\Medias\EcritureMediasRegion;
+use App\Crm\Medias\ExistenceDomaine;
 use App\Crm\Medias\MediasRegion;
 use App\Crm\Medias\OppositionsMedia;
 use App\Crm\Medias\RechercheMediaRegion;
@@ -16,7 +17,6 @@ use App\Crm\Referentiels\Classement;
 use App\Crm\Scraping\EmailMxValidator;
 use App\Crm\Sites\CurseurTraitement;
 use App\Crm\Sites\GardeDisque;
-use App\Crm\Sites\PreuveSiren;
 use App\Crm\Sites\TelephoneSiteVerifie;
 use App\Crm\Sites\VerificationSite;
 use App\Services\Domain\DomainFinderService;
@@ -46,6 +46,14 @@ use Throwable;
  * commandes de sites ; curseur persistant par région ; une transaction par
  * paquet. `--dry-run` : sites lus, AUCUNE écriture. Rapport : des nombres.
  *
+ * PANNE ≠ « aucun site » : si aucun site n'est prouvé et qu'un candidat n'a pas
+ * répondu, le média n'est pas marqué ; il est repris au passage suivant, après
+ * les médias jamais lus. `PANNES_SUITE_MAX` médias de suite sans AUCUNE réponse :
+ * c'est notre réseau, le lot s'arrête et le curseur reste avant eux.
+ *
+ * CONDITION D'ALLUMAGE : reclasser d'abord cette commande de `HORS_COLLECTE`
+ * vers le système « presse » dans `RegistreCollectes`.
+ *
  * Interrupteur `CRM_MEDIAS_ENRICHIR_ACTIF` (éteint par défaut) : sans lui, seuls
  * `--dry-run` et `--annuler` sont possibles.
  *
@@ -71,12 +79,17 @@ class CrmMediasEnrichirRegion extends Command
     /** Le verrou de `crm:entreprises:verifier-sites` : un seul traitement de sites à la fois. */
     private const VERROU = 'crm:entreprises:verifier-sites:';
 
+    /** Médias de suite dont aucun candidat n'a répondu avant d'arrêter le lot (comme `crm:entreprises:chercher-site-sans-site`). */
+    public const PANNES_SUITE_MAX = 10;
+
     private const LIBELLES = [
         'lus' => 'médias lus',
         'website_ecrits' => 'sites prouvés et écrits',
         'email_ecrits' => 'e-mails de rédaction écrits',
         'phone_ecrits' => 'téléphones écrits',
         'sans_site' => 'médias sans site prouvé',
+        'pannes' => 'médias NON marqués : un site possible n\'a pas répondu (repris au passage suivant)',
+        'autre_siren' => 'sites au bon nom écartés (mentions légales au SIREN d\'un autre)',
         'propositions' => 'propositions ouvertes (fiche protégée, valeur saisie ou déjà présente)',
         'deja_proposes' => 'déjà proposés, ou identiques à la fiche',
         'conflits_sans_file' => 'conflits non proposables (sans fiche, ou fiche de plusieurs médias)',
@@ -85,6 +98,8 @@ class CrmMediasEnrichirRegion extends Command
         'nominatives' => 'adresses nominatives vues, jamais écrites',
         'rejet_opposition' => 'adresses et numéros refusés (opposition, ou numéro d\'une personne)',
         'rejet_mx' => 'adresses refusées (domaine sans courrier)',
+        'rejet_mobile' => 'mobiles vus hors des mentions légales, jamais écrits',
+        'contacts_non_lus' => 'sites trouvés dont une page de contact n\'a pas répondu',
         'telephone_personne' => 'téléphones non relevés (éditeur inconnu ou personne physique)',
         'ecartes' => 'écartés (média ou fiche modifiés pendant la lecture)',
         'erreurs' => 'erreurs (non marquées)',
@@ -97,6 +112,11 @@ class CrmMediasEnrichirRegion extends Command
     private string $workspaceId = '';
 
     private bool $aBlanc = false;
+
+    /** Médias de suite sans aucune réponse, et l'identifiant juste avant le premier. */
+    private int $suite = 0;
+
+    private int $avantSuite = 0;
 
     private RechercheMediaRegion $recherche;
 
@@ -152,8 +172,8 @@ class CrmMediasEnrichirRegion extends Command
         }
         $this->workspaceId = (string) $workspaceId;
         $lot = $annuler ?? (string) Str::uuid();
-        $this->ecriture = new EcritureMediasRegion($propositions, $journal, $this->workspaceId, $annuler === null ? (string) $region : '', $lot, $this->aBlanc);
         $this->oppositions = new OppositionsMedia($statut, $this->workspaceId);
+        $this->ecriture = new EcritureMediasRegion($propositions, $journal, $this->oppositions, $this->workspaceId, $annuler === null ? (string) $region : '', $lot, $this->aBlanc);
 
         return WorkspaceContext::run($this->workspaceId, function () use ($annuler, $region, $types, $limite, $paquet, $delai, $timeout, $finder, $maintenant, $jusqua, $forcer, $lot): int {
             $verrou = self::VERROU . $this->workspaceId;
@@ -169,7 +189,7 @@ class CrmMediasEnrichirRegion extends Command
                         Sleep::usleep($ms * 1000);
                     }
                 }, CrmEntreprisesVerifierSites::USER_AGENT);
-                $this->recherche = new RechercheMediaRegion($lecteur, new PreuveSiren($lecteur, $finder), $this->workspaceId);
+                $this->recherche = new RechercheMediaRegion($lecteur, $finder, app(ExistenceDomaine::class), $this->workspaceId);
 
                 return $this->parcourir((string) $region, $types, $limite, $paquet, $this->heureDArret($maintenant, $jusqua === null ? null : (string) $jusqua, $forcer), $lot);
             } finally {
@@ -185,6 +205,9 @@ class CrmMediasEnrichirRegion extends Command
         $disque = app()->bound(GardeDisque::class) ? app(GardeDisque::class) : GardeDisque::depuisConfig();
         $this->bilan = array_fill_keys(array_keys(self::LIBELLES), 0);
         $curseur = (bool) $this->option('depuis-debut') ? 0 : (CurseurTraitement::lire($this->workspaceId, $cle) ?? 0);
+        $depart = $curseur;
+        $reprises = null; // les médias en panne d'un passage précédent, une fois les nouveaux épuisés
+        $this->suite = 0;
         $plafond = (int) (DB::selectOne('SELECT max(id) AS m FROM media WHERE workspace_id = ?', [$this->workspaceId])->m ?? 0);
         $avant = $this->compterMedias($region, $plafond);
         $code = self::SUCCESS;
@@ -201,13 +224,30 @@ class CrmMediasEnrichirRegion extends Command
                     break;
                 }
                 $combien = $limite === null ? $paquet : min($paquet, $limite - $this->bilan['lus']);
-                [$sql, $liaisons] = MediasRegion::selectionSql($this->workspaceId, $region, $types, $curseur, max(0, $combien));
-                $medias = array_values(DB::select($sql, $liaisons));
+                $medias = [];
+                if ($reprises === null) {
+                    [$sql, $liaisons] = MediasRegion::selectionSql($this->workspaceId, $region, $types, $curseur, max(0, $combien));
+                    $medias = array_values(DB::select($sql, $liaisons));
+                    $curseur = $medias === [] ? $curseur : (int) $medias[count($medias) - 1]->id;
+                }
+                $nouveaux = $medias !== [];
+                if (! $nouveaux) {
+                    if ($reprises === null) {
+                        [$sql, $liaisons] = MediasRegion::repriseSql($this->workspaceId, $region, $types, $depart, $limite === null ? PHP_INT_MAX : max(0, $limite - $this->bilan['lus']));
+                        $reprises = array_values(DB::select($sql, $liaisons));
+                    }
+                    $medias = array_splice($reprises, 0, max(0, $combien));
+                }
                 if ($medias === []) {
                     break;
                 }
-                $curseur = (int) $medias[count($medias) - 1]->id;
-                $this->traiterPaquet($medias, $cle, $curseur);
+                $this->traiterPaquet($medias, $cle, $nouveaux ? $curseur : null);
+                if ($this->suite >= self::PANNES_SUITE_MAX) {
+                    $this->error('Arrêt : ' . self::PANNES_SUITE_MAX . ' médias de suite sans aucune réponse du réseau. Aucun n\'est marqué, le curseur reste avant eux.');
+                    Log::warning('crm:medias:enrichir-region arrêt pannes en série');
+                    $code = self::FAILURE;
+                    break;
+                }
             }
         } catch (Throwable $e) {
             $this->error('INTERROMPU : ' . $e::class . '. Les paquets validés restent ; reprise au curseur.');
@@ -232,37 +272,56 @@ class CrmMediasEnrichirRegion extends Command
         return $code;
     }
 
-    /** @param  list<stdClass>  $medias */
-    private function traiterPaquet(array $medias, string $cle, int $curseur): void
+    /**
+     * @param  list<stdClass>  $medias
+     * @param  int|null  $curseur  null : des médias repris, le curseur ne bouge pas
+     */
+    private function traiterPaquet(array $medias, string $cle, ?int $curseur): void
     {
         $delta = ['paquets' => 1];
         // 1. Réseau et oppositions HORS transaction.
-        $trouves = [];
+        $trouves = $sans = $reprendre = [];
         foreach ($medias as $m) {
             $this->compter($delta, 'lus');
             try {
-                $companyId = $m->company_id === null ? null : (int) $m->company_id;
-                $site = $this->recherche->site((int) $m->id, (string) $m->name, $m->siren, $companyId);
-                $trouves[(int) $m->id] = $site === null ? null : [$site, $this->contacts($m, $site, $companyId, $delta)];
+                $r = $this->recherche->site($m);
+                $this->compter($delta, 'autre_siren', $r['autres_siren']);
+                $this->suivrePannes((int) $m->id, $r['reponses'], $r['pannes']);
+                if ($r['site'] !== null) {
+                    $trouves[(int) $m->id] = [$m, $r['site'], ...$this->contacts($m, $r['site'], $delta)];
+                } elseif ($r['pannes'] === 0) {
+                    $sans[(int) $m->id] = $m;
+                } else {
+                    $reprendre[(int) $m->id] = 'panne';
+                    $this->compter($delta, 'pannes');
+                    if ($this->suite >= self::PANNES_SUITE_MAX) {
+                        break; // la suite du paquet n'est pas lue
+                    }
+                }
             } catch (Throwable $e) {
                 $this->erreur($delta, (int) $m->id, $e);
+                $reprendre[(int) $m->id] = 'erreur';
             }
         }
 
         // 2. Une transaction par paquet, curseur compris. À blanc : ni écriture ni transaction.
-        $ecrire = function () use ($trouves, $cle, $curseur, &$delta): void {
-            foreach ($trouves as $id => $trouve) {
-                $un = fn (): array => $trouve === null ? [$this->ecriture->sansSite($id)] : $this->ecriture->ecrire($id, ...$trouve);
+        $ecrire = function () use ($trouves, $sans, $reprendre, $cle, $curseur, &$delta): void {
+            foreach ($trouves + $sans as $id => $trouve) {
+                $un = fn (): array => $trouve instanceof stdClass ? [$this->ecriture->sansSite($trouve)] : $this->ecriture->ecrire(...$trouve);
                 try {
                     foreach ($this->aBlanc ? $un() : DB::transaction($un) as $compteur) {
                         $this->compter($delta, $compteur);
                     }
                 } catch (Throwable $e) {
                     $this->erreur($delta, $id, $e);
+                    $reprendre[$id] = 'erreur';
                 }
             }
-            if (! $this->aBlanc) {
-                CurseurTraitement::ecrire($this->workspaceId, $cle, $curseur);
+            foreach ($reprendre as $id => $raison) {
+                $this->ecriture->aReprendre($id, $raison);
+            }
+            if (! $this->aBlanc && $curseur !== null) {
+                CurseurTraitement::ecrire($this->workspaceId, $cle, $this->suite > 0 ? $this->avantSuite : $curseur);
             }
         };
         $this->aBlanc ? $ecrire() : DB::transaction($ecrire);
@@ -271,36 +330,49 @@ class CrmMediasEnrichirRegion extends Command
         }
     }
 
+    /** Un candidat qui a répondu, même « non », prouve que notre réseau marche. */
+    private function suivrePannes(int $id, int $reponses, int $pannes): void
+    {
+        if ($reponses > 0) {
+            $this->suite = 0;
+        } elseif ($pannes > 0) {
+            $this->avantSuite = $this->suite === 0 ? $id - 1 : $this->avantSuite;
+            $this->suite++;
+        }
+    }
+
     /**
-     * L'e-mail de rédaction et le téléphone qu'on a le droit d'écrire.
+     * L'e-mail de rédaction et le téléphone qu'on a le droit d'écrire, et si une page de contact était en panne.
+     * `EcritureMediasRegion` rejoue les oppositions au moment d'écrire.
      *
      * @param  array{url: string, preuve: string, methode: string, corps: string, finale: string}  $site
      * @param  array<string, int>  $delta
-     * @return array{email?: array{0: string, 1: string}, phone?: array{0: string, 1: string}}
+     * @return array{0: array{email?: array{0: string, 1: string}, phone?: array{0: string, 1: string}}, 1: bool}
      */
-    private function contacts(stdClass $m, array $site, ?int $companyId, array &$delta): array
+    private function contacts(stdClass $m, array $site, array &$delta): array
     {
+        $companyId = $m->company_id === null ? null : (int) $m->company_id;
         $lus = $this->recherche->coordonnees($site);
         [$adresses, $nominatives] = MediasRegion::adressesRetenues(array_keys($lus['adresses']), $site['url']);
         $this->compter($delta, 'nominatives', $nominatives);
+        $this->compter($delta, 'rejet_mobile', $lus['mobiles']);
         $numeros = array_map('strval', array_keys($lus['numeros']));
 
         $fiche = $companyId === null ? null : DB::table('companies')->where('workspace_id', $this->workspaceId)->where('id', $companyId)->whereNull('deleted_at')
             ->first(['siren', 'legal_form', 'metadata', 'email_generic', 'phone']);
-        $media = DB::table('media')->where('workspace_id', $this->workspaceId)->where('id', $m->id)->whereNull('deleted_at')->first(['email', 'phone']);
-        $connus = static fn (mixed ...$v): array => array_values(array_filter(array_map(static fn (mixed $x): string => trim((string) $x), $v), static fn (string $x): bool => $x !== ''));
-        $sirens = array_unique($connus($m->siren, $fiche?->siren)) ?: [null];
-        foreach ($sirens as $siren) {
-            if ($this->oppositions->mediaOppose($siren, $connus($media?->email, $fiche?->email_generic), $connus($media?->phone, $fiche?->phone))) {
-                $this->compter($delta, 'rejet_opposition', count($adresses) + count($numeros));
+        $media = DB::table('media')->where('workspace_id', $this->workspaceId)->where('id', $m->id)->whereNull('deleted_at')->first(['siren', 'email', 'phone']);
+        if ($media === null) {
+            return [[], $lus['panne']]; // corbeille : `ecrire` l'écartera
+        }
+        if ($this->oppositions->refuse($media, $fiche)) {
+            $this->compter($delta, 'rejet_opposition', count($adresses) + count($numeros));
 
-                return [];
-            }
+            return [[], $lus['panne']];
         }
 
         $contacts = [];
         foreach ($adresses as $adresse) {
-            $rejet = $this->oppositions->adresseRefusee($adresse) ? 'rejet_opposition' : ($this->mx->isDeliverable($adresse) ? null : 'rejet_mx');
+            $rejet = $this->oppositions->adresseRefusee($adresse, $companyId) ? 'rejet_opposition' : ($this->mx->isDeliverable($adresse) ? null : 'rejet_mx');
             if ($rejet === null) {
                 $contacts['email'] = [$adresse, $lus['adresses'][$adresse]];
                 break;
@@ -318,7 +390,7 @@ class CrmMediasEnrichirRegion extends Command
             $contacts['phone'] = [$libres[0], $lus['numeros'][$libres[0]]];
         }
 
-        return $contacts;
+        return [$contacts, $lus['panne']];
     }
 
     private function annuler(): int
@@ -328,7 +400,8 @@ class CrmMediasEnrichirRegion extends Command
             return $this->refus('Lot inconnu dans cet espace : rien à annuler.');
         }
         Log::info('crm.medias.enrichir_region.annuler', $bilan + ['dry_run' => $this->aBlanc]);
-        $this->info(($this->aBlanc ? '[À BLANC] ' : '') . "Lot annulé : {$bilan['medias']} médias, {$bilan['champs']} valeurs retirées, {$bilan['gardes']} gardées (changées depuis).");
+        $this->info(($this->aBlanc ? '[À BLANC] ' : '') . "Lot annulé : {$bilan['medias']} médias, {$bilan['champs']} valeurs retirées, {$bilan['gardes']} gardées (changées depuis), {$bilan['corbeille']} médias à la corbeille sautés.");
+        $this->line('Ces médias ne sont pas repris d\'eux-mêmes : pour les chercher de nouveau, relancer la région avec --depuis-debut.');
 
         return self::SUCCESS;
     }

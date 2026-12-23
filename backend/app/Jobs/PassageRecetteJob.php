@@ -13,6 +13,7 @@ use App\Crm\Collecte\Moteur\Rythme;
 use App\Crm\Collecte\Moteur\Transport;
 use App\Crm\Collecte\Recette\ValidateurRecette;
 use App\Jobs\Concerns\RunsInWorkspace;
+use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Cache\LockTimeoutException;
@@ -21,6 +22,7 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Throwable;
@@ -33,8 +35,9 @@ use Throwable;
  * n'est pas `actif`, ou la recette est absente ou invalide.
  *
  * - Plafond PAR SITE : `plafond_passage` (ce passage) et `plafond_jour` (compte du jour, via `Rythme`).
- * - Reprise idempotente : le passage se reprend par son identifiant ; une clé de dédoublonnage (site, recette, jour UTC)
- *   empêche un second passage planifié le même jour ; l'ingestion ne crée jamais deux fois la même page.
+ * - Reprise idempotente : le passage se reprend par son identifiant ; une clé de dédoublonnage (site, jour de Paris) empêche
+ *   un second passage planifié le même jour ; l'ingestion ne crée jamais deux fois la même page. Un lancement planifié hors de la
+ *   plage du site n'ouvre rien : il ne consomme pas la clé, le lancement suivant peut servir le site.
  * - Détection de casse PAR TRANCHE de N fiches (réglage du site `tranche_casse`, défaut 50) : le remplissage de chaque
  *   champ de la tranche est comparé à `remplissage_reference` ; en dessous de la moitié de la référence, arrêt
  *   « recette_a_reparer » et la tranche n'est PAS ingérée (données douteuses).
@@ -50,6 +53,9 @@ class PassageRecetteJob implements ShouldQueue
     use Dispatchable, InteractsWithQueue, Queueable, RunsInWorkspace, SerializesModels;
 
     public const TRANCHE_DEFAUT = 50;
+
+    /** Fuseau du « jour » d'un passage : celui des plages horaires (défaut de `Rythme`). */
+    private const FUSEAU = 'Europe/Paris';
 
     /** Une tranche est cassée si un champ rempli à la référence tombe sous cette part de la référence. */
     public const SEUIL_CASSE = 0.5;
@@ -81,17 +87,57 @@ class PassageRecetteJob implements ShouldQueue
         };
     }
 
+    /** Le site est-il ouvert maintenant (jours et plage horaire seulement ; les plafonds se jugent pendant le passage) ? */
+    public static function ouvert(\stdClass $site): bool
+    {
+        return (new Rythme(EssaiRecetteJob::reglagesDuRythme($site)))->peutDemander();
+    }
+
+    /**
+     * Sites actifs à lancer maintenant : ouverts, et sans passage planifié aujourd'hui.
+     * `$repassage` : seulement les sites déjà collectés, et sans passage planifié depuis lundi.
+     *
+     * @return list<string>
+     */
+    public static function aServir(string $espace, bool $repassage = false): array
+    {
+        $aujourdhui = CarbonImmutable::now(self::FUSEAU);
+        $sites = DB::table('collecte_sites')->where('workspace_id', $espace)->where('statut', 'actif')
+            ->when($repassage, fn ($q) => $q->whereIn('id', DB::table('commerciaux_collectes_sources')->where('workspace_id', $espace)->select('site_id')))
+            ->orderBy('id')->get()->filter(self::ouvert(...));
+        $cles = [];
+        foreach ($sites as $site) {
+            for ($i = $repassage ? $aujourdhui->dayOfWeekIso - 1 : 0; $i >= 0; $i--) {
+                $cles[] = self::cle((string) $site->id, $aujourdhui->subDays($i));
+            }
+        }
+        $servis = DB::table('collecte_passages')->where('workspace_id', $espace)->whereIn('dedup_key', $cles)->pluck('site_id')->all();
+
+        return array_values(array_diff($sites->pluck('id')->map(strval(...))->all(), $servis));
+    }
+
+    /** Le jour est celui de Paris, comme la plage des sites : en UTC, une plage qui commence à minuit donnerait deux passages. */
+    private static function cle(string $site, CarbonImmutable $jour, string $prefixe = 'passage'): string
+    {
+        return $prefixe . ':' . $site . ':' . $jour->format('Ymd');
+    }
+
     public function handle(): void
     {
         $this->inWorkspace($this->espaceDuJob(), function (): void {
             $espace = (string) $this->espaceDuJob();
             $site = DB::table('collecte_sites')->where('workspace_id', $espace)->where('id', $this->siteId)->first();
             $recette = $site === null ? null : DB::table('collecte_recettes')->where('workspace_id', $espace)->where('site_id', $this->siteId)->orderByDesc('version')->first();
-            $passage = $this->ouvrirPassage($espace, $recette?->version);
+            $motif = self::refus($site) ?? ($recette === null ? 'recette_absente' : null);
+            if ($motif === null && $site !== null && $this->passageId === null && $this->declencheur === 'planifie' && ! self::ouvert($site)) {
+                Log::info('Collecte : passage planifié arrivé hors de la plage du site, rien n\'est ouvert.', ['site_id' => $this->siteId]);
+
+                return;
+            }
+            $passage = $this->ouvrirPassage($espace, $recette?->version, $motif !== null);
             if ($passage === null) {
                 return; // déjà passé aujourd'hui (clé de dédoublonnage) : rien à faire
             }
-            $motif = self::refus($site) ?? ($recette === null ? 'recette_absente' : null);
             if ($motif !== null || $site === null || $recette === null) {
                 $motif ??= 'recette_absente';
                 $this->clore($espace, $passage, ['issue' => $motif === 'recette_absente' ? 'arrete_recette_cassee' : 'arrete_manuel', 'arret' => $motif, 'compteurs' => ['requetes' => 0]], $recette?->version);
@@ -410,12 +456,13 @@ class PassageRecetteJob implements ShouldQueue
         return $repris && LecturesDuJour::tenuPar($this->siteId, $passage);
     }
 
-    private function ouvrirPassage(string $espace, mixed $version): ?string
+    /** `$refuse` : refusé avant toute lecture (interrupteur, recette absente…). Tracé une fois par jour, sans consommer la clé du passage. */
+    private function ouvrirPassage(string $espace, mixed $version, bool $refuse): ?string
     {
         if ($this->passageId !== null) {
             return DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $this->passageId)->where('site_id', $this->siteId)->exists() ? $this->passageId : null;
         }
-        $cle = $this->declencheur === 'planifie' ? 'passage:' . $this->siteId . ':' . ($version ?? 0) . ':' . now('UTC')->format('Ymd') : null;
+        $cle = $this->declencheur === 'planifie' ? self::cle($this->siteId, CarbonImmutable::now(self::FUSEAU), $refuse ? 'refus' : 'passage') : null;
         $id = (string) Str::uuid();
         $ligne = ['id' => $id, 'workspace_id' => $espace, 'systeme' => 'sites', 'site_id' => $this->siteId, 'recette_version' => $version,
             'mode' => 'reel', 'moteur' => 'http', 'declencheur' => $this->declencheur, 'dedup_key' => $cle];

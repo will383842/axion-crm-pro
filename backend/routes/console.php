@@ -636,30 +636,28 @@ require __DIR__ . '/console/envoi-reactions.php';
 
 // V2-15 — passage réel quotidien des sites actifs (un job par site). FERMÉ par `COLLECTE_SITES_PLANIFIEE` (faux par défaut) :
 // `skip` ici, et le job refuse lui-même (interrupteur réel, notice, registre). La clé du jour empêche un second passage planifié.
-// 10:00 du lundi au vendredi, heure de Paris : DANS la plage par défaut d'un site (lun-ven, 09:00-19:00), sinon `hors_plage` à chaque fois.
+// Chaque heure, on ne lance que les sites OUVERTS à cet instant et pas encore servis aujourd'hui : chacun passe à sa première heure ouverte.
 Schedule::call(static function (): void {
     foreach (DB::table('workspaces')->pluck('id') as $espace) {
         WorkspaceContext::run((string) $espace, static function () use ($espace): void {
-            foreach (DB::table('collecte_sites')->where('workspace_id', $espace)->where('statut', 'actif')->pluck('id') as $site) {
-                dispatch((new PassageRecetteJob((string) $site))->pourEspace((string) $espace));
+            foreach (PassageRecetteJob::aServir((string) $espace) as $site) {
+                dispatch((new PassageRecetteJob($site))->pourEspace((string) $espace));
             }
         });
     }
-})->name('collecte-sites-passages')->weekdays()->at('10:00')->withoutOverlapping(60)->onOneServer()
+})->name('collecte-sites-passages')->hourly()->withoutOverlapping(60)->onOneServer()
     ->skip(static fn (): bool => config('collecte.sites_planifiee') !== true);
 
 // V3-10 — re-passage hebdomadaire des sites DÉJÀ collectés (dernière vue, « plus sur le site »). ÉTEINT par
 // `COLLECTE_REPASSAGE_PLANIFIE` (faux par défaut). Même job et même clé du jour que le passage ci-dessus.
-// Lundi 11:00, dans la même plage par défaut ; si le passage du jour est allumé aussi, il a déjà servi le site et celui-ci ne refait rien.
+// Chaque heure aussi, mais seulement les sites ouverts et sans passage planifié depuis lundi : un par semaine, au premier jour ouvert.
 Schedule::call(static function (): void {
     foreach (DB::table('workspaces')->pluck('id') as $espace) {
         WorkspaceContext::run((string) $espace, static function () use ($espace): void {
-            $sites = DB::table('collecte_sites')->where('workspace_id', $espace)->where('statut', 'actif')
-                ->whereIn('id', DB::table('commerciaux_collectes_sources')->where('workspace_id', $espace)->select('site_id'))->pluck('id');
-            foreach ($sites as $site) {
-                dispatch((new PassageRecetteJob((string) $site))->pourEspace((string) $espace));
+            foreach (PassageRecetteJob::aServir((string) $espace, true) as $site) {
+                dispatch((new PassageRecetteJob($site))->pourEspace((string) $espace));
             }
         });
     }
-})->name('collecte-sites-repassage')->weeklyOn(1, '11:00')->withoutOverlapping(60)->onOneServer()
+})->name('collecte-sites-repassage')->hourly()->withoutOverlapping(60)->onOneServer()
     ->skip(static fn (): bool => config('collecte.repassage_planifie') !== true);

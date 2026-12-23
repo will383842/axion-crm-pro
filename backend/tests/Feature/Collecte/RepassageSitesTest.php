@@ -387,21 +387,141 @@ function rpProchainDepart(Event $e, DateTimeInterface $apres): Carbon
     return Carbon::instance((new CronExpression($e->expression))->getNextRunDate($apres, 0, false, (string) ($e->timezone instanceof DateTimeZone ? $e->timezone->getName() : $e->timezone)));
 }
 
-it('horaire : pendant un an, chaque départ planifié tombe dans la plage par défaut d\'un site', function (string $nom) {
-    [, $site] = rpSite(); // plage et jours non renseignés : ce sont les valeurs par défaut de la base
-    $reglages = EssaiRecetteJob::reglagesDuRythme(DB::table('collecte_sites')->where('id', $site)->first());
+it('horaire : pendant un an, chaque jour ouvert d\'un site a au moins un départ planifié dans sa plage', function (string $nom) {
+    [, $defaut] = rpSite(); // plage et jours non renseignés : ce sont les valeurs par défaut de la base
+    $reglages = EssaiRecetteJob::reglagesDuRythme(DB::table('collecte_sites')->where('id', $defaut)->first());
     expect($reglages)->toMatchArray(['debut_min' => 9 * 60, 'fin_min' => 19 * 60, 'jours' => [1, 2, 3, 4, 5]]);
+    $sites = [
+        'par défaut' => $reglages,
+        'sans 10:00, fermé le lundi' => ['debut_min' => 14 * 60, 'fin_min' => 16 * 60, 'jours' => [2, 4]] + $reglages,
+        'nuit et week-end' => ['debut_min' => 0, 'fin_min' => 5 * 60, 'jours' => [6, 7]] + $reglages,
+    ];
     $e = rpTache($nom);
 
-    $refus = [];
-    $depart = rpProchainDepart($e, Carbon::parse('2026-12-31 23:59:00'));
-    for ($n = 0; $depart->year === 2027; $n++, $depart = rpProchainDepart($e, $depart)) {
+    $servis = array_fill_keys(array_keys($sites), []);
+    $attendus = $servis;
+    $depart = rpProchainDepart($e, Carbon::parse('2026-12-31 23:59:00', 'Europe/Paris'));
+    for (; $depart->year === 2027; $depart = rpProchainDepart($e, $depart)) {
         Carbon::setTestNow($depart);
-        (new Rythme($reglages))->peutDemander() || $refus[] = $depart->format('D Y-m-d H:i T');
+        foreach ($sites as $cas => $r) {
+            in_array($depart->dayOfWeekIso, $r['jours'], true) && $attendus[$cas][$depart->format('Y-m-d')] = true;
+            (new Rythme($r))->peutDemander() && $servis[$cas][$depart->format('Y-m-d')] = true;
+        }
     }
 
-    expect($n)->toBeGreaterThanOrEqual(52)->and($refus)->toBe([]);
+    expect(count($attendus['par défaut']))->toBe(261)->and(array_map(fn (array $j): array => array_keys($j), $servis) === array_map(fn (array $j): array => array_keys($j), $attendus))->toBeTrue();
 })->with('passages planifiés');
+
+/** Joue la tâche `$nom` à chacun de ses départs entre deux instants (heure de Paris) ; rend les départs où le site a été lu. */
+function rpDerouler(string $nom, string $ws, string $site, string $de, string $a): array
+{
+    $e = rpTache($nom);
+    $lus = [];
+    $fin = Carbon::parse($a, 'Europe/Paris');
+    for ($d = rpProchainDepart($e, Carbon::parse($de, 'Europe/Paris')); $d <= $fin; $d = rpProchainDepart($e, $d)) {
+        Carbon::setTestNow($d);
+        rpFauxSite([1, 2]);
+        WorkspaceContext::clear();
+        $e->run(app());
+        rpLectures('/liste?p=1') > 0 && $lus[] = $d->format('D H:i');
+    }
+    WorkspaceContext::set($ws);
+    expect(DB::table('collecte_passages')->where('site_id', $site)->where('declencheur', 'planifie')->pluck('issue')->unique()->all())->toBe($lus === [] ? [] : ['reussi']);
+
+    return $lus;
+}
+
+it('un site fermé à 10:00 et le lundi est servi à sa première heure ouverte, une seule fois par jour (ou par semaine)', function (string $nom, string $interrupteur) {
+    [$ws, $site] = rpSite();
+    rpFauxSite([1, 2]);
+    rpPasser($ws, $site);
+    DB::table('collecte_sites')->where('id', $site)->update(['plage_horaire' => '13:30-17:00', 'jours' => '{2,4}']);
+    config([$interrupteur => true]);
+
+    expect(rpDerouler($nom, $ws, $site, '2027-01-03 23:30', '2027-01-10 23:30'))
+        ->toBe($nom === 'collecte-sites-passages' ? ['Tue 14:00', 'Thu 14:00'] : ['Tue 14:00']);
+})->with('passages planifiés');
+
+it('le « jour » d\'un site est celui de Paris : une plage qui commence à minuit ne donne pas deux passages', function () {
+    [$ws, $site] = rpSite();
+    DB::table('collecte_sites')->where('id', $site)->update(['plage_horaire' => '00:00-06:00', 'jours' => '{1,2}']);
+    config(['collecte.sites_planifiee' => true]);
+
+    expect(rpDerouler('collecte-sites-passages', $ws, $site, '2027-01-03 23:30', '2027-01-05 23:30'))->toBe(['Mon 00:00', 'Tue 00:00']);
+});
+
+it('un lancement hors plage ne consomme pas la clé du jour : le suivant sert le site, le troisième ne refait rien', function () {
+    [$ws, $site] = rpSite();
+    $lancer = function (string $heure) use ($ws, $site): int {
+        Carbon::setTestNow(Carbon::parse('2026-12-16 ' . $heure, 'Europe/Paris'));
+        rpFauxSite([1, 2]);
+        (new PassageRecetteJob($site))->pourEspace($ws)->handle();
+        WorkspaceContext::set($ws);
+
+        return rpLectures('/liste?p=1');
+    };
+
+    expect($lancer('08:00'))->toBe(0)->and(DB::table('collecte_passages')->count())->toBe(0)
+        ->and($lancer('09:00'))->toBe(1)
+        ->and($lancer('10:00'))->toBe(0)
+        ->and(DB::table('collecte_passages')->where('site_id', $site)->sole()->issue)->toBe('reussi');
+});
+
+it('une recette publiée dans la journée ne donne pas un second passage ; un refus avant lecture ne prive pas du passage', function () {
+    [$ws, $site] = rpSite();
+    $lancer = function () use ($ws, $site): int {
+        rpFauxSite([1, 2]);
+        (new PassageRecetteJob($site))->pourEspace($ws)->handle();
+        WorkspaceContext::set($ws);
+
+        return rpLectures('/liste?p=1');
+    };
+    config(['collecte.sites_reel_enabled' => false]);
+    expect($lancer() + $lancer())->toBe(0)
+        ->and(DB::table('collecte_passages')->where('site_id', $site)->sole()->motif_arret)->toBe('interrupteur_ferme'); // tracé une fois par jour
+    config(['collecte.sites_reel_enabled' => true]);
+    expect($lancer())->toBe(1);
+
+    $v1 = (array) DB::table('collecte_recettes')->where('site_id', $site)->first();
+    DB::table('collecte_recettes')->insert(['id' => (string) Str::uuid(), 'version' => 2, 'empreinte' => str_repeat('b', 64)] + $v1);
+    expect($lancer())->toBe(0);
+});
+
+it('deux lancements concurrents, en processus réels sous le rôle applicatif : un seul passage', function () {
+    $proprio = DB::connection('pgsql_owner'); // hors de la transaction du test : les processus doivent voir les données
+    $defaut = DB::getDefaultConnection();
+    DB::setDefaultConnection('pgsql_owner');
+    try {
+        [$ws, $site] = rpSite();
+    } finally {
+        DB::setDefaultConnection($defaut);
+    }
+    try {
+        $depart = sprintf('%.4F', microtime(true) + 3);
+        foreach ([0, 1] as $i) {
+            $procs[$i] = proc_open([PHP_BINARY, base_path('tests/Support/passage-planifie-concurrent.php'), $ws, $site, '2026-12-16 10:00:00', $depart], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $tubes[$i]);
+        }
+        $requetes = [];
+        foreach ($procs as $i => $p) {
+            $requetes[] = (int) stream_get_contents($tubes[$i][1]);
+            $erreur = stream_get_contents($tubes[$i][2]);
+            expect(proc_close($p))->toBe(0, (string) $erreur);
+        }
+        sort($requetes);
+
+        expect($requetes[0])->toBe(0)->and($requetes[1])->toBeGreaterThan(0)
+            ->and($proprio->table('collecte_passages')->where('site_id', $site)->count())->toBe(1);
+    } finally {
+        // Base jetable : le journal refuse tout DELETE, on lève ses déclencheurs le temps de rendre la base vide.
+        $proprio->transaction(function () use ($proprio, $ws): void {
+            $proprio->statement('SET LOCAL session_replication_role = replica');
+            foreach (['collecte_passages', 'collecte_recettes', 'collecte_sites'] as $table) {
+                $proprio->table($table)->where('workspace_id', $ws)->delete();
+            }
+            $proprio->table('workspaces')->where('id', $ws)->delete();
+        });
+    }
+});
 
 it('horaire : lancé à son heure par le planificateur, le passage lit le site au lieu de s\'arrêter sur « hors_plage »', function (string $nom, string $interrupteur) {
     [$ws, $site] = rpSite();

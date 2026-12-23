@@ -98,7 +98,15 @@ export interface EtatReparation {
   a_reparer: boolean;
   depense_micro: number;
   plafond_micro: number;
-  proposition: { version: number; definition: Record<string, unknown>; essai: string | null; remplissage: Record<string, number> } | null;
+  proposition: { version: number; definition: Record<string, unknown>; essai: string | null; champs: ChampMesure[] } | null;
+}
+
+/** Taux d’un champ à l’essai (0 à 1), et sa référence actuelle. `vide` : 0 % ; `baisse` : sous la référence. */
+export interface ChampMesure {
+  champ: string;
+  taux: number;
+  reference: number | null;
+  alerte: 'vide' | 'baisse' | null;
 }
 
 /** Une ligne de l’historique des versions. */

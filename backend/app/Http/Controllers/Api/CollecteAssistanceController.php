@@ -89,6 +89,7 @@ class CollecteAssistanceController extends ApiController
         [$ligne, $site] = $this->recetteEtSite($recette);
         $espace = (string) $ligne->workspace_id;
         $motif = ReparationAssistee::motifInactif($espace, $site, $ligne);
+        $proposition = ReparationAssistee::proposition($espace, (string) $site->id, (int) $ligne->version);
 
         return response()->json(['data' => [
             'disponible' => $motif === null,
@@ -97,7 +98,8 @@ class CollecteAssistanceController extends ApiController
                 ->where('recette_version', $ligne->version)->where('mode', 'reel')->where('issue', 'arrete_recette_cassee')->exists(),
             'depense_micro' => CreationAssistee::depenseDuMois($espace),
             'plafond_micro' => CreationAssistee::plafondMicro(),
-            'proposition' => ReparationAssistee::proposition($espace, (string) $site->id, (int) $ligne->version),
+            'proposition' => $proposition === null ? null
+                : $proposition + ['champs' => ReparationAssistee::champsMesures($proposition, $site->remplissage_reference)],
         ]]);
     }
 

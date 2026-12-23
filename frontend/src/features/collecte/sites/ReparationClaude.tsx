@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Input } from '@/components/ui';
 import { messageApiLisible } from '@/lib/api';
 import { lireReparation, reparerAvecClaude, useDroitsSites, validerReparation } from './api';
-import { formaterMicro, libelleIssue } from './types';
+import { formaterMicro, libelleIssue, type ChampMesure } from './types';
 
 export const useReparation = (recetteId: string | undefined) =>
   useQuery({
@@ -23,6 +23,29 @@ const motifServeur = (e: unknown) =>
   (e as { response?: { data?: { motif?: string } } } | null)?.response?.data?.motif ?? messageApiLisible(e) ?? 'La demande a échoué.';
 
 const CHAMPS = [['reference', 'Fiche de référence'], ['une', 'Fiche actuelle 1'], ['deux', 'Fiche actuelle 2']] as const;
+
+const pourcent = (t: number) => `${Math.round(t * 100)} %`;
+const ALERTES = { vide: 'aucune fiche remplie', baisse: 'en baisse' } as const;
+
+/** Tous les champs mesurés à l'essai, y compris à 0 % : un champ perdu se voit avant de valider. */
+function ChampsMesures({ champs }: { champs: ChampMesure[] }) {
+  if (champs.length === 0) return null;
+  const perdus = champs.filter((c) => c.alerte !== null);
+  return (
+    <div className="space-y-1 text-xs text-slate-600">
+      {perdus.length > 0 ? (
+        <p role="alert" className="font-medium text-amber-800">À vérifier avant de valider : {perdus.map((c) => c.champ).join(', ')}. Ces taux deviendront la référence du site.</p>
+      ) : null}
+      <ul aria-label="Champs remplis à l’essai">
+        {champs.map((c) => (
+          <li key={c.champ} className={c.alerte ? 'font-medium text-amber-800' : undefined}>
+            {c.champ} : {pourcent(c.taux)}{c.reference === null ? '' : ` (référence ${pourcent(c.reference)})`}{c.alerte ? ` · ${ALERTES[c.alerte]}` : ''}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 export function ReparationClaude({ siteId, recetteId, focus }: { siteId: string; recetteId: string; focus: boolean }) {
   const qc = useQueryClient();
@@ -66,9 +89,7 @@ export function ReparationClaude({ siteId, recetteId, focus }: { siteId: string;
       {e?.proposition ? (
         <div className="space-y-2 border-t border-slate-200 pt-2">
           <p className="text-sm text-slate-700">Proposition en version {e.proposition.version} · essai : {e.proposition.essai === null ? 'pas encore commencé' : libelleIssue(e.proposition.essai)}</p>
-          {Object.keys(e.proposition.remplissage).length > 0 ? (
-            <p className="text-xs text-slate-600">Champs remplis : {Object.entries(e.proposition.remplissage).filter(([, t]) => t > 0).map(([c, t]) => `${c} ${Math.round(t * 100)} %`).join(', ') || 'aucun'}</p>
-          ) : null}
+          <ChampsMesures champs={e.proposition.champs} />
           <pre aria-label="Recette proposée" tabIndex={0} className="max-h-64 overflow-auto rounded-lg bg-slate-50 p-3 text-xs">{JSON.stringify(e.proposition.definition, null, 2)}</pre>
           <Button
             type="button"

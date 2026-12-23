@@ -33,6 +33,10 @@ final class CreationAssistee
     /** Verrou de création : au moins 180 s (lecture de la page 60 s, appel Claude 30 s par clé, essai demandé ensuite). */
     public const VERROU_SECONDES = 240;
 
+    /** Le format `recette.v2` décrit à Claude (création ET réparation). */
+    public const FORMAT = 'Clés : format (« recette.v2 »), site, moteur (« http »), decouverte {mode: sitemap|pagination|listes|api_json, depart, filtre_url}, '
+        . "fiche {champs: {nom, telephone, email, ville, code_postal…: liste d'extracteurs css|attr|regex|jsonld|microdata}}, controle {champs_attendus, seuil_casse_pct}.";
+
     private const SCHEMA = [
         'type' => 'object', 'required' => ['recette'], 'additionalProperties' => false,
         'properties' => ['recette' => ['type' => 'string']],
@@ -94,8 +98,7 @@ final class CreationAssistee
             throw new ErreurCreation('masque_incomplet');
         }
         $prompt = "Tu écris une recette de collecte `recette.v2` (JSON) pour le site {$domaine}. Réponds par {\"recette\": \"<la recette en JSON, sous forme de texte>\"}.\n"
-            . 'Clés : format (« recette.v2 »), site, moteur (« http »), decouverte {mode: sitemap|pagination|listes|api_json, depart, filtre_url}, '
-            . "fiche {champs: {nom, telephone, email, ville, code_postal…: liste d'extracteurs css|attr|regex|jsonld|microdata}}, controle {champs_attendus, seuil_casse_pct}.\n"
+            . self::FORMAT . "\n"
             . "La page ci-dessous est réduite : les téléphones valent [TEL] et les e-mails [EMAIL]. Déduis les sélecteurs de la structure.\n\n" . $page;
         if ($page === '' || ! MasquePage::propre($prompt)) {
             throw new ErreurCreation($page === '' ? 'page_vide' : 'masque_incomplet');
@@ -104,17 +107,31 @@ final class CreationAssistee
         $client = self::client($this->rotation, $depense, $cleDepense);
         $r = $client->appeler(ClientClaude::POSTE_RECETTE, $prompt, self::SCHEMA);
 
-        $definition = json_decode((string) $r['donnees']['recette'], true, 64);
+        return ['definition' => self::definitionValide((string) $r['donnees']['recette'], $domaine, $r['cout_micro']), 'cout_micro' => $r['cout_micro']];
+    }
+
+    /**
+     * La recette écrite par Claude (création ET réparation), jugée avant tout enregistrement. Le moteur « navigateur »
+     * est refusé : ces versions sont essayées et rangées sous le moteur « http ».
+     *
+     * @return array<string, mixed>
+     */
+    public static function definitionValide(string $reponse, string $domaine, int $coutMicro): array
+    {
+        $definition = json_decode($reponse, true, 64);
         if (! is_array($definition) || array_is_list($definition)) {
             throw new ErreurClaude(ErreurClaude::SORTIE_INVALIDE, 'Claude : la recette n\'est pas un objet JSON.');
         }
         $definition['site'] = $domaine;
         $erreurs = (new ValidateurRecette)->valider($definition, $domaine, false);
+        if (($definition['moteur'] ?? null) === 'navigateur') {
+            array_unshift($erreurs, ['chemin' => 'moteur', 'code' => 'moteur_navigateur', 'message' => 'Claude ne peut proposer qu’une recette au moteur « http ».']);
+        }
         if ($erreurs !== []) {
-            throw new ErreurCreation('recette_invalide', $erreurs, $r['cout_micro']);
+            throw new ErreurCreation('recette_invalide', $erreurs, $coutMicro);
         }
 
-        return ['definition' => $definition, 'cout_micro' => $r['cout_micro']];
+        return $definition;
     }
 
     /** Le plafond mensuel « recettes » (création ET réparation), en micro-dollars. */

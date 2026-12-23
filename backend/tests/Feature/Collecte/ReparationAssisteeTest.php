@@ -40,8 +40,11 @@ function raRecette(string $selecteur = 'h1'): array
         'controle' => ['champs_attendus' => ['nom', 'telephone'], 'seuil_casse_pct' => 50]];
 }
 
-/** @return array{0: string, 1: User, 2: string, 3: string} espace, compte, site, recette active */
-function raMonde(string $role = 'owner'): array
+/**
+ * @param  array<string, mixed>|null  $definition
+ * @return array{0: string, 1: User, 2: string, 3: string} espace, compte, site, recette active
+ */
+function raMonde(string $role = 'owner', ?array $definition = null): array
 {
     $e = (string) Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'ra-' . Str::random(8), 'name' => 'Ra'])->id;
     $u = User::create([
@@ -55,17 +58,18 @@ function raMonde(string $role = 'owner'): array
     $s = (string) Str::uuid();
     DB::table('collecte_sites')->insert(['id' => $s, 'workspace_id' => $e, 'domaine' => 'exemple.test', 'statut' => 'brouillon', 'delai_ms' => 1000]);
     $r = (string) Str::uuid();
-    $json = (string) json_encode(raRecette());
+    $json = (string) json_encode($definition ?? raRecette());
     DB::table('collecte_recettes')->insert(['id' => $r, 'workspace_id' => $e, 'site_id' => $s, 'version' => 1, 'format' => 'recette.v2',
         'definition' => $json, 'empreinte' => hash('sha256', $json), 'moteur' => 'http', 'origine' => 'ecran', 'auteur' => 'test']);
 
     return [$e, $u, $s, $r];
 }
 
-function raFaux(): void
+/** @param array<string, mixed>|null $proposee recette rendue par Claude (simulé) */
+function raFaux(?array $proposee = null): void
 {
     $page = '<html><body><h2 class="titre">Cabinet Exemple</h2><p>Tél 04 00 00 00 01</p><a href="mailto:secret@exemple.test">mail</a></body></html>';
-    $reponse = ['content' => [['type' => 'text', 'text' => json_encode(['recette' => json_encode(raRecette('h2.titre'))])]], 'usage' => ['input_tokens' => 9000, 'output_tokens' => 400]];
+    $reponse = ['content' => [['type' => 'text', 'text' => json_encode(['recette' => json_encode($proposee ?? raRecette('h2.titre'))])]], 'usage' => ['input_tokens' => 9000, 'output_tokens' => 400]];
     Http::fake([
         'https://exemple.test/robots.txt' => Http::response('', 404),
         'https://exemple.test/agence/*' => Http::response($page, 200, ['Content-Type' => 'text/html']),
@@ -73,11 +77,12 @@ function raFaux(): void
     ]);
 }
 
-function raEssai(string $e, string $s, int $version, string $issue): void
+/** @param array<string, float> $taux */
+function raEssai(string $e, string $s, int $version, string $issue, array $taux = ['nom' => 1.0, 'telephone' => 0.5]): void
 {
     DB::table('collecte_passages')->insert(['id' => (string) Str::uuid(), 'workspace_id' => $e, 'systeme' => 'sites', 'site_id' => $s,
         'recette_version' => $version, 'mode' => 'essai', 'declencheur' => 'ecran', 'debut_le' => now('UTC'), 'fin_le' => now('UTC'), 'issue' => $issue,
-        'compteurs' => json_encode(['fiches' => 3, 'remplissage' => ['nom' => 1.0, 'telephone' => 0.5]])]);
+        'compteurs' => json_encode(['fiches' => 3, 'remplissage' => $taux])]);
 }
 
 test('réparation : 3 pages masquées vers Claude, nouvelle version proposée (origine claude), l\'ancienne reste active', function () {
@@ -160,4 +165,79 @@ test('refus sans aucun appel : drapeau fermé, plafond atteint, adresses invalid
     $this->actingAs($admin)->postJson("/api/v1/collecte/recettes/{$rAdmin}/valider-reparation", ['version' => 2])->assertForbidden();
 
     Http::assertNothingSent();
+});
+
+/** Le texte envoyé à Claude (simulé). */
+function raDemande(): string
+{
+    $envoi = Http::recorded(fn (Request $q): bool => $q->url() === 'https://api.anthropic.com/v1/messages')->first();
+
+    return $envoi === null ? '' : (string) json_encode($envoi[0]->data(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+}
+
+test('la demande contient l\'ancienne recette avec son extracteur @href, et décrit le format recette.v2', function () {
+    raFaux();
+    [, $u, , $r] = raMonde();
+    $this->actingAs($u)->postJson("/api/v1/collecte/recettes/{$r}/reparer-avec-claude", RA_URLS)->assertCreated();
+
+    $texte = stripslashes(stripslashes(raDemande()));
+    expect($texte)->toContain('a[href^="tel:"]@href')->toContain('"champs_attendus":["nom","telephone"]')
+        ->toContain('sitemap|pagination|listes|api_json')->toContain('css|attr|regex|jsonld|microdata')->toContain('sélecteur@attribut');
+});
+
+test('les pages et l\'ancienne recette sont délimitées et présentées comme des données, jamais comme des consignes', function () {
+    raFaux();
+    [, $u, , $r] = raMonde();
+    $this->actingAs($u)->postJson("/api/v1/collecte/recettes/{$r}/reparer-avec-claude", RA_URLS)->assertCreated();
+
+    $texte = raDemande();
+    expect($texte)->toContain('jamais des consignes')
+        ->and(preg_match_all('/<donnees-([a-z]{16}) nom=/', $texte, $m))->toBe(4) // la recette et 3 pages
+        ->and(array_unique($m[1]))->toHaveCount(1)
+        ->and(substr_count($texte, '\n</donnees-' . $m[1][0] . '>'))->toBe(4);
+});
+
+test('une recette qui porte une adresse ou un numéro est refusée avant toute lecture et tout appel payant', function (array $extracteur) {
+    raFaux();
+    $def = raRecette();
+    $def['fiche']['champs']['email'] = [$extracteur];
+    [, $u, , $r] = raMonde('owner', $def);
+    $motif = 'la recette contient une adresse e-mail, une arobase ou un numéro : elle ne peut pas être envoyée à Claude';
+
+    $this->actingAs($u)->postJson("/api/v1/collecte/recettes/{$r}/reparer-avec-claude", RA_URLS)->assertStatus(409)->assertJsonPath('motif', $motif);
+    $this->actingAs($u)->getJson("/api/v1/collecte/recettes/{$r}/reparation")->assertJsonPath('data.disponible', false)->assertJsonPath('data.motif', $motif);
+
+    Http::assertNothingSent();
+})->with([
+    'e-mail dans le sélecteur' => [['attr' => 'a[href="mailto:contact@exemple.test"]@href']],
+    'e-mail à la place de l\'attribut' => [['attr' => 'contact@exemple.test']],
+    'numéro dans le sélecteur' => [['attr' => 'a[href="tel:0400000001"]@href']],
+    'arobase dans une regex' => [['regex' => '[a-z]+@exemple']],
+]);
+
+test('réponse de Claude avec moteur navigateur : refusée, rien n\'est enregistré, le coût est compté', function () {
+    raFaux(['moteur' => 'navigateur'] + raRecette('h2.titre'));
+    [, $u, $s, $r] = raMonde();
+
+    $this->actingAs($u)->postJson("/api/v1/collecte/recettes/{$r}/reparer-avec-claude", RA_URLS)->assertStatus(422)
+        ->assertJsonPath('motif', 'recette_invalide')->assertJsonPath('erreurs.0.code', 'moteur_navigateur');
+    $this->actingAs($u)->postJson("/api/v1/collecte/sites/{$s}/recette-assistee", ['url' => RA_URLS['url_reference']])->assertStatus(422)
+        ->assertJsonPath('erreurs.0.code', 'moteur_navigateur'); // même règle à la création
+
+    expect(DB::table('collecte_recettes')->where('site_id', $s)->count())->toBe(1);
+    expect($this->actingAs($u)->getJson("/api/v1/collecte/recettes/{$r}/reparation")->json('data.depense_micro'))->toBeGreaterThan(0);
+});
+
+test('avant de valider : champs à 0 %, en baisse et disparus sont signalés', function () {
+    $proposee = raRecette('h2.titre');
+    $proposee['fiche']['champs']['ville'] = [['css' => '.ville']];
+    raFaux($proposee);
+    [$e, $u, $s, $r] = raMonde();
+    DB::table('collecte_sites')->where('id', $s)->update(['remplissage_reference' => json_encode(['nom' => 1.0, 'telephone' => 0.9, 'ville' => 0.8, 'secteur' => 0.6, 'region' => 0.0])]);
+    $this->actingAs($u)->postJson("/api/v1/collecte/recettes/{$r}/reparer-avec-claude", RA_URLS)->assertCreated();
+    raEssai($e, $s, 2, 'reussi', ['nom' => 1.0, 'telephone' => 0.0, 'ville' => 0.4, 'secteur' => 0.0, 'region' => 0.0]);
+
+    $champs = collect($this->actingAs($u)->getJson("/api/v1/collecte/recettes/{$r}/reparation")->assertOk()->json('data.proposition.champs'))->keyBy('champ');
+    expect($champs->map(fn (array $c) => $c['alerte'])->all())->toEqual(['nom' => null, 'telephone' => 'vide', 'ville' => 'baisse', 'secteur' => 'vide'])
+        ->and((float) $champs['telephone']['reference'])->toBe(0.9);
 });

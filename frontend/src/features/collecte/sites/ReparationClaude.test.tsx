@@ -1,6 +1,6 @@
 /** V2-16b — « Réparer avec Claude » : inactif avec motif, en cours, erreur, réussi, validation, alerte, clavier. */
 import { describe, expect, it } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse, type HttpHandler } from 'msw';
 
@@ -74,7 +74,7 @@ describe('V2-16b — réparer une recette avec Claude', () => {
   it('proposition : validation impossible sans essai réussi, puis envoyée avec le numéro de version', async () => {
     let essai = 'echec';
     let corps: unknown;
-    const vue = await monter(() => etat({ proposition: { version: 2, essai, definition: {}, remplissage: { nom: 1 } } }), [
+    const vue = await monter(() => etat({ proposition: { version: 2, essai, definition: {}, champs: [] } }), [
       http.post(apiUrl(`/collecte/recettes/${REC}/valider-reparation`), async ({ request }) => { corps = await request.json(); return HttpResponse.json({ data: { version: 3 } }, { status: 201 }); }),
     ]);
     expect(await screen.findByRole('button', { name: 'Valider la version 2' })).toBeDisabled();
@@ -83,6 +83,18 @@ describe('V2-16b — réparer une recette avec Claude', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Valider la version 2' })).toBeEnabled());
     await userEvent.setup().click(screen.getByRole('button', { name: 'Valider la version 2' }));
     await waitFor(() => expect(corps).toEqual({ version: 2 }));
+  });
+
+  it('avant de valider : les champs à 0 % et en baisse sont affichés et signalés', async () => {
+    const champs = [
+      { champ: 'nom', taux: 1, reference: 1, alerte: null },
+      { champ: 'telephone', taux: 0, reference: 0.9, alerte: 'vide' },
+      { champ: 'ville', taux: 0.4, reference: 0.8, alerte: 'baisse' },
+    ];
+    await monter(() => etat({ proposition: { version: 2, essai: 'reussi', definition: {}, champs } }));
+    const lignes = within(await screen.findByRole('list', { name: 'Champs remplis à l’essai' })).getAllByRole('listitem').map((l) => l.textContent);
+    expect(lignes).toEqual(['nom : 100 % (référence 100 %)', 'telephone : 0 % (référence 90 %) · aucune fiche remplie', 'ville : 40 % (référence 80 %) · en baisse']);
+    expect(screen.getByRole('alert')).toHaveTextContent('À vérifier avant de valider : telephone, ville.');
   });
 
   it('alerte « recette à réparer » : son bouton ramène à la réparation depuis un autre onglet', async () => {

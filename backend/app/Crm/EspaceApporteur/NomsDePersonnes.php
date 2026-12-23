@@ -61,7 +61,9 @@ final class NomsDePersonnes
                 $noms[] = [$p->prenom . ' ' . $p->nom, true];
             }
             // Le dirigeant a pu être reconnu à son seul prénom : l'adresse porte alors le nom d'un autre.
-            $local = $fabrique ? (string) strstr(mb_strtolower((string) $p->email), '@', true) : '';
+            // Personne sans nom saisi (« - », une initiale) : son adresse est tout ce que l'on sait d'elle. La boîte d'un média n'est personne.
+            $anonyme = $p->nature !== PersonnesDeLaFiche::MEDIA && preg_match('/[a-z]{2}/', self::mots($p->prenom . ' ' . $p->nom)) !== 1;
+            $local = $fabrique || $anonyme ? (string) strstr(mb_strtolower((string) $p->email), '@', true) : '';
             if ($local !== '' && ! in_array($local, self::motsDeService(), true)) {
                 $noms[] = [$p->nature === 'dirigeant' && mb_strlen((string) $p->prenom) >= 3 ? str_replace(mb_strtolower((string) $p->prenom), ' ', $local) : $local, true];
             }
@@ -84,7 +86,7 @@ final class NomsDePersonnes
         $colle = static fn (mixed $t): string => str_replace(' ', '', self::mots((string) $t));
 
         return $p->nature === 'service' && $p->origine === self::ORIGINE_FABRIQUEE && trim((string) $p->prenom) === '' && count($morceaux) === 2 && strlen($nom) >= 2
-            && preg_match('/^(5498|5720|5485|5785|65)/', $forme) !== 1 && preg_match('/\b(sci|eurl|sasu|scp|scm|selarl|selas)\b/', self::mots($societe)) !== 1
+            && preg_match('/^(5498|5720|5485|5785|5585|5685|5385|65)/', $forme) !== 1 && preg_match('/\b(sci|eurl|sasu|scp|scm|selarl|selas|selafa|selca)\b/', self::mots($societe)) !== 1
             && $colle($p->nom) === $nom && $colle($morceaux[0]) === $nom && $colle(preg_replace('/\.[^.]+$/', '', $morceaux[1])) === $nom;
     }
 

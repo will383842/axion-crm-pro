@@ -82,6 +82,8 @@ if [[ $REEL == 1 ]]; then
   cmp -s "$tmpd/init.lua" "$CIBLE/kumomta/init.lua" 2>/dev/null || changement_kumo=1
   cmp -s "$SRC/kumomta/dkim.lua" "$CIBLE/kumomta/dkim.lua" 2>/dev/null || changement_kumo=1
   cmp -s "$SRC/kumomta/loghook.lua" "$CIBLE/kumomta/loghook.lua" 2>/dev/null || changement_kumo=1
+  cmp -s "$SRC/kumomta/sources.lua" "$CIBLE/kumomta/sources.lua" 2>/dev/null || changement_kumo=1
+  cmp -s "$SRC/kumomta/etiquettes.lua" "$CIBLE/kumomta/etiquettes.lua" 2>/dev/null || changement_kumo=1
   cmp -s "$SRC/kumomta-envoi.service" /etc/systemd/system/kumomta-envoi.service 2>/dev/null || changement_kumo=1
   wg_actif=0; systemctl is-active --quiet wg-quick@wg0.service && wg_actif=1
   kumo_actif=0; systemctl is-active --quiet kumomta-envoi.service && kumo_actif=1
@@ -96,6 +98,15 @@ if [[ $REEL == 1 ]]; then
   install -m 0644 "$SRC/kumomta/loghook.lua" "$CIBLE/kumomta/loghook.lua"   # K7 : log hook (require par init.lua)
   # Dossier des cles DKIM (genere par dkim/generer-dkim.sh) : cree vide s'il manque, jamais touche s'il existe.
   install -d -m 0755 /etc/axion-envoi
+  install -m 0644 "$SRC/kumomta/sources.lua" "$CIBLE/kumomta/sources.lua"
+  install -m 0644 "$SRC/kumomta/etiquettes.lua" "$CIBLE/kumomta/etiquettes.lua"
+  # Liste des sources : creee avec la seule IP d'envoi si elle manque, jamais ecrasee.
+  if [[ ! -e /etc/axion-envoi/sources.json ]]; then
+    printf '{"ip-1":"%s"}\n' "$IP_ENVOI" >"$tmpd/sources.json"
+    install -m 0644 "$tmpd/sources.json" /etc/axion-envoi/sources.json
+  elif ! grep -qF -- "\"$IP_ENVOI\"" /etc/axion-envoi/sources.json; then
+    echo "AVERTISSEMENT : IP_ENVOI absente de /etc/axion-envoi/sources.json (non modifie) : corriger puis redemarrer kumomta-envoi" >&2
+  fi
   install -d -m 0700 /etc/wireguard
   install -m 0600 "$tmpd/wg0.conf" /etc/wireguard/wg0.conf
   install -m 0644 "$tmpd/nftables.conf" /etc/nftables.conf

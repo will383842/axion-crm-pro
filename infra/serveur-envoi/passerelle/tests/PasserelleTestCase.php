@@ -22,6 +22,7 @@ abstract class PasserelleTestCase extends TestCase
     protected const ID_2 = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 
     protected string $fichier;
+    protected string $fichierSources;
     protected int $maintenant = 1_800_000_000;
     protected FauxKumo $kumo;
     protected Passerelle $passerelle;
@@ -33,14 +34,22 @@ abstract class PasserelleTestCase extends TestCase
     {
         $this->fichier = sys_get_temp_dir().'/passerelle-'.bin2hex(random_bytes(6)).'.sqlite';
         $this->kumo = new FauxKumo;
+        $this->fichierSources = $this->fichier.'.sources';
+        $this->ecrireSources(['ip-1' => '192.0.2.1']);
         $this->demarrer();
     }
 
     protected function tearDown(): void
     {
-        foreach (['', '-wal', '-shm'] as $s) {
+        foreach (['', '-wal', '-shm', '.sources'] as $s) {
             @unlink($this->fichier.$s);
         }
+    }
+
+    /** @param array<string,string> $sources */
+    protected function ecrireSources(array $sources): void
+    {
+        file_put_contents($this->fichierSources, json_encode($sources, JSON_THROW_ON_ERROR));
     }
 
     /** (Re)démarre la passerelle sur le MÊME fichier SQLite : simule un redémarrage. */
@@ -53,6 +62,7 @@ abstract class PasserelleTestCase extends TestCase
             [self::WS_A => self::CLE_A, self::WS_B => self::CLE_B],
             fn (): int => $this->maintenant,
             static fn (int $ms) => null,
+            sources: new \Passerelle\Sources($this->fichierSources),
         );
     }
 

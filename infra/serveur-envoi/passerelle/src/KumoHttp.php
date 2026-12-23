@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Passerelle;
 
+use Passerelle\Injection\IssueIncertaine;
 use Passerelle\Injection\RefusKumo;
 
 /**
@@ -18,7 +19,7 @@ final class KumoHttp implements Kumo
 
     private string $base;
 
-    public function __construct(string $base, private readonly Stockage $stockage)
+    public function __construct(string $base, private readonly Stockage $stockage, private readonly Sources $sources)
     {
         $p = parse_url($base);
         if ($p === false || ($p['scheme'] ?? '') !== 'http' || ! in_array($p['host'] ?? '', ['127.0.0.1', 'localhost'], true)) {
@@ -46,15 +47,23 @@ final class KumoHttp implements Kumo
     /** @param array<string,mixed> $p @return array<string,mixed> */
     private function injecter(string $ws, array $p): array
     {
-        $entetes = 'X-Tenant: '.$ws."\r\n";
-        if (isset($p['id_injection']) && is_string($p['id_injection'])) {
-            $entetes .= 'X-Campaign: '.$p['id_injection']."\r\n";
+        $source = $p['source'] ?? null;
+        $id = $p['id_injection'] ?? null;
+        if (! is_string($source) || ! is_string($id)) {
+            throw new \RuntimeException('etiquettes_absentes'); // jamais d'injection sans espace, source ni id
         }
-        $this->appeler('POST', '/api/inject/v1', [
+        // En TÊTE du bloc d'en-têtes : aucune ligne vide avant ceux du message.
+        $entetes = 'X-Tenant: '.$ws.'.'.$source."\r\nX-Campaign: ".$id."\r\n";
+        $rep = $this->appeler('POST', '/api/inject/v1', [
             'envelope_sender' => (string) ($p['mail_from'] ?? ''),
-            'recipients' => [(string) ($p['rcpt_to'] ?? '')],
-            'content' => $entetes."\r\n".(string) ($p['message'] ?? ''),
+            'recipients' => [['email' => (string) ($p['rcpt_to'] ?? '')]], // une chaîne nue = 422
+            'content' => $entetes.(string) ($p['message'] ?? ''),
+            'template_dialect' => 'Static', // défaut Jinja : « {{ x }} » disparaîtrait, « {% » ferait un 422
+            'trace_headers' => ['supplemental_header' => false], // pas d'en-tête X-KumoRef (destinataire en base64)
         ], true);
+        if (($rep['fail_count'] ?? 0) !== 0) {
+            throw new \RuntimeException('kumo_refus_partiel'); // 200 avec refus (politique Lua) : jamais « accepté »
+        }
 
         return ['accepte' => true];
     }
@@ -63,12 +72,29 @@ final class KumoHttp implements Kumo
     private function pause(string $ws): array
     {
         // Toujours rappeler KumoMTA : le miroir local peut être périmé (suspension expirée à 30 j, redémarrage).
-        $rep = $this->appeler('POST', '/api/admin/suspend/v1', ['tenant' => $ws, 'reason' => 'tout-arreter', 'duration' => '30d']);
-        $id = $rep['id'] ?? null;
-        if (! is_string($id) || $id === '') {
-            throw new \RuntimeException('suspension_sans_id');
+        // Une suspension par source (tenant = <espace>.<source>) ; chacune est notée dès qu'elle réussit.
+        // Liste fausse ou illisible : on suspend quand même tout nom lisible ET tout nom déjà vu (la file du moteur peut en
+        // contenir ; il peut aussi lire encore une ancienne liste), PUIS on signale l'erreur.
+        $etat = $this->sources->etat();
+        $echec = $etat['valide'] ? null : new \RuntimeException('sources_invalides');
+        foreach (array_unique([...$etat['noms'], ...$this->stockage->sourcesVues()]) as $source) {
+            try {
+                $rep = $this->appeler('POST', '/api/admin/suspend/v1', ['tenant' => $ws.'.'.$source, 'reason' => 'tout-arreter', 'duration' => '30d']);
+                $id = $rep['id'] ?? null;
+                if (! is_string($id) || $id === '') {
+                    throw new \RuntimeException('suspension_sans_id');
+                }
+                $this->stockage->noterSuspension($ws, $id);
+            } catch (\RuntimeException $e) {
+                $echec ??= $e; // les autres sources sont quand même suspendues
+            }
         }
-        $this->stockage->noterSuspension($ws, $id);
+        if ($etat['valide']) {
+            $this->stockage->noterSources($etat['noms']); // APRÈS les suspensions : une panne d'écriture ne les empêche pas
+        }
+        if ($echec !== null) {
+            throw $echec;
+        }
 
         return ['suspendue' => true];
     }
@@ -77,10 +103,24 @@ final class KumoHttp implements Kumo
     private function reprise(string $ws): array
     {
         $n = 0;
+        $echec = null;
         foreach ($this->stockage->suspensionsActives($ws) as $id) {
-            $this->appeler('DELETE', '/api/admin/suspend/v1', ['id' => $id]);
+            try {
+                $this->appeler('DELETE', '/api/admin/suspend/v1', ['id' => $id]);
+            } catch (\RuntimeException $e) {
+                // 404 : le moteur ne connaît plus cette suspension (expirée, remplacée par une pause plus récente,
+                // ou perdue au redémarrage) : elle est levée. Toute autre erreur la laisse notée.
+                if ($e->getMessage() !== 'kumo_refus_404') {
+                    $echec = $e; // les suivantes sont quand même levées
+
+                    continue;
+                }
+            }
             $this->stockage->lever($ws, $id);
             $n++;
+        }
+        if ($echec !== null) {
+            throw $echec;
         }
 
         return ['levees' => $n];
@@ -99,17 +139,21 @@ final class KumoHttp implements Kumo
             }
         }
         foreach ($cibles as $c) {
-            $this->appeler('POST', '/api/admin/bounce/v1', ['campaign' => $c, 'tenant' => $ws, 'reason' => 'retrait-opposition', 'duration' => '30d']);
+            // Sans tenant (toutes les sources) : seulement pour une cible injectée par CET espace.
+            if ($this->stockage->injectionConnue($ws, $c)) {
+                $this->appeler('POST', '/api/admin/bounce/v1', ['campaign' => $c, 'reason' => 'retrait-opposition', 'duration' => '30d']);
+            }
         }
 
         return ['rebondies' => count($cibles)];
     }
 
     /**
+     * @param  bool  $injection  4xx = refus définitif ; aucune réponse après connexion = issue incertaine
      * @param  array<string,mixed>  $corps
      * @return array<string,mixed>
      */
-    private function appeler(string $methode, string $chemin, array $corps, bool $refusDefinitif = false): array
+    private function appeler(string $methode, string $chemin, array $corps, bool $injection = false): array
     {
         $ch = curl_init($this->base.$chemin);
         if ($ch === false) {
@@ -123,12 +167,17 @@ final class KumoHttp implements Kumo
         ]);
         $rep = curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        // Connexion jamais établie (refusée, ou délai de connexion dépassé) : aucun octet n'est parti. curl compte au moins 1 µs.
+        $connecte = curl_getinfo($ch, CURLINFO_CONNECT_TIME_T) > 0;
         curl_close($ch);
         if (! is_string($rep) || $code === 0) {
+            if ($injection && $connecte) {
+                throw new IssueIncertaine;
+            }
             throw new \RuntimeException('kumo_injoignable');
         }
         if ($code >= 400 && $code < 500) {
-            if ($refusDefinitif) {
+            if ($injection) {
                 throw new RefusKumo(550);
             }
             throw new \RuntimeException('kumo_refus_'.$code);

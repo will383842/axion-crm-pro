@@ -6,6 +6,7 @@ use App\Crm\Journal\JournalActions;
 use App\Http\Controllers\Api\Auth\PasswordResetController;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\User;
+use App\Services\Auth\DeconnexionPartout;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -469,6 +470,9 @@ class UsersController extends ApiController
             $user->delete();
 
             app(JournalActions::class)->ecrire('compte.ferme', 'user', (string) $user->id);
+
+            // L8-06 : un compte fermé ne garde ni jeton ni session.
+            app(DeconnexionPartout::class)->revoquerAcces($user);
         });
 
         return $this->ok(['closed' => (string) $user->getKey()]);

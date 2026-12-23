@@ -1,0 +1,38 @@
+# ENV-L1-BANC : moteur KumoMTA + passerelle PHP, AJOUTÉS au banc (réseau internal, aucun port). À la main : lancer-moteur.sh.
+services:
+  kumomta:
+    image: ghcr.io/kumocorp/kumomta@sha256:44b4b1da88c506630ac2fa6a064db60b2afe23fca862a52823223045564a839c
+    dns: [10.99.0.2]
+    # Comme sur le serveur : le lanceur démarre en root puis passe à kumod (sinon « setgid: EPERM »).
+    cap_drop: [ALL]
+    cap_add: [SETGID, SETUID, NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp", "/var/spool/kumomta:mode=1777", "/var/log/kumomta:mode=1777"]
+    environment: { AXION_LOGHOOK_ACTIF: "0" }  # relais et événements : lot ENV-L1-EVT
+    volumes:
+      - ../serveur-envoi/kumomta:/opt/kumomta/etc/policy:ro   # la MÊME politique que le serveur
+      - ./moteur/sources.json:/etc/axion-envoi/sources.json:ro
+      - ./.dkim-banc:/etc/axion-envoi/dkim:ro                  # clés jetables, hors dépôt
+    networks: { banc: { ipv4_address: 10.99.0.20 } }
+  passerelle:
+    image: php:8.3-cli-alpine@sha256:b81219eb5ea552160b50778b391694647dd49b75436365358052e1cbb01359a6
+    command: php -S 0.0.0.0:8080 /banc/passerelle.php
+    network_mode: "service:kumomta"   # KumoHttp n'accepte qu'un moteur en boucle locale
+    read_only: true
+    cap_drop: [ALL]
+    tmpfs: ["/tmp"]
+    environment: { BANC_CLE: "${BANC_CLE:-}" }
+    volumes:
+      - ../serveur-envoi/passerelle/src:/passerelle/src:ro
+      - ./moteur:/banc:ro
+      - ./moteur/sources.json:/etc/axion-envoi/sources.json:ro
+  scenarios:
+    image: python:3.12-alpine@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06ca25234adf6fe18d0fc7
+    command: python /banc/scenarios.py
+    working_dir: /app
+    read_only: true
+    cap_drop: [ALL]
+    environment: { BANC_CLE: "${BANC_CLE:-}", BANC_SECRET: "${BANC_SECRET:-}", PYTHONPATH: /app }
+    volumes: ["./services:/app:ro", "./moteur:/banc:ro"]
+    networks: [banc]
+    profiles: [scenarios]

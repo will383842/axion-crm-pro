@@ -1,5 +1,7 @@
 # Écouteur d'injection (lot K4)
 
+**RETIRÉ (17/12)** : l'écouteur SMTP Python n'est plus un chemin d'injection (code gardé). Le seul chemin est la passerelle PHP.
+
 Écouteur SMTP d'injection du serveur d'envoi. Python **3.11.10 minimum** (3.12.6+, 3.13+ : `email.utils.getaddresses(strict=True)` est exigé ; sans lui l'écouteur refuse de démarrer et tout message est refusé en 550, jamais d'analyseur permissif). Bibliothèque standard seule. **Aucun envoi réel** : la file KumoMTA est une interface (`file_kumo.FileKumo`), seul un faux est fourni.
 
 - Port 2525 sur l'IP du tunnel (`ip_ecoute`, jamais une adresse joker).

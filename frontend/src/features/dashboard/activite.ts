@@ -46,6 +46,7 @@ export const EVENEMENTS: Record<string, string> = {
   REGLAGES_SITE: 'Réglages d’un site de collecte modifiés',
   COLLECTE_RECETTE_IMPORT: 'Recette de collecte importée',
   COLLECTE_RECETTE_CLAUDE: 'Recette de collecte créée avec l’aide de Claude',
+  COLLECTE_GITHUB_LANCEMENT: 'Collecte sur GitHub : lancement demandé',
   // Codes de `business_events` (journal métier, `AuditLogger::log`), lus par
   // « Santé du système › 50 derniers événements ». La garde
   // `tests/lib/evenements-metier-codes-serveur.test.ts` exige une phrase pour
@@ -61,6 +62,11 @@ export const EVENEMENTS: Record<string, string> = {
   'compte.codes_secours.regeneres': 'Compte : codes de secours régénérés',
   'compte.double_auth.confirmation.accordee': 'Compte : changement de la double authentification confirmé par un code',
   'compte.double_auth.confirmation.refusee': 'Compte : changement de la double authentification refusé, code non valide',
+  'collecte.github.confirmation.accordee': 'Collecte sur GitHub : lancement confirmé par un code',
+  'collecte.github.confirmation.refusee': 'Collecte sur GitHub : lancement refusé, code non valide',
+  'collecte.github.lancement_demande': 'Collecte sur GitHub : lancement demandé',
+  'collecte.github.lancement_accepte': 'Collecte sur GitHub : lancement accepté',
+  'collecte.github.lancement_echec': 'Collecte sur GitHub : lancement en échec',
   'envoi.confirmation.accordee': 'Envoi : geste sensible confirmé par un code',
   'envoi.confirmation.refusee': 'Envoi : geste sensible refusé, code non valide',
   'company.tags_synced': 'Étiquettes synchronisées',

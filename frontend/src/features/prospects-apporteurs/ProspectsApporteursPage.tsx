@@ -31,6 +31,8 @@ interface Reponse {
   page: number;
   limite: number;
   total: number;
+  /** V2-04 — désaccords et doublons qui attendent une décision (hors « plus tard »). */
+  a_decider?: number;
 }
 
 const LIMITE = 50;
@@ -54,6 +56,9 @@ export function ProspectsApporteursPage() {
   return (
     <div>
       <PageHeader title="Prospects apporteurs d’affaires" subtitle="Les commerciaux repérés sur les sites de collecte, site par site. Rien n’est effacé : un doublon est rattaché, pas supprimé." />
+      <p className="mb-4 text-sm">
+        <Link to="/prospects-apporteurs/a-verifier" search={{}} className="font-semibold underline">Informations à vérifier{liste.data?.a_decider !== undefined ? ` (${liste.data.a_decider})` : ''}</Link>
+      </p>
       <Card padding="md" className="mb-6">
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">

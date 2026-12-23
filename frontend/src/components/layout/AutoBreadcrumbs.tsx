@@ -46,6 +46,7 @@ const LABELS: Record<string, string> = {
   '/console/lettre-et-guide': 'Newsletter et guide',
   '/console/vivier': 'Candidats',
   '/prospects-apporteurs': 'Prospects apporteurs d’affaires',
+  '/prospects-apporteurs/a-verifier': 'Informations à vérifier',
   '/apporteurs': 'Apporteurs sous contrat',
   // Presse
   '/media': 'Médias',

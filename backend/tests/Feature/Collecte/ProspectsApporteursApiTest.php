@@ -72,7 +72,7 @@ test('1 sans session : 401 ; chaque route porte une permission', function () {
             expect(collect($route->gatherMiddleware())->contains(fn ($m) => is_string($m) && str_starts_with($m, 'permission:')), $route->uri())->toBeTrue();
         }
     }
-    expect($vues)->toBe(6); // 5 routes d'origine + POST …/opposition (V2-09), toutes sous permission
+    expect($vues)->toBe(8); // 5 routes d'origine + POST …/opposition (V2-09) + file et décision des propositions (V2-04), toutes sous permission
 });
 
 test('2 liste par site, filtre, cloisonnée par espace, fiches fusionnées masquées', function () {

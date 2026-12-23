@@ -25,8 +25,9 @@ use RuntimeException;
  * ou seul : l'espace est posé par `WorkspaceContext`.
  *
  * PROPOSITIONS (V2-04) : un désaccord (nom, téléphone, code postal) ou un doublon possible (numéro détenu par une autre
- * fiche ; fiche nouvelle de même nom et code postal) est compté et signalé à `$signaler`, APRÈS l'écriture du lot. Rien n'est
- * enregistré : `propositions_champs` et `duplicate_flags` n'acceptent pas les commerciaux collectés (file à créer par migration).
+ * fiche ; fiche nouvelle de même nom et code postal) est compté, signalé à `$signaler` APRÈS l'écriture du lot, et ouvert à la décision
+ * d'une personne dans la transaction du lot (`PropositionsCommerciaux`) : la fiche, elle, ne change pas. Les compteurs disent ce qui a été
+ * CONSTATÉ à ce passage ; la file ne pose qu'une fois la même question. L'origine de chaque valeur est notée (`OriginesCommerciaux`).
  * Les valeurs signalées sont des données personnelles : l'appelant ne les journalise pas.
  *
  * Hypothèses : la région n'est pas déduite (pas de référentiel dans le code) ; une opposition est cherchée dans `opt_out`
@@ -105,7 +106,7 @@ final class IngestionCommerciauxCollectes
     {
         $propositions = [];
         $tel = NormaliseurTelephone::internationale(is_string($ligne['telephone'] ?? null) ? $ligne['telephone'] : null);
-        if ($tel !== null && $this->opposee($ligne['telephone'])) {
+        if ($tel !== null && self::numeroOppose($ligne['telephone'])) {
             $tel = null;
             $bilan['opposes']++;
         }
@@ -159,7 +160,9 @@ final class IngestionCommerciauxCollectes
             $id = $existant->id;
             $propositions = $this->desaccords($ws, $existant, $champs);
             $maj = ['modifie_le' => now(), 'absente_depuis' => null];
-            foreach ($champs as $k => $v) {
+            // Un code postal refusé (en désaccord) ne donne pas non plus son département.
+            $aCompleter = $existant->code_postal !== null && $cp !== $existant->code_postal ? ['departement' => null] + $champs : $champs;
+            foreach ($aCompleter as $k => $v) {
                 if ($v !== null && $existant->{$k} === null && ! ($k === 'telephone' && (DB::table('commerciaux_collectes')->where('workspace_id', $ws)->where('telephone', $v)->where('id', '!=', $id)->exists() || $this->registreOppose($ws, $v, null)))) {
                     $maj[$k] = $v;
                 }
@@ -179,6 +182,9 @@ final class IngestionCommerciauxCollectes
             'INSERT INTO commerciaux_collectes_sources (id, workspace_id, commercial_id, site_id, url, passage_id) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (commercial_id, site_id, url) DO NOTHING',
             [(string) Str::uuid(), $ws, $id, $site, $url, $passage],
         );
+        $source = (string) DB::table('commerciaux_collectes_sources')->where('commercial_id', $id)->where('site_id', $site)->where('url', $url)->value('id');
+        $valeurs = OriginesCommerciaux::noter($ws, $id, $champs, ['source_id' => $source, 'passage_id' => $passage]);
+        PropositionsCommerciaux::ouvrir($ws, $propositions, $valeurs);
 
         return $propositions;
     }
@@ -245,7 +251,7 @@ final class IngestionCommerciauxCollectes
     }
 
     /** Le numéro, sous toutes ses formes, figure-t-il dans le registre d'oppositions ? */
-    private function opposee(string $brut): bool
+    public static function numeroOppose(string $brut): bool
     {
         $cle = config('crm.provenance_tiers.cle_empreinte_telephone');
         if (! is_string($cle) || strlen($cle) < EmpreinteTelephone::LONGUEUR_MINIMALE_CLE) {
@@ -308,7 +314,8 @@ final class IngestionCommerciauxCollectes
         return $nom === '' ? null : mb_substr($nom, 0, 200);
     }
 
-    private static function departement(string $cp): ?string
+    /** Département déduit d'un code postal, null s'il n'en donne pas un connu. */
+    public static function departement(string $cp): ?string
     {
         $d = match (true) {
             str_starts_with($cp, '200'), str_starts_with($cp, '201') => '2A',

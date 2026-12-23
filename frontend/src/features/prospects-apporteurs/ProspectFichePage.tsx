@@ -6,9 +6,10 @@
  */
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate, useParams } from '@tanstack/react-router';
+import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { Card, Input, PageHeader, QueryErrorState, Spinner } from '@/components/ui';
 import { api } from '@/lib/api';
+import { LIBELLES_CHAMPS, LigneOrigine, type Champ, type ValeurVue } from './origines';
 
 interface Fiche {
   id: string;
@@ -22,6 +23,9 @@ interface Fiche {
   vu_sur_sites: number;
   oppositions: string[];
   updated_at: string | null;
+  /** V2-04 — d'où vient chaque information ; `retenue` faux : vue ailleurs, jamais écrite sur la fiche. */
+  origines?: (ValeurVue & { champ: Champ; retenue: boolean })[];
+  a_decider?: number;
   sources: { site_id: string; url: string; vu_le: string | null }[];
 }
 
@@ -82,7 +86,19 @@ export function ProspectFichePage() {
       {message !== null && <p role="status" className="mb-4 text-sm text-green-800">{message}</p>}
 
       <Card padding="md" className="mb-6">
-        <h2 className="mb-3 text-sm font-semibold">Provenance</h2>
+        <h2 className="mb-3 text-sm font-semibold">D’où vient chaque information</h2>
+        {(f.a_decider ?? 0) > 0 && (
+          <p className="mb-3 text-sm"><Link to="/prospects-apporteurs/a-verifier" search={{ prospect: f.id }} className="font-semibold underline">À vérifier : {f.a_decider} question{f.a_decider === 1 ? '' : 's'} sur cette fiche</Link></p>
+        )}
+        <dl className="mb-4 space-y-2 text-sm">
+          {(f.origines ?? []).map((o, i) => (
+            <div key={i} data-testid={`origine-${o.champ}`} className={o.retenue ? '' : 'pl-4 text-slate-600 dark:text-slate-300'}>
+              <dt className="inline font-semibold">{o.retenue ? LIBELLES_CHAMPS[o.champ] : `${LIBELLES_CHAMPS[o.champ]}, autre valeur vue`} : </dt>
+              <dd className="inline"><span className="break-words">{o.valeur}</span><span className="block text-xs text-slate-600 dark:text-slate-300"><LigneOrigine o={o} /></span></dd>
+            </div>
+          ))}
+        </dl>
+        <h3 className="mb-1 text-xs font-semibold">Pages où la fiche a été vue</h3>
         <ul className="text-sm">
           {f.sources.map((s) => (<li key={`${s.site_id}-${s.url}`}>{s.url}</li>))}
           {f.sources.length === 0 && <li>{f.url}</li>}

@@ -16,7 +16,7 @@ const BOUTON_LIEN =
   'inline-flex h-9 items-center justify-center rounded-lg bg-white px-4 text-sm font-medium text-slate-900 shadow-sm ring-1 ring-slate-200 hover:bg-slate-50 max-md:h-11';
 
 function Reponses({ c }: { c: Campagne }) {
-  if (c.envoyes === 0) return <span className="text-slate-400">—</span>;
+  if (c.envoyes === 0) return <span className="text-slate-500">—</span>;
   const interessees = c.reponses_interessees;
   return (
     <span>

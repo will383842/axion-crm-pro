@@ -11,10 +11,11 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { HttpHandler } from 'msw';
 
 import { AudienceDetailPage } from '@/features/audiences/AudienceDetailPage';
 import { renderScreen } from '../helpers/renderScreen';
-import { apiUrl, getJson, http, HttpResponse } from '../msw/handlers';
+import { apiUrl, FEATURES_LES_DEUX_PRODUITS, getJson, http, HttpResponse } from '../msw/handlers';
 
 const notes = vi.hoisted(() => ({ succes: vi.fn(), erreur: vi.fn(), info: vi.fn() }));
 vi.mock('sonner', () => ({ toast: { success: notes.succes, error: notes.erreur, info: notes.info } }));
@@ -101,7 +102,7 @@ describe('onglet Destinataires', () => {
 });
 
 describe('onglet Préparation campagne (DM1-CIB)', () => {
-  async function monterOnglet(audience: Record<string, unknown>) {
+  async function monterOnglet(audience: Record<string, unknown>, plus: HttpHandler[] = []) {
     await renderScreen(<AudienceDetailPage />, {
       path: '/audiences/$audienceId',
       url: '/audiences/5',
@@ -109,6 +110,7 @@ describe('onglet Préparation campagne (DM1-CIB)', () => {
         getJson('/audiences/5', { data: audience }),
         getJson('/audiences/5/members', { data: [] }),
         getJson('/audiences/5/destinataires', { data: APERCU }),
+        ...plus,
       ],
       landingRoutes: ['/audiences'],
     });
@@ -128,5 +130,12 @@ describe('onglet Préparation campagne (DM1-CIB)', () => {
     expect(chiffre.className).toContain('text-2xl');
     expect(chiffre.className).not.toContain('text-3xl');
     expect(screen.queryByText('Bientôt : l’envoi d’e-mails')).toBeNull();
+  });
+
+  it.each([['lecture seule', ['companies.view'], 0], ['propriétaire', ['companies.view', 'workspaces.manage'], 1]] as const)('« Lancer une campagne », %s', async (_nom, permissions, attendu) => {
+    await monterOnglet({ ...AUDIENCE, gestes_ciblage: true }, [getJson('/config/features', FEATURES_LES_DEUX_PRODUITS), getJson('/auth/me', { user: { id: 'u' }, permissions })]);
+    await screen.findByLabelText('Adresses joignables');
+    await waitFor(() => expect(screen.queryAllByRole('link', { name: 'Lancer une campagne' })).toHaveLength(attendu));
+    expect(screen.queryAllByText('Réservé au propriétaire.')).toHaveLength(1 - attendu);
   });
 });

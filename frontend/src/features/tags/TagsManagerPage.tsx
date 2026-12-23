@@ -130,8 +130,9 @@ export function TagsManagerPage() {
   // paraissent que si le serveur les annonce (`meta.gestes_ciblage`). Le vrai
   // serveur ne l'envoie pas : en production, la page reste celle d'avant.
   const gestes = data?.meta?.gestes_ciblage === true;
-  // La campagne exige en plus Envoi dans l'offre.
-  const campagne = gestes && envoiVisible;
+  // La campagne exige en plus Envoi dans l'offre et le droit d'en créer (`workspaces.manage`).
+  const { refuse } = useMesPermissions();
+  const campagne = gestes && envoiVisible && !refuse('gererEspace');
 
   // L'étiquette choisie : celle qu'on a cliquée, sinon la première étiquette
   // créée à la main (le salon de la démo en tête).
@@ -269,7 +270,7 @@ export function TagsManagerPage() {
             </div>
           ) : null}
           <div className="flex flex-wrap gap-2">
-            {envoiVisible ? (
+            {campagne ? (
               <Link
                 to="/envoi/campagnes/nouvelle"
                 search={{ etiquette: choisie.slug } as never}

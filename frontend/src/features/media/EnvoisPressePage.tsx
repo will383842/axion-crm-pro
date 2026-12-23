@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Card, EmptyState, Input, KpiCard, PageHeader, Spinner } from "@/components/ui";
 import { useProduits } from "@/features/socle/produits/useProduits";
+import { useMesPermissions } from "@/lib/permissions";
 import { api } from "@/lib/api";
 import { dateFr, libelleKind } from "./JournalPresse";
 
@@ -75,6 +76,8 @@ export function EnvoisPressePage() {
   // « Envoyer un communiqué » ouvre une campagne d'Envoi : seulement si le
   // produit Envoi est actif pour cet espace (absent en production).
   const produits = useProduits();
+  // Créer une campagne est réservé par le serveur (`workspaces.manage`) : pas de bouton qui mènerait à un refus.
+  const { refuse } = useMesPermissions();
   const [kind, setKind] = useState<string>("");
   const [q, setQ] = useState("");
 
@@ -95,7 +98,7 @@ export function EnvoisPressePage() {
         title="Envois et retombées"
         subtitle="Ce qui est parti à la presse, à qui, et quand — envois, relances, réponses et retombées."
         actions={
-          produits.envoi === "actif" ? (
+          produits.envoi === "actif" && !refuse("gererEspace") ? (
             <Link to="/envoi/campagnes/nouvelle">
               <Button variant="primary" size="md">Envoyer un communiqué</Button>
             </Link>

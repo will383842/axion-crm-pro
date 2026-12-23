@@ -256,6 +256,8 @@ const NR17_RETOUR_INERTE_VOULU = [
  * l'aller-retour-aller (base de test vide : le retour est alors réel).
  */
 const NR17_RETOUR_REFUSE_SI_DONNEES = [
+    // Filet modifié : pourquoi — V4-12 : nouvelle table reseau_apporteur_historique (ajout seul) ; le retour la retire si elle est vide, REFUSE dès qu'un événement existe (jamais de purge).
+    '2026_12_22_000820_reseau_apporteur_historique.php',
     '2026_12_13_000100_depenses_claude_jour.php',
     // Filet modifié : pourquoi — V2-29 : la liste de types de crm_outbound_events est élargie (ajout seul) ; le retour repose l'ancienne liste, mais REFUSE dès qu'une ligne `reseau_apporteur_changed` existe (jamais d'effacement).
     '2026_12_17_060200_crm_outbound_type_reseau_apporteur.php',

@@ -8,7 +8,7 @@ namespace App\Envoi\Liens;
  * un domaine nu SUIVI d'un chemin, une adresse IP. Un domaine nu sans chemin reste du texte, sauf raccourcisseur, traqueur ou
  * hôte listé (niveau 1 même nu). Les adresses e-mail sont ignorées. Le lien de désinscription (en-tête `List-Unsubscribe`) est exclu. Niveau 1 (`bloquants`) : jamais forçable. Niveau 2 (`forcables`) : forçable par
  * l'opérateur. Niveau 3 (`avertissements`) : signalé seulement.
- * Non couvert ici : interrogation DBL/SURBL et sonde HTTP (« lien injoignable ») ; les hôtes listés viennent de la configuration.
+ * Aucune interrogation ici : les hôtes listés viennent de la configuration, les injoignables de la sonde (`DepotHotesLiens`).
  */
 final class ControleurLiens
 {
@@ -33,8 +33,11 @@ final class ControleurLiens
 
     private readonly string $sitePrincipal;
 
-    /** @param  list<string>  $hotesListes  hôtes signalés (DBL, SURBL, liste de l'exploitant) */
-    public function __construct(array $hotesListes = [], string $sitePrincipal = 'axion-ia.com')
+    /**
+     * @param  list<string>  $hotesListes  hôtes signalés (liste de l'exploitant)
+     * @param  list<string>  $injoignables  hôtes que la sonde HTTP a déclarés injoignables (comparaison exacte)
+     */
+    public function __construct(array $hotesListes = [], string $sitePrincipal = 'axion-ia.com', private readonly array $injoignables = [])
     {
         $this->hotesListes = array_map(self::hote(...), $hotesListes);
         $this->sitePrincipal = self::hote($sitePrincipal);
@@ -49,10 +52,7 @@ final class ControleurLiens
         [$entetes, $corps] = array_pad(preg_split('/\r?\n\r?\n/', $brut, 2) ?: [$brut], 2, '');
         $entetes = (string) preg_replace('/\r?\n[ \t]+/', ' ', (string) $entetes);
         preg_match('/^List-Unsubscribe:\s*<(https?:[^>]+)>/mi', $entetes, $stop);
-        if (stripos($brut, 'quoted-printable') !== false) {
-            $corps = quoted_printable_decode((string) $corps);
-        }
-        $trouves = self::reperer(html_entity_decode((string) $corps, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $trouves = self::reperer(self::decoder($brut, (string) $corps));
         $liens = array_values(array_diff($trouves['liens'], [$stop[1] ?? '']));
 
         $bloquants = $forcables = $avertissements = $hotes = [];
@@ -76,6 +76,8 @@ final class ControleurLiens
                 $bloquants[] = "Lien illisible ou vers une adresse IP : « {$hote} ».";
             } elseif (($motif = $this->interdit($hote)) !== null) {
                 $bloquants[] = $motif;
+            } elseif (in_array($hote, $this->injoignables, true)) {
+                $bloquants[] = "Lien injoignable : « {$hote} ».";
             }
             if (self::parmi($hote, [$this->sitePrincipal])) {
                 if ($type !== TypeCampagne::Clients) {
@@ -98,6 +100,29 @@ final class ControleurLiens
             'bloquants' => array_values(array_unique($bloquants)), 'forcables' => array_values(array_unique($forcables)),
             'avertissements' => $avertissements, 'hotes' => array_map('strval', $hotes),
         ];
+    }
+
+    /**
+     * Hôtes portés par un message final, lien de désinscription COMPRIS (un destinataire le voit comme les autres).
+     *
+     * @return array{liens: list<string>, nus: list<string>}
+     */
+    public static function hotesDuMessage(string $brut): array
+    {
+        $corps = (preg_split('/\r?\n\r?\n/', $brut, 2) ?: [])[1] ?? '';
+
+        return self::hotesDuTexte(self::decoder($brut, $corps));
+    }
+
+    /** @return array{liens: list<string>, nus: list<string>} */
+    public static function hotesDuTexte(string $texte): array
+    {
+        return array_map(fn (array $l) => array_values(array_unique(array_map(self::hote(...), $l))), self::reperer($texte));
+    }
+
+    private static function decoder(string $brut, string $corps): string
+    {
+        return html_entity_decode(stripos($brut, 'quoted-printable') !== false ? quoted_printable_decode($corps) : $corps, ENT_QUOTES | ENT_HTML5, 'UTF-8');
     }
 
     /**
@@ -161,7 +186,7 @@ final class ControleurLiens
         return ['liens' => $liens, 'nus' => $nus];
     }
 
-    private static function hote(string $lien): string
+    public static function hote(string $lien): string
     {
         $nu = (string) preg_replace('#^(?:https?:)?/*#i', '', str_replace('\\', '/', $lien));
         $hote = rtrim(strtolower((string) parse_url('https://' . $nu, PHP_URL_HOST)), '.');

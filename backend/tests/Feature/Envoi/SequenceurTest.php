@@ -24,6 +24,7 @@ use App\Envoi\JourEnvoi;
 use App\Envoi\ListesNoires\DepotControlesDb;
 use App\Envoi\ListesNoires\Ressource;
 use App\Envoi\ListesNoires\StatutListe;
+use App\Envoi\Message\ControleurContenu;
 use App\Envoi\Message\MessageRefuse;
 use App\Envoi\PasserelleLocale;
 use App\Envoi\Sequence\ComposeurSequence;
@@ -1333,9 +1334,11 @@ test('ENV-L5B : un lien au premier mail à froid bloque le départ sans écarter
     [, $contact] = seqFiche($this, 'liens@zz-client.example.invalid');
     $ins = seqInscrire($this, $sid, $contact);
 
-    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::ERREUR => 1])
+    // Test modifié : pourquoi (suite serveur ENV-L5B) — un refus de contenu est un REPORT, plus une erreur technique.
+    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::REPORTE => 1])
         ->and(seqMessages($ins))->toBe([])
-        ->and(DB::table('envoi_inscriptions')->where('id', $ins)->value('statut'))->toBe('active');
+        ->and((int) seqEtat($ins)->echecs)->toBe(0)
+        ->and(seqEtat($ins)->statut)->toBe('active');
 });
 
 test('ENV-L5B : un lien écrit sans « https:// » bloque aussi le départ', function (string $lien) {
@@ -1349,6 +1352,55 @@ test('ENV-L5B : un lien écrit sans « https:// » bloque aussi le départ', fun
     [, $contact] = seqFiche($this, 'liens-nus@zz-client.example.invalid');
     $ins = seqInscrire($this, $sid, $contact);
 
-    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::ERREUR => 1])
+    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::REPORTE => 1])
         ->and(seqMessages($ins))->toBe([]);
 })->with(['bit.ly/x', 'piege.example/offre', 'https:/bit.ly/x']);
+
+test('ENV-L5B suite : refus de contenu => ni compteur technique ni contact arrêté, UNE alerte par campagne', function (string $corps) {
+    config(['envoi.liens.mode' => 'bloquer']);
+    $sid = (string) Str::uuid();
+    DB::table('envoi_sequences')->insert(['id' => $sid, 'workspace_id' => $this->ws, 'nom' => 'S alerte', 'fenetre_debut' => 9, 'fenetre_fin' => 17]);
+    DB::table('envoi_sequence_etapes')->insert(['workspace_id' => $this->ws, 'sequence_id' => $sid, 'rang' => 1, 'delai_jours_ouvres' => 0, 'sujet' => 'Sujet', 'corps' => $corps]);
+    $ids = [];
+    foreach (['a', 'b', 'c'] as $n) {
+        [, $contact] = seqFiche($this, "alerte-{$n}@zz-client.example.invalid");
+        $ids[] = seqInscrire($this, $sid, $contact);
+    }
+    // Vrai contrôle de contenu à la composition, comme en service.
+    $composeur = new class implements ComposeurSequence
+    {
+        public function composer(DemandeComposition $d): string
+        {
+            (new ControleurContenu)->exiger([$d->corps]);
+
+            return "Subject: {$d->sujet}\r\n\r\n{$d->corps}";
+        }
+    };
+    Log::spy();
+    for ($i = 0; $i < 6; $i++) {
+        expect(seqSurMesure($this, $composeur)->executer($this->ws, $this->maintenant))->toBe([Sequenceur::REPORTE => 3]);
+        DB::table('envoi_inscriptions')->whereIn('id', $ids)->update(['prochaine_echeance' => $this->maintenant->format('c')]);
+    }
+    foreach ($ids as $id) {
+        expect((int) seqEtat($id)->echecs)->toBe(0)->and((int) seqEtat($id)->reports)->toBe(0)->and(seqEtat($id)->statut)->toBe('active');
+    }
+    Log::shouldHaveReceived('critical')->once();
+    expect(DB::table('business_events')->where('action', 'envoi.campagne.contenu_refuse')->count())->toBe(1);
+})->with(['lien' => 'Voir https://bit.ly/x', 'contenu' => 'Rendez-vous à Grenoble']);
+
+test('ENV-L5B suite : hôte pas encore contrôlé => attente de 2 h, hôte enregistré, aucune alerte de campagne', function () {
+    config(['envoi.liens.mode' => 'avertir', 'envoi.reel_actif' => true, 'envoi.liens.surveillance_active' => true]);
+    $sid = (string) Str::uuid();
+    DB::table('envoi_sequences')->insert(['id' => $sid, 'workspace_id' => $this->ws, 'nom' => 'S attente', 'fenetre_debut' => 9, 'fenetre_fin' => 17]);
+    DB::table('envoi_sequence_etapes')->insert(['workspace_id' => $this->ws, 'sequence_id' => $sid, 'rang' => 1, 'delai_jours_ouvres' => 0, 'sujet' => 'S', 'corps' => 'Voir https://' . SEQ_DOMAINE . '/offre']);
+    [, $contact] = seqFiche($this, 'attente@zz-client.example.invalid');
+    $ins = seqInscrire($this, $sid, $contact);
+    // Une réponse antérieure de l'adresse : relance, donc aucun motif de contenu ne masque l'attente.
+    DB::table('envoi_inscriptions_evenements')->insert(['workspace_id' => $this->ws, 'inscription_id' => $ins, 'entreprise_id' => seqEtat($ins)->entreprise_id, 'empreinte_adresse' => seqEtat($ins)->empreinte_adresse, 'evenement' => 'reponse']);
+
+    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::REPORTE => 1])
+        ->and(new DateTimeImmutable((string) seqEtat($ins)->prochaine_echeance))->toEqual($this->maintenant->modify('+2 hours'))
+        ->and(DB::table('envoi_liens_hotes')->where('workspace_id', $this->ws)->pluck('hote')->all())->toBe([SEQ_DOMAINE])
+        ->and(DB::table('business_events')->where('action', 'envoi.campagne.contenu_refuse')->count())->toBe(0)
+        ->and((int) seqEtat($ins)->echecs)->toBe(0);
+});

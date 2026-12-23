@@ -2,13 +2,13 @@
 
 namespace App\Envoi\Liens;
 
-use App\Envoi\Message\MessageRefuse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
  * ENV-L5B — porte des liens, à CHAQUE message, sur le message final. Interrupteur `envoi.liens.mode` : « avertir » journalise
- * seulement ; toute autre valeur bloque. Un refus n'écarte jamais le destinataire : l'inscription reste active et sera reprise.
+ * seulement ; toute autre valeur bloque, et l'envoi réel actif bloque TOUJOURS. Un hôte suspendu (liste noire) retient le message quel
+ * que soit le mode. Un refus n'écarte jamais le destinataire : l'inscription reste active et sera reprise.
  * Toutes les lectures filtrent l'espace (la RLS est contournée sous le propriétaire).
  */
 final class GardeLiens
@@ -16,15 +16,57 @@ final class GardeLiens
     /**
      * @param  array<string, string>  $variables
      *
-     * @throws MessageRefuse
+     * @throws RefusContenu
      */
     public function exiger(string $ws, \stdClass $ins, int $rang, string $brut, string $domaineEnvoi, array $variables): void
     {
-        $controle = new ControleurLiens(self::liste('envoi.liens.hotes_listes'), (string) config('envoi.liens.site_principal'));
-        // Premier passage au plus strict : un message sans rien à signaler ne coûte aucune lecture.
+        $presents = ControleurLiens::hotesDuMessage($brut);
+        $depot = new DepotHotesLiens;
+        $etat = $depot->etat($ws, $presents['liens'], $presents['nus']);
+        if ($etat['suspendus'] !== []) {
+            $motifs = array_map(fn (string $h) => "Hôte suspendu (liste noire) : « {$h} ».", $etat['suspendus']);
+            Log::warning('envoi.liens_suspendus', ['workspace_id' => $ws, 'inscription_id' => $ins->id, 'motifs' => $motifs]);
+            throw new RefusContenu($motifs, true, $etat['a_verifier']);
+        }
+        $motifs = $this->motifs($ws, $ins, $rang, $brut, $domaineEnvoi, $variables, $etat['injoignables']);
+        if ($motifs === [] && $etat['a_verifier'] === []) {
+            return;
+        }
+        if (! self::bloque()) {
+            $depot->enregistrer($ws, $etat['a_verifier']);
+            if ($etat['a_verifier'] !== []) {
+                Log::warning('envoi.liens_a_verifier', ['workspace_id' => $ws, 'inscription_id' => $ins->id, 'hotes' => $etat['a_verifier']]);
+            }
+
+            return;
+        }
+        if ($motifs !== []) {
+            throw new RefusContenu($motifs, false, $etat['a_verifier']);
+        }
+        Log::warning('envoi.liens_en_attente', ['workspace_id' => $ws, 'inscription_id' => $ins->id, 'hotes' => $etat['a_verifier']]);
+        throw new RefusContenu(array_map(fn (string $h) => "Hôte sans contrôle favorable récent : « {$h} ».", $etat['a_verifier']), true, $etat['a_verifier']);
+    }
+
+    /** L'envoi réel est seulement LU ici : quand il est actif, « avertir » ne vaut plus. */
+    public static function bloque(): bool
+    {
+        return config('envoi.reel_actif') === true || config('envoi.liens.mode') !== 'avertir';
+    }
+
+    /**
+     * Motifs de niveaux 1 et 2 (forçages déduits), journalisés avec les avertissements.
+     *
+     * @param  array<string, string>  $variables
+     * @param  list<string>  $injoignables
+     * @return list<string>
+     */
+    private function motifs(string $ws, \stdClass $ins, int $rang, string $brut, string $domaineEnvoi, array $variables, array $injoignables): array
+    {
+        $controle = new ControleurLiens(self::liste('envoi.liens.hotes_listes'), (string) config('envoi.liens.site_principal'), $injoignables);
+        // Premier passage au plus strict : un message sans rien à signaler ne coûte aucune autre lecture.
         $r = $controle->analyser($brut, $domaineEnvoi, TypeCampagne::ProspectionFroid, $rang, $variables);
         if ($r['bloquants'] === [] && $r['forcables'] === [] && $r['avertissements'] === []) {
-            return;
+            return [];
         }
         $type = $this->type($ws, $ins, $domaineEnvoi);
         $r = $controle->analyser($brut, $domaineEnvoi, $type, $rang, $variables);
@@ -33,16 +75,13 @@ final class GardeLiens
             $forcables = [];
         }
         $motifs = [...$r['bloquants'], ...$forcables];
-        if ($motifs === [] && $r['avertissements'] === []) {
-            return;
+        if ($motifs !== [] || $r['avertissements'] !== []) {
+            Log::warning($motifs !== [] && self::bloque() ? 'envoi.liens_refuses' : 'envoi.liens_signales', [
+                'workspace_id' => $ws, 'inscription_id' => $ins->id, 'type' => $type->value, 'motifs' => [...$motifs, ...$r['avertissements']],
+            ]);
         }
-        $bloque = $motifs !== [] && config('envoi.liens.mode') !== 'avertir';
-        Log::warning($bloque ? 'envoi.liens_refuses' : 'envoi.liens_signales', [
-            'workspace_id' => $ws, 'inscription_id' => $ins->id, 'type' => $type->value, 'motifs' => [...$motifs, ...$r['avertissements']],
-        ]);
-        if ($bloque) {
-            throw new MessageRefuse($motifs);
-        }
+
+        return $motifs;
     }
 
     private function type(string $ws, \stdClass $ins, string $domaineEnvoi): TypeCampagne

@@ -1,0 +1,113 @@
+openapi: 3.1.0
+info:
+  title: Envoi — hôtes de liens surveillés
+  version: 0.1.0
+  description: |
+    Surveillance des hôtes de liens et du site principal : listes noires DBL et SURBL toutes les 15 minutes, sonde HTTP chaque heure.
+    Un hôte listé suspend le départ des messages qui le portent ; la reprise est toujours manuelle. Les deux surveillances sont
+    éteintes par défaut (réglage du serveur, aucune route ne les allume).
+servers:
+  - url: /api/v1
+paths:
+  /envoi/liens/hotes:
+    get:
+      operationId: listerHotesLiens
+      summary: Hôtes de liens surveillés dans l'espace, suspendus d'abord (500 au plus)
+      responses:
+        '200':
+          description: Hôtes et état des deux surveillances.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [surveillance_active, sonde_active, data]
+                properties:
+                  surveillance_active: { type: boolean, description: 'Listes noires contrôlées toutes les 15 minutes.' }
+                  sonde_active: { type: boolean, description: 'Sonde HTTP jouée chaque heure.' }
+                  data: { type: array, items: { $ref: '#/components/schemas/HoteLien' } }
+        '403': { $ref: './commun.yaml#/components/responses/Erreur' }
+  /envoi/liens/hotes/{id}/controles:
+    get:
+      operationId: listerControlesHoteLien
+      summary: Journal d'un hôte (100 dernières lignes, la plus récente d'abord)
+      description: Contrôles, suspensions et reprises. Un résultat inchangé n'est écrit qu'une fois par heure.
+      parameters:
+        - $ref: './commun.yaml#/components/parameters/Identifiant'
+      responses:
+        '200':
+          description: Journal en ajout seul.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/ControleHoteLien' } }
+        '403': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '404': { $ref: './commun.yaml#/components/responses/Erreur' }
+  /envoi/liens/hotes/{id}/reprise:
+    post:
+      operationId: reprendreHoteLien
+      summary: Lever à la main la suspension d'un hôte (tracé, ajout seul)
+      description: |
+        Réservé à l'opérateur plateforme (liste d'identifiants posée dans l'environnement), jamais par jeton d'API. En-tête
+        `X-Code-Confirmation` exigé. 403 `operateur_requis`, `jeton_refuse`, `double_auth_requise`, `confirmation_requise` ou
+        `confirmation_refusee`. 409 `pas_suspendu`, ou `encore_liste` tant qu'aucun contrôle postérieur à la suspension n'est favorable.
+      parameters:
+        - $ref: './commun.yaml#/components/parameters/Identifiant'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [motif]
+              properties:
+                motif: { type: string, minLength: 10, maxLength: 500 }
+      responses:
+        '200':
+          description: Hôte repris ; les messages en attente repartent à leur prochaine échéance (2 heures au plus, dans la fenêtre d'envoi).
+          content: { application/json: { schema: { $ref: '#/components/schemas/HoteLien' } } }
+        '403': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '404': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '409': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '422': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '429': { $ref: './commun.yaml#/components/responses/Erreur' }
+components:
+  schemas:
+    DateOuNul:
+      type: [string, 'null']
+      format: date-time
+    HoteLien:
+      type: object
+      required: [id, hote, liste_statut, liste_detail, liste_controle_le, suspendu_le, suspension_motif, sonde_statut, sonde_detail, sonde_controle_le, repris_le, reprise_possible]
+      properties:
+        id: { $ref: './commun.yaml#/components/schemas/Identifiant' }
+        hote: { type: string, examples: [offre.example.test] }
+        liste_statut:
+          type: string
+          enum: [inconnu, non_liste, liste, douteux]
+          description: '`douteux` : panne ou réponse non fiable, jamais une mise en liste.'
+        liste_detail: { type: [string, 'null'], description: 'Liste et code de la réponse, ou raison du doute.' }
+        liste_controle_le: { $ref: '#/components/schemas/DateOuNul' }
+        suspendu_le: { $ref: '#/components/schemas/DateOuNul' }
+        suspension_motif: { type: [string, 'null'] }
+        sonde_statut:
+          type: string
+          enum: [inconnu, joignable, injoignable, douteux]
+          description: '`injoignable` après plusieurs échecs de suite : motif « lien injoignable ».'
+        sonde_detail: { type: [string, 'null'] }
+        sonde_controle_le: { $ref: '#/components/schemas/DateOuNul' }
+        repris_le: { $ref: '#/components/schemas/DateOuNul' }
+        reprise_possible: { type: boolean, description: 'Suspendu, et un contrôle postérieur est favorable.' }
+    ControleHoteLien:
+      type: object
+      required: [id, nature, resultat, detail, auteur, motif, controle_le]
+      properties:
+        id: { $ref: './commun.yaml#/components/schemas/Identifiant' }
+        nature: { type: string, enum: [listes, sonde, suspension, reprise] }
+        resultat: { type: string, enum: [non_liste, liste, douteux, joignable, injoignable, suspendu, repris] }
+        detail: { type: [string, 'null'] }
+        auteur: { type: [string, 'null'], description: "Identifiant de l'opérateur, pour une reprise." }
+        motif: { type: [string, 'null'] }
+        controle_le: { type: string, format: date-time }

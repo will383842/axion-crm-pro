@@ -240,6 +240,26 @@
         "sauts": 1
     },
     {
+        "tache": "envoi:liens:listes",
+        "horaire": "*/15 * * * *",
+        "fuseau": "Europe/Paris",
+        "verrou_minutes": 14,
+        "en_arriere_plan": false,
+        "un_seul_serveur": true,
+        "conditions": 1,
+        "sauts": 1
+    },
+    {
+        "tache": "envoi:liens:sonde",
+        "horaire": "7 * * * *",
+        "fuseau": "Europe/Paris",
+        "verrou_minutes": 55,
+        "en_arriere_plan": false,
+        "un_seul_serveur": true,
+        "conditions": 1,
+        "sauts": 1
+    },
+    {
         "tache": "envoi:listes-noires:controler",
         "horaire": "* * * * *",
         "fuseau": "Europe/Paris",

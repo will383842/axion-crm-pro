@@ -208,6 +208,9 @@ Une ligne par IP, à part : `<IP_ENVOI_1>`, `<IP_ENVOI_2>`, `<IP_ENVOI_3>` — i
 
 ## Contrôle des liens (ENV-L5B)
 
-- `ENVOI_CONTROLE_LIENS` : `avertir` (défaut, journalise) puis `bloquer`, à passer avant le premier envoi réel à froid.
+- `ENVOI_CONTROLE_LIENS` : `avertir` (défaut, journalise) ou `bloquer`. Dès que `ENVOI_REEL_ACTIF` est vrai, le blocage s'impose, quelle que soit cette valeur.
 - `ENVOI_LIENS_SITE_PRINCIPAL`, `ENVOI_LIENS_HOTES_LISTES` (hôtes signalés), `ENVOI_LIENS_DOMAINES_CLIENTS` (domaines réservés aux clients).
 - `ENVOI_OPERATEURS_PLATEFORME` : identifiants des opérateurs autorisés à forcer (vide = personne).
+- `ENVOI_LIENS_SURVEILLANCE_ACTIVE` (faux) : DBL et SURBL toutes les 15 minutes, site principal compris. Hôte listé = messages qui le portent suspendus, alerte, reprise manuelle par un opérateur. Exige un résolveur DNS LOCAL (ni le relais DNS de Docker, ni un résolveur public) : sinon tout est « douteux » et les messages avec lien attendent. À allumer au moins une heure avant le premier départ, puis vérifier `envoi:liens:listes` (code 0).
+- `ENVOI_LIENS_SONDE_ACTIVE` (faux) : sonde HTTP horaire (`envoi:liens:sonde`). `ENVOI_LIENS_SONDE_ECHECS_MAX` (3) échecs de suite = « lien injoignable ».
+- Éteindre la surveillance ne lève PAS une suspension : seule la reprise manuelle le fait, et elle exige un contrôle favorable récent.

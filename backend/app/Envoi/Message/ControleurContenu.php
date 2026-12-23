@@ -2,6 +2,8 @@
 
 namespace App\Envoi\Message;
 
+use App\Envoi\Liens\RefusContenu;
+
 /**
  * Garde-fou du contenu : renvoie les MOTIFS (lisibles) pour lesquels un message
  * ne doit pas partir. Aucun envoi, aucun effet de bord.
@@ -106,7 +108,7 @@ final class ControleurContenu
     {
         $motifs = $this->analyser($contenus, $piecesJointes, $html);
         if ($motifs !== []) {
-            throw new MessageRefuse($motifs);
+            throw new RefusContenu($motifs);
         }
     }
 

@@ -6,6 +6,7 @@ use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use stdClass;
 use Throwable;
 
@@ -55,7 +56,8 @@ final class FileContact
         try {
             return WorkspaceContext::run($workspaceId, fn (): array => $this->remplir($workspaceId, $t));
         } catch (Throwable $e) {
-            report($e);
+            // Jamais le message : une erreur SQL y recopie les numéros et les adresses cherchés.
+            Log::error('file_contact.illisible', ['classe' => $e::class, 'code' => $e->getCode()]);
 
             return ['fermeture' => 'illisible', 'proposables' => [], 'ecartes' => []];
         }

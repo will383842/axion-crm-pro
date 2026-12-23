@@ -357,6 +357,7 @@ function v403tMarques(): array
     return [
         'contact mis à l’écart' => $meta($ecart),
         'contact, opposition presse' => $meta(['opposition_presse_le' => '2026-01-01']),
+        'contact, téléphone mis à l’écart' => $meta(['telephone_ecarte_le' => '2026-01-01']),
         'contact, demande d’effacement' => $meta(['motif' => 'demande_effacement']),
         'contact d’une affaire' => fn (int $id, bool $oui) => DB::table('deals')->insert(['workspace_id' => test()->ws, 'company_id' => $id, 'primary_contact_id' => $ailleurs($contactEcarte($oui))]),
         'contact d’une personne rattachée' => fn (int $id, bool $oui) => DB::table('personnes')->insert(v403tPersonne($id) + ['contact_id' => $ailleurs($contactEcarte($oui))]),

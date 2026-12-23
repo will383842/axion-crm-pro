@@ -183,6 +183,7 @@ function v403iClesJson(): array
     return [
         'mis_a_l_ecart_le' => lu('contact mis à l’écart', 'contact d’une affaire', 'contact d’une personne rattachée', 'contact d’un journaliste', 'contact d’un journaliste du média'),
         'opposition_presse_le' => lu('contact, opposition presse'),
+        'telephone_ecarte_le' => lu('contact, téléphone mis à l’écart'),
         'demande_effacement' => lu('contact, demande d’effacement'),
         'retire_console_le' => 'rangement par la console, réversible : le tableau des marques prouve qu’il n’écarte pas', 'retire_console_par' => 'son auteur',
         'ecartee_motif' => 'fiche fermée, posée avec companies.deleted_at, filtré', 'ecartee_le' => 'sa date', 'ecartee_instant' => 'son instant',

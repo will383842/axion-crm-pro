@@ -31,7 +31,7 @@ final class PersonnesDeLaFiche
      * Mise à l'écart, opposition de presse ou effacement ; ou STOP de cette personne, même si son adresse a changé depuis, et même
      * si l'envoi était inscrit par une AUTRE fiche. Une réponse classée STOP une fois, à tort ou à raison, compte : le doute écarte.
      */
-    private const CONTACT_OPPOSE = "jsonb_exists_any(COALESCE(c.metadata, '{}'::jsonb), ARRAY['mis_a_l_ecart_le', 'opposition_presse_le']) OR c.metadata ->> 'motif' = '" . MiseAEcart::MOTIF_EFFACEMENT . "'"
+    private const CONTACT_OPPOSE = "jsonb_exists_any(COALESCE(c.metadata, '{}'::jsonb), ARRAY['mis_a_l_ecart_le', 'opposition_presse_le', 'telephone_ecarte_le']) OR c.metadata ->> 'motif' = '" . MiseAEcart::MOTIF_EFFACEMENT . "'"
         . ' OR EXISTS (SELECT 1 FROM envoi_liens_desinscription l JOIN envoi_oppositions o ON o.lien_id = l.id WHERE l.workspace_id = c.workspace_id AND l.contact_id = c.id)'
         . ' OR EXISTS (SELECT 1 FROM envoi_inscriptions i WHERE i.workspace_id = c.workspace_id AND i.contact_id = c.id AND (' . self::INSCRIPTION_OPPOSEE . '))'
         . " OR EXISTS (SELECT 1 FROM envoi_reponses_classements g JOIN envoi_reponses_classements s ON s.reponse_id = g.reponse_id AND s.classement = 'stop' WHERE g.workspace_id = c.workspace_id AND g.contact_id = c.id)";

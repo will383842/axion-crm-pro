@@ -234,9 +234,12 @@ test('mise à l’écart : une coordonnée illisible ne fait jamais perdre les a
 
 test('mise à l’écart d’un seul numéro illisible : jamais refusée, et inscrite sous son ancienne forme quand elle existe', function (string $champ, bool $inscrit) {
     $ws = v415eEspace();
-    v415eFiche($ws, ['phone' => $champ, 'person_key' => 'p-seul']);
-    expect(app(CanauxContact::class)->ecarter($ws, 'p-seul', 'telephone', 'test'))->toBe($inscrit)
+    $id = v415eFiche($ws, ['phone' => $champ, 'person_key' => 'p-seul']);
+    $geste = fn (): bool => app(CanauxContact::class)->ecarter($ws, 'p-seul', 'telephone', 'test');
+    expect($geste())->toBeTrue()
         ->and(DB::table('envoi_oppositions_registre')->where('workspace_id', $ws)->count())->toBe($inscrit ? 1 : 0)
+        ->and(json_decode((string) DB::table('contacts')->where('id', $id)->value('metadata'), true))->toHaveKey('telephone_ecarte_le')
+        ->and($geste())->toBeFalse() // déjà fait
         ->and((new OppositionParCanal)->canauxOpposes($ws, null, $champ))->toBe(['appel', 'sms']); // fermé à la lecture dans tous les cas
 })->with([['+33 1 99 00 00 7', true], ['3949', false], ['voir le standard', false]]);
 

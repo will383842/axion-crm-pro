@@ -2,6 +2,7 @@
 
 namespace App\Crm\Collecte;
 
+use App\Crm\Collecte\Moteur\PresenceSurSite;
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Telephone\NormaliseurTelephone;
 use App\Support\ListeSuppression;
@@ -180,6 +181,8 @@ final class IngestionCommerciauxCollectes
             [(string) Str::uuid(), $ws, $id, $site, $url, $passage],
         );
 
+        PresenceSurSite::voir($ws, $id, $site, $passage, $existant === null);
+
         return $propositions;
     }
 
@@ -283,7 +286,7 @@ final class IngestionCommerciauxCollectes
         return array_values(array_unique(array_filter($v, static fn (string $x): bool => $x !== '')));
     }
 
-    private static function url(mixed $brut): ?string
+    public static function url(mixed $brut): ?string
     {
         if (! is_string($brut)) {
             return null;

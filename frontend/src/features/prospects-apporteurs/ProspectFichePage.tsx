@@ -20,6 +20,8 @@ interface Fiche {
   departement: string | null;
   region: string | null;
   vu_sur_sites: number;
+  derniere_vue_le?: string | null;
+  absente_depuis?: string | null;
   oppositions: string[];
   updated_at: string | null;
   sources: { site_id: string; url: string; vu_le: string | null }[];
@@ -30,6 +32,8 @@ const CANAUX: { cle: 'email' | 'sms' | 'appel'; libelle: string }[] = [
   { cle: 'sms', libelle: 'SMS' },
   { cle: 'appel', libelle: 'Appel (fixe et automatisé)' },
 ];
+
+const jour = (date: string) => new Date(date).toLocaleDateString('fr-FR');
 
 function messageErreur(e: unknown): string {
   const r = (e as { response?: { status?: number; data?: { message?: string } } }).response;
@@ -83,6 +87,8 @@ export function ProspectFichePage() {
 
       <Card padding="md" className="mb-6">
         <h2 className="mb-3 text-sm font-semibold">Provenance</h2>
+        {f.derniere_vue_le ? <p className="mb-2 text-sm">Dernière vue le {jour(f.derniere_vue_le)}</p> : null}
+        {f.absente_depuis ? <p className="mb-2 text-sm text-amber-800">N’est plus sur le site depuis le {jour(f.absente_depuis)}</p> : null}
         <ul className="text-sm">
           {f.sources.map((s) => (<li key={`${s.site_id}-${s.url}`}>{s.url}</li>))}
           {f.sources.length === 0 && <li>{f.url}</li>}

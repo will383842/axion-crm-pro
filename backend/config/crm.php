@@ -279,6 +279,8 @@ return [
     */
     'journaux' => [
         'ip_cle' => env('CRM_JOURNAUX_IP_CLE', ''),
+        // L8-07 : mois de conservation de l'empreinte d'IP des connexions, mise à NULL ensuite.
+        'empreinte_ip_mois' => env('CRM_JOURNAUX_EMPREINTE_IP_MOIS', 12),
     ],
 
     /*

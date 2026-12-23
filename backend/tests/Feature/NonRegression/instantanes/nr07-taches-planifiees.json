@@ -50,6 +50,16 @@
         "sauts": 2
     },
     {
+        "tache": "closure:collecte-sites-repassage",
+        "horaire": "0 3 * * 0",
+        "fuseau": "Europe/Paris",
+        "verrou_minutes": 60,
+        "en_arriere_plan": false,
+        "un_seul_serveur": true,
+        "conditions": 0,
+        "sauts": 2
+    },
+    {
         "tache": "closure:crm:planificateur:battement",
         "horaire": "* * * * *",
         "fuseau": "Europe/Paris",
@@ -578,6 +588,16 @@
         "un_seul_serveur": false,
         "conditions": 0,
         "sauts": 0
+    },
+    {
+        "tache": "rgpd:empreintes-ip-connexions",
+        "horaire": "35 4 * * *",
+        "fuseau": "Europe/Paris",
+        "verrou_minutes": 60,
+        "en_arriere_plan": false,
+        "un_seul_serveur": true,
+        "conditions": 0,
+        "sauts": 1
     },
     {
         "tache": "rgpd:verifications-en-attente",

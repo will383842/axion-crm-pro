@@ -174,16 +174,17 @@ final class EcritureProspect
         if ($canal !== 'email') {
             self::inscrireNumeros($espace, $id);
         }
-        if (TransmissionsSortantes::actives()) { // MC-08 : la même personne a pu être transmise par un apporteur
-            $personne = OppositionParCanal::personne($espace, $id);
-            (new TransmissionsSortantes)->signalerSansBloquer(
-                PersonneDuRefus::prospect($espace, $personne['fiches'], $personne['emails']),
-                $canal === 'email' ? TransmissionsSortantes::MOTIF_REFUS_EMAIL : TransmissionsSortantes::MOTIF_REFUS_APPEL,
-                'fiche_prospect',
-                $personne['numeros'],
-                $espace,
-            );
-        }
+        // MC-08 : la même personne a pu être transmise par un apporteur.
+        (new TransmissionsSortantes)->signalerSansBloquer(
+            static function () use ($espace, $id): array {
+                $personne = OppositionParCanal::personne($espace, $id);
+
+                return [PersonneDuRefus::prospect($espace, $personne['fiches'], $personne['emails']), $personne['numeros']];
+            },
+            $canal === 'email' ? TransmissionsSortantes::MOTIF_REFUS_EMAIL : TransmissionsSortantes::MOTIF_REFUS_APPEL,
+            'fiche_prospect',
+            espace: $espace,
+        );
 
         return $id;
     }

@@ -5,6 +5,7 @@ namespace App\Crm\Outbound;
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -19,7 +20,7 @@ use stdClass;
  * celui de l'empreinte de la référence, pas celui d'arrivée. Une seule fois par transmission, jamais recommencé.
  *
  * ⚠️ La base REFUSE encore ce type (`crm_outbound_events_event_type_check`). Pas de migration ici : tant que la contrainte ne le nomme pas,
- * rien n'est mis en file et le journal le dit. La migration à écrire est dans `docs/contrats/reseau-transmissions-sortant-v1.md`.
+ * rien n'est mis en file et le journal le dit, une fois. La migration à écrire est dans `docs/contrats/reseau-transmissions-sortant-v1.md`.
  */
 final class AccuseTransmissions
 {
@@ -43,7 +44,9 @@ final class AccuseTransmissions
             return 0;
         }
         if (! self::baseAccepte()) {
-            Log::warning('crm.outbound.accuse_transmission_impossible', ['contrainte' => self::CONTRAINTE, 'type_absent' => self::EVENT_TYPE]);
+            if (Cache::add('crm.outbound.accuse_transmission_impossible', 1)) { // la commande passe toutes les 5 minutes
+                Log::warning('crm.outbound.accuse_transmission_impossible', ['contrainte' => self::CONTRAINTE, 'type_absent' => self::EVENT_TYPE]);
+            }
 
             return 0;
         }

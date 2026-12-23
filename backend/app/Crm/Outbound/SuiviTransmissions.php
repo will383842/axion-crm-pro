@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\Log;
 
 /**
  * MC-08 — le site a 72 heures. À chaque passage de `crm:flush-outbound`, AVANT tout refus de réglage (adresse ou secret absents) :
- *  - message non acquitté 24 h après sa mise en file : une ALERTE, une seule fois par message ;
+ *  - message non acquitté 24 h après sa mise en file : une ALERTE, une seule fois par message, marquée quand elle est partie ;
  *  - 72 h après le geste : une ligne de suivi par message, acquitté ou non, au journal et sur la ligne elle-même.
  *
  * Aucune donnée personnelle : l'identifiant de l'événement, son type, son état, un nombre d'heures. `updated_at` n'est pas touché :
@@ -36,22 +36,29 @@ final class SuiviTransmissions
 
     private function alerter(): int
     {
-        $ids = self::messages()->where('status', '<>', 'sent')->where('created_at', '<=', now()->subHours(self::ALERTE_HEURES))
-            ->whereRaw("payload ->> 'alerte_24h_le' IS NULL")->orderBy('id')->pluck('event_id')->all();
-        if ($ids === []) {
-            return 0;
+        $partis = 0;
+        foreach (['Oppositions de personnes transmises' => ['consent_optout', 'erasure'], 'Retours neutres de transmissions' => [AccuseTransmissions::EVENT_TYPE]] as $objet => $types) {
+            $ids = self::messages()->whereIn('event_type', $types)->where('status', '<>', 'sent')->where('created_at', '<=', now()->subHours(self::ALERTE_HEURES))
+                ->whereRaw("payload ->> 'alerte_24h_le' IS NULL")->orderBy('id')->pluck('event_id')->all();
+            if ($ids === []) {
+                continue;
+            }
+            $partie = app(Alerte::class)->envoyer( // ne lève jamais
+                $objet . ' : le site n’a pas accusé réception',
+                count($ids) . ' message(s) attendent depuis plus de ' . self::ALERTE_HEURES . ' h (délai à tenir : ' . self::SUIVI_HEURES . ' h). Vérifier le site et les réglages d’émission.',
+                'crm',
+                'critique',
+                null,
+                ['messages' => count($ids), 'event_ids' => array_slice($ids, 0, 50)],
+            );
+            // Ni partie, ni au journal seul (canal éteint, règle du socle) : absorbée ou en panne, elle est rejouée au passage suivant.
+            if ($partie || ! filter_var(config('alertes.actif', false), FILTER_VALIDATE_BOOLEAN)) {
+                $this->marquer($ids, ['alerte_24h_le' => now()->toIso8601String()]);
+                $partis += count($ids);
+            }
         }
-        $this->marquer($ids, ['alerte_24h_le' => now()->toIso8601String()]);
-        app(Alerte::class)->envoyer(
-            'Oppositions de personnes transmises : le site n’a pas accusé réception',
-            count($ids) . ' message(s) attendent depuis plus de ' . self::ALERTE_HEURES . ' h (délai à tenir : ' . self::SUIVI_HEURES . ' h). Vérifier le site et les réglages d’émission.',
-            'crm',
-            'critique',
-            null,
-            ['messages' => count($ids), 'event_ids' => array_slice($ids, 0, 50)],
-        );
 
-        return count($ids);
+        return $partis;
     }
 
     private function suivre(): int

@@ -3,9 +3,6 @@
 namespace App\Crm\Outbound;
 
 use App\Crm\Opposition\PersonneDuRefus;
-use App\Crm\ProvenanceTiers\EmpreinteTelephone;
-use App\Crm\Telephone\NumerosDuChamp;
-use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
@@ -13,7 +10,6 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
-use RuntimeException;
 use stdClass;
 use Throwable;
 
@@ -26,7 +22,8 @@ use Throwable;
  *  - Écrit dans la mini-outbox, dans la transaction du geste. Un échec ne défait jamais le geste ({@see self::signalerSansBloquer()}).
  *  - Une seule fois par transmission et par type ; un effacement déjà parti vaut opposition.
  *  - C'est le GESTE fait au CRM qui part, jamais une ligne d'opposition lue : une opposition venue du site n'appelle pas cette classe.
- *  - Aucune adresse, aucun numéro, aucun nom : l'empreinte de l'adresse, le HMAC du numéro (sans clé : absent), et la référence.
+ *  - Aucune adresse, aucun numéro, aucun nom : le site reçoit la référence et l'empreinte de l'adresse. La ligne garde EN PLUS, sans jamais les
+ *    émettre, les empreintes de la personne : c'est par elles qu'un effacement retrouve une transmission vidée entre-temps.
  *
  * Contraintes de la table, sans migration : `email_hash` est NOT NULL et sert d'anti-doublon aux oppositions ordinaires. Elle porte ici
  * l'empreinte de la RÉFÉRENCE ; les vraies empreintes sont dans `payload`. `scope` vaut `business`, la seule portée qui convienne.
@@ -95,7 +92,7 @@ final class TransmissionsSortantes
     }
 
     /**
-     * @param  array<string, array{email: ?string, telephone: ?string}>  $transmissions  par référence
+     * @param  array<string, array{email_hash: ?string, empreintes: list<string>, au_numero: list<string>}>  $transmissions  par référence, voir {@see TransmissionsDeLaPersonne::chercher()}
      * @param  'consent_optout'|'erasure'  $type
      */
     public function mettreEnFile(array $transmissions, string $type, string $motif, string $canal, ?DateTimeInterface $gesteLe = null, bool $reprendreAbandonnes = true): int
@@ -104,14 +101,14 @@ final class TransmissionsSortantes
 
         return DB::transaction(function () use ($transmissions, $type, $motif, $canal, $gesteLe, $reprendreAbandonnes): int {
             $crees = 0;
-            foreach ($transmissions as $ref => $coordonnees) {
+            foreach ($transmissions as $ref => $traces) {
                 DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['crm_outbound|transmission|' . $ref]);
                 if (! self::aEmettre($ref, $type, $reprendreAbandonnes, $motif !== 'rattrapage')) {
                     continue;
                 }
                 (new ConsentOutboundRecorder)->record($type, self::cle($ref), 'business', null, [
                     'subject_ref' => $ref, 'motif' => $motif, 'canal' => $canal, 'geste_le' => CarbonImmutable::parse($gesteLe ?? now())->toIso8601String(),
-                    'personne_email_hash' => self::empreinteEmail($coordonnees['email']), 'personne_telephone_hash' => self::empreinteTelephone($coordonnees['telephone']),
+                    'personne_email_hash' => $traces['email_hash'], 'personne_empreintes' => $traces['empreintes'], 'personne_au_numero' => $traces['au_numero'],
                 ]);
                 $crees++;
             }
@@ -137,11 +134,17 @@ final class TransmissionsSortantes
      * Comme {@see self::signaler()}, sans JAMAIS faire échouer le geste : tout ce qui rate ici est annulé, journalisé sans aucune
      * coordonnée, et repris par `crm:outbound-rattraper`.
      *
+     * @param  PersonneDuRefus|\Closure(): array{PersonneDuRefus, list<string>}  $personne  à lire en base : une fonction, qui rend aussi ses
+     *                                                                                      numéros. Elle n'est appelée qu'ouvert, et son échec est couvert ici
      * @param  list<string>  $numeros
      */
-    public function signalerSansBloquer(PersonneDuRefus $personne, string $motif, string $canal, array $numeros = [], ?string $espace = null): int
+    public function signalerSansBloquer(PersonneDuRefus|\Closure $personne, string $motif, string $canal, array $numeros = [], ?string $espace = null): int
     {
-        return self::sansBloquer($motif, fn (): int => $this->signaler($personne, $motif, $canal, $numeros, $espace));
+        return self::sansBloquer($motif, function () use ($personne, $motif, $canal, $numeros, $espace): int {
+            [$qui, $lus] = $personne instanceof PersonneDuRefus ? [$personne, []] : $personne();
+
+            return $this->signaler($qui, $motif, $canal, [...$numeros, ...$lus], $espace);
+        });
     }
 
     /**
@@ -162,7 +165,7 @@ final class TransmissionsSortantes
     }
 
     /**
-     * Le corps émis : les champs d'une opposition ordinaire, plus `telephone_hash` et `subject_ref`. Motif, canal et surface restent ici.
+     * Le corps émis : les champs d'une opposition ordinaire, plus `subject_ref`. Motif, canal et empreintes de la personne restent ici.
      *
      * @return array<string, mixed>
      */
@@ -176,28 +179,11 @@ final class TransmissionsSortantes
             'event_type' => (string) $row->event_type,
             'person_key' => null,
             'email_hash' => $p['personne_email_hash'] ?? null,
-            'telephone_hash' => $p['personne_telephone_hash'] ?? null,
             'scope' => (string) $row->scope,
             'origin' => (string) $row->origin,
             'occurred_at' => CarbonImmutable::parse((string) ($p['geste_le'] ?? $row->created_at))->toIso8601String(),
             'subject_ref' => (string) $p['subject_ref'],
         ];
-    }
-
-    private static function empreinteEmail(?string $email): ?string
-    {
-        return $email === null || trim($email) === '' ? null : ListeSuppression::empreinte($email);
-    }
-
-    /** HMAC du numéro E.164, jamais un sha256 nu (il s'inverse en quelques minutes). Sans clé ou illisible : absent, `subject_ref` suffit au site. */
-    private static function empreinteTelephone(?string $telephone): ?string
-    {
-        $e164 = NumerosDuChamp::lire((string) $telephone)[0] ?? null;
-        try {
-            return $e164 === null ? null : EmpreinteTelephone::de($e164);
-        } catch (RuntimeException) {
-            return null;
-        }
     }
 
     /**

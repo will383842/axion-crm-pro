@@ -11,6 +11,9 @@
 use App\Crm\Collecte\EcritureProspect;
 use App\Crm\Fiche\CanauxContact;
 use App\Crm\Identite\CleDePersonne;
+use App\Crm\Ingest\ReseauEnrichissementIngest;
+use App\Crm\Opposition\PersonneDuRefus;
+use App\Crm\Outbound\TransmissionsSortantes;
 use App\Envoi\Conformite\ImportOppositions;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Envoi\Desinscription\EnregistrerOpposition;
@@ -99,12 +102,12 @@ function mc8Transmission(string $etat, ?int $contact, array $personne = [], ?str
     return $ref;
 }
 
-function mc8Geste(string $voie): void
+function mc8Geste(string $voie, string $email = MC8_EMAIL, ?string $prospect = null): void
 {
     $t = test();
     $ws = $t->espace;
-    $rgpd = static function (string $type) use ($t, $ws): void {
-        $id = DB::table('rgpd_requests')->insertGetId(['workspace_id' => $ws, 'type' => $type, 'status' => 'pending', 'subject_email' => MC8_EMAIL, 'requested_at' => now(), 'metadata' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+    $rgpd = static function (string $type) use ($t, $ws, $email): void {
+        $id = DB::table('rgpd_requests')->insertGetId(['workspace_id' => $ws, 'type' => $type, 'status' => 'pending', 'subject_email' => $email, 'requested_at' => now(), 'metadata' => '{}', 'created_at' => now(), 'updated_at' => now()]);
         $t->postJson("/api/v1/rgpd/requests/{$id}/process")->assertOk();
     };
     $retour = static function (string $type) use ($t): void {
@@ -129,8 +132,8 @@ function mc8Geste(string $voie): void
         'plainte' => $retour('plainte'),
         'presse_opposition' => $t->postJson('/api/v1/journalists/' . $journaliste() . '/opt-out')->assertOk(),
         'presse_effacement' => $t->deleteJson('/api/v1/journalists/' . $journaliste())->assertNoContent(),
-        'refus_appel' => app(CanauxContact::class)->ecarter($ws, (string) CleDePersonne::pour(MC8_EMAIL), 'telephone', $t->utilisateur),
-        'refus_appel_prospect' => mc8Dans(fn () => DB::transaction(fn () => EcritureProspect::opposer($ws, mc8Prospect(), 'appel'))),
+        'refus_appel' => app(CanauxContact::class)->ecarter($ws, (string) CleDePersonne::pour($email), 'telephone', $t->utilisateur),
+        'refus_appel_prospect' => mc8Dans(fn () => DB::transaction(fn () => EcritureProspect::opposer($ws, $prospect ?? mc8Prospect(), 'appel'))),
     };
 }
 
@@ -217,7 +220,7 @@ test('chaque transmission de la personne part une fois, et chaque réponse du si
             $corps = Http::recorded()->slice($avant)->map(fn ($p): array => json_decode($p[0]->body(), true))->filter(fn (array $c): bool => str_starts_with($c['subject_ref'] ?? '', 'site:transmission:'));
             expect($corps->pluck('subject_ref')->sort()->values()->all())->toBe(collect($refs)->sort()->values()->all());
             foreach ($corps as $c) {
-                expect($c['event_type'])->toBe(MC8_VOIES[$voie])->and($c['email_hash'])->toBe(hash('sha256', MC8_EMAIL))->and($c['telephone_hash'])->toBe(hash_hmac('sha256', '+33199000071', str_repeat('k', 32)));
+                expect($c['event_type'])->toBe(MC8_VOIES[$voie])->and($c['email_hash'])->toBe(hash('sha256', MC8_EMAIL))->and($c)->not->toHaveKey('telephone_hash');
                 mc8RienEnClair(json_encode($c, JSON_THROW_ON_ERROR));
             }
         }
@@ -256,3 +259,135 @@ test('file en panne pendant le geste : le geste reste acquis, et le rattrapage r
         expect(json_decode($e->payload, true)['geste_le'])->toBeLessThanOrEqual($geste->endOfDay()->toIso8601String());
     }
 })->with('mc8_tableau');
+
+// ── Suite de gestes × état × ce que porte la transmission × fiche × voisins × chemin ────────────────────────────
+
+/** Suite => [ses gestes, avis attendus, avis attendus si la file a manqué TOUS les gestes (un effacement vaut opposition)]. */
+const MC8_SUITES = [
+    'un seul refus' => [['art21'], ['consent_optout'], ['consent_optout']],
+    'un seul refus d’appel' => [['refus_appel'], ['consent_optout'], ['consent_optout']],
+    'opposition puis effacement' => [['art21', 'art17'], ['consent_optout', 'erasure'], ['erasure']],
+    'refus d’appel puis opposition' => [['refus_appel', 'art21'], ['consent_optout'], ['consent_optout']],
+    'deux fois le même' => [['art17', 'art17'], ['erasure'], ['erasure']],
+];
+/** Ce que porte chaque transmission de la personne : [adresse, numéro]. Adresse et numéro, seule : le tableau du haut. */
+const MC8_PORTE = ['adresse seule' => [[true, false]], 'numéro seul' => [[false, true]], 'les trois à la fois' => [[true, true], [true, false], [false, true]]];
+
+dataset('mc8_suites', function () {
+    foreach (array_keys(MC8_SUITES) as $suite) {
+        foreach ([true, false] as $fiche) {
+            foreach (['direct', 'rattrapage du dernier geste', 'rattrapage de tous les gestes'] as $chemin) {
+                if ($chemin !== 'rattrapage du dernier geste' || count(MC8_SUITES[$suite][0]) > 1) {
+                    yield "{$suite} · fiche " . ($fiche ? 'présente' : 'absente') . " · {$chemin}" => [$suite, $fiche, $chemin];
+                }
+            }
+        }
+    }
+});
+
+/** Une transmission dans un autre espace. */
+function mc8Ailleurs(string $espace, Closure $f): mixed
+{
+    [$ici, test()->espace] = [test()->espace, $espace];
+    try {
+        return $f();
+    } finally {
+        test()->espace = $ici;
+    }
+}
+
+/** La réception, ou la décision, ferme le carnet de chacune de ces transmissions : la ligne est vidée. */
+function mc8Vider(array $refs): void
+{
+    foreach (DB::table('reseau_enrichissements')->whereIn('subject_ref', $refs)->get() as $l) {
+        $carnet = json_decode($l->charge, true)['carnet_ref'] ?? null;
+        if ($carnet !== null) {
+            WorkspaceContext::run($l->workspace_id, fn () => app(ReseauEnrichissementIngest::class)->ecarterCarnet($l->workspace_id, $carnet));
+        }
+    }
+    expect(DB::table('reseau_enrichissements')->whereIn('subject_ref', $refs)->pluck('charge')->unique()->all())->toBe(['{}']);
+}
+
+test('chaque transmission de CETTE personne reçoit le bon avis, une fois, et jamais un voisin', function (string $suite, bool $avecFiche, string $chemin) {
+    [$gestes, $direct, $toutManque] = MC8_SUITES[$suite];
+    $autreEspace = (string) Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'autre', 'name' => 'Autre', 'settings' => []])->id;
+    $lettre = static fn (int $i): string => chr(97 + intdiv($i, 26)) . chr(97 + $i % 26);
+    $personnes = $attendus = $noms = [];
+    $i = 0;
+    foreach ([...MC8_ETATS, 'opposee'] as $etat) { // toutes dans la même base : chacune est aussi la voisine des autres
+        foreach (MC8_PORTE as $porte => $lots) {
+            $nom = ['prenom' => 'Jeanne', 'nom' => 'Fictive' . $lettre($i++)];
+            $email = "personne{$i}@example.test";
+            $tel = '+33199' . sprintf('%06d', $i);
+            $depart = $etat === 'opposee' ? 'a_valider' : $etat;
+            $contact = $avecFiche ? mc8Contact(['first_name' => $nom['prenom'], 'last_name' => $nom['nom'], 'email' => $email, 'phone' => $tel]) : null;
+            $transmettre = static fn (array $lot): string => mc8Transmission($depart, null, $nom + ['email' => $lot[0] ? $email : null, 'telephone' => $lot[1] ? $tel : null]);
+            $siennes = array_map($transmettre, $lots);
+            $loin = mc8Ailleurs($autreEspace, fn (): string => $transmettre($lots[0]));
+            // Voisins : un collègue au même standard, un homonyme ; et les mêmes, déjà opposés, sur une ligne vidée d'un autre carnet.
+            $voisins = [];
+            // Sur les deux portées où le numéro compte : ailleurs, les personnes de la base sont déjà des voisines.
+            foreach ($porte === 'adresse seule' ? [] : ['collegue' => ['prenom' => 'Paul', 'nom' => 'Voisin' . $lettre($i)], 'homonyme' => $nom] as $genre => $voisin) {
+                $numero = static fn (string $prefixe): string => $genre === 'collegue' ? $tel : $prefixe . sprintf('%06d', $i);
+                $noms[$voisins[] = mc8Transmission($depart, null, $voisin + ['email' => "{$genre}{$i}@example.test", 'telephone' => $numero('+33198')])] = "{$etat}, {$porte}, {$genre}";
+                $deja = ['email' => "{$genre}bis{$i}@example.test", 'telephone' => $numero('+33197')] + ($genre === 'collegue' ? ['nom' => 'Autre' . $lettre($i)] : []) + $voisin;
+                $noms[$oppose = mc8Transmission('a_valider', null, $deja)] = "{$etat}, {$porte}, {$genre} déjà opposé";
+                (new TransmissionsSortantes)->signaler(PersonneDuRefus::parAdresse($deja['email']), 'rgpd_art21', 'essai');
+                mc8Vider([$oppose]);
+                $attendus[$oppose] = ['consent_optout'];
+            }
+            foreach ($siennes as $n => $ref) {
+                $noms[$ref] = "{$etat}, {$porte}, transmission {$n}";
+            }
+            $noms[$loin] = "{$etat}, {$porte}, autre espace";
+            // Sans fiche ni prospect, un numéro transmis seul ne dit rien de l'adresse qui s'oppose : personne ne peut les relier.
+            $reliable = $porte !== 'numéro seul' || $avecFiche || in_array('refus_appel', $gestes, true);
+            // Limite écrite : une ligne vidée alors que la file n'a rien su ne dit plus de qui il s'agit.
+            $perdue = $etat === 'opposee' && $chemin === 'rattrapage de tous les gestes';
+            $avis = ! $reliable || $perdue ? [] : ($chemin === 'rattrapage de tous les gestes' ? $toutManque : $direct);
+            // Un refus d'appel ne vaut que dans son espace : seul, il ne dit rien de l'autre ; et la ligne vidée après lui y est perdue.
+            $rienLoin = $gestes[0] === 'refus_appel' && (count($gestes) === 1 || $etat === 'opposee');
+            $attendus += array_fill_keys($siennes, $avis) + [$loin => $rienLoin ? [] : $avis] + array_fill_keys($voisins, []);
+            $prospect = ! $avecFiche && in_array('refus_appel', $gestes, true)
+                ? mc8Dans(fn (): string => mc8Prospect(['nom' => $nom['prenom'] . ' ' . $nom['nom'], 'telephone' => $tel, 'email_empreinte' => ListeSuppression::empreinte($email)])) : null;
+            $personnes[] = ['email' => $email, 'prospect' => $prospect, 'vider' => $etat === 'opposee' ? [...$siennes, $loin] : []];
+        }
+    }
+
+    foreach ($gestes as $n => $geste) {
+        $panne = $chemin === 'rattrapage de tous les gestes' || ($chemin === 'rattrapage du dernier geste' && $n === count($gestes) - 1);
+        if ($panne) {
+            DB::statement('ALTER TABLE crm_outbound_events ADD CONSTRAINT panne_fictive CHECK (false) NOT VALID');
+        }
+        foreach ($personnes as $p) {
+            mc8Geste($geste === 'refus_appel' && ! $avecFiche ? 'refus_appel_prospect' : $geste, $p['email'], $p['prospect']);
+            if ($n === 0 && $p['vider'] !== []) {
+                mc8Vider($p['vider']);
+            }
+        }
+        if ($panne) {
+            DB::statement('ALTER TABLE crm_outbound_events DROP CONSTRAINT panne_fictive');
+        }
+        $this->travel(1)->minutes();
+    }
+    // Sur le chemin direct aussi : le rattrapage qui suit n'ajoute rien.
+    $recus = static function () use ($noms): array {
+        $r = array_fill_keys(array_values($noms), []);
+        foreach (mc8Evenements() as $e) {
+            $r[$noms[$e->ref]][] = $e->event_type;
+        }
+
+        return array_map(static fn (array $t): array => collect($t)->sort()->values()->all(), $r);
+    };
+    $voulu = [];
+    foreach ($noms as $ref => $nom) {
+        $voulu[$nom] = $attendus[$ref];
+    }
+    if ($chemin === 'direct') {
+        expect($recus())->toBe($voulu);
+    }
+    $this->artisan('crm:outbound-rattraper', ['--depuis' => '2020-01-01', '--appliquer' => true])->assertExitCode(0)->run();
+    expect($recus())->toBe($voulu);
+    $contenu = json_encode(DB::table('crm_outbound_events')->get(), JSON_THROW_ON_ERROR);
+    expect($contenu)->not->toContain('@example.test')->not->toContain('Jeanne')->not->toContain('ictive')->not->toContain('+33199')->not->toContain(hash('sha256', '+33199000001'));
+})->with('mc8_suites');

@@ -2,7 +2,6 @@
 
 namespace App\Crm\Outbound;
 
-use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
 use App\Support\WorkspaceContext;
@@ -18,7 +17,11 @@ use Throwable;
  * fiche, refus posé sur un prospect. Une trace qui peut venir du site n'est jamais reprise : pour les sources anciennes et la marque
  * (l'effacement demandé par le site la pose aussi), la moindre demande du site pour cette personne suffit à l'écarter.
  *
- * Limites : une file vidée après le geste ne dit plus de qui il s'agit ; un effacement de presse est repris comme une opposition.
+ * Un refus d'appel ne vaut, comme sur le moment, que dans son espace : il est cherché là seulement.
+ *
+ * Limites : une ligne vidée avant que le site n'ait été prévenu, seule de son carnet, ne dit plus de qui il s'agit ; un effacement de presse est
+ * repris comme une opposition ; un journaliste sans adresse ni fiche contact n'est pas retrouvé (la base marque « opposé » tous les journalistes de
+ * son numéro : on ne sait plus lequel l'a demandé).
  */
 final class RattrapageTransmissions
 {
@@ -34,8 +37,12 @@ final class RattrapageTransmissions
         foreach (EffacementCoordonneesFiches::espaces() as $ws) {
             foreach ((new TransmissionsDeLaPersonne)->toutes($ws) as ['personne' => $depart, 'numeros' => $numeros]) {
                 try {
-                    $p = EcartTelephone::personneEntiere($depart, $numeros);
-                    $trace = $this->trace($ws, $p, $numeros, $depuis, $demandes, $sourcesAProuver);
+                    $dIci = clone $depart;
+                    $p = (new TransmissionsDeLaPersonne)->entiere($depart, $numeros);
+                    $trace = $this->tracePartout($p, $depuis, $demandes, $sourcesAProuver);
+                    if ($trace === null || $trace['douteuse']) {
+                        $trace = $this->traceIci($ws, $p, (new TransmissionsDeLaPersonne)->entiere($dIci, $numeros, $ws), $numeros, $depuis, $demandes) ?? $trace;
+                    }
                     if ($trace === null) {
                         continue;
                     }
@@ -45,7 +52,7 @@ final class RattrapageTransmissions
                         continue;
                     }
                     $transmissions = array_filter(
-                        (new TransmissionsDeLaPersonne)->chercher($p, $numeros),
+                        (new TransmissionsDeLaPersonne)->chercher($trace['ici'] ? $dIci : $p, $numeros, $trace['ici'] ? $ws : null),
                         static fn (string $ref): bool => ! isset($vues[$trace['type'] . $ref]) && TransmissionsSortantes::aEmettre($ref, $trace['type'], $inclureAbandonnes, false),
                         ARRAY_FILTER_USE_KEY,
                     );
@@ -66,22 +73,21 @@ final class RattrapageTransmissions
     }
 
     /**
-     * Le geste le plus récent de cette personne ; un effacement l'emporte. `null` : aucun depuis la date.
+     * Le geste le plus récent de cette personne parmi ceux qui valent partout ; un effacement l'emporte. `null` : aucun depuis la date.
      *
-     * @param  list<string>  $numeros
      * @param  array{console: array<string, true>, site: array<string, true>, traitees: array<string, array{source: string, le: string}>}  $demandes
      * @param  list<string>  $sourcesAProuver
-     * @return ?array{type: 'consent_optout'|'erasure', le: CarbonImmutable, douteuse: bool}
+     * @return ?array{type: 'consent_optout'|'erasure', le: CarbonImmutable, douteuse: bool, ici: bool}
      */
-    private function trace(string $ws, PersonneDuRefus $p, array $numeros, CarbonImmutable $depuis, array $demandes, array $sourcesAProuver): ?array
+    private function tracePartout(PersonneDuRefus $p, CarbonImmutable $depuis, array $demandes, array $sourcesAProuver): ?array
     {
         $empreintes = $p->empreintes();
-        $duSite = array_intersect_key($demandes['site'], array_flip($empreintes)) !== [];
+        if ($empreintes === []) {
+            return null;
+        }
         $sures = $douteuses = [];
-        foreach ($empreintes === [] ? [] : DB::table('opt_out')->where('scope', 'business')->whereIn('email_hash', $empreintes)->get(['email_hash', 'source', 'created_at']) as $l) {
+        foreach (DB::table('opt_out')->where('scope', 'business')->whereIn('email_hash', $empreintes)->get(['email_hash', 'source', 'created_at']) as $l) {
             if (! OppositionSortante::sourceEstCrm((string) $l->source)) {
-                $duSite = true;
-
                 continue;
             }
             $prouvee = ! in_array($l->source, $sourcesAProuver, true) || (isset($demandes['console'][$l->email_hash]) && ! isset($demandes['site'][$l->email_hash]));
@@ -92,28 +98,53 @@ final class RattrapageTransmissions
             $sures[] = [$d['source'] === 'gdpr_erasure' ? 'erasure' : 'consent_optout', $d['le']];
         }
         // `deleted_at` nommé : un espace à la corbeille garde son registre.
-        foreach ($empreintes === [] ? [] : DB::table('workspaces')->get(['id', 'deleted_at']) as $espace) {
+        foreach (DB::table('workspaces')->get(['id', 'deleted_at']) as $espace) {
             foreach (WorkspaceContext::run((string) $espace->id, static fn (): array => DB::table('envoi_oppositions_registre')->where('workspace_id', (string) $espace->id)
                 ->where('portee', 'adresse')->whereIn('empreinte', $empreintes)->pluck('cree_le')->all()) as $le) {
                 $sures[] = ['consent_optout', (string) $le];
             }
         }
-        [$marques, $prospects] = WorkspaceContext::run($ws, fn (): array => [$this->marques($ws, $p), $this->prospects($ws, $p, $numeros)]);
-        foreach ($marques as $le) {
-            $duSite ? $douteuses[] = ['consent_optout', $le] : $sures[] = ['consent_optout', $le];
-        }
-        foreach ($prospects as $le) {
-            $sures[] = ['consent_optout', $le];
-        }
+
+        return self::retenir($sures, $douteuses, $depuis, false);
+    }
+
+    /**
+     * À défaut, son refus d'appel, ou le refus posé sur un prospect : il ne vaut que dans cet espace.
+     *
+     * @param  PersonneDuRefus  $p  la personne, tous espaces confondus : une demande du site, où qu'elle soit, rend la marque douteuse
+     * @param  PersonneDuRefus  $dIci  ce que cet espace SEUL sait d'elle
+     * @param  list<string>  $numeros
+     * @param  array{console: array<string, true>, site: array<string, true>, traitees: array<string, array{source: string, le: string}>}  $demandes
+     * @return ?array{type: 'consent_optout'|'erasure', le: CarbonImmutable, douteuse: bool, ici: bool}
+     */
+    private function traceIci(string $ws, PersonneDuRefus $p, PersonneDuRefus $dIci, array $numeros, CarbonImmutable $depuis, array $demandes): ?array
+    {
+        $empreintes = $p->empreintes();
+        // L'effacement ou l'opposition venus du site posent aussi la marque.
+        $duSite = array_intersect_key($demandes['site'], array_flip($empreintes)) !== []
+            || ($empreintes !== [] && DB::table('opt_out')->where('scope', 'business')->whereIn('email_hash', $empreintes)->pluck('source')->contains(static fn (?string $s): bool => ! OppositionSortante::sourceEstCrm($s)));
+        $datees = static fn (array $dates): array => array_values(array_map(static fn (string $le): array => ['consent_optout', $le], $dates));
+        [$marques, $prospects] = WorkspaceContext::run($ws, fn (): array => [$datees($this->marques($ws, $dIci)), $datees($this->prospects($ws, $dIci, $numeros))]);
+
+        return self::retenir([...$prospects, ...($duSite ? [] : $marques)], $duSite ? $marques : [], $depuis, true);
+    }
+
+    /**
+     * @param  list<array{string, string}>  $sures  [type, date]
+     * @param  list<array{string, string}>  $douteuses
+     * @return ?array{type: 'consent_optout'|'erasure', le: CarbonImmutable, douteuse: bool, ici: bool}
+     */
+    private static function retenir(array $sures, array $douteuses, CarbonImmutable $depuis, bool $ici): ?array
+    {
         $recentes = static fn (array $traces): array => array_values(array_filter($traces, static fn (array $t): bool => CarbonImmutable::parse($t[1])->gte($depuis)));
         [$sures, $douteuses] = [$recentes($sures), $recentes($douteuses)];
         if ($sures === []) {
-            return $douteuses === [] ? null : ['type' => 'consent_optout', 'le' => CarbonImmutable::parse($douteuses[0][1]), 'douteuse' => true];
+            return $douteuses === [] ? null : ['type' => 'consent_optout', 'le' => CarbonImmutable::parse($douteuses[0][1]), 'douteuse' => true, 'ici' => $ici];
         }
         $effacements = array_values(array_filter($sures, static fn (array $t): bool => $t[0] === 'erasure'));
         $retenues = $effacements !== [] ? $effacements : $sures;
 
-        return ['type' => $retenues[0][0], 'le' => min(CarbonImmutable::now(), max(array_map(static fn (array $t): CarbonImmutable => CarbonImmutable::parse($t[1]), $retenues))), 'douteuse' => false];
+        return ['type' => $effacements !== [] ? 'erasure' : 'consent_optout', 'le' => min(CarbonImmutable::now(), max(array_map(static fn (array $t): CarbonImmutable => CarbonImmutable::parse($t[1]), $retenues))), 'douteuse' => false, 'ici' => $ici];
     }
 
     /** @return list<string> dates de la marque « ne pas appeler » (au jour près, heure de Paris) */

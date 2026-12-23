@@ -6,8 +6,12 @@
  */
 
 use App\Crm\Collecte\EcritureProspect;
+use App\Crm\Ingest\AppliquerEnrichissement;
+use App\Crm\Ingest\EnrichissementRefuse;
+use App\Crm\Ingest\ReseauEnrichissementIngest;
 use App\Crm\Outbound\AccuseTransmissions;
 use App\Crm\Outbound\OppositionSortante;
+use App\Crm\Outbound\SuiviTransmissions;
 use App\Crm\Outbound\TransmissionsSortantes;
 use App\Crm\Rgpd\SiteGdprService;
 use App\Envoi\Conformite\RegistreOppositionManuel;
@@ -18,15 +22,18 @@ use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Dedup\DeduplicationService;
 use App\Services\Rgpd\GdprPortabilityService;
+use App\Socle\Alertes\AlerteMail;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Spatie\Permission\PermissionRegistrar;
@@ -120,11 +127,11 @@ function mc8bEmettre(): void
     test()->artisan('crm:flush-outbound')->assertExitCode(0)->run();
 }
 
-/** La migration que le contrat demande, prise MOT POUR MOT dans le document. */
-function mc8bElargirLaBase(): void
+/** La migration que le contrat demande, prise MOT POUR MOT dans le document ; `down` : son retour arrière. */
+function mc8bElargirLaBase(string $sens = 'up'): void
 {
-    preg_match('/```sql\n(.*?)\n```/s', mc8bContrat(), $m);
-    DB::unprepared($m[1]);
+    preg_match("/<!-- sql: {$sens} -->\n```sql\n(.*?)\n```/s", mc8bContrat(), $m);
+    DB::transaction(static fn () => DB::unprepared($m[1]));
 }
 
 function mc8bContrat(): string
@@ -259,15 +266,98 @@ test('fiche transmise déjà à la corbeille, STOP par le lien (l’empreinte se
     expect(mc8bRecus())->toBe(collect($refs)->map(fn (string $r): string => "consent_optout {$r}")->sort()->values()->all());
 });
 
-test('un journaliste qui n’a qu’un numéro : empreinte d’adresse absente, HMAC du numéro présent ; sans clé, la référence suffit', function (?string $cle) {
+test('un journaliste qui n’a qu’un numéro : aucune empreinte dans le corps, la référence suffit, avec ou sans clé', function (?string $cle) {
     config(['crm.provenance_tiers.cle_empreinte_telephone' => $cle]);
     $ref = mc8bFile(['email' => null]);
     $id = DB::table('journalists')->insertGetId(['workspace_id' => $this->espace, 'first_name' => 'Jeanne', 'last_name' => 'Fictive', 'phone' => MC8B_TEL, 'source' => 'ours', 'opt_out' => false, 'created_at' => now(), 'updated_at' => now()]);
     $this->postJson("/api/v1/journalists/{$id}/opt-out")->assertOk();
     mc8bEmettre();
     $corps = json_decode(Http::recorded()->first()[0]->body(), true);
-    expect($corps['subject_ref'])->toBe($ref)->and($corps['email_hash'])->toBeNull()->and($corps['telephone_hash'])->toBe($cle === null ? null : hash_hmac('sha256', '+33199000071', $cle));
+    expect($corps['subject_ref'])->toBe($ref)->and($corps['email_hash'])->toBeNull()->and($corps)->not->toHaveKey('telephone_hash');
 })->with(['avec clé' => [str_repeat('k', 32)], 'sans clé' => [null]]);
+
+// ── Une ligne vidée ne dit plus de qui il s'agit ───────────────────────────
+
+test('opposition, décision qui vide la ligne, puis effacement : `erasure` part, à chaud et par le rattrapage', function (bool $panne) {
+    config(['crm.ingest.reseau_enrichissements_enabled' => true, 'crm.ingest.reseau_enrichissements_charge_classement' => 'couverte', 'crm.ingest.reseau_enrichissements_journal_classement' => 'couverte']);
+    $ref = mc8bFile();
+    mc8bRgpd('opposition');
+    $id = (int) DB::table('reseau_enrichissements')->where('subject_ref', $ref)->value('id');
+    expect(fn () => app(AppliquerEnrichissement::class)->appliquer($this->espace, $id, (string) Str::uuid()))->toThrow(EnrichissementRefuse::class)
+        ->and(DB::table('reseau_enrichissements')->where('id', $id)->value('charge'))->toBe('{}');
+    if ($panne) {
+        config(['crm.outbound.transmissions_enabled' => false]);
+    }
+    mc8bRgpd('erasure');
+    config(['crm.outbound.transmissions_enabled' => true]);
+    if ($panne) {
+        expect(mc8bRecus())->toBe(["consent_optout {$ref}"]);
+        mc8bRattraper();
+    }
+    expect(mc8bRecus())->toBe(["consent_optout {$ref}", "erasure {$ref}"]);
+})->with(['à chaud' => [false], 'rattrapage' => [true]]);
+
+test('une transmission arrivée vidée (carnet déjà fermé) est retrouvée par l’empreinte de son carnet ; celle d’un autre carnet, jamais', function (bool $panne) {
+    $carnet = 'site:carnet-interlocuteur:' . Str::uuid();
+    $vide = static fn (string $c): string => mc8bFile([], ['statut' => 'opposee', 'charge' => '{}', 'lot_id' => ReseauEnrichissementIngest::empreinteCarnet($c)]);
+    $refs = [mc8bFile([], ['statut' => 'refusee', 'decidee_par' => (string) Str::uuid(), 'decidee_le' => now()], $carnet), $vide($carnet), $vide($carnet)];
+    $vide('site:carnet-interlocuteur:' . Str::uuid());
+    config(['crm.outbound.transmissions_enabled' => ! $panne]);
+    mc8bRgpd('erasure');
+    config(['crm.outbound.transmissions_enabled' => true]);
+    if ($panne) {
+        mc8bRattraper();
+    }
+    expect(mc8bRecus())->toBe(collect($refs)->map(fn (string $r): string => "erasure {$r}")->sort()->values()->all());
+})->with(['à chaud' => [false], 'rattrapage' => [true]]);
+
+test('sans fiche contact, de proche en proche : l’adresse, puis son carnet, puis le numéro que ce carnet donne', function (bool $panne) {
+    $carnet = 'site:carnet-interlocuteur:' . Str::uuid();
+    $refs = [mc8bFile(['telephone' => null], [], $carnet), mc8bFile(['email' => null], [], $carnet), mc8bFile(['email' => null, 'prenom' => 'JEANNE'])];
+    mc8bFile(['prenom' => 'Paul', 'nom' => 'Voisin', 'email' => null]); // collègue, même standard
+    mc8bFile(['email' => null, 'telephone' => '01 99 00 00 88']); // homonyme
+    config(['crm.outbound.transmissions_enabled' => ! $panne]);
+    mc8bRgpd('opposition');
+    config(['crm.outbound.transmissions_enabled' => true]);
+    if ($panne) {
+        mc8bRattraper();
+    }
+    expect(mc8bRecus())->toBe(collect($refs)->map(fn (string $r): string => "consent_optout {$r}")->sort()->values()->all());
+})->with(['à chaud' => [false], 'rattrapage' => [true]]);
+
+// ── Lire qui est la personne ne coûte ni ne casse le geste ─────────────────
+
+test('console presse et prospect : éteint, rien n’est lu pour le site ; ouvert, une lecture qui échoue ne défait pas le geste', function (string $table, Closure $geste, Closure $acquis) {
+    $lectures = 0;
+    $casser = false;
+    // La lecture de la personne, reconnue à qui la demande. Celles que le geste fait pour lui-même ne comptent pas.
+    DB::connection()->beforeExecuting(function (string $sql) use (&$lectures, &$casser, $table): void {
+        $pile = collect(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 60))->map(fn (array $a): string => ($a['class'] ?? '') . '::' . $a['function']);
+        if (str_contains($sql, "FROM {$table}") && $pile->contains(fn (string $a): bool => str_ends_with($a, 'PersonneDuRefus::journaliste') || str_ends_with($a, 'PersonneDuRefus::prospect'))
+            && ! $pile->contains(fn (string $a): bool => str_contains($a, 'LienJournalisteContact') || str_contains($a, 'EcartTelephone') || str_contains($a, 'OppositionParCanal') || str_ends_with($a, 'inscrireNumeros'))) {
+            $lectures++;
+            if ($casser) {
+                throw new RuntimeException('lecture en panne (fictive)');
+            }
+        }
+    });
+    config(['crm.outbound.transmissions_enabled' => false]);
+    $geste();
+    expect($lectures)->toBe(0);
+    config(['crm.outbound.transmissions_enabled' => true]);
+    $casser = true;
+    $geste();
+    expect($lectures)->toBe(1)->and($acquis())->toBe(2);
+})->with([
+    'console presse' => ['journalists', fn () => test()->postJson('/api/v1/journalists/' . DB::table('journalists')->insertGetId(['workspace_id' => test()->espace, 'first_name' => 'Jeanne', 'last_name' => 'Fictive' . Str::random(4), 'email' => Str::random(6) . '@example.test', 'source' => 'ours', 'opt_out' => false, 'created_at' => now(), 'updated_at' => now()]) . '/opt-out')->assertOk(),
+        fn (): int => DB::table('journalists')->where('opt_out', true)->count()],
+    'prospect' => ['commerciaux_collectes', function (): void {
+        $id = (string) Str::uuid();
+        DB::table('collecte_sites')->insert(['id' => $id, 'workspace_id' => test()->espace, 'domaine' => substr($id, 0, 8) . '.example.test']);
+        DB::table('commerciaux_collectes')->insert(['id' => $id, 'workspace_id' => test()->espace, 'site_id' => $id, 'url' => "https://annuaire.example/{$id}", 'moteur' => 'http', 'nom' => 'Jeanne Fictive', 'telephone' => '+331990' . random_int(10000, 99999)]);
+        mc8bDans(fn () => DB::transaction(fn () => EcritureProspect::opposer(test()->espace, $id, 'appel')));
+    }, fn (): int => DB::table('commerciaux_collectes_oppositions_canaux')->count()],
+]);
 
 // ── Le geste n'est jamais perdu ─────────────────────────────────────────────
 
@@ -363,6 +453,29 @@ test('retour neutre : la base refuse encore ce type, rien n’est mis en file, l
         ->and(DB::table('crm_outbound_events')->where('status', 'sent')->count())->toBe(2);
 });
 
+test('retour neutre refusé par la base : l’avertissement est écrit une fois, pas à chaque passage', function () {
+    $journal = mc8bJournal();
+    foreach (range(1, 3) as $_) {
+        mc8bEmettre();
+        $this->travel(5)->minutes();
+    }
+    expect(collect($journal->getArrayCopy())->filter(fn (string $l): bool => str_contains($l, 'accuse_transmission_impossible')))->toHaveCount(1);
+});
+
+test('la migration du contrat : elle garde les types déjà admis, et son retour arrière refuse dès qu’une ligne du nouveau type existe', function () {
+    $definition = static fn (): string => (string) DB::selectOne('SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conname = ?', [AccuseTransmissions::CONTRAINTE])->d;
+    $avant = $definition();
+    mc8bElargirLaBase();
+    expect(AccuseTransmissions::baseAccepte())->toBeTrue()->and(str_replace(", '" . AccuseTransmissions::EVENT_TYPE . "'::text", '', $definition()))->toBe($avant);
+    mc8bElargirLaBase('down');
+    expect($definition())->toBe($avant);
+    mc8bElargirLaBase();
+    mc8bFile([], ['recu_le' => now()->subDays(2)]);
+    (new AccuseTransmissions)->mettreEnFile();
+    expect(fn () => mc8bElargirLaBase('down'))->toThrow(PDOException::class, 'Retour arrière refusé')
+        ->and(AccuseTransmissions::baseAccepte())->toBeTrue()->and(DB::table('crm_outbound_events')->where('event_type', AccuseTransmissions::EVENT_TYPE)->count())->toBe(1);
+});
+
 test('retour neutre : mêmes champs, même moment pour toutes les issues, une fois ; le lendemain 6 h, jamais à la décision', function () {
     mc8bElargirLaBase();
     $decidee = ['decidee_par' => (string) Str::uuid(), 'decidee_le' => now()];
@@ -430,6 +543,35 @@ test('alerte et suivi : même sans adresse ni secret, une seule fois, sans aucun
     'secret absent' => [['crm.ingest.hmac_secret' => '']],
 ]);
 
+test('alerte : marquée faite seulement une fois partie, et son titre dit de quel message il s’agit', function () {
+    mc8bElargirLaBase();
+    config(['alertes.actif' => true, 'alertes.email.destinataire' => 'alerte@example.test', 'crm.outbound.site_webhook_url' => '', 'crm.outbound.reseau_webhook_url' => '']); // rien ne part vers le site
+    Mail::fake();
+    Cache::flush();
+    $marquees = fn (): int => DB::table('crm_outbound_events')->whereRaw("payload ->> 'alerte_24h_le' IS NOT NULL")->count();
+    mc8bFile();
+    mc8bFile(['email' => 'autre@example.test', 'telephone' => null], ['recu_le' => now()->subDays(2)]);
+    mc8bRegistre();
+    $this->travel(5)->minutes();
+    mc8bRegistre('autre@example.test');
+    $this->travel(24)->hours();
+    $this->travel(-3)->minutes(); // le premier message seul a 24 h
+    (new SuiviTransmissions)->passer();
+    expect($marquees())->toBe(1);
+    $this->travel(4)->minutes(); // le second aussi : même titre, absorbé par le regroupement (15 min), donc pas encore dit
+    (new SuiviTransmissions)->passer();
+    expect($marquees())->toBe(1);
+    $this->travel(15)->minutes();
+    (new SuiviTransmissions)->passer();
+    expect($marquees())->toBe(2);
+
+    (new AccuseTransmissions)->mettreEnFile();
+    $this->travel(25)->hours();
+    (new SuiviTransmissions)->passer();
+    $titres = Mail::sent(AlerteMail::class)->map(fn (AlerteMail $m): string => $m->titre)->values()->all();
+    expect($titres)->toHaveCount(3)->and($titres[1])->toBe($titres[0])->toContain('Oppositions')->and($titres[2])->toContain('Retours neutres')->not->toContain('pposition');
+});
+
 test('suivi : acquitté dans les 72 h, la ligne le dit, sans alerte ; acquitté après, elle dit que le délai est dépassé', function () {
     mc8bFile();
     mc8bRegistre();
@@ -457,7 +599,7 @@ test('le contrat dit vrai : les trois événements ont exactement les champs du 
     mc8bEmettre();
     $emis = Http::recorded()->map(fn ($p): array => json_decode($p[0]->body(), true))->filter(fn (array $c): bool => isset($c['subject_ref']))->keyBy('event_type')->all();
     expect(array_keys($exemples))->toEqualCanonicalizing(array_keys($emis));
-    $variables = ['event_id' => 1, 'occurred_at' => 1, 'email_hash' => 1, 'telephone_hash' => 1];
+    $variables = ['event_id' => 1, 'occurred_at' => 1, 'email_hash' => 1];
     foreach ($exemples as $type => $attendu) {
         expect(array_keys($emis[$type]))->toBe(array_keys($attendu))->and(array_diff_key($emis[$type], $variables))->toBe(array_diff_key($attendu, $variables));
     }
@@ -466,10 +608,11 @@ test('le contrat dit vrai : les trois événements ont exactement les champs du 
 test('l’export de la personne montre aussi les signaux de ses transmissions', function () {
     Storage::fake('local');
     mc8bFile();
+    mc8bFile(['email' => null]);
     mc8bRegistre();
     $export = app(GdprPortabilityService::class)->export(MC8B_EMAIL);
     $contenu = json_decode(Crypt::decryptString((string) Storage::disk('local')->get(Storage::disk('local')->allFiles('gdpr-exports')[0])), true);
-    expect($export)->toHaveKey('token')->and($contenu['signaux_envoyes_au_site'])->toHaveCount(2);
+    expect($export)->toHaveKey('token')->and($contenu['signaux_envoyes_au_site'])->toHaveCount(3);
 });
 
 test('import d’un registre de 200 adresses inconnues : le coût ajouté ne dépend pas du nombre d’adresses', function () {

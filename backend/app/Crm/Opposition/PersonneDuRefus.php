@@ -230,6 +230,18 @@ final class PersonneDuRefus
         return array_map('strval', array_keys($this->empreintes));
     }
 
+    /** @return list<string> ses noms, sous la forme que compare {@see self::estSienne()} */
+    public function noms(): array
+    {
+        return array_map('strval', array_keys($this->noms));
+    }
+
+    /** Une fiche, ou une ligne d'une autre table (`id` nul si elle n'est reliée à aucune fiche), que l'appelant sait être à elle. */
+    public function reprendre(stdClass $ligne): void
+    {
+        $this->absorberAilleurs($ligne);
+    }
+
     /** Un nom écrit en SQL, ramené à la forme que compare {@see self::estSienne()}. */
     public static function nomSql(string $expression): string
     {

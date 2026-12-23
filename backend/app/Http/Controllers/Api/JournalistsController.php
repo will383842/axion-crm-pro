@@ -744,7 +744,7 @@ class JournalistsController extends ApiController
     private function signalerOpposition(array $empreintes, string $motif, Journalist $journalist): void
     {
         // MC-08 : par la personne et non par l'adresse, pour un journaliste qui n'a qu'un numéro.
-        (new TransmissionsSortantes)->signalerSansBloquer(PersonneDuRefus::journaliste((int) $journalist->id), $motif, 'console_presse', array_filter([(string) $journalist->phone]));
+        (new TransmissionsSortantes)->signalerSansBloquer(static fn (): array => [PersonneDuRefus::journaliste((int) $journalist->id), array_filter([(string) $journalist->phone])], $motif, 'console_presse');
         $sortante = new OppositionSortante;
         foreach ($empreintes as $empreinte) {
             $sortante->signalerSansBloquer($empreinte, 'business', $motif, 'console_presse', transmissions: false);

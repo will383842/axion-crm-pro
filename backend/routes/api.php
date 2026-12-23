@@ -594,11 +594,14 @@ Route::prefix('v1')->group(function () {
         Route::get('/campaigns/{campaign}/stats', [ScrapingCampaignsController::class, 'stats'])
             ->middleware('throttle:scraper-list')->middleware('permission:companies.view');
 
-        // --- V1-27 : systèmes de collecte (registre) et leurs passages — lecture seule, droit « scraping.run » ---
+        // --- V1-27 : systèmes de collecte (registre) et leurs passages, droit « scraping.run » ---
         Route::get('/collecte/systemes', [CollecteController::class, 'systemes'])
             ->middleware(['throttle:scraper-list', 'permission:scraping.run']);
         Route::get('/collecte/systemes/{cle}/passages', [CollecteController::class, 'passages'])
             ->middleware(['throttle:scraper-list', 'permission:scraping.run']);
+        // V3-12 — lancer UNE collecte de la liste blanche (jamais une commande libre).
+        Route::post('/collecte/systemes/{cle}/lancer', [CollecteController::class, 'lancer'])
+            ->middleware(['throttle:scraper-launch', 'permission:scraping.run']);
 
         // --- Collectes (DM0-COL) : alias de /campaigns, même contrôleur, mêmes droits ----
         Route::get('/collectes', [ScrapingCampaignsController::class, 'index'])

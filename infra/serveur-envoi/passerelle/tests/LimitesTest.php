@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Passerelle\Tests;
 
+use Passerelle\Abus\Limites;
 use Passerelle\Reponse;
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -62,6 +63,7 @@ final class LimitesTest extends PasserelleTestCase
                 $cas[] = ['plafonds' => [$cle => $faux] + $bon['plafonds']] + $bon;
             }
         }
+        $cas[] = ['debit_minute' => 0] + $bon; // un débit nul ferait réessayer chaque message à la minute
         foreach ($cas as $contenu) {
             file_put_contents($this->fichierLimites, json_encode($contenu, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
             $this->refus($this->injecter(self::ID_1), 503, 'limites_indisponibles');
@@ -447,5 +449,40 @@ final class LimitesTest extends PasserelleTestCase
         $this->assertSame(202, $this->injecter(self::ID_2)->statut);
         $sante = json_decode($this->envoyer($this->signer('GET', '/v1/sante', ''))->corps, true);
         $this->assertSame(1, $sante['mesures']['limites_version']);
+    }
+
+    /** Place non rendue (base en panne à cet instant) : la réservation, elle, est rendue ; le même message repart, compté une fois. */
+    public function test_reservation_rendue_meme_si_la_place_ne_l_est_pas(): void
+    {
+        $base = new \PDO('sqlite:'.$this->fichier);
+        $base->exec("CREATE TRIGGER panne BEFORE UPDATE ON compteurs_abus BEGIN SELECT RAISE(ABORT, 'panne'); END");
+        $this->kumo->refus = 451;
+        $this->refus($this->injecter(self::ID_1, "Jour 1\r\n"), 503, 'indisponible');
+        $base->exec('DROP TRIGGER panne');
+        $this->kumo->refus = null;
+        $this->maintenant += 3600;
+        $this->assertSame(202, $this->injecter(self::ID_1, "Jour 2\r\n")->statut); // sans la réservation rendue : 504 ou 409, pour toujours
+        $this->assertSame(1, (int) $base->query('SELECT COUNT(*) FROM compteurs_abus WHERE rendu=0')->fetchColumn());
+    }
+
+    /** Un fichier qui appartient au compte de la passerelle est modifiable par elle, même en 0644 : refusé. */
+    public function test_limites_du_compte_de_la_passerelle_refusees(): void
+    {
+        $proprietaire = (int) fileowner($this->fichierLimites);
+        $this->assertNotNull(Limites::lire($this->fichierLimites, $proprietaire + 1)); // posé par un autre compte (root) : lu
+        $this->assertNull(Limites::lire($this->fichierLimites, $proprietaire));
+
+        $this->compte = $proprietaire;
+        $this->demarrer();
+        $this->refus($this->injecter(self::ID_1), 503, 'limites_indisponibles');
+        $sante = json_decode($this->envoyer($this->signer('GET', '/v1/sante', ''))->corps, true);
+        $this->assertArrayNotHasKey('limites_version', $sante['mesures']);
+        $this->assertCount(0, $this->kumo->appels);
+    }
+
+    /** Le point d'entrée réel transmet le compte du processus : sans cela le contrôle ne servirait à rien en service. */
+    public function test_point_d_entree_controle_le_proprietaire(): void
+    {
+        $this->assertStringContainsString('compte: posix_geteuid()', (string) file_get_contents(__DIR__.'/../public/index.php'));
     }
 }

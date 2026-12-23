@@ -324,6 +324,16 @@ export const handlersOrigines: HttpHandler[] = [
     const page = Math.max(1, Number(url.searchParams.get('page') ?? '1'));
     return HttpResponse.json({ actif: true, data: lignes.slice((page - 1) * 25, page * 25), meta: { per_page: 25, page, total: lignes.length, has_more: page * 25 < lignes.length } });
   }),
+  http.get(api('/crm/origines/par-guide'), async ({ request }) => {
+    await delai();
+    const url = new URL(request.url);
+    const e = entreesOrigines(url).filter((x) => x.o.guide !== null);
+    const lignes = [...grouper(e, (x) => x.o.guide ?? '').entries()]
+      .map(([guide, l]) => ({ guide, demandes: l.length, personnes: distinctes(l) }))
+      .sort((a, b) => b.demandes - a.demandes || a.guide.localeCompare(b.guide));
+    const page = Math.max(1, Number(url.searchParams.get('page') ?? '1'));
+    return HttpResponse.json({ actif: true, data: lignes.slice((page - 1) * 25, page * 25), meta: { per_page: 25, page, total: lignes.length, has_more: page * 25 < lignes.length } });
+  }),
   http.get(api('/crm/origines/tendance'), async ({ request }) => {
     await delai();
     const url = new URL(request.url);

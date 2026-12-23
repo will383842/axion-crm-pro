@@ -124,6 +124,8 @@ export interface paths {
          * @description Réservé à l'opérateur plateforme (liste d'identifiants posée dans l'environnement), jamais par jeton d'API. En-tête
          *     `X-Code-Confirmation` exigé. 403 `operateur_requis`, `jeton_refuse`, `confirmation_requise` ou `confirmation_refusee`.
          *     Le forçage est lié au contenu de la campagne et à l'ensemble exact des hôtes ; les motifs non forçables restent bloquants.
+         *     409, avant toute demande de code, si un hôte est retenu pour lui-même : `hote_suspendu` (liste noire), `lien_injoignable`
+         *     (ne répond pas) ou `controle_en_attente` (pas encore de contrôle favorable récent). Rien n'est alors écrit.
          */
         post: operations["forcerLiensCampagne"];
         delete?: never;
@@ -368,6 +370,8 @@ export interface components {
             retenus: components["schemas"]["LiensRetenus"][];
             /** @description Un lien vers ce domaine reste refusé, même autorisé. */
             site_principal: string;
+            /** @description Surveillance des listes noires allumée. Éteinte, un hôte suspendu ne peut pas être repris. */
+            surveillance_active: boolean;
             total_retenus: number;
         };
         LiensRetenus: {
@@ -759,6 +763,7 @@ export interface operations {
             };
             403: components["responses"]["Erreur"];
             404: components["responses"]["Erreur"];
+            409: components["responses"]["Erreur"];
             422: components["responses"]["Erreur"];
             429: components["responses"]["Erreur"];
         };

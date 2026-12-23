@@ -48,6 +48,25 @@ const PHRASE_REFUS: Record<Raison, (site: string) => string> = {
   controle_en_attente: () => 'Rien à corriger : les messages repartiront seuls dès que le site aura été contrôlé.',
 };
 
+/**
+ * La phrase de refus d'un groupe. La raison ne dit que l'état du site : un motif de contenu présent À CÔTÉ retiendra encore les
+ * messages quand le site ira mieux, et une surveillance éteinte empêche la reprise.
+ */
+function phraseRefus(g: Groupe, liens: LiensCampagne): string {
+  const a = (...codes: Array<Motif['code']>) => g.motifs.some((m) => codes.includes(m.code));
+  if (g.raison_refus === 'hote_suspendu' && !liens.surveillance_active) {
+    return 'Départs suspendus. La surveillance des listes noires est éteinte : la reprise attend qu’elle soit rallumée et qu’un contrôle montre le site sorti de la liste. Un opérateur de la plateforme lève ensuite la suspension à la main.';
+  }
+  if (g.raison_refus === 'lien_injoignable' || g.raison_refus === 'controle_en_attente') {
+    if (a('site_principal')) return PHRASE_REFUS.site_principal(liens.site_principal);
+    if (a('hors_domaine', 'premier_message')) {
+      const attente = g.raison_refus === 'lien_injoignable' ? 'que le site réponde' : 'que le site ait été contrôlé';
+      return `Les messages ne repartiront pas seuls. Attendez ${attente} : une fois cela fait, il faudra encore autoriser ces liens.`;
+    }
+  }
+  return PHRASE_REFUS[g.raison_refus ?? 'motif_interdit'](liens.site_principal);
+}
+
 /** L'étiquette du groupe : attendre n'est pas « non autorisable ». */
 function Etat({ groupe: g }: { groupe: Groupe }) {
   if (g.autorise) return <StatusPill tone="success">Autorisés</StatusPill>;
@@ -123,7 +142,7 @@ function CarteGroupe({ groupe: g, liens, onAutoriser }: { groupe: Groupe; liens:
         <p className="mt-3 text-sm text-slate-700">
           Sites concernés (hôtes) : <Sites hotes={g.hotes} />
         </p>
-        {!g.autorisable ? <p className="mt-2 text-sm text-rose-800">{PHRASE_REFUS[g.raison_refus ?? 'motif_interdit'](liens.site_principal)}</p> : null}
+        {!g.autorisable ? <p className="mt-2 text-sm text-rose-800">{phraseRefus(g, liens)}</p> : null}
         {g.autorise ? <p className="mt-2 text-sm text-slate-700">Le contrôle est refait au prochain essai, une fois l’hôte autorisé sur le serveur d’envoi.</p> : null}
       </Card>
     </li>

@@ -70,7 +70,7 @@ try {
 }
 // `file_age_s` n'est mesuré que si l'adaptateur HTTP est actif (même condition que le choix de l'adaptateur).
 $mesureur = new MesureurSysteme(dirname($base), getenv('PASSERELLE_CERTIFICAT') ?: null, kumoBase: $kumo instanceof KumoHttp ? (string) $urlKumo : null);
-$rep = (new Passerelle($stockage, $kumo, Configuration::cles(), null, null, null, $mesureur, getenv('PASSERELLE_LIMITES') ?: '/etc/axion-envoi/passerelle/limites.json'))
+$rep = (new Passerelle($stockage, $kumo, Configuration::cles(), null, null, null, $mesureur, getenv('PASSERELLE_LIMITES') ?: '/etc/axion-envoi/passerelle/limites.json', compte: posix_geteuid()))
     ->traiter(new Requete($_SERVER['REQUEST_METHOD'] ?? 'GET', $chemin, (string) file_get_contents('php://input'), $entetes));
 
 http_response_code($rep->statut);

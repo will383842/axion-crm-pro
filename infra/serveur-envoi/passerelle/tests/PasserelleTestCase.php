@@ -29,6 +29,8 @@ abstract class PasserelleTestCase extends TestCase
     protected Stockage $stockage;
     protected bool $purgeActive = false;
     protected string $fichierLimites;
+    /** Compte du processus, comparé au propriétaire de limites.json ; null = non contrôlé (les fichiers d'essai sont à nous). */
+    protected ?int $compte = null;
     /** @var list<string> */
     protected array $alertesAbus = [];
     private int $n = 0;
@@ -71,6 +73,7 @@ abstract class PasserelleTestCase extends TestCase
             function (string $code): void { $this->alertesAbus[] = $code; },
             limites: $this->fichierLimites,
             sources: new \Passerelle\Sources($this->fichierSources),
+            compte: $this->compte,
         );
     }
 

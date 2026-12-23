@@ -53,6 +53,8 @@ describe('état d’un passage de collecte', () => {
     expect(etatDuPassage(LIBELLE_ISSUE, 'arrete_plafond_jour', 'plafond_jour')).toBe('Arrêté : plafond du jour');
     expect(etatDuPassage(LIBELLE_ISSUE, 'arrete_refus_site', 'http_403')).toBe('Arrêté : site refusé (le site a refusé l’accès)');
     expect(etatDuPassage(LIBELLE_ISSUE, 'reussi', 'disparitions_non_marquees:robots')).toBe('Réussi (fiches disparues non signalées : lecture incomplète)');
+    expect(phraseMotif('disparitions_non_marquees:chute_anormale')).toBe('fiches disparues non signalées : trop de fiches ont disparu d’un coup, à vérifier sur le site');
+    expect(phraseMotif('disparitions_non_marquees:fiches_rejetees')).toBe('fiches disparues non signalées : des fiches lues n’ont pas pu être enregistrées');
     expect(phraseMotif('code de sortie 1')).toBe('code de sortie 1');
     expect(etatDuPassage(LIBELLE_ISSUE, 'nouvelle', null)).toBe('nouvelle');
   });

@@ -5,6 +5,8 @@ namespace App\Console\Concerns;
 use App\Support\WorkspaceContext;
 use Closure;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * Pour une commande qui sert TOUS les espaces : le corps est joué une fois par espace, l'espace courant posé.
@@ -26,6 +28,28 @@ trait ParcourtLesEspaces
         foreach (DB::table('workspaces')->whereNull('deleted_at')->orderBy('id')->pluck('id') as $espace) {
             $espace = (string) $espace;
             $code = max($code, WorkspaceContext::run($espace, static fn (): int => $corps($espace)));
+        }
+
+        return $code;
+    }
+
+    /**
+     * Comme `dansChaqueEspace`, pour les seuls espaces ACTIFS, et l'erreur d'un espace n'arrête pas les autres : elle est
+     * journalisée (type d'erreur et espace, sans donnée) et la commande sort en échec.
+     *
+     * @param  Closure(string): int  $corps
+     */
+    protected function dansChaqueEspaceActif(Closure $corps): int
+    {
+        $code = self::SUCCESS;
+        foreach (DB::table('workspaces')->whereNull('deleted_at')->where('is_active', true)->orderBy('id')->pluck('id') as $espace) {
+            $espace = (string) $espace;
+            try {
+                $code = max($code, WorkspaceContext::run($espace, static fn (): int => $corps($espace)));
+            } catch (Throwable $e) {
+                $code = max($code, self::FAILURE);
+                Log::error($this->getName() . ' : espace en erreur, les autres continuent.', ['workspace_id' => $espace, 'exception' => $e::class]);
+            }
         }
 
         return $code;

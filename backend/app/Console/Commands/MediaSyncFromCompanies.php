@@ -12,10 +12,9 @@ use Illuminate\Support\Facades\DB;
  * l'enrichissement « entreprise » et l'enrichissement « média » du MÊME entité :
  * un média rattaché à une company n'invente rien, il HÉRITE.
  *
- *  - website : miroir du site de la fiche (autoritaire) pour un média rattaché
- *    à son ÉDITEUR (extraction NAF, `media:link-to-companies` par SIREN) — il
- *    suit une correction légitime du site de la fiche ; SEULEMENT hérité quand
- *    il manque pour un média rattaché par l'HARMONISATION DE LA PRESSE ;
+ *  - website : HÉRITÉ seulement quand il manque ; un site déjà présent n'est jamais remplacé (relecture de #1057 :
+ *    un média rattaché par son nom ou son SIREN perdait son propre site, sans trace). Seule exception : un média
+ *    extrait de sa fiche (`naf-extract`), qui en reste le miroir ;
  *  - email / phone : hérités si le média ne les a pas encore.
  *
  * 🔴 2026-09-30 (relecture de #264) — l'harmonisation de la presse donne un
@@ -48,8 +47,8 @@ class MediaSyncFromCompanies extends Command
 
     private function aligner(string $espace): int
     {
-        // 1) Site web : miroir pour un média rattaché à son éditeur ; hérité
-        //    SEULEMENT s'il manque pour un média rattaché par l'harmonisation.
+        // 1) Site web : hérité SEULEMENT s'il manque. Un site déjà présent n'est jamais remplacé, sauf pour un média
+        //    extrait de sa propre fiche (`naf-extract`), qui en reste le miroir.
         $siteSynced = DB::affectingStatement(<<<'SQL'
             UPDATE media m
             SET website = c.website,
@@ -65,7 +64,7 @@ class MediaSyncFromCompanies extends Command
               AND m.website IS DISTINCT FROM c.website
               AND (
                     NULLIF(m.website, '') IS NULL
-                 OR NOT (COALESCE(c.foreign_id, '') LIKE 'media:%' OR COALESCE(m.source, '') = 'liste-presse')
+                 OR (m.source = 'naf-extract' AND COALESCE(c.foreign_id, '') NOT LIKE 'media:%')
               )
               AND m.deleted_at IS NULL
               AND NOT EXISTS (

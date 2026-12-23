@@ -102,6 +102,19 @@ test('store — scheduled_at futur → status scheduled', function () {
         ->assertJsonPath('status', 'scheduled');
 });
 
+test('store puis update — une date envoyée en UTC par l\'écran garde son instant', function () {
+    [$u] = makeCampaignUser();
+    Queue::fake();
+    $recu = now()->addDays(2)->utc()->format('Y-m-d\TH:i:s.000\Z');
+
+    $id = $this->actingAs($u)->postJson('/api/v1/campaigns', validCampaignPayload(['scheduled_at' => $recu]))->assertStatus(201)->json('id');
+    expect(ScrapingCampaign::findOrFail($id)->scheduled_at->equalTo($recu))->toBeTrue();
+
+    ScrapingCampaign::whereKey($id)->update(['status' => 'draft', 'scheduled_at' => null]);
+    $this->actingAs($u)->putJson("/api/v1/campaigns/{$id}", ['scheduled_at' => $recu])->assertOk();
+    expect(ScrapingCampaign::findOrFail($id)->scheduled_at->equalTo($recu))->toBeTrue();
+});
+
 test('store — sources hors whitelist rejetées', function () {
     [$u] = makeCampaignUser();
 
@@ -260,6 +273,21 @@ test('resume — paused → running + monitor dispatched', function () {
         ->assertJsonPath('status', 'running');
 
     expect($c->fresh()->paused_reason)->toBeNull();
+});
+
+test('resume — une collecte jamais partie (date dépassée) est réellement lancée, avec ses plafonds', function () {
+    [$u, $w] = makeCampaignUser();
+    $c = ScrapingCampaign::create([
+        'workspace_id' => $w->id, 'created_by' => $u->id, 'name' => 'C', 'status' => 'paused', 'max_duration_minutes' => 30,
+        'sources' => ['insee'], 'zones' => [['type' => 'department', 'code' => '75']],
+        'scheduled_at' => now()->subDays(3), 'paused_at' => now(), 'paused_reason' => ScrapingCampaign::PAUSE_DEPART_DEPASSE,
+    ]);
+    Queue::fake();
+
+    $this->actingAs($u)->postJson("/api/v1/campaigns/{$c->id}/resume")->assertOk()->assertJsonPath('status', 'running');
+
+    Queue::assertPushed(LaunchCampaignJob::class, 1);
+    expect($c->fresh()->started_at)->not->toBeNull()->and($c->fresh()->shouldAutoPause())->toBeNull();
 });
 
 test('cancel — running → cancelled + runs cancelled', function () {

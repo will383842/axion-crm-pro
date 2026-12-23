@@ -62,6 +62,7 @@ export const EVENEMENTS: Record<string, string> = {
   'auth.code_courriel.refuse': 'Connexion : code reçu par courriel refusé',
   'compte.appareil.retire': 'Compte : appareil de confiance retiré',
   'compte.double_auth.methode': 'Compte : méthode de double authentification changée',
+  'file_contact.reglages_modifies': 'Réglages de la file de contact modifiés',
   'compte.codes_secours.regeneres': 'Compte : codes de secours régénérés',
   'compte.double_auth.confirmation.accordee': 'Compte : changement de la double authentification confirmé par un code',
   'compte.double_auth.confirmation.refusee': 'Compte : changement de la double authentification refusé, code non valide',

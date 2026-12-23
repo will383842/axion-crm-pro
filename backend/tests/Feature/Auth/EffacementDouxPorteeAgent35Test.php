@@ -512,7 +512,9 @@ test('B10-016-PORTEE PLAFOND — les lectures DB::table aveugles a deleted_at n 
     // 115 -> 118 : V3-08a (plafonds `companies` +1 et `workspaces` +2 ci-dessus).
     // 118 -> 120 : L8-11 (plafonds `contacts` +1 et `workspaces` +1 ci-dessus).
     // 120 -> 121 : L8-07 (plafond `workspaces` +1 ci-dessus).
-    expect(count($aveugles))->toBeLessThanOrEqual(121);
+    // 121 -> 122 : V4-15 raccordé à cette base. Ses deux lectures (plafonds `companies` +1 et `contacts` +1 ci-dessus) DOIVENT
+    // voir la corbeille : une opposition ou un refus survit à la mise à la corbeille de la fiche. Rien n'est proposé depuis elle.
+    expect(count($aveugles))->toBeLessThanOrEqual(122);
 });
 
 /**

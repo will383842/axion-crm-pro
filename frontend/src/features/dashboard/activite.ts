@@ -48,6 +48,8 @@ export const EVENEMENTS: Record<string, string> = {
   COLLECTE_RECETTE_IMPORT: 'Recette de collecte importée',
   COLLECTE_RECETTE_CLAUDE: 'Recette de collecte créée avec l’aide de Claude',
   COLLECTE_GITHUB_LANCEMENT: 'Collecte sur GitHub : lancement demandé',
+  COLLECTE_RECETTE_REPARATION: 'Réparation d’une recette proposée par Claude',
+  COLLECTE_RECETTE_VALIDATION: 'Réparation d’une recette validée',
   // Codes de `business_events` (journal métier, `AuditLogger::log`), lus par
   // « Santé du système › 50 derniers événements ». La garde
   // `tests/lib/evenements-metier-codes-serveur.test.ts` exige une phrase pour

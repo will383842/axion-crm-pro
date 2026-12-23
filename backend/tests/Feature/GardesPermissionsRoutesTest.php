@@ -249,6 +249,16 @@ test('V1-10 — la recette assistée : l’administrateur et l’opérateur reç
         ->assertNotFound();
 });
 
+test('V2-16b — réparer et valider une réparation portent la permission de la recette assistée', function () {
+    foreach (['reparer-avec-claude', 'valider-reparation'] as $geste) {
+        $route = collect(Route::getRoutes()->getRoutes())
+            ->first(fn (RouteDef $r) => $r->uri() === 'api/v1/collecte/recettes/{recette}/' . $geste && in_array('POST', $r->methods(), true));
+
+        expect($route)->not->toBeNull();
+        expect($route->gatherMiddleware())->toContain('permission:scraping.assist');
+    }
+});
+
 test('V1-10 — la migration scraping.assist est rejouable et ne donne le droit qu’au propriétaire', function () {
     $this->seed(PermissionsAndRolesSeeder::class);
     $migration = require database_path('migrations/2026_12_17_120100_permission_scraping_assist.php');

@@ -3,11 +3,12 @@ import json
 import os
 import pathlib
 import signal
+import sys
 import threading
 
-from .file_disque import Expediteur, FileDisque
+from .file_disque import Expediteur, FileDisque, alerter
 from .regles import charger
-from .relais import Relais
+from .relais import EtatCorrompu, Relais
 from .serveur import PuitsHttp, creer, lire_secret
 
 REGLES = pathlib.Path(__file__).resolve().parent.parent / "rebonds" / "rebonds.toml"
@@ -30,7 +31,11 @@ def monter(env):
 
 
 def main():
-    srv, expediteur = monter(os.environ)
+    try:
+        srv, expediteur = monter(os.environ)
+    except (ValueError, OSError, EtatCorrompu) as e:  # secret, regles, carte, etat ou port ; jamais le contenu d'un secret
+        alerter("loghook_demarrage_refuse", str(e))
+        sys.exit(1)
     arret = threading.Event()
     for s in (signal.SIGTERM, signal.SIGINT):
         signal.signal(s, lambda *a: arret.set())

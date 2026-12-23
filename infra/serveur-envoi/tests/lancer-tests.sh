@@ -214,6 +214,49 @@ refus_hors_root() {
 }
 refus_hors_root; r=$?
 if [[ $r == 99 ]]; then echo "skip refus hors root (setpriv absent)"; elif [[ $r == 0 ]]; then ok "installer --oui hors root : echec reel 'root requis'"; else bad "installer --oui hors root : n'a pas echoue avec 'root requis'"; fi
+# Relais du log hook (K7-D5) : secrets compares sans jamais etre affiches, relais interroge avant d'activer le hook.
+# shellcheck source=../lib/loghook.sh
+source "$D/lib/loghook.sh"
+S1="$(printf 'a%.0s' {1..40})"; S2="$(printf 'b%.0s' {1..40})"
+secrets() { # secrets <lua> <relais> <relais->passerelle> [copie passerelle] ; sortie dans $out, code dans $rc
+  local r; r="$(mktemp -d -p "$tmpd")"; mkdir -p "$r/etc/axion-envoi/loghook" "$r/etc/axion-loghook" "$r/etc/passerelle"
+  printf "$1" >"$r/etc/axion-envoi/loghook/relais.secret"; printf "$2" >"$r/etc/axion-loghook/relais.secret"
+  printf "$3" >"$r/etc/axion-loghook/passerelle.secret"; [[ $# -lt 4 ]] || printf "$4" >"$r/etc/passerelle/loghook.secret"
+  out="$( { set -x; verifier_secrets_loghook "$r"; } 2>&1 )"; rc=$?
+}
+juge() { # juge <nom> <code attendu> <texte attendu> : le secret ne sort jamais, meme sous bash -x
+  if [[ $rc == "$2" && "$out" == *"$3"* && "$out" != *aaaaaaaa* && "$out" != *bbbbbbbb* ]]; then ok "$1"; else bad "$1 (rc=$rc)"; fi
+}
+secrets "$S1" "$S1\n" "$S2";              juge "loghook: copies egales (saut de ligne final compris) acceptees" 0 ""
+secrets "$S1" "$S2" "$S2";                 juge "loghook: deux copies DIFFERENTES du secret refusees" 1 "secrets DIFFERENTS"
+secrets "$S1" "${S1}b" "$S2";              juge "loghook: copie collee avec un caractere de trop refusee" 1 "secrets DIFFERENTS"
+secrets "$S1" "$S1" "$S2" "$S2\n";         juge "loghook: copie de la passerelle egale acceptee" 0 ""
+secrets "$S1" "$S1" "$S2" "$S1";           juge "loghook: copie de la passerelle differente refusee" 1 "/etc/passerelle/loghook.secret"
+secrets "${S1:0:31}" "${S1:0:31}" "$S2";   juge "loghook: secret de moins de 32 caracteres refuse" 1 "secret invalide"
+secrets "$S1" "$S1" "${S2:0:31}\n\n";      juge "loghook: les blancs de fin ne comptent pas dans les 32" 1 "axion-loghook/passerelle.secret"
+secrets " $S1" " $S1" "$S2";               juge "loghook: blanc de tete refuse" 1 "secret invalide"
+secrets "$S1\351" "$S1\351" "$S2";         juge "loghook: secret non ASCII refuse" 1 "secret invalide"
+secrets "$S1" "" "$S2";                    juge "loghook: secret absent refuse" 1 "secret absent"
+sonde() { # sonde <code> <corps> : faux relais sur un port libre, puis attendre_relais
+  local port p; : >"$tmpd/port"
+  python3 -c '
+import http.server, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(int(sys.argv[1])); self.send_header("Content-Length", str(len(sys.argv[2]))); self.end_headers(); self.wfile.write(sys.argv[2].encode())
+    def log_message(self, *a): pass
+s = http.server.HTTPServer(("127.0.0.1", 0), H); print(s.server_port, flush=True); s.serve_forever()' "$1" "$2" >"$tmpd/port" & p=$!
+  for _ in {1..50}; do [[ -s "$tmpd/port" ]] && break; sleep 0.1; done
+  port="$(cat "$tmpd/port")"; out="$(attendre_relais "http://127.0.0.1:$port/sante" 1 2>&1)"; rc=$?
+  kill "$p"; wait "$p" 2>/dev/null
+}
+sonde 200 '{"statut":"ok"}';      juge "loghook: relais qui repond" 0 "relais du log hook : ok"
+sonde 503 '{"statut":"degrade"}'; juge "loghook: relais degrade signale sans bloquer" 0 "AVERTISSEMENT"
+sonde 200 '<html>';               juge "loghook: un autre service sur le port ne compte pas" 1 ""
+out="$(attendre_relais http://127.0.0.1:1/sante 1 2>&1)"; rc=$?; juge "loghook: relais muet = echec" 1 ""
+ligne() { grep -nF -- "$1" "$I" | head -1 | cut -d: -f1; }
+l1="$(ligne 'verifier_secrets_loghook || exit 1')"; l2="$(ligne 'systemctl restart axion-loghook.service')"; l3="$(ligne 'attendre_relais ||')"; l4="$(ligne 'agir apt-get update')"; l5="$(ligne 'AXION_LOGHOOK_ACTIF=$LOGHOOK')"
+[[ -n $l1 && -n $l2 && -n $l3 && -n $l4 && -n $l5 && $l1 -lt $l2 && $l2 -lt $l3 && $l3 -lt $l4 && $l4 -lt $l5 ]] && ok "installer: secrets verifies, relais demarre puis interroge, AVANT le reste et l'activation du hook" || bad "installer: ordre du relais ($l1 $l2 $l3 $l4 $l5)"
 chk  "runbook present"                   test -s "$D/RUNBOOK.md"
 chk  "runbook: sonde externe (ports hors 443/WireGuard)" bash -c "grep -qi 'sonde externe' '$D/RUNBOOK.md' && grep -q 'nmap' '$D/RUNBOOK.md'"
 chk  "runbook: NTP/horloge HMAC"         grep -qi 'ntp' "$D/RUNBOOK.md"

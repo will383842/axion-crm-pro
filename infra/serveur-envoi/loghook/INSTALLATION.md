@@ -28,10 +28,13 @@ server {
 }
 ```
 4. Réglages facultatifs dans `/etc/axion-loghook/relais.env` : `AXION_LOGHOOK_PUITS_URL` (défaut `http://127.0.0.1:8081/loghook.php`, `127.0.0.1` imposé), `AXION_LOGHOOK_SOURCE` (défaut `kumo-envoi`, à lister dans `PASSERELLE_LOGHOOK_SOURCES`), `AXION_LOGHOOK_CARTE` (JSON `{"étiquette":"uuid d'espace"}`, K7-D8).
-5. `./installer.sh --oui --avec-loghook`. **Garder `--avec-loghook` à chaque relance** : sans lui le hook est désactivé et le relais n'est pas mis à jour.
+5. `./installer.sh --oui --avec-loghook`. Il s'arrête **avant toute modification** si les deux copies d'un même secret diffèrent (celle de la passerelle n'est comparée qu'à `/etc/passerelle/loghook.secret`), ou si un secret fait moins de 32 caractères ASCII ; aucun secret n'est affiché. Il démarre ensuite le relais et attend sa réponse : relais muet = installation arrêtée, hook non activé. **Garder `--avec-loghook` à chaque relance** : sans lui le hook est désactivé et le relais n'est pas mis à jour.
 
 ## Surveiller
-- Sonde : `curl -fsS http://127.0.0.1:2580/sante`. Échec (503) si la file atteint 1000, si le plus ancien a plus d'1 h, si `rebut` ou `ecartes` ne sont pas vides, ou si le disque libre passe sous 100 Mo.
+- Sonde : `curl -fsS http://127.0.0.1:2580/sante`. Échec (503) si la file atteint 1000, si le plus ancien a plus d'1 h, si `rebut` ou `ecartes` ne sont pas vides, si le disque libre passe sous 100 Mo, ou si un secret est refusé (deux lignes suivantes).
+- `secret_refuse` (alerte `loghook_secret_refuse`) : KumoMTA présente un autre secret que le relais, nombre de refus (403) depuis le dernier bon secret. **Rebonds perdus au bout de 2 jours** : comparer les deux copies de `relais.secret` sans les afficher (`cmp`), corriger, redémarrer le relais. La sonde redevient bonne au premier bon secret reçu. Remis à zéro au redémarrage du relais.
+- `passerelle_refuse` (alerte `loghook_passerelle_refuse`) : la passerelle refuse `passerelle.secret` ou `AXION_LOGHOOK_SOURCE`. Rien n'est perdu, la file attend. Corriger, redémarrer le relais.
+- `loghook_demarrage_refuse` : le relais n'a pas démarré ; le motif suit (secret, règles, carte, état).
 - Alertes : `journalctl -u axion-loghook | grep ALERTE`. **Rien ne les envoie ailleurs** : brancher la sonde sur la supervision.
 - File pleine (100 000) ou disque plein : 503, KumoMTA garde l'enregistrement et réessaie **2 jours au plus**, puis il expire (K7-D11). Agir avant.
 - `/var/lib/axion-loghook` : `file/` (en attente), `file/rebut/` (refus définitifs, gardés, à examiner), `etat.json` (numéros et clé d'empreinte : le sauvegarder, ne jamais repartir de zéro).

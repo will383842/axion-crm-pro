@@ -27,6 +27,10 @@ class EvenementRefuse(ValueError):
     """Refus DEFINITIF de la passerelle (400) : on ne rejoue pas, sinon Kumo reessaierait sans fin."""
 
 
+class SecretRefuse(IOError):
+    """La passerelle refuse le secret ou la source (403) : rien n'est retire, a rejouer une fois le reglage corrige."""
+
+
 class EcartesPleins(IOError):
     """Trop d'enregistrements sans espace : celui-ci reste chez l'appelant."""
 
@@ -55,6 +59,8 @@ class Relais:
         self.regles, self.puits, self.source = regles, puits, source
         self.fichier_etat, self.carte = fichier_etat, carte_espaces if carte_espaces is not None else {}
         self.ignores = self.sans_espace = 0
+        self.secret_refuse = 0  # 403 rendus au hook depuis le dernier bon secret (tenu par serveur.py)
+        self.passerelle_refuse = False  # la passerelle refuse NOTRE secret ou notre source (403)
         self._verrou = threading.RLock()  # serveur multifil : une seule numerotation / un seul ecrivain d'etat a la fois
         self.journal = collections.deque(maxlen=self.MEMOIRE_MAX)
         self.alertes = collections.deque(maxlen=self.MEMOIRE_MAX)
@@ -187,7 +193,12 @@ class Relais:
         }
         try:
             self.puits.envoyer(ev)  # IOError => l'appelant rejoue, le numero source est conserve (et l'ecarte reste de cote)
+            self.passerelle_refuse = False
+        except SecretRefuse:
+            self.passerelle_refuse = True
+            raise
         except EvenementRefuse:
+            self.passerelle_refuse = False
             del self._en_attente[cle]  # refus definitif : pas de rejeu (le numero reste consomme : trou REEL, alerte cote passerelle)
             if ecarte is not None:
                 self.ecartes.remove(ecarte)

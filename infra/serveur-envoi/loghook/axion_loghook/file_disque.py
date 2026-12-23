@@ -8,18 +8,20 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import sys
 import threading
 import time
 
-from .relais import EcartesPleins, EvenementRefuse
+from .relais import EcartesPleins, EvenementRefuse, SecretRefuse
 
 MAXIMUM = 100_000
 SEUIL_ALERTE = 1000
 AGE_ALERTE = 3600  # secondes ; bien sous le max_age de 2 jours de la file KumoMTA (K7-D11)
 RESERVE = 100 << 20  # octets gardes libres pour le fichier d'etat
 DELAI_MIN, DELAI_MAX = 1, 300
+NOM = re.compile(r"^[0-9]{20}-[0-9a-f]{64}\.json$")
 
 
 def alerter(code, detail=""):
@@ -46,10 +48,16 @@ class FileDisque:
         for d in (self.dossier, self.rebut):
             d.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._verrou = threading.Lock()
-        self._noms = {n.split("-", 1)[1]: n for n in self.lister()}  # empreinte -> nom (reconstruit au demarrage)
+        self._noms = {}  # empreinte -> nom (reconstruit au demarrage)
+        for f in self.dossier.glob("*.json"):
+            if not NOM.match(f.name):  # jamais ecrit par le relais : mis de cote, il ne bloque rien
+                alerter("loghook_fichier_illisible", "nom inattendu, garde dans rebut/")
+                self.mettre_au_rebut(f.name)
+        self._noms = {n.split("-", 1)[1]: n for n in self.lister()}
+        self._dernier = max((int(n[:20]) for n in self._noms.values()), default=0)
 
     def lister(self):
-        return sorted(f.name for f in self.dossier.glob("*.json"))  # ordre d'arrivee
+        return sorted(f.name for f in self.dossier.glob("*.json") if NOM.match(f.name))  # ordre d'arrivee
 
     def deposer(self, red):
         cle = hashlib.sha256(("%s|%s" % (red["id"], red["classe"])).encode()).hexdigest() + ".json"
@@ -59,7 +67,8 @@ class FileDisque:
             if len(self._noms) >= self.maximum:
                 alerter("loghook_file_pleine", "%d enregistrements en attente" % len(self._noms))
                 raise FilePleine("file pleine")
-            nom = "%020d-%s" % (time.time_ns(), cle)
+            numero = max(time.time_ns(), self._dernier + 1)  # l'ordre d'arrivee tient meme si l'horloge recule
+            nom = "%020d-%s" % (numero, cle)
             tmp = self.dossier / (nom + ".tmp")
             try:
                 if shutil.disk_usage(self.dossier).free < self.reserve:
@@ -74,10 +83,15 @@ class FileDisque:
                 tmp.unlink(missing_ok=True)  # jamais acquitte : KumoMTA garde l'original
                 alerter("loghook_disque_plein", "ecriture de la file impossible")
                 raise FilePleine("ecriture impossible") from e
-            self._noms[cle] = nom
+            self._noms[cle], self._dernier = nom, numero
 
     def lire(self, nom):
-        return json.loads((self.dossier / nom).read_text())
+        """Enregistrement reduit ; ValueError si le fichier n'en est pas un (JSON valide compris)."""
+        red = json.loads((self.dossier / nom).read_text())
+        if not (isinstance(red, dict) and isinstance(red.get("meta"), dict)
+                and all(isinstance(red.get(k), str) for k in ("id", "classe", "empreinte"))):
+            raise ValueError("pas un enregistrement")
+        return red
 
     def retirer(self, nom):
         with self._verrou:
@@ -86,8 +100,11 @@ class FileDisque:
 
     def mettre_au_rebut(self, nom):
         with self._verrou:
-            os.replace(self.dossier / nom, self.rebut / nom)
-            self._noms.pop(nom.split("-", 1)[1], None)
+            cible = self.rebut / nom
+            if cible.exists():  # rien n'est jamais ecrase
+                cible = self.rebut / ("%d-%s" % (time.time_ns(), nom))
+            os.replace(self.dossier / nom, cible)
+            self._noms.pop(nom.split("-", 1)[-1], None)
 
     def etat(self):
         noms = self.lister()
@@ -102,9 +119,9 @@ class FileDisque:
 def sante(relais, file):
     """(ok, etat) : compteurs seulement, aucune donnee d'enregistrement."""
     e = file.etat()
-    e["ecartes"] = len(relais.ecartes)
+    e["ecartes"], e["secret_refuse"], e["passerelle_refuse"] = len(relais.ecartes), relais.secret_refuse, relais.passerelle_refuse
     ok = (e["file"] < min(SEUIL_ALERTE, file.maximum) and e["plus_ancien_s"] < AGE_ALERTE and not e["rebut"] and not e["ecartes"]
-          and e["disque_libre"] >= file.reserve)
+          and not e["secret_refuse"] and not e["passerelle_refuse"] and e["disque_libre"] >= file.reserve)
     return ok, e
 
 
@@ -118,6 +135,9 @@ class Expediteur:
         """Une passe. Rend False s'il reste a reessayer."""
         try:
             complet = self._vider()
+        except SecretRefuse:
+            alerter("loghook_passerelle_refuse", "secret ou source refuse par la passerelle (403), rien n'est retire")
+            complet = False
         except Exception as e:  # le fil d'envoi ne meurt jamais ; rien n'a ete retire
             alerter("loghook_envoi_differe", type(e).__name__)
             complet = False

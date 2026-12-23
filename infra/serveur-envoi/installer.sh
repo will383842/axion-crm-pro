@@ -19,6 +19,8 @@ LOGHOOK=0; for a in "$@"; do [[ "$a" == "--avec-loghook" ]] && LOGHOOK=1; done
 agir() { echo "+ $*"; if [[ $REEL == 1 ]]; then "$@"; fi; }
 # shellcheck source=lib/rendu.sh
 source "$SRC/lib/rendu.sh"
+# shellcheck source=lib/loghook.sh
+source "$SRC/lib/loghook.sh"
 
 [[ $REEL == 0 ]] && echo "== repetition a blanc (ajouter --oui pour appliquer) =="
 [[ $REEL == 1 && $EUID -ne 0 ]] && { echo "root requis" >&2; exit 1; }
@@ -30,11 +32,8 @@ for v in IP_ENVOI IP_GESTION IP_CRM_PROD IP_RESOLVEUR IP_TUNNEL IP_TUNNEL_ADMIN 
 done
 valider_valeurs   # forme de CHAQUE valeur ; set -e arrete tout si une seule est fautive
 # Relais : les secrets sont poses a la main AVANT (loghook/INSTALLATION.md), sinon rien n'est modifie.
-if [[ $REEL == 1 && $LOGHOOK == 1 ]]; then
-  for f in /etc/axion-loghook/relais.secret /etc/axion-loghook/passerelle.secret /etc/axion-envoi/loghook/relais.secret; do
-    [[ -s $f ]] || { echo "secret absent : $f (voir loghook/INSTALLATION.md)" >&2; exit 1; }
-  done
-fi
+# Deux copies differentes = chaque evenement refuse (403) puis expire au bout de 2 jours : refuse ici.
+if [[ $REEL == 1 && $LOGHOOK == 1 ]]; then verifier_secrets_loghook || exit 1; fi
 
 tmpd="$(umask 077; mktemp -d)"; trap 'rm -r -- "${tmpd:?}"' EXIT
 
@@ -56,6 +55,20 @@ CLE_PRIVEE_FICHIER="$tmpd/cle-fictive" rendre "$SRC/kumomta/init.lua" "$tmpd/pre
 CLE_PRIVEE_FICHIER="$tmpd/cle-fictive" rendre "$SRC/nftables.conf" "$tmpd/prevol-nft.conf"
 verifier_rendu_nft "$tmpd/prevol-nft.conf" 0
 echo "pre-vol : 4 modeles rendus et pare-feu conforme"
+
+# Relais du log hook (K7-D5) : pose et INTERROGE avant toute autre modification. S'il ne repond pas (secret illisible pour
+# son compte, trop ouvert...), tout s'arrete ici : le hook n'est pas active, et une installation deja active n'est pas touchee.
+if [[ $REEL == 1 && $LOGHOOK == 1 ]]; then
+  id -u axion-loghook >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin axion-loghook
+  install -d -m 0755 "$CIBLE" "$CIBLE/loghook" "$CIBLE/loghook/axion_loghook" "$CIBLE/loghook/rebonds"
+  install -m 0644 "$SRC"/loghook/axion_loghook/*.py "$CIBLE/loghook/axion_loghook/"
+  install -m 0644 "$SRC"/loghook/rebonds/*.toml "$CIBLE/loghook/rebonds/"
+  install -m 0644 "$SRC/axion-loghook.service" /etc/systemd/system/axion-loghook.service
+  systemctl daemon-reload
+  systemctl enable axion-loghook.service
+  systemctl restart axion-loghook.service
+  attendre_relais || { echo "le relais du log hook ne repond pas : hook NON active, installation arretee (journalctl -u axion-loghook)" >&2; exit 1; }
+fi
 
 # Les sources APT passent en https : le port 80 sortant est ferme (voir RUNBOOK).
 if [[ $REEL == 1 ]]; then apt_en_https; else echo "+ apt_en_https (sources APT http:// -> https://)"; fi
@@ -117,16 +130,7 @@ if [[ $REEL == 1 ]]; then
   install -m 0600 "$tmpd/wg0.conf" /etc/wireguard/wg0.conf
   install -m 0644 "$tmpd/nftables.conf" /etc/nftables.conf
   install -m 0644 "$SRC/kumomta-envoi.service" /etc/systemd/system/kumomta-envoi.service
-  # Relais du log hook (K7-D5) : demarre AVANT le redemarrage de KumoMTA.
-  if [[ $LOGHOOK == 1 ]]; then
-    id -u axion-loghook >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin axion-loghook
-    install -d -m 0755 "$CIBLE/loghook" "$CIBLE/loghook/axion_loghook" "$CIBLE/loghook/rebonds"
-    install -m 0644 "$SRC"/loghook/axion_loghook/*.py "$CIBLE/loghook/axion_loghook/"
-    install -m 0644 "$SRC"/loghook/rebonds/*.toml "$CIBLE/loghook/rebonds/"
-    install -m 0644 "$SRC/axion-loghook.service" /etc/systemd/system/axion-loghook.service
-  fi
   systemctl daemon-reload
-  if [[ $LOGHOOK == 1 ]]; then systemctl enable axion-loghook.service; systemctl restart axion-loghook.service; fi
   # NB : le jeu de regles nftables.conf commence par `flush ruleset` (voir RUNBOOK).
   systemctl enable --now wg-quick@wg0.service nftables.service
   # Relance : wg0.conf change -> reload (sans couper le tunnel) ; pare-feu recharge.

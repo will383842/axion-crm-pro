@@ -4,17 +4,19 @@ import json
 import os
 import pathlib
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .file_disque import FilePleine, alerter, sante
-from .relais import EvenementRefuse
+from .relais import EvenementRefuse, SecretRefuse
 
 TAILLE_MAX = 1 << 20
 TYPES_KUMO = ("Reception", "Delivery", "Bounce", "TransientFailure", "Expiration")  # les 5 du hook Lua
 ENTETE_SECRET = "X-Axion-Relais-Secret"  # secret Lua -> relais (distinct du secret relais -> passerelle)
 CONNEXIONS_MAX = 32  # connexions simultanees : au-dela, 503 immediat (Kumo reessaie)
+ALERTE_SECRET = 300  # secondes entre deux alertes de secret refuse
 DELAI_MAX = 10  # secondes : un client lent ou muet ne bloque jamais le relais
 
 
@@ -31,9 +33,11 @@ def lire_secret(chemin):
             raise ValueError("secret du log hook lisible par d'autres que son proprietaire (chmod 0600)")
         if hasattr(os, "geteuid") and st.st_uid != os.geteuid():
             raise ValueError("secret du log hook : proprietaire inattendu")
-        secret = pathlib.Path(chemin).read_text().rstrip()  # blancs de FIN seulement (comme le hook Lua) ; un blanc de tete est refuse plus bas
+        secret = pathlib.Path(chemin).read_bytes().decode("ascii").rstrip()  # blancs de FIN seulement (comme le hook Lua) ; un blanc de tete est refuse plus bas
     except OSError as e:
         raise ValueError("secret du log hook illisible") from e
+    except UnicodeDecodeError:  # un en-tete HTTP ne le porterait pas pareil : 403 sans fin. L'erreur cite un octet : non chainee
+        raise ValueError("secret du log hook : caractere non ASCII") from None
     if len(secret) < 32:
         raise ValueError("secret du log hook trop court (32 caracteres minimum)")
     if secret[0].isspace():
@@ -41,9 +45,14 @@ def lire_secret(chemin):
     return secret
 
 
+class _SansRedirection(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None  # la redirection devient une HTTPError : jamais suivie
+
+
 class PuitsHttp:
     """Envoie l'evenement a la passerelle (point d'entree local, secret partage en en-tete).
-    Panne ou 5xx => IOError (l'appelant rejoue). 400 => EvenementRefuse (definitif, jamais rejoue)."""
+    Panne, 5xx, redirection ou reponse hors contrat => IOError (l'appelant rejoue) ; 403 => SecretRefuse, rejoue aussi. 400 => EvenementRefuse (definitif, jamais rejoue)."""
 
     def __init__(self, url, secret):
         if not url.startswith("http://127.0.0.1:"):
@@ -51,17 +60,25 @@ class PuitsHttp:
         if not isinstance(secret, str) or len(secret) < 32:
             raise ValueError("secret du log hook absent ou trop court")
         self.url, self._secret = url, secret
+        self._ouvrir = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SansRedirection).open  # local : jamais de proxy
 
     def envoyer(self, evenement):
         req = urllib.request.Request(self.url, json.dumps(evenement).encode(),
                                      {"Content-Type": "application/json", "X-Axion-Loghook-Secret": self._secret})
         try:
-            with urllib.request.urlopen(req, timeout=5) as r:
-                if r.status != 200:
-                    raise IOError("passerelle: %s" % r.status)
+            with self._ouvrir(req, timeout=5) as r:
+                try:
+                    reponse = json.loads(r.read(4096))
+                except ValueError:
+                    reponse = None
+                # Un 200 d'une autre page n'est pas un succes : l'evenement serait retire sans avoir ete range.
+                if r.status != 200 or not isinstance(reponse, dict) or reponse.get("statut") not in ("ingere", "doublon"):
+                    raise IOError("passerelle: reponse inattendue")
         except urllib.error.HTTPError as e:
             if e.code == 400:
                 raise EvenementRefuse("la passerelle refuse cet enregistrement (400)") from e
+            if e.code == 403:
+                raise SecretRefuse("passerelle: 403") from e
             raise IOError("passerelle: %s" % e.code) from e
         except OSError as e:
             raise IOError("passerelle indisponible") from e
@@ -111,6 +128,17 @@ def creer(relais, secret, port=0, max_connexions=CONNEXIONS_MAX, file=None, tail
     if not _secret_valide(secret):
         raise ValueError("secret Lua -> relais absent ou trop court (32 caracteres minimum)")
     attendu = secret.encode()
+    verrou, derniere_alerte = threading.Lock(), [None]
+
+    def noter_secret(bon):
+        """403 = les deux copies du secret different, ou un intrus local : la sonde le dit jusqu'au prochain bon secret."""
+        with verrou:
+            relais.secret_refuse = 0 if bon else relais.secret_refuse + 1
+            t = time.monotonic()
+            if bon or (derniere_alerte[0] is not None and t - derniere_alerte[0] < ALERTE_SECRET):
+                return
+            derniere_alerte[0] = t
+        alerter("loghook_secret_refuse", "enregistrements refuses (403) : comparer les deux copies de relais.secret")
 
     class H(BaseHTTPRequestHandler):
         timeout = DELAI_MAX
@@ -130,7 +158,9 @@ def creer(relais, secret, port=0, max_connexions=CONNEXIONS_MAX, file=None, tail
         def do_POST(self):
             # Controle AVANT toute lecture du corps : un autre processus local ne forge ni rebond ni reception.
             recu = self.headers.get(ENTETE_SECRET, "").encode("utf-8", "replace")
-            if not hmac.compare_digest(recu, attendu):
+            bon = hmac.compare_digest(recu, attendu)
+            noter_secret(bon)
+            if not bon:
                 return self._rep(403)
             try:
                 n = int(self.headers.get("Content-Length", "0"))

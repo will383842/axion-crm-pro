@@ -22,8 +22,10 @@ use App\Envoi\Exceptions\InjectionIncertaine;
 use App\Envoi\Exceptions\RefusDefinitifServeur;
 use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\JourEnvoi;
+use App\Envoi\Liens\DepotHotesLiens;
 use App\Envoi\Liens\MotifLien;
 use App\Envoi\ListesNoires\DepotControlesDb;
+use App\Envoi\ListesNoires\ResolveurDns as ResolveurListes;
 use App\Envoi\ListesNoires\Ressource;
 use App\Envoi\ListesNoires\StatutListe;
 use App\Envoi\Message\ControleurContenu;
@@ -1409,12 +1411,12 @@ test('ENV-L5B suite : hôte pas encore contrôlé => attente de 2 h, hôte enreg
 });
 
 /** Séquence d'une étape dont le corps porte un lien du domaine d'envoi, destinataire en relance (aucun motif de contenu) : [inscription]. */
-function seqAttenteLien(object $t, string $email): string
+function seqAttenteLien(object $t, string $email, string $corps = 'Voir https://' . SEQ_DOMAINE . '/offre'): string
 {
     config(['envoi.liens.mode' => 'avertir', 'envoi.reel_actif' => true, 'envoi.liens.surveillance_active' => true]);
     $sid = (string) Str::uuid();
     DB::table('envoi_sequences')->insert(['id' => $sid, 'workspace_id' => $t->ws, 'nom' => 'S panne', 'fenetre_debut' => 9, 'fenetre_fin' => 17]);
-    DB::table('envoi_sequence_etapes')->insert(['workspace_id' => $t->ws, 'sequence_id' => $sid, 'rang' => 1, 'delai_jours_ouvres' => 0, 'sujet' => 'S', 'corps' => 'Voir https://' . SEQ_DOMAINE . '/offre']);
+    DB::table('envoi_sequence_etapes')->insert(['workspace_id' => $t->ws, 'sequence_id' => $sid, 'rang' => 1, 'delai_jours_ouvres' => 0, 'sujet' => 'S', 'corps' => $corps]);
     [, $contact] = seqFiche($t, $email);
     $ins = seqInscrire($t, $sid, $contact);
     DB::table('envoi_inscriptions_evenements')->insert(['workspace_id' => $t->ws, 'inscription_id' => $ins, 'entreprise_id' => seqEtat($ins)->entreprise_id, 'empreinte_adresse' => seqEtat($ins)->empreinte_adresse, 'evenement' => 'reponse']);
@@ -1515,3 +1517,119 @@ test('ENV-L5B relecture 2 : interrupteur tout juste allumé sur un hôte ancien 
     seqRejouer($this, $ins);
     Log::shouldHaveReceived('critical')->withArgs(fn (string $m) => str_starts_with($m, 'envoi.liens_surveillance_en_panne'))->once();
 })->with(['liste', 'sonde'])->with(['jamais contrôlé' => null, 'contrôlé il y a 30 jours' => 30]);
+
+/** Tout répond : sonde à 200, aucune mise en liste. Aucun réseau réel. */
+function seqReseauSain(): void
+{
+    Http::preventStrayRequests();
+    Http::fake(['*' => Http::response('', 200)]);
+    app()->instance(ResolveurAdresses::class, Mockery::mock(ResolveurAdresses::class, ['a' => ['93.184.215.14'], 'aaaa' => []]));
+    $listes = Mockery::mock(ResolveurListes::class, ['adresses' => ['127.0.0.1']]);
+    $listes->shouldReceive('interroger')->andReturnUsing(fn (string $nom) => match ($nom) {
+        'dbltest.com.dbl.spamhaus.org' => ['127.0.1.2'], 'test.surbl.org.multi.surbl.org' => ['127.0.0.126'], default => []
+    });
+    app()->instance(ResolveurListes::class, $listes);
+}
+
+function seqAlertesPanne(int $n): void
+{
+    if ($n === 0) {
+        Log::shouldNotHaveReceived('critical', [Mockery::on(fn ($m) => str_starts_with((string) $m, 'envoi.liens_surveillance_en_panne')), Mockery::any()]);
+    } else {
+        Log::shouldHaveReceived('critical')->withArgs(fn (string $m) => str_starts_with($m, 'envoi.liens_surveillance_en_panne'))->times($n);
+    }
+}
+
+test('ENV-L5B relecture 3 : tout hôte d\'un message retenu est recontrôlé, et une issue existe toujours', function (string $etat, array $allumes, string $age) {
+    $ins = seqAttenteLien($this, 'issue@zz-client.example.invalid');
+    [$listes, $sonde] = [in_array('listes', $allumes, true), in_array('sonde', $allumes, true)];
+    config(['envoi.liens.surveillance_active' => $listes, 'envoi.liens.sonde_active' => $sonde]);
+    $vu = now()->modify($age);
+    $veille = $vu->copy()->subDay();
+    DB::table('envoi_liens_hotes')->insert(['workspace_id' => $this->ws, 'hote' => SEQ_DOMAINE, 'vu_le' => $vu, 'cree_le' => now()->subDays(200)] + match ($etat) {
+        'sain' => ['liste_statut' => 'non_liste', 'liste_controle_le' => $vu, 'non_liste_le' => $vu, 'sonde_statut' => 'joignable', 'sonde_controle_le' => $vu, 'joignable_le' => $vu],
+        'douteux' => ['liste_statut' => 'douteux', 'liste_controle_le' => $vu, 'non_liste_le' => $veille, 'sonde_statut' => 'douteux', 'sonde_controle_le' => $vu, 'joignable_le' => $veille],
+        'injoignable' => ['sonde_statut' => 'injoignable', 'sonde_echecs' => 3, 'sonde_controle_le' => $vu, 'joignable_le' => $veille],
+        'suspendu' => ['liste_statut' => 'liste', 'liste_controle_le' => $vu, 'suspendu_le' => $vu, 'suspension_motif' => 'zz-essai'],
+        'jamais contrôlé' => [],
+    });
+    // Le gabarit ne porte plus l'hôte (cas du lien de désinscription) : seul le message retenu peut le faire revoir.
+    DB::table('envoi_sequence_etapes')->where('workspace_id', $this->ws)->update(['corps' => 'Bonjour']);
+    seqReseauSain();
+    Log::spy();
+    seqRejouer($this, $ins);
+
+    $sondeAJour = $etat === 'sain' && $age === '-1 hour';
+    expect(seqMessages($ins) === [])->toBe($etat === 'suspendu' || $listes || ($sonde && ! $sondeAJour));
+    if (seqMessages($ins) === []) {
+        if ($etat === 'suspendu' && ! $listes) {
+            // Listes éteintes : la reprise est impossible. Quelqu'un doit le savoir ; l'issue est de rallumer.
+            seqAlertesPanne(1);
+            config(['envoi.liens.surveillance_active' => $listes = true]);
+        }
+        $this->artisan('envoi:liens:listes')->assertSuccessful();
+        $this->artisan('envoi:liens:sonde')->assertSuccessful();
+        $hote = DB::table('envoi_liens_hotes')->where('workspace_id', $this->ws)->where('hote', SEQ_DOMAINE)->first();
+        foreach (array_filter(['non_liste_le' => $listes, 'joignable_le' => $sonde]) as $colonne => $_) {
+            expect(strtotime((string) $hote->{$colonne}))->toBeGreaterThan(now()->subMinutes(5)->getTimestamp(), $colonne);
+        }
+        if ($etat === 'suspendu') {
+            expect((new DepotHotesLiens)->reprendre($this->ws, (int) $hote->id, (string) Str::uuid(), 'Reprise fictive de test'))->toBeNull();
+        }
+        seqRejouer($this, $ins);
+    }
+    expect(seqMessages($ins)[0]->statut ?? null)->toBe('envoye');
+})->with(['sain', 'douteux', 'injoignable', 'suspendu', 'jamais contrôlé'])
+    ->with(['sonde seule' => [['sonde']], 'listes seules' => [['listes']], 'les deux' => [['listes', 'sonde']], 'aucune' => [[]]])
+    ->with(['1 h' => '-1 hour', '89 j' => '-89 days', '91 j' => '-91 days']);
+
+test('ENV-L5B relecture 3 : retenu par un hôte suspendu, un message garde aussi ses hôtes injoignables sous surveillance', function () {
+    // L'hôte suspendu n'est pas parent de l'autre : la suspension ne porte que sur lui.
+    [$suspendu, $autre] = ['promo.' . SEQ_DOMAINE, 'autre.' . SEQ_DOMAINE];
+    $ins = seqAttenteLien($this, 'deux-hotes@zz-client.example.invalid', "Voir https://{$suspendu}/a et https://{$autre}/b");
+    config(['envoi.liens.surveillance_active' => false, 'envoi.liens.sonde_active' => true]);
+    DB::table('envoi_liens_hotes')->insert([
+        ['workspace_id' => $this->ws, 'hote' => $suspendu, 'suspendu_le' => now()->subDays(91), 'sonde_statut' => 'joignable', 'joignable_le' => now(), 'sonde_controle_le' => now(), 'vu_le' => now()->subDays(91)],
+        ['workspace_id' => $this->ws, 'hote' => $autre, 'suspendu_le' => null, 'sonde_statut' => 'injoignable', 'joignable_le' => null, 'sonde_controle_le' => now()->subDays(91), 'vu_le' => now()->subDays(91)],
+    ]);
+    seqRejouer($this, $ins);
+    expect(seqEtat($ins)->derniere_erreur)->toContain(MotifLien::HoteSuspendu->debut())
+        ->and(strtotime((string) DB::table('envoi_liens_hotes')->where('hote', $autre)->value('vu_le')))->toBeGreaterThan(now()->subHour()->getTimestamp());
+});
+
+test('ENV-L5B relecture 3 : hôte suspendu et toujours listé => aucune alerte de panne tant que le contrôle passe ; alerte s\'il ne passe plus', function () {
+    $ins = seqAttenteLien($this, 'liste@zz-client.example.invalid');
+    DB::table('envoi_liens_hotes')->insert(['workspace_id' => $this->ws, 'hote' => SEQ_DOMAINE, 'liste_statut' => 'liste', 'suspendu_le' => now()->subDays(3),
+        'non_liste_le' => now()->subDays(3), 'liste_controle_le' => now()->subMinutes(10), 'vu_le' => now()->subDays(100), 'cree_le' => now()->subDays(200)]);
+    Log::spy();
+    seqRejouer($this, $ins);
+    seqAlertesPanne(0);
+    DB::table('envoi_liens_hotes')->where('hote', SEQ_DOMAINE)->update(['liste_controle_le' => now()->subHours(3)]);
+    seqRejouer($this, $ins);
+    seqAlertesPanne(1);
+});
+
+test('ENV-L5B relecture 3 : SECOND interrupteur allumé quand le message attendait déjà => pas d\'alerte ; toujours aucun passage deux heures après => alerte', function (string $second) {
+    $ins = seqAttenteLien($this, 'second@zz-client.example.invalid');
+    config(['envoi.liens.surveillance_active' => $second === 'sonde', 'envoi.liens.sonde_active' => $second === 'listes']);
+    DB::table('envoi_liens_hotes')->insert(['workspace_id' => $this->ws, 'hote' => SEQ_DOMAINE, 'vu_le' => now(), 'cree_le' => now()->subDays(60)]);
+    // Le premier contrôle passe encore, sans résultat favorable : l'hôte est muet, ou tout juste inscrit pour les listes.
+    $premier = fn () => DB::table('envoi_liens_hotes')->where('hote', SEQ_DOMAINE)->update($second === 'listes'
+        ? ['sonde_statut' => 'injoignable', 'sonde_echecs' => 3, 'sonde_controle_le' => now()]
+        : ['liste_statut' => 'liste', 'suspendu_le' => now()->subHours(5), 'liste_controle_le' => now()]);
+    $deuxHeures = function () use ($premier): void {
+        $this->maintenant = $this->maintenant->modify('+2 hours');
+        $this->travel(2)->hours();
+        $premier();
+    };
+    $premier();
+    Log::spy();
+    seqRejouer($this, $ins);
+    $deuxHeures();
+    config(['envoi.liens.surveillance_active' => true, 'envoi.liens.sonde_active' => true]);
+    seqRejouer($this, $ins);
+    seqAlertesPanne(0);
+    $deuxHeures();
+    seqRejouer($this, $ins);
+    seqAlertesPanne(1);
+})->with(['listes', 'sonde']);

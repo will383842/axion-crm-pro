@@ -168,7 +168,9 @@ final class ConformiteTest extends TestCase
     {
         return "From: Contact <contact@client.example.test>\r\nTo: cible@client.example.test\r\nSubject: Essai\r\n"
             .($desinscription ? "List-Unsubscribe: <https://client.example.test/u/abc>, <mailto:u@client.example.test>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n" : '')
-            ."\r\nBonjour\r\n";
+            ."MIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"=_essai\"\r\n\r\n"
+            ."--=_essai\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nBonjour\r\n"
+            ."--=_essai\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n<p>Bonjour</p>\r\n--=_essai--\r\n";
     }
 
     /** @return array{0:int,1:string,2:array<string,string>} */

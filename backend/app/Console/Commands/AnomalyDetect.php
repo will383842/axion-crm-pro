@@ -3,14 +3,18 @@
 namespace App\Console\Commands;
 
 use App\Console\Concerns\ParcourtLesEspaces;
+use App\Services\LLM\AlerteCoutMois;
+use App\Services\LLM\DepenseMoisLlm;
 use App\Socle\Alertes\Alerte;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Anomaly detector (15 min) — deux contrôles à SEUIL FIXE (aucune moyenne n'est calculée) :
  * - taux d'échec des collectes sur 1 h > 15 %, tous espaces réunis, à partir de 20 passages ;
- * - coût LLM de l'espace depuis minuit > 80 % de son plafond (`cost_cap_eur` ; 0 = pas de plafond, comme `LLMRouterService`).
+ * - coût IA de l'espace depuis le début du MOIS, à 80 % puis 100 % de son plafond : même calcul que la coupure de
+ *   `LLMRouterService` ({@see DepenseMoisLlm}), une alerte par mois, par palier et par plafond ({@see AlerteCoutMois}).
  * Si anomalie détectée → alerte (cloche + e-mail) + journal d'application.
  *
  * 🔴 PENDANT DES MOIS, CETTE COMMANDE N'A ALERTE PERSONNE (audit 360, 21/08).
@@ -41,16 +45,20 @@ class AnomalyDetect extends Command
 {
     use ParcourtLesEspaces;
 
+    /** Dit dans chaque alerte de cette commande : les seuils réellement appliqués. */
+    public const SEUILS = 'Seuils fixes : échecs de collecte > 15 % sur 1 h (tous espaces réunis, au moins 20 passages) ; '
+        . 'coût IA depuis le début du mois à 80 % puis 100 % du plafond de l’espace, une alerte par mois, par palier et par plafond (0 = pas de plafond).';
+
     protected $signature = 'anomaly:detect';
 
-    protected $description = 'Détecte les anomalies de collecte (échecs sur 1 h) et de coût LLM (depuis minuit), à seuils fixes.';
+    protected $description = 'Détecte les anomalies de collecte (échecs sur 1 h) et de coût IA (depuis le début du mois), à seuils fixes.';
 
-    public function handle(): int
+    public function handle(AlerteCoutMois $alerteCout): int
     {
         $echecs = 0;
         $total = 0;
-        $couts = [];
-        $this->dansChaqueEspace(function (string $espace) use (&$echecs, &$total, &$couts): int {
+        $couts = 0;
+        $code = $this->dansChaqueEspace(function (string $espace) use (&$echecs, &$total, &$couts, $alerteCout): int {
             // Échecs de scraping (1h)
             $row = DB::selectOne(<<<'SQL'
                 SELECT COUNT(*) FILTER (WHERE status = 'failed') AS echecs, COUNT(*) AS total
@@ -60,15 +68,17 @@ class AnomalyDetect extends Command
             $echecs += (int) ($row->echecs ?? 0);
             $total += (int) ($row->total ?? 0);
 
-            // Coût LLM de l'espace (depuis minuit)
-            $cout = (float) (DB::selectOne(<<<'SQL'
-                SELECT SUM(cost_eur) AS total_eur
-                FROM llm_usage
-                WHERE workspace_id = ? AND created_at >= date_trunc('day', now())
-            SQL, [$espace])->total_eur ?? 0);
-            $cap = (float) DB::table('workspaces')->where('id', $espace)->value('cost_cap_eur');
-            if ($cap > 0 && $cout > $cap * 0.8) {
-                $couts[] = ['kind' => 'llm_cost_near_cap', 'workspace_id' => $espace, 'value' => $cout, 'threshold' => $cap * 0.8];
+            // Coût IA du mois : annoncé à part, une fois par mois, par palier et par plafond. Une panne ici n'empêche ni les autres espaces ni les collectes.
+            try {
+                $anomalie = $alerteCout->verifier($espace);
+            } catch (\Throwable $e) {
+                Log::error('anomaly:detect : alerte de coût en échec, retentée au passage suivant.', ['workspace_id' => $espace, 'exception' => $e::class]);
+
+                return self::FAILURE;
+            }
+            if ($anomalie !== null) {
+                $couts++;
+                $this->warn((string) json_encode($anomalie, JSON_UNESCAPED_SLASHES));
             }
 
             return self::SUCCESS;
@@ -76,13 +86,15 @@ class AnomalyDetect extends Command
 
         $rate = $total > 0 ? $echecs / $total : 0.0;
         $anomalies = $rate > 0.15 && $total >= 20
-            ? [['kind' => 'scraping_failure_rate', 'value' => $rate, 'threshold' => 0.15, 'window' => '1h'], ...$couts]
-            : $couts;
+            ? [['kind' => 'scraping_failure_rate', 'value' => $rate, 'threshold' => 0.15, 'window' => '1h']]
+            : [];
 
         if (empty($anomalies)) {
-            $this->info('Aucune anomalie détectée.');
+            if ($couts === 0) {
+                $this->info('Aucune anomalie nouvelle.');
+            }
 
-            return self::SUCCESS;
+            return $code;
         }
 
         foreach ($anomalies as $a) {
@@ -102,11 +114,10 @@ class AnomalyDetect extends Command
         // le jour ou la forme change vraiment.
         $lignes = array_map(
             static fn (array $a): string => sprintf(
-                '· %s : %s (seuil %s)%s',
+                '· %s : %s (seuil %s)',
                 $a['kind'],
                 number_format($a['value'], 4, ',', ' '),
                 number_format($a['threshold'], 4, ',', ' '),
-                isset($a['workspace_id']) ? ' — espace ' . $a['workspace_id'] : '',
             ),
             $anomalies,
         );
@@ -118,14 +129,13 @@ class AnomalyDetect extends Command
             . '
 
 Detecteur : `anomaly:detect`, toutes les 15 min.'
-            . '
-Seuils fixes : echecs de collecte > 15 % sur 1 h (tous espaces reunis, au moins 20 passages) ; cout LLM depuis minuit > 80 % du plafond de l\'espace (0 = pas de plafond).',
+            . "\n" . self::SEUILS,
             'crm',
             'critique',
             null,
             ['anomalies' => $anomalies],
         );
 
-        return self::SUCCESS;
+        return $code;
     }
 }

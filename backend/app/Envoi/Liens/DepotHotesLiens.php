@@ -41,11 +41,12 @@ final class DepotHotesLiens
 
     /**
      * Ce que l'état des hôtes impose à un message. `en_panne` : les hôtes que la surveillance aurait déjà dû contrôler de nouveau.
-     * `sans_passage` : hôtes anciens sans passage depuis un jour ou plus ; panne, ou surveillance tout juste allumée : l'appelant tranche.
+     * `sans_passage` : hôtes anciens sans passage depuis un jour ou plus ; panne, ou surveillance tout juste allumée : l'appelant tranche
+     * avec la clé, un repère (hôte, contrôle, date du dernier passage) qui change dès qu'un passage a lieu.
      *
      * @param  list<string>  $liens  hôtes des liens
      * @param  list<string>  $nus  domaines écrits sans lien : seule une suspension les concerne
-     * @return array{suspendus: list<string>, injoignables: list<string>, a_verifier: list<string>, en_panne: list<string>, sans_passage: list<string>}
+     * @return array{suspendus: list<string>, injoignables: list<string>, a_verifier: list<string>, en_panne: list<string>, sans_passage: array<string, string>}
      */
     public function etat(string $ws, array $liens, array $nus): array
     {
@@ -58,14 +59,30 @@ final class DepotHotesLiens
         $sonde = config('envoi.liens.sonde_active') === true;
         $lignes = DB::table('envoi_liens_hotes')->where('workspace_id', $ws)
             ->whereIn('hote', array_values(array_unique(array_merge(...array_map(self::avecParents(...), $tous)))))
-            ->get(['hote', 'suspendu_le', 'non_liste_le', 'joignable_le', 'sonde_statut', 'sonde_controle_le', 'vu_le', 'cree_le'])->keyBy('hote');
+            ->get(['hote', 'suspendu_le', 'non_liste_le', 'joignable_le', 'liste_controle_le', 'sonde_statut', 'sonde_controle_le', 'vu_le', 'cree_le'])->keyBy('hote');
         $r = $vide;
+        $juger = function (string $hote, ?\stdClass $l, string $controle, mixed $dernier, int $tolerance) use (&$r): void {
+            $retard = self::retard($l, $dernier, $tolerance);
+            if ($retard === 'en_panne') {
+                $r['en_panne'][] = $hote;
+            } elseif ($retard === 'sans_passage') {
+                $r['sans_passage'][$hote . '|' . $controle . '|' . ($dernier ?? 'jamais')] = $hote;
+            }
+        };
         foreach ($tous as $hote) {
             foreach (self::avecParents($hote) as $nom) {
-                if (($lignes[$nom]->suspendu_le ?? null) !== null) {
-                    $r['suspendus'][] = $hote;
-                    break;
+                $l = $lignes[$nom] ?? null;
+                if ($l === null || $l->suspendu_le === null) {
+                    continue;
                 }
+                $r['suspendus'][] = $hote;
+                if ($listes) {
+                    // La date du PASSAGE : un hôte encore listé n'a pas de résultat favorable, et ce n'est pas une panne.
+                    $juger($hote, $l, 'listes', $l->liste_controle_le, self::TOLERANCE_LISTES_MIN);
+                } else {
+                    $r['en_panne'][] = $hote; // listes éteintes : aucun contrôle favorable possible, donc aucune reprise ; il faut le dire
+                }
+                break;
             }
         }
         foreach ($liens as $hote) {
@@ -76,35 +93,33 @@ final class DepotHotesLiens
             $injoignable = $sonde && $l !== null && $l->sonde_statut === 'injoignable';
             if ($injoignable) {
                 $r['injoignables'][] = $hote;
-                $etat = self::retard($l, $l->sonde_controle_le, self::TOLERANCE_SONDE_MIN); // personne ne constaterait son retour
-                if ($etat !== null) {
-                    $r[$etat][] = $hote;
-                }
             }
-            $retards = [];
-            if ($listes && ! self::recent($l?->non_liste_le, self::TOLERANCE_LISTES_MIN)) {
-                $retards[] = self::retard($l, $l?->non_liste_le, self::TOLERANCE_LISTES_MIN);
+            $listeMuette = $listes && ! self::recent($l?->non_liste_le, self::TOLERANCE_LISTES_MIN);
+            $sondeMuette = $sonde && ! $injoignable && ! self::recent($l?->joignable_le, self::TOLERANCE_SONDE_MIN);
+            if ($listeMuette || $sondeMuette) {
+                $r['a_verifier'][] = $hote;
             }
-            if ($sonde && ! $injoignable && ! self::recent($l?->joignable_le, self::TOLERANCE_SONDE_MIN)) {
+            if ($listeMuette && ! in_array($hote, $r['suspendus'], true)) {
+                $juger($hote, $l, 'listes', $l?->non_liste_le, self::TOLERANCE_LISTES_MIN);
+            }
+            if ($injoignable || $sondeMuette) {
                 // La date du PASSAGE, pas du dernier succès : un hôte muet que la sonde visite encore n'est pas une panne de la surveillance.
-                $retards[] = self::retard($l, $l?->sonde_controle_le, self::TOLERANCE_SONDE_MIN);
-            }
-            if ($retards === []) {
-                continue;
-            }
-            $r['a_verifier'][] = $hote;
-            foreach (array_filter($retards) as $etat) {
-                $r[$etat][] = $hote;
+                $juger($hote, $l, 'sonde', $l?->sonde_controle_le, self::TOLERANCE_SONDE_MIN);
             }
         }
+        foreach (['suspendus', 'injoignables', 'a_verifier', 'en_panne'] as $cle) {
+            $r[$cle] = array_values(array_unique($r[$cle]));
+        }
 
-        return array_map(fn (array $h) => array_values(array_unique($h)), $r);
+        return $r;
     }
 
     /** @return 'en_panne'|'sans_passage'|null null = rien d'anormal (à jour, tout juste inscrit, ou sorti des contrôles depuis longtemps) */
     private static function retard(?\stdClass $l, mixed $dernier, int $tolerance): ?string
     {
-        if ($l === null || ! self::recent($l->vu_le, self::VU_DEPUIS_JOURS * 1440) || self::recent($dernier ?? $l->cree_le, $tolerance)) {
+        // Un hôte suspendu ne sort jamais des contrôles (voir `hotesDeLEspace`).
+        $controle = $l !== null && ($l->suspendu_le !== null || self::recent($l->vu_le, self::VU_DEPUIS_JOURS * 1440));
+        if (! $controle || self::recent($dernier ?? $l->cree_le, $tolerance)) {
             return null;
         }
 

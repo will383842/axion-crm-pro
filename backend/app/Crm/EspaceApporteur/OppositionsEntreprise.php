@@ -7,6 +7,7 @@ use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Telephone\NormaliseurTelephone;
+use App\Crm\Telephone\NumerosDuChamp;
 use App\Support\LinkedinSlug;
 use App\Support\ListeSuppression;
 use Illuminate\Support\Facades\DB;
@@ -203,7 +204,7 @@ final class OppositionsEntreprise
         if ($telephones === []) {
             return [];
         }
-        $hmac = $chiffres = $registre = $anciennes = [];
+        $hmac = $chiffres = $registre = $anciennes = $irreguliers = [];
         foreach ($telephones as [$id, $brut, $e164]) {
             foreach ([$brut, $e164] as $forme) {
                 foreach (NormaliseurTelephone::empreintesARechercher($forme) as $e) {
@@ -213,9 +214,16 @@ final class OppositionsEntreprise
                     $chiffres[$v][] = $id;
                 }
             }
-            // Ancien sha256 : lecture seulement, ne rien laisser passer.
-            $anciennes[hash('sha256', $e164)][] = $id;
-            $registre[OppositionParCanal::empreinteTelephone($e164)][] = $id;
+            foreach (NumerosDuChamp::chiffres($e164) as $v) {
+                $chiffres[$v][] = $id;
+            }
+            // Ancien sha256 : lecture seulement, ne rien laisser passer. Chaque forme sous laquelle le numéro a pu être inscrit.
+            foreach (array_unique([...NormaliseurTelephone::formesInternationales($brut), ...NormaliseurTelephone::formesInternationales($e164)]) as $forme) {
+                $anciennes[hash('sha256', $forme)][] = $id;
+                $registre[OppositionParCanal::empreinteTelephone($forme)][] = $id;
+            }
+            $irreguliers[$e164][] = $id;
+            $irreguliers[(string) NormaliseurTelephone::equivalente($e164)][] = $id;
         }
         $registre += $anciennes;
         $enClair = "regexp_replace(phone, '[^0-9]', '', 'g')";
@@ -225,6 +233,7 @@ final class OppositionsEntreprise
             + self::ids($chiffres, DB::table('opt_out')->whereNotNull('phone')
                 ->whereRaw($enClair . ' IN (' . implode(', ', array_fill(0, count($cles), '?')) . ')', $cles)
                 ->selectRaw($enClair . ' AS chiffres')->pluck('chiffres')->all())
+            + self::ids($irreguliers, OppositionParCanal::numerosIrreguliers())
             + self::ids($registre, DB::table('envoi_oppositions_registre')->where('workspace_id', $workspaceId)
                 ->where('portee', 'telephone')->whereIn('empreinte', array_keys($registre))->pluck('empreinte')->all())
             + $this->chezLesCommerciaux($workspaceId, 'telephone', $anciennes);

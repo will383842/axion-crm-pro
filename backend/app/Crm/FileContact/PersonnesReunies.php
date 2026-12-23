@@ -5,6 +5,7 @@ namespace App\Crm\FileContact;
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Rgpd\MiseAEcart;
 use App\Crm\Telephone\NormaliseurTelephone;
+use App\Crm\Telephone\NumerosDuChamp;
 use App\Support\LinkedinSlug;
 use App\Support\ListeSuppression;
 use Illuminate\Database\Query\Builder;
@@ -32,17 +33,10 @@ final class PersonnesReunies
     /** Le profil d'un lien, comme {@see LinkedinSlug} (les liens accentués ou codés sont « irréguliers »). */
     private const PROFIL = "lower(COALESCE(substring(linkedin_url from '(?i)/in/([^/?#]+)'), btrim(linkedin_url)))";
 
-    /** Numéro qu'une comparaison de chiffres ne retrouve pas : texte, plusieurs numéros, poste, longueur anormale. */
-    private const NUMERO_IRREGULIER = "(phone ~ '[^0-9+ ().-]' OR regexp_replace(phone, '[^0-9]', '', 'g') ~ '^(.{16,}|0[1-9](.{0,7}|.{9,})|(00)?33(.{0,8}|.{11,}))$')";
-
     /** Adresse que l'index ne retrouve pas : plusieurs valeurs, alias, espace, accent, texte. */
     private const ADRESSE_IRREGULIERE = "email::text ~ '[^!-~]|[+;,|/<>:\"()]|[.]$'";
 
     private const LIEN_IRREGULIER = "~ '[^!-~]|%'";
-
-    /** Un numéro français ou d'outre-mer, où qu'il soit dans le texte ; à défaut un numéro étranger, jusqu'au suivant. */
-    private const NUMERO = '~(?:(?:\+|00)(?:33|262|590|594|596|508)[\s.()-]*(?:\(?0\)?)?|33|0)[\s.()-]*[1-9](?:[\s.()-]*\d){8}'
-        . '|(?:\+|00)[1-9](?:[\s.()-]*\d){7,14}?(?=[\s.()-]*(?:\+|00|$)|[\s.()-]+0[1-9])~u';
 
     /** @var array<string, string> clé => clé parente */
     private array $parents = [];
@@ -152,8 +146,9 @@ final class PersonnesReunies
     private function requetes(string $table, string $genre, array $valeurs): array
     {
         $requete = $this->requete($table);
-        $chiffres = fn (): string => self::liste(array_merge(...array_map(self::chiffres(...), $valeurs)));
+        $chiffres = fn (): string => self::liste(array_merge(...array_map(NumerosDuChamp::chiffres(...), $valeurs)));
         $empreintes = fn (): array => array_map(ListeSuppression::empreinte(...), $valeurs);
+        $formes = fn (): array => array_merge(...array_map(NormaliseurTelephone::formesInternationales(...), $valeurs));
         if ($table === 'contacts') {
             return match ($genre) {
                 'c' => [$requete->whereIn('id', array_map('intval', $valeurs))],
@@ -183,8 +178,8 @@ final class PersonnesReunies
             'h' => [$requete->whereIn('email_empreinte', $valeurs)],
             'k' => [$requete->where(static fn (Builder $q) => $q->whereIn('id', $valeurs)->orWhereIn('fusionnee_dans', $valeurs))],
             'l' => [$requete->whereRaw("url ~* 'linkedin[.]com/in/'")->whereRaw("lower(substring(url from '(?i)/in/([^/?#]+)')) IN (" . self::places($valeurs) . ')', $valeurs)],
-            't' => [$requete->where(fn (Builder $q) => $q->whereIn('telephone', $valeurs)->orWhereIn('id', DB::table('commerciaux_collectes_historique')
-                ->where('workspace_id', $this->workspaceId)->where('champ', 'telephone')->whereIn('valeur', $valeurs)->select('commercial_id')))],
+            't' => [$requete->where(fn (Builder $q) => $q->whereIn('telephone', $formes())->orWhereIn('id', DB::table('commerciaux_collectes_historique')
+                ->where('workspace_id', $this->workspaceId)->where('champ', 'telephone')->whereIn('valeur', $formes())->select('commercial_id')))],
             default => [],
         };
     }
@@ -213,11 +208,15 @@ final class PersonnesReunies
     {
         $index = [];
         foreach ([
-            'contacts' => '(' . self::NUMERO_IRREGULIER . ' OR ' . self::ADRESSE_IRREGULIERE . ' OR linkedin_url ' . self::LIEN_IRREGULIER . ')',
-            'personnes' => '(' . self::NUMERO_IRREGULIER . ' OR ' . self::ADRESSE_IRREGULIERE . ')',
-            'commerciaux_collectes' => "(url ~* 'linkedin[.]com/in/' AND url " . self::LIEN_IRREGULIER . ')',
+            'contacts' => '(' . NormaliseurTelephone::irregulierSql('phone') . ' OR ' . self::ADRESSE_IRREGULIERE . ' OR linkedin_url ' . self::LIEN_IRREGULIER . ')',
+            'personnes' => '(' . NormaliseurTelephone::irregulierSql('phone') . ' OR ' . self::ADRESSE_IRREGULIERE . ')',
+            'commerciaux_collectes' => "(url ~* 'linkedin[.]com/in/' AND url " . self::LIEN_IRREGULIER . ')'
+                // Numéro gardé par une lecture ancienne, trop long ou double.
+                . ' OR ' . NormaliseurTelephone::irregulierSql('telephone')
+                . " OR EXISTS (SELECT 1 FROM commerciaux_collectes_historique h WHERE h.workspace_id = commerciaux_collectes.workspace_id AND h.commercial_id = commerciaux_collectes.id AND h.champ = 'telephone' AND "
+                . NormaliseurTelephone::irregulierSql('h.valeur') . ')',
         ] as $table => $condition) {
-            foreach ($this->requete($table)->whereRaw($condition)->get() as $ligne) {
+            foreach ($this->requete($table)->whereRaw("({$condition})")->get() as $ligne) {
                 foreach (array_keys(self::cles($ligne)) as $cle) {
                     $index[$cle][] = [$table, $ligne];
                 }
@@ -286,6 +285,10 @@ final class PersonnesReunies
         $cles = [];
         foreach (array_merge([], ...array_map(self::numeros(...), $telephones)) as $e164) {
             $cles["t:{$e164}"] = $e164;
+            $autre = NormaliseurTelephone::equivalente($e164);
+            if ($autre !== null) {
+                $cles["t:{$autre}"] = $autre;
+            }
         }
         foreach (array_merge([], ...array_map(self::decouperAdresses(...), $adresses)) as $adresse) {
             foreach (FormesAdresse::variantes($adresse) as $forme) {
@@ -304,28 +307,13 @@ final class PersonnesReunies
     }
 
     /**
-     * Tous les numéros d'un champ. Le champ entier d'abord ; s'il est illisible, chaque numéro plausible, quel que soit ce qui les sépare.
+     * Tous les numéros d'un champ, quel que soit ce qui les sépare.
      *
      * @return list<string> E.164
      */
     public static function numeros(string $brut): array
     {
-        $entier = NormaliseurTelephone::internationale($brut);
-        if ($entier !== null) {
-            return [$entier];
-        }
-        $trouves = [];
-        foreach ((array) preg_split('/[^\d+\s.\-()\x{00A0}]+/u', $brut) as $morceau) {
-            $lu = NormaliseurTelephone::internationale((string) $morceau);
-            if ($lu === null) {
-                preg_match_all(self::NUMERO, (string) $morceau, $m);
-                // « 33… » sans le « + » : lisible seulement avec lui.
-                $trouves = array_merge($trouves, array_map(static fn (string $n): ?string => NormaliseurTelephone::internationale(str_starts_with($n, '33') ? "+{$n}" : $n), $m[0]));
-            }
-            $trouves[] = $lu;
-        }
-
-        return array_values(array_unique(array_filter($trouves)));
+        return NumerosDuChamp::lire($brut);
     }
 
     /**
@@ -335,7 +323,7 @@ final class PersonnesReunies
      */
     public static function ecritures(string $e164): array
     {
-        return array_map(static fn (string $c): string => str_starts_with($c, '0') ? $c : "+{$c}", self::chiffres($e164));
+        return array_map(static fn (string $c): string => str_starts_with($c, '0') ? $c : "+{$c}", NumerosDuChamp::chiffres($e164));
     }
 
     /** @return list<string> */
@@ -357,22 +345,6 @@ final class PersonnesReunies
     private static function liste(array $chiffres): string
     {
         return '{' . implode(',', $chiffres) . '}';
-    }
-
-    /** @return list<string> les chiffres d'un numéro E.164 sous toutes ses écritures */
-    private static function chiffres(string $e164): array
-    {
-        $national = NormaliseurTelephone::normaliser($e164);
-        if ($national === null) {
-            return [substr($e164, 1), '00' . substr($e164, 1)];
-        }
-        $abonne = substr($national, 1);
-        $formes = [$national];
-        foreach (array_unique(['33', substr($e164, 1, -9)]) as $indicatif) {
-            array_push($formes, $indicatif . $abonne, "00{$indicatif}{$abonne}", "{$indicatif}0{$abonne}", "00{$indicatif}0{$abonne}");
-        }
-
-        return $formes;
     }
 
     private function noter(string $cle, string $valeur): void

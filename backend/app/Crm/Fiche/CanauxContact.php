@@ -83,10 +83,12 @@ final class CanauxContact
                 if ($cible === 'email') {
                     $cree = $this->registre->inscrire($ws, 'adresse', $v, self::MOTIF, $auteur)['creee'] || $cree;
                 } else {
-                    $avant = DB::table('envoi_oppositions_registre')->where('workspace_id', $ws)->where('portee', 'telephone')
-                        ->where('empreinte', OppositionParCanal::empreinteTelephone(OppositionParCanal::normaliserTelephone($v)))->exists();
-                    $this->parCanal->inscrireTelephone($ws, $v, self::MOTIF, $auteur);
-                    $cree = ! $avant || $cree;
+                    foreach (OppositionParCanal::numerosAInscrire($v) as $n) { // un champ peut porter deux numéros : tous sont opposés
+                        $avant = DB::table('envoi_oppositions_registre')->where('workspace_id', $ws)->where('portee', 'telephone')
+                            ->where('empreinte', OppositionParCanal::empreinteTelephone($n))->exists();
+                        $this->parCanal->inscrireTelephone($ws, $n, self::MOTIF, $auteur);
+                        $cree = ! $avant || $cree;
+                    }
                 }
             }
 

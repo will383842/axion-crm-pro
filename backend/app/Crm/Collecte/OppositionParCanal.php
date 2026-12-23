@@ -4,6 +4,7 @@ namespace App\Crm\Collecte;
 
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Telephone\NormaliseurTelephone;
+use App\Crm\Telephone\NumerosDuChamp;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Support\EligibiliteCampagne;
 use App\Support\ListeSuppression;
@@ -53,17 +54,43 @@ final class OppositionParCanal
      */
     public function inscrireTelephone(string $workspaceId, string $numero, string $motif, string $auteur): void
     {
-        $n = self::normaliserTelephone($numero);
-        DB::table('envoi_oppositions_registre')->insertOrIgnore([
-            'workspace_id' => $workspaceId,
-            'portee' => 'telephone',
-            'empreinte' => self::empreinteTelephone($n),
-            'valeur' => null,
-            'valeur_chiffree' => Crypt::encryptString($n),
-            'motif' => trim($motif),
-            'source' => 'manuel',
-            'auteur' => $auteur,
-        ]);
+        foreach (self::numerosAInscrire($numero) as $n) {
+            DB::table('envoi_oppositions_registre')->insertOrIgnore([
+                'workspace_id' => $workspaceId,
+                'portee' => 'telephone',
+                'empreinte' => self::empreinteTelephone($n),
+                'valeur' => null,
+                'valeur_chiffree' => Crypt::encryptString($n),
+                'motif' => trim($motif),
+                'source' => 'manuel',
+                'auteur' => $auteur,
+            ]);
+        }
+    }
+
+    /**
+     * Les numéros d'une saisie, à opposer tous : « 01 99 00 00 71 / 72 » en porte deux. Aucun lisible : exception au message français.
+     *
+     * @return non-empty-list<string> E.164
+     */
+    public static function numerosAInscrire(string $numero): array
+    {
+        $lus = NumerosDuChamp::lire($numero);
+
+        return $lus === [] ? [self::normaliserTelephone($numero)] : $lus;
+    }
+
+    /**
+     * Les numéros de `opt_out` qu'une comparaison de chiffres ne retrouve pas (« 01 99 00 00 70 / 71 », poste, texte), extraits un à un.
+     *
+     * @return list<string> E.164
+     */
+    public static function numerosIrreguliers(?string $portee = null): array
+    {
+        $champs = DB::table('opt_out')->whereNotNull('phone')->when($portee !== null, static fn ($q) => $q->where('scope', $portee))
+            ->whereRaw(NormaliseurTelephone::irregulierSql('phone'))->distinct()->pluck('phone')->all();
+
+        return array_values(array_unique(array_merge([], ...array_map(static fn (mixed $c): array => NumerosDuChamp::lire((string) $c), $champs))));
     }
 
     /**
@@ -113,15 +140,23 @@ final class OppositionParCanal
     /** Numéro opposé : registre durable des fiches, registre manuel (HMAC, ou ancien sha256), opt_out global (écritures et empreinte). */
     private function telephoneOppose(string $workspaceId, string $e164, string $brut): bool
     {
-        if ((bool) DB::selectOne('SELECT commerciaux_collectes_opposee(?::uuid, ?, NULL, NULL) AS o', [$workspaceId, $e164])->o) {
+        // Chaque forme sous laquelle ce numéro a pu être inscrit, lecture ancienne comprise.
+        $formes = array_values(array_unique([...NormaliseurTelephone::formesInternationales($e164), ...NormaliseurTelephone::formesInternationales($brut)]));
+        if (self::auRegistreDesFiches($workspaceId, $formes)) {
             return true; // registre V2-01 : un numéro déjà opposé reste fermé, même fiche effacée depuis
         }
-        $empreintes = [self::empreinteTelephone($e164), hash('sha256', $e164)]; // sha256 : lecture seulement, ancien format, ne rien laisser passer
+        $empreintes = [];
+        foreach ($formes as $forme) {
+            array_push($empreintes, self::empreinteTelephone($forme), hash('sha256', $forme)); // sha256 : lecture seulement, ancien format, ne rien laisser passer
+        }
         if (DB::table('envoi_oppositions_registre')->where('workspace_id', $workspaceId)->where('portee', 'telephone')->whereIn('empreinte', $empreintes)->exists()) {
             return true;
         }
+        if (array_intersect([$e164, NormaliseurTelephone::equivalente($e164)], self::numerosIrreguliers('business')) !== []) {
+            return true;
+        }
         $hashs = array_values(array_unique(array_merge(NormaliseurTelephone::empreintesARechercher($brut), NormaliseurTelephone::empreintesARechercher($e164))));
-        $variantes = array_values(array_unique(array_merge(ListeSuppression::variantesTelephone($brut), ListeSuppression::variantesTelephone($e164))));
+        $variantes = array_values(array_unique(array_merge(ListeSuppression::variantesTelephone($brut), NumerosDuChamp::chiffres($e164))));
         $q = DB::table('opt_out')->where('scope', 'business')->where(function ($w) use ($hashs, $variantes): void {
             $w->whereIn('phone_hash', $hashs);
             if ($variantes !== []) {
@@ -130,6 +165,19 @@ final class OppositionParCanal
         });
 
         return $q->exists();
+    }
+
+    /**
+     * L'une de ces formes est-elle au registre durable des fiches (opposées ou effacées) ?
+     *
+     * @param  list<string>  $formes  E.164
+     */
+    public static function auRegistreDesFiches(string $workspaceId, array $formes): bool
+    {
+        return $formes !== [] && (bool) DB::selectOne(
+            'SELECT bool_or(commerciaux_collectes_opposee(?::uuid, t, NULL, NULL)) AS o FROM unnest(?::text[]) AS t',
+            [$workspaceId, '{' . implode(',', $formes) . '}'],
+        )->o;
     }
 
     /**

@@ -5,6 +5,7 @@ namespace App\Crm\Collecte;
 use App\Crm\Collecte\Moteur\PresenceSurSite;
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Telephone\NormaliseurTelephone;
+use App\Crm\Telephone\NumerosDuChamp;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Closure;
@@ -94,7 +95,9 @@ final class IngestionCommerciauxCollectes
     /** Registre des oppositions de la base (garde V2-01) : ce téléphone ou cette url a-t-il déjà été opposé ou effacé dans l'espace ? */
     private function registreOppose(string $ws, ?string $tel, ?string $url): bool
     {
-        return (bool) DB::selectOne('SELECT commerciaux_collectes_opposee(?, ?, ?) AS o', [$ws, $tel, $url])->o;
+        return (bool) DB::selectOne('SELECT commerciaux_collectes_opposee(?, ?, ?) AS o', [$ws, $tel, $url])->o
+            // Un numéro inscrit avant V4-15 a pu l'être sous une autre forme (« +2620692… »).
+            || OppositionParCanal::auRegistreDesFiches($ws, NormaliseurTelephone::formesInternationales($tel));
     }
 
     /**
@@ -238,7 +241,7 @@ final class IngestionCommerciauxCollectes
         $base = fn () => DB::table('commerciaux_collectes')->where('workspace_id', $ws);
         $existant = $base()->where('site_id', $site)->where('url', $url)->first();
         if ($existant === null && $tel !== null) {
-            $existant = $base()->where('telephone', $tel)->first();
+            $existant = $base()->whereIn('telephone', NormaliseurTelephone::formesInternationales($tel))->orderByRaw('(telephone = ?) DESC', [$tel])->first();
         }
         for ($i = 0; $existant !== null && $existant->fusionnee_dans !== null && $i < 50; $i++) {
             $existant = $base()->where('id', $existant->fusionnee_dans)->first();
@@ -278,8 +281,7 @@ final class IngestionCommerciauxCollectes
             $v = array_merge($v, ListeSuppression::variantesTelephone($national), [$national, '33' . $reste, '0033' . $reste]);
             $international = NormaliseurTelephone::internationale($brut);
             if ($international !== null) {
-                $chiffres = (string) preg_replace('/\D/', '', $international);
-                $v = array_merge($v, [$chiffres, '00' . $chiffres]);
+                $v = array_merge($v, NumerosDuChamp::chiffres($international)); // « 2620692… » compris
             }
         }
 

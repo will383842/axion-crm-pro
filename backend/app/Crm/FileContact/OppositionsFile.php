@@ -101,14 +101,16 @@ final class OppositionsFile
         foreach (array_chunk($ids, 1000) as $lot) {
             // Corbeille comprise : une opposition survit à la corbeille.
             $societes = DB::table('companies')->where('workspace_id', $this->workspaceId)->whereIn('id', $lot)
-                ->get(['id', 'siren', 'email_generic', 'phone', 'website', 'linkedin_url', DB::raw("signals -> 'contact_channels' AS canaux")]);
+                ->get(['id', 'siren', 'email_generic', 'phone', 'website', 'linkedin_url', DB::raw("signals -> 'contact_channels' AS canaux"), DB::raw("signals -> 'phones' AS numeros")]);
             foreach ($societes as $s) {
                 $sujet = "s:{$s->id}";
                 $sirens[$sujet] = ['email' => null, 'siren' => (string) $s->siren];
                 $canaux = is_string($s->canaux) ? json_decode($s->canaux, true) : null;
                 $lu = static fn (string $cle): array => is_array($canaux) && is_array($canaux[$cle] ?? null) ? $canaux[$cle] : [];
                 $textes = static fn (array $valeurs): array => array_values(array_map('strval', array_filter($valeurs, is_scalar(...))));
-                $tels = [(string) $s->phone, ...$textes($lu('phones'))];
+                // Aucun collecteur n'écrit `signals.phones` aujourd'hui : s'il existe, il compte comme les autres numéros.
+                $directs = is_string($s->numeros) ? json_decode($s->numeros, true) : null;
+                $tels = [(string) $s->phone, ...$textes($lu('phones')), ...$textes(is_array($directs) ? $directs : [$directs])];
                 $adresses = [(string) $s->email_generic, ...$textes($lu('emails')), ...array_map('strval', array_keys($lu('details')))];
                 $liens = [(string) $s->linkedin_url, ...$textes($lu('linkedin'))];
                 $sites = [(string) $s->website, ...$textes($lu('sites'))];

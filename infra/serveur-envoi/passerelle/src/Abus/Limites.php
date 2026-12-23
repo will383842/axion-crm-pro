@@ -6,7 +6,8 @@ namespace Passerelle\Abus;
 
 /**
  * limites.json (ENV-L1B) : fichier LOCAL du serveur d'envoi (root, 0644), que le CRM ne peut pas écrire. Schéma STRICT :
- * absent, illisible, modifiable par d'autres ou invalide = null, et l'injection est refusée (échec fermé).
+ * absent, illisible, modifiable par d'autres, invalide ou appartenant au compte de la passerelle (elle pourrait alors le
+ * réécrire, quels que soient les droits) = null, et l'injection est refusée (échec fermé).
  */
 final class Limites
 {
@@ -15,16 +16,18 @@ final class Limites
     private const PLAFONDS = ['jour', 'heure', 'domaine_jour', 'global_jour'];
 
     /**
+     * @param int|null $compte UID effectif du processus, donné par `public/index.php` ; null = propriétaire non contrôlé (essais)
      * @return array{version:int,domaines_from:list<string>,hotes_liens:list<string>,domaines_interdits:list<string>,
      *     domaines_suspendus:list<string>,plafonds:array{jour:int,heure:int,domaine_jour:int,global_jour:int},debit_minute:int}|null
      */
-    public static function lire(?string $fichier): ?array
+    public static function lire(?string $fichier, ?int $compte = null): ?array
     {
         if ($fichier === null) {
             return null;
         }
         clearstatcache(true, $fichier);
-        if (! is_file($fichier) || ! is_readable($fichier) || (fileperms($fichier) & 0022) !== 0) {
+        if (! is_file($fichier) || ! is_readable($fichier) || (fileperms($fichier) & 0022) !== 0
+            || ($compte !== null && fileowner($fichier) === $compte)) {
             return null;
         }
         $d = json_decode((string) file_get_contents($fichier), true, 4);

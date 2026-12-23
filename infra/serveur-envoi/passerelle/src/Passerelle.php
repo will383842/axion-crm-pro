@@ -55,6 +55,7 @@ final class Passerelle
      * @param \Closure(string,array<string,string>):mixed|null $alerte alerte de dérive (26 § 1.8) ; défaut : error_log
      * @param Sante\Mesureur|null $mesureur mesures de GET /v1/sante ; défaut : `horloge_unix` seulement
      * @param string|null $limites chemin de limites.json (ENV-L1B) ; null ou fichier refusé : aucune injection
+     * @param int|null $compte compte (UID) du processus : un limites.json qui lui appartient est refusé ; null = non contrôlé
      */
     public function __construct(
         private readonly Stockage|\Closure $base,
@@ -66,6 +67,7 @@ final class Passerelle
         private readonly ?Sante\Mesureur $mesureur = null,
         private readonly ?string $limites = null,
         ?Sources $sources = null,
+        private readonly ?int $compte = null,
     ) {
         $this->sources = $sources ?? new Sources(getenv('PASSERELLE_SOURCES') ?: Sources::FICHIER);
         if ($kumo->delaiMaximal() >= Stockage::DELAI_RESERVATION || $kumo->delaiMaximal() > Kumo::DELAI_MAX_SECONDES) {
@@ -226,7 +228,7 @@ final class Passerelle
             $mesures = [];
         }
         $mesures['horloge_unix'] = ($this->horloge)();
-        $limites = Abus\Limites::lire($this->limites);
+        $limites = Abus\Limites::lire($this->limites, $this->compte);
         if ($limites !== null) {
             $mesures['limites_version'] = $limites['version'];
         }
@@ -442,8 +444,12 @@ final class Passerelle
     /** Réservation ET place de compteur rendues : le moteur n'a rien accepté. */
     private function rendre(string $ws, string $id): void
     {
-        $this->stockage()->rendrePlace($ws, $id);
-        $this->stockage()->rendreInjection($ws, $id);
+        try {
+            $this->stockage()->rendrePlace($ws, $id);
+        } finally {
+            // Place non rendue = un envoi de moins aujourd'hui ; réservation non rendue = ce message bloqué pour toujours.
+            $this->stockage()->rendreInjection($ws, $id);
+        }
     }
 
     /**
@@ -452,7 +458,7 @@ final class Passerelle
      */
     private function gardeFou(string $ws, string $id, string $mailFrom, string $message): ?Reponse
     {
-        $limites = Abus\Limites::lire($this->limites);
+        $limites = Abus\Limites::lire($this->limites, $this->compte);
         if ($limites === null) {
             $this->alerteSilencieuse('limites_indisponibles', ['workspace_id' => $ws]);
 

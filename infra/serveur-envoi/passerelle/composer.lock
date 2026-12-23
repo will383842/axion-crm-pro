@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "489ad6f0a35b47eec603430e6edb771c",
+    "content-hash": "7941919663eb2de2ae05f2324e37b67e",
     "packages": [
         {
             "name": "masterminds/html5",
@@ -1850,7 +1850,8 @@
         "php": ">=8.3",
         "ext-dom": "*",
         "ext-iconv": "*",
-        "ext-pdo_sqlite": "*"
+        "ext-pdo_sqlite": "*",
+        "ext-posix": "*"
     },
     "platform-dev": {},
     "plugin-api-version": "2.6.0"

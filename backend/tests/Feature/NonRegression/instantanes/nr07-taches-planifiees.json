@@ -37,7 +37,7 @@
         "en_arriere_plan": false,
         "un_seul_serveur": false,
         "conditions": 0,
-        "sauts": 1
+        "sauts": 2
     },
     {
         "tache": "closure:collecte-sites-passages",

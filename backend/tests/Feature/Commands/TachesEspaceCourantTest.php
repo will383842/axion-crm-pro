@@ -211,6 +211,13 @@ test('campaigns:start-scheduled : une date reçue en UTC part à l\'heure dite, 
     }
 });
 
+test('campaigns:start-scheduled : la planification est éteinte par défaut, seul COLLECTE_PROGRAMMEES_DEMARRAGE l\'ouvre', function () {
+    $tache = collect(app(Schedule::class)->events())->sole(static fn ($e): bool => str_ends_with((string) $e->command, 'campaigns:start-scheduled'));
+    expect($tache->filtersPass(app()))->toBeFalse();
+    config(['collecte.programmees_demarrage' => true]);
+    expect($tache->filtersPass(app()))->toBeTrue();
+});
+
 test('campaigns:start-scheduled : ni une collecte expirée, ni une collecte annulée entre la lecture et l\'écriture ne part', function () {
     $c = fn (array $plus): int => tecLigne('scraping_campaigns', $this->espaces['a'], $plus + ['created_by' => $this->auteur, 'scheduled_at' => now()->subHour()]);
     $expiree = $c(['expires_at' => now()->subMinute()]);

@@ -241,7 +241,9 @@ Schedule::command('anomaly:detect')->everyFifteenMinutes();
 Schedule::command('signals:nightly-scan')->dailyAt('02:00');
 
 // Sprint 19.7 — Campagnes de scraping
-Schedule::command('campaigns:start-scheduled')->everyMinute()->withoutOverlapping(10);
+// FERMÉ par `COLLECTE_PROGRAMMEES_DEMARRAGE` (faux par défaut) : une collecte démarrée appelle des services externes.
+Schedule::command('campaigns:start-scheduled')->everyMinute()->withoutOverlapping(10)
+    ->skip(static fn (): bool => config('collecte.programmees_demarrage') !== true);
 
 // Sprint Pipeline 360° — Refresh quotidien des audiences actives
 Schedule::command('audiences:full-refresh')

@@ -13,6 +13,9 @@ return [
     'classement_llm_enabled' => (bool) env('COLLECTE_CLASSEMENT_LLM_ENABLED', false),
     // V2-15 : planification des passages réels. FERMÉE par défaut ; s'ajoute à `sites_reel_enabled`.
     'sites_planifiee' => (bool) env('COLLECTE_SITES_PLANIFIEE', false),
+    // Démarrage automatique des collectes « Planifiées ». ÉTEINT par défaut : avant de l'allumer, relire l'onglet « Planifiées » de
+    // chaque espace (une date dépassée de moins de 24 h part à la première minute).
+    'programmees_demarrage' => (bool) env('COLLECTE_PROGRAMMEES_DEMARRAGE', false),
     // V3-10 : re-passage hebdomadaire des sites déjà collectés. ÉTEINT par défaut ; s'ajoute à `sites_reel_enabled`.
     'repassage_planifie' => (bool) env('COLLECTE_REPASSAGE_PLANIFIE', false),
     // V3-10 : au-delà de cette part de fiches non revues (et plus de 2), la chute est anormale : personne n'est marqué.

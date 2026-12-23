@@ -4,23 +4,32 @@ namespace App\Http\Controllers\Api\Auth;
 
 use App\Http\Controllers\Api\ApiController;
 use App\Http\Middleware\EnsureTwoFactorPassed;
+use App\Models\User;
+use App\Services\Auth\CodeCourriel\CodesConnexionCourriel;
+use App\Services\Auth\ConfirmationForte;
 use App\Services\Auth\ReenrolementRefuse;
 use App\Services\Auth\TwoFactorService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\ValidationException;
 
 class TwoFactorController extends ApiController
 {
-    public function __construct(private readonly TwoFactorService $service) {}
+    /** Durée laissée pour confirmer un remplacement commencé avec une preuve forte. */
+    private const PREUVE_S = 600;
+
+    public function __construct(private readonly TwoFactorService $service, private readonly ConfirmationForte $confirmation) {}
 
     /**
      * @OA\Post(path="/auth/2fa/setup", tags={"Auth"}, summary="Initie l'enrolment TOTP (QR code + secret)",
      *     security={{"sanctumCookie":{}}},
      *
      *     @OA\Response(response=200, description="QR + secret retournés"),
-     *     @OA\Response(response=401, description="Unauthenticated"))
+     *     @OA\Response(response=401, description="Unauthenticated"),
+     *     @OA\Response(response=403, description="Double authentification déjà active : code exigé dans l'en-tête X-Code-Confirmation"),
+     *     @OA\Response(response=429, description="Trop de codes essayés"))
      */
     public function setup(Request $request): JsonResponse
     {
@@ -29,8 +38,23 @@ class TwoFactorController extends ApiController
             return response()->json(['error' => 'unauthenticated'], 401);
         }
 
+        // ENV-L4B : la confirmation forte s'appuie sur ce réglage. Dès qu'une méthode est active, le changer exige la même preuve.
+        $active = CodesConnexionCourriel::methode($user) !== null;
+        $franchie = EnsureTwoFactorPassed::franchieDansSession($request);
+
         try {
-            return $this->ok($this->service->startEnrolment($user, EnsureTwoFactorPassed::franchieDansSession($request)));
+            if ($active && ! $franchie) {
+                throw new ReenrolementRefuse('La double authentification est déjà active.');
+            }
+            if ($active && ($refus = $this->confirmation->exiger($request, $user, 'compte.double_auth.confirmation')) !== null) {
+                return $refus;
+            }
+            $enrolement = $this->service->startEnrolment($user, $franchie);
+            if ($active) {
+                Cache::put($this->clePreuve($user), true, self::PREUVE_S);
+            }
+
+            return $this->ok($enrolement);
         } catch (ReenrolementRefuse $e) {
             return $this->reenrolementRefuse($e);
         }
@@ -53,7 +77,17 @@ class TwoFactorController extends ApiController
         if (! $user) {
             return response()->json(['error' => 'unauthenticated'], 401);
         }
+        $active = CodesConnexionCourriel::methode($user) !== null;
+        $clePreuve = $this->clePreuve($user);
+        $cleEssais = 'enrolement-2fa|' . $user->id;
         try {
+            if ($active && ! Cache::has($clePreuve)) {
+                throw new ReenrolementRefuse('La double authentification est déjà active.');
+            }
+            if ($active && RateLimiter::tooManyAttempts($cleEssais, ConfirmationForte::ESSAIS_MAX)) {
+                return response()->json(['error' => 'trop_d_essais', 'message' => 'Trop de codes essayés. Réessayez dans quelques minutes.'], 429);
+            }
+            RateLimiter::hit($cleEssais, self::PREUVE_S);
             $recoveryCodes = $this->service->confirmEnrolment(
                 $user,
                 (string) $request->input('code'),
@@ -62,6 +96,8 @@ class TwoFactorController extends ApiController
         } catch (ReenrolementRefuse $e) {
             return $this->reenrolementRefuse($e);
         }
+        Cache::forget($clePreuve);
+        RateLimiter::clear($cleEssais);
 
         return $this->ok(['recovery_codes' => $recoveryCodes]);
     }
@@ -85,12 +121,18 @@ class TwoFactorController extends ApiController
         }
 
         if (! $this->service->verify($user, (string) $request->input('code'))) {
-            throw ValidationException::withMessages(['code' => 'Code invalide.']);
+            throw ValidationException::withMessages(['code' => 'Code incorrect ou déjà utilisé. Attendez le code suivant et réessayez.']);
         }
 
         $request->session()->put('2fa_passed_at', now()->toIso8601String());
 
         return $this->ok(['verified' => true]);
+    }
+
+    /** La preuve est liée au secret posé par ce remplacement : elle ne vaut pour aucun autre. */
+    private function clePreuve(User $user): string
+    {
+        return 'enrolement-2fa-prouve|' . $user->id . '|' . hash('sha256', (string) $user->totp_secret);
     }
 
     private function reenrolementRefuse(ReenrolementRefuse $e): JsonResponse

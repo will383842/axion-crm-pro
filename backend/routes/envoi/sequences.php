@@ -11,5 +11,5 @@ Route::middleware('permission:users.manage')->group(function () {
     Route::post('/envoi/sequences/{id}/pause', [EnvoiSequencesController::class, 'pause'])->whereUuid('id');
 });
 Route::middleware('permission:workspaces.manage')->group(function () {
-    Route::post('/envoi/sequences/{id}/reprise', [EnvoiSequencesController::class, 'reprise'])->whereUuid('id');
+    Route::post('/envoi/sequences/{id}/reprise', [EnvoiSequencesController::class, 'reprise'])->whereUuid('id')->middleware('confirmation-forte:envoi.lancer');
 });

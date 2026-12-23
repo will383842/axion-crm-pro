@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Contracts\InseeClient;
 use App\Crm\Insee\FusionFicheInsee;
+use App\Crm\Scraping\EtapesCollecte;
 use App\Data\Sources\InseeCompanyData;
 use App\Jobs\Concerns\PorteLeDepart;
 use App\Jobs\Concerns\RunsInWorkspace;
@@ -68,6 +69,9 @@ class LaunchZoneScrapingJob implements ShouldQueue
      */
     private const CADENCE_CONTROLE_ARRET = 10;
 
+    /** Zone interrompue par une pause puis reprise : résultats déjà traités, à passer. Propriété DÉCLARÉE, comme `$depart`. */
+    public int $dejaTraitees = 0;
+
     public function __construct(
         public readonly string $workspaceId,
         public readonly string $department,
@@ -131,6 +135,9 @@ class LaunchZoneScrapingJob implements ShouldQueue
                     'source' => $this->source,
                     'motif' => $motif,
                 ]);
+                if ($motif === EtapesCollecte::MOTIF_PAUSE) {
+                    $this->reporter();
+                }
 
                 return;
             }
@@ -175,7 +182,7 @@ class LaunchZoneScrapingJob implements ShouldQueue
                 array_values(array_map(static fn (InseeCompanyData $d): string => $d->siren, $results)),
             );
 
-            foreach ($results as $rang => $data) {
+            foreach (array_slice($results, $this->dejaTraitees) as $rang => $data) {
                 // 🔴 C18-007. Le plafond se verifie a CHAQUE tour : c'est ce qui
                 // fait qu'une campagne plafonnee a N s'arrete a N, et non a la
                 // taille du lot rendu par la source. Mesure du 2026-08-20 : sans
@@ -250,22 +257,25 @@ class LaunchZoneScrapingJob implements ShouldQueue
                     'companies_refreshed' => $companiesRefreshed,
                     'source' => $this->source,
                     'motif_arret' => $motifArret,
+                    'reprendre_a' => $this->dejaTraitees + $companiesCreated,
                 ],
             ]);
 
+            // Interrompue par une pause : la zone n'est pas finie, elle repartira. Son passage ne compte donc pas encore.
+            $finie = $motifArret === EtapesCollecte::MOTIF_PAUSE ? 0 : 1;
             if ($this->campaignId !== null && $companiesCreated > 0) {
                 DB::table('scraping_campaigns')
                     ->where('id', $this->campaignId)
                     ->update([
                         'companies_created' => DB::raw("companies_created + {$companiesCreated}"),
-                        'runs_completed' => DB::raw('runs_completed + 1'),
+                        'runs_completed' => DB::raw("runs_completed + {$finie}"),
                         'updated_at' => now(),
                     ]);
             } elseif ($this->campaignId !== null) {
                 DB::table('scraping_campaigns')
                     ->where('id', $this->campaignId)
                     ->update([
-                        'runs_completed' => DB::raw('runs_completed + 1'),
+                        'runs_completed' => DB::raw("runs_completed + {$finie}"),
                         'updated_at' => now(),
                     ]);
             }
@@ -291,6 +301,38 @@ class LaunchZoneScrapingJob implements ShouldQueue
                     ]);
             }
             throw $e;
+        }
+
+        if ($motifArret === EtapesCollecte::MOTIF_PAUSE) {
+            $this->repartirSiReprise($run);
+        }
+    }
+
+    /** L'heure de cette zone tombe pendant une pause : un relevé la garde, « Reprendre » la remet en file (`EtapesCollecte`). */
+    private function reporter(): void
+    {
+        $this->repartirSiReprise(ScraperRun::create([
+            'workspace_id' => $this->workspaceId,
+            'campaign_id' => $this->campaignId,
+            'source' => $this->source,
+            'status' => 'cancelled',
+            'started_at' => now(),
+            'finished_at' => now(),
+            'error' => 'Collecte en pause : cette zone repartira à la reprise.',
+            'request_payload' => [
+                'type' => 'campaign', 'campaign_id' => $this->campaignId, 'department' => $this->department,
+                'naf' => $this->naf, 'limit' => $this->limit, 'source' => $this->source,
+            ],
+            'response_payload' => ['motif_arret' => EtapesCollecte::MOTIF_PAUSE, 'reprendre_a' => $this->dejaTraitees],
+        ]));
+    }
+
+    /** « Reprendre » a pu passer entre la lecture de la pause et l'écriture du relevé : personne d'autre ne le verrait. */
+    private function repartirSiReprise(ScraperRun $releve): void
+    {
+        $campagne = ScrapingCampaign::find($this->campaignId);
+        if ($campagne !== null && $campagne->status === 'running' && $campagne->estDuDepart($this->depart)) {
+            EtapesCollecte::reprendre($campagne, $releve, 0);
         }
     }
 
@@ -353,11 +395,12 @@ class LaunchZoneScrapingJob implements ShouldQueue
         if ($campagne->deleted_at !== null) {
             return 'campagne_supprimee';
         }
+        // Avant le statut : la zone d'un ancien départ ne se reporte pas, même si la collecte relancée est en pause.
+        if (! (new ScrapingCampaign)->setRawAttributes(['started_at' => $campagne->started_at])->estDuDepart($this->depart)) {
+            return 'campagne_relancee';
+        }
         if ($campagne->status !== 'running') {
             return 'campagne_' . $campagne->status;
-        }
-        if ($this->depart !== null && (new ScrapingCampaign)->fromDateTime($campagne->started_at) !== $this->depart) {
-            return 'campagne_relancee';
         }
 
         $plafond = (int) $campagne->max_companies;

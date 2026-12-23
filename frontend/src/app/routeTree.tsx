@@ -1,6 +1,7 @@
 import { createRootRoute, createRoute, Outlet, redirect } from '@tanstack/react-router';
 import { RootLayout } from './RootLayout';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
+import { adresseANettoyer } from '@/lib/arrivee-console';
 import { LoginPage } from '@/features/auth/LoginPage';
 import { TwoFactorPage } from '@/features/auth/TwoFactorPage';
 import { MagicLinkPage } from '@/features/auth/MagicLinkPage';
@@ -474,7 +475,18 @@ const envoiRoute = createRoute({
 const gardeEnvoi = exigerProduit('envoi');
 const envoiCampagnesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/campagnes', beforeLoad: gardeEnvoi, component: CampagnesPage });
 const envoiCalendrierRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/campagnes/calendrier', beforeLoad: gardeEnvoi, component: CalendrierEnvoisPage });
-const envoiNouvelleCampagneRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/campagnes/nouvelle', beforeLoad: gardeEnvoi, component: NouvelleCampagnePage });
+const envoiNouvelleCampagneRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: '/envoi/campagnes/nouvelle',
+  // V2-36f — arrivée depuis la console du site : tout paramètre inconnu ou personnel quitte l'adresse AVANT l'affichage.
+  beforeLoad: async (options) => {
+    const propre = adresseANettoyer(options.search);
+    // eslint-disable-next-line @typescript-eslint/only-throw-error
+    if (propre !== null) throw redirect({ to: '/envoi/campagnes/nouvelle', search: propre as never, replace: true });
+    await gardeEnvoi(options);
+  },
+  component: NouvelleCampagnePage,
+});
 const envoiMessagesRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/campagnes/messages', beforeLoad: gardeEnvoi, component: MessagesTypesPage });
 const envoiMessageRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/campagnes/messages/$messageId', beforeLoad: gardeEnvoi, component: MessageEditeurPage });
 const envoiResultatsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/envoi/campagnes/resultats', beforeLoad: gardeEnvoi, component: ResultatsPage });

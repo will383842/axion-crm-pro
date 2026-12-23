@@ -32,6 +32,7 @@ use App\Http\Controllers\Api\Crm\ContactsHubController;
 use App\Http\Controllers\Api\Crm\FicheCanauxController;
 use App\Http\Controllers\Api\Crm\FicheChronologieController;
 use App\Http\Controllers\Api\Crm\FicheTexteController;
+use App\Http\Controllers\Api\Crm\HistoriqueApporteursController;
 use App\Http\Controllers\Api\Crm\JournalController;
 use App\Http\Controllers\Api\Crm\OriginesController;
 use App\Http\Controllers\Api\Crm\PersonnesController;
@@ -290,6 +291,10 @@ Route::prefix('v1')->group(function () {
             ->whereNumber('event')
             ->middleware('permission:companies.update');
         Route::get('/companies/{company}/evenements', [EvenementsController::class, 'pourEntreprise'])->middleware('permission:companies.view');
+
+        // V4-13 — historique des apporteurs d'une entreprise : rôle owner SEULEMENT (contrôleur, 403 sinon).
+        Route::get('/companies/{company}/historique-apporteurs', [HistoriqueApporteursController::class, 'index'])
+            ->whereNumber('company')->middleware('permission:companies.view');
 
         // Lot A4 — tâches propres au CRM sur une entreprise (restent dans le CRM).
         Route::get('/companies/{company}/taches', [CompanyTachesController::class, 'index'])

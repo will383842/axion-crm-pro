@@ -43,6 +43,7 @@
     "GET /api/v1/companies/stats | api,auth,first-login,permission,workspace",
     "GET /api/v1/companies/{company} | api,auth,first-login,permission,workspace",
     "GET /api/v1/companies/{company}/evenements | api,auth,first-login,permission,workspace",
+    "GET /api/v1/companies/{company}/historique-apporteurs | api,auth,first-login,permission,workspace",
     "GET /api/v1/companies/{company}/taches | api,auth,first-login,permission,workspace",
     "GET /api/v1/compte/appareils | api,auth,first-login,throttle,workspace",
     "GET /api/v1/compte/codes-secours | api,auth,first-login,throttle,workspace",

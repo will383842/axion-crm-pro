@@ -25,6 +25,7 @@ import { ContactsCard, type ContactItem } from './components/ContactsCard';
 import { RecuDeLaConsoleCard, type ContactAvecRole, type RecuConsole } from './components/RecuDeLaConsoleCard';
 import { QualityScoreCard } from './components/QualityScoreCard';
 import { EnrichmentTimeline, deriveTimelineFromSignals } from './components/EnrichmentTimeline';
+import { ApporteursEchangesCard } from './components/ApporteursEchangesCard';
 import { EvenementsCard } from './components/EvenementsCard';
 import { TachesCrmCard } from './components/TachesCrmCard';
 import { EtiquettesCard, type EtiquetteFiche } from './components/EtiquettesCard';
@@ -336,6 +337,9 @@ export function CompanyDetailPage() {
           </Card>
 
           <EnrichmentTimeline steps={timeline} />
+
+          {/* V4-13 — propriétaire seul : la carte ne rend rien pour un autre rôle. */}
+          <ApporteursEchangesCard companyId={c.id} />
 
           {/* DM1-ENT — ces cartes ne s'affichent que si le serveur fournit le
               champ : le vrai `GET /companies/{id}` ne les sert pas encore, et une

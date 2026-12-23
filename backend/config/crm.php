@@ -163,6 +163,9 @@ return [
         // `dossier_client_synchro` sont refusés en 503 et restent en attente
         // côté site. À ouvrir APRÈS `migrate` (colonnes `console_*`).
         'dossier_enabled' => env('CRM_INGEST_DOSSIER_ENABLED', false),
+        // V4-13 — événements du réseau d'apporteurs (`reseau_attribution_historique`, schéma 4). Fermé (défaut) :
+        // 503, la ligne reste en attente côté site. À ouvrir APRÈS `migrate` (`reseau_apporteur_historique`).
+        'reseau_enabled' => env('CRM_INGEST_RESEAU_ENABLED', false),
         // Le CRM passe la fiche à l'étape « client » quand la console dit que
         // la facture est établie (`facture_emise = true`). Décision recommandée
         // à Will (25/10/2026), fermée par défaut : tant qu'elle l'est, la

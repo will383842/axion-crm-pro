@@ -522,6 +522,11 @@ class CrmEntreprisesEmailSiteVerifie extends Command
      */
     private function decider(stdClass $f, string $choisie, array &$delta, bool $dryRun): void
     {
+        if (ValeurOpposee::organisation($this->workspaceId, $f->siren)) {
+            $this->compter($delta, 'rejet_opposition'); // opposée depuis la lecture
+
+            return;
+        }
         $page = (string) $f->adresses[$choisie]['url'];
         $actuelle = trim((string) ($f->email_generic ?? ''));
 

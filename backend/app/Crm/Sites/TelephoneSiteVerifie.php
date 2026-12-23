@@ -76,6 +76,9 @@ final class TelephoneSiteVerifie
     /** Sur les mentions légales, l'adresse d'un tiers peut être longue. */
     private const AVANT_MENTIONS = 800;
 
+    /** Même séparateur entre les paires (`\1`) ; le premier groupe peut être de quatre chiffres (« 0692 00 00 01 »). */
+    private const NUMERO = '/(?<!\d)(?:(?:\+|00) ?(?:33|262|590|594|596|508) ?(?:\( ?0 ?\))? ?0?|0)[1-9] ?[.\-]? ?\d{2}( ?[.\-]? ?)\d{2}(?:\1\d{2}){2}(?!\d)/';
+
     /** Marques d'hébergement et de constructeurs de sites (texte sans accent, en minuscules). */
     private const MARQUES = '\b(?:ovh(?:cloud)?|ionos|1&1|1and1|gandi|o2switch|hostinger|infomaniak|planethoster|lws|ligne web services|online sas|scaleway'
         . '|amazon web services|aws|wix(?:\.com)?|squarespace|automattic|wordpress\.com|shopify|webflow|jimdo|cloudflare|netlify|vercel|godaddy|e-monsite'
@@ -88,8 +91,9 @@ final class TelephoneSiteVerifie
 
     private const TIERS = '\b(?:conception|realisation|creation|developpement|design)(?: (?:et|&) \w+)? (?:du|de ce|de) ?(?:sites?\b(?!' . self::SITE_PROPRE . ')|web)'
         . '|\b(?:conception|realisation|creation|design) (?:du|de|de la|de l.|d.une?) ?(?:charte|logo|identite visuelle|page|application)|\b(?:conception|realisation|creation|developpement)\b[^\n]{0,80}\b(?:agence|studio)\b(?! d)'
-        . '|\bsite (?:(?:web|internet|vitrine|a ete|est) ){0,3}(?:realise|cree|concu|developpe)(?: (?:et|&) \w+)? par|(?<![a-z\'])(?<![a-z\'] )(?:realise|cree|concu|developpe)(?: (?:et|&|avec) \w+)? par\b'
+        . '|\bsite (?:(?:web|internet|vitrine|a ete|est) ){0,3}(?:realise|cree|concu|developpe)\b[^\n]{0,40}? par\b|(?<![a-z\'])(?<![a-z\'] )(?:realise|cree|concu|developpe)(?: (?:et|&|avec) \w+)? par\b'
         . '|(?<!date de )\b(?:conception|realisation|creation|developpement|(?:web)?design|integration)(?: ?(?:et|&|,|\/) ?\w+)? ?:'
+        . '|(?<![a-z\'])(?<![a-z\'] )site(?: (?:web|internet))? par\b|\bpropulse par\b|(?<![a-z\'])(?<![a-z\'] )site ?:(?!\s*(?:https?:|www\.|[a-z0-9-]+\.[a-z]{2}))'
         . '|\bwebmaster|\bwebmestre|\bagence (?:web|digitale|de communication)|\bprestataire (?:technique|web|informatique)|\binfogerance|\bediteur du (?:logiciel|cms|theme|module)'
         . '|\bdelegue(?:e)? a la protection|\bdpo\b|\bdpd\b|\bdata protection officer'
         . '|\bcnil\b|commission nationale de l.informatique|\bmediat(?:eur|rice|ion)s?\b|\bconciliateur|\bdgccrf\b|\bbloctel\b';
@@ -139,9 +143,7 @@ final class TelephoneSiteVerifie
     public static function numeros(string $html, bool $mentions = false): array
     {
         $texte = self::texte($mentions ? $html : self::sansTitresDeMenu($html));
-        // Même séparateur entre les paires (`\1`) ; le premier groupe peut être de quatre chiffres (« 0692 00 00 01 »).
-        $motif = '/(?<!\d)(?:(?:\+|00) ?(?:33|262|590|594|596|508) ?(?:\( ?0 ?\))? ?0?|0)[1-9] ?[.\-]? ?\d{2}( ?[.\-]? ?)\d{2}(?:\1\d{2}){2}(?!\d)/';
-        if (preg_match_all($motif, $texte, $trouves, PREG_OFFSET_CAPTURE) < 1) {
+        if (preg_match_all(self::NUMERO, $texte, $trouves, PREG_OFFSET_CAPTURE) < 1) {
             return [];
         }
         $numeros = [];
@@ -277,7 +279,8 @@ final class TelephoneSiteVerifie
 
     /**
      * Le lien « Création » d'un menu (barre ou liste d'au moins trois liens) mène à une page de l'entreprise : ce n'est pas un titre d'agence.
-     * Seul le texte de ces liens-là est ôté. Une liste où une agence est nommée reste entière.
+     * Seul le texte de ces liens-là est ôté, et seulement si le lien est SEUL dans son élément : « <a>Webdesign</a> : ZZ Pixel » nomme l'agence.
+     * Une liste où une agence est nommée, ou qui porte elle-même un numéro (celui de qui ?), reste entière.
      */
     private static function sansTitresDeMenu(string $html): string
     {
@@ -290,8 +293,13 @@ final class TelephoneSiteVerifie
             if ($profondeur > 0 && $i < count($morceaux) - 1) {
                 continue;
             }
-            if (preg_match('#^<(?:nav|ul|ol)\b#i', $menu) === 1 && preg_match_all('#<a\b#i', $menu) >= 3 && preg_match('/\b(?:agence|studio)\b/i', $menu) !== 1) {
-                $menu = preg_replace_callback('#(<a\b[^>]*>)(.*?)</a\s*>#is', static function (array $m): string {
+            if (preg_match('#^<(?:nav|ul|ol)\b#i', $menu) === 1 && preg_match_all('#<a\b#i', $menu) >= 3 && preg_match('/\b(?:agence|studio)\b/i', $menu) !== 1
+                && preg_match(self::NUMERO, self::texte($menu)) !== 1) {
+                // Dans une liste, l'élément est le `<li>` : un second lien y est un nom. Sans `<li>`, les liens d'une barre se suivent.
+                $suite = preg_match('#<li\b#i', $menu) === 1 ? 'li|ul|ol|nav' : 'li|ul|ol|nav|a';
+                // Sans retour arrière : un lien s'arrête au suivant, une balise au prochain « < » (page hostile).
+                $lien = '#(<a\b[^<>]*+>)([^<]*+(?:<(?!/?a\b)[^<]*+)*+)</a\s*+>(?=(?:\s|&nbsp;|\||<(?!/?(?:li|ul|ol|nav|a)\b)[^<>]*+>)*+(?:</?(?:' . $suite . ')\b|$))#i';
+                $menu = preg_replace_callback($lien, static function (array $m): string {
                     $texte = trim((string) preg_replace('/\s+/', ' ', self::texte($m[2])));
 
                     return preg_match('/^' . self::TITRE . '(?: ?(?:et|&|,|\/) ?' . self::TITRE . ')*$/', $texte) === 1 ? $m[1] . '</a>' : $m[0];
@@ -313,6 +321,8 @@ final class TelephoneSiteVerifie
         $html = (string) preg_replace('#<(script|style|noscript|template)\b[^>]*>.*?</\1\s*>|<!--.*?-->#is', ' ', $html);
         // Un saut de ligne du code n'en est pas un à l'écran : il ferait d'un bout de phrase un titre.
         $html = (string) preg_replace('/[\r\n]+/', ' ', $html);
+        // Deux liens qui se suivent sont deux libellés : « Contact » puis « Webdesign » n'est pas une phrase. Un numéro reste collé à son « Fax ».
+        $html = (string) preg_replace('#</a\s*+>(?=(?:\s|</?(?:span|b|i|em|strong|small)\b[^<>]*+>)*+<a\b[^<>]*+>(?:\s|<(?:span|b|i|em|strong|small)\b[^<>]*+>)*+[a-z\x80-\xff])#i', '</a> | ', $html);
         $html = (string) preg_replace_callback(
             '#<a\b[^>]*?\bhref\s*=\s*["\']?\s*tel:([^"\'<>]{3,40})[^>]*>#i',
             static fn (array $m): string => ' ' . rawurldecode($m[1]) . ' ',

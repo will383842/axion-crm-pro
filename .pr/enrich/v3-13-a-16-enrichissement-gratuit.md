@@ -34,3 +34,9 @@ Interrupteur unique : `CRM_RECHERCHE_SITE_ACTIVE` (faux). Éteint, seul `--dry-r
 - Téléphone : le tableau titre × mot × suite × page est dans `tests/Unit/Crm/TelephoneTitresTiersTest.php`. Un titre d'agence compte seul, avec deux-points ou suivi d'un nom sur la même ligne. « Conception de cuisines » reste un métier. Hors mentions légales, un mot dans un menu n'annonce personne.
 - Oppositions : une organisation opposée par son seul SIREN n'a plus ni téléphone, ni adresse, ni site relevé, proposé ou accepté.
 - Une fiche au site vidé à la main ne prend plus de place de `--limite`.
+
+## Suites de la quatrième relecture
+
+- Téléphone : le mot d'un menu n'est ignoré que si son lien est seul dans son élément. « Webdesign » en lien, suivi d'un nom, désigne l'agence. Un menu qui porte lui-même un numéro est lu en entier : au doute, ce numéro est rejeté. Deux liens qui se suivent sont deux libellés.
+- Téléphone : « Site : ZZ », « Site par », « Site développé sous… par » et « Propulsé par » désignent un tiers. « Site : www… » reste le site de l'entreprise.
+- Oppositions : celle de l'organisation est relue juste avant d'écrire un téléphone ou une adresse dans un champ vide.

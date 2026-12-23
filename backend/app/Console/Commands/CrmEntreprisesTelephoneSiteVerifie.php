@@ -439,6 +439,9 @@ class CrmEntreprisesTelephoneSiteVerifie extends Command
     /** Écrit (champ vide) ou propose (sinon). Rend le compteur à incrémenter. */
     private function decider(stdClass $f, string $numero): string
     {
+        if (ValeurOpposee::organisation($this->workspaceId, $f->siren)) {
+            return 'rejet_opposition'; // opposée depuis la lecture
+        }
         $page = (string) $f->numeros[$numero]['url'];
         if (trim((string) $f->phone) === '' && ! in_array($f->origine_phone, Taxonomy::FIELD_ORIGINS_PROTEGEES, true)
             && ! FichesProtegees::estProtegee((int) $f->id)) {

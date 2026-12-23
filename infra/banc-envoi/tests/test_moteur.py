@@ -98,6 +98,28 @@ class TestMoteur(unittest.TestCase):
             self.assertFalse(scenarios.etiquettes_absentes(email.message_from_string(entete + bon)))
         self.assertFalse(scenarios.etiquettes_absentes(email.message_from_string("X: 1\n\n" + bon)))
 
+    def test_injections_du_banc_admises_par_les_garde_fous(self):
+        """La VRAIE passerelle (sans vendor, comme au banc) accepte la forme des messages et les domaines des scénarios."""
+        import base64, shutil, subprocess, scenarios
+        if shutil.which("php") is None:
+            self.fail("php absent")
+        vus, sauve = [], scenarios.appeler
+        scenarios.appeler = lambda chemin, corps: vus.append(corps) or 202
+        try:
+            scenarios.injecter("a")
+            scenarios.injecter("b", "sans-cle.example.test")
+        finally:
+            scenarios.appeler = sauve
+        src = BANC.parent / "serveur-envoi/passerelle/src"
+        code = f"""require '{src}/Abus/Limites.php'; require '{src}/Abus/ControleAbus.php';
+            $l = Passerelle\\Abus\\Limites::lire('{BANC}/moteur/limites.json'); if ($l === null) {{ exit(3); }}
+            $c = new Passerelle\\Abus\\ControleAbus($l);
+            exit($c->domaineAutorise($argv[1]) && $c->liensAutorises(base64_decode($argv[2])) ? 0 : 1);"""
+        for corps in vus:
+            r = subprocess.run(["php", "-r", code, "--", corps["mail_from"].split("@bounce.")[1], corps["message"]], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("limites: '/banc/limites.json'", (BANC / "moteur/passerelle.php").read_text())
+
     def test_source_du_banc_est_l_ip_du_moteur(self):
         sources = json.loads((BANC / "moteur/sources.json").read_text())
         self.assertEqual(list(sources.values()), [S["kumomta"]["networks"]["banc"]["ipv4_address"]])

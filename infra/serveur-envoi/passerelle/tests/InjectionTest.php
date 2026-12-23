@@ -21,7 +21,7 @@ final class InjectionTest extends PasserelleTestCase
         $e .= $unsub ? "List-Unsubscribe: <https://client.example.test/u/abc>, <mailto:u@client.example.test>\r\n" : '';
         $e .= $post ? "List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n" : '';
 
-        return $e.$ajoutEntetes."\r\n".$corps;
+        return $e.$ajoutEntetes.self::alternative($corps);
     }
 
     /** @param array<string,mixed> $surcharge */
@@ -145,7 +145,7 @@ final class InjectionTest extends PasserelleTestCase
 
     public function test_kumo_inactif_503_reservation_rendue_rejouable(): void
     {
-        $inactif = new Passerelle($this->stockage, new KumoInactif, [self::WS_A => self::CLE_A], fn (): int => $this->maintenant, static fn (int $ms) => null, sources: new \Passerelle\Sources($this->fichierSources));
+        $inactif = new Passerelle($this->stockage, new KumoInactif, [self::WS_A => self::CLE_A], fn (): int => $this->maintenant, static fn (int $ms) => null, limites: $this->fichierLimites, sources: new \Passerelle\Sources($this->fichierSources));
         $rep = $inactif->traiter($this->poster(self::corps()));
         $this->assertSame(503, $rep->statut);
         $this->assertSame('indisponible', $this->json($rep)['erreur']);

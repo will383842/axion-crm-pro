@@ -45,11 +45,13 @@ final class EcrituresInfrastructure
      *
      * @return array{id: int, nom: string, cree: bool, dns: list<array<string, string>>}
      *
+     * @throws DomaineExpediteurRefuse domaine lié à l'expéditeur de l'application
      * @throws InvalidArgumentException nom ou plan invalide
      */
     public function ajouterDomaine(string $ws, string $saisie, string $flux): array
     {
         $nom = NomDomaineEnvoi::normaliser($saisie);
+        DomaineExpediteurRefuse::verifier($nom);
         $plan = $this->plan(new ConfigurationDomaine($nom, self::SELECTEUR, 'mail.' . $nom, self::IP_MODELE), []);
 
         return WorkspaceContext::run($ws, function () use ($ws, $nom, $flux, $plan): array {

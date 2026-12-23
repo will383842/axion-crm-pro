@@ -11,7 +11,7 @@
 | Personnes | Professionnels dont les coordonnées sont publiées |
 | Données | Nom, fonction, téléphone, e-mail, ville, page d'origine, date de collecte |
 | Source | Pages publiques ; la provenance est conservée par fiche |
-| Destinataires | Équipe commerciale habilitée de l'espace concerné |
+| Destinataires | Équipe commerciale habilitée de l'espace concerné ; Anthropic (prestataire du classement par IA), seulement si ce classement est activé (éteint par défaut) et seulement pour les mots décrits plus bas |
 | Durée | 3 ans après le dernier contact (valeur à valider), puis trace minimale de l'opposition |
 | Information des personnes | Notice publique : route `/notice-collecte` |
 | Sécurité | Cloisonnement par espace (RLS), aucune suppression de données |

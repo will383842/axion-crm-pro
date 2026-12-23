@@ -10,9 +10,9 @@ const MODE = { type: 'choix' as const, libelle: 'Mode', defaut: 'dry-run', choix
 
 const FICHES: CollecteGithubFiche[] = [
   {
-    cle: 'prospection-collect', libelle: 'Entreprises d’un département', description: 'Collecte INSEE d’un département.',
-    duree_max_minutes: 180, cout_estime: null, runs: [], erreur: null,
-    parametres: { department: { type: 'departement', libelle: 'Département (ex. 38, 2A, 971)', defaut: null } },
+    cle: 'prospection-find-websites', libelle: 'Sites web des entreprises', description: 'Recherche gratuite des sites web manquants.',
+    duree_max_minutes: 3740, cout_estime: null, runs: [], erreur: null,
+    parametres: { departments: { type: 'departements', libelle: 'Départements séparés par une espace (all = tous)', defaut: 'all' } },
   },
   {
     cle: 'pharmacies-sites', libelle: 'Pharmacies : sites web', description: 'Recherche gratuite des sites web manquants.',

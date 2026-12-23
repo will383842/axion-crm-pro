@@ -58,8 +58,10 @@ function Fiche({ fiche, disponible, relire }: { fiche: CollecteGithubFiche; disp
   const valeur = (nom: string): string => saisie[nom] ?? fiche.parametres[nom]?.defaut ?? '';
   const lancement = useMutation({
     mutationFn: async () => {
-      // Un champ vide n'est pas envoyé : le serveur applique son défaut, ou refuse s'il est obligatoire.
-      const parametres = Object.fromEntries(Object.keys(fiche.parametres).map((n) => [n, valeur(n)] as const).filter(([, v]) => v !== ''));
+      // Un champ VIDÉ est envoyé vide, et le serveur le refuse : jamais remplacé en silence par son défaut (« tout »).
+      const parametres = Object.fromEntries(
+        Object.entries(fiche.parametres).filter(([n, p]) => valeur(n) !== '' || Boolean(p.defaut)).map(([n]) => [n, valeur(n)]),
+      );
       await api.post(`/collecte/github/${fiche.cle}/lancer`, { parametres });
     },
     onSettled: () => {
@@ -94,7 +96,7 @@ function Fiche({ fiche, disponible, relire }: { fiche: CollecteGithubFiche; disp
             Demande envoyée. Le passage apparaît chez GitHub après quelques secondes.
           </p>
         ) : null}
-        <Button size="sm" disabled={bloque} onClick={() => setOuverte(true)}>
+        <Button size="sm" aria-label={`Lancer : ${fiche.libelle}`} disabled={bloque} onClick={() => setOuverte(true)}>
           Lancer
         </Button>
       </div>
@@ -116,7 +118,7 @@ function Fiche({ fiche, disponible, relire }: { fiche: CollecteGithubFiche; disp
       >
         <ul className="text-sm text-slate-600 dark:text-slate-300">
           {Object.entries(fiche.parametres).map(([nom, p]) => (
-            <li key={nom}>
+            <li key={nom} className="break-all">
               {p.libelle} : {valeur(nom) === '' ? '—' : (NOMS[valeur(nom)] ?? valeur(nom))}
             </li>
           ))}

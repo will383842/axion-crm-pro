@@ -3,7 +3,7 @@ info:
   title: Collectes GitHub Actions lancées depuis l'écran Collecte (V4-18)
   version: 1.0.0
   description: >-
-    Propriétaire de l'espace seulement. La branche lancée est toujours `main`. La liste des collectes et de leurs
+    Propriétaire de l'espace de prospection seulement, en session (jeton d'API refusé). La branche lancée est toujours `main`. La liste des collectes et de leurs
     paramètres est fermée (App\Crm\CollecteGithub\Catalogue). Le jeton GitHub n'est jamais renvoyé.
 paths:
   /collecte/github:
@@ -16,7 +16,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Liste' }
         '401': { description: Sans session }
-        '403': { description: Pas propriétaire }
+        '403': { description: Pas propriétaire de l'espace de prospection, ou jeton d'API }
   /collecte/github/{cle}/lancer:
     post:
       summary: Demander un lancement (confirmation forte)
@@ -35,12 +35,13 @@ paths:
                   additionalProperties: { type: string }
       responses:
         '202': { description: Demande acceptée par GitHub }
-        '403': { description: Pas propriétaire, ou confirmation_requise / confirmation_refusee / double_auth_requise }
+        '403': { description: "Pas propriétaire de l'espace de prospection, jeton d'API, ou confirmation_requise / confirmation_refusee / double_auth_requise" }
         '404': { description: collecte_inconnue }
         '409': { description: eteint, jeton_absent ou deja_en_cours }
         '422': { description: parametres_invalides }
         '429': { description: github_limite, ou trop de codes essayés }
         '502': { description: github_jeton_refuse, github_droit_insuffisant, github_introuvable, github_parametres_refuses ou github_indisponible }
+        '503': { description: journal_indisponible (rien n'est parti) }
 components:
   schemas:
     Liste:

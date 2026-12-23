@@ -22,7 +22,6 @@ class Catalogue
     /** @return array<string, Collecte> */
     public static function tout(): array
     {
-        $delai = ['type' => 'entier', 'libelle' => 'Délai entre deux requêtes INSEE (ms)', 'defaut' => '2100', 'min' => 150, 'max' => 60000];
         $mode = ['type' => 'choix', 'libelle' => 'Mode', 'defaut' => 'dry-run', 'choix' => ['dry-run', 'apply']];
         $empreinte = ['type' => 'empreinte', 'libelle' => 'Empreinte SHA-256 de finess.zip (obligatoire en apply)', 'defaut' => ''];
         $limite = ['type' => 'entier', 'libelle' => 'Fiches au plus (0 = toutes)', 'defaut' => '0', 'min' => 0, 'max' => 999999];
@@ -32,14 +31,8 @@ class Catalogue
         ];
 
         return [
-            'prospection-collect' => $c('Entreprises d’un département', 'Collecte INSEE d’un département.', 'prospection-collect', 180, [
-                'department' => ['type' => 'departement', 'libelle' => 'Département (ex. 38, 2A, 971)', 'defaut' => null],
-                'limit' => ['type' => 'entier', 'libelle' => 'Entreprises au plus (0 = tout)', 'defaut' => '0', 'min' => 0, 'max' => 999999],
-                'req_delay' => $delai,
-            ]),
-            // Paris et France entière partagent le même groupe de concurrence GitHub.
-            'prospection-collect-paris' => $c('Entreprises de Paris', 'Collecte INSEE des 20 arrondissements, puis couverture.', 'prospection-collect-region', 1820, ['req_delay' => $delai]),
-            'prospection-collect-region' => $c('Entreprises de la France entière', 'Collecte INSEE de tous les départements (environ 1,5 jour), puis reclassement.', 'prospection-collect-region', 18270, ['req_delay' => $delai]),
+            // Les trois collectes INSEE (département, Paris, France entière) reviendront quand `prospection:collect`
+            // ne réécrira plus une fiche déjà connue, et quand « France entière » ira au bout de son workflow.
             'prospection-find-websites' => $c('Sites web des entreprises', 'Recherche gratuite des sites web manquants.', 'prospection-find-websites', 3740, [
                 'departments' => ['type' => 'departements', 'libelle' => 'Départements séparés par une espace (all = tous)', 'defaut' => 'all'],
                 'limit' => ['type' => 'entier', 'libelle' => 'Limite par département (0 = tout)', 'defaut' => '0', 'min' => 0, 'max' => 999999],
@@ -92,7 +85,12 @@ class Catalogue
             }
         }
         foreach ($collecte['parametres'] as $nom => $p) {
-            $v = $recus[$nom] ?? $p['defaut'];
+            // Absent : le défaut. Vidé (le serveur reçoit alors null) : refusé, sauf si vide est la valeur par défaut.
+            // Sinon une limite ou une liste effacée deviendrait « tout ».
+            $v = array_key_exists($nom, $recus) ? $recus[$nom] : $p['defaut'];
+            if ($v === null && $p['defaut'] === '') {
+                $v = '';
+            }
             if (is_bool($v)) {
                 $v = $v ? 'true' : 'false';
             } elseif (is_int($v)) {
@@ -120,7 +118,9 @@ class Catalogue
 
         return match ($p['type']) {
             'departement' => preg_match("/\\A{$d}\\z/", $v) === 1,
-            'departements' => preg_match("/\\A(?:all|{$d}(?: {$d}){0,100})\\z/", $v) === 1,
+            // Sans doublon : deux passages simultanés sur un même département n'ont pas de sens.
+            'departements' => preg_match("/\\A(?:all|{$d}(?: {$d}){0,100})\\z/", $v) === 1
+                && count(array_unique(explode(' ', $v))) === count(explode(' ', $v)),
             'entier' => preg_match('/\A(?:0|[1-9][0-9]{0,8})\z/', $v) === 1 && (int) $v >= ($p['min'] ?? 0) && (int) $v <= ($p['max'] ?? PHP_INT_MAX),
             'booleen' => $v === 'true' || $v === 'false',
             'choix' => in_array($v, $p['choix'] ?? [], true),

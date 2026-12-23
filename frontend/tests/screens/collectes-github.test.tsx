@@ -13,7 +13,7 @@ vi.mock('@/lib/api', async (importer) => ({ ...(await importer<object>()), api: 
 const { CollectesGithub } = await import('@/features/collecte-github/CollectesGithub');
 
 const fiche = {
-  cle: 'prospection-collect', libelle: 'Collecte de test', description: 'Test.', duree_max_minutes: 180, cout_estime: null, erreur: null, runs: [],
+  cle: 'prospection-find-websites', libelle: 'Collecte de test', description: 'Test.', duree_max_minutes: 180, cout_estime: null, erreur: null, runs: [],
   parametres: { department: { type: 'departement' as const, libelle: 'Département', defaut: null }, limit: { type: 'entier' as const, libelle: 'Limite', defaut: '0' } },
 };
 
@@ -44,22 +44,30 @@ describe('Collectes GitHub', () => {
     etat.reponse = { disponible: false, motif: 'jeton_absent', explication: 'Aucun jeton sur le serveur.', data: [fiche] };
     afficher();
     expect(await screen.findByText('Aucun jeton sur le serveur.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Lancer' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Lancer : Collecte de test' })).toBeDisabled();
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('run en cours : bouton gris', async () => {
     etat.reponse.data = [{ ...fiche, runs: [{ statut: 'in_progress', conclusion: null, cree_le: null, branche: 'main' }] }];
     afficher();
-    expect(await screen.findByRole('button', { name: 'Lancer' })).toBeDisabled();
+    expect(await screen.findByRole('button', { name: 'Lancer : Collecte de test' })).toBeDisabled();
   });
 
-  it('rien ne part avant la confirmation ; les champs vides ne sont pas envoyés', async () => {
+  it('rien ne part avant la confirmation ; un champ obligatoire non saisi n’est pas envoyé', async () => {
     afficher();
-    fireEvent.click(await screen.findByRole('button', { name: 'Lancer' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Lancer : Collecte de test' }));
     expect(post).not.toHaveBeenCalled();
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Confirmer le lancement' }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith('/collecte/github/prospection-collect/lancer', { parametres: { limit: '0' } }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/collecte/github/prospection-find-websites/lancer', { parametres: { limit: '0' } }));
     expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it('un champ vidé est envoyé vide (le serveur le refuse), jamais remplacé par « tout »', async () => {
+    afficher();
+    fireEvent.change(await screen.findByLabelText('Limite'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lancer : Collecte de test' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Confirmer le lancement' }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/collecte/github/prospection-find-websites/lancer', { parametres: { limit: '' } }));
   });
 });

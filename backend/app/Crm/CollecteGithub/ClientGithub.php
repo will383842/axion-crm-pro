@@ -2,10 +2,10 @@
 
 namespace App\Crm\CollecteGithub;
 
-use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
+use Throwable;
 
 /**
  * V4-18 — les DEUX seuls appels à GitHub : lancer un workflow (`workflow_dispatch`) et lire ses derniers runs.
@@ -17,6 +17,14 @@ class ClientGithub
 
     private const BASE = 'https://api.github.com/repos/will383842/axion-crm-pro/actions/workflows/';
 
+    /** Runs relus avant un lancement : assez pour qu'un run actif ne soit pas masqué par des runs annulés depuis. */
+    private const RUNS_LUS = 20;
+
+    /** Lectures courtes : l'écran les enchaîne et abandonne à 30 s. */
+    private const DELAI_LECTURE_S = 4;
+
+    private const DELAI_LANCEMENT_S = 10;
+
     public function jetonPresent(): bool
     {
         return $this->jeton() !== '';
@@ -27,13 +35,13 @@ class ClientGithub
     {
         $this->controler($this->envoyer(fn (PendingRequest $h) => $h->post(self::BASE . $cle . '.yml/dispatches', [
             'ref' => self::BRANCHE, 'inputs' => $entrees,
-        ])));
+        ]), self::DELAI_LANCEMENT_S));
     }
 
     /** @return list<array{statut: string, conclusion: string|null, cree_le: string|null, branche: string|null}> */
     public function derniersRuns(string $cle): array
     {
-        $reponse = $this->envoyer(fn (PendingRequest $h) => $h->get(self::BASE . $cle . '.yml/runs', ['per_page' => 5]));
+        $reponse = $this->envoyer(fn (PendingRequest $h) => $h->get(self::BASE . $cle . '.yml/runs', ['per_page' => self::RUNS_LUS]), self::DELAI_LECTURE_S);
         $this->controler($reponse);
         $runs = $reponse->json('workflow_runs');
         if (! is_array($runs)) {
@@ -52,18 +60,21 @@ class ClientGithub
     private function jeton(): string
     {
         $jeton = config('collecte_github.jeton');
+        $jeton = is_string($jeton) ? trim($jeton) : '';
 
-        return is_string($jeton) ? trim($jeton) : '';
+        // Mal formé = absent : il ne doit jamais atteindre le client HTTP.
+        return preg_match('/\A[A-Za-z0-9_-]{10,255}\z/', $jeton) === 1 ? $jeton : '';
     }
 
     /** @param \Closure(PendingRequest): Response $appel */
-    private function envoyer(\Closure $appel): Response
+    private function envoyer(\Closure $appel, int $delai): Response
     {
         try {
             return $appel(Http::withToken($this->jeton())
                 ->withHeaders(['Accept' => 'application/vnd.github+json', 'X-GitHub-Api-Version' => '2022-11-28', 'User-Agent' => 'axion-crm-pro'])
-                ->connectTimeout(5)->timeout(10)->withoutRedirecting());
-        } catch (ConnectionException) {
+                ->connectTimeout(3)->timeout($delai)->withoutRedirecting());
+        } catch (Throwable) {
+            // Tout échec du client, attendu ou non : code neutre, sans l'exception d'origine (elle peut citer la requête).
             throw new ErreurGithub('github_indisponible');
         }
     }

@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import { Link, useSearch } from '@tanstack/react-router';
 import { Tags } from 'lucide-react';
-import { EmptyState, PageHeader, QueryErrorState, Skeleton } from '@/components/ui';
+import { Button, EmptyState, PageHeader, QueryErrorState, Skeleton } from '@/components/ui';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { Assistant } from '../creation/Assistant';
 import { AUDIENCE_VALIDE, useBrouillon, useCibles } from '../creation/api';
@@ -27,6 +27,7 @@ export function NouvelleCampagnePage() {
   });
   const [idBrouillon, setIdBrouillon] = useState(() => texte(recherche['brouillon']));
 
+  const [auReseau, setAuReseau] = useState(false);
   const cibles = useCibles(entreprise, audience);
   // « Recharger » après une modification faite ailleurs : le brouillon est relu et l'assistant repart de ce qu'il contient.
   const [lecture, setLecture] = useState(0);
@@ -70,7 +71,7 @@ export function NouvelleCampagnePage() {
       </div>
     );
   }
-  if (cibles.data.length === 0) {
+  if (cibles.data.length === 0 && !auReseau && idBrouillon === null) {
     return (
       <div>
         {entete}
@@ -78,7 +79,12 @@ export function NouvelleCampagnePage() {
           icon={<Tags />}
           title="Rien à cibler"
           description="Créez une audience, une liste ou une étiquette dans le CRM pour pouvoir écrire à des personnes."
-          action={<Link to="/audiences" className="inline-flex h-9 items-center rounded-lg bg-produit px-4 text-sm font-medium text-white hover:bg-produit-fonce">Ouvrir les audiences</Link>}
+          action={
+            <div className="flex flex-wrap justify-center gap-2">
+              <Link to="/audiences" className="inline-flex h-9 items-center rounded-lg bg-produit px-4 text-sm font-medium text-white hover:bg-produit-fonce">Ouvrir les audiences</Link>
+              <Button variant="secondary" onClick={() => { setAuReseau(true); }}>Écrire aux apporteurs</Button>
+            </div>
+          }
         />
       </div>
     );
@@ -98,6 +104,7 @@ export function NouvelleCampagnePage() {
         cibles={cibles.data}
         brouillonInitial={brouillon.data ?? null}
         cibleInitiale={cibleInitiale}
+        {...(auReseau ? { publicInitial: 'apporteurs' as const } : {})}
         onRecharger={(id) => { setIdBrouillon(id); setLecture((n) => n + 1); }}
       />
     </div>

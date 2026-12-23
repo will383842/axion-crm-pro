@@ -718,6 +718,7 @@ Route::prefix('v1')->group(function () {
             // V2-36c — segments des apporteurs : nombres seulement, validation journalisée, aucun envoi.
             Route::get('/reseau-segments/criteres', [ReseauSegmentsController::class, 'criteres'])->middleware('permission:companies.view');
             Route::post('/reseau-segments/apercu', [ReseauSegmentsController::class, 'apercu'])->middleware(['permission:companies.update', 'throttle:60,1']);
+            Route::post('/reseau-segments/controle-contenu', [ReseauSegmentsController::class, 'controle'])->middleware(['permission:companies.update', 'throttle:120,1']);
             Route::post('/reseau-segments/validations', [ReseauSegmentsController::class, 'valider'])->middleware(['permission:workspaces.manage', 'throttle:30,1']);
             Route::get('/personnes/counts', [PersonnesController::class, 'counts'])->middleware('delai-sql:120')->middleware('permission:companies.view');
             Route::get('/personnes/export', [PersonnesController::class, 'export'])

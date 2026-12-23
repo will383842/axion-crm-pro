@@ -226,6 +226,7 @@
     "POST /api/v1/crm/propositions/{id}/accepter | api,auth,crm-console,first-login,permission,workspace",
     "POST /api/v1/crm/propositions/{id}/refuser | api,auth,crm-console,first-login,permission,workspace",
     "POST /api/v1/crm/reseau-segments/apercu | api,auth,crm-console,first-login,permission,throttle,workspace",
+    "POST /api/v1/crm/reseau-segments/controle-contenu | api,auth,crm-console,first-login,permission,throttle,workspace",
     "POST /api/v1/crm/reseau-segments/validations | api,auth,crm-console,first-login,permission,throttle,workspace",
     "POST /api/v1/crm/taches | api,auth,crm-console,first-login,permission,workspace",
     "POST /api/v1/doublons/{paire}/fusionner | api,auth,first-login,permission,workspace",

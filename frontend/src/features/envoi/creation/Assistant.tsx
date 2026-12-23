@@ -13,7 +13,7 @@ import { EtapeDepart } from './EtapeDepart';
 import { EtapeControles } from './EtapeControles';
 import { EtapeValidation } from './EtapeValidation';
 import { Recapitulatif } from './Recapitulatif';
-import { MESSAGE_A_CHOISIR, cibleDeContrat, contenuEtape, premierJourOuvre, saisieDepuis, SAISIE_INITIALE, type Saisie } from './saisie';
+import { MESSAGE_A_CHOISIR, appliquer, cibleDeContrat, contenuEtape, estReseau, premierJourOuvre, saisieDepuis, SAISIE_INITIALE, type Saisie } from './saisie';
 import { creerBrouillon, enregistrerEtape, estModifieAilleurs, lireBrouillon, useContexte, useEstimation, useMessagesTypes, type Brouillon, type CibleProposee } from './api';
 import { messageErreur } from '../infrastructure/composants/format';
 import { heureDeParis, jourDeParis } from './outils';
@@ -25,6 +25,7 @@ export function Assistant({
   brouillonInitial,
   cibleInitiale,
   onRecharger,
+  publicInitial,
 }: {
   cibles: readonly CibleProposee[];
   brouillonInitial: Brouillon | null;
@@ -32,6 +33,8 @@ export function Assistant({
   cibleInitiale: CibleProposee | null;
   /** Relit le brouillon sur le serveur et repart de ce qu'il contient. */
   onRecharger: (brouillonId: string) => void;
+  /** Ouvre directement sur ce public (espace sans aucune cible du CRM). */
+  publicInitial?: 'apporteurs';
 }) {
   const navigate = useNavigate();
   const client = useQueryClient();
@@ -40,11 +43,12 @@ export function Assistant({
       ? saisieDepuis(brouillonInitial)
       : cibleInitiale
         ? { ...SAISIE_INITIALE, cible: { type: cibleInitiale.type, reference: cibleInitiale.reference, libelle: cibleInitiale.libelle }, nom: `Campagne ${cibleInitiale.libelle}` }
-        : SAISIE_INITIALE,
+        : { ...SAISIE_INITIALE, public: publicInitial ?? SAISIE_INITIALE.public },
   );
   // Brouillon rouvert (par ex. copie sans ses destinataires) mais sans cible : on le dit.
-  const [rechoisirCible] = useState(() => brouillonInitial !== null && saisieDepuis(brouillonInitial).cible === null);
-  const reprise = brouillonInitial ? Math.min(5, Math.max(1, brouillonInitial.etape_courante)) : 1;
+  const [rechoisirCible] = useState(() => brouillonInitial !== null && saisieDepuis(brouillonInitial).cible === null && !brouillonInitial.contenu.reseau);
+  // Sans cible du CRM, on ne reprend qu'à l'étape 1.
+  const reprise = brouillonInitial?.contenu.cible ? Math.min(5, Math.max(1, brouillonInitial.etape_courante)) : 1;
   const [etape, setEtape] = useState(reprise);
   const [plusLoin, setPlusLoin] = useState(reprise);
   const [bloquants, setBloquants] = useState<number | null>(null);
@@ -73,6 +77,7 @@ export function Assistant({
     return suite;
   }, []);
   const sale = useRef(false);
+  const enVol = useRef(0);
   const minuterie = useRef<number | null>(null);
   const zoneEtape = useRef<HTMLDivElement>(null);
   const premierRendu = useRef(true);
@@ -108,17 +113,19 @@ export function Assistant({
         window.clearTimeout(minuterie.current);
         minuterie.current = null;
       }
-      sale.current = false;
+      enVol.current += 1;
       const b = await enFile(async () => {
         if (arret.current) throw new Error('Modifié ailleurs, rechargez.');
         const id = await assurerBrouillon();
+        sale.current = false;
         const rendu = await enregistrerEtape(id, numero, contenuEtape(numero, saisieRef.current), versionRef.current).catch((e: unknown) => {
           if (estModifieAilleurs(e)) {
             arret.current = true;
             setModifieAilleurs(true);
           }
+          sale.current = true;
           throw e;
-        });
+        }).finally(() => { enVol.current -= 1; });
         versionRef.current = rendu.version ?? versionRef.current + 1;
         return rendu;
       });
@@ -141,7 +148,7 @@ export function Assistant({
   }, [enFile]);
 
   const modifier = useCallback((patch: Partial<Saisie>) => {
-    setSaisie((s) => ({ ...s, ...patch }));
+    setSaisie((s) => appliquer(s, patch));
     sale.current = true;
     setBloquants(null);
   }, []);
@@ -183,24 +190,32 @@ export function Assistant({
     setEtape(n);
     setPlusLoin((p) => Math.max(p, n));
   };
-  const avancer = async (de: number) => {
+  const avancer = async (de: number, vers = de + 1) => {
     try {
-      await sauver(de);
+      // Une saisie faite pendant l'enregistrement repart avant de changer d'étape : rien d'affiché ne reste non enregistré.
+      do await sauver(de); while (sale.current);
     } catch (e) {
       if (arret.current) return; // le bandeau le dit
       throw e;
     }
-    aller(de + 1);
+    aller(vers);
   };
   /** « Continuer » des étapes 1 et 3 : si l'enregistrement échoue, on le dit au lieu de ne rien faire. */
-  const continuer = (de: number) => {
+  const continuer = (de: number, vers = de + 1) => {
     setErreurSuite(null);
-    void avancer(de).catch((e: unknown) => {
+    void avancer(de, vers).catch((e: unknown) => {
       setErreurSuite(messageErreur(e, 'Le brouillon n’a pas pu être enregistré. Vous restez sur cette étape : réessayez dans un instant.'));
     });
   };
 
-  const accessible = bloquants !== null && bloquants === 0 ? 5 : Math.min(4, plusLoin);
+  /** Par la frise : on ne quitte pas l'étape de la cible sans l'avoir enregistrée, sinon une autre cible serait validée. */
+  const ouvrirEtape = (n: number) => {
+    if (etape === 1 && n > 1 && (sale.current || enVol.current > 0)) continuer(1, n);
+    else aller(n);
+  };
+
+  // Au réseau, ou sans cible, tout se joue à l'étape 1 : ni message, ni départ, ni envoi.
+  const accessible = estReseau(saisie) || saisie.cible === null ? 1 : bloquants !== null && bloquants === 0 ? 5 : Math.min(4, plusLoin);
 
   const nomsMessages = useMemo(
     () => saisie.sequence.map((l) => messages.data?.data.find((m) => m.id === l.message_id)?.nom).filter((n): n is string => n !== undefined),
@@ -213,7 +228,7 @@ export function Assistant({
 
   return (
     <div>
-      <Frise courante={etape} accessible={accessible} onAller={aller} />
+      <Frise courante={etape} accessible={accessible} onAller={ouvrirEtape} />
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div ref={zoneEtape} tabIndex={-1} className="min-w-0 outline-none">
           {modifieAilleurs ? (

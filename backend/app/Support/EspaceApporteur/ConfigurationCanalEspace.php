@@ -2,6 +2,7 @@
 
 namespace App\Support\EspaceApporteur;
 
+use App\Support\Partners\ConfigurationCanalInvalide;
 use App\Support\Partners\ConfigurationCanalPartners;
 use RuntimeException;
 
@@ -13,40 +14,62 @@ use RuntimeException;
  */
 final class ConfigurationCanalEspace
 {
-    /** Réglages des autres canaux : un secret qui y figure est refusé ici. */
-    private const SECRETS_DES_AUTRES_CANAUX = [
-        'crm.ingest.hmac_secret', 'crm.collecte.hmac_secret', 'crm.partners.entrant_secrets',
-        'crm.partners.sortant_secrets', 'crm.partners.api3_tokens',
-    ];
+    public const MODE_INCONNU = 'CRM_ESPACE_APPORTEUR_MODE — mode inconnu ; attendu : off, essai ou actif';
+
+    /** Seuls « essai » et « actif », exactement, ouvrent le canal : vide ou mal écrit = fermé. */
+    public static function estOuvert(): bool
+    {
+        return in_array(
+            config('crm.espace_apporteur.mode'),
+            [ConfigurationCanalPartners::MODE_ESSAI, ConfigurationCanalPartners::MODE_ACTIF],
+            true,
+        );
+    }
 
     /**
      * Secret accepté pour ce `kid` dans le mode courant, sinon null.
      *
      * @throws RuntimeException configuration inutilisable (le message ne cite jamais un secret)
      */
-    public static function secretPour(string $mode, ?string $kid): ?string
+    public static function secretPour(?string $kid): ?string
     {
-        if (! in_array($mode, [ConfigurationCanalPartners::MODE_ESSAI, ConfigurationCanalPartners::MODE_ACTIF], true)) {
-            throw new RuntimeException('CRM_ESPACE_APPORTEUR_MODE : mode inconnu ; attendu : off, essai ou actif');
+        if (! self::estOuvert()) {
+            throw new RuntimeException(self::MODE_INCONNU);
         }
-        $cles = ConfigurationCanalPartners::lireListe(
-            'CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS',
-            config('crm.espace_apporteur.entrant_secrets'),
-            true,
-        );
-        foreach (self::SECRETS_DES_AUTRES_CANAUX as $reglage) {
-            $autre = config($reglage);
+
+        try {
+            $cles = ConfigurationCanalPartners::lireListe(
+                'CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS',
+                config('crm.espace_apporteur.entrant_secrets'),
+                true,
+            );
+        } catch (ConfigurationCanalInvalide $e) {
+            // Le message d'origine parle de Partners et d'un refus de démarrer : faux ici.
+            throw new RuntimeException($e->variable . ' — ' . $e->raison);
+        }
+
+        $kidEssai = config('crm.espace_apporteur.kid_essai');
+        $kidEssai = is_string($kidEssai) ? trim($kidEssai) : $kidEssai;
+        if ($kidEssai !== null && $kidEssai !== '' && (! is_string($kidEssai) || ! array_key_exists($kidEssai, $cles))) {
+            throw new RuntimeException('CRM_ESPACE_APPORTEUR_KID_ESSAI — ne désigne aucune clé de CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS');
+        }
+
+        // Toute la configuration est parcourue, sauf ces réglages-ci : un canal ajouté plus tard est
+        // couvert sans liste à tenir, et un secret rangé dans un tableau aussi.
+        $autres = config()->all();
+        unset($autres['crm']['espace_apporteur']);
+        array_walk_recursive($autres, function (mixed $valeur) use ($cles): void {
             foreach ($cles as $secret) {
-                if (is_string($autre) && str_contains($autre, $secret)) {
-                    throw new RuntimeException('CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS : secret déjà utilisé par un autre canal');
+                if (is_string($valeur) && str_contains($valeur, $secret)) {
+                    throw new RuntimeException('CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS — secret déjà utilisé par un autre réglage');
                 }
             }
-        }
+        });
+
         if ($kid === null || ! array_key_exists($kid, $cles)) {
             return null;
         }
-        $kidEssai = trim((string) config('crm.espace_apporteur.kid_essai', ''));
 
-        return $kid === $kidEssai && $mode !== ConfigurationCanalPartners::MODE_ESSAI ? null : $cles[$kid];
+        return $kid === $kidEssai && config('crm.espace_apporteur.mode') !== ConfigurationCanalPartners::MODE_ESSAI ? null : $cles[$kid];
     }
 }

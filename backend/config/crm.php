@@ -262,7 +262,8 @@ return [
     /*
     | V4-02 — canal signé « espace apporteur » (`/api/internal/espace-apporteur/v1`), ÉTEINT par défaut.
     | `mode` : `off` (404 vide) | `essai` | `actif`. `entrant_secrets` : `kid1:secret1,kid2:secret2`, mêmes
-    | règles que Partners, et jamais un secret d'un autre canal. Absents ou faux = fermé.
+    | règles que Partners, et jamais une valeur présente dans un autre réglage. `kid_essai` désigne une de ces
+    | clés, ou reste vide. Mode vide ou mal écrit, clés absentes ou fausses = fermé.
     */
     'espace_apporteur' => [
         'mode' => env('CRM_ESPACE_APPORTEUR_MODE', 'off'),

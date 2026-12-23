@@ -229,11 +229,11 @@ final class ConfigurationCanalPartners
 
     private static function refus(string $variable, string $raison): RuntimeException
     {
-        return new RuntimeException(sprintf(
+        return new ConfigurationCanalInvalide(sprintf(
             'Configuration invalide du canal Partners : %s — %s. '
             . "L'application refuse de démarrer tant que la valeur n'est pas corrigée.",
             $variable,
             $raison,
-        ));
+        ), $variable, $raison);
     }
 }

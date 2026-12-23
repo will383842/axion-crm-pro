@@ -29,10 +29,10 @@ paths:
           content:
             application/json:
               schema: { type: object, required: [ok], properties: { ok: { type: boolean } } }
-        '404': { description: "Corps vide : canal éteint, ou signature fausse, absente ou expirée." }
+        '404': { description: "Corps vide : canal éteint (toute méthode, tout chemin), configuration refusée, ou signature fausse, absente ou expirée." }
         '409': { description: "Corps vide : nonce déjà reçu." }
         '429': { description: Trop de requêtes (600 par minute et par adresse, canal ouvert seulement). }
-        '503': { description: "Corps vide : mémoire anti-rejeu indisponible." }
+        '503': { description: "Corps vide : mémoire anti-rejeu ou compteur de débit indisponible." }
   /entreprises/recherche:
     post:
       operationId: rechercherEntreprisesEspaceApporteur

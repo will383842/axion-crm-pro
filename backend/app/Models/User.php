@@ -11,6 +11,8 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
+use Laravel\Sanctum\PersonalAccessToken;
+use Laravel\Sanctum\TransientToken;
 use Spatie\Permission\Traits\HasRoles;
 
 /**
@@ -21,6 +23,7 @@ use Spatie\Permission\Traits\HasRoles;
  * @property ?string $current_workspace_id UUID
  * @property string $locale NOT NULL, défaut 'fr' — colonne réelle depuis 2026_05_16_000002, jamais annotée
  * @property string $timezone NOT NULL, défaut 'Europe/Paris' — idem
+ * @property ?CarbonInterface $sessions_valides_depuis L8-05 : sessions et jetons antérieurs refusés (NULL = aucun effet)
  * @property ?CarbonInterface $deleted_at SoftDeletes — la colonne existe depuis l'origine
  * @property ?CarbonInterface $first_login_completed_at
  * @property ?CarbonInterface $onboarding_tour_completed_at
@@ -39,7 +42,15 @@ use Spatie\Permission\Traits\HasRoles;
  */
 class User extends Authenticatable
 {
-    use HasApiTokens, HasFactory, HasRoles, Notifiable;
+    /**
+     * Sanctum pose un TransientToken pour une session, un PersonalAccessToken pour un jeton :
+     * le type par défaut du trait (jeton seul) serait faux.
+     *
+     * @use HasApiTokens<PersonalAccessToken|TransientToken>
+     */
+    use HasApiTokens;
+
+    use HasFactory, HasRoles, Notifiable;
 
     /**
      * 🔴 B10-016 — c'est ici que l'ecart coutait le plus cher.
@@ -124,6 +135,7 @@ class User extends Authenticatable
             'last_login_at' => 'datetime',
             'last_failed_login_at' => 'datetime',
             'locked_until' => 'datetime',
+            'sessions_valides_depuis' => 'datetime',
             'totp_recovery_codes' => 'encrypted:array',
             'totp_secret' => 'encrypted',
         ];

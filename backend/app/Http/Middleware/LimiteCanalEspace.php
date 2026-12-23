@@ -36,4 +36,10 @@ final class LimiteCanalEspace extends ThrottleRequests
             return new Response('', 503);
         }
     }
+
+    /** Aucun compteur sur une réponse : il dirait à un inconnu, refusé en 404, que le canal est ouvert. */
+    protected function addHeaders(Response $response, $maxAttempts, $remainingAttempts, $retryAfter = null): Response
+    {
+        return $response;
+    }
 }

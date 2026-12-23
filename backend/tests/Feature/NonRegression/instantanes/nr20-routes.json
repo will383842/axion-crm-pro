@@ -162,6 +162,8 @@
     "PATCH /api/v1/linkedin{any?} | api,auth,first-login,workspace",
     "PATCH /api/v1/saved-views/{saved_view} | api,auth,first-login,permission,workspace",
     "POST /api/internal/email/zeptomail | api,throttle",
+    "POST /api/internal/espace-apporteur/v1/entreprises/fiche | App\\Http\\Middleware\\LimiteCanalEspace,App\\Http\\Middleware\\VerificateurCanalEspace,api,delai-sql",
+    "POST /api/internal/espace-apporteur/v1/entreprises/recherche | App\\Http\\Middleware\\LimiteCanalEspace,App\\Http\\Middleware\\VerificateurCanalEspace,api,delai-sql",
     "POST /api/internal/espace-apporteur/v1/ping | App\\Http\\Middleware\\LimiteCanalEspace,App\\Http\\Middleware\\VerificateurCanalEspace,api",
     "POST /api/internal/espace-apporteur/v1/{reste?} | App\\Http\\Middleware\\LimiteCanalEspace,App\\Http\\Middleware\\VerificateurCanalEspace,api",
     "POST /api/internal/partners/v1/ping | App\\Http\\Middleware\\VerificateurCanalPartners,api,throttle",

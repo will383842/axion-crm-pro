@@ -77,6 +77,7 @@ use App\Http\Controllers\Api\TagsController;
 use App\Http\Controllers\Api\UsersController;
 use App\Http\Controllers\Api\WorkspaceController;
 use App\Http\Controllers\Internal\CollecteCanalController;
+use App\Http\Controllers\Internal\EspaceAnnuaireController;
 use App\Http\Controllers\Internal\EspaceApporteurController;
 use App\Http\Controllers\Internal\NePasDemarcherController;
 use App\Http\Controllers\Internal\PartnersPingController;
@@ -915,6 +916,11 @@ Route::prefix('internal')->group(function () {
     // V4-02 — canal « espace apporteur », ÉTEINT par défaut (`CRM_ESPACE_APPORTEUR_MODE=off` → 404 vide).
     Route::middleware([LimiteCanalEspace::class, VerificateurCanalEspace::class])->prefix('espace-apporteur/v1')->group(function () {
         Route::post('/ping', [EspaceApporteurController::class, 'ping'])->name('internal.espace-apporteur.ping');
+        // V4-03 — annuaire (lecture), en POST : aucun critère ni SIRET dans l'URL.
+        Route::post('/entreprises/recherche', [EspaceAnnuaireController::class, 'recherche'])->middleware('delai-sql:3')
+            ->name('internal.espace-apporteur.entreprises.recherche');
+        Route::post('/entreprises/fiche', [EspaceAnnuaireController::class, 'fiche'])->middleware('delai-sql:3')
+            ->name('internal.espace-apporteur.entreprises.fiche');
         // Attrape-tout : sans lui, le routeur répondrait autrement (405, message) que le canal.
         Route::any('/{reste?}', [EspaceApporteurController::class, 'absente'])->where('reste', '.*')
             ->name('internal.espace-apporteur.absente');

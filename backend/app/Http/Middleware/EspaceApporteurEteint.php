@@ -19,10 +19,15 @@ final class EspaceApporteurEteint
 {
     public const PREFIXE = 'api/internal/espace-apporteur/v1';
 
+    /** Ce chemin, décodé comme le fait le routeur, vise-t-il le canal ? Pas de motif : il échouerait sur un octet invalide. */
+    public static function vise(string $cheminDecode): bool
+    {
+        return str_starts_with($cheminDecode . '/', self::PREFIXE . '/');
+    }
+
     public function handle(Request $request, Closure $next): Response
     {
-        // Chemin décodé comme le fait le routeur ; pas de motif, qui échouerait sur un octet invalide.
-        if (! str_starts_with($request->decodedPath() . '/', self::PREFIXE . '/') || ConfigurationCanalEspace::estOuvert()) {
+        if (! self::vise($request->decodedPath()) || ConfigurationCanalEspace::estOuvert()) {
             return $next($request);
         }
 

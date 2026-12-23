@@ -323,7 +323,7 @@ export interface ContenusAccords {
  * `Taxonomy::RENDEZ_VOUS_TYPES` côté API : étiquette `rdv:<valeur>` → libellé.
  */
 export const RENDEZ_VOUS_LABELS: Record<string, string> = {
-  diagnostic: 'Diagnostic IA',
+  diagnostic: 'Premier échange',
   'echange-projet': 'Échange projet',
   salon: 'Salon',
 };

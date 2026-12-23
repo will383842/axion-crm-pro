@@ -40,6 +40,7 @@ class SessionsController extends ApiController
 
     public function fermerTiers(Request $r, User $user): JsonResponse
     {
+        $this->refuserHorsEspace($user, 'current_workspace_id');
         $espace = $this->espaceDuMembre($user);
 
         // Geste sur soi : même effet que « fermer toutes mes autres sessions ».

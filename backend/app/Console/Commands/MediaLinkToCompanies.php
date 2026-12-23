@@ -48,10 +48,20 @@ use Illuminate\Support\Facades\DB;
  * pas des doublons »), déjà en file, ou dont une fusion a eu lieu (même
  * annulée) n'est JAMAIS redéposée. Une fiche provisoire dont les titres
  * désignent PLUSIEURS éditeurs n'est pas déposée (comptée).
+ *
+ * ── Pouvoir annuler un mauvais rattachement ──
+ * Chaque lien posé est journalisé dans `business_events` (ajout seul, jamais purgé ; les fichiers de journal, eux,
+ * s'effacent au bout de `LOG_DAILY_DAYS` = 14 jours) : identifiants du média et de l'entreprise, méthode, rien d'autre.
+ * Lien et trace sont écrits dans la MÊME transaction : pas de trace, pas de lien.
  */
 class MediaLinkToCompanies extends Command
 {
     use ParcourtLesEspaces;
+
+    public const EVENEMENT_RATTACHEMENT = 'media.entreprise.rattachee';
+
+    /** Liens par ligne du journal, au plus. */
+    public const LIENS_PAR_LIGNE = 200;
 
     protected $signature = 'media:link-to-companies {--dry-run : Compte les rattachements sans écrire en base}
         {--limit=0 : Par espace, maximum de rattachements par SIREN, puis par nom, puis de paires déposées (0 = illimité)}';
@@ -70,7 +80,7 @@ class MediaLinkToCompanies extends Command
         $limite = max(0, (int) $this->option('limit')) ?: null; // LIMIT NULL = sans borne
 
         // (a) SIREN exact — match unique garanti par UNIQUE(workspace_id, siren).
-        $bySiren = DB::affectingStatement(<<<'SQL'
+        $bySiren = $this->poserEtJournaliser($espace, 'siren', <<<'SQL'
             UPDATE media m
             SET company_id = c.id,
                 updated_at = now()
@@ -85,13 +95,14 @@ class MediaLinkToCompanies extends Command
                 LIMIT ?::bigint
             ) c
             WHERE m.id = c.media_id AND m.company_id IS NULL
+            RETURNING m.id AS media, m.company_id AS entreprise
         SQL, [$espace, $limite]);
 
         // (b) Nom exact UNIQUE — groupé HAVING count(*)=1 (anti-ambiguïté), ensembliste.
         //     Le prefiltre `IN (noms des médias encore autonomes)` borne l'agrégat aux
         //     seuls noms réellement candidats (media est petit vs 4,3M companies).
         //     Un média que son SIREN désigne (en attente si `--limit`) n'est jamais pris par son nom.
-        $byName = DB::affectingStatement(<<<'SQL'
+        $byName = $this->poserEtJournaliser($espace, 'nom', <<<'SQL'
             UPDATE media m
             SET company_id = x.company_id,
                 updated_at = now()
@@ -124,6 +135,7 @@ class MediaLinkToCompanies extends Command
               LIMIT ?::bigint
             ) x
             WHERE m.id = x.id AND m.company_id IS NULL
+            RETURNING m.id AS media, m.company_id AS entreprise
         SQL, [$espace, $espace, $espace, $limite]);
 
         [$deposees, $ambigues] = $this->deposerPairesTitreEditeur($espace, false, $limite);
@@ -131,6 +143,33 @@ class MediaLinkToCompanies extends Command
         $this->info("✓ Rattachement média→entreprise : {$bySiren} par SIREN exact, {$byName} par nom exact unique ; {$deposees} paire(s) titre ↔ éditeur déposée(s) dans « Doublons à vérifier » ({$ambigues} ambiguë(s), non déposée(s)).");
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Joue l'UPDATE et journalise les seules lignes qu'il rend (`RETURNING`), donc réellement écrites.
+     *
+     * @param  list<mixed>  $parametres
+     * @return int nombre de liens posés
+     */
+    private function poserEtJournaliser(string $espace, string $methode, string $sql, array $parametres): int
+    {
+        return DB::transaction(static function () use ($espace, $methode, $sql, $parametres): int {
+            $liens = array_map(
+                static fn (\stdClass $l): array => ['media' => (int) $l->media, 'entreprise' => (int) $l->entreprise],
+                DB::select($sql, $parametres),
+            );
+            foreach (array_chunk($liens, self::LIENS_PAR_LIGNE) as $paquet) {
+                DB::table('business_events')->insert([
+                    'workspace_id' => $espace,
+                    'action' => self::EVENEMENT_RATTACHEMENT,
+                    'resource_type' => 'media',
+                    'context' => json_encode(['methode' => $methode, 'liens' => $paquet], JSON_THROW_ON_ERROR),
+                    'created_at' => now(),
+                ]);
+            }
+
+            return count($liens);
+        });
     }
 
     /**

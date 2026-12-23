@@ -246,6 +246,9 @@ Route::prefix('v1')->group(function () {
             ->middleware('permission:users.manage');
         Route::post('/users/{user}/sessions/fermer', [SessionsController::class, 'fermerTiers'])
             ->middleware('permission:users.manage');
+        // L8-07 : `companies.view` est portée par les quatre rôles ; mes connexions restent les miennes.
+        Route::get('/auth/connexions', [SessionsController::class, 'mesConnexions'])->middleware('permission:companies.view');
+        Route::get('/users/{user}/connexions', [SessionsController::class, 'connexions'])->whereUuid('user')->middleware('permission:users.manage');
 
         // V2-05b — secteurs : les filtres lisent les actifs (tout compte connecté) ; l'écran de
         // réglage (référentiel GLOBAL) exige `workspaces.manage`. Aucune route de suppression.

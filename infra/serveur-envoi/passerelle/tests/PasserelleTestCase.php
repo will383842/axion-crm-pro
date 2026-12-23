@@ -22,6 +22,7 @@ abstract class PasserelleTestCase extends TestCase
     protected const ID_2 = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 
     protected string $fichier;
+    protected string $fichierSources;
     protected int $maintenant = 1_800_000_000;
     protected FauxKumo $kumo;
     protected Passerelle $passerelle;
@@ -39,14 +40,22 @@ abstract class PasserelleTestCase extends TestCase
         $this->alertesAbus = [];
         $this->fichierLimites = $this->fichier.'.limites.json';
         $this->ecrireLimites();
+        $this->fichierSources = $this->fichier.'.sources';
+        $this->ecrireSources(['ip-1' => '192.0.2.1']);
         $this->demarrer();
     }
 
     protected function tearDown(): void
     {
-        foreach (['', '-wal', '-shm', '.limites.json'] as $s) {
+        foreach (['', '-wal', '-shm', '.sources', '.limites.json'] as $s) {
             @unlink($this->fichier.$s);
         }
+    }
+
+    /** @param array<string,string> $sources */
+    protected function ecrireSources(array $sources): void
+    {
+        file_put_contents($this->fichierSources, json_encode($sources, JSON_THROW_ON_ERROR));
     }
 
     /** (Re)démarre la passerelle sur le MÊME fichier SQLite : simule un redémarrage. */
@@ -61,6 +70,7 @@ abstract class PasserelleTestCase extends TestCase
             static fn (int $ms) => null,
             function (string $code): void { $this->alertesAbus[] = $code; },
             limites: $this->fichierLimites,
+            sources: new \Passerelle\Sources($this->fichierSources),
         );
     }
 
@@ -136,7 +146,7 @@ abstract class PasserelleTestCase extends TestCase
 
     protected function passerelleAvecAttente(\Closure $dormir): Passerelle
     {
-        return new Passerelle($this->stockage, $this->kumo, [self::WS_A => self::CLE_A, self::WS_B => self::CLE_B], fn (): int => $this->maintenant, $dormir, limites: $this->fichierLimites);
+        return new Passerelle($this->stockage, $this->kumo, [self::WS_A => self::CLE_A, self::WS_B => self::CLE_B], fn (): int => $this->maintenant, $dormir, limites: $this->fichierLimites, sources: new \Passerelle\Sources($this->fichierSources));
     }
 
     protected function envoyer(Requete $r): Reponse

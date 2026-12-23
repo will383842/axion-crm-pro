@@ -89,7 +89,7 @@ export function RotationsPage() {
                      12 + 2x20 de rembourrage `px-5`) ; l'ecran de reference en
                      fait 343. Le fragment `<>` qui etait ici ne defilait pas
                      et la Card, en `overflow-hidden`, coupait le reste. */
-                  <TableScroll tableau template={ROW_GRID} rembourrageX={20}>
+                  <TableScroll aria-label={DIMENSION_LABELS[dim]} tableau template={ROW_GRID} rembourrageX={20}>
                     <div
                       role="row"
                       className={cn(

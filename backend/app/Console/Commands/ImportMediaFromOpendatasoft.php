@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\Workspace;
+use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Http;
 
@@ -81,6 +82,13 @@ class ImportMediaFromOpendatasoft extends Command
             return self::FAILURE;
         }
 
+        // Sous le rôle applicatif, la RLS refuse toute écriture hors espace courant (42501).
+        return WorkspaceContext::run((string) $workspaceId, fn (): int => $this->importer((string) $workspaceId, $cfg));
+    }
+
+    /** @param  array<string, mixed>  $cfg  une entrée de `SOURCES` */
+    private function importer(string $workspaceId, array $cfg): int
+    {
         // On ne récupère QUE les champs utilisés (via ?select=) : exclut notamment
         // les polygones `geom`/`centroid` (dataset publications de presse) qui font
         // exploser le payload → timeout. Payload minimal = import rapide et fiable.
@@ -145,7 +153,7 @@ class ImportMediaFromOpendatasoft extends Command
 
         $stats = $this->mergeMediaRows(
             sourceTag: $cfg['source_tag'],
-            workspaceId: (string) $workspaceId,
+            workspaceId: $workspaceId,
             rows: $rows,
             // Clé naturelle : le n° CPPAP quand la source en porte un (il y a déjà
             // un index UNIQUE partiel dessus, migration 2026_07_06_000002:75) ;

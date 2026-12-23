@@ -7,6 +7,7 @@ package.path = '/opt/kumomta/etc/policy/?.lua;' .. package.path
 require 'dkim'
 -- K7 : log hook vers le relais local (classification des rebonds). loghook.lua est monte ET installe comme dkim.lua.
 local loghook = require 'loghook'
+local sources = require 'sources'
 
 kumo.on('init', function()
   kumo.define_spool {
@@ -27,42 +28,38 @@ kumo.on('init', function()
   }
 end)
 
--- ENV-POOL-C : choix de l'IP de sortie. L'ecouteur d'injection (injection/) a controle l'en-tete X-Envoi-Source
--- (source autorisee pour le domaine, sinon 550), l'a RETIRE du message, et depose le nom de la source comme `tenant`.
--- Table nom de source -> IP d'envoi dediee (une ligne par IP ; marqueur remplace a l'installation, valeurs d'exemple ici).
--- AUCUN repli : une source absente de la table n'a pas de pool, donc le message ne part pas (jamais d'IP par defaut).
--- UN SEUL handler `get_queue_config` (jamais un second dans loghook.lua) : il demande d'abord la file du log hook a
--- loghook.config_file(), puis applique la table SOURCES. Aucun chemin ne rend une configuration sans egress_pool pour un message.
-local SOURCES = {
-  ['ip-1'] = '<ip-envoi>',
-}
-
+-- ENV-L1-ETIQ : l'IP de sortie vient de la source portee par `tenant` = espace.source (etiquettes.lua) et de la liste
+-- unique sources.json (hors depot). AUCUN repli : source absente ou liste invalide = pas de pool, le message ne part pas.
+-- UN SEUL handler `get_queue_config` (jamais un second dans loghook.lua) : la file du log hook d'abord, puis la source.
 kumo.on('get_queue_config', function(domain, tenant, campaign, routing_domain)
   local file_hook = loghook.config_file(domain)
   if file_hook ~= nil then
     return file_hook -- file du log hook (hook actif) : jamais un message d'envoi
   end
-  if tenant == nil or SOURCES[tenant] == nil then
+  local source = sources.du_tenant(tenant)
+  if source == nil then
     return kumo.make_queue_config { egress_pool = 'axion_sans_source' } -- pool inexistant : refus, pas de repli
   end
-  return kumo.make_queue_config { egress_pool = tenant }
+  return kumo.make_queue_config { egress_pool = source }
 end)
 
-kumo.on('get_egress_pool', function(pool_name)
-  if SOURCES[pool_name] == nil then
-    error('source de sortie inconnue : ' .. tostring(pool_name))
+local function ip_de(nom)
+  local liste = sources.charger()
+  if liste == nil or liste[nom] == nil then
+    error('source de sortie inconnue : ' .. tostring(nom))
   end
+  return liste[nom]
+end
+
+kumo.on('get_egress_pool', function(pool_name)
+  ip_de(pool_name)
   return kumo.make_egress_pool { name = pool_name, entries = { { name = pool_name } } }
 end)
 
 -- Adresse source = l'IP d'envoi dediee de la source demandee.
 kumo.on('get_egress_source', function(source_name)
-  local ip = SOURCES[source_name]
-  if ip == nil then
-    error('source de sortie inconnue : ' .. tostring(source_name))
-  end
   return kumo.make_egress_source {
     name = source_name,
-    source_address = ip,
+    source_address = ip_de(source_name),
   }
 end)

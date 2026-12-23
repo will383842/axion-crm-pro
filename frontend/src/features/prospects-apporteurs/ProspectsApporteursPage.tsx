@@ -19,6 +19,7 @@ export interface ProspectApporteur {
   code_postal: string | null;
   departement: string | null;
   region: string | null;
+  absente_depuis?: string | null;
 }
 interface SiteEffectif {
   id: string;
@@ -31,6 +32,8 @@ interface Reponse {
   page: number;
   limite: number;
   total: number;
+  /** V2-04 — désaccords et doublons qui attendent une décision (hors « plus tard »). */
+  a_decider?: number;
 }
 
 const LIMITE = 50;
@@ -38,12 +41,13 @@ const LIMITE = 50;
 export function ProspectsApporteursPage() {
   const [site, setSite] = useState('');
   const [q, setQ] = useState('');
+  const [presence, setPresence] = useState('');
   const [page, setPage] = useState(1);
 
   const liste = useQuery({
-    queryKey: ['prospects-apporteurs', { site, q, page }],
+    queryKey: ['prospects-apporteurs', { site, q, presence, page }],
     queryFn: async () =>
-      (await api.get<Reponse>('/prospects-apporteurs', { params: { site_id: site || undefined, q: q.trim() || undefined, page, limite: LIMITE } })).data,
+      (await api.get<Reponse>('/prospects-apporteurs', { params: { site_id: site || undefined, q: q.trim() || undefined, presence: presence || undefined, page, limite: LIMITE } })).data,
   });
 
   const lignes = liste.data?.data ?? [];
@@ -54,6 +58,9 @@ export function ProspectsApporteursPage() {
   return (
     <div>
       <PageHeader title="Prospects apporteurs d’affaires" subtitle="Les commerciaux repérés sur les sites de collecte, site par site. Rien n’est effacé : un doublon est rattaché, pas supprimé." />
+      <p className="mb-4 text-sm">
+        <Link to="/prospects-apporteurs/a-verifier" search={{}} className="font-semibold underline">Informations à vérifier{liste.data?.a_decider !== undefined ? ` (${liste.data.a_decider})` : ''}</Link>
+      </p>
       <Card padding="md" className="mb-6">
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
@@ -73,6 +80,19 @@ export function ProspectsApporteursPage() {
           <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
             Recherche
             <Input aria-label="Recherche" value={q} maxLength={100} placeholder="Nom, numéro ou page" onChange={(e) => { setQ(e.target.value); setPage(1); }} className="w-72" />
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
+            Présence sur le site
+            <select
+              aria-label="Présence sur le site"
+              value={presence}
+              onChange={(e) => { setPresence(e.target.value); setPage(1); }}
+              className="h-9 rounded-md border border-slate-300 bg-white px-2 text-sm dark:border-slate-600 dark:bg-slate-900"
+            >
+              <option value="">Toutes</option>
+              <option value="present">Non signalées absentes</option>
+              <option value="absent">Plus sur le site</option>
+            </select>
           </label>
         </div>
       </Card>
@@ -94,7 +114,9 @@ export function ProspectsApporteursPage() {
             <tbody>
               {lignes.map((p) => (
                 <tr key={p.id} data-testid={`prospect-${p.id}`} className="border-b border-slate-100 dark:border-slate-800">
-                  <td className="py-2 pr-3"><Link to="/prospects-apporteurs/$prospectId" params={{ prospectId: p.id }} className="underline">{p.nom ?? '—'}</Link></td>
+                  <td className="py-2 pr-3"><Link to="/prospects-apporteurs/$prospectId" params={{ prospectId: p.id }} className="underline">{p.nom ?? '—'}</Link>
+                    {p.absente_depuis ? <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">N’est plus sur le site</span> : null}
+                  </td>
                   <td className="py-2 pr-3">{p.telephone ?? '—'}</td>
                   <td className="py-2 pr-3">{[p.code_postal, p.departement, p.region].filter(Boolean).join(' · ') || '—'}</td>
                   <td className="py-2">{domaines.get(p.site_id) ?? '—'}</td>

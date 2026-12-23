@@ -116,7 +116,7 @@ export function DropdownMenu({
                   it.disabled && 'opacity-50 pointer-events-none',
                 )}
               >
-                {it.icon ? <span className="text-slate-400">{it.icon}</span> : null}
+                {it.icon ? <span className="text-slate-500">{it.icon}</span> : null}
                 <span className="flex-1">{it.label}</span>
               </button>
             ),

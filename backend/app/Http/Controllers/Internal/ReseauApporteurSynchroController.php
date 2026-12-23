@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Internal;
 
+use App\Crm\Ingest\EcartsReseauApporteur;
 use App\Http\Controllers\Controller;
 use App\Support\Partners\IdempotencePartners;
 use App\Support\WorkspaceContext;
@@ -23,6 +24,9 @@ use Illuminate\Support\Facades\Validator;
  *   STRICTEMENT plus récent que celui déjà stocké ; un message ancien ou rejoué est ignoré (résultat `ignore`).
  * - Corps à clés FERMÉES : toute autre clé (IBAN, pièce d'identité, adresse, commission, nom…) est refusée en 422 ;
  *   rien de ce que Partners garde chez lui ne transite par le CRM. Aucune commission n'est calculée ici.
+ * - V2-32 : si le CRM a modifié la ligne depuis la dernière synchro (`modifie_le` > `derniere_synchro_le`) et que le message
+ *   la contredit, rien n'est écrit (`ignore`) tant que les deux côtés ne disent pas la même chose. Ce cas, comme un message
+ *   ancien au contenu différent, est noté par `EcartsReseauApporteur`.
  * - Rien n'est supprimé : un apporteur qui part passe en statut `termine`.
  */
 class ReseauApporteurSynchroController extends Controller
@@ -30,6 +34,8 @@ class ReseauApporteurSynchroController extends Controller
     public const ROUTE = 'reseau-apporteur-synchro';
 
     public const ESPACE_SLUG = 'reseau-apporteurs';
+
+    public function __construct(private readonly EcartsReseauApporteur $ecarts) {}
 
     public function __invoke(Request $request): JsonResponse
     {
@@ -82,7 +88,15 @@ class ReseauApporteurSynchroController extends Controller
                         emis_le = EXCLUDED.emis_le,
                         derniere_synchro_le = now(),
                         modifie_le = now()
-                    WHERE reseau_apporteurs.emis_le IS NULL OR EXCLUDED.emis_le > reseau_apporteurs.emis_le
+                    WHERE reseau_apporteurs.emis_le IS NULL OR (
+                        EXCLUDED.emis_le > reseau_apporteurs.emis_le
+                        AND (
+                            reseau_apporteurs.derniere_synchro_le IS NULL
+                            OR reseau_apporteurs.modifie_le <= reseau_apporteurs.derniere_synchro_le
+                            OR (reseau_apporteurs.type, reseau_apporteurs.statut, reseau_apporteurs.contrat_signe_le, reseau_apporteurs.contrat_fin_le)
+                                IS NOT DISTINCT FROM (EXCLUDED.type, EXCLUDED.statut, EXCLUDED.contrat_signe_le, EXCLUDED.contrat_fin_le)
+                        )
+                    )
                     RETURNING (xmax = 0) AS cree
                     SQL,
                     [
@@ -96,10 +110,35 @@ class ReseauApporteurSynchroController extends Controller
                     ],
                 );
 
+                if ($ligne === null) {
+                    $this->noterEcarts($espace, $donnees, $emisLe . '+00');
+                }
+
                 return [200, $ligne === null ? 'ignore' : ($ligne->cree ? 'cree' : 'mis_a_jour')];
             }),
             fn (int $code, ?string $resume): array => $code === 200 ? ['ok' => true, 'resultat' => $resume] : ['ok' => false],
         );
+    }
+
+    /**
+     * Message non appliqué : chaque champ différent de la ligne en base est un écart. Contenu égal : aucun écart.
+     *
+     * @param  array<string, mixed>  $donnees
+     */
+    private function noterEcarts(string $espace, array $donnees, string $emisLe): void
+    {
+        $fiche = DB::table('reseau_apporteurs')->where('workspace_id', $espace)->where('reference_externe', $donnees['reference_externe'])
+            ->selectRaw('type, statut, contrat_signe_le, contrat_fin_le, (?::timestamptz > emis_le) AS plus_recent', [$emisLe])->first();
+        if ($fiche === null) {
+            return;
+        }
+        $type = $fiche->plus_recent ? EcartsReseauApporteur::MODIFIE_DES_DEUX_COTES : EcartsReseauApporteur::VERSION_ANCIENNE;
+        foreach (['type', 'statut', 'contrat_signe_le', 'contrat_fin_le'] as $champ) {
+            $recue = $donnees[$champ] ?? null;
+            if ($recue !== $fiche->{$champ}) {
+                $this->ecarts->noter($espace, $type, (string) $donnees['reference_externe'], $champ, $recue, $fiche->{$champ});
+            }
+        }
     }
 
     /** Une date impossible (2026-02-31) est refusée : la date relue au format Y-m-d doit être identique au texte reçu.

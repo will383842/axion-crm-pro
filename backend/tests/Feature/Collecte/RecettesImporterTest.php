@@ -119,7 +119,7 @@ test('essai réseau : jamais sans espace, jamais sur un site archivé ou inconnu
 test('essai à blanc sur un site enregistré : plafond du jour atteint → aucune lecture, rien n\'est écrit', function () {
     $a = riEspace();
     riSite($a, 'exemple.test', ['plafond_jour' => 1]);
-    Cache::put('collecte:lectures-jour:' . DB::table('collecte_sites')->value('id') . ':' . now('UTC')->format('Ymd'), 5);
+    Cache::put('collecte:lectures-jour:' . DB::table('collecte_sites')->value('id') . ':' . now('Europe/Paris')->format('Ymd'), 5);
     $f = recFichier([riEntree()]);
     Http::fake(['*' => Http::response('', 404)]);
     riSousRls();

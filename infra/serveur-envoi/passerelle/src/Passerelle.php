@@ -39,6 +39,8 @@ final class Passerelle
 
     private ?Stockage $stockage = null;
 
+    private readonly Sources $sources;
+
     /** @var \Closure(string,array<string,string>):mixed */
     private \Closure $alerte;
 
@@ -63,7 +65,9 @@ final class Passerelle
         ?\Closure $alerte = null,
         private readonly ?Sante\Mesureur $mesureur = null,
         private readonly ?string $limites = null,
+        ?Sources $sources = null,
     ) {
+        $this->sources = $sources ?? new Sources(getenv('PASSERELLE_SOURCES') ?: Sources::FICHIER);
         if ($kumo->delaiMaximal() >= Stockage::DELAI_RESERVATION || $kumo->delaiMaximal() > Kumo::DELAI_MAX_SECONDES) {
             // K4c : un client plus lent que la réservation ferait exécuter une commande deux fois.
             throw new \InvalidArgumentException('délai du client KumoMTA trop long (< DELAI_RESERVATION exigé)');
@@ -311,7 +315,10 @@ final class Passerelle
         // Les opérations sont idempotentes côté KumoMTA : une réservation abandonnée se refait sans effet nouveau.
         try {
             $resultat = $this->kumo->executer($ws, $operation, $operation === 'retrait' ? ['cibles' => $cibles] : []);
-        } catch (\RuntimeException) {
+        } catch (\RuntimeException $e) {
+            if ($e->getMessage() === 'sources_invalides') { // sources lisibles ou déjà vues suspendues ; la liste reste à corriger
+                $this->alerteSilencieuse('sources_invalides', ['workspace_id' => $ws, 'operation' => $operation]);
+            }
             $this->stockage()->echouerCommande($ws, $id); // le commande_id reste utilisable : K1 rejoue
             return Reponse::json(502, ['commande_id' => $id, 'statut' => 'echec']);
         } catch (\Throwable $e) {
@@ -353,6 +360,9 @@ final class Passerelle
             if ($res['action'] === 'rejouer') {
                 return new Reponse($res['statut'] ?? 200, $res['reponse'] ?? '{}', ['Content-Type' => 'application/json']);
             }
+            if ($res['action'] === 'incertaine') {
+                return $this->incertaine($ws, $id);
+            }
             if ($res['action'] === 'executer') {
                 break;
             }
@@ -368,16 +378,24 @@ final class Passerelle
             return Reponse::erreur(409, 'retire');
         }
 
-        $refus = $this->gardeFou($ws, $id, $d['mail_from'], $d['message']);
+        // Pause et source, PUIS garde-fou (ENV-L1B) : APRÈS la réservation (un rejeu rend la réponse gardée). Dans l'autre
+        // ordre, un refus de source garderait une place de plafond. Tout refus rend l'id rejouable.
+        try {
+            [$source, $refus] = $this->choisirSource($ws, $d['source']);
+            $refus ??= $this->gardeFou($ws, $id, $d['mail_from'], $d['message']);
+        } catch (\Throwable $e) { // base en panne avant tout appel du moteur : rien n'est parti
+            $this->stockage()->rendreInjection($ws, $id);
+            throw $e;
+        }
         if ($refus !== null) {
-            $this->stockage()->rendreInjection($ws, $id); // rien n'est parti : l'id reste rejouable
+            $this->stockage()->rendreInjection($ws, $id);
 
             return $refus;
         }
 
         $debut = ($this->horloge)();
         try {
-            $this->kumo->executer($ws, 'injecter', ['mail_from' => $d['mail_from'], 'rcpt_to' => $d['rcpt_to'], 'message' => $d['message']]);
+            $this->kumo->executer($ws, 'injecter', ['id_injection' => $id, 'source' => $source, 'mail_from' => $d['mail_from'], 'rcpt_to' => $d['rcpt_to'], 'message' => $d['message']]);
         } catch (Injection\RefusKumo $e) {
             if ($e->temporaire()) {
                 $this->rendre($ws, $id); // 4xx : rien n'est accepté, l'id reste rejouable
@@ -385,10 +403,9 @@ final class Passerelle
 
                 return new Reponse($rep->statut, $rep->corps, $rep->entetes + ['Retry-After' => '900']);
             }
-            $rep = Reponse::json(422, ['erreur' => 'refus_definitif', 'code_smtp' => $e->codeSmtp]);
-            $this->stockage()->terminerInjection($ws, $id, 'refuse', $rep->statut, $rep->corps);
-
-            return $rep;
+            return $this->conclure($ws, $id, 'refuse', Reponse::json(422, ['erreur' => 'refus_definitif', 'code_smtp' => $e->codeSmtp]));
+        } catch (Injection\IssueIncertaine) {
+            return $this->incertaine($ws, $id);
         } catch (\RuntimeException) {
             if (($this->horloge)() - $debut > Kumo::DELAI_MAX_SECONDES) {
                 return $this->incertaine($ws, $id);
@@ -403,8 +420,21 @@ final class Passerelle
         if (($this->horloge)() - $debut > Kumo::DELAI_MAX_SECONDES) {
             return $this->incertaine($ws, $id); // trop lent : on ignore si le moteur a accepté ; jamais renvoyé
         }
-        $rep = Reponse::json(202, ['id_injection' => $id, 'etat' => 'en_file']);
-        $this->stockage()->terminerInjection($ws, $id, 'en_file', $rep->statut, $rep->corps);
+
+        return $this->conclure($ws, $id, 'en_file', Reponse::json(202, ['id_injection' => $id, 'etat' => 'en_file']));
+    }
+
+    /**
+     * Le moteur a (peut-être) le message : la réponse est rendue même si l'écriture échoue. Un 503 ferait croire que rien
+     * n'est parti ; la ligne, restée « en_cours » sans être rendue, n'est de toute façon jamais ré-exécutée.
+     */
+    private function conclure(string $ws, string $id, string $etat, Reponse $rep): Reponse
+    {
+        try {
+            $this->stockage()->terminerInjection($ws, $id, $etat, $rep->statut, $rep->corps);
+        } catch (\Throwable) {
+            $this->alerteSilencieuse('issue_injection_non_ecrite', ['workspace_id' => $ws, 'etat' => $etat]);
+        }
 
         return $rep;
     }
@@ -449,13 +479,29 @@ final class Passerelle
         return new Reponse($rep->statut, $rep->corps, $rep->entetes + ['Retry-After' => $motif === 'debit' ? '60' : '900']);
     }
 
+    /** @return array{0: ?string, 1: ?Reponse} la source d'envoi, ou le refus */
+    private function choisirSource(string $ws, ?string $demandee): array
+    {
+        if ($this->stockage()->suspensionsActives($ws) !== []) {
+            return [null, Reponse::erreur(503, 'espace_en_pause')];
+        }
+        try {
+            $noms = $this->sources->noms();
+        } catch (\RuntimeException) {
+            return [null, Reponse::erreur(503, 'sources_invalides')];
+        }
+        $this->stockage()->noterSources($noms); // une pause saura quoi suspendre même si le fichier devient illisible
+        if ($demandee === null) {
+            return count($noms) === 1 ? [$noms[0], null] : [null, Reponse::erreur(503, 'source_requise')];
+        }
+
+        return in_array($demandee, $noms, true) ? [$demandee, null] : [null, Reponse::erreur(422, 'source_inconnue')];
+    }
+
     /** Issue inconnue (délai du moteur dépassé après l'envoi) : gardée telle quelle et rejouée, jamais ré-exécutée. */
     private function incertaine(string $ws, string $id): Reponse
     {
-        $rep = Reponse::erreur(504, 'issue_incertaine');
-        $this->stockage()->terminerInjection($ws, $id, 'incertain', $rep->statut, $rep->corps);
-
-        return $rep;
+        return $this->conclure($ws, $id, 'incertain', Reponse::erreur(504, 'issue_incertaine'));
     }
 
     /** ISO 8601 strict « AAAA-MM-JJThh:mm:ss[.fraction](Z|±hh:mm) » ; rien d'autre (« demain », « @123 », dates débordantes). */
@@ -497,7 +543,7 @@ final class Passerelle
         if (count($noms) !== count(array_unique($noms))) {
             return Reponse::erreur(400, 'curseur'); // paramètre en double : ambigu
         }
-        if ($requete === '' || array_diff(array_keys($q), ['curseur', 'depuis', 'limite', 'epoque']) !== []
+        if ($requete === '' || array_diff(array_keys($q), ['curseur', 'depuis', 'limite', 'epoque', 'reprise']) !== []
             || ! isset($q['curseur']) || ! is_string($q['curseur']) || ($q['curseur'] !== '' && preg_match('/^\d{1,15}$/', $q['curseur']) !== 1)) {
             return Reponse::erreur(400, 'curseur');
         }
@@ -517,6 +563,11 @@ final class Passerelle
             if (! hash_equals($epoque, $q['epoque'])) {
                 return $this->desynchronise($ws, $epoque); // le client parle d'une autre base
             }
+        }
+        // Reprise après un 410, demandée par un humain côté CRM (paramètre signé comme les autres) : la borne des 72 h est
+        // levée, celle de la purge reste. Sans ce paramètre, rien ne change.
+        if (isset($q['reprise']) && $q['reprise'] !== '1') {
+            return Reponse::erreur(400, 'reprise');
         }
         $depuis = null;
         if (isset($q['depuis']) && $q['depuis'] !== '') {
@@ -539,7 +590,7 @@ final class Passerelle
                 // ferait perdre sans signal des désinscriptions ou des rebonds durs.
                 return $this->desynchronise($ws, $epoque);
             }
-            $min = $this->stockage()->curseurMinimal($ws, self::REJEU_EVENEMENTS);
+            $min = isset($q['reprise']) ? $this->stockage()->dernierPurge($ws) : $this->stockage()->curseurMinimal($ws, self::REJEU_EVENEMENTS);
             if ($depart < $min) {
                 return Reponse::json(410, ['erreur' => 'rejeu_hors_fenetre', 'curseur_minimal' => $min]);
             }
@@ -556,7 +607,7 @@ final class Passerelle
                 $id = is_array($e['donnees']) ? ($e['donnees']['id_injection'] ?? '') : '';
 
                 // Les « donnees » (adresses possibles) ne sortent pas : K1 ne lit que ces champs. `observation` (K7) :
-                // un rebond dur en observation ne doit alimenter AUCUN frein côté CRM.
+                // un rebond dur en observation compte dans les freins du CRM, mais sa mise à l'écart attend une validation humaine.
                 $obs = is_array($e['donnees']) && ($e['donnees']['observation'] ?? false) === true;
 
                 $sortie = ['event_id' => $ws.':'.$epoque.':'.$e['sequence'], 'seq' => $e['sequence'], 'type' => $e['type'], 'id_injection' => is_string($id) ? $id : ''];

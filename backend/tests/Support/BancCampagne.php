@@ -71,6 +71,9 @@ final class BancCampagne
 
     public ?LecteurBoiteMemoire $lecteur = null;
 
+    /** Exception levée à la place de l'injection (incident simulé AVANT tout envoi) ; null = le faux serveur répond. */
+    public ?\Throwable $incident = null;
+
     private int $uid = 0;
 
     private ?Sequenceur $sequenceur = null;
@@ -161,12 +164,19 @@ final class BancCampagne
      * L7-C : nouvelle campagne sur la MÊME cible et les mêmes messages qu'une campagne existante (mêmes entreprises, mêmes contacts),
      * validée puis matérialisée par le chemin légal. Aucun contact créé ici.
      */
-    public function campagneSurMemeCible(string $modele, string $nom = 'Campagne banc bis'): string
+    public function campagneSurMemeCible(string $modele, string $nom = 'Campagne banc bis', ?array $textes = null): string
     {
         $ws = $this->ws;
         $m = DB::table('envoi_campagnes')->where('workspace_id', $ws)->where('id', $modele)->first();
         $cible = (array) json_decode((string) $m->cible, true);
         $contenu = (array) ((array) json_decode((string) $m->saisie, true))['contenu'];
+        if ($textes !== null) {   // AUTRE message : mêmes personnes, nouveaux messages types [objet, corps] dans l'ordre des étapes
+            foreach ($contenu['sequence'] as $i => $etape) {
+                $neuf = app(ServiceMessagesTypes::class)->creer($ws, 'Autre ' . Str::random(6), $textes[$i][0], $textes[$i][1], 'banc');
+                app(ServiceMessagesTypes::class)->valider($ws, $neuf['id'], 1);
+                $contenu['sequence'][$i]['message_id'] = $neuf['id'];
+            }
+        }
         $depot = app(DepotCampagnes::class);
         $id = $depot->creer($ws, $nom, $cible, [], (int) $m->nb_etapes, ['contenu' => $contenu, 'etapes_faites' => []], 'banc');
         $depot->transitionner($ws, $id, 'a_valider', 1, 'banc', 'banc', 'cle-banc-' . Str::random(12));
@@ -224,6 +234,9 @@ final class BancCampagne
 
             public function injecter(MessageAEnvoyer $message): ResultatInjection
             {
+                if ($this->banc->incident !== null) {
+                    throw $this->banc->incident;
+                }
                 $r = $this->faux->injecter($message);
                 $this->banc->injectes[] = $message;
 

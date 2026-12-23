@@ -27,6 +27,7 @@ import {
 } from '@/components/ui';
 import type { TabItem } from '@/components/ui';
 import { api } from '@/lib/api';
+import { useMesPermissions } from '@/lib/permissions';
 import { usePaysOptions } from '@/features/companies/pays';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { PROSPECTION_STATUS_OPTIONS } from '@/lib/prospection-referentiels';
@@ -67,6 +68,8 @@ export function ContactsHubPage() {
 }
 
 function ContactsHubContent() {
+  const { refuse } = useMesPermissions();
+  const cochable = !(refuse('modifier') && refuse('exporter'));
   const [tab, setTab] = useState<TabId>('tous');
   const [temperature, setTemperature] = useState<Temperature>('actifs');
   const [search, setSearch] = useState('');
@@ -203,10 +206,10 @@ function ContactsHubContent() {
             <Button variant="secondary" onClick={() => setFenetre('corbeille')}>
               Corbeille
             </Button>
-            <Button variant="secondary" onClick={() => setFenetre('importer')}>
+            <Button droit="creer" variant="secondary" onClick={() => setFenetre('importer')}>
               Importer
             </Button>
-            <Button variant="primary" onClick={() => setFenetre('ajouter')}>
+            <Button droit="creer" variant="primary" onClick={() => setFenetre('ajouter')}>
               Ajouter un contact
             </Button>
           </>
@@ -346,6 +349,7 @@ function ContactsHubContent() {
                 />
                 {gestes ? (
                   <Button
+                    droit="exporter"
                     variant="secondary"
                     size="sm"
                     className="h-11 md:h-8"
@@ -358,6 +362,7 @@ function ContactsHubContent() {
             ) : null}
             <TableContacts
               lignes={rows}
+              cochable={cochable}
               orgsCochees={orgsCochees}
               personnesCochees={personnesCochees}
               onBasculerOrg={(id) => setOrgsCochees((e) => basculer(e, id))}

@@ -118,7 +118,7 @@ export function JournalistsListPage() {
         }
         actions={
           <div className="flex flex-col items-end gap-1">
-            <Button variant="secondary" size="md" onClick={() => void exportCsv()} disabled={exporting}>
+            <Button droit="exporter" variant="secondary" size="md" onClick={() => void exportCsv()} disabled={exporting}>
               {exporting ? "Export…" : "Exporter CSV"}
             </Button>
             {/* Relecture A09 : l'export suit la sélection affichée. */}
@@ -180,7 +180,7 @@ export function JournalistsListPage() {
         />
       ) : (
         <Card padding="none" className="overflow-hidden">
-          <div className="overflow-x-auto">
+          <div role="group" aria-label="Tableau des journalistes" tabIndex={0} className="overflow-x-auto">
             <table className="w-full min-w-[760px] text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold tracking-wider text-slate-600 uppercase dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-400">

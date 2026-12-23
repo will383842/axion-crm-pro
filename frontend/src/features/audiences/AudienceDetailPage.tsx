@@ -12,6 +12,7 @@ import {
   RefreshCw, Trash2, Users2, Zap, Mail, Building, Send,
 } from 'lucide-react';
 import { api, messageApiLisible } from '@/lib/api';
+import { useMesPermissions } from '@/lib/permissions';
 import { libelleReferentiel } from '@/lib/prospection-referentiels';
 import { SECTEURS, TAILLES } from '@/lib/referentiels.generated';
 import {
@@ -218,6 +219,7 @@ export function AudienceDetailPage() {
         actions={
           <>
             <Button
+              droit="modifier"
               variant="secondary"
               size="md"
               iconLeft={<RefreshCw className="h-4 w-4" />}
@@ -227,6 +229,7 @@ export function AudienceDetailPage() {
               Mettre à jour
             </Button>
             <Button
+              droit="supprimer"
               variant="destructive"
               size="md"
               iconLeft={<Trash2 className="h-4 w-4" />}
@@ -342,7 +345,7 @@ function MembersTab({
   }
   return (
     <Card padding="none" className="overflow-hidden">
-      <div className="overflow-x-auto">
+      <div role="group" aria-label="Tableau des membres" tabIndex={0} className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
             <tr>
@@ -358,7 +361,7 @@ function MembersTab({
               <tr key={m.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                 <td className="px-4 py-2.5">
                   <div className="flex items-center gap-1.5">
-                    <Building className="h-3.5 w-3.5 text-slate-400" />
+                    <Building className="h-3.5 w-3.5 text-slate-500" />
                     <span className="font-medium text-slate-900 dark:text-white">{m.denomination}</span>
                   </div>
                 </td>
@@ -381,7 +384,7 @@ function MembersTab({
                       </span>
                     </div>
                   ) : (
-                    <span className="text-xs italic text-slate-400">aucun email</span>
+                    <span className="text-xs italic text-slate-500">aucun email</span>
                   )}
                 </td>
               </tr>
@@ -408,6 +411,7 @@ function MembersTab({
  */
 function DestinatairesTab({ audience }: { audience: EmailAudience }) {
   const qc = useQueryClient();
+  const lectureSeule = useMesPermissions().refuse('modifier');
   const [reglage, setReglage] = useState<ReglageDestinataires>(audience.destinataires ?? REGLAGE_PAR_DEFAUT);
   const listeExigee = (audience.criteria.all ?? []).some(
     (c) => c.field === 'liste_manuelle' && c.op === 'in',
@@ -431,8 +435,12 @@ function DestinatairesTab({ audience }: { audience: EmailAudience }) {
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
       <Card padding="md" className="space-y-4">
-        <ReglageDestinatairesChamps valeur={reglage} onChange={setReglage} listeExigee={listeExigee} />
+        <fieldset disabled={lectureSeule} className="min-w-0" aria-label="Réglage des destinataires">
+          <ReglageDestinatairesChamps valeur={reglage} onChange={setReglage} listeExigee={listeExigee} />
+        </fieldset>
+        {lectureSeule ? <p className="text-sm text-slate-600">Votre compte est en lecture seule : ce réglage n’est pas modifiable.</p> : null}
         <Button
+          droit="modifier"
           variant="primary"
           size="md"
           loading={enregistrement.isPending}
@@ -480,7 +488,7 @@ function CriteriaTab({ audience }: { audience: EmailAudience }) {
             {lignes.map((l, i) => (
               <li key={i} className="text-sm text-slate-700 dark:text-slate-300">
                 {l.bloc === 'Doit correspondre' ? null : (
-                  <span className="mr-1 text-xs font-medium uppercase tracking-wide text-slate-400">{l.bloc}</span>
+                  <span className="mr-1 text-xs font-medium uppercase tracking-wide text-slate-500">{l.bloc}</span>
                 )}
                 <span className="font-medium text-slate-900 dark:text-white">{l.libelle}</span>
                 {l.valeur !== '' ? <> : {l.valeur}</> : null}

@@ -46,6 +46,7 @@ const LABELS: Record<string, string> = {
   '/console/lettre-et-guide': 'Newsletter et guide',
   '/console/vivier': 'Candidats',
   '/prospects-apporteurs': 'Prospects apporteurs d’affaires',
+  '/prospects-apporteurs/a-verifier': 'Informations à vérifier',
   '/apporteurs': 'Apporteurs sous contrat',
   // Presse
   '/media': 'Médias',
@@ -86,6 +87,8 @@ const LABELS: Record<string, string> = {
   '/llm/rotations': 'Rotation des accès',
   '/rgpd/ai-act': 'Registre de l’IA',
   '/audit-logs': 'Journal des actions',
+  '/console/journal': 'Journal du CRM',
+  '/console/droits': 'Droits par rôle',
   // Ma base (rangée là après la revue A09)
   // 2026-08-23 — §8.2 de `10_NAVIGATION-CIBLE.md` : ces deux adresses ne
   // montent plus d'écran, elles redirigent vers `/pas-encore-livre?lot=L7`.

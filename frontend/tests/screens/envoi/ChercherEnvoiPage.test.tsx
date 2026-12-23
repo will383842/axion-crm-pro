@@ -37,4 +37,10 @@ describe('ChercherEnvoiPage — Chercher un envoi', () => {
     await chercher(yves.email);
     expect(await screen.findByRole('table', { name: 'Événements' })).toBeVisible();
   });
+
+  it('une saisie refusée (422) dit pourquoi, au lieu de « Lecture impossible »', async () => {
+    await chercher('zzz', [http.get('*/envoi/envois/chercher', () => HttpResponse.json({ message: 'Indiquez une adresse e-mail complète.' }, { status: 422 }))]);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Indiquez une adresse e-mail complète.');
+    expect(screen.queryByText('Lecture impossible')).toBeNull();
+  });
 });

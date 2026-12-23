@@ -14,6 +14,7 @@ import { Copy } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button, Card, CardTitle, EmptyState } from '@/components/ui';
 import { libelleAccord } from '@/features/crm-console/libelleAccord';
+import { useConsoleFeaturesQuery } from '@/features/crm-console/useConsoleFeatures';
 import type { ContenusAccords } from '@/features/crm-console/types';
 import { estRefuse, lire, statutHttp, type Historique, type OrigineEntree } from './api';
 import { AccesRefuse, Chargement, Erreur, Vide } from './Etats';
@@ -22,7 +23,11 @@ import { dateFr, libelleCanal, libelleOrigine, libelleReseau } from './libelles'
 const PAR_PAGE = 50;
 
 export function HistoriqueOrigines({ personneId, bloc, integre = false }: { personneId: string; bloc?: ContenusAccords | undefined; integre?: boolean }) {
+  // R2 — lecture annoncée fermée pour cet espace : on ne la demande pas (elle répondrait 404).
+  const features = useConsoleFeaturesQuery();
+  const fermee = features.data?.lectures?.origines === false;
   const q = useInfiniteQuery({
+    enabled: !features.isPending && !fermee,
     queryKey: ['crm', 'personne', personneId, 'origines'],
     queryFn: ({ pageParam }) => lire<Historique>(`/crm/personnes/${personneId}/origines`, { par_page: PAR_PAGE, ...(pageParam !== undefined ? { curseur: pageParam } : {}) }),
     initialPageParam: undefined as string | number | undefined,
@@ -30,7 +35,9 @@ export function HistoriqueOrigines({ personneId, bloc, integre = false }: { pers
     retry: false,
   });
 
-  if (q.isLoading) return <Chargement texte="Chargement de l’historique des origines…" />;
+  if (fermee && integre) return null;
+  if (fermee) return <AccesRefuse>L’historique des origines n’est pas disponible pour le moment.</AccesRefuse>;
+  if (q.isPending) return <Chargement texte="Chargement de l’historique des origines…" />;
   if (q.error !== null && q.data === undefined) {
     // Intégré à la fiche (déjà chargée) : un 403/404 veut dire « écran fermé pour cet espace ».
     // On ne montre rien — ni message, ni trace de la fonction.
@@ -87,7 +94,7 @@ function Entree({ o, actuelle }: { o: OrigineEntree; actuelle: boolean }) {
     <li className="rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-700">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-medium text-slate-500">{actuelle ? 'Origine actuelle (la plus récente)' : 'Origine passée'}</span>
-        <span className="text-xs text-slate-400">{dateFr(o.date, true)}</span>
+        <span className="text-xs text-slate-500">{dateFr(o.date, true)}</span>
         <span className="font-medium text-slate-900 dark:text-white">{libelleOrigine(o.famille, o.detail)}</span>
       </div>
       <dl className="mt-2 flex flex-col gap-1 text-xs text-slate-600 dark:text-slate-300">

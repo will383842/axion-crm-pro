@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\Workspace;
+use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -46,6 +47,13 @@ class ImportMediaBlogs extends Command
             return self::FAILURE;
         }
 
+        // Sous le rôle applicatif, la RLS refuse toute écriture hors espace courant (42501).
+        return WorkspaceContext::run((string) $workspaceId, fn (): int => $this->importer((string) $workspaceId, $rows));
+    }
+
+    /** @param  array<array-key, mixed>  $rows */
+    private function importer(string $workspaceId, array $rows): int
+    {
         $dry = (bool) $this->option('dry-run');
         $inserted = 0;
         $skipped = 0;

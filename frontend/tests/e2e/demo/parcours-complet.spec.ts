@@ -38,12 +38,12 @@ const MOTIFS_INTERDITS = /\bundefined\b|\bNaN\b|\[object Object\]/;
 /** Routes statiques (hors authentification et redirections traitées à part). */
 const ROUTES_STATIQUES = [
   '/', '/companies', '/contacts', '/evenements', '/federations', '/a-traiter', '/listes',
-  '/prospects-apporteurs', '/media', '/medias', '/journalists', '/presse/envois', '/coverage',
+  '/prospects-apporteurs', '/prospects-apporteurs/a-verifier', '/media', '/medias', '/journalists', '/presse/envois', '/coverage',
   '/collecte', '/collecte/passages', '/collecte/sites', '/llm/router', '/llm/proxy-providers',
   '/llm/rotations', '/rgpd/requests', '/origines', '/prospection-linkedin', '/rgpd/ai-act',
   '/audit-logs', '/users', '/settings', '/reglages/secteurs', '/collectes', '/collectes/new',
   '/tags', '/audiences', '/audiences/new', '/admin/observability', '/console/contacts',
-  '/console/vivier', '/apporteurs', '/console/lettre-et-guide', '/taches',
+  '/console/vivier', '/console/journal', '/console/droits', '/apporteurs', '/console/lettre-et-guide', '/taches',
   '/affaires', '/compte',
   '/envoi/campagnes', '/envoi/campagnes/calendrier', '/envoi/campagnes/nouvelle',
   '/envoi/campagnes/messages', '/envoi/campagnes/resultats', '/envoi/campagnes/destinataires',

@@ -1,11 +1,15 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { forwardRef } from 'react';
+import type { Droit } from '@/lib/permissions';
 import { cn } from './cn';
+import { SiDroit } from './SiDroit';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'destructive' | 'subtle';
 export type ButtonSize = 'sm' | 'md' | 'lg';
 
 export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'prefix'> {
+  /** Droit exigé par le serveur pour ce geste : le bouton disparaît pour un compte qui ne l'a pas (R6). */
+  droit?: Droit;
   variant?: ButtonVariant;
   size?: ButtonSize;
   loading?: boolean;
@@ -44,13 +48,13 @@ const SIZES: Record<ButtonSize, string> = {
 };
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant = 'primary', size = 'md', loading, iconLeft, iconRight, full, className, disabled, children, ...rest },
+  { variant = 'primary', size = 'md', loading, iconLeft, iconRight, full, className, disabled, children, droit, ...rest },
   ref,
 ) {
-  return (
+  const bouton = (
     <button
       ref={ref}
-      disabled={disabled ?? loading}
+      disabled={disabled === true || loading === true}
       className={cn(
         'inline-flex items-center justify-center font-medium transition-[transform,background-color,box-shadow,color,opacity]',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1',
@@ -67,6 +71,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       {!loading && iconRight}
     </button>
   );
+  return droit === undefined ? bouton : <SiDroit droit={droit}>{bouton}</SiDroit>;
 });
 
 function Spinner() {

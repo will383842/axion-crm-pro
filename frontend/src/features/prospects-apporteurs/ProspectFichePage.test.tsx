@@ -33,6 +33,22 @@ describe('ProspectFichePage', () => {
     expect(corps[0]).toEqual({ nom: 'Agent Test bis', updated_at: fiche.updated_at }); // pas de `telephone: null`
   });
 
+  it('V2-04 : dit d’où vient chaque information et mène aux questions de la fiche', async () => {
+    const o = { origine: 'collecte', site: 'site.exemple.test', url: 'https://site.exemple.test/a', passage_id: null, passage_le: null, vu_le: '2026-11-03T09:00:00Z', revu_le: '2026-11-03T09:00:00Z' };
+    const rien = { site: null, url: null, vu_le: null, revu_le: null };
+    server.use(http.get(apiUrl(`/prospects-apporteurs/${ID}`), () => HttpResponse.json({ data: { ...fiche, a_decider: 1, origines: [
+      { ...o, champ: 'nom', valeur: 'Agent Test', retenue: true }, { ...o, champ: 'nom', valeur: 'Autre Test', retenue: false },
+      { ...o, ...rien, champ: 'telephone', valeur: '+33612345670', retenue: true, origine: 'manuelle', vu_le: '2026-11-04T09:00:00Z' },
+      { ...o, ...rien, champ: 'region', valeur: 'Région Test', retenue: true, origine: 'inconnue' }] } })));
+    await ecran();
+    const noms = await screen.findAllByTestId('origine-nom');
+    expect(noms[0]?.textContent).toMatch(/^Nom : Agent TestVue sur site\.exemple\.test le/);
+    expect(noms[1]?.textContent).toMatch(/autre valeur vue : Autre Test/);
+    expect(screen.getByTestId('origine-telephone').textContent).toMatch(/Saisie à la main le/);
+    expect(screen.getByTestId('origine-region').textContent).toMatch(/Origine non enregistrée/);
+    expect(screen.getByRole('link', { name: /À vérifier : 1 question/ })).toHaveAttribute('href', `/prospects-apporteurs/a-verifier?prospect=${ID}`);
+  });
+
   it('poser l’opposition envoie le canal', async () => {
     const canaux: unknown[] = [];
     server.use(lire, http.post(apiUrl(`/prospects-apporteurs/${ID}/opposition`), async ({ request }) => {
@@ -53,5 +69,12 @@ describe('ProspectFichePage', () => {
     await waitFor(() => expect(vue.router.state.location.pathname).toBe(`/prospects-apporteurs/${CIBLE}`));
     expect(await screen.findByText('Fiche principale')).toBeTruthy(); // la cible s'affiche, aucune erreur
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('montre la dernière vue et « plus sur le site » avec sa date', async () => {
+    server.use(http.get(apiUrl(`/prospects-apporteurs/${ID}`), () => HttpResponse.json({ data: { ...fiche, derniere_vue_le: '2026-12-10T09:00:00Z', absente_depuis: '2026-12-17T09:00:00Z' } })));
+    await ecran();
+    expect(await screen.findByText('Dernière vue le 10/12/2026')).toBeTruthy();
+    expect(screen.getByText('N’est plus sur le site depuis le 17/12/2026')).toBeTruthy();
   });
 });

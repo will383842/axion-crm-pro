@@ -286,3 +286,14 @@ test('13 le VRAI job note son passage dans le verrou du site pendant qu\'il lit 
     expect($vu)->not->toBeEmpty()->and(array_unique($vu))->toBe([true])
         ->and(LecturesDuJour::tenuPar($s, $p))->toBeFalse(); // le jeton est levé à la fin de la lecture
 });
+
+test('14 verrou pris pendant un passage PLANIFIÉ : rien ne reste ouvert, le propriétaire peut lancer à la main (202)', function () {
+    config(['collecte.sites_reel_enabled' => true]);
+    Carbon::setTestNow('2026-12-16 10:00:00'); // dans la plage du site
+    [$e, $s] = cpSitePret();
+    LecturesDuJour::sous($s, fn () => (new PassageRecetteJob($s))->pourEspace($e)->handle());
+
+    $l = DB::table('collecte_passages')->where('site_id', $s)->where('declencheur', 'planifie')->sole();
+    expect($l->issue)->toBe('arrete_manuel')->and($l->motif_arret)->toBe('lecture_en_cours')->and($l->dedup_key)->toBeNull();
+    $this->actingAs(cpCompte($e, 'owner'))->postJson("/api/v1/collecte/sites/{$s}/passages", ['mode' => 'reel'])->assertStatus(202);
+});

@@ -2,6 +2,7 @@
 
 use App\Crm\FileContact\FileContact;
 use App\Crm\FileContact\ReglagesFileContact;
+use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Support\ListeSuppression;
@@ -316,4 +317,222 @@ test('au-delà de 30 jours, les tentatives ne comptent plus ; un refus, si', fun
 
     DB::table('deals')->where('status', 'lost')->update(['derniere_tentative_resultat' => 'refus']);
     expect(v415File($espace)['ecartes'][$courante])->toBe(['refus']);
+});
+
+/** Oppose une adresse au titre de l'article 21. */
+function v415OpposerAdresse(string $adresse): void
+{
+    DB::table('opt_out')->insert(['scope' => 'business', 'source' => 'test', 'email_hash' => ListeSuppression::empreinte($adresse), 'reason' => 'gdpr_art21']);
+}
+
+/** Remplace le passé de la première affaire par une demande d'effacement sur sa fiche : seule la réunion des fiches peut la voir. */
+function v415EffacerAuLieuDeRefuser(Workspace $espace): void
+{
+    $contact = DB::table('deals')->where('workspace_id', $espace->id)->where('status', 'lost')->value('primary_contact_id');
+    DB::table('deals')->where('primary_contact_id', $contact)->update(['derniere_tentative_resultat' => null, 'derniere_tentative_le' => null]);
+    DB::table('contacts')->where('id', $contact)->update(['metadata' => '{"motif":"demande_effacement"}', 'deleted_at' => now()]);
+}
+
+/** Une ligne `personnes`, mise à l'écart ou non. */
+function v415Personne(Workspace $espace, array $champs): void
+{
+    DB::table('personnes')->insert($champs + [
+        'workspace_id' => $espace->id, 'person_key' => 'p-' . Str::random(8), 'premiere_source' => 'test', 'premiere_source_at' => now(),
+        'legal_basis' => 'legitimate_interest_b2b',
+    ]);
+}
+
+test('même numéro, seconde fiche sans adresse : ce qui ferme la première ferme la seconde', function (array $premiere, array $affaire, ?Closure $fermer, string $motif) {
+    $espace = v415Espace();
+    $un = v415Affaire($espace, '+33199000040', $premiere + ['email' => 'premiere@exemple.test'], $affaire + ['status' => 'lost']);
+    $deux = v415Affaire($espace, '01 99 00 00 40', ['email' => null]);
+    $saine = v415Affaire($espace, '+33199000041');
+    if ($fermer !== null) {
+        expect(v415File($espace)['proposables'])->toBe([$deux, $saine]); // témoin
+        $fermer($espace, (int) DB::table('deals')->where('id', $un)->value('primary_contact_id'));
+    }
+
+    $r = v415File($espace);
+    expect($r['proposables'])->toBe([$saine])->and($r['ecartes'][$deux])->toBe([$motif]);
+})->with([
+    'refus (témoin)' => [[], ['derniere_tentative_resultat' => 'refus', 'derniere_tentative_le' => '2026-01-01'], null, 'refus'],
+    'adresse opposée, avec clé de personne' => [['person_key' => 'p-num'], [], fn () => v415OpposerAdresse('premiere@exemple.test'), 'opposition'],
+    'adresse opposée, sans clé de personne' => [[], [], fn () => v415OpposerAdresse('premiere@exemple.test'), 'opposition'],
+    'mise à l’écart, par la clé' => [['person_key' => 'p-num'], [], fn (Workspace $e) => v415Personne($e, ['person_key' => 'p-num', 'opposition_at' => now()]), 'opposition'],
+    'mise à l’écart, par le contact relié' => [[], [], fn (Workspace $e, int $contact) => v415Personne($e, ['contact_id' => $contact, 'opposition_at' => now()]), 'opposition'],
+    'mise à l’écart, par l’empreinte d’adresse' => [[], [], fn (Workspace $e) => v415Personne($e, ['email_hash' => ListeSuppression::empreinte('premiere@exemple.test'), 'opposition_at' => now()]), 'opposition'],
+    'demande d’effacement, fiche à la corbeille' => [['metadata' => '{"motif":"demande_effacement"}', 'deleted_at' => '2026-01-01'], [], null, 'opposition'],
+    'mise à l’écart datée, autre motif' => [['metadata' => '{"mis_a_l_ecart_le":"2026-01-01"}', 'deleted_at' => '2026-01-01'], [], null, 'opposition'],
+]);
+
+test('personne opposée reliée par personnes.contact_id, contact sans clé : écartée', function () {
+    $espace = v415Espace();
+    $id = v415Affaire($espace, '+33199000042', ['email' => null]);
+    $contact = (int) DB::table('deals')->where('id', $id)->value('primary_contact_id');
+    v415Personne($espace, ['contact_id' => $contact]);
+    expect(v415File($espace)['proposables'])->toBe([$id]); // témoin
+
+    DB::table('personnes')->where('contact_id', $contact)->update(['opposition_at' => now()]);
+    expect(v415File($espace)['ecartes'])->toBe([$id => ['opposition']]);
+});
+
+test('même adresse sans clé de personne : refus et effacement suivent l’adresse, quelle que soit son écriture', function (string $premiere, string $seconde) {
+    $espace = v415Espace();
+    v415Affaire($espace, '+33199000043', ['email' => $premiere], ['derniere_tentative_resultat' => 'refus', 'derniere_tentative_le' => '2026-01-01', 'status' => 'lost']);
+    $deux = v415Affaire($espace, '+33199000044', ['email' => $seconde]);
+
+    expect(v415File($espace)['ecartes'])->toBe([$deux => ['refus']]);
+    v415EffacerAuLieuDeRefuser($espace);
+    expect(v415File($espace)['ecartes'])->toBe([$deux => ['opposition']]);
+})->with([
+    'identique' => ['meme@exemple.test', 'meme@exemple.test'],
+    'majuscules' => ['Meme@Exemple.test', 'meme@exemple.test'],
+    'alias, puis sans' => ['meme+devis@exemple.test', 'meme@exemple.test'],
+    'sans, puis alias' => ['meme@exemple.test', 'meme+devis@exemple.test'],
+    'point final et espace' => [' meme@exemple.test. ', 'meme@exemple.test'],
+    'deux adresses dans le champ' => ['autre@exemple.test ; meme@exemple.test', 'meme@exemple.test'],
+    'domaine accentué' => ['meme@société.example', 'meme@xn--socit-esab.example'],
+]);
+
+test('même numéro écrit autrement : refus et effacement suivent', function (string $premier, string $second) {
+    $espace = v415Espace();
+    v415Affaire($espace, $premier, [], ['derniere_tentative_resultat' => 'refus', 'derniere_tentative_le' => '2026-01-01', 'status' => 'lost']);
+    $deux = v415Affaire($espace, $second);
+
+    expect(v415File($espace)['ecartes'][$deux] ?? [])->toContain('refus');
+    v415EffacerAuLieuDeRefuser($espace);
+    expect(v415File($espace)['ecartes'][$deux] ?? [])->toBe(['opposition']);
+})->with([
+    ['01.99.00.00.45', '+33199000045'], ['+33 (0)1 99 00 00 45', '0199000045'], ['0033199000045', '01 99 00 00 45'],
+    ['0692000045', '+262692000045'], ['+262692000045', '0692 00 00 45'], ['+32 2 000 00 45', '003220000045'],
+    ['01 99 00 00 46 / 01 99 00 00 45', '+33199000045'], ['01 99 00 00 45 poste 12', '+33199000045'],
+]);
+
+test('de proche en proche : adresse, puis numéro d’une personne, puis contact relié', function () {
+    $espace = v415Espace();
+    $contact = static fn (int $affaire): int => (int) DB::table('deals')->where('id', $affaire)->value('primary_contact_id');
+    $courante = v415Affaire($espace, '+33199000047', ['email' => 'chaine@exemple.test']);
+    $loin = v415Affaire($espace, '+33199000048', ['email' => null], ['status' => 'lost']);
+    v415Personne($espace, ['email' => 'chaine@exemple.test', 'phone' => '01 99 00 00 49']);
+    v415Personne($espace, ['phone' => '+33199000049', 'contact_id' => $contact($loin)]);
+    expect(v415File($espace)['proposables'])->toBe([$courante]); // témoin
+
+    DB::table('opt_out')->insert(['scope' => 'business', 'source' => 'test', 'phone' => '+33199000048']);
+    expect(v415File($espace)['ecartes'])->toBe([$courante => ['opposition']]);
+});
+
+test('deux fiches déjà lues, reliées ensuite par une personne : l’opposition vaut dans les deux sens', function (Closure $opposer, int $visee) {
+    $espace = v415Espace();
+    $hier = ['derniere_tentative_le' => now()->subDays(3), 'nb_tentatives_contact' => 1];
+    $affaires = [v415Affaire($espace, '+33199000060', ['email' => 'lien-0@exemple.test'], $hier), v415Affaire($espace, '+33199000061', ['email' => 'lien-1@exemple.test'], $hier)];
+    $contacts = array_map(fn (int $a): int => (int) DB::table('deals')->where('id', $a)->value('primary_contact_id'), $affaires);
+    // La personne n'a gardé que l'empreinte de son adresse.
+    v415Personne($espace, ['email_hash' => ListeSuppression::empreinte('lien-0@exemple.test'), 'contact_id' => $contacts[1]]);
+    expect(v415File($espace))->toMatchArray(['proposables' => [$affaires[0]], 'ecartes' => [$affaires[1] => ['doublon_personne']]]); // témoin
+
+    $opposer($visee, $contacts[$visee]);
+    expect(v415File($espace)['ecartes'])->toBe([$affaires[0] => ['opposition'], $affaires[1] => ['opposition']]);
+})->with([
+    'numéro' => [fn (int $n) => DB::table('opt_out')->insert(['scope' => 'business', 'source' => 'test', 'phone' => "+3319900006{$n}"])],
+    'adresse' => [fn (int $n) => v415OpposerAdresse("lien-{$n}@exemple.test")],
+    'effacement demandé' => [fn (int $n, int $contact) => DB::table('contacts')->where('id', $contact)->update(['metadata' => '{"motif":"demande_effacement"}'])],
+])->with([0, 1]);
+
+test('personne réduite à l’empreinte de son adresse : la fiche qui porte cette adresse est retrouvée', function (array $fiche) {
+    $espace = v415Espace();
+    $courante = v415Affaire($espace, '+33199000063', ['person_key' => 'p-empreinte', 'email' => null]);
+    v415Personne($espace, ['person_key' => 'p-empreinte', 'email_hash' => ListeSuppression::empreinte('gardee@exemple.test')]);
+    expect(v415File($espace)['proposables'])->toBe([$courante]); // témoin
+
+    v415Affaire($espace, '+33199000064', $fiche, ['status' => 'lost']);
+    DB::table('opt_out')->insert(['scope' => 'business', 'source' => 'test', 'phone' => '+33199000064']);
+    expect(v415File($espace)['ecartes'])->toBe([$courante => ['opposition']]);
+})->with([
+    'fiche vivante' => [['email' => 'Gardee@exemple.test']],
+    'fiche à la corbeille' => [['email' => 'gardee@exemple.test', 'deleted_at' => '2026-01-01']],
+    'adresse avec alias' => [['email' => 'gardee+devis@exemple.test']],
+]);
+
+test('registre de l’espace : entreprise opposée par son SIREN, numéro sous l’ancienne empreinte', function (string $portee, string $empreinte) {
+    $espace = v415Espace();
+    $id = v415Affaire($espace, '+33199000062', [], [], ['siren' => '900000002']);
+    DB::table('envoi_oppositions_registre')->insert(['workspace_id' => $espace->id, 'portee' => $portee, 'empreinte' => $empreinte, 'motif' => 'test', 'source' => 'manuel', 'auteur' => 'test']
+        + ($portee === 'telephone' ? ['valeur_chiffree' => 'chiffre-fictif'] : ['valeur' => '900000002']));
+
+    expect(v415File($espace)['ecartes'])->toBe([$id => ['opposition']]);
+})->with([
+    'SIREN' => ['organisation', RegistreOppositionManuel::empreinte('900000002')],
+    'ancien sha256 du numéro' => ['telephone', hash('sha256', '+33199000062')],
+]);
+
+test('même numéro, même adresse ou même personne dans un autre espace : rien ne traverse', function () {
+    [$ici, $ailleurs] = [v415Espace(), v415Espace()];
+    $autre = v415Affaire($ailleurs, '+33199000050', ['email' => 'commune@exemple.test', 'metadata' => '{"motif":"demande_effacement"}', 'deleted_at' => now()], ['derniere_tentative_resultat' => 'refus', 'derniere_tentative_le' => now()]);
+    v415Personne($ailleurs, ['email' => 'commune@exemple.test', 'phone' => '+33199000050', 'opposition_at' => now(), 'contact_id' => DB::table('deals')->where('id', $autre)->value('primary_contact_id')]);
+    $mienne = v415Affaire($ici, '+33199000050', ['email' => 'commune@exemple.test']);
+
+    expect(v415File($ici)['proposables'])->toBe([$mienne]);
+});
+
+test('fenêtre de 30 jours : une tentative entre 29 et 30 jours compte, une plus ancienne non', function (int $heures, bool $compte) {
+    $espace = v415Espace();
+    v415Affaire($espace, '+33199000051', [], ['nb_tentatives_contact' => 4, 'derniere_tentative_le' => now()->subHours($heures), 'status' => 'lost']);
+    $courante = v415Affaire($espace, '+33199000051');
+
+    expect(v415File($espace))->toMatchArray($compte ? ['proposables' => [], 'ecartes' => [$courante => ['plafond_personne']]] : ['proposables' => [$courante], 'ecartes' => []]);
+})->with(['29 jours et demi' => [29 * 24 + 12, true], '30 jours juste' => [30 * 24, true], '30 jours et une heure' => [30 * 24 + 1, false]]);
+
+test('affaire refusée dont le contact principal est retiré : le refus suit les contacts de l’entreprise', function (Closure $retirer) {
+    $espace = v415Espace();
+    $refusee = v415Affaire($espace, '+33199000052', [], ['derniere_tentative_resultat' => 'refus', 'derniere_tentative_le' => '2026-01-01', 'status' => 'lost']);
+    $memeNumero = v415Affaire($espace, '+33199000052', ['email' => null]);
+    $societe = (int) DB::table('deals')->where('id', $refusee)->value('company_id');
+    $memeSociete = v415Affaire($espace, '+33199000053', ['company_id' => $societe], ['company_id' => $societe]);
+    $saine = v415Affaire($espace, '+33199000054');
+    $retirer((int) DB::table('deals')->where('id', $refusee)->value('primary_contact_id'), $refusee);
+
+    $r = v415File($espace);
+    expect($r['ecartes'][$memeNumero] ?? null)->toBe(['refus'])->and($r['proposables'])->toContain($saine)
+        ->and(in_array($memeSociete, $r['proposables'], true))->toBe(DB::table('deals')->where('id', $refusee)->value('primary_contact_id') !== null);
+})->with([
+    'lien vidé' => [fn (int $contact, int $affaire) => DB::table('deals')->where('id', $affaire)->update(['primary_contact_id' => null])],
+    'contact à la corbeille' => [fn (int $contact) => DB::table('contacts')->where('id', $contact)->update(['deleted_at' => now()])],
+]);
+
+test('affaire refusée sans contact, entreprise vidée de ses contacts : l’entreprise reste fermée', function () {
+    $espace = v415Espace();
+    $refusee = v415Affaire($espace, '+33199000055', [], ['derniere_tentative_resultat' => 'refus', 'derniere_tentative_le' => '2026-01-01', 'status' => 'lost']);
+    $ailleurs = v415Affaire($espace, '+33199000056');
+    DB::table('deals')->where('id', $ailleurs)->update(['company_id' => DB::table('deals')->where('id', $refusee)->value('company_id')]);
+    DB::table('deals')->where('id', $refusee)->update(['primary_contact_id' => null]);
+    DB::table('contacts')->where('phone', '+33199000055')->update(['company_id' => DB::table('contacts')->where('phone', '+33199000056')->value('company_id'), 'phone' => null]);
+
+    expect(v415File($espace)['ecartes'])->toBe([$ailleurs => ['refus']]);
+});
+
+test('lecture par lots : le nombre de requêtes ne dépend pas du nombre de fiches', function () {
+    $mesurer = function (int $n): int {
+        $espace = v415Espace();
+        foreach (range(1, $n) as $i) {
+            v415Affaire($espace, '+3319901' . sprintf('%04d', $i), ['person_key' => "p-lot-{$i}"], ['derniere_tentative_le' => now()->subDays(3), 'nb_tentatives_contact' => 4]);
+        }
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $r = v415File($espace);
+        $requetes = count(DB::getQueryLog());
+        DB::disableQueryLog();
+        expect($r['ecartes'])->toHaveCount($n)->and($r['proposables'])->toBe([]);
+
+        return $requetes;
+    };
+
+    expect($mesurer(60))->toBe($mesurer(3));
+});
+
+test('personnes illisibles : fermé, rien n’est proposé', function () {
+    $espace = v415Espace();
+    v415Affaire($espace, '+33199000057');
+    DB::statement('ALTER TABLE personnes RENAME COLUMN phone TO phone_illisible');
+
+    expect(v415File($espace))->toBe(['fermeture' => 'illisible', 'proposables' => [], 'ecartes' => []]);
 });

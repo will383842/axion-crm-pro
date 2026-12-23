@@ -12,10 +12,11 @@ final class RefusContenu extends MessageRefuse
 {
     /**
      * @param  list<string>  $motifs
-     * @param  bool  $attente  vrai : rien à corriger dans le message (hôte suspendu ou pas encore contrôlé), on réessaie bientôt
+     * @param  bool  $attente  vrai : rien à corriger dans le message (hôte suspendu, muet ou pas encore contrôlé), on réessaie bientôt
      * @param  list<string>  $hotesAVerifier  hôtes à inscrire à la surveillance, HORS de la transaction que ce refus défait
+     * @param  list<string>  $hotesEnPanne  hôtes que la surveillance aurait déjà dû contrôler : les envois attendent à cause d'elle
      */
-    public function __construct(array $motifs, public readonly bool $attente = false, public readonly array $hotesAVerifier = [])
+    public function __construct(array $motifs, public readonly bool $attente = false, public readonly array $hotesAVerifier = [], public readonly array $hotesEnPanne = [])
     {
         parent::__construct($motifs);
     }

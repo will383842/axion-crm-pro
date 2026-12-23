@@ -8,6 +8,7 @@
 use App\Envoi\Dns\ResolveurDns as ResolveurAdresses;
 use App\Envoi\Liens\DepotHotesLiens;
 use App\Envoi\Liens\GardeLiens;
+use App\Envoi\Liens\MotifLien;
 use App\Envoi\Liens\RefusContenu;
 use App\Envoi\ListesNoires\ResolveurDns;
 use App\Models\User;
@@ -18,6 +19,7 @@ use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -367,7 +369,8 @@ test('L5B-S sonde : N échecs de suite => « lien injoignable » ; un succès ef
     }
     expect(slHote($this)->sonde_statut)->toBe('injoignable');
     $refus = slPorte($this, 'https://' . SL_HOTE . '/a');
-    expect($refus?->attente)->toBeFalse()->and($refus?->motifs)->toBe(['Lien injoignable : « ' . SL_HOTE . ' ».']);
+    // Test modifié : pourquoi (relecture de #1043, remarque 1) — un hôte muet n'est pas une faute du message : on réessaie dans 2 h, pas 24.
+    expect($refus?->attente)->toBeTrue()->and($refus?->motifs)->toBe(['Lien injoignable : « ' . SL_HOTE . ' ».']);
 
     $etat = 302; // une redirection prouve que l'hôte répond ; elle n'est jamais suivie
     $this->artisan('envoi:liens:sonde');
@@ -406,7 +409,148 @@ test('L5B-S sonde : SSRF — aucune requête vers une adresse non publique ; con
         ->and($o['curl'][CURLOPT_MAXFILESIZE])->toBeLessThanOrEqual(65536);
 });
 
-// --- schéma ---------------------------------------------------------------------------------------------------------------
+// --- relecture de #1043 : lien de désinscription, alertes, robustesse ------------------------------------------------------
+
+/** Message complet : en-tête `List-Unsubscribe`, et le même lien dans le corps si `$dansLeCorps`. */
+function slPorteDesinscription($t, bool $dansLeCorps): ?RefusContenu
+{
+    $lien = 'https://' . SL_HOTE . '/d/jeton';
+    $ins = (object) ['id' => (string) Str::uuid(), 'sequence_id' => (string) Str::uuid(), 'entreprise_id' => 0, 'empreinte_adresse' => hash('sha256', 'x@cible.example.test')];
+    try {
+        (new GardeLiens)->exiger($t->ws, $ins, 1, "Subject: s\r\nList-Unsubscribe: <{$lien}>,\r\n <mailto:stop@envoi.example.test>\r\n\r\nBonjour" . ($dansLeCorps ? "\r\nSe désinscrire : {$lien}" : ''), 'example.test', []);
+    } catch (RefusContenu $e) {
+        return $e;
+    }
+
+    return null;
+}
+
+test('L5B-S : lien de désinscription mort ou suspendu => le message est RETENU, dans les deux modes', function (string $mode, bool $dansLeCorps, array $etat, MotifLien $motif) {
+    config(['envoi.liens.mode' => $mode, 'envoi.liens.surveillance_active' => false, 'envoi.liens.sonde_active' => true]);
+    slEnregistrer($this, SL_HOTE);
+    DB::table('envoi_liens_hotes')->where('hote', SL_HOTE)->update(['joignable_le' => now()]);
+    expect(slPorteDesinscription($this, $dansLeCorps))->toBeNull();
+
+    DB::table('envoi_liens_hotes')->where('hote', SL_HOTE)->update($etat);
+    $refus = slPorteDesinscription($this, $dansLeCorps);
+    expect($refus?->attente)->toBeTrue()->and($refus?->motifs)->toBe([$motif->texte(SL_HOTE)]);
+})->with(['bloquer', 'avertir'])->with(['corps et en-tête' => true, 'en-tête seul' => false])->with([
+    'mort' => [['sonde_statut' => 'injoignable'], MotifLien::LienInjoignable],
+    'suspendu' => [['suspendu_le' => '2026-12-15 09:00:00+00'], MotifLien::HoteSuspendu],
+]);
+
+test('L5B-S : un lien ordinaire mort ne retient rien en « avertir » ; en « bloquer », un motif de contenu garde ses 24 h', function () {
+    config(['envoi.liens.surveillance_active' => false, 'envoi.liens.sonde_active' => true, 'envoi.liens.mode' => 'avertir']);
+    slEnregistrer($this, SL_HOTE);
+    DB::table('envoi_liens_hotes')->where('hote', SL_HOTE)->update(['sonde_statut' => 'injoignable']);
+    expect(slPorte($this, 'https://' . SL_HOTE . '/a'))->toBeNull();
+    config(['envoi.liens.mode' => 'bloquer']);
+    $refus = slPorte($this, 'https://' . SL_HOTE . '/a et https://bit.ly/x');
+    expect($refus?->attente)->toBeFalse()->and($refus?->motifs)->toContain(MotifLien::LienInjoignable->texte(SL_HOTE), MotifLien::Raccourcisseur->texte('bit.ly'));
+});
+
+test('L5B-S : une tâche de surveillance en échec => UNE alerte critique, répétée une fois par heure au plus', function (string $commande) {
+    Log::spy();
+    $tache = collect(app(Schedule::class)->events())->first(fn ($e) => str_contains((string) $e->command, $commande));
+    $finir = fn (int $code) => $tache->finish(app(), $code);
+    $alertes = fn (int $n) => Log::shouldHaveReceived('critical')->withArgs(fn (string $m) => str_contains($m, $commande))->times($n);
+
+    $finir(0);
+    Log::shouldNotHaveReceived('critical');
+    $finir(1);
+    $finir(1);
+    $alertes(1);
+    Carbon::setTestNow(now()->addMinutes(61));
+    $finir(1);
+    $alertes(2);
+})->with(['envoi:liens:listes', 'envoi:liens:sonde']);
+
+test('L5B-S : alerte de suspension perdue (processus tué après l\'écriture) => refaite au passage suivant, une seule fois', function () {
+    slEnregistrer($this, SL_HOTE);
+    slDns([SL_HOTE . '.dbl.spamhaus.org' => ['127.0.1.2']]);
+    $recues = 0;
+    $tue = true;
+    Log::listen(function ($e) use (&$recues, &$tue) {
+        if ($e->level === 'critical' && ($e->context['hote'] ?? null) === SL_HOTE) {
+            if ($tue) {
+                $tue = false;
+                throw new RuntimeException('processus tué');
+            }
+            $recues++;
+        }
+    });
+    $this->artisan('envoi:liens:listes');
+    expect(slHote($this)->suspendu_le)->not->toBeNull()->and($recues)->toBe(0); // la suspension tient, l'alerte manque
+    $this->artisan('envoi:liens:listes');
+    $this->artisan('envoi:liens:listes');
+    expect($recues)->toBe(1)->and(DB::table('business_events')->where('action', 'envoi.liens.hote_suspendu')->count())->toBe(1);
+});
+
+test('L5B-S sonde : un hôte devenu injoignable => UNE alerte critique par panne', function () {
+    config(['envoi.liens.surveillance_active' => false, 'envoi.liens.sonde_active' => true, 'envoi.liens.sonde_echecs_max' => 1]);
+    slEnregistrer($this, SL_HOTE);
+    slAdresses();
+    $etat = 503;
+    Http::fake(['https://' . SL_HOTE . '/*' => function () use (&$etat) {
+        return Http::response('', $etat);
+    }, '*' => Http::response('', 200)]);
+    Log::spy();
+    $alertes = fn (int $n) => Log::shouldHaveReceived('critical')->withArgs(fn (string $m, array $c = []) => ($c['hote'] ?? null) === SL_HOTE)->times($n);
+    foreach ([503, 503, 200, 503, 503] as $i => $etat) {
+        $this->artisan('envoi:liens:sonde');
+        Carbon::setTestNow(now()->addHour());
+        $alertes($i < 3 ? 1 : 2);
+    }
+});
+
+test('L5B-S : un espace en erreur n\'arrête pas le contrôle des autres, et la commande le dit', function () {
+    $sain = slEspace();
+    DB::unprepared("CREATE FUNCTION zz_panne() RETURNS trigger LANGUAGE plpgsql AS \$f\$ BEGIN IF NEW.workspace_id = '{$this->ws}' THEN RAISE EXCEPTION 'panne'; END IF; RETURN NEW; END \$f\$;
+        CREATE TRIGGER zz_panne BEFORE INSERT ON envoi_liens_hotes FOR EACH ROW EXECUTE FUNCTION zz_panne();");
+    $autre = slEspace();
+    $this->artisan('envoi:liens:listes')->assertFailed();
+    expect(DB::table('envoi_liens_hotes')->where('liste_statut', 'non_liste')->pluck('workspace_id')->sort()->values()->all())
+        ->toBe(collect([$sain, $autre])->sort()->values()->all());
+});
+
+test('L5B-S sonde : durée totale bornée ; les hôtes non sondés passent les premiers au passage suivant', function () {
+    config(['envoi.liens.surveillance_active' => false, 'envoi.liens.sonde_active' => true]);
+    $hotes = array_map(fn (int $i) => sprintf('h%03d.example.test', $i), range(1, 80));
+    slEnregistrer($this, ...$hotes);
+    slAdresses();
+    $debut = now();
+    Http::fake(function () {
+        Carbon::setTestNow(now()->addSeconds(8)); // un hôte muet : 8 s en https, 8 s en http
+
+        throw new ConnectionException('délai dépassé');
+    });
+    $this->artisan('envoi:liens:sonde')->assertFailed();
+    expect($debut->diffInSeconds(now()))->toBeLessThanOrEqual(616);
+    $restants = DB::table('envoi_liens_hotes')->where('workspace_id', $this->ws)->whereNull('sonde_controle_le')->pluck('hote')->all();
+    expect($restants)->not->toBe([]);
+
+    Carbon::setTestNow(now()->addHour());
+    $vus = [];
+    Http::swap((new Factory)->preventStrayRequests()->fake(function ($requete) use (&$vus) {
+        $vus[] = parse_url($requete->url(), PHP_URL_HOST);
+
+        return Http::response('', 200);
+    }));
+    $this->artisan('envoi:liens:sonde')->assertSuccessful();
+    expect(array_diff($restants, array_slice($vus, 0, count($restants))))->toBe([])->and($vus)->toHaveCount(81);
+});
+
+test('L5B-S reprise : un contrôle favorable ANCIEN ne suffit pas', function () {
+    slEnregistrer($this, SL_HOTE);
+    DB::table('envoi_liens_hotes')->where('hote', SL_HOTE)->update(['liste_statut' => 'non_liste', 'suspendu_le' => now()->subDays(3), 'non_liste_le' => now()->subHours(2)]);
+    $id = (int) slHote($this)->id;
+    slReprise($this, $id)->assertStatus(409)->assertJsonPath('error', 'encore_liste');
+    WorkspaceContext::set($this->ws);
+    DB::table('envoi_liens_hotes')->where('hote', SL_HOTE)->update(['non_liste_le' => now()->subMinutes(10)]);
+    slReprise($this, $id)->assertOk();
+});
+
+// --- schéma -----------------------------------------------------------------------------------------------------------------
 
 test('L5B-S schéma : journal en ajout seul, hôte jamais supprimé, retour refusé dès qu\'une ligne existe', function () {
     slEnregistrer($this, SL_HOTE);

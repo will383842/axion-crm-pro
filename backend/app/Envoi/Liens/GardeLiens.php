@@ -8,7 +8,8 @@ use Illuminate\Support\Facades\Log;
 /**
  * ENV-L5B — porte des liens, à CHAQUE message, sur le message final. Interrupteur `envoi.liens.mode` : « avertir » journalise
  * seulement ; toute autre valeur bloque, et l'envoi réel actif bloque TOUJOURS. Un hôte suspendu (liste noire) retient le message quel
- * que soit le mode. Un refus n'écarte jamais le destinataire : l'inscription reste active et sera reprise.
+ * que soit le mode, et un lien de désinscription mort (sonde) aussi : sans lui, le destinataire ne peut plus dire non.
+ * Un refus n'écarte jamais le destinataire : l'inscription reste active et sera reprise.
  * Toutes les lectures filtrent l'espace (la RLS est contournée sous le propriétaire).
  */
 final class GardeLiens
@@ -24,13 +25,22 @@ final class GardeLiens
         $depot = new DepotHotesLiens;
         $etat = $depot->etat($ws, $presents['liens'], $presents['nus']);
         if ($etat['suspendus'] !== []) {
-            $motifs = array_map(fn (string $h) => "Hôte suspendu (liste noire) : « {$h} ».", $etat['suspendus']);
+            $motifs = array_map(MotifLien::HoteSuspendu->texte(...), $etat['suspendus']);
             Log::warning('envoi.liens_suspendus', ['workspace_id' => $ws, 'inscription_id' => $ins->id, 'motifs' => $motifs]);
             throw new RefusContenu($motifs, true, $etat['a_verifier']);
         }
-        $motifs = $this->motifs($ws, $ins, $rang, $brut, $domaineEnvoi, $variables, $etat['injoignables']);
-        if ($motifs === [] && $etat['a_verifier'] === []) {
+        // Décidé ICI, sur l'état de la sonde : `ControleurLiens` exclut le lien de désinscription, il ne peut pas le retenir.
+        $morts = array_map(MotifLien::LienInjoignable->texte(...), $etat['injoignables']);
+        $contenu = $this->motifs($ws, $ins, $rang, $brut, $domaineEnvoi, $variables);
+        if ($contenu === [] && $morts === [] && $etat['a_verifier'] === []) {
             return;
+        }
+        if ($morts !== []) {
+            Log::warning('envoi.liens_injoignables', ['workspace_id' => $ws, 'inscription_id' => $ins->id, 'motifs' => $morts]);
+        }
+        $stopMort = array_values(array_intersect($etat['injoignables'], $presents['desinscription']));
+        if (! self::bloque() && $stopMort !== []) {
+            throw new RefusContenu(array_map(MotifLien::LienInjoignable->texte(...), $stopMort), true, $etat['a_verifier'], $etat['en_panne']);
         }
         if (! self::bloque()) {
             $depot->enregistrer($ws, $etat['a_verifier']);
@@ -40,11 +50,12 @@ final class GardeLiens
 
             return;
         }
-        if ($motifs !== []) {
-            throw new RefusContenu($motifs, false, $etat['a_verifier']);
+        if ($contenu !== [] || $morts !== []) {
+            // Rien à corriger quand seul l'hôte est muet : on réessaie bientôt, sans alerter la campagne.
+            throw new RefusContenu([...$contenu, ...$morts], $contenu === [], $etat['a_verifier'], $etat['en_panne']);
         }
         Log::warning('envoi.liens_en_attente', ['workspace_id' => $ws, 'inscription_id' => $ins->id, 'hotes' => $etat['a_verifier']]);
-        throw new RefusContenu(array_map(fn (string $h) => "Hôte sans contrôle favorable récent : « {$h} ».", $etat['a_verifier']), true, $etat['a_verifier']);
+        throw new RefusContenu(array_map(MotifLien::ControleEnAttente->texte(...), $etat['a_verifier']), true, $etat['a_verifier'], $etat['en_panne']);
     }
 
     /** L'envoi réel est seulement LU ici : quand il est actif, « avertir » ne vaut plus. */
@@ -57,12 +68,11 @@ final class GardeLiens
      * Motifs de niveaux 1 et 2 (forçages déduits), journalisés avec les avertissements.
      *
      * @param  array<string, string>  $variables
-     * @param  list<string>  $injoignables
      * @return list<string>
      */
-    private function motifs(string $ws, \stdClass $ins, int $rang, string $brut, string $domaineEnvoi, array $variables, array $injoignables): array
+    private function motifs(string $ws, \stdClass $ins, int $rang, string $brut, string $domaineEnvoi, array $variables): array
     {
-        $controle = new ControleurLiens(self::liste('envoi.liens.hotes_listes'), (string) config('envoi.liens.site_principal'), $injoignables);
+        $controle = new ControleurLiens(self::liste('envoi.liens.hotes_listes'), (string) config('envoi.liens.site_principal'));
         // Premier passage au plus strict : un message sans rien à signaler ne coûte aucune autre lecture.
         $r = $controle->analyser($brut, $domaineEnvoi, TypeCampagne::ProspectionFroid, $rang, $variables);
         if ($r['bloquants'] === [] && $r['forcables'] === [] && $r['avertissements'] === []) {

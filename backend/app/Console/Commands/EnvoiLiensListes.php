@@ -25,7 +25,9 @@ class EnvoiLiensListes extends Command
             return self::SUCCESS;
         }
         $bilan = ['liste' => 0, 'non_liste' => 0, 'douteux' => 0];
-        foreach ($depot->aControler() as $hote => $lignes) {
+        $hotes = $depot->aControler();
+        $bilan['douteux'] += $depot->espacesEnErreur; // les autres espaces sont contrôlés, mais ce passage n'est pas un vert
+        foreach ($hotes as $hote => $lignes) {
             [$statut, $detail] = $verification->verifier($hote);
             foreach ($lignes as $l) {
                 try {

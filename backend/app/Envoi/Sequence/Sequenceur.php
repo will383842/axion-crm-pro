@@ -15,8 +15,10 @@ use App\Envoi\Exceptions\InjectionIncertaine;
 use App\Envoi\Exceptions\RefusDefinitifServeur;
 use App\Envoi\Gardes\DemandeEnvoi;
 use App\Envoi\Gardes\EnvoiAutorise;
+use App\Envoi\Liens\AlerteLiens;
 use App\Envoi\Liens\DepotHotesLiens;
 use App\Envoi\Liens\GardeLiens;
+use App\Envoi\Liens\MotifLien;
 use App\Envoi\Liens\RefusContenu;
 use App\Envoi\Message\ComposeurMessage;
 use App\Envoi\Message\LecteurVariables;
@@ -537,18 +539,22 @@ final class Sequenceur
 
     /**
      * ENV-L5B : le contenu, ou l'état d'un lien, retient le message. Ni compteur d'échecs ni compteur de reports, inscription toujours
-     * active. UNE alerte par campagne (jamais par destinataire) ; une attente n'alerte pas ici, la surveillance des hôtes l'a déjà fait.
+     * active. UNE alerte par campagne et nature de refus (jamais par destinataire). Un hôte suspendu ou muet a déjà son alerte
+     * (`DepotHotesLiens`) ; une attente due à une surveillance qui ne contrôle plus alerte ICI, car la tâche en panne ne le peut pas.
      */
     private function reporterContenu(string $ws, string $inscriptionId, RefusContenu $e, DateTimeImmutable $maintenant): string
     {
         try {
             $heures = $e->attente ? self::REPORT_ATTENTE_LIEN_HEURES : self::REPORT_CONTENU_HEURES;
             DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('id', $inscriptionId)->where('statut', 'active')->update([
-                'derniere_erreur' => mb_substr('Contenu refusé : ' . implode(' ; ', $e->motifs), 0, 500),
+                'derniere_erreur' => mb_substr(MotifLien::PREFIXE . implode(MotifLien::SEPARATEUR, $e->motifs), 0, 500),
                 'derniere_erreur_le' => $maintenant->format('c'),
                 'prochaine_echeance' => $maintenant->modify("+{$heures} hours")->format('c'),
             ]);
             (new DepotHotesLiens)->enregistrer($ws, $e->hotesAVerifier); // la transaction du départ est défaite : c'est ici qu'on l'écrit
+            if ($e->hotesEnPanne !== []) {
+                AlerteLiens::critique('attente:' . $ws, 'envoi.liens_surveillance_en_panne : des messages attendent, leurs liens n\'ont plus de contrôle favorable récent. Vérifier envoi:liens:listes et envoi:liens:sonde.', ['workspace_id' => $ws, 'hotes' => $e->hotesEnPanne]);
+            }
             if (! $e->attente) {
                 $this->alerterContenuUneFois($ws, $inscriptionId, $e);
             }
@@ -559,7 +565,11 @@ final class Sequenceur
         return self::REPORTE;
     }
 
-    /** La mémoire est le journal métier (ajout seul). Séquence sans campagne : une alerte par séquence. */
+    /**
+     * La mémoire est le journal métier (ajout seul), par nature des motifs et sans leurs valeurs (un hôte bâti sur une variable donnerait
+     * une alerte par destinataire) : un refus d'une autre nature alerte donc de nouveau. Le contenu d'une campagne lancée est figé ; le
+     * corriger crée une autre campagne, qui a sa propre alerte. Sans campagne : par séquence.
+     */
     private function alerterContenuUneFois(string $ws, string $inscriptionId, RefusContenu $e): void
     {
         $s = DB::table('envoi_inscriptions AS i')->join('envoi_sequences AS s', fn ($j) => $j->on('s.id', 'i.sequence_id')->on('s.workspace_id', 'i.workspace_id'))
@@ -568,11 +578,15 @@ final class Sequenceur
             return;
         }
         [$type, $id] = $s->campagne_id === null ? ['envoi_sequence', (string) $s->id] : ['envoi_campagne', (string) $s->campagne_id];
-        if (DB::table('business_events')->where('workspace_id', $ws)->where('resource_type', $type)->where('resource_id', $id)->where('action', self::ACTION_CONTENU_REFUSE)->exists()) {
+        $natures = array_values(array_unique(array_map(fn (string $m) => (string) preg_replace('/« .*? »/u', '« »', $m), $e->motifs)));
+        sort($natures);
+        $repere = hash('sha256', implode("\n", $natures));
+        if (DB::table('business_events')->where('workspace_id', $ws)->where('resource_type', $type)->where('resource_id', $id)->where('action', self::ACTION_CONTENU_REFUSE)
+            ->where('context->repere', $repere)->exists()) {
             return;
         }
         Log::critical('envoi.campagne_contenu_refuse : le contenu bloque les départs, correction requise.', ['workspace_id' => $ws, $type => $id, 'motifs' => $e->motifs]);
-        AuditLogger::log(self::ACTION_CONTENU_REFUSE, ['workspace_id' => $ws, 'resource_type' => $type, 'resource_id' => $id, 'motifs' => $e->motifs]);
+        AuditLogger::log(self::ACTION_CONTENU_REFUSE, ['workspace_id' => $ws, 'resource_type' => $type, 'resource_id' => $id, 'motifs' => $e->motifs, 'repere' => $repere]);
     }
 
     /**

@@ -54,7 +54,8 @@ export interface paths {
          * Lever à la main la suspension d'un hôte (tracé, ajout seul)
          * @description Réservé à l'opérateur plateforme (liste d'identifiants posée dans l'environnement), jamais par jeton d'API. En-tête
          *     `X-Code-Confirmation` exigé. 403 `operateur_requis`, `jeton_refuse`, `double_auth_requise`, `confirmation_requise` ou
-         *     `confirmation_refusee`. 409 `pas_suspendu`, ou `encore_liste` tant qu'aucun contrôle postérieur à la suspension n'est favorable.
+         *     `confirmation_refusee`. 409 `pas_suspendu`, ou `encore_liste` tant qu'aucun contrôle de moins de 45 minutes et postérieur à
+         *     la suspension n'est favorable.
          */
         post: operations["reprendreHoteLien"];
         delete?: never;
@@ -104,7 +105,7 @@ export interface components {
              */
             liste_statut: "inconnu" | "non_liste" | "liste" | "douteux";
             repris_le: components["schemas"]["DateOuNul"];
-            /** @description Suspendu, et un contrôle postérieur est favorable. */
+            /** @description Suspendu, et un contrôle récent (45 minutes) et postérieur est favorable. */
             reprise_possible: boolean;
             sonde_controle_le: components["schemas"]["DateOuNul"];
             sonde_detail: string | null;

@@ -21,7 +21,7 @@ class EnvoiLiensHotesController extends ApiController
 {
     private const REFUS_REPRISE = [
         DepotHotesLiens::PAS_SUSPENDU => 'Cet hôte n’est pas suspendu.',
-        DepotHotesLiens::ENCORE_LISTE => 'Aucun contrôle depuis la suspension ne montre que cet hôte est sorti de la liste noire. Attendez le prochain contrôle favorable.',
+        DepotHotesLiens::ENCORE_LISTE => 'Aucun contrôle récent, fait depuis la suspension, ne montre que cet hôte est sorti de la liste noire. Attendez le prochain contrôle favorable.',
     ];
 
     public function __construct(private readonly DepotHotesLiens $depot) {}

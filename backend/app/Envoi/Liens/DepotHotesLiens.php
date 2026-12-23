@@ -7,6 +7,7 @@ use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Throwable;
 
 /**
  * ENV-L5B — hôtes de liens surveillés (`envoi_liens_hotes`, un état par espace) et leur journal (`envoi_liens_controles`, ajout seul).
@@ -26,6 +27,9 @@ final class DepotHotesLiens
     /** Un hôte qu'aucune séquence active ni aucun départ ne porte plus sort des contrôles (jamais de la table). */
     private const VU_DEPUIS_JOURS = 90;
 
+    /** Espaces qu'`aControler()` n'a pas pu lire : la commande qui l'appelle doit finir en échec. */
+    public int $espacesEnErreur = 0;
+
     private const COLONNES = ['id', 'hote', 'liste_statut', 'liste_zone', 'liste_controle_le', 'non_liste_le', 'suspendu_le', 'suspension_motif',
         'sonde_statut', 'sonde_detail', 'sonde_controle_le', 'repris_le', 'repris_par'];
 
@@ -36,15 +40,15 @@ final class DepotHotesLiens
     }
 
     /**
-     * Ce que l'état des hôtes impose à un message.
+     * Ce que l'état des hôtes impose à un message. `en_panne` : les hôtes que la surveillance aurait déjà dû contrôler de nouveau.
      *
      * @param  list<string>  $liens  hôtes des liens
      * @param  list<string>  $nus  domaines écrits sans lien : seule une suspension les concerne
-     * @return array{suspendus: list<string>, injoignables: list<string>, a_verifier: list<string>}
+     * @return array{suspendus: list<string>, injoignables: list<string>, a_verifier: list<string>, en_panne: list<string>}
      */
     public function etat(string $ws, array $liens, array $nus): array
     {
-        $vide = ['suspendus' => [], 'injoignables' => [], 'a_verifier' => []];
+        $vide = ['suspendus' => [], 'injoignables' => [], 'a_verifier' => [], 'en_panne' => []];
         $tous = array_values(array_unique([...$liens, ...$nus]));
         if ($tous === [] || ! self::pret()) {
             return $vide;
@@ -53,7 +57,7 @@ final class DepotHotesLiens
         $sonde = config('envoi.liens.sonde_active') === true;
         $lignes = DB::table('envoi_liens_hotes')->where('workspace_id', $ws)
             ->whereIn('hote', array_values(array_unique(array_merge(...array_map(self::avecParents(...), $tous)))))
-            ->get(['hote', 'suspendu_le', 'non_liste_le', 'joignable_le', 'sonde_statut'])->keyBy('hote');
+            ->get(['hote', 'suspendu_le', 'non_liste_le', 'joignable_le', 'sonde_statut', 'sonde_controle_le', 'vu_le', 'cree_le'])->keyBy('hote');
         $r = $vide;
         foreach ($tous as $hote) {
             foreach (self::avecParents($hote) as $nom) {
@@ -71,10 +75,22 @@ final class DepotHotesLiens
             $injoignable = $sonde && $l !== null && $l->sonde_statut === 'injoignable';
             if ($injoignable) {
                 $r['injoignables'][] = $hote;
+                if (! self::recent($l->sonde_controle_le, self::TOLERANCE_SONDE_MIN)) {
+                    $r['en_panne'][] = $hote; // la sonde ne tourne plus : personne ne constatera son retour
+                }
             }
-            if (($listes && ! self::recent($l?->non_liste_le, self::TOLERANCE_LISTES_MIN))
-                || ($sonde && ! $injoignable && ! self::recent($l?->joignable_le, self::TOLERANCE_SONDE_MIN))) {
-                $r['a_verifier'][] = $hote;
+            $manques = array_filter([
+                $listes && ! self::recent($l?->non_liste_le, self::TOLERANCE_LISTES_MIN) ? [$l?->non_liste_le, self::TOLERANCE_LISTES_MIN] : null,
+                $sonde && ! $injoignable && ! self::recent($l?->joignable_le, self::TOLERANCE_SONDE_MIN) ? [$l?->joignable_le, self::TOLERANCE_SONDE_MIN] : null,
+            ]);
+            if ($manques === []) {
+                continue;
+            }
+            $r['a_verifier'][] = $hote;
+            // Un hôte tout juste inscrit (ou sorti des contrôles depuis longtemps) attend normalement son premier passage.
+            $suivi = $l !== null && self::recent($l->vu_le, self::VU_DEPUIS_JOURS * 1440);
+            if ($suivi && array_filter($manques, fn (array $m): bool => ! self::recent($m[0] ?? $l->cree_le, $m[1])) !== []) {
+                $r['en_panne'][] = $hote;
             }
         }
 
@@ -85,7 +101,7 @@ final class DepotHotesLiens
     public function enregistrer(string $ws, array $hotes): void
     {
         $lignes = array_map(
-            fn (string $h) => ['workspace_id' => $ws, 'hote' => $h, 'vu_le' => now()->format('c')],
+            fn (string $h) => ['workspace_id' => $ws, 'hote' => $h, 'vu_le' => now()->format('c'), 'cree_le' => now()->format('c')],
             array_values(array_unique(array_filter($hotes, self::valide(...)))),
         );
         if ($lignes !== [] && self::pret()) {
@@ -95,36 +111,52 @@ final class DepotHotesLiens
 
     /**
      * Inscrit le site principal et les hôtes des séquences actives de chaque espace d'envoi, puis rend les hôtes à contrôler.
+     * Un espace en erreur est journalisé et compté (`espacesEnErreur`) ; les autres sont contrôlés quand même.
      *
-     * @return array<string, list<array{ws: string, id: int}>> hôte => ses lignes (un même hôte n'est contrôlé qu'une fois)
+     * @return array<string, list<array{ws: string, id: int, sonde_le: ?string}>> hôte => ses lignes (un même hôte n'est contrôlé qu'une fois)
      */
     public function aControler(): array
     {
         $r = [];
-        foreach (DB::table('workspaces')->pluck('id') as $ws) {
+        $this->espacesEnErreur = 0;
+        foreach (DB::table('workspaces')->whereNull('deleted_at')->pluck('id') as $ws) {
             $ws = (string) $ws;
-            $lignes = WorkspaceContext::run($ws, function () use ($ws) {
-                if (DB::table('envoi_domaines')->where('workspace_id', $ws)->exists()) {
-                    $this->enregistrer($ws, [ControleurLiens::hote((string) config('envoi.liens.site_principal')), ...$this->hotesDesSequences($ws)]);
-                }
+            try {
+                $lignes = $this->hotesDeLEspace($ws);
+            } catch (Throwable $e) {
+                $this->espacesEnErreur++;
+                Log::error('envoi.liens_espace_non_controle', ['workspace_id' => $ws, 'erreur' => $e::class]);
 
-                return DB::table('envoi_liens_hotes')->where('workspace_id', $ws)
-                    ->where(fn ($q) => $q->where('vu_le', '>=', now()->subDays(self::VU_DEPUIS_JOURS)->format('c'))->orWhereNotNull('suspendu_le'))
-                    ->orderBy('hote')->get(['id', 'hote']);
-            });
+                continue;
+            }
             foreach ($lignes as $l) {
-                $r[(string) $l->hote][] = ['ws' => $ws, 'id' => (int) $l->id];
+                $r[(string) $l->hote][] = ['ws' => $ws, 'id' => (int) $l->id, 'sonde_le' => $l->sonde_controle_le === null ? null : (string) $l->sonde_controle_le];
             }
         }
 
         return $r;
     }
 
-    /** Résultat d'un contrôle de listes. Une mise en liste suspend l'hôte dans la même transaction ; l'alerte part à la bascule seulement. */
+    /** @return list<\stdClass> */
+    private function hotesDeLEspace(string $ws): array
+    {
+        return WorkspaceContext::run($ws, fn (): array => DB::transaction(function () use ($ws): array {
+            if (DB::table('envoi_domaines')->where('workspace_id', $ws)->exists()) {
+                $this->enregistrer($ws, [ControleurLiens::hote((string) config('envoi.liens.site_principal')), ...$this->hotesDesSequences($ws)]);
+            }
+
+            return array_values(DB::table('envoi_liens_hotes')->where('workspace_id', $ws)
+                ->where(fn ($q) => $q->where('vu_le', '>=', now()->subDays(self::VU_DEPUIS_JOURS)->format('c'))->orWhereNotNull('suspendu_le'))
+                ->orderBy('hote')->get(['id', 'hote', 'sonde_controle_le'])->all());
+        }));
+    }
+
+    /** Résultat d'un contrôle de listes. Une mise en liste suspend l'hôte dans la même transaction ; l'alerte suit, une fois (voir `dejaAlerte`). */
     public function noterListe(string $ws, int $id, string $statut, ?string $detail): void
     {
-        $suspendu = WorkspaceContext::run($ws, fn () => DB::transaction(function () use ($ws, $id, $statut, $detail): ?string {
-            $l = DB::table('envoi_liens_hotes')->where('workspace_id', $ws)->where('id', $id)->lockForUpdate()->first(['hote', 'suspendu_le']);
+        $l = WorkspaceContext::run($ws, fn () => DB::transaction(function () use ($ws, $id, $statut, $detail): ?\stdClass {
+            $lire = fn () => DB::table('envoi_liens_hotes')->where('workspace_id', $ws)->where('id', $id)->lockForUpdate()->first(['hote', 'suspendu_le', 'suspension_motif']);
+            $l = $lire();
             if ($l === null) {
                 return null;
             }
@@ -142,23 +174,40 @@ final class DepotHotesLiens
                 $this->tracer($ws, $id, 'suspension', 'suspendu', $detail);
             }
 
-            return $bascule ? (string) $l->hote : null;
+            return $lire();
         }));
-        if ($suspendu !== null) {
-            Log::critical('[ENVOI] Hôte de lien sur liste noire : départ des messages qui le portent suspendu, reprise manuelle.', ['workspace_id' => $ws, 'hote' => $suspendu, 'liste' => $detail]);
-            WorkspaceContext::run($ws, fn () => AuditLogger::log('envoi.liens.hote_suspendu', [
-                'workspace_id' => $ws, 'resource_type' => 'envoi_lien_hote', 'resource_id' => $id, 'hote' => $suspendu, 'liste' => $detail,
-            ]));
+        if ($l === null || $l->suspendu_le === null) {
+            return;
         }
+        $repere = (string) strtotime((string) $l->suspendu_le);
+        WorkspaceContext::run($ws, function () use ($ws, $id, $l, $repere): void {
+            if (self::dejaAlerte($ws, $id, 'envoi.liens.hote_suspendu', $repere)) {
+                return;
+            }
+            Log::critical('[ENVOI] Hôte de lien sur liste noire : départ des messages qui le portent suspendu, reprise manuelle.', ['workspace_id' => $ws, 'hote' => $l->hote, 'liste' => $l->suspension_motif]);
+            AuditLogger::log('envoi.liens.hote_suspendu', [
+                'workspace_id' => $ws, 'resource_type' => 'envoi_lien_hote', 'resource_id' => $id, 'hote' => $l->hote, 'liste' => $l->suspension_motif, 'repere' => $repere,
+            ]);
+        });
+    }
+
+    /**
+     * Le journal métier est écrit APRÈS l'alerte : sa présence prouve qu'elle est partie. Un processus tué entre l'écriture de l'état et
+     * l'alerte la laisse donc à refaire au passage suivant (une alerte en double plutôt que perdue).
+     */
+    private static function dejaAlerte(string $ws, int $id, string $action, string $repere): bool
+    {
+        return DB::table('business_events')->where('workspace_id', $ws)->where('resource_type', 'envoi_lien_hote')->where('resource_id', (string) $id)
+            ->where('action', $action)->where('context->repere', $repere)->exists();
     }
 
     /** @param  ?bool  $joignable  null = douteux (panne probable de notre côté) : le compteur d'échecs ne bouge pas */
     public function noterSonde(string $ws, int $id, ?bool $joignable, string $detail): void
     {
-        WorkspaceContext::run($ws, fn () => DB::transaction(function () use ($ws, $id, $joignable, $detail): void {
-            $l = DB::table('envoi_liens_hotes')->where('workspace_id', $ws)->where('id', $id)->lockForUpdate()->first(['hote', 'sonde_statut', 'sonde_echecs']);
+        $injoignable = WorkspaceContext::run($ws, fn () => DB::transaction(function () use ($ws, $id, $joignable, $detail): ?\stdClass {
+            $l = DB::table('envoi_liens_hotes')->where('workspace_id', $ws)->where('id', $id)->lockForUpdate()->first(['hote', 'sonde_echecs', 'joignable_le']);
             if ($l === null) {
-                return;
+                return null;
             }
             $echecs = match ($joignable) {
                 true => 0, false => (int) $l->sonde_echecs + 1, null => (int) $l->sonde_echecs
@@ -172,14 +221,27 @@ final class DepotHotesLiens
             DB::table('envoi_liens_hotes')->where('workspace_id', $ws)->where('id', $id)
                 ->update($maj + ($joignable === true ? ['joignable_le' => now()->format('c')] : []));
             $this->tracer($ws, $id, 'sonde', $statut, $detail);
-            if ($statut === 'injoignable' && $l->sonde_statut !== 'injoignable') {
-                Log::warning('envoi.lien_injoignable', ['workspace_id' => $ws, 'hote' => $l->hote, 'detail' => $detail]);
-            }
+
+            return $statut === 'injoignable' ? $l : null;
         }));
+        if ($injoignable === null) {
+            return;
+        }
+        // Une panne = un même dernier succès : une alerte par panne.
+        $repere = $injoignable->joignable_le === null ? 'jamais' : (string) strtotime((string) $injoignable->joignable_le);
+        WorkspaceContext::run($ws, function () use ($ws, $id, $injoignable, $detail, $repere): void {
+            if (self::dejaAlerte($ws, $id, 'envoi.liens.hote_injoignable', $repere)) {
+                return;
+            }
+            Log::critical('[ENVOI] Hôte de lien injoignable : les messages qui le portent attendent qu\'il réponde.', ['workspace_id' => $ws, 'hote' => $injoignable->hote, 'detail' => $detail]);
+            AuditLogger::log('envoi.liens.hote_injoignable', [
+                'workspace_id' => $ws, 'resource_type' => 'envoi_lien_hote', 'resource_id' => $id, 'hote' => $injoignable->hote, 'detail' => $detail, 'repere' => $repere,
+            ]);
+        });
     }
 
     /**
-     * Lève une suspension : il faut un contrôle FAVORABLE postérieur à la suspension (sinon le passage suivant suspendrait de nouveau).
+     * Lève une suspension : il faut un contrôle FAVORABLE récent et postérieur à la suspension (sinon le passage suivant suspendrait de nouveau).
      * État et trace dans la même transaction.
      *
      * @return ?string null si repris, sinon le code du refus
@@ -204,7 +266,8 @@ final class DepotHotesLiens
     {
         return match (true) {
             $l->suspendu_le === null => self::PAS_SUSPENDU,
-            $l->liste_statut === 'liste' || $l->non_liste_le === null || strtotime((string) $l->non_liste_le) <= strtotime((string) $l->suspendu_le) => self::ENCORE_LISTE,
+            $l->liste_statut === 'liste' || ! self::recent($l->non_liste_le, self::TOLERANCE_LISTES_MIN)
+                || strtotime((string) $l->non_liste_le) <= strtotime((string) $l->suspendu_le) => self::ENCORE_LISTE,
             default => null,
         };
     }

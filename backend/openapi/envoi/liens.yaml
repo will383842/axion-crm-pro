@@ -52,7 +52,8 @@ paths:
       description: |
         Réservé à l'opérateur plateforme (liste d'identifiants posée dans l'environnement), jamais par jeton d'API. En-tête
         `X-Code-Confirmation` exigé. 403 `operateur_requis`, `jeton_refuse`, `double_auth_requise`, `confirmation_requise` ou
-        `confirmation_refusee`. 409 `pas_suspendu`, ou `encore_liste` tant qu'aucun contrôle postérieur à la suspension n'est favorable.
+        `confirmation_refusee`. 409 `pas_suspendu`, ou `encore_liste` tant qu'aucun contrôle de moins de 45 minutes et postérieur à
+        la suspension n'est favorable.
       parameters:
         - $ref: './commun.yaml#/components/parameters/Identifiant'
       requestBody:
@@ -99,7 +100,7 @@ components:
         sonde_detail: { type: [string, 'null'] }
         sonde_controle_le: { $ref: '#/components/schemas/DateOuNul' }
         repris_le: { $ref: '#/components/schemas/DateOuNul' }
-        reprise_possible: { type: boolean, description: 'Suspendu, et un contrôle postérieur est favorable.' }
+        reprise_possible: { type: boolean, description: 'Suspendu, et un contrôle récent (45 minutes) et postérieur est favorable.' }
     ControleHoteLien:
       type: object
       required: [id, nature, resultat, detail, auteur, motif, controle_le]

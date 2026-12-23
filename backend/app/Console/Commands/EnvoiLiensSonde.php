@@ -13,6 +13,9 @@ class EnvoiLiensSonde extends Command
 {
     public const SIGNATURE_PLANIFIEE = 'envoi:liens:sonde';
 
+    /** Un hôte muet coûte jusqu'à 16 s : au-delà de cette durée, le passage s'arrête et les hôtes restants seront les premiers du suivant. */
+    private const DUREE_MAX_SECONDES = 600;
+
     protected $signature = self::SIGNATURE_PLANIFIEE;
 
     protected $description = 'Vérifie que les hôtes de liens répondent ; plusieurs échecs de suite donnent le motif « lien injoignable ».';
@@ -25,14 +28,27 @@ class EnvoiLiensSonde extends Command
             return self::SUCCESS;
         }
         $hotes = $depot->aControler();
+        // Jamais sondés d'abord, puis les plus anciens ; un hôte présent dans plusieurs espaces compte pour son passage le plus ancien.
+        $age = function (array $lignes): int {
+            $quand = array_map(fn (array $l): int => $l['sonde_le'] === null ? 0 : (int) strtotime($l['sonde_le']), $lignes);
+            sort($quand);
+
+            return $quand[0] ?? 0;
+        };
+        uasort($hotes, fn (array $a, array $b): int => $age($a) <=> $age($b));
         $resultats = [];
+        $fin = now()->addSeconds(self::DUREE_MAX_SECONDES);
         foreach (array_keys($hotes) as $hote) {
+            if (now()->greaterThanOrEqualTo($fin)) {
+                break;
+            }
             $resultats[$hote] = $sonde->sonder($hote);
         }
         $joignables = count(array_filter($resultats, fn (array $r) => $r[0]));
         // Aucun hôte ne répond : panne probable de NOTRE côté. Personne n'est déclaré injoignable, aucun compteur ne bouge.
         $panne = $resultats !== [] && $joignables === 0;
-        $echecs = 0;
+        $echecs = $depot->espacesEnErreur;
+        $restants = count($hotes) - count($resultats);
         foreach ($resultats as $hote => [$joignable, $detail]) {
             foreach ($hotes[$hote] as $l) {
                 try {
@@ -48,6 +64,10 @@ class EnvoiLiensSonde extends Command
             Log::warning('envoi.liens_sonde_douteuse : aucun hôte ne répond, panne probable de notre côté.', ['hotes' => count($resultats)]);
         }
 
-        return $panne || $echecs > 0 ? self::FAILURE : self::SUCCESS;
+        if ($restants > 0) {
+            Log::warning('envoi.liens_sonde_incomplete : durée maximale atteinte, les hôtes restants passeront les premiers.', ['restants' => $restants]);
+        }
+
+        return $panne || $echecs > 0 || $restants > 0 ? self::FAILURE : self::SUCCESS;
     }
 }

@@ -8,7 +8,8 @@ namespace App\Envoi\Liens;
  * un domaine nu SUIVI d'un chemin, une adresse IP. Un domaine nu sans chemin reste du texte, sauf raccourcisseur, traqueur ou
  * hôte listé (niveau 1 même nu). Les adresses e-mail sont ignorées. Le lien de désinscription (en-tête `List-Unsubscribe`) est exclu. Niveau 1 (`bloquants`) : jamais forçable. Niveau 2 (`forcables`) : forçable par
  * l'opérateur. Niveau 3 (`avertissements`) : signalé seulement.
- * Aucune interrogation ici : les hôtes listés viennent de la configuration, les injoignables de la sonde (`DepotHotesLiens`).
+ * Aucune interrogation ici : les hôtes listés viennent de la configuration ; la sonde et
+ * la surveillance relèvent de `GardeLiens`, lien de désinscription compris.
  */
 final class ControleurLiens
 {
@@ -35,9 +36,8 @@ final class ControleurLiens
 
     /**
      * @param  list<string>  $hotesListes  hôtes signalés (liste de l'exploitant)
-     * @param  list<string>  $injoignables  hôtes que la sonde HTTP a déclarés injoignables (comparaison exacte)
      */
-    public function __construct(array $hotesListes = [], string $sitePrincipal = 'axion-ia.com', private readonly array $injoignables = [])
+    public function __construct(array $hotesListes = [], string $sitePrincipal = 'axion-ia.com')
     {
         $this->hotesListes = array_map(self::hote(...), $hotesListes);
         $this->sitePrincipal = self::hote($sitePrincipal);
@@ -59,7 +59,7 @@ final class ControleurLiens
         foreach ($variables as $nom => $valeur) {
             $dans = self::reperer($valeur);
             if ($dans['liens'] !== [] || array_filter($dans['nus'], fn (string $d) => $this->interdit(self::hote($d)) !== null) !== []) {
-                $bloquants[] = "La variable « {$nom} » produit un lien : interdit.";
+                $bloquants[] = MotifLien::Variable->texte($nom);
             }
         }
         foreach ($trouves['nus'] as $nu) {
@@ -73,22 +73,20 @@ final class ControleurLiens
             $hotes[$hote] = true;
             // Sans point, IPv6, IPv4 (dernier libellé numérique, comme le lit un navigateur) ou caractère encodé.
             if (! str_contains($hote, '.') || preg_match('/[%\[\]:]|(^|\.)(\d+|0x[0-9a-f]*)$/', $hote) === 1) {
-                $bloquants[] = "Lien illisible ou vers une adresse IP : « {$hote} ».";
+                $bloquants[] = MotifLien::Illisible->texte($hote);
             } elseif (($motif = $this->interdit($hote)) !== null) {
                 $bloquants[] = $motif;
-            } elseif (in_array($hote, $this->injoignables, true)) {
-                $bloquants[] = "Lien injoignable : « {$hote} ».";
             }
             if (self::parmi($hote, [$this->sitePrincipal])) {
                 if ($type !== TypeCampagne::Clients) {
-                    $forcables[] = "Lien vers le site principal (« {$hote} ») hors campagne clients.";
+                    $forcables[] = MotifLien::SitePrincipal->texte($hote);
                 }
             } elseif (! self::parmi($hote, [strtolower($domaineEnvoi)])) {
-                $forcables[] = "Hôte hors du domaine d'envoi : « {$hote} ».";
+                $forcables[] = MotifLien::HorsDomaine->texte($hote);
             }
         }
         if ($liens !== [] && $rang === 1 && $type === TypeCampagne::ProspectionFroid) {
-            $forcables[] = 'Lien dans le premier message à froid.';
+            $forcables[] = MotifLien::PremierMessage->texte();
         }
         if (count(array_unique($liens)) > 2) {
             $avertissements[] = 'Plus de deux liens dans le message.';
@@ -103,15 +101,23 @@ final class ControleurLiens
     }
 
     /**
-     * Hôtes portés par un message final, lien de désinscription COMPRIS (un destinataire le voit comme les autres).
+     * Hôtes portés par un message final, lien de désinscription COMPRIS, qu'il soit dans le corps ou seulement dans l'en-tête
+     * `List-Unsubscribe` (c'est lui que la messagerie appelle).
      *
-     * @return array{liens: list<string>, nus: list<string>}
+     * @return array{liens: list<string>, nus: list<string>, desinscription: list<string>}
      */
     public static function hotesDuMessage(string $brut): array
     {
-        $corps = (preg_split('/\r?\n\r?\n/', $brut, 2) ?: [])[1] ?? '';
+        [$entetes, $corps] = array_pad(preg_split('/\r?\n\r?\n/', $brut, 2) ?: [$brut], 2, '');
+        $entetes = (string) preg_replace('/\r?\n[ \t]+/', ' ', (string) $entetes);
+        $desinscription = [];
+        if (preg_match('/^List-Unsubscribe:(.*)$/mi', $entetes, $ligne) === 1) {
+            preg_match_all('/<(https?:[^>]+)>/i', $ligne[1], $m);
+            $desinscription = array_values(array_unique(array_map(self::hote(...), $m[1])));
+        }
+        $corps = self::hotesDuTexte(self::decoder($brut, (string) $corps));
 
-        return self::hotesDuTexte(self::decoder($brut, $corps));
+        return ['liens' => array_values(array_unique([...$corps['liens'], ...$desinscription])), 'nus' => $corps['nus'], 'desinscription' => $desinscription];
     }
 
     /** @return array{liens: list<string>, nus: list<string>} */
@@ -142,10 +148,10 @@ final class ControleurLiens
     private function interdit(string $hote): ?string
     {
         return match (true) {
-            self::parmi($hote, self::RACCOURCISSEURS) => "Raccourcisseur de liens interdit : « {$hote} ».",
+            self::parmi($hote, self::RACCOURCISSEURS) => MotifLien::Raccourcisseur->texte($hote),
             self::parmi($hote, self::TRACEURS),
-            array_filter(self::PREFIXES_TRACEURS, fn (string $p) => str_starts_with($hote, $p)) !== [] => "Traqueur de liens interdit : « {$hote} ».",
-            self::parmi($hote, $this->hotesListes) => "Hôte signalé sur une liste noire : « {$hote} ».",
+            array_filter(self::PREFIXES_TRACEURS, fn (string $p) => str_starts_with($hote, $p)) !== [] => MotifLien::Traqueur->texte($hote),
+            self::parmi($hote, $this->hotesListes) => MotifLien::ListeNoire->texte($hote),
             default => null,
         };
     }

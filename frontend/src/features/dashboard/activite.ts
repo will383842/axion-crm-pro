@@ -83,6 +83,7 @@ export const EVENEMENTS: Record<string, string> = {
   'sessions.fermees': 'Compte : sessions fermées',
   'envoi.liens.force': 'Envoi : lien signalé autorisé à la main pour une campagne',
   'envoi.liens.hote_suspendu': 'Envoi : site d’un lien sur liste noire, départs suspendus',
+  'envoi.liens.hote_injoignable': 'Envoi : site d’un lien injoignable, départs en attente',
   'envoi.liens.hote_repris': 'Envoi : site d’un lien repris à la main',
   'envoi.campagne.contenu_refuse': 'Envoi : contenu refusé, départs d’une campagne retenus',
   'company.tags_synced': 'Étiquettes synchronisées',

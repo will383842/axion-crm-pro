@@ -264,7 +264,7 @@
         "horaire": "7 * * * *",
         "fuseau": "Europe/Paris",
         "verrou_minutes": 55,
-        "en_arriere_plan": false,
+        "en_arriere_plan": true,
         "un_seul_serveur": true,
         "conditions": 1,
         "sauts": 1

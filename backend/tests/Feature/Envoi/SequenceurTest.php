@@ -21,6 +21,7 @@ use App\Envoi\Exceptions\InjectionIncertaine;
 use App\Envoi\Exceptions\RefusDefinitifServeur;
 use App\Envoi\Gardes\EnvoiAutorise;
 use App\Envoi\JourEnvoi;
+use App\Envoi\Liens\MotifLien;
 use App\Envoi\ListesNoires\DepotControlesDb;
 use App\Envoi\ListesNoires\Ressource;
 use App\Envoi\ListesNoires\StatutListe;
@@ -1403,4 +1404,61 @@ test('ENV-L5B suite : hôte pas encore contrôlé => attente de 2 h, hôte enreg
         ->and(DB::table('envoi_liens_hotes')->where('workspace_id', $this->ws)->pluck('hote')->all())->toBe([SEQ_DOMAINE])
         ->and(DB::table('business_events')->where('action', 'envoi.campagne.contenu_refuse')->count())->toBe(0)
         ->and((int) seqEtat($ins)->echecs)->toBe(0);
+});
+
+/** Séquence d'une étape dont le corps porte un lien du domaine d'envoi, destinataire en relance (aucun motif de contenu) : [inscription]. */
+function seqAttenteLien(object $t, string $email): string
+{
+    config(['envoi.liens.mode' => 'avertir', 'envoi.reel_actif' => true, 'envoi.liens.surveillance_active' => true]);
+    $sid = (string) Str::uuid();
+    DB::table('envoi_sequences')->insert(['id' => $sid, 'workspace_id' => $t->ws, 'nom' => 'S panne', 'fenetre_debut' => 9, 'fenetre_fin' => 17]);
+    DB::table('envoi_sequence_etapes')->insert(['workspace_id' => $t->ws, 'sequence_id' => $sid, 'rang' => 1, 'delai_jours_ouvres' => 0, 'sujet' => 'S', 'corps' => 'Voir https://' . SEQ_DOMAINE . '/offre']);
+    [, $contact] = seqFiche($t, $email);
+    $ins = seqInscrire($t, $sid, $contact);
+    DB::table('envoi_inscriptions_evenements')->insert(['workspace_id' => $t->ws, 'inscription_id' => $ins, 'entreprise_id' => seqEtat($ins)->entreprise_id, 'empreinte_adresse' => seqEtat($ins)->empreinte_adresse, 'evenement' => 'reponse']);
+
+    return $ins;
+}
+
+test('ENV-L5B relecture : surveillance en panne => les envois attendent ET une alerte critique le dit, une par heure', function () {
+    $ids = [seqAttenteLien($this, 'panne-a@zz-client.example.invalid'), seqAttenteLien($this, 'panne-b@zz-client.example.invalid')];
+    // L'hôte est surveillé depuis longtemps ; son dernier contrôle favorable date de trois heures (tâche arrêtée, base DNS muette…).
+    DB::table('envoi_liens_hotes')->insert(['workspace_id' => $this->ws, 'hote' => SEQ_DOMAINE, 'non_liste_le' => now()->subHours(3), 'vu_le' => now()->subHours(3), 'cree_le' => now()->subDays(5)]);
+    Log::spy();
+    $alertes = fn (int $n) => Log::shouldHaveReceived('critical')->withArgs(fn (string $m) => str_starts_with($m, 'envoi.liens_surveillance_en_panne'))->times($n);
+
+    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::REPORTE => 2]);
+    $alertes(1);
+    foreach ($ids as $id) {
+        expect(seqEtat($id)->statut)->toBe('active')->and((int) seqEtat($id)->echecs)->toBe(0);
+    }
+    $this->travel(61)->minutes();
+    DB::table('envoi_inscriptions')->whereIn('id', $ids)->update(['prochaine_echeance' => $this->maintenant->format('c')]);
+    ($this->seq)()->executer($this->ws, $this->maintenant);
+    $alertes(2);
+});
+
+test('ENV-L5B relecture : lien mort => essai toutes les 2 h, aucune alerte de campagne ; un refus d\'une autre nature alerte de nouveau', function () {
+    $ins = seqAttenteLien($this, 'mort@zz-client.example.invalid');
+    config(['envoi.liens.surveillance_active' => false, 'envoi.liens.sonde_active' => true]);
+    DB::table('envoi_liens_hotes')->insert(['workspace_id' => $this->ws, 'hote' => SEQ_DOMAINE, 'sonde_statut' => 'injoignable', 'sonde_controle_le' => now()]);
+    $alertes = fn () => DB::table('business_events')->where('action', 'envoi.campagne.contenu_refuse')->count();
+    $rejouer = function () use ($ins): void {
+        DB::table('envoi_inscriptions')->where('id', $ins)->update(['prochaine_echeance' => $this->maintenant->format('c')]);
+        expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::REPORTE => 1]);
+    };
+    $rejouer();
+    expect(new DateTimeImmutable((string) seqEtat($ins)->prochaine_echeance))->toEqual($this->maintenant->modify('+2 hours'))
+        ->and(seqEtat($ins)->derniere_erreur)->toBe(MotifLien::PREFIXE . MotifLien::LienInjoignable->texte(SEQ_DOMAINE))
+        ->and($alertes())->toBe(0);
+
+    // Le vrai problème de contenu, plus tard : l'incident passager n'a pas usé l'alerte. Un motif d'une autre nature alerte aussi.
+    config(['envoi.liens.hotes_listes' => [SEQ_DOMAINE]]);
+    $rejouer();
+    $rejouer();
+    expect($alertes())->toBe(1);
+    config(['envoi.liens.hotes_listes' => [], 'envoi.liens.site_principal' => SEQ_DOMAINE]);
+    $rejouer();
+    $rejouer();
+    expect($alertes())->toBe(2);
 });

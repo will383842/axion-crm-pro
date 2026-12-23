@@ -624,6 +624,13 @@ Schedule::command('prospection-linkedin:releve')
     ->onOneServer()
     ->skip(static fn (): bool => config('prospection_linkedin.active') !== true);
 
+// V2-32 — écarts site ↔ CRM sur les apporteurs du réseau : une alerte groupée par jour, silence s'il n'y a rien de nouveau.
+// Lit `audit_logs` et n'y ajoute que la trace de l'alerte ; canal : l'alerte du socle.
+Schedule::command('reseau:alerter-ecarts')
+    ->dailyAt('07:40')
+    ->withoutOverlapping(30)
+    ->onOneServer();
+
 // Envoi S0 : planifications d'envoi rangées par fichier (vides tant que L8-ORCH et R06-ARCH ne les remplissent pas).
 require __DIR__ . '/console/envoi-orchestration.php';
 require __DIR__ . '/console/envoi-retention.php';

@@ -80,6 +80,9 @@ export interface Saisie {
   plafond: number;
 }
 
+/** Étape neuve : aucun message choisi. Seule valeur que l'écran remplit seul ; un message déjà choisi ne se remplace jamais en silence. */
+export const MESSAGE_A_CHOISIR = '';
+
 export const SAISIE_INITIALE: Saisie = {
   capacites: CAPACITES_REFUSEES,
   nom: '',
@@ -97,7 +100,7 @@ export const SAISIE_INITIALE: Saisie = {
   reseauxModifies: false,
   mots: [],
   guides: [],
-  sequence: [{ message_id: 'msg-1', delai_jours: 0 }],
+  sequence: [{ message_id: MESSAGE_A_CHOISIR, delai_jours: 0 }],
   ab: false,
   objetB: '',
   repli: {},
@@ -152,7 +155,17 @@ export function sequenceDeContrat(s: Saisie): EtapeSequence[] {
   }));
 }
 
-/** Les clés de l'étape, et seulement elles (le serveur ne lit que celles-là). */
+/** Ce qui empêche d'enregistrer l'étape telle quelle, à dire à la personne ; `null` : rien. */
+export function motifIncomplet(etape: number, s: Saisie): string | null {
+  return etape === 3 && s.depart === 'programme' && s.jour !== '' && s.heure === '' ? 'Indiquez l’heure de départ : tant qu’elle manque, cette étape n’est pas enregistrée.' : null;
+}
+
+/** Étape neuve sans aucun message validé à proposer : il n'y a rien à enregistrer (le serveur refuserait un message vide). */
+export function sansMessage(etape: number, s: Saisie): boolean {
+  return etape === 2 && s.sequence.some((l) => l.message_id === MESSAGE_A_CHOISIR);
+}
+
+/** Les clés de l'étape, et seulement elles (le serveur refuse les autres). */
 export function contenuEtape(etape: number, s: Saisie): ContenuEtape {
   if (etape === 1) {
     if (estReseau(s)) {
@@ -175,7 +188,8 @@ export function contenuEtape(etape: number, s: Saisie): ContenuEtape {
     const jours: Array<'lun' | 'mar' | 'mer' | 'jeu' | 'ven'> = ['lun', 'mar', 'mer', 'jeu', 'ven'];
     return {
       depart_immediat: s.depart === 'immediat',
-      ...(s.depart === 'programme' && s.jour !== '' ? { debut_le: parisVersIso(s.jour, s.heure) } : {}),
+      // `null` : la date enregistrée avant (effacée, ou remplacée par un départ immédiat) ne doit pas rester sur le serveur.
+      debut_le: s.depart === 'programme' && s.jour !== '' && s.heure !== '' ? parisVersIso(s.jour, s.heure) : null,
       jours,
       heures: { de: fenetre.de, a: fenetre.a },
       ...(s.capacites.boites ? { boites: s.boites } : {}),

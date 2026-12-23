@@ -114,7 +114,7 @@ const mauvaisCode = () =>
 
 /** Le CSV du registre des oppositions (en-têtes en français, une ligne par inscription). */
 export function csvOppositions(): string {
-  const portees = { adresse: 'Adresse', organisation: 'Organisation', domaine: 'Domaine' } as const;
+  const portees = { adresse: 'Adresse', organisation: 'Organisation', domaine: 'Domaine', telephone: 'Téléphone' } as const;
   const guillemets = (v: string) => `"${v.replace(/"/g, '""')}"`;
   const lignes = demoDb.opposition.tous().map((o) =>
     [o.valeur, portees[o.portee], o.motif, o.inscrite_le].map(guillemets).join(';'),

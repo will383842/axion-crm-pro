@@ -5,6 +5,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
 import { MessageEditeurPage } from '@/features/envoi/messages/MessageEditeurPage';
 import { handlers } from '@/demo/handlers/envoi/creation.handlers';
 import { demoDb } from '@/demo/base';
@@ -72,5 +73,27 @@ describe('MessageEditeurPage', () => {
     expect(await within(apercu).findByText(/Bonjour Paul/)).toBeVisible();
     await user.click(within(apercu).getByRole('button', { name: 'Téléphone' }));
     expect(within(apercu).getByTestId('apercu-mail')).toHaveAttribute('data-format', 'telephone');
+  });
+});
+
+describe('MessageEditeurPage, formulaire vierge', () => {
+  it('sans objet : aucun appel d’aperçu ni de contrôle, aucune fausse panne', async () => {
+    const appels: string[] = [];
+    const refus = (chemin: string) =>
+      http.post(`*/envoi/messages/${chemin}`, () => {
+        appels.push(chemin);
+        return HttpResponse.json({ message: 'L’objet et le texte sont obligatoires.' }, { status: 422 });
+      });
+    await renderScreen(<MessageEditeurPage />, {
+      path: CHEMIN,
+      url: '/envoi/campagnes/messages/nouveau',
+      handlers: [refus('apercu'), refus('controler'), ...handlers],
+      landingRoutes: ['/envoi/campagnes/messages'],
+    });
+    await screen.findByRole('textbox', { name: 'Texte' });
+    await new Promise((r) => setTimeout(r, 700));
+    expect(appels).toEqual([]);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByText('Écrivez l’objet et le texte pour voir l’aperçu.')).toBeVisible();
   });
 });

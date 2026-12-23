@@ -29,13 +29,15 @@ export function NouvelleCampagnePage() {
     const a = texte(recherche['audience']);
     return a !== null && AUDIENCE_VALIDE.test(a) ? a : null;
   });
-  const [idBrouillon] = useState(() => texte(recherche['brouillon']));
+  const [idBrouillon, setIdBrouillon] = useState(() => texte(recherche['brouillon']));
 
   // Arrivée de la console, sauf brouillon déjà commencé : celui-ci porte son propre public.
   const [arrivee] = useState(() => recherche['public'] === 'apporteurs' && idBrouillon === null);
   const [auReseau, setAuReseau] = useState(arrivee);
   const cibles = useCibles(entreprise, audience);
-  const brouillon = useBrouillon(idBrouillon);
+  // « Recharger » après une modification faite ailleurs : le brouillon est relu et l'assistant repart de ce qu'il contient.
+  const [lecture, setLecture] = useState(0);
+  const brouillon = useBrouillon(idBrouillon, lecture);
 
   const entete = (
     <PageHeader
@@ -49,7 +51,8 @@ export function NouvelleCampagnePage() {
     />
   );
 
-  if (cibles.isError || brouillon.isError) {
+  // Une relecture en panne ne ferme pas l'assistant ouvert : sa saisie serait perdue.
+  if ((cibles.isError && cibles.data === undefined) || (brouillon.isError && brouillon.data === undefined)) {
     return (
       <div>
         {entete}
@@ -100,7 +103,16 @@ export function NouvelleCampagnePage() {
     (entreprise !== null ? cibles.data.find((c) => c.type === 'carnet') : undefined) ??
     null;
 
-  const assistant = <Assistant cibles={cibles.data} brouillonInitial={brouillon.data ?? null} cibleInitiale={cibleInitiale} {...(auReseau ? { publicInitial: 'apporteurs' as const } : {})} />;
+  const assistant = (
+    <Assistant
+      key={lecture}
+      cibles={cibles.data}
+      brouillonInitial={brouillon.data ?? null}
+      cibleInitiale={cibleInitiale}
+      {...(auReseau ? { publicInitial: 'apporteurs' as const } : {})}
+      onRecharger={(id) => { setIdBrouillon(id); setLecture((n) => n + 1); }}
+    />
+  );
   return (
     <div>
       {entete}

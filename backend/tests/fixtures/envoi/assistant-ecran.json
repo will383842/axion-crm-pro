@@ -1,0 +1,11 @@
+{
+  "lisez_moi": "Corps exacts envoyés par l'assistant « Nouvelle campagne », dans l'ordre. Écrits par l'écran (AssistantDeBoutEnBout.test.tsx), rejoués sur les vraies routes (AssistantEcranServeurTest.php). Données fictives.",
+  "capacites": { "ab": false, "boites": false, "plafond": false },
+  "etapes": [
+    { "etape": 1, "corps": { "nom": "Campagne salon-artisans-2026", "exclure_deja_recus": false, "cible": { "type": "etiquette", "reference": "salon-artisans-2026", "libelle": "salon-artisans-2026", "reverifier_anciennes": true, "exclusions_libres": ["societe-fictive.example"] } } },
+    { "etape": 2, "corps": { "sequence": [{ "etape": 1, "message_id": "0a670dc9-9b95-48c3-935b-86c44317e248", "delai_jours": 0 }, { "etape": 2, "message_id": "0a670dc9-9b95-48c3-935b-86c44317e248", "delai_jours": 4 }], "repli": {} } },
+    { "etape": 3, "corps": { "depart_immediat": false, "debut_le": "2027-01-20T13:30:00.000Z", "jours": ["lun", "mar", "mer", "jeu", "ven"], "heures": { "de": "10:00", "a": "16:00" } } },
+    { "etape": 2, "corps": { "sequence": [{ "etape": 1, "message_id": "7c1f3a52-0d0e-4a0b-9a53-2f1f6f0c9b11", "delai_jours": 0 }, { "etape": 2, "message_id": "0a670dc9-9b95-48c3-935b-86c44317e248", "delai_jours": 4 }], "repli": {} } },
+    { "etape": 3, "corps": { "depart_immediat": true, "debut_le": null, "jours": ["lun", "mar", "mer", "jeu", "ven"], "heures": { "de": "10:00", "a": "16:00" } } }
+  ]
+}

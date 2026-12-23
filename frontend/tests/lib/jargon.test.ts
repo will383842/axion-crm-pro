@@ -17,8 +17,8 @@
  *
  * Une exception se déclare dans `EXCEPTIONS`, avec le fichier, le texte EXACT
  * et la raison. La section « Technique » du menu (moteurs d'IA, serveurs
- * relais, santé du système…) a été traduite elle aussi : aucune exception
- * n'est nécessaire à ce jour. Si un écran technique DOIT montrer un terme
+ * relais, santé du système…) a été traduite elle aussi. Une seule exception
+ * à ce jour (ENV-L5B, nom d'un fichier de configuration). Si un écran technique DOIT montrer un terme
  * (nom de produit, identifiant de configuration), on l'ajoute ici plutôt que
  * d'affaiblir la liste.
  */
@@ -34,7 +34,13 @@ interface Exception {
   raison: string;
 }
 
-const EXCEPTIONS: Exception[] = [];
+const EXCEPTIONS: Exception[] = [
+  {
+    fichier: 'features/envoi/campagnes/composants/LiensRetenus.tsx',
+    texte: 'Une autorisation est sans effet tant que l’hôte n’est pas autorisé sur le serveur d’envoi (limites.json).',
+    raison: 'ENV-L5B : mention demandée telle quelle ; identifiant de configuration, nom du fichier à modifier sur le serveur d’envoi.',
+  },
+];
 
 function trouverRacineSrc(): string {
   let courant = process.cwd();

@@ -4,10 +4,12 @@ namespace App\Http\Controllers\Api;
 
 use App\Envoi\Liens\ControleurLiens;
 use App\Envoi\Liens\GardeLiens;
+use App\Envoi\Liens\LectureLiens;
 use App\Models\User;
 use App\Services\Auth\ConfirmationForte;
 use App\Support\AuditLogger;
 use App\Support\WorkspaceContext;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -19,6 +21,25 @@ use Laravel\Sanctum\PersonalAccessToken;
  */
 class EnvoiForcageLiensController extends ApiController
 {
+    /** Messages retenus et autorisations passées (lecture seule, `users.manage`). `peut_autoriser` suit EXACTEMENT les refus de `forcer`. */
+    public function lire(Request $request, string $id, LectureLiens $lecture): JsonResponse
+    {
+        $etat = $lecture->pour((string) WorkspaceContext::current(), $id);
+        if ($etat === null) {
+            return $this->refus('introuvable', 'Campagne introuvable.', 404);
+        }
+        /** @var User $user */
+        $user = $request->user();
+
+        return response()->json([
+            'maintenant' => CarbonImmutable::now()->toIso8601ZuluString(),
+            'mode' => GardeLiens::bloque() ? 'bloquer' : 'avertir', // le mode RÉEL : l'envoi réel actif bloque toujours
+            'site_principal' => (string) config('envoi.liens.site_principal'),
+            'peut_autoriser' => $user->can('workspaces.manage') && in_array((string) $user->id, GardeLiens::operateurs(), true)
+                && ! self::jetonDApi($user->currentAccessToken()),
+        ] + $etat);
+    }
+
     public function forcer(Request $request, string $id, ConfirmationForte $confirmation): JsonResponse
     {
         /** @var User $user */
@@ -34,8 +55,8 @@ class EnvoiForcageLiensController extends ApiController
         if (! is_string($motif) || mb_strlen(trim($motif)) < 10 || mb_strlen(trim($motif)) > 500) {
             return $this->refus('validation', 'Le motif compte de 10 à 500 caractères.', 422);
         }
-        if (! is_array($hotes) || $hotes === [] || count($hotes) > 20
-            || array_filter($hotes, fn ($h) => ! is_string($h) || preg_match('/^(?=.{4,253}$)([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]{2,}$/i', $h) !== 1) !== []) {
+        if (! is_array($hotes) || $hotes === [] || count($hotes) > LectureLiens::HOTES_MAX
+            || array_filter($hotes, fn ($h) => ! is_string($h) || preg_match(LectureLiens::HOTE, $h) !== 1) !== []) {
             return $this->refus('validation', 'Donnez de 1 à 20 hôtes (nom de domaine seul, sans « https:// »).', 422);
         }
         $ws = (string) WorkspaceContext::current();

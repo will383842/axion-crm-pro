@@ -162,3 +162,83 @@ describe('NouvelleCampagnePage', () => {
     }
   });
 });
+
+describe('NouvelleCampagnePage, contrat du vrai serveur', () => {
+  beforeEach(() => {
+    demoDb.reinitialiser();
+  });
+
+  const brouillon = (version: number) => ({
+    id: 'bro-t', nom: 'Essai', version, etape_courante: 1, etapes_faites: [], contenu: {},
+    mis_a_jour_le: '2027-01-11T10:00:00.000Z', campagne_id: null, annulable_jusqua: null,
+  });
+
+  it('chaque enregistrement envoie If-Match (version lue), et aucune estimation sans brouillon', async () => {
+    const versions: Array<string | null> = [];
+    const estimations: string[] = [];
+    let version = 1;
+    const serveur = [
+      http.post('*/envoi/brouillons', () => HttpResponse.json(brouillon(1), { status: 201 })),
+      http.post('*/envoi/brouillons/:id/cible/estimation', ({ params }) => {
+        estimations.push(String(params['id']));
+        return HttpResponse.json({ total: 4, exclus: 0, restant: 4, exclusions: {}, exclusions_evaluees: true });
+      }),
+      // Comme le serveur réel : 428 sans en-tête, 409 si la version est périmée.
+      http.put('*/envoi/brouillons/*/etapes/*', ({ request }) => {
+        const lue = request.headers.get('If-Match');
+        versions.push(lue);
+        if (lue === null) return HttpResponse.json({ message: 'If-Match obligatoire.' }, { status: 428 });
+        if (lue !== String(version)) return HttpResponse.json({ message: 'Version périmée.' }, { status: 409 });
+        version += 1;
+        return HttpResponse.json(brouillon(version));
+      }),
+    ];
+    await renderScreen(<NouvelleCampagnePage />, { path: CHEMIN, url: `${CHEMIN}?etiquette=salon-artisans-2026`, handlers: [...serveur, ...handlers], landingRoutes: ['/envoi/campagnes/$campagneId'] });
+    const user = userEvent.setup();
+    await continuer(user, /Continuer : message/);
+    await continuer(user, /Continuer : quand/);
+    expect(await screen.findByRole('heading', { name: 'Quand et par où ?' })).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(versions.slice(0, 2)).toEqual(['1', '2']);
+    expect(estimations).not.toContain('nouveau');
+  });
+
+  it('les identifiants de message du serveur : le premier message validé est choisi, jamais un identifiant inconnu', async () => {
+    const champs: string[] = [];
+    const id = '0a670dc9-9b95-48c3-935b-86c44317e248';
+    const message = {
+      id, nom: 'Message réel', statut: 'valide', version_courante: 1, version_validee: 1, utilise_par: 0, bloc_information: true,
+      versions: [{ numero: 1, objet: 'Bonjour', objet_b: null, corps: 'Bonjour', modifie_le: '2027-01-11T10:00:00.000Z' }],
+    };
+    const serveur = [
+      http.get('*/envoi/messages', () => HttpResponse.json({ data: [message], blocs: [] })),
+      http.post('*/envoi/creation/champs', async ({ request }) => {
+        champs.push(((await request.json()) as { sequence: Array<{ message_id: string }> }).sequence[0]!.message_id);
+        return HttpResponse.json({ champs: [], bloquants: 0 });
+      }),
+    ];
+    await renderScreen(<NouvelleCampagnePage />, { path: CHEMIN, url: `${CHEMIN}?etiquette=salon-artisans-2026`, handlers: [...serveur, ...handlers], landingRoutes: ['/envoi/campagnes/$campagneId'] });
+    const user = userEvent.setup();
+    await continuer(user, /Continuer : message/);
+    await waitFor(() => { expect(champs).toContain(id); });
+    expect(champs).not.toContain('msg-1');
+    await continuer(user, /Continuer : quand/);
+    expect(await screen.findByRole('heading', { name: 'Quand et par où ?' })).toBeVisible();
+  });
+
+  it('l’estimation est relue après l’enregistrement de la cible (le serveur ne l’évalue qu’ensuite)', async () => {
+    let enregistre = false;
+    const serveur = [
+      http.post('*/envoi/brouillons/:id/cible/estimation', () =>
+        HttpResponse.json({ total: 6, exclus: enregistre ? 2 : 0, restant: enregistre ? 4 : 6, exclusions: {}, exclusions_evaluees: enregistre })),
+      http.put('*/envoi/brouillons/*/etapes/1', () => {
+        enregistre = true;
+        return HttpResponse.json({ id: 'bro-0001', nom: 'x', version: 2, etape_courante: 1, etapes_faites: [1], contenu: {}, mis_a_jour_le: '2027-01-11T10:00:00.000Z', campagne_id: null, annulable_jusqua: null });
+      }),
+    ];
+    await renderScreen(<NouvelleCampagnePage />, { path: CHEMIN, url: CHEMIN, handlers: [...serveur, ...handlers], landingRoutes: ['/envoi/campagnes/$campagneId'] });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('radio', { name: /salon-artisans-2026/ }));
+    await waitFor(() => { expect(screen.getByTestId('joignables-estimes')).toHaveTextContent('Joignables : 4'); }, { timeout: 4000 });
+  });
+});

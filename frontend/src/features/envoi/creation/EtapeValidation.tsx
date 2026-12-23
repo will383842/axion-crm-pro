@@ -37,6 +37,7 @@ export function EtapeValidation({
   campagneDejaValidee,
   retour,
   onChangement,
+  onCode,
 }: {
   brouillonId: string;
   saisie: Saisie;
@@ -45,6 +46,8 @@ export function EtapeValidation({
   campagneDejaValidee: string | null;
   retour: () => void;
   onChangement: () => void;
+  /** Le code demandé fait passer le brouillon « à valider » : sa version change. */
+  onCode?: () => void;
 }) {
   const [phase, setPhase] = useState<Phase>(campagneDejaValidee ? { nom: 'valide', campagneId: campagneDejaValidee, reste: null } : { nom: 'code' });
   const [codeEnvoye, setCodeEnvoye] = useState<string | null>(null);
@@ -68,6 +71,7 @@ export function EtapeValidation({
     try {
       const r = await demanderCode(brouillonId);
       setCodeEnvoye(r.envoye_a);
+      onCode?.();
     } catch (e) {
       setErreur(messageDErreur(e, 'Le code n’a pas pu être envoyé. Réessayez dans un instant.'));
     } finally {

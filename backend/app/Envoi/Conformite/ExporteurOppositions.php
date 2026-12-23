@@ -5,6 +5,7 @@ namespace App\Envoi\Conformite;
 use App\Support\CelluleCsv;
 use App\Support\MasquageCoordonnees;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -51,6 +52,24 @@ final class ExporteurOppositions
                 $n++;
             }
         }, 'o.id', 'id');
+
+        // Inscriptions manuelles et importées (R13) : sans elles, la « preuve » serait incomplète.
+        DB::table('envoi_oppositions_registre')->where('workspace_id', $workspaceId)
+            ->chunkById(500, function ($lot) use ($flux, $voirAdresses, &$n): void {
+                foreach ($lot as $l) {
+                    $email = $l->valeur_chiffree === null ? null : Crypt::decryptString((string) $l->valeur_chiffree);
+                    fputcsv($flux, CelluleCsv::ligne([
+                        'manuel-' . $l->id,
+                        (string) $l->portee,
+                        $email === null ? (string) $l->valeur : ($voirAdresses ? $email : ''),
+                        $email === null ? (string) $l->valeur : (string) MasquageCoordonnees::email($email),
+                        (string) $l->motif,
+                        (string) $l->source,
+                        Carbon::parse((string) $l->cree_le)->toIso8601String(),
+                    ]));
+                    $n++;
+                }
+            });
 
         return $n;
     }

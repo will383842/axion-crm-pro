@@ -41,13 +41,13 @@ class EnvoiConformiteController extends ApiController
         return response()->json([
             'data' => array_map(static fn (array $l): array => [
                 'id' => $l['id'],
-                'portee' => 'adresse',
+                'portee' => $l['portee'],
                 'valeur' => $l['adresse_masquee'],
-                'motif' => $l['canal'] === 'one_click'
+                'motif' => $l['motif'] ?? ($l['canal'] === 'one_click'
                     ? 'Désinscription en un clic depuis l’en-tête du message'
-                    : 'Désinscription depuis le lien du message',
+                    : 'Désinscription depuis le lien du message'),
                 'inscrite_le' => $l['survenue_le'],
-                'source' => LecteurOppositions::SOURCE,
+                'source' => $l['source'],
             ], $r['data']),
             'meta' => $this->meta($page, $parPage, $r['total']),
             'resume' => $lecteur->resume($ws),

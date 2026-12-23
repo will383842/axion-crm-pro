@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { Frise } from './Frise';
 import { EtapeCible } from './EtapeCible';
 import { EtapeMessage } from './EtapeMessage';
@@ -12,7 +13,7 @@ import { EtapeControles } from './EtapeControles';
 import { EtapeValidation } from './EtapeValidation';
 import { Recapitulatif } from './Recapitulatif';
 import { cibleDeContrat, contenuEtape, premierJourOuvre, saisieDepuis, SAISIE_INITIALE, type Saisie } from './saisie';
-import { creerBrouillon, enregistrerEtape, useContexte, useEstimation, useMessagesTypes, type Brouillon, type CibleProposee } from './api';
+import { creerBrouillon, enregistrerEtape, lireBrouillon, useContexte, useEstimation, useMessagesTypes, type Brouillon, type CibleProposee } from './api';
 import { messageErreur } from '../infrastructure/composants/format';
 import { heureDeParis, jourDeParis } from './outils';
 
@@ -29,6 +30,7 @@ export function Assistant({
   cibleInitiale: CibleProposee | null;
 }) {
   const navigate = useNavigate();
+  const client = useQueryClient();
   const [saisie, setSaisie] = useState<Saisie>(() =>
     brouillonInitial
       ? saisieDepuis(brouillonInitial)
@@ -54,6 +56,14 @@ export function Assistant({
   etapeRef.current = etape;
   const idRef = useRef<string | null>(brouillonId);
   const creationRef = useRef<Promise<string> | null>(null);
+  const versionRef = useRef(brouillonInitial?.version ?? 1);
+  // Les enregistrements se suivent : chacun part avec la version rendue par le précédent.
+  const file = useRef<Promise<unknown>>(Promise.resolve());
+  const enFile = useCallback(<T,>(geste: () => Promise<T>): Promise<T> => {
+    const suite = file.current.then(geste, geste);
+    file.current = suite;
+    return suite;
+  }, []);
   const sale = useRef(false);
   const minuterie = useRef<number | null>(null);
   const zoneEtape = useRef<HTMLDivElement>(null);
@@ -68,6 +78,7 @@ export function Assistant({
     if (idRef.current !== null) return idRef.current;
     creationRef.current ??= creerBrouillon(saisieRef.current.nom.trim() === '' ? 'Nouvelle campagne' : saisieRef.current.nom).then((b) => {
       idRef.current = b.id;
+      versionRef.current = b.version ?? 1;
       setBrouillonId(b.id);
       void navigate({
         to: '/envoi/campagnes/nouvelle',
@@ -75,6 +86,10 @@ export function Assistant({
         replace: true,
       });
       return b.id;
+    }, (e: unknown) => {
+      // Une création en échec ne doit pas rester en mémoire : « Continuer » la retente.
+      creationRef.current = null;
+      throw e;
     });
     return creationRef.current;
   }, [navigate]);
@@ -86,13 +101,28 @@ export function Assistant({
         minuterie.current = null;
       }
       sale.current = false;
-      const id = await assurerBrouillon();
-      const b = await enregistrerEtape(id, numero, contenuEtape(numero, saisieRef.current));
+      const b = await enFile(async () => {
+        const id = await assurerBrouillon();
+        const rendu = await enregistrerEtape(id, numero, contenuEtape(numero, saisieRef.current), versionRef.current);
+        versionRef.current = rendu.version ?? versionRef.current + 1;
+        return rendu;
+      });
+      // La cible vient d'être enregistrée : le serveur peut maintenant évaluer les exclusions.
+      if (numero === 1) void client.invalidateQueries({ queryKey: ['envoi', 'estimation'] });
       setEnregistreA(heureDeParis(b.mis_a_jour_le));
       setVersion((v) => v + 1);
     },
-    [assurerBrouillon],
+    [assurerBrouillon, enFile, client],
   );
+
+  /** Après un geste du serveur qui change la version (code, validation, annulation) : on la relit. */
+  const relire = useCallback(() => {
+    void enFile(async () => {
+      if (idRef.current !== null) versionRef.current = (await lireBrouillon(idRef.current)).version ?? versionRef.current;
+    }).catch(() => {
+      // Version non relue : le prochain enregistrement sera refusé et le dira.
+    });
+  }, [enFile]);
 
   const modifier = useCallback((patch: Partial<Saisie>) => {
     setSaisie((s) => ({ ...s, ...patch }));
@@ -114,6 +144,12 @@ export function Assistant({
       if (minuterie.current !== null) window.clearTimeout(minuterie.current);
     };
   }, [saisie, sauver]);
+
+  // Le serveur n'estime que pour un brouillon : une cible choisie (ou pré-remplie par l'adresse) le crée.
+  const aUneCible = saisie.cible !== null;
+  useEffect(() => {
+    if (aUneCible) void assurerBrouillon().catch(() => { /* « Continuer » redira l'échec. */ });
+  }, [aUneCible, assurerBrouillon]);
 
   // Le focus suit l'étape (clavier et lecteur d'écran), sauf à l'ouverture.
   useEffect(() => {
@@ -189,7 +225,8 @@ export function Assistant({
               restant={restant ?? 0}
               campagneDejaValidee={campagneId}
               retour={() => { aller(4); }}
-              onChangement={() => { setCampagneId(null); setVersion((v) => v + 1); }}
+              onChangement={() => { setCampagneId(null); setVersion((v) => v + 1); relire(); }}
+              onCode={relire}
             />
           ) : null}
         </div>

@@ -37,13 +37,19 @@ export function EtapeMessage({
     if (capacites.ab !== saisie.capacites.ab || capacites.boites !== saisie.capacites.boites || capacites.plafond !== saisie.capacites.plafond) modifier({ capacites });
   }, [capacites.ab, capacites.boites, capacites.plafond]); // eslint-disable-line react-hooks/exhaustive-deps
   const liste = messages.data?.data ?? [];
-  const champs = useChamps(cibleDeContrat(saisie), sequenceDeContrat(saisie), saisie.repli, brouillonId);
+  // Une étape neuve désigne le message d'exemple : s'il n'existe pas sur ce serveur, on prend le premier message validé.
+  const connus = saisie.sequence.every((l) => liste.some((m) => m.id === l.message_id));
+  const champs = useChamps(connus ? cibleDeContrat(saisie) : null, sequenceDeContrat(saisie), saisie.repli, brouillonId);
   const [erreur, setErreur] = useState<string | null>(null);
   const [testOuvert, setTestOuvert] = useState(false);
   const [retourTest, setRetourTest] = useState<string | null>(null);
   const [envoiTest, setEnvoiTest] = useState(false);
 
   const messageRelance = liste.find((m) => m.statut === 'valide');
+  useEffect(() => {
+    if (connus || messageRelance === undefined) return;
+    modifier({ sequence: saisie.sequence.map((l) => (liste.some((m) => m.id === l.message_id) ? l : { ...l, message_id: messageRelance.id })) });
+  }, [connus, messageRelance?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const premier = liste.find((m) => m.id === saisie.sequence[0]?.message_id);
   const objetA = versionUtilisee(premier)?.objet ?? '';
 

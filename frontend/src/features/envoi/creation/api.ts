@@ -168,17 +168,20 @@ export function useBrouillon(id: string | null) {
   return useQuery({
     queryKey: ['envoi', 'brouillon', id],
     enabled: id !== null,
-    queryFn: async () => (await api.get<Brouillon>(`/envoi/brouillons/${id ?? ''}`)).data,
+    queryFn: () => lireBrouillon(id),
     staleTime: Infinity,
+    // Rouvrir l'assistant relit le brouillon : une version en cache serait refusée à l'enregistrement.
+    gcTime: 0,
   });
 }
 
 export function useEstimation(brouillonId: string | null, cible: Cible | null) {
   return useQuery({
     queryKey: ['envoi', 'estimation', cible],
-    enabled: cible !== null,
+    // Le serveur n'estime que pour un brouillon existant (l'enregistrement automatique le crée).
+    enabled: cible !== null && brouillonId !== null,
     placeholderData: (precedent) => precedent,
-    queryFn: async () => (await api.post<Estimation>(`/envoi/brouillons/${brouillonId ?? 'nouveau'}/cible/estimation`, cible)).data,
+    queryFn: async () => (await api.post<Estimation>(`/envoi/brouillons/${brouillonId ?? ''}/cible/estimation`, cible)).data,
   });
 }
 
@@ -223,8 +226,13 @@ export async function creerBrouillon(nom: string): Promise<Brouillon> {
   return (await api.post<Brouillon>('/envoi/brouillons', { nom })).data;
 }
 
-export async function enregistrerEtape(id: string, etape: number, contenu: ContenuEtape): Promise<Brouillon> {
-  return (await api.put<Brouillon>(`/envoi/brouillons/${id}/etapes/${etape}`, contenu)).data;
+/** `If-Match` : la version lue (verrou optimiste du serveur : 428 sans, 409 périmée). */
+export async function enregistrerEtape(id: string, etape: number, contenu: ContenuEtape, version: number): Promise<Brouillon> {
+  return (await api.put<Brouillon>(`/envoi/brouillons/${id}/etapes/${etape}`, contenu, { headers: { 'If-Match': String(version) } })).data;
+}
+
+export async function lireBrouillon(id: string | null): Promise<Brouillon> {
+  return (await api.get<Brouillon>(`/envoi/brouillons/${id ?? ''}`)).data;
 }
 
 export async function envoyerTestCampagne(id: string, etape: number): Promise<string> {

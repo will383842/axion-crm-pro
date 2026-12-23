@@ -104,6 +104,8 @@ if [[ $REEL == 1 ]]; then
   if [[ ! -e /etc/axion-envoi/sources.json ]]; then
     printf '{"ip-1":"%s"}\n' "$IP_ENVOI" >"$tmpd/sources.json"
     install -m 0644 "$tmpd/sources.json" /etc/axion-envoi/sources.json
+  elif ! grep -qF -- "\"$IP_ENVOI\"" /etc/axion-envoi/sources.json; then
+    echo "AVERTISSEMENT : IP_ENVOI absente de /etc/axion-envoi/sources.json (non modifie) : corriger puis redemarrer kumomta-envoi" >&2
   fi
   install -d -m 0700 /etc/wireguard
   install -m 0600 "$tmpd/wg0.conf" /etc/wireguard/wg0.conf

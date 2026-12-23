@@ -2,6 +2,7 @@
 
 use App\Envoi\Contrat\EtatMessage;
 use App\Envoi\Contrat\MessageAEnvoyer;
+use App\Envoi\Contrat\NatureReport;
 use App\Envoi\Exceptions\EnvoiRefuse;
 use App\Envoi\Exceptions\RefusDefinitifServeur;
 use App\Envoi\Serveur\ClientServeurEnvoiHmac;
@@ -132,6 +133,23 @@ test('2. chaque statut donne le bon code ou la bonne exception', function () {
         }
     }
 });
+
+test('2d. 503 espace_en_pause, source_requise, sources_invalides : report d’ATTENTE, jamais compté, même clé rejouée', function (string $erreur) {
+    httpsOuvrir();
+    $registre = new RegistreMemoire;
+    $kumo = new ServeurEnvoiKumo($this->ws, 'srv1', ($this->transport)(), new InterrogeurEtatHttps(app(ClientServeurEnvoiHmac::class), $this->ws, 'srv1'), $registre, app(CommandeurServeur::class), new DepotMemoire, str_repeat('A', 40));
+    $this->rep = httpsReponse(['erreur' => $erreur], 503);
+
+    // Deux passages de suite, sans avancer l'horloge : aucun des deux ne doit devenir un report d'ÉCHEC (plafonné).
+    foreach ([1, 2] as $passage) {
+        $r = $kumo->injecter(httpsMessage($this->ws));
+        expect($r->accepte)->toBeFalse()->and($r->incertain)->toBeFalse()->and($r->nature)->toBe(NatureReport::Attente, 'passage ' . $passage);
+    }
+    Http::assertSentCount(2);
+
+    $this->rep = httpsReponse(['id_injection' => HTTPS_ID, 'etat' => 'en_file']);
+    expect($kumo->injecter(httpsMessage($this->ws))->accepte)->toBeTrue();
+})->with(['espace_en_pause', 'source_requise', 'sources_invalides']);
 
 test('2b. 401 non signé = EchecAuthentification ; 401 signé horloge = coupure avant envoi + journal critique ; délai = incertain', function () {
     httpsOuvrir();

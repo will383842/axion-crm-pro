@@ -52,7 +52,7 @@ final class KumoHttpTest extends TestCase
             proc_terminate($this->serveur);
             proc_close($this->serveur);
         }
-        foreach ([$this->journal, $this->db, $this->db.'-wal', $this->db.'-shm', $this->db.'.sources'] as $f) {
+        foreach ([$this->journal, $this->db, $this->db.'-wal', $this->db.'-shm', $this->db.'.sources', $this->journal.'.susp'] as $f) {
             @unlink($f);
         }
     }
@@ -146,6 +146,37 @@ final class KumoHttpTest extends TestCase
         $this->assertSame('DELETE', $r[2]['methode']);
         $this->assertSame('DELETE', $r[3]['methode']);
         $this->assertSame([], $this->stockage->suspensionsActives(self::WS_A));
+    }
+
+    /** @return array<string,string> suspensions encore actives côté (faux) moteur, tenant => id */
+    private function suspensionsDuMoteur(): array
+    {
+        return (array) json_decode((string) @file_get_contents($this->journal.'.susp'), true);
+    }
+
+    public function test_reprise_404_suspension_expiree_notee_levee_et_suite(): void
+    {
+        $k = $this->demarrer();
+        $this->stockage->noterSuspension(self::WS_A, 'susp-expiree'); // inconnue du moteur : 30 j passés ou redémarrage
+        $k->executer(self::WS_A, 'pause', []);
+        $this->assertSame(['levees' => 2], $k->executer(self::WS_A, 'reprise', []));
+        $this->assertSame([], $this->stockage->suspensionsActives(self::WS_A));
+        $this->assertSame([], $this->suspensionsDuMoteur());
+    }
+
+    public function test_reprise_autre_erreur_leve_les_suivantes_puis_signale(): void
+    {
+        $k = $this->demarrer('refus_delete_ip1');
+        file_put_contents($this->db.'.sources', '{"ip-1":"192.0.2.1","ip-2":"192.0.2.2"}');
+        $k->executer(self::WS_A, 'pause', []);
+        try {
+            $k->executer(self::WS_A, 'reprise', []);
+            $this->fail('échec attendu');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('kumo_injoignable', $e->getMessage());
+        }
+        $this->assertSame([self::WS_A.'.ip-1'], array_keys($this->suspensionsDuMoteur())); // ip-2 est levée
+        $this->assertSame(array_values($this->suspensionsDuMoteur()), $this->stockage->suspensionsActives(self::WS_A));
     }
 
     public function test_suspension_notee_perimee_nouvelle_pause_rappelle_kumo(): void

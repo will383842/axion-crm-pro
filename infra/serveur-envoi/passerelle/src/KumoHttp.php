@@ -94,10 +94,24 @@ final class KumoHttp implements Kumo
     private function reprise(string $ws): array
     {
         $n = 0;
+        $echec = null;
         foreach ($this->stockage->suspensionsActives($ws) as $id) {
-            $this->appeler('DELETE', '/api/admin/suspend/v1', ['id' => $id]);
+            try {
+                $this->appeler('DELETE', '/api/admin/suspend/v1', ['id' => $id]);
+            } catch (\RuntimeException $e) {
+                // 404 : le moteur ne connaît plus cette suspension (expirée, remplacée par une pause plus récente,
+                // ou perdue au redémarrage) : elle est levée. Toute autre erreur la laisse notée.
+                if ($e->getMessage() !== 'kumo_refus_404') {
+                    $echec = $e; // les suivantes sont quand même levées
+
+                    continue;
+                }
+            }
             $this->stockage->lever($ws, $id);
             $n++;
+        }
+        if ($echec !== null) {
+            throw $echec;
         }
 
         return ['levees' => $n];

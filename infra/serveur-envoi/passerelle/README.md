@@ -48,4 +48,7 @@ Exécutés par le workflow dédié `.github/workflows/passerelle-envoi.yml` (fil
 qui les porte déjà : 422). Sources : `/etc/axion-envoi/sources.json`, `{"nom": "ip"}`, 8 au plus (`PASSERELLE_SOURCES`
 pour un autre chemin). Liste invalide : 503 `sources_invalides` ; plusieurs sources sans champ : 503 `source_requise` ;
 inconnue : 422 `source_inconnue` ; espace suspendu : 503 `espace_en_pause`. Pause : une suspension par source.
+Reprise : un 404 du moteur (suspension expirée, remplacée ou perdue) compte comme levée.
+`sources.json` est monté dans KumoMTA comme fichier seul : après l'avoir REMPLACÉ (`mv`, `install`, la plupart des
+éditeurs), le conteneur garde l'ancien alors que la passerelle lit le nouveau. Redémarrer `kumomta-envoi.service`.
 Retrait : un rebond `campaign=<id>` sans tenant, seulement pour une cible injectée par l'espace.

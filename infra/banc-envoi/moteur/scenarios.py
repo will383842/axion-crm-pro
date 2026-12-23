@@ -59,8 +59,9 @@ def etiquettes_absentes(m):
 def main():
     resultats, ident = {}, str(uuid.uuid4())
     resultats["K10-1 reçu, signé, sans étiquette"] = injecter(ident) == 202 and etiquettes_absentes(recu(ident))
-    resultats["K10-2 pause puis reprise"] = (commande("pause") == 200 and injecter(str(uuid.uuid4())) == 503
-                                             and commande("reprise") == 200 and injecter(str(uuid.uuid4())) == 202)
+    resultats["K10-2 double pause puis reprise"] = (
+        commande("pause") == 200 and commande("pause") == 200 and injecter(str(uuid.uuid4())) == 503
+        and commande("reprise") == 200 and injecter(str(uuid.uuid4())) == 202)
     resultats["K10-3 retrait accepté, rejeu refusé"] = commande("retrait", cibles=[ident]) == 200 and injecter(ident) == 409
     sans_cle = str(uuid.uuid4())
     resultats["K10-6 sans clé DKIM : refusé"] = (injecter(sans_cle, "sans-cle.example.test") != 202

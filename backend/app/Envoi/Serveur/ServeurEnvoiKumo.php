@@ -17,6 +17,7 @@ use App\Envoi\Exceptions\RefusDefinitifServeur;
 use App\Envoi\Serveur\Contrat\CommandeurServeur;
 use App\Envoi\Serveur\Kumo\CoupureTransport;
 use App\Envoi\Serveur\Kumo\EchecAuthentification;
+use App\Envoi\Serveur\Kumo\InjectionEnAttente;
 use App\Envoi\Serveur\Kumo\InjectionRetiree;
 use App\Envoi\Serveur\Kumo\InterrogeurEtat;
 use App\Envoi\Serveur\Kumo\RefusConnexion;
@@ -133,6 +134,12 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, ServeurEnvoi
             }
 
             return $this->incertain($cle, $id, $jeton);
+        } catch (InjectionEnAttente) {
+            // Pause ou sources à régler côté passerelle : rien n'est parti. Sans échéance, la même clé repart au
+            // prochain passage ; report d'ATTENTE, donc jamais de compteur ni d'arrêt de l'inscription.
+            $this->noter($cle, $id, 'reporte', $jeton);
+
+            return ResultatInjection::reporte(($this->horloge)()->modify('tomorrow'));
         } catch (InjectionRetiree) {
             // 409 `retire` : adresse en liste de retrait. Ni report ni 5xx compté (le message n'est pas en cause) :
             // état echec, puis opposition (le séquenceur arrête l'inscription).

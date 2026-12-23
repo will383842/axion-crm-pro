@@ -39,6 +39,20 @@ export interface PassageJournal {
   motif_arret: string | null;
 }
 
+/** V3-12 — une collecte de la liste blanche du serveur, lançable depuis l'écran. */
+export interface Lancement {
+  id: string;
+  libelle: string;
+  duree_max_s: number;
+  refus: string | null;
+}
+
+export interface PassagesReponse {
+  data: PassageJournal[];
+  lancements?: Lancement[];
+  en_cours?: boolean;
+}
+
 /** Les états d'une carte (V1-32). */
 export type EtatCarte = 'charge' | 'pas_installe' | 'jamais_lance' | 'anomalie' | 'arrete' | 'ferme';
 

@@ -94,7 +94,7 @@ class PassageRecetteJob implements ShouldQueue
                 return;
             }
             $faites = 0;
-            $ingere = ['crees' => 0, 'mis_a_jour' => 0, 'rattaches' => 0, 'rejetes' => 0, 'opposes' => 0];
+            $ingere = ['crees' => 0, 'mis_a_jour' => 0, 'rattaches' => 0, 'rejetes' => 0, 'opposes' => 0, 'conflits' => 0, 'fusions_proposees' => 0];
             try {
                 $definition = json_decode((string) $recette->definition, true) ?: [];
                 $reference = is_string($site->remplissage_reference) ? (json_decode($site->remplissage_reference, true) ?: null) : null;

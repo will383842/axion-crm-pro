@@ -192,3 +192,9 @@ Cocher (`x`) chaque case quand le **contrôle** de l'étape est vert. Un domaine
 | 12 | `<DOMAINE_ENVOI_12>` | `<IP_ENVOI_3>` | | | | | | | | |
 
 Une ligne par IP, à part : `<IP_ENVOI_1>`, `<IP_ENVOI_2>`, `<IP_ENVOI_3>` — inscrite (`ip-inventaire`), dans `ENVOI_LISTES_IPS`, PTR posé, non listée.
+
+## Contrôle des liens (ENV-L5B)
+
+- `ENVOI_CONTROLE_LIENS` : `avertir` (défaut, journalise) puis `bloquer`, à passer avant le premier envoi réel à froid.
+- `ENVOI_LIENS_SITE_PRINCIPAL`, `ENVOI_LIENS_HOTES_LISTES` (hôtes signalés), `ENVOI_LIENS_DOMAINES_CLIENTS` (domaines réservés aux clients).
+- `ENVOI_OPERATEURS_PLATEFORME` : identifiants des opérateurs autorisés à forcer (vide = personne).

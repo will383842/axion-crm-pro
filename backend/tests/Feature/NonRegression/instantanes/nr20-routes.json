@@ -225,6 +225,7 @@
     "POST /api/v1/crm/taches | api,auth,crm-console,first-login,permission,workspace",
     "POST /api/v1/doublons/{paire}/fusionner | api,auth,first-login,permission,workspace",
     "POST /api/v1/doublons/{paire}/ignorer | api,auth,first-login,permission,workspace",
+    "POST /api/v1/envoi/campagnes/{id}/forcer-liens | api,auth,first-login,permission,produit-envoi,workspace",
     "POST /api/v1/envoi/registre/contenus/{id}/lecture | api,auth,first-login,permission,produit-envoi,workspace",
     "POST /api/v1/envoi/registre/export | api,auth,first-login,permission,produit-envoi,workspace",
     "POST /api/v1/journalists | api,auth,first-login,permission,workspace",

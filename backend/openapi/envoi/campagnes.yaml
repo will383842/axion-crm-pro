@@ -250,6 +250,41 @@ paths:
         '409': { $ref: './commun.yaml#/components/responses/Erreur' }
         '422': { $ref: './commun.yaml#/components/responses/Erreur' }
         '429': { $ref: './commun.yaml#/components/responses/Erreur' }
+  /envoi/campagnes/{id}/forcer-liens:
+    post:
+      operationId: forcerLiensCampagne
+      summary: Forcer les motifs forçables du contrôle des liens pour un ensemble d'hôtes (tracé, ajout seul)
+      description: |
+        Réservé à l'opérateur plateforme (liste d'identifiants posée dans l'environnement), jamais par jeton d'API. En-tête
+        `X-Code-Confirmation` exigé. 403 `operateur_requis`, `jeton_refuse`, `confirmation_requise` ou `confirmation_refusee`.
+        Le forçage est lié au contenu de la campagne et à l'ensemble exact des hôtes ; les motifs non forçables restent bloquants.
+      parameters:
+        - $ref: './commun.yaml#/components/parameters/Identifiant'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [motif, hotes]
+              properties:
+                motif: { type: string, minLength: 10, maxLength: 500 }
+                hotes: { type: array, minItems: 1, maxItems: 20, items: { type: string } }
+      responses:
+        '201':
+          description: Forçage tracé
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [hotes, avertissement]
+                properties:
+                  hotes: { type: array, items: { type: string } }
+                  avertissement: { type: string }
+        '403': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '404': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '422': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '429': { $ref: './commun.yaml#/components/responses/Erreur' }
   /envoi/campagnes/{id}/arreter:
     post:
       operationId: arreterCampagne

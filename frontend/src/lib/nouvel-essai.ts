@@ -8,6 +8,7 @@
  * pas en réessayant :
  *  - 401 : session à rouvrir (l'intercepteur redirige déjà) ;
  *  - 403 : refus de droits ;
+ *  - 404 : la fiche n'existe pas, l'écran doit le dire sans attendre ;
  *  - 409 : conflit d'état, par ex. `no_workspace` / `workspace_not_selected`
  *    du tableau de bord (audit UX P0-1) — réessayer ne ferait que prolonger
  *    le squelette d'environ 3 s avant d'afficher la vraie raison.
@@ -16,7 +17,7 @@
  */
 export const NOUVEAUX_ESSAIS_MAX = 2;
 
-const STATUTS_DEFINITIFS: ReadonlySet<number> = new Set([401, 403, 409]);
+const STATUTS_DEFINITIFS: ReadonlySet<number> = new Set([401, 403, 404, 409]);
 
 export function doitReessayer(echecs: number, err: unknown): boolean {
   const status = (err as { response?: { status?: number } } | null)?.response?.status;

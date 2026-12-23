@@ -205,6 +205,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_16_000200_commerciaux_collectes.php',
     // Filet modifié : pourquoi — V2-06 : classement des commerciaux collectés (DELETE/TRUNCATE refusés, correction manuelle jamais retirée) ; le retirer effacerait des corrections humaines ; down() inerte, up() rejouable.
     '2026_12_17_120200_commerciaux_collectes_classement.php',
+    // Filet modifié : pourquoi — V3-10 : dernière vue des commerciaux collectés (DELETE/TRUNCATE refusés) ; la retirer effacerait des dates ; down() inerte, up() rejouable.
+    '2026_12_22_000790_commerciaux_collectes_vues.php',
     // Filet modifié : pourquoi — V2-10 : portée « telephone » du registre d'opposition (contraintes élargies, ajout seul intact) ; le retirer rejetterait des oppositions déjà inscrites ; down() inerte, up() rejouable.
     '2026_12_17_040100_envoi_oppositions_registre_telephone.php',
     // Filet modifié : pourquoi — V2-46/47/48 : canaux, oppositions et bases légales par canal des commerciaux collectés (ajout seul) ; les retirer effacerait des oppositions ; down() inerte, up() rejouable.
@@ -260,7 +262,11 @@ const NR17_RETOUR_INERTE_VOULU = [
  * l'aller-retour-aller (base de test vide : le retour est alors réel).
  */
 const NR17_RETOUR_REFUSE_SI_DONNEES = [
+    // Filet modifié : pourquoi — V4-12 : nouvelle table reseau_apporteur_historique (ajout seul) ; le retour la retire si elle est vide, REFUSE dès qu'un événement existe (jamais de purge).
+    '2026_12_22_000820_reseau_apporteur_historique.php',
     '2026_12_13_000100_depenses_claude_jour.php',
+    // Filet modifié : pourquoi — ENV-L5B : nouvelle table envoi_liens_forcages (trace des forçages, ajout seul) ; le retour retire la table vide, mais REFUSE dès qu'un forçage est tracé.
+    '2026_12_22_000770_envoi_liens_forcages.php',
     // Filet modifié : pourquoi — V2-29 : la liste de types de crm_outbound_events est élargie (ajout seul) ; le retour repose l'ancienne liste, mais REFUSE dès qu'une ligne `reseau_apporteur_changed` existe (jamais d'effacement).
     '2026_12_17_060200_crm_outbound_type_reseau_apporteur.php',
     // Filet modifié : pourquoi — V2-26m : portée « reseau » ajoutée aux CHECK de opt_out et crm_outbound_events (élargissement) ; le down() rétrécit les CHECK mais REFUSE s'il existe une ligne « reseau » (trace d'une volonté, jamais effacée ni requalifiée).

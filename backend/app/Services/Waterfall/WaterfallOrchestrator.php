@@ -9,6 +9,7 @@ use App\Contracts\InseeClient;
 use App\Contracts\LLMClient;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\FichesProtegees;
+use App\Crm\Insee\FusionFicheInsee;
 use App\Data\LLM\LLMRequestData;
 use App\Data\Sources\GeocodeResult;
 use App\Jobs\DispatchScrapeJob;
@@ -205,10 +206,17 @@ class WaterfallOrchestrator
             return ($data->etatAdministratif !== null && $data->etatAdministratif !== 'A') ? 'archived' : 'ok';
         }
 
+        // Fiche déjà connue : jamais de vide, de retouche ni de fiche protégée écrasés.
+        $valeurs = FichesProtegees::estProtegee((int) $company->id) ? [] : FusionFicheInsee::aEcrire($company, [
+            'denomination' => $data->denomination,
+            'naf' => $data->naf,
+            'legal_form' => $data->legalForm,
+            'effectif_range' => $data->effectifRange,
+        ]);
+
         // Sprint H3 — Garde-fou état admin : entreprise radiée → archived_no_email + reason
         if ($data->etatAdministratif !== null && $data->etatAdministratif !== 'A') {
-            $company->forceFill([
-                'denomination' => $data->denomination ?? $company->denomination,
+            $company->forceFill(array_intersect_key($valeurs, ['denomination' => true]) + [
                 'prospection_status' => 'archived_no_email',
                 'archive_reason' => 'entreprise_radiee',
             ])->save();
@@ -217,12 +225,7 @@ class WaterfallOrchestrator
             return 'archived';
         }
 
-        $company->forceFill([
-            'denomination' => $data->denomination ?? $company->denomination,
-            'naf' => $data->naf ?? $company->naf,
-            'legal_form' => $data->legalForm ?? $company->legal_form,
-            'effectif_range' => $data->effectifRange ?? $company->effectif_range,
-        ])->save();
+        $company->forceFill($valeurs)->save();
         $this->recordRun($company, 'insee', 'success');
 
         return 'ok';

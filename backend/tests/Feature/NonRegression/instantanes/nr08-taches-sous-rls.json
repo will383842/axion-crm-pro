@@ -48,9 +48,11 @@
     "origines:masquer-commentaire-ref": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "prospection-linkedin:releve": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "prospection:score-email-confidence": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
+    "reseau:alerter-ecarts": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "retention:prune-scraper-runs": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "retention:purge": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "rgpd:anonymize-ips": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
+    "rgpd:empreintes-ip-connexions": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "rgpd:verifications-en-attente": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "signals:nightly-scan": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)"
 }

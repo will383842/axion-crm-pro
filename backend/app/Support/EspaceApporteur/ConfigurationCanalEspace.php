@@ -64,14 +64,9 @@ final class ConfigurationCanalEspace
         // copie en base64 cherchée elle aussi.
         $autres = config()->all();
         unset($autres['crm']['espace_apporteur']);
-        $ecritures = [...array_values($cles), ...array_map(fn (string $s): string => rtrim(base64_encode($s), '='), array_values($cles))];
-        array_walk_recursive($autres, function (mixed $valeur) use ($ecritures): void {
-            foreach ($ecritures as $ecriture) {
-                if (is_string($valeur) && stripos($valeur, $ecriture) !== false) {
-                    throw new RuntimeException('CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS — secret déjà utilisé par un autre réglage');
-                }
-            }
-        });
+        if (ConfigurationCanalPartners::secretPresentDans($cles, $autres)) {
+            throw new RuntimeException('CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS — secret déjà utilisé par un autre réglage');
+        }
 
         if ($kid === null || ! array_key_exists($kid, $cles)) {
             return null;

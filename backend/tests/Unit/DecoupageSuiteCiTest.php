@@ -162,12 +162,12 @@ test('DECOUPAGE — un seul job porte le nom exige par la protection de branche,
     expect($occurrences)->toBe(1);
 });
 
-test('DECOUPAGE — repli Pint : un merge-base egal a HEAD retombe sur HEAD^ ; parts backend bornees a 20 minutes', function () {
+test('DECOUPAGE — repli Pint : un merge-base egal a HEAD retombe sur HEAD^ ; parts backend bornees a 30 minutes', function () {
     $brut = (string) file_get_contents(dirname(__DIR__, 3) . '/.github/workflows/ci.yml');
     expect($brut)->toContain('git merge-base origin/main HEAD');
     expect($brut)->toContain('git rev-parse HEAD^');
     $ci = (array) Yaml::parseFile(dirname(__DIR__, 3) . '/.github/workflows/ci.yml');
-    expect($ci['jobs']['backend']['timeout-minutes'])->toBe(20);
+    expect($ci['jobs']['backend']['timeout-minutes'])->toBe(30); // part la plus longue mesuree : 22 min 30 (23/12/2026)
 });
 
 test('DECOUPAGE — les fichiers incompatibles ne sont JAMAIS dans la meme part', function () {

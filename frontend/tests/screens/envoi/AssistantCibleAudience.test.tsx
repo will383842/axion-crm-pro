@@ -3,7 +3,7 @@
  * (jamais un total présenté comme joignable, jamais « 0 » pour un nombre inconnu). Faux serveur local.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { NouvelleCampagnePage } from '@/features/envoi/campagnes/NouvelleCampagnePage';
 import { handlers } from '@/demo/handlers/envoi/creation.handlers';
@@ -44,6 +44,12 @@ async function ouvrir(url: string, surcharges: ReturnType<typeof serveur>['surch
   await screen.findByRole('heading', { level: 1, name: 'Nouvelle campagne' });
 }
 
+/** Suites de #1036 : ouvrir le lien n'écrit rien ; le premier vrai changement crée le brouillon, et l'estimation suit. */
+async function premierChangement() {
+  fireEvent.change(await screen.findByLabelText('Nom de la campagne'), { target: { value: 'Campagne renommée' } });
+  return screen.findByTestId('joignables-estimes', {}, { timeout: 3000 });
+}
+
 describe('B8-E — assistant : audience dans l’adresse et joignables vrais', () => {
   beforeEach(() => {
     demoDb.reinitialiser();
@@ -55,6 +61,8 @@ describe('B8-E — assistant : audience dans l’adresse et joignables vrais', (
     expect(await screen.findByRole('radio', { name: /Audience test douze/ })).toBeChecked();
     expect(screen.getByRole('radio', { name: /Autre audience/ })).not.toBeChecked();
     expect(screen.getByLabelText('Nom de la campagne')).toHaveValue('Campagne Audience test douze');
+    expect(trace.estimations).toBe(0);
+    await premierChangement();
     await waitFor(() => { expect(trace.estimations).toBe(1); });
     // Laisse passer d'éventuelles requêtes en double avant de conclure.
     await new Promise((r) => setTimeout(r, 150));
@@ -92,7 +100,7 @@ describe('B8-E — assistant : audience dans l’adresse et joignables vrais', (
   it('estimation complète : « Joignables » est le reste après exclusions, sans « au moins »', async () => {
     const { surcharges } = serveur([AUDIENCE_12]);
     await ouvrir(`${CHEMIN}?audience=12`, surcharges);
-    const zone = await screen.findByTestId('joignables-estimes');
+    const zone = await premierChangement();
     expect(zone).toHaveTextContent(/Joignables/);
     expect(zone).toHaveTextContent(/80/);
     expect(zone).not.toHaveTextContent(/au moins/);
@@ -103,14 +111,14 @@ describe('B8-E — assistant : audience dans l’adresse et joignables vrais', (
       total: 5000, exclus: 800, restant: 4200, complet: false, exclusions_evaluees: true, exclusions: { opposition: 500, clients: 200, adresses_partagees: 100 },
     });
     await ouvrir(`${CHEMIN}?audience=12`, surcharges);
-    const zone = await screen.findByTestId('joignables-estimes');
+    const zone = await premierChangement();
     expect(zone).toHaveTextContent(/au moins\s+4\D?200\s+sur\s+5\D?000\s+examinés/);
   });
 
   it('exclusions non évaluées : le total n’est jamais présenté comme joignable', async () => {
     const { surcharges } = serveur([AUDIENCE_12], { total: 90, exclus: 0, restant: 90, exclusions_evaluees: false, exclusions: {} });
     await ouvrir(`${CHEMIN}?audience=12`, surcharges);
-    const zone = await screen.findByTestId('joignables-estimes');
+    const zone = await premierChangement();
     expect(zone).toHaveTextContent(/non évalués/i);
     expect(zone).not.toHaveTextContent(/90/);
   });

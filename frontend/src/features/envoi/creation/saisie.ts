@@ -54,7 +54,6 @@ export interface Saisie {
   /** Texte de la lettre du réseau. */
   texte: string;
   exclusionsLibres: string;
-  reverifier: boolean;
   /** Écarter ceux qui ont déjà reçu le premier message (coché par défaut). */
   exclureDejaRecus: boolean;
   /** Vrai dès que la personne a touché à la case : sans cela, la clé n'est pas renvoyée (le serveur garde son réglage). */
@@ -93,7 +92,6 @@ export const SAISIE_INITIALE: Saisie = {
   periode: { du: '', au: '' },
   texte: '',
   exclusionsLibres: '',
-  reverifier: true,
   exclureDejaRecus: true,
   exclureModifie: false,
   reseaux: [],
@@ -125,7 +123,7 @@ export function appliquer(s: Saisie, patch: Partial<Saisie>): Saisie {
 export function cibleDeContrat(s: Saisie): Cible | null {
   if (s.cible === null) return null;
   const libres = s.exclusionsLibres.split(/[,;\n]/).map((x) => x.trim()).filter((x) => x !== '');
-  return { type: s.cible.type, reference: s.cible.reference, libelle: s.cible.libelle, reverifier_anciennes: s.reverifier, ...(libres.length > 0 ? { exclusions_libres: libres } : {}) };
+  return { type: s.cible.type, reference: s.cible.reference, libelle: s.cible.libelle, ...(libres.length > 0 ? { exclusions_libres: libres } : {}) };
 }
 
 /** Trié, sans doublon, 10 au plus : la forme exacte que le serveur normalise. */
@@ -214,7 +212,6 @@ export function saisieDepuis(b: Brouillon): Saisie {
   if (c.cible) {
     s.cible = { type: c.cible.type, reference: c.cible.reference, libelle: c.cible.libelle ?? c.cible.reference };
     s.exclusionsLibres = (c.cible.exclusions_libres ?? []).join(', ');
-    s.reverifier = c.cible.reverifier_anciennes !== false;
     s.reseaux = reseauxNormalises(c.cible.origine?.reseaux ?? []);
     s.mots = reseauxNormalises(c.cible.origine?.mots ?? []);
     s.guides = reseauxNormalises(c.cible.origine?.guides ?? []);

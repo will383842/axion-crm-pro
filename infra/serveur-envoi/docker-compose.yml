@@ -26,6 +26,9 @@ services:
       - ./kumomta/init.lua:/opt/kumomta/etc/policy/init.lua:ro
       - ./kumomta/dkim.lua:/opt/kumomta/etc/policy/dkim.lua:ro
       - ./kumomta/loghook.lua:/opt/kumomta/etc/policy/loghook.lua:ro
+      - ./kumomta/sources.lua:/opt/kumomta/etc/policy/sources.lua:ro
+      - ./kumomta/etiquettes.lua:/opt/kumomta/etc/policy/etiquettes.lua:ro
+      - /etc/axion-envoi/sources.json:/etc/axion-envoi/sources.json:ro   # liste des sources (hors depot)
       - /etc/axion-envoi/dkim:/etc/axion-envoi/dkim:ro
       - /etc/axion-envoi/loghook:/etc/axion-envoi/loghook:ro   # secret Lua -> relais (hors depot, 0640 root:10025)
       - kumo-spool:/var/spool/kumomta

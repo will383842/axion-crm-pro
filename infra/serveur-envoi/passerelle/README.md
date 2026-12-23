@@ -41,3 +41,11 @@ Exécutés par le workflow dédié `.github/workflows/passerelle-envoi.yml` (fil
 - Pas encore de client KumoMTA réel (K4c), ni d'ingestion du log hook (K7) : `Stockage::ajouterEvenement` est le point d'entrée prévu (type `^[a-z][a-z0-9_]{0,63}$`, `id_injection` chaîne ≤ 128 octets).
 - nginx/php-fpm, TLS mutuel et nftables relèvent de K2-nginx et K3. Un `DROP TABLE` par un accès direct au fichier n'est pas bloquable en SQL : droits `0600`, processus non root.
 - `infra/serveur-envoi/tests/lancer-tests.sh` ignore, pour le scanner de littéraux, le seul fichier `passerelle/composer.lock` (URL de paquets générées par Composer, non éditables) ; `vendor/` n'est pas versionné.
+
+## Étiquettes d'envoi (ENV-L1-ETIQ)
+`POST /v1/injections` accepte un champ facultatif `source`. La passerelle compose `X-Tenant: <espace>.<source>` et
+`X-Campaign: <id_injection>` ; `kumomta/etiquettes.lua` les vérifie puis les retire avant la signature DKIM (un message
+qui les porte déjà : 422). Sources : `/etc/axion-envoi/sources.json`, `{"nom": "ip"}`, 8 au plus (`PASSERELLE_SOURCES`
+pour un autre chemin). Liste invalide : 503 `sources_invalides` ; plusieurs sources sans champ : 503 `source_requise` ;
+inconnue : 422 `source_inconnue` ; espace suspendu : 503 `espace_en_pause`. Pause : une suspension par source.
+Retrait : un rebond `campaign=<id>` sans tenant, seulement pour une cible injectée par l'espace.

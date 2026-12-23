@@ -1,0 +1,74 @@
+"""Scénarios K10 contre le moteur du banc. Code 0 = tout vert. Aucun envoi réel : réseau internal."""
+import base64, email, hashlib, hmac, imaplib, json, os, sys, time, uuid
+import urllib.error, urllib.request
+
+import temoins
+
+WS = "11111111-1111-4111-8111-111111111111"
+BASE = os.environ.get("PASSERELLE_URL", "http://kumomta:8080")
+DOMAINE = "client.example.test"
+
+
+def appeler(chemin, corps):
+    donnees, ts, nonce = json.dumps(corps), str(int(time.time())), str(uuid.uuid4())
+    charge = "\n".join(["POST", chemin, ts, nonce, WS, donnees])
+    sig = hmac.new(os.environ["BANC_CLE"].encode(), charge.encode(), hashlib.sha256).hexdigest()
+    req = urllib.request.Request(BASE + chemin, donnees.encode(), {
+        "X-Envoi-Workspace": WS, "X-Envoi-Timestamp": ts, "X-Envoi-Nonce": nonce, "X-Envoi-Signature": "k=1,sha256=" + sig})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+def injecter(ident, domaine=DOMAINE):
+    a = temoins.TEMOINS["gmail"]["adresse"]
+    message = (f"From: <contact@{domaine}>\r\nTo: <{a}>\r\nSubject: banc {ident}\r\nList-Unsubscribe: <mailto:u@{domaine}>\r\n"
+               "List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n\r\nBonjour\r\n")
+    return appeler("/v1/injections", {"id_injection": ident, "mail_from": f"rb-{'0' * 42}@bounce.{domaine}",
+                                      "rcpt_to": a, "message": base64.b64encode(message.encode()).decode()})
+
+
+def commande(nom, **plus):
+    return appeler("/v1/commandes/" + nom, {"commande_id": str(uuid.uuid4()), "commande": nom, **plus})
+
+
+def recu(ident, essais=30):
+    a = temoins.TEMOINS["gmail"]["adresse"]
+    for _ in range(essais):
+        boite = imaplib.IMAP4("imap-banc", 143)
+        boite.login(a, temoins.mot_de_passe(os.environ["BANC_SECRET"], a))
+        boite.select("INBOX")
+        _, parts = boite.fetch("1:*", "(BODY[])")
+        boite.logout()
+        for p in parts:
+            if isinstance(p, tuple):
+                m = email.message_from_bytes(p[1])
+                if m["Subject"] == "banc " + ident:
+                    return m
+        time.sleep(1)
+    return None
+
+
+def etiquettes_absentes(m):
+    return m is not None and m["From"] is not None and m["DKIM-Signature"] is not None and not [
+        n for n in m.keys() if n.lower() in ("x-tenant", "x-campaign") or n.lower().startswith("x-envoi-")]
+
+
+def main():
+    resultats, ident = {}, str(uuid.uuid4())
+    resultats["K10-1 reçu, signé, sans étiquette"] = injecter(ident) == 202 and etiquettes_absentes(recu(ident))
+    resultats["K10-2 pause puis reprise"] = (commande("pause") == 200 and injecter(str(uuid.uuid4())) == 503
+                                             and commande("reprise") == 200 and injecter(str(uuid.uuid4())) == 202)
+    resultats["K10-3 retrait accepté, rejeu refusé"] = commande("retrait", cibles=[ident]) == 200 and injecter(ident) == 409
+    sans_cle = str(uuid.uuid4())
+    resultats["K10-6 sans clé DKIM : refusé"] = (injecter(sans_cle, "sans-cle.example.test") != 202
+                                                 and recu(sans_cle, essais=5) is None)
+    for nom, ok in resultats.items():
+        print(("ok    " if ok else "ROUGE ") + nom)
+    return 0 if all(resultats.values()) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

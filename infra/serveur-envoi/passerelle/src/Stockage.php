@@ -334,6 +334,15 @@ SQL);
         });
     }
 
+    /** Vrai si CET espace a réservé cette injection (quel qu'en soit l'état). */
+    public function injectionConnue(string $ws, string $id): bool
+    {
+        $st = $this->pdo->prepare('SELECT 1 FROM injections WHERE workspace_id=? AND id_injection=?');
+        $st->execute([$ws, $id]);
+
+        return $st->fetchColumn() !== false;
+    }
+
     /** Note l'identifiant de suspension rendu par KumoMTA pour CET espace (C4-A). */
     public function noterSuspension(string $ws, string $idKumo): void
     {

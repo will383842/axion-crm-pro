@@ -35,3 +35,10 @@ Les autres puits (`puits-accepte`, `4xx`, `5xx`, `lent`) restent joignables par 
 Testé en processus (sans Docker) : refus 550, dépôt SMTP→IMAP, FETCH, dossier inconnu, cohérence compose
 (IP_REPONSE → service qui porte le Banc). **Non testé** : démarrage Docker réel, résolution DNS réelle entre conteneurs
 (vérifiée seulement par le workflow CI : démarrage + sonde).
+
+## Moteur KumoMTA (ENV-L1-BANC)
+
+`./lancer-moteur.sh` ajoute KumoMTA (même image et même politique Lua que le serveur) et la passerelle PHP, joue
+K10-1 (reçu, signé, sans étiquette), K10-2 (pause, reprise), K10-3 (retrait), K10-6 (sans clé DKIM), puis la sonde (K10-7).
+Lancement à la main : la CI ne le joue pas. **Pas encore exécuté avec un vrai KumoMTA.** Reste à faire : événements et
+relais (K10-4 et K10-5, lot ENV-L1-EVT), effet de la pause et du retrait sur un message déjà en file.

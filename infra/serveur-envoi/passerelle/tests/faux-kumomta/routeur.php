@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 // Faux KumoMTA HTTP (tests seulement) : `php -S 127.0.0.1:<port> routeur.php`. Écrit chaque requête reçue
-// (une ligne JSON) dans le fichier FAUX_KUMO_JOURNAL ; FAUX_KUMO_MODE : ok | 500 | 400 | lent.
+// (une ligne JSON) dans le fichier FAUX_KUMO_JOURNAL ; FAUX_KUMO_MODE : ok | 500 | 400 | lent | echec_partiel.
 $journal = (string) getenv('FAUX_KUMO_JOURNAL');
 $mode = (string) getenv('FAUX_KUMO_MODE') ?: 'ok';
 $chemin = (string) parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
@@ -26,6 +26,11 @@ if ($mode === '500') {
 if ($mode === '400') {
     http_response_code(400);
     echo '{}';
+
+    return;
+}
+if ($mode === 'echec_partiel') {
+    echo '{"success_count":0,"fail_count":1}';
 
     return;
 }

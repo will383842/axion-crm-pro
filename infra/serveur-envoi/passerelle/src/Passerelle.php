@@ -39,6 +39,8 @@ final class Passerelle
 
     private ?Stockage $stockage = null;
 
+    private readonly Sources $sources;
+
     /** @var \Closure(string,array<string,string>):mixed */
     private \Closure $alerte;
 
@@ -61,7 +63,9 @@ final class Passerelle
         ?\Closure $dormir = null,
         ?\Closure $alerte = null,
         private readonly ?Sante\Mesureur $mesureur = null,
+        ?Sources $sources = null,
     ) {
+        $this->sources = $sources ?? new Sources(getenv('PASSERELLE_SOURCES') ?: Sources::FICHIER);
         if ($kumo->delaiMaximal() >= Stockage::DELAI_RESERVATION || $kumo->delaiMaximal() > Kumo::DELAI_MAX_SECONDES) {
             // K4c : un client plus lent que la réservation ferait exécuter une commande deux fois.
             throw new \InvalidArgumentException('délai du client KumoMTA trop long (< DELAI_RESERVATION exigé)');
@@ -362,9 +366,17 @@ final class Passerelle
             return Reponse::erreur(409, 'retire');
         }
 
+        // Pause et source : APRÈS la réservation (un rejeu rend la réponse gardée) ; tout refus rend l'id rejouable.
+        [$source, $refus] = $this->choisirSource($ws, $d['source']);
+        if ($refus !== null) {
+            $this->stockage()->rendreInjection($ws, $id);
+
+            return $refus;
+        }
+
         $debut = ($this->horloge)();
         try {
-            $this->kumo->executer($ws, 'injecter', ['mail_from' => $d['mail_from'], 'rcpt_to' => $d['rcpt_to'], 'message' => $d['message']]);
+            $this->kumo->executer($ws, 'injecter', ['id_injection' => $id, 'source' => $source, 'mail_from' => $d['mail_from'], 'rcpt_to' => $d['rcpt_to'], 'message' => $d['message']]);
         } catch (Injection\RefusKumo $e) {
             if ($e->temporaire()) {
                 $this->stockage()->rendreInjection($ws, $id); // 4xx : rien n'est accepté, l'id reste rejouable
@@ -394,6 +406,24 @@ final class Passerelle
         $this->stockage()->terminerInjection($ws, $id, 'en_file', $rep->statut, $rep->corps);
 
         return $rep;
+    }
+
+    /** @return array{0: ?string, 1: ?Reponse} la source d'envoi, ou le refus */
+    private function choisirSource(string $ws, ?string $demandee): array
+    {
+        if ($this->stockage()->suspensionsActives($ws) !== []) {
+            return [null, Reponse::erreur(503, 'espace_en_pause')];
+        }
+        try {
+            $noms = $this->sources->noms();
+        } catch (\RuntimeException) {
+            return [null, Reponse::erreur(503, 'sources_invalides')];
+        }
+        if ($demandee === null) {
+            return count($noms) === 1 ? [$noms[0], null] : [null, Reponse::erreur(503, 'source_requise')];
+        }
+
+        return in_array($demandee, $noms, true) ? [$demandee, null] : [null, Reponse::erreur(422, 'source_inconnue')];
     }
 
     /** Issue inconnue (délai du moteur dépassé après l'envoi) : gardée telle quelle et rejouée, jamais ré-exécutée. */

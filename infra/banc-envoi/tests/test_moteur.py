@@ -1,0 +1,42 @@
+"""Gardes STATIQUES du moteur du banc (ENV-L1-BANC) : isolement, images figées, même politique que le serveur."""
+import json, pathlib, re, sys, unittest
+import yaml
+
+BANC = pathlib.Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(BANC / "services"), str(BANC / "moteur")]
+S = yaml.safe_load((BANC / "docker-compose.moteur.yml").read_text())["services"]
+
+
+class TestMoteur(unittest.TestCase):
+    def test_isole_et_images_figees(self):
+        for nom, s in S.items():
+            self.assertNotIn("ports", s, nom)
+            self.assertRegex(s["image"], r"@sha256:[0-9a-f]{64}$", nom)
+            self.assertEqual(s.get("network_mode", "service:kumomta"), "service:kumomta", nom)
+            self.assertTrue(set(s.get("networks", [])) <= {"banc"}, nom)
+
+    def test_meme_moteur_et_meme_politique_que_le_serveur(self):
+        serveur = yaml.safe_load((BANC.parent / "serveur-envoi/docker-compose.yml").read_text())["services"]["kumomta"]
+        self.assertEqual(S["kumomta"]["image"], serveur["image"])
+        self.assertIn("../serveur-envoi/kumomta:/opt/kumomta/etc/policy:ro", S["kumomta"]["volumes"])
+
+    def test_envoi_reel_jamais_pose(self):
+        for f in [BANC / "docker-compose.moteur.yml", BANC / "lancer-moteur.sh", *(BANC / "moteur").glob("*")]:
+            if f.is_file():
+                self.assertNotIn("ENVOI_REEL_ACTIF", f.read_text(), f.name)
+
+    def test_controle_des_en_tetes_recus(self):
+        import email, scenarios
+        bon = "From: a@x.test\nDKIM-Signature: v=1\n\nx"
+        self.assertTrue(scenarios.etiquettes_absentes(email.message_from_string(bon)))
+        for entete in ("X-Tenant: e.ip-1\n", "X-Campaign: c\n", "X-Envoi-Source: ip-1\n"):
+            self.assertFalse(scenarios.etiquettes_absentes(email.message_from_string(entete + bon)))
+        self.assertFalse(scenarios.etiquettes_absentes(email.message_from_string("X: 1\n\n" + bon)))
+
+    def test_source_du_banc_est_l_ip_du_moteur(self):
+        sources = json.loads((BANC / "moteur/sources.json").read_text())
+        self.assertEqual(list(sources.values()), [S["kumomta"]["networks"]["banc"]["ipv4_address"]])
+
+
+if __name__ == "__main__":
+    unittest.main()

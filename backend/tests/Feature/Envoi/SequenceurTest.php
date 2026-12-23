@@ -1633,3 +1633,102 @@ test('ENV-L5B relecture 3 : SECOND interrupteur allumé quand le message attenda
     seqRejouer($this, $ins);
     seqAlertesPanne(1);
 })->with(['listes', 'sonde']);
+
+// --- finitions : une alerte par campagne et par hôte injoignable, hôtes de tout le cycle, débit du serveur ---------------------
+
+/** Alertes « campagne en attente d'un hôte injoignable » parties, sous la forme [séquence ou campagne, hôte]. */
+function seqAlertesInjoignable(): array
+{
+    return DB::table('business_events')->where('action', 'envoi.campagne.hote_injoignable')->orderBy('id')->get()
+        ->map(fn ($e) => [$e->resource_id, json_decode((string) $e->context, true)['hote']])->all();
+}
+
+test('ENV-L5B finitions : une NOUVELLE campagne qui attend un hôte déjà signalé injoignable alerte, une fois par campagne et par hôte', function () {
+    $hotes = ['a.' . SEQ_DOMAINE, 'b.' . SEQ_DOMAINE];
+    $premiere = seqAttenteLien($this, 'camp-1@zz-client.example.invalid', "Voir https://{$hotes[0]}/x");
+    config(['envoi.liens.surveillance_active' => false, 'envoi.liens.sonde_active' => true]);
+    foreach ($hotes as $h) {
+        DB::table('envoi_liens_hotes')->insert(['workspace_id' => $this->ws, 'hote' => $h, 'sonde_statut' => 'injoignable', 'sonde_echecs' => 3, 'sonde_controle_le' => now(), 'vu_le' => now(), 'cree_le' => now()->subDays(5)]);
+    }
+    Log::spy();
+    $critiques = fn (int $n) => Log::shouldHaveReceived('critical')->withArgs(fn (string $m) => str_starts_with($m, 'envoi.campagne_hote_injoignable'))->times($n);
+    $sequence = fn (string $ins): string => (string) seqEtat($ins)->sequence_id;
+
+    seqRejouer($this, $premiere);
+    $critiques(1);
+    // Deuxième campagne, deux destinataires, même hôte plus un autre : une alerte par hôte, pas par destinataire.
+    $deuxieme = seqAttenteLien($this, 'camp-2@zz-client.example.invalid', "Voir https://{$hotes[0]}/x et https://{$hotes[1]}/y");
+    [, $contact] = seqFiche($this, 'camp-2-bis@zz-client.example.invalid');
+    $bis = seqInscrire($this, $sequence($deuxieme), $contact);
+    DB::table('envoi_inscriptions_evenements')->insert(['workspace_id' => $this->ws, 'inscription_id' => $bis, 'entreprise_id' => seqEtat($bis)->entreprise_id, 'empreinte_adresse' => seqEtat($bis)->empreinte_adresse, 'evenement' => 'reponse']);
+    config(['envoi.liens.surveillance_active' => false, 'envoi.liens.sonde_active' => true]);
+    // Les nouveaux essais, toutes les deux heures, ne répètent rien.
+    for ($i = 0; $i < 3; $i++) {
+        seqRejouer($this, $premiere, $deuxieme, $bis);
+        $this->travel(2)->hours();
+        $this->maintenant = $this->maintenant->modify('+2 hours');
+        DB::table('envoi_liens_hotes')->update(['sonde_controle_le' => now()]);
+    }
+    $critiques(3);
+    expect(seqAlertesInjoignable())->toBe([[$sequence($premiere), $hotes[0]], [$sequence($deuxieme), $hotes[0]], [$sequence($deuxieme), $hotes[1]]]);
+});
+
+test('ENV-L5B finitions : deux pannes de surveillance le même cycle => UNE alerte, qui cite les hôtes de TOUS les messages retenus', function () {
+    $hotes = ['a.' . SEQ_DOMAINE, 'b.' . SEQ_DOMAINE];
+    $ids = array_map(fn (string $h, int $i) => seqAttenteLien($this, "cycle-{$i}@zz-client.example.invalid", "Voir https://{$h}/x"), $hotes, [1, 2]);
+    foreach ($hotes as $h) {
+        DB::table('envoi_liens_hotes')->insert(['workspace_id' => $this->ws, 'hote' => $h, 'non_liste_le' => now()->subHours(3), 'liste_controle_le' => now()->subHours(3), 'vu_le' => now()->subHours(3), 'cree_le' => now()->subDays(5)]);
+    }
+    Log::spy();
+    seqRejouer($this, ...$ids);
+    seqAlertesPanne(1);
+    Log::shouldHaveReceived('critical')->withArgs(fn (string $m, array $c = []) => str_starts_with($m, 'envoi.liens_surveillance_en_panne') && $c['hotes'] === $hotes && $c['workspace_id'] === $this->ws)->once();
+});
+
+test('ENV-L5B finitions : hôte SUSPENDU sans passage des listes depuis plus d\'un jour => premier constat muet, puis une alerte s\'il dure', function (?int $jours) {
+    $ins = seqAttenteLien($this, 'suspendu-vieux@zz-client.example.invalid');
+    DB::table('envoi_liens_hotes')->insert(['workspace_id' => $this->ws, 'hote' => SEQ_DOMAINE, 'liste_statut' => 'liste', 'suspendu_le' => now()->subDays(40), 'suspension_motif' => 'zz-essai',
+        'liste_controle_le' => $jours === null ? null : now()->subDays($jours), 'vu_le' => now()->subDays(100), 'cree_le' => now()->subDays(200)]);
+    Log::spy();
+    seqRejouer($this, $ins);
+    expect(seqEtat($ins)->derniere_erreur)->toContain(MotifLien::HoteSuspendu->texte(SEQ_DOMAINE));
+    seqAlertesPanne(0); // la surveillance vient peut-être d'être rallumée
+    $this->travel(2)->hours();
+    $this->maintenant = $this->maintenant->modify('+2 hours');
+    seqRejouer($this, $ins);
+    seqAlertesPanne(1);
+    expect(seqEtat($ins)->statut)->toBe('active');
+})->with(['deux jours' => 2, 'trente jours' => 30, 'jamais' => null]);
+
+test('débit du serveur d\'envoi : nouvel essai au délai demandé, borné, dans la fenêtre ; jamais au jour suivant sans raison', function (string $heure, ?int $demande, string $attendu) {
+    $ins = seqInscrire($this, seqSequence($this, 1), seqFiche($this, 'debit@zz-client.example.invalid')[1]);
+    $this->maintenant = new DateTimeImmutable($heure, new DateTimeZone('Europe/Paris'));
+    $refuse = true;
+    $this->faux = new ServeurEspion(function () use (&$refuse, $demande) {
+        return $refuse ? throw EnvoiRefuse::gardeFouServeur('debit', $demande) : ResultatInjection::accepte((string) Str::uuid());
+    });
+    for ($i = 0; $i < 12; $i++) { // plus que REPORTS_MAX : une attente n'arrête jamais l'inscription
+        DB::table('envoi_inscriptions')->where('id', $ins)->update(['prochaine_echeance' => $this->maintenant->format('c')]);
+        expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::REPORTE => 1]);
+    }
+    $echeance = new DateTimeImmutable((string) seqEtat($ins)->prochaine_echeance);
+    expect($echeance)->toEqual(new DateTimeImmutable($attendu, new DateTimeZone('Europe/Paris')))
+        ->and((int) seqEtat($ins)->reports)->toBe(0)->and(seqEtat($ins)->statut)->toBe('active');
+    $refuse = false;
+    $this->maintenant = $echeance;
+    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::ENVOYE => 1]);
+})->with([
+    'délai du serveur' => ['2026-11-16 10:00:00', 60, '2026-11-16 10:01:00'],
+    'délai plus long' => ['2026-11-16 10:00:00', 600, '2026-11-16 10:10:00'],
+    'sans délai lisible' => ['2026-11-16 10:00:00', null, '2026-11-16 10:01:00'],
+    'nul : borné en bas' => ['2026-11-16 10:00:00', 0, '2026-11-16 10:01:00'],
+    'démesuré : borné en haut' => ['2026-11-16 10:00:00', 999999, '2026-11-16 11:00:00'],
+    'après la fermeture : prochain jour ouvré' => ['2026-11-20 16:59:30', 60, '2026-11-23 09:00:00'],
+]);
+
+test('autres garde-fous du serveur (plafond, lien, domaine) : toujours reportés au jour ouvré suivant', function (string $motif) {
+    $ins = seqInscrire($this, seqSequence($this, 1), seqFiche($this, 'plafond@zz-client.example.invalid')[1]);
+    $this->faux = new ServeurEspion(fn () => throw EnvoiRefuse::gardeFouServeur($motif, 900));
+    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::REPORTE => 1])
+        ->and(new DateTimeImmutable((string) seqEtat($ins)->prochaine_echeance))->toEqual($this->maintenant->modify('+1 day'));
+})->with(['plafond', 'pause_abus', 'lien_interdit', 'from_interdit']);

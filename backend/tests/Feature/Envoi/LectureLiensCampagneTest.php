@@ -332,3 +332,8 @@ test('ENV-L5B contrat : les codes de motifs du contrat sont ceux de MotifLien, e
     }
     expect(MotifLien::depuis('Le mot « Grenoble » est interdit dans le message.'))->toBeNull();
 });
+
+test('ENV-L5B lecture : dit si la surveillance des listes noires est allumée (sinon aucune reprise d\'hôte suspendu)', function (bool $active) {
+    config(['envoi.liens.surveillance_active' => $active]);
+    llLire($this)->assertOk()->assertJsonPath('surveillance_active', $active);
+})->with([true, false]);

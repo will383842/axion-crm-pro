@@ -36,11 +36,11 @@ final class TransportHttpsSigne implements TransportInjection
             'message' => base64_encode($message->corps),
         ], JSON_THROW_ON_ERROR);
 
-        ['statut' => $statut, 'json' => $json] = $this->client->injecter($message->workspaceId, $source, $corps);
+        ['statut' => $statut, 'json' => $json, 'reessayer_dans' => $delai] = $this->client->injecter($message->workspaceId, $source, $corps);
 
         $erreur = $json['erreur'] ?? null;
         if (in_array($statut, [422, 429, 503], true) && in_array($erreur, RefusGardeFou::MOTIFS, true)) {
-            throw new RefusGardeFou($erreur);
+            throw new RefusGardeFou($erreur, $delai);
         }
 
         return match ($statut) {

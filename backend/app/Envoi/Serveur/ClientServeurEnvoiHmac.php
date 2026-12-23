@@ -161,7 +161,9 @@ final class ClientServeurEnvoiHmac implements CommandeurServeur, TireurEvenement
      * Injection signée (C2-4) : mêmes contrôles locaux que commander(), réponse signée exigée.
      * Un 401 NON signé donne EchecAuthentification ; une panne réseau après l'envoi donne CoupureTransport(true).
      *
-     * @return array{statut: int, json: array<string, mixed>} statuts lus : 202, 401 (signé), 409, 422, 429, 503, 504
+     * `reessayer_dans` : en-tête `Retry-After` en secondes. Il n'est PAS couvert par la signature : à borner par l'appelant.
+     *
+     * @return array{statut: int, json: array<string, mixed>, reessayer_dans: ?int} statuts lus : 202, 401 (signé), 409, 422, 429, 503, 504
      */
     public function injecter(string $workspaceId, string $source, string $corpsJson): array
     {
@@ -373,7 +375,7 @@ final class ClientServeurEnvoiHmac implements CommandeurServeur, TireurEvenement
     /**
      * @param  array{secret: string, cle: string, cible: array{base: string, hote: string, port: int, ip: string}, options: array<string, mixed>}  $prep
      * @param  list<int>  $statutsLus  statuts non 2xx dont le corps SIGNÉ est lu (au lieu d'un refus)
-     * @return array{statut: int, json: array<string, mixed>}
+     * @return array{statut: int, json: array<string, mixed>, reessayer_dans: ?int}
      */
     private function appeler(array $prep, string $workspaceId, string $methode, string $chemin, string $signe, string $corps, array $statutsLus = [], bool $injection = false): array
     {
@@ -401,7 +403,12 @@ final class ClientServeurEnvoiHmac implements CommandeurServeur, TireurEvenement
             throw new EchecAuthentification; // la passerelle refuse nos identifiants : refus NON signé
         }
 
-        return ['statut' => $reponse->status(), 'json' => $this->lireReponse($reponse, $secret, $nonce, $workspaceId, $statutsLus)];
+        $delai = $reponse->header('Retry-After');
+
+        return [
+            'statut' => $reponse->status(), 'json' => $this->lireReponse($reponse, $secret, $nonce, $workspaceId, $statutsLus),
+            'reessayer_dans' => preg_match('/^\d{1,6}$/D', $delai) === 1 ? (int) $delai : null,
+        ];
     }
 
     private function reponseSignee(Response $reponse, #[\SensitiveParameter] string $secret, string $nonce, string $workspaceId): bool

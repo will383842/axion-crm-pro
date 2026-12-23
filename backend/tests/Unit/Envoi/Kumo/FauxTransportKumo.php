@@ -35,6 +35,9 @@ final class FauxTransportKumo implements InterrogeurEtat, TransportInjection
         if ($suite === 'coupure_apres_data') {
             throw new CoupureTransport(true);
         }
+        if ($suite === 'debit') {
+            throw new RefusGardeFou('debit', 60);
+        }
         if ($suite === 'garde_fou') {
             throw new RefusGardeFou('plafond');
         }

@@ -26,10 +26,12 @@ final class GardeLiens
         $etat = $depot->etat($ws, $presents['liens'], $presents['nus']);
         // Un hôte injoignable reste « vu » : sinon il sort des contrôles après 90 jours et son retour n'est jamais constaté.
         $aSuivre = array_values(array_unique([...$etat['a_verifier'], ...$etat['injoignables']]));
+        // Les hôtes muets qui retiennent ce message : tous en « bloquer », le seul lien de désinscription en « avertir ».
+        $muets = self::bloque() ? $etat['injoignables'] : array_values(array_intersect($etat['injoignables'], $presents['desinscription']));
         if ($etat['suspendus'] !== []) {
             $motifs = array_map(MotifLien::HoteSuspendu->texte(...), $etat['suspendus']);
             Log::warning('envoi.liens_suspendus', ['workspace_id' => $ws, 'inscription_id' => $ins->id, 'motifs' => $motifs]);
-            throw new RefusContenu($motifs, true, $aSuivre, $etat['en_panne'], $etat['sans_passage']);
+            throw new RefusContenu($motifs, true, $aSuivre, $etat['en_panne'], $etat['sans_passage'], $muets);
         }
         // Décidé ICI, sur l'état de la sonde : `ControleurLiens` exclut le lien de désinscription, il ne peut pas le retenir.
         $morts = array_map(MotifLien::LienInjoignable->texte(...), $etat['injoignables']);
@@ -40,9 +42,8 @@ final class GardeLiens
         if ($morts !== []) {
             Log::warning('envoi.liens_injoignables', ['workspace_id' => $ws, 'inscription_id' => $ins->id, 'motifs' => $morts]);
         }
-        $stopMort = array_values(array_intersect($etat['injoignables'], $presents['desinscription']));
-        if (! self::bloque() && $stopMort !== []) {
-            throw new RefusContenu(array_map(MotifLien::LienInjoignable->texte(...), $stopMort), true, $aSuivre, $etat['en_panne'], $etat['sans_passage']);
+        if (! self::bloque() && $muets !== []) {
+            throw new RefusContenu(array_map(MotifLien::LienInjoignable->texte(...), $muets), true, $aSuivre, $etat['en_panne'], $etat['sans_passage'], $muets);
         }
         if (! self::bloque()) {
             $depot->enregistrer($ws, $aSuivre);
@@ -54,10 +55,10 @@ final class GardeLiens
         }
         if ($contenu !== [] || $morts !== []) {
             // Rien à corriger quand seul l'hôte est muet : on réessaie bientôt, sans alerter la campagne.
-            throw new RefusContenu([...$contenu, ...$morts], $contenu === [], $aSuivre, $etat['en_panne'], $etat['sans_passage']);
+            throw new RefusContenu([...$contenu, ...$morts], $contenu === [], $aSuivre, $etat['en_panne'], $etat['sans_passage'], $muets);
         }
         Log::warning('envoi.liens_en_attente', ['workspace_id' => $ws, 'inscription_id' => $ins->id, 'hotes' => $etat['a_verifier']]);
-        throw new RefusContenu(array_map(MotifLien::ControleEnAttente->texte(...), $etat['a_verifier']), true, $aSuivre, $etat['en_panne'], $etat['sans_passage']);
+        throw new RefusContenu(array_map(MotifLien::ControleEnAttente->texte(...), $etat['a_verifier']), true, $aSuivre, $etat['en_panne'], $etat['sans_passage'], $muets);
     }
 
     /** L'envoi réel est seulement LU ici : quand il est actif, « avertir » ne vaut plus. */

@@ -379,3 +379,20 @@ test('8. InterrogeurEtatHttps : en_file/refuse/retire/incertain/inconnu', functi
     }
     Http::assertSent(fn (Request $r) => $r->method() === 'GET' && str_starts_with($r->url(), 'https://envoi.exemple.test/v1/injections/' . HTTPS_ID));
 });
+
+test('429 debit : le délai Retry-After du serveur est transmis ; illisible ou absent, il est nul', function (array $entetes, ?int $attendu) {
+    httpsOuvrir();
+    $this->rep = httpsReponse(['erreur' => 'debit'], 429, null, $entetes);
+    try {
+        ($this->transport)()->envoyer(httpsMessage($this->ws), 'j', 'srv1');
+        $this->fail('refus attendu');
+    } catch (RefusGardeFou $e) {
+        expect($e->motif)->toBe('debit')->and($e->reessayerDansSecondes)->toBe($attendu);
+    }
+})->with([
+    'secondes' => [['Retry-After' => '60'], 60],
+    'absent' => [[], null],
+    'date' => [['Retry-After' => 'Wed, 23 Dec 2026 10:00:00 GMT'], null],
+    'négatif' => [['Retry-After' => '-5'], null],
+    'démesuré' => [['Retry-After' => '99999999999999999999'], null],
+]);

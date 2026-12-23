@@ -164,9 +164,10 @@ function useContenuOrigine(genre: 'mot' | 'guide', enabled: boolean) {
 export const useMotsOrigine = (enabled = true) => useContenuOrigine('mot', enabled);
 export const useGuidesOrigine = (enabled = true) => useContenuOrigine('guide', enabled);
 
-export function useBrouillon(id: string | null) {
+/** `lecture` : augmenté pour relire le brouillon après une modification faite ailleurs. */
+export function useBrouillon(id: string | null, lecture = 0) {
   return useQuery({
-    queryKey: ['envoi', 'brouillon', id],
+    queryKey: ['envoi', 'brouillon', id, lecture],
     enabled: id !== null,
     queryFn: () => lireBrouillon(id),
     staleTime: Infinity,
@@ -229,6 +230,11 @@ export async function creerBrouillon(nom: string): Promise<Brouillon> {
 /** `If-Match` : la version lue (verrou optimiste du serveur : 428 sans, 409 périmée). */
 export async function enregistrerEtape(id: string, etape: number, contenu: ContenuEtape, version: number): Promise<Brouillon> {
   return (await api.put<Brouillon>(`/envoi/brouillons/${id}/etapes/${etape}`, contenu, { headers: { 'If-Match': String(version) } })).data;
+}
+
+/** Le brouillon a été modifié ailleurs (409 de version) : réessayer échouera toujours, il faut le relire. Les autres 409 (campagne figée…) gardent leur motif. */
+export function estModifieAilleurs(e: unknown): boolean {
+  return isAxiosError<{ error?: string }>(e) && e.response?.status === 409 && e.response.data?.error === 'conflit_version';
 }
 
 export async function lireBrouillon(id: string | null): Promise<Brouillon> {

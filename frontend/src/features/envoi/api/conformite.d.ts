@@ -511,9 +511,13 @@ export interface components {
             id: components["schemas"]["Identifiant"];
             inscrite_le: components["schemas"]["Horodatage"];
             motif: string;
-            /** @enum {string} */
-            portee: "adresse" | "organisation" | "domaine";
+            /**
+             * @description `telephone` : numéro mis à l'écart depuis une fiche (appel et SMS) ; il ne s'inscrit pas par cette API.
+             * @enum {string}
+             */
+            portee: "adresse" | "organisation" | "domaine" | "telephone";
             source: components["schemas"]["SourceDesinscription"];
+            /** @description Forme montrable ; une adresse ou un numéro est toujours masqué. */
             valeur: string;
         };
         Pagination: {

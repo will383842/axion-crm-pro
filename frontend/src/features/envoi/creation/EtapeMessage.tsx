@@ -5,7 +5,7 @@ import { Button, Modal } from '@/components/ui';
 import { Bloc, CHAMP, Interrupteur } from './composants';
 import { useChamps, useContexte, useMessagesTypes, envoyerTestCampagne, type MessageTypeEtat } from './api';
 import { messageErreur } from '../infrastructure/composants/format';
-import { capacitesDe, cibleDeContrat, sequenceDeContrat, type Saisie } from './saisie';
+import { MESSAGE_A_CHOISIR, capacitesDe, cibleDeContrat, sequenceDeContrat, type Saisie } from './saisie';
 
 function versionUtilisee(m: MessageTypeEtat | undefined) {
   if (!m) return undefined;
@@ -37,8 +37,10 @@ export function EtapeMessage({
     if (capacites.ab !== saisie.capacites.ab || capacites.boites !== saisie.capacites.boites || capacites.plafond !== saisie.capacites.plafond) modifier({ capacites });
   }, [capacites.ab, capacites.boites, capacites.plafond]); // eslint-disable-line react-hooks/exhaustive-deps
   const liste = messages.data?.data ?? [];
-  // Une étape neuve désigne le message d'exemple : s'il n'existe pas sur ce serveur, on prend le premier message validé.
-  const connus = saisie.sequence.every((l) => liste.some((m) => m.id === l.message_id));
+  const connu = (id: string) => liste.some((m) => m.id === id);
+  const connus = saisie.sequence.every((l) => connu(l.message_id));
+  // Message déjà choisi mais absent de la liste (archivé, ou au-delà des plus récents) : la personne choisit, jamais l'écran.
+  const absent = (id: string) => messages.data !== undefined && id !== MESSAGE_A_CHOISIR && !connu(id);
   const champs = useChamps(connus ? cibleDeContrat(saisie) : null, sequenceDeContrat(saisie), saisie.repli, brouillonId);
   const [erreur, setErreur] = useState<string | null>(null);
   const [testOuvert, setTestOuvert] = useState(false);
@@ -46,10 +48,12 @@ export function EtapeMessage({
   const [envoiTest, setEnvoiTest] = useState(false);
 
   const messageRelance = liste.find((m) => m.statut === 'valide');
+  // Étape neuve seulement : le premier message validé est proposé.
+  const neuve = saisie.sequence.some((l) => l.message_id === MESSAGE_A_CHOISIR);
   useEffect(() => {
-    if (connus || messageRelance === undefined) return;
-    modifier({ sequence: saisie.sequence.map((l) => (liste.some((m) => m.id === l.message_id) ? l : { ...l, message_id: messageRelance.id })) });
-  }, [connus, messageRelance?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!neuve || messageRelance === undefined) return;
+    modifier({ sequence: saisie.sequence.map((l) => (l.message_id === MESSAGE_A_CHOISIR ? { ...l, message_id: messageRelance.id } : l)) });
+  }, [neuve, messageRelance?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const premier = liste.find((m) => m.id === saisie.sequence[0]?.message_id);
   const objetA = versionUtilisee(premier)?.objet ?? '';
 
@@ -113,8 +117,11 @@ export function EtapeMessage({
                   id={`message-${i + 1}`}
                   className={CHAMP}
                   value={ligne.message_id}
+                  aria-invalid={absent(ligne.message_id) || undefined}
+                  aria-describedby={absent(ligne.message_id) ? `message-${i + 1}-absent` : undefined}
                   onChange={(ev) => { majLigne(i, { message_id: ev.target.value }); }}
                 >
+                  {messages.data !== undefined && !connu(ligne.message_id) ? <option value={ligne.message_id} disabled>Message à choisir</option> : null}
                   {liste.map((m) => (
                     <option key={m.id} value={m.id} disabled={m.statut !== 'valide'}>
                       {m.statut === 'valide' ? `${m.nom} · v${m.version_validee ?? m.version_courante}` : `${m.nom} (pas encore validé)`}
@@ -144,6 +151,11 @@ export function EtapeMessage({
                 </Button>
               ) : null}
             </div>
+            {absent(ligne.message_id) ? (
+              <p id={`message-${i + 1}-absent`} role="status" className="mt-2 rounded-lg bg-amber-50 p-2 text-sm text-amber-900 ring-1 ring-amber-200">
+                Le message choisi pour ce brouillon n’est plus proposé (archivé ou trop ancien). Rien n’a été remplacé : choisissez un message.
+              </p>
+            ) : null}
             {i > 0 ? <p className="mt-2 text-xs text-slate-600">Part dans le même fil que le premier message (objet précédé de « Re : »).</p> : null}
           </li>
         ))}

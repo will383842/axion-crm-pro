@@ -56,6 +56,9 @@ export interface Saisie {
   plafond: number;
 }
 
+/** Étape neuve : aucun message choisi. Seule valeur que l'écran remplit seul ; un message déjà choisi ne se remplace jamais en silence. */
+export const MESSAGE_A_CHOISIR = '';
+
 export const SAISIE_INITIALE: Saisie = {
   capacites: CAPACITES_REFUSEES,
   nom: '',
@@ -67,7 +70,7 @@ export const SAISIE_INITIALE: Saisie = {
   reseauxModifies: false,
   mots: [],
   guides: [],
-  sequence: [{ message_id: 'msg-1', delai_jours: 0 }],
+  sequence: [{ message_id: MESSAGE_A_CHOISIR, delai_jours: 0 }],
   ab: false,
   objetB: '',
   repli: {},

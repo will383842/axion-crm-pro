@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useQueryClient } from '@tanstack/react-query';
+import { Button } from '@/components/ui';
 import { Frise } from './Frise';
 import { EtapeCible } from './EtapeCible';
 import { EtapeMessage } from './EtapeMessage';
@@ -12,8 +13,8 @@ import { EtapeDepart } from './EtapeDepart';
 import { EtapeControles } from './EtapeControles';
 import { EtapeValidation } from './EtapeValidation';
 import { Recapitulatif } from './Recapitulatif';
-import { cibleDeContrat, contenuEtape, premierJourOuvre, saisieDepuis, SAISIE_INITIALE, type Saisie } from './saisie';
-import { creerBrouillon, enregistrerEtape, lireBrouillon, useContexte, useEstimation, useMessagesTypes, type Brouillon, type CibleProposee } from './api';
+import { MESSAGE_A_CHOISIR, cibleDeContrat, contenuEtape, premierJourOuvre, saisieDepuis, SAISIE_INITIALE, type Saisie } from './saisie';
+import { creerBrouillon, enregistrerEtape, estModifieAilleurs, lireBrouillon, useContexte, useEstimation, useMessagesTypes, type Brouillon, type CibleProposee } from './api';
 import { messageErreur } from '../infrastructure/composants/format';
 import { heureDeParis, jourDeParis } from './outils';
 
@@ -23,11 +24,14 @@ export function Assistant({
   cibles,
   brouillonInitial,
   cibleInitiale,
+  onRecharger,
 }: {
   cibles: readonly CibleProposee[];
   brouillonInitial: Brouillon | null;
   /** Cible pré-remplie par l'adresse (`?etiquette=` ou `?entreprise=`). */
   cibleInitiale: CibleProposee | null;
+  /** Relit le brouillon sur le serveur et repart de ce qu'il contient. */
+  onRecharger: (brouillonId: string) => void;
 }) {
   const navigate = useNavigate();
   const client = useQueryClient();
@@ -49,6 +53,10 @@ export function Assistant({
   const [brouillonId, setBrouillonId] = useState<string | null>(brouillonInitial?.id ?? null);
   const [erreurSuite, setErreurSuite] = useState<string | null>(null);
   const [campagneId, setCampagneId] = useState<string | null>(brouillonInitial?.campagne_id ?? null);
+
+  // Modifié ailleurs (409) : plus aucun enregistrement ne part, l'écran le dit et ne laisse plus rien saisir jusqu'au rechargement.
+  const [modifieAilleurs, setModifieAilleurs] = useState(false);
+  const arret = useRef(false);
 
   const saisieRef = useRef(saisie);
   saisieRef.current = saisie;
@@ -102,8 +110,15 @@ export function Assistant({
       }
       sale.current = false;
       const b = await enFile(async () => {
+        if (arret.current) throw new Error('Modifié ailleurs, rechargez.');
         const id = await assurerBrouillon();
-        const rendu = await enregistrerEtape(id, numero, contenuEtape(numero, saisieRef.current), versionRef.current);
+        const rendu = await enregistrerEtape(id, numero, contenuEtape(numero, saisieRef.current), versionRef.current).catch((e: unknown) => {
+          if (estModifieAilleurs(e)) {
+            arret.current = true;
+            setModifieAilleurs(true);
+          }
+          throw e;
+        });
         versionRef.current = rendu.version ?? versionRef.current + 1;
         return rendu;
       });
@@ -118,7 +133,8 @@ export function Assistant({
   /** Après un geste du serveur qui change la version (code, validation, annulation) : on la relit. */
   const relire = useCallback(() => {
     void enFile(async () => {
-      if (idRef.current !== null) versionRef.current = (await lireBrouillon(idRef.current)).version ?? versionRef.current;
+      // Après un conflit, adopter la version d'un collègue sans relire son contenu l'écraserait.
+      if (idRef.current !== null && !arret.current) versionRef.current = (await lireBrouillon(idRef.current)).version ?? versionRef.current;
     }).catch(() => {
       // Version non relue : le prochain enregistrement sera refusé et le dira.
     });
@@ -132,7 +148,9 @@ export function Assistant({
 
   // Enregistrement tout seul, un court instant après la dernière saisie (étapes 1 à 3).
   useEffect(() => {
-    if (!sale.current || etapeRef.current > 3) return;
+    if (arret.current || !sale.current || etapeRef.current > 3) return;
+    // Rien à enregistrer tant que l'étape neuve n'a pas reçu son premier message : le serveur le refuserait.
+    if (etapeRef.current === 2 && saisie.sequence.some((l) => l.message_id === MESSAGE_A_CHOISIR)) return;
     if (minuterie.current !== null) window.clearTimeout(minuterie.current);
     minuterie.current = window.setTimeout(() => {
       minuterie.current = null;
@@ -166,7 +184,12 @@ export function Assistant({
     setPlusLoin((p) => Math.max(p, n));
   };
   const avancer = async (de: number) => {
-    await sauver(de);
+    try {
+      await sauver(de);
+    } catch (e) {
+      if (arret.current) return; // le bandeau le dit
+      throw e;
+    }
     aller(de + 1);
   };
   /** « Continuer » des étapes 1 et 3 : si l'enregistrement échoue, on le dit au lieu de ne rien faire. */
@@ -193,42 +216,52 @@ export function Assistant({
       <Frise courante={etape} accessible={accessible} onAller={aller} />
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div ref={zoneEtape} tabIndex={-1} className="min-w-0 outline-none">
+          {modifieAilleurs ? (
+            <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-amber-200">
+              <p className="min-w-0 flex-1">
+                <strong className="font-semibold">Modifié ailleurs, rechargez.</strong> Ce brouillon a changé depuis que vous l’avez ouvert. Rien n’a été écrasé, mais votre dernière saisie n’est pas enregistrée.
+              </p>
+              <Button variant="primary" onClick={() => { if (idRef.current !== null) onRecharger(idRef.current); }}>Recharger</Button>
+            </div>
+          ) : null}
           {erreurSuite !== null ? (
             <p role="alert" className="mb-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-800 ring-1 ring-rose-200">{erreurSuite}</p>
           ) : null}
-          {etape === 1 ? (
-            <EtapeCible saisie={saisie} modifier={modifier} cibles={cibles} brouillonId={brouillonId} rechoisir={rechoisirCible && saisie.cible === null} suite={() => { continuer(1); }} />
-          ) : null}
-          {etape === 2 ? (
-            <EtapeMessage
-              saisie={saisie}
-              brouillonId={brouillonId}
-              modifier={modifier}
-              suite={() => avancer(2)}
-              retour={() => { aller(1); }}
-              assurerBrouillon={async () => {
-                await sauver(2);
-                return assurerBrouillon();
-              }}
-            />
-          ) : null}
-          {etape === 3 ? (
-            <EtapeDepart saisie={saisie} modifier={modifier} restant={restant ?? 0} suite={() => { continuer(3); }} retour={() => { aller(2); }} />
-          ) : null}
-          {etape === 4 ? (
-            <EtapeControles brouillonId={brouillonId} empreinte={String(version)} suite={() => { aller(5); }} retour={() => { aller(3); }} onBloquants={setBloquants} />
-          ) : null}
-          {etape === 5 && brouillonId !== null ? (
-            <EtapeValidation
-              brouillonId={brouillonId}
-              saisie={saisie}
-              restant={restant ?? 0}
-              campagneDejaValidee={campagneId}
-              retour={() => { aller(4); }}
-              onChangement={() => { setCampagneId(null); setVersion((v) => v + 1); relire(); }}
-              onCode={relire}
-            />
-          ) : null}
+          <fieldset disabled={modifieAilleurs} className="min-w-0">
+            {etape === 1 ? (
+              <EtapeCible saisie={saisie} modifier={modifier} cibles={cibles} brouillonId={brouillonId} rechoisir={rechoisirCible && saisie.cible === null} suite={() => { continuer(1); }} />
+            ) : null}
+            {etape === 2 ? (
+              <EtapeMessage
+                saisie={saisie}
+                brouillonId={brouillonId}
+                modifier={modifier}
+                suite={() => avancer(2)}
+                retour={() => { aller(1); }}
+                assurerBrouillon={async () => {
+                  await sauver(2);
+                  return assurerBrouillon();
+                }}
+              />
+            ) : null}
+            {etape === 3 ? (
+              <EtapeDepart saisie={saisie} modifier={modifier} restant={restant ?? 0} suite={() => { continuer(3); }} retour={() => { aller(2); }} />
+            ) : null}
+            {etape === 4 ? (
+              <EtapeControles brouillonId={brouillonId} empreinte={String(version)} suite={() => { aller(5); }} retour={() => { aller(3); }} onBloquants={setBloquants} />
+            ) : null}
+            {etape === 5 && brouillonId !== null ? (
+              <EtapeValidation
+                brouillonId={brouillonId}
+                saisie={saisie}
+                restant={restant ?? 0}
+                campagneDejaValidee={campagneId}
+                retour={() => { aller(4); }}
+                onChangement={() => { setCampagneId(null); setVersion((v) => v + 1); relire(); }}
+                onCode={relire}
+              />
+            ) : null}
+          </fieldset>
         </div>
         <Recapitulatif saisie={saisie} restant={restant} nomsMessages={nomsMessages} enregistreA={enregistreA} jourDepart={jourDepart} />
       </div>

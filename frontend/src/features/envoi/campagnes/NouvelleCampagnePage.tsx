@@ -25,10 +25,12 @@ export function NouvelleCampagnePage() {
     const a = texte(recherche['audience']);
     return a !== null && AUDIENCE_VALIDE.test(a) ? a : null;
   });
-  const [idBrouillon] = useState(() => texte(recherche['brouillon']));
+  const [idBrouillon, setIdBrouillon] = useState(() => texte(recherche['brouillon']));
 
   const cibles = useCibles(entreprise, audience);
-  const brouillon = useBrouillon(idBrouillon);
+  // « Recharger » après une modification faite ailleurs : le brouillon est relu et l'assistant repart de ce qu'il contient.
+  const [lecture, setLecture] = useState(0);
+  const brouillon = useBrouillon(idBrouillon, lecture);
 
   const entete = (
     <PageHeader
@@ -91,7 +93,13 @@ export function NouvelleCampagnePage() {
   return (
     <div>
       {entete}
-      <Assistant cibles={cibles.data} brouillonInitial={brouillon.data ?? null} cibleInitiale={cibleInitiale} />
+      <Assistant
+        key={lecture}
+        cibles={cibles.data}
+        brouillonInitial={brouillon.data ?? null}
+        cibleInitiale={cibleInitiale}
+        onRecharger={(id) => { setIdBrouillon(id); setLecture((n) => n + 1); }}
+      />
     </div>
   );
 }

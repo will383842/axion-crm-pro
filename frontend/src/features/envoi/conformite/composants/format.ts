@@ -29,6 +29,7 @@ export const LIBELLE_PORTEE = {
   adresse: 'Adresse',
   organisation: 'Toute l’organisation',
   domaine: 'Domaine entier',
+  telephone: 'Téléphone',
 } as const;
 
 /** Adresse masquée : première lettre puis « *** » (page publique). */

@@ -2,11 +2,14 @@
 
 namespace App\Envoi\Conformite;
 
+use App\Crm\Collecte\OppositionParCanal;
 use App\Support\MasquageCoordonnees;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
+use RuntimeException;
 
 /**
  * Lecture SEULE du registre d'opposition d'un espace (lot R05) : les désinscriptions par lien (`envoi_oppositions` +
@@ -14,15 +17,18 @@ use Illuminate\Support\Facades\DB;
  *
  * L'opposition par lien ne garde qu'une EMPREINTE de l'adresse. L'adresse n'est retrouvée que par la fiche du CRM de l'espace
  * (contact dont l'adresse actuelle donne la même empreinte) ET si le compte peut voir les coordonnées ; sinon `null`
- * et une forme masquée. Ni empreinte, ni jeton, ni référence de lien ne sortent. Aucune écriture, aucune suppression.
+ * et une forme masquée. Un NUMÉRO opposé (portée « telephone ») ne sort jamais en clair, et jamais comme une adresse. Ni empreinte, ni jeton, ni référence de lien ne sortent. Aucune écriture, aucune suppression.
  */
 final class LecteurOppositions
 {
     /** Canal d'enregistrement → source du contrat (page et en-tête « un clic » sont deux gestes du même lien). */
     public const SOURCE = 'lien';
 
-    /** @return array{data: list<array<string, mixed>>, total: int} */
-    public function page(string $workspaceId, ?string $recherche, int $page, int $parPage, bool $voirAdresses): array
+    /**
+     * @param  bool  $liensSeuls  vrai : seulement les désinscriptions par lien (`GET /envoi/desinscriptions`), jamais le registre manuel
+     * @return array{data: list<array<string, mixed>>, total: int}
+     */
+    public function page(string $workspaceId, ?string $recherche, int $page, int $parPage, bool $voirAdresses, bool $liensSeuls = false): array
     {
         $liens = $this->base($workspaceId)->selectRaw(
             "o.id AS numero, 'adresse' AS portee, NULL::text AS valeur, NULL::text AS valeur_chiffree, c.email::text AS email_fiche, o.canal, NULL::text AS motif, 'lien' AS source, o.enregistree_le AS survenue_le",
@@ -36,15 +42,15 @@ final class LecteurOppositions
             if ($voirAdresses) {
                 $motif = '%' . addcslashes($recherche, '%_\\') . '%';
                 $liens->whereRaw('lower(c.email::text) LIKE ?', [$motif]);
-                // Une adresse manuelle est chiffrée : elle ne se retrouve que saisie en entier (par son empreinte).
+                // Une adresse manuelle ou un numéro est chiffré : il ne se retrouve que saisi en entier (par son empreinte).
                 $manuel->where(fn (Builder $q) => $q->whereRaw('lower(valeur) LIKE ?', [$motif])
-                    ->orWhere('empreinte', RegistreOppositionManuel::empreinte($recherche)));
+                    ->orWhereIn('empreinte', self::empreintesDe($recherche)));
             } else {
                 $liens->whereRaw('false');
                 $manuel->whereRaw('false');
             }
         }
-        $tout = DB::query()->fromSub($liens->unionAll($manuel), 'r');
+        $tout = DB::query()->fromSub($liensSeuls ? $liens : $liens->unionAll($manuel), 'r');
         $total = (clone $tout)->count();
         $lignes = $tout->orderByDesc('survenue_le')->orderByDesc('numero')->forPage($page, $parPage)->get();
 
@@ -52,10 +58,13 @@ final class LecteurOppositions
         foreach ($lignes as $l) {
             $lien = $l->source === self::SOURCE;
             $email = $l->email_fiche === null ? null : (string) $l->email_fiche;
+            $numero = null;
             if (! $lien && $l->valeur_chiffree !== null) {
-                $email = Crypt::decryptString((string) $l->valeur_chiffree);
+                $clair = Crypt::decryptString((string) $l->valeur_chiffree);
+                $l->portee === 'telephone' ? $numero = $clair : $email = $clair;
             }
             $masquee = match (true) {
+                $numero !== null => (string) MasquageCoordonnees::telephone($numero),
                 $email !== null => (string) MasquageCoordonnees::email($email),
                 $lien => 'Adresse non conservée (désinscription n° ' . $l->numero . ')',
                 default => (string) $l->valeur,
@@ -91,6 +100,21 @@ final class LecteurOppositions
             'domaines_entiers' => (clone $manuel)->where('portee', 'domaine')->count(),
             'organisations' => (clone $manuel)->where('portee', 'organisation')->count(),
         ];
+    }
+
+    /** @return list<string> empreintes sous lesquelles une saisie entière (adresse, domaine, SIREN ou numéro) peut être au registre */
+    private static function empreintesDe(string $recherche): array
+    {
+        $empreintes = [RegistreOppositionManuel::empreinte($recherche)];
+        try {
+            $e164 = OppositionParCanal::normaliserTelephone($recherche);
+            $empreintes[] = hash('sha256', $e164); // ancien format, lecture seulement
+            $empreintes[] = OppositionParCanal::empreinteTelephone($e164);
+        } catch (InvalidArgumentException|RuntimeException) {
+            // Pas un numéro, ou clé d'empreinte absente : le numéro ne se cherche pas, le reste si.
+        }
+
+        return $empreintes;
     }
 
     private function base(string $workspaceId): Builder

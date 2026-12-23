@@ -2,7 +2,11 @@
 
 namespace Tests\Feature\Envoi\Conformite;
 
+use App\Crm\Collecte\OppositionParCanal;
 use App\Envoi\Conformite\RegistreOppositionManuel;
+use App\Envoi\Desinscription\EnregistrerOpposition;
+use App\Envoi\Desinscription\InscriptionsEnvoi;
+use App\Models\User;
 use Tests\Feature\Envoi\Routes\BaseRoutesEnvoi;
 use Tests\Support\ContratOpenApiEnvoi;
 
@@ -60,4 +64,64 @@ test('l’export « preuve » porte les inscriptions manuelles de SON espace', f
 
 test('le compteur des réglages compte aussi les inscriptions manuelles', function () {
     $this->actingAs($this->proprio)->getJson('/api/v1/envoi/reglages/apercu')->assertOk()->assertJsonPath('oppositions', 2);
+});
+
+/** Une ligne de portée « téléphone », comme l'écrit la mise à l'écart d'un numéro depuis une fiche. */
+function numeroOppose(string $espace, string $numero = '+33612345678'): void
+{
+    config()->set('crm.provenance_tiers.cle_empreinte_telephone', str_repeat('k', 32));
+    app(OppositionParCanal::class)->inscrireTelephone($espace, $numero, 'Demande par téléphone', 'test');
+}
+
+/** Une vraie désinscription par le lien d'un message, sans fiche au CRM. */
+function desinscritParLien(string $espace): void
+{
+    config(['envoi.cle_desinscription' => 'cle-de-test-seulement-0123456789', 'envoi.desinscription_validite_jours' => 30]);
+    app(EnregistrerOpposition::class)->executer($espace, InscriptionsEnvoi::creer($espace, 'lien@zz-lien.example.invalid', 'business', null), 'page');
+}
+
+test('GET /envoi/desinscriptions ne rend QUE les désinscriptions par lien, jamais une inscription manuelle ni un numéro', function () {
+    numeroOppose($this->espace->id);
+    $lire = fn (string $q = '') => $this->actingAs($this->proprio)->getJson('/api/v1/envoi/desinscriptions' . $q)->assertOk()->json();
+    expect($lire())->toMatchArray(['data' => [], 'meta' => ['page' => 1, 'par_page' => 25, 'total' => 0, 'pages' => 0]])
+        ->and($lire('?q=paul@zz-man.example.invalid')['data'])->toBe([]);
+
+    desinscritParLien($this->espace->id);
+    $json = $lire();
+    expect($json['meta']['total'])->toBe(1)->and($json['data'][0])->toMatchArray(['source' => 'lien', 'adresse' => null])
+        ->and(ContratOpenApiEnvoi::ecarts('commun.yaml', 'Desinscription', $json['data'][0]))->toBe([])
+        ->and(json_encode($json))->not->toContain('zz-man')->not->toContain('612345678');
+    // Le registre, lui, porte les quatre, en une seule suite paginée.
+    $this->getJson('/api/v1/envoi/opposition?par_page=3&page=2')->assertOk()->assertJsonPath('meta.total', 4)->assertJsonCount(1, 'data');
+});
+
+test('portée téléphone : conforme au contrat, numéro masqué comme un numéro, retrouvée par le numéro entier', function () {
+    numeroOppose($this->espace->id);
+    $ligne = collect($this->actingAs($this->proprio)->getJson('/api/v1/envoi/opposition')->assertOk()->json('data'))->firstWhere('portee', 'telephone');
+    expect($ligne['valeur'])->toBe('+336******78')->and($ligne['motif'])->toBe('Demande par téléphone')
+        ->and(ContratOpenApiEnvoi::ecarts('commun.yaml', 'Opposition', $ligne))->toBe([]);
+
+    $q = fn (string $r) => $this->getJson('/api/v1/envoi/opposition?q=' . urlencode($r))->assertOk()->json('meta.total');
+    expect($q('06 12 34 56 78'))->toBe(1)->and($q('+33612345678'))->toBe(1)->and($q('0699999999'))->toBe(0);
+    config()->set('crm.provenance_tiers.cle_empreinte_telephone', null);
+    expect($q('0612345678'))->toBe(0); // sans clé d'empreinte : pas de résultat, pas de panne
+});
+
+test('export : un numéro n\'est jamais dans la colonne Adresse ; masqué, il reste une preuve ; sans le droit, aucune adresse en clair', function () {
+    numeroOppose($this->espace->id);
+    $lignes = function (User $u): array {
+        $csv = $this->actingAs($u)->get('/api/v1/envoi/opposition/export')->assertOk()->streamedContent();
+        expect($csv)->not->toContain('612345678');
+
+        return collect(explode("\n", trim($csv)))->map(fn (string $l): array => str_getcsv($l, escape: '\\'))->keyBy(1)->all();
+    };
+    $tout = $lignes($this->proprio);
+    // « + » est préfixé par l'export : une cellule ne se lit jamais comme une formule.
+    expect($tout['telephone'][2])->toBe('')->and(ltrim($tout['telephone'][3], "'"))->toBe('+336******78')->and($tout['adresse'][2])->toBe('paul@zz-man.example.invalid')
+        ->and($tout['telephone'][0])->toStartWith('manuel-');
+
+    $restreint = $this->compte($this->espace, 'viewer');
+    setPermissionsTeamId($this->espace->id);
+    $restreint->givePermissionTo('workspaces.manage', 'data.export');
+    expect($lignes($restreint)['adresse'][2])->toBe('');
 });

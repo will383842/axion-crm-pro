@@ -18,7 +18,7 @@ class EnvoiConformiteController extends ApiController
     public function desinscriptions(Request $request, LecteurOppositions $lecteur): JsonResponse
     {
         [$ws, $q, $page, $parPage] = $this->entree($request);
-        $r = $lecteur->page($ws, $q, $page, $parPage, ! MasquageCoordonnees::requis());
+        $r = $lecteur->page($ws, $q, $page, $parPage, ! MasquageCoordonnees::requis(), liensSeuls: true);
 
         return response()->json([
             'data' => array_map(static fn (array $l): array => [

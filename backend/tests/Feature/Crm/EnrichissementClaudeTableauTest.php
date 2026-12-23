@@ -622,6 +622,17 @@ test('A : une réponse payée puis coupée par un arrêt brutal passe avant les 
     expect(tabFinie('A', $payee))->toBeTrue()->and(tabFinie('A', $neuve))->toBeFalse()->and(C::$envois)->toBe([]);
 });
 
+test('étape gratuite, lancée par avancer : une fiche déjà connue en panne est lue après la fiche neuve', function () {
+    tabEnPanne('gratuite', $this->espace, 1, 'payée');
+    $neuve = tabFiche('avancer', $this->espace, 50);
+    tabReseau([], tabPages('gratuite', [1], $neuve, 50));
+
+    tabLancer('avancer', ['--sans-claude' => true]);
+
+    $rang = fn (int $n): int|false => array_search(tabGratuites($n)[0], C::$pages, true);
+    expect($rang(50))->toBeInt()->and($rang(1))->toBeInt()->toBeGreaterThan($rang(50));
+});
+
 test('A : une réponse payée dont le site était en panne passe après une fiche jamais essayée', function () {
     $payee = tabEnPanne('A', $this->espace, 1, 'payée');
     $neuve = tabFiche('A', $this->espace, 2);

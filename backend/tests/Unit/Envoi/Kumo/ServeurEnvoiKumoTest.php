@@ -741,3 +741,16 @@ test('C2-4 : idInjection (C1) repris comme identifiant ; jeton = UUID sans tiret
     $r2 = kumoFabrique($t, null, null, new RegistreMemoire)->injecter(msgK9('sans-id'));
     expect($r2->idInjection)->not->toBe($id)->and(strlen((string) $t->dernierJeton))->toBe(32);
 });
+
+test('refus d’un garde-fou du serveur : attente (contact jamais écarté), sans pause, renvoi possible', function () {
+    $t = new FauxTransportKumo;
+    $t->scenario = ['garde_fou'];
+    $s = kumoFabrique($t);
+    try {
+        $s->injecter(msgK9());
+        $this->fail('refus attendu');
+    } catch (EnvoiRefuse $e) {
+        expect($e->estAttente())->toBeTrue()->and($e->estOpposition())->toBeFalse();
+    }
+    expect($s->injecter(msgK9())->accepte)->toBeTrue()->and($t->connexions)->toBe(2);
+});

@@ -10,6 +10,7 @@ use App\Envoi\Serveur\Kumo\CoupureTransport;
 use App\Envoi\Serveur\Kumo\EchecAuthentification;
 use App\Envoi\Serveur\Kumo\InjectionRetiree;
 use App\Envoi\Serveur\Kumo\InterrogeurEtatHttps;
+use App\Envoi\Serveur\Kumo\RefusGardeFou;
 use App\Envoi\Serveur\Kumo\RegistreMemoire;
 use App\Envoi\Serveur\Kumo\TransportHttpsSigne;
 use App\Envoi\Serveur\ServeurEnvoiKumo;
@@ -121,6 +122,11 @@ test('2. chaque statut donne le bon code ou la bonne exception', function () {
         [504, ['erreur' => 'issue_incertaine'], fn ($e) => $e instanceof CoupureTransport && $e->apresData === true],
         [409, ['erreur' => 'id_injection_deja_utilise'], fn ($e) => $e instanceof CoupureTransport && $e->apresData === true],
         [409, ['erreur' => 'retire'], fn ($e) => $e instanceof InjectionRetiree],
+        // ENV-L1B : refus des garde-fous du serveur, sans code SMTP (le message et le contact ne sont pas en cause).
+        ...array_map(
+            fn (array $c): array => [$c[0], ['erreur' => $c[1]], fn ($e) => $e instanceof RefusGardeFou && $e->motif === $c[1]],
+            [[422, 'from_interdit'], [422, 'lien_interdit'], [429, 'plafond'], [429, 'pause_abus'], [429, 'debit'], [503, 'limites_indisponibles']],
+        ),
     ];
     foreach ($exceptions as [$statut, $json, $verif]) {
         $this->rep = httpsReponse($json, $statut);

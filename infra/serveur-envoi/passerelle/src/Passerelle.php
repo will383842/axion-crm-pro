@@ -52,6 +52,7 @@ final class Passerelle
      * @param \Closure(int):mixed|null $dormir pause en millisecondes (injectable pour les tests)
      * @param \Closure(string,array<string,string>):mixed|null $alerte alerte de dérive (26 § 1.8) ; défaut : error_log
      * @param Sante\Mesureur|null $mesureur mesures de GET /v1/sante ; défaut : `horloge_unix` seulement
+     * @param string|null $limites chemin de limites.json (ENV-L1B) ; null ou fichier refusé : aucune injection
      */
     public function __construct(
         private readonly Stockage|\Closure $base,
@@ -61,6 +62,7 @@ final class Passerelle
         ?\Closure $dormir = null,
         ?\Closure $alerte = null,
         private readonly ?Sante\Mesureur $mesureur = null,
+        private readonly ?string $limites = null,
     ) {
         if ($kumo->delaiMaximal() >= Stockage::DELAI_RESERVATION || $kumo->delaiMaximal() > Kumo::DELAI_MAX_SECONDES) {
             // K4c : un client plus lent que la réservation ferait exécuter une commande deux fois.
@@ -220,6 +222,10 @@ final class Passerelle
             $mesures = [];
         }
         $mesures['horloge_unix'] = ($this->horloge)();
+        $limites = Abus\Limites::lire($this->limites);
+        if ($limites !== null) {
+            $mesures['limites_version'] = $limites['version'];
+        }
 
         return Reponse::json(200, ['mesures' => $mesures]);
     }
@@ -362,12 +368,19 @@ final class Passerelle
             return Reponse::erreur(409, 'retire');
         }
 
+        $refus = $this->gardeFou($ws, $id, $d['mail_from'], $d['message']);
+        if ($refus !== null) {
+            $this->stockage()->rendreInjection($ws, $id); // rien n'est parti : l'id reste rejouable
+
+            return $refus;
+        }
+
         $debut = ($this->horloge)();
         try {
             $this->kumo->executer($ws, 'injecter', ['mail_from' => $d['mail_from'], 'rcpt_to' => $d['rcpt_to'], 'message' => $d['message']]);
         } catch (Injection\RefusKumo $e) {
             if ($e->temporaire()) {
-                $this->stockage()->rendreInjection($ws, $id); // 4xx : rien n'est accepté, l'id reste rejouable
+                $this->rendre($ws, $id); // 4xx : rien n'est accepté, l'id reste rejouable
                 $rep = Reponse::json(429, ['code_smtp' => $e->codeSmtp]);
 
                 return new Reponse($rep->statut, $rep->corps, $rep->entetes + ['Retry-After' => '900']);
@@ -380,11 +393,11 @@ final class Passerelle
             if (($this->horloge)() - $debut > Kumo::DELAI_MAX_SECONDES) {
                 return $this->incertaine($ws, $id);
             }
-            $this->stockage()->rendreInjection($ws, $id); // rien n'a été accepté : l'id reste rejouable
+            $this->rendre($ws, $id); // rien n'a été accepté : l'id reste rejouable
 
             return Reponse::erreur(503, 'indisponible');
         } catch (\Throwable $e) {
-            $this->stockage()->rendreInjection($ws, $id);
+            $this->rendre($ws, $id);
             throw $e;
         }
         if (($this->horloge)() - $debut > Kumo::DELAI_MAX_SECONDES) {
@@ -394,6 +407,46 @@ final class Passerelle
         $this->stockage()->terminerInjection($ws, $id, 'en_file', $rep->statut, $rep->corps);
 
         return $rep;
+    }
+
+    /** Réservation ET place de compteur rendues : le moteur n'a rien accepté. */
+    private function rendre(string $ws, string $id): void
+    {
+        $this->stockage()->rendrePlace($ws, $id);
+        $this->stockage()->rendreInjection($ws, $id);
+    }
+
+    /**
+     * ENV-L1B : le serveur refuse SEUL, quoi que dise le CRM. Contenu d'abord, compteurs ensuite (une place n'est prise
+     * que par un message conforme).
+     */
+    private function gardeFou(string $ws, string $id, string $mailFrom, string $message): ?Reponse
+    {
+        $limites = Abus\Limites::lire($this->limites);
+        if ($limites === null) {
+            $this->alerteSilencieuse('limites_indisponibles', ['workspace_id' => $ws]);
+
+            return Reponse::erreur(503, 'limites_indisponibles');
+        }
+        $domaine = substr($mailFrom, strpos($mailFrom, '@') + strlen('@bounce.'));
+        $controle = new Abus\ControleAbus($limites);
+        $motif = match (true) {
+            ! $controle->domaineAutorise($domaine) => 'from_interdit',
+            ! $controle->liensAutorises($message) => 'lien_interdit',
+            default => $this->stockage()->prendrePlace($ws, $id, $domaine, $limites['plafonds'], $limites['debit_minute']),
+        };
+        if ($motif === null) {
+            return null;
+        }
+        if (! in_array($motif, ['pause_abus', 'debit'], true)) {
+            $this->alerteSilencieuse($motif, ['workspace_id' => $ws]);
+        }
+        if (in_array($motif, ['from_interdit', 'lien_interdit'], true)) {
+            return Reponse::erreur(422, $motif);
+        }
+        $rep = Reponse::erreur(429, $motif);
+
+        return new Reponse($rep->statut, $rep->corps, $rep->entetes + ['Retry-After' => $motif === 'debit' ? '60' : '900']);
     }
 
     /** Issue inconnue (délai du moteur dépassé après l'envoi) : gardée telle quelle et rejouée, jamais ré-exécutée. */

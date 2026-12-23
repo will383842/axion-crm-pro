@@ -20,6 +20,7 @@ use App\Envoi\Serveur\Kumo\EchecAuthentification;
 use App\Envoi\Serveur\Kumo\InjectionRetiree;
 use App\Envoi\Serveur\Kumo\InterrogeurEtat;
 use App\Envoi\Serveur\Kumo\RefusConnexion;
+use App\Envoi\Serveur\Kumo\RefusGardeFou;
 use App\Envoi\Serveur\Kumo\RegistreInjections;
 use App\Envoi\Serveur\Kumo\TransportInjection;
 use App\Envoi\Serveur\Kumo\TransportSmtpTunnel;
@@ -138,6 +139,11 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, ServeurEnvoi
             // état echec, puis opposition (le séquenceur arrête l'inscription).
             $this->noter($cle, $id, 'echec', $jeton);
             throw EnvoiRefuse::opposition();
+        } catch (RefusGardeFou $e) {
+            // Rien n'est parti : ligne rejouable tout de suite, puis ATTENTE (ni compteur d'échec, ni opposition, ni 5xx).
+            Log::critical('envoi.garde_fou_serveur : injection refusée par le serveur d’envoi.', ['workspace_id' => $this->workspaceId, 'motif' => $e->motif]);
+            $this->noter($cle, $id, 'reporte', $jeton, ($this->horloge)()->getTimestamp());
+            throw EnvoiRefuse::gardeFouServeur($e->motif);
         } catch (EchecAuthentification) {
             return $this->authEchouee($cle, $id, $jeton);
         } catch (RefusConnexion) {

@@ -64,6 +64,12 @@ final class EnvoiRefuse extends RuntimeException
         return new self("Envoi réel refusé par l'aiguilleur : {$raison} (aucune connexion tentée).", self::ATTENTE);
     }
 
+    /** Refus d'un garde-fou du serveur d'envoi (plafond, domaine, lien) : attente, jamais d'écartement du contact. */
+    public static function gardeFouServeur(string $motif): self
+    {
+        return new self("Refusé par le serveur d'envoi (garde-fou : {$motif}) : rien n'est parti.", self::ATTENTE);
+    }
+
     public static function toutArreter(): self
     {
         return new self('Tout arrêter est actif : aucune injection.', self::ATTENTE);

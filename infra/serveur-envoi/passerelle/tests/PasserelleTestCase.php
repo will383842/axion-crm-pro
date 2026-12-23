@@ -27,18 +27,24 @@ abstract class PasserelleTestCase extends TestCase
     protected Passerelle $passerelle;
     protected Stockage $stockage;
     protected bool $purgeActive = false;
+    protected string $fichierLimites;
+    /** @var list<string> */
+    protected array $alertesAbus = [];
     private int $n = 0;
 
     protected function setUp(): void
     {
         $this->fichier = sys_get_temp_dir().'/passerelle-'.bin2hex(random_bytes(6)).'.sqlite';
         $this->kumo = new FauxKumo;
+        $this->alertesAbus = [];
+        $this->fichierLimites = $this->fichier.'.limites.json';
+        $this->ecrireLimites();
         $this->demarrer();
     }
 
     protected function tearDown(): void
     {
-        foreach (['', '-wal', '-shm'] as $s) {
+        foreach (['', '-wal', '-shm', '.limites.json'] as $s) {
             @unlink($this->fichier.$s);
         }
     }
@@ -53,7 +59,36 @@ abstract class PasserelleTestCase extends TestCase
             [self::WS_A => self::CLE_A, self::WS_B => self::CLE_B],
             fn (): int => $this->maintenant,
             static fn (int $ms) => null,
+            function (string $code): void { $this->alertesAbus[] = $code; },
+            limites: $this->fichierLimites,
         );
+    }
+
+    /**
+     * @param array<string,int> $plafonds
+     * @param array<string,mixed> $extra
+     * @return array<string,mixed>
+     */
+    protected static function limites(array $plafonds = [], array $extra = []): array
+    {
+        $p = $plafonds + ['jour' => 100, 'heure' => 100, 'domaine_jour' => 100, 'global_jour' => 100, 'debit_minute' => 100];
+        $minute = $p['debit_minute'];
+        unset($p['debit_minute']);
+
+        return $extra + [
+            'version' => 1, 'domaines_from' => ['client.example.test'], 'hotes_liens' => ['client.example.test'],
+            'domaines_interdits' => [], 'domaines_suspendus' => [], 'plafonds' => $p, 'debit_minute' => $minute,
+        ];
+    }
+
+    /**
+     * @param array<string,int> $plafonds
+     * @param array<string,mixed> $extra
+     */
+    protected function ecrireLimites(array $plafonds = [], array $extra = []): void
+    {
+        file_put_contents($this->fichierLimites, json_encode(self::limites($plafonds, $extra), JSON_THROW_ON_ERROR));
+        chmod($this->fichierLimites, 0644);
     }
 
     /** Commande au format K1 : corps {commande_id, commande}, SANS workspace_id. */
@@ -91,7 +126,7 @@ abstract class PasserelleTestCase extends TestCase
 
     protected function passerelleAvecAttente(\Closure $dormir): Passerelle
     {
-        return new Passerelle($this->stockage, $this->kumo, [self::WS_A => self::CLE_A, self::WS_B => self::CLE_B], fn (): int => $this->maintenant, $dormir);
+        return new Passerelle($this->stockage, $this->kumo, [self::WS_A => self::CLE_A, self::WS_B => self::CLE_B], fn (): int => $this->maintenant, $dormir, limites: $this->fichierLimites);
     }
 
     protected function envoyer(Requete $r): Reponse

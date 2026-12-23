@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "domaines_from": ["envoi.example.test"],
+  "hotes_liens": ["envoi.example.test"],
+  "domaines_interdits": [],
+  "domaines_suspendus": [],
+  "plafonds": { "jour": 1000, "heure": 200, "domaine_jour": 500, "global_jour": 1000 },
+  "debit_minute": 30
+}

@@ -44,13 +44,9 @@ class LLMRouterService implements LLMClient
 
         // 3. Cost cap workspace
         if ($useCase->workspace_id) {
-            $monthlySpend = (float) DB::table('llm_usage')
-                ->where('workspace_id', $useCase->workspace_id)
-                ->where('created_at', '>=', now()->startOfMonth())
-                ->sum('cost_eur');
-            $cap = (float) DB::table('workspaces')->where('id', $useCase->workspace_id)->value('cost_cap_eur');
-            if ($cap > 0 && $monthlySpend >= $cap) {
-                throw new \RuntimeException("LLM monthly cost cap reached for workspace ({$monthlySpend} >= {$cap})");
+            $mois = DepenseMoisLlm::lire((string) $useCase->workspace_id); // calcul partagé avec l'alerte `anomaly:detect`
+            if ($mois->plafondAtteint()) {
+                throw new \RuntimeException("LLM monthly cost cap reached for workspace ({$mois->depense} >= {$mois->plafond})");
             }
         }
 

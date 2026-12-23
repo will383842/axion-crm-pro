@@ -20,6 +20,8 @@ final class Notifier
 
     /**
      * @param  array<string, mixed>  $contexte  réservé au journal, jamais stocké
+     * @param  ?\DateTimeInterface  $uneFoisDepuis  posé : une personne qui a déjà reçu ce titre depuis cette date n'est pas dérangée
+     *                                              de nouveau (la ligne de cloche sert de marque, lue ou non)
      * @return int nombre de lignes écrites dans la cloche
      */
     public function envoyer(
@@ -29,6 +31,7 @@ final class Notifier
         string $gravite = 'info',
         ?string $lien = null,
         array $contexte = [],
+        ?\DateTimeInterface $uneFoisDepuis = null,
     ): int {
         $produit = in_array($produit, self::PRODUITS, true) ? $produit : 'socle';
         $gravite = in_array($gravite, self::GRAVITES, true) ? $gravite : 'info';
@@ -49,8 +52,12 @@ final class Notifier
         foreach ($comptes as $compte) {
             $id = (string) Str::uuid();
             try {
-                DB::transaction(function () use ($compte, $id, $titre, $corps, $produit, $gravite, $lien): void {
+                $ecrite = DB::transaction(function () use ($compte, $id, $titre, $corps, $produit, $gravite, $lien, $uneFoisDepuis): bool {
                     WorkspaceContext::set((string) $compte->current_workspace_id);
+                    if ($uneFoisDepuis !== null && DB::table('notifications')->where('user_id', $compte->id)->where('title', mb_substr($titre, 0, 200))
+                        ->where('created_at', '>=', $uneFoisDepuis->format('c'))->exists()) {
+                        return false;
+                    }
                     DB::table('notifications')->insert([
                         'id' => $id,
                         'workspace_id' => $compte->current_workspace_id,
@@ -63,7 +70,12 @@ final class Notifier
                         'gravite' => $gravite,
                         'created_at' => now(),
                     ]);
+
+                    return true;
                 });
+                if (! $ecrite) {
+                    continue;
+                }
                 $ecrites++;
                 event(new NotificationCreee((string) $compte->id, $id, $titre, $corps, $produit, $gravite, $lien));
             } catch (\Throwable $e) {

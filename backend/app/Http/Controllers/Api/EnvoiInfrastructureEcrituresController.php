@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Envoi\Dns\ResolveurDnsSysteme;
+use App\Envoi\Infrastructure\DomaineExpediteurRefuse;
 use App\Envoi\Infrastructure\EcrituresInfrastructure;
 use App\Envoi\Infrastructure\LectureInfrastructure;
 use App\Support\WorkspaceContext;
@@ -33,6 +34,8 @@ class EnvoiInfrastructureEcrituresController extends ApiController
         $ws = $this->ws();
         try {
             $r = $this->ecritures->ajouterDomaine($ws, (string) $request->input('nom'), (string) $request->input('flux'));
+        } catch (DomaineExpediteurRefuse $e) {
+            return $this->invalide($e->getMessage());
         } catch (InvalidArgumentException) {
             return $this->invalide('Ce nom n\'est pas un domaine public valide (adresse IP, domaine interne ou réservé, nom trop long).');
         }

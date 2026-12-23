@@ -15,18 +15,13 @@ use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
 
-const RAH_REF = 'ref-fixture-hist-0001';
+const RAH_REF = 'site:apporteur:00000000-0000-4000-8000-000000000001';
 
 const RAH_MIGRATION = 'migrations/2026_12_22_000820_reseau_apporteur_historique.php';
 
 function rahEspace(): string
 {
     return (string) DB::table('workspaces')->where('slug', ReseauApporteurSynchroController::ESPACE_SLUG)->value('id');
-}
-
-function rahApporteur(string $espace): void
-{
-    DB::table('reseau_apporteurs')->insert(['workspace_id' => $espace, 'reference_externe' => RAH_REF, 'type' => 'societe']);
 }
 
 /**
@@ -37,11 +32,11 @@ function rahLigne(array $plus = []): array
 {
     return $plus + [
         'workspace_id' => rahEspace(),
-        'event_id' => (string) Str::uuid(),
+        'event_id' => 'presentation-' . Str::uuid() . ':declaree',
         'apporteur_ref' => RAH_REF,
         'siren' => '123456782',
         'siret' => '12345678200010',
-        'type' => 'transmission_recue',
+        'etat' => 'declaree',
         'survenu_le' => '2026-12-20T10:00:00Z',
     ];
 }
@@ -52,13 +47,11 @@ function rahRefuse(Closure $ordre, string $motif): void
     expect(fn () => DB::transaction($ordre))->toThrow(QueryException::class, $motif);
 }
 
-beforeEach(fn () => rahApporteur(rahEspace()));
-
 test('V4-12 la table n’a que les colonnes prévues : ni nom, ni IBAN, ni pièce, ni montant', function () {
     $colonnes = DB::table('information_schema.columns')->where('table_name', 'reseau_apporteur_historique')
         ->orderBy('ordinal_position')->pluck('column_name')->all();
 
-    expect($colonnes)->toBe(['id', 'workspace_id', 'event_id', 'apporteur_ref', 'siren', 'siret', 'type', 'survenu_le', 'recu_le']);
+    expect($colonnes)->toBe(['id', 'workspace_id', 'event_id', 'apporteur_ref', 'siren', 'siret', 'etat', 'survenu_le', 'recu_le']);
 });
 
 test('V4-12 un événement rejoué n’ajoute aucune ligne', function () {
@@ -74,20 +67,34 @@ test('V4-12 une entreprise connue par son seul SIREN est admise', function () {
     expect(DB::table('reseau_apporteur_historique')->insert(rahLigne(['siret' => null])))->toBeTrue();
 });
 
+test('V4-12 les 8 états convenus avec le site sont admis', function (string $etat) {
+    expect(DB::table('reseau_apporteur_historique')->insert(rahLigne(['etat' => $etat])))->toBeTrue();
+})->with(['declaree', 'reservee', 'validee', 'echue', 'reprise', 'etendue', 'affectee', 'forcee']);
+
+test('V4-12 une ligne reçue avant la fiche de l’apporteur est gardée : aucune clé étrangère vers reseau_apporteurs', function () {
+    expect(DB::table('reseau_apporteurs')->where('reference_externe', RAH_REF)->exists())->toBeFalse()
+        ->and(DB::table('reseau_apporteur_historique')->insert(rahLigne()))->toBeTrue();
+
+    $cibles = DB::table('pg_constraint')->whereRaw("conrelid = 'reseau_apporteur_historique'::regclass AND contype = 'f'")
+        ->selectRaw('confrelid::regclass::text AS cible')->pluck('cible')->all();
+    expect($cibles)->toBe(['workspaces']);
+});
+
 test('V4-12 les valeurs hors contrat sont refusées par la base', function (array $plus, string $motif) {
     rahRefuse(fn () => DB::table('reseau_apporteur_historique')->insert(rahLigne($plus)), $motif);
 })->with([
-    'type hors liste' => [['type' => 'commission_versee'], 'reseau_apporteur_historique_type_check'],
+    'état hors liste' => [['etat' => 'commission_versee'], 'reseau_apporteur_historique_etat_check'],
+    'ancien type abandonné' => [['etat' => 'transmission_recue'], 'reseau_apporteur_historique_etat_check'],
     'SIREN trop court' => [['siren' => '1234', 'siret' => null], 'reseau_apporteur_historique_siren_check'],
     'SIREN avec lettres' => [['siren' => '12345678A', 'siret' => null], 'reseau_apporteur_historique_siren_check'],
     'SIREN absent' => [['siren' => null, 'siret' => null], '"siren"'],
     'SIRET mal formé' => [['siret' => '12345678200'], 'reseau_apporteur_historique_siret_check'],
     'SIRET d’une autre entreprise' => [['siret' => '98765432100010'], 'reseau_apporteur_historique_siret_check'],
     'référence hors format' => [['apporteur_ref' => 'Prénom Nom'], 'reseau_apporteur_historique_apporteur_ref_check'],
-    'référence jamais synchronisée' => [['apporteur_ref' => 'ref-fixture-inconnue'], 'reseau_apporteur_historique_apporteur_fk'],
+    'référence sans le préfixe du site' => [['apporteur_ref' => 'ref-fixture-inconnue'], 'reseau_apporteur_historique_apporteur_ref_check'],
     'date absente' => [['survenu_le' => null], '"survenu_le"'],
     'date infinie' => [['survenu_le' => 'infinity'], 'reseau_apporteur_historique_survenu_le_check'],
-    'identifiant non UUID' => [['event_id' => 'evenement-1'], 'uuid'],
+    'identifiant hors format' => [['event_id' => 'une présentation'], 'reseau_apporteur_historique_event_id_check'],
 ]);
 
 test('V4-12 ajout seul : ni modification, ni suppression, ni vidage', function (string $ordre) {
@@ -96,7 +103,7 @@ test('V4-12 ajout seul : ni modification, ni suppression, ni vidage', function (
     rahRefuse(fn () => DB::statement($ordre), 'ajout seul');
     expect(DB::table('reseau_apporteur_historique')->count())->toBe(1);
 })->with([
-    'UPDATE reseau_apporteur_historique SET type = \'sans_suite\'',
+    'UPDATE reseau_apporteur_historique SET etat = \'echue\'',
     'DELETE FROM reseau_apporteur_historique',
     'TRUNCATE reseau_apporteur_historique',
 ]);

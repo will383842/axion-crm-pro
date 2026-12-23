@@ -245,7 +245,7 @@ final class SemeurTablesScopees
         'collecte_sites_journal',
         // V2-20 : apporteurs sous contrat (jamais supprimés, FK workspaces) : APPEND_SEUL_AVEC_FK.
         'reseau_apporteurs',
-        // V4-12 : historique par entreprise (ajout seul, FK composite vers l'apporteur) : APPEND_SEUL_AVEC_FK.
+        // V4-12 : historique par entreprise (ajout seul, FK workspaces, sans clé vers l'apporteur) : APPEND_SEUL_AVEC_FK.
         'reseau_apporteur_historique',
         // MC-01m : file « À valider » (jamais supprimée) puis son journal (ajout seul, FK composite) : APPEND_SEUL_AVEC_FK.
         'reseau_enrichissements',
@@ -1072,10 +1072,10 @@ final class SemeurTablesScopees
             'type' => 'societe',
         ]);
         $inserer('reseau_apporteur_historique', [
-            'event_id' => (string) Str::uuid(),
-            'apporteur_ref' => 'zz-ref-' . $marque,
+            'event_id' => 'zz-presentation-' . $marque . ':declaree',
+            'apporteur_ref' => 'site:apporteur:' . (string) Str::uuid(),
             'siren' => '123456782',
-            'type' => 'transmission_recue',
+            'etat' => 'declaree',
             'survenu_le' => '2026-12-20T10:00:00Z',
         ]);
         $idEnrichissement = $insererAvecId('reseau_enrichissements', [

@@ -7,11 +7,13 @@ use Illuminate\Support\Facades\DB;
  * V4-12 — `reseau_apporteur_historique` : l'historique des apporteurs par entreprise, reçu plus tard du site et lu
  * par le propriétaire. MIGRATION SEULE : rien ne la lit ni ne l'écrit encore. ADDITIF SEULEMENT.
  *
- * - Espace « reseau-apporteurs » : la clé étrangère composite vers `reseau_apporteurs` impose une référence déjà
- *   reçue par la synchro, DANS LE MÊME espace. Aucun nom, aucun IBAN, aucune pièce d'identité, aucun montant.
+ * - Espace « reseau-apporteurs ». `apporteur_ref` = `site:apporteur:<uuid>`, SANS clé étrangère vers
+ *   `reseau_apporteurs` (décision) : une ligne reçue avant la fiche de l'apporteur n'est jamais perdue. Le nom
+ *   s'obtient par jointure à la lecture (« apporteur inconnu » sinon). Aucun nom, IBAN, pièce ni montant ici.
+ * - `etat` : les 8 états d'attribution convenus avec le site (événement `reseau_attribution_historique`).
  * - Entreprise : `siren` obligatoire, `siret` facultatif (et alors de ce SIREN). Pas de clé vers `companies`, qui
  *   est dans un autre espace et peut ne pas connaître encore l'entreprise.
- * - `event_id` unique par espace : un rejeu ne crée pas de doublon (`ON CONFLICT DO NOTHING`).
+ * - `event_id` (présentation + état, texte opaque) unique par espace : un rejeu ne crée pas de doublon (`ON CONFLICT DO NOTHING`).
  * - Ajout seul : UPDATE, DELETE et TRUNCATE refusés ; le rôle applicatif n'a que SELECT et INSERT.
  * - `down()` retire la table SEULEMENT si elle est vide ; sinon il refuse : jamais de purge.
  */
@@ -23,24 +25,22 @@ return new class extends Migration
             CREATE TABLE IF NOT EXISTS reseau_apporteur_historique (
                 id             BIGSERIAL   PRIMARY KEY,
                 workspace_id   UUID        NOT NULL REFERENCES workspaces(id),
-                event_id       UUID        NOT NULL,
+                event_id       TEXT        NOT NULL,
                 apporteur_ref  TEXT        NOT NULL,
                 siren          CHAR(9)     NOT NULL,
                 siret          CHAR(14)    NULL,
-                type           TEXT        NOT NULL,
+                etat           TEXT        NOT NULL,
                 survenu_le     TIMESTAMPTZ NOT NULL,
                 recu_le        TIMESTAMPTZ NOT NULL DEFAULT now(),
-                CONSTRAINT reseau_apporteur_historique_apporteur_ref_check CHECK (apporteur_ref ~ '^[A-Za-z0-9_:-]{8,128}$'),
+                CONSTRAINT reseau_apporteur_historique_event_id_check CHECK (event_id ~ '^[A-Za-z0-9_:.-]{8,128}$'),
+                CONSTRAINT reseau_apporteur_historique_apporteur_ref_check CHECK (apporteur_ref ~ '^site:apporteur:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
                 CONSTRAINT reseau_apporteur_historique_siren_check CHECK (siren ~ '^[0-9]{9}$'),
                 CONSTRAINT reseau_apporteur_historique_siret_check CHECK (siret IS NULL OR (siret ~ '^[0-9]{14}$' AND left(siret, 9) = siren)),
-                CONSTRAINT reseau_apporteur_historique_type_check CHECK (type IN (
-                    'transmission_recue', 'transmission_acceptee', 'transmission_refusee',
-                    'rendez_vous', 'devis_emis', 'vente_conclue', 'sans_suite'
+                CONSTRAINT reseau_apporteur_historique_etat_check CHECK (etat IN (
+                    'declaree', 'reservee', 'validee', 'echue', 'reprise', 'etendue', 'affectee', 'forcee'
                 )),
                 CONSTRAINT reseau_apporteur_historique_survenu_le_check CHECK (isfinite(survenu_le)),
-                CONSTRAINT reseau_apporteur_historique_evenement_unique UNIQUE (workspace_id, event_id),
-                CONSTRAINT reseau_apporteur_historique_apporteur_fk FOREIGN KEY (workspace_id, apporteur_ref)
-                    REFERENCES reseau_apporteurs (workspace_id, reference_externe)
+                CONSTRAINT reseau_apporteur_historique_evenement_unique UNIQUE (workspace_id, event_id)
             );
             CREATE INDEX IF NOT EXISTS reseau_apporteur_historique_entreprise
                 ON reseau_apporteur_historique (workspace_id, siren, survenu_le DESC);

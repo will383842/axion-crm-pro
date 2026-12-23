@@ -62,7 +62,7 @@ export function liensDemo(id: string): Liens {
   const ouvertes = new Set(autorisations.filter((a) => a.en_vigueur).map((a) => cle(a.hotes)));
   const retenus = retenusDe(id).map((r) => ({ ...r, autorise: r.autorisable && ouvertes.has(cle(r.hotes)) }));
   return {
-    maintenant: maintenant().toISOString(), mode: 'bloquer', site_principal: SITE, peut_autoriser: id !== 'cmp-02',
+    maintenant: maintenant().toISOString(), mode: 'bloquer', surveillance_active: true, site_principal: SITE, peut_autoriser: id !== 'cmp-02',
     total_retenus: retenus.reduce((n, r) => n + r.messages, 0), retenus, autorisations,
   };
 }

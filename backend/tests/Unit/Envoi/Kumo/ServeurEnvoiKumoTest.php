@@ -13,6 +13,7 @@ use App\Envoi\Serveur\Kumo\RegistreMemoire;
 use App\Envoi\Serveur\Kumo\TransportSmtpTunnel;
 use App\Envoi\Serveur\ServeurEnvoiKumo;
 use App\Envoi\Serveur\ServeurEnvoiRefuse;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Tests\Unit\Envoi\DepotMemoire;
 
@@ -753,4 +754,47 @@ test('refus d’un garde-fou du serveur : attente (contact jamais écarté), san
         expect($e->estAttente())->toBeTrue()->and($e->estOpposition())->toBeFalse();
     }
     expect($s->injecter(msgK9())->accepte)->toBeTrue()->and($t->connexions)->toBe(2);
+});
+
+test('débit du serveur : UNE alerte regroupée par heure (jamais une par message), délai transmis, renvoi possible', function () {
+    Log::spy();
+    $t = new FauxTransportKumo;
+    $t->scenario = array_fill(0, 7, 'debit');
+    $s = kumoFabrique($t);
+    $refuser = function (string $cle) use ($s): void {
+        try {
+            $s->injecter(msgK9($cle));
+            $this->fail('refus attendu');
+        } catch (EnvoiRefuse $e) {
+            expect($e->estAttente())->toBeTrue()->and($e->reessayerDansSecondes)->toBe(60);
+        }
+    };
+    $alertes = fn (int $n) => Log::shouldHaveReceived('critical')->withArgs(fn (string $m, array $c = []) => ($c['motif'] ?? null) === 'debit' && $c['workspace_id'] === WS_K9)->times($n);
+    foreach (range(1, 5) as $i) {
+        $refuser('d' . $i);
+    }
+    $alertes(1);
+    $this->travel(61)->minutes();
+    $refuser('d6');
+    $alertes(2);
+    // Cache en panne : l'alerte part quand même, et le refus reste une attente (jamais une issue incertaine).
+    Cache::shouldReceive('add')->andThrow(new RuntimeException('cache en panne'));
+    $refuser('d7');
+    $alertes(3);
+    expect($s->injecter(msgK9('d1'))->accepte)->toBeTrue();
+});
+
+test('garde-fous autres que le débit : l\'alerte reste immédiate à chaque refus, sans délai de reprise', function () {
+    Log::spy();
+    $t = new FauxTransportKumo;
+    $t->scenario = ['garde_fou', 'garde_fou'];
+    foreach (['g1', 'g2'] as $cle) {
+        try {
+            kumoFabrique($t)->injecter(msgK9($cle));
+            $this->fail('refus attendu');
+        } catch (EnvoiRefuse $e) {
+            expect($e->reessayerDansSecondes)->toBeNull();
+        }
+    }
+    Log::shouldHaveReceived('critical')->twice();
 });

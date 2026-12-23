@@ -277,6 +277,8 @@ paths:
         Réservé à l'opérateur plateforme (liste d'identifiants posée dans l'environnement), jamais par jeton d'API. En-tête
         `X-Code-Confirmation` exigé. 403 `operateur_requis`, `jeton_refuse`, `confirmation_requise` ou `confirmation_refusee`.
         Le forçage est lié au contenu de la campagne et à l'ensemble exact des hôtes ; les motifs non forçables restent bloquants.
+        409, avant toute demande de code, si un hôte est retenu pour lui-même : `hote_suspendu` (liste noire), `lien_injoignable`
+        (ne répond pas) ou `controle_en_attente` (pas encore de contrôle favorable récent). Rien n'est alors écrit.
       parameters:
         - $ref: './commun.yaml#/components/parameters/Identifiant'
       requestBody:
@@ -302,6 +304,7 @@ paths:
                   avertissement: { type: string }
         '403': { $ref: './commun.yaml#/components/responses/Erreur' }
         '404': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '409': { $ref: './commun.yaml#/components/responses/Erreur' }
         '422': { $ref: './commun.yaml#/components/responses/Erreur' }
         '429': { $ref: './commun.yaml#/components/responses/Erreur' }
   /envoi/campagnes/{id}/arreter:
@@ -445,10 +448,11 @@ components:
   schemas:
     LiensCampagne:
       type: object
-      required: [maintenant, mode, site_principal, peut_autoriser, total_retenus, retenus, autorisations]
+      required: [maintenant, mode, surveillance_active, site_principal, peut_autoriser, total_retenus, retenus, autorisations]
       properties:
         maintenant: { $ref: './commun.yaml#/components/schemas/Horodatage' }
         mode: { type: string, enum: [avertir, bloquer], description: "Mode RÉEL : toujours `bloquer` quand l'envoi réel est actif." }
+        surveillance_active: { type: boolean, description: "Surveillance des listes noires allumée. Éteinte, un hôte suspendu ne peut pas être repris." }
         site_principal: { type: string, description: "Un lien vers ce domaine reste refusé, même autorisé." }
         peut_autoriser: { type: boolean }
         total_retenus: { type: integer, minimum: 0 }

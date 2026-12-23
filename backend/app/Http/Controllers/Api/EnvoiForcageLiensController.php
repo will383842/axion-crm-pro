@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\Api;
 
 use App\Envoi\Liens\ControleurLiens;
+use App\Envoi\Liens\DepotHotesLiens;
 use App\Envoi\Liens\GardeLiens;
 use App\Envoi\Liens\LectureLiens;
+use App\Envoi\Liens\MotifLien;
 use App\Models\User;
 use App\Services\Auth\ConfirmationForte;
 use App\Support\AuditLogger;
@@ -34,6 +36,7 @@ class EnvoiForcageLiensController extends ApiController
         return response()->json([
             'maintenant' => CarbonImmutable::now()->toIso8601ZuluString(),
             'mode' => GardeLiens::bloque() ? 'bloquer' : 'avertir', // le mode RÉEL : l'envoi réel actif bloque toujours
+            'surveillance_active' => config('envoi.liens.surveillance_active') === true, // éteinte : aucune reprise d'hôte possible
             'site_principal' => (string) config('envoi.liens.site_principal'),
             'peut_autoriser' => $user->can('workspaces.manage') && in_array((string) $user->id, GardeLiens::operateurs(), true)
                 && ! self::jetonDApi($user->currentAccessToken()),
@@ -64,13 +67,17 @@ class EnvoiForcageLiensController extends ApiController
         if ($campagne === null) {
             return $this->refus('introuvable', 'Campagne introuvable.', 404);
         }
+        $hotes = array_values(array_unique(array_map(fn (string $h) => strtolower($h), array_values($hotes))));
+        sort($hotes);
+        // Avant de consommer un code : une autorisation sur un hôte retenu pour lui-même ne ferait partir aucun message.
+        if (($retenus = self::hotesRetenus($ws, $hotes)) !== null) {
+            return $this->refus($retenus[0], $retenus[1], 409);
+        }
         $refus = $confirmation->exiger($request, $user, 'envoi.confirmation', ['droit' => 'envoi.forcer']);
         if ($refus !== null) {
             return $refus;
         }
 
-        $hotes = array_values(array_unique(array_map(fn (string $h) => strtolower($h), array_values($hotes))));
-        sort($hotes);
         DB::table('envoi_liens_forcages')->insert([
             'workspace_id' => $ws, 'campagne_id' => $id, 'campagne_version' => (int) $campagne->version,
             'empreinte_contenu' => (string) GardeLiens::empreinteContenu($ws, $id), 'empreinte_hotes' => ControleurLiens::empreinteHotes($hotes),
@@ -83,6 +90,25 @@ class EnvoiForcageLiensController extends ApiController
             'avertissement' => 'Ce forçage reste sans effet tant que ces hôtes ne sont pas autorisés sur le serveur d’envoi (limites.json). '
                 . 'Un lien vers le domaine principal (' . config('envoi.liens.site_principal') . ') reste refusé, même forcé.',
         ], 201);
+    }
+
+    /**
+     * Le même état que celui qui retient les messages au départ (`GardeLiens`). Surveillance éteinte : aucun contrôle n'est attendu.
+     *
+     * @param  list<string>  $hotes
+     * @return array{0: string, 1: string}|null code et phrase du refus
+     */
+    private static function hotesRetenus(string $ws, array $hotes): ?array
+    {
+        $etat = (new DepotHotesLiens)->etat($ws, $hotes, []);
+        $liste = fn (string $cle): string => implode(', ', $etat[$cle]);
+
+        return match (true) {
+            $etat['suspendus'] !== [] => [MotifLien::HoteSuspendu->value, 'Rien n’a été autorisé. Départs suspendus, site signalé sur une liste noire : ' . $liste('suspendus') . '. Levez d’abord la suspension.'],
+            $etat['injoignables'] !== [] => [MotifLien::LienInjoignable->value, 'Rien n’a été autorisé. Un site ne répond pas : ' . $liste('injoignables') . '. Réessayez quand il répondra.'],
+            $etat['a_verifier'] !== [] => [MotifLien::ControleEnAttente->value, 'Rien n’a été autorisé. Un site n’a pas encore de contrôle favorable récent : ' . $liste('a_verifier') . '. Réessayez après le prochain contrôle.'],
+            default => null,
+        };
     }
 
     /** La console porte un `TransientToken` (cookie) ; un jeton d'API est un `PersonalAccessToken`. */

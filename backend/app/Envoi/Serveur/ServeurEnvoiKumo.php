@@ -152,9 +152,11 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, ServeurEnvoi
             throw EnvoiRefuse::opposition();
         } catch (RefusGardeFou $e) {
             // Rien n'est parti : ligne rejouable tout de suite, puis ATTENTE (ni compteur d'échec, ni opposition, ni 5xx).
-            Log::critical('envoi.garde_fou_serveur : injection refusée par le serveur d’envoi.', ['workspace_id' => $this->workspaceId, 'motif' => $e->motif]);
+            if ($e->motif !== RefusGardeFou::DEBIT || $this->debitAAlerter()) {
+                Log::critical('envoi.garde_fou_serveur : injection refusée par le serveur d’envoi.', ['workspace_id' => $this->workspaceId, 'motif' => $e->motif]);
+            }
             $this->noter($cle, $id, 'reporte', $jeton, ($this->horloge)()->getTimestamp());
-            throw EnvoiRefuse::gardeFouServeur($e->motif);
+            throw EnvoiRefuse::gardeFouServeur($e->motif, $e->reessayerDansSecondes);
         } catch (EchecAuthentification) {
             return $this->authEchouee($cle, $id, $jeton);
         } catch (RefusConnexion) {
@@ -382,6 +384,19 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, ServeurEnvoi
             ));
         } catch (Throwable $e) {
             Log::error('envoi.kumo_alerte_attente_en_panne', ['workspace_id' => $this->workspaceId, 'motif' => $motif, 'classe' => $e::class]);
+        }
+    }
+
+    /**
+     * Le débit freine beaucoup de messages à la fois, qui repartent seuls : UNE alerte par espace et par heure. Les autres garde-fous
+     * alertent à chaque refus : chacun peut viser un message ou un domaine différent. Cache en panne : l'alerte part.
+     */
+    private function debitAAlerter(): bool
+    {
+        try {
+            return Cache::add('envoi:kumo:debit:' . $this->workspaceId, 1, 3600);
+        } catch (Throwable) {
+            return true;
         }
     }
 

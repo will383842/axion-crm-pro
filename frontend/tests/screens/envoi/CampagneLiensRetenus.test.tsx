@@ -219,4 +219,50 @@ describe('Suivi de campagne — liens retenus', () => {
     expect(await within(dialogue).findByRole('alert')).toHaveTextContent(attendu);
     expect(dialogue).not.toHaveTextContent('Forbidden');
   });
+
+  // --- finitions ---
+
+  /** Un seul groupe, tenu par l'état d'un site, avec d'autres motifs au besoin. */
+  const unGroupe = (raison: 'hote_suspendu' | 'lien_injoignable' | 'controle_en_attente', autres: Array<{ code: 'hors_domaine' | 'premier_message' | 'site_principal'; hote: string | null }>, extra: Partial<ReturnType<typeof liensDemo>> = {}) => {
+    const base = liensDemo('cmp-04');
+    const modele = base.retenus.find((g) => g.raison_refus === raison)!;
+    return http.get(LIENS, () => HttpResponse.json({ ...base, ...extra, retenus: [{ ...modele, motifs: [...autres, ...modele.motifs] }] }));
+  };
+
+  it('lien hors domaine ET injoignable : il faudra encore l’autoriser, jamais « repartiront seuls »', async () => {
+    await ouvrir('cmp-04', [unGroupe('lien_injoignable', [{ code: 'hors_domaine', hote: 'desinscription.example' }])]);
+    const [g] = await groupes();
+    expect(g).toHaveTextContent('n’est pas votre domaine d’envoi');
+    expect(g).toHaveTextContent('ne répond pas');
+    expect(g).toHaveTextContent(/une fois .*il faudra encore autoriser ces liens/i);
+    expect(g).not.toHaveTextContent(/repartiront seuls|Rien à autoriser/);
+  });
+
+  it('lien vers le site principal ET injoignable : il faut le retirer, jamais « repartiront seuls »', async () => {
+    await ouvrir('cmp-04', [unGroupe('lien_injoignable', [{ code: 'site_principal', hote: 'site-principal.example' }])]);
+    const [g] = await groupes();
+    expect(g).toHaveTextContent('reste refusé, même autorisé. Retirez-le du message.');
+    expect(g).not.toHaveTextContent(/repartiront seuls|encore autoriser/);
+  });
+
+  it('hôte suspendu, listes éteintes : dit que la surveillance est éteinte et que la reprise attend son rallumage', async () => {
+    await ouvrir('cmp-04', [unGroupe('hote_suspendu', [], { surveillance_active: false })]);
+    const [g] = await groupes();
+    expect(g).toHaveTextContent('Départs suspendus');
+    expect(g).toHaveTextContent(/surveillance des listes noires est éteinte/);
+    expect(g).toHaveTextContent(/reprise attend .*rallumée/);
+  });
+
+  it('hôte suspendu, listes allumées : ne parle pas de surveillance éteinte', async () => {
+    await ouvrir('cmp-04', [unGroupe('hote_suspendu', [], { surveillance_active: true })]);
+    expect((await groupes())[0]).not.toHaveTextContent('éteinte');
+  });
+
+  it('409 au geste (site retenu entre-temps) : la phrase du serveur s’affiche, rien n’est autorisé', async () => {
+    const message = 'Rien n’a été autorisé. Un site ne répond pas : partenaire.example. Réessayez quand il répondra.';
+    const user = await ouvrir('cmp-01', [http.post(api('/envoi/campagnes/:id/forcer-liens'), () => HttpResponse.json({ error: 'lien_injoignable', message }, { status: 409 }))]);
+    const dialogue = await autoriserPremier(user);
+    expect(await within(dialogue).findByRole('alert')).toHaveTextContent(message);
+    expect(screen.queryByRole('textbox', { name: /Code de l’application/ })).toBeNull();
+  });
 });

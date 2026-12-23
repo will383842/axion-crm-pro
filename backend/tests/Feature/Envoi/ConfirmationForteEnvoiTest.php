@@ -148,3 +148,80 @@ test('ENV-L4B relever un plafond reste fermé : même avec le droit et un bon co
     $this->putJson('/api/v1/envoi/reglages', $corps, $origine + ['X-Code-Confirmation' => cfeCode($u)])->assertStatus(422)->assertJsonPath('error', 'assouplissement_refuse');
     expect(DB::table('envoi_reglages')->where('workspace_id', $u->current_workspace_id)->count())->toBe(0);
 });
+
+/** Appelle une route d'enrôlement, session 2FA déjà franchie. */
+function cfeEnrolement($test, User $u, string $etape, array $corps = [], ?string $code = null)
+{
+    return $test->actingAs($u)->withSession(['2fa_passed_at' => now()->toIso8601String()])
+        ->postJson('/api/v1/auth/2fa/' . $etape, $corps, ['Origin' => 'http://localhost'] + ($code === null ? [] : ['X-Code-Confirmation' => $code]));
+}
+
+test('ENV-L4B réglage du compte : le changer exige la même preuve forte, sinon rien ne bouge', function () {
+    $u = cfeCompte();
+    $avant = $u->fresh()->only(['totp_secret', 'totp_recovery_codes']);
+    cfeEnrolement($this, $u, 'setup')->assertForbidden()->assertJsonPath('error', 'confirmation_requise')->assertJsonPath('methode', 'totp');
+    cfeEnrolement($this, $u, 'setup', [], 'faux')->assertForbidden()->assertJsonPath('error', 'confirmation_refusee');
+    // Confirmer sans avoir commencé par la preuve : refusé, même avec un code juste.
+    cfeEnrolement($this, $u, 'confirm', ['code' => cfeCode($u)])->assertForbidden();
+    expect($u->fresh()->only(['totp_secret', 'totp_recovery_codes']))->toBe($avant);
+
+    $secret = cfeEnrolement($this, $u, 'setup', [], CFE_SECOURS)->assertOk()->json('secret');
+    $code = (new Google2FA)->getCurrentOtp($secret);
+    cfeEnrolement($this, $u->fresh(), 'confirm', ['code' => $code])->assertOk()->assertJsonCount(10, 'recovery_codes');
+    // La preuve ne vaut que pour ce changement-là.
+    cfeEnrolement($this, $u->fresh(), 'confirm', ['code' => (new Google2FA)->oathTotp($secret, (new Google2FA)->getTimestamp() + 1)])->assertForbidden();
+});
+
+test('ENV-L4B réglage du compte : cinq codes faux ferment aussi ce chemin', function () {
+    $u = cfeCompte();
+    foreach (range(1, 5) as $_) {
+        cfeEnrolement($this, $u, 'setup', [], 'faux')->assertForbidden();
+    }
+    cfeEnrolement($this, $u, 'setup', [], CFE_SECOURS)->assertStatus(429);
+    cfeGeste($this, $u, CFE_SECOURS)->assertStatus(429);
+});
+
+test('ENV-L4B réglage du compte : cinq confirmations fausses ferment la confirmation', function () {
+    $u = cfeCompte();
+    $secret = cfeEnrolement($this, $u, 'setup', [], CFE_SECOURS)->assertOk()->json('secret');
+    foreach (range(1, 5) as $_) {
+        cfeEnrolement($this, $u->fresh(), 'confirm', ['code' => 'abcdef'])->assertStatus(422);
+    }
+    cfeEnrolement($this, $u->fresh(), 'confirm', ['code' => (new Google2FA)->getCurrentOtp($secret)])->assertStatus(429);
+});
+
+test('ENV-L4B réglage du compte, méthode courriel : le code « geste » est exigé', function () {
+    config(['double_auth.actif' => true]);
+    $u = cfeCompte('owner', false);
+    $u->forceFill(['double_auth_methode' => 'email'])->save();
+    DB::table('codes_connexion_courriel')->insert(['user_id' => $u->id, 'objet' => 'geste', 'code_hash' => hash_hmac('sha256', '222222', (string) config('app.key')), 'expire_le' => now()->addMinutes(5)->toIso8601String(), 'cree_le' => now()->toIso8601String()]);
+    cfeEnrolement($this, $u, 'setup')->assertForbidden()->assertJsonPath('error', 'confirmation_requise')->assertJsonPath('methode', 'email');
+    expect($u->fresh()->totp_secret)->toBeNull();
+    cfeEnrolement($this, $u, 'setup', [], '222222')->assertOk();
+});
+
+test('ENV-L4B codes déjà servis : mémoire commune, connexion puis geste', function () {
+    Carbon::setTestNow(Carbon::now('UTC'));
+    $u = cfeCompte();
+    cfeEnrolement($this, $u, 'verify', ['code' => cfeCode($u)])->assertOk();
+    cfeGeste($this, $u, cfeCode($u))->assertForbidden()->assertJsonPath('error', 'confirmation_refusee');
+    Carbon::setTestNow();
+});
+
+test('ENV-L4B codes déjà servis : mémoire commune, geste puis connexion', function () {
+    Carbon::setTestNow(Carbon::now('UTC'));
+    $u = cfeCompte();
+    cfeGeste($this, $u, cfeCode($u))->assertNotFound();
+    cfeEnrolement($this, $u, 'verify', ['code' => cfeCode($u)])->assertStatus(422);
+    Carbon::setTestNow();
+});
+
+test('ENV-L4B codes déjà servis : mémoire commune, premier enrôlement puis geste', function () {
+    Carbon::setTestNow(Carbon::now('UTC'));
+    $u = cfeCompte('owner', false);
+    $secret = cfeEnrolement($this, $u, 'setup')->assertOk()->json('secret');
+    $code = (new Google2FA)->getCurrentOtp($secret);
+    cfeEnrolement($this, $u->fresh(), 'confirm', ['code' => $code])->assertOk();
+    cfeGeste($this, $u->fresh(), $code)->assertForbidden()->assertJsonPath('error', 'confirmation_refusee');
+    Carbon::setTestNow();
+});

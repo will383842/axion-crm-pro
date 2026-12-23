@@ -1,4 +1,4 @@
 {
-    "reseau_apporteurs_indicateurs.ventes": "hors-portee: totaux de ventes par jour (date, nombre, montant), jamais une valeur de personne",
+    "reseau_apporteurs_indicateurs.ventes": "hors-portee: totaux de ventes par jour (date, nombre, montant) ; donnée personnelle si l'apporteur est un particulier ; ni export ni effacement automatiques, vidage sur demande décrit dans la migration 000760",
     "reseau_campagnes_validations.criteres": "hors-portee: filtres d'un segment et période, jamais une valeur de personne"
 }

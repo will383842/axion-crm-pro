@@ -22,7 +22,13 @@ class ReseauSegmentsController extends ConsoleController
     private const SEUIL_AVERTISSEMENT = 10;
 
     /** Objectif chiffré, obligation, avantage d'argent, IBAN, taux, palier ou commission : refusés. */
-    private const CONTENU_INTERDIT = '/\b(objectifs?|quotas?|minimum|obligations?|obligatoires?|vous devez|vous devrez|il faut|il faudra|atteindre|atteignez|primes?|bonus|cadeaux?|r[ée]compenses?|iban|taux|paliers?|commissions?)\b/iu';
+    private const CONTENU_INTERDIT = '/\b(objectifs?|quotas?|minimum|obligations?|obligatoires?|oblig[ée]e?s?|obligez|devez|devrez|devriez|tu dois|il faut|il faudra|atteindre|atteignez|primes?|bonus|cadeaux?|r[ée]compenses?|iban|taux|paliers?|commissions?)\b/iu';
+
+    /**
+     * Verbe d'incitation (impératif, infinitif, futur) ou but, suivi d'un nombre dans la même phrase.
+     * Un fait passé (« a réalisé 500 € ») n'est pas visé.
+     */
+    private const BUT_CHIFFRE = '/\b(?:vise[zr]|visons|r[ée]alise(?:z|r|rez)|r[ée]alisons|gagne(?:z|r|rez)|gagnons|vende(?:z)|vendre|vendrez|vendons|encaisse(?:z|r)|touche(?:z|r|rez)|cumule(?:z|r)|d[ée]passe(?:z|r)|obtene(?:z)|obtenir|empoche(?:z|r)|d[ée]croche(?:z|r)|signe(?:z|r)|but|cible|d[ée]fi|challenge)\b[^.!?]{0,80}?(?:\d|\b(?:deux|trois|quatre|cinq|six|sept|huit|neuf|dix|quinze|vingt|trente|cinquante|cent|mille)\b)/iu';
 
     public function criteres(): JsonResponse
     {
@@ -46,8 +52,9 @@ class ReseauSegmentsController extends ConsoleController
         $auteur = (string) ($request->user()->id ?? abort(401));
         $v = $request->validate(['nom' => ['required', 'string', 'max:200'], 'texte' => ['required', 'string', 'max:20000']]);
         foreach (['nom', 'texte'] as $champ) {
-            if (preg_match(self::CONTENU_INTERDIT, (string) $v[$champ], $trouve) === 1) {
-                throw ValidationException::withMessages([$champ => 'Contenu refusé (« ' . $trouve[0] . ' ») : ni objectif, ni obligation, ni avantage d’argent, ni barème.']);
+            $refuse = self::passageInterdit((string) $v[$champ]);
+            if ($refuse !== null) {
+                throw ValidationException::withMessages([$champ => 'Contenu refusé (« ' . $refuse . ' ») : ni objectif, ni obligation, ni avantage d’argent, ni barème.']);
             }
         }
         [$criteres, $periode] = $this->lire($request);
@@ -65,6 +72,28 @@ class ReseauSegmentsController extends ConsoleController
 
             return response()->json(['data' => ['id' => $id] + $compte], 201);
         });
+    }
+
+    /**
+     * Passage refusé, ou null. Le texte est comparé comme il se lit : sans balises ni caractères invisibles,
+     * espaces (insécables comprises) réduites. Une balise compte pour une espace (`vendez<br>3`) puis pour
+     * rien (`de<b>vez</b>`) : les deux lectures sont vérifiées.
+     */
+    private static function passageInterdit(string $texte): ?string
+    {
+        foreach ([' ', ''] as $balise) {
+            $lu = (string) preg_replace('/<[^<>]*>/u', $balise, $texte);
+            $lu = html_entity_decode($lu, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            $lu = (string) preg_replace('/\p{Cf}/u', '', $lu);
+            $lu = (string) preg_replace('/[\s\p{Z}]+/u', ' ', $lu);
+            foreach ([self::CONTENU_INTERDIT, self::BUT_CHIFFRE] as $regle) {
+                if (preg_match($regle, $lu, $trouve) === 1) {
+                    return $trouve[0];
+                }
+            }
+        }
+
+        return null;
     }
 
     /** @return array{0: array<mixed>, 1: array{du: string, au: string}|null} */

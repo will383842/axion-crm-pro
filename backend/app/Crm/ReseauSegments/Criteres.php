@@ -76,6 +76,10 @@ final class Criteres
                 if (! is_array($valeur) || $valeur === [] || array_diff(array_keys($valeur), [$bas, $haut]) !== []) {
                     self::refuser($nom, "Bornes attendues : $bas, $haut.");
                 }
+                // Un champ laissé vide arrive à null : sans ce refus, le segment s'élargirait à tous.
+                if (! isset($valeur[$bas]) && ! isset($valeur[$haut])) {
+                    self::refuser($nom, "Au moins une borne est attendue : $bas, $haut.");
+                }
                 foreach ([$bas => '>=', $haut => '<='] as $cle => $operateur) {
                     if (! isset($valeur[$cle])) {
                         continue;

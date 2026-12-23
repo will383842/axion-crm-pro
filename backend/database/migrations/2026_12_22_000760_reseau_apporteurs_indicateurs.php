@@ -6,7 +6,13 @@ use Illuminate\Support\Facades\DB;
 /**
  * V2-36c — indicateurs des apporteurs (lus par le seul constructeur de segments) et journal des validations
  * de campagne (G5). ADDITIF. Aucune colonne bancaire, de taux, de palier ni de commission (G17).
- * DELETE et TRUNCATE refusés ; le journal est en ajout seul (ni UPDATE pour le rôle applicatif). RLS forcée.
+ * DELETE et TRUNCATE refusés ; le journal est en ajout seul (UPDATE refusé par déclencheur, pour tout rôle). RLS forcée.
+ *
+ * Données personnelles : un apporteur peut être un particulier, et ses ventes par jour sont alors les siennes.
+ * Conservation : aucune purge ; chaque message remplace l'état précédent ; la durée reste à fixer.
+ * Vider sur demande (dans le contexte de l'espace) : UPDATE reseau_apporteurs_indicateurs
+ * SET ventes = '[]', cooptations = 0, departement = NULL WHERE workspace_id = ? AND apporteur_id = ?.
+ * L'émetteur doit cesser d'envoyer cet apporteur, sinon un message plus récent les réécrit.
  */
 return new class extends Migration
 {
@@ -39,6 +45,16 @@ return new class extends Migration
                 valide_le     TIMESTAMPTZ NOT NULL DEFAULT now()
             )
             SQL);
+
+        DB::statement(<<<'SQL'
+            CREATE OR REPLACE FUNCTION reseau_campagnes_validations_ajout_seul() RETURNS trigger AS $f$
+            BEGIN
+                RAISE EXCEPTION 'reseau_campagnes_validations : ajout seulement (UPDATE refusé)';
+            END $f$ LANGUAGE plpgsql SET search_path = pg_catalog, public
+            SQL);
+        DB::statement('DROP TRIGGER IF EXISTS reseau_campagnes_validations_pas_de_update ON reseau_campagnes_validations');
+        DB::statement('CREATE TRIGGER reseau_campagnes_validations_pas_de_update BEFORE UPDATE ON reseau_campagnes_validations
+            FOR EACH ROW EXECUTE FUNCTION reseau_campagnes_validations_ajout_seul()');
 
         $roleApplicatif = (string) config('database.connections.pgsql_app.username', 'axion_app');
         $role = DB::selectOne('SELECT 1 AS e FROM pg_roles WHERE rolname = ?', [$roleApplicatif]) !== null

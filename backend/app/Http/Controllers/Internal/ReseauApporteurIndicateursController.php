@@ -45,7 +45,9 @@ class ReseauApporteurIndicateursController extends Controller
             'emis_le' => ['required', 'string', 'regex:/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/'],
         ]);
         if ($v->fails() || array_diff(array_keys($d), self::CLES) !== []
-            || array_filter($d['ventes'], fn ($l) => ! Criteres::estUneDate($l['jour'])) !== []) {
+            // La règle `integer` accepte `true` et « 1 » : la somme SQL échouerait ensuite pour tout le réseau.
+            || ! is_int($d['cooptations'])
+            || array_filter($d['ventes'], fn ($l) => ! Criteres::estUneDate($l['jour']) || ! is_int($l['nombre']) || ! is_int($l['ca_centimes'])) !== []) {
             return response()->json(['erreur' => 'corps_invalide'], 422);
         }
         try {

@@ -8,6 +8,7 @@ use App\Crm\ReseauSegments\Criteres;
 use App\Providers\CanalPartnersServiceProvider;
 use App\Support\WorkspaceContext;
 use Database\Seeders\PermissionsAndRolesSeeder;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -99,6 +100,11 @@ test('réception : clés fermées (G17), référence inconnue, valeurs invalides
     [['ventes' => [['jour' => '2026-02-31', 'nombre' => 1, 'ca_centimes' => 1]]]],
     [['ventes' => [['jour' => '2026-03-15', 'nombre' => 1, 'ca_centimes' => 1], ['jour' => '2026-03-15', 'nombre' => 1, 'ca_centimes' => 1]]]],
     [['reference_externe' => 'zz-ref-inconnue']], [['cooptations' => -1]],
+    // Booléens : la règle `integer` les accepte, la conversion SQL échoue ensuite.
+    [['cooptations' => true]],
+    [['ventes' => [['jour' => '2026-03-15', 'nombre' => true, 'ca_centimes' => 1]]]],
+    [['ventes' => [['jour' => '2026-03-15', 'nombre' => 1, 'ca_centimes' => true]]]],
+    [['ventes' => [['jour' => '2026-03-15', 'nombre' => '1', 'ca_centimes' => 1]]]],
 ]);
 
 test('le registre est exposé et aucun critère ne lit l’usage de l’espace (G16)', function () {
@@ -141,6 +147,11 @@ test('critère interdit ou inconnu, ou période manquante : 422', function (arra
 })->with([
     [['criteres' => ['derniere_connexion' => ['min' => 1]]]], [['criteres' => ['inconnu' => true]]],
     [['criteres' => ['ca_periode' => ['min' => 0]]]], [['criteres' => ['cooptations' => ['min' => 3, 'max' => 1]]]],
+    // Borne vide : sans refus, le segment s'élargit à tout le monde sans le dire.
+    [['criteres' => ['ca_periode' => ['min' => '']], 'periode' => ['du' => '2026-01-01', 'au' => '2026-06-30']]],
+    [['criteres' => ['ca_periode' => ['min' => null, 'max' => null]], 'periode' => ['du' => '2026-01-01', 'au' => '2026-06-30']]],
+    [['criteres' => ['contresignature' => ['du' => '']]]],
+    [['criteres' => ['cooptations' => ['max' => null]]]],
 ]);
 
 test('validation journalisée (G5), avertissement sous 10 (G11), aucun envoi (G15)', function () {
@@ -162,7 +173,30 @@ test('garde de contenu (G1, G2, G12, G17) : texte refusé, rien n’est journali
     expect(WorkspaceContext::run($this->espace, fn () => DB::table('reseau_campagnes_validations')->count()))->toBe(0);
 })->with([
     'Votre objectif : 500 €', 'Vous devez vendre', 'Il faut relancer', 'Un minimum de 2 ventes', 'Une prime vous attend', 'Votre taux évolue', 'Passez au palier 2',
+    // Montant ou nombre présenté comme un but.
+    'Visez 500 € ce mois-ci', 'Réalisez 500 € de ventes avant le 31 mars', 'Votre but : 3 ventes', 'Vendez trois formations en avril', 'Gagnez 100 € de plus',
+    // Obligation, y compris découpée par des espaces, des retours à la ligne ou des balises.
+    "Vous\u{00A0}devez vendre", 'Vous  devez vendre', "Vous\ndevez vendre", 'Vous <b>devez</b> vendre', 'Vous de<b>vez</b> vendre', 'Vous&nbsp;devez vendre',
+    "Vous de\u{00AD}vez vendre", 'Devez-vous vendre ?', 'Vous êtes obligé de vendre', 'Votre ob<i>jec</i>tif', "Visez\u{202F}<strong>500</strong> €",
 ]);
+
+test('garde de contenu : un fait passé ou une nouvelle reste accepté', function (string $texte) {
+    rsConnecter('owner');
+    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'texte' => $texte, 'criteres' => []])->assertStatus(201);
+})->with([
+    'Le réseau a réalisé 500 € de ventes', '<p>Bonjour,</p><p>Le réseau compte 3 nouveaux membres.</p>',
+]);
+
+test('le journal des validations refuse UPDATE même au rôle propriétaire (G5)', function () {
+    rsConnecter('owner');
+    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'texte' => 'Bonjour.', 'criteres' => []])->assertStatus(201);
+
+    WorkspaceContext::run($this->espace, function () {
+        expect(fn () => DB::transaction(fn () => DB::table('reseau_campagnes_validations')->update(['texte' => 'réécrit', 'valide_par' => (string) Str::uuid()])))
+            ->toThrow(QueryException::class, 'ajout seulement');
+        expect(DB::table('reseau_campagnes_validations')->value('texte'))->toBe('Bonjour.');
+    });
+});
 
 test('la validation est réservée à qui gère l’espace', function () {
     rsConnecter('viewer');

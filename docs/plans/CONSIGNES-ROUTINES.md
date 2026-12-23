@@ -162,3 +162,11 @@ Risque résiduel : des indicateurs de vente existent dans un outil marketing. C'
 
 **Note à challenges-2027 et à dc** : leur règle « jamais cibler l'inactivité » (P0 J1, K-07) est tranchée par Will. Le ciblage par les ventes, y compris 0 €, est voulu ; le garde-fou porte sur le contenu.
 
+
+## Gardes souvent oubliées (ajouté le 23/12/2026)
+
+Ces gardes sont hors du dossier `NonRegression`. Joue-les avant de pousser, en plus de la suite complète.
+
+- **Nouvelle commande artisan** : la déclarer dans `RegistreCollectes` (`SYSTEMES`, ou `HORS_COLLECTE` avec sa raison). Garde : `tests/Feature/Collecte/RegistreCollectesGardeTest`.
+- **Lecture `DB::table` d'une table à `deleted_at`** : nommer `deleted_at` dans la requête. Ne pas relever le plafond sans raison écrite. Garde : `tests/Feature/Auth/EffacementDouxPorteeAgent35Test`.
+- **Fichier de données (json, csv, yaml…)** : aucune clé `nom` ni `prenom`, même pour une campagne ou un titre fictif. Garde : `bash infra/scripts/garde-donnees-personnelles.sh`. Ne pas y ajouter d'exception.

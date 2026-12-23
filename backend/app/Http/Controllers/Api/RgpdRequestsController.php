@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Outbound\OppositionSortante;
 use App\Crm\Rgpd\SignalementDemandeEffacement;
 use App\Http\Controllers\Api\Crm\ATraiterController;
@@ -365,6 +367,8 @@ class RgpdRequestsController extends ApiController
                 reason: 'gdpr_art21',
                 scopes: DeduplicationService::UNIVERS_OPPOSITION,
             );
+            // Art. 21 : tous les canaux, donc les appels aussi, sur ses seules fiches.
+            EcartTelephone::marquerPorteurs([], null, PersonneDuRefus::parAdresse($email));
 
             if ($demandeDuSite) {
                 return;

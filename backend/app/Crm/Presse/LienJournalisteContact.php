@@ -4,6 +4,7 @@ namespace App\Crm\Presse;
 
 use App\Crm\Contacts\MetadonneesContact;
 use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Telephone\NumerosDuChamp;
 use App\Support\ListeSuppression;
 use Illuminate\Support\Facades\DB;
@@ -66,7 +67,8 @@ final class LienJournalisteContact
             }
         }
         array_map(self::opposerTelephone(...), $numeros);
-        EcartTelephone::marquerPorteurs($numeros);
+        // La personne d'abord : ses collègues au même standard ne sont pas marqués.
+        EcartTelephone::marquerPorteurs($numeros, null, PersonneDuRefus::journaliste($journalisteId));
 
         if ($contact !== null) {
             MetadonneesContact::completer((int) $contact->id, ['opposition_presse_le' => now()->toDateString()]);

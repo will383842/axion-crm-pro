@@ -2,6 +2,8 @@
 
 namespace App\Crm\Collecte;
 
+use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Telephone\NormaliseurTelephone;
 use Illuminate\Database\QueryException;
@@ -58,6 +60,8 @@ final class EcritureProspect
         if (array_intersect(['appel', 'sms'], $personne['canaux']) === []) {
             return;
         }
+        // Ses fiches contact aussi, jamais celles d'un collègue au même numéro. Sans clé d'empreinte, la marque est quand même posée.
+        EcartTelephone::marquerPorteurs(array_values(array_filter([...$personne['numeros'], ...$enPlus])), $espace, PersonneDuRefus::prospect($espace, $personne['fiches'], $personne['emails']));
         $actuels = DB::table('commerciaux_collectes')->where('workspace_id', $espace)->whereIn('telephone', $personne['numeros'])->pluck('telephone')
             ->filter(static fn (mixed $n): bool => NormaliseurTelephone::internationale((string) $n) !== null)->all(); // illisible : la collecte ne le retrouverait pas
         $registre = new OppositionParCanal;

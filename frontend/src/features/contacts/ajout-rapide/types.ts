@@ -200,6 +200,8 @@ export interface FicheDetail {
   rappel_note: string | null;
   /** Lot 3 F7 — absents d'une ancienne API (et de la démo) : les blocs et gestes correspondants ne s'affichent pas. */
   canaux?: CanalFiche[];
+  /** V4-15 — le verdict du serveur pour un appel ou un rappel : seul « ouvert » est accepté. */
+  etat_telephone?: 'ouvert' | 'oppose' | 'inconnu';
   ecart?: { le: string; motif: string } | null;
   efface?: boolean;
   etat_prospection?: EtatProspection;

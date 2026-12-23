@@ -450,8 +450,9 @@ function ActionsFiche({ fiche, personKey }: { fiche: FicheDetail; personKey: str
     onError: (e) => enEchec(e, 'Le rappel n’a pas pu être planifié.'),
   });
 
-  // V4-15 : le serveur refuse aussi ces deux gestes ; ici on ne les propose pas.
-  const refuseAppel = fiche.canaux?.some((c) => c.canal === 'appel' && c.etat === 'oppose') === true;
+  // V4-15 : le serveur refuse ces deux gestes (409) sauf si le téléphone est « ouvert » ; on ne les propose alors pas. Ancienne API : le canal.
+  const telephone = fiche.etat_telephone ?? (fiche.canaux?.some((c) => c.canal === 'appel' && c.etat === 'oppose') ? 'oppose' : 'ouvert');
+  const refuseAppel = telephone !== 'ouvert';
 
   const alerte =
     erreurs.length > 0 ? (
@@ -475,7 +476,7 @@ function ActionsFiche({ fiche, personKey }: { fiche: FicheDetail; personKey: str
       <Button variant="secondary" onClick={() => ouvrir('modifier')}>
         Modifier
       </Button>
-      {refuseAppel ? <span className="self-center text-sm text-rose-800">Cette personne refuse d’être appelée.</span> : (
+      {refuseAppel ? <span className="self-center text-sm text-rose-800">{telephone === 'oppose' ? 'Cette personne refuse d’être appelée.' : 'Oppositions au téléphone illisibles : aucun appel pour le moment.'}</span> : (
         <Button variant="secondary" onClick={() => ouvrir('rappel')}>
           Planifier un rappel
         </Button>

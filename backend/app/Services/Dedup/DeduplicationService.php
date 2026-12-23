@@ -3,6 +3,7 @@
 namespace App\Services\Dedup;
 
 use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Telephone\NumerosDuChamp;
 use App\Models\Company;
 use App\Models\Contact;
@@ -326,7 +327,7 @@ class DeduplicationService
         // empreintes — donc une opposition écrite ici que la garde du site ne
         // heurterait jamais, et réciproquement.
         $empreinte = $email !== null && trim($email) !== '' ? ListeSuppression::empreinte($email) : null;
-        $this->addOptOutParEmpreinte($empreinte, $phone, $source, $reason, $scopes);
+        $this->addOptOutParEmpreinte($empreinte, $phone, $source, $reason, $scopes, PersonneDuRefus::parAdresse($email));
     }
 
     /**
@@ -341,6 +342,7 @@ class DeduplicationService
         string $source,
         ?string $reason = null,
         array $scopes = self::UNIVERS_OPPOSITION,
+        ?PersonneDuRefus $personne = null,
     ): void {
         if ($empreinte !== null && preg_match('/^[0-9a-f]{64}$/', $empreinte) !== 1) {
             throw new \InvalidArgumentException('Empreinte invalide : 64 caractères hexadécimaux minuscules attendus.');
@@ -383,7 +385,9 @@ class DeduplicationService
                 ]);
             }
         }
-        EcartTelephone::marquerPorteurs($telephones);
+        if ($telephones !== []) { // un refus d'e-mail seul n'est pas un refus d'appel
+            EcartTelephone::marquerPorteurs($telephones, null, $personne ?? PersonneDuRefus::parEmpreinte($empreinte));
+        }
     }
 
     /**

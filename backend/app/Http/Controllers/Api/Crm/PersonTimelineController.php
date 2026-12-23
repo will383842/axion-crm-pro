@@ -7,6 +7,7 @@ use App\Crm\Fiche\CanauxContact;
 use App\Crm\Fiche\EnvoisContact;
 use App\Crm\Fiche\EtatProspection;
 use App\Crm\Opposition\StatutOpposition;
+use App\Crm\Opposition\StatutTelephone;
 use App\Crm\Rgpd\MiseAEcart;
 use App\Support\MasquageCoordonnees;
 use App\Support\WorkspaceContext;
@@ -166,6 +167,7 @@ class PersonTimelineController extends ConsoleController
                     'droit_ecrire' => ['verdict' => 'non', 'raison' => 'efface'],
                     'envois' => [],
                     'canaux' => [],
+                    'etat_telephone' => StatutTelephone::OPPOSE,
                     'rappel_le' => null,
                     'rappel_note' => null,
                     'ecart' => null,
@@ -212,6 +214,8 @@ class PersonTimelineController extends ConsoleController
                 },
                 'envois' => array_slice($historique['envois'], 0, 5),
                 'canaux' => $canaux,
+                // Le verdict même que l'appel et le rappel recevront : l'écran ne propose pas ce que le serveur refuserait (409).
+                'etat_telephone' => (new StatutTelephone)->pourContacts($workspaceId, [(int) $c->id])[(int) $c->id],
                 'rappel_le' => $rappel?->le,
                 'rappel_note' => $rappel?->title,
                 'ecart' => $ecart,

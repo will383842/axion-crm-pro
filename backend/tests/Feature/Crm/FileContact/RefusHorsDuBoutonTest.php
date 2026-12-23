@@ -281,10 +281,19 @@ test('appel et rappel refusés avec un message clair ; note et modification rest
         $r = $this->postJson("/api/v1/crm/persons/{$cle}/{$geste}", $corps)->assertStatus(409)->assertJsonPath('error', $code);
         expect($r->json('message'))->toContain('aucun appel ni rappel');
     }
+    // La fiche dit la même chose AVANT le geste : l'écran ne le propose pas.
+    $this->getJson("/api/v1/crm/persons/{$cle}/timeline")->assertOk()->assertJsonPath('fiche.etat_telephone', $code === 'telephone_inconnu' ? 'inconnu' : 'oppose');
     expect(DB::table('activities')->count())->toBe(0);
     $this->postJson("/api/v1/crm/persons/{$cle}/notes", ['texte' => 'Préfère un courrier'])->assertStatus(201);
     $this->patchJson("/api/v1/crm/contacts/{$id}", ['fonction' => 'Gérante'])->assertOk();
 })->with(['marque sur une fiche à la corbeille', 'numéro au registre', 'registre illisible']);
+
+test('fiche sans refus, même au numéro illisible : le téléphone est ouvert et l’appel accepté', function () {
+    rhbConnecte();
+    rhbFiche(['person_key' => $cle = hash('sha256', 'personne'), 'phone' => '3949']);
+    $this->getJson("/api/v1/crm/persons/{$cle}/timeline")->assertOk()->assertJsonPath('fiche.etat_telephone', 'ouvert');
+    $this->postJson("/api/v1/crm/persons/{$cle}/appels", ['compte_rendu' => 'Appel'])->assertStatus(201);
+});
 
 // ── 4. Opposition inscrite hors du bouton ───────────────────────────────────
 
@@ -292,8 +301,10 @@ test('une opposition reçue par le numéro marque toutes les fiches de la person
     $meme = ['first_name' => 'Zoe', 'last_name' => 'Fictif'];
     $porte = rhbFiche($meme + ['phone' => $ecriture]);
     $ailleurs = rhbFiche(['phone' => null, 'deleted_at' => now()]);
-    $sansCle = rhbFiche(['person_key' => null, 'phone' => '+33 1 99 00 00 70']);
-    $homonyme = rhbFiche(['person_key' => 'p-homonyme', 'phone' => '01 99 00 00 79', 'company_id' => DB::table('companies')->insertGetId(['workspace_id' => $this->ws, 'denomination' => 'Autre', 'siren' => '900000228'])] + $meme);
+    $autreSociete = fn (string $siren): array => ['company_id' => DB::table('companies')->insertGetId(['workspace_id' => $this->ws, 'denomination' => 'Autre', 'siren' => $siren])];
+    // Même nom au même numéro : la même personne. Avec un autre nom, ce serait un standard partagé (RefusNumeroPartageTest).
+    $sansCle = rhbFiche($autreSociete('900000244') + $meme + ['person_key' => null, 'phone' => '+33 1 99 00 00 70']);
+    $homonyme = rhbFiche(['person_key' => 'p-homonyme', 'phone' => '01 99 00 00 79'] + $autreSociete('900000228') + $meme);
     $inscrire = fn () => $voie === 'registre' ? (new OppositionParCanal)->inscrireTelephone($this->ws, '01.99.00.00.70', 'test', 'test')
         : app(DeduplicationService::class)->addOptOut(null, '01.99.00.00.70', 'test', null, ['business']);
     $inscrire();
@@ -305,7 +316,7 @@ test('une opposition reçue par le numéro marque toutes les fiches de la person
     expect((new FileContact)->construire($this->ws)['ecartes'])->toBe([$affaire => ['opposition']]);
     // Rejouée : la date ne bouge pas, une fiche arrivée depuis est marquée.
     Carbon\Carbon::setTestNow(Carbon\Carbon::parse('2026-12-23 10:00', 'UTC'));
-    $neuve = rhbFiche(['person_key' => 'p-neuve']);
+    $neuve = rhbFiche($autreSociete('900000251') + $meme + ['person_key' => 'p-neuve']);
     $inscrire();
     expect(rhbMeta($porte)['telephone_ecarte_le'])->toBe('2026-12-22')->and(rhbMeta($neuve)['telephone_ecarte_le'])->toBe('2026-12-23');
 })->with(['registre', 'opt_out'])->with(['01 99 00 00 70', '0033 (0)1 99 00 00 70', '01 99 00 00 69 / 70']);

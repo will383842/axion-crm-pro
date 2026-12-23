@@ -2,6 +2,8 @@
 
 namespace App\Services\Rgpd;
 
+use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Outbound\OppositionSortante;
 use App\Crm\Presse\LienJournalisteContact;
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
@@ -231,6 +233,9 @@ class GdprErasureService
                     );
                 }
             }
+
+            // Ses fiches refusent aussi les appels, même si son numéro est un standard qu'on n'oppose pas.
+            EcartTelephone::marquerPorteurs([], null, PersonneDuRefus::parAdresse($email));
 
             // La preuve (« plus rien ne reste ») est DIFFÉRÉE : elle parcourt des
             // tables entières. Le journal ne porte JAMAIS l'adresse en clair.

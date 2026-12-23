@@ -26,6 +26,8 @@ use stdClass;
  *    numéro, même carnet, ou même nom dans TOUTE entreprise candidate, choisie ou non, corbeille comprise. Créer « une autre fiche »
  *    ne contourne donc pas un refus. Une homonyme d'une entreprise non candidate n'est pas elle. Opposée : statut définitif, charge
  *    vidée, tout le carnet fermé, rien d'écrit. Aucune erreur de lecture n'est attrapée.
+ *  - Un carnet = une personne : ce que ses AUTRES transmissions disent d'elle (ancienne adresse, ancien numéro) compte aussi, quel
+ *    que soit leur statut (`autresDuCarnet()`). Cela ne sert qu'à l'opposition : jamais à choisir une cible ni à refuser sans refus.
  *  - COMPARER PUIS ÉCRIRE : seul un champ vide et libre est rempli. Valeur différente, champ `declared`/`manual` ou fiche
  *    protégée : PROPOSITION (`Propositions`, référence = la transmission), que le propriétaire accepte ou refuse.
  *  - Sans proposition possible (identifiants, e-mail de personne, site) : SIREN/SIRET ou e-mail différents, ou déjà portés
@@ -103,7 +105,7 @@ final class AppliquerEnrichissement
 
         // La transmission seule d'abord : opposée, elle est vidée sans attendre qu'un humain ait arbitré.
         $carnet = self::texte($charge, 'carnet_ref');
-        $transmise = (object) ['id' => 0, 'email' => self::email($p), 'phone' => self::texte($p, 'telephone'), 'person_key' => CleDePersonne::pour(self::email($p)), 'metadata' => null];
+        $transmise = self::transmise($p);
         $siren = ReseauEnrichissementIngest::siren($e);
         if (($carnet !== null && $this->reception->carnetOppose($espace, $carnet)) || $this->opposee($espace, [$siren], [$transmise])) {
             return $this->ecarter($espace, $id, $carnet);
@@ -112,8 +114,10 @@ final class AppliquerEnrichissement
         // Verrous dans l'ordre du reste du CRM : les entreprises candidates, choisies ou non, corbeille comprise, puis les personnes. Par numéro.
         $entreprises = $candidats['entreprise'] === [] ? [] : DB::table('companies')->where('workspace_id', $espace)
             ->whereIn('id', array_keys($candidats['entreprise']))->orderBy('id')->lockForUpdate()->get(['*', 'deleted_at'])->keyBy('id')->all();
-        $connues = $p === null ? [] : $this->reconnaitre($espace, $id, $carnet, $transmise, $p, $candidats['personne'], array_keys($entreprises));
-        if ($connues === null || $this->opposee($espace, [], [$transmise, ...self::pourOpposition($connues)]) || $this->retiree($espace, $siren, $entreprises, $p)) {
+        $autres = $carnet === null ? [] : $this->autresDuCarnet($espace, $id, $carnet);
+        $connues = $this->reconnaitre($espace, $p === null ? null : ['transmise' => $transmise, 'personne' => $p, 'candidats' => $candidats], $autres, array_keys($entreprises));
+        if ($connues === null || $this->opposee($espace, [], [$transmise, ...array_column($autres, 'transmise'), ...self::pourOpposition($connues)])
+            || $this->retiree($espace, $siren, $entreprises, $p) || $this->autreRetiree($espace, $autres, $entreprises)) {
             return $this->ecarter($espace, $id, $carnet);
         }
         $entreprise = $this->entrepriseCible($espace, $ligne, $choix, $candidats['entreprise'], $entreprises);
@@ -179,20 +183,84 @@ final class AppliquerEnrichissement
     }
 
     /**
-     * Les fiches (verrouillées, corbeille comprise) de la personne transmise : candidates de la réception, même nom normalisé dans une
-     * entreprise candidate, même e-mail ou même clé, même numéro, ou cible d'une transmission déjà validée du même carnet. Même nom
-     * ailleurs : une homonyme, jamais rendue. `null` : la fiche vue à la réception, ou créée par ce carnet, n'existe plus : retirée.
+     * Ce que les autres transmissions du même carnet disent de la personne, quel que soit leur statut (refusée et annulée comprises).
+     * Une charge vidée ne porte plus de carnet : c'est alors la marque du carnet fermé qui compte.
      *
-     * @param  array<string, mixed>  $p
-     * @param  array<int, string>  $candidates  numéro => motif
-     * @param  list<int>  $entreprises
-     * @return ?array<int, stdClass> `parNumero` vrai : seul le numéro la relie · `memePersonne` vrai : même nom, ou même carnet
+     * @return list<array{transmise: stdClass, personne: array<string, mixed>, siren: ?string, cible: ?int, validee: bool, candidats: array{entreprise: array<int, string>, personne: array<int, string>}}>
      */
-    private function reconnaitre(string $espace, int $enr, ?string $carnet, stdClass $transmise, array $p, array $candidates, array $entreprises): ?array
+    private function autresDuCarnet(string $espace, int $id, string $carnet): array
     {
-        $nom = self::nom($p['prenom'] ?? null, $p['nom'] ?? null);
-        $duCarnet = $carnet === null ? [] : DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('statut', 'validee')->where('id', '!=', $enr)
-            ->whereRaw("charge->>'carnet_ref' = ?", [$carnet])->whereNotNull('cible_contact_id')->pluck('cible_contact_id')->map(static fn (mixed $x): int => (int) $x)->all();
+        $autres = [];
+        foreach (DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', '!=', $id)->whereRaw("charge->>'carnet_ref' = ?", [$carnet])
+            ->orderBy('id')->get(['statut', 'charge', 'candidats', 'cible_contact_id']) as $l) {
+            $charge = json_decode((string) $l->charge, true, 512, JSON_THROW_ON_ERROR);
+            if (is_array($charge['personne'] ?? null)) {
+                $autres[] = ['transmise' => self::transmise($charge['personne']), 'personne' => $charge['personne'],
+                    'siren' => ReseauEnrichissementIngest::siren(is_array($charge['entreprise'] ?? null) ? $charge['entreprise'] : []),
+                    'cible' => $l->cible_contact_id === null ? null : (int) $l->cible_contact_id, 'validee' => $l->statut === 'validee',
+                    'candidats' => self::candidats($l->candidats) ?? ['entreprise' => [], 'personne' => []]];
+            }
+        }
+
+        return $autres;
+    }
+
+    /** @param  ?array<string, mixed>  $p */
+    private static function transmise(?array $p): stdClass
+    {
+        return (object) ['id' => 0, 'email' => self::email($p), 'phone' => self::texte($p, 'telephone'), 'person_key' => CleDePersonne::pour(self::email($p)), 'metadata' => null];
+    }
+
+    /**
+     * Les fiches (verrouillées, corbeille comprise) de la personne : candidates de la réception, même nom normalisé dans une entreprise
+     * candidate, même e-mail ou même clé, même numéro, ou cible d'une transmission du même carnet. Même nom ailleurs : une homonyme,
+     * jamais rendue. `null` : la fiche vue à une réception, ou créée par ce carnet, n'existe plus : retirée.
+     *
+     * @param  ?array{transmise: stdClass, personne: array<string, mixed>, candidats: array{entreprise: array<int, string>, personne: array<int, string>}}  $actuelle
+     * @param  list<array{transmise: stdClass, personne: array<string, mixed>, siren: ?string, cible: ?int, validee: bool, candidats: array{entreprise: array<int, string>, personne: array<int, string>}}>  $autres
+     * @param  list<int>  $entreprises  candidates de la transmission à décider
+     * @return ?array<int, stdClass> `parNumero` vrai : seul le numéro la relie · `memePersonne` vrai : même nom, ou même carnet ·
+     *                               `aRecreer` vrai : la décision créerait une seconde fiche à côté d'elle
+     */
+    private function reconnaitre(string $espace, ?array $actuelle, array $autres, array $entreprises): ?array
+    {
+        $cibles = array_values(array_filter(array_column($autres, 'cible')));
+        $validees = array_values(array_filter(array_column(array_filter($autres, static fn (array $a): bool => $a['validee']), 'cible')));
+        $sures = $elle = $cibles;
+        $ids = $noms = $parActuelle = [];
+        foreach ([...($actuelle === null ? [] : [$actuelle]), ...$autres] as $x) {
+            $nom = self::nom($x['personne']['prenom'] ?? null, $x['personne']['nom'] ?? null);
+            $vues = $this->fichesDe($espace, $x['transmise'], $nom, array_values(array_unique([...$entreprises, ...array_keys($x['candidats']['entreprise'])])));
+            $sures = [...$sures, ...array_keys($x['candidats']['personne']), ...$vues['sures']];
+            $ids = [...$ids, ...$vues['parNumero']];
+            $noms[] = $nom;
+            // Le CRM ne supprime jamais une fiche de personne, sauf pour la retirer. Un nom seulement voisin peut être quelqu'un d'autre.
+            $elle = [...$elle, ...array_keys(array_filter($x['candidats']['personne'], static fn (string $motif): bool => $motif !== RapprochementApporteur::NOM_PERSONNE_PROCHE))];
+            if ($actuelle !== null && $parActuelle === []) { // au premier tour seulement : ce que la transmission à décider trouve seule
+                $parActuelle = [$nom => [...array_keys($x['candidats']['personne']), ...$vues['sures'], ...$vues['parNumero']]];
+            }
+        }
+        $ids = array_values(array_unique([...$sures, ...$ids]));
+        $fiches = $ids === [] ? [] : DB::table('contacts')->where('workspace_id', $espace)->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get(['*', 'deleted_at'])->keyBy('id')->all();
+        if (array_diff($elle, array_keys($fiches)) !== []) {
+            return null;
+        }
+        foreach ($fiches as $id => $fiche) {
+            $nom = self::nom($fiche->first_name, $fiche->last_name);
+            $fiche->parNumero = ! in_array($id, $sures, true);
+            $fiche->memePersonne = in_array($id, $cibles, true) || in_array($nom, $noms, true);
+            $fiche->aRecreer = in_array($id, $validees, true) || in_array($id, $parActuelle[$nom] ?? [], true);
+        }
+
+        return $fiches;
+    }
+
+    /**
+     * @param  list<int>  $entreprises
+     * @return array{sures: list<int>, parNumero: list<int>}
+     */
+    private function fichesDe(string $espace, stdClass $transmise, string $nom, array $entreprises): array
+    {
         $parNom = $entreprises === [] ? [] : self::numeros(DB::table('contacts')->where('workspace_id', $espace)->whereIn('company_id', $entreprises)->get(['id', 'first_name', 'last_name', 'deleted_at'])
             ->filter(static fn (stdClass $c): bool => self::nom($c->first_name, $c->last_name) === $nom)->all());
         $formes = $transmise->email === null ? [] : FormesAdresse::variantes($transmise->email);
@@ -203,20 +271,7 @@ final class AppliquerEnrichissement
         $parNumero = $chiffres === [] ? [] : self::numeros(DB::table('contacts')->where('workspace_id', $espace)->whereNotNull('phone')
             ->whereRaw("regexp_replace(phone, '[^0-9]', '', 'g') IN (" . implode(', ', array_fill(0, count($chiffres), '?')) . ')', $chiffres)->get(['id', 'deleted_at'])->all());
 
-        $sures = [...array_keys($candidates), ...$duCarnet, ...$parNom, ...$parAdresse, ...$parCle];
-        $ids = array_values(array_unique([...$sures, ...$parNumero]));
-        $fiches = $ids === [] ? [] : DB::table('contacts')->where('workspace_id', $espace)->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get(['*', 'deleted_at'])->keyBy('id')->all();
-        // Le CRM ne supprime jamais une fiche de personne, sauf pour la retirer. Un nom seulement voisin peut être quelqu'un d'autre.
-        $elle = array_keys(array_filter($candidates, static fn (string $motif): bool => $motif !== RapprochementApporteur::NOM_PERSONNE_PROCHE));
-        if (array_diff([...$duCarnet, ...$elle], array_keys($fiches)) !== []) {
-            return null;
-        }
-        foreach ($fiches as $id => $fiche) {
-            $fiche->parNumero = ! in_array($id, $sures, true);
-            $fiche->memePersonne = in_array($id, $duCarnet, true) || self::nom($fiche->first_name, $fiche->last_name) === $nom;
-        }
-
-        return $fiches;
+        return ['sures' => [...$parNom, ...$parAdresse, ...$parCle], 'parNumero' => $parNumero];
     }
 
     /**
@@ -241,7 +296,7 @@ final class AppliquerEnrichissement
     private static function refuserSiCorbeille(array $connues): void
     {
         foreach ($connues as $c) {
-            if ($c->deleted_at !== null && $c->memePersonne) {
+            if ($c->deleted_at !== null && $c->aRecreer) {
                 throw new EnrichissementRefuse(EnrichissementRefuse::CONFLIT_IDENTIFIANT);
             }
         }
@@ -282,6 +337,25 @@ final class AppliquerEnrichissement
         }
         foreach ($entreprises as $f) {
             if (! empty($f->foreign_id) && $lire('contacts_retires_contient_ancre(?::uuid, ?, ?, ?, ?)', [$f->country_code, $f->foreign_id])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Le registre des retraits, sous le nom et l'organisme que donnaient les autres transmissions du carnet.
+     *
+     * @param  list<array{transmise: stdClass, personne: array<string, mixed>, siren: ?string, cible: ?int, validee: bool, candidats: array{entreprise: array<int, string>, personne: array<int, string>}}>  $autres
+     * @param  array<int, stdClass>  $entreprises
+     */
+    private function autreRetiree(string $espace, array $autres, array $entreprises): bool
+    {
+        foreach ($autres as $a) {
+            $ids = array_keys($a['candidats']['entreprise']);
+            $siennes = $ids === [] ? [] : DB::table('companies')->where('workspace_id', $espace)->whereIn('id', $ids)->get(['id', 'siren', 'country_code', 'foreign_id', 'deleted_at'])->keyBy('id')->all();
+            if (self::texte($a['personne'], 'nom') !== null && $this->retiree($espace, $a['siren'], $entreprises + $siennes, $a['personne'])) {
                 return true;
             }
         }
@@ -401,6 +475,9 @@ final class AppliquerEnrichissement
     private function creerEntreprise(array $env, array $e): int
     {
         $identifiants = ['siren' => ReseauEnrichissementIngest::siren($e), 'siret' => self::texte($e, 'siret')];
+        if ($identifiants['siren'] === null) {
+            throw new EnrichissementRefuse(EnrichissementRefuse::SIREN_REQUIS); // `companies_identity_anchor_check` : jamais d'ancre fabriquée
+        }
         foreach ($identifiants as $colonne => $valeur) {
             $this->libre($env['espace'], $colonne, $valeur);
         }

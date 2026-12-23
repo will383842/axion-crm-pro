@@ -1,0 +1,17 @@
+# V3-13 à V3-16 : enrichissement gratuit, codé en avance et ÉTEINT
+
+Reprend `enrich/pr4-site-sans-site` (cf9f8b76) et `enrich/pr5a-propositions-site-tel` (d0c99e30), et remplace leurs notes, qui disaient les tests non joués.
+
+- V3-13/14 : `crm:entreprises:chercher-site-sans-site` et `PreuveSiren`. Le site est écrit seulement après preuve du SIREN sur l'accueil ou les mentions légales du même domaine.
+- V3-15 : un automatisme peut proposer `website` et `phone`. Un site accepté n'est pas vérifié pour autant.
+- V3-16 : `crm:entreprises:telephone-site-verifie` et `TelephoneSiteVerifie`, sur le modèle de `email-site-verifie`.
+
+Interrupteur unique : `CRM_RECHERCHE_SITE_ACTIVE` (faux). Éteint, seul `--dry-run` est possible. Aucune migration, rien au planificateur, aucun appel payant.
+
+## Corrigé par rapport aux branches d'origine
+
+- Un site vidé à la main (origine `manual` ou `declared`) était réécrit : écarté.
+- Une fiche fermée ou devenue non diffusible pendant la lecture était écrite : écartée.
+- Une colonne `metadata` valant `[]` perdait le marqueur, et la fiche était recherchée à chaque lancement.
+- Un site proposé puis accepté héritait de la confiance de l'ancien site (méthode non devinée, ou marqueur `verifie`) : il prend la méthode `guess-propose`, et l'ancienne preuve est rangée dans `ancien`.
+- Le même numéro écrit autrement (`+33…`) ouvrait une proposition inutile.

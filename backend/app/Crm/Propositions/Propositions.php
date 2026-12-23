@@ -4,6 +4,7 @@ namespace App\Crm\Propositions;
 
 use App\Crm\FichesProtegees;
 use App\Crm\Sites\QuarantaineSite;
+use App\Crm\Sites\SiteFiable;
 use App\Crm\Taxonomy;
 use App\Http\Controllers\Api\Crm\ATraiterController;
 use App\Models\User;
@@ -174,14 +175,18 @@ final class Propositions
     /**
      * Les champs qu'un AUTOMATISME peut proposer (`proposerAutomatisme()`),
      * jamais un tiers : l'e-mail générique relevé sur un site VÉRIFIÉ (SIREN
-     * prouvé) — c'est cette preuve qui manque à un tiers. Une proposition de
-     * ce champ ne vient que d'une origine de `ORIGINES_AUTOMATISMES`.
+     * prouvé) — c'est cette preuve qui manque à un tiers — et, depuis V3-15,
+     * le site web et le téléphone. Une proposition de ces champs ne vient que
+     * d'une origine de `ORIGINES_AUTOMATISMES`. Accepter un site proposé par un
+     * automatisme ne le rend PAS vérifié (`siteAccepteNonVerifie()`).
      *
      * @var array<string, array<string, string>>
      */
     public const CHAMPS_AUTOMATISMES = [
         self::ENTREPRISE => [
             'email_generic' => 'E-mail générique',
+            'website' => 'Site web',
+            'phone' => 'Téléphone',
         ],
     ];
 
@@ -253,8 +258,9 @@ final class Propositions
         if ($valeur === '') {
             return self::IGNOREE;
         }
-        if (mb_strlen($valeur) > self::LONGUEUR_MAX) {
-            throw new InvalidArgumentException("Valeur trop longue pour {$champ} (au plus " . self::LONGUEUR_MAX . ' caractères).');
+        $max = self::LONGUEURS_MAX_CHAMP[$champ] ?? self::LONGUEUR_MAX;
+        if (mb_strlen($valeur) > $max) {
+            throw new InvalidArgumentException("Valeur trop longue pour {$champ} (au plus {$max} caractères).");
         }
         // Une référence trop longue (adresse de page) n'empêche pas la
         // proposition : elle n'est simplement pas gardée.
@@ -280,7 +286,7 @@ final class Propositions
                 throw new InvalidArgumentException("Fiche {$entite} {$entiteId} introuvable dans cet espace.");
             }
             $actuelle = self::texte($fiche->{$champ} ?? null);
-            if ($actuelle !== null && mb_strtolower($actuelle) === mb_strtolower($valeur)) {
+            if ($actuelle !== null && self::memeValeur($champ, $actuelle, $valeur)) {
                 return self::IDENTIQUE;
             }
 
@@ -655,6 +661,8 @@ final class Propositions
                         );
                     }
                     $maj['website_method'] = (string) $p->origine;
+                } elseif ($champ === 'website') {
+                    $maj += self::siteAccepteNonVerifie($fiche, (string) $p->valeur_proposee);
                 }
                 DB::table($table)->where('id', (int) $p->entite_id)->update($maj);
             }
@@ -708,6 +716,33 @@ final class Propositions
         DB::afterCommit(static fn () => ATraiterController::oublier($workspaceId));
     }
 
+    /**
+     * Le site d'un AUTOMATISME, accepté : le propriétaire l'a choisi, mais son
+     * SIREN n'est pas prouvé. Sans ceci, il hériterait de la confiance de
+     * l'ANCIEN site (méthode non devinée, ou marqueur `verifie`) et ses
+     * adresses deviendraient envoyables. Il prend donc une méthode « non
+     * vérifiée » (`crm:entreprises:verifier-sites` le jugera), et la preuve de
+     * l'ancien site est rangée dans `ancien`. Même site (hôte égal) : rien ne
+     * change.
+     *
+     * @return array<string, mixed> colonnes à ajouter à l'écriture
+     */
+    private static function siteAccepteNonVerifie(stdClass $fiche, string $site): array
+    {
+        $domaine = QuarantaineSite::domaineSite($site);
+        if ($domaine !== '' && $domaine === QuarantaineSite::domaineSite(self::texte($fiche->website ?? null))) {
+            return [];
+        }
+        $maj = ['website_method' => SiteFiable::METHODE_PROPOSEE];
+        if (SiteFiable::marqueurVerifie($fiche->metadata ?? null)) {
+            // En SQL : le reste de `metadata` n'est ni relu ni réécrit.
+            $maj['metadata'] = DB::raw("metadata || jsonb_build_object('" . SiteFiable::CLE . "', jsonb_build_object('statut', '"
+                . SiteFiable::STATUT_A_VERIFIER . "', 'url', " . DB::getPdo()->quote($site) . "::text, 'ancien', metadata -> '" . SiteFiable::CLE . "'))");
+        }
+
+        return $maj;
+    }
+
     /** @param  array<string, mixed>  $origines */
     private function protege(string $entite, stdClass $fiche, string $champ, array $origines): bool
     {
@@ -735,6 +770,17 @@ final class Propositions
         $texte = trim((string) $valeur);
 
         return $texte === '' ? null : $texte;
+    }
+
+    /** Même valeur pour un automatisme : casse ignorée, numéro ou site écrit autrement (schéma, `www.`, barre finale). */
+    private static function memeValeur(string $champ, string $a, string $b): bool
+    {
+        if ($champ === 'website') {
+            $forme = static fn (string $s): string => rtrim((string) preg_replace('#^(?:https?://)?(?:www\\.)?#i', '', $s), '/');
+            [$a, $b] = [$forme($a), $forme($b)];
+        }
+
+        return mb_strtolower(self::comparable($champ, $a)) === mb_strtolower(self::comparable($champ, $b));
     }
 
     /**

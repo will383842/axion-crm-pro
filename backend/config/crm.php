@@ -681,10 +681,15 @@ return [
     |  - annuaires_actifs : Pages Jaunes et google-search (scrapes Node du
     |    waterfall, stratégie Pages Jaunes du DomainFinder). Fermé, il coupe
     |    aussi le scrape « website » gratuit en mode normal (enrich()).
+    |  - recherche_site_active (V3-13, V3-16) : écriture par les commandes
+    |    GRATUITES `crm:entreprises:chercher-site-sans-site` et
+    |    `crm:entreprises:telephone-site-verifie`. Fermé, seul leur --dry-run
+    |    est possible. Il n'inscrit rien au planificateur.
     */
     'enrichissement' => [
         'payant_actif' => (bool) env('CRM_ENRICHISSEMENT_PAYANT_ACTIF', false),
         'annuaires_actifs' => (bool) env('CRM_ENRICHISSEMENT_ANNUAIRES_ACTIFS', false),
+        'recherche_site_active' => (bool) env('CRM_RECHERCHE_SITE_ACTIVE', false),
     ],
 
 ];

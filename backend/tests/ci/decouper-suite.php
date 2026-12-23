@@ -6,8 +6,10 @@
  * Usage (depuis backend/) :  php tests/ci/decouper-suite.php <part> <total>
  *
  * - liste les *Test.php de tests/Unit et tests/Feature, tries ;
- * - les repartit par taille de fichier (glouton : le plus gros d'abord, dans la
- *   part la moins chargee) — deterministe, sans dependance au hasard ;
+ * - les repartit par DUREE (glouton : le plus long d'abord, dans la part la moins
+ *   chargee) — deterministe, sans dependance au hasard. Les fichiers lents ont leur
+ *   duree mesuree dans tests/ci/durees.json ; les autres, et tout fichier nouveau,
+ *   sont estimes a la taille : un releve perime desequilibre, il n'oublie rien ;
  * - VERIFIE lui-meme que les parts ne se recoupent pas et couvrent tous les
  *   fichiers (sinon : exit 1, la CI rougit) ;
  * - ecrit phpunit-part.xml : copie de phpunit-ci.xml dont SEUL le bloc
@@ -38,6 +40,35 @@ function decoupageListerFichiers(string $racineBackend): array
     ksort($fichiers, SORT_STRING);
 
     return $fichiers;
+}
+
+/** Estimation d'un fichier sans duree relevee : secondes par octet (CI du 2026-12-23, fichiers rapides). */
+const DECOUPAGE_SECONDES_PAR_OCTET = 0.00008;
+
+/** @return array<string, int|float> chemin => secondes ; vide si le releve manque ou est illisible (tout est alors estime) */
+function decoupageLireDurees(string $racineBackend): array
+{
+    $durees = json_decode((string) @file_get_contents($racineBackend . '/tests/ci/durees.json'), true);
+
+    return is_array($durees) ? array_filter($durees, fn ($d) => (is_int($d) || is_float($d)) && $d > 0) : [];
+}
+
+/**
+ * Le poids de chaque fichier LISTE, en millisecondes. La liste vient du disque, jamais du releve : un fichier absent du
+ * releve est estime, une ligne du releve sans fichier est ignoree.
+ *
+ * @param  array<string, int>  $tailles
+ * @param  array<string, int|float>  $durees
+ * @return array<string, int>
+ */
+function decoupagePoids(array $tailles, array $durees): array
+{
+    $poids = [];
+    foreach ($tailles as $chemin => $octets) {
+        $poids[$chemin] = max(1, (int) round(1000 * ($durees[$chemin] ?? $octets * DECOUPAGE_SECONDES_PAR_OCTET)));
+    }
+
+    return $poids;
 }
 
 /**
@@ -90,7 +121,7 @@ function decoupageContientIncompatible(array $part, array $unite, array $incompa
 }
 
 /**
- * @param  array<string, int>  $fichiers
+ * @param  array<string, int>  $fichiers  chemin => poids (duree en ms, cf. decoupagePoids)
  * @param  list<list<string>>|null  $incompatibles  par defaut : decoupageFichiersIncompatibles()
  * @return array<int, list<string>> numero de part (1..N) => fichiers
  */
@@ -241,7 +272,8 @@ function decoupageMain(array $argv): int
         return 1;
     }
 
-    $parts = decoupageRepartir($fichiers, $total);
+    $poids = decoupagePoids($fichiers, decoupageLireDurees($racine));
+    $parts = decoupageRepartir($poids, $total);
     $erreurs = decoupageVerifier($parts, array_keys($fichiers));
     if ($erreurs !== []) {
         fwrite(STDERR, "Partition INVALIDE :\n  - " . implode("\n  - ", $erreurs) . "\n");
@@ -252,7 +284,7 @@ function decoupageMain(array $argv): int
     $xml = decoupageGenererXml((string) file_get_contents($racine . '/phpunit-ci.xml'), $parts[$part]);
     file_put_contents($racine . '/phpunit-part.xml', $xml);
 
-    fwrite(STDOUT, sprintf("Part %d/%d : %d fichiers sur %d.\n", $part, $total, count($parts[$part]), count($fichiers)));
+    fwrite(STDOUT, sprintf("Part %d/%d : %d fichiers sur %d, environ %d s.\n", $part, $total, count($parts[$part]), count($fichiers), array_sum(array_intersect_key($poids, array_flip($parts[$part]))) / 1000));
 
     return 0;
 }

@@ -1,11 +1,12 @@
 openapi: 3.1.0
 info:
   title: CRM — canal espace apporteur
-  version: 0.1.0
+  version: 1.0.0
   description: |
     Canal machine à machine signé, ÉTEINT par défaut (`CRM_ESPACE_APPORTEUR_MODE=off`). Fiche V4-02.
     Signature : `hex(HMAC-SHA256(secret, "<ts>.<MÉTHODE> <chemin>.<nonce>.<corps brut>"))`.
     Aucun paramètre d'URL ; corps de 64 Kio au plus.
+    Schémas et exemples : `docs/contrats/espace-apporteur-v1.json` (V4-04), vérifiés par un test.
 servers:
   - url: /api/internal/espace-apporteur/v1
 paths:
@@ -32,10 +33,10 @@ paths:
         '409': { description: "Corps vide : nonce déjà reçu." }
         '429': { description: Trop de requêtes (600 par minute et par adresse, canal ouvert seulement). }
         '503': { description: "Corps vide : mémoire anti-rejeu indisponible." }
-  /annuaire/recherche:
+  /entreprises/recherche:
     post:
-      operationId: rechercherAnnuaireEspaceApporteur
-      summary: Recherche filtrée (département demandé puis voisins) ; aucune donnée de personne
+      operationId: rechercherEntreprisesEspaceApporteur
+      summary: Recherche filtrée, triée par proximité ou par nom ; aucune donnée de personne
       parameters:
         - { name: X-Espace-Timestamp, in: header, required: true, schema: { type: integer } }
         - { name: X-Espace-Kid, in: header, required: true, schema: { type: string } }
@@ -45,39 +46,35 @@ paths:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              description: Au moins un filtre parmi naf, departement, code_postal.
-              properties:
-                naf: { type: string, pattern: '^[0-9]{2}\.[0-9]{2}[A-Z]$' }
-                departement: { type: string }
-                code_postal: { type: string, pattern: '^[0-9]{5}$' }
-                page: { type: integer, minimum: 1, maximum: 20 }
+            schema: { $ref: '../../../docs/contrats/espace-apporteur-v1.json#/$defs/recherche_demande' }
       responses:
         '200':
-          description: 25 résultats au plus (une page peut en compter moins, des entreprises en étant écartées).
+          description: Lecture faite.
           content:
             application/json:
-              schema:
-                type: object
-                required: [resultats, page, page_suivante]
-                properties:
-                  resultats:
-                    type: array
-                    items:
-                      type: object
-                      additionalProperties: false
-                      properties: { siren: { type: string }, siret: { type: [string, 'null'] }, nom: { type: string }, ville: { type: [string, 'null'] }, departement: { type: [string, 'null'] }, naf: { type: [string, 'null'] } }
-                  page: { type: integer }
-                  page_suivante: { type: boolean }
-        '400': { description: Aucun filtre, filtre mal formé ou champ inconnu. }
+              schema: { $ref: '../../../docs/contrats/espace-apporteur-v1.json#/$defs/recherche_reponse' }
+        '400':
+          description: "`requete_invalide` ou `filtre_requis`."
+          content:
+            application/json:
+              schema: { $ref: '../../../docs/contrats/espace-apporteur-v1.json#/$defs/erreur' }
         '404': { description: "Corps vide : canal éteint ou signature refusée." }
-        '503': { description: Annuaire ou journal indisponible. }
-  /annuaire/fiche:
+        '409': { description: "Corps vide : nonce déjà reçu." }
+        '429':
+          description: "`debit_depasse` : 5 requêtes par seconde pour tout le canal, rafale de 20."
+          headers: { Retry-After: { schema: { type: integer }, description: Secondes à attendre. } }
+          content:
+            application/json:
+              schema: { $ref: '../../../docs/contrats/espace-apporteur-v1.json#/$defs/erreur' }
+        '503':
+          description: "`indisponible` : base occupée ou opposition invérifiable."
+          content:
+            application/json:
+              schema: { $ref: '../../../docs/contrats/espace-apporteur-v1.json#/$defs/erreur' }
+  /entreprises/fiche:
     post:
-      operationId: lireFicheAnnuaireEspaceApporteur
-      summary: Fiche d'une entreprise (SIREN ou SIRET dans le corps, jamais dans l'URL)
+      operationId: lireEntrepriseEspaceApporteur
+      summary: Une entreprise par son SIRET (dans le corps, jamais dans l'URL)
       parameters:
         - { name: X-Espace-Timestamp, in: header, required: true, schema: { type: integer } }
         - { name: X-Espace-Kid, in: header, required: true, schema: { type: string } }
@@ -87,27 +84,28 @@ paths:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              minProperties: 1
-              maxProperties: 1
-              properties:
-                siren: { type: string, pattern: '^[0-9]{9}$' }
-                siret: { type: string, pattern: '^[0-9]{14}$' }
+            schema: { $ref: '../../../docs/contrats/espace-apporteur-v1.json#/$defs/fiche_demande' }
       responses:
         '200':
-          description: Fiche trouvée.
+          description: Lecture faite.
           content:
             application/json:
-              schema:
-                type: object
-                required: [fiche]
-                properties:
-                  fiche:
-                    type: object
-                    additionalProperties: false
-                    properties: { siren: { type: string }, siret: { type: [string, 'null'] }, nom: { type: string }, ville: { type: [string, 'null'] }, departement: { type: [string, 'null'] }, naf: { type: [string, 'null'] }, code_postal: { type: [string, 'null'] }, effectif: { type: [string, 'null'] }, forme_juridique: { type: string } }
-        '400': { description: Corps mal formé. }
-        '404': { description: "`introuvable` (inconnue ou écartée), ou corps vide si le canal refuse." }
-        '503': { description: Annuaire ou journal indisponible. }
+              schema: { $ref: '../../../docs/contrats/espace-apporteur-v1.json#/$defs/fiche_reponse' }
+        '400':
+          description: "`requete_invalide` ou `filtre_requis`."
+          content:
+            application/json:
+              schema: { $ref: '../../../docs/contrats/espace-apporteur-v1.json#/$defs/erreur' }
+        '404': { description: "Corps vide : introuvable ou écartée (même réponse pour toutes les causes), canal éteint ou signature refusée." }
+        '409': { description: "Corps vide : nonce déjà reçu." }
+        '429':
+          description: "`debit_depasse` : 5 requêtes par seconde pour tout le canal, rafale de 20."
+          headers: { Retry-After: { schema: { type: integer }, description: Secondes à attendre. } }
+          content:
+            application/json:
+              schema: { $ref: '../../../docs/contrats/espace-apporteur-v1.json#/$defs/erreur' }
+        '503':
+          description: "`indisponible` : base occupée ou opposition invérifiable."
+          content:
+            application/json:
+              schema: { $ref: '../../../docs/contrats/espace-apporteur-v1.json#/$defs/erreur' }

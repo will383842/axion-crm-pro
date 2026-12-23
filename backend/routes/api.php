@@ -871,8 +871,10 @@ Route::prefix('internal')->group(function () {
     Route::middleware(['throttle:espace-apporteur', VerificateurCanalEspace::class])->prefix('espace-apporteur/v1')->group(function () {
         Route::post('/ping', [EspaceApporteurController::class, 'ping'])->name('internal.espace-apporteur.ping');
         // V4-03 — annuaire (lecture), en POST : aucun critère ni SIRET dans l'URL.
-        Route::post('/annuaire/recherche', [EspaceAnnuaireController::class, 'recherche'])->name('internal.espace-apporteur.annuaire.recherche');
-        Route::post('/annuaire/fiche', [EspaceAnnuaireController::class, 'fiche'])->name('internal.espace-apporteur.annuaire.fiche');
+        Route::post('/entreprises/recherche', [EspaceAnnuaireController::class, 'recherche'])->middleware('delai-sql:3')
+            ->name('internal.espace-apporteur.entreprises.recherche');
+        Route::post('/entreprises/fiche', [EspaceAnnuaireController::class, 'fiche'])->middleware('delai-sql:3')
+            ->name('internal.espace-apporteur.entreprises.fiche');
         // Attrape-tout : sans lui, le routeur répondrait autrement (405, message) que le canal.
         Route::any('/{reste?}', [EspaceApporteurController::class, 'absente'])->where('reste', '.*')
             ->name('internal.espace-apporteur.absente');

@@ -3,101 +3,108 @@
 namespace App\Http\Controllers\Internal;
 
 use App\Crm\EspaceApporteur\Annuaire;
-use App\Support\EspaceApporteur\VoisinsDepartements;
+use App\Crm\EspaceApporteur\DemandeRecherche;
+use App\Crm\EspaceApporteur\RequeteAnnuaireRefusee;
+use App\Support\EspaceApporteur\DebitEspace;
 use App\Support\WorkspaceContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use RuntimeException;
 use Throwable;
 
 /**
- * V4-03 — annuaire de l'espace apporteur : `POST annuaire/recherche` et `POST annuaire/fiche`, derrière le canal signé
- * (`VerificateurCanalEspace` : mode off = 404). Le SIRET voyage dans le CORPS, jamais dans l'URL. Tout champ inconnu est
- * refusé (400). Chaque appel authentifié est écrit dans `espace_apporteur_journal`, sans rien qui désigne un apporteur ;
- * journal impossible = 503, rien n'est rendu.
+ * V4-03 — annuaire de l'espace apporteur : `POST entreprises/recherche` et `POST entreprises/fiche`, derrière le canal
+ * signé (`VerificateurCanalEspace` : mode off = 404). Le SIRET voyage dans le CORPS, jamais dans l'URL.
+ *
+ * Chaque appel authentifié est écrit dans `espace_apporteur_journal` (V4-01), sans apporteur, SIRET ni filtre en clair ;
+ * journal impossible = 503, rien n'est rendu. `X-Request-Id` porte l'identifiant tiré au sort pour l'appel.
  */
 final class EspaceAnnuaireController
 {
     public function __construct(private readonly Annuaire $annuaire) {}
 
-    public function recherche(Request $request): JsonResponse
+    public function recherche(Request $request): JsonResponse|Response
     {
         return $this->servir('recherche', function (string $ws) use ($request): array {
-            $corps = self::corps($request, ['naf', 'departement', 'code_postal', 'page']) ?? [];
-            $page = $corps['page'] ?? 1;
-            unset($corps['page']);
-            $formes = [
-                'naf' => static fn (string $v): bool => preg_match('/^[0-9]{2}\.[0-9]{2}[A-Z]$/D', $v) === 1,
-                'departement' => VoisinsDepartements::connu(...),
-                'code_postal' => static fn (string $v): bool => preg_match('/^[0-9]{5}$/D', $v) === 1,
-            ];
-            $filtres = [];
-            foreach ($corps as $cle => $valeur) {
-                if (is_string($valeur) && $formes[$cle]($valeur)) {
-                    $filtres[$cle] = $valeur;
-                }
-            }
-            if ($filtres === [] || count($filtres) !== count($corps) || ! is_int($page) || $page < 1 || $page > Annuaire::PAGE_MAX) {
-                return [400, ['error' => 'requete_invalide'], []];
-            }
-            $reponse = $this->annuaire->rechercher($ws, $filtres, $page);
+            $demande = DemandeRecherche::lire($request->getContent());
+            $reponse = $this->annuaire->rechercher($ws, $demande);
 
-            return [200, $reponse, $filtres + ['page' => $page, 'nb_resultats' => count($reponse['resultats'])]];
+            return [$reponse, ['page' => $demande->page, 'nb_resultats' => count($reponse['entreprises']), 'empreinte_filtres' => $demande->empreinte()]];
         });
     }
 
-    public function fiche(Request $request): JsonResponse
+    public function fiche(Request $request): JsonResponse|Response
     {
         return $this->servir('fiche', function (string $ws) use ($request): array {
-            $corps = self::corps($request, ['siren', 'siret']) ?? [];
-            $cle = array_key_first($corps);
-            $valeur = $cle === null ? null : $corps[$cle];
-            if (count($corps) !== 1 || ! is_string($valeur) || preg_match($cle === 'siret' ? '/^[0-9]{14}$/D' : '/^[0-9]{9}$/D', $valeur) !== 1) {
-                return [400, ['error' => 'requete_invalide'], []];
-            }
-            // Une fiche du CRM est une entreprise (un SIREN) : un SIRET désigne la fiche de son SIREN.
-            $trouvee = $this->annuaire->fiche($ws, substr($valeur, 0, 9));
+            $fiche = $this->annuaire->fiche($ws, DemandeRecherche::lireSiret($request->getContent()));
 
-            return $trouvee === null
-                ? [404, ['error' => 'introuvable'], ['nb_resultats' => 0]]
-                : [200, ['fiche' => $trouvee['fiche']], ['nb_resultats' => 1, 'company_id' => $trouvee['id']]];
+            return [$fiche, ['nb_resultats' => $fiche === null ? 0 : 1]];
         });
     }
 
-    /**
-     * @param  list<string>  $admises
-     * @return array<string, mixed>|null null : pas un objet JSON, ou un champ inconnu
-     */
-    private static function corps(Request $request, array $admises): ?array
+    /** @param  callable(string): array{array<string, mixed>|null, array<string, mixed>}  $lire  réponse null = 404 vide */
+    private function servir(string $geste, callable $lire): JsonResponse|Response
     {
-        $objet = json_decode($request->getContent());
-        $champs = $objet instanceof \stdClass ? (array) $objet : null;
+        $debut = hrtime(true);
+        $id = (string) Str::uuid();
+        $ws = null;
+        $trace = [];
+        try {
+            $ws = self::espace();
+            $attente = DebitEspace::attente();
+            if ($attente > 0) {
+                $reponse = self::erreur('debit_depasse', 429)->withHeaders(['Retry-After' => (string) $attente]);
+            } else {
+                [$corps, $trace] = WorkspaceContext::run($ws, static fn (): array => DB::transaction(static fn (): array => $lire($ws)));
+                $reponse = $corps === null ? new Response('', 404) : new JsonResponse($corps);
+            }
+        } catch (RequeteAnnuaireRefusee $e) {
+            $reponse = self::erreur($e->erreur, 400);
+        } catch (Throwable $e) {
+            $reponse = self::panne($e);
+        }
 
-        return $champs === null || array_diff(array_keys($champs), $admises) !== [] ? null : $champs;
+        try {
+            $ligne = ['geste' => $geste, 'requete_id' => $id, 'statut' => $reponse->getStatusCode(), 'duree_ms' => intdiv(hrtime(true) - $debut, 1_000_000)] + $trace;
+            self::journaliser($ws, $ligne);
+        } catch (Throwable $e) {
+            $reponse = self::panne($e);
+        }
+        $reponse->headers->set('X-Request-Id', $id);
+
+        return $reponse;
     }
 
-    /** @param  callable(string): array{int, array<string, mixed>, array<string, mixed>}  $geste */
-    private function servir(string $nom, callable $geste): JsonResponse
+    private static function espace(): string
     {
-        try {
-            $slug = (string) config('crm.ingest.business_workspace', 'axion-ia');
-            $ws = DB::table('workspaces')->whereNull('deleted_at')->where('slug', $slug)->value('id');
-            if ($ws === null) {
-                return response()->json(['error' => 'indisponible'], 503);
-            }
+        $ws = DB::table('workspaces')->whereNull('deleted_at')->where('slug', (string) config('crm.ingest.business_workspace', 'axion-ia'))->value('id');
 
-            return WorkspaceContext::run((string) $ws, static fn (): JsonResponse => DB::transaction(static function () use ($ws, $nom, $geste): JsonResponse {
-                [$statut, $reponse, $trace] = $geste((string) $ws);
-                DB::table('espace_apporteur_journal')->insert(['workspace_id' => $ws, 'geste' => $nom, 'statut' => $statut] + $trace);
+        return is_string($ws) ? $ws : throw new RuntimeException('Espace de travail introuvable.');
+    }
 
-                return response()->json($reponse, $statut);
-            }));
-        } catch (Throwable $e) {
-            // Jamais le message : une erreur SQL y recopie les valeurs liées (dont le SIREN demandé).
-            Log::error('annuaire espace apporteur : ' . $e::class . ' (code ' . $e->getCode() . ')');
-
-            return response()->json(['error' => 'indisponible'], 503);
+    /** @param  array<string, mixed>  $ligne */
+    private static function journaliser(?string $ws, array $ligne): void
+    {
+        if ($ws === null) {
+            throw new RuntimeException('Journal de l’annuaire : aucun espace.');
         }
+        WorkspaceContext::run($ws, static fn (): bool => DB::transaction(static fn (): bool => DB::table('espace_apporteur_journal')->insert(['workspace_id' => $ws] + $ligne)));
+    }
+
+    /** 503. Jamais le message de l'exception au journal : une erreur SQL y recopie les valeurs liées (dont le SIRET). */
+    private static function panne(Throwable $e): JsonResponse
+    {
+        Log::error('annuaire espace apporteur : ' . $e::class . ' (code ' . $e->getCode() . ')');
+
+        return self::erreur('indisponible', 503);
+    }
+
+    private static function erreur(string $code, int $statut): JsonResponse
+    {
+        return new JsonResponse(['erreur' => $code], $statut);
     }
 }

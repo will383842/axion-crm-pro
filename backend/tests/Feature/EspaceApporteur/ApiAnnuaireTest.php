@@ -5,10 +5,13 @@
  */
 
 use App\Crm\Collecte\OppositionParCanal;
+use App\Crm\EspaceApporteur\Annuaire;
+use App\Crm\Ingest\RapprochementApporteur;
 use App\Crm\Telephone\NormaliseurTelephone;
 use App\Support\EspaceApporteur\VoisinsDepartements;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
@@ -18,8 +21,10 @@ use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
 
-const V403_RECHERCHE = '/api/internal/espace-apporteur/v1/annuaire/recherche';
-const V403_FICHE = '/api/internal/espace-apporteur/v1/annuaire/fiche';
+const V403_RECHERCHE = '/api/internal/espace-apporteur/v1/entreprises/recherche';
+const V403_FICHE = '/api/internal/espace-apporteur/v1/entreprises/fiche';
+
+afterEach(fn () => Carbon::setTestNow());
 
 beforeEach(function () {
     $this->ws = v403Espace();
@@ -27,6 +32,7 @@ beforeEach(function () {
         'crm.espace_apporteur.mode' => 'actif',
         'crm.espace_apporteur.entrant_secrets' => 'k1:' . hash('sha256', 'v403'),
         'crm.ingest.business_workspace' => 'v403-' . substr($this->ws, 0, 8),
+        'crm.ingest.replay_store' => 'array',
         'crm.provenance_tiers.cle_empreinte_telephone' => hash('sha256', 'v403-telephone'),
     ]);
 });
@@ -39,6 +45,17 @@ function v403Espace(): string
     return $ws;
 }
 
+/** Complète 13 chiffres par la clé de Luhn. */
+function v403Siret(string $treize): string
+{
+    foreach (range(0, 9) as $cle) {
+        if (RapprochementApporteur::chiffresLuhn($treize . $cle, 14) !== null) {
+            return $treize . $cle;
+        }
+    }
+    throw new LogicException('clé de Luhn introuvable');
+}
+
 /** @param array<string, mixed> $valeurs */
 function v403Fiche(array $valeurs = []): int
 {
@@ -46,8 +63,9 @@ function v403Fiche(array $valeurs = []): int
     $siren = (string) ++$n;
 
     return (int) DB::table('companies')->insertGetId($valeurs + [
-        'workspace_id' => test()->ws, 'siren' => $siren, 'siret' => $siren . '00011', 'denomination' => 'FICTIVE ' . $siren,
+        'workspace_id' => test()->ws, 'siren' => $siren, 'siret' => v403Siret($siren . '0001'), 'denomination' => 'FICTIVE ' . $siren,
         'naf' => '62.01Z', 'legal_form' => '5710', 'department_code' => '38', 'postcode' => '38000', 'city' => 'Ville Fictive',
+        'insee' => '38185', 'sector_main' => 'numerique_telecoms', 'effectif_range' => '11',
     ]);
 }
 
@@ -68,18 +86,25 @@ function v403Appeler(string $route, array|string $corps, ?string $nonce = null, 
 /** @return list<string> */
 function v403Sirens(TestResponse $r): array
 {
-    return array_column($r->assertOk()->json('resultats'), 'siren');
+    return array_column($r->assertOk()->json('entreprises'), 'siren');
 }
 
-function v403Siren(int $id): string
+/** @param array<string, mixed> $filtres
+ * @param array<string, mixed> $reste */
+function v403Chercher(array $filtres, array $reste = []): TestResponse
 {
-    return (string) DB::table('companies')->where('id', $id)->value('siren');
+    return v403Appeler(V403_RECHERCHE, ['filtres' => $filtres] + $reste);
+}
+
+function v403Valeur(int $id, string $colonne = 'siren'): string
+{
+    return trim((string) DB::table('companies')->where('id', $id)->value($colonne));
 }
 
 test('V4-03 — signature fausse, rejeu et mode off : le canal protège les deux routes', function (string $route) {
-    v403Appeler($route, ['naf' => '62.01Z'], secret: 'faux')->assertStatus(404)->assertContent('');
+    $corps = $route === V403_FICHE ? ['siret' => v403Valeur(v403Fiche(), 'siret')] : ['filtres' => ['naf' => ['62.01Z']]];
+    v403Appeler($route, $corps, secret: 'faux')->assertStatus(404)->assertContent('');
     $nonce = (string) Str::uuid();
-    $corps = $route === V403_FICHE ? ['siren' => v403Siren(v403Fiche())] : ['naf' => '62.01Z'];
     v403Appeler($route, $corps, $nonce)->assertOk();
     v403Appeler($route, $corps, $nonce)->assertStatus(409);
     config(['crm.espace_apporteur.mode' => 'off']);
@@ -87,36 +112,89 @@ test('V4-03 — signature fausse, rejeu et mode off : le canal protège les deux
     expect(DB::table('espace_apporteur_journal')->count())->toBe(1);
 })->with([V403_RECHERCHE, V403_FICHE]);
 
-test('V4-03 — sans filtre, filtre mal formé ou champ inconnu : 400, journalisé, rien n’est renvoyé', function (string $route, array|string $corps) {
+test('V4-03 — les anciennes routes /annuaire n’existent plus', function () {
+    v403Appeler('/api/internal/espace-apporteur/v1/annuaire/recherche', ['naf' => '62.01Z'])->assertStatus(404)->assertContent('');
+});
+
+test('V4-03 — demande refusée : 400 avec son code, journalisée sans les filtres', function (string $route, array|string $corps, string $erreur) {
     v403Fiche();
-    $r = v403Appeler($route, $corps)->assertStatus(400);
-    expect($r->json())->toBe(['error' => 'requete_invalide']);
+    v403Appeler($route, $corps)->assertStatus(400)->assertExactJson(['erreur' => $erreur]);
     $j = DB::table('espace_apporteur_journal')->sole();
-    expect([(int) $j->statut, $j->naf, $j->departement, $j->code_postal])->toBe([400, null, null, null]);
+    expect([(int) $j->statut, $j->empreinte_filtres, $j->nb_resultats])->toBe([400, null, null]);
 })->with([
-    'aucun filtre' => [V403_RECHERCHE, []],
-    'page seule' => [V403_RECHERCHE, ['page' => 2]],
-    'identifiant d’apporteur' => [V403_RECHERCHE, ['naf' => '62.01Z', 'apporteur' => 'x']],
-    'naf' => [V403_RECHERCHE, ['naf' => '62']],
-    'département' => [V403_RECHERCHE, ['departement' => '99']],
-    'code postal' => [V403_RECHERCHE, ['code_postal' => '38']],
-    'page 0' => [V403_RECHERCHE, ['naf' => '62.01Z', 'page' => 0]],
-    'page 21' => [V403_RECHERCHE, ['naf' => '62.01Z', 'page' => 21]],
-    'page en texte' => [V403_RECHERCHE, ['naf' => '62.01Z', 'page' => '2']],
-    'pas du JSON' => [V403_RECHERCHE, 'naf=62.01Z'],
-    'fiche vide' => [V403_FICHE, []],
-    'fiche siret court' => [V403_FICHE, ['siret' => '123']],
-    'fiche deux clés' => [V403_FICHE, ['siren' => '100000001', 'siret' => '10000000100011']],
+    'rien' => [V403_RECHERCHE, [], 'filtre_requis'],
+    'filtres vides' => [V403_RECHERCHE, ['filtres' => ['naf' => [], 'texte' => ' ']], 'filtre_requis'],
+    'tranche et site seuls' => [V403_RECHERCHE, ['filtres' => ['tranches_effectif' => ['11'], 'avec_site_web' => true]], 'filtre_requis'],
+    'champ inconnu' => [V403_RECHERCHE, ['filtres' => ['naf' => ['62.01Z']], 'ref_apporteur' => 'x'], 'requete_invalide'],
+    'filtre inconnu' => [V403_RECHERCHE, ['filtres' => ['naf' => ['62.01Z'], 'code_postal' => '38000']], 'requete_invalide'],
+    'naf mal formé' => [V403_RECHERCHE, ['filtres' => ['naf' => ['62']]], 'requete_invalide'],
+    'naf hors liste' => [V403_RECHERCHE, ['filtres' => ['naf' => '62.01Z']], 'requete_invalide'],
+    'liste à clés' => [V403_RECHERCHE, '{"filtres":{"naf":{"a":"62.01Z"}}}', 'requete_invalide'],
+    'trop de NAF' => [V403_RECHERCHE, ['filtres' => ['naf' => array_fill(0, 21, '62.01Z')]], 'requete_invalide'],
+    'trop de communes' => [V403_RECHERCHE, ['filtres' => ['communes_insee' => array_fill(0, 51, '38185')]], 'requete_invalide'],
+    'département inconnu' => [V403_RECHERCHE, ['filtres' => ['departements' => ['99']]], 'requete_invalide'],
+    'commune mal formée' => [V403_RECHERCHE, ['filtres' => ['communes_insee' => ['3818']]], 'requete_invalide'],
+    'secteur inconnu' => [V403_RECHERCHE, ['filtres' => ['secteurs' => ['inconnu']]], 'requete_invalide'],
+    'tranche inconnue' => [V403_RECHERCHE, ['filtres' => ['naf' => ['62.01Z'], 'tranches_effectif' => ['99']]], 'requete_invalide'],
+    'site en texte' => [V403_RECHERCHE, ['filtres' => ['naf' => ['62.01Z'], 'avec_site_web' => 'oui']], 'requete_invalide'],
+    'texte court' => [V403_RECHERCHE, ['filtres' => ['texte' => 'ab']], 'requete_invalide'],
+    'texte fait de mots vides' => [V403_RECHERCHE, ['filtres' => ['texte' => 'de la le a']], 'requete_invalide'],
+    'texte long' => [V403_RECHERCHE, ['filtres' => ['texte' => str_repeat('a', 81)]], 'requete_invalide'],
+    'référence inconnue' => [V403_RECHERCHE, ['filtres' => ['naf' => ['62.01Z']], 'departement_reference' => '99'], 'requete_invalide'],
+    'tri inconnu' => [V403_RECHERCHE, ['filtres' => ['naf' => ['62.01Z']], 'tri' => 'id'], 'requete_invalide'],
+    'page 0' => [V403_RECHERCHE, ['filtres' => ['naf' => ['62.01Z']], 'page' => 0], 'requete_invalide'],
+    'page 26' => [V403_RECHERCHE, ['filtres' => ['naf' => ['62.01Z']], 'page' => 26], 'requete_invalide'],
+    'page en texte' => [V403_RECHERCHE, ['filtres' => ['naf' => ['62.01Z']], 'page' => '2'], 'requete_invalide'],
+    'pas du JSON' => [V403_RECHERCHE, 'naf=62.01Z', 'requete_invalide'],
+    'fiche vide' => [V403_FICHE, [], 'requete_invalide'],
+    'fiche par SIREN' => [V403_FICHE, ['siren' => '100000001'], 'requete_invalide'],
+    'SIRET à clé fausse' => [V403_FICHE, ['siret' => '10000000100011'], 'requete_invalide'],
+    'SIRET et autre champ' => [V403_FICHE, ['siret' => '10000000000008', 'page' => 1], 'requete_invalide'],
 ]);
 
-test('V4-03 — tri : le département demandé puis ses voisins ; les autres sont absents', function () {
-    $voisin = v403Siren(v403Fiche(['department_code' => '01', 'postcode' => '01000']));
-    v403Fiche(['department_code' => '75', 'postcode' => '75001']);
-    v403Fiche(['naf' => '56.10A']);
-    $ici = v403Siren(v403Fiche());
+test('V4-03 — chaque filtre retient sa fiche et écarte l’autre', function (array $filtres, array $valeurs) {
+    $bonne = v403Valeur(v403Fiche($valeurs));
+    v403Fiche(['naf' => '01.11Z', 'sector_main' => 'agriculture', 'department_code' => '29', 'insee' => '29019', 'effectif_range' => '53', 'denomination' => 'AUTRE 100 AF']);
 
-    expect(v403Sirens(v403Appeler(V403_RECHERCHE, ['naf' => '62.01Z', 'departement' => '38'])))->toBe([$ici, $voisin]);
-    expect(v403Sirens(v403Appeler(V403_RECHERCHE, ['code_postal' => '01000'])))->toBe([$voisin]);
+    expect(v403Sirens(v403Chercher($filtres)))->toBe([$bonne]);
+})->with([
+    'naf avec point' => [['naf' => ['62.01Z']], []],
+    'naf sans point' => [['naf' => ['6201Z']], []],
+    'secteur' => [['secteurs' => ['numerique_telecoms']], []],
+    'département' => [['departements' => ['38', '2A']], []],
+    'commune' => [['communes_insee' => ['38185']], []],
+    'commune classée' => [['communes_insee' => ['38421']], ['commune_code' => '38421']],
+    'Paris entier' => [['communes_insee' => ['75056']], ['insee' => '75111', 'department_code' => '75']],
+    'texte, accents et article' => [['texte' => 'la crème'], ['denomination' => 'BOULANGERIE CREME FICTIVE']],
+    'joker neutralisé' => [['texte' => '100%_f'], ['denomination' => 'CENT 100%_FICTIF']],
+    'tranche' => [['departements' => ['38', '29'], 'tranches_effectif' => ['11', '12']], []],
+    'avec site' => [['departements' => ['38', '29'], 'avec_site_web' => true], ['website' => 'https://www.societe.example']],
+    'filtres cumulés' => [['naf' => ['62.01Z', '01.11Z'], 'departements' => ['38']], []],
+]);
+
+test('V4-03 — avec_site_web : un site deviné et jamais vérifié ne compte pas et ne sort pas', function () {
+    $sans = v403Valeur(v403Fiche());
+    $devine = v403Valeur(v403Fiche(['website' => 'https://devine.example', 'website_method' => 'guess']));
+    $verifie = v403Valeur(v403Fiche(['website' => 'https://verifie.example', 'website_method' => 'guess', 'metadata' => '{"site_entreprise":{"statut":"verifie"}}']));
+
+    expect(v403Sirens(v403Chercher(['naf' => ['62.01Z'], 'avec_site_web' => true])))->toBe([$verifie])
+        ->and(v403Sirens(v403Chercher(['naf' => ['62.01Z'], 'avec_site_web' => false])))->toBe([$sans, $devine])
+        ->and(array_column(v403Chercher(['naf' => ['62.01Z']])->json('entreprises'), 'site_web'))->toBe([null, null, 'https://verifie.example']);
+});
+
+test('V4-03 — tri : référence, puis limitrophes, puis le reste ; ou par nom', function () {
+    $fiche = fn (string $nom, ?string $d): string => v403Valeur(v403Fiche(['denomination' => $nom, 'department_code' => $d]));
+    $inconnu = $fiche('A SANS DEPARTEMENT', null);
+    $loin = $fiche('B LOIN', '29');
+    $voisin = $fiche('C VOISIN', '01');
+    $ici = $fiche('D ICI', '38');
+    $naf = ['naf' => ['62.01Z']];
+
+    expect(v403Sirens(v403Chercher($naf, ['departement_reference' => '38', 'tri' => 'proximite'])))->toBe([$ici, $voisin, $inconnu, $loin])
+        ->and(v403Sirens(v403Chercher($naf, ['departement_reference' => '38'])))->toBe([$ici, $voisin, $inconnu, $loin])
+        ->and(v403Sirens(v403Chercher($naf, ['departement_reference' => '38', 'tri' => 'nom'])))->toBe([$inconnu, $loin, $voisin, $ici])
+        ->and(v403Sirens(v403Chercher($naf)))->toBe([$inconnu, $loin, $voisin, $ici])
+        ->and(v403Sirens(v403Chercher($naf + ['departements' => ['29', '01']], ['departement_reference' => '38'])))->toBe([$voisin, $loin]);
 });
 
 test('V4-03 — la table des voisins est symétrique et couvre les 101 départements', function () {
@@ -128,13 +206,14 @@ test('V4-03 — la table des voisins est symétrique et couvre les 101 départem
     }
 });
 
-test('V4-03 — écartées de la recherche ET de la fiche', function (array $valeurs, ?Closure $opposer) {
+test('V4-03 — écartées de la recherche ET de la fiche, même réponse vide pour toutes les causes', function (array $valeurs, ?Closure $opposer) {
     $id = v403Fiche($valeurs);
-    $siren = v403Siren($id);
-    $opposer?->call($this, $siren);
+    $opposer?->call($this, v403Valeur($id));
 
-    expect(v403Sirens(v403Appeler(V403_RECHERCHE, ['naf' => '62.01Z'])))->toBe([]);
-    v403Appeler(V403_FICHE, ['siren' => $siren])->assertStatus(404)->assertExactJson(['error' => 'introuvable']);
+    expect(v403Sirens(v403Chercher(['naf' => ['62.01Z']])))->toBe([]);
+    $r = v403Appeler(V403_FICHE, ['siret' => v403Valeur($id, 'siret')])->assertStatus(404)->assertContent('');
+    $absente = v403Appeler(V403_FICHE, ['siret' => v403Siret('9999999990001')])->assertStatus(404)->assertContent('');
+    expect(array_keys($r->headers->all()))->toBe(array_keys($absente->headers->all()));
 })->with([
     'entreprise individuelle' => [['legal_form' => '1000'], null],
     'forme juridique inconnue' => [['legal_form' => null], null],
@@ -152,54 +231,158 @@ test('V4-03 — écartées de la recherche ET de la fiche', function (array $val
     'téléphone opposé' => [['phone' => '01 99 00 00 01'], fn () => DB::table('opt_out')->insert(['phone_hash' => NormaliseurTelephone::empreinte('0199000001'), 'scope' => 'business', 'source' => 'test'])],
 ]);
 
-test('V4-03 — sans la clé des empreintes de téléphone, les oppositions sont invérifiables : 503, rien n’est rendu', function () {
+test('V4-03 — sans la clé des empreintes de téléphone, les oppositions sont invérifiables : 503, rien n’est rendu, l’appel est journalisé', function () {
     v403Fiche(['phone' => '0199000003']);
     config(['crm.provenance_tiers.cle_empreinte_telephone' => null]);
 
-    v403Appeler(V403_RECHERCHE, ['naf' => '62.01Z'])->assertStatus(503)->assertExactJson(['error' => 'indisponible']);
+    v403Chercher(['naf' => ['62.01Z']])->assertStatus(503)->assertExactJson(['erreur' => 'indisponible']);
+    expect((int) DB::table('espace_apporteur_journal')->sole()->statut)->toBe(503);
 });
 
-test('V4-03 — liste blanche : une colonne ajoutée au modèle ne fuit pas, aucune donnée de personne', function () {
+test('V4-03 — journal impossible : 503, rien n’est rendu', function () {
+    v403Fiche();
+    DB::statement('ALTER TABLE espace_apporteur_journal RENAME COLUMN duree_ms TO duree_partie');
+
+    v403Chercher(['naf' => ['62.01Z']])->assertStatus(503)->assertExactJson(['erreur' => 'indisponible']);
+});
+
+test('V4-03 — une page n’est jamais trouée par les fiches opposées', function () {
+    $sirens = array_map(fn (): string => v403Valeur(v403Fiche()), range(1, 45));
+    foreach (array_slice($sirens, 0, 20) as $siren) {
+        DB::table('entreprises_ne_pas_demarcher')->insert(['workspace_id' => $this->ws, 'siren' => $siren, 'empreinte' => hash('sha256', $siren)]);
+    }
+    $un = v403Chercher(['naf' => ['62.01Z']]);
+    $deux = v403Chercher(['naf' => ['62.01Z']], ['page' => 2]);
+    $trois = v403Chercher(['naf' => ['62.01Z']], ['page' => 3]);
+
+    expect([...v403Sirens($un), ...v403Sirens($deux)])->toBe(array_slice($sirens, 20))
+        ->and(v403Sirens($un))->toHaveCount(20)
+        ->and(v403Sirens($trois))->toBe([])
+        ->and([$un->json('version'), $un->json('page'), $un->json('par_page'), $un->json('total_borne'), $un->json('avertissement')])->toBe(['v1', 1, 20, 25, null]);
+});
+
+test('V4-03 — au-delà de 500 : les 500 premiers et « trop_large »', function (int $nombre, ?string $avertissement) {
+    DB::statement("INSERT INTO companies (workspace_id, siren, denomination, naf, legal_form)
+        SELECT ?, (400000000 + g)::text, 'FICTIVE ' || lpad(g::text, 4, '0'), '62.01Z', '5710' FROM generate_series(1, ?) g", [$this->ws, $nombre]);
+    $r = v403Chercher(['naf' => ['62.01Z']], ['page' => 25]);
+
+    expect([$r->json('total_borne'), $r->json('avertissement')])->toBe([500, $avertissement])
+        ->and(array_column($r->json('entreprises'), 'denomination')[19])->toBe('FICTIVE 0500');
+})->with([[500, null], [501, 'trop_large'], [1200, 'trop_large']]);
+
+test('V4-03 — beaucoup d’opposées en tête : le résultat incomplet est annoncé « trop_large »', function () {
+    DB::statement("INSERT INTO companies (workspace_id, siren, denomination, naf, legal_form)
+        SELECT ?, (500000000 + g)::text, 'FICTIVE ' || lpad(g::text, 4, '0'), '62.01Z', '5710' FROM generate_series(1, 1100) g", [$this->ws]);
+    DB::statement("INSERT INTO entreprises_ne_pas_demarcher (workspace_id, siren, empreinte)
+        SELECT ?, (500000000 + g)::text, encode(sha256(g::text::bytea), 'hex') FROM generate_series(1, 600) g", [$this->ws]);
+    $r = v403Chercher(['naf' => ['62.01Z']]);
+
+    expect([$r->json('total_borne'), $r->json('avertissement'), $r->json('entreprises.0.denomination')])->toBe([400, 'trop_large', 'FICTIVE 0601']);
+});
+
+test('V4-03 — fiche : le SIRET d’un autre établissement de la même entreprise est introuvable', function () {
+    $siren = v403Valeur(v403Fiche());
+
+    v403Appeler(V403_FICHE, ['siret' => v403Siret($siren . '0002')])->assertStatus(404)->assertContent('');
+});
+
+test('V4-03 — liste blanche, valeurs absentes à null, aucune donnée de personne', function () {
     Schema::table('companies', fn ($t) => $t->string('dirigeant_fictif')->nullable());
     $id = v403Fiche(['dirigeant_fictif' => 'Personne Fictive', 'email_generic' => 'x@societe.example', 'phone' => '0199000002',
-        'address' => 'chez Personne Fictive', 'effectif_range' => '11', 'lat' => 45.1, 'lon' => 5.7]);
+        'address' => 'chez Personne Fictive', 'lat' => 45.1, 'lon' => 5.7, 'city' => 'chez Personne Fictive', 'website' => 'https://personne@societe.example']);
     DB::table('contacts')->insert(['workspace_id' => $this->ws, 'company_id' => $id, 'last_name' => 'Personne Fictive']);
+    $vide = v403Fiche(['siret' => null, 'naf' => '62.02A', 'department_code' => null, 'insee' => null, 'city' => null, 'sector_main' => null, 'effectif_range' => null]);
 
-    $recherche = v403Appeler(V403_RECHERCHE, ['naf' => '62.01Z'])->assertOk();
-    $fiche = v403Appeler(V403_FICHE, ['siret' => v403Siren($id) . '00011'])->assertOk();
+    $recherche = v403Chercher(['naf' => ['62.01Z']])->assertOk();
+    $fiche = v403Appeler(V403_FICHE, ['siret' => v403Valeur($id, 'siret')])->assertOk();
+    $cles = ['siren', 'siret', 'denomination', 'enseigne', 'secteur', 'secteur_libelle', 'naf', 'naf_libelle', 'commune', 'departement', 'tranche_effectif', 'site_web'];
 
-    expect(array_keys($recherche->json()))->toBe(['resultats', 'page', 'page_suivante'])
-        ->and(array_keys($recherche->json('resultats.0')))->toBe(['siren', 'siret', 'nom', 'ville', 'departement', 'naf'])
-        ->and(array_keys($fiche->json()))->toBe(['fiche'])
-        ->and(array_keys($fiche->json('fiche')))->toBe(['siren', 'siret', 'nom', 'ville', 'departement', 'naf', 'code_postal', 'effectif', 'forme_juridique']);
-    foreach (['Personne Fictive', 'x@societe.example', '0199000002', '45.1'] as $interdit) {
+    expect(array_keys($recherche->json()))->toBe(['version', 'page', 'par_page', 'total_borne', 'avertissement', 'entreprises'])
+        ->and(array_keys($recherche->json('entreprises.0')))->toBe($cles)
+        ->and(array_keys($fiche->json()))->toBe([...$cles, 'adresse_commune', 'date_creation'])
+        ->and(v403Chercher(['naf' => ['62.02A']])->json('entreprises.0'))->toBe(['siren' => v403Valeur($vide), 'siret' => null,
+            'denomination' => v403Valeur($vide, 'denomination'), 'enseigne' => null, 'secteur' => null, 'secteur_libelle' => null, 'naf' => '62.02A',
+            'naf_libelle' => null, 'commune' => null, 'departement' => null, 'tranche_effectif' => null, 'site_web' => null]);
+    foreach (['Personne', 'personne', 'chez', 'x@societe.example', '0199000002', '45.1'] as $interdit) {
         expect($recherche->getContent() . $fiche->getContent())->not->toContain($interdit);
     }
 });
 
-test('V4-03 — cloisonnement : les fiches d’un autre espace n’existent pas', function () {
-    $autre = v403Siren(v403Fiche(['workspace_id' => v403Espace()]));
+test('V4-03 — fiche : libellés, ville et date de création, null si la date est absente ou factice', function (?string $metadata, ?string $date) {
+    $id = v403Fiche(['city_name' => 'Grenoble', 'enseigne' => 'Enseigne Fictive'] + ($metadata === null ? [] : ['metadata' => $metadata]));
+    $f = v403Appeler(V403_FICHE, ['siret' => v403Valeur($id, 'siret')])->assertOk();
 
-    expect(v403Sirens(v403Appeler(V403_RECHERCHE, ['naf' => '62.01Z'])))->toBe([]);
-    v403Appeler(V403_FICHE, ['siren' => $autre])->assertStatus(404);
+    expect([$f->json('secteur_libelle'), $f->json('enseigne'), $f->json('commune'), $f->json('adresse_commune'), $f->json('date_creation')])
+        ->toBe(['Numérique et télécoms', 'Enseigne Fictive', 'Grenoble', 'Grenoble', $date]);
+})->with([
+    [null, null], ['{"date_creation":"2015-03-02"}', '2015-03-02'], ['{"date_creation":"1900-01-01"}', null], ['{"date_creation":"2015-02-31"}', null],
+]);
+
+test('V4-03 — cloisonnement : les fiches d’un autre espace n’existent pas', function () {
+    $autre = v403Fiche(['workspace_id' => v403Espace()]);
+
+    expect(v403Sirens(v403Chercher(['naf' => ['62.01Z']])))->toBe([]);
+    v403Appeler(V403_FICHE, ['siret' => v403Valeur($autre, 'siret')])->assertStatus(404);
     expect(DB::table('espace_apporteur_journal')->pluck('workspace_id')->unique()->all())->toBe([$this->ws]);
 });
 
-test('V4-03 — pagination bornée à 25, et chaque appel au journal', function () {
-    foreach (range(1, 26) as $i) {
-        v403Fiche();
-    }
-    $un = v403Appeler(V403_RECHERCHE, ['departement' => '38']);
-    $deux = v403Appeler(V403_RECHERCHE, ['departement' => '38', 'page' => 2]);
+test('V4-03 — journal : une ligne par appel, filtres en empreinte à clé seulement', function () {
+    $siret = v403Valeur(v403Fiche(), 'siret');
+    $r = v403Chercher(['naf' => ['6201Z', '01.11Z'], 'departements' => ['38']], ['page' => 1]);
+    v403Chercher(['departements' => ['38'], 'naf' => ['01.11Z', '62.01Z', '62.01Z']], ['page' => 2]);
+    v403Chercher(['departements' => ['38']]);
+    v403Appeler(V403_FICHE, ['siret' => $siret]);
+    [$un, $deux, $trois, $fiche] = DB::table('espace_apporteur_journal')->orderBy('cree_le')->get()->all();
 
-    expect([count(v403Sirens($un)), $un->json('page_suivante')])->toBe([25, true])
-        ->and([count(v403Sirens($deux)), $deux->json('page_suivante')])->toBe([1, false])
-        ->and(DB::table('espace_apporteur_journal')->orderBy('page')->get(['geste', 'statut', 'nb_resultats', 'page', 'departement'])->map(fn ($l) => array_values((array) $l))->all())
-        ->toBe([['recherche', 200, 25, 1, '38'], ['recherche', 200, 1, 2, '38']]);
+    expect([$un->geste, (int) $un->statut, (int) $un->nb_resultats, (int) $un->page])->toBe(['recherche', 200, 1, 1])
+        ->and($un->requete_id)->toBe($r->headers->get('X-Request-Id'))
+        ->and($deux->empreinte_filtres)->toBe($un->empreinte_filtres)
+        ->and($trois->empreinte_filtres)->not->toBe($un->empreinte_filtres)
+        ->and([$fiche->geste, (int) $fiche->nb_resultats, $fiche->page, $fiche->empreinte_filtres])->toBe(['fiche', 1, null, null]);
+    foreach (['62.01Z', '6201Z', substr($siret, 0, 9)] as $clair) {
+        expect(json_encode([$un, $deux, $trois, $fiche]))->not->toContain($clair);
+    }
+    config(['app.key' => 'base64:' . base64_encode(str_repeat('z', 32))]);
+    v403Chercher(['departements' => ['38']]);
+    expect(DB::table('espace_apporteur_journal')->where('empreinte_filtres', $trois->empreinte_filtres)->count())->toBe(1);
 });
 
+test('V4-03 — débit global : rafale de 20, puis 5 par seconde, 429 avec Retry-After', function () {
+    Carbon::setTestNow(Carbon::now());
+    $corps = ['filtres' => ['naf' => ['62.01Z']]];
+    foreach (range(1, 20) as $i) {
+        v403Appeler(V403_RECHERCHE, $corps)->assertOk();
+    }
+    v403Appeler(V403_FICHE, ['siret' => v403Siret('9999999990001')])->assertStatus(429)->assertExactJson(['erreur' => 'debit_depasse'])->assertHeader('Retry-After', '1');
+    expect(DB::table('espace_apporteur_journal')->where('statut', 429)->count())->toBe(1);
+
+    Carbon::setTestNow(Carbon::now()->addSecond());
+    foreach (range(1, 5) as $i) {
+        v403Appeler(V403_RECHERCHE, $corps)->assertOk();
+    }
+    v403Appeler(V403_RECHERCHE, $corps)->assertStatus(429);
+});
+
+test('V4-03 — chaque requête SQL est coupée à 3 secondes', function () {
+    v403Fiche();
+    $delais = [];
+    DB::listen(function ($q) use (&$delais) {
+        if (str_contains($q->sql, 'from "companies"')) {
+            $delais[] = DB::getPdo()->query('SHOW statement_timeout')->fetchColumn();
+        }
+    });
+    v403Chercher(['naf' => ['62.01Z']])->assertOk();
+
+    expect($delais)->not->toBeEmpty()->and(array_unique($delais))->toBe(['3s']);
+});
+
+test('V4-03 — les conditions sont, mot pour mot, celles des index de V4-01', function (string $constante) {
+    $migration = require database_path('migrations/2026_12_22_000810_annuaire_index_et_journal.php');
+    expect((new ReflectionClassConstant(Annuaire::class, $constante))->getValue())->toBe((new ReflectionClassConstant($migration, $constante))->getValue());
+})->with(['PRESENTABLE', 'SITE_FIABLE', 'COMMUNE']);
+
 test('V4-03 — le SIRET n’entre ni dans l’URL ni dans un journal applicatif', function () {
-    $siret = v403Siren(v403Fiche()) . '00011';
+    $siret = v403Valeur(v403Fiche(), 'siret');
     $messages = [];
     Event::listen(MessageLogged::class, function ($e) use (&$messages) {
         $messages[] = $e->message . json_encode($e->context);

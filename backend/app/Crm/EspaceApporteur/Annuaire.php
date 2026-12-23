@@ -5,6 +5,9 @@ namespace App\Crm\EspaceApporteur;
 use App\Crm\Collecte\OppositionParCanal;
 use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opposition\StatutOpposition;
+use App\Crm\Referentiels\LibellesNaf;
+use App\Crm\Referentiels\ReferentielSecteurs;
+use App\Crm\Sites\SiteFiable;
 use App\Crm\Telephone\NormaliseurTelephone;
 use App\Support\EspaceApporteur\VoisinsDepartements;
 use App\Support\ListeSuppression;
@@ -16,87 +19,146 @@ use stdClass;
  * V4-03 — lecture de l'annuaire d'entreprises pour l'espace apporteur. LECTURE SEULE, aucun champ de personne.
  *
  * LISTE BLANCHE : la réponse est construite clé par clé à partir de colonnes nommées ; une colonne ajoutée à `companies`
- * ne sort pas. Jamais de contact, d'e-mail, de téléphone, de site ni d'adresse postale (elle peut porter « chez … »).
+ * ne sort pas. Jamais de contact, d'e-mail, de téléphone ni d'adresse postale (elle peut porter « chez … »). Une
+ * information absente ou douteuse (site deviné et jamais vérifié) vaut null.
  *
  * ÉCARTÉES, en recherche comme en fiche : toute fiche dont la catégorie juridique INSEE n'est pas connue comme société ou
  * organisme (4 chiffres, hors « 1… ») — donc les entreprises individuelles ET les formes inconnues, par prudence ; les
  * personnes physiques, non diffusibles, fermées, supprimées, radiées ou en doublon ; les entreprises à ne pas démarcher
  * (`NePasDemarcher`) ; les opposées (`StatutOpposition` : adresse, domaine, SIREN ; plus le téléphone).
  *
- * Les deux derniers filtres s'appliquent APRÈS la page SQL : une page peut compter moins de 25 lignes, jamais plus ;
- * `page_suivante` dit s'il reste des lignes à lire. À appeler dans le contexte d'espace.
+ * PAGES PLEINES : les filtres et les exclusions de la fiche sont en SQL ; les oppositions, lues au moment de la requête,
+ * s'appliquent à des CANDIDATS (jusqu'à 1 000) AVANT la pagination. À appeler dans le contexte d'espace.
+ *
+ * Les trois conditions ci-dessous sont celles des index de V4-01, MOT POUR MOT : les récrire rend les index muets.
  */
 final class Annuaire
 {
-    public const PAR_PAGE = 25;
+    public const PAR_PAGE = 20;
 
-    public const PAGE_MAX = 20;
+    public const TOTAL_MAX = 500;
 
-    private const COLONNES = ['id', 'siren', 'siret', 'denomination', 'naf', 'legal_form', 'effectif_range', 'postcode',
-        'city', 'city_name', 'department_code', 'email_generic', 'phone', 'website'];
+    private const CANDIDATS_MAX = 1000;
+
+    private const LOT = 250;
+
+    private const PRESENTABLE = "deleted_at IS NULL AND siren IS NOT NULL AND denomination IS NOT NULL AND country_code = 'FR'"
+        . " AND legal_form ~ '^[2-9][0-9]{3}$' AND COALESCE(metadata->>'personne_physique', '') <> 'true'"
+        . ' AND insee_non_diffusible_le IS NULL AND insee_ferme_le IS NULL'
+        . " AND COALESCE(archive_reason, '') NOT IN ('non_diffusible', 'entreprise_radiee', 'duplicate', 'manual')";
+
+    private const SITE_FIABLE = "website <> '' AND (COALESCE(website_method, '') NOT LIKE 'guess%'"
+        . " OR COALESCE(metadata -> 'site_entreprise' ->> 'statut', '') IN ('verifie', 'trouve-verifie'))";
+
+    private const COMMUNE = '(CASE WHEN commune_code IS NULL THEN insee ELSE commune_code END)';
+
+    private const COLONNES = ['id', 'siren', 'siret', 'denomination', 'enseigne', 'naf', 'naf_rev2', 'sector_main', 'effectif_range',
+        'city', 'city_name', 'department_code', 'email_generic', 'phone', 'website', 'website_method', 'metadata'];
 
     public function __construct(private readonly StatutOpposition $oppositions) {}
 
-    /**
-     * @param  array{naf?: string, departement?: string, code_postal?: string}  $filtres  déjà validés, au moins un
-     * @return array{resultats: list<array<string, ?string>>, page: int, page_suivante: bool}
-     */
-    public function rechercher(string $workspaceId, array $filtres, int $page): array
+    /** @return array{version: string, page: int, par_page: int, total_borne: int, avertissement: ?string, entreprises: list<array<string, ?string>>} */
+    public function rechercher(string $workspaceId, DemandeRecherche $demande): array
     {
-        $requete = $this->base($workspaceId);
-        if (isset($filtres['naf'])) {
-            $requete->where('naf', $filtres['naf']);
+        $candidats = $this->candidats($workspaceId, $demande);
+        $retenues = [];
+        foreach (array_chunk($candidats, self::LOT) as $lot) {
+            $lignes = $this->base($workspaceId)->whereIn('id', $lot)->get()->keyBy('id');
+            $enOrdre = array_values(array_filter(array_map(static fn (int $id): ?stdClass => $lignes->get($id), $lot)));
+            array_push($retenues, ...$this->sansEcartees($workspaceId, $enOrdre));
+            if (count($retenues) > self::TOTAL_MAX) {
+                break;
+            }
         }
-        if (isset($filtres['code_postal'])) {
-            $requete->where('postcode', $filtres['code_postal']);
-        }
-        if (isset($filtres['departement'])) {
-            $d = $filtres['departement'];
-            $requete->whereIn('department_code', [$d, ...VoisinsDepartements::de($d)])
-                ->orderByRaw('(department_code = ?) DESC', [$d]);
-        }
-        $lignes = $requete->orderBy('department_code')->orderBy('denomination')->orderBy('id')
-            ->offset(($page - 1) * self::PAR_PAGE)->limit(self::PAR_PAGE + 1)->get();
-
-        $retenues = $this->sansEcartees($workspaceId, array_values($lignes->take(self::PAR_PAGE)->all()));
+        $tropLarge = count($retenues) > self::TOTAL_MAX || count($candidats) >= self::CANDIDATS_MAX;
+        $retenues = array_slice($retenues, 0, self::TOTAL_MAX);
 
         return [
-            'resultats' => array_map(self::resume(...), $retenues),
-            'page' => $page,
-            'page_suivante' => $page < self::PAGE_MAX && $lignes->count() > self::PAR_PAGE,
+            'version' => 'v1',
+            'page' => $demande->page,
+            'par_page' => self::PAR_PAGE,
+            'total_borne' => count($retenues),
+            'avertissement' => $tropLarge ? 'trop_large' : null,
+            'entreprises' => array_map(self::ligne(...), array_slice($retenues, ($demande->page - 1) * self::PAR_PAGE, self::PAR_PAGE)),
         ];
     }
 
-    /** @return array{id: int, fiche: array<string, ?string>}|null  null : inconnue OU écartée, sans distinction */
-    public function fiche(string $workspaceId, string $siren): ?array
+    /** @return array<string, ?string>|null null : inconnue OU écartée, sans distinction */
+    public function fiche(string $workspaceId, string $siret): ?array
     {
-        $ligne = $this->base($workspaceId)->where('siren', $siren)->first();
+        $ligne = $this->base($workspaceId)->where('siren', substr($siret, 0, 9))->where('siret', $siret)->first();
         $retenues = $ligne === null ? [] : $this->sansEcartees($workspaceId, [$ligne]);
         if ($retenues === []) {
             return null;
         }
         $f = $retenues[0];
 
-        return ['id' => (int) $f->id, 'fiche' => self::resume($f) + [
-            'code_postal' => $f->postcode,
-            'effectif' => $f->effectif_range,
-            'forme_juridique' => $f->legal_form,
-        ]];
+        return self::ligne($f) + ['adresse_commune' => self::ville($f), 'date_creation' => self::dateCreation($f)];
+    }
+
+    /**
+     * Les identifiants, dans l'ordre, sans les oppositions. Tri « proximite » : le département de référence, puis ses
+     * limitrophes, puis le reste, chacun par nom ; chaque rang est une requête, et on s'arrête dès qu'il y en a assez.
+     *
+     * @return list<int>
+     */
+    private function candidats(string $workspaceId, DemandeRecherche $demande): array
+    {
+        $rangs = [null];
+        if ($demande->tri === 'proximite' && $demande->reference !== null) {
+            $proches = [$demande->reference, ...VoisinsDepartements::de($demande->reference)];
+            $rangs = [
+                static fn (Builder $q): Builder => $q->where('department_code', $proches[0]),
+                static fn (Builder $q): Builder => $q->whereIn('department_code', array_slice($proches, 1)),
+                static fn (Builder $q): Builder => $q->where(static fn (Builder $r): Builder => $r->whereNull('department_code')->orWhereNotIn('department_code', $proches)),
+            ];
+        }
+        $ids = [];
+        foreach ($rangs as $rang) {
+            $requete = $this->filtree($workspaceId, $demande->filtres);
+            if ($rang !== null) {
+                $rang($requete);
+            }
+            $trouves = $requete->orderBy('denomination_normalized')->orderBy('id')->limit(self::CANDIDATS_MAX - count($ids))->pluck('id');
+            foreach ($trouves as $id) {
+                $ids[] = (int) $id;
+            }
+            if (count($ids) >= self::CANDIDATS_MAX) {
+                break;
+            }
+        }
+
+        return $ids;
+    }
+
+    /** @param  array{departements?: list<string>, communes_insee?: list<string>, secteurs?: list<string>, naf?: list<string>, tranches_effectif?: list<string>, avec_site_web?: bool, texte?: string}  $filtres */
+    private function filtree(string $workspaceId, array $filtres): Builder
+    {
+        $requete = DB::table('companies')->where('workspace_id', $workspaceId)->whereRaw(self::PRESENTABLE);
+        foreach (['departements' => 'department_code', 'secteurs' => 'sector_main', 'naf' => 'naf', 'tranches_effectif' => 'effectif_range'] as $filtre => $colonne) {
+            if (isset($filtres[$filtre])) {
+                $requete->whereIn($colonne, $filtres[$filtre]);
+            }
+        }
+        if (isset($filtres['communes_insee'])) {
+            $requete->whereRaw(self::COMMUNE . ' IN (' . implode(', ', array_fill(0, count($filtres['communes_insee']), '?')) . ')', $filtres['communes_insee']);
+        }
+        if (isset($filtres['texte'])) {
+            // Lu dans l'index couvrant : sous la RLS, un LIKE ne peut pas se servir de l'index trigrammes.
+            $requete->whereRaw('denomination_normalized LIKE ?', ['%' . addcslashes($filtres['texte'], '\\%_') . '%']);
+        }
+        if (isset($filtres['avec_site_web'])) {
+            $requete->whereRaw(($filtres['avec_site_web'] ? '' : 'NOT ') . 'EXISTS (SELECT 1 FROM companies s WHERE s.id = companies.id AND s.workspace_id = ? AND '
+                . self::PRESENTABLE . ' AND ' . self::SITE_FIABLE . ')', [$workspaceId]);
+        }
+
+        return $requete;
     }
 
     private function base(string $workspaceId): Builder
     {
-        return DB::table('companies')->select(self::COLONNES)
-            ->where('workspace_id', $workspaceId)
-            ->whereNull('deleted_at')
-            ->whereNotNull('siren')
-            ->whereNotNull('denomination')
-            ->where('country_code', 'FR')
-            ->whereRaw("legal_form ~ '^[2-9][0-9]{3}$'")
-            ->whereRaw("COALESCE(metadata->>'personne_physique', '') <> 'true'")
-            ->whereNull('insee_non_diffusible_le')
-            ->whereNull('insee_ferme_le')
-            ->whereRaw("COALESCE(archive_reason, '') NOT IN ('non_diffusible', 'entreprise_radiee', 'duplicate', 'manual')");
+        return DB::table('companies')->select(self::COLONNES)->selectRaw(LibellesNaf::sqlLibelleSousClasse() . ' AS naf_libelle')
+            ->where('workspace_id', $workspaceId)->whereRaw(self::PRESENTABLE);
     }
 
     /**
@@ -185,15 +247,55 @@ final class Annuaire
     }
 
     /** @return array<string, ?string> LISTE BLANCHE */
-    private static function resume(stdClass $f): array
+    private static function ligne(stdClass $f): array
     {
+        $secteur = self::texte($f->sector_main);
+
         return [
             'siren' => trim((string) $f->siren),
-            'siret' => $f->siret === null ? null : trim((string) $f->siret),
-            'nom' => (string) $f->denomination,
-            'ville' => $f->city_name ?? $f->city,
-            'departement' => $f->department_code,
-            'naf' => $f->naf,
+            'siret' => self::texte($f->siret),
+            'denomination' => (string) $f->denomination,
+            'enseigne' => self::texte($f->enseigne),
+            'secteur' => $secteur,
+            'secteur_libelle' => $secteur === null ? null : (ReferentielSecteurs::liste()[$secteur] ?? null),
+            'naf' => self::texte($f->naf_rev2) ?? self::texte($f->naf),
+            'naf_libelle' => self::texte($f->naf_libelle),
+            'commune' => self::ville($f),
+            'departement' => self::texte($f->department_code),
+            'tranche_effectif' => self::texte($f->effectif_range),
+            'site_web' => self::site($f),
         ];
+    }
+
+    private static function texte(mixed $valeur): ?string
+    {
+        $texte = trim((string) $valeur);
+
+        return $texte === '' ? null : $texte;
+    }
+
+    /** La ville seule ; une saisie qui commence par « chez » ou « c/o » n'est pas une ville. */
+    private static function ville(stdClass $f): ?string
+    {
+        $ville = self::texte($f->city_name) ?? self::texte($f->city);
+
+        return $ville !== null && preg_match('~^(chez\b|c/o\b)~iu', $ville) === 1 ? null : $ville;
+    }
+
+    /** Le site, sauf deviné et jamais vérifié ; jamais une valeur qui porte une adresse e-mail ou un identifiant. */
+    private static function site(stdClass $f): ?string
+    {
+        $site = self::texte($f->website);
+
+        return $site === null || str_contains($site, '@') || SiteFiable::estNonVerifie($f->website_method, $f->metadata) ? null : $site;
+    }
+
+    /** Aucune colonne : la date de l'unité légale est gardée dans `metadata` par l'import INSEE (1900-01-01 = inconnue). */
+    private static function dateCreation(stdClass $f): ?string
+    {
+        $date = json_decode((string) $f->metadata, true)['date_creation'] ?? null;
+
+        return is_string($date) && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $date, $m) === 1
+            && checkdate((int) $m[2], (int) $m[3], (int) $m[1]) && $date !== '1900-01-01' ? $date : null;
     }
 }

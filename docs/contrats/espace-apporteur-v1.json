@@ -1,0 +1,628 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Espace apporteur : annuaire des entreprises, version 1",
+  "description": "Contrat entre le site (appelant) et le CRM. Lecture seule, canal signé, éteint par défaut. Aucune donnée de personne, aucun identifiant d'apporteur, aucun champ de disponibilité. Tous les exemples sont fictifs.",
+  "version": "v1",
+  "canal": {
+    "base": "/api/internal/espace-apporteur/v1",
+    "entetes": [
+      "X-Espace-Timestamp",
+      "X-Espace-Kid",
+      "X-Espace-Nonce",
+      "X-Espace-Signature"
+    ],
+    "signature": "hex(HMAC-SHA256(secret, \"<ts>.<MÉTHODE> <chemin>.<nonce>.<corps brut>\"))",
+    "debit": "5 requêtes par seconde pour tout le canal, rafale de 20. Le débit par apporteur est contrôlé par le site.",
+    "reponse": "Toute réponse des deux points d'accès porte X-Request-Id, tiré au sort par le CRM."
+  },
+  "points_acces": [
+    {
+      "methode": "POST",
+      "chemin": "/entreprises/recherche",
+      "demande": "#/$defs/recherche_demande",
+      "reponses": {
+        "200": "#/$defs/recherche_reponse",
+        "400": "#/$defs/erreur",
+        "429": "#/$defs/erreur",
+        "503": "#/$defs/erreur"
+      }
+    },
+    {
+      "methode": "POST",
+      "chemin": "/entreprises/fiche",
+      "demande": "#/$defs/fiche_demande",
+      "reponses": {
+        "200": "#/$defs/fiche_reponse",
+        "400": "#/$defs/erreur",
+        "404": "corps vide",
+        "429": "#/$defs/erreur",
+        "503": "#/$defs/erreur"
+      }
+    }
+  ],
+  "codes": {
+    "400": "requete_invalide (champ inconnu, type, forme ou borne) ou filtre_requis (aucun de : secteurs, naf, departements, communes_insee, texte).",
+    "404": "Corps vide. Fiche : introuvable, fermée, entreprise individuelle, non diffusible, opposée ou à ne pas démarcher, sans distinction. Aussi : canal éteint ou signature refusée.",
+    "409": "Corps vide : nonce déjà reçu.",
+    "429": "debit_depasse, avec l'en-tête Retry-After en secondes.",
+    "503": "indisponible : base occupée, ou opposition invérifiable. Corps vide si la mémoire anti-rejeu est indisponible."
+  },
+  "$defs": {
+    "recherche_demande": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "filtres"
+      ],
+      "properties": {
+        "departement_reference": {
+          "type": "string",
+          "pattern": "^([0-9]{2}|2[AB]|97[1-46])$",
+          "description": "Sert au tri « proximite », ne filtre pas."
+        },
+        "filtres": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "departements": {
+              "type": "array",
+              "maxItems": 20,
+              "items": {
+                "type": "string",
+                "pattern": "^([0-9]{2}|2[AB]|97[1-46])$"
+              },
+              "description": "Départements."
+            },
+            "communes_insee": {
+              "type": "array",
+              "maxItems": 50,
+              "items": {
+                "type": "string",
+                "pattern": "^([0-9]{2}|2[AB])[0-9]{3}$"
+              },
+              "description": "Codes commune INSEE. 75056, 69123 et 13055 couvrent leurs arrondissements."
+            },
+            "secteurs": {
+              "type": "array",
+              "maxItems": 10,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{1,49}$"
+              },
+              "description": "Codes du référentiel des secteurs du CRM ; code inconnu = 400."
+            },
+            "naf": {
+              "type": "array",
+              "maxItems": 20,
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9]{2}\\.?[0-9]{2}[A-Z]$"
+              },
+              "description": "Codes NAF complets, avec ou sans point."
+            },
+            "tranches_effectif": {
+              "type": "array",
+              "maxItems": 16,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "NN",
+                  "00",
+                  "01",
+                  "02",
+                  "03",
+                  "11",
+                  "12",
+                  "21",
+                  "22",
+                  "31",
+                  "32",
+                  "41",
+                  "42",
+                  "51",
+                  "52",
+                  "53"
+                ]
+              },
+              "description": "Tranches d'effectif de l'INSEE."
+            },
+            "avec_site_web": {
+              "type": "boolean",
+              "description": "true : avec un site connu ; false : sans site connu ; absent : indifférent."
+            },
+            "texte": {
+              "type": "string",
+              "maxLength": 80,
+              "description": "Cherché dans la dénomination, sans accents ni articles. Au moins 3 caractères utiles ; vide = absent."
+            }
+          },
+          "description": "Critères cumulés (ET) ; les valeurs d’une même liste sont en OU. Au moins un parmi secteurs, naf, departements, communes_insee, texte. Une liste vide vaut absente."
+        },
+        "tri": {
+          "type": "string",
+          "enum": [
+            "proximite",
+            "nom"
+          ],
+          "default": "proximite",
+          "description": "proximite : département de référence, puis limitrophes, puis le reste, chacun par nom. Sans departement_reference : par nom."
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 25,
+          "default": 1
+        }
+      }
+    },
+    "entreprise": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "siren",
+        "siret",
+        "denomination",
+        "enseigne",
+        "secteur",
+        "secteur_libelle",
+        "naf",
+        "naf_libelle",
+        "commune",
+        "departement",
+        "tranche_effectif",
+        "site_web"
+      ],
+      "properties": {
+        "siren": {
+          "type": "string",
+          "pattern": "^[0-9]{9}$"
+        },
+        "siret": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Établissement siège connu du CRM.",
+          "pattern": "^[0-9]{14}$"
+        },
+        "denomination": {
+          "type": "string",
+          "minLength": 1
+        },
+        "enseigne": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "secteur": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Code du référentiel des secteurs du CRM."
+        },
+        "secteur_libelle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "naf": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "NAF rév. 2 quand elle est connue, avec le point ; sinon le code de la base."
+        },
+        "naf_libelle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "commune": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Nom de la ville."
+        },
+        "departement": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tranche_effectif": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Tranche d'effectif de l'INSEE."
+        },
+        "site_web": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "null si le site est inconnu, ou deviné et jamais vérifié."
+        }
+      }
+    },
+    "recherche_reponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "page",
+        "par_page",
+        "total_borne",
+        "avertissement",
+        "entreprises"
+      ],
+      "properties": {
+        "version": {
+          "const": "v1"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 25
+        },
+        "par_page": {
+          "const": 20
+        },
+        "total_borne": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500,
+          "description": "Nombre de résultats consultables, 500 au plus."
+        },
+        "avertissement": {
+          "enum": [
+            "trop_large",
+            null
+          ],
+          "description": "trop_large : il y a plus de résultats que ceux consultables."
+        },
+        "entreprises": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/entreprise"
+          }
+        }
+      }
+    },
+    "fiche_demande": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "siret"
+      ],
+      "properties": {
+        "siret": {
+          "type": "string",
+          "pattern": "^[0-9]{14}$",
+          "description": "Clé de Luhn vérifiée."
+        }
+      }
+    },
+    "fiche_reponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "siren",
+        "siret",
+        "denomination",
+        "enseigne",
+        "secteur",
+        "secteur_libelle",
+        "naf",
+        "naf_libelle",
+        "commune",
+        "departement",
+        "tranche_effectif",
+        "site_web",
+        "adresse_commune",
+        "date_creation"
+      ],
+      "properties": {
+        "siren": {
+          "type": "string",
+          "pattern": "^[0-9]{9}$"
+        },
+        "siret": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Établissement siège connu du CRM.",
+          "pattern": "^[0-9]{14}$"
+        },
+        "denomination": {
+          "type": "string",
+          "minLength": 1
+        },
+        "enseigne": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "secteur": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Code du référentiel des secteurs du CRM."
+        },
+        "secteur_libelle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "naf": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "NAF rév. 2 quand elle est connue, avec le point ; sinon le code de la base."
+        },
+        "naf_libelle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "commune": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Nom de la ville."
+        },
+        "departement": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tranche_effectif": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Tranche d'effectif de l'INSEE."
+        },
+        "site_web": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "null si le site est inconnu, ou deviné et jamais vérifié."
+        },
+        "adresse_commune": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "La ville seulement, jamais la voie."
+        },
+        "date_creation": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Création de l'unité légale (INSEE), pas de l'établissement.",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        }
+      }
+    },
+    "erreur": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "erreur"
+      ],
+      "properties": {
+        "erreur": {
+          "type": "string",
+          "enum": [
+            "requete_invalide",
+            "filtre_requis",
+            "debit_depasse",
+            "indisponible"
+          ]
+        }
+      }
+    }
+  },
+  "exemples": [
+    {
+      "nom": "Recherche par secteur, près de l’Isère",
+      "definition": "recherche_demande",
+      "corps": {
+        "departement_reference": "38",
+        "filtres": {
+          "secteurs": [
+            "numerique_telecoms"
+          ],
+          "tranches_effectif": [
+            "11",
+            "12"
+          ],
+          "avec_site_web": true
+        },
+        "tri": "proximite",
+        "page": 1
+      }
+    },
+    {
+      "nom": "Recherche par NAF sans point et commune, par nom",
+      "definition": "recherche_demande",
+      "corps": {
+        "filtres": {
+          "naf": [
+            "6201Z",
+            "62.02A"
+          ],
+          "communes_insee": [
+            "38185"
+          ]
+        },
+        "tri": "nom"
+      }
+    },
+    {
+      "nom": "Recherche par texte et départements",
+      "definition": "recherche_demande",
+      "corps": {
+        "filtres": {
+          "texte": "société fictive",
+          "departements": [
+            "38",
+            "2A"
+          ]
+        }
+      }
+    },
+    {
+      "nom": "Résultat",
+      "definition": "recherche_reponse",
+      "corps": {
+        "version": "v1",
+        "page": 1,
+        "par_page": 20,
+        "total_borne": 2,
+        "avertissement": null,
+        "entreprises": [
+          {
+            "siren": "100000009",
+            "siret": "10000000900017",
+            "denomination": "SOCIETE FICTIVE",
+            "enseigne": "Fictive",
+            "secteur": "numerique_telecoms",
+            "secteur_libelle": "Numérique et télécoms",
+            "naf": "62.01Z",
+            "naf_libelle": "Programmation informatique",
+            "commune": "Grenoble",
+            "departement": "38",
+            "tranche_effectif": "11",
+            "site_web": "https://www.societe.example"
+          },
+          {
+            "siren": "200000008",
+            "siret": null,
+            "denomination": "PRESQUE VIDE FICTIVE",
+            "enseigne": null,
+            "secteur": null,
+            "secteur_libelle": null,
+            "naf": "62.01Z",
+            "naf_libelle": "Programmation informatique",
+            "commune": null,
+            "departement": null,
+            "tranche_effectif": null,
+            "site_web": null
+          }
+        ]
+      }
+    },
+    {
+      "nom": "Recherche trop large",
+      "definition": "recherche_reponse",
+      "corps": {
+        "version": "v1",
+        "page": 25,
+        "par_page": 20,
+        "total_borne": 500,
+        "avertissement": "trop_large",
+        "entreprises": [
+          {
+            "siren": "100000009",
+            "siret": "10000000900017",
+            "denomination": "SOCIETE FICTIVE",
+            "enseigne": "Fictive",
+            "secteur": "numerique_telecoms",
+            "secteur_libelle": "Numérique et télécoms",
+            "naf": "62.01Z",
+            "naf_libelle": "Programmation informatique",
+            "commune": "Grenoble",
+            "departement": "38",
+            "tranche_effectif": "11",
+            "site_web": "https://www.societe.example"
+          }
+        ]
+      }
+    },
+    {
+      "nom": "Aucun résultat",
+      "definition": "recherche_reponse",
+      "corps": {
+        "version": "v1",
+        "page": 1,
+        "par_page": 20,
+        "total_borne": 0,
+        "avertissement": null,
+        "entreprises": []
+      }
+    },
+    {
+      "nom": "Demande de fiche",
+      "definition": "fiche_demande",
+      "corps": {
+        "siret": "10000000900017"
+      }
+    },
+    {
+      "nom": "Fiche",
+      "definition": "fiche_reponse",
+      "corps": {
+        "siren": "100000009",
+        "siret": "10000000900017",
+        "denomination": "SOCIETE FICTIVE",
+        "enseigne": "Fictive",
+        "secteur": "numerique_telecoms",
+        "secteur_libelle": "Numérique et télécoms",
+        "naf": "62.01Z",
+        "naf_libelle": "Programmation informatique",
+        "commune": "Grenoble",
+        "departement": "38",
+        "tranche_effectif": "11",
+        "site_web": "https://www.societe.example",
+        "adresse_commune": "Grenoble",
+        "date_creation": "2015-03-02"
+      }
+    },
+    {
+      "nom": "400, champ inconnu",
+      "definition": "erreur",
+      "corps": {
+        "erreur": "requete_invalide"
+      }
+    },
+    {
+      "nom": "400, aucun filtre",
+      "definition": "erreur",
+      "corps": {
+        "erreur": "filtre_requis"
+      }
+    },
+    {
+      "nom": "429",
+      "definition": "erreur",
+      "corps": {
+        "erreur": "debit_depasse"
+      }
+    },
+    {
+      "nom": "503",
+      "definition": "erreur",
+      "corps": {
+        "erreur": "indisponible"
+      }
+    }
+  ]
+}

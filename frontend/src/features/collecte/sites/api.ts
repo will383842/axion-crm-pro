@@ -10,7 +10,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { permissionsDe } from '@/features/origines/droits';
-import type { Analyse, DepenseClaude, PageSites, Passage, Recette, SiteReglages, VersionRecette } from './types';
+import type { Analyse, DepenseClaude, EtatReparation, PageSites, Passage, Recette, SiteReglages, VersionRecette } from './types';
 
 export const TAILLE_PAGE = 25;
 export const listerSites = async (archives: boolean, q: string, page: number) =>
@@ -33,6 +33,13 @@ export const analyserSite = async (id: string) => (await api.post<{ data: Analys
 export const creerAvecClaude = async (id: string, url: string) =>
   (await api.post<{ data: { version: number } }>(`/collecte/sites/${id}/recette-assistee`, { url })).data.data;
 
+/** V2-16b — réparation avec Claude (`scraping.assist`). */
+export const lireReparation = async (recetteId: string) => (await api.get<{ data: EtatReparation }>(`/collecte/recettes/${recetteId}/reparation`)).data.data;
+export const reparerAvecClaude = async (recetteId: string, urlReference: string, urlsActuelles: string[]) =>
+  (await api.post<{ data: { version: number } }>(`/collecte/recettes/${recetteId}/reparer-avec-claude`, { url_reference: urlReference, urls_actuelles: urlsActuelles })).data.data;
+export const validerReparation = async (recetteId: string, version: number) =>
+  (await api.post<{ data: { version: number } }>(`/collecte/recettes/${recetteId}/valider-reparation`, { version })).data.data;
+
 /** PR #872 non intégrée : analyse et création avec Claude restent inactives. Passer à `true` avec l'intégration de #872. */
 export const ASSISTANCE_DISPONIBLE = false;
 export const MOTIF_ASSISTANCE = 'Pas encore disponible : l’analyse et la création avec Claude arrivent avec la PR #872 (moteur de recettes), qui n’est pas encore intégrée.';
@@ -44,6 +51,8 @@ export interface DroitsSites {
   voir: boolean;
   regler: boolean;
   essayer: boolean;
+  /** `scraping.assist` : dépense Claude (réparer, valider). */
+  assister: boolean;
   voirDepense: boolean;
   /** Rôle propriétaire de l'espace : seul à changer robots.txt, clic, plafonds. */
   proprietaire: boolean;
@@ -73,6 +82,7 @@ export function useDroitsSites(): DroitsSites {
     voir: p.has('companies.view'),
     regler: p.has('scraping.config'),
     essayer: p.has('scraping.run'),
+    assister: p.has('scraping.assist'),
     voirDepense: p.has('llm.view_usage'),
     proprietaire: (data?.roles ?? []).includes('owner'),
     motif: (permission, permis) => (isPending || permis ? null : panne ? MOTIF_PANNE_DROITS : `Il vous manque la permission ${permission}.`),

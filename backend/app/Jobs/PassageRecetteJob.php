@@ -10,6 +10,7 @@ use App\Crm\Collecte\Moteur\LecturesDuJour;
 use App\Crm\Collecte\Moteur\NormaliseFiche;
 use App\Crm\Collecte\Moteur\Rythme;
 use App\Crm\Collecte\Moteur\Transport;
+use App\Crm\Collecte\Recette\RecetteCourante;
 use App\Crm\Collecte\Recette\ValidateurRecette;
 use App\Jobs\Concerns\RunsInWorkspace;
 use Closure;
@@ -80,7 +81,7 @@ class PassageRecetteJob implements ShouldQueue
         $this->inWorkspace($this->espaceDuJob(), function (): void {
             $espace = (string) $this->espaceDuJob();
             $site = DB::table('collecte_sites')->where('workspace_id', $espace)->where('id', $this->siteId)->first();
-            $recette = $site === null ? null : DB::table('collecte_recettes')->where('workspace_id', $espace)->where('site_id', $this->siteId)->orderByDesc('version')->first();
+            $recette = $site === null ? null : RecetteCourante::requete($espace, $this->siteId)->orderByDesc('version')->first();
             $passage = $this->ouvrirPassage($espace, $recette?->version);
             if ($passage === null) {
                 return; // déjà passé aujourd'hui (clé de dédoublonnage) : rien à faire

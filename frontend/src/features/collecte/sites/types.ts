@@ -82,12 +82,23 @@ export interface PageSites {
 
 /** Recette courante (`data: null` si le site n’en a pas encore). */
 export interface Recette {
+  id?: string;
   version: number;
   etat: string;
   moteur: 'http' | 'navigateur';
   origine: 'auto' | 'claude' | 'developpeur' | 'ecran';
   definition: Record<string, unknown>;
   cree_le: string;
+}
+
+/** V2-16b — `GET /collecte/recettes/{id}/reparation`. */
+export interface EtatReparation {
+  disponible: boolean;
+  motif: string | null;
+  a_reparer: boolean;
+  depense_micro: number;
+  plafond_micro: number;
+  proposition: { version: number; definition: Record<string, unknown>; essai: string | null; remplissage: Record<string, number> } | null;
 }
 
 /** Une ligne de l’historique des versions. */

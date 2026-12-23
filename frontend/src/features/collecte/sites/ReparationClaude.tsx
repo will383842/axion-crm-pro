@@ -1,0 +1,87 @@
+/** V2-16b — réparer la recette courante avec Claude : 3 adresses, essai de la proposition, puis validation humaine. */
+import { useEffect, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Button, Input } from '@/components/ui';
+import { messageApiLisible } from '@/lib/api';
+import { lireReparation, reparerAvecClaude, useDroitsSites, validerReparation } from './api';
+import { formaterMicro, libelleIssue } from './types';
+
+export const useReparation = (recetteId: string | undefined) =>
+  useQuery({
+    queryKey: ['collecte-reparation', recetteId],
+    queryFn: () => lireReparation(recetteId ?? ''),
+    enabled: recetteId !== undefined,
+    retry: false,
+    // Tant que l'essai de la proposition n'a pas fini, on redemande son résultat.
+    refetchInterval: (q) => {
+      const p = q.state.data?.proposition;
+      return p && (p.essai === null || p.essai === 'en_cours') ? 5000 : false;
+    },
+  });
+
+const motifServeur = (e: unknown) =>
+  (e as { response?: { data?: { motif?: string } } } | null)?.response?.data?.motif ?? messageApiLisible(e) ?? 'La demande a échoué.';
+
+const CHAMPS = [['reference', 'Fiche de référence'], ['une', 'Fiche actuelle 1'], ['deux', 'Fiche actuelle 2']] as const;
+
+export function ReparationClaude({ siteId, recetteId, focus }: { siteId: string; recetteId: string; focus: boolean }) {
+  const qc = useQueryClient();
+  const droits = useDroitsSites();
+  const etat = useReparation(recetteId);
+  const [urls, setUrls] = useState({ reference: '', une: '', deux: '' });
+  const premier = useRef<HTMLInputElement>(null);
+  const rafraichir = () => {
+    for (const cle of [['collecte-reparation', recetteId], ['collecte-recette', siteId], ['collecte-versions', siteId]]) void qc.invalidateQueries({ queryKey: cle });
+  };
+  const reparer = useMutation({ mutationFn: () => reparerAvecClaude(recetteId, urls.reference.trim(), [urls.une.trim(), urls.deux.trim()]), onSettled: rafraichir });
+  const valider = useMutation({ mutationFn: (version: number) => validerReparation(recetteId, version), onSuccess: rafraichir });
+
+  const e = etat.data;
+  const motif = droits.motif('scraping.assist', droits.assister) ?? e?.motif ?? (etat.isError ? motifServeur(etat.error) : null);
+  const inactif = !droits.assister || !e?.disponible;
+  const pret = !inactif && Object.values(urls).every((u) => u.trim() !== '');
+
+  useEffect(() => {
+    if (focus && !inactif) premier.current?.focus();
+  }, [focus, inactif]);
+
+  return (
+    <section aria-labelledby="titre-reparation" className="space-y-2 rounded-xl border border-slate-200 p-4">
+      <h2 id="titre-reparation" className="text-sm font-semibold text-slate-900">Réparation avec Claude</h2>
+      <p className="text-xs text-slate-600">La recette actuelle reste active tant que vous n’avez pas validé la nouvelle, après un essai réussi.</p>
+      {e ? <p className="text-xs text-slate-600">Dépense Claude ce mois-ci : {formaterMicro(e.depense_micro)} sur {formaterMicro(e.plafond_micro)}</p> : null}
+      <form className="space-y-2" onSubmit={(ev) => { ev.preventDefault(); if (pret && !reparer.isPending) reparer.mutate(); }}>
+        {CHAMPS.map(([cle, libelle], i) => (
+          <label key={cle} className="block text-sm font-medium text-slate-800">
+            {libelle}
+            <Input ref={i === 0 ? premier : undefined} type="url" placeholder="Adresse d’une fiche du site" disabled={inactif} value={urls[cle]} onChange={(ev) => setUrls({ ...urls, [cle]: ev.target.value })} />
+          </label>
+        ))}
+        <Button type="submit" disabled={!pret} loading={reparer.isPending} aria-describedby={motif ? 'motif-reparation' : undefined}>Réparer avec Claude</Button>
+        {motif ? <p id="motif-reparation" className="text-xs text-slate-600">{motif}</p> : null}
+      </form>
+      {reparer.isPending ? <p role="status" className="text-sm text-slate-700">Réparation en cours : lecture de 3 fiches puis demande à Claude…</p> : null}
+      {reparer.isError ? <p role="alert" className="text-sm text-rose-700">{motifServeur(reparer.error)}</p> : null}
+      {reparer.isSuccess ? <p role="status" className="text-sm text-emerald-800">Version {reparer.data.version} proposée. Son essai est lancé.</p> : null}
+      {e?.proposition ? (
+        <div className="space-y-2 border-t border-slate-200 pt-2">
+          <p className="text-sm text-slate-700">Proposition en version {e.proposition.version} · essai : {e.proposition.essai === null ? 'pas encore commencé' : libelleIssue(e.proposition.essai)}</p>
+          {Object.keys(e.proposition.remplissage).length > 0 ? (
+            <p className="text-xs text-slate-600">Champs remplis : {Object.entries(e.proposition.remplissage).filter(([, t]) => t > 0).map(([c, t]) => `${c} ${Math.round(t * 100)} %`).join(', ') || 'aucun'}</p>
+          ) : null}
+          <pre aria-label="Recette proposée" tabIndex={0} className="max-h-64 overflow-auto rounded-lg bg-slate-50 p-3 text-xs">{JSON.stringify(e.proposition.definition, null, 2)}</pre>
+          <Button
+            type="button"
+            disabled={!droits.assister || e.proposition.essai !== 'reussi'}
+            loading={valider.isPending}
+            onClick={() => valider.mutate(e.proposition?.version ?? 0)}
+          >
+            Valider la version {e.proposition.version}
+          </Button>
+          {valider.isError ? <p role="alert" className="text-sm text-rose-700">{motifServeur(valider.error)}</p> : null}
+        </div>
+      ) : null}
+      {valider.isSuccess ? <p role="status" className="text-sm text-emerald-800">Version {valider.data.version} validée : c’est la recette active.</p> : null}
+    </section>
+  );
+}

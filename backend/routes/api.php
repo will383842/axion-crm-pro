@@ -193,6 +193,10 @@ Route::prefix('v1')->group(function () {
         Route::post('/collecte/sites/{site}/analyse', [CollecteAssistanceController::class, 'analyser'])->whereUuid('site')->middleware(['permission:scraping.run', 'throttle:10,1']);
         // V1-43c — création assistée par Claude (dépense : scraping.assist, propriétaire seulement, au plus 5 par minute ; plafond mensuel = 409).
         Route::post('/collecte/sites/{site}/recette-assistee', [CollecteAssistanceController::class, 'creer'])->whereUuid('site')->middleware(['permission:scraping.assist', 'throttle:5,1']);
+        // V2-16b — réparation assistée : même droit et même rythme que la création ; validation humaine après essai réussi.
+        Route::get('/collecte/recettes/{recette}/reparation', [CollecteAssistanceController::class, 'reparation'])->whereUuid('recette')->middleware('permission:companies.view');
+        Route::post('/collecte/recettes/{recette}/reparer-avec-claude', [CollecteAssistanceController::class, 'reparer'])->whereUuid('recette')->middleware(['permission:scraping.assist', 'throttle:5,1']);
+        Route::post('/collecte/recettes/{recette}/valider-reparation', [CollecteAssistanceController::class, 'validerReparation'])->whereUuid('recette')->middleware(['permission:scraping.assist', 'throttle:5,1']);
         // V1-44 — recette courante, versions, import par l'écran (lecture : companies.view ; import : scraping.config).
         Route::get('/collecte/sites/{site}/recette', [CollecteRecettesController::class, 'courante'])->whereUuid('site')->middleware('permission:companies.view');
         Route::get('/collecte/sites/{site}/recettes', [CollecteRecettesController::class, 'versions'])->whereUuid('site')->middleware('permission:companies.view');

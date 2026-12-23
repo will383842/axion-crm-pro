@@ -101,9 +101,53 @@ final class CreationAssistee
             throw new ErreurCreation($page === '' ? 'page_vide' : 'masque_incomplet');
         }
 
-        $plafond = PrixClaude::plafondRecettesMicro(is_numeric(config('services.anthropic.plafond_recettes_mois_usd')) ? (float) config('services.anthropic.plafond_recettes_mois_usd') : null);
-        $client = new ClientClaude(
-            $this->rotation ?? RotationCles::depuisConfig(),
+        $client = self::client($this->rotation, $depense, $cleDepense);
+        $r = $client->appeler(ClientClaude::POSTE_RECETTE, $prompt, self::SCHEMA);
+
+        $definition = json_decode((string) $r['donnees']['recette'], true, 64);
+        if (! is_array($definition) || array_is_list($definition)) {
+            throw new ErreurClaude(ErreurClaude::SORTIE_INVALIDE, 'Claude : la recette n\'est pas un objet JSON.');
+        }
+        $definition['site'] = $domaine;
+        $erreurs = (new ValidateurRecette)->valider($definition, $domaine, false);
+        if ($erreurs !== []) {
+            throw new ErreurCreation('recette_invalide', $erreurs, $r['cout_micro']);
+        }
+
+        return ['definition' => $definition, 'cout_micro' => $r['cout_micro']];
+    }
+
+    /** Le plafond mensuel « recettes » (création ET réparation), en micro-dollars. */
+    public static function plafondMicro(): int
+    {
+        return PrixClaude::plafondRecettesMicro(is_numeric(config('services.anthropic.plafond_recettes_mois_usd')) ? (float) config('services.anthropic.plafond_recettes_mois_usd') : null);
+    }
+
+    /** La clé de cache du compteur du mois civil (UTC) de l'espace. */
+    public static function cleDepense(string $espace): string
+    {
+        return "collecte:recettes-claude:{$espace}:" . Carbon::now('UTC')->format('Y-m');
+    }
+
+    /** Dépensé ce mois-ci par le poste recettes : le plus haut de la base et du cache. */
+    public static function depenseDuMois(string $espace): int
+    {
+        $debut = Carbon::now('UTC')->startOfMonth();
+        $enBase = (int) DB::table('collecte_recettes')->where('workspace_id', $espace)
+            ->where('cree_le', '>=', $debut)->where('cree_le', '<', $debut->copy()->addMonth())->sum('cout_claude_micro');
+
+        return max($enBase, (int) Cache::get(self::cleDepense($espace), 0));
+    }
+
+    /**
+     * Le client Claude borné par le plafond « recettes » ; `$depense` suit la dépense au fil de l'appel.
+     */
+    public static function client(?RotationCles $rotation, int &$depense, ?string $cleDepense): ClientClaude
+    {
+        $plafond = self::plafondMicro();
+
+        return new ClientClaude(
+            $rotation ?? RotationCles::depuisConfig(),
             static function (string $poste, int $micro) use (&$depense, $plafond, $cleDepense): bool {
                 if ($depense + $micro > $plafond) {
                     return false;
@@ -119,19 +163,6 @@ final class CreationAssistee
                 self::ecrireDepense($cleDepense, $reel - $reserve); // l'écart seul : jamais de double compte
             },
         );
-        $r = $client->appeler(ClientClaude::POSTE_RECETTE, $prompt, self::SCHEMA);
-
-        $definition = json_decode((string) $r['donnees']['recette'], true, 64);
-        if (! is_array($definition) || array_is_list($definition)) {
-            throw new ErreurClaude(ErreurClaude::SORTIE_INVALIDE, 'Claude : la recette n\'est pas un objet JSON.');
-        }
-        $definition['site'] = $domaine;
-        $erreurs = (new ValidateurRecette)->valider($definition, $domaine, false);
-        if ($erreurs !== []) {
-            throw new ErreurCreation('recette_invalide', $erreurs, $r['cout_micro']);
-        }
-
-        return ['definition' => $definition, 'cout_micro' => $r['cout_micro']];
     }
 
     /** Applique `$micro` (positif ou négatif) au compteur du mois ; sans clé (usage hors base), rien. */
@@ -151,15 +182,11 @@ final class CreationAssistee
      */
     public function creer(string $espace, \stdClass $site, string $url, string $auteur): array
     {
-        $debut = Carbon::now('UTC')->startOfMonth();
-        $mois = $debut->format('Y-m');
-        $cle = "collecte:recettes-claude:{$espace}:{$mois}";
+        $cle = self::cleDepense($espace);
 
         // Un seul appel payant à la fois par espace : le plafond ne se partage pas entre deux requêtes parallèles.
-        return Cache::lock("collecte:creation-assistee:{$espace}", self::VERROU_SECONDES)->block(5, function () use ($espace, $site, $url, $auteur, $cle, $debut): array {
-            $enBase = (int) DB::table('collecte_recettes')->where('workspace_id', $espace)
-                ->where('cree_le', '>=', $debut)->where('cree_le', '<', $debut->copy()->addMonth())->sum('cout_claude_micro');
-            $depense = max($enBase, (int) Cache::get($cle, 0));
+        return Cache::lock("collecte:creation-assistee:{$espace}", self::VERROU_SECONDES)->block(5, function () use ($espace, $site, $url, $auteur, $cle): array {
+            $depense = self::depenseDuMois($espace);
             $engage = 0;
             $lectures = 0;
             // Une seule lecture à la fois par site, au compte du jour du site (plafond_jour).

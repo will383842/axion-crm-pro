@@ -8,6 +8,7 @@ use App\Crm\Collecte\Moteur\LecturesDuJour;
 use App\Crm\Collecte\Moteur\NormaliseFiche;
 use App\Crm\Collecte\Moteur\Rythme;
 use App\Crm\Collecte\Moteur\Transport;
+use App\Crm\Collecte\Recette\RecetteCourante;
 use App\Crm\Collecte\Recette\ValidateurRecette;
 use App\Jobs\Concerns\RunsInWorkspace;
 use Closure;
@@ -58,7 +59,8 @@ class EssaiRecetteJob implements ShouldQueue
                 return;
             }
             $q = DB::table('collecte_recettes')->where('workspace_id', $espace)->where('site_id', $this->siteId);
-            $recette = ($this->version !== null ? $q->where('version', $this->version) : $q->orderByDesc('version'))->first();
+            $recette = $this->version !== null ? $q->where('version', $this->version)->first()
+                : RecetteCourante::requete($espace, $this->siteId)->orderByDesc('version')->first();
             $passage = $this->passageId ?? $this->ouvrirPassage($espace, $recette?->version);
             if ($recette === null) {
                 $this->clore($espace, $passage, ['issue' => 'arrete_recette_cassee', 'arret' => 'recette_absente', 'compteurs' => []]);
@@ -76,7 +78,8 @@ class EssaiRecetteJob implements ShouldQueue
                 });
                 DB::transaction(function () use ($espace, $passage, $r, $recette): void {
                     $this->clore($espace, $passage, $r, (int) $recette->version);
-                    if ($r['fiches'] > 0) {
+                    // Une proposition de réparation non validée ne change jamais la référence du site.
+                    if ($r['fiches'] > 0 && ! RecetteCourante::estProposition($recette->auteur)) {
                         DB::table('collecte_sites')->where('workspace_id', $espace)->where('id', $this->siteId)
                             ->update(['remplissage_reference' => json_encode($r['remplissage'])]);
                     }

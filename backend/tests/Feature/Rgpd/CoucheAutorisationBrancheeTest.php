@@ -220,6 +220,10 @@ test('F36-001 — RECENSEMENT : toute ecriture authentifiee porte une permission
         // Son propre mot de passe (« Mon compte ») : tout compte doit pouvoir le
         // changer, quel que soit son rôle — un `viewer` y compris.
         'api/v1/auth/password/change',
+        // L8-06 : fermer SES autres sessions et jetons. La cible est toujours le compte connecté,
+        // la route n'a aucun paramètre de compte ; un `viewer` doit pouvoir le faire. Prouvé par
+        // `tests/Feature/Auth/DeconnexionPartoutTest.php`.
+        'api/v1/auth/sessions/fermer-toutes',
         // G3-C : ses propres appareils de confiance et le code reçu pour un geste
         // (« Mon compte et sécurité ») : actes sur SON compte, filtrés sur le user_id
         // connecté (404 sur l'appareil d'un autre), sans permission d'espace : un

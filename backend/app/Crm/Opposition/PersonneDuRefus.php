@@ -50,8 +50,8 @@ final class PersonneDuRefus
     /** @var array<string, array<string, true>> espace → ses numéros, dans toutes les tables */
     private array $numeros = [];
 
-    /** @var array<string, true> espaces où elle a une fiche contact */
-    private array $fiches = [];
+    /** @var array<string, array<string, true>> espace → les numéros que porte une de ses fiches contact */
+    private array $surFiche = [];
 
     /** @var array<string, true> recherches déjà faites */
     private array $faites = [];
@@ -61,9 +61,6 @@ final class PersonneDuRefus
 
     /** Plusieurs noms à son adresse, et on ne sait pas lequel est le sien. */
     private bool $ambigue = false;
-
-    /** On ne sait pas qui refuse, on n'a qu'un numéro : voir {@see self::porteuse()}. */
-    private bool $adresseSuffit = false;
 
     /** @var array<string, array<string, true>> espace → numéros des lignes dont on ne sait pas si elles sont à elle */
     private array $douteux = [];
@@ -132,18 +129,6 @@ final class PersonneDuRefus
         return $p;
     }
 
-    /**
-     * La personne d'une fiche trouvée par le seul numéro donné. Deux fiches SANS clé, au même numéro et à la même adresse, y sont une seule
-     * personne, même sous deux noms : rien ne dit le contraire.
-     */
-    public static function porteuse(stdClass $fiche): self
-    {
-        $p = self::deLaFiche($fiche);
-        $p->adresseSuffit = true;
-
-        return $p;
-    }
-
     /** La personne d'une ligne d'une autre table. */
     public static function deLaLigne(stdClass $ligne): self
     {
@@ -156,8 +141,9 @@ final class PersonneDuRefus
     /**
      * Les lignes `personnes` et `journalists` OPPOSÉES qui portent ce numéro, corbeille comprise.
      *
-     * Le déclencheur `opt_out_atteint_journalistes` oppose d'un coup tous les journalistes d'un même numéro ou d'une même adresse, sans dire qui a
-     * refusé. D'où : ceux d'un numéro déjà fermé ne sont pas lus ; un journaliste relié à un contact ne compte que si ce contact est marqué ;
+     * `journalists.opt_out` ne dit ni qui a refusé, ni quoi : le déclencheur `opt_out_atteint_journalistes` le pose à tous ceux d'un même numéro ou
+     * d'une même adresse, même pour une simple désinscription d'e-mail. Un journaliste ne compte donc que s'il est effacé (corbeille) ou si le
+     * contact relié est marqué ; ceux d'un numéro déjà fermé ne sont pas lus. Un refus donné à la console presse, lui, inscrit le numéro.
      * `doute` : un confrère d'un autre nom partage son adresse.
      *
      * @param  list<string>  $chiffres  toutes les écritures du numéro
@@ -173,7 +159,7 @@ final class PersonneDuRefus
             'SELECT l.*, FALSE AS doute FROM (' . self::requeteAilleurs('personnes') . " WHERE workspace_id = ? AND opposition_at IS NOT NULL AND {$auNumero}) l
              UNION ALL SELECT l.*, EXISTS (SELECT 1 FROM (" . self::requeteAilleurs('journalists') . ' WHERE workspace_id = ? AND email IS NOT NULL) c WHERE lower(c.email) = lower(l.email) AND c.nom <> l.nom)
              FROM (' . self::requeteAilleurs('journalists') . " WHERE workspace_id = ? AND opt_out AND {$auNumero}
-                AND (contact_id IS NULL OR EXISTS (SELECT 1 FROM contacts c WHERE c.id = journalists.contact_id AND COALESCE(c.metadata ->> 'telephone_ecarte_le', c.metadata ->> 'opposition_presse_le') IS NOT NULL))) l",
+                AND (deleted_at IS NOT NULL OR EXISTS (SELECT 1 FROM contacts c WHERE c.id = journalists.contact_id AND COALESCE(c.metadata ->> 'telephone_ecarte_le', c.metadata ->> 'opposition_presse_le') IS NOT NULL))) l",
             [$workspaceId, $liste($chiffres), $workspaceId, $workspaceId, $liste(array_values(array_diff($chiffres, $fermes)))],
         ));
     }
@@ -342,7 +328,7 @@ final class PersonneDuRefus
     public function estSienne(stdClass $f): bool
     {
         return $this->reconnueSansAdresse($f) || $this->memeNom((string) $f->nom)
-            || ($this->memeAdresse($f) && (trim((string) $f->nom) === '' || ($this->adresseSuffit && $this->cles === [] && trim((string) $f->person_key) === '') || ($this->noms === [] ? ! $this->ambigue : $this->proche((string) $f->nom))));
+            || ($this->memeAdresse($f) && (trim((string) $f->nom) === '' || ($this->noms === [] ? ! $this->ambigue : $this->proche((string) $f->nom))));
     }
 
     private function reconnueSansAdresse(stdClass $f): bool
@@ -453,9 +439,10 @@ final class PersonneDuRefus
         return array_map('strval', array_keys($lus));
     }
 
-    public function aUneFiche(string $workspaceId): bool
+    /** Ce numéro est-il sur l'une de ses fiches contact ? Sinon aucune marque ne le protège. */
+    public function surSaFiche(string $workspaceId, string $numero): bool
     {
-        return isset($this->fiches[$workspaceId]);
+        return isset($this->surFiche[$workspaceId][$numero]);
     }
 
     /**
@@ -494,8 +481,8 @@ final class PersonneDuRefus
         $this->ids[(int) $f->id] = true;
         $this->ajouter($f->person_key, $f->email, $f->empreinte, $f->nom);
         if ($workspaceId !== null) {
-            $this->fiches[$workspaceId] = true;
             $this->noterNumero($workspaceId, $f->phone);
+            $this->surFiche[$workspaceId] = ($this->surFiche[$workspaceId] ?? []) + array_fill_keys(self::numerosDe((string) $f->phone), true);
         }
     }
 

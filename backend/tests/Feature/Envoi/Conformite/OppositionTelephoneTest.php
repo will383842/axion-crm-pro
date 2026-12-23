@@ -4,7 +4,9 @@ namespace Tests\Feature\Envoi\Conformite;
 
 use App\Crm\Collecte\NumeroOppose;
 use App\Crm\Opposition\StatutTelephone;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Tests\Feature\Envoi\Routes\BaseRoutesEnvoi;
 use Tests\Support\ContratOpenApiEnvoi;
 
@@ -87,6 +89,7 @@ test('numéro partagé ou standard : l’écran est prévenu, l’opposition pas
         'trois personnes' => [otlFiche('A', OTL_NUMERO), otlFiche('B', '+33199000070'), otlFiche('C', '01 99 00 00 69 / 70')] ? ['fiches' => 3, 'partage' => true, 'entreprise' => false] : [],
         'standard' => [otlFiche('A', OTL_NUMERO), otlSociete(['phone' => '0199000070'])] ? ['fiches' => 2, 'partage' => true, 'entreprise' => true] : [],
         'standard, sans contact' => [otlSociete(['signals' => '{"contact_channels":{"phones":["+33 1 99 00 00 70"]}}'])] ? ['fiches' => 1, 'partage' => true, 'entreprise' => true] : [],
+        'deux noms à la même adresse' => [otlFiche('A', OTL_NUMERO, ['person_key' => null, 'email' => 'redac@fictive.example.invalid']), otlFiche('Zoe', OTL_NUMERO, ['person_key' => null, 'email' => 'redac@fictive.example.invalid'])] ? ['fiches' => 2, 'partage' => true, 'entreprise' => false] : [],
         'une collègue dans une autre table' => [otlFiche('A', OTL_NUMERO), DB::table('health_practitioners')->insert(['workspace_id' => $this->espace->id, 'prenom' => 'B', 'nom' => 'Fictif', 'phone' => OTL_NUMERO])] ? ['fiches' => 2, 'partage' => true, 'entreprise' => false] : [],
     };
     $portable = otlFiche('A', '06 99 00 00 72');
@@ -96,7 +99,7 @@ test('numéro partagé ou standard : l’écran est prévenu, l’opposition pas
     $ids = DB::table('contacts')->pluck('id')->all();
     expect(array_filter($ids, otlMarquee(...)))->toBe([])->and((new StatutTelephone)->pourContacts($this->espace->id, [$portable]))->toBe([$portable => 'ouvert'])
         ->and(NumeroOppose::parmi($this->espace->id, [OTL_NUMERO]))->toBeTrue();
-})->with(['trois personnes', 'standard', 'standard, sans contact', 'une collègue dans une autre table']);
+})->with(['trois personnes', 'standard', 'standard, sans contact', 'deux noms à la même adresse', 'une collègue dans une autre table']);
 
 test('numéro inconnu, ou connu d’un autre espace seulement : rien à signaler ; une fiche à la corbeille compte', function () {
     $autre = $this->espace(true)->id;
@@ -137,3 +140,37 @@ test('clé d’empreinte absente : un message clair, jamais une opposition perdu
     $r = otlInscrire(OTL_NUMERO)->assertStatus(503);
     expect($r->json('message'))->toContain('n’a pas été enregistré')->and($r->getContent())->not->toContain('99000070')->and(otlMarquee($a))->toBeFalse();
 });
+
+test('la base échoue : ni le journal, ni l’audit, ni la réponse ne citent la valeur saisie', function (string $uri, array $corps, string $panne, int $statut) {
+    otlFiche('A', OTL_NUMERO, ['email' => 'a@fictive.example.invalid']);
+    match ($panne) {
+        'colonne' => DB::statement('ALTER TABLE contacts RENAME COLUMN phone TO illisible'),
+        'registre' => DB::statement('ALTER TABLE envoi_oppositions_registre RENAME COLUMN auteur TO illisible'),
+        'lecture' => DB::statement('ALTER TABLE envoi_oppositions RENAME COLUMN enregistree_le TO illisible'),
+        'interblocage' => DB::unprepared("CREATE FUNCTION pg_temp.otl_panne() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION 'deadlock detected' USING ERRCODE = '40P01'; END \$\$;
+            CREATE TRIGGER otl_panne BEFORE UPDATE ON contacts FOR EACH ROW EXECUTE FUNCTION pg_temp.otl_panne()"),
+        'délai' => DB::unprepared("ALTER TABLE contacts RENAME TO contacts_lents; CREATE FUNCTION pg_temp.otl_lent() RETURNS SETOF contacts_lents LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION 'canceling statement due to statement timeout' USING ERRCODE = '57014'; END \$\$;
+            CREATE VIEW contacts AS SELECT * FROM pg_temp.otl_lent()"),
+    };
+    $journal = '';
+    Event::listen(MessageLogged::class, function (MessageLogged $m) use (&$journal): void {
+        $journal .= $m->message . (is_string($m->context['exception'] ?? null) ? $m->context['exception'] : '');
+        for ($e = $m->context['exception'] ?? null; $e instanceof \Throwable; $e = $e->getPrevious()) {
+            $journal .= $e->getMessage();
+        }
+    });
+    $r = $this->actingAs($this->proprio)->json($corps === [] ? 'GET' : 'POST', $uri, $corps)->assertStatus($statut);
+
+    expect($journal)->not->toBe('');
+    foreach ([$journal, $r->getContent()] as $texte) {
+        expect($texte)->not->toContain('99 00 00 70')->not->toContain('99000070')->not->toContain('fictive.example')->not->toContain(hash('sha256', 'a@fictive.example.invalid'));
+    }
+})->with([
+    'aperçu, erreur' => [OTL_APERCU, ['valeur' => OTL_NUMERO], 'colonne', 500],
+    'aperçu, délai dépassé' => [OTL_APERCU, ['valeur' => OTL_NUMERO], 'délai', 503],
+    'numéro, erreur' => [OTL_URI, ['portee' => 'telephone', 'valeur' => OTL_NUMERO, 'motif' => 'x'], 'registre', 500],
+    'numéro, interblocage' => [OTL_URI, ['portee' => 'telephone', 'valeur' => OTL_NUMERO, 'motif' => 'x'], 'interblocage', 500],
+    'adresse, erreur' => [OTL_URI, ['portee' => 'adresse', 'valeur' => 'a@fictive.example.invalid', 'motif' => 'x'], 'registre', 500],
+    'recherche au registre' => [OTL_URI . '?q=a@fictive.example.invalid', [], 'lecture', 500],
+    'recherche des désinscriptions' => ['/api/v1/envoi/desinscriptions?q=a@fictive.example.invalid', [], 'lecture', 500],
+]);

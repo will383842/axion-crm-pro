@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Crm\Collecte\OppositionParCanal;
 use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\SansCoordonnees;
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Http\Middleware\AuditHashChainLogger;
@@ -44,9 +45,9 @@ class EnvoiOppositionManuelleController extends ApiController
             if ($v['portee'] === 'telephone' && ! self::clePresente()) {
                 return response()->json(['error' => 'cle_absente', 'message' => 'Le numéro n’a pas été enregistré : un réglage du serveur manque. Prévenez l’administrateur, puis recommencez.'], 503);
             }
-            ['ligne' => $ligne, 'creee' => $creee] = $v['portee'] === 'telephone'
+            ['ligne' => $ligne, 'creee' => $creee] = SansCoordonnees::executer(static fn (): array => $v['portee'] === 'telephone'
                 ? self::inscrireNumero($ws, $v['valeur'], $v['motif'], $auteur)
-                : $registre->inscrire($ws, $v['portee'], $v['valeur'], $v['motif'], $auteur);
+                : $registre->inscrire($ws, $v['portee'], $v['valeur'], $v['motif'], $auteur), 'inscription', 'L’enregistrement a pris trop de temps. Recommencez.');
         } catch (InvalidArgumentException $e) {
             throw ValidationException::withMessages(['valeur' => [$e->getMessage()]])->errorBag('default')->status(422);
         }
@@ -74,7 +75,7 @@ class EnvoiOppositionManuelleController extends ApiController
         $request->attributes->set(AuditHashChainLogger::ATTRIBUT_JOURNAL_PROPRE, true);
         $v = $request->validate(['valeur' => ['required', 'string', 'max:254']]);
 
-        return response()->json(EcartTelephone::apercu((string) WorkspaceContext::current(), self::numeros($v['valeur'])));
+        return response()->json(SansCoordonnees::executer(static fn (): array => EcartTelephone::apercu((string) WorkspaceContext::current(), self::numeros($v['valeur'])), 'aperçu d’un numéro'));
     }
 
     /**

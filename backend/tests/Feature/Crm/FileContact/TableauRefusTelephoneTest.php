@@ -310,7 +310,8 @@ test('même adresse, une initiale et deux prénoms possibles : personne n’est 
 });
 
 test('A a refusé dans une autre table, sans que son numéro soit inscrit : sa fiche sans adresse ni clé est fermée, pas celle de B', function (string $table) {
-    $table === 'personnes' ? trtPersonne(['opposition_at' => now()]) : DB::table('journalists')->where('id', trtJournaliste())->update(['opt_out' => true]);
+    // `opt_out` seul ne dit pas si c'est l'appel ou l'e-mail qui est refusé : seul un effacement (corbeille) le dit.
+    $table === 'personnes' ? trtPersonne(['opposition_at' => now()]) : DB::table('journalists')->where('id', trtJournaliste())->update(['opt_out' => true, 'deleted_at' => now()]);
     [$apres, $b, $portable] = [trtFiche('A', '0199000070', nue: true), trtFiche('B', TRT_FIXE), trtFiche('B', TRT_COLLEGUE)];
 
     expect(trtInscrit(TRT_FIXE))->toBe('—')->and((new StatutTelephone)->pourContact($this->ws, $apres))->toBe(['etat' => 'oppose', 'motif' => 'personne'])
@@ -343,8 +344,18 @@ test('presse : B n’est « opposée » en base que par le standard ou l’adres
     app(DeduplicationService::class)->addOptOut($partage === 'adresse' ? $media['email'] : null, $partage === 'standard' ? TRT_FIXE : null, 'test');
 
     expect(DB::table('journalists')->where('opt_out', true)->count())->toBe(2)
-        ->and(trtEtat($fixe))->toBe('oppose')->and(trtEtat($portable))->toBe('ouvert')->and(array_map(trtMarquee(...), [$fixe, $c, $portable]))->toBe([false, false, false]);
+        ->and(trtEtat($fixe))->toBe($partage === 'adresse' ? 'ouvert' : 'oppose')->and(trtEtat($portable))->toBe('ouvert')->and(array_map(trtMarquee(...), [$fixe, $c, $portable]))->toBe([false, false, false]);
 })->with(['standard', 'adresse']);
+
+test('désinscription d’e-mail d’un journaliste non relié : son téléphone reste ouvert ; un refus à la console presse le ferme', function () {
+    $journaliste = trtJournaliste(['email' => 'a@fictive.example.invalid']);
+    $fiche = trtFiche('A', TRT_FIXE, nue: true);
+    app(DeduplicationService::class)->addOptOutParEmpreinte(ListeSuppression::empreinte('a@fictive.example.invalid'), null, 'desinscription_lien', 'unsubscribe', ['business']);
+    expect(DB::table('journalists')->value('opt_out'))->toBeTrue()->and(trtEtat($fiche))->toBe('ouvert')->and(trtInscrit(TRT_FIXE))->toBe('—');
+
+    LienJournalisteContact::opposer($journaliste);
+    expect(trtEtat($fiche))->toBe('oppose')->and(trtInscrit(TRT_FIXE))->toBe('opt_out');
+});
 
 test('presse : B, reliée à son contact, n’est « opposée » en base que par le standard de sa fiche ; son portable, connu de la presse, reste ouvert', function () {
     [$fixe, $portable] = [trtFiche('B', TRT_FIXE), trtFiche('B', TRT_COLLEGUE)];

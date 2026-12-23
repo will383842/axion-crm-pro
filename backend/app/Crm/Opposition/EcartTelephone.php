@@ -301,8 +301,8 @@ final class EcartTelephone
     }
 
     /**
-     * Les numéros à inscrire au registre de cet espace : ceux qui ne sont qu'à elle ; tous, si elle n'y a aucune fiche à marquer (au doute, on
-     * oppose le numéro, pas ses porteurs).
+     * Les numéros à inscrire au registre de cet espace : ceux qui ne sont qu'à elle ; et ceux qu'aucune de ses fiches contact ne porte, connus
+     * d'une autre table (presse, santé…) : rien d'autre n'y garderait son refus (au doute, on oppose le numéro, pas ses porteurs).
      *
      * @param  array<string, list<stdClass>>  $porteurs
      * @param  list<string>  $laisses
@@ -312,7 +312,7 @@ final class EcartTelephone
     {
         $douteux = array_diff($p->douteux($espace), $laisses);
 
-        return array_values(array_unique([...$douteux, ...array_filter(array_diff($p->numeros($espace), $laisses), static fn (string $n): bool => ! $p->aUneFiche($espace)
+        return array_values(array_unique([...$douteux, ...array_filter(array_diff($p->numeros($espace), $laisses), static fn (string $n): bool => ! $p->surSaFiche($espace, $n)
             || ($p->reconnaitre($porteurs[$n] ?? []) === [] && EffacementCoordonneesFiches::numeroDUnePersonne($n, $espace) && ! self::connuDAutres($espace, $n, $p)))]));
     }
 
@@ -359,7 +359,7 @@ final class EcartTelephone
         if ($fiches === []) {
             return null;
         }
-        $personne = PersonneDuRefus::porteuse($fiches[0]);
+        $personne = PersonneDuRefus::deLaFiche($fiches[0]);
         if ($personne->reconnaitre($fiches) !== []) {
             return null;
         }

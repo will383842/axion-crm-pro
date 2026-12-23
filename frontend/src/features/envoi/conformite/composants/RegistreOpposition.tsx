@@ -1,5 +1,5 @@
 /** Registre des oppositions : liste, recherche, inscription. JAMAIS de retrait. */
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { Button, Modal, SearchInput } from '@/components/ui';
 import { useApercuNumero, useInscrireOpposition, useRegistre, type ApercuNumero, type Opposition } from './api';
@@ -21,6 +21,9 @@ export function phraseNumeroPartage({ fiches, entreprise }: ApercuNumero): strin
 
 /** Le serveur a compris la demande et la refuse (numéro illisible) : à corriger. Toute autre panne n'empêche pas d'inscrire. */
 const estARefaire = (e: unknown) => (e as { response?: { status?: number } } | null)?.response?.status === 422;
+
+/** Le temps de voir l'avertissement : le second clic d'un double clic tombe sur « Inscrire quand même », au même endroit. */
+const DELAI_LECTURE_MS = 1000;
 
 export function BoutonInscrire() {
   const [ouvert, setOuvert] = useState(false);
@@ -45,37 +48,61 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
   const [motif, setMotif] = useState('');
   const [erreur, setErreur] = useState<string | null>(null);
   /** Posé : l'opérateur est prévenu, le prochain clic inscrit. Toute correction de la saisie l'efface. */
-  const [avis, setAvis] = useState<string | null>(null);
+  const [avis, setAvis] = useState<{ texte: string; lisible: boolean } | null>(null);
+  /** Change à chaque clic, correction ou fermeture : une vérification partie avant n'a plus le droit d'inscrire. */
+  const saisie = useRef(0);
+
+  useEffect(() => {
+    if (avis === null || avis.lisible) return undefined;
+    const minuterie = setTimeout(() => setAvis({ ...avis, lisible: true }), DELAI_LECTURE_MS);
+    return () => clearTimeout(minuterie);
+  }, [avis]);
+
+  function arreterVerification() {
+    saisie.current += 1;
+    apercu.reset();
+  }
 
   function fermer() {
+    arreterVerification();
     setAvis(null);
     setErreur(null);
     onClose();
   }
 
-  /** Rend vrai s'il faut d'abord prévenir. Une vérification en panne prévient aussi, elle ne bloque jamais. */
-  async function prevenir(): Promise<boolean> {
-    if (portee !== 'telephone' || avis !== null) return false;
+  /** L'avertissement à montrer d'abord, ou null. Une vérification en panne prévient aussi, elle ne bloque jamais. */
+  async function verifier(): Promise<string | null> {
+    if (portee !== 'telephone' || avis !== null) return null;
     try {
       const r = await apercu.mutateAsync(valeur);
-      if (!r.partage) return false;
-      setAvis(phraseNumeroPartage(r));
+      return r.partage ? phraseNumeroPartage(r) : null;
     } catch (e) {
       if (estARefaire(e)) throw e;
-      setAvis('Impossible de vérifier qui porte ce numéro. Vous pouvez l’inscrire quand même.');
+      return 'Impossible de vérifier qui porte ce numéro. Vous pouvez l’inscrire quand même.';
     }
-    return true;
   }
 
   async function valider() {
     setErreur(null);
+    saisie.current += 1;
+    const laMienne = saisie.current;
+    const abandonnee = () => saisie.current !== laMienne;
+    let envoyee = false;
     try {
-      if (await prevenir()) return;
+      const texte = await verifier();
+      if (abandonnee()) return;
+      if (texte !== null) {
+        setAvis({ texte, lisible: false });
+        return;
+      }
+      envoyee = true;
       await inscrire.mutateAsync({ portee, valeur, motif: motif.trim() || 'Demande RGPD' });
+      if (abandonnee()) return;
       setValeur('');
       setMotif('');
       fermer();
     } catch (e) {
+      if (abandonnee() && !envoyee) return; // une inscription envoyée puis refusée se dit toujours
       setErreur(messageDErreur(e, 'L’inscription a échoué. Réessayez.'));
     }
   }
@@ -91,7 +118,7 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
           <Button variant="secondary" onClick={fermer} className={CLASSE_BOUTON_MOBILE}>
             Annuler
           </Button>
-          <Button onClick={() => void valider()} loading={inscrire.isPending || apercu.isPending} className={CLASSE_BOUTON_MOBILE}>
+          <Button onClick={() => void valider()} loading={inscrire.isPending || apercu.isPending} disabled={avis?.lisible === false} className={CLASSE_BOUTON_MOBILE}>
             {avis === null ? 'Inscrire' : 'Inscrire quand même'}
           </Button>
         </>
@@ -105,6 +132,7 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
             type={portee === 'telephone' ? 'tel' : 'text'}
             value={valeur}
             onChange={(e) => {
+              arreterVerification();
               setValeur(e.target.value);
               setAvis(null);
             }}
@@ -115,6 +143,7 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
         <div>
           <Etiquette htmlFor={idPortee}>Portée</Etiquette>
           <select id={idPortee} value={portee} onChange={(e) => {
+              arreterVerification();
               setPortee(e.target.value as Opposition['portee']);
               setAvis(null);
             }}
@@ -128,11 +157,15 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
         </div>
         <div>
           <Etiquette htmlFor={idMotif}>Motif</Etiquette>
-          <input id={idMotif} type="text" value={motif} onChange={(e) => setMotif(e.target.value)} placeholder="Demande RGPD" className={CLASSE_CHAMP} />
+          <input id={idMotif} type="text" value={motif} onChange={(e) => {
+              arreterVerification();
+              setMotif(e.target.value);
+            }}
+            placeholder="Demande RGPD" className={CLASSE_CHAMP} />
         </div>
         {avis === null ? null : (
           <p role="alert" className="break-words rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
-            {avis}
+            {avis.texte}
           </p>
         )}
         <Annonce message={erreur} ton="erreur" />

@@ -24,13 +24,13 @@ final class GardeLiens
         $presents = ControleurLiens::hotesDuMessage($brut);
         $depot = new DepotHotesLiens;
         $etat = $depot->etat($ws, $presents['liens'], $presents['nus']);
+        // Un hôte injoignable reste « vu » : sinon il sort des contrôles après 90 jours et son retour n'est jamais constaté.
+        $aSuivre = array_values(array_unique([...$etat['a_verifier'], ...$etat['injoignables']]));
         if ($etat['suspendus'] !== []) {
             $motifs = array_map(MotifLien::HoteSuspendu->texte(...), $etat['suspendus']);
             Log::warning('envoi.liens_suspendus', ['workspace_id' => $ws, 'inscription_id' => $ins->id, 'motifs' => $motifs]);
-            throw new RefusContenu($motifs, true, $etat['a_verifier']);
+            throw new RefusContenu($motifs, true, $aSuivre, $etat['en_panne'], $etat['sans_passage']);
         }
-        // Un hôte injoignable reste « vu » : sinon il sort des contrôles après 90 jours et son retour n'est jamais constaté.
-        $aSuivre = array_values(array_unique([...$etat['a_verifier'], ...$etat['injoignables']]));
         // Décidé ICI, sur l'état de la sonde : `ControleurLiens` exclut le lien de désinscription, il ne peut pas le retenir.
         $morts = array_map(MotifLien::LienInjoignable->texte(...), $etat['injoignables']);
         $contenu = $this->motifs($ws, $ins, $rang, $brut, $domaineEnvoi, $variables);

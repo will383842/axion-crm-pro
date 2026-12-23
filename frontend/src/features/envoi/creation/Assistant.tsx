@@ -66,6 +66,8 @@ export function Assistant({
   const [brouillonId, setBrouillonId] = useState<string | null>(brouillonInitial?.id ?? null);
   const [erreurSuite, setErreurSuite] = useState<string | null>(null);
   const [campagneId, setCampagneId] = useState<string | null>(brouillonInitial?.campagne_id ?? null);
+  // Un code a été demandé : la campagne est figée jusqu'à la validation ou au retour au brouillon.
+  const [aValider, setAValider] = useState(brouillonInitial?.statut === 'a_valider');
 
   // Modifié ailleurs (409) : plus aucun enregistrement ne part, l'écran le dit et ne laisse plus rien saisir jusqu'au rechargement.
   const [modifieAilleurs, setModifieAilleurs] = useState(false);
@@ -97,17 +99,28 @@ export function Assistant({
   const zoneEtape = useRef<HTMLDivElement>(null);
   const premierRendu = useRef(true);
 
-  const estimation = useEstimation(brouillonId, cibleDeContrat(saisie));
+  // Le serveur n'estime que la cible ENREGISTRÉE : avant le premier enregistrement, aucune requête (chacune laisse une ligne au journal).
+  const brouillonEstimable = enregistreA !== null ? brouillonId : null;
+  const estimation = useEstimation(brouillonEstimable, cibleDeContrat(saisie));
   const messages = useMessagesTypes(false);
   const contexte = useContexte();
   const restant = estimation.data?.restant ?? null;
 
+  // Écran quitté : une réponse tardive ne doit plus y ramener la personne.
+  const affiche = useRef(true);
+  useEffect(() => {
+    affiche.current = true;
+    return () => { affiche.current = false; };
+  }, []);
+
+  /** Le brouillon naît au premier enregistrement (vrai changement, ou « Continuer »), jamais à l'ouverture. */
   const assurerBrouillon = useCallback(async (): Promise<string> => {
     if (idRef.current !== null) return idRef.current;
     creationRef.current ??= creerBrouillon(saisieRef.current.nom.trim() === '' ? 'Nouvelle campagne' : saisieRef.current.nom).then((b) => {
       idRef.current = b.id;
       versionRef.current = b.version ?? 1;
       contenuConnu.current = empreinte(b);
+      if (!affiche.current) return b.id;
       setBrouillonId(b.id);
       void navigate({
         to: '/envoi/campagnes/nouvelle',
@@ -175,6 +188,7 @@ export function Assistant({
       // La cible vient d'être enregistrée : le serveur peut maintenant évaluer les exclusions.
       if (numero === 1) void client.invalidateQueries({ queryKey: ['envoi', 'estimation'] });
       setEnregistreA(heureDeParis(b.mis_a_jour_le));
+      setAValider(b.statut === 'a_valider');
       setVersion((v) => v + 1);
     },
     [assurerBrouillon, enFile, client, siModifieAilleurs],
@@ -197,6 +211,7 @@ export function Assistant({
         return;
       }
       versionRef.current = b.version ?? versionRef.current;
+      setAValider(b.statut === 'a_valider');
     }).catch(() => {
       // Version non relue : le prochain enregistrement sera refusé et le dira.
     });
@@ -271,12 +286,6 @@ export function Assistant({
       return saisi && !window.confirm(QUITTER);
     },
   });
-
-  // Le serveur n'estime que pour un brouillon : une cible choisie (ou pré-remplie par l'adresse) le crée.
-  const aUneCible = saisie.cible !== null;
-  useEffect(() => {
-    if (aUneCible) void assurerBrouillon().catch(() => { /* « Continuer » redira l'échec. */ });
-  }, [aUneCible, assurerBrouillon]);
 
   // Le focus suit l'étape (clavier et lecteur d'écran), sauf à l'ouverture.
   useEffect(() => {
@@ -354,7 +363,7 @@ export function Assistant({
           ) : null}
           <fieldset disabled={modifieAilleurs} className="min-w-0">
             {etape === 1 ? (
-              <EtapeCible saisie={saisie} modifier={modifier} cibles={cibles} brouillonId={brouillonId} rechoisir={rechoisirCible && saisie.cible === null} suite={() => { changerEtape(2, true); }} />
+              <EtapeCible saisie={saisie} modifier={modifier} cibles={cibles} brouillonId={brouillonEstimable} rechoisir={rechoisirCible && saisie.cible === null} suite={() => { changerEtape(2, true); }} />
             ) : null}
             {etape === 2 ? (
               <EtapeMessage
@@ -381,6 +390,7 @@ export function Assistant({
                 saisie={saisie}
                 restant={restant ?? 0}
                 campagneDejaValidee={campagneId}
+                aValider={aValider}
                 retour={() => { changerEtape(4); }}
                 onChangement={() => { setCampagneId(null); setVersion((v) => v + 1); relire(); }}
                 demander={() => demander(brouillonId)}

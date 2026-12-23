@@ -31,6 +31,17 @@ Les `donnees` des événements peuvent contenir des adresses e-mail (données de
 - **Kit de conformité (26 § 3.5)** : `infra/serveur-envoi/tests/conformite/` — suite PHPUnit indépendante du code de la passerelle, paramétrée par `PASSERELLE_URL`, `PASSERELLE_WORKSPACE`, `PASSERELLE_CLE` (clé de TEST), `PASSERELLE_CLE_ID`, `PASSERELLE_CURSEUR_PURGE`. `lancer.sh` la lance en CI contre une passerelle locale (`php -S`, faux KumoMTA, base jetable). Cas : signature fausse 401, horodatage à ±6 min 401, nonce rejoué 409, commande rejouée = même réponse, curseur trop grand 409, 410 sous la borne de purge, réponse signée avec le nonce. **Dette nommée** (hors kit pour l'instant) : cas de rotation de clé `k=<id>`, corps de commande invalide (400), commande interdite (403), concurrence de `commande_id`, limite/`depuis` invalides, TLS mutuel (relève de nginx, K2-nginx/K3), exécution contre le banc K3.
 - **Sens des flux (plan 33, l. 69)** : « pousse ⇒ tirage » : la passerelle ne pousse rien vers le CRM ; K1 **tire** (`GET /v1/evenements`) et ouvre toutes les connexions.
 
+## Garde-fous locaux (lot 1 bis) — à déployer AVANT `ENVOI_REEL_ACTIF`
+`/etc/axion-envoi/passerelle/limites.json` (modèle : `limites.example.json`), `root:root 0644`, monté en **lecture seule** ; le CRM n'a aucune route pour l'écrire. Absent, invalide ou modifiable par le groupe ou les autres : **503** `limites_indisponibles`.
+- **422** `from_interdit` (domaine From/Return-Path hors liste, suspendu ou interdit) ou `lien_interdit` (lien ou image hors `hotes_liens`, partie illisible). `hotes_liens` doit contenir l'hôte de désinscription de chaque domaine.
+- **Une seule forme de message est admise**, celle de `ComposeurMessage` : `multipart/alternative` à frontière entre guillemets, `text/plain` puis `text/html` en `charset=UTF-8` et quoted-printable strict, noms d'en-tête stricts, ni CR/LF nu ni octet ESC. Pièce jointe, autre type ou autre encodage : refus. Changer le composeur impose de changer `ControleAbus` et `tests/contrat/message-composeur.eml`.
+- Le HTML est lu par un analyseur HTML5 (`masterminds/html5`, extensions PHP `dom` et `iconv`). **Refusés d'office** : balisage bancal, `<style>` et attribut `style`, toute balise `meta` autre que `<meta charset="UTF-8">`, `<script>`, `<svg>`, `<math>`, `<noscript>`, `<template>`, `<iframe>`, `<?…?>`, CDATA. Les gabarits du CRM doivent donc être bien formés.
+- **Bornes de temps** du HTML : 200 000 octets, 5 000 balises, 2 000 attributs, 100 niveaux ; au-delà, `lien_interdit`.
+- **429** `plafond` : jour (civil, Europe/Paris) et heure par espace, jour par domaine expéditeur, jour global. Pose une **pause** (`pause_abus`) que la reprise du CRM ne lève pas : `php bin/lever-pause-abus.php <uuid-espace>` sur le serveur, après avoir relevé le plafond.
+- **429** `debit` : simple freinage à la minute (tous espaces), sans pause.
+- Monter un palier = éditer `limites.json` (et `version`, visible dans `GET /v1/sante`). Les plafonds du serveur restent supérieurs ou égaux à ceux du CRM.
+- Reste à faire : `GET /v1/compteurs` et le rapprochement horaire côté CRM.
+
 ## Tests
 ```bash
 cd infra/serveur-envoi/passerelle && composer install && vendor/bin/phpunit

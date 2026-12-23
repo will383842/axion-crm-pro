@@ -292,6 +292,7 @@ final class RegistreCollectes
         'prospection:purge-non-diffusible' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
         'prospection:score-email-confidence' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
         'prospection:stats' => 'travail interne sur des données déjà en base, ou import de référentiel public hors passage journalisé V1-21 (à reclasser en V1-23)',
+        'reseau:alerter-ecarts' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'retention:prune-scraper-runs' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
         'retention:purge' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
         'rgpd:anonymize-ips' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',

@@ -1,0 +1,50 @@
+openapi: 3.1.0
+info:
+  title: CRM — journal
+  version: 0.1.0
+  description: |
+    Lecture du journal (`business_events`) par curseur, du plus récent au plus ancien.
+    Permission `audit.view`. Les adresses sont masquées sans `contacts.view_pii`. Fiche L8-04.
+servers:
+  - url: /api/v1
+paths:
+  /crm/journal:
+    get:
+      operationId: listerJournal
+      summary: Page du journal de l'espace courant
+      parameters:
+        - { name: avant, in: query, required: false, schema: { type: string }, description: "Curseur opaque (champ `suivant` de la page précédente)." }
+        - { name: par_page, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: acteur, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: action, in: query, required: false, schema: { type: string, maxLength: 100 } }
+        - { name: ressource, in: query, required: false, schema: { type: string }, description: "`type` ou `type:id`." }
+        - { name: du, in: query, required: false, schema: { type: string, format: date }, description: "Jour UTC, inclus." }
+        - { name: au, in: query, required: false, schema: { type: string, format: date }, description: "Jour UTC, inclus." }
+      responses:
+        '200':
+          description: Une page ; `suivant` est null à la dernière page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, suivant]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, le, acteur, action, ressource, details]
+                      properties:
+                        id: { type: integer }
+                        le: { type: string, format: date-time, description: "Instant UTC." }
+                        acteur:
+                          type: [object, 'null']
+                          properties: { id: { type: string, format: uuid }, nom: { type: [string, 'null'] } }
+                        action: { type: string }
+                        ressource:
+                          type: [object, 'null']
+                          properties: { type: { type: string }, id: { type: [string, 'null'] } }
+                        details: { type: object, additionalProperties: true }
+                  suivant: { type: [string, 'null'] }
+        '403': { description: Permission `audit.view` absente. }
+        '422': { description: Paramètre invalide (par_page > 100, curseur illisible, date mal formée). }

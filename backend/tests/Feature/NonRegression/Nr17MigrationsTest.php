@@ -40,6 +40,8 @@ const NR17_DERNIERE_ANCIENNE = '2026_11_01_999999';
  * soit rejouable deux fois (idempotent) à la place de l’aller-retour-aller.
  */
 const NR17_RETOUR_INERTE_VOULU = [
+    // Filet modifié : pourquoi — CRM v2 L8-02 : `audit_logs` en ajout seul (déclencheur DELETE/TRUNCATE/UPDATE sur la mère partitionnée) ; down() inerte par conception (retirer le déclencheur rouvrirait la falsification du journal, un DROP est interdit) ; up() rejouable.
+    '2026_12_22_000710_audit_logs_ajout_seul.php',
     // Filet modifié : pourquoi — envoi M2 PR-6 : colonnes masque_par/masque_motif et table envoi_lectures_contenu (journal des déchiffrements), ajout seul (triggers, RLS) ; down() inerte par conception (un journal de lectures ne se supprime pas) ; up() rejouable.
     '2026_12_22_000600_envoi_registre_masquage.php',
     // Filet modifié : nouvelles tables envoi_departs, envoi_contenus_envoyes, envoi_registre_envois — envoi M1 PR-5 : registre et anti-doublon, ajout seul (DELETE/TRUNCATE refusés, RLS) ; down() inerte par conception (un registre d'envois ne se supprime pas) ; up() rejouable.

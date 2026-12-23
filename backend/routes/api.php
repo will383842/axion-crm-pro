@@ -32,6 +32,7 @@ use App\Http\Controllers\Api\Crm\ContactsHubController;
 use App\Http\Controllers\Api\Crm\FicheCanauxController;
 use App\Http\Controllers\Api\Crm\FicheChronologieController;
 use App\Http\Controllers\Api\Crm\FicheTexteController;
+use App\Http\Controllers\Api\Crm\JournalController;
 use App\Http\Controllers\Api\Crm\OriginesController;
 use App\Http\Controllers\Api\Crm\PersonnesController;
 use App\Http\Controllers\Api\Crm\PersonTimelineController;
@@ -643,6 +644,7 @@ Route::prefix('v1')->group(function () {
         Route::get('/referentiels/geo', [ReferentielsGeoController::class, 'index'])->middleware('permission:companies.view');
 
         Route::middleware('crm-console')->prefix('crm')->group(function () {
+            Route::get('/journal', [JournalController::class, 'index'])->middleware('permission:audit.view');
             Route::get('/contacts-hub', [ContactsHubController::class, 'index'])->middleware('permission:companies.view');
             Route::get('/contacts-hub/counts', [ContactsHubController::class, 'counts'])->middleware('permission:companies.view');
             // G1-B : corbeille douce. `corbeille` AVANT `/contacts/{contactId}` (sinon pris pour un identifiant).

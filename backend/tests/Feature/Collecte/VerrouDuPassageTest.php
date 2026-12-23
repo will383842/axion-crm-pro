@@ -120,6 +120,65 @@ it('verrou perdu puis pris par une autre lecture : le passage s\'arrête avant s
         ->and($autre->release())->toBeTrue();
 });
 
+/**
+ * À la requête 4, ce passage perd son verrou, puis il est repris à l'écran par un AUTRE job, qui lit encore quand le premier finit.
+ *
+ * @return array{0: string, 1: string, 2: string, 3: Closure(): bool} [espace, site, passage, l'autre job a-t-il encore son verrou et son jeton]
+ */
+function vpReprisParUnAutre(?Closure $ensuite = null): array
+{
+    [$ws, $site] = vpSite();
+    $id = (string) Str::uuid();
+    DB::table('collecte_passages')->insert(['id' => $id, 'workspace_id' => $ws, 'systeme' => 'sites', 'site_id' => $site, 'mode' => 'reel', 'declencheur' => 'ecran', 'recette_version' => 1]);
+    $autre = null;
+    vpFauxSite(function (int $n) use ($ws, $site, $id, &$autre, $ensuite): void {
+        if ($n === 4) {
+            vpAvancer(LecturesDuJour::VERROU_SECONDES + 1);
+            DB::table('collecte_passages')->where('id', $id)->update(['issue' => 'en_cours', 'motif_arret' => 'reprise_demandee', 'fin_le' => null]);
+            $autre = Cache::lock('collecte:site-lecture:' . $site, LecturesDuJour::VERROU_SECONDES);
+            expect($autre->get())->toBeTrue();
+            Cache::put('collecte:site-lecture-passage:' . $site, $id . '|' . $autre->owner(), LecturesDuJour::VERROU_SECONDES);
+            $ensuite !== null && $ensuite($ws, $site, $id);
+        }
+    });
+
+    return [$ws, $site, $id, function () use ($site, $id, &$autre): bool {
+        return LecturesDuJour::tenuPar($site, $id) && $autre?->release() === true && Cache::forget('collecte:site-lecture-passage:' . $site);
+    }];
+}
+
+it('verrou perdu et MÊME passage repris par un autre job : le premier ne le clôt pas, l\'autre le lit jusqu\'au bout', function () {
+    [$ws, $site, $id, $autreEnPlace] = vpReprisParUnAutre();
+    $p = vpJouer($ws, $site, $id);
+
+    Http::assertSentCount(4);
+    expect($p->issue)->toBe('en_cours')->and($p->motif_arret)->toBe('reprise_demandee')->and($p->fin_le)->toBeNull()
+        ->and($autreEnPlace())->toBeTrue();
+
+    vpFauxSite(static function (): void {});
+    expect(vpJouer($ws, $site, $id)->issue)->toBe('reussi');
+});
+
+it('arrêt brutal après un verrou perdu : le passage repris par un autre job reste ouvert', function (bool $avecPassage) {
+    [$ws, $site, $id, $autreEnPlace] = vpReprisParUnAutre(function (string $ws, string $site, string $id) use ($avecPassage): void {
+        (new PassageRecetteJob($site, $avecPassage ? $id : null))->pourEspace($ws)->failed();
+        WorkspaceContext::set($ws);
+        expect(DB::table('collecte_passages')->where('id', $id)->value('issue'))->toBe('en_cours');
+    });
+    expect(vpJouer($ws, $site, $id)->issue)->toBe('en_cours')->and($autreEnPlace())->toBeTrue();
+})->with(['passage nommé' => true, 'tous les passages ouverts du site' => false]);
+
+it('arrêt brutal constaté par un autre processus : le passage est clos même si le jeton du mort traîne encore', function () {
+    [$ws, $site] = vpSite();
+    $id = (string) Str::uuid();
+    DB::table('collecte_passages')->insert(['id' => $id, 'workspace_id' => $ws, 'systeme' => 'sites', 'site_id' => $site, 'mode' => 'reel', 'declencheur' => 'ecran', 'recette_version' => 1]);
+    Cache::put('collecte:site-lecture-passage:' . $site, $id . '|mort', LecturesDuJour::VERROU_SECONDES);
+
+    (new PassageRecetteJob($site, $id))->pourEspace($ws)->failed();
+    WorkspaceContext::set($ws);
+    expect(DB::table('collecte_passages')->where('id', $id)->value('issue'))->toBe('echec');
+});
+
 it('le plafond du jour compte les requêtes du passage en cours, une par une', function () {
     [$ws, $site] = vpSite();
     $faits = [];

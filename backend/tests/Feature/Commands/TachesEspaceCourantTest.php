@@ -196,12 +196,15 @@ test('campaigns:start-scheduled : une date reçue en UTC part à l\'heure dite, 
         expect(tecProprio()->selectOne("SELECT to_char(scheduled_at AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD HH24:MI:SS') AS h FROM scraping_campaigns WHERE id = ?", [$c->id])->h)->toBe($paris)
             ->and($c->fresh()->scheduled_at->equalTo($recu))->toBeTrue()->and($c->fresh()->expires_at->equalTo($recu))->toBeTrue();
     }
-    $c->update(['scheduled_at' => '2027-01-15T09:00:00.000Z', 'expires_at' => null]);
     try {
-        foreach (['2027-01-15T08:59:00Z' => 'scheduled', '2027-01-15T09:01:00Z' => 'running'] as $heure => $etat) {
-            $this->travelTo(Carbon::parse($heure)->setTimezone('Europe/Paris'));
-            tecJouer('campaigns:start-scheduled');
-            expect(tecValeur('scraping_campaigns', $c->id, 'status'))->toBe($etat);
+        foreach (['2027-01-15T09:00' => ['2027-01-15T08:59', '2027-01-15T09:01'], '2027-07-15T08:00' => ['2027-07-15T07:59', '2027-07-15T08:01']] as $depart => [$avant, $apres]) {
+            $c->update(['status' => 'scheduled', 'scheduled_at' => $depart . ':00.000Z', 'expires_at' => null]);
+            foreach ([$avant => 'scheduled', $apres => 'running'] as $heure => $etat) {
+                $this->travelTo(Carbon::parse($heure . ':00Z')->setTimezone('Europe/Paris'));
+                tecJouer('campaigns:start-scheduled');
+                expect(tecValeur('scraping_campaigns', $c->id, 'status'))->toBe($etat);
+            }
+            $c->refresh();
         }
     } finally {
         $this->travelBack();

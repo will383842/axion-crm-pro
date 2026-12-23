@@ -220,8 +220,10 @@ transmises n'entrent pas dans l'export et l'effacement (décision juridique en a
 
 <!-- exemple: reponse reseau-enrichissement-contact -->
 ```json
-{ "ok": true, "resultat": "queued" }
+{ "status": "queued" }
 ```
+
+`status` : `queued`, `noop_idempotent` (déjà reçue) ou `opposee`. ⚠️ `opposee` est pour le site seul : il ne doit jamais le montrer à l'apporteur.
 
 Mise en file « À valider » : aucune fiche n'est créée. Ce que le CRM dit ensuite au site : `reseau-transmissions-sortant-v1.md`.
 

@@ -83,12 +83,15 @@ test('sous axion_app, l import cree les fiches protegees, leurs lignes, leurs co
         // volontaire du déclencheur, dans une transaction.
         $owner->transaction(function () use ($owner, $espace): void {
             $owner->statement("SET LOCAL app.autoriser_suppression_protegee = 'on'");
+            // `business_events` est en ajout seul : déclencheur suspendu le temps du nettoyage (transaction).
+            $owner->statement('ALTER TABLE business_events DISABLE TRIGGER USER');
             foreach (['federations', 'company_tag', 'contacts', 'activities', 'scraper_runs', 'business_events'] as $table) {
                 $owner->table($table)->where('workspace_id', $espace)->delete();
             }
             $owner->table('companies')->where('workspace_id', $espace)->delete();
             $owner->table('tags')->where('workspace_id', $espace)->delete();
             $owner->table('workspaces')->where('id', $espace)->delete();
+            $owner->statement('ALTER TABLE business_events ENABLE TRIGGER USER');
         });
     }
 });
@@ -180,6 +183,8 @@ test('sous axion_app, un organisme SANS SIREN est importe, relie a sa tete par i
         @unlink($fichier);
         $owner->transaction(function () use ($owner, $espace): void {
             $owner->statement("SET LOCAL app.autoriser_suppression_protegee = 'on'");
+            // `business_events` est en ajout seul : déclencheur suspendu le temps du nettoyage (transaction).
+            $owner->statement('ALTER TABLE business_events DISABLE TRIGGER USER');
             foreach (['federations', 'company_tag', 'contacts', 'activities', 'scraper_runs', 'business_events', 'contacts_retires'] as $table) {
                 $owner->table($table)->where('workspace_id', $espace)->delete();
             }
@@ -187,6 +192,7 @@ test('sous axion_app, un organisme SANS SIREN est importe, relie a sa tete par i
             $owner->table('contacts_retires')->where('workspace_id', $espace)->delete();
             $owner->table('tags')->where('workspace_id', $espace)->delete();
             $owner->table('workspaces')->where('id', $espace)->delete();
+            $owner->statement('ALTER TABLE business_events ENABLE TRIGGER USER');
         });
     }
 });

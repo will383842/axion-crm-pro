@@ -9,6 +9,7 @@ use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\AuteurRegistre;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -37,6 +38,7 @@ function concPreparer(int $etapes): array
     $ws = (string) Str::uuid();
     $owner->table('workspaces')->insert(['id' => $ws, 'name' => 'ConcSeq', 'slug' => 'concseq-' . substr($ws, 0, 8), 'created_at' => now(), 'updated_at' => now()]);
     try {
+        AuteurRegistre::pour($ws, 'pgsql_owner');
         $owner->select('SELECT set_config(?, ?, false)', ['app.current_workspace_id', $ws]);
 
         $entreprise = (int) $owner->table('companies')->insertGetId([
@@ -95,6 +97,7 @@ function concPreparer(int $etapes): array
 /** Retire tout ce que le test a écrit en auto-commit (journal des commandes : ajout seul, il reste, sans donnée de personne). */
 function concNettoyer(string $ws, string $jour): void
 {
+    AuteurRegistre::retirer($ws);
     $owner = DB::connection('pgsql_owner');
     $owner->select('SELECT set_config(?, ?, false)', ['app.current_workspace_id', $ws]);
     // Une fiche « fédérations » est PROTÉGÉE : sa suppression physique est refusée par la base

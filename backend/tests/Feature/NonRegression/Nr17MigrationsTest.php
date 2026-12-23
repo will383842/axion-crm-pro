@@ -40,6 +40,8 @@ const NR17_DERNIERE_ANCIENNE = '2026_11_01_999999';
  * soit rejouable deux fois (idempotent) à la place de l’aller-retour-aller.
  */
 const NR17_RETOUR_INERTE_VOULU = [
+    // Filet modifié : pourquoi — envoi M2 PR-6 : colonnes masque_par/masque_motif et table envoi_lectures_contenu (journal des déchiffrements), ajout seul (triggers, RLS) ; down() inerte par conception (un journal de lectures ne se supprime pas) ; up() rejouable.
+    '2026_12_22_000600_envoi_registre_masquage.php',
     // Filet modifié : nouvelles tables envoi_departs, envoi_contenus_envoyes, envoi_registre_envois — envoi M1 PR-5 : registre et anti-doublon, ajout seul (DELETE/TRUNCATE refusés, RLS) ; down() inerte par conception (un registre d'envois ne se supprime pas) ; up() rejouable.
     '2026_12_22_000500_envoi_registre.php',
     // Filet modifié : pourquoi — nouvelle table envoi_domaines_parametres_dns, Envoi C4 (PR-10) : paramètres DNS en base, ajout seul (RLS FORCE, REVOKE DELETE/TRUNCATE) ;
@@ -239,6 +241,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_17_120100_envoi_population_reseau.php',
     // Filet modifié : pourquoi — V2-36dm : la contrainte de envoi_domaines.flux admet aussi « reseau », ÉLARGISSEMENT seul ; la resserrer rejetterait des domaines déjà valides ; down() inerte, up() rejouable.
     '2026_12_17_130100_envoi_flux_reseau.php',
+    // Filet modifié : pourquoi — V2-36 : type de cible « tous » admis sur `envoi_campagnes.cible` (contrainte élargie, ajout seul) ; la resserrer rejetterait des campagnes « tous » valides ; down() inerte, up() rejouable.
+    '2026_12_22_000100_envoi_campagnes_cible_tous.php',
 ];
 
 /**

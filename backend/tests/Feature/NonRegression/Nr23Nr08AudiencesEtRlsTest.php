@@ -74,7 +74,11 @@ function nr08Nettoyer(array $espaces): void
     foreach ($espaces as $e) {
         $o->table('audience_members')->where('workspace_id', $e)->delete();
         $o->table('email_audiences')->where('workspace_id', $e)->delete();
-        $o->table('business_events')->where('workspace_id', $e)->delete();
+        $o->transaction(function () use ($o, $e): void {
+            $o->statement('ALTER TABLE business_events DISABLE TRIGGER USER');
+            $o->table('business_events')->where('workspace_id', $e)->delete();
+            $o->statement('ALTER TABLE business_events ENABLE TRIGGER USER');
+        });
         $o->table('companies')->where('workspace_id', $e)->delete();
         $o->table('workspaces')->where('id', $e)->delete();
     }

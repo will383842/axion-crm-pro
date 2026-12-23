@@ -76,7 +76,11 @@ test('sous axion_app, la commande nocturne rafraichit vraiment les audiences de 
     } finally {
         $owner->table('audience_members')->where('workspace_id', $espace)->delete();
         $owner->table('email_audiences')->where('workspace_id', $espace)->delete();
-        $owner->table('business_events')->where('workspace_id', $espace)->delete();
+        $owner->transaction(function () use ($owner, $espace): void {
+            $owner->statement('ALTER TABLE business_events DISABLE TRIGGER USER');
+            $owner->table('business_events')->where('workspace_id', $espace)->delete();
+            $owner->statement('ALTER TABLE business_events ENABLE TRIGGER USER');
+        });
         $owner->table('companies')->where('workspace_id', $espace)->delete();
         $owner->table('workspaces')->where('id', $espace)->delete();
     }

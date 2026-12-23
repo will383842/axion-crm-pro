@@ -18,6 +18,7 @@
     "diag-website-status.yml",
     "e2e.yml",
     "essai-modele-tiers.yml",
+    "essai-volume.yml",
     "finess-sante-enrichir.yml",
     "passerelle-envoi.yml",
     "pharmacies-contacts-osm.yml",

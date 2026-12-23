@@ -32,6 +32,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Monolog\Handler\TestHandler;
+use Tests\Support\AuteurRegistre;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
@@ -166,8 +167,8 @@ function rr3Count(string $ws, string $table): int
 }
 
 beforeEach(function () {
-    $this->a = F::espace('zz-rr3-a');
-    $this->b = F::espace('zz-rr3-b');
+    $this->a = AuteurRegistre::espace('zz-rr3-a');
+    $this->b = AuteurRegistre::espace('zz-rr3-b');
     Cache::flush();
     app()->instance(ResolveurFournisseur::class, new ResolveurEnMemoire);
     config(['envoi.reel_actif' => true, 'envoi.releve_actif' => true, 'envoi.cle_empreinte' => str_repeat('k', 40),

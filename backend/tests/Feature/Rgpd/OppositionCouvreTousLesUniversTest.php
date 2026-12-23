@@ -320,11 +320,16 @@ test('B15-002 — l’inventaire des points de lecture est BALAYE, jamais recopi
     // Filet modifié : pourquoi — V3-06 : +1. `Crm\Ingest\DeclarationApporteurIngest` LIT `opt_out` (adresse et
     // téléphone, portée `business`, même requête que `DossierClientIngest`) : une personne opposée n'est ni créée ni
     // modifiée par une déclaration d'apporteur. Lecture seule : il n'écrit, n'efface ni ne modifie rien dans cette table.
+    // Filet modifié : pourquoi — Lot 3 F5 (#982, 2026-12-22) : +1. `Crm\Fiche\CanauxContact` LIT `opt_out` en portées
+    // `lettre` et `reseau`, par empreinte, pour afficher l'état de chaque canal. L'effacement n'écrit PAS ces deux portées
+    // (il pose `business` et `vivier`) : le service oppose donc lui-même tous les canaux d'une personne effacée ou en
+    // art. 21 (prouvé dans `CanauxContactTest`). Lecture seule : il n'écrit, n'efface ni ne modifie rien dans cette table.
     expect($fichiers)->toBe([
         'app/Console/Commands/CrmEmailsVerifier.php',
         'app/Console/Commands/CrmPersonnesRattacherDepuisDossiers.php',
         'app/Crm/Campagnes/Segments.php',
         'app/Crm/Collecte/OppositionParCanal.php',
+        'app/Crm/Fiche/CanauxContact.php',
         'app/Crm/Ingest/DeclarationApporteurIngest.php',
         'app/Crm/Ingest/DossierClientIngest.php',
         'app/Crm/Ingest/PersonnesIngestService.php',

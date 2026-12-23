@@ -182,6 +182,7 @@ final class RegistreCollectes
      */
     public const HORS_COLLECTE = [
         'crm:volume-fictif' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
+        'crm:volume-mesurer' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'anomaly:detect' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'app:pentest-self-check' => 'auto-contrôle de sécurité de l\'application',
         'audiences:full-refresh' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
@@ -246,6 +247,7 @@ final class RegistreCollectes
         'envoi:lever-pause' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:listes-noires:controler' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:perimer-reservations' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:registre-rattraper' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:rejouer-commandes' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:relancer-effets-opposition' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:releve-imap' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',

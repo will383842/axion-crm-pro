@@ -43,6 +43,82 @@ paths:
         '403': { description: Permission `companies.view` absente, ou aucun univers accessible. }
         '404': { description: Clé de personne invalide. }
         '422': { description: "`par_page` hors 1 à 100, ou curseur illisible." }
+  /persons/{personKey}/textes/reponse/{id}:
+    get:
+      operationId: texteReponse
+      summary: Lire l'objet et le texte d'une réponse (journalisé)
+      description: |
+        Permissions `users.manage` ET `contacts.view_pii`. Throttle `fiche-texte` (30/min par compte).
+        Une ligne de journal (`audit_logs`) par lecture : qui, quoi, quand, jamais le texte. Journal fermé en cas d'échec : 503, aucun texte.
+      parameters:
+        - { name: personKey, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f]{64}$' } }
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: Texte lu.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [objet, texte, le]
+                properties:
+                  objet: { type: string }
+                  texte: { type: string }
+                  le: { type: string, format: date-time }
+        '403': { description: Permission absente. }
+        '404': { description: "Identifiant étranger à cette personne ou à cet espace. Limite connue : l'appartenance d'une réponse se vérifie parmi les 200 réponses les plus récentes de la personne (`EnvoisContact::LIMITE`) ; au-delà, une réponse qui existe répond 404." }
+        '410': { description: "Personne effacée (`raison: efface`, seulement si le texte demandé est bien le sien ; sinon 404) ou texte non conservé (`raison: texte_non_conserve`)." }
+        '429': { description: Limiteur `fiche-texte`. }
+        '503': { description: Journal indisponible ; aucun texte rendu. }
+  /persons/{personKey}/textes/{genre}/{id}:
+    get:
+      operationId: texteActivite
+      summary: Lire le compte rendu d'un appel ou une note (journalisé)
+      description: Permission `contacts.view_pii`. Mêmes règles de journal, de limiteur et d'erreurs que la lecture d'une réponse. Un contact mis à l'écart reste lisible (journalisé).
+      parameters:
+        - { name: personKey, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f]{64}$' } }
+        - { name: genre, in: path, required: true, schema: { type: string, enum: [appel, note] } }
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: Texte lu.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [texte, le]
+                properties:
+                  texte: { type: string }
+                  le: { type: string, format: date-time }
+        '403': { description: Permission absente. }
+        '404': { description: Identifiant étranger à cette personne ou à cet espace. }
+        '410': { description: "Personne effacée (seulement si le texte demandé est bien le sien ; sinon 404) ou texte vide." }
+        '429': { description: Limiteur `fiche-texte`. }
+        '503': { description: Journal indisponible ; aucun texte rendu. }
+  /persons/{personKey}/canaux:
+    get:
+      operationId: canauxContact
+      summary: Coordonnées et opposition par canal
+      description: Permission `companies.view`. Valeurs masquées sans `contacts.view_pii`. `appel` et `sms` partagent le registre téléphone ; `inconnu` vaut opposé. Une coordonnée à la corbeille n'est jamais affichée (`valeur` null) mais compte pour `etat` et `ecartable`.
+      parameters:
+        - { name: personKey, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f]{64}$' } }
+      responses:
+        '200': { description: "`{canaux: [{canal, valeur, etat (ouvert|oppose|inconnu), motifs[], ecartable (email|telephone|null)}], generique: {valeur, dernier_recours}|null}`" }
+        '403': { description: Permission absente. }
+        '404': { description: Clé de personne invalide. }
+  /persons/{personKey}/canaux/{cible}/ecarter:
+    post:
+      operationId: ecarterCanal
+      summary: Mettre à l'écart l'e-mail ou le téléphone (appel et SMS ensemble)
+      description: Permission `workspaces.manage`. Ajout seul au registre d'opposition ; aucune levée par l'API. L'e-mail prévient le site, le téléphone non.
+      parameters:
+        - { name: personKey, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f]{64}$' } }
+        - { name: cible, in: path, required: true, schema: { type: string, enum: [email, telephone] } }
+      responses:
+        '201': { description: "`{cible, canaux, etat: oppose}`" }
+        '403': { description: Permission absente. }
+        '409': { description: Déjà opposé. }
+        '422': { description: "Cible non prise en charge (`sms` seul, `appel` seul, `lettre`) ou aucune coordonnée." }
 components:
   schemas:
     EntreeChronologie:

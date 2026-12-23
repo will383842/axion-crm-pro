@@ -1,0 +1,89 @@
+openapi: 3.1.0
+info:
+  title: Envoi — registre des envois (lecture et export d'accès)
+  version: 0.1.0
+  description: |
+    Lecture du texte envoyé (seule porte de déchiffrement : `LectureRegistre`, journalisée sans le texte) et export d'accès
+    pour une personne. Le texte est privé de ses liens de désinscription ; un contenu masqué n'est pas déchiffré.
+servers:
+  - url: /api/v1
+paths:
+  /envoi/registre/contenus/{id}/lecture:
+    post:
+      operationId: lireContenuRegistre
+      summary: Lire l'objet et le texte d'un envoi (motif obligatoire)
+      description: |
+        POST à corps JSON : l'adresse de la personne et le motif ne passent jamais dans l'URL (journaux d'accès, historique du navigateur).
+        Sans droit sur la ligne : 403, quelle que soit la personne proposée. Avec droit : 404 si la personne ne correspond pas.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [personne, motif]
+              properties:
+                personne: { type: string, minLength: 3, maxLength: 320 }
+                motif: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '200':
+          description: Contenu lu, masqué (« contenu masqué »), dont la clé a été détruite (`cle_detruite`) ou illisible (`illisible`).
+          content: { application/json: { schema: { $ref: '#/components/schemas/ContenuLu' } } }
+        '403': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '404': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '422': { $ref: './commun.yaml#/components/responses/Erreur' }
+  /envoi/registre/export:
+    post:
+      operationId: exporterRegistrePersonne
+      summary: Export d'accès — envois et objets pour une personne
+      description: |
+        POST à corps JSON (aucune adresse dans l'URL). Ne rend que les objets : le texte n'est ni déchiffré ni journalisé par l'export.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [personne]
+              properties:
+                personne: { type: string, minLength: 3, maxLength: 320 }
+      responses:
+        '200':
+          description: Envois de la personne ; objet nul s'il est masqué, illisible ou hors des droits de l'appelant.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties: { data: { type: array, items: { $ref: '#/components/schemas/EnvoiRegistre' } } }
+        '403': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '422': { $ref: './commun.yaml#/components/responses/Erreur' }
+components:
+  schemas:
+    ContenuLu:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [contenu_id, statut, message, objet, texte]
+          properties:
+            contenu_id: { type: string, format: uuid }
+            statut: { type: string, enum: [ok, masque, cle_detruite, illisible] }
+            message: { type: [string, 'null'] }
+            objet: { type: [string, 'null'] }
+            texte: { type: [string, 'null'] }
+    EnvoiRegistre:
+      type: object
+      required: [id, parti_le, origine, statut, objet]
+      properties:
+        id: { type: string, format: uuid }
+        parti_le: { type: string }
+        origine: { type: string, enum: [campagne, sequence, individuel, presse, boite_externe] }
+        campagne_id: { type: [string, 'null'] }
+        sequence_id: { type: [string, 'null'] }
+        etape: { type: [integer, 'null'] }
+        statut: { type: string, enum: [ok, masque, cle_detruite, illisible, sans_droit, sans_contenu] }
+        objet: { type: [string, 'null'] }

@@ -41,7 +41,7 @@
     },
     {
         "tache": "closure:collecte-sites-passages",
-        "horaire": "0 2 * * *",
+        "horaire": "0 10 * * 1-5",
         "fuseau": "Europe/Paris",
         "verrou_minutes": 60,
         "en_arriere_plan": false,
@@ -51,7 +51,7 @@
     },
     {
         "tache": "closure:collecte-sites-repassage",
-        "horaire": "0 3 * * 0",
+        "horaire": "0 11 * * 1",
         "fuseau": "Europe/Paris",
         "verrou_minutes": 60,
         "en_arriere_plan": false,

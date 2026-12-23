@@ -56,7 +56,8 @@ final class TirageEvenements
 
     /**
      * Reprise demandée par un humain : vide TOUT le retard, sans la borne des 72 h, alors que le tirage est encore arrêté.
-     * L'appelant ne le débloque qu'au retour : une exception le laisse arrêté, et la relance continue où on en était.
+     * À n'appeler que sous `sousVerrou()` : deux reprises mêlées, l'époque changeant entre la lecture du curseur et l'appel,
+     * sauteraient des événements en silence. L'appelant ne le débloque qu'au retour : une exception le laisse arrêté, et la relance continue où on en était.
      * L'époque mémorisée ne change que si la passerelle en a une autre. Ce que la passerelle a déjà purgé est perdu : la perte
      * est rangée (`perte:<de>-<à>`, type `inconnu`, au numéro de la borne) pour que le curseur la dépasse, et rendue.
      *
@@ -65,7 +66,6 @@ final class TirageEvenements
     public function rattraper(string $ws, string $source): array
     {
         $signaux = [];
-        $perdus = 0;
         $bascule = false;
         try {
             while (true) {
@@ -84,8 +84,7 @@ final class TirageEvenements
                     if ($avant === null || $e->curseurMinimal === null || $e->curseurMinimal <= (int) $avant) {
                         throw $e;
                     }
-                    $this->rangerPerte($ws, $source, (int) $avant, $e->curseurMinimal);
-                    $perdus += $e->curseurMinimal - (int) $avant;
+                    $this->rangerPerte($ws, $source, (int) $avant, $e->curseurMinimal, $signaux);
 
                     continue;
                 }
@@ -100,7 +99,7 @@ final class TirageEvenements
             $this->signaler($ws, $source, $signaux);
         }
 
-        return ['nouveaux' => $signaux['nouveaux'] ?? 0, 'perdus' => $perdus];
+        return ['nouveaux' => $signaux['nouveaux'] ?? 0, 'perdus' => $signaux['perdus'] ?? 0];
     }
 
     /**
@@ -109,9 +108,17 @@ final class TirageEvenements
      */
     private function unLot(string $ws, string $source, bool $reprise, array &$signaux): array
     {
-        $suite = $this->tireur->tirer($ws, $source, $this->curseur($ws, $source), ClientServeurEnvoiHmac::MAX_EVENEMENTS, now()->toDateTimeImmutable()->modify('-30 days'), $reprise);
+        $curseur = $this->curseur($ws, $source);
+        $suite = $this->tireur->tirer($ws, $source, $curseur, ClientServeurEnvoiHmac::MAX_EVENEMENTS, now()->toDateTimeImmutable()->modify('-30 days'), $reprise);
         $evenements = $suite->evenements;
         usort($evenements, static fn (EvenementSuivi $a, EvenementSuivi $b): int => $a->seq <=> $b->seq);
+        // La passerelle numérote sans trou par espace : si la suite ne commence pas juste après le curseur (début purgé, compris
+        // quand il ne reste aucun événement), ce qui manque ne viendra plus. Rangé AVANT le lot, jamais passé sous silence.
+        $connu = (int) ($curseur ?? 0);
+        $dernierManquant = $evenements !== [] ? $evenements[0]->seq - 1 : (ctype_digit($suite->curseurSuivant ?? '') ? (int) $suite->curseurSuivant : $connu);
+        if ($dernierManquant > $connu) {
+            $this->rangerPerte($ws, $source, $connu, $dernierManquant, $signaux);
+        }
         $nouveaux = 0;
         foreach ($evenements as $e) {
             $signes = $this->ranger($ws, $source, (string) $suite->epoque, $e);
@@ -143,6 +150,37 @@ final class TirageEvenements
         }
     }
 
+    /**
+     * Une seule reprise à la fois par espace et par source. Verrou de SESSION PostgreSQL (pas de transaction : elle resterait
+     * ouverte pendant les appels réseau, que le client refuse) ; la mort du processus le rend. Déjà pris : null, rien n'est fait.
+     *
+     * @template T
+     *
+     * @param  \Closure(): T  $f
+     * @return T|null
+     */
+    public static function sousVerrou(string $ws, string $source, \Closure $f): mixed
+    {
+        $cle = [self::cleVerrou($ws, $source)];
+        if (! (bool) DB::selectOne('SELECT pg_try_advisory_lock(hashtextextended(?, 0)) AS ok', $cle)->ok) {
+            return null;
+        }
+        try {
+            return $f();
+        } finally {
+            try {
+                DB::select('SELECT pg_advisory_unlock(hashtextextended(?, 0))', $cle);
+            } catch (\Throwable) {
+                // Connexion perdue : le verrou l'est aussi. Ne masque pas l'erreur d'origine.
+            }
+        }
+    }
+
+    public static function cleVerrou(string $ws, string $source): string
+    {
+        return "envoi:tirage:reprise:{$ws}:{$source}";
+    }
+
     public static function ou(string $ws, string $source): string
     {
         return "source {$source}, espace " . substr($ws, 0, 8);
@@ -153,13 +191,15 @@ final class TirageEvenements
         WorkspaceContext::run($ws, fn () => DB::table('envoi_serveurs')->where('workspace_id', $ws)->where('source', $source)->update(['epoque_passerelle' => $epoque]));
     }
 
-    private function rangerPerte(string $ws, string $source, int $apres, int $borne): void
+    /** @param array<string, int> $signaux */
+    private function rangerPerte(string $ws, string $source, int $apres, int $borne, array &$signaux): void
     {
+        $signaux['perdus'] = ($signaux['perdus'] ?? 0) + $borne - $apres;
         WorkspaceContext::run($ws, fn () => DB::table('envoi_evenements_serveur')->insertOrIgnore([
             'workspace_id' => $ws, 'source' => $source, 'sequence' => $borne, 'event_id' => 'perte:' . ($apres + 1) . '-' . $borne, 'type' => 'inconnu', 'id_injection' => '',
             'epoque' => DB::table('envoi_serveurs')->where('workspace_id', $ws)->where('source', $source)->value('epoque_passerelle'),
         ]));
-        $this->alerte->envoyer('Événements du serveur d’envoi définitivement perdus (' . self::ou($ws, $source) . ')', 'Numéros ' . ($apres + 1) . " à {$borne} purgés avant d’être lus : des rebonds durs peuvent manquer.", 'envoi', 'critique');
+        $this->alerte->envoyer('Événements du serveur d’envoi définitivement perdus (' . self::ou($ws, $source) . ')', 'Numéros ' . ($apres + 1) . " à {$borne} jamais lus (purgés, ou trop anciens pour ce tirage) : des rebonds durs peuvent manquer.", 'envoi', 'critique');
     }
 
     private function curseur(string $ws, string $source): ?string

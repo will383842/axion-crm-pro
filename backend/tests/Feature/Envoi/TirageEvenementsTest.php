@@ -4,9 +4,11 @@ use App\Envoi\Chauffe\ResolveurEnMemoire;
 use App\Envoi\Chauffe\ResolveurFournisseur;
 use App\Envoi\Registre\EmpreinteRegistre;
 use App\Envoi\Serveur\SignatureEnvoi;
+use App\Envoi\Serveur\TirageEvenements;
 use App\Envoi\Smtp\ResolveurHote;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
+use Illuminate\Database\Connection;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Factory;
@@ -196,7 +198,8 @@ test('la table est en ajout seul et cloisonnée par espace', function () {
 
 /**
  * Passerelle simulée, mêmes règles que `Passerelle::evenements()` : les $anciens premiers numéros ont plus de 72 h, les
- * $purges premiers sont purgés. Sans `reprise=1`, un curseur explicite sous la borne des 72 h reçoit 410.
+ * $purges premiers sont purgés. Sans `reprise=1`, un curseur explicite sous la borne des 72 h reçoit 410 ; sans curseur,
+ * `depuis` saute les $anciens (ici tenus aussi pour plus vieux que cette date).
  */
 function tiragePasserelle(int $total, int $anciens, int $purges = 0, string $epoque = '0123456789abcdef', string $injection = ''): Closure
 {
@@ -209,7 +212,7 @@ function tiragePasserelle(int $total, int $anciens, int $purges = 0, string $epo
         if ($q['curseur'] !== '' && (int) $q['curseur'] < $min) {
             return tirageReponse(['erreur' => 'rejeu_hors_fenetre', 'curseur_minimal' => $min], 410)($r);
         }
-        $depart = $q['curseur'] === '' ? $purges : (int) $q['curseur'];
+        $depart = $q['curseur'] === '' ? (($q['depuis'] ?? '') === '' ? $purges : max($purges, $anciens)) : (int) $q['curseur'];
         $fin = min($total, $depart + (int) $q['limite']);
         $lot = $depart >= $fin ? [] : array_map(fn (int $i) => tirageEvt($i, $i === $total && $injection !== '' ? 'rebond_dur' : 'livre', $i === $total ? $injection : ''), range($depart + 1, $fin));
 
@@ -293,7 +296,7 @@ test('--reprendre sur une même époque dont le compteur a reculé : refusé, ti
     tirageBloque($this->ws, 5);
     Http::fake(['*' => tirageReponse(['erreur' => 'curseur_desynchronise', 'epoque' => '0123456789abcdef', 'dernier' => 3], 409)]);
 
-    $this->artisan('envoi:tirer-evenements', ['workspace' => $this->ws, '--reprendre' => 'srv1'])->assertFailed();
+    $this->artisan('envoi:tirer-evenements', ['workspace' => $this->ws, '--reprendre' => 'srv1'])->expectsOutputToContain('compteur revenu en arrière')->assertFailed();
 
     expect(tirageSource($this->ws)->tirage_bloque_le)->not->toBeNull()->and(tirageSource($this->ws)->epoque_passerelle)->toBe('0123456789abcdef');
 });
@@ -383,4 +386,102 @@ test('envoi:rebonds-observes : compte sans rien écrire, puis --appliquer met à
     expect(DB::table('email_suppressions')->where('email_hash', ListeSuppression::empreinte(TIRAGE_ADRESSE))->pluck('occurrences')->map(fn ($n) => (int) $n)->all())->toBe([1])
         ->and(tirageNombre($this->ws))->toBe(2)
         ->and(WorkspaceContext::run($this->ws, fn () => DB::table('envoi_journal_commandes')->where('commande', 'rebonds_observes_appliques')->value('auteur')))->toBe('test');
+});
+
+/** Une AUTRE session PostgreSQL (un verrou de session est réentrant dans la sienne) : ce qu'obtiendrait une seconde commande. */
+function tirageAutreSession(): Connection
+{
+    config(['database.connections.autre_session' => config('database.connections.' . DB::getDefaultConnection())]);
+
+    return DB::connection('autre_session');
+}
+
+function tirageVerrouLibre(string $ws, string $source = 'srv1'): bool
+{
+    $cle = [TirageEvenements::cleVerrou($ws, $source)];
+    $libre = (bool) tirageAutreSession()->selectOne('SELECT pg_try_advisory_lock(hashtextextended(?, 0)) AS ok', $cle)->ok;
+    if ($libre) {
+        tirageAutreSession()->select('SELECT pg_advisory_unlock(hashtextextended(?, 0))', $cle);
+    }
+
+    return $libre;
+}
+
+test('--reprendre pendant une autre reprise de la même source : refusé clairement, aucun appel, tirage toujours bloqué', function () {
+    tirageBloque($this->ws, 5);
+    Http::fake(['*' => tiragePasserelle(10, 10)]);
+    $prendre = 'SELECT pg_advisory_lock(hashtextextended(?, 0))';
+    tirageAutreSession()->select($prendre, [TirageEvenements::cleVerrou($this->ws, 'srv1')]);
+
+    try {
+        $this->artisan('envoi:tirer-evenements', ['workspace' => $this->ws, '--reprendre' => 'srv1'])->expectsOutputToContain('déjà en cours')->assertFailed();
+        Http::assertNothingSent();
+        expect(tirageNombre($this->ws))->toBe(5)->and(tirageSource($this->ws)->tirage_bloque_le)->not->toBeNull();
+    } finally {
+        tirageAutreSession()->select('SELECT pg_advisory_unlock_all()');
+    }
+
+    // Un autre espace ou une autre source ne gêne pas.
+    tirageAutreSession()->select($prendre, [TirageEvenements::cleVerrou($this->ws, 'srv2')]);
+    tirageAutreSession()->select($prendre, [TirageEvenements::cleVerrou((string) Str::uuid(), 'srv1')]);
+    try {
+        $this->artisan('envoi:tirer-evenements', ['workspace' => $this->ws, '--reprendre' => 'srv1'])->assertSuccessful();
+    } finally {
+        tirageAutreSession()->select('SELECT pg_advisory_unlock_all()');
+    }
+    expect(tirageNombre($this->ws))->toBe(10)->and(tirageSource($this->ws)->tirage_bloque_le)->toBeNull();
+});
+
+test('--reprendre tient le verrou pendant tout le rattrapage et le rend toujours, succès ou échec', function () {
+    tirageBloque($this->ws, 600);
+    $libre = [];
+    $panne = true;
+    $passerelle = tiragePasserelle(1300, 1300);
+    Http::fake(['*' => function (Request $r) use (&$libre, &$panne, $passerelle) {
+        $libre[] = tirageVerrouLibre($this->ws);
+
+        return $panne ? tirageReponse(['erreur' => 'erreur_interne'], 500)($r) : $passerelle($r);
+    }]);
+
+    $this->artisan('envoi:tirer-evenements', ['workspace' => $this->ws, '--reprendre' => 'srv1'])->assertFailed();
+    expect($libre)->toBe([false])->and(tirageVerrouLibre($this->ws))->toBeTrue();
+
+    $panne = false;
+    $this->artisan('envoi:tirer-evenements', ['workspace' => $this->ws, '--reprendre' => 'srv1'])->assertSuccessful();
+    expect($libre)->toBe([false, false, false])->and(tirageVerrouLibre($this->ws))->toBeTrue()->and(tirageNombre($this->ws))->toBe(1300);
+});
+
+test('nouvelle époque dont le début est déjà purgé : perte annoncée, rangée et alertée, jamais « 0 perdu(s) »', function (int $total) {
+    tirageBloque($this->ws, 5);
+    Http::fake(['*' => tiragePasserelle($total, $total, 40, 'fedcba9876543210')]);
+
+    $alertes = tirageAlertes(fn () => $this->artisan('envoi:tirer-evenements', ['workspace' => $this->ws, '--reprendre' => 'srv1'])
+        ->expectsOutputToContain(' 40 perdu(s)')->assertSuccessful());
+    $this->artisan('envoi:tirer-evenements', ['workspace' => $this->ws])->assertSuccessful(); // ni nouvelle perte, ni 410
+
+    $traces = array_values(array_filter(tirageLignes($this->ws), fn ($l) => str_starts_with($l->event_id, 'perte:')));
+    expect($traces)->toHaveCount(1)->and($traces[0]->event_id)->toBe('perte:1-40')->and($traces[0]->epoque)->toBe('fedcba9876543210')
+        ->and(tirageNombre($this->ws))->toBe(5 + 1 + $total - 40)
+        ->and(array_filter($alertes, fn ($t) => str_contains($t, 'définitivement perdus')))->toHaveCount(1);
+})->with(['il en reste' => [45], 'tout est purgé' => [40]]);
+
+test('tirage ordinaire : un premier numéro qui ne suit pas le curseur est alerté et rangé, le reste est lu', function () {
+    Http::fake(['*' => tirageLot([tirageEvt(1, 'livre'), tirageEvt(2, 'livre')])]);
+    $tirer = fn () => $this->artisan('envoi:tirer-evenements', ['workspace' => $this->ws])->assertSuccessful();
+    expect(tirageAlertes($tirer))->toBe([]);
+
+    Http::swap(new Factory);
+    Http::fake(['*' => tirageLot([tirageEvt(6, 'livre'), tirageEvt(5, 'livre')])]);
+
+    expect(implode('|', tirageAlertes($tirer)))->toContain('définitivement perdus')
+        ->and(array_column(tirageLignes($this->ws), 'event_id'))->toBe(['e:1', 'e:2', 'perte:3-4', 'e:5', 'e:6']);
+});
+
+test('--reprendre sur une nouvelle époque : les événements de plus de 30 jours sont lus aussi', function () {
+    tirageBloque($this->ws, 5);
+    Http::fake(['*' => tiragePasserelle(10, 8, 0, 'fedcba9876543210')]);
+
+    $this->artisan('envoi:tirer-evenements', ['workspace' => $this->ws, '--reprendre' => 'srv1'])->expectsOutputToContain('10 événement(s) rattrapé(s), 0 perdu(s)')->assertSuccessful();
+
+    expect(tirageNombre($this->ws))->toBe(15);
 });

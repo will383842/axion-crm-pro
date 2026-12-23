@@ -57,7 +57,13 @@ class EnvoiTirerEvenements extends Command
             return self::FAILURE;
         }
         if ($reprendre !== null) {
-            return $this->reprendre($tirage, (string) $ws, (string) $reprendre);
+            // L'état « arrêté » est relu SOUS le verrou : une reprise qui vient de finir n'est pas refaite.
+            $code = TirageEvenements::sousVerrou((string) $ws, (string) $reprendre, fn (): int => $this->reprendre($tirage, (string) $ws, (string) $reprendre));
+            if ($code === null) {
+                $this->error('Une reprise de cette source est déjà en cours pour cet espace : rien n’a été fait. Attendre sa fin.');
+            }
+
+            return $code ?? self::FAILURE;
         }
         $total = 0;
         $echecs = 0;

@@ -5,7 +5,10 @@ namespace App\Console\Commands;
 use App\Crm\Outbound\ApporteursConnus;
 use App\Crm\Outbound\ConsentOutboundRecorder;
 use App\Crm\Outbound\OppositionSortante;
+use App\Crm\Outbound\RattrapageTransmissions;
+use App\Crm\Outbound\TransmissionsSortantes;
 use App\Support\WorkspaceContext;
+use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -30,6 +33,8 @@ use Throwable;
  * S'il en a une, c'est elle qui fait foi (venue du site : rien ne part). Une opposition générale se lit dans la trace du GESTE
  * (demande RGPD traitée en console, registre d'opposition), pas seulement dans `opt_out` : si l'adresse y était déjà, le geste n'y a
  * rien ajouté ({@see self::generalesSansReseau()}).
+ *
+ * MC-08 : les transmissions d'apporteur des personnes opposées ({@see RattrapageTransmissions}), si leur réglage est ouvert.
  *
  * Aucune suppression, aucune modification d'une ligne existante : on ne fait qu'ajouter des lignes d'outbox.
  * Rien ne sort tant que `CRM_OUTBOUND_ENABLED` est faux.
@@ -234,6 +239,11 @@ class CrmOutboundRattraper extends Command
             array_keys($bilan),
             array_values($bilan),
         ));
+        if (TransmissionsSortantes::actives()) { // MC-08 : `--limit` vaut pour chaque partie
+            $t = (new RattrapageTransmissions)->executer(CarbonImmutable::instance($depuis), $demandes ?? $this->originesDesDemandes(), self::SOURCES_A_PROUVER, $appliquer, $inclureAbandonnes, $limite);
+            $this->info(sprintf('Transmissions d\'apporteur : %d à rattraper, %d rattrapées, %d exclues (origine douteuse), %d erreurs.', $t['a_rattraper'], $t['rattrapes'], $t['exclues_origine_douteuse'], $t['erreurs']));
+            $bilan['erreurs'] += $t['erreurs'];
+        }
 
         return $bilan['erreurs'] > 0 ? self::FAILURE : self::SUCCESS;
     }

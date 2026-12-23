@@ -262,7 +262,8 @@ class GdprPortabilityService
             // La table les conserve comme preuve de transmission ; la personne
             // a le droit de savoir que le signal est parti, et quand.
             'signaux_envoyes_au_site' => DB::table('crm_outbound_events')
-                ->where('email_hash', hash('sha256', $email))
+                // MC-08 : une transmission d'apporteur porte l'empreinte de l'adresse dans `payload`.
+                ->where(fn ($q) => $q->where('email_hash', hash('sha256', $email))->orWhereRaw("payload ->> 'personne_email_hash' = ?", [hash('sha256', $email)]))
                 ->get(['event_type', 'scope', 'status', 'sent_at', 'created_at'])->toArray(),
         ];
 

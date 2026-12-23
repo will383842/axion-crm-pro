@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Outbound\OppositionSortante;
+use App\Crm\Outbound\TransmissionsSortantes;
 use App\Crm\Presse\LienJournalisteContact;
 use App\Crm\Presse\PersonneReelle;
 use App\Crm\Sites\QuarantaineSite;
@@ -701,7 +703,7 @@ class JournalistsController extends ApiController
         // l'opposition (point de sauvegarde) ; le rattrapage reprend.
         DB::transaction(function () use ($journalist): void {
             $journalist->update(['opt_out' => true]);
-            $this->signalerOpposition(LienJournalisteContact::opposer((int) $journalist->id), 'opposition_presse');
+            $this->signalerOpposition(LienJournalisteContact::opposer((int) $journalist->id), 'opposition_presse', $journalist);
         });
 
         return $this->ok($journalist);
@@ -727,7 +729,7 @@ class JournalistsController extends ApiController
 
         DB::transaction(function () use ($journalist): void {
             $empreintes = LienJournalisteContact::opposer((int) $journalist->id);
-            $this->signalerOpposition($empreintes, 'effacement_presse');
+            $this->signalerOpposition($empreintes, 'effacement_presse', $journalist);
             LienJournalisteContact::masquerContactsDe([(int) $journalist->id]);
             $journalist->delete();
             DB::table('journalists')->where('id', $journalist->id)->update(['opt_out' => true]);
@@ -739,11 +741,13 @@ class JournalistsController extends ApiController
     /**
      * @param  list<string>  $empreintes  adresses opposées (empreintes sha256)
      */
-    private function signalerOpposition(array $empreintes, string $motif): void
+    private function signalerOpposition(array $empreintes, string $motif, Journalist $journalist): void
     {
+        // MC-08 : par la personne et non par l'adresse, pour un journaliste qui n'a qu'un numéro.
+        (new TransmissionsSortantes)->signalerSansBloquer(PersonneDuRefus::journaliste((int) $journalist->id), $motif, 'console_presse', array_filter([(string) $journalist->phone]));
         $sortante = new OppositionSortante;
         foreach ($empreintes as $empreinte) {
-            $sortante->signalerSansBloquer($empreinte, 'business', $motif, 'console_presse');
+            $sortante->signalerSansBloquer($empreinte, 'business', $motif, 'console_presse', transmissions: false);
         }
     }
 }

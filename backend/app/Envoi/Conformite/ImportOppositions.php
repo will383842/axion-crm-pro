@@ -84,7 +84,7 @@ final class ImportOppositions
         // APRÈS le COMMIT : l'anti-boucle et le dédoublonnage sont décidés par OppositionSortante, jamais ici.
         $sortante = new OppositionSortante;
         foreach ($empreintes as $e) {
-            $sortante->signalerSansBloquer($e, 'business', 'registre_manuel', 'registre_manuel');
+            $sortante->signalerSansBloquer($e, 'business', 'registre_manuel', 'registre_manuel', transmissions: false); // déjà signalées avec le lot
         }
 
         return ['etape' => 'confirmation', 'valides' => count($a['valides']), 'deja_presentes' => $a['deja'], 'refusees' => $a['refusees'], 'import_id' => $importId];

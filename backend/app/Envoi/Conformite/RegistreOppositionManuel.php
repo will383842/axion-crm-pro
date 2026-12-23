@@ -3,6 +3,7 @@
 namespace App\Envoi\Conformite;
 
 use App\Crm\Outbound\OppositionSortante;
+use App\Crm\Outbound\TransmissionsSortantes;
 use App\Crm\Personnes\NatureEmail;
 use App\Exceptions\DelaiRequeteDepassee;
 use App\Support\DelaiRequeteSql;
@@ -143,6 +144,7 @@ final class RegistreOppositionManuel
         foreach ($empreintes as $e) {
             ListeSuppression::inscrireEmpreinte($e, ListeSuppression::MANUEL, 'registre_manuel');
         }
+        (new TransmissionsSortantes)->signalerLotSansBloquer($empreintes, 'registre_manuel', 'registre_manuel'); // MC-08 : dans la transaction du lot
 
         return $empreintes;
     }
@@ -168,7 +170,7 @@ final class RegistreOppositionManuel
                 'created_at' => now(),
             ]);
         }
-        (new OppositionSortante)->signalerSansBloquer($empreinte, 'business', 'registre_manuel', 'registre_manuel');
+        (new OppositionSortante)->signalerAdresseSansBloquer($adresseNormalisee, 'business', 'registre_manuel', 'registre_manuel');
     }
 
     /** Vrai si le domaine de l'adresse (ou un domaine parent) ou le SIREN est au registre de l'espace. */

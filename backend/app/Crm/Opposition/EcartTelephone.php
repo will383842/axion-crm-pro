@@ -216,6 +216,20 @@ final class EcartTelephone
     }
 
     /**
+     * La même personne, avec toutes ses fiches et ses numéros : ce que {@see self::marquerPorteurs()} rassemble, en LECTURE SEULE.
+     *
+     * @param  list<string>  $numeros  numéros qu'on lui connaît déjà
+     */
+    public static function personneEntiere(PersonneDuRefus $personne, array $numeros = [], ?string $workspaceId = null): PersonneDuRefus
+    {
+        $espaces = $workspaceId === null ? EffacementCoordonneesFiches::espaces() : [$workspaceId];
+        $porteurs = array_fill_keys($espaces, []);
+        self::reunir($espaces, array_values(array_unique(array_merge([], ...array_map(PersonneDuRefus::numerosDe(...), $numeros)))), $personne, $porteurs);
+
+        return $personne;
+    }
+
+    /**
      * Parmi ces numéros, ceux qui ne désignent pas une personne : portés par plusieurs, ou standard d'une entreprise de l'espace. Un champ
      * qui porte plusieurs numéros n'est jamais rendu : on ne sait pas lequel est refusé.
      *

@@ -224,6 +224,18 @@ final class PersonneDuRefus
         return array_map('strval', array_keys($this->cles));
     }
 
+    /** @return list<string> empreintes de ses adresses */
+    public function empreintes(): array
+    {
+        return array_map('strval', array_keys($this->empreintes));
+    }
+
+    /** Un nom écrit en SQL, ramené à la forme que compare {@see self::estSienne()}. */
+    public static function nomSql(string $expression): string
+    {
+        return "normalize_name(regexp_replace({$expression}, '" . self::LIAISONS . "', ' ', 'g'))";
+    }
+
     /** @return list<string> ses numéros dans cet espace, ou dans tous */
     public function numeros(?string $workspaceId = null): array
     {

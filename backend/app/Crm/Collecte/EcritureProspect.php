@@ -5,6 +5,7 @@ namespace App\Crm\Collecte;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\JournalTelephone;
 use App\Crm\Opposition\PersonneDuRefus;
+use App\Crm\Outbound\TransmissionsSortantes;
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Telephone\NormaliseurTelephone;
 use Illuminate\Database\QueryException;
@@ -172,6 +173,16 @@ final class EcritureProspect
         (new OppositionParCanal)->enregistrer($espace, $id, $canal, 'fiche');
         if ($canal !== 'email') {
             self::inscrireNumeros($espace, $id);
+        }
+        if (TransmissionsSortantes::actives()) { // MC-08 : la même personne a pu être transmise par un apporteur
+            $personne = OppositionParCanal::personne($espace, $id);
+            (new TransmissionsSortantes)->signalerSansBloquer(
+                PersonneDuRefus::prospect($espace, $personne['fiches'], $personne['emails']),
+                $canal === 'email' ? TransmissionsSortantes::MOTIF_REFUS_EMAIL : TransmissionsSortantes::MOTIF_REFUS_APPEL,
+                'fiche_prospect',
+                $personne['numeros'],
+                $espace,
+            );
         }
 
         return $id;

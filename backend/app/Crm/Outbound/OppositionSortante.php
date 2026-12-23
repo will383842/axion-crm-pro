@@ -2,6 +2,7 @@
 
 namespace App\Crm\Outbound;
 
+use App\Crm\Opposition\PersonneDuRefus;
 use Closure;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
@@ -87,9 +88,11 @@ final class OppositionSortante
      * Met en file `consent_optout` pour (empreinte, portée). LÈVE en cas d'erreur.
      *
      * @param  bool  $reprendreAbandonnes  portée `reseau` : reprendre aussi un événement abandonné (`gave_up`)
+     * @param  ?PersonneDuRefus  $personne  MC-08 : qui s'oppose, si l'appelant en sait plus que l'empreinte (jamais gardé)
+     * @param  bool  $transmissions  faux : l'appelant signale lui-même les transmissions d'apporteur
      * @return ?string l'`event_id`, ou null si rien ne part (origine site, source inconnue, déjà signalé)
      */
-    public function signaler(string $empreinte, string $portee, string $motif, string $canal, bool $reprendreAbandonnes = true): ?string
+    public function signaler(string $empreinte, string $portee, string $motif, string $canal, bool $reprendreAbandonnes = true, ?PersonneDuRefus $personne = null, bool $transmissions = true): ?string
     {
         if (preg_match('/^[0-9a-f]{64}$/', $empreinte) !== 1) {
             throw new InvalidArgumentException('Empreinte invalide : 64 caractères hexadécimaux minuscules attendus.');
@@ -99,6 +102,10 @@ final class OppositionSortante
         }
         if (! in_array($motif, self::MOTIFS, true)) {
             throw new InvalidArgumentException('Motif inconnu.');
+        }
+        if ($transmissions && $portee === 'business' && $motif !== 'rattrapage' && TransmissionsSortantes::actives()) {
+            // MC-08 : les transmissions d'apporteur de cette personne. Le geste décide, comme pour le réseau ; un échec ne retient rien.
+            (new TransmissionsSortantes)->signalerSansBloquer($personne ?? PersonneDuRefus::parEmpreinte($empreinte), $motif, $canal);
         }
 
         return DB::transaction(function () use ($empreinte, $portee, $motif, $canal, $reprendreAbandonnes): ?string {
@@ -255,7 +262,7 @@ final class OppositionSortante
     /** Idem {@see self::signaler()} à partir de l'adresse (l'empreinte est calculée ici, l'adresse n'est pas gardée). */
     public function signalerAdresse(string $email, string $portee, string $motif, string $canal): ?string
     {
-        return $this->signaler(ConsentOutboundRecorder::hashEmail($email), $portee, $motif, $canal);
+        return $this->signaler(ConsentOutboundRecorder::hashEmail($email), $portee, $motif, $canal, personne: PersonneDuRefus::parAdresse($email));
     }
 
     /**
@@ -263,9 +270,9 @@ final class OppositionSortante
      * imbriquée) + journal sans adresse. L'opposition de l'appelant est toujours validée ; le rattrapage
      * (`crm:outbound-rattraper`) reprend ce qui n'est pas parti.
      */
-    public function signalerSansBloquer(string $empreinte, string $portee, string $motif, string $canal): ?string
+    public function signalerSansBloquer(string $empreinte, string $portee, string $motif, string $canal, ?PersonneDuRefus $personne = null, bool $transmissions = true): ?string
     {
-        return $this->sansBloquer($empreinte, $portee, $motif, fn (): ?string => $this->signaler($empreinte, $portee, $motif, $canal));
+        return $this->sansBloquer($empreinte, $portee, $motif, fn (): ?string => $this->signaler($empreinte, $portee, $motif, $canal, personne: $personne, transmissions: $transmissions));
     }
 
     /** @param  Closure(): ?string  $emission  dans sa propre transaction (point de sauvegarde) */
@@ -333,6 +340,6 @@ final class OppositionSortante
 
     public function signalerAdresseSansBloquer(string $email, string $portee, string $motif, string $canal): ?string
     {
-        return $this->signalerSansBloquer(ConsentOutboundRecorder::hashEmail($email), $portee, $motif, $canal);
+        return $this->signalerSansBloquer(ConsentOutboundRecorder::hashEmail($email), $portee, $motif, $canal, PersonneDuRefus::parAdresse($email));
     }
 }

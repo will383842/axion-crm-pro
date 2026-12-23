@@ -520,6 +520,9 @@ return [
         // V2-29 : destination du SEUL type `reseau_apporteur_changed` (abonnement à la lettre réseau).
         // Vide = refus tracé (la ligne reste en attente, rien ne part).
         'reseau_webhook_url' => env('SITE_CRM_RESEAU_WEBHOOK_URL', ''),
+        // MC-08 : opposition ou effacement d'une personne transmise par un apporteur (`site:transmission:<uuid>`), et accusé neutre.
+        // Faux : rien n'est cherché, écrit ni émis. À n'ouvrir qu'APRÈS le site, qui refuse encore ces événements.
+        'transmissions_enabled' => env('CRM_OUTBOUND_TRANSMISSIONS_ENABLED', false),
         'max_attempts' => (int) env('CRM_OUTBOUND_MAX_ATTEMPTS', 8),
         'timeout_seconds' => (int) env('CRM_OUTBOUND_TIMEOUT', 10),
         'batch_size' => (int) env('CRM_OUTBOUND_BATCH', 100),

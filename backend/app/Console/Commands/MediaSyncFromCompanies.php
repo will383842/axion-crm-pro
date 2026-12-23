@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\ParcourtLesEspaces;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -34,11 +35,18 @@ use Illuminate\Support\Facades\DB;
  */
 class MediaSyncFromCompanies extends Command
 {
+    use ParcourtLesEspaces;
+
     protected $signature = 'media:sync-from-companies';
 
     protected $description = 'Aligne les médias liés à une entreprise sur les infos de leur entreprise (anti-divergence).';
 
     public function handle(): int
+    {
+        return $this->dansChaqueEspace(fn (string $espace): int => $this->aligner($espace));
+    }
+
+    private function aligner(string $espace): int
     {
         // 1) Site web : miroir pour un média rattaché à son éditeur ; hérité
         //    SEULEMENT s'il manque pour un média rattaché par l'harmonisation.
@@ -52,7 +60,7 @@ class MediaSyncFromCompanies extends Command
                 enriched_at = COALESCE(m.enriched_at, now()),
                 updated_at = now()
             FROM companies c
-            WHERE m.company_id = c.id
+            WHERE m.workspace_id = ? AND m.company_id = c.id
               AND c.website IS NOT NULL
               AND m.website IS DISTINCT FROM c.website
               AND (
@@ -64,7 +72,7 @@ class MediaSyncFromCompanies extends Command
                     SELECT 1 FROM media p
                     WHERE m.media_type = 'tv_emission' AND p.id = m.parent_media_id AND p.company_id = m.company_id
               )
-        SQL);
+        SQL, [$espace]);
 
         // 2) Email / téléphone : hérités uniquement si le média ne les a pas.
         $contactSynced = DB::affectingStatement(<<<'SQL'
@@ -81,7 +89,7 @@ class MediaSyncFromCompanies extends Command
                     ELSE m.enriched_at END,
                 updated_at = now()
             FROM companies c
-            WHERE m.company_id = c.id
+            WHERE m.workspace_id = ? AND m.company_id = c.id
               AND m.deleted_at IS NULL
               AND NOT EXISTS (
                     SELECT 1 FROM media p
@@ -91,7 +99,7 @@ class MediaSyncFromCompanies extends Command
                     (m.email IS NULL AND c.email_generic IS NOT NULL)
                  OR (m.phone IS NULL AND c.phone IS NOT NULL)
               )
-        SQL);
+        SQL, [$espace]);
 
         $this->info("✓ Sync média←entreprise : {$siteSynced} sites alignés, {$contactSynced} contacts hérités.");
 

@@ -52,6 +52,8 @@ Variables de l'envoi (toutes posées dans le `.env` du serveur du CRM, jamais da
 ## J-21 — serveur installé
 1. Geste : suivre `infra/serveur-envoi/RUNBOOK.md` (installation, puis DKIM), **poser `limites.json`** (section suivante), puis
    la ligne `PASSERELLE_KUMO_URL`. Ordre imposé : **la passerelle AVANT le CRM**, à l'installation comme à chaque mise à jour.
+   **Aucun envoi entre les deux** : un CRM pas encore à jour compte un refus de la passerelle comme un échec, et arrête le contact au dixième.
+   Si l'envoi réel tourne déjà : `php artisan envoi:tout-arreter <ID_ESPACE>` avant, `php artisan envoi:reprendre <ID_ESPACE>` après.
 2. Poser sur le serveur du CRM : `ENVOI_SERVEUR_URLS`, `ENVOI_SERVEUR_SECRETS`, `ENVOI_SERVEUR_CLE_ID`,
    `ENVOI_SERVEUR_CLE_IDS`, `ENVOI_SERVEUR_CA_PATH`, `ENVOI_SERVEUR_CLIENT_CERT_PATH`, `ENVOI_SERVEUR_CLIENT_KEY_PATH`,
    `ENVOI_SERVEUR_EMPREINTE_CLE`, `ENVOI_SERVEUR_CONNECT_TIMEOUT`, `ENVOI_SERVEUR_TIMEOUT`.
@@ -75,7 +77,7 @@ clés sont obligatoires, aucune autre n'est admise ; les nombres sont des entier
 | `domaines_interdits` | domaines jamais admis, sous-domaines compris. L'emporte sur `hotes_liens` : ne pas y mettre un domaine dont dépend l'hôte de désinscription |
 | `domaines_suspendus` | domaines d'envoi à arrêter tout de suite, sans toucher au CRM |
 | `plafonds` | `jour` et `heure` par espace, `domaine_jour` par domaine d'envoi, `global_jour` pour tout le serveur |
-| `debit_minute` | messages par minute, tous espaces confondus |
+| `debit_minute` | messages par minute, tous espaces confondus ; 1 au moins (à 0, le fichier est refusé : pour tout couper, voir « Coupure ») |
 
 `hotes_liens`, nom **exact** (un domaine n'admet pas ses sous-domaines ; `www.` se déclare à part) :
 - l'hôte du lien de désinscription, présent dans **chaque** message : celui de `ENVOI_DESINSCRIPTION_URL_APP` ou `ENVOI_DESINSCRIPTION_URL_API`
@@ -246,12 +248,13 @@ même pour un domaine qu'on n'utilise plus.
 - Retour arrière : rien n'est parti ; ne rien supprimer, mettre la campagne en pause.
 
 ## J-1 — contrôle des liens en « bloquer »
-Le blocage s'impose de lui-même dès que `ENVOI_REEL_ACTIF` est vrai. Le poser la veille montre ce qui serait retenu, avant que rien ne parte.
-1. Allumer la surveillance au moins une heure avant (voir « Contrôle des liens »), puis `php artisan envoi:liens:listes` (code 0).
-2. Poser `ENVOI_CONTROLE_LIENS=bloquer`, puis `php artisan config:clear && php artisan queue:restart`.
-3. Pour chaque campagne prête, onglet « Liens » : corriger le message, ou autoriser le lien **et** ajouter son hôte à `hotes_liens`. L'autorisation
-   est refusée (409) tant que l'hôte est suspendu, injoignable ou pas encore contrôlé.
-- Contrôle : l'onglet « Liens » n'affiche plus la mention du mode « avertir » ; aucun message retenu sans décision.
+Le blocage s'impose de lui-même dès que `ENVOI_REEL_ACTIF` est vrai. **L'onglet « Liens » reste vide jusque-là** : seul un vrai cycle d'envoi le
+remplit. Un onglet vide la veille ne prouve donc rien ; le contrôle se fait à la main.
+1. Relire les liens de chaque campagne prête : chaque hôte est voulu et figure dans `hotes_liens` (`limites.json`).
+2. Allumer la surveillance au moins une heure avant (voir « Contrôle des liens »), puis `php artisan envoi:liens:listes` et
+   `php artisan envoi:liens:sonde` (code 0) ; corriger tout hôte signalé.
+3. Poser `ENVOI_CONTROLE_LIENS=bloquer`, puis `php artisan config:clear && php artisan queue:restart`.
+- Contrôle : l'onglet « Liens » n'affiche plus la mention du mode « avertir » ; les deux commandes ne signalent aucun hôte des campagnes prêtes.
 - Retour arrière : `ENVOI_CONTROLE_LIENS=avertir`, sans effet une fois `ENVOI_REEL_ACTIF` vrai.
 
 ## J0 — bascule (le fondateur, lui seul)
@@ -263,6 +266,9 @@ Le blocage s'impose de lui-même dès que `ENVOI_REEL_ACTIF` est vrai. Le poser 
 5. Redémarrer les services (`php artisan config:clear && php artisan queue:restart`).
 6. Commande : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo`.
 7. Premier cycle : `php artisan envoi:cycle` (il tourne ensuite chaque minute, planifié, tant que la porte est ouverte).
+8. Aussitôt après ce premier cycle, onglet « Liens » de chaque campagne active : pour tout message retenu, corriger le message, ou autoriser le
+   lien **et** ajouter son hôte à `hotes_liens`. L'autorisation est refusée (409) tant que l'hôte est suspendu, injoignable ou pas encore contrôlé.
+   Un message retenu n'est pas perdu : il est réessayé plus tard.
 - Contrôle : première injection de 1 message à une adresse témoin ; plafonds `ENVOI_PLAFOND_JOUR` respectés ; la réception
   est confirmée par `php artisan envoi:temoins-lister <ID_ESPACE>`.
 - Retour arrière : voir « Coupure ». Pour un domaine seulement : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> faux`.

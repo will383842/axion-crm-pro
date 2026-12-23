@@ -40,6 +40,9 @@ final class Limites
                 return null;
             }
         }
+        if ($d['debit_minute'] < 1) {
+            return null; // à zéro, chaque message serait réessayé à la minute, toute la journée
+        }
         foreach (self::LISTES as $l) {
             if (! is_array($d[$l]) || ! array_is_list($d[$l])) {
                 return null;

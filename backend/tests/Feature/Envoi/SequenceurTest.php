@@ -1732,3 +1732,46 @@ test('autres garde-fous du serveur (plafond, lien, domaine) : toujours reportés
     expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::REPORTE => 1])
         ->and(new DateTimeImmutable((string) seqEtat($ins)->prochaine_echeance))->toEqual($this->maintenant->modify('+1 day'));
 })->with(['plafond', 'pause_abus', 'lien_interdit', 'from_interdit']);
+
+/** Séquence de deux étapes au corps donné, destinataire en relance (aucun motif de contenu) : [inscription]. */
+function seqRelance(object $t, string $email, string $corps): string
+{
+    $sid = seqSequence($t, 2);
+    DB::table('envoi_sequence_etapes')->where('sequence_id', $sid)->update(['corps' => $corps]);
+    [, $contact] = seqFiche($t, $email);
+    $ins = seqInscrire($t, $sid, $contact);
+    DB::table('envoi_inscriptions_evenements')->insert(['workspace_id' => $t->ws, 'inscription_id' => $ins, 'entreprise_id' => seqEtat($ins)->entreprise_id, 'empreinte_adresse' => seqEtat($ins)->empreinte_adresse, 'evenement' => 'reponse']);
+
+    return $ins;
+}
+
+test('ENV-L5B suites : une ancienne attente résolue par un envoi réussi ne fait pas alerter dès le premier refus suivant', function () {
+    config(['envoi.liens.mode' => 'avertir', 'envoi.reel_actif' => true, 'envoi.liens.surveillance_active' => true, 'envoi.liens.sonde_active' => false]);
+    $ins = seqRelance($this, 'resolue@zz-client.example.invalid', 'Voir https://' . SEQ_DOMAINE . '/offre');
+    DB::table('envoi_liens_hotes')->insert(['workspace_id' => $this->ws, 'hote' => SEQ_DOMAINE, 'vu_le' => now(), 'cree_le' => now()->subDays(60)]);
+    $avancer = function (string $duree): void {
+        $this->maintenant = $this->maintenant->modify($duree);
+        $this->travelTo(now()->modify($duree));
+    };
+    $panne = fn (string $m) => str_starts_with($m, 'envoi.liens_surveillance_en_panne');
+    Log::spy();
+    seqRejouer($this, $ins);
+    expect(seqEtat($ins)->derniere_erreur)->toContain(MotifLien::ControleEnAttente->debut());
+
+    // La surveillance passe, le premier message part : l'attente est résolue.
+    $avancer('+2 hours');
+    DB::table('envoi_liens_hotes')->where('hote', SEQ_DOMAINE)->update(['non_liste_le' => now(), 'liste_controle_le' => now()]);
+    seqRejouer($this, $ins);
+    expect(seqMessages($ins)[0]->statut)->toBe('envoye');
+
+    // Trois jours plus tard, surveillance éteinte puis tout juste rallumée : premier refus, pas encore une panne.
+    $avancer('+3 days');
+    seqRejouer($this, $ins);
+    expect(seqMessages($ins))->toHaveCount(1)->and((int) seqEtat($ins)->etape_courante)->toBe(2);
+    Log::shouldNotHaveReceived('critical', [Mockery::on($panne), Mockery::any()]);
+
+    // Toujours aucun passage deux heures après : c'en est une.
+    $avancer('+2 hours');
+    seqRejouer($this, $ins);
+    Log::shouldHaveReceived('critical')->withArgs($panne)->once();
+});

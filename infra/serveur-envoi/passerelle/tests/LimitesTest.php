@@ -63,6 +63,7 @@ final class LimitesTest extends PasserelleTestCase
                 $cas[] = ['plafonds' => [$cle => $faux] + $bon['plafonds']] + $bon;
             }
         }
+        $cas[] = ['debit_minute' => 0] + $bon; // un débit nul ferait réessayer chaque message à la minute
         foreach ($cas as $contenu) {
             file_put_contents($this->fichierLimites, json_encode($contenu, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
             $this->refus($this->injecter(self::ID_1), 503, 'limites_indisponibles');

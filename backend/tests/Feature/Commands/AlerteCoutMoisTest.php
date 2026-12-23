@@ -2,7 +2,7 @@
 
 /**
  * L'alerte de coût de `anomaly:detect` regarde la dépense du MOIS, exactement comme `LLMRouterService` qui coupe l'IA :
- * une alerte par espace, par mois et par palier (80 %, 100 %), rejouée tant que le courriel n'est pas parti.
+ * une alerte par espace, par mois, par palier (80 %, 100 %) et par plafond, rejouée tant que le courriel n'est pas parti.
  * Données inventées ; aucun envoi réel (transport `array`, ou port fermé de la machine pour la panne).
  */
 
@@ -13,6 +13,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -122,6 +123,62 @@ test('une alerte par palier et par mois, jamais répétée, et de nouveau le moi
     expect(acmCourriels())->toBe(['80', '100', '80']);
 })->with(['proprio', 'app']);
 
+test('plafond relevé en cours de mois : chaque plafond a ses propres alertes, sans répétition', function (string $role) {
+    $ws = acmEspace(10);
+    $passer = function () use ($role): void {
+        acmPassage($role);
+        acmPassage($role);
+    };
+    acmDepense($ws, 10);
+    $passer();
+    DB::table('workspaces')->where('id', $ws)->update(['cost_cap_eur' => 100]);
+    $passer();
+    expect(acmCourriels())->toBe(['100']);
+    acmDepense($ws, 70);
+    $passer();
+    acmDepense($ws, 20);
+    $passer();
+
+    $titres = DB::table('notifications')->where('title', 'like', '%plafond%')->pluck('title')->implode("\n");
+    expect(acmCourriels())->toBe(['100', '80', '100'])->and(acmCloches())->toBe(3)->and(acmIaCoupee($ws))->toBeTrue()
+        ->and($titres)->toContain('100 % du plafond de 10,00 €')->toContain('80 % du plafond de 100,00 €')->toContain('100 % du plafond de 100,00 €');
+})->with(['proprio', 'app']);
+
+test('minuit le 1er pendant le passage : l’alerte garde le mois de la dépense lue, et janvier garde la sienne', function () {
+    $ws = acmEspace(10);
+    acmDepense($ws, 8);
+    Carbon::setTestNow(Carbon::parse('2026-12-31 23:59:59', 'Europe/Paris'));
+    $minuit = false;
+    DB::listen(function ($requete) use (&$minuit): void {
+        if (! $minuit && str_contains($requete->sql, 'pg_try_advisory_lock')) {
+            $minuit = true;
+            Carbon::setTestNow(Carbon::parse('2027-01-01 00:00:01', 'Europe/Paris'));
+        }
+    });
+    acmPassage();
+    expect($minuit)->toBeTrue()->and(DB::table('audit_logs')->where('event_type', 'llm.alerte_cout')->value('path'))->toStartWith('llm/cout/2026-12/')
+        ->and(DB::table('notifications')->where('title', 'like', '%plafond%')->value('title'))->toContain('12/2026');
+
+    acmDepense($ws, 8);
+    acmPassage();
+    expect(acmCourriels())->toBe(['80', '80']);
+});
+
+test('tout calcul de la dépense IA du mois est cité par DepenseMoisLlm', function () {
+    $calculs = [];
+    foreach (File::allFiles(app_path()) as $fichier) {
+        $code = $fichier->getContents();
+        if (str_contains($code, "'llm_usage'") && str_contains($code, 'startOfMonth()') && preg_match("/sum\('cost_eur'\)/", $code) === 1) {
+            $calculs[] = $fichier->getFilenameWithoutExtension();
+        }
+    }
+    expect($calculs)->toContain('ClassementLlm', 'DepenseMoisLlm');
+    $source = (string) file_get_contents(app_path('Services/LLM/DepenseMoisLlm.php'));
+    foreach ($calculs as $classe) {
+        expect($source)->toContain($classe);
+    }
+});
+
 test('deux espaces au même palier : chacun son alerte', function () {
     acmDepense(acmEspace(10), 8);
     acmDepense(acmEspace(20), 17);
@@ -145,6 +202,7 @@ test('alerte non partie : retentée dès le passage suivant, sans refaire sonner
     expect(acmCourriels())->toBe(['80'])->and(acmCloches())->toBe(1);
 })->with([
     'serveur de courriel en panne' => [['mail.default' => 'panne'], 1],
+    'transport `log` : rien ne part' => [['mail.default' => 'log'], 1],
     'alertes éteintes' => [['alertes.actif' => false], 0],
 ]);
 

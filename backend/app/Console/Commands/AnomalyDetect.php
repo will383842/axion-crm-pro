@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Log;
  * Anomaly detector (15 min) — deux contrôles à SEUIL FIXE (aucune moyenne n'est calculée) :
  * - taux d'échec des collectes sur 1 h > 15 %, tous espaces réunis, à partir de 20 passages ;
  * - coût IA de l'espace depuis le début du MOIS, à 80 % puis 100 % de son plafond : même calcul que la coupure de
- *   `LLMRouterService` ({@see DepenseMoisLlm}), une alerte par mois et par palier ({@see AlerteCoutMois}).
+ *   `LLMRouterService` ({@see DepenseMoisLlm}), une alerte par mois, par palier et par plafond ({@see AlerteCoutMois}).
  * Si anomalie détectée → alerte (cloche + e-mail) + journal d'application.
  *
  * 🔴 PENDANT DES MOIS, CETTE COMMANDE N'A ALERTE PERSONNE (audit 360, 21/08).
@@ -47,7 +47,7 @@ class AnomalyDetect extends Command
 
     /** Dit dans chaque alerte de cette commande : les seuils réellement appliqués. */
     public const SEUILS = 'Seuils fixes : échecs de collecte > 15 % sur 1 h (tous espaces réunis, au moins 20 passages) ; '
-        . 'coût IA depuis le début du mois à 80 % puis 100 % du plafond de l’espace, une alerte par mois et par palier (0 = pas de plafond).';
+        . 'coût IA depuis le début du mois à 80 % puis 100 % du plafond de l’espace, une alerte par mois, par palier et par plafond (0 = pas de plafond).';
 
     protected $signature = 'anomaly:detect';
 
@@ -68,7 +68,7 @@ class AnomalyDetect extends Command
             $echecs += (int) ($row->echecs ?? 0);
             $total += (int) ($row->total ?? 0);
 
-            // Coût IA du mois : annoncé à part, une fois par mois et par palier. Une panne ici n'empêche ni les autres espaces ni les collectes.
+            // Coût IA du mois : annoncé à part, une fois par mois, par palier et par plafond. Une panne ici n'empêche ni les autres espaces ni les collectes.
             try {
                 $anomalie = $alerteCout->verifier($espace);
             } catch (\Throwable $e) {

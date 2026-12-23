@@ -7,8 +7,11 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Dépense IA du mois d'un espace, face à son plafond (`cost_cap_eur` ; 0 = pas de plafond).
- * SEUL calcul du dépôt : `LLMRouterService` coupe l'IA dessus et `anomaly:detect` alerte dessus. Deux calculs pourraient diverger,
+ * Calcul PARTAGÉ : `LLMRouterService` coupe l'IA dessus et `anomaly:detect` alerte dessus. Deux calculs pourraient diverger,
  * et l'IA se couper sans alerte.
+ *
+ * Ce n'est pas le seul calcul du dépôt : `ClassementLlm::moisPermet` garde le sien, plus prudent (mois en UTC, coût réservé avant
+ * l'appel, plafond 0 = fermé). Il ne coupe que le classement des commerciaux, et `anomaly:detect` n'alerte pas dessus.
  */
 final readonly class DepenseMoisLlm
 {
@@ -16,18 +19,17 @@ final readonly class DepenseMoisLlm
 
     public const PALIER_COUPE = 100;
 
-    private function __construct(public float $depense, public float $plafond) {}
-
-    public static function debut(): Carbon
-    {
-        return now()->startOfMonth();
-    }
+    /** @param Carbon $debut début du mois lu, UNE fois : l'appelant s'en sert au lieu de le recalculer (passage à minuit le 1er) */
+    private function __construct(public float $depense, public float $plafond, public Carbon $debut) {}
 
     public static function lire(string $workspaceId): self
     {
+        $debut = now()->startOfMonth();
+
         return new self(
-            (float) DB::table('llm_usage')->where('workspace_id', $workspaceId)->where('created_at', '>=', self::debut())->sum('cost_eur'),
+            (float) DB::table('llm_usage')->where('workspace_id', $workspaceId)->where('created_at', '>=', $debut)->sum('cost_eur'),
             (float) DB::table('workspaces')->where('id', $workspaceId)->value('cost_cap_eur'),
+            $debut,
         );
     }
 

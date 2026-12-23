@@ -41,8 +41,8 @@ critique au démarrage (`CouplageSante`), alerte du Socle, et la commande planif
 - **Alerte** : jamais par une boîte ni un domaine de prospection. Refusée si l'expéditeur de l'application est une boîte, un domaine d'envoi, un
   sous-domaine d'un domaine d'envoi, ou partage son **domaine organisationnel** (même politique DMARC) avec un domaine d'envoi.
   Seul le **courriel** est refusé : la **cloche** sonne quand même, une fois par constat ouvert (pas à chaque passage), et la trace critique
-  reste. Seul un courriel parti acquitte l'alerte. Le domaine de l'expéditeur (`mail.from`), ses sous-domaines et ses parents sont refusés
-  à l'ajout d'un domaine d'envoi.
+  reste. Seul un courriel parti acquitte l'alerte (`MAIL_MAILER=log` n'envoie rien, donc n'acquitte pas). Le domaine de l'expéditeur
+  (`mail.from`), ses parents et tout domaine de la même organisation (sous-domaine, domaine frère) sont refusés à l'ajout d'un domaine d'envoi.
 
 ## Prérequis : la relève IMAP doit être planifiée (L8-F12)
 Le constat `retours_muets` lit `envoi_curseurs_imap.maj_le` : sans relève qui tourne, il passe en critique et met tout en pause 2 h après le premier

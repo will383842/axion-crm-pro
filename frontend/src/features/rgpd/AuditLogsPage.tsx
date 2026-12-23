@@ -187,7 +187,7 @@ export function AuditLogsPage() {
           {/* D30-002 — conteneur a defilement horizontal. Sans lui, les 1104 px
               de largeur minimale de ce tableau etaient coupes net par le
               `overflow-hidden` de la Card, sans aucun moyen de les atteindre. */}
-          <TableScroll tableau template={grille}>
+          <TableScroll aria-label="Journal des actions" tableau template={grille}>
           <div
             role="row"
             className={cn(
@@ -239,7 +239,7 @@ export function AuditLogsPage() {
                   <div role="cell" className="truncate text-xs font-mono text-slate-500">
                     {l.ip ?? '—'}
                   </div>
-                  <div role="cell" className="truncate font-mono text-xs text-slate-400">
+                  <div role="cell" className="truncate font-mono text-xs text-slate-500">
                     {l.current_hash.slice(0, 12)}…
                   </div>
                 </button>
@@ -312,7 +312,7 @@ export function AuditLogsPage() {
               <div className="mb-1 text-xs font-semibold uppercase text-slate-500">
                 Données techniques
               </div>
-              <pre className="overflow-auto rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/60">
+              <pre role="group" aria-label="Détail technique" tabIndex={0} className="overflow-auto rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/60">
                 {JSON.stringify(selected.payload ?? selected, null, 2)}
               </pre>
             </div>

@@ -36,6 +36,11 @@ export interface ConsoleFeatures {
    * le comportement sans rien d'Envoi (voir `PRODUITS_PAR_DEFAUT`, `produitsDe`).
    */
   produits?: ProduitsEspace;
+  /**
+   * R1, R2 — lectures que ce compte peut demander dans cet espace. `false` : la route répondrait 403 ou 404, on ne
+   * l'appelle pas. ABSENT (ancien serveur) : on ne sait pas, on demande comme avant.
+   */
+  lectures?: { linkedin?: boolean; origines?: boolean };
 }
 
 /** Sans `produits` côté serveur : le CRM seul, comme aujourd'hui. */

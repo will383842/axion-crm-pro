@@ -222,6 +222,7 @@ export function CompanyDetailPage() {
 
         <div className="flex items-center gap-2">
           <Button
+            droit="modifier"
             variant="secondary"
             size="md"
             loading={enrichMut.isPending}
@@ -361,7 +362,7 @@ export function CompanyDetailPage() {
               </div>
               <svg
                 viewBox="0 0 20 20"
-                className={cn('h-4 w-4 text-slate-400 transition-transform', showRaw && 'rotate-180')}
+                className={cn('h-4 w-4 text-slate-500 transition-transform', showRaw && 'rotate-180')}
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="2"
@@ -372,7 +373,7 @@ export function CompanyDetailPage() {
             </button>
             {showRaw ? (
               c.signals && Object.keys(c.signals).length > 0 ? (
-                <pre className="mt-3 max-h-80 overflow-auto rounded-lg bg-slate-50 p-3 text-xs leading-relaxed text-slate-700 ring-1 ring-slate-200 dark:bg-slate-950 dark:text-slate-300 dark:ring-slate-800">
+                <pre role="group" aria-label="Données brutes" tabIndex={0} className="mt-3 max-h-80 overflow-auto rounded-lg bg-slate-50 p-3 text-xs leading-relaxed text-slate-700 ring-1 ring-slate-200 dark:bg-slate-950 dark:text-slate-300 dark:ring-slate-800">
                   {JSON.stringify(c.signals, null, 2)}
                 </pre>
               ) : (
@@ -416,6 +417,7 @@ export function CompanyDetailPage() {
             </CardHeader>
             <div className="flex flex-col gap-2">
               <Button
+                droit="modifier"
                 variant="secondary"
                 size="md"
                 full
@@ -450,5 +452,5 @@ function Item({ label, children, wide }: { label: string; children: React.ReactN
 }
 
 function Dot() {
-  return <span aria-hidden className="text-slate-300 dark:text-slate-600">·</span>;
+  return <span aria-hidden className="text-slate-500 dark:text-slate-600">·</span>;
 }

@@ -26,7 +26,7 @@ import { dernierEspace } from '@/features/socle/produit/dernierePage';
 import { useProduitsVisibles } from '@/features/socle/produits/useProduits';
 import { CLE_VUES, chargerVues, filtreDeLaVue } from '@/features/companies/vues/vuesSauvegardees';
 import { rechercheDepuisFiltre } from '@/features/companies/filtresUrl';
-import { fileLinkedinDisponible } from './useDrapeauxMenu';
+import { useFileLinkedin } from './useDrapeauxMenu';
 import { DRAPEAUX_FERMES } from './navigationRegistre';
 import { LIBELLES_COMPTEUR_ENVOI } from './navigationEnvoi';
 import { adresseActive, construireRubriques, rubriqueActive, type Rubrique } from './navigationDeuxNiveaux';
@@ -221,20 +221,14 @@ export function MenuLateral({ pleineLargeur = false }: { pleineLargeur?: boolean
   const owner = useEstOwner();
   const { permissions } = useMesPermissions();
   const visibles = useProduitsVisibles();
-  const { data: linkedin } = useQuery({
-    queryKey: ['menu', 'prospection-linkedin-disponible'],
-    queryFn: fileLinkedinDisponible,
-    retry: false,
-    staleTime: 5 * 60_000,
-    refetchOnWindowFocus: false,
-  });
+  const linkedin = useFileLinkedin();
   const { data: compteursLus } = useCompteursATraiter(features.console_v2);
   const { data: compteursEnvoi } = useCompteursEnvoi(visibles.envoi);
   const { data: etat } = useEtatEnvois(visibles.envoi);
   const { data: vuesLues } = useQuery({ queryKey: CLE_VUES, queryFn: chargerVues, retry: false, staleTime: 60_000 });
 
   const rubriques = construireRubriques(
-    { ...DRAPEAUX_FERMES, console_v2: features.console_v2, vivier: features.universes?.vivier === true, owner, linkedin: linkedin === true, envoi: visibles.envoi, apporteurs_reseau: features.console_v2 },
+    { ...DRAPEAUX_FERMES, console_v2: features.console_v2, vivier: features.universes?.vivier === true, owner, linkedin, envoi: visibles.envoi, apporteurs_reseau: features.console_v2 },
     permissions,
   );
   const vues: VueMenu[] = (vuesLues ?? []).map((v) => ({ id: v.id, nom: v.name, to: '/companies', search: rechercheDepuisFiltre(filtreDeLaVue(v)) }));

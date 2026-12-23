@@ -301,6 +301,7 @@ export function DoublonsPage() {
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button
+                droit="supprimer"
                 variant="secondary"
                 disabled={occupe}
                 className="max-md:h-11"
@@ -317,6 +318,7 @@ export function DoublonsPage() {
                 Fusionner
               </Button>
               <Button
+                droit="modifier"
                 variant="secondary"
                 disabled={occupe}
                 className="max-md:h-11"
@@ -343,6 +345,7 @@ export function DoublonsPage() {
                   {f.garde ?? "Fiche"} ».
                 </span>
                 <Button
+                  droit="supprimer"
                   variant="secondary"
                   disabled={occupe}
                   className="max-md:h-11"

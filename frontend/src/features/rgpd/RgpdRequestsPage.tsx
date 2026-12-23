@@ -258,7 +258,7 @@ export function RgpdRequestsPage() {
           {/* D30-002 — conteneur a defilement horizontal. Sans lui, les 1102 px
               de largeur minimale de ce tableau etaient coupes net par le
               `overflow-hidden` de la Card, sans aucun moyen de les atteindre. */}
-          <TableScroll tableau template={GRID}>
+          <TableScroll aria-label="Demandes RGPD" tableau template={GRID}>
           <div
             role="row"
             className={cn(
@@ -317,7 +317,7 @@ export function RgpdRequestsPage() {
                     {!peutTraiter && <span className="mt-1 block text-xs text-slate-600">{RESERVE_AU_PROPRIETAIRE}</span>}
                     </>
                   ) : (
-                    <span className="text-xs text-slate-400">—</span>
+                    <span className="text-xs text-slate-500">—</span>
                   )}
                 </div>
               </div>

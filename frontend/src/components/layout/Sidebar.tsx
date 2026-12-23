@@ -9,8 +9,6 @@
  */
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useRouterState } from '@tanstack/react-router';
-import { useQuery } from '@tanstack/react-query';
-import { api } from '@/lib/api';
 import {
   LayoutDashboard,
   Building2,
@@ -56,7 +54,7 @@ import {
   Gauge,
 } from 'lucide-react';
 import { cn, Tooltip } from '@/components/ui';
-import { fileLinkedinDisponible } from './useDrapeauxMenu';
+import { fileLinkedinDisponible, useFileLinkedin } from './useDrapeauxMenu';
 import { espaceDeLaBarre } from './espaceDeLaBarre';
 import { WorkspaceSelector } from './WorkspaceSelector';
 import { SelecteurProduit, PastilleProduit } from './SelecteurProduit';
@@ -219,24 +217,8 @@ export function Sidebar({ collapsed, onToggleCollapse, pleineLargeur = false }: 
   const espace = espaceDeLaBarre(produitCourant, visibles, dernierEspace());
   const identite = visibles.envoi;
   const deuxProduits = visibles.crm && visibles.envoi;
-  // UI-LI — la réponse de la sonde dépend de l'espace : la clé le porte (jamais de réponse d'un espace pour un autre),
-  // et sans espace connu on ne sonde pas. `staleTime` : la file n'est pas rechargée à chaque rendu.
-  const { data: moi } = useQuery<{ user?: { current_workspace_id?: string | null } }>({
-    queryKey: ['auth', 'me'],
-    queryFn: async () => (await api.get<{ user?: { current_workspace_id?: string | null } }>('/auth/me')).data,
-    retry: false,
-    staleTime: 5 * 60_000,
-  });
-  const espaceCourant = moi?.user?.current_workspace_id ?? null;
-  const { data: linkedin } = useQuery({
-    queryKey: ['menu', 'prospection-linkedin-disponible', espaceCourant],
-    queryFn: fileLinkedinDisponible,
-    enabled: espace !== 'envoi' && espaceCourant !== null,
-    retry: false,
-    staleTime: 5 * 60_000,
-    refetchOnWindowFocus: false,
-  });
-  const sections = espace === 'envoi' ? sectionsEnvoi(features) : sectionsDeNavigation(features, owner, linkedin === true, { envoi: visibles.envoi }, permissions);
+  const linkedin = useFileLinkedin(espace !== 'envoi');
+  const sections = espace === 'envoi' ? sectionsEnvoi(features) : sectionsDeNavigation(features, owner, linkedin, { envoi: visibles.envoi }, permissions);
   const dansEnvoi = espace === 'envoi' && visibles.envoi;
   const { data: compteursEnvoi } = useCompteursEnvoi(dansEnvoi);
   const { data: etatEnvois } = useEtatEnvois(dansEnvoi);

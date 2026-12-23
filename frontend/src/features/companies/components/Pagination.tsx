@@ -48,7 +48,7 @@ export function Pagination({ page, lastPage, total, onChange, className }: Pagin
         <div className="mx-1 hidden items-center gap-0.5 md:flex">
           {pages.map((p, i) =>
             p === 'gap' ? (
-              <span key={`gap-${i}`} className="px-1.5 text-slate-400">…</span>
+              <span key={`gap-${i}`} className="px-1.5 text-slate-500">…</span>
             ) : (
               <button
                 key={p}

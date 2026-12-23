@@ -146,7 +146,7 @@ export function LoginPage() {
                 onClick={() => setShowPassword((v) => !v)}
                 aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
                 aria-pressed={showPassword}
-                className="pointer-events-auto rounded-md p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                className="pointer-events-auto rounded-md p-0.5 text-slate-500 hover:text-slate-700 dark:hover:text-slate-200"
               >
                 {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>

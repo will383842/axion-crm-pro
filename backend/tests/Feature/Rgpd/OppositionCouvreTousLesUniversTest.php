@@ -328,7 +328,7 @@ test('B15-002 — l’inventaire des points de lecture est BALAYE, jamais recopi
         'app/Console/Commands/CrmEmailsVerifier.php',
         'app/Console/Commands/CrmPersonnesRattacherDepuisDossiers.php',
         // Filet modifié : pourquoi. Nouveau point de lecture (rebonds observés), portée « business » seule, déjà couverte par
-        // l'effacement. Lecture seule : rien n'est écrit ni effacé dans la table des oppositions.
+        // l'effacement. La lecture n'écrit rien ; seul « --appliquer » ajoute des rebonds durs, par ListeSuppression. Rien n'est effacé.
         'app/Console/Commands/EnvoiRebondsObserves.php',
         'app/Crm/Campagnes/Segments.php',
         'app/Crm/Collecte/OppositionParCanal.php',

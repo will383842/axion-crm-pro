@@ -4,7 +4,7 @@
  * « Garder », « Remplacer » et la fusion renvoient l'EMPREINTE de ce qui est affiché : si la fiche a changé, le serveur n'écrit rien (409) et la
  * liste est relue. Une fusion demande une confirmation : elle masque l'autre fiche (gardée entière en base).
  */
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearch } from '@tanstack/react-router';
 import { Button, Card, EmptyState, PageHeader, QueryErrorState, SegmentedControl, Spinner } from '@/components/ui';
@@ -22,6 +22,8 @@ export interface FicheProposee {
   url: string;
   premiere_vue_le: string;
   champs: Record<ChampVerifie, ValeurVue | null>;
+  /** Canaux fermés, y compris par le seul numéro (registres) : `appel`, `email`, `sms`. */
+  oppositions: string[];
 }
 export interface PropositionProspect {
   id: number;
@@ -51,6 +53,8 @@ const FAIT: Record<Choix, string> = {
   distinctes: 'C’est noté : ce sont deux personnes. La question ne sera plus posée.',
   plus_tard: 'Remis à plus tard : vous la retrouverez dans l’onglet « Plus tard ».',
 };
+const CANAUX: Record<string, string> = { appel: 'appel', email: 'e-mail', sms: 'SMS' };
+const lireCanaux = (canaux: string[]) => canaux.map((c) => CANAUX[c] ?? c).join(', ').replace(/, ([^,]*)$/, ' et $1');
 const MOTIFS = { meme_telephone: 'le même numéro de téléphone', meme_nom_code_postal: 'le même nom et le même code postal' };
 
 function messageRefus(e: unknown): string {
@@ -71,19 +75,27 @@ export function PropositionsProspectsPage() {
     queryKey: ['prospects-apporteurs', 'propositions', { vue, page, prospect }],
     queryFn: async () => (await api.get<ReponsePropositions>('/prospects-apporteurs/propositions', { params: { vue, page, prospect } })).data,
   });
-  const annoncer = (texte: string, erreur: boolean) => {
+  // Verrou synchrone : le bouton n'est grisé qu'au prochain affichage, trop tard pour un vrai double clic. Levé une fois la file relue.
+  const enCours = useRef(false);
+  const annoncer = async (texte: string, erreur: boolean) => {
     setMessage({ texte, erreur });
     // La carte tranchée disparaît : au clavier, on repart du message et non du haut de la page.
     window.setTimeout(() => retour.current?.focus(), 0);
-    void qc.invalidateQueries({ queryKey: ['prospects-apporteurs'] });
     void qc.invalidateQueries({ queryKey: ['prospect-apporteur'] });
+    await qc.invalidateQueries({ queryKey: ['prospects-apporteurs'] });
   };
   const decider = useMutation({
     mutationFn: async ({ proposition: p, choix, principale }: Decision) =>
       (await api.post<unknown>(`/prospects-apporteurs/propositions/${p.id}/decision`, { choix, ...(choix === 'plus_tard' ? {} : { empreinte: p.empreinte }), ...(principale ? { principale } : {}) })).data,
     onSuccess: (_r, d) => annoncer(FAIT[d.choix], false),
     onError: (e) => annoncer(messageRefus(e), true),
+    onSettled: () => { enCours.current = false; },
   });
+  const envoyer = (d: Decision) => {
+    if (enCours.current) return;
+    enCours.current = true;
+    decider.mutate(d);
+  };
 
   const totaux = file.data?.totaux;
   const lignes = file.data?.data ?? [];
@@ -117,7 +129,7 @@ export function PropositionsProspectsPage() {
           <ul className="flex flex-col gap-4" aria-label="Informations à vérifier">
             {lignes.map((p) => (
               <li key={p.id} data-testid={`proposition-${p.id}`}>
-                <CarteProposition p={p} occupe={decider.isPending} onDecider={(choix, principale) => decider.mutate({ proposition: p, choix, ...(principale ? { principale } : {}) })} />
+                <CarteProposition p={p} occupe={decider.isPending} onDecider={(choix, principale) => envoyer({ proposition: p, choix, ...(principale ? { principale } : {}) })} />
               </li>
             ))}
           </ul>
@@ -153,8 +165,22 @@ function Valeur({ v }: { v: ValeurVue | null }) {
   );
 }
 
+function Oppositions({ f }: { f: FicheProposee }) {
+  if (f.oppositions.length === 0) return null;
+  return <p className="mt-2 text-xs font-semibold text-red-800 dark:text-red-300">Opposition : {lireCanaux(f.oppositions)}</p>;
+}
+
 function CarteProposition({ p, occupe, onDecider }: { p: PropositionProspect; occupe: boolean; onDecider: (choix: Choix, principale?: string) => void }) {
   const [aConfirmer, setAConfirmer] = useState<'A' | 'B' | null>(null);
+  // Les boutons changent sous le doigt : le focus suit la confirmation, puis revient au bouton d'origine si on annule.
+  const confirmation = useRef<HTMLDivElement>(null);
+  const choixFusion = useRef<HTMLDivElement>(null);
+  const annulee = useRef<'A' | 'B' | null>(null);
+  useEffect(() => {
+    if (aConfirmer !== null) confirmation.current?.focus();
+    else if (annulee.current !== null) choixFusion.current?.querySelectorAll('button')[annulee.current === 'A' ? 0 : 1]?.focus();
+    annulee.current = aConfirmer;
+  }, [aConfirmer]);
   const [a, b] = p.fiches;
   if (a === undefined) return null;
   const nom = a.champs.nom?.valeur ?? 'Prospect sans nom';
@@ -171,7 +197,7 @@ function CarteProposition({ p, occupe, onDecider }: { p: PropositionProspect; oc
         <h2 className="text-sm font-semibold">{libelle} différent pour <Link to="/prospects-apporteurs/$prospectId" params={{ prospectId: a.id }} className="underline">{nom}</Link></h2>
         <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">{date}</p>
         <div className="flex flex-col gap-3 sm:flex-row">
-          <Cote titre="Sur la fiche"><Valeur v={a.champs[p.champ]} /></Cote>
+          <Cote titre="Sur la fiche"><Valeur v={a.champs[p.champ]} /><Oppositions f={a} /></Cote>
           <Cote titre="Trouvé par la collecte"><Valeur v={p.proposee} /></Cote>
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
@@ -202,21 +228,23 @@ function CarteProposition({ p, occupe, onDecider }: { p: PropositionProspect; oc
                 <div key={c}><dt className="text-xs text-slate-500 dark:text-slate-400">{LIBELLES_CHAMPS[c]}</dt><dd><Valeur v={f.champs[c]} /></dd></div>
               ))}
             </dl>
+            <Oppositions f={f} />
           </Cote>
         ))}
       </div>
       {aConfirmer === null ? (
-        <div className="mt-3 flex flex-wrap gap-2">
+        <div ref={choixFusion} className="mt-3 flex flex-wrap gap-2">
           {bouton('Même personne : garder la fiche A', () => setAConfirmer('A'))}
           {bouton('Même personne : garder la fiche B', () => setAConfirmer('B'))}
           {bouton('Deux personnes différentes', () => onDecider('distinctes'))}
           {plusTard}
         </div>
       ) : (
-        <div role="group" aria-label="Confirmer la fusion" className="mt-3 rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800">
+        <div ref={confirmation} tabIndex={-1} role="group" aria-label="Confirmer la fusion" className="mt-3 rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800">
           <p>
             La fiche {aConfirmer} reste, avec ses propres informations et les pages des deux. L’autre fiche est gardée entière mais disparaît des listes.
             {autre.champs.telephone !== null && autre.champs.telephone.valeur !== gardee.champs.telephone?.valeur ? ' Attention : le numéro de l’autre fiche ne passe pas sur celle-ci.' : ''}
+            {autre.oppositions.length > 0 ? ` Ce qui est fermé sur l’autre fiche (${lireCanaux(autre.oppositions)}) sera aussi fermé sur celle-ci.` : ''}
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
             {bouton('Confirmer', () => onDecider('fusionner', gardee.id), true)}

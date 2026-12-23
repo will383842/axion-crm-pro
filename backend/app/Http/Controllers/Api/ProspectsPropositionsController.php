@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Crm\Collecte\DecisionRefusee;
+use App\Crm\Collecte\EcritureProspect;
 use App\Crm\Collecte\OriginesCommerciaux;
 use App\Crm\Collecte\PropositionsCommerciaux;
 use App\Services\Audit\AuditHashChain;
@@ -108,7 +109,8 @@ class ProspectsPropositionsController extends ApiController
             $champs[$champ] = $f->{$champ} === null ? null : ['valeur' => $this->masquer($champ, $f->{$champ})] + OriginesCommerciaux::de($origines, $champ, $f->{$champ});
         }
 
-        return ['id' => $f->id, 'site' => $f->site, 'url' => $f->url, 'premiere_vue_le' => $f->first_info_at, 'champs' => $champs];
+        return ['id' => $f->id, 'site' => $f->site, 'url' => $f->url, 'premiere_vue_le' => $f->first_info_at, 'champs' => $champs,
+            'oppositions' => EcritureProspect::canauxFermes($this->espaceOu403(), $f->id, $f->telephone)]; // numéro réel : jamais rendu ici
     }
 
     private function masquer(string $champ, ?string $valeur): ?string

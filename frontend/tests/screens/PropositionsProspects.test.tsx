@@ -1,13 +1,13 @@
 /** V2-04 — « Informations à vérifier » : deux valeurs côte à côte avec leur origine, et la personne décide. Fixtures FICTIVES (dépôt public). */
 import { describe, expect, it } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PropositionsProspectsPage, type FicheProposee, type PropositionProspect } from '@/features/prospects-apporteurs/PropositionsProspectsPage';
 import { renderScreen } from '../helpers/renderScreen';
 import { apiUrl, http, HttpResponse } from '../msw/handlers';
 
 const vue = (valeur: string, plus = {}) => ({ valeur, origine: 'collecte' as const, site: 'site.exemple.test', url: 'https://site.exemple.test/a', passage_id: null, passage_le: null, vu_le: '2026-11-03T09:00:00Z', revu_le: '2026-11-03T09:00:00Z', ...plus });
-const fiche = (id: string, champs: Partial<FicheProposee['champs']>): FicheProposee => ({ id, site: 'site.exemple.test', url: 'https://site.exemple.test/a', premiere_vue_le: '2026-11-03T09:00:00Z', champs: { nom: null, telephone: null, code_postal: null, ...champs } });
+const fiche = (id: string, champs: Partial<FicheProposee['champs']>): FicheProposee => ({ id, site: 'site.exemple.test', url: 'https://site.exemple.test/a', premiere_vue_le: '2026-11-03T09:00:00Z', champs: { nom: null, telephone: null, code_postal: null, ...champs }, oppositions: [] });
 const CONFLIT: PropositionProspect = {
   id: 7, type: 'conflit', champ: 'code_postal', motif: null, recue_le: '2026-12-20T09:00:00Z', reporte_le: null, empreinte: 'emp-7', decidable: true,
   fiches: [fiche('f-1', { nom: vue('Agent Test'), code_postal: vue('38000') })],
@@ -65,6 +65,39 @@ describe('informations à vérifier', () => {
     await userEvent.dblClick(await screen.findByRole('button', { name: 'Garder : Code postal de Agent Test' }));
     await screen.findByText('Rien à vérifier');
     expect(envois).toHaveLength(1);
+  });
+
+  it('deux clics avant tout nouvel affichage : un seul envoi, et le message reste celui de la réussite', async () => {
+    const envois = await ecran([CONFLIT]);
+    const b = await screen.findByRole('button', { name: /^Remplacer/ });
+    act(() => { b.click(); b.click(); });
+    expect(await screen.findByText(/la fiche a été mise à jour/)).toBeInTheDocument();
+    await screen.findByText('Rien à vérifier');
+    expect(envois).toHaveLength(1);
+  });
+
+  it('les oppositions de chaque fiche se lisent sur les cartes', async () => {
+    const [a, b] = FUSION.fiches as [FicheProposee, FicheProposee];
+    await ecran([{ ...CONFLIT, champ: 'telephone', fiches: [{ ...a, oppositions: ['email'] }] }, { ...FUSION, fiches: [a, { ...b, oppositions: ['appel', 'sms'] }] }]);
+    const cote = async (nom: string) => within(await screen.findByRole('region', { name: nom }));
+    expect((await cote('Sur la fiche')).getByText('Opposition : e-mail')).toBeInTheDocument();
+    expect((await cote('Fiche A')).queryByText(/Opposition/)).not.toBeInTheDocument();
+    expect((await cote('Fiche B')).getByText('Opposition : appel et SMS')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Même personne : garder la fiche A' }));
+    expect(screen.getByRole('group', { name: 'Confirmer la fusion' })).toHaveTextContent('Ce qui est fermé sur l’autre fiche (appel et SMS) sera aussi fermé sur celle-ci.');
+  });
+
+  it('au clavier, demander la fusion place le focus sur la confirmation ; annuler le rend au bouton d’origine', async () => {
+    const envois = await ecran([FUSION]);
+    (await screen.findByRole('button', { name: 'Même personne : garder la fiche B' })).focus();
+    await userEvent.keyboard('{Enter}');
+    expect(screen.getByRole('group', { name: 'Confirmer la fusion' })).toHaveFocus();
+    await userEvent.tab();
+    expect(screen.getByRole('button', { name: 'Confirmer' })).toHaveFocus();
+    await userEvent.tab();
+    await userEvent.keyboard('{Enter}');
+    expect(screen.getByRole('button', { name: 'Même personne : garder la fiche B' })).toHaveFocus();
+    expect(envois).toEqual([]);
   });
 
   it('un refus du serveur est affiché en clair et la question reste', async () => {

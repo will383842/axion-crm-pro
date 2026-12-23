@@ -2,8 +2,10 @@
 
 namespace App\Crm\Collecte;
 
+use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use RuntimeException;
 use stdClass;
 
 /**
@@ -16,10 +18,16 @@ final class EcritureProspect
     /**
      * @param  stdClass  $verrouillee  la fiche, lue avec `lockForUpdate()` (au moins `id` et `telephone`)
      * @param  array<string, mixed>  $maj
+     *
+     * @throws DecisionRefusee 503 : opposition de l'ancien numéro impossible à contrôler, l'appelant annule tout
      */
     public static function corriger(string $espace, stdClass $verrouillee, array $maj): void
     {
         $id = (string) $verrouillee->id;
+        if (array_key_exists('telephone', $maj) && $verrouillee->telephone !== $maj['telephone']) {
+            // L'ancien numéro peut être opposé sans que la fiche le porte (opposition arrivée après la collecte) : posée AVANT de l'écraser.
+            self::poserFermetures($espace, $id, $verrouillee->telephone, $id);
+        }
         // Horloge précise (microsecondes, avance à chaque écriture) : `now()` du query builder est tronqué à la seconde.
         DB::table('commerciaux_collectes')->where('workspace_id', $espace)->where('id', $id)->update($maj + ['modifie_le' => DB::raw('clock_timestamp()')]);
         if (! array_key_exists('telephone', $maj)) {
@@ -53,9 +61,53 @@ final class EcritureProspect
     }
 
     /**
+     * Canaux fermés EFFECTIFS, pour l'écran : oppositions de la fiche + ce que les registres (espace, opt_out global) ferment déjà pour son numéro.
+     * Clé d'empreinte absente : on ne sait pas, donc appel et sms sont montrés fermés (jamais ouverts à tort).
+     *
+     * @return list<string>
+     */
+    public static function canauxFermes(string $espace, string $prospect, ?string $telephone): array
+    {
+        if ($telephone !== null && ! self::controlePossible()) {
+            $fermes = array_values(array_unique(array_merge(self::canauxOpposes($espace, $prospect), ['appel', 'sms'])));
+            sort($fermes);
+
+            return $fermes;
+        }
+
+        return (new OppositionParCanal)->canauxOpposes($espace, null, $telephone, $prospect);
+    }
+
+    /** Pose sur `$cible` les canaux fermés EFFECTIFS de `$source` (registres lus avec son numéro). Ajout seul : ferme, jamais n'ouvre. */
+    private static function poserFermetures(string $espace, string $source, ?string $telephone, string $cible): void
+    {
+        if ($telephone !== null && ! self::controlePossible()) {
+            throw new DecisionRefusee('Contrôle des oppositions indisponible (clé d\'empreinte non configurée) : rien n\'a été modifié.', 503);
+        }
+        $registre = new OppositionParCanal;
+        foreach ($registre->canauxOpposes($espace, null, $telephone, $source) as $canal) {
+            $registre->enregistrer($espace, $cible, $canal, 'opposition_du_numero');
+        }
+    }
+
+    /** Sans clé d'empreinte, on ne peut pas savoir si un numéro est opposé. */
+    private static function controlePossible(): bool
+    {
+        try {
+            EmpreinteTelephone::exigerCle();
+        } catch (RuntimeException) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
      * Rattache un doublon à sa fiche principale : sources et oppositions recopiées, propositions en cours suivies.
      *
      * @return 'introuvable'|'oppose'|null null = fait
+     *
+     * @throws DecisionRefusee 503 : opposition du numéro du doublon impossible à contrôler, l'appelant annule tout
      */
     public static function rattacher(string $espace, string $doublon, string $principale, ?string $par): ?string
     {
@@ -63,7 +115,7 @@ final class EcritureProspect
         // Verrou sur les deux fiches (ordre des identifiants, contre l'interblocage), puis contrôle DANS la transaction :
         // une opposition, un effacement ou un rattachement posé entre-temps arrête l'opération.
         $verrouillees = DB::table('commerciaux_collectes')->where('workspace_id', $espace)->whereIn('id', [$doublon, $principale])
-            ->orderBy('id')->lockForUpdate()->get(['id', 'oppose_le', 'efface_le', 'fusionnee_dans'])->keyBy('id');
+            ->orderBy('id')->lockForUpdate()->get(['id', 'telephone', 'oppose_le', 'efface_le', 'fusionnee_dans'])->keyBy('id');
         foreach ([$doublon, $principale] as $id) {
             $f = $verrouillees->get($id);
             if ($f === null || $f->fusionnee_dans !== null) {
@@ -94,6 +146,8 @@ final class EcritureProspect
                 [$principale, $espace, $doublon],
             );
         }
+        // Le numéro du doublon ne passe pas sur la fiche gardée : ce que les registres ferment pour lui, si.
+        self::poserFermetures($espace, $doublon, $verrouillees->get($doublon)?->telephone, $principale);
         DB::table('commerciaux_collectes')->where('workspace_id', $espace)->where('id', $doublon)
             ->update(['fusionnee_dans' => $principale, 'modifie_le' => DB::raw('clock_timestamp()')]);
         PropositionsCommerciaux::suivreRattachement($espace, $doublon, $principale, $par);

@@ -1,6 +1,7 @@
 <?php
 
 use App\Crm\Collecte\IngestionCommerciauxCollectes;
+use App\Crm\Collecte\OriginesCommerciaux;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Support\WorkspaceContext;
@@ -284,4 +285,127 @@ test('un code postal refusé ne donne pas son département à la fiche', functio
     $f = pprConflit($e, $site, ['code_postal' => '98000'], ['code_postal' => '69000']);
     $l = DB::table('commerciaux_collectes')->where('id', $f)->first();
     expect($l->code_postal)->toBe('98000')->and($l->departement)->toBeNull();
+});
+
+/** @return array{0: string, 1: string} deux homonymes de même code postal, chacun son numéro : une question « même personne ? » */
+function pprHomonymes(string $e, string $site): array
+{
+    pprRecevoir(
+        $e,
+        $site,
+        ['url' => 'https://exemple.test/a', 'nom' => 'Agent Fictif', 'code_postal' => '38000', 'telephone' => '0612345678'],
+        ['url' => 'https://exemple.test/b', 'nom' => 'Agent Fictif', 'code_postal' => '38000', 'telephone' => '0687654321'],
+    );
+    $id = fn (string $p): string => (string) DB::table('commerciaux_collectes')->where('url', "https://exemple.test/{$p}")->value('id');
+
+    return [$id('a'), $id('b')];
+}
+
+/** Une opposition arrivée APRÈS la collecte, connue par le numéro seul : rien n'est posé sur la fiche. */
+function pprOptOut(string $numero): void
+{
+    DB::table('opt_out')->insert(['phone' => $numero, 'scope' => 'business', 'source' => 'test', 'created_at' => now()]);
+}
+
+/** @return list<string> canaux posés sur la fiche */
+function pprPoses(string $fiche): array
+{
+    return DB::table('commerciaux_collectes_oppositions_canaux')->where('commercial_id', $fiche)->orderBy('canal')->pluck('canal')->all();
+}
+
+test('fusion : une opposition connue par le seul numéro du doublon ferme aussi la fiche gardée', function () {
+    [$e, $site] = pprEspace();
+    pprCompte($e);
+    [$a, $b] = pprHomonymes($e, $site);
+    pprOptOut('0687654321');
+    [$p] = pprFile($this);
+    // Les cartes le disent avant de décider.
+    expect(collect($p['fiches'])->pluck('oppositions', 'id')->all())->toEqual([$a => [], $b => ['appel', 'sms']]);
+
+    pprDecider($this, $p, 'fusionner', ['principale' => $a])->assertOk();
+    expect(pprPoses($a))->toBe(['appel', 'sms']);
+    $this->getJson(PPR . "/{$a}")->assertOk()->assertJsonPath('data.oppositions', ['appel', 'sms'])->assertJsonPath('data.telephone', '+33612345678');
+});
+
+test('remplacer un numéro opposé ne rouvre pas la personne : le nouveau numéro reste fermé', function () {
+    [$e, $site] = pprEspace();
+    pprCompte($e);
+    $f = pprConflit($e, $site, ['telephone' => '0612345678'], ['telephone' => '0687654321']);
+    pprOptOut('0612345678');
+    [$p] = pprFile($this);
+    expect($p['fiches'][0]['oppositions'])->toBe(['appel', 'sms']);
+
+    pprDecider($this, $p, 'remplacer')->assertOk();
+    $this->getJson(PPR . "/{$f}")->assertOk()->assertJsonPath('data.telephone', '+33687654321')->assertJsonPath('data.oppositions', ['appel', 'sms']);
+});
+
+test('clé d\'empreinte absente : fusion refusée (503), rien n\'est écrit, et les cartes montrent appel et SMS fermés', function () {
+    [$e, $site] = pprEspace();
+    pprCompte($e);
+    [$a, $b] = pprHomonymes($e, $site);
+    config()->set('crm.provenance_tiers.cle_empreinte_telephone', null);
+    [$p] = pprFile($this);
+    expect(array_column($p['fiches'], 'oppositions'))->toBe([['appel', 'sms'], ['appel', 'sms']]);
+
+    pprDecider($this, $p, 'fusionner', ['principale' => $a])->assertStatus(503);
+    expect(DB::table('commerciaux_collectes')->where('id', $b)->value('fusionnee_dans'))->toBeNull()->and(pprPoses($a))->toBe([])
+        ->and(DB::table('commerciaux_collectes_sources')->where('commercial_id', $a)->count())->toBe(1)
+        ->and(DB::table('commerciaux_collectes_propositions')->value('statut'))->toBe('en_attente');
+});
+
+test('une question tranchée ne se rejoue pas, même si les fiches n\'ont pas bougé', function () {
+    [$e, $site] = pprEspace();
+    pprCompte($e);
+    $f = pprConflit($e, $site);
+    [$p] = pprFile($this);
+    pprDecider($this, $p, 'garder')->assertOk();
+    pprDecider($this, $p, 'remplacer')->assertStatus(409)->assertJsonPath('message', 'Cette question est déjà tranchée : rien n\'a été changé une seconde fois.');
+    $this->postJson(PPR . "/propositions/{$p['id']}/decision", ['choix' => 'plus_tard'])->assertStatus(409);
+    expect(DB::table('commerciaux_collectes')->where('id', $f)->value('nom'))->toBe('Agent Fictif');
+});
+
+test('remplacer ne passe jamais par-dessus une saisie à la main, même si la question est restée ouverte', function () {
+    [$e, $site] = pprEspace();
+    $u = pprCompte($e);
+    $f = pprConflit($e, $site);
+    [$p] = pprFile($this);
+    // La valeur affichée est confirmée à la main sans que la question soit fermée.
+    OriginesCommerciaux::noter($e, $f, ['nom' => 'Agent Fictif'], null, $u);
+    pprDecider($this, $p, 'remplacer')->assertStatus(409)->assertJsonPath('message', 'La valeur actuelle a été saisie à la main : elle ne se remplace que depuis la fiche.');
+    expect(DB::table('commerciaux_collectes')->where('id', $f)->value('nom'))->toBe('Agent Fictif')
+        ->and(DB::table('commerciaux_collectes_propositions')->value('statut'))->toBe('en_attente');
+});
+
+test('le SERVEUR refuse (403) de trancher un numéro à un compte qui peut décider mais ne voit pas les numéros', function () {
+    [$e, $site] = pprEspace();
+    $f = pprConflit($e, $site, ['telephone' => '0612345678'], ['telephone' => '0687654321']);
+    $u = User::findOrFail(pprCompte($e, 'viewer'));
+    $u->givePermissionTo('companies.update');
+    Sanctum::actingAs($u->fresh());
+    [$p] = pprFile($this);
+    foreach (['remplacer', 'garder'] as $choix) {
+        pprDecider($this, $p, $choix)->assertStatus(403)->assertJsonPath('message', 'Votre compte ne voit pas les numéros en entier : demandez à une personne qui y a accès.');
+    }
+    expect(DB::table('commerciaux_collectes')->where('id', $f)->value('telephone'))->toBe('+33612345678');
+});
+
+test('après un rattachement, les autres doublons possibles et TOUTES les pages du doublon passent à la fiche gardée', function () {
+    [$e, $site] = pprEspace();
+    pprCompte($e);
+    [$a, $b] = pprHomonymes($e, $site);
+    // B a aussi été vue sur une autre page, et partage un numéro avec C.
+    pprRecevoir(
+        $e,
+        $site,
+        ['url' => 'https://exemple.test/b2', 'telephone' => '0687654321'],
+        ['url' => 'https://exemple.test/c', 'telephone' => '0611111111'],
+        ['url' => 'https://exemple.test/b', 'telephone' => '0611111111'],
+    );
+    $c = (string) DB::table('commerciaux_collectes')->where('url', 'https://exemple.test/c')->value('id');
+
+    $this->postJson(PPR . "/{$b}/rattacher", ['vers' => $a])->assertOk();
+    $restantes = collect(pprFile($this))->where('type', 'fusion')->values();
+    expect($restantes)->toHaveCount(1)->and(array_column($restantes[0]['fiches'], 'id'))->toEqualCanonicalizing([$a, $c])
+        ->and(DB::table('commerciaux_collectes_sources')->where('commercial_id', $a)->orderBy('url')->pluck('url')->all())
+        ->toBe(['https://exemple.test/a', 'https://exemple.test/b', 'https://exemple.test/b2']);
 });

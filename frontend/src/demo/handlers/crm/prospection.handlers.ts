@@ -41,7 +41,7 @@ const [VU_ANCIEN, VU_RECENT] = ['2026-10-12T07:30:00Z', '2026-12-18T07:30:00Z'];
 const ficheDemo = (id: string): FicheProposee => {
   const p = PROSPECTS.find((x) => x.id === id)!;
   const champ = (v: string | null) => (v === null ? null : vue(v, p.url, VU_ANCIEN));
-  return { id, site: new URL(p.url).hostname, url: p.url, premiere_vue_le: VU_ANCIEN, champs: { nom: champ(p.nom), telephone: champ(p.telephone), code_postal: champ(p.code_postal) } };
+  return { id, site: new URL(p.url).hostname, url: p.url, premiere_vue_le: VU_ANCIEN, champs: { nom: champ(p.nom), telephone: champ(p.telephone), code_postal: champ(p.code_postal) }, oppositions: id === 'pa-4' ? ['appel', 'sms'] : [] };
 };
 const question = { reporte_le: null, recue_le: VU_RECENT, empreinte: 'demo', decidable: true, motif: null, champ: null };
 let aVerifier: PropositionProspect[] = [
@@ -107,7 +107,7 @@ export const handlers: HttpHandler[] = [
       ...(p.region === null ? [] : [{ champ: 'region' as const, retenue: true, ...aMain(p.region, VU_RECENT) }]),
       ...aVerifier.flatMap((x) => (x.fiches[0]?.id === p.id && x.champ !== null && x.proposee ? [{ champ: x.champ, retenue: false, ...x.proposee }] : [])),
     ];
-    return HttpResponse.json({ data: { ...p, vu_sur_sites: 1, oppositions: [], sources: [], updated_at: VU_RECENT, origines, a_decider: aVerifier.filter((x) => x.fiches.some((y) => y.id === p.id)).length } });
+    return HttpResponse.json({ data: { ...p, vu_sur_sites: 1, oppositions: f.oppositions, sources: [], updated_at: VU_RECENT, origines, a_decider: aVerifier.filter((x) => x.fiches.some((y) => y.id === p.id)).length } });
   }),
 
   http.get(api('/crm/reseau-apporteurs'), async ({ request }) => {

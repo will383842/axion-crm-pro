@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Collecte\DecisionRefusee;
 use App\Crm\Collecte\EcritureProspect;
 use App\Crm\Collecte\OppositionParCanal;
 use App\Crm\Collecte\OriginesCommerciaux;
@@ -74,7 +75,7 @@ class ProspectsApporteursController extends ApiController
         $ligne->vu_sur_sites = $ligne->sources->pluck('site_id')->push($ligne->site_id)->unique()->count();
         $ligne->origines = $this->origines($espace, $ligne);
         $ligne->a_decider = PropositionsCommerciaux::enAttente($espace, $prospect)->count();
-        $ligne->oppositions = $this->canauxFermes($espace, $prospect, $ligne->telephone); // avant masque() : le numéro réel est lu
+        $ligne->oppositions = EcritureProspect::canauxFermes($espace, $prospect, $ligne->telephone); // avant masque() : le numéro réel est lu
 
         return response()->json(['data' => $this->masque($ligne)]);
     }
@@ -174,24 +175,6 @@ class ProspectsApporteursController extends ApiController
         }
     }
 
-    /**
-     * Canaux fermés pour l'écran : oppositions de la fiche + ce que les registres (espace, opt_out global) ferment déjà pour son numéro.
-     * Clé d'empreinte absente : on ne sait pas, donc appel et sms sont montrés fermés (jamais ouverts à tort).
-     *
-     * @return list<string>
-     */
-    private function canauxFermes(string $espace, string $prospect, ?string $telephone): array
-    {
-        try {
-            return (new OppositionParCanal)->canauxOpposes($espace, null, $telephone, $prospect);
-        } catch (\RuntimeException) {
-            $fermes = array_unique(array_merge(EcritureProspect::canauxOpposes($espace, $prospect), ['appel', 'sms']));
-            sort($fermes);
-
-            return $fermes;
-        }
-    }
-
     /** Pose une opposition sur un canal : définitive (ajout seul, aucune route de retrait), idempotente, rien n'est effacé. */
     public function opposer(Request $r, string $prospect): JsonResponse
     {
@@ -230,6 +213,8 @@ class ProspectsApporteursController extends ApiController
 
         try {
             return $this->rattacherEnTransaction($espace, $prospect, $vers, $r);
+        } catch (DecisionRefusee $e) {
+            return response()->json(['message' => $e->getMessage()], (int) $e->getCode()); // 503 : contrôle des oppositions indisponible
         } catch (QueryException $e) {
             // Garde V2-01 : SQLSTATE CC001 = url d'une source déjà au registre d'opposition. Transaction annulée, rien n'est modifié.
             if ($this->sqlState($e) === 'CC001') {

@@ -3,6 +3,7 @@
 namespace App\Crm\EspaceApporteur;
 
 use Illuminate\Support\Facades\DB;
+use Normalizer;
 use stdClass;
 
 /**
@@ -16,15 +17,19 @@ use stdClass;
  *        laisse passer (« leakproof ») ; corbeille comprise, écritures usuelles : un accent ou deux, une ligature, une ou deux
  *        particules séparées par une espace, un tiret ou une apostrophe (« Legall » trouve « LE GALL ») ;
  *     2. nom composé : `contacts_recherche_ids`, la recherche de la console, cloisonnée à l'espace et limitée à 50 lignes ;
- *        pour le mot et pour chacune de ses formes à particule séparée ;
+ *        pour le mot et pour chacune de ses formes à particule séparée, sans regarder comment les particules sont écrites entre elles ;
  *  - personnes, journalistes, professionnels de santé, commerciaux collectés : AUCUN index sur leurs noms. Ils sont lus par
  *    espace, jusqu'à `LIGNES_MAX` ; au-delà, on ne sait pas, donc tout mot est rendu connu.
  *
  * NOMBRE DE LECTURES BORNÉ, par mot (`ECRITURES_MAX`) et par appel (`ECRITURES_PAR_APPEL_MAX`, `RECHERCHES_PAR_APPEL_MAX`).
  *
+ * La particule compte aussi dans la SOCIÉTÉ : « LE GALL TRANSPORT » cherche « legall » ({@see self::formesCollees()}).
+ *
  * Limites, sur une AUTRE fiche, dans `contacts` : trois accents, ou deux accents après une particule séparée ; un nom composé ET
- * accentué ; un nom composé à la corbeille. Et partout : les candidats à un emploi (vivier) ne sont pas lus, ni la dénomination
- * d'un entrepreneur individuel.
+ * accentué ; un nom composé à la corbeille ; et, accentués ou à la corbeille, « D' Angelo » (apostrophe puis espace), « De La-Tour »
+ * et « Dela Tour ». Accents décomposés (lettre puis signe) : un seul, dans un nom écrit d'un bloc et assez court. Et partout : trois
+ * particules ; une particule absente de `PARTICULES` ; un nom soudé au mot suivant (« LEGALLTRANSPORT ») ; les candidats à un emploi
+ * (vivier) ne sont pas lus, ni la dénomination d'un entrepreneur individuel.
  */
 final class NomsConnusDansLEspace
 {
@@ -48,8 +53,8 @@ final class NomsConnusDansLEspace
     /** Requêtes sur `contacts` par appel : une par mot pour les écritures, puis une par forme cherchée dans un nom composé. */
     public const RECHERCHES_PAR_APPEL_MAX = 100;
 
-    private const ACCENTS = ['a' => ['à', 'â', 'ä', 'á', 'ã', 'å'], 'c' => ['ç'], 'e' => ['é', 'è', 'ê', 'ë'], 'i' => ['î', 'ï', 'í', 'ì'], 'n' => ['ñ'],
-        'o' => ['ô', 'ö', 'ó', 'ò', 'õ', 'ø'], 'u' => ['ù', 'û', 'ü', 'ú'], 'y' => ['ÿ', 'ý']];
+    private const ACCENTS = ['a' => ['à', 'â', 'ä', 'á', 'ã', 'å'], 'c' => ['ç', 'ć', 'č'], 'e' => ['é', 'è', 'ê', 'ë'], 'g' => ['ğ'], 'i' => ['î', 'ï', 'í', 'ì', 'ı', 'İ'], 'l' => ['ł'], 'n' => ['ñ', 'ń'],
+        'o' => ['ô', 'ö', 'ó', 'ò', 'õ', 'ø'], 's' => ['ş', 'š'], 'u' => ['ù', 'û', 'ü', 'ú'], 'y' => ['ÿ', 'ý'], 'z' => ['ž']];
 
     /** Les accents essayés à deux dans un même nom (« Hélène », « Jérôme ») : les plus courants, pour borner le nombre d'écritures. */
     private const ACCENTS_A_DEUX = ['a' => ['â'], 'c' => ['ç'], 'e' => ['é', 'è'], 'i' => ['î', 'ï'], 'o' => ['ô'], 'u' => ['û']];
@@ -57,11 +62,27 @@ final class NomsConnusDansLEspace
     /** À deux aussi, en espagnol et en portugais (« Núñez », « Conceição ») : l'un des deux est « ñ », « ão », « ãe » ou « õe ». */
     private const ACCENTS_IBERIQUES = ['a' => ['á', 'â'], 'c' => ['ç'], 'e' => ['é', 'ê'], 'i' => ['í'], 'o' => ['ó', 'ô'], 'u' => ['ú']];
 
+    /** À deux encore, en turc et dans les langues slaves : « Öztürk », « Gülsöz », « Yıldız », « Şahin » en capitales, « Kovačević ». */
+    private const PAIRES = [['ö', 'ü'], ['ü', 'ö'], ['ı', 'ı'], ['ş', 'İ'], ['č', 'ć']];
+
     private const LIGATURES = ['oe' => 'œ', 'ae' => 'æ'];
 
     /** Débuts de nom que l'on écrit collés ou séparés : « Legall » et « Le Gall », « Dangelo » et « D'Angelo ». */
-    private const PARTICULES = ['le', 'la', 'les', 'de', 'du', 'des', 'del', 'della', 'dello', 'degli', 'delle', 'dalla', 'di', 'da', 'do', 'dos', 'das', 'den', 'der', 'van', 'von', 'ter', 'ten',
+    private const PARTICULES = ['ait', 'abd', 'abou', 'dell', 'dall', 'dal', 'dei', 'le', 'la', 'les', 'de', 'du', 'des', 'del', 'della', 'dello', 'degli', 'delle', 'dalla', 'di', 'da', 'do', 'dos', 'das', 'den', 'der', 'van', 'von', 'ter', 'ten',
         'ben', 'bin', 'ibn', 'el', 'al', 'lo', 'los', 'las', 'mac', 'mc', 'san', 'saint', 'sainte', 'st', 'ste'];
+
+    /** Particules qui portent souvent un accent, et celles qui appellent une apostrophe comme une lettre seule (« Dell'Orto »). */
+    private const PARTICULES_ACCENTUEES = ['ait' => 'aït'];
+
+    private const PARTICULES_ELIDEES = ['dell', 'dall'];
+
+    /** Deux particules que l'on trouve soudées dans le nom d'une société : « DELA TOUR », « VANDER MEER ». */
+    private const PARTICULES_SOUDEES = ['dela', 'delas', 'vande', 'vanden', 'vander'];
+
+    /** Jamais un nom à elles seules après une autre particule (« DE LA … »), sauf après un article (« LE DU »). */
+    private const LIAISONS = ['le', 'la', 'les', 'de', 'du', 'des', 'del', 'della', 'dello', 'degli', 'delle', 'dell', 'dall', 'dal', 'dalla', 'dei', 'di', 'da', 'do', 'dos', 'das', 'den', 'der', 'el', 'al', 'los', 'las'];
+
+    private const ARTICLES = ['le', 'la', 'les'];
 
     /** Suivis d'une apostrophe, et de la lettre qui l'appelle : « D'Angelo », « L'Hermite », « N'Diaye », « M'Barek », « O'Brien ». */
     private const ELISIONS = '/^(?:[dl](?=[aeiouyh])|[mn](?=[^aeiouy])|o(?=[^aeiouy]))/';
@@ -97,7 +118,7 @@ final class NomsConnusDansLEspace
             $resteEcritures -= count($ecritures);
             $resteRecherches -= count($termes) + 1;
             [$sql, $valeurs] = self::requeteExacte($workspaceId, $ecritures, $boites);
-            if ((bool) DB::selectOne($sql, $valeurs)->connu || $this->dansUnNomCompose($workspaceId, $termes, $boites)) {
+            if ((bool) DB::selectOne($sql, $valeurs)->connu || $this->dansUnNomCompose($workspaceId, (string) $mot, $termes, $boites)) {
                 $connus[(string) $mot] = true;
             }
         }
@@ -116,8 +137,7 @@ final class NomsConnusDansLEspace
             return [];
         }
         $texte = "' ' || regexp_replace(lower(unaccent(concat_ws(' ', " . implode(', ', $colonnes) . "))), '[^a-z]+', ' ', 'g') || ' '";
-        // Une espace permise entre deux lettres : « le gall » et « d angelo » se lisent aussi « legall » et « dangelo ».
-        $motifs = array_combine($mots, array_map(static fn (string $m): string => implode(' ?', str_split($m)), $mots));
+        $motifs = array_combine($mots, array_map(self::motif(...), $mots));
         $lu = DB::selectOne("SELECT count(*) AS lignes, array_to_json(array_agg(DISTINCT x.t) FILTER (WHERE x.t ~ ?)) AS noms
             FROM (SELECT {$texte} AS t FROM {$table} WHERE workspace_id = ? LIMIT " . (self::LIGNES_MAX + 1) . ') x', [' (' . implode('|', $motifs) . ') ', $workspaceId]);
         $noms = implode('|', array_filter((array) json_decode((string) $lu->noms, true), is_string(...)));
@@ -143,14 +163,21 @@ final class NomsConnusDansLEspace
             [$ecritures, $workspaceId, $ecritures, $workspaceId, self::tableau($boites)]];
     }
 
+    /** Une espace permise entre deux lettres : « le gall » et « d angelo » se lisent aussi « legall » et « dangelo ». */
+    private static function motif(string $mot): string
+    {
+        return implode(' ?', str_split($mot));
+    }
+
     /**
      * Le mot dans un nom composé, collé ou avec sa particule séparée (« Le Gall-Fictivon »).
      *
      * @param  list<string>  $termes
      * @param  list<string>  $boites
      */
-    private function dansUnNomCompose(string $workspaceId, array $termes, array $boites): bool
+    private function dansUnNomCompose(string $workspaceId, string $mot, array $termes, array $boites): bool
     {
+        $motif = self::motif($mot);
         foreach ($termes as $terme) {
             $lignes = DB::select('SELECT c.first_name AS prenom, c.last_name AS nom, c.discovery_source AS origine, ' . self::BOITE . ' IS TRUE AS boite'
                 . ' FROM public.contacts_recherche_ids(?::uuid, ?, ?) AS t(id) JOIN contacts c ON c.id = t.id WHERE c.workspace_id = ?', [self::tableau($boites), $workspaceId, $terme, self::TROUVES_MAX, $workspaceId]);
@@ -159,11 +186,10 @@ final class NomsConnusDansLEspace
             if (count($porteurs) >= self::TROUVES_MAX) {
                 return true;
             }
-            $cherche = NomsDePersonnes::mots($terme);
             foreach ($lignes as $l) {
                 $nom = NomsDePersonnes::mots("{$l->prenom} {$l->nom}");
                 // Un nom fabriqué depuis une adresse peut coller le prénom et le nom.
-                if (! $l->boite && ($l->origine === NomsDePersonnes::ORIGINE_FABRIQUEE ? str_contains($nom, $cherche) : str_contains(" {$nom} ", " {$cherche} "))) {
+                if (! $l->boite && preg_match($l->origine === NomsDePersonnes::ORIGINE_FABRIQUEE ? "/{$motif}/" : "/ {$motif} /", " {$nom} ") === 1) {
                     return true;
                 }
             }
@@ -172,17 +198,55 @@ final class NomsConnusDansLEspace
         return false;
     }
 
-    /** @return list<string> le mot, puis ses formes à particule séparée, sans accent : la recherche ignore déjà les capitales */
-    private static function termes(string $mot): array
+    /**
+     * Les noms à particule d'une société, collés : « le gall transport » donne « legall », « de la tour immo » donne « delatour » et
+     * « latour ». Une ou deux particules (ou une élision), puis un mot ; où que ce soit dans la dénomination.
+     *
+     * @param  list<string>  $mots
+     * @return list<string>
+     */
+    public static function formesCollees(array $mots): array
     {
-        $termes = [$mot];
-        foreach (self::coupes($mot) as [$debuts, $reste]) {
-            foreach ($debuts as $debut) {
-                $termes[] = $debut . $reste;
+        $formes = [];
+        foreach ($mots as $i => $premier) {
+            [$second, $troisieme] = [$mots[$i + 1] ?? '', $mots[$i + 2] ?? ''];
+            if (! self::introduit($premier, $second)) {
+                continue;
+            }
+            $double = self::introduit($second, $troisieme);
+            if (strlen($second) >= 2 && (! $double || in_array($premier, self::ARTICLES, true) || ! in_array($second, self::LIAISONS, true))) {
+                $formes[] = $premier . $second;
+            }
+            if ($double) {
+                $formes[] = $premier . $second . $troisieme;
             }
         }
 
-        return $termes;
+        return $formes;
+    }
+
+    private static function introduit(string $mot, string $suivant): bool
+    {
+        return $suivant !== '' && (in_array($mot, self::PARTICULES, true) || in_array($mot, self::PARTICULES_SOUDEES, true)
+            || (strlen($mot) === 1 && preg_match(self::ELISIONS, $mot . $suivant) === 1));
+    }
+
+    /**
+     * Le mot, puis ses formes à particule séparée, sans accent : la recherche ignore déjà les capitales. De deux particules, seule la
+     * dernière est écrite : « la tour » se lit dans « De La Tour », « De-La Tour » et « Dela Tour », et le nom entier est jugé ensuite.
+     *
+     * @return list<string>
+     */
+    private static function termes(string $mot): array
+    {
+        $termes = [$mot];
+        foreach (self::coupes($mot) as [, $derniere, $reste]) {
+            foreach (self::separees('', $derniere) as $debut) {
+                array_push($termes, $debut . $reste, ...(self::elidee($derniere) && ! in_array(substr($debut, -1), self::SEPARATEURS, true) ? ["{$debut} {$reste}"] : []));
+            }
+        }
+
+        return array_values(array_unique($termes));
     }
 
     /**
@@ -200,12 +264,17 @@ final class NomsConnusDansLEspace
                 return null;
             }
         }
-        foreach (self::coupes($mot) as [$debuts, $reste]) {
+        foreach (self::coupes($mot) as [$premiere, $derniere, $reste]) {
+            $debuts = self::separees($premiere, $derniere);
             foreach (self::accentuations($reste, false) as $forme) {
                 [$capitales, $titre] = [mb_strtoupper($forme), mb_convert_case($forme, MB_CASE_TITLE)];
                 foreach ($debuts as $debut) {
                     $majuscule = ucwords($debut, " -'");
-                    array_push($formes, strtoupper($debut) . $capitales, $majuscule . $titre, $debut . $titre, $majuscule . $capitales);
+                    array_push($formes, mb_strtoupper($debut) . $capitales, $majuscule . $titre, $debut . $titre, $majuscule . $capitales);
+                    // « D'angelo » : une mise en capitale automatique s'arrête à l'apostrophe.
+                    if (self::elidee($derniere) && ! in_array(substr($debut, -1), self::SEPARATEURS, true)) {
+                        $formes[] = $majuscule . $forme;
+                    }
                 }
                 if (count($formes) > 3 * self::ECRITURES_MAX) {
                     return null;
@@ -213,8 +282,19 @@ final class NomsConnusDansLEspace
             }
         }
         $formes = array_values(array_unique($formes));
+        if (count($formes) > self::ECRITURES_MAX) {
+            return null;
+        }
+        // Accents décomposés, rares : seulement s'il reste de la place, pour ne pas masquer d'office un nom de plus.
+        $decomposees = [];
+        foreach (self::accentuations($mot, false) as $forme) {
+            foreach ([mb_strtoupper($forme), mb_convert_case($forme, MB_CASE_TITLE)] as $graphie) {
+                $decomposees[] = (string) Normalizer::normalize($graphie, Normalizer::FORM_D);
+            }
+        }
+        $toutes = array_values(array_unique([...$formes, ...$decomposees]));
 
-        return count($formes) > self::ECRITURES_MAX ? null : $formes;
+        return count($toutes) > self::ECRITURES_MAX ? $formes : $toutes;
     }
 
     /** @return iterable<string> le mot sans accent, avec un accent, avec deux si demandé ; et avec sa ligature (« Lecœur ») */
@@ -244,6 +324,11 @@ final class NomsConnusDansLEspace
                 yield [$premier, $second];
             }
         }
+        foreach (self::PAIRES as [$premier, $second]) {
+            if (in_array($premier, self::ACCENTS[$a] ?? [], true) && in_array($second, self::ACCENTS[$b] ?? [], true)) {
+                yield [$premier, $second];
+            }
+        }
         $tilde = static fn (string $lettre, string $apres): ?string => match (true) {
             $lettre === 'n' => 'ñ',
             $lettre === 'a' && in_array($apres, ['o', 'e'], true) => 'ã',
@@ -258,25 +343,41 @@ final class NomsConnusDansLEspace
         }
     }
 
-    /** @return list<array{list<string>, string}> [« de la », « de-la-»…], reste du nom : une ou deux particules de tête, deux lettres au moins ensuite */
+    /** @return list<array{string, string, string}> [première particule ou vide, dernière particule, reste du nom] : une ou deux particules de tête, deux lettres au moins ensuite */
     private static function coupes(string $mot): array
     {
         $coupes = [];
         foreach (self::debuts($mot) as $premiere) {
             $reste = substr($mot, strlen($premiere));
-            $coupes[] = [self::separees('', $premiere), $reste];
-            foreach (self::debuts($reste) as $seconde) {
-                $coupes[] = [self::separees($premiere, $seconde), substr($reste, strlen($seconde))];
+            $coupes[] = ['', $premiere, $reste];
+            // Une lettre élidée n'est jamais suivie d'une seconde particule (« D'El Khoury ») : trop rare pour ce que cela coûte.
+            foreach (strlen($premiere) > 1 ? self::debuts($reste) : [] as $seconde) {
+                // Une élision en seconde place : « De L'Isle » seulement, jamais « Del L'Orto ».
+                if (strlen($seconde) > 1 || $premiere === 'de') {
+                    $coupes[] = [$premiere, $seconde, substr($reste, strlen($seconde))];
+                }
             }
         }
 
         return $coupes;
     }
 
-    /** @return list<string> « de la », « de-la- » ; « de l », « de-l- », « de l' » : une seule lettre appelle aussi l'apostrophe */
+    /** @return list<string> « de la », « de-la- » ; « de l », « de-l- », « de l' » : une particule élidée appelle aussi l'apostrophe */
     private static function separees(string $premiere, string $derniere): array
     {
-        return array_map(static fn (string $s): string => ($premiere === '' ? '' : $premiere . ($s === '-' ? '-' : ' ')) . $derniere . $s, strlen($derniere) > 1 ? self::SEPARATEURS : [...self::SEPARATEURS, ...self::APOSTROPHES]);
+        $debuts = [];
+        foreach (array_filter([$derniere, self::PARTICULES_ACCENTUEES[$derniere] ?? null]) as $particule) {
+            foreach (self::elidee($derniere) ? [...self::SEPARATEURS, ...self::APOSTROPHES] : self::SEPARATEURS as $s) {
+                $debuts[] = ($premiere === '' ? '' : $premiere . ($s === '-' ? '-' : ' ')) . $particule . $s;
+            }
+        }
+
+        return $debuts;
+    }
+
+    private static function elidee(string $particule): bool
+    {
+        return strlen($particule) === 1 || in_array($particule, self::PARTICULES_ELIDEES, true);
     }
 
     /** @return list<string> */

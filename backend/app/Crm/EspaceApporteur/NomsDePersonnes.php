@@ -91,7 +91,8 @@ final class NomsDePersonnes
     }
 
     /**
-     * Les mots à chercher dans tout l'espace avant de laisser sortir le nom : vides si aucune boîte n'est tenue pour la sienne.
+     * Les mots à chercher dans tout l'espace avant de laisser sortir le nom : le nom entier collé, ses noms à particule collés, et
+     * chacun de ses mots. Vides si aucune boîte n'est tenue pour la sienne.
      *
      * @param  list<stdClass>  $personnes
      * @return array{mots: list<string>, boites: list<string>}
@@ -102,10 +103,10 @@ final class NomsDePersonnes
         if ($boites === []) {
             return ['mots' => [], 'boites' => []];
         }
-        $mots = array_diff(explode(' ', self::mots($societe)), self::SANS_PERSONNE);
+        $mots = array_values(array_diff(explode(' ', self::mots($societe)), self::SANS_PERSONNE));
         $seuls = array_filter($mots, static fn (string $m): bool => strlen($m) >= 2 && ! in_array($m, self::PARTICULES, true));
 
-        return ['mots' => array_values(array_unique([implode('', $mots), ...$seuls])), 'boites' => array_values(array_unique(array_map(static fn (stdClass $p): string => mb_strtolower(trim((string) $p->email)), $boites)))];
+        return ['mots' => array_values(array_unique([implode('', $mots), ...NomsConnusDansLEspace::formesCollees($mots), ...$seuls])), 'boites' => array_values(array_unique(array_map(static fn (stdClass $p): string => mb_strtolower(trim((string) $p->email)), $boites)))];
     }
 
     /** Une boîte que le classement n'a pas su ranger (rôle « Service ») reste un doute. */

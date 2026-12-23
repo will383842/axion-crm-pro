@@ -74,7 +74,8 @@ final class Annuaire
     private const SITE_FIABLE = "website <> '' AND (COALESCE(website_method, '') NOT LIKE 'guess%'"
         . " OR COALESCE(metadata -> 'site_entreprise' ->> 'statut', '') IN ('verifie', 'trouve-verifie'))";
 
-    private const RESEAUX = 'linkedin\.com|lnkd\.in|viadeo\.com|xing\.com|facebook\.com|fb\.com|fb\.me|instagram\.com|twitter\.com|x\.com|threads\.net|tiktok\.com|youtube\.com|pinterest\.(com|fr)|about\.me|linktr\.ee|medium\.com|github\.com';
+    private const RESEAUX = 'linkedin\.com|lnkd\.in|viadeo\.com|xing\.com|facebook\.com|fb\.com|fb\.me|instagram\.com|twitter\.com|x\.com|threads\.net|tiktok\.com|youtube\.com|pinterest\.(com|fr)|about\.me|linktr\.ee|medium\.com|github\.com'
+        . '|wa\.me|wa\.link|whatsapp\.com|t\.me|telegram\.(me|org|dog)|bsky\.(app|social)|snapchat\.com|m\.me|messenger\.com|signal\.(me|group)|threads\.com|vk\.com';
 
     private const COMMUNE = '(CASE WHEN commune_code IS NULL THEN insee ELSE commune_code END)';
 

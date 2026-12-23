@@ -73,6 +73,7 @@ use App\Http\Controllers\Api\TagsController;
 use App\Http\Controllers\Api\UsersController;
 use App\Http\Controllers\Api\WorkspaceController;
 use App\Http\Controllers\Internal\CollecteCanalController;
+use App\Http\Controllers\Internal\EspaceApporteurController;
 use App\Http\Controllers\Internal\NePasDemarcherController;
 use App\Http\Controllers\Internal\PartnersPingController;
 use App\Http\Controllers\Internal\ReseauApporteurDeclarationController;
@@ -83,8 +84,10 @@ use App\Http\Controllers\Internal\ScraperResultController;
 use App\Http\Controllers\Internal\SiteGdprController;
 use App\Http\Controllers\Internal\SiteSyncController;
 use App\Http\Controllers\Internal\ZeptoMailWebhookController;
+use App\Http\Middleware\LimiteCanalEspace;
 use App\Http\Middleware\LimiteLectureTexte;
 use App\Http\Middleware\VerificateurCanalCollecte;
+use App\Http\Middleware\VerificateurCanalEspace;
 use App\Http\Middleware\VerificateurCanalPartners;
 use Illuminate\Support\Facades\Route;
 
@@ -884,4 +887,12 @@ Route::prefix('internal')->group(function () {
     Route::post('/partners/v1/reseau-complement-entreprise', ReseauComplementEntrepriseController::class)
         ->middleware(['throttle:partners', VerificateurCanalPartners::class])
         ->name('internal.partners.reseau-complement-entreprise');
+
+    // V4-02 — canal « espace apporteur », ÉTEINT par défaut (`CRM_ESPACE_APPORTEUR_MODE=off` → 404 vide).
+    Route::middleware([LimiteCanalEspace::class, VerificateurCanalEspace::class])->prefix('espace-apporteur/v1')->group(function () {
+        Route::post('/ping', [EspaceApporteurController::class, 'ping'])->name('internal.espace-apporteur.ping');
+        // Attrape-tout : sans lui, le routeur répondrait autrement (405, message) que le canal.
+        Route::any('/{reste?}', [EspaceApporteurController::class, 'absente'])->where('reste', '.*')
+            ->name('internal.espace-apporteur.absente');
+    });
 });

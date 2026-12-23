@@ -54,8 +54,9 @@ class AiActRegisterSeeder extends Seeder
                 'provider' => 'Anthropic',
                 'model' => PrixClaude::MODELE,
                 'impact_assessment' => json_encode([
-                    'data_categories' => ['intitulé de poste', 'texte professionnel nettoyé (sans nom, chiffre, e-mail ni lien)'],
+                    'data_categories' => ['mots de métier et de clientèle tirés d\'une liste fermée, repérés dans l\'intitulé de poste et la page (aucun texte libre)'],
                     'human_oversight' => 'correction manuelle prioritaire',
+                    'known_limit' => 'un nom de tiers identique à un mot de la liste (« conseil ») peut partir comme ce mot commun, seul',
                     'mitigations' => ['listes fermées', 'texte lu traité comme donnée', 'plafonds de dépense', 'origine « ia » tracée'],
                 ], JSON_UNESCAPED_UNICODE),
                 'created_at' => now(),

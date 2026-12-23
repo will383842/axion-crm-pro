@@ -54,6 +54,8 @@ beforeEach(function () {
     foreach ($this->routes as $r) {
         config(['crm.partners.' . str_replace('-', '_', $r) => true]);
     }
+    // MC-03 : son drapeau est rangé avec l'ingestion, et son verrou RGPD n'est levé que pour le test.
+    config(['crm.ingest.reseau_enrichissements_enabled' => true, 'crm.ingest.reseau_enrichissements_charge_classement' => 'couverte', 'crm.ingest.reseau_enrichissements_journal_classement' => 'couverte']);
     (new CanalPartnersServiceProvider(app()))->boot();
     DB::table('workspaces')->insertOrIgnore(['id' => (string) Str::uuid(), 'slug' => 'axion-ia', 'name' => 'Axion-IA', 'settings' => '{}', 'cost_cap_eur' => 100, 'is_active' => true, 'created_at' => now(), 'updated_at' => now()]);
     $this->reseau = (string) DB::table('workspaces')->where('slug', 'reseau-apporteurs')->value('id');

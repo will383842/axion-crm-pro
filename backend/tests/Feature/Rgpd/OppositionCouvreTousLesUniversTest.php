@@ -338,6 +338,9 @@ test('B15-002 — l’inventaire des points de lecture est BALAYE, jamais recopi
     // `reseau`, par empreinte, pour retrouver les oppositions générales d'un apporteur restées sans ligne `reseau`. L'effacement pose
     // `business` et `vivier`, donc y est vu. La commande n'écrit pas elle-même : `Outbound\OppositionSortante`, déjà inscrit, AJOUTE
     // désormais la ligne `reseau` d'une opposition générale (jamais de modification ni de suppression).
+    // Filet modifié : pourquoi — MC-08 (2026-12-24) : +1. `Outbound\RattrapageTransmissions` LIT `opt_out` en portée `business`, par empreinte, pour
+    // retrouver l'opposition d'une personne transmise par un apporteur que la file a manquée. L'effacement pose `business`, donc y est vu. Lecture
+    // seule : il n'écrit, n'efface ni ne modifie rien dans cette table, et ne lit pas le vivier (une transmission n'y entre jamais).
     expect($fichiers)->toBe([
         'app/Console/Commands/CrmEmailsVerifier.php',
         'app/Console/Commands/CrmOutboundRattraper.php',
@@ -356,6 +359,7 @@ test('B15-002 — l’inventaire des points de lecture est BALAYE, jamais recopi
         'app/Crm/Joignabilite/Joignabilite.php',
         'app/Crm/Opposition/StatutOpposition.php',
         'app/Crm/Outbound/OppositionSortante.php',
+        'app/Crm/Outbound/RattrapageTransmissions.php',
         'app/Crm/Personnes/Abonnements.php',
         'app/Crm/Pharmacies/TelephonesFiness.php',
         'app/Crm/Presse/LienJournalisteContact.php',

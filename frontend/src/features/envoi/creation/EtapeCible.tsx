@@ -1,5 +1,6 @@
 /** Étape 1 — Qui reçoit ? Public (V2-36e), puis cible du CRM avec ses exclusions, ou campagne au réseau. */
 import { useMemo, useState } from 'react';
+import { AlertTriangle } from 'lucide-react';
 import { Button, Skeleton } from '@/components/ui';
 import { Bloc, CHAMP, Puces } from './composants';
 import { CaseDejaRecus } from '../campagnes/composants/CaseDejaRecus';
@@ -47,6 +48,7 @@ export function EtapeCible({
   const dOffice = e ? (e.exclusions['opposition'] ?? 0) + (e.exclusions['clients'] ?? 0) + (e.exclusions['adresses_partagees'] ?? 0) : 0;
   const saisies = e?.exclusions['saisies'] ?? 0;
   const evaluees = e?.exclusions_evaluees !== false;
+  const parElement = e?.exclusions_par_element ?? [];
   const reseau = estReseau(saisie);
 
   const choisirPublic = (p: PublicVise) => {
@@ -166,7 +168,19 @@ export function EtapeCible({
                 )}
                 {saisie.reseaux.length > 0 ? <p className="mt-1 text-xs text-slate-600">{MENTION_ESTIMATION}</p> : null}
                 {saisies > 0 ? <p className="mt-1 text-xs text-slate-600">{saisies.toLocaleString('fr-FR')} de plus selon vos exclusions.</p> : null}
-                {evaluees && saisies === 0 && saisie.exclusionsLibres.trim() !== '' ? <p className="mt-1 text-xs text-slate-600">Vos exclusions ne retirent personne de plus : vérifiez leur orthographe.</p> : null}
+                {evaluees && parElement.length > 0 ? (
+                  <ul aria-label="Effet de vos exclusions" className="mt-1 space-y-0.5 text-xs text-slate-600">
+                    {parElement.map((x, i) => (
+                      <li key={i} className={cn('break-words', x.ecartees === 0 && 'font-medium text-amber-900')}>
+                        {x.ecartees === 0 ? <AlertTriangle className="mr-1 inline h-3.5 w-3.5 text-amber-600" aria-hidden /> : null}
+                        {x.ecartees === 0
+                          ? `« ${x.element} » n’écarte personne${e.complet === false ? ' parmi les personnes examinées' : ''} : vérifiez son écriture.`
+                          : `« ${x.element} » écarte ${x.ecartees.toLocaleString('fr-FR')} ${x.ecartees > 1 ? 'personnes' : 'personne'}.`}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {evaluees && parElement.length === 0 && saisies === 0 && saisie.exclusionsLibres.trim() !== '' ? <p className="mt-1 text-xs text-slate-600">Vos exclusions ne retirent personne de plus : vérifiez leur orthographe.</p> : null}
               </>
             )}
           </div>
@@ -181,7 +195,7 @@ export function EtapeCible({
               aria-describedby="exclusions-libres-aide"
               onChange={(ev) => { modifier({ exclusionsLibres: ev.target.value }); }}
             />
-            <span id="exclusions-libres-aide" className="mt-1 block text-xs text-slate-600">Organisations (mots entiers du nom ou de l’enseigne) ou domaines comme exemple.fr (adresse e-mail ou site), séparés par une virgule. Jamais une adresse e-mail.</span>
+            <span id="exclusions-libres-aide" className="mt-1 block text-xs text-slate-600">Organisations (mots entiers du nom ou de l’enseigne) ou domaines comme exemple.fr (adresse e-mail ou site), séparés par une virgule. Un domaine s’écrit seul, sans autre mot. Jamais une adresse e-mail.</span>
           </div>
 
           <CaseDejaRecus

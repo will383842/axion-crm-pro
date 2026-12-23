@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\DB;
  * Code de validation, validation et annulation d'une campagne (R11). « Valider » passe la campagne en « programmee » :
  * AUCUNE séquence, AUCUNE inscription, aucun envoi. Le code est un courriel transactionnel, envoyé par le canal e-mail du
  * socle à l'adresse de connexion de l'auteur — jamais par le moteur d'envoi ni par une boîte d'envoi.
+ * La cible est lue AVANT le verrou (`mesureAvantVerrou`), pour une version précise ; sous le verrou, une autre version = refus, jamais une vieille mesure.
  * Chaque geste prend un verrou consultatif propre à la campagne ; le code est à usage unique (UPDATE conditionnel de R08).
  */
 final class ValidationCampagne
@@ -42,18 +43,24 @@ final class ValidationCampagne
             throw new ErreurCreation('transport_courriel_non_sur', 'Le courriel du code ne peut pas partir : le transport d\'authentification n\'est pas sûr (MAIL_MAILER_AUTH). Prévenez l\'administrateur.', 503);
         }
         $this->auteur($ws, $userId, $id);
+        $mesure = $this->mesureAvantVerrou($ws, $id, ['brouillon', 'a_valider']);
         $passee = null;
         $code = sprintf('%06d', random_int(0, 999999));
         // Contrôles, limite des 3 codes, passage en « à valider » et émission du code : UNE transaction sous verrou (pas de course).
-        $ligne = $this->avecVerrou($ws, $id, function () use ($ws, $userId, $id, $cle, $code, $version, &$passee): ?int {
+        $ligne = $this->avecVerrou($ws, $id, function () use ($ws, $userId, $id, $cle, $code, $version, $mesure, &$passee): ?int {
             $c = $this->assistant->lire($ws, $id);
             if ($version !== null && $version !== (int) $c->version) {
                 throw ErreurCreation::conflit('conflit_version', 'Ce brouillon a changé depuis que vous l\'avez ouvert : rechargez-le avant de demander un code.');
             }
+            if (! in_array($c->statut, ['brouillon', 'a_valider'], true)) {
+                throw ErreurCreation::conflit('campagne_non_validable', 'Cette campagne est déjà validée ou terminée.');
+            }
             if (($passee = $this->departPasse($ws, $userId, $c)) !== null) {
                 return null;
             }
-            $this->exigerControles($ws, $c);
+            if ($this->bloquants($ws, $c, $mesure) > 0) {
+                throw ErreurCreation::invalide('controles_bloquants', 'Des contrôles bloquants empêchent la validation : corrigez-les avant de demander un code.');
+            }
             $recents = DB::table('envoi_campagne_codes')->where('workspace_id', $ws)->where('campagne_id', $id)
                 ->where('cree_le', '>', DB::raw("now() - interval '" . self::FENETRE_MINUTES . " minutes'"))->count();
             if ($recents >= self::CODES_PAR_FENETRE) {
@@ -61,8 +68,6 @@ final class ValidationCampagne
             }
             if ($c->statut === 'brouillon') {
                 $this->transitionner($ws, $id, 'a_valider', (int) $c->version, $userId, 'Code de validation demandé', $cle ?? "code:{$id}:{$c->version}");
-            } elseif ($c->statut !== 'a_valider') {
-                throw ErreurCreation::conflit('campagne_non_validable', 'Cette campagne est déjà validée ou terminée.');
             }
             try {
                 return $this->depot->emettreCode($ws, $id, $code, self::CODE_VALIDITE_MINUTES);
@@ -86,9 +91,10 @@ final class ValidationCampagne
     public function valider(string $ws, string $userId, string $id, string $code, ?string $cle): array
     {
         $this->auteur($ws, $userId, $id);
+        $mesure = $this->mesureAvantVerrou($ws, $id, ['a_valider']);
         // Le verdict est calculé DANS la transaction, rendu APRÈS le COMMIT : un refus ne doit pas défaire le compte des tentatives.
         $passee = null;
-        $verdict = $this->avecVerrou($ws, $id, function () use ($ws, $userId, $id, $code, $cle, &$passee): string {
+        $verdict = $this->avecVerrou($ws, $id, function () use ($ws, $userId, $id, $code, $cle, $mesure, &$passee): string {
             $c = $this->assistant->lire($ws, $id);
             if ($c->statut !== 'a_valider') {
                 return 'statut';
@@ -96,7 +102,7 @@ final class ValidationCampagne
             if (($passee = $this->departPasse($ws, $userId, $c)) !== null) {
                 return 'depart';
             }
-            if ($this->assistant->controles($ws, $c)['bloquants'] > 0) {
+            if ($this->bloquants($ws, $c, $mesure) > 0) {
                 return 'controles';
             }
             if (! $this->depot->consommerCode($ws, $id, $code)) {
@@ -166,11 +172,32 @@ final class ValidationCampagne
         return $motif;
     }
 
-    private function exigerControles(string $ws, \stdClass $c): void
+    /**
+     * Lecture longue de la cible, hors verrou. Null quand elle ne servira pas : statut refusé ou date passée, jugés de nouveau sous le verrou.
+     *
+     * @param  list<string>  $statuts
+     * @return array{version: int, total: int, opposes: int|null, exclusions: array{string, string}|null, retenus: int|null}|null
+     */
+    private function mesureAvantVerrou(string $ws, string $id, array $statuts): ?array
     {
-        if ($this->assistant->controles($ws, $c)['bloquants'] > 0) {
-            throw ErreurCreation::invalide('controles_bloquants', 'Des contrôles bloquants empêchent la validation : corrigez-les avant de demander un code.');
+        $c = $this->assistant->lire($ws, $id);
+        $contenu = (json_decode((string) $c->saisie, true) ?: [])['contenu'] ?? [];
+
+        return in_array($c->statut, $statuts, true) && DateDepart::motifPassee(is_array($contenu) ? $contenu : []) === null ? $this->assistant->mesurerCible($ws, $c) : null;
+    }
+
+    /**
+     * Contrôles bloquants sous le verrou, avec la mesure faite avant lui. La campagne a changé entre-temps : refus, rien n'est fait.
+     *
+     * @param  array{version: int, total: int, opposes: int|null, exclusions: array{string, string}|null, retenus: int|null}|null  $mesure
+     */
+    private function bloquants(string $ws, \stdClass $c, ?array $mesure): int
+    {
+        if ($mesure === null || $mesure['version'] !== (int) $c->version) {
+            throw ErreurCreation::conflit('conflit_version', 'Cette campagne a changé pendant sa vérification : rechargez-la, puis recommencez.');
         }
+
+        return $this->assistant->controles($ws, $c, $mesure)['bloquants'];
     }
 
     private function transitionner(string $ws, string $id, string $vers, int $version, string $auteur, string $motif, string $cle): void

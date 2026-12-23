@@ -96,6 +96,17 @@ paths:
                   exclusions:
                     type: object
                     additionalProperties: { type: integer, minimum: 0 }
+                  exclusions_par_element:
+                    type: array
+                    description: >-
+                      Effet de chaque élément de « Exclure aussi », dans l'ordre saisi (absent si rien n'est saisi). Une personne écartée par deux
+                      éléments compte dans les deux. `ecartees` à 0 : l'élément n'écarte personne parmi les membres examinés, à signaler.
+                    items:
+                      type: object
+                      required: [element, ecartees]
+                      properties:
+                        element: { type: string }
+                        ecartees: { type: integer, minimum: 0 }
   /envoi/brouillons/{id}/controles:
     get:
       operationId: lancerControles
@@ -603,7 +614,8 @@ components:
           description: >-
             Organisations ou domaines à exclure en plus (100 au plus), appliqués par la même règle à l'estimation (`exclusions.saisies`), aux
             contrôles et à la préparation. Organisation : mots entiers qui se suivent dans la dénomination ou l'enseigne. Domaine : adresse du
-            destinataire, site ou adresse générale de la fiche, sous-domaines compris. Élément illisible (dont une adresse e-mail) : 422
+            destinataire, site ou adresse générale de la fiche, sous-domaines compris (`*.exemple.fr`, `.exemple.fr` et `exemple.fr.` valent
+            `exemple.fr`). Élément illisible (adresse e-mail, étoile ailleurs qu'en tête, domaine mal écrit ou mêlé à d'autres mots) : 422
             `exclusions_illisibles`, jamais ignoré.
           items: { type: string }
         origine:
@@ -745,7 +757,8 @@ components:
       description: >-
         Contenu d'une étape. Étape 1 : `nom`, `cible`, `reseau`, `exclure_deja_recus` ; étape 2 : `sequence`, `repli` ; étape 3 : `depart_immediat`,
         `debut_le`, `jours`, `heures`, `boites`, `plafond_jour` ; étapes 4 et 5 : rien. Une clé d'une autre étape est refusée (422),
-        jamais ignorée.
+        jamais ignorée. Campagne `a_valider` : 409 `campagne_figee`, sauf pour son auteur quand la date de départ est passée ; l'étape enregistrée la
+        rend alors au brouillon et les codes déjà envoyés ne servent plus.
       properties:
         cible: { $ref: '#/components/schemas/Cible' }
         sequence:

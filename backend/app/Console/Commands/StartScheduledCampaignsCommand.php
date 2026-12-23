@@ -6,6 +6,7 @@ use App\Console\Concerns\ParcourtLesEspaces;
 use App\Jobs\LaunchCampaignJob;
 use App\Models\ScrapingCampaign;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Throwable;
@@ -53,14 +54,17 @@ class StartScheduledCampaignsCommand extends Command
                 foreach ($campaigns as $campaign) {
                     // Statut revérifié par l'écriture : annulée ou démarrée à la main entre-temps, elle ne part pas ici.
                     $depart = now();
-                    $prise = ScrapingCampaign::query()->whereKey($campaign->id)->where('status', 'scheduled')
-                        ->update(['status' => 'running', 'started_at' => $depart, 'runs_total' => 0]);
+                    [$prise, $jeton] = DB::transaction(static fn (): array => [
+                        ScrapingCampaign::query()->whereKey($campaign->id)->where('status', 'scheduled')
+                            ->update(['status' => 'running', 'started_at' => $depart, 'runs_total' => 0]),
+                        ScrapingCampaign::jetonEnBase($campaign->id),
+                    ]);
                     if ($prise === 0) {
                         continue;
                     }
                     try {
                         dispatch((new LaunchCampaignJob($campaign->id))
-                            ->pourEspace((string) $campaign->workspace_id)->auDepart($campaign->fromDateTime($depart)));
+                            ->pourEspace((string) $campaign->workspace_id)->auDepart($jeton));
                         $count++;
                     } catch (Throwable $e) {
                         // Pas en file : « en cours » serait faux. Rendue telle qu'elle était, sauf si quelqu'un l'a changée

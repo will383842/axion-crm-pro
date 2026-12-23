@@ -15,16 +15,23 @@
  *  6. fiche protégée ou `website` rempli entre la lecture et l'écriture : écartée ;
  *  7. disque à 86 % : arrêt, code 4 ;
  *  8. interrupteur `CRM_RECHERCHE_SITE_ACTIVE` éteint (défaut) : refus d'écrire,
- *     seul `--dry-run` passe.
+ *     seul `--dry-run` passe ;
+ *  9. site PAS LU (délai, 5xx, robots.txt illisible) : la fiche n'est pas
+ *     marquée, elle reste à chercher ; des pannes en série arrêtent le lot ;
+ * 10. fiche sans SIREN : jamais lue, jamais marquée.
  *
  * AUCUN réseau : `Http::fake`. Fixtures FICTIVES (noms « ZZ », domaines `.test`).
  */
 
 use App\Crm\FichesProtegees;
+use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Sites\GardeDisque;
 use App\Crm\Sites\PerimetreEnrichissement;
+use App\Crm\Sites\PreuveSiren;
 use App\Crm\Sites\SiteFiable;
+use App\Services\Domain\DomainFinderService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
@@ -327,4 +334,116 @@ test('robot honnête, éteint par défaut, jamais inscrite au calendrier', funct
         ->and(implode(' ', $agents))->toContain('AxionCRM')->not->toContain('Mozilla')
         ->and((require config_path('crm.php'))['enrichissement']['recherche_site_active'])->toBeFalse()
         ->and((string) file_get_contents(base_path('routes/console.php')))->not->toContain('chercher-site-sans-site');
+});
+
+test('site pas lu (délai, 5xx, robots.txt illisible, mentions en panne) : fiche non marquée, reprise au lancement suivant', function (Closure $panne) {
+    $id = sssFiche($this->espace, 'ZZ PANNE FICTIVE');
+    $enPanne = true;
+    $siren = sssLigne($id)->siren;
+    Http::fake(function (Request $q) use (&$enPanne, $panne, $siren) {
+        if (! str_starts_with($q->url(), 'https://zzpannefictive.test/')) {
+            return Http::response('', 404);
+        }
+
+        return ($enPanne ? $panne($q->url()) : null) ?? (str_ends_with($q->url(), '/robots.txt') ? Http::response('', 404)
+            : Http::response(str_ends_with($q->url(), '/legal') ? sssPage('SIREN ' . $siren) : '<a href="/legal">Mentions légales</a>', 200, ['Content-Type' => 'text/html']));
+    });
+
+    $r = sssLancer();
+    expect($r['code'])->toBe(0)
+        ->and(sssRecherche($id))->toBeNull()
+        ->and(sssLigne($id)->website)->toBeNull()
+        ->and($r['sortie'])->toMatch('/pas lues[^|]*\|\s*1\b/u')
+        ->and($r['sortie'])->toMatch('/toujours sans site[^|]*\|\s*0\b/u');
+
+    $enPanne = false;
+    sssLancer();
+    expect(sssLigne($id)->website)->toBe('https://zzpannefictive.test/');
+})->with([
+    'délai dépassé' => [fn () => throw new ConnectionException('cURL error 28: Operation timed out')],
+    'erreur 503' => [fn (string $url) => str_ends_with($url, '/robots.txt') ? null : Http::response('', 503)],
+    'robots.txt en erreur 500' => [fn (string $url) => str_ends_with($url, '/robots.txt') ? Http::response('', 500) : null],
+    'mentions légales en 502' => [fn (string $url) => str_ends_with($url, '/legal') ? Http::response('', 502) : null],
+]);
+
+test('réponse qui vaut jugement (404, certificat refusé, robots.txt qui interdit) : la fiche est marquée', function (Closure $reponse) {
+    $id = sssFiche($this->espace, 'ZZ JUGEE FICTIVE');
+    Http::fake(fn (Request $q) => $reponse($q->url()) ?? Http::response('', 404));
+
+    sssLancer();
+
+    expect(sssRecherche($id))->toMatchArray(['resultat' => 'aucun']);
+})->with([
+    '404' => [fn () => null],
+    'certificat refusé' => [fn () => throw new ConnectionException('cURL error 60: SSL certificate problem')],
+    'interdit' => [fn (string $url) => str_ends_with($url, '/robots.txt') ? Http::response("User-agent: *\nDisallow: /", 200, ['Content-Type' => 'text/plain']) : null],
+]);
+
+test('DNS : un domaine qui n existe pas vaut jugement, un DNS en panne non', function (Closure $dns, bool $pasLu) {
+    $ancien = getenv('SSRF_GUARD_REQUIRE_DNS');
+    putenv('SSRF_GUARD_REQUIRE_DNS=1');
+    try {
+        Http::fake();
+        $preuve = new PreuveSiren(new LecturePageAccueil(1, 1, 0), app(DomainFinderService::class), $dns);
+
+        expect($preuve->prouver('940000001', 'https://hote-qui-ne-resout-pas.invalid/'))->toBeNull()
+            ->and($preuve->pasLu())->toBe($pasLu);
+        Http::assertNothingSent();
+    } finally {
+        putenv($ancien === false ? 'SSRF_GUARD_REQUIRE_DNS' : "SSRF_GUARD_REQUIRE_DNS={$ancien}");
+    }
+})->with([
+    'aucun enregistrement' => [fn (): array => [], false],
+    'DNS en panne' => [fn (): bool => false, true],
+]);
+
+test('pannes en série : le lot s arrête en échec, rien n est marqué, la suite n est pas lue', function () {
+    $ids = [];
+    foreach (range(1, 14) as $i) {
+        $ids[] = sssFiche($this->espace, "ZZ SERIE{$i} FICTIVE");
+    }
+    $hotes = [];
+    Http::fake(function (Request $q) use (&$hotes) {
+        $hotes[(string) parse_url($q->url(), PHP_URL_HOST)] = true;
+
+        throw new ConnectionException('cURL error 28: Operation timed out');
+    });
+
+    $r = sssLancer();
+
+    expect($r['code'])->toBe(1)
+        ->and($r['sortie'])->toContain('pannes')
+        ->and($r['sortie'])->toMatch('/fiches lues[^|]*\|\s*10\b/u')
+        ->and(array_filter(array_map(sssRecherche(...), $ids)))->toBe([])
+        ->and($hotes)->not->toHaveKey('zzserie11fictive.test');
+});
+
+test('fiche sans SIREN : aucune page lue, jamais marquée, comptée à part', function () {
+    $id = sssFiche($this->espace, 'ZZ SANSSIREN FICTIVE', ['siren' => null, 'foreign_id' => 'zz-etranger-1', 'country_code' => 'BE']);
+    $demandes = [];
+    sssReseau([], $demandes);
+
+    $r = sssLancer();
+
+    expect($r['code'])->toBe(0)
+        ->and($demandes)->toBe([])
+        ->and(sssRecherche($id))->toBeNull()
+        ->and($r['sortie'])->toMatch('/sans SIREN[^|]*\|\s*1\b/u')
+        ->and($r['sortie'])->toMatch('/fiches lues\s*\|\s*0\b/u');
+});
+
+test('la sélection ne grandit pas à chaque paquet : seules les fiches non marquées sont sautées', function () {
+    foreach (['UNE', 'DEUX', 'TROIS'] as $nom) {
+        sssFiche($this->espace, "ZZ {$nom} FICTIVE");
+    }
+    sssReseau([]);
+    $limites = [];
+    DB::listen(function ($q) use (&$limites) {
+        if (str_contains($q->sql, 'effectif_range DESC') && str_contains($q->sql, 'LIMIT')) {
+            $limites[] = (int) $q->bindings[count($q->bindings) - 1];
+        }
+    });
+
+    $r = sssLancer(['--paquet' => '1']);
+    expect($r['sortie'])->toMatch('/toujours sans site[^|]*\|\s*3\b/u')->and($limites)->toBe([1, 1, 1, 1]);
 });

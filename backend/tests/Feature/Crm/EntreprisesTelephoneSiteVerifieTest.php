@@ -110,6 +110,17 @@ function tsvLancer(array $options = []): array
     return ['code' => $code, 'sortie' => Artisan::output()];
 }
 
+/** Un contact par fiche, au numéro du site, qui porte un refus. */
+function tsvContactsMarques(string $ws, array $ids, string $marque): void
+{
+    foreach ($ids as $id) {
+        DB::table('contacts')->insert([
+            'workspace_id' => $ws, 'company_id' => $id, 'last_name' => 'ZZ', 'phone' => '+33 1 99 00 00 01',
+            'metadata' => json_encode([$marque => '2026-10-01']), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+}
+
 function tsvLigne(int $id): object
 {
     return DB::table('companies')->where('id', $id)->first();
@@ -170,6 +181,13 @@ test('contexte : hébergeur, prestataire, autorité et fax rejetés ; le numéro
     'agence' => ['<p>Conception du site : ZZ Agence, 01 99 00 00 02</p>', ['0199000002' => TelephoneSiteVerifie::MOTIF_TIERS]],
     'CNIL' => ['<p>Vous pouvez saisir la CNIL au 01 99 00 00 02</p>', ['0199000002' => TelephoneSiteVerifie::MOTIF_TIERS]],
     'fax' => ['<p>Tél. 01 99 00 00 01 — Fax : 01 99 00 00 02</p>', ['0199000001' => null, '0199000002' => TelephoneSiteVerifie::MOTIF_FAX]],
+    'service client de l hébergeur, éditeur en mobile' => [
+        '<p>Éditeur : Menuiserie ZZ SARL, tél. 06 99 00 00 01</p><h2>Hébergeur</h2><p>ZZ Cloud, 10 rue Fictive</p><p>Service client : 01 99 00 00 03</p>',
+        ['0699000001' => null, '0199000003' => TelephoneSiteVerifie::MOTIF_HEBERGEUR],
+    ],
+    'hébergement puis service client' => ['<p>Hébergement : ZZ Cloud, 10 rue Fictive. Service client : 01 99 00 00 02</p>', ['0199000002' => TelephoneSiteVerifie::MOTIF_HEBERGEUR]],
+    'hébergeur puis nous contacter' => ['<p>Hébergeur : ZZ Cloud</p><p>Nous contacter : 01 99 00 00 02</p>', ['0199000002' => TelephoneSiteVerifie::MOTIF_HEBERGEUR]],
+    'hébergeur éditeur de solutions web' => ['<p>Hébergeur : ZZ Cloud, éditeur de solutions web, tél 01 99 00 00 02</p>', ['0199000002' => TelephoneSiteVerifie::MOTIF_HEBERGEUR]],
     'rejeté une fois, rejeté partout' => [
         '<p>Tél. 01 99 00 00 02</p><p>Hébergeur : ZZ Cloud, 01 99 00 00 02</p>', ['0199000002' => TelephoneSiteVerifie::MOTIF_HEBERGEUR],
     ],
@@ -199,6 +217,7 @@ test('téléphone vide : le numéro du site est écrit, origine et page tracées
     expect($r['code'])->toBe(0)
         ->and($l->phone)->toBe('0199000001')
         ->and(json_decode((string) $l->field_origins, true))->toEqual(['denomination' => 'insee', 'phone' => 'site-verifie'])
+        ->and(json_decode((string) $l->field_origins_at, true))->toEqual(['phone' => Carbon::now('UTC')->toIso8601String()])
         ->and(json_decode((string) $l->signals, true)[TelephoneSiteVerifie::CLE_SIGNAL])->toMatchArray(['url' => 'https://zz-acme.example/contact', 'le' => '2026-10-06'])
         ->and(json_encode($l->signals))->not->toContain('0199000001')
         ->and(DB::table('propositions_champs')->count())->toBe(0)
@@ -286,14 +305,8 @@ test('numéro opposé (opt_out, registre des oppositions, contact qui refuse les
         'workspace_id' => $ws, 'portee' => 'telephone', 'empreinte' => EmpreinteTelephone::de('+33199000001'), 'valeur' => null,
         'valeur_chiffree' => 'zz', 'motif' => 'zz', 'source' => 'manuel', 'auteur' => 'zz',
     ])],
-    'contact de la fiche marqué' => [function (string $ws, array $ids) {
-        foreach ($ids as $id) {
-            DB::table('contacts')->insert([
-                'workspace_id' => $ws, 'company_id' => $id, 'last_name' => 'ZZ', 'phone' => '+33 1 99 00 00 01',
-                'metadata' => json_encode(['telephone_ecarte_le' => '2026-10-01']), 'created_at' => now(), 'updated_at' => now(),
-            ]);
-        }
-    }],
+    'contact de la fiche marqué' => [fn (string $ws, array $ids) => tsvContactsMarques($ws, $ids, 'telephone_ecarte_le')],
+    'contact de la fiche opposé à la presse' => [fn (string $ws, array $ids) => tsvContactsMarques($ws, $ids, 'opposition_presse_le')],
 ]);
 
 test('fiche dont l adresse est sur la liste de suppression, ou dont le téléphone est opposé : rien', function () {

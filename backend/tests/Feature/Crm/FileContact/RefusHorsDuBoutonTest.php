@@ -280,9 +280,12 @@ test('appel et rappel refusés avec un message clair ; note et modification rest
     foreach (['appels' => ['compte_rendu' => 'Appel'], 'rappel' => ['le' => '2027-01-12']] as $geste => $corps) {
         $r = $this->postJson("/api/v1/crm/persons/{$cle}/{$geste}", $corps)->assertStatus(409)->assertJsonPath('error', $code);
         expect($r->json('message'))->toContain('aucun appel ni rappel');
+        // Le numéro seul est opposé : on ne dit pas que la personne a refusé.
+        expect($r->json('message'))->toContain(['marque sur une fiche à la corbeille' => 'Cette personne refuse d’être appelée', 'numéro au registre' => 'Ce numéro ne doit pas être appelé'][$cas] ?? 'illisibles');
     }
     // La fiche dit la même chose AVANT le geste : l'écran ne le propose pas.
-    $this->getJson("/api/v1/crm/persons/{$cle}/timeline")->assertOk()->assertJsonPath('fiche.etat_telephone', $code === 'telephone_inconnu' ? 'inconnu' : 'oppose');
+    $this->getJson("/api/v1/crm/persons/{$cle}/timeline")->assertOk()->assertJsonPath('fiche.etat_telephone', $code === 'telephone_inconnu' ? 'inconnu' : 'oppose')
+        ->assertJsonPath('fiche.motif_telephone', ['marque sur une fiche à la corbeille' => 'personne', 'numéro au registre' => 'numero'][$cas] ?? null);
     expect(DB::table('activities')->count())->toBe(0);
     $this->postJson("/api/v1/crm/persons/{$cle}/notes", ['texte' => 'Préfère un courrier'])->assertStatus(201);
     $this->patchJson("/api/v1/crm/contacts/{$id}", ['fonction' => 'Gérante'])->assertOk();
@@ -348,9 +351,10 @@ test('sous le rôle applicatif, soumis au cloisonnement : la marque est posée e
     expect(rhbMarquee($ici))->toBeTrue()->and(rhbMarquee($corrigee))->toBeTrue()->and(rhbAuRegistre('01 99 00 00 71'))->toBeTrue();
 });
 
-test('opposition donnée à la presse avec un numéro : les fiches qui le portent sont marquées', function () {
-    $id = rhbFiche();
-    LienJournalisteContact::opposer(DB::table('journalists')->insertGetId(['workspace_id' => $this->ws, 'last_name' => 'Fictif', 'phone' => '01 99 00 00 70',
+test('opposition donnée à la presse avec un numéro : la fiche au même nom et au même numéro est marquée', function () {
+    // Même nom des deux côtés : avec un autre nom, ce serait peut-être une collègue (TableauRefusTelephoneTest).
+    $id = rhbFiche(['first_name' => 'Zoe', 'last_name' => 'Fictif']);
+    LienJournalisteContact::opposer(DB::table('journalists')->insertGetId(['workspace_id' => $this->ws, 'first_name' => 'Zoe', 'last_name' => 'Fictif', 'phone' => '01 99 00 00 70',
         'media_id' => rhbMedia(), 'source' => 'wikidata']));
     expect(rhbMarquee($id))->toBeTrue();
 });

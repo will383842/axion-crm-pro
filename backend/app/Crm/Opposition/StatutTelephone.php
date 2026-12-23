@@ -4,7 +4,6 @@ namespace App\Crm\Opposition;
 
 use App\Crm\Collecte\NumeroOppose;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
@@ -12,7 +11,8 @@ use Throwable;
  *
  * L'opposition se lit sur TOUTES les fiches de la personne (même `person_key`), corbeille comprise : marque posée par la mise à l'écart
  * ({@see EcartTelephone}), opposition donnée à la presse, ou l'un de ses numéros dans une liste ({@see NumeroOppose}). Un standard partagé
- * ne ferme que la fiche qui le porte : le portable d'un collègue reste ouvert.
+ * ne ferme que la fiche qui le porte : le portable d'un collègue reste ouvert. Une fiche sans clé, au même nom et au même numéro qu'une fiche
+ * marquée, est la même personne : c'est ainsi qu'une fiche collectée après le refus reste fermée ({@see EcartTelephone::refusAuMemeNumero()}).
  * Lecture impossible (clé d'empreinte absente, erreur SQL) : `inconnu`, jamais `ouvert`. Un numéro seulement illisible n'est pas opposé.
  */
 final class StatutTelephone
@@ -23,6 +23,26 @@ final class StatutTelephone
 
     public const INCONNU = 'inconnu';
 
+    /** Pourquoi c'est opposé : la personne a refusé, ou seul ce numéro est opposé (standard, refus donné par quelqu'un d'autre). */
+    public const PERSONNE = 'personne';
+
+    public const NUMERO = 'numero';
+
+    /** @var array<int, self::PERSONNE|self::NUMERO> motif de chaque fiche opposée, à la dernière lecture */
+    private array $motifs = [];
+
+    /**
+     * L'état d'une fiche, avec sa raison quand elle est opposée.
+     *
+     * @return array{etat: self::OUVERT|self::OPPOSE|self::INCONNU, motif: self::PERSONNE|self::NUMERO|null}
+     */
+    public function pourContact(string $workspaceId, int $contact): array
+    {
+        $etat = $this->pourContacts($workspaceId, [$contact])[$contact];
+
+        return ['etat' => $etat, 'motif' => $etat === self::OPPOSE ? $this->motifs[$contact] ?? self::PERSONNE : null];
+    }
+
     /**
      * @param  list<int>  $contacts
      * @return array<int, self::OUVERT|self::OPPOSE|self::INCONNU>
@@ -32,6 +52,7 @@ final class StatutTelephone
         if ($contacts === []) {
             return [];
         }
+        $this->motifs = [];
         try {
             // Point de sauvegarde : une lecture en échec ne casse pas la transaction de l'appelant.
             return DB::transaction(fn (): array => $this->lire($workspaceId, $contacts));
@@ -69,12 +90,12 @@ final class StatutTelephone
         }
         $numeros = array_filter($numeros, static fn (int $id): bool => $etats[$id] === self::OUVERT, ARRAY_FILTER_USE_KEY); // une marque suffit
         try {
-            [$refuses, $partages] = $numeros === [] ? [[], []] : DB::transaction(static function () use ($workspaceId, $numeros, $siens): array {
+            [$refuses, $partages, $connus] = $numeros === [] ? [[], [], []] : DB::transaction(static function () use ($workspaceId, $numeros, $siens): array {
                 $refuses = NumeroOppose::lesquels($workspaceId, array_merge(...array_values($numeros)));
                 // Refusés, et portés par une AUTRE fiche de la personne : seuls ceux-là demandent de savoir s'ils sont partagés.
                 $ailleurs = array_merge([], ...array_map(static fn (int $id): array => array_intersect(array_diff($numeros[$id], [$siens[$id] ?? null]), $refuses), array_keys($numeros)));
 
-                return [$refuses, EcartTelephone::partages($workspaceId, array_values(array_unique($ailleurs)))];
+                return [$refuses, EcartTelephone::partages($workspaceId, array_values(array_unique($ailleurs))), EcartTelephone::refusAuMemeNumero($workspaceId, $numeros)];
             });
         } catch (Throwable $e) {
             self::journaliser($workspaceId, $e);
@@ -82,8 +103,12 @@ final class StatutTelephone
             return array_fill_keys(array_keys($numeros), self::INCONNU) + $etats; // les marques, elles, ont été lues
         }
         foreach ($numeros as $id => $portes) {
-            if (in_array($siens[$id] ?? null, $refuses, true) || array_intersect($portes, array_diff($refuses, $partages)) !== []) {
+            if (isset($connus[$id])) {
                 $etats[$id] = self::OPPOSE;
+                $this->motifs[$id] = $connus[$id];
+            } elseif (in_array($siens[$id] ?? null, $refuses, true) || array_intersect($portes, array_diff($refuses, $partages)) !== []) {
+                $etats[$id] = self::OPPOSE;
+                $this->motifs[$id] = self::NUMERO;
             }
         }
 
@@ -93,6 +118,6 @@ final class StatutTelephone
     /** Sans le message de l'erreur : il peut citer un numéro. */
     private static function journaliser(string $workspaceId, Throwable $e): void
     {
-        Log::error('opposition.telephone: état du téléphone illisible, aucun appel proposé', ['workspace_id' => $workspaceId, 'exception' => $e::class, 'code' => (string) $e->getCode()]);
+        JournalTelephone::erreur('opposition.telephone: état du téléphone illisible, aucun appel proposé', ['workspace_id' => $workspaceId], $e);
     }
 }

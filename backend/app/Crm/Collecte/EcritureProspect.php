@@ -3,12 +3,12 @@
 namespace App\Crm\Collecte;
 
 use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\JournalTelephone;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Telephone\NormaliseurTelephone;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use RuntimeException;
 use stdClass;
@@ -61,7 +61,7 @@ final class EcritureProspect
             return;
         }
         // Ses fiches contact aussi, jamais celles d'un collègue au même numéro. Sans clé d'empreinte, la marque est quand même posée.
-        EcartTelephone::marquerPorteurs(array_values(array_filter([...$personne['numeros'], ...$enPlus])), $espace, PersonneDuRefus::prospect($espace, $personne['fiches'], $personne['emails']));
+        EcartTelephone::marquerPorteurs(array_values(array_filter([...$personne['numeros'], ...$enPlus])), $espace, PersonneDuRefus::prospect($espace, $personne['fiches'], $personne['emails']), aInscrire: false);
         $actuels = DB::table('commerciaux_collectes')->where('workspace_id', $espace)->whereIn('telephone', $personne['numeros'])->pluck('telephone')
             ->filter(static fn (mixed $n): bool => NormaliseurTelephone::internationale((string) $n) !== null)->all(); // illisible : la collecte ne le retrouverait pas
         $registre = new OppositionParCanal;
@@ -72,7 +72,7 @@ final class EcritureProspect
                 if ($e instanceof QueryException) {
                     throw $e;
                 }
-                Log::error('prospects.opposition: anciens numéros non inscrits au registre, clé d\'empreinte indisponible', ['workspace_id' => $espace, 'prospect_id' => $prospect]);
+                JournalTelephone::erreur('prospects.opposition: anciens numéros non inscrits au registre, clé d\'empreinte indisponible', ['workspace_id' => $espace, 'prospect_id' => $prospect], $e);
 
                 return;
             }

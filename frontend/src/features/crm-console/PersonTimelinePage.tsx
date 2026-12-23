@@ -453,6 +453,9 @@ function ActionsFiche({ fiche, personKey }: { fiche: FicheDetail; personKey: str
   // V4-15 : le serveur refuse ces deux gestes (409) sauf si le téléphone est « ouvert » ; on ne les propose alors pas. Ancienne API : le canal.
   const telephone = fiche.etat_telephone ?? (fiche.canaux?.some((c) => c.canal === 'appel' && c.etat === 'oppose') ? 'oppose' : 'ouvert');
   const refuseAppel = telephone !== 'ouvert';
+  const raisonTelephone =
+    telephone !== 'oppose' ? 'Oppositions au téléphone illisibles : aucun appel pour le moment.'
+      : fiche.motif_telephone === 'numero' ? 'Ce numéro ne doit pas être appelé.' : 'Cette personne refuse d’être appelée.';
 
   const alerte =
     erreurs.length > 0 ? (
@@ -476,7 +479,7 @@ function ActionsFiche({ fiche, personKey }: { fiche: FicheDetail; personKey: str
       <Button variant="secondary" onClick={() => ouvrir('modifier')}>
         Modifier
       </Button>
-      {refuseAppel ? <span className="self-center text-sm text-rose-800">{telephone === 'oppose' ? 'Cette personne refuse d’être appelée.' : 'Oppositions au téléphone illisibles : aucun appel pour le moment.'}</span> : (
+      {refuseAppel ? <span className="self-center text-sm text-rose-800">{raisonTelephone}</span> : (
         <Button variant="secondary" onClick={() => ouvrir('rappel')}>
           Planifier un rappel
         </Button>

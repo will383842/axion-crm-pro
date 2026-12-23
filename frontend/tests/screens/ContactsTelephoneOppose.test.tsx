@@ -13,7 +13,7 @@ const contact = (id: number, etat_telephone?: string) => ({
 });
 const canal = (nom: string, etat: string) => ({ canal: nom, valeur: null, etat, motifs: [], ecartable: null });
 
-async function fiche(etat: string, etat_telephone?: string) {
+async function fiche(etat: string, etat_telephone?: string, motif_telephone?: string) {
   await renderScreen(<PersonTimelinePage />, {
     path: '/console/personnes/$personKey', url: `/console/personnes/${CLE}`, consoleFeatures: 'open',
     handlers: [
@@ -22,7 +22,7 @@ async function fiche(etat: string, etat_telephone?: string) {
         person_key: CLE, universes: { business: { accessible: true, exists: true }, vivier: { accessible: false, exists: false } }, subjects: [], data: [],
         fiche: {
           contact_id: 42, first_name: 'Zoe', last_name: 'Fictif', email: '', fonction: '', organisation: '', etape: 'nouveau', provenance: 'manuel', retire_le: null,
-          droit_ecrire: { verdict: 'prudence', raison: 'verifier_avant_envoi' }, envois: [], etat_telephone, canaux: [canal('appel', etat), canal('sms', etat)], rappel_le: null, rappel_note: null, ecart: null, efface: false,
+          droit_ecrire: { verdict: 'prudence', raison: 'verifier_avant_envoi' }, envois: [], etat_telephone, motif_telephone, canaux: [canal('appel', etat), canal('sms', etat)], rappel_le: null, rappel_note: null, ecart: null, efface: false,
         },
       }),
       getJson(`/crm/persons/${CLE}/chronologie`, { data: [], suivant: null }),
@@ -69,6 +69,13 @@ describe('Fiche : appel et rappel', () => {
     expect(screen.queryByRole('button', { name: 'Planifier un rappel' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Noter un appel' })).toBeNull();
     expect(screen.getByText(raison)).toBeVisible();
+  });
+
+  it('seul le numéro est opposé (standard partagé) : on ne dit pas que la personne refuse', async () => {
+    await fiche('oppose', 'oppose', 'numero');
+    expect(screen.getByText('Ce numéro ne doit pas être appelé.')).toBeVisible();
+    expect(screen.queryByText('Cette personne refuse d’être appelée.')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Noter un appel' })).toBeNull();
   });
 
   it('numéro illisible sans refus : le serveur accepte, les deux boutons restent', async () => {

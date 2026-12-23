@@ -2,8 +2,6 @@
 
 namespace App\Http\Controllers\Api;
 
-use App\Crm\Opposition\EcartTelephone;
-use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Outbound\OppositionSortante;
 use App\Crm\Rgpd\SignalementDemandeEffacement;
 use App\Http\Controllers\Api\Crm\ATraiterController;
@@ -360,15 +358,15 @@ class RgpdRequestsController extends ApiController
         // Opposition + signal vers le site DANS la même transaction. Demande venue du site : source
         // « demande_site » (hors liste blanche CRM) → rien n'est émis, ni à chaud ni par le rattrapage.
         DB::transaction(function () use ($email, $demandeDuSite): void {
+            $source = $demandeDuSite ? OppositionSortante::SOURCE_DEMANDE_SITE : 'gdpr_art21_console';
             $this->dedup->addOptOut(
                 $email,
                 null,
-                source: $demandeDuSite ? OppositionSortante::SOURCE_DEMANDE_SITE : 'gdpr_art21_console',
+                source: $source,
                 reason: 'gdpr_art21',
                 scopes: DeduplicationService::UNIVERS_OPPOSITION,
             );
-            // Art. 21 : tous les canaux, donc les appels aussi, sur ses seules fiches.
-            EcartTelephone::marquerPorteurs([], null, PersonneDuRefus::parAdresse($email));
+            $this->erasure->opposerAuTelephone($email, $source, 'gdpr_art21');
 
             if ($demandeDuSite) {
                 return;

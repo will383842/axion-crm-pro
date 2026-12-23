@@ -202,6 +202,8 @@ export interface FicheDetail {
   canaux?: CanalFiche[];
   /** V4-15 — le verdict du serveur pour un appel ou un rappel : seul « ouvert » est accepté. */
   etat_telephone?: 'ouvert' | 'oppose' | 'inconnu';
+  /** V4-15 — pourquoi c'est opposé : la personne a refusé, ou seul ce numéro est opposé (standard partagé, par exemple). */
+  motif_telephone?: 'personne' | 'numero' | null;
   ecart?: { le: string; motif: string } | null;
   efface?: boolean;
   etat_prospection?: EtatProspection;

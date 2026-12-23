@@ -313,6 +313,7 @@ class DeduplicationService
      *
      * @param  list<string>  $scopes  Univers d'opposition. Les DEUX par défaut :
      *                                un effacement console est total.
+     * @param  bool  $marquer  faux : l'appelant marque lui-même les fiches de la personne, une seule fois pour tous ses numéros
      */
     public function addOptOut(
         ?string $email,
@@ -320,6 +321,7 @@ class DeduplicationService
         string $source,
         ?string $reason = null,
         array $scopes = self::UNIVERS_OPPOSITION,
+        bool $marquer = true,
     ): void {
         // `ListeSuppression::empreinte()` et non `hash('sha256', strtolower(…))` :
         // le SSOT emploie `mb_strtolower`, comme `SiteSyncEvent::emailHash()`
@@ -327,7 +329,7 @@ class DeduplicationService
         // empreintes — donc une opposition écrite ici que la garde du site ne
         // heurterait jamais, et réciproquement.
         $empreinte = $email !== null && trim($email) !== '' ? ListeSuppression::empreinte($email) : null;
-        $this->addOptOutParEmpreinte($empreinte, $phone, $source, $reason, $scopes, PersonneDuRefus::parAdresse($email));
+        $this->addOptOutParEmpreinte($empreinte, $phone, $source, $reason, $scopes, PersonneDuRefus::parAdresse($email), $marquer);
     }
 
     /**
@@ -343,6 +345,7 @@ class DeduplicationService
         ?string $reason = null,
         array $scopes = self::UNIVERS_OPPOSITION,
         ?PersonneDuRefus $personne = null,
+        bool $marquer = true,
     ): void {
         if ($empreinte !== null && preg_match('/^[0-9a-f]{64}$/', $empreinte) !== 1) {
             throw new \InvalidArgumentException('Empreinte invalide : 64 caractères hexadécimaux minuscules attendus.');
@@ -385,7 +388,7 @@ class DeduplicationService
                 ]);
             }
         }
-        if ($telephones !== []) { // un refus d'e-mail seul n'est pas un refus d'appel
+        if ($marquer && $telephones !== []) { // un refus d'e-mail seul n'est pas un refus d'appel
             EcartTelephone::marquerPorteurs($telephones, null, $personne ?? PersonneDuRefus::parEmpreinte($empreinte));
         }
     }

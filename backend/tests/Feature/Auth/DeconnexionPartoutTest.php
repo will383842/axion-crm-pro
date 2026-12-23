@@ -4,10 +4,12 @@ use App\Models\User;
 use App\Models\Workspace;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\TestCase;
@@ -287,3 +289,41 @@ test('tiers : current_workspace_id = espace mais aucune ligne user_workspaces �
         ->and($cible->fresh()->sessions_valides_depuis)->toBeNull()
         ->and(DB::table('business_events')->where('action', 'sessions.fermees')->count())->toBe(0);
 });
+
+/* Preuves demandées par les gardes de permission : route « soi » sans permission, route « tiers » d'administration. */
+
+test('soi : la route ne peut pas toucher un autre compte, même désigné dans la requête', function () {
+    $moi = l806Compte($this->espace->id, 'owner'); // le rôle le plus fort : ce n'est pas le droit qui retient
+    $voisin = l806Compte($this->espace->id, 'viewer');
+    $moi->createToken('mien');
+    $voisin->createToken('sien');
+    $id = (string) $voisin->id;
+
+    $designe = ['user' => $id, 'user_id' => $id, 'id' => $id, 'tokenable_id' => $id, 'email' => $voisin->email];
+    l806Session($this, $moi, '2026-12-22 11:00:00+00')
+        ->postJson('/api/v1/auth/sessions/fermer-toutes?' . http_build_query($designe), $designe)
+        ->assertOk()->assertJsonPath('fermees', 1);
+
+    expect(l806Jetons($moi))->toBe(0)
+        ->and(l806Jetons($voisin))->toBe(1)
+        ->and($voisin->fresh()->sessions_valides_depuis)->toBeNull()
+        ->and(DB::table('business_events')->where('action', 'sessions.fermees')->pluck('resource_id')->all())->toBe([(string) $moi->id]);
+    // Aucun identifiant de compte ne peut entrer par l'adresse.
+    $route = Route::getRoutes()->match(Request::create('/api/v1/auth/sessions/fermer-toutes', 'POST'));
+    expect($route->parameterNames())->toBe([]);
+    $this->postJson('/api/v1/auth/sessions/fermer-toutes/' . $id)->assertNotFound();
+});
+
+test('tiers : la route exige users.manage, et un rôle sans ce droit ne révoque rien', function (string $role) {
+    $cible = l806Compte($this->espace->id, 'viewer');
+    $cible->createToken('t');
+
+    $route = Route::getRoutes()->match(Request::create('/api/v1/users/' . $cible->id . '/sessions/fermer', 'POST'));
+    expect($route->gatherMiddleware())->toContain('auth:sanctum', 'workspace', 'permission:users.manage');
+
+    $this->actingAs(l806Compte($this->espace->id, $role))
+        ->postJson('/api/v1/users/' . $cible->id . '/sessions/fermer')->assertForbidden();
+
+    expect(l806Jetons($cible))->toBe(1)
+        ->and($cible->fresh()->sessions_valides_depuis)->toBeNull();
+})->with(['operator', 'viewer']);

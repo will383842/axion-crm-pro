@@ -65,6 +65,12 @@ class ScrapingCampaign extends Model
         return empty($value) ? null : parent::fromDateTime($this->asDateTime($value)->setTimezone((string) config('app.timezone')));
     }
 
+    /** Jeton du départ en cours : son `started_at`, à la seconde, tel qu'il est écrit en base. Une collecte relancée en change. */
+    public function jetonDepart(): ?string
+    {
+        return $this->fromDateTime($this->started_at);
+    }
+
     protected function casts(): array
     {
         return [

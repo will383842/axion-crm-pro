@@ -333,6 +333,27 @@ test('S1 — l export rend les valeurs de la personne et leur emplacement, jamai
         ->toContain('companies.email_generic', 'companies.phone', 'companies.signals.contact_channels.emails', 'companies.signals.contact_channels.phones');
 });
 
+test('V4-15 — un champ qui porte deux numéros n est pas omis de l export ; seul celui de la personne en sort', function (string $champContact, string $champFiche, bool $canaux, bool $liee) {
+    $fiche = (int) DB::table('companies')->insertGetId([
+        'workspace_id' => $this->espace, 'siren' => '900000541', 'denomination' => 'ZZ Champ double', 'phone' => $canaux ? null : $champFiche,
+        'signals' => json_encode($canaux ? ['contact_channels' => ['phones' => [$champFiche]]] : []), 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    // Le premier numéro est aussi le standard d'un tiers.
+    DB::table('companies')->insert(['workspace_id' => $this->espace, 'siren' => '900000542', 'denomination' => 'ZZ Standard', 'phone' => '01 99 00 00 72', 'created_at' => now(), 'updated_at' => now()]);
+    DB::table('contacts')->insert(['workspace_id' => $this->espace, 'company_id' => $liee ? $fiche : $this->antenne, 'first_name' => 'Zoe', 'last_name' => 'ZZDOUBLE',
+        'email' => 'double@zz-fede.example.invalid', 'person_key' => str_repeat('d', 64), 'phone' => $champContact, 'created_at' => now(), 'updated_at' => now()]);
+    $attendu = ['id' => $fiche, 'denomination' => 'ZZ Champ double', 'emplacements' => [
+        ['emplacement' => $canaux ? 'companies.signals.contact_channels.phones' : 'companies.phone', 'valeur' => '+33199000070']]];
+
+    expect(EffacementCoordonneesFiches::fichesPortantPartout('double@zz-fede.example.invalid')['fiches'])->toBe([$attendu])
+        ->and(app(SiteGdprService::class)->export(str_repeat('d', 64), 'double@zz-fede.example.invalid')['business']['fiches_organisation'])->toBe([$attendu]);
+})->with([
+    'même champ, autre entreprise' => ['01 99 00 00 72 - 70', '01 99 00 00 72 - 70', false, false],
+    'même champ, canaux' => ['01 99 00 00 72 / 70', '01 99 00 00 72 / 70', true, false],
+    'champ double sur sa propre entreprise' => ['01 99 00 00 70', '01 99 00 00 72 / 01 99 00 00 70', false, true],
+    'champ double dans les canaux de sa propre entreprise' => ['01 99 00 00 70', '01 99 00 00 72 / 70', true, true],
+]);
+
 test('S6 — l export venu du site rend aussi les fiches d organisation, sans valeur d un tiers', function () {
     DB::table('companies')->where('id', $this->fede)->update(['email_generic' => 'standard@zz-fede.example.invalid']);
 

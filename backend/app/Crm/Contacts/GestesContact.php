@@ -2,7 +2,10 @@
 
 namespace App\Crm\Contacts;
 
+use App\Crm\Collecte\OppositionParCanal;
+use App\Crm\Fiche\CanauxContact;
 use App\Crm\Identite\CleDePersonne;
+use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\StatutOpposition;
 use App\Models\Contact;
 use App\Support\AuditLogger;
@@ -80,6 +83,7 @@ final class GestesContact
                 }
                 throw $e;
             }
+            $this->suivreEcartTelephone($workspaceId, $contactId, $ligne, $maj);
 
             $contact = Contact::query()->where('workspace_id', $workspaceId)->with('company:id,denomination,siren')->findOrFail($contactId);
             $opposition = ['opposee' => false, 'motifs' => []];
@@ -96,6 +100,26 @@ final class GestesContact
 
             return ['etat' => 'ok', 'contact' => $contact, 'champs' => $noms, 'opposition' => $opposition];
         });
+    }
+
+    /**
+     * V4-15 — une personne qui refuse d'être appelée le reste après la correction : son nouveau numéro entre au registre, et une fiche qui
+     * change de personne (adresse corrigée) emporte la marque.
+     *
+     * @param  array<string, mixed>  $maj
+     */
+    private function suivreEcartTelephone(string $workspaceId, int $contactId, \stdClass $avant, array $maj): void
+    {
+        $apres = $maj + (array) $avant;
+        $numeroChange = $apres['phone'] !== $avant->phone;
+        if ((! $numeroChange && $apres['person_key'] === $avant->person_key)
+            || ! EcartTelephone::marquee($workspaceId, $contactId, $avant->person_key, $apres['person_key'])) {
+            return;
+        }
+        $nee = EcartTelephone::marquerFiche($workspaceId, $contactId);
+        if (($nee || $numeroChange) && is_string($apres['phone']) && trim($apres['phone']) !== '') {
+            (new OppositionParCanal)->inscrireChamp($workspaceId, $apres['phone'], CanauxContact::MOTIF, (string) (auth()->id() ?? 'correction_fiche'));
+        }
     }
 
     /**

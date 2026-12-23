@@ -100,7 +100,7 @@ class MentionsLegalesScraperService
      *
      * @var array<string, array<int, string>>
      */
-    private const SERVICE_ROLE_MAP = [
+    public const SERVICE_ROLE_MAP = [
         'Commercial' => ['commercial', 'commerciale', 'sales', 'vente', 'ventes', 'devis'],
         'Comptabilité' => ['compta', 'comptabilite', 'facturation', 'facture', 'billing', 'finance', 'finances'],
         'Ressources humaines' => ['rh', 'recrut', 'recrutement', 'emploi', 'job', 'jobs', 'career', 'careers', 'candidature'],

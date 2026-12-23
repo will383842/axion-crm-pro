@@ -4,6 +4,7 @@ namespace App\Crm\Collecte;
 
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Telephone\NormaliseurTelephone;
+use App\Crm\Telephone\NumerosDuChamp;
 use App\Support\ListeSuppression;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -93,6 +94,15 @@ final class NumeroOppose
                 ->distinct()->pluck(DB::raw($enClair . ' AS chiffres'))->all();
             $opposes = array_merge($opposes, ...array_map(static fn ($c): array => $parChiffres[(string) $c] ?? [], $lus));
         }
+        // V4-15 : un refus lui-même mal écrit (« 01 99 00 00 70 / 71 », poste, texte).
+        $irreguliers = OppositionParCanal::numerosIrreguliers();
+        foreach ($irreguliers === [] ? [] : $numeros as $numero) {
+            foreach (NumerosDuChamp::lire($numero) as $e164) {
+                if (array_intersect([$e164, (string) NormaliseurTelephone::equivalente($e164)], $irreguliers) !== []) {
+                    $opposes[] = $numero;
+                }
+            }
+        }
 
         return array_values(array_unique($opposes));
     }
@@ -164,6 +174,13 @@ final class NumeroOppose
             if (preg_match('/^0[1-9]\d{8}$/', $national) === 1) {
                 $formes = array_merge($formes, ListeSuppression::ecritures($national, self::INDICATIFS));
             }
+        }
+        // V4-15 : chaque numéro d'un champ qui en porte plusieurs, et les formes que gardait la lecture d'avant.
+        foreach (NumerosDuChamp::lire($numero) as $e164) {
+            array_push($formes, ...NumerosDuChamp::chiffres($e164));
+        }
+        foreach (NormaliseurTelephone::formesInternationales($numero) as $forme) {
+            $formes[] = substr($forme, 1);
         }
 
         return array_values(array_unique($formes));

@@ -2,6 +2,7 @@
 
 namespace App\Crm\Presse;
 
+use App\Crm\Telephone\NumerosDuChamp;
 use App\Support\ListeSuppression;
 use Illuminate\Support\Facades\DB;
 
@@ -58,7 +59,7 @@ final class LienJournalisteContact
         }
         foreach ([$j->phone, $contact?->phone] as $telephone) {
             if (is_string($telephone) && trim($telephone) !== '') {
-                self::opposerTelephone($telephone);
+                array_map(self::opposerTelephone(...), NumerosDuChamp::separes($telephone)); // chaque numéro, avant que ses espaces soient ôtés
             }
         }
 

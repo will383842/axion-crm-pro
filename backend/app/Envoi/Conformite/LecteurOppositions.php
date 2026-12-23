@@ -3,12 +3,12 @@
 namespace App\Envoi\Conformite;
 
 use App\Crm\Collecte\OppositionParCanal;
+use App\Crm\Telephone\NormaliseurTelephone;
 use App\Support\MasquageCoordonnees;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
-use InvalidArgumentException;
 use RuntimeException;
 
 /**
@@ -107,10 +107,12 @@ final class LecteurOppositions
     {
         $empreintes = [RegistreOppositionManuel::empreinte($recherche)];
         try {
-            $e164 = OppositionParCanal::normaliserTelephone($recherche);
-            $empreintes[] = hash('sha256', $e164); // ancien format, lecture seulement
-            $empreintes[] = OppositionParCanal::empreinteTelephone($e164);
-        } catch (InvalidArgumentException|RuntimeException) {
+            // Lecture d'avant V4-15 comprise : une empreinte déjà inscrite reste trouvable.
+            foreach (NormaliseurTelephone::formesInternationales($recherche) as $forme) {
+                $empreintes[] = hash('sha256', $forme); // ancien format, lecture seulement
+                $empreintes[] = OppositionParCanal::empreinteTelephone($forme);
+            }
+        } catch (RuntimeException) {
             // Pas un numéro, ou clé d'empreinte absente : le numéro ne se cherche pas, le reste si.
         }
 

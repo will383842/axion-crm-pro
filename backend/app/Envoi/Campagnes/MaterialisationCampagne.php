@@ -240,13 +240,12 @@ final class MaterialisationCampagne
         return new LotDestinataires($gardes, $compteurs, $lot->curseurSuivant);
     }
 
-    /** Corps d'écriture d'UN lot : une transaction, sous les verrous de l'espace, de la campagne puis de l'étalement. Rend le nombre d'inscriptions créées. */
+    /** Corps d'écriture d'UN lot : une transaction, sous les verrous de l'espace, de la campagne (clé puis ligne) puis de l'étalement. Rend le nombre d'inscriptions créées. */
     private function ecrire(string $ws, string $id, string $sequenceId, int $curseurLu, LotDestinataires $lot, FenetreHoraire $fenetre, DateTimeImmutable $maintenant, DateTimeImmutable $auPlusTot, int $p): int
     {
         return $this->depot->sousVerrou($ws, $id, function () use ($ws, $id, $sequenceId, $curseurLu, $lot, $fenetre, $maintenant, $auPlusTot, $p): int {
             DB::statement("SET LOCAL lock_timeout = '5s'");
             DB::statement("SET LOCAL statement_timeout = '15000'");
-            DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['envoi_etalement:' . $ws]);
             $c = DB::selectOne('SELECT statut, sequence_id FROM envoi_campagnes WHERE workspace_id = ? AND id = ? FOR SHARE', [$ws, $id]);
             if ($c === null || ! in_array($c->statut, ['programmee', 'en_cours'], true)) {
                 throw new MaterialisationRefusee('statut_non_materialisable', false, 'La campagne n\'est plus matérialisable.');
@@ -254,6 +253,7 @@ final class MaterialisationCampagne
             if ((string) $c->sequence_id !== $sequenceId) {
                 throw new MaterialisationRefusee('concurrence', true, 'La séquence de la campagne a changé.');
             }
+            DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['envoi_etalement:' . $ws]);
             $m = DB::selectOne('SELECT etat, curseur, compteurs FROM envoi_campagnes_materialisations WHERE workspace_id = ? AND campagne_id = ? FOR UPDATE', [$ws, $id]);
             if ($m === null || $m->etat !== 'en_cours' || (int) $m->curseur !== $curseurLu) {
                 throw new MaterialisationRefusee('concurrence', true, 'Un autre appel a avancé la matérialisation.');

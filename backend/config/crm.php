@@ -281,11 +281,15 @@ return [
     | `mode` : `off` (404 vide) | `essai` | `actif`. `entrant_secrets` : `kid1:secret1,kid2:secret2`, mêmes
     | règles que Partners, et jamais une valeur présente dans un autre réglage. `kid_essai` désigne une de ces
     | clés, ou reste vide. Mode vide ou mal écrit, clés absentes ou fausses = fermé.
+    | `plafond_jour` : appels de l'annuaire par jour UTC, tous apporteurs réunis (valeur de prudence, à confirmer) ; 0 ou faux = tout refusé.
+    | `duree_max_ms` : durée d'un appel entier de l'annuaire ; au-delà, 503.
     */
     'espace_apporteur' => [
         'mode' => env('CRM_ESPACE_APPORTEUR_MODE', 'off'),
         'entrant_secrets' => env('CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS', ''),
         'kid_essai' => env('CRM_ESPACE_APPORTEUR_KID_ESSAI', ''),
+        'plafond_jour' => env('CRM_ESPACE_APPORTEUR_PLAFOND_JOUR', 20000),
+        'duree_max_ms' => 10000,
     ],
 
     /*

@@ -49,6 +49,7 @@ use App\Http\Controllers\Api\DoublonsController;
 use App\Http\Controllers\Api\EvenementsController;
 use App\Http\Controllers\Api\FeaturesController;
 use App\Http\Controllers\Api\FederationsController;
+use App\Http\Controllers\Api\FileContactReglagesController;
 use App\Http\Controllers\Api\GlobalSearchController;
 use App\Http\Controllers\Api\JournalistAttachmentController;
 use App\Http\Controllers\Api\JournalistsController;
@@ -76,6 +77,7 @@ use App\Http\Controllers\Api\TagsController;
 use App\Http\Controllers\Api\UsersController;
 use App\Http\Controllers\Api\WorkspaceController;
 use App\Http\Controllers\Internal\CollecteCanalController;
+use App\Http\Controllers\Internal\EspaceAnnuaireController;
 use App\Http\Controllers\Internal\EspaceApporteurController;
 use App\Http\Controllers\Internal\NePasDemarcherController;
 use App\Http\Controllers\Internal\PartnersPingController;
@@ -259,6 +261,10 @@ Route::prefix('v1')->group(function () {
         Route::get('/reglages/secteurs', [SecteursController::class, 'index'])->middleware('permission:workspaces.manage');
         Route::post('/reglages/secteurs', [SecteursController::class, 'store'])->middleware('permission:workspaces.manage');
         Route::put('/reglages/secteurs/{code}', [SecteursController::class, 'update'])->middleware('permission:workspaces.manage');
+
+        // V4-15 — réglages de la future file de contact (propriétaire). Aucun appel ni envoi.
+        Route::get('/reglages/file-contact', [FileContactReglagesController::class, 'show'])->middleware('permission:workspaces.manage');
+        Route::put('/reglages/file-contact', [FileContactReglagesController::class, 'update'])->middleware('permission:workspaces.manage');
 
         // Companies
         Route::get('/companies', [CompaniesController::class, 'index'])->middleware('permission:companies.view');
@@ -910,6 +916,11 @@ Route::prefix('internal')->group(function () {
     // V4-02 — canal « espace apporteur », ÉTEINT par défaut (`CRM_ESPACE_APPORTEUR_MODE=off` → 404 vide).
     Route::middleware([LimiteCanalEspace::class, VerificateurCanalEspace::class])->prefix('espace-apporteur/v1')->group(function () {
         Route::post('/ping', [EspaceApporteurController::class, 'ping'])->name('internal.espace-apporteur.ping');
+        // V4-03 — annuaire (lecture), en POST : aucun critère ni SIRET dans l'URL.
+        Route::post('/entreprises/recherche', [EspaceAnnuaireController::class, 'recherche'])->middleware('delai-sql:3')
+            ->name('internal.espace-apporteur.entreprises.recherche');
+        Route::post('/entreprises/fiche', [EspaceAnnuaireController::class, 'fiche'])->middleware('delai-sql:3')
+            ->name('internal.espace-apporteur.entreprises.fiche');
         // Attrape-tout : sans lui, le routeur répondrait autrement (405, message) que le canal.
         Route::any('/{reste?}', [EspaceApporteurController::class, 'absente'])->where('reste', '.*')
             ->name('internal.espace-apporteur.absente');

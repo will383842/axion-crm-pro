@@ -1,0 +1,53 @@
+/**
+ * Motif d'arrêt d'un passage de collecte (`collecte_passages.motif_arret`) en phrase simple. Le serveur écrit un code ;
+ * un code inconnu ou un motif déjà rédigé s'affiche tel quel, pour ne rien cacher.
+ */
+const PHRASES: Record<string, string> = {
+  lecture_en_cours: 'une autre lecture de ce site était en cours',
+  verrou_perdu: 'une autre lecture de ce site a pris la suite',
+  duree_max: 'durée maximale atteinte, la reprise lira la suite',
+  budget: 'temps de lecture épuisé',
+  hors_plage: 'hors de la plage horaire du site',
+  http_403: 'le site a refusé l’accès',
+  http_429: 'le site demande de ralentir',
+  defi: 'le site demande une vérification humaine',
+  robots_acces: 'le fichier robots.txt du site est interdit',
+  robots_delai: 'le site demande une attente trop longue entre deux pages',
+  recette_absente: 'aucune recette pour ce site',
+  recette_invalide: 'la recette n’est pas valide',
+  recette_a_reparer: 'la recette ne lit plus ce site comme avant',
+  moteur_navigateur: 'cette recette demande un navigateur',
+  interrupteur_ferme: 'la collecte est éteinte par son interrupteur',
+  notice_absente: 'la notice d’information publique manque',
+  registre_absent: 'la mention au registre des traitements manque',
+  site_inconnu: 'le site est introuvable',
+  site_non_actif: 'le site n’est pas actif',
+  reprise_demandee: 'reprise demandée',
+  erreur_passage: 'erreur pendant la lecture',
+  erreur_essai: 'erreur pendant l’essai',
+  job_interrompu: 'passage interrompu',
+  duree_max_depassee: 'durée maximale dépassée',
+};
+
+/** Motifs que l'état dit déjà. */
+const DEJA_DITS = ['arret_demande', 'pause_demandee', 'plafond_jour', 'plafond_passage'];
+
+export function phraseMotif(motif: string | null): string | null {
+  if (motif === null || motif === '' || DEJA_DITS.includes(motif)) return null;
+  if (motif.startsWith('disparitions_non_marquees:')) return 'fiches disparues non signalées : lecture incomplète';
+  return PHRASES[motif] ?? motif;
+}
+
+/** L'état seul : « Pas lancé » quand le serveur a refusé avant toute lecture (personne n'a rien arrêté à la main). */
+export function libelleEtat(libelles: Record<string, string>, issue: string, motif: string | null): string {
+  if (issue === 'arrete_manuel' && phraseMotif(motif) !== null) return 'Pas lancé';
+  return libelles[issue] ?? issue;
+}
+
+/** L'état et son motif, en une phrase. */
+export function etatDuPassage(libelles: Record<string, string>, issue: string, motif: string | null): string {
+  const etat = libelleEtat(libelles, issue, motif);
+  const phrase = phraseMotif(motif);
+  if (phrase === null) return etat;
+  return issue === 'arrete_manuel' || issue === 'pause' ? `${etat} : ${phrase}` : `${etat} (${phrase})`;
+}

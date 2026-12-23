@@ -14,7 +14,7 @@ use InvalidArgumentException;
  */
 final class DepotIps
 {
-    public const FLUX = ['prospection', 'lettre'];
+    public const FLUX = ['prospection', 'lettre', 'reseau'];
 
     /** Forme seulement (IPv4 pointée, octets 0-255) : les IP privées sont permises, elles servent aux tests. */
     public static function formeValide(string $ip): bool
@@ -33,7 +33,7 @@ final class DepotIps
         return $ref === null ? null : (string) $ref;
     }
 
-    /** @return array{prospection: list<string>, lettre: list<string>} IP non retirées, triées. */
+    /** @return array{prospection: list<string>, lettre: list<string>, reseau?: list<string>} IP non retirées, triées ; `reseau` présent seulement s'il y en a (V2-36d). */
     public function ipsParFlux(string $ws): array
     {
         $lignes = WorkspaceContext::run($ws, fn () => DB::table('envoi_ips')
@@ -48,7 +48,8 @@ final class DepotIps
             return $refs;
         };
 
-        return ['prospection' => $trier($out['prospection']), 'lettre' => $trier($out['lettre'])];
+        return ['prospection' => $trier($out['prospection']), 'lettre' => $trier($out['lettre'])]
+            + (isset($out['reseau']) ? ['reseau' => $trier($out['reseau'])] : []);
     }
 
     /** Domaines de l'espace sans IP active (aucune, ou retirée). */
@@ -76,7 +77,7 @@ final class DepotIps
             throw new InvalidArgumentException('forme d’IP invalide');
         }
         if (! in_array($flux, self::FLUX, true)) {
-            throw new InvalidArgumentException('flux invalide (prospection ou lettre)');
+            throw new InvalidArgumentException('flux invalide (prospection, lettre ou reseau)');
         }
         WorkspaceContext::run($ws, fn () => DB::transaction(fn () => DB::table('envoi_ips')->insert([
             'id' => (string) Str::uuid(), 'workspace_id' => $ws, 'ref' => $ip, 'flux' => $flux, 'auteur' => $auteur,

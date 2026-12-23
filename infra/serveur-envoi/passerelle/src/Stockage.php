@@ -148,6 +148,7 @@ CREATE TRIGGER IF NOT EXISTS suspensions_levee_seule BEFORE UPDATE ON suspension
   WHEN OLD.levee_le IS NOT NULL OR NEW.levee_le IS NULL OR NEW.workspace_id <> OLD.workspace_id
     OR NEW.id_kumo <> OLD.id_kumo OR NEW.note_le <> OLD.note_le
   BEGIN SELECT RAISE(ABORT, 'une suspension se leve une fois, rien d autre'); END;
+CREATE TABLE IF NOT EXISTS sources_vues (nom TEXT PRIMARY KEY, vu_le INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS purge_etat (ouverte INTEGER NOT NULL);
 INSERT INTO purge_etat SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM purge_etat);
 CREATE TRIGGER IF NOT EXISTS evenements_no_update BEFORE UPDATE ON evenements
@@ -268,13 +269,15 @@ SQL);
      * Réserve l'id_injection AVANT tout appel à KumoMTA (même schéma que les commandes). La table ne garde ni adresse ni
      * message : seulement l'empreinte du corps exact. « executer » = cette requête appelle le moteur ; « attendre » = une
      * autre est en cours ; « rejouer » = réponse déjà connue (un état « incertain » n'est JAMAIS ré-exécuté) ;
-     * « conflit » = même id, autre corps.
+     * « conflit » = même id, autre corps ; « incertaine » = réservation abandonnée (processus disparu, peut-être après
+     * l'appel du moteur) : jamais ré-exécutée. Seule une réservation RENDUE (instant = 0 : rien n'est parti) se reprend, avec
+     * le corps présenté, même recomposé (le CRM change Message-ID et date à chaque passage).
      *
-     * @return array{action:'executer'|'attendre'|'conflit'|'rejouer',statut?:int,reponse?:string}
+     * @return array{action:'executer'|'attendre'|'conflit'|'rejouer'|'incertaine',statut?:int,reponse?:string}
      */
     public function reserverInjection(string $ws, string $id, string $empreinte): array
     {
-        /** @var array{action:'executer'|'attendre'|'conflit'|'rejouer',statut?:int,reponse?:string} */
+        /** @var array{action:'executer'|'attendre'|'conflit'|'rejouer'|'incertaine',statut?:int,reponse?:string} */
         return $this->transaction(function () use ($ws, $id, $empreinte): array {
             $st = $this->pdo->prepare('SELECT empreinte, etat, statut, reponse, instant FROM injections WHERE workspace_id=? AND id_injection=?');
             $st->execute([$ws, $id]);
@@ -285,20 +288,20 @@ SQL);
 
                 return ['action' => 'executer'];
             }
+            if ($r['etat'] === 'en_cours' && (int) $r['instant'] === 0) {
+                $this->pdo->prepare("UPDATE injections SET instant=?, empreinte=? WHERE workspace_id=? AND id_injection=? AND etat='en_cours' AND instant=0")
+                    ->execute([$this->now(), $empreinte, $ws, $id]);
+
+                return ['action' => 'executer'];
+            }
             if (! hash_equals((string) $r['empreinte'], $empreinte)) {
                 return ['action' => 'conflit'];
             }
             if ($r['etat'] !== 'en_cours') {
                 return ['action' => 'rejouer', 'statut' => (int) ($r['statut'] ?? 200), 'reponse' => (string) ($r['reponse'] ?? '{}')];
             }
-            if ($this->now() - (int) $r['instant'] <= self::DELAI_RESERVATION) {
-                return ['action' => 'attendre'];
-            }
-            // Réservation abandonnée (processus disparu) ou rendue : on reprend.
-            $this->pdo->prepare("UPDATE injections SET instant=? WHERE workspace_id=? AND id_injection=? AND etat='en_cours'")
-                ->execute([$this->now(), $ws, $id]);
 
-            return ['action' => 'executer'];
+            return ['action' => $this->now() - (int) $r['instant'] <= self::DELAI_RESERVATION ? 'attendre' : 'incertaine'];
         });
     }
 
@@ -309,7 +312,7 @@ SQL);
             ->execute([$etat, $statut, $reponse, $this->now(), $ws, $id]);
     }
 
-    /** Rend la réservation (panne avant acceptation) sans rien effacer : elle devient immédiatement reprenable. */
+    /** Rend la réservation sans rien effacer : reprenable tout de suite. SEULEMENT s'il est certain que rien n'est parti. */
     public function rendreInjection(string $ws, string $id): void
     {
         $this->pdo->prepare("UPDATE injections SET instant=0 WHERE workspace_id=? AND id_injection=? AND etat='en_cours'")
@@ -334,6 +337,15 @@ SQL);
         });
     }
 
+    /** Vrai si CET espace a réservé cette injection (quel qu'en soit l'état). */
+    public function injectionConnue(string $ws, string $id): bool
+    {
+        $st = $this->pdo->prepare('SELECT 1 FROM injections WHERE workspace_id=? AND id_injection=?');
+        $st->execute([$ws, $id]);
+
+        return $st->fetchColumn() !== false;
+    }
+
     /** Note l'identifiant de suspension rendu par KumoMTA pour CET espace (C4-A). */
     public function noterSuspension(string $ws, string $idKumo): void
     {
@@ -343,6 +355,28 @@ SQL);
 
             return null;
         });
+    }
+
+    /**
+     * Retient chaque nom d'une liste de sources VALIDE (ajout seul) : la pause les suspend même si le fichier devient faux.
+     *
+     * @param list<string> $noms
+     */
+    public function noterSources(array $noms): void
+    {
+        $st = $this->pdo->prepare('INSERT OR IGNORE INTO sources_vues (nom, vu_le) VALUES (?,?)');
+        foreach (array_diff($noms, $this->sourcesVues()) as $nom) { // aucune écriture si tout est déjà connu
+            $st->execute([$nom, $this->now()]);
+        }
+    }
+
+    /** @return list<string> */
+    public function sourcesVues(): array
+    {
+        $st = $this->pdo->prepare('SELECT nom FROM sources_vues ORDER BY nom');
+        $st->execute();
+
+        return array_values(array_map('strval', $st->fetchAll(PDO::FETCH_COLUMN)));
     }
 
     /** @return list<string> suspensions notées et non levées de CET espace, jamais celles d'un autre */

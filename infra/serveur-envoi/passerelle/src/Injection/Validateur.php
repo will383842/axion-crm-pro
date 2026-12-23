@@ -18,18 +18,21 @@ final class Validateur
 
     private const RCPT = "/^[A-Za-z0-9.!#\$%&'*+\\/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/D";
 
-    /** @return array{id_injection:string,mail_from:string,rcpt_to:string,message:string} message = octets décodés */
+    /** @return array{id_injection:string,mail_from:string,rcpt_to:string,message:string,source:?string} message = octets décodés */
     public static function valider(string $corps): array
     {
         $d = json_decode($corps, true, 4);
         $cles = ['id_injection', 'mail_from', 'rcpt_to', 'message'];
-        if (! is_array($d) || array_is_list($d) || array_diff(array_keys($d), $cles) !== [] || array_diff($cles, array_keys($d)) !== []) {
+        if (! is_array($d) || array_is_list($d) || array_diff(array_keys($d), [...$cles, 'source']) !== [] || array_diff($cles, array_keys($d)) !== []) {
             throw new \DomainException('corps', 400);
         }
         foreach ($cles as $c) {
             if (! is_string($d[$c])) {
                 throw new \DomainException('corps', 400);
             }
+        }
+        if (array_key_exists('source', $d) && ! is_string($d['source'])) {
+            throw new \DomainException('corps', 400);
         }
         if (! Signature::estUuid($d['id_injection'])) {
             throw new \DomainException('id_injection', 400);
@@ -54,7 +57,7 @@ final class Validateur
         }
         self::conformite($message, $d['mail_from']);
 
-        return ['id_injection' => $d['id_injection'], 'mail_from' => $d['mail_from'], 'rcpt_to' => $d['rcpt_to'], 'message' => $message];
+        return ['id_injection' => $d['id_injection'], 'mail_from' => $d['mail_from'], 'rcpt_to' => $d['rcpt_to'], 'message' => $message, 'source' => $d['source'] ?? null];
     }
 
     private static function conformite(string $message, string $mailFrom): void
@@ -68,8 +71,8 @@ final class Validateur
                 continue;
             }
             $nom = strtolower(trim(substr($ligne, 0, $p)));
-            if (str_starts_with($nom, 'x-envoi-') || $nom === 'dkim-signature') {
-                throw new \DomainException('conformite', 422); // E2/E6 : aucun X-Envoi-* ; D3 : la signature DKIM est celle du moteur
+            if (str_starts_with($nom, 'x-envoi-') || in_array($nom, ['dkim-signature', 'x-tenant', 'x-campaign'], true)) {
+                throw new \DomainException('conformite', 422); // E2/E6 : aucun X-Envoi-* ; étiquettes posées par la seule passerelle ; D3 : la signature DKIM est celle du moteur
             }
             $vus[$nom][] = trim(substr($ligne, $p + 1));
         }

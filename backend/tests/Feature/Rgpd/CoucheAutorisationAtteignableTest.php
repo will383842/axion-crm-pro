@@ -173,8 +173,12 @@ test('F36-001 — combien de controleurs invoquent REELLEMENT la couche : le com
     // S6 (2026-11-02) : `UsersController` invoque la couche d'autorisation
     // (`nommerRole`, `gererCompte`) pour qu'un admin ne nomme ni ne touche
     // jamais un owner ; la garde est mesurée par `tests/Feature/Droits/OwnerProtegeTest.php`.
+    // L8-06 (2026-12-23) : `SessionsController::fermerTiers` invoque `gererCompte` (owner protégé),
+    // derrière `permission:users.manage` ; mesuré par `tests/Feature/Auth/DeconnexionPartoutTest.php`.
+    // Tri : l'ordre de parcours des dossiers dépend du système de fichiers.
+    sort($avecAppel);
     expect($avecAppel)->toBe(
-        ['Api/UsersController.php'],
+        ['Api/Auth/SessionsController.php', 'Api/UsersController.php'],
         '🟢 BONNE NOUVELLE, ET IL FAUT AGIR EN CONSEQUENCE : des controleurs invoquent desormais '
         . "la couche d'autorisation, alors que le compte fige ici est ZERO.\n\n"
         . "Ce test n'est pas une interdiction : c'est un COMPTEUR. Le constat F36-001 (« aucune "

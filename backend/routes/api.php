@@ -39,6 +39,7 @@ use App\Http\Controllers\Api\Crm\PersonTimelineController;
 use App\Http\Controllers\Api\Crm\PropositionsController;
 use App\Http\Controllers\Api\Crm\ProvenancesTiersController;
 use App\Http\Controllers\Api\Crm\ReseauApporteursController;
+use App\Http\Controllers\Api\Crm\ReseauSegmentsController;
 use App\Http\Controllers\Api\Crm\TachesController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\DoublonsController;
@@ -74,6 +75,7 @@ use App\Http\Controllers\Internal\CollecteCanalController;
 use App\Http\Controllers\Internal\NePasDemarcherController;
 use App\Http\Controllers\Internal\PartnersPingController;
 use App\Http\Controllers\Internal\ReseauApporteurDeclarationController;
+use App\Http\Controllers\Internal\ReseauApporteurIndicateursController;
 use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
 use App\Http\Controllers\Internal\ReseauComplementEntrepriseController;
 use App\Http\Controllers\Internal\ScraperResultController;
@@ -706,6 +708,10 @@ Route::prefix('v1')->group(function () {
             // V2-31 — apporteurs sous contrat, LECTURE seule (aucune écriture ici).
             Route::get('/reseau-apporteurs', [ReseauApporteursController::class, 'index'])->middleware('permission:companies.view');
             Route::get('/reseau-apporteurs/{id}', [ReseauApporteursController::class, 'show'])->middleware('permission:companies.view');
+            // V2-36c — segments des apporteurs : nombres seulement, validation journalisée, aucun envoi.
+            Route::get('/reseau-segments/criteres', [ReseauSegmentsController::class, 'criteres'])->middleware('permission:companies.view');
+            Route::post('/reseau-segments/apercu', [ReseauSegmentsController::class, 'apercu'])->middleware(['permission:companies.update', 'throttle:60,1']);
+            Route::post('/reseau-segments/validations', [ReseauSegmentsController::class, 'valider'])->middleware(['permission:workspaces.manage', 'throttle:30,1']);
             Route::get('/personnes/counts', [PersonnesController::class, 'counts'])->middleware('delai-sql:120')->middleware('permission:companies.view');
             Route::get('/personnes/export', [PersonnesController::class, 'export'])
                 ->middleware(['throttle:scraper-list', 'permission:data.export', 'delai-sql:300']);
@@ -853,6 +859,11 @@ Route::prefix('internal')->group(function () {
     Route::post('/partners/v1/reseau-apporteur-synchro', ReseauApporteurSynchroController::class)
         ->middleware(['throttle:partners', VerificateurCanalPartners::class])
         ->name('internal.partners.reseau-apporteur-synchro');
+
+    // V2-36c — indicateurs des apporteurs. Drapeau `CRM_PARTNERS_RESEAU_APPORTEUR_INDICATEURS` fermé = 503.
+    Route::post('/partners/v1/reseau-apporteur-indicateurs', ReseauApporteurIndicateursController::class)
+        ->middleware(['throttle:partners', VerificateurCanalPartners::class])
+        ->name('internal.partners.reseau-apporteur-indicateurs');
 
     // V3-06 — déclarations d'apporteurs (entreprise + contact). Drapeau `CRM_PARTNERS_RESEAU_APPORTEUR_DECLARATION` fermé = 503.
     Route::post('/partners/v1/reseau-apporteur-declaration', ReseauApporteurDeclarationController::class)

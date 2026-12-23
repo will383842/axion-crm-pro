@@ -626,6 +626,7 @@ test('les routes sous partners sont connues : le ping et trois rÃ©ceptions signÃ
     expect($routes->map(fn ($route) => $route->uri())->sort()->values()->all())->toBe([
         'api/internal/partners/v1/ping',
         'api/internal/partners/v1/reseau-apporteur-declaration',
+        'api/internal/partners/v1/reseau-apporteur-indicateurs',
         'api/internal/partners/v1/reseau-apporteur-synchro',
         'api/internal/partners/v1/reseau-complement-entreprise',
     ]);

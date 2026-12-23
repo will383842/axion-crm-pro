@@ -673,3 +673,10 @@ Schedule::call(static function (): void {
     }
 })->name('collecte-sites-repassage')->weeklyOn(0, '03:00')->withoutOverlapping(60)->onOneServer()
     ->skip(static fn (): bool => config('collecte.repassage_planifie') !== true);
+
+// ENV-L1-EVT — tire les événements du serveur d'envoi (rebonds, livrés, reports). Inerte tant que ENVOI_REEL_ACTIF et
+// ENVOI_K1_ACTIF ne sont pas tous deux vrais ; n'envoie aucun message, ne supprime rien.
+Schedule::command('envoi:tirer-evenements')
+    ->everyMinute()
+    ->withoutOverlapping(10)
+    ->onOneServer();

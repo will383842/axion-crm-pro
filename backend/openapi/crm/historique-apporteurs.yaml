@@ -1,0 +1,57 @@
+openapi: 3.1.0
+info:
+  title: CRM — historique des apporteurs d'une entreprise
+  version: 0.1.0
+  description: |
+    V4-13 (périodes) et V3-09 (lien vers la console du site). Lecture seule, une entreprise à la fois, rôle owner
+    SEULEMENT. Jamais de compte, d'agrégat ni de liste par apporteur.
+servers:
+  - url: /api/v1
+paths:
+  /companies/{company}/historique-apporteurs:
+    get:
+      operationId: historiqueApporteursEntreprise
+      summary: Périodes d'attribution d'une entreprise, par ordre de date
+      description: Permission `companies.view` ET rôle owner. L'entreprise est lue dans l'espace courant.
+      parameters:
+        - { name: company, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: Périodes (liste vide si aucune) et, s'il existe, le lien vers la console du site.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Periode' }
+                  lien_console:
+                    type: string
+                    format: uri
+                    pattern: '^https://.+/apporteurs/entreprises\?siren=[0-9]{9}$'
+                    description: |
+                      Adresse construite par le serveur depuis `CONSOLE_SITE_URL`. Clé ABSENTE si la variable est vide ou
+                      n'est pas en https, ou si le SIREN est absent ou faux. Le SIREN est la seule donnée de l'adresse.
+                    example: https://console.example.invalid/apporteurs/entreprises?siren=123456782
+        '401': { description: Sans connexion. }
+        '403': { description: Autre rôle qu'owner. Même réponse que l'entreprise existe ou non. }
+        '404': { description: "Entreprise absente, d'un autre espace ou à la corbeille." }
+components:
+  schemas:
+    Periode:
+      type: object
+      required: [etat, du, au, siret, apporteur]
+      properties:
+        etat: { type: string, enum: [declaree, reservee, validee, echue, reprise, etendue, affectee, forcee] }
+        du: { type: string, format: date-time }
+        au: { type: [string, 'null'], format: date-time, description: "Date de l'état suivant du même apporteur ; null si aucun n'est connu." }
+        siret: { type: [string, 'null'] }
+        apporteur:
+          type: object
+          required: [id, nom, reference]
+          properties:
+            id: { type: [string, 'null'], description: "Null : aucune fiche ne porte cette référence." }
+            nom: { type: string }
+            reference: { type: string }

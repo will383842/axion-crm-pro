@@ -11,6 +11,8 @@ use Throwable;
 /** ENV-L5B — sonde HTTP des hôtes de liens. Éteint : aucune requête, aucune écriture. */
 class EnvoiLiensSonde extends Command
 {
+    use NommeHotesLiens;
+
     public const SIGNATURE_PLANIFIEE = 'envoi:liens:sonde';
 
     /** Un hôte muet coûte jusqu'à 16 s : au-delà de cette durée, le passage s'arrête et les hôtes restants seront les premiers du suivant. */
@@ -60,6 +62,9 @@ class EnvoiLiensSonde extends Command
             }
         }
         $this->info(sprintf('joignables=%d sans_réponse=%d', $joignables, count($resultats) - $joignables));
+        $this->nommerHotes('hôtes sans réponse', array_map(fn (array $r): string => $r[1], array_filter($resultats, fn (array $r): bool => ! $r[0])));
+        $this->nommerHotes('hôtes pas encore sondés', array_fill_keys(array_keys(array_diff_key($hotes, $resultats)), null));
+        $this->direEspaces($depot);
         if ($panne) {
             Log::warning('envoi.liens_sonde_douteuse : aucun hôte ne répond, panne probable de notre côté.', ['hotes' => count($resultats)]);
         }

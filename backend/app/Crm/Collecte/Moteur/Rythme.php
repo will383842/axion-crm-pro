@@ -4,6 +4,7 @@ namespace App\Crm\Collecte\Moteur;
 
 use Carbon\CarbonImmutable;
 use Closure;
+use Illuminate\Support\Sleep;
 
 /**
  * V1-39 — la politesse d'un passage sur UN site, réglée par site : délai, concurrence, plage horaire, plafond par
@@ -54,7 +55,7 @@ final class Rythme
             'fuseau' => $fuseau,
         ];
         $this->dormir = $dormir ?? static function (int $ms): void {
-            usleep($ms * 1000);
+            Sleep::usleep($ms * 1000); // vraie attente, sauf `Sleep::fake()` dans un test
         };
     }
 

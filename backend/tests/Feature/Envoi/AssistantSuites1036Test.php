@@ -502,3 +502,51 @@ test('plus de 500 fiches : l’adresse exclue au 1er lot, l’autre retenue au 2
     [$e] = as36Effet($liste);
     expect($e['total'])->toBe(601)->and($e['exclusions_par_element'][0])->toMatchArray(['ecartees' => 1, 'restent_contactees' => 1]);
 });
+
+// ── Suites du verdict de #1053 ──────────────────────────────────────────────
+
+/** Fiche à deux adresses (exclue, partagée) et autre fiche du même lot qui porte l'adresse partagée. Rend la liste. */
+function as36Partagee(bool $autreEnPremier): int
+{
+    $partagee = 'commune@partage.example.test';
+    $liste = as36Liste($autreEnPremier ? [$partagee => [], 'a.un@exclu.example' => []] : ['a.un@exclu.example' => [], $partagee => []]);
+    $co = (int) DB::table('contacts')->where('email', 'a.un@exclu.example')->value('company_id');
+    DB::table('contacts')->insert(['workspace_id' => test()->ws->id, 'company_id' => $co, 'first_name' => 'P', 'last_name' => 'Second', 'email' => $partagee]);
+
+    return $liste;
+}
+
+test('autre adresse partagée avec une autre fiche du lot : elle reçoit le message, l’entreprise reste contactée', function (bool $autreEnPremier) {
+    [$e, $c] = as36Effet(as36Partagee($autreEnPremier));
+    expect($e['restant'])->toBe(1)->and($e['exclusions']['doublon'])->toBe(1)
+        ->and($e['exclusions_par_element'][0])->toMatchArray(['ecartees' => 1, 'restent_contactees' => 1])
+        ->and($c['etat'])->toBe('attention')->and($c['detail'])->toContain('par une autre adresse que celle exclue');
+})->with(['l’autre fiche passe avant' => true, 'l’autre fiche passe après' => false]);
+
+test('autre adresse partagée mais invalide : personne ne la reçoit, l’entreprise n’est pas dite contactée', function () {
+    $liste = as36Partagee(true);
+    DB::table('envoi_verdicts_adresse')->insert(['workspace_id' => $this->ws->id, 'empreinte_adresse' => ListeSuppression::empreinte('commune@partage.example.test'), 'verdict' => 'invalide', 'verifie_le' => now(), 'source' => 'test']);
+    [$e] = as36Effet($liste);
+    expect($e['restant'])->toBe(0)->and($e['exclusions_par_element'][0]['restent_contactees'])->toBe(0);
+});
+
+test('très grande cible, lecture partielle, tous les membres examinés exclus : « attention » avec une phrase claire, jamais « ok », sans bloquer', function () {
+    $liste = as36Grande(static fn (int $k): bool => $k < 500);   // le 1er lot entier, seul lu
+    $appels = 0;
+    as36Assistant(function () use (&$appels): int {
+        return ++$appels * 4_000_000_000;
+    });
+    as36Etape(1, ['cible' => as36Cible($liste, ['exclu.example'])])->assertOk();
+    $c = as36Controles()['cible_non_vide'];
+    expect($c['etat'])->toBe('attention')->and($c['detail'])->toContain('500')->toContain('examinées')->toContain('Exclure aussi');
+});
+
+test('lecture partielle qui garde du monde : la cible reste « ok »', function () {
+    $liste = as36Grande(static fn (int $k): bool => $k < 499);
+    $appels = 0;
+    as36Assistant(function () use (&$appels): int {
+        return ++$appels * 4_000_000_000;
+    });
+    as36Etape(1, ['cible' => as36Cible($liste, ['exclu.example'])])->assertOk();
+    expect(as36Controles()['cible_non_vide'])->toMatchArray(['etat' => 'ok', 'detail' => null]);
+});

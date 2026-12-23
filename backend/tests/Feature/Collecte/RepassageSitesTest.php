@@ -24,6 +24,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -32,6 +33,7 @@ uses(TestCase::class, RefreshDatabase::class);
 
 beforeEach(function () {
     Carbon::setTestNow('2026-12-16 10:00:00'); // dans la plage horaire par défaut du site (09:00-19:00, Paris)
+    Sleep::fake(); // attente entre deux requêtes notée au lieu d'être dormie ; vraie attente : TransportRythmeTest
     config(['collecte.sites_reel_enabled' => true, 'crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('k', 40)]);
 });
 
@@ -128,6 +130,7 @@ it('passage complet : chaque fiche revue est datée, la fiche non revue est « p
     $f = DB::table('commerciaux_collectes')->where('nom', 'Agent 4')->first();
     expect($f->telephone)->toBe('+33400000004')->and($f->oppose_le)->toBeNull()->and($f->efface_le)->toBeNull()
         ->and(DB::table('commerciaux_collectes')->count())->toBe(4);
+    Sleep::assertSequence(array_fill(0, 6, Sleep::for(1000)->milliseconds())); // politesse : 2 passages de 7 requêtes, par fenêtres de 2
 });
 
 it('retour d\'une fiche : la marque est retirée et le compte rendu le dit', function () {

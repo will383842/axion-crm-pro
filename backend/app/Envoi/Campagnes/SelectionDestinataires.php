@@ -119,10 +119,11 @@ final class SelectionDestinataires
         }
         $effets = array_fill(0, count($exclusions->elements()), 0);
         $touchees = [];
-        $destinataires = $this->choisir($ws, $membres, $compteurs, $effets, $touchees, $exclusions, $filtre, $contenu, $repliOuvert);
+        $doublons = [];
+        $destinataires = $this->choisir($ws, $membres, $compteurs, $effets, $touchees, $doublons, $exclusions, $filtre, $contenu, $repliOuvert);
         $compteurs['retenus'] = count($destinataires);
 
-        return new LotDestinataires($destinataires, $compteurs, $curseur, array_values($effets), array_map(array_keys(...), $touchees));
+        return new LotDestinataires($destinataires, $compteurs, $curseur, array_values($effets), array_map(array_keys(...), $touchees), $doublons);
     }
 
     /**
@@ -214,9 +215,10 @@ final class SelectionDestinataires
      * @param  array<string, int>  $compteurs  modifié en place
      * @param  array<int, int>  $effets  par élément de « Exclure aussi », modifié en place
      * @param  array<int, array<int, true>>  $touchees  entreprise => rangs des éléments comptés dans `$effets`, modifié en place
+     * @param  array<string, list<int>>  $doublons  empreinte retenue => autres entreprises qui portent cette adresse, modifié en place
      * @return list<Destinataire>
      */
-    private function choisir(string $ws, array $membres, array &$compteurs, array &$effets, array &$touchees, ExclusionsLibres $exclusions, ?FiltreOrigine $filtre = null, ?FiltreOrigineContenu $contenu = null, bool $repliOuvert = false): array
+    private function choisir(string $ws, array $membres, array &$compteurs, array &$effets, array &$touchees, array &$doublons, ExclusionsLibres $exclusions, ?FiltreOrigine $filtre = null, ?FiltreOrigineContenu $contenu = null, bool $repliOuvert = false): array
     {
         $idsCibles = [];
         $idsEntreprises = [];
@@ -341,6 +343,7 @@ final class SelectionDestinataires
             $empreinte = ListeSuppression::empreinte($choisi['email']);
             if (isset($vus[$empreinte])) {
                 $this->compter($compteurs, 'doublon');
+                $doublons[$empreinte][] = (int) $choisi['entreprise_id']; // son adresse reçoit le message, par l'autre fiche
 
                 continue;
             }

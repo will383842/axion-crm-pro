@@ -3,8 +3,10 @@
 namespace Tests;
 
 use App\Support\WorkspaceContext;
+use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use RuntimeException;
+use Tests\Support\RolesPartages;
 
 abstract class TestCase extends BaseTestCase
 {
@@ -40,5 +42,16 @@ abstract class TestCase extends BaseTestCase
                 . " l'environnement du conteneur (`env_file: .env` dans docker-compose.yml) — cf. tests/bootstrap.php.",
             );
         }
+    }
+
+    /** Les rôles et permissions sont semés pour de vrai une fois par processus, puis recopiés à l'identique (cf. RolesPartages). */
+    public function seed($class = 'Database\\Seeders\\DatabaseSeeder')
+    {
+        if ($class !== PermissionsAndRolesSeeder::class) {
+            return parent::seed($class);
+        }
+        RolesPartages::poser(fn () => parent::seed($class));
+
+        return $this;
     }
 }

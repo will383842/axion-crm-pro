@@ -176,7 +176,7 @@ final class ValidationCampagne
      * Lecture longue de la cible, hors verrou. Null quand elle ne servira pas : statut refusé ou date passée, jugés de nouveau sous le verrou.
      *
      * @param  list<string>  $statuts
-     * @return array{version: int, total: int, opposes: int|null, exclusions: array{string, string}|null, retenus: int|null}|null
+     * @return array{version: int, total: int, opposes: int|null, exclusions: array{string, string}|null, retenus: int|null, aucun_sur: int|null}|null
      */
     private function mesureAvantVerrou(string $ws, string $id, array $statuts): ?array
     {
@@ -189,7 +189,7 @@ final class ValidationCampagne
     /**
      * Contrôles bloquants sous le verrou, avec la mesure faite avant lui. La campagne a changé entre-temps : refus, rien n'est fait.
      *
-     * @param  array{version: int, total: int, opposes: int|null, exclusions: array{string, string}|null, retenus: int|null}|null  $mesure
+     * @param  array{version: int, total: int, opposes: int|null, exclusions: array{string, string}|null, retenus: int|null, aucun_sur: int|null}|null  $mesure
      */
     private function bloquants(string $ws, \stdClass $c, ?array $mesure): int
     {

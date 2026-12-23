@@ -90,6 +90,37 @@ describe('ApporteursEchangesCard', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/apporteurs/ap-1'));
   });
 
+  describe('V3-09 — lien vers la console du site', () => {
+    const LIEN = 'https://console.example.invalid/apporteurs/entreprises?siren=123456782';
+    const NOM = /^Voir l’historique des apporteurs/;
+
+    it.each([['avec des périodes', PERIODES.data], ['sans période', []]])('%s : ouvert dans un nouvel onglet, sans référent', async (_cas, data) => {
+      await monter([OWNER, getJson(API, { data, lien_console: LIEN })]);
+
+      const lien = await screen.findByRole('link', { name: 'Voir l’historique des apporteurs (console du site, nouvel onglet)' });
+      expect(lien).toBeVisible();
+      expect(lien).toHaveAttribute('href', LIEN);
+      expect(lien).toHaveAttribute('target', '_blank');
+      expect(lien).toHaveAttribute('rel', 'noopener noreferrer');
+    });
+
+    it('clavier : atteint par Tab', async () => {
+      await monter([OWNER, getJson(API, { data: [], lien_console: LIEN })]);
+
+      const lien = await screen.findByRole('link', { name: NOM });
+      await userEvent.tab();
+      expect(lien).toHaveFocus();
+    });
+
+    it('le serveur n’envoie pas d’adresse : aucun lien, la carte reste', async () => {
+      await monter([OWNER, getJson(API, { data: [] })]);
+
+      expect(await screen.findByText('Aucun apporteur connu pour cette entreprise.')).toBeVisible();
+      expect(screen.queryByRole('link', { name: NOM })).not.toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+  });
+
   it('chargement, puis état vide', async () => {
     const attente = getPending(API, { data: [] });
     await monter([OWNER, attente.handler]);

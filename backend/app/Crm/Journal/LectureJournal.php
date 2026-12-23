@@ -85,7 +85,7 @@ class LectureJournal
     }
 
     /** @return array<string, mixed> */
-    private function ligne(object $l, bool $masquer): array
+    private function ligne(\stdClass $l, bool $masquer): array
     {
         $details = json_decode((string) $l->context, true);
         $details = is_array($details) ? $details : [];

@@ -62,9 +62,10 @@ final class CanauxContact
     }
 
     /**
-     * Inscrit au registre (jamais de levée). Rend false si tout était déjà opposé (→ 409).
+     * Inscrit au registre (jamais de levée). Rend false si tout était déjà opposé (→ 409). Chaque coordonnée est inscrite même si une
+     * autre est illisible ; un numéro illisible est déjà fermé à la lecture, il n'est donc jamais une raison de refuser.
      *
-     * @throws InvalidArgumentException cible inconnue (→ 422) ou aucune coordonnée
+     * @throws InvalidArgumentException cible inconnue (→ 422), aucune coordonnée, ou aucune adresse valable
      */
     public function ecarter(string $ws, string $personKey, string $cible, string $auteur): bool
     {
@@ -79,17 +80,22 @@ final class CanauxContact
                 throw new InvalidArgumentException('Aucune coordonnée à mettre à l’écart.');
             }
             $cree = false;
+            $refus = null;
             foreach ($valeurs as $v) {
-                if ($cible === 'email') {
-                    $cree = $this->registre->inscrire($ws, 'adresse', $v, self::MOTIF, $auteur)['creee'] || $cree;
-                } else {
-                    foreach (OppositionParCanal::numerosAInscrire($v) as $n) { // un champ peut porter deux numéros : tous sont opposés
-                        $avant = DB::table('envoi_oppositions_registre')->where('workspace_id', $ws)->where('portee', 'telephone')
-                            ->where('empreinte', OppositionParCanal::empreinteTelephone($n))->exists();
-                        $this->parCanal->inscrireTelephone($ws, $n, self::MOTIF, $auteur);
-                        $cree = ! $avant || $cree;
-                    }
+                if ($cible === 'telephone') {
+                    $cree = $this->parCanal->inscrireChamp($ws, $v, self::MOTIF, $auteur) || $cree;
+
+                    continue;
                 }
+                try {
+                    $cree = $this->registre->inscrire($ws, 'adresse', $v, self::MOTIF, $auteur)['creee'] || $cree;
+                    $refus = false;
+                } catch (InvalidArgumentException $e) { // une adresse invalide ne fait jamais perdre les autres
+                    $refus = $refus === false ? false : $e;
+                }
+            }
+            if ($refus instanceof InvalidArgumentException) { // aucune adresse valable : rien n'est inscrit, on le dit
+                throw $refus;
             }
 
             return $cree;

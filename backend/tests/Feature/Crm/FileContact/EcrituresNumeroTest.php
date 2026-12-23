@@ -90,13 +90,24 @@ function v415eEcritures(): array
             '01 99 00 00 70 #12', '+33 1 99 00 00 70 / 72', '+33 1 99 00 00 72 / 70', '0033 1 99 00 00 70 / 72', '01 99 00 00 72/70', '01 99 00 00 72 ou 70', '01 99 00 00 71 / 72 / 70',
             '01 99 00 00 72 - 70', '01 99 00 00 72, 01 99 00 00 70', '+33 1 99 00 00 72, +33 1 99 00 00 70', '+33 1 99 00 00 72 / 01 99 00 00 70', '+33 1 99 00 00 72 - 01 99 00 00 70',
             '+33199000072 0199000070', '01 99 00 00 72 01 99 00 00 70', '01 99 00 00 7 / 01 99 00 00 70', '01 99 00 00 72 – 01 99 00 00 70', 'Tél. 01 99 00 00 70 (matin)',
-            '01/99/00/00/72 ; 01/99/00/00/70', '+32 2 000 00 71 / 01 99 00 00 70'],
-        $r => ['262692000070', '262 0692 00 00 70', '+262 692 00 00 70 12', '+262 0692 00 00 70 / 71', '+262 692 00 00 71 / 70', '0692 00 00 71 - 0692 00 00 70', '+262 692 00 00 71, +33 6 92 00 00 70'],
+            '01/99/00/00/72 ; 01/99/00/00/70', '+32 2 000 00 71 / 01 99 00 00 70',
+            // Le 0 de tête absent (tableur), seul, en liste, suivi d'un poste ou d'une fin.
+            '199000070', '1 99 00 00 70', '1.99.00.00.70', '(1) 99 00 00 70', '199 000 070', '199 00 00 70', '199000070.0', '199000070,00', '1.9900007E8', "\u{2019}199000070",
+            '199000072 / 199000070', '1 99 00 00 72 1 99 00 00 70', '01 99 00 00 72 / 1 99 00 00 70', '01 99 00 00 72 1 99 00 00 70', '1 99 00 00 70 poste 12', '1 99 00 00 70 12', '1 99 00 00 72 / 70', '1 99 00 00 72-70', 'O1 99 00 00 70',
+            // Le second numéro abrégé par groupes, ou relié autrement.
+            '01 99 00 00 71 / 00 70', '01 99 00 00 71 / 00.70', '01 99 00 00 71 / 00 00 70', '01 99 00 00 71 / 99 00 00 70', '01.99.00.00.71/00.70', '01 99 00 00 71 ou 00 70', '01 99 00 00 71 - 00 70', '01 99 00 00 71 / 00 72 / 00 70', '+33 1 99 00 00 71 / 00 70',
+            '1 99 00 00 71 / 00 70', '01 99 00 00 71 et/ou 70', '01 99 00 00 71 à 70', '01 99 00 00 71 \\ 70', '01 99 00 00 71 + 70', '01 99 00 00 71 (matin) / 00 70 (soir)', '01 99 00 00 71 (ou 70)', '01 99 00 00 71, fax 00 70',
+            // Un indicatif mal préfixé.
+            '033 1 99 00 00 70', '(033) 1 99 00 00 70', '+0033 1 99 00 00 70', '+033 1 99 00 00 70', '00033 1 99 00 00 70', '++33 1 99 00 00 70', 'tel:+33199000070', '33 1 99 00 00 72 / 33 1 99 00 00 70',
+            '01_99_00_00_70', '01,99,00,00,70', '01*99*00*00*70'],
+        $r => ['692 00 00 70', '692000070', '0692 00 00 71 / 692 00 00 70', '0692 00 00 71 / 00 70', '+262 692 00 00 71 / 692 00 00 70', '0262 692 00 00 70', '262 692 00 00 71 / 262 692 00 00 70', '262692000070', '262 0692 00 00 70', '+262 692 00 00 70 12', '+262 0692 00 00 70 / 71', '+262 692 00 00 71 / 70', '0692 00 00 71 - 0692 00 00 70', '+262 692 00 00 71, +33 6 92 00 00 70'],
         '+590690000070' => ['+590 690 00 00 70 12', '+590 0690 00 00 71 / 70'],
         '+594694000070' => ['+594 694 00 00 71 / 70'], '+596696000070' => ['+596 0696 00 00 70 12'],
         '+508508410070' => ['+508 41 00 70 12', '+508 41 00 71 / 70'], '+687250070' => ['+687 25 00 70 12', '+687 25 00 71 / 70'], '+68940000070' => ['+689 40 00 00 70 12', '+689 40 00 00 71 / 70'],
-        $b => ['+32 2 000 00 71 / 70', '+32 2 000 00 71 / +32 2 000 00 70', '+32 2 000 00 71 +32 2 000 00 70', '0032 2 000 00 71 0032 2 000 00 70', '+32 2 000 00 70 12', '32 2 000 00 70'],
-        '+376800070' => ['+376 800 070 / 071', '+376 800 070 / 800 071', '+376 800 071 - 070'],
+        $b => ['+32 2 000 00 71 / 70', '+32 2 000 00 71 / +32 2 000 00 70', '+32 2 000 00 71 +32 2 000 00 70', '0032 2 000 00 71 0032 2 000 00 70', '+32 2 000 00 70 12', '32 2 000 00 70',
+            '+32 2 000 00 71 / 00 70', '32 2 000 00 71 / 70', '32 2 000 00 71 / 32 2 000 00 70', '01 99 00 00 71 / 32 2 000 00 70'],
+        '+376800071' => ['+376 800 070 / 800 071', '376 800 070 / 800 071'],
+        '+376800070' => ['376 800 070', '+376 800 070 / 071', '+376 800 070 / 800 071', '+376 800 071 - 070'],
     ];
     $cas = [];
     foreach ([[$lisibles, true], [$illisibles, false]] as [$jeu, $lisible]) {
@@ -196,6 +207,51 @@ test('mise à l’écart d’une personne au champ double : chaque numéro entre
     }
     expect((new OppositionParCanal)->canauxOpposes($ws, null, '01 99 00 00 73'))->toBe([]);
 });
+
+test('numéro opposé sans son 0 de tête : deux fiches sans clé commune sont la même personne', function (string $ecartee, string $champ) {
+    $ws = v415eEspace();
+    $affaire = v415ePoser($ws, $champ, 'contact');
+    expect(v415eConstruire($ws)['proposables'])->toBe([$affaire]); // témoin
+    v415eFiche($ws, ['phone' => $ecartee, 'person_key' => 'p-ecartee']);
+    expect(app(CanauxContact::class)->ecarter($ws, 'p-ecartee', 'telephone', 'test'))->toBeTrue()
+        ->and(v415eConstruire($ws)['ecartes'])->toBe([$affaire => ['opposition']])
+        ->and((new OppositionParCanal)->canauxOpposes($ws, null, $champ))->toBe(['appel', 'sms'])
+        ->and((new OppositionParCanal)->canauxOpposes($ws, null, '01 99 00 00 79'))->toBe([]);
+})->with([['199000070', '01 99 00 00 70'], ['1 99 00 00 70', '+33 1 99 00 00 70'], ['692 00 00 70', '+262 692 00 00 70'], ['01 99 00 00 70 / 00 71', '01 99 00 00 71'], ['01 99 00 00 70 / 1 99 00 00 71', '01 99 00 00 71'],
+    ['+376 800 070 / 800 071', '+376 800 071'], ['01 99 00 00 70 / 00.71', '01 99 00 00 70']]);
+
+test('mise à l’écart : une coordonnée illisible ne fait jamais perdre les autres, dans les deux ordres', function (array $champs) {
+    $ws = v415eEspace();
+    foreach ($champs as $champ) {
+        v415eFiche($ws, ['phone' => $champ, 'person_key' => 'p-illisible']);
+    }
+    $affaire = v415ePoser($ws, '01 99 00 00 70', 'contact');
+    expect(app(CanauxContact::class)->ecarter($ws, 'p-illisible', 'telephone', 'test'))->toBeTrue()
+        ->and((new OppositionParCanal)->canauxOpposes($ws, null, '01 99 00 00 70'))->toBe(['appel', 'sms'])
+        ->and(v415eConstruire($ws)['ecartes'])->toBe([$affaire => ['opposition']])
+        ->and(app(CanauxContact::class)->ecarter($ws, 'p-illisible', 'telephone', 'test'))->toBeFalse(); // déjà fait
+})->with([[['+33 1 99 00 00 7', '01 99 00 00 70']], [['01 99 00 00 70', '+33 1 99 00 00 7']], [['3949', '01 99 00 00 70']], [['voir le standard', '01 99 00 00 70', '3949']]]);
+
+test('mise à l’écart d’un seul numéro illisible : jamais refusée, et inscrite sous son ancienne forme quand elle existe', function (string $champ, bool $inscrit) {
+    $ws = v415eEspace();
+    v415eFiche($ws, ['phone' => $champ, 'person_key' => 'p-seul']);
+    expect(app(CanauxContact::class)->ecarter($ws, 'p-seul', 'telephone', 'test'))->toBe($inscrit)
+        ->and(DB::table('envoi_oppositions_registre')->where('workspace_id', $ws)->count())->toBe($inscrit ? 1 : 0)
+        ->and((new OppositionParCanal)->canauxOpposes($ws, null, $champ))->toBe(['appel', 'sms']); // fermé à la lecture dans tous les cas
+})->with([['+33 1 99 00 00 7', true], ['3949', false], ['voir le standard', false]]);
+
+test('mise à l’écart des e-mails : une adresse invalide ne fait pas perdre la suivante ; aucune valable, le refus est dit', function (array $champs, ?string $oppose) {
+    $ws = v415eEspace();
+    foreach ($champs as $champ) {
+        v415eFiche($ws, ['email' => $champ, 'person_key' => 'p-mail']);
+    }
+    $geste = fn (): bool => app(CanauxContact::class)->ecarter($ws, 'p-mail', 'email', 'test');
+    if ($oppose === null) {
+        expect($geste)->toThrow(InvalidArgumentException::class);
+    } else {
+        expect($geste())->toBeTrue()->and((new OppositionParCanal)->canauxOpposes($ws, $oppose, null))->toBe(['email']);
+    }
+})->with([[['pas-une-adresse', 'a@exemple.test'], 'a@exemple.test'], [['a@exemple.test', 'pas-une-adresse'], 'a@exemple.test'], [['pas-une-adresse'], null]]);
 
 test('collecte : un numéro opposé sous sa forme d’avant n’est pas recollecté', function (string $inscrite, string $recu) {
     $ws = v415eEspace();

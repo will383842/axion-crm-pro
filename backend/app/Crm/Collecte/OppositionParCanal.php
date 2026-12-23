@@ -55,17 +55,39 @@ final class OppositionParCanal
     public function inscrireTelephone(string $workspaceId, string $numero, string $motif, string $auteur): void
     {
         foreach (self::numerosAInscrire($numero) as $n) {
-            DB::table('envoi_oppositions_registre')->insertOrIgnore([
-                'workspace_id' => $workspaceId,
-                'portee' => 'telephone',
-                'empreinte' => self::empreinteTelephone($n),
-                'valeur' => null,
-                'valeur_chiffree' => Crypt::encryptString($n),
-                'motif' => trim($motif),
-                'source' => 'manuel',
-                'auteur' => $auteur,
-            ]);
+            $this->inscrireForme($workspaceId, $n, $motif, $auteur);
         }
+    }
+
+    /**
+     * Comme {@see self::inscrireTelephone()}, pour un champ DÉJÀ gardé sur une fiche : illisible, il ne lève pas. Il est inscrit sous la
+     * forme que lui donnait la lecture d'avant, s'il en avait une (« +33 1 99 00 00 7 »).
+     *
+     * @return bool vrai si une ligne est née
+     */
+    public function inscrireChamp(string $workspaceId, string $champ, string $motif, string $auteur): bool
+    {
+        $lus = NumerosDuChamp::lire($champ);
+        $nees = 0;
+        foreach ($lus === [] ? NormaliseurTelephone::formesInternationales($champ) : $lus as $n) {
+            $nees += $this->inscrireForme($workspaceId, $n, $motif, $auteur);
+        }
+
+        return $nees > 0;
+    }
+
+    private function inscrireForme(string $workspaceId, string $e164, string $motif, string $auteur): int
+    {
+        return DB::table('envoi_oppositions_registre')->insertOrIgnore([
+            'workspace_id' => $workspaceId,
+            'portee' => 'telephone',
+            'empreinte' => self::empreinteTelephone($e164),
+            'valeur' => null,
+            'valeur_chiffree' => Crypt::encryptString($e164),
+            'motif' => trim($motif),
+            'source' => 'manuel',
+            'auteur' => $auteur,
+        ]);
     }
 
     /**

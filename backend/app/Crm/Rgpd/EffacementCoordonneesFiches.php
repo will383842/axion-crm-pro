@@ -4,6 +4,7 @@ namespace App\Crm\Rgpd;
 
 use App\Crm\Ingest\PersonnesIngestService;
 use App\Crm\Taxonomy;
+use App\Crm\Telephone\NumerosDuChamp;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
@@ -165,7 +166,7 @@ final class EffacementCoordonneesFiches
     {
         $email = mb_strtolower(trim($email));
         $personnels = [];
-        foreach (array_values(array_unique($telephones)) as $telephone) {
+        foreach (self::numeroParNumero($telephones) as $telephone) {
             $variantes = self::variantes([$telephone]);
             if ($variantes === []) {
                 continue;
@@ -203,6 +204,18 @@ final class EffacementCoordonneesFiches
     }
 
     /**
+     * V4-15 — un champ qui porte plusieurs numéros (« 01 99 00 00 72 - 70 ») est jugé numéro par numéro : l'un peut être un standard et
+     * l'autre non, et l'inscription à `opt_out` ôte espaces et tirets, ce qui les collerait.
+     *
+     * @param  list<string>  $telephones
+     * @return list<string>
+     */
+    private static function numeroParNumero(array $telephones): array
+    {
+        return array_values(array_unique(array_merge([], ...array_map(NumerosDuChamp::separes(...), $telephones))));
+    }
+
+    /**
      * Ceux de ces numéros qu'on TROUVE dans cet espace : sur une fiche
      * personne, une fiche d'organisation ou ses canaux.
      *
@@ -212,7 +225,7 @@ final class EffacementCoordonneesFiches
     public static function presents(array $telephones, ?string $workspaceId = null): array
     {
         $presents = [];
-        foreach (array_values(array_unique($telephones)) as $telephone) {
+        foreach (self::numeroParNumero($telephones) as $telephone) {
             $variantes = self::variantes([$telephone]);
             if ($variantes === []) {
                 continue;

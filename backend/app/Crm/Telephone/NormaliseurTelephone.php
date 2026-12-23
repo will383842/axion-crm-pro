@@ -154,7 +154,11 @@ final class NormaliseurTelephone
             $longueurs[] = $indicatif . '(?!' . ($zero ? '0?' : '') . ".{0,{$max}}$)";
         }
 
-        return "({$colonne} ~ '[^0-9+ ().-]| - ' OR regexp_replace({$colonne}, '[^0-9]', '', 'g') ~ '^(.{16,}$|0[1-9](?!.{8}$)|(00)?(" . implode('|', $longueurs) . "))')";
+        $chiffres = "regexp_replace({$colonne}, '[^0-9]', '', 'g')";
+
+        // Dernière ligne : sans « + » ni 0 de tête, seuls « 6 12 34 56 78 » et « 33 6 12 34 56 78 » se retrouvent à leurs chiffres.
+        return "({$colonne} ~ '[^0-9+ ().-]| - ' OR {$chiffres} ~ '^(.{16,}$|000|0[1-9](?!.{8}$)|(00)?(" . implode('|', $longueurs) . "))'
+            OR ({$colonne} !~ '[+]' AND {$chiffres} ~ '^[1-9](?!.{8}$)(?!3[1-9].{8}$)'))";
     }
 
     /** Empreinte HMAC du numéro normalisé (identique à `EmpreinteTelephone::de()`), ou null si invalide. */

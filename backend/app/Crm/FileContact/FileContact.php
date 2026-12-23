@@ -206,7 +206,7 @@ final class FileContact
             $candidats[] = [
                 'id' => (int) $l->id,
                 'cles' => [$groupe],
-                'telephone' => (string) $l->phone,
+                'telephone' => preg_match('/[\p{L}\p{N}]/u', (string) $l->phone) === 1 ? (string) $l->phone : null, // une espace insécable n'est pas un numéro
                 'base_legale' => $l->legal_basis,
                 'comme_personne' => preg_match('/' . self::FORME_SOCIETE . '/D', (string) $l->legal_form) !== 1,
                 'opposee' => isset($opposees[(int) $l->id]),

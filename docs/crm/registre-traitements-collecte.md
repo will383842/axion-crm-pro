@@ -15,3 +15,4 @@
 | Durée | 3 ans après le dernier contact (valeur à valider), puis trace minimale de l'opposition |
 | Information des personnes | Notice publique : route `/notice-collecte` |
 | Sécurité | Cloisonnement par espace (RLS), aucune suppression de données |
+| Classement par IA (éteint par défaut, V3-11) | Si activé : intitulé et texte professionnels, sans nom, chiffre, e-mail ni lien, envoyés à Anthropic ; suggestion corrigeable, une décision humaine prime |

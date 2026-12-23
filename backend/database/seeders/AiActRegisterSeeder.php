@@ -2,6 +2,8 @@
 
 namespace Database\Seeders;
 
+use App\Crm\Claude\PrixClaude;
+use App\Crm\Collecte\Classement\ClassementLlm;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 
@@ -37,6 +39,24 @@ class AiActRegisterSeeder extends Seeder
                         'audit_logs hash chain',
                     ],
                     'review_date' => '2027-05-17',
+                ], JSON_UNESCAPED_UNICODE),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+        );
+
+        // V3-11 — éteint par défaut (COLLECTE_CLASSEMENT_LLM_ENABLED) ; sans cette entrée, aucun appel.
+        DB::table('ai_act_register')->updateOrInsert(
+            ['workspace_id' => $workspaceId, 'system_name' => ClassementLlm::SYSTEME_IA],
+            [
+                'purpose' => 'Proposer secteur, clientèle et qualité d\'un professionnel quand les règles ne suffisent pas. Suggestion seulement, corrigeable par un humain ; une décision humaine n\'est jamais remplacée.',
+                'risk_class' => 'limited',
+                'provider' => 'Anthropic',
+                'model' => PrixClaude::MODELE,
+                'impact_assessment' => json_encode([
+                    'data_categories' => ['intitulé de poste', 'texte professionnel nettoyé (sans nom, chiffre, e-mail ni lien)'],
+                    'human_oversight' => 'correction manuelle prioritaire',
+                    'mitigations' => ['listes fermées', 'texte lu traité comme donnée', 'plafonds de dépense', 'origine « ia » tracée'],
                 ], JSON_UNESCAPED_UNICODE),
                 'created_at' => now(),
                 'updated_at' => now(),

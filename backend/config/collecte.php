@@ -8,6 +8,9 @@ return [
     'sites_reel_enabled' => (bool) env('COLLECTE_SITES_REEL_ENABLED', false),
     // V2-16b : réparation d'une recette avec Claude. FERMÉE par défaut ; s'ajoute à l'interrupteur payant et au plafond « recettes ».
     'recettes_claude_enabled' => (bool) env('COLLECTE_RECETTES_CLAUDE_ENABLED', false),
+    // V3-11 : classement par IA des commerciaux restés incertains (`ClassementLlm`). FERMÉ par défaut ; s'ajoute à l'interrupteur
+    // payant (`CRM_ENRICHISSEMENT_PAYANT_ACTIF`), à l'inscription au registre IA et aux plafonds Claude existants.
+    'classement_llm_enabled' => (bool) env('COLLECTE_CLASSEMENT_LLM_ENABLED', false),
     // V2-15 : planification des passages réels. FERMÉE par défaut ; s'ajoute à `sites_reel_enabled`.
     'sites_planifiee' => (bool) env('COLLECTE_SITES_PLANIFIEE', false),
 ];

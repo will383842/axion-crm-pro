@@ -546,7 +546,7 @@ export interface components {
             repli?: {
                 [key: string]: string;
             };
-            /** @description V2-36e (étape 1). Public au flux « reseau » : le brouillon n'a alors aucune cible de prospection et ne se valide pas par l'assistant. `null` le retire ; une `cible` envoyée le retire aussi. */
+            /** @description V2-36e (étape 1). Public au flux « reseau » : le brouillon n'a alors aucune cible de prospection et ne se valide pas par l'assistant. Une `cible` envoyée le retire. `null` sans `cible` : plus aucune cible ni filtre d'origine, la validation est refusée jusqu'à un nouveau choix. */
             reseau?: components["schemas"]["PublicReseau"] | null;
             sequence?: components["schemas"]["EtapeSequence"][];
         };

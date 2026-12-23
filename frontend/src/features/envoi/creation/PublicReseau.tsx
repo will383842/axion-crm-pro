@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui';
 import { api } from '@/lib/api';
-import { CompteurApporteurs, CriteresApporteurs } from '@/features/audiences/apporteurs/CriteresApporteurs';
+import { CompteurApporteurs } from '@/features/audiences/apporteurs/CriteresApporteurs';
 import { corpsSegment, motifApporteurs, useCompteApporteurs, type Segment } from '@/features/audiences/apporteurs/criteres';
 import { CHAMP } from './composants';
 import { useEstimation } from './api';
@@ -115,7 +115,6 @@ export function PublicReseau({ saisie, modifier, brouillonId }: { saisie: Saisie
   return (
     <div className="mt-4 space-y-3">
       <p className="text-sm text-slate-700">Flux « réseau » : choisi automatiquement pour les apporteurs.</p>
-      {saisie.public === 'segment' ? <CriteresApporteurs segment={segment} changer={(s) => { modifier({ criteres: s.criteres, periode: s.periode }); }} /> : null}
       {saisie.public === 'tout' ? <ToutLeMonde brouillonId={brouillonId} segment={segment} /> : <Lettre saisie={saisie} modifier={modifier} segment={segment} />}
     </div>
   );

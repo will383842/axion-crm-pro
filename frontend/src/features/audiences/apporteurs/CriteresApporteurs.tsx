@@ -1,5 +1,5 @@
 /** V2-14b — critères combinables des apporteurs, et leur compte. Des nombres seulement : jamais une fiche, aucun envoi. */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Input, Skeleton } from '@/components/ui';
 import { motifApporteurs, useCompteApporteurs, useRegistreCriteres, type CritereApporteur, type Segment } from './criteres';
 
@@ -67,9 +67,20 @@ export function CriteresApporteurs({ segment, changer }: { segment: Segment; cha
   const [ouvert, setOuvert] = useState(choisis.length > 0);
   const registre = useRegistreCriteres(ouvert);
 
+  // Clavier : après un ajout ou un retrait, le bouton utilisé disparaît ; le focus va au critère ajouté, sinon à la liste des critères.
+  const zone = useRef<HTMLDivElement>(null);
+  const aFocaliser = useRef<string | null>(null);
+  useEffect(() => {
+    if (aFocaliser.current === null || zone.current === null) return;
+    const cible = zone.current.querySelector<HTMLElement>(`[data-critere="${aFocaliser.current}"] :is(input, select)`);
+    if (cible === null) return;
+    aFocaliser.current = null;
+    cible.focus();
+  });
+
   if (!ouvert) {
     return (
-      <Button type="button" variant="secondary" onClick={() => { setOuvert(true); }}>
+      <Button type="button" variant="secondary" onClick={() => { aFocaliser.current = 'ajout'; setOuvert(true); }}>
         + Ajouter un critère apporteur
       </Button>
     );
@@ -89,12 +100,12 @@ export function CriteresApporteurs({ segment, changer }: { segment: Segment; cha
   const avecPeriode = choisis.some((n) => critere(n)?.periode === true);
 
   return (
-    <div className="space-y-3">
+    <div ref={zone} className="space-y-3">
       {choisis.map((nom) => {
         const c = critere(nom);
         if (c === undefined) return null;
         return (
-          <div key={nom} className="flex flex-wrap items-end gap-2 rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-700">
+          <div key={nom} data-critere={nom} className="flex flex-wrap items-end gap-2 rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-700">
             <Valeur critere={c} valeur={segment.criteres[nom]} changer={(v) => { changer({ ...segment, criteres: { ...segment.criteres, [nom]: v } }); }} />
             <Button
               type="button"
@@ -104,6 +115,7 @@ export function CriteresApporteurs({ segment, changer }: { segment: Segment; cha
               onClick={() => {
                 const suite = { ...segment.criteres };
                 delete suite[nom];
+                aFocaliser.current = 'ajout';
                 changer({ ...segment, criteres: suite });
               }}
             >
@@ -113,7 +125,7 @@ export function CriteresApporteurs({ segment, changer }: { segment: Segment; cha
         );
       })}
 
-      <label className={ETIQUETTE}>
+      <label data-critere="ajout" className={ETIQUETTE}>
         Ajouter un critère
         <select
           className="h-9 max-w-md rounded-lg border border-slate-300 bg-white px-2 text-sm dark:bg-slate-900"
@@ -121,6 +133,7 @@ export function CriteresApporteurs({ segment, changer }: { segment: Segment; cha
           onChange={(e) => {
             const c = critere(e.target.value);
             if (c === undefined) return;
+            aFocaliser.current = c.nom;
             const initial = c.type === 'booleen' ? true : c.type === 'liste' ? [] : {};
             changer({ ...segment, criteres: { ...segment.criteres, [c.nom]: initial } });
           }}

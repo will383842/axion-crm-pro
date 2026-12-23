@@ -205,6 +205,35 @@ test('garde de contenu : « faire » et « tenu de » restent refusés devant un
     'Faire 500 de chiffre d’affaires', 'Vous êtes tenu de 3 ventes', 'Vous êtes tenu de participer', 'La cotisation est tenue d’être payée',
 ]);
 
+// Relecture du 23/12 : « faire » suivi d'un nombre est refusé par défaut ; « tenu de » n'excepte qu'une vraie plage horaire.
+test('garde de contenu : phrase du verdict refusée', function (string $texte) {
+    rsConnecter('owner');
+    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'texte' => $texte, 'criteres' => []])->assertStatus(422);
+})->with([
+    // Tableau du verdict, phrase par phrase.
+    'Vous êtes tenu de 10 heures de présence par mois', 'Vous êtes tenus de 35 heures par semaine', 'Faites 1 000 EUR en avril',
+    'Faites 10 signatures', 'Faites 3 parrainages', 'Vous ferez 500 en mars', 'Faites-en 10 ce mois-ci', 'Faites 500 ce mois-ci',
+    // Passaient déjà avant : même famille.
+    'Faites soixante euros', 'Faites une vente', 'Fais 500 ce mois-ci',
+    // Une date, une heure ou une plage à côté ne couvre pas le nombre demandé.
+    'Faites 500 avant le 15 mars', 'Avant le 15 mars, faites 500', 'Faites le 15 mars 500 €', 'Faites le 15 mars 2000 euros', 'Faites-en 2000 !',
+    'Du 24 au 31 décembre, faites 10 rendez-vous', 'Faites 10 appels de 14 h à 16 h', 'Faire passer vos ventes du 10 au 20 %', 'Faites 3/4 de vos ventes',
+    // Une durée n'est ni une heure ni une plage horaire.
+    'Faites 10 heures de présence', 'Vous ferez de 10 h à 20 h par semaine', 'Vous ferez de 10 h à 20 h', 'Faites jusqu’à 10 heures par mois', 'Faites 35 h',
+    'Vous êtes tenu de 10 h à 20 h de présence', 'Vous êtes tenu de 14 h à 16 h', 'L’apporteur est tenu de 10 h à 12 h par semaine',
+    'L’apporteur est tenu de 10 h à 12 h 30 de présence', 'La présence est tenue de 10 à 20 heures', 'L’apporteur est tenu de 10 h', 'Il est tenu de 40 h à 50 h', 'Il est tenu de 14 h à 16 h',
+]);
+
+test('garde de contenu : date, heure ou plage horaire acceptée', function (string $texte) {
+    rsConnecter('owner');
+    $this->postJson(RS_API . '/validations', ['nom' => 'n', 'texte' => $texte, 'criteres' => []])->assertStatus(201);
+})->with([
+    'Nous allons faire une pause du 24 au 31.', 'Nous allons faire une pause du 24 décembre au 2 janvier 2027.', 'Nous allons faire une pause du 24 au 31 pour les fêtes.',
+    'Venez faire connaissance le 1er mars 2027.', 'Faites-nous signe avant le 15.', 'Vous pouvez nous faire signe avant le 15/03/2027.', 'Faire une pause les 3 et 4 mars.', 'Nous allons faire une pause du lundi 24 au vendredi 28 décembre.',
+    'Nous allons faire le point mardi 15 mars à 14 h 30.', 'Nous allons faire une réunion de 14 h à 16 h.', 'Nous allons faire une réunion entre 9h30 et 12h.', 'Venez faire connaissance à dix heures.',
+    'La réunion est tenue de 14 h à midi.', 'Les réunions sont tenues de 9:30 à 12:00.', 'La réunion sera tenue de 14 heures à 16 heures, en ligne.',
+]);
+
 test('contrôle en direct : le passage refusé est rendu, rien n’est journalisé', function () {
     rsConnecter('admin');
     $this->postJson(RS_API . '/controle-contenu', ['texte' => 'Vous devez vendre'])->assertOk()->assertJsonPath('data.refus', 'devez');

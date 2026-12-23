@@ -52,7 +52,7 @@ export function Recapitulatif({
         <Ligne icone={<Target className="h-4 w-4" />} titre="Cible">
           {estReseau(saisie) ? (saisie.public === 'tout' ? 'Tout le monde' : 'Apporteurs (flux réseau)') : saisie.cible ? `${saisie.cible.libelle}${restant !== null ? ` · ${restant.toLocaleString('fr-FR')}` : ''}` : 'Pas encore choisie'}
         </Ligne>
-        {saisie.reseaux.length + saisie.mots.length + saisie.guides.length > 0 ? (
+        {!estReseau(saisie) && saisie.reseaux.length + saisie.mots.length + saisie.guides.length > 0 ? (
           <Ligne icone={<Share2 className="h-4 w-4" />} titre="Réseau d’origine">
             {phraseOrigine(saisie)}
           </Ligne>

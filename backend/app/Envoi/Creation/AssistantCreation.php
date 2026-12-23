@@ -33,6 +33,9 @@ final class AssistantCreation
     /** V2-36e — publics qui passent par le flux « reseau » ; le brouillon les garde, sans cible de prospection. */
     private const PUBLICS_RESEAU = ['apporteurs' => 'Apporteurs du réseau', 'tout_le_monde' => 'Tout le monde'];
 
+    /** Colonne d'un brouillon sans cible : « liste 0 » ne désigne personne. */
+    private const CIBLE_VIDE = ['type' => 'liste', 'reference' => '0'];
+
     private const JOURS = ['lun', 'mar', 'mer', 'jeu', 'ven', 'sam', 'dim'];
 
     /** Échéance globale de l'estimation (comptage du total + opposées), en secondes. */
@@ -59,7 +62,7 @@ final class AssistantCreation
     /** @return array<string, mixed> */
     public function creer(string $ws, string $auteur, string $nom): array
     {
-        $id = $this->depot->sousVerrou($ws, null, fn () => $this->depot->creer($ws, $nom, ['type' => 'liste', 'reference' => '0', 'libelle' => 'À choisir'], [], 1, ['contenu' => [], 'etapes_faites' => []], $auteur));
+        $id = $this->depot->sousVerrou($ws, null, fn () => $this->depot->creer($ws, $nom, self::CIBLE_VIDE + ['libelle' => 'À choisir'], [], 1, ['contenu' => [], 'etapes_faites' => []], $auteur));
 
         return $this->presenter($this->lire($ws, $id));
     }
@@ -98,6 +101,11 @@ final class AssistantCreation
         $saisie = json_decode($c->saisie, true) ?: [];
         $contenu = $saisie['contenu'] ?? [];
         $changes = [];
+        // Nom effacé à l'écran (« '' » arrive à null) : le dernier nom reste. Refuser l'étape entière garderait l'ANCIENNE cible,
+        // que l'écran ne montre plus.
+        if (in_array($corps['nom'] ?? null, [null, ''], true)) {
+            unset($corps['nom']);
+        }
         foreach (self::CLES[$etape] as $cle) {
             if (array_key_exists($cle, $corps)) {
                 $contenu[$cle] = $corps[$cle];
@@ -117,13 +125,14 @@ final class AssistantCreation
                 unset($contenu['reseau']);
             }
             if (array_key_exists('reseau', $corps)) {
-                if ($corps['reseau'] === null) {
-                    unset($contenu['reseau']);
-                } else {
-                    // V2-36e : un public au réseau ne laisse AUCUNE cible de prospection (« liste 0 » ne désigne personne).
+                unset($contenu['reseau']);
+                if ($corps['reseau'] !== null) {
                     $contenu['reseau'] = $this->reseau($corps['reseau']);
+                }
+                // V2-36e : un public au réseau, ou plus aucune cible choisie, ne laisse AUCUNE cible de prospection.
+                if ($corps['reseau'] !== null || ! array_key_exists('cible', $corps)) {
                     unset($contenu['cible']);
-                    $changes['cible'] = ['type' => 'liste', 'reference' => '0', 'libelle' => self::PUBLICS_RESEAU[$contenu['reseau']['public']]];
+                    $changes['cible'] = self::CIBLE_VIDE + ['libelle' => isset($contenu['reseau']) ? self::PUBLICS_RESEAU[$contenu['reseau']['public']] : 'À choisir'];
                     if (($c->filtre_origine ?? null) !== null || ($c->filtre_origine_contenu ?? null) !== null) {
                         $changes['filtre_origine'] = $changes['filtre_origine_contenu'] = null;
                     }
@@ -174,7 +183,10 @@ final class AssistantCreation
         } else {
             unset($contenu['reseau']);
         }
-        if (isset($contenu['cible']) && is_array($contenu['cible'])) {
+        $contenu['cible'] = $this->cibleAffichee($c, $contenu);
+        if ($contenu['cible'] === null) {
+            unset($contenu['cible']);
+        } else {
             // La COLONNE fait foi : la saisie ne sert qu'à l'écran et n'est jamais relue pour décider (ni ici, ni à la sélection).
             $contenu['cible']['origine'] = $this->origineDesColonnes($c);
         }
@@ -187,6 +199,22 @@ final class AssistantCreation
             'campagne_id' => $valide ? $c->id : null,
             'annulable_jusqua' => $limite?->toIso8601String(),
         ];
+    }
+
+    /**
+     * Cible montrée ET contrôlée : celle de la saisie, seulement si la COLONNE (seule lue à l'envoi) désigne la même. Sinon aucune :
+     * on ne valide jamais une autre cible que celle affichée.
+     *
+     * @param  array<string, mixed>  $contenu
+     * @return array<string, mixed>|null
+     */
+    private function cibleAffichee(\stdClass $c, array $contenu): ?array
+    {
+        $saisie = $contenu['cible'] ?? null;
+        $colonne = json_decode((string) $c->cible, true);
+
+        return is_array($saisie) && is_array($colonne) && ($saisie['type'] ?? null) === ($colonne['type'] ?? null)
+            && (string) ($saisie['reference'] ?? '') === (string) ($colonne['reference'] ?? '') ? $saisie : null;
     }
 
     /** Fin de la fenêtre d'annulation (5 minutes après la validation), lue dans le journal. */
@@ -627,7 +655,7 @@ final class AssistantCreation
         $c7 = static fn (string $code, string $libelle, string $etat, ?string $detail = null): array => compact('code', 'libelle', 'etat', 'detail');
         $nonEvalue = 'Contrôle fait par la porte d\'envoi au moment du départ ; non évalué à la création.';
 
-        $cible = $contenu['cible'] ?? null;
+        $cible = $this->cibleAffichee($c, $contenu);
         $total = 0;
         $opposes = null; // null = non évalué (estimation trop longue)
         if ($cible !== null) {

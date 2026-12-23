@@ -23,7 +23,7 @@ class ReseauSegmentsController extends ConsoleController
     private const SEUIL_AVERTISSEMENT = 10;
 
     /** Objectif chiffré, obligation, avantage d'argent, IBAN, taux, palier ou commission : refusés. */
-    private const CONTENU_INTERDIT = '/\b(objectifs?|quotas?|minimum|obligations?|obligatoires?|oblig[ée]e?s?|obligez|devez|devrez|devriez|tu dois|il faut|il faudra|atteindre|atteignez|primes?|bonus|cadeaux?|r[ée]compenses?|iban|taux|paliers?|commissions?|(?:êtes|es|est|sont|sommes|serez|sera|seront|reste[zs]?) tenue?s? d(?:e\b(?! ?\d{1,2} ?(?:h(?!\p{L})|heures?\b|:\d))|[’\'])|attendue?s? de (?:vous|toi|chacun))\b/iu';
+    private const CONTENU_INTERDIT = '/\b(objectifs?|quotas?|minimum|obligations?|obligatoires?|oblig[ée]e?s?|obligez|devez|devrez|devriez|tu dois|il faut|il faudra|atteindre|atteignez|primes?|bonus|cadeaux?|r[ée]compenses?|iban|taux|paliers?|commissions?|(?:êtes|es|est|sont|sommes|serez|sera|seront|reste[zs]?) tenue?s? d(?:e\b|[’\'])|attendue?s? de (?:vous|toi|chacun))\b/iu';
 
     /** Montant ou ventes annoncés comme à faire : « 500 € à réaliser », « 3 ventes sont attendues ». */
     private const MONTANT_ATTENDU = '/(?:\d|\b(?:deux|trois|quatre|cinq|six|sept|huit|neuf|dix|quinze|vingt|trente|cinquante|cent|mille)\b)[^.!?]{0,40}?(?:€|euros?\b|ventes?\b) (?:(?:sont|est|sera|seront) )?(?:à (?:réaliser|faire)|attendue?s?)\b/iu';
@@ -34,11 +34,47 @@ class ReseauSegmentsController extends ConsoleController
      */
     private const BUT_CHIFFRE = '/\b(?:vise[zr]|visons|r[ée]alise(?:z|r|rez)|r[ée]alisons|gagne(?:z|r|rez)|gagnons|vende(?:z)|vendre|vendrez|vendons|encaisse(?:z|r)|touche(?:z|r|rez)|cumule(?:z|r)|d[ée]passe(?:z|r)|obtene(?:z)|obtenir|empoche(?:z|r)|d[ée]croche(?:z|r)|signe(?:z|r)|but|cible|d[ée]fi|challenge)\b[^.!?]{0,80}?(?:\d|\b(?:deux|trois|quatre|cinq|six|sept|huit|neuf|dix|quinze|vingt|trente|cinquante|cent|mille)\b)/iu';
 
+    /** Nombre, en chiffres ou en lettres. */
+    private const NOMBRE = '(?:\d(?:[ .,]?\d)*|\b(?:deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze|treize|quatorze|quinze|seize|vingt|trente|quarante|cinquante|soixante|cent|mille)\b)';
+
     /**
-     * « Faire » est un verbe courant (« faire une pause du 24 au 31 ») : il n'est refusé que si le nombre porte un montant,
-     * des ventes, des cooptations, des contrats ou un chiffre d'affaires.
+     * « Faire » suivi d'un nombre dans la même phrase : refusé par défaut. Seules exceptions, neutralisées avant (`REPERES`) :
+     * une date, une heure, une plage horaire. « Faites une vente » se lit aussi comme un but.
      */
-    private const FAIRE_CHIFFRE = '/\b(?:faites|faire|faisons|ferez)\b[^.!?]{0,80}?(?:\d(?:[ .,]?\d)*|\b(?:deux|trois|quatre|cinq|six|sept|huit|neuf|dix|quinze|vingt|trente|cinquante|cent|mille)\b) ?(?:\p{L}+ ){0,2}?(?:k?€|euros?\b|ventes?\b|cooptations?\b|contrats?\b|formations?\b|clients?\b|chiffre d[’\']affaires\b|ca\b)/iu';
+    private const FAIRE_CHIFFRE = '/\b(?:fais|feras|faites|faire|faisons|ferez)\b(?:[^.!?]{0,80}?' . self::NOMBRE . '|(?<!faire) une? (?:ventes?|cooptation|contrat|signature|parrainage)\b)/iu';
+
+    /** « Faites de 10 h à 20 h » : le nombre suit le verbe, c'est une durée demandée, pas un rendez-vous. */
+    private const FAIRE_DIRECT = '/\b(?:fais|feras|faites|faire|faisons|ferez)(?:-en)? (?:(?:de|entre|jusqu[’\']à|à) )?' . self::NOMBRE . '/iu';
+
+    /** Heure du jour (0 à 24 h, midi, minuit), prise en entier : « 12 h 30 » n'est jamais lu « 12 h ». */
+    private const HEURE = '(?>(?:(?:[01]?\d|2[0-4]|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze|treize|quatorze|quinze|seize|vingt) ?(?:heures?\b|h(?!\p{L})|(?=:[0-5]\d))(?: ?:?[0-5]\d(?!\d))?|midi\b|minuit\b))';
+
+    /** Ce qui suit une heure et en fait une durée : « de présence », « par semaine », « chaque mois ». */
+    private const PAS_UNE_DUREE = '(?! ?(?:\d|\/|de\b|d[’\']|au (?:moins|total)\b|en (?:tout|moyenne)\b|(?:par|chaque) (?:jour|semaine|mois|trimestre|an|année|personne|apporteur)\b|hebdo|mensuel|quotidien))';
+
+    private const PLAGE = '(?:de ' . self::HEURE . ' ?(?:à|jusqu[’\']à|-|–) ?' . self::HEURE . '|entre ' . self::HEURE . ' et ' . self::HEURE . ')' . self::PAS_UNE_DUREE;
+
+    /** « La réunion est tenue de 14 h à 16 h » : 3e personne et plage entière. « Vous êtes tenu de… », « il est tenu de… » : obligation. */
+    private const TENUE_HORAIRE = '/(?<!\bil )(?<!\bils )\b(?:est|sont|sera|seront|reste|restent) tenue?s? ' . self::PLAGE . '/iu';
+
+    private const SEMAINE = '(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)';
+
+    private const JOUR = '(?:1er|(?:0?[1-9]|[12]\d|3[01])(?!\d)|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze|treize|quatorze|quinze|seize|vingt|trente)';
+
+    private const MOIS = ' (?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)\b';
+
+    /** Après un repère sans mois ni unité : fin de groupe ou petit mot. Tout autre mot serait ce que l'on compte (« 24 au 31 ventes »). */
+    private const FIN_REPERE = '(?=$|[.;:!?)»,](?!\d)| [;:!?)»]| (?:inclus|compris|pour|à|avec|chez|dans|sur|et|ou|puis|afin|car|une?|le|la|les|nos|notre|vos|votre)\b)';
+
+    /** Dates, heures et plages horaires. Les plages passent d'abord. */
+    private const REPERES = [
+        '/\b' . self::PLAGE . '/iu',
+        '/\b(?:à|vers|dès|avant|après|jusqu[’\']à|à partir de) ' . self::HEURE . self::PAS_UNE_DUREE . '/iu',
+        '/\b(?:les?|du|au|' . self::SEMAINE . ') (?:' . self::SEMAINE . ' )?' . self::JOUR . '(?:(?:, | et | ou | au )(?:' . self::SEMAINE . ' )?' . self::JOUR . ')*' . self::MOIS . '(?: 20\d\d' . self::FIN_REPERE . ')?/iu',
+        '/\b(?:les?|du|au) (?:0?[1-9]|[12]\d|3[01])\/(?:0?[1-9]|1[0-2])(?:\/20\d\d)?' . self::FIN_REPERE . '/iu',
+        '/\bdu ' . self::JOUR . ' au ' . self::JOUR . self::FIN_REPERE . '/iu',
+        '/\b(?:avant|après|dès|depuis) le ' . self::JOUR . self::FIN_REPERE . '/iu',
+    ];
 
     public function criteres(): JsonResponse
     {
@@ -108,8 +144,13 @@ class ReseauSegmentsController extends ConsoleController
             $lu = (string) preg_replace('/\p{Cf}/u', '', $lu);
             $lu = \Normalizer::normalize($lu) ?: $lu;
             $lu = (string) preg_replace('/[\s\p{Z}]+/u', ' ', $lu);
-            foreach ([self::CONTENU_INTERDIT, self::BUT_CHIFFRE, self::FAIRE_CHIFFRE, self::MONTANT_ATTENDU] as $regle) {
-                if (preg_match($regle, $lu, $trouve) === 1) {
+            $regles = [
+                [self::CONTENU_INTERDIT, (string) preg_replace(self::TENUE_HORAIRE, '…', $lu)],
+                [self::BUT_CHIFFRE, $lu], [self::MONTANT_ATTENDU, $lu], [self::FAIRE_DIRECT, $lu],
+                [self::FAIRE_CHIFFRE, (string) preg_replace(self::REPERES, '…', $lu)],
+            ];
+            foreach ($regles as [$regle, $texteLu]) {
+                if (preg_match($regle, $texteLu, $trouve) === 1) {
                     return $trouve[0];
                 }
             }

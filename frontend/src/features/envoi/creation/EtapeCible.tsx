@@ -111,11 +111,13 @@ export function EtapeCible({
               );
             })}
           </div>
-          <div className="mt-3">
-            {/* « + critère » : un segment d'apporteurs remplace la cible du CRM. */}
-            <CriteresApporteurs segment={{ criteres: saisie.criteres, periode: saisie.periode }} changer={(x) => { modifier({ criteres: x.criteres, periode: x.periode, cible: null }); }} />
-          </div>
         </>
+      ) : null}
+      {saisie.public === 'segment' ? (
+        <div className="mt-3">
+          {/* « + critère » : un segment d'apporteurs remplace la cible du CRM. Un seul emplacement, pour garder le focus au clavier. */}
+          <CriteresApporteurs segment={{ criteres: saisie.criteres, periode: saisie.periode }} changer={(x) => { modifier({ criteres: x.criteres, periode: x.periode, cible: null }); }} />
+        </div>
       ) : null}
 
       {reseau ? (

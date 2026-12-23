@@ -104,6 +104,15 @@ export const SAISIE_INITIALE: Saisie = {
   plafond: 80,
 };
 
+/**
+ * Une modification de la saisie. Sans cible (public réseau, ou rien de choisi), le serveur efface aussi le filtre d'origine : la cible
+ * suivante doit donc le renvoyer, tel qu'affiché.
+ */
+export function appliquer(s: Saisie, patch: Partial<Saisie>): Saisie {
+  const suite = { ...s, ...patch };
+  return estReseau(suite) || suite.cible === null ? { ...suite, reseauxModifies: true } : suite;
+}
+
 export function cibleDeContrat(s: Saisie): Cible | null {
   if (s.cible === null) return null;
   const libres = s.exclusionsLibres.split(/[,;\n]/).map((x) => x.trim()).filter((x) => x !== '');
@@ -148,7 +157,7 @@ export function contenuEtape(etape: number, s: Saisie): ContenuEtape {
     const cible = cibleDeContrat(s);
     const origine = origineDeContrat(s);
     // `origine` ne part qu'ici (étape 1) : l'estimation et les champs gardent la cible sans filtre.
-    // Sans cible choisie, on retire tout public réseau déjà enregistré (une cible envoyée le retire d'elle-même).
+    // Sans cible choisie, `reseau: null` seul : le serveur ne garde ni public réseau, ni cible, ni filtre.
     return { nom: s.nom, ...(cible ? { cible: { ...cible, ...(origine !== undefined ? { origine } : {}) } } : { reseau: null }) };
   }
   if (etape === 2) {
@@ -188,6 +197,8 @@ export function saisieDepuis(b: Brouillon): Saisie {
     s.reseaux = reseauxNormalises(c.cible.origine?.reseaux ?? []);
     s.mots = reseauxNormalises(c.cible.origine?.mots ?? []);
     s.guides = reseauxNormalises(c.cible.origine?.guides ?? []);
+  } else {
+    s.reseauxModifies = true;
   }
   if (c.sequence && c.sequence.length > 0) {
     s.sequence = c.sequence.map((e) => ({ message_id: e.message_id, delai_jours: e.delai_jours }));

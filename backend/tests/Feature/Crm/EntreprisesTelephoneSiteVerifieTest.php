@@ -27,6 +27,7 @@ use App\Crm\Sites\GardeDisque;
 use App\Crm\Sites\SiteFiable;
 use App\Crm\Sites\TelephoneSiteVerifie;
 use App\Crm\Sites\VerificationSite;
+use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Support\ListeSuppression;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
@@ -443,4 +444,23 @@ test('curseur : reprise après --limite ; disque plein : code 4 ; hors fenêtre 
 
 test('jamais inscrite au calendrier', function () {
     expect((string) file_get_contents(base_path('routes/console.php')))->not->toContain('telephone-site-verifie');
+});
+
+test('organisation opposée par son seul SIREN : ni écrit ni proposé ; une autre organisation et un autre espace ne sont pas bloqués', function () {
+    $vide = tsvFiche($this->espace, 'zz-org1.example', 'ZZ ORG1', ['siren' => '732829320']);
+    $autre = tsvFiche($this->espace, 'zz-org3.example', 'ZZ ORG3', ['siren' => '552100554']);
+    $pleine = tsvFiche($this->espace, 'zz-org2.example', 'ZZ ORG2', ['siren' => '130005481', 'phone' => '0199000009']);
+    $registre = app(RegistreOppositionManuel::class);
+    $registre->inscrire($this->espace, 'organisation', '732829320', 'zz', 'zz');
+    $registre->inscrire($this->espace, 'organisation', '130005481', 'zz', 'zz');
+    $registre->inscrire(F::espace('zz-org-b'), 'organisation', '552100554', 'zz', 'zz');
+    tsvReseau(array_fill_keys(['zz-org1.example', 'zz-org2.example', 'zz-org3.example'], ['', '01 99 00 00 01']));
+
+    $r = tsvLancer();
+
+    expect(tsvLigne($vide)->phone)->toBeNull()
+        ->and(tsvLigne($pleine)->phone)->toBe('0199000009')
+        ->and(tsvLigne($autre)->phone)->toBe('0199000001')
+        ->and(DB::table('propositions_champs')->count())->toBe(0)
+        ->and($r['sortie'])->toMatch('/rejetés : opposition\s*\|\s*2/');
 });

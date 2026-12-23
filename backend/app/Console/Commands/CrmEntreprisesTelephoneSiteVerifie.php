@@ -44,7 +44,8 @@ use Throwable;
  *     Rien si la fiche porte déjà l'un des numéros du site.
  *
  * Jamais un numéro opposé (`ValeurOpposee` : opt_out toutes portées, registres
- * des oppositions, contact de la fiche qui refuse les appels ou la presse),
+ * des oppositions, organisation opposée par son SIREN, contact de la fiche qui
+ * refuse les appels ou la presse),
  * relu à l'acceptation d'une proposition ; ni rien sur une
  * fiche dont le téléphone est opposé, ou dont l'adresse est opposée ou sur la
  * liste de suppression (même règle que `ContactsOsmSiret`). Sans clé
@@ -421,7 +422,7 @@ class CrmEntreprisesTelephoneSiteVerifie extends Command
 
             return null;
         }
-        $opposes = ValeurOpposee::telephones($this->workspaceId, (int) $f->id, $actuel === '' ? $gardes : [...$gardes, $actuel]);
+        $opposes = ValeurOpposee::telephones($this->workspaceId, (int) $f->id, $actuel === '' ? $gardes : [...$gardes, $actuel], $f->siren);
         $email = trim((string) $f->email_generic);
         $ficheOpposee = in_array($actuel, $opposes, true) || ($email !== '' && ! EligibiliteCampagne::peutRecevoir($email));
         $libres = $ficheOpposee ? [] : array_values(array_diff($gardes, $opposes));
@@ -463,7 +464,7 @@ class CrmEntreprisesTelephoneSiteVerifie extends Command
             Propositions::PROPOSEE => 'conflits',
             Propositions::DEJA_PROPOSEE => 'deja_proposees',
             Propositions::IDENTIQUE => 'identiques',
-            default => 'erreurs',
+            Propositions::IGNOREE => 'rejet_opposition', // opposée depuis la lecture
         };
     }
 

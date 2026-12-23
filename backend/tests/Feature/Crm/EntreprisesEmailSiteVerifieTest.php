@@ -31,6 +31,7 @@ use App\Crm\Sites\CurseurTraitement;
 use App\Crm\Sites\EmailSiteVerifie;
 use App\Crm\Sites\SiteFiable;
 use App\Crm\Sites\VerificationSite;
+use App\Envoi\Conformite\RegistreOppositionManuel;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
@@ -546,4 +547,27 @@ test('hors fenêtre : refus sans --forcer ; curseur et reprise', function () {
 
 test('jamais inscrite au calendrier', function () {
     expect((string) file_get_contents(base_path('routes/console.php')))->not->toContain('email-site-verifie');
+});
+
+test('organisation opposée par son seul SIREN : adresse ni écrite ni proposée ; une autre organisation et un autre espace ne sont pas bloqués', function () {
+    $opposee = eesvFiche($this->espace, 'zz-org1.example', 'ZZ ORG1', ['siren' => '732829320']);
+    $declaree = eesvFiche($this->espace, 'zz-org2.example', 'ZZ ORG2', ['siren' => '130005481', 'field_origins' => json_encode(['email_generic' => 'declared'])]);
+    $autre = eesvFiche($this->espace, 'zz-org3.example', 'ZZ ORG3', ['siren' => '552100554']);
+    $registre = app(RegistreOppositionManuel::class);
+    $registre->inscrire($this->espace, 'organisation', '732829320', 'zz', 'zz');
+    $registre->inscrire($this->espace, 'organisation', '130005481', 'zz', 'zz');
+    $registre->inscrire(F::espace('zz-org-b'), 'organisation', '552100554', 'zz', 'zz');
+    $pages = [];
+    foreach (['zz-org1.example', 'zz-org2.example', 'zz-org3.example'] as $hote) {
+        $pages += ["https://{$hote}/" => eesvAccueil(), "https://{$hote}/mentions-legales" => eesvPage('Mentions', "contact@{$hote}")];
+    }
+    eesvReseau($pages);
+
+    $r = eesvLancer();
+
+    expect(eesvEmail($opposee))->toBeNull()
+        ->and(eesvEmail($declaree))->toBeNull()
+        ->and(eesvEmail($autre))->toBe('contact@zz-org3.example')
+        ->and(eesvPropositions())->toBe(0)
+        ->and($r['sortie'])->toMatch('/opposition[^|]*\|\s*2\b/u');
 });

@@ -28,3 +28,9 @@ Interrupteur unique : `CRM_RECHERCHE_SITE_ACTIVE` (faux). Éteint, seul `--dry-r
 - Téléphone : un titre d'agence web seul sur sa ligne (« Conception et réalisation », « Webdesign »…) ouvre une zone de tiers. « Le propriétaire du site s'engage… » n'annonce plus l'éditeur : il faut un titre seul ou un libellé suivi de « : ». Un saut de ligne du code de la page ne vaut plus un saut de ligne à l'écran.
 - Pannes : chaque jour de panne est compté dans `companies.metadata.recherche_site_pannes` ({n, le}). À partir de trois jours différents, la fiche passe après toutes les autres, puis à tour de rôle. Elle n'est jamais marquée « aucun site ».
 - Oppositions : l'opposition d'une organisation (SIREN) empêche aussi d'accepter une adresse proposée.
+
+## Suites de la troisième relecture
+
+- Téléphone : le tableau titre × mot × suite × page est dans `tests/Unit/Crm/TelephoneTitresTiersTest.php`. Un titre d'agence compte seul, avec deux-points ou suivi d'un nom sur la même ligne. « Conception de cuisines » reste un métier. Hors mentions légales, un mot dans un menu n'annonce personne.
+- Oppositions : une organisation opposée par son seul SIREN n'a plus ni téléphone, ni adresse, ni site relevé, proposé ou accepté.
+- Une fiche au site vidé à la main ne prend plus de place de `--limite`.

@@ -5,12 +5,14 @@ namespace App\Console\Commands;
 use App\Crm\FichesProtegees;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Presse\SiteMedia;
+use App\Crm\Propositions\ValeurOpposee;
 use App\Crm\Sites\CandidatsSite;
 use App\Crm\Sites\GardeDisque;
 use App\Crm\Sites\PerimetreEnrichissement;
 use App\Crm\Sites\PreuveSiren;
 use App\Crm\Sites\SiteFiable;
 use App\Crm\Sites\VerificationSite;
+use App\Crm\Taxonomy;
 use App\Services\Domain\DomainFinderService;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonInterface;
@@ -42,6 +44,9 @@ use Throwable;
  *     `PANNES_MAX` fiches de suite dont aucun candidat n'a pu être lu : le
  *     réseau est en cause, le lot s'arrête ;
  *   - sans SIREN : rien ne pourrait être prouvé ; ni lue, ni marquée ;
+ *   - site vidé à la main (origine `manual` ou `declared`), ou organisation
+ *     opposée par son SIREN : ni lue, ni marquée, sans prendre une place de
+ *     `--limite` ;
  *   - fiche devenue protégée ou dotée d'un site entre la lecture et
  *     l'écriture : écartée (même WHERE que la lecture).
  *
@@ -86,7 +91,8 @@ class CrmEntreprisesChercherSiteSansSite extends Command
         'sans_site' => 'toujours sans site (aucun candidat prouvé)',
         'pas_lues' => 'pas lues (panne du réseau ou du site) : non marquées, à reprendre',
         'sans_siren' => 'ignorées (fiche sans SIREN) : ni lues, ni marquées',
-        'ecartees' => 'écartées (fiche protégée ou site rempli pendant la lecture)',
+        'opposees' => 'ignorées (organisation opposée par son SIREN) : jamais écrites',
+        'ecartees' => 'écartées (site vidé à la main, fiche protégée ou site rempli pendant la lecture)',
         'erreurs' => 'erreurs (non marquées)',
         'paquets' => 'paquets validés',
     ];
@@ -229,14 +235,20 @@ class CrmEntreprisesChercherSiteSansSite extends Command
     /** @param  list<stdClass>  $fiches */
     private function traiterPaquet(array $fiches, int $lot, PreuveSiren $preuve, bool $dryRun): void
     {
-        $sigles = DB::table('companies')->where('workspace_id', $this->workspaceId)->whereNull('deleted_at')
+        $infos = DB::table('companies')->where('workspace_id', $this->workspaceId)->whereNull('deleted_at')
             ->whereIn('id', array_map(static fn (stdClass $f): int => (int) $f->id, $fiches))
-            ->selectRaw("id, metadata ->> 'sigle' AS sigle")->pluck('sigle', 'id');
-        $trouves = $enPanne = [];
+            ->selectRaw("id, metadata ->> 'sigle' AS sigle, field_origins ->> 'website' AS origine")->get()->keyBy('id');
+        $trouves = $sirens = $enPanne = [];
         foreach ($fiches as $f) {
             $siren = (string) preg_replace('/\D/', '', (string) $f->siren);
-            if (strlen($siren) !== 9) {
-                $this->bilan['sans_siren']++;
+            $ignoree = match (true) {
+                strlen($siren) !== 9 => 'sans_siren',
+                in_array($infos[$f->id]->origine ?? null, Taxonomy::FIELD_ORIGINS_PROTEGEES, true) => 'ecartees',
+                ValeurOpposee::organisation($this->workspaceId, $siren) => 'opposees',
+                default => null,
+            };
+            if ($ignoree !== null) {
+                $this->bilan[$ignoree]++;
                 $this->nonMarquees[(int) $f->id] = true;
 
                 continue;
@@ -244,7 +256,7 @@ class CrmEntreprisesChercherSiteSansSite extends Command
             $this->bilan['fiches_lues']++;
             $trouve = null;
             $lus = $pannes = 0;
-            foreach (CandidatsSite::domaines($f->denomination, $f->enseigne, $sigles[$f->id] ?? null, null) as $hote) {
+            foreach (CandidatsSite::domaines($f->denomination, $f->enseigne, $infos[$f->id]->sigle ?? null, null) as $hote) {
                 $url = 'https://' . $hote . '/';
                 if (($p = $preuve->prouver($siren, $url)) !== null) {
                     $trouve = [$url, $p];
@@ -265,6 +277,7 @@ class CrmEntreprisesChercherSiteSansSite extends Command
                 continue;
             }
             $trouves[(int) $f->id] = $trouve;
+            $sirens[(int) $f->id] = $siren;
         }
         // Une transaction par paquet ; à blanc : aucune écriture, un count au même WHERE.
         if (! $dryRun) {
@@ -273,6 +286,13 @@ class CrmEntreprisesChercherSiteSansSite extends Command
         }
         try {
             foreach ($trouves as $id => $trouve) {
+                // Relue juste avant d'écrire : la lecture d'un paquet dure plusieurs minutes.
+                if ($trouve !== null && ValeurOpposee::organisation($this->workspaceId, $sirens[$id])) {
+                    $this->bilan['opposees']++;
+                    $this->nonMarquees[$id] = true;
+
+                    continue;
+                }
                 try {
                     $n = $dryRun ? $this->compterEligibles($id) : DB::transaction(fn (): int => $this->ecrire($id, $lot, $trouve));
                 } catch (Throwable $e) {

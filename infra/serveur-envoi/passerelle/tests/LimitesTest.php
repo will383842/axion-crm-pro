@@ -47,6 +47,77 @@ final class LimitesTest extends PasserelleTestCase
         $this->assertCount(0, $this->kumo->appels);
     }
 
+    /** Chaque limite, une par une : absente, nulle, en texte ou à virgule = refus, jamais un envoi sans cette limite. */
+    public function test_chaque_limite_manquante_ou_illisible_503(): void
+    {
+        $bon = self::limites();
+        $cas = [];
+        foreach ([null, '100', 1.5, true] as $faux) {
+            foreach (array_keys($bon) as $cle) {
+                $cas[] = array_diff_key($bon, [$cle => 1]);
+                $cas[] = [$cle => $faux] + $bon;
+            }
+            foreach (array_keys($bon['plafonds']) as $cle) {
+                $cas[] = ['plafonds' => array_diff_key($bon['plafonds'], [$cle => 1])] + $bon;
+                $cas[] = ['plafonds' => [$cle => $faux] + $bon['plafonds']] + $bon;
+            }
+        }
+        foreach ($cas as $contenu) {
+            file_put_contents($this->fichierLimites, json_encode($contenu, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
+            $this->refus($this->injecter(self::ID_1), 503, 'limites_indisponibles');
+        }
+        unlink($this->fichierLimites);
+        mkdir($this->fichierLimites); // un dossier à la place du fichier : illisible
+        $this->refus($this->injecter(self::ID_1), 503, 'limites_indisponibles');
+        rmdir($this->fichierLimites);
+        $this->assertCount(0, $this->kumo->appels);
+        $this->ecrireLimites();
+        $this->assertSame(202, $this->injecter(self::ID_1)->statut); // témoin : aucun de ces refus n'a bloqué l'identifiant
+    }
+
+    /** Le CRM signe tout ce qu'il veut : aucune route n'écrit les limites, aucun champ d'injection ne les change. */
+    public function test_limites_hors_de_portee_du_crm(): void
+    {
+        $this->ecrireLimites(['jour' => 0]);
+        $avant = file_get_contents($this->fichierLimites);
+        $corps = json_encode(self::limites(), JSON_THROW_ON_ERROR);
+        foreach (['/v1/limites', '/v1/commandes/limites', '/v1/commandes/lever-pause-abus'] as $chemin) {
+            foreach (['POST', 'PUT'] as $methode) {
+                $this->assertGreaterThanOrEqual(400, $this->envoyer($this->signer($methode, $chemin, $corps))->statut, $chemin);
+            }
+        }
+        $r = $this->envoyer($this->signer('POST', '/v1/injections', json_encode([
+            'id_injection' => self::ID_1, 'mail_from' => 'rb-'.str_repeat('a', 42).'@bounce.client.example.test',
+            'rcpt_to' => 'cible@autre.example.test', 'message' => base64_encode(self::ENTETES.self::alternative()), 'limites' => self::limites(),
+        ], JSON_THROW_ON_ERROR)));
+        $this->refus($r, 400, 'corps');
+        $this->assertSame($avant, file_get_contents($this->fichierLimites));
+        $this->refus($this->injecter(self::ID_1), 429, 'plafond');
+        $this->assertCount(0, $this->kumo->appels);
+    }
+
+    public function test_panne_de_la_base_pendant_la_prise_de_place_reservation_rendue(): void
+    {
+        $base = new \PDO('sqlite:'.$this->fichier);
+        $base->exec("CREATE TRIGGER panne BEFORE INSERT ON compteurs_abus BEGIN SELECT RAISE(ABORT, 'panne'); END");
+        $this->assertGreaterThanOrEqual(500, $this->injecter(self::ID_1, "Jour 1\r\n")->statut);
+        $this->assertCount(0, $this->kumo->appels); // le moteur n'a jamais été appelé
+        $base->exec('DROP TRIGGER panne');
+        $this->maintenant += 3600;
+        $this->assertSame(202, $this->injecter(self::ID_1, "Jour 2\r\n")->statut); // message recomposé : il repart
+        $this->assertCount(1, $this->kumo->appels);
+        $this->assertSame(1, (int) $base->query('SELECT COUNT(*) FROM compteurs_abus WHERE rendu=0')->fetchColumn());
+    }
+
+    public function test_refus_de_source_ne_garde_aucune_place(): void
+    {
+        $this->ecrireLimites(['jour' => 1]);
+        $this->ecrireSources(['ip-1' => '192.0.2.1', 'ip-2' => '192.0.2.2']);
+        $this->refus($this->injecter(self::ID_1), 503, 'source_requise');
+        $this->ecrireSources(['ip-1' => '192.0.2.1']);
+        $this->assertSame(202, $this->injecter(self::ID_2)->statut); // la seule place du jour est restée libre
+    }
+
     public function test_domaine_expediteur_hors_liste_422_et_alerte(): void
     {
         $this->refus($this->injecter(self::ID_1, domaine: 'pirate.example.test'), 422, 'from_interdit');

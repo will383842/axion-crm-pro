@@ -360,18 +360,23 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, ServeurEnvoi
     /**
      * Attente qui peut durer sans que personne le voie (moteur en panne, clé DKIM absente, sources mal réglées) :
      * UNE alerte par espace et par cause et par heure, jamais une par destinataire. Une pause voulue n'alerte pas.
+     * Une panne de l'alerte (cache, émetteur) ne remonte JAMAIS : elle ferait passer l'attente pour une issue incertaine.
      */
     private function alerterAttente(string $motif): void
     {
-        if ($motif === 'espace_en_pause' || ! Cache::add('envoi:kumo:attente:' . $this->workspaceId . ':' . $motif, 1, 3600)) {
-            return;
+        try {
+            if ($motif === 'espace_en_pause' || ! Cache::add('envoi:kumo:attente:' . $this->workspaceId . ':' . $motif, 1, 3600)) {
+                return;
+            }
+            app(EmetteurAlerteSante::class)->alerter($this->workspaceId, $this->source, new Constat(
+                'injection_en_attente_' . $motif,
+                Constat::ATTENTION,
+                'Le serveur d\'envoi demande d\'attendre (' . $motif . '). Rien n\'est parti et aucun contact n\'est écarté : '
+                . 'les envois repartiront seuls une fois la cause levée. Vérifier le serveur d\'envoi.',
+            ));
+        } catch (Throwable $e) {
+            Log::error('envoi.kumo_alerte_attente_en_panne', ['workspace_id' => $this->workspaceId, 'motif' => $motif, 'classe' => $e::class]);
         }
-        app(EmetteurAlerteSante::class)->alerter($this->workspaceId, $this->source, new Constat(
-            'injection_en_attente_' . $motif,
-            Constat::ATTENTION,
-            'Le serveur d\'envoi demande d\'attendre (' . $motif . '). Rien n\'est parti et aucun contact n\'est écarté : '
-            . 'les envois repartiront seuls une fois la cause levée. Vérifier le serveur d\'envoi.',
-        ));
     }
 
     private function verrouFerme(): bool

@@ -48,6 +48,43 @@ class TestMoteur(unittest.TestCase):
         self.assertIn("ROUGE K10-3", sortie)
         self.assertIn("ROUGE K10-6", sortie)
 
+    def test_k10_2_reprend_le_meme_identifiant_avec_un_message_recompose(self):
+        import base64, email, io, contextlib, scenarios
+        vus, pauses = [], []
+        def appeler(chemin, corps):
+            if chemin.startswith("/v1/commandes/"):
+                pauses.append(chemin.rsplit("/", 1)[1])
+                return 200
+            vus.append((corps["id_injection"], email.message_from_bytes(base64.b64decode(corps["message"]))["Message-ID"], pauses[-1:]))
+            return 503 if pauses[-1:] == ["pause"] else 202
+        sauve = (scenarios.appeler, scenarios.recu)
+        scenarios.appeler, scenarios.recu = appeler, lambda *a, **k: None
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                scenarios.main()
+        finally:
+            scenarios.appeler, scenarios.recu = sauve
+        refuse = [v for v in vus if v[2] == ["pause"]]
+        self.assertEqual(len(refuse), 1)
+        repris = [v for v in vus if v[0] == refuse[0][0] and v[2] == ["reprise"]]
+        self.assertGreaterEqual(len(repris), 1, "K10-2 doit reprendre le MÊME identifiant après la reprise")
+        self.assertNotEqual(repris[0][1], refuse[0][1], "message recomposé : autre Message-ID")
+
+    def test_lancer_moteur_s_arrete_si_le_banc_ne_demarre_pas(self):
+        import os, shutil, subprocess, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            shutil.copy(BANC / "lancer-moteur.sh", d)
+            (d / "bin").mkdir()
+            faux = {"demarrer-banc.sh": "exit 7", "bin/docker": f"touch {d}/docker-appele", "bin/sleep": "exit 0", "bin/openssl": "echo 00"}
+            for nom, corps in faux.items():
+                (d / nom).write_text("#!/bin/sh\n" + corps + "\n")
+                (d / nom).chmod(0o755)
+            (d / ".env.banc").write_text("BANC_SECRET=x\n")
+            r = subprocess.run(["bash", str(d / "lancer-moteur.sh")], env={**os.environ, "PATH": f"{d}/bin:{os.environ['PATH']}"}, capture_output=True)
+            self.assertEqual(r.returncode, 7)
+            self.assertFalse((d / "docker-appele").exists(), "le moteur ne doit pas démarrer sans le banc")
+
     def test_envoi_reel_jamais_pose(self):
         for f in [BANC / "docker-compose.moteur.yml", BANC / "lancer-moteur.sh", *(BANC / "moteur").glob("*")]:
             if f.is_file():

@@ -55,6 +55,8 @@ Au premier démarrage : `docker inspect --format '{{.HostConfig.CapDrop}} {{.Hos
 ## Suspensions : en mémoire du moteur
 Les suspensions (« tout arrêter ») sont **perdues au redémarrage de KumoMTA**. La passerelle les garde notées et refuse toujours les nouveaux envois (503 `espace_en_pause`), mais **les messages déjà en file ne sont plus retenus**. Après tout redémarrage pendant une pause : relancer la commande `pause` (elle repose la suspension), puis vérifier la file.
 
+Si `pause` répond 502 et que la passerelle alerte `sources_invalides` : les sources lisibles ou déjà vues sont suspendues, mais `/etc/axion-envoi/sources.json` est faux. Le corriger, relancer `pause`, puis vérifier la file.
+
 ## `flush ruleset`
 `nftables.conf` commence par `flush ruleset` : il efface **tout** le jeu de règles, y compris celles de Docker (iptables-nft). Sans impact ici (`network_mode: host`, aucun port publié). Si un port est publié un jour, relancer docker après le chargement du pare-feu.
 

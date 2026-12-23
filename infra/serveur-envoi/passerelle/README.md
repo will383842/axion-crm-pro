@@ -48,6 +48,13 @@ Exécutés par le workflow dédié `.github/workflows/passerelle-envoi.yml` (fil
 qui les porte déjà : 422). Sources : `/etc/axion-envoi/sources.json`, `{"nom": "ip"}`, 8 au plus (`PASSERELLE_SOURCES`
 pour un autre chemin). Liste invalide : 503 `sources_invalides` ; plusieurs sources sans champ : 503 `source_requise` ;
 inconnue : 422 `source_inconnue` ; espace suspendu : 503 `espace_en_pause`. Pause : une suspension par source.
+**Pause et liste fausse** : la pause suspend tout nom lisible (même si une IP est fausse) et tout nom déjà vu dans une liste
+valide (table `sources_vues`, ajout seul : fichier illisible, source renommée), PUIS répond 502 et alerte
+`sources_invalides` ; K1 rejoue. Seul un fichier illisible jamais lu auparavant ne suspend rien. `sources.lua` contrôle les
+IP comme PHP (cas communs : `../tests/cas-ip.txt`).
+**Reprise du même `id_injection`** : après un 429 ou un 503 où rien n'est parti (pause, sources, connexion refusée), la
+réservation est rendue et un message recomposé est accepté. Délai dépassé ou coupure APRÈS connexion au moteur, ou processus
+disparu en cours d'appel : 504 `issue_incertaine`, jamais rendue, jamais renvoyée. Issue connue ou en cours et autre corps : 409.
 Côté CRM, `espace_en_pause`, `source_requise`, `sources_invalides`, `indisponible` et `injection_en_cours` sont une
 attente (sans compteur) ; hors pause, une alerte par espace, par cause et par heure.
 Reprise : un 404 du moteur (suspension expirée, remplacée ou perdue) compte comme levée.

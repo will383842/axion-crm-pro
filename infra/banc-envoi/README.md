@@ -39,7 +39,7 @@ Testé en processus (sans Docker) : refus 550, dépôt SMTP→IMAP, FETCH, dossi
 ## Moteur KumoMTA (ENV-L1-BANC)
 
 `./lancer-moteur.sh` ajoute KumoMTA (même image et même politique Lua que le serveur) et la passerelle PHP, joue
-K10-1 (reçu, signé, sans étiquette), K10-2 (double pause, reprise), K10-3 (retrait), K10-6 (sans clé DKIM), puis la sonde (K10-7).
+K10-1 (reçu, signé, sans étiquette), K10-2 (double pause, reprise du même identifiant), K10-3 (retrait), K10-6 (sans clé DKIM), puis la sonde (K10-7).
 En CI : travail « vrai moteur » du workflow « Banc envoi K10 » (15 min au plus) ; à la main : la même commande.
 Reste à faire : événements et relais (K10-4 et K10-5, lot ENV-L1-EVT), effet de la pause et du retrait sur un message
 déjà en file, plusieurs sources, vérification cryptographique de la signature DKIM.

@@ -6,6 +6,7 @@ use App\Http\Middleware\EnforceFirstLoginSetup;
 use App\Http\Middleware\EnsureCrmConsoleV2;
 use App\Http\Middleware\EnsureProduitEnvoi;
 use App\Http\Middleware\EnsureTwoFactorPassed;
+use App\Http\Middleware\EspaceApporteurEteint;
 use App\Http\Middleware\ExigerConfirmationForte;
 use App\Http\Middleware\LimiteDureeRequetesSql;
 use App\Http\Middleware\SessionsRevoquees;
@@ -40,6 +41,9 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware) {
         // Import des listes de refus : le champ `contenu` n'est jamais rogné (voir la classe).
         $middleware->replace(TrimStrings::class, TrimStringsSaufImportOpposition::class);
+
+        // V4-02 : canal « espace apporteur » éteint = 404 vide, avant la maintenance, le CORS et le routeur.
+        $middleware->prepend(EspaceApporteurEteint::class);
 
         // (A) CETTE API N'A PAS D'ECRAN DE CONNEXION COTE SERVEUR.
         //

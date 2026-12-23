@@ -35,8 +35,8 @@ final class VerificateurCanalEspace
 
     public function handle(Request $request, Closure $next): Response
     {
-        $mode = config('crm.espace_apporteur.mode', 'off');
-        if ($mode === 'off') {
+        // Déjà rendu par `EspaceApporteurEteint` ; gardé ici pour que la route seule reste fermée.
+        if (! ConfigurationCanalEspace::estOuvert()) {
             return self::absente();
         }
 
@@ -54,7 +54,7 @@ final class VerificateurCanalEspace
         }
 
         try {
-            $secret = ConfigurationCanalEspace::secretPour(is_string($mode) ? $mode : '', is_string($kid) ? $kid : null);
+            $secret = ConfigurationCanalEspace::secretPour(is_string($kid) ? $kid : null);
         } catch (RuntimeException $e) {
             Log::error('canal espace apporteur fermé : ' . $e->getMessage());
 

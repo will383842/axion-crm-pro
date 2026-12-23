@@ -81,6 +81,7 @@ use App\Http\Controllers\Internal\ScraperResultController;
 use App\Http\Controllers\Internal\SiteGdprController;
 use App\Http\Controllers\Internal\SiteSyncController;
 use App\Http\Controllers\Internal\ZeptoMailWebhookController;
+use App\Http\Middleware\LimiteCanalEspace;
 use App\Http\Middleware\LimiteLectureTexte;
 use App\Http\Middleware\VerificateurCanalCollecte;
 use App\Http\Middleware\VerificateurCanalEspace;
@@ -867,7 +868,7 @@ Route::prefix('internal')->group(function () {
         ->name('internal.partners.reseau-complement-entreprise');
 
     // V4-02 — canal « espace apporteur », ÉTEINT par défaut (`CRM_ESPACE_APPORTEUR_MODE=off` → 404 vide).
-    Route::middleware(['throttle:espace-apporteur', VerificateurCanalEspace::class])->prefix('espace-apporteur/v1')->group(function () {
+    Route::middleware([LimiteCanalEspace::class, VerificateurCanalEspace::class])->prefix('espace-apporteur/v1')->group(function () {
         Route::post('/ping', [EspaceApporteurController::class, 'ping'])->name('internal.espace-apporteur.ping');
         // Attrape-tout : sans lui, le routeur répondrait autrement (405, message) que le canal.
         Route::any('/{reste?}', [EspaceApporteurController::class, 'absente'])->where('reste', '.*')

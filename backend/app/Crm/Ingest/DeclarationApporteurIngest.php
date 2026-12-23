@@ -96,7 +96,7 @@ final class DeclarationApporteurIngest
             return 'sans_contact';
         }
         $ref = (string) $d['declaration_ref'];
-        $refExterne = $this->referenceExterne((string) $d['apporteur_ref'], $ref);
+        $refExterne = self::referenceExterne((string) $d['apporteur_ref'], $ref);
         $version = $d['information_version'] ?? null;
 
         $deja = DB::table('contacts_provenances_tiers')->where('workspace_id', $workspaceId)->where('origine', self::ORIGINE)
@@ -167,7 +167,7 @@ final class DeclarationApporteurIngest
     }
 
     /** Colonne `reference_externe` ≤ 200 : `apporteur:déclaration`, la déclaration étant condensée (SHA-256) si l'ensemble est trop long. */
-    private function referenceExterne(string $apporteur, string $declaration): string
+    public static function referenceExterne(string $apporteur, string $declaration): string
     {
         $ref = $apporteur . ':' . $declaration;
 

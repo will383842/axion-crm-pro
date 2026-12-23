@@ -2,12 +2,14 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Outbound\ApporteursConnus;
 use App\Crm\Outbound\ConsentOutboundRecorder;
 use App\Crm\Outbound\OppositionSortante;
 use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use stdClass;
 use Throwable;
 
 /**
@@ -23,6 +25,11 @@ use Throwable;
  * QUE si l'on PROUVE qu'une demande RGPD d'erasure/opposition de même empreinte existe et qu'AUCUNE demande de
  * même empreinte n'a `metadata.origin = site-sync-gdpr`. Sinon (preuve impossible, demande introuvable ou
  * invisible) elle est exclue et comptée à part (`exclues_origine_douteuse`).
+ *
+ * Portée `reseau` (V2-26) : ses propres lignes, plus les oppositions GÉNÉRALES d'un apporteur connu qui n'a pas de ligne `reseau`.
+ * S'il en a une, c'est elle qui fait foi (venue du site : rien ne part). Une opposition générale se lit dans la trace du GESTE
+ * (demande RGPD traitée en console, registre d'opposition), pas seulement dans `opt_out` : si l'adresse y était déjà, le geste n'y a
+ * rien ajouté ({@see self::generalesSansReseau()}).
  *
  * Aucune suppression, aucune modification d'une ligne existante : on ne fait qu'ajouter des lignes d'outbox.
  * Rien ne sort tant que `CRM_OUTBOUND_ENABLED` est faux.
@@ -47,11 +54,13 @@ class CrmOutboundRattraper extends Command
      * demande : au moindre doute on exclut). `rgpd_requests` a une RLS forcée : lecture espace par espace. Une
      * demande sans espace ou invisible n'est pas vue, donc la ligne reste exclue (prudence).
      *
-     * @return array{console: array<string, true>, site: array<string, true>}
+     * `traitees` : demandes de la console EXÉCUTÉES (oppositions générales nées au CRM), avec la source et la date du geste.
+     *
+     * @return array{console: array<string, true>, site: array<string, true>, traitees: array<string, array{source: string, le: string}>}
      */
     private function originesDesDemandes(): array
     {
-        $r = ['console' => [], 'site' => []];
+        $r = ['console' => [], 'site' => [], 'traitees' => []];
         // `deleted_at` est nommé : lecture CONSCIENTE. Les espaces à la corbeille sont inclus exprès, leurs demandes
         // RGPD (dont celles venues du site) existent toujours et doivent compter dans la preuve d'origine.
         foreach (DB::table('workspaces')->get(['id', 'deleted_at']) as $espaceLigne) {
@@ -59,7 +68,8 @@ class CrmOutboundRattraper extends Command
             $lignes = WorkspaceContext::run((string) $espace, static fn () => DB::table('rgpd_requests')
                 ->where('workspace_id', (string) $espace)
                 ->whereNotNull('subject_email')
-                ->get(['type', 'subject_email', DB::raw("metadata->>'origin' as origine")])
+                ->orderBy('processed_at')
+                ->get(['type', 'subject_email', 'status', 'processed_at', DB::raw("metadata->>'origin' as origine")])
                 ->all());
             foreach ($lignes as $d) {
                 $hash = ConsentOutboundRecorder::hashEmail((string) $d->subject_email);
@@ -67,11 +77,55 @@ class CrmOutboundRattraper extends Command
                     $r['site'][$hash] = true;
                 } elseif (in_array($d->type, ['erasure', 'opposition'], true)) {
                     $r['console'][$hash] = true;
+                    if ($d->status === 'done' && $d->processed_at !== null) {
+                        $r['traitees'][$hash] = ['source' => $d->type === 'erasure' ? 'gdpr_erasure' : 'gdpr_art21_console', 'le' => (string) $d->processed_at];
+                    }
                 }
             }
         }
 
         return $r;
+    }
+
+    /**
+     * Oppositions générales d'apporteurs connus restées sans ligne `reseau` : une par adresse, la plus récente trace. Les lignes
+     * `opt_out` de {@see self::SOURCES_A_PROUVER} sans demande traitée gardent la règle de preuve commune.
+     *
+     * @param  array{console: array<string, true>, site: array<string, true>, traitees: array<string, array{source: string, le: string}>}  $demandes
+     * @return iterable<stdClass>
+     */
+    private function generalesSansReseau(Carbon $depuis, array $demandes): iterable
+    {
+        foreach (array_chunk(ApporteursConnus::empreintes(), 500) as $lot) {
+            $dejaReseau = DB::table('opt_out')->where('scope', 'reseau')->whereIn('email_hash', $lot)->pluck('email_hash')->all();
+            $lot = array_values(array_diff($lot, $dejaReseau));
+            $traces = [];
+            $noter = static function (string $empreinte, string $source, string $le) use (&$traces, $depuis): void {
+                if (Carbon::parse($le)->gte($depuis)) {
+                    $traces[$empreinte] = $source;
+                }
+            };
+            foreach (DB::table('opt_out')->whereIn('scope', ['business', 'vivier'])->whereIn('source', OppositionSortante::SOURCES_GENERALES)->whereIn('email_hash', $lot)->orderBy('created_at')->get(['email_hash', 'source', 'created_at']) as $l) {
+                $prouvee = isset($demandes['console'][$l->email_hash]) && ! isset($demandes['site'][$l->email_hash]);
+                if ($prouvee || ! in_array($l->source, self::SOURCES_A_PROUVER, true)) {
+                    $noter((string) $l->email_hash, (string) $l->source, (string) $l->created_at);
+                }
+            }
+            // `deleted_at` nommé : un espace à la corbeille garde son registre, comme ses demandes RGPD.
+            foreach (DB::table('workspaces')->get(['id', 'deleted_at']) as $espace) {
+                $registre = WorkspaceContext::run((string) $espace->id, static fn () => DB::table('envoi_oppositions_registre')->where('workspace_id', (string) $espace->id)
+                    ->where('portee', 'adresse')->whereIn('empreinte', $lot)->get(['empreinte', 'cree_le'])->all());
+                foreach ($registre as $l) {
+                    $noter(trim((string) $l->empreinte), 'registre_manuel', (string) $l->cree_le);
+                }
+            }
+            foreach (array_intersect_key($demandes['traitees'], array_flip($lot)) as $empreinte => $d) {
+                $noter((string) $empreinte, $d['source'], $d['le']);
+            }
+            foreach ($traces as $empreinte => $source) {
+                yield (object) ['scope' => 'reseau', 'email_hash' => (string) $empreinte, 'source' => $source, 'generale' => true];
+            }
+        }
     }
 
     public function handle(OppositionSortante $sortante): int
@@ -109,21 +163,29 @@ class CrmOutboundRattraper extends Command
         $demandes = null; // chargé une seule fois, et seulement si une source ambiguë est rencontrée
 
         // Une ligne par (portée, empreinte) : la plus ancienne, dont la source dit qui a posé l'opposition.
-        $lignes = DB::table(DB::raw('(select distinct on (scope, email_hash) scope, email_hash, source, created_at from opt_out '
-            . "where email_hash is not null and scope in ('business', 'vivier') order by scope, email_hash, created_at, id) o"))
+        $premieres = 'select distinct on (scope, email_hash) scope, email_hash, source, created_at from opt_out '
+            . "where email_hash is not null and scope in ('business', 'vivier', 'reseau') order by scope, email_hash, created_at, id";
+        $lignes = DB::table(DB::raw("({$premieres}) o"))
             ->where('created_at', '>=', $depuis)
             ->orderBy('created_at')
             ->orderBy('email_hash')
             ->select(['scope', 'email_hash', 'source']);
 
-        foreach ($lignes->cursor() as $l) {
+        $toutes = function () use ($lignes, $depuis, &$demandes): iterable {
+            yield from $lignes->cursor();
+            if (ApporteursConnus::empreintes() !== []) {
+                yield from $this->generalesSansReseau($depuis, $demandes ??= $this->originesDesDemandes());
+            }
+        };
+        foreach ($toutes() as $l) {
             if (! OppositionSortante::sourceEstCrm((string) $l->source)) {
                 $bilan['ignores_site']++;
 
                 continue;
             }
 
-            if (in_array((string) $l->source, self::SOURCES_A_PROUVER, true)) {
+            // Une ligne `reseau` de ces sources n'est écrite que par un geste CRM, ou sort de generalesSansReseau() : déjà prouvée.
+            if ($l->scope !== 'reseau' && in_array((string) $l->source, self::SOURCES_A_PROUVER, true)) {
                 $demandes ??= $this->originesDesDemandes();
                 if (! isset($demandes['console'][$l->email_hash]) || isset($demandes['site'][$l->email_hash])) {
                     $bilan['exclues_origine_douteuse']++;
@@ -132,25 +194,17 @@ class CrmOutboundRattraper extends Command
                 }
             }
 
-            $statuts = DB::table('crm_outbound_events')
-                ->where('event_type', 'consent_optout')
-                ->where('email_hash', $l->email_hash)
-                ->where('scope', $l->scope)
-                ->get(['status', 'last_error']);
-
-            if ($statuts->contains(fn ($e): bool => in_array($e->status, ['pending', 'failed', 'sent'], true))) {
+            $etat = OppositionSortante::etatSignalement((string) $l->email_hash, (string) $l->scope);
+            if ($etat === 'fini') {
                 $bilan['ignores_deja_en_file']++;
 
                 continue;
             }
-            if ($statuts->isNotEmpty()) {
-                // Seules lignes : `gave_up`. Un refus 422 du site est définitif : jamais repris.
-                $refus422 = $statuts->contains(fn ($e): bool => str_starts_with((string) $e->last_error, 'HTTP 422'));
-                if ($refus422 || ! $inclureAbandonnes) {
-                    $bilan['ignores_abandonnes']++;
+            // Un refus 422 du site est définitif : jamais repris.
+            if ($etat === 'refuse' || ($etat === 'abandonne' && ! $inclureAbandonnes)) {
+                $bilan['ignores_abandonnes']++;
 
-                    continue;
-                }
+                continue;
             }
 
             if ($appliquer && $bilan['rattrapes'] >= $limite) {
@@ -161,7 +215,10 @@ class CrmOutboundRattraper extends Command
                 continue;
             }
             try {
-                if ($sortante->signaler((string) $l->email_hash, (string) $l->scope, 'rattrapage', 'rattrapage') !== null) {
+                $emis = isset($l->generale)
+                    ? $sortante->etendreAuReseau((string) $l->email_hash, (string) $l->source, 'rattrapage', 'rattrapage', $inclureAbandonnes)
+                    : $sortante->signaler((string) $l->email_hash, (string) $l->scope, 'rattrapage', 'rattrapage', $inclureAbandonnes);
+                if ($emis !== null) {
                     $bilan['rattrapes']++;
                 }
             } catch (Throwable $e) {

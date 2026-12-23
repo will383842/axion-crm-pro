@@ -1,11 +1,12 @@
 openapi: 3.1.0
 info:
   title: CRM — canal espace apporteur
-  version: 0.1.0
+  version: 1.0.0
   description: |
     Canal machine à machine signé, ÉTEINT par défaut (`CRM_ESPACE_APPORTEUR_MODE=off`). Fiche V4-02.
     Signature : `hex(HMAC-SHA256(secret, "<ts>.<MÉTHODE> <chemin>.<nonce>.<corps brut>"))`.
     Aucun paramètre d'URL ; corps de 64 Kio au plus.
+    Schémas et exemples : `docs/contrats/espace-apporteur-v1.json` (V4-04), vérifiés par un test.
 servers:
   - url: /api/internal/espace-apporteur/v1
 paths:
@@ -32,3 +33,79 @@ paths:
         '409': { description: "Corps vide : nonce déjà reçu." }
         '429': { description: Trop de requêtes (600 par minute et par adresse, canal ouvert seulement). }
         '503': { description: "Corps vide : mémoire anti-rejeu ou compteur de débit indisponible." }
+  /entreprises/recherche:
+    post:
+      operationId: rechercherEntreprisesEspaceApporteur
+      summary: Recherche filtrée, triée par proximité ou par nom ; aucune donnée de personne
+      parameters:
+        - { name: X-Espace-Timestamp, in: header, required: true, schema: { type: integer } }
+        - { name: X-Espace-Kid, in: header, required: true, schema: { type: string } }
+        - { name: X-Espace-Nonce, in: header, required: true, schema: { type: string, format: uuid } }
+        - { name: X-Espace-Signature, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '../../../docs/contrats/espace-apporteur-v1.json#/$defs/recherche_demande' }
+      responses:
+        '200':
+          description: Lecture faite.
+          content:
+            application/json:
+              schema: { $ref: '../../../docs/contrats/espace-apporteur-v1.json#/$defs/recherche_reponse' }
+        '400':
+          description: "`requete_invalide` ou `filtre_requis`."
+          content:
+            application/json:
+              schema: { $ref: '../../../docs/contrats/espace-apporteur-v1.json#/$defs/erreur' }
+        '404': { description: "Corps vide : canal éteint ou signature refusée." }
+        '409': { description: "Corps vide : nonce déjà reçu." }
+        '429':
+          description: "`debit_depasse` : 5 requêtes par seconde pour tout le canal, rafale de 20, et un plafond par jour UTC."
+          headers: { Retry-After: { schema: { type: integer }, description: Secondes à attendre. } }
+          content:
+            application/json:
+              schema: { $ref: '../../../docs/contrats/espace-apporteur-v1.json#/$defs/erreur' }
+        '503':
+          description: "`indisponible` : base occupée ou opposition invérifiable."
+          content:
+            application/json:
+              schema: { $ref: '../../../docs/contrats/espace-apporteur-v1.json#/$defs/erreur' }
+  /entreprises/fiche:
+    post:
+      operationId: lireEntrepriseEspaceApporteur
+      summary: Une entreprise par son SIRET (dans le corps, jamais dans l'URL)
+      parameters:
+        - { name: X-Espace-Timestamp, in: header, required: true, schema: { type: integer } }
+        - { name: X-Espace-Kid, in: header, required: true, schema: { type: string } }
+        - { name: X-Espace-Nonce, in: header, required: true, schema: { type: string, format: uuid } }
+        - { name: X-Espace-Signature, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '../../../docs/contrats/espace-apporteur-v1.json#/$defs/fiche_demande' }
+      responses:
+        '200':
+          description: Lecture faite.
+          content:
+            application/json:
+              schema: { $ref: '../../../docs/contrats/espace-apporteur-v1.json#/$defs/fiche_reponse' }
+        '400':
+          description: "`requete_invalide` ou `filtre_requis`."
+          content:
+            application/json:
+              schema: { $ref: '../../../docs/contrats/espace-apporteur-v1.json#/$defs/erreur' }
+        '404': { description: "Corps vide : introuvable ou écartée (même réponse pour toutes les causes), canal éteint ou signature refusée." }
+        '409': { description: "Corps vide : nonce déjà reçu." }
+        '429':
+          description: "`debit_depasse` : 5 requêtes par seconde pour tout le canal, rafale de 20, et un plafond par jour UTC."
+          headers: { Retry-After: { schema: { type: integer }, description: Secondes à attendre. } }
+          content:
+            application/json:
+              schema: { $ref: '../../../docs/contrats/espace-apporteur-v1.json#/$defs/erreur' }
+        '503':
+          description: "`indisponible` : base occupée ou opposition invérifiable."
+          content:
+            application/json:
+              schema: { $ref: '../../../docs/contrats/espace-apporteur-v1.json#/$defs/erreur' }

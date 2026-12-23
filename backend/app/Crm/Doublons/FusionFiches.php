@@ -5,6 +5,7 @@ namespace App\Crm\Doublons;
 use App\Crm\Campagnes\AdressePresseFiable;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\FichesProtegees;
+use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Presse\ClassementMedia;
 use App\Crm\Presse\DoublonsPresse;
 use App\Crm\Presse\SiteMedia;
@@ -890,6 +891,10 @@ final class FusionFiches
                     $ancienne = $avant instanceof stdClass ? $avant->{$c} : null;
                     $champs[$c] = ['avant' => $ancienne === null ? null : ''];
                 }
+            }
+            // V4-15 : le refus d'être appelé suit la personne. L'annulation ne le retire pas : une opposition ne se lève jamais.
+            if (EcartTelephone::marquee($ws, $j['absorbee_contact'])) {
+                EcartTelephone::marquerFiche($ws, $j['garde_contact']);
             }
             $journal[] = ['absorbee_contact' => $j['absorbee_contact'], 'garde_contact' => $j['garde_contact'], 'champs' => $champs];
         }

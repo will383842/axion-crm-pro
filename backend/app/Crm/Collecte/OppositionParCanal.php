@@ -5,6 +5,7 @@ namespace App\Crm\Collecte;
 use App\Crm\Campagnes\Segments;
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Telephone\NormaliseurTelephone;
+use App\Crm\Telephone\NumerosDuChamp;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Support\EligibiliteCampagne;
 use App\Support\ListeSuppression;
@@ -54,13 +55,36 @@ final class OppositionParCanal
      */
     public function inscrireTelephone(string $workspaceId, string $numero, string $motif, string $auteur): void
     {
-        $n = self::normaliserTelephone($numero);
-        DB::table('envoi_oppositions_registre')->insertOrIgnore([
+        foreach (self::numerosAInscrire($numero) as $n) {
+            $this->inscrireForme($workspaceId, $n, $motif, $auteur);
+        }
+    }
+
+    /**
+     * Comme {@see self::inscrireTelephone()}, pour un champ DÉJÀ gardé sur une fiche : illisible, il ne lève pas. Il est inscrit sous la
+     * forme que lui donnait la lecture d'avant, s'il en avait une (« +33 1 99 00 00 7 »).
+     *
+     * @return bool vrai si une ligne est née
+     */
+    public function inscrireChamp(string $workspaceId, string $champ, string $motif, string $auteur): bool
+    {
+        $lus = NumerosDuChamp::lire($champ);
+        $nees = 0;
+        foreach ($lus === [] ? NormaliseurTelephone::formesInternationales($champ) : $lus as $n) {
+            $nees += $this->inscrireForme($workspaceId, $n, $motif, $auteur);
+        }
+
+        return $nees > 0;
+    }
+
+    private function inscrireForme(string $workspaceId, string $e164, string $motif, string $auteur): int
+    {
+        return DB::table('envoi_oppositions_registre')->insertOrIgnore([
             'workspace_id' => $workspaceId,
             'portee' => 'telephone',
-            'empreinte' => self::empreinteTelephone($n),
+            'empreinte' => self::empreinteTelephone($e164),
             'valeur' => null,
-            'valeur_chiffree' => Crypt::encryptString($n),
+            'valeur_chiffree' => Crypt::encryptString($e164),
             'motif' => trim($motif),
             'source' => 'manuel',
             'auteur' => $auteur,
@@ -68,11 +92,38 @@ final class OppositionParCanal
     }
 
     /**
+     * Les numéros d'une saisie, à opposer tous : « 01 99 00 00 71 / 72 » en porte deux. Aucun lisible : exception au message français.
+     *
+     * @return non-empty-list<string> E.164
+     */
+    public static function numerosAInscrire(string $numero): array
+    {
+        $lus = NumerosDuChamp::lire($numero);
+
+        return $lus === [] ? [self::normaliserTelephone($numero)] : $lus;
+    }
+
+    /**
+     * Les numéros de `opt_out` qu'une comparaison de chiffres ne retrouve pas (« 01 99 00 00 70 / 71 », poste, texte), extraits un à un.
+     * Toutes portées : un refus vaut partout.
+     *
+     * @return list<string> E.164
+     */
+    public static function numerosIrreguliers(): array
+    {
+        $champs = DB::table('opt_out')->whereNotNull('phone')->whereRaw(NormaliseurTelephone::irregulierSql('phone'))->distinct()->pluck('phone')->all();
+
+        return array_values(array_unique(array_merge([], ...array_map(static fn (mixed $c): array => NumerosDuChamp::lire((string) $c), $champs))));
+    }
+
+    /**
      * Canaux opposés pour ces coordonnées (et, si connue, la fiche).
      *
+     * @param  bool  $illisibleFerme  faux : ne rendre que les VRAIES oppositions, pour les poser sur la fiche (irréversible) quand le numéro
+     *                                illisible va justement être corrigé ; les numéros qu'il contient restent jugés
      * @return list<string> sous-ensemble trié de {@see self::CANAUX}
      */
-    public function canauxOpposes(string $workspaceId, ?string $email, ?string $telephone, ?string $commercialId = null): array
+    public function canauxOpposes(string $workspaceId, ?string $email, ?string $telephone, ?string $commercialId = null, bool $illisibleFerme = true): array
     {
         $poses = [];
         if ($email !== null && trim($email) !== '') {
@@ -88,9 +139,10 @@ final class OppositionParCanal
         $personne = $commercialId === null ? ['canaux' => [], 'numeros' => [], 'emails' => [], 'actuels' => [], 'fiches' => []] : self::personne($workspaceId, $commercialId);
         if ($telephone !== null && trim($telephone) !== '') {
             array_unshift($personne['numeros'], $telephone);
+            array_unshift($personne['actuels'], $telephone);
         }
 
-        return self::fermes($workspaceId, $personne, NumeroOppose::lesquels($workspaceId, $personne['numeros']), $poses);
+        return self::fermes($workspaceId, $personne, NumeroOppose::lesquels($workspaceId, $personne['numeros']), $poses, $illisibleFerme);
     }
 
     /**
@@ -108,16 +160,17 @@ final class OppositionParCanal
     }
 
     /**
-     * @param  array{canaux: list<string>, numeros: list<string>, emails: list<string>}  $personne
+     * @param  array{canaux: list<string>, numeros: list<string>, emails: list<string>, actuels: list<string>}  $personne
      * @param  list<string>  $refuses  numéros opposés
      * @param  list<string>  $poses  canaux déjà connus fermés
      * @return list<string>
      */
-    private static function fermes(string $workspaceId, array $personne, array $refuses, array $poses = []): array
+    private static function fermes(string $workspaceId, array $personne, array $refuses, array $poses = [], bool $illisibleFerme = true): array
     {
         $poses = [...$poses, ...self::canauxHorsNumeros($workspaceId, $personne)];
-        // Illisible : on ne sait pas qui c'est, on ne l'appelle ni ne lui écrit par SMS. Fermer, jamais ouvrir.
-        $illisibles = array_filter($personne['numeros'], static fn (string $n): bool => NormaliseurTelephone::internationale($n) === null);
+        // Illisible : on ne sait pas qui c'est, on ne l'appelle ni ne lui écrit par SMS. Fermer, jamais ouvrir. Un ANCIEN numéro illisible ne
+        // ferme rien à lui seul : ce qu'il contient est jugé par NumeroOppose.
+        $illisibles = ! $illisibleFerme ? [] : array_filter($personne['actuels'], static fn (string $n): bool => NormaliseurTelephone::internationale($n) === null);
         if ($illisibles !== [] || array_intersect($personne['numeros'], $refuses) !== []) {
             array_push($poses, 'appel', 'sms');
         }
@@ -211,6 +264,19 @@ final class OppositionParCanal
         }
 
         return $personnes;
+    }
+
+    /**
+     * L'une de ces formes est-elle au registre durable des fiches (opposées ou effacées) ?
+     *
+     * @param  list<string>  $formes  E.164
+     */
+    public static function auRegistreDesFiches(string $workspaceId, array $formes): bool
+    {
+        return $formes !== [] && (bool) DB::selectOne(
+            'SELECT bool_or(commerciaux_collectes_opposee(?::uuid, t, NULL, NULL)) AS o FROM unnest(?::text[]) AS t',
+            [$workspaceId, '{' . implode(',', $formes) . '}'],
+        )->o;
     }
 
     /**

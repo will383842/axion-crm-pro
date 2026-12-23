@@ -3,11 +3,11 @@
 namespace App\Crm\Collecte;
 
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
+use App\Crm\Telephone\NormaliseurTelephone;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
-use InvalidArgumentException;
 use RuntimeException;
 use stdClass;
 
@@ -47,7 +47,7 @@ final class EcritureProspect
     /**
      * Personne opposée aux appels ou aux SMS : ses anciens numéros entrent au registre de l'espace (ajout seul), pour que la collecte n'en rouvre
      * aucun, même après un effacement. Ses numéros actuels restent sur leurs fiches, où la collecte les retrouve : chaque canal y garde son état.
-     * Rien ici ne refuse une opposition : un numéro illisible est déjà lu comme fermé ; sans clé d'empreinte, l'anomalie est journalisée (sans le
+     * Rien ici ne refuse une opposition : d'un numéro illisible, tout ce qui se lit est inscrit ; sans clé d'empreinte, l'anomalie est journalisée (sans le
      * numéro) et {@see NumeroOppose} retrouve ces numéros dans l'historique.
      *
      * @param  list<string|null>  $enPlus
@@ -58,13 +58,12 @@ final class EcritureProspect
         if (array_intersect(['appel', 'sms'], $personne['canaux']) === []) {
             return;
         }
-        $actuels = DB::table('commerciaux_collectes')->where('workspace_id', $espace)->whereIn('telephone', $personne['numeros'])->pluck('telephone')->all();
+        $actuels = DB::table('commerciaux_collectes')->where('workspace_id', $espace)->whereIn('telephone', $personne['numeros'])->pluck('telephone')
+            ->filter(static fn (mixed $n): bool => NormaliseurTelephone::internationale((string) $n) !== null)->all(); // illisible : la collecte ne le retrouverait pas
         $registre = new OppositionParCanal;
         foreach (array_unique(array_filter([...array_diff($personne['numeros'], $actuels), ...$enPlus])) as $numero) {
             try {
-                $registre->inscrireTelephone($espace, $numero, 'opposition de la fiche prospect', 'fiche');
-            } catch (InvalidArgumentException) {
-                // ancien numéro illisible : la lecture le ferme déjà (appel et sms)
+                $registre->inscrireChamp($espace, $numero, 'opposition de la fiche prospect', 'fiche');
             } catch (RuntimeException $e) {
                 if ($e instanceof QueryException) {
                     throw $e;
@@ -110,14 +109,17 @@ final class EcritureProspect
         return array_combine($prospects, array_map(static fn (string $id): array => self::canauxFermes($espace, $id, null), $prospects));
     }
 
-    /** Pose sur `$cible` les canaux fermés EFFECTIFS de `$source` (registres lus avec son numéro). Ajout seul : ferme, jamais n'ouvre. */
+    /**
+     * Pose sur `$cible` les canaux fermés EFFECTIFS de `$source` (registres lus avec son numéro). Ajout seul : ferme, jamais n'ouvre.
+     * Un numéro seulement illisible n'est pas une opposition : le poser fermerait pour toujours le numéro corrigé.
+     */
     private static function poserFermetures(string $espace, string $source, ?string $telephone, string $cible): void
     {
         if ($telephone !== null || OppositionParCanal::personne($espace, $source)['numeros'] !== []) {
             self::exigerControle();
         }
         $registre = new OppositionParCanal;
-        foreach ($registre->canauxOpposes($espace, null, $telephone, $source) as $canal) {
+        foreach ($registre->canauxOpposes($espace, null, $telephone, $source, illisibleFerme: false) as $canal) {
             $registre->enregistrer($espace, $cible, $canal, 'opposition_du_numero');
         }
     }

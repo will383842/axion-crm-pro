@@ -121,11 +121,15 @@ class AuditHashChainLogger
     /**
      * Corps haché dans la ligne générique. Import des listes de refus : `contenu` (fichier d'adresses) et `jeton`
      * sont EXCLUS, sinon un refus 401/403 d'un fichier d'une seule adresse serait testable par dictionnaire.
+     * Canal « espace apporteur » : corps ENTIER exclu, accepté ou refusé, pour la même raison (SIRET, critères).
      *
      * @return array<array-key,mixed>
      */
     private static function corpsAuditable(Request $request): array
     {
+        if (EspaceApporteurEteint::vise($request->decodedPath())) {
+            return [];
+        }
         $corps = $request->all();
         if ($request->is('api/v1/envoi/opposition/import')) {
             unset($corps['contenu'], $corps['jeton']);
@@ -187,6 +191,11 @@ class AuditHashChainLogger
 
         if (! $route instanceof Route) {
             return $chemin;
+        }
+
+        // Canal « espace apporteur », adresse inexacte : elle peut porter un SIRET ou un critère.
+        if ($route->getName() === 'internal.espace-apporteur.absente') {
+            return EspaceApporteurEteint::PREFIXE . '/{reste}';
         }
 
         foreach ($route->parameters() as $nom => $valeur) {

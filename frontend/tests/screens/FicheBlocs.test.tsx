@@ -120,6 +120,16 @@ describe('Fiche : mise à l’écart d’un canal', () => {
     await screen.findByRole('button', { name: TELEPHONE });
     expect(screen.queryByRole('button', { name: /e-mail à l’écart/ })).toBeNull();
   });
+
+  it('numéro illisible : « inconnu », le geste reste offert ; un refus déjà enregistré est dit', async () => {
+    await monter({
+      fiche: { canaux: CANAUX.map((c) => (c.ecartable === 'telephone' ? { ...c, valeur: '3949', etat: 'inconnu' } : c)) },
+      handlers: [http.post(apiUrl(`/crm/persons/${CLE}/canaux/:cible/ecarter`), () => HttpResponse.json({ message: 'Déjà mis à l’écart.', raison: 'deja_oppose' }, { status: 409 }))],
+    });
+    await userEvent.click(await screen.findByRole('button', { name: TELEPHONE }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Confirmer la mise à l’écart' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Déjà mis à l’écart.');
+  });
 });
 
 describe('Fiche : note', () => {

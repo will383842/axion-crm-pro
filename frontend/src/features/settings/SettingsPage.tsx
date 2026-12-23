@@ -80,6 +80,7 @@ import { api, qualifierErreur } from '@/lib/api';
 import { appliquerDensite, lireDensite, type Densite } from '@/lib/densite';
 import { toast } from 'sonner';
 import { ChangerMotDePasse } from './ChangerMotDePasse';
+import { FileContactReglages } from './FileContactReglages';
 
 interface Workspace {
   id: string;
@@ -336,6 +337,8 @@ export function SettingsPage() {
           </p>
         </Card>
       ) : null}
+
+      {tab === 'workspace' && <FileContactReglages />}
 
       {tab === 'compte' && <ChangerMotDePasse />}
 

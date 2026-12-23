@@ -3,7 +3,9 @@
 namespace App\Crm\Fiche;
 
 use App\Crm\Collecte\OppositionParCanal;
+use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\StatutOpposition;
+use App\Crm\Telephone\NormaliseurTelephone;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Support\ListeSuppression;
 use App\Support\MasquageCoordonnees;
@@ -20,6 +22,8 @@ use Throwable;
  * rien n'est supprimé, aucune levée n'existe. Valeurs masquées À LA SOURCE sans `contacts.view_pii`.
  * Corbeille (`deleted_at`) : une coordonnée supprimée n'est jamais AFFICHÉE, mais elle compte toujours pour l'état d'opposition
  * et pour la mise à l'écart (une opposition survit à la corbeille).
+ * Téléphone : le geste marque aussi les fiches de la personne ({@see EcartTelephone}), pour que le refus survive à la correction du
+ * numéro. Un numéro illisible sans opposition réelle est `inconnu`, jamais `oppose` : le geste reste offert.
  */
 final class CanauxContact
 {
@@ -35,11 +39,14 @@ final class CanauxContact
     public function lire(string $ws, string $personKey): array
     {
         return WorkspaceContext::run($ws, function () use ($ws, $personKey): array {
-            ['emails' => $emails, 'tels' => $tels, 'email' => $email, 'tel' => $tel, 'generique' => $generique, 'efface' => $efface] = $this->coordonnees($ws, $personKey);
+            ['emails' => $emails, 'tels' => $tels, 'email' => $email, 'tel' => $tel, 'generique' => $generique, 'efface' => $efface, 'ecarte' => $ecarte] = $this->coordonnees($ws, $personKey);
             try {
-                $etats = DB::transaction(fn (): array => $this->etats($ws, $personKey, $emails, $tels, $efface));
+                $etats = DB::transaction(fn (): array => $this->etats($ws, $personKey, $emails, $tels, $efface, $ecarte));
             } catch (Throwable) {
                 $etats = array_fill_keys(self::CANAUX, ['inconnu', []]); // échec fermé
+                if ($ecarte) { // la marque, elle, a été lue
+                    $etats['appel'] = $etats['sms'] = ['oppose', ['registre']];
+                }
             }
             $masquer = MasquageCoordonnees::requis();
             $valeurs = ['email' => $email, 'appel' => $tel, 'sms' => $tel, 'lettre' => $email, 'reseau' => $email];
@@ -62,9 +69,10 @@ final class CanauxContact
     }
 
     /**
-     * Inscrit au registre (jamais de levée). Rend false si tout était déjà opposé (→ 409).
+     * Inscrit au registre (jamais de levée). Rend false si tout était déjà opposé (→ 409). Chaque coordonnée est inscrite même si une
+     * autre est illisible. Téléphone : jamais refusé dès que la personne a une fiche, la marque est posée même si aucun numéro ne se lit.
      *
-     * @throws InvalidArgumentException cible inconnue (→ 422) ou aucune coordonnée
+     * @throws InvalidArgumentException cible inconnue (→ 422), aucune coordonnée, ou aucune adresse valable
      */
     public function ecarter(string $ws, string $personKey, string $cible, string $auteur): bool
     {
@@ -73,43 +81,63 @@ final class CanauxContact
         }
 
         return WorkspaceContext::run($ws, function () use ($ws, $personKey, $cible, $auteur): bool {
-            ['emails' => $emails, 'tels' => $tels] = $this->coordonnees($ws, $personKey); // corbeille comprise
-            $valeurs = $cible === 'email' ? $emails : $tels;
+            if ($cible === 'telephone') {
+                return DB::transaction(fn (): bool => $this->ecarterTelephone($ws, $personKey, $auteur));
+            }
+            $valeurs = $this->coordonnees($ws, $personKey)['emails']; // corbeille comprise
             if ($valeurs === []) {
                 throw new InvalidArgumentException('Aucune coordonnée à mettre à l’écart.');
             }
             $cree = false;
+            $refus = null;
             foreach ($valeurs as $v) {
-                if ($cible === 'email') {
+                try {
                     $cree = $this->registre->inscrire($ws, 'adresse', $v, self::MOTIF, $auteur)['creee'] || $cree;
-                } else {
-                    $avant = DB::table('envoi_oppositions_registre')->where('workspace_id', $ws)->where('portee', 'telephone')
-                        ->where('empreinte', OppositionParCanal::empreinteTelephone(OppositionParCanal::normaliserTelephone($v)))->exists();
-                    $this->parCanal->inscrireTelephone($ws, $v, self::MOTIF, $auteur);
-                    $cree = ! $avant || $cree;
+                    $refus = false;
+                } catch (InvalidArgumentException $e) { // une adresse invalide ne fait jamais perdre les autres
+                    $refus = $refus === false ? false : $e;
                 }
+            }
+            if ($refus instanceof InvalidArgumentException) { // aucune adresse valable : rien n'est inscrit, on le dit
+                throw $refus;
             }
 
             return $cree;
         });
     }
 
+    /** La marque d'abord : elle verrouille les fiches, une correction en cours est donc finie quand les numéros sont lus. */
+    private function ecarterTelephone(string $ws, string $personKey, string $auteur): bool
+    {
+        $cree = EcartTelephone::marquerPersonne($ws, $personKey) > 0;
+        ['tels' => $tels, 'ecarte' => $ecarte] = $this->coordonnees($ws, $personKey);
+        if (! $ecarte) {
+            throw new InvalidArgumentException('Aucune coordonnée à mettre à l’écart.'); // aucune fiche
+        }
+        foreach ($tels as $t) {
+            $cree = $this->parCanal->inscrireChamp($ws, $t, self::MOTIF, $auteur) || $cree;
+        }
+
+        return $cree;
+    }
+
     /**
      * `emails` et `tels` : TOUTES les coordonnées, corbeille comprise (opposition, mise à l'écart). `email`, `tel` et `generique` :
      * les seules affichables, d'un contact et d'une entreprise hors corbeille.
      *
-     * @return array{emails: list<string>, tels: list<string>, email: ?string, tel: ?string, generique: ?string, efface: bool}
+     * @return array{emails: list<string>, tels: list<string>, email: ?string, tel: ?string, generique: ?string, efface: bool, ecarte: bool}
      */
     private function coordonnees(string $ws, string $personKey): array
     {
         $lignes = DB::table('contacts')->where('workspace_id', $ws)->where('person_key', $personKey)->orderBy('id')
-            ->get(['email', 'phone', 'company_id', 'deleted_at', DB::raw("metadata ->> 'motif' AS motif")]);
+            ->get(['email', 'phone', 'company_id', 'deleted_at', DB::raw("metadata ->> 'motif' AS motif, metadata ->> 'telephone_ecarte_le' AS ecarte_le")]);
         $emails = $tels = $entreprises = [];
         $email = $tel = null;
-        $efface = false;
+        $efface = $ecarte = false;
         foreach ($lignes as $l) {
             $vivant = $l->deleted_at === null;
             $efface = $efface || $l->motif === LectureTexte::MOTIF_EFFACEMENT;
+            $ecarte = $ecarte || $l->ecarte_le !== null;
             if (is_string($l->email) && trim($l->email) !== '') {
                 $emails[] = $e = mb_strtolower(trim($l->email));
                 $email ??= $vivant ? $e : null;
@@ -127,7 +155,7 @@ final class CanauxContact
 
         return [
             'emails' => array_values(array_unique($emails)), 'tels' => array_values(array_unique($tels)),
-            'email' => $email, 'tel' => $tel, 'generique' => is_string($generique) ? $generique : null, 'efface' => $efface,
+            'email' => $email, 'tel' => $tel, 'generique' => is_string($generique) ? $generique : null, 'efface' => $efface, 'ecarte' => $ecarte,
         ];
     }
 
@@ -136,7 +164,7 @@ final class CanauxContact
      * @param  list<string>  $tels
      * @return array<string, array{0: string, 1: list<string>}>
      */
-    private function etats(string $ws, string $personKey, array $emails, array $tels, bool $efface): array
+    private function etats(string $ws, string $personKey, array $emails, array $tels, bool $efface, bool $ecarte): array
     {
         $etat = array_fill_keys(self::CANAUX, ['ouvert', []]);
         $pose = static function (string $canal, string $motif) use (&$etat): void {
@@ -161,8 +189,16 @@ final class CanauxContact
             $pose('lettre', 'stop');
         }
         foreach ($tels as $t) {
-            foreach ($this->parCanal->canauxOpposes($ws, null, $t) as $c) {
+            foreach ($this->parCanal->canauxOpposes($ws, null, $t, illisibleFerme: false) as $c) {
                 $pose($c, 'registre');
+            }
+        }
+        $illisible = array_filter($tels, static fn (string $t): bool => NormaliseurTelephone::internationale($t) === null) !== [];
+        foreach (['appel', 'sms'] as $c) {
+            if ($ecarte) {
+                $pose($c, 'registre');
+            } elseif ($illisible && $etat[$c][0] === 'ouvert') {
+                $etat[$c] = ['inconnu', []];
             }
         }
         // Un effacement ou un art. 21 n'écrit que les univers (`business`, `vivier`), jamais les portées `lettre` et `reseau`

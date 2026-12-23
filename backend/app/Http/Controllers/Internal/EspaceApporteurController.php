@@ -5,7 +5,7 @@ namespace App\Http\Controllers\Internal;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Response;
 
-/** V4-02 — canal « espace apporteur » : la seule sonde de santé (l'annuaire est V4-03). */
+/** V4-02 — canal « espace apporteur » : la sonde de santé et l'attrape-tout (l'annuaire : `EspaceAnnuaireController`). */
 final class EspaceApporteurController
 {
     public function ping(): JsonResponse

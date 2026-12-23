@@ -157,7 +157,7 @@ final class SiteGdprService
                     'personnes' => $personnes,
                     'abonnements' => $abonnements,
                     'activities' => $this->activities($businessId, $personKey),
-                    'fiches_organisation' => EffacementCoordonneesFiches::fichesPortant($email, $personnels, $businessId),
+                    'fiches_organisation' => EffacementCoordonneesFiches::fichesPortant($email, $personnels, $businessId, $personKey),
                 ];
             });
         }

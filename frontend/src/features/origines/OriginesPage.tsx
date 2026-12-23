@@ -204,7 +204,7 @@ function ParReseau({ params }: { params: Record<string, string> }) {
     <Etat q={q}>
       <Card padding="none">
         <p className="px-4 pt-3 text-xs text-slate-500 dark:text-slate-400">Demandes par réseau. Les arrivées par le site, un import ou une collecte n’ont pas de réseau : elles sont comptées à part.</p>
-        <TableScroll aria-label="Origines par mot" template="1fr 8rem 8rem 8rem">
+        <TableScroll aria-label="Origines par réseau" template="1fr 8rem 8rem 8rem">
           <table className="w-full text-sm">
             <thead><tr className="text-left text-xs uppercase text-slate-500"><th className="px-4 py-2">Réseau</th><th>Demandes</th><th>Contacts</th><th>Part des {nombre(total)}</th></tr></thead>
             <tbody>

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { api, messageApiLisible } from '@/lib/api';
 import { SegmentContactsCarte } from './SegmentContactsCarte';
+import { ApporteursSegmentCarte } from './apporteurs/ApporteursSegmentCarte';
 import {
   JOIGNABILITES,
   NATURES,
@@ -32,8 +33,9 @@ import {
   Input,
   PageHeader,
   QueryErrorState,
-  Spinner,
   StatusPill,
+  EmptyState,
+  Spinner,
 } from '@/components/ui';
 import type {
   AudienceCondition,
@@ -76,6 +78,7 @@ import {
   LIFECYCLE_LABELS,
   RELATION_TYPE_LABELS,
 } from '@/features/crm-console/types';
+import { useMesPermissions } from '@/lib/permissions';
 
 // ---------------------------------------------------------------------------
 // Presets
@@ -147,7 +150,20 @@ interface PreviewResponse {
 // ---------------------------------------------------------------------------
 // Page
 // ---------------------------------------------------------------------------
+/** R6 — en lecture seule, le serveur refuse l'aperçu ET la création : un seul message, aucun appel. */
 export function AudienceBuilderPage() {
+  const { enAttente, refuse } = useMesPermissions();
+  if (!refuse('modifier')) return <CreationAudience droitsAttendus={enAttente} />;
+  return (
+    <div>
+      <PageHeader title="Nouvelle audience" breadcrumbs={[{ label: 'Segments', to: '/audiences' }, { label: 'Nouvelle' }]} />
+      <EmptyState title="Création réservée" description="Votre compte est en lecture seule : vous pouvez consulter les segments, pas en créer." />
+    </div>
+  );
+}
+
+/** `droitsAttendus` : aucun aperçu demandé tant qu'on ne sait pas si le compte y a droit. */
+function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
   const navigate = useNavigate();
   const { register, handleSubmit, watch, formState: { errors } } = useForm<BuilderForm>({
     defaultValues: { name: '', description: '' },
@@ -280,6 +296,7 @@ export function AudienceBuilderPage() {
       setApercuDestErreur(null);
       return;
     }
+    if (droitsAttendus) return;
     const timer = setTimeout(() => {
       api
         .post<{ data: ApercuDestinataires }>('/audiences/apercu-destinataires', { criteria, ...reglageVersApi(reglage) })
@@ -293,7 +310,7 @@ export function AudienceBuilderPage() {
         });
     }, 500);
     return () => { clearTimeout(timer); };
-  }, [criteria, aDesCriteres, reglage]);
+  }, [criteria, aDesCriteres, reglage, droitsAttendus]);
 
   // Preview live (debounced 500ms)
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
@@ -320,9 +337,10 @@ export function AudienceBuilderPage() {
       setPreviewError(null);
       return;
     }
+    if (droitsAttendus) return;
     const timer = setTimeout(() => { void fetchPreview(criteria); }, 500);
     return () => { clearTimeout(timer); };
-  }, [criteria, aDesCriteres, fetchPreview]);
+  }, [criteria, aDesCriteres, fetchPreview, droitsAttendus]);
 
   // Create mutation
   const createMutation = useMutation({
@@ -409,7 +427,7 @@ export function AudienceBuilderPage() {
             </Field>
             <Field label="Description (optionnel)">
               <textarea
-                className="min-h-[70px] w-full rounded-lg bg-white px-3 py-2 text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
+                className="min-h-[70px] w-full rounded-lg bg-white px-3 py-2 text-sm text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
                 placeholder="Pour quelle campagne ? Quel objectif ?"
                 maxLength={500}
                 aria-describedby="compteur-description-audience"
@@ -683,7 +701,7 @@ export function AudienceBuilderPage() {
                 onChange={(e) => setQualityMin(Number(e.target.value))}
                 className="w-full accent-sky-600"
               />
-              <div className="flex justify-between text-xs text-slate-400">
+              <div className="flex justify-between text-xs text-slate-500">
                 <span>0</span><span>25</span><span>50</span><span>75</span><span>100</span>
               </div>
             </Field>
@@ -694,7 +712,7 @@ export function AudienceBuilderPage() {
                 onChange={(e) => setHasEmail(e.target.checked)}
                 className="h-4 w-4 rounded accent-sky-600"
               />
-              <Mail className="h-4 w-4 text-slate-400" />
+              <Mail className="h-4 w-4 text-slate-500" />
               A au moins un contact avec email
             </label>
           </Card>
@@ -804,9 +822,9 @@ export function AudienceBuilderPage() {
                 <ul className="space-y-1">
                   {conditionsRecap.map(({ bloc, c }, i) => (
                     <li key={i} className="rounded-md bg-slate-50 px-2 py-1 text-xs font-mono text-slate-600 dark:bg-slate-800/60 dark:text-slate-400">
-                      <span className="text-slate-400">{bloc}</span>{' '}
+                      <span className="text-slate-500">{bloc}</span>{' '}
                       <span className="text-slate-900 dark:text-white">{c.field}</span>{' '}
-                      <span className="text-slate-400">{c.op}</span>{' '}
+                      <span className="text-slate-500">{c.op}</span>{' '}
                       <span className="text-sky-700 dark:text-sky-300">
                         {Array.isArray(c.value)
                           ? `[${c.value.length}]`
@@ -854,6 +872,8 @@ export function AudienceBuilderPage() {
 
       {/* V2-14 — segment de contacts (commerciaux collectés) avec choix du canal. */}
       <SegmentContactsCarte />
+      {/* V2-14b — segment d'apporteurs, critères du registre. */}
+      <ApporteursSegmentCarte />
     </div>
   );
 }
@@ -894,7 +914,7 @@ function ChipsMultiSelect({
   return (
     <div className="space-y-2">
       {selected.length === 0 && placeholder ? (
-        <div className="text-xs italic text-slate-400">{placeholder}</div>
+        <div className="text-xs italic text-slate-500">{placeholder}</div>
       ) : null}
       {filtre !== undefined ? (
         <Input
@@ -915,11 +935,11 @@ function ChipsMultiSelect({
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition',
                 active
-                  ? 'bg-sky-500 text-white ring-1 ring-sky-600 shadow-sm'
+                  ? 'bg-sky-700 text-white ring-1 ring-sky-700 shadow-sm'
                   : 'bg-slate-100 text-slate-700 ring-1 ring-slate-200 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-slate-700',
               )}
             >
-              {masquerCode || opt.code.startsWith('__') ? null : <span className="font-mono text-xs opacity-70">{opt.code}</span>}
+              {masquerCode || opt.code.startsWith('__') ? null : <span className="font-mono text-xs">{opt.code}</span>}
               <span>{opt.label}</span>
               {active ? <X className="h-3 w-3" /> : null}
             </button>
@@ -955,7 +975,7 @@ function PreviewStat({ label, value, tone }: { label: string; value: number; ton
 function SectionHeading({ icon, title }: { icon?: React.ReactNode; title: string }) {
   return (
     <div className="flex items-center gap-2">
-      {icon ? <span className="text-slate-400">{icon}</span> : null}
+      {icon ? <span className="text-slate-500">{icon}</span> : null}
       <h2 className="text-sm font-semibold tracking-tight text-slate-900 dark:text-white">{title}</h2>
     </div>
   );

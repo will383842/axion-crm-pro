@@ -15,7 +15,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Button, Card, EmptyState, Input, PageHeader, QueryErrorState } from '@/components/ui';
+import { Button, Card, EmptyState, Input, PageHeader, QueryErrorState, SiDroit } from '@/components/ui';
 import { api, messageApiLisible } from '@/lib/api';
 import { ChoixEntreprise, type EntrepriseChoisie } from './ChoixEntreprise';
 import { ConsoleGate, ConsoleListSkeleton } from './ConsoleGate';
@@ -231,6 +231,7 @@ function ArbitrageCard({
         <Field label="Ville" value={match.city} />
       </dl>
 
+      <SiDroit droit="modifier">
       <div className="mt-3 flex flex-wrap items-end gap-2">
         <ChoixEntreprise
           className="w-full sm:w-80"
@@ -265,6 +266,7 @@ function ArbitrageCard({
           Écarter
         </Button>
       </div>
+      </SiDroit>
     </Card>
   );
 }
@@ -272,7 +274,7 @@ function ArbitrageCard({
 function Field({ label, value }: { label: string; value: string | null | undefined }) {
   return (
     <div className="flex gap-2">
-      <dt className="text-slate-400">{label}</dt>
+      <dt className="text-slate-500">{label}</dt>
       <dd className="font-medium">{value !== undefined && value !== null && value !== '' ? value : '—'}</dd>
     </div>
   );

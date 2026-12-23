@@ -52,6 +52,7 @@ export function CorbeilleContacts({ open, onClose }: { open: boolean; onClose: (
                 </div>
               </div>
               <Button
+                droit="supprimer"
                 variant="secondary"
                 size="sm"
                 className="h-11 md:h-8"

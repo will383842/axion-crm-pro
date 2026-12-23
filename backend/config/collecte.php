@@ -6,6 +6,12 @@
  */
 return [
     'sites_reel_enabled' => (bool) env('COLLECTE_SITES_REEL_ENABLED', false),
+    // V2-16b : réparation d'une recette avec Claude. FERMÉE par défaut ; s'ajoute à l'interrupteur payant et au plafond « recettes ».
+    'recettes_claude_enabled' => (bool) env('COLLECTE_RECETTES_CLAUDE_ENABLED', false),
     // V2-15 : planification des passages réels. FERMÉE par défaut ; s'ajoute à `sites_reel_enabled`.
     'sites_planifiee' => (bool) env('COLLECTE_SITES_PLANIFIEE', false),
+    // V3-10 : re-passage hebdomadaire des sites déjà collectés. ÉTEINT par défaut ; s'ajoute à `sites_reel_enabled`.
+    'repassage_planifie' => (bool) env('COLLECTE_REPASSAGE_PLANIFIE', false),
+    // V3-10 : au-delà de cette part de fiches non revues (et plus de 2), la chute est anormale : personne n'est marqué.
+    'repassage_chute_max_pct' => (int) env('COLLECTE_REPASSAGE_CHUTE_MAX_PCT', 30),
 ];

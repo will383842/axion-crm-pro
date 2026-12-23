@@ -5,7 +5,7 @@
 import { PlugZap, RefreshCw } from 'lucide-react';
 import { Button, PageHeader, StatusPill, type StatusTone } from '@/components/ui';
 import { useConnexionCrm, useTesterConnexionCrm, type ConnexionCrm } from '@/features/envoi/conformite/composants/api';
-import { Bloc, CLASSE_BOUTON_MOBILE, Etat } from '@/features/envoi/conformite/composants/commun';
+import { Annonce, Bloc, CLASSE_BOUTON_MOBILE, Etat, messageDErreur } from '@/features/envoi/conformite/composants/commun';
 import { dateEtHeure } from '@/features/envoi/conformite/composants/format';
 import { OngletsReglages } from './OngletsReglages';
 
@@ -46,6 +46,7 @@ export function ConnexionCrmPage() {
         }
       />
       <OngletsReglages />
+      <Annonce message={tester.isError ? messageDErreur(tester.error, 'Le test n’a pas pu se faire. Réessayez dans un instant.') : null} ton="erreur" />
       <Etat requete={requete} contexte="la connexion au CRM">
         {(c) => (
           <div className="space-y-4">

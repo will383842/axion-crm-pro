@@ -49,6 +49,7 @@ final class SiteSyncIngestService
         private readonly PersonnesIngestService $personnes,
         private readonly DossierClientIngest $dossiers,
         private readonly LimiteOrigines $limiteOrigines,
+        private readonly EcartsReseauApporteur $ecartsReseau,
     ) {}
 
     public function ingest(SiteSyncEvent $event): IngestOutcome
@@ -151,6 +152,16 @@ final class SiteSyncIngestService
         // garde-fous (`DossierClientIngest`) — jamais `upsertBusiness`.
         if ($event->eventType === DossierClient::EVENT_TYPE) {
             return $this->dossiers->ingerer($event, $workspaceId, $activityRef);
+        }
+
+        // V2-32 : un apporteur opposé que le site réinscrit à la lettre. L'opposition gagne : écart noté, rien d'écrit.
+        if ($this->reinscritUnApporteurOppose($event)) {
+            $reseau = EcartsReseauApporteur::espace();
+            if ($reseau !== null) {
+                $this->ecartsReseau->noter($reseau, EcartsReseauApporteur::OPPOSITION_CONTRADICTOIRE, $event->subjectRef, 'newsletter_reseau');
+            }
+
+            return new IngestOutcome(status: IngestOutcome::OPTED_OUT);
         }
 
         // Lot L4-C — la lettre et le guide vers `personnes`, AVANT
@@ -754,12 +765,26 @@ final class SiteSyncIngestService
 
             // V2-26 : STOP de la lettre du réseau d'apporteurs. Même double exigence : portée déclarée ET
             // subject_ref `site:apporteur:<uuid>`. Le payload ne choisit pas sa destination.
-            if ($declared === 'reseau' && preg_match('/^site:apporteur:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iD', $event->subjectRef) === 1) {
+            if ($declared === 'reseau' && self::viseUnApporteur($event)) {
                 return 'reseau';
             }
         }
 
         return $universe === 'vivier' ? 'vivier' : 'business';
+    }
+
+    private static function viseUnApporteur(SiteSyncEvent $event): bool
+    {
+        return preg_match('/^site:apporteur:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iD', $event->subjectRef) === 1;
+    }
+
+    /** Un événement qui porte LUI-MÊME une opposition ne contredit rien : il suit son chemin, qui l'enregistre. */
+    private function reinscritUnApporteurOppose(SiteSyncEvent $event): bool
+    {
+        return $event->eventType === 'newsletter_optin'
+            && self::viseUnApporteur($event)
+            && $event->contenusAccords?->oppose() !== true
+            && ($this->hasOpposed($event, 'reseau') || $this->hasOpposed($event, 'business'));
     }
 
     private function hasOpposed(SiteSyncEvent $event, string $scope): bool
@@ -925,7 +950,7 @@ final class SiteSyncIngestService
 
     /**
      * Titre LISIBLE d'un rendez-vous dont le site a précisé le type ou le
-     * besoin (2026-10-04) : « Rendez-vous pris — Diagnostic IA · Besoin :
+     * besoin (2026-10-04) : « Rendez-vous pris — Premier échange · Besoin :
      * audit ». C'est le titre que la console affiche dans l'historique de la
      * fiche (personne, timeline 360°). Sans aucun des deux champs : null, et
      * le titre reste celui d'avant (« calendly booked »).

@@ -45,11 +45,13 @@ interface Props {
   personnesCochees: Set<number>;
   onBasculerOrg: (id: number) => void;
   onBasculerPersonne: (id: number) => void;
+  /** Faux si le compte ne peut rien faire d'une sélection : cases grisées. */
+  cochable?: boolean;
 }
 
-export function TableContacts({ lignes, orgsCochees, personnesCochees, onBasculerOrg, onBasculerPersonne }: Props) {
+export function TableContacts({ lignes, orgsCochees, personnesCochees, onBasculerOrg, onBasculerPersonne, cochable = true }: Props) {
   return (
-    <div className="overflow-x-auto">
+    <div role="group" aria-label="Tableau des contacts" tabIndex={0} className="overflow-x-auto">
       <table className="w-full text-left text-sm">
         <thead className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
           <tr>
@@ -71,6 +73,7 @@ export function TableContacts({ lignes, orgsCochees, personnesCochees, onBascule
                     <input
                       type="checkbox"
                       aria-label={`Cocher l’organisation ${nom}`}
+                      disabled={!cochable}
                       checked={orgsCochees.has(c.id)}
                       onChange={() => onBasculerOrg(c.id)}
                     />
@@ -84,7 +87,7 @@ export function TableContacts({ lignes, orgsCochees, personnesCochees, onBascule
                     const nomPersonne = `${p.first_name ?? ''} ${p.last_name}`.trim();
                     return (
                       <span key={p.id} className="mt-1 flex items-center gap-1 pl-6 text-xs text-slate-600 dark:text-slate-300">
-                        <input type="checkbox" id={idCase} checked={personnesCochees.has(p.id)} onChange={() => onBasculerPersonne(p.id)} />
+                        <input type="checkbox" disabled={!cochable} id={idCase} checked={personnesCochees.has(p.id)} onChange={() => onBasculerPersonne(p.id)} />
                         <label htmlFor={idCase} className="sr-only">
                           {`Cocher ${nomPersonne}`}
                         </label>
@@ -103,7 +106,7 @@ export function TableContacts({ lignes, orgsCochees, personnesCochees, onBascule
                     );
                   })}
                   {(c.contacts ?? []).length > 3 ? (
-                    <span className="mt-1 block pl-6 text-xs text-slate-400">
+                    <span className="mt-1 block pl-6 text-xs text-slate-500">
                       {`+${(c.contacts ?? []).length - 3} ${(c.contacts ?? []).length - 3 > 1 ? 'autres' : 'autre'}`}
                     </span>
                   ) : null}
@@ -123,7 +126,7 @@ export function TableContacts({ lignes, orgsCochees, personnesCochees, onBascule
                         {tagLabel(slug)}
                       </span>
                     ))}
-                    {etiquettes.length > 3 ? <span className="text-xs text-slate-400">+{etiquettes.length - 3}</span> : null}
+                    {etiquettes.length > 3 ? <span className="text-xs text-slate-500">+{etiquettes.length - 3}</span> : null}
                   </span>
                 </td>
                 <td className="px-4 py-3 text-slate-500 dark:text-slate-400">{jour(c.updated_at)}</td>

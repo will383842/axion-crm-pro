@@ -13,7 +13,8 @@ import { OngletsSante } from './OngletsSante';
 import { Chargement, Panne, Vide } from './composants/Etats';
 import { Feu, libelleFeu, type EtatFeu } from './composants/Feu';
 import { libelleMotifPause } from '@/features/envoi/conformite/composants/typesAlerte';
-import { MessageEnvoiFerme } from './composants/EnvoiFerme';
+import { MessageEnvoiFerme, estEnvoiFerme } from './composants/EnvoiFerme';
+import { messageErreur } from '../infrastructure/composants/format';
 import { TableauControles } from './composants/TableauControles';
 import { TemoinsFournisseurs, type LigneTemoins } from './composants/TemoinsFournisseurs';
 import { formaterHeure, formaterNombre, formaterPourcent, part } from './composants/formats';
@@ -61,6 +62,11 @@ export function SantePage() {
         actions={<Button variant="primary" className="min-h-11 md:min-h-9" iconLeft={<FlaskConical className="h-4 w-4" aria-hidden />} loading={test.isPending} onClick={() => test.mutate()}>Lancer un test</Button>}
       />
       <OngletsSante />
+      {/* Le retour du test se lit dans tous les états, écran vide compris. */}
+      <MessageEnvoiFerme erreur={test.error} />
+      {test.isError && !estEnvoiFerme(test.error) ? (
+        <p role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{messageErreur(test.error, 'Le test n’a pas pu être lancé. Réessayez dans un instant.')}</p>
+      ) : null}
       <div className="mt-4">
         {requete.isLoading ? <Chargement libelle="Chargement de la santé des envois" /> : requete.isError && s === undefined ? (
           <Panne titre="État des envois inconnu" description="Chiffres illisibles. Par prudence, pas de vert." onReessayer={() => void requete.refetch()} />
@@ -87,7 +93,6 @@ export function SantePage() {
                 ))}
               </ul>
             ) : null}
-            <MessageEnvoiFerme erreur={test.error} />
             {test.isSuccess ? <p role="status" className="text-sm text-emerald-700">Test lancé à {formaterHeure(test.data.le)} : les boîtes témoins ont répondu.</p> : null}
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">

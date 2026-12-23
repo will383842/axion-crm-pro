@@ -4,7 +4,6 @@ namespace App\Envoi\Registre;
 
 use App\Envoi\Chiffrement\CoffreClesPersonnes;
 use App\Envoi\EmpreinteTemoin;
-use RuntimeException;
 
 /**
  * Empreinte du destinataire dans le registre (`envoi_departs`, `envoi_registre_envois`) : HMAC-SHA256 de l'adresse normalisée,
@@ -19,7 +18,7 @@ final class EmpreinteRegistre
     {
         $cle = (string) config('envoi.cle_empreinte_personnes');
         if (strlen($cle) < CoffreClesPersonnes::CLE_EMPREINTE_MIN) {
-            throw new RuntimeException('Configuration invalide : ENVOI_CLE_EMPREINTE_PERSONNES (' . CoffreClesPersonnes::CLE_EMPREINTE_MIN . ' caractères au moins) requise.');
+            throw new CleEmpreinteAbsente('Configuration invalide : ENVOI_CLE_EMPREINTE_PERSONNES (' . CoffreClesPersonnes::CLE_EMPREINTE_MIN . ' caractères au moins) requise.');
         }
         // Libellé distinct de celui du coffre : l'empreinte du registre ne se confond pas avec celle de la table des clés.
         $sel = hash_hmac('sha256', 'envoi-registre-destinataire|' . $ws, $cle);

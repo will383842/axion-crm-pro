@@ -9,6 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ListPlus } from 'lucide-react';
 import { Button, QueryErrorState } from '@/components/ui';
+import { useMesPermissions } from '@/lib/permissions';
 import { ajouterALaListe, chargerListes, creerListe, messageServeur, resumerAjout } from './listes';
 
 const NOUVELLE = 'nouvelle';
@@ -25,6 +26,7 @@ export function AjouterAUneListe({
   contactIds?: number[];
   onAjoute?: () => void;
 }) {
+  const { refuse } = useMesPermissions();
   const qc = useQueryClient();
   const [choix, setChoix] = useState('');
   const [nom, setNom] = useState('');
@@ -55,6 +57,7 @@ export function AjouterAUneListe({
   const pret = nbFiches > 0 && (choix === NOUVELLE ? nom.trim() !== '' : choix !== '');
   const enCours = ajout.isPending;
 
+  if (refuse('modifier')) return null;
   return (
     <div className="flex flex-wrap items-center gap-2">
       <select

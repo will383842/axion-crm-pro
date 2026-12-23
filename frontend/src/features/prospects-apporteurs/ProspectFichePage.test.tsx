@@ -70,4 +70,11 @@ describe('ProspectFichePage', () => {
     expect(await screen.findByText('Fiche principale')).toBeTruthy(); // la cible s'affiche, aucune erreur
     expect(screen.queryByRole('alert')).toBeNull();
   });
+
+  it('montre la dernière vue et « plus sur le site » avec sa date', async () => {
+    server.use(http.get(apiUrl(`/prospects-apporteurs/${ID}`), () => HttpResponse.json({ data: { ...fiche, derniere_vue_le: '2026-12-10T09:00:00Z', absente_depuis: '2026-12-17T09:00:00Z' } })));
+    await ecran();
+    expect(await screen.findByText('Dernière vue le 10/12/2026')).toBeTruthy();
+    expect(screen.getByText('N’est plus sur le site depuis le 17/12/2026')).toBeTruthy();
+  });
 });

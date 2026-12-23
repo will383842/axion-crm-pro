@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Support\EspaceApporteur\ConfigurationCanalEspace;
 use App\Support\Partners\ConfigurationCanalPartners;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Support\Providers\RouteServiceProvider as ServiceProvider;
@@ -50,6 +51,11 @@ class RouteServiceProvider extends ServiceProvider
         RateLimiter::for('partners', fn (Request $r) => config('crm.partners.mode') === ConfigurationCanalPartners::MODE_OFF
             ? Limit::none()
             : Limit::perMinute(600)->by($r->ip()));
+
+        // V4-02 — même raisonnement : aucun en-tête de limite ni 429 tant que le canal est éteint.
+        RateLimiter::for('espace-apporteur', fn (Request $r) => ConfigurationCanalEspace::estOuvert()
+            ? Limit::perMinute(600)->by($r->ip())
+            : Limit::none());
 
         // Sprint 19.6 — scraper endpoints (anti-abus + protection quotas externes).
         // scraper-launch : 10/min/user (~1 launch/6s), couvre /coverage/launch + cancel + retry.

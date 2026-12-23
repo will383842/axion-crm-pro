@@ -245,7 +245,7 @@ function PersonnesContent() {
               </>
             }
             right={
-              <Button variant="secondary" size="sm" disabled={exporting} onClick={() => void exporter()}>
+              <Button droit="exporter" variant="secondary" size="sm" disabled={exporting} onClick={() => void exporter()}>
                 {exporting ? 'Export…' : 'Exporter le segment (CSV)'}
               </Button>
             }

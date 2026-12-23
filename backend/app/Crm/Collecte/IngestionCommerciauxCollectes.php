@@ -2,6 +2,7 @@
 
 namespace App\Crm\Collecte;
 
+use App\Crm\Collecte\Moteur\PresenceSurSite;
 use App\Crm\Telephone\NormaliseurTelephone;
 use App\Support\WorkspaceContext;
 use Closure;
@@ -185,6 +186,8 @@ final class IngestionCommerciauxCollectes
         $valeurs = OriginesCommerciaux::noter($ws, $id, $champs, ['source_id' => $source, 'passage_id' => $passage]);
         PropositionsCommerciaux::ouvrir($ws, $propositions, $valeurs);
 
+        PresenceSurSite::voir($ws, $id, $site, $passage, $existant === null);
+
         return $propositions;
     }
 
@@ -249,7 +252,7 @@ final class IngestionCommerciauxCollectes
         return $existant;
     }
 
-    private static function url(mixed $brut): ?string
+    public static function url(mixed $brut): ?string
     {
         if (! is_string($brut)) {
             return null;

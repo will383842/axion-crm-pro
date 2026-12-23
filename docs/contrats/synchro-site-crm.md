@@ -96,7 +96,7 @@ Le message « Aucun lien disponible pour ce guide » est propre à la ligne conc
 
 ## Version 3 — historique des origines (ADR-CONTRAT-V3-ORIGINE)
 
-`schema_version` accepte 1, 2 et 3 (4 refusée). Tout le traitement v3 est derrière l'interrupteur
+`schema_version` accepte 1, 2 et 3 (4 : réservée à l'événement du réseau, voir plus bas). Tout le traitement v3 est derrière l'interrupteur
 `ORIGINES_V3_ENABLED` (`config/origines.php`), **éteint par défaut** : éteint, une charge v3 reçoit un
 **503** `origines_v3_disabled` (la ligne reste en attente côté site) ; v1 et v2 sont inchangées.
 
@@ -115,3 +115,55 @@ personne, la plus ancienne est **déplacée** (même transaction, verrou de lign
 API des personnes (lecture seule, présente seulement si l'interrupteur est allumé) : `origine` (la plus
 récente) et `origines_nombre` dans la liste ; `origines` (historique) dans la fiche ; filtres
 `origine_famille` et `origine_detail` (422 si hors dictionnaire).
+
+## Version 4 — historique des apporteurs (`reseau_attribution_historique`)
+
+La version 4 ne vaut que pour cet événement, et cet événement n'existe qu'en version 4 (sinon 422
+`unsupported_schema_version`). Code de référence : `backend/app/Crm/Ingest/ReseauAttributionIngest.php`.
+Interrupteur `CRM_INGEST_RESEAU_ENABLED`, **éteint par défaut** : éteint, le CRM répond **503**
+`reseau_ingest_disabled` et la ligne reste en attente côté site. À ouvrir après `migrate`.
+
+Tous les champs sont obligatoires sauf `siret`. Les deux niveaux sont **fermés** : tout champ en trop
+(nom, montant, commission…) est refusé, 422 `unknown_field`, et rien n'est écrit.
+
+| Champ | Règle |
+|---|---|
+| `event_id` | présentation + état : 8 à 128 signes parmi lettres, chiffres, `_` `:` `.` `-` |
+| `occurred_at` | date d'émission, ISO 8601 (contrôlée, non gardée) |
+| `subject_ref` | préfixe `site:` (contrôlé, non gardé) |
+| `payload.siren` | 9 chiffres |
+| `payload.siret` | facultatif ; 14 chiffres, de ce SIREN |
+| `payload.etat` | `declaree`, `reservee`, `validee`, `echue`, `reprise`, `etendue`, `affectee` ou `forcee` |
+| `payload.le` | date de l'état : ISO 8601 avec fuseau, ou jour seul (`AAAA-MM-JJ`, heure de Paris) |
+| `payload.apporteur_ref` | `site:apporteur:<uuid>` |
+
+```json
+{
+  "schema_version": 4,
+  "event_id": "00000000-0000-4000-8000-000000000003:declaree",
+  "event_type": "reseau_attribution_historique",
+  "occurred_at": "2026-12-20T10:00:05Z",
+  "subject_ref": "site:presentation:00000000-0000-4000-8000-000000000003",
+  "payload": {
+    "siren": "123456782",
+    "siret": "12345678200010",
+    "etat": "declaree",
+    "le": "2026-12-20T10:00:00Z",
+    "apporteur_ref": "site:apporteur:00000000-0000-4000-8000-000000000001"
+  }
+}
+```
+
+- **Rejeu** : même `event_id`, même contenu = 200 `noop_idempotent`, sans effet.
+- **Conflit** : même `event_id`, contenu différent = 422 `event_id_contenu_different` ; la première ligne reste.
+- **Ordre libre** : une ligne reçue avant la fiche de l'apporteur est gardée (« apporteur inconnu » et sa référence à
+  l'écran). De même si la fiche de l'apporteur porte une référence d'une autre forme : la jointure est exacte.
+- **Fin d'une période** : la date de l'état suivant du même apporteur pour ce SIREN. Une ligne sans SIRET se ferme
+  au prochain état, quel que soit son SIRET ; une ligne avec SIRET se ferme au prochain état du même SIRET **ou**
+  sans SIRET. Deux SIRET différents restent séparés.
+- **Même date** : le rang de l'état départage, puis l'ordre d'arrivée. Rang, **à confirmer avec le site** :
+  `declaree` < `reservee` < `validee` < `etendue` < `affectee` < `forcee` < `echue` < `reprise`
+  (ouverture, puis prolongation ou réattribution, puis fin).
+- **Stockage** : `reseau_apporteur_historique`, espace « reseau-apporteurs », ajout seul, RLS forcée.
+- **Lecture** : `GET /api/v1/companies/{id}/historique-apporteurs`, rôle owner seulement, une entreprise à la
+  fois. Jamais de compte, d'agrégat ni de liste par apporteur.

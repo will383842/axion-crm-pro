@@ -11,7 +11,7 @@ use InvalidArgumentException;
 /** Inventaire des IP d'envoi : commande LOCALE (une IP est une donnée d'infrastructure, pas un geste d'écran). */
 class EnvoiIpInventaire extends Command
 {
-    protected $signature = 'envoi:ip-inventaire {workspace : identifiant du workspace} {action : ajouter|retirer} {ip : IPv4 pointée} {--flux= : prospection|lettre (ajout)} {--auteur= : qui agit}';
+    protected $signature = 'envoi:ip-inventaire {workspace : identifiant du workspace} {action : ajouter|retirer} {ip : IPv4 pointée} {--flux= : prospection|lettre|reseau (ajout)} {--auteur= : qui agit}';
 
     protected $description = 'Inscrit ou retire une IP d\'envoi de l\'inventaire (local, ajout seul)';
 

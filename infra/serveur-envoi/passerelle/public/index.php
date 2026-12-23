@@ -13,6 +13,7 @@ use Passerelle\KumoInactif;
 use Passerelle\Passerelle;
 use Passerelle\Requete;
 use Passerelle\Sante\MesureurSysteme;
+use Passerelle\Sources;
 use Passerelle\Stockage;
 
 /**
@@ -30,7 +31,7 @@ function choisirKumo(array $env, \Closure $stockage): Kumo
         return new KumoInactif;
     }
 
-    return new KumoHttp($url, $stockage());
+    return new KumoHttp($url, $stockage(), new Sources(getenv('PASSERELLE_SOURCES') ?: Sources::FICHIER));
 }
 
 if (defined('PASSERELLE_SANS_EXECUTION')) {

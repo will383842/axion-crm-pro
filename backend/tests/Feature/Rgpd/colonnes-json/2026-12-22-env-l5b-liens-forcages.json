@@ -1,0 +1,3 @@
+{
+    "envoi_liens_forcages.hotes": "hors-portee: noms de domaine des liens forcés par l’opérateur, jamais une valeur de personne (la route refuse tout « @ » et toute adresse complète)"
+}

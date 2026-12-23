@@ -16,7 +16,7 @@ foreach (getallheaders() ?: [] as $k => $v) {
     $entetes[strtolower($k)][] = $v;
 }
 $base = (string) getenv('PASSERELLE_BASE');
-$rep = (new Passerelle(static fn (): Stockage => new Stockage($base, static fn (): int => time()), new FauxKumo, Configuration::cles()))
+$rep = (new Passerelle(static fn (): Stockage => new Stockage($base, static fn (): int => time()), new FauxKumo, Configuration::cles(), sources: new \Passerelle\Sources($base.'.sources')))
     ->traiter(new Requete($_SERVER['REQUEST_METHOD'] ?? 'GET', $_SERVER['REQUEST_URI'] ?? '/', (string) file_get_contents('php://input'), $entetes));
 http_response_code($rep->statut);
 foreach ($rep->entetes as $k => $v) {

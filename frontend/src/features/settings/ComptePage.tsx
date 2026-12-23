@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
+import { MesSessions } from '@/features/auth/sessions/MesSessions';
 import { ChangerMotDePasse } from './ChangerMotDePasse';
 import { AppareilsDeConfiance } from './securite/AppareilsDeConfiance';
 import { CodesDeSecours } from './securite/CodesDeSecours';
@@ -39,12 +40,13 @@ export function ComptePage() {
         title="Mon compte et sécurité"
         subtitle={
           securite
-            ? 'Votre mot de passe, vos appareils de confiance et vos codes de secours.'
-            : 'Votre mot de passe et vos raccourcis clavier.'
+            ? 'Votre mot de passe, vos connexions, vos appareils de confiance et vos codes de secours.'
+            : 'Votre mot de passe, vos connexions et vos raccourcis clavier.'
         }
       />
       <div className="space-y-4">
         <ChangerMotDePasse />
+        <MesSessions />
         {securite ? <AppareilsDeConfiance /> : null}
         {securite ? <CodesDeSecours /> : null}
         <RaccourcisClavier />

@@ -43,6 +43,27 @@ describe('Désinscriptions (DM2-CNF)', () => {
     expect(screen.getAllByText(/jamais effacées/i).length).toBeGreaterThan(0);
   });
 
+  it('un numéro opposé se lit : forme masquée et portée « Téléphone »', async () => {
+    const { http, HttpResponse } = await import('msw');
+    const ligne = { id: 'manuel-9', portee: 'telephone', valeur: '+336******78', motif: 'Mise à l’écart', inscrite_le: '2026-12-01T09:00:00Z', source: 'manuel' };
+    await renderScreen(<DesinscriptionsPage />, {
+      path: '/envoi/desinscriptions', url: '/envoi/desinscriptions',
+      handlers: [http.get('*/envoi/opposition', () => HttpResponse.json({ data: [ligne], meta: { page: 1, par_page: 25, total: 1, pages: 1 }, resume: { total: 1, ce_mois: 1, ce_mois_par_lien: 0, domaines_entiers: 0, organisations: 0 } })), ...handlers],
+    });
+    const rangee = (await screen.findByText('+336******78')).closest('tr')!;
+    expect(within(rangee).getByText('Téléphone')).toBeVisible();
+  });
+
+  it('démo : un numéro opposé figure au registre, masqué', async () => {
+    const user = userEvent.setup();
+    await ouvrir();
+    const numero = demoDb.opposition.tous().find((o) => o.portee === 'telephone')!;
+    expect(numero.valeur).toMatch(/\*{3}/);
+    await user.type(await screen.findByLabelText('Rechercher dans le registre'), 'fiche');
+    const rangee = (await screen.findByText(numero.valeur)).closest('tr')!;
+    expect(within(rangee).getByText('Téléphone')).toBeVisible();
+  });
+
   it('« Puis-je écrire à… ? » répond « non » avec le motif pour une adresse opposée', async () => {
     const user = userEvent.setup();
     await ouvrir();

@@ -7,6 +7,8 @@
  * Relevé dans `backend/app` :
  *   - `AuditLogger::log('code.metier', …)` écrit en toutes lettres ;
  *   - `$this->journal('code.metier', …)` (listes manuelles) ;
+ *   - `$this->audit($r, 'code.metier', …)` (assistant de campagne) ;
+ *   - `JournalActions::ecrire('code.metier', …)` (droits et comptes) ;
  *   - `const EVENEMENT… = 'code.metier'` (commandes) ;
  *   - `? 'code.a' : 'code.b'` passé à `AuditLogger::log` (audiences).
  * Sans phrase, l'action s'afficherait « Autre opération ».
@@ -46,11 +48,13 @@ function actionsEcritesParLeServeur(): string[] {
   const motifs = [
     new RegExp(`AuditLogger::log\\(\\s*${CODE}`, 'g'),
     new RegExp(`->journal\\(\\s*${CODE}`, 'g'),
+    new RegExp(`->audit\\(\\s*\\$\\w+,\\s*${CODE}`, 'g'),
+    new RegExp(`->ecrire\\(\\s*${CODE}`, 'g'),
     new RegExp(`const\\s+EVENEMENT\\w*\\s*=\\s*${CODE}`, 'g'),
   ];
   for (const chemin of fichiersPhp(racineBackendApp())) {
     const source = readFileSync(chemin, 'utf8');
-    if (!source.includes('AuditLogger::log')) continue;
+    if (!/AuditLogger::log|JournalActions/.test(source)) continue;
     for (const motif of motifs) {
       for (const m of source.matchAll(motif)) codes.add(m[1] ?? '');
     }
@@ -71,6 +75,8 @@ describe('Journal métier — une phrase pour chaque action écrite par le serve
     expect(codes).toContain('company.tags_synced');
     expect(codes).toContain('liste_manuelle.creee');
     expect(codes).toContain('company.presse_provenance_levee');
+    expect(codes).toContain('envoi.brouillon.valider');
+    expect(codes).toContain('compte.invite');
   });
 
   it('aucune action sans phrase', () => {

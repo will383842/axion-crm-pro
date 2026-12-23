@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\ParcourtLesEspaces;
 use App\Socle\Alertes\Alerte;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -34,47 +35,51 @@ use Illuminate\Support\Facades\DB;
  *
  * Désormais : journal d'application (canal fiable) ET cloche + e-mail (canal lu), par
  * `Alerte`, qui DIT quand elle est éteinte au lieu de se taire.
+ *
+ * ESPACE COURANT : `scraper_runs` et `llm_usage` sont sous RLS forcée. Sous `axion_app`, les lire sans espace rendait 0 ligne,
+ * donc jamais d'anomalie. Elles sont lues espace par espace ; le taux d'échec reste celui de la plateforme (somme des espaces).
  */
 class AnomalyDetect extends Command
 {
+    use ParcourtLesEspaces;
+
     protected $signature = 'anomaly:detect';
 
     protected $description = 'Détecte les anomalies sur les métriques métier vs baseline 7j.';
 
     public function handle(): int
     {
-        $anomalies = [];
+        $echecs = 0;
+        $total = 0;
+        $couts = [];
+        $this->dansChaqueEspace(function (string $espace) use (&$echecs, &$total, &$couts): int {
+            // Échecs de scraping (1h)
+            $row = DB::selectOne(<<<'SQL'
+                SELECT COUNT(*) FILTER (WHERE status = 'failed') AS echecs, COUNT(*) AS total
+                FROM scraper_runs
+                WHERE workspace_id = ? AND created_at > now() - INTERVAL '1 hour'
+            SQL, [$espace]);
+            $echecs += (int) ($row->echecs ?? 0);
+            $total += (int) ($row->total ?? 0);
 
-        // Taux d'échec scraping (1h)
-        $row = DB::selectOne(<<<'SQL'
-            SELECT
-              COUNT(*) FILTER (WHERE status = 'failed')::FLOAT
-              / NULLIF(COUNT(*), 0) AS failure_rate,
-              COUNT(*) AS total
-            FROM scraper_runs
-            WHERE created_at > now() - INTERVAL '1 hour'
-        SQL);
-        $rate = (float) ($row->failure_rate ?? 0);
-        if ($rate > 0.15 && (int) ($row->total ?? 0) >= 20) {
-            $anomalies[] = ['kind' => 'scraping_failure_rate', 'value' => $rate, 'threshold' => 0.15, 'window' => '1h'];
-        }
-
-        // Coût LLM workspace (depuis minuit)
-        $workspaces = DB::select(<<<'SQL'
-            SELECT workspace_id, SUM(cost_eur) AS total_eur
-            FROM llm_usage
-            WHERE created_at >= date_trunc('day', now())
-            GROUP BY workspace_id
-        SQL);
-        foreach ($workspaces as $ws) {
-            $cap = (float) DB::table('workspaces')->where('id', $ws->workspace_id)->value('cost_cap_eur');
-            if ((float) $ws->total_eur > $cap * 0.8) {
-                $anomalies[] = [
-                    'kind' => 'llm_cost_near_cap', 'workspace_id' => $ws->workspace_id,
-                    'value' => (float) $ws->total_eur, 'threshold' => $cap * 0.8,
-                ];
+            // Coût LLM de l'espace (depuis minuit)
+            $cout = (float) (DB::selectOne(<<<'SQL'
+                SELECT SUM(cost_eur) AS total_eur
+                FROM llm_usage
+                WHERE workspace_id = ? AND created_at >= date_trunc('day', now())
+            SQL, [$espace])->total_eur ?? 0);
+            $cap = (float) DB::table('workspaces')->where('id', $espace)->value('cost_cap_eur');
+            if ($cout > $cap * 0.8) {
+                $couts[] = ['kind' => 'llm_cost_near_cap', 'workspace_id' => $espace, 'value' => $cout, 'threshold' => $cap * 0.8];
             }
-        }
+
+            return self::SUCCESS;
+        });
+
+        $rate = $total > 0 ? $echecs / $total : 0.0;
+        $anomalies = $rate > 0.15 && $total >= 20
+            ? [['kind' => 'scraping_failure_rate', 'value' => $rate, 'threshold' => 0.15, 'window' => '1h'], ...$couts]
+            : $couts;
 
         if (empty($anomalies)) {
             $this->info('Aucune anomalie détectée.');

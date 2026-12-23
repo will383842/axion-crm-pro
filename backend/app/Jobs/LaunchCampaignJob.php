@@ -12,6 +12,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -135,9 +136,6 @@ class LaunchCampaignJob implements ShouldQueue
             return;
         }
 
-        $rpm = max(1, (int) $campaign->max_requests_per_minute);
-        $delayPerRequestSec = (int) ceil(60.0 / $rpm);
-
         $discoverySources = array_filter(
             $campaign->sources ?? [],
             fn ($s) => in_array($s, [...EtapesCollecte::SOURCES_BACKEND, ...EtapesCollecte::SOURCES_NODE], true),
@@ -157,9 +155,8 @@ class LaunchCampaignJob implements ShouldQueue
             return;
         }
 
-        $rang = 0;
         foreach (EtapesCollecte::reportees($campaign->id)->orderBy('id')->get() as $releve) {
-            $rang += (int) EtapesCollecte::reprendre($campaign, $releve, $rang * $delayPerRequestSec);
+            EtapesCollecte::reprendre($campaign, $releve);
         }
         if ($this->relanceLeSuivi) {
             $this->suivre($campaign);
@@ -169,18 +166,18 @@ class LaunchCampaignJob implements ShouldQueue
 
         // Un `runs_total` au-delà du plan n'est pas un curseur de ce lancement : on repart du début.
         $attendu = $campaign->runs_total;
-        for ($i = $attendu > $total ? 0 : $attendu; $i < $total; $attendu = ++$i, $rang++) {
-            $prise = DB::transaction(function () use ($campaign, $attendu, $etapes, $i, $total, $limite, $rang, $delayPerRequestSec): bool {
+        for ($i = $attendu > $total ? 0 : $attendu; $i < $total; $attendu = ++$i) {
+            $prise = DB::transaction(function () use ($campaign, $attendu, $etapes, $i, $total, $limite): bool {
                 $prise = $campaign->departEnCours()->where('runs_total', $attendu)
                     ->update(['runs_total' => $i + 1]);
                 if ($prise === 0) {
                     return false;
                 }
-                // Le suivi part avec la dernière zone, et avant elle : en double après une erreur, il est sans effet ; une zone, non.
+                // Le suivi part avec la dernière zone, et avant elle : en double après une erreur, il s'arrête (jeton annulé avec la prise) ; une zone, non.
                 if ($i === $total - 1) {
                     $this->suivre($campaign);
                 }
-                $this->envoyer($campaign, $etapes[$i], $limite, $rang * $delayPerRequestSec);
+                $this->envoyer($campaign, $etapes[$i], $limite, EtapesCollecte::prendreUnePlace($campaign, $i));
 
                 return true;
             });
@@ -193,7 +190,7 @@ class LaunchCampaignJob implements ShouldQueue
     }
 
     /** @param  array{zone: array<string, mixed>, source: string}  $etape */
-    private function envoyer(ScrapingCampaign $campaign, array $etape, int $limite, int $delai): void
+    private function envoyer(ScrapingCampaign $campaign, array $etape, int $limite, Carbon $place): void
     {
         ['zone' => $zone, 'source' => $source] = $etape;
 
@@ -235,13 +232,13 @@ class LaunchCampaignJob implements ShouldQueue
             $campaign->id,
             $source,
         ))->pourEspace((string) $campaign->workspace_id)->auDepart($campaign->jetonDepart())->beforeCommit())
-            ->delay(now()->addSeconds($delai));
+            ->delay($place);
     }
 
     /** Démarre le moniteur de progression (re-self-dispatch toutes les 60s). */
     private function suivre(ScrapingCampaign $campaign): void
     {
-        dispatch((new MonitorCampaignProgressJob($campaign->id))
+        dispatch((new MonitorCampaignProgressJob($campaign->id))->devenirLeSuiviActif()
             ->pourEspace((string) $campaign->workspace_id)->beforeCommit())
             ->delay(now()->addSeconds(30));
     }

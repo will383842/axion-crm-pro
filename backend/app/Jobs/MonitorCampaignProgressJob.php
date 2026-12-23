@@ -13,6 +13,7 @@ use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 /**
  * Sprint 19.7 — MonitorCampaignProgressJob.
@@ -24,9 +25,11 @@ use Illuminate\Support\Facades\Schema;
  *  2) Recompute duration_seconds_used = sum(GREATEST(0, EXTRACT(EPOCH FROM (finished_at - started_at)))) sur les runs
  *     de la campagne — la borne à zéro n'est pas cosmétique, voir le commentaire dans la requête.
  *  3) Recompute runs_completed = runs ayant status ∈ (success|completed|failed|cancelled), sauf les zones reportées par une pause.
- *  4) Si shouldAutoPause() ≠ null → pause auto (status=paused, paused_reason=…).
+ *  4) Si shouldAutoPause() ≠ null → pause auto (status=paused, paused_reason=…), sauf durée dépassée alors que tout est fini.
  *  5) Si toutes les zones prévues sont parties ET finies (`EtapesCollecte::toutesFinies()`) → status=completed.
  *  6) Sinon re-dispatch dans 60s.
+ *
+ * Un seul suivi actif par collecte : celui dont le jeton est noté en base. Remplacé par un plus récent, il s'arrête à son tour suivant.
  */
 class MonitorCampaignProgressJob implements ShouldQueue
 {
@@ -63,7 +66,26 @@ class MonitorCampaignProgressJob implements ShouldQueue
      */
     public int $echecsConsecutifs = 0;
 
+    /** Jeton de ce suivi. Propriété DÉCLARÉE, comme `$echecsConsecutifs` (tâches déjà en file). */
+    public ?string $jetonSuivi = null;
+
     public function __construct(public readonly int $campaignId) {}
+
+    /** À appeler avant la mise en file : note ce suivi comme le seul actif ; un suivi encore en file d'avant une pause s'arrêtera. */
+    public function devenirLeSuiviActif(): static
+    {
+        $this->jetonSuivi = (string) Str::uuid();
+        ScrapingCampaign::noterSuivi($this->campaignId, ['suivi' => $this->jetonSuivi]);
+
+        return $this;
+    }
+
+    private function avecLeJeton(?string $jeton): self
+    {
+        $this->jetonSuivi = $jeton;
+
+        return $this;
+    }
 
     /**
      * 🔴 CONSTAT B17-011 (S2) — « une seule exception fige la campagne en running
@@ -94,8 +116,8 @@ class MonitorCampaignProgressJob implements ShouldQueue
                 'MonitorCampaignProgressJob : suivi ABANDONNE apres '
                 . self::RELANCES_MAX_APRES_ECHEC . ' echecs consecutifs (constat B17-011). '
                 . 'La campagne peut rester bloquee en « running » sans auto-pause ni fin — '
-                . 'geste : corriger la cause ci-dessous, puis re-dispatcher le suivi '
-                . '(MonitorCampaignProgressJob) sur cette campagne.',
+                . 'geste : corriger la cause ci-dessous, puis mettre la campagne en pause et la '
+                . 'reprendre, ce qui relance le suivi.',
                 [
                     'campaign_id' => $this->campaignId,
                     'exception' => $e->getMessage(),
@@ -113,6 +135,7 @@ class MonitorCampaignProgressJob implements ShouldQueue
         ]);
 
         $suivant = new self($this->campaignId);
+        $suivant->jetonSuivi = $this->jetonSuivi;
         $suivant->echecsConsecutifs = $relance;
 
         // L'espace de la charge peut manquer (job mis en file avant B11-002) ;
@@ -164,6 +187,11 @@ class MonitorCampaignProgressJob implements ShouldQueue
             return;
         }
         if (! in_array($campaign->status, ['running'], true)) {
+            return;
+        }
+
+        $actif = $campaign->donneeDeSuivi('suivi');
+        if ($actif !== null && $actif !== $this->jetonSuivi) {
             return;
         }
 
@@ -249,9 +277,10 @@ class MonitorCampaignProgressJob implements ShouldQueue
         $campaign->update($aggregates);
         $campaign->refresh();
 
-        // 4) Auto-pause ?
+        // 4) Auto-pause ? La durée n'arrête pas une collecte dont toutes les zones sont finies : elle est « Terminée » (5).
+        $finie = EtapesCollecte::toutesFinies($campaign);
         $reason = $campaign->shouldAutoPause();
-        if ($reason !== null) {
+        if ($reason !== null && ! ($finie && $reason === 'quota_duration')) {
             // Conditionnée : une annulation faite pendant ce tour n'est pas écrasée (de même pour la fin, plus bas).
             $campaign->departEnCours()->update([
                 'status' => 'paused',
@@ -267,7 +296,7 @@ class MonitorCampaignProgressJob implements ShouldQueue
         }
 
         // 5) Toutes les zones prévues parties et finies ?
-        if (EtapesCollecte::toutesFinies($campaign)) {
+        if ($finie) {
             $campaign->departEnCours()->update([
                 'status' => 'completed',
                 'finished_at' => now(),
@@ -277,7 +306,7 @@ class MonitorCampaignProgressJob implements ShouldQueue
         }
 
         // 6) Sinon, re-self-dispatch
-        dispatch((new self($campaign->id))
+        dispatch((new self($campaign->id))->avecLeJeton($this->jetonSuivi)
             ->pourEspace((string) $campaign->workspace_id))
             ->delay(now()->addSeconds(60));
     }

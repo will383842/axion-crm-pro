@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import type { PassageJournal, SystemesReponse } from './types';
+import type { PassagesReponse, SystemesReponse } from './types';
 
 export const CLE_SYSTEMES = ['collecte', 'systemes'] as const;
 
@@ -15,6 +15,8 @@ export function useSystemesCollecte() {
 export function usePassagesDuSysteme(cle: string) {
   return useQuery({
     queryKey: ['collecte', 'passages', cle],
-    queryFn: async () => (await api.get<{ data: PassageJournal[] }>(`/collecte/systemes/${encodeURIComponent(cle)}/passages`)).data,
+    queryFn: async () => (await api.get<PassagesReponse>(`/collecte/systemes/${encodeURIComponent(cle)}/passages`)).data,
+    // Tant qu'un passage lancé à l'écran tourne, on relit pour voir sa fin.
+    refetchInterval: (requete) => (requete.state.data?.en_cours ? 5_000 : false),
   });
 }

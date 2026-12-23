@@ -86,7 +86,7 @@ class GovernedTagsSeeder extends Seeder
 
         // Type de rendez-vous pris sur le site (2026-10-04) — miroir de
         // `Taxonomy::RENDEZ_VOUS_TYPES` (garde : `SiteSyncIngestTest`).
-        'rdv:diagnostic' => ['name' => 'Rendez-vous — Diagnostic IA', 'category' => 'intent'],
+        'rdv:diagnostic' => ['name' => 'Rendez-vous — Premier échange', 'category' => 'intent'],
         'rdv:echange-projet' => ['name' => 'Rendez-vous — Échange projet', 'category' => 'intent'],
         'rdv:salon' => ['name' => 'Rendez-vous — Salon', 'category' => 'intent'],
 

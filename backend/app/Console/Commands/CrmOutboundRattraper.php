@@ -54,7 +54,8 @@ class CrmOutboundRattraper extends Command
      * demande : au moindre doute on exclut). `rgpd_requests` a une RLS forcée : lecture espace par espace. Une
      * demande sans espace ou invisible n'est pas vue, donc la ligne reste exclue (prudence).
      *
-     * `traitees` : demandes de la console EXÉCUTÉES (oppositions générales nées au CRM), avec la source et la date du geste.
+     * `traitees` : demandes de la console EXÉCUTÉES (oppositions générales nées au CRM), avec la source et la date du geste
+     * le plus RÉCENT, tous espaces réunis : sinon une vieille demande, lue après, ferait passer la nouvelle avant `--depuis`.
      *
      * @return array{console: array<string, true>, site: array<string, true>, traitees: array<string, array{source: string, le: string}>}
      */
@@ -77,7 +78,8 @@ class CrmOutboundRattraper extends Command
                     $r['site'][$hash] = true;
                 } elseif (in_array($d->type, ['erasure', 'opposition'], true)) {
                     $r['console'][$hash] = true;
-                    if ($d->status === 'done' && $d->processed_at !== null) {
+                    if ($d->status === 'done' && $d->processed_at !== null
+                        && (! isset($r['traitees'][$hash]) || Carbon::parse((string) $d->processed_at)->gte(Carbon::parse($r['traitees'][$hash]['le'])))) {
                         $r['traitees'][$hash] = ['source' => $d->type === 'erasure' ? 'gdpr_erasure' : 'gdpr_art21_console', 'le' => (string) $d->processed_at];
                     }
                 }

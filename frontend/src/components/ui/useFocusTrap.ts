@@ -126,6 +126,8 @@ export function usePiegeFocus<T extends HTMLElement = HTMLDivElement>(
       const dernier = liste[liste.length - 1]!;
       const actifCourant = document.activeElement;
 
+      // Un autre dialogue est ouvert par-dessus : c'est SON piège qui tient le focus.
+      if (!conteneur.contains(actifCourant) && actifCourant?.closest('[aria-modal="true"]')) return;
       if (!conteneur.contains(actifCourant)) {
         e.preventDefault();
         (e.shiftKey ? dernier : premier).focus();

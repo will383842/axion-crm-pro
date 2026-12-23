@@ -3,6 +3,7 @@
 use App\Services\Audit\AuditHashChain;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\AuditLogsSansGarde;
 
 uses(RefreshDatabase::class);
 
@@ -101,7 +102,7 @@ test('TEMOIN de banc : verifyChain sait dire vrai sur une chaine intacte, et fau
     expect($chaine->verifyChain())->toBeTrue();
 
     // `path` entre dans `canonical()` : le toucher DOIT casser la chaine.
-    DB::table('audit_logs')->where('id', $ids[2])->update(['path' => '/altere']);
+    AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->where('id', $ids[2])->update(['path' => '/altere']));
     expect($chaine->verifyChain())->toBeFalse();
 });
 
@@ -133,19 +134,19 @@ test('B16-002 — retirer les dernieres lignes ne rompt PAS la chaine (le journa
     // Elle etablit que la suppression n'est pas invisible en general — seule
     // la queue l'est. Sans elle, le vert du cas suivant pourrait s'expliquer
     // par une verification qui ne regarde rien.
-    DB::table('audit_logs')->where('id', $ids[2])->delete();
+    AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->where('id', $ids[2])->delete());
     expect(DB::table('audit_logs')->count())->toBe(5);
     expect($chaine->verifyChain())->toBeFalse();
 
     // ── Le constat lui-meme, sur une chaine neuve. ────────────────────────
-    DB::table('audit_logs')->delete();
+    AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->delete());
     $chaine = new AuditHashChain;
     $ids = ecrireMaillons($chaine, 6);
     expect(DB::table('audit_logs')->count())->toBe(6);
 
     // On retire les DEUX dernieres : le geste d'un intrus qui efface sa propre
     // trace, pas celui d'un faussaire qui retouche une ligne ancienne.
-    DB::table('audit_logs')->whereIn('id', [$ids[4], $ids[5]])->delete();
+    AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->whereIn('id', [$ids[4], $ids[5]])->delete());
 
     // TEMOIN : la suppression a REELLEMENT eu lieu. Sans ce compte, un
     // `delete()` sans effet (mauvais identifiant, ligne deja absente) rendrait
@@ -196,7 +197,7 @@ test('X39-035 — un journal integralement efface ne se declare PLUS valide', fu
     expect(DB::table('audit_logs')->count())->toBe(4);
     expect($chaine->verifyChain())->toBeTrue('temoin : la chaine intacte doit rester valide');
 
-    DB::table('audit_logs')->delete();
+    AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->delete());
     expect(DB::table('audit_logs')->count())->toBe(0);
 
     expect($chaine->verifyChain())->toBeFalse(
@@ -218,7 +219,7 @@ test('X39-035 — TEMOIN : le correctif ne casse ni la chaine intacte, ni la det
     expect($chaine->chaineEstVide())->toBeFalse();
 
     // Une ligne du milieu alteree doit toujours etre VUE.
-    DB::table('audit_logs')->where('id', $ids[1])->update(['path' => '/falsifie-par-la-garde']);
+    AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->where('id', $ids[1])->update(['path' => '/falsifie-par-la-garde']));
 
     expect($chaine->verifyChain())->toBeFalse('une ligne alteree doit toujours rompre la chaine');
     expect($chaine->chaineEstVide())->toBeFalse('une chaine alteree n est pas une chaine vide');
@@ -265,10 +266,10 @@ test('B16-003 — modifier created_at ne rompt PAS la chaine (l horodatage n est
     // Antidatage de dix ans : le geste qui sort une ligne de la fenetre de
     // retention. Dix ans, et non une heure, pour que le changement soit
     // indiscutable meme si le pilote Postgres rend l'horodatage a la seconde.
-    DB::statement(
+    AuditLogsSansGarde::executer(fn () => DB::statement(
         "UPDATE audit_logs SET created_at = created_at - INTERVAL '10 years' WHERE id = ?",
         [$cible],
-    );
+    ));
 
     // TEMOIN : l'ecriture a REELLEMENT pris. `audit_logs` est partitionnee par
     // `created_at` : un UPDATE de la cle de partitionnement peut echouer ou
@@ -312,7 +313,7 @@ test('DECOUVERTE (hors lot) — user_agent est ecrit mais pas hache : le modifie
     $cible = $ids[1];
     expect(DB::table('audit_logs')->where('id', $cible)->value('user_agent'))->toBe('agent-1');
 
-    DB::table('audit_logs')->where('id', $cible)->update(['user_agent' => 'agent-maquille']);
+    AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->where('id', $cible)->update(['user_agent' => 'agent-maquille']));
 
     // TEMOIN : la valeur a bien change en base.
     expect(DB::table('audit_logs')->where('id', $cible)->value('user_agent'))->toBe('agent-maquille');

@@ -21,16 +21,35 @@ final class Sources
     /** @return non-empty-list<string> @throws \RuntimeException */
     public function noms(): array
     {
-        $d = is_readable($this->fichier) ? json_decode((string) file_get_contents($this->fichier), true) : null;
-        if (! is_array($d) || $d === [] || count($d) > self::MAX || array_is_list($d)) {
+        ['noms' => $noms, 'valide' => $valide] = $this->etat();
+        if (! $valide || $noms === []) {
             throw new \RuntimeException('sources_invalides');
         }
+
+        return $noms;
+    }
+
+    /**
+     * Sans exception, pour la pause SEULEMENT : tous les noms lisibles, même si la liste est refusée (IP fausse, trop de
+     * sources…). Une injection passe toujours par noms().
+     *
+     * @return array{noms: list<string>, valide: bool}
+     */
+    public function etat(): array
+    {
+        $d = is_readable($this->fichier) ? json_decode((string) file_get_contents($this->fichier)) : null;
+        $d = $d instanceof \stdClass ? get_object_vars($d) : []; // un tableau JSON n'a pas de noms
+        $noms = [];
+        $valide = $d !== [] && count($d) <= self::MAX;
         foreach ($d as $nom => $ip) {
-            if (preg_match(self::NOM, (string) $nom) !== 1 || ! is_string($ip) || filter_var($ip, FILTER_VALIDATE_IP) === false) {
-                throw new \RuntimeException('sources_invalides');
+            if (preg_match(self::NOM, (string) $nom) === 1) {
+                $noms[] = (string) $nom;
+            } else {
+                $valide = false;
             }
+            $valide = $valide && is_string($ip) && filter_var($ip, FILTER_VALIDATE_IP) !== false;
         }
 
-        return array_map('strval', array_keys($d));
+        return ['noms' => $noms, 'valide' => $valide];
     }
 }

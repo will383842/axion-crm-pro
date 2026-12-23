@@ -63,6 +63,24 @@ final class EtiquettesTest extends PasserelleTestCase
         (new Sources($this->fichierSources))->noms();
     }
 
+    public function test_controle_des_ip_meme_table_de_cas_que_le_lua(): void
+    {
+        $lignes = array_filter(explode("\n", (string) file_get_contents(__DIR__.'/../../tests/cas-ip.txt')), static fn (string $l): bool => $l !== '' && $l[0] !== '#');
+        $this->assertGreaterThan(20, count($lignes));
+        foreach ($lignes as $ligne) {
+            [$attendu, $ip] = explode(' ', $ligne, 2);
+            $this->ecrireSources(['ip-1' => $ip]);
+            $this->assertSame($attendu === 'ok', (new Sources($this->fichierSources))->etat()['valide'], $ligne);
+        }
+    }
+
+    public function test_injection_retient_les_noms_pour_une_pause(): void
+    {
+        $this->ecrireSources(['ip-1' => '192.0.2.1', 'ip-2' => '192.0.2.2']);
+        $this->injecter(['source' => 'ip-2']);
+        $this->assertSame(['ip-1', 'ip-2'], $this->stockage->sourcesVues());
+    }
+
     public function test_espace_en_pause_503(): void
     {
         $this->stockage->noterSuspension(self::WS_A, 'susp-1');

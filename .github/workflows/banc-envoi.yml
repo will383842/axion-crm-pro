@@ -2,10 +2,19 @@ name: Banc envoi K10
 
 on:
   pull_request:
-    paths: ['infra/banc-envoi/**', '.github/workflows/banc-envoi.yml']
+    paths:
+      - 'infra/banc-envoi/**'
+      - 'infra/serveur-envoi/kumomta/**'
+      - 'infra/serveur-envoi/passerelle/src/**'
+      - 'infra/serveur-envoi/docker-compose.yml'
+      - '.github/workflows/banc-envoi.yml'
   push:
     branches: [main]
-    paths: ['infra/banc-envoi/**']
+    paths:
+      - 'infra/banc-envoi/**'
+      - 'infra/serveur-envoi/kumomta/**'
+      - 'infra/serveur-envoi/passerelle/src/**'
+      - 'infra/serveur-envoi/docker-compose.yml'
 
 permissions:
   contents: read
@@ -40,3 +49,22 @@ jobs:
         if: always()
         working-directory: infra/banc-envoi
         run: docker compose down -v
+
+  # ENV-L1-BANC : le VRAI moteur (image publiée, épinglée par empreinte dans docker-compose.moteur.yml). Réseau
+  # `internal`, aucun port publié : aucun e-mail ne peut sortir (la sonde K10-7, jouée en fin de script, le vérifie).
+  moteur:
+    name: Banc d'envoi (vrai moteur KumoMTA, K10)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15  # anti-gel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Jouer lancer-moteur.sh (scénarios K10 puis sonde)
+        run: bash infra/banc-envoi/lancer-moteur.sh
+      - name: Journaux du moteur et de la passerelle (données factices)
+        if: failure()
+        working-directory: infra/banc-envoi
+        run: docker compose -f docker-compose.yml -f docker-compose.moteur.yml logs --tail 200 kumomta passerelle
+      - name: Nettoyer
+        if: always()
+        working-directory: infra/banc-envoi
+        run: docker compose -f docker-compose.yml -f docker-compose.moteur.yml down -v

@@ -27,7 +27,8 @@ final class ComposeurSequenceMessage implements ComposeurSequence
             throw new RuntimeException('Message-ID réservé invalide.');
         }
         [$local] = explode('@', $d->expediteur, 2);
-        $url = JetonDesinscription::url($d->workspaceId, InscriptionsEnvoi::creer($d->workspaceId, $d->destinataire));
+        // ENV-L1-DESINSC : le domaine d'envoi est celui de l'expéditeur (ignoré si l'interrupteur est éteint).
+        $url = JetonDesinscription::url($d->workspaceId, InscriptionsEnvoi::creer($d->workspaceId, $d->destinataire), substr((string) strrchr($d->expediteur, '@'), 1));
         $entite = trim((string) $this->identite['raison_sociale'] . ' ' . (string) $this->identite['forme']);
 
         $brut = $this->composeur->composer(new DemandeMessage(

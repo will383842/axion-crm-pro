@@ -1,14 +1,14 @@
 name: Accessibility
 
 on:
-  push:
-    branches: [main]
+  # `pull_request` SEULEMENT (capacité CI, 2026-12-22) : plus de run sur push main,
+  # la PR a déjà joué ces mesures. Garde : backend/tests/Feature/Infra/CiCapaciteTest.php
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
     # Filtre conservateur (workflow NON exige par la protection de main) :
     # ne tourne sur PR que si le frontend, le contrat d'API OpenAPI, ou les
-    # workflows (`.github/**`, dont e2e.yml appelé d'ici) changent. push main / schedule / dispatch restent sans filtre.
+    # workflows (`.github/**`, dont e2e.yml appelé d'ici) changent.
     paths:
       - 'frontend/**'
       - 'backend/openapi/**'
@@ -19,7 +19,7 @@ permissions:
 
 concurrency:
   group: a11y-${{ github.event.pull_request.number || github.ref }}
-  # N'annule que les runs de PR ; jamais un run de push sur main.
+  # Une nouvelle poussée sur la PR remplace le run précédent.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

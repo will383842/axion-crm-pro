@@ -852,7 +852,8 @@ jobs:
         # pour qu'un gate ne change pas d'avis à code constant. L'ordre
         # aléatoire reste actif en local pour débusquer le couplage.
         #
-        # LA PART : `tests/ci/decouper-suite.php` répartit les *Test.php par taille,
+        # LA PART : `tests/ci/decouper-suite.php` répartit les *Test.php selon leur durée
+        # (`tests/ci/durees.json` ; un fichier sans durée relevée est estimé à sa taille),
         # VÉRIFIE lui-même que les 2 parts couvrent tout sans recouvrement (sinon
         # il échoue) et écrit `phpunit-part.xml` = `phpunit-ci.xml` dont seul le
         # bloc <testsuites> change (le bloc <php> reste identique).

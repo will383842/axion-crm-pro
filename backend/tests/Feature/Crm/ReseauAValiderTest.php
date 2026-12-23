@@ -249,6 +249,23 @@ it('409 doublon_certain : SIREN ou adresse déjà portés, ou « créer » alors
         ->assertStatus(409)->assertJsonPath('erreur', 'doublon_certain');
 });
 
+it('« mettre à jour » sans fiche candidate : refusé, jamais une création à la place', function (): void {
+    $enr = B::file($this->ws);
+    $avant = B::photo($this->ws);
+    mc06Valider($this, $enr, ['action' => 'mettre_a_jour'])->assertStatus(422)->assertJsonPath('erreur', 'aucune_candidate');
+    expect(B::photo($this->ws))->toBe($avant);
+    mc06Valider($this, $enr, ['action' => 'creer'])->assertOk(); // le bon choix, lui, passe
+});
+
+it('le journal ne montre ni l\'empreinte d\'une fiche créée, ni le numéro d\'une proposition', function (): void {
+    mc06Valider($this, B::file($this->ws))->assertOk();
+    $id = B::fiche($this->ws, ['siren' => '987654324', 'denomination' => 'Ancien Nom']);
+    mc06Valider($this, B::file($this->ws, ['candidats' => B::candidats($id), 'action_proposee' => 'mettre_a_jour'], null, ['siren' => '987654324']), ['action' => 'mettre_a_jour'])->assertOk();
+    $gestes = collect($this->getJson(MC06 . '/journal')->assertOk()->json('data'))->pluck('gestes')->flatten(1);
+    expect($gestes->where('geste', 'fiche_creee')->pluck('valeur_apres')->unique()->all())->toBe([null])
+        ->and($gestes->where('geste', 'rattachement')->pluck('origine_avant', 'champ')->all())->toBe(['denomination' => null]);
+});
+
 it('accepter un conflit : valeur remplacée, tracée comme une proposition, et remontée par l\'annulation', function (): void {
     $id = B::fiche($this->ws, ['denomination' => 'Ancien Nom', 'postcode' => '69000', 'field_origins' => '{"denomination":"declared"}']);
     $enr = B::file($this->ws, ['candidats' => B::candidats($id), 'action_proposee' => 'mettre_a_jour'], null);

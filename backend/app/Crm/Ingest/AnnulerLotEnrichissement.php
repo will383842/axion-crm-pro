@@ -7,6 +7,7 @@ use App\Crm\Taxonomy;
 use App\Models\User;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
+use Closure;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use stdClass;
@@ -14,19 +15,22 @@ use stdClass;
 /**
  * MC-05 — « Annuler ce lot » : remonte le journal d'une validation (MC-04) pendant 90 jours. ÉTEINT tant que la réception est fermée.
  *
- *  - VALEUR : si la fiche porte encore ce que le lot a écrit (valeur ET origine), l'ancienne valeur et son ancienne origine reviennent.
- *    Sinon « modifiée depuis, laissée telle quelle ». `email_status` et `person_key` suivent l'adresse, `website_method` suit le site :
- *    un « vérifié » sans adresse n'aurait pas de sens.
+ *  - VALEUR : si la fiche porte encore ce que le lot a écrit (valeur ET origine), on revient à la dernière valeur qui ne vient d'aucun lot
+ *    annulé, avec son origine (`RemonteeDesChamps` : ordre réel des validations, tous lots confondus). Sinon « modifiée depuis, laissée telle
+ *    quelle ». `email_status` et `person_key` suivent l'adresse, `website_method` suit le site : un « vérifié » sans adresse n'aurait pas de sens.
  *  - FICHE CRÉÉE : corbeille (`deleted_at`), jamais de suppression, et seulement si rien d'autre ne s'y est rattaché et si personne ne l'a
- *    corrigée. Les personnes d'abord : une entreprise ne part pas si une personne lui reste.
+ *    corrigée. Les personnes d'abord : une entreprise ne part pas si une personne lui reste. Une fiche créée par un lot annulé PLUS TÔT, et
+ *    gardée seulement à cause de celui-ci, part avec lui.
  *  - OPPOSITION : aucune liste ni marque n'est touchée. Une fiche opposée depuis ne bouge plus (retirer son adresse, sa clé ou son SIREN la
  *    cacherait à l'opposition), et une ancienne valeur opposée n'est jamais remise. Sa transmission est vidée, comme à la validation.
- *  - PROPOSITIONS encore ouvertes du lot : refusées, sinon une valeur annulée resterait acceptable. PROVENANCE : gardée (jamais supprimée).
- *  - Même ordre de verrous que MC-04 : espace, file, (propositions), entreprises, personnes. Journal : lignes `annulation`, en ajout seul.
+ *  - PROPOSITIONS encore ouvertes par CE lot : refusées, sinon une valeur annulée resterait acceptable ; sauf si un lot encore valide a
+ *    transmis la même valeur. PROVENANCE : gardée (jamais supprimée).
+ *  - Même ordre de verrous que MC-04 : espace, file, propositions, entreprises, personnes. Journal : lignes `annulation`, en ajout seul.
  *  - L'aperçu passe par le même calcul, sans verrou ni écriture.
  *
  * @phpstan-type Remise array{entite: string, entite_id: int, champ: string, valeur_actuelle: ?string, valeur_remise: ?string}
  * @phpstan-type Laissee array{entite: string, entite_id: int, champ: ?string, raison: string, message: string, tables: list<string>}
+ * @phpstan-type Fiches array<string, array<int, stdClass>>
  */
 final class AnnulerLotEnrichissement
 {
@@ -34,10 +38,8 @@ final class AnnulerLotEnrichissement
 
     private const TABLES = [Propositions::ENTREPRISE => 'companies', Propositions::PERSONNE => 'contacts'];
 
-    /** Colonne qui suit une autre, écrite avec elle par MC-04. */
-    private const SUIT = ['email_status' => 'email', 'person_key' => 'email', 'website_method' => 'website'];
-
-    private const EFFACE = '[effacé]';
+    /** Un état qui ne se rouvre jamais (déclencheur de la table) : la ligne n'est pas touchée. */
+    private const DEFINITIFS = ['opposee', 'effacee'];
 
     private const MESSAGES = [
         'modifiee_depuis' => 'modifiée depuis, laissée telle quelle',
@@ -46,6 +48,7 @@ final class AnnulerLotEnrichissement
         'a_la_corbeille' => 'fiche déjà à la corbeille, laissée telle quelle',
         'introuvable' => 'fiche introuvable',
         'journal_efface' => 'valeurs effacées du journal, laissée telle quelle',
+        'acceptee_depuis' => 'proposition acceptée depuis par un humain, laissée telle quelle',
     ];
 
     public function __construct(private readonly AppliquerEnrichissement $appliquer, private readonly Propositions $propositions) {}
@@ -61,7 +64,8 @@ final class AnnulerLotEnrichissement
             throw new EnrichissementRefuse(EnrichissementRefuse::FERME);
         }
 
-        return WorkspaceContext::run($espace, fn (): array => DB::transaction(fn (): array => $this->dansTransaction($espace, $lot, $par, $apercu)));
+        // Reprise bornée si la base a dû trancher un interblocage : tout a été annulé, on recommence.
+        return WorkspaceContext::run($espace, fn (): array => DB::transaction(fn (): array => $this->dansTransaction($espace, $lot, $par, $apercu), AppliquerEnrichissement::ESSAIS));
     }
 
     /** @return array{lot: string, apercu: bool, remises: list<Remise>, laissees: list<Laissee>, corbeille: list<array{entite: string, entite_id: int}>, propositions_refermees: int} */
@@ -70,8 +74,9 @@ final class AnnulerLotEnrichissement
         if (! $apercu) {
             DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['reseau_enrichissements:' . $espace]);
         }
-        $file = array_values(DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('lot_id', $lot)->orderBy('id')->when(! $apercu, static fn (Builder $q): Builder => $q->lockForUpdate())
-            ->get(['id', 'subject_ref', 'charge', 'cible_entreprise_id', 'cible_contact_id', 'decidee_le'])->all());
+        $verrou = static fn (Builder $q): Builder => $apercu ? $q : $q->lockForUpdate();
+        $file = array_values($verrou(DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('lot_id', $lot)->orderBy('id'))
+            ->get(['id', 'statut', 'charge', 'cible_entreprise_id', 'cible_contact_id', 'decidee_le'])->all());
         if ($file === []) {
             throw new EnrichissementRefuse(EnrichissementRefuse::INTROUVABLE);
         }
@@ -79,46 +84,133 @@ final class AnnulerLotEnrichissement
         if (in_array('annulation', array_column($journal, 'geste'), true)) {
             throw new EnrichissementRefuse(EnrichissementRefuse::LOT_DEJA_ANNULE);
         }
-        $depuis = CarbonImmutable::parse((string) min(array_column($file, 'decidee_le')));
-        if ($depuis->lt(now()->subDays(self::JOURS))) {
+        // Une ligne effacée peut avoir perdu sa date de décision : son journal la garde.
+        $dates = array_filter([...array_column($file, 'decidee_le'), ...array_column($journal, 'le')]);
+        $depuis = $dates === [] ? null : CarbonImmutable::parse((string) min(array_filter(array_column($file, 'decidee_le')) ?: $dates));
+        if ($depuis === null || $depuis->lt(now()->subDays(self::JOURS))) {
             throw new EnrichissementRefuse(EnrichissementRefuse::LOT_TROP_ANCIEN);
         }
-        $references = array_map('strval', array_column($file, 'subject_ref'));
+
+        $touchees = $this->touchees($file, $journal);
+        $contexte = $this->contexte($espace, $lot, $touchees);
+        $remontee = new RemonteeDesChamps($contexte['historique'], $contexte['lots'], $contexte['ecartees']);
         // Avant les fiches : accepter une proposition verrouille dans ce sens (proposition, puis fiche).
-        $ouvertes = DB::table('propositions_champs')->where('workspace_id', $espace)->where('origine', AppliquerEnrichissement::ORIGINE)->whereIn('reference_externe', $references)
-            ->where('statut', 'en_attente')->orderBy('id')->when(! $apercu, static fn (Builder $q): Builder => $q->lockForUpdate())->pluck('id')->all();
+        $liees = $this->propositionsLiees($espace, $journal, $contexte, $verrou);
         $fiches = [];
         foreach (self::TABLES as $entite => $table) {
-            $ids = array_unique(array_column(array_filter($journal, static fn (stdClass $j): bool => $j->entite === $entite), 'entite_id'));
-            $fiches[$entite] = DB::table($table)->where('workspace_id', $espace)->whereIn('id', $ids)->orderBy('id')->when(! $apercu, static fn (Builder $q): Builder => $q->lockForUpdate())->get(['*', 'deleted_at'])->keyBy('id')->all();
+            $fiches[$entite] = $verrou(DB::table($table)->where('workspace_id', $espace)->whereIn('id', array_keys($touchees[$entite]))->orderBy('id'))->get(['*', 'deleted_at'])->keyBy('id')->all();
         }
 
-        $opposees = $this->opposees($espace, $fiches, $journal);
-        $creees = $this->creees($fiches, $file, $journal, ['lot' => $lot, 'enrichissements' => array_map('intval', array_column($file, 'id')), 'references' => $references, 'depuis' => $depuis]);
-        $champs = $this->champs($fiches, $journal, $opposees, $creees['parties']);
+        $opposees = $this->opposees($espace, $fiches, $journal, $remontee);
+        $creees = $this->creees($espace, $fiches, $file, $lot, $contexte, $remontee, $depuis);
+        $champs = $this->champs($fiches, $journal, $opposees, $creees['parties'], $remontee);
+        $acceptees = $this->acceptees($fiches, $journal, $liees['acceptees'], $creees['parties']);
 
         if (! $apercu) {
             $env = ['espace' => $espace, 'lot' => $lot, 'par' => (string) $par->id];
-            foreach ($champs['lignes'] as [$j, $avant, $origine]) {
-                JournalEnrichissement::ecrire($env + ['enr' => (int) $j->enrichissement_id], $j->entite, (int) $j->entite_id, 'annulation', $j->champ, $avant, $j->valeur_avant, $origine);
+            foreach ($champs['lignes'] as [$enr, $entite, $id, $champ, $avant, $apres, $origine]) {
+                JournalEnrichissement::ecrire($env + ['enr' => $enr], $entite, $id, 'annulation', $champ, $avant, $apres, $origine);
             }
             $this->remettre($espace, $champs['ecritures']);
             foreach ($creees['corbeille'] as $c) {
                 $this->jeter($espace, $c['entite'], $c['entite_id'], (string) $par->id);
-                JournalEnrichissement::ecrire($env + ['enr' => $creees['enrichissement'][$c['entite']][$c['entite_id']]], $c['entite'], $c['entite_id'], 'annulation', 'deleted_at', null, now()->toIso8601String());
+                JournalEnrichissement::ecrire($env + ['enr' => $touchees[$c['entite']][$c['entite_id']]], $c['entite'], $c['entite_id'], 'annulation', 'deleted_at', null, now()->toIso8601String());
             }
-            foreach ($ouvertes as $id) {
-                $this->propositions->refuser($espace, (int) $id, $par);
+            foreach ($liees['a_refermer'] as $id) {
+                $this->propositions->refuser($espace, $id, $par);
             }
             foreach ($file as $l) {
-                $this->clore($espace, $l, isset($opposees[Propositions::PERSONNE][(int) $l->cible_contact_id]) || $this->transmissionOpposee($espace, $l));
+                $this->clore($espace, $l, isset($opposees[Propositions::PERSONNE][(int) $l->cible_contact_id]));
                 // Au moins une ligne par transmission : c'est elle qui dit « déjà annulé », même si rien n'était à remettre.
                 JournalEnrichissement::ecrire($env + ['enr' => (int) $l->id], Propositions::ENTREPRISE, (int) $l->cible_entreprise_id, 'annulation');
             }
         }
 
-        return ['lot' => $lot, 'apercu' => $apercu, 'remises' => $champs['remises'], 'laissees' => [...$creees['laissees'], ...$champs['laissees']],
-            'corbeille' => $creees['corbeille'], 'propositions_refermees' => count($ouvertes)];
+        return ['lot' => $lot, 'apercu' => $apercu, 'remises' => $champs['remises'], 'laissees' => [...$creees['laissees'], ...$champs['laissees'], ...$acceptees],
+            'corbeille' => $creees['corbeille'], 'propositions_refermees' => count($liees['a_refermer'])];
+    }
+
+    // ── Ce qu'il faut savoir avant de décider (lecture seule) ───────────────
+
+    /**
+     * Fiches écrites ou visées par le lot, avec une de ses transmissions (pour le journal).
+     *
+     * @param  list<stdClass>  $file
+     * @param  list<stdClass>  $journal
+     * @return array<string, array<int, int>>
+     */
+    private function touchees(array $file, array $journal): array
+    {
+        $touchees = [Propositions::ENTREPRISE => [], Propositions::PERSONNE => []];
+        foreach ($file as $l) {
+            foreach ([Propositions::ENTREPRISE => $l->cible_entreprise_id, Propositions::PERSONNE => $l->cible_contact_id] as $entite => $id) {
+                if ($id !== null) {
+                    $touchees[$entite][(int) $id] ??= (int) $l->id;
+                }
+            }
+        }
+        foreach ($journal as $j) {
+            $touchees[$j->entite][(int) $j->entite_id] ??= (int) $j->enrichissement_id;
+        }
+
+        return $touchees;
+    }
+
+    /**
+     * L'histoire de ces fiches, tous lots confondus, et les lots déjà annulés (celui-ci compris).
+     *
+     * @param  array<string, array<int, int>>  $touchees
+     * @return array{historique: list<stdClass>, lots: list<string>, ecartees: list<int>, enrichissements: list<int>, references: list<string>}
+     */
+    private function contexte(string $espace, string $lot, array $touchees): array
+    {
+        [$entreprises, $personnes] = [array_keys($touchees[Propositions::ENTREPRISE]), array_keys($touchees[Propositions::PERSONNE])];
+        $historique = array_values(DB::table('reseau_enrichissements_journal')->where('workspace_id', $espace)->where(static fn (Builder $q): Builder => $q
+            ->where(static fn (Builder $w): Builder => $w->where('entite', Propositions::ENTREPRISE)->whereIn('entite_id', $entreprises))
+            ->orWhere(static fn (Builder $w): Builder => $w->where('entite', Propositions::PERSONNE)->whereIn('entite_id', $personnes)))->orderBy('id')->get()->all());
+        $lignes = DB::table('reseau_enrichissements')->where('workspace_id', $espace)->whereNotNull('lot_id')->where(static fn (Builder $q): Builder => $q
+            ->whereIn('cible_entreprise_id', $entreprises)->orWhereIn('cible_contact_id', $personnes)->orWhereIn('id', array_unique(array_column($historique, 'enrichissement_id'))))
+            ->orderBy('id')->get(['id', 'lot_id', 'subject_ref', 'statut']);
+        $lots = [$lot, ...DB::table('reseau_enrichissements_journal')->where('workspace_id', $espace)->whereIn('lot_id', $lignes->pluck('lot_id')->unique()->all())
+            ->where('geste', 'annulation')->distinct()->pluck('lot_id')->all()];
+        $annulees = $lignes->whereIn('lot_id', $lots);
+
+        return ['historique' => $historique, 'lots' => array_values(array_map('strval', $lots)),
+            'ecartees' => array_values(array_map('intval', $lignes->whereIn('statut', self::DEFINITIFS)->pluck('id')->all())),
+            'enrichissements' => array_values(array_map('intval', $annulees->pluck('id')->all())), 'references' => array_values(array_map('strval', $annulees->pluck('subject_ref')->all()))];
+    }
+
+    /**
+     * Propositions liées à CE lot (jamais celles d'une autre validation de la même transmission) : à refermer, ou acceptées depuis.
+     *
+     * @param  list<stdClass>  $journal
+     * @param  array{historique: list<stdClass>, lots: list<string>, ...}  $contexte
+     * @param  Closure(Builder): Builder  $verrou
+     * @return array{a_refermer: list<int>, acceptees: list<stdClass>}
+     */
+    private function propositionsLiees(string $espace, array $journal, array $contexte, Closure $verrou): array
+    {
+        $duLot = array_filter(array_map(JournalEnrichissement::proposition(...), $journal));
+        $ouvertes = $tenues = [];
+        foreach ($contexte['historique'] as $j) {
+            $p = JournalEnrichissement::proposition($j);
+            if ($p !== null && in_array($j->lot_id, $contexte['lots'], true)) {
+                $ouvertes = $p['ouverte'] ? [...$ouvertes, $p['id']] : $ouvertes;
+            } elseif ($p !== null) {
+                $tenues[] = $p['id'];
+            }
+        }
+        $sortie = ['a_refermer' => [], 'acceptees' => []];
+        foreach ($verrou(DB::table('propositions_champs')->where('workspace_id', $espace)->whereIn('id', array_column($duLot, 'id'))->orderBy('id'))->get(['id', 'entite', 'entite_id', 'champ', 'statut', 'valeur_proposee']) as $p) {
+            $id = (int) $p->id;
+            if ($p->statut === 'en_attente' && in_array($id, $ouvertes, true) && ! in_array($id, $tenues, true)) {
+                $sortie['a_refermer'][] = $id;
+            } elseif ($p->statut === 'acceptee') {
+                $sortie['acceptees'][] = $p;
+            }
+        }
+
+        return $sortie;
     }
 
     // ── Le calcul (lecture seule, commun à l'aperçu et à l'annulation) ──────
@@ -126,11 +218,11 @@ final class AnnulerLotEnrichissement
     /**
      * Fiches opposées aujourd'hui, par leur état actuel OU par la valeur qu'on remettrait.
      *
-     * @param  array<string, array<int, stdClass>>  $fiches
+     * @param  Fiches  $fiches
      * @param  list<stdClass>  $journal
      * @return array<string, array<int, true>>
      */
-    private function opposees(string $espace, array $fiches, array $journal): array
+    private function opposees(string $espace, array $fiches, array $journal, RemonteeDesChamps $remontee): array
     {
         $opposees = [Propositions::ENTREPRISE => [], Propositions::PERSONNE => []];
         foreach ($fiches[Propositions::ENTREPRISE] as $id => $f) {
@@ -140,9 +232,10 @@ final class AnnulerLotEnrichissement
         }
         foreach ($fiches[Propositions::PERSONNE] as $id => $f) {
             $personnes = [$f];
-            foreach ($journal as $j) {
-                if ($j->entite === Propositions::PERSONNE && (int) $j->entite_id === $id && in_array($j->champ, ['email', 'phone', 'person_key'], true) && ! in_array($j->valeur_avant, [null, '', self::EFFACE], true)) {
-                    $personnes[] = (object) ([$j->champ => $j->valeur_avant] + ['id' => 0, 'email' => null, 'phone' => null, 'person_key' => null]);
+            foreach (array_intersect(self::meneuses($journal, Propositions::PERSONNE, $id), ['email', 'phone']) as $champ) {
+                $r = $remontee->pour(Propositions::PERSONNE, $f, $champ);
+                if ($r !== null) {
+                    $personnes[] = (object) ([$champ => $r['valeur']] + $r['suivent'] + ['id' => 0, 'email' => null, 'phone' => null, 'person_key' => null]);
                 }
             }
             $siren = DB::table('companies')->where('workspace_id', $espace)->where('id', $f->company_id)->first(['siren', 'deleted_at'])?->siren;
@@ -155,26 +248,28 @@ final class AnnulerLotEnrichissement
     }
 
     /**
-     * Fiches créées par le lot : corbeille, ou laissées avec la raison.
+     * Fiches créées par ce lot (corbeille, ou laissées avec la raison) ; et celles d'un lot annulé plus tôt, si plus rien ne les retient.
      *
-     * @param  array<string, array<int, stdClass>>  $fiches
+     * @param  Fiches  $fiches
      * @param  list<stdClass>  $file
-     * @param  list<stdClass>  $journal
-     * @param  array{lot: string, enrichissements: list<int>, references: list<string>, depuis: CarbonImmutable}  $du
-     * @return array{corbeille: list<array{entite: string, entite_id: int}>, laissees: list<Laissee>, parties: array<string, list<int>>, enrichissement: array<string, array<int, int>>}
+     * @param  array{historique: list<stdClass>, lots: list<string>, enrichissements: list<int>, references: list<string>, ...}  $contexte
+     * @return array{corbeille: list<array{entite: string, entite_id: int}>, laissees: list<Laissee>, parties: array<string, list<int>>}
      */
-    private function creees(array $fiches, array $file, array $journal, array $du): array
+    private function creees(string $espace, array $fiches, array $file, string $lot, array $contexte, RemonteeDesChamps $remontee, CarbonImmutable $depuis): array
     {
-        $sortie = ['corbeille' => [], 'laissees' => [], 'parties' => [Propositions::ENTREPRISE => [], Propositions::PERSONNE => []], 'enrichissement' => [Propositions::ENTREPRISE => [], Propositions::PERSONNE => []]];
+        $sortie = ['corbeille' => [], 'laissees' => [], 'parties' => [Propositions::ENTREPRISE => [], Propositions::PERSONNE => []]];
         $entrepriseDe = array_column($file, 'cible_entreprise_id', 'cible_contact_id');
+        $dejaParties = $this->dejaParties($espace, array_keys($fiches[Propositions::ENTREPRISE]), $contexte['lots']);
         foreach ([Propositions::PERSONNE, Propositions::ENTREPRISE] as $entite) {
-            foreach ($journal as $j) {
-                if ($j->geste !== 'fiche_creee' || $j->entite !== $entite) {
+            foreach (array_reverse($contexte['historique']) as $j) {
+                if ($j->geste !== 'fiche_creee' || $j->entite !== $entite || ! in_array($j->lot_id, $contexte['lots'], true)) {
                     continue;
                 }
                 $id = (int) $j->entite_id;
                 $f = $fiches[$entite][$id] ?? null;
-                $tables = $f === null || $f->deleted_at !== null ? [] : RattachementsDepuis::trouver($entite, $id, $f->person_key ?? null, $du + ['personnes_parties' => $sortie['parties'][Propositions::PERSONNE]]);
+                $du = ['lots' => $contexte['lots'], 'enrichissements' => $contexte['enrichissements'], 'references' => $contexte['references'],
+                    'depuis' => $depuis->min(CarbonImmutable::parse((string) $j->le)), 'personnes_parties' => [...$dejaParties, ...$sortie['parties'][Propositions::PERSONNE]]];
+                $tables = $f === null || $f->deleted_at !== null ? [] : RattachementsDepuis::trouver($entite, $id, $f->person_key ?? null, $du);
                 // Passée dans une autre entreprise (fusion) : c'est aussi un rattachement.
                 if ($f !== null && $entite === Propositions::PERSONNE && (int) $f->company_id !== (int) ($entrepriseDe[$id] ?? 0)) {
                     $tables[] = 'companies';
@@ -183,16 +278,15 @@ final class AnnulerLotEnrichissement
                     $f === null => 'introuvable',
                     $f->deleted_at !== null => 'a_la_corbeille',
                     $tables !== [] => 'rattachee_depuis',
-                    array_intersect(OriginesDesChamps::decoder($f->field_origins), Taxonomy::FIELD_ORIGINS_PROTEGEES) !== [] => 'modifiee_depuis',
+                    $remontee->corrigeeDepuis($entite, $f, $j, Taxonomy::FIELD_ORIGINS_PROTEGEES) => 'modifiee_depuis',
                     default => null,
                 };
                 if ($raison === null) {
                     $sortie['corbeille'][] = ['entite' => $entite, 'entite_id' => $id];
-                    $sortie['enrichissement'][$entite][$id] = (int) $j->enrichissement_id;
-                } else {
+                } elseif ($j->lot_id === $lot) { // celle d'un autre lot a été annoncée quand il a été annulé
                     $sortie['laissees'][] = self::laissee($entite, $id, null, $raison, $tables);
                 }
-                if ($raison === null || $raison === 'a_la_corbeille') {
+                if ($raison === null || ($raison === 'a_la_corbeille' && $j->lot_id === $lot)) {
                     $sortie['parties'][$entite][] = $id;
                 }
             }
@@ -202,63 +296,110 @@ final class AnnulerLotEnrichissement
     }
 
     /**
-     * Champs écrits par le lot, du plus récent au plus ancien : deux transmissions du lot sur un même champ se remontent dans l'ordre.
+     * Personnes de ces entreprises, créées par un lot annulé et déjà à la corbeille : elles ne retiennent plus leur entreprise.
      *
-     * @param  array<string, array<int, stdClass>>  $fiches  copies de travail : l'état y avance au fil du journal
+     * @param  list<int>  $entreprises
+     * @param  list<string>  $lots
+     * @return list<int>
+     */
+    private function dejaParties(string $espace, array $entreprises, array $lots): array
+    {
+        $creees = DB::table('reseau_enrichissements_journal')->where('workspace_id', $espace)->whereIn('lot_id', $lots)->where('geste', 'fiche_creee')->where('entite', Propositions::PERSONNE)->pluck('entite_id')->all();
+
+        return array_values(array_map('intval', DB::table('contacts')->where('workspace_id', $espace)->whereIn('company_id', $entreprises)->whereIn('id', $creees)->whereNotNull('deleted_at')->pluck('id')->all()));
+    }
+
+    /**
+     * Champs écrits par le lot : ce qu'on remet, et ce qu'on laisse avec la raison.
+     *
+     * @param  Fiches  $fiches
      * @param  list<stdClass>  $journal
      * @param  array<string, array<int, true>>  $opposees
      * @param  array<string, list<int>>  $parties  fiches qui partent à la corbeille : leurs valeurs restent, pour qui les restaurerait
-     * @return array{remises: list<Remise>, laissees: list<Laissee>, ecritures: array<string, array<int, array<string, ?string>>>, lignes: list<array{0: stdClass, 1: ?string, 2: ?string}>}
+     * @return array{remises: list<Remise>, laissees: list<Laissee>, ecritures: array<string, array<int, array<string, ?string>>>, lignes: list<array{0: int, 1: string, 2: int, 3: string, 4: ?string, 5: ?string, 6: ?string}>}
      */
-    private function champs(array $fiches, array $journal, array $opposees, array $parties): array
+    private function champs(array $fiches, array $journal, array $opposees, array $parties, RemonteeDesChamps $remontee): array
     {
         $sortie = ['remises' => [], 'laissees' => [], 'ecritures' => [], 'lignes' => []];
-        $lignes = array_values(array_filter($journal, static fn (stdClass $j): bool => in_array($j->geste, ['champ_rempli', 'champ_remplace'], true)
-            && ! in_array((int) $j->entite_id, $parties[$j->entite], true)));
-        // La colonne qui mène passe avant celles qui la suivent, à l'intérieur d'une même transmission.
-        usort($lignes, static fn (stdClass $a, stdClass $b): int => [$b->enrichissement_id, isset(self::SUIT[$a->champ]), $b->id] <=> [$a->enrichissement_id, isset(self::SUIT[$b->champ]), $a->id]);
-        $remis = [];
-        foreach ($lignes as $j) {
+        $vus = [];
+        foreach ($journal as $j) {
             $id = (int) $j->entite_id;
+            $champ = RemonteeDesChamps::SUIT[$j->champ] ?? $j->champ;
+            if (! RemonteeDesChamps::ecrit($j) || in_array($id, $parties[$j->entite], true) || isset($vus["{$j->entite}.{$id}.{$champ}"])) {
+                continue;
+            }
+            $vus["{$j->entite}.{$id}.{$champ}"] = true;
+            $duChamp = array_filter($journal, static fn (stdClass $l): bool => RemonteeDesChamps::ecrit($l) && $l->entite === $j->entite && (int) $l->entite_id === $id && (RemonteeDesChamps::SUIT[$l->champ] ?? $l->champ) === $champ);
             $f = $fiches[$j->entite][$id] ?? null;
-            $actuelle = $f === null || $f->{$j->champ} === null ? null : rtrim((string) $f->{$j->champ});
-            $meneuse = self::SUIT[$j->champ] ?? null;
-            $cle = $j->enrichissement_id . '.' . $j->entite . '.' . $id . '.';
+            $r = $f === null ? null : $remontee->pour($j->entite, $f, $champ);
             $raison = match (true) {
                 $f === null => 'introuvable',
                 $f->deleted_at !== null => 'a_la_corbeille',
                 isset($opposees[$j->entite][$id]) => 'opposee_depuis',
-                in_array(self::EFFACE, [$j->valeur_avant, $j->valeur_apres], true) => 'journal_efface',
-                $meneuse !== null && array_key_exists($cle . $meneuse, $remis) => $remis[$cle . $meneuse] ? null : 'modifiee_depuis',
-                $actuelle !== rtrim((string) $j->valeur_apres) => 'modifiee_depuis',
-                // Même valeur, mais une autre source l'a confirmée depuis : elle n'est plus celle du lot.
-                $meneuse === null && ! in_array(OriginesDesChamps::decoder($f->field_origins)[$j->champ] ?? null, Propositions::ORIGINES, true) => 'modifiee_depuis',
+                $r === null => in_array(RemonteeDesChamps::EFFACE, [...array_column($duChamp, 'valeur_avant'), ...array_column($duChamp, 'valeur_apres')], true) ? 'journal_efface' : 'modifiee_depuis',
                 // Une fiche garde toujours une ancre : SIREN ou identifiant de source.
-                $j->champ === 'siren' && $j->valeur_avant === null && ($f->foreign_id ?? null) === null => 'modifiee_depuis',
+                $champ === 'siren' && $r['valeur'] === null && ($f->foreign_id ?? null) === null => 'modifiee_depuis',
                 default => null,
             };
-            $remis[$cle . $j->champ] = $raison === null;
-            if ($raison !== null || $f === null) {
-                $sortie['laissees'][] = self::laissee($j->entite, $id, $j->champ, (string) $raison);
+            if ($raison !== null) {
+                foreach (array_unique(array_column($duChamp, 'champ')) as $c) {
+                    $sortie['laissees'][] = self::laissee($j->entite, $id, $c, $raison);
+                }
 
                 continue;
             }
-            $sortie['lignes'][] = [$j, $actuelle, JournalEnrichissement::origine($f, $j->champ)];
-            $sortie['remises'][] = ['entite' => $j->entite, 'entite_id' => $id, 'champ' => $j->champ, 'valeur_actuelle' => $actuelle, 'valeur_remise' => $j->valeur_avant];
-            $f->{$j->champ} = $j->valeur_avant;
-            $sortie['ecritures'][$j->entite][$id][$j->champ] = $j->valeur_avant;
-            if ($meneuse === null) {
-                [$origine, $date] = JournalEnrichissement::lireOrigine($j->origine_avant);
-                foreach (['field_origins' => $origine, 'field_origins_at' => $date] as $colonne => $valeur) {
-                    $carte = OriginesDesChamps::decoder($f->{$colonne});
-                    unset($carte[$j->champ]);
-                    $f->{$colonne} = OriginesDesChamps::encoder($valeur === null ? $carte : $carte + [$j->champ => $valeur]);
-                    $sortie['ecritures'][$j->entite][$id][$colonne] = $f->{$colonne};
-                }
+            foreach ([$champ => $r['valeur']] + $r['suivent'] as $c => $valeur) {
+                $actuelle = $f->{$c} === null ? null : rtrim((string) $f->{$c});
+                $sortie['lignes'][] = [(int) $j->enrichissement_id, $j->entite, $id, $c, $actuelle, $valeur, $c === $champ ? JournalEnrichissement::origine($f, $c) : null];
+                $sortie['remises'][] = ['entite' => $j->entite, 'entite_id' => $id, 'champ' => $c, 'valeur_actuelle' => $actuelle, 'valeur_remise' => $valeur];
+                $sortie['ecritures'][$j->entite][$id][$c] = $f->{$c} = $valeur;
+            }
+            foreach (['field_origins' => $r['origine'], 'field_origins_at' => $r['date']] as $colonne => $valeur) {
+                $carte = OriginesDesChamps::decoder($f->{$colonne});
+                unset($carte[$champ]);
+                $sortie['ecritures'][$j->entite][$id][$colonne] = $f->{$colonne} = OriginesDesChamps::encoder($valeur === null ? $carte : $carte + [$champ => $valeur]);
             }
         }
 
         return $sortie;
+    }
+
+    /**
+     * Propositions du lot qu'un humain a acceptées ENSUITE, sur leur propre écran : c'est sa décision, on la laisse et on le dit.
+     *
+     * @param  Fiches  $fiches
+     * @param  list<stdClass>  $journal
+     * @param  list<stdClass>  $acceptees
+     * @param  array<string, list<int>>  $parties
+     * @return list<Laissee>
+     */
+    private function acceptees(array $fiches, array $journal, array $acceptees, array $parties): array
+    {
+        $laissees = [];
+        foreach ($acceptees as $p) {
+            $id = (int) $p->entite_id;
+            $f = $fiches[$p->entite][$id] ?? null;
+            $parLeLot = array_filter($journal, static fn (stdClass $j): bool => RemonteeDesChamps::ecrit($j) && $j->entite === $p->entite && (int) $j->entite_id === $id && $j->champ === $p->champ);
+            if ($parLeLot === [] && $f !== null && ! in_array($id, $parties[$p->entite], true) && RemonteeDesChamps::texte($f->{$p->champ}) === RemonteeDesChamps::texte($p->valeur_proposee)) {
+                $laissees[] = self::laissee($p->entite, $id, $p->champ, 'acceptee_depuis');
+            }
+        }
+
+        return $laissees;
+    }
+
+    /**
+     * Champs du lot sur cette fiche, sans ceux qui en suivent un autre.
+     *
+     * @param  list<stdClass>  $journal
+     * @return list<string>
+     */
+    private static function meneuses(array $journal, string $entite, int $id): array
+    {
+        return array_values(array_unique(array_map(
+            static fn (stdClass $j): string => RemonteeDesChamps::SUIT[$j->champ] ?? $j->champ,
+            array_filter($journal, static fn (stdClass $j): bool => RemonteeDesChamps::ecrit($j) && $j->entite === $entite && (int) $j->entite_id === $id),
+        )));
     }
 
     /**
@@ -300,8 +441,13 @@ final class AnnulerLotEnrichissement
         );
     }
 
-    private function clore(string $espace, stdClass $ligne, bool $opposee): void
+    /** Déjà opposée ou effacée : son état est définitif, le reste du lot s'annule quand même. */
+    private function clore(string $espace, stdClass $ligne, bool $personneOpposee): void
     {
+        if (in_array($ligne->statut, self::DEFINITIFS, true)) {
+            return;
+        }
+        $opposee = $personneOpposee || $this->transmissionOpposee($espace, $ligne);
         DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $ligne->id)
             ->update(($opposee ? ['statut' => 'opposee', 'charge' => '{}', 'candidats' => '[]'] : ['statut' => 'annulee']) + ['updated_at' => now()]);
     }

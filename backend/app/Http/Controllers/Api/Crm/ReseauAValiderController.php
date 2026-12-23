@@ -52,6 +52,7 @@ class ReseauAValiderController extends ConsoleController
         'lot_trop_ancien' => 'Ce lot a plus de 90 jours : il ne s\'annule plus.',
         'arbitrage_requis' => 'Plusieurs fiches possibles : choisissez la cible.',
         'cible_inconnue' => 'La cible choisie n\'est pas une fiche candidate.',
+        'aucune_candidate' => 'Aucune fiche à mettre à jour pour cette transmission : rien n\'a été écrit.',
         'hors_perimetre' => 'Cette transmission ne peut être que refusée.',
         'personne_absente' => 'Aucune personne n\'a été transmise.',
         'champ_sans_conflit' => 'Un champ accepté n\'est pas en conflit.',
@@ -129,7 +130,7 @@ class ReseauAValiderController extends ConsoleController
         ]);
 
         $choix = ['empreinte' => (string) $v['empreinte'], 'lot' => isset($v['lot_id']) ? strtolower((string) $v['lot_id']) : null, 'creer_nouvelle' => $creer || ($rattacher && ! isset($v['cible_contact_id'])),
-            'sans_completer' => $rattacher, 'valeurs' => $v['valeurs_modifiees'] ?? [], 'conflits_acceptes' => self::parColonne($v['champs_conflit_acceptes'] ?? [])];
+            'sans_completer' => $rattacher, 'mettre_a_jour' => ! $creer && ! $rattacher, 'valeurs' => $v['valeurs_modifiees'] ?? [], 'conflits_acceptes' => self::parColonne($v['champs_conflit_acceptes'] ?? [])];
         foreach (['cible_entreprise_id' => 'entreprise_id', 'cible_contact_id' => 'contact_id'] as $cle => $cible) {
             if (isset($v[$cle])) {
                 $choix[$cible] = (int) $v[$cle];

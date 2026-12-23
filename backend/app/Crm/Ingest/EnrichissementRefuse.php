@@ -28,6 +28,9 @@ final class EnrichissementRefuse extends RuntimeException
 
     public const CIBLE_INCONNUE = 'cible_inconnue';
 
+    /** « Mettre à jour » alors qu'aucune fiche ne correspond : jamais une création à la place. */
+    public const AUCUNE_CANDIDATE = 'aucune_candidate';
+
     /** Cible à la corbeille : jamais restaurée automatiquement. */
     public const FICHE_A_LA_CORBEILLE = 'fiche_a_la_corbeille';
 

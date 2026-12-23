@@ -14,6 +14,7 @@ use App\Crm\Ingest\EnrichissementRefuse;
 use App\Crm\Ingest\RattachementsDepuis;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\StatutOpposition;
+use App\Crm\Propositions\Propositions;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Models\User;
 use Database\Seeders\PermissionsAndRolesSeeder;
@@ -250,6 +251,111 @@ it('plusieurs transmissions sous un même lot : remontées dans l\'ordre inverse
     expect($f->denomination)->toBe('Ancien Nom')->and($f->city)->toBeNull()->and(json_decode($f->field_origins, true))->toBe([])->and($r['laissees'])->toBe([]);
 });
 
+it('transmissions validées dans l\'ordre inverse de leurs numéros : c\'est l\'ordre des validations qui compte', function (): void {
+    $ws = $this->ws;
+    $id = B::fiche($ws, ['denomination' => 'Ancien Nom', 'city' => null]);
+    $file = fn (string $nom): int => B::file($ws, ['candidats' => B::candidats($id), 'action_proposee' => 'mettre_a_jour'], null, ['denomination' => $nom]);
+    $accepter = ['conflits_acceptes' => ['entreprise' => ['denomination']]];
+    [$dix, $vingt] = [$file('Nom A'), $file('Nom B')];
+    $lot = mc05Appliquer($ws, $vingt, $this->owner, $accepter);
+    mc05Appliquer($ws, $dix, $this->owner, $accepter + ['lot' => $lot]);
+    $r = mc05Annuler($ws, $lot, $this->owner);
+    $f = B::lire($ws, 'companies', ['id' => $id]);
+    expect($f->denomination)->toBe('Ancien Nom')->and($f->city)->toBeNull()->and($r['laissees'])->toBe([])->and(json_decode($f->field_origins, true))->toBe([]);
+});
+
+it('deux lots sur un même champ : annuler le premier puis le second ne remet pas la valeur du premier', function (array $ordre): void {
+    $ws = $this->ws;
+    $id = B::fiche($ws, ['denomination' => 'Ancien Nom', 'field_origins' => '{"denomination":"declared"}', 'field_origins_at' => '{"denomination":"2026-01-02T03:04:05+00:00"}']);
+    $accepter = ['conflits_acceptes' => ['entreprise' => ['denomination']]];
+    $lots = array_map(fn (string $nom): string => mc05Appliquer($ws, B::file($ws, ['candidats' => B::candidats($id), 'action_proposee' => 'mettre_a_jour'], null, ['denomination' => $nom]), $this->owner, $accepter), ['Nom A', 'Nom B']);
+    foreach ($ordre as $i) {
+        $r = mc05Annuler($ws, $lots[$i], $this->owner);
+    }
+    $f = B::lire($ws, 'companies', ['id' => $id]);
+    expect($f->denomination)->toBe('Ancien Nom')->and(json_decode($f->field_origins, true))->toBe(['denomination' => 'declared'])
+        ->and(json_decode($f->field_origins_at, true))->toBe(['denomination' => '2026-01-02T03:04:05+00:00'])->and($r['laissees'])->toBe([]);
+})->with(['premier puis second' => [[0, 1]], 'second puis premier' => [[1, 0]]]);
+
+it('fiche créée par un lot, retenue par un second : elle part à la corbeille quand les deux sont annulés', function (array $ordre): void {
+    $ws = $this->ws;
+    $lots = [mc05Appliquer($ws, B::file($ws, [], ['email' => null]), $this->owner)];
+    $c = B::lire($ws, 'contacts', ['last_name' => 'Exemple']);
+    $lots[] = mc05Appliquer($ws, B::file($ws, ['candidats' => B::candidats((int) $c->company_id, (int) $c->id), 'action_proposee' => 'mettre_a_jour']), $this->owner);
+    expect(B::lire($ws, 'contacts', ['id' => $c->id])->email)->toBe('jeanne@exemple.test');
+    mc05Annuler($ws, $lots[$ordre[0]], $this->owner);
+    expect(B::lire($ws, 'contacts', ['id' => $c->id])->deleted_at)->toBeNull();
+    $r = mc05Annuler($ws, $lots[$ordre[1]], $this->owner);
+    expect(B::lire($ws, 'contacts', ['id' => $c->id])->deleted_at)->not->toBeNull()->and(B::lire($ws, 'companies', ['id' => $c->company_id])->deleted_at)->not->toBeNull()
+        ->and($r['laissees'])->toBe([]);
+})->with(['premier puis second' => [[0, 1]], 'second puis premier' => [[1, 0]]]);
+
+it('fiche créée par le lot puis changée sans que son origine le dise : l\'empreinte de création le voit, elle reste', function (): void {
+    $ws = $this->ws;
+    $lot = mc05Appliquer($ws, B::file($ws), $this->owner);
+    $c = (int) B::lire($ws, 'contacts', ['last_name' => 'Exemple'])->id;
+    B::dans($ws, fn () => DB::table('contacts')->where('id', $c)->update(['phone' => '0600000001']));
+    $creation = array_values(array_filter(B::journal($ws, $lot), fn (stdClass $j): bool => $j->geste === 'fiche_creee' && $j->entite === 'personne'))[0];
+    expect($creation->valeur_apres)->toContain('"phone"')->not->toContain('0600000000')->not->toContain('Exemple')->not->toContain('jeanne'); // jamais une valeur en clair
+    $r = mc05Annuler($ws, $lot, $this->owner);
+    expect(B::lire($ws, 'contacts', ['id' => $c])->deleted_at)->toBeNull()->and(mc05Raisons($r['laissees'])['personne.fiche'])->toBe('modifiee_depuis');
+});
+
+it('une ligne du lot est opposée ou effacée entre-temps : son état reste, le reste du lot s\'annule', function (string $statut): void {
+    $ws = $this->ws;
+    $a = B::fiche($ws, ['city' => null]);
+    $b = B::fiche($ws, ['city' => null, 'siren' => '987654324']);
+    $file = fn (int $id, string $siren): int => B::file($ws, ['candidats' => B::candidats($id), 'action_proposee' => 'mettre_a_jour'], null, ['siren' => $siren]);
+    [$un, $deux] = [$file($a, B::SIREN), $file($b, '987654324')];
+    $lot = mc05Appliquer($ws, $un, $this->owner);
+    mc05Appliquer($ws, $deux, $this->owner, ['lot' => $lot]);
+    B::dans($ws, fn () => DB::table('reseau_enrichissements')->where('id', $un)->update(['statut' => $statut, 'charge' => '{}', 'candidats' => '[]']));
+    $avant = (array) B::lire($ws, 'reseau_enrichissements', ['id' => $un]);
+    mc05Annuler($ws, $lot, $this->owner);
+    expect((array) B::lire($ws, 'reseau_enrichissements', ['id' => $un]))->toBe($avant)->and(B::lire($ws, 'reseau_enrichissements', ['id' => $deux])->statut)->toBe('annulee')
+        ->and(B::lire($ws, 'companies', ['id' => $a])->city)->toBeNull()->and(B::lire($ws, 'companies', ['id' => $b])->city)->toBeNull();
+})->with(['opposee', 'effacee']);
+
+it('une même transmission validée dans deux lots : seules les propositions ouvertes par CE lot sont refermées', function (): void {
+    $ws = $this->ws;
+    $id = B::fiche($ws, ['denomination' => 'Ancien Nom']);
+    $sujet = 'site:transmission:00000000-0000-4000-8000-0000000000b1';
+    $lots = array_map(fn (string $nom): string => mc05Appliquer($ws, B::file($ws, ['subject_ref' => $sujet, 'candidats' => B::candidats($id), 'action_proposee' => 'mettre_a_jour'], null, ['denomination' => $nom]), $this->owner), ['Nom Un', 'Nom Deux']);
+    expect(mc05Annuler($ws, $lots[0], $this->owner)['propositions_refermees'])->toBe(1)
+        ->and(B::dans($ws, fn () => DB::table('propositions_champs')->orderBy('id')->pluck('statut', 'valeur_proposee')->all()))->toBe(['Nom Un' => 'refusee', 'Nom Deux' => 'en_attente']);
+});
+
+it('même valeur proposée par deux lots : la proposition reste tant qu\'un des deux est valide', function (array $ordre): void {
+    $ws = $this->ws;
+    $id = B::fiche($ws, ['denomination' => 'Ancien Nom']);
+    $lots = array_map(fn (): string => mc05Appliquer($ws, B::file($ws, ['candidats' => B::candidats($id), 'action_proposee' => 'mettre_a_jour'], null), $this->owner), [0, 1]);
+    $statut = fn (): array => B::dans($ws, fn () => DB::table('propositions_champs')->pluck('statut')->all());
+    mc05Annuler($ws, $lots[$ordre[0]], $this->owner);
+    expect($statut())->toBe(['en_attente']);
+    mc05Annuler($ws, $lots[$ordre[1]], $this->owner);
+    expect($statut())->toBe(['refusee']);
+})->with(['premier puis second' => [[0, 1]], 'second puis premier' => [[1, 0]]]);
+
+it('proposition ouverte par un autre canal, seulement retrouvée par le lot : jamais refermée', function (): void {
+    $ws = $this->ws;
+    $id = B::fiche($ws, ['denomination' => 'Ancien Nom']);
+    B::dans($ws, fn () => app(Propositions::class)->proposer($ws, 'entreprise', $id, 'denomination', 'Exemple SAS', 'societe', 'autre-canal'));
+    $lot = mc05Appliquer($ws, B::file($ws, ['candidats' => B::candidats($id), 'action_proposee' => 'mettre_a_jour'], null), $this->owner);
+    expect(mc05Annuler($ws, $lot, $this->owner)['propositions_refermees'])->toBe(0)->and(B::lire($ws, 'propositions_champs', ['champ' => 'denomination'])->statut)->toBe('en_attente');
+});
+
+it('proposition du lot acceptée ensuite par un humain : sa décision reste, et l\'annulation le dit', function (): void {
+    $ws = $this->ws;
+    $id = B::fiche($ws, ['denomination' => 'Ancien Nom']);
+    $lot = mc05Appliquer($ws, B::file($ws, ['candidats' => B::candidats($id), 'action_proposee' => 'mettre_a_jour'], null), $this->owner);
+    B::dans($ws, function () use ($ws, $id): void {
+        $p = (int) DB::table('propositions_champs')->where('champ', 'denomination')->value('id');
+        app(Propositions::class)->accepter($ws, $p, $this->owner, Propositions::empreinte('entreprise', DB::table('companies')->where('id', $id)->first(), 'denomination'));
+    });
+    $r = mc05Annuler($ws, $lot, $this->owner);
+    expect(B::lire($ws, 'companies', ['id' => $id])->denomination)->toBe('Exemple SAS')->and(mc05Raisons($r['laissees'])['entreprise.denomination'])->toBe('acceptee_depuis');
+});
+
 it('aperçu : dit exactement ce que ferait l\'annulation, sans rien écrire', function (): void {
     $ws = $this->ws;
     $id = B::fiche($ws, ['city' => null, 'denomination' => 'Ancien Nom']);
@@ -315,6 +421,26 @@ it('verrous dans le même ordre que MC-04 : espace, file, entreprise, personnes'
     $ordre = [];
     mc05Annuler($ws, $lot, $this->owner);
     expect(array_values(array_unique(array_intersect($ordre, $verrous))))->toBe($verrous);
+});
+
+it('propositions puis fiches, à la validation comme à l\'annulation : le même ordre que l\'écran des propositions', function (): void {
+    $ws = $this->ws;
+    $id = B::fiche($ws, ['denomination' => 'Ancien Nom']);
+    $contact = B::contact($ws, $id, ['phone' => '0600000009']);
+    $file = fn (): int => B::file($ws, ['candidats' => B::candidats($id, $contact), 'action_proposee' => 'mettre_a_jour']);
+    $ordre = [];
+    DB::listen(function ($q) use (&$ordre): void {
+        if (preg_match('/from "(propositions_champs|companies|contacts)".*for update/', $q->sql, $m) === 1) {
+            $ordre[] = $m[1];
+        }
+    });
+    mc05Appliquer($ws, $file(), $this->owner); // ouvre les propositions
+    $ordre = [];
+    $lot = mc05Appliquer($ws, $file(), $this->owner, ['conflits_acceptes' => ['personne' => ['phone']]]);
+    expect($ordre[0])->toBe('propositions_champs')->and(array_values(array_unique($ordre)))->toBe(['propositions_champs', 'companies', 'contacts']);
+    $ordre = [];
+    mc05Annuler($ws, $lot, $this->owner);
+    expect(array_values(array_unique($ordre)))->toBe(['propositions_champs', 'companies', 'contacts']);
 });
 
 it('sous le rôle applicatif (RLS) : annule dans son espace, lit chaque table de rattachement, ne voit pas le lot d\'un autre', function (): void {

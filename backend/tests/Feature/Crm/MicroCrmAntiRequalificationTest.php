@@ -7,7 +7,12 @@
  * `MasqueProvenanceTiers`. Trois lectures : le CODE (toute classe de `app/` qui nomme la file), le SQL réellement joué par chaque route,
  * et les paramètres acceptés. Chaque lecture est essayée sur des exemples fautifs mis exprès : si elle les laissait passer, ce fichier rougirait.
  *
- * Ce que la garde ne voit pas : une lecture hors de `app/` (psql), ou un nom de colonne assemblé par morceaux.
+ * Quatrième lecture : une LISTE FERMÉE des fichiers de `app/` qui nomment `apporteur_ref`. Un fichier de plus rougit, même s'il ne nomme pas
+ * la file (elle pourrait lui arriver par une variable, une vue ou une méthode d'un autre fichier).
+ *
+ * Ce que la garde ne voit pas : une lecture hors de `app/` (psql, migration, vue SQL) ; un nom de colonne ou de table assemblé par morceaux ;
+ * une ligne lue avec `*` puis regroupée sous un autre nom ; dans un fichier de la liste, un usage nouveau de la référence hors de la file ;
+ * une route ajoutée plus tard, tant qu'elle n'est pas jouée ici.
  */
 
 use App\Models\Company;
@@ -24,6 +29,20 @@ uses(TestCase::class, RefreshDatabase::class);
 
 /** Classes qui SERVENT la file ou son journal à l'écran. */
 const MC09_SERVENT = ['app/Crm/Ingest/SituationEnrichissement.php', 'app/Http/Controllers/Api/Crm/ReseauAValiderController.php'];
+
+/** Les SEULS fichiers de `app/` qui nomment la référence d'un apporteur, et pourquoi. En ajouter un se relit. */
+const MC09_NOMMENT = [
+    'app/Crm/Ingest/DeclarationApporteurIngest.php' => 'réception d\'une déclaration : référence externe',
+    'app/Crm/Ingest/ReseauAttributionIngest.php' => 'réception d\'une attribution',
+    'app/Crm/Ingest/ReseauComplementIngest.php' => 'réception d\'un complément : référence externe',
+    'app/Crm/Ingest/ReseauEnrichissementIngest.php' => 'réception d\'un contact transmis : écrit la file, plafond d\'envois',
+    'app/Crm/Outbound/ReseauApporteurOutbound.php' => 'message de refus seulement',
+    'app/Http/Controllers/Api/Crm/HistoriqueApporteursController.php' => 'historique des attributions d\'une entreprise, hors de la file',
+    'app/Http/Controllers/Api/Crm/ReseauAValiderController.php' => '« Transmis par » : une transmission à la fois',
+    'app/Http/Controllers/Internal/ReseauApporteurDeclarationController.php' => 'contrôle du corps reçu',
+    'app/Http/Controllers/Internal/ReseauComplementEntrepriseController.php' => 'contrôle du corps reçu',
+    'app/Http/Controllers/Internal/ReseauEnrichissementContactController.php' => 'contrôle du corps reçu',
+];
 
 /** Source sans commentaires, une instruction par élément. */
 function mc09Instructions(string $source): array
@@ -98,12 +117,12 @@ function mc09SqlFautif(string $sql): bool
     return preg_match('/(\b(where|group by|order by|partition by|having|distinct|on)\b|\bcount\s*\()(?:(?!\bfrom\b).)*apporteur_ref/is', $sql) === 1;
 }
 
-/** @return array<string, string> chemin => source, pour toute classe de `app/` qui nomme la file ou son journal */
-function mc09Fichiers(): array
+/** @return array<string, string> chemin => source, pour toute classe de `app/` qui nomme ceci (par défaut : la file ou son journal) */
+function mc09Fichiers(string $nom = 'reseau_enrichissements'): array
 {
     $trouves = [];
     foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(app_path(), FilesystemIterator::SKIP_DOTS)) as $f) {
-        if ($f->getExtension() === 'php' && str_contains($source = (string) file_get_contents($f->getPathname()), 'reseau_enrichissements')) {
+        if ($f->getExtension() === 'php' && str_contains($source = (string) file_get_contents($f->getPathname()), $nom)) {
             $trouves['app' . str_replace('\\', '/', substr($f->getPathname(), strlen(app_path())))] = $source;
         }
     }
@@ -116,6 +135,10 @@ test('MC-09 — aucun regroupement, filtre, tri, compteur ni statistique par app
     $fichiers = mc09Fichiers();
     expect(array_keys($fichiers))->toContain(...MC09_SERVENT)->toContain('app/Crm/Ingest/ReseauEnrichissementIngest.php', 'app/Crm/Ingest/AnnulerLotEnrichissement.php');
     expect(array_filter(array_map(mc09FautesApporteur(...), $fichiers)))->toBe([]);
+});
+
+test('MC-09 — liste fermée : aucun autre fichier de l\'application ne nomme la référence d\'un apporteur', function (): void {
+    expect(array_keys(mc09Fichiers('apporteur_ref')))->toBe(array_keys(MC09_NOMMENT));
 });
 
 test('MC-09 — TÉMOIN : la lecture du code rougit sur chaque exemple fautif mis exprès', function (string $exemple, string $faute): void {

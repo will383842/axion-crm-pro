@@ -11,6 +11,7 @@ use App\Crm\Propositions\Propositions;
 use App\Crm\Sites\SiteFiable;
 use App\Models\User;
 use App\Support\WorkspaceContext;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -43,13 +44,16 @@ final class AppliquerEnrichissement
     /** Méthode de site « devinée » (préfixe `guess`) : jamais considérée comme vérifiée. */
     private const METHODE_SITE = SiteFiable::PREFIXE_DEVINE . '_apporteur';
 
+    /** Reprises si la base a dû trancher un interblocage (la transaction entière a été annulée). */
+    public const ESSAIS = 3;
+
     /** Une sélection multiple s'enchaîne sous un même lot pendant ce délai. */
     private const LOT_OUVERT_MINUTES = 60;
 
     public function __construct(private readonly ReseauEnrichissementIngest $reception, private readonly Propositions $propositions) {}
 
     /**
-     * @param  array{entreprise_id?: int, contact_id?: int, creer_nouvelle?: bool, sans_completer?: bool, lot?: ?string, empreinte?: string, valeurs?: array<string, array<string, ?string>>, conflits_acceptes?: array<string, list<string>>}  $choix
+     * @param  array{entreprise_id?: int, contact_id?: int, creer_nouvelle?: bool, sans_completer?: bool, mettre_a_jour?: bool, lot?: ?string, empreinte?: string, valeurs?: array<string, array<string, ?string>>, conflits_acceptes?: array<string, list<string>>}  $choix
      * @return string identifiant du lot (une décision = un lot)
      *
      * @throws EnrichissementRefuse
@@ -63,6 +67,7 @@ final class AppliquerEnrichissement
         try {
             $applique = WorkspaceContext::run($espace, fn (): bool => DB::transaction(
                 fn (): bool => $this->dansTransaction($espace, $enrichissementId, $par, $choix, $lot),
+                self::ESSAIS,
             ));
         } catch (QueryException $e) {
             // Unicité (SIREN, ou même nom dans la même entreprise, corbeille comprise) : tout est annulé, jamais de doublon.
@@ -76,7 +81,7 @@ final class AppliquerEnrichissement
     }
 
     /**
-     * @param  array{entreprise_id?: int, contact_id?: int, creer_nouvelle?: bool, sans_completer?: bool, lot?: ?string, empreinte?: string, valeurs?: array<string, array<string, ?string>>, conflits_acceptes?: array<string, list<string>>}  $choix
+     * @param  array{entreprise_id?: int, contact_id?: int, creer_nouvelle?: bool, sans_completer?: bool, mettre_a_jour?: bool, lot?: ?string, empreinte?: string, valeurs?: array<string, array<string, ?string>>, conflits_acceptes?: array<string, list<string>>}  $choix
      * @return bool faux : opposée (l'état de la file est écrit, aucune fiche ne l'est)
      */
     private function dansTransaction(string $espace, int $id, string $par, array $choix, string $lot): bool
@@ -116,7 +121,9 @@ final class AppliquerEnrichissement
             return $this->ecarter($espace, $id);
         }
 
-        // Verrous dans l'ordre du reste du CRM : l'entreprise, puis les personnes par numéro.
+        // Verrous dans l'ordre du reste du CRM : les propositions en attente (l'écran des propositions verrouille proposition puis fiche),
+        // l'entreprise, puis les personnes par numéro.
+        $this->verrouillerPropositions($espace, $candidats);
         $entreprise = $this->entrepriseCible($espace, $ligne, $choix, $candidats['entreprise']);
         $connues = $p === null || $candidats['personne'] === [] ? [] : DB::table('contacts')->where('workspace_id', $espace)
             ->whereIn('id', array_keys($candidats['personne']))->orderBy('id')->lockForUpdate()->get(['*', 'deleted_at'])->keyBy('id')->all();
@@ -258,10 +265,23 @@ final class AppliquerEnrichissement
         return $lus;
     }
 
+    /** @param  array{entreprise: array<int, string>, personne: array<int, string>}  $candidats */
+    private function verrouillerPropositions(string $espace, array $candidats): void
+    {
+        if ($candidats['entreprise'] === [] && $candidats['personne'] === []) {
+            return;
+        }
+        DB::table('propositions_champs')->where('workspace_id', $espace)->where('statut', 'en_attente')->where(static function (Builder $q) use ($candidats): void {
+            foreach ($candidats as $entite => $ids) {
+                $q->orWhere(static fn (Builder $w): Builder => $w->where('entite', $entite)->whereIn('entite_id', array_keys($ids)));
+            }
+        })->orderBy('id')->lockForUpdate()->pluck('id');
+    }
+
     /**
      * Fiche visée : choisie, ou l'unique candidate, ou création (`null` ; jamais si un candidat certain existe).
      *
-     * @param  array{entreprise_id?: int, contact_id?: int, creer_nouvelle?: bool, sans_completer?: bool, lot?: ?string, empreinte?: string, valeurs?: array<string, array<string, ?string>>, conflits_acceptes?: array<string, list<string>>}  $choix
+     * @param  array{entreprise_id?: int, contact_id?: int, creer_nouvelle?: bool, sans_completer?: bool, mettre_a_jour?: bool, lot?: ?string, empreinte?: string, valeurs?: array<string, array<string, ?string>>, conflits_acceptes?: array<string, list<string>>}  $choix
      * @param  array<int, string>  $candidats
      */
     private function entrepriseCible(string $espace, stdClass $ligne, array $choix, array $candidats): ?stdClass
@@ -269,7 +289,8 @@ final class AppliquerEnrichissement
         $id = $choix['entreprise_id'] ?? null;
         if ($id === null) {
             if ($candidats === []) {
-                return null;
+                // « Mettre à jour » ne crée jamais : c'est un autre choix, que l'humain doit faire.
+                return ($choix['mettre_a_jour'] ?? false) ? throw new EnrichissementRefuse(EnrichissementRefuse::AUCUNE_CANDIDATE) : null;
             }
             if (($choix['creer_nouvelle'] ?? false) === true) {
                 if ($ligne->action_proposee !== 'a_arbitrer' || array_intersect($candidats, [RapprochementApporteur::MEME_SIRET, RapprochementApporteur::MEME_SIREN]) !== []) {
@@ -292,7 +313,7 @@ final class AppliquerEnrichissement
     /**
      * Personne déjà connue : choisie parmi les candidates, ou l'unique candidate ; `null` = à créer.
      *
-     * @param  array{entreprise_id?: int, contact_id?: int, creer_nouvelle?: bool, sans_completer?: bool, lot?: ?string, empreinte?: string, valeurs?: array<string, array<string, ?string>>, conflits_acceptes?: array<string, list<string>>}  $choix
+     * @param  array{entreprise_id?: int, contact_id?: int, creer_nouvelle?: bool, sans_completer?: bool, mettre_a_jour?: bool, lot?: ?string, empreinte?: string, valeurs?: array<string, array<string, ?string>>, conflits_acceptes?: array<string, list<string>>}  $choix
      * @param  list<int>  $ids
      * @param  array<int, stdClass>  $connues
      */
@@ -343,7 +364,7 @@ final class AppliquerEnrichissement
             'lifecycle_stage' => 'nouveau', 'legal_basis' => 'legitimate_interest_b2b', 'website_method' => $site === null ? null : self::METHODE_SITE,
             'created_at' => now(), 'updated_at' => now(),
         ] + $identifiants + $valeurs + OriginesDesChamps::marquer(null, null, array_keys($valeurs), self::ORIGINE, now()->toIso8601String()));
-        JournalEnrichissement::ecrire($env, Propositions::ENTREPRISE, $id, 'fiche_creee');
+        JournalEnrichissement::ecrire($env, Propositions::ENTREPRISE, $id, 'fiche_creee', null, null, JournalEnrichissement::empreindre($identifiants + $valeurs));
 
         return $id;
     }
@@ -390,7 +411,7 @@ final class AppliquerEnrichissement
             'legal_basis' => 'legitimate_interest_b2b', 'email_status' => $email === null ? null : 'unknown', 'person_key' => CleDePersonne::pour($email),
             'created_at' => now(), 'updated_at' => now(),
         ] + $valeurs + OriginesDesChamps::marquer(null, null, array_keys($valeurs), self::ORIGINE, now()->toIso8601String()));
-        JournalEnrichissement::ecrire($env, Propositions::PERSONNE, $id, 'fiche_creee');
+        JournalEnrichissement::ecrire($env, Propositions::PERSONNE, $id, 'fiche_creee', null, null, JournalEnrichissement::empreindre($valeurs));
 
         return $id;
     }
@@ -436,13 +457,32 @@ final class AppliquerEnrichissement
             } else {
                 $issue = $this->propositions->proposer($env['espace'], $entite, (int) $fiche->id, $colonne, $valeur, self::ORIGINE, $env['reference']);
             }
+            $proposition = in_array($issue, [Propositions::PROPOSEE, Propositions::DEJA_PROPOSEE], true) ? $this->lier($env, $entite, (int) $fiche->id, $colonne, (string) $valeur, $issue === Propositions::PROPOSEE) : null;
             if (in_array($colonne, $env['acceptes'][$entite] ?? [], true)) {
-                if (! in_array($issue, [Propositions::PROPOSEE, Propositions::DEJA_PROPOSEE], true)) {
+                if ($proposition === null) {
                     throw new EnrichissementRefuse(EnrichissementRefuse::CHAMP_SANS_CONFLIT);
                 }
-                $this->accepterProposition($env, $entite, $fiche, $colonne, (string) $valeur);
+                $this->accepterProposition($env, $entite, $fiche, $colonne, (string) $valeur, $proposition);
             }
         }
+    }
+
+    /**
+     * Note au journal la proposition que cette validation vient d'ouvrir, ou qu'elle a trouvée déjà ouverte : annuler le lot ne refermera
+     * que les siennes.
+     *
+     * @param  array{espace: string, enr: int, lot: string, par: string, reference: string, acceptes: array<string, list<string>>}  $env
+     */
+    private function lier(array $env, string $entite, int $id, string $colonne, string $valeur, bool $ouverte): int
+    {
+        $proposition = DB::table('propositions_champs')->where('workspace_id', $env['espace'])->where('entite', $entite)->where('entite_id', $id)
+            ->where('champ', $colonne)->where('statut', 'en_attente')->whereRaw('md5(valeur_proposee) = md5(?)', [$valeur])->value('id');
+        if ($proposition === null) {
+            throw new EnrichissementRefuse(EnrichissementRefuse::SITUATION_CHANGEE);
+        }
+        JournalEnrichissement::lierProposition($env, $entite, $id, $colonne, (int) $proposition, $ouverte);
+
+        return (int) $proposition;
     }
 
     /**
@@ -451,20 +491,18 @@ final class AppliquerEnrichissement
      *
      * @param  array{espace: string, enr: int, lot: string, par: string, reference: string, acceptes: array<string, list<string>>}  $env
      */
-    private function accepterProposition(array $env, string $entite, stdClass $fiche, string $colonne, string $valeur): void
+    private function accepterProposition(array $env, string $entite, stdClass $fiche, string $colonne, string $valeur, int $proposition): void
     {
         $lire = static fn (): ?stdClass => DB::table(self::TABLES[$entite])->where('workspace_id', $env['espace'])->where('id', $fiche->id)->first(['*', 'deleted_at']);
-        $proposition = DB::table('propositions_champs')->where('workspace_id', $env['espace'])->where('entite', $entite)->where('entite_id', $fiche->id)
-            ->where('champ', $colonne)->where('statut', 'en_attente')->whereRaw('md5(valeur_proposee) = md5(?)', [$valeur])->value('id');
         $actuelle = $lire();
         $humain = User::query()->find($env['par']);
-        if ($proposition === null || $actuelle === null || ! $humain instanceof User) {
+        if ($actuelle === null || ! $humain instanceof User) {
             throw new EnrichissementRefuse(EnrichissementRefuse::SITUATION_CHANGEE);
         }
         $avant = $actuelle->{$colonne} === null ? null : (string) $actuelle->{$colonne};
         $origine = JournalEnrichissement::origine($actuelle, $colonne);
         try {
-            $this->propositions->accepter($env['espace'], (int) $proposition, $humain, Propositions::empreinte($entite, $actuelle, $colonne));
+            $this->propositions->accepter($env['espace'], $proposition, $humain, Propositions::empreinte($entite, $actuelle, $colonne));
         } catch (PropositionImpossible) {
             throw new EnrichissementRefuse(EnrichissementRefuse::SITUATION_CHANGEE);
         }

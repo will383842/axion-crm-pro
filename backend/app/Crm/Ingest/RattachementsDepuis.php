@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\DB;
  *
  * Listes FERMÉES, comparées au catalogue de la base par une garde (`AnnulerLotEnrichissementTest`) : une table nouvelle qui désigne une
  * personne ou une entreprise rougit tant qu'elle n'est pas ici. Ce que le lot a lui-même posé (sa provenance, ses propositions, ses propres
- * personnes parties à la corbeille) ne compte pas. Lecture seule.
+ * personnes parties à la corbeille) ne compte pas, ni ce qu'un autre lot, annulé lui aussi, y avait posé. Lecture seule.
  */
 final class RattachementsDepuis
 {
@@ -48,7 +48,7 @@ final class RattachementsDepuis
     }
 
     /**
-     * @param  array{lot: string, enrichissements: list<int>, references: list<string>, depuis: CarbonInterface, personnes_parties: list<int>}  $du  ce que le lot a posé lui-même
+     * @param  array{lots: list<string>, enrichissements: list<int>, references: list<string>, depuis: CarbonInterface, personnes_parties: list<int>}  $du  ce que les lots annulés ont posé eux-mêmes
      * @return list<string> tables où quelque chose s'est rattaché (vide : rien)
      */
     public static function trouver(string $entite, int $id, ?string $clePersonne, array $du): array
@@ -79,14 +79,14 @@ final class RattachementsDepuis
         return $entite === 'personne' ? self::PERSONNE : array_fill_keys(FusionFiches::REFERENCES, null) + FusionFiches::REFERENCES_SANS_CLE + self::ENTREPRISE;
     }
 
-    /** @param  array{lot: string, enrichissements: list<int>, references: list<string>, depuis: CarbonInterface, personnes_parties: list<int>}  $du */
+    /** @param  array{lots: list<string>, enrichissements: list<int>, references: list<string>, depuis: CarbonInterface, personnes_parties: list<int>}  $du */
     private static function sansCelles(Builder $q, string $table, string $entite, array $du): void
     {
         match ($table) {
             'contacts_provenances_tiers' => $q->whereNotIn('reference_externe', $du['references']),
             'propositions_champs' => $q->where(fn (Builder $w) => $w->whereNull('reference_externe')->orWhereNotIn('reference_externe', $du['references'])),
             'reseau_enrichissements' => $q->whereNotIn('id', $du['enrichissements']),
-            'reseau_enrichissements_journal' => $q->where('lot_id', '!=', $du['lot']),
+            'reseau_enrichissements_journal' => $q->whereNotIn('lot_id', $du['lots']),
             'contacts' => $q->whereNotIn('id', $du['personnes_parties']),
             default => null,
         };

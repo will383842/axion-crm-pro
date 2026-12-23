@@ -101,8 +101,9 @@ final class SituationEnrichissement
             'annulable' => $l->statut === 'validee' && $limite->lte((string) $l->decidee_le),
             'gestes' => array_values(($gestes[$l->id] ?? collect())->map(static fn (stdClass $g): array => [
                 'geste' => $g->geste, 'entite' => $g->entite, 'entite_id' => (int) $g->entite_id, 'champ' => $g->champ,
-                'valeur_avant' => self::masquerColonne($g->champ, $g->valeur_avant), 'valeur_apres' => self::masquerColonne($g->champ, $g->valeur_apres),
-                'origine_avant' => self::origineLisible(JournalEnrichissement::lireOrigine($g->origine_avant)[0]), 'le' => $g->le, 'par' => $comptes[$g->par] ?? null,
+                // Ni l'empreinte d'une fiche créée, ni le numéro d'une proposition : ce sont des repères internes.
+                'valeur_avant' => self::masquerColonne($g->champ, $g->valeur_avant), 'valeur_apres' => $g->geste === 'fiche_creee' ? null : self::masquerColonne($g->champ, $g->valeur_apres),
+                'origine_avant' => $g->geste === 'rattachement' ? null : self::origineLisible(JournalEnrichissement::lireOrigine($g->origine_avant)[0]), 'le' => $g->le, 'par' => $comptes[$g->par] ?? null,
             ])->all()),
         ])->all())];
     }

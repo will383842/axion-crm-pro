@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
+use Tests\Support\ConfirmationForteAccordee;
 use Tests\Support\ContratOpenApiEnvoi;
 use Tests\Support\LienCampagneSequence;
 use Tests\TestCase;
@@ -26,6 +27,7 @@ const CGR_BASE = '/api/v1/envoi/campagnes';
 const CGR_MODES = ['app', 'proprio'];
 
 beforeEach(function () {
+    ConfirmationForteAccordee::poser($this->app); // ENV-L4B : jouée pour de vrai dans ConfirmationForteEnvoiTest
     $this->seed(PermissionsAndRolesSeeder::class);
 });
 

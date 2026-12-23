@@ -13,8 +13,12 @@ Route::middleware('permission:users.manage')->group(function () {
     Route::get('/envoi/campagnes/{id}/destinataires', [EnvoiCampagnesController::class, 'destinataires'])->whereUuid('id');
 });
 Route::middleware('permission:workspaces.manage')->group(function () {
-    foreach (['lancer', 'arreter', 'pause', 'reprise', 'terminer', 'dupliquer', 'date'] as $geste) {
+    foreach (['arreter', 'pause', 'terminer', 'dupliquer', 'date'] as $geste) {
         Route::post("/envoi/campagnes/{id}/{$geste}", [EnvoiCampagnesController::class, $geste])->whereUuid('id');
+    }
+    // ENV-L4B : faire partir ou repartir exige un code de double authentification ; arrêter et mettre en pause, jamais.
+    foreach (['lancer', 'reprise'] as $geste) {
+        Route::post("/envoi/campagnes/{id}/{$geste}", [EnvoiCampagnesController::class, $geste])->whereUuid('id')->middleware('confirmation-forte:envoi.lancer');
     }
 });
 // Routes Envoi : domaine « campagnes ». R11 : annulation de la validation (5 minutes), écriture réservée au propriétaire.

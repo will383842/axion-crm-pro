@@ -3,6 +3,7 @@
 namespace App\Services\Auth;
 
 use App\Models\User;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -37,6 +38,9 @@ class TwoFactorService
     public const TOTP_WINDOW = 1;
 
     public const RECOVERY_CODE_COUNT = 10;
+
+    /** Un code d'application reste valable 90 s (fenêtre de ±1 pas) : on retient les codes servis un peu plus longtemps. */
+    private const MEMOIRE_CODE_S = 120;
 
     private Google2FA $g2fa;
 
@@ -95,7 +99,7 @@ class TwoFactorService
             throw ValidationException::withMessages(['code' => "L'enrôlement 2FA n'a pas été commencé."]);
         }
 
-        if (! $this->g2fa->verifyKey($secret, $oneTimeCode, self::TOTP_WINDOW)) {
+        if (! $this->g2fa->verifyKey($secret, $oneTimeCode, self::TOTP_WINDOW) || ! $this->premierUsage($user, $oneTimeCode)) {
             throw ValidationException::withMessages(['code' => 'Code TOTP invalide.']);
         }
 
@@ -121,7 +125,8 @@ class TwoFactorService
     }
 
     /**
-     * Vérifie un code TOTP, ou l'un des codes de secours (à usage unique).
+     * Vérifie un code TOTP, ou l'un des codes de secours. Un code ne sert qu'UNE fois, quel que soit l'usage
+     * (connexion, enrôlement, confirmation d'un geste) : la mémoire des codes servis est ici, commune à tous.
      */
     public function verify(User $user, string $code): bool
     {
@@ -131,7 +136,7 @@ class TwoFactorService
         }
 
         if ($this->g2fa->verifyKey((string) $secret, $code, self::TOTP_WINDOW)) {
-            return true;
+            return $this->premierUsage($user, $code);
         }
 
         // Codes de secours : consommés au premier usage.
@@ -146,10 +151,16 @@ class TwoFactorService
                 $user->totp_recovery_codes = $restants;
                 $user->save();
 
-                return true;
+                return $this->premierUsage($user, $code);
             }
         }
 
         return false;
+    }
+
+    /** Vrai une seule fois par compte et par code (écriture atomique : deux requêtes simultanées ne passent pas toutes les deux). */
+    private function premierUsage(User $user, string $code): bool
+    {
+        return Cache::add('code-2fa-servi|' . $user->id . '|' . hash('sha256', $code), true, self::MEMOIRE_CODE_S);
     }
 }

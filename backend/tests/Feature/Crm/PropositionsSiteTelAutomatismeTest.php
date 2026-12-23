@@ -9,10 +9,13 @@
  */
 
 use App\Crm\FichesProtegees;
+use App\Crm\Propositions\PropositionImpossible;
 use App\Crm\Propositions\Propositions;
+use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Sites\SiteFiable;
 use App\Models\User;
 use App\Services\Audit\AuditHashChain;
+use App\Support\ListeSuppression;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -22,6 +25,7 @@ use Tests\TestCase;
 uses(TestCase::class, RefreshDatabase::class);
 
 beforeEach(function () {
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('cle-fictive-', 4)]);
     $this->mock(AuditHashChain::class)->shouldReceive('record')->andReturn(1);
 });
 
@@ -113,3 +117,79 @@ test('un champ hors liste reste refusé pour un automatisme', function () {
 
     app(Propositions::class)->proposerAutomatisme($ws, 'entreprise', $id, 'city', 'Lyon', 'site-verifie');
 })->throws(InvalidArgumentException::class);
+
+/** Ouvre une proposition, joue `$entreTemps`, puis tente de l'accepter. Rend la fiche après coup. */
+function psaAccepterApres(string $ws, string $entite, int $id, string $champ, string $valeur, Closure $entreTemps): void
+{
+    $p = app(Propositions::class);
+    $entite === Propositions::ENTREPRISE
+        ? $p->proposerAutomatisme($ws, $entite, $id, $champ, $valeur, 'site-verifie')
+        : $p->proposer($ws, $entite, $id, $champ, $valeur, 'apporteur');
+    $entreTemps($ws, $id);
+    $fiche = DB::table($entite === Propositions::ENTREPRISE ? 'companies' : 'contacts')->where('id', $id)->first();
+    $par = new User;
+    $par->id = (string) Str::uuid();
+
+    $p->accepter($ws, (int) DB::table('propositions_champs')->where('entite_id', $id)->value('id'), $par, Propositions::empreinte($entite, $fiche, $champ));
+}
+
+test('téléphone opposé entre la proposition et la décision : jamais écrit, la proposition reste à refuser', function (Closure $opposer) {
+    $ws = F::espace('zz-p5a-opp');
+    $id = F::fiche($ws, 'ZZ Opposee', ['phone' => '0199000009']);
+
+    expect(fn () => psaAccepterApres($ws, 'entreprise', $id, 'phone', '0199000001', $opposer))->toThrow(PropositionImpossible::class)
+        ->and(DB::table('companies')->where('id', $id)->value('phone'))->toBe('0199000009')
+        ->and(DB::table('propositions_champs')->value('statut'))->toBe('en_attente');
+})->with([
+    'opt_out' => [fn () => DB::table('opt_out')->insert(['scope' => 'business', 'phone' => '+33199000001', 'source' => 'zz', 'created_at' => now()])],
+    'registre des oppositions' => [fn (string $ws) => DB::table('envoi_oppositions_registre')->insert([
+        'workspace_id' => $ws, 'portee' => 'telephone', 'empreinte' => EmpreinteTelephone::de('0199000001'), 'valeur' => null,
+        'valeur_chiffree' => 'zz', 'motif' => 'zz', 'source' => 'manuel', 'auteur' => 'zz',
+    ])],
+    'contact de la fiche qui refuse les appels' => [fn (string $ws, int $id) => F::contact($ws, $id, 'Zoe', 'ZZREFUS', [
+        'phone' => '01 99 00 00 01', 'metadata' => json_encode(['telephone_ecarte_le' => '2026-10-01']),
+    ])],
+    'contact de la fiche opposé à la presse' => [fn (string $ws, int $id) => F::contact($ws, $id, 'Zoe', 'ZZPRESSE', [
+        'phone' => '01 99 00 00 01', 'metadata' => json_encode(['opposition_presse_le' => '2026-10-01']),
+    ])],
+    'clé d empreinte absente : oppositions illisibles' => [fn () => config(['crm.provenance_tiers.cle_empreinte_telephone' => null])],
+]);
+
+test('téléphone d une personne opposé entre-temps : jamais écrit', function () {
+    $ws = F::espace('zz-p5a-pers');
+    $id = F::contact($ws, F::fiche($ws, 'ZZ Personne'), 'Zoe', 'ZZPERS', ['phone' => '0199000009']);
+
+    expect(fn () => psaAccepterApres($ws, 'personne', $id, 'phone', '0199000001', fn () => DB::table('opt_out')->insert([
+        'scope' => 'business', 'phone' => '0199000001', 'source' => 'zz', 'created_at' => now(),
+    ])))->toThrow(PropositionImpossible::class)
+        ->and(DB::table('contacts')->where('id', $id)->value('phone'))->toBe('0199000009');
+});
+
+test('adresse opposée ou supprimée entre-temps : jamais écrite', function (Closure $opposer) {
+    $ws = F::espace('zz-p5a-mail');
+    $id = F::fiche($ws, 'ZZ Mail', ['email_generic' => 'ancien@zz.example.invalid']);
+
+    expect(fn () => psaAccepterApres($ws, 'entreprise', $id, 'email_generic', 'contact@zz.example.invalid', $opposer))->toThrow(PropositionImpossible::class)
+        ->and((string) DB::table('companies')->where('id', $id)->value('email_generic'))->toBe('ancien@zz.example.invalid');
+})->with([
+    'liste de suppression' => [fn () => ListeSuppression::inscrire('contact@zz.example.invalid', ListeSuppression::PLAINTE, 'zz')],
+    'opt_out' => [fn () => DB::table('opt_out')->insert([
+        'scope' => 'business', 'email_hash' => ListeSuppression::empreinte('contact@zz.example.invalid'), 'source' => 'zz', 'created_at' => now(),
+    ])],
+]);
+
+test('valeur non opposée : l acceptation écrit toujours ; refuser reste possible quand elle est opposée', function () {
+    $ws = F::espace('zz-p5a-libre');
+    $libre = F::fiche($ws, 'ZZ Libre', ['phone' => '0199000009']);
+    psaAccepterApres($ws, 'entreprise', $libre, 'phone', '0199000002', fn () => null);
+    expect(DB::table('companies')->where('id', $libre)->value('phone'))->toBe('0199000002');
+
+    $opposee = F::fiche($ws, 'ZZ Refusable', ['phone' => '0199000008']);
+    $p = app(Propositions::class);
+    $p->proposerAutomatisme($ws, 'entreprise', $opposee, 'phone', '0199000001', 'site-verifie');
+    DB::table('opt_out')->insert(['scope' => 'business', 'phone' => '0199000001', 'source' => 'zz', 'created_at' => now()]);
+    $par = new User;
+    $par->id = (string) Str::uuid();
+    $p->refuser($ws, (int) DB::table('propositions_champs')->where('entite_id', $opposee)->value('id'), $par);
+    expect(DB::table('propositions_champs')->where('entite_id', $opposee)->value('statut'))->toBe('refusee');
+});

@@ -2,11 +2,11 @@
 
 namespace App\Console\Commands;
 
-use App\Crm\Collecte\NumeroOppose;
 use App\Crm\FichesProtegees;
 use App\Crm\Pharmacies\SelectionEnrichissement;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Propositions\Propositions;
+use App\Crm\Propositions\ValeurOpposee;
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Sites\CurseurTraitement;
 use App\Crm\Sites\EmailSiteVerifie;
@@ -38,13 +38,14 @@ use Throwable;
  * ── L'ÉCRITURE ───────────────────────────────────────────────────────────
  *
  *   - `phone` VIDE, non déclaré, fiche non protégée → écrit, avec
- *     `field_origins.phone` = `site-verifie` et la trace
+ *     `field_origins.phone` = `site-verifie`, sa date (`field_origins_at`) et la trace
  *     `signals.telephone_site_verifie` (page et date, jamais le numéro) ;
  *   - sinon → PROPOSITION (`Propositions::proposerAutomatisme`), fiche INTACTE.
  *     Rien si la fiche porte déjà l'un des numéros du site.
  *
- * Jamais un numéro opposé : `NumeroOppose` (opt_out toutes portées, registres
- * des oppositions), contact de la fiche qui refuse les appels ; ni rien sur une
+ * Jamais un numéro opposé (`ValeurOpposee` : opt_out toutes portées, registres
+ * des oppositions, contact de la fiche qui refuse les appels ou la presse),
+ * relu à l'acceptation d'une proposition ; ni rien sur une
  * fiche dont le téléphone est opposé, ou dont l'adresse est opposée ou sur la
  * liste de suppression (même règle que `ContactsOsmSiret`). Sans clé
  * d'empreinte, on ne peut pas le savoir : refus de démarrer.
@@ -83,7 +84,7 @@ class CrmEntreprisesTelephoneSiteVerifie extends Command
         'numeros' => 'numéros retenables trouvés',
         'rejet_surtaxe' => 'rejetés : surtaxé',
         'rejet_hebergeur' => 'rejetés : hébergeur du site',
-        'rejet_tiers' => 'rejetés : prestataire ou autorité',
+        'rejet_tiers' => 'rejetés : prestataire, autorité ou personne désignée',
         'rejet_fax' => 'rejetés : fax',
         'rejet_exemple' => 'rejetés : exemple',
         'rejet_opposition' => 'rejetés : opposition',
@@ -293,7 +294,7 @@ class CrmEntreprisesTelephoneSiteVerifie extends Command
     {
         $metadata = json_decode((string) $f->metadata, true);
         $metadata = is_array($metadata) ? $metadata : [];
-        $f->metadata = null;
+        unset($f->metadata);
         $f->cible = LecturePageAccueil::cible((string) $f->website);
         $f->preuve = EmailSiteVerifie::PREUVE_SOURCE_FIABLE;
         $f->numeros = [];
@@ -420,7 +421,7 @@ class CrmEntreprisesTelephoneSiteVerifie extends Command
 
             return null;
         }
-        $opposes = $this->opposes((int) $f->id, $actuel === '' ? $gardes : [...$gardes, $actuel]);
+        $opposes = ValeurOpposee::telephones($this->workspaceId, (int) $f->id, $actuel === '' ? $gardes : [...$gardes, $actuel]);
         $email = trim((string) $f->email_generic);
         $ficheOpposee = in_array($actuel, $opposes, true) || ($email !== '' && ! EligibiliteCampagne::peutRecevoir($email));
         $libres = $ficheOpposee ? [] : array_values(array_diff($gardes, $opposes));
@@ -432,26 +433,6 @@ class CrmEntreprisesTelephoneSiteVerifie extends Command
         }
 
         return TelephoneSiteVerifie::parPreference($libres)[0];
-    }
-
-    /**
-     * @param  list<string>  $numeros
-     * @return list<string>
-     */
-    private function opposes(int $companyId, array $numeros): array
-    {
-        $opposes = NumeroOppose::lesquels($this->workspaceId, $numeros);
-        // Un contact de la fiche qui refuse les appels (`EcartTelephone`), corbeille COMPRISE (deleted_at ignoré exprès) : un refus reste un refus.
-        $refus = DB::table('contacts')->where('workspace_id', $this->workspaceId)->where('company_id', $companyId)
-            ->whereNotNull('phone')->whereRaw("metadata ->> 'telephone_ecarte_le' IS NOT NULL")->pluck('phone')
-            ->map(static fn (mixed $p): ?string => NormaliseurTelephone::normaliser((string) $p))->filter()->all();
-        foreach ($numeros as $numero) {
-            if (in_array(NormaliseurTelephone::normaliser($numero), $refus, true)) {
-                $opposes[] = $numero;
-            }
-        }
-
-        return array_values(array_unique($opposes));
     }
 
     /** Écrit (champ vide) ou propose (sinon). Rend le compteur à incrémenter. */
@@ -496,11 +477,12 @@ class CrmEntreprisesTelephoneSiteVerifie extends Command
             'UPDATE companies
                 SET phone = ?,
                     field_origins = ' . $objet('field_origins') . " || jsonb_build_object('phone', ?::text),
+                    field_origins_at = " . $objet('field_origins_at') . " || jsonb_build_object('phone', ?::text),
                     signals = " . $objet('signals') . ' || jsonb_build_object(?::text, ?::jsonb),
                     updated_at = now()
               WHERE ' . TelephoneSiteVerifie::gardeEcritureSql(),
             [
-                $numero, Propositions::ORIGINE_SITE_VERIFIE, TelephoneSiteVerifie::CLE_SIGNAL,
+                $numero, Propositions::ORIGINE_SITE_VERIFIE, Carbon::now('UTC')->toIso8601String(), TelephoneSiteVerifie::CLE_SIGNAL,
                 json_encode($trace, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), ...$this->gardeLiaisons($f),
             ],
         );

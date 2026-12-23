@@ -243,8 +243,11 @@ function AssistantCollecte() {
       if (scheduleMode === 'now') await startMutation.mutateAsync(c.id);
       toast.success(scheduleMode === 'now' ? 'Collecte lancée' : 'Collecte créée et planifiée');
     } catch (err) {
-      toast.error('Collecte créée, mais pas lancée', {
-        description: extractApiMessage(err) ?? 'Vérifiez son état sur cette fiche, puis démarrez-la d’ici.',
+      const surementPasLancee = demarrageSurementRefuse(err);
+      toast.error(surementPasLancee ? 'Collecte créée, mais pas lancée' : 'Démarrage non confirmé', {
+        description: extractApiMessage(err) ?? (surementPasLancee
+          ? 'Vérifiez son état sur cette fiche, puis démarrez-la d’ici.'
+          : 'La collecte est créée, mais elle a peut-être démarré. Vérifiez son état sur cette fiche avant de la relancer.'),
         duration: 10_000,
       });
     }
@@ -968,6 +971,17 @@ function NumberField({
 }
 
 /** Lot 2 UX — jamais un code brut à l'écran (voir `messageApiLisible`). */
+/**
+ * Vrai seulement quand le serveur a répondu qu'il n'a rien démarré : un refus (4xx), ou la mise en file impossible avec la collecte
+ * rendue à son état d'avant. Sans réponse (délai dépassé, réseau coupé), sur une autre panne, ou « en cours » : on ne sait pas.
+ */
+function demarrageSurementRefuse(err: unknown): boolean {
+  const reponse = (err as { response?: { status?: number; data?: { error?: unknown; status?: unknown } | null } } | null)?.response;
+  const etat = reponse?.data?.status;
+  if (reponse?.status === undefined || (etat !== undefined && etat !== 'draft' && etat !== 'scheduled')) return false;
+  return (reponse.status >= 400 && reponse.status < 500 && reponse.status !== 408) || reponse.data?.error === 'mise_en_file_impossible';
+}
+
 function extractApiMessage(err: unknown): string | null {
   return messageApiLisible(err);
 }

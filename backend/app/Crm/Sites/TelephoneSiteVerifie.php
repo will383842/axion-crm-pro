@@ -24,10 +24,15 @@ use Illuminate\Support\Str;
  *   - surtaxé : tout 08 sauf 080 (gratuit ou au prix d'un appel) ;
  *   - exemple de gabarit (« 01 23 45 67 89 »…) ;
  *   - hébergeur du site : le numéro suit la mention de l'hébergeur (ou une
- *     marque d'hébergement connue), sans que l'éditeur ait été nommé depuis.
- *     Sur les mentions légales, tout mot « héberg… » compte ; ailleurs, non
- *     (« hébergement en gîte » est un métier) ;
- *   - prestataire (agence web) ou autorité (CNIL, médiateur) ; fax.
+ *     marque d'hébergement connue), sans que l'éditeur ait été ANNONCÉ depuis
+ *     (« éditeur : », « site édité par »…). « Service client », « nous
+ *     contacter » ou « éditeur de solutions web » n'annoncent personne : ce
+ *     peut être l'hébergeur. Sur les mentions légales, tout mot « héberg… »
+ *     compte ; ailleurs, non (« hébergement en gîte » est un métier) ;
+ *   - prestataire (agence web), délégué à la protection des données, autorité
+ *     (CNIL, médiateur) ; fax ;
+ *   - directeur de la publication, une personne : tout numéro de sa ligne, et
+ *     un mobile sur les suivantes.
  *
  * Au doute, le numéro est rejeté : un numéro manqué ne nuit à personne. Un
  * numéro rejeté pour son contexte à UN endroit l'est partout. Un hébergeur
@@ -67,6 +72,9 @@ final class TelephoneSiteVerifie
 
     private const AVANT_TIERS = 150;
 
+    /** Sur les mentions légales, l'adresse d'un tiers peut être longue. */
+    private const AVANT_MENTIONS = 800;
+
     /** Marques d'hébergement et de constructeurs de sites (texte sans accent, en minuscules). */
     private const MARQUES = '\b(?:ovh(?:cloud)?|ionos|1&1|1and1|gandi|o2switch|hostinger|infomaniak|planethoster|lws|ligne web services|online sas|scaleway'
         . '|amazon web services|aws|wix(?:\.com)?|squarespace|automattic|wordpress\.com|shopify|webflow|jimdo|cloudflare|netlify|vercel|godaddy|e-monsite'
@@ -75,9 +83,20 @@ final class TelephoneSiteVerifie
     private const HEBERGEUR = 'hebergeurs?\b|heberge(?:e|s|es)? (?:par|chez|sur|aupres)|hebergement (?:du|de ce|de notre|web|internet)|hebergement ?:|\bhosting\b|\bhosted\b';
 
     private const TIERS = '\b(?:conception|realisation|creation|developpement|design)(?: (?:et|&) \w+)? (?:du|de ce|de) ?(?:site|web)|\bsite (?:realise|cree|concu|developpe) par'
-        . '|\bwebmaster|\bwebmestre|\bagence (?:web|digitale|de communication)|\bcnil\b|commission nationale de l.informatique|\bmediateur|\bmediation\b';
+        . '|(?<!date de )\b(?:conception|realisation|creation|developpement|(?:web)?design|integration)(?: ?(?:et|&|,|\/) ?\w+)? ?:'
+        . '|\bwebmaster|\bwebmestre|\bagence (?:web|digitale|de communication)|\bprestataire (?:technique|web|informatique)|\binfogerance|\bediteur du (?:logiciel|cms|theme|module)'
+        . '|\bdelegue(?:e)? a la protection|\bdpo\b|\bdpd\b|\bdata protection officer'
+        . '|\bcnil\b|commission nationale de l.informatique|\bmediat(?:eur|rice|ion)s?\b|\bconciliateur|\bdgccrf\b|\bbloctel\b';
 
-    private const EDITEUR = '\bediteur|\bedite(?:e)? par|\bedition du site|\bproprietaire du site|\bnous contacter|\bservice client';
+    private const DIRECTEUR = '\b(?:directeur|directrice|responsable) de (?:la )?(?:publication|redaction)|\b(?:directeur|directrice)s? (?:editorial|des publications)';
+
+    /**
+     * L'éditeur ANNONCÉ, et lui seul : « éditeur : », « éditeur du site : », « (site) édité par », « édition du site » et « propriétaire du
+     * site » en titre ou suivis de « : ». Jamais « hébergeur et éditeur : », ni un logiciel édité par un tiers.
+     */
+    private const EDITEUR = '(?<!hebergeur et )(?<!hebergeur & )(?<!hebergeur, )(?<!hebergeur\/)(?<!hebergeur \/ )\bediteur(?: (?:du|de ce|de notre) (?:present )?site(?: (?:web|internet))?)? ?:'
+        . '|(?:^|\n) ?edite(?:e)? par\b|\bsite\b(?:(?!heberg|logiciel|solution|outil|cms|theme)[^\n]){0,120}?\bedite(?:e)? par\b'
+        . '|(?:^|[\n.;|]) ?(?:l.|le )?(?:edition|proprietaire) du (?:present )?site\b|\b(?:edition|proprietaire) du (?:present )?site(?: (?:web|internet))? ?:';
 
     /**
      * Les numéros de la page, forme nationale => motif de rejet (null : gardé),
@@ -96,14 +115,16 @@ final class TelephoneSiteVerifie
         }
         $numeros = [];
         foreach ($trouves[0] as [$brut, $position]) {
-            $avant = substr($texte, max(0, $position - self::AVANT_HEBERGEUR), min($position, self::AVANT_HEBERGEUR));
-            // « +41 022 … » : la fin d'un numéro étranger.
-            $numero = preg_match('/\+\d{1,3} ?\(?$/', $avant) === 1 ? null : NormaliseurTelephone::normaliser($brut);
+            $longueur = $mentions ? self::AVANT_MENTIONS : self::AVANT_HEBERGEUR;
+            $avant = substr($texte, max(0, $position - $longueur), min($position, $longueur));
+            // « +41 022 … », « (+41) 022 … », « 00 41 022 … » : la fin d'un numéro étranger.
+            $etranger = preg_match('/(?:\+|(?<!\d)(?<!\d[ .\-])00 ?)(?!(?:33|262|590|594|596|508)\b)\d{1,3} ?\)? ?\(?$/', $avant) === 1;
+            $numero = $etranger ? null : NormaliseurTelephone::normaliser($brut);
             if ($numero === null || (! array_key_exists($numero, $numeros) && count($numeros) >= self::NUMEROS_MAX_PAR_PAGE)) {
                 continue;
             }
             $numeros[$numero] = $numeros[$numero] ?? self::motifNumero($numero)
-                ?? self::motifContexte($avant, substr($texte, $position + strlen($brut), 80), $mentions);
+                ?? self::motifContexte($numero, $avant, substr($texte, $position + strlen($brut), 80), $mentions);
         }
 
         return $numeros;
@@ -182,7 +203,7 @@ final class TelephoneSiteVerifie
             AND ' . SiteFiable::fiableSql('companies');
     }
 
-    private static function motifContexte(string $avant, string $apres, bool $mentions): ?string
+    private static function motifContexte(string $numero, string $avant, string $apres, bool $mentions): ?string
     {
         if (preg_match('/(?<!tel\/)(?<!tel\.\/)\b(?:fax|telecopie|telecopieur)\b[ .:\-]{0,4}$/', $avant) === 1) {
             return self::MOTIF_FAX;
@@ -194,9 +215,21 @@ final class TelephoneSiteVerifie
             || preg_match('/^[^\n:.]{0,40}heberge(?:ur|ment|e)\b(?![^\n]{0,15}:)/', $apres) === 1) {
             return self::MOTIF_HEBERGEUR;
         }
-        $proche = substr($avant, -self::AVANT_TIERS);
+        // « … (agence web) », « … (directeur de la publication) » juste après.
+        if (preg_match('/^ ?\([^)\n]{0,40}(?:' . self::TIERS . '|' . self::DIRECTEUR . ')/', $apres) === 1) {
+            return self::MOTIF_TIERS;
+        }
+        $proche = $mentions ? $avant : substr($avant, -self::AVANT_TIERS);
+        $editeur = self::derniere(self::EDITEUR, $proche);
+        // Une personne : son numéro est sur sa ligne ; plus bas, un fixe est celui de la société, un mobile laisse un doute.
+        $ligne = substr($proche, (int) strrpos("\n" . $proche, "\n"));
+        $personne = self::derniere(self::DIRECTEUR, $proche);
+        if (self::derniere(self::DIRECTEUR, $ligne) > self::derniere(self::EDITEUR, $ligne)
+            || (preg_match('/^0[67]/', $numero) === 1 && $personne > $editeur)) {
+            return self::MOTIF_TIERS;
+        }
 
-        return self::derniere(self::TIERS, $proche) > self::derniere(self::EDITEUR, $proche) ? self::MOTIF_TIERS : null;
+        return self::derniere(self::TIERS, $proche) > $editeur ? self::MOTIF_TIERS : null;
     }
 
     /** Position de la dernière occurrence, -1 si aucune. */

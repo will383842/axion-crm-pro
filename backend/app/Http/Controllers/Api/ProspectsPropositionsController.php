@@ -90,7 +90,8 @@ class ProspectsPropositionsController extends ApiController
         } catch (DecisionRefusee $e) {
             return response()->json(['message' => $e->getMessage()], (int) $e->getCode());
         } catch (QueryException $e) {
-            $message = ['CC001' => 'Ce numéro ou cette page est opposé : rien n\'a été changé.', '23505' => 'Ce numéro est déjà porté par une autre fiche de cet espace.'][(string) ($e->errorInfo[0] ?? '')] ?? throw $e;
+            $message = ['CC001' => 'Ce numéro ou cette page est opposé : rien n\'a été changé.', '23505' => 'Ce numéro est déjà porté par une autre fiche de cet espace.',
+                DecisionRefusee::INTERBLOCAGE => DecisionRefusee::GESTE_CONCURRENT][(string) ($e->errorInfo[0] ?? '')] ?? throw $e;
 
             return response()->json(['message' => $message], 409);
         }

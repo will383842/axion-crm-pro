@@ -171,6 +171,9 @@ class ProspectsApporteursController extends ApiController
             if ($this->sqlState($e) === 'CC001') {
                 return response()->json(['message' => 'numero oppose'], 409);
             }
+            if ($this->sqlState($e) === DecisionRefusee::INTERBLOCAGE) {
+                return response()->json(['message' => DecisionRefusee::GESTE_CONCURRENT], 409);
+            }
             throw $e;
         }
     }
@@ -191,9 +194,10 @@ class ProspectsApporteursController extends ApiController
             $this->journal($espace, $r, 'PROSPECT_APPORTEUR_OPPOSE', $fiche, ['canal' => $canal, 'demandee_sur' => $prospect]);
 
             return $fiche;
-        }, 3);
+        }, 5);
 
-        return response()->json(['data' => ['id' => $fiche, 'oppositions' => EcritureProspect::canauxOpposes($espace, $fiche)]]);
+        // Tous les canaux fermés, comme la fiche : poser « appel » peut aussi fermer « sms » (anciens numéros inscrits au registre).
+        return response()->json(['data' => ['id' => $fiche, 'oppositions' => EcritureProspect::canauxFermes($espace, $fiche, null)]]);
     }
 
     private function sqlState(QueryException $e): ?string
@@ -223,6 +227,9 @@ class ProspectsApporteursController extends ApiController
             if ($this->sqlState($e) === 'CC001') {
                 return response()->json(['message' => 'numero oppose'], 409);
             }
+            if ($this->sqlState($e) === DecisionRefusee::INTERBLOCAGE) {
+                return response()->json(['message' => DecisionRefusee::GESTE_CONCURRENT], 409);
+            }
             throw $e;
         }
     }
@@ -250,11 +257,12 @@ class ProspectsApporteursController extends ApiController
                 throw new \RuntimeException('Export CSV : impossible d\'ouvrir php://output.');
             }
             fwrite($out, "\xEF\xBB\xBF");
-            fputcsv($out, ['Nom', 'Téléphone', 'Code postal', 'Département', 'Région', 'Page', 'Première information']);
-            $this->actifs($espace)->orderBy('nom')->orderBy('id')->chunk(500, function ($lignes) use ($out) {
+            fputcsv($out, ['Nom', 'Téléphone', 'Code postal', 'Département', 'Région', 'Page', 'Première information', 'Oppositions']);
+            $this->actifs($espace)->orderBy('nom')->orderBy('id')->chunk(500, function ($lignes) use ($out, $espace) {
+                $oppositions = EcritureProspect::canauxFermesParFiche($espace, array_values($lignes->map(fn ($l): string => (string) $l->id)->all()));
                 foreach ($lignes as $l) {
                     $l = $this->masque($l);
-                    fputcsv($out, array_map(self::neutraliser(...), [$l->nom, $l->telephone, $l->code_postal, $l->departement, $l->region, $l->url, $l->first_info_at]));
+                    fputcsv($out, array_map(self::neutraliser(...), [$l->nom, $l->telephone, $l->code_postal, $l->departement, $l->region, $l->url, $l->first_info_at, implode(', ', $oppositions[$l->id] ?? [])]));
                 }
             });
             fclose($out);

@@ -1,21 +1,25 @@
 <?php
 
 use App\Crm\Campagnes\Segments;
+use App\Crm\Collecte\DecisionRefusee;
 use App\Crm\Collecte\IngestionCommerciauxCollectes;
 use App\Crm\Collecte\OppositionParCanal;
 use App\Crm\Collecte\PropositionsCommerciaux;
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Scraping\ScrapedRecordIngestService;
 use App\Http\Controllers\Api\ProspectsApporteursController;
+use App\Http\Controllers\Api\ProspectsPropositionsController;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Audit\AuditHashChain;
 use App\Services\Dedup\DeduplicationService;
+use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -235,6 +239,91 @@ test('les autres contrôles d\'opposition du CRM reconnaissent aussi l\'outre-me
         ->and(app(DeduplicationService::class)->isOptedOut(null, PON_LIBRE))->toBeFalse();
 })->with('refus');
 
+test('opposition sans clé d\'empreinte : jamais refusée ; l\'anomalie est journalisée sans le numéro, l\'ancien numéro reste fermé', function () {
+    [$e, $site] = ponEspace();
+    [$f] = ponRecevoir($e, $site, ['a', '+33687654321']);
+    $this->putJson("/api/v1/prospects-apporteurs/{$f}", ['telephone' => PON_LIBRE])->assertOk();
+    config()->set('crm.provenance_tiers.cle_empreinte_telephone', null);
+    $journal = Log::spy();
+    $this->postJson("/api/v1/prospects-apporteurs/{$f}/opposition", ['canal' => 'appel'])->assertOk()->assertJsonPath('data.oppositions', ['appel', 'sms']);
+    $journal->shouldHaveReceived('error')->withArgs(fn (string $m, array $c = []): bool => str_starts_with($m, 'prospects.opposition')
+        && ! str_contains($m . json_encode($c), '87654321') && ! str_contains($m . json_encode($c), '12345678'))->once();
+    config()->set('crm.provenance_tiers.cle_empreinte_telephone', PON_CLE);
+    ponRecevoir($e, $site, ['z', '0687654321']);
+    expect(DB::table('commerciaux_collectes')->where('telephone', '+33687654321')->count())->toBe(0);
+});
+
+test('les anciens numéros entrent au registre de l\'espace : à l\'opposition, et à la fusion avec une fiche déjà opposée', function () {
+    [$e, $site] = ponEspace();
+    [$a, $b] = ponRecevoir($e, $site, ['a', '+33687654321'], ['b', '+33687654322']);
+    $inscrits = fn (): array => DB::table('envoi_oppositions_registre')->where('workspace_id', $e)->pluck('empreinte')->sort()->values()->all();
+    $empreintes = fn (string ...$n): array => collect($n)->map(EmpreinteTelephone::de(...))->sort()->values()->all();
+    $this->putJson("/api/v1/prospects-apporteurs/{$a}", ['telephone' => PON_LIBRE])->assertOk();
+    $this->putJson("/api/v1/prospects-apporteurs/{$b}", ['telephone' => '+33687654323'])->assertOk();
+    $this->postJson("/api/v1/prospects-apporteurs/{$a}/opposition", ['canal' => 'email'])->assertOk()->assertJsonPath('data.oppositions', ['email']);
+    expect($inscrits())->toBe([]); // un refus d'e-mail ne dit rien du téléphone
+    $this->postJson("/api/v1/prospects-apporteurs/{$a}/opposition", ['canal' => 'appel'])->assertOk();
+    expect($inscrits())->toBe($empreintes('+33687654321'));
+    $this->postJson("/api/v1/prospects-apporteurs/{$b}/rattacher", ['vers' => $a])->assertOk();
+    expect($inscrits())->toBe($empreintes('+33687654321', '+33687654322'));
+});
+
+test('opposer rend tous les canaux fermés, comme la fiche, même demandée avec un identifiant en majuscules', function () {
+    [$e, $site] = ponEspace();
+    [$f] = ponRecevoir($e, $site, ['a', '+33687654321']);
+    $this->putJson("/api/v1/prospects-apporteurs/{$f}", ['telephone' => PON_LIBRE])->assertOk();
+    $rendus = $this->postJson('/api/v1/prospects-apporteurs/' . strtoupper($f) . '/opposition', ['canal' => 'appel'])->assertOk()->json('data.oppositions');
+    expect($rendus)->toBe(['appel', 'sms']);
+    ponAttendreFermee($this, $e, $f);
+});
+
+test('le numéro actuel d\'une fiche opposée, revu sous un autre indicatif, n\'ouvre pas de seconde fiche', function () {
+    [$e, $site] = ponEspace();
+    [$f] = ponRecevoir($e, $site, ['a', null]); // le « 0697 » national se range en +596 ou +33, pas en +262
+    DB::table('commerciaux_collectes')->where('id', $f)->update(['telephone' => '+262697123456']);
+    $this->postJson("/api/v1/prospects-apporteurs/{$f}/opposition", ['canal' => 'appel'])->assertOk()->assertJsonPath('data.oppositions', ['appel']);
+    ponRecevoir($e, $site, ['z', '0697123456']);
+    expect(DB::table('commerciaux_collectes')->whereNotNull('telephone')->pluck('id')->all())->toBe([$f]);
+});
+
+test('e-mail du doublon refusé dans une liste, avant ou après la fusion : la fiche gardée est fermée', function (bool $avant, bool $cle) {
+    [$e, $site] = ponEspace();
+    [$a, $b] = ponRecevoir($e, $site, ['a', null], ['b', null]);
+    $adresses = [$a => 'gardee@exemple.test', $b => 'doublon@exemple.test'];
+    foreach ($adresses as $id => $adresse) {
+        DB::table('commerciaux_collectes')->where('id', $id)->update(['email_empreinte' => ListeSuppression::empreinte($adresse)]);
+    }
+    config()->set('crm.provenance_tiers.cle_empreinte_telephone', $cle ? PON_CLE : null);
+    $refuser = fn () => ListeSuppression::inscrire('doublon@exemple.test', ListeSuppression::MANUEL, 'test');
+    $avant ? $refuser() : null;
+    $this->postJson("/api/v1/prospects-apporteurs/{$b}/rattacher", ['vers' => $a])->assertOk();
+    if (! $avant) {
+        expect(Segments::contactsEligibles($e, 'email', [$a]))->toBe([$a]);
+        $refuser();
+    }
+    expect($this->getJson("/api/v1/prospects-apporteurs/{$a}")->assertOk()->json('data.oppositions'))->toBe(['email'])
+        ->and(Segments::contactsEligibles($e, 'email', [$a]))->toBe([])
+        ->and(DB::table('commerciaux_collectes_oppositions_canaux')->where('commercial_id', $a)->pluck('canal')->all())->toBe($avant ? ['email'] : []);
+})->with([true, false])->with([true, false]);
+
+test('export : une colonne « Oppositions » dit la même chose que chaque fiche, avec ou sans clé d\'empreinte', function () {
+    [$e, $site] = ponEspace();
+    [$a, $b, $c] = ponRecevoir($e, $site, ['a', PON_LIBRE], ['b', '+262692123456'], ['c', '+33687654321']);
+    $this->postJson("/api/v1/prospects-apporteurs/{$a}/opposition", ['canal' => 'sms'])->assertOk();
+    ponRefuser('0692123456');
+    foreach ([PON_CLE, null] as $cle) {
+        config()->set('crm.provenance_tiers.cle_empreinte_telephone', $cle);
+        $lignes = array_map(str_getcsv(...), explode("\n", trim($this->get('/api/v1/prospects-apporteurs/export')->assertOk()->streamedContent())));
+        $colonne = array_search('Oppositions', $lignes[0], true);
+        expect($colonne)->toBeInt();
+        $lues = array_column(array_slice($lignes, 1), $colonne, 5); // par page
+        foreach (['a' => $a, 'b' => $b, 'c' => $c] as $page => $id) {
+            expect($lues["https://exemple.test/{$page}"])->toBe(implode(', ', $this->getJson("/api/v1/prospects-apporteurs/{$id}")->json('data.oppositions')));
+        }
+        expect($lues['https://exemple.test/a'])->toBe($cle === null ? 'appel, sms' : 'sms')->and($lues['https://exemple.test/c'])->toBe($cle === null ? 'appel, sms' : '');
+    }
+});
+
 // ── Deux connexions réelles, sous le rôle applicatif ────────────────────────
 
 /** Données VALIDÉES par le propriétaire (les autres processus ne voient pas la transaction du test). @return array{0: string, 1: list<string>} */
@@ -350,3 +439,41 @@ test('décisions simultanées sous axion_app : une seule réponse gagne, les aut
         ponNettoyer($e);
     }
 });
+
+test('interblocage avec un autre geste sur la même paire : 409 et rien d\'écrit, jamais 500', function (string $geste) {
+    $this->mock(AuditHashChain::class)->shouldReceive('record')->andReturn(1);
+    [$e, $fiches] = ponValider('+33687654321');
+    sort($fiches);
+    [$a, $b] = $fiches; // les décisions verrouillent dans cet ordre, l'ouvrier dans l'autre
+    $o = DB::connection('pgsql_owner');
+    $avant = DB::getDefaultConnection();
+    try {
+        $id = $o->table('commerciaux_collectes_propositions')->insertGetId(['workspace_id' => $e, 'type' => 'fusion', 'commercial_id' => $a, 'autre_id' => $b, 'motif' => 'meme_nom_code_postal']);
+        $empreinte = PropositionsCommerciaux::empreinte($o->table('commerciaux_collectes_propositions')->find($id), $o->table('commerciaux_collectes')->find($a), $o->table('commerciaux_collectes')->find($b));
+        $u = (new User)->forceFill(['id' => (string) Str::uuid(), 'current_workspace_id' => $e]);
+        $signal = random_int(1_000_000, 2_000_000_000);
+        // Il attend moins que `deadlock_timeout` (1 s) : c'est le geste testé, bloqué le premier, que la base annule.
+        $ouvrier = ponOuvrier(['geste' => 'croiser', 'espace' => $e, 'premiere' => $b, 'seconde' => $a, 'signal' => $signal, 'attendre_us' => 500_000]);
+        for ($i = 0, $tient = false; $i < 1600 && ! $tient; $i++) {
+            usleep(5_000);
+            $tient = DB::selectOne("SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' AND objid = ? AND granted", [$signal])->n > 0;
+        }
+        expect($tient)->toBeTrue('l\'autre geste n\'est pas en cours');
+
+        DB::setDefaultConnection('pgsql_app');
+        $r = Request::create('/', 'POST', $geste === 'rattacher' ? ['vers' => $a] : ['choix' => 'fusionner', 'principale' => $a, 'empreinte' => $empreinte]);
+        $r->setUserResolver(fn () => $u);
+        app()->instance('request', $r);
+        $reponse = WorkspaceContext::run($e, fn () => $geste === 'rattacher'
+            ? app(ProspectsApporteursController::class)->rattacher($r, $b)
+            : app(ProspectsPropositionsController::class)->decider($r, (string) $id));
+        expect($reponse->getStatusCode())->toBe(409)->and($reponse->getData(true)['message'])->toBe(DecisionRefusee::GESTE_CONCURRENT)
+            ->and(ponResultat($ouvrier))->toBe('fait')
+            ->and($o->table('commerciaux_collectes')->where('id', $b)->value('fusionnee_dans'))->toBeNull()
+            ->and($o->table('commerciaux_collectes_propositions')->where('id', $id)->value('statut'))->toBe('en_attente');
+    } finally {
+        DB::setDefaultConnection($avant);
+        DB::connection('pgsql_app')->disconnect();
+        ponNettoyer($e);
+    }
+})->with(['rattacher', 'decider']);

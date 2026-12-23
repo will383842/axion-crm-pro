@@ -2,6 +2,7 @@
 
 namespace App\Crm\Collecte;
 
+use App\Crm\Campagnes\Segments;
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Telephone\NormaliseurTelephone;
 use App\Envoi\Conformite\RegistreOppositionManuel;
@@ -84,12 +85,40 @@ final class OppositionParCanal
                 $poses[] = 'email';
             }
         }
-        $personne = $commercialId === null ? ['canaux' => [], 'numeros' => []] : self::personne($workspaceId, $commercialId);
-        $poses = array_merge($poses, $personne['canaux']);
-        $numeros = array_values(array_unique($telephone !== null && trim($telephone) !== '' ? [$telephone, ...$personne['numeros']] : $personne['numeros']));
+        $personne = $commercialId === null ? ['canaux' => [], 'numeros' => [], 'emails' => []] : self::personne($workspaceId, $commercialId);
+        if ($telephone !== null && trim($telephone) !== '') {
+            array_unshift($personne['numeros'], $telephone);
+        }
+
+        return self::fermes($workspaceId, $personne, NumeroOppose::lesquels($workspaceId, $personne['numeros']), $poses);
+    }
+
+    /**
+     * Canaux fermés de plusieurs fiches, lus en peu de requêtes (export) : même règle que {@see self::canauxOpposes()}.
+     *
+     * @param  list<string>  $fiches
+     * @return array<string, list<string>>
+     */
+    public static function canauxOpposesParFiche(string $workspaceId, array $fiches): array
+    {
+        $personnes = self::personnes($workspaceId, $fiches);
+        $refuses = NumeroOppose::lesquels($workspaceId, array_merge([], ...array_values(array_map(static fn (array $p): array => $p['numeros'], $personnes))));
+
+        return array_map(static fn (array $p): array => self::fermes($workspaceId, $p, $refuses), $personnes);
+    }
+
+    /**
+     * @param  array{canaux: list<string>, numeros: list<string>, emails: list<string>}  $personne
+     * @param  list<string>  $refuses  numéros opposés
+     * @param  list<string>  $poses  canaux déjà connus fermés
+     * @return list<string>
+     */
+    private static function fermes(string $workspaceId, array $personne, array $refuses, array $poses = []): array
+    {
+        $poses = [...$poses, ...self::canauxHorsNumeros($workspaceId, $personne)];
         // Illisible : on ne sait pas qui c'est, on ne l'appelle ni ne lui écrit par SMS. Fermer, jamais ouvrir.
-        $illisibles = array_filter($numeros, static fn (string $n): bool => NormaliseurTelephone::internationale($n) === null);
-        if ($illisibles !== [] || NumeroOppose::parmi($workspaceId, $numeros)) {
+        $illisibles = array_filter($personne['numeros'], static fn (string $n): bool => NormaliseurTelephone::internationale($n) === null);
+        if ($illisibles !== [] || array_intersect($personne['numeros'], $refuses) !== []) {
             array_push($poses, 'appel', 'sms');
         }
         $poses = array_values(array_unique($poses));
@@ -99,34 +128,86 @@ final class OppositionParCanal
     }
 
     /**
-     * L'opposition suit la PERSONNE : une fiche, celle à laquelle elle est rattachée et toutes celles qui lui sont rattachées, de proche en
-     * proche. Rend les canaux fermés posés sur l'une d'elles, et tous leurs numéros, actuels et ANCIENS (un refus peut arriver après une
-     * correction ou une fusion). Une seule fiche opposée ou effacée en entier : aucun canal n'est ouvert.
+     * Ce qui se lit sans clé d'empreinte : canaux posés sur la personne, et e-mail d'une de ses fiches refusé dans une liste.
      *
-     * @return array{canaux: list<string>, numeros: list<string>}
+     * @param  array{canaux: list<string>, numeros: list<string>, emails: list<string>}  $personne
+     * @return list<string>
+     */
+    public static function canauxHorsNumeros(string $workspaceId, array $personne): array
+    {
+        $canaux = $personne['canaux'];
+        foreach (in_array('email', $canaux, true) ? [] : $personne['emails'] as $empreinte) {
+            if (Segments::emailOpposeParEmpreinte($workspaceId, $empreinte)) {
+                return [...$canaux, 'email'];
+            }
+        }
+
+        return $canaux;
+    }
+
+    /**
+     * L'opposition suit la PERSONNE : une fiche, celle à laquelle elle est rattachée et toutes celles qui lui sont rattachées, de proche en
+     * proche. Rend les canaux fermés posés sur l'une d'elles, leurs empreintes d'e-mail et tous leurs numéros, actuels et ANCIENS (un refus peut
+     * arriver après une correction ou une fusion). Une seule fiche opposée ou effacée en entier : aucun canal n'est ouvert.
+     *
+     * @return array{canaux: list<string>, numeros: list<string>, emails: list<string>}
      */
     public static function personne(string $workspaceId, string $commercialId): array
     {
-        $fiches = DB::select(
-            'WITH RECURSIVE haut(id) AS (
-                SELECT ?::uuid
-                UNION SELECT c.fusionnee_dans FROM commerciaux_collectes c JOIN haut ON c.id = haut.id WHERE c.workspace_id = ? AND c.fusionnee_dans IS NOT NULL
-             ), toutes(id) AS (
-                SELECT id FROM haut
-                UNION SELECT c.id FROM commerciaux_collectes c JOIN toutes ON c.fusionnee_dans = toutes.id WHERE c.workspace_id = ?
-             )
-             SELECT c.id, c.telephone, (c.oppose_le IS NOT NULL OR c.efface_le IS NOT NULL) AS fermee
-             FROM commerciaux_collectes c JOIN toutes USING (id) WHERE c.workspace_id = ?',
-            [$commercialId, $workspaceId, $workspaceId, $workspaceId],
-        );
-        $ids = array_column($fiches, 'id');
-        $canaux = in_array(true, array_column($fiches, 'fermee'), true) ? self::CANAUX
-            : DB::table('commerciaux_collectes_oppositions_canaux')->where('workspace_id', $workspaceId)->whereIn('commercial_id', $ids)->pluck('canal')->all();
-        $anciens = DB::table('commerciaux_collectes_historique')->where('workspace_id', $workspaceId)->whereIn('commercial_id', $ids)
-            ->where('champ', 'telephone')->whereNotNull('valeur')->pluck('valeur')->all();
-        $chaines = static fn (array $v): array => array_values(array_unique(array_map('strval', array_filter($v))));
+        return self::personnes($workspaceId, [$commercialId])[strtolower($commercialId)];
+    }
 
-        return ['canaux' => $chaines($canaux), 'numeros' => $chaines([...array_column($fiches, 'telephone'), ...$anciens])];
+    /**
+     * @param  list<string>  $fiches
+     * @return array<string, array{canaux: list<string>, numeros: list<string>, emails: list<string>}> par identifiant en minuscules, comme la base le rend
+     */
+    public static function personnes(string $workspaceId, array $fiches): array
+    {
+        $racines = array_values(array_unique(array_map('strtolower', $fiches)));
+        $canaux = $numeros = $emails = array_fill_keys($racines, []);
+        if ($fiches === []) {
+            return [];
+        }
+        $membres = []; // fiche de la personne → fiches demandées
+        foreach (DB::select(
+            'WITH RECURSIVE haut(racine, id) AS (
+                SELECT r, r FROM unnest(?::uuid[]) AS r
+                UNION SELECT haut.racine, c.fusionnee_dans FROM commerciaux_collectes c JOIN haut ON c.id = haut.id WHERE c.workspace_id = ? AND c.fusionnee_dans IS NOT NULL
+             ), toutes(racine, id) AS (
+                SELECT racine, id FROM haut
+                UNION SELECT toutes.racine, c.id FROM commerciaux_collectes c JOIN toutes ON c.fusionnee_dans = toutes.id WHERE c.workspace_id = ?
+             )
+             SELECT racine, c.id, c.telephone, c.email_empreinte, (c.oppose_le IS NOT NULL OR c.efface_le IS NOT NULL) AS fermee
+             FROM commerciaux_collectes c JOIN toutes USING (id) WHERE c.workspace_id = ?',
+            ['{' . implode(',', $racines) . '}', $workspaceId, $workspaceId, $workspaceId],
+        ) as $l) {
+            $membres[(string) $l->id][] = $racine = (string) $l->racine;
+            $numeros[$racine][] = (string) $l->telephone;
+            $emails[$racine][] = trim((string) $l->email_empreinte);
+            if ($l->fermee) {
+                $canaux[$racine] = self::CANAUX;
+            }
+        }
+        $ids = array_map('strval', array_keys($membres));
+        foreach (DB::table('commerciaux_collectes_oppositions_canaux')->where('workspace_id', $workspaceId)->whereIn('commercial_id', $ids)->get(['commercial_id', 'canal']) as $l) {
+            foreach ($membres[(string) $l->commercial_id] as $racine) {
+                $canaux[$racine][] = (string) $l->canal;
+            }
+        }
+        foreach (DB::table('commerciaux_collectes_historique')->where('workspace_id', $workspaceId)->whereIn('commercial_id', $ids)
+            ->where('champ', 'telephone')->whereNotNull('valeur')->orderBy('id')->get(['commercial_id', 'valeur']) as $l) {
+            foreach ($membres[(string) $l->commercial_id] as $racine) {
+                $numeros[$racine][] = (string) $l->valeur;
+            }
+        }
+        $propres = static fn (array $v): array => array_values(array_unique(array_filter($v, static fn (string $x): bool => $x !== '')));
+
+        $personnes = [];
+        foreach ($racines as $racine) {
+            $personnes[$racine] = ['canaux' => $propres($canaux[$racine]), 'numeros' => $propres($numeros[$racine]), 'emails' => $propres($emails[$racine])];
+        }
+
+        return $personnes;
     }
 
     /**

@@ -4,6 +4,7 @@
  * Ouvrier de test de concurrence des prospects apporteurs : processus séparé, connexion séparée, sous le rôle applicatif (RLS active).
  * Usage : php ouvrier_prospects.php '<json>' avec {geste, espace, cle, …}. Écrit une ligne JSON {"role": …, "resultat": …}.
  *   rattacher : {doublon, principale, signal, tenir_us} : fusionne, prend le verrou consultatif `signal`, attend, puis valide ;
+ *   croiser   : {premiere, seconde, signal, attendre_us} : verrouille une fiche, prend `signal`, attend, puis verrouille l'autre ;
  *   decider   : {proposition, choix, empreinte, depart} : attend l'heure de départ, puis tranche.
  */
 
@@ -31,6 +32,17 @@ $resultat = WorkspaceContext::run($o['espace'], function () use ($o): string {
             usleep($o['tenir_us']);
 
             return $refus ?? 'fait';
+        });
+    }
+    if ($o['geste'] === 'croiser') {
+        return DB::transaction(function () use ($o): string {
+            $verrouiller = fn (string $id) => DB::table('commerciaux_collectes')->where('id', $id)->lockForUpdate()->first(['id']);
+            $verrouiller($o['premiere']);
+            DB::select('SELECT pg_advisory_xact_lock(?)', [$o['signal']]);
+            usleep($o['attendre_us']);
+            $verrouiller($o['seconde']);
+
+            return 'fait';
         });
     }
     DB::select('SELECT 1'); // connexion ouverte avant le départ

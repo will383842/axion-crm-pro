@@ -3,8 +3,11 @@
 namespace App\Crm\Collecte;
 
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use InvalidArgumentException;
 use RuntimeException;
 use stdClass;
 
@@ -33,31 +36,44 @@ final class EcritureProspect
         if (! array_key_exists('telephone', $maj)) {
             return;
         }
-        // L'opposition suit la PERSONNE : une opposition appel/sms posée sur la fiche inscrit l'ancien ET le nouveau numéro
-        // au registre de l'espace (ajout seul), pour que la collecte ne rouvre jamais l'un ou l'autre. Fermer, jamais ouvrir.
-        if ($verrouillee->telephone !== $maj['telephone'] && array_intersect(['appel', 'sms'], self::canauxOpposes($espace, $id)) !== []) {
-            $registre = new OppositionParCanal;
-            foreach (array_filter([$verrouillee->telephone, $maj['telephone']]) as $numero) {
-                try {
-                    $registre->inscrireTelephone($espace, $numero, 'opposition de la fiche prospect', 'fiche');
-                } catch (\InvalidArgumentException) {
-                    // ancien numéro illisible : la lecture le ferme déjà (appel et sms)
-                }
-            }
+        // L'opposition suit la PERSONNE : une opposition appel/sms inscrit ses anciens numéros ET le nouveau au registre de l'espace.
+        if ($verrouillee->telephone !== $maj['telephone']) {
+            self::inscrireNumeros($espace, $id, [$maj['telephone']]);
         }
         // Un numéro déjà opposé (opt_out, registre d'envoi) ferme tout de suite appel et sms sur la fiche.
         (new OppositionParCanal)->appliquerALIngestion($espace, $id, null, $maj['telephone']);
     }
 
-    /** @return list<string> */
-    public static function canauxOpposes(string $espace, string $prospect): array
+    /**
+     * Personne opposée aux appels ou aux SMS : ses anciens numéros entrent au registre de l'espace (ajout seul), pour que la collecte n'en rouvre
+     * aucun, même après un effacement. Ses numéros actuels restent sur leurs fiches, où la collecte les retrouve : chaque canal y garde son état.
+     * Rien ici ne refuse une opposition : un numéro illisible est déjà lu comme fermé ; sans clé d'empreinte, l'anomalie est journalisée (sans le
+     * numéro) et {@see NumeroOppose} retrouve ces numéros dans l'historique.
+     *
+     * @param  list<string|null>  $enPlus
+     */
+    private static function inscrireNumeros(string $espace, string $prospect, array $enPlus = []): void
     {
-        if (! Schema::hasTable('commerciaux_collectes_oppositions_canaux')) {
-            return [];
+        $personne = OppositionParCanal::personne($espace, $prospect);
+        if (array_intersect(['appel', 'sms'], $personne['canaux']) === []) {
+            return;
         }
+        $actuels = DB::table('commerciaux_collectes')->where('workspace_id', $espace)->whereIn('telephone', $personne['numeros'])->pluck('telephone')->all();
+        $registre = new OppositionParCanal;
+        foreach (array_unique(array_filter([...array_diff($personne['numeros'], $actuels), ...$enPlus])) as $numero) {
+            try {
+                $registre->inscrireTelephone($espace, $numero, 'opposition de la fiche prospect', 'fiche');
+            } catch (InvalidArgumentException) {
+                // ancien numéro illisible : la lecture le ferme déjà (appel et sms)
+            } catch (RuntimeException $e) {
+                if ($e instanceof QueryException) {
+                    throw $e;
+                }
+                Log::error('prospects.opposition: anciens numéros non inscrits au registre, clé d\'empreinte indisponible', ['workspace_id' => $espace, 'prospect_id' => $prospect]);
 
-        return array_values(DB::table('commerciaux_collectes_oppositions_canaux')->where('workspace_id', $espace)->where('commercial_id', $prospect)
-            ->orderBy('canal')->pluck('canal')->map(fn ($c) => (string) $c)->all());
+                return;
+            }
+        }
     }
 
     /**
@@ -70,13 +86,28 @@ final class EcritureProspect
     {
         if (! self::controlePossible()) {
             $personne = OppositionParCanal::personne($espace, $prospect);
-            $fermes = array_values(array_unique([...$personne['canaux'], ...($telephone !== null || $personne['numeros'] !== [] ? ['appel', 'sms'] : [])]));
+            $fermes = array_values(array_unique([...OppositionParCanal::canauxHorsNumeros($espace, $personne), ...($telephone !== null || $personne['numeros'] !== [] ? ['appel', 'sms'] : [])]));
             sort($fermes);
 
             return $fermes;
         }
 
         return (new OppositionParCanal)->canauxOpposes($espace, null, $telephone, $prospect);
+    }
+
+    /**
+     * Comme {@see self::canauxFermes()}, pour plusieurs fiches (export).
+     *
+     * @param  list<string>  $prospects
+     * @return array<string, list<string>>
+     */
+    public static function canauxFermesParFiche(string $espace, array $prospects): array
+    {
+        if (self::controlePossible()) {
+            return OppositionParCanal::canauxOpposesParFiche($espace, $prospects);
+        }
+
+        return array_combine($prospects, array_map(static fn (string $id): array => self::canauxFermes($espace, $id, null), $prospects));
     }
 
     /** Pose sur `$cible` les canaux fermés EFFECTIFS de `$source` (registres lus avec son numéro). Ajout seul : ferme, jamais n'ouvre. */
@@ -133,6 +164,9 @@ final class EcritureProspect
             return null;
         }
         (new OppositionParCanal)->enregistrer($espace, $id, $canal, 'fiche');
+        if ($canal !== 'email') {
+            self::inscrireNumeros($espace, $id);
+        }
 
         return $id;
     }
@@ -181,10 +215,11 @@ final class EcritureProspect
                 [$principale, $espace, $doublon],
             );
         }
-        // Le numéro du doublon ne passe pas sur la fiche gardée : ce que les registres ferment pour lui, si.
+        // Le numéro et l'e-mail du doublon ne passent pas sur la fiche gardée : ce que les listes ferment pour eux, si.
         self::poserFermetures($espace, $doublon, $verrouillees->get($doublon)?->telephone, $principale);
         DB::table('commerciaux_collectes')->where('workspace_id', $espace)->where('id', $doublon)
             ->update(['fusionnee_dans' => $principale, 'modifie_le' => DB::raw('clock_timestamp()')]);
+        self::inscrireNumeros($espace, $principale); // opposée avant la fusion : les anciens numéros des DEUX fiches
         PropositionsCommerciaux::suivreRattachement($espace, $doublon, $principale, $par);
 
         return null;

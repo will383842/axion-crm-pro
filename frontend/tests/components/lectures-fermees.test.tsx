@@ -8,6 +8,7 @@ import { http, HttpResponse } from 'msw';
 import { HistoriqueOrigines } from '@/features/origines/HistoriqueOrigines';
 import { OriginesPage } from '@/features/origines/OriginesPage';
 import { FileLinkedinPage } from '@/features/prospection-linkedin/FileLinkedinPage';
+import { FiltreReseau } from '@/features/envoi/creation/FiltreReseau';
 import { useFileLinkedin } from '@/components/layout/useDrapeauxMenu';
 import { apiUrl, getJson } from '../msw/handlers';
 import { renderScreen } from '../helpers/renderScreen';
@@ -60,6 +61,14 @@ describe('R2 — origines', () => {
     await renderScreen(<><HistoriqueOrigines personneId="2" integre /><OriginesPage /></>, { handlers: [features({ origines: false }), e.handler, a.handler] });
     expect(await screen.findByText(/Cet écran n’est pas disponible/)).toBeVisible();
     expect([...e.appels, ...a.appels]).toEqual([]);
+  });
+
+  it('assistant d’envoi : lecture annoncée fermée, rien n’est demandé et un filtre déjà posé reste signalé', async () => {
+    const espions = ['reseau', 'mot', 'guide'].map((g) => espion(`/crm/origines/par-${g}`, 404));
+    const vue = await renderScreen(<FiltreReseau reseaux={['linkedin']} modifier={() => {}} modifierContenu={() => {}} />, { handlers: [features({ origines: false }), ...espions.map((e) => e.handler)] });
+    expect(await screen.findByText(/Filtre par réseau inactif/)).toBeVisible();
+    await attendreCalme(vue);
+    expect(espions.flatMap((e) => e.appels)).toEqual([]);
   });
 
   it('lecture ouverte mais en panne : l’erreur s’affiche', async () => {

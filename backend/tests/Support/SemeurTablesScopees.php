@@ -1062,7 +1062,7 @@ final class SemeurTablesScopees
             'siren' => '123456782',
             'empreinte' => hash('sha256', 'semeur'),
         ]);
-        $inserer('espace_apporteur_journal', ['geste' => 'recherche', 'statut' => 200]);
+        $inserer('espace_apporteur_journal', ['geste' => 'recherche', 'requete_id' => (string) Str::uuid(), 'statut' => 200, 'duree_ms' => 1]);
         $inserer('segments_prospects', ['id' => (string) Str::uuid(), 'nom' => 'zz-' . $marque, 'canal' => 'sms']);
         $idPassageCollecte = (string) Str::uuid();
         $inserer('candidats_rapprochements', [

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -65,10 +66,40 @@ class ScrapingCampaign extends Model
         return empty($value) ? null : parent::fromDateTime($this->asDateTime($value)->setTimezone((string) config('app.timezone')));
     }
 
-    /** Jeton du départ en cours : son `started_at`, à la seconde, tel qu'il est écrit en base. Une collecte relancée en change. */
+    /**
+     * Jeton du départ en cours : l'instant `started_at` RELU en base, à la seconde, à l'heure de l'application. Une collecte
+     * relancée en change. L'heure est écrite sans fuseau, et PostgreSQL la lit au fuseau de sa session : l'instant relu peut
+     * différer de l'instant écrit. Après une écriture, prendre donc `jetonEnBase()`, jamais l'heure qu'on vient d'écrire.
+     */
     public function jetonDepart(): ?string
     {
         return $this->fromDateTime($this->started_at);
+    }
+
+    public static function jetonEnBase(int $id): ?string
+    {
+        return self::query()->find($id, ['id', 'started_at'])?->jetonDepart();
+    }
+
+    /**
+     * Ce jeton désigne-t-il le départ en cours ? Sans jeton (tâche d'avant les jetons) : oui. L'ancien jeton était l'heure ÉCRITE :
+     * relue, elle correspond à l'heure au fuseau de la session (celle de la valeur lue) ou, si la session a changé depuis, en UTC.
+     */
+    public function estDuDepart(?string $jeton): bool
+    {
+        return $jeton === null || $jeton === $this->jetonDepart() || ($this->started_at !== null
+            && in_array($jeton, [$this->started_at->format('Y-m-d H:i:s'), $this->started_at->copy()->utc()->format('Y-m-d H:i:s')], true));
+    }
+
+    /**
+     * Cette collecte, si elle est toujours en cours sur le départ lu. Instant comparé avec son décalage : le fuseau de la session n'y change rien.
+     *
+     * @return Builder<self>
+     */
+    public function departEnCours(): Builder
+    {
+        return self::query()->whereKey($this->id)->where('status', 'running')
+            ->where('started_at', $this->started_at?->format('Y-m-d H:i:s.uP'));
     }
 
     protected function casts(): array
@@ -107,8 +138,11 @@ class ScrapingCampaign extends Model
     /** Date de départ dépassée de plus de 24 h : jamais démarrée d'elle-même, l'opérateur la reprend ou l'annule. */
     public const PAUSE_DEPART_DEPASSE = 'depart_depasse';
 
+    /** La tâche de lancement est morte avant d'avoir fait partir toutes les zones : « Reprendre » fait partir la suite. */
+    public const PAUSE_LANCEMENT_INTERROMPU = 'lancement_interrompu';
+
     public const ALLOWED_PAUSED_REASONS = [
-        'quota_companies', 'quota_duration', 'manual', 'rate_limit', self::PAUSE_DEPART_DEPASSE,
+        'quota_companies', 'quota_duration', 'manual', 'rate_limit', self::PAUSE_DEPART_DEPASSE, self::PAUSE_LANCEMENT_INTERROMPU,
     ];
 
     // ------------------------------------------------------------------

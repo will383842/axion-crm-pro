@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Crm\Scraping\EtapesCollecte;
 use App\Jobs\Concerns\RunsInWorkspace;
 use App\Models\ScrapingCampaign;
 use Illuminate\Bus\Queueable;
@@ -22,9 +23,9 @@ use Illuminate\Support\Facades\Schema;
  *     (best-effort : si la table companies n'a pas de campaign_id direct on count via runs.company_id).
  *  2) Recompute duration_seconds_used = sum(GREATEST(0, EXTRACT(EPOCH FROM (finished_at - started_at)))) sur les runs
  *     de la campagne — la borne à zéro n'est pas cosmétique, voir le commentaire dans la requête.
- *  3) Recompute runs_completed = runs ayant status ∈ (success|completed|failed|cancelled).
+ *  3) Recompute runs_completed = runs ayant status ∈ (success|completed|failed|cancelled), sauf les zones reportées par une pause.
  *  4) Si shouldAutoPause() ≠ null → pause auto (status=paused, paused_reason=…).
- *  5) Si runs_completed === runs_total et runs_total > 0 → status=completed.
+ *  5) Si toutes les zones prévues sont parties ET finies (`EtapesCollecte::toutesFinies()`) → status=completed.
  *  6) Sinon re-dispatch dans 60s.
  */
 class MonitorCampaignProgressJob implements ShouldQueue
@@ -185,7 +186,8 @@ class MonitorCampaignProgressJob implements ShouldQueue
             if (Schema::hasTable('scraper_runs')) {
                 $row = DB::selectOne(
                     "SELECT
-                        COUNT(*) FILTER (WHERE status IN ('success','completed','failed','cancelled'))::INTEGER AS runs_completed,
+                        COUNT(*) FILTER (WHERE status IN ('success','completed','failed','cancelled')
+                                           AND response_payload->>'motif_arret' IS DISTINCT FROM ?)::INTEGER AS runs_completed,
                         -- GREATEST(0, …) : `started_at` et `finished_at` ne sont
                         -- PAS toujours les deux bornes d'une même durée.
                         -- `ScrapedRecordIngestService` écrit
@@ -207,7 +209,7 @@ class MonitorCampaignProgressJob implements ShouldQueue
                         COUNT(DISTINCT company_id) FILTER (WHERE company_id IS NOT NULL)::INTEGER AS companies_created
                      FROM scraper_runs
                      WHERE campaign_id = ?",
-                    [$campaign->id],
+                    [EtapesCollecte::MOTIF_PAUSE, $campaign->id],
                 );
                 if ($row) {
                     $aggregates['runs_completed'] = (int) ($row->runs_completed ?? 0);
@@ -250,7 +252,8 @@ class MonitorCampaignProgressJob implements ShouldQueue
         // 4) Auto-pause ?
         $reason = $campaign->shouldAutoPause();
         if ($reason !== null) {
-            $campaign->update([
+            // Conditionnée : une annulation faite pendant ce tour n'est pas écrasée (de même pour la fin, plus bas).
+            $campaign->departEnCours()->update([
                 'status' => 'paused',
                 'paused_at' => now(),
                 'paused_reason' => $reason,
@@ -263,9 +266,9 @@ class MonitorCampaignProgressJob implements ShouldQueue
             return;
         }
 
-        // 5) Tous les runs terminés ?
-        if ($campaign->runs_total > 0 && $campaign->runs_completed >= $campaign->runs_total) {
-            $campaign->update([
+        // 5) Toutes les zones prévues parties et finies ?
+        if (EtapesCollecte::toutesFinies($campaign)) {
+            $campaign->departEnCours()->update([
                 'status' => 'completed',
                 'finished_at' => now(),
             ]);

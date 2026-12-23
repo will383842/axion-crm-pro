@@ -128,7 +128,7 @@ test('anomaly:detect : le message dit les seuils réellement appliqués, pas une
     Log::shouldReceive('warning', 'info', 'error', 'debug');
     Artisan::call('anomaly:detect');
 
-    expect($corps)->not->toContain('moyenne mobile')->toContain('15 %')->toContain('20 passages')->toContain('80 %')->toContain('depuis minuit');
+    expect($corps)->not->toContain('moyenne mobile')->toContain('15 %')->toContain('20 passages')->toContain('80 %')->toContain('depuis le début du mois')->not->toContain('depuis minuit');
 });
 
 test('anomaly:detect se tait quand tout va bien', function (string $role) {

@@ -15,7 +15,7 @@ final class EtiquettesTest extends PasserelleTestCase
     private function injecter(array $plus = [], string $entete = ''): Reponse
     {
         $m = "From: <a@client.example.test>\r\nList-Unsubscribe: <mailto:u@client.example.test>\r\n"
-            ."List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n".$entete."\r\nBonjour\r\n";
+            ."List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n".$entete.self::alternative();
 
         return $this->envoyer($this->signer('POST', '/v1/injections', json_encode($plus + [
             'id_injection' => self::ID_1, 'mail_from' => self::MAIL_FROM,

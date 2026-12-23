@@ -3,17 +3,13 @@
 namespace App\Crm\Collecte;
 
 use App\Crm\Collecte\Moteur\PresenceSurSite;
-use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Telephone\NormaliseurTelephone;
-use App\Crm\Telephone\NumerosDuChamp;
-use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Closure;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
-use RuntimeException;
 
 /**
  * V2-03 / V2-04 — INGESTION des commerciaux collectés (`commerciaux_collectes` et `commerciaux_collectes_sources`).
@@ -27,12 +23,13 @@ use RuntimeException;
  * ou seul : l'espace est posé par `WorkspaceContext`.
  *
  * PROPOSITIONS (V2-04) : un désaccord (nom, téléphone, code postal) ou un doublon possible (numéro détenu par une autre
- * fiche ; fiche nouvelle de même nom et code postal) est compté et signalé à `$signaler`, APRÈS l'écriture du lot. Rien n'est
- * enregistré : `propositions_champs` et `duplicate_flags` n'acceptent pas les commerciaux collectés (file à créer par migration).
+ * fiche ; fiche nouvelle de même nom et code postal) est compté, signalé à `$signaler` APRÈS l'écriture du lot, et ouvert à la décision
+ * d'une personne dans la transaction du lot (`PropositionsCommerciaux`) : la fiche, elle, ne change pas. Les compteurs disent ce qui a été
+ * CONSTATÉ à ce passage ; la file ne pose qu'une fois la même question. L'origine de chaque valeur est notée (`OriginesCommerciaux`).
  * Les valeurs signalées sont des données personnelles : l'appelant ne les journalise pas.
  *
- * Hypothèses : la région n'est pas déduite (pas de référentiel dans le code) ; une opposition est cherchée dans `opt_out`
- * (empreinte HMAC, toutes portées) sous toutes les formes du numéro. Clé d'empreinte absente → exception (on n'ingère pas un
+ * Hypothèses : la région n'est pas déduite (pas de référentiel dans le code) ; une opposition est cherchée par `NumeroOppose`
+ * (toutes listes, toutes portées, toutes écritures). Clé d'empreinte absente → exception (on n'ingère pas un
  * numéro que l'on ne sait pas contrôler).
  */
 final class IngestionCommerciauxCollectes
@@ -109,14 +106,16 @@ final class IngestionCommerciauxCollectes
     {
         $propositions = [];
         $tel = NormaliseurTelephone::internationale(is_string($ligne['telephone'] ?? null) ? $ligne['telephone'] : null);
-        if ($tel !== null && $this->opposee($ligne['telephone'])) {
-            $tel = null;
-            $bilan['opposes']++;
-        }
+        $oppose = $tel !== null && NumeroOppose::parmi($ws, [$ligne['telephone'], $tel]);
         if ($this->registreOppose($ws, $tel, $url)) {
+            // Page ou numéro d'une fiche opposée ou effacée : rien n'est recréé.
             $bilan['opposes']++;
 
             return [];
+        }
+        if ($oppose) {
+            $tel = null;
+            $bilan['opposes']++;
         }
         $id = (string) Str::uuid();
         $cp = is_string($ligne['code_postal'] ?? null) && preg_match('/^\d{5}$/', trim($ligne['code_postal'])) === 1 ? trim($ligne['code_postal']) : null;
@@ -163,7 +162,9 @@ final class IngestionCommerciauxCollectes
             $id = $existant->id;
             $propositions = $this->desaccords($ws, $existant, $champs);
             $maj = ['modifie_le' => now(), 'absente_depuis' => null];
-            foreach ($champs as $k => $v) {
+            // Un code postal refusé (en désaccord) ne donne pas non plus son département.
+            $aCompleter = $existant->code_postal !== null && $cp !== $existant->code_postal ? ['departement' => null] + $champs : $champs;
+            foreach ($aCompleter as $k => $v) {
                 if ($v !== null && $existant->{$k} === null && ! ($k === 'telephone' && (DB::table('commerciaux_collectes')->where('workspace_id', $ws)->where('telephone', $v)->where('id', '!=', $id)->exists() || $this->registreOppose($ws, $v, null)))) {
                     $maj[$k] = $v;
                 }
@@ -183,6 +184,9 @@ final class IngestionCommerciauxCollectes
             'INSERT INTO commerciaux_collectes_sources (id, workspace_id, commercial_id, site_id, url, passage_id) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (commercial_id, site_id, url) DO NOTHING',
             [(string) Str::uuid(), $ws, $id, $site, $url, $passage],
         );
+        $source = (string) DB::table('commerciaux_collectes_sources')->where('commercial_id', $id)->where('site_id', $site)->where('url', $url)->value('id');
+        $valeurs = OriginesCommerciaux::noter($ws, $id, $champs, ['source_id' => $source, 'passage_id' => $passage]);
+        PropositionsCommerciaux::ouvrir($ws, $propositions, $valeurs);
 
         PresenceSurSite::voir($ws, $id, $site, $passage, $existant === null);
 
@@ -250,44 +254,6 @@ final class IngestionCommerciauxCollectes
         return $existant;
     }
 
-    /** Le numéro, sous toutes ses formes, figure-t-il dans le registre d'oppositions ? */
-    private function opposee(string $brut): bool
-    {
-        $cle = config('crm.provenance_tiers.cle_empreinte_telephone');
-        if (! is_string($cle) || strlen($cle) < EmpreinteTelephone::LONGUEUR_MINIMALE_CLE) {
-            throw new RuntimeException('Clé d\'empreinte des téléphones absente : ingestion refusée.');
-        }
-        $empreintes = NormaliseurTelephone::empreintesARechercher($brut);
-
-        if ($empreintes !== [] && DB::table('opt_out')->whereIn('phone_hash', $empreintes)->exists()) {
-            return true;
-        }
-
-        // Opposition inscrite en clair (SiteGdprService::optOutTelephone) : on compare les chiffres seuls.
-        $variantes = self::variantesChiffres($brut);
-
-        return $variantes !== [] && DB::table('opt_out')->whereNotNull('phone')
-            ->whereRaw("regexp_replace(phone, '[^0-9]', '', 'g') IN (" . implode(', ', array_fill(0, count($variantes), '?')) . ')', $variantes)
-            ->exists();
-    }
-
-    /** @return list<string> chiffres seuls : forme saisie, 0X, 33X, 0033X, 330X et indicatifs d'outre-mer. */
-    private static function variantesChiffres(string $brut): array
-    {
-        $v = ListeSuppression::variantesTelephone($brut);
-        $national = NormaliseurTelephone::normaliser($brut);
-        if ($national !== null) {
-            $reste = substr($national, 1);
-            $v = array_merge($v, ListeSuppression::variantesTelephone($national), [$national, '33' . $reste, '0033' . $reste]);
-            $international = NormaliseurTelephone::internationale($brut);
-            if ($international !== null) {
-                $v = array_merge($v, NumerosDuChamp::chiffres($international)); // « 2620692… » compris
-            }
-        }
-
-        return array_values(array_unique(array_filter($v, static fn (string $x): bool => $x !== '')));
-    }
-
     public static function url(mixed $brut): ?string
     {
         if (! is_string($brut)) {
@@ -313,7 +279,8 @@ final class IngestionCommerciauxCollectes
         return $nom === '' ? null : mb_substr($nom, 0, 200);
     }
 
-    private static function departement(string $cp): ?string
+    /** Département déduit d'un code postal, null s'il n'en donne pas un connu. */
+    public static function departement(string $cp): ?string
     {
         $d = match (true) {
             str_starts_with($cp, '200'), str_starts_with($cp, '201') => '2A',

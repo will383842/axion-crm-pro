@@ -69,11 +69,18 @@ return [
     // Adresse de contact générique affichée sur la page de refus d'un lien expiré (facultative).
     'contact_desinscription' => (string) env('ENVOI_CONTACT_DESINSCRIPTION', ''),
     // ENV-L5B — contrôle des liens du message final. « avertir » (défaut) journalise seulement ; toute autre valeur BLOQUE.
+    // `reel_actif` vrai BLOQUE aussi, quel que soit le mode (App\Envoi\Liens\GardeLiens::bloque).
     'liens' => [
         'mode' => (string) env('ENVOI_CONTROLE_LIENS', 'avertir'),
         'site_principal' => (string) (env('ENVOI_LIENS_SITE_PRINCIPAL') ?: 'axion-ia.com'),
         'hotes_listes' => array_values(array_filter(array_map('trim', explode(',', (string) env('ENVOI_LIENS_HOTES_LISTES', ''))))),
         'domaines_clients' => array_values(array_filter(array_map('trim', explode(',', (string) env('ENVOI_LIENS_DOMAINES_CLIENTS', ''))))),
+        // Surveillance DBL et SURBL toutes les 15 minutes, et sonde HTTP horaire : deux interrupteurs, faux par défaut. Allumée, un hôte
+        // sans résultat favorable récent fait ATTENDRE les messages (45 minutes pour les listes, 170 pour la sonde).
+        'surveillance_active' => filter_var(env('ENVOI_LIENS_SURVEILLANCE_ACTIVE', false), FILTER_VALIDATE_BOOLEAN) === true,
+        'sonde_active' => filter_var(env('ENVOI_LIENS_SONDE_ACTIVE', false), FILTER_VALIDATE_BOOLEAN) === true,
+        // Échecs de suite avant « lien injoignable ».
+        'sonde_echecs_max' => (int) env('ENVOI_LIENS_SONDE_ECHECS_MAX', 3),
     ],
     // Identifiants (UUID) des opérateurs plateforme, seuls à pouvoir forcer. Vide = personne.
     'operateurs_plateforme' => array_values(array_filter(array_map('trim', explode(',', (string) env('ENVOI_OPERATEURS_PLATEFORME', ''))))),

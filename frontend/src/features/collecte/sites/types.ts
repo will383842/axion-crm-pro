@@ -37,6 +37,21 @@ export interface SiteReglages {
   plage_horaire: string;
 }
 
+/**
+ * Motif de refus d'une plage « HH:MM-HH:MM », ou null (mêmes règles que `ReglagesSite::valider` côté serveur).
+ * Les passages partent à l'heure pile et la fin de la plage est exclue : 09:15-10:00 n'est jamais servie.
+ */
+export function motifPlage(plage: string): string | null {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$/.exec(plage);
+  const debut = m ? Number(m[1]) * 60 + Number(m[2]) : 0;
+  const fin = m ? Number(m[3]) * 60 + Number(m[4]) : 0;
+  if (!m || debut >= fin) return 'Plage attendue sous la forme 09:00-19:00, le début avant la fin.';
+  if (Math.ceil(debut / 60) * 60 >= fin) {
+    return 'Cette plage ne contient aucune heure pile : les passages partent à l’heure pile (09:00, 10:00…), ce site ne serait jamais lu. Exemple accepté : 09:00-10:00.';
+  }
+  return null;
+}
+
 export interface Passage {
   id: string;
   systeme: string;

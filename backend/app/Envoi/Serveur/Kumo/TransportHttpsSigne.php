@@ -38,6 +38,11 @@ final class TransportHttpsSigne implements TransportInjection
 
         ['statut' => $statut, 'json' => $json] = $this->client->injecter($message->workspaceId, $source, $corps);
 
+        $erreur = $json['erreur'] ?? null;
+        if (in_array($statut, [422, 429, 503], true) && in_array($erreur, RefusGardeFou::MOTIFS, true)) {
+            throw new RefusGardeFou($erreur);
+        }
+
         return match ($statut) {
             202 => 250,
             429 => self::codeSmtp($json, 400, 499),

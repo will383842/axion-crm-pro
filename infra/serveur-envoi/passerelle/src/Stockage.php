@@ -132,6 +132,16 @@ CREATE TABLE IF NOT EXISTS injections (
   PRIMARY KEY (workspace_id, id_injection)) WITHOUT ROWID;
 CREATE TRIGGER IF NOT EXISTS injections_no_delete BEFORE DELETE ON injections
   BEGIN SELECT RAISE(ABORT, 'injections en ajout seul'); END;
+CREATE TABLE IF NOT EXISTS compteurs_abus (
+  workspace_id TEXT NOT NULL, id_injection TEXT NOT NULL, domaine TEXT NOT NULL, instant INTEGER NOT NULL, rendu INTEGER NOT NULL,
+  PRIMARY KEY (workspace_id, id_injection)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS compteurs_abus_instant ON compteurs_abus (instant);
+CREATE TRIGGER IF NOT EXISTS compteurs_abus_no_delete BEFORE DELETE ON compteurs_abus
+  BEGIN SELECT RAISE(ABORT, 'compteurs en ajout seul'); END;
+CREATE TABLE IF NOT EXISTS pauses_abus (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT NOT NULL, motif TEXT NOT NULL, pose_le INTEGER NOT NULL, leve_le INTEGER);
+CREATE TRIGGER IF NOT EXISTS pauses_abus_no_delete BEFORE DELETE ON pauses_abus
+  BEGIN SELECT RAISE(ABORT, 'pauses en ajout seul'); END;
 CREATE TABLE IF NOT EXISTS retraits (
   workspace_id TEXT NOT NULL, id_injection TEXT NOT NULL, retire_le INTEGER NOT NULL,
   PRIMARY KEY (workspace_id, id_injection)) WITHOUT ROWID;
@@ -317,6 +327,67 @@ SQL);
     {
         $this->pdo->prepare("UPDATE injections SET instant=0 WHERE workspace_id=? AND id_injection=? AND etat='en_cours'")
             ->execute([$ws, $id]);
+    }
+
+    /**
+     * ENV-L1B : compte la place AVANT l'appel du moteur, en UNE transaction immédiate (pas de course entre requêtes).
+     * Un plafond atteint pose la pause de l'espace ; seul `leverPauseAbus` (console du serveur) la lève.
+     *
+     * @param array{jour:int,heure:int,domaine_jour:int,global_jour:int} $plafonds
+     * @return 'pause_abus'|'plafond'|'debit'|null motif du refus ; null : place prise
+     */
+    public function prendrePlace(string $ws, string $id, string $domaine, array $plafonds, int $debitMinute): ?string
+    {
+        return $this->transaction(function () use ($ws, $id, $domaine, $plafonds, $debitMinute): ?string {
+            $st = $this->pdo->prepare('SELECT 1 FROM pauses_abus WHERE workspace_id=? AND leve_le IS NULL');
+            $st->execute([$ws]);
+            if ($st->fetchColumn() !== false) {
+                return 'pause_abus';
+            }
+            $st = $this->pdo->prepare('SELECT 1 FROM compteurs_abus WHERE workspace_id=? AND id_injection=? AND rendu=0');
+            $st->execute([$ws, $id]);
+            if ($st->fetchColumn() !== false) {
+                return null; // réservation reprise : déjà comptée
+            }
+            $n = $this->now();
+            $jour = (new \DateTimeImmutable('@'.$n))->setTimezone(new \DateTimeZone('Europe/Paris'))->setTime(0, 0)->getTimestamp();
+            $compte = function (int $depuis, string $filtre = '1', array $args = []): int {
+                $st = $this->pdo->prepare('SELECT COUNT(*) FROM compteurs_abus WHERE rendu=0 AND instant >= ? AND '.$filtre);
+                $st->execute([$depuis, ...$args]);
+
+                return (int) $st->fetchColumn();
+            };
+            if ($compte($jour, 'workspace_id=?', [$ws]) >= $plafonds['jour']
+                || $compte($n - $n % 3600, 'workspace_id=?', [$ws]) >= $plafonds['heure']
+                || $compte($jour, 'domaine=?', [$domaine]) >= $plafonds['domaine_jour']
+                || $compte($jour) >= $plafonds['global_jour']) {
+                $this->pdo->prepare("INSERT INTO pauses_abus (workspace_id, motif, pose_le) VALUES (?,'plafond',?)")->execute([$ws, $n]);
+
+                return 'plafond';
+            }
+            if ($compte($n - 59) >= $debitMinute) {
+                return 'debit';
+            }
+            $this->pdo->prepare('INSERT INTO compteurs_abus (workspace_id, id_injection, domaine, instant, rendu) VALUES (?,?,?,?,0)
+                ON CONFLICT (workspace_id, id_injection) DO UPDATE SET domaine=excluded.domaine, instant=excluded.instant, rendu=0')
+                ->execute([$ws, $id, $domaine, $n]);
+
+            return null;
+        });
+    }
+
+    /** Rien n'a été accepté par le moteur : la place est rendue (la ligne reste). */
+    public function rendrePlace(string $ws, string $id): void
+    {
+        $this->pdo->prepare('UPDATE compteurs_abus SET rendu=1 WHERE workspace_id=? AND id_injection=?')->execute([$ws, $id]);
+    }
+
+    public function leverPauseAbus(string $ws): int
+    {
+        $st = $this->pdo->prepare('UPDATE pauses_abus SET leve_le=? WHERE workspace_id=? AND leve_le IS NULL');
+        $st->execute([$this->now(), $ws]);
+
+        return $st->rowCount();
     }
 
     /**

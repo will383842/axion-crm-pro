@@ -22,7 +22,7 @@ function ouvrierHorsTest(string $script, string $env): array
 }
 
 test('la liste des scripts ouvriers est EXACTEMENT celle attendue (un ajout ou un retrait doit être décidé ici)', function () use ($ouvriers) {
-    $attendus = ['ouvrier_butee.php', 'ouvrier_chauffe.php', 'ouvrier_cycle.php', 'ouvrier_feu_vert.php', 'ouvrier_injection.php', 'ouvrier_sequenceur.php'];
+    $attendus = ['ouvrier_butee.php', 'ouvrier_chauffe.php', 'ouvrier_cycle.php', 'ouvrier_feu_vert.php', 'ouvrier_injection.php', 'ouvrier_prospects.php', 'ouvrier_sequenceur.php'];
     sort($ouvriers);
     expect($ouvriers)->toBe($attendus);
 });

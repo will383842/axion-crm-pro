@@ -17,7 +17,7 @@ use stdClass;
  *
  * Deux fiches sont la même personne quand elles partagent, de proche en proche, une de ces clés : `person_key`, un numéro,
  * une adresse, un profil LinkedIn, le contact relié par `personnes.contact_id` ou la fusion de deux commerciaux. Lues dans
- * `contacts`, `personnes` ET `commerciaux_collectes` (numéros remplacés compris). Refus, plafonds et oppositions se lisent tous
+ * `contacts`, `personnes` ET `commerciaux_collectes` (numéros remplacés ou seulement proposés compris). Refus, plafonds et oppositions se lisent tous
  * sur ce même groupe. Un standard partagé réunit donc ses contacts : on propose trop peu, jamais trop.
  *
  * Aucune erreur de lecture n'est attrapée : l'appelant ferme la file.
@@ -179,7 +179,9 @@ final class PersonnesReunies
             'k' => [$requete->where(static fn (Builder $q) => $q->whereIn('id', $valeurs)->orWhereIn('fusionnee_dans', $valeurs))],
             'l' => [$requete->whereRaw("url ~* 'linkedin[.]com/in/'")->whereRaw("lower(substring(url from '(?i)/in/([^/?#]+)')) IN (" . self::places($valeurs) . ')', $valeurs)],
             't' => [$requete->where(fn (Builder $q) => $q->whereIn('telephone', $formes())->orWhereIn('id', DB::table('commerciaux_collectes_historique')
-                ->where('workspace_id', $this->workspaceId)->where('champ', 'telephone')->whereIn('valeur', $formes())->select('commercial_id')))],
+                ->where('workspace_id', $this->workspaceId)->where('champ', 'telephone')->whereIn('valeur', $formes())->select('commercial_id'))
+                ->orWhereIn('id', DB::table('commerciaux_collectes_valeurs')
+                    ->where('workspace_id', $this->workspaceId)->where('champ', 'telephone')->whereIn('valeur', $formes())->select('commercial_id')))],
             default => [],
         };
     }
@@ -197,7 +199,9 @@ final class PersonnesReunies
             default => $requete->addSelect(['fusionnee_dans', 'email_empreinte AS email_hash', 'url AS page'])
                 ->selectRaw("NULL AS person_key, NULL AS email, NULL AS company_id, NULL AS contact_id, CASE WHEN url ~* 'linkedin[.]com/in/' THEN url END AS linkedin_url,
                     concat_ws(' ; ', telephone, (SELECT string_agg(h.valeur, ' ; ') FROM commerciaux_collectes_historique h WHERE h.workspace_id = commerciaux_collectes.workspace_id
-                        AND h.commercial_id = commerciaux_collectes.id AND h.champ = 'telephone')) AS phone,
+                        AND h.commercial_id = commerciaux_collectes.id AND h.champ = 'telephone'),
+                        (SELECT string_agg(v.valeur, ' ; ') FROM commerciaux_collectes_valeurs v WHERE v.workspace_id = commerciaux_collectes.workspace_id
+                        AND v.commercial_id = commerciaux_collectes.id AND v.champ = 'telephone')) AS phone,
                     (oppose_le IS NOT NULL OR efface_le IS NOT NULL OR EXISTS (SELECT 1 FROM commerciaux_collectes_oppositions_canaux o
                         WHERE o.workspace_id = commerciaux_collectes.workspace_id AND o.commercial_id = commerciaux_collectes.id)) AS ecartee"),
         };
@@ -214,7 +218,9 @@ final class PersonnesReunies
                 // Numéro gardé par une lecture ancienne, trop long ou double.
                 . ' OR ' . NormaliseurTelephone::irregulierSql('telephone')
                 . " OR EXISTS (SELECT 1 FROM commerciaux_collectes_historique h WHERE h.workspace_id = commerciaux_collectes.workspace_id AND h.commercial_id = commerciaux_collectes.id AND h.champ = 'telephone' AND "
-                . NormaliseurTelephone::irregulierSql('h.valeur') . ')',
+                . NormaliseurTelephone::irregulierSql('h.valeur') . ')'
+                . " OR EXISTS (SELECT 1 FROM commerciaux_collectes_valeurs v WHERE v.workspace_id = commerciaux_collectes.workspace_id AND v.commercial_id = commerciaux_collectes.id AND v.champ = 'telephone' AND "
+                . NormaliseurTelephone::irregulierSql('v.valeur') . ')',
         ] as $table => $condition) {
             foreach ($this->requete($table)->whereRaw("({$condition})")->get() as $ligne) {
                 foreach (array_keys(self::cles($ligne)) as $cle) {

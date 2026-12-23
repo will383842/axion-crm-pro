@@ -8,6 +8,7 @@ import { Play } from 'lucide-react';
 import { Button, Card, EmptyState, PageHeader, QueryErrorState, Spinner } from '@/components/ui';
 import { api, messageApiLisible } from '@/lib/api';
 import { RESERVE_AU_PROPRIETAIRE } from '@/lib/permissions';
+import { etatDuPassage } from './motifs';
 
 export interface PassageSite {
   id: string;
@@ -101,7 +102,7 @@ export function PassagesPage({ siteId }: { siteId: string }) {
               <tr key={p.id} data-testid={`passage-${p.id}`} className="border-b border-slate-100 dark:border-slate-800">
                 <td className="py-2 pr-3">{p.debut_le}</td>
                 <td className="py-2 pr-3">{p.mode === 'reel' ? 'Réel' : 'Essai'}</td>
-                <td className="py-2 pr-3">{ISSUES[p.issue] ?? p.issue}</td>
+                <td className="py-2 pr-3">{etatDuPassage(ISSUES, p.issue, p.motif_arret)}</td>
                 <td className="flex gap-2 py-2">
                   {gestesPermis(p).map((g) => (
                     <Button key={g} size="sm" variant="secondary" disabled={geste.isPending} onClick={() => geste.mutate({ id: p.id, geste: g })}>

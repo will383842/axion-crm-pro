@@ -6,6 +6,7 @@ use App\Envoi\Serveur\Kumo\CoupureTransport;
 use App\Envoi\Serveur\Kumo\EchecAuthentification;
 use App\Envoi\Serveur\Kumo\InterrogeurEtat;
 use App\Envoi\Serveur\Kumo\RefusConnexion;
+use App\Envoi\Serveur\Kumo\RefusGardeFou;
 use App\Envoi\Serveur\Kumo\TransportInjection;
 use App\Envoi\Serveur\ServeurEnvoiRefuse;
 
@@ -33,6 +34,9 @@ final class FauxTransportKumo implements InterrogeurEtat, TransportInjection
         $suite = array_shift($this->scenario) ?? 250;
         if ($suite === 'coupure_apres_data') {
             throw new CoupureTransport(true);
+        }
+        if ($suite === 'garde_fou') {
+            throw new RefusGardeFou('plafond');
         }
         if ($suite === 'echec_auth') {
             throw new EchecAuthentification;

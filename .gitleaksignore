@@ -127,6 +127,7 @@ d503ad6185be3afdd57c1b0de99916ccf9d3ede1:backend/tests/Feature/Crm/ContactsFiche
 # V2-17b (#885) : constante de test fictive du 1er commit de la branche (faux positif generic-api-key, valeur fictive).
 8b78b93b20d300d17f7ef30f6a7eee0b369d5172:backend/tests/Feature/Collecte/CanalCollecteTest.php:generic-api-key:16
 
-# V4-15 (#1025) : deux clés de personne fictives (« personne-fictive-… ») d'un commit de la branche (faux positif generic-api-key), renommées depuis.
+# #1025 et attribution du réseau : constantes de test fictives (faux positifs generic-api-key, valeurs fictives).
 28aa85c3cc1327fbbc0a858d37984ce7d0cb3524:backend/tests/Feature/Crm/FileContact/FileContactTest.php:generic-api-key:153
 28aa85c3cc1327fbbc0a858d37984ce7d0cb3524:backend/tests/Feature/Crm/FileContact/FileContactTest.php:generic-api-key:157
+b20a04f7f7868f4f1d37a0314d817975509a962d:backend/tests/Feature/Crm/ReseauAttributionHistoriqueTest.php:generic-api-key:18

@@ -26,12 +26,23 @@ def appeler(chemin, corps):
 GABARIT = "Bonjour {{ prenom }} {% x a{#b"
 
 
+def alternative():
+    """Seule forme admise par les garde-fous (ENV-L1B). HTML sans balise : l'analyseur HTML5 n'est pas monté au banc."""
+    parties = "".join(f"--=_banc\r\nContent-Type: text/{t}; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"
+                      f"{GABARIT}\r\n" for t in ("plain", "html"))
+    return f'MIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary="=_banc"\r\n\r\n{parties}--=_banc--\r\n'
+
+
+def gabarit_intact(m):
+    return m.is_multipart() and [GABARIT in p.get_payload(decode=True).decode() for p in m.get_payload()] == [True, True]
+
+
 def injecter(ident, domaine=DOMAINE):
     """Message RECOMPOSÉ à chaque appel (nouveau Message-ID), comme le fait le CRM à chaque passage."""
     a = temoins.TEMOINS["gmail"]["adresse"]
     message = (f"From: <contact@{domaine}>\r\nTo: <{a}>\r\nSubject: banc {ident}\r\n"
                f"Message-ID: <{uuid.uuid4()}@{domaine}>\r\nList-Unsubscribe: <mailto:u@{domaine}>\r\n"
-               "List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n\r\n" + GABARIT + "\r\n")
+               "List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n" + alternative())
     return appeler("/v1/injections", {"id_injection": ident, "mail_from": f"rb-{'0' * 42}@bounce.{domaine}",
                                       "rcpt_to": a, "message": base64.b64encode(message.encode()).decode()})
 
@@ -66,7 +77,7 @@ def main():
     resultats, ident = {}, str(uuid.uuid4())
     accepte = injecter(ident) == 202
     m = recu(ident) if accepte else None
-    resultats["K10-1 reçu, signé, sans étiquette"] = etiquettes_absentes(m) and GABARIT in m.get_payload()
+    resultats["K10-1 reçu, signé, sans étiquette"] = etiquettes_absentes(m) and gabarit_intact(m)
     # Le MÊME identifiant, refusé pendant la pause, repart après la reprise ; une fois accepté, il ne repart plus (409).
     repris = str(uuid.uuid4())
     resultats["K10-2 double pause puis reprise du même identifiant"] = (

@@ -324,6 +324,9 @@ test('B15-002 — l’inventaire des points de lecture est BALAYE, jamais recopi
     // `lettre` et `reseau`, par empreinte, pour afficher l'état de chaque canal. L'effacement n'écrit PAS ces deux portées
     // (il pose `business` et `vivier`) : le service oppose donc lui-même tous les canaux d'une personne effacée ou en
     // art. 21 (prouvé dans `CanauxContactTest`). Lecture seule : il n'écrit, n'efface ni ne modifie rien dans cette table.
+    // Filet modifié : pourquoi — V2-04 (#1035, 2026-12-23) : -1. `Crm\Collecte\OppositionParCanal` ne filtre plus aucun univers :
+    // son contrôle du téléphone est passé à `Crm\Collecte\NumeroOppose`, qui lit `opt_out` dans TOUTES les portées (un refus du
+    // vivier ferme aussi un prospect, prouvé dans `ProspectsOppositionNumeroTest`). Plus protecteur, jamais moins.
     expect($fichiers)->toBe([
         'app/Console/Commands/CrmEmailsVerifier.php',
         'app/Console/Commands/CrmPersonnesRattacherDepuisDossiers.php',
@@ -331,7 +334,6 @@ test('B15-002 — l’inventaire des points de lecture est BALAYE, jamais recopi
         // l'effacement. La lecture n'écrit rien ; seul « --appliquer » ajoute des rebonds durs, par ListeSuppression. Rien n'est effacé.
         'app/Console/Commands/EnvoiRebondsObserves.php',
         'app/Crm/Campagnes/Segments.php',
-        'app/Crm/Collecte/OppositionParCanal.php',
         'app/Crm/Fiche/CanauxContact.php',
         'app/Crm/Ingest/DeclarationApporteurIngest.php',
         'app/Crm/Ingest/DossierClientIngest.php',

@@ -11,7 +11,7 @@ import { toast } from 'sonner';
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Briefcase, CalendarClock, CheckCheck, TrendingUp } from 'lucide-react';
-import { Button, Card, EmptyState, KpiCard, Modal, PageHeader, QueryErrorState, Skeleton } from '@/components/ui';
+import { Button, Card, EmptyState, KpiCard, Modal, PageHeader, QueryErrorState, Skeleton, SiDroit } from '@/components/ui';
 import { OngletsTableauDeBord } from '@/features/dashboard/OngletsTableauDeBord';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { useAffaires, useDeplacerAffaire } from './api';
@@ -53,6 +53,7 @@ function CarteAffaire({ affaire, onDeplacer }: { affaire: Affaire; onDeplacer: (
       {affaire.etape === 'perdu' && affaire.raison_perte !== null ? (
         <p className="text-xs text-rose-700">Raison : {affaire.raison_perte}</p>
       ) : null}
+      <SiDroit droit="modifier">
       <select
         aria-label={`Déplacer ${affaire.entreprise} vers…`}
         className={CLASSE_CHAMP}
@@ -68,6 +69,7 @@ function CarteAffaire({ affaire, onDeplacer }: { affaire: Affaire; onDeplacer: (
           </option>
         ))}
       </select>
+      </SiDroit>
     </li>
   );
 }

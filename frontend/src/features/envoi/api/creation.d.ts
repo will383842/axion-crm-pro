@@ -454,6 +454,7 @@ export interface components {
             /** @description Campagne créée par la validation (présent une fois validé). */
             campagne_id?: components["schemas"]["Identifiant"] | null;
             contenu: components["schemas"]["ContenuEtape"];
+            /** @description Étape à rouvrir, la dernière enregistrée. Les étapes déjà faites restent ouvertes dans la frise. */
             etape_courante: number;
             etapes_faites: number[];
             id: components["schemas"]["Identifiant"];
@@ -499,7 +500,7 @@ export interface components {
         };
         Cible: {
             exclusions?: ("deja_contactes_90j" | "clients" | "desinscrits" | "opposition" | "rebonds_durs" | "sans_adresse" | "autres_campagnes_en_cours")[];
-            /** @description Adresses, organisations ou domaines à exclure en plus (saisie libre). */
+            /** @description Organisations ou domaines à exclure en plus (saisie libre). Jamais une adresse e-mail, comme toute la cible (422). */
             exclusions_libres?: string[];
             libelle?: string;
             /** @description Filtre d'origine (réseau, mot, guide ; restreint la cible, ne l'élargit jamais). Écrit à l'étape 1 ; rendu depuis les colonnes de la campagne. `null` le retire. Au moins une clé ; une même entrée d'origine doit satisfaire toutes les clés posées. */
@@ -528,11 +529,12 @@ export interface components {
             total: number;
             type: components["schemas"]["TypeCible"];
         };
-        /** @description Contenu d'une étape ; seules les clés de l'étape sont lues. */
+        /** @description Contenu d'une étape. Étape 1 : `nom`, `cible`, `reseau`, `exclure_deja_recus` ; étape 2 : `sequence`, `repli` ; étape 3 : `depart_immediat`, `debut_le`, `jours`, `heures`, `boites`, `plafond_jour` ; étapes 4 et 5 : rien. Une clé d'une autre étape est refusée (422), jamais ignorée. */
         ContenuEtape: {
             boites?: components["schemas"]["Identifiant"][];
             cible?: components["schemas"]["Cible"];
-            debut_le?: components["schemas"]["Horodatage"];
+            /** @description Départ programmé. `null` efface la date enregistrée ; un départ immédiat l'efface aussi. */
+            debut_le?: components["schemas"]["Horodatage"] | null;
             /** @description Départ dès la validation (sinon programmé à `debut_le`). */
             depart_immediat?: boolean;
             /** @description Étape 1. Vrai par défaut. Écarter les personnes qui ont déjà reçu le premier message. Rendu seulement quand il vaut `false`. */
@@ -554,7 +556,7 @@ export interface components {
         };
         Controle: {
             /** @enum {string} */
-            code: "cible_non_vide" | "opposition_retiree" | "lien_desinscription" | "identite_expediteur" | "boites_pretes" | "domaines_sains" | "plafond_respecte" | "filtre_origine" | "filtre_origine_estimation";
+            code: "cible_non_vide" | "opposition_retiree" | "lien_desinscription" | "identite_expediteur" | "boites_pretes" | "domaines_sains" | "plafond_respecte" | "depart_a_choisir" | "filtre_origine" | "filtre_origine_estimation";
             detail: string | null;
             /** @enum {string} */
             etat: "ok" | "attention" | "bloquant";
@@ -840,6 +842,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         bloquants: number;
+                        /** @description Les 7 contrôles, puis `depart_a_choisir` et le filtre d'origine quand ils s'appliquent. */
                         controles: components["schemas"]["Controle"][];
                     };
                 };
@@ -904,7 +907,10 @@ export interface operations {
     demanderCodeValidation: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Version du brouillon affichée. Si elle est envoyée et périmée, 409 `conflit_version` et aucun code. */
+                "If-Match"?: string;
+            };
             path: {
                 id: components["parameters"]["Identifiant"];
             };

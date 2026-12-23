@@ -279,7 +279,7 @@ export function NotificationsBell() {
                         <span className="text-sm font-medium text-slate-900 dark:text-white">
                           {ligne.title}
                         </span>
-                        <span className="shrink-0 font-mono text-xs text-slate-400">
+                        <span className="shrink-0 font-mono text-xs text-slate-500">
                           {formaterDate(ligne.created_at)}
                         </span>
                       </div>

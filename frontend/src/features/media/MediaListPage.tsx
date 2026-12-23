@@ -263,7 +263,7 @@ export function MediaListPage() {
           </>
         }
         actions={
-          <Button variant="secondary" size="md" onClick={() => void exportCsv()} disabled={exporting}>
+          <Button droit="exporter" variant="secondary" size="md" onClick={() => void exportCsv()} disabled={exporting}>
             {exporting ? "Export…" : "Exporter CSV"}
           </Button>
         }
@@ -325,7 +325,7 @@ export function MediaListPage() {
             value={filter.department_code}
             onChange={(e) => setFilterAndReset({ department_code: e.target.value.toUpperCase().slice(0, 3) })}
             placeholder="ex. 75"
-            className="h-9 w-24 rounded-lg bg-white px-3 font-mono text-xs text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-400 focus:ring-2 focus:ring-slate-300 focus:outline-none dark:bg-slate-900 dark:text-white dark:ring-slate-700 dark:focus:ring-slate-600"
+            className="h-9 w-24 rounded-lg bg-white px-3 font-mono text-xs text-slate-900 ring-1 ring-slate-200 transition placeholder:text-slate-500 focus:ring-2 focus:ring-slate-300 focus:outline-none dark:bg-slate-900 dark:text-white dark:ring-slate-700 dark:focus:ring-slate-600"
           />
         </Champ>
         {hasActiveFilter ? (
@@ -352,7 +352,7 @@ export function MediaListPage() {
         />
       ) : (
         <Card padding="none" className="overflow-hidden">
-          <div className="overflow-x-auto">
+          <div role="group" aria-label="Tableau des médias" tabIndex={0} className="overflow-x-auto">
             <table className="w-full min-w-[860px] text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold tracking-wider text-slate-600 uppercase dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-400">
@@ -387,7 +387,7 @@ export function MediaListPage() {
                           {m.email_confidence}
                         </span>
                       ) : (
-                        <span className="text-slate-400">—</span>
+                        <span className="text-slate-500">—</span>
                       )}
                     </td>
                     <td className="px-4 py-2.5 font-mono text-xs text-slate-500 dark:text-slate-400">{m.phone ?? "—"}</td>
@@ -466,10 +466,10 @@ export function SiteMedia({ media }: { media: Pick<MediaItem, "website" | "site_
   }
   if (media.website) {
     return (
-      <span className="text-xs text-slate-400" title="Site deviné ou non confirmé : à vérifier avant usage">
+      <span className="text-xs text-slate-500" title="Site deviné ou non confirmé : à vérifier avant usage">
         <span className="line-through">{media.website.replace(/^https?:\/\//, "").slice(0, 24)}</span> · non vérifié
       </span>
     );
   }
-  return <span className="text-slate-400">—</span>;
+  return <span className="text-slate-500">—</span>;
 }

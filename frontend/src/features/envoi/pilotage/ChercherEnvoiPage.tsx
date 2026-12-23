@@ -4,10 +4,12 @@
  */
 import { useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { isAxiosError } from 'axios';
 import { Search } from 'lucide-react';
 import { Button, Card, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
 import type { components } from '@/features/envoi/api/pilotage';
+import { messageErreur } from '../infrastructure/composants/format';
 import { OngletsSante } from './OngletsSante';
 import { Chargement, Panne, Vide } from './composants/Etats';
 import { formaterDateHeure, telechargerCsv } from './composants/formats';
@@ -38,6 +40,8 @@ export function ChercherEnvoiPage() {
   const requete = useQuery({
     queryKey: ['envoi', 'chercher', adresse],
     enabled: adresse !== null,
+    // Une saisie refusée ne changera pas en réessayant.
+    retry: false,
     queryFn: async () => (await api.get<RechercheEnvoi>('/envoi/envois/chercher', { params: { adresse } })).data.data,
   });
   const lignes = requete.data;
@@ -67,7 +71,9 @@ export function ChercherEnvoiPage() {
       <div className="mt-6">
         {adresse === null ? <Vide titre="Saisissez une adresse" description="Le résultat montrera chaque message, la réponse du serveur et la raison." /> :
           requete.isLoading ? <Chargement libelle="Recherche en cours" /> :
-          requete.isError ? <Panne onReessayer={() => void requete.refetch()} /> :
+          requete.isError ? (isAxiosError(requete.error) && requete.error.response?.status === 422
+            ? <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{messageErreur(requete.error)}</p>
+            : <Panne onReessayer={() => void requete.refetch()} />) :
           !lignes ? null : lignes.length === 0 ? <Vide titre="Aucun message pour cette adresse" description="Cette adresse n’a reçu aucun message d’Envoi, ou elle est inconnue de cet espace." /> : (
             <Card>
               <h2 className="mb-3 text-lg font-bold text-slate-900">{lignes.length} événement{lignes.length > 1 ? 's' : ''} pour cette adresse</h2>

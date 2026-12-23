@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { screen } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
 import userEvent from '@testing-library/user-event';
 import { SantePage } from '@/features/envoi/pilotage/SantePage';
 import { handlers } from '@/demo/handlers/envoi/pilotage.handlers';
@@ -37,5 +38,17 @@ describe('SantePage — Santé des envois', () => {
     await user.click(screen.getByRole('button', { name: 'Lancer un test' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/Envois fermés \(palier 0\)/);
     expect(screen.queryByText(/Test lancé à/i)).toBeNull();
+  });
+
+  it('« Lancer un test » depuis l’écran vide : le refus s’affiche, le bouton n’est jamais muet', async () => {
+    const user = userEvent.setup();
+    const vide = [
+      http.get('*/envoi/sante', () => HttpResponse.json({ feu: 'gris', verifie_le: null, boites: [], domaines: [], serveurs: [], pauses: [], volume_jour: { envoyes: 0, possibles: 0 }, test_du_matin: { le: null, temoins_ok: 0, temoins_total: 0, etat: 'gris' }, temoins_par_fournisseur: [], envoyes_14_jours: [], alertes: 0 })),
+      http.post('*/envoi/sante/test', () => HttpResponse.json({ message: 'interne' }, { status: 500 })),
+    ];
+    await renderScreen(<SantePage />, { path: '/envoi/sante', handlers: [...vide, ...handlers] });
+    await screen.findByText('Aucun envoi pour l’instant');
+    await user.click(screen.getByRole('button', { name: 'Lancer un test' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Le serveur a rencontré un problème.');
   });
 });

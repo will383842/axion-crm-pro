@@ -23,6 +23,7 @@ import {
   type LifecycleStage,
   type RelationType,
 } from '@/features/crm-console/types';
+import { useMesPermissions } from '@/lib/permissions';
 
 const SELECT_CLASSES =
   'w-full rounded-lg bg-white px-3 py-2 text-sm text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
@@ -41,6 +42,7 @@ function statutErreur(err: unknown): number | undefined {
 
 export function RelationCard({ companyId, relationType, lifecycleStage, saisieManuelleLe, joignabilite }: RelationCardProps) {
   const qc = useQueryClient();
+  const lectureSeule = useMesPermissions().refuse('modifier');
   const [type, setType] = useState<RelationType>(relationType);
   const [etape, setEtape] = useState<LifecycleStage>(lifecycleStage);
 
@@ -80,6 +82,7 @@ export function RelationCard({ companyId, relationType, lifecycleStage, saisieMa
           <select
             aria-label="Type de relation"
             className={SELECT_CLASSES}
+            disabled={lectureSeule}
             value={type}
             onChange={(e) => setType(e.target.value as RelationType)}
           >
@@ -95,6 +98,7 @@ export function RelationCard({ companyId, relationType, lifecycleStage, saisieMa
           <select
             aria-label="Étape"
             className={SELECT_CLASSES}
+            disabled={lectureSeule}
             value={etape}
             onChange={(e) => setEtape(e.target.value as LifecycleStage)}
           >
@@ -109,6 +113,7 @@ export function RelationCard({ companyId, relationType, lifecycleStage, saisieMa
             : 'Jamais posée à la main : l’import du site peut la faire progresser, jamais reculer.'}
         </p>
         <Button
+          droit="modifier"
           variant="secondary"
           size="md"
           full

@@ -7,7 +7,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from '@tanstack/react-router';
-import { Card, Input, PageHeader, QueryErrorState, Spinner } from '@/components/ui';
+import { Card, Input, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
 import { api } from '@/lib/api';
 
 interface Fiche {
@@ -95,6 +95,15 @@ export function ProspectFichePage() {
         </ul>
       </Card>
 
+      <SiDroit
+        droit="modifier"
+        sinon={
+          <Card padding="md" className="mb-6">
+            <h2 className="mb-3 text-sm font-semibold">Téléphone</h2>
+            <p className="text-sm" data-testid="telephone-en-lecture">{f.telephone ?? '—'}</p>
+          </Card>
+        }
+      >
       <Card padding="md" className="mb-6">
         <h2 className="mb-3 text-sm font-semibold">Corriger</h2>
         <div className="flex flex-wrap items-end gap-3">
@@ -110,6 +119,7 @@ export function ProspectFichePage() {
           </button>
         </div>
       </Card>
+      </SiDroit>
 
       <Card padding="md" className="mb-6">
         <h2 className="mb-3 text-sm font-semibold">Opposition par canal (définitive)</h2>
@@ -117,11 +127,13 @@ export function ProspectFichePage() {
           {CANAUX.map((c) => {
             const oppose = f.oppositions.includes(c.cle);
             return (
-              <li key={c.cle} className={oppose ? 'text-slate-400' : ''} data-testid={`canal-${c.cle}`}>
+              <li key={c.cle} className={oppose ? 'text-slate-500' : ''} data-testid={`canal-${c.cle}`}>
                 <span>{c.libelle}</span>{' '}
                 {oppose ? <strong>Opposé</strong> : (
+                  <SiDroit droit="modifier">
                   <button type="button" disabled={opposer.isPending} className="ml-2 rounded border px-2 py-0.5 text-xs" aria-label={`Poser l’opposition ${c.cle}`}
                     onClick={() => opposer.mutate(c.cle)}>Poser l’opposition</button>
+                  </SiDroit>
                 )}
               </li>
             );
@@ -129,6 +141,7 @@ export function ProspectFichePage() {
         </ul>
       </Card>
 
+      <SiDroit droit="modifier">
       <Card padding="md">
         <h2 className="mb-3 text-sm font-semibold">Rattacher à une autre fiche</h2>
         <div className="flex flex-wrap items-end gap-3">
@@ -136,6 +149,7 @@ export function ProspectFichePage() {
           <button type="button" disabled={rattacher.isPending || vers.trim() === ''} className="rounded border px-3 py-1.5 text-sm disabled:opacity-50" onClick={() => rattacher.mutate()}>Rattacher</button>
         </div>
       </Card>
+      </SiDroit>
     </div>
   );
 }

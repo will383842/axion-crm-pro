@@ -26,7 +26,7 @@ export interface CompanyRowProps {
   company: CompanyRowData;
   /** Sélection multiple — absente si l'écran n'en propose pas. */
   selectionnee?: boolean;
-  onBasculerSelection?: (id: number) => void;
+  onBasculerSelection?: ((id: number) => void) | undefined;
   onEnrich?: (id: number) => void;
   onExport?: (id: number) => void;
   onDelete?: (id: number) => void;
@@ -116,7 +116,7 @@ export function CompanyRow({
           </div>
           <div className="truncate text-xs text-slate-500 dark:text-slate-400">
             {c.city ?? '—'}
-            {c.postcode ? <span className="ml-1 text-slate-400">({c.postcode})</span> : null}
+            {c.postcode ? <span className="ml-1 text-slate-500">({c.postcode})</span> : null}
             {c.effectif_range ? (
               <span className="ml-2 font-medium text-brand-600 dark:text-brand-400">
                 · {effectifLabel(c.effectif_range)}
@@ -142,8 +142,8 @@ export function CompanyRow({
       <div role="cell"><QualityBadge score={c.quality_score} /></div>
 
       <div role="cell" className="truncate text-slate-600 dark:text-slate-400">
-        {c.city ? <span>{c.city}</span> : <span className="text-slate-400">—</span>}
-        {c.postcode ? <span className="ml-1 text-xs text-slate-400">{c.postcode.slice(0, 2)}</span> : null}
+        {c.city ? <span>{c.city}</span> : <span className="text-slate-500">—</span>}
+        {c.postcode ? <span className="ml-1 text-xs text-slate-500">{c.postcode.slice(0, 2)}</span> : null}
       </div>
 
       <div role="cell" className="text-xs tabular-nums text-slate-500 dark:text-slate-400">

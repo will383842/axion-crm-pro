@@ -120,6 +120,17 @@ describe('l’écran ne promet que ce que le serveur fait', () => {
     expect(screen.queryByText(/ne retirent personne de plus/)).not.toBeInTheDocument();
   });
 
+  it('lecture partielle : le nombre écarté vaut « parmi les personnes examinées », pas pour toute la cible', async () => {
+    const { user } = await ouvrir(LIEN, [http.post('*/envoi/brouillons/*/cible/estimation', () => HttpResponse.json({
+      total: 5000, exclus: 13, restant: 4987, exclusions: { saisies: 13 }, exclusions_evaluees: true, complet: false,
+      exclusions_par_element: [{ element: 'fictive.example', ecartees: 12, restent_contactees: 0 }, { element: 'autre.example', ecartees: 1, restent_contactees: 1 }],
+    }))]);
+    await user.type(await screen.findByLabelText('Exclure aussi (facultatif)'), 'fictive.example, autre.example');
+    const effets = await screen.findByRole('list', { name: 'Effet de vos exclusions' }, { timeout: 3000 });
+    expect(effets).toHaveTextContent('« fictive.example » écarte 12 personnes parmi les personnes examinées.');
+    expect(effets).toHaveTextContent('« autre.example » écarte 1 personne parmi les personnes examinées, mais 1 entreprise reste contactée par une autre adresse que celle exclue.');
+  });
+
   it.each(['exemple.example autre.example', 'exemple.example (siège)', 'ex*mple.example'])('« %s » : refusé en clair, jamais accepté sans effet', async (saisi) => {
     const { user } = await ouvrir();
     await user.type(await screen.findByLabelText('Exclure aussi (facultatif)'), saisi);

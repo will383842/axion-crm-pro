@@ -241,7 +241,9 @@ Schedule::command('anomaly:detect')->everyFifteenMinutes();
 Schedule::command('signals:nightly-scan')->dailyAt('02:00');
 
 // Sprint 19.7 — Campagnes de scraping
-Schedule::command('campaigns:start-scheduled')->everyMinute()->withoutOverlapping(10);
+// FERMÉ par `COLLECTE_PROGRAMMEES_DEMARRAGE` (faux par défaut) : une collecte démarrée appelle des services externes.
+Schedule::command('campaigns:start-scheduled')->everyMinute()->withoutOverlapping(10)
+    ->skip(static fn (): bool => config('collecte.programmees_demarrage') !== true);
 
 // Sprint Pipeline 360° — Refresh quotidien des audiences actives
 Schedule::command('audiences:full-refresh')
@@ -310,7 +312,8 @@ Schedule::command('media:sync-emissions-from-parent')
 
 // Rattachement SÛR des médias autonomes à leur entreprise éditrice (SIREN/nom exact
 // unique). Hebdo (dimanche tôt) : opération ensembliste sur ~4,3M companies.
-Schedule::command('media:link-to-companies')
+// `--limit` (par espace et par étape) borne le premier passage ; le reste suit les semaines suivantes.
+Schedule::command('media:link-to-companies --limit=2000')
     ->weeklyOn(0, '04:00')
     ->withoutOverlapping(360)
     ->onOneServer();
@@ -355,8 +358,9 @@ Schedule::command('media:backfill-periodicity')->weeklyOn(1, '03:15')->withoutOv
 // Blogs curés (media_type=blog) — hebdo.
 Schedule::command('media:import-blogs')->weeklyOn(1, '03:30')->withoutOverlapping(60)->onOneServer();
 
-// Scoring de confiance email A/B/C (déterministe, sans SMTP) — quotidien.
-Schedule::command('prospection:score-email-confidence')->dailyAt('04:45')->withoutOverlapping(60)->onOneServer();
+// Scoring de confiance email A/B/C (déterministe, sans SMTP) — quotidien. `--limit` (par espace : contacts, puis
+// sociétés) borne le premier passage ; le reste suit les nuits suivantes.
+Schedule::command('prospection:score-email-confidence --limit=20000')->dailyAt('04:45')->withoutOverlapping(60)->onOneServer();
 
 // Rétention : purge des scraper_runs de plus de 90 jours — quotidien.
 Schedule::command('retention:prune-scraper-runs --days=90')->dailyAt('04:20')->withoutOverlapping(120)->onOneServer();

@@ -54,6 +54,17 @@ class ScrapingCampaign extends Model
         'started_at', 'paused_at', 'finished_at', 'paused_reason',
     ];
 
+    /**
+     * L'écran envoie de l'UTC (`…Z`) ; Laravel écrit l'heure sans fuseau, que PostgreSQL relit à l'heure de Paris : une
+     * collecte programmée partait 1 h (hiver) ou 2 h (été) trop tôt. On ramène donc au fuseau de l'application avant d'écrire.
+     *
+     * @param  mixed  $value
+     */
+    public function fromDateTime($value): ?string
+    {
+        return empty($value) ? null : parent::fromDateTime($this->asDateTime($value)->setTimezone((string) config('app.timezone')));
+    }
+
     protected function casts(): array
     {
         return [
@@ -87,8 +98,11 @@ class ScrapingCampaign extends Model
 
     public const ALLOWED_ZONE_TYPES = ['department', 'region', 'city'];
 
+    /** Date de départ dépassée de plus de 24 h : jamais démarrée d'elle-même, l'opérateur la reprend ou l'annule. */
+    public const PAUSE_DEPART_DEPASSE = 'depart_depasse';
+
     public const ALLOWED_PAUSED_REASONS = [
-        'quota_companies', 'quota_duration', 'manual', 'rate_limit',
+        'quota_companies', 'quota_duration', 'manual', 'rate_limit', self::PAUSE_DEPART_DEPASSE,
     ];
 
     // ------------------------------------------------------------------

@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -22,6 +23,7 @@ uses(TestCase::class, RefreshDatabase::class);
 beforeEach(function () {
     $this->seed(PermissionsAndRolesSeeder::class);
     Carbon::setTestNow('2026-12-16 10:00:00');
+    Sleep::fake(); // attente entre deux requêtes notée au lieu d'être dormie ; vraie attente : TransportRythmeTest
     Http::preventStrayRequests();
 });
 afterEach(fn () => Carbon::setTestNow());

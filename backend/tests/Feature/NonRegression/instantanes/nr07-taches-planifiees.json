@@ -37,7 +37,7 @@
         "en_arriere_plan": false,
         "un_seul_serveur": false,
         "conditions": 0,
-        "sauts": 1
+        "sauts": 2
     },
     {
         "tache": "closure:collecte-sites-passages",
@@ -500,7 +500,7 @@
         "sauts": 1
     },
     {
-        "tache": "media:link-to-companies",
+        "tache": "media:link-to-companies --limit=2000",
         "horaire": "0 4 * * 0",
         "fuseau": "Europe/Paris",
         "verrou_minutes": 360,
@@ -570,7 +570,7 @@
         "sauts": 2
     },
     {
-        "tache": "prospection:score-email-confidence",
+        "tache": "prospection:score-email-confidence --limit=20000",
         "horaire": "45 4 * * *",
         "fuseau": "Europe/Paris",
         "verrou_minutes": 60,

@@ -216,7 +216,10 @@ class PassageRecetteJob implements ShouldQueue
 
                     return $this->presence($espace, $passage, $r); // sous le verrou du site : aucun autre passage ne revoit une fiche entre-temps
                 }, $passage);
-                $this->clore($espace, $passage, $r, (int) $recette->version);
+                // Notre jeton est effacé en sortant : s'il en reste un pour ce passage, un autre job l'a repris (verrou perdu). À lui de le clore.
+                if (! LecturesDuJour::tenuPar($this->siteId, $passage)) {
+                    $this->clore($espace, $passage, $r, (int) $recette->version);
+                }
             } catch (InterruptionDemandee) {
                 // L'état (pause / arrêt manuel) est déjà écrit par l'écran : le job n'y touche pas.
             } catch (LockTimeoutException) {
@@ -234,7 +237,9 @@ class PassageRecetteJob implements ShouldQueue
                 }
                 $this->clore($espace, $passage, ['issue' => 'pause', 'arret' => 'lecture_en_cours', 'compteurs' => []], (int) $recette->version);
             } catch (Throwable $e) {
-                $this->clore($espace, $passage, ['issue' => 'echec', 'arret' => 'erreur_passage', 'compteurs' => ['requetes' => $faites, 'erreur_classe' => 1]], (int) $recette->version);
+                if (! LecturesDuJour::tenuPar($this->siteId, $passage)) {
+                    $this->clore($espace, $passage, ['issue' => 'echec', 'arret' => 'erreur_passage', 'compteurs' => ['requetes' => $faites, 'erreur_classe' => 1]], (int) $recette->version);
+                }
             }
         });
     }
@@ -280,12 +285,15 @@ class PassageRecetteJob implements ShouldQueue
     {
         $this->inWorkspace($this->espaceDuJob(), function (): void {
             $espace = (string) $this->espaceDuJob();
+            // Verrou perdu avant l'arrêt : un passage repris par un autre job n'est pas à clore ici.
+            $perdu = LecturesDuJour::liberer($this->siteId);
             $q = DB::table('collecte_passages')->where('workspace_id', $espace)->where('site_id', $this->siteId)
                 ->where('mode', 'reel')->where('issue', 'en_cours')->whereNull('fin_le');
             foreach (($this->passageId !== null ? $q->where('id', $this->passageId) : $q)->pluck('id') as $id) {
-                $this->clore($espace, (string) $id, ['issue' => 'echec', 'arret' => 'erreur_passage', 'compteurs' => []]);
+                if (! $perdu || ! LecturesDuJour::tenuPar($this->siteId, (string) $id)) {
+                    $this->clore($espace, (string) $id, ['issue' => 'echec', 'arret' => 'erreur_passage', 'compteurs' => []]);
+                }
             }
-            LecturesDuJour::liberer($this->siteId);
         });
     }
 

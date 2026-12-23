@@ -110,6 +110,9 @@ function attSrScenario(Closure $f): void
             DB::rollBack();
         }
         attSrNettoyer($espaces);
+        // Base rendue propre à la main : on rouvre la transaction du test. Sans elle, RefreshDatabase croit la base salie et la
+        // RECONSTRUIT avant le test suivant (2 s chacun). Un nettoyage en échec n'arrive pas ici : la base est alors reconstruite.
+        DB::beginTransaction();
     }
 }
 

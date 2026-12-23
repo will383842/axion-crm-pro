@@ -29,12 +29,19 @@ const PHRASES: Record<string, string> = {
   duree_max_depassee: 'durée maximale dépassée',
 };
 
+/** Pourquoi les fiches absentes n'ont pas été signalées disparues ; tout autre code : la lecture n'est pas allée au bout. */
+const SANS_SIGNALEMENT: Record<string, string> = {
+  chute_anormale: 'trop de fiches ont disparu d’un coup, à vérifier sur le site',
+  fiches_rejetees: 'des fiches lues n’ont pas pu être enregistrées',
+};
+const NON_MARQUEES = 'disparitions_non_marquees:';
+
 /** Motifs que l'état dit déjà. */
 const DEJA_DITS = ['arret_demande', 'pause_demandee', 'plafond_jour', 'plafond_passage'];
 
 export function phraseMotif(motif: string | null): string | null {
   if (motif === null || motif === '' || DEJA_DITS.includes(motif)) return null;
-  if (motif.startsWith('disparitions_non_marquees:')) return 'fiches disparues non signalées : lecture incomplète';
+  if (motif.startsWith(NON_MARQUEES)) return `fiches disparues non signalées : ${SANS_SIGNALEMENT[motif.slice(NON_MARQUEES.length)] ?? 'lecture incomplète'}`;
   return PHRASES[motif] ?? motif;
 }
 

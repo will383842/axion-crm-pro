@@ -4,9 +4,11 @@ namespace App\Crm\Collecte\Moteur;
 
 use Closure;
 use Illuminate\Cache\Lock;
+use Illuminate\Contracts\Cache\Lock as VerrouCache;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Lectures d'UN site hors passage (analyse, page d'exemple de la création assistée) : le compte du jour est donné à
@@ -76,7 +78,7 @@ final class LecturesDuJour
             self::$tenus[$site] = $verrou;
         }
         if ($passage !== null) {
-            Cache::put(self::cleTenant($site), $passage, self::VERROU_SECONDES);
+            Cache::put(self::cleTenant($site), self::jeton($passage, $verrou), self::VERROU_SECONDES);
         }
         try {
             return $f(static function () use ($site, $passage): ?string {
@@ -88,9 +90,7 @@ final class LecturesDuJour
                 return null;
             });
         } finally {
-            if ($passage !== null && self::tenuPar($site, $passage)) { // verrou expiré puis repris : ne pas effacer le jeton d'un autre
-                Cache::forget(self::cleTenant($site));
-            }
+            self::oublierJeton($site, $verrou);
             unset(self::$tenus[$site]);
             $verrou->release();
         }
@@ -102,17 +102,37 @@ final class LecturesDuJour
         if (! isset(self::$tenus[$site]) || ! self::$tenus[$site]->refresh(self::VERROU_SECONDES)) {
             return false;
         }
-        $passage !== null && Cache::put(self::cleTenant($site), $passage, self::VERROU_SECONDES);
+        $passage !== null && Cache::put(self::cleTenant($site), self::jeton($passage, self::$tenus[$site]), self::VERROU_SECONDES);
 
         return true;
     }
 
-    /** Arrêt brutal (`failed()`, appelé dans le processus que la file va tuer) : rend le verrou que CE processus tenait, jamais celui d'un autre. */
-    public static function liberer(string $site): void
+    /**
+     * Arrêt brutal (`failed()`, appelé dans le processus que la file va tuer) : rend le verrou que CE processus tenait, jamais celui d'un autre.
+     * Vrai si ce processus croyait tenir le verrou et l'avait PERDU : un autre job a pu reprendre le même passage (voir `tenuPar`).
+     */
+    public static function liberer(string $site): bool
     {
         $verrou = self::$tenus[$site] ?? null;
         unset(self::$tenus[$site]);
-        if ($verrou?->release() === true) {
+        if ($verrou === null) {
+            return false;
+        }
+        self::oublierJeton($site, $verrou);
+
+        return ! $verrou->release();
+    }
+
+    /** Le jeton dit QUEL passage est lu et par QUEL verrou : le même passage peut être repris par un autre job. */
+    private static function jeton(string $passage, VerrouCache $verrou): string
+    {
+        return $passage . '|' . $verrou->owner();
+    }
+
+    /** Efface le jeton posé avec ce verrou, jamais celui d'un autre job, même s'il lit le même passage. */
+    private static function oublierJeton(string $site, VerrouCache $verrou): void
+    {
+        if (Str::endsWith((string) Cache::get(self::cleTenant($site)), '|' . $verrou->owner())) {
             Cache::forget(self::cleTenant($site));
         }
     }
@@ -144,7 +164,7 @@ final class LecturesDuJour
     /** Vrai si le verrou du site est tenu par une lecture de CE passage (et non par une analyse ou un autre passage). */
     public static function tenuPar(string $site, string $passage): bool
     {
-        return Cache::get(self::cleTenant($site)) === $passage;
+        return Str::before((string) Cache::get(self::cleTenant($site)), '|') === $passage;
     }
 
     private static function cleTenant(string $site): string

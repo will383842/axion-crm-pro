@@ -61,6 +61,9 @@ test('V4-01 — sous le rôle applicatif et la RLS, chaque filtre est servi par 
     DB::statement("INSERT INTO companies (workspace_id, siren, denomination, naf, legal_form, department_code, insee, sector_main)
         SELECT ?, (300000000 + g)::text, 'FICTIVE ' || g, '62.0' || g % 9 || 'Z', '5710', (10 + g % 80)::text, (10 + g % 80) || '001', 's' || g % 30
         FROM generate_series(1, 3000) g", [$ws]);
+    // `ANALYZE` ne réécrit pas les statistiques d'un index partiel VIDE (aucune fiche semée n'a de site) : celles d'un test
+    // précédent, ou de l'autovacuum, restaient et changeaient le plan selon l'ordre. Effacées ici, dans la transaction annulée.
+    DB::statement("DELETE FROM pg_statistic WHERE starelid IN (SELECT indexrelid FROM pg_index WHERE indrelid = 'companies'::regclass)");
     DB::statement('ANALYZE companies');
     DB::statement('SET LOCAL ROLE "' . config('database.connections.pgsql_app.username') . '"');
     DB::select("SELECT set_config('app.current_workspace_id', ?, true)", [$ws]);

@@ -254,7 +254,10 @@ remplit. Un onglet vide la veille ne prouve donc rien ; le contrôle se fait à 
 2. Allumer `ENVOI_LIENS_SURVEILLANCE_ACTIVE` **et** `ENVOI_LIENS_SONDE_ACTIVE` au moins une heure avant (voir « Contrôle des liens »), puis
    lancer `php artisan envoi:liens:listes` et `php artisan envoi:liens:sonde`. Attendu : `listés=0 douteux=0`, puis `sans_réponse=0`. Le code 0
    seul ne suffit pas, et « éteinte » n'est pas un contrôle.
-   Ces commandes ne voient que les liens du corps des campagnes **programmées** : vérifier à la main l'hôte de désinscription et ceux du pied de message.
+   Elles contrôlent d'avance **tous** les hôtes des messages à venir des campagnes **programmées** (validées, pas seulement en brouillon) : corps,
+   pied de message et lien de désinscription. Sous les compteurs, elles nomment les hôtes `listés`, `douteux` ou `sans réponse`, avec la raison.
+   Une ligne « lien de désinscription non calculable » : corriger `ENVOI_DESINSCRIPTION_*`, ou activer une boîte sur un domaine de prospection, puis relancer.
+   Pied de message, réglage de désinscription ou boîte modifiés ensuite, ou campagne validée ensuite : relancer les deux commandes.
 3. Poser `ENVOI_CONTROLE_LIENS=bloquer`, puis `php artisan config:clear && php artisan queue:restart`.
 - Contrôle : l'onglet « Liens » n'affiche plus la mention du mode « avertir » ; les compteurs de l'étape 2 sont à zéro.
 - Retour arrière : `ENVOI_CONTROLE_LIENS=avertir`, sans effet une fois `ENVOI_REEL_ACTIF` vrai.
@@ -269,9 +272,9 @@ remplit. Un onglet vide la veille ne prouve donc rien ; le contrôle se fait à 
 6. Commande : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo`.
 7. Premier cycle : `php artisan envoi:cycle` (il tourne ensuite chaque minute, planifié, tant que la porte est ouverte).
 8. Aussitôt après ce premier cycle, onglet « Liens » de chaque campagne active. Un message retenu n'est pas perdu : il est réessayé plus tard.
-   - Motif « n'a pas de contrôle récent » : normal au premier cycle, car la surveillance ne découvre qu'à ce moment l'hôte de désinscription et
-     ceux du pied de message. Rien à corriger ni à autoriser : lancer `php artisan envoi:liens:listes` et `php artisan envoi:liens:sonde` ; les
-     messages repartent seuls à l'essai suivant (deux heures).
+   - Motif « n'a pas de contrôle récent » : **anormal** pour une campagne déjà programmée à la veille, même au premier cycle, car ses hôtes sont contrôlés
+     d'avance (J-1, étape 2) : la surveillance ne passe plus, ou un réglage a changé depuis. Normal pour une campagne validée après ce contrôle. Rien à autoriser : lancer `php artisan envoi:liens:listes` et `php artisan envoi:liens:sonde`,
+     corriger ce qu'elles nomment ; les messages repartent seuls à l'essai suivant (deux heures).
    - Autres motifs : corriger le message, ou autoriser le lien **et** ajouter son hôte à `hotes_liens`. L'autorisation est refusée (409) tant que
      l'hôte est suspendu, injoignable ou pas encore contrôlé.
 - Contrôle : première injection de 1 message à une adresse témoin ; plafonds `ENVOI_PLAFOND_JOUR` respectés ; la réception

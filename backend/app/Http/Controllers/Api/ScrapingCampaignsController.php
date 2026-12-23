@@ -249,12 +249,22 @@ class ScrapingCampaignsController extends ApiController
             ], 422);
         }
 
-        $campaign->update([
+        // Statut revérifié par l'écriture (comme `campaigns:start-scheduled`) : prise entre-temps, elle ne part pas deux fois.
+        $prise = ScrapingCampaign::query()->whereKey($campaign->id)->where('status', $campaign->status)->update([
             'status' => 'running',
             'started_at' => $campaign->started_at ?? now(),
             'paused_reason' => null,
             'paused_at' => null,
         ]);
+        if ($prise === 0) {
+            $statut = ScrapingCampaign::query()->whereKey($campaign->id)->value('status') ?? $campaign->status;
+
+            return response()->json([
+                'error' => 'invalid_state',
+                'message' => "Impossible de démarrer une campagne au statut '{$statut}'.",
+                'status' => $statut,
+            ], 422);
+        }
 
         dispatch((new LaunchCampaignJob($campaign->id))
             ->pourEspace((string) $campaign->workspace_id));

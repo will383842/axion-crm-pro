@@ -10,12 +10,15 @@ use App\Jobs\LaunchCampaignJob;
 use App\Models\ScrapingCampaign;
 use App\Support\WorkspaceContext;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Database\Connection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -72,6 +75,32 @@ function tecJouer(string $commande, ?string $ligne = null): int
     }
 }
 
+/**
+ * La mise en file de `$enPanne` échoue (`$avant` joué juste avant) ; les autres collectes partent. Rend les lignes d'erreur du journal.
+ *
+ * @return array{0: int, 1: list<MessageLogged>, 2: list<int>} code de sortie, erreurs journalisées, collectes mises en file
+ */
+function tecFileEnPanne(int $enPanne, ?Closure $avant = null): array
+{
+    $erreurs = $parties = [];
+    Log::listen(static function (MessageLogged $m) use (&$erreurs): void {
+        if ($m->level === 'error') {
+            $erreurs[] = $m;
+        }
+    });
+    $file = Mockery::mock(Dispatcher::class);
+    $file->shouldReceive('dispatch')->andReturnUsing(static function (LaunchCampaignJob $job) use ($enPanne, $avant, &$parties): void {
+        if ($job->campaignId === $enPanne) {
+            $avant?->__invoke();
+            throw new RuntimeException('file injoignable pour quelqu-un@crm.example');
+        }
+        $parties[] = $job->campaignId;
+    });
+    app()->instance(Dispatcher::class, $file);
+
+    return [tecJouer('campaigns:start-scheduled'), $erreurs, $parties];
+}
+
 beforeEach(function () {
     Http::preventStrayRequests();
     Queue::fake();
@@ -85,6 +114,12 @@ afterEach(function () {
     foreach (['duplicate_flags', 'scraping_campaigns', 'media', 'contacts', 'companies'] as $table) {
         $o->table($table)->whereIn('workspace_id', $this->espaces)->delete();
     }
+    // `business_events` est en ajout seul : déclencheur suspendu le temps du nettoyage (transaction).
+    $o->transaction(function () use ($o): void {
+        $o->statement('ALTER TABLE business_events DISABLE TRIGGER USER');
+        $o->table('business_events')->whereIn('workspace_id', $this->espaces)->delete();
+        $o->statement('ALTER TABLE business_events ENABLE TRIGGER USER');
+    });
     $o->table('users')->where('id', $this->auteur)->delete();
     $o->table('workspaces')->whereIn('id', $this->espaces)->delete();
     DB::connection('pgsql_app')->disconnect();
@@ -259,3 +294,53 @@ test('prospection:score-email-confidence : un contact à la corbeille n\'est pas
         ->and(tecValeur('companies', $s, 'best_email_confidence'))->toBe('C')
         ->and(tecValeur('companies', $seule, 'best_email_confidence'))->toBeNull();
 });
+
+test('media:link-to-companies : chaque lien posé est journalisé dans son espace, identifiants et méthode seulement', function () {
+    $attendus = [];
+    foreach (['a', 'b'] as $cle) {
+        $e = $this->espaces[$cle];
+        $editeur = tecLigne('companies', $e, ['siren' => '900000441', 'denomination' => 'Editeur Exemple']);
+        $unique = tecLigne('companies', $e, ['denomination' => 'Nom Unique Exemple']);
+        $attendus[$cle] = [
+            ['methode' => 'siren', 'liens' => [['media' => tecLigne('media', $e, ['siren' => '900000441']), 'entreprise' => $editeur]]],
+            ['methode' => 'nom', 'liens' => [['media' => tecLigne('media', $e, ['publisher' => 'Nom Unique Exemple']), 'entreprise' => $unique]]],
+        ];
+        tecLigne('media', $e, ['publisher' => 'Sans Correspondance']);
+    }
+
+    tecJouer('media:link-to-companies');
+    tecJouer('media:link-to-companies'); // plus rien à rattacher : aucune ligne de plus
+    foreach ($attendus as $cle => $contextes) {
+        $lignes = tecProprio()->table('business_events')->where('workspace_id', $this->espaces[$cle])->orderBy('id')->get();
+        expect($lignes->pluck('action')->unique()->all())->toBe(['media.entreprise.rattachee'])
+            ->and($lignes->map(static fn ($l): array => json_decode((string) $l->context, true))->all())->toEqual($contextes);
+    }
+});
+
+test('campaigns:start-scheduled : une mise en file qui échoue rend la collecte à la programmation, sans arrêter les autres', function () {
+    $c = fn (): int => tecLigne('scraping_campaigns', $this->espaces['a'], ['created_by' => $this->auteur, 'scheduled_at' => now()->subMinute()]);
+    [$enPanne, $suivante] = [$c(), $c()];
+
+    [$code, $erreurs, $parties] = tecFileEnPanne($enPanne);
+    expect($code)->toBe(1)
+        ->and(tecValeur('scraping_campaigns', $enPanne, 'status'))->toBe('scheduled')
+        ->and(tecValeur('scraping_campaigns', $enPanne, 'started_at'))->toBeNull()
+        ->and(tecValeur('scraping_campaigns', $suivante, 'status'))->toBe('running')
+        ->and($parties)->toBe([$suivante])
+        ->and($erreurs)->toHaveCount(1)
+        ->and($erreurs[0]->context)->toBe(['workspace_id' => $this->espaces['a'], 'campaign_id' => $enPanne, 'exception' => RuntimeException::class, 'rendue' => true])
+        ->and($erreurs[0]->message)->not->toContain('@');
+});
+
+test('campaigns:start-scheduled : si la mise en file échoue mais que la collecte a été changée entre-temps, ce changement reste', function (array $changement) {
+    $id = tecLigne('scraping_campaigns', $this->espaces['a'], ['created_by' => $this->auteur, 'scheduled_at' => now()->subMinute()]);
+
+    [$code, $erreurs] = tecFileEnPanne($id, static fn () => tecProprio()->table('scraping_campaigns')->where('id', $id)->update($changement));
+    expect($code)->toBe(1)->and($erreurs[0]->context['rendue'])->toBeFalse();
+    foreach ($changement as $colonne => $valeur) {
+        expect(tecValeur('scraping_campaigns', $id, $colonne))->toStartWith($valeur);
+    }
+})->with([
+    'annulée' => [['status' => 'cancelled']],
+    'relancée' => [['status' => 'running', 'started_at' => '2026-01-05 10:00:00']],
+]);

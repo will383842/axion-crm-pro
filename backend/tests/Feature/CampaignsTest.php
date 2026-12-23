@@ -371,6 +371,79 @@ test('resume — une collecte jamais partie (date dépassée) est réellement la
     expect($c->fresh()->started_at)->not->toBeNull()->and($c->fresh()->shouldAutoPause())->toBeNull();
 });
 
+/** Collecte en pause : `$motif` décide si « Reprendre » la lance (jamais partie) ou relance seulement son suivi. */
+function campagneEnPause(string $motif): array
+{
+    [$u, $w] = makeCampaignUser();
+
+    return [$u, ScrapingCampaign::create([
+        'workspace_id' => $w->id, 'created_by' => $u->id, 'name' => 'C', 'status' => 'paused',
+        'sources' => ['insee'], 'zones' => [['type' => 'department', 'code' => '75']], 'scheduled_at' => now()->subDays(3),
+        'started_at' => $motif === ScrapingCampaign::PAUSE_DEPART_DEPASSE ? null : now()->subHour(),
+        'paused_at' => now()->subMinutes(5), 'paused_reason' => $motif,
+    ])];
+}
+
+test('départ — la tâche mise en file porte le jeton de ce départ', function (string $statut, string $geste) {
+    [$u, $c] = campagneEnPause(ScrapingCampaign::PAUSE_DEPART_DEPASSE);
+    $c->update(['status' => $statut]);
+    Queue::fake();
+
+    $this->actingAs($u)->postJson("/api/v1/campaigns/{$c->id}/{$geste}")->assertOk();
+
+    Queue::assertPushed(LaunchCampaignJob::class, fn (LaunchCampaignJob $j): bool => $j->depart !== null && $j->depart === $c->fresh()->jetonDepart());
+})->with([['draft', 'start'], ['scheduled', 'start'], ['paused', 'resume']]);
+
+test('start — la tâche a déjà commencé quand la mise en file répond en erreur → 503, la collecte reste en cours', function () {
+    [$u, $w] = makeCampaignUser();
+    $c = ScrapingCampaign::create([
+        'workspace_id' => $w->id, 'created_by' => $u->id, 'name' => 'C', 'status' => 'draft',
+        'sources' => ['insee'], 'zones' => [['type' => 'department', 'code' => '75']],
+    ]);
+    campagneFileEnPanne(static fn () => ScrapingCampaign::query()->whereKey($c->id)->update(['runs_total' => 1]));
+
+    $this->actingAs($u)->postJson("/api/v1/campaigns/{$c->id}/start")->assertStatus(503)->assertJsonPath('status', 'running');
+});
+
+test('resume — statut changé juste après la lecture → 422 invalid_state, rien ne part', function (string $motif, array $changement) {
+    [$u, $c] = campagneEnPause($motif);
+    Queue::fake();
+    ScrapingCampaign::retrieved(static fn (ScrapingCampaign $m) => $m->paused_reason === $motif
+        ? ScrapingCampaign::query()->whereKey($m->id)->update($changement) : null);
+    try {
+        $this->actingAs($u)->postJson("/api/v1/campaigns/{$c->id}/resume")
+            ->assertStatus(422)->assertJsonPath('error', 'invalid_state')->assertJsonPath('status', $changement['status']);
+        Queue::assertNothingPushed();
+        expect($c->fresh()->only(array_keys($changement)))->toEqual($changement);
+    } finally {
+        ScrapingCampaign::flushEventListeners();
+    }
+})->with([ScrapingCampaign::PAUSE_DEPART_DEPASSE, 'manual'])->with([
+    'reprise ailleurs' => [['status' => 'running', 'paused_reason' => null]],
+    'annulée' => [['status' => 'cancelled', 'paused_reason' => null]],
+    'reprise puis remise en pause' => [['status' => 'paused', 'paused_reason' => 'quota_duration']],
+]);
+
+test('resume — mise en file en échec → 503 clair, la collecte retrouve sa pause', function (string $motif) {
+    [$u, $c] = campagneEnPause($motif);
+    $etat = fn (): array => $c->fresh()->only(['status', 'scheduled_at', 'started_at', 'paused_at', 'paused_reason', 'runs_total']);
+    $avant = $etat();
+    campagneFileEnPanne();
+
+    $r = $this->actingAs($u)->postJson("/api/v1/campaigns/{$c->id}/resume")
+        ->assertStatus(503)->assertJsonPath('error', 'mise_en_file_impossible')->assertJsonPath('status', 'paused');
+    expect($etat())->toEqual($avant)
+        ->and($r->json('message'))->toContain('reprendre')->toContain('état précédent')->not->toContain('injoignable');
+})->with([ScrapingCampaign::PAUSE_DEPART_DEPASSE, 'manual']);
+
+test('resume — mise en file en échec, collecte annulée entre-temps → 503, l\'annulation reste', function (string $motif) {
+    [$u, $c] = campagneEnPause($motif);
+    campagneFileEnPanne(static fn () => ScrapingCampaign::query()->whereKey($c->id)->update(['status' => 'cancelled']));
+
+    $r = $this->actingAs($u)->postJson("/api/v1/campaigns/{$c->id}/resume")->assertStatus(503)->assertJsonPath('status', 'cancelled');
+    expect($r->json('message'))->toContain('modifiée entre-temps')->and($c->fresh()->status)->toBe('cancelled');
+})->with([ScrapingCampaign::PAUSE_DEPART_DEPASSE, 'manual']);
+
 test('cancel — running → cancelled + runs cancelled', function () {
     [$u, $w] = makeCampaignUser();
     $c = ScrapingCampaign::create([

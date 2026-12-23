@@ -54,17 +54,18 @@ class StartScheduledCampaignsCommand extends Command
                     // Statut revérifié par l'écriture : annulée ou démarrée à la main entre-temps, elle ne part pas ici.
                     $depart = now();
                     $prise = ScrapingCampaign::query()->whereKey($campaign->id)->where('status', 'scheduled')
-                        ->update(['status' => 'running', 'started_at' => $depart]);
+                        ->update(['status' => 'running', 'started_at' => $depart, 'runs_total' => 0]);
                     if ($prise === 0) {
                         continue;
                     }
                     try {
                         dispatch((new LaunchCampaignJob($campaign->id))
-                            ->pourEspace((string) $campaign->workspace_id));
+                            ->pourEspace((string) $campaign->workspace_id)->auDepart($campaign->fromDateTime($depart)));
                         $count++;
                     } catch (Throwable $e) {
-                        // Pas en file : « en cours » serait faux. Rendue telle qu'elle était, sauf si quelqu'un l'a changée depuis.
-                        $rendue = ScrapingCampaign::query()->whereKey($campaign->id)->where('status', 'running')->where('started_at', $depart)
+                        // Pas en file : « en cours » serait faux. Rendue telle qu'elle était, sauf si quelqu'un l'a changée
+                        // depuis ou si la tâche a déjà commencé (`runs_total`) : la file l'avait reçue malgré l'erreur.
+                        $rendue = ScrapingCampaign::query()->whereKey($campaign->id)->where('status', 'running')->where('started_at', $depart)->where('runs_total', 0)
                             ->update(['status' => 'scheduled', 'started_at' => $campaign->started_at]);
                         $echecs++;
                         Log::error('campaigns:start-scheduled : mise en file impossible.', ['workspace_id' => (string) $campaign->workspace_id,

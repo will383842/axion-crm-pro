@@ -46,6 +46,55 @@ test.describe('DM2-CNF : conformité et réglages d’envoi', () => {
     await expect(page.getByText('test-e2e@client.example')).toBeVisible();
   });
 
+  test('opposer un standard, au clavier et à 320 px : prévenu avant, puis inscrit', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await ouvrirDemo(page, '/entreprises', { offre: 'les-deux' });
+    // Le téléphone d'une entreprise de la démo : son standard.
+    const standard = await page.evaluate(async () => {
+      const liste = (await (await fetch('/api/v1/companies?per_page=1')).json()) as { data: Array<{ id: number }> };
+      const fiche = (await (await fetch(`/api/v1/companies/${liste.data[0]!.id}`)).json()) as { phone: string };
+      return fiche.phone;
+    });
+    await ouvrirDemo(page, '/envoi/desinscriptions', { offre: 'les-deux' });
+    await page.getByRole('button', { name: /Ajouter au registre/ }).press('Enter');
+    const dialogue = page.getByRole('dialog');
+    await dialogue.getByLabel('Portée').selectOption('telephone');
+    await dialogue.getByRole('textbox', { name: 'Numéro à inscrire' }).fill(standard);
+    await dialogue.getByRole('button', { name: 'Inscrire' }).press('Enter');
+    await expect(dialogue.getByRole('alert')).toContainText('porte ce numéro. Il sera fermé aux appels et aux SMS');
+    const boite = (await dialogue.getByRole('button', { name: 'Inscrire quand même' }).boundingBox())!;
+    expect(boite.x).toBeGreaterThanOrEqual(0);
+    expect(boite.x + boite.width).toBeLessThanOrEqual(320);
+    expect(boite.y + boite.height).toBeLessThanOrEqual(640);
+    await controleAxe(page);
+    await expect(dialogue.getByRole('button', { name: 'Inscrire quand même' })).toBeEnabled(); // après le temps de lecture
+    await dialogue.getByRole('button', { name: 'Inscrire quand même' }).press('Enter');
+    await expect(dialogue).toHaveCount(0);
+    await expect(page.getByRole('row').filter({ hasText: 'Téléphone' }).first()).toContainText('***');
+  });
+
+  test('opposer un standard d’un double clic : l’avertissement reste à lire, rien n’est inscrit ; « Annuler » n’inscrit rien', async ({ page }) => {
+    await ouvrirDemo(page, '/entreprises', { offre: 'les-deux' });
+    const standard = await page.evaluate(async () => {
+      const liste = (await (await fetch('/api/v1/companies?per_page=1')).json()) as { data: Array<{ id: number }> };
+      return ((await (await fetch(`/api/v1/companies/${liste.data[0]!.id}`)).json()) as { phone: string }).phone;
+    });
+    await ouvrirDemo(page, '/envoi/desinscriptions', { offre: 'les-deux' });
+    const opposes = page.getByRole('row').filter({ hasText: 'Téléphone' });
+    await expect(page.getByRole('row').nth(1)).toBeVisible();
+    const avant = await opposes.count();
+    await page.getByRole('button', { name: /Ajouter au registre/ }).click();
+    const dialogue = page.getByRole('dialog');
+    await dialogue.getByLabel('Portée').selectOption('telephone');
+    await dialogue.getByRole('textbox', { name: 'Numéro à inscrire' }).fill(standard);
+    await dialogue.getByRole('button', { name: 'Inscrire' }).dblclick({ delay: 60 });
+    await expect(dialogue.getByRole('alert')).toContainText('porte ce numéro');
+    await expect(dialogue.getByRole('button', { name: 'Inscrire quand même' })).toBeEnabled();
+    await dialogue.getByRole('button', { name: 'Annuler' }).click();
+    await expect(dialogue).toHaveCount(0);
+    await expect(opposes).toHaveCount(avant);
+  });
+
   test('l’offre « Envoi seul » montre Destinataires, pas l’offre avec CRM', async ({ page }) => {
     await ouvrirDemo(page, '/envoi/campagnes', { offre: 'envoi' });
     await expect(page.getByRole('link', { name: 'Destinataires' })).toBeVisible();

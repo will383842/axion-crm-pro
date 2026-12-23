@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Opposition\SansCoordonnees;
 use App\Envoi\Conformite\LecteurAdressesEcartees;
 use App\Envoi\Conformite\LecteurOppositions;
 use App\Support\MasquageCoordonnees;
@@ -18,7 +19,7 @@ class EnvoiConformiteController extends ApiController
     public function desinscriptions(Request $request, LecteurOppositions $lecteur): JsonResponse
     {
         [$ws, $q, $page, $parPage] = $this->entree($request);
-        $r = $lecteur->page($ws, $q, $page, $parPage, ! MasquageCoordonnees::requis(), liensSeuls: true);
+        $r = SansCoordonnees::executer(static fn (): array => $lecteur->page($ws, $q, $page, $parPage, ! MasquageCoordonnees::requis(), liensSeuls: true), 'lecture des désinscriptions');
 
         return response()->json([
             'data' => array_map(static fn (array $l): array => [
@@ -36,7 +37,7 @@ class EnvoiConformiteController extends ApiController
     public function opposition(Request $request, LecteurOppositions $lecteur): JsonResponse
     {
         [$ws, $q, $page, $parPage] = $this->entree($request);
-        $r = $lecteur->page($ws, $q, $page, $parPage, ! MasquageCoordonnees::requis());
+        $r = SansCoordonnees::executer(static fn (): array => $lecteur->page($ws, $q, $page, $parPage, ! MasquageCoordonnees::requis()), 'lecture du registre'); // la recherche peut être une adresse
 
         return response()->json([
             'data' => array_map(static fn (array $l): array => [

@@ -6,7 +6,7 @@
  * « Retirer de la liste ». Données fictives (dépôt public).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { DesinscriptionsPage } from '@/features/envoi/conformite/DesinscriptionsPage';
@@ -123,6 +123,134 @@ describe('Désinscriptions (DM2-CNF)', () => {
     await user.click(within(dialogue).getByRole('button', { name: 'Inscrire' }));
     expect(await screen.findByText('refus@client-test.example')).toBeVisible();
     expect(demoDb.opposition.tous().some((o) => o.valeur === 'refus@client-test.example')).toBe(true);
+  });
+
+  /** Ouvre le formulaire sur « Téléphone » ; `apercu` remplace la réponse du serveur. Tout se fait au clavier. */
+  async function saisirNumero(numero: string, apercu?: () => Response | Promise<Response>) {
+    const { http, HttpResponse } = await import('msw');
+    const inscrits: unknown[] = [];
+    const user = userEvent.setup();
+    await renderScreen(<DesinscriptionsPage />, {
+      path: '/envoi/desinscriptions', url: '/envoi/desinscriptions',
+      handlers: [
+        ...(apercu ? [http.post('*/envoi/opposition/apercu-numero', apercu)] : []),
+        http.post('*/envoi/opposition', async ({ request }) => {
+          inscrits.push(await request.clone().json());
+          return apercu ? HttpResponse.json({ id: 'manuel-1', portee: 'telephone', valeur: '+331******70', motif: 'Demande RGPD', inscrite_le: '2026-12-01T09:00:00Z', source: 'manuel' }, { status: 201 }) : undefined;
+        }),
+        ...handlers,
+      ],
+    });
+    (await screen.findByRole('button', { name: /Ajouter au registre/ })).focus();
+    await user.keyboard('{Enter}');
+    const dialogue = within(await screen.findByRole('dialog'));
+    await user.selectOptions(dialogue.getByLabelText('Portée'), 'telephone');
+    const champ = dialogue.getByRole('textbox', { name: 'Numéro à inscrire' });
+    await user.type(champ, numero);
+    dialogue.getByRole('button', { name: 'Inscrire' }).focus();
+    await user.keyboard('{Enter}');
+    return { user, dialogue, champ, inscrits };
+  }
+  /** L'avertissement se lit d'abord : le bouton ne répond qu'ensuite. */
+  async function boutonApresLecture(dialogue: Awaited<ReturnType<typeof saisirNumero>>['dialogue']) {
+    const bouton = dialogue.getByRole('button', { name: 'Inscrire quand même' });
+    await waitFor(() => expect(bouton).toBeEnabled(), { timeout: 3000 });
+    return bouton;
+  }
+  /** Une vérification que le test termine quand il veut. */
+  function verificationLente(corps: unknown) {
+    let finir = () => {};
+    const attente = new Promise<void>((r) => { finir = r; });
+    return { finir: () => finir(), apercu: async () => { await attente; return reponse(corps)(); } };
+  }
+  const reponse = (corps: unknown, status = 200) => () => new Response(JSON.stringify(corps), { status, headers: { 'Content-Type': 'application/json' } });
+
+  it('numéro partagé : l’écran prévient AVANT d’enregistrer, sans nom, et laisse inscrire', async () => {
+    const { user, dialogue, inscrits } = await saisirNumero('01 99 00 00 70', reponse({ fiches: 3, partage: true, entreprise: true }));
+    expect(await dialogue.findByRole('alert')).toHaveTextContent('3 fiches portent ce numéro, dont une entreprise. Il sera fermé aux appels et aux SMS, sans marquer ces personnes comme opposées.');
+    expect(inscrits).toHaveLength(0);
+    (await boutonApresLecture(dialogue)).focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(inscrits).toEqual([{ portee: 'telephone', valeur: '01 99 00 00 70', motif: 'Demande RGPD' }]);
+  });
+
+  it('numéro d’une seule personne : inscrit du premier coup', async () => {
+    const { inscrits } = await saisirNumero('01 99 00 00 70', reponse({ fiches: 1, partage: false, entreprise: false }));
+    await waitFor(() => expect(inscrits).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('corriger le numéro efface l’avertissement : le nouveau est vérifié à son tour', async () => {
+    const { user, dialogue, champ, inscrits } = await saisirNumero('01 99 00 00 70', reponse({ fiches: 2, partage: true, entreprise: false }));
+    await dialogue.findByRole('alert');
+    await user.type(champ, '1');
+    expect(dialogue.queryByRole('alert')).toBeNull();
+    await user.click(dialogue.getByRole('button', { name: 'Inscrire' }));
+    expect(await dialogue.findByRole('alert')).toBeVisible();
+    expect(inscrits).toHaveLength(0);
+  });
+
+  it('double clic : « Inscrire quand même » ne part pas avant que l’avertissement ait pu être lu', async () => {
+    const { user, dialogue, inscrits } = await saisirNumero('01 99 00 00 70', reponse({ fiches: 2, partage: true, entreprise: false }));
+    await dialogue.findByRole('alert');
+    await user.click(dialogue.getByRole('button', { name: 'Inscrire quand même' }));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(inscrits).toHaveLength(0);
+    await user.click(await boutonApresLecture(dialogue));
+    await waitFor(() => expect(inscrits).toHaveLength(1));
+  });
+
+  it('« Annuler » pendant la vérification : rien n’est inscrit, et le formulaire rouvert ne porte aucun avertissement', async () => {
+    for (const partage of [false, true]) {
+      const lente = verificationLente({ fiches: 2, partage, entreprise: false });
+      const { user, dialogue, inscrits } = await saisirNumero('01 99 00 00 70', lente.apercu);
+      await user.click(dialogue.getByRole('button', { name: 'Annuler' }));
+      lente.finir();
+      await new Promise((r) => setTimeout(r, 200));
+      expect(inscrits).toHaveLength(0);
+      await user.click(screen.getByRole('button', { name: /Ajouter au registre/ }));
+      const rouvert = within(await screen.findByRole('dialog'));
+      expect(rouvert.queryByRole('alert')).toBeNull();
+      expect(rouvert.getByRole('button', { name: 'Inscrire' })).toBeEnabled();
+      cleanup();
+    }
+  });
+
+  it.each(['numéro', 'portée', 'motif'])('%s corrigé pendant la vérification : rien n’est inscrit sans un nouveau clic', async (quoi) => {
+    const lente = verificationLente({ fiches: 1, partage: false, entreprise: false });
+    const { user, dialogue, champ, inscrits } = await saisirNumero('01 99 00 00 70', lente.apercu);
+    if (quoi === 'numéro') await user.type(champ, '{Backspace}1');
+    if (quoi === 'portée') await user.selectOptions(dialogue.getByLabelText('Portée'), 'adresse');
+    if (quoi === 'motif') await user.type(dialogue.getByLabelText('Motif'), 'Appel');
+    lente.finir();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(inscrits).toHaveLength(0);
+    if (quoi === 'portée') return;
+    await user.click(dialogue.getByRole('button', { name: 'Inscrire' }));
+    await waitFor(() => expect(inscrits).toEqual([{ portee: 'telephone', valeur: quoi === 'numéro' ? '01 99 00 00 71' : '01 99 00 00 70', motif: quoi === 'motif' ? 'Appel' : 'Demande RGPD' }]));
+  });
+
+  it.each([429, 500])('vérification en panne (%i) : l’opposition reste possible', async (status) => {
+    const { user, dialogue, inscrits } = await saisirNumero('01 99 00 00 70', reponse({ message: 'Server Error' }, status));
+    expect(await dialogue.findByRole('alert')).toHaveTextContent('Impossible de vérifier qui porte ce numéro. Vous pouvez l’inscrire quand même.');
+    await user.click(await boutonApresLecture(dialogue));
+    await waitFor(() => expect(inscrits).toHaveLength(1));
+  });
+
+  it('démo : numéro illisible refusé en clair, standard d’une entreprise annoncé, puis ligne masquée au registre', async () => {
+    const { user, dialogue, champ } = await saisirNumero('12');
+    expect(await dialogue.findByRole('alert')).toHaveTextContent('Numéro illisible. Exemple : 01 99 00 00 00.');
+    await user.clear(champ);
+    const standard = demoDb.entreprises.tous()[0]!.phone;
+    await user.type(champ, standard);
+    await user.click(dialogue.getByRole('button', { name: 'Inscrire' }));
+    expect(await dialogue.findByText(/^1 fiche d’entreprise porte ce numéro/)).toBeVisible();
+    await user.click(await boutonApresLecture(dialogue));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const ligne = demoDb.opposition.tous().at(-1)!;
+    expect(ligne).toMatchObject({ portee: 'telephone', source: 'manuel' });
+    expect(ligne.valeur).toMatch(/^\+33\d\*{6}\d{2}$/);
   });
 
   it('affiche l’état vide', async () => {

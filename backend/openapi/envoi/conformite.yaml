@@ -123,7 +123,7 @@ paths:
                       organisations: { type: integer, minimum: 0 }
     post:
       operationId: inscrireOpposition
-      summary: Inscrire une adresse, une organisation ou un domaine
+      summary: Inscrire une adresse, une organisation, un domaine ou un numéro
       requestBody:
         required: true
         content:
@@ -132,12 +132,14 @@ paths:
               type: object
               required: [portee, valeur, motif]
               properties:
-                portee: { type: string, enum: [adresse, organisation, domaine] }
+                portee: { type: string, enum: [adresse, organisation, domaine, telephone] }
                 valeur: { type: string }
                 motif: { type: string }
       description: |
         Propriétaire seul (`workspaces.manage`). Inscription DÉFINITIVE (aucun retrait par l'écran). `valeur` : adresse
-        e-mail, SIREN (organisation) ou domaine. Un domaine de messagerie grand public est refusé (422). Le motif
+        e-mail, SIREN (organisation), domaine ou numéro de téléphone, sous toute écriture lisible (deux numéros dans
+        la saisie : les deux sont inscrits, le premier est rendu). Un numéro ferme les appels et les SMS ; porté par
+        plusieurs personnes ou par une entreprise, il est fermé sans marquer ces personnes. Un domaine de messagerie grand public est refusé (422). Le motif
         (1 à 500 caractères) ne doit contenir aucune adresse. Source toujours `manuel`. N'envoie aucun message.
       responses:
         '201':
@@ -151,7 +153,34 @@ paths:
             application/json:
               schema: { $ref: './commun.yaml#/components/schemas/Opposition' }
         '403': { description: "Réservé au propriétaire." }
-        '422': { description: "Portée, valeur ou motif refusés (domaine grand public, SIREN invalide, motif avec adresse)." }
+        '422': { description: "Portée, valeur ou motif refusés (domaine grand public, SIREN invalide, numéro illisible, motif avec adresse)." }
+        '503': { description: "Numéro seulement : la clé d'empreinte manque sur le serveur, rien n'est enregistré et le message le dit." }
+  /envoi/opposition/apercu-numero:
+    post:
+      operationId: apercevoirNumero
+      summary: Combien de fiches portent ce numéro (avant de l'inscrire)
+      description: |
+        Propriétaire seul (`workspaces.manage`). LECTURE SEULE : rien n'est écrit, pas même une ligne d'audit. Le numéro
+        voyage dans le corps, jamais dans l'URL. Aucun nom n'est rendu. N'empêche jamais l'inscription.
+        Limite : 30 demandes par minute et par compte (429 au-delà).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [valeur]
+              properties:
+                valeur: { type: string, maxLength: 254 }
+      responses:
+        '200':
+          description: Le compte des fiches.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApercuNumero' }
+        '403': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '422': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '429': { $ref: './commun.yaml#/components/responses/Erreur' }
   /envoi/opposition/export:
     get:
       operationId: exporterOpposition
@@ -494,6 +523,13 @@ components:
           oneOf:
             - { type: string, enum: [opposition, adresse_non_verifiee, contact_ecarte, conditions_envoi] }
             - { type: 'null' }
+    ApercuNumero:
+      type: object
+      required: [fiches, partage, entreprise]
+      properties:
+        fiches: { type: integer, minimum: 0, description: "Fiches de l'espace qui portent ce numéro (contacts, entreprises, presse, santé, prospects), corbeille comprise." }
+        partage: { type: boolean, description: "Vrai : plusieurs personnes ou une entreprise le portent ; il sera fermé sans marquer personne." }
+        entreprise: { type: boolean, description: "Une entreprise au moins le porte." }
     ReglagesAlertes:
       type: object
       description: Règles d'alerte par type et canal (console et e-mail seulement), seconde adresse, regroupement.

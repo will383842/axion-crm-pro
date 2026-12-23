@@ -27,6 +27,24 @@ import { deviner, lireCsv, lireTexte, versLignes, type FichierLu } from './lireF
 
 const pluriel = (n: number, un: string, plusieurs: string): string => `${n.toLocaleString('fr-FR')} ${n > 1 ? plusieurs : un}`;
 
+/** Plafond du serveur (`ImportContacts::MAX_LIGNES`). */
+const LIGNES_MAX = 1000;
+/** Le serveur contrôle et importe jusqu'à 1 000 lignes dans la même requête : le délai général de 30 s est trop court. */
+const DELAI = { timeout: 300_000 };
+
+/** Les codes de refus du serveur ; une phrase passe telle quelle. */
+const RAISONS: Record<string, string> = {
+  nom_manquant: 'nom manquant',
+  champ_trop_long: 'texte trop long',
+  email_invalide: 'e-mail invalide',
+  organisation_ambigue: 'plusieurs entreprises portent ce nom',
+  organisation_introuvable: 'entreprise introuvable dans le CRM',
+  opposition: 'personne opposée, jamais ajoutée',
+  retire_auparavant: 'personne retirée auparavant, jamais ajoutée',
+  doublon_dans_le_fichier: 'déjà présente plus haut dans le fichier',
+  refusee: 'refusée par le serveur',
+};
+
 const ETAPES = ['Colonnes', 'Contrôle', 'Rapport'] as const;
 
 export function ImportContacts({ open, onClose, intervalleMs = 700 }: { open: boolean; onClose: () => void; intervalleMs?: number }) {
@@ -60,7 +78,7 @@ export function ImportContacts({ open, onClose, intervalleMs = 700 }: { open: bo
     if (f === undefined) return;
     if (/\.xlsx?$/i.test(f.name)) {
       setFichier(null);
-      setMessage('Les fichiers Excel ne sont pas lus dans cette démonstration. Dans Excel : Fichier, Enregistrer sous, puis « CSV (séparateur : point-virgule) », et choisissez ce nouveau fichier.');
+      setMessage('Les fichiers Excel ne sont pas lus ici. Dans Excel : Fichier, Enregistrer sous, puis « CSV (séparateur : point-virgule) », et choisissez ce nouveau fichier.');
       return;
     }
     const lu = lireCsv(await lireTexte(f));
@@ -69,13 +87,18 @@ export function ImportContacts({ open, onClose, intervalleMs = 700 }: { open: bo
       setMessage('Ce fichier ne contient aucune ligne à importer.');
       return;
     }
+    if (lu.lignes.length > LIGNES_MAX) {
+      setFichier(null);
+      setMessage(`Ce fichier contient ${lu.lignes.length.toLocaleString('fr-FR')} lignes : ${LIGNES_MAX.toLocaleString('fr-FR')} au plus par import. Découpez-le en plusieurs fichiers.`);
+      return;
+    }
     setNomFichier(f.name);
     setFichier(lu);
     setCorrespondance(deviner(lu.colonnes));
   };
 
   const controler = useMutation({
-    mutationFn: async () => (await api.post<BilanImport>('/crm/contacts/import/controle', { lignes })).data,
+    mutationFn: async () => (await api.post<BilanImport>('/crm/contacts/import/controle', { lignes }, DELAI)).data,
     onSuccess: (b) => {
       setBilan(b);
       setMessage(null);
@@ -85,7 +108,7 @@ export function ImportContacts({ open, onClose, intervalleMs = 700 }: { open: bo
   });
 
   const lancer = useMutation({
-    mutationFn: async () => (await api.post<TravailImport>('/crm/contacts/import', { lignes, nom_fichier: nomFichier })).data,
+    mutationFn: async () => (await api.post<TravailImport>('/crm/contacts/import', { lignes, nom_fichier: nomFichier }, DELAI)).data,
     onSuccess: (t) => {
       setTravail(t);
       setMessage(null);
@@ -191,11 +214,12 @@ export function ImportContacts({ open, onClose, intervalleMs = 700 }: { open: bo
           <p className="text-sm text-slate-700">Rien n’est encore écrit. Voici ce qui se passera :</p>
           <ul className="flex flex-col gap-1 text-sm">
             <li className="font-semibold text-emerald-700">{pluriel(bilan.a_creer, 'fiche sera créée', 'fiches seront créées')}</li>
-            <li>{pluriel(bilan.refusees.length, 'ligne sera refusée', 'lignes seront refusées')} (nom ou e-mail inutilisable)</li>
+            <li>{pluriel(bilan.refusees.length, 'ligne sera refusée', 'lignes seront refusées')}</li>
             <li>{pluriel(bilan.doublons.length, 'doublon sera ignoré', 'doublons seront ignorés')} (la personne existe déjà)</li>
             <li>{pluriel(bilan.sans_provenance.length, 'ligne sans provenance ne sera pas créée', 'lignes sans provenance ne seront pas créées')}</li>
           </ul>
-          {bilan.a_creer > 200 ? <p className="text-xs text-slate-500">Ce fichier est gros : l’import se fera en arrière-plan, avec une barre d’avancement.</p> : null}
+          {bilan.a_creer > 200 ? <p className="text-xs text-slate-500">Ce fichier est gros : l’import peut prendre une minute. Gardez cette fenêtre ouverte.</p> : null}
+          <LignesEcartees bilan={bilan} />
           <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
             <Button variant="secondary" onClick={() => setEtape(1)}>
               Retour
@@ -243,31 +267,37 @@ function Rapport({ rapport, onTerminer }: { rapport: RapportImport; onTerminer: 
         <li>{pluriel(rapport.doublons.length, 'doublon', 'doublons')} (non créés)</li>
         <li>{pluriel(rapport.sans_provenance.length, 'ligne sans provenance', 'lignes sans provenance')} (non créées)</li>
       </ul>
-      {rapport.refusees.length + rapport.doublons.length + rapport.sans_provenance.length > 0 ? (
-        <details className="text-xs text-slate-600">
-          <summary className="cursor-pointer text-sm font-medium text-slate-700">Voir le détail des lignes non importées</summary>
-          <ul aria-label="Lignes écartées" tabIndex={0} className="mt-2 max-h-48 overflow-auto">
-            {rapport.refusees.slice(0, 50).map((l) => (
-              <li key={`r${l.ligne}`}>
-                Ligne {l.ligne} : {l.raison}
-              </li>
-            ))}
-            {rapport.doublons.slice(0, 50).map((l) => (
-              <li key={`d${l.ligne}`}>
-                Ligne {l.ligne} : existe déjà ({l.existant})
-              </li>
-            ))}
-            {rapport.sans_provenance.slice(0, 50).map((l) => (
-              <li key={`s${l}`}>Ligne {l} : provenance manquante</li>
-            ))}
-          </ul>
-        </details>
-      ) : null}
+      <LignesEcartees bilan={rapport} />
       <div className="flex justify-end border-t border-slate-100 pt-4">
         <Button variant="primary" onClick={onTerminer}>
           Terminer
         </Button>
       </div>
     </section>
+  );
+}
+
+/** Les lignes qui ne seront pas (ou n'ont pas été) créées, avec leur raison : visible dès le contrôle. */
+function LignesEcartees({ bilan }: { bilan: BilanImport }) {
+  if (bilan.refusees.length + bilan.doublons.length + bilan.sans_provenance.length === 0) return null;
+  return (
+    <details className="text-xs text-slate-600">
+      <summary className="cursor-pointer text-sm font-medium text-slate-700">Voir le détail des lignes non importées</summary>
+      <ul aria-label="Lignes écartées" tabIndex={0} className="mt-2 max-h-48 overflow-auto">
+        {bilan.refusees.slice(0, 50).map((l) => (
+          <li key={`r${l.ligne}`}>
+            Ligne {l.ligne} : {RAISONS[l.raison] ?? l.raison}
+          </li>
+        ))}
+        {bilan.doublons.slice(0, 50).map((l) => (
+          <li key={`d${l.ligne}`}>
+            Ligne {l.ligne} : existe déjà{l.existant === '' ? '' : ` (${/^\d+$/.test(l.existant) ? 'fiche n° ' : ''}${l.existant})`}
+          </li>
+        ))}
+        {bilan.sans_provenance.slice(0, 50).map((l) => (
+          <li key={`s${l}`}>Ligne {l} : provenance manquante</li>
+        ))}
+      </ul>
+    </details>
   );
 }

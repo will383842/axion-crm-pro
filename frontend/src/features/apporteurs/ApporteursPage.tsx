@@ -8,19 +8,23 @@ import { Link } from '@tanstack/react-router';
 import { Card, EmptyState, PageHeader, QueryErrorState, SearchInput } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
+import { Pagination } from '@/features/companies/components/Pagination';
 import { formaterDate, LIBELLE_STATUT, LIBELLE_TYPE, type Apporteur, type StatutApporteur } from './types';
 
 const STATUTS: StatutApporteur[] = ['en_attente', 'actif', 'suspendu', 'termine'];
 
+const PAR_PAGE = 50;
+
 export function ApporteursPage() {
+  const [page, setPage] = useState(1);
   const [statut, setStatut] = useState<'' | StatutApporteur>('');
   const [recherche, setRecherche] = useState('');
   const differee = useAntiRebond(recherche);
 
   const liste = useQuery<{ data: Apporteur[]; meta: { total: number } }>({
-    queryKey: ['crm', 'reseau-apporteurs', statut, differee],
+    queryKey: ['crm', 'reseau-apporteurs', statut, differee, page],
     queryFn: async () => {
-      const params = new URLSearchParams({ per_page: '50' });
+      const params = new URLSearchParams({ per_page: String(PAR_PAGE), page: String(page) });
       if (statut !== '') params.set('statut', statut);
       if (differee.trim() !== '') params.set('q', differee.trim());
       return (await api.get<{ data: Apporteur[]; meta: { total: number } }>(`/crm/reseau-apporteurs?${params.toString()}`)).data;
@@ -34,8 +38,8 @@ export function ApporteursPage() {
     <div>
       <PageHeader title="Apporteurs sous contrat" subtitle="Lecture seule : les données sensibles restent chez Partners." />
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <SearchInput value={recherche} onChange={setRecherche} label="Rechercher une référence" placeholder="Rechercher une référence" />
-        <select aria-label="Statut" value={statut} onChange={(e) => setStatut(e.target.value as '' | StatutApporteur)} className="rounded border px-2 py-1 text-sm">
+        <SearchInput value={recherche} onChange={(v) => { setRecherche(v); setPage(1); }} label="Rechercher une référence" placeholder="Rechercher une référence" />
+        <select aria-label="Statut" value={statut} onChange={(e) => { setStatut(e.target.value as '' | StatutApporteur); setPage(1); }} className="rounded border px-2 py-1 text-sm">
           <option value="">Tous les statuts</option>
           {STATUTS.map((s) => (
             <option key={s} value={s}>{LIBELLE_STATUT[s]}</option>
@@ -75,6 +79,7 @@ export function ApporteursPage() {
           </table>
         </Card>
       )}
+      <Pagination page={page} lastPage={Math.ceil((liste.data?.meta.total ?? 0) / PAR_PAGE)} total={liste.data?.meta.total} onChange={setPage} />
     </div>
   );
 }

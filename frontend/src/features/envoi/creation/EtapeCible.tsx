@@ -153,6 +153,16 @@ export function EtapeCible({
         </span>
       </label>
 
+      <label className="mt-1 flex min-h-11 items-start gap-2 text-sm text-slate-900">
+        <input
+          type="checkbox"
+          className="mt-0.5 h-4 w-4 accent-[var(--color-produit)]"
+          checked={saisie.exclureDejaRecus}
+          onChange={(ev) => { modifier({ exclureDejaRecus: ev.target.checked, exclureModifie: true }); }}
+        />
+        <span>Exclure ceux qui ont déjà reçu le premier message</span>
+      </label>
+
       <div className="mt-6 flex flex-wrap gap-2">
         <Button variant="primary" disabled={saisie.cible === null} onClick={suite}>
           Continuer : message

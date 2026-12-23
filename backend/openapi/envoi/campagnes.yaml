@@ -171,6 +171,7 @@ paths:
                             oneOf: [{ type: string }, { type: 'null' }]
                           inscrits: { type: integer, minimum: 0, description: "Personnes déjà préparées." }
                           membres: { type: integer, minimum: 0, description: "Personnes de la cible." }
+                          deja_recu: { type: integer, minimum: 1, description: "Personnes écartées car elles ont déjà reçu le premier message (absent : aucune)." }
                           repli:
                             type: object
                             description: "Compteurs du repli sur l'adresse générale (sous-comptes, hors somme des autres cases)."

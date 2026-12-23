@@ -35,6 +35,10 @@ export interface Saisie {
   cible: { type: Cible['type']; reference: string; libelle: string } | null;
   exclusionsLibres: string;
   reverifier: boolean;
+  /** Écarter ceux qui ont déjà reçu le premier message (coché par défaut). */
+  exclureDejaRecus: boolean;
+  /** Vrai dès que la personne a touché à la case : sans cela, la clé n'est pas renvoyée (le serveur garde son réglage). */
+  exclureModifie: boolean;
   /** Réseaux d'origine retenus (filtre de la cible) ; vide = pas de filtre. */
   reseaux: string[];
   /** Vrai dès que la personne a touché au filtre : sans cela, on ne renvoie pas la clé (le serveur garde la colonne). */
@@ -63,6 +67,8 @@ export const SAISIE_INITIALE: Saisie = {
   cible: null,
   exclusionsLibres: '',
   reverifier: true,
+  exclureDejaRecus: true,
+  exclureModifie: false,
   reseaux: [],
   reseauxModifies: false,
   mots: [],
@@ -119,7 +125,8 @@ export function contenuEtape(etape: number, s: Saisie): ContenuEtape {
     const cible = cibleDeContrat(s);
     const origine = origineDeContrat(s);
     // `origine` ne part qu'ici (étape 1) : l'estimation et les champs gardent la cible sans filtre.
-    return { nom: s.nom, ...(cible ? { cible: { ...cible, ...(origine !== undefined ? { origine } : {}) } } : {}) };
+    const exclure = s.exclureModifie ? { exclure_deja_recus: s.exclureDejaRecus } : {};
+    return { nom: s.nom, ...exclure, ...(cible ? { cible: { ...cible, ...(origine !== undefined ? { origine } : {}) } } : {}) };
   }
   if (etape === 2) {
     return { sequence: sequenceDeContrat(s), repli: s.repli };
@@ -142,7 +149,7 @@ export function contenuEtape(etape: number, s: Saisie): ContenuEtape {
 /** Reprend un brouillon enregistré. */
 export function saisieDepuis(b: Brouillon): Saisie {
   const c = b.contenu;
-  const s: Saisie = { ...SAISIE_INITIALE, nom: b.nom, nomModifie: true };
+  const s: Saisie = { ...SAISIE_INITIALE, nom: b.nom, nomModifie: true, exclureDejaRecus: c.exclure_deja_recus !== false };
   if (c.cible) {
     s.cible = { type: c.cible.type, reference: c.cible.reference, libelle: c.cible.libelle ?? c.cible.reference };
     s.exclusionsLibres = (c.cible.exclusions_libres ?? []).join(', ');

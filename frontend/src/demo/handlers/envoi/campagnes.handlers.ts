@@ -307,7 +307,7 @@ function fiche(campagne: Campagne) {
       issues: issuesDe(dests, campagne.statut === 'terminee'),
     },
     // Démo : la préparation est toujours finie pour une campagne qui a dépassé « à valider » ; sans séquence, elle n'a pas démarré.
-    preparation: campagne.statut === 'brouillon' || campagne.statut === 'a_valider' ? null : { etat: 'terminee', motif: null, inscrits: campagne.cible.total, membres: campagne.cible.total },
+    preparation: campagne.statut === 'brouillon' || campagne.statut === 'a_valider' ? null : { etat: 'terminee', motif: null, inscrits: campagne.cible.total, membres: campagne.cible.total, ...(compte('exclus') > 0 ? { deja_recu: compte('exclus') } : {}) },
     par_boite: parBoite,
     par_jour: parJour,
     ab,

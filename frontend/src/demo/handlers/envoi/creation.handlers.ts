@@ -490,6 +490,7 @@ export const handlers: HttpHandler[] = [
       return erreur(422, 'validation', 'Choisissez au moins un message.');
     }
     const contenu: ContenuEtape = { ...b.contenu, ...corps };
+    if (contenu.exclure_deja_recus === true) delete contenu.exclure_deja_recus; // comme le serveur : rendu seulement à `false`
     const nom = corps.nom !== undefined && corps.nom.trim() !== '' ? corps.nom.trim() : b.nom;
     const faites = [...new Set([...b.etapes_faites, ...Array.from({ length: Math.max(0, etape - 1) }, (_x, i) => i + 1)])].sort();
     const maj = zone().brouillons.modifier(b.id, { nom, contenu, etape_courante: etape, etapes_faites: faites, mis_a_jour_le: MAINTENANT_ISO });

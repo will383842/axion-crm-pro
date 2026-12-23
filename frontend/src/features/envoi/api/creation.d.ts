@@ -535,6 +535,8 @@ export interface components {
             debut_le?: components["schemas"]["Horodatage"];
             /** @description Départ dès la validation (sinon programmé à `debut_le`). */
             depart_immediat?: boolean;
+            /** @description Étape 1. Vrai par défaut. Écarter les personnes qui ont déjà reçu le premier message. Rendu seulement quand il vaut `false`. */
+            exclure_deja_recus?: boolean;
             heures?: {
                 a: string;
                 de: string;

@@ -125,6 +125,16 @@ final class AssistantCreation
         } elseif ($etape === 4) {
             $this->programmation($corps);
         }
+        // « Exclure ceux qui ont déjà reçu » : rangé hors de `contenu`, là où la matérialisation le lit ; seul « false » est écrit (absent = exclure).
+        if ($etape === 1 && array_key_exists('exclure_deja_recus', $corps)) {
+            if (! is_bool($corps['exclure_deja_recus'])) {
+                throw ErreurCreation::invalide('validation', '« exclure_deja_recus » doit être vrai ou faux.');
+            }
+            unset($saisie['exclure_deja_recus']);
+            if ($corps['exclure_deja_recus'] === false) {
+                $saisie['exclure_deja_recus'] = false;
+            }
+        }
         $saisie['contenu'] = $contenu;
         $saisie['etapes_faites'] = array_values(array_unique([...($saisie['etapes_faites'] ?? []), $etape]));
         sort($saisie['etapes_faites']);
@@ -153,6 +163,10 @@ final class AssistantCreation
         if (isset($contenu['cible']) && is_array($contenu['cible'])) {
             // La COLONNE fait foi : la saisie ne sert qu'à l'écran et n'est jamais relue pour décider (ni ici, ni à la sélection).
             $contenu['cible']['origine'] = $this->origineDesColonnes($c);
+        }
+
+        if (($saisie['exclure_deja_recus'] ?? true) === false) {
+            $contenu['exclure_deja_recus'] = false;
         }
 
         return [

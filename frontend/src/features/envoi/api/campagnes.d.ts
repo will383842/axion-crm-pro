@@ -483,6 +483,8 @@ export interface operations {
                         }[];
                         /** @description Préparation (matérialisation) de la campagne ; nul si elle n'a pas démarré. */
                         preparation: {
+                            /** @description Personnes écartées car elles ont déjà reçu le premier message (absent : aucune). */
+                            deja_recu?: number;
                             etat: string;
                             /** @description Personnes déjà préparées. */
                             inscrits: number;

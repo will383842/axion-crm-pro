@@ -322,6 +322,17 @@ function BandeauPreparation({ fiche }: { fiche: FicheCampagne }) {
   );
 }
 
+/** Personnes écartées à la préparation parce qu'elles ont déjà reçu le premier message. */
+function BandeauDejaRecu({ fiche }: { fiche: FicheCampagne }) {
+  const n = fiche.preparation?.deja_recu ?? 0;
+  if (n === 0) return null;
+  return (
+    <p data-testid="bandeau-deja-recu" role="status" className="mb-4 rounded-lg bg-slate-50 px-4 py-2 text-sm text-slate-800">
+      Déjà reçu : {nombre(n)} {n > 1 ? 'personnes écartées, elles ont' : 'personne écartée, elle a'} déjà reçu ce message.
+    </p>
+  );
+}
+
 /** Compteurs du repli sur l'adresse générale (sous-comptes de la préparation) : affichés dès qu'ils ne sont pas nuls. */
 export function BandeauRepli({ fiche }: { fiche: FicheCampagne }) {
   const r = fiche.preparation?.repli;
@@ -403,6 +414,7 @@ export function CampagneSuiviPage() {
       ) : null}
       {blocage !== null ? <BandeauBlocage blocage={blocage} /> : null}
       <BandeauPreparation fiche={fiche} />
+      <BandeauDejaRecu fiche={fiche} />
       <BandeauRepli fiche={fiche} />
       <div className="mb-4 max-w-full overflow-x-auto">
         <Tabs items={onglets} value={onglet} onChange={setOnglet} />

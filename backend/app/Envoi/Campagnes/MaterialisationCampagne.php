@@ -228,7 +228,9 @@ final class MaterialisationCampagne
                 return ['contacts' => $parContact, 'recus' => DejaRecus::parmi($ws, Sequenceur::empreinteMessage((string) $etape->sujet, (string) $etape->corps), array_values($parContact))];
             });
         } catch (\Throwable $e) {
-            throw new MaterialisationRefusee('registre_indisponible', true, 'Lecture du registre des envois impossible : rien n\'est inscrit, réessayez.', $e);
+            // Une erreur de base reste dans `getPrevious()` ; une configuration fautive (clé d'empreinte absente) se nomme dans le message.
+            $cause = $e instanceof QueryException ? '' : ' ' . $e->getMessage();
+            throw new MaterialisationRefusee('registre_indisponible', true, 'Lecture du registre des envois impossible : rien n\'est inscrit, réessayez.' . $cause, $e);
         }
         $gardes = array_values(array_filter($lot->destinataires, static fn (Destinataire $d): bool => ! isset($deja['recus'][$deja['contacts'][$d->contactId] ?? ''])));
         $n = count($lot->destinataires) - count($gardes);

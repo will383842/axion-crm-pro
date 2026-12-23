@@ -60,6 +60,8 @@ final class DepotCampagnes
     /**
      * Exécute `$f` dans UNE transaction, sous le verrou de l'espace puis, si fournie, celui de la campagne (toujours dans cet
      * ordre : pas d'interblocage). Relâchés au COMMIT/ROLLBACK.
+     * Ordre complet : espace, campagne, séquence, LIGNE de `envoi_campagnes`, étalement (`envoi_etalement:`), inscriptions. Qui tient
+     * l'étalement ne demande jamais la ligne de campagne : l'inverse a donné des interblocages (arrêt et clôture au même instant).
      *
      * @template T
      *

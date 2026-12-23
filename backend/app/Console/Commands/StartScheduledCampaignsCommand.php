@@ -6,7 +6,9 @@ use App\Console\Concerns\ParcourtLesEspaces;
 use App\Jobs\LaunchCampaignJob;
 use App\Models\ScrapingCampaign;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Throwable;
 
 class StartScheduledCampaignsCommand extends Command
 {
@@ -41,28 +43,39 @@ class StartScheduledCampaignsCommand extends Command
             ->where('scheduled_at', '<', $limite)
             ->update(['status' => 'paused', 'paused_at' => now(), 'paused_reason' => ScrapingCampaign::PAUSE_DEPART_DEPASSE]);
 
-        $count = 0;
+        $count = $echecs = 0;
         ScrapingCampaign::query()
             ->where('workspace_id', $espace)
             ->where('status', 'scheduled')
             ->whereBetween('scheduled_at', [$limite, now()])
             ->where(static fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))
-            ->chunkById(50, function ($campaigns) use (&$count) {
+            ->chunkById(50, function ($campaigns) use (&$count, &$echecs) {
                 foreach ($campaigns as $campaign) {
                     // Statut revérifié par l'écriture : annulée ou démarrée à la main entre-temps, elle ne part pas ici.
+                    $depart = now();
                     $prise = ScrapingCampaign::query()->whereKey($campaign->id)->where('status', 'scheduled')
-                        ->update(['status' => 'running', 'started_at' => now()]);
+                        ->update(['status' => 'running', 'started_at' => $depart, 'runs_total' => 0]);
                     if ($prise === 0) {
                         continue;
                     }
-                    dispatch((new LaunchCampaignJob($campaign->id))
-                        ->pourEspace((string) $campaign->workspace_id));
-                    $count++;
+                    try {
+                        dispatch((new LaunchCampaignJob($campaign->id))
+                            ->pourEspace((string) $campaign->workspace_id)->auDepart($campaign->fromDateTime($depart)));
+                        $count++;
+                    } catch (Throwable $e) {
+                        // Pas en file : « en cours » serait faux. Rendue telle qu'elle était, sauf si quelqu'un l'a changée
+                        // depuis ou si la tâche a déjà commencé (`runs_total`) : la file l'avait reçue malgré l'erreur.
+                        $rendue = ScrapingCampaign::query()->whereKey($campaign->id)->where('status', 'running')->where('started_at', $depart)->where('runs_total', 0)
+                            ->update(['status' => 'scheduled', 'started_at' => $campaign->started_at]);
+                        $echecs++;
+                        Log::error('campaigns:start-scheduled : mise en file impossible.', ['workspace_id' => (string) $campaign->workspace_id,
+                            'campaign_id' => $campaign->id, 'exception' => $e::class, 'rendue' => $rendue === 1]);
+                    }
                 }
             });
 
-        $this->info("Démarré {$count} campagne(s) scheduled ; {$depassees} en pause (date de départ dépassée).");
+        $this->info("Démarré {$count} campagne(s) scheduled ; {$depassees} en pause (date de départ dépassée) ; {$echecs} mise(s) en file en échec.");
 
-        return self::SUCCESS;
+        return $echecs === 0 ? self::SUCCESS : self::FAILURE;
     }
 }

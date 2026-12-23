@@ -91,6 +91,7 @@ export const EVENEMENTS: Record<string, string> = {
   'envoi.campagne.hote_injoignable': 'Envoi : campagne en attente d’un site qui ne répond pas',
   'company.tags_synced': 'Étiquettes synchronisées',
   'company.archived': 'Fiche archivée',
+  'media.entreprise.rattachee': 'Médias rattachés à leur entreprise',
   'envoi.recherche': 'Recherche d’un envoi par adresse',
   'company.relation.saisie': 'Relation saisie à la main',
   'company.presse_media_incertain_reparee': 'Fiche presse incertaine corrigée',

@@ -249,17 +249,7 @@ class ScrapingCampaignsController extends ApiController
             ], 422);
         }
 
-        $campaign->update([
-            'status' => 'running',
-            'started_at' => $campaign->started_at ?? now(),
-            'paused_reason' => null,
-            'paused_at' => null,
-        ]);
-
-        dispatch((new LaunchCampaignJob($campaign->id))
-            ->pourEspace((string) $campaign->workspace_id));
-
-        return $this->ok(new ScrapingCampaignResource($campaign->fresh()));
+        return $this->partir($campaign, 'démarrer', nouveauDepart: true);
     }
 
     /**
@@ -314,25 +304,9 @@ class ScrapingCampaignsController extends ApiController
         }
 
         // Jamais partie (date de départ dépassée) : reprendre, c'est la lancer. Le suivi seul ne créerait aucune collecte.
-        if ($campaign->paused_reason === ScrapingCampaign::PAUSE_DEPART_DEPASSE) {
-            $campaign->update(['status' => 'running', 'started_at' => now(), 'paused_at' => null, 'paused_reason' => null]);
-            dispatch((new LaunchCampaignJob($campaign->id))->pourEspace((string) $campaign->workspace_id));
-
-            return $this->ok(new ScrapingCampaignResource($campaign->fresh()));
-        }
-
-        $campaign->update([
-            'status' => 'running',
-            'paused_at' => null,
-            'paused_reason' => null,
-        ]);
-
         // Si auto-pause sur quota_companies/duration, refuser le resume implicite
         // serait plus prudent, mais pour le MVP on autorise (l'user reprend en connaissance de cause).
-        dispatch((new MonitorCampaignProgressJob($campaign->id))
-            ->pourEspace((string) $campaign->workspace_id));
-
-        return $this->ok(new ScrapingCampaignResource($campaign->fresh()));
+        return $this->partir($campaign, 'reprendre', nouveauDepart: $campaign->paused_reason === ScrapingCampaign::PAUSE_DEPART_DEPASSE);
     }
 
     /**
@@ -526,6 +500,59 @@ class ScrapingCampaignsController extends ApiController
     // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
+
+    /**
+     * « Démarrer » et « Reprendre ». L'état lu est revérifié par l'écriture (comme `campaigns:start-scheduled`) : changée
+     * entre-temps, la collecte ne part pas deux fois. Un nouveau départ met en file le lancement, avec son jeton ; sinon, le suivi seul.
+     */
+    private function partir(ScrapingCampaign $campaign, string $geste, bool $nouveauDepart): JsonResponse
+    {
+        $depart = $nouveauDepart ? now() : $campaign->started_at;
+        $prise = ScrapingCampaign::query()->whereKey($campaign->id)
+            ->where('status', $campaign->status)->where('paused_reason', $campaign->paused_reason)
+            ->update(['status' => 'running', 'paused_at' => null, 'paused_reason' => null] + ($nouveauDepart ? ['started_at' => $depart, 'runs_total' => 0] : []));
+        if ($prise === 0) {
+            $statut = ScrapingCampaign::query()->whereKey($campaign->id)->value('status') ?? $campaign->status;
+
+            return response()->json([
+                'error' => 'invalid_state',
+                'message' => "Impossible de {$geste} une campagne au statut '{$statut}'.",
+                'status' => $statut,
+            ], 422);
+        }
+
+        try {
+            dispatch(($nouveauDepart
+                ? (new LaunchCampaignJob($campaign->id))->auDepart($campaign->fromDateTime($depart))
+                : new MonitorCampaignProgressJob($campaign->id))->pourEspace((string) $campaign->workspace_id));
+        } catch (\Throwable $e) {
+            return $this->rendreApresEchecDeFile($campaign, $geste, $depart, $nouveauDepart, $e);
+        }
+
+        return $this->ok(new ScrapingCampaignResource($campaign->fresh()));
+    }
+
+    /**
+     * Pas en file : « en cours » serait faux. La collecte retrouve l'état lu avant le clic, sauf si quelqu'un l'a changée depuis,
+     * ou si la tâche a déjà commencé (`runs_total`) : la file l'avait reçue malgré l'erreur. Même règle que
+     * `campaigns:start-scheduled`. `$campaign` porte encore l'état lu : l'écriture n'est pas passée par le modèle.
+     */
+    private function rendreApresEchecDeFile(ScrapingCampaign $campaign, string $geste, ?\DateTimeInterface $depart, bool $nouveauDepart, \Throwable $e): JsonResponse
+    {
+        $rendue = ScrapingCampaign::query()->whereKey($campaign->id)->where('status', 'running')->where('started_at', $depart)
+            ->whereNull('paused_at')->whereNull('paused_reason')
+            ->when($nouveauDepart, static fn ($q) => $q->where('runs_total', 0))
+            ->update($campaign->only(['status', 'paused_at', 'paused_reason']) + ($nouveauDepart ? $campaign->only(['started_at', 'runs_total']) : [])) === 1;
+        Log::error('Collecte : mise en file impossible.', ['geste' => $geste, 'workspace_id' => (string) $campaign->workspace_id,
+            'campaign_id' => $campaign->id, 'exception' => $e::class, 'rendue' => $rendue]);
+
+        return response()->json([
+            'error' => 'mise_en_file_impossible',
+            'message' => "La collecte n'a pas pu {$geste} : la file de travail ne répond pas. "
+                . ($rendue ? 'Elle a retrouvé son état précédent, réessayez dans quelques minutes.' : 'Elle a été modifiée entre-temps, vérifiez son état.'),
+            'status' => $rendue ? $campaign->status : ScrapingCampaign::query()->whereKey($campaign->id)->value('status'),
+        ], 503);
+    }
 
     /**
      * 🔴 CONSTAT B12-001 / F36-005. Cette methode etait FAIL-OPEN : elle rendait

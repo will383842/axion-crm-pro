@@ -231,19 +231,24 @@ function AssistantCollecte() {
   }
 
   async function handleCreateAndStart() {
-    const payload = buildPayload();
+    let c: Campaign;
     try {
-      const c = await createMutation.mutateAsync(payload);
-      if (scheduleMode === 'now') {
-        await startMutation.mutateAsync(c.id);
-        toast.success('Collecte lancée');
-      } else {
-        toast.success('Collecte créée et planifiée');
-      }
-      void navigate({ to: '/collectes/$collecteId', params: { collecteId: String(c.id) } });
+      c = await createMutation.mutateAsync(buildPayload());
     } catch (err) {
-      toast.error(extractApiMessage(err) ?? 'Lancement impossible');
+      toast.error(extractApiMessage(err) ?? 'Création impossible');
+      return;
     }
+    // La collecte existe : quoi qu'il arrive au démarrage, on ouvre sa fiche. Rester ici en créerait une autre au clic suivant.
+    try {
+      if (scheduleMode === 'now') await startMutation.mutateAsync(c.id);
+      toast.success(scheduleMode === 'now' ? 'Collecte lancée' : 'Collecte créée et planifiée');
+    } catch (err) {
+      toast.error('Collecte créée, mais pas lancée', {
+        description: extractApiMessage(err) ?? 'Vérifiez son état sur cette fiche, puis démarrez-la d’ici.',
+        duration: 10_000,
+      });
+    }
+    void navigate({ to: '/collectes/$collecteId', params: { collecteId: String(c.id) } });
   }
 
   // --- Validation par étape ---

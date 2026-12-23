@@ -61,7 +61,9 @@ final class NomsDePersonnes
                 $noms[] = [$p->prenom . ' ' . $p->nom, true];
             }
             // Le dirigeant a pu être reconnu à son seul prénom : l'adresse porte alors le nom d'un autre.
-            $local = $fabrique ? (string) strstr(mb_strtolower((string) $p->email), '@', true) : '';
+            // Personne sans nom saisi (« - », une initiale) : son adresse est tout ce que l'on sait d'elle. La boîte d'un média n'est personne.
+            $anonyme = $p->nature !== PersonnesDeLaFiche::MEDIA && preg_match('/[a-z]{2}/', self::mots($p->prenom . ' ' . $p->nom)) !== 1;
+            $local = $fabrique || $anonyme ? (string) strstr(mb_strtolower((string) $p->email), '@', true) : '';
             if ($local !== '' && ! in_array($local, self::motsDeService(), true)) {
                 $noms[] = [$p->nature === 'dirigeant' && mb_strlen((string) $p->prenom) >= 3 ? str_replace(mb_strtolower((string) $p->prenom), ' ', $local) : $local, true];
             }
@@ -84,12 +86,13 @@ final class NomsDePersonnes
         $colle = static fn (mixed $t): string => str_replace(' ', '', self::mots((string) $t));
 
         return $p->nature === 'service' && $p->origine === self::ORIGINE_FABRIQUEE && trim((string) $p->prenom) === '' && count($morceaux) === 2 && strlen($nom) >= 2
-            && preg_match('/^(5498|5720|5485|5785|65)/', $forme) !== 1 && preg_match('/\b(sci|eurl|sasu|scp|scm|selarl|selas)\b/', self::mots($societe)) !== 1
+            && preg_match('/^(5498|5720|5485|5785|5585|5685|5385|65)/', $forme) !== 1 && preg_match('/\b(sci|eurl|sasu|scp|scm|selarl|selas|selafa|selca)\b/', self::mots($societe)) !== 1
             && $colle($p->nom) === $nom && $colle($morceaux[0]) === $nom && $colle(preg_replace('/\.[^.]+$/', '', $morceaux[1])) === $nom;
     }
 
     /**
-     * Les mots à chercher dans tout l'espace avant de laisser sortir le nom : vides si aucune boîte n'est tenue pour la sienne.
+     * Les mots à chercher dans tout l'espace avant de laisser sortir le nom : le nom entier collé, ses noms à particule collés, et
+     * chacun de ses mots. Vides si aucune boîte n'est tenue pour la sienne.
      *
      * @param  list<stdClass>  $personnes
      * @return array{mots: list<string>, boites: list<string>}
@@ -100,10 +103,10 @@ final class NomsDePersonnes
         if ($boites === []) {
             return ['mots' => [], 'boites' => []];
         }
-        $mots = array_diff(explode(' ', self::mots($societe)), self::SANS_PERSONNE);
+        $mots = array_values(array_diff(explode(' ', self::mots($societe)), self::SANS_PERSONNE));
         $seuls = array_filter($mots, static fn (string $m): bool => strlen($m) >= 2 && ! in_array($m, self::PARTICULES, true));
 
-        return ['mots' => array_values(array_unique([implode('', $mots), ...$seuls])), 'boites' => array_values(array_unique(array_map(static fn (stdClass $p): string => mb_strtolower(trim((string) $p->email)), $boites)))];
+        return ['mots' => array_values(array_unique([implode('', $mots), ...NomsConnusDansLEspace::formesCollees($mots), ...$seuls])), 'boites' => array_values(array_unique(array_map(static fn (stdClass $p): string => mb_strtolower(trim((string) $p->email)), $boites)))];
     }
 
     /** Une boîte que le classement n'a pas su ranger (rôle « Service ») reste un doute. */

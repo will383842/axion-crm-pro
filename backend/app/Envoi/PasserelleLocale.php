@@ -238,7 +238,7 @@ final class PasserelleLocale implements ConsultationAcceptation, ServeurEnvoi
             if ($id !== null || ! ($this->serveur instanceof RenvoiParMemeCle)) {
                 // Acceptée : jamais de rappel du serveur. Sans identifiant conservé, on ne rappelle le serveur que s'il
                 // dédoublonne lui-même par clé (jamais en SMTP direct) ; sinon le message est parti, l'identifiant manque.
-                return ResultatInjection::accepte($id);
+                return ResultatInjection::dejaAccepte($id);
             }
             // Ligne ancienne sans identifiant conservé et serveur dédoublonnant : repli sur le serveur.
         } elseif (! ($this->serveur instanceof RenvoiParMemeCle)) {
@@ -258,7 +258,8 @@ final class PasserelleLocale implements ConsultationAcceptation, ServeurEnvoi
             $this->conclure($ws, $jour, $message, 'acceptee', $fournisseur, $resultat->idInjection);
         }
 
-        return $resultat;
+        // Le serveur a pu dédoublonner : rien ne prouve que CE texte soit celui qui est parti.
+        return $resultat->accepte ? ResultatInjection::dejaAccepte($resultat->idInjection) : $resultat;
     }
 
     private function conclure(string $ws, DateTimeImmutable $jour, MessageAEnvoyer $message, string $statut, ?string $fournisseur = null, ?string $idInjection = null, ?string $issueTentative = null, ?int $codeSmtp = null): void
@@ -285,7 +286,7 @@ final class PasserelleLocale implements ConsultationAcceptation, ServeurEnvoi
             return null;
         }
 
-        return ResultatInjection::accepte($this->depot->idInjection($workspaceId, $cleIdempotence));
+        return ResultatInjection::dejaAccepte($this->depot->idInjection($workspaceId, $cleIdempotence));
     }
 
     public function etatEnvoi(string $idInjection): EtatMessage

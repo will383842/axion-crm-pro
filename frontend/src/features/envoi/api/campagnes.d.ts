@@ -124,6 +124,8 @@ export interface paths {
          * @description Réservé au propriétaire. Refus 409 (champ `error`) : `transition_refusee`, `sans_sequence`, `materialisation_en_cours`,
          *     `materialisation_bloquee`, `aucun_destinataire`, `frein_arret_general`, `frein_pause_automatique`, `reprise_refusee_base`,
          *     `concurrence`, `version_perimee`, `cle_reutilisee`. Aucun refus n'écrit quoi que ce soit.
+         *     ENV-L4B : en-tête `X-Code-Confirmation` exigé (code de double authentification, à usage unique) ; 403 `double_auth_requise`,
+         *     `confirmation_requise` ou `confirmation_refusee`, 429 `trop_d_essais`.
          */
         post: operations["lancerCampagne"];
         delete?: never;
@@ -158,7 +160,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Reprendre une campagne en pause */
+        /**
+         * Reprendre une campagne en pause
+         * @description Même confirmation forte que `lancer` (en-tête `X-Code-Confirmation`, mêmes refus 403 et 429).
+         */
         post: operations["reprendreCampagne"];
         delete?: never;
         options?: never;
@@ -648,9 +653,11 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Campagne"];
+            403: components["responses"]["Erreur"];
             404: components["responses"]["Erreur"];
             409: components["responses"]["Erreur"];
             422: components["responses"]["Erreur"];
+            429: components["responses"]["Erreur"];
         };
     };
     mettreCampagneEnPause: {
@@ -695,8 +702,10 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Campagne"];
+            403: components["responses"]["Erreur"];
             404: components["responses"]["Erreur"];
             409: components["responses"]["Erreur"];
+            429: components["responses"]["Erreur"];
         };
     };
     terminerCampagne: {

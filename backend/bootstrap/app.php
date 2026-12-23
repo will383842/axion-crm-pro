@@ -6,6 +6,7 @@ use App\Http\Middleware\EnforceFirstLoginSetup;
 use App\Http\Middleware\EnsureCrmConsoleV2;
 use App\Http\Middleware\EnsureProduitEnvoi;
 use App\Http\Middleware\EnsureTwoFactorPassed;
+use App\Http\Middleware\ExigerConfirmationForte;
 use App\Http\Middleware\LimiteDureeRequetesSql;
 use App\Http\Middleware\SessionsRevoquees;
 use App\Http\Middleware\SetCurrentWorkspace;
@@ -144,6 +145,8 @@ return Application::configure(basePath: dirname(__DIR__))
             'crm-console' => EnsureCrmConsoleV2::class,
             // Lot R00 : 404 si l'espace n'a pas le produit Envoi (source : ProduitsEspace).
             'produit-envoi' => EnsureProduitEnvoi::class,
+            // ENV-L4B : droit fin + code de double authentification propre au geste (`confirmation-forte:envoi.lancer`).
+            'confirmation-forte' => ExigerConfirmationForte::class,
             // Delai SQL elargi pour une route qui en a besoin (exports en flux) :
             // `delai-sql:300`, en secondes.
             'delai-sql' => LimiteDureeRequetesSql::class,

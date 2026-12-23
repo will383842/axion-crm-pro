@@ -27,6 +27,7 @@ use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\AuteurRegistre;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\Support\LienCampagneSequence;
 use Tests\Support\ServeurEspion;
@@ -76,7 +77,7 @@ function rotInscription(string $ws, ?string $sequence = null, ?string $boite = n
 }
 
 beforeEach(function () {
-    $this->ws = F::espace('zz-rot');
+    $this->ws = AuteurRegistre::espace('zz-rot');
     $this->jour = new DateTimeImmutable('2026-11-16 10:00:00', new DateTimeZone('Europe/Paris'));
     $this->choix = fn () => new ChoixBoite(new DepotChauffe, new SourceExpeditionDb(app(DepotReglages::class)));
 });

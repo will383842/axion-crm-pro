@@ -240,7 +240,7 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, ServeurEnvoi
         $demain = ($this->horloge)()->modify('tomorrow');
         switch ($ligne['etat']) {
             case 'accepte':
-                return ResultatInjection::accepte($ligne['id']);
+                return ResultatInjection::dejaAccepte($ligne['id']);
             case 'echec':
                 throw new RefusDefinitifServeur('Refus définitif déjà enregistré pour cette clé.', $ligne['code'] ?? null);
             case 'injection_en_cours':
@@ -266,7 +266,7 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, ServeurEnvoi
     {
         $this->noter($cle, $ligne['id'], 'accepte', $ligne['jeton'] ?? '');
 
-        return ResultatInjection::accepte($ligne['id']);
+        return ResultatInjection::dejaAccepte($ligne['id']);
     }
 
     /** @param array{id: string, jeton?: string, code?: int} $ligne */

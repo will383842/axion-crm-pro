@@ -12,6 +12,8 @@ Route::middleware('permission:users.manage')->group(function () {
     Route::get('/envoi/campagnes/calendrier', [EnvoiCampagnesController::class, 'calendrier']);
     Route::get('/envoi/campagnes/{id}', [EnvoiCampagnesController::class, 'show'])->whereUuid('id');
     Route::get('/envoi/campagnes/{id}/destinataires', [EnvoiCampagnesController::class, 'destinataires'])->whereUuid('id');
+    // ENV-L5B (écran) : messages retenus par le contrôle des liens et autorisations passées, lecture seule.
+    Route::get('/envoi/campagnes/{id}/liens', [EnvoiForcageLiensController::class, 'lire'])->whereUuid('id');
 });
 Route::middleware('permission:workspaces.manage')->group(function () {
     foreach (['arreter', 'pause', 'terminer', 'dupliquer', 'date'] as $geste) {

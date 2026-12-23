@@ -20,6 +20,8 @@
     "envoi:controle-dns": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "envoi:cycle": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "envoi:evaluer-freins": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
+    "envoi:liens:listes": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
+    "envoi:liens:sonde": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "envoi:listes-noires:controler": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "envoi:rejouer-commandes": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "envoi:relancer-effets-opposition": "jouee",

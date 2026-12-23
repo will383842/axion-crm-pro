@@ -116,6 +116,7 @@ class EnvoiServiceProvider extends ServiceProvider
             $app->make(CommandeurServeur::class),
             (array) config('envoi.sante'),
         ));
+        $this->app->bind(\App\Envoi\ListesNoires\ResolveurDns::class, ResolveurSysteme::class);
         $this->app->singleton(DepotControles::class, DepotControlesDb::class);
         $this->app->singleton(SourceRessources::class, SourceRessourcesDb::class);
         $this->app->singleton(SurveillanceListes::class, fn ($app) => new SurveillanceListes(

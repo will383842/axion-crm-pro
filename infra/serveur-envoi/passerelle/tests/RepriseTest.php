@@ -48,7 +48,7 @@ final class RepriseTest extends PasserelleTestCase
     private function brancher(Kumo $kumo): void
     {
         $this->passerelle = new Passerelle($this->stockage, $kumo, [self::WS_A => self::CLE_A], fn (): int => $this->maintenant,
-            static fn (int $ms) => null, sources: new Sources($this->fichierSources));
+            static fn (int $ms) => null, limites: $this->fichierLimites, sources: new Sources($this->fichierSources));
     }
 
     /** @param list<string> $commande */
@@ -84,7 +84,7 @@ final class RepriseTest extends PasserelleTestCase
     private function injecter(string $messageId): Reponse
     {
         $m = "From: <a@client.example.test>\r\nMessage-ID: <{$messageId}@client.example.test>\r\nList-Unsubscribe: <mailto:u@client.example.test>\r\n"
-            ."List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n\r\nBonjour\r\n";
+            ."List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n".self::alternative();
 
         return $this->envoyer($this->signer('POST', '/v1/injections', json_encode([
             'id_injection' => self::ID_1, 'mail_from' => 'rb-0123456789abcdef0123456789abcdef0123456789@bounce.client.example.test',

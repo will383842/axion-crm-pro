@@ -29,7 +29,7 @@ final class RetraitTest extends PasserelleTestCase
     private function injection(string $id, string $ws = self::WS_A): Requete
     {
         $message = "From: Contact <contact@client.example.test>\r\nTo: cible@client.example.test\r\nSubject: Essai\r\nMessage-ID: <1@client.example.test>\r\n"
-            ."List-Unsubscribe: <https://client.example.test/u/abc>, <mailto:u@client.example.test>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n\r\nBonjour\r\n";
+            ."List-Unsubscribe: <https://client.example.test/u/abc>, <mailto:u@client.example.test>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n".self::alternative();
         $corps = json_encode([
             'id_injection' => $id, 'mail_from' => 'rb-0123456789abcdef0123456789abcdef0123456789@bounce.client.example.test',
             'rcpt_to' => 'cible@client.example.test', 'message' => base64_encode($message),

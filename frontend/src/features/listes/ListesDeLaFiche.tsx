@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Card, CardEyebrow, CardHeader, CardTitle, QueryErrorState } from '@/components/ui';
+import { Card, CardEyebrow, CardHeader, CardTitle, QueryErrorState, SiDroit } from '@/components/ui';
 import { AjouterAUneListe } from './AjouterAUneListe';
 import { chargerListes, messageServeur, retirerDeLaListe } from './listes';
 
@@ -61,6 +61,7 @@ export function ListesDeLaFiche({
               <Link to="/listes/$listeId" params={{ listeId: String(l.id) }} className="text-indigo-700 hover:underline dark:text-indigo-300">
                 {l.nom}
               </Link>
+              <SiDroit droit="modifier">
               <button
                 type="button"
                 className="text-xs text-slate-500 underline hover:text-rose-600"
@@ -69,10 +70,12 @@ export function ListesDeLaFiche({
               >
                 Retirer
               </button>
+              </SiDroit>
             </li>
           ))}
         </ul>
       )}
+      <SiDroit droit="modifier">
       <fieldset className="mt-3 space-y-1 text-sm">
         <legend className="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-500">Ajouter à une liste</legend>
         <label className="flex items-center gap-2">
@@ -105,6 +108,7 @@ export function ListesDeLaFiche({
           onAjoute={() => setPersonnes(new Set())}
         />
       </div>
+      </SiDroit>
     </Card>
   );
 }

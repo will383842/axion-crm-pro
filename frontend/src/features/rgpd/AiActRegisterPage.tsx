@@ -139,7 +139,7 @@ export function AiActRegisterPage() {
           {/* D30-002 — conteneur a defilement horizontal. Sans lui, les 1002 px
               de largeur minimale de ce tableau etaient coupes net par le
               `overflow-hidden` de la Card, sans aucun moyen de les atteindre. */}
-          <TableScroll tableau template={GRID}>
+          <TableScroll aria-label="Registre de l’IA" tableau template={GRID}>
           <div
             role="row"
             className={cn(
@@ -190,7 +190,7 @@ export function AiActRegisterPage() {
                   {e.status ? (
                     <StatusPill tone={STATUS_TONE[e.status] ?? 'neutral'}>{e.status}</StatusPill>
                   ) : (
-                    <span className="text-xs text-slate-400">—</span>
+                    <span className="text-xs text-slate-500">—</span>
                   )}
                 </div>
                 <div role="cell" className="truncate text-slate-600 dark:text-slate-300">
@@ -268,7 +268,7 @@ export function AiActRegisterPage() {
                   <CardTitle className="mt-1 text-base">DPIA complet</CardTitle>
                 </div>
               </CardHeader>
-              <pre className="overflow-auto rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/60">
+              <pre role="group" aria-label="Détail technique" tabIndex={0} className="overflow-auto rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/60">
                 {JSON.stringify(selected.impact_assessment, null, 2)}
               </pre>
             </Card>

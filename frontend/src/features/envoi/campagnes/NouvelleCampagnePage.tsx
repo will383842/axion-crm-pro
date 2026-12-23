@@ -2,13 +2,16 @@
  * Nouvelle campagne : l'assistant en 5 étapes (cible, message, quand,
  * vérification, lancement). Pré-remplie par `?etiquette=`, `?audience=` ou `?entreprise=`,
  * reprise d'un brouillon par `?brouillon=`. Lot DM2-ASS.
+ * V2-36f — arrivée depuis la console du site : `?public=apporteurs&origine=console`.
  */
 import { useState } from 'react';
 import { Link, useSearch } from '@tanstack/react-router';
 import { Tags } from 'lucide-react';
 import { Button, EmptyState, PageHeader, QueryErrorState, Skeleton } from '@/components/ui';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
+import { estArrivee, rechercheNettoyee } from '@/lib/arrivee-console';
 import { Assistant } from '../creation/Assistant';
+import { PorteReseau } from '../creation/PorteReseau';
 import { AUDIENCE_VALIDE, useBrouillon, useCibles } from '../creation/api';
 
 function texte(valeur: unknown): string | null {
@@ -17,7 +20,8 @@ function texte(valeur: unknown): string | null {
 
 export function NouvelleCampagnePage() {
   const produit = useProduitCourant();
-  const recherche: Record<string, unknown> = useSearch({ strict: false });
+  const brute: Record<string, unknown> = useSearch({ strict: false });
+  const recherche: Record<string, unknown> = estArrivee(brute) ? { ...rechercheNettoyee(brute) } : brute;
   // Lus une fois : l'adresse change ensuite (le brouillon s'y ajoute) sans rien recharger.
   const [etiquette] = useState(() => texte(recherche['etiquette']));
   const [entreprise] = useState(() => texte(recherche['entreprise']));
@@ -25,11 +29,15 @@ export function NouvelleCampagnePage() {
     const a = texte(recherche['audience']);
     return a !== null && AUDIENCE_VALIDE.test(a) ? a : null;
   });
-  const [idBrouillon] = useState(() => texte(recherche['brouillon']));
+  const [idBrouillon, setIdBrouillon] = useState(() => texte(recherche['brouillon']));
 
-  const [auReseau, setAuReseau] = useState(false);
+  // Arrivée de la console, sauf brouillon déjà commencé : celui-ci porte son propre public.
+  const [arrivee] = useState(() => recherche['public'] === 'apporteurs' && idBrouillon === null);
+  const [auReseau, setAuReseau] = useState(arrivee);
   const cibles = useCibles(entreprise, audience);
-  const brouillon = useBrouillon(idBrouillon);
+  // « Recharger » après une modification faite ailleurs : le brouillon est relu et l'assistant repart de ce qu'il contient.
+  const [lecture, setLecture] = useState(0);
+  const brouillon = useBrouillon(idBrouillon, lecture);
 
   const entete = (
     <PageHeader
@@ -43,7 +51,8 @@ export function NouvelleCampagnePage() {
     />
   );
 
-  if (cibles.isError || brouillon.isError) {
+  // Une relecture en panne ne ferme pas l'assistant ouvert : sa saisie serait perdue.
+  if ((cibles.isError && cibles.data === undefined) || (brouillon.isError && brouillon.data === undefined)) {
     return (
       <div>
         {entete}
@@ -94,10 +103,20 @@ export function NouvelleCampagnePage() {
     (entreprise !== null ? cibles.data.find((c) => c.type === 'carnet') : undefined) ??
     null;
 
+  const assistant = (
+    <Assistant
+      key={lecture}
+      cibles={cibles.data}
+      brouillonInitial={brouillon.data ?? null}
+      cibleInitiale={cibleInitiale}
+      {...(auReseau ? { publicInitial: 'apporteurs' as const } : {})}
+      onRecharger={(id) => { setIdBrouillon(id); setLecture((n) => n + 1); }}
+    />
+  );
   return (
     <div>
       {entete}
-      <Assistant cibles={cibles.data} brouillonInitial={brouillon.data ?? null} cibleInitiale={cibleInitiale} {...(auReseau ? { publicInitial: 'apporteurs' as const } : {})} />
+      {arrivee ? <PorteReseau>{assistant}</PorteReseau> : assistant}
     </div>
   );
 }

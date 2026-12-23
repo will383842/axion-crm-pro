@@ -14,7 +14,7 @@ local FILE = 'axion_loghook'
 -- en-tete. Le relais le compare AVANT de lire le corps (403 sinon). Absent ou < 32 caracteres : rien n'est envoye.
 local FICHIER_SECRET = '/etc/axion-envoi/loghook/relais.secret'
 
--- INTERRUPTEUR : le hook est DESACTIVE par defaut (le relais n'a ni main ni unite systemd : K7-D5). Il ne s'active que si
+-- INTERRUPTEUR : le hook est DESACTIVE par defaut (relais : axion-loghook.service). Il ne s'active que si
 -- AXION_LOGHOOK_ACTIF=1 est pose pour le conteneur (docker-compose.yml ; installer.sh seulement avec --avec-loghook).
 local ACTIF = os.getenv('AXION_LOGHOOK_ACTIF') == '1'
 

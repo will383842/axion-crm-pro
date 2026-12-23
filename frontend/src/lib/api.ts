@@ -1,5 +1,6 @@
 import axios, { isAxiosError } from 'axios';
 import type { AxiosError } from 'axios';
+import { memoriserArrivee } from './arrivee-console';
 import { demanderConfirmation, ENTETE_CONFIRMATION } from './confirmation-forte';
 
 const baseURL = import.meta.env['VITE_API_BASE_URL'] ?? 'https://api.localhost';
@@ -72,6 +73,7 @@ api.interceptors.response.use(
       window.location.pathname.startsWith(p),
     );
     if (status === 401 && !pageAuth) {
+      memoriserArrivee();
       window.location.assign('/login');
       return Promise.reject(rejet);
     }
@@ -82,6 +84,7 @@ api.interceptors.response.use(
     // resterait devant un ecran en erreur sans savoir quoi faire - alors que
     // l'etape suivante tient en six chiffres.
     if (status === 403 && code === 'two_factor_required' && !window.location.pathname.startsWith('/2fa')) {
+      memoriserArrivee();
       window.location.assign('/2fa');
       return Promise.reject(rejet);
     }
@@ -89,6 +92,7 @@ api.interceptors.response.use(
     // Meme raisonnement pour la premiere connexion : le serveur renvoie vers
     // l'enrolement, l'interface doit y conduire.
     if (status === 403 && code === 'first_login_required' && !window.location.pathname.startsWith('/2fa')) {
+      memoriserArrivee();
       window.location.assign('/2fa');
       return Promise.reject(rejet);
     }

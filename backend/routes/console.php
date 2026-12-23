@@ -648,6 +648,7 @@ require __DIR__ . '/console/envoi-reactions.php';
 
 // V2-15 — passage réel quotidien des sites actifs (un job par site). FERMÉ par `COLLECTE_SITES_PLANIFIEE` (faux par défaut) :
 // `skip` ici, et le job refuse lui-même (interrupteur réel, notice, registre). La clé du jour empêche un second passage planifié.
+// 10:00 du lundi au vendredi, heure de Paris : DANS la plage par défaut d'un site (lun-ven, 09:00-19:00), sinon `hors_plage` à chaque fois.
 Schedule::call(static function (): void {
     foreach (DB::table('workspaces')->pluck('id') as $espace) {
         WorkspaceContext::run((string) $espace, static function () use ($espace): void {
@@ -656,11 +657,12 @@ Schedule::call(static function (): void {
             }
         });
     }
-})->name('collecte-sites-passages')->dailyAt('02:00')->withoutOverlapping(60)->onOneServer()
+})->name('collecte-sites-passages')->weekdays()->at('10:00')->withoutOverlapping(60)->onOneServer()
     ->skip(static fn (): bool => config('collecte.sites_planifiee') !== true);
 
 // V3-10 — re-passage hebdomadaire des sites DÉJÀ collectés (dernière vue, « plus sur le site »). ÉTEINT par
 // `COLLECTE_REPASSAGE_PLANIFIE` (faux par défaut). Même job et même clé du jour que le passage ci-dessus.
+// Lundi 11:00, dans la même plage par défaut ; si le passage du jour est allumé aussi, il a déjà servi le site et celui-ci ne refait rien.
 Schedule::call(static function (): void {
     foreach (DB::table('workspaces')->pluck('id') as $espace) {
         WorkspaceContext::run((string) $espace, static function () use ($espace): void {
@@ -671,5 +673,12 @@ Schedule::call(static function (): void {
             }
         });
     }
-})->name('collecte-sites-repassage')->weeklyOn(0, '03:00')->withoutOverlapping(60)->onOneServer()
+})->name('collecte-sites-repassage')->weeklyOn(1, '11:00')->withoutOverlapping(60)->onOneServer()
     ->skip(static fn (): bool => config('collecte.repassage_planifie') !== true);
+
+// ENV-L1-EVT — tire les événements du serveur d'envoi (rebonds, livrés, reports). Inerte tant que ENVOI_REEL_ACTIF et
+// ENVOI_K1_ACTIF ne sont pas tous deux vrais ; n'envoie aucun message, ne supprime rien.
+Schedule::command('envoi:tirer-evenements')
+    ->everyMinute()
+    ->withoutOverlapping(10)
+    ->onOneServer();

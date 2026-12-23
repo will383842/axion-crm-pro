@@ -26,6 +26,8 @@ export const handlers: HttpHandler[] = [
   }),
   http.post(api('/crm/reseau-segments/apercu'), async ({ request }) => {
     await delai();
+    const force = await repondreEtatForce(request, { data: { compte: 0, avertissement: 'moins_de_10_destinataires', flux: 'reseau' } });
+    if (force !== null) return force;
     const { criteres = {}, periode } = (await request.json()) as { criteres?: Criteres; periode?: unknown };
     if (sansPeriode(criteres, periode)) return erreur(422, 'validation', PERIODE_DEMANDEE);
     const compte = compter(criteres);

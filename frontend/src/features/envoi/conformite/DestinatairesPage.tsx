@@ -7,6 +7,7 @@ import { Link } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
 import { Button, Modal, PageHeader, SearchInput } from '@/components/ui';
 import { OngletsCampagnes } from '@/features/envoi/campagnes/OngletsCampagnes';
+import { isAxiosError } from 'axios';
 import { useAjouterAuCarnet, useCarnet } from './composants/api';
 import { Annonce, Bloc, CLASSE_BOUTON_MOBILE, CLASSE_CHAMP, Etat, Etiquette, messageDErreur } from './composants/commun';
 import { dateCourte } from './composants/format';
@@ -75,6 +76,10 @@ export function DestinatairesPage() {
       />
       <OngletsCampagnes />
       <Bloc titre="Carnet" droite={<SearchInput value={recherche} onChange={setRecherche} label="Rechercher un destinataire" />}>
+        {isAxiosError(requete.error) && requete.error.response?.status === 409 ? (
+          // Le serveur dit lui-même pourquoi le carnet n'est pas disponible : ni filtre fautif, ni panne.
+          <Annonce message={messageDErreur(requete.error, 'Le carnet de destinataires n’est pas disponible.')} ton="erreur" />
+        ) : (
         <Etat requete={requete} contexte="le carnet de destinataires" vide={(d) => d.data.length === 0}>
           {(d) => (
             <div className="overflow-x-auto">
@@ -102,6 +107,7 @@ export function DestinatairesPage() {
             </div>
           )}
         </Etat>
+        )}
       </Bloc>
       <p className="mt-3 text-xs text-slate-500">
         Le registre « ne plus écrire » s’applique avant chaque envoi.{' '}

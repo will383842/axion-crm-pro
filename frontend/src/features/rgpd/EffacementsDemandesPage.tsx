@@ -114,7 +114,7 @@ export function EffacementsDemandesPage() {
         <p className="px-4 pt-3 text-xs text-slate-500 dark:text-slate-400">{ancienneEnHaut
           ? 'Tri : date de réception croissante sur toutes les pages, la plus ancienne en haut, à cause du délai légal de réponse.'
           : 'Tri : la plus récente en haut, sur toutes les pages.'} 25 demandes par page.</p>
-        <TableScroll template="8rem 1fr 1fr 9rem 22rem">
+        <TableScroll aria-label="Demandes d’effacement" template="8rem 1fr 1fr 9rem 22rem">
           <table className="w-full text-sm">
             <thead><tr className="text-left text-xs uppercase text-slate-500"><th className="px-4 py-2">Demande</th><th>Personne</th><th>Origine</th><th>Statut</th><th>Action</th></tr></thead>
             <tbody>

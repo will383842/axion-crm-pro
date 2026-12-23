@@ -93,7 +93,7 @@ function OngletRecette({ id, domaine, versReparation }: { id: string; domaine: s
       ) : (
         <div>
           <p className="text-sm text-slate-700">Version {recette.data.version} · {recette.data.moteur === 'http' ? 'lecture simple' : 'navigateur'} · {LIBELLE_ORIGINE[recette.data.origine] ?? recette.data.origine}</p>
-          <pre aria-label="Contenu de la recette" className="mt-2 max-h-96 overflow-auto rounded-lg bg-slate-50 p-3 text-xs">{JSON.stringify(recette.data.definition, null, 2)}</pre>
+          <pre role="group" aria-label="Contenu de la recette" tabIndex={0} className="mt-2 max-h-96 overflow-auto rounded-lg bg-slate-50 p-3 text-xs">{JSON.stringify(recette.data.definition, null, 2)}</pre>
         </div>
       )}
       {recette.data?.id ? <ReparationClaude siteId={id} recetteId={recette.data.id} focus={versReparation} /> : null}

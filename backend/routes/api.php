@@ -42,6 +42,7 @@ use App\Http\Controllers\Api\Crm\PersonTimelineController;
 use App\Http\Controllers\Api\Crm\PropositionsController;
 use App\Http\Controllers\Api\Crm\ProvenancesTiersController;
 use App\Http\Controllers\Api\Crm\ReseauApporteursController;
+use App\Http\Controllers\Api\Crm\ReseauAValiderController;
 use App\Http\Controllers\Api\Crm\ReseauSegmentsController;
 use App\Http\Controllers\Api\Crm\TachesController;
 use App\Http\Controllers\Api\DashboardController;
@@ -751,6 +752,14 @@ Route::prefix('v1')->group(function () {
             Route::post('/reseau-segments/apercu', [ReseauSegmentsController::class, 'apercu'])->middleware(['permission:companies.update', 'throttle:60,1']);
             Route::post('/reseau-segments/controle-contenu', [ReseauSegmentsController::class, 'controle'])->middleware(['permission:companies.update', 'throttle:120,1']);
             Route::post('/reseau-segments/validations', [ReseauSegmentsController::class, 'valider'])->middleware(['permission:workspaces.manage', 'throttle:30,1']);
+            // MC-06 — contacts transmis par les apporteurs, « À valider ». Rôle owner SEULEMENT (contrôlé par le contrôleur, 403 sinon) ;
+            // 503 tant que la réception est fermée. Aucun filtre ni tri par apporteur (422).
+            Route::get('/reseau/a-valider', [ReseauAValiderController::class, 'index'])->middleware('permission:companies.view');
+            Route::get('/reseau/a-valider/journal', [ReseauAValiderController::class, 'journal'])->middleware('permission:companies.view');
+            Route::get('/reseau/a-valider/{id}', [ReseauAValiderController::class, 'show'])->whereNumber('id')->middleware('permission:companies.view');
+            Route::post('/reseau/a-valider/{id}/valider', [ReseauAValiderController::class, 'valider'])->whereNumber('id')->middleware('permission:companies.update');
+            Route::post('/reseau/a-valider/{id}/refuser', [ReseauAValiderController::class, 'refuser'])->whereNumber('id')->middleware('permission:companies.update');
+            Route::post('/reseau/a-valider/lots/{lot}/annuler', [ReseauAValiderController::class, 'annuler'])->whereUuid('lot')->middleware('permission:companies.update');
             Route::get('/personnes/counts', [PersonnesController::class, 'counts'])->middleware('delai-sql:120')->middleware('permission:companies.view');
             Route::get('/personnes/export', [PersonnesController::class, 'export'])
                 ->middleware(['throttle:scraper-list', 'permission:data.export', 'delai-sql:300']);

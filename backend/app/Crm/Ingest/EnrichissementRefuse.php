@@ -40,6 +40,21 @@ final class EnrichissementRefuse extends RuntimeException
     /** Le champ n'est plus vide au moment d'écrire : rien n'est écrit, à revoir. */
     public const SITUATION_CHANGEE = 'situation_changee';
 
+    /** Rattacher sans personne transmise : rien à rattacher. */
+    public const PERSONNE_ABSENTE = 'personne_absente';
+
+    /** Champ « accepté » alors qu'il n'y a rien à trancher dessus. */
+    public const CHAMP_SANS_CONFLIT = 'champ_sans_conflit';
+
+    /** Lot de la sélection multiple : inconnu, d'un autre compte, déjà annulé ou commencé depuis trop longtemps. */
+    public const LOT_INVALIDE = 'lot_invalide';
+
+    /** MC-05 : ce lot est déjà annulé (409). */
+    public const LOT_DEJA_ANNULE = 'lot_deja_annule';
+
+    /** MC-05 : plus de 90 jours (410). */
+    public const LOT_TROP_ANCIEN = 'lot_trop_ancien';
+
     public function __construct(public readonly string $motif)
     {
         parent::__construct('Enrichissement refusé : ' . $motif);

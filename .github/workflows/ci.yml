@@ -1015,37 +1015,6 @@ jobs:
           fi
           exit "$ko"
 
-      # Lot E1 « CI allégée » — OBSERVATION SEULE. Sur PR, après un verdict vert,
-      # on publie un artefact minuscule nommé d'après l'arbre git testé. La mise
-      # en ligne (`deploy-direct-ssh.yml`) cherche celui de l'arbre de `main` et
-      # l'ÉCRIT dans son résumé ; elle n'en tire AUCUNE décision (la CI y reste
-      # rejouée). Retour arrière : retirer ces deux étapes.
-      - name: Récupérer l'arbre testé
-        continue-on-error: true  # observation : une panne ne rougit jamais le verdict
-        if: github.event_name == 'pull_request' && success()
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-
-      - name: Calculer l'empreinte de l'arbre testé
-        continue-on-error: true  # observation : une panne ne rougit jamais le verdict
-        id: arbre
-        if: github.event_name == 'pull_request' && success()
-        run: |
-          set -euo pipefail
-          arbre="$(git rev-parse HEAD^{tree})"
-          echo "arbre=${arbre}" >> "$GITHUB_OUTPUT"
-          echo "${arbre}" > arbre.txt
-
-      - name: Publier ci-arbre-<empreinte de l'arbre>
-        continue-on-error: true  # observation : une panne ne rougit jamais le verdict
-        if: github.event_name == 'pull_request' && success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ci-arbre-${{ steps.arbre.outputs.arbre }}
-          path: arbre.txt
-          retention-days: 7
-
   frontend:
     name: Frontend React/Vite
     runs-on: ubuntu-24.04
@@ -1091,6 +1060,8 @@ jobs:
   # ni ce workflow. JAMAIS de `paths:` sur ce fichier : un workflow non déclenché
   # laisserait les 4 contrôles exigés « en attente » pour toujours. Hors PR (mise
   # en ligne par `workflow_call`, push, manuel) la réponse est toujours « oui ».
+  # Depuis l'usage du lot E1, elle l'est aussi sur PR, sauf si la variable de dépôt
+  # CI_REUTILISATION_DESACTIVEE est posée (voir `preuve-ci-complete`).
   # Sans checkout : liste des fichiers de la PR par l'API. Erreur, réponse vide ou
   # 3000 fichiers ou plus : « oui, tout a changé ». Le frontend n'est PAS filtré
   # (décision D1 du fondateur). Garde : backend/tests/Feature/Infra/CiWorkersSeulementSiWorkersChangentTest.php
@@ -1111,6 +1082,7 @@ jobs:
           DEPOT: ${{ github.repository }}
           EVENEMENT: ${{ github.event_name }}
           PR: ${{ github.event.pull_request.number }}
+          REUTILISATION_DESACTIVEE: ${{ vars.CI_REUTILISATION_DESACTIVEE }}
         run: |
           set -uo pipefail
           if [ "$EVENEMENT" != "pull_request" ]; then
@@ -1126,7 +1098,12 @@ jobs:
           if printf '%s\n' "$FICHIERS" | grep -Eq '^workers/|^Dockerfile\.worker$|^\.github/workflows/ci\.yml$|^backend/app/Jobs/LaunchZoneScrapingJob\.php$'; then
             echo "workers=true" >> "$GITHUB_OUTPUT"
           else
-            echo "workers=false" >> "$GITHUB_OUTPUT"
+            # Lot E1 : la mise en ligne ne réutilise qu'une CI COMPLÈTE. On joue donc aussi les
+            # workers (≈ 20 s) ; l'allègement ne revient que si la réutilisation est désactivée.
+            case "$REUTILISATION_DESACTIVEE" in
+              ''|false) echo "workers=true" >> "$GITHUB_OUTPUT" ;;
+              *) echo "workers=false" >> "$GITHUB_OUTPUT" ;;
+            esac
           fi
 
   workers:
@@ -1220,3 +1197,48 @@ jobs:
         if: ${{ needs.changements.result != 'success' || needs.changements.outputs.workers == 'true' || github.event_name != 'pull_request' }}
         working-directory: workers
         run: pnpm build
+
+  # LOT E1 — LA PREUVE. Publie `ci-complete-<arbre git testé>`, que la mise en ligne
+  # (`deploy-direct-ssh.yml`, job `decision`) exige pour ne pas rejouer la CI.
+  # `needs` = TOUS les autres jobs, sans `if` de job : un seul rouge, annulé ou sauté
+  # (brouillon) et ce job est sauté, donc pas de preuve. Les conditions d'étape excluent
+  # en plus les forks et une CI aux workers allégés. Une panne de publication ne rougit
+  # rien : sans preuve, la mise en ligne rejoue la CI complète.
+  preuve-ci-complete:
+    name: Preuve de CI complète (arbre testé)
+    needs: [filet-non-regression, gardes-infra, donnees-personnelles, backend, backend-verdict, frontend, changements, workers]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Cette CI est-elle une preuve réutilisable ?
+        id: complete
+        if: >-
+          github.event_name == 'pull_request'
+          && github.event.pull_request.draft == false
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && needs.changements.outputs.workers == 'true'
+        run: echo "oui=true" >> "$GITHUB_OUTPUT"
+      - name: Récupérer l'arbre testé
+        if: steps.complete.outputs.oui == 'true'
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - name: Calculer l'empreinte de l'arbre testé
+        id: arbre
+        if: steps.complete.outputs.oui == 'true'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          arbre="$(git rev-parse 'HEAD^{tree}')"
+          echo "${arbre}" > arbre.txt
+          echo "arbre=${arbre}" >> "$GITHUB_OUTPUT"
+      - name: Publier ci-complete-<empreinte de l'arbre>
+        if: steps.complete.outputs.oui == 'true' && steps.arbre.outputs.arbre != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-complete-${{ steps.arbre.outputs.arbre }}
+          path: arbre.txt
+          retention-days: 7
+          overwrite: true

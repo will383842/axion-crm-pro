@@ -20,6 +20,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\ExpectationFailedException;
+use Tests\Support\AuteurRegistre;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\Support\FauxServeurPersistant;
 use Tests\TestCase;
@@ -51,7 +52,7 @@ function repEspace(DateTimeImmutable $lundi): array
     DB::setDefaultConnection('pgsql_owner'); // connexion hors de la transaction du test : tout est validé pour de bon
     $ws = null;
     try {
-        $ws = F::espace('zz-reprise');
+        $ws = AuteurRegistre::espace('zz-reprise');
         DB::table('workspaces')->where('id', $ws)->update(['settings' => json_encode(['produits' => ['envoi' => 'actif']])]);
         config(['envoi.cle_desinscription' => str_repeat('k', 40), 'envoi.desinscription_hote' => 'app', 'envoi.desinscription_hotes' => ['app' => 'https://app.example.test', 'api' => 'https://api.example.test']]);
         FonctionsEspace::regler($ws, 'federations', true);
@@ -104,6 +105,7 @@ function repEspace(DateTimeImmutable $lundi): array
 /** Retire toutes les lignes de l'espace de test (données fictives créées ici). Les déclencheurs « ajout seul » sont suspendus pour CETTE session. */
 function repNettoyer(string $ws, DateTimeImmutable $lundi): void
 {
+    AuteurRegistre::retirer($ws);
     $o = DB::connection('pgsql_owner');
     $o->unprepared('SET session_replication_role = replica');
     try {

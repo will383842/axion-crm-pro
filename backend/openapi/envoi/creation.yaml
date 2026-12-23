@@ -96,6 +96,20 @@ paths:
                   exclusions:
                     type: object
                     additionalProperties: { type: integer, minimum: 0 }
+                  exclusions_par_element:
+                    type: array
+                    description: >-
+                      Effet de chaque élément de « Exclure aussi », dans l'ordre saisi (absent si rien n'est saisi). Une personne écartée par deux
+                      éléments compte dans les deux. `ecartees` à 0 : l'élément n'écarte personne parmi les membres examinés, à signaler.
+                      `restent_contactees` : entreprises où il écarte une adresse, mais qui restent contactées par une autre, même si
+                      celle-ci est aussi portée par une autre fiche de la cible (le message part alors une seule fois).
+                    items:
+                      type: object
+                      required: [element, ecartees, restent_contactees]
+                      properties:
+                        element: { type: string }
+                        ecartees: { type: integer, minimum: 0 }
+                        restent_contactees: { type: integer, minimum: 0 }
   /envoi/brouillons/{id}/controles:
     get:
       operationId: lancerControles
@@ -114,7 +128,7 @@ paths:
                   controles:
                     type: array
                     minItems: 7
-                    maxItems: 7
+                    description: Les 7 contrôles, puis `depart_a_choisir` et le filtre d'origine quand ils s'appliquent.
                     items: { $ref: '#/components/schemas/Controle' }
                   bloquants: { type: integer, minimum: 0 }
   /envoi/brouillons/{id}/apercu:
@@ -170,6 +184,11 @@ paths:
       summary: Envoyer le code de validation par e-mail
       parameters:
         - $ref: './commun.yaml#/components/parameters/Identifiant'
+        - name: If-Match
+          in: header
+          required: false
+          description: Version du brouillon affichée. Si elle est envoyée et périmée, 409 `conflit_version` et aucun code.
+          schema: { type: string }
       responses:
         '200':
           description: Code envoyé.
@@ -595,7 +614,12 @@ components:
             enum: [deja_contactes_90j, clients, desinscrits, opposition, rebonds_durs, sans_adresse, autres_campagnes_en_cours]
         exclusions_libres:
           type: array
-          description: Adresses, organisations ou domaines à exclure en plus (saisie libre).
+          description: >-
+            Organisations ou domaines à exclure en plus (100 au plus), appliqués par la même règle à l'estimation (`exclusions.saisies`), aux
+            contrôles et à la préparation. Organisation : mots entiers qui se suivent dans la dénomination ou l'enseigne. Domaine : adresse du
+            destinataire, site ou adresse générale de la fiche, sous-domaines compris (`*.exemple.fr`, `.exemple.fr` et `exemple.fr.` valent
+            `exemple.fr`). Élément illisible (adresse e-mail, étoile ailleurs qu'en tête, domaine mal écrit ou mêlé à d'autres mots) : 422
+            `exclusions_illisibles`, jamais ignoré.
           items: { type: string }
         origine:
           description: Filtre d'origine (réseau, mot, guide ; restreint la cible, ne l'élargit jamais). Écrit à l'étape 1 ; rendu depuis les colonnes de la campagne. `null` le retire. Au moins une clé ; une même entrée d'origine doit satisfaire toutes les clés posées.
@@ -620,9 +644,6 @@ components:
                   maxItems: 10
                   items: { type: string, pattern: '^[a-z0-9][a-z0-9._-]{0,63}$' }
             - type: 'null'
-        reverifier_anciennes:
-          type: boolean
-          description: Revérifier les adresses vues il y a plus de 30 jours avant l'envoi.
     CibleProposee:
       type: object
       required: [type, reference, libelle, total, joignables]
@@ -736,7 +757,11 @@ components:
           oneOf: [{ type: string }, { type: 'null' }]
     ContenuEtape:
       type: object
-      description: Contenu d'une étape ; seules les clés de l'étape sont lues.
+      description: >-
+        Contenu d'une étape. Étape 1 : `nom`, `cible`, `reseau`, `exclure_deja_recus` ; étape 2 : `sequence`, `repli` ; étape 3 : `depart_immediat`,
+        `debut_le`, `jours`, `heures`, `boites`, `plafond_jour` ; étapes 4 et 5 : rien. Une clé d'une autre étape est refusée (422),
+        jamais ignorée. Campagne `a_valider` : 409 `campagne_figee`, sauf pour son auteur quand la date de départ est passée ; l'étape enregistrée la
+        rend alors au brouillon et les codes déjà envoyés ne servent plus.
       properties:
         cible: { $ref: '#/components/schemas/Cible' }
         sequence:
@@ -745,6 +770,17 @@ components:
           maxItems: 3
           items: { $ref: '#/components/schemas/EtapeSequence' }
         nom: { type: string }
+        reseau:
+          description: >-
+            V2-36e (étape 1). Public au flux « reseau » : le brouillon n'a alors aucune cible de prospection et ne se valide pas
+            par l'assistant. Une `cible` envoyée le retire. `null` sans `cible` : plus aucune cible ni filtre d'origine, la
+            validation est refusée jusqu'à un nouveau choix.
+          oneOf:
+            - $ref: '#/components/schemas/PublicReseau'
+            - { type: 'null' }
+        exclure_deja_recus:
+          type: boolean
+          description: Étape 1. Vrai par défaut. Écarter les personnes qui ont déjà reçu le premier message. Rendu seulement quand il vaut `false`.
         repli:
           type: object
           description: Valeur de repli saisie pour chaque champ (`prénom`, `entreprise`, `lien_rdv`…).
@@ -756,7 +792,9 @@ components:
           type: array
           items: { $ref: './commun.yaml#/components/schemas/Identifiant' }
         plafond_jour: { type: integer, minimum: 1 }
-        debut_le: { $ref: './commun.yaml#/components/schemas/Horodatage' }
+        debut_le:
+          description: Départ programmé, à venir (422 `depart_passe` sinon ; sans fuseau écrit, heure de Paris). `null` efface la date enregistrée ; un départ immédiat l'efface aussi.
+          oneOf: [{ $ref: './commun.yaml#/components/schemas/Horodatage' }, { type: 'null' }]
         jours: { type: array, items: { type: string, enum: [lun, mar, mer, jeu, ven, sam, dim] } }
         heures:
           type: object
@@ -764,6 +802,25 @@ components:
           properties:
             de: { type: string, pattern: '^\d{2}:\d{2}$' }
             a: { type: string, pattern: '^\d{2}:\d{2}$' }
+    PublicReseau:
+      type: object
+      required: [public, criteres, periode, texte]
+      additionalProperties: false
+      properties:
+        public: { type: string, enum: [apporteurs, tout_le_monde] }
+        criteres:
+          type: object
+          description: Critères du registre `GET /crm/reseau-segments/criteres` (vide = tous les apporteurs au contrat).
+          additionalProperties: true
+        periode:
+          oneOf:
+            - type: object
+              required: [du, au]
+              properties:
+                du: { type: string }
+                au: { type: string }
+            - { type: 'null' }
+        texte: { type: string, maxLength: 20000 }
     Brouillon:
       type: object
       required: [id, nom, etape_courante, etapes_faites, contenu, mis_a_jour_le]
@@ -775,7 +832,11 @@ components:
           minimum: 1
           description: Version à renvoyer dans `If-Match` pour enregistrer une étape (aussi dans l'en-tête `ETag`).
         statut: { $ref: './commun.yaml#/components/schemas/StatutCampagne' }
-        etape_courante: { type: integer, minimum: 1, maximum: 5 }
+        etape_courante:
+          type: integer
+          minimum: 1
+          maximum: 5
+          description: Étape à rouvrir, la dernière enregistrée. Les étapes déjà faites restent ouvertes dans la frise.
         etapes_faites:
           type: array
           items: { type: integer, minimum: 1, maximum: 5 }
@@ -793,7 +854,7 @@ components:
       properties:
         code:
           type: string
-          enum: [cible_non_vide, opposition_retiree, lien_desinscription, identite_expediteur, boites_pretes, domaines_sains, plafond_respecte, filtre_origine, filtre_origine_estimation]
+          enum: [cible_non_vide, opposition_retiree, lien_desinscription, identite_expediteur, boites_pretes, domaines_sains, plafond_respecte, depart_a_choisir, depart_passe, exclusions_saisies, filtre_origine, filtre_origine_estimation]
         libelle: { type: string }
         etat: { type: string, enum: [ok, attention, bloquant] }
         detail: { oneOf: [{ type: string }, { type: 'null' }] }

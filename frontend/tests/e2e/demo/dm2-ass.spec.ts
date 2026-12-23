@@ -35,6 +35,8 @@ test.describe('création de campagne (DM2-ASS)', () => {
 
     // 1. Cible : pré-remplie par l'étiquette.
     await expect(page.getByRole('radio', { name: /salon-artisans-2026/ })).toBeChecked();
+    // Le compte des joignables arrive au premier vrai changement (ouvrir le lien n'enregistre rien).
+    await page.getByRole('textbox', { name: 'Nom de la campagne' }).fill('Salon des artisans');
     await expect(page.getByText(/46 adresses retirées d’office/)).toBeVisible();
     await page.getByRole('button', { name: /Continuer : message/ }).click();
 

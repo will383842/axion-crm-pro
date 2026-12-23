@@ -454,6 +454,7 @@ export interface components {
             /** @description Campagne créée par la validation (présent une fois validé). */
             campagne_id?: components["schemas"]["Identifiant"] | null;
             contenu: components["schemas"]["ContenuEtape"];
+            /** @description Étape à rouvrir, la dernière enregistrée. Les étapes déjà faites restent ouvertes dans la frise. */
             etape_courante: number;
             etapes_faites: number[];
             id: components["schemas"]["Identifiant"];
@@ -499,7 +500,7 @@ export interface components {
         };
         Cible: {
             exclusions?: ("deja_contactes_90j" | "clients" | "desinscrits" | "opposition" | "rebonds_durs" | "sans_adresse" | "autres_campagnes_en_cours")[];
-            /** @description Adresses, organisations ou domaines à exclure en plus (saisie libre). */
+            /** @description Organisations ou domaines à exclure en plus (100 au plus), appliqués par la même règle à l'estimation (`exclusions.saisies`), aux contrôles et à la préparation. Organisation : mots entiers qui se suivent dans la dénomination ou l'enseigne. Domaine : adresse du destinataire, site ou adresse générale de la fiche, sous-domaines compris (`*.exemple.fr`, `.exemple.fr` et `exemple.fr.` valent `exemple.fr`). Élément illisible (adresse e-mail, étoile ailleurs qu'en tête, domaine mal écrit ou mêlé à d'autres mots) : 422 `exclusions_illisibles`, jamais ignoré. */
             exclusions_libres?: string[];
             libelle?: string;
             /** @description Filtre d'origine (réseau, mot, guide ; restreint la cible, ne l'élargit jamais). Écrit à l'étape 1 ; rendu depuis les colonnes de la campagne. `null` le retire. Au moins une clé ; une même entrée d'origine doit satisfaire toutes les clés posées. */
@@ -509,8 +510,6 @@ export interface components {
                 reseaux?: string[];
             } | null;
             reference: string;
-            /** @description Revérifier les adresses vues il y a plus de 30 jours avant l'envoi. */
-            reverifier_anciennes?: boolean;
             type: components["schemas"]["TypeCible"];
         };
         CibleCampagne: {
@@ -528,13 +527,16 @@ export interface components {
             total: number;
             type: components["schemas"]["TypeCible"];
         };
-        /** @description Contenu d'une étape ; seules les clés de l'étape sont lues. */
+        /** @description Contenu d'une étape. Étape 1 : `nom`, `cible`, `reseau`, `exclure_deja_recus` ; étape 2 : `sequence`, `repli` ; étape 3 : `depart_immediat`, `debut_le`, `jours`, `heures`, `boites`, `plafond_jour` ; étapes 4 et 5 : rien. Une clé d'une autre étape est refusée (422), jamais ignorée. Campagne `a_valider` : 409 `campagne_figee`, sauf pour son auteur quand la date de départ est passée ; l'étape enregistrée la rend alors au brouillon et les codes déjà envoyés ne servent plus. */
         ContenuEtape: {
             boites?: components["schemas"]["Identifiant"][];
             cible?: components["schemas"]["Cible"];
-            debut_le?: components["schemas"]["Horodatage"];
+            /** @description Départ programmé, à venir (422 `depart_passe` sinon ; sans fuseau écrit, heure de Paris). `null` efface la date enregistrée ; un départ immédiat l'efface aussi. */
+            debut_le?: components["schemas"]["Horodatage"] | null;
             /** @description Départ dès la validation (sinon programmé à `debut_le`). */
             depart_immediat?: boolean;
+            /** @description Étape 1. Vrai par défaut. Écarter les personnes qui ont déjà reçu le premier message. Rendu seulement quand il vaut `false`. */
+            exclure_deja_recus?: boolean;
             heures?: {
                 a: string;
                 de: string;
@@ -546,11 +548,13 @@ export interface components {
             repli?: {
                 [key: string]: string;
             };
+            /** @description V2-36e (étape 1). Public au flux « reseau » : le brouillon n'a alors aucune cible de prospection et ne se valide pas par l'assistant. Une `cible` envoyée le retire. `null` sans `cible` : plus aucune cible ni filtre d'origine, la validation est refusée jusqu'à un nouveau choix. */
+            reseau?: components["schemas"]["PublicReseau"] | null;
             sequence?: components["schemas"]["EtapeSequence"][];
         };
         Controle: {
             /** @enum {string} */
-            code: "cible_non_vide" | "opposition_retiree" | "lien_desinscription" | "identite_expediteur" | "boites_pretes" | "domaines_sains" | "plafond_respecte" | "filtre_origine" | "filtre_origine_estimation";
+            code: "cible_non_vide" | "opposition_retiree" | "lien_desinscription" | "identite_expediteur" | "boites_pretes" | "domaines_sains" | "plafond_respecte" | "depart_a_choisir" | "depart_passe" | "exclusions_saisies" | "filtre_origine" | "filtre_origine_estimation";
             detail: string | null;
             /** @enum {string} */
             etat: "ok" | "attention" | "bloquant";
@@ -613,6 +617,19 @@ export interface components {
             /** @description Version validée, la seule utilisable dans une campagne. */
             version_validee: number | null;
         };
+        PublicReseau: {
+            /** @description Critères du registre `GET /crm/reseau-segments/criteres` (vide = tous les apporteurs au contrat). */
+            criteres: {
+                [key: string]: unknown;
+            };
+            periode: {
+                au: string;
+                du: string;
+            } | null;
+            /** @enum {string} */
+            public: "apporteurs" | "tout_le_monde";
+            texte: string;
+        };
         SaisieMessage: {
             /** @description Ajouter le bloc d'information (art. 14) et le lien de désinscription. */
             bloc_information?: boolean;
@@ -636,7 +653,7 @@ export interface components {
             ok: true;
         };
         /** @enum {string} */
-        TypeCible: "liste" | "audience" | "etiquette" | "carnet";
+        TypeCible: "liste" | "audience" | "etiquette" | "carnet" | "tous";
         VersionMessage: {
             corps: string;
             modifie_le: components["schemas"]["Horodatage"];
@@ -797,6 +814,12 @@ export interface operations {
                         };
                         /** @description Faux tant que les exclusions ne sont pas évaluées (alors `exclus` vaut 0, par défaut et non par mesure). */
                         exclusions_evaluees?: boolean;
+                        /** @description Effet de chaque élément de « Exclure aussi », dans l'ordre saisi (absent si rien n'est saisi). Une personne écartée par deux éléments compte dans les deux. `ecartees` à 0 : l'élément n'écarte personne parmi les membres examinés, à signaler. `restent_contactees` : entreprises où il écarte une adresse, mais qui restent contactées par une autre, même si celle-ci est aussi portée par une autre fiche de la cible (le message part alors une seule fois). */
+                        exclusions_par_element?: {
+                            ecartees: number;
+                            element: string;
+                            restent_contactees: number;
+                        }[];
                         restant: number;
                         total: number;
                     };
@@ -823,6 +846,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         bloquants: number;
+                        /** @description Les 7 contrôles, puis `depart_a_choisir` et le filtre d'origine quand ils s'appliquent. */
                         controles: components["schemas"]["Controle"][];
                     };
                 };
@@ -887,7 +911,10 @@ export interface operations {
     demanderCodeValidation: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Version du brouillon affichée. Si elle est envoyée et périmée, 409 `conflit_version` et aucun code. */
+                "If-Match"?: string;
+            };
             path: {
                 id: components["parameters"]["Identifiant"];
             };

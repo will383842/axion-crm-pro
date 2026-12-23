@@ -109,7 +109,7 @@ export function LlmRouterPage() {
             {/* D30-002 — conteneur a defilement horizontal. Sans lui, les 952 px
                 de largeur minimale de ce tableau etaient coupes net par le
                 `overflow-hidden` de la Card, sans aucun moyen de les atteindre. */}
-            <TableScroll tableau template={USE_CASES_GRID}>
+            <TableScroll aria-label="Usages de l’IA" tableau template={USE_CASES_GRID}>
             <div
               role="row"
               className={cn(

@@ -110,6 +110,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/envoi/campagnes/{id}/forcer-liens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Forcer les motifs forçables du contrôle des liens pour un ensemble d'hôtes (tracé, ajout seul)
+         * @description Réservé à l'opérateur plateforme (liste d'identifiants posée dans l'environnement), jamais par jeton d'API. En-tête
+         *     `X-Code-Confirmation` exigé. 403 `operateur_requis`, `jeton_refuse`, `confirmation_requise` ou `confirmation_refusee`.
+         *     Le forçage est lié au contenu de la campagne et à l'ensemble exact des hôtes ; les motifs non forçables restent bloquants.
+         *     409, avant toute demande de code, si un hôte est retenu pour lui-même : `hote_suspendu` (liste noire), `lien_injoignable`
+         *     (ne répond pas) ou `controle_en_attente` (pas encore de contrôle favorable récent). Rien n'est alors écrit.
+         */
+        post: operations["forcerLiensCampagne"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/envoi/campagnes/{id}/lancer": {
         parameters: {
             query?: never;
@@ -124,8 +148,32 @@ export interface paths {
          * @description Réservé au propriétaire. Refus 409 (champ `error`) : `transition_refusee`, `sans_sequence`, `materialisation_en_cours`,
          *     `materialisation_bloquee`, `aucun_destinataire`, `frein_arret_general`, `frein_pause_automatique`, `reprise_refusee_base`,
          *     `concurrence`, `version_perimee`, `cle_reutilisee`. Aucun refus n'écrit quoi que ce soit.
+         *     ENV-L4B : en-tête `X-Code-Confirmation` exigé (code de double authentification, à usage unique) ; 403 `double_auth_requise`,
+         *     `confirmation_requise` ou `confirmation_refusee`, 429 `trop_d_essais`.
          */
         post: operations["lancerCampagne"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/envoi/campagnes/{id}/liens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Messages retenus par le contrôle des liens et autorisations passées (lecture seule)
+         * @description Effectifs par message de la séquence et par ensemble d'hôtes, sans nommer personne. `hotes` est l'ensemble exact à renvoyer à
+         *     `forcer-liens`. `peut_autoriser` : la personne connectée est propriétaire ET opérateur de la plateforme. En mode `avertir`,
+         *     le contrôle des liens signale sans retenir, sauf un hôte suspendu (liste noire) ou un lien de désinscription injoignable. Une autorisation est sans effet tant que l'hôte n'est pas autorisé sur le serveur d'envoi (limites.json).
+         */
+        get: operations["lireLiensCampagne"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -158,7 +206,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Reprendre une campagne en pause */
+        /**
+         * Reprendre une campagne en pause
+         * @description Même confirmation forte que `lancer` (en-tête `X-Code-Confirmation`, mêmes refus 403 et 429).
+         */
         post: operations["reprendreCampagne"];
         delete?: never;
         options?: never;
@@ -204,6 +255,15 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AutorisationLiens: {
+            /** @description Faux si la campagne a été réécrite depuis, ou si son auteur n'est plus opérateur. */
+            en_vigueur: boolean;
+            hotes: string[];
+            id: number;
+            le: components["schemas"]["Horodatage"];
+            motif: string;
+            par: string;
+        };
         /**
          * @description Campagne telle que le suivi la montre (R09). Par rapport à `CampagneResume` : `ab_objet` est retiré (pas de test A/B)
          *     et `etapes` va de 1 à 3. Au palier 0, `envoi_ferme` est vrai : « en_cours » n'existe pas, l'écran dit
@@ -297,6 +357,43 @@ export interface components {
          * @example cmp-01
          */
         Identifiant: string;
+        LiensCampagne: {
+            /** @description La plus récente d'abord, 100 au plus. */
+            autorisations: components["schemas"]["AutorisationLiens"][];
+            maintenant: components["schemas"]["Horodatage"];
+            /**
+             * @description Mode RÉEL : toujours `bloquer` quand l'envoi réel est actif.
+             * @enum {string}
+             */
+            mode: "avertir" | "bloquer";
+            peut_autoriser: boolean;
+            retenus: components["schemas"]["LiensRetenus"][];
+            /** @description Un lien vers ce domaine reste refusé, même autorisé. */
+            site_principal: string;
+            /** @description Surveillance des listes noires allumée. Éteinte, un hôte suspendu ne peut pas être repris. */
+            surveillance_active: boolean;
+            total_retenus: number;
+        };
+        LiensRetenus: {
+            autorisable: boolean;
+            /** @description Une autorisation en vigueur couvre exactement ces hôtes. */
+            autorise: boolean;
+            etape: number;
+            hotes: string[];
+            messages: number;
+            motifs: {
+                /**
+                 * @description Codes de `App\Envoi\Liens\MotifLien`, plus `autre`. Les trois derniers avant `autre` tiennent à l'état de l'hôte : rien
+                 *     à corriger ni à autoriser.
+                 * @enum {string}
+                 */
+                code: "premier_message" | "hors_domaine" | "site_principal" | "raccourcisseur" | "traqueur" | "liste_noire" | "illisible" | "variable" | "hote_suspendu" | "lien_injoignable" | "controle_en_attente" | "autre";
+                hote: string | null;
+            }[];
+            prochain_essai_le: components["schemas"]["Horodatage"];
+            raison_refus: ("motif_interdit" | "site_principal" | "hotes_incertains" | "hote_suspendu" | "lien_injoignable" | "controle_en_attente") | null;
+            retenu_depuis: components["schemas"]["Horodatage"];
+        };
         Pagination: {
             page: number;
             pages: number;
@@ -306,7 +403,7 @@ export interface components {
         /** @enum {string} */
         StatutCampagne: "brouillon" | "a_valider" | "programmee" | "en_cours" | "en_pause" | "terminee" | "arretee";
         /** @enum {string} */
-        TypeCible: "liste" | "audience" | "etiquette" | "carnet";
+        TypeCible: "liste" | "audience" | "etiquette" | "carnet" | "tous";
         /** @enum {string} */
         TypeEvenementEnvoi: "remis" | "rebond_dur" | "rebond_mou" | "plainte" | "desinscription" | "reponse";
     };
@@ -478,6 +575,8 @@ export interface operations {
                         }[];
                         /** @description Préparation (matérialisation) de la campagne ; nul si elle n'a pas démarré. */
                         preparation: {
+                            /** @description « Ont déjà reçu ce message » : personnes écartées de la préparation car le registre des envois dit qu'elles ont déjà reçu le premier message (absent : aucune). */
+                            deja_recu?: number;
                             etat: string;
                             /** @description Personnes déjà préparées. */
                             inscrits: number;
@@ -613,7 +712,10 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @default false */
+                    /**
+                     * @description Coché par défaut : les destinataires déjà au registre pour le même message sont classés « deja_recu » (comptés, jamais supprimés). Le choix est gardé même sans les messages. Décoché, un message identique reste arrêté au départ.
+                     * @default true
+                     */
                     exclure_deja_recus?: boolean;
                     /** @default true */
                     garder_cible?: boolean;
@@ -627,6 +729,43 @@ export interface operations {
             201: components["responses"]["Campagne"];
             404: components["responses"]["Erreur"];
             422: components["responses"]["Erreur"];
+        };
+    };
+    forcerLiensCampagne: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Identifiant"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    hotes: string[];
+                    motif: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Forçage tracé */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        avertissement: string;
+                        hotes: string[];
+                    };
+                };
+            };
+            403: components["responses"]["Erreur"];
+            404: components["responses"]["Erreur"];
+            409: components["responses"]["Erreur"];
+            422: components["responses"]["Erreur"];
+            429: components["responses"]["Erreur"];
         };
     };
     lancerCampagne: {
@@ -648,9 +787,35 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Campagne"];
+            403: components["responses"]["Erreur"];
             404: components["responses"]["Erreur"];
             409: components["responses"]["Erreur"];
             422: components["responses"]["Erreur"];
+            429: components["responses"]["Erreur"];
+        };
+    };
+    lireLiensCampagne: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Identifiant"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description État des liens de la campagne */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiensCampagne"];
+                };
+            };
+            403: components["responses"]["Erreur"];
+            404: components["responses"]["Erreur"];
         };
     };
     mettreCampagneEnPause: {
@@ -695,8 +860,10 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Campagne"];
+            403: components["responses"]["Erreur"];
             404: components["responses"]["Erreur"];
             409: components["responses"]["Erreur"];
+            429: components["responses"]["Erreur"];
         };
     };
     terminerCampagne: {

@@ -19,6 +19,10 @@ interface SearchResults {
   companies: { id: number; siren: string; denomination?: string|null }[];
   contacts: { id: number; first_name?: string|null; last_name: string; email?: string|null; phone?: string|null; person_key?: string|null; company_id: number }[];
   tags: { id: number; slug: string; name: string }[];
+  /** V2-59 — prospects apporteurs d'affaires (le téléphone n'existe que pour contacts.view_pii). */
+  prospects_apporteurs?: { id: string; nom: string; url?: string | null; telephone?: string | null }[];
+  /** V2-59 — apporteurs sous contrat : référence et statut seulement (vide si le drapeau est fermé). */
+  apporteurs?: { id: string; reference_externe: string; statut?: string | null }[];
   /** Pourquoi aucune entreprise n'a été cherchée par son nom (« SARL » seul, mot trop court). */
   indice_entreprises?: 'mots_vides' | 'trop_court' | 'siren_inconnu' | null;
 }
@@ -73,7 +77,7 @@ export function GlobalSearch({ ecouteRaccourci = true }: { ecouteRaccourci?: boo
   const { data } = useQuery({
     queryKey: ['global-search', rechercheDifferee],
     queryFn: async () => {
-      if (rechercheDifferee.length < 2) return { companies: [], contacts: [], tags: [] };
+      if (rechercheDifferee.length < 2) return { companies: [], contacts: [], tags: [], prospects_apporteurs: [], apporteurs: [] };
       return (await api.get<SearchResults>(`/search?q=${encodeURIComponent(rechercheDifferee)}`)).data;
     },
     enabled: open && rechercheDifferee.length >= 2,
@@ -147,13 +151,13 @@ export function GlobalSearch({ ecouteRaccourci = true }: { ecouteRaccourci?: boo
       <div className="w-full max-w-xl rounded-xl bg-white shadow-2xl dark:bg-slate-800" onClick={(e) => e.stopPropagation()}>
         <Command className="rounded-xl" shouldFilter={false}>
           <div className="flex items-center border-b border-slate-200 px-4 dark:border-slate-700">
-            <IconeRecherche className="mr-2 h-4 w-4 text-slate-400" aria-hidden />
+            <IconeRecherche className="mr-2 h-4 w-4 text-slate-500" aria-hidden />
             <Command.Input
               autoFocus
               value={search}
               onValueChange={setSearch}
               placeholder="Chercher une page, une entreprise ou un contact"
-              className="flex-1 bg-transparent py-3 text-sm outline-none placeholder:text-slate-400"
+              className="flex-1 bg-transparent py-3 text-sm outline-none placeholder:text-slate-500"
             />
             <kbd className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-500 dark:bg-slate-700">Échap</kbd>
           </div>
@@ -184,7 +188,7 @@ export function GlobalSearch({ ecouteRaccourci = true }: { ecouteRaccourci?: boo
               </Command.Group>
             )}
 
-            {search.length >= 2 && pages.length === 0 && commandes.length === 0 && (!data?.companies?.length && !data?.contacts?.length && !data?.tags?.length) && (
+            {search.length >= 2 && pages.length === 0 && commandes.length === 0 && (!data?.companies?.length && !data?.contacts?.length && !data?.tags?.length && !data?.prospects_apporteurs?.length && !data?.apporteurs?.length) && (
               <Command.Empty className="py-8 text-center text-sm text-slate-500">
                 Aucun résultat pour « {search} ».
                 {conseilEntreprises(data?.indice_entreprises) !== null && (
@@ -193,7 +197,7 @@ export function GlobalSearch({ ecouteRaccourci = true }: { ecouteRaccourci?: boo
               </Command.Empty>
             )}
 
-            {search.length >= 2 && !data?.companies?.length && Boolean(data?.contacts?.length || data?.tags?.length) && conseilEntreprises(data?.indice_entreprises) !== null && (
+            {search.length >= 2 && !data?.companies?.length && Boolean(data?.contacts?.length || data?.tags?.length || data?.prospects_apporteurs?.length || data?.apporteurs?.length) && conseilEntreprises(data?.indice_entreprises) !== null && (
               <div role="note" className="px-3 py-1 text-xs text-slate-600">
                 {conseilEntreprises(data?.indice_entreprises)}
               </div>
@@ -236,7 +240,7 @@ export function GlobalSearch({ ecouteRaccourci = true }: { ecouteRaccourci?: boo
                     className="flex cursor-pointer items-center justify-between rounded-md px-3 py-2 text-sm aria-selected:bg-slate-100 dark:aria-selected:bg-slate-700"
                   >
                     <span>{c.denomination ?? c.siren}</span>
-                    <span className="font-mono text-xs text-slate-400">{c.siren}</span>
+                    <span className="font-mono text-xs text-slate-500">{c.siren}</span>
                   </Command.Item>
                 ))}
               </Command.Group>
@@ -259,8 +263,41 @@ export function GlobalSearch({ ecouteRaccourci = true }: { ecouteRaccourci?: boo
                     <span>{[c.first_name, c.last_name].filter(Boolean).join(' ')}</span>
                     {/* Sans le droit contacts.view_pii : ni e-mail ni téléphone, quoi que le serveur envoie. */}
                     {voirCoordonnees && (
-                      <span className="text-xs text-slate-400">{[c.email, c.phone].filter(Boolean).join(' · ') || '—'}</span>
+                      <span className="text-xs text-slate-500">{[c.email, c.phone].filter(Boolean).join(' · ') || '—'}</span>
                     )}
+                  </Command.Item>
+                ))}
+              </Command.Group>
+            )}
+
+            {data?.prospects_apporteurs && data.prospects_apporteurs.length > 0 && (
+              <Command.Group heading="Prospects apporteurs d’affaires" className="mt-2 text-xs uppercase text-slate-500">
+                {data.prospects_apporteurs.map((p) => (
+                  <Command.Item
+                    key={p.id}
+                    value={`pa-${p.id}`}
+                    onSelect={() => { void navigate({ to: '/prospects-apporteurs' }); close(); }}
+                    className="flex cursor-pointer items-center justify-between rounded-md px-3 py-2 text-sm aria-selected:bg-slate-100 dark:aria-selected:bg-slate-700"
+                  >
+                    <span>{p.nom}</span>
+                    {/* Sans le droit contacts.view_pii : aucun téléphone, quoi que le serveur envoie. */}
+                    {voirCoordonnees && p.telephone && <span className="text-xs text-slate-500">{p.telephone}</span>}
+                  </Command.Item>
+                ))}
+              </Command.Group>
+            )}
+
+            {data?.apporteurs && data.apporteurs.length > 0 && (
+              <Command.Group heading="Apporteurs sous contrat" className="mt-2 text-xs uppercase text-slate-500">
+                {data.apporteurs.map((a) => (
+                  <Command.Item
+                    key={a.id}
+                    value={`ap-${a.id}`}
+                    onSelect={() => { void navigate({ to: '/apporteurs/$apporteurId', params: { apporteurId: a.id } }); close(); }}
+                    className="flex cursor-pointer items-center justify-between rounded-md px-3 py-2 text-sm aria-selected:bg-slate-100 dark:aria-selected:bg-slate-700"
+                  >
+                    <span className="font-mono">{a.reference_externe}</span>
+                    {a.statut && <span className="text-xs text-slate-500">{a.statut}</span>}
                   </Command.Item>
                 ))}
               </Command.Group>
@@ -282,7 +319,7 @@ export function GlobalSearch({ ecouteRaccourci = true }: { ecouteRaccourci?: boo
             )}
           </Command.List>
 
-          <div className="flex items-center justify-between border-t border-slate-200 px-3 py-2 text-xs text-slate-400 dark:border-slate-700">
+          <div className="flex items-center justify-between border-t border-slate-200 px-3 py-2 text-xs text-slate-500 dark:border-slate-700">
             <span className="hidden md:inline">{raccourci} pour ouvrir / fermer</span>
             <span>↑↓ naviguer · ↵ ouvrir</span>
           </div>

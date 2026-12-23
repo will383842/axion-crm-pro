@@ -39,6 +39,40 @@ test('DECOUPAGE — les parts couvrent TOUS les fichiers de test, sans recouvrem
     }
 });
 
+test('DECOUPAGE — par durees : les 2 parts de la CI couvrent TOUT et sont equilibrees', function () {
+    $fichiers = decoupageListerFichiers(racineBackendDecoupage());
+    $durees = decoupageLireDurees(racineBackendDecoupage());
+    expect(count($durees))->toBeGreaterThan(20); // temoin : un releve vide ferait retomber sur la taille sans le dire
+
+    $poids = decoupagePoids($fichiers, $durees);
+    expect(array_keys($poids))->toBe(array_keys($fichiers));
+    $parts = decoupageRepartir($poids, 2);
+    expect(decoupageVerifier($parts, array_keys($fichiers)))->toBe([]);
+
+    $charges = array_map(fn (array $p): int => (int) array_sum(array_intersect_key($poids, array_flip($p))), $parts);
+    expect(max($charges) / min($charges))->toBeLessThan(1.05);
+});
+
+test('DECOUPAGE — TEMOIN : un fichier absent du releve est joue, un releve perime ou illisible n en perd aucun', function (array $durees) {
+    $tailles = ['a/ATest.php' => 9000, 'b/BTest.php' => 50, 'c/NouveauTest.php' => 0];
+    $poids = decoupagePoids($tailles, $durees);
+
+    expect(array_keys($poids))->toBe(array_keys($tailles))->and(min($poids))->toBeGreaterThan(0)
+        ->and(decoupageVerifier(decoupageRepartir($poids, 2), array_keys($tailles)))->toBe([]);
+})->with([
+    'releve vide' => [[]],
+    'fichier supprime encore releve' => [['z/SupprimeTest.php' => 300, 'a/ATest.php' => 12.5]],
+]);
+
+test('DECOUPAGE — la duree relevee l emporte sur la taille', function () {
+    // Trois petits fichiers lents et un gros rapide : a la taille, les trois lents iraient ensemble.
+    $tailles = ['gros' => 90000, 'lent1' => 10, 'lent2' => 10, 'lent3' => 10];
+    $durees = ['gros' => 1, 'lent1' => 100, 'lent2' => 100, 'lent3' => 100];
+
+    expect(decoupageRepartir($tailles, 2, [])[2])->toBe(['lent1', 'lent2', 'lent3'])
+        ->and(decoupageRepartir(decoupagePoids($tailles, $durees), 2, []))->toBe([1 => ['lent1', 'lent3'], 2 => ['gros', 'lent2']]);
+});
+
 test('DECOUPAGE — les fichiers couples restent dans la meme part', function () {
     $fichiers = decoupageListerFichiers(racineBackendDecoupage());
     $parts = decoupageRepartir($fichiers, 4);
@@ -162,12 +196,12 @@ test('DECOUPAGE — un seul job porte le nom exige par la protection de branche,
     expect($occurrences)->toBe(1);
 });
 
-test('DECOUPAGE — repli Pint : un merge-base egal a HEAD retombe sur HEAD^ ; parts backend bornees a 20 minutes', function () {
+test('DECOUPAGE — repli Pint : un merge-base egal a HEAD retombe sur HEAD^ ; parts backend bornees a 30 minutes', function () {
     $brut = (string) file_get_contents(dirname(__DIR__, 3) . '/.github/workflows/ci.yml');
     expect($brut)->toContain('git merge-base origin/main HEAD');
     expect($brut)->toContain('git rev-parse HEAD^');
     $ci = (array) Yaml::parseFile(dirname(__DIR__, 3) . '/.github/workflows/ci.yml');
-    expect($ci['jobs']['backend']['timeout-minutes'])->toBe(20);
+    expect($ci['jobs']['backend']['timeout-minutes'])->toBe(30); // part la plus longue mesuree : 22 min 30 (23/12/2026)
 });
 
 test('DECOUPAGE — les fichiers incompatibles ne sont JAMAIS dans la meme part', function () {
@@ -176,7 +210,7 @@ test('DECOUPAGE — les fichiers incompatibles ne sont JAMAIS dans la meme part'
     expect(decoupageFichiersIncompatibles())->not->toBeEmpty();
 
     foreach ([2, 3, 4, 5] as $total) {
-        $parts = decoupageRepartir($fichiers, $total);
+        $parts = decoupageRepartir(decoupagePoids($fichiers, decoupageLireDurees(racineBackendDecoupage())), $total);
         foreach (decoupageFichiersIncompatibles() as $couple) {
             foreach ($couple as $chemin) {
                 expect($fichiers)->toHaveKey($chemin);

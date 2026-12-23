@@ -5,6 +5,7 @@ namespace App\Envoi\Sequence;
 use App\Crm\Campagnes\EligibiliteAdresse;
 use App\Crm\Emails\QualificationEmail;
 use App\Envoi\Campagnes\RepliGenerique;
+use App\Envoi\Chiffrement\CoffreClesPersonnes;
 use App\Envoi\Contrat\ConsultationAcceptation;
 use App\Envoi\Contrat\MessageAEnvoyer;
 use App\Envoi\Contrat\NatureReport;
@@ -14,18 +15,30 @@ use App\Envoi\Exceptions\InjectionIncertaine;
 use App\Envoi\Exceptions\RefusDefinitifServeur;
 use App\Envoi\Gardes\DemandeEnvoi;
 use App\Envoi\Gardes\EnvoiAutorise;
+use App\Envoi\Liens\AlerteLiens;
+use App\Envoi\Liens\DepotHotesLiens;
+use App\Envoi\Liens\GardeLiens;
+use App\Envoi\Liens\MotifLien;
+use App\Envoi\Liens\RefusContenu;
+use App\Envoi\Message\ComposeurMessage;
 use App\Envoi\Message\LecteurVariables;
 use App\Envoi\Message\LecteurVariablesDb;
 use App\Envoi\Message\MessageRefuse;
+use App\Envoi\Message\SignatureDkim;
 use App\Envoi\Message\ValeursVariables;
 use App\Envoi\Message\VariablesMessage;
+use App\Envoi\Registre\EmpreinteRegistre;
+use App\Envoi\Registre\GardeDepart;
 use App\Envoi\Serveur\ServeurEnvoiRefuse;
 use App\Envoi\Smtp\EnvoiSmtpRefuse;
+use App\Models\User;
+use App\Support\AuditLogger;
 use App\Support\ListeSuppression;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -45,6 +58,9 @@ use Throwable;
  * courte qui conclut (l'étape n'avance qu'une fois, la bascule est idempotente). Avec Kumo ou l'adaptateur SMTP, la garde
  * « aucune transaction englobante » est ainsi respectée. Une réservation restée « reserve » après une issue incertaine
  * ne repart JAMAIS toute seule (perdre un message plutôt que l'envoyer deux fois).
+ * REGISTRE ANTI-DOUBLON (PR-8) : `GardeDepart` AVANT toute réservation ; temps A : départ `en_cours` ; temps C : `parti`, contenu
+ * chiffré, registre, dans cet ordre et sous un seul point de sauvegarde. Un départ ne devient `abandonne` que sur un refus CERTAIN
+ * avant envoi, à la toute première tentative : ni un arrêt, ni un report, ni une issue incertaine, ni un 5xx ne l'abandonnent.
  * La version du message est celle FIGÉE à l'inscription. Aucune mesure d'ouverture.
  * Aucun effacement : un message refusé ou reporté reste en base avec son motif.
  */
@@ -85,8 +101,26 @@ final class Sequenceur
     /** Exception du serveur d'envoi après réservation : le message est peut-être parti, il ne repart jamais. */
     public const MOTIF_ISSUE_INCERTAINE = 'issue_incertaine';
 
+    /** Le registre dit que la personne a déjà reçu ce message : arrêt définitif, rien n'est réservé. */
+    public const MOTIF_DEJA_RECU = 'garde:deja_recu';
+
+    /** Un AUTRE départ du même message vers la même personne est `en_cours` : on ne double pas, report plafonné. */
+    public const MOTIF_DEPART_EN_COURS = 'depart_deja_en_cours';
+
     /** Nombre d'échecs techniques d'une même inscription avant l'alerte (puis tous les N échecs). */
     public const ECHECS_AVANT_ALERTE = 5;
+
+    /** ENV-L5B : nouvel essai après un refus de contenu (quelqu'un doit corriger) ou une attente (l'hôte d'un lien doit être contrôlé). */
+    private const REPORT_CONTENU_HEURES = 24;
+
+    private const REPORT_ATTENTE_LIEN_HEURES = 2;
+
+    /** La sonde passe chaque heure et dure dix minutes au plus ; les listes, toutes les 15 minutes. */
+    private const DELAI_PREMIER_PASSAGE_MINUTES = 90;
+
+    private const ACTION_CONTENU_REFUSE = 'envoi.campagne.contenu_refuse';
+
+    private const ACTION_HOTE_INJOIGNABLE = 'envoi.campagne.hote_injoignable';
 
     public function __construct(
         private readonly ServeurEnvoi $serveur,
@@ -102,12 +136,26 @@ final class Sequenceur
     /** @var list<array{0: string, 1: array<string, mixed>}> alertes critiques en attente du COMMIT de la transaction en cours */
     private array $alertes = [];
 
+    /** @var list<string> hôtes sans contrôle récent, pour TOUS les messages retenus du cycle en cours */
+    private array $hotesEnPanne = [];
+
     /**
      * Traite toutes les inscriptions échues de l'espace courant.
      *
      * @return array<string, int> compte par résultat
      */
     public function executer(string $ws, DateTimeImmutable $maintenant, int $limite = 100): array
+    {
+        $this->hotesEnPanne = [];
+        try {
+            return $this->cycle($ws, $maintenant, $limite);
+        } finally {
+            $this->alerterSurveillanceEnPanne($ws); // même si le cycle s'interrompt : les messages déjà retenus attendent deux heures
+        }
+    }
+
+    /** @return array<string, int> */
+    private function cycle(string $ws, DateTimeImmutable $maintenant, int $limite): array
     {
         // Une séquence EN PAUSE (dernier geste de `envoi_sequences_gestes`, D6) est sautée ici : ses inscriptions ne sont pas
         // traitées, donc leur compteur de reports ne bouge pas. Le geste est lu AVANT le traitement, puis RELU avant chaque inscription (une pause posée en plein cycle arrête les suivantes) : le stop gagne toujours.
@@ -125,6 +173,8 @@ final class Sequenceur
             }
             try {
                 $r = $this->traiter($ws, (string) $id, $maintenant);
+            } catch (RefusContenu $e) {
+                $r = $this->reporterContenu($ws, (string) $id, $e, $maintenant);
             } catch (Throwable $e) {
                 // Exception technique de `traiter` (temps A ou C défait, passerelle en échec AVANT sa réservation, refus
                 // définitif repris ailleurs) : aucune issue incertaine ici (celle-ci arrête l'inscription sans exception).
@@ -135,6 +185,17 @@ final class Sequenceur
         }
 
         return $bilan;
+    }
+
+    /** Une fois le cycle fini : l'alerte est limitée à une par heure, elle doit donc citer d'un coup les hôtes de tous les messages. */
+    private function alerterSurveillanceEnPanne(string $ws): void
+    {
+        $hotes = array_values(array_unique($this->hotesEnPanne));
+        $this->hotesEnPanne = [];
+        if ($hotes !== []) {
+            sort($hotes);
+            AlerteLiens::critique('attente:' . $ws, 'envoi.liens_surveillance_en_panne : des messages attendent, leurs liens n\'ont plus de contrôle favorable récent. Vérifier envoi:liens:listes et envoi:liens:sonde ; un hôte suspendu ne peut être repris que listes allumées (ENVOI_LIENS_SURVEILLANCE_ACTIVE).', ['workspace_id' => $ws, 'hotes' => $hotes]);
+        }
     }
 
     /** Dernier geste de la séquence de l'inscription (`envoi_sequences_gestes`, D6) : `pause` => séquence en pause. */
@@ -180,11 +241,20 @@ final class Sequenceur
             if ($e->estOpposition()) {
                 // Le STOP gagne : opposition validée entre la réservation et l'injection. Refus DÉFINITIF et arrêt (garde:opposition),
                 // trace pour l'adresse et l'entreprise ; la place de la passerelle est déjà rendue.
-                return $this->conclure($plan, fn (\stdClass $ins): string => $this->refuser($ins, $plan['rang'], EligibiliteAdresse::OPPOSITION, $maintenant), $maintenant);
+                return $this->conclure($plan, function (\stdClass $ins) use ($plan, $maintenant): string {
+                    if ($plan['premiereTentative']) {
+                        $this->abandonnerDepart($ins, $plan['rang'], EligibiliteAdresse::OPPOSITION); // refus certain AVANT envoi
+                    }
+
+                    return $this->refuser($ins, $plan['rang'], EligibiliteAdresse::OPPOSITION, $maintenant);
+                }, $maintenant);
             }
             if ($e->estAttente()) {
-                // Report d'ATTENTE (envoi réel éteint, arrêt général, mode témoins) : ni compteur, ni alerte, ni limite.
-                return $this->conclure($plan, fn (\stdClass $ins): string => $this->reporter($ins, $plan['rang'], $e->getMessage(), $plan['fenetre'], $maintenant), $maintenant);
+                // Report d'ATTENTE (envoi réel éteint, arrêt général, mode témoins) : ni compteur, ni alerte, ni limite. Le débit du
+                // serveur d'envoi donne son propre délai : le message repart dès qu'il est passé, dans la fenêtre.
+                $quand = $e->reessayerDansSecondes === null ? null : $plan['fenetre']->prochain($maintenant->modify("+{$e->reessayerDansSecondes} seconds"));
+
+                return $this->conclure($plan, fn (\stdClass $ins): string => $this->reporter($ins, $plan['rang'], $e->getMessage(), $plan['fenetre'], $maintenant, $quand), $maintenant);
             }
 
             return $this->conclure($plan, fn (\stdClass $ins): string => $this->reporterAvecPlafond($ins, $plan['rang'], $e->getMessage(), $plan['fenetre'], $maintenant), $maintenant);
@@ -223,6 +293,11 @@ final class Sequenceur
                 return self::DEJA;
             }
             $this->enregistrerEnvoye($ins, $rang, $plan['messageId'], $plan['idRegistre'], $res->idInjection);
+            if ($res->anterieur) {
+                $this->consignerDepart($ins, $rang, $maintenant); // accepté lors d'un appel précédent : le texte parti n'est plus connu
+            } else {
+                $this->consignerDepart($ins, $rang, $maintenant, $plan['message'], $plan['corps'], $plan['variables']);
+            }
             if ($ins->statut === 'active' && (int) $ins->etape_courante === $rang) {
                 $this->avancer($ins, $rang, $plan['version'], $plan['messageId'], $plan['references'], $plan['fenetre'], $maintenant);
             }
@@ -234,7 +309,7 @@ final class Sequenceur
     /**
      * Temps C : transaction courte, ligne d'inscription relue sous verrou, alertes émises après le COMMIT.
      *
-     * @param  array{ins: \stdClass, rang: int, version: array<string, mixed>, messageId: string, references: list<string>, fenetre: FenetreHoraire, message: MessageAEnvoyer, idRegistre: ?string}  $plan
+     * @param  array{ins: \stdClass, rang: int, version: array<string, mixed>, messageId: string, references: list<string>, fenetre: FenetreHoraire, message: MessageAEnvoyer, idRegistre: ?string, corps: string, variables: array<string, string>, premiereTentative: bool}  $plan
      */
     private function conclure(array $plan, \Closure $f, DateTimeImmutable $maintenant): string
     {
@@ -265,7 +340,7 @@ final class Sequenceur
     /**
      * Temps A (dans la transaction ouverte par `traiter`).
      *
-     * @return string|array{ins: \stdClass, rang: int, version: array<string, mixed>, messageId: string, references: list<string>, fenetre: FenetreHoraire, message: MessageAEnvoyer, idRegistre: ?string}
+     * @return string|array{ins: \stdClass, rang: int, version: array<string, mixed>, messageId: string, references: list<string>, fenetre: FenetreHoraire, message: MessageAEnvoyer, idRegistre: ?string, corps: string, variables: array<string, string>, premiereTentative: bool}
      */
     private function reserverEtPreparer(string $ws, string $inscriptionId, DateTimeImmutable $maintenant): string|array
     {
@@ -327,6 +402,23 @@ final class Sequenceur
             }
         }
 
+        // Registre anti-doublon, AVANT toute réservation. La clé en cours est exclue : un départ déjà consigné sous NOTRE clé n'est
+        // pas un doublon, c'est ce message (conclu plus bas sans rappeler la passerelle).
+        $fiche = $this->fiches->lire($ws, (int) $ins->contact_id);
+        $empreinteMessage = self::empreinteMessage((string) $etape['sujet'], (string) $etape['corps']);
+        $auRegistre = $this->partiAuRegistre($ws, self::cleDepart((string) $ins->id, $rang));
+        if (! $auRegistre && $fiche !== null && ListeSuppression::empreinte($fiche->email) === trim((string) $ins->empreinte_adresse)) {
+            try {
+                app(GardeDepart::class)->verifier($ws, $fiche->email, $empreinteMessage);
+            } catch (EnvoiRefuse $e) {
+                if (! $e->estDejaRecu()) {
+                    throw $e;
+                }
+
+                return $this->arreter($ins, self::MOTIF_DEJA_RECU, $maintenant);
+            }
+        }
+
         $reservation = $this->reserver($ins, $rang, $inReplyTo, $maintenant);
         if ($reservation === null) {
             // Ligne « reserve » récente (une autre exécution est en cours) : on REPOUSSE l'échéance au lieu d'occuper une des
@@ -336,8 +428,8 @@ final class Sequenceur
             return self::DEJA;
         }
         [$messageId, $reprise] = $reservation;
+        $reprise = $reprise || $auRegistre;
 
-        $fiche = $this->fiches->lire($ws, (int) $ins->contact_id);
         if ($fiche === null || ListeSuppression::empreinte($fiche->email) !== trim((string) $ins->empreinte_adresse)) {
             return $this->refuserSaufDejaParti($ins, $rang, 'fiche_introuvable_ou_adresse_changee', $reprise, $maintenant);
         }
@@ -373,13 +465,22 @@ final class Sequenceur
             return $this->refuserSaufDejaParti($ins, $rang, $motif, $reprise, $maintenant);
         }
 
+        if ($auRegistre && $this->dejaParti($ins, $rang, $maintenant)) {
+            return $this->avancerSiActive($ins, $rang, $version, $messageId, $references, $fenetre, $maintenant);
+        }
+
         // C1 : identifiant STABLE choisi par le CRM avant le réseau (même clé => même UUID), dans la transaction du temps A.
-        $cle = 'seq-' . $ins->id . '-' . $rang;
+        $cle = self::cleDepart((string) $ins->id, $rang);
+        $neuf = self::reserverDepart($ins, $rang, EmpreinteRegistre::calculer($ws, $fiche->email), $empreinteMessage, $maintenant);
+        if ($neuf === null) {
+            return $this->reporterAvecPlafond($ins, $rang, self::MOTIF_DEPART_EN_COURS, $fenetre, $maintenant);
+        }
         $inj = $this->registre->reserver($ws, $cle, $this->expedition->domaine);
         $this->alertes = [...$this->alertes, ...$this->registre->alertes];
         $this->registre->alertes = [];
 
         $sujet = ($rang > 1 && stripos((string) $etape['sujet'], 're:') !== 0) ? 'Re: ' . $etape['sujet'] : (string) $etape['sujet'];
+        $variables = $this->variablesDe($ws, $fiche->contactId, $sujet, (string) $etape['corps']);
         $brut = $this->composeur->composer(new DemandeComposition(
             $ws,
             $fiche->email,
@@ -389,13 +490,16 @@ final class Sequenceur
             $messageId,
             $inReplyTo,
             $references,
-            $this->variablesDe($ws, $fiche->contactId, $sujet, (string) $etape['corps']),
+            $variables,
         ));
+        // ENV-L5B : sur le message FINAL, à chaque départ. Refus = transaction défaite, inscription reportée, jamais écartée.
+        (new GardeLiens)->exiger($ws, $ins, $rang, $brut, $this->expedition->domaine, $variables);
 
         return [
             'ins' => $ins, 'rang' => $rang, 'version' => $version, 'messageId' => $messageId, 'references' => $references, 'fenetre' => $fenetre,
             'message' => new MessageAEnvoyer($ws, $fiche->email, $expediteur, $sujet, $brut, $cle, $inj['id'] ?? null, $inj['cheminRetour'] ?? null),
-            'idRegistre' => $inj['id'] ?? null,
+            'idRegistre' => $inj['id'] ?? null, 'corps' => (string) $etape['corps'], 'variables' => $variables,
+            'premiereTentative' => $neuf && ! $reprise,
         ];
     }
 
@@ -467,6 +571,101 @@ final class Sequenceur
     }
 
     /**
+     * ENV-L5B : le contenu, ou l'état d'un lien, retient le message. Ni compteur d'échecs ni compteur de reports, inscription toujours
+     * active. UNE alerte par campagne et nature de refus (jamais par destinataire). Un hôte suspendu ou muet a déjà son alerte
+     * (`DepotHotesLiens`), complétée UNE fois par campagne qui attend un hôte muet. Une surveillance qui ne contrôle plus alerte en fin
+     * de cycle, car la tâche en panne ne le peut pas.
+     */
+    private function reporterContenu(string $ws, string $inscriptionId, RefusContenu $e, DateTimeImmutable $maintenant): string
+    {
+        try {
+            array_push($this->hotesEnPanne, ...$e->hotesEnPanne); // dite en fin de cycle
+            // Un premier constat peut suivre l'allumage de la surveillance ; s'il dure plus d'un passage de chaque tâche, c'est une panne.
+            foreach ($e->hotesSansPassage as $repere => $hote) {
+                if (AlerteLiens::dure($ws . '|' . $repere, self::DELAI_PREMIER_PASSAGE_MINUTES)) {
+                    $this->hotesEnPanne[] = $hote;
+                }
+            }
+            $heures = $e->attente ? self::REPORT_ATTENTE_LIEN_HEURES : self::REPORT_CONTENU_HEURES;
+            DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('id', $inscriptionId)->where('statut', 'active')->update([
+                'derniere_erreur' => mb_substr(MotifLien::PREFIXE . implode(MotifLien::SEPARATEUR, $e->motifs), 0, 500),
+                'derniere_erreur_le' => $maintenant->format('c'),
+                'prochaine_echeance' => $maintenant->modify("+{$heures} hours")->format('c'),
+            ]);
+            (new DepotHotesLiens)->enregistrer($ws, $e->hotesAVerifier); // la transaction du départ est défaite : c'est ici qu'on l'écrit
+            if (! $e->attente) {
+                $this->alerterContenuUneFois($ws, $inscriptionId, $e);
+            } else {
+                $this->alerterHotesInjoignables($ws, $inscriptionId, $e->hotesInjoignables);
+            }
+        } catch (Throwable $autre) {
+            Log::error('envoi.sequenceur_refus_contenu_non_note', ['workspace_id' => $ws, 'inscription_id' => $inscriptionId, 'erreur' => $autre::class]);
+        }
+
+        return self::REPORTE;
+    }
+
+    /**
+     * La mémoire est le journal métier (ajout seul), par nature des motifs et sans leurs valeurs (un hôte bâti sur une variable donnerait
+     * une alerte par destinataire) : un refus d'une autre nature alerte donc de nouveau. Le contenu d'une campagne lancée est figé ; le
+     * corriger crée une autre campagne, qui a sa propre alerte. Sans campagne : par séquence.
+     */
+    private function alerterContenuUneFois(string $ws, string $inscriptionId, RefusContenu $e): void
+    {
+        $natures = array_values(array_unique(array_map(fn (string $m) => (string) preg_replace('/« .*? »/u', '« »', $m), $e->motifs)));
+        sort($natures);
+        $this->alerterCampagneUneFois(
+            $ws,
+            $inscriptionId,
+            self::ACTION_CONTENU_REFUSE,
+            hash('sha256', implode("\n", $natures)),
+            'envoi.campagne_contenu_refuse : le contenu bloque les départs, correction requise.',
+            ['motifs' => $e->motifs],
+        );
+    }
+
+    /**
+     * L'alerte de la sonde part une fois par panne : une campagne qui se met à attendre plus tard passerait inaperçue. Une par campagne et
+     * par hôte, jamais une par essai.
+     *
+     * @param  list<string>  $hotes
+     */
+    private function alerterHotesInjoignables(string $ws, string $inscriptionId, array $hotes): void
+    {
+        foreach ($hotes as $hote) {
+            $this->alerterCampagneUneFois(
+                $ws,
+                $inscriptionId,
+                self::ACTION_HOTE_INJOIGNABLE,
+                $hote,
+                'envoi.campagne_hote_injoignable : les messages de la campagne attendent un hôte de lien qui ne répond pas.',
+                ['hote' => $hote],
+            );
+        }
+    }
+
+    /**
+     * Mémoire : le journal métier, écrit APRÈS l'alerte (une alerte en double plutôt que perdue).
+     *
+     * @param  array<string, mixed>  $contexte
+     */
+    private function alerterCampagneUneFois(string $ws, string $inscriptionId, string $action, string $repere, string $message, array $contexte): void
+    {
+        $s = DB::table('envoi_inscriptions AS i')->join('envoi_sequences AS s', fn ($j) => $j->on('s.id', 'i.sequence_id')->on('s.workspace_id', 'i.workspace_id'))
+            ->where('i.workspace_id', $ws)->where('i.id', $inscriptionId)->first(['s.id', 's.campagne_id']);
+        if ($s === null) {
+            return;
+        }
+        [$type, $id] = $s->campagne_id === null ? ['envoi_sequence', (string) $s->id] : ['envoi_campagne', (string) $s->campagne_id];
+        if (DB::table('business_events')->where('workspace_id', $ws)->where('resource_type', $type)->where('resource_id', $id)->where('action', $action)
+            ->where('context->repere', $repere)->exists()) {
+            return;
+        }
+        Log::critical($message, ['workspace_id' => $ws, $type => $id] + $contexte);
+        AuditLogger::log($action, ['workspace_id' => $ws, 'resource_type' => $type, 'resource_id' => $id, 'repere' => $repere] + $contexte);
+    }
+
+    /**
      * Refus qui se lève sans qu'une personne ait rien décidé, ou réglage d'espace : voir `RefusSequenceur` (table
      * explicite). Cas particulier : `VERDICT_ABSENT` n'est reporté AVEC plafond que si le DERNIER verdict de l'adresse est
      * « valide » (donc périmé ou daté du futur) ; un verdict « invalide » ou « risque » est DÉFINITIF ; l'absence de verdict
@@ -515,17 +714,15 @@ final class Sequenceur
     }
 
     /**
-     * Reprise après plantage : si la passerelle a DÉJÀ accepté ce message, il est parti. Il se conclut « envoyé » (jamais
+     * Reprise après plantage : si le REGISTRE porte ce départ, ou si la passerelle a DÉJÀ accepté ce message, il est parti. Il se conclut « envoyé » (jamais
      * « refusé »). Retourne vrai si c'est le cas.
      */
     private function dejaParti(\stdClass $ins, int $rang, DateTimeImmutable $maintenant): bool
     {
-        if (! ($this->serveur instanceof ConsultationAcceptation)) {
-            return false;
-        }
-        $cle = 'seq-' . $ins->id . '-' . $rang;
-        $res = $this->serveur->dejaAccepte((string) $ins->workspace_id, $cle);
-        if ($res === null) {
+        $cle = self::cleDepart((string) $ins->id, $rang);
+        $auRegistre = $this->partiAuRegistre((string) $ins->workspace_id, $cle);
+        $res = $this->serveur instanceof ConsultationAcceptation ? $this->serveur->dejaAccepte((string) $ins->workspace_id, $cle) : null;
+        if (! $auRegistre && $res === null) {
             return false;
         }
         // Même identifiant qu'au premier passage : relu (jamais retiré au sort) dans le registre.
@@ -533,13 +730,127 @@ final class Sequenceur
         $this->alertes = [...$this->alertes, ...$this->registre->alertes];
         $this->registre->alertes = [];
         DB::table('envoi_messages')->where('inscription_id', $ins->id)->where('etape', $rang)->where('statut', 'reserve')
-            ->update(['statut' => 'envoye', 'refus' => null, ...$this->colonnesIdentifiants($idRegistre, $res->idInjection), 'maj_le' => $maintenant->format('c')]);
+            ->update(['statut' => 'envoye', 'refus' => null, ...$this->colonnesIdentifiants($idRegistre, $res?->idInjection), 'maj_le' => $maintenant->format('c')]);
         $messageId = DB::table('envoi_messages')->where('inscription_id', $ins->id)->where('etape', $rang)->value('message_id');
         if (is_string($messageId)) {
-            $this->enregistrerEnvoye($ins, $rang, $messageId, $idRegistre, $res->idInjection);
+            $this->enregistrerEnvoye($ins, $rang, $messageId, $idRegistre, $res?->idInjection);
+        }
+        if (! $auRegistre) {
+            $this->consignerDepart($ins, $rang, $maintenant); // le texte envoyé n'est plus connu : registre sans contenu
         }
 
         return true;
+    }
+
+    /** Clé d'un départ de séquence : la même que la clé d'idempotence de l'injection. */
+    public static function cleDepart(string $inscriptionId, int $rang): string
+    {
+        return 'seq-' . $inscriptionId . '-' . $rang;
+    }
+
+    /** « CE message » au sens du registre : le gabarit figé (objet et corps), avant fusion des variables. Calcul figé (table en ajout seul). */
+    public static function empreinteMessage(string $sujet, string $corps): string
+    {
+        return hash('sha256', 'sequence|' . strlen($sujet) . '|' . $sujet . '|' . $corps);
+    }
+
+    private function partiAuRegistre(string $ws, string $cle): bool
+    {
+        return DB::table('envoi_registre_envois as r')
+            ->join('envoi_departs as d', fn ($j) => $j->on('d.workspace_id', 'r.workspace_id')->on('d.id', 'r.depart_id'))
+            ->where('d.workspace_id', $ws)->where('d.cle_depart', $cle)->exists();
+    }
+
+    /**
+     * Départ `en_cours` de cette clé : vrai s'il vient d'être créé, faux s'il existait déjà (tentative précédente), null si la place est
+     * prise par un AUTRE départ du même message vers la même personne (index unique partiel) ou si le nôtre est déjà abandonné.
+     */
+    public static function reserverDepart(\stdClass $ins, int $rang, string $empreinteDestinataire, string $empreinteMessage, DateTimeImmutable $maintenant): ?bool
+    {
+        $ws = (string) $ins->workspace_id;
+        $cle = self::cleDepart((string) $ins->id, $rang);
+        $cree = DB::table('envoi_departs')->insertOrIgnore([
+            'workspace_id' => $ws, 'user_id' => self::auteur($ws), 'cle_depart' => $cle, 'etape' => $rang, 'cree_le' => $maintenant->format('c'),
+            'empreinte_destinataire' => $empreinteDestinataire, 'empreinte_message' => $empreinteMessage,
+        ]);
+        if ($cree === 1) {
+            return true;
+        }
+
+        return DB::table('envoi_departs')->where('workspace_id', $ws)->where('cle_depart', $cle)->where('issue', '<>', 'abandonne')->exists() ? false : null;
+    }
+
+    /**
+     * Une séquence n'a pas d'auteur : le départ est porté par le propriétaire de CET espace, jamais d'un autre (attribution
+     * définitive, cloisonnement). Aucun propriétaire : refus fermé, rien ne part.
+     */
+    private static function auteur(string $ws): string
+    {
+        $id = DB::table('model_has_roles as m')->join('roles as r', 'r.id', '=', 'm.role_id')->join('users as u', 'u.id', '=', 'm.model_id')
+            ->where('r.name', 'owner')->where('m.model_type', User::class)->where('m.team_id', $ws)->whereNull('u.deleted_at')
+            ->orderBy('u.created_at')->orderBy('u.id')->value('u.id');
+
+        return is_string($id) ? $id : throw new RuntimeException('Registre des départs : aucun propriétaire dans l\'espace pour porter le départ, rien ne part.');
+    }
+
+    private function abandonnerDepart(\stdClass $ins, int $rang, string $motif): void
+    {
+        DB::table('envoi_departs')->where('workspace_id', $ins->workspace_id)->where('cle_depart', self::cleDepart((string) $ins->id, $rang))
+            ->where('issue', 'en_cours')->update(['issue' => 'abandonne', 'motif_abandon' => $motif]);
+    }
+
+    /**
+     * Message parti : 1. départ `parti` ; 2. contenu chiffré (s'il est connu) ; 3. ligne du registre. Point de sauvegarde unique : tout ou
+     * rien. Comme `enregistrerEnvoye`, une panne ne défait PAS la conclusion d'un message parti : alerte, le départ reste `en_cours`
+     * (donc jamais doublé) et `envoi:registre-rattraper` complète.
+     *
+     * @param  array<string, string>  $variables
+     */
+    private function consignerDepart(\stdClass $ins, int $rang, DateTimeImmutable $maintenant, ?MessageAEnvoyer $message = null, string $corps = '', array $variables = []): void
+    {
+        try {
+            DB::transaction(function () use ($ins, $rang, $maintenant, $message, $corps, $variables): void {
+                $contenu = null;
+                if ($message !== null) {
+                    // Le texte lisible (variables fusionnées), pas le MIME brut : ni lien de désinscription, ni en-tête.
+                    $rendu = new ComposeurMessage($this->expedition->domaine, null, SignatureDkim::Serveur);
+                    $contenu = [$message->destinataire, $rendu->rendre($message->sujet, $variables), $rendu->rendre($corps, $variables)];
+                }
+                self::inscrireAuRegistre($ins, $rang, $maintenant->format('c'), $contenu);
+            });
+        } catch (Throwable $e) {
+            $this->alertes[] = ['envoi.registre_depart_echoue : message parti mais absent du registre des départs, lancer envoi:registre-rattraper.', ['workspace_id' => $ins->workspace_id, 'inscription_id' => $ins->id, 'etape' => $rang, 'erreur' => $e::class]];
+        }
+    }
+
+    /**
+     * À appeler DANS une transaction. Lève si le départ manque ou est abandonné.
+     *
+     * @param  array{0: string, 1: string, 2: string}|null  $contenu  [personne, objet, texte] en clair, chiffrés ici ; null = registre sans texte
+     */
+    public static function inscrireAuRegistre(\stdClass $ins, int $rang, string $partiLe, ?array $contenu = null): void
+    {
+        $ws = (string) $ins->workspace_id;
+        $depart = DB::table('envoi_departs')->where('workspace_id', $ws)->where('cle_depart', self::cleDepart((string) $ins->id, $rang))->first(['id', 'issue', 'empreinte_destinataire']);
+        if ($depart === null || $depart->issue === 'abandonne') {
+            throw new RuntimeException('Registre des départs : départ introuvable ou abandonné.');
+        }
+        DB::table('envoi_departs')->where('workspace_id', $ws)->where('id', $depart->id)->where('issue', 'en_cours')->update(['issue' => 'parti']);
+        $contenuId = null;
+        if ($contenu !== null) {
+            $coffre = app(CoffreClesPersonnes::class);
+            $contenuId = (string) Str::uuid();
+            DB::table('envoi_contenus_envoyes')->insert([
+                'id' => $contenuId, 'workspace_id' => $ws, 'depart_id' => $depart->id,
+                'objet_chiffre' => $coffre->chiffrer($ws, $contenu[0], $contenu[1]), 'texte_chiffre' => $coffre->chiffrer($ws, $contenu[0], $contenu[2]),
+            ]);
+        }
+        $campagne = DB::table('envoi_sequences')->where('workspace_id', $ws)->where('id', $ins->sequence_id)->value('campagne_id');
+        DB::table('envoi_registre_envois')->insert([
+            'workspace_id' => $ws, 'depart_id' => $depart->id, 'empreinte_destinataire' => $depart->empreinte_destinataire, 'parti_le' => $partiLe,
+            'contenu_id' => $contenuId, 'origine' => $campagne === null ? 'sequence' : 'campagne', 'contact_id' => $ins->contact_id, 'entreprise_id' => $ins->entreprise_id,
+            'campagne_id' => $campagne, 'sequence_id' => $ins->sequence_id, 'inscription_id' => $ins->id, 'etape' => $rang,
+        ]);
     }
 
     /**
@@ -760,11 +1071,11 @@ final class Sequenceur
         return $this->arreter($ins, self::MOTIF_ISSUE_INCERTAINE, $maintenant);
     }
 
-    private function reporter(\stdClass $ins, int $rang, string $motif, FenetreHoraire $fenetre, DateTimeImmutable $maintenant): string
+    private function reporter(\stdClass $ins, int $rang, string $motif, FenetreHoraire $fenetre, DateTimeImmutable $maintenant, ?DateTimeImmutable $quand = null): string
     {
         DB::table('envoi_messages')->where('inscription_id', $ins->id)->where('etape', $rang)
             ->update(['statut' => 'reporte', 'refus' => $motif, 'maj_le' => $maintenant->format('c')]);
-        $this->echeance($ins, $fenetre->echeance($maintenant, 1));
+        $this->echeance($ins, $quand ?? $fenetre->echeance($maintenant, 1));
 
         return self::REPORTE;
     }

@@ -42,6 +42,9 @@ return [
     'plafond_global_borne' => (int) env('ENVOI_PLAFOND_GLOBAL_BORNE', 300),
     // Clé HMAC des empreintes de témoins. Jamais dans le dépôt : posée dans l'environnement.
     'cle_empreinte' => (string) env('ENVOI_CLE_EMPREINTE', ''),
+    // Clé HMAC DÉDIÉE des empreintes de personnes du coffre de clés (32 caractères au moins ; jamais dans le dépôt, jamais APP_KEY).
+    // Stable : la changer rend les clés existantes introuvables. Vide => le coffre refuse (fermé).
+    'cle_empreinte_personnes' => (string) env('ENVOI_CLE_EMPREINTE_PERSONNES', ''),
     // R08 — clés HMAC des codes de validation de campagne : JSON {"version":"clé"} dans l'environnement, jamais dans le dépôt.
     // 32 caractères au moins par clé ; vide => aucun code émis ni accepté. `cle_codes_campagne_version` = clé active à l'émission
     // (les anciennes versions restent lues pour vérifier les codes encore vivants).
@@ -59,8 +62,28 @@ return [
         'app' => (string) env('ENVOI_DESINSCRIPTION_URL_APP', ''),
         'api' => (string) env('ENVOI_DESINSCRIPTION_URL_API', ''),
     ],
+    // ENV-L1-DESINSC — lien sur `<préfixe>.<domaine d'envoi>` (domaines de `envoi_domaines` seulement). Faux par défaut : lien
+    // inchangé, aucun contrôle d'hôte. À allumer APRÈS les CNAME et le TLS. Ne plus changer le préfixe ensuite (liens envoyés).
+    'desinscription_par_domaine' => filter_var(env('ENVOI_DESINSCRIPTION_PAR_DOMAINE', false), FILTER_VALIDATE_BOOLEAN) === true,
+    'desinscription_prefixe' => (string) (env('ENVOI_DESINSCRIPTION_PREFIXE') ?: 'desinscription'),
     // Adresse de contact générique affichée sur la page de refus d'un lien expiré (facultative).
     'contact_desinscription' => (string) env('ENVOI_CONTACT_DESINSCRIPTION', ''),
+    // ENV-L5B — contrôle des liens du message final. « avertir » (défaut) journalise seulement ; toute autre valeur BLOQUE.
+    // `reel_actif` vrai BLOQUE aussi, quel que soit le mode (App\Envoi\Liens\GardeLiens::bloque).
+    'liens' => [
+        'mode' => (string) env('ENVOI_CONTROLE_LIENS', 'avertir'),
+        'site_principal' => (string) (env('ENVOI_LIENS_SITE_PRINCIPAL') ?: 'axion-ia.com'),
+        'hotes_listes' => array_values(array_filter(array_map('trim', explode(',', (string) env('ENVOI_LIENS_HOTES_LISTES', ''))))),
+        'domaines_clients' => array_values(array_filter(array_map('trim', explode(',', (string) env('ENVOI_LIENS_DOMAINES_CLIENTS', ''))))),
+        // Surveillance DBL et SURBL toutes les 15 minutes, et sonde HTTP horaire : deux interrupteurs, faux par défaut. Allumée, un hôte
+        // sans résultat favorable récent fait ATTENDRE les messages (45 minutes pour les listes, 170 pour la sonde).
+        'surveillance_active' => filter_var(env('ENVOI_LIENS_SURVEILLANCE_ACTIVE', false), FILTER_VALIDATE_BOOLEAN) === true,
+        'sonde_active' => filter_var(env('ENVOI_LIENS_SONDE_ACTIVE', false), FILTER_VALIDATE_BOOLEAN) === true,
+        // Échecs de suite avant « lien injoignable ».
+        'sonde_echecs_max' => (int) env('ENVOI_LIENS_SONDE_ECHECS_MAX', 3),
+    ],
+    // Identifiants (UUID) des opérateurs plateforme, seuls à pouvoir forcer. Vide = personne.
+    'operateurs_plateforme' => array_values(array_filter(array_map('trim', explode(',', (string) env('ENVOI_OPERATEURS_PLATEFORME', ''))))),
     // K1 — serveur d'envoi (ADR K0 D3/D7). TOUT vient de l'environnement ; jamais de fichier ni de secret dans le
     // dépôt. L'adresse n'est PAS lue en base. Appels réels bloqués tant que `reel_actif` est faux.
     // Interrupteur PROPRE à K1 (faux par défaut), en plus de `reel_actif` : les deux doivent être vrais.

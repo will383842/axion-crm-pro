@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\EnvoiCampagnesController;
+use App\Http\Controllers\Api\EnvoiForcageLiensController;
 use App\Http\Controllers\Envoi\CreationController;
 use Illuminate\Support\Facades\Route;
 
@@ -11,11 +12,19 @@ Route::middleware('permission:users.manage')->group(function () {
     Route::get('/envoi/campagnes/calendrier', [EnvoiCampagnesController::class, 'calendrier']);
     Route::get('/envoi/campagnes/{id}', [EnvoiCampagnesController::class, 'show'])->whereUuid('id');
     Route::get('/envoi/campagnes/{id}/destinataires', [EnvoiCampagnesController::class, 'destinataires'])->whereUuid('id');
+    // ENV-L5B (écran) : messages retenus par le contrôle des liens et autorisations passées, lecture seule.
+    Route::get('/envoi/campagnes/{id}/liens', [EnvoiForcageLiensController::class, 'lire'])->whereUuid('id');
 });
 Route::middleware('permission:workspaces.manage')->group(function () {
-    foreach (['lancer', 'arreter', 'pause', 'reprise', 'terminer', 'dupliquer', 'date'] as $geste) {
+    foreach (['arreter', 'pause', 'terminer', 'dupliquer', 'date'] as $geste) {
         Route::post("/envoi/campagnes/{id}/{$geste}", [EnvoiCampagnesController::class, $geste])->whereUuid('id');
     }
+    // ENV-L4B : faire partir ou repartir exige un code de double authentification ; arrêter et mettre en pause, jamais.
+    foreach (['lancer', 'reprise'] as $geste) {
+        Route::post("/envoi/campagnes/{id}/{$geste}", [EnvoiCampagnesController::class, $geste])->whereUuid('id')->middleware('confirmation-forte:envoi.lancer');
+    }
 });
+// ENV-L5B : forçage des liens. Opérateur plateforme + double authentification, vérifiés dans le contrôleur (avant de consommer un code).
+Route::post('/envoi/campagnes/{id}/forcer-liens', [EnvoiForcageLiensController::class, 'forcer'])->whereUuid('id')->middleware('permission:workspaces.manage');
 // Routes Envoi : domaine « campagnes ». R11 : annulation de la validation (5 minutes), écriture réservée au propriétaire.
 Route::post('/envoi/campagnes/{id}/annuler-validation', [CreationController::class, 'annuler'])->whereUuid('id')->middleware('permission:workspaces.manage');

@@ -41,7 +41,7 @@ final class SourceExpeditionDb
 
     /**
      * `$flux` non nul (L8-ORCH : « prospection ») : seul un domaine étiqueté de ce flux est retenu ; un domaine `flux` NULL ou d'un
-     * autre flux est refusé (aucun expéditeur). Nul : comportement inchangé.
+     * autre flux est refusé (aucun expéditeur). Nul : tout domaine SAUF « reseau » (V2-36d), réservé à qui le demande.
      *
      * @throws RuntimeException
      */
@@ -78,22 +78,42 @@ final class SourceExpeditionDb
         return $identite;
     }
 
+    /**
+     * Domaines du flux qui ont une boîte active, dans l'ordre : le premier expédie, les suivants le remplaceraient.
+     *
+     * @return list<string>
+     */
+    public function domainesPrets(string $ws, ?string $flux = null): array
+    {
+        return array_column($this->domainesEtBoites($ws, $flux), 0);
+    }
+
     /** @return array{0: string, 1: string} [domaine d'envoi, adresse d'expéditeur] */
     private function domaineEtBoite(string $ws, ?string $flux = null): array
     {
+        return $this->domainesEtBoites($ws, $flux)[0] ?? throw new RuntimeException("Aucun domaine d'envoi avec une boîte active dans l'espace : aucun expéditeur.");
+    }
+
+    /** @return list<array{0: string, 1: string}> un domaine et sa plus ancienne boîte active, dans l'ordre des domaines */
+    private function domainesEtBoites(string $ws, ?string $flux): array
+    {
         $lignes = WorkspaceContext::run($ws, fn (): array => [
-            DB::table('envoi_domaines')->where('workspace_id', $ws)->when($flux !== null, fn ($q) => $q->where('flux', $flux))->orderBy('id')->pluck('nom')->all(),
+            DB::table('envoi_domaines')->where('workspace_id', $ws)
+                ->when($flux !== null, fn ($q) => $q->where('flux', $flux), fn ($q) => $q->whereRaw("flux IS DISTINCT FROM 'reseau'"))->orderBy('id')->pluck('nom')->all(),
             DB::table('envoi_boites')->where('workspace_id', $ws)->where('etat', 'active')->orderBy('cree_le')->pluck('adresse')->all(),
         ]);
         [$domaines, $boites] = $lignes;
+        $prets = [];
         foreach ($domaines as $domaine) {
             foreach ($boites as $adresse) {
                 if (str_ends_with(mb_strtolower((string) $adresse), '@' . mb_strtolower((string) $domaine))) {
-                    return [(string) $domaine, (string) $adresse];
+                    $prets[] = [(string) $domaine, (string) $adresse];
+
+                    break;
                 }
             }
         }
 
-        throw new RuntimeException("Aucun domaine d'envoi avec une boîte active dans l'espace : aucun expéditeur.");
+        return $prets;
     }
 }

@@ -12,7 +12,6 @@
  */
 import { useEffect, useId, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
 import {
   Button,
   Card,
@@ -28,6 +27,7 @@ import {
 } from '@/components/ui';
 import type { TabItem } from '@/components/ui';
 import { api } from '@/lib/api';
+import { useMesPermissions } from '@/lib/permissions';
 import { usePaysOptions } from '@/features/companies/pays';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { PROSPECTION_STATUS_OPTIONS } from '@/lib/prospection-referentiels';
@@ -36,12 +36,11 @@ import { AjouterAUneListe } from '@/features/listes/AjouterAUneListe';
 import { AjoutRapideContact } from '@/features/contacts/ajout-rapide/AjoutRapideContact';
 import { CorbeilleContacts } from '@/features/contacts/corbeille/CorbeilleContacts';
 import { ImportContacts } from '@/features/contacts/import/ImportContacts';
+import { TableContacts } from '@/features/contacts/TableContacts';
 import { exporterSelection } from '@/features/contacts/ajout-rapide/exporter';
 import {
-  LIFECYCLE_LABELS,
   RELATION_TYPES,
   RELATION_TYPE_LABELS,
-  tagLabel,
   type CountsResponse,
   type CursorResponse,
   type HubCompany,
@@ -69,6 +68,8 @@ export function ContactsHubPage() {
 }
 
 function ContactsHubContent() {
+  const { refuse } = useMesPermissions();
+  const cochable = !(refuse('modifier') && refuse('exporter'));
   const [tab, setTab] = useState<TabId>('tous');
   const [temperature, setTemperature] = useState<Temperature>('actifs');
   const [search, setSearch] = useState('');
@@ -205,10 +206,10 @@ function ContactsHubContent() {
             <Button variant="secondary" onClick={() => setFenetre('corbeille')}>
               Corbeille
             </Button>
-            <Button variant="secondary" onClick={() => setFenetre('importer')}>
+            <Button droit="creer" variant="secondary" onClick={() => setFenetre('importer')}>
               Importer
             </Button>
-            <Button variant="primary" onClick={() => setFenetre('ajouter')}>
+            <Button droit="creer" variant="primary" onClick={() => setFenetre('ajouter')}>
               Ajouter un contact
             </Button>
           </>
@@ -348,6 +349,7 @@ function ContactsHubContent() {
                 />
                 {gestes ? (
                   <Button
+                    droit="exporter"
                     variant="secondary"
                     size="sm"
                     className="h-11 md:h-8"
@@ -358,82 +360,14 @@ function ContactsHubContent() {
                 ) : null}
               </div>
             ) : null}
-            <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-              {rows.map((company) => (
-                <li key={company.id} className="px-4 py-3">
-                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                    <input
-                      type="checkbox"
-                      className="self-center"
-                      aria-label={`Cocher l’organisation ${company.denomination ?? company.id}`}
-                      checked={orgsCochees.has(company.id)}
-                      onChange={() => setOrgsCochees((e) => basculer(e, company.id))}
-                    />
-                    <span className="text-sm font-semibold text-slate-900 dark:text-white">
-                      {company.denomination ?? company.siren ?? `Fiche ${company.id}`}
-                    </span>
-                    <span className="text-xs text-slate-500 dark:text-slate-400">
-                      {RELATION_TYPE_LABELS[company.relation_type]} ·{' '}
-                      {LIFECYCLE_LABELS[company.lifecycle_stage]}
-                    </span>
-                    {company.city_name !== null && (
-                      <span className="text-xs text-slate-400 dark:text-slate-500">{company.city_name}</span>
-                    )}
-                  </div>
-
-                  {/* D25-011 — `?.` sur une donnee d'API, pas sur un type.
-                      `types.ts` declare `contacts` et `tags` obligatoires, mais
-                      c'est une promesse de COMPILATION sur une reponse HTTP que
-                      personne ne valide a l'execution : une clef absente jette,
-                      et emporte l'ecran entier. Mesure du 2026-08-22 : cinq
-                      lectures imbriquees sans garde sur la console. */}
-                  {(company.contacts?.length ?? 0) > 0 && (
-                    <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-slate-600 dark:text-slate-300">
-                      {company.contacts.slice(0, 3).map((contact) => (
-                        <span key={contact.id} className="inline-flex items-center gap-1">
-                          <input
-                            type="checkbox"
-                            aria-label={`Cocher ${contact.first_name ?? ''} ${contact.last_name}`}
-                            checked={personnesCochees.has(contact.id)}
-                            onChange={() => setPersonnesCochees((e) => basculer(e, contact.id))}
-                          />
-                          {contact.person_key !== null ? (
-                            <Link
-                              to="/console/personnes/$personKey"
-                              params={{ personKey: contact.person_key }}
-                              className="underline decoration-dotted underline-offset-2 hover:text-brand-600"
-                            >
-                              {contact.first_name} {contact.last_name}
-                            </Link>
-                          ) : (
-                            <>
-                              {contact.first_name} {contact.last_name}
-                            </>
-                          )}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* D25-011 — meme raison qu'au-dessus. */}
-                  {(company.tags?.length ?? 0) > 0 && (
-                    <div className="mt-1 flex flex-wrap gap-1">
-                      {company.tags.slice(0, 3).map((slug) => (
-                        <span
-                          key={slug}
-                          className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-                        >
-                          {tagLabel(slug)}
-                        </span>
-                      ))}
-                      {(company.tags?.length ?? 0) > 3 && (
-                        <span className="text-xs text-slate-400">+{(company.tags?.length ?? 0) - 3}</span>
-                      )}
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
+            <TableContacts
+              lignes={rows}
+              cochable={cochable}
+              orgsCochees={orgsCochees}
+              personnesCochees={personnesCochees}
+              onBasculerOrg={(id) => setOrgsCochees((e) => basculer(e, id))}
+              onBasculerPersonne={(id) => setPersonnesCochees((e) => basculer(e, id))}
+            />
           </Card>
         )}
       </div>

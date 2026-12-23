@@ -424,8 +424,15 @@ test('B10-016-PORTEE PLAFOND — les lectures DB::table aveugles a deleted_at n 
         // 37 -> 38 : V3-08a, APRES examen : `ReseauComplementIngest` retrouve l'entreprise par SIRET puis SIREN et
         // DOIT voir la corbeille (une fiche à la corbeille n'est ni proposée ni restaurée : le test
         // `ReseauComplementEntrepriseTest` le prouve).
-        'companies' => 38,
-        'contacts' => 37,
+        // 38 -> 39 : V4-15, APRÈS examen : `OppositionsFile` lit les coordonnées des entreprises de toutes les fiches d'une
+        // personne et DOIT voir la corbeille (une opposition survit à la corbeille, même raison que G4-ENVOI) : le test
+        // « l’entreprise d’une autre fiche » d'`OppositionsFileTest` le prouve. Rien n'est proposé depuis la corbeille.
+        'companies' => 39,
+        // 37 -> 38 : L8-11, APRÈS examen : le verrou anti-production et la reprise doivent voir la corbeille.
+        // 38 -> 39 : V4-15, APRÈS examen : `FileContact::contactsDesSocietes` rattache un refus sans contact à TOUS les contacts
+        // de l'entreprise et DOIT voir la corbeille, sinon le refus d'une fiche supprimée ne suivrait plus la personne. Même
+        // choix dans `PersonnesReunies::requete()`, que ce balayage ne voit pas (nom de table variable).
+        'contacts' => 39,
         'email_audiences' => 0,
         'health_practitioners' => 2,
         'journalists' => 1,
@@ -453,7 +460,14 @@ test('B10-016-PORTEE PLAFOND — les lectures DB::table aveugles a deleted_at n 
         // son espace a été mis à la corbeille.
         // 18 -> 20 : V3-08a, APRES examen : le contrôleur du complément résout l'espace du réseau et l'espace cible par
         // leur slug ; ce sont des espaces techniques fixes, leur éventuelle corbeille n'y change rien (même patron V3-06).
-        'workspaces' => 20,
+        // 20 -> 21 : L8-11, APRÈS examen : le verrou anti-production et la reprise doivent voir la corbeille.
+        // 21 -> 22 : L8-07, APRÈS examen : `rgpd:empreintes-ip-connexions` parcourt tous les espaces et DOIT voir ceux
+        // à la corbeille : sinon leurs empreintes d'IP ne seraient jamais effacées au bout de 12 mois.
+        // 22 -> 23 : #1045, APRÈS examen : `DepotSanteDb::serveursActifs` DOIT voir les espaces à la corbeille :
+        // un serveur d'envoi resté actif doit rester surveillé. Le total (121) ne bouge pas.
+        // 23 -> 24 : #1051, APRÈS examen : `EmetteurAlerteSocle` DOIT voir les espaces à la corbeille :
+        // leurs domaines restent des domaines de prospection, interdits comme expéditeur d'alerte.
+        'workspaces' => 24,
     ];
 
     $tables = b10pTablesAEffacementDoux();
@@ -496,7 +510,11 @@ test('B10-016-PORTEE PLAFOND — les lectures DB::table aveugles a deleted_at n 
     // 108 -> 110 : G4-ENVOI : une opposition survit à la corbeille, ces deux lectures ignorent deleted_at volontairement
     // 110 -> 115 : V3-06, les deux lectures `companies` et les trois lectures `contacts` ci-dessus.
     // 115 -> 118 : V3-08a (plafonds `companies` +1 et `workspaces` +2 ci-dessus).
-    expect(count($aveugles))->toBeLessThanOrEqual(118);
+    // 118 -> 120 : L8-11 (plafonds `contacts` +1 et `workspaces` +1 ci-dessus).
+    // 120 -> 121 : L8-07 (plafond `workspaces` +1 ci-dessus).
+    // 121 -> 122 : V4-15 raccordé à cette base. Ses deux lectures (plafonds `companies` +1 et `contacts` +1 ci-dessus) DOIVENT
+    // voir la corbeille : une opposition ou un refus survit à la mise à la corbeille de la fiche. Rien n'est proposé depuis elle.
+    expect(count($aveugles))->toBeLessThanOrEqual(122);
 });
 
 /**
@@ -572,9 +590,10 @@ test('B10-016-PORTEE COLONNES MORTES — deux tables recoivent un deleted_at par
     // STOP-T4-CRM (2026-11-14) : 110 -> 116 et 127/149 -> 140/162 (signature et
     // retour de `opposer()`, paramètres de `erase()`). Mêmes gestes, aucune
     // suppression nouvelle : seules les lignes ont bougé.
+    // V4-15 (2026-12-23) : 116 -> 117, un `use` ajouté au-dessus. Même geste.
     expect($sites)->toBe([
         'app/Console/Commands/ImportMediaMerge.php:197',
-        'app/Crm/Presse/LienJournalisteContact.php:116',
+        'app/Crm/Presse/LienJournalisteContact.php:117',
         'app/Crm/Rgpd/MiseAEcart.php:59',
         'app/Crm/Rgpd/MiseAEcart.php:80',
         'app/Crm/Rgpd/SiteGdprService.php:248',

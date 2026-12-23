@@ -97,6 +97,7 @@ use Database\Seeders\ScrapingSourcesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\SansDeclencheurDeScore;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -153,13 +154,13 @@ function peuplerEmails(): array
 
     // `contacts.normalized_hash` est une colonne generee, unique par espace :
     // le nom doit donc varier a chaque ligne.
-    DB::statement("
+    SansDeclencheurDeScore::pendant(fn () => DB::statement("
         INSERT INTO contacts (workspace_id, company_id, first_name, last_name, email, person_key, created_at, updated_at)
         SELECT c.workspace_id, c.id, 'Prenom', 'Nom' || g::text,
                md5(g::text) || '@exemple.fr', 'pk-' || g::text, now(), now()
           FROM generate_series(1, ?) g
           JOIN companies c ON c.workspace_id = ? AND c.siren = lpad((100000000 + g)::text, 9, '0')
-    ", [VOLUME_EMAIL, $business->id]);
+    ", [VOLUME_EMAIL, $business->id]));
 
     DB::statement("
         INSERT INTO health_practitioners (workspace_id, nom, prenom, specialite, email, created_at, updated_at)
@@ -351,6 +352,8 @@ test('C21-001 — TEMOIN : sans volume, la mesure ne mesure rien', function () {
 
 test('C21-001 — TEMOIN : le volume est en place et la ligne cherchee EXISTE', function () {
     peuplerEmails();
+    // Les mesures tournent avec TOUS les declencheurs : celui coupe pour le peuplement a ete rendu.
+    expect(DB::select("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal AND tgenabled <> 'O' AND tgrelid = 'contacts'::regclass"))->toBe([]);
 
     foreach (['contacts', 'candidates', 'health_practitioners'] as $table) {
         expect((int) DB::table($table)->count())->toBeGreaterThanOrEqual(

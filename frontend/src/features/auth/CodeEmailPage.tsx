@@ -3,6 +3,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { MailCheck } from 'lucide-react';
 import { Button } from '@/components/ui';
 import { api } from '@/lib/api';
+import { prendreRetour } from '@/lib/arrivee-console';
 import { AuthShell } from './LoginPage';
 
 /**
@@ -49,7 +50,7 @@ export function CodeEmailPage() {
     setErreur(null);
     try {
       await api.post('/auth/code-email/verifier', { code, appareil_confiance: confiance });
-      void navigate({ to: '/' });
+      void navigate(prendreRetour());
     } catch (err) {
       setErreur(messageErreur(err));
     } finally {

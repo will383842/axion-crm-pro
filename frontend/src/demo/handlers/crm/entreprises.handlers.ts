@@ -10,6 +10,7 @@ import { http, HttpResponse, type HttpHandler } from 'msw';
 import { demoDb } from '../../base';
 import { zoneEntreprises, type FicheEntreprise } from '../../donnees/crm/entreprises';
 import { genererTechniqueDemo, type LigneRoumanie } from '../../donnees/crm/technique';
+import type { HistoriqueApporteurs, PeriodeApporteur } from '@/features/companies/components/ApporteursEchangesCard';
 import type { Entreprise } from '../../donnees/types';
 import { maintenant } from '../../horloge';
 import { api, delai, erreur, filtrerTexte, paginer, repondreEtatForce } from '../../outils';
@@ -263,6 +264,28 @@ export const handlers: HttpHandler[] = [
   http.get(api('/companies/:id/evenements'), async () => {
     await delai();
     return HttpResponse.json({ data: [] });
+  }),
+
+  // V4-13 — historique des apporteurs (mêmes apporteurs fictifs que `prospection.handlers.ts`) ; une fiche sur trois est vide.
+  http.get(api('/companies/:id/historique-apporteurs'), async ({ params, request }) => {
+    await delai();
+    const force = await repondreEtatForce(request, { data: [] });
+    if (force) return force;
+    const e = demoDb.entreprises.trouver(String(params['id']));
+    if (!e) return erreur(404, 'introuvable', 'Cette entreprise n’existe pas.');
+    const connu = { id: 'ap-1', nom: 'Apporteur APP-DEMO-001', reference: 'APP-DEMO-001' };
+    const data: PeriodeApporteur[] =
+      e.id % 3 === 0
+        ? []
+        : [
+            { etat: 'declaree', du: '2026-02-03T09:00:00Z', au: '2026-02-10T09:00:00Z', siret: null, apporteur: connu },
+            { etat: 'reservee', du: '2026-02-10T09:00:00Z', au: '2026-05-11T09:00:00Z', siret: null, apporteur: connu },
+            { etat: 'echue', du: '2026-05-11T09:00:00Z', au: null, siret: null, apporteur: connu },
+            { etat: 'declaree', du: '2026-06-02T09:00:00Z', au: null, siret: null, apporteur: { id: null, nom: 'apporteur inconnu', reference: 'site:apporteur:00000000-0000-4000-8000-00000000000b' } },
+          ];
+    // V3-09 — adresse fictive : en vrai, le serveur la construit depuis `CONSOLE_SITE_URL`.
+    const reponse: HistoriqueApporteurs = { data, lien_console: `https://console.example.invalid/apporteurs/entreprises?siren=${e.siren}` };
+    return HttpResponse.json(reponse);
   }),
 
   http.get(api('/companies/:id/taches'), async ({ params }) => {

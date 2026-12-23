@@ -19,7 +19,7 @@ final class CompteursCampagne
     public const MOTIFS_OPPOSITION = ['opposition', 'garde:opposition', 'stop'];
 
     /** Colonnes entières de l'agrégat `g` (0 quand la campagne n'a aucune inscription). */
-    private const CLES = ['inscrits', 'actives', 'envoyes', 'touches', 'refuses', 'reponses', 'rebonds_durs', 'rebonds_mous', 'oppositions', 'arretes_entreprise', 'arretes_campagne',
+    private const CLES = ['inscrits', 'actives', 'envoyes', 'touches', 'refuses', 'reponses', 'rebonds_durs', 'rebonds_mous', 'oppositions', 'reponses_interessees', 'arretes_entreprise', 'arretes_campagne',
         'i_opposition', 'i_rebond_dur', 'i_reponse', 'i_rebond_mou', 'i_arretee_autre', 'i_terminee', 'i_active'];
 
     public const SQL = <<<'SQL'
@@ -45,6 +45,28 @@ final class CompteursCampagne
                 JOIN envoi_injections_locales l ON l.workspace_id = :ws AND l.cle_idempotence = 'seq-' || msg.iid::text || '-' || msg.etape::text
                 JOIN envoi_evenements e ON e.workspace_id = :ws AND e.statut = 'rattache' AND e.id_injection = l.id_injection
         ),
+        rc AS (
+            -- Lot 3 F6 : réponses dont le classement COURANT est « interesse » (règle `annulation` de ServiceReponses::BASE : une annulation
+            -- revient à la suggestion du classificateur). On part des réponses (peu nombreuses) et on remonte vers les messages de la page.
+            SELECT r.evenement_id AS eid
+            FROM envoi_reponses r
+                JOIN LATERAL (SELECT geste, classement FROM envoi_reponses_classements
+                              WHERE workspace_id = :ws AND reponse_id = r.id AND geste IN ('classement', 'annulation') ORDER BY id DESC LIMIT 1) c ON true
+                LEFT JOIN LATERAL (SELECT classement FROM envoi_reponses_classements
+                              WHERE workspace_id = :ws AND reponse_id = r.id AND geste = 'classement' AND auteur = 'classificateur' ORDER BY id DESC LIMIT 1) s ON true
+            WHERE r.workspace_id = :ws AND CASE WHEN c.geste = 'annulation' THEN COALESCE(s.classement, 'a_rattacher') ELSE c.classement END = 'interesse'
+        ),
+        ri AS (
+            SELECT msg.iid FROM rc JOIN envoi_evenements e ON e.workspace_id = :ws AND e.id = rc.eid AND e.statut = 'rattache'
+                JOIN msg ON msg.id_injection = e.id_injection::text
+            UNION
+            SELECT msg.iid FROM rc JOIN envoi_evenements e ON e.workspace_id = :ws AND e.id = rc.eid AND e.statut = 'rattache'
+                JOIN msg ON msg.id_injection_serveur = e.id_injection::text
+            UNION
+            SELECT msg.iid FROM rc JOIN envoi_evenements e ON e.workspace_id = :ws AND e.id = rc.eid AND e.statut = 'rattache'
+                JOIN envoi_injections_locales l ON l.workspace_id = :ws AND l.id_injection = e.id_injection
+                JOIN msg ON l.cle_idempotence = 'seq-' || msg.iid::text || '-' || msg.etape::text
+        ),
         mc AS (
             SELECT iid, count(*) FILTER (WHERE statut = 'envoye') AS env, count(*) FILTER (WHERE statut = 'refuse') AS ref FROM msg GROUP BY iid
         ),
@@ -59,10 +81,11 @@ final class CompteursCampagne
             SELECT ins.cid, ins.statut, ins.motif_arret,
                 COALESCE(mc.env, 0) AS env, COALESCE(mc.ref, 0) AS ref,
                 COALESCE(tr.rep, false) AS rep,
+                (ri.iid IS NOT NULL) AS inter,
                 (COALESCE(tr.dur, false) OR COALESCE(lc.dur, false)) AS dur,
                 COALESCE(lc.mou, false) AS mou,
                 (COALESCE(tr.opp, false) OR COALESCE(lc.des, false) OR COALESCE(ins.motif_arret IN ('opposition', 'garde:opposition', 'stop'), false)) AS opp
-            FROM ins LEFT JOIN mc ON mc.iid = ins.id LEFT JOIN lc ON lc.iid = ins.id LEFT JOIN tr ON tr.iid = ins.id
+            FROM ins LEFT JOIN mc ON mc.iid = ins.id LEFT JOIN lc ON lc.iid = ins.id LEFT JOIN tr ON tr.iid = ins.id LEFT JOIN ri ON ri.iid = ins.id
         ),
         g AS (
             SELECT cid,
@@ -72,6 +95,7 @@ final class CompteursCampagne
                 count(*) FILTER (WHERE env > 0) AS touches,
                 COALESCE(sum(ref), 0) AS refuses,
                 count(*) FILTER (WHERE rep) AS reponses,
+                count(*) FILTER (WHERE inter) AS reponses_interessees,
                 count(*) FILTER (WHERE dur) AS rebonds_durs,
                 count(*) FILTER (WHERE mou AND NOT dur) AS rebonds_mous,
                 count(*) FILTER (WHERE opp) AS oppositions,
@@ -87,7 +111,7 @@ final class CompteursCampagne
             FROM f GROUP BY cid
         )
         SELECT camp.cid AS campagne_id, g.*, mat.etat AS prep_etat, mat.motif AS prep_motif, mat.compteurs->>'inscrits' AS prep_inscrits,
-            mat.compteurs->>'membres' AS prep_membres, mat.compteurs->>'retenus' AS prep_retenus,
+            mat.compteurs->>'membres' AS prep_membres, mat.compteurs->>'retenus' AS prep_retenus, mat.compteurs->>'deja_recu' AS prep_deja_recu,
             mat.compteurs->>'retenus_repli_generique' AS prep_repli_retenus, mat.compteurs->>'repli_generique_plafond' AS prep_repli_ecartes
         FROM camp LEFT JOIN g ON g.cid = camp.cid
             LEFT JOIN envoi_campagnes_materialisations mat ON mat.campagne_id = camp.cid AND mat.workspace_id = :ws
@@ -100,14 +124,16 @@ final class CompteursCampagne
     }
 
     /**
+     * `$avecInteressees` (lot 3 F6) ajoute `reponses_interessees` ; sans lui la forme de `pour()` reste figée. Même instruction dans les deux cas.
+     *
      * @param  list<string>  $ids
      * @return array<string, array<string, mixed>> une requête pour toute une page
      */
-    public function pourListe(string $ws, array $ids): array
+    public function pourListe(string $ws, array $ids, bool $avecInteressees = false): array
     {
         $sortie = [];
         foreach ($ids as $id) {
-            $sortie[$id] = self::zeros();
+            $sortie[$id] = self::zeros($avecInteressees);
         }
         $valides = array_values(array_unique(array_filter($ids, fn ($i) => preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', $i) === 1)));
         if ($valides === []) {
@@ -117,17 +143,18 @@ final class CompteursCampagne
         // imbriquées sur des milliers de lignes (minutes). Pour CETTE instruction seulement (portée de transaction), on lui retire les boucles imbriquées :
         // jointures par hachage, linéaires en lignes de la population, identiques dans les deux rôles.
         $lignes = WorkspaceContext::run($ws, fn () => DB::transaction(function () use ($ws, $valides): array {
-            DB::select("SELECT set_config('enable_nestloop', 'off', true)");
+            // `jit` coupé aussi : sous RLS le coût estimé dépasse `jit_above_cost` et la compilation JIT ajoute ~1 s à une requête de ~90 ms.
+            DB::select("SELECT set_config('enable_nestloop', 'off', true), set_config('jit', 'off', true)");
             try {
                 return DB::select(...self::preparer($ws, $valides));
             } finally {
-                DB::select("SELECT set_config('enable_nestloop', 'on', true)");
+                DB::select("SELECT set_config('enable_nestloop', 'on', true), set_config('jit', 'on', true)");
             }
         }));
         foreach ($lignes as $l) {
             foreach ($ids as $id) {
                 if (strcasecmp($id, (string) $l->campagne_id) === 0) {
-                    $sortie[$id] = self::exposer($l);
+                    $sortie[$id] = self::exposer($l, $avecInteressees);
                 }
             }
         }
@@ -154,26 +181,35 @@ final class CompteursCampagne
     }
 
     /** @return array<string, mixed> */
-    private static function zeros(): array
+    private static function zeros(bool $avecInteressees = false): array
     {
-        return self::forme(array_fill_keys(self::CLES, 0), null);
+        $forme = self::forme(array_fill_keys(self::CLES, 0), null);
+
+        return $avecInteressees ? [...$forme, 'reponses_interessees' => 0] : $forme;
     }
 
     /**
-     * @param  object{prep_etat: ?string, prep_motif: ?string, prep_inscrits: ?string, prep_membres: ?string, prep_retenus: ?string, prep_repli_retenus?: ?string, prep_repli_ecartes?: ?string}  $l
+     * @param  object{prep_etat: ?string, prep_motif: ?string, prep_inscrits: ?string, prep_membres: ?string, prep_retenus: ?string, prep_deja_recu?: ?string, prep_repli_retenus?: ?string, prep_repli_ecartes?: ?string}  $l
      * @return array<string, mixed>
      */
-    private static function exposer(object $l): array
+    private static function exposer(object $l, bool $avecInteressees = false): array
     {
         $preparation = $l->prep_etat === null ? null : ['etat' => $l->prep_etat, 'motif' => $l->prep_motif, 'inscrits' => (int) $l->prep_inscrits, 'membres' => (int) $l->prep_membres,
             // Compteurs du repli sur l'adresse générale (sous-comptes, jamais ajoutés aux autres) : retenus par le repli / écartés par son plafond du jour.
             'repli' => ['retenus' => (int) ($l->prep_repli_retenus ?? 0), 'ecartes_plafond' => (int) ($l->prep_repli_ecartes ?? 0)]];
+        // Écartés car ils ont déjà reçu le premier message : la clé n'apparaît que s'il y en a.
+        $dejaRecu = (int) ($l->prep_deja_recu ?? 0);
+        if ($preparation !== null && $dejaRecu > 0) {
+            $preparation['deja_recu'] = $dejaRecu;
+        }
         $n = [];
         foreach (self::CLES as $k) {
             $n[$k] = (int) (((array) $l)[$k] ?? 0);
         }
 
-        return self::forme($n, $preparation, max((int) $l->prep_membres - (int) $l->prep_retenus, 0));
+        $forme = self::forme($n, $preparation, max((int) $l->prep_membres - (int) $l->prep_retenus, 0));
+
+        return $avecInteressees ? [...$forme, 'reponses_interessees' => $n['reponses_interessees'] ?? 0] : $forme;
     }
 
     /**

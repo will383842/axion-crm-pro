@@ -14,17 +14,22 @@ use App\Envoi\Contrat\ServeurEnvoi;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Exceptions\EnvoiRefuse;
 use App\Envoi\Exceptions\RefusDefinitifServeur;
+use App\Envoi\Sante\Constat;
+use App\Envoi\Sante\EmetteurAlerteSante;
 use App\Envoi\Serveur\Contrat\CommandeurServeur;
 use App\Envoi\Serveur\Kumo\CoupureTransport;
 use App\Envoi\Serveur\Kumo\EchecAuthentification;
+use App\Envoi\Serveur\Kumo\InjectionEnAttente;
 use App\Envoi\Serveur\Kumo\InjectionRetiree;
 use App\Envoi\Serveur\Kumo\InterrogeurEtat;
 use App\Envoi\Serveur\Kumo\RefusConnexion;
+use App\Envoi\Serveur\Kumo\RefusGardeFou;
 use App\Envoi\Serveur\Kumo\RegistreInjections;
 use App\Envoi\Serveur\Kumo\TransportInjection;
 use App\Envoi\Serveur\Kumo\TransportSmtpTunnel;
 use Closure;
 use DateTimeImmutable;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -133,11 +138,25 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, ServeurEnvoi
             }
 
             return $this->incertain($cle, $id, $jeton);
+        } catch (InjectionEnAttente $a) {
+            // La passerelle demande d'attendre : rien n'est parti. Sans échéance, la même clé repart au prochain
+            // passage ; report d'ATTENTE, donc jamais de compteur ni d'arrêt de l'inscription.
+            $this->noter($cle, $id, 'reporte', $jeton);
+            $this->alerterAttente($a->motif);
+
+            return ResultatInjection::reporte(($this->horloge)()->modify('tomorrow'));
         } catch (InjectionRetiree) {
             // 409 `retire` : adresse en liste de retrait. Ni report ni 5xx compté (le message n'est pas en cause) :
             // état echec, puis opposition (le séquenceur arrête l'inscription).
             $this->noter($cle, $id, 'echec', $jeton);
             throw EnvoiRefuse::opposition();
+        } catch (RefusGardeFou $e) {
+            // Rien n'est parti : ligne rejouable tout de suite, puis ATTENTE (ni compteur d'échec, ni opposition, ni 5xx).
+            if ($e->motif !== RefusGardeFou::DEBIT || $this->debitAAlerter()) {
+                Log::critical('envoi.garde_fou_serveur : injection refusée par le serveur d’envoi.', ['workspace_id' => $this->workspaceId, 'motif' => $e->motif]);
+            }
+            $this->noter($cle, $id, 'reporte', $jeton, ($this->horloge)()->getTimestamp());
+            throw EnvoiRefuse::gardeFouServeur($e->motif, $e->reessayerDansSecondes);
         } catch (EchecAuthentification) {
             return $this->authEchouee($cle, $id, $jeton);
         } catch (RefusConnexion) {
@@ -240,7 +259,7 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, ServeurEnvoi
         $demain = ($this->horloge)()->modify('tomorrow');
         switch ($ligne['etat']) {
             case 'accepte':
-                return ResultatInjection::accepte($ligne['id']);
+                return ResultatInjection::dejaAccepte($ligne['id']);
             case 'echec':
                 throw new RefusDefinitifServeur('Refus définitif déjà enregistré pour cette clé.', $ligne['code'] ?? null);
             case 'injection_en_cours':
@@ -266,7 +285,7 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, ServeurEnvoi
     {
         $this->noter($cle, $ligne['id'], 'accepte', $ligne['jeton'] ?? '');
 
-        return ResultatInjection::accepte($ligne['id']);
+        return ResultatInjection::dejaAccepte($ligne['id']);
     }
 
     /** @param array{id: string, jeton?: string, code?: int} $ligne */
@@ -343,6 +362,41 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, ServeurEnvoi
             Log::critical('Envoi : pause automatique du serveur (5xx répétés).', ['workspace_id' => $this->workspaceId, 'nombre_5xx' => $n]);
             $this->registre->fixerPause($this->workspaceId, true); // fail-safe : posée AVANT la commande, même si elle échoue
             $this->commander('pause');
+        }
+    }
+
+    /**
+     * Attente qui peut durer sans que personne le voie (moteur en panne, clé DKIM absente, sources mal réglées) :
+     * UNE alerte par espace et par cause et par heure, jamais une par destinataire. Une pause voulue n'alerte pas.
+     * Une panne de l'alerte (cache, émetteur) ne remonte JAMAIS : elle ferait passer l'attente pour une issue incertaine.
+     */
+    private function alerterAttente(string $motif): void
+    {
+        try {
+            if ($motif === 'espace_en_pause' || ! Cache::add('envoi:kumo:attente:' . $this->workspaceId . ':' . $motif, 1, 3600)) {
+                return;
+            }
+            app(EmetteurAlerteSante::class)->alerter($this->workspaceId, $this->source, new Constat(
+                'injection_en_attente_' . $motif,
+                Constat::ATTENTION,
+                'Le serveur d\'envoi demande d\'attendre (' . $motif . '). Rien n\'est parti et aucun contact n\'est écarté : '
+                . 'les envois repartiront seuls une fois la cause levée. Vérifier le serveur d\'envoi.',
+            ));
+        } catch (Throwable $e) {
+            Log::error('envoi.kumo_alerte_attente_en_panne', ['workspace_id' => $this->workspaceId, 'motif' => $motif, 'classe' => $e::class]);
+        }
+    }
+
+    /**
+     * Le débit freine beaucoup de messages à la fois, qui repartent seuls : UNE alerte par espace et par heure. Les autres garde-fous
+     * alertent à chaque refus : chacun peut viser un message ou un domaine différent. Cache en panne : l'alerte part.
+     */
+    private function debitAAlerter(): bool
+    {
+        try {
+            return Cache::add('envoi:kumo:debit:' . $this->workspaceId, 1, 3600);
+        } catch (Throwable) {
+            return true;
         }
     }
 

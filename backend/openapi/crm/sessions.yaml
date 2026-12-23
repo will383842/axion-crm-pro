@@ -1,0 +1,90 @@
+openapi: 3.1.0
+info:
+  title: CRM — sessions
+  version: 0.1.0
+  description: |
+    Gestes « déconnecter partout ». Chaque geste écrit une ligne `sessions.fermees` dans le journal
+    (écriture stricte : journal en échec → 503, rien n'est révoqué). Aucune adresse IP n'est journalisée. Fiche L8-06.
+    Historique des connexions : lecture seule, sans adresse IP ni empreinte. Fiche L8-07.
+    Une ligne est écrite dès que le mot de passe ou le lien est validé, AVANT le second facteur :
+    une tentative arrêtée au second facteur y figure donc aussi.
+servers:
+  - url: /api/v1
+paths:
+  /auth/sessions/fermer-toutes:
+    post:
+      operationId: fermerMesAutresSessions
+      summary: Ferme toutes mes autres sessions et mes jetons ; la session courante survit
+      responses:
+        '200':
+          description: Nombre de jetons révoqués.
+          content:
+            application/json:
+              schema: { type: object, required: [fermees], properties: { fermees: { type: integer } } }
+        '401': { description: Non authentifié. }
+        '503': { description: Journal indisponible, rien n'est révoqué. }
+  /users/{user}/sessions/fermer:
+    post:
+      operationId: fermerSessionsDunCompte
+      summary: Ferme toutes les sessions et tous les jetons d'un compte de l'espace
+      description: Permission `users.manage`. Un owner n'est fermé que par un owner (403).
+      parameters:
+        - { name: user, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Nombre de jetons révoqués.
+          content:
+            application/json:
+              schema: { type: object, required: [fermees], properties: { fermees: { type: integer } } }
+        '403': { description: Permission absente, ou owner protégé. }
+        '404': { description: Compte inconnu ou hors de l'espace. }
+        '503': { description: Journal indisponible, rien n'est révoqué. }
+  /auth/connexions:
+    get:
+      operationId: listerMesConnexions
+      summary: Mes dernières connexions dans l'espace courant, de la plus récente à la plus ancienne
+      parameters:
+        - $ref: '#/components/parameters/ParPage'
+      responses:
+        '200': { $ref: '#/components/responses/Connexions' }
+        '401': { description: Non authentifié. }
+        '422': { description: par_page hors bornes. }
+  /users/{user}/connexions:
+    get:
+      operationId: listerConnexionsDunCompte
+      summary: Dernières connexions d'un compte de l'espace
+      description: Permission `users.manage`. Seules les connexions de l'espace courant sont rendues.
+      parameters:
+        - { name: user, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/ParPage'
+      responses:
+        '200': { $ref: '#/components/responses/Connexions' }
+        '403': { description: Permission absente. }
+        '404': { description: Compte inconnu ou hors de l'espace. }
+        '422': { description: par_page hors bornes. }
+components:
+  parameters:
+    ParPage:
+      name: par_page
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 30, default: 30 }
+  responses:
+    Connexions:
+      description: Connexions dont le mot de passe ou le lien reçu par courriel a été validé, que le second facteur ait ensuite été passé ou non.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data]
+            properties:
+              data:
+                type: array
+                maxItems: 30
+                items:
+                  type: object
+                  required: [id, le, methode, appareil]
+                  properties:
+                    id: { type: integer }
+                    le: { type: string, format: date-time }
+                    methode: { type: [string, 'null'], enum: [mot_de_passe, lien_magique, null] }
+                    appareil: { type: [string, 'null'], description: Navigateur et système, par exemple « Firefox sur Windows ». }

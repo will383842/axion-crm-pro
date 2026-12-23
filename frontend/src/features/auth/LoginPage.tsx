@@ -5,6 +5,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { Eye, EyeOff, LogIn, Sparkles } from 'lucide-react';
 import { Button, Card, Input } from '@/components/ui';
 import { api, rafraichirCsrf } from '@/lib/api';
+import { prendreRetour } from '@/lib/arrivee-console';
 import { estIdentifiantsIncorrects, estSessionExpiree, messageErreurAuth } from './messagesErreur';
 
 export function AuthShell({
@@ -101,7 +102,7 @@ export function LoginPage() {
       if (reponse.data.requires_2fa) {
         void navigate({ to: '/2fa' });
       } else {
-        void navigate({ to: '/' });
+        void navigate(prendreRetour());
       }
     } catch (err) {
       setErreur(messageErreurAuth(err, 'Adresse e-mail ou mot de passe incorrect.'));
@@ -145,7 +146,7 @@ export function LoginPage() {
                 onClick={() => setShowPassword((v) => !v)}
                 aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
                 aria-pressed={showPassword}
-                className="pointer-events-auto rounded-md p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                className="pointer-events-auto rounded-md p-0.5 text-slate-500 hover:text-slate-700 dark:hover:text-slate-200"
               >
                 {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>

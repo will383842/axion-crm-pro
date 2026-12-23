@@ -2,6 +2,11 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Collecte\DecisionRefusee;
+use App\Crm\Collecte\EcritureProspect;
+use App\Crm\Collecte\OppositionParCanal;
+use App\Crm\Collecte\OriginesCommerciaux;
+use App\Crm\Collecte\PropositionsCommerciaux;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Services\Audit\AuditHashChain;
 use App\Support\MasquageCoordonnees;
@@ -12,7 +17,6 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -43,6 +47,10 @@ class ProspectsApporteursController extends ApiController
         if (is_string($site = $r->query('site_id')) && Str::isUuid($site)) {
             $q->where('site_id', $site);
         }
+        // V3-10 : « plus sur le site » (`absent`) ou fiche non signalée absente (`present`), jamais revue comprise.
+        if (in_array($presence = $r->query('presence'), ['absent', 'present'], true)) {
+            $presence === 'absent' ? $q->whereNotNull('absente_depuis') : $q->whereNull('absente_depuis');
+        }
         if (is_string($mot = $r->query('q')) && trim($mot) !== '') {
             $motif = '%' . addcslashes(mb_substr(trim($mot), 0, 100), '\\%_') . '%';
             $q->where(fn ($w) => $w->where('nom', 'ilike', $motif)->orWhere('url', 'ilike', $motif)->when(! MasquageCoordonnees::requis(), fn ($x) => $x->orWhere('telephone', 'ilike', $motif)));
@@ -57,7 +65,8 @@ class ProspectsApporteursController extends ApiController
             ->where('c.workspace_id', $espace)->whereNull('c.fusionnee_dans')->whereNull('c.oppose_le')->whereNull('c.efface_le')->groupBy('s.id', 's.domaine')->orderBy('s.domaine')
             ->get(['s.id', 's.domaine', DB::raw('count(*) as total')]);
 
-        return response()->json(['data' => $lignes, 'sites' => $sites, 'page' => $page, 'limite' => $limite, 'total' => $total]);
+        return response()->json(['data' => $lignes, 'sites' => $sites, 'page' => $page, 'limite' => $limite, 'total' => $total,
+            'a_decider' => PropositionsCommerciaux::enAttente($espace)->whereNull('p.reporte_le')->count()]);
     }
 
     public function show(string $prospect): JsonResponse
@@ -66,8 +75,40 @@ class ProspectsApporteursController extends ApiController
         $ligne = $this->ficheOu404($espace, $prospect);
         $ligne->sources = DB::table('commerciaux_collectes_sources')->where('workspace_id', $espace)->where('commercial_id', $prospect)
             ->orderBy('vu_le')->get(['site_id', 'url', 'vu_le']);
+        // V3-10 : dernière vue, tous sites confondus (null : jamais notée depuis la mise en place).
+        $ligne->derniere_vue_le = DB::table('commerciaux_collectes_vues')->where('workspace_id', $espace)->where('commercial_id', $prospect)->max('vue_le');
+        // Provenance : nombre de sites distincts où la fiche a été vue (site d'origine compris) ; canaux déjà opposés.
+        $ligne->vu_sur_sites = $ligne->sources->pluck('site_id')->push($ligne->site_id)->unique()->count();
+        $ligne->origines = $this->origines($espace, $ligne);
+        $ligne->a_decider = PropositionsCommerciaux::enAttente($espace, $prospect)->count();
+        $ligne->oppositions = EcritureProspect::canauxFermes($espace, $prospect, $ligne->telephone); // avant masque() : le numéro réel est lu
 
         return response()->json(['data' => $this->masque($ligne)]);
+    }
+
+    /**
+     * V2-04 — d'où vient chaque information : la valeur de la fiche d'abord, puis les autres valeurs vues (jamais retenues).
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function origines(string $espace, \stdClass $fiche): array
+    {
+        $connues = OriginesCommerciaux::lire($espace, [$fiche->id])[$fiche->id];
+        $lignes = [];
+        foreach (OriginesCommerciaux::CHAMPS as $champ) {
+            $montrer = fn (string $v): ?string => $champ === 'telephone' && MasquageCoordonnees::requis() ? MasquageCoordonnees::telephone($v) : $v;
+            $actuelle = $fiche->{$champ};
+            if ($actuelle !== null) {
+                $lignes[] = ['champ' => $champ, 'valeur' => $montrer($actuelle), 'retenue' => true] + OriginesCommerciaux::de($connues, $champ, $actuelle);
+            }
+            foreach ($connues['valeurs'] as $l) {
+                if ($l->champ === $champ && ($actuelle === null || mb_strtolower($l->valeur) !== mb_strtolower($actuelle))) {
+                    $lignes[] = ['champ' => $champ, 'valeur' => $montrer($l->valeur), 'retenue' => false] + OriginesCommerciaux::rendre($l);
+                }
+            }
+        }
+
+        return $lignes;
     }
 
     /** Corrige les champs saisis à la main ; une région posée ici est marquée « manuelle ». */
@@ -95,11 +136,23 @@ class ProspectsApporteursController extends ApiController
             return response()->json(['message' => 'Données invalides.', 'erreurs' => $v->errors()->toArray()], 422);
         }
         $maj = $v->validated();
+        if (array_key_exists('telephone', $maj)) {
+            if ($maj['telephone'] === null) {
+                // Vider un numéro n'est pas une correction (l'effacement est un geste à part) : refus net, rien n'est écrit.
+                return response()->json(['message' => 'Données invalides.', 'erreurs' => ['telephone' => 'un numéro ne se vide pas ici ; l\'effacement est un geste à part']], 422);
+            }
+            try {
+                $maj['telephone'] = OppositionParCanal::normaliserTelephone($maj['telephone']);
+                OppositionParCanal::empreinteTelephone($maj['telephone']);
+            } catch (\InvalidArgumentException) {
+                return response()->json(['message' => 'Données invalides.', 'erreurs' => ['telephone' => 'numéro invalide (format international attendu)']], 422);
+            } catch (\RuntimeException) {
+                return response()->json(['message' => 'Contrôle des oppositions indisponible (clé d\'empreinte non configurée) : rien n\'a été modifié.'], 503);
+            }
+        }
         if (array_key_exists('region', $maj)) {
             $maj['region_methode'] = $maj['region'] === null ? null : 'manuelle';
         }
-        // Horloge précise (microsecondes, avance à chaque écriture) : `now()` du query builder est tronqué à la seconde.
-        $maj['modifie_le'] = DB::raw('clock_timestamp()');
 
         try {
             return DB::transaction(function () use ($espace, $prospect, $maj, $r) {
@@ -108,8 +161,12 @@ class ProspectsApporteursController extends ApiController
                     ->whereNull('fusionnee_dans')->whereNull('oppose_le')->whereNull('efface_le')->lockForUpdate()->first(self::COLONNES);
                 abort_if($verrouillee === null, 404);
                 $this->refuserSiVersionPerimee($r, (new class extends Model {})->setRawAttributes((array) $verrouillee));
-                DB::table('commerciaux_collectes')->where('workspace_id', $espace)->where('id', $prospect)->update($maj);
-                $this->journal($espace, $r, 'PROSPECT_APPORTEUR_CORRIGE', $prospect, array_keys($maj));
+                EcritureProspect::corriger($espace, $verrouillee, $maj);
+                // V2-04 : l'origine « saisie à la main » est notée, et les désaccords en attente sur ces champs sont clos.
+                $par = $r->user()?->id;
+                OriginesCommerciaux::noter($espace, $prospect, $maj, null, $par);
+                PropositionsCommerciaux::fermer($espace, $prospect, array_keys($maj), $par);
+                $this->journal($espace, $r, 'PROSPECT_APPORTEUR_CORRIGE', $prospect, [...array_keys($maj), 'modifie_le']);
 
                 return response()->json(['data' => $this->masque($this->ficheOu404($espace, $prospect))]);
             });
@@ -120,8 +177,33 @@ class ProspectsApporteursController extends ApiController
             if ($this->sqlState($e) === 'CC001') {
                 return response()->json(['message' => 'numero oppose'], 409);
             }
+            if ($this->sqlState($e) === DecisionRefusee::INTERBLOCAGE) {
+                return response()->json(['message' => DecisionRefusee::GESTE_CONCURRENT], 409);
+            }
             throw $e;
         }
+    }
+
+    /** Pose une opposition sur un canal : définitive (ajout seul, aucune route de retrait), idempotente, rien n'est effacé. Fiche rattachée à une autre : posée sur la fiche gardée. */
+    public function opposer(Request $r, string $prospect): JsonResponse
+    {
+        $espace = $this->espaceOu403();
+        $v = validator($r->json()->all(), ['canal' => ['required', 'in:email,sms,appel']]);
+        if ($v->fails()) {
+            return response()->json(['message' => 'Données invalides.', 'erreurs' => $v->errors()->toArray()], 422);
+        }
+        $canal = (string) $v->validated()['canal'];
+        // Rejouée si une fusion simultanée provoque un interblocage : une opposition ne se perd pas.
+        $fiche = DB::transaction(function () use ($espace, $prospect, $canal, $r): string {
+            $fiche = EcritureProspect::opposer($espace, $prospect, $canal);
+            abort_if($fiche === null, 404);
+            $this->journal($espace, $r, 'PROSPECT_APPORTEUR_OPPOSE', $fiche, ['canal' => $canal, 'demandee_sur' => $prospect]);
+
+            return $fiche;
+        }, 5);
+
+        // Tous les canaux fermés, comme la fiche : poser « appel » peut aussi fermer « sms » (anciens numéros inscrits au registre).
+        return response()->json(['data' => ['id' => $fiche, 'oppositions' => EcritureProspect::canauxFermes($espace, $fiche, null)]]);
     }
 
     private function sqlState(QueryException $e): ?string
@@ -144,10 +226,15 @@ class ProspectsApporteursController extends ApiController
 
         try {
             return $this->rattacherEnTransaction($espace, $prospect, $vers, $r);
+        } catch (DecisionRefusee $e) {
+            return response()->json(['message' => $e->getMessage()], (int) $e->getCode()); // 503 : contrôle des oppositions indisponible
         } catch (QueryException $e) {
             // Garde V2-01 : SQLSTATE CC001 = url d'une source déjà au registre d'opposition. Transaction annulée, rien n'est modifié.
             if ($this->sqlState($e) === 'CC001') {
                 return response()->json(['message' => 'numero oppose'], 409);
+            }
+            if ($this->sqlState($e) === DecisionRefusee::INTERBLOCAGE) {
+                return response()->json(['message' => DecisionRefusee::GESTE_CONCURRENT], 409);
             }
             throw $e;
         }
@@ -156,42 +243,10 @@ class ProspectsApporteursController extends ApiController
     private function rattacherEnTransaction(string $espace, string $prospect, string $vers, Request $r): JsonResponse
     {
         return DB::transaction(function () use ($espace, $prospect, $vers, $r) {
-            // Verrou sur les deux fiches (ordre des identifiants, contre l'interblocage), puis contrôle DANS la transaction :
-            // une opposition, un effacement ou un rattachement posé entre-temps arrête l'opération.
-            $verrouillees = DB::table('commerciaux_collectes')->where('workspace_id', $espace)->whereIn('id', [$prospect, $vers])
-                ->orderBy('id')->lockForUpdate()->get(['id', 'oppose_le', 'efface_le', 'fusionnee_dans'])->keyBy('id');
-            foreach ([$prospect, $vers] as $id) {
-                $f = $verrouillees->get($id);
-                if ($f === null || $f->fusionnee_dans !== null) {
-                    return response()->json(['message' => 'Fiche introuvable.'], 404);
-                }
-                if ($f->oppose_le !== null || $f->efface_le !== null) {
-                    return response()->json(['message' => 'numero oppose'], 409);
-                }
+            $refus = EcritureProspect::rattacher($espace, $prospect, $vers, $r->user()?->id);
+            if ($refus !== null) {
+                return $refus === 'oppose' ? response()->json(['message' => 'numero oppose'], 409) : response()->json(['message' => 'Fiche introuvable.'], 404);
             }
-            DB::statement(
-                'INSERT INTO commerciaux_collectes_sources (id, workspace_id, commercial_id, site_id, url, passage_id, vu_le)
-                 SELECT gen_random_uuid(), workspace_id, ?, site_id, url, passage_id, vu_le FROM commerciaux_collectes_sources
-                 WHERE workspace_id = ? AND commercial_id = ? ON CONFLICT DO NOTHING',
-                [$vers, $espace, $prospect],
-            );
-            DB::statement(
-                'INSERT INTO commerciaux_collectes_sources (id, workspace_id, commercial_id, site_id, url, vu_le)
-                 SELECT gen_random_uuid(), workspace_id, ?, site_id, url, first_info_at FROM commerciaux_collectes
-                 WHERE workspace_id = ? AND id = ? ON CONFLICT DO NOTHING',
-                [$vers, $espace, $prospect],
-            );
-            // Oppositions par canal (PR #883) : recopiées sur la fiche principale, jamais perdues ; table absente = rien à faire.
-            if (Schema::hasTable('commerciaux_collectes_oppositions_canaux')) {
-                DB::statement(
-                    'INSERT INTO commerciaux_collectes_oppositions_canaux (workspace_id, commercial_id, canal, source, cree_le)
-                     SELECT workspace_id, ?, canal, source, cree_le FROM commerciaux_collectes_oppositions_canaux
-                     WHERE workspace_id = ? AND commercial_id = ? ON CONFLICT DO NOTHING',
-                    [$vers, $espace, $prospect],
-                );
-            }
-            DB::table('commerciaux_collectes')->where('workspace_id', $espace)->where('id', $prospect)
-                ->update(['fusionnee_dans' => $vers, 'modifie_le' => DB::raw('clock_timestamp()')]);
             $this->journal($espace, $r, 'PROSPECT_APPORTEUR_RATTACHE', $prospect, ['vers' => $vers]);
 
             return response()->json(['data' => $this->masque($this->ficheOu404($espace, $vers))]);
@@ -208,11 +263,12 @@ class ProspectsApporteursController extends ApiController
                 throw new \RuntimeException('Export CSV : impossible d\'ouvrir php://output.');
             }
             fwrite($out, "\xEF\xBB\xBF");
-            fputcsv($out, ['Nom', 'Téléphone', 'Code postal', 'Département', 'Région', 'Page', 'Première information']);
-            $this->actifs($espace)->orderBy('nom')->orderBy('id')->chunk(500, function ($lignes) use ($out) {
+            fputcsv($out, ['Nom', 'Téléphone', 'Code postal', 'Département', 'Région', 'Page', 'Première information', 'Oppositions']);
+            $this->actifs($espace)->orderBy('nom')->orderBy('id')->chunk(500, function ($lignes) use ($out, $espace) {
+                $oppositions = EcritureProspect::canauxFermesParFiche($espace, array_values($lignes->map(fn ($l): string => (string) $l->id)->all()));
                 foreach ($lignes as $l) {
                     $l = $this->masque($l);
-                    fputcsv($out, array_map(self::neutraliser(...), [$l->nom, $l->telephone, $l->code_postal, $l->departement, $l->region, $l->url, $l->first_info_at]));
+                    fputcsv($out, array_map(self::neutraliser(...), [$l->nom, $l->telephone, $l->code_postal, $l->departement, $l->region, $l->url, $l->first_info_at, implode(', ', $oppositions[$l->id] ?? [])]));
                 }
             });
             fclose($out);

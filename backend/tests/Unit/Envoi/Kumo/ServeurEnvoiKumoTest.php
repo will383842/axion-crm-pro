@@ -13,6 +13,7 @@ use App\Envoi\Serveur\Kumo\RegistreMemoire;
 use App\Envoi\Serveur\Kumo\TransportSmtpTunnel;
 use App\Envoi\Serveur\ServeurEnvoiKumo;
 use App\Envoi\Serveur\ServeurEnvoiRefuse;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Tests\Unit\Envoi\DepotMemoire;
 
@@ -170,6 +171,16 @@ test('coupure après DATA puis le serveur confirme : accepté sans renvoi', func
     $t->etatDistant = EtatMessage::Envoye;
     $r = $s->injecter(msgK9());
     expect($r->accepte)->toBeTrue()->and($t->connexions)->toBe(1);
+});
+
+test('acceptation antérieure (sort confirmé ou clé déjà acceptée) signalée ; un envoi réel ne l’est pas', function () {
+    $t = new FauxTransportKumo;
+    $t->scenario = [250, 'coupure_apres_data'];
+    $s = kumoFabrique($t);
+    expect($s->injecter(msgK9('a'))->anterieur)->toBeFalse()->and($s->injecter(msgK9('a'))->anterieur)->toBeTrue();
+    $s->injecter(msgK9('b'));
+    $t->etatDistant = EtatMessage::Envoye;
+    expect($s->injecter(msgK9('b'))->anterieur)->toBeTrue()->and($t->connexions)->toBe(2);
 });
 
 test('coupure avant DATA : report simple, rien n’est parti', function () {
@@ -730,4 +741,60 @@ test('C2-4 : idInjection (C1) repris comme identifiant ; jeton = UUID sans tiret
     expect($r->accepte)->toBeTrue()->and($r->idInjection)->toBe($id)->and($t->dernierJeton)->toBe('0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d');
     $r2 = kumoFabrique($t, null, null, new RegistreMemoire)->injecter(msgK9('sans-id'));
     expect($r2->idInjection)->not->toBe($id)->and(strlen((string) $t->dernierJeton))->toBe(32);
+});
+
+test('refus d’un garde-fou du serveur : attente (contact jamais écarté), sans pause, renvoi possible', function () {
+    $t = new FauxTransportKumo;
+    $t->scenario = ['garde_fou'];
+    $s = kumoFabrique($t);
+    try {
+        $s->injecter(msgK9());
+        $this->fail('refus attendu');
+    } catch (EnvoiRefuse $e) {
+        expect($e->estAttente())->toBeTrue()->and($e->estOpposition())->toBeFalse();
+    }
+    expect($s->injecter(msgK9())->accepte)->toBeTrue()->and($t->connexions)->toBe(2);
+});
+
+test('débit du serveur : UNE alerte regroupée par heure (jamais une par message), délai transmis, renvoi possible', function () {
+    Log::spy();
+    $t = new FauxTransportKumo;
+    $t->scenario = array_fill(0, 7, 'debit');
+    $s = kumoFabrique($t);
+    $refuser = function (string $cle) use ($s): void {
+        try {
+            $s->injecter(msgK9($cle));
+            $this->fail('refus attendu');
+        } catch (EnvoiRefuse $e) {
+            expect($e->estAttente())->toBeTrue()->and($e->reessayerDansSecondes)->toBe(60);
+        }
+    };
+    $alertes = fn (int $n) => Log::shouldHaveReceived('critical')->withArgs(fn (string $m, array $c = []) => ($c['motif'] ?? null) === 'debit' && $c['workspace_id'] === WS_K9)->times($n);
+    foreach (range(1, 5) as $i) {
+        $refuser('d' . $i);
+    }
+    $alertes(1);
+    $this->travel(61)->minutes();
+    $refuser('d6');
+    $alertes(2);
+    // Cache en panne : l'alerte part quand même, et le refus reste une attente (jamais une issue incertaine).
+    Cache::shouldReceive('add')->andThrow(new RuntimeException('cache en panne'));
+    $refuser('d7');
+    $alertes(3);
+    expect($s->injecter(msgK9('d1'))->accepte)->toBeTrue();
+});
+
+test('garde-fous autres que le débit : l\'alerte reste immédiate à chaque refus, sans délai de reprise', function () {
+    Log::spy();
+    $t = new FauxTransportKumo;
+    $t->scenario = ['garde_fou', 'garde_fou'];
+    foreach (['g1', 'g2'] as $cle) {
+        try {
+            kumoFabrique($t)->injecter(msgK9($cle));
+            $this->fail('refus attendu');
+        } catch (EnvoiRefuse $e) {
+            expect($e->reessayerDansSecondes)->toBeNull();
+        }
+    }
+    Log::shouldHaveReceived('critical')->twice();
 });

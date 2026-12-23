@@ -42,6 +42,11 @@ final class SelectionRefusee extends \RuntimeException
         return new self('filtre_origine_inactif', false, 'Le filtre par réseau d\'origine est inactif dans cet espace : rien n\'est sélectionné.');
     }
 
+    public static function exclusionsIllisibles(string $message = ExclusionsLibres::MESSAGE): self
+    {
+        return new self('exclusions_illisibles', false, $message);
+    }
+
     public static function lectureOrigineImpossible(\Throwable $prev): self
     {
         return new self('lecture_origine_impossible', true, 'Les origines n\'ont pas pu être lues : aucun destinataire n\'est rendu.', $prev);
@@ -55,5 +60,10 @@ final class SelectionRefusee extends \RuntimeException
     public static function tailleInvalide(): self
     {
         return new self('taille_invalide', false, 'La taille du lot est de 1 à 500 et le curseur positif ou nul.');
+    }
+
+    public static function adressesApporteursIndisponibles(): self
+    {
+        return new self('adresses_apporteurs_indisponibles', false, 'Aucune source d\'adresses des apporteurs n\'est branchée : la lettre du réseau ne part vers personne.');
     }
 }

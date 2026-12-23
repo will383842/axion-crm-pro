@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\ParcourtLesEspaces;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -11,10 +12,9 @@ use Illuminate\Support\Facades\DB;
  * l'enrichissement « entreprise » et l'enrichissement « média » du MÊME entité :
  * un média rattaché à une company n'invente rien, il HÉRITE.
  *
- *  - website : miroir du site de la fiche (autoritaire) pour un média rattaché
- *    à son ÉDITEUR (extraction NAF, `media:link-to-companies` par SIREN) — il
- *    suit une correction légitime du site de la fiche ; SEULEMENT hérité quand
- *    il manque pour un média rattaché par l'HARMONISATION DE LA PRESSE ;
+ *  - website : HÉRITÉ seulement quand il manque ; un site déjà présent n'est jamais remplacé (relecture de #1057 :
+ *    un média rattaché par son nom ou son SIREN perdait son propre site, sans trace). Seule exception : un média
+ *    extrait de sa fiche (`naf-extract`), qui en reste le miroir ;
  *  - email / phone : hérités si le média ne les a pas encore.
  *
  * 🔴 2026-09-30 (relecture de #264) — l'harmonisation de la presse donne un
@@ -34,14 +34,21 @@ use Illuminate\Support\Facades\DB;
  */
 class MediaSyncFromCompanies extends Command
 {
+    use ParcourtLesEspaces;
+
     protected $signature = 'media:sync-from-companies';
 
     protected $description = 'Aligne les médias liés à une entreprise sur les infos de leur entreprise (anti-divergence).';
 
     public function handle(): int
     {
-        // 1) Site web : miroir pour un média rattaché à son éditeur ; hérité
-        //    SEULEMENT s'il manque pour un média rattaché par l'harmonisation.
+        return $this->dansChaqueEspace(fn (string $espace): int => $this->aligner($espace));
+    }
+
+    private function aligner(string $espace): int
+    {
+        // 1) Site web : hérité SEULEMENT s'il manque. Un site déjà présent n'est jamais remplacé, sauf pour un média
+        //    extrait de sa propre fiche (`naf-extract`), qui en reste le miroir.
         $siteSynced = DB::affectingStatement(<<<'SQL'
             UPDATE media m
             SET website = c.website,
@@ -52,19 +59,19 @@ class MediaSyncFromCompanies extends Command
                 enriched_at = COALESCE(m.enriched_at, now()),
                 updated_at = now()
             FROM companies c
-            WHERE m.company_id = c.id
+            WHERE m.workspace_id = ? AND m.company_id = c.id
               AND c.website IS NOT NULL
               AND m.website IS DISTINCT FROM c.website
               AND (
                     NULLIF(m.website, '') IS NULL
-                 OR NOT (COALESCE(c.foreign_id, '') LIKE 'media:%' OR COALESCE(m.source, '') = 'liste-presse')
+                 OR (m.source = 'naf-extract' AND COALESCE(c.foreign_id, '') NOT LIKE 'media:%')
               )
               AND m.deleted_at IS NULL
               AND NOT EXISTS (
                     SELECT 1 FROM media p
                     WHERE m.media_type = 'tv_emission' AND p.id = m.parent_media_id AND p.company_id = m.company_id
               )
-        SQL);
+        SQL, [$espace]);
 
         // 2) Email / téléphone : hérités uniquement si le média ne les a pas.
         $contactSynced = DB::affectingStatement(<<<'SQL'
@@ -81,7 +88,7 @@ class MediaSyncFromCompanies extends Command
                     ELSE m.enriched_at END,
                 updated_at = now()
             FROM companies c
-            WHERE m.company_id = c.id
+            WHERE m.workspace_id = ? AND m.company_id = c.id
               AND m.deleted_at IS NULL
               AND NOT EXISTS (
                     SELECT 1 FROM media p
@@ -91,7 +98,7 @@ class MediaSyncFromCompanies extends Command
                     (m.email IS NULL AND c.email_generic IS NOT NULL)
                  OR (m.phone IS NULL AND c.phone IS NOT NULL)
               )
-        SQL);
+        SQL, [$espace]);
 
         $this->info("✓ Sync média←entreprise : {$siteSynced} sites alignés, {$contactSynced} contacts hérités.");
 

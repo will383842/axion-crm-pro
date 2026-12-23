@@ -1,0 +1,67 @@
+name: CRM — Renommer les étiquettes gouvernées (prod, essai ou appliquer)
+
+# `crm:etiquettes:renommer` sur le serveur de production, par SSH, LANCÉ À LA
+# MAIN seulement (jamais de cron, jamais sur push).
+#  - essai (défaut) : ancien nom → nouveau nom et le nombre, RIEN n'est écrit ;
+#  - appliquer : renomme ces étiquettes-là, et rien d'autre (aucune création,
+#    aucune suppression ; un nom choisi par une personne est gardé).
+# Aucune saisie libre. Dépôt public : libellés du code et nombres seulement.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "essai (rien n'est écrit) ou appliquer"
+        type: choice
+        options: [essai, appliquer]
+        default: essai
+
+permissions:
+  contents: read
+
+# Même groupe que finess-sante-enrichir.yml : jamais les deux en même temps.
+concurrency:
+  group: finess-sante
+  cancel-in-progress: false
+
+jobs:
+  etiquettes:
+    name: Étiquettes gouvernées (${{ inputs.mode }})
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Setup SSH agent
+        uses: webfactory/ssh-agent@v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+
+      - name: Trust host key
+        env:
+          HOST: ${{ secrets.HETZNER_HOST }}
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Lancer la commande sur la prod
+        env:
+          HOST: ${{ secrets.HETZNER_HOST }}
+          USER: ${{ secrets.HETZNER_USER || 'root' }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          case "$MODE" in
+            essai) OPT="--essai" ;;
+            appliquer) OPT="--appliquer" ;;
+            *) echo "::error::mode inconnu"; exit 1 ;;
+          esac
+          # Journal PUBLIC : la sortie brute n'est jamais affichée (une erreur
+          # Laravel contient du SQL avec ses valeurs). Liste blanche de lignes ;
+          # en cas d'échec, « échec, code N » seulement, avec ce code.
+          code=0
+          sortie=$(ssh "$USER@$HOST" "cd /opt/axion-crm-pro && docker compose exec -u root -T api php artisan crm:etiquettes:renommer $OPT" < /dev/null 2>&1) || code=$?
+          if [ "$code" -ne 0 ]; then
+            echo "échec, code $code"
+            exit "$code"
+          fi
+          printf '%s\n' "$sortie" | LC_ALL=C.UTF-8 grep -E "^(APPLIQUÉ|ESSAI — rien n'a été écrit|  (rdv|src|svc|taille|cand-[a-z0-9]+):[a-z0-9-]+ : [^@=]+ → [^@=]+ : [0-9]+|(Espaces examinés|Étiquettes à renommer|Étiquettes renommées|Noms personnalisés conservés) : [0-9]+)$"

@@ -7,14 +7,19 @@
  */
 
 use App\Crm\Identite\CleDePersonne;
+use App\Crm\Taxonomy;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\Rgpd\GdprPortabilityService;
 use App\Support\ListeSuppression;
 use Database\Seeders\PermissionsAndRolesSeeder;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -123,7 +128,12 @@ test('2. fiche : présente (actif, retiré par la console), absente (mis à l’
     fgFin();
     DB::update("UPDATE contacts SET metadata = '{\"mis_a_l_ecart_le\":\"2026-11-01\"}'::jsonb WHERE id = ?", [$this->contactA]);
     fgRole($mode);
-    expect(fgTimeline($this, $this->cle))->not->toHaveKey('fiche');
+    // Lot 3 F7 (conception §2.1) : « mise à l'écart, jamais de disparition » — la fiche est RENDUE, avec `ecart`, et plus aucun droit d'écrire.
+    $r = fgTimeline($this, $this->cle);
+    expect($r['fiche']['contact_id'])->toBe($this->contactA)
+        ->and($r['fiche']['ecart']['le'])->toBe('2026-11-01')
+        ->and($r['fiche']['droit_ecrire']['verdict'])->toBe('non')
+        ->and($r['fiche']['etat_prospection'])->toBe('ecarte');
 })->with(['app', 'proprio']);
 
 test('2b. personne opposée : droit_ecrire « non / opposition »', function () {
@@ -224,4 +234,94 @@ test('5c. personne opposée : appel et rappel refusés (404), rien écrit', func
     $this->postJson("/api/v1/crm/persons/{$this->cle}/appels", ['compte_rendu' => 'Appel'])->assertNotFound();
     $this->postJson("/api/v1/crm/persons/{$this->cle}/rappel", ['le' => '2027-01-12'])->assertNotFound();
     expect(DB::table('activities')->count())->toBe(0);
+});
+
+// ── F10 : notes internes (kind = note) ──────────────────────────────────────────────────────────────────────────────
+
+function fnoteOppositionEmail(string $courriel): void
+{
+    DB::table('opt_out')->insert(['email' => $courriel, 'email_hash' => ListeSuppression::empreinte($courriel), 'source' => 'test', 'reason' => 'gdpr_art21', 'scope' => 'business', 'created_at' => now()]);
+}
+
+function fnoteMigration(string $fichier): object
+{
+    return require database_path('migrations/' . $fichier);
+}
+
+test('F10-1. une note s’insère (le CHECK l’accepte), rattachée au contact, sans valeur dans la réponse ni le journal', function (string $mode) {
+    $u = fgActeur($this->espaceA->id, 'operator');
+    $this->actingAs($u);
+    fgRole($mode);
+    $r = $this->postJson("/api/v1/crm/persons/{$this->cle}/notes", ['texte' => 'Souhaite un devis en janvier'])->assertStatus(201);
+    fgFin();
+    $l = DB::table('activities')->where('kind', 'note')->get();
+    expect($l)->toHaveCount(1)->and((int) $r->json('id'))->toBe((int) $l[0]->id)
+        ->and((int) $l[0]->contact_id)->toBe($this->contactA)->and($l[0]->person_key)->toBe($this->cle)
+        ->and($l[0]->user_id)->toBe($u->id)->and($l[0]->workspace_id)->toBe($this->espaceA->id)
+        ->and($l[0]->content)->toBe('Souhaite un devis en janvier');
+    expect(json_encode($r->json()))->not->toContain('devis');
+})->with(['app', 'proprio']);
+
+test('F10-2. un kind inconnu reste refusé par le CHECK', function () {
+    expect(fn () => DB::table('activities')->insert([
+        'workspace_id' => $this->espaceA->id, 'type' => 'inbound', 'kind' => 'inconnu_f10', 'title' => 'x', 'occurred_at' => now(), 'created_at' => now(),
+    ]))->toThrow(QueryException::class);
+});
+
+test('F10-3. double clic → une seule note ; texte vide ou > 5000 → 422', function () {
+    $this->actingAs(fgActeur($this->espaceA->id, 'operator'));
+    $this->postJson("/api/v1/crm/persons/{$this->cle}/notes", ['texte' => 'Une note'])->assertStatus(201);
+    $this->postJson("/api/v1/crm/persons/{$this->cle}/notes", ['texte' => 'Une note'])->assertOk();
+    expect(DB::table('activities')->where('kind', 'note')->count())->toBe(1);
+    $this->postJson("/api/v1/crm/persons/{$this->cle}/notes", ['texte' => str_repeat('x', 5001)])->assertStatus(422);
+    $this->postJson("/api/v1/crm/persons/{$this->cle}/notes", ['texte' => ''])->assertStatus(422);
+    expect(DB::table('activities')->where('kind', 'note')->count())->toBe(1);
+});
+
+test('F10-4. contact OPPOSÉ (STOP e-mail) → note acceptée', function () {
+    $this->actingAs(fgActeur($this->espaceA->id, 'operator'));
+    fnoteOppositionEmail('alice@example.test');
+    $this->postJson("/api/v1/crm/persons/{$this->cle}/notes", ['texte' => 'Opposée, à ne plus solliciter'])->assertStatus(201);
+    expect(DB::table('activities')->where('kind', 'note')->count())->toBe(1);
+});
+
+test('F10-5. contact mis à l’écart → 409 ecarte ; effacé → 409 efface ; rien écrit', function () {
+    $this->actingAs(fgActeur($this->espaceA->id, 'operator'));
+    DB::update("UPDATE contacts SET deleted_at = now(), metadata = '{\"mis_a_l_ecart_le\":\"2026-11-01\",\"motif\":\"opposition\"}'::jsonb WHERE id = ?", [$this->contactA]);
+    $this->postJson("/api/v1/crm/persons/{$this->cle}/notes", ['texte' => 'Note'])->assertStatus(409)->assertJsonPath('error', 'ecarte');
+    DB::update("UPDATE contacts SET metadata = '{\"mis_a_l_ecart_le\":\"2026-11-01\",\"motif\":\"demande_effacement\"}'::jsonb WHERE id = ?", [$this->contactA]);
+    $this->postJson("/api/v1/crm/persons/{$this->cle}/notes", ['texte' => 'Note'])->assertStatus(409)->assertJsonPath('error', 'efface');
+    expect(DB::table('activities')->where('kind', 'note')->count())->toBe(0);
+});
+
+test('F10-6. personKey inconnu, mal formée ou d’un autre espace → 404 ; viewer → 403', function () {
+    $this->actingAs(fgActeur($this->espaceA->id, 'operator'));
+    $this->postJson('/api/v1/crm/persons/' . str_repeat('a', 64) . '/notes', ['texte' => 'Note'])->assertNotFound();
+    $this->postJson('/api/v1/crm/persons/pas-une-cle/notes', ['texte' => 'Note'])->assertNotFound();
+    $cleB = CleDePersonne::pour('bob@example.test');
+    $this->postJson("/api/v1/crm/persons/{$cleB}/notes", ['texte' => 'Note'])->assertNotFound();
+    $this->actingAs(fgActeur($this->espaceA->id, 'viewer'));
+    $this->postJson("/api/v1/crm/persons/{$this->cle}/notes", ['texte' => 'Note'])->assertForbidden();
+    expect(DB::table('activities')->where('kind', 'note')->count())->toBe(0);
+});
+
+test('F10-7. la note sort dans l’export RGPD (art. 15)', function () {
+    Storage::fake('local');
+    $this->actingAs(fgActeur($this->espaceA->id, 'operator'));
+    $this->postJson("/api/v1/crm/persons/{$this->cle}/notes", ['texte' => 'Note pour export'])->assertStatus(201);
+    $r = app(GdprPortabilityService::class)->export('alice@example.test');
+    $contenu = json_decode(Crypt::decryptString(Storage::disk('local')->get('gdpr-exports/' . $r['token'] . '.enc')), true, 512, JSON_THROW_ON_ERROR);
+    expect(collect($contenu['activities'])->pluck('kind')->all())->toContain('note');
+});
+
+test('F10-8. les deux migrations se rejouent deux fois ; le CHECK est validé ; leur retour est inerte', function () {
+    foreach (['2026_12_22_000400_activities_kind_note.php', '2026_12_22_000410_activities_kind_note_validate.php'] as $f) {
+        $m = fnoteMigration($f);
+        $m->up();
+        $m->up();
+        $m->down();
+    }
+    $c = DB::selectOne("SELECT convalidated, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'activities_kind_check'");
+    expect((bool) $c->convalidated)->toBeTrue()->and($c->def)->toContain("'note'");
+    expect(Taxonomy::ACTIVITY_KINDS)->toContain('note');
 });

@@ -17,7 +17,10 @@ use Tests\TestCase;
  */
 uses(TestCase::class, RefreshDatabase::class);
 
-beforeEach(fn () => $this->seed(PermissionsAndRolesSeeder::class));
+beforeEach(function () {
+    $this->seed(PermissionsAndRolesSeeder::class);
+    config()->set('crm.provenance_tiers.cle_empreinte_telephone', str_repeat('k', 32)); // clé de test : empreintes des numéros opposés
+});
 
 function paEspace(): string
 {
@@ -69,7 +72,7 @@ test('1 sans session : 401 ; chaque route porte une permission', function () {
             expect(collect($route->gatherMiddleware())->contains(fn ($m) => is_string($m) && str_starts_with($m, 'permission:')), $route->uri())->toBeTrue();
         }
     }
-    expect($vues)->toBe(5);
+    expect($vues)->toBe(8); // 5 routes d'origine + POST …/opposition (V2-09) + file et décision des propositions (V2-04), toutes sous permission
 });
 
 test('2 liste par site, filtre, cloisonnée par espace, fiches fusionnées masquées', function () {
@@ -307,4 +310,34 @@ test('14 compte avec data.export et companies.update mais sans contacts.view_pii
 
     $rep = $this->postJson("/api/v1/prospects-apporteurs/{$autre}/rattacher", ['vers' => $p])->assertOk()->getContent();
     expect($rep)->not->toContain('+33633333333');
+});
+
+test('15 rattacher et corriger : une opposition connue par le seul numéro (opt_out) suit la personne', function () {
+    $a = paEspace();
+    paCompte($a, 'owner');
+    [, $principal] = paProspect($a, ['telephone' => '+33644444444']);
+    [, $doublon] = paProspect($a, ['telephone' => '+33655555555']);
+    [, $corrige] = paProspect($a, ['telephone' => '+33666666666']);
+    foreach (['+33655555555', '+33666666666'] as $n) {
+        DB::table('opt_out')->insert(['phone' => $n, 'scope' => 'business', 'source' => 'test', 'created_at' => now()]);
+    }
+    $oppositions = fn (string $id): array => $this->getJson("/api/v1/prospects-apporteurs/{$id}")->assertOk()->json('data.oppositions');
+    expect($oppositions($principal))->toBe([])->and($oppositions($corrige))->toBe(['appel', 'sms']);
+
+    $this->postJson("/api/v1/prospects-apporteurs/{$doublon}/rattacher", ['vers' => $principal])->assertOk();
+    $this->putJson("/api/v1/prospects-apporteurs/{$corrige}", ['telephone' => '+33677777777'])->assertOk()->assertJsonPath('data.telephone', '+33677777777');
+    expect($oppositions($principal))->toBe(['appel', 'sms'])->and($oppositions($corrige))->toBe(['appel', 'sms']);
+});
+
+test('16 rattacher sans clé d\'empreinte : 503, rien n\'est écrit ; sans numéro à contrôler, le geste passe', function () {
+    $a = paEspace();
+    paCompte($a, 'owner');
+    [, $principal] = paProspect($a);
+    [, $doublon] = paProspect($a, ['telephone' => '+33655555555']);
+    [, $sansNumero] = paProspect($a);
+    config()->set('crm.provenance_tiers.cle_empreinte_telephone', null);
+    $this->postJson("/api/v1/prospects-apporteurs/{$doublon}/rattacher", ['vers' => $principal])->assertStatus(503);
+    expect(DB::table('commerciaux_collectes')->where('id', $doublon)->value('fusionnee_dans'))->toBeNull()
+        ->and(DB::table('commerciaux_collectes_sources')->where('commercial_id', $principal)->count())->toBe(1);
+    $this->postJson("/api/v1/prospects-apporteurs/{$sansNumero}/rattacher", ['vers' => $principal])->assertOk();
 });

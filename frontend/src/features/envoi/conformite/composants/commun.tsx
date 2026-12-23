@@ -100,8 +100,10 @@ export function Etiquette({ htmlFor, children }: { htmlFor: string; children: Re
   );
 }
 
-/** Phrase d'erreur d'une requête d'écriture (message du serveur si présent). */
+/** Phrase d'erreur d'une requête d'écriture : message du serveur, sauf le texte technique d'une panne imprévue. */
 export function messageDErreur(e: unknown, defaut: string): string {
-  const corps = (e as { response?: { data?: { message?: unknown } } } | null)?.response?.data?.message;
-  return typeof corps === 'string' ? corps : defaut;
+  const corps = (e as { response?: { data?: { message?: unknown; exception?: unknown } } } | null)?.response?.data;
+  // Panne non gérée : Laravel répond « Server Error », ou le détail de l'exception en mode debug.
+  if (corps?.message === 'Server Error' || corps?.exception !== undefined) return defaut;
+  return typeof corps?.message === 'string' ? corps.message : defaut;
 }

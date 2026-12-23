@@ -11,10 +11,16 @@ final class LotDestinataires
     /**
      * @param  list<Destinataire>  $destinataires
      * @param  array<string, int>  $compteurs
+     * @param  list<int>  $effetsExclusions  personnes écartées par chaque élément de « Exclure aussi », dans l'ordre saisi (une personne peut l'être par plusieurs)
+     * @param  array<int, list<int>>  $entreprisesTouchees  entreprise => rangs des éléments qui y écartent une adresse ; elle peut rester contactée par une autre
+     * @param  array<string, list<int>>  $entreprisesDoublons  empreinte d'un destinataire retenu => autres entreprises du lot qui portent cette même adresse
      */
     public function __construct(
         public readonly array $destinataires,
         public readonly array $compteurs,
         public readonly ?int $curseurSuivant,   // null = fin de la cible
+        public readonly array $effetsExclusions = [],
+        public readonly array $entreprisesTouchees = [],
+        public readonly array $entreprisesDoublons = [],
     ) {}
 }

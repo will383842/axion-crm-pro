@@ -2,9 +2,11 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Journal\JournalActions;
 use App\Http\Controllers\Api\Auth\PasswordResetController;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\User;
+use App\Services\Auth\DeconnexionPartout;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -183,6 +185,13 @@ class UsersController extends ApiController
 
             setPermissionsTeamId($espace);
             $compte->assignRole($valide['role']);
+
+            // L8-03 : journal strict, dans la transaction. Adresse : empreinte seule.
+            $journal = app(JournalActions::class);
+            $journal->ecrire('compte.invite', 'user', (string) $compte->id, [
+                'role' => $valide['role'],
+                'empreinte_adresse' => $journal->empreinte($valide['email']),
+            ]);
 
             return $compte;
         });
@@ -381,6 +390,10 @@ class UsersController extends ApiController
                 return;
             }
 
+            $avant = DB::table('user_workspaces')
+                ->where('user_id', $user->id)->where('workspace_id', $espace)->value('role_slug')
+                ?? $user->getRoleNames()->first();
+
             // Le role vit a DEUX endroits — `user_workspaces.role_slug`, qui
             // est la verite du schema, et les tables de Spatie, qui portent les
             // permissions effectives. Les ecrire toutes les deux, ou la console
@@ -392,6 +405,14 @@ class UsersController extends ApiController
 
             setPermissionsTeamId($espace);
             $user->syncRoles([$valide['role']]);
+
+            // L8-03 : journal strict ; s'il échoue (503), tout le geste est annulé.
+            if ($avant !== $valide['role']) {
+                app(JournalActions::class)->ecrire('role.change', 'user', (string) $user->id, [
+                    'avant' => $avant,
+                    'apres' => $valide['role'],
+                ]);
+            }
         });
 
         return $this->ok(['data' => $this->vue($user->refresh())]);
@@ -447,6 +468,11 @@ class UsersController extends ApiController
                 ->update(['revoked_at' => now()]);
 
             $user->delete();
+
+            app(JournalActions::class)->ecrire('compte.ferme', 'user', (string) $user->id);
+
+            // L8-06 : un compte fermé ne garde ni jeton ni session.
+            app(DeconnexionPartout::class)->revoquerAcces($user);
         });
 
         return $this->ok(['closed' => (string) $user->getKey()]);

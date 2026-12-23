@@ -27,8 +27,8 @@ final class ComposeurSequenceMessage implements ComposeurSequence
             throw new RuntimeException('Message-ID réservé invalide.');
         }
         [$local] = explode('@', $d->expediteur, 2);
-        $url = JetonDesinscription::url($d->workspaceId, InscriptionsEnvoi::creer($d->workspaceId, $d->destinataire));
-        $entite = trim((string) $this->identite['raison_sociale'] . ' ' . (string) $this->identite['forme']);
+        // ENV-L1-DESINSC : le domaine d'envoi est celui de l'expéditeur (ignoré si l'interrupteur est éteint).
+        $url = JetonDesinscription::url($d->workspaceId, InscriptionsEnvoi::creer($d->workspaceId, $d->destinataire), substr((string) strrchr($d->expediteur, '@'), 1));
 
         $brut = $this->composeur->composer(new DemandeMessage(
             partieLocale: $local,
@@ -42,7 +42,7 @@ final class ComposeurSequenceMessage implements ComposeurSequence
             jetonEnvoi: substr(hash('sha256', $d->messageId), 0, 32),
             urlDesinscription: $url,
             mailtoDesinscription: 'mailto:' . $d->expediteur . '?subject=STOP',
-            entite: $entite,
+            entite: self::entite($this->identite),
             adressePostale: (string) $this->identite['adresse_postale'],
             texteArt14: (string) $this->identite['bloc_information'],
             inReplyTo: $d->inReplyTo,
@@ -56,6 +56,22 @@ final class ComposeurSequenceMessage implements ComposeurSequence
         }
 
         return $remplace;
+    }
+
+    /** @param array<string, mixed> $identite */
+    private static function entite(array $identite): string
+    {
+        return trim((string) $identite['raison_sociale'] . ' ' . (string) $identite['forme']);
+    }
+
+    /**
+     * Pied des messages de l'espace, sans le lien de désinscription : le texte même que `composer()` écrit.
+     *
+     * @param  array<string, mixed>  $identite
+     */
+    public static function pied(array $identite): string
+    {
+        return ComposeurMessage::pied(self::entite($identite), (string) $identite['adresse_postale'], (string) $identite['bloc_information']);
     }
 
     /**

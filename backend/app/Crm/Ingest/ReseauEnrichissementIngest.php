@@ -28,6 +28,16 @@ final class ReseauEnrichissementIngest
 
     private const LIMITE_CANDIDATS = 30;
 
+    /**
+     * La réception est-elle ouverte ? Drapeau ouvert ET colonne `charge` classée « couverte » (export et effacement par adresse) :
+     * un drapeau posé par erreur ne suffit jamais. Toute autre valeur ferme.
+     */
+    public static function ouverte(): bool
+    {
+        return config('crm.ingest.reseau_enrichissements_enabled') === true
+            && config('crm.ingest.reseau_enrichissements_charge_classement') === 'couverte';
+    }
+
     public function dejaRecu(string $espace, string $eventId): bool
     {
         return DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('event_id', $eventId)->exists();
@@ -199,7 +209,8 @@ final class ReseauEnrichissementIngest
     {
         $domaine = Rapprochement::domaineSite($e['site_web'] ?? null);
         $partages = $domaine === null ? [] : DB::table('adresses_partagees')->where('workspace_id', $espace)->where('domaine', $domaine)->pluck('domaine')->map(static fn ($x): string => (string) $x)->all();
-        $lignes = DB::table('companies')->where('workspace_id', $espace)->where(function ($q) use ($e, $domaine): void {
+        // Corbeille comprise, volontairement : une fiche supprimée est signalée (`a_la_corbeille`), jamais recréée en double.
+        $lignes = DB::table('companies')->select(['*', 'deleted_at'])->where('workspace_id', $espace)->where(function ($q) use ($e, $domaine): void {
             if (! empty($e['siret'])) {
                 $q->orWhere('siret', $e['siret']);
             }
@@ -217,7 +228,7 @@ final class ReseauEnrichissementIngest
 
         $contacts = new Collection;
         if ($p !== null) {
-            $contacts = DB::table('contacts')->where('workspace_id', $espace)->where(function ($q) use ($p, $lignes): void {
+            $contacts = DB::table('contacts')->select(['*', 'deleted_at'])->where('workspace_id', $espace)->where(function ($q) use ($p, $lignes): void {
                 $q->whereIn('company_id', $lignes->pluck('id')->all());
                 if (! empty($p['email'])) {
                     $q->orWhere('email', mb_strtolower(trim($p['email'])));

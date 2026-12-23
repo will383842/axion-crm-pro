@@ -25,6 +25,7 @@ use App\Envoi\Sequence\LecteurFicheDb;
 use App\Envoi\Sequence\ParametresExpedition;
 use App\Envoi\Sequence\Sequenceur;
 use App\Envoi\Simulateur\FauxServeurEnvoi;
+use App\Models\User;
 use App\Services\Dedup\DeduplicationService;
 use App\Socle\Alertes\Alerte;
 use App\Socle\Alertes\CanalConsole;
@@ -122,7 +123,7 @@ final class EssaiABlanc
         return $rapport;
     }
 
-    /** Espace jetable (annulé avec la transaction) : id seul, jamais lu ailleurs. */
+    /** Espace jetable et son propriétaire FICTIF (annulés avec la transaction) : le registre des départs exige un propriétaire de l'espace. */
     private function creerEspaceFictif(): string
     {
         $id = (string) Str::uuid();
@@ -130,6 +131,13 @@ final class EssaiABlanc
             'id' => $id, 'slug' => 'essai-a-blanc-' . substr(str_replace('-', '', $id), 0, 12), 'name' => 'Essai a blanc',
             'settings' => '{}', 'cost_cap_eur' => 100, 'is_active' => true, 'created_at' => now(), 'updated_at' => now(),
         ]);
+        $proprietaire = (string) Str::uuid();
+        DB::table('users')->insert([
+            'id' => $proprietaire, 'email' => 'proprietaire-' . $proprietaire . '@essai.example.test', 'name' => 'Essai a blanc',
+            'password_hash' => '!', 'created_at' => now(), 'updated_at' => now(), // aucun mot de passe ne correspond
+        ]);
+        $role = DB::table('roles')->where('name', 'owner')->value('id') ?? DB::table('roles')->insertGetId(['name' => 'owner', 'guard_name' => 'web']);
+        DB::table('model_has_roles')->insert(['role_id' => $role, 'model_type' => User::class, 'model_id' => $proprietaire, 'team_id' => $id]);
 
         return $id;
     }

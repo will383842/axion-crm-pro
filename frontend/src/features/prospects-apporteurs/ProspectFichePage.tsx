@@ -1,0 +1,171 @@
+/**
+ * V2-09 — fiche d'un prospect apporteur d'affaires (écran E-11) : provenance (« vu sur N sites »), correction, opposition par canal, rattachement.
+ * Une opposition est DÉFINITIVE : aucun bouton pour la retirer. Un conflit (409) est affiché, jamais avalé : le PUT envoie `updated_at`
+ * (verrou optimiste), donc une fiche modifiée entre-temps est refusée au lieu d'être écrasée. Vider le téléphone n'est pas une correction :
+ * le champ vide n'est pas envoyé. Un rattachement ne supprime rien ; ensuite on ouvre la fiche principale (l'ancienne n'est plus servie). Le serveur filtre l'espace et la permission.
+ */
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate, useParams } from '@tanstack/react-router';
+import { Card, Input, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
+import { api } from '@/lib/api';
+import { LIBELLES_CHAMPS, LigneOrigine, type Champ, type ValeurVue } from './origines';
+
+interface Fiche {
+  id: string;
+  site_id: string;
+  url: string;
+  nom: string | null;
+  telephone: string | null;
+  code_postal: string | null;
+  departement: string | null;
+  region: string | null;
+  vu_sur_sites: number;
+  derniere_vue_le?: string | null;
+  absente_depuis?: string | null;
+  oppositions: string[];
+  updated_at: string | null;
+  /** V2-04 — d'où vient chaque information ; `retenue` faux : vue ailleurs, jamais écrite sur la fiche. */
+  origines?: (ValeurVue & { champ: Champ; retenue: boolean })[];
+  a_decider?: number;
+  sources: { site_id: string; url: string; vu_le: string | null }[];
+}
+
+const CANAUX: { cle: 'email' | 'sms' | 'appel'; libelle: string }[] = [
+  { cle: 'email', libelle: 'E-mail (professionnel et grand public)' },
+  { cle: 'sms', libelle: 'SMS' },
+  { cle: 'appel', libelle: 'Appel (fixe et automatisé)' },
+];
+
+const jour = (date: string) => new Date(date).toLocaleDateString('fr-FR');
+
+function messageErreur(e: unknown): string {
+  const r = (e as { response?: { status?: number; data?: { message?: string } } }).response;
+  if (r?.status === 409) return r.data?.message === 'numero oppose' ? 'Ce numéro est opposé : la modification est refusée.' : (r.data?.message ?? 'Conflit : la fiche a changé.');
+  if (r?.status === 422) return 'Données refusées : vérifiez le numéro (format international, exemple +33100000000).';
+  return r?.data?.message ?? 'L’action a échoué.';
+}
+
+export function ProspectFichePage() {
+  const { prospectId } = useParams({ strict: false });
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const cle = ['prospect-apporteur', prospectId];
+  const fiche = useQuery({ queryKey: cle, queryFn: async () => (await api.get<{ data: Fiche }>(`/prospects-apporteurs/${prospectId}`)).data.data });
+  const [nom, setNom] = useState<string | null>(null);
+  const [tel, setTel] = useState<string | null>(null);
+  const [vers, setVers] = useState('');
+  const [erreur, setErreur] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const apres = (texte: string) => () => { setErreur(null); setMessage(texte); void qc.invalidateQueries({ queryKey: cle }); };
+  const echec = (e: unknown) => { setMessage(null); setErreur(messageErreur(e)); };
+
+  const corriger = useMutation({
+    mutationFn: async (corps: Record<string, string | null>) => (await api.put<unknown>(`/prospects-apporteurs/${prospectId}`, { ...corps, updated_at: fiche.data?.updated_at ?? null })).data,
+    onSuccess: () => { setNom(null); setTel(null); apres('Correction enregistrée.')(); }, onError: echec,
+  });
+  const opposer = useMutation({
+    mutationFn: async (canal: string) => (await api.post<unknown>(`/prospects-apporteurs/${prospectId}/opposition`, { canal })).data,
+    onSuccess: apres('Opposition enregistrée : elle est définitive.'), onError: echec,
+  });
+  const rattacher = useMutation({
+    mutationFn: async () => (await api.post<unknown>(`/prospects-apporteurs/${prospectId}/rattacher`, { vers: vers.trim() })).data,
+    onSuccess: () => {
+      // La fiche rattachée n'est plus servie (404) : on ouvre la fiche principale, sans relire l'ancienne.
+      const cible = vers.trim();
+      qc.removeQueries({ queryKey: cle });
+      void navigate({ to: '/prospects-apporteurs/$prospectId', params: { prospectId: cible } });
+    },
+    onError: echec,
+  });
+
+  if (fiche.isPending) return <div className="flex justify-center py-12"><Spinner /></div>;
+  if (fiche.error !== null) return <QueryErrorState error={fiche.error} contexte="cette fiche prospect" onRetry={() => void fiche.refetch()} />;
+  const f = fiche.data;
+
+  return (
+    <div>
+      <PageHeader title={f.nom ?? 'Prospect sans nom'} subtitle={`Vu sur ${f.vu_sur_sites} site${f.vu_sur_sites > 1 ? 's' : ''}`} />
+      {erreur !== null && <p role="alert" className="mb-4 rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800">{erreur}</p>}
+      {message !== null && <p role="status" className="mb-4 text-sm text-green-800">{message}</p>}
+
+      <Card padding="md" className="mb-6">
+        <h2 className="mb-3 text-sm font-semibold">D’où vient chaque information</h2>
+        {(f.a_decider ?? 0) > 0 && (
+          <p className="mb-3 text-sm"><Link to="/prospects-apporteurs/a-verifier" search={{ prospect: f.id }} className="font-semibold underline">À vérifier : {f.a_decider} question{f.a_decider === 1 ? '' : 's'} sur cette fiche</Link></p>
+        )}
+        <dl className="mb-4 space-y-2 text-sm">
+          {(f.origines ?? []).map((o, i) => (
+            <div key={i} data-testid={`origine-${o.champ}`} className={o.retenue ? '' : 'pl-4 text-slate-600 dark:text-slate-300'}>
+              <dt className="inline font-semibold">{o.retenue ? LIBELLES_CHAMPS[o.champ] : `${LIBELLES_CHAMPS[o.champ]}, autre valeur vue`} : </dt>
+              <dd className="inline"><span className="break-words">{o.valeur}</span><span className="block text-xs text-slate-600 dark:text-slate-300"><LigneOrigine o={o} /></span></dd>
+            </div>
+          ))}
+        </dl>
+        {f.derniere_vue_le ? <p className="mb-2 text-sm">Dernière vue le {jour(f.derniere_vue_le)}</p> : null}
+        {f.absente_depuis ? <p className="mb-2 text-sm text-amber-800">N’est plus sur le site depuis le {jour(f.absente_depuis)}</p> : null}
+        <h3 className="mb-1 text-xs font-semibold">Pages où la fiche a été vue</h3>
+        <ul className="text-sm">
+          {f.sources.map((s) => (<li key={`${s.site_id}-${s.url}`}>{s.url}</li>))}
+          {f.sources.length === 0 && <li>{f.url}</li>}
+        </ul>
+      </Card>
+
+      <SiDroit
+        droit="modifier"
+        sinon={
+          <Card padding="md" className="mb-6">
+            <h2 className="mb-3 text-sm font-semibold">Téléphone</h2>
+            <p className="text-sm" data-testid="telephone-en-lecture">{f.telephone ?? '—'}</p>
+          </Card>
+        }
+      >
+      <Card padding="md" className="mb-6">
+        <h2 className="mb-3 text-sm font-semibold">Corriger</h2>
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="flex flex-col gap-1 text-xs font-semibold">Nom
+            <Input aria-label="Nom" value={nom ?? f.nom ?? ''} maxLength={200} onChange={(e) => setNom(e.target.value)} className="w-64" />
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-semibold">Téléphone
+            <Input aria-label="Téléphone" value={tel ?? f.telephone ?? ''} placeholder="+33…" onChange={(e) => setTel(e.target.value)} className="w-48" />
+          </label>
+          <button type="button" disabled={corriger.isPending || (nom === null && (tel === null || tel.trim() === ''))} className="rounded border px-3 py-1.5 text-sm disabled:opacity-50"
+            onClick={() => corriger.mutate({ ...(nom !== null ? { nom } : {}), ...(tel !== null && tel.trim() !== '' ? { telephone: tel.trim() } : {}) })}>
+            Enregistrer la correction
+          </button>
+        </div>
+      </Card>
+      </SiDroit>
+
+      <Card padding="md" className="mb-6">
+        <h2 className="mb-3 text-sm font-semibold">Opposition par canal (définitive)</h2>
+        <ul className="space-y-2 text-sm">
+          {CANAUX.map((c) => {
+            const oppose = f.oppositions.includes(c.cle);
+            return (
+              <li key={c.cle} className={oppose ? 'text-slate-500' : ''} data-testid={`canal-${c.cle}`}>
+                <span>{c.libelle}</span>{' '}
+                {oppose ? <strong>Opposé</strong> : (
+                  <SiDroit droit="modifier">
+                  <button type="button" disabled={opposer.isPending} className="ml-2 rounded border px-2 py-0.5 text-xs" aria-label={`Poser l’opposition ${c.cle}`}
+                    onClick={() => opposer.mutate(c.cle)}>Poser l’opposition</button>
+                  </SiDroit>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </Card>
+
+      <SiDroit droit="modifier">
+      <Card padding="md">
+        <h2 className="mb-3 text-sm font-semibold">Rattacher à une autre fiche</h2>
+        <div className="flex flex-wrap items-end gap-3">
+          <Input aria-label="Identifiant de la fiche principale" value={vers} onChange={(e) => setVers(e.target.value)} placeholder="Identifiant de la fiche principale" className="w-96" />
+          <button type="button" disabled={rattacher.isPending || vers.trim() === ''} className="rounded border px-3 py-1.5 text-sm disabled:opacity-50" onClick={() => rattacher.mutate()}>Rattacher</button>
+        </div>
+      </Card>
+      </SiDroit>
+    </div>
+  );
+}

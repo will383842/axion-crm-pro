@@ -22,6 +22,7 @@ use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\AuteurRegistre;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\Support\ServeurAvantInjection;
 use Tests\TestCase;
@@ -31,7 +32,7 @@ uses(TestCase::class, RefreshDatabase::class)->group('envoi');
 const PAUSE_DOMAINE = 'zz-pause.example.invalid';
 
 beforeEach(function () {
-    $this->ws = F::espace('zz-t-seq');
+    $this->ws = AuteurRegistre::espace('zz-t-seq');
     FonctionsEspace::regler($this->ws, 'federations', true);
     $this->maintenant = new DateTimeImmutable('2026-11-16 10:00:00', new DateTimeZone('Europe/Paris'));
     (new DepotSocleDb)->eteindreTemoins($this->ws, 'test-pause');

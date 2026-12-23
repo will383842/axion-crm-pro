@@ -14,6 +14,7 @@ import { gestesPermis } from '@/features/envoi/campagnes/composants/GestesCampag
 import { demoDb } from '../../base';
 import { decalage, FUSEAU_DEMO, maintenant } from '../../horloge';
 import { api, delai, erreur, etatForce, filtrerTexte, lireRecherche, paginer, repondreEtatForce } from '../../outils';
+import { handlersLiens } from './liens-campagne';
 
 import type { Campagne, Destinataire, EvenementEnvoi } from '../../donnees/types';
 
@@ -29,6 +30,7 @@ function suivi(c: Campagne | undefined) {
   if (c === undefined) return null;
   const reste: Partial<Campagne> = { ...c };
   delete reste.ab_objet;
+  delete reste.exclure_deja_recus;
   return { ...reste, etapes: Math.min(3, c.etapes), envoi_ferme: false, version: 1, blocage: BLOCAGES_DEMO[String(c.id)]?.blocage ?? null };
 }
 
@@ -66,6 +68,8 @@ function campagnesBlocageDemo(): Campagne[] {
 }
 
 const trouverCampagne = (id: string): Campagne | undefined => demoDb.campagnes.trouver(id) ?? campagnesBlocageDemo().find((c) => String(c.id) === id);
+/** Campagne de démo dont la préparation a écarté des personnes qui avaient déjà reçu le message. */
+const DEJA_RECUS_DEMO: Readonly<Record<string, number>> = { 'cmp-11': 12 };
 /** Limite de refus affichée à côté du taux (en %). */
 const LIMITE_REFUS = 2;
 /** Plafond de messages par jour pour une campagne, toutes boîtes comprises. */
@@ -220,6 +224,7 @@ function fiche(campagne: Campagne) {
   const reponses = demoDb.reponses.filtrer((r) => r.campagne_id === campagne.id);
   const events = evenementsDe(campagne.id);
   const envoyes = campagne.envoyes;
+  const dejaRecus = DEJA_RECUS_DEMO[String(campagne.id)] ?? 0;
 
   const sequence = Array.from({ length: campagne.etapes }, (_, i) => {
     const etape = i + 1;
@@ -303,11 +308,11 @@ function fiche(campagne: Campagne) {
       rebonds_mous: dests.filter((d) => d.etat === 'rebond_mou').length,
       oppositions: dests.filter((d) => d.etat === 'desinscrit' || d.etat === 'plainte').length,
       arretes_campagne: 0,
-      exclus_preparation: compte('exclus'),
+      exclus_preparation: compte('exclus') + dejaRecus,
       issues: issuesDe(dests, campagne.statut === 'terminee'),
     },
     // Démo : la préparation est toujours finie pour une campagne qui a dépassé « à valider » ; sans séquence, elle n'a pas démarré.
-    preparation: campagne.statut === 'brouillon' || campagne.statut === 'a_valider' ? null : { etat: 'terminee', motif: null, inscrits: campagne.cible.total, membres: campagne.cible.total },
+    preparation: campagne.statut === 'brouillon' || campagne.statut === 'a_valider' ? null : { etat: 'terminee', motif: null, inscrits: campagne.cible.total, membres: campagne.cible.total + dejaRecus, ...(dejaRecus > 0 ? { deja_recu: dejaRecus } : {}) },
     par_boite: parBoite,
     par_jour: parJour,
     ab,
@@ -334,6 +339,7 @@ const GESTES_OUVERTS: Record<string, readonly Campagne['statut'][]> = Object.fro
 );
 
 export const handlers: HttpHandler[] = [
+  ...handlersLiens,
   http.get(api('/envoi/campagnes'), async ({ request }) => {
     await delai();
     const forcee = await repondreEtatForce(request, { data: [], meta: paginer([], request).meta, par_statut: {}, maintenant: maintenant().toISOString() });
@@ -469,7 +475,7 @@ export const handlers: HttpHandler[] = [
     if (!c) return introuvable();
     const corps = (await request.json().catch(() => ({}))) as { nom?: unknown; garder_cible?: unknown; garder_messages?: unknown; exclure_deja_recus?: unknown };
     const nom = typeof corps.nom === 'string' && corps.nom.trim() !== '' ? corps.nom.trim() : `${c.nom} (copie)`;
-    const exclure = corps.exclure_deja_recus === true;
+    const exclure = corps.exclure_deja_recus !== false;
     const copie: Campagne = {
       ...structuredClone(c),
       id: prochainIdentifiant(),
@@ -483,6 +489,7 @@ export const handlers: HttpHandler[] = [
       etapes: corps.garder_messages === false ? 1 : c.etapes,
       cible: exclure ? { ...c.cible, total: Math.max(0, c.cible.total - c.envoyes) } : { ...c.cible },
       total: exclure ? Math.max(0, c.total - c.envoyes) : c.total,
+      exclure_deja_recus: exclure,
     };
     return HttpResponse.json(suivi(demoDb.campagnes.ajouter(copie)), { status: 201 });
   }),

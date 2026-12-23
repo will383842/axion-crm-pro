@@ -189,7 +189,7 @@ export function MediaDetailPage() {
                   {data.website}
                 </a>
               ) : (
-                <span className="text-slate-400">—</span>
+                <span className="text-slate-500">—</span>
               )}
             </li>
             <li>

@@ -28,6 +28,7 @@ import {
   QueryErrorState,
   Skeleton,
 } from '@/components/ui';
+import { useMesPermissions } from '@/lib/permissions';
 
 // ---------------------------------------------------------------------------
 // Types & constantes
@@ -222,7 +223,7 @@ export function TagsManagerPage() {
         title="Étiquettes"
         subtitle="Pour classer les entreprises : zone, secteur, taille, intérêt, et les vôtres."
         actions={
-          <Button variant={campagne ? 'secondary' : 'primary'} size="md" iconLeft={<Plus className="h-4 w-4" />} onClick={openCreateModal}>
+          <Button droit="modifier" variant={campagne ? 'secondary' : 'primary'} size="md" iconLeft={<Plus className="h-4 w-4" />} onClick={openCreateModal}>
             Nouvelle étiquette
           </Button>
         }
@@ -278,7 +279,7 @@ export function TagsManagerPage() {
                 Campagne vers cette étiquette
               </Link>
             ) : null}
-            <Button variant="secondary" size="md" className="h-11 sm:h-9" iconLeft={<Download className="h-4 w-4" />} loading={exporter.isPending} onClick={() => exporter.mutate(choisie)}>
+            <Button droit="exporter" variant="secondary" size="md" className="h-11 sm:h-9" iconLeft={<Download className="h-4 w-4" />} loading={exporter.isPending} onClick={() => exporter.mutate(choisie)}>
               Exporter (CSV)
             </Button>
           </div>
@@ -300,7 +301,7 @@ export function TagsManagerPage() {
           title="Aucune étiquette"
           description="Aucune étiquette pour l’instant."
           action={
-            <Button variant="primary" size="md" iconLeft={<Plus className="h-4 w-4" />} onClick={openCreateModal}>
+            <Button droit="modifier" variant="primary" size="md" iconLeft={<Plus className="h-4 w-4" />} onClick={openCreateModal}>
               Créer une étiquette
             </Button>
           }
@@ -448,6 +449,7 @@ function TagPill({
   avecCampagne: boolean;
 }) {
   const canEdit = tag.kind === 'manual';
+  const { refuse } = useMesPermissions();
   return (
     <span className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs ${pillClass(tag.color)}`}>
       {canEdit && avecChoix ? (
@@ -457,7 +459,7 @@ function TagPill({
       ) : (
         <span className="font-medium">{tag.name}</span>
       )}
-      <span className="opacity-60 tabular-nums">{tag.companies_count}</span>
+      <span className="tabular-nums">{tag.companies_count}</span>
       {canEdit && avecCampagne ? (
         <Link
           to="/envoi/campagnes/nouvelle"
@@ -469,7 +471,7 @@ function TagPill({
           <Megaphone className="h-4 w-4" aria-hidden="true" />
         </Link>
       ) : null}
-      {canEdit ? (
+      {canEdit && !refuse('supprimer') ? (
         <button
           type="button"
           onClick={onDelete}

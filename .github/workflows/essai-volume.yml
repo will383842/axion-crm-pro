@@ -1,0 +1,115 @@
+name: Essai de volume (fiches fictives)
+
+# L8-13. Base JETABLE du runner, données FICTIVES (crm:volume-fictif), jamais un serveur réel.
+# Ni secret, ni accès distant, ni environnement protégé. Jamais sur chaque PR.
+on:
+  schedule:
+    - cron: '17 3 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: essai-volume
+  cancel-in-progress: false
+
+jobs:
+  volume:
+    name: Générer 500 000 fiches fictives puis mesurer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      APP_ENV: testing
+      ENVOI_REEL_ACTIF: 'false'
+      VOLUME_FICTIF_AUTORISE: '1'
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: '5432'
+      DB_DATABASE: axion_crm_test
+      DB_USERNAME: axion
+      DB_PASSWORD: axion_dev_only
+      DB_APP_USERNAME: axion_app
+      DB_APP_PASSWORD: axion_app_test_only
+      REDIS_HOST: 127.0.0.1
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+      MOCK_MODE: 'true'
+      MOCK_SMTP: 'true'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo, pdo_pgsql, redis, intl, mbstring, bcmath, zip
+          coverage: none
+          tools: composer:v2
+
+      - name: Préparer l'arborescence Laravel inscriptible
+        # Ni `bootstrap/cache` ni `storage/**` ne sont versionnés : sans eux, `composer install`
+        # échoue dès `artisan package:discover`. Même préparation que `ci.yml`.
+        run: |
+          set -euo pipefail
+          mkdir -p backend/bootstrap/cache \
+                   backend/storage/app/private \
+                   backend/storage/framework/cache/data \
+                   backend/storage/framework/sessions \
+                   backend/storage/framework/testing \
+                   backend/storage/framework/views \
+                   backend/storage/logs
+          cp .env.example backend/.env
+
+      - name: Installer les dépendances
+        working-directory: backend
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Base Postgres jetable (PostGIS + pgvector + pg_partman) et Redis
+        run: |
+          set -euo pipefail
+          IMG="ghcr.io/${{ github.repository_owner }}/axion-crm-pro-postgres:16-3.5-vector-partman"
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker pull "$IMG" || docker build -f Dockerfile.postgres -t "$IMG" .
+          docker run -d --name axion-ci-postgres --network host --shm-size=1g \
+            -e POSTGRES_USER=axion -e POSTGRES_PASSWORD=axion_dev_only -e POSTGRES_DB=axion_crm_test \
+            -e POSTGRES_INITDB_ARGS="--encoding=UTF-8 --lc-collate=C --lc-ctype=C" \
+            "$IMG" -c fsync=off -c full_page_writes=off -c synchronous_commit=off -c max_connections=300
+          docker run -d --name axion-ci-redis --network host redis:7.2-alpine
+          for i in $(seq 1 90); do
+            if docker exec -e PGPASSWORD=axion_dev_only axion-ci-postgres \
+                 psql -h 127.0.0.1 -U axion -d axion_crm_test -tAc 'select 1' >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::la base jetable n'a pas démarré"
+          exit 1
+
+      - name: Migrer la base jetable
+        working-directory: backend
+        run: |
+          php artisan key:generate --force
+          php artisan migrate --force
+
+      - name: Générer les fiches fictives
+        working-directory: backend
+        run: php artisan crm:volume-fictif --fiches=500000 --espace=volume-fictif
+
+      - name: Mesurer (rapport JSON, première mesure non bloquante)
+        working-directory: backend
+        run: |
+          mkdir -p storage/app
+          php artisan db:partman-maintenir || true
+          php artisan crm:volume-mesurer --repetitions=20 --sortie=storage/app/volume-mesures.json
+
+      - name: Publier le rapport
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: volume-mesures
+          path: backend/storage/app/volume-mesures.json
+          if-no-files-found: warn
+          retention-days: 30

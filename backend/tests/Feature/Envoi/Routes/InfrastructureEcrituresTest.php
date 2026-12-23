@@ -9,6 +9,7 @@ use App\Envoi\Dns\ResolveurDnsSysteme;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Support\WorkspaceContext;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\Support\ContratOpenApiEnvoi;
@@ -135,6 +136,19 @@ test('POST /envoi/domaines : domaine et flux enregistrés, plan DNS rendu, aucun
     expect($r->getContent())->toContain('{IP_ENVOI}')->and($r->getContent())->not->toMatch('/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/');
 });
 
+test('POST /envoi/domaines : le flux « reseau » est admis et gardé tel quel en base (colonne envoi_domaines.flux)', function () {
+    $s = semerR15($this);
+    $this->app->instance(ResolveurDns::class, new FauxResolveurDnsR15);
+    $this->actingAs($s['owner'])->postJson('/api/v1/envoi/domaines', ['nom' => 'reseau-fictif-flux.fr', 'flux' => 'reseau'])->assertCreated();
+    expect(WorkspaceContext::run($s['espace']->id, fn () => DB::table('envoi_domaines')->where('nom', 'reseau-fictif-flux.fr')->value('flux')))->toBe('reseau');
+});
+
+test('POST /envoi/domaines : flux vide ou hors liste refusé (422), rien écrit', function (mixed $flux) {
+    $s = semerR15($this);
+    $this->actingAs($s['owner'])->postJson('/api/v1/envoi/domaines', ['nom' => 'flux-refuse-fictif.fr', 'flux' => $flux])->assertStatus(422);
+    expect(compterDomaines($s['espace']->id, 'flux-refuse-fictif.fr'))->toBe(0);
+})->with(['vide' => [''], 'majuscule' => ['Reseau'], 'inconnu' => ['pub'], 'tableau' => [['reseau']]]);
+
 test('rejeu de POST /envoi/domaines : pas de doublon, même identifiant', function () {
     $s = semerR15($this);
     $a = $this->actingAs($s['owner'])->postJson('/api/v1/envoi/domaines', ['nom' => 'rejeu-fictif-r15.fr', 'flux' => 'prospection'])->assertCreated()->json();
@@ -182,36 +196,37 @@ test('chaque POST d’écriture : 403 pour l’opérateur, l’administrateur et
     expect($compter())->toBe($avant);
 });
 
-test('POST dns/verifier avec le VRAI résolveur : mta-sts vers une adresse interne, aucune requête HTTP sortante', function () {
+test('POST dns/verifier avec le VRAI résolveur lié : lecture en base, aucun résolveur interrogé, aucune requête HTTP sortante', function () {
     $s = semerR15($this);
     Http::fake();
-    $this->app->instance(ResolveurDns::class, new ResolveurDnsSysteme(
-        fn (string $nom, int $type) => $type === DNS_A && $nom === 'mta-sts.' . DOM_R15 ? [['ip' => '127.0.0.1']] : [],
-    ));
+    $appels = 0;
+    $this->app->instance(ResolveurDns::class, new ResolveurDnsSysteme(function () use (&$appels) {
+        $appels++;
+
+        return [];
+    }));
     $this->actingAs($s['owner'])->postJson('/api/v1/envoi/domaines/' . $s['domaine'] . '/dns/verifier')->assertOk();
     Http::assertNothingSent();
+    expect($appels)->toBe(0);
 });
 
-test('POST dns/verifier : ControleurDns avec le résolveur faux ; date de vérification posée si tout est prêt', function () {
+test('POST dns/verifier : un seul rôle contrôlé (SPF) ne suffit pas, le résultat est « incomplet » et jamais « prêt »', function () {
+    Carbon::setTestNow('2026-12-22 12:00:00');
     $s = semerR15($this);
     $nom = DOM_R15;
-    config(['envoi.dns.domaines' => [$nom => ['selecteur' => 's1', 'helo' => 'mail.' . $nom, 'ip' => '192.0.2.10']]]);
-    $faux = new FauxResolveurDnsR15(
-        txt: [
-            $nom => ['v=spf1 ip4:192.0.2.10 -all'],
-            's1._domainkey.' . $nom => ['v=DKIM1; k=rsa; p=' . base64_encode(str_repeat('k', 300))],
-            '_dmarc.' . $nom => ['v=DMARC1; p=none; rua=mailto:rapports@' . $nom],
-            'bounce.' . $nom => ['v=spf1 ip4:192.0.2.10 -all'],
-        ],
-        a: ['mail.' . $nom => ['192.0.2.10']],
-        ptr: ['192.0.2.10' => ['mail.' . $nom]],
-    );
-    $faux->mx['bounce.' . $nom] = ['reception.rebonds.example.test'];
+    $faux = new FauxResolveurDnsR15;
     $this->app->instance(ResolveurDns::class, $faux);
+    $points = json_encode(['spf_present' => 'ok', 'spf_unique' => 'ok', 'spf_se_termine_par_all' => 'ok', 'spf_10_resolutions_max' => 'ok', 'spf_autorise_ip' => 'ok']);
+    WorkspaceContext::run($s['espace']->id, fn () => DB::table('envoi_domaines_parametres_dns')->insert([
+        'workspace_id' => $s['espace']->id, 'domaine' => $nom, 'role' => 'spf', 'points' => $points, 'controle_le' => '2026-12-22 06:00:00+00',
+    ]));
     $r = $this->actingAs($s['owner'])->postJson('/api/v1/envoi/domaines/' . $s['domaine'] . '/dns/verifier')->assertOk();
-    expect($faux->appels)->toBeGreaterThan(0)->and($r->json('pret'))->toBeTrue();
-    expect(WorkspaceContext::run($s['espace']->id, fn () => DB::table('envoi_domaines')->where('id', $s['domaine'])->value('spf_verifie_le')))->not->toBeNull();
-    expect(WorkspaceContext::run($s['espace']->id, fn () => DB::table('envoi_controles_dns')->where('domaine', $nom)->count()))->toBe(1);
+    $etats = array_column($r->json('dns'), 'etat', 'role');
+    expect($faux->appels)->toBe(0)->and($r->json('pret'))->toBeFalse()->and($r->json('controle'))->toBe('incomplet')
+        ->and($etats['spf'])->toBe('ok')->and($etats['dkim'])->toBe('absent');
+    Carbon::setTestNow();
+    expect(WorkspaceContext::run($s['espace']->id, fn () => DB::table('envoi_domaines')->where('id', $s['domaine'])->value('spf_verifie_le')))->toBeNull();
+    expect(WorkspaceContext::run($s['espace']->id, fn () => DB::table('envoi_controles_dns')->where('domaine', $nom)->count()))->toBe(0);
 });
 
 test('POST dns/verifier sur le domaine d’un autre espace : 404, et le résolveur n’est pas interrogé', function () {

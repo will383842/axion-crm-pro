@@ -1,5 +1,7 @@
 import axios, { isAxiosError } from 'axios';
 import type { AxiosError } from 'axios';
+import { memoriserArrivee } from './arrivee-console';
+import { demanderConfirmation, ENTETE_CONFIRMATION } from './confirmation-forte';
 
 const baseURL = import.meta.env['VITE_API_BASE_URL'] ?? 'https://api.localhost';
 
@@ -44,13 +46,18 @@ api.interceptors.request.use(async (config) => {
 // Ce n'est pas une coquetterie de typage : sans forme déclarée, rien
 // n'empêchait de lire `data.errors` (au pluriel) ou `data.code` et de croire
 // que la redirection marchait. Le contrat du serveur est écrit ici, une fois.
-type ReponseErreurApi = { error?: string };
+type ReponseErreurApi = { error?: string; message?: string; methode?: string };
 
 api.interceptors.response.use(
   (resp) => resp,
-  (error: unknown) => {
+  async (error: unknown) => {
     const erreur = isAxiosError(error) ? (error as AxiosError<ReponseErreurApi>) : null;
     const status = erreur?.response?.status;
+    // Traduit ICI, une fois : plusieurs écrans affichent `message` tel quel.
+    const corps = erreur?.response?.data;
+    if (status === 403 && corps?.message !== undefined && REFUS_EN_ANGLAIS.has(corps.message)) {
+      corps.message = MESSAGE_REFUS;
+    }
     const code = erreur?.response?.data?.error;
 
     // `prefer-promise-reject-errors` : on rejette avec une valeur dont le type
@@ -66,6 +73,7 @@ api.interceptors.response.use(
       window.location.pathname.startsWith(p),
     );
     if (status === 401 && !pageAuth) {
+      memoriserArrivee();
       window.location.assign('/login');
       return Promise.reject(rejet);
     }
@@ -76,6 +84,7 @@ api.interceptors.response.use(
     // resterait devant un ecran en erreur sans savoir quoi faire - alors que
     // l'etape suivante tient en six chiffres.
     if (status === 403 && code === 'two_factor_required' && !window.location.pathname.startsWith('/2fa')) {
+      memoriserArrivee();
       window.location.assign('/2fa');
       return Promise.reject(rejet);
     }
@@ -83,8 +92,18 @@ api.interceptors.response.use(
     // Meme raisonnement pour la premiere connexion : le serveur renvoie vers
     // l'enrolement, l'interface doit y conduire.
     if (status === 403 && code === 'first_login_required' && !window.location.pathname.startsWith('/2fa')) {
+      memoriserArrivee();
       window.location.assign('/2fa');
       return Promise.reject(rejet);
+    }
+
+    // ENV-L4B : geste sensible d'envoi. Le refus arrive AVANT le geste : rejouer la même requête avec le code est sans risque de doublon.
+    if (status === 403 && erreur?.config !== undefined) {
+      const saisi = await demanderConfirmation(erreur.response?.data);
+      if (saisi !== null) {
+        erreur.config.headers.set(ENTETE_CONFIRMATION, saisi);
+        return api.request(erreur.config);
+      }
     }
 
     return Promise.reject(rejet);
@@ -213,6 +232,10 @@ export const MESSAGES_DES_CODES: Readonly<Record<string, string>> = {
     'Les étiquettes automatiques ou proposées par l’IA ne se suppriment pas : elles reviendraient seules.',
   requete_trop_longue: 'La recherche prend trop de temps. Affinez les filtres.',
 };
+
+/** Les deux refus 403 que le serveur écrit en anglais (Spatie et les politiques Laravel). */
+const REFUS_EN_ANGLAIS = new Set(['User does not have the right permissions.', 'This action is unauthorized.']);
+export const MESSAGE_REFUS = 'Vous n’avez pas les droits pour cette action.';
 
 export function messageApiLisible(err: unknown): string | null {
   if (typeof err !== 'object' || err === null) return null;

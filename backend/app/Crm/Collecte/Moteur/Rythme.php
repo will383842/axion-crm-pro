@@ -4,6 +4,7 @@ namespace App\Crm\Collecte\Moteur;
 
 use Carbon\CarbonImmutable;
 use Closure;
+use Illuminate\Support\Sleep;
 
 /**
  * V1-39 — la politesse d'un passage sur UN site, réglée par site : délai, concurrence, plage horaire, plafond par
@@ -36,8 +37,9 @@ final class Rythme
     /**
      * @param  array<string, mixed>  $reglages  réglages du site (valeurs bornées ici)
      * @param  (Closure(int): void)|null  $dormir  attente en millisecondes (remplaçable en test)
+     * @param  (Closure(): ?string)|null  $controle  appelé après l'attente, juste avant CHAQUE connexion : un motif non nul arrête le passage
      */
-    public function __construct(array $reglages, private int $faitsAujourdhui = 0, ?Closure $dormir = null)
+    public function __construct(array $reglages, private int $faitsAujourdhui = 0, ?Closure $dormir = null, private readonly ?Closure $controle = null)
     {
         $entier = static fn (string $cle, int $defaut, int $min, int $max): int => max($min, min($max, is_int($reglages[$cle] ?? null) ? $reglages[$cle] : $defaut));
         $fuseau = is_string($reglages['fuseau'] ?? null) && in_array($reglages['fuseau'], timezone_identifiers_list(), true) ? $reglages['fuseau'] : 'Europe/Paris';
@@ -53,7 +55,7 @@ final class Rythme
             'fuseau' => $fuseau,
         ];
         $this->dormir = $dormir ?? static function (int $ms): void {
-            usleep($ms * 1000);
+            Sleep::usleep($ms * 1000); // vraie attente, sauf `Sleep::fake()` dans un test
         };
     }
 
@@ -117,6 +119,9 @@ final class Rythme
             }
             ($this->dormir)($ms);
             $this->fenetre = 0;
+        }
+        if ($this->controle !== null && ($motif = ($this->controle)()) !== null) {
+            return $this->arret = $motif;
         }
         $this->passage++;
         $this->faitsAujourdhui++;

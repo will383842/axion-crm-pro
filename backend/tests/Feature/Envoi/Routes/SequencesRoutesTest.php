@@ -11,6 +11,7 @@ use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\ConfirmationForteAccordee;
 use Tests\Support\ContratOpenApiEnvoi;
 use Tests\Support\LienCampagneSequence;
 use Tests\TestCase;
@@ -22,6 +23,7 @@ uses(TestCase::class, RefreshDatabase::class)->group('envoi');
  * `ContratOpenApiEnvoi::ecartsReponse` n'est pas utilisé pour les 4xx (le contrat S2-CONTRATS n'est pas encore fusionné) : statut seul.
  */
 beforeEach(function () {
+    ConfirmationForteAccordee::poser($this->app); // ENV-L4B : jouée pour de vrai dans ConfirmationForteEnvoiTest
     $this->seed(PermissionsAndRolesSeeder::class);
     $this->resolutions = 0;
     $this->app->bind(ServeurEnvoi::class, function () {

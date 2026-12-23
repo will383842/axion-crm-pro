@@ -247,7 +247,7 @@ final class Segments
      * liste de suppression, registre manuel (portée « adresse »). Limite : l'adresse en clair n'est pas stockée, donc les portées
      * « domaine » et « organisation » du registre manuel ne sont pas relues ici ; l'envoi les revérifie (`peutContacter`).
      */
-    private static function emailOpposeParEmpreinte(string $espaceId, string $empreinte): bool
+    public static function emailOpposeParEmpreinte(string $espaceId, string $empreinte): bool
     {
         if ((bool) DB::selectOne('SELECT commerciaux_collectes_opposee(?::uuid, NULL, NULL, ?) AS o', [$espaceId, $empreinte])->o) {
             return true;

@@ -196,6 +196,11 @@ function CarteProposition({
         <div className="min-w-0 flex-1">
           <div className="text-xs text-slate-500 dark:text-slate-400">
             {type} · {LIBELLES_ORIGINE[p.origine] ?? 'Un partenaire'} propose
+            {p.origine === 'apporteur' ? (
+              <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
+                Proposé par un apporteur
+              </span>
+            ) : null}
           </div>
           <div className="mt-0.5 break-words text-sm font-semibold text-slate-900 dark:text-white">
             {p.fiche_supprimee ? 'Cette fiche est à la corbeille' : (p.fiche ?? 'Fiche introuvable')}
@@ -207,7 +212,7 @@ function CarteProposition({
                 <span className="sr-only">Valeur actuelle : </span>
                 {p.valeur_actuelle ?? '(vide)'}
               </span>
-              <span aria-hidden="true" className="text-slate-400">
+              <span aria-hidden="true" className="text-slate-500">
                 →
               </span>
               <span className="break-words font-semibold text-slate-900 dark:text-white">

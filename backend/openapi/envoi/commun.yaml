@@ -73,7 +73,7 @@ components:
       enum: [brouillon, a_valider, programmee, en_cours, en_pause, terminee, arretee]
     TypeCible:
       type: string
-      enum: [liste, audience, etiquette, carnet]
+      enum: [liste, audience, etiquette, carnet, tous]
     CibleCampagne:
       type: object
       required: [type, reference, libelle, total]
@@ -405,8 +405,12 @@ components:
         id: { $ref: '#/components/schemas/Identifiant' }
         portee:
           type: string
-          enum: [adresse, organisation, domaine]
-        valeur: { type: string }
+          enum: [adresse, organisation, domaine, telephone]
+          description: |
+            `telephone` : numéro mis à l'écart depuis une fiche (appel et SMS) ; il ne s'inscrit pas par cette API.
+        valeur:
+          type: string
+          description: Forme montrable ; une adresse ou un numéro est toujours masqué.
         motif: { type: string }
         inscrite_le: { $ref: '#/components/schemas/Horodatage' }
         source: { $ref: '#/components/schemas/SourceDesinscription' }

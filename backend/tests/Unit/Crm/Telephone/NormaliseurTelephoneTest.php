@@ -81,3 +81,30 @@ it('dédoublonne les empreintes et ne change pas les existantes', function () {
 it('ne rend aucune empreinte pour une saisie vide', function () {
     expect(N::empreintesARechercher(null))->toBe([])->and(N::empreintesARechercher('  '))->toBe([]);
 });
+
+it('V4-15 : un numéro trop long pour son pays n\'est jamais lu, ni en national ni en international', function (string $brut) {
+    expect(N::internationale($brut))->toBeNull()->and(N::normaliser($brut))->toBeNull();
+})->with([
+    '+33 1 99 00 00 71 / 72', '+33 1 99 00 00 71 12', '0033 1 99 00 00 71 / 72', '+33 1 99 00', '+262 692 00 00 70 1', '+262 0692 00 00 70 1', '+590 690 00 00 70 12', '+594 694 00 00 70 12', '+596 696 00 00 70 12',
+    '+508 41 00 70 1', '+508 508 41 00 70 12', '+687 25 00 70 1', '+689 40 00 00 70 1', '+262 692 00 00', '+687 25 00', '+689 40 00 00',
+    '+32 2 000 00 71 / 72', '+44 20 7946 0958 12', '+376 800 070 / 071', '+376 800 070 / 800 071', '+376 800 070 - 071', '+49 30 1234567 / 68',
+]);
+
+it('V4-15 : le 0 est toléré après l\'indicatif, outre-mer et pays où il ne fait pas partie du numéro', function (string $brut, string $attendu) {
+    expect(N::internationale($brut))->toBe($attendu);
+})->with([
+    ['+262 0692 00 00 70', '+262692000070'], ['00262 (0)692 00 00 70', '+262692000070'], ['+590 0690 00 00 70', '+590690000070'], ['+594 0694 00 00 70', '+594694000070'], ['+596 0696 00 00 70', '+596696000070'],
+    ['+508 0508 41 00 70', '+508508410070'], ['+508 0 41 00 70', '+508410070'], ['+687 0 25 00 70', '+687250070'], ['+689 0 40 00 00 70', '+68940000070'], ['+32 (0)2 000 00 70', '+3220000070'], ['+39 02 0000 0070', '+390200000070'],
+]);
+
+it('V4-15 : un numéro étranger déjà bien lu garde sa valeur', function (string $brut, string $attendu) {
+    expect(N::internationale($brut))->toBe($attendu);
+})->with([
+    ['+44 20 7946 0958', '+442079460958'], ['+44 20 7946 - 0958', '+442079460958'], ['+1 202-555-0100', '+12025550100'], ['+32 2/000 00 70', '+3220000070'], ['+32/470/00/00/70', '+32470000070'], ['+49 30 123456-78', '+493012345678'],
+    ['+376 800 070', '+376800070'], ['+687 25 00 70', '+687250070'], ['+689 40 00 00 70', '+68940000070'], ['+508 41 00 70', '+508410070'], ['+65 6000 0070', '+6560000070'], ['+269 700 00 70', '+2697000070'],
+]);
+
+it('V4-15 : la valeur rendue par la lecture d\'avant reste parmi les formes cherchées', function (string $brut, string $ancienne) {
+    expect(N::formesInternationales($brut))->toContain($ancienne)
+        ->and(N::empreintesARechercher($brut))->toContain(EmpreinteTelephone::de($ancienne));
+})->with([['+33 1 99 00 00 71 / 72', '+3319900007172'], ['+262 0692 00 00 70', '+2620692000070'], ['0692 00 00 70', '+2620692000070'], ['+32 02 000 00 70', '+32020000070'], ['+687 25 00 70 12', '+68725007012']]);

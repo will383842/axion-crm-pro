@@ -47,6 +47,11 @@ const V110_PUBLIQUES = [
     'POST api/internal/partners/v1/reseau-complement-entreprise' => 'Canal partenaires (V3-08a) : VerificateurCanalPartners (HMAC, anti-rejeu), drapeau fermé par défaut = 503.',
     'POST api/internal/partners/v1/reseau-enrichissement-contact' => 'Canal partenaires (MC-03) : VerificateurCanalPartners, drapeau fermé = 503.',
     'POST api/internal/partners/v1/reseau-apporteur-declaration' => 'Canal partenaires (V3-06) : VerificateurCanalPartners, drapeau fermé = 503.',
+    'POST api/internal/espace-apporteur/v1/ping' => 'Canal espace apporteur (V4-02) : VerificateurCanalEspace, HMAC + nonce, éteint par défaut (404).',
+    'POST api/internal/espace-apporteur/v1/entreprises/recherche' => 'Même canal (V4-03) : lecture de l annuaire, aucune donnée de personne.',
+    'POST api/internal/espace-apporteur/v1/entreprises/fiche' => 'Même canal (V4-03).',
+    'GET|POST|PUT|PATCH|DELETE|OPTIONS api/internal/espace-apporteur/v1/{reste?}' => 'Même canal : attrape-tout, 404 vide derrière le même vérificateur.',
+    'POST api/internal/partners/v1/reseau-apporteur-indicateurs' => 'Canal partenaires (V2-36c) : VerificateurCanalPartners (HMAC, anti-rejeu), drapeau fermé par défaut = 503.',
     // Fichiers privés : Laravel refuse toute URL sans signature valide (ServeFile / ReceiveFile).
     'GET storage/{path}' => 'URL temporaire signée exigée (404 en production sans signature).',
     'PUT storage/{path}' => 'Dépôt par URL temporaire signée exigée, même contrôle.',
@@ -72,6 +77,7 @@ const V110_COMPTE_SEUL = [
     'POST api/v1/auth/code-email/renvoyer' => 'Redemander ce code.',
     'GET api/v1/auth/password/change' => 'État de son propre mot de passe.',
     'POST api/v1/auth/password/change' => 'Changer son propre mot de passe, quel que soit son rôle.',
+    'POST api/v1/auth/sessions/fermer-toutes' => 'Fermer SES autres sessions et jetons : cible = compte connecté, aucun paramètre de compte (preuve : DeconnexionPartoutTest).',
     'GET api/v1/compte/appareils' => 'Ses propres appareils de confiance (filtré sur user_id).',
     'POST api/v1/compte/appareils/{id}/retirer' => 'Retirer l un de SES appareils (404 sur celui d un autre).',
     'POST api/v1/compte/code' => 'Recevoir un code pour un geste sur son compte.',
@@ -246,6 +252,16 @@ test('V1-10 — la recette assistée : l’administrateur et l’opérateur reç
         ->assertNotFound();
 });
 
+test('V2-16b — réparer et valider une réparation portent la permission de la recette assistée', function () {
+    foreach (['reparer-avec-claude', 'valider-reparation'] as $geste) {
+        $route = collect(Route::getRoutes()->getRoutes())
+            ->first(fn (RouteDef $r) => $r->uri() === 'api/v1/collecte/recettes/{recette}/' . $geste && in_array('POST', $r->methods(), true));
+
+        expect($route)->not->toBeNull();
+        expect($route->gatherMiddleware())->toContain('permission:scraping.assist');
+    }
+});
+
 test('V1-10 — la migration scraping.assist est rejouable et ne donne le droit qu’au propriétaire', function () {
     $this->seed(PermissionsAndRolesSeeder::class);
     $migration = require database_path('migrations/2026_12_17_120100_permission_scraping_assist.php');
@@ -258,4 +274,17 @@ test('V1-10 — la migration scraping.assist est rejouable et ne donne le droit 
         ->where('p.name', 'scraping.assist')->orderBy('r.name')->pluck('r.name')->all();
 
     expect($roles)->toBe(['owner']);
+});
+
+test('V1-10 — V4-18 : les collectes GitHub Actions sont gardées, et seul le propriétaire passe', function () {
+    $this->seed(PermissionsAndRolesSeeder::class);
+    foreach (['GET' => 'api/v1/collecte/github', 'POST' => 'api/v1/collecte/github/{cle}/lancer'] as $methode => $uri) {
+        $route = collect(Route::getRoutes()->getRoutes())->first(fn (RouteDef $r) => $r->uri() === $uri && in_array($methode, $r->methods(), true));
+        expect($route)->not->toBeNull();
+        expect($route->gatherMiddleware())->toContain('permission:scraping.run');
+    }
+
+    foreach (['admin', 'operator', 'viewer'] as $role) {
+        $this->actingAs(v110Membre($role))->getJson('/api/v1/collecte/github')->assertForbidden();
+    }
 });

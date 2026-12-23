@@ -1,0 +1,139 @@
+openapi: 3.1.0
+info:
+  title: CRM — segments des apporteurs
+  version: 0.1.0
+  description: |
+    V2-36c et V2-36e. Des NOMBRES seulement, jamais un apporteur. Aucune de ces routes n'envoie ni ne prépare un envoi.
+    404 si la console est fermée ; 503 si l'espace du réseau est absent.
+servers:
+  - url: /api/v1
+paths:
+  /crm/reseau-segments/criteres:
+    get:
+      operationId: listerCriteresApporteurs
+      summary: Registre des critères
+      description: Permission `companies.view`.
+      responses:
+        '200':
+          description: Critères proposés.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Critere' }
+  /crm/reseau-segments/apercu:
+    post:
+      operationId: apercuSegmentApporteurs
+      summary: Compter les apporteurs au contrat
+      description: Permission `companies.update`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Segment' }
+      responses:
+        '200':
+          description: Compte, avertissement et flux (choisi par le serveur).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [compte, avertissement, flux]
+                    properties:
+                      compte: { type: integer, minimum: 0 }
+                      avertissement: { type: [string, 'null'] }
+                      flux: { type: string, enum: [reseau] }
+        '422': { description: Critère inconnu ou interdit, borne ou période invalide. }
+  /crm/reseau-segments/controle-contenu:
+    post:
+      operationId: controlerContenuApporteurs
+      summary: Garde de contenu pendant la saisie (rien n'est écrit)
+      description: Permission `companies.update`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [texte]
+              properties:
+                texte: { type: [string, 'null'], maxLength: 20000 }
+      responses:
+        '200':
+          description: Passage refusé, ou null.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [refus]
+                    properties:
+                      refus: { type: [string, 'null'] }
+  /crm/reseau-segments/validations:
+    post:
+      operationId: validerCampagneApporteurs
+      summary: Validation humaine journalisée (aucun envoi)
+      description: Permission `workspaces.manage`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/Segment'
+                - type: object
+                  required: [nom, texte]
+                  properties:
+                    nom: { type: string, maxLength: 200 }
+                    texte: { type: string, maxLength: 20000 }
+      responses:
+        '201':
+          description: Ligne du journal.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [id, compte, avertissement]
+                    properties:
+                      id: { type: integer }
+                      compte: { type: integer, minimum: 1 }
+                      avertissement: { type: [string, 'null'] }
+        '422': { description: Contenu refusé, critère invalide ou aucun destinataire. }
+components:
+  schemas:
+    Critere:
+      type: object
+      required: [nom, libelle, type, source, periode]
+      properties:
+        nom: { type: string }
+        libelle: { type: string }
+        type: { type: string, enum: [intervalle, booleen, liste, dates] }
+        source: { type: string }
+        periode: { type: boolean }
+    Segment:
+      type: object
+      properties:
+        criteres: { type: object, additionalProperties: true }
+        periode:
+          oneOf:
+            - type: object
+              required: [du, au]
+              properties:
+                du: { type: string, format: date }
+                au: { type: string, format: date }
+            - { type: 'null' }

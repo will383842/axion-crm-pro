@@ -34,7 +34,7 @@ Aucun prix, aucun secret, aucune référence d'achat dans cette liste. Cocher ch
 
 Variables de l'envoi (toutes posées dans le `.env` du serveur du CRM, jamais dans le dépôt ; le modèle est `.env.example`) :
 `ENVOI_REEL_ACTIF`, `ENVOI_PLAFOND_JOUR`, `ENVOI_RELEVE_ACTIF`, `ENVOI_FOURRE_TOUT_ESPACE`, `ENVOI_FOURRE_TOUT_BOITES`, `ENVOI_TEMOINS_RELEVE_ACTIF`,
-`ENVOI_PLAFOND_GLOBAL_JOUR`, `ENVOI_PLAFOND_GLOBAL_BORNE`, `ENVOI_CHAUFFE_PLAFOND_DOMAINE_JOUR`, `ENVOI_CHAUFFE_PLAFOND_IP_JOUR`, `ENVOI_CLE_EMPREINTE`, `ENVOI_CLES_CODES_CAMPAGNE`, `ENVOI_CLE_CODES_CAMPAGNE_VERSION`,
+`ENVOI_PLAFOND_GLOBAL_JOUR`, `ENVOI_PLAFOND_GLOBAL_BORNE`, `ENVOI_CHAUFFE_PLAFOND_DOMAINE_JOUR`, `ENVOI_CHAUFFE_PLAFOND_IP_JOUR`, `ENVOI_CLE_EMPREINTE`, `ENVOI_CLE_EMPREINTE_PERSONNES`, `ENVOI_CLES_CODES_CAMPAGNE`, `ENVOI_CLE_CODES_CAMPAGNE_VERSION`,
 `ENVOI_CLE_DESINSCRIPTION`, `ENVOI_DESINSCRIPTION_VALIDITE_JOURS`, `ENVOI_DESINSCRIPTION_HOTE`,
 `ENVOI_DESINSCRIPTION_URL_APP`, `ENVOI_DESINSCRIPTION_URL_API`, `ENVOI_CONTACT_DESINSCRIPTION`, `ENVOI_K1_ACTIF`,
 `ENVOI_SERVEUR_URLS`, `ENVOI_SERVEUR_SECRETS`, `ENVOI_SERVEUR_CLE_ID`, `ENVOI_SERVEUR_CLE_IDS`,
@@ -50,13 +50,93 @@ Variables de l'envoi (toutes posées dans le `.env` du serveur du CRM, jamais da
 - Retour arrière : annuler l'achat chez le fournisseur ; rien n'est posé dans le CRM.
 
 ## J-21 — serveur installé
-1. Geste : suivre `infra/serveur-envoi/RUNBOOK.md` (installation, puis DKIM, puis la ligne `PASSERELLE_KUMO_URL`).
+1. Geste : suivre `infra/serveur-envoi/RUNBOOK.md` (installation, puis DKIM), **poser `limites.json`** (section suivante), puis
+   la ligne `PASSERELLE_KUMO_URL`. Ordre imposé : **la passerelle AVANT le CRM**, à l'installation comme à chaque mise à jour.
+   **Aucun envoi entre les deux** : un CRM pas encore à jour compte un refus de la passerelle comme un échec, et arrête le contact au dixième.
+   Si l'envoi réel tourne déjà : `php artisan envoi:tout-arreter <ID_ESPACE>` avant, `php artisan envoi:reprendre <ID_ESPACE>` après.
 2. Poser sur le serveur du CRM : `ENVOI_SERVEUR_URLS`, `ENVOI_SERVEUR_SECRETS`, `ENVOI_SERVEUR_CLE_ID`,
    `ENVOI_SERVEUR_CLE_IDS`, `ENVOI_SERVEUR_CA_PATH`, `ENVOI_SERVEUR_CLIENT_CERT_PATH`, `ENVOI_SERVEUR_CLIENT_KEY_PATH`,
    `ENVOI_SERVEUR_EMPREINTE_CLE`, `ENVOI_SERVEUR_CONNECT_TIMEOUT`, `ENVOI_SERVEUR_TIMEOUT`.
 - Contrôle : `curl -s https://<SERVEUR_ENVOI>/v1/sante` répond (passerelle servie) ; sur le serveur d'envoi,
   `curl -s http://127.0.0.1:8000/api/check-liveness/` répond.
 - Retour arrière : arrêter le service sur le serveur ; `ENVOI_SERVEUR_URLS` reste vide.
+
+## J-21 — garde-fous du serveur d'envoi (`limites.json`), AVANT `PASSERELLE_KUMO_URL`
+
+Le serveur d'envoi refuse seul ce qui sort de ce fichier, même si le CRM se trompe. Sans lui, ou s'il est invalide, il répond 503
+`limites_indisponibles` : rien ne part, rien n'est perdu. Le CRM ne peut ni l'écrire ni le lire.
+
+**1. Préparer** `/root/limites.json` sur le serveur d'envoi, à partir de `infra/serveur-envoi/passerelle/limites.example.json`. Toutes les
+clés sont obligatoires, aucune autre n'est admise ; les nombres sont des entiers ; les noms sont en minuscules, sans `https://` ni `*`.
+
+| Clé | Contenu |
+|---|---|
+| `version` | entier, à augmenter à **chaque** modification : c'est lui qu'on relit au contrôle |
+| `domaines_from` | les domaines d'envoi `<DOMAINE_ENVOI_1>` à `<DOMAINE_ENVOI_12>` |
+| `hotes_liens` | **tous** les hôtes de liens et d'images admis (liste ci-dessous) |
+| `domaines_interdits` | domaines jamais admis, sous-domaines compris. L'emporte sur `hotes_liens` : ne pas y mettre un domaine dont dépend l'hôte de désinscription |
+| `domaines_suspendus` | domaines d'envoi à arrêter tout de suite, sans toucher au CRM |
+| `plafonds` | `jour` et `heure` par espace, `domaine_jour` par domaine d'envoi, `global_jour` pour tout le serveur |
+| `debit_minute` | messages par minute, tous espaces confondus ; 1 au moins (à 0, le fichier est refusé : pour tout couper, voir « Coupure ») |
+
+`hotes_liens`, nom **exact** (un domaine n'admet pas ses sous-domaines ; `www.` se déclare à part) :
+- l'hôte du lien de désinscription, présent dans **chaque** message : celui de `ENVOI_DESINSCRIPTION_URL_APP` ou `ENVOI_DESINSCRIPTION_URL_API`
+  (selon `ENVOI_DESINSCRIPTION_HOTE`) ; si `ENVOI_DESINSCRIPTION_PAR_DOMAINE=true`, **un hôte par domaine**, `<PRÉFIXE>.<DOMAINE_ENVOI_1>` à
+  `<PRÉFIXE>.<DOMAINE_ENVOI_12>` (`<PRÉFIXE>` = `ENVOI_DESINSCRIPTION_PREFIXE`) ;
+- tout hôte cité dans le **pied de message** (identité et bloc d'information, écran « Réglages → Identité ») : un seul oubli bloque tous les messages ;
+- les hôtes des liens et images des campagnes. Un lien autorisé dans le CRM (« Autoriser ces liens ») reste sans effet tant que son hôte n'est pas ici.
+
+Plafonds : **supérieurs ou égaux** à ceux du CRM (`ENVOI_PLAFOND_JOUR`, `ENVOI_PLAFOND_GLOBAL_JOUR`), qui doivent freiner les premiers.
+Atteindre un plafond du serveur met l'espace en **pause** jusqu'à un geste humain. Dépasser `debit_minute` ne met rien en pause : le CRM
+réessaie après le délai demandé par le serveur (60 secondes), et donne une alerte par heure au plus.
+
+**2. Poser**, en `root:root 0644`. Le fichier est refusé s'il est modifiable par le groupe ou les autres, ou s'il **appartient au compte de la passerelle** :
+
+```bash
+install -d -o root -g root -m 0755 /etc/axion-envoi/passerelle
+python3 -m json.tool /root/limites.json >/dev/null && install -o root -g root -m 0644 /root/limites.json /etc/axion-envoi/passerelle/limites.json
+stat -c '%U:%G %a' /etc/axion-envoi/passerelle/limites.json   # attendu : root:root 644
+```
+
+Le fichier est relu à chaque requête : aucun redémarrage. Un autre chemin se donne par `PASSERELLE_LIMITES`. Dans un conteneur : montage en lecture seule.
+
+**3. Contrôler** `limites_version` dans une réponse **signée** de `/v1/sante` (une réponse sans signature est un 401 et ne prouve rien).
+Depuis le serveur du CRM, seul admis par le pare-feu ; la clé est saisie à l'invite, jamais en argument. Le CRM lui-même n'interroge pas
+le serveur tant que `ENVOI_REEL_ACTIF` est faux :
+
+```bash
+read -rsp 'Clé HMAC de la source : ' CLE; export CLE; echo
+WS=<ID_ESPACE>; TS=$(date +%s); NONCE=$(cat /proc/sys/kernel/random/uuid)
+SIG=$(printf 'GET\n/v1/sante\n%s\n%s\n%s\n' "$TS" "$NONCE" "$WS" | php -r 'echo hash_hmac("sha256", stream_get_contents(STDIN), getenv("CLE"));')
+curl -sS --cacert <CHEMIN_AC> --cert <CHEMIN_CERTIFICAT_CLIENT> --key <CHEMIN_CLE_CLIENT> \
+  -H "X-Envoi-Workspace: $WS" -H "X-Envoi-Timestamp: $TS" -H "X-Envoi-Nonce: $NONCE" -H "X-Envoi-Signature: k=1,sha256=$SIG" \
+  -D - https://<SERVEUR_ENVOI>/v1/sante; unset CLE
+```
+
+- Remplacer `k=1` par la valeur de `ENVOI_SERVEUR_CLE_ID` si elle diffère. Relancer tout le bloc à chaque essai (un nonce ne sert qu'une fois).
+- Contrôle : statut 200, en-tête `X-Envoi-Signature` présent, et `"limites_version"` égal à la `version` du fichier. Clé absente de la
+  réponse = fichier refusé (contenu, droits ou propriétaire) : **ne pas poser `PASSERELLE_KUMO_URL`**.
+- Seulement ensuite : poser `PASSERELLE_KUMO_URL` (RUNBOOK), puis déployer ou régler le CRM.
+- Retour arrière : renommer `limites.json` refuse tout de suite chaque nouveau message (503) ; ceux déjà en file partent encore (`pause` les retient). Pour revenir à des limites antérieures, reposer l'ancien contenu avec une `version` plus grande.
+
+**Après une pause `plafond`** : comprendre pourquoi le plafond est atteint, relever `limites.json` si c'est voulu, puis, sur le serveur d'envoi,
+dans le dossier de la passerelle et sous **son** compte (la base est en `0600`) :
+`sudo -u <COMPTE_PASSERELLE> env PASSERELLE_BASE=<CHEMIN_BASE> php bin/lever-pause-abus.php <ID_ESPACE>`.
+La commande affiche le nombre de pauses levées. La reprise du CRM ne lève **jamais** cette pause.
+
+## J-21 — retours du serveur d'envoi (log hook)
+
+Sans lui, ni les rebonds ni les livraisons ne remontent au CRM. Désactivé par défaut.
+- Geste : `infra/serveur-envoi/loghook/INSTALLATION.md` en entier, puis `./installer.sh --oui --avec-loghook`. **Garder `--avec-loghook` à
+  chaque relance** : sans lui, le hook est désactivé.
+- Règles de classement : `loghook/rebonds/rebonds.toml`, première règle qui correspond = gagnante. Un rebond sans règle est « inconnu », jamais
+  « dur » ; seul un `5.1.x` peut être dur. Après toute modification, depuis `infra/serveur-envoi/loghook` :
+  `python3 -m axion_loghook.valider_toml rebonds/rebonds.toml` (code 0), puis relancer l'installateur.
+- Table `carte_espaces` (étiquette vers UUID d'espace) : **rien à poser**. `kumomta/etiquettes.lua` donne déjà l'UUID de l'espace. Elle ne sert que si
+  un message porte une autre étiquette : `AXION_LOGHOOK_CARTE` = chemin d'un fichier JSON `{"<étiquette>":"<ID_ESPACE>"}`, puis redémarrer `axion-loghook`.
+- `AXION_LOGHOOK_SOURCE` (défaut `kumo-envoi`) doit figurer dans `PASSERELLE_LOGHOOK_SOURCES`.
+- Contrôle : `curl -fsS http://127.0.0.1:2580/sante` répond `ok` ; `ecartes` à 0 (sinon des retours attendent la carte des espaces).
+- Retour arrière : `./installer.sh --oui` sans le drapeau ; la file déjà reçue continue de se vider.
 
 ## J-21 — DNS publiés
 - Geste : publier SPF, DKIM, DMARC, PTR et HELO (lignes 5 et 6 du tableau) ; poser `ENVOI_DNS_DOMAINES`
@@ -116,6 +196,19 @@ php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo   # prem
   Chaque domaine suivant (cocher le tableau de suivi entre deux) : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_n> kumo`, un à la fois.
   Arrêt d'un domaine : même commande avec `faux`.
 
+## Facultatif : désinscription sur chaque domaine d'envoi
+
+Lien `<PRÉFIXE>.<DOMAINE_ENVOI_n>` au lieu de l'hôte `app` ou `api`. Faux par défaut : rien ne change.
+Dans cet ordre, avant d'allumer :
+
+1. Un CNAME `<PRÉFIXE>.<DOMAINE_ENVOI_n>` vers le serveur du CRM, pour chaque domaine.
+2. Un certificat TLS et un bloc Caddy par hôte, qui ne sert QUE `/desinscription/*`.
+3. Ouvrir une adresse `https://<PRÉFIXE>.<DOMAINE_ENVOI_n>/desinscription/essai` : page « Lien non valide ».
+4. Poser `ENVOI_DESINSCRIPTION_PREFIXE`, puis `ENVOI_DESINSCRIPTION_PAR_DOMAINE=true`.
+
+Ne jamais changer le préfixe ni retirer un CNAME ensuite : les liens déjà envoyés en dépendent,
+même pour un domaine qu'on n'utilise plus.
+
 ## J-20 — attestation du serveur réel et preuves des 22 points
 - Commande : `php artisan envoi:serveur-reel-attester <ID_ESPACE> atteste --motif="<motif de 10 à 500 caractères, sans adresse>"`,
   puis fournir les preuves des 22 points à l'écran « Feu vert ».
@@ -143,7 +236,7 @@ php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo   # prem
 - Retour arrière : toute journée rouge remet le compte à zéro ; ne pas poursuivre.
 - Poser aussi `ENVOI_CONTACT_DESINSCRIPTION`, `ENVOI_CLE_DESINSCRIPTION`, `ENVOI_DESINSCRIPTION_HOTE`,
   `ENVOI_DESINSCRIPTION_URL_APP`, `ENVOI_DESINSCRIPTION_URL_API`, `ENVOI_DESINSCRIPTION_VALIDITE_JOURS`,
-  `ENVOI_CLE_EMPREINTE`, `ENVOI_CLES_CODES_CAMPAGNE`, `ENVOI_CLE_CODES_CAMPAGNE_VERSION`,
+  `ENVOI_CLE_EMPREINTE`, `ENVOI_CLE_EMPREINTE_PERSONNES` (clé dédiée des empreintes de personnes du coffre de clés : secrète, 32 caractères au moins, stable, jamais `APP_KEY` ; la changer rend les clés existantes introuvables ; vide, le coffre refuse), `ENVOI_CLES_CODES_CAMPAGNE`, `ENVOI_CLE_CODES_CAMPAGNE_VERSION`,
   `ENVOI_SMTP_DELAI_4XX_MINUTES`, `ENVOI_SMTP_DELAI_BOITE_BLOQUEE_MINUTES`, `ENVOI_PLAFOND_JOUR`, `ENVOI_PLAFOND_GLOBAL_JOUR`,
   `ENVOI_PLAFOND_GLOBAL_BORNE` (300, borne du plafond global ; jamais plus de 5000 ; la relever est une décision du responsable du projet).
 - Contrôle de la pose : chaque variable est présente dans le `.env` du serveur du CRM (jamais dans le dépôt).
@@ -154,7 +247,23 @@ php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo   # prem
 - Contrôle : aucune injection réelle dans le journal ; tout est « ATTENTE ».
 - Retour arrière : rien n'est parti ; ne rien supprimer, mettre la campagne en pause.
 
+## J-1 — contrôle des liens en « bloquer »
+Le blocage s'impose de lui-même dès que `ENVOI_REEL_ACTIF` est vrai. **L'onglet « Liens » reste vide jusque-là** : seul un vrai cycle d'envoi le
+remplit. Un onglet vide la veille ne prouve donc rien ; le contrôle se fait à la main.
+1. Relire les liens de chaque campagne prête : chaque hôte est voulu et figure dans `hotes_liens` (`limites.json`).
+2. Allumer `ENVOI_LIENS_SURVEILLANCE_ACTIVE` **et** `ENVOI_LIENS_SONDE_ACTIVE` au moins une heure avant (voir « Contrôle des liens »), puis
+   lancer `php artisan envoi:liens:listes` et `php artisan envoi:liens:sonde`. Attendu : `listés=0 douteux=0`, puis `sans_réponse=0`. Le code 0
+   seul ne suffit pas, et « éteinte » n'est pas un contrôle.
+   Elles contrôlent d'avance **tous** les hôtes des messages à venir des campagnes **programmées** (validées, pas seulement en brouillon) : corps,
+   pied de message et lien de désinscription. Sous les compteurs, elles nomment les hôtes `listés`, `douteux` ou `sans réponse`, avec la raison.
+   Une ligne « lien de désinscription non calculable » : corriger `ENVOI_DESINSCRIPTION_*`, ou activer une boîte sur un domaine de prospection, puis relancer.
+   Pied de message, réglage de désinscription ou boîte modifiés ensuite, ou campagne validée ensuite : relancer les deux commandes.
+3. Poser `ENVOI_CONTROLE_LIENS=bloquer`, puis `php artisan config:clear && php artisan queue:restart`.
+- Contrôle : l'onglet « Liens » n'affiche plus la mention du mode « avertir » ; les compteurs de l'étape 2 sont à zéro.
+- Retour arrière : `ENVOI_CONTROLE_LIENS=avertir`, sans effet une fois `ENVOI_REEL_ACTIF` vrai.
+
 ## J0 — bascule (le fondateur, lui seul)
+0. Relire `limites_version` (réponse signée de `/v1/sante`, section « garde-fous ») : absente ou inattendue, stop.
 1. Avant tout : la ligne 9 (décision juridique D11) et la ligne 10 (feu vert écrit) du tableau sont faites. Sinon, stop.
 2. Relancer la batterie des preuves à l'écran « Feu vert » (moins de 15 minutes avant le feu vert) : tout vert.
 3. Accorder le feu vert à l'écran.
@@ -162,6 +271,12 @@ php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo   # prem
 5. Redémarrer les services (`php artisan config:clear && php artisan queue:restart`).
 6. Commande : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo`.
 7. Premier cycle : `php artisan envoi:cycle` (il tourne ensuite chaque minute, planifié, tant que la porte est ouverte).
+8. Aussitôt après ce premier cycle, onglet « Liens » de chaque campagne active. Un message retenu n'est pas perdu : il est réessayé plus tard.
+   - Motif « n'a pas de contrôle récent » : **anormal** pour une campagne déjà programmée à la veille, même au premier cycle, car ses hôtes sont contrôlés
+     d'avance (J-1, étape 2) : la surveillance ne passe plus, ou un réglage a changé depuis. Normal pour une campagne validée après ce contrôle. Rien à autoriser : lancer `php artisan envoi:liens:listes` et `php artisan envoi:liens:sonde`,
+     corriger ce qu'elles nomment ; les messages repartent seuls à l'essai suivant (deux heures).
+   - Autres motifs : corriger le message, ou autoriser le lien **et** ajouter son hôte à `hotes_liens`. L'autorisation est refusée (409) tant que
+     l'hôte est suspendu, injoignable ou pas encore contrôlé.
 - Contrôle : première injection de 1 message à une adresse témoin ; plafonds `ENVOI_PLAFOND_JOUR` respectés ; la réception
   est confirmée par `php artisan envoi:temoins-lister <ID_ESPACE>`.
 - Retour arrière : voir « Coupure ». Pour un domaine seulement : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> faux`.
@@ -192,3 +307,12 @@ Cocher (`x`) chaque case quand le **contrôle** de l'étape est vert. Un domaine
 | 12 | `<DOMAINE_ENVOI_12>` | `<IP_ENVOI_3>` | | | | | | | | |
 
 Une ligne par IP, à part : `<IP_ENVOI_1>`, `<IP_ENVOI_2>`, `<IP_ENVOI_3>` — inscrite (`ip-inventaire`), dans `ENVOI_LISTES_IPS`, PTR posé, non listée.
+
+## Contrôle des liens (ENV-L5B)
+
+- `ENVOI_CONTROLE_LIENS` : `avertir` (défaut, journalise) ou `bloquer`. Dès que `ENVOI_REEL_ACTIF` est vrai, le blocage s'impose, quelle que soit cette valeur.
+- `ENVOI_LIENS_SITE_PRINCIPAL`, `ENVOI_LIENS_HOTES_LISTES` (hôtes signalés), `ENVOI_LIENS_DOMAINES_CLIENTS` (domaines réservés aux clients).
+- `ENVOI_OPERATEURS_PLATEFORME` : identifiants des opérateurs autorisés à forcer (vide = personne).
+- `ENVOI_LIENS_SURVEILLANCE_ACTIVE` (faux) : DBL et SURBL toutes les 15 minutes, site principal compris. Hôte listé = messages qui le portent suspendus, alerte, reprise manuelle par un opérateur. L'éteindre ne lève pas une suspension et rend la reprise impossible : une alerte critique le rappelle tant que des messages attendent ; la rallumer, attendre un passage favorable, puis reprendre. Exige un résolveur DNS LOCAL (ni le relais DNS de Docker, ni un résolveur public) : sinon tout est « douteux » et les messages avec lien attendent. À allumer au moins une heure avant le premier départ, puis vérifier `envoi:liens:listes` (code 0). Un passage en échec donne une alerte critique (une par heure au plus) ; si plus aucun contrôle favorable n'arrive, le séquenceur alerte aussi quand des messages attendent, en citant les hôtes de tous les messages retenus du cycle.
+- `ENVOI_LIENS_SONDE_ACTIVE` (faux) : sonde HTTP horaire (`envoi:liens:sonde`). `ENVOI_LIENS_SONDE_ECHECS_MAX` (3) échecs de suite = « lien injoignable », alerte critique (une par panne, puis une par campagne qui attend cet hôte), nouvel essai toutes les 2 heures. Un lien de DÉSINSCRIPTION injoignable retient le message même en `avertir`. Un passage dure dix minutes au plus ; au-delà, les hôtes restants passent les premiers au suivant.
+- Éteindre la surveillance ne lève PAS une suspension : seule la reprise manuelle le fait, et elle exige un contrôle favorable de moins de 45 minutes, postérieur à la suspension : la surveillance doit donc être allumée.

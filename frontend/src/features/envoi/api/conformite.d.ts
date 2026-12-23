@@ -511,9 +511,13 @@ export interface components {
             id: components["schemas"]["Identifiant"];
             inscrite_le: components["schemas"]["Horodatage"];
             motif: string;
-            /** @enum {string} */
-            portee: "adresse" | "organisation" | "domaine";
+            /**
+             * @description `telephone` : numéro mis à l'écart depuis une fiche (appel et SMS) ; il ne s'inscrit pas par cette API.
+             * @enum {string}
+             */
+            portee: "adresse" | "organisation" | "domaine" | "telephone";
             source: components["schemas"]["SourceDesinscription"];
+            /** @description Forme montrable ; une adresse ou un numéro est toujours masqué. */
             valeur: string;
         };
         Pagination: {
@@ -554,6 +558,8 @@ export interface components {
          *     lâche répond 422 `assouplissement_refuse`.
          */
         Regles: {
+            /** @description Délai minimal, en jours, avant de recontacter une même personne (30 par défaut). Ne peut que monter ; facultatif en écriture. */
+            delai_recontact_jours?: number;
             /** @description Au-delà de ce nombre de réponses en attente par jour, les envois ralentissent (15 par défaut). */
             frein_reponses_par_jour: number;
             /** @example 17:30 */
@@ -564,7 +570,7 @@ export interface components {
             jours_ouvres_seulement: boolean;
             pause_si_plaintes_pour_mille: number;
             pause_si_refus_pct: number;
-            /** @description Nombre maximal de messages vers une même organisation sur 30 jours (pression commerciale). */
+            /** @description Nombre maximal de messages vers une même organisation sur 30 jours (pression commerciale). Défaut 3. */
             pression_max_par_organisation_30j: number;
             /** @constant */
             test_du_matin_bloquant: true;

@@ -32,13 +32,15 @@ export function useEstOwner(): boolean {
 /**
  * Comme `useEstOwner`, mais dit aussi si la réponse est encore attendue : l'écran « À traiter » ne doit pas
  * annoncer un refus pendant qu'il ne sait pas encore qui est connecté.
+ * `roleLu` : les rôles ont vraiment été reçus. Faux pendant l'attente ET si la lecture a échoué : `estOwner: false`
+ * veut alors dire « on ne sait pas », pas « ce n'est pas le propriétaire ».
  */
-export function useEstOwnerEtat(): { estOwner: boolean; enAttente: boolean } {
+export function useEstOwnerEtat(): { estOwner: boolean; enAttente: boolean; roleLu: boolean } {
   const { data, isPending } = useQuery<MeRoles>({
     queryKey: ['auth', 'me'],
     queryFn: async () => (await api.get<MeRoles>('/auth/me')).data,
     retry: false,
     staleTime: 5 * 60 * 1000,
   });
-  return { estOwner: estOwner(data), enAttente: isPending };
+  return { estOwner: estOwner(data), enAttente: isPending, roleLu: Array.isArray(data?.roles) };
 }

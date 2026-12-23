@@ -6,7 +6,10 @@ use App\Http\Middleware\EnforceFirstLoginSetup;
 use App\Http\Middleware\EnsureCrmConsoleV2;
 use App\Http\Middleware\EnsureProduitEnvoi;
 use App\Http\Middleware\EnsureTwoFactorPassed;
+use App\Http\Middleware\EspaceApporteurEteint;
+use App\Http\Middleware\ExigerConfirmationForte;
 use App\Http\Middleware\LimiteDureeRequetesSql;
+use App\Http\Middleware\SessionsRevoquees;
 use App\Http\Middleware\SetCurrentWorkspace;
 use App\Http\Middleware\TrimStringsSaufImportOpposition;
 use App\Services\Auth\AuthService;
@@ -27,12 +30,20 @@ return Application::configure(basePath: dirname(__DIR__))
         web: __DIR__ . '/../routes/web.php',
         api: __DIR__ . '/../routes/api.php',
         commands: __DIR__ . '/../routes/console.php',
-        channels: __DIR__ . '/../routes/channels.php',
         health: '/up',
+    )
+    // Canaux de diffusion : `withRouting(channels:)` poserait `/broadcasting/auth` avec le seul groupe
+    // `web`, sans la garde de révocation (L8-05). On l'enregistre donc ici, avec la garde.
+    ->withBroadcasting(
+        __DIR__ . '/../routes/channels.php',
+        ['middleware' => ['web', 'auth:sanctum', SessionsRevoquees::class]],
     )
     ->withMiddleware(function (Middleware $middleware) {
         // Import des listes de refus : le champ `contenu` n'est jamais rogné (voir la classe).
         $middleware->replace(TrimStrings::class, TrimStringsSaufImportOpposition::class);
+
+        // V4-02 : canal « espace apporteur » éteint = 404 vide, avant la maintenance, le CORS et le routeur.
+        $middleware->prepend(EspaceApporteurEteint::class);
 
         // (A) CETTE API N'A PAS D'ECRAN DE CONNEXION COTE SERVEUR.
         //
@@ -119,6 +130,7 @@ return Application::configure(basePath: dirname(__DIR__))
             remove: [SubstituteBindings::class],
             append: [
                 SetCurrentWorkspace::class,
+                SessionsRevoquees::class,
                 SubstituteBindings::class,
                 EnforceFirstLoginSetup::class,
                 EnsureTwoFactorPassed::class,
@@ -137,6 +149,8 @@ return Application::configure(basePath: dirname(__DIR__))
             'crm-console' => EnsureCrmConsoleV2::class,
             // Lot R00 : 404 si l'espace n'a pas le produit Envoi (source : ProduitsEspace).
             'produit-envoi' => EnsureProduitEnvoi::class,
+            // ENV-L4B : droit fin + code de double authentification propre au geste (`confirmation-forte:envoi.lancer`).
+            'confirmation-forte' => ExigerConfirmationForte::class,
             // Delai SQL elargi pour une route qui en a besoin (exports en flux) :
             // `delai-sql:300`, en secondes.
             'delai-sql' => LimiteDureeRequetesSql::class,

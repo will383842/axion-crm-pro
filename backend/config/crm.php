@@ -163,6 +163,9 @@ return [
         // `dossier_client_synchro` sont refusés en 503 et restent en attente
         // côté site. À ouvrir APRÈS `migrate` (colonnes `console_*`).
         'dossier_enabled' => env('CRM_INGEST_DOSSIER_ENABLED', false),
+        // V4-13 — événements du réseau d'apporteurs (`reseau_attribution_historique`, schéma 4). Fermé (défaut) :
+        // 503, la ligne reste en attente côté site. À ouvrir APRÈS `migrate` (`reseau_apporteur_historique`).
+        'reseau_enabled' => env('CRM_INGEST_RESEAU_ENABLED', false),
         // Le CRM passe la fiche à l'étape « client » quand la console dit que
         // la facture est établie (`facture_emise = true`). Décision recommandée
         // à Will (25/10/2026), fermée par défaut : tant qu'elle l'est, la
@@ -171,6 +174,11 @@ return [
         'hmac_secret' => env('SITE_SYNC_HMAC_SECRET', ''),
         // MC-03 : réception des contacts transmis par les apporteurs. Fermé par défaut (503). Plafond par apporteur sur 24 h (429).
         'reseau_enrichissements_enabled' => env('CRM_INGEST_RESEAU_ENRICHISSEMENTS_ENABLED', false),
+        // VERROU RGPD, en toutes lettres et JAMAIS par l'environnement : tant que `reseau_enrichissements.charge` n'est lue ni par
+        // l'export ni par l'effacement par adresse, la réception reste fermée (503) MÊME si le drapeau ci-dessus vaut true.
+        // Recopie le classement de l'inventaire (`tests/Feature/Rgpd/colonnes-json/`) ; un test exige qu'ils soient égaux. Ne passe à
+        // « couverte » qu'avec l'inventaire, dans la PR qui couvre la colonne : décision du responsable du projet.
+        'reseau_enrichissements_charge_classement' => 'hors-portee',
         'reseau_enrichissements_plafond' => env('CRM_INGEST_RESEAU_ENRICHISSEMENTS_PLAFOND', 100),
         'business_workspace' => env('CRM_INGEST_BUSINESS_WORKSPACE', 'axion-ia'),
         // Fenêtre de tolérance de l'horodatage signé, en secondes. Variable
@@ -245,6 +253,16 @@ return [
     | n'est acceptée qu'en mode `essai` ; en `actif`, elle reçoit le même 401
     | qu'une clé inconnue.
     |
+    | Clés du SITE (il signe avec les siennes, même contrat) :
+    |   - `site_secrets` : même format et mêmes règles, deux places PROPRES au
+    |     site (rotation) ; vide (défaut) = aucune clé du site. Ni identifiant ni
+    |     secret partagé avec un autre réglage, sinon refus de démarrage ;
+    |   - `site_routes` : routes ouvertes à ces clés, séparées par des virgules,
+    |     parmi `ConfigurationCanalPartners::ROUTES`. Un nom inconnu fait refuser
+    |     le démarrage ; vide = aucune. Ailleurs (ping compris), une clé du site
+    |     reçoit le même 401 qu'une clé inconnue.
+    | `kid_essai` ne désigne jamais une clé du site.
+    |
     | Valeurs BRUTES (aucune conversion ici) : la validation vit dans
     | `App\Support\Partners\ConfigurationCanalPartners`.
     */
@@ -254,12 +272,32 @@ return [
         'sortant_secrets' => env('CRM_PARTNERS_SORTANT_SECRETS', ''),
         'api3_tokens' => env('CRM_PARTNERS_API3_TOKENS', ''),
         'kid_essai' => env('CRM_PARTNERS_KID_ESSAI', ''),
+        'site_secrets' => env('CRM_PARTNERS_SITE_SECRETS', ''),
+        'site_routes' => env('CRM_PARTNERS_SITE_ROUTES', 'reseau-apporteur-synchro'),
         // V2-21 : réception des apporteurs sous contrat. Fermé par défaut (503).
         'reseau_apporteur_synchro' => env('CRM_PARTNERS_RESEAU_APPORTEUR_SYNCHRO', false),
         // V3-06 : déclarations d'entreprise et de contact par un apporteur. Fermé par défaut (503).
         'reseau_apporteur_declaration' => env('CRM_PARTNERS_RESEAU_APPORTEUR_DECLARATION', false),
         // V3-08a : compléments d'entreprise (« Compléter ») par un apporteur. Fermé par défaut (503).
         'reseau_complement_entreprise' => env('CRM_PARTNERS_RESEAU_COMPLEMENT_ENTREPRISE', false),
+        // V2-36c : indicateurs des apporteurs (lus par le constructeur de segments). Fermé par défaut (503).
+        'reseau_apporteur_indicateurs' => env('CRM_PARTNERS_RESEAU_APPORTEUR_INDICATEURS', false),
+    ],
+
+    /*
+    | V4-02 — canal signé « espace apporteur » (`/api/internal/espace-apporteur/v1`), ÉTEINT par défaut.
+    | `mode` : `off` (404 vide) | `essai` | `actif`. `entrant_secrets` : `kid1:secret1,kid2:secret2`, mêmes
+    | règles que Partners, et jamais une valeur présente dans un autre réglage. `kid_essai` désigne une de ces
+    | clés, ou reste vide. Mode vide ou mal écrit, clés absentes ou fausses = fermé.
+    | `plafond_jour` : appels de l'annuaire par jour UTC, tous apporteurs réunis (valeur de prudence, à confirmer) ; 0 ou faux = tout refusé.
+    | `duree_max_ms` : durée d'un appel entier de l'annuaire ; au-delà, 503.
+    */
+    'espace_apporteur' => [
+        'mode' => env('CRM_ESPACE_APPORTEUR_MODE', 'off'),
+        'entrant_secrets' => env('CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS', ''),
+        'kid_essai' => env('CRM_ESPACE_APPORTEUR_KID_ESSAI', ''),
+        'plafond_jour' => env('CRM_ESPACE_APPORTEUR_PLAFOND_JOUR', 20000),
+        'duree_max_ms' => 10000,
     ],
 
     /*
@@ -268,6 +306,8 @@ return [
     */
     'journaux' => [
         'ip_cle' => env('CRM_JOURNAUX_IP_CLE', ''),
+        // L8-07 : mois de conservation de l'empreinte d'IP des connexions, mise à NULL ensuite.
+        'empreinte_ip_mois' => env('CRM_JOURNAUX_EMPREINTE_IP_MOIS', 12),
     ],
 
     /*
@@ -509,6 +549,13 @@ return [
     | ne divulgue pas l'existence d'une surface non ouverte.
     */
     'console_v2' => env('CRM_CONSOLE_V2_ENABLED', false),
+
+    /*
+    | V3-09 — adresse de base (https) de la console du SITE, pour le lien « Voir l'historique des apporteurs » de la
+    | fiche entreprise (rôle owner seul, `LienConsoleApporteurs`). Vide = pas de lien. Le CRM ne l'appelle jamais.
+    | Cette adresse est interne : elle ne s'écrit que dans le `.env` du serveur, jamais dans ce dépôt PUBLIC.
+    */
+    'console_site_url' => env('CONSOLE_SITE_URL', ''),
 
     /*
     | 🔴 C19-011 (S3) — LA SONDE DE SANTE DES MANDATAIRES NE VERIFIAIT AUCUN

@@ -31,6 +31,7 @@ use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Tests\Support\AuditLogsSansGarde;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -85,7 +86,7 @@ test('B16-006 — une chaine ROMPUE fait sortir la commande en echec ET emet une
     expect($chaine->verifyChain())->toBeTrue();
 
     // La falsification : on reecrit le chemin sans toucher aux condenses.
-    DB::table('audit_logs')->update(['path' => '/falsifie']);
+    AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->update(['path' => '/falsifie']));
 
     $capture = null;
     $journal = Log::spy();

@@ -42,7 +42,9 @@ final class SemeurTablesScopees
      *
      * @var list<string>
      */
-    public const APPEND_SEUL = ['envoi_journal_commandes', 'envoi_controles_listes', 'envoi_config_versions', 'envoi_releves_sante', 'envoi_constats_sante', 'envoi_chauffe_reculs', 'envoi_tentatives_jours'];
+    public const APPEND_SEUL = ['envoi_journal_commandes', 'envoi_controles_listes', 'envoi_config_versions', 'envoi_releves_sante', 'envoi_constats_sante', 'envoi_chauffe_reculs', 'envoi_tentatives_jours',
+        // CRM v2 L8-02 : journal d'audit chaîné, ajout seul (déclencheur sur la mère partitionnée ; RLS par workspace_id déjà en place, sans FK vers workspaces).
+        'audit_logs'];
 
     /**
      * Tables en ajout seul qui portent AUSSI une clé étrangère vers `workspaces` : leurs lignes
@@ -52,9 +54,19 @@ final class SemeurTablesScopees
      *
      * @var list<string>
      */
-    public const APPEND_SEUL_AVEC_FK = ['envoi_injections_smtp', 'envoi_boites', 'envoi_oppositions', 'envoi_liens_desinscription', 'envoi_evenements', 'envoi_rattachements', 'envoi_reponses', 'envoi_reponses_classements', 'envoi_echecs_releve', 'envoi_messages_envoyes', 'envoi_chauffe_jours', 'envoi_pauses', 'envoi_inscriptions_evenements', 'envoi_feu_vert_preuves', 'envoi_temoins_journees', 'envoi_campagnes', 'envoi_campagnes_journal', 'envoi_campagne_codes', 'envoi_modeles', 'envoi_modele_versions', 'envoi_reputation_constats', 'envoi_temoins_acces', 'envoi_oppositions_registre', 'envoi_oppositions_linkedin', 'pl_prospects', 'pl_journal', 'pl_plafonds', 'pl_arret', 'collecte_sites', 'collecte_recettes', 'collecte_sites_journal', 'collecte_passages', 'collecte_travaux', 'commerciaux_collectes', 'commerciaux_collectes_sources', 'commerciaux_collectes_oppositions', 'commerciaux_collectes_oppositions_canaux', 'commerciaux_collectes_bases', 'commerciaux_collectes_historique', 'commerciaux_collectes_classement', 'reseau_apporteurs', 'reseau_enrichissements', 'reseau_enrichissements_journal', 'candidats_rapprochements', 'segments_prospects', 'envoi_regles_alerte', 'envoi_alertes_reglees', 'envoi_identite_versions', 'envoi_tentatives', 'envoi_domaines_rappels_dmarc', 'envoi_sequences_gestes', 'envoi_essais_blanc', 'envoi_feu_vert_decisions', 'envoi_injections_locales', 'envoi_oppositions_imports', 'envoi_campagnes_materialisations', 'envoi_boites_acces_imap', 'envoi_retraits_demandes', 'envoi_kumo_injections', 'envoi_kumo_etat', 'envoi_kumo_5xx', 'envoi_ips', 'envoi_pools', 'envoi_pool_membres', 'envoi_affectations', 'entreprises_ne_pas_demarcher',
+    public const APPEND_SEUL_AVEC_FK = ['commerciaux_collectes_valeurs', 'commerciaux_collectes_propositions', 'envoi_injections_smtp', 'envoi_boites', 'envoi_oppositions', 'envoi_liens_desinscription', 'envoi_evenements', 'envoi_rattachements', 'envoi_reponses', 'envoi_reponses_classements', 'envoi_echecs_releve', 'envoi_messages_envoyes', 'envoi_chauffe_jours', 'envoi_pauses', 'envoi_inscriptions_evenements', 'envoi_feu_vert_preuves', 'envoi_temoins_journees', 'envoi_campagnes', 'envoi_campagnes_journal', 'envoi_liens_forcages', 'envoi_liens_hotes', 'envoi_liens_controles', 'envoi_campagne_codes', 'envoi_modeles', 'envoi_modele_versions', 'envoi_reputation_constats', 'envoi_temoins_acces', 'envoi_oppositions_registre', 'envoi_oppositions_linkedin', 'pl_prospects', 'pl_journal', 'pl_plafonds', 'pl_arret', 'collecte_sites', 'collecte_recettes', 'collecte_sites_journal', 'collecte_passages', 'collecte_travaux', 'commerciaux_collectes', 'commerciaux_collectes_sources', 'commerciaux_collectes_oppositions', 'commerciaux_collectes_oppositions_canaux', 'commerciaux_collectes_bases', 'commerciaux_collectes_historique', 'commerciaux_collectes_classement', 'reseau_apporteurs', 'reseau_apporteur_historique', 'reseau_apporteurs_indicateurs', 'reseau_campagnes_validations', 'reseau_enrichissements', 'reseau_enrichissements_journal', 'candidats_rapprochements', 'segments_prospects', 'envoi_regles_alerte', 'envoi_alertes_reglees', 'envoi_identite_versions', 'envoi_tentatives', 'envoi_domaines_rappels_dmarc', 'envoi_sequences_gestes', 'envoi_essais_blanc', 'envoi_feu_vert_decisions', 'envoi_injections_locales', 'envoi_oppositions_imports', 'envoi_campagnes_materialisations', 'envoi_boites_acces_imap', 'envoi_retraits_demandes', 'envoi_kumo_injections', 'envoi_kumo_etat', 'envoi_kumo_5xx', 'envoi_ips', 'envoi_pools', 'envoi_pool_membres', 'envoi_affectations', 'entreprises_ne_pas_demarcher', 'commerciaux_collectes_vues',
         'envoi_attestations_serveur_reel',
         'envoi_boites_codes_ajout',
+        'envoi_cles_personnes',
+        'envoi_evenements_serveur',
+        // CRM v2 L8-01 : journal métier, ajout seul (déclencheur DELETE/TRUNCATE/UPDATE) + FK workspaces.
+        'business_events',
+        'envoi_departs',
+        'envoi_contenus_envoyes',
+        'envoi_registre_envois',
+        'envoi_lectures_contenu',
+        // V4-01 : journal des appels de l'annuaire (ajout seul + FK workspaces).
+        'espace_apporteur_journal',
     ];
 
     /**
@@ -236,6 +248,11 @@ final class SemeurTablesScopees
         'collecte_sites_journal',
         // V2-20 : apporteurs sous contrat (jamais supprimés, FK workspaces) : APPEND_SEUL_AVEC_FK.
         'reseau_apporteurs',
+        // V4-12 : historique par entreprise (ajout seul, FK workspaces, sans clé vers l'apporteur) : APPEND_SEUL_AVEC_FK.
+        'reseau_apporteur_historique',
+        // V2-36c : indicateurs (FK vers l'apporteur) et journal des validations (ajout seul) : APPEND_SEUL_AVEC_FK.
+        'reseau_apporteurs_indicateurs',
+        'reseau_campagnes_validations',
         // MC-01m : file « À valider » (jamais supprimée) puis son journal (ajout seul, FK composite) : APPEND_SEUL_AVEC_FK.
         'reseau_enrichissements',
         'reseau_enrichissements_journal',
@@ -243,6 +260,8 @@ final class SemeurTablesScopees
         'candidats_rapprochements',
         // V2-38 : entreprises à ne pas démarcher (ajout seul + FK workspaces) : APPEND_SEUL_AVEC_FK.
         'entreprises_ne_pas_demarcher',
+        // V4-01 : journal des appels de l'annuaire (ajout seul + FK workspaces) : APPEND_SEUL_AVEC_FK.
+        'espace_apporteur_journal',
         // V1-20 : journal commun des collectes, jamais purgé (ajout seul + FK workspaces) : APPEND_SEUL_AVEC_FK.
         'collecte_passages',
         // V2-01 : commerciaux collectés (FK site) puis leurs sources (FK commercial, site, passage) : APPEND_SEUL_AVEC_FK (DELETE gardé).
@@ -255,12 +274,18 @@ final class SemeurTablesScopees
         'commerciaux_collectes_bases', 'commerciaux_collectes_historique',
         // V2-06 : classement (auto / manuel), sans FK, DELETE refusé : APPEND_SEUL_AVEC_FK.
         'commerciaux_collectes_classement',
+        // V3-10 : dernière vue par site, sans FK fiche, DELETE refusé : APPEND_SEUL_AVEC_FK.
+        'commerciaux_collectes_vues',
+        // V2-04 (reste) : origines des informations (FK commercial, source, passage) puis propositions (FK valeur), DELETE refusé : APPEND_SEUL_AVEC_FK.
+        'commerciaux_collectes_valeurs', 'commerciaux_collectes_propositions',
         // V2-14 : segments de prospects (ajout + rangement, DELETE gardé) : APPEND_SEUL_AVEC_FK.
         'segments_prospects',
         // Envoi R17 : constats de réputation (ajout seul + FK workspaces) : APPEND_SEUL_AVEC_FK.
         'envoi_reputation_constats',
         // Envoi R08 : campagnes (parent) puis journal et codes (FK composite) : APPEND_SEUL_AVEC_FK.
         'envoi_campagnes',
+        'envoi_liens_forcages', // ENV-L5B : ajout seul, après sa campagne
+        'envoi_liens_hotes', 'envoi_liens_controles', // ENV-L5B : hôtes surveillés (jamais supprimés) puis leur journal (ajout seul, FK composite)
         'envoi_campagnes_journal',
         'envoi_campagne_codes',
         // Envoi X1-L1 : matérialisation (FK composites vers `envoi_campagnes` ET `envoi_sequences`) : APPEND_SEUL_AVEC_FK.
@@ -292,14 +317,25 @@ final class SemeurTablesScopees
         'envoi_boites_acces_imap',
         // FINI-M0B : codes d'ajout de boîte (ajout seul + FK workspaces et users : APPEND_SEUL_AVEC_FK).
         'envoi_boites_codes_ajout',
+        // Envoi M0 PR-4 : clés de chiffrement par personne (ajout seul + FK workspaces : APPEND_SEUL_AVEC_FK).
+        'envoi_cles_personnes',
+        // Envoi M1 PR-5 : registre des départs, contenus chiffrés, registre des envois (ajout seul + FK workspaces : APPEND_SEUL_AVEC_FK) ; départs AVANT contenus AVANT registre.
+        'envoi_departs',
+        'envoi_contenus_envoyes',
+        'envoi_registre_envois',
+        'envoi_lectures_contenu',
         // ENV-POOL-A : pool d'envoi (ajout seul + FK workspaces) ; APRÈS envoi_ips, envoi_domaines, envoi_boites et envoi_inscriptions.
         'envoi_pools',
         'envoi_pool_membres',
         'envoi_affectations',
         'envoi_injections_smtp',
         'envoi_controles_dns',
+        // Envoi C4 : paramètres DNS attendus et dernier résultat (mise à jour permise, jamais de DELETE applicatif).
+        'envoi_domaines_parametres_dns',
         // Envoi P0 L6 : retours IMAP (ajout seul + FK workspaces : APPEND_SEUL_AVEC_FK) et curseurs.
         'envoi_evenements',
+        // ENV-L1-EVT : événements tirés du serveur d'envoi (FK workspaces).
+        'envoi_evenements_serveur',
         'envoi_curseurs_imap',
         'envoi_rattachements',
         // Envoi R12 : texte chiffré des réponses et leurs classements (ajout seul + FK workspaces).
@@ -712,6 +748,12 @@ final class SemeurTablesScopees
             'nb_etapes' => 1, 'cree_par' => 'zz-etancheite',
         ]);
         // Le journal n'accepte qu'une transition réelle : la campagne passe d'abord à « a_valider » (propriétaire, version 2).
+        $hoteLien = $insererAvecId('envoi_liens_hotes', ['hote' => 'zz-lien.example.test']);
+        $inserer('envoi_liens_controles', ['hote_id' => $hoteLien, 'nature' => 'listes', 'resultat' => 'non_liste']);
+        $inserer('envoi_liens_forcages', [
+            'campagne_id' => $campagne, 'campagne_version' => 1, 'empreinte_contenu' => hash('sha256', 'zz-contenu'),
+            'empreinte_hotes' => hash('sha256', 'zz-hotes'), 'hotes' => '[]', 'force_par' => (string) Str::uuid(), 'motif' => 'Motif fictif de test',
+        ]);
         $owner->table('envoi_campagnes')->where('id', $campagne)->update(['statut' => 'a_valider', 'version' => 2]);
         $inserer('envoi_campagnes_journal', [
             'campagne_id' => $campagne, 'transition' => 'brouillon>a_valider', 'auteur' => 'zz-etancheite',
@@ -912,6 +954,10 @@ final class SemeurTablesScopees
             'controle_le' => '2026-11-11 06:00:00+00',
             'pret' => false,
         ]);
+        $inserer('envoi_domaines_parametres_dns', [
+            'domaine' => 'zz-' . $marque . '.example.test',
+            'role' => 'spf',
+        ]);
         $inserer('envoi_temoins', [
             'empreinte' => hash('sha256', 'zz-' . $marque),
             'libelle' => 'zz',
@@ -1036,6 +1082,7 @@ final class SemeurTablesScopees
             'siren' => '123456782',
             'empreinte' => hash('sha256', 'semeur'),
         ]);
+        $inserer('espace_apporteur_journal', ['geste' => 'recherche', 'requete_id' => (string) Str::uuid(), 'statut' => 200, 'duree_ms' => 1]);
         $inserer('segments_prospects', ['id' => (string) Str::uuid(), 'nom' => 'zz-' . $marque, 'canal' => 'sms']);
         $idPassageCollecte = (string) Str::uuid();
         $inserer('candidats_rapprochements', [
@@ -1043,9 +1090,22 @@ final class SemeurTablesScopees
             'candidat_doublon_id' => $insererAvecId('candidates', ['last_name' => 'ZZ Doublon ' . $marque, 'relation_type' => 'candidat_autre']),
             'empreinte_email' => hash('sha256', 'zz-' . $marque),
         ]);
+        $idApporteur = (string) Str::uuid();
         $inserer('reseau_apporteurs', [
+            'id' => $idApporteur,
             'reference_externe' => 'zz-ref-' . $marque,
             'type' => 'societe',
+        ]);
+        $inserer('reseau_apporteur_historique', [
+            'event_id' => 'zz-presentation-' . $marque . ':declaree',
+            'apporteur_ref' => 'site:apporteur:' . (string) Str::uuid(),
+            'siren' => '123456782',
+            'etat' => 'declaree',
+            'survenu_le' => '2026-12-20T10:00:00Z',
+        ]);
+        $inserer('reseau_apporteurs_indicateurs', ['apporteur_id' => $idApporteur, 'cooptations' => 0, 'emis_le' => now()]);
+        $inserer('reseau_campagnes_validations', [
+            'nom' => 'zz-' . $marque, 'texte' => 'zz', 'criteres' => '{}', 'destinataires' => 1, 'valide_par' => (string) Str::uuid(),
         ]);
         $idEnrichissement = $insererAvecId('reseau_enrichissements', [
             'event_id' => (string) Str::uuid(),
@@ -1088,12 +1148,22 @@ final class SemeurTablesScopees
             'commercial_id' => $idCommercialCollecte,
             'auto_secteur' => 'non_classe',
         ]);
+        $inserer('commerciaux_collectes_vues', [
+            'commercial_id' => $idCommercialCollecte,
+            'site_id' => $idSiteCollecte,
+        ]);
         $inserer('commerciaux_collectes_sources', [
             'id' => (string) Str::uuid(),
             'commercial_id' => $idCommercialCollecte,
             'site_id' => $idSiteCollecte,
             'url' => 'https://zz-' . $marque . '.exemple.test/agent',
             'passage_id' => $idPassageCollecte,
+        ]);
+        $inserer('commerciaux_collectes_propositions', [
+            'type' => 'conflit',
+            'commercial_id' => $idCommercialCollecte,
+            'champ' => 'nom',
+            'valeur_id' => $insererAvecId('commerciaux_collectes_valeurs', ['commercial_id' => $idCommercialCollecte, 'champ' => 'nom', 'valeur' => 'zz-' . $marque, 'origine' => 'manuelle']),
         ]);
         $inserer('commerciaux_collectes_oppositions_canaux', [
             'commercial_id' => $idCommercialCollecte,
@@ -1205,6 +1275,22 @@ final class SemeurTablesScopees
             'identifiant_chiffre' => 'zz',
             'actif' => true,
         ]);
+        $inserer('envoi_cles_personnes', [
+            'empreinte_personne' => hash('sha256', 'zz-' . $marque),
+            'cle_enveloppee' => 'zz-enveloppee',
+        ]);
+        $departId = (string) Str::uuid();
+        $contenuId = (string) Str::uuid();
+        $inserer('envoi_departs', [
+            'id' => $departId, 'user_id' => $user, 'cle_depart' => 'zz-' . $marque,
+            'empreinte_destinataire' => hash('sha256', 'zz-dest-' . $marque), 'empreinte_message' => hash('sha256', 'zz-msg-' . $marque),
+        ]);
+        $inserer('envoi_contenus_envoyes', ['id' => $contenuId, 'depart_id' => $departId, 'objet_chiffre' => 'zz', 'texte_chiffre' => 'zz']);
+        $inserer('envoi_registre_envois', [
+            'id' => (string) Str::uuid(), 'depart_id' => $departId, 'contenu_id' => $contenuId,
+            'empreinte_destinataire' => hash('sha256', 'zz-dest-' . $marque), 'origine' => 'individuel',
+        ]);
+        $inserer('envoi_lectures_contenu', ['contenu_id' => $contenuId, 'user_id' => $user, 'portee' => 'objet', 'motif' => 'zz']);
         $inserer('envoi_boites_codes_ajout', [
             'user_id' => $user,
             'empreinte' => 'zz',
@@ -1237,6 +1323,9 @@ final class SemeurTablesScopees
             'cle_idempotence' => 'zz-' . $marque,
         ]);
 
+        $inserer('envoi_evenements_serveur', [
+            'source' => 'semeur', 'epoque' => str_repeat('a', 16), 'sequence' => 1, 'event_id' => 'semeur:1', 'type' => 'livre', 'id_injection' => '',
+        ]);
         $id['envoi_evenements'] = $insererAvecId('envoi_evenements', [
             'boite' => 'zz-' . $marque,
             'uid_validity' => 1,

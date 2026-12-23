@@ -37,6 +37,21 @@ export interface SiteReglages {
   plage_horaire: string;
 }
 
+/**
+ * Motif de refus d'une plage « HH:MM-HH:MM », ou null (mêmes règles que `ReglagesSite::valider` côté serveur).
+ * Les passages partent à l'heure pile et la fin de la plage est exclue : 09:15-10:00 n'est jamais servie.
+ */
+export function motifPlage(plage: string): string | null {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$/.exec(plage);
+  const debut = m ? Number(m[1]) * 60 + Number(m[2]) : 0;
+  const fin = m ? Number(m[3]) * 60 + Number(m[4]) : 0;
+  if (!m || debut >= fin) return 'Plage attendue sous la forme 09:00-19:00, le début avant la fin.';
+  if (Math.ceil(debut / 60) * 60 >= fin) {
+    return 'Cette plage ne contient aucune heure pile : les passages partent à l’heure pile (09:00, 10:00…), ce site ne serait jamais lu. Exemple accepté : 09:00-10:00.';
+  }
+  return null;
+}
+
 export interface Passage {
   id: string;
   systeme: string;
@@ -82,12 +97,31 @@ export interface PageSites {
 
 /** Recette courante (`data: null` si le site n’en a pas encore). */
 export interface Recette {
+  id?: string;
   version: number;
   etat: string;
   moteur: 'http' | 'navigateur';
   origine: 'auto' | 'claude' | 'developpeur' | 'ecran';
   definition: Record<string, unknown>;
   cree_le: string;
+}
+
+/** V2-16b — `GET /collecte/recettes/{id}/reparation`. */
+export interface EtatReparation {
+  disponible: boolean;
+  motif: string | null;
+  a_reparer: boolean;
+  depense_micro: number;
+  plafond_micro: number;
+  proposition: { version: number; definition: Record<string, unknown>; essai: string | null; champs: ChampMesure[] } | null;
+}
+
+/** Taux d’un champ à l’essai (0 à 1), et sa référence actuelle. `vide` : 0 % ; `baisse` : sous la référence. */
+export interface ChampMesure {
+  champ: string;
+  taux: number;
+  reference: number | null;
+  alerte: 'vide' | 'baisse' | null;
 }
 
 /** Une ligne de l’historique des versions. */

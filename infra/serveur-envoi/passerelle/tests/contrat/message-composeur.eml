@@ -1,0 +1,47 @@
+From: =?UTF-8?B?U29jacOpdMOpIEZpY3RpdmU=?= <contact@client.example.test>
+Reply-To: contact@client.example.test
+To: cible@autre.example.test
+Subject: =?UTF-8?B?Qm9uam91ciBjaGVyIGNvbnRhY3QsIHVuZSBwcm9wb3NpdGlvbiDDoA==?=
+ =?UTF-8?B?IGTDqWNvdXZyaXI=?=
+Date: Wed, 23 Dec 2026 08:00:47 +0000
+Message-ID: <66ea124eff1dcd84bbd4f1a6b443b501@client.example.test>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="=_170f65acdf4a552ffb549209"
+List-Unsubscribe:
+ <https://client.example.test/desinscription/abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz>,
+ <mailto:contact@client.example.test?subject=STOP>
+List-Unsubscribe-Post: List-Unsubscribe=One-Click
+
+--=_170f65acdf4a552ffb549209
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: quoted-printable
+
+Bonjour cher contact,
+=C3=89v=C3=A9nement =C3=A0 d=C3=A9couvrir : caf=C3=A9 =C3=A0 10 =E2=82=
+=AC. https://client.example.test/offre?a=3D1&b=3D2
+
+--=20
+Soci=C3=A9t=C3=A9 Fictive SAS
+1 rue de l'Exemple
+75000 Paris
+
+Information article 14 : vos donn=C3=A9es professionnelles proviennent de s=
+ources publiques. D=C3=A9tail : https://client.example.test/confidentialite
+
+Se d=C3=A9sinscrire : https://client.example.test/desinscription/abcdefghij=
+klmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz
+--=_170f65acdf4a552ffb549209
+Content-Type: text/html; charset=UTF-8
+Content-Transfer-Encoding: quoted-printable
+
+<!DOCTYPE html><html><head><meta charset=3D"UTF-8"></head><body><p>Bonjour =
+cher contact,</p><p>=C3=89v=C3=A9nement =C3=A0 d=C3=A9couvrir : <a href=3D"=
+https://client.example.test/offre?a=3D1&amp;b=3D2">caf=C3=A9</a> =C3=A0 10 =
+=E2=82=AC.</p><hr><p>Soci=C3=A9t=C3=A9 Fictive SAS<br>1 rue de l&#039;Exemp=
+le<br />
+75000 Paris</p><p>Information article 14 : vos donn=C3=A9es professionnelle=
+s proviennent de sources publiques. D=C3=A9tail : https://client.example.te=
+st/confidentialite</p><p><a href=3D"https://client.example.test/desinscript=
+ion/abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz">Se d=
+=C3=A9sinscrire</a></p></body></html>
+--=_170f65acdf4a552ffb549209--

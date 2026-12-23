@@ -2,9 +2,14 @@
 
 namespace App\Envoi\Campagnes;
 
+use App\Envoi\Creation\DateDepart;
 use App\Envoi\Depot\DepotSocle;
+use App\Envoi\Registre\CleEmpreinteAbsente;
+use App\Envoi\Registre\DejaRecus;
+use App\Envoi\Registre\EmpreinteRegistre;
 use App\Envoi\Sequence\FenetreHoraire;
 use App\Envoi\Sequence\JoursOuvres;
+use App\Envoi\Sequence\Sequenceur;
 use App\Envoi\Verdicts\EcrivainVerdicts;
 use App\Envoi\Verdicts\PreparationVerdicts;
 use App\Envoi\Verdicts\VerdictAdresse;
@@ -85,18 +90,12 @@ final class MaterialisationCampagne
             }
         }
         $sequenceId = (string) $sequenceId;
+        $sequenceExclue = $this->exclureDejaRecus($c) ? $sequenceId : null;
         if ($ligne === null) {
             $this->bloquerOuCreer($ws, $id, $sequenceId, null);
         }
 
-        $debutLe = null;
-        if (is_array($contenu) && is_string($contenu['debut_le'] ?? null)) {
-            try {
-                $debutLe = new DateTimeImmutable($contenu['debut_le']);
-            } catch (\Exception) {
-                $debutLe = null;
-            }
-        }
+        $debutLe = is_array($contenu) ? DateDepart::lire($contenu['debut_le'] ?? null) : null;
         $depart = $debutLe !== null && $debutLe > $maintenant ? $debutLe : $maintenant;
         [$fenetre, $delai] = $this->plan($ws, $sequenceId);
         $auPlusTot = JoursOuvres::ajouter($depart, $delai);
@@ -128,11 +127,11 @@ final class MaterialisationCampagne
                 if ($e->motif === 'cible_introuvable') {
                     return $this->bloquer($ws, $id, $sequenceId, 'cible_introuvable');
                 }
-                throw in_array($e->motif, ['cible_non_supportee', 'population_non_ouverte', 'filtre_origine_inactif'], true)
+                throw in_array($e->motif, ['cible_non_supportee', 'population_non_ouverte', 'filtre_origine_inactif', 'exclusions_illisibles'], true)
                     ? new MaterialisationRefusee($e->motif, false, $e->getMessage(), $e)
                     : new MaterialisationRefusee('lecture_impossible', true, $e->getMessage(), $e);
             }
-            $lot = $this->trierParVerdict($ws, $lot, $maintenant);
+            $lot = $this->trierParVerdict($ws, $lot, $maintenant, $sequenceExclue);
             $inscrits += self::relancer(fn (): int => $this->ecrire($ws, $id, $sequenceId, $curseurLu, $lot, $fenetre, $maintenant, $auPlusTot, $p));
             $ecrit = true;
         }
@@ -146,8 +145,12 @@ final class MaterialisationCampagne
      * `generique` (jamais un autre motif, jamais un `invalide`). `valide` récent et `null` (indéterminé : la porte reste seule juge, le séquenceur reporte) sont inscrits.
      * `retenus` est diminué d'autant : `membres - retenus` reste le total des exclus de préparation.
      */
-    private function trierParVerdict(string $ws, LotDestinataires $lot, DateTimeImmutable $maintenant): LotDestinataires
+    private function trierParVerdict(string $ws, LotDestinataires $lot, DateTimeImmutable $maintenant, ?string $sequenceExclue = null): LotDestinataires
     {
+        if ($lot->destinataires === []) {
+            return $lot;
+        }
+        $lot = $this->classerDejaRecus($ws, $lot, $sequenceExclue);
         if ($lot->destinataires === []) {
             return $lot;
         }
@@ -184,13 +187,65 @@ final class MaterialisationCampagne
         return new LotDestinataires($gardes, $compteurs, $lot->curseurSuivant);
     }
 
-    /** Corps d'écriture d'UN lot : une transaction, sous les verrous de l'espace, de la campagne puis de l'étalement. Rend le nombre d'inscriptions créées. */
+    /** Option « exclure_deja_recus » : active tant que la saisie de la campagne ne dit pas `false` (posé par « dupliquer » ou par l'assistant). */
+    private function exclureDejaRecus(\stdClass $c): bool
+    {
+        $saisie = json_decode((string) $c->saisie, true);
+
+        return ! is_array($saisie) || ($saisie['exclure_deja_recus'] ?? true) !== false;
+    }
+
+    /**
+     * Les destinataires déjà au registre pour CE message sont classés « deja_recu » : écartés du lot et comptés, jamais supprimés.
+     * « Ce message » = le gabarit figé de l'étape 1 de la séquence (`Sequenceur::empreinteMessage`), « ce destinataire » = `EmpreinteRegistre`
+     * de l'adresse de la fiche : les MÊMES calculs que l'écriture du registre par le séquenceur. Registre ou clé illisible : refus (fermé).
+     */
+    private function classerDejaRecus(string $ws, LotDestinataires $lot, ?string $sequenceId): LotDestinataires
+    {
+        if ($sequenceId === null) {
+            return $lot;
+        }
+        try {
+            $deja = WorkspaceContext::run($ws, function () use ($ws, $lot, $sequenceId): array {
+                $etape = DB::selectOne('SELECT sujet, corps FROM envoi_sequence_etapes WHERE workspace_id = ? AND sequence_id = ? AND rang = 1', [$ws, $sequenceId]);
+                if ($etape === null) {
+                    throw new \RuntimeException('étape 1 de la séquence introuvable');
+                }
+                $ids = array_map(static fn (Destinataire $d): int => $d->contactId, $lot->destinataires);
+                $adresses = DB::table('contacts')->where('workspace_id', $ws)->whereNull('deleted_at')->whereIn('id', $ids)->pluck('email', 'id');
+                $parContact = [];
+                foreach ($adresses as $id => $email) {
+                    if (is_string($email) && trim($email) !== '') {
+                        $parContact[(int) $id] = EmpreinteRegistre::calculer($ws, $email);
+                    }
+                }
+
+                return ['contacts' => $parContact, 'recus' => DejaRecus::parmi($ws, Sequenceur::empreinteMessage((string) $etape->sujet, (string) $etape->corps), array_values($parContact))];
+            });
+        } catch (CleEmpreinteAbsente $e) {
+            throw new MaterialisationRefusee('registre_indisponible', true, 'La clé secrète qui permet de reconnaître les personnes déjà contactées manque ou est trop courte sur le serveur'
+                . ' (réglage ENVOI_CLE_EMPREINTE_PERSONNES). Personne n\'est inscrit. La campagne reste programmée et sa préparation repartira seule une fois la clé posée.', $e);
+        } catch (\Throwable $e) {   // la cause technique reste dans `getPrevious()`
+            throw new MaterialisationRefusee('registre_indisponible', true, 'Lecture du registre des envois impossible : rien n\'est inscrit, réessayez.', $e);
+        }
+        $gardes = array_values(array_filter($lot->destinataires, static fn (Destinataire $d): bool => ! isset($deja['recus'][$deja['contacts'][$d->contactId] ?? ''])));
+        $n = count($lot->destinataires) - count($gardes);
+        if ($n === 0) {
+            return $lot;
+        }
+        $compteurs = $lot->compteurs;
+        $compteurs['retenus'] = (int) ($compteurs['retenus'] ?? 0) - $n;
+        $compteurs['deja_recu'] = $n;
+
+        return new LotDestinataires($gardes, $compteurs, $lot->curseurSuivant);
+    }
+
+    /** Corps d'écriture d'UN lot : une transaction, sous les verrous de l'espace, de la campagne (clé puis ligne) puis de l'étalement. Rend le nombre d'inscriptions créées. */
     private function ecrire(string $ws, string $id, string $sequenceId, int $curseurLu, LotDestinataires $lot, FenetreHoraire $fenetre, DateTimeImmutable $maintenant, DateTimeImmutable $auPlusTot, int $p): int
     {
         return $this->depot->sousVerrou($ws, $id, function () use ($ws, $id, $sequenceId, $curseurLu, $lot, $fenetre, $maintenant, $auPlusTot, $p): int {
             DB::statement("SET LOCAL lock_timeout = '5s'");
             DB::statement("SET LOCAL statement_timeout = '15000'");
-            DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['envoi_etalement:' . $ws]);
             $c = DB::selectOne('SELECT statut, sequence_id FROM envoi_campagnes WHERE workspace_id = ? AND id = ? FOR SHARE', [$ws, $id]);
             if ($c === null || ! in_array($c->statut, ['programmee', 'en_cours'], true)) {
                 throw new MaterialisationRefusee('statut_non_materialisable', false, 'La campagne n\'est plus matérialisable.');
@@ -198,6 +253,7 @@ final class MaterialisationCampagne
             if ((string) $c->sequence_id !== $sequenceId) {
                 throw new MaterialisationRefusee('concurrence', true, 'La séquence de la campagne a changé.');
             }
+            DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['envoi_etalement:' . $ws]);
             $m = DB::selectOne('SELECT etat, curseur, compteurs FROM envoi_campagnes_materialisations WHERE workspace_id = ? AND campagne_id = ? FOR UPDATE', [$ws, $id]);
             if ($m === null || $m->etat !== 'en_cours' || (int) $m->curseur !== $curseurLu) {
                 throw new MaterialisationRefusee('concurrence', true, 'Un autre appel a avancé la matérialisation.');

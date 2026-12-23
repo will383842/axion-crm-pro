@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Validator;
 /**
  * MC-03 — `POST /api/internal/partners/v1/reseau-enrichissement-contact` : contact transmis par un apporteur (plan 14 §3).
  * Canal N11 (signature, anti-rejeu, idempotence). Drapeau `CRM_INGEST_RESEAU_ENRICHISSEMENTS_ENABLED` fermé = 503.
+ * VERROU : même drapeau ouvert, 503 tant que la colonne `charge` n'est pas couverte par l'export et l'effacement (`ReseauEnrichissementIngest::ouverte()`).
  * Corps à clés FERMÉES (note, date de contact, nom d'apporteur… : 422 `cle_inconnue`). Le traitement est dans
  * `ReseauEnrichissementIngest`. Un 429 (plafond) n'est jamais mémorisé : le site réessaie le lendemain, sans trace.
  */
@@ -28,7 +29,7 @@ class ReseauEnrichissementContactController extends Controller
 
     public function __invoke(Request $request): JsonResponse
     {
-        if (config('crm.ingest.reseau_enrichissements_enabled') !== true) {
+        if (! ReseauEnrichissementIngest::ouverte()) {
             return response()->json(['erreur' => 'canal_ferme'], 503);
         }
 

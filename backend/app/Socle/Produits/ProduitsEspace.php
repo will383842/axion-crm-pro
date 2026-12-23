@@ -25,9 +25,9 @@ final class ProduitsEspace
     /**
      * Clés de `workspaces.settings` RÉSERVÉES À LA CONSOLE : aucune route cliente ne les écrit.
      * `PUT /api/v1/workspace` les refuse (422) et les conserve telles qu'en base. Les poser ne passe
-     * que par `produits:activer`. Toute nouvelle clé de ce genre s'ajoute ICI, et nulle part ailleurs.
+     * que par `produits:activer` (`file_contact` : que par `PUT /reglages/file-contact`, validé et journalisé). Toute nouvelle clé de ce genre s'ajoute ICI, et nulle part ailleurs.
      */
-    public const CLES_RESERVEES = ['produits'];
+    public const CLES_RESERVEES = ['produits', 'file_contact'];
 
     public static function etat(?string $workspaceId, string $produit): string
     {

@@ -36,6 +36,8 @@ function enrConfigurer(bool $drapeau, int $plafond = 100): void
         'crm.partners.kid_essai' => '',
         'crm.ingest.reseau_enrichissements_enabled' => $drapeau,
         'crm.ingest.reseau_enrichissements_plafond' => $plafond,
+        // Verrou RGPD levé POUR LE TEST seulement : la réception est étudiée comme si la décision était prise (le verrou a ses propres tests).
+        'crm.ingest.reseau_enrichissements_charge_classement' => 'couverte',
         'crm.ingest.max_clock_skew_seconds' => 300,
         'crm.ingest.replay_store' => 'array',
         'crm.ingest.business_workspace' => 'axion-ia',
@@ -99,6 +101,37 @@ test('MC-03 drapeau fermé : 503, rien n’est écrit', function () {
     enrConfigurer(false);
     enrAppel(enrCorps())->assertStatus(503);
     expect(DB::table('reseau_enrichissements')->count())->toBe(0);
+});
+
+test('MC-03 verrou RGPD : drapeau OUVERT mais colonne charge hors-portee = 503, rien n’est écrit', function () {
+    // La valeur RÉELLE du dépôt (celle qui part en production), pas celle que les autres tests posent.
+    $reel = (require config_path('crm.php'))['ingest'];
+    config(['crm.ingest.reseau_enrichissements_charge_classement' => $reel['reseau_enrichissements_charge_classement'] ?? null]);
+    expect(config('crm.ingest.reseau_enrichissements_enabled'))->toBeTrue();
+
+    enrAppel(enrCorps())->assertStatus(503)->assertJsonPath('erreur', 'canal_ferme');
+    expect(DB::table('reseau_enrichissements')->count())->toBe(0);
+});
+
+test('MC-03 verrou RGPD : échec fermé, seule la valeur exacte « couverte » ouvre', function () {
+    foreach ([null, '', true, 1, 'hors-portee', 'COUVERTE', 'couverte '] as $valeur) {
+        config(['crm.ingest.reseau_enrichissements_charge_classement' => $valeur]);
+        enrAppel(enrCorps())->assertStatus(503);
+    }
+    expect(DB::table('reseau_enrichissements')->count())->toBe(0);
+});
+
+test('MC-03 verrou RGPD : le classement du code est celui de l’inventaire des colonnes JSON, jamais une variable d’environnement', function () {
+    $inventaire = [];
+    foreach (glob(base_path('tests/Feature/Rgpd/colonnes-json/*.json')) ?: [] as $fragment) {
+        $inventaire += json_decode((string) file_get_contents($fragment), true, 512, JSON_THROW_ON_ERROR);
+    }
+    $declare = explode(':', (string) ($inventaire['reseau_enrichissements.charge'] ?? 'absente'))[0];
+    $source = (string) file_get_contents(config_path('crm.php'));
+
+    expect((require config_path('crm.php'))['ingest']['reseau_enrichissements_charge_classement'] ?? null)->toBe($declare)
+        // Écrit en toutes lettres : aucun réglage du serveur ne peut lever le verrou.
+        ->and(preg_match("/'reseau_enrichissements_charge_classement' => '(hors-portee|couverte)',/", $source))->toBe(1);
 });
 
 test('MC-03 sans signature : 401', function () {

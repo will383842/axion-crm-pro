@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Jobs\Concerns\PorteLeDepart;
 use App\Jobs\Concerns\RunsInWorkspace;
 use App\Models\ScraperRun;
 use App\Models\ScrapingCampaign;
@@ -27,12 +28,17 @@ use Illuminate\Support\Facades\Log;
  *     annuaire-entreprises, bodacc, ban
  *   → si elles apparaissent dans campaign->sources (legacy), elles sont skip + log.
  *
- * Best-effort : si une zone est invalide ou une source down, on log et on continue,
+ * Best-effort : si une zone est invalide ou une source inconnue, on log et on continue,
  * la campagne s'auto-pause si quota duration atteint.
+ *
+ * Jamais deux lancements pour un même départ : la tâche porte le jeton de son départ, et `runs_total` sert de curseur. Chaque
+ * mise en file est prise par un UPDATE conditionné (toujours en cours, même départ, curseur inchangé), dans la même
+ * transaction que l'envoi en file. Tâche en double : elle ne trouve rien à prendre. Erreur ou arrêt brutal : la zone est rendue
+ * et une nouvelle tentative reprend à celle-ci, sans rejouer les précédentes.
  */
 class LaunchCampaignJob implements ShouldQueue
 {
-    use Dispatchable, InteractsWithQueue, Queueable, RunsInWorkspace, SerializesModels;
+    use Dispatchable, InteractsWithQueue, PorteLeDepart, Queueable, RunsInWorkspace, SerializesModels;
 
     public int $tries = 1;
 
@@ -89,33 +95,74 @@ class LaunchCampaignJob implements ShouldQueue
             return;
         }
 
-        $sources = $campaign->sources ?? [];
-        $zones = $campaign->zones ?? [];
+        // Tâche mise en file avant ce lot : pas de jeton, elle suit le départ en cours.
+        $depart = $this->depart ?? $campaign->jetonDepart();
+        if ($campaign->jetonDepart() !== $depart) {
+            Log::info('LaunchCampaignJob: departure superseded, skip', ['campaign_id' => $campaign->id]);
+
+            return;
+        }
+
         $rpm = max(1, (int) $campaign->max_requests_per_minute);
         $delayPerRequestSec = (int) ceil(60.0 / $rpm);
 
-        $discoverySources = array_values(array_filter(
-            $sources,
+        $discoverySources = array_filter(
+            $campaign->sources ?? [],
             fn ($s) => in_array($s, self::DISCOVERY_SOURCES_BACKEND, true)
             || in_array($s, self::DISCOVERY_SOURCES_NODE, true),
-        ));
+        );
+        $denominator = max(1, count($campaign->zones ?? []) * max(1, count($discoverySources)));
+        $limite = max(10, min(1000, (int) ceil($campaign->max_companies / $denominator)));
 
-        $denominator = max(1, count($zones) * max(1, count($discoverySources)));
-        $perCampaignLimit = (int) ceil($campaign->max_companies / $denominator);
-        $perCampaignLimit = max(10, min(1000, $perCampaignLimit));
+        $etapes = $this->etapes($campaign);
+        $total = count($etapes);
+        if ($total === 0) {
+            $this->suivre($campaign);
 
-        $runsTotal = 0;
-        $offsetSeconds = 0;
-        $mockScrapers = (bool) env('MOCK_SCRAPERS', true);
+            return;
+        }
 
-        foreach ($zones as $zone) {
+        // Un `runs_total` au-delà du plan n'est pas un curseur de ce lancement : on repart du début.
+        $attendu = $campaign->runs_total;
+        for ($i = $attendu > $total ? 0 : $attendu; $i < $total; $attendu = ++$i) {
+            $prise = DB::transaction(function () use ($campaign, $depart, $attendu, $etapes, $i, $total, $limite, $delayPerRequestSec): bool {
+                $prise = ScrapingCampaign::query()->whereKey($campaign->id)
+                    ->where('status', 'running')->where('started_at', $depart)->where('runs_total', $attendu)
+                    ->update(['runs_total' => $i + 1]);
+                if ($prise === 0) {
+                    return false;
+                }
+                // Le suivi part avec la dernière zone, et avant elle : en double après une erreur, il est sans effet ; une zone, non.
+                if ($i === $total - 1) {
+                    $this->suivre($campaign);
+                }
+                $this->envoyer($campaign, $etapes[$i], $limite, $i * $delayPerRequestSec, $depart);
+
+                return true;
+            });
+            if (! $prise) {
+                Log::info('LaunchCampaignJob: stopped, or already handled by another job, skip', ['campaign_id' => $campaign->id, 'etape' => $i]);
+
+                return;
+            }
+        }
+    }
+
+    /**
+     * Les mises en file de cette campagne (zone × source de découverte), dans un ordre stable : le curseur en dépend.
+     *
+     * @return list<array{zone: array<string, mixed>, source: string}>
+     */
+    private function etapes(ScrapingCampaign $campaign): array
+    {
+        $etapes = [];
+        foreach ($campaign->zones ?? [] as $zone) {
             $zoneType = $zone['type'] ?? null;
-            $zoneCode = $zone['code'] ?? null;
-            if (! $zoneType || ! $zoneCode) {
+            if (! $zoneType || ! ($zone['code'] ?? null)) {
                 continue;
             }
 
-            foreach ($sources as $source) {
+            foreach ($campaign->sources ?? [] as $source) {
                 // Sources d'enrichissement : jamais dispatchées comme discovery
                 if (in_array($source, self::ENRICHMENT_ONLY_SOURCES, true)) {
                     Log::info('LaunchCampaignJob: enrichment-only source skipped (waterfall handles it)', [
@@ -133,70 +180,8 @@ class LaunchCampaignJob implements ShouldQueue
 
                     continue;
                 }
-                $department = (string) $zoneCode;
 
-                if (in_array($source, self::DISCOVERY_SOURCES_BACKEND, true)) {
-                    // Dispatch direct via LaunchZoneScrapingJob (queue Laravel)
-                    dispatch((new LaunchZoneScrapingJob(
-                        (string) $campaign->workspace_id,
-                        $department,
-                        null,
-                        null,
-                        $perCampaignLimit,
-                        $campaign->id,
-                        $source,
-                    ))->pourEspace((string) $campaign->workspace_id))
-                        ->delay(now()->addSeconds($offsetSeconds));
-                    $runsTotal++;
-                } elseif (in_array($source, self::DISCOVERY_SOURCES_NODE, true)) {
-                    // Sources Phase B (Node BullMQ via DispatchScrapeJob)
-                    if ($mockScrapers) {
-                        // Mode mock : crée un run skipped pour traçabilité UI
-                        try {
-                            ScraperRun::create([
-                                'workspace_id' => $campaign->workspace_id,
-                                'campaign_id' => $campaign->id,
-                                'source' => $source,
-                                'status' => 'cancelled',
-                                'started_at' => now(),
-                                'finished_at' => now(),
-                                'error' => 'MOCK_SCRAPERS=true: Phase B Webshare non activée',
-                                'request_payload' => [
-                                    'type' => 'campaign',
-                                    'campaign_id' => $campaign->id,
-                                    'zone' => $zone,
-                                    'limit' => $perCampaignLimit,
-                                ],
-                            ]);
-                            // Compte aussi comme run_completed pour ne pas bloquer le monitor
-                            DB::table('scraping_campaigns')
-                                ->where('id', $campaign->id)
-                                ->update([
-                                    'runs_completed' => DB::raw('runs_completed + 1'),
-                                    'updated_at' => now(),
-                                ]);
-                            $runsTotal++;
-                        } catch (\Throwable $e) {
-                            Log::warning('LaunchCampaignJob: mock run create failed', [
-                                'campaign_id' => $campaign->id, 'source' => $source,
-                                'exception' => $e->getMessage(),
-                            ]);
-                        }
-                    } else {
-                        // Prod : dispatch via LaunchZoneScrapingJob qui appellera dispatchNodeWorker()
-                        dispatch((new LaunchZoneScrapingJob(
-                            (string) $campaign->workspace_id,
-                            $department,
-                            null,
-                            null,
-                            $perCampaignLimit,
-                            $campaign->id,
-                            $source,
-                        ))->pourEspace((string) $campaign->workspace_id))
-                            ->delay(now()->addSeconds($offsetSeconds));
-                        $runsTotal++;
-                    }
-                } else {
+                if (! in_array($source, [...self::DISCOVERY_SOURCES_BACKEND, ...self::DISCOVERY_SOURCES_NODE], true)) {
                     Log::info('LaunchCampaignJob: unknown source, skip', [
                         'campaign_id' => $campaign->id, 'source' => $source,
                     ]);
@@ -204,15 +189,64 @@ class LaunchCampaignJob implements ShouldQueue
                     continue;
                 }
 
-                $offsetSeconds += $delayPerRequestSec;
+                $etapes[] = ['zone' => $zone, 'source' => $source];
             }
         }
 
-        $campaign->update(['runs_total' => $runsTotal]);
+        return $etapes;
+    }
 
-        // Démarre le moniteur de progression (re-self-dispatch toutes les 60s).
+    /** @param  array{zone: array<string, mixed>, source: string}  $etape */
+    private function envoyer(ScrapingCampaign $campaign, array $etape, int $limite, int $delai, ?string $depart): void
+    {
+        ['zone' => $zone, 'source' => $source] = $etape;
+
+        // Sources Phase B (Node BullMQ) en mode mock : un run annulé, pour la traçabilité à l'écran.
+        if (in_array($source, self::DISCOVERY_SOURCES_NODE, true) && (bool) env('MOCK_SCRAPERS', true)) {
+            ScraperRun::create([
+                'workspace_id' => $campaign->workspace_id,
+                'campaign_id' => $campaign->id,
+                'source' => $source,
+                'status' => 'cancelled',
+                'started_at' => now(),
+                'finished_at' => now(),
+                'error' => 'MOCK_SCRAPERS=true: Phase B Webshare non activée',
+                'request_payload' => [
+                    'type' => 'campaign',
+                    'campaign_id' => $campaign->id,
+                    'zone' => $zone,
+                    'limit' => $limite,
+                ],
+            ]);
+            // Compte aussi comme run_completed pour ne pas bloquer le monitor
+            DB::table('scraping_campaigns')
+                ->where('id', $campaign->id)
+                ->update([
+                    'runs_completed' => DB::raw('runs_completed + 1'),
+                    'updated_at' => now(),
+                ]);
+
+            return;
+        }
+
+        // `beforeCommit` : en file AVANT la validation de la prise, pour qu'un échec de mise en file l'annule.
+        dispatch((new LaunchZoneScrapingJob(
+            (string) $campaign->workspace_id,
+            (string) $zone['code'],
+            null,
+            null,
+            $limite,
+            $campaign->id,
+            $source,
+        ))->pourEspace((string) $campaign->workspace_id)->auDepart($depart)->beforeCommit())
+            ->delay(now()->addSeconds($delai));
+    }
+
+    /** Démarre le moniteur de progression (re-self-dispatch toutes les 60s). */
+    private function suivre(ScrapingCampaign $campaign): void
+    {
         dispatch((new MonitorCampaignProgressJob($campaign->id))
-            ->pourEspace((string) $campaign->workspace_id))
+            ->pourEspace((string) $campaign->workspace_id)->beforeCommit())
             ->delay(now()->addSeconds(30));
     }
 }

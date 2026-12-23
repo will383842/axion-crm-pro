@@ -451,7 +451,8 @@ test('L5-B 17 un seul ordre partout : après l\'étalement, aucun chemin ne verr
         $ordre = [];
         $f();
 
-        return array_values(array_unique($ordre));
+        // Répétitions de suite seulement : « ligne, étalement, ligne » (reverrouillage après l'étalement) reste visible.
+        return array_values(array_filter($ordre, static fn (string $v, int $i): bool => $i === 0 || $v !== $ordre[$i - 1], ARRAY_FILTER_USE_BOTH));
     };
     $ws = cicEspace();
     [$a, $b, $vide] = [cicPrete($ws, 2), cicPrete($ws, 2), cicCampagne($ws, cicListe($ws, 2), false)];

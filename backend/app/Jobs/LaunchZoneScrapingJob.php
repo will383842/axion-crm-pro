@@ -5,9 +5,11 @@ namespace App\Jobs;
 use App\Contracts\InseeClient;
 use App\Crm\Insee\FusionFicheInsee;
 use App\Data\Sources\InseeCompanyData;
+use App\Jobs\Concerns\PorteLeDepart;
 use App\Jobs\Concerns\RunsInWorkspace;
 use App\Models\Company;
 use App\Models\ScraperRun;
+use App\Models\ScrapingCampaign;
 use App\Services\FranceTravail\FranceTravailDiscoveryClient;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -38,7 +40,7 @@ use Illuminate\Support\Facades\Redis;
  */
 class LaunchZoneScrapingJob implements ShouldQueue
 {
-    use Dispatchable, InteractsWithQueue, Queueable, RunsInWorkspace, SerializesModels;
+    use Dispatchable, InteractsWithQueue, PorteLeDepart, Queueable, RunsInWorkspace, SerializesModels;
 
     public int $tries = 2;
 
@@ -322,11 +324,13 @@ class LaunchZoneScrapingJob implements ShouldQueue
     /**
      * Motif d'arret porte par la CAMPAGNE, ou null s'il faut continuer.
      *
-     * Trois causes, toutes lues en base — la seule source qui soit toujours
+     * Quatre causes, toutes lues en base — la seule source qui soit toujours
      * disponible, y compris quand Redis est tombe :
      *   - la campagne a disparu (ou a ete supprimee en douceur) ;
      *   - elle n'est plus `running` (cancelled / paused / completed) : c'est
      *     ce que posent `ScrapingCampaignsController::cancel()` et `::pause()` ;
+     *   - elle a ete relancee depuis : cette tache appartient a un ancien
+     *     depart (une tache sans jeton, d'avant ce lot, n'est pas concernee) ;
      *   - son plafond `max_companies` est deja atteint.
      *
      * On interroge la table directement plutot que le modele : `ScrapingCampaign`
@@ -341,7 +345,7 @@ class LaunchZoneScrapingJob implements ShouldQueue
 
         $campagne = DB::table('scraping_campaigns')
             ->where('id', $this->campaignId)
-            ->first(['status', 'max_companies', 'companies_created', 'deleted_at']);
+            ->first(['status', 'started_at', 'max_companies', 'companies_created', 'deleted_at']);
 
         if ($campagne === null) {
             return 'campagne_absente';
@@ -351,6 +355,9 @@ class LaunchZoneScrapingJob implements ShouldQueue
         }
         if ($campagne->status !== 'running') {
             return 'campagne_' . $campagne->status;
+        }
+        if ($this->depart !== null && (new ScrapingCampaign)->fromDateTime($campagne->started_at) !== $this->depart) {
+            return 'campagne_relancee';
         }
 
         $plafond = (int) $campagne->max_companies;

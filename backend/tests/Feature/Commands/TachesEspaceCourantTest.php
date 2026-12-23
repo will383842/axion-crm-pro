@@ -207,6 +207,8 @@ test('campaigns:start-scheduled : démarre l\'échéance récente, jamais une da
         ->and(tecValeur('scraping_campaigns', $depassee, 'started_at'))->toBeNull();
     Queue::assertPushed(LaunchCampaignJob::class, 2);
     Queue::assertPushed(LaunchCampaignJob::class, fn (LaunchCampaignJob $j): bool => $j->campaignId === $recentes[1] && $j->espaceCible === $this->espaces['b']);
+    // Chaque tâche porte le jeton de son départ.
+    Queue::assertPushed(LaunchCampaignJob::class, static fn (LaunchCampaignJob $j): bool => $j->depart !== null && $j->depart === substr((string) tecValeur('scraping_campaigns', $j->campaignId, 'started_at'), 0, 19));
 });
 
 test('l\'erreur d\'un espace n\'arrête pas les autres : les suivants sont servis et la tâche sort en échec', function () {
@@ -338,9 +340,10 @@ test('campaigns:start-scheduled : si la mise en file échoue mais que la collect
     [$code, $erreurs] = tecFileEnPanne($id, static fn () => tecProprio()->table('scraping_campaigns')->where('id', $id)->update($changement));
     expect($code)->toBe(1)->and($erreurs[0]->context['rendue'])->toBeFalse();
     foreach ($changement as $colonne => $valeur) {
-        expect(tecValeur('scraping_campaigns', $id, $colonne))->toStartWith($valeur);
+        expect((string) tecValeur('scraping_campaigns', $id, $colonne))->toStartWith($valeur);
     }
 })->with([
     'annulée' => [['status' => 'cancelled']],
     'relancée' => [['status' => 'running', 'started_at' => '2026-01-05 10:00:00']],
+    'déjà commencée' => [['status' => 'running', 'runs_total' => '1']],
 ]);

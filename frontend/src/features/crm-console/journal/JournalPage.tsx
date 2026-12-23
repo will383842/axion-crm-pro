@@ -35,8 +35,9 @@ const ACTIONS: Record<string, string> = {
   'contact.restaure': 'Contact restauré',
   'contacts.import': 'Contacts importés',
   'contacts.export': 'Contacts exportés',
+  'media.entreprise.rattachee': 'Médias rattachés à leur entreprise',
 };
-const RESSOURCES: Record<string, string> = { user: 'Compte', contact: 'Contact', company: 'Entreprise' };
+const RESSOURCES: Record<string, string> = { user: 'Compte', contact: 'Contact', company: 'Entreprise', media: 'Média' };
 
 const CLE_CACHEE = /(^|_)ip(_|$)|adresse|empreinte|user_agent/i;
 const VALEUR_IP = /\b\d{1,3}(\.\d{1,3}){3}\b|([0-9a-f]{1,4}:){3,}|::[0-9a-f]/i;
@@ -50,6 +51,40 @@ function lireDetails(valeurs: unknown, prefixe = ''): string[] {
     const texte = typeof v === 'string' ? v : JSON.stringify(v);
     return VALEUR_IP.test(texte) ? [] : [`${prefixe}${cle} : ${texte}`];
   });
+}
+
+interface Lien { media: number; entreprise: number }
+const METHODES: Record<string, string> = { siren: 'par numéro SIREN', nom: 'par nom exact' };
+
+/** Les liens d'une ligne « médias rattachés » (200 au plus) ; `null` si les détails n'ont pas cette forme. */
+function lireLiens({ liens }: Record<string, unknown>): Lien[] | null {
+  const estLien = (l: unknown): l is Lien =>
+    typeof l === 'object' && l !== null && 'media' in l && typeof l.media === 'number' && 'entreprise' in l && typeof l.entreprise === 'number';
+  return Array.isArray(liens) && liens.every(estLien) ? liens : null;
+}
+
+function Details({ ligne }: { ligne: Ligne }) {
+  const liens = ligne.action === 'media.entreprise.rattachee' ? lireLiens(ligne.details) : null;
+  if (liens === null) return <>{lireDetails(ligne.details).join(' · ') || '—'}</>;
+  const { methode } = ligne.details;
+  return <LiensPoses liens={liens} methode={typeof methode === 'string' ? methode : ''} />;
+}
+
+/** Nombre et méthode ; la liste n'est dans la page qu'une fois demandée. */
+function LiensPoses({ liens, methode }: { liens: Lien[]; methode: string }) {
+  const id = useId();
+  const [ouvert, setOuvert] = useState(false);
+  return (
+    <>
+      <p>{`${liens.length} lien${liens.length > 1 ? 's' : ''}, ${METHODES[methode] ?? `méthode ${methode === '' ? 'inconnue' : methode}`}`}</p>
+      <button type="button" aria-expanded={ouvert} aria-controls={id} onClick={() => setOuvert(!ouvert)} className="mt-1 font-medium text-slate-900 underline underline-offset-2">
+        {ouvert ? 'Masquer les liens' : 'Voir les liens'}
+      </button>
+      <ul id={id} hidden={!ouvert} className="mt-1 max-h-48 overflow-y-auto">
+        {ouvert ? liens.map((l) => <li key={l.media}>{`Média ${l.media} → entreprise ${l.entreprise}`}</li>) : null}
+      </ul>
+    </>
+  );
 }
 
 const CHAMP = 'h-9 rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300';
@@ -130,7 +165,7 @@ function Journal() {
                     <td className="px-4 py-3">{l.acteur === null ? 'Système' : (l.acteur.nom ?? 'Compte sans nom')}</td>
                     <td className="px-4 py-3 font-medium text-slate-900">{ACTIONS[l.action] ?? l.action}</td>
                     <td className="px-4 py-3">{l.ressource === null ? '—' : `${RESSOURCES[l.ressource.type] ?? l.ressource.type} ${l.ressource.id?.slice(0, 8) ?? ''}`}</td>
-                    <td className="break-words px-4 py-3 text-xs">{lireDetails(l.details).join(' · ') || '—'}</td>
+                    <td className="break-words px-4 py-3 text-xs"><Details ligne={l} /></td>
                   </tr>
                 ))}
               </tbody>

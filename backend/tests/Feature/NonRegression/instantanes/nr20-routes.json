@@ -184,6 +184,7 @@
     "POST /api/v1/collecte/sites/{site}/archiver | api,auth,first-login,permission,workspace",
     "POST /api/v1/collecte/sites/{site}/passages | api,auth,first-login,permission,throttle,workspace",
     "POST /api/v1/collecte/sites/{site}/recettes | api,auth,first-login,permission,throttle,workspace",
+    "POST /api/v1/collecte/systemes/{cle}/lancer | api,auth,first-login,permission,throttle,workspace",
     "POST /api/v1/collectes | api,auth,first-login,permission,throttle,workspace",
     "POST /api/v1/collectes/{campaign}/archive | api,auth,first-login,permission,throttle,workspace",
     "POST /api/v1/collectes/{campaign}/cancel | api,auth,first-login,permission,throttle,workspace",

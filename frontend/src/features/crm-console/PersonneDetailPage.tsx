@@ -12,7 +12,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { toast } from 'sonner';
-import { Button, Card, CardTitle, EmptyState, Input, PageHeader, QueryErrorState, StatusPill } from '@/components/ui';
+import { Button, Card, CardTitle, EmptyState, Input, PageHeader, QueryErrorState, StatusPill, SiDroit } from '@/components/ui';
 import { api, messageApiLisible } from '@/lib/api';
 import { BadgeOpposee } from './BadgeOpposee';
 import { ContenusAccordsCard } from './ContenusAccordsCard';
@@ -156,7 +156,7 @@ function PersonneDetailContent() {
         <div className="flex flex-col gap-4">
           <Card>
             <CardTitle>Identité</CardTitle>
-            <dl className="mt-2 flex flex-col gap-1 text-xs text-slate-600 dark:text-slate-300">
+            <div className="mt-2 flex flex-col gap-1 text-xs text-slate-600 dark:text-slate-300">
               <div>
                 {personne.email ?? '—'} <BadgeOpposee opposition={personne.opposition} />
               </div>
@@ -170,7 +170,7 @@ function PersonneDetailContent() {
               >
                 Tout l’historique de cette personne
               </Link>
-            </dl>
+            </div>
           </Card>
 
           <Card>
@@ -207,6 +207,7 @@ function PersonneDetailContent() {
                 servent à la prospection.
               </p>
             ) : (
+              <SiDroit droit="modifier" sinon={<p className="mt-2 text-xs text-slate-500">Non rattachée.</p>}>
               <div className="mt-2 flex flex-col gap-2">
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   Non rattachée. Une fois rattachée, elle rejoint le hub de contacts et les audiences.
@@ -241,6 +242,7 @@ function PersonneDetailContent() {
                   Rattacher à cette entreprise
                 </Button>
               </div>
+              </SiDroit>
             )}
           </Card>
         </div>
@@ -248,6 +250,7 @@ function PersonneDetailContent() {
         <div className="flex flex-col gap-4">
           <Card>
             <CardTitle>Tâches et relances</CardTitle>
+            <SiDroit droit="modifier">
             <div className="mt-2 flex flex-wrap items-end gap-2">
               <Input
                 value={titre}
@@ -261,6 +264,7 @@ function PersonneDetailContent() {
                 Poser
               </Button>
             </div>
+            </SiDroit>
             {taches.length === 0 ? (
               <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Aucune tâche.</p>
             ) : (
@@ -271,7 +275,7 @@ function PersonneDetailContent() {
                       {t.title} {t.due_at !== null && <>· échéance {formatDate(t.due_at)}</>}
                     </span>
                     {t.done_at === null && (
-                      <Button variant="secondary" size="sm" disabled={terminer.isPending} onClick={() => terminer.mutate(t.id)}>
+                      <Button droit="modifier" variant="secondary" size="sm" disabled={terminer.isPending} onClick={() => terminer.mutate(t.id)}>
                         Terminer
                       </Button>
                     )}

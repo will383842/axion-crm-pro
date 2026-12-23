@@ -23,6 +23,7 @@ import {
   tonIntervention,
 } from "@/features/evenements/libelles";
 import { api } from "@/lib/api";
+import { useMesPermissions } from "@/lib/permissions";
 
 import type { FederationResume } from "./FederationsPage";
 import {
@@ -137,6 +138,7 @@ function VersFiche({ noeud }: { noeud: { id: number; denomination: string | null
 export function FederationDetailPage() {
   const { companyId } = useParams({ strict: false });
   const qc = useQueryClient();
+  const lectureSeule = useMesPermissions().refuse("modifier");
 
   const { data: f, isLoading, isError } = useQuery({
     queryKey: ["federation", companyId],
@@ -337,7 +339,7 @@ export function FederationDetailPage() {
             {f.contacts.length === 0 ? (
               <p className="text-sm text-slate-500">Aucune personne connue.</p>
             ) : (
-              <div className="overflow-x-auto">
+              <div role="group" aria-label="Tableau défilant" tabIndex={0} className="overflow-x-auto">
                 <table className="min-w-full text-sm">
                   <thead className="text-left text-xs text-slate-500 uppercase">
                     <tr>
@@ -410,7 +412,7 @@ export function FederationDetailPage() {
             <div className="mb-3">
               <Pastille ton={tonPartenariat(f.partenariat)}>{libelle(PARTENARIATS, f.partenariat)}</Pastille>
             </div>
-            {form && (
+            {form && !lectureSeule && (
               <form
                 className="space-y-3"
                 onSubmit={(ev) => {

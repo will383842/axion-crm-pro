@@ -218,6 +218,7 @@ export function AudienceDetailPage() {
         actions={
           <>
             <Button
+              droit="modifier"
               variant="secondary"
               size="md"
               iconLeft={<RefreshCw className="h-4 w-4" />}
@@ -227,6 +228,7 @@ export function AudienceDetailPage() {
               Mettre à jour
             </Button>
             <Button
+              droit="supprimer"
               variant="destructive"
               size="md"
               iconLeft={<Trash2 className="h-4 w-4" />}
@@ -342,7 +344,7 @@ function MembersTab({
   }
   return (
     <Card padding="none" className="overflow-hidden">
-      <div className="overflow-x-auto">
+      <div role="group" aria-label="Tableau des membres" tabIndex={0} className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
             <tr>
@@ -433,6 +435,7 @@ function DestinatairesTab({ audience }: { audience: EmailAudience }) {
       <Card padding="md" className="space-y-4">
         <ReglageDestinatairesChamps valeur={reglage} onChange={setReglage} listeExigee={listeExigee} />
         <Button
+          droit="modifier"
           variant="primary"
           size="md"
           loading={enregistrement.isPending}

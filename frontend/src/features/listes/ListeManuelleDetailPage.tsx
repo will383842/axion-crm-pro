@@ -16,7 +16,7 @@ import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Building, Download, FileUp, Pencil, Trash2, User } from 'lucide-react';
-import { Button, Card, EmptyState, Input, PageHeader, QueryErrorState, Spinner } from '@/components/ui';
+import { Button, Card, EmptyState, Input, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
 import { api } from '@/lib/api';
 import {
   MOTIFS_REJET,
@@ -159,6 +159,7 @@ export function ListeManuelleDetailPage() {
         actions={
           <>
             <Button
+              droit="modifier"
               variant="secondary"
               size="md"
               iconLeft={<Pencil className="h-4 w-4" />}
@@ -178,6 +179,7 @@ export function ListeManuelleDetailPage() {
               </Button>
             ) : null}
             <Button
+              droit="supprimer"
               variant="destructive"
               size="md"
               iconLeft={<Trash2 className="h-4 w-4" />}
@@ -226,13 +228,16 @@ export function ListeManuelleDetailPage() {
         </Card>
       ) : null}
 
-      <ImportFichier listeId={id} onImporte={rafraichir} />
+      <SiDroit droit="modifier">
+        <ImportFichier listeId={id} onImporte={rafraichir} />
+      </SiDroit>
 
       <Card padding="none" className="overflow-hidden">
         {cochees.size > 0 ? (
           <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-brand-50/60 px-4 py-2 text-sm dark:border-slate-800 dark:bg-slate-800/60">
             <span className="font-medium text-slate-700 dark:text-slate-200">{cochees.size} cochée(s)</span>
             <Button
+              droit="modifier"
               size="sm"
               variant="secondary"
               loading={retrait.isPending}

@@ -236,7 +236,7 @@ export function FederationsPage() {
               description="Aucun organisme ne correspond à ces filtres."
             />
           ) : (
-          <div className="overflow-x-auto rounded-lg border border-slate-200">
+          <div role="group" aria-label="Tableau des fédérations" tabIndex={0} className="overflow-x-auto rounded-lg border border-slate-200">
             <table className="min-w-full text-sm">
               <thead className="bg-slate-50 text-left text-xs text-slate-500 uppercase">
                 <tr>

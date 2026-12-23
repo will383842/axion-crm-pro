@@ -79,7 +79,7 @@ export function KpiCard({ label, value, sublabel, tone = 'slate', progress, icon
         <span className={cn('inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-semibold uppercase tracking-wider', t.chip)}>
           {label}
         </span>
-        {icon ? <span className="text-slate-500 dark:text-slate-500">{icon}</span> : null}
+        {icon ? <span className="text-slate-500">{icon}</span> : null}
       </div>
       <div className="flex items-baseline gap-2">
         <div className="text-2xl font-semibold tracking-tight tabular-nums text-slate-900 dark:text-white">

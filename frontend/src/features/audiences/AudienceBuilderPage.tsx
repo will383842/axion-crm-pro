@@ -32,8 +32,9 @@ import {
   Input,
   PageHeader,
   QueryErrorState,
-  Spinner,
   StatusPill,
+  EmptyState,
+  Spinner,
 } from '@/components/ui';
 import type {
   AudienceCondition,
@@ -76,6 +77,7 @@ import {
   LIFECYCLE_LABELS,
   RELATION_TYPE_LABELS,
 } from '@/features/crm-console/types';
+import { useMesPermissions } from '@/lib/permissions';
 
 // ---------------------------------------------------------------------------
 // Presets
@@ -147,7 +149,20 @@ interface PreviewResponse {
 // ---------------------------------------------------------------------------
 // Page
 // ---------------------------------------------------------------------------
+/** R6 — en lecture seule, le serveur refuse l'aperçu ET la création : un seul message, aucun appel. */
 export function AudienceBuilderPage() {
+  const { enAttente, refuse } = useMesPermissions();
+  if (!refuse('modifier')) return <CreationAudience droitsAttendus={enAttente} />;
+  return (
+    <div>
+      <PageHeader title="Nouvelle audience" breadcrumbs={[{ label: 'Segments', to: '/audiences' }, { label: 'Nouvelle' }]} />
+      <EmptyState title="Création réservée" description="Votre compte est en lecture seule : vous pouvez consulter les segments, pas en créer." />
+    </div>
+  );
+}
+
+/** `droitsAttendus` : aucun aperçu demandé tant qu'on ne sait pas si le compte y a droit. */
+function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
   const navigate = useNavigate();
   const { register, handleSubmit, watch, formState: { errors } } = useForm<BuilderForm>({
     defaultValues: { name: '', description: '' },
@@ -280,6 +295,7 @@ export function AudienceBuilderPage() {
       setApercuDestErreur(null);
       return;
     }
+    if (droitsAttendus) return;
     const timer = setTimeout(() => {
       api
         .post<{ data: ApercuDestinataires }>('/audiences/apercu-destinataires', { criteria, ...reglageVersApi(reglage) })
@@ -293,7 +309,7 @@ export function AudienceBuilderPage() {
         });
     }, 500);
     return () => { clearTimeout(timer); };
-  }, [criteria, aDesCriteres, reglage]);
+  }, [criteria, aDesCriteres, reglage, droitsAttendus]);
 
   // Preview live (debounced 500ms)
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
@@ -320,9 +336,10 @@ export function AudienceBuilderPage() {
       setPreviewError(null);
       return;
     }
+    if (droitsAttendus) return;
     const timer = setTimeout(() => { void fetchPreview(criteria); }, 500);
     return () => { clearTimeout(timer); };
-  }, [criteria, aDesCriteres, fetchPreview]);
+  }, [criteria, aDesCriteres, fetchPreview, droitsAttendus]);
 
   // Create mutation
   const createMutation = useMutation({
@@ -915,11 +932,11 @@ function ChipsMultiSelect({
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition',
                 active
-                  ? 'bg-sky-500 text-white ring-1 ring-sky-600 shadow-sm'
+                  ? 'bg-sky-700 text-white ring-1 ring-sky-700 shadow-sm'
                   : 'bg-slate-100 text-slate-700 ring-1 ring-slate-200 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-slate-700',
               )}
             >
-              {masquerCode || opt.code.startsWith('__') ? null : <span className="font-mono text-xs opacity-70">{opt.code}</span>}
+              {masquerCode || opt.code.startsWith('__') ? null : <span className="font-mono text-xs">{opt.code}</span>}
               <span>{opt.label}</span>
               {active ? <X className="h-3 w-3" /> : null}
             </button>

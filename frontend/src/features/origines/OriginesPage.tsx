@@ -13,6 +13,7 @@ import { Download } from 'lucide-react';
 import { Link } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { Button, Card, PageHeader, Tabs, TableScroll } from '@/components/ui';
+import { useConsoleFeaturesQuery } from '@/features/crm-console/useConsoleFeatures';
 import {
   FILTRES_VIDES, erreurFiltres, estRefuse, exporterCsv, filtresActifs, lire, parametres, statutHttp,
   type Apercu, type Filtres, type LignePersonne, type LigneMot, type LigneReseau, type PointTendance,
@@ -40,15 +41,18 @@ export function OriginesPage() {
   const params = useMemo(() => parametres(filtres), [filtres]);
   const maj = (p: Partial<Filtres>) => setFiltres((f) => ({ ...f, ...p }));
 
-  const apercu = useQuery({ queryKey: ['crm', 'origines', 'apercu', params], queryFn: () => lire<Apercu>('/crm/origines/apercu', params), retry: false, enabled: erreurLocale === null });
+  // R2 — lecture annoncée fermée : même message, sans la demander.
+  const features = useConsoleFeaturesQuery();
+  const fermee = features.data?.lectures?.origines === false;
+  const apercu = useQuery({ queryKey: ['crm', 'origines', 'apercu', params], queryFn: () => lire<Apercu>('/crm/origines/apercu', params), retry: false, enabled: erreurLocale === null && !features.isPending && !fermee });
 
   let corps;
   if (erreurLocale !== null) corps = null; // aucun appel tant que le filtre serait refusé
-  else if (apercu.isLoading) corps = <Chargement texte="Chargement des origines des contacts…" />;
-  else if (apercu.error !== null && apercu.data === undefined) {
-    corps = statutHttp(apercu.error) === 422 ? (
+  else if (!fermee && apercu.isPending) corps = <Chargement texte="Chargement des origines des contacts…" />;
+  else if (fermee || (apercu.error !== null && apercu.data === undefined)) {
+    corps = !fermee && statutHttp(apercu.error) === 422 ? (
       <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">Filtre refusé : vérifiez les dates et le mot.</p>
-    ) : estRefuse(apercu.error) ? (
+    ) : fermee || estRefuse(apercu.error) ? (
       <AccesRefuse>Cet écran n’est pas disponible pour le moment. Si vous en avez besoin, demandez l’accès au propriétaire.</AccesRefuse>
     ) : (
       <Erreur onRetry={() => void apercu.refetch()} />

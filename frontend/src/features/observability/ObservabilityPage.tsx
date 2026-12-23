@@ -157,7 +157,7 @@ function SanteDuSysteme() {
 
       <Card>
         <CardSection title="50 derniers événements">
-          <div className="max-h-[480px] overflow-y-auto text-sm">
+          <div role="group" aria-label="Liste défilante" tabIndex={0} className="max-h-[480px] overflow-y-auto text-sm">
             {data.recent_events.length === 0 ? (
               <div className="text-slate-500">Aucun événement récent.</div>
             ) : (

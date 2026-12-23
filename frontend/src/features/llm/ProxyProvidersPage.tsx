@@ -125,6 +125,7 @@ export function ProxyProvidersPage() {
                 <div role="cell" className="text-right tabular-nums">{p.weight}</div>
                 <div role="cell" className="text-right">
                   <Button
+                    droit="reglerRelais"
                     variant="secondary"
                     size="sm"
                     loading={testMut.isPending}

@@ -15,6 +15,7 @@ import { useAjouterTache, useCocherTache, useRappelMatin, useTaches } from './ap
 import { dateCourte, grouper } from './groupes';
 import type { Tache } from './types';
 import { qualifierErreur } from '@/lib/api';
+import { useMesPermissions } from '@/lib/permissions';
 
 function phrase(aujourdhui: number, enRetard: number): string {
   const jour = aujourdhui + enRetard;
@@ -24,6 +25,7 @@ function phrase(aujourdhui: number, enRetard: number): string {
 
 function LigneTache({ tache, retard, avecDate }: { tache: Tache; retard?: boolean; avecDate?: boolean }) {
   const cocher = useCocherTache();
+  const { refuse } = useMesPermissions();
   // État LOCAL, changé dans le geste même : le cache de requêtes prévient React par un
   // `setTimeout(0)`, trop tard pour une case contrôlée (elle reviendrait en arrière le
   // temps d'un rendu). Le serveur confirme ensuite ; au retour, c'est la liste qui parle.
@@ -39,6 +41,7 @@ function LigneTache({ tache, retard, avecDate }: { tache: Tache; retard?: boolea
           type="checkbox"
           className="h-5 w-5 shrink-0 rounded border-slate-300 md:h-4 md:w-4"
           checked={coche}
+          disabled={refuse('modifier')}
           onChange={(e) => {
             setLocal(e.target.checked);
             cocher.cocher(tache.id, e.target.checked, () => setLocal(null));
@@ -76,9 +79,11 @@ function Groupe({ id, titre, mot, children }: { id: string; titre: string; mot?:
 
 function RappelDuMatin({ actif }: { actif: boolean }) {
   const rappel = useRappelMatin();
+  const { refuse } = useMesPermissions();
   const [local, setLocal] = useState<boolean | null>(null);
   // Un 409 (rappel_indisponible) au premier essai : on masque l'interrupteur, sans réessayer.
   const indisponible = rappel.isError && qualifierErreur(rappel.error).status === 409;
+  if (refuse('modifier')) return null;
   if (indisponible) {
     return (
       <Card padding="lg" className="flex items-start gap-3">
@@ -187,7 +192,7 @@ function MesTachesPageContenu() {
           className="mb-0"
           actions={
             groupes ? (
-              <Button variant="primary" iconLeft={<Plus className="h-4 w-4" aria-hidden />} onClick={() => setFormulaire(true)}>
+              <Button droit="modifier" variant="primary" iconLeft={<Plus className="h-4 w-4" aria-hidden />} onClick={() => setFormulaire(true)}>
                 Ajouter une tâche
               </Button>
             ) : null

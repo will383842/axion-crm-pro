@@ -241,22 +241,22 @@ export function CollecteDetailPage() {
         actions={
           <div className="flex items-center gap-2">
             {campaign.can_start ? (
-              <Button variant="primary" size="md" iconLeft={<Play className="h-4 w-4" />} loading={startMutation.isPending} onClick={() => startMutation.mutate()}>
+              <Button droit="lancerCollecte" variant="primary" size="md" iconLeft={<Play className="h-4 w-4" />} loading={startMutation.isPending} onClick={() => startMutation.mutate()}>
                 Lancer
               </Button>
             ) : null}
             {campaign.can_pause ? (
-              <Button variant="secondary" size="md" iconLeft={<Pause className="h-4 w-4" />} loading={pauseMutation.isPending} onClick={() => pauseMutation.mutate()}>
+              <Button droit="lancerCollecte" variant="secondary" size="md" iconLeft={<Pause className="h-4 w-4" />} loading={pauseMutation.isPending} onClick={() => pauseMutation.mutate()}>
                 Pause
               </Button>
             ) : null}
             {campaign.can_resume ? (
-              <Button variant="primary" size="md" iconLeft={<Play className="h-4 w-4" />} loading={resumeMutation.isPending} onClick={() => resumeMutation.mutate()}>
+              <Button droit="lancerCollecte" variant="primary" size="md" iconLeft={<Play className="h-4 w-4" />} loading={resumeMutation.isPending} onClick={() => resumeMutation.mutate()}>
                 Reprendre
               </Button>
             ) : null}
             {campaign.can_cancel ? (
-              <Button variant="ghost" size="md" iconLeft={<X className="h-4 w-4" />} loading={cancelMutation.isPending} onClick={() => cancelMutation.mutate()}>
+              <Button droit="lancerCollecte" variant="ghost" size="md" iconLeft={<X className="h-4 w-4" />} loading={cancelMutation.isPending} onClick={() => cancelMutation.mutate()}>
                 Annuler
               </Button>
             ) : null}
@@ -585,7 +585,7 @@ function TabConfig({ campaign, onDuplicate }: { campaign: Campaign; onDuplicate:
     <Card padding="md" className="space-y-4">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Configuration de la collecte</h3>
-        <Button variant="secondary" size="sm" iconLeft={<Copy className="h-3.5 w-3.5" />} onClick={onDuplicate}>
+        <Button droit="lancerCollecte" variant="secondary" size="sm" iconLeft={<Copy className="h-3.5 w-3.5" />} onClick={onDuplicate}>
           Dupliquer
         </Button>
       </div>

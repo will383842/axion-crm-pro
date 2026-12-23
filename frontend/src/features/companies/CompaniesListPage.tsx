@@ -15,6 +15,7 @@ import {
   SearchInput,
   cn,
   TableScroll,
+  SiDroit,
 } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAntiRebond } from "@/hooks/useAntiRebond";
@@ -385,6 +386,7 @@ export function CompaniesListPage() {
         actions={
           <div className="flex items-center gap-2">
             <Button
+              droit="exporter"
               variant="secondary"
               size="md"
               iconLeft={<DownloadIcon />}
@@ -738,6 +740,7 @@ export function CompaniesListPage() {
               <span className="font-medium text-slate-700 dark:text-slate-200">
                 {selection.size} sélectionnée{selection.size > 1 ? "s" : ""}
               </span>
+              <SiDroit droit="modifier">
               <input
                 type="text"
                 value={tagAction}
@@ -761,11 +764,12 @@ export function CompaniesListPage() {
               >
                 Retirer
               </Button>
+              </SiDroit>
               {/* 2026-09-30 — les fiches cochées vont dans une liste manuelle. */}
               <AjouterAUneListe companyIds={[...selection]} onAjoute={() => setSelection(new Set())} />
               {/* DM1-ENT — un CSV des seules fiches cochées, seulement si le
                   serveur annonce `filter[ids]` : sinon l'export rendrait toute la liste. */}
-              {exportSelectionAnnonce(data?.meta) ? <ExporterLaSelection ids={[...selection]} /> : null}
+              {exportSelectionAnnonce(data?.meta) ? <SiDroit droit="exporter"><ExporterLaSelection ids={[...selection]} /></SiDroit> : null}
               <Button size="sm" variant="ghost" onClick={() => setSelection(new Set())}>
                 Annuler la sélection
               </Button>

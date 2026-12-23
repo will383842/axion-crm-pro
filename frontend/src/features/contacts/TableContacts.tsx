@@ -49,7 +49,7 @@ interface Props {
 
 export function TableContacts({ lignes, orgsCochees, personnesCochees, onBasculerOrg, onBasculerPersonne }: Props) {
   return (
-    <div className="overflow-x-auto">
+    <div role="group" aria-label="Tableau des contacts" tabIndex={0} className="overflow-x-auto">
       <table className="w-full text-left text-sm">
         <thead className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
           <tr>

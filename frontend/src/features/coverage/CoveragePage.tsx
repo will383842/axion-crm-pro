@@ -16,7 +16,7 @@ import { toast } from 'sonner';
 // Deux consequences a garder en tete si l'apparence surprend : la version du
 // systeme ajoute les classes `dark:` (c'est le correctif) et `tabular-nums`
 // sur la valeur (les chiffres ne dansent plus quand le compteur change).
-import { Button, LiveBadge, Modal, PageHeader, QueryErrorState, Stat } from '@/components/ui';
+import { Button, LiveBadge, Modal, PageHeader, QueryErrorState, Stat, SiDroit } from '@/components/ui';
 
 // G42-003 — la carte est chargee A LA DEMANDE, sur ce seul ecran.
 //
@@ -510,6 +510,7 @@ function SelectionCard({
       {estDepartement ? (
         <div className="mt-4 flex flex-col gap-2">
           {/* Étape 1 — Récupérer (découverte seule), APRÈS confirmation. */}
+          <SiDroit droit="lancerCollecte">
           <Button onClick={onRecuperer}>
             Récupérer {VOLUME_COLLECTE} entreprises de ce département
           </Button>
@@ -521,6 +522,7 @@ function SelectionCard({
           >
             Enrichir (emails · téléphones · dirigeants)
           </button>
+          </SiDroit>
           {/* Lot 4 — voir la liste déjà filtrée sur ce département. */}
           <Link
             to="/companies"

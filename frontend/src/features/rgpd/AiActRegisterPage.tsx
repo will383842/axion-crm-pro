@@ -268,7 +268,7 @@ export function AiActRegisterPage() {
                   <CardTitle className="mt-1 text-base">DPIA complet</CardTitle>
                 </div>
               </CardHeader>
-              <pre className="overflow-auto rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/60">
+              <pre role="group" aria-label="Détail technique" tabIndex={0} className="overflow-auto rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/60">
                 {JSON.stringify(selected.impact_assessment, null, 2)}
               </pre>
             </Card>

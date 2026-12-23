@@ -27,6 +27,7 @@ import {
   type TabItem,
   TableScroll,
 } from '@/components/ui';
+import { useMesPermissions } from '@/lib/permissions';
 
 /**
  * D30-002 — le gabarit de colonnes, en UN seul endroit.
@@ -626,8 +627,9 @@ function RunRow({
   onRetry: () => void;
   retryLoading: boolean;
 }) {
-  const cancellable = isCancellable(run.status);
-  const retryable = isRetryable(run.status);
+  const agir = !useMesPermissions().refuse('lancerCollecte');
+  const cancellable = agir && isCancellable(run.status);
+  const retryable = agir && isRetryable(run.status);
   const stat = getCompaniesStat(run);
 
   return (
@@ -734,7 +736,7 @@ function RunDrawerContent({ run }: { run: Run }) {
           Source · Zone
         </div>
         <div className="mt-1 text-base font-medium text-slate-900 dark:text-white">
-          {run.source} <span className="text-slate-500 dark:text-slate-500">·</span> {getZone(run)}
+          {run.source} <span className="text-slate-500">·</span> {getZone(run)}
         </div>
       </div>
 
@@ -753,7 +755,7 @@ function RunDrawerContent({ run }: { run: Run }) {
           <div className="text-xs font-semibold uppercase tracking-wider text-rose-700 dark:text-rose-300">
             Erreur
           </div>
-          <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-rose-800 dark:text-rose-200">
+          <pre role="group" aria-label="Détail de l’erreur" tabIndex={0} className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-rose-800 dark:text-rose-200">
             {run.error}
           </pre>
         </div>
@@ -764,7 +766,7 @@ function RunDrawerContent({ run }: { run: Run }) {
           <summary className="cursor-pointer text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Données envoyées
           </summary>
-          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-slate-700 dark:text-slate-300">
+          <pre role="group" aria-label="Données envoyées" tabIndex={0} className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-slate-700 dark:text-slate-300">
             {JSON.stringify(payload, null, 2)}
           </pre>
         </details>
@@ -775,7 +777,7 @@ function RunDrawerContent({ run }: { run: Run }) {
           <summary className="cursor-pointer text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Données reçues
           </summary>
-          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-slate-700 dark:text-slate-300">
+          <pre role="group" aria-label="Données reçues" tabIndex={0} className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-slate-700 dark:text-slate-300">
             {JSON.stringify(response, null, 2)}
           </pre>
         </details>

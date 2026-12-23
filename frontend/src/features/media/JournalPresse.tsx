@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, Card, Input } from "@/components/ui";
 import { api } from "@/lib/api";
+import { useMesPermissions } from "@/lib/permissions";
 import { toast } from "sonner";
 
 /**
@@ -76,6 +77,7 @@ export function ConsignerEchange({
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
   const queryClient = useQueryClient();
+  const { refuse } = useMesPermissions();
 
   const consigner = useMutation({
     mutationFn: async () => {
@@ -90,6 +92,7 @@ export function ConsignerEchange({
     onError: () => toast.error("La consignation a échoué"),
   });
 
+  if (refuse("modifier")) return null;
   return (
     <Card>
       <h2 className="mb-4 text-sm font-semibold text-slate-900 dark:text-white">Consigner un échange</h2>

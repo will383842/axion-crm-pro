@@ -203,10 +203,10 @@ function ContactsHubContent() {
             <Button variant="secondary" onClick={() => setFenetre('corbeille')}>
               Corbeille
             </Button>
-            <Button variant="secondary" onClick={() => setFenetre('importer')}>
+            <Button droit="creer" variant="secondary" onClick={() => setFenetre('importer')}>
               Importer
             </Button>
-            <Button variant="primary" onClick={() => setFenetre('ajouter')}>
+            <Button droit="creer" variant="primary" onClick={() => setFenetre('ajouter')}>
               Ajouter un contact
             </Button>
           </>
@@ -346,6 +346,7 @@ function ContactsHubContent() {
                 />
                 {gestes ? (
                   <Button
+                    droit="exporter"
                     variant="secondary"
                     size="sm"
                     className="h-11 md:h-8"

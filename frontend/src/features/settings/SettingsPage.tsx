@@ -303,7 +303,7 @@ export function SettingsPage() {
               ) : null}
 
               <div className="flex justify-end gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
-                <Button type="submit" variant="primary" loading={updateMut.isPending}>
+                <Button droit="gererEspace" type="submit" variant="primary" loading={updateMut.isPending}>
                   Enregistrer
                 </Button>
               </div>

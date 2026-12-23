@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { api } from "@/lib/api";
 import { COMPTEURS_A_TRAITER_KEY } from "@/features/a-traiter/compteurs";
+import { useMesPermissions } from "@/lib/permissions";
 
 import type { EvenementResume } from "./EvenementsPage";
 import { Pastille } from "./Pastille";
@@ -90,6 +91,7 @@ function Lien({ href, children }: { href: string | null; children: ReactNode }) 
 export function EvenementDetailPage() {
   const { eventId } = useParams({ strict: false });
   const qc = useQueryClient();
+  const lectureSeule = useMesPermissions().refuse("modifier");
 
   const {
     data: e,
@@ -232,7 +234,7 @@ export function EvenementDetailPage() {
                 {libelle(INTERVENTIONS, e.intervention)}
               </Pastille>
             </div>
-            {form && (
+            {form && !lectureSeule && (
               <form
                 className="space-y-3"
                 onSubmit={(ev) => {

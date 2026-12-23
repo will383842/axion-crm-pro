@@ -8,8 +8,9 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
-import { Button, Card, CardEyebrow, CardHeader, CardTitle } from '@/components/ui';
+import { Button, Card, CardEyebrow, CardHeader, CardTitle, SiDroit } from '@/components/ui';
 import { api, messageApiLisible } from '@/lib/api';
+import { useMesPermissions } from '@/lib/permissions';
 
 export interface EtiquetteFiche {
   id: number;
@@ -26,6 +27,7 @@ export function EtiquettesCard({
   etiquettes: EtiquetteFiche[];
 }) {
   const queryClient = useQueryClient();
+  const lectureSeule = useMesPermissions().refuse('modifier');
   const [choix, setChoix] = useState('');
 
   const {
@@ -75,7 +77,7 @@ export function EtiquettesCard({
               className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
               {t.name}
-              {t.is_locked ? null : (
+              {t.is_locked || lectureSeule ? null : (
                 <button
                   type="button"
                   aria-label={`Retirer l'étiquette ${t.name}`}
@@ -91,6 +93,7 @@ export function EtiquettesCard({
         </ul>
       )}
 
+      <SiDroit droit="modifier">
       <div className="mt-3 flex gap-2">
         <select
           aria-label="Étiquette à ajouter"
@@ -116,6 +119,7 @@ export function EtiquettesCard({
           Ajouter
         </Button>
       </div>
+      </SiDroit>
       {referentielEnErreur ? (
         <p role="alert" className="mt-2 text-xs text-rose-600 dark:text-rose-400">
           Liste des étiquettes indisponible.

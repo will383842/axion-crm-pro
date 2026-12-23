@@ -263,7 +263,7 @@ export function MediaListPage() {
           </>
         }
         actions={
-          <Button variant="secondary" size="md" onClick={() => void exportCsv()} disabled={exporting}>
+          <Button droit="exporter" variant="secondary" size="md" onClick={() => void exportCsv()} disabled={exporting}>
             {exporting ? "Export…" : "Exporter CSV"}
           </Button>
         }
@@ -352,7 +352,7 @@ export function MediaListPage() {
         />
       ) : (
         <Card padding="none" className="overflow-hidden">
-          <div className="overflow-x-auto">
+          <div role="group" aria-label="Tableau des médias" tabIndex={0} className="overflow-x-auto">
             <table className="w-full min-w-[860px] text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold tracking-wider text-slate-600 uppercase dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-400">

@@ -306,7 +306,7 @@ export function AuditLogsPage() {
               <div className="mb-1 text-xs font-semibold uppercase text-slate-500">
                 Données techniques
               </div>
-              <pre className="overflow-auto rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/60">
+              <pre role="group" aria-label="Détail technique" tabIndex={0} className="overflow-auto rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/60">
                 {JSON.stringify(selected.payload ?? selected, null, 2)}
               </pre>
             </div>

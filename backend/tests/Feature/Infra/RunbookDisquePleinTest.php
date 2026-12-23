@@ -33,6 +33,7 @@
 use App\Services\Audit\AuditHashChain;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\AuditLogsSansGarde;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -64,7 +65,7 @@ test('B16-009 — retirer les PREMIERS maillons casse la chaine DEFINITIVEMENT',
 
     // C'est EXACTEMENT ce que fait un detachement de partition ancienne : les
     // lignes les plus vieilles quittent la table, les recentes restent.
-    DB::table('audit_logs')->where('id', $premierId)->delete();
+    AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->where('id', $premierId)->delete());
 
     $this->assertFalse(
         $chaine->verifyChain(),

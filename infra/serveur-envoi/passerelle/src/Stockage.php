@@ -373,7 +373,10 @@ SQL);
     /** @return list<string> */
     public function sourcesVues(): array
     {
-        return array_map('strval', $this->pdo->query('SELECT nom FROM sources_vues ORDER BY nom')->fetchAll(PDO::FETCH_COLUMN));
+        $st = $this->pdo->prepare('SELECT nom FROM sources_vues ORDER BY nom');
+        $st->execute();
+
+        return array_values(array_map('strval', $st->fetchAll(PDO::FETCH_COLUMN)));
     }
 
     /** @return list<string> suspensions notées et non levées de CET espace, jamais celles d'un autre */

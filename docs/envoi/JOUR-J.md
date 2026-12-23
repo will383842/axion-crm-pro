@@ -251,10 +251,12 @@ même pour un domaine qu'on n'utilise plus.
 Le blocage s'impose de lui-même dès que `ENVOI_REEL_ACTIF` est vrai. **L'onglet « Liens » reste vide jusque-là** : seul un vrai cycle d'envoi le
 remplit. Un onglet vide la veille ne prouve donc rien ; le contrôle se fait à la main.
 1. Relire les liens de chaque campagne prête : chaque hôte est voulu et figure dans `hotes_liens` (`limites.json`).
-2. Allumer la surveillance au moins une heure avant (voir « Contrôle des liens »), puis `php artisan envoi:liens:listes` et
-   `php artisan envoi:liens:sonde` (code 0) ; corriger tout hôte signalé.
+2. Allumer `ENVOI_LIENS_SURVEILLANCE_ACTIVE` **et** `ENVOI_LIENS_SONDE_ACTIVE` au moins une heure avant (voir « Contrôle des liens »), puis
+   lancer `php artisan envoi:liens:listes` et `php artisan envoi:liens:sonde`. Attendu : `listés=0 douteux=0`, puis `sans_réponse=0`. Le code 0
+   seul ne suffit pas, et « éteinte » n'est pas un contrôle.
+   Ces commandes ne voient que les liens du corps des campagnes **programmées** : vérifier à la main l'hôte de désinscription et ceux du pied de message.
 3. Poser `ENVOI_CONTROLE_LIENS=bloquer`, puis `php artisan config:clear && php artisan queue:restart`.
-- Contrôle : l'onglet « Liens » n'affiche plus la mention du mode « avertir » ; les deux commandes ne signalent aucun hôte des campagnes prêtes.
+- Contrôle : l'onglet « Liens » n'affiche plus la mention du mode « avertir » ; les compteurs de l'étape 2 sont à zéro.
 - Retour arrière : `ENVOI_CONTROLE_LIENS=avertir`, sans effet une fois `ENVOI_REEL_ACTIF` vrai.
 
 ## J0 — bascule (le fondateur, lui seul)
@@ -266,9 +268,12 @@ remplit. Un onglet vide la veille ne prouve donc rien ; le contrôle se fait à 
 5. Redémarrer les services (`php artisan config:clear && php artisan queue:restart`).
 6. Commande : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo`.
 7. Premier cycle : `php artisan envoi:cycle` (il tourne ensuite chaque minute, planifié, tant que la porte est ouverte).
-8. Aussitôt après ce premier cycle, onglet « Liens » de chaque campagne active : pour tout message retenu, corriger le message, ou autoriser le
-   lien **et** ajouter son hôte à `hotes_liens`. L'autorisation est refusée (409) tant que l'hôte est suspendu, injoignable ou pas encore contrôlé.
-   Un message retenu n'est pas perdu : il est réessayé plus tard.
+8. Aussitôt après ce premier cycle, onglet « Liens » de chaque campagne active. Un message retenu n'est pas perdu : il est réessayé plus tard.
+   - Motif « n'a pas de contrôle récent » : normal au premier cycle, car la surveillance ne découvre qu'à ce moment l'hôte de désinscription et
+     ceux du pied de message. Rien à corriger ni à autoriser : lancer `php artisan envoi:liens:listes` et `php artisan envoi:liens:sonde` ; les
+     messages repartent seuls à l'essai suivant (deux heures).
+   - Autres motifs : corriger le message, ou autoriser le lien **et** ajouter son hôte à `hotes_liens`. L'autorisation est refusée (409) tant que
+     l'hôte est suspendu, injoignable ou pas encore contrôlé.
 - Contrôle : première injection de 1 message à une adresse témoin ; plafonds `ENVOI_PLAFOND_JOUR` respectés ; la réception
   est confirmée par `php artisan envoi:temoins-lister <ID_ESPACE>`.
 - Retour arrière : voir « Coupure ». Pour un domaine seulement : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> faux`.

@@ -7,16 +7,20 @@ export function DemandeCode({
   titre,
   description,
   libelleAction,
+  methode = 'email',
   onClose,
   onConfirmer,
 }: {
   titre: string;
   description: string;
   libelleAction: string;
+  /** `totp` : code de l'application (6 chiffres) ou code de secours (10 caractères), aucun e-mail à demander. */
+  methode?: 'email' | 'totp';
   onClose: () => void;
   /** Rejette avec un message pour l'afficher sous le champ. */
   onConfirmer: (code: string) => Promise<void>;
 }) {
+  const totp = methode === 'totp';
   const [code, setCode] = useState('');
   const [erreur, setErreur] = useState<string | null>(null);
   const [envoi, setEnvoi] = useState(false);
@@ -61,22 +65,24 @@ export function DemandeCode({
           <Button variant="secondary" onClick={onClose}>
             Annuler
           </Button>
-          <Button variant="primary" loading={envoi} disabled={code.length !== 6} onClick={() => void confirmer()}>
+          <Button variant="primary" loading={envoi} disabled={code.length !== 6 && !(totp && code.length === 10)} onClick={() => void confirmer()}>
             {libelleAction}
           </Button>
         </>
       }
     >
       <div className="space-y-3">
-        <Button variant="secondary" loading={demande} onClick={() => void envoyerCode()}>
-          Envoyer le code par e-mail
-        </Button>
+        {totp ? null : (
+          <Button variant="secondary" loading={demande} onClick={() => void envoyerCode()}>
+            Envoyer le code par e-mail
+          </Button>
+        )}
         <input
-          inputMode="numeric"
-          maxLength={6}
+          inputMode={totp ? 'text' : 'numeric'}
+          maxLength={totp ? 10 : 6}
           value={code}
-          onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-          aria-label="Code à 6 chiffres"
+          onChange={(e) => setCode(totp ? e.target.value.replace(/[^A-Za-z0-9]/g, '').slice(0, 10) : e.target.value.replace(/\D/g, '').slice(0, 6))}
+          aria-label={totp ? 'Code de l’application ou code de secours' : 'Code à 6 chiffres'}
           autoComplete="one-time-code"
           placeholder="••••••"
           className="h-11 w-full rounded-lg bg-white px-3 text-center text-2xl font-semibold tracking-[0.5em] text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-300 sm:h-9"

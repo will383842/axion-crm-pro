@@ -112,7 +112,14 @@ test('re-enrolement possible apres verification 2FA reussie dans la session', fu
 
     test()->postJson('/api/v1/auth/2fa/verify', ['code' => $g->getCurrentOtp($secret)])->assertOk();
 
-    $reponse = test()->postJson('/api/v1/auth/2fa/setup')->assertOk();
+    // ENV-L4B : la session ne suffit plus, et le code de la connexion a déjà servi : il faut le suivant.
+    test()->postJson('/api/v1/auth/2fa/setup')->assertForbidden()->assertJsonPath('error', 'confirmation_requise');
+    test()->postJson('/api/v1/auth/2fa/setup', [], ['X-Code-Confirmation' => $g->getCurrentOtp($secret)])
+        ->assertForbidden()->assertJsonPath('error', 'confirmation_refusee');
+    expect($utilisateur->fresh()->totp_secret)->toBe($secret);
+
+    $suivant = $g->oathTotp($secret, $g->getTimestamp() + 1);
+    $reponse = test()->postJson('/api/v1/auth/2fa/setup', [], ['X-Code-Confirmation' => $suivant])->assertOk();
     $nouveau = (string) $reponse->json('data.secret') ?: (string) $reponse->json('secret');
     expect($nouveau)->not->toBe('')->not->toBe($secret);
 

@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Contracts\InseeClient;
+use App\Crm\Insee\FusionFicheInsee;
 use App\Data\Sources\InseeCompanyData;
 use App\Jobs\Concerns\RunsInWorkspace;
 use App\Models\Company;
@@ -167,6 +168,10 @@ class LaunchZoneScrapingJob implements ShouldQueue
         try {
             $results = $this->discoverEntreprises($insee, $ftDiscovery, $run);
             $companiesFound = count($results);
+            $proteges = FusionFicheInsee::sirensProteges(
+                $this->workspaceId,
+                array_values(array_map(static fn (InseeCompanyData $d): string => $d->siren, $results)),
+            );
 
             foreach ($results as $rang => $data) {
                 // 🔴 C18-007. Le plafond se verifie a CHAQUE tour : c'est ce qui
@@ -191,7 +196,7 @@ class LaunchZoneScrapingJob implements ShouldQueue
                     }
                 }
 
-                $company = Company::query()->updateOrCreate(
+                $company = Company::query()->firstOrCreate(
                     ['workspace_id' => $this->workspaceId, 'siren' => $data->siren],
                     [
                         'denomination' => $data->denomination,
@@ -206,6 +211,9 @@ class LaunchZoneScrapingJob implements ShouldQueue
                         'department_code' => $this->department,
                     ],
                 );
+                if (! $company->wasRecentlyCreated && ! isset($proteges[$data->siren])) {
+                    $this->completer($company, $data);
+                }
                 if ($company->wasRecentlyCreated) {
                     $companiesNew++;
                 } else {
@@ -282,6 +290,29 @@ class LaunchZoneScrapingJob implements ShouldQueue
             }
             throw $e;
         }
+    }
+
+    /**
+     * Une fiche déjà connue : les valeurs de la source qui ont le droit d'être
+     * écrites (`FusionFicheInsee`), et les critères de la RECHERCHE (NAF,
+     * taille, zone, source) sur champ vide seulement : ils ne décrivent pas
+     * l'entreprise.
+     */
+    private function completer(Company $company, InseeCompanyData $data): void
+    {
+        $criteres = array_filter([
+            'naf' => $this->naf,
+            'size_category' => $this->sizeCategory,
+            'discovery_source' => $this->source,
+            'department_code' => $this->department,
+        ], static fn (?string $v, string $colonne): bool => trim((string) $company->getAttribute($colonne)) === '', ARRAY_FILTER_USE_BOTH);
+
+        $company->forceFill(FusionFicheInsee::aEcrire($company, [
+            'denomination' => $data->denomination,
+            'naf' => $data->naf,
+            'legal_form' => $data->legalForm,
+            'effectif_range' => $data->effectifRange,
+        ]) + FusionFicheInsee::aEcrire($company, $criteres))->save();
     }
 
     // ------------------------------------------------------------------

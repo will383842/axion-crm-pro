@@ -72,6 +72,8 @@ export const EVENEMENTS: Record<string, string> = {
   'compte.invite': 'Compte : utilisateur invité',
   'compte.ferme': 'Compte : utilisateur retiré',
   'role.change': 'Compte : rôle d’un utilisateur changé',
+  'sessions.fermees': 'Compte : sessions fermées',
+  'envoi.liens.force': 'Envoi : lien signalé autorisé à la main pour une campagne',
   'company.tags_synced': 'Étiquettes synchronisées',
   'company.archived': 'Fiche archivée',
   'envoi.recherche': 'Recherche d’un envoi par adresse',

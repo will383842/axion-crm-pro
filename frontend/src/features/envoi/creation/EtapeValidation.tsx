@@ -35,6 +35,7 @@ export function EtapeValidation({
   saisie,
   restant,
   campagneDejaValidee,
+  aValider,
   retour,
   onChangement,
   demander,
@@ -44,6 +45,8 @@ export function EtapeValidation({
   restant: number;
   /** Brouillon rouvert alors qu'il a déjà été validé. */
   campagneDejaValidee: string | null;
+  /** Un code a été demandé, la campagne est figée : on propose de la rendre au brouillon pour la modifier. */
+  aValider: boolean;
   retour: () => void;
   onChangement: () => void;
   /** Demande le code pour la version affichée du brouillon. */
@@ -56,7 +59,6 @@ export function EtapeValidation({
   const [enCours, setEnCours] = useState(false);
 
   const reste = phase.nom === 'valide' ? phase.reste : null;
-  const campagneId = phase.nom === 'valide' ? phase.campagneId : null;
   useEffect(() => {
     if (reste === null || reste <= 0) return;
     const minuterie = window.setTimeout(() => {
@@ -88,19 +90,24 @@ export function EtapeValidation({
       onChangement();
     } catch (e) {
       setErreur(messageDErreur(e, 'Le code n’a pas pu être vérifié. Réessayez dans un instant.'));
+      if (isAxiosError(e) && (e.response?.data as { error?: string } | undefined)?.error === 'depart_passe') {
+        setCodeEnvoye(null); // rendue au brouillon : ce code ne sert plus, il en faudra un nouveau
+        setCode('');
+      }
+      onChangement(); // date passée : le serveur a rendu la campagne au brouillon, sa version a changé
     } finally {
       setEnCours(false);
     }
   };
 
-  const annuler = async () => {
-    if (campagneId === null) return;
+  const annuler = async (id: string) => {
     setErreur(null);
     setEnCours(true);
     try {
-      await annulerValidation(campagneId);
+      await annulerValidation(id);
       setPhase({ nom: 'annule' });
       setCodeEnvoye(null);
+      setCode('');
       onChangement();
     } catch (e) {
       setErreur(messageDErreur(e, 'La validation n’a pas pu être annulée.'));
@@ -139,7 +146,7 @@ export function EtapeValidation({
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             {reste === null || reste > 0 ? (
-              <Button variant="secondary" loading={enCours} iconLeft={<Undo2 className="h-4 w-4" aria-hidden />} onClick={() => { void annuler(); }}>
+              <Button variant="secondary" loading={enCours} iconLeft={<Undo2 className="h-4 w-4" aria-hidden />} onClick={() => { void annuler(phase.campagneId); }}>
                 {`Annuler la validation${reste !== null ? ` (${dureeLisible(reste)})` : ''}`}
               </Button>
             ) : null}
@@ -189,6 +196,7 @@ export function EtapeValidation({
               Valider et programmer
             </Button>
             <Button variant="ghost" onClick={retour}>Retour</Button>
+            {aValider ? <Button variant="secondary" disabled={enCours} onClick={() => { void annuler(brouillonId); }}>Modifier la campagne (annule le code)</Button> : null}
           </div>
         </>
       )}

@@ -500,7 +500,7 @@ export interface components {
         };
         Cible: {
             exclusions?: ("deja_contactes_90j" | "clients" | "desinscrits" | "opposition" | "rebonds_durs" | "sans_adresse" | "autres_campagnes_en_cours")[];
-            /** @description Organisations ou domaines à exclure en plus (saisie libre). Jamais une adresse e-mail, comme toute la cible (422). */
+            /** @description Organisations ou domaines à exclure en plus (100 au plus), appliqués par la même règle à l'estimation (`exclusions.saisies`), aux contrôles et à la préparation. Organisation : mots entiers qui se suivent dans la dénomination ou l'enseigne. Domaine : adresse du destinataire, site ou adresse générale de la fiche, sous-domaines compris (`*.exemple.fr`, `.exemple.fr` et `exemple.fr.` valent `exemple.fr`). Élément illisible (adresse e-mail, étoile ailleurs qu'en tête, domaine mal écrit ou mêlé à d'autres mots) : 422 `exclusions_illisibles`, jamais ignoré. */
             exclusions_libres?: string[];
             libelle?: string;
             /** @description Filtre d'origine (réseau, mot, guide ; restreint la cible, ne l'élargit jamais). Écrit à l'étape 1 ; rendu depuis les colonnes de la campagne. `null` le retire. Au moins une clé ; une même entrée d'origine doit satisfaire toutes les clés posées. */
@@ -510,8 +510,6 @@ export interface components {
                 reseaux?: string[];
             } | null;
             reference: string;
-            /** @description Revérifier les adresses vues il y a plus de 30 jours avant l'envoi. */
-            reverifier_anciennes?: boolean;
             type: components["schemas"]["TypeCible"];
         };
         CibleCampagne: {
@@ -529,11 +527,11 @@ export interface components {
             total: number;
             type: components["schemas"]["TypeCible"];
         };
-        /** @description Contenu d'une étape. Étape 1 : `nom`, `cible`, `reseau`, `exclure_deja_recus` ; étape 2 : `sequence`, `repli` ; étape 3 : `depart_immediat`, `debut_le`, `jours`, `heures`, `boites`, `plafond_jour` ; étapes 4 et 5 : rien. Une clé d'une autre étape est refusée (422), jamais ignorée. */
+        /** @description Contenu d'une étape. Étape 1 : `nom`, `cible`, `reseau`, `exclure_deja_recus` ; étape 2 : `sequence`, `repli` ; étape 3 : `depart_immediat`, `debut_le`, `jours`, `heures`, `boites`, `plafond_jour` ; étapes 4 et 5 : rien. Une clé d'une autre étape est refusée (422), jamais ignorée. Campagne `a_valider` : 409 `campagne_figee`, sauf pour son auteur quand la date de départ est passée ; l'étape enregistrée la rend alors au brouillon et les codes déjà envoyés ne servent plus. */
         ContenuEtape: {
             boites?: components["schemas"]["Identifiant"][];
             cible?: components["schemas"]["Cible"];
-            /** @description Départ programmé. `null` efface la date enregistrée ; un départ immédiat l'efface aussi. */
+            /** @description Départ programmé, à venir (422 `depart_passe` sinon ; sans fuseau écrit, heure de Paris). `null` efface la date enregistrée ; un départ immédiat l'efface aussi. */
             debut_le?: components["schemas"]["Horodatage"] | null;
             /** @description Départ dès la validation (sinon programmé à `debut_le`). */
             depart_immediat?: boolean;
@@ -556,7 +554,7 @@ export interface components {
         };
         Controle: {
             /** @enum {string} */
-            code: "cible_non_vide" | "opposition_retiree" | "lien_desinscription" | "identite_expediteur" | "boites_pretes" | "domaines_sains" | "plafond_respecte" | "depart_a_choisir" | "filtre_origine" | "filtre_origine_estimation";
+            code: "cible_non_vide" | "opposition_retiree" | "lien_desinscription" | "identite_expediteur" | "boites_pretes" | "domaines_sains" | "plafond_respecte" | "depart_a_choisir" | "depart_passe" | "exclusions_saisies" | "filtre_origine" | "filtre_origine_estimation";
             detail: string | null;
             /** @enum {string} */
             etat: "ok" | "attention" | "bloquant";
@@ -816,6 +814,12 @@ export interface operations {
                         };
                         /** @description Faux tant que les exclusions ne sont pas évaluées (alors `exclus` vaut 0, par défaut et non par mesure). */
                         exclusions_evaluees?: boolean;
+                        /** @description Effet de chaque élément de « Exclure aussi », dans l'ordre saisi (absent si rien n'est saisi). Une personne écartée par deux éléments compte dans les deux. `ecartees` à 0 : l'élément n'écarte personne parmi les membres examinés, à signaler. `restent_contactees` : entreprises où il écarte une adresse, mais qui restent contactées par une autre. */
+                        exclusions_par_element?: {
+                            ecartees: number;
+                            element: string;
+                            restent_contactees: number;
+                        }[];
                         restant: number;
                         total: number;
                     };

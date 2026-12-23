@@ -53,11 +53,13 @@ describe('NouvelleCampagnePage', () => {
   });
 
   it('?etiquette=salon-artisans-2026 pré-remplit la cible, avec ses joignables', async () => {
-    await ouvrir();
+    const { user } = await ouvrir();
     const radio = await screen.findByRole('radio', { name: /salon-artisans-2026/ });
     expect(radio).toBeChecked();
+    // Le compte arrive au premier vrai changement : ouvrir le lien n'enregistre rien.
+    await user.type(screen.getByLabelText('Nom de la campagne'), ' bis');
     // 434 adresses, 46 retirées d'office : 388 joignables (maquette validée).
-    expect(await screen.findByText(/46 adresses retirées d’office/)).toBeVisible();
+    expect(await screen.findByText(/46 adresses retirées d’office/, {}, { timeout: 3000 })).toBeVisible();
     expect(screen.getByText('388')).toBeVisible();
   });
 

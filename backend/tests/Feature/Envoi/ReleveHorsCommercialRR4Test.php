@@ -30,6 +30,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\AuteurRegistre;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
@@ -177,8 +178,8 @@ function rr4EspionCrm(): ArrayObject
 }
 
 beforeEach(function () {
-    $this->a = F::espace('zz-rr4-a');
-    $this->b = F::espace('zz-rr4-b');
+    $this->a = AuteurRegistre::espace('zz-rr4-a');
+    $this->b = AuteurRegistre::espace('zz-rr4-b');
     Cache::flush();
     app()->instance(ResolveurFournisseur::class, new ResolveurEnMemoire);
     config(['envoi.reel_actif' => true, 'envoi.releve_actif' => true, 'envoi.cle_empreinte' => str_repeat('k', 40),

@@ -90,7 +90,10 @@ final class FauxServeurEnvoi implements RenvoiParMemeCle, ServeurEnvoi
         if ($this->enPause) {
             return ResultatInjection::reporte(new \DateTimeImmutable('tomorrow'));
         }
-        $id = $this->parCle[$message->cleIdempotence] ??= 'sim-' . (count($this->parCle) + 1);
+        if (isset($this->parCle[$message->cleIdempotence])) {
+            return ResultatInjection::dejaAccepte($this->parCle[$message->cleIdempotence]);
+        }
+        $id = $this->parCle[$message->cleIdempotence] = 'sim-' . (count($this->parCle) + 1);
         if (! isset($this->etats[$id])) {
             $this->etats[$id] = EtatMessage::Envoye;
             $this->evenements[] = new EvenementEnvoi('ev-' . count($this->evenements), 'livre', $id, $message->destinataire);

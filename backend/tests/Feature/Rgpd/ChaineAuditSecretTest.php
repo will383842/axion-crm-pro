@@ -22,6 +22,7 @@ use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\AuditLogsSansGarde;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -122,7 +123,7 @@ test('B16-001 — TEMOIN : avec un vrai secret, une ligne falsifiee est detectee
 
     // On réécrit le chemin sans toucher aux condensés : c'est la falsification
     // que la chaîne est censée voir.
-    DB::table('audit_logs')->update(['path' => '/falsifie']);
+    AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->update(['path' => '/falsifie']));
 
     expect($chaine->verifyChain())->toBeFalse();
 });

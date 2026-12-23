@@ -11,6 +11,7 @@
 
 use App\Crm\EspaceApporteur\Annuaire;
 use App\Crm\EspaceApporteur\DemandeRecherche;
+use App\Crm\EspaceApporteur\NomsConnusDansLEspace;
 use App\Crm\EspaceApporteur\NomsDePersonnes;
 use App\Crm\EspaceApporteur\OppositionsEntreprise;
 use App\Support\WorkspaceContext;
@@ -81,9 +82,116 @@ test('V4-03 — boîte au nom de la société : ce n’est pas une personne ; au
     'la société porte un mot de plus' => ['tolex@tolex.example', 'TOLEX CAMILLE SAS', '5710', true],
     'SCI : souvent un nom de famille' => ['fictivon@fictivon.example', 'SCI FICTIVON', '6540', true],
     'EURL sans le dire dans son nom' => ['fictivon@fictivon.example', 'FICTIVON', '5498', true],
+    'SASU : un seul associé, comme l’EURL' => ['fictivon@fictivon.example', 'FICTIVON SASU', '5720', true],
+    'SASU sans le dire dans son nom' => ['fictivon@fictivon.example', 'FICTIVON', '5720', true],
+    'SASU dite par son nom seul' => ['fictivon@fictivon.example', 'SASU FICTIVON', '5710', true],
     'un contact connu porte ce nom' => ['fictivon@fictivon.example', 'FICTIVON SAS', '5710', true, 'Fictivon'],
     'prénom.nom' => ['camille.fictivon@camillefictivon.example', 'CAMILLE FICTIVON SAS', '5710', true],
 ]);
+
+/** « TOLEX SAS » et sa boîte `tolex@tolex.example` : visible, sauf si TOLEX est aussi quelqu'un dans l'espace. */
+function v403tTolex(string $denomination = 'TOLEX SAS', string $forme = '5710'): int
+{
+    $id = v403tFiche(['denomination' => $denomination, 'legal_form' => $forme, 'enseigne' => 'Tolex', 'website' => 'https://www.tolex.example']);
+    v403tMentions($id, 'tolex', [], 'tolex.example');
+
+    return $id;
+}
+
+test('V4-03 — SAS et SARL : le mot est aussi un nom ou un prénom connu dans l’espace, sur n’importe quelle fiche → masquée', function (Closure $connaitre, string $forme) {
+    v403tTolex($forme === '5499' ? 'SARL TOLEX' : 'TOLEX SAS', $forme);
+    expect(v403tLire()['denomination'])->not->toBe(NomsDePersonnes::LIBELLE);
+    $connaitre(v403tAutreFiche());
+    $f = v403tLire();
+    expect([$f['denomination'], $f['enseigne'], $f['site_web']])->toBe([NomsDePersonnes::LIBELLE, null, null]);
+})->with([
+    'nom' => [fn (int $id) => v403tContact($id, ['last_name' => 'Tolex'])],
+    'nom en capitales' => [fn (int $id) => v403tContact($id, ['last_name' => 'TOLEX'])],
+    'prénom' => [fn (int $id) => v403tContact($id, ['first_name' => 'Tolex'])],
+    'nom composé' => [fn (int $id) => v403tContact($id, ['last_name' => 'Fictivon-Tolex'])],
+    'prénom composé' => [fn (int $id) => v403tContact($id, ['first_name' => 'Jeanne Tolex'])],
+    'nom accentué' => [fn (int $id) => v403tContact($id, ['last_name' => 'Tôlex'])],
+    'nom à deux accents' => [fn (int $id) => v403tContact($id, ['last_name' => 'TÔLÈX'])],
+    'à la corbeille' => [fn (int $id) => v403tContact($id, ['last_name' => 'Tolex', 'deleted_at' => now()])],
+    'nom collé dans une adresse' => [fn (int $id) => v403tMentions($id, 'camilletolex')],
+    'même mot, boîte d’une autre adresse' => [fn (int $id) => v403tMentions($id, 'tolex')],
+    'personne' => [fn (int $id) => DB::table('personnes')->insert(v403tPersonne($id) + ['last_name' => 'Tôlex'])],
+    'prénom d’un journaliste' => [fn (int $id) => DB::table('journalists')->insert(['workspace_id' => test()->ws, 'first_name' => 'Tolex', 'last_name' => 'Zz'])],
+    'professionnel de santé' => [fn (int $id) => DB::table('health_practitioners')->insert(['workspace_id' => test()->ws, 'nom' => 'TOLEX'])],
+    'commercial collecté' => [fn (int $id) => v403tCommercial(['nom' => 'Camille TOLEX'], null)],
+])->with(['5710', '5499']);
+
+test('V4-03 — SAS et SARL, témoins : rien de connu dans l’espace, la société reste visible', function (Closure $autre) {
+    v403tTolex();
+    $autre(v403tAutreFiche());
+    $f = v403tLire();
+    expect([$f['denomination'], $f['enseigne'], $f['site_web']])->toBe(['TOLEX SAS', 'Tolex', 'https://www.tolex.example']);
+})->with([
+    'un nom qui contient seulement le mot' => [fn (int $id) => v403tContact($id, ['last_name' => 'Tolexon', 'first_name' => 'Stolex'])],
+    'la même boîte, sur une fiche sœur' => [fn (int $id) => v403tMentions($id, 'tolex', [], 'tolex.example')],
+    'un nom d’un autre espace' => [function () {
+        $ailleurs = (string) Str::uuid();
+        DB::table('workspaces')->insert(['id' => $ailleurs, 'name' => 'Z', 'slug' => 'z-' . substr($ailleurs, 0, 8)]);
+        $fiche = v403tFiche(['workspace_id' => $ailleurs]);
+        v403tContact($fiche, ['workspace_id' => $ailleurs, 'last_name' => 'Tolex']);
+        DB::table('journalists')->insert(['workspace_id' => $ailleurs, 'last_name' => 'Tolex']);
+    }],
+]);
+
+test('V4-03 — SAS et SARL, doute : ce qui ne se vérifie pas dans la borne masque', function (string $boite, string $denomination, ?Closure $remplir) {
+    $id = v403tFiche(['denomination' => $denomination]);
+    v403tMentions($id, $boite, [], "{$boite}.example");
+    $remplir !== null && expect(v403tLire()['denomination'])->toBe($denomination);
+    $remplir !== null && $remplir(v403tAutreFiche());
+    expect(v403tLire()['denomination'])->toBe(NomsDePersonnes::LIBELLE);
+})->with([
+    'deux lettres : aucun index ne sert' => ['xu', 'XU SAS', null],
+    'trop de noms qui contiennent le mot' => ['tolex', 'TOLEX SAS', fn (int $id) => DB::insert("INSERT INTO contacts (workspace_id, company_id, last_name) SELECT ?, ?, 'Tolexon' || n FROM generate_series(1, 50) n", [test()->ws, $id])],
+    'trop de professionnels de santé pour être tous lus' => ['tolex', 'TOLEX SAS', fn () => DB::insert("INSERT INTO health_practitioners (workspace_id, nom) SELECT ?, 'Zz' FROM generate_series(1, ?) n", [test()->ws, NomsConnusDansLEspace::LIGNES_MAX + 1])],
+]);
+
+test('V4-03 — SAS et SARL : au-delà du nombre de mots vérifiables par recherche, la société est masquée', function () {
+    $mots = array_map(static fn (int $n): string => 'tolex' . chr(97 + intdiv($n, 26)) . chr(97 + $n % 26), range(0, NomsConnusDansLEspace::MOTS_MAX));
+    foreach ($mots as $n => $mot) {
+        v403tMentions(v403tFiche(['siren' => (string) (400000000 + $n), 'siret' => null, 'denomination' => strtoupper($mot) . ' SAS']), $mot, [], "{$mot}.example");
+    }
+    $ws = $this->ws;
+    $noms = array_column(WorkspaceContext::run($ws, fn (): array => app(Annuaire::class)->rechercher($ws, DemandeRecherche::lire('{"filtres":{"naf":["62.01Z"]}}')))['entreprises'], 'denomination');
+    expect(array_count_values($noms)[NomsDePersonnes::LIBELLE] ?? 0)->toBe(1);
+});
+
+test('V4-03 — la recherche d’un nom dans l’espace passe par un index, sous le rôle de production', function () {
+    $id = v403tFiche();
+    v403tContact($id, ['last_name' => 'Tôlex']);
+    $ws = $this->ws;
+    // Table d'essai petite : statistiques et index mis à jour, parcours interdits ; l'index des noms doit l'emporter sur celui de l'espace.
+    DB::insert("INSERT INTO contacts (workspace_id, company_id, last_name, first_name) SELECT ?, ?, 'Zz' || md5(n::text), md5((-n)::text) FROM generate_series(1, 5000) n", [$ws, $id]);
+    DB::select("SELECT gin_clean_pending_list('idx_contacts_last_name_trgm'), gin_clean_pending_list('idx_contacts_first_name_trgm')");
+    DB::statement('ANALYZE contacts');
+    WorkspaceContext::run($ws, function () use ($ws) {
+        DB::statement('SET LOCAL ROLE "' . config('database.connections.pgsql_app.username') . '"');
+        DB::statement('SET LOCAL enable_seqscan = off');
+        DB::statement('SET LOCAL enable_indexscan = off');
+        [$sql, $valeurs] = NomsConnusDansLEspace::requeteExacte($ws, 'tolex', []);
+        $plan = implode("\n", array_map(static fn (stdClass $l): string => (string) $l->{'QUERY PLAN'}, DB::select("EXPLAIN {$sql}", $valeurs)));
+        $connus = (new NomsConnusDansLEspace)->parmi($ws, ['tolex' => [], 'fictivon' => []]);
+        DB::statement('RESET ROLE');
+        expect($plan)->toContain('idx_contacts_last_name_trgm')->toContain('idx_contacts_first_name_trgm')->and($connus)->toBe(['tolex' => true]);
+    });
+});
+
+test('V4-03 — société dont une personne a été retirée (contacts_retires) : seule une empreinte reste, le nom est masqué', function () {
+    $id = v403tFiche(['denomination' => 'FICTIVON SAS', 'enseigne' => 'Chez Fictivon', 'website' => 'https://www.fictivon.example']);
+    $contact = v403tContact($id, ['last_name' => 'Fictivon', 'sources' => '["federations-2026"]']);
+    DB::table('contacts_retires')->insert(['workspace_id' => $this->ws, 'siren' => '200000008', 'cle_nom' => 'autre société']);
+    DB::table('contacts')->where('id', $contact)->update(['last_name' => 'Zzsansrapport']);
+    expect(v403tLire()['denomination'])->toBe('FICTIVON SAS');
+    // Le déclencheur de la base inscrit la personne retirée.
+    DB::table('contacts')->where('id', $contact)->delete();
+    expect(DB::table('contacts_retires')->where('siren', '100000009')->count())->toBe(1);
+    $f = v403tLire();
+    expect([$f['siren'], $f['denomination'], $f['enseigne'], $f['site_web']])->toBe(['100000009', NomsDePersonnes::LIBELLE, null, null]);
+});
 
 test('V4-03 — tableau des oppositions : vue où que la coordonnée soit rangée ; sans opposition, la fiche reste visible', function (string $canal, string $registre) {
     [$nature, $ranger] = v403tCanaux()[$canal];

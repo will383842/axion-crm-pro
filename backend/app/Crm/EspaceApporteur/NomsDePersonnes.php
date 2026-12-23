@@ -9,7 +9,8 @@ use stdClass;
 /**
  * V4-03 — une société (EURL, SCI…) peut porter le nom d'une personne. Décision du responsable du projet : ce nom est
  * MASQUÉ quand il contient celui d'une personne connue de la fiche ({@see PersonnesDeLaFiche}, et les dirigeants de
- * `signals.legal`). LE DOUTE MASQUE. Aucune lecture en base ici.
+ * `signals.legal`). LE DOUTE MASQUE. Aucune lecture en base ici : pour une société dont la boîte porte le nom, l'appelant cherche
+ * ce nom dans tout l'espace ({@see NomsConnusDansLEspace}).
  *
  * Nom SAISI ou reçu : une partie du nom suffit. De quatre lettres au moins, elle est cherchée partout, même collée à un autre
  * mot ; de deux ou trois lettres, comme mot entier, hors particules. Un prénom connu comme tel ne masque pas seul (décision
@@ -33,7 +34,7 @@ final class NomsDePersonnes
     /** Mots d'une société ou d'une adresse web qui ne disent rien d'une personne : ignorés quand on les cherche DANS un bloc. */
     private const SANS_PERSONNE = ['sci', 'sas', 'sarl', 'sasu', 'eurl', 'snc', 'scp', 'scm', 'sca', 'sa', 'gie', 'ets', 'cie', 'www', 'http', 'https', 'com', 'net', 'org', 'fr', 'eu', 'html', 'php'];
 
-    private const ORIGINE_FABRIQUEE = 'mentions-legales';
+    public const ORIGINE_FABRIQUEE = 'mentions-legales';
 
     /**
      * @param  list<stdClass>  $personnes  lignes de `PersonnesDeLaFiche`
@@ -71,8 +72,9 @@ final class NomsDePersonnes
 
     /**
      * « tolex@tolex.example » pour « TOLEX SAS » : la boîte de la société, pas une personne. Seulement si tout concorde : boîte de
-     * service, nom de la société ENTIER (hors forme juridique), domaine au même nom. LE DOUTE MASQUE : une EURL, une société civile
-     * ou une société d'exercice porte souvent le nom d'une personne, et une personne connue par ailleurs masque toujours.
+     * service, nom de la société ENTIER (hors forme juridique), domaine au même nom. LE DOUTE MASQUE : une société à associé unique
+     * (EURL, SASU), une société civile ou une société d'exercice porte souvent le nom d'une personne ; et une personne connue,
+     * sur la fiche ou ailleurs dans l'espace, masque toujours.
      */
     private static function boiteDeLaSociete(stdClass $p, string $societe, string $forme): bool
     {
@@ -82,8 +84,26 @@ final class NomsDePersonnes
         $colle = static fn (mixed $t): string => str_replace(' ', '', self::mots((string) $t));
 
         return $p->nature === 'service' && $p->origine === self::ORIGINE_FABRIQUEE && trim((string) $p->prenom) === '' && count($morceaux) === 2 && strlen($nom) >= 2
-            && preg_match('/^(5498|5485|5785|65)/', $forme) !== 1 && preg_match('/\b(sci|eurl|scp|scm|selarl|selas)\b/', self::mots($societe)) !== 1
+            && preg_match('/^(5498|5720|5485|5785|65)/', $forme) !== 1 && preg_match('/\b(sci|eurl|sasu|scp|scm|selarl|selas)\b/', self::mots($societe)) !== 1
             && $colle($p->nom) === $nom && $colle($morceaux[0]) === $nom && $colle(preg_replace('/\.[^.]+$/', '', $morceaux[1])) === $nom;
+    }
+
+    /**
+     * Les mots à chercher dans tout l'espace avant de laisser sortir le nom : vides si aucune boîte n'est tenue pour la sienne.
+     *
+     * @param  list<stdClass>  $personnes
+     * @return array{mots: list<string>, boites: list<string>}
+     */
+    public static function aVerifier(array $personnes, string $societe, string $forme): array
+    {
+        $boites = array_filter($personnes, static fn (stdClass $p): bool => self::boiteDeLaSociete($p, $societe, $forme));
+        if ($boites === []) {
+            return ['mots' => [], 'boites' => []];
+        }
+        $mots = array_diff(explode(' ', self::mots($societe)), self::SANS_PERSONNE);
+        $seuls = array_filter($mots, static fn (string $m): bool => strlen($m) >= 2 && ! in_array($m, self::PARTICULES, true));
+
+        return ['mots' => array_values(array_unique([implode('', $mots), ...$seuls])), 'boites' => array_values(array_unique(array_map(static fn (stdClass $p): string => mb_strtolower(trim((string) $p->email)), $boites)))];
     }
 
     /** Une boîte que le classement n'a pas su ranger (rôle « Service ») reste un doute. */
@@ -183,7 +203,7 @@ final class NomsDePersonnes
     }
 
     /** Minuscules sans accents ; tout le reste, chiffres compris, sépare les mots. */
-    private static function mots(string $texte): string
+    public static function mots(string $texte): string
     {
         return trim((string) preg_replace('/[^a-z]+/', ' ', strtolower(Str::ascii($texte))));
     }

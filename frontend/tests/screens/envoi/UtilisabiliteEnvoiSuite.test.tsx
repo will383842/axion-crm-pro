@@ -93,11 +93,12 @@ describe('assistant', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(motif);
   });
 
-  it('EtapeCible : plus d’estimation à 12 % sous « Revérifier »', async () => {
+  it('EtapeCible : plus d’estimation à 12 %, ni de case « Revérifier » sans effet', async () => {
     await ouvrir();
     await screen.findByRole('radio', { name: /salon-artisans-2026/ });
-    expect(await screen.findByText(/46 adresses retirées d’office/)).toBeVisible();
-    expect(screen.getByText(/Revérifier les adresses vues/)).toBeVisible();
+    await userEvent.type(screen.getByLabelText('Nom de la campagne'), ' bis');
+    expect(await screen.findByText(/46 adresses retirées d’office/, {}, { timeout: 3000 })).toBeVisible();
+    expect(screen.queryByText(/Revérifier les adresses vues/)).toBeNull();
     expect(screen.queryByText(/adresses concernées/)).toBeNull();
   });
 

@@ -130,12 +130,38 @@ function v403tInscription(int $id, array $v = [], ?string $evenement = null): vo
 {
     [$sequence, $inscription] = [(string) Str::uuid(), (string) Str::uuid()];
     DB::table('envoi_sequences')->insert(['id' => $sequence, 'workspace_id' => test()->ws, 'nom' => 'Fictive']);
-    $v += ['empreinte_adresse' => hash('sha256', $inscription)];
-    DB::table('envoi_inscriptions')->insert($v + ['id' => $inscription, 'workspace_id' => test()->ws, 'sequence_id' => $sequence, 'contact_id' => v403tContact($id, []), 'entreprise_id' => $id,
+    $v += ['empreinte_adresse' => hash('sha256', $inscription)] + (isset($v['contact_id']) || isset($v['personne_id']) ? [] : ['contact_id' => v403tContact($id, [])]);
+    if (isset($v['personne_id'])) {
+        // Une personne n'entre dans une séquence que si l'espace l'a ouvert.
+        DB::table('envoi_reglages')->insertOrIgnore(['workspace_id' => test()->ws, 'cle' => 'envoi.population_personnes', 'valeur' => 'true', 'auteur' => 'test']);
+        $v += ['population' => 'personnes', 'entreprise_id' => null];
+    }
+    DB::table('envoi_inscriptions')->insert($v + ['id' => $inscription, 'workspace_id' => test()->ws, 'sequence_id' => $sequence, 'entreprise_id' => $id,
         'prochaine_echeance' => now(), 'version_figee' => json_encode(['etapes' => [1]])]);
     if ($evenement !== null) {
         DB::table('envoi_inscriptions_evenements')->insert(['workspace_id' => test()->ws, 'inscription_id' => $inscription, 'entreprise_id' => $id, 'empreinte_adresse' => $v['empreinte_adresse'], 'evenement' => $evenement]);
     }
+}
+
+/** Une fiche qui n'est pas celle qu'on lit. */
+function v403tAutreFiche(): int
+{
+    return (int) (DB::table('companies')->where('workspace_id', test()->ws)->where('siren', '300000007')->value('id')
+        ?? v403tFiche(['siren' => '300000007', 'siret' => null, 'denomination' => 'AUTRE EXEMPLE']));
+}
+
+/** Une réponse reçue, rangée sous ce contact, dont le classement est `$classement`. */
+function v403tReponse(int $contact, string $classement): void
+{
+    $e = hash('sha256', (string) Str::uuid());
+    $evenement = DB::table('envoi_evenements')->insertGetId(['workspace_id' => test()->ws, 'boite' => 'b', 'uid_validity' => 1, 'uid' => random_int(1, 10 ** 9), 'empreinte_message' => $e,
+        'classe' => 'reponse_humaine', 'statut' => 'a_rattacher', 'empreinte_expediteur' => $e, 'recu_le' => now()]);
+    $reponse = DB::table('envoi_reponses')->insertGetId(['workspace_id' => test()->ws, 'evenement_id' => $evenement, 'objet_chiffre' => 'x', 'extrait_chiffre' => 'x', 'expediteur_chiffre' => 'x',
+        'empreinte_expediteur' => $e, 'recue_le' => now(), 'conserver_jusqu_au' => '2031-01-01']);
+    // La fiche d'abord, le classement ensuite : l'opposition n'est pas sur la ligne qui porte le contact.
+    $ligne = ['workspace_id' => test()->ws, 'reponse_id' => $reponse, 'confiance' => 100, 'auteur' => 'humain'];
+    DB::table('envoi_reponses_classements')->insert($ligne + ['geste' => 'fiche', 'classement' => 'question', 'contact_id' => $contact]);
+    DB::table('envoi_reponses_classements')->insert($ligne + ['geste' => 'classement', 'classement' => $classement]);
 }
 
 /** @param array<string, mixed> $charge */
@@ -195,6 +221,14 @@ function v403tCanaux(): array
             'média' => $media('email'),
             'personne, empreinte seule' => fn (int $id, string $v) => DB::table('personnes')->insert(v403tPersonne($id) + ['email_hash' => ListeSuppression::empreinte($v)]),
             'inscription à un envoi, empreinte seule' => fn (int $id, string $v) => v403tInscription($id, ['empreinte_adresse' => ListeSuppression::empreinte($v)]),
+            'contact inscrit par une autre fiche, empreinte seule' => fn (int $id, string $v) => v403tInscription(v403tAutreFiche(), ['contact_id' => v403tContact($id, []), 'empreinte_adresse' => ListeSuppression::empreinte($v)]),
+            'contact d’une affaire inscrit ailleurs, empreinte seule' => function (int $id, string $v) {
+                $contact = v403tContact($autre = v403tAutreFiche(), ['last_name' => 'Zzaffaire']);
+                DB::table('deals')->insert(['workspace_id' => test()->ws, 'company_id' => $id, 'primary_contact_id' => $contact]);
+                v403tInscription($autre, ['contact_id' => $contact, 'empreinte_adresse' => ListeSuppression::empreinte($v)]);
+            },
+            'personne inscrite à un envoi, empreinte seule' => fn (int $id, string $v) => v403tInscription($id, ['personne_id' => DB::table('personnes')->insertGetId(v403tPersonne($id)), 'empreinte_adresse' => ListeSuppression::empreinte($v)]),
+            'contact, ancien lien de désinscription, empreinte seule' => fn (int $id, string $v) => DB::table('envoi_liens_desinscription')->insert(['workspace_id' => test()->ws, 'empreinte_adresse' => ListeSuppression::empreinte($v), 'contact_id' => v403tContact($id, [])]),
             ...$dansJson('emails'),
         ],
         'telephone' => [
@@ -264,7 +298,7 @@ function v403tRegistres(): array
         'opt_out réseau' => [['email'], $optOut(fn () => ['email_hash' => $h(V403T_EMAIL), 'scope' => 'reseau'])],
         'liste de suppression' => [['email'], fn () => DB::table('email_suppressions')->insert(['email_hash' => $h(V403T_EMAIL), 'reason' => 'complaint', 'source' => 'test'])],
         'demande d’effacement' => [['email'], fn () => DB::table('rgpd_requests')->insert(['workspace_id' => test()->ws, 'type' => 'erasure', 'subject_email' => V403T_EMAIL])],
-        'réponse STOP à un envoi' => [['email'], fn () => v403tInscription(v403tFiche(['siren' => '300000007', 'siret' => null]), ['empreinte_adresse' => $h(V403T_EMAIL), 'statut' => 'terminee'], 'stop')],
+        'réponse STOP à un envoi' => [['email'], fn () => v403tInscription(v403tAutreFiche(), ['empreinte_adresse' => $h(V403T_EMAIL), 'statut' => 'terminee'], 'stop')],
         'commercial, e-mail fermé' => [['email'], fn () => v403tCommercial(['email_empreinte' => $h(V403T_EMAIL)], 'email')],
         'commercial, appel fermé' => [['telephone'], fn () => v403tCommercial(['telephone' => '+33199000001'], 'appel')],
         'commercial, SMS fermé, ancien numéro' => [['telephone'], fn () => DB::table('commerciaux_collectes_historique')->insert(['workspace_id' => test()->ws, 'champ' => 'telephone', 'valeur' => '+33199000001',
@@ -350,6 +384,10 @@ function v403tMarques(): array
         'envoi arrêté pour opposition' => fn (int $id, bool $oui) => v403tInscription($id, ['statut' => 'arretee', 'motif_arret' => $oui ? 'opposition' : 'reponse']),
         'envoi arrêté par la garde d’opposition' => fn (int $id, bool $oui) => v403tInscription($id, ['statut' => 'arretee', 'motif_arret' => $oui ? 'garde:opposition' : 'entreprise_arretee']),
         'réponse STOP à un envoi' => fn (int $id, bool $oui) => v403tInscription($id, ['statut' => 'terminee'], $oui ? 'stop' : 'reponse'),
+        'contact inscrit par une autre fiche, envoi arrêté pour opposition' => fn (int $id, bool $oui) => v403tInscription(v403tAutreFiche(), ['contact_id' => v403tContact($id, []), 'statut' => 'arretee', 'motif_arret' => $oui ? 'opposition' : 'reponse']),
+        'contact inscrit par une autre fiche, réponse STOP' => fn (int $id, bool $oui) => v403tInscription(v403tAutreFiche(), ['contact_id' => v403tContact($id, []), 'statut' => 'terminee'], $oui ? 'stop' : 'reponse'),
+        'personne inscrite à un envoi, arrêté pour opposition' => fn (int $id, bool $oui) => v403tInscription($id, ['personne_id' => DB::table('personnes')->insertGetId(v403tPersonne($id)), 'statut' => 'arretee', 'motif_arret' => $oui ? 'stop' : 'reponse']),
+        'contact d’une réponse classée STOP' => fn (int $id, bool $oui) => v403tReponse(v403tContact($id, []), $oui ? 'stop' : 'refus'),
         'transmission d’un apporteur opposée' => fn (int $id, bool $oui) => v403tTransmission($id, $oui ? 'opposee' : 'remplacee'),
         'transmission d’un apporteur effacée' => fn (int $id, bool $oui) => v403tTransmission($id, $oui ? 'effacee' : 'annulee'),
     ];

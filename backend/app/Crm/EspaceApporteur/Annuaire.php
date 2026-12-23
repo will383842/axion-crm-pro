@@ -18,7 +18,8 @@ use stdClass;
  * information absente ou douteuse (site deviné et jamais vérifié) vaut null.
  *
  * NOM MASQUÉ quand il contient celui d'une personne connue de la fiche ({@see NomsDePersonnes}) ; une enseigne ou un site
- * qui le contient vaut null. Rien d'autre ne doit le trahir : absent d'une recherche par texte, rangé par SIREN après les
+ * qui le contient vaut null. Masqué aussi quand une personne de cette entreprise a été retirée (`contacts_retires` n'en garde
+ * qu'une empreinte : impossible de comparer), enseigne et site compris. Rien d'autre ne doit le trahir : absent d'une recherche par texte, rangé par SIREN après les
  * noms visibles de son rang, et absent d'une liste coupée (y figurer dirait où tombe son nom).
  *
  * ÉCARTÉES, en recherche comme en fiche : toute fiche dont la forme juridique n'est pas dans la liste fermée `FORMES`
@@ -78,7 +79,7 @@ final class Annuaire
     private const COLONNES = ['id', 'siren', 'siret', 'denomination', 'legal_form', 'enseigne', 'naf', 'naf_rev2', 'sector_main', 'effectif_range',
         'city', 'city_name', 'department_code', 'email_generic', 'phone', 'website', 'website_method', 'linkedin_url', 'signals', 'metadata'];
 
-    public function __construct(private readonly OppositionsEntreprise $oppositions, private readonly PersonnesDeLaFiche $personnes) {}
+    public function __construct(private readonly OppositionsEntreprise $oppositions, private readonly PersonnesDeLaFiche $personnes, private readonly NomsConnusDansLEspace $espace) {}
 
     /** @return array{version: string, page: int, par_page: int, total_borne: int, avertissement: ?string, entreprises: list<array<string, ?string>>} */
     public function rechercher(string $workspaceId, DemandeRecherche $demande): array
@@ -214,14 +215,38 @@ final class Annuaire
         $personnes = $lignes === [] ? [] : $this->personnes->lire($workspaceId, $lignes);
         $ecartees = $this->oppositions->ecartees($workspaceId, $lignes, $personnes);
         $lignes = array_values(array_filter($lignes, static fn (stdClass $l): bool => ! isset($ecartees[(int) $l->id])));
+        $retires = $this->sirensAvecRetrait($workspaceId, $lignes);
+        $aVerifier = $boites = [];
         foreach ($lignes as $l) {
-            $noms = NomsDePersonnes::connus($personnes[(int) $l->id] ?? [], $l->dirigeants, (string) $l->denomination, (string) $l->legal_form);
-            $l->nom_masque = NomsDePersonnes::contient($l->denomination, $noms);
-            $l->enseigne = NomsDePersonnes::contient($l->enseigne, $noms) ? null : $l->enseigne;
-            $l->website = NomsDePersonnes::siteContient($l->website, $noms) ? null : $l->website;
+            $sien = NomsDePersonnes::aVerifier($personnes[(int) $l->id] ?? [], (string) $l->denomination, (string) $l->legal_form);
+            $aVerifier[(int) $l->id] = $sien['mots'];
+            foreach ($sien['mots'] as $mot) {
+                $boites[$mot] = [...$boites[$mot] ?? [], ...$sien['boites']];
+            }
+        }
+        $connus = $this->espace->parmi($workspaceId, $boites);
+        foreach ($lignes as $l) {
+            $retire = isset($retires[trim((string) $l->siren)]);
+            // Un mot du nom est aussi quelqu'un dans l'espace : la boîte de la société redevient celle d'une personne.
+            $societe = array_intersect_key(array_flip($aVerifier[(int) $l->id]), $connus) === [] ? (string) $l->denomination : '';
+            $noms = NomsDePersonnes::connus($personnes[(int) $l->id] ?? [], $l->dirigeants, $societe, (string) $l->legal_form);
+            $l->nom_masque = $retire || NomsDePersonnes::contient($l->denomination, $noms);
+            $l->enseigne = $retire || NomsDePersonnes::contient($l->enseigne, $noms) ? null : $l->enseigne;
+            $l->website = $retire || NomsDePersonnes::siteContient($l->website, $noms) ? null : $l->website;
         }
 
         return $lignes;
+    }
+
+    /**
+     * @param  list<stdClass>  $lignes
+     * @return array<string, true> les SIREN dont une personne a été retirée
+     */
+    private function sirensAvecRetrait(string $workspaceId, array $lignes): array
+    {
+        $sirens = array_map(static fn (stdClass $l): string => trim((string) $l->siren), $lignes);
+
+        return array_fill_keys(DB::table('contacts_retires')->where('workspace_id', $workspaceId)->whereIn('siren', $sirens)->distinct()->pluck('siren')->map(static fn (mixed $s): string => trim((string) $s))->all(), true);
     }
 
     /** @return array<string, ?string> LISTE BLANCHE */

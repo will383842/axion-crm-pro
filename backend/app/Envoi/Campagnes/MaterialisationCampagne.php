@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Campagnes;
 
+use App\Envoi\Creation\DateDepart;
 use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Registre\CleEmpreinteAbsente;
 use App\Envoi\Registre\DejaRecus;
@@ -94,14 +95,7 @@ final class MaterialisationCampagne
             $this->bloquerOuCreer($ws, $id, $sequenceId, null);
         }
 
-        $debutLe = null;
-        if (is_array($contenu) && is_string($contenu['debut_le'] ?? null)) {
-            try {
-                $debutLe = new DateTimeImmutable($contenu['debut_le']);
-            } catch (\Exception) {
-                $debutLe = null;
-            }
-        }
+        $debutLe = is_array($contenu) ? DateDepart::lire($contenu['debut_le'] ?? null) : null;
         $depart = $debutLe !== null && $debutLe > $maintenant ? $debutLe : $maintenant;
         [$fenetre, $delai] = $this->plan($ws, $sequenceId);
         $auPlusTot = JoursOuvres::ajouter($depart, $delai);
@@ -133,7 +127,7 @@ final class MaterialisationCampagne
                 if ($e->motif === 'cible_introuvable') {
                     return $this->bloquer($ws, $id, $sequenceId, 'cible_introuvable');
                 }
-                throw in_array($e->motif, ['cible_non_supportee', 'population_non_ouverte', 'filtre_origine_inactif'], true)
+                throw in_array($e->motif, ['cible_non_supportee', 'population_non_ouverte', 'filtre_origine_inactif', 'exclusions_illisibles'], true)
                     ? new MaterialisationRefusee($e->motif, false, $e->getMessage(), $e)
                     : new MaterialisationRefusee('lecture_impossible', true, $e->getMessage(), $e);
             }

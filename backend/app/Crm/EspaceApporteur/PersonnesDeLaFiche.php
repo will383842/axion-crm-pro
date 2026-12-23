@@ -11,7 +11,7 @@ use stdClass;
  * lecture, partagée par les noms à masquer ({@see NomsDePersonnes}) et par les oppositions ({@see OppositionsEntreprise}).
  * LECTURE SEULE, par lots.
  *
- * Chaque ligne porte ses coordonnées (une colonne par nature, plus `libre` : un tableau JSON à fouiller) et `opposee` : une
+ * Chaque ligne porte ses coordonnées (une colonne par nature ; `email_hash` : des empreintes séparées par une espace ; `libre` : un tableau JSON à fouiller) et `opposee` : une
  * MARQUE d'opposition posée sur la ligne elle-même. La corbeille (`deleted_at`) est lue EXPRÈS : une personne retirée reste
  * connue, mais la corbeille seule n'est pas une opposition (la console y range aussi les doublons).
  *
@@ -24,17 +24,29 @@ final class PersonnesDeLaFiche
 
     private const COLONNES = ['prenom', 'nom', 'email', 'email_hash', 'phone', 'linkedin', 'site', 'libre', 'origine', 'nature', 'role', 'opposee'];
 
-    /** Mise à l'écart, opposition de presse ou effacement ; ou STOP de cette personne, même si son adresse a changé depuis. */
+    private const INSCRIPTION_OPPOSEE = "i.motif_arret IN ('stop', 'opposition', 'garde:opposition')"
+        . " OR EXISTS (SELECT 1 FROM envoi_inscriptions_evenements e WHERE e.inscription_id = i.id AND e.evenement IN ('stop', 'opposition'))";
+
+    /**
+     * Mise à l'écart, opposition de presse ou effacement ; ou STOP de cette personne, même si son adresse a changé depuis, et même
+     * si l'envoi était inscrit par une AUTRE fiche. Une réponse classée STOP une fois, à tort ou à raison, compte : le doute écarte.
+     */
     private const CONTACT_OPPOSE = "jsonb_exists_any(COALESCE(c.metadata, '{}'::jsonb), ARRAY['mis_a_l_ecart_le', 'opposition_presse_le']) OR c.metadata ->> 'motif' = '" . MiseAEcart::MOTIF_EFFACEMENT . "'"
-        . ' OR EXISTS (SELECT 1 FROM envoi_liens_desinscription l JOIN envoi_oppositions o ON o.lien_id = l.id WHERE l.workspace_id = c.workspace_id AND l.contact_id = c.id)';
+        . ' OR EXISTS (SELECT 1 FROM envoi_liens_desinscription l JOIN envoi_oppositions o ON o.lien_id = l.id WHERE l.workspace_id = c.workspace_id AND l.contact_id = c.id)'
+        . ' OR EXISTS (SELECT 1 FROM envoi_inscriptions i WHERE i.workspace_id = c.workspace_id AND i.contact_id = c.id AND (' . self::INSCRIPTION_OPPOSEE . '))'
+        . " OR EXISTS (SELECT 1 FROM envoi_reponses_classements g JOIN envoi_reponses_classements s ON s.reponse_id = g.reponse_id AND s.classement = 'stop' WHERE g.workspace_id = c.workspace_id AND g.contact_id = c.id)";
+
+    /** Les adresses auxquelles on lui a écrit, en empreinte : un STOP y est rangé, même si son adresse a changé depuis. */
+    private const ADRESSES_DU_CONTACT = "(SELECT string_agg(a.e, ' ') FROM (SELECT i.empreinte_adresse::text AS e FROM envoi_inscriptions i WHERE i.workspace_id = c.workspace_id AND i.contact_id = c.id"
+        . ' UNION SELECT l.empreinte_adresse::text FROM envoi_liens_desinscription l WHERE l.workspace_id = c.workspace_id AND l.contact_id = c.id) a)';
+
+    private const ADRESSES_DE_LA_PERSONNE = "concat_ws(' ', p.email_hash, (SELECT string_agg(i.empreinte_adresse::text, ' ') FROM envoi_inscriptions i WHERE i.workspace_id = p.workspace_id AND i.personne_id = p.id))";
 
     /** Opposition, désabonnement, ou accord retiré sans accord plus récent. */
     private const PERSONNE_OPPOSEE = "p.opposition_at IS NOT NULL OR EXISTS (SELECT 1 FROM abonnements a WHERE a.personne_id = p.id AND a.statut = 'desabonne')"
         . " OR (SELECT x ->> 'nature' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p.consentements) = 'array' THEN p.consentements ELSE '[]' END) x"
-        . " WHERE x ->> 'nature' IN ('optin', 'retrait') ORDER BY x ->> 'date' DESC, x ->> 'nature' DESC LIMIT 1) = 'retrait'";
-
-    private const INSCRIPTION_OPPOSEE = "i.motif_arret IN ('stop', 'opposition', 'garde:opposition')"
-        . " OR EXISTS (SELECT 1 FROM envoi_inscriptions_evenements e WHERE e.inscription_id = i.id AND e.evenement IN ('stop', 'opposition'))";
+        . " WHERE x ->> 'nature' IN ('optin', 'retrait') ORDER BY x ->> 'date' DESC, x ->> 'nature' DESC LIMIT 1) = 'retrait'"
+        . ' OR EXISTS (SELECT 1 FROM envoi_inscriptions i WHERE i.workspace_id = p.workspace_id AND i.personne_id = p.id AND (' . self::INSCRIPTION_OPPOSEE . '))';
 
     /**
      * @param  list<stdClass>  $lignes  fiches portant id et siren
@@ -62,9 +74,9 @@ final class PersonnesDeLaFiche
     /** @return list<string> */
     private static function lectures(): array
     {
-        $contact = ['prenom' => 'c.first_name', 'nom' => 'c.last_name', 'email' => 'c.email', 'phone' => 'c.phone', 'linkedin' => 'c.linkedin_url', 'origine' => 'c.discovery_source', 'nature' => "c.metadata ->> 'kind'",
+        $contact = ['prenom' => 'c.first_name', 'nom' => 'c.last_name', 'email' => 'c.email', 'email_hash' => self::ADRESSES_DU_CONTACT, 'phone' => 'c.phone', 'linkedin' => 'c.linkedin_url', 'origine' => 'c.discovery_source', 'nature' => "c.metadata ->> 'kind'",
             'role' => 'c.role', 'libre' => 'jsonb_build_array(c.metadata, c.sources, ' . self::lien('c.twitter_url') . ')', 'opposee' => self::CONTACT_OPPOSE];
-        $personne = ['prenom' => 'p.first_name', 'nom' => 'p.last_name', 'email' => 'p.email', 'email_hash' => 'p.email_hash', 'phone' => 'p.phone', 'opposee' => self::PERSONNE_OPPOSEE];
+        $personne = ['prenom' => 'p.first_name', 'nom' => 'p.last_name', 'email' => 'p.email', 'email_hash' => self::ADRESSES_DE_LA_PERSONNE, 'phone' => 'p.phone', 'opposee' => self::PERSONNE_OPPOSEE];
         $praticien = ['prenom' => 'h.prenom', 'nom' => 'h.nom', 'email' => 'h.email', 'phone' => 'h.phone'];
         $journaliste = ['prenom' => 'j.first_name', 'nom' => 'j.last_name', 'email' => 'j.email', 'phone' => 'j.phone', 'linkedin' => self::profil('j.linkedin_slug'),
             'libre' => 'jsonb_build_array(j.socials, ' . self::lien('j.source_url') . ')', 'opposee' => 'j.opt_out'];

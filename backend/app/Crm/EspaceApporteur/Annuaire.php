@@ -174,7 +174,7 @@ final class Annuaire
     /** @param  array{departements?: list<string>, communes_insee?: list<string>, secteurs?: list<string>, naf?: list<string>, tranches_effectif?: list<string>, avec_site_web?: bool, texte?: string}  $filtres */
     private function filtree(string $workspaceId, array $filtres): Builder
     {
-        $requete = DB::table('companies')->where('workspace_id', $workspaceId)->whereRaw(self::PRESENTABLE);
+        $requete = DB::table('companies')->where('workspace_id', $workspaceId)->whereNull('deleted_at')->whereRaw(self::PRESENTABLE);
         foreach (['departements' => 'department_code', 'secteurs' => 'sector_main', 'naf' => 'naf', 'tranches_effectif' => 'effectif_range'] as $filtre => $colonne) {
             if (isset($filtres[$filtre])) {
                 $requete->whereIn($colonne, $filtres[$filtre]);
@@ -199,7 +199,7 @@ final class Annuaire
     {
         return DB::table('companies')->select(self::COLONNES)->selectRaw(LibellesNaf::sqlLibelleSousClasse() . ' AS naf_libelle')
             ->selectRaw("signals -> 'legal' -> 'dirigeants' AS dirigeants")
-            ->where('workspace_id', $workspaceId)->whereRaw(self::PRESENTABLE);
+            ->where('workspace_id', $workspaceId)->whereNull('deleted_at')->whereRaw(self::PRESENTABLE);
     }
 
     /**

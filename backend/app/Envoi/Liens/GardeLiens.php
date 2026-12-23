@@ -29,6 +29,8 @@ final class GardeLiens
             Log::warning('envoi.liens_suspendus', ['workspace_id' => $ws, 'inscription_id' => $ins->id, 'motifs' => $motifs]);
             throw new RefusContenu($motifs, true, $etat['a_verifier']);
         }
+        // Un hôte injoignable reste « vu » : sinon il sort des contrôles après 90 jours et son retour n'est jamais constaté.
+        $aSuivre = array_values(array_unique([...$etat['a_verifier'], ...$etat['injoignables']]));
         // Décidé ICI, sur l'état de la sonde : `ControleurLiens` exclut le lien de désinscription, il ne peut pas le retenir.
         $morts = array_map(MotifLien::LienInjoignable->texte(...), $etat['injoignables']);
         $contenu = $this->motifs($ws, $ins, $rang, $brut, $domaineEnvoi, $variables);
@@ -40,10 +42,10 @@ final class GardeLiens
         }
         $stopMort = array_values(array_intersect($etat['injoignables'], $presents['desinscription']));
         if (! self::bloque() && $stopMort !== []) {
-            throw new RefusContenu(array_map(MotifLien::LienInjoignable->texte(...), $stopMort), true, $etat['a_verifier'], $etat['en_panne']);
+            throw new RefusContenu(array_map(MotifLien::LienInjoignable->texte(...), $stopMort), true, $aSuivre, $etat['en_panne'], $etat['sans_passage']);
         }
         if (! self::bloque()) {
-            $depot->enregistrer($ws, $etat['a_verifier']);
+            $depot->enregistrer($ws, $aSuivre);
             if ($etat['a_verifier'] !== []) {
                 Log::warning('envoi.liens_a_verifier', ['workspace_id' => $ws, 'inscription_id' => $ins->id, 'hotes' => $etat['a_verifier']]);
             }
@@ -52,10 +54,10 @@ final class GardeLiens
         }
         if ($contenu !== [] || $morts !== []) {
             // Rien à corriger quand seul l'hôte est muet : on réessaie bientôt, sans alerter la campagne.
-            throw new RefusContenu([...$contenu, ...$morts], $contenu === [], $etat['a_verifier'], $etat['en_panne']);
+            throw new RefusContenu([...$contenu, ...$morts], $contenu === [], $aSuivre, $etat['en_panne'], $etat['sans_passage']);
         }
         Log::warning('envoi.liens_en_attente', ['workspace_id' => $ws, 'inscription_id' => $ins->id, 'hotes' => $etat['a_verifier']]);
-        throw new RefusContenu(array_map(MotifLien::ControleEnAttente->texte(...), $etat['a_verifier']), true, $etat['a_verifier'], $etat['en_panne']);
+        throw new RefusContenu(array_map(MotifLien::ControleEnAttente->texte(...), $etat['a_verifier']), true, $aSuivre, $etat['en_panne'], $etat['sans_passage']);
     }
 
     /** L'envoi réel est seulement LU ici : quand il est actif, « avertir » ne vaut plus. */

@@ -44,6 +44,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Tests\Support\SansDeclencheurDeScore;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -115,13 +116,13 @@ function esiPeupler(): string
                now(), now()
           FROM generate_series(1, ?) g
     ", [$espace, ESI_VOLUME]);
-    DB::statement("
+    SansDeclencheurDeScore::pendant(fn () => DB::statement("
         INSERT INTO contacts (workspace_id, company_id, first_name, last_name, email, phone, person_key, created_at, updated_at)
         SELECT c.workspace_id, c.id, 'Zz', 'ZZVOLUME' || g::text, 'p' || g::text || '@zz-volume.example.invalid',
                '03' || lpad(g::text, 8, '0'), 'zz-pk-' || g::text, now(), now()
           FROM generate_series(1, ?) g
           JOIN companies c ON c.workspace_id = ? AND c.siren = lpad((800000000 + g)::text, 9, '0')
-    ", [ESI_VOLUME, $espace]);
+    ", [ESI_VOLUME, $espace]));
 
     // La personne cherchée, à tous ses emplacements.
     $fiche = (int) DB::table('companies')->insertGetId([

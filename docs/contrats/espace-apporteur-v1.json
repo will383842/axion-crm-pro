@@ -12,7 +12,7 @@
       "X-Espace-Signature"
     ],
     "signature": "hex(HMAC-SHA256(secret, \"<ts>.<MÉTHODE> <chemin>.<nonce>.<corps brut>\"))",
-    "debit": "5 requêtes par seconde pour tout le canal, rafale de 20. Le débit par apporteur est contrôlé par le site.",
+    "debit": "5 requêtes par seconde pour tout le canal, rafale de 20, et un plafond par jour UTC (réglage du CRM). Le débit par apporteur est contrôlé par le site.",
     "reponse": "Toute réponse des deux points d'accès porte X-Request-Id, tiré au sort par le CRM."
   },
   "points_acces": [
@@ -133,7 +133,7 @@
             "texte": {
               "type": "string",
               "maxLength": 80,
-              "description": "Cherché dans la dénomination, sans accents ni articles. Au moins 3 caractères utiles ; vide = absent."
+              "description": "Cherché dans la dénomination, sans accents ni articles. Au moins 3 caractères utiles ; vide = absent. Une dénomination masquée n'est jamais trouvée par le texte."
             }
           },
           "description": "Critères cumulés (ET) ; les valeurs d’une même liste sont en OU. Au moins un parmi secteurs, naf, departements, communes_insee, texte. Une liste vide vaut absente."
@@ -145,7 +145,7 @@
             "nom"
           ],
           "default": "proximite",
-          "description": "proximite : département de référence, puis limitrophes, puis le reste, chacun par nom. Sans departement_reference : par nom."
+          "description": "proximite : département de référence, puis limitrophes, puis le reste, chacun par nom. Sans departement_reference : par nom. Les dénominations masquées suivent les autres, par SIREN."
         },
         "page": {
           "type": "integer",
@@ -187,13 +187,15 @@
         },
         "denomination": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "« Dénomination masquée » quand le nom contient celui d'une personne connue de la fiche. Le SIREN et le SIRET restent rendus."
         },
         "enseigne": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "null aussi quand elle contient le nom d'une personne connue de la fiche."
         },
         "secteur": {
           "type": [
@@ -246,7 +248,7 @@
             "string",
             "null"
           ],
-          "description": "null si le site est inconnu, ou deviné et jamais vérifié."
+          "description": "Adresse http(s) ou sans protocole, sans paramètre. null si le site est inconnu, deviné et jamais vérifié, ou s'il contient le nom d'une personne connue de la fiche."
         }
       }
     },
@@ -284,7 +286,7 @@
             "trop_large",
             null
           ],
-          "description": "trop_large : il y a plus de résultats que ceux consultables."
+          "description": "trop_large : il y a plus de résultats que ceux consultables ; les dénominations masquées n'y figurent pas, resserrer la recherche."
         },
         "entreprises": {
           "type": "array",
@@ -343,13 +345,15 @@
         },
         "denomination": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "« Dénomination masquée » quand le nom contient celui d'une personne connue de la fiche. Le SIREN et le SIRET restent rendus."
         },
         "enseigne": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "null aussi quand elle contient le nom d'une personne connue de la fiche."
         },
         "secteur": {
           "type": [
@@ -402,7 +406,7 @@
             "string",
             "null"
           ],
-          "description": "null si le site est inconnu, ou deviné et jamais vérifié."
+          "description": "Adresse http(s) ou sans protocole, sans paramètre. null si le site est inconnu, deviné et jamais vérifié, ou s'il contient le nom d'une personne connue de la fiche."
         },
         "adresse_commune": {
           "type": [

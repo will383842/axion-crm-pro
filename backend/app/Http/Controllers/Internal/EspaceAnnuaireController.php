@@ -12,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
@@ -25,6 +26,9 @@ use Throwable;
  */
 final class EspaceAnnuaireController
 {
+    /** Délai plancher d'un 404 : une fiche écartée, plus longue à juger, ne se distingue pas d'une fiche inconnue. */
+    private const PLANCHER_404_MS = 250;
+
     public function __construct(private readonly Annuaire $annuaire) {}
 
     public function recherche(Request $request): JsonResponse|Response
@@ -75,6 +79,10 @@ final class EspaceAnnuaireController
             $reponse = self::panne($e);
         }
         $reponse->headers->set('X-Request-Id', $id);
+        $reponse->headers->set('Cache-Control', 'no-store, private');
+        if ($reponse->getStatusCode() === 404) {
+            Sleep::usleep(max(1, self::PLANCHER_404_MS * 1000 - intdiv(hrtime(true) - $debut, 1000)));
+        }
 
         return $reponse;
     }

@@ -121,11 +121,15 @@ class AuditHashChainLogger
     /**
      * Corps haché dans la ligne générique. Import des listes de refus : `contenu` (fichier d'adresses) et `jeton`
      * sont EXCLUS, sinon un refus 401/403 d'un fichier d'une seule adresse serait testable par dictionnaire.
+     * Canal « espace apporteur » : corps ENTIER exclu, accepté ou refusé, pour la même raison (SIRET, critères).
      *
      * @return array<array-key,mixed>
      */
     private static function corpsAuditable(Request $request): array
     {
+        if ($request->is(EspaceApporteurEteint::PREFIXE . '/*')) {
+            return [];
+        }
         $corps = $request->all();
         if ($request->is('api/v1/envoi/opposition/import')) {
             unset($corps['contenu'], $corps['jeton']);

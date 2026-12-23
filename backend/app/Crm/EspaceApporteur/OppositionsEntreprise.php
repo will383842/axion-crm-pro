@@ -18,6 +18,9 @@ use stdClass;
  * toutes les formes que lit `OppositionParCanal` (opt_out, registre en HMAC et en ancien sha256) ; registre des
  * commerciaux collectés (téléphone, adresse).
  *
+ * Les coordonnées de `signals.contact_channels` (téléphones, adresses, clés de `details`) comptent comme celles de la fiche
+ * (décision du responsable du projet).
+ *
  * Un téléphone, un site ou une adresse RENSEIGNÉ mais ILLISIBLE écarte la fiche : on ne peut pas vérifier son opposition.
  * Toute erreur de lecture remonte : l'appelant répond 503.
  */
@@ -28,7 +31,7 @@ final class OppositionsEntreprise
     public function __construct(private readonly StatutOpposition $statuts) {}
 
     /**
-     * @param  list<stdClass>  $lignes  fiches portant id, siren, email_generic, phone, website
+     * @param  list<stdClass>  $lignes  fiches portant id, siren, email_generic, phone, website, canaux (JSON)
      * @return array<int, true> id => true
      */
     public function ecartees(string $workspaceId, array $lignes): array
@@ -37,8 +40,9 @@ final class OppositionsEntreprise
         $exclues = NePasDemarcher::exclues($workspaceId, array_map(static fn (stdClass $l): string => (string) $l->siren, $lignes));
         foreach ($lignes as $l) {
             $id = (int) $l->id;
-            $numeros = self::telephones((string) $l->phone);
-            $adresses = self::adresses((string) $l->email_generic);
+            $canaux = self::canaux($l->canaux);
+            $numeros = $canaux === null ? null : self::reunir(self::telephones(...), [(string) $l->phone, ...$canaux['telephones']]);
+            $adresses = $canaux === null ? null : self::reunir(self::adresses(...), [(string) $l->email_generic, ...$canaux['adresses']]);
             $hote = self::hote((string) $l->website);
             if ($numeros === null || $adresses === null || $hote === null || isset($exclues[trim((string) $l->siren)])) {
                 $ecartees[$id] = true;
@@ -46,15 +50,15 @@ final class OppositionsEntreprise
                 continue;
             }
             $sujets[$id . '|siren'] = ['email' => null, 'siren' => (string) $l->siren];
-            foreach ($adresses as $i => $adresse) {
+            foreach (array_values(array_unique($adresses)) as $i => $adresse) {
                 $sujets[$id . '|a' . $i] = ['email' => $adresse, 'siren' => null];
             }
             if ($hote !== '') {
                 // Le domaine du site, jugé comme un domaine d'adresse (registre « domaine » et ses parents).
                 $sujets[$id . '|site'] = ['email' => 'x@' . $hote, 'siren' => null];
             }
-            foreach ($numeros as $brut => $e164) {
-                $telephones[] = [$id, (string) $brut, $e164];
+            foreach ($numeros as [$brut, $e164]) {
+                $telephones[] = [$id, $brut, $e164];
             }
         }
         foreach ($this->statuts->pourLignes($workspaceId, $sujets) as $cle => $statut) {
@@ -66,7 +70,48 @@ final class OppositionsEntreprise
         return $ecartees + $this->telephonesOpposes($workspaceId, $telephones) + $this->adressesDesCommerciaux($workspaceId, $sujets);
     }
 
-    /** @return array<string, string>|null numéro tel qu'écrit => E.164 ; null : au moins un numéro illisible */
+    /** @return array{telephones: list<string>, adresses: list<string>}|null null : forme inattendue, donc oppositions invérifiables */
+    private static function canaux(mixed $json): ?array
+    {
+        $canaux = $json === null ? null : json_decode((string) $json, true);
+        if ($canaux === null) {
+            return ['telephones' => [], 'adresses' => []];
+        }
+        if (! is_array($canaux)) {
+            return null;
+        }
+        [$telephones, $adresses, $details] = [$canaux['phones'] ?? [], $canaux['emails'] ?? [], $canaux['details'] ?? []];
+        if (! is_array($telephones) || ! is_array($adresses) || ! is_array($details)) {
+            return null;
+        }
+        array_push($adresses, ...array_keys($details));
+        $textes = static fn (array $valeurs): array => array_values(array_map(static fn (mixed $v): string => is_scalar($v) ? (string) $v : ($v === null ? '' : 'illisible'), $valeurs));
+
+        return ['telephones' => $textes($telephones), 'adresses' => $textes($adresses)];
+    }
+
+    /**
+     * @template T
+     *
+     * @param  callable(string): (list<T>|null)  $lire
+     * @param  list<string>  $valeurs
+     * @return list<T>|null null dès qu'une valeur est illisible
+     */
+    private static function reunir(callable $lire, array $valeurs): ?array
+    {
+        $sortie = [];
+        foreach ($valeurs as $valeur) {
+            $lues = $lire($valeur);
+            if ($lues === null) {
+                return null;
+            }
+            array_push($sortie, ...$lues);
+        }
+
+        return $sortie;
+    }
+
+    /** @return list<array{string, string}>|null [numéro tel qu'écrit, E.164] ; null : au moins un numéro illisible */
     private static function telephones(string $brut): ?array
     {
         $brut = self::rogner($brut);
@@ -81,7 +126,7 @@ final class OppositionsEntreprise
             if ($e164 === null) {
                 return null;
             }
-            $sortie[$morceau] = $e164;
+            $sortie[] = [$morceau, $e164];
         }
 
         return $sortie === [] && $brut !== '' ? null : $sortie;

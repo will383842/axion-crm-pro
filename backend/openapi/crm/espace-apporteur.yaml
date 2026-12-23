@@ -61,7 +61,7 @@ paths:
         '404': { description: "Corps vide : canal éteint ou signature refusée." }
         '409': { description: "Corps vide : nonce déjà reçu." }
         '429':
-          description: "`debit_depasse` : 5 requêtes par seconde pour tout le canal, rafale de 20."
+          description: "`debit_depasse` : 5 requêtes par seconde pour tout le canal, rafale de 20, et un plafond par jour UTC."
           headers: { Retry-After: { schema: { type: integer }, description: Secondes à attendre. } }
           content:
             application/json:
@@ -99,7 +99,7 @@ paths:
         '404': { description: "Corps vide : introuvable ou écartée (même réponse pour toutes les causes), canal éteint ou signature refusée." }
         '409': { description: "Corps vide : nonce déjà reçu." }
         '429':
-          description: "`debit_depasse` : 5 requêtes par seconde pour tout le canal, rafale de 20."
+          description: "`debit_depasse` : 5 requêtes par seconde pour tout le canal, rafale de 20, et un plafond par jour UTC."
           headers: { Retry-After: { schema: { type: integer }, description: Secondes à attendre. } }
           content:
             application/json:

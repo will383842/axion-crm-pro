@@ -17,6 +17,10 @@ use stdClass;
  * ne sort pas. Jamais de contact, d'e-mail, de téléphone ni d'adresse postale (elle peut porter « chez … »). Une
  * information absente ou douteuse (site deviné et jamais vérifié) vaut null.
  *
+ * NOM MASQUÉ quand il contient celui d'une personne connue de la fiche ({@see NomsDePersonnes}) ; une enseigne ou un site
+ * qui le contient vaut null. Rien d'autre ne doit le trahir : absent d'une recherche par texte, rangé par SIREN après les
+ * noms visibles de son rang, et absent d'une liste coupée (y figurer dirait où tombe son nom).
+ *
  * ÉCARTÉES, en recherche comme en fiche : toute fiche dont la forme juridique n'est pas dans la liste fermée `FORMES`
  * (donc entreprises individuelles, groupements de personnes et formes inconnues) ; les personnes physiques, non
  * diffusibles, fermées, supprimées, radiées ou en doublon ; les opposées et « à ne pas démarcher » (`OppositionsEntreprise`).
@@ -74,22 +78,39 @@ final class Annuaire
     private const COLONNES = ['id', 'siren', 'siret', 'denomination', 'enseigne', 'naf', 'naf_rev2', 'sector_main', 'effectif_range',
         'city', 'city_name', 'department_code', 'email_generic', 'phone', 'website', 'website_method', 'metadata'];
 
-    public function __construct(private readonly OppositionsEntreprise $oppositions) {}
+    public function __construct(private readonly OppositionsEntreprise $oppositions, private readonly NomsDePersonnes $personnes) {}
 
     /** @return array{version: string, page: int, par_page: int, total_borne: int, avertissement: ?string, entreprises: list<array<string, ?string>>} */
     public function rechercher(string $workspaceId, DemandeRecherche $demande): array
     {
-        $candidats = $this->candidats($workspaceId, $demande);
-        $retenues = [];
-        foreach (array_chunk($candidats, self::LOT) as $lot) {
+        $rangs = $this->candidats($workspaceId, $demande);
+        $parTexte = isset($demande->filtres['texte']);
+        $visibles = $masquees = [];
+        $nombre = $caches = 0;
+        foreach (array_chunk(array_keys($rangs), self::LOT) as $lot) {
             $lignes = $this->base($workspaceId)->whereIn('id', $lot)->get()->keyBy('id');
             $enOrdre = array_values(array_filter(array_map(static fn (int $id): ?stdClass => $lignes->get($id), $lot)));
-            array_push($retenues, ...$this->sansEcartees($workspaceId, $enOrdre));
-            if (count($retenues) > self::TOTAL_MAX) {
+            foreach ($this->presentables($workspaceId, $enOrdre) as $f) {
+                $rang = $rangs[(int) $f->id];
+                if (! $f->nom_masque) {
+                    $visibles[$rang][] = $f;
+                    $nombre++;
+                } elseif (! $parTexte) {
+                    $masquees[$rang][(string) $f->siren] = $f;
+                    $caches++;
+                }
+            }
+            if ($nombre > self::TOTAL_MAX) {
                 break;
             }
         }
-        $tropLarge = count($retenues) > self::TOTAL_MAX || count($candidats) >= self::CANDIDATS_MAX;
+        $tropLarge = $nombre + $caches > self::TOTAL_MAX || count($rangs) >= self::CANDIDATS_MAX;
+        $retenues = [];
+        foreach (array_unique(array_values($rangs)) as $rang) {
+            $cachees = $tropLarge ? [] : ($masquees[$rang] ?? []);
+            ksort($cachees, SORT_STRING);
+            array_push($retenues, ...($visibles[$rang] ?? []), ...array_values($cachees));
+        }
         $retenues = array_slice($retenues, 0, self::TOTAL_MAX);
 
         return [
@@ -106,7 +127,7 @@ final class Annuaire
     public function fiche(string $workspaceId, string $siret): ?array
     {
         $ligne = $this->base($workspaceId)->where('siren', substr($siret, 0, 9))->where('siret', $siret)->first();
-        $retenues = $ligne === null ? [] : $this->sansEcartees($workspaceId, [$ligne]);
+        $retenues = $ligne === null ? [] : $this->presentables($workspaceId, [$ligne]);
         if ($retenues === []) {
             return null;
         }
@@ -119,7 +140,7 @@ final class Annuaire
      * Les identifiants, dans l'ordre, sans les oppositions. Tri « proximite » : le département de référence, puis ses
      * limitrophes, puis le reste, chacun par nom ; chaque rang est une requête, et on s'arrête dès qu'il y en a assez.
      *
-     * @return list<int>
+     * @return array<int, int> id => rang
      */
     private function candidats(string $workspaceId, DemandeRecherche $demande): array
     {
@@ -133,14 +154,14 @@ final class Annuaire
             ];
         }
         $ids = [];
-        foreach ($rangs as $rang) {
+        foreach ($rangs as $numero => $rang) {
             $requete = $this->filtree($workspaceId, $demande->filtres);
             if ($rang !== null) {
                 $rang($requete);
             }
             $trouves = $requete->orderBy('denomination_normalized')->orderBy('id')->limit(self::CANDIDATS_MAX - count($ids))->pluck('id');
             foreach ($trouves as $id) {
-                $ids[] = (int) $id;
+                $ids[(int) $id] = $numero;
             }
             if (count($ids) >= self::CANDIDATS_MAX) {
                 break;
@@ -177,18 +198,30 @@ final class Annuaire
     private function base(string $workspaceId): Builder
     {
         return DB::table('companies')->select(self::COLONNES)->selectRaw(LibellesNaf::sqlLibelleSousClasse() . ' AS naf_libelle')
+            ->selectRaw("signals -> 'contact_channels' AS canaux, signals -> 'legal' -> 'dirigeants' AS dirigeants")
             ->where('workspace_id', $workspaceId)->whereRaw(self::PRESENTABLE);
     }
 
     /**
+     * Sans les opposées ; `nom_masque` dit si la dénomination porte le nom d'une personne connue, et une enseigne ou un site
+     * qui le porte est déjà retiré.
+     *
      * @param  list<stdClass>  $lignes
      * @return list<stdClass>
      */
-    private function sansEcartees(string $workspaceId, array $lignes): array
+    private function presentables(string $workspaceId, array $lignes): array
     {
         $ecartees = $this->oppositions->ecartees($workspaceId, $lignes);
+        $lignes = array_values(array_filter($lignes, static fn (stdClass $l): bool => ! isset($ecartees[(int) $l->id])));
+        $connus = $this->personnes->connus($workspaceId, $lignes);
+        foreach ($lignes as $l) {
+            $noms = $connus[(int) $l->id] ?? [];
+            $l->nom_masque = NomsDePersonnes::contient($l->denomination, $noms);
+            $l->enseigne = NomsDePersonnes::contient($l->enseigne, $noms) ? null : $l->enseigne;
+            $l->website = NomsDePersonnes::contient($l->website, $noms) ? null : $l->website;
+        }
 
-        return array_values(array_filter($lignes, static fn (stdClass $l): bool => ! isset($ecartees[(int) $l->id])));
+        return $lignes;
     }
 
     /** @return array<string, ?string> LISTE BLANCHE */
@@ -199,7 +232,7 @@ final class Annuaire
         return [
             'siren' => trim((string) $f->siren),
             'siret' => self::texte($f->siret),
-            'denomination' => (string) $f->denomination,
+            'denomination' => $f->nom_masque ? NomsDePersonnes::LIBELLE : (string) $f->denomination,
             'enseigne' => self::texte($f->enseigne),
             'secteur' => $secteur,
             'secteur_libelle' => $secteur === null ? null : (ReferentielSecteurs::liste()[$secteur] ?? null),
@@ -227,12 +260,16 @@ final class Annuaire
         return $ville !== null && preg_match('~^(chez\b|c/o\b)~iu', $ville) === 1 ? null : $ville;
     }
 
-    /** Le site, sauf deviné et jamais vérifié ; jamais une valeur qui porte une adresse e-mail ou un identifiant. */
+    /**
+     * Le site, sauf deviné et jamais vérifié ; jamais une valeur qui porte une adresse e-mail ou un identifiant, ni un autre
+     * protocole que http(s) : l'appelant en fait un lien. Paramètres et ancre retirés.
+     */
     private static function site(stdClass $f): ?string
     {
-        $site = self::texte($f->website);
+        $site = self::texte(preg_replace('/[?#].*$/su', '', (string) $f->website));
 
-        return $site === null || str_contains($site, '@') || SiteFiable::estNonVerifie($f->website_method, $f->metadata) ? null : $site;
+        return $site === null || str_contains($site, '@') || preg_match('~^(?!https?://)[a-z][a-z0-9+.-]*://|[\p{Cc}<>"\\\\]~iu', $site) !== 0
+            || SiteFiable::estNonVerifie($f->website_method, $f->metadata) ? null : $site;
     }
 
     /** Aucune colonne : la date de l'unité légale est gardée dans `metadata` par l'import INSEE (1900-01-01 = inconnue). */

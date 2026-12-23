@@ -6,6 +6,7 @@
 
 use App\Crm\EspaceApporteur\Annuaire;
 use App\Crm\EspaceApporteur\DemandeRecherche;
+use App\Crm\EspaceApporteur\NomsDePersonnes;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -132,4 +133,14 @@ test('V4-04 — les bornes du contrat sont celles du code', function () {
         ->and($d->recherche_demande->properties->page->maximum)->toBe(DemandeRecherche::PAGE_MAX)
         ->and($d->recherche_reponse->properties->par_page->const)->toBe(Annuaire::PAR_PAGE)
         ->and($d->recherche_reponse->properties->total_borne->maximum)->toBe(Annuaire::TOTAL_MAX);
+});
+
+test('V4-04 — une dénomination masquée passe le schéma, et son libellé est celui du contrat', function () {
+    $fiche = DB::table('companies')->where('siren', '100000009')->sole();
+    DB::table('contacts')->insert(['workspace_id' => $fiche->workspace_id, 'company_id' => $fiche->id, 'last_name' => 'Fictive']);
+    $r = json_decode((string) v404Appeler('fiche', ['siret' => '10000000900017'])->assertOk()->getContent());
+
+    expect([$r->denomination, $r->enseigne, $r->siren])->toBe([NomsDePersonnes::LIBELLE, null, '100000009'])
+        ->and(v404Ecarts('fiche_reponse', $r))->toBe([])
+        ->and(v404Contrat()->{'$defs'}->entreprise->properties->denomination->description)->toContain(NomsDePersonnes::LIBELLE);
 });

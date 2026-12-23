@@ -9,7 +9,8 @@ use RuntimeException;
 
 /**
  * V4-03 — débit GLOBAL de l'annuaire : 5 requêtes par seconde, rafale de 20. Le débit par apporteur est contrôlé par le
- * site ; aucun apporteur n'est connu ici.
+ * site ; aucun apporteur n'est connu ici. S'y ajoute un plafond par jour UTC (`crm.espace_apporteur.plafond_jour`), contre
+ * une copie lente de tout l'annuaire ; un plafond absent, faux ou nul refuse tout.
  *
  * Seau à jetons réduit à un instant (« prochaine échéance ») : chaque appel l'avance de 200 ms, et l'appel est refusé s'il
  * dépasse la rafale. Même mémoire que l'anti-rejeu du canal ; mémoire indisponible = exception (l'appelant répond 503).
@@ -47,6 +48,12 @@ final class DebitEspace
             if ($exces > 0) {
                 return max(1, (int) ceil($exces / 1000));
             }
+            $jour = self::CLE . ':' . Carbon::now('UTC')->format('Ymd');
+            $appels = (int) $magasin->get($jour, 0);
+            if ($appels >= (int) config('crm.espace_apporteur.plafond_jour')) {
+                return max(1, Carbon::now('UTC')->addDay()->startOfDay()->getTimestamp() - Carbon::now('UTC')->getTimestamp());
+            }
+            $magasin->put($jour, $appels + 1, 172800);
             $magasin->put(self::CLE, $echeance + $pas, 60);
 
             return 0;

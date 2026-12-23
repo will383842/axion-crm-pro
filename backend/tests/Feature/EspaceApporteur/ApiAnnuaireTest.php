@@ -6,6 +6,7 @@
 
 use App\Crm\Collecte\OppositionParCanal;
 use App\Crm\EspaceApporteur\Annuaire;
+use App\Crm\EspaceApporteur\NomsDePersonnes;
 use App\Crm\Ingest\RapprochementApporteur;
 use App\Crm\Telephone\NormaliseurTelephone;
 use App\Support\EspaceApporteur\VoisinsDepartements;
@@ -15,6 +16,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
@@ -27,6 +29,7 @@ const V403_FICHE = '/api/internal/espace-apporteur/v1/entreprises/fiche';
 afterEach(fn () => Carbon::setTestNow());
 
 beforeEach(function () {
+    Sleep::fake();
     $this->ws = v403Espace();
     config([
         'crm.espace_apporteur.mode' => 'actif',
@@ -163,6 +166,8 @@ test('V4-03 — coordonnées lisibles et sans opposition : la fiche reste visibl
     'deux adresses' => [['email_generic' => 'a@libre.example, b@libre.example']],
     'site sans protocole' => [['website' => 'www.libre.example']],
     'association' => [['legal_form' => '9220']],
+    'canaux sans opposition' => [['signals' => '{"contact_channels":{"phones":["01 99 00 00 08",""],"emails":["a@libre.example"],"details":{"a@libre.example":{}},"scraped_at":"2026-01-01"}}']],
+    'canaux vides' => [['signals' => '{"contact_channels":{"phones":[],"emails":[],"details":[]}}']],
 ]);
 
 test('V4-03 — chaque filtre retient sa fiche et écarte l’autre', function (array $filtres, array $valeurs) {
@@ -263,6 +268,12 @@ test('V4-03 — écartées de la recherche ET de la fiche, même réponse vide p
     'seconde adresse sur un domaine opposé' => [['email_generic' => 'a@libre.example; b@oppose.example'], fn () => DB::table('envoi_oppositions_registre')->insert(['workspace_id' => $this->ws, 'portee' => 'domaine', 'empreinte' => hash('sha256', 'oppose.example'), 'valeur' => 'oppose.example', 'motif' => 'fictif', 'auteur' => 'test'])],
     'adresse illisible' => [['email_generic' => 'contact chez societe'], null],
     'adresse opposée chez les commerciaux' => [['email_generic' => 'contact@societe.example'], fn () => DB::table('commerciaux_collectes_oppositions')->insert(['workspace_id' => $this->ws, 'nature' => 'email', 'empreinte' => hash('sha256', 'contact@societe.example')])],
+    'canaux : téléphone opposé' => [['signals' => '{"contact_channels":{"phones":["01 99 00 00 08","01 99 00 00 01"]}}'], fn () => DB::table('opt_out')->insert(['phone_hash' => NormaliseurTelephone::empreinte('0199000001'), 'scope' => 'business', 'source' => 'test'])],
+    'canaux : adresse opposée' => [['signals' => '{"contact_channels":{"emails":["Contact@societe.example"]}}'], fn () => DB::table('opt_out')->insert(['email_hash' => hash('sha256', 'contact@societe.example'), 'scope' => 'business', 'source' => 'test'])],
+    'canaux : adresse opposée, en clé de détail' => [['signals' => '{"contact_channels":{"details":{"contact@societe.example":{"source":"x"}}}}'], fn () => DB::table('opt_out')->insert(['email_hash' => hash('sha256', 'contact@societe.example'), 'scope' => 'business', 'source' => 'test'])],
+    'canaux : domaine opposé' => [['signals' => '{"contact_channels":{"emails":["a@oppose.example"]}}'], fn () => DB::table('envoi_oppositions_registre')->insert(['workspace_id' => $this->ws, 'portee' => 'domaine', 'empreinte' => hash('sha256', 'oppose.example'), 'valeur' => 'oppose.example', 'motif' => 'fictif', 'auteur' => 'test'])],
+    'canaux : téléphone illisible' => [['signals' => '{"contact_channels":{"phones":["voir accueil"]}}'], null],
+    'canaux : forme inattendue' => [['signals' => '{"contact_channels":{"emails":"a@libre.example"}}'], null],
     'téléphone opposé' => [['phone' => '01 99 00 00 01'], fn () => DB::table('opt_out')->insert(['phone_hash' => NormaliseurTelephone::empreinte('0199000001'), 'scope' => 'business', 'source' => 'test'])],
 ]);
 
@@ -432,4 +443,157 @@ test('V4-03 — le SIRET n’entre ni dans l’URL ni dans un journal applicatif
     v403Appeler(V403_FICHE, ['siret' => $siret])->assertStatus(503);
 
     expect($messages)->not->toBeEmpty()->and(implode(' ', $messages))->not->toContain(substr($siret, 0, 9));
+});
+
+/** Une fiche et une personne connue à ce nom. @param array<string, mixed> $valeurs */
+function v403AvecContact(string $denomination, string $nom, array $valeurs = [], array $contact = []): int
+{
+    $id = v403Fiche(['denomination' => $denomination] + $valeurs);
+    DB::table('contacts')->insert($contact + ['workspace_id' => test()->ws, 'company_id' => $id, 'last_name' => $nom]);
+
+    return $id;
+}
+
+test('V4-03 — le nom d’une société qui contient celui d’une personne connue de la fiche est masqué, en recherche et en fiche', function (string $denomination, string $nom, bool $masque) {
+    $id = v403AvecContact($denomination, $nom, ['legal_form' => '6540']);
+    $r = v403Chercher(['naf' => ['62.01Z']])->assertOk();
+    $f = v403Appeler(V403_FICHE, ['siret' => v403Valeur($id, 'siret')])->assertOk();
+    $attendu = $masque ? NomsDePersonnes::LIBELLE : $denomination;
+
+    expect([$r->json('entreprises.0.denomination'), $f->json('denomination')])->toBe([$attendu, $attendu])
+        ->and([$r->json('entreprises.0.siren'), $f->json('siret')])->toBe([v403Valeur($id), v403Valeur($id, 'siret')]);
+})->with([
+    'nom entier' => ['SCI FICTIVON', 'Fictivon', true],
+    'accents et casse' => ['Société Éfictivé', 'EFICTIVE', true],
+    'nom composé, une partie' => ['FICTIVON CONSEIL', 'Exemplard-Fictivon', true],
+    'prénom et nom dans le même champ' => ['EURL FICTIVON', 'Camille Fictivon', true],
+    'nom collé' => ['SCIFICTIVON', 'Fictivon', true],
+    'apostrophe' => ['ONFICTIF ET FILS', 'O’Nfictif', true],
+    'particule' => ['SARL DE LA FICTIVE', 'de La Fictive', true],
+    'nom de deux lettres' => ['GARAGE XU', 'Xu', true],
+    'deux lettres dans un mot' => ['GARAGE XUPER', 'Xu', false],
+    'particule seule en commun' => ['LES AMIS DES ARTS', 'des Fictivons', false],
+    'aucun rapport' => ['TOLERIE EXEMPLE', 'Fictivon', false],
+]);
+
+test('V4-03 — le nom est cherché partout où la fiche connaît une personne', function (Closure $connaitre) {
+    $id = v403Fiche(['denomination' => 'SCI FICTIVON', 'legal_form' => '6540']);
+    $connaitre->call($this, $id);
+    expect(v403Chercher(['naf' => ['62.01Z']])->json('entreprises.0.denomination'))->toBe(NomsDePersonnes::LIBELLE);
+})->with([
+    'contact à la corbeille' => [fn (int $id) => DB::table('contacts')->insert(['workspace_id' => $this->ws, 'company_id' => $id, 'last_name' => 'Fictivon', 'deleted_at' => now()])],
+    'personne rattachée' => [fn (int $id) => DB::table('personnes')->insert(['workspace_id' => $this->ws, 'company_id' => $id, 'person_key' => 'p', 'last_name' => 'Fictivon', 'premiere_source' => 'test', 'premiere_source_at' => now(), 'legal_basis' => 'legitimate_interest_b2b'])],
+    'dirigeant connu' => [fn (int $id) => DB::table('companies')->where('id', $id)->update(['signals' => '{"legal":{"dirigeants":[{"role":"gérant","first_name":"Camille","last_name":"FICTIVON"}]}}'])],
+]);
+
+test('V4-03 — nom d’une personne d’une autre fiche ou d’un autre espace : rien n’est masqué', function () {
+    v403Fiche(['denomination' => 'SCI FICTIVON']);
+    v403AvecContact('AUTRE', 'Fictivon', ['naf' => '01.11Z']);
+    expect(v403Chercher(['naf' => ['62.01Z']])->json('entreprises.0.denomination'))->toBe('SCI FICTIVON');
+});
+
+test('V4-03 — enseigne et site qui portent le nom d’une personne connue : null', function () {
+    v403AvecContact('TOLERIE EXEMPLE', 'Fictivon', ['enseigne' => 'Chez Fictivon', 'website' => 'https://www.fictivon-tolerie.example']);
+    $e = v403Chercher(['naf' => ['62.01Z']])->json('entreprises.0');
+    expect([$e['denomination'], $e['enseigne'], $e['site_web']])->toBe(['TOLERIE EXEMPLE', null, null]);
+});
+
+test('V4-03 — une boîte de service reconnue n’est pas une personne ; une boîte au nom inconnu reste un doute, donc masque', function (string $role, bool $masque) {
+    v403AvecContact('CONTACT EXEMPLE', 'Contact', ['website' => 'https://www.libre.example/contact'], ['role' => $role, 'metadata' => '{"kind":"service"}']);
+    $e = v403Chercher(['naf' => ['62.01Z']])->json('entreprises.0');
+    expect([$e['denomination'], $e['site_web']])->toBe($masque ? [NomsDePersonnes::LIBELLE, null] : ['CONTACT EXEMPLE', 'https://www.libre.example/contact']);
+})->with([['Contact général', false], ['Service', true]]);
+
+test('V4-03 — un nom masqué ne se devine ni par le texte, ni par le total, ni par le rang', function () {
+    $z = v403AvecContact('AAFICTIVON', 'Aafictivon', ['siren' => '900000002', 'siret' => null]);
+    $y = v403AvecContact('ZZFICTIVON', 'Zzfictivon', ['siren' => '900000001', 'siret' => null]);
+    $m = v403Fiche(['denomination' => 'MILIEU']);
+    $n = v403Fiche(['denomination' => 'NORD', 'department_code' => '29']);
+
+    $texte = v403Chercher(['texte' => 'fictivon']);
+    expect([$texte->json('total_borne'), $texte->json('avertissement'), $texte->json('entreprises')])->toBe([0, null, []]);
+    // Après les noms visibles, par SIREN : l'ordre ne dit rien du nom caché.
+    expect(v403Sirens(v403Chercher(['naf' => ['62.01Z']])))->toBe([v403Valeur($m), v403Valeur($n), v403Valeur($y), v403Valeur($z)])
+        ->and(v403Sirens(v403Chercher(['naf' => ['62.01Z']], ['departement_reference' => '38'])))->toBe([v403Valeur($m), v403Valeur($y), v403Valeur($z), v403Valeur($n)]);
+});
+
+test('V4-03 — liste coupée : aucune fiche au nom masqué, sa présence en dirait le rang', function () {
+    v403AvecContact('AAFICTIVON', 'Aafictivon');
+    DB::statement("INSERT INTO companies (workspace_id, siren, denomination, naf, legal_form)
+        SELECT ?, (600000000 + g)::text, 'FICTIVE ' || lpad(g::text, 4, '0'), '62.01Z', '5710' FROM generate_series(1, 500) g", [$this->ws]);
+    // Seule de son rang : elle serait en tête si elle n'était pas retirée.
+    $r = v403Chercher(['naf' => ['62.01Z']], ['departement_reference' => '38']);
+    $fin = v403Chercher(['naf' => ['62.01Z']], ['departement_reference' => '38', 'page' => 25]);
+
+    expect([$r->json('total_borne'), $r->json('avertissement'), $r->json('entreprises.0.denomination'), $fin->json('entreprises.19.denomination')])
+        ->toBe([500, 'trop_large', 'FICTIVE 0001', 'FICTIVE 0500']);
+});
+
+test('V4-03 — site : adresse web seulement, sans paramètre ni ancre', function (string $site, ?string $rendu) {
+    v403Fiche(['website' => $site]);
+    expect(v403Chercher(['naf' => ['62.01Z']])->json('entreprises.0.site_web'))->toBe($rendu);
+})->with([
+    ['https://www.libre.example/a?ref=1#b', 'https://www.libre.example/a'],
+    ['www.libre.example', 'www.libre.example'],
+    ['HTTP://libre.example:8080', 'HTTP://libre.example:8080'],
+    ['javascript://libre.example/%0aalert(1)', null],
+    ['ftp://libre.example', null],
+]);
+
+test('V4-03 — le journal d’audit général ne garde aucune empreinte du corps, appel accepté ou refusé', function () {
+    $siret = v403Valeur(v403Fiche(), 'siret');
+    $nonce = (string) Str::uuid();
+    v403Appeler(V403_FICHE, ['siret' => $siret], $nonce)->assertOk();
+    v403Appeler(V403_FICHE, ['siret' => $siret], $nonce)->assertStatus(409);
+    v403Appeler(V403_FICHE, ['siret' => $siret], secret: 'faux')->assertStatus(404);
+    v403Chercher(['texte' => 'fictive'])->assertOk();
+
+    $empreintes = DB::table('audit_logs')->where('path', 'like', '%espace-apporteur%')->pluck('payload_hash');
+    expect($empreintes)->toHaveCount(4)->and($empreintes->unique()->all())->toBe([hash('sha256', '[]')]);
+});
+
+test('V4-03 — fiche introuvable ou écartée : même délai plancher ; une fiche trouvée n’attend pas', function () {
+    $opposee = v403Fiche(['phone' => 'voir accueil']);
+    foreach ([v403Siret('9999999990001'), v403Valeur($opposee, 'siret')] as $siret) {
+        Sleep::fake();
+        v403Appeler(V403_FICHE, ['siret' => $siret])->assertStatus(404);
+        Sleep::assertSleptTimes(1);
+        Sleep::assertSlept(fn ($duree): bool => $duree->totalMilliseconds > 0 && $duree->totalMilliseconds <= 250, 1);
+    }
+    Sleep::fake();
+    v403Appeler(V403_FICHE, ['siret' => v403Valeur(v403Fiche(), 'siret')])->assertOk();
+    Sleep::assertNeverSlept();
+});
+
+test('V4-03 — plafond par jour : au-delà, 429 jusqu’au lendemain', function () {
+    config(['crm.espace_apporteur.plafond_jour' => 2]);
+    Carbon::setTestNow(Carbon::parse('2026-12-22 23:00', 'UTC'));
+    $corps = ['filtres' => ['naf' => ['62.01Z']]];
+    v403Appeler(V403_RECHERCHE, $corps)->assertOk();
+    v403Appeler(V403_RECHERCHE, $corps)->assertOk();
+    v403Appeler(V403_RECHERCHE, $corps)->assertStatus(429)->assertExactJson(['erreur' => 'debit_depasse'])->assertHeader('Retry-After', '3600');
+
+    Carbon::setTestNow(Carbon::parse('2026-12-23 00:00', 'UTC'));
+    v403Appeler(V403_RECHERCHE, $corps)->assertOk();
+});
+
+test('V4-03 — plafond par jour mal réglé : tout est refusé', function (mixed $plafond) {
+    config(['crm.espace_apporteur.plafond_jour' => $plafond]);
+    v403Chercher(['naf' => ['62.01Z']])->assertStatus(429);
+})->with([0, -1, 'beaucoup', null]);
+
+test('V4-03 — aucune réponse n’est mise en cache, aucun en-tête de limite ne trahit un canal ouvert', function () {
+    foreach ([v403Chercher(['naf' => ['62.01Z']]), v403Appeler(V403_FICHE, ['siret' => '1']), v403Appeler(V403_FICHE, ['siret' => v403Siret('9999999990001')])] as $r) {
+        expect((string) $r->headers->get('Cache-Control'))->toContain('no-store');
+        $r->assertHeaderMissing('X-RateLimit-Limit');
+    }
+    v403Appeler(V403_FICHE, ['siret' => '1'], secret: 'faux')->assertStatus(404)->assertHeaderMissing('X-RateLimit-Limit')->assertHeaderMissing('X-RateLimit-Remaining');
+});
+
+test('V4-03 — méthode, chemin et corps sont liés à la signature : une signature de recherche ne sert pas à la fiche', function () {
+    $corps = (string) json_encode(['siret' => v403Valeur(v403Fiche(), 'siret')]);
+    [$ts, $nonce] = [(string) time(), (string) Str::uuid()];
+    $signature = hash_hmac('sha256', $ts . '.POST ' . V403_RECHERCHE . '.' . $nonce . '.' . $corps, hash('sha256', 'v403'));
+    test()->call('POST', V403_FICHE, [], [], [], ['CONTENT_TYPE' => 'application/json', 'HTTP_X_ESPACE_KID' => 'k1', 'HTTP_X_ESPACE_TIMESTAMP' => $ts,
+        'HTTP_X_ESPACE_NONCE' => $nonce, 'HTTP_X_ESPACE_SIGNATURE' => $signature], $corps)->assertStatus(404)->assertContent('');
 });

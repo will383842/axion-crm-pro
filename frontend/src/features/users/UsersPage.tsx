@@ -15,7 +15,7 @@ import {
   cn,
   TableScroll,
 } from '@/components/ui';
-import { api } from '@/lib/api';
+import { api, messageApiLisible, qualifierErreur } from '@/lib/api';
 import { toast } from 'sonner';
 
 interface UserRow {
@@ -203,7 +203,9 @@ export function UsersPage() {
       setInviteRole('operator');
       qc.invalidateQueries({ queryKey: ['users'] });
     },
-    onError: () => toast.error('Impossible de créer le compte'),
+    // Un 422 dit pourquoi (adresse déjà prise, adresse invalide) ; les autres refus gardent la phrase générique.
+    onError: (e) =>
+      toast.error((qualifierErreur(e).status === 422 ? messageApiLisible(e) : null) ?? 'Impossible de créer le compte'),
   });
 
   // 🔑 CHANGER LE ROLE. `PUT /users/{user}` accepte `name`, `locale`, `timezone`
@@ -360,7 +362,7 @@ export function UsersPage() {
                 <div className="space-y-1.5">
                 <div className="flex flex-wrap gap-1">
                   {(u.roles ?? []).length === 0 ? (
-                    <span className="text-xs text-slate-400">—</span>
+                    <span className="text-xs text-slate-500">—</span>
                   ) : (
                     (u.roles ?? []).map((r) => (
                       <StatusPill key={r} tone={roleToneFor(r)}>
@@ -427,7 +429,7 @@ export function UsersPage() {
                     une action vouee au refus. */}
                 <div className="flex items-center gap-2">
                   {moi?.user.id === u.id ? (
-                    <span className="text-xs text-slate-400">Vous</span>
+                    <span className="text-xs text-slate-500">Vous</span>
                   ) : (
                     <>
                       <select

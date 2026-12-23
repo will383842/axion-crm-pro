@@ -190,7 +190,7 @@ final class AdaptateurSmtp implements ServeurEnvoi
         }
         switch ($existant->etat) {
             case 'accepte':
-                return ResultatInjection::accepte((string) $existant->id_injection);
+                return ResultatInjection::dejaAccepte((string) $existant->id_injection);
             case 'echec':
                 throw new RefusDefinitifServeur('Refus définitif (5xx) déjà enregistré pour cette clé.', self::codeValide($existant->code_smtp ?? null));
             case 'injection_en_cours':

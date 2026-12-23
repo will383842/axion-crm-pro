@@ -565,6 +565,14 @@ test('aucun effacement : DELETE refusé sur boîtes et injections', function () 
     });
 });
 
+test('clé déjà acceptée : le rejeu est signalé comme antérieur, sans second envoi', function () {
+    [$ws, $boite] = smtpBoite();
+    $s = smtpAdaptateur($ws, $boite, smtpTransport(fn () => null));
+    expect($s->injecter(smtpMsg($ws, 'a'))->anterieur)->toBeFalse();
+    $rejeu = $s->injecter(smtpMsg($ws, 'a'));
+    expect($rejeu->accepte)->toBeTrue()->and($rejeu->anterieur)->toBeTrue();
+});
+
 test('limite par heure : au-delà, report sans envoi', function () {
     [$ws, $boite] = smtpBoite();
     WorkspaceContext::run($ws, fn () => DB::table('envoi_boites')->where('id', $boite)->update(['limite_heure' => 1]));

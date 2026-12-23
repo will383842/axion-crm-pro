@@ -23,6 +23,7 @@ use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\AuteurRegistre;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
@@ -31,7 +32,7 @@ uses(TestCase::class, RefreshDatabase::class);
 const RR5_DOMAINE = 'zz-envoi.example.test';
 
 beforeEach(function () {
-    $this->ws = F::espace('zz-rr5c');
+    $this->ws = AuteurRegistre::espace('zz-rr5c');
     $this->lundi = new DateTimeImmutable('2026-11-16 10:00:00', new DateTimeZone('Europe/Paris'));
     FonctionsEspace::regler($this->ws, 'federations', true);
     (new DepotSocleDb)->eteindreTemoins($this->ws, 'test-rr5c');

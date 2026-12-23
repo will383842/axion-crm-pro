@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Symfony\Component\Yaml\Yaml;
+use Tests\Support\ConfirmationForteAccordee;
 use Tests\Support\ContratOpenApiEnvoi;
 use Tests\Support\LienCampagneSequence;
 use Tests\TestCase;
@@ -20,6 +21,7 @@ use Tests\TestCase;
 uses(TestCase::class, RefreshDatabase::class)->group('envoi');
 
 beforeEach(function () {
+    ConfirmationForteAccordee::poser($this->app); // ENV-L4B : jouée pour de vrai dans ConfirmationForteEnvoiTest
     $this->seed(PermissionsAndRolesSeeder::class);
 });
 

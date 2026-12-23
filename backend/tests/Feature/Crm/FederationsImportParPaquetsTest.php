@@ -57,6 +57,8 @@ afterEach(function () {
     DB::transaction(function () use ($espace): void {
         // Les fiches sont PROTÉGÉES : levée volontaire documentée.
         DB::statement("SET LOCAL app.autoriser_suppression_protegee = 'on'");
+        // `business_events` est en ajout seul : déclencheur suspendu le temps du nettoyage (transaction).
+        DB::statement('ALTER TABLE business_events DISABLE TRIGGER USER');
         foreach (['federations', 'company_tag', 'contacts', 'activities', 'scraper_runs', 'business_events'] as $table) {
             DB::table($table)->where('workspace_id', $espace)->delete();
         }
@@ -64,6 +66,7 @@ afterEach(function () {
         DB::table('contacts_retires')->where('workspace_id', $espace)->delete();
         DB::table('tags')->where('workspace_id', $espace)->delete();
         DB::table('workspaces')->where('id', $espace)->delete();
+        DB::statement('ALTER TABLE business_events ENABLE TRIGGER USER');
     });
 });
 

@@ -38,7 +38,7 @@ function essaiComptages(): array
 {
     $tables = collect(DB::select("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name LIKE 'envoi\\_%' AND table_name <> 'envoi_essais_blanc' ORDER BY 1"))
         ->pluck('table_name')->all();
-    $tables = array_merge($tables, ['contacts', 'personnes', 'email_suppressions', 'opt_out', 'crm_outbound_events', 'companies', 'workspaces', 'tags', 'company_tag', 'fonctions_espace']);
+    $tables = array_merge($tables, ['contacts', 'personnes', 'email_suppressions', 'opt_out', 'crm_outbound_events', 'companies', 'workspaces', 'tags', 'company_tag', 'fonctions_espace', 'users', 'roles', 'model_has_roles']);
     $n = [];
     foreach ($tables as $t) {
         if (Schema::hasTable($t)) {

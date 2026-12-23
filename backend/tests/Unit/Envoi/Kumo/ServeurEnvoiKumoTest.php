@@ -172,6 +172,16 @@ test('coupure après DATA puis le serveur confirme : accepté sans renvoi', func
     expect($r->accepte)->toBeTrue()->and($t->connexions)->toBe(1);
 });
 
+test('acceptation antérieure (sort confirmé ou clé déjà acceptée) signalée ; un envoi réel ne l’est pas', function () {
+    $t = new FauxTransportKumo;
+    $t->scenario = [250, 'coupure_apres_data'];
+    $s = kumoFabrique($t);
+    expect($s->injecter(msgK9('a'))->anterieur)->toBeFalse()->and($s->injecter(msgK9('a'))->anterieur)->toBeTrue();
+    $s->injecter(msgK9('b'));
+    $t->etatDistant = EtatMessage::Envoye;
+    expect($s->injecter(msgK9('b'))->anterieur)->toBeTrue()->and($t->connexions)->toBe(2);
+});
+
 test('coupure avant DATA : report simple, rien n’est parti', function () {
     $t = new FauxTransportKumo;
     $t->scenario = ['coupure_avant_data', 250];

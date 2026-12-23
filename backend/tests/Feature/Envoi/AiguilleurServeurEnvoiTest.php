@@ -48,6 +48,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
+use Tests\Support\AuteurRegistre;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
@@ -192,7 +193,7 @@ function aigMessage(string $ws, string $domaine, string $cle = 'cle-1', ?string 
  */
 function aigMontage(string $adaptateur = 'kumo', bool $porte = true, bool $accorde = true, bool $dns = true): array
 {
-    $ws = F::espace('zz-aig');
+    $ws = AuteurRegistre::espace('zz-aig');
     $domaine = 'aig-' . Str::lower(Str::random(6)) . '.example.test';
     DB::table('envoi_domaines')->insert(['workspace_id' => $ws, 'nom' => $domaine, 'achete_le' => '2026-01-01']);
     if ($adaptateur !== 'faux') {

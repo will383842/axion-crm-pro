@@ -12,7 +12,8 @@ Route::middleware('permission:users.manage')->group(function () {
     Route::get('/envoi/boites/{id}', [EnvoiBoitesController::class, 'lire'])->whereUuid('id');
     Route::post('/envoi/boites/{id}/suspendre', [EnvoiBoitesController::class, 'suspendre'])->whereUuid('id');
 });
-Route::post('/envoi/boites/{id}/reactiver', [EnvoiBoitesController::class, 'reactiver'])->whereUuid('id')->middleware('permission:workspaces.manage');
+Route::post('/envoi/boites/{id}/reactiver', [EnvoiBoitesController::class, 'reactiver'])->whereUuid('id')
+    ->middleware(['permission:workspaces.manage', 'confirmation-forte:envoi.forcer']); // ENV-L4B
 
 // F3-B1 : ajout par l'écran, propriétaire seul (`workspaces.manage`, 403 sinon), en deux temps (code de confirmation puis création).
 Route::middleware('permission:workspaces.manage')->group(function () {

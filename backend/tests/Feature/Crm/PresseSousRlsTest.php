@@ -97,6 +97,8 @@ test('sous axion_app, l harmonisation cree la fiche protegee, le contact du jour
         // volontaire du déclencheur, dans une transaction.
         $owner->transaction(function () use ($owner, $espace): void {
             $owner->statement("SET LOCAL app.autoriser_suppression_protegee = 'on'");
+            // `business_events` est en ajout seul : déclencheur suspendu le temps du nettoyage (transaction).
+            $owner->statement('ALTER TABLE business_events DISABLE TRIGGER USER');
             $owner->table('journalists')->where('workspace_id', $espace)->delete();
             $owner->table('media')->where('workspace_id', $espace)->delete();
             foreach (['company_tag', 'contacts', 'activities', 'scraper_runs', 'business_events', 'contacts_retires'] as $table) {
@@ -106,6 +108,7 @@ test('sous axion_app, l harmonisation cree la fiche protegee, le contact du jour
             $owner->table('contacts_retires')->where('workspace_id', $espace)->delete();
             $owner->table('tags')->where('workspace_id', $espace)->delete();
             $owner->table('workspaces')->where('id', $espace)->delete();
+            $owner->statement('ALTER TABLE business_events ENABLE TRIGGER USER');
         });
     }
 });

@@ -41,6 +41,7 @@ use Throwable;
  * - Reprise idempotente : le passage se reprend par son identifiant ; une clé de dédoublonnage (site, jour de Paris) empêche
  *   un second passage planifié le même jour ; l'ingestion ne crée jamais deux fois la même page. Un lancement planifié hors de la
  *   plage du site n'ouvre rien : il ne consomme pas la clé, le lancement suivant peut servir le site. Site déjà en lecture : la clé est rendue.
+ * - Une seule lecture à la fois par site : le verrou est repoussé avant chaque requête (`LecturesDuJour`) ; perdu, le passage s'arrête en `pause`.
  * - Détection de casse PAR TRANCHE de N fiches (réglage du site `tranche_casse`, défaut 50) : le remplissage de chaque
  *   champ de la tranche est comparé à `remplissage_reference` ; en dessous de la moitié de la référence, arrêt
  *   « recette_a_reparer » et la tranche n'est PAS ingérée (données douteuses).
@@ -173,7 +174,7 @@ class PassageRecetteJob implements ShouldQueue
             }
             if ($motif !== null || $site === null || $recette === null) {
                 $motif ??= 'recette_absente';
-                $this->clore($espace, $passage, ['issue' => $motif === 'recette_absente' ? 'arrete_recette_cassee' : 'arrete_manuel', 'arret' => $motif, 'compteurs' => ['requetes' => 0]], $recette?->version);
+                $this->clore($espace, $passage, ['issue' => $motif === 'recette_absente' ? 'arrete_recette_cassee' : 'arrete_manuel', 'arret' => $motif, 'compteurs' => []], $recette?->version);
 
                 return;
             }
@@ -192,8 +193,9 @@ class PassageRecetteJob implements ShouldQueue
                     foreach ((new IngestionCommerciauxCollectes)->recevoir($espace, $this->siteId, array_values($lignes)) as $k => $n) {
                         $ingere[$k] += $n;
                     }
+                    LecturesDuJour::prolonger($this->siteId, $passage); // une grosse tranche peut être longue à écrire
                 };
-                $r = LecturesDuJour::sous($this->siteId, function () use ($espace, $passage, $site, $definition, $reference, $accepter, &$faites, &$ingere): array {
+                $r = LecturesDuJour::sous($this->siteId, function (Closure $avantRequete) use ($espace, $passage, $site, $definition, $reference, $accepter, &$faites, &$ingere): array {
                     $r = self::passer(
                         (string) $site->domaine,
                         $definition,
@@ -207,6 +209,8 @@ class PassageRecetteJob implements ShouldQueue
                         null,
                         (bool) $site->clic_autorise,
                         $faites,
+                        self::DUREE_MAX,
+                        $avantRequete,
                     );
                     $r['compteurs'] += $ingere;
 
@@ -224,11 +228,11 @@ class PassageRecetteJob implements ShouldQueue
                 // Passage planifié ouvert par ce job : rien n'a été lu. Clos (une « pause » refuserait le lancement manuel) et clé rendue :
                 // le départ de l'heure suivante sert le site. La ligne reste au journal.
                 if ($this->passageId === null && $this->declencheur === 'planifie') {
-                    $this->clore($espace, $passage, ['issue' => 'arrete_manuel', 'arret' => 'lecture_en_cours', 'compteurs' => ['requetes' => 0]], (int) $recette->version, true);
+                    $this->clore($espace, $passage, ['issue' => 'arrete_manuel', 'arret' => 'lecture_en_cours', 'compteurs' => []], (int) $recette->version, true);
 
                     return;
                 }
-                $this->clore($espace, $passage, ['issue' => 'pause', 'arret' => 'lecture_en_cours', 'compteurs' => ['requetes' => 0]], (int) $recette->version);
+                $this->clore($espace, $passage, ['issue' => 'pause', 'arret' => 'lecture_en_cours', 'compteurs' => []], (int) $recette->version);
             } catch (Throwable $e) {
                 $this->clore($espace, $passage, ['issue' => 'echec', 'arret' => 'erreur_passage', 'compteurs' => ['requetes' => $faites, 'erreur_classe' => 1]], (int) $recette->version);
             }
@@ -271,7 +275,7 @@ class PassageRecetteJob implements ShouldQueue
         return ['issue' => $issue, 'arret' => $arret, 'compteurs' => $compteurs];
     }
 
-    /** La file a tué le job : le passage ouvert est clos en échec, jamais laissé « en cours ». */
+    /** La file a tué le job : le passage ouvert est clos en échec, jamais laissé « en cours », et le site est libre tout de suite. */
     public function failed(?Throwable $e = null): void
     {
         $this->inWorkspace($this->espaceDuJob(), function (): void {
@@ -279,8 +283,9 @@ class PassageRecetteJob implements ShouldQueue
             $q = DB::table('collecte_passages')->where('workspace_id', $espace)->where('site_id', $this->siteId)
                 ->where('mode', 'reel')->where('issue', 'en_cours')->whereNull('fin_le');
             foreach (($this->passageId !== null ? $q->where('id', $this->passageId) : $q)->pluck('id') as $id) {
-                $this->clore($espace, (string) $id, ['issue' => 'echec', 'arret' => 'erreur_passage', 'compteurs' => ['requetes' => 0]]);
+                $this->clore($espace, (string) $id, ['issue' => 'echec', 'arret' => 'erreur_passage', 'compteurs' => []]);
             }
+            LecturesDuJour::liberer($this->siteId);
         });
     }
 
@@ -291,9 +296,10 @@ class PassageRecetteJob implements ShouldQueue
      * @param  array<string, mixed>  $reglages
      * @param  array<string, float>|null  $reference  `remplissage_reference` du site (null : pas de contrôle possible)
      * @param  Closure(list<array<string, mixed>>): void  $accepter
+     * @param  (Closure(): ?string)|null  $avantRequete  contrôle du verrou, voir `LecturesDuJour::sous`
      * @return array{issue: string, arret: ?string, compteurs: array<string, int>, incomplet: ?string, pages_lues: list<string>, relire: Relecture|null}
      */
-    public static function passer(string $domaine, array $recette, array $reglages, ?array $reference, int $tranche, int $plafondPassage, int $faitsAujourdhui, Closure $accepter, ?Closure $dormir = null, ?Closure $garde = null, bool $clicAutorise = false, ?int &$faites = null, int $dureeMax = self::DUREE_MAX): array
+    public static function passer(string $domaine, array $recette, array $reglages, ?array $reference, int $tranche, int $plafondPassage, int $faitsAujourdhui, Closure $accepter, ?Closure $dormir = null, ?Closure $garde = null, bool $clicAutorise = false, ?int &$faites = null, int $dureeMax = self::DUREE_MAX, ?Closure $avantRequete = null): array
     {
         $debut = microtime(true);
         $faites = 0;
@@ -313,7 +319,7 @@ class PassageRecetteJob implements ShouldQueue
             return $fin('arrete_recette_cassee', 'recette_invalide');
         }
         $transport = new Transport($domaine, 180, 10, null, $garde);
-        $rythme = new Rythme(['plafond_passage' => $plafondPassage] + $reglages, $faitsAujourdhui, $dormir);
+        $rythme = new Rythme(['plafond_passage' => $plafondPassage] + $reglages, $faitsAujourdhui, $dormir, $avantRequete);
         // V3-10 : même rythme, mêmes plafonds et même budget que le passage.
         $relire = static function (array $fiches) use ($rythme, $transport, &$supprimees, &$faites): array {
             return self::relire($rythme, $transport, $fiches, $supprimees, $faites);
@@ -401,7 +407,7 @@ class PassageRecetteJob implements ShouldQueue
             $arret === 'plafond_jour' => 'arrete_plafond_jour',
             $arret === 'plafond_passage' => 'arrete_plafond_passage',
             in_array($arret, self::REFUS_SITE, true) => 'arrete_refus_site',
-            $arret === 'duree_max' => 'pause',
+            in_array($arret, ['duree_max', LecturesDuJour::VERROU_PERDU], true) => 'pause',
             $arret !== null && $c['fiches'] === 0 => 'pause',
             $c['fiches'] > 0 => 'reussi',
             default => 'echec',
@@ -511,6 +517,7 @@ class PassageRecetteJob implements ShouldQueue
     }
 
     /**
+     * Les compteurs s'AJOUTENT à ceux du passage : les requêtes déjà notées par jour restent, même si rien n'a été lu cette fois.
      * `$rendreCle` : la clé du jour est libérée dans la même écriture, le site peut encore être servi.
      *
      * @param  array<string, mixed>  $r
@@ -520,7 +527,7 @@ class PassageRecetteJob implements ShouldQueue
         // V2-15b : seul un passage « en cours » se clôt ; une pause ou un arrêt demandé à l'écran reste tel quel.
         DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $passage)->where('issue', 'en_cours')->update([
             'fin_le' => DB::raw('GREATEST(now(), debut_le)'), 'issue' => $r['issue'], 'recette_version' => $version,
-            'compteurs' => json_encode(array_filter($r['compteurs'], 'is_int'), JSON_FORCE_OBJECT),
+            'compteurs' => DB::raw("'{\"requetes\": 0}'::jsonb || compteurs || '" . json_encode(array_filter($r['compteurs'], 'is_int'), JSON_FORCE_OBJECT | JSON_THROW_ON_ERROR) . "'::jsonb"),
             'motif_arret' => isset($r['arret']) ? mb_substr(str_replace('@', '', (string) $r['arret']), 0, 300) : null,
         ] + ($rendreCle ? ['dedup_key' => null] : []));
         (new AlertesCollecte)->apresPassage($espace, $passage); // V2-16 : jamais bloquant

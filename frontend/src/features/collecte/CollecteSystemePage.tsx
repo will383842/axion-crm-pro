@@ -5,6 +5,7 @@
 import { Link, useParams } from '@tanstack/react-router';
 import { Button, Card, EmptyState, PageHeader, QueryErrorState, Skeleton, StatusPill } from '@/components/ui';
 import { LancerCollecte } from './LancerCollecte';
+import { libelleEtat, phraseMotif } from './motifs';
 import { estArrete, etatDeCarte, formaterDate, LIBELLE_ETAT_CARTE, LIBELLE_ISSUE } from './types';
 import { usePassagesDuSysteme, useSystemesCollecte } from './useCollecte';
 
@@ -73,8 +74,8 @@ export function CollecteSystemePage() {
             <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm">
               <span>{formaterDate(p.debut_le)}</span>
               <span>{p.mode === 'essai' ? 'Essai' : 'Réel'}</span>
-              <StatusPill tone={p.issue === 'reussi' ? 'success' : p.issue === 'en_cours' ? 'running' : p.issue === 'echec' ? 'danger' : 'warning'}>{LIBELLE_ISSUE[p.issue] ?? p.issue}</StatusPill>
-              {p.motif_arret ? <span className="text-xs text-slate-500">{p.motif_arret}</span> : null}
+              <StatusPill tone={p.issue === 'reussi' ? 'success' : p.issue === 'en_cours' ? 'running' : p.issue === 'echec' ? 'danger' : 'warning'}>{libelleEtat(LIBELLE_ISSUE, p.issue, p.motif_arret)}</StatusPill>
+              {phraseMotif(p.motif_arret) ? <span className="text-xs text-slate-500">{phraseMotif(p.motif_arret)}</span> : null}
             </li>
           ))}
         </ul>

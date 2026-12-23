@@ -192,7 +192,7 @@ final class PersonnesReunies
 
         return match ($table) {
             'contacts' => $requete->addSelect(['person_key', 'phone', 'email', 'company_id', 'linkedin_url'])
-                ->selectRaw("id AS contact_id, NULL AS email_hash, NULL AS page, NULL AS fusionnee_dans, (COALESCE(metadata ->> 'mis_a_l_ecart_le', metadata ->> 'telephone_ecarte_le', metadata ->> 'opposition_presse_le') IS NOT NULL OR metadata ->> 'motif' IS NOT DISTINCT FROM ?) AS ecartee", [MiseAEcart::MOTIF_EFFACEMENT]),
+                ->selectRaw("id AS contact_id, NULL AS email_hash, NULL AS page, NULL AS fusionnee_dans, (COALESCE(metadata ->> 'mis_a_l_ecart_le', metadata ->> 'telephone_ecarte_le', metadata ->> 'opposition_presse_le', metadata ->> 'presentation_dementie_le') IS NOT NULL OR metadata ->> 'motif' IS NOT DISTINCT FROM ?) AS ecartee", [MiseAEcart::MOTIF_EFFACEMENT]),
             'personnes' => $requete->addSelect(['person_key', 'phone', 'email', 'company_id', 'contact_id', 'email_hash'])
                 ->selectRaw('NULL AS linkedin_url, NULL AS page, NULL AS fusionnee_dans, opposition_at IS NOT NULL AS ecartee'),
             // Un canal fermé, quel qu'il soit, ferme la personne.

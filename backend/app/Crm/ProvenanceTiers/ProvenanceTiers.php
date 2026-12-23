@@ -2,6 +2,7 @@
 
 namespace App\Crm\ProvenanceTiers;
 
+use App\Crm\Ingest\DementiPresentation;
 use App\Crm\Taxonomy;
 use App\Models\User;
 use InvalidArgumentException;
@@ -70,7 +71,7 @@ final class ProvenanceTiers
      * Expression SQL booléenne : la personne désignée par `$alias.$colonne`
      * (par défaut `contacts.id` ; `personnes.contact_id` pour l'export des
      * personnes) a AU MOINS une provenance tiers dont l'information est
-     * insuffisante. Une seule suffit — même règle que les occurrences d'une
+     * insuffisante, ou dont la présentation a été DÉMENTIE (V3-05, marque `DementiPresentation::MARQUE` du contact). Une seule suffit — même règle que les occurrences d'une
      * adresse. Miroir SQL d'`informationInsuffisante()` : `substring()` rend
      * NULL hors format, donc 0. Lue par l'index
      * `idx_contacts_provenances_tiers_contact`, sous la RLS de l'appelant.
@@ -82,9 +83,9 @@ final class ProvenanceTiers
         self::identifiant($alias);
         self::identifiant($colonne);
 
-        return 'EXISTS (SELECT 1 FROM contacts_provenances_tiers cpt WHERE cpt.contact_id = ' . $alias . '.' . $colonne
-            . " AND COALESCE(substring(cpt.information_tiers_version FROM '" . self::MOTIF_VERSION_SQL . "')::int, 0) < "
-            . self::VERSION_INFORMATION_MINIMALE . ')';
+        return 'EXISTS (SELECT 1 FROM contacts_provenances_tiers cpt LEFT JOIN contacts cptc ON cptc.id = cpt.contact_id WHERE cpt.contact_id = ' . $alias . '.' . $colonne
+            . " AND (cptc.metadata ->> '" . DementiPresentation::MARQUE . "' IS NOT NULL OR COALESCE(substring(cpt.information_tiers_version FROM '" . self::MOTIF_VERSION_SQL . "')::int, 0) < "
+            . self::VERSION_INFORMATION_MINIMALE . '))';
     }
 
     /** Seul le rôle owner lit la provenance tiers. */

@@ -151,7 +151,8 @@ final class RegistreOppositionManuel
      * STOP-T4 : une opposition née au CRM doit prévenir le site, par l'enregistreur unique (`OppositionSortante` →
      * `ConsentOutboundRecorder` → `crm_outbound_events`). ANTI-BOUCLE : si l'adresse est DÉJÀ au registre `opt_out`
      * (venue du site : `site-sync:*`, `gdpr_erasure_bisystem`, `gdpr_erasure_demande_site`…), on n'écrit rien de plus et
-     * `OppositionSortante` ne signale que les sources nées au CRM : rien ne repart vers le site. Le domaine et le SIREN
+     * `OppositionSortante` ne signale que les sources nées au CRM : la portée `business` ne repart pas. L'opposition étant générale, elle
+     * ferme aussi la lettre du réseau si l'adresse est celle d'un apporteur connu, ce que le site ignore : la portée `reseau` part. Le domaine et le SIREN
      * n'émettent rien (le site ne connaît que des empreintes d'adresses). Un échec de la file ne défait jamais
      * l'opposition : `crm:outbound-rattraper` reprend.
      */

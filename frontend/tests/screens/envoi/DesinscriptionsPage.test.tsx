@@ -125,6 +125,82 @@ describe('Désinscriptions (DM2-CNF)', () => {
     expect(demoDb.opposition.tous().some((o) => o.valeur === 'refus@client-test.example')).toBe(true);
   });
 
+  /** Ouvre le formulaire sur « Téléphone » ; `apercu` remplace la réponse du serveur. Tout se fait au clavier. */
+  async function saisirNumero(numero: string, apercu?: () => Response) {
+    const { http, HttpResponse } = await import('msw');
+    const inscrits: unknown[] = [];
+    const user = userEvent.setup();
+    await renderScreen(<DesinscriptionsPage />, {
+      path: '/envoi/desinscriptions', url: '/envoi/desinscriptions',
+      handlers: [
+        ...(apercu ? [http.post('*/envoi/opposition/apercu-numero', apercu)] : []),
+        http.post('*/envoi/opposition', async ({ request }) => {
+          inscrits.push(await request.clone().json());
+          return apercu ? HttpResponse.json({ id: 'manuel-1', portee: 'telephone', valeur: '+331******70', motif: 'Demande RGPD', inscrite_le: '2026-12-01T09:00:00Z', source: 'manuel' }, { status: 201 }) : undefined;
+        }),
+        ...handlers,
+      ],
+    });
+    (await screen.findByRole('button', { name: /Ajouter au registre/ })).focus();
+    await user.keyboard('{Enter}');
+    const dialogue = within(await screen.findByRole('dialog'));
+    await user.selectOptions(dialogue.getByLabelText('Portée'), 'telephone');
+    const champ = dialogue.getByRole('textbox', { name: 'Numéro à inscrire' });
+    await user.type(champ, numero);
+    dialogue.getByRole('button', { name: 'Inscrire' }).focus();
+    await user.keyboard('{Enter}');
+    return { user, dialogue, champ, inscrits };
+  }
+  const reponse = (corps: unknown, status = 200) => () => new Response(JSON.stringify(corps), { status, headers: { 'Content-Type': 'application/json' } });
+
+  it('numéro partagé : l’écran prévient AVANT d’enregistrer, sans nom, et laisse inscrire', async () => {
+    const { user, dialogue, inscrits } = await saisirNumero('01 99 00 00 70', reponse({ fiches: 3, partage: true, entreprise: true }));
+    expect(await dialogue.findByRole('alert')).toHaveTextContent('3 fiches portent ce numéro, dont une entreprise. Il sera fermé aux appels et aux SMS, sans marquer ces personnes comme opposées.');
+    expect(inscrits).toHaveLength(0);
+    dialogue.getByRole('button', { name: 'Inscrire quand même' }).focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(inscrits).toEqual([{ portee: 'telephone', valeur: '01 99 00 00 70', motif: 'Demande RGPD' }]);
+  });
+
+  it('numéro d’une seule personne : inscrit du premier coup', async () => {
+    const { inscrits } = await saisirNumero('01 99 00 00 70', reponse({ fiches: 1, partage: false, entreprise: false }));
+    await waitFor(() => expect(inscrits).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('corriger le numéro efface l’avertissement : le nouveau est vérifié à son tour', async () => {
+    const { user, dialogue, champ, inscrits } = await saisirNumero('01 99 00 00 70', reponse({ fiches: 2, partage: true, entreprise: false }));
+    await dialogue.findByRole('alert');
+    await user.type(champ, '1');
+    expect(dialogue.queryByRole('alert')).toBeNull();
+    await user.click(dialogue.getByRole('button', { name: 'Inscrire' }));
+    expect(await dialogue.findByRole('alert')).toBeVisible();
+    expect(inscrits).toHaveLength(0);
+  });
+
+  it.each([429, 500])('vérification en panne (%i) : l’opposition reste possible', async (status) => {
+    const { user, dialogue, inscrits } = await saisirNumero('01 99 00 00 70', reponse({ message: 'Server Error' }, status));
+    expect(await dialogue.findByRole('alert')).toHaveTextContent('Impossible de vérifier qui porte ce numéro. Vous pouvez l’inscrire quand même.');
+    await user.click(dialogue.getByRole('button', { name: 'Inscrire quand même' }));
+    await waitFor(() => expect(inscrits).toHaveLength(1));
+  });
+
+  it('démo : numéro illisible refusé en clair, standard d’une entreprise annoncé, puis ligne masquée au registre', async () => {
+    const { user, dialogue, champ } = await saisirNumero('12');
+    expect(await dialogue.findByRole('alert')).toHaveTextContent('Numéro illisible. Exemple : 01 99 00 00 00.');
+    await user.clear(champ);
+    const standard = demoDb.entreprises.tous()[0]!.phone;
+    await user.type(champ, standard);
+    await user.click(dialogue.getByRole('button', { name: 'Inscrire' }));
+    expect(await dialogue.findByText(/^1 fiche d’entreprise porte ce numéro/)).toBeVisible();
+    await user.click(dialogue.getByRole('button', { name: 'Inscrire quand même' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const ligne = demoDb.opposition.tous().at(-1)!;
+    expect(ligne).toMatchObject({ portee: 'telephone', source: 'manuel' });
+    expect(ligne.valeur).toMatch(/^\+33\d\*{6}\d{2}$/);
+  });
+
   it('affiche l’état vide', async () => {
     definirEtatForce('vide');
     await ouvrir();

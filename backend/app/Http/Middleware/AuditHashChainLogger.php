@@ -134,6 +134,9 @@ class AuditHashChainLogger
         if ($request->is('api/v1/envoi/opposition/import')) {
             unset($corps['contenu'], $corps['jeton']);
         }
+        if ($request->is('api/v1/envoi/opposition', 'api/v1/envoi/opposition/apercu-numero')) {
+            unset($corps['valeur']); // une adresse, ou un numéro : l'espace des numéros s'inverse en quelques minutes
+        }
 
         return $corps;
     }

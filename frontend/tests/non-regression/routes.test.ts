@@ -69,6 +69,7 @@ const PHOTO = resolve(RACINE, '../backend/tests/Feature/NonRegression/instantane
 // restent. La liste reste FERMÉE : tout autre appel sans route fait toujours rougir.
 // Filet modifié : pourquoi. ENV-ECARTEES et ENV-REPUTATION-N : écran Adresses écartées (lecture) et saisie groupée de réputation (lot). Les routes serveur existent (conformite.php, reputation.php) mais la photo NR-20 ne liste aucune route Envoi (module absent en production), mêmes raisons que R18. Liste toujours fermée, aucune ligne retirée.
 // Filet modifié : pourquoi. Lot 4 (Accueil) : « Réponses sur 30 jours » lit `GET /envoi/resultats/courbe`. La route serveur existe (`backend/routes/envoi/resultats.php`, `users.manage`) mais la photo NR-20 ne liste aucune route Envoi (module absent en production), mêmes raisons que `GET /envoi/resultats`. Une ligne ajoutée, aucune retirée ; la liste reste FERMÉE.
+// Filet modifié : pourquoi. Opposer un numéro : l'écran demande d'abord combien de fiches le portent (`POST /envoi/opposition/apercu-numero`, `backend/routes/envoi/conformite.php`). La photo NR-20 ne liste aucune route Envoi (module absent en production). Une ligne ajoutée, aucune retirée ; la liste reste FERMÉE.
 const ECARTS_CONNUS: string[] = [
   'POST /api/v1/doublons/fusions/{p}/annuler',
   // DM2-CAM — liste, calendrier et suivi des campagnes.
@@ -160,6 +161,7 @@ const ECARTS_CONNUS: string[] = [
   'POST /api/v1/envoi/feu-vert/decision',
   // F-LN — import des listes de refus : appel littéral dans ImportListeRefus.tsx ; la route serveur est la PR #573 (P1-LN-B).
   // Filet modifié : pourquoi — un nouvel appel littéral à une route absente du filet d'origine, servi par le faux serveur de la démo.
+  'POST /api/v1/envoi/opposition/apercu-numero',
   'POST /api/v1/envoi/opposition/import',
   // F3-B2 — ajout d'une boîte (code puis mot de passe) : appels littéraux dans AjoutBoite.tsx ; routes servies par F3-B1 (#705).
   // Filet modifié : pourquoi — écart décidé par le pilotage (escalade de #680, tranchée par le fondateur), deux entrées seulement.

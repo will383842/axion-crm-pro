@@ -64,6 +64,13 @@ export function useInscrireOpposition() {
   });
 }
 
+export type ApercuNumero = S['ApercuNumero'];
+
+/** Lecture seule, avant d'inscrire : combien de fiches portent ce numéro. Le numéro voyage dans le corps, jamais dans l'URL. */
+export function useApercuNumero() {
+  return useMutation({ mutationFn: async (valeur: string) => (await api.post<ApercuNumero>('/envoi/opposition/apercu-numero', { valeur })).data });
+}
+
 export async function demanderPuisJeEcrire(adresse: string): Promise<PuisJeEcrire> {
   const { peut, motif } = (await api.post<ReponseServeur>('/envoi/puis-je-ecrire', { adresse })).data;
   return {

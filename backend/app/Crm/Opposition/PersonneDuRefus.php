@@ -13,11 +13,13 @@ use stdClass;
  * La même personne, c'est la même clé, la même adresse, ou le même nom AU MÊME NUMÉRO : un homonyme ailleurs n'est jamais retenu. Un nom se
  * lit sans accent, sans trait d'union et dans les deux ordres (« Jean-Pierre Martin », « Martin Jean Pierre »).
  *
+ * Une adresse se partage (rédaction, cabinet) : elle ne suffit pas quand la ligne porte un AUTRE nom ({@see self::trancher()}).
+ *
  * Elle peut n'être connue que d'une autre table (lettre, presse, santé, prospects) : son nom et ses numéros y sont lus aussi.
  */
 final class PersonneDuRefus
 {
-    public const COLONNES = "id, person_key, phone, email::text AS email, NULL AS empreinte, normalize_name(regexp_replace(concat_ws(' ', first_name, last_name), '" . self::LIAISONS . "', ' ', 'g')) AS nom";
+    public const COLONNES = "id, person_key, phone, email::text AS email, NULL AS empreinte, normalize_name(regexp_replace(concat_ws(' ', first_name, last_name), '" . self::LIAISONS . "', ' ', 'g')) AS nom, deleted_at IS NOT NULL AS corbeille";
 
     /** Traits d'union, apostrophes, points : une classe SQL, apostrophe doublée. */
     private const LIAISONS = "[-_.''’‐‑–]+";
@@ -53,6 +55,18 @@ final class PersonneDuRefus
 
     /** @var array<string, true> recherches déjà faites */
     private array $faites = [];
+
+    /** @var list<array{stdClass, ?string}> lignes nommées trouvées par leur seule adresse, et leur espace : peut-être quelqu'un d'autre */
+    private array $enAttente = [];
+
+    /** Plusieurs noms à son adresse, et on ne sait pas lequel est le sien. */
+    private bool $ambigue = false;
+
+    /** On ne sait pas qui refuse, on n'a qu'un numéro : voir {@see self::porteuse()}. */
+    private bool $adresseSuffit = false;
+
+    /** @var array<string, array<string, true>> espace → numéros des lignes dont on ne sait pas si elles sont à elle */
+    private array $douteux = [];
 
     public static function parAdresse(?string $adresse, ?string $personKey = null): self
     {
@@ -119,6 +133,52 @@ final class PersonneDuRefus
     }
 
     /**
+     * La personne d'une fiche trouvée par le seul numéro donné. Deux fiches SANS clé, au même numéro et à la même adresse, y sont une seule
+     * personne, même sous deux noms : rien ne dit le contraire.
+     */
+    public static function porteuse(stdClass $fiche): self
+    {
+        $p = self::deLaFiche($fiche);
+        $p->adresseSuffit = true;
+
+        return $p;
+    }
+
+    /** La personne d'une ligne d'une autre table. */
+    public static function deLaLigne(stdClass $ligne): self
+    {
+        $p = new self;
+        $p->absorberAilleurs($ligne);
+
+        return $p;
+    }
+
+    /**
+     * Les lignes `personnes` et `journalists` OPPOSÉES qui portent ce numéro, corbeille comprise.
+     *
+     * Le déclencheur `opt_out_atteint_journalistes` oppose d'un coup tous les journalistes d'un même numéro ou d'une même adresse, sans dire qui a
+     * refusé. D'où : ceux d'un numéro déjà fermé ne sont pas lus ; un journaliste relié à un contact ne compte que si ce contact est marqué ;
+     * `doute` : un confrère d'un autre nom partage son adresse.
+     *
+     * @param  list<string>  $chiffres  toutes les écritures du numéro
+     * @param  list<string>  $fermes  celles des numéros déjà opposés
+     * @return list<stdClass>
+     */
+    public static function opposeesAilleurs(string $workspaceId, array $chiffres, array $fermes = []): array
+    {
+        $auNumero = "regexp_replace(phone, '[^0-9]', '', 'g') = ANY(?::text[])";
+        $liste = static fn (array $c): string => '{' . implode(',', $c) . '}';
+
+        return $chiffres === [] ? [] : array_values(DB::select(
+            'SELECT l.*, FALSE AS doute FROM (' . self::requeteAilleurs('personnes') . " WHERE workspace_id = ? AND opposition_at IS NOT NULL AND {$auNumero}) l
+             UNION ALL SELECT l.*, EXISTS (SELECT 1 FROM (" . self::requeteAilleurs('journalists') . ' WHERE workspace_id = ? AND email IS NOT NULL) c WHERE lower(c.email) = lower(l.email) AND c.nom <> l.nom)
+             FROM (' . self::requeteAilleurs('journalists') . " WHERE workspace_id = ? AND opt_out AND {$auNumero}
+                AND (contact_id IS NULL OR EXISTS (SELECT 1 FROM contacts c WHERE c.id = journalists.contact_id AND COALESCE(c.metadata ->> 'telephone_ecarte_le', c.metadata ->> 'opposition_presse_le') IS NOT NULL))) l",
+            [$workspaceId, $liste($chiffres), $workspaceId, $workspaceId, $liste(array_values(array_diff($chiffres, $fermes)))],
+        ));
+    }
+
+    /**
      * Les fiches d'un espace qui répondent à une condition, avec de quoi reconnaître leur personne. Corbeille comprise.
      *
      * @param  list<mixed>  $valeurs
@@ -141,10 +201,21 @@ final class PersonneDuRefus
         if ($chiffres === []) {
             return [];
         }
-        $lignes = self::lireAilleurs($workspaceId, 'telephone', $chiffres);
+        $lignes = self::fichesAilleurs($workspaceId, $chiffres);
         array_push($lignes, ...DB::select("SELECT NULL AS id, NULL AS person_key, NULL AS email, email_hash AS empreinte, '' AS nom FROM opt_out WHERE email_hash IS NOT NULL AND regexp_replace(phone, '[^0-9]', '', 'g') IN (" . self::places($chiffres) . ')', $chiffres));
 
         return array_values(array_filter($lignes, static fn (stdClass $l): bool => trim($l->person_key . $l->email . $l->empreinte . $l->nom) !== ''));
+    }
+
+    /**
+     * Les lignes des autres tables à ce numéro, corbeille comprise.
+     *
+     * @param  list<string>  $chiffres
+     * @return list<stdClass>
+     */
+    public static function fichesAilleurs(string $workspaceId, array $chiffres): array
+    {
+        return $chiffres === [] ? [] : self::lireAilleurs($workspaceId, 'telephone', $chiffres);
     }
 
     /** Sait-on de qui il s'agit ? Sinon il n'y a que le numéro. */
@@ -159,7 +230,10 @@ final class PersonneDuRefus
         return count($this->ids) + count($this->cles) + count($this->adresses) + count($this->empreintes) + count($this->noms);
     }
 
-    /** Absorbe, de proche en proche, ce que cet espace sait d'elle : par identifiant, adresse ou clé, jamais par son nom. */
+    /**
+     * Absorbe, de proche en proche, ce que cet espace sait d'elle : par identifiant ou clé ; par adresse, si la ligne est sans nom ou à son nom.
+     * Les autres lignes de son adresse attendent {@see self::trancher()}, une fois tous les espaces lus.
+     */
     public function chercher(string $workspaceId): void
     {
         do {
@@ -173,14 +247,72 @@ final class PersonneDuRefus
                 $places = self::places($valeurs);
                 // L'index des empreintes ne couvre que les fiches vivantes ; une adresse connue, elle, se cherche corbeille comprise.
                 $condition = $genre === 'empreinte' ? "empreinte_adresse_sql(email::text) IN ({$places}) AND email IS NOT NULL AND deleted_at IS NULL" : "{$genre} IN ({$places})";
-                foreach (self::lire($workspaceId, $condition, $valeurs) as $f) {
-                    $this->absorber($f, $workspaceId);
-                }
-                foreach (self::lireAilleurs($workspaceId, $genre === 'id' ? 'contact_id' : $genre, $valeurs) as $l) {
-                    $this->absorberAilleurs($l, $workspaceId);
+                $parAdresse = $genre === 'email' || $genre === 'empreinte';
+                foreach ([...self::lire($workspaceId, $condition, $valeurs), ...self::lireAilleurs($workspaceId, $genre === 'id' ? 'contact_id' : $genre, $valeurs)] as $l) {
+                    $parAdresse ? $this->enAttente[] = [$l, $workspaceId] : $this->absorberLigne($l, $workspaceId);
                 }
             }
+            $attente = $this->enAttente;
+            $this->enAttente = [];
+            foreach ($attente as [$l, $espace]) {
+                trim((string) $l->nom) === '' || $this->memeNom((string) $l->nom) || $this->reconnueSansAdresse($l) ? $this->absorberLigne($l, $espace) : $this->enAttente[] = [$l, $espace];
+            }
         } while ($this->taille() > $avant);
+    }
+
+    /**
+     * Les lignes trouvées par sa seule adresse, sous un nom qu'on ne lui connaît pas :
+     *
+     * - son nom est inconnu : s'il n'y en a qu'un, c'est le sien ; s'il y en a plusieurs, personne n'est choisi ;
+     * - même nom à une initiale près (« J. Martin », « Jeanne Martin ») : c'est elle, sauf si deux personnes y répondent ;
+     * - un nom contenu dans l'autre (« Martin », « Jeanne Martin ») : un doute ;
+     * - un autre nom : une autre personne, laissée telle quelle.
+     *
+     * Au doute, la ligne n'est pas à elle, mais ses numéros sont rendus par {@see self::douteux()} : on oppose un numéro, pas ses porteurs.
+     */
+    public function trancher(): void
+    {
+        $attente = $this->enAttente;
+        $this->douteux = [];
+        if ($attente === []) {
+            return;
+        }
+        $candidats = $this->noms === [] ? $attente : array_values(array_filter($attente, fn (array $a): bool => $this->proche((string) $a[0]->nom)));
+        $seule = self::tousProches(array_map(static fn (array $a): string => (string) $a[0]->nom, $candidats));
+        $this->ambigue = $this->noms === [] && ! $seule;
+        $this->enAttente = [];
+        foreach ($attente as $a) {
+            [$l, $espace] = $a;
+            $candidate = in_array($a, $candidats, true);
+            if ($candidate && $seule) {
+                $this->absorberLigne($l, $espace);
+
+                continue;
+            }
+            $this->enAttente[] = $a;
+            if ($espace !== null && ($candidate || $this->contenu((string) $l->nom))) {
+                foreach (self::numerosDe((string) $l->phone) as $n) {
+                    $this->douteux[$espace][$n] = true;
+                }
+            }
+        }
+    }
+
+    public function ambigue(): bool
+    {
+        return $this->ambigue;
+    }
+
+    /** @return list<string> numéros à fermer dans cet espace sans marquer leurs porteurs */
+    public function douteux(string $workspaceId): array
+    {
+        return array_map('strval', array_keys($this->douteux[$workspaceId] ?? []));
+    }
+
+    /** A-t-elle un nom ? Sinon on ne peut pas la distinguer des autres porteurs de son numéro. */
+    public function nommee(): bool
+    {
+        return $this->noms !== [];
     }
 
     /**
@@ -191,6 +323,9 @@ final class PersonneDuRefus
      */
     public function reconnaitre(array $fiches, ?string $workspaceId = null): array
     {
+        if ($this->noms === [] && ! $this->ambigue) { // plusieurs noms à son adresse : la première fiche lue n'a pas à l'emporter
+            $this->ambigue = ! self::tousProches(array_values(array_filter(array_map(fn (stdClass $f): string => $this->memeAdresse($f) ? trim((string) $f->nom) : '', $fiches))));
+        }
         do {
             $avant = count($fiches);
             $autres = [];
@@ -206,10 +341,96 @@ final class PersonneDuRefus
     /** Cette fiche, ou cette ligne d'une autre table, AU MÊME NUMÉRO, est-elle à elle ? */
     public function estSienne(stdClass $f): bool
     {
+        return $this->reconnueSansAdresse($f) || $this->memeNom((string) $f->nom)
+            || ($this->memeAdresse($f) && (trim((string) $f->nom) === '' || ($this->adresseSuffit && $this->cles === [] && trim((string) $f->person_key) === '') || ($this->noms === [] ? ! $this->ambigue : $this->proche((string) $f->nom))));
+    }
+
+    private function reconnueSansAdresse(stdClass $f): bool
+    {
+        return isset($this->ids[(int) $f->id]) || isset($this->cles[trim((string) $f->person_key)]);
+    }
+
+    private function memeAdresse(stdClass $f): bool
+    {
         $adresse = mb_strtolower(trim((string) $f->email));
 
-        return isset($this->ids[(int) $f->id]) || isset($this->cles[trim((string) $f->person_key)]) || isset($this->noms[self::cleNom((string) $f->nom)])
-            || ($adresse !== '' && isset($this->empreintes[ListeSuppression::empreinte($adresse)])) || isset($this->empreintes[trim((string) $f->empreinte)]);
+        return ($adresse !== '' && isset($this->empreintes[ListeSuppression::empreinte($adresse)])) || isset($this->empreintes[trim((string) $f->empreinte)]);
+    }
+
+    private function memeNom(string $nom): bool
+    {
+        return isset($this->noms[self::cleNom($nom)]);
+    }
+
+    /** L'un de ses noms, à une initiale près, sans qu'un autre de ses noms possibles le démente (« J. » connue comme « Jeanne » n'est pas « Julie »). */
+    private function proche(string $nom): bool
+    {
+        $connus = array_map('strval', array_keys($this->noms));
+        foreach ($connus as $n) {
+            if (self::nomsProches($n, $nom) && array_filter($connus, static fn (string $m): bool => self::nomsProches($m, $n) && ! self::nomsProches($m, $nom)) === []) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** L'un de ses noms contient-il celui-ci, ou l'inverse ? */
+    private function contenu(string $nom): bool
+    {
+        $mots = self::mots($nom);
+        foreach (array_keys($this->noms) as $n) {
+            $siens = self::mots((string) $n);
+            if (array_diff($mots, $siens) === [] || array_diff($siens, $mots) === []) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @param  list<string>  $noms */
+    private static function tousProches(array $noms): bool
+    {
+        foreach ($noms as $i => $a) {
+            foreach (array_slice($noms, $i + 1) as $b) {
+                if (! self::nomsProches($a, $b)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /** Le même nom, dans un ordre ou l'autre, où un prénom peut n'être que son initiale. Un mot entier au moins est commun. */
+    private static function nomsProches(string $a, string $b): bool
+    {
+        [$a, $b] = [self::mots($a), self::mots($b)];
+        if ($a === [] || count($a) !== count($b)) {
+            return false;
+        }
+        foreach (array_keys($b) as $debut) {
+            $entiers = 0;
+            foreach ([...array_slice($b, $debut), ...array_slice($b, 0, $debut)] as $i => $mot) {
+                if ($mot === $a[$i]) {
+                    $entiers += strlen($mot) > 1 ? 1 : 0;
+                } elseif (min(strlen($mot), strlen($a[$i])) !== 1 || $mot[0] !== $a[$i][0]) {
+                    continue 2;
+                }
+            }
+            if ($entiers > 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @return list<string> */
+    private static function mots(string $nom): array
+    {
+        return array_values(array_filter(explode(' ', $nom), static fn (string $m): bool => $m !== ''));
     }
 
     /** @return list<int> */
@@ -253,13 +474,19 @@ final class PersonneDuRefus
      */
     private static function cleNom(string $nom): string
     {
-        $mots = array_values(array_filter(explode(' ', $nom), static fn (string $m): bool => $m !== ''));
+        $mots = self::mots($nom);
         $suites = [];
         foreach (array_keys($mots) as $i) {
             $suites[] = implode(' ', [...array_slice($mots, $i), ...array_slice($mots, 0, $i)]);
         }
 
         return $suites === [] ? '' : min($suites);
+    }
+
+    /** Une fiche contact porte `corbeille` ({@see self::COLONNES}) ; une ligne d'une autre table, non. */
+    private function absorberLigne(stdClass $l, ?string $workspaceId): void
+    {
+        isset($l->corbeille) ? $this->absorber($l, $workspaceId) : $this->absorberAilleurs($l, $workspaceId);
     }
 
     private function absorber(stdClass $f, ?string $workspaceId = null): void

@@ -731,7 +731,8 @@ final class Propositions
                 throw new PropositionImpossible('Les oppositions téléphoniques sont illisibles (clé d’empreinte absente) : ce numéro ne peut pas être accepté.');
             }
         } else {
-            $opposee = $champ === 'email_generic' && ValeurOpposee::email($workspaceId, $valeur);
+            // Le SIREN est celui de la fiche verrouillée par `decider()`.
+            $opposee = $champ === 'email_generic' && ValeurOpposee::email($workspaceId, $valeur, is_string($fiche->siren ?? null) ? $fiche->siren : null);
         }
         if ($opposee) {
             throw new PropositionImpossible('Cette coordonnée est opposée ou sur une liste de refus : elle ne peut pas être écrite. Refusez la proposition.');

@@ -21,7 +21,7 @@ final class InjectionTest extends PasserelleTestCase
         $e .= $unsub ? "List-Unsubscribe: <https://client.example.test/u/abc>, <mailto:u@client.example.test>\r\n" : '';
         $e .= $post ? "List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n" : '';
 
-        return $e.$ajoutEntetes."\r\n".$corps;
+        return $e.$ajoutEntetes.self::alternative($corps);
     }
 
     /** @param array<string,mixed> $surcharge */

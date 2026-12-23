@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "7218eafc3a6d8889e6dce240c1c5339d",
+    "content-hash": "489ad6f0a35b47eec603430e6edb771c",
     "packages": [
         {
             "name": "masterminds/html5",

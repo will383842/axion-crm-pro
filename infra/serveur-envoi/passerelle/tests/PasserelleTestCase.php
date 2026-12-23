@@ -115,6 +115,16 @@ abstract class PasserelleTestCase extends TestCase
         ]);
     }
 
+    /** La seule forme admise (celle de `ComposeurMessage`) : en-têtes MIME puis les deux parties, déjà en quoted-printable. */
+    protected static function alternative(string $texte = "Bonjour\r\n", string $html = '<p>Bonjour</p>'): string
+    {
+        $partie = static fn (string $type, string $c): string => "--=_essai\r\nContent-Type: text/{$type}; charset=UTF-8\r\n"
+            ."Content-Transfer-Encoding: quoted-printable\r\n\r\n{$c}\r\n";
+
+        return "MIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"=_essai\"\r\n\r\n"
+            .$partie('plain', $texte).$partie('html', $html)."--=_essai--\r\n";
+    }
+
     protected static function uuid(): string
     {
         $b = random_bytes(16);

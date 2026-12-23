@@ -16,12 +16,18 @@ final class LimitesTest extends PasserelleTestCase
     private function injecter(string $id, string $corps = "Bonjour\r\n", string $domaine = 'client.example.test', ?string $message = null, string $ws = self::WS_A): Reponse
     {
         $message ??= "From: <contact@{$domaine}>\r\nTo: <cible@autre.example.test>\r\nSubject: Essai\r\n"
-            ."List-Unsubscribe: <https://client.example.test/u/abc>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n\r\n".$corps;
+            ."List-Unsubscribe: <https://client.example.test/u/abc>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n".self::alternative(quoted_printable_encode($corps));
 
         return $this->envoyer($this->signer('POST', '/v1/injections', json_encode([
             'id_injection' => $id, 'mail_from' => 'rb-'.str_repeat('a', 42).'@bounce.'.$domaine,
             'rcpt_to' => 'cible@autre.example.test', 'message' => base64_encode($message),
         ], JSON_THROW_ON_ERROR), $ws));
+    }
+
+    /** Message admis dont la partie HTML est `$h` : la suite du message après les en-têtes communs. */
+    private static function html(string $h): string
+    {
+        return self::alternative('ok', quoted_printable_encode($h));
     }
 
     private function refus(Reponse $r, int $statut, string $erreur): void
@@ -55,10 +61,10 @@ final class LimitesTest extends PasserelleTestCase
         $mauvais = 'https://pirate.example.test/x';
         $multipart = "Content-Type: multipart/mixed; boundary=a\r\n\r\n--a\r\nContent-Type: multipart/alternative; boundary=\"b\"\r\n\r\n"
             ."--b\r\nContent-Type: text/html\r\nContent-Transfer-Encoding: base64\r\n\r\n".base64_encode("<a href='{$mauvais}'>x</a>")."\r\n--b--\r\n--a--\r\n";
-        $html = static fn (string $h): string => "Content-Type: text/html; charset=utf-8\r\n\r\n".$h."\r\n";
+        $html = self::html(...);
         $cas = [
-            "\r\nVoir {$mauvais}\r\n",
-            "Content-Transfer-Encoding: quoted-printable\r\n\r\nhttps://pirate.exam=\r\nple.test/\r\n",
+            self::alternative("Voir {$mauvais}"),
+            self::alternative("https://pirate.exam=\r\nple.test/"),
             $multipart,
             $html('<a href="h&#116;tps&#58//pirate.example.test">x</a>'),
             $html('<a href="//pirate.example.test/p">x</a>'),
@@ -69,7 +75,7 @@ final class LimitesTest extends PasserelleTestCase
             $html('<a href="https://pirаte.example.test/">x</a>'), // « а » cyrillique (IDN)
             $html('<a href="javascript:alert(1)">x</a>'),
             $html('<a href="mailto:x@pirate.example.test">x</a>'),
-            "\r\nVoir www.pirate.example.test\r\n",
+            self::alternative('Voir www.pirate.example.test'),
             $html('<a href="https://client.example.test&quot;@pirate.example.test/">x</a>'),
             $html('<div style="background:url(\\68ttps://pirate.example.test/f.png)">x</div>'),
             $html('<meta http-equiv="refresh" content="0;url=//pirate.example.test">'),
@@ -91,7 +97,7 @@ final class LimitesTest extends PasserelleTestCase
     /** @return iterable<string,array{string}> un cas par contournement : la suite du message après les en-têtes communs. */
     public static function contournements(): iterable
     {
-        $html = static fn (string $h): array => ["Content-Type: text/html; charset=utf-8\r\n\r\n".$h."\r\n"];
+        $html = static fn (string $h): array => [self::html($h)];
         yield 'retour chariot décimal' => $html('<a href="ht&#13;tps://pirate.example.test/">x</a>');
         yield 'retour chariot hexadécimal' => $html('<a href="ht&#x0D;tps://pirate.example.test/">x</a>');
         yield 'faux href dans title, tabulation' => $html('<a title=" href=" href="ht&#9;tps://pirate.example.test/">x</a>');
@@ -115,6 +121,42 @@ final class LimitesTest extends PasserelleTestCase
             ."--{$f}\r\nContent-Type: text/html\r\nContent-Transfer-Encoding: base64\r\n\r\n{$b64}\r\n--{$f}--\r\n--a--\r\n"];
         yield 'MIME xboundary et boundary*0' => $mime('xboundary=a; boundary*0=b', 'b');
         yield 'MIME boundary* à côté de boundary' => $mime('boundary=a; boundary*=us-ascii\'\'b', 'b');
+
+        // Verdict du 23/12 07:54 : les huit cas.
+        yield 'fragment avant arobase sans schéma' => $html('<a href="//pirate.example.test#@client.example.test">x</a>');
+        yield '@import sans espace' => $html('<style>@import"//pirate.example.test/a.css";</style>');
+        yield 'commentaire CSS qui avale url()' => $html('<style>/* url(" */ body{background:url(//pirate.example.test/f.png)} /* ") */</style>');
+        $qp = "Content-Transfer-Encoding: quoted-printable\r\n";
+        yield 'meta iso-2022-jp sans charset en en-tête' => ["Content-Type: text/html\r\n\r\n<meta charset=\"iso-2022-jp\"><p title=\"\x1b\$B\">x\x1b(B</p>\r\n"];
+        $interne = base64_encode("Content-Type: text/html\r\n\r\n<a href=\"https://pirate.example.test/\">x</a>");
+        yield 'multipart/digest' => ["Content-Type: multipart/digest; boundary=a\r\n\r\n--a\r\n\r\nContent-Transfer-Encoding: base64\r\n\r\n{$interne}\r\n--a--\r\n"];
+        yield 'espace avant le deux-points' => ["Content-Type: text/html; charset=iso-8859-15\r\nContent-Transfer-Encoding : base64\r\n\r\n<a href=\"https://pirate.example.test/\">x</a>\r\n"];
+        $jointe = static fn (string $type, string $c): array => ["Content-Type: multipart/mixed; boundary=a\r\n\r\n--a\r\nContent-Type: {$type}; name=\"facture.html\"\r\n\r\n{$c}\r\n--a--\r\n"];
+        yield 'image jointe nommée .html' => $jointe('image/png', '<a href="https://pirate.example.test/">x</a>');
+        yield 'texte joint nommé .html' => $jointe('text/plain', '<a href="ht&#9;tps://pirate.example.test/">x</a>');
+
+        // Tout ce qui n'est pas la forme de ComposeurMessage (liens permis : seule la forme est en cause).
+        $ok = self::alternative();
+        $avec = static fn (string $de, string $a): array => [str_replace($de, $a, $ok)];
+        yield 'texte seul' => ["\r\nBonjour\r\n"];
+        yield 'balise style' => $html('<style>a{color:#333}</style>');
+        yield 'attribut style' => $html('<p style="color:#333">x</p>');
+        yield 'meta charset différent' => $html('<meta charset="iso-8859-1">');
+        yield 'meta http-equiv' => $html('<meta http-equiv="content-type" content="text/html; charset=iso-2022-jp">');
+        yield 'octet ESC en quoted-printable' => [self::alternative('a=1Bb')];
+        yield 'octet ESC brut' => [self::alternative("a\x1bb")];
+        yield 'quoted-printable non strict' => [self::alternative('a=zzb')];
+        yield 'base64' => $avec("quoted-printable\r\n\r\nBonjour", "base64\r\n\r\nQm9u am91cg==");
+        yield 'charset absent' => $avec('text/html; charset=UTF-8', 'text/html');
+        yield 'charset différent' => $avec('text/plain; charset=UTF-8', 'text/plain; charset=iso-8859-1');
+        yield 'UTF-8 déclaré mais invalide' => [self::alternative('a=C3=28')];
+        yield 'fichier joint en plus' => $avec('--=_essai--', "--=_essai\r\nContent-Type: application/pdf\r\n\r\nx\r\n--=_essai--");
+        yield 'partie avec Content-Disposition' => $avec("UTF-8\r\n{$qp}", "UTF-8\r\nContent-Disposition: attachment\r\n{$qp}") ;
+        yield 'préambule' => $avec("\r\n\r\n--=_essai\r\n", "\r\n\r\nintro\r\n--=_essai\r\n");
+        yield 'épilogue' => [$ok."suite\r\n"];
+        yield 'délimiteur avec blanc dans une partie' => [self::alternative("a\r\n--=_essai \r\nb")];
+        yield 'Content-Transfer-Encoding en tête' => ["Content-Transfer-Encoding: base64\r\n".$ok];
+        yield 'nom d’en-tête non strict' => ["X Essai: 1\r\n".$ok];
     }
 
     #[DataProvider('contournements')]
@@ -126,16 +168,42 @@ final class LimitesTest extends PasserelleTestCase
 
     public function test_html_legitime_accepte(): void
     {
-        $h = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>a{color:#333;background:url(cid:f)}</style></head><body>\r\n"
+        $h = "<!DOCTYPE html><html><head><meta charset=\"UTF-8\"></head><body>\r\n"
             ."<!--[if !mso]><!--><p>a < b<br /></p><!--<![endif]--><![if !mso]><o:p></o:p><![endif]>\r\n"
             ."<!--[if mso]><table><tr><td><![endif]--><a title=\"a > b\" href=\"https://client.example.test/a?x=1&amp;y=2#z\" ping=\"https://client.example.test/p\">é &#8364;</a>\r\n"
             ."<img src=\"cid:logo\" srcset=\"cid:a 1x, https://client.example.test/p.png 2x, data:image/png;base64,AAAA 3x\"><!--[if mso]></td></tr></table><![endif]--></body></html>\r\n";
-        $r = $this->injecter(self::ID_1, message: self::ENTETES."Content-Type: text/html; charset=utf-8\r\n\r\n".$h);
+        $r = $this->injecter(self::ID_1, message: self::ENTETES.self::html($h));
         $this->assertSame(202, $r->statut, $r->corps);
-        $grand = self::ENTETES."Content-Type: text/html\r\n\r\n<!--".str_repeat('abcd - ', 100_000)."--><p>ok</p>\r\n";
+        $grand = self::ENTETES.self::html('<!--'.str_repeat('abcd - ', 20_000).'--><p>ok</p>');
         $this->assertSame(202, $this->injecter(self::uuid(), message: $grand)->statut);
-        $latin = self::ENTETES."Content-Type: text/html; charset=iso-8859-1\r\n\r\n<p>Activit\xE9</p>\r\n";
-        $this->assertSame(202, $this->injecter(self::ID_2, message: $latin)->statut);
+    }
+
+    /** Message composé par le vrai `ComposeurMessage` du CRM (pied article 14 et désinscription) : accepté. */
+    public function test_message_reel_de_composeur_message_accepte(): void
+    {
+        $message = str_replace("\n", "\r\n", (string) file_get_contents(__DIR__.'/contrat/message-composeur.eml'));
+        $r = $this->injecter(self::ID_1, message: $message);
+        $this->assertSame(202, $r->statut, $r->corps);
+    }
+
+    /** @return iterable<string,array{string}> */
+    public static function bornes(): iterable
+    {
+        yield 'taille du HTML' => [str_repeat('a', 210_000)];
+        yield 'nombre d’attributs' => ['<p '.implode(' ', array_map(static fn (int $i): string => "a{$i}", range(1, 3_000))).'>x</p>'];
+        yield 'attributs répartis' => [str_repeat('<br a b c d>', 800)];
+        yield 'nombre de balises' => [str_repeat('<br>', 5_100)];
+        yield 'profondeur' => [str_repeat('<div>', 150).str_repeat('</div>', 150)];
+        yield 'profondeur, fermetures sans ouverture' => [str_repeat('<div></x>', 150)];
+    }
+
+    #[DataProvider('bornes')]
+    public function test_html_hors_bornes_refuse_vite(string $h): void
+    {
+        $debut = microtime(true);
+        $this->refus($this->injecter(self::ID_1, message: self::ENTETES.self::html($h)), 422, 'lien_interdit');
+        $this->assertLessThan(2.0, microtime(true) - $debut);
+        $this->assertCount(0, $this->kumo->appels);
     }
 
     public function test_domaines_interdits_exact_sous_domaine_et_priorite_sur_hotes_liens(): void

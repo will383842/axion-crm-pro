@@ -7,26 +7,39 @@ namespace Passerelle\Abus;
 use Masterminds\HTML5;
 
 /**
- * Contrôle du contenu (ENV-L1B) : domaine expéditeur et liens. Le message est DÉCODÉ (MIME imbriqué, quoted-printable,
- * base64) et le HTML lu par un analyseur HTML5 ;
- * tout ce qui ne peut pas être lu avec certitude est refusé.
+ * Contrôle du contenu (ENV-L1B) : domaine expéditeur et liens. UNE seule forme est admise, celle que produit
+ * `ComposeurMessage` : `multipart/alternative`, `text/plain` puis `text/html`, UTF-8 déclaré, quoted-printable.
+ * Aucune pièce jointe, aucun CSS. Le HTML est borné puis lu par un analyseur HTML5 ; tout le reste est refusé.
  */
 final class ControleAbus
 {
-    private const PROFONDEUR_MAX = 6;
+    /** Bornes de temps : l'analyse est plus que linéaire. Cumulées sur le HTML d'un message, commentaires compris. */
+    private const OCTETS_MAX = 200_000;
 
-    private const JEUX = ['', 'utf-8', 'us-ascii', 'iso-8859-1', 'iso-8859-15', 'windows-1252'];
+    private const BALISES_MAX = 5_000;
+
+    private const ATTRIBUTS_MAX = 2_000;
+
+    private const PROFONDEUR_MAX = 100;
+
+    private const COMMENTAIRES_IMBRIQUES_MAX = 6;
+
+    private const VIDES = ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr'];
 
     /** Attributs qui portent UNE adresse ; `srcset`, `imagesrcset` et `ping` en portent plusieurs. */
     private const ADRESSES = ['href', 'src', 'action', 'formaction', 'background', 'poster', 'data', 'xlink:href', 'lowsrc', 'dynsrc', 'codebase', 'manifest', 'longdesc', 'icon'];
 
     /** Éléments que les lecteurs de courriel et l'analyseur ne lisent pas forcément pareil : refusés d'office. */
-    private const AMBIGU = '/<\\?|<!\\[CDATA\\[|<(?:script|svg|math|noscript|template|plaintext|xmp|noembed|noframes|iframe)(?![a-z0-9-])/i';
+    private const AMBIGU = '/<\\?|<!\\[CDATA\\[|<(?:style|script|svg|math|noscript|template|plaintext|xmp|noembed|noframes|iframe)(?![a-z0-9-])/i';
 
     /** Les seules formes de « < » admises : tous les analyseurs les lisent pareil. */
     private const BALISE = '~\G<([a-z][a-z0-9:-]*+)(?:(?:[\s/]++|(?<=["\']))[^\s"\'<>/=`]++(?:\s*+=\s*+(?:"[^"]*+"|\'[^\']*+\'|[^\s"\'<>`]++))?+)*+[\s/]*+>~i';
 
     private const AUTRES_FORMES = '~\G(?:</[a-z][a-z0-9:-]*+\s*+>|<!\[(?:if[^<>"\'\[\]]*+|endif)\]>|<!doctype(?:[^<>"\']|"[^"<>]*+"|\'[^\'<>]*+\')*+>|<(?![a-z!/?]))~is';
+
+    private int $balises = 0;
+
+    private int $attributs = 0;
 
     /** @param array{domaines_from:list<string>,hotes_liens:list<string>,domaines_interdits:list<string>,domaines_suspendus:list<string>} $limites */
     public function __construct(private readonly array $limites) {}
@@ -39,84 +52,55 @@ final class ControleAbus
             && ! $this->interdit($domaine);
     }
 
-    public function liensAutorises(string $partie, int $profondeur = 0): bool
+    public function liensAutorises(string $message): bool
     {
-        [$tete, $corps] = str_starts_with($partie, "\r\n") ? ['', substr($partie, 2)] : array_pad(explode("\r\n\r\n", $partie, 2), 2, '');
-        $entetes = [];
+        $this->balises = $this->attributs = 0;
+        // ESC change de jeu de caractères chez certains lecteurs ; un CR ou un LF nu, de découpage.
+        if (strpbrk($message, "\x1b\0") !== false || preg_match('/\r(?!\n)|(?<!\r)\n/', $message) !== 0) {
+            return false;
+        }
+        [$tete, $corps] = array_pad(explode("\r\n\r\n", $message, 2), 2, '');
+        $mime = [];
         foreach (explode("\r\n", preg_replace('/\r\n(?=[ \t])/', '', $tete) ?? '') as $ligne) {
-            [$nom, $valeur] = array_pad(explode(':', $ligne, 2), 2, '');
-            $entetes[strtolower(trim($nom))][] = trim($valeur);
+            if (preg_match('/^([A-Za-z0-9-]++):(.*)$/D', $ligne, $m) !== 1) {
+                return false;
+            }
+            if (str_starts_with(strtolower($m[1]), 'content-')) {
+                $mime[] = [strtolower($m[1]), trim($m[2])];
+            }
             $lisible = iconv_mime_decode($ligne, ICONV_MIME_DECODE_CONTINUE_ON_ERROR, 'UTF-8');
             if ($lisible === false || ! $this->texte($lisible, false)) {
                 return false;
             }
         }
-        if (count($entetes['content-type'] ?? []) > 1 || count($entetes['content-transfer-encoding'] ?? []) > 1) {
+        if (count($mime) !== 1 || $mime[0][0] !== 'content-type'
+            || preg_match('~^multipart/alternative; boundary="([A-Za-z0-9=_.-]{1,70})"$~D', $mime[0][1], $m) !== 1) {
             return false;
         }
-        $contentType = $entetes['content-type'][0] ?? 'text/plain';
-        $type = strtolower(trim(explode(';', $contentType)[0]));
-        $params = self::parametres($contentType);
-        if ($params === null) {
+        $debut = "--{$m[1]}\r\n";
+        $fin = "\r\n--{$m[1]}--\r\n";
+        if (! str_starts_with($corps, $debut) || ! str_ends_with($corps, $fin)) {
             return false;
         }
-        if (str_starts_with($type, 'multipart/')) {
-            $frontiere = $params['boundary'] ?? '';
-            if ($profondeur >= self::PROFONDEUR_MAX || $frontiere === '') {
+        $parties = explode("\r\n".$debut, substr($corps, strlen($debut), -strlen($fin)));
+        if (count($parties) !== 2) {
+            return false;
+        }
+        foreach (['plain', 'html'] as $i => $type) {
+            $entete = "Content-Type: text/{$type}; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n";
+            $code = substr($parties[$i], strlen($entete));
+            // Aucun délimiteur dans une partie (même suivi de blancs) ; quoted-printable strict.
+            if (! str_starts_with($parties[$i], $entete) || str_contains("\r\n".$code, "\r\n--{$m[1]}")
+                || preg_match('~\A(?:[\x21-\x3c\x3e-\x7e]++|[ \t]++(?!\r\n|\z)|=[0-9A-F]{2}|=\r\n|\r\n)*+\z~', $code) !== 1) {
                 return false;
             }
-            $morceaux = preg_split('/(?:^|\r\n)--'.preg_quote($frontiere, '/').'(?:--)?[ \t]*(?=\r\n|$)/D', $corps) ?: [];
-            foreach ($morceaux as $i => $morceau) {
-                $ok = $i === 0 ? $this->texte($morceau, true) : $this->liensAutorises((string) preg_replace('/^\r\n/', '', $morceau), $profondeur + 1);
-                if (! $ok) {
-                    return false;
-                }
+            $clair = quoted_printable_decode($code);
+            if (strpbrk($clair, "\x1b\0") !== false || preg_match('//u', $clair) !== 1 || ! $this->texte($clair, $type === 'html')) {
+                return false;
             }
-
-            return count($morceaux) > 1;
-        }
-        if (str_starts_with($type, 'image/') && $type !== 'image/svg+xml') {
-            return true;
-        }
-        $jeu = strtolower($params['charset'] ?? '');
-        if (! str_starts_with($type, 'text/') || ! in_array($jeu, self::JEUX, true)) {
-            return false;
-        }
-        $clair = match (strtolower($entetes['content-transfer-encoding'][0] ?? '')) {
-            '', '7bit', '8bit', 'binary' => $corps,
-            'quoted-printable' => quoted_printable_decode($corps),
-            'base64' => (string) base64_decode($corps),
-            default => null,
-        };
-
-        if ($clair !== null && ! in_array($jeu, ['', 'utf-8', 'us-ascii'], true)) {
-            $converti = @iconv($jeu === 'iso-8859-15' ? 'ISO-8859-15' : 'WINDOWS-1252', 'UTF-8', $clair);
-            $clair = $converti === false ? null : $converti;
         }
 
-        return $clair !== null && ! str_contains($clair, "\0") && $this->texte($clair, $type !== 'text/plain');
-    }
-
-    /**
-     * Paramètres d'un Content-Type, lus en entier. null si un morceau est illisible, si un nom est répété ou si
-     * `boundary` ou `charset` porte une variante (`boundary*`, `boundary*0`) : un autre lecteur pourrait la préférer.
-     *
-     * @return array<string,string>|null
-     */
-    private static function parametres(string $contentType): ?array
-    {
-        $reste = (string) strstr($contentType, ';');
-        $params = [];
-        while (preg_match('/^;[ \t]*([^\s=;"()]+)[ \t]*=[ \t]*(?:"([^"\\\\]*)"|([^\s;"()]*))[ \t]*/', $reste, $m) === 1) {
-            $nom = strtolower($m[1]);
-            if (isset($params[$nom]) || preg_match('/^(boundary|charset)\*/', $nom) === 1) {
-                return null;
-            }
-            $params[$nom] = ($m[3] ?? '') !== '' ? $m[3] : ($m[2] ?? '');
-            $reste = substr($reste, strlen($m[0]));
-        }
-
-        return trim($reste, "; \t") === '' ? $params : null;
+        return true;
     }
 
     /**
@@ -132,18 +116,10 @@ final class ControleAbus
 
     private function texte(string $brut, bool $html): bool
     {
-        $t = html_entity_decode(self::normaliser($brut), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-        if ($html) {
-            if (! $this->html($brut, 0)) {
-                return false;
-            }
-            preg_match_all('/(?:url\s*[(=]\s*|@import\s+)(?|"([^"]*)"|\'([^\']*)\'|([^\s"\'();>]+))/i', $t, $c);
-            foreach ($c[1] as $css) {
-                if (str_contains($css, '\\') || ! $this->adresse($css)) {
-                    return false; // échappement CSS : adresse illisible
-                }
-            }
+        if ($html && ! $this->html($brut, 0)) {
+            return false;
         }
+        $t = html_entity_decode(self::normaliser($brut), ENT_QUOTES | ENT_HTML5, 'UTF-8');
         preg_match_all('#(?:https?|ftp):[/\\\\]*([^\s"\'<>()\[\]/\\\\?\#]*)#i', $t, $u);
         preg_match_all('#(?<![a-z0-9.@/-])www\.[^\s"\'<>()\[\]/\\\\?\#:,;!]+#i', $t, $w);
         foreach ([...$u[1], ...$w[0]] as $autorite) {
@@ -157,17 +133,18 @@ final class ControleAbus
 
     /**
      * Liens lus par un analyseur HTML5, jamais par motif. Les commentaires (conditionnels d'Outlook) et le texte de
-     * `style`, `title`, `textarea` sont relus comme du HTML. Toute erreur d'analyse = refus.
+     * `title`, `textarea` sont relus comme du HTML. Toute erreur d'analyse = refus.
      */
     private function html(string $brut, int $profondeur): bool
     {
-        if ($profondeur >= self::PROFONDEUR_MAX || preg_match('//u', $brut) !== 1 || preg_match(self::AMBIGU, $brut) !== 0) {
+        if ($profondeur >= self::COMMENTAIRES_IMBRIQUES_MAX || strlen($brut) > self::OCTETS_MAX
+            || preg_match('//u', $brut) !== 1 || preg_match(self::AMBIGU, $brut) !== 0) {
             return false;
         }
         if (! str_contains($brut, '<')) {
             return true;
         }
-        if (! self::bienForme($brut)) {
+        if (! $this->bienForme($brut)) {
             return false;
         }
         try {
@@ -195,11 +172,15 @@ final class ControleAbus
 
     /**
      * Un balisage bancal (« <a</p <a href=…> ») n'est pas lu pareil par l'analyseur et par un navigateur : refusé.
-     * Dans `style`, `title` et `textarea`, seul « < » admis : la balise fermante.
+     * Dans `title` et `textarea`, seul « < » admis : la balise fermante. Les bornes sont comptées ici, AVANT l'analyse.
      */
-    private static function bienForme(string $html): bool
+    private function bienForme(string $html): bool
     {
+        $pile = [];
         for ($i = strpos($html, '<'); $i !== false; $i = strpos($html, '<', $i)) {
+            if (++$this->balises > self::BALISES_MAX) {
+                return false;
+            }
             if (substr_compare($html, '<!--', $i, 4) === 0) {
                 // Sans motif : un grand commentaire dépasserait les limites de PCRE.
                 $fin = strpos($html, '-->', $i + 4);
@@ -210,7 +191,14 @@ final class ControleAbus
             } elseif (preg_match(self::BALISE, $html, $m, 0, $i) === 1) {
                 $i += strlen($m[0]);
                 $nom = strtolower($m[1]);
-                if (in_array($nom, ['style', 'title', 'textarea'], true)) {
+                $this->attributs += (int) preg_match_all('~[^\s"\'<>/=`]++(?:\s*+=\s*+(?:"[^"]*+"|\'[^\']*+\'|[^\s"\'<>`]++))?+~', substr($m[0], strlen($nom) + 1, -1));
+                if (! in_array($nom, self::VIDES, true)) {
+                    $pile[] = $nom;
+                }
+                if ($this->attributs > self::ATTRIBUTS_MAX || count($pile) > self::PROFONDEUR_MAX) {
+                    return false;
+                }
+                if (in_array($nom, ['title', 'textarea'], true)) {
                     $fin = strpos($html, '<', $i);
                     if ($fin === false || preg_match('~\G</'.$nom.'\s*+>~i', $html, $f, 0, $fin) !== 1) {
                         return false;
@@ -218,6 +206,13 @@ final class ControleAbus
                     $i = $fin;
                 }
             } elseif (preg_match(self::AUTRES_FORMES, $html, $m, 0, $i) === 1) {
+                // Une fermeture sans ouverture ne dépile rien : la profondeur reste comptée.
+                if (str_starts_with($m[0], '</')) {
+                    $ouvertes = array_keys($pile, strtolower(rtrim(substr($m[0], 2, -1))), true);
+                    if ($ouvertes !== []) {
+                        $pile = array_slice($pile, 0, end($ouvertes));
+                    }
+                }
                 $i += strlen($m[0]);
             } else {
                 return false;
@@ -230,14 +225,13 @@ final class ControleAbus
     private function element(\DOMElement $element, int $profondeur): bool
     {
         $nom = strtolower($element->nodeName);
-        if (in_array($nom, ['style', 'title', 'textarea'], true)) {
-            $texte = $element->textContent;
-            if (($nom === 'style' && ! self::cssLisible($texte)) || ! $this->html($texte, $profondeur + 1)) {
-                return false;
-            }
+        if ($nom === 'meta') {
+            // La seule balise meta produite : toute autre (autre jeu, http-equiv, refresh) est refusée.
+            return $element->attributes->length === 1 && strtolower($element->getAttribute('charset')) === 'utf-8';
         }
-        $refresh = false;
-        $contenu = '';
+        if (in_array($nom, ['title', 'textarea'], true) && ! $this->html($element->textContent, $profondeur + 1)) {
+            return false;
+        }
         foreach ($element->attributes as $attribut) {
             $cle = strtolower($attribut->nodeName);
             $valeur = (string) $attribut->nodeValue;
@@ -245,22 +239,15 @@ final class ControleAbus
                 in_array($cle, self::ADRESSES, true) => $this->adresse($valeur),
                 $cle === 'srcset', $cle === 'imagesrcset' => $this->srcset($valeur),
                 $cle === 'ping' => $this->toutes(preg_split('/[\t\n\f\r ]+/', $valeur, -1, PREG_SPLIT_NO_EMPTY) ?: []),
-                $cle === 'style' => self::cssLisible($valeur),
+                $cle === 'style' => false,
                 default => true,
             };
             if (! $ok) {
                 return false;
             }
-            $refresh = $refresh || ($cle === 'http-equiv' && strtolower(trim($valeur)) === 'refresh');
-            $contenu = $cle === 'content' ? $valeur : $contenu;
         }
 
-        return ! ($nom === 'meta' && $refresh) || $this->rafraichissement($contenu);
-    }
-
-    private static function cssLisible(string $css): bool
-    {
-        return ! str_contains($css, '\\') && ! str_contains($css, '&#') && stripos($css, 'image-set') === false;
+        return true;
     }
 
     /** Chaque adresse d'un `srcset`, découpé comme le fait le navigateur (une virgule peut appartenir à l'adresse). */
@@ -287,20 +274,6 @@ final class ControleAbus
         return true;
     }
 
-    /** `content` d'un meta refresh : délai seul, ou délai puis adresse, avec ou sans « url= ». */
-    private function rafraichissement(string $v): bool
-    {
-        if (preg_match('/^\s*[\d.]+(?:\s*$|[\s;,]+(?:url\s*=\s*)?(.*)$)/is', $v, $m) !== 1) {
-            return false;
-        }
-        $adresse = $m[1] ?? '';
-        if ($adresse !== '' && ($adresse[0] === '"' || $adresse[0] === "'")) {
-            $adresse = explode($adresse[0], substr($adresse, 1))[0];
-        }
-
-        return $this->adresse($adresse);
-    }
-
     /** @param list<string> $adresses */
     private function toutes(array $adresses): bool
     {
@@ -319,12 +292,12 @@ final class ControleAbus
         return ! str_contains($valeur, '&#') && $this->cible(preg_replace('/[\x00-\x20]+/', '', $valeur) ?? '');
     }
 
-    /** Valeur d'un attribut ou d'un url() : relative, ancre, pièce intégrée, ou destination de la liste. */
+    /** Valeur d'un attribut : relative, ancre, pièce intégrée, ou destination de la liste. */
     private function cible(string $v): bool
     {
         $v = str_replace('\\', '/', $v);
         if (str_starts_with($v, '//')) {
-            return $this->hote(explode('/', explode('?', ltrim($v, '/'))[0])[0]);
+            $v = 'https:'.$v; // même découpage que la branche http(s) : « / », « ? » et « # »
         }
         if (preg_match('/^([a-z][a-z0-9+.-]*):(.*)$/is', $v, $m) !== 1) {
             return true;

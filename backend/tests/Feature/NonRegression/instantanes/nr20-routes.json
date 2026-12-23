@@ -167,6 +167,7 @@
     "POST /api/internal/espace-apporteur/v1/ping | App\\Http\\Middleware\\LimiteCanalEspace,App\\Http\\Middleware\\VerificateurCanalEspace,api",
     "POST /api/internal/espace-apporteur/v1/{reste?} | App\\Http\\Middleware\\LimiteCanalEspace,App\\Http\\Middleware\\VerificateurCanalEspace,api",
     "POST /api/internal/partners/v1/ping | App\\Http\\Middleware\\VerificateurCanalPartners,api,throttle",
+    "POST /api/internal/partners/v1/reseau-apporteur-dementi | App\\Http\\Middleware\\VerificateurCanalPartners,api,throttle",
     "POST /api/internal/partners/v1/reseau-apporteur-indicateurs | App\\Http\\Middleware\\VerificateurCanalPartners,api,throttle",
     "POST /api/internal/scraper-result | api",
     "POST /api/internal/site-sync | api,delai-sql,throttle",

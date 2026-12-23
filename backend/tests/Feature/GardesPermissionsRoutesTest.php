@@ -46,6 +46,7 @@ const V110_PUBLIQUES = [
     'POST api/internal/partners/v1/reseau-apporteur-synchro' => 'Canal partenaires : VerificateurCanalPartners (HMAC, anti-rejeu), drapeau fermé par défaut (503).',
     'POST api/internal/partners/v1/reseau-complement-entreprise' => 'Canal partenaires (V3-08a) : VerificateurCanalPartners (HMAC, anti-rejeu), drapeau fermé par défaut = 503.',
     'POST api/internal/partners/v1/reseau-enrichissement-contact' => 'Canal partenaires (MC-03) : VerificateurCanalPartners, drapeau fermé = 503.',
+    'POST api/internal/partners/v1/reseau-apporteur-dementi' => 'Canal partenaires (V3-05) : VerificateurCanalPartners, drapeau fermé = 503.',
     'POST api/internal/partners/v1/reseau-apporteur-declaration' => 'Canal partenaires (V3-06) : VerificateurCanalPartners, drapeau fermé = 503.',
     'POST api/internal/espace-apporteur/v1/ping' => 'Canal espace apporteur (V4-02) : VerificateurCanalEspace, HMAC + nonce, éteint par défaut (404).',
     'POST api/internal/espace-apporteur/v1/entreprises/recherche' => 'Même canal (V4-03) : lecture de l annuaire, aucune donnée de personne.',

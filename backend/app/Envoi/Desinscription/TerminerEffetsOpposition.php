@@ -45,6 +45,7 @@ final class TerminerEffetsOpposition
                     }
                     $empreinte = (string) $o->empreinte_adresse;
                     $portee = (string) DB::table('envoi_liens_desinscription')->where('workspace_id', $workspaceId)->where('id', $o->lien_id)->value('portee');
+                    $portee = InscriptionsEnvoi::porteeReelle($workspaceId, $empreinte, $portee);
                     ($this->emettreEvenementSortant)($workspaceId, (string) $o->empreinte_adresse, $portee, (string) $o->canal);
                     event(new OppositionEnregistree($workspaceId, (string) $o->empreinte_adresse, $portee, (string) $o->canal));
                     DB::table('envoi_oppositions')->where('id', $o->id)->update(['effets_termines_le' => now()]);

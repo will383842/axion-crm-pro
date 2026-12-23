@@ -334,8 +334,13 @@ test('B15-002 — l’inventaire des points de lecture est BALAYE, jamais recopi
     // (`business`, `lettre`, `reseau`) et `email_suppressions` (`business`) par la seule empreinte d'une adresse, pour écarter de
     // l'annuaire une fiche reliée à une personne opposée. L'effacement pose `business`, donc y est vu. Lecture seule : il n'écrit,
     // n'efface ni ne modifie rien dans ces tables, et ne lit pas le vivier.
+    // Filet modifié : pourquoi — V2-26 (#1073, 2026-12-23) : +1. `crm:outbound-rattraper` LIT `opt_out` en portées `business`, `vivier` et
+    // `reseau`, par empreinte, pour retrouver les oppositions générales d'un apporteur restées sans ligne `reseau`. L'effacement pose
+    // `business` et `vivier`, donc y est vu. La commande n'écrit pas elle-même : `Outbound\OppositionSortante`, déjà inscrit, AJOUTE
+    // désormais la ligne `reseau` d'une opposition générale (jamais de modification ni de suppression).
     expect($fichiers)->toBe([
         'app/Console/Commands/CrmEmailsVerifier.php',
+        'app/Console/Commands/CrmOutboundRattraper.php',
         'app/Console/Commands/CrmPersonnesRattacherDepuisDossiers.php',
         // Filet modifié : pourquoi. Nouveau point de lecture (rebonds observés), portée « business » seule, déjà couverte par
         // l'effacement. La lecture n'écrit rien ; seul « --appliquer » ajoute des rebonds durs, par ListeSuppression. Rien n'est effacé.

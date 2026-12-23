@@ -297,6 +297,7 @@ final class RegistreCollectes
         'retention:prune-scraper-runs' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
         'retention:purge' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
         'rgpd:anonymize-ips' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
+        'rgpd:empreintes-ip-connexions' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
         'rgpd:purge-business-prospects' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
         'rgpd:purge-personnes' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
         'rgpd:purge-vivier' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',

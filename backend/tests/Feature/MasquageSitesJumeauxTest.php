@@ -607,6 +607,8 @@ test('BALAYAGE : aucune route GET de l API ne sert une coordonnee en clair a un 
         'prospect' => $this->prospectId,
         // Lot 3 F4 : texte lu depuis la fiche (appel ou note). Identifiant 1 inconnu : refus ou 404, route jouée ; le plafond des routes non visitées reste à 10.
         'genre' => 'note',
+        // L8-07 : l'historique des connexions d'un compte de l'espace.
+        'user' => (string) $this->owner->id,
     ];
 
     $cibles = [];

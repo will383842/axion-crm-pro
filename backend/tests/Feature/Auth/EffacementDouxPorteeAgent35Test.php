@@ -455,7 +455,9 @@ test('B10-016-PORTEE PLAFOND — les lectures DB::table aveugles a deleted_at n 
         // 18 -> 20 : V3-08a, APRES examen : le contrôleur du complément résout l'espace du réseau et l'espace cible par
         // leur slug ; ce sont des espaces techniques fixes, leur éventuelle corbeille n'y change rien (même patron V3-06).
         // 20 -> 21 : L8-11, APRÈS examen : le verrou anti-production et la reprise doivent voir la corbeille.
-        'workspaces' => 21,
+        // 21 -> 22 : L8-07, APRÈS examen : `rgpd:empreintes-ip-connexions` parcourt tous les espaces et DOIT voir ceux
+        // à la corbeille : sinon leurs empreintes d'IP ne seraient jamais effacées au bout de 12 mois.
+        'workspaces' => 22,
     ];
 
     $tables = b10pTablesAEffacementDoux();
@@ -499,7 +501,8 @@ test('B10-016-PORTEE PLAFOND — les lectures DB::table aveugles a deleted_at n 
     // 110 -> 115 : V3-06, les deux lectures `companies` et les trois lectures `contacts` ci-dessus.
     // 115 -> 118 : V3-08a (plafonds `companies` +1 et `workspaces` +2 ci-dessus).
     // 118 -> 120 : L8-11 (plafonds `contacts` +1 et `workspaces` +1 ci-dessus).
-    expect(count($aveugles))->toBeLessThanOrEqual(120);
+    // 120 -> 121 : L8-07 (plafond `workspaces` +1 ci-dessus).
+    expect(count($aveugles))->toBeLessThanOrEqual(121);
 });
 
 /**

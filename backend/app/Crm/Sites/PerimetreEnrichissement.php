@@ -53,7 +53,7 @@ final class PerimetreEnrichissement
     /**
      * Les fiches du lot `$lot`, dans l'ordre de traitement.
      *
-     * @param  list<int>|null  $seulement  se limiter à ces fiches
+     * @param  list<int>|null  $seulement  se limiter à ces fiches, dans l'ordre donné
      * @return array{0: string, 1: list<mixed>}
      */
     public static function selectionSql(string $workspaceId, int $lot, int $limite, ?array $seulement = null): array
@@ -62,9 +62,9 @@ final class PerimetreEnrichissement
             'SELECT c.id, c.siren, c.denomination, c.enseigne, c.effectif_range, c.region_code
                FROM companies c
               WHERE ' . self::conditionSql($lot) . ($seulement === null ? '' : ' AND c.id = ANY(?::bigint[])') . '
-              ORDER BY ' . self::ordreSql() . '
+              ORDER BY ' . ($seulement === null ? '' : 'array_position(?::bigint[], c.id), ') . self::ordreSql() . '
               LIMIT ?',
-            [$workspaceId, ...($seulement === null ? [] : [self::liste($seulement)]), $limite],
+            [$workspaceId, ...($seulement === null ? [] : [self::liste($seulement), self::liste($seulement)]), $limite],
         ];
     }
 
@@ -72,15 +72,21 @@ final class PerimetreEnrichissement
      * V3-18 : le prochain paquet de l'étape gratuite, sans les fiches `$vues` ni celles qu'elle ne pourrait pas finir (sans SIREN, ou
      * site vidé à la main) : elles resteraient en tête du lot.
      *
+     * Deux temps, `$dejaEnPanne` faux puis vrai : les fiches déjà en panne passent après toutes les autres, hors repos (`EssaisFiche`).
+     * Un tri sur le nombre d'essais ferait relire tout le lot à chaque paquet, au lieu de suivre l'index du lot.
+     *
      * @param  list<int>  $vues
      * @return array{0: string, 1: list<mixed>}
      */
-    public static function selectionAFaireSql(string $workspaceId, int $lot, int $limite, array $vues): array
+    public static function selectionAFaireSql(string $workspaceId, int $lot, int $limite, array $vues, bool $dejaEnPanne = false): array
     {
+        $essais = EssaisFiche::nombreSql(EssaisFiche::POSTE_GRATUIT);
+
         return [
             'SELECT c.id FROM companies c WHERE ' . self::conditionSql($lot) . " AND regexp_replace(c.siren, '\\D', '', 'g') ~ '^[0-9]{9}$'
                 AND COALESCE(c.field_origins ->> 'website', '') NOT IN ('declared', 'manual')
-                AND c.id <> ALL(?::bigint[]) ORDER BY " . self::ordreSql() . ' LIMIT ?',
+                AND " . ($dejaEnPanne ? "{$essais} > 0 AND " . EssaisFiche::permisSql(EssaisFiche::POSTE_GRATUIT) : "{$essais} = 0")
+                . ' AND c.id <> ALL(?::bigint[]) ORDER BY ' . ($dejaEnPanne ? "{$essais}, " : '') . self::ordreSql() . ' LIMIT ?',
             [$workspaceId, self::liste($vues), $limite],
         ];
     }
@@ -108,8 +114,9 @@ final class PerimetreEnrichissement
      * V3-17 : les fiches du lot que l'étape gratuite a cherchées SANS résultat
      * (`etape` = `candidats`, `resultat` = `aucun`), même ordre. Écartées dès
      * ici : personne physique ou forme inconnue, site vidé à la main, et fiche
-     * au repos (`EssaisFiche`). D'abord celles dont la réponse est déjà payée
-     * (rien à redépenser), puis les moins essayées.
+     * au repos (`EssaisFiche`). D'abord les moins essayées : des sites en panne,
+     * même payés, ne tiennent pas la tête. À égalité, celles dont la réponse est
+     * déjà payée (rien à redépenser ; reprise après un arrêt brutal).
      *
      * @param  list<int>  $vues  à ne pas rendre
      * @return array{0: string, 1: list<mixed>}
@@ -118,7 +125,7 @@ final class PerimetreEnrichissement
     {
         return [
             'SELECT c.id FROM companies c WHERE ' . self::conditionSql($lot, self::sansResultatSql()) . ' AND c.id <> ALL(?::bigint[])
-              ORDER BY (c.metadata -> \'' . RechercheSiteClaude::PAYEE . '\') IS NULL, ' . EssaisFiche::nombreSql(BudgetClaude::POSTE_RECHERCHE_WEB) . ', ' . self::ordreSql() . ' LIMIT ?',
+              ORDER BY ' . EssaisFiche::nombreSql(BudgetClaude::POSTE_RECHERCHE_WEB) . ', (c.metadata -> \'' . RechercheSiteClaude::PAYEE . '\') IS NULL, ' . self::ordreSql() . ' LIMIT ?',
             [$workspaceId, self::liste($vues), $limite],
         ];
     }

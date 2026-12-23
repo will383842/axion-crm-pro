@@ -28,7 +28,8 @@ use stdClass;
  *      (`ReleveCible`).
  *
  * Chaque fiche n'est lue qu'UNE fois par exécution : une fiche en panne est
- * sautée, pas relue. Le lot est fini quand il ne reste plus de fiche nouvelle.
+ * sautée, pas relue ; au lancement suivant, elle passe après les autres
+ * (`EssaisFiche`). Le lot est fini quand il ne reste plus de fiche nouvelle.
  * L'heure d'arrêt est transmise aux étapes gratuites.
  *
  * Le lot courant est le premier où il reste du travail ; il passe au suivant
@@ -166,8 +167,13 @@ class CrmEnrichissementAvancer extends Command
      */
     private function etapeGratuite(int $lot, int $combien, array &$vues): array
     {
-        [$sql, $liaisons] = PerimetreEnrichissement::selectionAFaireSql($this->workspaceId, $lot, $combien, $vues);
-        $ids = array_map(static fn (stdClass $f): int => (int) $f->id, DB::select($sql, $liaisons));
+        $ids = [];
+        foreach ([false, true] as $dejaEnPanne) {
+            if (count($ids) < $combien) {
+                [$sql, $liaisons] = PerimetreEnrichissement::selectionAFaireSql($this->workspaceId, $lot, $combien - count($ids), $vues, $dejaEnPanne);
+                array_push($ids, ...array_map(static fn (stdClass $f): int => (int) $f->id, DB::select($sql, $liaisons)));
+            }
+        }
         if ($ids === []) {
             return [0, 0, 0, []];
         }

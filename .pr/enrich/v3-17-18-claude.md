@@ -17,4 +17,10 @@ Codes de sortie : 0 fini, 1 refus ou erreur, 3 budget, 4 disque, 5 erreur API, 6
 - **Extraction C.** Seules partent les lignes portant une adresse générique ou un numéro. Le contexte est réduit à une liste fermée de mots : ni nom, ni coordonnée opposée (`ExtraitCoordonnees`).
 - **`avancer`.** Chaque fiche est lue une seule fois par exécution ; le lot est fini quand il n'y a plus de fiche nouvelle.
 
+## Corrigé après la deuxième relecture
+
+- **Tête de file.** En A, les fiches les moins essayées d'abord, puis les réponses déjà payées : des sites en panne ne tiennent plus la tête. Une fiche déjà connue en panne ne compte plus dans la série de dix qui arrête l'étape.
+- **Étape gratuite.** Elle avait le même blocage. Elle compte ses pannes (`metadata.essais_claude_gratuite`, une par jour) ; `avancer` fait passer ces fiches après les autres, puis les laisse au repos comme en A.
+- **Extraction C.** Une ligne de plus de 2 000 caractères est tronquée entre deux valeurs, au lieu de vider l'extrait.
+
 Le tableau étape × événement est joué par `EnrichissementClaudeTableauTest`.

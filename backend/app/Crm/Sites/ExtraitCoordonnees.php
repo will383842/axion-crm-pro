@@ -64,36 +64,57 @@ final class ExtraitCoordonnees
         $precedente = '';
         foreach (explode("\n", $texte) as $ligne) {
             $morceaux = (array) preg_split('/(' . self::EMAIL . '|' . self::NUMERO . ')/', $ligne, -1, PREG_SPLIT_DELIM_CAPTURE);
-            $gardees = 0;
-            $sortie = '';
+            $gardees = $sorties = [];
             // Morceaux impairs : les valeurs ; pairs : le texte autour.
             foreach ($morceaux as $i => $morceau) {
                 $morceau = (string) $morceau;
                 if ($i % 2 === 0) {
-                    $sortie .= self::contexte($morceau, $i > 0, $i < count($morceaux) - 1);
+                    $sorties[$i] = self::contexte($morceau, $i > 0, $i < count($morceaux) - 1);
 
                     continue;
                 }
                 $estAdresse = str_contains($morceau, '@');
                 $retiree = in_array($morceau, $retirees, true)
                     || ($estAdresse ? EmailSiteVerifie::type($morceau) !== EmailSiteVerifie::GENERIQUE : preg_match(self::PERSONNE, Str::ascii(mb_substr((string) $morceaux[$i - 1], -self::CONTEXTE))) === 1);
-                $sortie .= $retiree ? '[retiré]' : $morceau;
-                $gardees += (int) ! $retiree;
+                $sorties[$i] = $retiree ? '[retiré]' : $morceau;
+                if (! $retiree) {
+                    $gardees[] = $i;
+                }
             }
-            if ($gardees > 0) {
+            if ($gardees !== []) {
                 // L'étiquette est souvent seule sur la ligne d'avant (« Téléphone », puis le numéro).
                 $avant = trim($precedente) === '' || trim((string) $morceaux[0]) !== '' ? '' : self::contexte($precedente, false, true) . ' / ';
-                $sortie = trim($avant . $sortie);
-                $longueur += mb_strlen($sortie) + 1;
-                if ($longueur > self::MAX) {
-                    break;
+                $sorties[0] = $avant . $sorties[0];
+                $sortie = self::tronquer($sorties, $gardees[0], self::MAX - $longueur);
+                if ($sortie !== '') {
+                    $longueur += mb_strlen($sortie) + 1;
+                    $lignes[] = $sortie;
                 }
-                $lignes[] = $sortie;
             }
             $precedente = count($morceaux) === 1 ? $ligne : '';
         }
 
         return implode("\n", $lignes);
+    }
+
+    /**
+     * La ligne, dans la limite de `$place` caractères. Trop longue, elle commence au contexte de sa première valeur gardée et s'arrête
+     * entre deux morceaux : jamais au milieu d'un numéro ni d'une adresse. Vide si cette valeur ne tient pas.
+     *
+     * @param  array<int, string>  $sorties  morceaux impairs : les valeurs
+     */
+    private static function tronquer(array $sorties, int $premiere, int $place): string
+    {
+        $entiere = trim(implode('', $sorties));
+        if (mb_strlen($entiere) <= $place) {
+            return $entiere;
+        }
+        $texte = '';
+        for ($i = $premiere - 1; isset($sorties[$i]) && mb_strlen($texte . $sorties[$i]) <= $place; $i++) {
+            $texte .= $sorties[$i];
+        }
+
+        return $i > $premiere ? trim($texte) : '';
     }
 
     /** Le texte autour d'une valeur, réduit aux mots de la liste fermée. */

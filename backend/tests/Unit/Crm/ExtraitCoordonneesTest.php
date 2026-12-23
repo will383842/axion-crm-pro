@@ -29,3 +29,23 @@ it('contexte court et longueur bornée', function () {
     expect(E::rediger(str_repeat('mot ', 500) . 'Tél. 01 99 00 00 21 ' . str_repeat('mot ', 500)))->toBe('… […] Tél. 01 99 00 00 21 […] …')
         ->and(mb_strlen(E::rediger(str_repeat("Tél. 01 99 00 00 21\n", 400))))->toBeLessThanOrEqual(E::MAX);
 });
+
+it('une ligne trop longue est tronquée, jamais vidée, sans couper un numéro ni une adresse', function (string $ligne, string $premiere) {
+    $extrait = E::rediger($ligne);
+    $envoyees = E::valeurs($extrait);
+
+    expect($extrait)->toContain($premiere)->and(mb_strlen($extrait))->toBeLessThanOrEqual(E::MAX)
+        ->and(array_diff([...$envoyees['adresses'], ...$envoyees['numeros']], [...E::valeurs($ligne)['adresses'], ...E::valeurs($ligne)['numeros']]))->toBe([])
+        ->and(preg_match('/\d{2}(?: \d{2}){0,3}$/', $extrait) === 1 && preg_match('/0\d(?: \d{2}){4}$/', $extrait) !== 1)->toBeFalse();
+})->with([
+    'numéros' => [implode(' ', array_map(static fn (int $n): string => sprintf('Tél. 01 99 00 01 %02d', $n), range(10, 99))) . str_repeat(' Tél. 01 99 00 02 10', 60), 'Tél. 01 99 00 01 10'],
+    'numéros, décalés' => [str_repeat('Standard : 01 99 00 00 21 ', 200), 'Standard : 01 99 00 00 21'],
+    'adresses' => [str_repeat('Accueil contact@zz-extrait.test ; ', 200), 'contact@zz-extrait.test'],
+    'une seule bonne, après beaucoup de nominatives' => [str_repeat('zzprenom.zznom@zz.test ', 400) . 'Accueil contact@zz.test', 'contact@zz.test'],
+]);
+
+it('une ligne trop longue, puis une courte : le début de la longue part, dans la limite', function () {
+    $extrait = E::rediger("Accueil contact@zz.test\n" . str_repeat('Tél. 01 99 00 00 21 ', 200));
+
+    expect($extrait)->toStartWith("Accueil contact@zz.test\nTél. 01 99 00 00 21")->and(mb_strlen($extrait))->toBeLessThanOrEqual(E::MAX);
+});

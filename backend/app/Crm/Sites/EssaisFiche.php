@@ -21,7 +21,9 @@ use stdClass;
  *  - une panne de site compte une fois par jour : une coupure de réseau d'une
  *    journée ne met personne au repos ;
  *  - `PANNES_MAX` fiches de suite sans une seule page lue : le réseau est en
- *    cause, l'étape s'arrête.
+ *    cause, l'étape s'arrête. Une fiche DÉJÀ connue en panne n'est pas comptée
+ *    dans la série : elle n'apprend rien sur le réseau, et dix sites morts
+ *    arrêteraient sinon chaque lancement au même endroit.
  *
  * Compteur dans `metadata.essais_claude_<poste>` {n, le}, retiré quand la fiche
  * est finie. Une instance par exécution.
@@ -33,6 +35,9 @@ final class EssaisFiche
     public const REPOS_JOURS = 30;
 
     public const PANNES_MAX = 10;
+
+    /** L'étape gratuite (`crm:entreprises:chercher-site-sans-site`) : elle ne compte que ses pannes. */
+    public const POSTE_GRATUIT = 'gratuite';
 
     private int $pannesDeSuite = 0;
 
@@ -106,10 +111,26 @@ final class EssaisFiche
         if ($le !== self::aujourdhui()) {
             $this->ecrire((int) $f->id, ['n' => $n + 1, 'le' => self::aujourdhui()]);
         }
-        $this->pannesDeSuite = $rienLu ? $this->pannesDeSuite + 1 : 0;
+        $this->pannesDeSuite = $rienLu ? $this->pannesDeSuite + (int) ($n === 0) : 0;
         if ($this->pannesDeSuite >= self::PANNES_MAX) {
             throw new ArretClaude(self::PANNES_MAX . ' sites de suite en panne, le réseau est en cause. Aucune de ces fiches n\'est marquée : relancer plus tard.', ArretClaude::PANNES);
         }
+    }
+
+    /**
+     * Les pannes de l'étape gratuite, une fois par jour et par fiche. À jouer dans la transaction du paquet, oppositions relues.
+     *
+     * @param  list<int>  $ids
+     */
+    public static function compterPannesGratuites(string $workspaceId, array $ids): void
+    {
+        $cle = self::cle(self::POSTE_GRATUIT);
+        $ids === [] || DB::update(
+            "UPDATE companies AS c SET metadata = (CASE WHEN jsonb_typeof(c.metadata) = 'object' THEN c.metadata ELSE '{}'::jsonb END)
+                    || jsonb_build_object('{$cle}', jsonb_build_object('n', " . self::nombreSql(self::POSTE_GRATUIT) . " + 1, 'le', ?::text))
+              WHERE c.workspace_id = ? AND c.deleted_at IS NULL AND c.id = ANY(?::bigint[]) AND COALESCE(c.metadata -> '{$cle}' ->> 'le', '') <> ?",
+            [self::aujourdhui(), $workspaceId, PerimetreEnrichissement::liste($ids), self::aujourdhui()],
+        );
     }
 
     /** Une page a répondu : le réseau va bien. */

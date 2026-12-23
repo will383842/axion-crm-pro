@@ -495,6 +495,143 @@ test('--limite : les fiches jamais envoyées ne la consomment pas', function (st
     expect(tabLancer($etape, ['--limite' => '1'])['code'])->toBe(0)->and(tabFinie($etape, $id))->toBeTrue();
 })->with('etapes');
 
+/**
+ * Une fiche dont le site est en panne, en tête de file.
+ *
+ * @param  string  $etat  « neuve » : jamais essayée ; « payée » : essayée hier, réponse payée gardée (A, B), sinon essai compté ;
+ *                        « repos fini » : trois essais, le dernier il y a quarante jours, réponse payée gardée
+ */
+function tabEnPanne(string $etape, string $espace, int $n, string $etat, array $attrs = []): int
+{
+    $poste = ['A' => 'recherche-web', 'avancer' => 'recherche-web', 'B' => 'arbitrage', 'C' => 'extraction', 'gratuite' => 'gratuite'][$etape];
+    // En « avancer », une réponse payée suppose l'étape gratuite déjà passée.
+    $id = tabFiche(['gratuite' => 'avancer', 'avancer' => $etat === 'neuve' ? 'avancer' : 'A'][$etape] ?? $etape, $espace, $n, $attrs);
+    if ($etat === 'neuve') {
+        return $id;
+    }
+    $metadata = json_decode((string) C::ligne($id)->metadata, true);
+    $metadata[EssaisFiche::cle($poste)] = $etat === 'payée' ? ['n' => 1, 'le' => '2026-10-05'] : ['n' => 3, 'le' => '2026-08-27'];
+    if (in_array($etape, ['A', 'avancer'], true)) {
+        $metadata[RechercheSiteClaude::PAYEE] = ['adresses' => [tabSite($n)], 'le' => '2026-08-27'];
+    } elseif ($etape === 'B') {
+        $metadata[PerimetreEnrichissement::MARQUEUR] = ['candidats' => ["https://zz-lu{$n}.test/", tabSite($n)], 'avis' => ["https://zz-lu{$n}.test/" => 'non']] + $metadata[PerimetreEnrichissement::MARQUEUR];
+    }
+    DB::table('companies')->where('id', $id)->update(['metadata' => json_encode($metadata)]);
+
+    return $id;
+}
+
+/** @return list<string> les adresses que l'étape gratuite essaie */
+function tabGratuites(int $n): array
+{
+    return array_map(static fn (string $h): string => "https://{$h}/", CandidatsSite::domaines("ZZ TAB{$n} FICTIVE", null, null, null));
+}
+
+/** Les pages : fiches `$enPanne` en 503, la fiche `$n` saine. */
+function tabPages(string $etape, array $enPanne, int $id, int $n): array
+{
+    $pages = [];
+    foreach ($enPanne as $k) {
+        $pages += array_fill_keys($etape === 'gratuite' ? tabGratuites($k) : [tabSite($k)], [503, '']);
+    }
+
+    return $pages + [($etape === 'gratuite' ? tabGratuites($n)[0] : tabSite($n)) => tabPage($id, $n)];
+}
+
+test('sites en panne en tête : les fiches neuves saines, avant et après, sont finies au plus tard au deuxième lancement, rien n est payé deux fois', function (string $etape, int $combien, string $etat) {
+    $commande = $etape === 'gratuite' ? 'avancer' : $etape;
+    $avant = tabFiche($commande, $this->espace, 50);
+    foreach (range(1, $combien) as $n) {
+        $ids[$n] = tabEnPanne($etape, $this->espace, $n, $etat);
+    }
+    $apres = tabFiche($commande, $this->espace, 51);
+    tabReseau([tabReponse($commande)], tabPages($etape, array_keys($ids), $avant, 50) + tabPages($etape, [], $apres, 51));
+
+    tabLancer($commande);
+
+    // Le deuxième lancement, rejoué depuis le même point pour chaque délai.
+    $depart = Carbon::now();
+    $envois = C::$envois;
+    foreach (['le même jour' => $depart->copy()->addHour(), 'le lendemain' => $depart->copy()->addDay(), 'après le repos' => $depart->copy()->addDays(31)] as $relance => $quand) {
+        DB::beginTransaction();
+        C::$envois = $envois;
+        Carbon::setTestNow($quand);
+        tabLancer($commande, ['--forcer' => true]);
+
+        foreach ([50 => $avant, 51 => $apres] as $n => $id) {
+            expect(tabEcrit($commande, $id))->toBeTrue($relance)->and($etape === 'gratuite' || tabFinie($commande, $id))->toBeTrue($relance)
+                ->and(tabEnvoisPour($n))->toBe($etape === 'gratuite' ? 0 : 1, $relance);
+        }
+        // Une fiche en panne : payée une fois en A si elle ne l'était pas, jamais en B, en C ni à l'étape gratuite ; jamais jugée.
+        expect(max(array_map(tabEnvoisPour(...), array_keys($ids))))->toBeLessThanOrEqual((int) (in_array($etape, ['A', 'avancer'], true) && $etat === 'neuve'), $relance)
+            ->and(array_filter($ids, fn (int $id): bool => tabFinie($commande, $id) || tabEcrit($commande, $id)))->toBe([], $relance);
+        DB::rollBack();
+    }
+})->with(['A', 'B', 'C', 'avancer', 'gratuite'])->with([9, 10, 11])->with(['neuve', 'payée', 'repos fini']);
+
+test('dix sites en panne dans le lot 1 : la fiche saine du lot 2 est finie au deuxième lancement', function (string $etape) {
+    foreach (range(1, 10) as $n) {
+        tabEnPanne($etape, $this->espace, $n, 'neuve');
+    }
+    $commande = $etape === 'gratuite' ? 'avancer' : $etape;
+    $neuve = tabFiche($commande, $this->espace, 50, ['effectif_range' => '03']);
+    tabReseau([tabReponse($commande)], tabPages($etape, range(1, 10), $neuve, 50));
+
+    expect(tabLancer($commande)['code'])->toBe(1)->and(tabLancer($commande)['code'])->toBe(0)->and(tabEcrit($commande, $neuve))->toBeTrue();
+})->with(['A', 'avancer', 'gratuite']);
+
+test('dix sites en panne à l arbitrage : l extraction de la fiche saine est faite au deuxième lancement', function () {
+    foreach (range(1, 10) as $n) {
+        tabFiche('B', $this->espace, $n);
+    }
+    $neuve = tabFiche('C', $this->espace, 50);
+    tabReseau([tabReponse('C')], tabPages('B', range(1, 10), $neuve, 50));
+    $commande = TAB_COMMANDES['B'][0];
+
+    expect(C::lancer($commande)['code'])->toBe(1)->and(C::lancer($commande)['code'])->toBe(0)->and(tabFinie('C', $neuve))->toBeTrue();
+});
+
+test('étape gratuite : la panne est comptée une fois par jour, au repos après trois jours, compteur retiré à la fin ; personne physique comprise', function () {
+    $id = tabFiche('avancer', $this->espace, 1, ['legal_form' => '1000']);
+    $essais = fn (): array => json_decode((string) C::ligne($id)->metadata, true)[EssaisFiche::cle('gratuite')] ?? [];
+    tabReseau([], tabPages('gratuite', [1], $id, 50));
+    foreach (range(1, 3) as $jour) {
+        tabLancer('avancer');
+        tabLancer('avancer');
+        expect($essais()['n'])->toBe($jour);
+        Carbon::setTestNow(Carbon::now()->addDay());
+    }
+    $lues = count(C::$pages);
+    tabLancer('avancer', ['--forcer' => true]);
+    expect(count(C::$pages))->toBe($lues)->and(C::marqueur($id))->toBe([])->and((string) C::ligne($id)->updated_at)->toStartWith('2026-01-01');
+
+    Carbon::setTestNow(Carbon::now()->addDays(31));
+    tabReseau([]);
+    tabLancer('avancer', ['--forcer' => true]);
+    expect(C::marqueur($id)['resultat'])->toBe('aucun')->and($essais())->toBe([]);
+});
+
+test('A : une réponse payée puis coupée par un arrêt brutal passe avant les fiches jamais essayées', function () {
+    $neuve = tabFiche('A', $this->espace, 1);
+    $payee = tabEnPanne('A', $this->espace, 2, 'payée');
+    DB::table('companies')->where('id', $payee)->update(['metadata' => DB::raw("metadata - '" . EssaisFiche::cle('recherche-web') . "'")]);
+    tabReseau([tabReponse('A')], [tabSite(1) => tabPage($neuve, 1), tabSite(2) => tabPage($payee, 2)]);
+
+    tabLancer('A', ['--limite' => '1']);
+
+    expect(tabFinie('A', $payee))->toBeTrue()->and(tabFinie('A', $neuve))->toBeFalse()->and(C::$envois)->toBe([]);
+});
+
+test('A : une réponse payée dont le site était en panne passe après une fiche jamais essayée', function () {
+    $payee = tabEnPanne('A', $this->espace, 1, 'payée');
+    $neuve = tabFiche('A', $this->espace, 2);
+    tabReseau([tabReponse('A')], [tabSite(1) => tabPage($payee, 1), tabSite(2) => tabPage($neuve, 2)]);
+
+    tabLancer('A', ['--limite' => '1']);
+
+    expect(tabFinie('A', $neuve))->toBeTrue()->and(tabFinie('A', $payee))->toBeFalse()->and(C::$envois)->toHaveCount(1);
+});
+
 test('avancer : plus de 40 fiches en 503 puis une bonne : chacune lue une seule fois, la bonne est trouvée', function () {
     $pages = [];
     foreach (range(1, 45) as $n) {

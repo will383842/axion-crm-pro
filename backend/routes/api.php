@@ -62,6 +62,7 @@ use App\Http\Controllers\Api\Phase2\ColdEmailController;
 use App\Http\Controllers\Api\Phase2\LinkedInController;
 use App\Http\Controllers\Api\PresseEnvoisController;
 use App\Http\Controllers\Api\ProspectsApporteursController;
+use App\Http\Controllers\Api\ProspectsPropositionsController;
 use App\Http\Controllers\Api\ProspectsSegmentsController;
 use App\Http\Controllers\Api\ProxyProvidersController;
 use App\Http\Controllers\Api\ReferentielsGeoController;
@@ -366,6 +367,9 @@ Route::prefix('v1')->group(function () {
         Route::get('/prospects-apporteurs', [ProspectsApporteursController::class, 'index'])->middleware('permission:companies.view');
         Route::get('/prospects-apporteurs/export', [ProspectsApporteursController::class, 'export'])
             ->middleware(['throttle:scraper-list', 'permission:data.export', 'delai-sql:300']);
+        // V2-04 — désaccords et doublons à décider : lire = companies.view, décider = companies.update (comme corriger et rattacher).
+        Route::get('/prospects-apporteurs/propositions', [ProspectsPropositionsController::class, 'index'])->middleware('permission:companies.view');
+        Route::post('/prospects-apporteurs/propositions/{proposition}/decision', [ProspectsPropositionsController::class, 'decider'])->whereNumber('proposition')->middleware('permission:companies.update');
         Route::get('/prospects-apporteurs/{prospect}', [ProspectsApporteursController::class, 'show'])->whereUuid('prospect')->middleware('permission:companies.view');
         Route::put('/prospects-apporteurs/{prospect}', [ProspectsApporteursController::class, 'update'])->whereUuid('prospect')->middleware('permission:companies.update');
         Route::post('/prospects-apporteurs/{prospect}/opposition', [ProspectsApporteursController::class, 'opposer'])->whereUuid('prospect')->middleware('permission:companies.update');

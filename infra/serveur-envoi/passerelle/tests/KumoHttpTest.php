@@ -97,10 +97,21 @@ final class KumoHttpTest extends TestCase
         $this->assertCount(1, $r);
         $this->assertSame('/api/inject/v1', $r[0]['chemin']);
         $this->assertSame('a@example.test', $r[0]['corps']['envelope_sender']);
-        $this->assertSame(['b@example.test'], $r[0]['corps']['recipients'] ?? array_column($r[0]['corps']['recipients'], 'email'));
+        $this->assertSame([['email' => 'b@example.test']], $r[0]['corps']['recipients']); // le moteur refuse une chaîne (422)
+        $this->assertSame('Static', $r[0]['corps']['template_dialect']); // jamais un gabarit : « {{ x }} » part tel quel
+        $this->assertFalse($r[0]['corps']['trace_headers']['supplemental_header']); // pas de X-KumoRef
         $this->assertStringContainsString('X-Campaign: '.self::INJ, json_encode($r[0]['corps']));
         // En-têtes ajoutés EN TÊTE du bloc d'en-têtes : aucune ligne vide avant ceux du message.
         $this->assertSame('X-Tenant: '.self::WS_A.".ip-1\r\nX-Campaign: ".self::INJ."\r\nSubject: x\r\n\r\nhi", $r[0]['corps']['content']);
+    }
+
+    public function test_faux_moteur_refuse_un_destinataire_en_chaine_comme_le_vrai(): void
+    {
+        $this->demarrer();
+        $ctx = stream_context_create(['http' => ['method' => 'POST', 'header' => 'Content-Type: application/json',
+            'content' => '{"envelope_sender":"a@example.test","recipients":["b@example.test"],"content":"x"}', 'ignore_errors' => true]]);
+        file_get_contents($this->base.'/api/inject/v1', false, $ctx);
+        $this->assertStringContainsString(' 422', $http_response_header[0]);
     }
 
     public function test_injection_5xx_est_une_exception_jamais_acceptee(): void
@@ -255,6 +266,56 @@ final class KumoHttpTest extends TestCase
         file_put_contents($this->db.'.sources', '{"ip-1":"192.0.2.1","ip-2":"192.0.2.2"}');
         $k->executer(self::WS_A, 'pause', []);
         $this->assertSame([self::WS_A.'.ip-1', self::WS_A.'.ip-2'], array_column(array_column($this->requetes(), 'corps'), 'tenant'));
+    }
+
+    /** @return array{0: list<string>, 1: ?string} tenants suspendus, message de l'erreur signalée */
+    private function pauser(KumoHttp $k): array
+    {
+        $avant = count($this->requetes());
+        $erreur = null;
+        try {
+            $k->executer(self::WS_A, 'pause', []);
+        } catch (\RuntimeException $e) {
+            $erreur = $e->getMessage();
+        }
+
+        return [array_map(static fn (array $r): string => substr($r['corps']['tenant'], 37), array_slice($this->requetes(), $avant)), $erreur];
+    }
+
+    public function test_pause_avec_une_ip_fausse_suspend_chaque_source_puis_signale(): void
+    {
+        $k = $this->demarrer();
+        file_put_contents($this->db.'.sources', '{"ip-1":"192.0.2.1","ip-2":"192.0.2.300","A.b":"192.0.2.3"}');
+        $this->assertSame([['ip-1', 'ip-2'], 'sources_invalides'], $this->pauser($k));
+        $this->assertCount(2, $this->stockage->suspensionsActives(self::WS_A)); // l'espace reste fermé
+    }
+
+    public function test_pause_fichier_illisible_suspend_les_derniers_noms_valides_puis_signale(): void
+    {
+        $k = $this->demarrer();
+        file_put_contents($this->db.'.sources', '{"ip-1":"192.0.2.1","ip-2":"192.0.2.2"}');
+        $this->assertSame([['ip-1', 'ip-2'], null], $this->pauser($k));
+        foreach (['{"ip-1":', '', '[]', '["192.0.2.1"]'] as $illisible) {
+            file_put_contents($this->db.'.sources', $illisible);
+            $this->assertSame([['ip-1', 'ip-2'], 'sources_invalides'], $this->pauser($k), $illisible);
+        }
+        unlink($this->db.'.sources');
+        $this->assertSame([['ip-1', 'ip-2'], 'sources_invalides'], $this->pauser(new KumoHttp($this->base, $this->stockage, new Sources($this->db.'.sources'))));
+    }
+
+    public function test_pause_suspend_aussi_une_source_renommee_qui_a_pu_servir(): void
+    {
+        $k = $this->demarrer();
+        $this->pauser($k);
+        file_put_contents($this->db.'.sources', '{"ip-11":"192.0.2.1"}'); // le moteur peut encore lire l'ancienne liste
+        $this->assertSame([['ip-11', 'ip-1'], null], $this->pauser($k));
+    }
+
+    public function test_pause_sans_aucun_nom_connu_est_un_echec_signale(): void
+    {
+        $k = $this->demarrer();
+        file_put_contents($this->db.'.sources', 'x');
+        $this->assertSame([[], 'sources_invalides'], $this->pauser($k));
     }
 
     public function test_injection_refusee_par_le_moteur_en_200_jamais_acceptee(): void

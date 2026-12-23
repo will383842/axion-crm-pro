@@ -10,8 +10,12 @@ if [ ! -s "$cles/banc.pem" ]; then
   chmod -R a+rX .dkim-banc
 fi
 BANC_CLE="$(openssl rand -hex 32)"; export BANC_CLE
+# Une commande par ligne : `set -e` ignore un échec au milieu d'une chaîne `&&`.
+./demarrer-banc.sh
+set -a
 # shellcheck disable=SC1091
-./demarrer-banc.sh && set -a && . ./.env.banc && set +a
+. ./.env.banc
+set +a
 dc() { docker compose -f docker-compose.yml -f docker-compose.moteur.yml "$@"; }
 dc up -d --force-recreate kumomta passerelle
 sleep 10

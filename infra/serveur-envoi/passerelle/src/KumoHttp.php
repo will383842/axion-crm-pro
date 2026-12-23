@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Passerelle;
 
+use Passerelle\Injection\IssueIncertaine;
 use Passerelle\Injection\RefusKumo;
 
 /**
@@ -55,8 +56,10 @@ final class KumoHttp implements Kumo
         $entetes = 'X-Tenant: '.$ws.'.'.$source."\r\nX-Campaign: ".$id."\r\n";
         $rep = $this->appeler('POST', '/api/inject/v1', [
             'envelope_sender' => (string) ($p['mail_from'] ?? ''),
-            'recipients' => [(string) ($p['rcpt_to'] ?? '')],
+            'recipients' => [['email' => (string) ($p['rcpt_to'] ?? '')]], // une chaîne nue = 422
             'content' => $entetes.(string) ($p['message'] ?? ''),
+            'template_dialect' => 'Static', // défaut Jinja : « {{ x }} » disparaîtrait, « {% » ferait un 422
+            'trace_headers' => ['supplemental_header' => false], // pas d'en-tête X-KumoRef (destinataire en base64)
         ], true);
         if (($rep['fail_count'] ?? 0) !== 0) {
             throw new \RuntimeException('kumo_refus_partiel'); // 200 avec refus (politique Lua) : jamais « accepté »
@@ -70,8 +73,11 @@ final class KumoHttp implements Kumo
     {
         // Toujours rappeler KumoMTA : le miroir local peut être périmé (suspension expirée à 30 j, redémarrage).
         // Une suspension par source (tenant = <espace>.<source>) ; chacune est notée dès qu'elle réussit.
-        $echec = null;
-        foreach ($this->sources->noms() as $source) {
+        // Liste fausse ou illisible : on suspend quand même tout nom lisible ET tout nom déjà vu (la file du moteur peut en
+        // contenir ; il peut aussi lire encore une ancienne liste), PUIS on signale l'erreur.
+        $etat = $this->sources->etat();
+        $echec = $etat['valide'] ? null : new \RuntimeException('sources_invalides');
+        foreach (array_unique([...$etat['noms'], ...$this->stockage->sourcesVues()]) as $source) {
             try {
                 $rep = $this->appeler('POST', '/api/admin/suspend/v1', ['tenant' => $ws.'.'.$source, 'reason' => 'tout-arreter', 'duration' => '30d']);
                 $id = $rep['id'] ?? null;
@@ -80,8 +86,11 @@ final class KumoHttp implements Kumo
                 }
                 $this->stockage->noterSuspension($ws, $id);
             } catch (\RuntimeException $e) {
-                $echec = $e; // les autres sources sont quand même suspendues
+                $echec ??= $e; // les autres sources sont quand même suspendues
             }
+        }
+        if ($etat['valide']) {
+            $this->stockage->noterSources($etat['noms']); // APRÈS les suspensions : une panne d'écriture ne les empêche pas
         }
         if ($echec !== null) {
             throw $echec;
@@ -140,10 +149,11 @@ final class KumoHttp implements Kumo
     }
 
     /**
+     * @param  bool  $injection  4xx = refus définitif ; aucune réponse après connexion = issue incertaine
      * @param  array<string,mixed>  $corps
      * @return array<string,mixed>
      */
-    private function appeler(string $methode, string $chemin, array $corps, bool $refusDefinitif = false): array
+    private function appeler(string $methode, string $chemin, array $corps, bool $injection = false): array
     {
         $ch = curl_init($this->base.$chemin);
         if ($ch === false) {
@@ -157,12 +167,17 @@ final class KumoHttp implements Kumo
         ]);
         $rep = curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        // Connexion jamais établie (refusée, ou délai de connexion dépassé) : aucun octet n'est parti. curl compte au moins 1 µs.
+        $connecte = curl_getinfo($ch, CURLINFO_CONNECT_TIME_T) > 0;
         curl_close($ch);
         if (! is_string($rep) || $code === 0) {
+            if ($injection && $connecte) {
+                throw new IssueIncertaine;
+            }
             throw new \RuntimeException('kumo_injoignable');
         }
         if ($code >= 400 && $code < 500) {
-            if ($refusDefinitif) {
+            if ($injection) {
                 throw new RefusKumo(550);
             }
             throw new \RuntimeException('kumo_refus_'.$code);

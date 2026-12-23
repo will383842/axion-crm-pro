@@ -21,6 +21,7 @@ import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { RouterProvider, type AnyRouter } from '@tanstack/react-router';
 import { Toaster } from 'sonner';
 import { ErrorBoundary } from '@/components/ui';
+import { ConfirmationForte } from '@/features/settings/securite/ConfirmationForte';
 
 export interface AppRootProps {
   /**
@@ -51,6 +52,7 @@ export function AppRoot({ router, queryClient }: AppRootProps): ReactElement {
     <ErrorBoundary level="root">
       <QueryClientProvider client={queryClient}>
         <RouterProvider router={router} />
+        <ConfirmationForte />
         <Toaster richColors closeButton position="top-right" />
       </QueryClientProvider>
     </ErrorBoundary>

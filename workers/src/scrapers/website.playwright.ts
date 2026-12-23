@@ -1,8 +1,8 @@
 import { createContext } from '../browser/launcher';
-import * as cheerio from 'cheerio';
 import type { ScraperImplementation, ScrapeRequestJob } from './base';
 import type { ScrapeResult } from '../bridge/result-sender';
 import { extractEmails, extractPhones } from '../utils/extract';
+import { premierLienContenant } from '../utils/html';
 import { ensureSsrf } from '../utils/ssrf-guard';
 
 const TEAM_PATHS = ['/equipe', '/team', '/about', '/a-propos', '/notre-equipe', '/qui-sommes-nous', '/contact'];
@@ -49,8 +49,7 @@ export class PlaywrightWebsiteScraper implements ScraperImplementation {
         }
       }
 
-      const $ = cheerio.load(await page.content().catch(() => ''));
-      const linkedin = $('a[href*="linkedin.com/company/"]').first().attr('href') ?? null;
+      const linkedin = premierLienContenant(await page.content().catch(() => ''), 'linkedin.com/company/');
 
       return {
         status: allEmails.size > 0 || teamPages.length > 0 ? 'success' : 'partial',

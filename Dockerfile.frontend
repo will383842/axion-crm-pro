@@ -74,10 +74,13 @@ RUN pnpm build
 # x/net >= 0.56.0, x/text >= 0.39.0, grpc >= 1.83.2), toutes epinglees ;
 # go-jose v4.1.6 (CVE-2026-116587, DoS sur les JWK RSA ; Caddy v2.11.4 tire
 # v4.1.4) ; x/net 0.62.0, x/crypto 0.58.0 et x/text 0.43.0 car x/net 0.62.0 exige les deux derniers (grpc 1.83.2 exige x/text >= 0.41.0).
+# MAJ 2026-12-22 : Go 1.26.12 (stdlib CVE-2026-97044, 97048, 97049, 97053),
+# x/net 0.64.0 (CVE-2026-97044 ; exige x/crypto 0.60.0 et x/text 0.44.0),
+# grpc-gateway 2.29.0 (CVE-2026-37236, CRITICAL), chi 5.3.0 (GHSA-rjr7-jggh-pgcp).
 # Au reexamen : si une image `caddy:2-alpine` recompilee corrige ces avis,
 # ce stade peut disparaitre (et le `COPY --from=caddy-build` avec lui).
 # -----------------------------------------------------------------------------
-FROM golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS caddy-build
+FROM golang:1.26.12-alpine@sha256:4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe AS caddy-build
 ARG CADDY_VERSION=v2.11.4
 WORKDIR /src/caddy
 ENV CGO_ENABLED=0 GOFLAGS=-trimpath
@@ -93,12 +96,14 @@ RUN printf '%s\n' \
     && go mod init caddy \
     && go get \
         github.com/caddyserver/caddy/v2@${CADDY_VERSION} \
-        golang.org/x/crypto@v0.58.0 \
-        golang.org/x/net@v0.62.0 \
-        golang.org/x/text@v0.43.0 \
+        golang.org/x/crypto@v0.60.0 \
+        golang.org/x/net@v0.64.0 \
+        golang.org/x/text@v0.44.0 \
         google.golang.org/grpc@v1.83.2 \
         github.com/go-jose/go-jose/v4@v4.1.6 \
         github.com/klauspost/compress@v1.20.2 \
+        github.com/go-chi/chi/v5@v5.3.0 \
+        github.com/grpc-ecosystem/grpc-gateway/v2@v2.29.0 \
     && go mod tidy \
     && go build -ldflags '-s -w' -o /usr/bin/caddy . \
     && /usr/bin/caddy version

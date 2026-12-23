@@ -22,10 +22,16 @@ def appeler(chemin, corps):
         return e.code
 
 
+# Syntaxe de gabarit : doit arriver intacte (le moteur ne doit rien interpréter).
+GABARIT = "Bonjour {{ prenom }} {% x a{#b"
+
+
 def injecter(ident, domaine=DOMAINE):
+    """Message RECOMPOSÉ à chaque appel (nouveau Message-ID), comme le fait le CRM à chaque passage."""
     a = temoins.TEMOINS["gmail"]["adresse"]
-    message = (f"From: <contact@{domaine}>\r\nTo: <{a}>\r\nSubject: banc {ident}\r\nList-Unsubscribe: <mailto:u@{domaine}>\r\n"
-               "List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n\r\nBonjour\r\n")
+    message = (f"From: <contact@{domaine}>\r\nTo: <{a}>\r\nSubject: banc {ident}\r\n"
+               f"Message-ID: <{uuid.uuid4()}@{domaine}>\r\nList-Unsubscribe: <mailto:u@{domaine}>\r\n"
+               "List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n\r\n" + GABARIT + "\r\n")
     return appeler("/v1/injections", {"id_injection": ident, "mail_from": f"rb-{'0' * 42}@bounce.{domaine}",
                                       "rcpt_to": a, "message": base64.b64encode(message.encode()).decode()})
 
@@ -53,18 +59,25 @@ def recu(ident, essais=30):
 
 def etiquettes_absentes(m):
     return m is not None and m["From"] is not None and m["DKIM-Signature"] is not None and not [
-        n for n in m.keys() if n.lower() in ("x-tenant", "x-campaign") or n.lower().startswith("x-envoi-")]
+        n for n in m.keys() if n.lower() in ("x-tenant", "x-campaign", "x-kumoref") or n.lower().startswith("x-envoi-")]
 
 
 def main():
     resultats, ident = {}, str(uuid.uuid4())
-    resultats["K10-1 reçu, signé, sans étiquette"] = injecter(ident) == 202 and etiquettes_absentes(recu(ident))
-    resultats["K10-2 double pause puis reprise"] = (
-        commande("pause") == 200 and commande("pause") == 200 and injecter(str(uuid.uuid4())) == 503
-        and commande("reprise") == 200 and injecter(str(uuid.uuid4())) == 202)
-    resultats["K10-3 retrait accepté, rejeu refusé"] = commande("retrait", cibles=[ident]) == 200 and injecter(ident) == 409
+    accepte = injecter(ident) == 202
+    m = recu(ident) if accepte else None
+    resultats["K10-1 reçu, signé, sans étiquette"] = etiquettes_absentes(m) and GABARIT in m.get_payload()
+    # Le MÊME identifiant, refusé pendant la pause, repart après la reprise ; une fois accepté, il ne repart plus (409).
+    repris = str(uuid.uuid4())
+    resultats["K10-2 double pause puis reprise du même identifiant"] = (
+        commande("pause") == 200 and commande("pause") == 200 and injecter(repris) == 503
+        and commande("reprise") == 200 and injecter(repris) == 202 and injecter(repris) == 409 and recu(repris) is not None)
+    # Chaque refus attendu n'a de sens que si le moteur accepte par ailleurs : pas de vert quand tout échoue.
+    a_retirer = str(uuid.uuid4())
+    resultats["K10-3 retrait accepté, rejeu refusé"] = (
+        injecter(a_retirer) == 202 and commande("retrait", cibles=[a_retirer]) == 200 and injecter(a_retirer) == 409)
     sans_cle = str(uuid.uuid4())
-    resultats["K10-6 sans clé DKIM : refusé"] = (injecter(sans_cle, "sans-cle.example.test") != 202
+    resultats["K10-6 sans clé DKIM : refusé"] = (injecter(sans_cle, "sans-cle.example.test") == 503
                                                  and recu(sans_cle, essais=5) is None)
     for nom, ok in resultats.items():
         print(("ok    " if ok else "ROUGE ") + nom)

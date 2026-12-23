@@ -36,6 +36,17 @@ if ($mode === 'echec_partiel') {
 
     return;
 }
+if ($chemin === '/api/inject/v1') {
+    // Comme KumoMTA : `recipients` est une liste d'objets {email} ; une chaîne nue = 422.
+    foreach ((array) (json_decode($corps, true)['recipients'] ?? null) as $r) {
+        if (! is_array($r) || ! is_string($r['email'] ?? null)) {
+            http_response_code(422);
+            echo '{}';
+
+            return;
+        }
+    }
+}
 if ($chemin === '/api/admin/suspend/v1') {
     $fichier = $journal.'.susp';
     $susp = is_file($fichier) ? (array) json_decode((string) file_get_contents($fichier), true) : []; // tenant => id

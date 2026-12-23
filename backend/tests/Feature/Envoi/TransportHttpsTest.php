@@ -5,6 +5,8 @@ use App\Envoi\Contrat\MessageAEnvoyer;
 use App\Envoi\Contrat\NatureReport;
 use App\Envoi\Exceptions\EnvoiRefuse;
 use App\Envoi\Exceptions\RefusDefinitifServeur;
+use App\Envoi\Sante\Constat;
+use App\Envoi\Sante\EmetteurAlerteSante;
 use App\Envoi\Serveur\ClientServeurEnvoiHmac;
 use App\Envoi\Serveur\Contrat\CommandeurServeur;
 use App\Envoi\Serveur\Kumo\CoupureTransport;
@@ -21,10 +23,15 @@ use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Passerelle\FauxKumo;
+use Passerelle\Requete;
+use Passerelle\Sources;
+use Passerelle\Stockage;
 use Tests\TestCase;
 use Tests\Unit\Envoi\DepotMemoire;
 
@@ -118,7 +125,7 @@ test('2. chaque statut donne le bon code ou la bonne exception', function () {
         expect(($this->transport)()->envoyer(httpsMessage($this->ws), 'j', 'srv1'))->toBe($attendu);
     }
     $exceptions = [
-        [503, ['erreur' => 'indisponible'], fn ($e) => $e instanceof CoupureTransport && $e->apresData === false],
+        [503, ['erreur' => 'inconnue'], fn ($e) => $e instanceof CoupureTransport && $e->apresData === false],
         [504, ['erreur' => 'issue_incertaine'], fn ($e) => $e instanceof CoupureTransport && $e->apresData === true],
         [409, ['erreur' => 'id_injection_deja_utilise'], fn ($e) => $e instanceof CoupureTransport && $e->apresData === true],
         [409, ['erreur' => 'retire'], fn ($e) => $e instanceof InjectionRetiree],
@@ -134,7 +141,7 @@ test('2. chaque statut donne le bon code ou la bonne exception', function () {
     }
 });
 
-test('2d. 503 espace_en_pause, source_requise, sources_invalides : report d’ATTENTE, jamais compté, même clé rejouée', function (string $erreur) {
+test('2d. 503 d’attente (pause, sources, indisponible, injection en cours) : report d’ATTENTE, jamais compté, même clé rejouée', function (string $erreur) {
     httpsOuvrir();
     $registre = new RegistreMemoire;
     $kumo = new ServeurEnvoiKumo($this->ws, 'srv1', ($this->transport)(), new InterrogeurEtatHttps(app(ClientServeurEnvoiHmac::class), $this->ws, 'srv1'), $registre, app(CommandeurServeur::class), new DepotMemoire, str_repeat('A', 40));
@@ -149,7 +156,101 @@ test('2d. 503 espace_en_pause, source_requise, sources_invalides : report d’AT
 
     $this->rep = httpsReponse(['id_injection' => HTTPS_ID, 'etat' => 'en_file']);
     expect($kumo->injecter(httpsMessage($this->ws))->accepte)->toBeTrue();
-})->with(['espace_en_pause', 'source_requise', 'sources_invalides']);
+})->with(['espace_en_pause', 'source_requise', 'sources_invalides', 'indisponible', 'injection_en_cours']);
+
+test('2e. attente qui demande un humain : UNE alerte regroupée par espace et par cause, pas une par destinataire', function (string $erreur, int $attendu) {
+    httpsOuvrir();
+    $alertes = new class implements EmetteurAlerteSante
+    {
+        /** @var list<array{string, string, Constat}> */
+        public array $recues = [];
+
+        public function alerter(string $workspaceId, string $source, Constat $constat): bool
+        {
+            $this->recues[] = [$workspaceId, $source, $constat];
+
+            return true;
+        }
+    };
+    app()->instance(EmetteurAlerteSante::class, $alertes);
+    $depot = new DepotMemoire;
+    $kumo = new ServeurEnvoiKumo($this->ws, 'srv1', ($this->transport)(), new InterrogeurEtatHttps(app(ClientServeurEnvoiHmac::class), $this->ws, 'srv1'), new RegistreMemoire, app(CommandeurServeur::class), $depot, str_repeat('A', 40));
+    $this->rep = httpsReponse(['erreur' => $erreur], 503);
+    $depot->temoins = ['temoin0@example.test', 'temoin1@example.test', 'temoin2@example.test'];
+
+    foreach (['cle-1', 'cle-2', 'cle-3'] as $i => $cle) {
+        $kumo->injecter(new MessageAEnvoyer($this->ws, "temoin{$i}@example.test", 'a@client.example.test', 'Bonjour', HTTPS_CORPS, $cle, (string) Str::uuid(), HTTPS_VERP));
+    }
+
+    Http::assertSentCount(3);
+    expect($alertes->recues)->toHaveCount($attendu);
+    if ($attendu === 1) {
+        [$ws, $source, $constat] = $alertes->recues[0];
+        expect($ws)->toBe($this->ws)->and($source)->toBe('srv1')->and($constat->code)->toBe('injection_en_attente_' . $erreur)
+            ->and($constat->detail)->not->toContain('@'); // jamais d'adresse dans une alerte
+    }
+})->with([
+    ['indisponible', 1],
+    ['injection_en_cours', 1],
+    ['source_requise', 1],
+    ['sources_invalides', 1],
+    ['espace_en_pause', 0], // pause voulue : personne à prévenir
+]);
+
+test('2f. alerte d’attente en panne (cache ou émetteur) : toujours un report d’ATTENTE, jamais une issue incertaine', function (string $panne) {
+    httpsOuvrir();
+    if ($panne === 'cache') {
+        Cache::shouldReceive('add')->andThrow(new RuntimeException('cache en panne'));
+    } else {
+        app()->instance(EmetteurAlerteSante::class, new class implements EmetteurAlerteSante
+        {
+            public function alerter(string $workspaceId, string $source, Constat $constat): bool
+            {
+                throw new RuntimeException('émetteur en panne');
+            }
+        });
+    }
+    $registre = new RegistreMemoire;
+    $kumo = new ServeurEnvoiKumo($this->ws, 'srv1', ($this->transport)(), new InterrogeurEtatHttps(app(ClientServeurEnvoiHmac::class), $this->ws, 'srv1'), $registre, app(CommandeurServeur::class), new DepotMemoire, str_repeat('A', 40));
+    $this->rep = httpsReponse(['erreur' => 'indisponible'], 503);
+
+    $r = $kumo->injecter(httpsMessage($this->ws));
+    expect($r->accepte)->toBeFalse()->and($r->incertain)->toBeFalse()->and($r->nature)->toBe(NatureReport::Attente);
+    expect($registre->lire($this->ws, 'cle-1')['etat'])->toBe('reporte');
+})->with(['cache', 'emetteur']);
+
+test('2g. VRAIE passerelle : 503, puis même clé et message RECOMPOSÉ = accepté, un seul appel du moteur', function () {
+    httpsOuvrir();
+    spl_autoload_register($charger = static function (string $c): void {
+        if (str_starts_with($c, 'Passerelle\\')) {
+            require_once base_path('../infra/serveur-envoi/passerelle/src/' . str_replace('\\', '/', substr($c, 11)) . '.php');
+        }
+    });
+    $sources = (string) tempnam(sys_get_temp_dir(), 'envoi-2g-');
+    file_put_contents($sources, '{"ip-1":"192.0.2.1"}');
+    $moteur = new FauxKumo;
+    $passerelle = new Passerelle\Passerelle(new Stockage(':memory:', fn (): int => time(), false), $moteur, [$this->ws => 'secret-de-test'], sources: new Sources($sources));
+    $this->rep = function (Request $r) use ($passerelle) {
+        $rep = $passerelle->traiter(new Requete($r->method(), (string) parse_url($r->url(), PHP_URL_PATH), $r->body(), array_change_key_case($r->headers())));
+
+        return Http::response($rep->corps, $rep->statut, $rep->entetes);
+    };
+    $message = fn (string $jour): MessageAEnvoyer => new MessageAEnvoyer($this->ws, 'temoin@example.test', 'a@client.example.test', 'Bonjour', "Message-ID: <{$jour}@client.example.test>\r\n" . HTTPS_CORPS, 'cle-1', HTTPS_ID, HTTPS_VERP);
+    $kumo = new ServeurEnvoiKumo($this->ws, 'srv1', ($this->transport)(), new InterrogeurEtatHttps(app(ClientServeurEnvoiHmac::class), $this->ws, 'srv1'), new RegistreMemoire, app(CommandeurServeur::class), new DepotMemoire, str_repeat('A', 40));
+
+    try {
+        $moteur->echec = true;
+        $r = $kumo->injecter($message('jour-1'));
+        expect($r->nature)->toBe(NatureReport::Attente)->and($r->incertain)->toBeFalse();
+        $moteur->echec = false;
+        expect($kumo->injecter($message('jour-2'))->accepte)->toBeTrue();
+        expect($kumo->injecter($message('jour-3'))->accepte)->toBeTrue(); // déjà accepté : rien ne repart
+        expect($moteur->appels)->toHaveCount(1);
+    } finally {
+        spl_autoload_unregister($charger);
+        unlink($sources);
+    }
+});
 
 test('2b. 401 non signé = EchecAuthentification ; 401 signé horloge = coupure avant envoi + journal critique ; délai = incertain', function () {
     httpsOuvrir();

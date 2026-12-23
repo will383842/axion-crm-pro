@@ -35,6 +35,19 @@ for nom, cas in pairs {
   chk('refus : ' .. nom, not pose(cas[1], cas[2]))
 end
 chk('source du tenant', sources.du_tenant(WS .. '.ip-1') == 'ip-1' and sources.du_tenant('x') == nil and sources.du_tenant(nil) == nil)
+-- Meme table de cas que passerelle/tests/EtiquettesTest.php : Lua et PHP acceptent et refusent les MEMES adresses.
+local n = 0
+for ligne in io.lines(D .. '/tests/cas-ip.txt') do
+  local attendu, ip = ligne:match('^(%l%l) (.+)$')
+  if attendu == 'ok' or attendu == 'ko' then
+    n = n + 1
+    contenu = { ['ip-1'] = ip }
+    if (sources.charger() ~= nil) ~= (attendu == 'ok') then chk('IP ' .. ligne, false) end
+  end
+end
+chk('controle des IP identique a PHP', n > 20 and ko == 0)
+contenu = { ['ip-1'] = '192.0.2.1', ['ip-2'] = '192.0.2.300' }
+chk('une seule IP fausse = aucune source', sources.charger() == nil and sources.du_tenant(WS .. '.ip-1') == nil)
 contenu = { ['A.b'] = '192.0.2.1' }
 chk('liste invalide = aucune source', sources.charger() == nil and not pose({ WS .. '.ip-1' }, { ID }))
 contenu = {}

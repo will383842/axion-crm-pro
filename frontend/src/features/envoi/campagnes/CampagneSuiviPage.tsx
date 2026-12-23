@@ -8,14 +8,15 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useParams } from '@tanstack/react-router';
 import { Card, EmptyState, KpiCard, PageHeader, QueryErrorState, Skeleton, StatusPill, Tabs } from '@/components/ui';
-import { useCampagne, type FicheCampagne } from './api';
+import { useCampagne, useLiensCampagne, type FicheCampagne } from './api';
 import { BarreProgression } from './composants/BarreProgression';
 import { CompteursRepli, type RepliCompteurs } from './composants/CompteursRepli';
 import { GestesCampagne } from './composants/GestesCampagne';
+import { BandeauLiens, LiensRetenus } from './composants/LiensRetenus';
 import { TableauDestinataires } from './composants/TableauDestinataires';
 import { dateRelative, jourEtMois, nombre, pourcentage, STATUT_LIBELLE, STATUT_TON } from './composants/libelles';
 
-type Onglet = 'progression' | 'destinataires' | 'ab' | 'message' | 'boite';
+type Onglet = 'progression' | 'destinataires' | 'ab' | 'message' | 'boite' | 'liens';
 
 const jourCourt = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', weekday: 'short' });
 
@@ -338,6 +339,7 @@ export function CampagneSuiviPage() {
   const { campagneId } = useParams({ strict: false });
   const [onglet, setOnglet] = useState<Onglet>('progression');
   const requete = useCampagne(campagneId ?? '');
+  const liens = useLiensCampagne(campagneId ?? '');
   if (requete.isPending) {
     return (
       <div role="status" aria-busy="true" aria-label="Chargement de la campagne" className="space-y-3">
@@ -365,6 +367,7 @@ export function CampagneSuiviPage() {
     ...(fiche.ab !== null ? [{ id: 'ab' as const, label: 'Test A/B' }] : []),
     { id: 'message', label: 'Par message' },
     { id: 'boite', label: 'Par boîte' },
+    { id: 'liens', label: 'Liens', ...(liens.data !== undefined && liens.data.total_retenus > 0 ? { count: liens.data.total_retenus } : {}) },
   ];
 
   return (
@@ -404,6 +407,7 @@ export function CampagneSuiviPage() {
       {blocage !== null ? <BandeauBlocage blocage={blocage} /> : null}
       <BandeauPreparation fiche={fiche} />
       <BandeauRepli fiche={fiche} />
+      {onglet === 'liens' ? null : <BandeauLiens liens={liens.data} onVoir={() => setOnglet('liens')} />}
       <div className="mb-4 max-w-full overflow-x-auto">
         <Tabs items={onglets} value={onglet} onChange={setOnglet} />
       </div>
@@ -412,6 +416,7 @@ export function CampagneSuiviPage() {
       {onglet === 'ab' ? <TestAB fiche={fiche} /> : null}
       {onglet === 'message' ? <ParMessage fiche={fiche} /> : null}
       {onglet === 'boite' ? <ParBoite fiche={fiche} /> : null}
+      {onglet === 'liens' ? <LiensRetenus campagneId={String(c.id)} requete={liens} /> : null}
     </div>
   );
 }

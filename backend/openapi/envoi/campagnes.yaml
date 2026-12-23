@@ -250,6 +250,24 @@ paths:
         '409': { $ref: './commun.yaml#/components/responses/Erreur' }
         '422': { $ref: './commun.yaml#/components/responses/Erreur' }
         '429': { $ref: './commun.yaml#/components/responses/Erreur' }
+  /envoi/campagnes/{id}/liens:
+    get:
+      operationId: lireLiensCampagne
+      summary: Messages retenus par le contrôle des liens et autorisations passées (lecture seule)
+      description: |
+        Effectifs par message de la séquence et par ensemble d'hôtes, sans nommer personne. `hotes` est l'ensemble exact à renvoyer à
+        `forcer-liens`. `peut_autoriser` : la personne connectée est propriétaire ET opérateur de la plateforme. En mode `avertir`,
+        le contrôle des liens signale sans retenir. Une autorisation est sans effet tant que l'hôte n'est pas autorisé sur le serveur d'envoi (limites.json).
+      parameters:
+        - $ref: './commun.yaml#/components/parameters/Identifiant'
+      responses:
+        '200':
+          description: État des liens de la campagne
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LiensCampagne' }
+        '403': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '404': { $ref: './commun.yaml#/components/responses/Erreur' }
   /envoi/campagnes/{id}/forcer-liens:
     post:
       operationId: forcerLiensCampagne
@@ -424,6 +442,57 @@ components:
         Sans clé, le serveur en dérive une de la campagne, du geste et de sa version.
       schema: { type: string, minLength: 8, maxLength: 100, pattern: '^[A-Za-z0-9._-]+$' }
   schemas:
+    LiensCampagne:
+      type: object
+      required: [maintenant, mode, site_principal, peut_autoriser, total_retenus, retenus, autorisations]
+      properties:
+        maintenant: { $ref: './commun.yaml#/components/schemas/Horodatage' }
+        mode: { type: string, enum: [avertir, bloquer] }
+        site_principal: { type: string, description: "Un lien vers ce domaine reste refusé, même autorisé." }
+        peut_autoriser: { type: boolean }
+        total_retenus: { type: integer, minimum: 0 }
+        retenus:
+          type: array
+          items: { $ref: '#/components/schemas/LiensRetenus' }
+        autorisations:
+          type: array
+          description: La plus récente d'abord, 100 au plus.
+          items: { $ref: '#/components/schemas/AutorisationLiens' }
+    LiensRetenus:
+      type: object
+      required: [etape, messages, motifs, hotes, autorisable, raison_refus, autorise, retenu_depuis, prochain_essai_le]
+      properties:
+        etape: { type: integer, minimum: 1, maximum: 3 }
+        messages: { type: integer, minimum: 1 }
+        motifs:
+          type: array
+          items:
+            type: object
+            required: [code, hote]
+            properties:
+              code:
+                type: string
+                enum: [premier_message, hors_domaine, site_principal, raccourcisseur, traqueur, liste_noire, illisible, variable, autre]
+              hote: { type: [string, 'null'] }
+        hotes: { type: array, items: { type: string } }
+        autorisable: { type: boolean }
+        raison_refus:
+          oneOf:
+            - { type: string, enum: [motif_interdit, site_principal, hotes_incertains] }
+            - { type: 'null' }
+        autorise: { type: boolean, description: Une autorisation en vigueur couvre exactement ces hôtes. }
+        retenu_depuis: { $ref: './commun.yaml#/components/schemas/Horodatage' }
+        prochain_essai_le: { $ref: './commun.yaml#/components/schemas/Horodatage' }
+    AutorisationLiens:
+      type: object
+      required: [id, hotes, motif, par, le, en_vigueur]
+      properties:
+        id: { type: integer }
+        hotes: { type: array, items: { type: string } }
+        motif: { type: string }
+        par: { type: string }
+        le: { $ref: './commun.yaml#/components/schemas/Horodatage' }
+        en_vigueur: { type: boolean, description: "Faux si la campagne a été réécrite depuis, ou si son auteur n'est plus opérateur." }
     CampagneSuivi:
       description: |
         Campagne telle que le suivi la montre (R09). Par rapport à `CampagneResume` : `ab_objet` est retiré (pas de test A/B)

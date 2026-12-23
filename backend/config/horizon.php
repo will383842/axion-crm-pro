@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\SessionsRevoquees;
 use Illuminate\Support\Str;
 
 return [
@@ -7,7 +8,7 @@ return [
     'path' => env('HORIZON_PATH', 'horizon'),
     'use' => 'default',
     'prefix' => env('HORIZON_PREFIX', Str::slug((string) env('APP_NAME', 'axion-crm'), '_') . '_horizon:'),
-    'middleware' => ['web', 'auth'],
+    'middleware' => ['web', 'auth', SessionsRevoquees::class],
     'waits' => ['redis:default' => 60, 'redis:scrape:google-maps' => 120, 'redis:scrape:google-search' => 120],
     'trim' => ['recent' => 60, 'pending' => 60, 'completed' => 60, 'recent_failed' => 10080, 'failed' => 10080, 'monitored' => 10080],
     'silenced' => [],

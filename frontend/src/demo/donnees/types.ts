@@ -147,7 +147,8 @@ export interface Etiquette {
 
 // ── Envoi (types du contrat) ──────────────────────────────────────────────
 
-export type Campagne = S['CampagneResume'];
+/** `exclure_deja_recus` : démo seulement (jamais rendu), le choix fait en dupliquant, relu par l'assistant. */
+export type Campagne = S['CampagneResume'] & { exclure_deja_recus?: boolean };
 export type Domaine = S['DomaineResume'];
 export type Boite = S['BoiteResume'];
 export type Serveur = S['ServeurResume'];

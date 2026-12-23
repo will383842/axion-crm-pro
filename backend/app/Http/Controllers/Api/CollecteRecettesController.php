@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Collecte\Recette\RecetteCourante;
 use App\Crm\Collecte\Recette\ValidateurRecette;
 use App\Crm\Collecte\ReglagesSite;
 use App\Services\Audit\AuditHashChain;
@@ -27,7 +28,7 @@ class CollecteRecettesController extends ApiController
     {
         $espace = $this->espaceOu403();
         $this->siteOu404($espace, $site);
-        $ligne = DB::table('collecte_recettes')->where('workspace_id', $espace)->where('site_id', $site)
+        $ligne = RecetteCourante::requete($espace, $site)
             ->where('etat', '<>', 'retiree')->orderByDesc('version')->first();
 
         return response()->json(['data' => $ligne === null ? null : $this->recette($ligne)]);
@@ -113,7 +114,7 @@ class CollecteRecettesController extends ApiController
     private function recette(\stdClass $l): array
     {
         return [
-            'version' => (int) $l->version, 'etat' => $l->etat, 'moteur' => $l->moteur, 'origine' => $l->origine,
+            'id' => $l->id, 'version' => (int) $l->version, 'etat' => $l->etat, 'moteur' => $l->moteur, 'origine' => $l->origine,
             'definition' => json_decode((string) $l->definition, true, 512, JSON_THROW_ON_ERROR), 'cree_le' => $l->cree_le,
         ];
     }

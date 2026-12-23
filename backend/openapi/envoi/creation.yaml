@@ -742,7 +742,7 @@ components:
     ContenuEtape:
       type: object
       description: >-
-        Contenu d'une étape. Étape 1 : `nom`, `cible`, `reseau` ; étape 2 : `sequence`, `repli` ; étape 3 : `depart_immediat`,
+        Contenu d'une étape. Étape 1 : `nom`, `cible`, `reseau`, `exclure_deja_recus` ; étape 2 : `sequence`, `repli` ; étape 3 : `depart_immediat`,
         `debut_le`, `jours`, `heures`, `boites`, `plafond_jour` ; étapes 4 et 5 : rien. Une clé d'une autre étape est refusée (422),
         jamais ignorée.
       properties:
@@ -761,6 +761,9 @@ components:
           oneOf:
             - $ref: '#/components/schemas/PublicReseau'
             - { type: 'null' }
+        exclure_deja_recus:
+          type: boolean
+          description: Étape 1. Vrai par défaut. Écarter les personnes qui ont déjà reçu le premier message. Rendu seulement quand il vaut `false`.
         repli:
           type: object
           description: Valeur de repli saisie pour chaque champ (`prénom`, `entreprise`, `lien_rdv`…).

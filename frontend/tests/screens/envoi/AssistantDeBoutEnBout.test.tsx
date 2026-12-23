@@ -79,6 +79,7 @@ describe('assistant de bout en bout', () => {
   it('envoie exactement les corps que le vrai serveur rejoue, et retrouve tout en rouvrant le brouillon', async () => {
     const { envois, user, unmount } = await ouvrir();
     await user.type(await screen.findByLabelText('Exclure aussi (facultatif)'), 'societe-fictive.example');
+    await user.click(screen.getByRole('checkbox', { name: /Exclure ceux qui ont déjà reçu/ }));
     await suite(user, /Continuer : message/);
     await user.click(await screen.findByRole('button', { name: /Ajouter une relance/ }));
     await suite(user, /Continuer : quand/);

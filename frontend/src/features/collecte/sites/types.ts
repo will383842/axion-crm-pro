@@ -82,12 +82,31 @@ export interface PageSites {
 
 /** Recette courante (`data: null` si le site n’en a pas encore). */
 export interface Recette {
+  id?: string;
   version: number;
   etat: string;
   moteur: 'http' | 'navigateur';
   origine: 'auto' | 'claude' | 'developpeur' | 'ecran';
   definition: Record<string, unknown>;
   cree_le: string;
+}
+
+/** V2-16b — `GET /collecte/recettes/{id}/reparation`. */
+export interface EtatReparation {
+  disponible: boolean;
+  motif: string | null;
+  a_reparer: boolean;
+  depense_micro: number;
+  plafond_micro: number;
+  proposition: { version: number; definition: Record<string, unknown>; essai: string | null; champs: ChampMesure[] } | null;
+}
+
+/** Taux d’un champ à l’essai (0 à 1), et sa référence actuelle. `vide` : 0 % ; `baisse` : sous la référence. */
+export interface ChampMesure {
+  champ: string;
+  taux: number;
+  reference: number | null;
+  alerte: 'vide' | 'baisse' | null;
 }
 
 /** Une ligne de l’historique des versions. */

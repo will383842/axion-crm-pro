@@ -28,7 +28,7 @@ final class AssistantCreation
     public const ETAPES_MAX = 5;
 
     /** Clés de chaque étape, telles que l'écran les envoie ; toute autre est REFUSÉE : l'ignorer perdrait une saisie sans le dire. */
-    private const CLES = [1 => ['nom', 'cible', 'reseau'], 2 => ['sequence', 'repli'], 3 => [...self::CLES_DEPART, 'boites', 'plafond_jour'], 4 => [], 5 => []];
+    private const CLES = [1 => ['nom', 'cible', 'reseau', 'exclure_deja_recus'], 2 => ['sequence', 'repli'], 3 => [...self::CLES_DEPART, 'boites', 'plafond_jour'], 4 => [], 5 => []];
 
     private const CLES_DEPART = ['depart_immediat', 'debut_le', 'jours', 'heures'];
 
@@ -168,6 +168,16 @@ final class AssistantCreation
                 }
             }
         }
+        // « Exclure ceux qui ont déjà reçu » : rangé hors de `contenu`, là où la matérialisation le lit ; seul « false » est écrit (absent = exclure).
+        if ($etape === 1 && array_key_exists('exclure_deja_recus', $corps)) {
+            if (! is_bool($corps['exclure_deja_recus'])) {
+                throw ErreurCreation::invalide('validation', '« exclure_deja_recus » doit être vrai ou faux.');
+            }
+            unset($saisie['exclure_deja_recus'], $contenu['exclure_deja_recus']);
+            if ($corps['exclure_deja_recus'] === false) {
+                $saisie['exclure_deja_recus'] = false;
+            }
+        }
         $saisie['contenu'] = $contenu;
         $saisie['etapes_faites'] = array_values(array_unique([...($saisie['etapes_faites'] ?? []), $etape]));
         sort($saisie['etapes_faites']);
@@ -209,6 +219,10 @@ final class AssistantCreation
         } else {
             // La COLONNE fait foi : la saisie ne sert qu'à l'écran et n'est jamais relue pour décider (ni ici, ni à la sélection).
             $contenu['cible']['origine'] = $this->origineDesColonnes($c);
+        }
+
+        if (($saisie['exclure_deja_recus'] ?? true) === false) {
+            $contenu['exclure_deja_recus'] = false;
         }
 
         return [

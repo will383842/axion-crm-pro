@@ -19,6 +19,7 @@ const resume = (s: SiteReglages): SiteResume => ({
 });
 
 const RECETTE: Recette = {
+  id: 'recette-1',
   version: 2, etat: 'active', moteur: 'http', origine: 'ecran', cree_le: '2026-11-10T09:00:00Z',
   definition: { liste: { selecteur: 'a.fiche' }, champs: { nom: 'h1', telephone: '.tel' } },
 };
@@ -52,6 +53,10 @@ export const handlers: HttpHandler[] = [
   http.get(api('/collecte/sites/:id/recette'), async ({ params }) => {
     await delai();
     return trouver(params['id']) ? HttpResponse.json({ data: RECETTE }) : erreur(404, 'introuvable', 'Site introuvable.');
+  }),
+  http.get(api('/collecte/recettes/:id/reparation'), async () => {
+    await delai();
+    return HttpResponse.json({ data: { disponible: false, motif: 'la réparation avec Claude n’est pas ouverte dans la démonstration', a_reparer: false, depense_micro: 1_250_000, plafond_micro: 20_000_000, proposition: null } });
   }),
   http.get(api('/collecte/sites/:id/recettes'), async ({ params }) => {
     await delai();

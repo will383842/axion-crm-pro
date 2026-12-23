@@ -1,0 +1,34 @@
+openapi: 3.1.0
+info:
+  title: CRM — canal espace apporteur
+  version: 0.1.0
+  description: |
+    Canal machine à machine signé, ÉTEINT par défaut (`CRM_ESPACE_APPORTEUR_MODE=off`). Fiche V4-02.
+    Signature : `hex(HMAC-SHA256(secret, "<ts>.<MÉTHODE> <chemin>.<nonce>.<corps brut>"))`.
+    Aucun paramètre d'URL ; corps de 64 Kio au plus.
+servers:
+  - url: /api/internal/espace-apporteur/v1
+paths:
+  /ping:
+    post:
+      operationId: sonderCanalEspaceApporteur
+      summary: Sonde de santé signée (ne lit et n'écrit aucune donnée métier)
+      parameters:
+        - { name: X-Espace-Timestamp, in: header, required: true, schema: { type: integer }, description: "Horodatage Unix en secondes." }
+        - { name: X-Espace-Kid, in: header, required: true, schema: { type: string, pattern: '^[a-z0-9-]{1,32}$' } }
+        - { name: X-Espace-Nonce, in: header, required: true, schema: { type: string, format: uuid }, description: "À usage unique." }
+        - { name: X-Espace-Signature, in: header, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: Canal ouvert et requête authentique.
+          content:
+            application/json:
+              schema: { type: object, required: [ok], properties: { ok: { type: boolean } } }
+        '404': { description: "Corps vide : canal éteint (toute méthode, tout chemin), configuration refusée, ou signature fausse, absente ou expirée." }
+        '409': { description: "Corps vide : nonce déjà reçu." }
+        '429': { description: Trop de requêtes (600 par minute et par adresse, canal ouvert seulement). }
+        '503': { description: "Corps vide : mémoire anti-rejeu ou compteur de débit indisponible." }

@@ -145,6 +145,9 @@ test('V4-03 — tableau des noms, témoin : une société sans rapport garde nom
 test('V4-03 — boîte de service : seul un mot-clé ENTIER l’écarte des noms', function (string $local, string $denomination, bool $masque) {
     v403tMentions(v403tFiche(['denomination' => $denomination]), $local);
     expect(v403tLire()['denomination'])->toBe($masque ? NomsDePersonnes::LIBELLE : $denomination);
+    // Le nom du contact suffit : même jugement une fois l'adresse retirée.
+    DB::table('contacts')->update(['email' => null]);
+    expect(v403tLire()['denomination'])->toBe($masque ? NomsDePersonnes::LIBELLE : $denomination);
 })->with([
     'contact' => ['contact', 'CONTACT EXEMPLE', false],
     'service-client' => ['service-client', 'SERVICE CLIENT EXEMPLE', false],

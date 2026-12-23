@@ -249,6 +249,30 @@ export const handlers: HttpHandler[] = [
     return HttpResponse.json({ closed: id });
   }),
 
+  // ── Sessions et droits (L8-08) ──────────────────────────────────────────
+  http.get(api('/auth/connexions'), async () => {
+    await delai();
+    const appareils = ['Firefox sur Windows', 'Safari sur iPhone', 'Chrome sur macOS'];
+    return HttpResponse.json({ data: appareils.map((appareil, i) => ({ id: 3 - i, le: ilYa(i * 2, 8, 40), methode: i === 1 ? 'lien_magique' : 'mot_de_passe', appareil })) });
+  }),
+  http.post(api('/auth/sessions/fermer-toutes'), async () => {
+    await delai();
+    return HttpResponse.json({ fermees: 1 });
+  }),
+  http.post(api('/users/:id/sessions/fermer'), async () => {
+    await delai();
+    return HttpResponse.json({ fermees: 1 });
+  }),
+  http.get(api('/crm/droits'), async ({ request }) => {
+    await delai();
+    const force = await repondreEtatForce(request, { roles: [], permissions: [] });
+    if (force) return force;
+    const droits = [['companies.view', 'Voir entreprises'], ['companies.update', 'Éditer entreprises'], ['users.manage', 'Gérer utilisateurs'], ['workspaces.manage', 'Gérer workspaces']] as const;
+    const noms = droits.map(([nom]) => nom);
+    const roles = [['owner', 'Propriétaire', 4], ['admin', 'Administrateur', 3], ['operator', 'Opérateur', 2], ['viewer', 'Lecture seule', 1]] as const;
+    return HttpResponse.json({ roles: roles.map(([nom, libelle, n]) => ({ nom, libelle, permissions: noms.slice(0, n) })), permissions: droits.map(([nom, libelle]) => ({ nom, libelle })) });
+  }),
+
   // ── Paramètres ──────────────────────────────────────────────────────────
   http.get(api('/workspace'), async ({ request }) => {
     await delai();

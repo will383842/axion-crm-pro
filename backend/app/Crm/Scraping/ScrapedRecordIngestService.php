@@ -2,8 +2,10 @@
 
 namespace App\Crm\Scraping;
 
+use App\Crm\Contacts\MetadonneesContact;
 use App\Crm\Doublons\FusionFiches;
 use App\Crm\Identite\CleDePersonne;
+use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Personnes\NatureEmail;
 use App\Crm\Taxonomy;
 use App\Models\Company;
@@ -640,6 +642,10 @@ final class ScrapedRecordIngestService
             if ($id <= 0) {
                 return 'skipped_insert_failed';
             }
+            // Ces sources ne cherchent l'adresse que dans l'organisation : la même personne peut avoir une autre fiche, avec son refus.
+            if (in_array($record->source, self::SOURCES_DEDUP_PAR_ORGANISATION, true)) {
+                EcartTelephone::suivreCreation($workspaceId, $id, CleDePersonne::pour($email), $person['phone'] ?? null, 'ingestion');
+            }
 
             return $emailRejete ? 'created_bad_mx' : 'created';
         }
@@ -656,6 +662,7 @@ final class ScrapedRecordIngestService
         // dédup a pu retrouver cette fiche par `normalized_hash` (nom +
         // entreprise), auquel cas l'adresse entrante n'est pas forcément la
         // sienne.
+        $cle = null;
         if (($existing->person_key ?? null) === null) {
             $cle = CleDePersonne::pour(
                 is_string($existing->email ?? null) && $existing->email !== '' ? $existing->email : $email,
@@ -691,10 +698,7 @@ final class ScrapedRecordIngestService
                 $update['email_status'] = 'invalid';
             }
             if (NatureEmail::de((string) $update['email']) === 'perso') {
-                $metadata = json_decode(is_string($existing->metadata ?? null) ? $existing->metadata : '{}', true);
-                $metadata = is_array($metadata) ? $metadata : [];
-                $metadata['email_nature'] = 'perso';
-                $update['metadata'] = json_encode($metadata, JSON_THROW_ON_ERROR);
+                $update['metadata'] = MetadonneesContact::fusion(['email_nature' => 'perso']);
             }
         }
 
@@ -705,6 +709,8 @@ final class ScrapedRecordIngestService
         }
 
         if ($update === []) {
+            EcartTelephone::suivreCorrection($workspaceId, (int) $existing->id, $existing, $cle === null ? [] : ['person_key' => $cle], 'ingestion');
+
             return $emailRejete ? 'skipped_no_change_bad_mx' : 'skipped_no_change';
         }
 
@@ -712,6 +718,7 @@ final class ScrapedRecordIngestService
         $update['updated_at'] = now();
 
         DB::table('contacts')->where('id', $existing->id)->update($update);
+        EcartTelephone::suivreCorrection($workspaceId, (int) $existing->id, $existing, $update + ($cle === null ? [] : ['person_key' => $cle]), 'ingestion');
 
         return $emailRejete ? 'updated_bad_mx' : 'updated';
     }

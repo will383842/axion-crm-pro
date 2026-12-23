@@ -2,52 +2,431 @@
 
 namespace App\Crm\Opposition;
 
+use App\Crm\Collecte\NumeroOppose;
+use App\Crm\Collecte\OppositionParCanal;
+use App\Crm\Fiche\CanauxContact;
+use App\Crm\Rgpd\EffacementCoordonneesFiches;
+use App\Crm\Telephone\NormaliseurTelephone;
+use App\Crm\Telephone\NumerosDuChamp;
+use App\Support\WorkspaceContext;
+use Closure;
+use Illuminate\Database\DetectsConcurrencyErrors;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
+use stdClass;
+use Throwable;
 
 /**
  * V4-15 — la marque « cette personne refuse les appels et les SMS », posée sur ses fiches contact (`metadata.telephone_ecarte_le`).
  *
  * Le registre d'opposition ne connaît que des numéros : un numéro tronqué, illisible ou remplacé ensuite y perdrait le refus. La
  * marque suit la fiche. Posée une fois, date gardée, jamais retirée. Corbeille comprise. Filtre d'espace EXPLICITE.
+ *
+ * Un numéro partagé (standard) ne désigne personne : le refus de l'un ne marque jamais ses collègues ({@see self::marquerPorteurs()}).
  */
 final class EcartTelephone
 {
+    use DetectsConcurrencyErrors;
+
+    private const MARQUEE = "metadata ->> 'telephone_ecarte_le' IS NOT NULL";
+
+    /** L'expression EXACTE de l'index des chiffres. */
+    private const AU_NUMERO = "regexp_replace(phone, '[^0-9]', '', 'g') = ANY(?::text[])";
+
+    /** Les écritures françaises courantes, déjà trouvées par l'index : écartées d'abord, la lecture des champs irréguliers est bien plus courte. */
+    private const SIMPLE = "'^(0|[+]33 ?)[1-9]( ?[0-9]{2}){4}$'";
+
     /** Marque toutes les fiches de la personne. Rend le nombre de fiches nouvellement marquées. */
     public static function marquerPersonne(string $workspaceId, string $personKey): int
     {
-        return self::marquer($workspaceId, 'person_key = ?', $personKey);
+        return self::marquer($workspaceId, 'person_key = ?', [$personKey]);
     }
 
     /** Marque une seule fiche. Rend vrai si la marque est née. */
     public static function marquerFiche(string $workspaceId, int $contactId): bool
     {
-        return self::marquer($workspaceId, 'id = ?', $contactId) > 0;
+        return self::marquer($workspaceId, 'id = ?', [$contactId]) > 0;
     }
 
-    /** Cette fiche, ou une fiche de l'une de ces personnes, est-elle marquée ? */
-    public static function marquee(string $workspaceId, int $contactId, ?string ...$personKeys): bool
+    /**
+     * Cette fiche, ou une fiche de l'une de ces personnes, est-elle marquée ? Une seule requête.
+     *
+     * @param  list<string|null>  $personKeys
+     * @param  list<string|null>  $telephones  les numéros de la fiche : une fiche marquée au même numéro et au même nom est aussi la sienne
+     */
+    public static function marquee(string $workspaceId, int $contactId, array $personKeys = [], array $telephones = []): bool
     {
-        // Une recherche par index chacune : un OR entre les deux lirait tout l'espace.
-        $lire = static fn (string $condition, int|string $valeur): bool => DB::selectOne(
-            "SELECT 1 AS x FROM contacts WHERE workspace_id = ? AND {$condition} AND metadata ->> 'telephone_ecarte_le' IS NOT NULL LIMIT 1",
-            [$workspaceId, $valeur],
-        ) !== null;
+        // Une recherche par index chacune : un OR entre elles lirait tout l'espace.
+        $requetes = ['(SELECT TRUE AS sure, ' . PersonneDuRefus::COLONNES . ' FROM contacts WHERE workspace_id = ? AND id = ? AND ' . self::MARQUEE . ')'];
+        $valeurs = [$workspaceId, $contactId];
         foreach (array_unique(array_filter($personKeys, static fn (?string $c): bool => $c !== null && trim($c) !== '')) as $cle) {
-            if ($lire('person_key = ?', $cle)) {
+            $requetes[] = '(SELECT TRUE AS sure, ' . PersonneDuRefus::COLONNES . ' FROM contacts WHERE workspace_id = ? AND person_key = ? AND ' . self::MARQUEE . ' LIMIT 1)';
+            array_push($valeurs, $workspaceId, $cle);
+        }
+        $chiffres = array_merge([], ...array_map(static fn (?string $t): array => self::chiffres((string) $t), $telephones));
+        if ($chiffres !== []) {
+            $requetes[] = '(SELECT FALSE AS sure, ' . PersonneDuRefus::COLONNES . ' FROM contacts WHERE workspace_id = ? AND (id = ? OR ' . self::AU_NUMERO . ' AND ' . self::MARQUEE . '))';
+            array_push($valeurs, $workspaceId, $contactId, '{' . implode(',', array_unique($chiffres)) . '}');
+        }
+        $fiches = DB::select(implode(' UNION ALL ', $requetes), $valeurs);
+        if (array_filter($fiches, static fn (stdClass $f): bool => (bool) $f->sure) !== []) {
+            return true;
+        }
+        [$elle, $voisines] = [[], []];
+        foreach ($fiches as $f) {
+            (int) $f->id === $contactId ? $elle[] = $f : $voisines[] = $f;
+        }
+
+        return $elle !== [] && count(PersonneDuRefus::deLaFiche($elle[0])->reconnaitre($voisines)) < count($voisines);
+    }
+
+    /**
+     * Parmi ces fiches, celles dont la personne a refusé AU MÊME NUMÉRO sous une autre ligne : une fiche marquée au même nom, ou un prospect
+     * apporteur opposé. C'est ce qui ferme une fiche collectée APRÈS le refus, sans adresse ni clé, sur un standard qu'on n'oppose pas.
+     *
+     * @param  array<int, list<string>>  $numeros  par fiche
+     * @return array<int, 'personne'|'numero'> `numero` : un prospect opposé sans nom ni adresse, on ne sait pas qui c'est
+     */
+    public static function refusAuMemeNumero(string $workspaceId, array $numeros): array
+    {
+        $parChiffres = []; // écriture → fiches demandées
+        foreach ($numeros as $id => $champs) {
+            foreach (array_merge([], ...array_map(self::chiffres(...), $champs)) as $c) {
+                $parChiffres[$c][$id] = true;
+            }
+        }
+        if ($parChiffres === []) {
+            return [];
+        }
+        $chiffres = array_map('strval', array_keys($parChiffres));
+        $elles = [];
+        foreach (PersonneDuRefus::lire($workspaceId, 'id = ANY(?::bigint[])', ['{' . implode(',', array_keys($numeros)) . '}']) as $f) {
+            $elles[(int) $f->id] = $f;
+        }
+        $refus = [];
+        $juger = static function (PersonneDuRefus $p, string $champ) use (&$refus, $parChiffres, $elles): void {
+            foreach (array_keys($parChiffres[(string) preg_replace('/[^0-9]/', '', $champ)] ?? []) as $id) {
+                if (! $p->connue()) {
+                    $refus[$id] ??= 'numero';
+                } elseif (isset($elles[$id]) && $p->estSienne($elles[$id])) {
+                    $refus[$id] = 'personne';
+                }
+            }
+        };
+        DB::select("SELECT set_config('jit', 'off', true)"); // pour cette transaction : compiler coûte ici 200 ms, pour 1 ms de lecture
+        // Une recherche par index et par numéro (`OFFSET 0` l'impose) : en une seule liste de plusieurs centaines d'écritures, Postgres lirait toute la table.
+        foreach (DB::select('SELECT c.* FROM unnest(?::text[]) AS n CROSS JOIN LATERAL (SELECT ' . PersonneDuRefus::COLONNES . " FROM contacts WHERE workspace_id = ? AND regexp_replace(phone, '[^0-9]', '', 'g') = n
+            AND COALESCE(metadata ->> 'telephone_ecarte_le', metadata ->> 'opposition_presse_le') IS NOT NULL OFFSET 0) AS c", ['{' . implode(',', $chiffres) . '}', $workspaceId]) as $f) {
+            $juger(PersonneDuRefus::deLaFiche($f), (string) $f->phone);
+        }
+        $prospects = DB::table('commerciaux_collectes')->where('workspace_id', $workspaceId)->whereIn('telephone', array_map(static fn (string $c): string => '+' . $c, $chiffres))->pluck('telephone', 'id')->all();
+        foreach ($prospects === [] ? [] : OppositionParCanal::personnes($workspaceId, array_map('strval', array_keys($prospects))) as $id => $personne) {
+            if (array_intersect(['appel', 'sms'], $personne['canaux']) !== []) {
+                $juger(PersonneDuRefus::prospect($workspaceId, $personne['fiches'], $personne['emails']), (string) $prospects[$id]);
+            }
+        }
+
+        return $refus;
+    }
+
+    /**
+     * Une personne qui refuse d'être appelée le reste après une correction, à la main ou par une ingestion : son nouveau numéro entre au
+     * registre, et une fiche qui change de personne emporte la marque. À appeler APRÈS l'écriture, dans la même transaction : une
+     * opposition arrivée entre-temps est alors vue. Aucune requête si ni le numéro ni la personne ne changent.
+     *
+     * @param  stdClass  $avant  la fiche lue avant l'écriture (`phone`, `person_key`)
+     * @param  array<string, mixed>  $maj  les colonnes écrites
+     */
+    public static function suivreCorrection(string $workspaceId, int $contactId, stdClass $avant, array $maj, string $auteur): void
+    {
+        $apres = $maj + (array) $avant;
+        $numeroChange = $apres['phone'] !== $avant->phone;
+        if ((! $numeroChange && $apres['person_key'] === $avant->person_key)
+            || ! self::marquee($workspaceId, $contactId, [$avant->person_key, $apres['person_key']], [$avant->phone, $apres['phone']])) {
+            return;
+        }
+        $nee = self::marquerFiche($workspaceId, $contactId);
+        if (($nee || $numeroChange) && is_string($apres['phone']) && trim($apres['phone']) !== '') {
+            self::inscrire($workspaceId, [$apres['phone']], $auteur);
+        }
+        if ($nee || $numeroChange) { // un doublon a pu la rejoindre à ce numéro
+            self::marquerPorteurs([], $workspaceId, PersonneDuRefus::parFiche($contactId));
+        }
+    }
+
+    /** Comme {@see self::suivreCorrection()}, pour une fiche qui vient de naître : la personne peut avoir refusé sur une autre fiche. */
+    public static function suivreCreation(string $workspaceId, int $contactId, ?string $personKey, ?string $telephone, string $auteur): void
+    {
+        if ($personKey === null) {
+            return;
+        }
+        self::suivreCorrection($workspaceId, $contactId, (object) ['phone' => null, 'person_key' => null], ['phone' => $telephone, 'person_key' => $personKey], $auteur);
+    }
+
+    /**
+     * Ferme TOUTES les fiches de la personne qui refuse, dans un espace ou, pour une opposition globale, dans tous ; jamais celles d'une autre.
+     *
+     * - `$personne` connue : ses fiches sont marquées, même sans numéro. Elle n'a pas de fiche contact : PERSONNE n'est marqué, même si un seul
+     *   contact porte son numéro (c'est peut-être sa collègue) ; ses numéros entrent alors au registre de l'espace où on la connaît.
+     * - Le numéro seul : la marque n'est posée que si une seule personne le porte, toutes tables comprises, et qu'il n'est le standard d'aucune
+     *   entreprise.
+     * - Ses AUTRES numéros, trouvés sur ses fiches, entrent au registre de l'espace s'ils ne sont qu'à elle.
+     *
+     * L'opposition est déjà inscrite : un échec est journalisé sans aucune coordonnée, sauf une erreur de concurrence, qui est relancée. Elle
+     * a annulé toute la transaction de l'appelant : la taire perdrait l'opposition elle-même.
+     *
+     * @param  list<string>  $numeros  tels qu'inscrits
+     * @param  bool  $aInscrire  faux : l'appelant n'inscrit volontairement pas `$numeros` au registre
+     */
+    public static function marquerPorteurs(array $numeros, ?string $workspaceId = null, ?PersonneDuRefus $personne = null, bool $aInscrire = true): void
+    {
+        $personne = $personne?->connue() === true ? $personne : null;
+        if ($numeros === [] && $personne === null) {
+            return;
+        }
+        try {
+            $espaces = $workspaceId === null ? EffacementCoordonneesFiches::espaces() : [$workspaceId];
+            sort($espaces); // même ordre pour tous : deux oppositions simultanées ne se bloquent pas l'une l'autre
+            $numeros = array_values(array_unique(array_merge([], ...array_map(PersonneDuRefus::numerosDe(...), $numeros))));
+            $porteurs = array_fill_keys($espaces, []);
+            $personnes = $personne === null ? self::seules($espaces, $numeros, $porteurs) : [$personne];
+            foreach ($personnes as $p) {
+                self::reunir($espaces, $numeros, $p, $porteurs);
+            }
+            $ids = array_merge([], ...array_map(static fn (PersonneDuRefus $p): array => $p->ids(), $personnes));
+            $cles = array_merge([], ...array_map(static fn (PersonneDuRefus $p): array => $p->cles(), $personnes));
+            $places = $cles === [] ? 'NULL' : implode(', ', array_fill(0, count($cles), '?'));
+            foreach ($ids === [] && $cles === [] ? [] : $espaces as $espace) { // un seul passage par espace : l'ordre des verrous
+                self::dans($espace, static fn (): int => self::marquer($espace, "(id = ANY(?::bigint[]) OR person_key IN ({$places}))", ['{' . implode(',', $ids) . '}', ...$cles]));
+            }
+            foreach ($espaces as $espace) {
+                $aFermer = array_merge([], ...array_map(static fn (PersonneDuRefus $p): array => self::dans($espace, static fn (): array => self::aFermer($espace, $p, $porteurs[$espace], $aInscrire ? [] : $numeros)), $personnes));
+                sort($aFermer);
+                self::dans($espace, static fn () => self::inscrire($espace, $aFermer, 'refus_personne'));
+            }
+        } catch (Throwable $e) {
+            for ($cause = $e; $cause !== null; $cause = $cause->getPrevious()) {
+                if ((new self)->causedByConcurrencyError($cause)) {
+                    throw $cause;
+                }
+            }
+            JournalTelephone::erreur('opposition.telephone: marque non posée sur les fiches', ['workspace_id' => $workspaceId], $e);
+        }
+    }
+
+    /**
+     * Parmi ces numéros, ceux qui ne désignent pas une personne : portés par plusieurs, ou standard d'une entreprise de l'espace. Un champ
+     * qui porte plusieurs numéros n'est jamais rendu : on ne sait pas lequel est refusé.
+     *
+     * @param  list<string>  $numeros
+     * @return list<string>
+     */
+    public static function partages(string $workspaceId, array $numeros): array
+    {
+        $porteurs = $numeros === [] ? [] : self::porteurs($workspaceId, $numeros);
+
+        return array_values(array_filter($numeros, static fn (string $n): bool => count(NumerosDuChamp::separes($n)) === 1 && self::seulePersonne([$workspaceId], $n, $porteurs[$n] ?? []) === null));
+    }
+
+    /**
+     * Rassemble, de proche en proche, tout ce qui est à elle : ses fiches, puis celles qui portent l'un de ses numéros, puis leurs numéros…
+     *
+     * @param  list<string>  $espaces
+     * @param  list<string>  $numeros
+     * @param  array<string, array<string, list<stdClass>>>  $porteurs  espace → numéro → fiches : complété, un numéro n'est lu qu'une fois
+     */
+    private static function reunir(array $espaces, array $numeros, PersonneDuRefus $p, array &$porteurs): void
+    {
+        do {
+            $avant = $p->taille();
+            foreach ($espaces as $espace) {
+                self::dans($espace, static fn () => $p->chercher($espace));
+            }
+            $tous = array_values(array_unique([...$numeros, ...$p->numeros()]));
+            foreach ($espaces as $espace) {
+                $neufs = array_values(array_filter($tous, static fn (string $n): bool => ! isset($porteurs[$espace][$n])));
+                $porteurs[$espace] += $neufs === [] ? [] : self::dans($espace, static fn (): array => self::porteurs($espace, $neufs));
+                $p->reconnaitre(array_merge([], ...array_values($porteurs[$espace])), $espace);
+            }
+        } while ($p->taille() > $avant);
+    }
+
+    /**
+     * Les numéros à inscrire au registre de cet espace : ceux qui ne sont qu'à elle ; tous, si elle n'y a aucune fiche à marquer (au doute, on
+     * oppose le numéro, pas ses porteurs).
+     *
+     * @param  array<string, list<stdClass>>  $porteurs
+     * @param  list<string>  $laisses
+     * @return list<string>
+     */
+    private static function aFermer(string $espace, PersonneDuRefus $p, array $porteurs, array $laisses): array
+    {
+        return array_values(array_filter(array_diff($p->numeros($espace), $laisses), static fn (string $n): bool => ! $p->aUneFiche($espace)
+            || ($p->reconnaitre($porteurs[$n] ?? []) === [] && EffacementCoordonneesFiches::numeroDUnePersonne($n, $espace) && ! self::connuDAutres($espace, $n, $p))));
+    }
+
+    /**
+     * Quand on n'a que des numéros : la seule personne qui porte chacun.
+     *
+     * @param  list<string>  $espaces
+     * @param  list<string>  $numeros
+     * @param  array<string, array<string, list<stdClass>>>  $porteurs
+     * @return list<PersonneDuRefus>
+     */
+    private static function seules(array $espaces, array $numeros, array &$porteurs): array
+    {
+        foreach ($espaces as $espace) {
+            $porteurs[$espace] = self::dans($espace, static fn (): array => self::porteurs($espace, $numeros));
+        }
+
+        return array_values(array_filter(array_map(static fn (string $n): ?PersonneDuRefus => self::seulePersonne($espaces, $n, array_merge([], ...array_map(static fn (string $e): array => $porteurs[$e][$n], $espaces))), $numeros)));
+    }
+
+    /**
+     * La seule personne qui porte ce numéro ; null s'il n'y en a pas, s'il y en a plusieurs, ou si c'est le standard d'une entreprise.
+     *
+     * @param  list<string>  $espaces
+     * @param  list<stdClass>  $fiches
+     */
+    private static function seulePersonne(array $espaces, string $numero, array $fiches): ?PersonneDuRefus
+    {
+        if ($fiches === []) {
+            return null;
+        }
+        $personne = PersonneDuRefus::deLaFiche($fiches[0]);
+        if ($personne->reconnaitre($fiches) !== []) {
+            return null;
+        }
+        foreach ($espaces as $espace) {
+            if (! self::dans($espace, static fn (): bool => EffacementCoordonneesFiches::numeroDUnePersonne($numero, $espace) && ! self::connuDAutres($espace, $numero, $personne))) {
+                return null;
+            }
+        }
+
+        return $personne;
+    }
+
+    /** Une AUTRE personne est-elle connue à ce numéro hors des contacts (lettre, presse, santé, prospects), ou l'a-t-elle opposé elle-même ? */
+    private static function connuDAutres(string $espace, string $numero, PersonneDuRefus $p): bool
+    {
+        foreach (PersonneDuRefus::ailleursAuNumero($espace, self::chiffres($numero)) as $l) {
+            if (! $p->estSienne($l)) {
                 return true;
             }
         }
 
-        return $lire('id = ?', $contactId);
+        return false;
     }
 
-    private static function marquer(string $workspaceId, string $condition, int|string $valeur): int
+    /**
+     * Les chiffres de chaque numéro d'un champ, sous toutes leurs écritures.
+     *
+     * @return list<string>
+     */
+    private static function chiffres(string $champ): array
     {
-        // Un contenu qui n'est pas un objet (« [] ») ne garderait pas la clé.
-        return DB::update(
-            "UPDATE contacts SET metadata = CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END || jsonb_build_object('telephone_ecarte_le', ?::text), updated_at = now()
-             WHERE workspace_id = ? AND {$condition} AND metadata ->> 'telephone_ecarte_le' IS NULL",
-            [now('Europe/Paris')->toDateString(), $workspaceId, $valeur],
-        );
+        $chiffres = [];
+        foreach (NumerosDuChamp::lire($champ) as $e164) {
+            foreach (array_filter([$e164, NormaliseurTelephone::equivalente($e164)]) as $forme) {
+                array_push($chiffres, ...NumerosDuChamp::chiffres($forme));
+            }
+        }
+
+        return array_values(array_unique($chiffres));
+    }
+
+    /**
+     * Les fiches de l'espace qui portent chacun de ces numéros, corbeille comprise. Deux lectures : l'index des chiffres trouve les écritures
+     * simples ; les autres champs (deux numéros, texte) sont lus un à un.
+     *
+     * @param  list<string>  $numeros
+     * @return array<string, list<stdClass>> par numéro demandé
+     */
+    private static function porteurs(string $workspaceId, array $numeros): array
+    {
+        $parForme = $parChiffres = []; // écriture → numéros demandés
+        foreach ($numeros as $numero) {
+            $lus = NumerosDuChamp::lire($numero);
+            foreach ($lus as $e164) {
+                foreach (array_filter([$e164, NormaliseurTelephone::equivalente($e164)]) as $forme) {
+                    $parForme[$forme][$numero] = true;
+                    foreach (NumerosDuChamp::chiffres($forme) as $c) {
+                        $parChiffres[$c][$numero] = true;
+                    }
+                }
+            }
+            $chiffres = (string) preg_replace('/\D/', '', $numero);
+            if ($lus === [] && $chiffres !== '') { // illisible : la même suite de chiffres, rien d'autre
+                $parChiffres[$chiffres][$numero] = true;
+            }
+        }
+        $porteurs = array_fill_keys($numeros, []);
+        $ajouter = static function (stdClass $fiche, array $trouves) use (&$porteurs): void {
+            foreach (array_keys($trouves) as $numero) {
+                $porteurs[$numero][(int) $fiche->id] = $fiche;
+            }
+        };
+        foreach ($parChiffres === [] ? [] : PersonneDuRefus::lire($workspaceId, "regexp_replace(phone, '[^0-9]', '', 'g') = ANY(?::text[])", ['{' . implode(',', array_keys($parChiffres)) . '}']) as $f) {
+            $ajouter($f, $parChiffres[(string) preg_replace('/[^0-9]/', '', (string) $f->phone)] ?? []);
+        }
+        foreach ($parForme === [] ? [] : PersonneDuRefus::lire($workspaceId, 'phone !~ ' . self::SIMPLE . ' AND ' . NormaliseurTelephone::irregulierSql('phone'), []) as $f) {
+            foreach (NumerosDuChamp::lire((string) $f->phone) as $e164) {
+                $ajouter($f, $parForme[$e164] ?? []);
+            }
+        }
+
+        return array_map(array_values(...), $porteurs);
+    }
+
+    /**
+     * Point de sauvegarde DANS le contexte : un échec est annulé avant que le contexte précédent soit rendu.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $travail
+     * @return T
+     */
+    private static function dans(string $espace, Closure $travail): mixed
+    {
+        return WorkspaceContext::run($espace, static fn (): mixed => DB::transaction($travail));
+    }
+
+    /**
+     * Sans clé d'empreinte, rien ne s'inscrit : la marque, elle, est posée. Une correction ou une ingestion n'est pas refusée pour autant.
+     *
+     * @param  list<string>  $champs
+     */
+    private static function inscrire(string $workspaceId, array $champs, string $auteur): void
+    {
+        try {
+            foreach (array_diff($champs, $champs === [] ? [] : NumeroOppose::lesquels($workspaceId, $champs)) as $champ) {
+                (new OppositionParCanal)->inscrireChamp($workspaceId, $champ, CanauxContact::MOTIF, $auteur);
+            }
+        } catch (RuntimeException $e) {
+            if ($e instanceof QueryException) {
+                throw $e;
+            }
+            JournalTelephone::erreur('opposition.telephone: numéro d’une personne opposée non inscrit au registre, clé d’empreinte indisponible', ['workspace_id' => $workspaceId], $e);
+        }
+    }
+
+    /**
+     * Verrouille d'abord les fiches par identifiant croissant : deux marques simultanées s'attendent, elles ne se bloquent pas.
+     *
+     * @param  list<int|string>  $valeurs
+     */
+    private static function marquer(string $workspaceId, string $condition, array $valeurs): int
+    {
+        return DB::transaction(static function () use ($workspaceId, $condition, $valeurs): int {
+            $ids = array_map(static fn (stdClass $l): int => (int) $l->id, DB::select("SELECT id FROM contacts WHERE workspace_id = ? AND {$condition} AND metadata ->> 'telephone_ecarte_le' IS NULL ORDER BY id FOR NO KEY UPDATE", [$workspaceId, ...$valeurs]));
+
+            // Un contenu qui n'est pas un objet (« [] ») ne garderait pas la clé.
+            return $ids === [] ? 0 : DB::update(
+                "UPDATE contacts SET metadata = CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END || jsonb_build_object('telephone_ecarte_le', ?::text), updated_at = now()
+                 WHERE workspace_id = ? AND id = ANY(?::bigint[]) AND metadata ->> 'telephone_ecarte_le' IS NULL",
+                [now('Europe/Paris')->toDateString(), $workspaceId, '{' . implode(',', $ids) . '}'],
+            );
+        });
     }
 }

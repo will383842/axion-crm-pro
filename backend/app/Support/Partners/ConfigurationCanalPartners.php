@@ -25,8 +25,9 @@ use RuntimeException;
  *   - `kid_essai`, s'il est posé, doit désigner une clé entrante ; en `actif`,
  *     il doit rester au moins une clé qui ne soit pas la clé d'essai.
  *
- * Les messages d'erreur nomment la variable et la règle, JAMAIS la valeur d'un
- * secret.
+ * Les messages d'erreur nomment la variable, le NUMÉRO de l'entrée et la règle,
+ * JAMAIS une valeur posée, pas même le `kid` : dans une paire écrite à l'envers
+ * (`secret:kid`), c'est le secret qui se trouve à la place du `kid`.
  */
 final class ConfigurationCanalPartners
 {
@@ -165,7 +166,7 @@ final class ConfigurationCanalPartners
      *
      * @throws RuntimeException
      */
-    private static function lireListe(string $variable, mixed $brut, bool $obligatoire): array
+    public static function lireListe(string $variable, mixed $brut, bool $obligatoire): array
     {
         if ($brut === null || (is_string($brut) && trim($brut) === '')) {
             if ($obligatoire) {
@@ -195,25 +196,25 @@ final class ConfigurationCanalPartners
                 throw self::refus($variable, "entrée n°{$numero} : identifiant hors format ^[a-z0-9-]{1,32}$");
             }
             if (array_key_exists($kid, $cles)) {
-                throw self::refus($variable, "identifiant « {$kid} » en double");
+                throw self::refus($variable, "entrée n°{$numero} : identifiant en double");
             }
             if (strlen($secret) < self::LONGUEUR_MIN_SECRET) {
                 throw self::refus($variable, sprintf(
-                    'secret « %s » trop court (%d octets au moins)',
-                    $kid,
+                    'entrée n°%d : secret trop court (%d octets au moins)',
+                    $numero,
                     self::LONGUEUR_MIN_SECRET,
                 ));
             }
             if (strlen(count_chars($secret, 3)) < self::CARACTERES_DISTINCTS_MIN) {
                 throw self::refus($variable, sprintf(
-                    'secret « %s » trop pauvre (%d caractères distincts au moins)',
-                    $kid,
+                    'entrée n°%d : secret trop pauvre (%d caractères distincts au moins)',
+                    $numero,
                     self::CARACTERES_DISTINCTS_MIN,
                 ));
             }
             foreach (self::PREFIXES_INTERDITS as $prefixe) {
                 if (str_starts_with(strtolower($secret), $prefixe)) {
-                    throw self::refus($variable, "secret « {$kid} » au préfixe de développement « {$prefixe} »");
+                    throw self::refus($variable, "entrée n°{$numero} : secret au préfixe de développement « {$prefixe} »");
                 }
             }
 
@@ -229,11 +230,11 @@ final class ConfigurationCanalPartners
 
     private static function refus(string $variable, string $raison): RuntimeException
     {
-        return new RuntimeException(sprintf(
+        return new ConfigurationCanalInvalide(sprintf(
             'Configuration invalide du canal Partners : %s — %s. '
             . "L'application refuse de démarrer tant que la valeur n'est pas corrigée.",
             $variable,
             $raison,
-        ));
+        ), $variable, $raison);
     }
 }

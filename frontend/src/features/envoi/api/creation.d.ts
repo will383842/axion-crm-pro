@@ -535,6 +535,8 @@ export interface components {
             debut_le?: components["schemas"]["Horodatage"];
             /** @description Départ dès la validation (sinon programmé à `debut_le`). */
             depart_immediat?: boolean;
+            /** @description Étape 1. Vrai par défaut. Écarter les personnes qui ont déjà reçu le premier message. Rendu seulement quand il vaut `false`. */
+            exclure_deja_recus?: boolean;
             heures?: {
                 a: string;
                 de: string;
@@ -546,6 +548,8 @@ export interface components {
             repli?: {
                 [key: string]: string;
             };
+            /** @description V2-36e (étape 1). Public au flux « reseau » : le brouillon n'a alors aucune cible de prospection et ne se valide pas par l'assistant. Une `cible` envoyée le retire. `null` sans `cible` : plus aucune cible ni filtre d'origine, la validation est refusée jusqu'à un nouveau choix. */
+            reseau?: components["schemas"]["PublicReseau"] | null;
             sequence?: components["schemas"]["EtapeSequence"][];
         };
         Controle: {
@@ -612,6 +616,19 @@ export interface components {
             statut: components["schemas"]["StatutMessage"];
             /** @description Version validée, la seule utilisable dans une campagne. */
             version_validee: number | null;
+        };
+        PublicReseau: {
+            /** @description Critères du registre `GET /crm/reseau-segments/criteres` (vide = tous les apporteurs au contrat). */
+            criteres: {
+                [key: string]: unknown;
+            };
+            periode: {
+                au: string;
+                du: string;
+            } | null;
+            /** @enum {string} */
+            public: "apporteurs" | "tout_le_monde";
+            texte: string;
         };
         SaisieMessage: {
             /** @description Ajouter le bloc d'information (art. 14) et le lien de désinscription. */

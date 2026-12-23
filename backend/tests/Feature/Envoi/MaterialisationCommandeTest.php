@@ -215,3 +215,23 @@ test('L5-B 5 commande : l\'étape clôture ferme les inscriptions d\'une campagn
             ->and(DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('motif_arret', 'campagne_arretee')->count())->toBe(2500);
     }
 });
+
+test('clé d\'empreinte absente : la campagne reste programmée et le journal dit pourquoi, sans adresse ; elle repart seule une fois la clé posée', function () {
+    $cle = config('envoi.cle_empreinte_personnes');
+    config(['envoi.cle_empreinte_personnes' => '']);
+    $ws = l4cEspace();
+    $id = l4cProgrammee($ws, 2);
+    $journal = Log::spy();
+    [$code, $sortie] = cmdLance('app');
+
+    expect($code)->toBe(0)->and($sortie)->toContain('a_reessayer=1')->toContain('erreurs=0')
+        ->and(DB::table('envoi_campagnes')->where('id', $id)->value('statut'))->toBe('programmee')
+        ->and(DB::table('envoi_inscriptions')->where('workspace_id', $ws)->count())->toBe(0);
+    $journal->shouldHaveReceived('warning')->once()->withArgs(fn (string $m, array $c): bool => $m === 'envoi.campagnes : campagne en attente.'
+        && $c['workspace_id'] === $ws && $c['campagne_id'] === $id && $c['motif'] === 'registre_indisponible'
+        && str_contains($c['message'], 'ENVOI_CLE_EMPREINTE_PERSONNES') && ! str_contains(json_encode($c, JSON_THROW_ON_ERROR), '@'));
+
+    config(['envoi.cle_empreinte_personnes' => $cle]);
+    [, $sortie] = cmdLance('app');
+    expect($sortie)->toContain('a_reessayer=0')->toContain('inscrits=2');
+});

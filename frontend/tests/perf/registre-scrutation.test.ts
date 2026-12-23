@@ -136,6 +136,13 @@ const REGISTRE: ReadonlyArray<{ fichier: string; nombre: number; motif: string }
       + 'et aucun evenement de campagne n est diffuse sur laravel-echo. 10 s.',
   },
   {
+    fichier: 'src/features/collecte/sites/ReparationClaude.tsx',
+    nombre: 1,
+    motif:
+      'Essai d une recette proposee : son resultat arrive par un job, sans evenement laravel-echo. 5 s, ' +
+      'et seulement tant que l essai n est pas fini.',
+  },
+  {
     fichier: 'src/features/collecte/useCollecte.ts',
     nombre: 1,
     motif:

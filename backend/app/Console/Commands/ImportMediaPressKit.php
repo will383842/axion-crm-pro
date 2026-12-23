@@ -6,6 +6,7 @@ use App\Models\Journalist;
 use App\Models\Media;
 use App\Models\Workspace;
 use App\Services\Email\MxEmailValidator;
+use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -55,7 +56,6 @@ class ImportMediaPressKit extends Command
     public function handle(MxEmailValidator $validator): int
     {
         $this->validator = $validator;
-        $dry = (bool) $this->option('dry-run');
 
         $workspaceId = $this->option('workspace') ?: Workspace::query()->orderBy('created_at')->value('id');
         if (! $workspaceId) {
@@ -64,6 +64,13 @@ class ImportMediaPressKit extends Command
             return self::FAILURE;
         }
 
+        // Sous le rôle applicatif, la RLS refuse toute écriture hors espace courant (42501).
+        return WorkspaceContext::run((string) $workspaceId, fn (): int => $this->importer((string) $workspaceId));
+    }
+
+    private function importer(string $workspaceId): int
+    {
+        $dry = (bool) $this->option('dry-run');
         $emissionsPath = database_path(self::DATA_DIR . '/emissions.json');
         $mediasPath = database_path(self::DATA_DIR . '/medias.json');
         if (! is_file($emissionsPath) || ! is_file($mediasPath)) {

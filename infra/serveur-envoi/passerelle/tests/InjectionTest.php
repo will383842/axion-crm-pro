@@ -145,7 +145,7 @@ final class InjectionTest extends PasserelleTestCase
 
     public function test_kumo_inactif_503_reservation_rendue_rejouable(): void
     {
-        $inactif = new Passerelle($this->stockage, new KumoInactif, [self::WS_A => self::CLE_A], fn (): int => $this->maintenant, static fn (int $ms) => null);
+        $inactif = new Passerelle($this->stockage, new KumoInactif, [self::WS_A => self::CLE_A], fn (): int => $this->maintenant, static fn (int $ms) => null, sources: new \Passerelle\Sources($this->fichierSources));
         $rep = $inactif->traiter($this->poster(self::corps()));
         $this->assertSame(503, $rep->statut);
         $this->assertSame('indisponible', $this->json($rep)['erreur']);

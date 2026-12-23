@@ -107,6 +107,35 @@ function appelantsDeLaCiH44(array $workflow): array
 }
 
 /**
+ * Un job place AVANT l'appel de la CI (lot E1, `decision`) ne peut pas en dependre.
+ * Il n'est admis que s'il est INOFFENSIF : l'appel de la CI l'attend, aucun secret,
+ * aucun environnement, aucune action tierce, permissions explicites en lecture seule,
+ * ni ssh ni ecriture par l'API. Tout autre job sans CI devant lui reste fautif.
+ *
+ * @param  array<string, mixed>  $jobs
+ */
+function decisionInoffensiveH44(string $nom, array $jobs): bool
+{
+    $attendu = false;
+    foreach ($jobs as $job) {
+        if (is_array($job) && str_contains((string) ($job['uses'] ?? ''), '.github/workflows/ci.yml')) {
+            $attendu = $attendu || in_array($nom, (array) ($job['needs'] ?? []), true);
+        }
+    }
+
+    $job = (array) $jobs[$nom];
+    $permissions = $job['permissions'] ?? null;
+    if (! $attendu || isset($job['environment']) || isset($job['uses']) || ! is_array($permissions)) {
+        return false;
+    }
+    if (array_diff(array_values($permissions), ['read']) !== [] || array_column((array) ($job['steps'] ?? []), 'uses') !== []) {
+        return false;
+    }
+
+    return preg_match('/secrets\b|\bssh\b|docker|(?:-X|--method)[ =]*(?:POST|PUT|PATCH|DELETE)/i', Yaml::dump($job, 10)) === 0;
+}
+
+/**
  * Les jobs qui n'ont AUCUN chemin de dependance vers un appel de la CI.
  *
  * Fermeture transitive : un job couvert est soit l'appel de la CI lui-meme,
@@ -153,7 +182,10 @@ function jobsSansGardeCiH44(array $workflow): array
         }
     }
 
-    return array_values(array_diff($noms, $couverts));
+    return array_values(array_filter(
+        array_diff($noms, $couverts),
+        fn (string $nom) => ! decisionInoffensiveH44($nom, $jobs),
+    ));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -200,6 +232,30 @@ test('H44-003 — TEMOIN : l analyse voit un deploiement nu, et ne crie pas sur 
     expect(jobsSansGardeCiH44((array) $nu))->toBe(['build-and-push', 'deploy-staging']);
     expect(jobsSansGardeCiH44((array) $garde))->toBe([]);
     expect(jobsSansGardeCiH44((array) $leurre))->toBe(['faux', 'deploy']);
+});
+
+test('H44-003 — TEMOIN : seul un job de decision inoffensif peut preceder la CI', function () {
+    $workflow = fn (array $decision, array $needs = ['decision']): array => ['jobs' => [
+        'decision' => $decision,
+        'ci' => ['uses' => './.github/workflows/ci.yml', 'needs' => $needs],
+        'deploy' => ['needs' => ['ci'], 'runs-on' => 'ubuntu-24.04'],
+    ]];
+    $sain = ['permissions' => ['contents' => 'read'], 'steps' => [['run' => 'gh api repos/x']]];
+
+    expect(jobsSansGardeCiH44($workflow($sain)))->toBe([]);
+
+    foreach ([
+        'non attendu par la CI' => $workflow($sain, []),
+        'secret' => $workflow(['steps' => [['run' => 'x', 'env' => ['A' => '${{ secrets.CLE }}']]]] + $sain),
+        'ssh' => $workflow(['steps' => [['run' => 'ssh hote']]] + $sain),
+        'ecriture API' => $workflow(['steps' => [['run' => 'gh api -X POST repos/x']]] + $sain),
+        'action tierce' => $workflow(['steps' => [['uses' => 'x/y@v1']]] + $sain),
+        'environnement' => $workflow($sain + ['environment' => 'production']),
+        'permission ecriture' => $workflow(['permissions' => ['contents' => 'write']] + $sain),
+        'permissions implicites' => $workflow(['steps' => $sain['steps']]),
+    ] as $cas => $wf) {
+        expect(jobsSansGardeCiH44($wf))->toBe(['decision'], $cas);
+    }
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

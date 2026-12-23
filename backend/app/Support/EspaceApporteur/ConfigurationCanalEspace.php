@@ -48,6 +48,11 @@ final class ConfigurationCanalEspace
             throw new RuntimeException($e->variable . ' — ' . $e->raison);
         }
 
+        // Sinon la clé d'essai, refusée en mode actif, passerait sous l'autre identifiant.
+        if (count(array_unique($cles)) !== count($cles)) {
+            throw new RuntimeException('CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS — même secret sous deux identifiants');
+        }
+
         $kidEssai = config('crm.espace_apporteur.kid_essai');
         $kidEssai = is_string($kidEssai) ? trim($kidEssai) : $kidEssai;
         if ($kidEssai !== null && $kidEssai !== '' && (! is_string($kidEssai) || ! array_key_exists($kidEssai, $cles))) {
@@ -55,12 +60,14 @@ final class ConfigurationCanalEspace
         }
 
         // Toute la configuration est parcourue, sauf ces réglages-ci : un canal ajouté plus tard est
-        // couvert sans liste à tenir, et un secret rangé dans un tableau aussi.
+        // couvert sans liste à tenir, et un secret rangé dans un tableau aussi. La casse est ignorée, et la
+        // copie en base64 cherchée elle aussi.
         $autres = config()->all();
         unset($autres['crm']['espace_apporteur']);
-        array_walk_recursive($autres, function (mixed $valeur) use ($cles): void {
-            foreach ($cles as $secret) {
-                if (is_string($valeur) && str_contains($valeur, $secret)) {
+        $ecritures = [...array_values($cles), ...array_map(fn (string $s): string => rtrim(base64_encode($s), '='), array_values($cles))];
+        array_walk_recursive($autres, function (mixed $valeur) use ($ecritures): void {
+            foreach ($ecritures as $ecriture) {
+                if (is_string($valeur) && stripos($valeur, $ecriture) !== false) {
                     throw new RuntimeException('CRM_ESPACE_APPORTEUR_ENTRANT_SECRETS — secret déjà utilisé par un autre réglage');
                 }
             }

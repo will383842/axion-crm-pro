@@ -49,8 +49,13 @@ nmap -Pn -sU -p <port-wg> <ip-gestion>   # WireGuard ne répond pas sans clé (o
 ## Redémarrer proprement
 `systemctl restart kumomta-envoi` : arrêt (`compose down`, 60 s de grâce pour vider les files), puis relance. L'unité est `Type=simple` (compose au premier plan) avec `Restart=on-failure`, et le conteneur `restart: unless-stopped` : deux niveaux cohérents. Ordre garanti après `wg0` et `nftables`. Vérifier : `curl -s http://127.0.0.1:8000/api/check-liveness/`.
 
-## Vérifier le durcissement (`cap_drop: ALL`)
-Au premier démarrage : `docker inspect --format '{{.HostConfig.CapDrop}}' <conteneur>` doit afficher `[ALL]`, puis la liveness ci-dessus doit répondre. Si KumoMTA refuse de démarrer sans une capacité précise, la nommer dans une PR dédiée (jamais `privileged`).
+## Vérifier le durcissement (`cap_drop: ALL` + trois capacités)
+Au premier démarrage : `docker inspect --format '{{.HostConfig.CapDrop}} {{.HostConfig.CapAdd}}' <conteneur>` doit afficher `[ALL]` et les seules `SETGID`, `SETUID`, `NET_BIND_SERVICE` (le lanceur démarre en root puis passe à `kumod`), puis la liveness ci-dessus doit répondre. Toute autre capacité : PR dédiée (jamais `privileged`).
+
+## Suspensions : en mémoire du moteur
+Les suspensions (« tout arrêter ») sont **perdues au redémarrage de KumoMTA**. La passerelle les garde notées et refuse toujours les nouveaux envois (503 `espace_en_pause`), mais **les messages déjà en file ne sont plus retenus**. Après tout redémarrage pendant une pause : relancer la commande `pause` (elle repose la suspension), puis vérifier la file.
+
+Si `pause` répond 502 et que la passerelle alerte `sources_invalides` : les sources lisibles ou déjà vues sont suspendues, mais `/etc/axion-envoi/sources.json` est faux. Le corriger, relancer `pause`, puis vérifier la file.
 
 ## `flush ruleset`
 `nftables.conf` commence par `flush ruleset` : il efface **tout** le jeu de règles, y compris celles de Docker (iptables-nft). Sans impact ici (`network_mode: host`, aucun port publié). Si un port est publié un jour, relancer docker après le chargement du pare-feu.

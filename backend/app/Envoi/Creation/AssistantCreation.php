@@ -483,7 +483,7 @@ final class AssistantCreation
         $elements = $this->elementsExclus($saisie);
         $effets = array_fill(0, count($elements), 0);
         $touchees = []; // entreprise => rangs des éléments qui y écartent une adresse, tous lots confondus
-        $contactees = []; // entreprises qui gardent au moins un destinataire joignable
+        $contactees = []; // entreprises dont au moins une adresse reçoit le message, même au titre d'une autre fiche
         $total = 0;
         $retenus = 0;
         $apres = 0;
@@ -534,6 +534,7 @@ final class AssistantCreation
                 } else {
                     $retenus++;
                     $contactees[$d->entrepriseId] = true;
+                    $contactees += array_fill_keys($lot->entreprisesDoublons[$d->empreinte] ?? [], true); // même adresse, portée aussi par ces fiches
                 }
             }
             if ($lot->curseurSuivant === null) {
@@ -785,7 +786,7 @@ final class AssistantCreation
     /**
      * Les 7 contrôles (et, s'il y a lieu, départ, « Exclure aussi » et filtre d'origine). Un contrôle non évalué ici est « attention », jamais « ok » : le constat peut freiner, jamais libérer.
      *
-     * @param  array{version: int, total: int, opposes: int|null, exclusions: array{string, string}|null, retenus: int|null}|null  $mesure  lue avant (`mesurerCible`) ; null = lue ici
+     * @param  array{version: int, total: int, opposes: int|null, exclusions: array{string, string}|null, retenus: int|null, aucun_sur: int|null}|null  $mesure  lue avant (`mesurerCible`) ; null = lue ici
      * @return array{controles: list<array<string, string|null>>, bloquants: int}
      */
     public function controles(string $ws, \stdClass $c, ?array $mesure = null): array
@@ -793,7 +794,7 @@ final class AssistantCreation
         if ($mesure !== null && $mesure['version'] !== (int) $c->version) {
             throw new \LogicException('mesure d\'une autre version de la campagne');
         }
-        ['total' => $total, 'opposes' => $opposes, 'exclusions' => $exclusions, 'retenus' => $retenus] = $mesure ?? $this->mesurerCible($ws, $c);
+        ['total' => $total, 'opposes' => $opposes, 'exclusions' => $exclusions, 'retenus' => $retenus, 'aucun_sur' => $aucunSur] = $mesure ?? $this->mesurerCible($ws, $c);
         $contenu = (json_decode($c->saisie, true) ?: [])['contenu'] ?? [];
         $c7 = static fn (string $code, string $libelle, string $etat, ?string $detail = null): array => compact('code', 'libelle', 'etat', 'detail');
         $nonEvalue = 'Contrôle fait par la porte d\'envoi au moment du départ ; non évalué à la création.';
@@ -804,7 +805,12 @@ final class AssistantCreation
         $capacite = array_sum(array_column($boites['trouvees'], 'limite_jour'));
 
         $liste = [
-            $c7('cible_non_vide', 'La cible contient des personnes', $restant > 0 ? 'ok' : 'bloquant', match (true) {
+            $c7('cible_non_vide', 'La cible contient des personnes', match (true) {
+                $restant <= 0 => 'bloquant',
+                $aucunSur !== null => 'attention', // la suite de la cible n'a pas été lue : ni un « ok », ni un refus
+                default => 'ok',
+            }, match (true) {
+                $restant > 0 && $aucunSur !== null => 'Aucune des ' . $aucunSur . ' premières personnes examinées ne reste après « Exclure aussi » et les retraits d\'office. La suite de la cible n\'a pas été examinée : vérifiez vos exclusions, l\'envoi pourrait ne toucher personne.',
                 $restant > 0 => null,
                 isset($contenu['reseau']) => 'Campagne adressée au réseau : elle ne se valide pas ici. La partie apporteurs se valide à l\'étape 1, au journal du réseau.',
                 $retenus !== null => 'Il ne reste personne après « Exclure aussi » et les retraits d\'office : allégez vos exclusions ou élargissez la cible.',
@@ -852,7 +858,7 @@ final class AssistantCreation
      * La partie LONGUE des contrôles : lecture de la cible (jusqu'à 3 s, le double avec « Exclure aussi »). Elle ne dépend que du contenu de la
      * campagne, désigné par sa version : elle se lit donc AVANT le verrou de l'espace, qui n'a jamais figé ni les listes ni les oppositions.
      *
-     * @return array{version: int, total: int, opposes: int|null, exclusions: array{string, string}|null, retenus: int|null} `opposes` null = non évalué (trop long)
+     * @return array{version: int, total: int, opposes: int|null, exclusions: array{string, string}|null, retenus: int|null, aucun_sur: int|null} `opposes` null = non évalué (trop long) ; `aucun_sur` = nombre de membres examinés quand la lecture s'est arrêtée sans en garder un seul
      */
     public function mesurerCible(string $ws, \stdClass $c): array
     {
@@ -867,32 +873,32 @@ final class AssistantCreation
                 $total = $this->compter($ws, $cible['type'], $cible['reference']);
             }
         }
-        [$exclusions, $retenus] = $cible === null ? [null, null] : $this->controleExclusions($ws, $c, $cible);
+        [$exclusions, $retenus, $aucunSur] = $cible === null ? [null, null, null] : $this->controleExclusions($ws, $c, $cible);
 
-        return ['version' => (int) $c->version, 'total' => $total, 'opposes' => $opposes, 'exclusions' => $exclusions, 'retenus' => $retenus];
+        return ['version' => (int) $c->version, 'total' => $total, 'opposes' => $opposes, 'exclusions' => $exclusions, 'retenus' => $retenus, 'aucun_sur' => $aucunSur];
     }
 
     /**
-     * « Exclure aussi », mesuré par la sélection réelle. Rien de saisi : [null, null].
+     * « Exclure aussi », mesuré par la sélection réelle. Rien de saisi : [null, null, null].
      *
      * @param  array<string, mixed>  $cible
-     * @return array{0: array{string, string}|null, 1: int|null} [état et détail du contrôle, personnes retenues si la cible a été lue en entier]
+     * @return array{0: array{string, string}|null, 1: int|null, 2: int|null} [état et détail du contrôle, personnes retenues si la cible a été lue en entier, membres examinés si la lecture partielle n'en garde aucun]
      */
     private function controleExclusions(string $ws, \stdClass $c, array $cible): array
     {
         if (! $this->aDesExclusions(json_decode((string) $c->saisie, true))) {
-            return [null, null];
+            return [null, null, null];
         }
         try {
             $e = $this->estimerJoignables($ws, $cible, $c->id);
         } catch (ErreurCreation $x) {
             if ($x->erreur === 'exclusions_illisibles') {
-                return [['bloquant', $x->getMessage()], null];
+                return [['bloquant', $x->getMessage()], null, null];
             }
             $e = null;
         }
         if ($e === null) {
-            return [['attention', 'Effet non mesuré ici ; vos exclusions s\'appliquent à la préparation de l\'envoi.'], null];
+            return [['attention', 'Effet non mesuré ici ; vos exclusions s\'appliquent à la préparation de l\'envoi.'], null, null];
         }
         $n = (int) $e['exclusions']['saisies'];
         $sur = $e['complet'] ? '' : ' parmi les ' . $e['total'] . ' premières examinées';
@@ -913,6 +919,7 @@ final class AssistantCreation
         return [
             [$sansEffet || $autreAdresse ? 'attention' : 'ok', $resume . $sur . '. ' . $detail],
             $e['complet'] ? (int) $e['restant'] : null,
+            ! $e['complet'] && (int) $e['restant'] === 0 ? (int) $e['total'] : null,
         ];
     }
 

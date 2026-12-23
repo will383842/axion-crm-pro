@@ -4,6 +4,7 @@ namespace App\Envoi\Liens;
 
 use App\Envoi\FeuVert\DepotPreuves;
 use App\Envoi\Reglages\DepotReglages;
+use App\Envoi\Sequence\ComposeurSequenceMessage;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -67,7 +68,7 @@ final class LectureLiens
             GROUP BY 1, 2, 3 ORDER BY count(*) DESC, 1, 2, 3 LIMIT ?
             SQL, [$ws, $campagne, MotifLien::PREFIXE, MotifLien::ANCIEN_PREFIXE, self::GROUPES_MAX]);
         $identite = $lignes === [] ? [] : $this->reglages->identite($ws);
-        $pied = implode("\n", array_intersect_key($identite, array_flip(['raison_sociale', 'forme', 'adresse_postale', 'bloc_information'])));
+        $pied = $identite === [] ? '' : ComposeurSequenceMessage::pied($identite);
 
         $groupes = [];
         foreach ($lignes as $l) {
@@ -159,7 +160,7 @@ final class LectureLiens
      */
     private static function hotes(string $texte, ?string $valeur): array
     {
-        $rendu = (string) preg_replace_callback('/\{\{(.*?)\}\}/s', static fn (array $m): string => $valeur ?? trim(explode('|', $m[1], 2)[1] ?? ''), $texte);
+        $rendu = ControleurLiens::avecReplis($texte, $valeur);
 
         // Seuls les hôtes sont lus ici : ils ne dépendent ni du domaine d'envoi, ni du type, ni du rang.
         return (new ControleurLiens)->analyser("Subject: s\r\n\r\n" . $rendu, 'example.test', TypeCampagne::ProspectionFroid, 1)['hotes'];

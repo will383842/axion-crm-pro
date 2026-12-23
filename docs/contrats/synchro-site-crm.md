@@ -166,4 +166,8 @@ Tous les champs sont obligatoires sauf `siret`. Les deux niveaux sont **fermés*
   (ouverture, puis prolongation ou réattribution, puis fin).
 - **Stockage** : `reseau_apporteur_historique`, espace « reseau-apporteurs », ajout seul, RLS forcée.
 - **Lecture** : `GET /api/v1/companies/{id}/historique-apporteurs`, rôle owner seulement, une entreprise à la
-  fois. Jamais de compte, d'agrégat ni de liste par apporteur.
+  fois. Jamais de compte, d'agrégat ni de liste par apporteur. Contrat : `backend/openapi/crm/historique-apporteurs.yaml`.
+- **Lien vers la console du site (V3-09)** : la même réponse porte `lien_console`,
+  `<CONSOLE_SITE_URL>/apporteurs/entreprises?siren=<9 chiffres>`, construit par le serveur. Variable vide, base qui
+  n'est pas en https, SIREN absent ou faux (9 chiffres et clé de Luhn) : la clé est absente, sans erreur. Le CRM
+  n'appelle jamais cette adresse. Côté site, la page doit exister à ce chemin et vérifier elle-même les droits.

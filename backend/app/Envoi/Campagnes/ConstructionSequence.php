@@ -34,6 +34,22 @@ final class ConstructionSequence
     }
 
     /**
+     * Corps que `construire()` donnera à cette campagne programmée, lus sans verrou et sans rien écrire. Une campagne que la construction
+     * refuserait n'enverra rien : aucun corps.
+     *
+     * @param  \stdClass  $campagne  au moins `saisie` et `nb_etapes`
+     * @return list<string>
+     */
+    public function corpsPrevus(string $ws, \stdClass $campagne): array
+    {
+        try {
+            return array_column($this->textes($ws, PlanSequence::depuisCampagne($campagne), false), 'corps');
+        } catch (ConstructionRefusee) {
+            return [];
+        }
+    }
+
+    /**
      * Rejoue $f sur interblocage (40P01) ou échec de sérialisation (40001), HORS transaction englobante seulement.
      * Toute erreur de base devient une ConstructionRefusee : jamais de QueryException brute.
      *
@@ -127,13 +143,13 @@ final class ConstructionSequence
      *
      * @return array<string, array{objet: string, corps: string}>
      */
-    private function textes(string $ws, PlanSequence $plan): array
+    private function textes(string $ws, PlanSequence $plan, bool $verrou = true): array
     {
         $ids = array_values(array_unique(array_column($plan->etapes, 'message_id')));
         sort($ids);
         $out = [];
         foreach ($ids as $id) {
-            $m = DB::selectOne('SELECT statut, version_validee FROM envoi_modeles WHERE workspace_id = ? AND id = ? FOR SHARE', [$ws, $id]);
+            $m = DB::selectOne('SELECT statut, version_validee FROM envoi_modeles WHERE workspace_id = ? AND id = ?' . ($verrou ? ' FOR SHARE' : ''), [$ws, $id]);
             if ($m === null || $m->statut !== 'valide' || $m->version_validee === null) {
                 throw new ConstructionRefusee('etapes_invalides', false, 'Un message type de la séquence n\'est pas validé.');
             }

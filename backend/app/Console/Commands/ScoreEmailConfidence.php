@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\ParcourtLesEspaces;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
 use App\Services\Email\EmailConfidenceService;
@@ -25,10 +26,12 @@ use Illuminate\Support\Facades\DB;
  */
 class ScoreEmailConfidence extends Command
 {
+    use ParcourtLesEspaces;
+
     protected $signature = 'prospection:score-email-confidence
         {--shards=1 : Nombre de partitions (exécution distribuée)}
         {--shard=0 : Index de cette partition [0, shards-1]}
-        {--limit=0 : Nombre max de contacts traités (0 = illimité)}
+        {--limit=0 : Par espace, nombre max de contacts puis de sociétés notés (0 = illimité)}
         {--refresh : Recalcule TOUT (ignore email_confidence déjà posé)}';
 
     protected $description = 'Score de confiance email A/B/C (déterministe, sans SMTP) sur contacts + best_email_confidence société. Reprenable, shardable.';
@@ -51,16 +54,18 @@ class ScoreEmailConfidence extends Command
         $scope = $shards > 1 ? "shard {$shard}/{$shards}" : 'global';
         $this->info("Scoring email confidence ({$scope}, " . ($refresh ? 'refresh' : 'incrémental') . ')…');
 
-        $contacts = $this->scoreContacts($scorer, $shards, $shard, $limit, $refresh);
-        $companies = $this->scoreCompanies($scorer, $shards, $shard, $refresh);
+        return $this->dansChaqueEspaceActif(function (string $espace) use ($scorer, $shards, $shard, $limit, $refresh): int {
+            $contacts = $this->scoreContacts($espace, $scorer, $shards, $shard, $limit, $refresh);
+            $companies = $this->scoreCompanies($espace, $scorer, $shards, $shard, $limit, $refresh);
 
-        $this->info("✅ Terminé : {$contacts} contacts scorés · {$companies} sociétés (best_email_confidence).");
+            $this->info("✅ Terminé : {$contacts} contacts scorés · {$companies} sociétés (best_email_confidence).");
 
-        return self::SUCCESS;
+            return self::SUCCESS;
+        });
     }
 
     /** Phase 1 — score chaque contact (email vs site de sa société). */
-    private function scoreContacts(EmailConfidenceService $scorer, int $shards, int $shard, int $limit, bool $refresh): int
+    private function scoreContacts(string $espace, EmailConfidenceService $scorer, int $shards, int $shard, int $limit, bool $refresh): int
     {
         $now = now()->format('Y-m-d H:i:sP');
         $lastId = 0;
@@ -69,6 +74,8 @@ class ScoreEmailConfidence extends Command
         while (true) {
             $rows = DB::table('contacts as ct')
                 ->leftJoin('companies as co', 'co.id', '=', 'ct.company_id')
+                ->where('ct.workspace_id', $espace)
+                ->whereNull('ct.deleted_at')
                 ->whereNotNull('ct.email')
                 ->where('ct.id', '>', $lastId)
                 ->when(! $refresh, fn ($q) => $q->whereNull('ct.email_confidence'))
@@ -87,6 +94,14 @@ class ScoreEmailConfidence extends Command
             $bindings = [$now];
             foreach ($rows as $row) {
                 $conf = $scorer->score((string) $row->email, self::siteDeReference($row));
+                // Adresse inexploitable, note déjà vide : rien à écrire, et elle ne consomme pas `--limit` à chaque passage.
+                if ($conf === null && ! $refresh) {
+                    continue;
+                }
+                if ($limit > 0 && $processed >= $limit) {
+                    break;
+                }
+                $processed++;
                 $values[] = '(?::bigint, ?::char)';
                 $bindings[] = $row->id;
                 $bindings[] = $conf; // null autorisé (CHECK IN A/B/C ou NULL)
@@ -94,9 +109,10 @@ class ScoreEmailConfidence extends Command
 
             $sql = 'UPDATE contacts AS c SET email_confidence = v.conf, updated_at = ?::timestamptz '
                 . 'FROM (VALUES ' . implode(',', $values) . ') AS v(id, conf) WHERE c.id = v.id';
-            DB::update($sql, $bindings);
+            if ($values !== []) {
+                DB::update($sql, $bindings);
+            }
 
-            $processed += $rows->count();
             $lastId = (int) $rows->last()->id;
             $this->line("  … {$processed} contacts scorés");
 
@@ -112,7 +128,7 @@ class ScoreEmailConfidence extends Command
      * Phase 2 — best_email_confidence société = meilleure confiance (A>B>C)
      * parmi ses contacts + son email_generic.
      */
-    private function scoreCompanies(EmailConfidenceService $scorer, int $shards, int $shard, bool $refresh): int
+    private function scoreCompanies(string $espace, EmailConfidenceService $scorer, int $shards, int $shard, int $limit, bool $refresh): int
     {
         $now = now()->format('Y-m-d H:i:sP');
         $lastId = 0;
@@ -120,6 +136,7 @@ class ScoreEmailConfidence extends Command
 
         while (true) {
             $companies = DB::table('companies as co')
+                ->where('co.workspace_id', $espace)
                 ->where('co.id', '>', $lastId)
                 ->when($shards > 1, fn ($q) => $q->whereRaw('co.id % ? = ?', [$shards, $shard]))
                 ->when(! $refresh, fn ($q) => $q->whereNull('co.best_email_confidence'))
@@ -130,6 +147,7 @@ class ScoreEmailConfidence extends Command
                             $sub->select(DB::raw(1))
                                 ->from('contacts')
                                 ->whereColumn('contacts.company_id', 'co.id')
+                                ->whereNull('contacts.deleted_at')
                                 ->whereNotNull('contacts.email');
                         });
                 })
@@ -148,7 +166,8 @@ class ScoreEmailConfidence extends Command
             $ids = $companies->pluck('id')->all();
             $contactConf = DB::table('contacts')
                 ->whereIn('company_id', $ids)
-                ->whereNotNull('email_confidence')
+                ->whereNull('deleted_at')
+                ->whereNotNull('email')
                 ->get(['company_id', 'email_confidence', 'email', 'discovery_source'])
                 ->groupBy('company_id');
 
@@ -168,7 +187,12 @@ class ScoreEmailConfidence extends Command
                     )) {
                         continue;
                     }
-                    $rang = $this->rank((string) $c->email_confidence);
+                    // Contact pas encore noté (passage borné) : noté ici, sinon la fiche garderait une note trop basse.
+                    $note = $c->email_confidence ?? $scorer->score((string) $c->email, self::siteDeReference($co));
+                    if ($note === null) {
+                        continue;
+                    }
+                    $rang = $this->rank((string) $note);
                     // Site deviné non vérifié : un « A » écrit avant le lot N5
                     // (domaine = site DEVINÉ) ne vaut pas mieux que B.
                     $ranks[] = $co->site_non_verifie ? max($rang, 2) : $rang;
@@ -187,6 +211,13 @@ class ScoreEmailConfidence extends Command
                     }
                 }
                 $best = empty($ranks) ? null : $this->char(min($ranks));
+                if ($best === null && ! $refresh) {
+                    continue;
+                }
+                if ($limit > 0 && $processed >= $limit) {
+                    break;
+                }
+                $processed++;
                 $values[] = '(?::bigint, ?::char)';
                 $bindings[] = $co->id;
                 $bindings[] = $best;
@@ -194,10 +225,15 @@ class ScoreEmailConfidence extends Command
 
             $sql = 'UPDATE companies AS c SET best_email_confidence = v.conf, updated_at = ?::timestamptz '
                 . 'FROM (VALUES ' . implode(',', $values) . ') AS v(id, conf) WHERE c.id = v.id';
-            DB::update($sql, $bindings);
+            if ($values !== []) {
+                DB::update($sql, $bindings);
+            }
 
-            $processed += $companies->count();
             $lastId = (int) $companies->last()->id;
+
+            if ($limit > 0 && $processed >= $limit) {
+                break;
+            }
         }
 
         return $processed;

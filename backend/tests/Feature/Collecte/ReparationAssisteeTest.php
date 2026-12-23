@@ -14,6 +14,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -22,6 +23,7 @@ uses(TestCase::class, RefreshDatabase::class);
 beforeEach(function () {
     $this->seed(PermissionsAndRolesSeeder::class);
     Carbon::setTestNow('2026-12-16 10:00:00');
+    Sleep::fake(); // attente entre deux requêtes notée au lieu d'être dormie ; vraie attente : TransportRythmeTest
     Http::preventStrayRequests();
     Queue::fake();
     config(['collecte.recettes_claude_enabled' => true, 'crm.enrichissement.payant_actif' => true, 'services.anthropic.modele' => 'claude-haiku-5-5',
@@ -99,6 +101,7 @@ test('réparation : 3 pages masquées vers Claude, nouvelle version proposée (o
     $this->actingAs($u)->getJson("/api/v1/collecte/sites/{$s}/recette")->assertOk()->assertJsonPath('data.version', 1)->assertJsonPath('data.id', $r);
     Queue::assertPushed(EssaiRecetteJob::class, fn ($j) => $j->siteId === $s && $j->version === 2);
     Http::assertSentCount(5); // robots.txt, 3 pages, 1 appel Claude
+    Sleep::assertSequence(array_fill(0, 3, Sleep::for(1000)->milliseconds())); // politesse : une attente avant chaque page
     Http::assertSent(fn (Request $q): bool => $q->url() === 'https://api.anthropic.com/v1/messages'
         && ! str_contains($q->body(), '04 00 00 00 01') && ! str_contains($q->body(), 'secret@') && str_contains($q->body(), '[TEL]'));
     expect(DB::table('audit_logs')->where('workspace_id', $e)->where('event_type', 'COLLECTE_RECETTE_REPARATION')->count())->toBe(1);

@@ -543,6 +543,13 @@ return [
     'console_v2' => env('CRM_CONSOLE_V2_ENABLED', false),
 
     /*
+    | V3-09 — adresse de base (https) de la console du SITE, pour le lien « Voir l'historique des apporteurs » de la
+    | fiche entreprise (rôle owner seul, `LienConsoleApporteurs`). Vide = pas de lien. Le CRM ne l'appelle jamais.
+    | Cette adresse est interne : elle ne s'écrit que dans le `.env` du serveur, jamais dans ce dépôt PUBLIC.
+    */
+    'console_site_url' => env('CONSOLE_SITE_URL', ''),
+
+    /*
     | 🔴 C19-011 (S3) — LA SONDE DE SANTE DES MANDATAIRES NE VERIFIAIT AUCUN
     | CERTIFICAT.
     |

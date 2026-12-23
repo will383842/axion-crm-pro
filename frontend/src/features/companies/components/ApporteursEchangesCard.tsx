@@ -1,10 +1,12 @@
 /**
  * V4-13 — carte « Historique des apporteurs » de la fiche entreprise : qui a eu cette entreprise, dans quel état et
  * de quand à quand. Rôle owner SEULEMENT : pour tout autre rôle, ni carte ni requête (le serveur répond 403).
+ * V3-09 : le lien vers la console du site vient du serveur ; sans lui, rien ne s'affiche.
  * Une entreprise à la fois : aucun compte, aucun total, aucun classement par apporteur.
  */
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
+import { ExternalLink } from 'lucide-react';
 
 import { Card, CardEyebrow, CardHeader, CardTitle, QueryErrorState, Spinner } from '@/components/ui';
 import { useEstOwner } from '@/features/propositions/useEstOwner';
@@ -20,6 +22,13 @@ export interface PeriodeApporteur {
   siret: string | null;
   /** `id` nul : aucune fiche ne porte cette référence (« apporteur inconnu »). `reference` : reçue, forme libre. */
   apporteur: { id: string | null; nom: string; reference: string };
+}
+
+/** `GET /companies/{id}/historique-apporteurs` (contrat : backend/openapi/crm/historique-apporteurs.yaml). */
+export interface HistoriqueApporteurs {
+  data: PeriodeApporteur[];
+  /** Adresse complète dans la console du site ; absente si le serveur n'en a pas. */
+  lien_console?: string;
 }
 
 const LIBELLES: Record<EtatAttribution, string> = {
@@ -50,12 +59,14 @@ export function ApporteursEchangesCard({ companyId }: { companyId: number }) {
 }
 
 function Contenu({ companyId }: { companyId: number }) {
-  const { data, error, refetch } = useQuery({
+  const { data: reponse, error, refetch } = useQuery({
     queryKey: ['historique-apporteurs', companyId],
     queryFn: async () =>
-      (await api.get<{ data: PeriodeApporteur[] }>(`/companies/${companyId}/historique-apporteurs`)).data.data,
+      (await api.get<HistoriqueApporteurs>(`/companies/${companyId}/historique-apporteurs`)).data,
     retry: false,
   });
+  const data = reponse?.data;
+  const lien = reponse?.lien_console;
 
   return (
     <Card padding="md">
@@ -102,6 +113,18 @@ function Contenu({ companyId }: { companyId: number }) {
           ))}
         </ol>
       )}
+      {lien !== undefined ? (
+        <a
+          href={lien}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-3 inline-flex items-center gap-1 text-sm text-brand-600 hover:underline dark:text-sky-400"
+        >
+          Voir l’historique des apporteurs
+          <span className="sr-only"> (console du site, nouvel onglet)</span>
+          <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+        </a>
+      ) : null}
     </Card>
   );
 }

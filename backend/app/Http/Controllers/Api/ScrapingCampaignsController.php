@@ -313,6 +313,14 @@ class ScrapingCampaignsController extends ApiController
             ], 422);
         }
 
+        // Jamais partie (date de départ dépassée) : reprendre, c'est la lancer. Le suivi seul ne créerait aucune collecte.
+        if ($campaign->paused_reason === ScrapingCampaign::PAUSE_DEPART_DEPASSE) {
+            $campaign->update(['status' => 'running', 'started_at' => now(), 'paused_at' => null, 'paused_reason' => null]);
+            dispatch((new LaunchCampaignJob($campaign->id))->pourEspace((string) $campaign->workspace_id));
+
+            return $this->ok(new ScrapingCampaignResource($campaign->fresh()));
+        }
+
         $campaign->update([
             'status' => 'running',
             'paused_at' => null,

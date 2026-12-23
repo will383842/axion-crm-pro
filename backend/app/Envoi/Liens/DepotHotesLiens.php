@@ -30,6 +30,9 @@ final class DepotHotesLiens
     /** Espaces qu'`aControler()` n'a pas pu lire : la commande qui l'appelle doit finir en échec. */
     public int $espacesEnErreur = 0;
 
+    /** Espaces qui ont des messages à venir mais dont le lien de désinscription n'est pas calculable : son hôte n'est PAS contrôlé. */
+    public int $espacesSansDesinscription = 0;
+
     private const COLONNES = ['id', 'hote', 'liste_statut', 'liste_zone', 'liste_controle_le', 'non_liste_le', 'suspendu_le', 'suspension_motif',
         'sonde_statut', 'sonde_detail', 'sonde_controle_le', 'repris_le', 'repris_par'];
 
@@ -139,7 +142,8 @@ final class DepotHotesLiens
     }
 
     /**
-     * Inscrit le site principal et les hôtes des séquences actives de chaque espace d'envoi, puis rend les hôtes à contrôler.
+     * Inscrit le site principal et les hôtes des messages à venir de chaque espace d'envoi (corps, pied, désinscription : `HotesPrevus`),
+     * puis rend les hôtes à contrôler.
      * Un espace en erreur est journalisé et compté (`espacesEnErreur`) ; les autres sont contrôlés quand même.
      *
      * @return array<string, list<array{ws: string, id: int, sonde_le: ?string}>> hôte => ses lignes (un même hôte n'est contrôlé qu'une fois)
@@ -147,7 +151,7 @@ final class DepotHotesLiens
     public function aControler(): array
     {
         $r = [];
-        $this->espacesEnErreur = 0;
+        $this->espacesEnErreur = $this->espacesSansDesinscription = 0;
         foreach (DB::table('workspaces')->whereNull('deleted_at')->pluck('id') as $ws) {
             $ws = (string) $ws;
             try {
@@ -341,18 +345,13 @@ final class DepotHotesLiens
     /** @return list<string> */
     private function hotesDesSequences(string $ws): array
     {
-        $hotes = [];
-        $corps = DB::table('envoi_sequence_etapes AS e')->join('envoi_sequences AS s', fn ($j) => $j->on('s.id', 'e.sequence_id')->on('s.workspace_id', 'e.workspace_id'))
-            ->where('e.workspace_id', $ws)
-            // Séquence en cours, ou pas encore remplie (campagne en préparation) : l'hôte est contrôlé AVANT le premier départ.
-            ->whereRaw("(EXISTS (SELECT 1 FROM envoi_inscriptions i WHERE i.workspace_id = e.workspace_id AND i.sequence_id = e.sequence_id AND i.statut = 'active')
-                OR NOT EXISTS (SELECT 1 FROM envoi_inscriptions i WHERE i.workspace_id = e.workspace_id AND i.sequence_id = e.sequence_id))")
-            ->pluck('e.corps');
-        foreach ($corps as $texte) {
-            $hotes = [...$hotes, ...ControleurLiens::hotesDuTexte((string) $texte)['liens']];
+        $prevus = app(HotesPrevus::class)->pour($ws);
+        if (! $prevus['desinscription']) {
+            $this->espacesSansDesinscription++;
+            Log::warning('envoi.liens_desinscription_non_calculable : hôte du lien de désinscription non contrôlé, vérifier les réglages ENVOI_DESINSCRIPTION_* et les boîtes actives.', ['workspace_id' => $ws]);
         }
 
-        return array_values(array_unique($hotes));
+        return $prevus['hotes'];
     }
 
     /** Un résultat inchangé n'est réécrit qu'une fois par heure. */

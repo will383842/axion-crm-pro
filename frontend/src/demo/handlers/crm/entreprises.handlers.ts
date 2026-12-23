@@ -10,7 +10,7 @@ import { http, HttpResponse, type HttpHandler } from 'msw';
 import { demoDb } from '../../base';
 import { zoneEntreprises, type FicheEntreprise } from '../../donnees/crm/entreprises';
 import { genererTechniqueDemo, type LigneRoumanie } from '../../donnees/crm/technique';
-import type { PeriodeApporteur } from '@/features/companies/components/ApporteursEchangesCard';
+import type { HistoriqueApporteurs, PeriodeApporteur } from '@/features/companies/components/ApporteursEchangesCard';
 import type { Entreprise } from '../../donnees/types';
 import { maintenant } from '../../horloge';
 import { api, delai, erreur, filtrerTexte, paginer, repondreEtatForce } from '../../outils';
@@ -283,7 +283,9 @@ export const handlers: HttpHandler[] = [
             { etat: 'echue', du: '2026-05-11T09:00:00Z', au: null, siret: null, apporteur: connu },
             { etat: 'declaree', du: '2026-06-02T09:00:00Z', au: null, siret: null, apporteur: { id: null, nom: 'apporteur inconnu', reference: 'site:apporteur:00000000-0000-4000-8000-00000000000b' } },
           ];
-    return HttpResponse.json({ data });
+    // V3-09 — adresse fictive : en vrai, le serveur la construit depuis `CONSOLE_SITE_URL`.
+    const reponse: HistoriqueApporteurs = { data, lien_console: `https://console.example.invalid/apporteurs/entreprises?siren=${e.siren}` };
+    return HttpResponse.json(reponse);
   }),
 
   http.get(api('/companies/:id/taches'), async ({ params }) => {

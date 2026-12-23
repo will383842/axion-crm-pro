@@ -165,7 +165,7 @@ final class ConfigurationCanalPartners
      *
      * @throws RuntimeException
      */
-    private static function lireListe(string $variable, mixed $brut, bool $obligatoire): array
+    public static function lireListe(string $variable, mixed $brut, bool $obligatoire): array
     {
         if ($brut === null || (is_string($brut) && trim($brut) === '')) {
             if ($obligatoire) {

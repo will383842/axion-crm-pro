@@ -51,6 +51,11 @@ class RouteServiceProvider extends ServiceProvider
             ? Limit::none()
             : Limit::perMinute(600)->by($r->ip()));
 
+        // V4-02 — même raisonnement : aucun en-tête de limite ni 429 tant que le canal est éteint.
+        RateLimiter::for('espace-apporteur', fn (Request $r) => config('crm.espace_apporteur.mode') === 'off'
+            ? Limit::none()
+            : Limit::perMinute(600)->by($r->ip()));
+
         // Sprint 19.6 — scraper endpoints (anti-abus + protection quotas externes).
         // scraper-launch : 10/min/user (~1 launch/6s), couvre /coverage/launch + cancel + retry.
         // scraper-list   : 60/min/user, lecture historique.

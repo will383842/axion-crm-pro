@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { AxiosError } from 'axios';
 import type { ReactNode } from 'react';
 import type * as Api from '@/lib/api';
 
@@ -28,7 +29,8 @@ vi.mock('sonner', () => ({ toast }));
 const { CollecteAssistantPage } = await import('@/features/collectes/CollecteAssistantPage');
 
 const FICHE = { to: '/collectes/$collecteId', params: { collecteId: '7' } };
-const refus = (message?: string) => Object.assign(new Error('refus'), { response: { status: 503, data: { error: 'mise_en_file_impossible', message } } });
+const reponse = (status: number, data: unknown) => Object.assign(new Error('refus'), { response: { status, data } });
+const refus = (message?: string, status?: string) => reponse(503, { error: 'mise_en_file_impossible', message, status });
 
 async function creerEtLancer() {
   const utilisateur = userEvent.setup();
@@ -45,10 +47,18 @@ const creations = () => post.mock.calls.filter(([url]) => url === '/collectes').
 beforeEach(() => { vi.clearAllMocks(); });
 
 describe('assistant de collecte : démarrage en échec après une création réussie', () => {
+  const PAS_LANCEE = 'Collecte créée, mais pas lancée';
+  const NON_CONFIRME = 'Démarrage non confirmé';
   it.each([
-    ['message du serveur', refus('La file de travail ne répond pas.'), 'La file de travail ne répond pas.'],
-    ['réponse sans message', new Error('réseau coupé'), 'état'],
-  ])('ouvre la fiche déjà créée et dit l’erreur (%s)', async (_cas, erreur, attendu) => {
+    ['message du serveur', refus('La file de travail ne répond pas.'), PAS_LANCEE, 'La file de travail ne répond pas.'],
+    ['rendue au brouillon', refus('La file de travail ne répond pas.', 'draft'), PAS_LANCEE, 'La file de travail ne répond pas.'],
+    ['refus sans message', reponse(422, { error: 'invalid_state' }), PAS_LANCEE, 'état'],
+    ['réseau coupé, sans réponse', new Error('réseau coupé'), NON_CONFIRME, 'état'],
+    ['délai dépassé', new AxiosError('timeout of 30000ms exceeded', 'ECONNABORTED'), NON_CONFIRME, 'état'],
+    ['503, collecte en cours', refus('Elle a été modifiée entre-temps, vérifiez son état.', 'running'), NON_CONFIRME, 'vérifiez son état'],
+    ['503 du serveur frontal', reponse(503, '<html>'), NON_CONFIRME, 'état'],
+    ['refus, collecte déjà en cours', reponse(422, { error: 'invalid_state', status: 'running' }), NON_CONFIRME, 'état'],
+  ])('ouvre la fiche déjà créée et dit l’erreur (%s)', async (_cas, erreur, titre, attendu) => {
     post.mockImplementation((url: string) => (url === '/collectes' ? Promise.resolve({ data: { id: 7 } }) : Promise.reject(erreur)));
     await creerEtLancer();
 
@@ -58,7 +68,8 @@ describe('assistant de collecte : démarrage en échec après une création réu
     expect(toast.success).not.toHaveBeenCalled();
     const dit = JSON.stringify(toast.error.mock.calls);
     expect(toast.error).toHaveBeenCalledTimes(1);
-    expect(dit).toContain('Collecte créée, mais pas lancée');
+    expect(dit).toContain(titre);
+    expect(dit).not.toContain(titre === PAS_LANCEE ? NON_CONFIRME : PAS_LANCEE);
     expect(dit).toContain(attendu);
   });
 

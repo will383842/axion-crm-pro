@@ -288,6 +288,9 @@ export function SettingsPage() {
                     name="cost_cap_eur"
                     type="number"
                     step="0.01"
+                    min="0"
+                    // Champ vide = `Number('')` = 0 : l'IA serait coupée sans que personne l'ait demandé.
+                    required
                     defaultValue={String(ws.data.cost_cap_eur)}
                   />
                   <span className="mt-1 block text-xs text-slate-500">

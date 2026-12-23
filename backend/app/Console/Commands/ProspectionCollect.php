@@ -4,8 +4,8 @@ namespace App\Console\Commands;
 
 use App\Contracts\InseeClient;
 use App\Crm\EspaceProspection;
+use App\Crm\Insee\FusionFicheInsee;
 use App\Crm\Insee\LigneFicheInsee;
-use App\Crm\Referentiels\Classement;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -64,32 +64,24 @@ class ProspectionCollect extends Command
 
         $count = 0;
         $start = microtime(true);
+        /** @var list<array<string, mixed>&array{siren: string}> $buffer */
         $buffer = [];
 
         // Insertion par LOTS (upsert 500 lignes à la fois) — bien plus rapide que
         // ligne par ligne. Clé de conflit : (workspace_id, siren).
-        $flush = function () use (&$buffer): void {
+        $flush = function () use (&$buffer, $workspaceId): void {
             if ($buffer === []) {
                 return;
             }
-            DB::table('companies')->upsert(
-                $buffer,
-                ['workspace_id', 'siren'],
-                // `entity_nature` est posée à la CRÉATION seulement : une nature
-                // déjà décidée (à la main, par un import) n'est jamais réécrite.
-                [
-                    'denomination', 'naf', 'legal_form', 'effectif_range', 'size_category',
-                    'naf_nomenclature', 'naf_rev2', 'address', 'postcode', 'city', 'city_name', 'insee',
-                    'siret', 'enseigne', 'metadata', 'discovery_source', 'department_code', 'region_code', 'updated_at',
-                    // Même règle que `Classement::secteurRetenu()` : un code NAF
-                    // muet (`non_classe`) ne remplace pas un secteur valide déjà
-                    // posé (`interprofessionnel`, secteur représenté).
-                    'sector_main' => DB::raw(
-                        "CASE WHEN excluded.sector_main = 'non_classe' AND companies.sector_main IN ("
-                        . Classement::secteursConservables() . ') THEN companies.sector_main ELSE excluded.sector_main END',
-                    ),
-                ],
-            );
+            // Une fiche protégée n'est pas touchée (`FichesProtegees`) ; pour les
+            // autres, `FusionFicheInsee` dit ce qu'une donnée INSEE peut écrire
+            // (jamais du vide, jamais une retouche, `metadata` fusionné).
+            // `entity_nature` est posée à la CRÉATION seulement.
+            $proteges = FusionFicheInsee::sirensProteges((string) $workspaceId, array_column($buffer, 'siren'));
+            $lignes = array_values(array_filter($buffer, static fn (array $l): bool => ! isset($proteges[$l['siren']])));
+            if ($lignes !== []) {
+                DB::table('companies')->upsert($lignes, ['workspace_id', 'siren'], FusionFicheInsee::colonnesUpsert());
+            }
             $buffer = [];
         };
 

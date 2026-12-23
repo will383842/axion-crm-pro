@@ -50,7 +50,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   return (
     <button
       ref={ref}
-      disabled={disabled ?? loading}
+      disabled={disabled === true || loading === true}
       className={cn(
         'inline-flex items-center justify-center font-medium transition-[transform,background-color,box-shadow,color,opacity]',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1',

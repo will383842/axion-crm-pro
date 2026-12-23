@@ -1,0 +1,38 @@
+openapi: 3.1.0
+info:
+  title: CRM — sessions
+  version: 0.1.0
+  description: |
+    Gestes « déconnecter partout ». Chaque geste écrit une ligne `sessions.fermees` dans le journal
+    (écriture stricte : journal en échec → 503, rien n'est révoqué). Aucune adresse IP n'est journalisée. Fiche L8-06.
+servers:
+  - url: /api/v1
+paths:
+  /auth/sessions/fermer-toutes:
+    post:
+      operationId: fermerMesAutresSessions
+      summary: Ferme toutes mes autres sessions et mes jetons ; la session courante survit
+      responses:
+        '200':
+          description: Nombre de jetons révoqués.
+          content:
+            application/json:
+              schema: { type: object, required: [fermees], properties: { fermees: { type: integer } } }
+        '401': { description: Non authentifié. }
+        '503': { description: Journal indisponible, rien n'est révoqué. }
+  /users/{user}/sessions/fermer:
+    post:
+      operationId: fermerSessionsDunCompte
+      summary: Ferme toutes les sessions et tous les jetons d'un compte de l'espace
+      description: Permission `users.manage`. Un owner n'est fermé que par un owner (403).
+      parameters:
+        - { name: user, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Nombre de jetons révoqués.
+          content:
+            application/json:
+              schema: { type: object, required: [fermees], properties: { fermees: { type: integer } } }
+        '403': { description: Permission absente, ou owner protégé. }
+        '404': { description: Compte inconnu ou hors de l'espace. }
+        '503': { description: Journal indisponible, rien n'est révoqué. }

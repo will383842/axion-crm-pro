@@ -110,6 +110,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/envoi/campagnes/{id}/forcer-liens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Forcer les motifs forçables du contrôle des liens pour un ensemble d'hôtes (tracé, ajout seul)
+         * @description Réservé à l'opérateur plateforme (liste d'identifiants posée dans l'environnement), jamais par jeton d'API. En-tête
+         *     `X-Code-Confirmation` exigé. 403 `operateur_requis`, `jeton_refuse`, `confirmation_requise` ou `confirmation_refusee`.
+         *     Le forçage est lié au contenu de la campagne et à l'ensemble exact des hôtes ; les motifs non forçables restent bloquants.
+         */
+        post: operations["forcerLiensCampagne"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/envoi/campagnes/{id}/lancer": {
         parameters: {
             query?: never;
@@ -632,6 +654,42 @@ export interface operations {
             201: components["responses"]["Campagne"];
             404: components["responses"]["Erreur"];
             422: components["responses"]["Erreur"];
+        };
+    };
+    forcerLiensCampagne: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Identifiant"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    hotes: string[];
+                    motif: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Forçage tracé */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        avertissement: string;
+                        hotes: string[];
+                    };
+                };
+            };
+            403: components["responses"]["Erreur"];
+            404: components["responses"]["Erreur"];
+            422: components["responses"]["Erreur"];
+            429: components["responses"]["Erreur"];
         };
     };
     lancerCampagne: {

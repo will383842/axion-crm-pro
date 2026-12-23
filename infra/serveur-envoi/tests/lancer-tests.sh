@@ -86,7 +86,9 @@ nochk "aucun tag mobile (latest/:tag)"   grep -Eq 'image: *[^@ ]+:[A-Za-z0-9._-]
 chk  "M2 compose: restart unless-stopped" grep -Eq '^ *restart: *(unless-stopped|"unless-stopped")$' "$D/docker-compose.yml"
 nochk "M2 compose: pas de restart no"    grep -Eq '^ *restart: *"?no"?' "$D/docker-compose.yml"
 chk  "m6 compose: cap_drop ALL"          grep -Eq '^ *cap_drop: *\[ *ALL *\]' "$D/docker-compose.yml"
-nochk "m6 compose: ni cap_add ni privileged" grep -Eq '^ *(cap_add|privileged)' "$D/docker-compose.yml"
+chk  "m6 compose: cap_add = SETGID, SETUID, NET_BIND_SERVICE seulement" grep -Eq '^ *cap_add: *\[ *SETGID, *SETUID, *NET_BIND_SERVICE *\]' "$D/docker-compose.yml"
+chk  "m6 compose: un seul cap_add"  test "$(grep -c 'cap_add:' "$D/docker-compose.yml")" = 1
+nochk "m6 compose: pas de privileged" grep -Eq '^ *privileged' "$D/docker-compose.yml"
 nochk "compose: aucun port publie"       grep -Eq '^ *ports:' "$D/docker-compose.yml"
 S="$D/kumomta-envoi.service"
 chk  "M2 systemd: Type=simple (processus au premier plan)" grep -Eq '^Type=simple$' "$S"
@@ -112,7 +114,9 @@ ecouteurs_ok() { # refuse tout listener autre que http 127.0.0.1:8000, IPv6 et t
 }
 chk "API locale: seul listener http 127.0.0.1:8000" ecouteurs_ok "$D/kumomta/init.lua"
 # ENV-POOL-C : l'IP de sortie vient d'une table de sources, jamais d'un repli ; init.lua ne lit pas l'en-tete (retire en amont).
-chk "ENV-POOL-C: source inconnue = erreur, pas d'IP par defaut" bash -c "grep -Eq \"SOURCES\\[source_name\\] *\" '$D/kumomta/init.lua' && grep -Eq 'source de sortie inconnue' '$D/kumomta/init.lua'"
+chk "ENV-POOL-C: source inconnue = erreur, pas d'IP par defaut" bash -c "grep -Eq 'source_address = ip_de\(source_name\)' '$D/kumomta/init.lua' && grep -Eq 'source de sortie inconnue' '$D/kumomta/init.lua'"
+if command -v lua5.4 >/dev/null; then chk "ENV-L1-ETIQ: etiquettes et liste des sources (faux kumo)" lua5.4 "$T/etiquettes_test.lua" "$D"
+else echo "skip etiquettes_test.lua (lua5.4 absent)"; fi
 nochk "ENV-POOL-C: init.lua ne lit pas X-Envoi-Source" grep -Eiq 'x-envoi-source[^ ]*\)|get_first_named_header' "$D/kumomta/init.lua"
 # ENV-POOL-C : UN SEUL handler get_queue_config dans tous les .lua (un second rendrait une file SANS egress_pool = IP par defaut).
 nb_gqc() { cat "$@" | grep -Ec "kumo\.on\(['\"]get_queue_config['\"]"; }

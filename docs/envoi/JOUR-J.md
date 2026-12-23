@@ -116,6 +116,19 @@ php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_1> kumo   # prem
   Chaque domaine suivant (cocher le tableau de suivi entre deux) : `php artisan envoi:domaine-adaptateur <ID_ESPACE> <DOMAINE_ENVOI_n> kumo`, un à la fois.
   Arrêt d'un domaine : même commande avec `faux`.
 
+## Facultatif : désinscription sur chaque domaine d'envoi
+
+Lien `<PRÉFIXE>.<DOMAINE_ENVOI_n>` au lieu de l'hôte `app` ou `api`. Faux par défaut : rien ne change.
+Dans cet ordre, avant d'allumer :
+
+1. Un CNAME `<PRÉFIXE>.<DOMAINE_ENVOI_n>` vers le serveur du CRM, pour chaque domaine.
+2. Un certificat TLS et un bloc Caddy par hôte, qui ne sert QUE `/desinscription/*`.
+3. Ouvrir une adresse `https://<PRÉFIXE>.<DOMAINE_ENVOI_n>/desinscription/essai` : page « Lien non valide ».
+4. Poser `ENVOI_DESINSCRIPTION_PREFIXE`, puis `ENVOI_DESINSCRIPTION_PAR_DOMAINE=true`.
+
+Ne jamais changer le préfixe ni retirer un CNAME ensuite : les liens déjà envoyés en dépendent,
+même pour un domaine qu'on n'utilise plus.
+
 ## J-20 — attestation du serveur réel et preuves des 22 points
 - Commande : `php artisan envoi:serveur-reel-attester <ID_ESPACE> atteste --motif="<motif de 10 à 500 caractères, sans adresse>"`,
   puis fournir les preuves des 22 points à l'écran « Feu vert ».
@@ -192,3 +205,9 @@ Cocher (`x`) chaque case quand le **contrôle** de l'étape est vert. Un domaine
 | 12 | `<DOMAINE_ENVOI_12>` | `<IP_ENVOI_3>` | | | | | | | | |
 
 Une ligne par IP, à part : `<IP_ENVOI_1>`, `<IP_ENVOI_2>`, `<IP_ENVOI_3>` — inscrite (`ip-inventaire`), dans `ENVOI_LISTES_IPS`, PTR posé, non listée.
+
+## Contrôle des liens (ENV-L5B)
+
+- `ENVOI_CONTROLE_LIENS` : `avertir` (défaut, journalise) puis `bloquer`, à passer avant le premier envoi réel à froid.
+- `ENVOI_LIENS_SITE_PRINCIPAL`, `ENVOI_LIENS_HOTES_LISTES` (hôtes signalés), `ENVOI_LIENS_DOMAINES_CLIENTS` (domaines réservés aux clients).
+- `ENVOI_OPERATEURS_PLATEFORME` : identifiants des opérateurs autorisés à forcer (vide = personne).

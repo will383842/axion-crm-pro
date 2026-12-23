@@ -1,5 +1,8 @@
 <?php
 
+use App\Http\Middleware\SessionsRevoquees;
+use Laravel\Telescope\Http\Middleware\Authorize;
+
 /*
 |------------------------------------------------------------------------------
 | TELESCOPE EST ETEINT PAR DEFAUT — constats A-007 / F40-003 (S1)
@@ -169,4 +172,10 @@ return array_merge($defauts, [
      * precisement que personne ne disait rien.
      */
     'enabled_refuse' => $telescopeDemande && ! $telescopeAutorise,
+
+    /*
+     * L8-05 : une session révoquée ne doit pas garder l'accès à Telescope (groupe `web`,
+     * hors du groupe `api` qui porte la garde de révocation).
+     */
+    'middleware' => ['web', SessionsRevoquees::class, Authorize::class],
 ]);

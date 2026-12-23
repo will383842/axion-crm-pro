@@ -1321,3 +1321,34 @@ test('P2-B : l\'ancienne forme (deux inscriptions ACTIVES de la même adresse da
     }
     expect($code)->toBe('23505')->and(DB::table('envoi_inscriptions')->where('workspace_id', $this->ws)->where('statut', 'active')->count())->toBe(1);
 });
+
+test('ENV-L5B : un lien au premier mail à froid bloque le départ sans écarter le destinataire', function () {
+    config(['envoi.liens.mode' => 'bloquer']);
+    $sid = (string) Str::uuid();
+    DB::table('envoi_sequences')->insert(['id' => $sid, 'workspace_id' => $this->ws, 'nom' => 'S liens', 'fenetre_debut' => 9, 'fenetre_fin' => 17]);
+    DB::table('envoi_sequence_etapes')->insert([
+        'workspace_id' => $this->ws, 'sequence_id' => $sid, 'rang' => 1, 'delai_jours_ouvres' => 0,
+        'sujet' => 'Sujet', 'corps' => 'Voir https://' . SEQ_DOMAINE . '/offre',
+    ]);
+    [, $contact] = seqFiche($this, 'liens@zz-client.example.invalid');
+    $ins = seqInscrire($this, $sid, $contact);
+
+    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::ERREUR => 1])
+        ->and(seqMessages($ins))->toBe([])
+        ->and(DB::table('envoi_inscriptions')->where('id', $ins)->value('statut'))->toBe('active');
+});
+
+test('ENV-L5B : un lien écrit sans « https:// » bloque aussi le départ', function (string $lien) {
+    config(['envoi.liens.mode' => 'bloquer']);
+    $sid = (string) Str::uuid();
+    DB::table('envoi_sequences')->insert(['id' => $sid, 'workspace_id' => $this->ws, 'nom' => 'S liens nus', 'fenetre_debut' => 9, 'fenetre_fin' => 17]);
+    DB::table('envoi_sequence_etapes')->insert([
+        'workspace_id' => $this->ws, 'sequence_id' => $sid, 'rang' => 1, 'delai_jours_ouvres' => 0,
+        'sujet' => 'Sujet', 'corps' => "Voir {$lien} merci",
+    ]);
+    [, $contact] = seqFiche($this, 'liens-nus@zz-client.example.invalid');
+    $ins = seqInscrire($this, $sid, $contact);
+
+    expect(($this->seq)()->executer($this->ws, $this->maintenant))->toBe([Sequenceur::ERREUR => 1])
+        ->and(seqMessages($ins))->toBe([]);
+})->with(['bit.ly/x', 'piege.example/offre', 'https:/bit.ly/x']);

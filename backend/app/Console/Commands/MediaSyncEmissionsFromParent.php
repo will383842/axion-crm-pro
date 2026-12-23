@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\ParcourtLesEspaces;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -26,20 +27,27 @@ use Illuminate\Support\Facades\DB;
  */
 class MediaSyncEmissionsFromParent extends Command
 {
+    use ParcourtLesEspaces;
+
     protected $signature = 'media:sync-emissions-from-parent {--dry-run : Compte les héritages sans écrire en base}';
 
     protected $description = 'Fait hériter les émissions TV/radio (email/site/tél) de leur chaîne parente (anti-divergence).';
 
     public function handle(): int
     {
+        return $this->dansChaqueEspace(fn (string $espace): int => $this->heriter($espace));
+    }
+
+    private function heriter(string $espace): int
+    {
         $dryRun = (bool) $this->option('dry-run');
 
         if ($dryRun) {
             $this->warn('DRY-RUN : aucune écriture en base.');
 
-            $emails = $this->countInheritable('email');
-            $sites = $this->countInheritable('website');
-            $phones = $this->countInheritable('phone');
+            $emails = $this->countInheritable($espace, 'email');
+            $sites = $this->countInheritable($espace, 'website');
+            $phones = $this->countInheritable($espace, 'phone');
 
             $this->info("→ Hériteraient : {$emails} emails, {$sites} sites, {$phones} téléphones.");
 
@@ -54,13 +62,13 @@ class MediaSyncEmissionsFromParent extends Command
                 enriched_at = COALESCE(m.enriched_at, now()),
                 updated_at = now()
             FROM media p
-            WHERE m.media_type = 'tv_emission'
+            WHERE m.workspace_id = ? AND m.media_type = 'tv_emission'
               AND m.parent_media_id = p.id
               AND m.deleted_at IS NULL
               AND (m.email IS NULL OR m.email = '')
               AND p.email IS NOT NULL AND p.email <> ''
               AND m.email IS DISTINCT FROM p.email
-        SQL);
+        SQL, [$espace]);
 
         // Site web : hérité uniquement si l'émission n'en a pas et que la chaîne en a un.
         $siteSynced = DB::affectingStatement(<<<'SQL'
@@ -72,13 +80,13 @@ class MediaSyncEmissionsFromParent extends Command
                 enriched_at = COALESCE(m.enriched_at, now()),
                 updated_at = now()
             FROM media p
-            WHERE m.media_type = 'tv_emission'
+            WHERE m.workspace_id = ? AND m.media_type = 'tv_emission'
               AND m.parent_media_id = p.id
               AND m.deleted_at IS NULL
               AND (m.website IS NULL OR m.website = '')
               AND p.website IS NOT NULL AND p.website <> ''
               AND m.website IS DISTINCT FROM p.website
-        SQL);
+        SQL, [$espace]);
 
         // Téléphone : hérité uniquement si l'émission n'en a pas et que la chaîne en a un.
         $phoneSynced = DB::affectingStatement(<<<'SQL'
@@ -86,13 +94,13 @@ class MediaSyncEmissionsFromParent extends Command
             SET phone = COALESCE(NULLIF(m.phone, ''), p.phone),
                 updated_at = now()
             FROM media p
-            WHERE m.media_type = 'tv_emission'
+            WHERE m.workspace_id = ? AND m.media_type = 'tv_emission'
               AND m.parent_media_id = p.id
               AND m.deleted_at IS NULL
               AND (m.phone IS NULL OR m.phone = '')
               AND p.phone IS NOT NULL AND p.phone <> ''
               AND m.phone IS DISTINCT FROM p.phone
-        SQL);
+        SQL, [$espace]);
 
         $this->info("✓ Héritage émission←chaîne : {$emailSynced} emails, {$siteSynced} sites, {$phoneSynced} téléphones hérités.");
 
@@ -103,10 +111,11 @@ class MediaSyncEmissionsFromParent extends Command
      * Compte (dry-run) les émissions qui hériteraient de la colonne donnée,
      * sans rien écrire. Miroir exact des conditions de l'UPDATE.
      */
-    private function countInheritable(string $column): int
+    private function countInheritable(string $espace, string $column): int
     {
         return (int) DB::table('media as m')
             ->join('media as p', 'm.parent_media_id', '=', 'p.id')
+            ->where('m.workspace_id', $espace)
             ->where('m.media_type', 'tv_emission')
             ->whereNull('m.deleted_at')
             ->where(function ($q) use ($column) {

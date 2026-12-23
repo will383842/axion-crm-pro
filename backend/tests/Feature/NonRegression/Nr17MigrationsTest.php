@@ -40,6 +40,8 @@ const NR17_DERNIERE_ANCIENNE = '2026_11_01_999999';
  * soit rejouable deux fois (idempotent) à la place de l’aller-retour-aller.
  */
 const NR17_RETOUR_INERTE_VOULU = [
+    // Filet modifié : pourquoi — L8-05 : colonne `users.sessions_valides_depuis`, ajout seul ; down() inerte par conception (jamais de DROP COLUMN) ; up() rejouable.
+    '2026_12_22_000720_users_sessions_valides_depuis.php',
     // Filet modifié : pourquoi — CRM v2 L8-02 : `audit_logs` en ajout seul (déclencheur DELETE/TRUNCATE/UPDATE sur la mère partitionnée) ; down() inerte par conception (retirer le déclencheur rouvrirait la falsification du journal, un DROP est interdit) ; up() rejouable.
     '2026_12_22_000710_audit_logs_ajout_seul.php',
     // Filet modifié : pourquoi — envoi M2 PR-6 : colonnes masque_par/masque_motif et table envoi_lectures_contenu (journal des déchiffrements), ajout seul (triggers, RLS) ; down() inerte par conception (un journal de lectures ne se supprime pas) ; up() rejouable.
@@ -245,6 +247,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_17_130100_envoi_flux_reseau.php',
     // Filet modifié : pourquoi — V2-36 : type de cible « tous » admis sur `envoi_campagnes.cible` (contrainte élargie, ajout seul) ; la resserrer rejetterait des campagnes « tous » valides ; down() inerte, up() rejouable.
     '2026_12_22_000100_envoi_campagnes_cible_tous.php',
+    // Filet modifié : pourquoi — V2-36c : indicateurs des apporteurs et journal des validations (DELETE/TRUNCATE refusés) ; les retirer effacerait des données ; down() inerte, up() rejouable.
+    '2026_12_22_000760_reseau_apporteurs_indicateurs.php',
 ];
 
 /**
@@ -257,10 +261,14 @@ const NR17_RETOUR_INERTE_VOULU = [
  */
 const NR17_RETOUR_REFUSE_SI_DONNEES = [
     '2026_12_13_000100_depenses_claude_jour.php',
+    // Filet modifié : pourquoi — ENV-L5B : nouvelle table envoi_liens_forcages (trace des forçages, ajout seul) ; le retour retire la table vide, mais REFUSE dès qu'un forçage est tracé.
+    '2026_12_22_000770_envoi_liens_forcages.php',
     // Filet modifié : pourquoi — V2-29 : la liste de types de crm_outbound_events est élargie (ajout seul) ; le retour repose l'ancienne liste, mais REFUSE dès qu'une ligne `reseau_apporteur_changed` existe (jamais d'effacement).
     '2026_12_17_060200_crm_outbound_type_reseau_apporteur.php',
     // Filet modifié : pourquoi — V2-26m : portée « reseau » ajoutée aux CHECK de opt_out et crm_outbound_events (élargissement) ; le down() rétrécit les CHECK mais REFUSE s'il existe une ligne « reseau » (trace d'une volonté, jamais effacée ni requalifiée).
     '2026_12_17_110100_portee_reseau_opt_out_et_evenements.php',
+    // Filet modifié : pourquoi — V2-36d : flux « reseau » ajouté au CHECK de envoi_ips (élargissement) ; le down() repose l'ancienne liste mais REFUSE s'il existe une IP « reseau » (jamais d'effacement).
+    '2026_12_22_000740_envoi_ips_flux_reseau.php',
 ];
 
 /** @return list<string> noms de fichiers (sans dossier), triés */

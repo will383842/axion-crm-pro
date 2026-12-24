@@ -38,6 +38,16 @@ test('un identifiant impossible dans l adresse rend 404, pas 500', function (str
     'segment' => ['GET', '/audiences/abc'],
 ]);
 
+test('les routes a numero refusent un texte : 404', function (string $methode, string $chemin) {
+    $this->actingAs($this->proprietaire)->json($methode, '/api/v1' . $chemin)->assertNotFound();
+})->with([
+    'rotation' => ['PUT', '/rotations/abc'],
+    'cellule de la carte' => ['GET', '/coverage/cells/abc'],
+    'vue enregistree, lire' => ['GET', '/saved-views/abc'],
+    'vue enregistree, modifier' => ['PUT', '/saved-views/abc'],
+    'vue enregistree, retirer' => ['DELETE', '/saved-views/abc'],
+]);
+
 test('TEMOIN : la meme erreur de base, sans rapport avec l adresse, reste une panne', function () {
     Route::middleware('api')->get('/api/v1/zz-panne/{id}', fn () => DB::select("SELECT 'zz'::uuid"));
 

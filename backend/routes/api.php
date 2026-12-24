@@ -444,7 +444,7 @@ Route::prefix('v1')->group(function () {
             ->middleware(['throttle:scraper-launch', 'permission:scraping.run']);
         Route::post('/coverage/enrich', [CoverageController::class, 'enrich'])
             ->middleware(['throttle:scraper-launch', 'permission:scraping.run']);
-        Route::get('/coverage/cells/{cell}', [CoverageController::class, 'showCell'])->middleware('permission:companies.view');
+        Route::get('/coverage/cells/{cell}', [CoverageController::class, 'showCell'])->whereNumber('cell')->middleware('permission:companies.view');
 
         // Scraper runs (Sprint 19.6 : rate limiting per-user)
         Route::get('/scraper-runs', [ScraperRunsController::class, 'index'])
@@ -473,7 +473,7 @@ Route::prefix('v1')->group(function () {
         Route::post('/proxy-providers/{p}/test', [ProxyProvidersController::class, 'test'])
             ->middleware('permission:proxies.config');
         Route::get('/rotations', [RotationsController::class, 'index'])->middleware('permission:companies.view');
-        Route::put('/rotations/{rotation}', [RotationsController::class, 'update'])
+        Route::put('/rotations/{rotation}', [RotationsController::class, 'update'])->whereNumber('rotation')
             ->middleware('permission:llm.config');
 
         // Tags + saved views + global search + notifications
@@ -497,13 +497,13 @@ Route::prefix('v1')->group(function () {
         // a l'administration, comme partout ailleurs (« operator = CRUD sans
         // destruction »).
         Route::apiResource('saved-views', SavedViewsController::class)
-            ->only(['index', 'show'])
+            ->only(['index', 'show'])->whereNumber('saved_view')
             ->middleware('permission:companies.view');
         Route::apiResource('saved-views', SavedViewsController::class)
-            ->only(['store', 'update'])
+            ->only(['store', 'update'])->whereNumber('saved_view')
             ->middleware('permission:companies.update');
         Route::apiResource('saved-views', SavedViewsController::class)
-            ->only(['destroy'])
+            ->only(['destroy'])->whereNumber('saved_view')
             ->middleware('permission:companies.delete');
 
         // Audiences (Sprint Pipeline 360°)

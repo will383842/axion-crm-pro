@@ -37,6 +37,7 @@
  */
 
 use App\Crm\NePasDemarcher\NePasDemarcher;
+use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Models\Company;
 use App\Models\Contact;
 use App\Models\User;
@@ -160,6 +161,30 @@ test('la fiche entreprise dit quels contacts ne doivent plus être sollicités :
 
     WorkspaceContext::run($this->workspace->id, fn () => NePasDemarcher::exclureSansFin($this->workspace->id, '123456789'));
     expect($lire()[$autre->id])->toEqual(['opposee' => true, 'motifs' => ['ne_pas_demarcher']]);
+});
+
+test('une opposition par le profil LinkedIn se voit sur la fiche ; un lien illisible est signalé à part, sans dire « opposée »', function () {
+    $creer = fn (string $nom, ?string $lien): int => Contact::create(['workspace_id' => $this->workspace->id, 'company_id' => $this->entreprise->id,
+        'last_name' => $nom, 'linkedin_url' => $lien, 'sources' => [], 'metadata' => []])->id;
+    $oppose = $creer('Oppose', 'https://www.linkedin.com/in/exemple-oppose/');
+    $libre = $creer('Libre', 'https://www.linkedin.com/in/exemple-libre/');
+    $illisible = $creer('Illisible', 'https://www.linkedin.com/company/exemple-societe/');
+    WorkspaceContext::run($this->workspace->id, fn () => (new RegistreOppositionLinkedin)->inscrire($this->workspace->id, 'exemple-oppose', 'opposition fictive', 'test', 'manuel'));
+
+    $contacts = array_column($this->actingAs(utilisateurFiche($this->workspace->id, 'owner'))
+        ->getJson('/api/v1/companies/' . $this->entreprise->id)->assertOk()->json('contacts'), null, 'id');
+    expect($contacts[$oppose]['opposition'])->toEqual(['opposee' => true, 'motifs' => ['profil_linkedin']])
+        ->and($contacts[$libre]['opposition'])->toEqual(['opposee' => false, 'motifs' => []])
+        ->and($contacts[$illisible]['opposition'])->toEqual(['opposee' => false, 'motifs' => []])
+        ->and(array_map(fn (array $c): bool => $c['linkedin_illisible'], array_intersect_key($contacts, [$oppose => 1, $libre => 1, $illisible => 1])))
+        ->toEqual([$oppose => false, $libre => false, $illisible => true])
+        ->and($contacts[$this->contact->id]['linkedin_illisible'])->toBeFalse();   // aucun lien : rien à signaler
+});
+
+test('un compte en lecture seule voit l\'opposition d\'une personne dont l\'adresse lui est masquée', function () {
+    ListeSuppression::inscrire(FICHE_EMAIL_CONTACT, ListeSuppression::MANUEL, 'test');
+    $c = $this->actingAs(utilisateurFiche($this->workspace->id, 'viewer'))->getJson('/api/v1/companies/' . $this->entreprise->id)->assertOk()->json('contacts.0');
+    expect($c['opposition'])->toEqual(['opposee' => true, 'motifs' => ['liste_refus']])->and($c['email'])->not->toBe(FICHE_EMAIL_CONTACT);
 });
 
 test('un viewer ne lit PAS la fiche entreprise en clair', function () {

@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Crm\Collecte\JournaliseLaCommande;
+use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Emails\CacheDomaines;
 use App\Crm\Emails\Dns\ResolveurDns;
 use App\Crm\Emails\Dns\ResolveurDnsUdp;
@@ -655,6 +656,8 @@ class CrmEmailsVerifier extends Command
             return;
         }
         $this->ecrireDansUnLot(function () use ($workspaceId, $aEcrire): void {
+            // Changer un statut écrit aussi la fiche (déclencheur du score) : fiches d'abord, comme une fusion.
+            VerrousContacts::prendre($workspaceId, array_map(static fn (array $l): int => $l[0], array_merge(...array_values($aEcrire))));
             // DEUX requêtes : citer `email_status` dans un UPDATE déclenche le
             // recalcul du score de la fiche (`contacts_recompute_score`) — on
             // ne le cite que là où il change vraiment.

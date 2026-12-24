@@ -15,6 +15,8 @@ export interface ContactItem {
   discovery_source?: string | null;
   /** Lu par le serveur : une personne opposée reste visible, sans lien pour lui écrire. */
   opposition?: OppositionStatut;
+  /** Le lien ne désigne pas un profil lisible : impossible de vérifier un refus, il n'est pas proposé. */
+  linkedin_illisible?: boolean;
 }
 
 function translateEmailStatus(status?: string | null): string {
@@ -74,7 +76,9 @@ export function ContactsCard({ contacts }: { contacts: ContactItem[] }) {
                       <StatusPill tone={tone}>{translateEmailStatus(ct.email_status)}</StatusPill>
                     </div>
                   ) : null}
-                  {ct.linkedin_url && ct.opposition?.opposee !== true ? (
+                  {ct.linkedin_illisible === true && ct.opposition?.opposee !== true ? (
+                    <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">Lien LinkedIn non vérifiable</p>
+                  ) : ct.linkedin_url && ct.opposition?.opposee !== true ? (
                     <a
                       href={ct.linkedin_url}
                       target="_blank"

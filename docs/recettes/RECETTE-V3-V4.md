@@ -7,8 +7,7 @@ aucun accès au réseau. Un faux site local signait les appels et recevait les �
 
 Chaque flux est joué **éteint** (configuration par défaut), puis **allumé** dans l'environnement local seulement.
 
-**Conclusion : ne rien allumer encore.** L'assistant ne peut pas créer de campagne (R1). R2, R3 et R11 ont été corrigés depuis, dans une PR à
-part (voir chacun plus bas).
+**Conclusion : ne rien allumer encore.** L'assistant ne peut pas créer de campagne (R1). R2, R3 et R11 ont été corrigés depuis (voir chacun plus bas).
 
 ## 1. Flux joués
 
@@ -36,7 +35,7 @@ part (voir chacun plus bas).
 | 18 | Historique des apporteurs | carte visible, vide | ok | propriétaire seul : 403 au lecteur, 404 depuis B | non |
 | 19 | Ne pas démarcher : exclure, lever, rejeu | 401 ou 503, rien écrit | ok | 1 001 lignes, motif, liste vide, JSON illisible : 422 | C1 |
 | 20 | File LinkedIn | « Module éteint » | ok | file relue après correctif | C1 |
-| 21 | Fiche entreprise d'une personne opposée | sans objet | ok après correctif | mention « opposée », plus de lien e-mail | C2, R2 |
+| 21 | Fiche entreprise d'une personne opposée | sans objet | ok après correctif | mention « opposée », plus de lien e-mail | C2 |
 | 22 | Origines, prospects apporteurs, apporteurs, À traiter | « pas disponible » pour les origines | listes vides correctes | 57 écrans ouverts | non |
 
 Transversal, sur 57 écrans :
@@ -48,18 +47,17 @@ Transversal, sur 57 écrans :
 
 ## 2. Une opposition coupe-t-elle tous les canaux ?
 
-O = canal encore ouvert, x = coupé, mesuré sous le rôle applicatif, correctif C1 compris. Export : la personne et ses coordonnées propres ; l'adresse générale
-et le standard de l'entreprise sortent toujours (R2).
+O = canal encore ouvert, x = coupé, mesuré sous le rôle applicatif, correctif C1 compris.
 
-| Opposition reçue | Envoi (porte et relance) | Nouvelle campagne | Appel | LinkedIn | Annuaire | Export des entreprises | Site prévenu |
-|---|---|---|---|---|---|---|---|
-| Lien de désinscription | x | x | x | x | x | x | oui |
-| STOP par réponse | x | x | x | x | x | x | oui |
-| Adresse au registre | x | x | x | x | x | x | oui |
-| Téléphone au registre | O (voulu : par canal) | O (voulu) | x | O (voulu) | x | **O : R2** | sans objet |
-| SIREN au registre | x | x | x | x | x | **O : R2** | sans objet |
-| Effacement demandé par le site | x | x | x | x | x | x | non (il vient du site) |
-| Ne pas démarcher, STOP étendu | x | x | x | x (C1) | x | **O : R2** | sans objet |
+| Opposition reçue | Envoi (porte et relance) | Nouvelle campagne | Appel | LinkedIn | Annuaire | Site prévenu |
+|---|---|---|---|---|---|---|
+| Lien de désinscription | x | x | x | x | x | oui |
+| STOP par réponse | x | x | x | x | x | oui |
+| Adresse au registre | x | x | x | x | x | oui |
+| Téléphone au registre | O (voulu : par canal) | O (voulu) | x | O (voulu) | x | sans objet |
+| SIREN au registre | x | x | x | x | x | sans objet |
+| Effacement demandé par le site | x | x | x | x | x | non (il vient du site) |
+| Ne pas démarcher, STOP étendu | x | x | x | x (C1) | x | sans objet |
 
 **Levées.** Une levée du site rend l'entreprise que lui seul excluait. Elle n'annule ni un STOP reçu, ni une adresse ou un SIREN au registre, ni un STOP
 étendu à l'organisation : vérifié pour chacun, avec les bons codes de réponse.
@@ -70,8 +68,8 @@ et le standard de l'entreprise sortent toujours (R2).
 
 | # | Gravité | Défaut | Correctif |
 |---|---|---|---|
-| C1 | Grave | La file LinkedIn proposait une entreprise « à ne pas démarcher », y compris après un STOP étendu à l'organisation | `ControlesProspect` : motif `ne_pas_demarcher`, non définitif ; le geste rend 409 |
-| C2 | Grave | La fiche entreprise offrait un lien pour écrire à une personne opposée, sans le dire | `CompaniesController::show` et `ContactsCard` |
+| C1 | Grave | La file LinkedIn proposait une entreprise « à ne pas démarcher », y compris après un STOP étendu à l'organisation | `ControlesProspect` : motif `ne_pas_demarcher`, non définitif ; SIREN du prospect et de sa fiche ; le geste rend 409 |
+| C2 | Grave | La fiche entreprise offrait un lien pour écrire à une personne opposée, sans le dire, refus par LinkedIn compris | `CompaniesController::show` et `ContactsCard` |
 | C3 | Moyen | 4 refus sur 14 affichés « 0,3 % · limite 0 % » au lieu de 28,6 % : le serveur rend une part de 0 à 1. La démo rendait un pourcentage et cachait l'erreur | `CampagneSuiviPage`, démo alignée |
 | C4 | Mineur | 5 tableaux non défilables au clavier à 360 px ; « Adresse ou domaine » demandé quand il faut un SIREN | Santé, Réputation, Résultats, Registre |
 
@@ -84,11 +82,11 @@ et le standard de l'entreprise sortent toujours (R2).
 Proposé : tant que `reglagesAppliques()` est faux, aucune boîte choisie et au moins une boîte active dans l'espace = « à surveiller » ; aucune boîte
 active = toujours bloquant. Non corrigé ici : c'est un verrou de l'envoi, il demande une relecture dédiée.
 
-**R2. Grave : l'export des entreprises sortait des opposés. CORRIGÉ depuis.**
-`GET /companies/export` ne filtrait que l'adresse nominative du contact. Tous les exports passent maintenant par `OppositionsExport`, par lots de 500 :
-organisation opposée ou à ne pas démarcher = ligne retirée ; adresse ou numéro opposé = valeur vidée. Le fichier est écrit en entier avant de partir :
-oppositions illisibles = refus en 503 avec sa raison, jamais un fichier partiel. **Condition** : la clé `CRM_OPT_OUT_PHONE_HMAC_KEY` doit être posée, sinon
-tout export qui contient un numéro est refusé.
+**R2. Grave : l'export des entreprises ne suivait pas les règles de l'écran. CORRIGÉ depuis.**
+Tous les exports passent par `OppositionsExport`, par lots de 500 : organisation ou personne opposée = retirée ; adresse ou numéro opposé = vidé. Le fichier
+est écrit en entier avant de partir : oppositions illisibles = refus en 503 avec sa raison, jamais un fichier partiel. **Condition** : la clé
+`CRM_OPT_OUT_PHONE_HMAC_KEY` doit être posée, sinon les exports d'entreprises, de médias et de journalistes qui contiennent un numéro sont refusés.
+Mesuré : 50 000 fiches et 75 000 contacts fictifs en 36 s, contre 8 s avant.
 
 **R3. Moyen : les audiences gardaient une organisation opposée. CORRIGÉ depuis.**
 L'aperçu d'une audience et `crm:campagne:destinataires` lisent le registre (adresse, domaine, SIREN) et « ne pas démarcher », avec la même fonction, et les

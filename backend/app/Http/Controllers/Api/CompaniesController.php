@@ -24,6 +24,7 @@ use App\Support\CompanyQueryFilters;
 use App\Support\DelaiRequeteSql;
 use App\Support\EntreprisesFermees;
 use App\Support\FichierCsv;
+use App\Support\LinkedinSlug;
 use App\Support\MasquageCoordonnees;
 use App\Support\PlafondExport;
 use App\Support\TotalListe;
@@ -784,25 +785,31 @@ class CompaniesController extends ApiController
     {
         $ws = (string) $company->workspace_id;
         $siren = trim((string) $company->siren); // vide pour une fiche étrangère : ignoré par les deux lectures
-        $lignes = [];
+        $lignes = $liens = [];
         foreach ($company->contacts as $c) {
+            if (is_string($c->linkedin_url) && trim($c->linkedin_url) !== '') {
+                $liens[$c->id] = $c->linkedin_url;
+            }
             $lignes[$c->id] = ['email' => is_string($c->email) ? $c->email : null, 'siren' => $siren];
         }
         $generique = trim((string) $company->email_generic);
         if ($generique !== '') {
             $lignes['generique'] = ['email' => $generique, 'siren' => $siren];
         }
-        $statuts = (new StatutOpposition)->pourLignes($ws, $lignes);
+        $opposition = new StatutOpposition;
+        $statuts = $opposition->pourLignes($ws, $lignes);
+        $lisibles = array_filter($liens, static fn (string $l): bool => LinkedinSlug::normalize($l) !== null); // un lien illisible ne prouve aucun refus : signalé à part
+        $profils = $opposition->profilsOpposes($ws, array_values($lisibles));
         $exclue = $lignes !== [] && NePasDemarcher::exclues($ws, [$siren]) !== [];
-        foreach ($company->contacts as $c) {
-            $c->setAttribute('opposition', [
-                'opposee' => $exclue || $statuts[$c->id]['opposee'],
-                'motifs' => [...$statuts[$c->id]['motifs'], ...($exclue ? ['ne_pas_demarcher'] : [])],
-            ]);
-        }
         $adresses = $generique === '' ? [] : [['email' => $generique, 'statut' => null, 'perso' => false, 'opposee' => $exclue || $statuts['generique']['opposee'],
             'verification' => VerificationEmail::statutDe(((array) $company->signals)['email_generic_verification'] ?? null, $generique)]];
         foreach ($company->contacts as $c) {
+            $profil = isset($lisibles[$c->id]) && ($profils[$lisibles[$c->id]] ?? true);
+            $c->setAttribute('opposition', [
+                'opposee' => $exclue || $profil || $statuts[$c->id]['opposee'],
+                'motifs' => [...$statuts[$c->id]['motifs'], ...($profil ? ['profil_linkedin'] : []), ...($exclue ? ['ne_pas_demarcher'] : [])],
+            ]);
+            $c->setAttribute('linkedin_illisible', isset($liens[$c->id]) && ! isset($lisibles[$c->id]));
             if (trim((string) $c->email) !== '') {
                 $adresses[] = ['email' => (string) $c->email, 'statut' => $c->email_status, 'perso' => ($c->metadata['email_nature'] ?? null) === 'perso',
                     'opposee' => $exclue || $statuts[$c->id]['opposee'], 'verification' => VerificationEmail::statutDe($c->metadata['email_verification'] ?? null, (string) $c->email)];

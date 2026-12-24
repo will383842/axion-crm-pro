@@ -5,6 +5,8 @@ namespace App\Crm\Rgpd;
 use App\Events\NotificationCreated;
 use App\Http\Controllers\Api\Crm\ATraiterController;
 use App\Socle\Alertes\Alerte;
+use App\Support\WorkspaceContext;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -21,7 +23,9 @@ use Illuminate\Support\Facades\Log;
  *
  * Le texte ne porte JAMAIS l'adresse de la personne. Une panne du signal ne
  * fait jamais échouer la mise à l'écart déjà actée : journalisée, jamais avalée.
- * À appeler DANS le contexte d'espace de la demande.
+ *
+ * `notifications` porte une RLS stricte : `signaler()` pose LUI-MÊME le contexte
+ * de l'espace reçu, puis rend celui de l'appelant (le site l'appelle hors contexte).
  */
 final class SignalementDemandeEffacement
 {
@@ -32,51 +36,7 @@ final class SignalementDemandeEffacement
     public static function signaler(string $workspaceId, string $origine): void
     {
         try {
-            $proprietaires = DB::table('model_has_roles as mhr')
-                ->join('roles as r', 'r.id', '=', 'mhr.role_id')
-                ->where('r.name', 'owner')
-                ->where('mhr.model_type', 'App\\Models\\User')
-                ->where(function ($q) use ($workspaceId): void {
-                    $q->where('mhr.team_id', $workspaceId)->orWhereNull('mhr.team_id');
-                })
-                ->distinct()
-                ->pluck('mhr.model_id')
-                ->all();
-
-            $titre = 'Demande d’effacement RGPD à traiter';
-            $corps = 'Une personne a demandé l’effacement de ses données (origine : ' . $origine
-                . '). Elle est mise à l’écart, rien n’est supprimé : ouvrez « Demandes RGPD » pour décider.';
-
-            foreach ($proprietaires as $userId) {
-                $id = DB::table('notifications')->insertGetId([
-                    'workspace_id' => $workspaceId,
-                    'user_id' => (string) $userId,
-                    'type' => self::TYPE,
-                    'title' => $titre,
-                    'body' => $corps,
-                    'action_url' => self::LIEN,
-                    'created_at' => now(),
-                ]);
-
-                event(new NotificationCreated(
-                    $workspaceId,
-                    $id,
-                    self::TYPE,
-                    $titre,
-                    $corps,
-                    'warning',
-                    self::LIEN,
-                    (string) $userId,
-                ));
-            }
-
-            if ($proprietaires === []) {
-                Log::warning('rgpd.demande_effacement: aucun propriétaire à prévenir', ['workspace_id' => $workspaceId]);
-            }
-
-            ATraiterController::oublier($workspaceId);
-
-            self::alerter($workspaceId, $origine);
+            WorkspaceContext::run($workspaceId, static fn () => self::prevenir($workspaceId, $origine));
         } catch (\Throwable $e) {
             Log::error('rgpd.demande_effacement: signalement en échec', [
                 'workspace_id' => $workspaceId,
@@ -84,6 +44,81 @@ final class SignalementDemandeEffacement
             ]);
             report($e);
         }
+    }
+
+    /**
+     * Rattrapage (passage du matin, `rgpd:verifications-en-attente`) : une demande `pending` qu'AUCUN signalement de l'espace n'a
+     * suivie est signalée (`true` = relance tentée). Le signalement écrit sert de marque (jamais purgé) : le passage suivant ne trouve plus rien.
+     * Sans propriétaire, rien ne marquerait le passage : pas d'alerte, elle se répéterait chaque matin.
+     */
+    public static function rattraper(string $workspaceId): bool
+    {
+        try {
+            $oubliee = WorkspaceContext::run($workspaceId, static fn (): bool => DB::table('rgpd_requests as d')
+                ->where('d.workspace_id', $workspaceId)->where('d.type', 'erasure')->where('d.status', 'pending')
+                ->whereNotExists(static fn (Builder $q) => $q->selectRaw('1')->from('notifications as n')
+                    ->whereColumn('n.workspace_id', 'd.workspace_id')->where('n.type', self::TYPE)
+                    // Les deux dates viennent de l'application ; à la seconde, pour ne pas dépendre de leur précision.
+                    ->whereRaw("n.created_at >= date_trunc('second', d.requested_at)"))
+                ->exists());
+            if (! $oubliee || self::proprietaires($workspaceId) === []) {
+                return false;
+            }
+        } catch (\Throwable $e) {
+            Log::error('rgpd.demande_effacement: rattrapage en échec', ['workspace_id' => $workspaceId, 'exception' => $e::class]);
+
+            return false;
+        }
+        self::signaler($workspaceId, 'rattrapage d’un signalement manqué');
+
+        return true;
+    }
+
+    private static function prevenir(string $workspaceId, string $origine): void
+    {
+        $titre = 'Demande d’effacement RGPD à traiter';
+        $corps = 'Une personne a demandé l’effacement de ses données (origine : ' . $origine
+            . '). Elle est mise à l’écart, rien n’est supprimé : ouvrez « Demandes RGPD » pour décider.';
+        $proprietaires = self::proprietaires($workspaceId);
+
+        foreach ($proprietaires as $userId) {
+            // Point de sauvegarde : un refus n'avorte pas la transaction de l'appelant.
+            $id = DB::transaction(static fn () => DB::table('notifications')->insertGetId([
+                'workspace_id' => $workspaceId,
+                'user_id' => $userId,
+                'type' => self::TYPE,
+                'title' => $titre,
+                'body' => $corps,
+                'action_url' => self::LIEN,
+                'created_at' => now(),
+            ]));
+
+            event(new NotificationCreated($workspaceId, $id, self::TYPE, $titre, $corps, 'warning', self::LIEN, $userId));
+        }
+
+        if ($proprietaires === []) {
+            Log::warning('rgpd.demande_effacement: aucun propriétaire à prévenir', ['workspace_id' => $workspaceId]);
+        }
+
+        ATraiterController::oublier($workspaceId);
+
+        self::alerter($workspaceId, $origine);
+    }
+
+    /** @return list<string> comptes `owner` de l'espace */
+    private static function proprietaires(string $workspaceId): array
+    {
+        return array_values(DB::table('model_has_roles as mhr')
+            ->join('roles as r', 'r.id', '=', 'mhr.role_id')
+            ->where('r.name', 'owner')
+            ->where('mhr.model_type', 'App\\Models\\User')
+            ->where(function ($q) use ($workspaceId): void {
+                $q->where('mhr.team_id', $workspaceId)->orWhereNull('mhr.team_id');
+            })
+            ->distinct()
+            ->pluck('mhr.model_id')
+            ->map(static fn ($id): string => (string) $id)
+            ->all());
     }
 
     /**

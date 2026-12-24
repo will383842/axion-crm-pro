@@ -8,7 +8,8 @@ test.describe('recette V3-V4 (démo)', () => {
     const tuile = page.getByTestId('tuile-refus');
     await expect(tuile).toContainText('limite 2 %');
     const [refuses, envoyes] = [Number(await tuile.locator('dd, .tabular-nums').first().innerText()), 168];
-    await expect(tuile).toContainText(`${((refuses / envoyes) * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %`);
+    const part = Math.round((refuses / (envoyes + refuses)) * 10_000) / 10_000; // arrondie comme par le serveur
+    await expect(tuile).toContainText(`${(part * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %`);
   });
 
   test('réputation : un constat saisi s’affiche, au clavier et à 360 px', async ({ page }) => {

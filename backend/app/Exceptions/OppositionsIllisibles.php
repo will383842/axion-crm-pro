@@ -13,6 +13,12 @@ use Throwable;
  */
 final class OppositionsIllisibles extends RuntimeException
 {
+    /** @param  ?string  $sqlstate  code de la base, quand c'est elle qui n'a pas répondu */
+    public function __construct(string $message = '', public readonly ?string $sqlstate = null)
+    {
+        parent::__construct($message);
+    }
+
     /** Le message d'une erreur SQL, qui porte les valeurs liées, n'est jamais répété. */
     public static function depuis(Throwable $e): self
     {

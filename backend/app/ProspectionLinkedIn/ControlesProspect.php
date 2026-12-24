@@ -128,15 +128,14 @@ final class ControlesProspect
     }
 
     /**
-     * @param  array<string, array{contact_id: ?int, email: ?string, siren: ?string, presse: bool, client: bool}>  $ident
+     * @param  array<string, array{contact_id: ?int, email: ?string, sirens: list<string>, presse: bool, client: bool}>  $ident
      * @return list<string> ids
      */
     private static function exclus(string $workspaceId, array $ident): array
     {
-        $sirens = array_filter(array_map(static fn (array $i): ?string => $i['siren'], $ident));
-        $exclues = NePasDemarcher::exclues($workspaceId, array_values($sirens));
+        $exclues = NePasDemarcher::exclues($workspaceId, array_merge([], ...array_column($ident, 'sirens')));
 
-        return array_map('strval', array_keys(array_filter($sirens, static fn (string $s): bool => isset($exclues[$s]))));
+        return array_map('strval', array_keys(array_filter($ident, static fn (array $i): bool => array_intersect_key(array_flip($i['sirens']), $exclues) !== [])));
     }
 
     /** Passe le prospect à `ecarte` (définitif) et journalise (une seule fois). */
@@ -170,10 +169,11 @@ final class ControlesProspect
     }
 
     /**
-     * Identité de contrôle de chaque prospect : adresse et SIREN de la fiche rattachée, signaux de fiche.
+     * Identité de contrôle de chaque prospect : adresse de la fiche rattachée, signaux de fiche, et TOUS ses SIREN (celui du prospect et celui de
+     * la fiche, qui peuvent différer : un seul refusé suffit).
      *
      * @param  list<\stdClass>  $prospects
-     * @return array<string, array{contact_id: ?int, email: ?string, siren: ?string, presse: bool, client: bool}>
+     * @return array<string, array{contact_id: ?int, email: ?string, sirens: list<string>, presse: bool, client: bool}>
      */
     private function identites(string $workspaceId, array $prospects): array
     {
@@ -231,14 +231,15 @@ final class ControlesProspect
         $sortie = [];
         foreach ($prospects as $p) {
             $c = $p->contact_id !== null ? ($parContact[(int) $p->contact_id] ?? null) : null;
-            $siren = $p->siren !== null ? trim((string) $p->siren) : ($c !== null && $c->siren !== null ? trim((string) $c->siren) : null);
+            $siens = array_values(array_unique(array_filter([trim((string) $p->siren), trim((string) ($c->siren ?? ''))], static fn (string $s): bool => $s !== '')));
+            $signal = static fn (string $nom): bool => array_filter($siens, static fn (string $s): bool => $parSiren[$s][$nom] ?? false) !== [];
             $email = $c !== null && is_string($c->email) && trim($c->email) !== '' ? $c->email : null;
             $sortie[(string) $p->id] = [
                 'contact_id' => $c !== null ? (int) $c->id : null,
                 'email' => $email,
-                'siren' => $siren,
-                'presse' => ($c !== null && (self::vrai($c->contact_presse) || self::vrai($c->fiche_presse))) || ($siren !== null && ($parSiren[$siren]['presse'] ?? false)),
-                'client' => ($c !== null && self::vrai($c->client)) || ($siren !== null && ($parSiren[$siren]['client'] ?? false)),
+                'sirens' => $siens,
+                'presse' => ($c !== null && (self::vrai($c->contact_presse) || self::vrai($c->fiche_presse))) || $signal('presse'),
+                'client' => ($c !== null && self::vrai($c->client)) || $signal('client'),
             ];
         }
 
@@ -247,7 +248,7 @@ final class ControlesProspect
 
     /**
      * @param  list<\stdClass>  $prospects
-     * @param  array<string, array{contact_id: ?int, email: ?string, siren: ?string, presse: bool, client: bool}>  $ident
+     * @param  array<string, array{contact_id: ?int, email: ?string, sirens: list<string>, presse: bool, client: bool}>  $ident
      * @return array<string, true> ids opposés
      */
     private function opposesAvec(string $workspaceId, array $prospects, array $ident): array
@@ -259,8 +260,8 @@ final class ControlesProspect
         $lignes = [];
         foreach ($prospects as $p) {
             $i = $ident[(string) $p->id];
-            if ($i['email'] !== null || $i['siren'] !== null) {
-                $lignes[(string) $p->id] = ['email' => $i['email'], 'siren' => $i['siren']];
+            foreach ($i['sirens'] !== [] ? $i['sirens'] : ($i['email'] !== null ? [null] : []) as $siren) {
+                $lignes[$p->id . '|' . $siren] = ['email' => $i['email'], 'siren' => $siren];
             }
         }
         // Un rebond ferme l'adresse, pas la personne : sans cela elle serait marquée opposée, définitivement.
@@ -268,11 +269,13 @@ final class ControlesProspect
 
         $opposes = [];
         foreach ($prospects as $p) {
-            $id = (string) $p->id;
-            $profilOppose = (bool) ($parProfil[(string) $p->linkedin_slug] ?? true); // absent : opposé
-            $ligneOpposee = isset($lignes[$id]) && (bool) ($reponse[$id]['opposee'] ?? true); // absent : opposé
-            if ($profilOppose || $ligneOpposee) {
-                $opposes[$id] = true;
+            if ((bool) ($parProfil[(string) $p->linkedin_slug] ?? true)) { // absent : opposé
+                $opposes[(string) $p->id] = true;
+            }
+        }
+        foreach (array_keys($lignes) as $cle) {
+            if ((bool) ($reponse[$cle]['opposee'] ?? true)) { // absent : opposé
+                $opposes[explode('|', $cle)[0]] = true;
             }
         }
 
@@ -281,7 +284,7 @@ final class ControlesProspect
 
     /**
      * @param  list<\stdClass>  $prospects
-     * @param  array<string, array{contact_id: ?int, email: ?string, siren: ?string, presse: bool, client: bool}>  $ident
+     * @param  array<string, array{contact_id: ?int, email: ?string, sirens: list<string>, presse: bool, client: bool}>  $ident
      * @return array<string, string> id => motif de refus (le premier dans l'ordre de MOTIFS)
      */
     private function refusAvec(string $workspaceId, array $prospects, array $ident, CarbonImmutable $t): array

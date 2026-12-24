@@ -47,7 +47,7 @@ function Lecture() {
 
 type Action = Validation['action'];
 
-function Detail({ d, refus, onRefus, relire }: { d: TransmissionDetail; refus: unknown; onRefus: (e: unknown) => void; relire: () => void }) {
+function Detail({ d, refus, onRefus, relire: relireFiche }: { d: TransmissionDetail; refus: unknown; onRefus: (e: unknown) => void; relire: () => void }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [corrections, setCorrections] = useState<Corrections>({});
@@ -59,6 +59,8 @@ function Detail({ d, refus, onRefus, relire }: { d: TransmissionDetail; refus: u
   const [acceptes, setAcceptes] = useState<ReadonlySet<string>>(new Set());
   const [autrePersonne, setAutrePersonne] = useState(false);
   const [demandeRefus, setDemandeRefus] = useState(false);
+  /** Une relecture se vérifie à nouveau : la case se décoche, même si rien n'a changé. */
+  const relire = (): void => { setAutrePersonne(false); relireFiche(); };
   const idAide = useId();
   // Au clavier : quitter le formulaire ramène sur le bouton qui l'a ouvert.
   const boutonCorriger = useRef<HTMLButtonElement>(null);

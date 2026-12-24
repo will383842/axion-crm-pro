@@ -5,7 +5,7 @@
  * confirmé à la place de l'humain (`confirme_autre_personne`) ; une coordonnée fermée est dite avant de créer, sans dire qui s'est opposé ;
  * jamais la référence d'un apporteur ; un nom effacé reste masqué.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse, type HttpHandler } from 'msw';
@@ -14,7 +14,7 @@ import { ContactsAValiderPage } from '@/features/contacts-a-valider/ListePage';
 import { TransmissionPage } from '@/features/contacts-a-valider/DetailPage';
 import { JournalAValiderPage } from '@/features/contacts-a-valider/JournalPage';
 import { LignesAVerifier } from '@/features/contacts-a-valider/LignesAVerifier';
-import { PRISE_PAR_LOT } from '@/features/contacts-a-valider/lot';
+import { PRISE_PAR_LOT, envoyerLot } from '@/features/contacts-a-valider/lot';
 import { construireRubriques } from '@/components/layout/navigationDeuxNiveaux';
 import { DRAPEAUX_FERMES } from '@/components/layout/navigationRegistre';
 import type { TransmissionDetail } from '@/features/contacts-a-valider/types';
@@ -22,6 +22,7 @@ import { EffacementsDemandesPage } from '@/features/rgpd/EffacementsDemandesPage
 import { RgpdRequestsPage } from '@/features/rgpd/RgpdRequestsPage';
 import { renderScreen, type ScreenView } from '../helpers/renderScreen';
 import { BASE, LOT, avecFiche, decision, detail, ligne, page } from '../helpers/contacts-a-valider';
+import { server } from '../msw/server';
 import { CONSOLE_FEATURES_OPEN, apiUrl, dynamicGet, getJson, getPending, getStatus, recordPost } from '../msw/handlers';
 
 const ferme = { erreur: 'canal_ferme', message: 'La réception des contacts transmis par les apporteurs est fermée.' };
@@ -170,6 +171,52 @@ describe('Valider par lot', () => {
   });
 });
 
+describe('Quitter pendant un lot', () => {
+  const pret = (id: number) => ({ id, nom: `Ligne ${id}`, action: 'creer' as const, empreinte: 'a'.repeat(64) });
+
+  it('arrêté pendant l’attente d’un 429 : la ligne ne repart pas, et toutes sont dites « pas envoyées »', async () => {
+    let n = 0;
+    let arrete = false;
+    server.use(http.post(apiUrl(`${BASE}/:id/valider`), () => { n += 1; return HttpResponse.json({}, { status: 429, headers: { 'Retry-After': '0' } }); }));
+    const r = await envoyerLot([pret(1), pret(2)], { avance: () => undefined, attente: (enAttente) => { if (enAttente) arrete = true; }, arrete: () => arrete });
+    expect(n).toBe(1);
+    expect(r).toEqual({ lot: null, validees: 0, restees: [1, 2].map((id) => ({ id, nom: `Ligne ${id}`, raison: 'Pas envoyée : le lot s’est arrêté avant.' })) });
+  });
+
+  /** Un lot dont l'envoi reste en vol. */
+  async function enVol(): Promise<{ vue: ScreenView; finir: () => void }> {
+    let finir!: () => void;
+    const porte = new Promise<void>((suite) => { finir = suite; });
+    const vue = await ouvrirListe([getJson(BASE, page([ligne(1)])), getJson(`${BASE}/1`, { data: detail(1) }), http.post(apiUrl(`${BASE}/1/valider`), async () => { await porte; return HttpResponse.json({ id: 1, statut: 'validee', lot_id: LOT }); })]);
+    await userEvent.click(await screen.findByRole('checkbox', { name: /^Tout choisir/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Valider le lot' }));
+    await userEvent.click(within(await screen.findByRole('dialog', { name: 'Valider 1 ligne ?' })).getByRole('button', { name: 'Valider' }));
+    await screen.findByRole('dialog', { name: 'Validation en cours' });
+    return { vue, finir };
+  }
+  const fermerOnglet = (): boolean => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
+
+  it('changer de page demande confirmation ; refuser garde le lot, et le bilan arrive', async () => {
+    const demande = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const { vue, finir } = await enVol();
+    void vue.router.navigate({ to: '/contacts-a-valider/journal' });
+    await waitFor(() => { expect(demande).toHaveBeenCalledTimes(1); });
+    expect(demande.mock.calls[0]?.[0]).toContain('Un lot est en cours');
+    expect(vue.router.state.location.pathname).toBe('/contacts-a-valider');
+    finir();
+    expect(await screen.findByRole('dialog', { name: '1 ligne sur 1 validée' })).toBeInTheDocument();
+    demande.mockRestore();
+  });
+
+  it('fermer l’onglet : le navigateur prévient pendant l’envoi, plus une fois le bilan là', async () => {
+    const { finir } = await enVol();
+    expect(fermerOnglet()).toBe(true);
+    finir();
+    await screen.findByRole('dialog', { name: '1 ligne sur 1 validée' });
+    expect(fermerOnglet()).toBe(false);
+  });
+});
+
 describe('Une transmission', () => {
   it('nouvelle fiche : « Transmis par » dit Apporteur inconnu, jamais la référence, même si un ancien serveur la rend', async () => {
     await ouvrirDetail(detail(7, { transmis_par: 'Apporteur site:apporteur:00000000-0000-4000-8000-0000000000a1' }));
@@ -210,6 +257,18 @@ describe('Une transmission', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Créer la fiche' }));
     expect(await screen.findByRole('checkbox', { name: 'J’ai vérifié : c’est une autre personne' })).not.toBeChecked();
     expect(screen.getByRole('alert')).toHaveTextContent('Validation refusée');
+  });
+
+  it('case cochée, puis réponse perdue : la relecture la décoche, même si rien n’a changé', async () => {
+    const lectures = dynamicGet(`${BASE}/7`, () => ({ data: detail(7, { alerte: 'effacement_dans_le_carnet', statut: 'a_arbitrer' }) }));
+    await ouvrirDetail(detail(7), [lectures.handler, http.post(apiUrl(`${BASE}/7/valider`), () => HttpResponse.error())]);
+    const nom = 'J’ai vérifié : c’est une autre personne';
+    await userEvent.click(await screen.findByRole('checkbox', { name: nom }));
+    await userEvent.click(screen.getByRole('button', { name: 'Créer la fiche' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('nous ne savons pas si c’est fait');
+    await waitFor(() => { expect(lectures.urls).toHaveLength(2); });
+    await waitFor(() => { expect(screen.getByRole('checkbox', { name: nom })).not.toBeChecked(); });
+    expect(screen.getByRole('button', { name: 'Créer la fiche' })).toBeDisabled();
   });
 
   it('coordonnée fermée : dit avant de créer, sans dire qui s’est opposé', async () => {

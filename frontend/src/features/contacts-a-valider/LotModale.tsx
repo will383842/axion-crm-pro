@@ -1,10 +1,12 @@
-/** Un lot, de la lecture de chaque ligne au bilan. Rien ne part avant « Valider ». Fermer l'écran arrête le lot après la ligne en cours. */
+/** Un lot, de la lecture de chaque ligne au bilan. Rien ne part avant « Valider ». Quitter pendant l'envoi se confirme : le lot s'arrête alors après la ligne en cours. */
 import { useEffect, useRef, useState } from 'react';
-import { Link } from '@tanstack/react-router';
+import { Link, useBlocker } from '@tanstack/react-router';
 import { Button, Modal } from '@/components/ui';
 import { AnnulerLotModale } from './AnnulerLotModale';
 import { envoyerLot, preparerLot, type Prete, type Restee } from './lot';
 import { pluriel } from './types';
+
+const QUITTER = 'Un lot est en cours. Si vous quittez cette page, il s’arrête après la ligne en cours, et vous ne verrez pas le bilan : seul le journal dira ce qui est validé. Quitter quand même ?';
 
 type Etape =
   | { nom: 'lecture'; fait: number; total: number; attente: boolean }
@@ -30,6 +32,20 @@ export function LotModale({ lignes, onFermer }: { lignes: Array<{ id: number; no
     void preparerLot(choisies.current, { ...suiviCourant.current, arrete: () => parti }).then((r) => { if (!parti) setEtape({ nom: 'confirmer', ...r }); });
     return () => { parti = true; arrete.current = true; };
   }, []);
+
+  // Lien, « Précédent » : l'application demande. Onglet fermé ou rechargé : le navigateur prévient avec ses mots.
+  const enEnvoi = etape.nom === 'envoi';
+  useEffect(() => {
+    if (!enEnvoi) return undefined;
+    const prevenir = (e: BeforeUnloadEvent): void => { e.preventDefault(); };
+    window.addEventListener('beforeunload', prevenir);
+    return () => { window.removeEventListener('beforeunload', prevenir); };
+  }, [enEnvoi]);
+  useBlocker({
+    disabled: !enEnvoi,
+    enableBeforeUnload: false, // fait ci-dessus
+    shouldBlockFn: ({ current, next }) => current.pathname !== next.pathname && !window.confirm(QUITTER),
+  });
 
   const envoyer = async (pretes: Prete[]): Promise<void> => {
     setEtape({ nom: 'envoi', fait: 0, total: pretes.length, attente: false });

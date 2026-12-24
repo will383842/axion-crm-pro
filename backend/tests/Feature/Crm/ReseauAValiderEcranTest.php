@@ -10,6 +10,7 @@
  *  - « Transmis par » : jamais la référence technique.
  */
 
+use App\Crm\Identite\CleDePersonne;
 use App\Crm\Ingest\NomApporteur;
 use App\Crm\Opposition\EcartTelephone;
 use App\Models\Workspace;
@@ -138,6 +139,17 @@ it('personne effacée : son nom ne sort plus, ni au journal ni à l\'aperçu d\'
         ->and(collect($a->json('laissees'))->where('entite', 'personne')->pluck('nom')->unique()->all())->toBe([null]);
 });
 
+it('renommée et changée d\'adresse après validation, puis effacée : le nom transmis au départ ne sort plus du journal non plus', function (): void {
+    $enr = B::file($this->ws, [], mc07Personne(['nom' => 'Reconnaissable']));
+    mc07Valider($enr)->assertOk();
+    B::dans($this->ws, fn () => DB::table('contacts')->update(['first_name' => 'Anne', 'last_name' => 'Autrement', 'email' => 'nouvelle@example.test', 'person_key' => CleDePersonne::pour('nouvelle@example.test'), 'phone' => null]));
+    expect($this->getJson(MC07 . '/journal')->getContent())->toContain('Reconnaissable')->toContain('Autrement'); // témoin
+    mc07Effacer('nouvelle@example.test');
+    expect(B::dans($this->ws, fn () => DB::table('contacts')->whereNotNull('deleted_at')->count()))->toBe(1);
+    $j = $this->getJson(MC07 . '/journal')->assertOk()->assertJsonPath('data.0.contact_nom', null)->assertJsonPath('data.0.intitule', null)->assertJsonPath('data.0.entreprise_nom', 'Exemple SAS');
+    expect($j->json('data.0.intitule'))->toBeNull()->and($j->getContent())->not->toContain('Autrement');
+});
+
 it('mise à la corbeille à la main, une personne garde son nom au journal', function (): void {
     $enr = B::file($this->ws, [], mc07Personne());
     mc07Valider($enr)->assertOk();
@@ -209,6 +221,15 @@ it('coordonnées : décidée 409, inconnue 404, sans personne 422, corps fermé 
     $this->postJson(MC07 . '/999999/coordonnees')->assertStatus(404);
     $this->postJson(MC07 . "/{$enr}/refuser")->assertOk();
     $this->postJson(MC07 . "/{$enr}/coordonnees")->assertStatus(409)->assertJsonPath('erreur', 'situation_changee');
+});
+
+it('coordonnées : 60 demandes par minute, pas une de plus ; les autres routes de l\'écran n\'en sont pas gênées', function (): void {
+    $enr = B::file($this->ws, [], mc07Personne());
+    foreach (range(1, 60) as $_) {
+        $this->postJson(MC07 . "/{$enr}/coordonnees")->assertOk();
+    }
+    $this->postJson(MC07 . "/{$enr}/coordonnees")->assertStatus(429);
+    $this->getJson(MC07 . "/{$enr}")->assertOk();
 });
 
 // ── Après un effacement : la ligne à vérifier ───────────────────────────────

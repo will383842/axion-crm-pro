@@ -202,8 +202,9 @@ final class SituationEnrichissement
 
         return ['total' => $total, 'data' => array_values($lignes->map(static fn (stdClass $l): array => [
             'id' => (int) $l->id, 'type' => $l->type, 'statut' => $l->statut,
-            // Ce qui a été transmis, tant qu'on peut encore le montrer ; puis les fiches, sous leur nom d'aujourd'hui.
-            'intitule' => self::intitule(self::transmis($l)), 'entreprise_nom' => $nom($l, Propositions::ENTREPRISE, $l->cible_entreprise_id), 'contact_nom' => $nom($l, Propositions::PERSONNE, $l->cible_contact_id),
+            // Ce qui a été transmis, tant qu'on peut encore le montrer (la personne visée a pu être effacée sous une autre adresse) ; puis les fiches,
+            // sous leur nom d'aujourd'hui.
+            'intitule' => $l->cible_contact_id !== null && ! isset($noms[Propositions::PERSONNE][(int) $l->cible_contact_id]) ? null : self::intitule(self::transmis($l)), 'entreprise_nom' => $nom($l, Propositions::ENTREPRISE, $l->cible_entreprise_id), 'contact_nom' => $nom($l, Propositions::PERSONNE, $l->cible_contact_id),
             // Sur une ligne opposée, `lot_id` marque un carnet fermé, pas un lot : le lot se lit dans ses gestes.
             'lot_id' => $l->statut === 'opposee' ? ($gestes[$l->id] ?? collect())->first()?->lot_id : $l->lot_id, 'decidee_le' => $l->decidee_le, 'decidee_par' => $comptes[$l->decidee_par] ?? null,
             'entreprise_id' => $l->cible_entreprise_id === null ? null : (int) $l->cible_entreprise_id, 'contact_id' => $l->cible_contact_id === null ? null : (int) $l->cible_contact_id,

@@ -47,6 +47,10 @@ const patienter = (e: unknown): Promise<void> => {
   const secondes = Number(brut ?? 15);
   return new Promise((suite) => { setTimeout(suite, Math.min(90, Number.isFinite(secondes) ? Math.max(0, secondes) : 15) * 1000); });
 };
+/** Arrêté pendant l'attente : la demande refusée (429) n'a rien fait, et elle ne repart pas. */
+class LotArrete extends Error {}
+const PAS_ENVOYEE = 'Pas envoyée : le lot s’est arrêté avant.';
+
 async function sansSeFairePresser<T>(geste: () => Promise<T>, attente: (enAttente: boolean) => void, arrete: () => boolean): Promise<T> {
   for (let essai = 0; ; essai += 1) {
     try {
@@ -56,6 +60,7 @@ async function sansSeFairePresser<T>(geste: () => Promise<T>, attente: (enAttent
       attente(true);
       await patienter(e);
       attente(false);
+      if (arrete()) throw new LotArrete();
     }
   }
 }
@@ -79,6 +84,7 @@ export async function preparerLot(lignes: Array<{ id: number; nom: string }>, su
       if (raison === null) pretes.push({ ...l, action: d.action_proposee === 'mettre_a_jour' ? 'mettre_a_jour' : 'creer', empreinte: d.empreinte });
       else restees.push({ ...l, raison });
     } catch (e) {
+      if (e instanceof LotArrete) break;
       restees.push({ ...l, raison: moduleEteint(e) ? 'Le module vient d’être éteint.' : 'Cette ligne n’a pas pu être lue.' });
     }
     suivi.avance(i + 1);
@@ -91,9 +97,9 @@ export async function envoyerLot(pretes: Prete[], suivi: Suivi): Promise<{ lot: 
   let validees = 0;
   const restees: Restee[] = [];
   for (const [i, p] of pretes.entries()) {
-    const reste = (): void => { restees.push(...pretes.slice(i + 1).map(({ id, nom }) => ({ id, nom, raison: 'Pas envoyée : le lot s’est arrêté avant.' }))); };
+    const reste = (): void => { restees.push(...pretes.slice(i + 1).map(({ id, nom }) => ({ id, nom, raison: PAS_ENVOYEE }))); };
     if (suivi.arrete()) {
-      restees.push({ id: p.id, nom: p.nom, raison: 'Pas envoyée : le lot s’est arrêté avant.' });
+      restees.push({ id: p.id, nom: p.nom, raison: PAS_ENVOYEE });
       reste();
       break;
     }
@@ -103,8 +109,8 @@ export async function envoyerLot(pretes: Prete[], suivi: Suivi): Promise<{ lot: 
       lot = r.lot_id;
       validees += 1;
     } catch (e) {
-      restees.push({ id: p.id, nom: p.nom, raison: reponsePerdue(e) ? `${GESTE_PERDU} Ouvrez la ligne pour le savoir.` : messageDuRefus(e) });
-      if (toutArreter(e)) { reste(); break; }
+      restees.push({ id: p.id, nom: p.nom, raison: e instanceof LotArrete ? PAS_ENVOYEE : reponsePerdue(e) ? `${GESTE_PERDU} Ouvrez la ligne pour le savoir.` : messageDuRefus(e) });
+      if (e instanceof LotArrete || toutArreter(e)) { reste(); break; }
     }
     suivi.avance(i + 1);
   }

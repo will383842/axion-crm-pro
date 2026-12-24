@@ -126,6 +126,42 @@ test.describe('DM2-REP — réponses', () => {
     });
   }
 
+  for (const largeur of [1280, 360]) {
+    test(`hors ligne, répondre et créer une fiche : dit, la saisie reste ; recherche par adresse exacte, à ${largeur} px ; axe`, async ({ page, context }) => {
+      const horsLigne = page.getByRole('alert').filter({ hasText: 'Vous êtes hors ligne : rien n’est parti' });
+      const verifier = async () => {
+        await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).map((a) => a.finished)));
+        const { violations } = await new AxeBuilder({ page }).include('main, [role="dialog"]').analyze();
+        expect(violations.filter((v) => v.impact === 'critical' || v.impact === 'serious').flatMap((v) => v.nodes.map((n) => `${v.id} ${n.html}`))).toEqual([]);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+      };
+      await page.setViewportSize({ width: largeur, height: 800 });
+      await ouvrirDemo(page, '/envoi/reponses', { offre: 'envoi' });
+      const zone = page.getByRole('textbox', { name: 'Votre réponse' });
+      await zone.fill('Texte fictif.');
+      await context.setOffline(true);
+      await page.getByRole('button', { name: 'Envoyer la réponse' }).click();
+      await expect(horsLigne).toBeVisible();
+      await expect(zone).toHaveValue('Texte fictif.');
+      await verifier();
+      await context.setOffline(false);
+
+      await ouvrirDemo(page, '/envoi/reponses/a-rattacher', { offre: 'envoi' });
+      await page.getByRole('button', { name: /Créer une nouvelle fiche/ }).first().click();
+      await context.setOffline(true);
+      await page.getByRole('dialog').getByRole('button', { name: 'Créer la fiche' }).click();
+      await expect(horsLigne).toBeVisible();
+      await verifier();
+      await context.setOffline(false);
+      await expect(page.getByRole('dialog')).toBeVisible();
+
+      await ouvrirDemo(page, '/envoi/reponses/traitees', { offre: 'envoi' });
+      await page.getByRole('searchbox', { name: 'Rechercher une adresse e-mail exacte' }).fill('absente@essai.example');
+      await expect(page.getByText('seulement l’adresse e-mail exacte')).toBeVisible();
+      await verifier();
+    });
+  }
+
   test('à rattacher : rattacher une réponse à une fiche', async ({ page }) => {
     await ouvrirDemo(page, '/envoi/reponses/a-rattacher', { offre: 'envoi' });
     await expect(page.getByRole('heading', { level: 1, name: 'Réponses à rattacher' })).toBeVisible();

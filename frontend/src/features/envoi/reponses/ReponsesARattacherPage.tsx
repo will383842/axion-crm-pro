@@ -9,7 +9,7 @@ import { reponsePerdue } from '@/lib/api';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { OngletsReponses } from './OngletsReponses';
 import { CarteARattacher } from './composants/CarteARattacher';
-import { PagesReponses } from './composants/PagesReponses';
+import { PagePrecedente, PagesReponses } from './composants/PagesReponses';
 import { useListeReponses } from './composants/requetes';
 
 export function ReponsesARattacherPage() {
@@ -18,10 +18,14 @@ export function ReponsesARattacherPage() {
   const [fait, setFait] = useState<string | null>(null);
   /** La réponse dont le rattachement est resté sans réponse du serveur : partie de la liste relue, c'est fait. */
   const [perdue, setPerdue] = useState<string | null>(null);
+  /** La réponse dont la fenêtre « nouvelle fiche » est ouverte. */
+  const [enFiche, setEnFiche] = useState<string | null>(null);
   const reponses = liste.data?.data ?? [];
   const partie = perdue !== null && liste.data !== undefined && !reponses.some((r) => String(r.id) === perdue);
+  const fenetrePartie = enFiche !== null && enFiche !== perdue && liste.data !== undefined && !reponses.some((r) => String(r.id) === enFiche);
   // Plusieurs pages : elle a pu glisser sur une autre, rien ne prouve qu'elle est rattachée.
   const message = !partie ? fait : pagination.pages > 1 ? null : 'C’est confirmé : cette réponse n’est plus à rattacher.';
+  const allerPage = (page: number) => { setPerdue(null); setFait(null); setEnFiche(null); pagination.allerPage(page); };
 
   return (
     <div ref={haut} tabIndex={-1} className="outline-none">
@@ -39,6 +43,7 @@ export function ReponsesARattacherPage() {
           </div>
         ) : null}
         {partie && message === null ? <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Cette réponse n’est plus sur cette page, mais nous ne savons pas si elle est rattachée. Cherchez-la dans les autres pages ; si elle y est, recommencez.</p> : null}
+        {fenetrePartie ? <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">La réponse choisie n’est plus sur cette page : la fenêtre s’est fermée. Cherchez-la dans « À traiter » ou dans les autres pages avant de recommencer.</p> : null}
         {liste.isError && liste.data !== undefined && reponsePerdue(liste.error) ? <RelecturePerdue onRetry={() => void liste.refetch()} /> : null}
         {liste.isPending ? (
           <div role="status" aria-label="Chargement en cours"><Skeleton className="h-64 w-full" /></div>
@@ -47,9 +52,9 @@ export function ReponsesARattacherPage() {
         ) : reponses.length === 0 ? (
           <EmptyState icon={<Link2 />} title="Rien à rattacher" description="Toutes les réponses ont une fiche." />
         ) : (
-          reponses.map((r) => <CarteARattacher key={String(r.id)} reponse={r} onTerminee={(m) => { setPerdue(null); setFait(m); }} onPerdue={() => { setFait(null); setPerdue(String(r.id)); }} />)
+          reponses.map((r) => <CarteARattacher key={String(r.id)} reponse={r} onTerminee={(m) => { setPerdue(null); setFait(m); }} onPerdue={() => { setFait(null); setPerdue(String(r.id)); }} onFenetre={(ouverte) => { setEnFiche(ouverte ? String(r.id) : null); }} />)
         )}
-        {liste.isError ? null : <PagesReponses {...pagination} allerPage={(page) => { setPerdue(null); setFait(null); pagination.allerPage(page); }} />}
+        {liste.isError ? <PagePrecedente {...pagination} allerPage={allerPage} /> : <PagesReponses {...pagination} allerPage={allerPage} />}
       </div>
     </div>
   );

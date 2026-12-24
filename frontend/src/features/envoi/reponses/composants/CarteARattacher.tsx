@@ -2,24 +2,27 @@ import { useState } from 'react';
 import { UserPlus } from 'lucide-react';
 import { Button, QueryErrorState, Skeleton } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
-import { formaterDate, initiales } from './libelles';
+import { GESTE_HORS_LIGNE, formaterDate, initiales } from './libelles';
 import { Initiales, PastilleClassement } from './PastilleClassement';
 import { ModaleNouvelleFiche } from './ModaleNouvelleFiche';
-import { useDetailReponse, useRattacher, type ReponseApresGeste, type ReponseResume } from './requetes';
+import { HorsLigne, useDetailReponse, useRattacher, type ReponseApresGeste, type ReponseResume } from './requetes';
 
 interface Props {
   reponse: ReponseResume;
   onTerminee: (message: string, r: ReponseApresGeste) => void;
   /** Réponse du serveur perdue : la page dira, liste relue, si cette réponse n'est plus à rattacher. */
   onPerdue: () => void;
+  /** Fenêtre « nouvelle fiche » ouverte ou fermée : si la réponse quitte la page, elle disparaît avec sa carte, et la page le dit. */
+  onFenetre: (ouverte: boolean) => void;
 }
 
 /** Une réponse venue d'une adresse inconnue : fiches proposées, rattachement, nouvelle personne. */
-export function CarteARattacher({ reponse, onTerminee, onPerdue }: Props) {
+export function CarteARattacher({ reponse, onTerminee, onPerdue, onFenetre }: Props) {
   const id = String(reponse.id);
   const detail = useDetailReponse(id);
   const rattacher = useRattacher();
-  const [ouverte, setOuverte] = useState(false);
+  const [ouverte, poserOuverte] = useState(false);
+  const setOuverte = (o: boolean) => { poserOuverte(o); onFenetre(o); };
   const propositions = detail.data?.suggestions_rattachement ?? [];
 
   return (
@@ -67,7 +70,7 @@ export function CarteARattacher({ reponse, onTerminee, onPerdue }: Props) {
             ))}
           </ul>
         )}
-        {rattacher.isError ? <p role="alert" className="mt-2 text-sm text-rose-700">{reponsePerdue(rattacher.error) ? `${GESTE_PERDU} Si cette réponse est encore ici, recommencez.` : 'Le rattachement n’a pas pu être enregistré. Réessayez dans un instant.'}</p> : null}
+        {rattacher.isError ? <p role="alert" className="mt-2 text-sm text-rose-700">{rattacher.error instanceof HorsLigne ? GESTE_HORS_LIGNE : reponsePerdue(rattacher.error) ? `${GESTE_PERDU} Si cette réponse est encore ici, recommencez.` : 'Le rattachement n’a pas pu être enregistré. Réessayez dans un instant.'}</p> : null}
       </section>
 
       <div className="border-t border-slate-100 pt-4">

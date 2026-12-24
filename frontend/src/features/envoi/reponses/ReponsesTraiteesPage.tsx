@@ -8,8 +8,8 @@ import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useP
 import { OngletsReponses } from './OngletsReponses';
 import { Initiales, PastilleClassement } from './composants/PastilleClassement';
 import { ModaleStop } from './composants/ModaleStop';
-import { PagesReponses } from './composants/PagesReponses';
-import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, EXTENSION, EXTENSION_A_REDEMANDER, STOP_A_REDEMANDER, etatEntreprise, formaterDate, initiales, nomComplet, type Classement, type Reponse } from './composants/libelles';
+import { PagePrecedente, PagesReponses } from './composants/PagesReponses';
+import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, EXTENSION, EXTENSION_A_REDEMANDER, REPONSE_PARTIE, STOP_A_REDEMANDER, etatEntreprise, formaterDate, initiales, nomComplet, type Classement, type Reponse } from './composants/libelles';
 import { classementHorsLigne, useAnnuler, useClasser, useListeReponses } from './composants/requetes';
 
 const FILTRES = Object.keys(CLASSEMENTS).filter((c) => c !== 'a_rattacher') as Classement[];
@@ -23,11 +23,11 @@ export function ReponsesTraiteesPage() {
   const idFiltre = useId();
   const [q, setQ] = useState('');
   const [classement, setClassement] = useState('');
-  const { liste, haut, pagination } = useListeReponses('traitees', q, classement);
+  const [geste, setGeste] = useState<Geste | null>(null);
+  const { liste, haut, pagination } = useListeReponses('traitees', q, classement, null, geste?.type === 'stop' || geste?.type === 'etendre');
   const reponses = liste.data?.data ?? [];
   const classer = useClasser();
   const annuler = useAnnuler();
-  const [geste, setGeste] = useState<Geste | null>(null);
   const [refus, setRefus] = useState<string | null>(null);
   const [extension, setExtension] = useState<keyof typeof EXTENSION | null>(null);
   const [stopPerdu, setStopPerdu] = useState(false);
@@ -44,17 +44,18 @@ export function ReponsesTraiteesPage() {
   // Extension à la réponse perdue : la ligne relue dit si l'entreprise est maintenant exclue pour de bon.
   const relue = geste?.type === 'etendre' ? reponses.find((r) => r.id === geste.reponse.id) : undefined;
   useConfirmeParRelecture(classer, relue?.extension_stop?.etat === 'enregistree', () => { setExtension('enregistree'); fermer(); });
-  /** Rien n'est parti et rien ne partira seul : dit dans la page, fenêtre fermée. */
-  function refuseHorsLigne(classement: Classement): boolean {
-    const horsLigne = classementHorsLigne(classement);
-    if (horsLigne) { setRefus(CLASSEMENT_HORS_LIGNE); fermer(); }
-    return horsLigne;
+  /** Hors ligne, ou réponse partie de la liste relue : rien n'est parti et rien ne partira seul, dit dans la page, fenêtre fermée. Jamais pour un STOP. */
+  function refuse(r: Reponse, classement: Classement): boolean {
+    const partie = classement !== 'stop' && liste.data !== undefined && !reponses.some((x) => x.id === r.id);
+    const raison = classementHorsLigne(classement) ? CLASSEMENT_HORS_LIGNE : partie ? REPONSE_PARTIE : null;
+    if (raison !== null) { setRefus(raison); fermer(); }
+    return raison !== null;
   }
   function corriger(r: Reponse, classement: Classement, toutesOrganisation = false, dejaStop = false) {
     setRefus(null);
     setExtension(null);
     setStopPerdu(false);
-    if (refuseHorsLigne(classement)) return;
+    if (refuse(r, classement)) return;
     classer.mutate(
       { id: String(r.id), classement, ...(CLASSEMENTS_AVEC_TACHE.includes(classement) ? { creer_tache: true } : {}), ...(toutesOrganisation ? { toute_organisation: true } : {}), ...(dejaStop ? { dejaStop } : {}) },
       {
@@ -66,7 +67,7 @@ export function ReponsesTraiteesPage() {
   }
   function annulerClassement(r: Reponse) {
     setRefus(null);
-    if (refuseHorsLigne(r.classement)) return;
+    if (refuse(r, r.classement)) return;
     annuler.mutate({ id: String(r.id) }, { onSuccess: fermer, onError: enEchec });
   }
   const aTraiter = liste.data?.par_file.a_traiter;
@@ -88,8 +89,8 @@ export function ReponsesTraiteesPage() {
       ) : null}
       <div className="mt-4 flex flex-wrap items-end gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1 sm:max-w-xs">
-          <label htmlFor={idRecherche} className="text-xs font-medium text-slate-600">Rechercher</label>
-          <input id={idRecherche} type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nom, organisation, adresse" className="h-9 w-full rounded-lg bg-white px-3 text-sm ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-produit max-md:h-11" />
+          <label htmlFor={idRecherche} className="text-xs font-medium text-slate-600">Rechercher une adresse e-mail exacte</label>
+          <input id={idRecherche} type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="prenom.nom@exemple.fr" className="h-9 w-full rounded-lg bg-white px-3 text-sm ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-produit max-md:h-11" />
         </div>
         <div className="flex flex-col gap-1">
           <label htmlFor={idFiltre} className="text-xs font-medium text-slate-600">Classement</label>
@@ -105,7 +106,7 @@ export function ReponsesTraiteesPage() {
         ) : liste.isError ? (
           <QueryErrorState error={liste.error} contexte="les réponses traitées" onRetry={() => void liste.refetch()} />
         ) : reponses.length === 0 ? (
-          <EmptyState icon={<Archive />} title="Aucune réponse traitée" description="Les réponses classées apparaîtront ici." />
+          <EmptyState icon={<Archive />} title="Aucune réponse traitée" description={q.trim() === '' ? 'Les réponses classées apparaîtront ici.' : 'La recherche trouve seulement l’adresse e-mail exacte, écrite en entier.'} />
         ) : (
           <ul aria-label="Réponses traitées" className="space-y-2">
             {reponses.map((r) => (
@@ -137,7 +138,7 @@ export function ReponsesTraiteesPage() {
             ))}
           </ul>
         )}
-        {liste.isError ? null : <PagesReponses {...pagination} />}
+        {liste.isError ? <PagePrecedente {...pagination} /> : <PagesReponses {...pagination} />}
       </div>
       {geste?.type === 'corriger' ? (
         <Modal

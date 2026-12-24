@@ -2,12 +2,14 @@
  * Destinataires (DM2-CNF) : le carnet d'Envoi sans CRM (offre « Envoi seul »).
  * Le registre « ne plus écrire » s'applique avant chaque envoi, carnet ou non.
  */
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
-import { Button, Modal, PageHeader, SearchInput } from '@/components/ui';
+import { toast } from 'sonner';
+import { Button, Modal, PageHeader, SearchInput, useFermetureRetenue } from '@/components/ui';
 import { OngletsCampagnes } from '@/features/envoi/campagnes/OngletsCampagnes';
 import { isAxiosError } from 'axios';
+import { CREATION_PERDUE, reponsePerdue } from '@/lib/api';
 import { useAjouterAuCarnet, useCarnet } from './composants/api';
 import { Annonce, Bloc, CLASSE_BOUTON_MOBILE, CLASSE_CHAMP, Etat, Etiquette, messageDErreur } from './composants/commun';
 import { dateCourte } from './composants/format';
@@ -23,32 +25,44 @@ function Ajout({ onClose }: { onClose: () => void }) {
   const [erreur, setErreur] = useState<string | null>(null);
   const maj = (cle: keyof typeof champs) => (e: { target: { value: string } }) => setChamps((c) => ({ ...c, [cle]: e.target.value }));
 
-  function valider() {
+  const retenue = useFermetureRetenue(ajouter.isPending, onClose);
+  /** Fenêtre quittée avec la page : l'échec se dit quand même, sans citer la personne. */
+  const quittee = useRef(false);
+  useEffect(() => { quittee.current = false; return () => { quittee.current = true; }; }, []);
+
+  async function valider() {
     setErreur(null);
-    ajouter.mutate(champs, { onSuccess: onClose, onError: (e) => setErreur(messageDErreur(e, 'L’ajout a échoué. Réessayez.')) });
+    try {
+      await ajouter.mutateAsync(champs);
+      if (!quittee.current) onClose();
+    } catch (e) {
+      if (quittee.current) toast.error(reponsePerdue(e) ? `Ajout d’un destinataire : ${CREATION_PERDUE}` : 'Un destinataire n’a pas été ajouté au carnet. Recommencez depuis « Destinataires ».');
+      else setErreur(reponsePerdue(e) ? CREATION_PERDUE : messageDErreur(e, 'L’ajout a échoué. Réessayez.'));
+    }
   }
 
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={retenue.fermer}
       title="Ajouter un destinataire"
       footer={
         <>
-          <Button variant="secondary" onClick={onClose} className={CLASSE_BOUTON_MOBILE}>Annuler</Button>
-          <Button onClick={valider} loading={ajouter.isPending} className={CLASSE_BOUTON_MOBILE}>Ajouter</Button>
+          <Button variant="secondary" onClick={retenue.fermer} className={CLASSE_BOUTON_MOBILE}>Annuler</Button>
+          <Button onClick={() => void valider()} loading={ajouter.isPending} className={CLASSE_BOUTON_MOBILE}>Ajouter</Button>
         </>
       }
     >
-      <div className="space-y-3">
+      <fieldset disabled={ajouter.isPending} className="min-w-0 space-y-3">
         <div><Etiquette htmlFor={idAdresse}>Adresse e-mail</Etiquette><input id={idAdresse} type="email" value={champs.adresse} onChange={maj('adresse')} className={CLASSE_CHAMP} /></div>
         <div className="grid grid-cols-2 gap-3">
           <div><Etiquette htmlFor={idPrenom}>Prénom</Etiquette><input id={idPrenom} value={champs.prenom} onChange={maj('prenom')} className={CLASSE_CHAMP} /></div>
           <div><Etiquette htmlFor={idNom}>Nom</Etiquette><input id={idNom} value={champs.nom} onChange={maj('nom')} className={CLASSE_CHAMP} /></div>
         </div>
         <div><Etiquette htmlFor={idOrg}>Organisation</Etiquette><input id={idOrg} value={champs.organisation} onChange={maj('organisation')} className={CLASSE_CHAMP} /></div>
-        <Annonce message={erreur} ton="erreur" />
-      </div>
+      </fieldset>
+      <Annonce message={erreur} ton="erreur" />
+      {retenue.avis}
     </Modal>
   );
 }

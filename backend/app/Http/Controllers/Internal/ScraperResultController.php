@@ -171,7 +171,7 @@ class ScraperResultController extends ApiController
 
         try {
             $record = ScrapedRecord::fromArray($payload);
-            $outcome = $this->ingest->ingest($record, retourRobot: true);
+            $outcome = $this->ingest->ingest($record);
         } catch (ScrapeIngestRejection $rejection) {
             Log::warning('scraper-result refusé', [
                 'code' => $rejection->errorCode,

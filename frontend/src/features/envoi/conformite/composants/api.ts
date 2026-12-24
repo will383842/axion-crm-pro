@@ -187,6 +187,6 @@ export function useAjouterAuCarnet() {
   return useMutation({
     mutationFn: async (corps: { adresse: string; prenom?: string; nom?: string; organisation?: string }) =>
       (await api.post<EntreeCarnet>('/envoi/carnet', corps)).data,
-    onSuccess: () => client.invalidateQueries({ queryKey: ['envoi', 'carnet'] }),
+    onSettled: () => client.invalidateQueries({ queryKey: ['envoi', 'carnet'] }),
   });
 }

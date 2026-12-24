@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Button, Modal } from '@/components/ui';
+import { Button, Modal, useFermetureRetenue } from '@/components/ui';
 import { api } from '@/lib/api';
 import { erreursDeChamps, messageServeur } from '@/features/contacts/ajout-rapide/types';
 
@@ -32,17 +32,19 @@ export function NoteFiche({ personKey }: { personKey: string }) {
     setOuvert(true);
   };
 
+  const retenue = useFermetureRetenue(note.isPending, () => setOuvert(false));
+
   return (
     <>
       <Button variant="secondary" onClick={ouvrir}>Ajouter une note</Button>
       <Modal
         open={ouvert}
-        onClose={() => setOuvert(false)}
+        onClose={retenue.fermer}
         title="Ajouter une note"
         description="Note interne : elle n’est jamais envoyée à la personne."
         footer={
           <>
-            <Button variant="secondary" onClick={() => setOuvert(false)}>Annuler</Button>
+            <Button variant="secondary" onClick={retenue.fermer}>Annuler</Button>
             <Button variant="primary" loading={note.isPending} disabled={texte.trim() === ''} onClick={() => note.mutate()}>Enregistrer</Button>
           </>
         }
@@ -52,6 +54,7 @@ export function NoteFiche({ personKey }: { personKey: string }) {
           <textarea maxLength={5000} className="min-h-24 w-full rounded-lg bg-white p-3 text-sm text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-produit" value={texte} onChange={(e) => setTexte(e.target.value)} />
         </label>
         {note.isError ? <p role="alert" className="mt-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-800 ring-1 ring-rose-200">{messageDeRefus(note.error)}</p> : null}
+        {retenue.avis}
       </Modal>
     </>
   );

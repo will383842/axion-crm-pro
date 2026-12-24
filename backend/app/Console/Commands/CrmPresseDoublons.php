@@ -320,6 +320,9 @@ class CrmPresseDoublons extends Command
                 $this->bilan['fusionnees']++;
                 $garde = DoublonsPresse::apresAbsorption($garde, $autre);
             } catch (RefusFusion $r) {
+                if ($r->raison === 'oppositions_illisibles') {
+                    throw $r; // panne passagère : arrêt, jamais la file (elle retirerait la paire de la fusion automatique)
+                }
                 $this->bilan['fusions_refusees']++;
                 $this->refus[$r->raison] = ($this->refus[$r->raison] ?? 0) + 1;
                 $this->deposer($garde, $autre);

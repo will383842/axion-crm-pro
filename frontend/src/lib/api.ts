@@ -221,6 +221,9 @@ export function reponsePerdue(error: unknown): boolean {
   return nature === 'reseau' || (status !== null && (status === 502 || status === 504 || (status >= 520 && status <= 524)));
 }
 
+/** À dire quand la création depuis une liste a perdu sa réponse. */
+export const CREATION_PERDUE = 'La réponse du serveur s’est perdue : nous ne savons pas si c’est enregistré. Vérifiez la liste avant de recommencer.';
+
 /**
  * Lot 2 UX (audit du 02/10/2026) — le message d'erreur du serveur, LISIBLE.
  *

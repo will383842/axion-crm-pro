@@ -1,6 +1,6 @@
 /** « M'envoyer un test » : à vos adresses de test seulement, jamais à une personne de la cible. */
 import { useState } from 'react';
-import { Button, Modal } from '@/components/ui';
+import { Button, Modal, useFermetureRetenue } from '@/components/ui';
 import { CHAMP } from '../../creation/composants';
 import { envoyerTestMessage, useExemples } from '../../creation/api';
 import { messageErreur } from '../../infrastructure/composants/format';
@@ -27,6 +27,8 @@ export function TestMessage({
   const [exemple, setExemple] = useState<string | undefined>(undefined);
   const [enCours, setEnCours] = useState(false);
 
+  const retenue = useFermetureRetenue(enCours, onFermer);
+
   const envoyer = async () => {
     setEnCours(true);
     try {
@@ -51,12 +53,12 @@ export function TestMessage({
   return (
     <Modal
       open={ouvert}
-      onClose={onFermer}
+      onClose={retenue.fermer}
       title="M’envoyer un test"
       description="Le test part vers vos adresses de test seulement. Aucune personne de vos listes n’est contactée."
       footer={
         <>
-          <Button variant="ghost" onClick={onFermer}>Annuler</Button>
+          <Button variant="ghost" onClick={retenue.fermer}>Annuler</Button>
           <Button variant="primary" loading={enCours} disabled={!aMoi && !temoins} onClick={() => { void envoyer(); }}>Envoyer le test</Button>
         </>
       }
@@ -80,6 +82,7 @@ export function TestMessage({
           </select>
         </div>
       </div>
+      {retenue.avis}
     </Modal>
   );
 }

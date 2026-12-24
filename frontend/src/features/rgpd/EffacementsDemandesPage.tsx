@@ -204,6 +204,12 @@ export function EffacementsDemandesPage() {
           <Button size="sm" variant="secondary" onClick={() => { choisirGroupe('toutes'); relireEtat(); }}>Relire les demandes</Button>
         </div>
       )}
+      {aVerifier === null && q.isRefetchError ? (
+        <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
+          <span>La liste n’a pas pu être relue : ce qui est affiché peut dater d’avant.</span>
+          <Button size="sm" variant="secondary" onClick={relireEtat}>Relire les demandes</Button>
+        </div>
+      ) : null}
       {corps}
       <Modal
         open={aTraiter !== null}

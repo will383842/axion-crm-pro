@@ -1,6 +1,6 @@
 /** DM2-INF — « Ajouter un domaine » : rend les enregistrements DNS à créer. */
 import { useState } from 'react';
-import { Modal, Button } from '@/components/ui';
+import { Modal, Button, useFermetureRetenue } from '@/components/ui';
 import { useAjouterDomaine, type EnregistrementDns, type FluxDomaine } from './api';
 import { BOUTON_TACTILE, ChampChoix, ChampTexte, MessageErreur } from './Formulaire';
 import { messageErreur } from './format';
@@ -23,6 +23,7 @@ export function DialogueAjouterDomaine({ ouvert, fermer }: { ouvert: boolean; fe
     setErreur(null);
     fermer();
   };
+  const retenue = useFermetureRetenue(ajouter.isPending, fermerTout);
 
   const envoyer = async () => {
     setErreur(null);
@@ -37,7 +38,7 @@ export function DialogueAjouterDomaine({ ouvert, fermer }: { ouvert: boolean; fe
   return (
     <Modal
       open={ouvert}
-      onClose={fermerTout}
+      onClose={retenue.fermer}
       size="lg"
       title={dns ? 'Domaine ajouté : enregistrements à créer' : 'Ajouter un domaine'}
       description={dns ? 'Créez ces enregistrements chez votre hébergeur de domaine, puis ouvrez la fiche du domaine pour les vérifier.' : 'Le domaine servira à écrire en votre nom. Nous vous disons ensuite quoi créer côté DNS.'}
@@ -46,7 +47,7 @@ export function DialogueAjouterDomaine({ ouvert, fermer }: { ouvert: boolean; fe
           <Button variant="primary" className={BOUTON_TACTILE} onClick={fermerTout}>Terminer</Button>
         ) : (
           <>
-            <Button variant="secondary" className={BOUTON_TACTILE} onClick={fermerTout}>Annuler</Button>
+            <Button variant="secondary" className={BOUTON_TACTILE} onClick={retenue.fermer}>Annuler</Button>
             <Button variant="primary" className={BOUTON_TACTILE} loading={ajouter.isPending} onClick={() => void envoyer()}>Ajouter le domaine</Button>
           </>
         )
@@ -63,6 +64,7 @@ export function DialogueAjouterDomaine({ ouvert, fermer }: { ouvert: boolean; fe
             <option value="reseau">Réseau d’apporteurs</option>
           </ChampChoix>
           {erreur ? <MessageErreur>{erreur}</MessageErreur> : null}
+          {retenue.avis}
         </div>
       )}
     </Modal>

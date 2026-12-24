@@ -11,9 +11,11 @@ use Database\Seeders\GovernedTagsSeeder;
 use Database\Seeders\ScrapingSourcesSeeder;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Spatie\QueryBuilder\QueryBuilder;
+use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -915,4 +917,34 @@ test('C18-002 — un re-scrape qui n apporte RIEN est compté sous son propre mo
         0,
         'Le re-scrape a écrit : la mesure ci-dessus ne porte plus sur le cas « rien à apporter ».',
     );
+});
+
+test('import à la main : les mêmes oppositions que le retour d un robot, jamais celles d un autre espace', function (string $cas) {
+    $ws = scrapeWorkspaceId();
+    match ($cas) {
+        'organisation' => F::opposerOrganisation($ws, '900000202'),
+        'numeros' => [F::opposerNumero($ws, '0476000000'), F::opposerNumero($ws, '0612345678')],
+        'temoin' => [F::opposerOrganisation($autre = F::espace(), '900000202'), F::opposerNumero($autre, '0476000000'), F::opposerNumero($autre, '0612345678')],
+    };
+
+    $r = ingestScrape(scrapedRecord());
+
+    $f = DB::table('companies')->where('siren', '900000202')->first();
+    expect($f->city)->not->toBeNull()
+        ->and($f->website)->toBe($cas === 'organisation' ? null : 'https://zz-scrape.example.invalid')
+        ->and($f->phone)->toBe($cas === 'temoin' ? '0476000000' : null)
+        ->and(DB::table('contacts')->where('company_id', $f->id)->count())->toBe($cas === 'temoin' ? 1 : 0)
+        ->and($r->personsSkippedOptOut)->toBe($cas === 'temoin' ? 0 : 1);
+})->with(['organisation', 'numeros', 'temoin']);
+
+test('scraping:ingest-file, clé des numéros absente : import refusé et dit, rien d écrit', function () {
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => null]);
+    $fichier = (string) tempnam(sys_get_temp_dir(), 'zz-jsonl-');
+    file_put_contents($fichier, json_encode(scrapedRecord()) . "\n" . json_encode(scrapedRecord(['company' => ['siren' => '900000203']])) . "\n");
+
+    $code = Artisan::call('scraping:ingest-file', ['source' => 'mentions-legales', 'file' => $fichier]);
+    unlink($fichier);
+
+    expect($code)->toBe(1)->and(Artisan::output())->toContain('oppositions illisibles')->not->toContain('0476000000')
+        ->and(DB::table('companies')->count())->toBe(0);
 });

@@ -10,7 +10,7 @@
  */
 import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Button, Modal } from '@/components/ui';
+import { Button, Modal, useFermetureRetenue } from '@/components/ui';
 import { api } from '@/lib/api';
 import { ChampSaisie } from '../ajout-rapide/ChampSaisie';
 import {
@@ -47,7 +47,18 @@ const RAISONS: Record<string, string> = {
 
 const ETAPES = ['Colonnes', 'Contrôle', 'Rapport'] as const;
 
-export function ImportContacts({ open, onClose, intervalleMs = 700 }: { open: boolean; onClose: () => void; intervalleMs?: number }) {
+interface Props {
+  open: boolean;
+  onClose: () => void;
+  intervalleMs?: number;
+}
+
+/** Montée à l'ouverture seulement : un contrôle abandonné ne répond pas dans la fenêtre suivante. */
+export function ImportContacts(props: Props) {
+  return props.open ? <FenetreImport {...props} /> : null;
+}
+
+function FenetreImport({ open, onClose, intervalleMs = 700 }: Props) {
   const client = useQueryClient();
   const [etape, setEtape] = useState<1 | 2 | 3>(1);
   const [nomFichier, setNomFichier] = useState('');
@@ -58,19 +69,6 @@ export function ImportContacts({ open, onClose, intervalleMs = 700 }: { open: bo
   const [illisibles, setIllisibles] = useState(false);
   const [bilan, setBilan] = useState<BilanImport | null>(null);
   const [travail, setTravail] = useState<TravailImport | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    setEtape(1);
-    setNomFichier('');
-    setFichier(null);
-    setCorrespondance([]);
-    setProvenanceParDefaut('');
-    setMessage(null);
-    setIllisibles(false);
-    setBilan(null);
-    setTravail(null);
-  }, [open]);
 
   const lignes = fichier === null ? [] : versLignes(fichier, correspondance, provenanceParDefaut);
   const nomEtEmailChoisis = correspondance.includes('nom') && correspondance.includes('email');
@@ -123,6 +121,8 @@ export function ImportContacts({ open, onClose, intervalleMs = 700 }: { open: bo
     onError: (e) => setMessage(messageServeur(e) ?? 'L’import n’a pas pu démarrer.'),
   });
 
+  const retenue = useFermetureRetenue(lancer.isPending, onClose);
+
   // Gros import : on lit l'avancement jusqu'au rapport.
   const enCours = travail !== null && travail.statut === 'en_cours' ? travail.id : null;
   useEffect(() => {
@@ -140,7 +140,7 @@ export function ImportContacts({ open, onClose, intervalleMs = 700 }: { open: bo
   }, [enCours, travail, open, intervalleMs, client]);
 
   return (
-    <Modal open={open} onClose={onClose} title="Importer des contacts" description={`Étape ${etape} sur 3 : ${ETAPES[etape - 1]}`} size="xl">
+    <Modal open={open} onClose={retenue.fermer} title="Importer des contacts" description={`Étape ${etape} sur 3 : ${ETAPES[etape - 1]}`} size="xl">
       <div className="max-h-[70vh] overflow-y-auto pr-1">
       <ol className="mb-4 flex gap-2 text-xs" aria-label="Étapes de l’import">
         {ETAPES.map((nom, i) => (
@@ -160,6 +160,8 @@ export function ImportContacts({ open, onClose, intervalleMs = 700 }: { open: bo
 
       {etape === 1 ? (
         <div className="flex flex-col gap-4">
+          {/* Figé pendant le contrôle : le bilan rendu est celui du fichier affiché. */}
+          <fieldset disabled={controler.isPending} className="contents">
           <ChampSaisie label="Fichier à importer" aide="Un fichier CSV : une ligne par personne, avec une ligne de titres.">
             {(id, cls) => <input id={id} type="file" accept=".csv,.txt,.xlsx,.xls" className={`${cls} py-1.5 file:mr-3`} onChange={(e) => void choisirFichier(e.target.files?.[0])} />}
           </ChampSaisie>
@@ -204,6 +206,7 @@ export function ImportContacts({ open, onClose, intervalleMs = 700 }: { open: bo
               {!nomEtEmailChoisis ? <p className="text-xs text-amber-700">Indiquez au moins la colonne du nom et celle de l’e-mail.</p> : null}
             </>
           ) : null}
+          </fieldset>
 
           <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
             <Button variant="secondary" onClick={onClose}>
@@ -227,8 +230,9 @@ export function ImportContacts({ open, onClose, intervalleMs = 700 }: { open: bo
           </ul>
           {bilan.a_creer > 200 ? <p className="text-xs text-slate-500">Ce fichier est gros : l’import peut prendre une minute. Gardez cette fenêtre ouverte.</p> : null}
           <LignesEcartees bilan={bilan} />
+          {retenue.avis}
           <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
-            <Button variant="secondary" onClick={() => setEtape(1)}>
+            <Button variant="secondary" disabled={lancer.isPending} onClick={() => setEtape(1)}>
               Retour
             </Button>
             <Button variant="primary" disabled={bilan.a_creer === 0} loading={lancer.isPending} onClick={() => lancer.mutate()}>

@@ -6,6 +6,7 @@ use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\Contacts\MetadonneesContact;
 use App\Crm\Doublons\FusionFiches;
 use App\Crm\Federations\EtiquettesFederation;
+use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Referentiels\Classement;
 use App\Crm\Referentiels\ReferentielSecteurs;
 use App\Crm\Scraping\ScrapedRecord;
@@ -717,6 +718,10 @@ class CrmImportFederations extends Command
      */
     private function ecrireCanauxTypes(\stdClass $fiche, array $l, array $sites, array $linkedin): void
     {
+        // Écrits ici, hors du funnel : même règle que lui.
+        if (($sites !== [] || $linkedin !== []) && GardeCoordonnees::ficheOpposee((string) $fiche->workspace_id, $fiche->siren, $fiche->email_generic)) {
+            $sites = $linkedin = [];
+        }
         $signals = json_decode(is_string($fiche->signals ?? null) ? $fiche->signals : '{}', true);
         $signals = is_array($signals) ? $signals : [];
         $avant = $signals;

@@ -4,7 +4,7 @@
  * L'adresse proposée est la prochaine adresse libre des plages de documentation.
  */
 import { useState } from 'react';
-import { Modal, Button } from '@/components/ui';
+import { Modal, Button, useFermetureRetenue } from '@/components/ui';
 import { useAjouterIp, useAppliquerConfiguration, useDomaines, useServeurs, type FluxEnvoi } from './api';
 import { BOUTON_TACTILE, ChampChoix, ChampTexte, MessageErreur } from './Formulaire';
 import { messageErreur } from './format';
@@ -36,6 +36,10 @@ export function DialogueAjouterIp({ ouvert, fermer }: { ouvert: boolean; fermer:
   const domaineId = domaineChoisi || domaines.data?.data[0]?.id || '';
   const adresse = adresseSaisie ?? (enDemo() ? prochaineAdresseLibre(liste.flatMap((s) => s.adresses_ip.map((i) => i.adresse))) : '');
   const occupe = ajouter.isPending || appliquer.isPending;
+  const retenue = useFermetureRetenue(occupe, fermer);
+  // Tant que le serveur ou le domaine est inconnu, l'ajout partirait sans lui et serait refusé : boutons fermés, et la raison est dite.
+  const pret = serveurId !== '' && domaineId !== '';
+  const enPanne = serveurs.isError || domaines.isError;
 
   const envoyer = async (avecApplication: boolean) => {
     setErreur(null);
@@ -52,14 +56,14 @@ export function DialogueAjouterIp({ ouvert, fermer }: { ouvert: boolean; fermer:
   return (
     <Modal
       open={ouvert}
-      onClose={fermer}
+      onClose={retenue.fermer}
       title="Ajouter une adresse IP"
       description="L’adresse rejoint une nouvelle version de la configuration. Vous la voyez avant de l’appliquer."
       footer={
         <>
-          <Button variant="secondary" className={BOUTON_TACTILE} onClick={fermer}>Annuler</Button>
-          <Button variant="secondary" className={BOUTON_TACTILE} disabled={occupe} onClick={() => void envoyer(false)}>Ajouter</Button>
-          <Button variant="primary" className={BOUTON_TACTILE} loading={occupe} onClick={() => void envoyer(true)}>Ajouter et appliquer</Button>
+          <Button variant="secondary" className={BOUTON_TACTILE} onClick={retenue.fermer}>Annuler</Button>
+          <Button variant="secondary" className={BOUTON_TACTILE} disabled={occupe || !pret} onClick={() => void envoyer(false)}>Ajouter</Button>
+          <Button variant="primary" className={BOUTON_TACTILE} loading={occupe} disabled={!pret} onClick={() => void envoyer(true)}>Ajouter et appliquer</Button>
         </>
       }
     >
@@ -75,7 +79,15 @@ export function DialogueAjouterIp({ ouvert, fermer }: { ouvert: boolean; fermer:
         <ChampChoix label="Domaine" value={domaineId} onChange={(e) => setDomaine(e.target.value)}>
           {(domaines.data?.data ?? []).map((d) => <option key={d.id} value={d.id}>{d.nom}</option>)}
         </ChampChoix>
+        {pret ? null : enPanne ? (
+          <MessageErreur>Les serveurs ou les domaines n’ont pas pu être lus. Fermez cette fenêtre, rechargez la page, puis recommencez.</MessageErreur>
+        ) : (
+          <p role="status" className="text-sm text-slate-700">
+            {serveurs.isPending || domaines.isPending ? 'Chargement des serveurs et des domaines…' : 'Il faut au moins un serveur et un domaine avant d’ajouter une adresse IP.'}
+          </p>
+        )}
         {erreur ? <MessageErreur>{erreur}</MessageErreur> : null}
+        {retenue.avis}
       </div>
     </Modal>
   );

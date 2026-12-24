@@ -368,6 +368,8 @@ final class SiteSyncIngestService
         $lifecycle = $this->classifier->lifecycleStage($event);
         $legalBasis = $this->classifier->legalBasis($event);
 
+        // RÈGLE : pas de `GardeCoordonnees` ici. La personne DÉCLARE elle-même ces données ; une opposition à la prospection
+        // ne les bloque pas (elle bloque toujours les envois).
         $declared = array_filter([
             'denomination' => $event->str('company', 'name'),
             'postcode' => $event->str('company', 'postcode'),

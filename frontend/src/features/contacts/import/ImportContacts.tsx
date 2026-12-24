@@ -40,6 +40,7 @@ const RAISONS: Record<string, string> = {
   organisation_ambigue: 'plusieurs entreprises portent ce nom',
   organisation_introuvable: 'entreprise introuvable dans le CRM',
   opposition: 'personne opposée, jamais ajoutée',
+  adresse_fermee: 'adresse e-mail qui ne fonctionne pas (message revenu en erreur) : corrigez-la ou laissez-la vide',
   retire_auparavant: 'personne retirée auparavant, jamais ajoutée',
   doublon_dans_le_fichier: 'déjà présente plus haut dans le fichier',
   refusee: 'refusée par le serveur',

@@ -115,6 +115,8 @@ class ContactsGestesController extends ConsoleController
             'organisation_ambigue' => response()->json(['error' => 'organisation_ambigue', 'message' => 'Plusieurs entreprises portent ce nom : choisissez-la dans la recherche.'], 422),
             'organisation_introuvable' => response()->json(['error' => 'organisation_introuvable', 'message' => 'Entreprise introuvable : choisissez une entreprise existante.'], 422),
             'opposition' => response()->json(['error' => 'opposition', 'message' => 'Cette adresse a demandé à ne plus être contactée.'], 422),
+            // Même code d'erreur qu'avant pour l'écran ; seul le message change : un rebond ferme l'adresse, personne n'a rien refusé.
+            'adresse_fermee' => response()->json(['error' => 'opposition', 'message' => 'Cette adresse e-mail ne fonctionne pas (message revenu en erreur, ou adresse invalide). Indiquez-en une autre, ou laissez-la vide.'], 422),
             'fusion_invalide' => response()->json(['error' => 'fusion_invalide', 'message' => 'Indiquez la fiche à compléter.'], 422),
             default => response()->json(['error' => 'introuvable', 'message' => 'Contact introuvable.'], 404),
         };

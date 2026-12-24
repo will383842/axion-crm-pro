@@ -628,6 +628,60 @@ test('clé d’empreinte absente mais aucun appel à payer (simulacre, clé Goog
     'quota épuisé' => [['services.google.places.monthly_quota_limit' => 0]],
 ]);
 
+/** Clé d'empreinte absente et fiche que l'étape Google Places saute d'elle-même. */
+function gcSansCle(array $attrs, bool $saut = true): array
+{
+    gcPlacesPayant();
+    config(['services.google.places.smart_skip' => $saut, 'crm.provenance_tiers.cle_empreinte_telephone' => null]);
+    $ws = F::espace();
+
+    return [$ws, F::fiche($ws, 'ZZ', $attrs)];
+}
+
+test('clé d’empreinte absente, fiche qui n’appellerait PAS Google : enrichie, rien payé', function (array $attrs, bool $contact) {
+    [$ws, $id] = gcSansCle($attrs);
+    if ($contact) {
+        F::contact($ws, $id, 'Zed', 'Zz-Joignable', ['email' => 'zed@zz-a.example', 'email_status' => 'valid']);
+    }
+
+    gcJob($ws, $id);
+
+    expect(GcSources::$n)->not->toHaveKey('places')
+        ->and(DB::table('companies')->where('id', $id)->value('enriched_at'))->not->toBeNull();
+})->with([
+    'déjà complétée par Google' => [['signals' => '{"google_places": {"enriched_at": "2026-12-01"}}'], false],
+    'adresse déjà connue' => [['email_generic' => 'connue@zz-a.example'], false],
+    'contact déjà joignable' => [[], true],
+]);
+
+test('TÉMOIN, clé d’empreinte absente : arrêt en tête dès que Google, ou Brave, serait appelé', function (array $attrs, bool $saut, array $brave) {
+    [$ws, $id] = gcSansCle($attrs, $saut);
+    config($brave);
+
+    expect(fn () => gcJob($ws, $id))->toThrow(OppositionsIllisibles::class)
+        ->and(GcSources::$n)->toBe([])
+        ->and(DB::table('companies')->where('id', $id)->value('enriched_at'))->toBeNull();
+})->with([
+    'aucune adresse' => [[], true, []],
+    'adresse connue, saut désactivé' => [['email_generic' => 'connue@zz-a.example'], false, []],
+    'adresse connue, mais site cherché par Brave' => [['email_generic' => 'connue@zz-a.example'], true, ['services.brave.api_key' => 'cle-fictive', 'crm.brave.quotas.enrichissement' => 5]],
+]);
+
+test('fiche opposée qui n’appellerait pas Google : ni recherche ni écriture, même sans la clé ; registre en panne : arrêt', function (bool $panne) {
+    [$ws, $id] = gcSansCle(['email_generic' => 'connue@zz-a.example']);
+    ListeSuppression::inscrire('connue@zz-a.example', ListeSuppression::MANUEL, 'test');
+    if ($panne) {
+        DB::listen(fn ($q) => str_contains($q->sql, 'envoi_oppositions_registre') ? throw new RuntimeException('panne') : null);
+        expect(fn () => gcJob($ws, $id))->toThrow(OppositionsIllisibles::class);
+    } else {
+        gcJob($ws, $id);
+    }
+
+    expect(gcCoordonnees($id))->toEqual(['mail' => 'connue@zz-a.example'] + GC_VIDE)
+        ->and(array_keys(GcSources::$n))->toBe($panne ? [] : ['annuaire'])
+        ->and(DB::table('companies')->where('id', $id)->value('enriched_at') === null)->toBe($panne);
+})->with(['registre lisible' => [false], 'registre en panne' => [true]]);
+
 test('saisie à la main PENDANT le passage : gardée, et tout le reste est enrichi', function (string $source, array $saisie) {
     $ws = F::espace();
     $id = F::fiche($ws, 'ZZ LIBRE');

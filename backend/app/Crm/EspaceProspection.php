@@ -29,6 +29,11 @@ final class EspaceProspection
         return $id === null ? null : (string) $id;
     }
 
+    public static function estActif(string $espace): bool
+    {
+        return DB::table('workspaces')->where('id', $espace)->whereNull('deleted_at')->where('is_active', true)->exists();
+    }
+
     /**
      * Un espace désigné par son identifiant OU son slug ; l'espace par défaut
      * si rien n'est donné. Null s'il n'existe pas.

@@ -8,6 +8,7 @@
 
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Jobs\EnrichCompanyJob;
+use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\Connection;
@@ -144,6 +145,47 @@ test('relance des archives : l’opposition est lue dans l’espace de la fiche'
     rssJouer('companies:rescrape-archives --appliquer --limit=1');
 
     expect(rssEnFile())->toBe([$libre]);
+});
+
+test('relance, espace demandé inconnu, inactif, à la corbeille ou vide : dit, sortie en échec, rien ne part', function (string $commande, array $etat) {
+    foreach ($this->espaces as $e) {
+        rssFiche($e, $etat);
+    }
+    foreach ([(string) Str::uuid(), 'zz-inconnu', '', $this->espaces['inactif'], $this->espaces['corbeille']] as $demande) {
+        [$code, $sortie] = rssJouer("{$commande} --appliquer --workspace=\"{$demande}\"");
+        expect($code)->toBe(1)->and($sortie)->toContain('Espace inconnu ou inactif')->not->toContain('Found');
+    }
+    Queue::assertNothingPushed();
+
+    expect(rssJouer("{$commande} --appliquer --workspace=" . strtoupper($this->espaces['a']))[0])->toBe(0); // témoin
+    Queue::assertPushed(EnrichCompanyJob::class, 1);
+})->with('relances');
+
+test('relance Google Places : une fiche opposée ne prend pas de place, une adresse en rebond n’en est pas une ; registre illisible : rien ne part de cet espace', function () {
+    $siren = F::siren();
+    rssFiche($this->espaces['a'], RSS_EN_ATTENTE + ['siren' => $siren], 90);
+    rssProprio()->table('envoi_oppositions_registre')->insert(array_map(fn (array $l): array => $l + ['workspace_id' => $this->espaces['a'], 'motif' => 'test', 'auteur' => 'test'], [
+        ['portee' => 'organisation', 'empreinte' => RegistreOppositionManuel::empreinte($siren), 'valeur' => $siren],
+        ['portee' => 'domaine', 'empreinte' => RegistreOppositionManuel::empreinte('zz-refus.example'), 'valeur' => 'zz-refus.example'],
+    ]));
+    rssFiche($this->espaces['a'], RSS_EN_ATTENTE + ['email_generic' => 'zz@zz-refus.example'], 80);
+    $rebond = 'zz-' . Str::lower(Str::random(8)) . '@zz-a.example';
+    rssProprio()->table('email_suppressions')->insert(['scope' => 'business', 'email_hash' => ListeSuppression::empreinte($rebond), 'reason' => ListeSuppression::REBOND_DUR, 'source' => 'test']);
+    $a = [rssFiche($this->espaces['a'], RSS_EN_ATTENTE + ['email_generic' => $rebond], 70), rssFiche($this->espaces['a'], RSS_EN_ATTENTE, 60)];
+    $b = rssFiche($this->espaces['b'], RSS_EN_ATTENTE + ['siren' => $siren], 50); // opposée dans l'AUTRE espace seulement
+
+    try {
+        foreach ([1 => [$a[0]], 2 => $a, 5 => [...$a, $b]] as $limite => $attendues) {
+            Queue::fake();
+            expect(rssJouer("companies:retry-google-places --appliquer --limit={$limite}")[0])->toBe(0)->and(rssEnFile())->toBe($attendues);
+        }
+
+        Queue::fake();
+        rssPanne('envoi_oppositions_registre', $this->espaces['a']);
+        expect(rssJouer('companies:retry-google-places --appliquer')[0])->toBe(1)->and(rssEnFile())->toBe([$b]);
+    } finally {
+        rssProprio()->table('email_suppressions')->where('email_hash', ListeSuppression::empreinte($rebond))->delete();
+    }
 });
 
 /** Une lecture en panne dans UN espace, une fois la requête partie. */

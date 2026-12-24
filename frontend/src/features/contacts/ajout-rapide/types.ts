@@ -178,6 +178,7 @@ export interface CanalFiche {
 /** Les raisons de `droit_ecrire` que le serveur envoie en code ; une phrase passe telle quelle. */
 export const RAISON_ECRIRE_LIBELLES: Record<string, string> = {
   opposition: 'Cette personne s’est opposée.',
+  adresse_fermee: 'Son adresse e-mail ne fonctionne pas (message revenu en erreur, ou adresse invalide).',
   ecarte: 'Cette personne a été mise à l’écart.',
   efface: 'Cette personne a été effacée.',
   verifier_avant_envoi: 'Aucune opposition connue par e-mail : à vérifier avant tout envoi.',

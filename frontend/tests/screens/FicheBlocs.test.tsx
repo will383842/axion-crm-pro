@@ -67,6 +67,12 @@ describe('Fiche : blocs', () => {
     expect(bloc('Peut-on lui écrire ?')).not.toHaveTextContent(/Aucune opposition connue(?! par e-mail)/);
   });
 
+  it('adresse en rebond : on parle de l’adresse, jamais d’une opposition de la personne', async () => {
+    await monter({ fiche: { droit_ecrire: { verdict: 'non', raison: 'adresse_fermee' } } });
+    expect(bloc('Peut-on lui écrire ?')).toHaveTextContent('Son adresse e-mail ne fonctionne pas');
+    expect(bloc('Peut-on lui écrire ?')).not.toHaveTextContent(/opposée|adresse_fermee/);
+  });
+
   it('canaux : une ligne par canal, inconnu vaut opposé, adresse générique à part', async () => {
     await monter();
     const canaux = bloc('Coordonnées et oppositions');

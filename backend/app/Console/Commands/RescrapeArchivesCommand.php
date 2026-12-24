@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Console\Concerns\ParcourtLesEspaces;
+use App\Console\Concerns\ViseUnEspace;
 use App\Crm\Opposition\GardeCoordonnees;
 use App\Jobs\EnrichCompanyJob;
 use App\Models\Company;
@@ -27,11 +28,12 @@ use Illuminate\Support\Collection;
 class RescrapeArchivesCommand extends Command
 {
     use ParcourtLesEspaces;
+    use ViseUnEspace;
 
     /** @var string */
     protected $signature = 'companies:rescrape-archives
         {--limit=200 : Nombre max de companies à re-scraper en un run}
-        {--workspace= : Workspace UUID cible (default: tous)}
+        {--workspace= : Identifiant ou slug de l\'espace cible (défaut : tous)}
         {--reason=no_email : archive_reason à cibler (no_email|low_quality_score|entreprise_radiee|duplicate|manual)}
         {--age-days=30 : Âge minimum depuis dernier updated_at}
         {--appliquer : Relance réellement (sans cette option : à blanc, rien n\'est mis en file)}
@@ -43,7 +45,6 @@ class RescrapeArchivesCommand extends Command
     public function handle(): int
     {
         $limit = (int) $this->option('limit');
-        $workspace = $this->option('workspace');
         $reason = (string) $this->option('reason');
         $ageDays = (int) $this->option('age-days');
         $dryRun = (bool) $this->option('dry-run') || ! $this->option('appliquer');
@@ -61,11 +62,15 @@ class RescrapeArchivesCommand extends Command
             return self::INVALID;
         }
 
+        if (($workspace = $this->espaceDemande()) === false) {
+            return self::FAILURE;
+        }
+
         // Espace par espace, contexte posé : sans lui, la RLS cache toutes les fiches. Une organisation opposée ne serait jamais complétée :
         // laissée dans la sélection, elle y prendrait une place chaque mois. On lit donc par lots jusqu'à avoir assez de fiches libres.
         $companies = new Collection;
         $code = $this->dansChaqueEspaceActif(function (string $espace) use (&$companies, $workspace, $limit, $reason, $ageDays): int {
-            if ($workspace && $espace !== strtolower((string) $workspace)) {
+            if ($workspace !== null && $espace !== $workspace) {
                 return self::SUCCESS;
             }
             $libres = new Collection;

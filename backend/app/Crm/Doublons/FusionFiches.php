@@ -11,6 +11,7 @@ use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Presse\ClassementMedia;
 use App\Crm\Presse\DoublonsPresse;
 use App\Crm\Presse\SiteMedia;
+use App\Crm\Propositions\ValeurOpposee;
 use App\Services\Audit\AuditHashChain;
 use App\Support\LinkedinSlug;
 use App\Support\TotalListe;
@@ -747,8 +748,10 @@ final class FusionFiches
         try {
             $permis = GardeCoordonnees::filtrer($ws, $textes($adresses), $textes($numeros), self::texte($garde->siren) ?? self::texte($absorbee->siren), self::texte($garde->email_generic), (int) $garde->id);
             if (! $permis['opposee']) {
-                // Un homonyme RESTE sur l'absorbée, son refus aussi (marque seule, rien au registre : un standard).
-                $permis['numeros'] = GardeCoordonnees::filtrer($ws, [], $permis['numeros'], null, null, (int) $absorbee->id)['numeros'];
+                // Un homonyme RESTE sur la fiche absorbée, son refus aussi (marque seule, rien au registre : un standard). Fusions en chaîne :
+                // il peut être resté plus haut, et la marque portée par son jumeau n'a pas de numéro. On écarte le NUMÉRO, sans marquer personne.
+                $refuses = ValeurOpposee::refusesParContacts($ws, self::absorbeesDans($ws, [(int) $garde->id, (int) $absorbee->id]), $permis['numeros']);
+                $permis['numeros'] = array_values(array_diff($permis['numeros'], $refuses));
             }
             // Un profil illisible n'est pas une opposition : seuls les profils reconnus sont demandés.
             $profils = array_values(array_filter($textes(array_column($champs, 'linkedin_url')), static fn (string $p): bool => LinkedinSlug::normalize($p) !== null));
@@ -757,6 +760,22 @@ final class FusionFiches
         } catch (RuntimeException) { // `OppositionsIllisibles` en est une ; le registre LinkedIn lève la sienne
             throw new RefusFusion('oppositions_illisibles');
         }
+    }
+
+    /**
+     * Ces fiches et toutes celles qu'elles ont absorbées (fusions non annulées, en chaîne), sans borne : en oublier une laisserait passer un refus.
+     *
+     * @param  list<int>  $fiches
+     * @return list<int>
+     */
+    private static function absorbeesDans(string $ws, array $fiches): array
+    {
+        return array_map(static fn (stdClass $l): int => (int) $l->id, array_values(DB::select(
+            'WITH RECURSIVE ch(id) AS (SELECT unnest(?::bigint[])
+                UNION SELECT ff.absorbee_id FROM fusions_fiches ff JOIN ch ON ff.garde_id = ch.id WHERE ff.workspace_id = ? AND ff.annulee_at IS NULL)
+             SELECT id FROM ch',
+            [self::tableau($fiches), $ws],
+        )));
     }
 
     /**

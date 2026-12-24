@@ -3,6 +3,8 @@
 namespace App\Services\Rgpd;
 
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
+use App\Crm\Rgpd\TransmissionsDuDemandeur;
+use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -61,6 +63,11 @@ class GdprPortabilityService
 
         $portant = EffacementCoordonneesFiches::fichesPortantPartout($email);
 
+        // Contacts transmis par les apporteurs (décision du 24/12/2026) : l'espace courant seulement, et jamais ce qui est à une autre personne.
+        $espace = WorkspaceContext::current();
+        $transmissions = new TransmissionsDuDemandeur;
+        $dAutrui = $espace === null ? [] : $transmissions->propositionsDAutrui($espace, array_values(array_map('intval', DB::table('contacts')->where('workspace_id', $espace)->where('email', $email)->pluck('id')->all())), $email);
+
         $data = [
             'subject' => $email,
             'exported' => now()->toIso8601String(),
@@ -84,9 +91,14 @@ class GdprPortabilityService
             'propositions_champs' => DB::table('propositions_champs')
                 ->where('entite', 'personne')
                 ->whereIn('entite_id', DB::table('contacts')->where('email', $email)->select('id'))
+                ->whereNotIn('id', $dAutrui)
                 ->orderBy('id')
                 ->get(['champ', 'valeur_actuelle', 'valeur_proposee', 'valeur_remplacee', 'origine', 'statut', 'created_at', 'decidee_le', 'effacee_le'])
                 ->toArray(),
+            // Reçues, corrigées, appliquées ou non, avec ce que le journal en garde. `a_verifier` : trouvées, mais peut-être à quelqu'un d'autre ;
+            // rien n'en est montré, un humain regarde.
+            'transmissions_apporteurs' => ($espace === null ? ['a_verifier' => 0, 'lignes' => []] : $transmissions->copie($espace, $email))
+                + ['perimetre' => $espace === null ? 'aucun_espace' : 'espace_courant'],
             'candidates' => DB::table('candidates')->where('email', $email)->get()->toArray(),
             // 2026-09-29 (PR #255) : l'effacement atteint désormais les fiches
             // d'ORGANISATION qui portent l'adresse (e-mail générique, canaux) ;
@@ -262,7 +274,9 @@ class GdprPortabilityService
             // La table les conserve comme preuve de transmission ; la personne
             // a le droit de savoir que le signal est parti, et quand.
             'signaux_envoyes_au_site' => DB::table('crm_outbound_events')
-                ->where('email_hash', hash('sha256', $email))
+                // MC-08 : une transmission d'apporteur porte les empreintes de la personne dans `payload`, même transmise sans adresse.
+                ->where(fn ($q) => $q->where('email_hash', hash('sha256', $email))->orWhereRaw("payload ->> 'personne_email_hash' = ?", [hash('sha256', $email)])
+                    ->orWhereRaw("jsonb_exists(payload -> 'personne_empreintes', ?)", [hash('sha256', $email)]))
                 ->get(['event_type', 'scope', 'status', 'sent_at', 'created_at'])->toArray(),
         ];
 

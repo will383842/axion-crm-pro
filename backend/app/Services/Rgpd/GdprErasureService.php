@@ -8,6 +8,7 @@ use App\Crm\Outbound\OppositionSortante;
 use App\Crm\Presse\LienJournalisteContact;
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
 use App\Crm\Rgpd\MiseAEcart;
+use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Services\Audit\AuditHashChain;
 use App\Services\Dedup\DeduplicationService;
 use App\Support\ListeSuppression;
@@ -61,13 +62,23 @@ class GdprErasureService
             $email = strtolower(trim($subjectEmail));
             $deleted = [];
 
+            // Contacts transmis par les apporteurs (`reseau_enrichissements`, `reseau_enrichissements_journal`), décision du 24/12/2026 : relevés
+            // avant tout le reste, sous le verrou des décisions. Lecture par espace, comme partout ici.
+            $transmissions = new TransmissionsDuDemandeur;
+            $transmissions->verrouiller(EffacementCoordonneesFiches::espaces());
+            $relevesTransmis = [];
+            foreach (EffacementCoordonneesFiches::espaces() as $espace) {
+                $relevesTransmis[$espace] = $transmissions->relever($espace, $email);
+            }
+
             // Les numéros de la personne : celui de la demande, et ceux que
             // portent SES fiches personnes — relevés AVANT la mise à l'écart.
             $telephones = array_values(array_unique(array_filter(array_merge(
                 [$phone ?? ''],
                 EffacementCoordonneesFiches::telephonesDesContacts($email),
+                ...array_column($relevesTransmis, 'telephones'),
             ), static fn (string $t): bool => trim($t) !== '')));
-            $clesNom = EffacementCoordonneesFiches::clesNomDesContacts($email);
+            $clesNom = array_values(array_unique(array_merge(EffacementCoordonneesFiches::clesNomDesContacts($email), ...array_column($relevesTransmis, 'cles_nom'))));
 
             // Propositions de tiers (N13) : MISES À L'ÉCART par espace (marque
             // réversible, aucune valeur écrasée), relevées AVANT le masquage des
@@ -124,6 +135,14 @@ class GdprErasureService
                 foreach ($r as $cle => $n) {
                     $deleted[$cle] += $n;
                 }
+            }
+            $deleted['transmissions_apporteurs'] = 0;
+            $deleted['transmissions_a_verifier'] = array_sum(array_column($relevesTransmis, 'a_verifier'));
+            foreach ($relevesTransmis as $espace => $releve) {
+                $r = $transmissions->ecarter((string) $espace, $releve, 'demande_effacement');
+                $deleted['transmissions_apporteurs'] += $r['transmissions'];
+                $deleted['contacts'] += $r['contacts'];
+                $deleted['propositions_champs_ecartees'] += $r['propositions'];
             }
 
             // Journalistes : MASQUÉS (corbeille douce + opposition), jamais
@@ -224,6 +243,9 @@ class GdprErasureService
             // pas non plus (relecture E2 : jamais par union).
             // Ses fiches refusent aussi les appels, même si son numéro est un standard qu'on n'oppose pas.
             $this->opposerNumeros($email, $telephones, array_values(array_filter($opposables, static fn (string $t): bool => $t !== $phone)), $sourceOpposition, $reason);
+            foreach ($relevesTransmis as $releve) {
+                $transmissions->fermerSesNumeros($email, $releve);
+            }
 
             // La preuve (« plus rien ne reste ») est DIFFÉRÉE : elle parcourt des
             // tables entières. Le journal ne porte JAMAIS l'adresse en clair.

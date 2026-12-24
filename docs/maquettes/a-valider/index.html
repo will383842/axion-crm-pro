@@ -1,0 +1,665 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>À valider (maquette E-34 et E-34b)</title>
+<link rel="icon" href="data:,">
+<style>
+/* Jetons repris de frontend/src/styles/index.css et des composants de frontend/src/components/ui. */
+:root{
+  --b50:oklch(.97 .02 250);--b300:oklch(.75 .15 250);--b600:oklch(.45 .20 250);--b700:oklch(.36 .17 250);
+  --barre:oklch(.24 .06 250);--barre-bord:oklch(.32 .06 250);--barre-actif:oklch(.34 .10 250);--barre-txt:oklch(.90 .02 250);
+  --s50:#f8fafc;--s100:#f1f5f9;--s200:#e2e8f0;--s300:#cbd5e1;--s500:#64748b;--s600:#475569;--s700:#334155;--s900:#0f172a;
+  --ombre:0 4px 24px -8px rgb(0 0 0/.06),0 1px 2px 0 rgb(0 0 0/.04);--ombre-haute:0 12px 48px -12px rgb(0 0 0/.18),0 4px 8px -2px rgb(0 0 0/.08);
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;font:14px/1.45 "Inter",ui-sans-serif,system-ui,sans-serif;color:var(--s900);background:oklch(.98 .005 250)}
+h1,h2,h3,p,ul,dl,dd,fieldset{margin:0;padding:0;border:0}
+ul{list-style:none}
+button,input,select{font:inherit;color:inherit}
+[hidden]{display:none!important}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+:focus-visible{outline:2px solid var(--b600);outline-offset:2px}
+h1:focus,h2:focus{outline:none}
+.saut{position:absolute;left:-9999px}
+.saut:focus{left:1rem;top:1rem;z-index:99;background:var(--barre-actif);color:#fff;padding:.5rem .9rem;border-radius:.5rem}
+/* Bandeau de la maquette : il n'existe pas dans le CRM. */
+.demo{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:8px 16px;background:#f5f3ff;border-bottom:1px solid #ddd6fe;color:#4c1d95;font-size:13px}
+.demo b{flex:1 1 220px}
+.demo label{display:flex;gap:8px;align-items:center;flex:0 1 auto;min-width:0}
+.demo select{min-height:36px;border:1px solid #c4b5fd;border-radius:8px;background:#fff;padding:0 8px;min-width:0;max-width:260px}
+/* Coquille */
+.coque{display:flex;min-height:calc(100vh - 53px)}
+.menu{display:none;background:var(--barre);color:var(--barre-txt)}
+.rail{width:72px;border-right:1px solid var(--barre-bord);padding:12px 6px}
+.rail a{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 4px;font-size:12px}
+.niveau2{width:224px;border-right:1px solid var(--barre-bord);padding:12px 8px}
+.niveau2 h2{font-size:14px;color:#fff;padding:0 8px 8px}
+.menu a{color:inherit;text-decoration:none;border-radius:8px;font-weight:500}
+.niveau2 a{display:block;padding:7px 8px}
+.menu a:hover{background:rgb(255 255 255/.1);color:#fff}
+.menu a.actif{background:var(--barre-actif);color:#fff;box-shadow:0 0 0 1px rgb(255 255 255/.15)}
+.menu a:focus-visible,.tete button:focus-visible{outline-color:#fff}
+.menu svg{width:20px;height:20px}
+svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.colonne{flex:1;min-width:0;display:flex;flex-direction:column}
+.tete{display:flex;align-items:center;gap:8px;background:var(--barre);color:#fff;padding:8px 16px;min-height:56px;font-weight:600}
+.tete p{flex:1;min-width:0}
+.tete button{min-height:44px;padding:0 12px;border:0;border-radius:8px;background:none;color:var(--barre-txt);font-weight:500}
+.avatar{width:34px;height:34px;border-radius:50%;background:#c7d2fe;color:#1e1b4b;display:grid;place-items:center;font-size:12px}
+main{flex:1;padding:20px 16px 88px;min-width:0;background:linear-gradient(135deg,#f8fafc,#fff,#f8fafc)}
+/* Composants */
+.titre{margin-bottom:16px}
+h1{font-size:24px;line-height:1.2;letter-spacing:-.02em;font-weight:600;overflow-wrap:anywhere}
+.sous{color:var(--s600);margin-top:4px}
+.onglets{display:flex;gap:4px;border-bottom:1px solid var(--s200);margin-bottom:16px}
+.onglets a{padding:10px 12px;color:var(--s600);font-weight:500;text-decoration:none;border-bottom:2px solid transparent;margin-bottom:-1px;min-height:44px}
+.onglets a[aria-current]{color:var(--s900);border-color:var(--s900)}
+.nb{background:var(--s100);color:var(--s700);border-radius:99px;padding:1px 7px;font-size:12px;font-weight:600;margin-left:4px}
+.carte{background:#fff;border-radius:16px;box-shadow:0 0 0 1px rgb(226 232 240/.7),var(--ombre);padding:16px}
+.carte+.carte,.pile>*+*{margin-top:12px}
+.pile h2{font-size:16px;font-weight:600}
+.carte h2,.carte h3,.pile .avis h2{font-size:14px;font-weight:600}
+.pile .vide h2{font-size:18px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:6px 16px;border:0;border-radius:8px;font-weight:500;cursor:pointer;text-decoration:none;text-align:center;background:#fff;color:var(--s900);box-shadow:0 0 0 1px var(--s200),0 1px 2px rgb(0 0 0/.05)}
+.btn:hover{background:var(--s50);box-shadow:0 0 0 1px var(--s300)}
+.btn.plein{background:var(--b600);color:#fff;box-shadow:0 1px 3px rgb(15 23 42/.12)}
+.btn.plein:hover{background:var(--b700)}
+.btn.rouge{background:linear-gradient(#e11d48,#be123c);color:#fff;box-shadow:none}
+.btn.nu{background:none;box-shadow:none;color:var(--s700)}
+.btn:disabled{opacity:.5;cursor:default}
+.rang{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pil{display:inline-flex;align-items:center;gap:6px;border-radius:99px;padding:2px 8px;font-size:12px;font-weight:500;background:var(--s100);color:var(--s700);white-space:nowrap}
+.pil::before{content:"";width:6px;height:6px;border-radius:50%;background:#94a3b8}
+.pil.ok{background:#ecfdf5;color:#047857}.pil.ok::before{background:#10b981}
+.pil.att{background:#fffbeb;color:#b45309}.pil.att::before{background:#f59e0b}
+.pil.ko{background:#fff1f2;color:#be123c}.pil.ko::before{background:#f43f5e}
+.pil.inf{background:#f0f9ff;color:#0369a1}.pil.inf::before{background:#0ea5e9}
+.petit{font-size:12px;color:var(--s600)}
+.avis{border:1px solid #fcd34d;background:#fffbeb;color:#78350f;border-radius:12px;padding:12px 14px}
+.avis.rouge{border-color:#fda4af;background:#fff1f2;color:#881337}
+.avis.bleu{border-color:#bae6fd;background:#f0f9ff;color:#0c4a6e}
+.avis h2{font-size:14px}
+.avis .btn{margin-top:10px}
+.vide{border:2px dashed var(--s200);border-radius:12px;background:#fff;text-align:center;padding:48px 24px}
+.vide.amb{border:2px solid #fcd34d;background:#fffbeb}.vide.rou{border:2px solid #fda4af;background:#fff1f2}
+.vide h2{font-size:18px}.vide p{color:var(--s600);max-width:460px;margin:4px auto 0}.vide .btn{margin-top:20px}
+.vide.amb h2,.vide.amb p{color:#78350f}.vide.rou h2,.vide.rou p{color:#881337}
+.os{height:64px;border-radius:12px;background:var(--s200);animation:pouls 2s infinite}
+@keyframes pouls{50%{opacity:.5}}
+input[type=checkbox],input[type=radio]{width:20px;height:20px;accent-color:var(--b600);margin:0;flex:none}
+.champ label{display:block;font-weight:500;margin-bottom:4px}
+.champ input,.filtres select{width:100%;min-height:44px;border:1px solid #94a3b8;border-radius:8px;background:#fff;padding:0 10px}
+.champ input[readonly]{background:var(--s100);color:var(--s600)}
+.champ input[aria-invalid=true]{border-color:#be123c}
+.faute{color:#be123c;font-size:12px;margin-top:4px}
+/* Liste */
+.filtres{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+.filtres label{font-size:12px;font-weight:500;color:var(--s600)}
+.filtres select{margin-top:4px;color:var(--s900);font-size:14px}
+.case{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
+.lignes{background:#fff;border-radius:16px;box-shadow:0 0 0 1px rgb(226 232 240/.7),var(--ombre)}
+.lignes li{display:grid;grid-template-columns:32px minmax(0,1fr);gap:4px 8px;padding:12px 16px;align-items:center}
+.lignes li+li{border-top:1px solid var(--s100)}
+.lignes .qui{overflow-wrap:anywhere}
+.lignes .qui a{font-weight:600;color:var(--s900);text-decoration:none;display:inline-block;padding:4px 0}
+.lignes .qui a:hover{text-decoration:underline}
+.lignes .infos{grid-column:2}
+.barre-lot{position:sticky;bottom:12px;margin-top:12px;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;background:#fff;border-radius:16px;padding:10px 16px;box-shadow:0 0 0 1px var(--s200),var(--ombre-haute)}
+.pages{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:16px}
+/* Détail */
+.deux{display:grid;gap:16px}
+.deux>div{min-width:0}
+.decision .btn{width:100%}
+.decision .btn+.btn{margin-top:8px}
+dl.faits>div{display:flex;flex-wrap:wrap;gap:0 8px;justify-content:space-between;padding:6px 0;border-top:1px solid var(--s100)}
+dl.faits>div:first-child{border:0}
+dt{color:var(--s600)}dd{font-weight:500;overflow-wrap:anywhere}
+.choix{display:flex;gap:12px;align-items:flex-start;cursor:pointer;min-height:28px}
+.choix strong{overflow-wrap:anywhere}
+.cmp{margin-top:8px}
+.cmp li{padding:10px 0;border-top:1px solid var(--s100);display:grid;gap:2px 12px;grid-template-columns:minmax(0,1fr) auto}
+.cmp .nom{font-weight:600}
+.cmp .v{grid-column:1/-1;overflow-wrap:anywhere}
+.cmp .v i{font-style:normal;color:var(--s600);font-size:12px;display:inline-block;min-width:64px}
+.cmp .apres{font-weight:600}
+.cmp .plus{grid-column:1/-1}
+.entetes{display:none}
+.grille{display:grid;gap:12px}
+/* Journal */
+.gestes li{padding:8px 0;border-top:1px solid var(--s100);overflow-wrap:anywhere}
+summary{cursor:pointer;padding:8px 0;font-weight:500;color:var(--b700)}
+.barre-suivi{height:8px;border-radius:9px;background:var(--s200);overflow:hidden;margin:12px 0}
+.barre-suivi div{height:100%;background:var(--b600)}
+dialog{border:0;border-radius:16px;padding:20px;width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 32px);color:inherit;box-shadow:var(--ombre-haute)}
+dialog::backdrop{background:rgb(2 6 23/.4)}
+dialog h2{font-size:18px;letter-spacing:-.01em;margin-bottom:8px}
+dialog h3{font-size:14px;margin:14px 0 4px}
+.zone{max-height:180px;overflow:auto;border:1px solid var(--s200);border-radius:8px;padding:4px 12px}
+.zone li{padding:6px 0;overflow-wrap:anywhere}.zone li+li{border-top:1px solid var(--s100)}
+.pied{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:20px}
+dialog.tiroir{margin:0;height:100vh;max-height:none;border-radius:0;width:min(320px,calc(100vw - 48px));padding:12px;background:var(--barre)}
+dialog.tiroir .menu{display:block}
+dialog.tiroir a{padding:12px 8px}
+.toast{position:fixed;left:16px;right:16px;bottom:16px;z-index:50;display:flex;justify-content:center;pointer-events:none}
+.toast>div{pointer-events:auto;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;background:#fff;border-radius:12px;padding:8px 8px 8px 16px;box-shadow:0 0 0 1px var(--s200),var(--ombre-haute)}
+@media(min-width:768px){
+  main{padding:24px 24px 88px}h1{font-size:30px}
+  .btn{min-height:36px}.case{min-height:36px}
+  .filtres{display:flex}.filtres label{width:200px}.filtres select{min-height:36px}
+  .lignes li{grid-template-columns:32px minmax(0,1fr) auto;padding:8px 16px}.lignes .infos{grid-column:3;justify-content:flex-end}
+  .grille{grid-template-columns:1fr 1fr}
+  .entetes{display:grid;color:var(--s600);font-size:12px;padding:8px 0 4px}
+  .cmp li,.entetes{grid-template-columns:84px minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) 108px;gap:2px 10px}
+  .cmp .v{grid-column:auto}.cmp .v i{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .cmp .effet{order:5;text-align:right}.cmp .plus{order:6;grid-column:2/-1}
+}
+@media(min-width:1024px){
+  .coque>.menu{display:flex}.tete .ouvrir{display:none}
+  main{padding:24px 40px 88px}
+  .deux{grid-template-columns:minmax(0,1fr) 288px;align-items:start}
+  .decision{position:sticky;top:16px}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<a class="saut" href="#main">Aller au contenu</a>
+<div class="demo" role="region" aria-label="Commandes de la maquette">
+  <b>Maquette : personnes et entreprises inventées</b>
+  <label for="etat">État à montrer <select id="etat"></select></label>
+</div>
+<div class="coque">
+  <div class="menu" id="menu"></div>
+  <div class="colonne">
+    <header class="tete">
+      <button type="button" class="ouvrir" data-act="menu">Menu</button>
+      <p>Contacts à valider</p>
+      <span class="avatar" aria-hidden="true">PR</span>
+    </header>
+    <main id="main" tabindex="-1"></main>
+  </div>
+</div>
+<div class="toast" role="status" aria-live="polite" id="toast"></div>
+<dialog id="modale" aria-labelledby="modale-titre"></dialog>
+<dialog id="tiroir" class="tiroir" aria-label="Menu"></dialog>
+<noscript>Cette maquette a besoin de JavaScript.</noscript>
+<script>
+'use strict';
+// Les objets ont la forme des réponses de /api/v1/crm/reseau/a-valider ; les messages de refus sont ceux de l'API, mot pour mot.
+const $ = (s, d = document) => d.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pl = (n, un, des) => n + ' ' + (n > 1 ? des : un);
+const quand = iso => new Date(iso).toLocaleString('fr-FR', {timeZone:'Europe/Paris', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'});
+const MAINTENANT = '2026-12-24T14:30:00Z';
+
+// ── Libellés ──
+const STATUTS = {a_valider:['À valider','inf'], a_arbitrer:['À vous de choisir','att'], validee:['Validée','ok'], refusee:['Refusée',''], opposee:['Opposée','ko'], remplacee:['Remplacée',''], annulee:['Annulée',''], effacee:['Effacée','']};
+const TYPES = {entreprise:'Entreprise seule', entreprise_interlocuteur:'Entreprise et personne', media:'Média'};
+const ACTIONS = {creer:['Nouvelle fiche','inf'], mettre_a_jour:['Fiche existante','ok'], a_arbitrer:['À vous de choisir','att']};
+const MOTIFS = {meme_siret:'Même SIRET', meme_siren:'Même SIREN', meme_domaine:'Même site', meme_telephone:'Même téléphone', nom_ville_fort:'Même nom, même ville', nom_ville_proche:'Nom proche, même ville', meme_email:'Même e-mail', email_en_doublon:'E-mail porté par plusieurs fiches', meme_nom_personne:'Même nom', nom_personne_proche:'Nom proche'};
+const CHAMPS = {siren:'SIREN', siret:'SIRET', denomination:'Nom', code_postal:'Code postal', ville:'Ville', site_web:'Site', prenom:'Prénom', nom:'Nom', fonction:'Fonction', email:'E-mail', telephone:'Téléphone'};
+const COLONNES = {entreprise:{siren:'siren', siret:'siret', denomination:'denomination', code_postal:'postcode', ville:'city', site_web:'website'}, personne:{prenom:'first_name', nom:'last_name', fonction:'title', email:'email', telephone:'phone'}};
+const DE_COLONNE = {}; for (const e in COLONNES) for (const k in COLONNES[e]) DE_COLONNE[COLONNES[e][k]] = CHAMPS[k];
+const GESTES = {fiche_creee:'Fiche créée', champ_rempli:'Champ rempli', champ_remplace:'Champ remplacé', provenance_ajoutee:'Provenance notée', rattachement:'Proposition ouverte', annulation:'Annulation'};
+const EFFETS = {identique:['Identique',''], garde:['Inchangé',''], rempli:['Sera rempli','ok'], conflit:['Différent','att'], bloquant:['Bloquant','ko'], laisse:['Pas écrit','att']};
+const ACCEPTABLES = ['entreprise.denomination','entreprise.code_postal','entreprise.ville','personne.fonction','personne.telephone'];
+const REFUS = {
+  situation_changee:[409,'La situation a changé depuis l\'affichage : rechargez avant de décider.'],
+  opposee:[409,'Cette personne ou cette entreprise s\'est opposée : la transmission est écartée, rien n\'a été écrit.'],
+  doublon_certain:[409,'Une fiche existe déjà : même identifiant, même adresse, même nom dans cette entreprise, ou personne déjà transmise par le même carnet. Mettez-la à jour si elle est proposée, sinon refusez la transmission. Rien n\'a été écrit.'],
+  doublon_certain_mise_a_jour:[409,'Une autre fiche existe déjà : même identifiant, même adresse, même nom dans cette entreprise, ou personne déjà transmise par le même carnet ; ou la fiche choisie porte un autre identifiant ou une autre adresse. Choisissez l\'autre fiche si elle est proposée, retirez l\'adresse en conflit, sinon refusez la transmission. Rien n\'a été écrit.'],
+  fiche_a_la_corbeille:[409,'Une fiche proche est à la corbeille : restaurez-la, ou refusez la transmission. Rien n\'a été écrit.'],
+  entreprise_opposee:[409,'Une entreprise proche refuse toute prospection : rien n\'a été écrit.'],
+  siren_requis:[422,'Une entreprise ne se crée pas sans SIREN ni SIRET : rattachez la personne à une fiche existante, ou refusez la transmission. Rien n\'a été écrit.'],
+  lot_trop_ancien:[410,'Ce lot a plus de 90 jours : il ne s\'annule plus.'],
+  hors_perimetre:[422,'Cette transmission ne peut être que refusée.'],
+  canal_ferme:[503,'La réception des contacts transmis par les apporteurs est fermée.'],
+};
+
+// ── Données inventées : example.com, 06 39 98 et 01 99 00 (numéros réservés à la fiction), SIREN en 000 000 ──
+const siren = n => { for (let c = 0; c < 10; c++) { const s = String(n).padStart(8, '0') + c; let t = 0; [...s].reverse().forEach((x, i) => { let d = +x; if (i % 2) { d *= 2; if (d > 9) d -= 9; } t += d; }); if (t % 10 === 0) return s; } };
+const ref = n => 'Apporteur site:apporteur:00000000-0000-4000-8000-' + String(n).padStart(12, '0');
+const ent = (n, denomination, ville, code_postal, plus = {}) => ({siren:siren(n), denomination, code_postal, ville, ...plus});
+const per = (prenom, nom, n, plus = {}) => ({prenom, nom, fonction:'Direction', email:prenom.toLowerCase() + '.' + nom.toLowerCase() + '@example.com', telephone:'06 39 98 00 ' + String(n).padStart(2, '0'), ...plus});
+const trans = (id, jour, entreprise, personne, plus = {}) => ({id, type:personne ? 'entreprise_interlocuteur' : 'entreprise', statut:'a_valider', action_proposee:'creer', recu_le:'2026-12-' + jour + 'T09:12:00Z', decidee_le:null, lot_id:null, transmis:{entreprise, personne}, ent:[], pers:[], transmis_par:ref(1), ...plus});
+const fiche = (id, motif, valeurs, plus = {}) => ({id, motif, valeurs, origines:{}, a_la_corbeille:false, protegee:false, fermees:[], ...plus});
+const uuid = n => '00000000-0000-4000-8000-' + String(900000 + n).padStart(12, '0');
+
+function fileDeDepart() {
+  const arb = {statut:'a_arbitrer', action_proposee:'a_arbitrer'}, maj = {action_proposee:'mettre_a_jour'};
+  return [
+    trans(5201, '18', ent(101, 'Atelier Fictif', 'Lyon', '69002', {site_web:'https://atelier.example.com'}), per('Camille', 'Exemple', 1)),
+    trans(5202, '18', ent(102, 'Menuiserie Inventée', 'Nantes', '44000', {site_web:'https://menuiserie.example.com'}), per('Dominique', 'Fictif', 2, {fonction:'Gérance'}), {...maj,
+      ent:[fiche(4102, 'meme_siren', {siren:siren(102), denomination:'Menuiserie Inventée SARL', code_postal:'44000'})],
+      pers:[fiche(812, 'meme_nom_personne', {prenom:'Dominique', nom:'Fictif', telephone:'01 99 00 00 12'}, {entreprise_id:4102})]}),
+    trans(5203, '19', ent(103, 'Garage Imaginaire', 'Lille', '59000', {siren:null}), per('Alix', 'Modèle', 3, {email:'alix.modele@example.com'}), {...arb, transmis_par:ref(2),
+      ent:[fiche(4110, 'nom_ville_fort', {siren:siren(110), denomination:'Garage Imaginaire', code_postal:'59000', ville:'Lille'}), fiche(4111, 'nom_ville_proche', {siren:siren(111), denomination:'Garage Imaginaire Nord', code_postal:'59800', ville:'Lille'})],
+      pers:[fiche(820, 'meme_telephone', {prenom:'Alex', nom:'Modèle', fonction:'Atelier', telephone:'06 39 98 00 03'}, {entreprise_id:4110})]}),
+    trans(5204, '19', ent(104, 'Fleurs de Papier', 'Rennes', '35000'), per('Sacha', 'Essai', 4), {...maj,
+      ent:[fiche(4120, 'meme_siren', {siren:siren(104), denomination:'Fleurs de Papier', code_postal:'35000', ville:'Rennes'})],
+      pers:[fiche(830, 'meme_email', {prenom:'Sacha', nom:'Essai', fonction:'Direction', email:'sacha.essai@example.com'}, {entreprise_id:4120, fermees:['telephone']})]}),
+    trans(5205, '20', ent(105, 'Boulangerie Témoin', 'Dijon', '21000'), per('Morgan', 'Démo', 5, {email:'morgan.demo@example.com'}), {blocage:'doublon_certain'}),
+    trans(5206, '20', ent(106, 'Cabinet Exemple', 'Tours', '37000'), per('Charlie', 'Test', 6), {blocage:'opposee', transmis_par:'apporteur inconnu'}),
+    trans(5207, '21', ent(107, 'Radio Pour Rire', 'Brest', '29200'), null, {type:'media', ...arb}),
+    trans(5208, '21', ent(108, 'Traiteur Factice', 'Metz', '57000', {siren:null}), per('Lou', 'Specimen', 8)),
+    trans(5209, '22', ent(109, 'Imprimerie Bidon', 'Angers', '49000'), null, {...maj,
+      ent:[fiche(4130, 'meme_siren', {siren:siren(109), denomination:'Imprimerie Bidon', code_postal:'49100'}, {origines:{code_postal:'declared'}, protegee:true})]}),
+    trans(5211, '22', ent(112, 'Librairie Rêvée', 'Reims', '51100'), per('Andrea', 'Exemple', 11), {...arb,
+      ent:[fiche(4140, 'nom_ville_fort', {denomination:'Librairie Rêvée', code_postal:'51100', ville:'Reims'}, {a_la_corbeille:true})]}),
+    // Hors de la file : visibles par le filtre de statut.
+    trans(5210, '17', null, null, {type:'entreprise_interlocuteur', statut:'opposee', action_proposee:'a_arbitrer', transmis:null}),
+    trans(5190, '15', ent(101, 'Atelier Fictif', 'Lyon', '69002'), per('Camille', 'Exemple', 1), {statut:'remplacee'}),
+  ];
+}
+function filePourLot() {
+  const P = ['Alix','Camille','Charlie','Dominique','Lou','Morgan','Sacha','Andrea','Claude','Maxime'], N = ['Exemple','Fictif','Essai','Specimen','Test'];
+  const lignes = [];
+  for (let i = 0; i < 50; i++) {
+    const e = ent(200 + i, 'Société Fictive ' + String(i + 1).padStart(2, '0'), ['Lyon','Nantes','Lille','Rennes','Tours'][i % 5], ['69002','44000','59000','35000','37000'][i % 5]);
+    const t = trans(6001 + i, '10', e, per(P[i % 10], N[Math.floor(i / 10)], 20 + i));
+    if (i % 4 === 3) { t.action_proposee = 'mettre_a_jour'; t.ent = [fiche(4300 + i, 'meme_siren', {siren:e.siren, denomination:e.denomination})]; }
+    if (i === 11) t.blocage = 'situation_changee';
+    if (i === 24) t.blocage = 'opposee';
+    if (i === 37) t.blocage = 'doublon_certain';
+    lignes.push(t);
+  }
+  return [...lignes, ...fileDeDepart()];
+}
+const geste = (g, entite, entite_id, champ = null, valeur_avant = null, valeur_apres = null) => ({geste:g, entite, entite_id, champ, valeur_avant, valeur_apres});
+const decision = (id, le, statut, lot, plus = {}) => ({id, type:'entreprise_interlocuteur', statut, lot_id:lot, decidee_le:le, decidee_par:'Propriétaire (exemple)', entreprise_id:null, contact_id:null, annulable:statut === 'validee', gestes:[], laissees:[], ...plus});
+function journalDeDepart() {
+  return [
+    decision(5188, '2026-12-23T10:05:00Z', 'validee', uuid(1), {entreprise_id:4090, contact_id:801, gestes:[
+      geste('champ_rempli','entreprise',4090,'city',null,'Lyon'), geste('rattachement','entreprise',4090,'denomination'), geste('champ_rempli','personne',801,'email',null,'lou.exemple@example.com'),
+      geste('champ_remplace','personne',801,'title','Accueil','Direction'), geste('provenance_ajoutee','personne',801)],
+      laissees:[{entite:'entreprise', entite_id:4090, champ:'city', raison:'modifiee_depuis', message:'modifiée depuis, laissée telle quelle'}]}),
+    decision(5187, '2026-12-23T10:04:00Z', 'validee', uuid(1), {entreprise_id:4091, contact_id:802, gestes:[
+      geste('fiche_creee','entreprise',4091), geste('fiche_creee','personne',802), geste('provenance_ajoutee','personne',802)]}),
+    decision(5180, '2026-12-22T16:20:00Z', 'refusee', null),
+    decision(5171, '2026-12-20T08:30:00Z', 'annulee', uuid(2), {entreprise_id:4085, contact_id:795, gestes:[
+      geste('fiche_creee','entreprise',4085), geste('fiche_creee','personne',795), geste('annulation','personne',795,'deleted_at'), geste('annulation','entreprise',4085,'deleted_at'), geste('annulation','entreprise',4085)]}),
+    decision(4102, '2026-09-10T09:00:00Z', 'validee', uuid(3), {type:'entreprise', annulable:false, entreprise_id:3950, gestes:[geste('champ_rempli','entreprise',3950,'postcode',null,'44000')]}),
+  ];
+}
+// Personne effacée : les gestes restent, ses valeurs ne sortent plus de l'API (null).
+const decisionEffacee = () => decision(5189, '2026-12-23T11:40:00Z', 'validee', uuid(4), {entreprise_id:4092, contact_id:803, gestes:[
+  geste('champ_rempli','entreprise',4092,'city',null,'Nantes'), geste('champ_rempli','personne',803,'email'), geste('champ_remplace','personne',803,'phone'), geste('provenance_ajoutee','personne',803)],
+  laissees:['email','phone'].map(champ => ({entite:'personne', entite_id:803, champ, raison:'a_la_corbeille', message:'fiche déjà à la corbeille, laissée telle quelle'}))});
+
+// ── États de la maquette ──
+const ETATS = {
+  liste:'Liste', vide:'Liste vide', chargement:'Chargement', erreur:'Erreur du serveur', acces:'Accès refusé', eteinte:'Réception éteinte',
+  comparaison:'Détail : avant et après', creation:'Détail : nouvelle fiche', corriger:'Corriger', doute:'Doute sur la personne', fermee:'Coordonnée fermée', doublon:'Doublon certain', opposee:'Personne opposée', changee:'Situation changée', siren:'SIREN manquant', corbeille:'Fiche à la corbeille', media:'Média', protegee:'Fiche protégée',
+  lot:'Lot de 50 lignes', 'lot-resultat':'Lot de 50 : résultat', journal:'Journal', annulation:'Annuler un lot', effacement:'Effet d\'un effacement', 'effacement-detail':'Effacement : la ligne', 'effacement-journal':'Effacement : le journal',
+};
+const PAR_PAGE = 50;
+let S, minuteur, numero = 10;
+function demarrer(etat) {
+  clearInterval(minuteur); fermerModales(); dire('');
+  if (!ETATS[etat]) etat = 'liste';
+  $('#etat').value = etat;
+  S = {vue:'liste', page:1, statut:'', type:'', choisies:new Set(), file:fileDeDepart(), journal:journalDeDepart(), id:null, brouillon:{}, erreur:null, corrige:false, panne:null, ouverts:new Set()};
+  const ouvrir = id => { S.vue = 'detail'; S.id = id; };
+  const essayer = (id, action) => { ouvrir(id); valider(action, true); };
+  ({
+    vide:() => { S.file = []; }, chargement:() => { S.panne = 'chargement'; }, erreur:() => { S.panne = 'erreur'; }, acces:() => { S.panne = 'acces'; }, eteinte:() => { S.panne = 'eteinte'; },
+    comparaison:() => ouvrir(5202), creation:() => ouvrir(5201), corriger:() => { ouvrir(5202); S.corrige = true; }, doute:() => ouvrir(5203), fermee:() => ouvrir(5204),
+    doublon:() => essayer(5205, 'creer'), opposee:() => essayer(5206, 'creer'), siren:() => essayer(5208, 'creer'), corbeille:() => essayer(5211, 'creer'),
+    changee:() => { transmission(5202).blocage = 'situation_changee'; essayer(5202, 'mettre_a_jour'); }, media:() => ouvrir(5207), protegee:() => ouvrir(5209),
+    lot:() => { S.file = filePourLot(); S.file.slice(0, 50).forEach(t => S.choisies.add(t.id)); },
+    'lot-resultat':() => { S.file = filePourLot(); S.file.slice(0, 50).forEach(t => S.choisies.add(t.id)); },
+    journal:() => { S.vue = 'journal'; }, annulation:() => { S.vue = 'journal'; }, effacement:() => { S.vue = 'effacement'; },
+    'effacement-detail':() => ouvrir(5210), 'effacement-journal':() => { S.vue = 'journal'; S.journal.unshift(decisionEffacee()); S.ouverts.add(5189); },
+  }[etat] || (() => {}))();
+  if (etat.startsWith('effacement')) S.efface = true;
+  rendre();
+  if (etat === 'lot') confirmerLot();
+  if (etat === 'lot-resultat') lancerLot(true);
+  if (etat === 'annulation') apercuAnnulation(uuid(1));
+}
+
+// ── Règles : recopiées de SituationEnrichissement::effet() ──
+const transmission = id => S.file.find(t => t.id === id);
+const valeursDe = (t, entite) => t.transmis?.[entite] ? {...t.transmis[entite], ...(S.brouillon.corr?.[entite] || {})} : null;
+function champsDe(entite, f, transmis) {
+  const sortie = [];
+  for (const cle in COLONNES[entite]) {
+    const avant = f.valeurs[cle] || null, nouvelle = transmis?.[cle] || null, champ = entite + '.' + cle;
+    if (!avant && !nouvelle) continue;
+    const protege = f.protegee || ['declared','manual'].includes(f.origines[cle]);
+    let effet = !nouvelle ? 'garde' : avant === nouvelle ? 'identique' : ACCEPTABLES.includes(champ) ? (!avant && !protege ? 'rempli' : 'conflit')
+      : ['prenom','nom'].includes(cle) ? 'laisse' : cle === 'site_web' ? (!avant && !protege ? 'rempli' : 'laisse') : avant ? 'bloquant' : protege ? 'laisse' : 'rempli';
+    if (f.fermees.includes(cle) && ['rempli','conflit'].includes(effet)) effet = 'laisse';
+    sortie.push({champ, cle, avant, transmis:nouvelle, apres:effet === 'rempli' ? nouvelle : avant, effet});
+  }
+  return sortie;
+}
+function cibles(t) {
+  const b = S.brouillon;
+  const e = t.ent.length === 1 ? t.ent[0] : t.ent.find(f => f.id === b.ent);
+  const p = b.pers === 'nouvelle' ? null : t.pers.length === 1 && t.action_proposee !== 'a_arbitrer' ? t.pers[0] : t.pers.find(f => f.id === b.pers) || null;
+  return {e, p, personneAChoisir: t.pers.length > 0 && !p && b.pers !== 'nouvelle'};
+}
+
+/** Ce que répondrait POST /{id}/valider : `null` (200), ou la clé du refus. */
+function refusDe(t, action, e, p) {
+  if (t.type === 'media') return 'hors_perimetre';
+  if (t.blocage) return t.blocage;
+  if (action === 'creer') {
+    if (t.ent.some(f => f.a_la_corbeille)) return 'fiche_a_la_corbeille';
+    if (t.ent.some(f => ['meme_siren','meme_siret'].includes(f.motif))) return 'doublon_certain';
+    return t.transmis.entreprise.siren || t.transmis.entreprise.siret ? null : 'siren_requis';
+  }
+  if (e.a_la_corbeille || p?.a_la_corbeille) return 'fiche_a_la_corbeille';
+  const bloque = (entite, f) => f && champsDe(entite, f, valeursDe(t, entite)).some(c => c.effet === 'bloquant');
+  return (action !== 'rattacher' && bloque('entreprise', e)) || bloque('personne', p) ? 'doublon_certain_mise_a_jour' : null;
+}
+function appliquer(t, action, e, p, lot, acceptes) {
+  const g = [], idE = e ? e.id : 4500 + t.id % 1000, idP = !t.transmis.personne ? null : p ? p.id : 900 + t.id % 1000;
+  const completer = (entite, f, id) => { if (!f) { g.push(geste('fiche_creee', entite, id)); return; }
+    champsDe(entite, f, valeursDe(t, entite)).forEach(c => { const col = COLONNES[entite][c.cle];
+      if (c.effet === 'rempli') g.push(geste('champ_rempli', entite, id, col, null, c.transmis));
+      if (c.effet === 'conflit') { g.push(geste('rattachement', entite, id, col)); if (acceptes.has(c.champ)) g.push(geste(c.avant ? 'champ_remplace' : 'champ_rempli', entite, id, col, c.avant, c.transmis)); } }); };
+  if (action !== 'rattacher') completer('entreprise', e, idE);
+  if (idP) { completer('personne', p, idP); g.push(geste('provenance_ajoutee', 'personne', idP)); }
+  Object.assign(t, {statut:'validee', decidee_le:MAINTENANT, lot_id:lot});
+  S.journal.unshift(decision(t.id, MAINTENANT, 'validee', lot, {type:t.type, entreprise_id:idE, contact_id:idP, gestes:g}));
+}
+function valider(action, silencieux) {
+  const t = transmission(S.id), {e, p} = cibles(t), refus = refusDe(t, action, e, p);
+  if (refus) {
+    S.erreur = refus;
+    if (refus === 'opposee') Object.assign(t, {statut:'opposee', transmis:null, ent:[], pers:[], blocage:null});
+    if (!silencieux) rendre('#erreur');
+    return;
+  }
+  const lot = uuid(++numero);
+  appliquer(t, action, e, action === 'creer' ? null : p, lot, S.brouillon.acceptes || new Set());
+  versListe(); rendre('h1');
+  dire('C\'est fait : transmission validée.', '<button type="button" class="btn nu" data-act="apercu" data-lot="' + lot + '">Annuler</button>');
+}
+const versListe = () => { S.vue = 'liste'; S.id = null; S.brouillon = {}; S.erreur = null; S.corrige = false; };
+
+// ── Rendu ──
+const pil = ([texte, ton]) => '<span class="pil ' + ton + '">' + texte + '</span>';
+const entete = (titre, sous = '') => '<div class="titre"><h1 tabindex="-1">' + titre + '</h1>' + (sous ? '<p class="sous">' + sous + '</p>' : '') + '</div>';
+const btn = (texte, act, genre = '', plus = '') => '<button type="button" class="btn ' + genre + '" id="b-' + act + '" data-act="' + act + '" ' + plus + '>' + texte + '</button>';
+function onglets(actif) {
+  const n = S.panne ? '' : '<span class="nb">' + S.file.filter(enAttente).length + '</span>';
+  const lien = (vue, texte) => '<a href="#" id="o-' + vue + '" data-act="vue" data-vue="' + vue + '"' + (vue === actif ? ' aria-current="page"' : '') + '>' + texte + '</a>';
+  return '<nav class="onglets" aria-label="Contacts transmis">' + lien('liste', 'À valider ' + n) + lien('journal', 'Journal') + '</nav>';
+}
+const enAttente = t => ['a_valider','a_arbitrer'].includes(t.statut);
+const cadre = (genre, titre, texte, bouton = '') => '<div class="vide ' + genre + '"><h2>' + titre + '</h2><p>' + texte + '</p>' + bouton + '</div>';
+
+function rendre(focus) {
+  const garde = document.activeElement?.id;
+  $('#main').innerHTML = S.panne ? vuePanne() : {liste:vueListe, detail:vueDetail, journal:vueJournal, effacement:vueEffacement}[S.vue]();
+  const cible = focus ? $(focus, $('#main')) : garde && document.getElementById(garde);
+  if (cible) { cible.focus({preventScroll:!focus}); if (focus === 'h1') scrollTo(0, 0); }
+}
+function vuePanne() {
+  const quoi = {
+    chargement:() => '<div class="pile" role="status" aria-busy="true" aria-label="Chargement de la liste">' + '<div class="os"></div>'.repeat(5) + '</div>',
+    erreur:() => cadre('rou', 'Le serveur est en panne', 'On ne sait pas s\'il y a des contacts à valider : rien n\'a pu être lu. Réessayez dans un instant.', btn('Réessayer', 'reprendre')),
+    acces:() => cadre('amb', 'Vous n\'avez pas les droits sur cette vue', 'Réservé au rôle owner.'),
+    eteinte:() => cadre('amb', 'Réception éteinte', REFUS.canal_ferme[1] + ' Rien n\'arrive, rien ne se valide et rien ne s\'annule. Le journal est fermé aussi.'),
+  }[S.panne]();
+  return entete('À valider', 'Contacts transmis par les apporteurs.') + onglets('liste') + quoi;
+}
+
+function lignesVisibles() {
+  return S.file.filter(t => (S.statut ? t.statut === S.statut : enAttente(t)) && (!S.type || t.type === S.type)).sort((a, b) => a.recu_le.localeCompare(b.recu_le) || a.id - b.id);
+}
+const enLot = t => t.statut === 'a_valider' && t.action_proposee !== 'a_arbitrer';
+const nomDe = t => t.transmis?.personne ? t.transmis.personne.prenom + ' ' + t.transmis.personne.nom : null;
+const intitule = t => t.transmis ? nomDe(t) || t.transmis.entreprise.denomination : 'Contenu retiré';
+function vueListe() {
+  const toutes = lignesVisibles(), pages = Math.max(1, Math.ceil(toutes.length / PAR_PAGE));
+  S.page = Math.min(S.page, pages);
+  const lignes = toutes.slice((S.page - 1) * PAR_PAGE, S.page * PAR_PAGE), lotables = lignes.filter(enLot);
+  const options = (liste, valeur, tout) => '<option value="">' + tout + '</option>' + Object.entries(liste).map(([k, v]) => '<option value="' + k + '"' + (k === valeur ? ' selected' : '') + '>' + (Array.isArray(v) ? v[0] : v) + '</option>').join('');
+  let h = entete('À valider', 'Contacts transmis par les apporteurs. Rien n\'entre dans vos fiches sans votre accord.') + onglets('liste')
+    + '<div class="filtres"><label for="f-statut">Statut<select id="f-statut">' + options(STATUTS, S.statut, 'En attente') + '</select></label><label for="f-type">Type<select id="f-type">' + options(TYPES, S.type, 'Tous') + '</select></label></div>';
+  if (!lignes.length) return h + (S.statut || S.type ? cadre('', 'Aucune ligne pour ce filtre', 'Changez le statut ou le type.') : cadre('', 'Rien à valider', 'Quand un apporteur transmettra un contact, il apparaîtra ici.'));
+  if (lotables.length) h += '<label class="case" for="tout"><input type="checkbox" id="tout"' + (lotables.every(t => S.choisies.has(t.id)) ? ' checked' : '') + '>Tout choisir sur cette page (' + lotables.length + ')</label>';
+  h += '<ul class="lignes">' + lignes.map(t => {
+    const nom = esc(intitule(t));
+    return '<li>' + (enLot(t) ? '<label class="case" for="c' + t.id + '"><input type="checkbox" id="c' + t.id + '" data-choix="' + t.id + '"' + (S.choisies.has(t.id) ? ' checked' : '') + '><span class="sr">Choisir ' + nom + '</span></label>' : '<span></span>')
+      + '<div class="qui"><a href="#" id="l' + t.id + '" data-act="ouvrir" data-id="' + t.id + '">' + nom + '</a><div class="petit">' + (nomDe(t) ? esc(t.transmis.entreprise.denomination) + ' · ' : '') + 'reçu le ' + quand(t.recu_le) + '</div></div>'
+      + '<div class="infos rang">' + (t.type === 'media' ? '<span class="pil">Média</span>' : '') + (t.ent.length + t.pers.length ? '<span class="petit">' + pl(t.ent.length + t.pers.length, 'fiche proche', 'fiches proches') + '</span>' : '') + pil(enAttente(t) ? (t.type === 'media' ? ['Refus seulement','att'] : ACTIONS[t.action_proposee]) : STATUTS[t.statut]) + '</div></li>';
+  }).join('') + '</ul>';
+  if (pages > 1) h += '<nav class="pages" aria-label="Pages">' + btn('Page précédente', 'page-', '', S.page === 1 ? 'disabled' : '') + '<span class="petit">Page ' + S.page + ' sur ' + pages + '</span>' + btn('Page suivante', 'page+', '', S.page === pages ? 'disabled' : '') + '</nav>';
+  if (S.choisies.size) h += '<div class="barre-lot" role="region" aria-label="Sélection"><strong>' + pl(S.choisies.size, 'ligne choisie', 'lignes choisies') + '</strong><div class="rang">' + btn('Tout enlever', 'deselect', 'nu') + btn('Valider le lot', 'lot', 'plein') + '</div></div>';
+  return h;
+}
+
+function explication(c, f) {
+  if (c.effet === 'laisse') return c.cle === 'telephone' ? 'Ce numéro est fermé par une opposition. La personne, elle, n\'est pas opposée : le reste est écrit.' : c.cle === 'email' ? 'Adresse fermée ou protégée.' : ['prenom','nom'].includes(c.cle) ? 'Le nom d\'une fiche ne change jamais ici.' : 'La fiche garde sa valeur.';
+  if (c.effet === 'bloquant') return 'La fiche porte une autre valeur : la validation sera refusée.';
+  if (c.effet === 'conflit') return f.protegee || f.origines[c.cle] ? 'Valeur protégée. Sans votre accord, la valeur transmise devient une proposition.' : 'Sans votre accord, la valeur transmise devient une proposition.';
+  return '';
+}
+function comparaison(entite, f, t) {
+  const acceptes = S.brouillon.acceptes || new Set();
+  return '<div class="entetes" aria-hidden="true"><span>Champ</span><span>Avant</span><span>Transmis</span><span>Après</span></div><ul class="cmp">' + champsDe(entite, f, valeursDe(t, entite)).map(c => {
+    const pris = acceptes.has(c.champ), v = x => x ? esc(x) : '<span class="petit">vide</span>', texte = explication(c, f), id = 'a-' + c.champ.replace('.', '-');
+    return '<li><span class="nom">' + CHAMPS[c.cle] + '</span><span class="effet">' + pil(pris ? ['Sera remplacé','ok'] : EFFETS[c.effet]) + '</span><span class="v"><i>Avant</i> ' + v(c.avant) + '</span><span class="v"><i>Transmis</i> ' + v(c.transmis) + '</span><span class="v apres"><i>Après</i> ' + v(pris ? c.transmis : c.apres) + '</span>'
+      + (texte ? '<div class="plus petit">' + (pris ? '' : texte) + (c.effet === 'conflit' ? '<label class="case" for="' + id + '"><input type="checkbox" id="' + id + '" data-accepte="' + c.champ + '"' + (pris ? ' checked' : '') + '>Prendre la valeur transmise</label>' : '') + '</div>' : '') + '</li>';
+  }).join('') + '</ul>';
+}
+function candidates(entite, liste, t, choisie) {
+  const seule = entite === 'entreprise' ? liste.length === 1 : liste.length === 1 && t.action_proposee !== 'a_arbitrer';
+  const titre = entite === 'entreprise' ? 'Entreprise' : 'Personne';
+  const une = f => {
+    const v = f.valeurs, qui = entite === 'entreprise' ? v.denomination : (v.prenom || '') + ' ' + v.nom, detail = entite === 'entreprise' ? [v.code_postal, v.ville] : [v.fonction, v.email, v.telephone];
+    const tete = '<span><strong>' + esc(qui) + '</strong> <span class="petit">fiche n° ' + f.id + '</span><br><span class="petit">' + esc(detail.filter(Boolean).join(' · ')) + '</span></span>';
+    const pastilles = '<div class="rang" style="margin-top:6px"><span class="pil inf">' + MOTIFS[f.motif] + '</span>' + (f.protegee ? '<span class="pil att">Fiche protégée</span>' : '') + (f.a_la_corbeille ? '<span class="pil ko">À la corbeille</span>' : '') + '</div>';
+    return '<div class="carte">' + (seule ? tete : '<label class="choix" for="r' + f.id + '"><input type="radio" name="r-' + entite + '" id="r' + f.id + '" data-cible="' + entite + '" value="' + f.id + '"' + (choisie === f ? ' checked' : '') + '>' + tete + '</label>') + pastilles + (choisie === f ? comparaison(entite, f, t) : '') + '</div>';
+  };
+  let h = '<h2>' + titre + (seule ? '' : ' : laquelle ?') + '</h2>' + liste.map(une).join('');
+  if (entite === 'personne' && !seule) h += '<div class="carte"><label class="choix" for="r-nouvelle"><input type="radio" name="r-personne" id="r-nouvelle" data-cible="personne" value="nouvelle"' + (S.brouillon.pers === 'nouvelle' ? ' checked' : '') + '><strong>Aucune : c\'est une autre personne</strong></label></div>';
+  return seule ? h : '<div class="pile" role="radiogroup" aria-label="' + titre + '">' + h + '</div>';
+}
+function transmisSeul(titre, entite, t) {
+  const v = valeursDe(t, entite), corr = S.brouillon.corr?.[entite] || {};
+  return '<div class="carte"><h2>' + titre + '</h2><dl class="faits">' + Object.keys(COLONNES[entite]).filter(k => v[k] || k in corr).map(k => '<div><dt>' + CHAMPS[k] + '</dt><dd>' + (v[k] ? esc(v[k]) : '<span class="petit">non repris</span>') + (k in corr ? ' <span class="pil inf">Corrigé</span>' : '') + '</dd></div>').join('') + '</dl></div>';
+}
+function formulaire(t) {
+  const groupe = (entite, titre) => !t.transmis[entite] ? '' : '<fieldset class="carte"><legend class="sr">' + titre + '</legend><h2 aria-hidden="true" style="margin-bottom:12px">' + titre + '</h2><div class="grille">' + Object.keys(COLONNES[entite]).filter(k => !['siren','siret'].includes(k) || t.transmis[entite][k]).map(k => {
+    const id = 'k-' + entite + '-' + k, fixe = ['siren','siret'].includes(k);
+    return '<div class="champ"><label for="' + id + '">' + CHAMPS[k] + (fixe ? ' (non modifiable)' : '') + '</label><input id="' + id + '" data-corr="' + entite + '.' + k + '" value="' + esc(valeursDe(t, entite)[k]) + '"' + (fixe ? ' readonly' : '') + ' autocomplete="off"><p class="faute" id="' + id + '-f" hidden></p></div>';
+  }).join('') + '</div></fieldset>';
+  return '<form id="corriger" novalidate class="pile"><p class="petit">Un champ vidé n\'est pas repris. Ce qui a été reçu reste conservé.</p>' + groupe('entreprise', 'Entreprise') + groupe('personne', 'Personne') + '<div class="rang"><button class="btn plein">Garder ces corrections</button>' + btn('Abandonner', 'corr-non', 'nu') + '</div></form>';
+}
+function vueDetail() {
+  const t = transmission(S.id), attente = enAttente(t), {e, p, personneAChoisir} = cibles(t);
+  const err = S.erreur && '<div class="avis rouge" role="alert" id="erreur" tabindex="-1"><h2>' + (S.erreur === 'opposee' ? 'Transmission écartée' : 'Validation refusée') + '</h2><p>' + esc(REFUS[S.erreur][1]) + '</p>' + (S.erreur === 'situation_changee' ? btn('Recharger', 'recharger') : '') + '</div>';
+  let h = '<a href="#" class="btn nu" id="retour" data-act="vue" data-vue="liste" style="margin-left:-16px">← Retour à la liste</a>' + entete(esc(intitule(t)), (t.transmis && nomDe(t) ? esc(t.transmis.entreprise.denomination) : '')) + '<div class="deux"><div class="pile">' + (err || '');
+  if (!t.transmis) h += err ? '' : cadre('', 'Contenu retiré', 'La personne s\'est opposée ou a demandé l\'effacement. Ses informations ne sont plus montrées.');
+  else if (S.corrige) h += formulaire(t);
+  else {
+    if (t.type === 'media') h += '<div class="avis" role="note">' + REFUS.hors_perimetre[1] + '</div>';
+    else if (attente && t.action_proposee === 'a_arbitrer') h += '<div class="avis" role="note"><strong>Un doute.</strong> Le CRM ne choisit jamais à votre place.</div>';
+    if (t.ent.length) h += candidates('entreprise', t.ent, t, e); else h += transmisSeul('Entreprise transmise', 'entreprise', t);
+    if (t.transmis.personne) h += t.pers.length ? candidates('personne', t.pers, t, p) : transmisSeul(t.ent.length ? 'Nouvelle personne' : 'Personne transmise', 'personne', t);
+    if (t.ent.length + t.pers.length && !e && !p) h += transmisSeul('Ce qui a été transmis', t.transmis.personne ? 'personne' : 'entreprise', t);
+  }
+  h += '</div><div class="decision"><section class="carte" aria-label="Décision"><dl class="faits"><div><dt>Statut</dt><dd>' + pil(STATUTS[t.statut]) + '</dd></div><div><dt>Reçu le</dt><dd>' + quand(t.recu_le) + '</dd></div><div><dt>Transmis par</dt><dd class="petit">' + esc(t.transmis_par) + '</dd></div></dl><p class="petit" style="margin-bottom:12px">Visible par vous seul, jamais par la personne.</p>';
+  if (attente && !S.corrige) {
+    const boutons = [], arbitre = t.action_proposee === 'a_arbitrer';
+    if (t.type !== 'media') {
+      if (e && !e.a_la_corbeille) {
+        if (S.brouillon.pers !== 'nouvelle' && !personneAChoisir) boutons.push(['Mettre à jour la fiche', 'mettre_a_jour']);
+        if (t.transmis.personne && !personneAChoisir) boutons.push(['Rattacher la personne seule', 'rattacher']);
+      }
+      if (!t.ent.length || arbitre) boutons.push([t.ent.length ? 'Créer une autre fiche' : 'Créer la fiche', 'creer']);
+      if (t.ent.length && (!e || personneAChoisir)) h += '<p class="petit" style="margin-bottom:8px">Choisissez d\'abord la fiche' + (e ? ' de la personne' : '') + '.</p>';
+    }
+    h += boutons.map(([texte, a], i) => btn(texte, a, i === 0 && !(arbitre && a === 'creer') ? 'plein' : '')).join('') + (t.type !== 'media' ? btn('Corriger', 'corr') : '') + btn('Refuser', 'refuser', 'nu');
+  }
+  if (t.statut === 'validee' || t.statut === 'annulee') h += btn('Voir le journal', 'journal');
+  return h + '</section></div></div>';
+}
+
+const nomFiche = (entite, id) => (entite === 'entreprise' ? 'Entreprise' : 'Personne') + ' n° ' + id;
+const nomChamp = c => DE_COLONNE[c] || (c === 'deleted_at' ? 'mise à la corbeille' : c);
+function ligneGeste(g) {
+  const valeurs = g.geste.startsWith('champ_') ? (g.valeur_apres === null ? ' : <span class="petit">valeur masquée</span>' : ' : ' + (g.valeur_avant ? esc(g.valeur_avant) : 'vide') + ' → <strong>' + esc(g.valeur_apres) + '</strong>') : '';
+  return '<li>' + GESTES[g.geste] + ' · ' + nomFiche(g.entite, g.entite_id) + (g.champ ? ' · ' + nomChamp(g.champ) : '') + valeurs + '</li>';
+}
+function vueJournal() {
+  const groupes = [];
+  S.journal.forEach(d => { const g = groupes.at(-1); if (g && d.lot_id && g[0].lot_id === d.lot_id) g.push(d); else groupes.push([d]); });
+  let h = entete('Journal', 'Vos décisions, les plus récentes d\'abord. Un lot s\'annule pendant 90 jours.') + onglets('journal');
+  if (S.efface) h += '<div class="avis bleu" role="note" style="margin-bottom:12px">Une personne a été effacée : les gestes restent, ses valeurs sont masquées.</div>';
+  return h + groupes.map(g => {
+    const d = g[0], annulable = g.some(x => x.annulable), tout = S.ouverts.has(d.lot_id) || g.length <= 5;
+    return '<section class="carte" aria-label="Décision du ' + quand(d.decidee_le) + '"><div class="rang" style="justify-content:space-between"><h2>' + (d.lot_id ? 'Lot du ' : 'Décision du ') + quand(d.decidee_le) + ' <span class="petit">' + (g.length > 1 ? g.length + ' transmissions · ' : '') + esc(d.decidee_par) + '</span></h2>'
+      + (annulable ? '<button type="button" class="btn" id="an-' + d.lot_id + '" data-act="apercu" data-lot="' + d.lot_id + '">Annuler ce lot<span class="sr"> du ' + quand(d.decidee_le) + '</span></button>' : d.statut === 'validee' ? '<span class="petit">Plus de 90 jours</span>' : '') + '</div><ul class="gestes" style="margin-top:8px">'
+      + (tout ? g : g.slice(0, 5)).map(x => '<li><div class="rang">' + pil(STATUTS[x.statut]) + '<span>Transmission n° ' + x.id + '</span><span class="petit">' + [x.entreprise_id && nomFiche('entreprise', x.entreprise_id), x.contact_id && nomFiche('personne', x.contact_id)].filter(Boolean).join(' · ') + '</span></div>'
+        + (x.gestes.length ? '<details data-det="' + x.id + '"' + (S.ouverts.has(x.id) ? ' open' : '') + '><summary>' + pl(x.gestes.length, 'geste', 'gestes') + '</summary><ul>' + x.gestes.map(ligneGeste).join('') + '</ul></details>' : '') + '</li>').join('') + '</ul>'
+      + (tout ? '' : '<button type="button" class="btn nu" data-act="deplier" data-lot="' + d.lot_id + '">Afficher les ' + g.length + '</button>') + '</section>';
+  }).join('');
+}
+function vueEffacement() {
+  return entete('Demande d\'effacement traitée', 'Réglages, Données personnelles.') + '<div class="pile"><div class="carte"><h2>Contacts transmis par les apporteurs</h2><dl class="faits"><div><dt>Transmissions mises à l\'écart</dt><dd>2</dd></div><div><dt>À vérifier</dt><dd>1</dd></div><div><dt>Supprimé</dt><dd>0</dd></div></dl></div>'
+    + '<div class="avis" role="note"><h2>1 transmission à vérifier</h2><p>Elle est peut-être à quelqu\'un d\'autre. Rien n\'a été masqué dessus.</p></div>'
+    + '<div class="carte"><h2>Ce que vous verrez ensuite</h2><div class="rang" style="margin-top:10px">' + btn('La ligne en attente', 'eff-detail') + btn('La ligne déjà validée', 'eff-journal') + '</div></div></div>';
+}
+
+// ── Fenêtres ──
+function modale(html) { const m = $('#modale'); m.innerHTML = html; if (!m.open) m.showModal(); $('h2', m).focus(); }
+function fermerModales() { document.querySelectorAll('dialog[open]').forEach(d => d.close()); }
+const titreModale = t => '<h2 id="modale-titre" tabindex="-1">' + t + '</h2>';
+function dire(texte, bouton = '') { clearTimeout(dire.m); $('#toast').innerHTML = texte ? '<div><span>' + texte + '</span>' + bouton + '</div>' : ''; if (texte) dire.m = setTimeout(() => dire(''), 10000); }
+
+function confirmerLot() {
+  const l = S.file.filter(t => S.choisies.has(t.id)), n = l.filter(t => t.action_proposee === 'creer').length;
+  modale(titreModale('Valider ' + pl(l.length, 'ligne', 'lignes') + ' ?') + '<dl class="faits"><div><dt>Nouvelles fiches</dt><dd>' + n + '</dd></div><div><dt>Fiches mises à jour</dt><dd>' + (l.length - n) + '</dd></div></dl><p style="margin-top:8px">Aucune valeur existante n\'est remplacée. Le lot s\'annule pendant 90 jours.</p><div class="pied">' + btn('Fermer', 'fermer', 'nu') + btn('Valider le lot', 'lot-oui', 'plein') + '</div>');
+}
+// Une validation par ligne, toutes sous le même lot : une ligne refusée n'arrête pas les autres.
+function lancerLot(direct) {
+  const l = S.file.filter(t => S.choisies.has(t.id)), lot = uuid(++numero), refusees = [];
+  let i = 0;
+  const pas = () => {
+    const t = l[i++], nom = intitule(t), e = t.ent[0], p = t.pers[0], refus = refusDe(t, t.action_proposee, e, p);
+    if (refus) { refusees.push([nom, refus]); if (refus === 'opposee') Object.assign(t, {statut:'opposee', transmis:null, ent:[], pers:[], blocage:null}); } else appliquer(t, t.action_proposee, e, p, lot, new Set());
+  };
+  const fin = () => {
+    S.choisies.clear(); rendre();
+    const ok = l.length - refusees.length;
+    modale(titreModale(ok + ' sur ' + l.length + ' validées') + (refusees.length ? '<h3>' + pl(refusees.length, 'ligne non validée', 'lignes non validées') + '</h3><div class="zone" style="max-height:300px" tabindex="0" role="group" aria-label="Lignes non validées"><ul>' + refusees.map(([nom, r]) => '<li><strong>' + esc(nom) + '</strong><br><span class="petit">' + esc(REFUS[r][1]) + '</span></li>').join('') + '</ul></div>' : '') + '<div class="pied">' + (ok ? btn('Annuler ce lot', 'apercu', '', 'data-lot="' + lot + '"') : '') + btn('Fermer', 'fermer', 'plein') + '</div>');
+  };
+  S.brouillon = {};
+  if (direct) { while (i < l.length) pas(); return fin(); }
+  modale(titreModale('Validation en cours') + '<p id="suivi">0 sur ' + l.length + '</p><div class="barre-suivi" role="progressbar" aria-label="Avancement" aria-valuemin="0" aria-valuemax="' + l.length + '" aria-valuenow="0"><div style="width:0"></div></div><p class="petit">Laissez cette page ouverte.</p>');
+  minuteur = setInterval(() => {
+    pas();
+    $('#suivi').textContent = i + ' sur ' + l.length;
+    const b = $('.barre-suivi'); b.setAttribute('aria-valuenow', i); b.firstChild.style.width = i / l.length * 100 + '%';
+    if (i >= l.length) { clearInterval(minuteur); fin(); }
+  }, 50);
+}
+
+/** Ce que répondrait POST /lots/{lot}/annuler avec apercu:true. */
+function bilanAnnulation(lot) {
+  const r = {remises:[], corbeille:[], laissees:[], propositions_refermees:0};
+  S.journal.filter(d => d.lot_id === lot).forEach(d => {
+    r.laissees.push(...d.laissees);
+    const garde = g => d.laissees.some(x => x.entite === g.entite && x.entite_id === g.entite_id && x.champ === g.champ);
+    const pris = g => d.gestes.some(x => x.geste.startsWith('champ_') && x.entite === g.entite && x.champ === g.champ);
+    d.gestes.forEach(g => {
+      if (g.geste === 'fiche_creee') r.corbeille.push(g);
+      if (g.geste.startsWith('champ_') && !garde(g)) r.remises.push({entite:g.entite, entite_id:g.entite_id, champ:g.champ, valeur_actuelle:g.valeur_apres, valeur_remise:g.valeur_avant});
+      if (g.geste === 'rattachement' && !pris(g)) r.propositions_refermees++;
+    });
+  });
+  return r;
+}
+function apercuAnnulation(lot) {
+  const r = bilanAnnulation(lot);
+  const bloc = (titre, liste, f) => liste.length ? '<h3>' + titre + ' (' + liste.length + ')</h3><div class="zone" tabindex="0" role="group" aria-label="' + titre + '"><ul>' + liste.map(x => '<li>' + f(x) + '</li>').join('') + '</ul></div>' : '';
+  modale(titreModale('Annuler ce lot ?') + '<p>Rien n\'est encore changé.</p>'
+    + bloc('Valeurs remises', r.remises, x => nomFiche(x.entite, x.entite_id) + ' · ' + nomChamp(x.champ) + ' : ' + esc(x.valeur_actuelle) + ' → <strong>' + (x.valeur_remise ? esc(x.valeur_remise) : 'vide') + '</strong>')
+    + bloc('Fiches mises à la corbeille', r.corbeille, x => nomFiche(x.entite, x.entite_id))
+    + bloc('Laissé tel quel', r.laissees, x => nomFiche(x.entite, x.entite_id) + (x.champ ? ' · ' + nomChamp(x.champ) : '') + ' : ' + esc(x.message))
+    + (r.propositions_refermees ? '<p style="margin-top:12px">' + pl(r.propositions_refermees, 'proposition refermée', 'propositions refermées') + '.</p>' : '')
+    + '<div class="pied">' + btn('Garder le lot', 'fermer', 'nu') + btn('Annuler le lot', 'annuler-oui', 'rouge', 'data-lot="' + lot + '"') + '</div>');
+}
+function annuler(lot) {
+  S.journal.filter(d => d.lot_id === lot).forEach(d => {
+    const nouveaux = d.gestes.filter(g => g.geste === 'fiche_creee').map(g => geste('annulation', g.entite, g.entite_id, 'deleted_at'));
+    d.gestes.push(...nouveaux, geste('annulation', 'entreprise', d.entreprise_id));
+    Object.assign(d, {statut:'annulee', annulable:false});
+    const t = transmission(d.id); if (t) t.statut = 'annulee';
+  });
+  fermerModales(); versListe(); S.vue = 'journal'; rendre('h1'); dire('Lot annulé.');
+}
+function garderCorrections() {
+  const t = transmission(S.id), corr = {}; let premiere = null;
+  document.querySelectorAll('[data-corr]').forEach(i => {
+    if (i.readOnly) return;
+    const [entite, k] = i.dataset.corr.split('.'), v = i.value.trim();
+    const faute = !v && ['nom','denomination'].includes(k) ? 'Ce nom est obligatoire.' : k === 'email' && v && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? 'Adresse e-mail incorrecte.' : k === 'site_web' && v && !/^https?:\/\//i.test(v) ? 'Commencez par https://' : '';
+    const p = document.getElementById(i.id + '-f'); p.textContent = faute; p.hidden = !faute;
+    i.setAttribute('aria-invalid', String(!!faute)); if (faute) { i.setAttribute('aria-describedby', p.id); premiere = premiere || i; } else i.removeAttribute('aria-describedby');
+    if (v !== (t.transmis[entite][k] || '')) (corr[entite] = corr[entite] || {})[k] = v || null;
+  });
+  if (premiere) return premiere.focus();
+  S.brouillon.corr = corr; S.corrige = false; S.erreur = null; rendre('h1'); dire('Corrections gardées. Elles partent avec la validation.');
+}
+
+// ── Gestes ──
+const ACTES = {
+  vue:d => { if (S.panne) return; versListe(); S.vue = d.vue; rendre('h1'); },
+  ouvrir:d => { versListe(); S.vue = 'detail'; S.id = +d.id; rendre('h1'); },
+  journal:() => ACTES.vue({vue:'journal'}),
+  reprendre:() => { S.panne = null; rendre('h1'); },
+  recharger:() => { transmission(S.id).blocage = null; S.erreur = null; S.brouillon = {}; rendre('h1'); dire('Fiche rechargée.'); },
+  creer:() => valider('creer'), mettre_a_jour:() => valider('mettre_a_jour'), rattacher:() => valider('rattacher'),
+  corr:() => { S.corrige = true; rendre('#corriger input:not([readonly])'); }, 'corr-non':() => { S.corrige = false; rendre('h1'); },
+  refuser:() => modale(titreModale('Refuser cette transmission ?') + '<p>Aucune fiche n\'est touchée. Un refus ne s\'annule pas.</p><div class="pied">' + btn('Fermer', 'fermer', 'nu') + btn('Refuser', 'refuser-oui', 'rouge') + '</div>'),
+  'refuser-oui':() => { const t = transmission(S.id); Object.assign(t, {statut:'refusee', decidee_le:MAINTENANT}); S.journal.unshift(decision(t.id, MAINTENANT, 'refusee', null, {type:t.type})); S.choisies.delete(t.id); fermerModales(); versListe(); rendre('h1'); dire('C\'est noté : transmission refusée.'); },
+  fermer:fermerModales, lot:confirmerLot, 'lot-oui':() => lancerLot(false), deselect:() => { S.choisies.clear(); rendre('h1'); },
+  'page-':() => { S.page--; S.choisies.clear(); rendre('h1'); }, 'page+':() => { S.page++; S.choisies.clear(); rendre('h1'); },
+  apercu:d => apercuAnnulation(d.lot), 'annuler-oui':d => annuler(d.lot), deplier:d => { S.ouverts.add(d.lot); rendre(); },
+  menu:() => { $('#tiroir').innerHTML = '<div class="menu">' + niveau2() + '</div>'; $('#tiroir').showModal(); },
+  hors:() => { fermerModales(); dire('Cet écran ne fait pas partie de la maquette.'); },
+  'eff-detail':() => { location.hash = 'etat=effacement-detail'; }, 'eff-journal':() => { location.hash = 'etat=effacement-journal'; },
+};
+document.addEventListener('click', ev => {
+  const el = ev.target.closest('[data-act]'); if (!el || el.disabled) return;
+  ev.preventDefault();
+  if (el.closest('.menu') && el.dataset.act === 'vue') fermerModales();
+  ACTES[el.dataset.act](el.dataset);
+});
+document.addEventListener('submit', ev => { ev.preventDefault(); garderCorrections(); });
+document.addEventListener('toggle', ev => { const id = +ev.target.dataset?.det; if (id) S.ouverts[ev.target.open ? 'add' : 'delete'](id); }, true);
+document.addEventListener('change', ev => {
+  const el = ev.target, d = el.dataset;
+  if (el.id === 'etat') { location.hash = 'etat=' + el.value; return; }
+  if (el.id === 'f-statut' || el.id === 'f-type') { S[el.id.slice(2)] = el.value; S.page = 1; S.choisies.clear(); }
+  else if (el.id === 'tout') lignesVisibles().slice((S.page - 1) * PAR_PAGE, S.page * PAR_PAGE).filter(enLot).forEach(t => S.choisies[el.checked ? 'add' : 'delete'](t.id));
+  else if (d.choix) S.choisies[el.checked ? 'add' : 'delete'](+d.choix);
+  else if (d.accepte) { const a = S.brouillon.acceptes = S.brouillon.acceptes || new Set(); a[el.checked ? 'add' : 'delete'](d.accepte); }
+  else if (d.cible) { S.brouillon[d.cible === 'entreprise' ? 'ent' : 'pers'] = el.value === 'nouvelle' ? 'nouvelle' : +el.value; S.brouillon.acceptes = new Set(); S.erreur = null; }
+  else return;
+  rendre();
+});
+// Pendant un lot, Échap ne ferme pas la fenêtre : la validation continue.
+$('#modale').addEventListener('cancel', ev => { if ($('#suivi')) ev.preventDefault(); });
+addEventListener('hashchange', () => { if (location.hash.startsWith('#etat=')) demarrer(location.hash.slice(6)); });
+
+const niveau2 = () => '<nav class="niveau2" aria-label="À faire"><h2>À faire</h2><a href="#" data-act="hors">Tâches</a><a href="#" data-act="hors">À traiter</a><a href="#" class="actif" data-act="vue" data-vue="liste" aria-current="page">Contacts à valider</a></nav>';
+const ICONES = {Accueil:'M3 11l9-8 9 8v10h-6v-7H9v7H3z', 'À faire':'M4 4h16v16H4zM8 12l3 3 5-6', 'Ma base':'M4 6c0-4 16-4 16 0v12c0 4-16 4-16 0zM4 6c0 4 16 4 16 0M4 12c0 4 16 4 16 0', Affaires:'M3 8h18v12H3zM9 8V4h6v4', 'E-mails':'M3 5h18v14H3zM3 6l9 7 9-7', Presse:'M4 4h13v16H4zM17 9h3v11h-3M7 8h7M7 12h7M7 16h4', Collecte:'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l5 5', Rapports:'M4 20V10M12 20V4M20 20v-7', 'Réglages':'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4'};
+$('#menu').innerHTML = '<nav class="rail" aria-label="Navigation principale">' + Object.entries(ICONES).map(([n, d]) => '<a href="#" data-act="' + (n === 'À faire' ? 'vue" data-vue="liste" class="actif' : 'hors') + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + d + '"/></svg>' + n + '</a>').join('') + '</nav>' + niveau2();
+$('#etat').innerHTML = Object.entries(ETATS).map(([k, v]) => '<option value="' + k + '">' + v + '</option>').join('');
+demarrer(location.hash.startsWith('#etat=') ? location.hash.slice(6) : 'liste');
+</script>
+</body>
+</html>

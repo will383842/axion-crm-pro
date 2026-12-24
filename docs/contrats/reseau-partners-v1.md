@@ -193,6 +193,55 @@ Les quatre champs sont obligatoires, aucun autre n'est admis : ni nom, ni adress
   elle (`sans_contact`, `contact_sans_nom`, `contact_oppose`…) : il n'y a alors personne à écarter. Non mémorisé.
 - Accepté quel que soit le statut de l'apporteur. Il n'existe pas d'annulation.
 
+## 6 bis. `reseau-enrichissement-contact` — un contact transmis par un apporteur
+
+Drapeau `CRM_INGEST_RESEAU_ENRICHISSEMENTS_ENABLED`, faux par défaut : la route répond 503. Un second verrou, écrit dans le code, la garderait fermée si
+la copie ou l'effacement des données d'une personne cessaient de chercher dans ces contacts.
+
+**Copie et effacement (décision du 24/12/2026).** Quand une personne demande une copie ou l'effacement de ses données, au CRM ou par le site, le CRM la
+cherche aussi dans les contacts transmis, corrigés ou non, appliqués ou non, et dans leur journal :
+
+- la copie montre ce qui la concerne (`transmissions_apporteurs`), jamais l'apporteur, une référence, la décision prise, ni les données d'une autre
+  personne ou d'un autre espace. Au doute (adresse que plusieurs noms partagent, carnet dont le nom a changé), rien n'est montré : `a_verifier` donne le
+  nombre de transmissions qu'un humain doit regarder ;
+- l'effacement met à l'écart, comme partout au CRM : rien n'est supprimé ni vidé. L'écran ne montre plus la personne, une transmission encore en file
+  passe à `opposee`, et la fiche qu'elle a créée à ce nom va à la corbeille avec la marque de la demande. Un humain traite la demande, comme avant.
+- **Rebond ou syntaxe invalide** : l'adresse est fermée, pas la personne. La transmission est mise en file entière ; à la validation, l'adresse n'est
+  écrite sur aucune fiche.
+- **Numéro refusé** par un contact de l'entreprise, ou par son homonyme connu d'une fusion de fiches : il n'est ni écrit, ni proposé, ni remis par une
+  annulation. La personne transmise n'est pas opposée.
+
+- `subject_ref` : la transmission. `carnet_ref` : l'interlocuteur, le même d'une transmission à l'autre. `sequence` : la plus grande gagne.
+- `personne` : facultative. Champs `prenom`, `nom` (obligatoire si `personne` est là), `fonction`, `email`, `telephone` ; l'un des deux derniers est
+  obligatoire. **L'exemple n'en montre pas** (dépôt public).
+- Tout champ inconnu est refusé (422). `siren` et `siret` : clé de contrôle vérifiée.
+
+<!-- exemple: demande reseau-enrichissement-contact -->
+```json
+{
+  "schema_version": 1,
+  "event_id": "00000000-0000-4000-8000-0000000000f1",
+  "event_type": "reseau_enrichissement_contact",
+  "occurred_at": "2026-12-20T10:00:00Z",
+  "sequence": 1,
+  "subject_ref": "site:transmission:00000000-0000-4000-8000-000000000001",
+  "carnet_ref": "site:carnet-interlocuteur:00000000-0000-4000-8000-000000000001",
+  "apporteur_ref": "site:apporteur:00000000-0000-4000-8000-000000000001",
+  "entreprise": { "siren": "123456782", "denomination": "Société Fictive", "ville": "Lyon", "est_media": false },
+  "attestation_art13": true,
+  "information_art14": { "version": "information-article-14/v5" }
+}
+```
+
+<!-- exemple: reponse reseau-enrichissement-contact -->
+```json
+{ "status": "queued" }
+```
+
+`status` : `queued`, `noop_idempotent` (déjà reçue) ou `opposee`. ⚠️ `opposee` est pour le site seul : il ne doit jamais le montrer à l'apporteur.
+
+Mise en file « À valider » : aucune fiche n'est créée. Ce que le CRM dit ensuite au site : `reseau-transmissions-sortant-v1.md`.
+
 ## 7. Événements sortants (CRM → site)
 
 Émis par `crm:flush-outbound`, si `CRM_OUTBOUND_ENABLED=true` **et** si l'adresse est posée. En-têtes `X-Crm-Timestamp` et

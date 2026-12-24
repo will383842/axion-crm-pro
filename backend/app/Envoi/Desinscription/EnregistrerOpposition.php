@@ -2,7 +2,9 @@
 
 namespace App\Envoi\Desinscription;
 
+use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Outbound\OppositionSortante;
+use App\Crm\Outbound\TransmissionsSortantes;
 use App\Services\Dedup\DeduplicationService;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
@@ -74,6 +76,9 @@ final class EnregistrerOpposition
                 if ($portee === 'reseau') {
                     // Même transaction que le changement ; un échec ne la défait pas, `TerminerEffetsOpposition` reprend.
                     (new OppositionSortante)->signalerSansBloquer($empreinte, $portee, 'desinscription_lien', $canal);
+                }
+                if ($portee === 'business') { // MC-08 : ses transmissions d'apporteur, dans la transaction du geste (`TerminerEffetsOpposition` reprend)
+                    (new TransmissionsSortantes)->signalerSansBloquer(PersonneDuRefus::parEmpreinte($empreinte), 'desinscription_lien', $canal);
                 }
             });
 

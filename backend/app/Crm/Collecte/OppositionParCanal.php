@@ -4,6 +4,7 @@ namespace App\Crm\Collecte;
 
 use App\Crm\Campagnes\Segments;
 use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Outbound\TransmissionsSortantes;
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Telephone\NormaliseurTelephone;
 use App\Crm\Telephone\NumerosDuChamp;
@@ -65,6 +66,7 @@ final class OppositionParCanal
             $nees += $this->inscrireForme($workspaceId, $n, $motif, $auteur);
         }
         EcartTelephone::marquerPorteurs($numeros, $workspaceId);
+        (new TransmissionsSortantes)->signalerNumerosSansBloquer($workspaceId, $numeros, 'registre_manuel'); // MC-08
 
         return $nees > 0;
     }

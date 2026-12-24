@@ -122,6 +122,47 @@ final class EcartTelephone
                 $sansNom += $champsDe[$c] ?? [];
             }
         };
+        self::refusants($workspaceId, $chiffres, $fermes, $juger);
+
+        return ['personnes' => $refus, 'numeros' => array_map('strval', array_keys($sansNom))];
+    }
+
+    /**
+     * MC-09 — un numéro qu'une personne n'a PLUS : le refus noté à ce numéro est-il celui d'un collègue, et de lui seul ? Il ferme alors le numéro, pas
+     * la personne. Faux dès que son propre nom y a refusé aussi, qu'un refus y est sans nom ou d'une adresse inconnue, ou que rien ne dit qui a refusé : au
+     * doute, elle est fermée.
+     */
+    public static function refusDUnAutre(string $workspaceId, string $numero, PersonneDuRefus $personne): bool
+    {
+        $chiffres = self::chiffres($numero);
+        $autre = $doute = false;
+        $adresses = [];
+        if ($chiffres !== [] && $personne->nommee()) {
+            self::refusants($workspaceId, $chiffres, [], static function (PersonneDuRefus $p, string $champ, bool $incertain = false) use ($personne, &$autre, &$doute, &$adresses): void {
+                $noms = $p->noms();
+                $sien = array_filter($noms, static fn (string $n): bool => ! $personne->autreNom($n)) !== [] || array_intersect($p->empreintes(), $personne->empreintes()) !== [];
+                $doute = $doute || $incertain || $noms === [] || $sien;
+                $autre = true;
+                array_push($adresses, ...$p->empreintes());
+            });
+        }
+        if (! $autre || $doute) {
+            return false;
+        }
+        $opposees = DB::table('opt_out')->whereNotNull('email_hash')->whereRaw("regexp_replace(phone, '[^0-9]', '', 'g') = ANY(?::text[])", ['{' . implode(',', $chiffres) . '}'])->pluck('email_hash')->all();
+
+        return array_diff($opposees, $adresses) === [];
+    }
+
+    /**
+     * Qui a refusé à ces numéros, d'après toutes les tables : fiches marquées, prospects, lignes `personnes` et `journalists` opposées.
+     *
+     * @param  list<string>  $chiffres
+     * @param  list<string>  $fermes
+     * @param  Closure(PersonneDuRefus, string, bool=): void  $juger  la personne, le champ qui porte le numéro, et si un doute reste sur elle
+     */
+    private static function refusants(string $workspaceId, array $chiffres, array $fermes, Closure $juger): void
+    {
         DB::select("SELECT set_config('jit', 'off', true)"); // pour cette transaction : compiler coûte ici 200 ms, pour 1 ms de lecture
         // Une recherche par index et par numéro (`OFFSET 0` l'impose) : en une seule liste de plusieurs centaines d'écritures, Postgres lirait toute la table.
         foreach (DB::select('SELECT c.* FROM unnest(?::text[]) AS n CROSS JOIN LATERAL (SELECT ' . PersonneDuRefus::COLONNES . " FROM contacts WHERE workspace_id = ? AND regexp_replace(phone, '[^0-9]', '', 'g') = n
@@ -138,8 +179,6 @@ final class EcartTelephone
         foreach (PersonneDuRefus::opposeesAilleurs($workspaceId, $chiffres, array_merge([], ...array_map(self::chiffres(...), $fermes))) as $l) {
             $juger(PersonneDuRefus::deLaLigne($l), (string) $l->phone, (bool) $l->doute);
         }
-
-        return ['personnes' => $refus, 'numeros' => array_map('strval', array_keys($sansNom))];
     }
 
     /**
@@ -231,6 +270,20 @@ final class EcartTelephone
             }
             JournalTelephone::erreur('opposition.telephone: marque non posée sur les fiches', ['workspace_id' => $workspaceId], $e);
         }
+    }
+
+    /**
+     * La même personne, avec toutes ses fiches et ses numéros : ce que {@see self::marquerPorteurs()} rassemble, en LECTURE SEULE.
+     *
+     * @param  list<string>  $numeros  numéros qu'on lui connaît déjà
+     */
+    public static function personneEntiere(PersonneDuRefus $personne, array $numeros = [], ?string $workspaceId = null): PersonneDuRefus
+    {
+        $espaces = $workspaceId === null ? EffacementCoordonneesFiches::espaces() : [$workspaceId];
+        $porteurs = array_fill_keys($espaces, []);
+        self::reunir($espaces, array_values(array_unique(array_merge([], ...array_map(PersonneDuRefus::numerosDe(...), $numeros)))), $personne, $porteurs);
+
+        return $personne;
     }
 
     /**
@@ -441,7 +494,7 @@ final class EcartTelephone
      * @param  list<string>  $numeros
      * @return array<string, list<stdClass>> par numéro demandé
      */
-    private static function porteurs(string $workspaceId, array $numeros): array
+    public static function porteurs(string $workspaceId, array $numeros): array
     {
         $parForme = $parChiffres = []; // écriture → numéros demandés
         foreach ($numeros as $numero) {

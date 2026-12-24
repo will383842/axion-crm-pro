@@ -10,6 +10,7 @@
  * Les gestes sont les VRAIS chemins (routes, commande, services). Données fictives (`example.test`), aucun envoi réel.
  */
 
+use App\Crm\Outbound\OppositionSortante;
 use App\Crm\Rgpd\SiteGdprService;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Envoi\Desinscription\InscriptionsEnvoi;
@@ -271,3 +272,46 @@ test('émetteur : une file sans adresse de destination, ou en attente de référ
     $this->artisan('crm:flush-outbound')->assertExitCode(0);
     expect(DB::table('crm_outbound_events')->where('event_type', 'reseau_apporteur_changed')->where('status', 'sent')->count())->toBe(3);
 });
+
+test('même apporteur, seconde adresse : une opposition neuve referme la lettre, même si la première adresse l’avait déjà fermée', function (string $etatPremiere) {
+    [$premiere, $seconde] = [ListeSuppression::empreinte(TAB_ADRESSE), ListeSuppression::empreinte('tableau-seconde@example.test')];
+    tabInscrire($this->reseau, true);
+    tabGeste('stop_reseau', $this->espace, $this->reseau);
+    $lettres = fn () => DB::table('crm_outbound_events')->where('event_type', 'reseau_apporteur_changed');
+    if ($etatPremiere === 'envoyee') {
+        expect(tabRecu())->toBe('nr');
+    } elseif ($etatPremiere === 'refusee') {
+        $lettres()->update(['status' => 'gave_up', 'last_error' => 'HTTP 422 (refus fictif)']);
+    }
+
+    // L'apporteur change d'adresse sur le site, s'y réinscrit, reçoit une lettre, puis s'oppose de nouveau.
+    WorkspaceContext::run($this->reseau, fn () => DB::table('envoi_inscriptions')->where('empreinte_adresse', $premiere)->update(['empreinte_adresse' => $seconde]));
+    DB::table('opt_out')->insert(['email_hash' => $seconde, 'scope' => 'reseau', 'source' => 'desinscription_lien', 'created_at' => now()]);
+    $signaler = fn () => (new OppositionSortante)->signaler($seconde, 'reseau', 'desinscription_lien', 'page');
+    $signaler();
+
+    // Encore en attente : le même message porte les deux oppositions. Sinon, un message neuf.
+    $attendu = $etatPremiere === 'en_attente' ? 1 : 2;
+    expect($lettres()->count())->toBe($attendu)->and($lettres()->where('status', 'pending')->count())->toBe(1);
+    tabRecu();
+    $corps = Http::recorded()->map(fn (array $p): array => json_decode($p[0]->body(), true))->where('event_type', 'reseau_apporteur_changed');
+    expect($corps->every(fn (array $c): bool => $c['newsletter_reseau'] === false && ! str_contains((string) json_encode($c), $seconde)))->toBeTrue();
+
+    // Jamais deux fois pour la même opposition : ni un nouveau clic, ni le rattrapage, pour l'une ou l'autre adresse.
+    $signaler();
+    WorkspaceContext::run($this->reseau, fn () => DB::table('envoi_inscriptions')->where('empreinte_adresse', $seconde)->update(['empreinte_adresse' => $premiere]));
+    tabRattraper();
+    expect($lettres()->count())->toBe($attendu);
+})->with(['envoyee', 'en_attente', 'refusee']);
+
+test('rattrapage : plusieurs demandes traitées pour une adresse, la plus récente compte, quel que soit l’espace lu en premier', function (string $premier, string $second) {
+    tabInscrire($this->reseau, true);
+    $autre = (string) Workspace::create(['id' => (string) Str::uuid(), 'slug' => 'zz-autre', 'name' => 'WS', 'settings' => []])->id;
+    foreach ([[$this->espace, $premier], [$autre, $second]] as [$espace, $le]) {
+        WorkspaceContext::run($espace, fn () => DB::table('rgpd_requests')->insert(['workspace_id' => $espace, 'type' => 'opposition', 'status' => 'done', 'subject_email' => TAB_ADRESSE,
+            'requested_at' => $le, 'processed_at' => $le, 'metadata' => '{}', 'created_at' => $le, 'updated_at' => $le]));
+    }
+
+    $this->artisan('crm:outbound-rattraper', ['--depuis' => '2026-11-01', '--appliquer' => true])->assertExitCode(0)->run();
+    expect(tabRecu())->toBe('nr');
+})->with(['récente d’abord' => ['2026-12-01 10:00:00', '2026-10-01 10:00:00'], 'ancienne d’abord' => ['2026-10-01 10:00:00', '2026-12-01 10:00:00']]);

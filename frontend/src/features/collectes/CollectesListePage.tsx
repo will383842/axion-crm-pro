@@ -31,6 +31,7 @@ import {
   type MenuItem,
   type TabItem,
 } from '@/components/ui';
+import { formaterDate } from '@/features/collecte/types';
 import { useMesPermissions } from '@/lib/permissions';
 import {
   type Campaign,
@@ -246,6 +247,7 @@ export function CollectesListePage() {
             <CampaignCard
               key={c.id}
               campaign={c}
+              enCours={pauseMutation.isPending || resumeMutation.isPending || cancelMutation.isPending}
               onPause={() => pauseMutation.mutate(c.id)}
               onResume={() => resumeMutation.mutate(c.id)}
               onCancel={() => cancelMutation.mutate(c.id)}
@@ -264,6 +266,7 @@ export function CollectesListePage() {
 // ---------------------------------------------------------------------------
 function CampaignCard({
   campaign,
+  enCours,
   onPause,
   onResume,
   onCancel,
@@ -271,6 +274,8 @@ function CampaignCard({
   onArchive,
 }: {
   campaign: Campaign;
+  /** Un geste est parti : un second clic donnerait « repris » ET « impossible de reprendre ». */
+  enCours: boolean;
   onPause: () => void;
   onResume: () => void;
   onCancel: () => void;
@@ -341,6 +346,9 @@ function CampaignCard({
         <StatusPill tone={tone} pulse={isLive}>{STATUS_LABEL[campaign.status]}</StatusPill>
         {campaign.archived_at ? (
           <span className="text-xs font-medium text-slate-500 dark:text-slate-400">· archivée</span>
+        ) : null}
+        {campaign.status === 'scheduled' && campaign.scheduled_at ? (
+          <span className="text-xs text-slate-500 dark:text-slate-400">· prévue le {formaterDate(campaign.scheduled_at)}</span>
         ) : null}
         {isPaused && campaign.paused_reason ? (
           <span className="text-xs text-slate-500 dark:text-slate-400">
@@ -426,17 +434,17 @@ function CampaignCard({
 
       <div className="mt-1 flex items-center gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
         {campaign.can_pause ? (
-          <Button droit="lancerCollecte" variant="ghost" size="sm" iconLeft={<Pause className="h-3.5 w-3.5" />} onClick={onPause}>
+          <Button droit="lancerCollecte" variant="ghost" size="sm" iconLeft={<Pause className="h-3.5 w-3.5" />} disabled={enCours} onClick={onPause}>
             Pause
           </Button>
         ) : null}
         {campaign.can_resume ? (
-          <Button droit="lancerCollecte" variant="ghost" size="sm" iconLeft={<Play className="h-3.5 w-3.5" />} onClick={onResume}>
+          <Button droit="lancerCollecte" variant="ghost" size="sm" iconLeft={<Play className="h-3.5 w-3.5" />} disabled={enCours} onClick={onResume}>
             Reprendre
           </Button>
         ) : null}
         {campaign.can_cancel ? (
-          <Button droit="lancerCollecte" variant="ghost" size="sm" iconLeft={<X className="h-3.5 w-3.5" />} onClick={onCancel}>
+          <Button droit="lancerCollecte" variant="ghost" size="sm" iconLeft={<X className="h-3.5 w-3.5" />} disabled={enCours} onClick={onCancel}>
             Annuler
           </Button>
         ) : null}

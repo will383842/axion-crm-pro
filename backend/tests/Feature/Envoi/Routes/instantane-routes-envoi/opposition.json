@@ -22,6 +22,18 @@
         ]
     },
     {
+        "methode": "POST",
+        "uri": "api/v1/envoi/opposition/apercu-numero",
+        "middlewares": [
+            "api",
+            "auth:sanctum",
+            "first-login",
+            "permission:workspaces.manage",
+            "throttle:envoi-opposition-apercu",
+            "workspace"
+        ]
+    },
+    {
         "methode": "GET",
         "uri": "api/v1/envoi/opposition/export",
         "middlewares": [

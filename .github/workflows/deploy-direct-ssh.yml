@@ -28,6 +28,8 @@ name: Deploy direct SSH Hetzner
 #   - HETZNER_HOST             → IP ou hostname (valeur dans le secret, jamais écrite dans ce dépôt public)
 #   - HETZNER_USER             → utilisateur SSH (par défaut root)
 #   - HETZNER_PROJECT_PATH     → chemin du repo sur le serveur (par défaut /opt/axion-crm-pro)
+# Secret facultatif :
+#   - CONSOLE_SITE_URL         → adresse de base de la console du site (absent = .env du serveur non touché)
 
 on:
   push:
@@ -257,6 +259,8 @@ jobs:
           ORIGINES_LECTURE_ENABLED: ${{ vars.ORIGINES_LECTURE_ENABLED }}
           ORIGINES_MASQUAGE_COMMENTAIRE_REF_ENABLED: ${{ vars.ORIGINES_MASQUAGE_COMMENTAIRE_REF_ENABLED }}
           CRM_GUIDE_LIEN_ENABLED: ${{ vars.CRM_GUIDE_LIEN_ENABLED }}
+          # Adresse de la console du site : secret facultatif. Jamais affichée, jamais en argument (voir `envoyer_script`).
+          CONSOLE_SITE_URL: ${{ secrets.CONSOLE_SITE_URL }}
           # Jeton EPHEMERE du run, pour que le serveur puisse lire un depot
           # PRIVE. Il expire a la fin du job ; rien n'est ecrit sur le disque
           # du serveur (voir le bloc `git fetch` plus bas).
@@ -336,7 +340,18 @@ jobs:
             fi
           done
           unset val
-          ssh -o StrictHostKeyChecking=no \
+          # Adresse de la console du site : une ligne de commande se lit par tous (`ps`), la valeur part donc par l'entrée standard,
+          # en tête du script. Contrôlée ici (https, ni blanc, ni retour à la ligne, ni identifiant, ni paramètre) ; refusée ou
+          # absente, elle part vide et le serveur ne touche à rien. Messages FIXES, et rien ici n'arrête le déploiement.
+          if [ -z "${CONSOLE_SITE_URL:-}" ]; then
+            CONSOLE_SITE_URL=''
+            echo "CONSOLE_SITE_URL : secret GitHub absent"
+          elif ! [[ "$CONSOLE_SITE_URL" =~ ^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$ ]]; then
+            CONSOLE_SITE_URL=''
+            echo "::warning::CONSOLE_SITE_URL : secret GitHub refusé (attendu : https, sans blanc, retour à la ligne, identifiant ni paramètre)"
+          fi
+          envoyer_script() { { printf 'CONSOLE_SITE_URL=%q\n' "$CONSOLE_SITE_URL"; cat; } | ssh "$@"; }
+          envoyer_script -o StrictHostKeyChecking=no \
               -o ServerAliveInterval=30 \
               -o ServerAliveCountMax=10 \
               "$USER@$HOST" 'bash -s' -- \
@@ -545,6 +560,42 @@ jobs:
           else
             echo "CRM_OPT_OUT_PHONE_HMAC_KEY : .env absent, rien fait"
           fi
+          echo "::endgroup::"
+
+          echo "::group::adresse CONSOLE_SITE_URL (posée ou mise à jour depuis le secret GitHub)"
+          # La valeur est déjà contrôlée, arrive par l'entrée standard et n'est JAMAIS affichée ni passée à une commande. Le .env est
+          # réécrit à côté, avec ses droits et son propriétaire, puis remplacé d'un coup : un échec le laisse intact, et le déploiement continue.
+          if [ -z "${CONSOLE_SITE_URL:-}" ]; then
+            echo "CONSOLE_SITE_URL : aucune valeur reçue, .env non touché"
+          elif [ ! -f .env ]; then
+            echo "CONSOLE_SITE_URL : .env absent, rien fait"
+          else
+            LIGNE_CONSOLE='^[[:space:]]*(export[[:space:]]+)?CONSOLE_SITE_URL[[:space:]]*='
+            ENV_CONSOLE=$(readlink -f .env)
+            NEUF_CONSOLE=$(mktemp "${ENV_CONSOLE}.XXXXXX" || true)
+            if [ -n "$NEUF_CONSOLE" ] && cp -p "$ENV_CONSOLE" "$NEUF_CONSOLE" \
+              && [ "$(stat -c '%u:%g:%a' "$NEUF_CONSOLE")" = "$(stat -c '%u:%g:%a' "$ENV_CONSOLE")" ] \
+              && (
+                VUE=non
+                while IFS= read -r LIGNE || [ -n "$LIGNE" ]; do
+                  if [[ "$LIGNE" =~ $LIGNE_CONSOLE ]]; then LIGNE="CONSOLE_SITE_URL=$CONSOLE_SITE_URL"; VUE=oui; fi
+                  printf '%s\n' "$LIGNE" || exit 1
+                done < "$ENV_CONSOLE"
+                [ "$VUE" = oui ] || printf '%s\n' "CONSOLE_SITE_URL=$CONSOLE_SITE_URL"
+              ) > "$NEUF_CONSOLE"; then
+              if cmp -s "$NEUF_CONSOLE" "$ENV_CONSOLE"; then
+                echo "CONSOLE_SITE_URL : déjà à jour"
+              elif mv -f "$NEUF_CONSOLE" "$ENV_CONSOLE"; then
+                echo "CONSOLE_SITE_URL : posée ou mise à jour"
+              else
+                echo "::warning::CONSOLE_SITE_URL : remplacement échoué, .env non touché"
+              fi
+            else
+              echo "::warning::CONSOLE_SITE_URL : écriture échouée, .env non touché"
+            fi
+            if [ -n "$NEUF_CONSOLE" ]; then rm -f "$NEUF_CONSOLE"; fi
+          fi
+          unset CONSOLE_SITE_URL
           echo "::endgroup::"
 
           echo "::group::docker compose build + up"

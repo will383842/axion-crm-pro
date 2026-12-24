@@ -69,6 +69,15 @@ final class CandidatsSite
     /** `origine` du marqueur d'un site trouvé par candidat. */
     public const ORIGINE = 'candidat';
 
+    /** Origine d'un site cherché par Claude puis prouvé par le SIREN (V3-17). */
+    public const ORIGINE_CLAUDE = 'claude-recherche';
+
+    /**
+     * Les origines d'un site TROUVÉ (autre que celui deviné) : il ne garantit que
+     * les adresses de son propre domaine (`QuarantaineSite`).
+     */
+    public const ORIGINES_TROUVEES = [self::ORIGINE, self::ORIGINE_CLAUDE];
+
     /** Version des règles des candidats, écrite dans `candidats.v`. */
     public const VERSION = 1;
 

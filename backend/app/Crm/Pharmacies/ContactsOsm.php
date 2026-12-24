@@ -41,7 +41,7 @@ use Throwable;
  *    fiche entière écartée ;
  *  - aucune suppression, aucun envoi ; seuls des totaux sont retournés.
  *
- * @phpstan-type Fiche array{tel: ?string, phone: string, email: string, website: string, cp: string, lat: ?float, lon: ?float, origines: array<mixed>, eligible: bool}
+ * @phpstan-type Fiche array{siren: string, tel: ?string, phone: string, email: string, website: string, cp: string, lat: ?float, lon: ?float, origines: array<mixed>, eligible: bool}
  */
 final class ContactsOsm
 {
@@ -256,7 +256,7 @@ final class ContactsOsm
             ->where('workspace_id', $workspaceId)
             ->whereNull('deleted_at')
             ->whereIn('naf', ['47.73Z', '4773Z'])
-            ->select(['id', 'phone', 'email_generic', 'website', 'postcode', 'lat', 'lon', 'legal_form', 'metadata', 'field_origins', 'insee_ferme_le'])
+            ->select(['id', 'siren', 'phone', 'email_generic', 'website', 'postcode', 'lat', 'lon', 'legal_form', 'metadata', 'field_origins', 'insee_ferme_le'])
             ->selectRaw('CASE WHEN ' . FichesProtegees::conditionSql('companies.id', null, 'companies.workspace_id') . ' THEN 1 ELSE 0 END AS non_protegee')
             ->lazyById(2000, 'id');
         foreach ($lignes as $c) {
@@ -265,6 +265,7 @@ final class ContactsOsm
             $origines = json_decode((string) $c->field_origins, true);
             $phone = trim((string) $c->phone);
             $fiches[(int) $c->id] = [
+                'siren' => (string) $c->siren,
                 'tel' => $phone === '' ? null : TelephonesFiness::normaliser($phone),
                 'phone' => $phone,
                 'email' => trim((string) $c->email_generic),
@@ -334,10 +335,11 @@ final class ContactsOsm
             $liste = new TelephonesFiness;
             $opposes = $liste->opposes(array_values(array_unique($variantes)));
             $emailsOpposes = $liste->emailsOpposes(array_values(array_unique($emails)));
+            $organisations = TelephonesFiness::organisationsOpposees($workspaceId, array_map(static fn (array $f): string => $f['siren'], array_intersect_key($fiches, $lot)));
 
             foreach ($lot as $id => $ajouts) {
                 $f = $fiches[$id];
-                $bloque = false;
+                $bloque = isset($organisations[$id]);
                 foreach ([$ajouts['phone'] ?? null, $f['phone']] as $tel) {
                     if (is_string($tel) && $tel !== '' && array_intersect(ListeSuppression::variantesTelephone($tel), $opposes) !== []) {
                         $bloque = true;

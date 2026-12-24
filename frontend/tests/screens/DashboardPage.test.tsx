@@ -448,6 +448,21 @@ describe('DashboardPage — « À faire »', () => {
     );
   });
 
+  it('file sans objet dans cet univers : pas de carte ; une panne garde la sienne', async () => {
+    await renderScreen(<DashboardPage />, {
+      path: PATH,
+      consoleFeatures: 'open',
+      handlers: [
+        getJson('/dashboard/stats', STATS),
+        getJson('/crm/a-traiter/compteurs', { doublons: null, a_rattacher: null, relances: 0, sans_objet: ['a_rattacher', 'propositions'] }),
+        ...socle(),
+      ],
+    });
+
+    await waitFor(() => expect(screen.getByTestId('a-faire-doublons')).toHaveTextContent(INDISPONIBLE));
+    expect(screen.queryByTestId('a-faire-a-rattacher')).toBeNull();
+  });
+
   it('serveur sans chiffre de relances : la carte « Événements à relancer » n’existe pas ; 0 se lit « À jour »', async () => {
     await renderScreen(<DashboardPage />, {
       path: PATH,

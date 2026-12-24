@@ -54,14 +54,19 @@ final class OppositionParCanal
     /**
      * Inscrit un numéro au registre d'opposition (portée « telephone »). Idempotent, ajout seul. Les fiches qui le portent sont marquées :
      * le refus survit au remplacement du numéro ({@see EcartTelephone}).
+     *
+     * @return bool vrai si une ligne est née
      */
-    public function inscrireTelephone(string $workspaceId, string $numero, string $motif, string $auteur): void
+    public function inscrireTelephone(string $workspaceId, string $numero, string $motif, string $auteur): bool
     {
         $numeros = self::numerosAInscrire($numero);
+        $nees = 0;
         foreach ($numeros as $n) {
-            $this->inscrireForme($workspaceId, $n, $motif, $auteur);
+            $nees += $this->inscrireForme($workspaceId, $n, $motif, $auteur);
         }
         EcartTelephone::marquerPorteurs($numeros, $workspaceId);
+
+        return $nees > 0;
     }
 
     /**

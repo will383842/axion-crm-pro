@@ -79,6 +79,23 @@ it('écarte la fiche dont le numéro est sur la liste d\'opposition', function (
     expect($sortie)->toContain('écartés pour opposition : 1');
 });
 
+it('écarte l\'organisation opposée par son seul SIREN, jamais celle d\'un autre espace', function () {
+    $espace = F::espace();
+    [$a, $b] = array_map(fn (string $s): int => F::fiche($espace, 'ZZ ENTREPRISE', ['siren' => $s, 'siret' => $s . '00012', 'legal_form' => '5499']), ['940000001', '940000002']);
+    F::opposerOrganisation($espace, '940000001');
+    F::opposerOrganisation(F::espace(), '940000002');
+
+    $sortie = lancerSiret($espace, F::csvSiret([
+        ['siret' => '94000000100012', 'telephone' => '01 40 00 00 01', 'email' => 'contact@zz-a.test', 'site' => 'www.zz-a.test'],
+        ['siret' => '94000000200012', 'telephone' => '01 40 00 00 02'],
+    ]));
+
+    $c = DB::table('companies')->where('id', $a)->first();
+    expect($c->phone)->toBeNull()->and($c->email_generic)->toBeNull()->and((string) $c->metadata)->not->toContain('site_candidat');
+    expect(DB::table('companies')->where('id', $b)->value('phone'))->toBe('0140000002');
+    expect($sortie)->toContain('écartés pour opposition : 1');
+});
+
 it('ne touche pas une fiche protégée', function () {
     $espace = F::espace();
     $id = F::fiche($espace, 'ZZ ENTREPRISE', ['siret' => '94000000000012', 'naf' => '62.01Z', 'legal_form' => '5499']);

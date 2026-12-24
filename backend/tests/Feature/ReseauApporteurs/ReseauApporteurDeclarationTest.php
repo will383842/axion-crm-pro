@@ -12,6 +12,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -177,6 +178,37 @@ test('V3-06 une personne opposée n’est pas créée', function () {
     decAppel(decCorps())->assertOk();
 
     expect(DB::table('contacts')->count())->toBe(0)->and(DB::table('contacts_provenances_tiers')->count())->toBe(0);
+});
+
+test('V3-06 organisation opposée par son seul SIREN : déclaration gardée, ni téléphone ni personne', function (bool $connue) {
+    F::opposerOrganisation(decEspace(), '123456789');
+    if ($connue) {
+        DB::table('companies')->insert(['workspace_id' => decEspace(), 'siren' => '123456789', 'denomination' => 'Société Fictive Test', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
+    }
+
+    decAppel(decCorps(['phone' => '0199000001']))->assertOk()
+        ->assertJsonPath('resultat', ($connue ? 'entreprise_rapprochee' : 'entreprise_creee') . ':contact_oppose');
+
+    $e = DB::table('companies')->first();
+    expect($e->siret)->toBe('12345678900012')->and($e->city)->toBe('Lyon')->and($e->phone)->toBeNull()
+        ->and((string) $e->field_origins)->not->toContain('phone')
+        ->and(DB::table('contacts')->count())->toBe(0)
+        ->and(DB::table('contacts_provenances_tiers')->count())->toBe(0)
+        ->and(DB::table('propositions_champs')->count())->toBe(0);
+})->with(['fiche absente' => [false], 'fiche connue, téléphone vide' => [true]]);
+
+test('V3-06 organisation opposée, déclaration sans contact : le résultat reste « sans_contact »', function () {
+    F::opposerOrganisation(decEspace(), '123456789');
+
+    decAppel(['contact' => null] + decCorps())->assertOk()->assertJsonPath('resultat', 'entreprise_creee:sans_contact');
+});
+
+test('V3-06 organisation opposée dans un AUTRE espace : téléphone et contact écrits', function () {
+    F::opposerOrganisation(F::espace(), '123456789');
+
+    decAppel(decCorps(['phone' => '0199000001']))->assertOk()->assertJsonPath('resultat', 'entreprise_creee:contact_cree');
+
+    expect(DB::table('companies')->value('phone'))->toBe('0199000001');
 });
 
 test('V3-06 deux apporteurs avec la même référence de déclaration visent deux personnes distinctes', function () {

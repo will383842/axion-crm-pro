@@ -92,10 +92,12 @@ final class StatutTelephone
         try {
             [$refuses, $partages, $connus] = $numeros === [] ? [[], [], []] : DB::transaction(static function () use ($workspaceId, $numeros, $siens): array {
                 $refuses = NumeroOppose::lesquels($workspaceId, array_merge(...array_values($numeros)));
+                ['personnes' => $connus, 'numeros' => $sansNom] = EcartTelephone::refusAuMemeNumero($workspaceId, $numeros, $refuses);
+                $refuses = array_values(array_unique([...$refuses, ...$sansNom]));
                 // Refusés, et portés par une AUTRE fiche de la personne : seuls ceux-là demandent de savoir s'ils sont partagés.
                 $ailleurs = array_merge([], ...array_map(static fn (int $id): array => array_intersect(array_diff($numeros[$id], [$siens[$id] ?? null]), $refuses), array_keys($numeros)));
 
-                return [$refuses, EcartTelephone::partages($workspaceId, array_values(array_unique($ailleurs))), EcartTelephone::refusAuMemeNumero($workspaceId, $numeros)];
+                return [$refuses, EcartTelephone::partages($workspaceId, array_values(array_unique($ailleurs))), $connus];
             });
         } catch (Throwable $e) {
             self::journaliser($workspaceId, $e);
@@ -105,7 +107,7 @@ final class StatutTelephone
         foreach ($numeros as $id => $portes) {
             if (isset($connus[$id])) {
                 $etats[$id] = self::OPPOSE;
-                $this->motifs[$id] = $connus[$id];
+                $this->motifs[$id] = self::PERSONNE;
             } elseif (in_array($siens[$id] ?? null, $refuses, true) || array_intersect($portes, array_diff($refuses, $partages)) !== []) {
                 $etats[$id] = self::OPPOSE;
                 $this->motifs[$id] = self::NUMERO;

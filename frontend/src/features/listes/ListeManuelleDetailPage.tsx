@@ -90,6 +90,8 @@ export function ListeManuelleDetailPage() {
     },
     onSuccess: (b) => {
       toast.success(`${b.retires} fiche(s) retirée(s) de la liste — les fiches elles-mêmes sont intactes.`);
+      // Toute la dernière page retirée : revenir à la précédente, sinon l'écran affirmait « Aucune fiche dans cette liste ».
+      if (page > 1 && cochees.size >= (membres.data?.data.length ?? 0)) setPage(page - 1);
       setCochees(new Set());
       rafraichir();
     },
@@ -143,6 +145,12 @@ export function ListeManuelleDetailPage() {
   const lignes = membres.data?.data ?? [];
   const total = membres.data?.meta.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PAR_PAGE));
+
+  // La sélection ne porte que sur la page affichée : gardée d'une page à l'autre, elle annonçait des fiches jamais retirées.
+  const allerPage = (cible: number) => {
+    setPage(cible);
+    setCochees(new Set());
+  };
 
   const basculer = (membreId: number) => {
     setCochees((actuelles) => {
@@ -346,10 +354,10 @@ export function ListeManuelleDetailPage() {
               Page {page} / {pages} — {total.toLocaleString('fr-FR')} fiche(s)
             </span>
             <span className="flex gap-2">
-              <Button size="sm" variant="ghost" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+              <Button size="sm" variant="ghost" disabled={page <= 1} onClick={() => allerPage(page - 1)}>
                 Précédente
               </Button>
-              <Button size="sm" variant="ghost" disabled={page >= pages} onClick={() => setPage(page + 1)}>
+              <Button size="sm" variant="ghost" disabled={page >= pages} onClick={() => allerPage(page + 1)}>
                 Suivante
               </Button>
             </span>

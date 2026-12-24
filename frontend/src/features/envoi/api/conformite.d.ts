@@ -125,12 +125,36 @@ export interface paths {
         get: operations["listerOpposition"];
         put?: never;
         /**
-         * Inscrire une adresse, une organisation ou un domaine
+         * Inscrire une adresse, une organisation, un domaine ou un numéro
          * @description Propriétaire seul (`workspaces.manage`). Inscription DÉFINITIVE (aucun retrait par l'écran). `valeur` : adresse
-         *     e-mail, SIREN (organisation) ou domaine. Un domaine de messagerie grand public est refusé (422). Le motif
+         *     e-mail, SIREN (organisation), domaine ou numéro de téléphone, sous toute écriture lisible (deux numéros dans
+         *     la saisie : les deux sont inscrits, le premier est rendu). Un numéro ferme les appels et les SMS ; porté par
+         *     plusieurs personnes ou par une entreprise, il est fermé sans marquer ces personnes. Un domaine de messagerie grand public est refusé (422). Le motif
          *     (1 à 500 caractères) ne doit contenir aucune adresse. Source toujours `manuel`. N'envoie aucun message.
          */
         post: operations["inscrireOpposition"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/envoi/opposition/apercu-numero": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Combien de fiches portent ce numéro (avant de l'inscrire)
+         * @description Propriétaire seul (`workspaces.manage`). LECTURE SEULE : rien n'est écrit, pas même une ligne d'audit. Le numéro
+         *     voyage dans le corps, jamais dans l'URL. Aucun nom n'est rendu. N'empêche jamais l'inscription.
+         *     Limite : 30 demandes par minute et par compte (429 au-delà).
+         */
+        post: operations["apercevoirNumero"];
         delete?: never;
         options?: never;
         head?: never;
@@ -382,6 +406,14 @@ export interface components {
             titre: string;
             type?: components["schemas"]["TypeAlerte"];
         };
+        ApercuNumero: {
+            /** @description Une entreprise au moins le porte. */
+            entreprise: boolean;
+            /** @description Fiches de l'espace qui portent ce numéro (contacts, entreprises, presse, santé, prospects), corbeille comprise. */
+            fiches: number;
+            /** @description Vrai : plusieurs personnes ou une entreprise le portent ; il sera fermé sans marquer personne. */
+            partage: boolean;
+        };
         ApercuReglages: {
             absence: components["schemas"]["ModeAbsence"];
             boucles_de_retour: components["schemas"]["BoucleDeRetour"][];
@@ -512,7 +544,7 @@ export interface components {
             inscrite_le: components["schemas"]["Horodatage"];
             motif: string;
             /**
-             * @description `telephone` : numéro mis à l'écart depuis une fiche (appel et SMS) ; il ne s'inscrit pas par cette API.
+             * @description `telephone` : numéro fermé aux appels et aux SMS, depuis une fiche ou depuis l'écran des oppositions.
              * @enum {string}
              */
             portee: "adresse" | "organisation" | "domaine" | "telephone";
@@ -955,7 +987,7 @@ export interface operations {
                 "application/json": {
                     motif: string;
                     /** @enum {string} */
-                    portee: "adresse" | "organisation" | "domaine";
+                    portee: "adresse" | "organisation" | "domaine" | "telephone";
                     valeur: string;
                 };
             };
@@ -986,13 +1018,49 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Portée, valeur ou motif refusés (domaine grand public, SIREN invalide, motif avec adresse). */
+            /** @description Portée, valeur ou motif refusés (domaine grand public, SIREN invalide, numéro illisible, motif avec adresse). */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
+            /** @description Numéro seulement : la clé d'empreinte manque sur le serveur, rien n'est enregistré et le message le dit. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    apercevoirNumero: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    valeur: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Le compte des fiches. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApercuNumero"];
+                };
+            };
+            403: components["responses"]["Erreur"];
+            422: components["responses"]["Erreur"];
+            429: components["responses"]["Erreur"];
         };
     };
     exporterOpposition: {

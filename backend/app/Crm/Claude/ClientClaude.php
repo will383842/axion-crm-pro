@@ -32,17 +32,34 @@ class ClientClaude
     /** Poste « création de recette » (V1-43c) : sortie plus longue (une recette de 4 000 jetons au plus). */
     public const POSTE_RECETTE = 'recette';
 
+    /**
+     * Sortie du poste recherche web : la requête de recherche et une phrase d'introduction comptent aussi (300 coupait la réponse).
+     */
+    private const JETONS_RECHERCHE = 1024;
+
     private const URL = 'https://api.anthropic.com/v1/messages';
 
     /**
      * @param  \Closure(string,int):bool  $reserver  (poste, micro) : false = borne atteinte
      * @param  \Closure(string,int,int,int=,int=):void  $regler  (poste, réservé, réel, jetons d'entrée cache compris, jetons de sortie)
+     * @param  (\Closure():void)|null  $avantEnvoi  joué avant CHAQUE requête ; s'il lève, rien ne part, la réservation est rendue et l'exception remonte
      */
     public function __construct(
         private readonly RotationCles $rotation,
         private readonly \Closure $reserver,
         private readonly \Closure $regler,
+        private readonly ?\Closure $avantEnvoi = null,
     ) {}
+
+    /** `max_tokens` du poste : la même valeur sert à la réservation. */
+    public static function jetonsSortie(string $poste): int
+    {
+        return match ($poste) {
+            self::POSTE_RECHERCHE => self::JETONS_RECHERCHE,
+            self::POSTE_RECETTE => 4000,
+            default => 100,
+        };
+    }
 
     /**
      * @param  array<string,mixed>  $schema  schéma JSON de la sortie
@@ -63,7 +80,7 @@ class ClientClaude
         }
 
         $recherche = $poste === self::POSTE_RECHERCHE;
-        $maxTokens = $recherche ? 300 : ($poste === self::POSTE_RECETTE ? 4000 : 100);
+        $maxTokens = self::jetonsSortie($poste);
         $reserve = PrixClaude::coutMaximal((int) ceil(strlen($prompt) / 3) + ($recherche ? 50_000 : 0), $maxTokens, $recherche ? 1 : 0, $modele);
         if (! ($this->reserver)($poste, $reserve)) {
             throw new ErreurClaude(ErreurClaude::BUDGET, 'Budget Claude atteint : aucun appel.');
@@ -74,6 +91,13 @@ class ClientClaude
         // Borne : au plus un tour par clé valide, même si l'état de la clé n'est pas enregistré.
         $toursMax = count($this->rotation->aliasValides());
         for ($tour = 0; $tour < $toursMax && ($alias = $this->rotation->courante()) !== null; $tour++) {
+            try {
+                $this->avantEnvoi === null || ($this->avantEnvoi)();
+            } catch (\Throwable $e) {
+                ($this->regler)($poste, $reserve, 0);
+
+                throw $e;
+            }
             try {
                 $rep = Http::withHeaders([
                     'x-api-key' => $this->rotation->cle($alias),
@@ -151,9 +175,12 @@ class ClientClaude
         );
 
         $texte = '';
-        foreach ((array) ($rep->json('content') ?? []) as $bloc) {
-            $b = (array) $bloc;
-            if (($b['type'] ?? '') === 'web_search_tool_result' && ($b['content']['type'] ?? '') === 'web_search_tool_result_error') {
+        $blocs = array_map(static fn (mixed $b): array => (array) $b, array_values((array) ($rep->json('content') ?? [])));
+        $recherche = $poste === self::POSTE_RECHERCHE;
+        // Une recherche a abouti : l'échec d'une AUTRE (`max_uses_exceeded`…) ne fait pas jeter la réponse payée.
+        $aboutie = $recherche && array_filter($blocs, static fn (array $b): bool => ($b['type'] ?? '') === 'web_search_tool_result' && array_is_list((array) ($b['content'] ?? ['x' => 1]))) !== [];
+        foreach ($blocs as $b) {
+            if (! $aboutie && ($b['type'] ?? '') === 'web_search_tool_result' && ($b['content']['type'] ?? '') === 'web_search_tool_result_error') {
                 $code = (string) ($b['content']['error_code'] ?? '');
                 throw new ErreurClaude(
                     $code === 'too_many_requests' ? ErreurClaude::PAUSE : ErreurClaude::RECHERCHE,
@@ -167,7 +194,11 @@ class ClientClaude
             }
         }
 
-        $donnees = json_decode($texte, true);
+        $arret = (string) ($rep->json('stop_reason') ?? '');
+        if ($recherche && in_array($arret, ['pause_turn', 'max_tokens'], true)) {
+            Log::warning('Claude : réponse de recherche inachevée, sans reprise.', ['alias' => $alias, 'arret' => $arret]);
+        }
+        $donnees = $recherche ? $this->jsonDeRecherche($blocs, $schema) : json_decode($texte, true);
         if (! is_array($donnees) || ! $this->valide($donnees, $schema)) {
             throw new ErreurClaude(ErreurClaude::SORTIE_INVALIDE, 'Claude : sortie hors schéma.', 200, $alias);
         }
@@ -179,6 +210,35 @@ class ClientClaude
             'alias' => $alias,
             'recherches' => (int) ($usage['server_tool_use']['web_search_requests'] ?? 0),
         ];
+    }
+
+    /**
+     * Avec la recherche web, le JSON est dans le DERNIER bloc de texte ; des citations peuvent aussi l'avoir coupé en plusieurs blocs,
+     * et une phrase peut le précéder. On essaie donc le dernier bloc, puis les deux derniers recollés, etc., sans jamais remonter avant
+     * le dernier résultat de recherche.
+     *
+     * @param  list<array<string,mixed>>  $blocs
+     * @param  array<string,mixed>  $schema
+     * @return array<string,mixed>|null
+     */
+    private function jsonDeRecherche(array $blocs, array $schema): ?array
+    {
+        $texte = '';
+        foreach (array_reverse($blocs) as $b) {
+            if (($b['type'] ?? '') === 'web_search_tool_result') {
+                break;
+            }
+            if (($b['type'] ?? '') !== 'text') {
+                continue;
+            }
+            $texte = (string) ($b['text'] ?? '') . $texte;
+            $donnees = json_decode($texte, true);
+            if (is_array($donnees) && $this->valide($donnees, $schema)) {
+                return $donnees;
+            }
+        }
+
+        return null;
     }
 
     /**

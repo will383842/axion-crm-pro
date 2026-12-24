@@ -12,7 +12,7 @@ import {
   RefreshCw, Trash2, Users2, Zap, Mail, Building, Send,
 } from 'lucide-react';
 import { api, messageApiLisible } from '@/lib/api';
-import { useMesPermissions } from '@/lib/permissions';
+import { RESERVE_AU_PROPRIETAIRE, useMesPermissions } from '@/lib/permissions';
 import { libelleReferentiel } from '@/lib/prospection-referentiels';
 import { SECTEURS, TAILLES } from '@/lib/referentiels.generated';
 import {
@@ -534,6 +534,7 @@ function CampaignPlaceholderTab() {
  */
 function PreparationCampagneTab({ audience }: { audience: EmailAudience }) {
   const envoiVisible = useProduitsVisibles().envoi;
+  const { refuse } = useMesPermissions();
   // Même clé que l'onglet « Destinataires » : un seul appel pour les deux.
   const apercu = useQuery({
     queryKey: ['audience', audience.id, 'destinataires'],
@@ -587,7 +588,9 @@ function PreparationCampagneTab({ audience }: { audience: EmailAudience }) {
           <Send className="h-5 w-5 text-produit" aria-hidden="true" />
           <h3 className="text-lg font-bold text-slate-900">Lancer une campagne</h3>
         </div>
-        {envoiVisible ? (
+        {envoiVisible && refuse('gererEspace') ? (
+          <p className="text-sm text-slate-600">{RESERVE_AU_PROPRIETAIRE}.</p>
+        ) : envoiVisible ? (
           <>
             <p className="text-sm text-slate-600">
               L’assistant d’Envoi démarre avec cette audience comme cible. Rien ne part avant votre validation.

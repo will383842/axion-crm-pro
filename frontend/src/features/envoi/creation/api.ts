@@ -5,6 +5,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { api } from '@/lib/api';
+import { useConsoleFeaturesQuery } from '@/features/crm-console/useConsoleFeatures';
 import type { components } from '@/features/envoi/api/creation';
 
 type S = components['schemas'];
@@ -97,6 +98,12 @@ export const RESEAUX_MAX = 10;
 
 export type ReseauxOrigine = { etat: 'actif'; reseaux: ReseauPropose[] } | { etat: 'inactif' } | { etat: 'indisponible' };
 
+/** R2 — le serveur annonce-t-il la lecture des origines fermée ? On ne la demande alors pas (elle répondrait 404). */
+function useLectureOrigines(): { connue: boolean; fermee: boolean } {
+  const features = useConsoleFeaturesQuery();
+  return { connue: !features.isPending, fermee: features.data?.lectures?.origines === false };
+}
+
 /**
  * Réseaux d'origine proposables (lecture seule, `GET /crm/origines/par-reseau`).
  * 404 (écran éteint ou fonction d'espace fermée) ou `actif: false` : « inactif » —
@@ -104,11 +111,14 @@ export type ReseauxOrigine = { etat: 'actif'; reseaux: ReseauPropose[] } | { eta
  * Jamais de réessai automatique : un refus ne doit pas se répéter seul.
  */
 export function useReseauxOrigine() {
+  const { connue, fermee } = useLectureOrigines();
   return useQuery<ReseauxOrigine>({
-    queryKey: ['envoi', 'creation', 'reseaux-origine'],
+    enabled: connue,
+    queryKey: ['envoi', 'creation', 'reseaux-origine', fermee],
     retry: false,
     staleTime: 60_000,
     queryFn: async () => {
+      if (fermee) return { etat: 'inactif' };
       try {
         const r = (await api.get<{ actif?: boolean; data?: Array<{ reseau: string | null; personnes: number }> }>('/crm/origines/par-reseau')).data;
         if (r.actif !== true) return { etat: 'inactif' };
@@ -139,12 +149,14 @@ export type ContenuOrigine = { etat: 'actif'; valeurs: ContenuPropose[] } | { et
  * 404 ou `actif: false` ⇒ « inactif » (liste absente) ; autre erreur ⇒ « indisponible » ; jamais de réessai.
  */
 function useContenuOrigine(genre: 'mot' | 'guide', enabled: boolean) {
+  const { connue, fermee } = useLectureOrigines();
   return useQuery<ContenuOrigine>({
-    enabled,
-    queryKey: ['envoi', 'creation', `${genre}s-origine`],
+    enabled: enabled && connue,
+    queryKey: ['envoi', 'creation', `${genre}s-origine`, fermee],
     retry: false,
     staleTime: 60_000,
     queryFn: async () => {
+      if (fermee) return { etat: 'inactif' };
       try {
         const r = (await api.get<{ actif?: boolean; data?: Array<Record<string, string | number | null>> }>(`/crm/origines/par-${genre}`)).data;
         if (r.actif !== true) return { etat: 'inactif' };

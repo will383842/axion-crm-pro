@@ -46,7 +46,8 @@ use Illuminate\Support\Facades\Log;
  *    une file en panne n'emporte pas l'autre (patron du `DashboardController`).
  *    Il en va de même d'une file qui n'existe pas dans l'univers courant : le
  *    vivier n'a pas d'arbitrage (même règle que `ArbitrageController`), son
- *    compteur est `null`, pas 0.
+ *    compteur est `null`, pas 0. La réponse la nomme alors dans `sans_objet`
+ *    (clé absente ailleurs) : l'écran ne la confond plus avec une panne.
  *
  * 3. **Court et borné.** La route porte `delai-sql:3` : une pastille qui
  *    attendrait plus de trois secondes ne sert à rien, et un menu affiché sur
@@ -75,6 +76,9 @@ use Illuminate\Support\Facades\Log;
 class ATraiterController extends ConsoleController
 {
     public const CACHE_SECONDES = 60;
+
+    /** Files qui n'existent pas dans le vivier : compteur `null` sans panne, annoncé dans `sans_objet`. */
+    private const SANS_OBJET_VIVIER = ['a_rattacher', 'propositions'];
 
     public static function cle(string $espace): string
     {
@@ -108,7 +112,8 @@ class ATraiterController extends ConsoleController
             return $this->ok(self::inconnus());
         }
 
-        $calcul = fn (): array => $this->calculer($espace, ConsoleAccess::currentIsVivier($user));
+        $vivier = ConsoleAccess::currentIsVivier($user);
+        $calcul = fn (): array => $this->calculer($espace, $vivier);
 
         try {
             /** @var mixed $charge */
@@ -125,6 +130,9 @@ class ATraiterController extends ConsoleController
             $charge['propositions'] = null;
             // Seul le propriétaire décide d'une demande d'effacement.
             $charge['demandes_rgpd'] = null;
+        }
+        if ($vivier) {
+            $charge['sans_objet'] = self::SANS_OBJET_VIVIER;
         }
 
         return $this->ok($charge);

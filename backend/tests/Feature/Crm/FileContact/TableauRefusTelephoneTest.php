@@ -189,6 +189,36 @@ test('tableau des refus', function (string $voie, string $situation) {
     }
 })->with(array_keys(TRT_NUMERO))->with(TRT_SITUATIONS);
 
+/**
+ * Adresse de rédaction ou de cabinet : A et B y sont toutes deux. Pour chaque voie : [A est marquée, le portable de B reste ouvert], quand le fixe
+ * n'est qu'à A, puis quand B le porte aussi. Une adresse ne dit pas qui écrit : sans nom ni clé, personne n'est marqué et tous les numéros
+ * connus à cette adresse sont fermés.
+ */
+const TRT_ADRESSE_PARTAGEE = [
+    'bouton de la fiche' => [[true, true], [true, true]],
+    'écran des oppositions' => [[true, true], [false, true]],
+    'opt_out' => [[true, true], [false, false]], // le fixe n'est qu'à A : c'est elle
+    'journaliste relié' => [[true, true], [true, true]],
+    'journaliste non relié' => [[true, true], [true, true]],
+    'RGPD console, effacement' => [[false, false], [false, false]],
+    'RGPD console, opposition' => [[false, false], [false, false]],
+    'RGPD, site' => [[true, false], [true, false]], // tous les numéros de l'adresse sont opposés, règle d'avant
+    'prospect apporteur' => [[true, true], [true, true]],
+    'correction du numéro' => [[true, true], [true, true]],
+];
+
+test('adresse partagée : la collègue à la même adresse n’est jamais marquée, et A reste fermée', function (string $voie, bool $fixePartage) {
+    [$aMarquee, $portableOuvert] = TRT_ADRESSE_PARTAGEE[$voie][(int) $fixePartage];
+    $a = trtFiche('A', TRT_FIXE);
+    $portable = trtFiche('B', TRT_COLLEGUE, champs: ['email' => 'a@fictive.example.invalid']);
+    $fixe = $fixePartage ? trtFiche('B', TRT_FIXE, champs: ['email' => 'a@fictive.example.invalid']) : null;
+    trtRefuser($voie, $a);
+
+    expect(trtMarquee($a))->toBe($aMarquee)->and(trtEtat($a))->toBe('oppose')
+        ->and(array_map(trtMarquee(...), array_filter([$portable, $fixe])))->not->toContain(true)
+        ->and(trtEtat($portable))->toBe($portableOuvert ? 'ouvert' : 'oppose');
+})->with(array_keys(TRT_ADRESSE_PARTAGEE))->with(['fixe à A seule' => [false], 'fixe partagé' => [true]]);
+
 // ── Les cas que le tableau ne dit pas ───────────────────────────────────────
 
 test('RGPD : A n’est connue que de la presse, de la santé ou de la collecte ; son numéro est fermé, B n’est pas marquée', function (string $table, string $voie) {
@@ -257,4 +287,81 @@ test('clé d’empreinte absente : une seule erreur au journal par requête, et 
     app()->forgetScopedInstances(); // requête suivante
     trtEtat(trtFiche('D', '01 99 00 00 76'));
     expect($erreurs)->toHaveCount(2);
+});
+
+test('même adresse : un nom écrit avec l’initiale est la même personne ; un nom plus court laisse un doute, son numéro est fermé sans marque', function (array $graphie, bool $marquee, string $etat) {
+    $a = trtFiche('A', TRT_FIXE, champs: ['first_name' => 'Jeanne', 'last_name' => 'Fictif']);
+    $autre = trtFiche('X', TRT_AUTRE, champs: ['email' => 'a@fictive.example.invalid', 'person_key' => null, 'first_name' => $graphie[0], 'last_name' => $graphie[1]]);
+    trtRefuser('bouton de la fiche', $a);
+
+    expect(trtMarquee($a))->toBeTrue()->and(trtMarquee($autre))->toBe($marquee)->and(trtEtat($autre))->toBe($etat);
+})->with([
+    'initiale' => [['J.', 'Fictif'], true, 'oppose'], 'initiale, inversé' => [['FICTIF', 'J'], true, 'oppose'],
+    'nom seul' => [[null, 'Fictif'], false, 'oppose'], 'prénom composé' => [['Jeanne Marie', 'Fictif'], false, 'oppose'],
+    'même famille' => [['Paul', 'Fictif'], false, 'ouvert'], 'autre initiale' => [['P.', 'Fictif'], false, 'ouvert'],
+]);
+
+test('même adresse, une initiale et deux prénoms possibles : personne n’est choisi au hasard', function () {
+    $a = trtFiche('A', TRT_FIXE); // « A Fictif »
+    $autres = array_map(fn (string $prenom, string $tel): int => trtFiche('X', $tel, champs: ['email' => 'a@fictive.example.invalid', 'person_key' => null, 'first_name' => $prenom]), ['Annie', 'Alain'], [TRT_AUTRE, TRT_COLLEGUE]);
+    trtRefuser('bouton de la fiche', $a);
+
+    expect(trtMarquee($a))->toBeTrue()->and(array_map(trtMarquee(...), $autres))->toBe([false, false])->and(array_map(trtEtat(...), $autres))->toBe(['oppose', 'oppose']);
+});
+
+test('A a refusé dans une autre table, sans que son numéro soit inscrit : sa fiche sans adresse ni clé est fermée, pas celle de B', function (string $table) {
+    // `opt_out` seul ne dit pas si c'est l'appel ou l'e-mail qui est refusé : seul un effacement (corbeille) le dit.
+    $table === 'personnes' ? trtPersonne(['opposition_at' => now()]) : DB::table('journalists')->where('id', trtJournaliste())->update(['opt_out' => true, 'deleted_at' => now()]);
+    [$apres, $b, $portable] = [trtFiche('A', '0199000070', nue: true), trtFiche('B', TRT_FIXE), trtFiche('B', TRT_COLLEGUE)];
+
+    expect(trtInscrit(TRT_FIXE))->toBe('—')->and((new StatutTelephone)->pourContact($this->ws, $apres))->toBe(['etat' => 'oppose', 'motif' => 'personne'])
+        ->and([trtEtat($b), trtEtat($portable)])->toBe(['ouvert', 'ouvert'])->and(trtMarquee($b))->toBeFalse();
+})->with(['personnes', 'journalists']);
+
+test('A n’a pas refusé dans l’autre table : rien n’est fermé', function () {
+    trtPersonne();
+    trtJournaliste();
+    expect(trtEtat(trtFiche('A', TRT_FIXE, nue: true)))->toBe('ouvert');
+});
+
+test('une ligne opposée sans nom, sur un standard : le numéro est fermé, pas le portable des collègues', function (string $source) {
+    match ($source) {
+        'prospect' => EcritureProspect::opposer($this->ws, trtProspect(['nom' => null, 'email_empreinte' => null]), 'appel'),
+        'prospect, adresse seule' => EcritureProspect::opposer($this->ws, trtProspect(['nom' => null]), 'appel'),
+        'personnes' => trtPersonne(['first_name' => null, 'last_name' => null, 'opposition_at' => now()]),
+    };
+    [$fixe, $c, $portable] = [trtFiche('B', TRT_FIXE), trtFiche('C', TRT_FIXE), trtFiche('B', TRT_COLLEGUE)];
+
+    expect((new StatutTelephone)->pourContact($this->ws, $fixe))->toBe(['etat' => 'oppose', 'motif' => 'numero'])->and(trtEtat($c))->toBe('oppose')
+        ->and(trtEtat($portable))->toBe('ouvert')->and(array_map(trtMarquee(...), [$fixe, $c, $portable]))->toBe([false, false, false]);
+})->with(['prospect', 'prospect, adresse seule', 'personnes']);
+
+test('presse : B n’est « opposée » en base que par le standard ou l’adresse de la rédaction ; son portable reste ouvert', function (string $partage) {
+    $media = ['email' => 'redaction@fictive.example.invalid'];
+    trtJournaliste($media);
+    trtJournaliste($media + ['first_name' => 'B']);
+    [$fixe, $c, $portable] = [trtFiche('B', TRT_FIXE), trtFiche('C', TRT_FIXE), trtFiche('B', TRT_COLLEGUE)];
+    app(DeduplicationService::class)->addOptOut($partage === 'adresse' ? $media['email'] : null, $partage === 'standard' ? TRT_FIXE : null, 'test');
+
+    expect(DB::table('journalists')->where('opt_out', true)->count())->toBe(2)
+        ->and(trtEtat($fixe))->toBe($partage === 'adresse' ? 'ouvert' : 'oppose')->and(trtEtat($portable))->toBe('ouvert')->and(array_map(trtMarquee(...), [$fixe, $c, $portable]))->toBe([false, false, false]);
+})->with(['standard', 'adresse']);
+
+test('désinscription d’e-mail d’un journaliste non relié : son téléphone reste ouvert ; un refus à la console presse le ferme', function () {
+    $journaliste = trtJournaliste(['email' => 'a@fictive.example.invalid']);
+    $fiche = trtFiche('A', TRT_FIXE, nue: true);
+    app(DeduplicationService::class)->addOptOutParEmpreinte(ListeSuppression::empreinte('a@fictive.example.invalid'), null, 'desinscription_lien', 'unsubscribe', ['business']);
+    expect(DB::table('journalists')->value('opt_out'))->toBeTrue()->and(trtEtat($fiche))->toBe('ouvert')->and(trtInscrit(TRT_FIXE))->toBe('—');
+
+    LienJournalisteContact::opposer($journaliste);
+    expect(trtEtat($fiche))->toBe('oppose')->and(trtInscrit(TRT_FIXE))->toBe('opt_out');
+});
+
+test('presse : B, reliée à son contact, n’est « opposée » en base que par le standard de sa fiche ; son portable, connu de la presse, reste ouvert', function () {
+    [$fixe, $portable] = [trtFiche('B', TRT_FIXE), trtFiche('B', TRT_COLLEGUE)];
+    trtFiche('C', TRT_FIXE);
+    trtJournaliste(['first_name' => 'B', 'phone' => TRT_COLLEGUE, 'contact_id' => $fixe]);
+    app(DeduplicationService::class)->addOptOut(null, TRT_FIXE, 'test');
+
+    expect(DB::table('journalists')->value('opt_out'))->toBeTrue()->and(trtEtat($fixe))->toBe('oppose')->and(trtEtat($portable))->toBe('ouvert');
 });

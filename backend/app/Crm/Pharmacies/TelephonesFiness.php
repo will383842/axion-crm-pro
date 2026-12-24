@@ -3,6 +3,7 @@
 namespace App\Crm\Pharmacies;
 
 use App\Crm\FichesProtegees;
+use App\Crm\Opposition\StatutOpposition;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
@@ -190,21 +191,21 @@ final class TelephonesFiness
     /** Fiches ouvertes, non protégées, de l'espace (≤ 500 ids par requête) : id → fiche et SIRET / e-mail générique. */
     /**
      * @param  list<int>  $ids
-     * @return array{0: array<int, FicheFiness>, 1: array<int, array{siret: string, email: string}>}
+     * @return array{0: array<int, FicheFiness>, 1: array<int, array{siren: string, siret: string, email: string}>}
      */
     private function fiches(string $workspaceId, array $ids): array
     {
         /** @var array<int, FicheFiness> $fiches */
         $fiches = [];
-        /** @var array<int, array{siret: string, email: string}> $extra */
+        /** @var array<int, array{siren: string, siret: string, email: string}> $extra */
         $extra = [];
         foreach (array_chunk($ids, self::IDS_PAR_REQUETE) as $morceau) {
             $q = DB::table('companies')->where('workspace_id', $workspaceId)->whereNull('deleted_at')->whereIn('id', $morceau);
             $this->ouvertes($q);
             FichesProtegees::exclure($q);
-            foreach ($q->get(['id', 'siret', 'email_generic', 'phone', 'legal_form', 'metadata', 'address', 'postcode', 'city', 'city_name', 'lat', 'lon']) as $c) {
+            foreach ($q->get(['id', 'siren', 'siret', 'email_generic', 'phone', 'legal_form', 'metadata', 'address', 'postcode', 'city', 'city_name', 'lat', 'lon']) as $c) {
                 $fiches[(int) $c->id] = FicheFiness::depuisLigne($c);
-                $extra[(int) $c->id] = ['siret' => trim((string) $c->siret), 'email' => trim((string) $c->email_generic)];
+                $extra[(int) $c->id] = ['siren' => (string) $c->siren, 'siret' => trim((string) $c->siret), 'email' => trim((string) $c->email_generic)];
             }
         }
 
@@ -331,12 +332,13 @@ final class TelephonesFiness
             }
             $opposes = $this->opposes(array_values(array_unique($variantes)));
             $emailsOpposes = $this->emailsOpposes(array_values(array_unique($emails)));
+            $organisations = self::organisationsOpposees($workspaceId, array_map(static fn (array $x): string => $x['siren'], array_intersect_key($extra, $plans)));
 
             $n = ['a_ajouter' => 0, 'ajoutees' => 0, 'ej_a_ajouter' => 0, 'ej_ajoutees' => 0, 'opposition' => 0,
                 'adr_a_ajouter' => 0, 'adr_ajoutees' => 0, 'gps_a_ajouter' => 0, 'gps_ajoutees' => 0, 'date_a_ajouter' => 0, 'date_ajoutees' => 0];
             foreach ($plans as $id => $p) {
-                // Numéro à ajouter, numéro déjà présent OU e-mail générique en opposition : la fiche entière est écartée.
-                if (($p['tel'] !== null && array_intersect(ListeSuppression::variantesTelephone($p['tel']), $opposes) !== [])
+                // Organisation (SIREN), numéro à ajouter, numéro déjà présent OU e-mail générique en opposition : la fiche entière est écartée.
+                if (isset($organisations[$id]) || ($p['tel'] !== null && array_intersect(ListeSuppression::variantesTelephone($p['tel']), $opposes) !== [])
                     || array_intersect($p['existant'], $opposes) !== []
                     || ($p['email'] !== '' && isset($emailsOpposes[mb_strtolower($p['email'])]))) {
                     $n['opposition']++;
@@ -541,6 +543,19 @@ final class TelephonesFiness
         return array_values(array_map('strval', DB::table('opt_out')->where('scope', 'business')
             ->whereRaw("regexp_replace(phone, '[^0-9]', '', 'g') IN ({$in})", $variantes)
             ->selectRaw("regexp_replace(phone, '[^0-9]', '', 'g') AS chiffres")->pluck('chiffres')->all()));
+    }
+
+    /**
+     * @internal réutilisé par EnrichissementFinessSante, ContactsOsm et ContactsOsmSiret
+     *
+     * @param  array<int|string, string>  $sirens  clé libre → SIREN ; un seul appel par paquet
+     * @return array<int|string, true> clés des organisations opposées par leur SIREN dans l'espace
+     */
+    public static function organisationsOpposees(string $workspaceId, array $sirens): array
+    {
+        $statuts = (new StatutOpposition)->pourLignes($workspaceId, array_map(static fn (string $s): array => ['email' => null, 'siren' => $s], $sirens));
+
+        return array_map(static fn (array $s): bool => true, array_filter($statuts, static fn (array $s): bool => $s['opposee']));
     }
 
     /**

@@ -279,6 +279,20 @@ it('opposition : numéro à ajouter, numéro déjà présent ou e-mail génériq
     expect($r['opposition'])->toBe(3)->and($r['fiches_enrichies'])->toBe(0);
 });
 
+it('organisation opposée par son seul SIREN : fiche écartée, jamais celle d\'un autre espace', function () {
+    $espace = F::espace();
+    [$a, $sa, $sirenA] = ficheSante($espace);
+    [$b, $sb, $sirenB] = ficheSante($espace);
+    F::opposerOrganisation($espace, $sirenA);
+    F::opposerOrganisation(F::espace(), $sirenB);
+
+    $r = bilanSante($espace, csvSante([ligneSante($sa), ligneSante($sb)]));
+
+    expect(DB::table('companies')->where('id', $a)->value('phone'))->toBeNull();
+    expect(DB::table('companies')->where('id', $b)->value('phone'))->toBe('0140000001');
+    expect($r['opposition'])->toBe(1)->and($r['fiches_enrichies'])->toBe(1);
+});
+
 it('respecte l\'isolation par espace de travail', function () {
     $autre = F::espace();
     $espace = F::espace();

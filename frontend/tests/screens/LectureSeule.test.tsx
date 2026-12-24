@@ -15,10 +15,13 @@ import { EtiquettesCard } from '@/features/companies/components/EtiquettesCard';
 import { TachesCrmCard } from '@/features/companies/components/TachesCrmCard';
 import { ListesManuellesPage } from '@/features/listes/ListesManuellesPage';
 import { ConsignerEchange } from '@/features/media/JournalPresse';
+import { EnvoisPressePage } from '@/features/media/EnvoisPressePage';
+import { JournalistesARattacherPage } from '@/features/media/JournalistesARattacherPage';
 import { TagsManagerPage } from '@/features/tags/TagsManagerPage';
 import { DoublonsPage } from '@/features/doublons/DoublonsPage';
 import { PropositionsProspectsPage } from '@/features/prospects-apporteurs/PropositionsProspectsPage';
-import { getJson, getStatus } from '../msw/handlers';
+import { handlers as handlersCiblage } from '@/demo/handlers/crm/ciblage.handlers';
+import { FEATURES_LES_DEUX_PRODUITS, getJson, getStatus } from '../msw/handlers';
 import { renderScreen } from '../helpers/renderScreen';
 
 const VOIR = ['companies.view', 'llm.view_usage', 'rgpd.view'];
@@ -72,6 +75,25 @@ describe('R6 — gestes selon les droits', () => {
     await renderScreen(<AudienceBuilderPage />, { handlers: [LECTEUR, getJson('/listes-manuelles', { data: [] })] });
     expect(await screen.findByText(/lecture seule/)).toBeVisible();
     expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  // Créer une campagne exige `workspaces.manage` (`POST /envoi/brouillons`).
+  const ENVOI = getJson('/config/features', FEATURES_LES_DEUX_PRODUITS);
+  const PRESSE = getJson('/presse/envois', { data: [], meta: { total: 0, per_page: 50, current_page: 1, last_page: 1 } });
+  const RATTACHER = getJson('/journalists/rattachement', { data: [{ media_raw: 'Gazette Inventée', nb_contacts: 1, pile: 'b', contacts: [], candidats: [{ id: 1, name: 'Média Fictif', city: null }] }], meta: { total: 1 } });
+  const CAMPAGNES: Array<[string, ReactNode, HttpHandler[], RegExp, 'link' | 'button', RegExp]> = [
+    ['Communiqués', <EnvoisPressePage key="p" />, [ENVOI, PRESSE], /Tout/, 'link', /Envoyer un communiqué/],
+    ['Étiquettes', <TagsManagerPage key="t" />, [ENVOI, ...handlersCiblage], /Nombre d’entreprises|Étiquette choisie|Joignables/, 'link', /Campagne vers/],
+    ['Journalistes à rattacher', <JournalistesARattacherPage key="j" />, [RATTACHER], /^Média Fictif$/, 'button', /Rattacher à ce média/],
+  ];
+  it.each(CAMPAGNES)('%s : geste absent en lecture seule, gardé si les droits sont illisibles', async (_nom, ecran, handlers, repere, role, name) => {
+    const vue = await renderScreen(ecran, { handlers: [...handlers, LECTEUR] });
+    expect((await screen.findAllByText(repere))[0]).toBeVisible();
+    await waitFor(() => expect(vue.queryClient.isFetching()).toBe(0));
+    expect(screen.queryAllByRole(role, { name })).toEqual([]);
+    vue.unmount();
+    await renderScreen(ecran, { handlers: [...handlers, getStatus('/auth/me', 500)] });
+    expect((await screen.findAllByRole(role, { name })).length).toBeGreaterThan(0);
   });
 
   it('droits illisibles : le geste reste proposé', async () => {

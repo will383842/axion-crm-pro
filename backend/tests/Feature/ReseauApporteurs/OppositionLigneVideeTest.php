@@ -8,6 +8,7 @@
  * Données fictives.
  */
 
+use App\Crm\Collecte\NumeroOppose;
 use App\Crm\Contacts\GestesContact;
 use App\Crm\Identite\CleDePersonne;
 use App\Crm\Ingest\AnnulerLotEnrichissement;
@@ -19,6 +20,7 @@ use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Models\Workspace;
 use App\Support\ListeSuppression;
 use Database\Seeders\PermissionsAndRolesSeeder;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
@@ -186,6 +188,54 @@ test('vider ne marque que la personne qui s’oppose', function (string $cas) {
         ->and(str_contains(implode("\n", $journal), 'rgpd.transmissions_a_verifier'))->toBe(in_array($cas, ['adresse partagée', 'le carnet passe de Paul à Jeanne'], true))
         ->and(implode("\n", $journal))->not->toContain('example.test')->not->toContain('Exemple');
 })->with(['le carnet passe de Paul à Jeanne', 'adresse partagée', 'entreprise opposée', 'désinscription']);
+
+test('le marquage échoue pour de bon : l’erreur remonte, la ligne n’est pas vidée, et l’essai suivant marque la fiche', function (string $geste, string $colonne) {
+    $zoe = olvFiche('Zoe Exemple', OLV_NOUVELLE, OLV_TEL);
+    $ligne = olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, OLV_TEL), 1768903200001);
+    olvDeposer(OLV_ANCIENNE);
+    $avant = olvLigne($ligne);
+    // Une VRAIE erreur SQL, sur la fiche seule ou sur l'inscription du numéro.
+    DB::statement($colonne === 'marque' ? "ALTER TABLE contacts ADD CONSTRAINT zz_olv CHECK (metadata ->> 'telephone_ecarte_le' IS NULL) NOT VALID" : 'ALTER TABLE envoi_oppositions_registre ADD CONSTRAINT zz_olv CHECK (false) NOT VALID');
+    $essai = fn () => $geste === 'reception' ? olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, OLV_TEL), 1768903200009) : olvValider((int) $ligne->id);
+    expect($essai)->toThrow(QueryException::class);
+    expect(olvLigne($ligne))->toEqual($avant)->and(DB::table('reseau_enrichissements')->count())->toBe(1)->and(olvMarquee($zoe))->toBeFalse();
+
+    DB::statement('ALTER TABLE ' . ($colonne === 'marque' ? 'contacts' : 'envoi_oppositions_registre') . ' DROP CONSTRAINT zz_olv');
+    olvVider($geste, $ligne, olvPersonne('Zoe Exemple', OLV_ANCIENNE, OLV_TEL));
+    expect(olvMarquee($zoe))->toBeTrue();
+})->with('olv_gestes')->with(['marque', 'registre']);
+
+test('l’humain corrige l’adresse reçue en celle qui s’oppose : même marque et même opposition, que la demande soit déposée avant ou après', function (bool $avant) {
+    $zoe = olvFiche('Zoe Exemple', null, OLV_TEL);
+    $ligne = olvRecevoir(olvPersonne('Zoe Exemple', OLV_LIEE, OLV_TEL), 1768903200001);
+    $valider = fn () => app(AppliquerEnrichissement::class)->appliquer($this->ws, (int) $ligne->id, (string) $this->par->id, ['entreprise_id' => $this->entreprise, 'contact_id' => $zoe, 'valeurs' => ['personne' => ['email' => OLV_ANCIENNE]]]);
+    $avant || $valider();
+    $demande = olvDeposer(OLV_ANCIENNE);
+    if ($avant) {
+        expect($valider)->toThrow(EnrichissementRefuse::class);
+        expect([olvLigne($ligne)->statut, olvLigne($ligne)->charge])->toBe(['opposee', '{}']);
+    }
+    olvTraiter($demande);
+    expect(olvMarquee($zoe))->toBeTrue()->and(olvOpposee(OLV_LIEE))->toBeTrue();
+})->with(['avant' => true, 'après' => false]);
+
+test('transmission refusée à une adresse où l’on connaît quelqu’un d’autre : la fiche de celui qui arrive n’est pas marquée', function () {
+    $jeanne = olvFiche('Jeanne Exemple', OLV_ANCIENNE);
+    $paul = olvFiche('Paul Voisin', 'paul@example.test', OLV_TEL);
+    $demande = olvDeposer(OLV_ANCIENNE);
+    expect(olvRecevoir(olvPersonne('Paul Voisin', OLV_ANCIENNE, OLV_TEL), 1768903200001)->charge)->toBe('{}');
+    olvTraiter($demande);
+    expect(olvMarquee($paul))->toBeFalse()->and(olvMarquee($jeanne))->toBeTrue();
+});
+
+test('vider inscrit aussi le numéro de la fiche au registre : une autre fiche ne pourra pas le reprendre', function (string $geste) {
+    olvFiche('Zoe Exemple', OLV_NOUVELLE, OLV_TEL);
+    $ligne = olvRecevoir(olvPersonne('Zoe Exemple', OLV_ANCIENNE, OLV_TEL), 1768903200001);
+    olvDeposer(OLV_ANCIENNE);
+    expect(B::dans($this->ws, fn (): bool => NumeroOppose::parmi($this->ws, [OLV_TEL])))->toBeFalse();
+    olvVider($geste, $ligne, olvPersonne('Zoe Exemple', OLV_ANCIENNE, OLV_TEL));
+    expect(B::dans($this->ws, fn (): bool => NumeroOppose::parmi($this->ws, [OLV_TEL])))->toBeTrue();
+})->with('olv_gestes');
 
 test('sous le rôle de l’application aussi : la réception marque la fiche', function () {
     $zoe = olvFiche('Zoe Exemple', OLV_NOUVELLE, OLV_TEL);

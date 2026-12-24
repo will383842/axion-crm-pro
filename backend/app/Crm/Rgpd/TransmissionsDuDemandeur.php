@@ -255,12 +255,12 @@ final class TransmissionsDuDemandeur
      * Ses numéros connus des seules transmissions : ses fiches qui les portent refusent aussi les appels. Son nom est donné : jamais celles d'un autre.
      *
      * @param  array{telephones: list<string>, noms: list<string>, douteuses: list<string>, ...}  $releve
-     * @param  bool  $aInscrire  vrai : personne d'autre n'inscrit ces numéros au registre
+     * @param  bool  $derniereChance  vrai : rien ne repassera après. Ces numéros entrent aussi au registre, et toute erreur est relancée
      */
-    public function fermerSesNumeros(string $email, array $releve, bool $aInscrire = false): void
+    public function fermerSesNumeros(string $email, array $releve, bool $derniereChance = false): void
     {
         if ($releve['telephones'] !== [] && $releve['noms'] !== []) {
-            EcartTelephone::marquerPorteurs($releve['telephones'], null, PersonneDuRefus::parNoms($releve['noms'], [$email])->sansSuivre($releve['douteuses']), aInscrire: $aInscrire);
+            EcartTelephone::marquerPorteurs($releve['telephones'], null, PersonneDuRefus::parNoms($releve['noms'], [$email])->sansSuivre($releve['douteuses']), aInscrire: $derniereChance, relancer: $derniereChance);
         }
     }
 
@@ -271,7 +271,7 @@ final class TransmissionsDuDemandeur
      *
      * @param  Releve  $releve
      */
-    public function opposer(string $espace, string $email, array $releve, string $source, string $reason, bool $aInscrire = false): void
+    public function opposer(string $espace, string $email, array $releve, string $source, string $reason, bool $derniereChance = false): void
     {
         foreach ($releve['adresses'] as $adresse) {
             app(DeduplicationService::class)->addOptOut($adresse, null, source: $source, reason: $reason, scopes: DeduplicationService::UNIVERS_OPPOSITION);
@@ -281,7 +281,7 @@ final class TransmissionsDuDemandeur
                 EcartTelephone::marquerFiche($espace, $fiche);
             }
         });
-        $this->fermerSesNumeros($email, $releve, $aInscrire);
+        $this->fermerSesNumeros($email, $releve, $derniereChance);
     }
 
     /**
@@ -289,7 +289,7 @@ final class TransmissionsDuDemandeur
      * elle qui fait vider ; on fait donc ici, avec ces lignes, ce que son traitement ne pourra plus faire. Rien n'est gardé de plus.
      *
      * Seulement pour une opposition de la PERSONNE (art. 21) : ni pour une désinscription, ni pour un refus de son entreprise, ni pour un effacement. Au doute,
-     * rien n'est marqué : le nombre va au journal.
+     * rien n'est marqué : le nombre va au journal. Une panne remonte et annule tout : la ligne n'est pas vidée, l'essai suivant refait le geste.
      *
      * @param  ?int  $ligne  la transmission qu'on décide
      * @param  list<stdClass>  $connues  ce qu'on sait d'elle par ailleurs (`email`)
@@ -312,7 +312,7 @@ final class TransmissionsDuDemandeur
             if ($arrivee !== null && mb_strtolower(trim((string) ($arrivee['email'] ?? ''))) === $adresse) {
                 $releve = self::avecArrivee($releve, $adresse, $arrivee);
             }
-            $t->opposer($espace, $adresse, $releve, OppositionSortante::SOURCE_ADRESSE_LIEE, 'gdpr_art21', aInscrire: true);
+            $t->opposer($espace, $adresse, $releve, OppositionSortante::SOURCE_ADRESSE_LIEE, 'gdpr_art21', derniereChance: true);
             $aVerifier = $releve['a_verifier'] + count($releve['douteuses']);
             if ($aVerifier > 0) { // aucune coordonnée au journal
                 Log::warning('rgpd.transmissions_a_verifier', ['workspace_id' => $espace, 'transmissions' => $aVerifier, 'motif' => 'gdpr_art21']);

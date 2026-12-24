@@ -5,6 +5,7 @@ namespace App\Crm\Opposition;
 use App\Crm\Propositions\ValeurOpposee;
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Exceptions\OppositionsIllisibles;
+use App\Support\CodeErreurSql;
 use Closure;
 use Error;
 use Throwable;
@@ -104,7 +105,7 @@ final class GardeCoordonnees
         } catch (Error $e) {
             throw $e; // faute de programmation : jamais déguisée en panne du registre
         } catch (Throwable $e) {
-            throw new OppositionsIllisibles($e->getMessage());
+            throw new OppositionsIllisibles($e->getMessage(), CodeErreurSql::de($e));
         }
     }
 }

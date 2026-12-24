@@ -149,6 +149,27 @@ describe('2. « Tout arrêter »', () => {
     expect(notes.success).toHaveBeenCalledWith(expect.stringMatching(/^C’est confirmé/));
   });
 
+  it.each([['relecture perdue aussi : rien n’est confirmé, la fenêtre reste', false], ['témoin, relecture réussie après la demande : confirmé', true]])('état « arrêté » déjà en cache, demande perdue ; %s', async (_nom, relecture) => {
+    let coupe = false;
+    const vue = await monter(<ToutArreter />, '/x', [
+      http.get(apiUrl('/envoi/etat'), () => (coupe && !relecture ? HttpResponse.error() : HttpResponse.json({ ...ACTIF, etat: 'arrete', feu: 'rouge' }))),
+      http.post(apiUrl('/envoi/arret-general'), () => { coupe = true; return HttpResponse.error(); }),
+    ]);
+    await cliquer('Tout arrêter');
+    await waitFor(() => { expect(vue.queryClient.getQueryData(['envoi', 'etat'])).toMatchObject({ etat: 'arrete' }); });
+    await pause();
+    await cliquerDedans('Arrêter tous les envois');
+    if (relecture) {
+      await waitFor(() => { expect(notes.success).toHaveBeenCalledTimes(1); });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      return;
+    }
+    await waitFor(() => { expect(coupe).toBe(true); });
+    await pause();
+    expect(notes.success).not.toHaveBeenCalled();
+    expect(fenetre().getByRole('alert')).toHaveTextContent(INCONNU);
+  });
+
   it('refus du serveur : dit comme avant, la fenêtre reste', async () => {
     await ouvrir([http.post(apiUrl('/envoi/arret-general'), () => HttpResponse.json({}, { status: 500 })), getJson('/envoi/etat', ACTIF)]);
     await waitFor(() => { expect(notes.error).toHaveBeenCalledWith(expect.stringMatching(/n’ont pas pu être arrêtés/)); });
@@ -189,6 +210,24 @@ it('3. « Lancer » hors ligne : rien ne part, c’est dit, et rien ne part tout
   await cliquer('Lancer');
   await waitFor(() => { expect(envoi.recues).toHaveLength(1); });
   await envoi.rendre(500);
+});
+
+it('2 bis. pause d’une campagne : un état déjà en cache avant la demande perdue ne confirme rien', async () => {
+  let coupe = false;
+  const vue = await suivi('en_cours', [
+    http.get(apiUrl('/envoi/campagnes/:id'), () => (coupe ? HttpResponse.error() : undefined)),
+    http.post(apiUrl('/envoi/campagnes/:id/pause'), () => { coupe = true; return HttpResponse.error(); }),
+  ]);
+  await cliquer('Mettre en pause');
+  const c = demoDb.campagnes.tous().find((x) => x.statut === 'en_cours' && vue.router.state.location.pathname.endsWith(String(x.id)))!;
+  demoDb.campagnes.modifier(c.id, { statut: 'en_pause' });
+  await act(async () => { await vue.queryClient.refetchQueries({ queryKey: ['envoi'] }); });
+  await pause();
+  await cliquerDedans('Mettre en pause');
+  await waitFor(() => { expect(coupe).toBe(true); });
+  await pause();
+  expect(notes.success).not.toHaveBeenCalled();
+  expect(fenetre().getByRole('alert')).toHaveTextContent(INCONNU);
 });
 
 describe('4. la réussite se dit sans attendre la relecture de la liste', () => {

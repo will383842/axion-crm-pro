@@ -67,10 +67,11 @@ const HORS_LIGNE = 'Vous êtes hors ligne : l’arrêt n’est pas encore demand
 export function ToutArreter() {
   const [confirmation, setConfirmation] = useState(false);
   const arreter = useArretGeneral();
-  const { data: etat } = useEtatEnvois(confirmation);
+  const { data: etat, dataUpdatedAt: luLe } = useEtatEnvois(confirmation);
   const fermer = () => { setConfirmation(false); arreter.reset(); };
   const retenue = useFermetureRetenue(arreter.isPending, fermer, arreter.isPaused, HORS_LIGNE);
-  useConfirmeParRelecture(arreter.error, etat?.etat === 'arrete', () => { toast.success('C’est confirmé : les envois sont arrêtés.'); fermer(); });
+  // Un « arrêté » lu AVANT la demande ne prouve rien : les envois ont pu reprendre depuis.
+  useConfirmeParRelecture(arreter.error, etat?.etat === 'arrete' && arreter.submittedAt > 0 && luLe > arreter.submittedAt, () => { toast.success('C’est confirmé : les envois sont arrêtés.'); fermer(); });
 
   return (
     <>

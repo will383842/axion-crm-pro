@@ -422,7 +422,7 @@ final class EcartTelephone
      * @param  list<string>  $numeros
      * @return array<string, list<stdClass>> par numéro demandé
      */
-    private static function porteurs(string $workspaceId, array $numeros): array
+    public static function porteurs(string $workspaceId, array $numeros): array
     {
         $parForme = $parChiffres = []; // écriture → numéros demandés
         foreach ($numeros as $numero) {

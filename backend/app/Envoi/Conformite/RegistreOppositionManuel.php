@@ -113,7 +113,7 @@ final class RegistreOppositionManuel
      */
     private function ecrireLot(string $workspaceId, string $importId, array $entrees, string $motif, string $auteur): array
     {
-        $empreintes = [];
+        $empreintes = $adresses = [];
         foreach (array_chunk($entrees, 500) as $lot) {
             $lignes = [];
             foreach ($lot as $e) {
@@ -127,6 +127,7 @@ final class RegistreOppositionManuel
                 ];
                 if ($adresse) {
                     $empreintes[] = $empreinte;
+                    $adresses[$empreinte] = $e['valeur'];
                 }
             }
             DB::table('envoi_oppositions_registre')->insertOrIgnore($lignes);
@@ -144,7 +145,7 @@ final class RegistreOppositionManuel
         foreach ($empreintes as $e) {
             ListeSuppression::inscrireEmpreinte($e, ListeSuppression::MANUEL, 'registre_manuel');
         }
-        (new TransmissionsSortantes)->signalerLotSansBloquer($empreintes, 'registre_manuel', 'registre_manuel'); // MC-08 : dans la transaction du lot
+        (new TransmissionsSortantes)->signalerLotSansBloquer($empreintes, 'registre_manuel', 'registre_manuel', $adresses); // MC-08 : dans la transaction du lot
 
         return $empreintes;
     }

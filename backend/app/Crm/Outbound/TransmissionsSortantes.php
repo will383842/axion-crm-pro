@@ -2,6 +2,7 @@
 
 namespace App\Crm\Outbound;
 
+use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonImmutable;
@@ -27,6 +28,8 @@ use Throwable;
  *
  * Contraintes de la table, sans migration : `email_hash` est NOT NULL et sert d'anti-doublon aux oppositions ordinaires. Elle porte ici
  * l'empreinte de la RÉFÉRENCE ; les vraies empreintes sont dans `payload`. `scope` vaut `business`, la seule portée qui convienne.
+ *
+ * @phpstan-import-type Traces from TransmissionsDeLaPersonne
  */
 final class TransmissionsSortantes
 {
@@ -88,11 +91,39 @@ final class TransmissionsSortantes
             return 0;
         }
 
-        return $this->mettreEnFile((new TransmissionsDeLaPersonne)->chercher($personne, $numeros, $espace), self::typeDuMotif($motif), $motif, $canal, $gesteLe, $reprendreAbandonnes);
+        $transmissions = (new TransmissionsDeLaPersonne)->chercher($personne, $numeros, $espace);
+        self::direLeDoute($transmissions, self::typeDuMotif($motif), $motif);
+
+        return $this->mettreEnFile($transmissions, self::typeDuMotif($motif), $motif, $canal, $gesteLe, $reprendreAbandonnes);
     }
 
     /**
-     * @param  array<string, array{email_hash: ?string, empreintes: list<string>, au_numero: list<string>}>  $transmissions  par référence, voir {@see TransmissionsDeLaPersonne::chercher()}
+     * Un effacement ne se reprend pas : à une adresse que plusieurs personnes partagent, il devient une opposition.
+     *
+     * @param  Traces  $traces
+     * @param  'consent_optout'|'erasure'  $type
+     * @return 'consent_optout'|'erasure'
+     */
+    public static function typePour(array $traces, string $type): string
+    {
+        return $traces['doute'] ? 'consent_optout' : $type;
+    }
+
+    /**
+     * L'effacement demandé n'est pas parti : un humain doit dire de qui il s'agit. Aucune coordonnée au journal.
+     *
+     * @param  array<string, Traces>  $transmissions
+     */
+    public static function direLeDoute(array $transmissions, string $type, string $motif): void
+    {
+        $doutes = count(array_filter(array_column($transmissions, 'doute')));
+        if ($type === 'erasure' && $doutes > 0) {
+            Log::warning('crm.outbound.transmission_effacement_a_traiter', ['motif' => $motif, 'transmissions' => $doutes]);
+        }
+    }
+
+    /**
+     * @param  array<string, Traces>  $transmissions  par référence, voir {@see TransmissionsDeLaPersonne::chercher()}
      * @param  'consent_optout'|'erasure'  $type
      */
     public function mettreEnFile(array $transmissions, string $type, string $motif, string $canal, ?DateTimeInterface $gesteLe = null, bool $reprendreAbandonnes = true): int
@@ -102,13 +133,14 @@ final class TransmissionsSortantes
         return DB::transaction(function () use ($transmissions, $type, $motif, $canal, $gesteLe, $reprendreAbandonnes): int {
             $crees = 0;
             foreach ($transmissions as $ref => $traces) {
+                $avis = self::typePour($traces, $type);
                 DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['crm_outbound|transmission|' . $ref]);
-                if (! self::aEmettre($ref, $type, $reprendreAbandonnes, $motif !== 'rattrapage')) {
+                if (! self::aEmettre($ref, $avis, $reprendreAbandonnes, $motif !== 'rattrapage')) {
                     continue;
                 }
-                (new ConsentOutboundRecorder)->record($type, self::cle($ref), 'business', null, [
+                (new ConsentOutboundRecorder)->record($avis, self::cle($ref), 'business', null, [
                     'subject_ref' => $ref, 'motif' => $motif, 'canal' => $canal, 'geste_le' => CarbonImmutable::parse($gesteLe ?? now())->toIso8601String(),
-                    'personne_email_hash' => $traces['email_hash'], 'personne_empreintes' => $traces['empreintes'], 'personne_au_numero' => $traces['au_numero'],
+                    'personne_email_hash' => $traces['email_hash'], 'personne_empreintes' => $traces['empreintes'], 'personne_au_numero' => $traces['au_numero'], 'personne_a_l_adresse' => $traces['a_l_adresse'],
                 ]);
                 $crees++;
             }
@@ -148,16 +180,54 @@ final class TransmissionsSortantes
     }
 
     /**
+     * Refus d'appel sur une fiche. La clé est calculée sur l'adresse : deux fiches de noms différents peuvent la porter. La marque « ne pas appeler »
+     * est posée sur chacune ({@see EcartTelephone::marquerPersonne()}), l'avis part donc pour chacune, sous son propre nom.
+     *
+     * @param  list<string>  $numeros  pour qui n'a pas de fiche contact
+     */
+    public function signalerCleSansBloquer(string $espace, string $personKey, array $numeros, string $canal): int
+    {
+        return self::sansBloquer(self::MOTIF_REFUS_APPEL, function () use ($espace, $personKey, $numeros, $canal): int {
+            $fiches = array_map(static fn (stdClass $f): int => (int) $f->id, PersonneDuRefus::lire($espace, 'person_key = ? ORDER BY id', [$personKey]));
+            $crees = $fiches === [] ? $this->signaler(PersonneDuRefus::parAdresse(null, $personKey), self::MOTIF_REFUS_APPEL, $canal, $numeros, $espace) : 0;
+            foreach ($fiches as $id) {
+                $crees += $this->signaler(PersonneDuRefus::parFiche($id), self::MOTIF_REFUS_APPEL, $canal, [], $espace);
+            }
+
+            return $crees;
+        });
+    }
+
+    /**
+     * Opposition par numéro seul : elle ne vaut que dans cet espace, et ne part que si UNE personne y porte le numéro.
+     *
+     * @param  list<string>  $numeros
+     */
+    public function signalerNumerosSansBloquer(string $espace, array $numeros, string $canal): int
+    {
+        return self::sansBloquer(self::MOTIF_REFUS_APPEL, function () use ($espace, $numeros, $canal): int {
+            $crees = 0;
+            foreach ($numeros as $n) {
+                $personne = (new TransmissionsDeLaPersonne)->seuleAuNumero($espace, $n);
+                $crees += $personne === null ? 0 : $this->signaler($personne, self::MOTIF_REFUS_APPEL, $canal, [$n], $espace);
+            }
+
+            return $crees;
+        });
+    }
+
+    /**
      * Import d'un registre (jusqu'à 5 000 adresses) : deux lectures disent d'abord lesquelles peuvent toucher une transmission.
      *
      * @param  list<string>  $empreintes
+     * @param  array<string, string>  $adresses  empreinte → adresse en clair, pour retrouver aussi une fiche à la corbeille
      */
-    public function signalerLotSansBloquer(array $empreintes, string $motif, string $canal): int
+    public function signalerLotSansBloquer(array $empreintes, string $motif, string $canal, array $adresses = []): int
     {
-        return self::sansBloquer($motif, function () use ($empreintes, $motif, $canal): int {
+        return self::sansBloquer($motif, function () use ($empreintes, $motif, $canal, $adresses): int {
             $crees = 0;
-            foreach (self::actives() ? (new TransmissionsDeLaPersonne)->empreintesConcernees($empreintes) : [] as $e) {
-                $crees += $this->signaler(PersonneDuRefus::parEmpreinte($e), $motif, $canal);
+            foreach ((new TransmissionsDeLaPersonne)->empreintesConcernees($empreintes, array_values($adresses)) as $e) {
+                $crees += $this->signaler(isset($adresses[$e]) ? PersonneDuRefus::parAdresse($adresses[$e]) : PersonneDuRefus::parEmpreinte($e), $motif, $canal);
             }
 
             return $crees;

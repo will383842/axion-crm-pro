@@ -124,7 +124,7 @@ final class CanauxContact
         // Ses doublons sans clé (même adresse, ou même nom au même numéro), et leurs numéros.
         EcartTelephone::marquerPorteurs([], $ws, PersonneDuRefus::parAdresse(null, $personKey));
         // MC-08 : le site cesse aussi d'utiliser les transmissions d'apporteur de cette personne.
-        (new TransmissionsSortantes)->signalerSansBloquer(PersonneDuRefus::parAdresse(null, $personKey), TransmissionsSortantes::MOTIF_REFUS_APPEL, 'fiche_contact', array_values($tels), $ws);
+        (new TransmissionsSortantes)->signalerCleSansBloquer($ws, $personKey, array_values($tels), 'fiche_contact');
 
         return $cree;
     }

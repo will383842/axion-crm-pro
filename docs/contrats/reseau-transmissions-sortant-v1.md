@@ -16,7 +16,7 @@ fois, que la transmission soit à valider, validée, refusée, remplacée ou ann
 | `event_type` | Geste au CRM |
 |---|---|
 | `erasure` | effacement (art. 17), effacement demandé à la console presse |
-| `consent_optout` | art. 21, registre d'opposition et son import, lien ou réponse STOP, retour de campagne, opposition presse, refus d'appel, refus posé sur un prospect |
+| `consent_optout` | art. 21, registre d'opposition et son import, lien ou réponse STOP, retour de campagne, opposition presse, refus d'appel, refus posé sur un prospect, numéro inscrit seul au registre |
 
 <!-- exemple: consent_optout -->
 ```json
@@ -55,7 +55,33 @@ fois, que la transmission soit à valider, validée, refusée, remplacée ou ann
 - Ces lignes s'ajoutent à l'opposition `business` ordinaire, qui n'a pas de `subject_ref` et ne change pas.
 - Une opposition venue du site ne lui est jamais renvoyée. Un geste **nouveau** fait au CRM part, même si le site avait déjà opposé l'adresse.
 - `erasure` après `consent_optout` part, même si la ligne a été vidée entre les deux ; l'inverse ne part pas.
-- Un refus d'appel, ou un refus posé sur un prospect, ne vaut que dans l'espace du CRM où il est fait. Les autres gestes valent partout.
+- Un refus d'appel, un refus posé sur un prospect ou un numéro inscrit seul ne vaut que dans l'espace du CRM où il est fait. Les autres gestes valent
+  partout.
+
+### De qui parle-t-on
+
+Même personne : même fiche, même carnet, ou **même nom** à la même adresse ou au même numéro. Une adresse, un numéro ou une clé de fiche partagés ne
+relient jamais deux noms. À une initiale près (« J. Dupuis »), le nom compte s'il n'y a qu'une personne pour y répondre.
+
+| Le geste donne | Le site reçoit |
+|---|---|
+| une adresse qu'une seule personne porte | un avis pour chacune de ses transmissions |
+| une adresse que **plusieurs personnes** partagent, sans nom | `consent_optout` pour les seules transmissions qui portent exactement cette adresse. **Jamais `erasure`** : le journal porte `crm.outbound.transmission_effacement_a_traiter`, et un humain refait la demande avec l'adresse propre de la personne |
+| une adresse partagée **et un nom** (presse, prospect) | un avis pour cette personne seule |
+| un refus d'appel sur une clé de fiche que deux noms portent | `consent_optout` pour chacun : le CRM a fermé les appels des deux fiches |
+| un numéro seul | `consent_optout` si une seule personne le porte dans l'espace ; rien si c'est celui d'une entreprise ou de plusieurs personnes |
+
+Limites, toujours du côté de ne pas effacer quelqu'un d'autre :
+
+- Un nom contenu dans un autre (« Dupuis », « Jeanne Dupuis ») à la même adresse est un doute : traité comme deux personnes.
+- Deux homonymes au même numéro, ou à la même adresse, ne se distinguent pas : ils comptent pour une personne.
+- Un carnet vaut un interlocuteur, même si l'apporteur y a changé le nom.
+- Un numéro partagé avec une personne dont la ligne est déjà vidée paraît n'appartenir qu'à l'autre : l'opposition part, jamais un effacement.
+- Une transmission annulée ne suit la fiche où elle avait été rattachée que si le nom est le même.
+- Rattrapage d'un refus d'appel quand deux personnes partagent à la fois l'adresse et le numéro : le CRM a fermé les appels de leurs fiches à toutes les
+  deux et rien ne dit plus laquelle a refusé. Rien ne part, la commande les compte « origine douteuse ». Sur le moment, l'avis part pour la bonne personne.
+- Rattrapage d'une opposition de presse quand plusieurs journalistes partagent l'adresse et que rien ne dit lequel : comme une adresse sans nom.
+- Le lien STOP ne connaît que l'empreinte : une fiche à la corbeille, jamais transmise, n'y aide pas à retrouver une transmission au numéro seul.
 
 ## 2. Retour neutre `reseau_enrichissement_pris_en_compte`, vers `SITE_CRM_RESEAU_WEBHOOK_URL`
 
@@ -125,6 +151,9 @@ les oppositions des retours neutres.
 **Le site d'abord, le CRM ensuite.** Un 422 est définitif : un site qui ne connaît pas encore ces événements les refuserait, et le CRM ne les
 renverrait plus.
 
+**Au CRM, l'émission (ce document) s'ouvre avant la réception des transmissions, ou en même temps, jamais après.** Une transmission reçue pendant que
+l'émission est fermée peut être opposée puis vidée sans que le site l'apprenne : le rattrapage ne saurait plus de qui il s'agit.
+
 1. Le site, avant toute ouverture :
    - à la réception d'`erasure`, il **efface vraiment** la transmission désignée par `subject_ref` ;
    - il accepte `email_hash` nul ;
@@ -137,3 +166,16 @@ renverrait plus.
    tient pas ce rythme. Les oppositions passent toujours devant les retours neutres.
 4. Les oppositions faites pendant que c'était fermé : `crm:outbound-rattraper --depuis=…`, d'abord sans `--appliquer` pour compter, puis avec
    `--appliquer --limit=…` (500 par défaut), par lots.
+
+## 5. Ce que le CRM garde après un effacement
+
+La ligne de `crm_outbound_events` reste, comme preuve de l'avis et pour retrouver la transmission si la personne revient. Elle garde dans `payload`,
+sans jamais les émettre et sans rien en clair :
+
+- `personne_email_hash`, `personne_empreintes` : sha256 de l'adresse transmise et des adresses connues de la personne. **Sans clé** : qui connaît déjà une
+  adresse peut vérifier qu'elle y est ;
+- `personne_au_numero`, `personne_a_l_adresse` : son nom lié à son numéro, ou à son adresse. Empreintes à clé, illisibles sans elle. Si la clé
+  de l'application change, deux lignes vidées d'une même adresse ne se distinguent plus : c'est alors un doute, donc jamais un effacement.
+
+Elles sont écrites sous le doute avec les seules traces de la ligne visée, jamais celles d'une autre personne. Aucune purge n'est prévue : la durée de
+conservation est à fixer avec la décision juridique. L'export de la personne montre ces avis.

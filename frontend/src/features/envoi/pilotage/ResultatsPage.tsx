@@ -94,7 +94,7 @@ export function ResultatsPage() {
                     <li key={nom} className="rounded-lg bg-slate-50 p-3">
                       <div className="text-xs text-slate-600">{i + 1}. {nom}</div>
                       <div className="text-2xl font-bold text-slate-900">{v === null ? '—' : formaterNombre(v)}</div>
-                      {i > 0 && v !== null && tous[i - 1]![1] !== null ? <div className="text-xs text-slate-600">{formaterPourcent(part(v, tous[i - 1]![1] as number))} de l’étape d’avant</div> : null}
+                      {i > 0 && v !== null && tous[i - 1]![1] !== null ? <div className="text-xs text-slate-600">{formaterPourcent(part(v, tous[i - 1]![1] as number))} {i === 1 ? 'des messages envoyés, relances comprises' : 'de l’étape d’avant'}</div> : null}
                     </li>
                   ))}
                 </ol>

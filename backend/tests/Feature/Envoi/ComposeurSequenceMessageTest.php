@@ -122,3 +122,14 @@ test('le même message avec un lien déguisé vers le site ne se compose pas', f
 })->with([
     'lien' => ['Voir https://axion-ia.com'], 'schéma à la ligne' => ["https://\naxion-ia.com"], 'www espacé' => ['www. axion-ia.com'], 'chemin espacé' => ['axion-ia.com /offre'], 'variable' => ['{{ville|https://}} axion-ia.com'],
 ])->throws(MessageRefuse::class, 'axion-ia.com');
+
+test('une valeur de la base collée au nom du site ne bloque plus le départ : son repli part, le message reste contrôlé', function (string $corps, string $valeur, string $attendu) {
+    $ws = compoEspace('zz-compo-valeur', 'zz-a.example.test');
+    $brut = app(SourceExpeditionDb::class)->composeurPour($ws)->composer(new DemandeComposition($ws, 'dest@client.example.test', 'contact@zz-a.example.test', 'Pour {{organisation|vous}}', $corps, '<abc123@zz-a.example.test>', null, [], ['organisation' => $valeur]));
+    $decode = quoted_printable_decode($brut);
+    // Texte et HTML disent la même chose, et la valeur écartée n'est nulle part, objet compris.
+    expect(substr_count($decode, $attendu))->toBe(2)->and($decode)->not->toContain($valeur)->toContain('Subject: Pour vous');
+})->with([
+    'point' => ['Ici axion-ia.com {{organisation|votre société}}', '.NET Conseil', 'axion-ia.com votre société'], 'dièse' => ['Ici axion-ia.com {{organisation|votre société}}', '#1 Conseil', 'axion-ia.com votre société'],
+    'AT' => ['{{organisation|votre société}}, axion-ia.com', 'SARL AT', 'votre société, axion-ia.com'],
+]);

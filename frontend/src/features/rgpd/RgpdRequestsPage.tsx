@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ClipboardList, Download, FilePlus2, ShieldCheck } from 'lucide-react';
 import {
@@ -20,6 +20,7 @@ import {
 import { CREATION_PERDUE, api, reponsePerdue } from '@/lib/api';
 import { RESERVE_AU_PROPRIETAIRE } from '@/lib/permissions';
 import { useDroits } from '@/features/origines/droits';
+import { Pagination } from '@/features/companies/components/Pagination';
 import { toast } from 'sonner';
 
 type RgpdType = 'access' | 'portability' | 'erasure' | 'rectification' | 'opposition';
@@ -61,6 +62,15 @@ interface RgpdRequest {
    * restent, `echec` si elle a échoué — la demande reste alors « En traitement », avec le motif.
    */
   metadata?: { verification?: string; motif?: string } | null;
+}
+
+/** Page de Laravel ; `degraded` : le serveur n'a pas pu lire la base (réponse 200, liste vide). */
+interface ReponseListe {
+  data: RgpdRequest[];
+  last_page?: number;
+  total?: number;
+  degraded?: boolean;
+  export_oppositions?: boolean;
 }
 
 function verificationEffacement(r: RgpdRequest): string | null {
@@ -121,10 +131,12 @@ export function RgpdRequestsPage() {
     onError: () => toast.error('L’export n’a pas pu aboutir. Réessayez dans un instant.'),
   });
 
+  // Le serveur rend 25 demandes par page et filtre lui-même par type : filtrer ici ne lirait que la page reçue.
+  const [page, setPage] = useState(1);
   const list = useQuery({
-    queryKey: ['rgpd-requests'],
+    queryKey: ['rgpd-requests', 'liste', typeFilter, page],
     queryFn: async () =>
-      (await api.get<{ data: RgpdRequest[]; export_oppositions?: boolean }>('/rgpd/requests')).data,
+      (await api.get<ReponseListe>('/rgpd/requests', { params: { page, ...(typeFilter === 'all' ? {} : { type: typeFilter }) } })).data,
   });
 
   // DM1-COM : l'export du registre des oppositions n'est proposé que si le serveur
@@ -198,10 +210,7 @@ export function RgpdRequestsPage() {
     },
   });
 
-  const rows = useMemo(() => {
-    const all = list.data?.data ?? [];
-    return typeFilter === 'all' ? all : all.filter((r) => r.type === typeFilter);
-  }, [list.data, typeFilter]);
+  const rows = list.data?.data ?? [];
 
   return (
     <div>
@@ -242,7 +251,7 @@ export function RgpdRequestsPage() {
             label: t.article ? `${t.label} · ${t.article}` : t.label,
           }))}
           value={typeFilter}
-          onChange={(v) => setTypeFilter(v)}
+          onChange={(v) => { setTypeFilter(v); setPage(1); }}
         />
       </div>
 
@@ -255,6 +264,17 @@ export function RgpdRequestsPage() {
         <QueryErrorState error={list.error} contexte="les demandes RGPD" onRetry={() => void list.refetch()} />
       ) : list.isLoading ? (
         <CompaniesTableSkeleton rows={5} />
+      ) : list.data?.degraded === true ? (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
+          <span>Le serveur n’a pas pu lire les demandes : il y en a peut-être. Réessayez dans un instant.</span>
+          <Button size="sm" variant="secondary" loading={list.isFetching} onClick={() => void list.refetch()}>Réessayer</Button>
+        </div>
+      ) : rows.length === 0 && typeFilter !== 'all' ? (
+        <EmptyState
+          icon={<ClipboardList className="h-10 w-10" />}
+          title="Aucune demande de ce type"
+          description="Choisissez « Toutes » pour voir les autres demandes."
+        />
       ) : rows.length === 0 ? (
         <EmptyState
           icon={<ClipboardList className="h-10 w-10" />}
@@ -345,6 +365,7 @@ export function RgpdRequestsPage() {
           </TableScroll>
         </Card>
       )}
+      <Pagination page={page} lastPage={list.data?.last_page ?? 1} total={list.data?.total} onChange={setPage} />
 
       {/* Modal nouvelle requête */}
       <Modal
@@ -408,7 +429,7 @@ export function RgpdRequestsPage() {
         }}
         title="Traiter la demande"
         description={
-          processOpen ? `${processOpen.type.toUpperCase()} · ${processOpen.subject_email}` : undefined
+          processOpen ? `${translateRgpdType(processOpen.type)} · ${processOpen.subject_email}` : undefined
         }
         footer={
           <>

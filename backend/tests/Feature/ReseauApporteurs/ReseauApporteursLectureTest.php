@@ -16,8 +16,10 @@ beforeEach(function () {
     $this->seed(PermissionsAndRolesSeeder::class);
     config(['crm.console_v2' => true]);
     $this->axion = OriginesJeu::espace('axion-ia');
-    $this->actingAs(OriginesJeu::utilisateur($this->axion->id, 'viewer', 'ra.viewer@example.invalid'));
+    $compte = OriginesJeu::utilisateur($this->axion->id, 'viewer', 'ra.viewer@example.invalid');
     $this->espace = (string) DB::table('workspaces')->where('slug', 'reseau-apporteurs')->value('id');
+    OriginesJeu::rattacher($compte, $this->espace, 'viewer');
+    $this->actingAs($compte);
     $this->idA = DB::table('reseau_apporteurs')->insertGetId(['workspace_id' => $this->espace, 'reference_externe' => 'zz-ref-aaaa-0001', 'type' => 'societe', 'statut' => 'actif', 'contrat_signe_le' => '2026-01-10'], 'id');
     DB::table('reseau_apporteurs')->insert(['workspace_id' => $this->espace, 'reference_externe' => 'zz-ref-bbbb-0002', 'type' => 'particulier', 'statut' => 'termine']);
 });

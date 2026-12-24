@@ -4,7 +4,9 @@ namespace App\Crm\Console;
 
 use App\Crm\Taxonomy;
 use App\Models\User;
+use Closure;
 use Illuminate\Support\Facades\DB;
+use Spatie\Permission\PermissionRegistrar;
 
 /**
  * RÔLES PAR UNIVERS (plan §2.10) — l'étanchéité vaut aussi pour les humains.
@@ -17,7 +19,9 @@ use Illuminate\Support\Facades\DB;
  *
  * ── La règle, en une phrase ────────────────────────────────────────────────
  * L'accès au VIVIER exige une ligne `user_workspaces` NON RÉVOQUÉE vers le
- * workspace `vivier-candidats`. Point final.
+ * workspace `vivier-candidats`, et le droit `companies.view` DANS cet espace ;
+ * ou d'être propriétaire de l'espace principal ({@see self::peutLire()}). Même
+ * règle pour tout espace désigné par son nom.
  *
  * Elle est délibérément plus stricte que « le workspace courant de
  * l'utilisateur » : `users.current_workspace_id` est un simple pointeur
@@ -52,6 +56,62 @@ final class ConsoleAccess
             ->exists();
     }
 
+    /** La règle de {@see self::peutLire()}, dite aux exploitants. */
+    public const REGLE_ESPACE_NOMME = 'Espaces désignés par leur nom (réseau d’apporteurs, candidats) : lus par leurs membres dont le rôle y donne companies.view, et par le propriétaire de l’espace principal.';
+
+    /**
+     * Peut-il LIRE cet espace désigné par son nom (réseau d'apporteurs, candidats), et non par son espace courant ?
+     *
+     * Oui s'il en est membre ET y a `companies.view` (les rôles se donnent espace par espace : celui de l'espace courant ne vaut pas ici), ou
+     * s'il est propriétaire de l'espace principal. Le propriétaire d'un autre espace n'a rien.
+     */
+    public static function peutLire(User $user, string $workspaceId): bool
+    {
+        $principal = self::espacePrincipalId();
+
+        return self::dansSonRole($user, $workspaceId, static fn (User $u): bool => $u->checkPermissionTo('companies.view'))
+            || ($principal !== null && self::dansSonRole($user, $principal, static fn (User $u): bool => $u->hasRole('owner')));
+    }
+
+    /** L'espace principal, désigné par `crm.ingest.business_workspace` ; null s'il est absent, à la corbeille ou non désigné. */
+    public static function espacePrincipalId(): ?string
+    {
+        $id = DB::table('workspaces')->where('slug', (string) config('crm.ingest.business_workspace'))->whereNull('deleted_at')->value('id');
+
+        return is_string($id) ? $id : null;
+    }
+
+    /**
+     * Ce que le rôle du compte dit DANS cet espace ; faux s'il n'en est pas membre. Le contexte de rôles de la requête est rendu.
+     *
+     * @param  Closure(User): bool  $question
+     */
+    private static function dansSonRole(User $user, string $workspaceId, Closure $question): bool
+    {
+        if (! self::isMemberOf($user, $workspaceId)) {
+            return false;
+        }
+        $roles = app(PermissionRegistrar::class);
+        $courant = $roles->getPermissionsTeamId();
+        $roles->setPermissionsTeamId($workspaceId);
+        try {
+            // Une instance neuve : celle de la requête garde en mémoire les rôles de l'espace courant.
+            $compte = User::query()->whereKey($user->getKey())->first();
+
+            return $compte !== null && $question($compte);
+        } finally {
+            $roles->setPermissionsTeamId($courant);
+        }
+    }
+
+    /** L'espace de ce nom s'il existe et si le compte peut le lire ; null sinon, sans dire lequel des deux. */
+    public static function espaceLisible(User $user, string $slug): ?string
+    {
+        $id = DB::table('workspaces')->where('slug', $slug)->whereNull('deleted_at')->value('id');
+
+        return is_string($id) && self::peutLire($user, $id) ? $id : null;
+    }
+
     /**
      * Accès à l'univers vivier — la seule question qui compte pour `/candidates`
      * et pour le volet vivier de la fiche 360°.
@@ -60,7 +120,7 @@ final class ConsoleAccess
     {
         $vivier = self::vivierWorkspaceId();
 
-        return $vivier !== null && self::isMemberOf($user, $vivier);
+        return $vivier !== null && self::peutLire($user, $vivier);
     }
 
     /**

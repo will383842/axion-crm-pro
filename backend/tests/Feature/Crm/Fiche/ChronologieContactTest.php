@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Tests\Support\DoublonsFixtures as F;
+use Tests\Support\OriginesJeu;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -32,7 +33,7 @@ function f3cActeur(string $ws, ?string $role = 'operator', bool $vivier = false)
     }
     DB::table('user_workspaces')->insertOrIgnore(['user_id' => $u->id, 'workspace_id' => $ws, 'role_slug' => $role ?? 'viewer', 'invited_at' => now(), 'joined_at' => now()]);
     if ($vivier) {
-        DB::table('user_workspaces')->insertOrIgnore(['user_id' => $u->id, 'workspace_id' => f3cVivier(), 'role_slug' => 'operator', 'invited_at' => now(), 'joined_at' => now()]);
+        OriginesJeu::rattacher($u, f3cVivier(), 'operator');
     }
 
     return $u;

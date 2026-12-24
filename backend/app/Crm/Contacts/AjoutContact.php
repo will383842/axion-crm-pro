@@ -43,6 +43,7 @@ final class AjoutContact
             $provenance = (string) ($d['provenance'] ?? '');
             $siren = $entreprise['siren'];
 
+            VerrousContacts::adresse($email); // une opposition en cours sur cette adresse est attendue, puis lue
             // 1. Opposition / effacement : refus avant toute écriture, y compris pour « garder » et « fusionner ».
             $verdict = $this->opposition($workspaceId, $email, $siren, $prenom, $nom);
             if ($verdict['opposee']) {

@@ -15,8 +15,8 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { toast } from 'sonner';
-import { Button, Card, CardTitle, EmptyState, Modal, PageHeader, QueryErrorState, StatusPill, type StatusTone, SiDroit, useFermetureRetenue } from '@/components/ui';
-import { api, qualifierErreur } from '@/lib/api';
+import { Button, Card, CardTitle, EmptyState, Modal, PageHeader, QueryErrorState, RelecturePerdue, StatusPill, type StatusTone, SiDroit, useFermetureRetenue } from '@/components/ui';
+import { api, GESTE_PERDU, qualifierErreur, reponsePerdue } from '@/lib/api';
 import {
   ETAT_ENVOI_LIBELLES,
   RAISON_ECRIRE_LIBELLES,
@@ -117,6 +117,7 @@ function PersonTimelineContent() {
           )
         }
       />
+      {timeline.isError ? <RelecturePerdue onRetry={() => void timeline.refetch()} /> : null}
       {fiche !== undefined && fermee ? <BandeauFermee fiche={fiche} /> : null}
       {fiche !== undefined && !fermee && fiche.retire_le !== null ? <BandeauCorbeille fiche={fiche} personKey={personKey} /> : null}
 
@@ -385,6 +386,7 @@ function ActionsFiche({ fiche, personKey }: { fiche: FicheDetail; personKey: str
     void client.invalidateQueries({ queryKey: ['crm', 'person-timeline', personKey] });
   };
   const enEchec = (e: unknown, repli: string) => {
+    if (reponsePerdue(e)) { setErreurs([`${GESTE_PERDU} Regardez la fiche avant de recommencer.`]); rafraichir(); return; }
     const liste = erreursDeChamps(e);
     setErreurs(liste.length > 0 ? liste : [messageServeur(e) ?? repli]);
   };
@@ -451,7 +453,7 @@ function ActionsFiche({ fiche, personKey }: { fiche: FicheDetail; personKey: str
   });
 
   // Une seule fenêtre à la fois : la réponse de l'une ne ferme pas l'autre, et son échec ne s'y affiche pas.
-  const retenue = useFermetureRetenue(modifier.isPending || retirer.isPending || appel.isPending || rappel.isPending, fermer);
+  const retenue = useFermetureRetenue(modifier.isPending || retirer.isPending || appel.isPending || rappel.isPending, fermer, modifier.isPaused || retirer.isPaused || appel.isPaused || rappel.isPaused);
 
   // V4-15 : le serveur refuse ces deux gestes (409) sauf si le téléphone est « ouvert » ; on ne les propose alors pas. Ancienne API : le canal.
   const telephone = fiche.etat_telephone ?? (fiche.canaux?.some((c) => c.canal === 'appel' && c.etat === 'oppose') ? 'oppose' : 'ouvert');
@@ -471,7 +473,7 @@ function ActionsFiche({ fiche, personKey }: { fiche: FicheDetail; personKey: str
       <Button variant="secondary" onClick={retenue.fermer}>
         Annuler
       </Button>
-      <Button variant={tonDestructif ? 'destructive' : 'primary'} loading={enCours} onClick={action}>
+      <Button variant={tonDestructif ? 'destructive' : 'primary'} loading={enCours} onClick={() => { setErreurs([]); action(); }}>
         {libelle}
       </Button>
     </>

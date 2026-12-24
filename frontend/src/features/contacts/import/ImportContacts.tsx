@@ -11,7 +11,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button, Modal, useFermetureRetenue } from '@/components/ui';
-import { api } from '@/lib/api';
+import { api, GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { ChampSaisie } from '../ajout-rapide/ChampSaisie';
 import {
   CHAMPS_IMPORT,
@@ -118,10 +118,14 @@ function FenetreImport({ open, onClose, intervalleMs = 700 }: Props) {
       setEtape(3);
       if (t.statut === 'termine') void client.invalidateQueries({ queryKey: ['crm'] });
     },
-    onError: (e) => setMessage(messageServeur(e) ?? 'L’import n’a pas pu démarrer.'),
+    onError: (e) => {
+      if (!reponsePerdue(e)) { setMessage(messageServeur(e) ?? 'L’import n’a pas pu démarrer.'); return; }
+      setMessage(`${GESTE_PERDU} Regardez la liste des contacts avant de relancer l’import.`);
+      void client.invalidateQueries({ queryKey: ['crm'] });
+    },
   });
 
-  const retenue = useFermetureRetenue(lancer.isPending, onClose);
+  const retenue = useFermetureRetenue(lancer.isPending, onClose, lancer.isPaused);
 
   // Gros import : on lit l'avancement jusqu'au rapport.
   const enCours = travail !== null && travail.statut === 'en_cours' ? travail.id : null;

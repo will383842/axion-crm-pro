@@ -5,7 +5,7 @@
  */
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
-import { api } from '@/lib/api';
+import { api, reponsePerdue } from '@/lib/api';
 import type { components, operations } from '@/features/envoi/api/campagnes';
 
 export type Campagne = components['schemas']['CampagneSuivi'];
@@ -154,28 +154,30 @@ export function texteRefus(erreur: unknown, preparation: PreparationCampagne = n
 /** Les gestes sur une campagne. Chacun rafraîchit tout ce qui touche aux campagnes. */
 export function useGestesCampagne() {
   const client = useQueryClient();
-  const apres = () => client.invalidateQueries({ queryKey: ['envoi'] });
+  const relire = () => client.invalidateQueries({ queryKey: ['envoi'] });
+  // Réponse perdue : l'état relu dit si le geste est fait.
+  const apres = { onSuccess: relire, onError: (e: unknown) => { if (reponsePerdue(e)) void relire(); } };
   const poster = async <T,>(chemin: string, corps?: unknown, cle?: string): Promise<T> =>
     (await api.post<T>(chemin, corps, cle === undefined ? undefined : { headers: { 'Idempotency-Key': cle } })).data;
   return {
     lancer: useMutation({
       mutationFn: ({ id, cle }: { id: string; cle: string }) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/lancer`, undefined, cle),
-      onSuccess: apres,
+      ...apres,
     }),
     arreter: useMutation({
       mutationFn: ({ id, cle }: { id: string; cle: string }) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/arreter`, undefined, cle),
-      onSuccess: apres,
+      ...apres,
     }),
-    pause: useMutation({ mutationFn: (id: string) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/pause`), onSuccess: apres }),
-    reprise: useMutation({ mutationFn: (id: string) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/reprise`), onSuccess: apres }),
-    terminer: useMutation({ mutationFn: (id: string) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/terminer`), onSuccess: apres }),
+    pause: useMutation({ mutationFn: (id: string) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/pause`), ...apres }),
+    reprise: useMutation({ mutationFn: (id: string) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/reprise`), ...apres }),
+    terminer: useMutation({ mutationFn: (id: string) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/terminer`), ...apres }),
     dupliquer: useMutation({
       mutationFn: ({ id, corps }: { id: string; corps: CorpsDuplication }) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/dupliquer`, corps),
-      onSuccess: apres,
+      ...apres,
     }),
     date: useMutation({
       mutationFn: ({ id, le }: { id: string; le: string }) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/date`, { le }),
-      onSuccess: apres,
+      ...apres,
     }),
   };
 }

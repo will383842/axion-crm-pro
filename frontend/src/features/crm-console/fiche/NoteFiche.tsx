@@ -3,10 +3,11 @@ import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Button, Modal, useFermetureRetenue } from '@/components/ui';
-import { api } from '@/lib/api';
+import { api, CREATION_PERDUE, reponsePerdue } from '@/lib/api';
 import { erreursDeChamps, messageServeur } from '@/features/contacts/ajout-rapide/types';
 
 function messageDeRefus(e: unknown): string {
+  if (reponsePerdue(e)) return CREATION_PERDUE.replace('la liste', 'l’historique');
   const r = (e as { response?: { status?: number; data?: { error?: string } } }).response;
   if (r?.status === 409) {
     return `Cette personne a été ${r.data?.error === 'efface' ? 'effacée' : 'mise à l’écart'} : aucune note possible.`;
@@ -25,6 +26,7 @@ export function NoteFiche({ personKey }: { personKey: string }) {
       setOuvert(false);
       void client.invalidateQueries({ queryKey: ['crm'] });
     },
+    onError: (e) => { if (reponsePerdue(e)) void client.invalidateQueries({ queryKey: ['crm'] }); },
   });
   const ouvrir = () => {
     setTexte('');
@@ -32,7 +34,7 @@ export function NoteFiche({ personKey }: { personKey: string }) {
     setOuvert(true);
   };
 
-  const retenue = useFermetureRetenue(note.isPending, () => setOuvert(false));
+  const retenue = useFermetureRetenue(note.isPending, () => setOuvert(false), note.isPaused);
 
   return (
     <>
@@ -51,7 +53,7 @@ export function NoteFiche({ personKey }: { personKey: string }) {
       >
         <label className="flex flex-col gap-1 text-sm font-medium text-slate-700">
           Note
-          <textarea maxLength={5000} className="min-h-24 w-full rounded-lg bg-white p-3 text-sm text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-produit" value={texte} onChange={(e) => setTexte(e.target.value)} />
+          <textarea readOnly={note.isPending} maxLength={5000} className="min-h-24 w-full rounded-lg bg-white p-3 text-sm text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-produit" value={texte} onChange={(e) => setTexte(e.target.value)} />
         </label>
         {note.isError ? <p role="alert" className="mt-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-800 ring-1 ring-rose-200">{messageDeRefus(note.error)}</p> : null}
         {retenue.avis}

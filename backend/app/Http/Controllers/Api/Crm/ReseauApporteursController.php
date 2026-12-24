@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\Crm;
 
+use App\Crm\Outbound\ReseauApporteurOutbound;
 use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
 use App\Support\WorkspaceContext;
 use Illuminate\Http\JsonResponse;
@@ -51,11 +52,34 @@ class ReseauApporteursController extends ConsoleController
         });
     }
 
-    private function dansEspace(callable $fn): JsonResponse
+    /**
+     * V2-31b — lien « Voir dans le CRM Pro » du site : uuid (minuscules) => identifiant de la fiche, rien d'autre.
+     * Inconnu, mal formé, espace absent ou sans droit (`bootstrap/app.php`) : le même 404.
+     */
+    public function lien(string $uuid): JsonResponse
+    {
+        if (preg_match('/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/D', $uuid) !== 1) {
+            return self::introuvable();
+        }
+
+        return $this->dansEspace(function (string $espace) use ($uuid): JsonResponse {
+            $id = DB::table('reseau_apporteurs')->where('workspace_id', $espace)
+                ->where('reference_externe', ReseauApporteurOutbound::PREFIXE_REF . $uuid)->value('id');
+
+            return $id === null ? self::introuvable() : response()->json(['data' => ['id' => $id]]);
+        }, self::introuvable());
+    }
+
+    public static function introuvable(): JsonResponse
+    {
+        return response()->json(['erreur' => 'introuvable'], 404);
+    }
+
+    private function dansEspace(callable $fn, ?JsonResponse $siAbsent = null): JsonResponse
     {
         $espace = DB::table('workspaces')->where('slug', ReseauApporteurSynchroController::ESPACE_SLUG)->whereNull('deleted_at')->value('id');
         if (! is_string($espace)) {
-            return response()->json(['data' => [], 'meta' => ['total' => 0]]);
+            return $siAbsent ?? response()->json(['data' => [], 'meta' => ['total' => 0]]);
         }
 
         return WorkspaceContext::run($espace, fn (): JsonResponse => $fn($espace));

@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Sparkles } from 'lucide-react';
-import { Button, QueryErrorState, Skeleton } from '@/components/ui';
+import { toast } from 'sonner';
+import { Button, QueryErrorState, RelecturePerdue, Skeleton } from '@/components/ui';
+import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, EFFET_SUGGESTION, formaterDate, initiales, nomComplet, type Classement } from './libelles';
 import { FilMessages } from './FilMessages';
 import { FormulaireReponse } from './FormulaireReponse';
@@ -27,19 +29,21 @@ const GESTES: ReadonlyArray<{ touche: string; classement: Classement; libelle: s
 export function DetailReponse({ id, stopOuvert, onStopOuvert, onGeste }: DetailReponseProps) {
   const detail = useDetailReponse(id);
   const classer = useClasser();
-  const [erreur, setErreur] = useState(false);
+  /** L'échec d'un STOP se dit dans sa fenêtre ; celui d'un autre classement, dans la fiche seulement. */
+  const [erreur, setErreur] = useState<{ stop: boolean; texte: string } | null>(null);
 
   if (detail.isPending) {
     return <div role="status" aria-label="Chargement de la réponse"><Skeleton className="h-64 w-full" /></div>;
   }
-  if (detail.isError) {
+  // Relecture perdue : la fiche reste, avec la fenêtre du STOP et son message.
+  if (detail.isError && (detail.data === undefined || !reponsePerdue(detail.error))) {
     return <QueryErrorState error={detail.error} contexte="cette réponse" onRetry={() => void detail.refetch()} />;
   }
   const { reponse, fil } = detail.data;
   const nom = nomComplet(reponse);
 
   function classerEn(classement: Classement, options: { creer_tache?: boolean; toute_organisation?: boolean } = {}) {
-    setErreur(false);
+    setErreur(null);
     classer.mutate(
       { id, classement, ...options },
       {
@@ -47,7 +51,20 @@ export function DetailReponse({ id, stopOuvert, onStopOuvert, onGeste }: DetailR
           if (r.resume_crm) onGeste(nom, r.resume_crm);
           onStopOuvert(false);
         },
-        onError: () => setErreur(true),
+        onError: (e) => {
+          const stop = classement === 'stop';
+          if (!reponsePerdue(e)) {
+            setErreur({ stop, texte: stop ? 'Le STOP n’a pas été enregistré : cette personne n’est pas encore à l’écart. Réessayez.' : 'Le classement n’a pas pu être enregistré. Rien n’est perdu : réessayez dans un instant.' });
+            return;
+          }
+          setErreur({ stop, texte: `${GESTE_PERDU} ${stop ? 'Confirmez de nouveau le STOP : le demander deux fois est sans risque.' : 'Regardez si la réponse est encore à traiter avant de recommencer.'}` });
+          // La réponse relue (la demande est déjà partie, voir `useGeste`) dit si le classement est enregistré.
+          void detail.refetch({ cancelRefetch: false }).then(({ data }) => {
+            if (data?.reponse.traitee !== true || data.reponse.classement !== classement) return;
+            toast.success(stop ? 'C’est confirmé : le STOP est enregistré.' : 'C’est confirmé : le classement est enregistré.');
+            if (stop) onStopOuvert(false);
+          });
+        },
       },
     );
   }
@@ -106,16 +123,15 @@ export function DetailReponse({ id, stopOuvert, onStopOuvert, onGeste }: DetailR
           STOP
         </Button>
       </div>
-      {erreur ? (
-        <p role="alert" className="text-sm text-rose-700">
-          Le classement n’a pas pu être enregistré. Rien n’est perdu : réessayez dans un instant.
-        </p>
-      ) : null}
+      {detail.isError ? <RelecturePerdue onRetry={() => void detail.refetch()} /> : null}
+      {erreur !== null && !(erreur.stop && stopOuvert) ? <p role="alert" className="text-sm text-rose-700">{erreur.texte}</p> : null}
 
       <ModaleStop
         reponse={reponse}
         ouverte={stopOuvert}
         enCours={classer.isPending}
+        horsLigne={classer.isPaused}
+        erreur={erreur?.stop ? erreur.texte : null}
         onAnnuler={() => onStopOuvert(false)}
         onConfirmer={(toute) => classerEn('stop', { toute_organisation: toute })}
       />

@@ -3,17 +3,18 @@
  * Le mot de passe vit dans l'état LOCAL de l'étape 2 seulement : ni état global, ni cache de requêtes (appel direct, pas de
  * mutation mémorisée), ni stockage du navigateur, ni URL, ni console ; vidé après chaque envoi, réussi ou non ; jamais réaffiché.
  */
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
-import { Button, Modal } from '@/components/ui';
-import { api } from '@/lib/api';
+import { Button, Modal, useFermetureRetenue } from '@/components/ui';
+import { api, CREATION_PERDUE, reponsePerdue } from '@/lib/api';
 import { BOUTON_TACTILE, ChampChoix, ChampTexte, MessageErreur, MessageSucces } from './Formulaire';
 
 export const MESSAGE_FINAL = 'Boîte créée en pause : réactivez-la quand le domaine est prêt.';
 const MESSAGE_503 = 'Le code ne peut pas partir pour le moment. Patientez quelques minutes avant de réessayer : cette demande compte dans la limite de 3 codes par 15 minutes.';
 const MESSAGE_429 = 'Trois codes ont déjà été envoyés ces 15 dernières minutes : patientez avant d’en demander un autre.';
 const MESSAGE_429_RENVOI = 'Patientez quelques minutes avant de demander un nouveau code : la limite de 3 codes par 15 minutes est atteinte.';
+const CODE_PERDU = 'La réponse du serveur s’est perdue : nous ne savons pas si un code est parti. Demandez-en un autre : seul le dernier code reçu sert.';
 const MESSAGE_GENERIQUE = 'La boîte n’a pas pu être ajoutée. Rien n’a été créé. Réessayez dans un instant.';
 
 /** Texte en clair d'une erreur de l'ajout ; le message du serveur n'est montré que pour 409 et 422 (jamais en 5xx). */
@@ -45,6 +46,7 @@ function Formulaire({ fermer }: { fermer: () => void }) {
   const [fini, setFini] = useState(false);
   const [renvoye, setRenvoye] = useState(false);
 
+  const retenue = useFermetureRetenue(occupe, fermer);
   const demande = (): Demande => ({ adresse: adresse.trim(), hote: hote.trim(), port: Number(port), chiffrement, utilisateur: utilisateur.trim() });
   const etape1Complete = adresse.trim() !== '' && hote.trim() !== '' && utilisateur.trim() !== '' && Number.isInteger(Number(port)) && Number(port) > 0;
   const codeValide = /^[0-9]{6}$/.test(code);
@@ -58,7 +60,7 @@ function Formulaire({ fermer }: { fermer: () => void }) {
       await api.post('/envoi/boites/ajout/code', demande());
       setEtape(2);
     } catch (err) {
-      setErreur(messageAjout(err));
+      setErreur(reponsePerdue(err) ? CODE_PERDU : messageAjout(err));
     } finally {
       setOccupe(false);
     }
@@ -74,7 +76,7 @@ function Formulaire({ fermer }: { fermer: () => void }) {
       await api.post('/envoi/boites/ajout/code', demande());
       setRenvoye(true);
     } catch (err) {
-      setErreur(isAxiosError(err) && err.response?.status === 429 ? MESSAGE_429_RENVOI : messageAjout(err));
+      setErreur(reponsePerdue(err) ? CODE_PERDU : isAxiosError(err) && err.response?.status === 429 ? MESSAGE_429_RENVOI : messageAjout(err));
     } finally {
       setSecret('');
       setCode('');
@@ -92,7 +94,8 @@ function Formulaire({ fermer }: { fermer: () => void }) {
       setFini(true);
       void client.invalidateQueries({ queryKey: ['envoi'] });
     } catch (err) {
-      setErreur(messageAjout(err));
+      setErreur(reponsePerdue(err) ? CREATION_PERDUE : messageAjout(err));
+      if (reponsePerdue(err)) void client.invalidateQueries({ queryKey: ['envoi'] });
     } finally {
       setSecret('');
       setCode('');
@@ -102,15 +105,16 @@ function Formulaire({ fermer }: { fermer: () => void }) {
 
   if (fini) {
     return (
-      <div className="space-y-3">
+      <Fenetre fermer={fermer}><div className="space-y-3">
         <MessageSucces>{MESSAGE_FINAL}</MessageSucces>
         <div className="flex justify-end"><Button variant="primary" className={BOUTON_TACTILE} onClick={fermer}>Fermer</Button></div>
-      </div>
+      </div></Fenetre>
     );
   }
 
   return (
-    <form className="space-y-3" onSubmit={(e) => { void (etape === 1 ? recevoirCode(e) : creer(e)); }} autoComplete="off">
+    <Fenetre fermer={retenue.fermer}><form className="space-y-3" onSubmit={(e) => { void (etape === 1 ? recevoirCode(e) : creer(e)); }} autoComplete="off">
+      <fieldset disabled={occupe} className="min-w-0 space-y-3">
       <ChampTexte label="Adresse de la boîte" type="email" value={adresse} onChange={(e) => setAdresse(e.target.value)} disabled={etape === 2} autoComplete="off" />
       <ChampTexte label="Serveur de courrier (hôte)" value={hote} onChange={(e) => setHote(e.target.value)} disabled={etape === 2} autoComplete="off" />
       <div className="grid grid-cols-2 gap-3">
@@ -127,10 +131,12 @@ function Formulaire({ fermer }: { fermer: () => void }) {
           <ChampTexte label="Mot de passe de la boîte" type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="new-password" aide="Saisi une seule fois : il n’est ni affiché ni gardé sur cet écran." />
         </>
       ) : null}
+      </fieldset>
       {renvoye && !erreur ? <MessageSucces>Un nouveau code est parti. L’ancien ne sert plus.</MessageSucces> : null}
       {erreur ? <MessageErreur>{erreur}</MessageErreur> : null}
+      {retenue.avis}
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="secondary" className={BOUTON_TACTILE} onClick={fermer}>Annuler</Button>
+        <Button type="button" variant="secondary" className={BOUTON_TACTILE} onClick={retenue.fermer}>Annuler</Button>
         {etape === 2 ? (
           <Button type="button" variant="secondary" className={BOUTON_TACTILE} disabled={occupe} onClick={() => { void renvoyerCode(); }}>Recevoir un nouveau code</Button>
         ) : null}
@@ -140,14 +146,15 @@ function Formulaire({ fermer }: { fermer: () => void }) {
           <Button type="submit" variant="primary" className={BOUTON_TACTILE} loading={occupe} disabled={!codeValide || secret === ''}>Créer la boîte</Button>
         )}
       </div>
-    </form>
+    </form></Fenetre>
   );
 }
 
+function Fenetre({ fermer, children }: { fermer: () => void; children: ReactNode }) {
+  return <Modal open onClose={fermer} title="Ajouter une boîte" description="Un code de confirmation part à votre adresse de connexion. La boîte naît en pause.">{children}</Modal>;
+}
+
+/** Montée à l'ouverture seulement : aucun secret ne survit à la fermeture. */
 export function AjoutBoite({ ouvert, fermer }: { ouvert: boolean; fermer: () => void }) {
-  return (
-    <Modal open={ouvert} onClose={fermer} title="Ajouter une boîte" description="Un code de confirmation part à votre adresse de connexion. La boîte naît en pause.">
-      {ouvert ? <Formulaire fermer={fermer} /> : null}
-    </Modal>
-  );
+  return ouvert ? <Formulaire fermer={fermer} /> : null;
 }

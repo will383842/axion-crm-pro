@@ -170,7 +170,7 @@ export function RgpdRequestsPage() {
     setProcessNote('');
   };
   const fermerCreation = () => { setNewOpen(false); setNewEmail(''); setNewType('erasure'); };
-  const creation = useFermetureRetenue(createMut.isPending, fermerCreation);
+  const creation = useFermetureRetenue(createMut.isPending, fermerCreation, createMut.isPaused);
   const processMut = useMutation({
     // H46-008 — mesure du 2026-08-22, `RgpdRequestsController::process()` :
     // `return $this->ok(['request' => $req->fresh(), 'result' => $result])`.

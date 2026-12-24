@@ -4,7 +4,8 @@
  */
 import { useState } from 'react';
 import { CheckCircle2, Link2 } from 'lucide-react';
-import { EmptyState, PageHeader, QueryErrorState, Skeleton } from '@/components/ui';
+import { EmptyState, PageHeader, QueryErrorState, RelecturePerdue, Skeleton } from '@/components/ui';
+import { reponsePerdue } from '@/lib/api';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { OngletsReponses } from './OngletsReponses';
 import { CarteARattacher } from './composants/CarteARattacher';
@@ -13,8 +14,12 @@ import { useListeReponses } from './composants/requetes';
 export function ReponsesARattacherPage() {
   const produit = useProduitCourant();
   const liste = useListeReponses('a_rattacher');
-  const [message, setMessage] = useState<string | null>(null);
+  const [fait, setFait] = useState<string | null>(null);
+  /** La réponse dont le rattachement est resté sans réponse du serveur : partie de la liste relue, c'est fait. */
+  const [perdue, setPerdue] = useState<string | null>(null);
   const reponses = liste.data?.data ?? [];
+  const partie = perdue !== null && liste.data !== undefined && !reponses.some((r) => String(r.id) === perdue);
+  const message = partie ? 'C’est confirmé : cette réponse n’est plus à rattacher.' : fait;
 
   return (
     <div>
@@ -31,14 +36,15 @@ export function ReponsesARattacherPage() {
             <p>{message}</p>
           </div>
         ) : null}
+        {liste.isError && liste.data !== undefined && reponsePerdue(liste.error) ? <RelecturePerdue onRetry={() => void liste.refetch()} /> : null}
         {liste.isPending ? (
           <div role="status" aria-label="Chargement en cours"><Skeleton className="h-64 w-full" /></div>
-        ) : liste.isError ? (
+        ) : liste.isError && (liste.data === undefined || !reponsePerdue(liste.error)) ? (
           <QueryErrorState error={liste.error} contexte="les réponses à rattacher" onRetry={() => void liste.refetch()} />
         ) : reponses.length === 0 ? (
           <EmptyState icon={<Link2 />} title="Rien à rattacher" description="Toutes les réponses ont une fiche." />
         ) : (
-          reponses.map((r) => <CarteARattacher key={String(r.id)} reponse={r} onTerminee={(m) => setMessage(m)} />)
+          reponses.map((r) => <CarteARattacher key={String(r.id)} reponse={r} onTerminee={(m) => { setPerdue(null); setFait(m); }} onPerdue={() => { setFait(null); setPerdue(String(r.id)); }} />)
         )}
       </div>
     </div>

@@ -1,6 +1,6 @@
 /** Appels d'API et mutations des écrans de réponses (contrat : `backend/openapi/envoi/reponses.yaml`). */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '@/lib/api';
+import { api, reponsePerdue } from '@/lib/api';
 import type { components } from '@/features/envoi/api/reponses';
 import type { components as communs } from '@/features/envoi/api/commun';
 
@@ -73,6 +73,7 @@ function useGeste<V>(appel: (v: V) => Promise<ReponseApresGeste>) {
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: RACINE });
     },
+    onError: (e) => { if (reponsePerdue(e)) void client.invalidateQueries({ queryKey: RACINE }); },
   });
 }
 

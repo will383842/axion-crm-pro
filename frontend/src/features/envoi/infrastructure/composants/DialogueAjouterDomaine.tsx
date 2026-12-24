@@ -23,7 +23,7 @@ export function DialogueAjouterDomaine({ ouvert, fermer }: { ouvert: boolean; fe
     setErreur(null);
     fermer();
   };
-  const retenue = useFermetureRetenue(ajouter.isPending, fermerTout);
+  const retenue = useFermetureRetenue(ajouter.isPending, fermerTout, ajouter.isPaused);
 
   const envoyer = async () => {
     setErreur(null);

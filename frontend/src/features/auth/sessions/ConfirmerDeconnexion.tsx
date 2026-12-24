@@ -28,7 +28,7 @@ export function ConfirmerDeconnexion({ titre, description, succes, geste, onClos
       onClose();
     },
   });
-  const retenue = useFermetureRetenue(m.isPending, onClose);
+  const retenue = useFermetureRetenue(m.isPending, onClose, m.isPaused);
   return (
     <Modal
       open

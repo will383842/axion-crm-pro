@@ -1,6 +1,7 @@
 <?php
 
 use App\Exceptions\DelaiRequeteDepassee;
+use App\Http\Controllers\Api\Crm\ReseauApporteursController;
 use App\Http\Middleware\AuditHashChainLogger;
 use App\Http\Middleware\EnforceFirstLoginSetup;
 use App\Http\Middleware\EnsureCrmConsoleV2;
@@ -192,6 +193,10 @@ return Application::configure(basePath: dirname(__DIR__))
         // (G) 403 des routes d'envoi : forme du contrat commun.yaml#Erreur ({error, message}, en français).
         // Limité à /api/*/envoi/* : les autres routes gardent le rendu par défaut de Spatie.
         $exceptions->render(function (UnauthorizedException $e, Request $request) {
+            // V2-31b : le lien du réseau ne dit jamais si une fiche existe, même sans droit.
+            if ($request->routeIs('crm.reseau.lien')) {
+                return ReseauApporteursController::introuvable();
+            }
             if (! $request->is('api/*/envoi/*')) {
                 return null;
             }

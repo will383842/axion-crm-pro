@@ -16,7 +16,7 @@ export const api = axios.create({
 let csrfFetched = false;
 export async function ensureCsrf(): Promise<void> {
   if (csrfFetched) return;
-  await axios.get(`${baseURL}/sanctum/csrf-cookie`, { withCredentials: true });
+  await axios.get(`${baseURL}/sanctum/csrf-cookie`, { withCredentials: true, timeout: 30_000 });
   csrfFetched = true;
 }
 
@@ -220,6 +220,9 @@ export function reponsePerdue(error: unknown): boolean {
   const { nature, status } = qualifierErreur(error);
   return nature === 'reseau' || (status !== null && (status === 502 || status === 504 || (status >= 520 && status <= 524)));
 }
+
+/** À dire d'un geste dont la réponse s'est perdue, avec ce qu'il faut regarder ensuite. */
+export const GESTE_PERDU = 'La réponse du serveur s’est perdue : nous ne savons pas si c’est fait.';
 
 /** À dire quand la création depuis une liste a perdu sa réponse. */
 export const CREATION_PERDUE = 'La réponse du serveur s’est perdue : nous ne savons pas si c’est enregistré. Vérifiez la liste avant de recommencer.';

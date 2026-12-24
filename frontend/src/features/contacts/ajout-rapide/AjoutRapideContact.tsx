@@ -9,7 +9,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Button, Modal, QueryErrorState, useFermetureRetenue } from '@/components/ui';
-import { api } from '@/lib/api';
+import { api, CREATION_PERDUE, reponsePerdue } from '@/lib/api';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { ChampSaisie } from './ChampSaisie';
 import { PROVENANCES, erreursDeChamps, messageServeur, type AjoutReponse, type DoublonPropose, type DoublonsReponse } from './types';
@@ -68,12 +68,13 @@ export function AjoutRapideContact({ open, onClose }: { open: boolean; onClose: 
       onClose();
     },
     onError: (e) => {
+      if (reponsePerdue(e)) { setErreurs([CREATION_PERDUE]); void client.invalidateQueries({ queryKey: ['crm'] }); return; }
       const liste = erreursDeChamps(e);
       setErreurs(liste.length > 0 ? liste : [messageServeur(e) ?? 'L’ajout n’a pas pu être enregistré.']);
     },
   });
 
-  const retenue = useFermetureRetenue(envoyer.isPending, onClose);
+  const retenue = useFermetureRetenue(envoyer.isPending, onClose, envoyer.isPaused);
 
   const verifier = (): boolean => {
     const liste: string[] = [];

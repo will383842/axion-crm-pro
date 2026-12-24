@@ -164,3 +164,21 @@ test('un jeton EXPIRÉ ne livre rien', function () {
 
     $this->getJson('/api/v1/rgpd/export/jeton-perime')->assertNotFound();
 });
+
+test('a date egale, l ordre des demandes est fixe : aucune ne saute d une page a l autre', function (string $statut, bool $croissant) {
+    [$u, $espace] = makeRgpdUser();
+    $quand = now()->subDay();
+    $ids = [];
+    for ($i = 0; $i < 30; $i++) {
+        $ids[] = DB::table('rgpd_requests')->insertGetId([
+            'workspace_id' => $espace->id, 'type' => 'access', 'status' => 'pending', 'subject_email' => "ordre{$i}@example.test", 'requested_at' => $quand,
+        ]);
+    }
+    // L'ordre physique ne doit pas décider : on réécrit une ligne sur trois.
+    DB::table('rgpd_requests')->whereRaw('id % 3 = 0')->update(['metadata' => '{"relu":true}']);
+
+    $lus = collect([1, 2])->flatMap(fn (int $page) => $this->actingAs($u)
+        ->getJson("/api/v1/rgpd/requests?statut={$statut}&page={$page}")->assertOk()->json('data.*.id'))->all();
+
+    expect($lus)->toBe($croissant ? $ids : array_reverse($ids));
+})->with([['toutes', false], ['ouverte', true]]);

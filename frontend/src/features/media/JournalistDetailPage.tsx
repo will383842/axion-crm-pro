@@ -1,8 +1,8 @@
 import { Mic } from 'lucide-react';
 import { Link, useParams } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Card, EmptyState, PageHeader, Spinner, StatusPill } from "@/components/ui";
-import { api } from "@/lib/api";
+import { Button, Card, EmptyState, PageHeader, QueryErrorState, Spinner, StatusPill } from "@/components/ui";
+import { api, qualifierErreur } from "@/lib/api";
 // Saisie et historique viennent du panneau partagé : cette page n'en détient
 // plus de copie. Cf. l'en-tête de `JournalPresse.tsx`.
 import { ConsignerEchange, HistoriqueEchanges, dateFr, type TimelineItem } from "./JournalPresse";
@@ -93,7 +93,7 @@ const LIENS: Record<string, string> = {
 export function JournalistDetailPage() {
   const { journalistId } = useParams({ strict: false });
 
-  const { data, isLoading, isError } = useQuery<ShowResponse>({
+  const { data, isLoading, error, refetch } = useQuery<ShowResponse>({
     queryKey: ["journalist", journalistId],
     queryFn: async () => {
       const r = await api.get<ShowResponse>(`/journalists/${journalistId}`);
@@ -109,7 +109,11 @@ export function JournalistDetailPage() {
       </div>
     );
   }
-  if (isError || !data) {
+  // Une panne ou un refus ne prouve pas que la fiche n'existe pas : « introuvable » est réservé au vrai 404.
+  if (!data && error !== null && qualifierErreur(error).nature !== "introuvable") {
+    return <QueryErrorState error={error} contexte="la fiche de ce journaliste" onRetry={() => void refetch()} />;
+  }
+  if (!data) {
     return (
       <div>
         <EmptyState icon={<Mic />} title="Contact introuvable" description="Cette fiche n'existe pas ou a été supprimée." />

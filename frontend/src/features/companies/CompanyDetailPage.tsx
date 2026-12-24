@@ -10,9 +10,7 @@ import {
   CardEyebrow,
   CardHeader,
   CardTitle,
-  DropdownMenu,
   EmptyState,
-  IconButton,
   PageShell,
   QualityBadge,
   QueryErrorState,
@@ -231,25 +229,6 @@ export function CompanyDetailPage() {
           >
             {enrichMut.isPending ? 'Enrichissement…' : 'Enrichir maintenant'}
           </Button>
-          <Button variant="secondary" size="md">Exporter</Button>
-          <DropdownMenu
-            align="right"
-            trigger={
-              <IconButton label="Plus d'actions" variant="outline" size="md">
-                <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor" aria-hidden>
-                  <circle cx="4" cy="10" r="1.5" />
-                  <circle cx="10" cy="10" r="1.5" />
-                  <circle cx="16" cy="10" r="1.5" />
-                </svg>
-              </IconButton>
-            }
-            items={[
-              { id: 'vcf', label: 'Exporter en vCard (VCF)' },
-              { id: 'dup', label: 'Marquer doublon' },
-              { id: 'sep', label: '', divider: true },
-              { id: 'obsolete', label: 'Marquer obsolète', destructive: true },
-            ]}
-          />
         </div>
       </header>
 

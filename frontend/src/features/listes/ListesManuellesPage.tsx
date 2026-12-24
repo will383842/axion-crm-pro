@@ -128,7 +128,8 @@ export function ListesManuellesPage() {
         />
       ) : (
         <Card padding="none" className="overflow-hidden">
-          <table className="w-full text-sm">
+          <div role="group" aria-label="Tableau des listes" tabIndex={0} className="overflow-x-auto">
+          <table className="w-full min-w-[640px] text-sm">
             <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
               <tr>
                 <th className="px-4 py-2.5">Liste</th>
@@ -180,6 +181,7 @@ export function ListesManuellesPage() {
               ))}
             </tbody>
           </table>
+          </div>
         </Card>
       )}
     </div>

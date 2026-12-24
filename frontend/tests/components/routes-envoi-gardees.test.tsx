@@ -143,14 +143,36 @@ describe('Envoi actif mais utilisateur SANS accès — introuvable aussi', () =>
  * `return false` par `return true` dans le `catch` laissait tout vert.
  */
 describe('Garde fermée par défaut — un état illisible n’ouvre jamais Envoi', () => {
-  it('`/config/features` en erreur 500 → « Page introuvable »', async () => {
+  // Filet modifié : pourquoi — recette V3-V4, R8. L'état illisible reste FERMÉ (aucune page d'Envoi), mais il se dit comme une panne, avec
+  // « Réessayer », au lieu d'une « Page introuvable » trompeuse. La garde est plus stricte : elle refuse aussi le faux 404.
+  it.each([
+    ['`/config/features` en 500', '/config/features', () => HttpResponse.json({ message: 'Erreur serveur' }, { status: 500 })],
+    ['`/config/features` sans réponse', '/config/features', () => HttpResponse.error()],
+    ['`/auth/me` en 503', '/auth/me', () => HttpResponse.json({ message: 'Erreur serveur' }, { status: 503 })],
+  ])('%s → panne dite, Envoi reste fermé, puis « Réessayer » l’ouvre', async (_nom, chemin, reponse) => {
+    let panne = true;
     server.use(
-      http.get(apiUrl('/config/features'), () => HttpResponse.json({ message: 'Erreur serveur' }, { status: 500 })),
-      ...handlersEnvoi(),
+      http.get(apiUrl('/envoi/campagnes'), ({ request }) => { if (panne) throw new Error(`Envoi ouvert pendant la panne : ${request.url}`); return undefined; }),
+      http.get(apiUrl(chemin), () => (panne ? reponse() : undefined)),
+      getJson('/config/features', FEATURES_LES_DEUX_PRODUITS),
+      ...handlersEnvoi(), ...handlersDemoEnvoi,
     );
     await monter('/envoi/campagnes');
+    const alerte = await screen.findByRole('alert');
+    expect(alerte).toHaveTextContent(/les droits de votre espace/);
+    expect(screen.queryByText(/page introuvable/i)).toBeNull();
+    expect(screen.queryByRole('heading', { level: 1, name: 'Campagnes' })).toBeNull();
+    expect(alerte.textContent).not.toMatch(/envoi/i); // toujours aucun indice sur un produit peut-être absent
+
+    panne = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Réessayer' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Campagnes' }, { timeout: 5_000 })).toBeInTheDocument();
+  });
+
+  it.each([403, 404])('`/config/features` en %i : le serveur a répondu « non » → « Page introuvable », comme avant', async (status) => {
+    server.use(http.get(apiUrl('/config/features'), () => HttpResponse.json({}, { status })), ...handlersEnvoi());
+    await monter('/envoi/campagnes');
     expect(await screen.findByText(/page introuvable/i)).toBeInTheDocument();
-    expect(screen.queryByTestId('page-en-attente')).toBeNull();
   });
 
   it('`produits.envoi: \'oui\'` (valeur inconnue) → « Page introuvable »', async () => {

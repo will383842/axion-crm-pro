@@ -426,3 +426,47 @@ test('reclasser la commande dans le système « presse » est écrit comme CONDI
 test('domaine inexistant seulement si le résolveur l affirme pour IPv4 et IPv6', function (mixed $a, mixed $aaaa, bool $inexistant) {
     expect((new ExistenceDomaine(static fn (string $h, int $type): mixed => $type === DNS_A ? $a : $aaaa))->inexistant('zorglub.test'))->toBe($inexistant);
 })->with([[[], [], true], [false, false, false], [[], false, false], [false, [], false], [[], [['ipv6' => '2001:db8::1']], false]]);
+
+test('opposition levée : le média est repris au passage ordinaire, une seule fois ; tant qu elle tient, il n est ni relu ni retracé', function () {
+    // Une demande d'opposition en attente ferme le média par l'adresse de sa fiche ; refusée, elle ne compte plus.
+    $adresses = ['hebdo@zz-a.example', 'marin@zz-a.example'];
+    foreach ($adresses as $adresse) {
+        DB::table('rgpd_requests')->insert(['workspace_id' => $this->espace, 'type' => 'opposition', 'status' => 'pending', 'subject_email' => $adresse, 'created_at' => now(), 'updated_at' => now()]);
+    }
+    $demande = fn (string $adresse, string $statut) => DB::table('rgpd_requests')->where('subject_email', $adresse)->update(['status' => $statut]);
+    $traces = fn (int $id): int => DB::table('business_events')->where('resource_type', 'media')->where('resource_id', (string) $id)->count();
+    $editeur = fn (string $adresse): int => F::fiche($this->espace, 'ZZ Editrice', ['legal_form' => '5710', 'email_generic' => $adresse]);
+    $id = mrpMedia($this->espace, MRP_NOM, ['company_id' => $editeur($adresses[0])]);
+    $autre = mrpMedia($this->espace, 'Zorglub Marin', ['company_id' => $editeur($adresses[1])]);
+    $this->reseau = ['zorglub-hebdo.fr' => mrpSite(), 'zorglubmarin.fr' => mrpSite('Zorglub Marin')];
+    mrpLancer();
+    expect(mrpResultat($id))->toBeNull()->and($traces($id))->toBe(1)->and(mrpCurseur($this->espace))->toBeGreaterThanOrEqual($autre);
+
+    // L'opposition tient : aucun réseau, aucune trace de plus.
+    $this->demandes = [];
+    mrpLancer();
+    expect($this->demandes)->toBe([])->and($traces($id))->toBe(1);
+
+    // Levée pour le premier seulement : le média opposé ne prend pas sa place dans la limite.
+    $demande($adresses[0], 'rejected');
+    mrpLancer(['--limite' => '1']);
+    expect(mrpResultat($id))->toBe('site')->and(DB::table('media')->where('id', $id)->value('phone'))->toBe(MRP_NUMERO)
+        ->and(DB::table('media')->where('id', $autre)->value('website'))->toBeNull()->and($traces($autre))->toBe(1);
+
+    // Pas de boucle : une fois repris, il ne l'est plus.
+    $this->demandes = [];
+    mrpLancer();
+    expect($this->demandes)->toBe([]);
+
+    // Levée, puis en panne, puis de nouveau opposée : chaque passage conclut selon l'état du moment.
+    $demande($adresses[1], 'rejected');
+    $this->reseau = ['*' => 'delai'];
+    mrpLancer();
+    $demande($adresses[1], 'pending');
+    $this->reseau = ['zorglubmarin.fr' => mrpSite('Zorglub Marin')];
+    mrpLancer();
+    expect(DB::table('media')->where('id', $autre)->value('website'))->toBeNull();
+    $demande($adresses[1], 'rejected');
+    mrpLancer();
+    expect(DB::table('media')->where('id', $autre)->value('website'))->toBe('https://zorglubmarin.fr/');
+});

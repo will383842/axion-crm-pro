@@ -492,6 +492,8 @@ final class EnrichissementAnnuaire
         $fiches = $requete->get(['id', 'siren', 'legal_form', 'insee_non_diffusible_le', 'email_generic', 'phone', 'website', 'website_method', 'metadata', 'signals', 'field_origins'])->keyBy('id');
         $protegees = $this->protegees(array_keys($rapprochements));
         $opposees = $this->opposees($fiches->all(), $rapprochements);
+        // Un rebond ferme l'adresse de l'annuaire, ni écrite ni proposée, pas la fiche.
+        $fermees = array_flip((new StatutOpposition)->rebondsDurs(array_filter(array_map(static fn (array $r): ?string => $r[0]->email, $rapprochements))));
 
         foreach ($rapprochements as $id => [$o, $mode]) {
             $fiche = $fiches->get($id);
@@ -516,7 +518,7 @@ final class EnrichissementAnnuaire
                 continue;
             }
             $this->bilan[$mode]++;
-            $this->enrichir($fiche, $o, isset($protegees[$id]));
+            $this->enrichir($fiche, $o, isset($protegees[$id]), isset($fermees[$id]));
         }
     }
 
@@ -561,13 +563,13 @@ final class EnrichissementAnnuaire
         return [null, $ambigu ? 'ambigus' : 'non_rapproches'];
     }
 
-    private function enrichir(stdClass $fiche, OrganismeAnnuaire $o, bool $protegee): void
+    private function enrichir(stdClass $fiche, OrganismeAnnuaire $o, bool $protegee, bool $adresseFermee): void
     {
         $origines = json_decode(is_string($fiche->field_origins ?? null) ? $fiche->field_origins : '{}', true);
         $origines = is_array($origines) ? $origines : [];
         $metadata = json_decode(is_string($fiche->metadata ?? null) ? $fiche->metadata : '{}', true);
         $metadata = is_array($metadata) ? $metadata : [];
-        $valeurs = ['email_generic' => $o->email, 'phone' => $o->telephone, 'website' => $o->site];
+        $valeurs = ['email_generic' => $adresseFermee ? null : $o->email, 'phone' => $o->telephone, 'website' => $o->site];
 
         $maj = [];
         $siteConfirme = false;
@@ -726,7 +728,7 @@ final class EnrichissementAnnuaire
             $lignes[$id . ':annuaire'] = ['email' => $rapprochements[$id][0]->email, 'siren' => null];
         }
         $opposees = [];
-        foreach ((new StatutOpposition)->pourLignes($this->workspaceId, $lignes) as $cle => $statut) {
+        foreach ((new StatutOpposition)->pourLignes($this->workspaceId, $lignes, sansRebondsDurs: true) as $cle => $statut) {
             if ($statut['opposee']) {
                 $opposees[(int) $cle] = true; // « 12:fiche » → 12
             }

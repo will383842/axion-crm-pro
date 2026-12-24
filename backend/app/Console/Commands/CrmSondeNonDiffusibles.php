@@ -2,8 +2,8 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\ParcourtLesEspaces;
 use App\Socle\Alertes\Alerte;
-use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -57,10 +57,13 @@ use Illuminate\Support\Facades\Log;
  *
  *   FAILURE + alerte  au moins une fiche marquée `[ND]` (formes 1 ou 2)
  *   FAILURE + alerte  au moins une fiche INSEE sans dénomination (forme 3)
+ *   FAILURE           rien n'a pu être lu, ou un espace est illisible : elle ne conclut pas
  *   SUCCESS           aucune des deux — et elle dit sur quoi elle a compté
  */
 class CrmSondeNonDiffusibles extends Command
 {
+    use ParcourtLesEspaces;
+
     public const SIGNATURE_PLANIFIEE = 'crm:sonde-non-diffusibles';
 
     public const PREFIXE_ALERTE = '[C19-010] une fiche NON DIFFUSIBLE est en base';
@@ -71,9 +74,9 @@ class CrmSondeNonDiffusibles extends Command
 
     public function handle(): int
     {
-        // ⚠️ `runWithoutScope()` : cette sonde compte à travers TOUS les espaces,
-        // et elle n'en a aucun — c'est une tâche planifiée. La ceinture
-        // applicative est levée explicitement, et la raison part au journal.
+        // Un espace apres l'autre, contexte pose : sans lui, la RLS cache toutes les
+        // lignes et la sonde annoncait « 0 » sans avoir rien lu. Le filtre explicite
+        // evite qu'un role qui contourne la RLS compte chaque fiche plusieurs fois.
         // ⚠️ CHAQUE LECTURE NOMME `deleted_at`, ET CE N'EST PAS DECORATIF.
         //
         // La garde `B10-016-PORTEE` compte les lectures qui ignorent `deleted_at`
@@ -86,32 +89,31 @@ class CrmSondeNonDiffusibles extends Command
         // version : une fiche non diffusible EN CORBEILLE reste de la donnee
         // personnelle STOCKEE — mais elle ne se traite pas du meme geste qu'une
         // fiche vivante. Les compter ensemble melangeait deux situations.
-        [$marquees, $marqueesCorbeille, $sansNom, $total] = WorkspaceContext::runWithoutScope(
-            'sonde C19-010 : compter les fiches non diffusibles, tous espaces confondus',
-            static fn (): array => [
-                (int) DB::table('companies')
-                    ->whereNull('deleted_at')
-                    ->whereRaw("position('[ND]' in denomination) > 0")
-                    ->count(),
-                (int) DB::table('companies')
-                    ->whereNotNull('deleted_at')
-                    ->whereRaw("position('[ND]' in denomination) > 0")
-                    ->count(),
-                // ⚠️ On restreint a `discovery_source = 'insee'` : une fiche sans
-                // denomination venue d'ailleurs (import manuel, campagne) n'a rien
-                // a voir avec l'opposition INSEE, et la compter ferait crier la
-                // sonde sur un stock qu'aucun geste ne peut reduire. Une alarme
-                // qu'on ne peut pas eteindre finit ignoree.
-                (int) DB::table('companies')
-                    ->whereNull('deleted_at')
-                    ->whereNull('denomination')
-                    ->where('discovery_source', 'insee')
-                    ->count(),
-                (int) DB::table('companies')->whereNull('deleted_at')->count(),
-            ],
-        );
+        //
+        // ⚠️ `sans_nom` est restreint a `discovery_source = 'insee'` : une fiche sans
+        // denomination venue d'ailleurs (import manuel, campagne) n'a rien a voir avec
+        // l'opposition INSEE, et la compter ferait crier la sonde sur un stock
+        // qu'aucun geste ne peut reduire. Une alarme qu'on ne peut pas eteindre finit
+        // ignoree.
+        $n = [];
+        $illisibles = 0;
+        $this->dansChaqueEspace($this->additionner(static fn (string $espace): object => DB::table('companies')->where('workspace_id', $espace)
+            ->selectRaw("count(*) FILTER (WHERE deleted_at IS NULL AND position('[ND]' in denomination) > 0) AS marquees,
+                count(*) FILTER (WHERE deleted_at IS NOT NULL AND position('[ND]' in denomination) > 0) AS corbeille,
+                count(*) FILTER (WHERE deleted_at IS NULL AND denomination IS NULL AND discovery_source = 'insee') AS sans_nom,
+                count(*) FILTER (WHERE deleted_at IS NULL) AS vivantes, count(*) AS lues")->firstOrFail(), $n, $illisibles), corbeille: true);
+        [$marquees, $marqueesCorbeille, $sansNom, $total] = [$n['marquees'] ?? 0, $n['corbeille'] ?? 0, $n['sans_nom'] ?? 0, $n['vivantes'] ?? 0];
+
+        $manquee = $this->lectureManquee($n['lues'] ?? 0, $illisibles, 'fiche');
+        if ($manquee !== null) {
+            Log::critical('[C19-010] ' . $manquee);
+            $this->error($manquee);
+        }
 
         if ($marquees === 0 && $marqueesCorbeille === 0 && $sansNom === 0) {
+            if ($manquee !== null) {
+                return self::FAILURE;
+            }
             // Le silence est mérité — et il dit sur quoi il a été mesuré, sans
             // quoi personne ne peut juger si la sonde a vraiment regardé.
             $this->info(sprintf(

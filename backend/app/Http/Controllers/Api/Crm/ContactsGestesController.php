@@ -204,7 +204,7 @@ class ContactsGestesController extends ConsoleController
         try {
             $v = (new StatutOpposition)->pourLignes($workspaceId, [
                 $c->id => ['email' => is_string($c->email) ? $c->email : null, 'siren' => is_string($c->siren) ? $c->siren : null],
-            ]);
+            ], sansRebondsDurs: true); // appel ou rappel : un rebond ne ferme que l'adresse
         } catch (\Throwable) {
             return null;
         }

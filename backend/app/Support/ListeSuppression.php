@@ -28,6 +28,12 @@ final class ListeSuppression
     /** Adresse syntaxiquement invalide. */
     public const SYNTAXE_INVALIDE = 'invalid_syntax';
 
+    /**
+     * Des FAITS techniques, pas des volontés : ils ferment l'ADRESSE (jamais réécrite, jamais destinataire), pas la fiche qui la porte.
+     * Plainte et décision humaine n'en sont pas : elles ferment tout.
+     */
+    public const FERMENT_L_ADRESSE_SEULE = [self::REBOND_DUR, self::REBOND_TEMPORAIRE, self::SYNTAXE_INVALIDE];
+
     /** Indicatifs d'outre-mer dont le numéro national garde neuf chiffres après le 0. */
     public const INDICATIFS_OUTRE_MER = ['262', '508', '590', '594', '596'];
 

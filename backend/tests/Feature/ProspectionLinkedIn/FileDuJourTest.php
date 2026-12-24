@@ -2,6 +2,7 @@
 
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\ProspectionLinkedIn\Arret;
+use App\ProspectionLinkedIn\ControlesProspect;
 use App\ProspectionLinkedIn\FileDuJour;
 use App\ProspectionLinkedIn\Plafonds;
 use App\Support\ListeSuppression;
@@ -10,6 +11,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
 /*
@@ -401,3 +403,18 @@ test('aucune suppression : la file ne retire ni prospect ni journal', function (
         . file_get_contents(base_path('app/ProspectionLinkedIn/Plafonds.php')) . file_get_contents(base_path('app/ProspectionLinkedIn/Arret.php'));
     expect($sources)->not->toContain('->delete(')->not->toContain('DELETE FROM')->not->toContain('TRUNCATE')->not->toContain('Http::');
 });
+
+test('un rebond de l’adresse ne marque jamais le prospect opposé ; un refus, si', function (string $motif, bool $libre) {
+    $ws = F::espace();
+    $contact = F::contact($ws, F::fiche($ws, 'ZZ LIBRE'), 'Zed', 'Zz-Prospect', ['email' => 'zed@zz-a.example']);
+    ListeSuppression::inscrire('zed@zz-a.example', $motif, 'test');
+    $prospect = (object) ['id' => (string) Str::uuid(), 'linkedin_slug' => 'zz-prospect-fictif', 'contact_id' => $contact, 'siren' => null];
+
+    expect((new ControlesProspect)->opposes($ws, [$prospect]))->toBe($libre ? [] : [$prospect->id]);
+})->with([
+    'rebond dur' => [ListeSuppression::REBOND_DUR, true],
+    'rebonds temporaires répétés' => [ListeSuppression::REBOND_TEMPORAIRE, true],
+    'syntaxe invalide' => [ListeSuppression::SYNTAXE_INVALIDE, true],
+    'plainte' => [ListeSuppression::PLAINTE, false],
+    'décision humaine' => [ListeSuppression::MANUEL, false],
+]);

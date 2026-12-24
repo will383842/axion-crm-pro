@@ -2,8 +2,8 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Concerns\ParcourtLesEspaces;
 use App\Crm\Identite\CleDePersonne;
-use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -48,14 +48,17 @@ use Illuminate\Support\Facades\Log;
  *
  *   CRITICAL  le secret est absent      → la fiche 360° est inatteignable
  *   WARNING   secret posé, stock à faire → il reste N fiches à rattacher
+ *   CRITICAL  rien n'a pu être lu, ou un espace est illisible : elle ne conclut pas
  *   (rien)    secret posé, stock rempli  → le silence est alors mérité
  *
- * Elle sort en ÉCHEC dans les deux premiers cas : le crochet `onFailure()` de
+ * Elle sort en ÉCHEC dans les trois premiers cas : le crochet `onFailure()` de
  * `routes/console.php` transforme cet échec en alerte, comme pour les
  * partitions.
  */
 class CrmSondeCleDePersonne extends Command
 {
+    use ParcourtLesEspaces;
+
     public const SIGNATURE_PLANIFIEE = 'crm:sonde-cle-personne';
 
     public const PREFIXE_ALERTE = '[A05-001] fiche 360 INATTEIGNABLE';
@@ -83,28 +86,27 @@ class CrmSondeCleDePersonne extends Command
 
         // ── 2. LE STOCK ─────────────────────────────────────────────────────
         //
-        // ⚠️ `runWithoutScope()` : cette sonde compte a travers TOUS les espaces,
-        // et elle n'en a aucun — c'est une tache planifiee. La ceinture
-        // applicative est levee explicitement, et elle le DIT (le nom de la
-        // raison part dans le journal). Le jour ou `CRM_DB_APP_ROLE_ENABLED`
-        // sera arme, cette lecture rendra 0 comme toutes les autres : la sonde
-        // annoncera alors « rien a faire » a tort, et c'est le meme piege que
-        // celui documente dans `RunsInWorkspace::espaceDepuisLaLigne()`.
-        $restants = WorkspaceContext::runWithoutScope(
-            'sonde A05-001 : compter les fiches sans cle de rapprochement, tous espaces confondus',
-            // ⚠️ `whereNull('deleted_at')` : une fiche EN CORBEILLE n'a pas besoin
-            // de cle de rapprochement — sa fiche 360 n'a pas a etre atteignable.
-            // La compter ferait crier la sonde sur un stock que personne ne doit
-            // rattacher, et une alarme qu'on ne peut pas eteindre finit ignoree.
-            // (La garde `B10-016-PORTEE PLAFOND` l'a d'ailleurs releve en CI :
-            // sans ce filtre, cette ligne devenait une lecture AVEUGLE de plus.)
-            static fn (): int => (int) DB::table('contacts')
-                ->whereNull('deleted_at')
-                ->whereNull('person_key')
-                ->whereNotNull('email')
-                ->whereRaw("btrim(email::text) <> ''")
-                ->count(),
-        );
+        // Un espace apres l'autre, contexte pose : sans lui, la RLS cache toutes les
+        // lignes et la sonde annoncait « aucune fiche en attente » sans avoir rien lu.
+        // Le filtre explicite evite qu'un role qui contourne la RLS compte double.
+        //
+        // ⚠️ `deleted_at IS NULL` : une fiche EN CORBEILLE n'a pas besoin de cle de
+        // rapprochement — sa fiche 360 n'a pas a etre atteignable. La compter ferait
+        // crier la sonde sur un stock que personne ne doit rattacher, et une alarme
+        // qu'on ne peut pas eteindre finit ignoree.
+        $n = [];
+        $illisibles = 0;
+        $this->dansChaqueEspace($this->additionner(static fn (string $espace): object => DB::table('contacts')->where('workspace_id', $espace)
+            ->selectRaw("count(*) FILTER (WHERE deleted_at IS NULL AND person_key IS NULL AND btrim(email::text) <> '') AS restants,
+                count(*) FILTER (WHERE deleted_at IS NULL AND person_key IS NOT NULL) AS rattachees,
+                count(*) FILTER (WHERE deleted_at IS NULL AND COALESCE(btrim(email::text), '') = '') AS sans_adresse, count(*) AS lues")->firstOrFail(), $n, $illisibles), corbeille: true);
+        $restants = $n['restants'] ?? 0;
+
+        $manquee = $this->lectureManquee($n['lues'] ?? 0, $illisibles, 'personne');
+        if ($manquee !== null) {
+            Log::critical('[A05-001] ' . $manquee);
+            $this->error($manquee);
+        }
 
         if ($restants > 0) {
             $message = self::PREFIXE_ALERTE . ' : le secret est bien pose, mais ' . $restants
@@ -115,6 +117,10 @@ class CrmSondeCleDePersonne extends Command
             Log::warning($message);
             $this->warn($message);
 
+            return self::FAILURE;
+        }
+
+        if ($manquee !== null) {
             return self::FAILURE;
         }
 
@@ -131,22 +137,12 @@ class CrmSondeCleDePersonne extends Command
         // Un operateur qui lit « rien a faire » peut en conclure que toutes les
         // personnes ont une fiche 360. Ce n'est pas le cas, et ce n'est pas un
         // defaut a reparer : c'est une couverture a connaitre. La sonde la DIT.
-        [$rattachees, $sansAdresse] = WorkspaceContext::runWithoutScope(
-            'sonde A05-001 : mesurer la couverture du rapprochement, tous espaces confondus',
-            static fn (): array => [
-                (int) DB::table('contacts')->whereNull('deleted_at')->whereNotNull('person_key')->count(),
-                (int) DB::table('contacts')->whereNull('deleted_at')
-                    ->where(fn ($q) => $q->whereNull('email')->orWhereRaw("btrim(email::text) = ''"))
-                    ->count(),
-            ],
-        );
-
         $this->info(sprintf(
             'Cle de rapprochement : secret pose, aucune fiche en attente. '
             . 'Couverture : %s fiche(s) rattachee(s) ; %s sans adresse, donc hors de portee '
             . 'du rapprochement (la cle se calcule sur l adresse).',
-            number_format($rattachees, 0, ',', ' '),
-            number_format($sansAdresse, 0, ',', ' '),
+            number_format($n['rattachees'] ?? 0, 0, ',', ' '),
+            number_format($n['sans_adresse'] ?? 0, 0, ',', ' '),
         ));
 
         return self::SUCCESS;

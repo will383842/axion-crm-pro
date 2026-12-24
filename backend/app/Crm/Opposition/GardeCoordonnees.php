@@ -14,7 +14,7 @@ use Throwable;
  * LECTURE SEULE, sans règle nouvelle : `StatutOpposition` (organisation, adresse, comme `ValeurOpposee::email`) et
  * `ValeurOpposee::telephones` (numéro), par lot, dans l'espace donné. Registre illisible : `OppositionsIllisibles`, jamais « non opposé ».
  *
- * Un rebond dur SANS opposition ferme l'ADRESSE (jamais réécrite), pas la fiche qui la porte : elle continue d'être enrichie.
+ * Un rebond (dur, ou temporaire répété) ou une syntaxe invalide, SANS opposition, ferme l'ADRESSE (jamais réécrite), pas la fiche qui la porte : elle continue d'être enrichie.
  */
 final class GardeCoordonnees
 {

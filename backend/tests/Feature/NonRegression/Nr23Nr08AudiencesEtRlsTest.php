@@ -167,14 +167,9 @@ test('NR-08 témoin : le rôle de production ne contourne PAS la RLS (sans conte
     }
 });
 
-test('NR-08 CONSTAT : la sonde « non diffusibles » (06:20) est AVEUGLE sous le rôle de production (à corriger par S7)', function () {
-    // ⚠️ Défaut constaté par R0, NON corrigé ici (le filet constate). Sous `pgsql_app`
-    // (RLS forcée), `runWithoutScope()` « ne lève pas la RLS » (WorkspaceContext) :
-    // la sonde ne voit AUCUNE fiche et sort en succès (code 0) alors que deux
-    // fiches « [ND] » existent. Aujourd’hui la production tourne avec
-    // `CRM_DB_APP_ROLE_ENABLED=false`, donc la sonde voit : le risque devient réel
-    // le jour où S7 arme le rôle. Quand S7 la corrigera, ce test rougira (code 1) :
-    // c’est voulu — S7 le mettra à jour avec « Filet modifié : pourquoi ».
+test('NR-08 la sonde « non diffusibles » (06:20) VOIT les fiches de chaque espace sous le rôle de production', function () {
+    // R0 avait constaté l'inverse (code 0 malgré deux fiches « [ND] » : la RLS les cachait) et annoncé que ce test changerait
+    // avec la correction. La sonde pose maintenant chaque espace : elle crie sous les deux rôles, avec le même compte.
     $e = nr08Espaces();
     try {
         foreach ($e as $espace) {
@@ -190,13 +185,16 @@ test('NR-08 CONSTAT : la sonde « non diffusibles » (06:20) est AVEUGLE sous le
         try {
             DB::setDefaultConnection('pgsql_owner');
             $codeProprietaire = Artisan::call('crm:sonde-non-diffusibles');
+            $sortieProprietaire = Artisan::output();
         } finally {
             DB::setDefaultConnection($precedente);
         }
         $codeProduction = nr08SousRoleProduction(fn () => Artisan::call('crm:sonde-non-diffusibles'));
+        $sortieProduction = Artisan::output();
 
         expect($codeProprietaire)->toBe(1)
-            ->and($codeProduction)->toBe(0);
+            ->and($codeProduction)->toBe(1)
+            ->and($sortieProduction)->toContain('2 fiche(s) VIVANTES')->toBe($sortieProprietaire);
     } finally {
         nr08Nettoyer($e);
     }
@@ -249,7 +247,7 @@ test('NR-08 l’inventaire des tâches planifiées sous RLS est celui de la phot
     $jouees = [
         'audiences:full-refresh' => 'jouee',
         'envoi:relancer-effets-opposition' => 'jouee',
-        'crm:sonde-non-diffusibles' => 'jouee : AVEUGLE sous RLS (code 0 malgre des fiches [ND]), a corriger par S7',
+        'crm:sonde-non-diffusibles' => 'jouee',
     ];
     $inventaire = [];
     foreach (app(Schedule::class)->events() as $evenement) {

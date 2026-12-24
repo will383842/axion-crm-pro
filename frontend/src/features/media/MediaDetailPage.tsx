@@ -2,8 +2,8 @@ import { Newspaper } from 'lucide-react';
 import { useParams, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Card, EmptyState, Spinner, Tabs, cn, type TabItem } from "@/components/ui";
-import { api } from "@/lib/api";
+import { Card, EmptyState, QueryErrorState, Spinner, Tabs, cn, type TabItem } from "@/components/ui";
+import { api, qualifierErreur } from "@/lib/api";
 import { rechercheDeLaListe } from "@/hooks/useEtatListe";
 import { MEDIA_TYPE_OPTIONS, type MediaItem } from "./MediaListPage";
 import { ConsignerEchange, HistoriqueEchanges, type TimelineItem } from "./JournalPresse";
@@ -66,7 +66,7 @@ export function MediaDetailPage() {
   const { mediaId } = useParams({ strict: false });
   const [onglet, setOnglet] = useState<OngletFiche>("tout");
 
-  const { data: reponse, isLoading, isError } = useQuery<ShowResponse>({
+  const { data: reponse, isLoading, error, refetch } = useQuery<ShowResponse>({
     queryKey: ["media", mediaId],
     queryFn: async () => {
       const r = await api.get<ShowResponse>(`/media/${mediaId}`);
@@ -82,7 +82,11 @@ export function MediaDetailPage() {
       </div>
     );
   }
-  if (isError || !reponse?.data) {
+  // Une panne ou un refus ne prouve pas que la fiche n'existe pas : « introuvable » est réservé au vrai 404.
+  if (!reponse?.data && error !== null && qualifierErreur(error).nature !== "introuvable") {
+    return <QueryErrorState error={error} contexte="la fiche de ce média" onRetry={() => void refetch()} />;
+  }
+  if (!reponse?.data) {
     return (
       <div>
         <EmptyState icon={<Newspaper />} title="Média introuvable" description="Ce média n'existe pas ou a été supprimé." />

@@ -333,6 +333,7 @@ export function Assistant({
   const raisonGrisees =
     estReseau(saisie) ? 'une campagne au réseau se règle entièrement à l’étape 1.'
     : saisie.cible === null ? 'elles s’ouvrent quand la cible est choisie.'
+    : bloquants !== null && bloquants > 0 ? 'corrigez d’abord ce qui est marqué « Bloquant » à l’étape 4, Vérification.'
     : 'terminez d’abord les étapes qui précèdent.';
 
   const nomsMessages = useMemo(

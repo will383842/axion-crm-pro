@@ -12,7 +12,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/ui/PageHeader";
-import { api } from "@/lib/api";
+import { QueryErrorState } from "@/components/ui";
+import { api, qualifierErreur } from "@/lib/api";
 import { COMPTEURS_A_TRAITER_KEY } from "@/features/a-traiter/compteurs";
 import { RelanceEnLecture } from "./RelanceEnLecture";
 import { useMesPermissions } from "@/lib/permissions";
@@ -97,7 +98,8 @@ export function EvenementDetailPage() {
   const {
     data: e,
     isLoading,
-    isError,
+    error,
+    refetch,
   } = useQuery({
     queryKey: ["evenement", eventId],
     enabled: Boolean(eventId),
@@ -140,7 +142,10 @@ export function EvenementDetailPage() {
   });
 
   if (isLoading) return <p className="text-sm text-slate-500">Chargement…</p>;
-  if (isError || !e)
+  // Une panne ou un refus ne prouve pas que la fiche n'existe pas : « introuvable » est réservé au vrai 404.
+  if (!e && error !== null && qualifierErreur(error).nature !== "introuvable")
+    return <QueryErrorState error={error} contexte="la fiche de cet événement" onRetry={() => void refetch()} />;
+  if (!e)
     return <p className="text-sm text-red-600">Événement introuvable.</p>;
 
   return (

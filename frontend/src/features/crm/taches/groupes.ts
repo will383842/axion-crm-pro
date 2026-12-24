@@ -4,6 +4,7 @@ export interface GroupesTaches {
   enRetard: Tache[];
   aujourdhui: Tache[];
   semaine: Tache[];
+  plusTard: Tache[];
   faites: Tache[];
 }
 
@@ -26,7 +27,7 @@ function parEcheance(a: Tache, b: Tache): number {
 
 /**
  * Range les tâches selon le « aujourd'hui » donné par le serveur. Les tâches
- * faites vont à part ; plus tard que dimanche, une tâche n'est pas affichée.
+ * faites vont à part ; après dimanche, une tâche va dans « Plus tard » : aucune ne disparaît.
  */
 export function grouper(taches: readonly Tache[], aujourdhui: string): GroupesTaches {
   const dimanche = finDeSemaine(aujourdhui);
@@ -35,6 +36,7 @@ export function grouper(taches: readonly Tache[], aujourdhui: string): GroupesTa
     enRetard: ouvertes.filter((t) => t.echeance < aujourdhui).sort(parEcheance),
     aujourdhui: ouvertes.filter((t) => t.echeance === aujourdhui).sort(parEcheance),
     semaine: ouvertes.filter((t) => t.echeance > aujourdhui && t.echeance <= dimanche).sort(parEcheance),
+    plusTard: ouvertes.filter((t) => t.echeance > dimanche).sort(parEcheance),
     faites: taches.filter((t) => t.faite).sort((a, b) => (b.faite_le ?? '').localeCompare(a.faite_le ?? '')),
   };
 }

@@ -11,9 +11,12 @@ use App\Envoi\Exceptions\EnvoiRefuse;
 use App\Envoi\Exceptions\InjectionIncertaine;
 use App\Envoi\Exceptions\RefusDefinitifServeur;
 use App\Envoi\JourEnvoi;
+use App\Envoi\Message\ComposeurMessage;
+use App\Envoi\Message\SignatureDkim;
 use App\Envoi\PasserelleLocale;
 use App\Envoi\Registre\LectureRegistre;
 use App\Envoi\Sequence\ComposeurSequence;
+use App\Envoi\Sequence\ComposeurSequenceMessage;
 use App\Envoi\Sequence\DemandeComposition;
 use App\Envoi\Sequence\Inscriptions;
 use App\Envoi\Sequence\LecteurFicheDb;
@@ -59,11 +62,11 @@ beforeEach(function () {
 afterEach(fn () => WorkspaceContext::clear());
 
 /** Une séquence d'une étape (même texte à chaque appel : c'est donc LE MÊME message) et l'inscription du contact. */
-function srgInscrire(object $t): string
+function srgInscrire(object $t, string $sujet = 'Objet', string $corps = 'Bonjour {{prenom|vous}}'): string
 {
     $sid = (string) Str::uuid();
     DB::table('envoi_sequences')->insert(['id' => $sid, 'workspace_id' => $t->ws, 'nom' => 'ZZ', 'fenetre_debut' => 9, 'fenetre_fin' => 17]);
-    DB::table('envoi_sequence_etapes')->insert(['workspace_id' => $t->ws, 'sequence_id' => $sid, 'rang' => 1, 'delai_jours_ouvres' => 0, 'sujet' => 'Objet', 'corps' => 'Bonjour {{prenom|vous}}']);
+    DB::table('envoi_sequence_etapes')->insert(['workspace_id' => $t->ws, 'sequence_id' => $sid, 'rang' => 1, 'delai_jours_ouvres' => 0, 'sujet' => $sujet, 'corps' => $corps]);
 
     return (new Inscriptions(new LecteurFicheDb))->inscrire($t->ws, $sid, $t->contact, $t->t);
 }
@@ -75,11 +78,11 @@ function srgPasserelle(object $t): PasserelleLocale
 }
 
 /** Un tour du séquenceur ; sans serveur fourni : la vraie passerelle devant le faux serveur. */
-function srgTour(object $t, ?ServeurEnvoi $serveur = null): array
+function srgTour(object $t, ?ServeurEnvoi $serveur = null, ?ComposeurSequence $composeur = null): array
 {
     $jour = $t->t->format('c');
     DB::table('envoi_domaines')->where('workspace_id', $t->ws)->update(['dmarc_verifie_le' => $jour, 'spf_verifie_le' => $jour, 'dkim_verifie_le' => $jour]);
-    $composeur = new class implements ComposeurSequence
+    $composeur ??= new class implements ComposeurSequence
     {
         public function composer(DemandeComposition $d): string
         {
@@ -124,6 +127,34 @@ test('temps C : départ parti, puis contenu chiffré, puis registre, et le texte
     $lu = app(LectureRegistre::class)->lire(User::findOrFail($this->auteur), $this->ws, $c->id, SRG_ADRESSE, 'test');
     expect($lu['objet'])->toBe('Objet')->and($lu['texte'])->toBe('Bonjour Alix');
 });
+
+test('le registre garde EXACTEMENT l objet et le texte partis, même quand une valeur a laissé sa place au repli', function (string $societe, string $objet, string $texte) {
+    config(['envoi.cle_desinscription' => str_repeat('k', 40), 'envoi.desinscription_hote' => 'app', 'envoi.desinscription_hotes' => ['app' => 'https://app.example.test', 'api' => 'https://api.example.test']]);
+    DB::table('envoi_inscriptions')->where('id', $this->ins)->update(['statut' => 'arretee', 'motif_arret' => 'test']);
+    DB::table('companies')->where('workspace_id', $this->ws)->update(['denomination' => $societe]);
+    srgInscrire($this, 'Pour {{organisation|vous}}', "Bonjour {{prenom|vous}},\nIci axion-ia.com {{organisation|votre société}}");
+    $parti = null;
+    $espion = new ServeurEspion(function (MessageAEnvoyer $m) use (&$parti): ResultatInjection {
+        $parti = $m->corps;
+
+        return ResultatInjection::accepte('sim-1');
+    });
+    $composeur = new ComposeurSequenceMessage(new ComposeurMessage(SRG_DOMAINE, null, SignatureDkim::Serveur), ['raison_sociale' => 'ZZ', 'forme' => 'SAS', 'adresse_postale' => '1 rue Exemple', 'bloc_information' => 'Article 14.']);
+
+    expect(srgTour($this, $espion, $composeur))->toBe([Sequenceur::ENVOYE => 1]);
+    // Relu dans le message remis au serveur : l'en-tête, puis la partie texte avant le pied.
+    expect(preg_match('/^Subject: (.*)\r$/m', $parti, $s))->toBe(1)
+        ->and(preg_match('~text/plain.*?\r\n\r\n(.*?)\r\n\r\n--~s', $parti, $c))->toBe(1);
+    $envoye = ['objet' => $s[1], 'texte' => str_replace("\r\n", "\n", quoted_printable_decode($c[1]))];
+    expect($envoye)->toBe(['objet' => $objet, 'texte' => $texte]);
+
+    Gate::before(fn () => true);
+    $lu = app(LectureRegistre::class)->lire(User::findOrFail($this->auteur), $this->ws, DB::table('envoi_registre_envois')->sole()->contenu_id, SRG_ADRESSE, 'test');
+    expect(['objet' => $lu['objet'], 'texte' => $lu['texte']])->toBe($envoye);
+})->with([
+    'valeur écartée' => ['.NET Conseil', 'Pour vous', "Bonjour Alix,\nIci axion-ia.com votre société"],
+    'témoin : valeur gardée' => ['ZZ Conseil', 'Pour ZZ Conseil', "Bonjour Alix,\nIci axion-ia.com ZZ Conseil"],
+]);
 
 test('2 tours = 1 envoi : second tour sans effet, puis reprise après plantage conclue par le REGISTRE sans rappeler le serveur', function () {
     $espion = new ServeurEspion(fn (): ResultatInjection => ResultatInjection::accepte('sim-1'));   // ne sait PAS dire « déjà accepté »

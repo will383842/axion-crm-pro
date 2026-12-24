@@ -81,7 +81,7 @@ function lenLire(User $u): array
 test('membre avec le droit, ou propriétaire de l’espace principal : tout se lit', function (string $cas) {
     $r = lenLire($u = lenCompte($cas));
 
-    expect($r['liste'][0])->toBe(200)->and($r['liste'][1]['meta']['total'])->toBe(1)
+    expect($r['liste'][0])->toBe(200)->and($r['liste'][1]['meta']['total'])->toBe(1)->and($r['liste'][1]['meta'])->not->toHaveKey('lisible')
         ->and($r['fiche'][1]['data']['id'] ?? null)->toBe($this->apporteur)
         ->and($r['lien'])->toBe([200, ['data' => ['id' => $this->apporteur]]])
         ->and($r['historique'][1])->toHaveCount(1)
@@ -112,7 +112,7 @@ test('sinon : la même réponse que si l’espace n’existait pas', function (s
     $absent = lenLire($u);
 
     expect(array_slice($refus, 0, 6))->toBe(array_slice($absent, 0, 6))
-        ->and($refus['liste'])->toBe([200, ['data' => [], 'meta' => ['total' => 0]]])
+        ->and($refus['liste'])->toBe([200, ['data' => [], 'meta' => ['total' => 0, 'lisible' => false]]])
         ->and($refus['fiche'])->toBe([404, ['erreur' => 'introuvable']])
         ->and($refus['lien'])->toBe([404, ['erreur' => 'introuvable']])
         ->and($refus['historique'])->toBe($cas === 'membre principal non propriétaire' ? [403, null] : [200, []])

@@ -1,14 +1,16 @@
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { isAxiosError } from 'axios';
 import { Send } from 'lucide-react';
 import { Button, useEcranQuitte } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { messageErreur } from '../../infrastructure/composants/format';
 import { garderBrouillon, lireBrouillon, useBrouillonGarde, type Brouillon } from './brouillons';
-import { ENVOI_NON_VERIFIE, GESTE_HORS_LIGNE, PERDU_ENVOI, type Reponse } from './libelles';
-import { FicheNonRelue, HorsLigne, useEnvois, useRaccourcis, useRepondre } from './requetes';
+import { FICHE_RELIEE, GESTE_HORS_LIGNE, PERDU_ENVOI, PREMIER_INCERTAIN, type Reponse } from './libelles';
+import { ModaleNouvelleFiche } from './ModaleNouvelleFiche';
+import { EnvoiRetenu, HorsLigne, pasParti, useEnvois, useRaccourcis, useRepondre } from './requetes';
 
-const texteEchec = (e: unknown) => (e instanceof HorsLigne ? GESTE_HORS_LIGNE : e instanceof FicheNonRelue ? ENVOI_NON_VERIFIE : reponsePerdue(e) ? `${GESTE_PERDU} ${PERDU_ENVOI}` : messageErreur(e, 'La réponse n’a pas pu partir. Rien n’est perdu : réessayez dans un instant.'));
+const texteEchec = (e: unknown) => (e instanceof HorsLigne ? GESTE_HORS_LIGNE : e instanceof EnvoiRetenu ? e.message : reponsePerdue(e) ? `${GESTE_PERDU} ${PERDU_ENVOI}` : messageErreur(e, 'La réponse n’a pas pu partir. Rien n’est perdu : réessayez dans un instant.'));
 
 /** « Répondre » : même fil, même boîte. Réponses rapides, attribution à un collègue. */
 export function FormulaireReponse({ id, reponse, partie = false, onEchec }: { id: string; /** Pour la nommer si son texte reste gardé une fois partie de la liste. */ reponse?: Reponse; /** La réponse a quitté la liste : l'envoi se confirme. */ partie?: boolean; /** L'échec d'un envoi dont la fiche n'est plus à l'écran ; `null` : on recommence. */ onEchec?: (texte: string | null) => void }) {
@@ -18,6 +20,11 @@ export function FormulaireReponse({ id, reponse, partie = false, onEchec }: { id
   const quittee = useEcranQuitte();
   const envois = useEnvois(id);
   const dernier = envois.at(-1);
+  /** Le dernier essai n'est pas parti, mais un essai d'avant, peut-être : ce doute reste dit. */
+  const premierIncertain = pasParti(dernier?.erreur) && envois.some((e) => e.statut === 'error' && !pasParti(e.erreur));
+  /** Refus du serveur que relier la réponse à la fiche de la personne peut lever. */
+  const aRelier = reponse !== undefined && isAxiosError<{ error?: string }>(dernier?.erreur) && dernier.erreur.response?.data.error === 'origine_introuvable';
+  const [relier, setRelier] = useState<'ouvert' | 'fait' | null>(null);
   /** Fiche rouverte : le texte déjà écrit, envoyé ou non, y reprend sa place. */
   const [{ corps, raccourciId, collegue }, setSaisie] = useState<Brouillon>(() => lireBrouillon(client, id) ?? { corps: '', raccourciId: undefined, collegue: '' });
   function saisir(change: { corps?: string; raccourciId?: string; collegue?: string }) {
@@ -47,12 +54,14 @@ export function FormulaireReponse({ id, reponse, partie = false, onEchec }: { id
   function envoyer() {
     if (corps.trim() === '') return;
     onEchec?.(null);
+    setRelier(null);
     // Texte oublié entre-temps (STOP, autre compte) : plus rien à renvoyer, donc rien à dire.
     repondre({ id, corps: corps.trim(), ...(raccourciId ? { raccourci_id: raccourciId } : {}), attribuer_a: collegue === '' ? null : collegue })
       .catch((e: unknown) => { if (quittee() && lireBrouillon(client, id) !== undefined) onEchec?.(texteEchec(e)); });
   }
 
   return (
+    <>
     <form ref={formulaire} tabIndex={-1} onSubmit={soumettre} className="space-y-3 outline-none" aria-label="Répondre dans le même fil">
       <p className="text-xs text-slate-500">Même fil, même boîte</p>
       <div role="group" aria-label="Réponses rapides" className="flex flex-wrap gap-2">
@@ -111,7 +120,12 @@ export function FormulaireReponse({ id, reponse, partie = false, onEchec }: { id
           </div>
         </div>
       ) : null}
-      {dernier?.statut === 'error' ? <p role="alert" className="text-sm text-rose-700">{texteEchec(dernier.erreur)}</p> : null}
+      {dernier?.statut === 'error' && relier !== 'fait' ? <p role="alert" className="text-sm text-rose-700">{texteEchec(dernier.erreur)}{premierIncertain ? ` ${PREMIER_INCERTAIN}` : ''}</p> : null}
+      {aRelier && relier !== 'fait' ? <Button type="button" variant="secondary" className="max-md:h-11" onClick={() => setRelier('ouvert')}>Relier à une fiche</Button> : null}
+      {relier === 'fait' ? <p role="status" className="text-sm text-slate-700">{FICHE_RELIEE}</p> : null}
     </form>
+    {/* Hors du formulaire : valider la fiche n'envoie pas la réponse. */}
+    {aRelier && relier === 'ouvert' ? <ModaleNouvelleFiche reponse={reponse} ouverte leverDoute bloquee={false} onFermer={() => setRelier(null)} onPerdue={() => undefined} onCreee={() => { setRelier('fait'); formulaire.current?.focus(); }} /> : null}
+    </>
   );
 }

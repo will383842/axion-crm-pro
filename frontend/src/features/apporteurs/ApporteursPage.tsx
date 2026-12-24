@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Card, EmptyState, PageHeader, QueryErrorState, SearchInput, Skeleton } from '@/components/ui';
 import { api } from '@/lib/api';
+import { useConsoleFeaturesQuery } from '@/features/crm-console/useConsoleFeatures';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
 import { Pagination } from '@/features/companies/components/Pagination';
@@ -18,6 +19,9 @@ const PAR_PAGE = 50;
 export function ApporteursPage() {
   const { etat: { statut, recherche }, page, filtrer, allerPage } = useEtatListe({ statut: '', recherche: '' }, { permis: { statut: ['', ...STATUTS] } });
   const differee = useAntiRebond(recherche);
+  // Sans le droit, le serveur rend une liste vide : ce n'est pas « aucun apporteur ».
+  const { data: features, isPending: droitEnLecture } = useConsoleFeaturesQuery();
+  const lisible = features?.universes?.apporteurs;
 
   const liste = useQuery<{ data: Apporteur[]; meta: { total: number } }>({
     queryKey: ['crm', 'reseau-apporteurs', statut, differee, page],
@@ -28,15 +32,26 @@ export function ApporteursPage() {
       return (await api.get<{ data: Apporteur[]; meta: { total: number } }>(`/crm/reseau-apporteurs?${params.toString()}`)).data;
     },
     placeholderData: (precedent) => precedent,
+    enabled: lisible !== false,
   });
 
   const lignes = liste.data?.data ?? [];
   const dernierePage = Math.ceil((liste.data?.meta.total ?? 0) / PAR_PAGE);
   usePageBornee(page, liste.isSuccess && !liste.isPlaceholderData ? dernierePage : undefined, allerPage);
 
+  const entete = <PageHeader title="Apporteurs sous contrat" subtitle="Lecture seule : les données sensibles restent chez Partners." />;
+  if (lisible === false) {
+    return (
+      <div>
+        {entete}
+        <EmptyState title="La liste des apporteurs n’est pas accessible avec votre compte." description="Demandez à un administrateur de vous y donner accès." />
+      </div>
+    );
+  }
+
   return (
     <div>
-      <PageHeader title="Apporteurs sous contrat" subtitle="Lecture seule : les données sensibles restent chez Partners." />
+      {entete}
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <SearchInput value={recherche} onChange={(v) => filtrer({ recherche: v })} label="Rechercher une référence" placeholder="Rechercher une référence" />
         <select aria-label="Statut" value={statut} onChange={(e) => filtrer({ statut: e.target.value })} className="rounded border px-2 py-1 text-sm">
@@ -49,12 +64,14 @@ export function ApporteursPage() {
 
       {liste.error !== null && liste.data === undefined ? (
         <QueryErrorState error={liste.error} contexte="la liste des apporteurs" onRetry={() => void liste.refetch()} />
-      ) : liste.isPending ? (
+      ) : liste.isPending || (lignes.length === 0 && droitEnLecture) ? (
         <div role="status" aria-label="Chargement des apporteurs">
           <Skeleton className="h-40 w-full" />
         </div>
       ) : lignes.length === 0 ? (
-        <EmptyState title="Aucun apporteur" description="Aucun apporteur sous contrat n'a encore été reçu dans cette vue." />
+        lisible === true
+          ? <EmptyState title="Aucun apporteur" description="Aucun apporteur sous contrat n'a encore été reçu dans cette vue." />
+          : <EmptyState title="Rien à afficher" description="Nous ne savons pas si votre compte peut lire cette liste : elle est peut-être vide, ou réservée." />
       ) : (
         <Card>
           <div role="group" aria-label="Tableau des apporteurs" tabIndex={0} className="overflow-x-auto">

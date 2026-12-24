@@ -1,17 +1,19 @@
 /** DM2-REP — les réponses déjà traitées : classement, date, lien. Rien n'est supprimé. */
 import { useId, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Archive } from 'lucide-react';
-import { toast } from 'sonner';
 import { Button, EmptyState, Modal, PageHeader, QueryErrorState, Skeleton, useConfirmeParRelecture, useEcranQuitte, useFermetureRetenue } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { messageErreur } from '@/features/envoi/infrastructure/composants/format';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { OngletsReponses } from './OngletsReponses';
 import { Initiales, PastilleClassement } from './composants/PastilleClassement';
+import { MessagesEchec, useMessagesEffaces } from './composants/MessagesEchec';
 import { ModaleStop } from './composants/ModaleStop';
+import { oublierStop, useStopsNonEnregistres } from './composants/stops';
 import { PagePrecedente, PagesReponses } from './composants/PagesReponses';
 import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, EXTENSION, EXTENSION_A_REDEMANDER, REPONSE_PARTIE, STOP_A_REDEMANDER, etatEntreprise, formaterDate, initiales, nomComplet, type Classement, type Reponse } from './composants/libelles';
-import { classementHorsLigne, useAnnuler, useClasser, useListeReponses } from './composants/requetes';
+import { classementHorsLigne, useAnnuler, useClasser, useListeReponses, useNotifierNomme } from './composants/requetes';
 
 const FILTRES = Object.keys(CLASSEMENTS).filter((c) => c !== 'a_rattacher') as Classement[];
 const PHRASE_STOP = 'Opposition définitive : elle ne s’annule pas depuis cet écran.';
@@ -27,6 +29,9 @@ export function ReponsesTraiteesPage() {
   const [geste, setGeste] = useState<Geste | null>(null);
   const { liste, haut, pagination } = useListeReponses('traitees', q, classement, null, geste?.type === 'stop' || geste?.type === 'etendre');
   const reponses = liste.data?.data ?? [];
+  const client = useQueryClient();
+  const stops = useStopsNonEnregistres();
+  const effaces = useMessagesEffaces();
   const classer = useClasser();
   const annuler = useAnnuler();
   const [refus, setRefus] = useState<string | null>(null);
@@ -39,9 +44,10 @@ export function ReponsesTraiteesPage() {
   }
   const retenue = useFermetureRetenue(classer.isPending || annuler.isPending, fermer, annuler.isPaused || classer.isPaused);
   const quittee = useEcranQuitte();
+  const notifier = useNotifierNomme();
   const enEchec = (e: unknown, r: Reponse) => {
     const texte = reponsePerdue(e) ? `${GESTE_PERDU} Regardez le classement affiché dans la liste ; s’il n’a pas changé, recommencez.` : `${messageErreur(e)} Rien n’a été modifié.`;
-    if (quittee()) { toast.error(`Classement de ${nomComplet(r)} : ${texte}`); return; }
+    if (quittee()) { notifier('error', `Classement de ${nomComplet(r)} : ${texte}`); return; }
     setRefus(texte);
     fermer();
   };
@@ -62,14 +68,17 @@ export function ReponsesTraiteesPage() {
     if (refuse(r, classement)) return;
     // Des promesses : les rappels de `mutate(...)` se taisent dès que la page est quittée.
     classer.mutateAsync(
-      { id: String(r.id), classement, ...(CLASSEMENTS_AVEC_TACHE.includes(classement) ? { creer_tache: true } : {}), ...(toutesOrganisation ? { toute_organisation: true } : {}), ...(dejaStop ? { dejaStop } : {}) },
+      { id: String(r.id), classement, ...(CLASSEMENTS_AVEC_TACHE.includes(classement) ? { creer_tache: true } : {}), ...(toutesOrganisation ? { toute_organisation: true } : {}), ...(dejaStop ? { dejaStop } : {}), reponse: r },
     ).then(
       (rendu) => { setExtension(rendu.resume_crm?.extension_organisation ?? null); fermer(); },
       (e: unknown) => {
         // Page quittée : un STOP est déjà dit par `useClasser`.
         if (classement === 'stop' && quittee()) return;
         // STOP perdu : la fenêtre reste, c'est de là qu'on le redemande.
-        if (classement === 'stop' && reponsePerdue(e)) setStopPerdu(true); else enEchec(e, r);
+        if (classement === 'stop' && reponsePerdue(e)) setStopPerdu(true);
+        // Un STOP refusé est gardé, et dit en nommant la personne (`stops.ts`).
+        else if (classement === 'stop' && !dejaStop) fermer();
+        else enEchec(e, r);
       },
     );
   }
@@ -78,6 +87,9 @@ export function ReponsesTraiteesPage() {
     if (refuse(r, r.classement)) return;
     annuler.mutateAsync({ id: String(r.id) }).then(fermer, (e: unknown) => { enEchec(e, r); });
   }
+  // Fenêtre de ce STOP encore ouverte : elle le dit déjà.
+  const messages = [...effaces, ...stops.filter((s) => (geste?.type !== 'stop' && geste?.type !== 'etendre') || geste.reponse.id !== s.reponse.id)
+    .map((s) => ({ cle: String(s.reponse.id), texte: `${nomComplet(s.reponse)} : ${s.texte}`, masquer: () => { oublierStop(client, String(s.reponse.id)); } }))];
   const aTraiter = liste.data?.par_file.a_traiter;
 
   return (
@@ -92,6 +104,7 @@ export function ReponsesTraiteesPage() {
       {refus ? (
         <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{refus}</p>
       ) : null}
+      <MessagesEchec messages={messages} apresMasquer={() => haut.current?.focus()} />
       {extension !== null ? (
         <p role="status" className={`mt-3 rounded-lg border p-3 text-sm ${extension === 'enregistree' ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-red-200 bg-red-50 text-red-800'}`}>{EXTENSION[extension]}</p>
       ) : null}

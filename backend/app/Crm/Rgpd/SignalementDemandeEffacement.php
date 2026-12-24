@@ -43,6 +43,15 @@ final class SignalementDemandeEffacement
     /** Une demande plus récente est peut-être en cours de signalement : le rattrapage ne la dit pas « oubliée ». */
     private const DELAI_RATTRAPAGE_MINUTES = 10;
 
+    /**
+     * Le signalement, une fois la réponse rendue : un serveur d'e-mail muet ne retarde ni l'opposition ni celui qui la demande.
+     * Même si la requête finit en erreur (`always`). Si le processus s'arrête avant, `rattraper()` reprend le lendemain.
+     */
+    public static function signalerApresReponse(string $workspaceId, string $origine): void
+    {
+        defer(static fn () => self::signaler($workspaceId, $origine), always: true);
+    }
+
     public static function signaler(string $workspaceId, string $origine): void
     {
         try {
@@ -65,7 +74,8 @@ final class SignalementDemandeEffacement
      *  - chaque propriétaire qu'aucun signalement n'a atteint depuis la dernière demande est prévenu, et lui seul ;
      *    la notification écrite sert de marque (jamais purgée) ;
      *  - l'e-mail repart s'il est resté `attendu`, ou si la demande n'a jamais été signalée à personne.
-     * Sans propriétaire, une demande jamais signalée n'alerte pas : rien ne marquerait le passage, elle se répéterait chaque matin.
+     * Sans propriétaire actif, une demande jamais signalée n'alerte pas (rien ne marquerait le passage, elle se répéterait chaque
+     * matin) : une ligne au journal technique le dit, sans donnée de personne.
      * Deux passages simultanés : verrou de session par espace, le second passe son tour.
      */
     public static function rattraper(string $workspaceId): bool
@@ -98,6 +108,9 @@ final class SignalementDemandeEffacement
         }
 
         $proprietaires = self::proprietaires($workspaceId);
+        if ($proprietaires === []) {
+            Log::warning('rgpd.demande_effacement: demande ouverte, aucun propriétaire actif à prévenir', ['workspace_id' => $workspaceId]);
+        }
         $dejaPrevenus = DB::table('notifications')->where('workspace_id', $workspaceId)->where('type', self::TYPE)
             // Les deux dates viennent de l'application ; à la seconde, pour ne pas dépendre de leur précision.
             ->whereRaw("created_at >= date_trunc('second', ?::timestamptz)", [$derniere])

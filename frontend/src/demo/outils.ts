@@ -121,6 +121,26 @@ export async function repondreEtatForce(request: Request, corpsVide: unknown): P
   return HttpResponse.json(corpsVide as never);
 }
 
+const CLE_ENVOI = 'axion-demo:envoi-ferme';
+
+/** Montre l'Envoi comme le vrai serveur tant que l'envoi réel est fermé (`?demo-envoi=ferme`) : bandeau, réglages non pris en charge. */
+export function definirEnvoiFerme(ferme: boolean): void {
+  try {
+    if (ferme) globalThis.sessionStorage?.setItem(CLE_ENVOI, 'oui');
+    else globalThis.sessionStorage?.removeItem(CLE_ENVOI);
+  } catch {
+    // stockage indisponible : le réglage ne survit pas au rechargement.
+  }
+}
+
+export function envoiFerme(): boolean {
+  try {
+    return globalThis.sessionStorage?.getItem(CLE_ENVOI) === 'oui';
+  } catch {
+    return false;
+  }
+}
+
 /** Corps d'erreur du contrat (`Erreur`). */
 export function erreur(status: number, code: string, message: string): Response {
   return HttpResponse.json({ error: code, message }, { status });

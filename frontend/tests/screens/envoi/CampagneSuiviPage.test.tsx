@@ -40,7 +40,7 @@ describe('CampagneSuiviPage', () => {
     await ouvrir('cmp-01');
     expect(await screen.findByRole('heading', { level: 1, name: 'Organisateurs Rhône-Alpes' })).toBeInTheDocument();
     expect(screen.getByText('En cours')).toBeInTheDocument();
-    expect(screen.getByText(/168 envoyés sur 290/)).toBeInTheDocument();
+    expect(screen.getByText(/168 personnes touchées sur 290 · 168 messages envoyés/)).toBeInTheDocument();
     const reponses = screen.getByTestId('tuile-reponses');
     expect(reponses).toHaveTextContent('9');
     expect(reponses).toHaveTextContent('3 intéressées');

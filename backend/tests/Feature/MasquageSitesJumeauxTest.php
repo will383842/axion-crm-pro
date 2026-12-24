@@ -57,6 +57,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Route as RoutageFacade;
 use Illuminate\Support\Str;
 use Spatie\Permission\PermissionRegistrar;
+use Tests\Support\OriginesJeu;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -148,9 +149,12 @@ function jumeauxUtilisateur(string $workspaceId, ?string $vivierId, ?string $rol
         $u->assignRole($role);
     }
 
-    // La console v2 exige une APPARTENANCE (`user_workspaces`), pas un rôle :
-    // sans elle, `/crm/*` répond 403 et le test mesurerait le refus d'accès,
-    // pas le masquage.
+    // La console v2 exige une APPARTENANCE (`user_workspaces`) et, pour un
+    // espace lu par son nom, le rôle DANS cet espace : sans eux, `/crm/*`
+    // répond 403 et le test mesurerait le refus d'accès, pas le masquage.
+    foreach ($role === null ? [] : array_filter([$vivierId, (string) DB::table('workspaces')->where('slug', 'reseau-apporteurs')->value('id')]) as $ws) {
+        OriginesJeu::rattacher($u, $ws, $role);
+    }
     foreach (array_filter([$workspaceId, $vivierId]) as $ws) {
         DB::table('user_workspaces')->insertOrIgnore([
             'user_id' => $u->id,

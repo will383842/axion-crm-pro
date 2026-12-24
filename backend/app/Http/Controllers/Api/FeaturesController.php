@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Crm\Console\ConsoleAccess;
+use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
 use App\Models\User;
 use App\Socle\Espace\FonctionsEspace;
 use App\Socle\Produits\ProduitsEspace;
@@ -37,12 +38,15 @@ class FeaturesController extends ApiController
         $user = $request->user();
         $vivier = false;
         $business = false;
+        $apporteurs = false;
         $affaires = null;
 
         if ($user instanceof User) {
             $vivier = ConsoleAccess::canAccessVivier($user);
             $affaires = ConsoleAccess::businessWorkspaceId($user);
             $business = $affaires !== null;
+            // La question même que pose la route : le menu ne propose jamais une liste que ce compte verrait vide faute de droit.
+            $apporteurs = ConsoleAccess::espaceLisible($user, ReseauApporteurSynchroController::ESPACE_SLUG) !== null;
         }
 
         // Droits par produit (contrat `Features.produits`). Même source que la garde `produit-envoi` : ProduitsEspace.
@@ -69,6 +73,7 @@ class FeaturesController extends ApiController
             'universes' => [
                 'business' => $consoleV2 && $business,
                 'vivier' => $consoleV2 && $vivier,
+                'apporteurs' => $consoleV2 && $apporteurs,
             ],
             'lectures' => $lectures,
         ]);

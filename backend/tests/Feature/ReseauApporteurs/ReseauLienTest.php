@@ -24,6 +24,7 @@ function rliConnecter(?string $role): void
     if ($role === null) {
         $u->syncRoles([]);
     }
+    OriginesJeu::rattacher($u, test()->espace, $role);
     test()->actingAs($u->fresh());
 }
 

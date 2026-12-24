@@ -4,7 +4,7 @@ import { Link } from '@tanstack/react-router';
 import { isAxiosError } from 'axios';
 import { CheckCircle2, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui';
-import { Bloc, CHAMP } from './composants';
+import { Bloc, BoutonRaisonne, CHAMP } from './composants';
 import { annulerValidation, validerCampagne } from './api';
 import { dateLongue, pluriel } from './outils';
 import type { Saisie } from './saisie';
@@ -192,9 +192,14 @@ export function EtapeValidation({
           {erreur ? <p role="alert" className="mt-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-800 ring-1 ring-rose-200">{erreur}</p> : null}
           <p className="mt-3 text-xs text-slate-600">{pluriel(5, 'minute', 'minutes')} pour annuler ensuite.</p>
           <div className="mt-4 flex flex-wrap gap-2">
-            <Button variant="primary" loading={enCours} disabled={codeEnvoye === null || code.length !== 6} onClick={() => { void valider(); }}>
+            <BoutonRaisonne
+              variant="primary"
+              loading={enCours}
+              raison={codeEnvoye === null ? 'Demandez d’abord le code : il arrive par e-mail.' : code.length !== 6 ? 'Saisissez les 6 chiffres du code reçu.' : null}
+              onClick={() => { void valider(); }}
+            >
               Valider et programmer
-            </Button>
+            </BoutonRaisonne>
             <Button variant="ghost" onClick={retour}>Retour</Button>
             {aValider ? <Button variant="secondary" disabled={enCours} onClick={() => { void annuler(brouillonId); }}>Modifier la campagne (annule le code)</Button> : null}
           </div>

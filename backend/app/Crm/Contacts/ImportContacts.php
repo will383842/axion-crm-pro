@@ -2,6 +2,7 @@
 
 namespace App\Crm\Contacts;
 
+use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Opposition\StatutOpposition;
 use App\Support\AuditLogger;
 use Illuminate\Support\Facades\Cache;
@@ -54,6 +55,7 @@ final class ImportContacts
         $vus = [];
         foreach (array_chunk($lignes, self::PAQUET) as $paquet) {
             $crees += DB::transaction(function () use ($workspaceId, $paquet, $userId, &$bilan, &$vus): int {
+                VerrousContacts::adresse(...array_map(static fn (array $l): ?string => is_string($l['email'] ?? null) ? $l['email'] : null, $paquet));
                 $n = 0;
                 // Chaque ligne est contrôlée puis créée tout de suite : une ligne identique plus bas dans le fichier voit la première.
                 $this->evaluer($workspaceId, $paquet, $bilan, function (array $l, array $entreprise) use ($workspaceId, $userId, &$bilan, &$n): void {

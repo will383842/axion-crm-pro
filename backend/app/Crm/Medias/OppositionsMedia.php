@@ -5,6 +5,7 @@ namespace App\Crm\Medias;
 use App\Crm\Collecte\NumeroOppose;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Pharmacies\SelectionEnrichissement;
+use App\Exceptions\OppositionsIllisibles;
 use Illuminate\Support\Facades\DB;
 use stdClass;
 
@@ -105,13 +106,15 @@ final class OppositionsMedia
     /**
      * @param  list<string>  $adresses
      * @param  list<string>  $telephones
+     *
+     * @throws OppositionsIllisibles liste ou clé illisible : jamais « non opposé »
      */
     private function mediaOppose(?string $siren, array $adresses, array $telephones): bool
     {
         $lignes = array_map(static fn (?string $a): array => ['email' => $a, 'siren' => $siren], $adresses === [] ? [null] : $adresses);
 
-        return in_array(true, array_column($this->statut->pourLignes($this->workspaceId, $lignes, sansRebondsDurs: true), 'opposee'), true)
-            || ($telephones !== [] && NumeroOppose::parmi($this->workspaceId, $telephones));
+        return MediasOpposes::lire(fn (): bool => in_array(true, array_column($this->statut->pourLignes($this->workspaceId, $lignes, sansRebondsDurs: true), 'opposee'), true)
+            || ($telephones !== [] && NumeroOppose::parmi($this->workspaceId, $telephones)));
     }
 
     /**

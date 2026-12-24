@@ -147,3 +147,18 @@ test('une matrice de production qui s’écarte de l’instantané fait échouer
     expect(Artisan::call('crm:droits:verifier'))->toBe(1)
         ->and(Artisan::output())->toContain('viewer')->toContain('data.export');
 });
+
+test('la règle de lecture des espaces désignés par leur nom est annoncée, avec le nombre de propriétaires principaux', function () {
+    config(['crm.ingest.business_workspace' => 'ws-droits']);
+    compteDroits($this->espace->id, 'owner');
+    compteDroits($this->espace->id, 'admin');
+    $revoque = compteDroits($this->espace->id, 'owner');
+    DB::table('user_workspaces')->where('user_id', $revoque->id)->update(['revoked_at' => now()]);
+
+    Artisan::call('crm:droits:verifier');
+    expect(Artisan::output())->toContain('companies.view')->toContain('propriétaire de l’espace principal')->toContain('1 propriétaire(s)');
+
+    config(['crm.ingest.business_workspace' => 'zz-inconnu']);
+    Artisan::call('crm:droits:verifier');
+    expect(Artisan::output())->toContain('Espace principal absent');
+});

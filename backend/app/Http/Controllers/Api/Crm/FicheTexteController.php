@@ -32,7 +32,7 @@ class FicheTexteController extends ConsoleController
             $espaces[] = $business;
         }
         $vivier = ConsoleAccess::vivierWorkspaceId();
-        if ($vivier !== null && ConsoleAccess::isMemberOf($user, $vivier)) {
+        if ($vivier !== null && ConsoleAccess::peutLire($user, $vivier)) {
             $espaces[] = $vivier;
         }
         if ($espaces === []) {

@@ -22,6 +22,8 @@ export interface OptionsDemo {
   connecte?: boolean;
   /** Scénarios rejoués (défaut : non, pour des tests stables). */
   scenarios?: boolean;
+  /** Envoi réel fermé, comme sur le vrai serveur : bandeau, boîtes et plafond grisés (défaut : non). */
+  envoiFerme?: boolean;
 }
 
 /** L'adresse complète d'une page de démo, avec ses réglages en paramètres. */
@@ -30,6 +32,7 @@ export function adresseDemo(chemin: string, options: OptionsDemo = {}): string {
   url.searchParams.set('demo-scenarios', options.scenarios === true ? 'oui' : 'non');
   if (options.offre !== undefined) url.searchParams.set('demo-offre', options.offre);
   if (options.etat !== undefined) url.searchParams.set('demo-etat', options.etat);
+  if (options.envoiFerme === true) url.searchParams.set('demo-envoi', 'ferme');
   if (options.connecte !== false) url.searchParams.set('demo-session', 'connecte');
   return `${url.pathname}${url.search}`;
 }

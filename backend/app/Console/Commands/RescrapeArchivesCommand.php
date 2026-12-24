@@ -2,9 +2,12 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Opposition\GardeCoordonnees;
 use App\Jobs\EnrichCompanyJob;
 use App\Models\Company;
+use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
+use Illuminate\Support\Collection;
 
 /**
  * Sprint H6 (2026-05-17) — Re-dispatch EnrichCompanyJob pour companies archivées
@@ -58,13 +61,26 @@ class RescrapeArchivesCommand extends Command
             ->where('archive_reason', $reason)
             ->where('updated_at', '<', now()->subDays($ageDays))
             ->orderBy('updated_at', 'asc')
-            ->limit($limit);
+            ->orderBy('id');
 
         if ($workspace) {
             $query->where('workspace_id', $workspace);
         }
 
-        $companies = $query->get(['id', 'workspace_id', 'siren', 'denomination']);
+        // Une organisation opposée ne serait jamais complétée : laissée dans la sélection, elle y prendrait une place chaque mois.
+        // On lit donc par lots jusqu'à avoir assez de fiches libres.
+        $companies = new Collection;
+        foreach ($query->select(['id', 'workspace_id', 'siren', 'denomination'])->lazy($limit)->chunk($limit) as $lot) {
+            foreach ($lot->groupBy('workspace_id') as $espace => $fiches) {
+                $sirens = $fiches->mapWithKeys(static fn (Company $c): array => [(int) $c->id => (string) $c->siren])->all();
+                $opposees = WorkspaceContext::run((string) $espace, static fn (): array => GardeCoordonnees::organisationsOpposees((string) $espace, $sirens));
+                $lot = $lot->reject(static fn (Company $c): bool => isset($opposees[(int) $c->id]));
+            }
+            $companies = $companies->concat($lot)->take($limit);
+            if ($companies->count() >= $limit) {
+                break;
+            }
+        }
         $count = $companies->count();
 
         $this->info("Found {$count} companies (reason={$reason}, age>={$ageDays}d, limit={$limit})"

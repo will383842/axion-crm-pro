@@ -96,7 +96,7 @@ final class ComposeurMessage
             $d->destinataire, $d->nomAffiche, $d->urlDesinscription, $d->mailtoDesinscription];
         $this->controleur->exiger($gabarits, $d->piecesJointes, [$d->html, $piedHtml]);
 
-        $variables = $this->valeursSures([$d->sujet, $d->texte], $d->variables, $d->html);
+        $variables = $this->valeursSures([$d->sujet, $d->texte], $d->variables);
         $sujet = $this->rendre($d->sujet, $variables);
         $texte = $this->rendre($d->texte, $variables) . "\n\n-- \n" . $this->rendre($piedTexte, $variables);
         $fragmentHtml = $this->rendre($d->html, $variables, true) . $piedHtml;
@@ -166,17 +166,16 @@ final class ComposeurMessage
     /**
      * Valeurs qui laissent partir un gabarit accepté à la rédaction : une valeur permise seule, mais refusée à la place où elle tombe (« .NET … » juste après
      * le nom du site), laisse la sienne au repli. Une valeur refusée en elle-même n'est pas écartée ici, et le message rendu reste contrôlé en entier.
+     * Le choix ne dépend que de l'objet et du texte : le registre (`Sequenceur::consignerDepart`) refait exactement le même.
      *
      * @param  list<string>  $gabarits
      * @param  array<string, string>  $variables
      * @return array<string, string>
      */
-    public function valeursSures(array $gabarits, array $variables, string $html = ''): array
+    public function valeursSures(array $gabarits, array $variables): array
     {
         $refuse = fn (array $v): bool => $this->controleur->analyser(
             array_map(fn (string $g): string => $this->rendre($g, $v), $gabarits),
-            [],
-            $html === '' ? [] : [$this->rendre($html, $v, true)],
         ) !== [];
         if ($variables === [] || ! $refuse($variables) || $this->controleur->analyser(array_values($variables)) !== []) {
             return $variables;

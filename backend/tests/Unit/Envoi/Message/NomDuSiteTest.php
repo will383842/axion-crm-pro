@@ -111,6 +111,7 @@ test('écritures simples toujours permises', function (string $texte) {
     'signature' => ["Bien à vous,\nClaire\naxion-ia.com"], 'tiret et barre verticale' => ['Claire | axion-ia.com | conseil'], 'puce' => ["• axion-ia.com\n• autre"], 'tiret long' => ['axion-ia.com — conseil'],
     'point puis phrase' => ['Je suis chez axion-ia.com. Merci'], 'virgule' => ['axion-ia.com, votre conseil'], 'deux-points et nombre' => ['axion-ia.com : 3 idées'], 'question' => ['Vous connaissez axion-ia.com ? Oui'],
     'guillemets' => ['« axion-ia.com »'], 'flèche' => ['→ axion-ia.com'], 'une barre ailleurs' => ['Conseil et/ou formation chez axion-ia.com'], 'mot finissant par « at »' => ['Un contrat axion-ia.com'],
+    'option (a)' => ['Option (a) : axion-ia.com'], 'suite de page' => ["axion-ia.com\n…/…"], 'suite de page en points' => ["Je suis chez axion-ia.com.\n\n.../...\nSuite"],
     'variable à côté' => ['Bonjour {{prenom|vous}}, ici axion-ia.com'], 'autre lien loin du nom' => ['Voir https://exemple-envoi.test/x puis axion-ia.com'],
 ]);
 
@@ -123,6 +124,8 @@ test('autres formes déguisées refusées', function (string $texte) {
 })->with([
     'arrobase' => ['contact arrobase axion-ia.com'], '[arrobase]' => ['contact[arrobase]axion-ia.com'], '(a)' => ['contact(a)axion-ia.com'], '( a ) espacé' => ['contact ( a ) axion-ia.com'], '[a]' => ['contact[a]axion-ia.com'],
     'www2' => ['www2. axion-ia.com'], 'w w w' => ['w w w . axion-ia.com'], 'www dot' => ['www dot axion-ia.com'], 'www (dot)' => ['www (dot) axion-ia.com'], 'www point' => ['www point axion-ia.com'], 'sous-domaine dot' => ['blog dot axion-ia.com'],
+    '(@)' => ['contact(@)axion-ia.com'], '[ @ ] espacé' => ['contact [ @ ] axion-ia.com'], '(@) après' => ['axion-ia.com(@)contact'], 'arobaze' => ['contact arobaze axion-ia.com'], 'arrobaze entre tirets' => ['contact-arrobaze-axion-ia.com'],
+    'chemin après « …/… »' => ["axion-ia.com\n…/…\n/offre"], 'points puis chemin' => ["axion-ia.com\n…/offre"], '« …/… » collé au nom' => ['axion-ia.com…/…'],
     '[.] avant' => ['blog[.]axion-ia.com'], '[.] espacé' => ['blog [ . ] axion-ia.com'], '(.) avant' => ['blog(.)axion-ia.com'], '[.] après' => ['axion-ia.com[.]exemple.test'], '[.] dans le nom' => ['axion-ia[.]com'], '(dot) dans le nom' => ['axion-ia (dot) com'],
     'chemin après parenthèse' => ['(axion-ia.com)/offre'], 'chemin après point' => ['axion-ia.com. /offre'], 'chemin après virgule' => ['axion-ia.com, /offre'], 'chemin après barre verticale' => ['axion-ia.com|/offre'],
     'chemin après crochet' => ['[axion-ia.com](/offre)'], 'chemin après guillemet' => ['« axion-ia.com » /offre'], 'antislash après virgule' => ['axion-ia.com, \\offre'],

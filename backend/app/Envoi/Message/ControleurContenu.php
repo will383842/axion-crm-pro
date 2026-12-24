@@ -158,7 +158,7 @@ final class ControleurContenu
         }
         $vide = '[\s\p{Z}\p{C}]*+';   // espaces, retours à la ligne et caractères de contrôle ne séparent rien : on regarde au travers
         // « contact-at-… » : le tiret en ferait sinon un autre domaine. « axion-ia[.]com » : le nom, point déguisé.
-        if (self::trouve("/(?<![a-z0-9])(?:at|arr?obase?|www\\d*)-axion-ia\\.com|axion-ia{$vide}[(\\[{]{$vide}(?:\\.|dot|point){$vide}[)\\]}]{$vide}com(?![\\p{L}\\p{N}])/iu", $lu)) {
+        if (self::trouve("/(?<![a-z0-9])(?:at|arr?oba[sz]e?|www\\d*)-axion-ia\\.com|axion-ia{$vide}[(\\[{]{$vide}(?:\\.|dot|point){$vide}[)\\]}]{$vide}com(?![\\p{L}\\p{N}])/iu", $lu)) {
             return '';
         }
         if ($n === 0) {
@@ -171,15 +171,17 @@ final class ControleurContenu
         }
         // Deux signatures courantes, et elles seules : « Prénom Nom / site » en début de ligne, « site / téléphone » en fin de ligne. La barre, entre deux
         // espaces, n'y fait pas un lien : elle est lue comme « | », et tout le reste de la règle s'applique.
+        // Une ligne « …/… » (suite de page) n'est pas un chemin : elle est vidée, ce qui la suit reste lu.
         $lu = preg_replace([
             "~^(\\h*+\\p{Lu}[\\p{L}\\p{M}'’-]++(?:\\h++\\p{Lu}[\\p{L}\\p{M}'’-]++){1,3}\\h++)/(?=\\h++(?i:axion-ia\\.com))~mu",
             '~((?i:axion-ia\.com)\h++)/(?=\h++(?:\+33\h?[1-9]|0[1-9])(?:[\h.-]?\d{2}){4}\h*+(?:[|\r\n]|\z))~u',
-        ], '$1|', $lu) ?? throw self::doute();
+            '~^\h*+\.{3}\h*+/\h*+\.{3}\h*+(?=\r?$)~mu',
+        ], ['$1|', '$1|', ''], $lu) ?? throw self::doute();
         $symbole = '(?![|+<>\x{2190}-\x{21FF}])\p{Sm}';   // barre mathématique ressemblante ; ni « | » d'une signature, ni flèche
-        $avant = "(?:[/\\\\@]|{$symbole}){$vide}|[(\\[{]{$vide}[a.]{$vide}[)\\]}][^\\p{L}\\p{N}]*+"
-            . "|(?<![\\p{L}\\p{N}])(?:https?|h\\p{L}{2}ps?|ftp|mailto|w{$vide}w{$vide}w\\d*+(?:[^\\p{L}\\p{N}]*+(?:dot|point))?|at|arr?obase?|dot)[^\\p{L}\\p{N}]*+";
+        $avant = "(?:[/\\\\@]|{$symbole}){$vide}|[(\\[{]{$vide}(?:[@.]{$vide}[)\\]}]|a{$vide}[)\\]}](?!\\h*+:\\h))[^\\p{L}\\p{N}]*+"   // « Option (a) : » est une phrase
+            . "|(?<![\\p{L}\\p{N}])(?:https?|h\\p{L}{2}ps?|ftp|mailto|w{$vide}w{$vide}w\\d*+(?:[^\\p{L}\\p{N}]*+(?:dot|point))?|at|arr?oba[sz]e?|dot)[^\\p{L}\\p{N}]*+";
         // Un chemin se cherche aussi derrière une ponctuation : « (site)/offre », « site, /offre ».
-        $apres = "{$vide}(?:@|{$symbole}|[?#](?=[^\\s\"'<>()»])|:(?=\\p{N})|\\.(?=[\\p{L}\\p{N}/\\\\?#]))|[^\\p{L}\\p{N}/\\\\]*+[/\\\\]|{$vide}[(\\[{]{$vide}\\.{$vide}[)\\]}]";
+        $apres = "{$vide}(?:@|{$symbole}|[?#](?=[^\\s\"'<>()»])|:(?=\\p{N})|\\.(?=[\\p{L}\\p{N}/\\\\?#]))|[^\\p{L}\\p{N}/\\\\]*+[/\\\\]|{$vide}[(\\[{]{$vide}[@.]{$vide}[)\\]}]";
         if (($cause = self::cause("~({$avant})axion-ia\\.com~iu", $lu, 'juste avant') ?? self::cause("~axion-ia\\.com({$apres})~iu", $lu, 'juste après')) !== null) {
             return $cause;
         }

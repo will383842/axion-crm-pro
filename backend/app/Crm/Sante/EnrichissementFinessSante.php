@@ -7,6 +7,7 @@ use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Pharmacies\FicheFiness;
 use App\Crm\Pharmacies\ImportFiness;
 use App\Crm\Pharmacies\TelephonesFiness;
+use App\Crm\Propositions\ValeurOpposee;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
 use Throwable;
@@ -377,16 +378,18 @@ final class EnrichissementFinessSante
 
             $opposes = TelephonesFiness::opposes($workspaceId, $numeros);
             // SIREN et adresse connue ; un rebond (dur ou répété) ou une syntaxe invalide ferme l'adresse, pas la fiche.
-            $adresses = [];
-            foreach (array_keys($plans) as $siren) {
+            $adresses = $parFiche = [];
+            foreach ($plans as $siren => $p) {
+                $parFiche[$fiches[$siren]->id] = [$p['tel'], $fiches[$siren]->phone];
                 $adresses[$siren] = ['email' => $extra[$siren]['email'], 'siren' => (string) $siren];
             }
             $opposees = GardeCoordonnees::fichesOpposees($workspaceId, $adresses);
+            $refusees = ValeurOpposee::fichesRefusees($workspaceId, $parFiche);
 
             foreach ($plans as $siren => $p) {
                 $id = $fiches[$siren]->id;
                 // Organisation (SIREN), numéro à ajouter, numéro déjà présent OU e-mail générique en opposition : la fiche entière est écartée.
-                if (isset($opposees[$siren]) || ($p['tel'] !== null && isset($opposes[$p['tel']])) || isset($opposes[$fiches[$siren]->phone])) {
+                if (isset($opposees[$siren]) || isset($refusees[$id]) || ($p['tel'] !== null && isset($opposes[$p['tel']])) || isset($opposes[$fiches[$siren]->phone])) {
                     // Le classement passe après le test d'opposition : une fiche en opposition n'est jamais classée.
                     if ($p['tel'] !== null || $p['ajouts'] !== []) {
                         $compte($p['cat'], 'opposition');

@@ -30,6 +30,9 @@ class RescrapeArchivesCommand extends Command
     use ParcourtLesEspaces;
     use ViseUnEspace;
 
+    /** Fiches LUES à la fois, au moins : une petite limite ne fait pas lire les fiches opposées une par une. N'augmente jamais les relances. */
+    private const LOT_MIN = 200;
+
     /** @var string */
     protected $signature = 'companies:rescrape-archives
         {--limit=200 : Nombre max de companies à re-scraper en un run}
@@ -81,7 +84,8 @@ class RescrapeArchivesCommand extends Command
                 ->orderBy('updated_at', 'asc')
                 ->orderBy('id')
                 ->select(['id', 'workspace_id', 'siren', 'denomination', 'email_generic', 'updated_at']);
-            foreach ($fiches->lazy($limit)->chunk($limit) as $lot) {
+            $taille = max(self::LOT_MIN, $limit);
+            foreach ($fiches->lazy($taille)->chunk($taille) as $lot) {
                 $opposees = GardeCoordonnees::fichesOpposees($espace, $lot->mapWithKeys(static fn (Company $c): array => [(int) $c->id => ['email' => $c->email_generic, 'siren' => $c->siren]])->all());
                 $libres = $libres->concat($lot->reject(static fn (Company $c): bool => isset($opposees[(int) $c->id])))->take($limit);
                 if ($libres->count() >= $limit) {

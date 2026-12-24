@@ -46,7 +46,7 @@ final class ValeurOpposee
 
     /**
      * Ceux de ces numéros que porte un contact de l'une de ces fiches qui refuse les appels ou s'est opposé à la presse, ou l'homonyme d'un
-     * contact de ces fiches connu par une fusion annulée depuis (`FusionFiches::CLE_REFUS_ANNULEE`).
+     * contact de ces fiches connu par une fusion, même annulée depuis (`FusionFiches::CLE_REFUS_HOMONYME`).
      *
      * @param  list<int>  $companyIds
      * @param  list<string>  $numeros
@@ -57,14 +57,34 @@ final class ValeurOpposee
         // Corbeille COMPRISE (deleted_at ignoré exprès) : un refus reste un refus. Les fiches sans numéro sont écartées APRÈS la lecture :
         // demandé à Postgres, « phone non nul » lui ferait lire en entier l'index des numéros au lieu de chercher par fiche.
         $lire = static fn (string $colonne, array $ids): Collection => DB::table('contacts')->where('workspace_id', $workspaceId)->whereIn($colonne, $ids)
-            ->whereRaw('(' . self::CONTACT_REFUSE . " OR metadata -> '" . FusionFiches::CLE_REFUS_ANNULEE . "' IS NOT NULL)")
-            ->selectRaw('phone, ' . self::CONTACT_REFUSE . " AS refuse, metadata ->> '" . FusionFiches::CLE_REFUS_ANNULEE . "' AS homonymes")->get();
+            ->whereRaw('(' . self::CONTACT_REFUSE . " OR metadata -> '" . FusionFiches::CLE_REFUS_HOMONYME . "' IS NOT NULL)")
+            ->selectRaw('phone, ' . self::CONTACT_REFUSE . " AS refuse, metadata ->> '" . FusionFiches::CLE_REFUS_HOMONYME . "' AS homonymes")->get();
         $lus = $lire('company_id', $companyIds);
         $homonymes = array_merge([], ...$lus->map(static fn (stdClass $c): array => (array) json_decode((string) $c->homonymes, true))->all());
         $telephones = ($homonymes === [] ? $lus : $lus->concat($lire('id', $homonymes)))->where('refuse', true)->pluck('phone');
         $refus = $telephones->map(static fn (mixed $p): ?string => NormaliseurTelephone::normaliser((string) $p))->filter()->all();
 
         return array_values(array_filter($numeros, static fn (string $n): bool => in_array(NormaliseurTelephone::normaliser($n), $refus, true)));
+    }
+
+    /**
+     * Pour les paquets, qui lisent déjà `NumeroOppose` en une fois : les fiches dont l'un des numéros est refusé par un contact, le leur ou celui
+     * d'une fiche qu'elles ont absorbée.
+     *
+     * @param  array<int, list<string|null>>  $numeros  par fiche
+     * @return array<int, true>
+     */
+    public static function fichesRefusees(string $workspaceId, array $numeros): array
+    {
+        $refusees = [];
+        foreach ($numeros as $id => $portes) {
+            $portes = array_values(array_filter($portes, static fn (?string $n): bool => $n !== null && trim($n) !== ''));
+            if ($portes !== [] && self::refusesParContacts($workspaceId, FusionFiches::absorbeesDans($workspaceId, [$id]), $portes) !== []) {
+                $refusees[$id] = true;
+            }
+        }
+
+        return $refusees;
     }
 
     /** L'adresse (sous n'importe laquelle de ses formes), son domaine ou l'organisation (`$siren`) sont-ils opposés (`StatutOpposition`) ? */

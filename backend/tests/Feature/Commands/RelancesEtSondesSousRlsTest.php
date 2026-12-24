@@ -188,23 +188,26 @@ test('relance Google Places : une fiche opposée ne prend pas de place, une adre
     }
 });
 
-test('relance Google Places, quota restant petit : les fiches opposées sont écartées par lots d’au moins 200, jamais plus d’appels que le quota', function () {
+test('relance, petite limite ou petit quota restant : les fiches opposées sont écartées par lots d’au moins 200, jamais plus de relances que demandé', function (string $commande, array $etat) {
     config(['services.google.places.monthly_quota_limit' => 1]);
     rssProprio()->table('envoi_oppositions_registre')->insert(['portee' => 'domaine', 'empreinte' => RegistreOppositionManuel::empreinte('zz-refus.example'), 'valeur' => 'zz-refus.example',
         'workspace_id' => $this->espaces['a'], 'motif' => 'test', 'auteur' => 'test']);
     foreach (range(1, 6) as $i) {
-        rssFiche($this->espaces['a'], RSS_EN_ATTENTE + ['email_generic' => "zz{$i}@zz-refus.example"], 90);
+        rssFiche($this->espaces['a'], $etat + ['email_generic' => "zz{$i}@zz-refus.example"], 90);
     }
-    $libres = [rssFiche($this->espaces['a'], RSS_EN_ATTENTE, 70), rssFiche($this->espaces['a'], RSS_EN_ATTENTE, 60)];
+    $libres = [rssFiche($this->espaces['a'], $etat, 70), rssFiche($this->espaces['a'], $etat, 60)];
     $lectures = 0;
     DB::listen(function ($q) use (&$lectures): void {
-        $lectures += str_starts_with($q->sql, 'select') && str_contains($q->sql, 'google_places_pending') ? 1 : 0;
+        $lectures += str_starts_with($q->sql, 'select') && (str_contains($q->sql, 'google_places_pending') || str_contains($q->sql, '"archive_reason" =')) ? 1 : 0;
     });
 
-    expect(rssJouer("companies:retry-google-places --appliquer --workspace={$this->espaces['a']}")[0])->toBe(0)
+    expect(rssJouer("{$commande} --appliquer --workspace={$this->espaces['a']}")[0])->toBe(0)
         ->and(rssEnFile())->toBe([$libres[0]])
         ->and($lectures)->toBe(1);
-});
+})->with([
+    'archives' => ['companies:rescrape-archives --limit=1', RSS_ARCHIVEE],
+    'Google Places' => ['companies:retry-google-places', RSS_EN_ATTENTE],
+]);
 
 test('relance des archives : une fiche opposée par son adresse connue ne prend pas de place, une adresse en rebond si', function () {
     rssProprio()->table('envoi_oppositions_registre')->insert(['portee' => 'domaine', 'empreinte' => RegistreOppositionManuel::empreinte('zz-refus.example'), 'valeur' => 'zz-refus.example',

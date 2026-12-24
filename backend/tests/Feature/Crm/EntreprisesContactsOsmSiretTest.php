@@ -177,3 +177,13 @@ it('adresse lue sur OSM : domaine opposé, fiche écartée ; rebond dur, seule l
     expect(DB::table('companies')->whereIn('id', $ids)->orderBy('id')->get(['email_generic', 'phone'])->map(fn ($c): array => array_values((array) $c))->all())
         ->toBe([[null, null], [null, '0140000001'], ['contact@ailleurs.zz.test', '0140000002']]);
 });
+
+it('numéro refusé par un contact resté sur une fiche absorbée : cette fiche seule est écartée', function () {
+    $espace = F::espace();
+    $ids = array_map(fn (string $s): int => F::fiche($espace, 'ZZ ENTREPRISE', ['siren' => $s, 'siret' => $s . '00012', 'legal_form' => '5499']), ['940000001', '940000002']);
+    F::refusChezUneAbsorbee($espace, $ids[0], '01 40 00 00 01');
+
+    lancerSiret($espace, F::csvSiret([['siret' => '94000000100012', 'telephone' => '01 40 00 00 01'], ['siret' => '94000000200012', 'telephone' => '01 40 00 00 01']]));
+
+    expect(DB::table('companies')->whereIn('id', $ids)->orderBy('id')->pluck('phone')->all())->toBe([null, '0140000001']);
+});

@@ -885,7 +885,7 @@ test('fusion annulée : le standard refusé reste fermé pour la fiche de l’ho
     dfAnnuler($this->ws, $fusion);
     if ($cas === 'refaite puis annulée') {
         dfAnnuler($this->ws, dfFusionner($this->ws, $this->garde, $source));
-        expect(json_decode((string) DB::table('contacts')->where('id', $this->jumelleGarde)->value('metadata'), true)['refus_fusion_annulee'])->toBe([$this->jumelleAbsorbee]);
+        expect(json_decode((string) DB::table('contacts')->where('id', $this->jumelleGarde)->value('metadata'), true)['refus_homonymes'])->toBe([$this->jumelleAbsorbee]);
     }
 
     expect(dfPermis($this->ws, $this->garde, [$standard, '0400000099']))->toBe(['0400000099']);
@@ -912,3 +912,32 @@ test('fusion annulée, TÉMOIN : sans refus, le standard passe de B à C', funct
 
     expect(DB::table('companies')->where('id', $c)->value('phone'))->toBe('+33 4 00 00 00 10');
 });
+
+test('homonyme qui CHANGE de fiche entre deux fusions : le refus est retrouvé, quel que soit l’ordre des annulations', function (string $cas) {
+    // A dans D (homonymes a et d), D dans B (d passe sur B, sans homonyme), B dans E (homonymes d et e).
+    $standard = dfRefusSurA($this);
+    $tardif = in_array($cas, ['refus arrivé après les fusions', 'témoin, aucun refus'], true);
+    $tardif && DB::table('contacts')->where('id', $this->jumelleAbsorbee)->update(['metadata' => '{}']);
+    $fiche = fn (): int => F::sansSiren($this->ws, 'ZZ Omega', ['postcode' => '69010']);
+    [$d, $b, $e] = [$fiche(), $fiche(), $fiche()];
+    $contactD = F::contact($this->ws, $d, 'Zed', 'ZZJUMEAU');
+    $contactE = F::contact($this->ws, $e, 'Zed', 'ZZJUMEAU');
+    dfFusionner($this->ws, $d, $this->absorbee);
+    DB::table('companies')->where('id', $d)->update(['phone' => null]);
+    $tardif && DB::table('contacts')->whereIn('id', [$contactD, $contactE])->update(['phone' => null]);
+    $milieu = dfFusionner($this->ws, $b, $d);
+    expect((int) DB::table('contacts')->where('id', $contactD)->value('company_id'))->toBe($b);
+    $derniere = dfFusionner($this->ws, $e, $b);
+    if ($cas === 'refus arrivé après les fusions') {
+        DB::table('contacts')->where('id', $this->jumelleAbsorbee)->update(['metadata' => json_encode(['telephone_ecarte_le' => '2026-12-02'])]);
+    }
+
+    if ($cas === 'celle du milieu d’abord') {
+        dfAnnuler($this->ws, $milieu);
+        expect(dfPermis($this->ws, $e, [$standard]))->toBe([]);
+    }
+    dfAnnuler($this->ws, $derniere);
+
+    expect(dfPermis($this->ws, $e, [$standard, '0400000099']))->toBe($cas === 'témoin, aucun refus' ? [$standard, '0400000099'] : ['0400000099'])
+        ->and(DB::table('envoi_oppositions_registre')->count())->toBe(0);
+})->with(['la dernière', 'refus arrivé après les fusions', 'celle du milieu d’abord', 'témoin, aucun refus']);

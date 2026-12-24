@@ -5,6 +5,7 @@ namespace App\Crm\Pharmacies;
 use App\Crm\Collecte\NumeroOppose;
 use App\Crm\FichesProtegees;
 use App\Crm\Opposition\GardeCoordonnees;
+use App\Crm\Propositions\ValeurOpposee;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -263,7 +264,7 @@ final class TelephonesFiness
 
             // Plan par fiche, puis une seule requête d'opposition pour tout le paquet.
             /** @var array<int, array{tel: ?string, source: string, ajouts: array<string, mixed>}> $plans */
-            $plans = [];
+            $plans = $parFiche = [];
             $numeros = [];
             $locale = ['trouvees' => 0, 'exclues' => 0, 'exclues_non_diffusibles' => 0, 'personnes_physiques_traitees' => 0, 'pp_sans_repli_ej' => 0, 'pp_adresse_sans_lieu_dit' => 0, 'deja_renseignees' => 0, 'invalides' => 0, 'gps_hors_france' => 0];
             $absentes = array_values(array_diff(array_keys($lot), array_keys($fiches)));
@@ -326,10 +327,12 @@ final class TelephonesFiness
                     $numeros[] = $f->phone;
                 }
                 $plans[$id] = ['tel' => $tel, 'source' => $source, 'ajouts' => $ajouts];
+                $parFiche[$id] = [$tel, $f->phone];
             }
             $opposes = self::opposes($workspaceId, $numeros);
             // SIREN et adresse connue ; un rebond (dur ou répété) ou une syntaxe invalide ferme l'adresse, pas la fiche.
-            $opposees = GardeCoordonnees::fichesOpposees($workspaceId, array_map(static fn (array $x): array => ['email' => $x['email'], 'siren' => $x['siren']], array_intersect_key($extra, $plans)));
+            $opposees = GardeCoordonnees::fichesOpposees($workspaceId, array_map(static fn (array $x): array => ['email' => $x['email'], 'siren' => $x['siren']], array_intersect_key($extra, $plans)))
+                + ValeurOpposee::fichesRefusees($workspaceId, $parFiche);
 
             $n = ['a_ajouter' => 0, 'ajoutees' => 0, 'ej_a_ajouter' => 0, 'ej_ajoutees' => 0, 'opposition' => 0,
                 'adr_a_ajouter' => 0, 'adr_ajoutees' => 0, 'gps_a_ajouter' => 0, 'gps_ajoutees' => 0, 'date_a_ajouter' => 0, 'date_ajoutees' => 0];

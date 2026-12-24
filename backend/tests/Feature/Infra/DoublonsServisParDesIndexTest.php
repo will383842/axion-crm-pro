@@ -313,9 +313,9 @@ test('contrôle d’un numéro après une fusion, puis après son annulation : s
     DB::statement('SET LOCAL enable_seqscan = off');
     $vus = [];
     expect(dsiDefauts($requetes, $vus))->toBe([]);
-    // `dsiDefauts` ne lit pas les requêtes qui commencent par WITH : les deux chaînes de fusions sont demandées ici.
+    // `dsiDefauts` ne lit pas les requêtes qui commencent par WITH : les chaînes de fusions sont demandées ici.
     $chaines = array_values(array_filter($requetes, static fn (array $r): bool => str_starts_with($r['sql'], 'WITH RECURSIVE')));
-    expect($chaines)->toHaveCount(3);
+    expect($chaines)->toHaveCount(4);
     foreach ($chaines as $r) {
         $defauts = [];
         dsiVerifier(dsiPlan($r['sql'], $r['bindings']), $vus, $defauts);

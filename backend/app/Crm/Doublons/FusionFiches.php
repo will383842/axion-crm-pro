@@ -159,10 +159,10 @@ final class FusionFiches
     private const CHAMPS_PERSONNE = ['email', 'email_status', 'phone', 'linkedin_url'];
 
     /**
-     * `contacts.metadata`, posée par l'ANNULATION : les homonymes de l'autre fiche qui ont refusé (identifiants, jamais un numéro). Les fiches ne
+     * `contacts.metadata` : les homonymes d'une fiche absorbée qui ont refusé (identifiants, jamais un numéro). Après une annulation, les fiches ne
      * sont plus liées ; sans elle, le refus d'un standard qu'ils portent serait perdu. Elle ferme le NUMÉRO, elle ne marque personne.
      */
-    public const CLE_REFUS_ANNULEE = 'refus_fusion_annulee';
+    public const CLE_REFUS_HOMONYME = 'refus_homonymes';
 
     /** Bornes de `ancresAbsorbees` : niveaux de chaîne, fiches absorbées. */
     public const ANCRES_NIVEAUX_MAX = 16;
@@ -499,6 +499,9 @@ final class FusionFiches
         $permis = $this->permis($ws, $garde, $absorbee, $jumeaux);
         $jumeauxPermis = array_map(static fn (array $j): array => ['champs' => self::sansOpposes($j['champs'], $permis)] + $j, $jumeaux);
         $jumeauxJournal = $this->completerJumeaux($ws, $jumeauxPermis);
+        foreach ($jumeaux as $j) {
+            self::retenirRefus($ws, $absorbeeId, $j['absorbee_contact'], $j['garde_contact']);
+        }
 
         $deplacements['company_tag'] = $this->ids(DB::select(
             'UPDATE company_tag ct_abs SET company_id = ?
@@ -786,21 +789,23 @@ final class FusionFiches
     }
 
     /**
-     * Avant d'annuler : l'homonyme de la fiche gardée retient qui, de l'autre côté, a refusé ({@see self::CLE_REFUS_ANNULEE}), même resté plus haut
-     * dans une chaîne de fusions, ou déjà retenu par une annulation précédente. Aucun refus : rien n'est écrit.
+     * L'homonyme de la fiche gardée retient qui, de l'autre côté, a refusé ({@see self::CLE_REFUS_HOMONYME}), même resté plus haut dans une chaîne
+     * de fusions, ou déjà retenu. À la fusion : la clé suit ensuite ce contact s'il change de fiche. À l'annulation : les refus arrivés entre-temps.
+     * La chaîne se suit de contact en contact, dans TOUTES les fiches absorbées : un contact sans homonyme change de fiche sans être au journal.
+     * Aucun refus : rien n'est écrit.
      */
     private static function retenirRefus(string $ws, int $absorbeeId, int $contactAbsorbe, int $contactGarde): void
     {
-        $cle = self::CLE_REFUS_ANNULEE;
+        $cle = self::CLE_REFUS_HOMONYME;
         $refus = [];
         foreach (DB::select(
-            "WITH RECURSIVE ch(fiche, contact) AS (SELECT ?::bigint, ?::bigint
-                UNION SELECT ff.absorbee_id, (j ->> 'absorbee_contact')::bigint FROM ch JOIN fusions_fiches ff ON ff.garde_id = ch.fiche
+            "WITH RECURSIVE ch(contact) AS (SELECT ?::bigint
+                UNION SELECT (j ->> 'absorbee_contact')::bigint FROM ch JOIN fusions_fiches ff ON ff.garde_id = ANY(?::bigint[])
                        CROSS JOIN LATERAL jsonb_array_elements(ff.journal -> 'jumeaux') j
                  WHERE ff.workspace_id = ? AND ff.annulee_at IS NULL AND (j ->> 'garde_contact')::bigint = ch.contact)
              SELECT id, " . ValeurOpposee::CONTACT_REFUSE . " AS refuse, metadata ->> '{$cle}' AS retenus FROM contacts
               WHERE workspace_id = ? AND id = ANY(ARRAY(SELECT contact FROM ch UNION SELECT ?::bigint))",
-            [$absorbeeId, $contactAbsorbe, $ws, $ws, $contactGarde],
+            [$contactAbsorbe, self::tableau(self::absorbeesDans($ws, [$absorbeeId])), $ws, $ws, $contactGarde],
         ) as $c) {
             $refus = [...$refus, ...($c->refuse && (int) $c->id !== $contactGarde ? [(int) $c->id] : []), ...(array) json_decode((string) $c->retenus, true)];
         }

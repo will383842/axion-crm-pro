@@ -54,6 +54,9 @@ final class RhfArbre
 
     public int $fermees = 0;
 
+    /** Numéros écrits par les fusions. */
+    public int $ecrits = 0;
+
     /** @var array<string, string> premier chemin fautif par nature */
     public array $fautes = [];
 
@@ -103,12 +106,39 @@ final class RhfArbre
             $s->memoire[$garde][] = $y;
         }
         $s->deplaces[$n] = $y === null ? $x : null;
+        $avant = $this->telephones();
         $s->enCours[$n] = app(FusionFiches::class)->fusionner($this->ws, $this->fiches[$garde], $this->fiches[$absorbee], Rapprochement::NOM_CP_SITE, FusionFiches::MODE_MANUEL);
+        $s->faites[] = $n;
+        $s->chemin .= " {$absorbee}>{$garde}";
+        $this->controlerEcrits($s, $garde, $avant, $avant['companies'][$this->fiches[$absorbee]] ?? null);
         if (! $this->recopie) {
             DB::table('contacts')->where('workspace_id', $this->ws)->where('id', '<>', $this->contacts['A'])->update(['phone' => null]);
         }
-        $s->faites[] = $n;
-        $s->chemin .= " {$absorbee}>{$garde}";
+    }
+
+    /** @return array<string, array<int, ?string>> table → identifiant → numéro */
+    private function telephones(): array
+    {
+        return array_map(fn (string $t): array => DB::table($t)->where('workspace_id', $this->ws)->pluck('phone', 'id')->all(), ['companies' => 'companies', 'contacts' => 'contacts']);
+    }
+
+    /**
+     * Ce que la fusion vient d'ÉCRIRE : jamais un numéro fermé pour la fiche gardée ; un numéro permis, lui, est bien recopié.
+     *
+     * @param  array<string, array<int, ?string>>  $avant
+     */
+    private function controlerEcrits(RhfEtat $s, string $garde, array $avant, ?string $aRecopier): void
+    {
+        $apres = $this->telephones();
+        $fermee = $this->attendu($s, $garde);
+        $ecrits = array_merge(...array_map(static fn (string $t): array => array_filter(array_diff_assoc($apres[$t], $avant[$t])), array_keys($apres)));
+        $this->ecrits += count($ecrits);
+        if ($fermee && $ecrits !== []) {
+            $this->fautes['numéro refusé ÉCRIT sur ' . $garde] ??= $s->chemin;
+        }
+        if (! $fermee && $aRecopier !== null && $avant['companies'][$this->fiches[$garde]] === null && $aRecopier !== $apres['companies'][$this->fiches[$garde]]) {
+            $this->fautes['numéro permis NON recopié sur ' . $garde] ??= $s->chemin;
+        }
     }
 
     private function annuler(RhfEtat $s, int $n): void
@@ -137,9 +167,7 @@ final class RhfArbre
     private function controler(RhfEtat $e): void
     {
         $this->pas++;
-        $ici = [];
-        foreach (DB::table('contacts')->where('workspace_id', $this->ws)->get(['id', 'company_id', 'phone', 'metadata']) as $c) {
-            $ici[(int) $c->id] = $c;
+        foreach (DB::table('contacts')->where('workspace_id', $this->ws)->get(['id', 'metadata']) as $c) {
             $marque = str_contains((string) $c->metadata, 'telephone_ecarte_le');
             // Jamais une autre personne : ni la collègue, ni quelqu'un hors du groupe de qui a refusé.
             $refuseur = $this->quiRefuse === null ? 0 : $this->contacts[$this->quiRefuse];
@@ -149,31 +177,41 @@ final class RhfArbre
         }
         $absorbees = array_map(static fn (int $n): string => RHF_FUSIONS[$n][0], array_keys($e->enCours));
         foreach (array_diff_key($this->fiches, array_flip($absorbees)) as $nom => $id) { // à la corbeille : rien n'y est écrit
-            $reliees = $e->memoire[$nom];
-            $chaine = [$nom];
-            foreach ([3, 2, 1] as $n) { // du haut vers le bas : ce que la fiche a absorbé, en cours
-                if (isset($e->enCours[$n]) && in_array(RHF_FUSIONS[$n][1], $chaine, true)) {
-                    $chaine[] = RHF_FUSIONS[$n][0];
-                    $reliees = [...$reliees, ...$e->memoire[RHF_FUSIONS[$n][0]]];
-                }
-            }
-            foreach ($ici as $contact => $c) {
-                if (in_array((int) $c->company_id, array_map(fn (string $f): int => $this->fiches[$f], $chaine), true)) {
-                    $reliees[] = $contact;
-                }
-            }
-            $attendu = false;
-            foreach ($reliees as $contact) {
-                $groupe = $e->groupes[$contact] ?? [$contact];
-                $refuse = $e->refus && in_array($this->contacts[$this->quiRefuse], $groupe, true);
-                $attendu = $attendu || ($refuse && array_filter($groupe, static fn (int $m): bool => $ici[$m]->phone !== null) !== []);
-            }
+            $attendu = $this->attendu($e, $nom);
             $ferme = ValeurOpposee::refusesParContacts($this->ws, [$id], [RHF_P]) !== [];
             $this->fermees += $ferme ? 1 : 0;
             if ($ferme !== $attendu) {
                 $this->fautes[($attendu ? 'refus PERDU sur ' : 'fermée à tort : ') . $nom] ??= $e->chemin;
             }
         }
+    }
+
+    /** L'invariant : le standard doit-il être fermé pour cette fiche ? */
+    private function attendu(RhfEtat $e, string $nom): bool
+    {
+        $ici = DB::table('contacts')->where('workspace_id', $this->ws)->get(['id', 'company_id', 'phone'])->keyBy('id');
+        $reliees = $e->memoire[$nom];
+        $chaine = [$nom];
+        foreach ([3, 2, 1] as $n) { // du haut vers le bas : ce que la fiche a absorbé, en cours
+            if (isset($e->enCours[$n]) && in_array(RHF_FUSIONS[$n][1], $chaine, true)) {
+                $chaine[] = RHF_FUSIONS[$n][0];
+                $reliees = [...$reliees, ...$e->memoire[RHF_FUSIONS[$n][0]]];
+            }
+        }
+        foreach ($ici as $contact => $c) {
+            if (in_array((int) $c->company_id, array_map(fn (string $f): int => $this->fiches[$f], $chaine), true)) {
+                $reliees[] = $contact;
+            }
+        }
+        foreach ($reliees as $contact) {
+            $groupe = $e->groupes[$contact] ?? [$contact];
+            $refuse = $e->refus && in_array($this->contacts[$this->quiRefuse], $groupe, true);
+            if ($refuse && array_filter($groupe, static fn (int $m): bool => $ici[$m]->phone !== null) !== []) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
 
@@ -183,7 +221,7 @@ function rhfJouer(array $presents, bool $recopie, ?string $quiRefuse): RhfArbre
     $ws = F::espace('zz-homonymes');
     $fiches = $contacts = [];
     foreach (['A', 'D', 'B', 'E', 'Z'] as $nom) {
-        $fiches[$nom] = F::sansSiren($ws, $nom === 'Z' ? 'ZZ Etrangere' : 'ZZ Omega', ['postcode' => '69010']);
+        $fiches[$nom] = F::sansSiren($ws, $nom === 'Z' ? 'ZZ Etrangere' : 'ZZ Omega', ['postcode' => '69010', 'phone' => $nom === 'A' ? '+33 4 00 00 00 10' : null]);
         F::contact($ws, $fiches[$nom], 'Zia', 'ZZCOLLEGUE' . $nom);
         if ($nom === 'A' || in_array($nom, $presents, true)) {
             $contacts[$nom] = F::contact($ws, $fiches[$nom], 'Zed', 'ZZJUMEAU', $nom === 'A' ? ['phone' => '+33 4 00 00 00 10'] : []);
@@ -214,7 +252,7 @@ test('toutes les suites de fusions, d’annulations et de refus : jamais un refu
 test('TÉMOIN, sans aucun refus : le standard reste permis partout, à chaque pas', function (array $presents) {
     $arbre = rhfJouer($presents, true, null);
 
-    expect($arbre->fautes)->toBe([])->and($arbre->fermees)->toBe(0)->and($arbre->pas)->toBeGreaterThan(30);
+    expect($arbre->fautes)->toBe([])->and($arbre->fermees)->toBe(0)->and($arbre->pas)->toBeGreaterThan(30)->and($arbre->ecrits)->toBeGreaterThan(0);
 })->with('presences');
 
 test('un paquet de fiches est contrôlé en un nombre fixe de lectures, avec le même verdict que fiche par fiche', function () {

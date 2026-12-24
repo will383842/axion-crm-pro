@@ -499,11 +499,11 @@ final class FusionFiches
             . ' RETURNING id',
             array_merge([$gardeId, $ws, $absorbeeId], $idsJumeaux === [] ? [] : [self::tableau($idsJumeaux)]),
         ), 'id');
-        // Après le rattachement (un numéro refusé par une personne rattachée compte), avant la première recopie.
+        // Après le rattachement (un numéro refusé par une personne rattachée compte) et les liens entre homonymes, avant la première recopie.
+        self::lierHomonymes($ws, $jumeaux);
         $permis = $this->permis($ws, $garde, $absorbee, $jumeaux);
         $jumeauxPermis = array_map(static fn (array $j): array => ['champs' => self::sansOpposes($j['champs'], $permis)] + $j, $jumeaux);
         $jumeauxJournal = $this->completerJumeaux($ws, $jumeauxPermis);
-        self::lierHomonymes($ws, $jumeaux);
 
         $deplacements['company_tag'] = $this->ids(DB::select(
             'UPDATE company_tag ct_abs SET company_id = ?
@@ -775,15 +775,36 @@ final class FusionFiches
     }
 
     /**
+     * Les homonymes au journal des fusions en cours qui touchent ces fiches, de proche en proche, au-dessous comme au-dessus.
+     * `OFFSET 0` impose une recherche par fiche dans l'index, jamais la lecture de toutes les fusions en cours.
+     *
+     * @param  list<int>  $fiches
+     * @return list<array{absorbee_contact: int, garde_contact: int}>
+     */
+    private static function jumeauxEnCours(string $ws, array $fiches): array
+    {
+        return array_map(static fn (stdClass $l): array => ['absorbee_contact' => (int) $l->absorbe, 'garde_contact' => (int) $l->garde], array_values(DB::select(
+            "WITH RECURSIVE ch(fiche) AS (SELECT unnest(?::bigint[])
+                UNION SELECT v.fiche FROM ch CROSS JOIN LATERAL (
+                    SELECT absorbee_id AS fiche FROM fusions_fiches WHERE garde_id = ch.fiche AND workspace_id = ? AND annulee_at IS NULL
+                    UNION ALL SELECT garde_id FROM fusions_fiches WHERE absorbee_id = ch.fiche AND workspace_id = ? AND annulee_at IS NULL OFFSET 0) v)
+             SELECT j ->> 'absorbee_contact' AS absorbe, j ->> 'garde_contact' AS garde
+               FROM ch CROSS JOIN LATERAL (SELECT journal FROM fusions_fiches WHERE garde_id = ch.fiche AND workspace_id = ? AND annulee_at IS NULL OFFSET 0) ff
+              CROSS JOIN LATERAL jsonb_array_elements(ff.journal -> 'jumeaux') j",
+            [self::tableau($fiches), $ws, $ws, $ws],
+        )));
+    }
+
+    /**
      * Relie les homonymes d'une fusion ({@see self::CLE_HOMONYMES}). Rejouable : un lien déjà là n'est pas réécrit.
      *
-     * @param  array<int, mixed>  $jumeaux  de la fusion ou de son journal
+     * @param  list<array{absorbee_contact: int, garde_contact: int, ...}>  $jumeaux
      */
     private static function lierHomonymes(string $ws, array $jumeaux): void
     {
-        $absorbes = array_map('intval', array_column($jumeaux, 'absorbee_contact'));
-        $gardes = array_map('intval', array_column($jumeaux, 'garde_contact'));
-        if ($absorbes === [] || count($absorbes) !== count($gardes)) {
+        $absorbes = array_column($jumeaux, 'absorbee_contact');
+        $gardes = array_column($jumeaux, 'garde_contact');
+        if ($absorbes === []) {
             return;
         }
         $de = self::tableau([...$absorbes, ...$gardes]);
@@ -792,9 +813,9 @@ final class FusionFiches
         DB::select('SELECT id FROM contacts WHERE workspace_id = ? AND id = ANY(?::bigint[]) ORDER BY id FOR NO KEY UPDATE', [$ws, $de]);
         DB::update(
             "UPDATE contacts SET metadata = CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END
-                    || jsonb_build_object('{$cle}', COALESCE(metadata -> '{$cle}', '[]'::jsonb) || to_jsonb(l.vers))
-               FROM unnest(?::bigint[], ?::bigint[]) AS l(de, vers)
-              WHERE workspace_id = ? AND id = l.de AND NOT COALESCE(metadata -> '{$cle}' @> to_jsonb(l.vers), false)",
+                    || jsonb_build_object('{$cle}', COALESCE(metadata -> '{$cle}', '[]'::jsonb) || l.ajout)
+               FROM (SELECT de, jsonb_agg(DISTINCT vers) AS ajout FROM unnest(?::bigint[], ?::bigint[]) AS u(de, vers) GROUP BY de) l
+              WHERE workspace_id = ? AND id = l.de AND NOT COALESCE(metadata -> '{$cle}' @> l.ajout, false)",
             [$de, self::tableau([...$gardes, ...$absorbes]), $ws],
         );
     }
@@ -1076,8 +1097,8 @@ final class FusionFiches
             $bilan['non_retrouves'] += max(0, $attendus - $remis);
         };
 
-        // Une fusion d'avant `CLE_HOMONYMES` n'a pas relié ses homonymes : fait ici, tant que son journal le dit.
-        self::lierHomonymes($ws, array_values(array_filter((array) ($journal['jumeaux'] ?? []), is_array(...))));
+        // Une fusion d'avant `CLE_HOMONYMES` n'a pas relié ses homonymes : fait ici, pour celle-ci et toutes celles en cours qui la touchent.
+        self::lierHomonymes($ws, self::jumeauxEnCours($ws, [$gardeId, $absorbeeId]));
 
         // La fiche absorbée sort de la corbeille EN PREMIER : ses lignes y
         // reviennent ensuite.

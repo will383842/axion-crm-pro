@@ -121,18 +121,22 @@ final class ValeurOpposee
             $lire('id = ANY(?::bigint[])', $liste($manquants));
         }
 
-        $refus = [];
+        $refus = $duGroupe = []; // contact → numéros que son groupe refuse, calculés une fois par groupe
         foreach ($chaine as $l) {
             foreach ($deFiche[(int) $l->fiche] ?? [] as $contact) {
-                $groupe = [$contact => true];
-                for ($aVoir = [$contact]; $aVoir !== [];) {
-                    $nouveaux = array_diff_key(array_flip($contacts[array_pop($aVoir)]['liens']), $groupe);
-                    $groupe += $nouveaux;
-                    $aVoir = [...$aVoir, ...array_keys($nouveaux)];
+                if (! isset($duGroupe[$contact])) {
+                    $groupe = [$contact => true];
+                    for ($aVoir = [$contact]; $aVoir !== [];) {
+                        $nouveaux = array_diff_key(array_flip($contacts[array_pop($aVoir)]['liens']), $groupe);
+                        $groupe += $nouveaux;
+                        $aVoir = [...$aVoir, ...array_keys($nouveaux)];
+                    }
+                    $membres = array_intersect_key($contacts, $groupe);
+                    $duGroupe += array_fill_keys(array_keys($groupe), in_array(true, array_column($membres, 'refuse'), true)
+                        ? array_fill_keys(array_filter(array_column($membres, 'numero')), true) : []);
                 }
-                $membres = array_intersect_key($contacts, $groupe);
-                if (in_array(true, array_column($membres, 'refuse'), true)) {
-                    $refus[(int) $l->racine] = ($refus[(int) $l->racine] ?? []) + array_fill_keys(array_filter(array_column($membres, 'numero')), true);
+                if ($duGroupe[$contact] !== []) {
+                    $refus[(int) $l->racine] = ($refus[(int) $l->racine] ?? []) + $duGroupe[$contact];
                 }
             }
         }

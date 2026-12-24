@@ -11,6 +11,8 @@ use App\Crm\Doublons\AdressesPartagees;
 use App\Crm\Emails\VerificationEmail;
 use App\Crm\Evenements\EvenementAVenir;
 use App\Crm\Federations\EtiquettesFederation;
+use App\Crm\Opposition\OppositionsExport;
+use App\Crm\Opposition\OppositionsIllisibles;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
@@ -209,6 +211,7 @@ class CrmCampagneDestinataires extends Command
                 foreach ($this->adresses($workspaceId, $org, $presse) as $a) {
                     $a['organisation'] = (string) $org->denomination;
                     $a['organisation_id'] = (int) $org->id;
+                    $a['siren'] = $org->siren;
                     $a['evenement'] = $evenement;
                     $a['federation'] = $federation;
                     $parAdresse[mb_strtolower(trim($a['email']))][] = $a;
@@ -230,6 +233,16 @@ class CrmCampagneDestinataires extends Command
             $workspaceId,
             fn (): array => GardeConsoleClient::exclues($workspaceId, array_map(static fn (int|string $e): string => (string) $e, array_keys($parAdresse))),
         );
+
+        // Registre (adresse, domaine, SIREN) et « ne pas démarcher », comme l'aperçu d'une audience. Illisibles : aucun fichier.
+        try {
+            $opposees = WorkspaceContext::run($workspaceId, static fn (): array => (new OppositionsExport($workspaceId))
+                ->adresses(array_map(static fn (array $occ): array => array_column($occ, 'siren'), $parAdresse)));
+        } catch (OppositionsIllisibles $e) {
+            $this->error($e->getMessage());
+
+            return self::FAILURE;
+        }
 
         $lignes = [];
         foreach ($parAdresse as $email => $occurrences) {
@@ -262,7 +275,8 @@ class CrmCampagneDestinataires extends Command
 
             // La règle de #253, écrite UNE fois (`EligibiliteAdresse`) : elle
             // est partagée avec l'aperçu des destinataires d'une audience.
-            $motif = EligibiliteAdresse::motif($email, $occurrences, (bool) $this->option('non-informes'));
+            $motif = EligibiliteAdresse::motif($email, $occurrences, (bool) $this->option('non-informes'))
+                ?? (isset($opposees[$email]) ? EligibiliteAdresse::OPPOSITION : null);
             if ($motif !== null) {
                 $bilan[self::COMPTEURS_MOTIFS[$motif] ?? 'ecartees_invalides']++;
 
@@ -383,7 +397,7 @@ class CrmCampagneDestinataires extends Command
             })
             ->orderBy('companies.id')
             ->select([
-                'companies.id', 'companies.denomination', 'companies.email_generic', 'companies.first_info_at', 'companies.signals',
+                'companies.id', 'companies.siren', 'companies.denomination', 'companies.email_generic', 'companies.first_info_at', 'companies.signals',
                 'companies.legal_form', 'companies.website', 'companies.insee_non_diffusible_le', 'companies.insee_ferme_le',
                 'federations.pertinence', 'federations.famille', 'federations.niveau', 'federations.secteurs',
                 'federations.parent_company_id',

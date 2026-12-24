@@ -62,7 +62,8 @@ fois, que la transmission soit à valider, validée, refusée, remplacée ou ann
 
 Même personne : même fiche, même carnet, ou **même nom** à la même adresse ou au même numéro. Une adresse, un numéro ou une clé de fiche partagés ne
 relient jamais deux noms. Un **identifiant de fiche** non plus : une ligne de lettre ou de presse reliée à une fiche, ou une décision prise sur une fiche, ne
-vaut que si les noms ne se contredisent pas. À une initiale près (« J. Dupuis »), le nom compte s'il n'y a qu'une personne pour y répondre.
+vaut que si les noms ne se contredisent pas. Corrigée par un humain à la validation, une transmission répond sous
+ses **deux** versions, reçue et corrigée ; `email_hash` reste celle de l'adresse reçue, et la correction n'est jamais émise. À une initiale près (« J. Dupuis »), le nom compte s'il n'y a qu'une personne pour y répondre.
 
 | Le geste donne | Le site reçoit |
 |---|---|
@@ -70,7 +71,7 @@ vaut que si les noms ne se contredisent pas. À une initiale près (« J. Dupuis
 | une adresse que **plusieurs personnes** partagent, sans nom | `consent_optout` pour les seules transmissions qui portent exactement cette adresse. **Jamais `erasure`** : le journal porte `crm.outbound.transmission_effacement_a_traiter`, et un humain refait la demande avec l'adresse propre de la personne |
 | une adresse partagée **et un nom** (presse, prospect) | un avis pour cette personne seule |
 | un refus d'appel sur une clé de fiche que deux noms portent | `consent_optout` pour chacun : le CRM a fermé les appels des deux fiches |
-| un numéro seul | `consent_optout` si une seule personne le porte dans l'espace ; rien si c'est celui d'une entreprise ou de plusieurs personnes |
+| un numéro seul | `consent_optout` si une seule personne le porte dans l'espace, ou est la seule à l'avoir sur une fiche (le CRM vient de la fermer aux appels) ; rien si c'est celui d'une entreprise ou de plusieurs personnes |
 | un refus sur un prospect que quelqu'un a fusionné avec un autre nom | `consent_optout` pour chacun : le CRM a fermé les deux. Un effacement ne passe jamais de l'un à l'autre |
 
 Limites, toujours du côté de ne pas effacer quelqu'un d'autre :
@@ -82,9 +83,19 @@ Limites, toujours du côté de ne pas effacer quelqu'un d'autre :
 - Une transmission annulée ne suit la fiche où elle avait été rattachée que si le nom est le même.
 - Une transmission annulée **puis vidée** n'a plus de nom : un geste fait par la personne de cette fiche lui vaut `consent_optout`, jamais `erasure`. Sa
   propre personne s'est déjà opposée, l'avis est donc juste dans les deux cas.
+- **À soumettre à la décision juridique** : l'art. 17 de la personne d'une fiche efface aussi, au site, une transmission validée dessus sous un autre
+  nom. Un humain l'a rattachée à cette fiche ; si c'était par erreur, il faut annuler le lot **avant** l'effacement. Une fois annulée, elle ne reçoit
+  plus rien de cette fiche.
 - Une transmission **validée** sur la fiche d'un autre nom suit cette fiche, mais ne relie pas les deux personnes : le geste de l'une ne dit rien des
   autres transmissions de l'autre. Si c'était la même personne sous deux noms (mariage), ces autres transmissions ne sont pas prévenues : une
   opposition à refaire sous l'autre nom ou l'autre adresse.
+- Une transmission corrigée sous un **autre nom** est aux deux : le geste de l'une ou de l'autre lui vaut l'avis. Les autres transmissions restent
+  chacune à son nom, et le carnet à la personne reçue. Si l'humain n'avait corrigé qu'une faute, les transmissions sous l'autre orthographe et l'autre
+  adresse ne sont pas prévenues : une opposition à refaire avec cette adresse.
+- Rattrapage d'un refus d'appel marqué sur une fiche où une transmission d'un autre nom a été annulée ou vidée : la marque peut venir du refus de cette
+  autre personne. Elle n'est reprise que si le numéro de la fiche a été refusé lui-même.
+- Refus d'appel marqué sur une fiche **sans numéro lisible**, quand une autre personne est en jeu (clé partagée, ligne de lettre ou de presse d'un autre
+  nom, transmission annulée) : rien ne dit qui a refusé, il n'est pas rattrapé. La commande le compte « origine douteuse ». Sur le moment, l'avis part.
 - De même, une ligne de lettre ou de presse reliée à la fiche d'un autre nom : le CRM oppose aussi l'adresse de cette fiche quand le geste vient de la
   console presse, et le site l'apprend par l'opposition ordinaire ; les transmissions de l'autre nom, elles, ne reçoivent rien.
 - Un numéro seul que le registre d'opposition lie déjà à une adresse inconnue : cette adresse est peut-être celle d'un collègue. Rien ne part au site ;
@@ -188,5 +199,6 @@ sans jamais les émettre et sans rien en clair :
 - `personne_au_numero`, `personne_a_l_adresse` : son nom lié à son numéro, ou à son adresse. Empreintes à clé, illisibles sans elle. Si la clé
   de l'application change, deux lignes vidées d'une même adresse ne se distinguent plus : c'est alors un doute, donc jamais un effacement.
 
-Elles sont écrites sous le doute avec les seules traces de la ligne visée, jamais celles d'une autre personne. Aucune purge n'est prévue : la durée de
+Une transmission d'un autre nom, reçue ou corrigée, garde toujours SES traces : jamais celles de la personne dont le geste l'a touchée. Quand elle porte
+deux noms, `personne_deux_noms` le dit : elle répond aux deux, sans servir à passer de l'un à l'autre. Aucune purge n'est prévue : la durée de
 conservation est à fixer avec la décision juridique. L'export de la personne montre ces avis.

@@ -49,6 +49,7 @@ class ReseauAValiderController extends ConsoleController
         'situation_changee' => 'La situation a changé depuis l\'affichage : rechargez avant de décider.',
         'opposee' => 'Cette personne ou cette entreprise s\'est opposée : la transmission est écartée, rien n\'a été écrit.',
         'doublon_certain' => 'Une fiche existe déjà : même identifiant, même adresse, même nom dans cette entreprise, ou personne déjà transmise par le même carnet. Mettez-la à jour si elle est proposée, sinon refusez la transmission. Rien n\'a été écrit.',
+        'doublon_certain_mise_a_jour' => 'Une autre fiche existe déjà : même identifiant, même adresse, même nom dans cette entreprise, ou personne déjà transmise par le même carnet ; ou la fiche choisie porte un autre identifiant ou une autre adresse. Choisissez l\'autre fiche si elle est proposée, retirez l\'adresse en conflit, sinon refusez la transmission. Rien n\'a été écrit.',
         'fiche_a_la_corbeille' => 'Une fiche proche est à la corbeille : restaurez-la, ou refusez la transmission. Rien n\'a été écrit.',
         'entreprise_opposee' => 'Une entreprise proche refuse toute prospection : rien n\'a été écrit.',
         'lot_deja_annule' => 'Ce lot est déjà annulé.',
@@ -141,7 +142,7 @@ class ReseauAValiderController extends ConsoleController
             }
         }
 
-        return $this->decider(fn (): array => ['id' => $id, 'statut' => 'validee', 'lot_id' => $appliquer->appliquer($espace, $id, (string) $this->currentUser($request)->id, $choix)]);
+        return $this->decider(fn (): array => ['id' => $id, 'statut' => 'validee', 'lot_id' => $appliquer->appliquer($espace, $id, (string) $this->currentUser($request)->id, $choix)], enMiseAJour: ! $creer && (! $rattacher || isset($v['cible_contact_id'])));
     }
 
     public function refuser(Request $request, int $id, RefuserEnrichissement $refuser): JsonResponse
@@ -202,21 +203,24 @@ class ReseauAValiderController extends ConsoleController
         return $request->validate($regles);
     }
 
-    /** @param  Closure(): array<string, mixed>  $geste */
-    private function decider(Closure $geste): JsonResponse
+    /**
+     * @param  Closure(): array<string, mixed>  $geste
+     * @param  bool  $enMiseAJour  une fiche est déjà choisie : lui conseiller « mettez-la à jour » n'aiderait pas
+     */
+    private function decider(Closure $geste, bool $enMiseAJour = false): JsonResponse
     {
         try {
             return $this->ok($geste());
         } catch (EnrichissementRefuse $e) {
             [$code, $erreur] = $e->precision === null ? (self::REFUS[$e->motif] ?? [422, $e->motif]) : [409, $e->precision];
 
-            return $this->refus($erreur, $code);
+            return $this->refus($erreur, $code, $enMiseAJour && $erreur === 'doublon_certain' ? 'doublon_certain_mise_a_jour' : $erreur);
         }
     }
 
-    private function refus(string $erreur, int $code): JsonResponse
+    private function refus(string $erreur, int $code, ?string $message = null): JsonResponse
     {
-        return response()->json(['erreur' => $erreur, 'message' => self::MESSAGES[$erreur] ?? $erreur], $code);
+        return response()->json(['erreur' => $erreur, 'message' => self::MESSAGES[$message ?? $erreur] ?? $erreur], $code);
     }
 
     /** @param  array{data: list<array<string, mixed>>, total: int}  $r */

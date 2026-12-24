@@ -116,6 +116,25 @@ final class PersonneDuRefus
         return $p;
     }
 
+    /**
+     * Une personne connue par ce que disent d'elle des transmissions : ses noms, tels qu'écrits, et ses adresses.
+     *
+     * @param  list<string>  $noms
+     * @param  list<?string>  $adresses
+     */
+    public static function parNoms(array $noms, array $adresses): self
+    {
+        $p = new self;
+        foreach (DB::select('SELECT ' . self::nomSql('n') . ' AS nom FROM jsonb_array_elements_text(?::jsonb) AS n', [json_encode($noms, JSON_THROW_ON_ERROR)]) as $l) {
+            $p->ajouter(null, null, null, $l->nom);
+        }
+        foreach ($adresses as $a) {
+            $p->ajouter(null, $a, null, null);
+        }
+
+        return $p;
+    }
+
     /** Le journaliste et le contact qui lui est relié, corbeille comprise. */
     public static function journaliste(int $id): self
     {

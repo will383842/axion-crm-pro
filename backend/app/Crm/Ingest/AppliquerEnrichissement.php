@@ -7,6 +7,7 @@ use App\Crm\FichesProtegees;
 use App\Crm\Identite\CleDePersonne;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\FormesAdresse;
+use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Propositions\PropositionImpossible;
 use App\Crm\Propositions\Propositions;
 use App\Crm\Rgpd\MiseAEcart;
@@ -148,7 +149,8 @@ final class AppliquerEnrichissement
         $autres = $carnet === null ? [] : $this->autresDuCarnet($espace, $id, $carnet);
         $ecritures = array_map(static fn (array $v, stdClass $t): array => ['transmise' => $t, 'personne' => $v, 'candidats' => $candidats], $versions, $transmises);
         $connues = $this->reconnaitre($espace, $ecritures, $autres, array_keys($entreprises));
-        if ($connues === null || $this->opposee($espace, [], [...$transmises, ...array_column($autres, 'transmise'), ...self::pourOpposition($connues)])
+        $anciennes = [...array_column($autres, 'transmise'), ...self::pourOpposition($connues ?? [])];
+        if ($connues === null || $this->personneOpposee($espace, [...$versions, ...array_column($autres, 'personne')], $transmises, $anciennes)
             || array_filter($versions, fn (array $v): bool => $this->retiree($espace, $siren, $entreprises, $v)) !== [] || $this->autreRetiree($espace, $autres, $entreprises)) {
             return $this->ecarter($espace, $id, $carnet);
         }
@@ -236,6 +238,40 @@ final class AppliquerEnrichissement
         $numeros = array_values(array_filter(array_map(static fn (stdClass $x): string => trim((string) $x->phone), $personnes), static fn (string $n): bool => $n !== ''));
 
         return $numeros !== [] && NumeroOppose::parmi($espace, $numeros);
+    }
+
+    /**
+     * La personne est-elle opposée, elle, et non un collègue ? Un numéro qu'elle n'a PLUS (absent de `$actuelles`) et qu'un collègue d'un autre nom a
+     * refusé ferme ce numéro : il reste au registre, plus rien ne l'écrira. Il ne ferme pas la personne ({@see EcartTelephone::refusDUnAutre()}).
+     *
+     * @param  list<array<string, mixed>>  $versions  ses noms et adresses, tels que transmis
+     * @param  list<stdClass>  $actuelles  ce qu'on sait d'elle aujourd'hui : un refus y compte toujours
+     * @param  list<stdClass>  $anciennes  ses autres coordonnées, et les fiches que ses anciens numéros font trouver
+     */
+    public function personneOpposee(string $espace, array $versions, array $actuelles, array $anciennes): bool
+    {
+        if (! $this->opposee($espace, [], [...$actuelles, ...$anciennes])) {
+            return false;
+        }
+        $chiffres = static fn (?string $n): array => ListeSuppression::variantesTelephone((string) $n);
+        $gardes = array_merge([], ...array_map(static fn (stdClass $x): array => $chiffres($x->phone), $actuelles));
+        $elle = PersonneDuRefus::parNoms(
+            array_map(static fn (array $v): string => trim((string) ($v['prenom'] ?? '') . ' ' . (string) ($v['nom'] ?? '')), $versions),
+            array_map(static fn (array $v): ?string => self::email($v), $versions),
+        );
+        $collegue = [];
+        foreach ($anciennes as $i => $x) {
+            // Une fiche qui est la sienne, ou qui porte une adresse, compte en entier ; ici, seulement une coordonnée sans fiche, ou la fiche d'un collègue.
+            $n = trim((string) $x->phone);
+            if ($n === '' || ((int) $x->id !== 0 && ! ($x->collegue ?? false)) || array_intersect($chiffres($n), $gardes) !== []) {
+                continue;
+            }
+            if ($collegue[$n] ??= EcartTelephone::refusDUnAutre($espace, $n, $elle)) {
+                $anciennes[$i] = (object) (['id' => 0, 'phone' => null] + (array) $x);
+            }
+        }
+
+        return $this->opposee($espace, [], [...$actuelles, ...$anciennes]);
     }
 
     /** Mise à l'écart, opposition de presse ou effacement, notés sur la fiche. */
@@ -389,7 +425,7 @@ final class AppliquerEnrichissement
     private static function pourOpposition(array $connues): array
     {
         return array_values(array_map(static fn (stdClass $c): stdClass => $c->parNumero && ! $c->memePersonne
-            ? (object) ['id' => $c->id, 'email' => null, 'phone' => $c->phone, 'person_key' => null]
+            ? (object) ['id' => $c->id, 'email' => null, 'phone' => $c->phone, 'person_key' => null, 'collegue' => true]
             : $c, $connues));
     }
 

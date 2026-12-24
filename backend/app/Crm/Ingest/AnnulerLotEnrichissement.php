@@ -122,7 +122,7 @@ final class AnnulerLotEnrichissement
                 $this->propositions->refuser($espace, $id, $par);
             }
             foreach ($file as $l) {
-                $this->clore($espace, $l, isset($opposees[Propositions::PERSONNE][(int) $l->cible_contact_id]));
+                $this->clore($espace, $l, $opposees[Propositions::PERSONNE][(int) $l->cible_contact_id] ?? false);
                 // Au moins une ligne par transmission : c'est elle qui dit « déjà annulé », même si rien n'était à remettre.
                 JournalEnrichissement::ecrire($env + ['enr' => (int) $l->id], Propositions::ENTREPRISE, (int) $l->cible_entreprise_id, 'annulation');
             }
@@ -221,11 +221,12 @@ final class AnnulerLotEnrichissement
     // ── Le calcul (lecture seule, commun à l'aperçu et à l'annulation) ──────
 
     /**
-     * Fiches opposées aujourd'hui, par leur état actuel OU par la valeur qu'on remettrait.
+     * Fiches opposées aujourd'hui, par leur état actuel OU par la valeur qu'on remettrait : leurs champs ne bougent plus. Faux : seul l'ancien numéro
+     * qu'on remettrait est refusé, par un collègue ; la personne, elle, n'est pas opposée.
      *
      * @param  Fiches  $fiches
      * @param  list<stdClass>  $journal
-     * @return array<string, array<int, true>>
+     * @return array<string, array<int, bool>>
      */
     private function opposees(string $espace, array $fiches, array $journal, RemonteeDesChamps $remontee): array
     {
@@ -236,16 +237,17 @@ final class AnnulerLotEnrichissement
             }
         }
         foreach ($fiches[Propositions::PERSONNE] as $id => $f) {
-            $personnes = [$f];
+            $remises = [];
             foreach (array_intersect(self::meneuses($journal, Propositions::PERSONNE, $id), ['email', 'phone']) as $champ) {
                 $r = $remontee->pour(Propositions::PERSONNE, $f, $champ);
                 if ($r !== null) {
-                    $personnes[] = (object) ([$champ => $r['valeur']] + $r['suivent'] + ['id' => 0, 'email' => null, 'phone' => null, 'person_key' => null]);
+                    $remises[] = (object) ([$champ => $r['valeur']] + $r['suivent'] + ['id' => 0, 'email' => null, 'phone' => null, 'person_key' => null]);
                 }
             }
             $siren = DB::table('companies')->where('workspace_id', $espace)->where('id', $f->company_id)->first(['siren', 'deleted_at'])?->siren;
-            if ($this->appliquer->opposee($espace, [$siren], $personnes)) {
-                $opposees[Propositions::PERSONNE][$id] = true;
+            if ($this->appliquer->opposee($espace, [$siren], [$f, ...$remises])) {
+                $opposees[Propositions::PERSONNE][$id] = $this->appliquer->opposee($espace, [$siren], [])
+                    || $this->appliquer->personneOpposee($espace, [['prenom' => $f->first_name, 'nom' => $f->last_name, 'email' => $f->email]], [$f], $remises);
             }
         }
 
@@ -319,7 +321,7 @@ final class AnnulerLotEnrichissement
      *
      * @param  Fiches  $fiches
      * @param  list<stdClass>  $journal
-     * @param  array<string, array<int, true>>  $opposees
+     * @param  array<string, array<int, bool>>  $opposees
      * @param  array<string, list<int>>  $parties  fiches qui partent à la corbeille : leurs valeurs restent, pour qui les restaurerait
      * @return array{remises: list<Remise>, laissees: list<Laissee>, ecritures: array<string, array<int, array<string, ?string>>>, lignes: list<array{0: int, 1: string, 2: int, 3: string, 4: ?string, 5: ?string, 6: ?string}>}
      */
@@ -416,13 +418,17 @@ final class AnnulerLotEnrichissement
         return ['entite' => $entite, 'entite_id' => $id, 'champ' => $champ, 'raison' => $raison, 'message' => self::MESSAGES[$raison], 'tables' => $tables];
     }
 
-    /** Reçue ou corrigée à la validation : une coordonnée opposée suffit. */
+    /** Reçue ou corrigée à la validation : une coordonnée opposée suffit ; sauf l'ancien numéro, corrigé depuis, qu'un collègue a refusé. */
     private function transmissionOpposee(string $espace, stdClass $ligne): bool
     {
         $charge = json_decode((string) $ligne->charge, true, 512, JSON_THROW_ON_ERROR);
         $e = is_array($charge['entreprise'] ?? null) ? $charge['entreprise'] : [];
 
-        return $this->appliquer->opposee($espace, [ReseauEnrichissementIngest::siren($e)], array_map(AppliquerEnrichissement::enPersonne(...), AppliquerEnrichissement::personnes($charge)));
+        $versions = AppliquerEnrichissement::personnes($charge);
+        $personnes = array_map(AppliquerEnrichissement::enPersonne(...), $versions);
+
+        return $this->appliquer->opposee($espace, [ReseauEnrichissementIngest::siren($e)], [])
+            || $this->appliquer->personneOpposee($espace, $versions, array_slice($personnes, -1), array_slice($personnes, 0, -1));
     }
 
     // ── Les écritures ───────────────────────────────────────────────────────

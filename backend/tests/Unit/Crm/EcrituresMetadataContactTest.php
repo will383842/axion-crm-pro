@@ -44,8 +44,6 @@ test('GARDE : aucune nouvelle écriture ne remplace contacts.metadata en entier'
     $admis = [
         'app/Console/Commands/CrmPresseHarmoniser.php' => [1, 'paramètre de `QualificationPresse::completerContact()`, qui fusionne'],
         'app/Console/Commands/CrmPresseReparerMediaIncertain.php' => [2, 'table `companies`'],
-        // Filet modifié : pourquoi — MC-04, antérieur à cette garde : `opposee()` lit des lignes fictives, `metadata` nul, jamais écrites en base.
-        'app/Crm/Ingest/AppliquerEnrichissement.php' => [2, 'lignes fictives lues par le contrôle d’opposition, aucune écriture'],
         'app/Crm/Ingest/DossierClientIngest.php' => [4, 'table `companies` (3) et création d’un contact (1)'],
         'app/Crm/Presse/QualificationPresse.php' => [1, 'table `companies`'],
         'app/Crm/Rgpd/SiteGdprService.php' => [1, 'table `rgpd_requests`'],

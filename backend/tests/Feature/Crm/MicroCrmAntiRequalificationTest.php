@@ -40,6 +40,8 @@ const MC09_NOMMENT = [
     'app/Http/Controllers/Api/Crm/HistoriqueApporteursController.php' => 'historique des attributions d\'une entreprise, hors de la file',
     'app/Http/Controllers/Api/Crm/ReseauAValiderController.php' => '« Transmis par » : une transmission à la fois',
     'app/Http/Controllers/Internal/ReseauApporteurDeclarationController.php' => 'contrôle du corps reçu',
+    // Raccord avec `main` : le démenti d'une présentation est arrivé après cette liste. Il lit le corps reçu, jamais la file.
+    'app/Http/Controllers/Internal/ReseauApporteurDementiController.php' => 'contrôle du corps reçu',
     'app/Http/Controllers/Internal/ReseauComplementEntrepriseController.php' => 'contrôle du corps reçu',
     'app/Http/Controllers/Internal/ReseauEnrichissementContactController.php' => 'contrôle du corps reçu',
 ];

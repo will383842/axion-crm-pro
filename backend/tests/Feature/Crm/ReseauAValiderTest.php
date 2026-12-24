@@ -388,7 +388,7 @@ it('la personne corrigée ne sert qu\'aux lectures d\'opposition : ni réponse, 
         ->and($charge())->toBe('{}');
 });
 
-it('« personne_corrigee » n\'est nommée que par `AppliquerEnrichissement`, qui la donne aux deux lectures d\'opposition', function (): void {
+it('« personne_corrigee » n\'est nommée que par `AppliquerEnrichissement`, qui la donne aux deux lectures d\'opposition, et par l\'avis au site, qui n\'en émet rien', function (): void {
     $trouves = [];
     foreach ([app_path(), base_path('routes'), base_path('config'), base_path('../frontend/src')] as $dossier) {
         foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dossier, FilesystemIterator::SKIP_DOTS)) as $f) {
@@ -398,7 +398,7 @@ it('« personne_corrigee » n\'est nommée que par `AppliquerEnrichissement`, qu
         }
     }
     sort($trouves);
-    expect($trouves)->toBe(['AppliquerEnrichissement.php']);
+    expect($trouves)->toBe(['AppliquerEnrichissement.php', 'TransmissionsDeLaPersonne.php']);
 });
 
 it('409 doublon_certain : le message nomme aussi la personne déjà connue', function (): void {
@@ -407,6 +407,20 @@ it('409 doublon_certain : le message nomme aussi la personne déjà connue', fun
     $enr = B::file($this->ws, ['candidats' => B::candidats($id), 'action_proposee' => 'mettre_a_jour']);
     $message = mc06Valider($this, $enr, ['action' => 'rattacher', 'cible_entreprise_id' => $id])->assertStatus(409)->assertJsonPath('erreur', 'doublon_certain')->json('message');
     expect($message)->toContain('identifiant')->toContain('adresse')->toContain('nom')->toContain('carnet')->toContain('Rien n\'a été écrit');
+});
+
+it('409 doublon_certain : quand on met déjà une fiche à jour, le conseil n\'est plus de la mettre à jour', function (): void {
+    $id = B::fiche($this->ws);
+    $contact = B::contact($this->ws, $id, ['email' => 'autre@exemple.test']);
+    $enr = B::file($this->ws, ['candidats' => B::candidats($id, $contact), 'action_proposee' => 'mettre_a_jour']);
+    $photo = B::photo($this->ws);
+    foreach ([['action' => 'mettre_a_jour'], ['action' => 'rattacher', 'cible_entreprise_id' => $id, 'cible_contact_id' => $contact]] as $choix) {
+        $message = mc06Valider($this, $enr, $choix)->assertStatus(409)->assertJsonPath('erreur', 'doublon_certain')->json('message');
+        expect($message)->not->toContain('Mettez-la à jour')->toContain('Choisissez l\'autre fiche')->toContain('refusez')->toContain('Rien n\'a été écrit');
+    }
+    // Sur le point d'en créer une seconde, le conseil reste.
+    $message = mc06Valider($this, $enr, ['action' => 'rattacher', 'cible_entreprise_id' => $id])->assertStatus(409)->assertJsonPath('erreur', 'doublon_certain')->json('message');
+    expect($message)->toContain('Mettez-la à jour')->and(B::photo($this->ws))->toBe($photo);
 });
 
 it('rattacher : la personne rejoint l\'entreprise choisie, qui n\'est pas touchée', function (): void {

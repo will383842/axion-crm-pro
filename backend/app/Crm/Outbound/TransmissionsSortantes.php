@@ -141,7 +141,7 @@ final class TransmissionsSortantes
                 (new ConsentOutboundRecorder)->record($avis, self::cle($ref), 'business', null, [
                     'subject_ref' => $ref, 'motif' => $motif, 'canal' => $canal, 'geste_le' => CarbonImmutable::parse($gesteLe ?? now())->toIso8601String(),
                     'personne_email_hash' => $traces['email_hash'], 'personne_empreintes' => $traces['empreintes'], 'personne_au_numero' => $traces['au_numero'], 'personne_a_l_adresse' => $traces['a_l_adresse'],
-                ]);
+                ] + ($traces['deux_noms'] ? ['personne_deux_noms' => true] : []));
                 $crees++;
             }
 
@@ -199,7 +199,8 @@ final class TransmissionsSortantes
     }
 
     /**
-     * Opposition par numéro seul : elle ne vaut que dans cet espace, et ne part que si UNE personne y porte le numéro.
+     * Opposition par numéro seul : elle ne vaut que dans cet espace, et ne part que si UNE personne y porte le numéro, ou est la seule à l'avoir sur une
+     * fiche : le CRM vient alors de fermer cette fiche aux appels.
      *
      * @param  list<string>  $numeros
      */
@@ -208,7 +209,7 @@ final class TransmissionsSortantes
         return self::sansBloquer(self::MOTIF_REFUS_APPEL, function () use ($espace, $numeros, $canal): int {
             $crees = 0;
             foreach ($numeros as $n) {
-                $personne = (new TransmissionsDeLaPersonne)->seuleAuNumero($espace, $n);
+                $personne = (new TransmissionsDeLaPersonne)->seuleAuNumero($espace, $n) ?? (new TransmissionsDeLaPersonne)->seuleEnFiche($espace, $n);
                 $crees += $personne === null ? 0 : $this->signaler($personne, self::MOTIF_REFUS_APPEL, $canal, [$n], $espace);
             }
 

@@ -2,10 +2,12 @@
 
 namespace Tests\Support;
 
+use Illuminate\Database\Connection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Foundation\Testing\WithCachedConfig;
 use Illuminate\Foundation\Testing\WithCachedRoutes;
 use Illuminate\Support\Facades\DB;
+use LogicException;
 use PDO;
 
 /**
@@ -30,6 +32,9 @@ trait CasNombreux
 
     protected function beforeRefreshingDatabase(): void
     {
+        // Un PDO du cas précédent, oublié dans un cycle, partage cette connexion : détruit plus tard par le ramasse-miettes, il annulerait la
+        // transaction du cas en cours, sans erreur. Il part donc maintenant ; et si un autre a survécu ailleurs, le cas échoue.
+        gc_collect_cycles();
         $nom = DB::getDefaultConnection();
         config(["database.connections.{$nom}.options" => [
             PDO::ATTR_PERSISTENT => 'cas-nombreux', // un nom à part : jamais partagée avec une autre connexion de même compte
@@ -38,5 +43,15 @@ trait CasNombreux
         DB::purge($nom);
         DB::connection($nom)->getPdo()->exec(self::REMISE_A_NEUF);
         DB::purge($nom); // rouverte par Laravel, qui repose fuseau horaire et schéma
+        // Posée avant celle de `RefreshDatabase`, qui annule la transaction : jouée avant elle.
+        $this->beforeApplicationDestroyed(static fn () => self::exigerTransaction(DB::connection($nom)));
+    }
+
+    /** Laravel croit sa transaction ouverte ; Postgres doit être du même avis. */
+    public static function exigerTransaction(Connection $connexion): void
+    {
+        if ($connexion->transactionLevel() > 0 && ! $connexion->getPdo()->inTransaction()) {
+            throw new LogicException('La transaction du cas a été annulée en route : ses écritures sont perdues ou validées pour de bon.');
+        }
     }
 }

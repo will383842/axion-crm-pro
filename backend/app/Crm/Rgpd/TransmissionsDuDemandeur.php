@@ -22,12 +22,16 @@ use stdClass;
  * version, seule compte celle qui porte SON nom, celui qu'on lui connaît à l'adresse demandée. Une transmission corrigée d'un nom à un autre est donc à
  * deux personnes, et chacune ne lit et n'écarte que sa version. Rattachée par erreur à la fiche d'une autre, elle n'est pas à l'autre.
  *
- * AU DOUTE (adresse que plusieurs noms partagent, carnet dont le nom a changé) : rien n'est montré ni marqué. Le nombre est rendu (`a_verifier`), pour
+ * AU DOUTE (adresse que plusieurs noms partagent, carnet dont le nom a changé, nom et adresse corrigés ensemble) : rien n'est montré ni marqué. Le nombre est rendu (`a_verifier`), pour
  * qu'un humain regarde.
  *
  * EFFACER, ici comme partout au CRM ({@see MiseAEcart}) : mettre à l'écart, sans rien supprimer ni vider. La ligne porte une marque dans sa `charge`
- * ({@see self::MARQUE}) et l'écran ne la montre plus ; encore en file, elle passe à `opposee`, ce qui ferme son carnet. Le journal, en ajout seul,
- * n'est pas touché : il est caché par la marque.
+ * ({@see self::MARQUE}) et l'écran ne la montre plus ; encore en file, elle passe à `opposee`. Son carnet lui est fermé, à elle et à son nom seulement
+ * ({@see ReseauEnrichissementIngest::carnetEfface()}). Rien ne la videra plus tard non plus ({@see CauseEffacement}). Le journal, en ajout seul, n'est pas
+ * touché : il est caché par la marque.
+ *
+ * S'OPPOSER (art. 21) passe par le même relevé : ses fiches, ses numéros et ses autres adresses, qu'une transmission seule relie parfois à elle (l'adresse a
+ * rebondi, ou un humain l'a corrigée).
  *
  * @phpstan-type Sienne array{id: int, ref: string, statut: string, charge: array<string, mixed>, versions: array<int, array<string, mixed>>, partagee: bool, appliquee: bool, cible: ?int, recu_le: string, information: ?string}
  */
@@ -108,20 +112,29 @@ final class TransmissionsDuDemandeur
 
     /**
      * À relever AVANT de masquer quoi que ce soit : ses transmissions, et les numéros et le nom qu'elles lui donnent (anti-réinsertion).
-     * Un numéro qu'une autre transmission donne à un autre nom n'est pas rendu.
+     * Un numéro qu'une autre transmission donne à un autre nom n'est pas rendu, ni une adresse qu'un autre nom porte aussi.
      *
-     * @return array{siennes: list<Sienne>, a_verifier: int, fiches: list<int>, telephones: list<string>, cles_nom: list<string>, noms: list<string>}
+     * @return array{siennes: list<Sienne>, a_verifier: int, fiches: list<int>, telephones: list<string>, adresses: list<string>, cles_nom: list<string>, noms: list<string>}
      */
     public function relever(string $espace, string $email, ?string $personKey = null): array
     {
         return WorkspaceContext::run($espace, function () use ($espace, $email, $personKey): array {
             [$siennes, $aVerifier, $elle] = $this->trouver($espace, $email, $personKey);
-            $fiches = array_keys($this->sesFiches($espace, $siennes, $elle));
-            $numeros = array_unique(array_filter(array_map(static fn (array $v): string => trim((string) ($v['telephone'] ?? '')), array_merge([], ...array_column($siennes, 'versions')))));
+            $siennesFiches = $this->sesFiches($espace, $siennes, $elle);
+            $fiches = array_keys($siennesFiches);
+            $connues = [...array_merge([], ...array_column($siennes, 'versions')), ...array_values($siennesFiches)];
+            $valeurs = static fn (string $cle): array => array_unique(array_filter(array_map(static fn (array $v): string => trim((string) ($v[$cle] ?? '')), $connues)));
+            $numeros = $valeurs('telephone');
             $lecture = new TransmissionsDeLaPersonne;
+            $aElle = static function (string $adresse) use ($espace, $lecture, $elle): bool {
+                $qui = $lecture->entiere(PersonneDuRefus::parAdresse($adresse, CleDePersonne::pour($adresse)), [], $espace);
+
+                return ! $qui->ambigue() && array_filter($qui->noms(), static fn (string $nom): bool => $elle->autreNom($nom)) === [];
+            };
             $aUnAutre = static fn (string $n): bool => array_filter($elle->noms(), static fn (string $nom): bool => ! $lecture->autreNomAuNumero($espace, [$n], $nom)) === [];
 
             return ['siennes' => $siennes, 'a_verifier' => $aVerifier, 'fiches' => $fiches, 'telephones' => array_values(array_filter($numeros, static fn (string $n): bool => ! $aUnAutre($n))),
+                'adresses' => array_values(array_filter(array_diff(array_unique(array_map(static fn (string $a): string => mb_strtolower($a), $valeurs('email'))), [mb_strtolower(trim($email))]), $aElle)),
                 'cles_nom' => $fiches === [] ? [] : array_values(array_map('strval', DB::table('contacts')->where('workspace_id', $espace)->whereIn('id', $fiches)
                     ->whereRaw('(deleted_at IS NULL OR deleted_at IS NOT NULL)')->selectRaw('DISTINCT ' . EffacementCoordonneesFiches::CLE_NOM . ' AS cle')->pluck('cle')->all())),
                 'noms' => $elle->noms()];
@@ -156,7 +169,7 @@ final class TransmissionsDuDemandeur
                     [self::MARQUE, json_encode(['versions' => $versions] + $marque, JSON_THROW_ON_ERROR), $espace, $s['id']],
                 );
                 DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $s['id'])->whereIn('statut', self::EN_FILE)
-                    ->update(['statut' => 'opposee'] + (is_string($carnet) ? ['lot_id' => ReseauEnrichissementIngest::empreinteCarnet($carnet)] : []));
+                    ->update(['statut' => 'opposee'] + (is_string($carnet) ? ['lot_id' => ReseauEnrichissementIngest::empreinteEffacement($carnet)] : []));
             }
             $refs = array_column(array_filter($releve['siennes'], static fn (array $s): bool => $s['appliquee']), 'ref');
 
@@ -179,6 +192,27 @@ final class TransmissionsDuDemandeur
         if ($releve['telephones'] !== [] && $releve['noms'] !== []) {
             EcartTelephone::marquerPorteurs($releve['telephones'], null, PersonneDuRefus::parNoms($releve['noms'], [$email]), aInscrire: false);
         }
+    }
+
+    /**
+     * Les versions mises à l'écart de cette transmission, selon qu'elles portent l'un des noms de cette personne ou celui d'une autre.
+     *
+     * @param  array<string, mixed>  $charge
+     * @param  list<array<string, mixed>>  $personne  sous ses versions
+     * @return array{siennes: list<int>, autres: list<int>}
+     */
+    public static function ecartees(array $charge, array $personne): array
+    {
+        $r = ['siennes' => [], 'autres' => []];
+        $nom = static fn (array $p): string => trim((string) ($p['prenom'] ?? '') . ' ' . (string) ($p['nom'] ?? ''));
+        $versions = array_filter(AppliquerEnrichissement::personnes($charge), static fn (int $rang): bool => self::estEcartee($charge, $rang), ARRAY_FILTER_USE_KEY);
+        $elle = $versions === [] ? null : PersonneDuRefus::parNoms(array_map($nom, $personne), []);
+        foreach ($versions as $rang => $v) {
+            $autre = array_filter(PersonneDuRefus::parNoms([$nom($v)], [])->noms(), static fn (string $n): bool => $elle?->autreNom($n) === true) !== [];
+            $r[$autre ? 'autres' : 'siennes'][] = $rang;
+        }
+
+        return $r;
     }
 
     // ── Ce que l'écran peut encore montrer ──────────────────────────────────
@@ -227,6 +261,8 @@ final class TransmissionsDuDemandeur
 
                 continue;
             }
+            // Nom ET adresse corrigés ensemble : l'autre version, et la fiche, sont peut-être aussi les siennes. Un humain regarde.
+            $aVerifier += isset($versions[count($personnes) - 1]) ? 0 : 1;
             $siennes[] = ['id' => (int) $l->id, 'ref' => (string) $l->subject_ref, 'statut' => (string) $l->statut, 'charge' => $charge, 'versions' => $versions, 'partagee' => count($versions) < count($personnes),
                 'appliquee' => isset($versions[count($personnes) - 1]), 'cible' => $l->cible_contact_id === null ? null : (int) $l->cible_contact_id, 'recu_le' => (string) $l->recu_le, 'information' => $l->information_tiers_version];
         }

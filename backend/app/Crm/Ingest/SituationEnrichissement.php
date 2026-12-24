@@ -137,11 +137,11 @@ final class SituationEnrichissement
         };
     }
 
-    /** @return array<string, ?array<string, mixed>> vide : charge vidée (opposée, effacée), ou personne mise à l'écart par une demande d'effacement */
+    /** @return array<string, ?array<string, mixed>> vide : opposée ou effacée (vidée ou non), ou personne mise à l'écart par une demande d'effacement */
     private static function transmis(stdClass $ligne): array
     {
         $charge = json_decode((string) $ligne->charge, true, 512, JSON_THROW_ON_ERROR);
-        if (! is_array($charge) || ! is_array($charge['entreprise'] ?? null) || TransmissionsDuDemandeur::estEcartee($charge, 0)) {
+        if (in_array($ligne->statut, ['opposee', 'effacee'], true) || ! is_array($charge) || ! is_array($charge['entreprise'] ?? null) || TransmissionsDuDemandeur::estEcartee($charge, 0)) {
             return [];
         }
         $garder = static fn (string $entite, array $v): array => array_intersect_key($v, self::COLONNES[$entite]);

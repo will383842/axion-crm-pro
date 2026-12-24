@@ -51,6 +51,12 @@ final class OppositionSortante
     /** Source posée quand la demande RGPD a été créée par le site : jamais émise. */
     public const SOURCE_DEMANDE_SITE = 'gdpr_erasure_demande_site';
 
+    /**
+     * Une AUTRE adresse de la personne qui s'oppose, connue par une transmission corrigée à la main. Fermée au CRM ; hors liste blanche : la correction n'est
+     * jamais émise (contrat des transmissions), et le site est déjà prévenu pour la transmission elle-même.
+     */
+    public const SOURCE_ADRESSE_LIEE = 'gdpr_art21_adresse_liee';
+
     /** Motifs autorisés : texte court, jamais d'adresse. */
     public const MOTIFS = [
         'desinscription_lien',

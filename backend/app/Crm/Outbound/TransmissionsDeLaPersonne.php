@@ -489,6 +489,7 @@ final class TransmissionsDeLaPersonne
         $autreQueRecue = static fn (stdClass $l): bool => PersonneDuRefus::nomsDifferents((string) $l->nom, (string) $l->autre);
         $carnets = array_values(array_unique(array_filter(array_map(static fn (stdClass $l): string => $l->rang === 1 && $autreQueRecue($l) ? '' : (string) $l->carnet, $file), static fn (string $c): bool => $c !== '')));
         $fermes = array_map(ReseauEnrichissementIngest::empreinteCarnet(...), $carnets);
+        array_push($fermes, ...array_map(static fn (stdClass $l): string => ReseauEnrichissementIngest::empreinteEffacement((string) $l->carnet), array_filter($file, static fn (stdClass $l): bool => $l->ecartee && (string) $l->carnet !== '')));
         array_push($fermes, ...array_map(static fn (stdClass $l): string => (string) $l->carnet_ferme, array_filter($file, static fn (stdClass $l): bool => $l->carnet_ferme !== null)));
         if ($fermes !== []) {
             foreach ($this->lignes($ws, "charge ->> 'carnet_ref' = ANY(?::text[]) OR (statut = 'opposee' AND lot_id = ANY(?::uuid[]))", [self::tableau($carnets), self::tableau(array_values(array_unique($fermes)))]) as $l) {
@@ -633,7 +634,7 @@ final class TransmissionsDeLaPersonne
         $nom = static fn (string $version): string => PersonneDuRefus::nomSql("concat_ws(' ', {$version} ->> 'prenom', {$version} ->> 'nom')");
 
         return array_values(DB::select('SELECT -2 * id - rang AS id, rang, subject_ref AS ref, statut, cible_contact_id AS cible, charge ->> \'carnet_ref\' AS carnet, CASE WHEN statut = \'opposee\' THEN lot_id END AS carnet_ferme, NULL AS person_key, NULL AS empreinte, '
-            . self::EMAIL . ' AS email, ' . self::TELEPHONE . ' AS phone, ' . $nom('lue') . ' AS nom, ' . $nom('autre') . " AS autre, charge -> 'personne' ->> 'email' AS email_recu
+            . self::EMAIL . ' AS email, ' . self::TELEPHONE . ' AS phone, ' . $nom('lue') . ' AS nom, ' . $nom('autre') . " AS autre, COALESCE(charge -> 'mise_a_l_ecart' -> 'versions' @> to_jsonb(rang), false) AS ecartee, charge -> 'personne' ->> 'email' AS email_recu
             FROM " . self::FILE . " WHERE workspace_id = ? AND ({$condition}) ORDER BY f.id, rang", [$ws, ...$valeurs]));
     }
 

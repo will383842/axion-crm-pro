@@ -130,7 +130,7 @@ function mc8bEmettre(): void
 /** La migration 2026_12_22_000871, déjà jouée dans la base de test ; `down` : son retour arrière. */
 function mc8bElargirLaBase(string $sens = 'up'): void
 {
-    (require database_path('migrations/2026_12_22_000871_crm_outbound_type_transmission_prise_en_compte.php'))->{$sens}();
+    (require database_path('migrations/2026_12_22_000871_reseau_transmissions.php'))->{$sens}();
 }
 
 function mc8bContrat(): string

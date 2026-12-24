@@ -3,6 +3,8 @@
 namespace App\Crm\Ingest;
 
 use App\Crm\Propositions\Propositions;
+use App\Crm\Rgpd\CauseEffacement;
+use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Crm\Taxonomy;
 use App\Models\User;
 use App\Support\WorkspaceContext;
@@ -443,6 +445,21 @@ final class AnnulerLotEnrichissement
             || $this->appliquer->personneOpposee($espace, $versions, array_slice($personnes, -1), array_slice($personnes, 0, -1));
     }
 
+    /** Un effacement ne vide jamais une transmission : elle s'annule comme une autre, sa charge est gardée, et sa marque la cache encore. */
+    private function effacementSeul(string $espace, stdClass $ligne): bool
+    {
+        $charge = json_decode((string) $ligne->charge, true, 512, JSON_THROW_ON_ERROR);
+        $fiche = $ligne->cible_contact_id === null ? null : DB::table('contacts')->where('workspace_id', $espace)->where('id', $ligne->cible_contact_id)->first(['id', 'email', 'phone', 'company_id', 'deleted_at']);
+        $siren = $fiche === null ? null : DB::table('companies')->where('workspace_id', $espace)->where('id', $fiche->company_id)->first(['siren', 'deleted_at'])?->siren;
+
+        return CauseEffacement::seule(
+            $espace,
+            [ReseauEnrichissementIngest::siren(is_array($charge['entreprise'] ?? null) ? $charge['entreprise'] : []), $siren],
+            [...array_map(AppliquerEnrichissement::enPersonne(...), AppliquerEnrichissement::personnes($charge)), ...($fiche instanceof stdClass ? [$fiche] : [])],
+            isset($charge[TransmissionsDuDemandeur::MARQUE]),
+        );
+    }
+
     // ── Les écritures ───────────────────────────────────────────────────────
 
     /** @param  array<string, array<int, array<string, ?string>>>  $ecritures */
@@ -471,7 +488,7 @@ final class AnnulerLotEnrichissement
         if (in_array($ligne->statut, self::DEFINITIFS, true)) {
             return;
         }
-        if ($personneOpposee || $this->transmissionOpposee($espace, $ligne)) {
+        if (($personneOpposee || $this->transmissionOpposee($espace, $ligne)) && ! $this->effacementSeul($espace, $ligne)) {
             // Comme à la validation : rien de nominatif n'est gardé, et tout son carnet est fermé.
             $carnet = json_decode((string) $ligne->charge, true, 512, JSON_THROW_ON_ERROR)['carnet_ref'] ?? null;
             $this->appliquer->ecarter($espace, (int) $ligne->id, is_string($carnet) ? $carnet : null);

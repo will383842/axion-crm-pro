@@ -135,9 +135,11 @@ Le délai ne dit rien non plus : toutes les transmissions reçues un même jour 
 
 ### Migration
 
-`2026_12_22_000871_crm_outbound_type_transmission_prise_en_compte.php` ajoute ce type à la contrainte `crm_outbound_events_event_type_check`. Aucune ligne
+`2026_12_22_000871_reseau_transmissions.php` ajoute ce type à la contrainte `crm_outbound_events_event_type_check`. Aucune ligne
 n'est touchée, la table n'est ni réécrite ni bloquée longtemps, et elle n'est jamais sans contrainte. Le retour arrière repose l'ancienne liste, et
 **refuse** dès qu'une ligne du nouveau type existe : on n'efface rien pour revenir en arrière.
+
+Le même fichier pose aussi ce que la réception demande (deux fonctions de recherche et deux index), sans bloquer les écritures sur `companies`.
 
 Tant qu'elle n'est pas jouée, le code ne met rien en file et le journal porte, une fois, `crm.outbound.accuse_transmission_impossible`. Aucune autre
 contrainte ne bloque : `consent_optout`, `erasure` et la portée `business` étaient déjà admis.

@@ -2,6 +2,8 @@
 
 namespace App\Crm\Opposition;
 
+use App\Crm\Rgpd\CauseEffacement;
+use App\Crm\Rgpd\MiseAEcart;
 use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Support\LinkedinSlug;
@@ -40,9 +42,11 @@ final class StatutOpposition
      * @param  bool  $sansRebondsDurs  vrai pour juger une FICHE (enrichir, appeler, restaurer) et non son adresse : un rebond dur, des rebonds temporaires
      *                                 répétés ou une syntaxe invalide (`ListeSuppression::FERMENT_L_ADRESSE_SEULE`) ne disent rien de la volonté de
      *                                 l'organisation. Jamais pour un envoi ni pour écrire l'adresse, où ils bloquent toujours.
+     * @param  bool  $sansEffacements  vrai pour savoir s'il y a une opposition AUTRE que celle qu'inscrit un effacement ({@see CauseEffacement}). Jamais pour décider
+     *                                 d'écrire ou d'envoyer : un effacement y compte toujours.
      * @return array<int|string, array{opposee: bool, motifs: list<string>}> mêmes clés
      */
-    public function pourLignes(string $workspaceId, array $lignes, bool $sansRebondsDurs = false): array
+    public function pourLignes(string $workspaceId, array $lignes, bool $sansRebondsDurs = false, bool $sansEffacements = false): array
     {
         $sortie = [];
         $empreintes = []; // empreinte d'adresse (toutes variantes) => true
@@ -94,7 +98,8 @@ final class StatutOpposition
             foreach (DB::table('envoi_oppositions')->where('workspace_id', $workspaceId)->whereIn('empreinte_adresse', $hashs)->pluck('empreinte_adresse') as $h) {
                 $parHash[trim((string) $h)]['stop'] = true;
             }
-            foreach (DB::table('opt_out')->where('scope', 'business')->whereIn('email_hash', $hashs)->get(['email_hash', 'reason']) as $r) {
+            foreach (DB::table('opt_out')->where('scope', 'business')->whereIn('email_hash', $hashs)
+                ->when($sansEffacements, static fn (Builder $q) => $q->whereRaw('NOT ' . CauseEffacement::LIGNE))->get(['email_hash', 'reason']) as $r) {
                 $parHash[(string) $r->email_hash][$r->reason === 'gdpr_art21' ? 'art21' : 'stop'] = true;
             }
             // P0 : désabonnement de la seule lettre. Même table que ci-dessus, autre portée ; MÊME absence de filtre d'espace
@@ -109,7 +114,8 @@ final class StatutOpposition
             }
             // P0 : personne mise à l'écart DE L'ESPACE (`MiseAEcart` ne pose aucune ligne `opt_out`). Index
             // (workspace_id, email_hash). Aucune exception attrapée : une erreur de lecture fait échouer l'appelant.
-            foreach (DB::table('personnes')->where('workspace_id', $workspaceId)->whereNotNull('opposition_at')->whereIn('email_hash', $hashs)->pluck('email_hash') as $h) {
+            foreach (DB::table('personnes')->where('workspace_id', $workspaceId)->whereNotNull('opposition_at')->whereIn('email_hash', $hashs)
+                ->when($sansEffacements, static fn (Builder $q) => $q->whereRaw('opposition_motif IS DISTINCT FROM ?', [MiseAEcart::MOTIF_EFFACEMENT]))->pluck('email_hash') as $h) {
                 $parHash[trim((string) $h)]['art21'] = true;
             }
             foreach (DB::table('email_suppressions')->where('scope', 'business')->whereIn('email_hash', $hashs)

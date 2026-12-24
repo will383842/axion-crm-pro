@@ -11,7 +11,9 @@ use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Propositions\PropositionImpossible;
 use App\Crm\Propositions\Propositions;
+use App\Crm\Rgpd\CauseEffacement;
 use App\Crm\Rgpd\MiseAEcart;
+use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Crm\Sites\SiteFiable;
 use App\Models\User;
 use App\Support\ListeSuppression;
@@ -140,8 +142,10 @@ final class AppliquerEnrichissement
         $versions = $p === null ? [] : ($p === $recue ? [$p] : [$recue ?? [], $p]);
         $transmises = array_map(self::enPersonne(...), $versions);
         $siren = ReseauEnrichissementIngest::siren($e);
-        if (($carnet !== null && $this->reception->carnetOppose($espace, $carnet)) || $this->opposee($espace, [$siren], $transmises)) {
-            return $this->ecarter($espace, $id, $carnet);
+        $ferme = $carnet !== null && $this->reception->carnetOppose($espace, $carnet);
+        $effacee = $carnet !== null && array_filter($versions, fn (array $v): bool => $this->reception->carnetEfface($espace, $carnet, $v)) !== [];
+        if ($ferme || $effacee || $this->opposee($espace, [$siren], $transmises)) {
+            return $this->ecarter($espace, $id, $carnet, ! $ferme && CauseEffacement::seule($espace, [$siren], $transmises, $effacee));
         }
 
         // Verrous dans l'ordre du reste du CRM : les propositions en attente (l'écran des propositions verrouille proposition puis fiche),
@@ -149,13 +153,13 @@ final class AppliquerEnrichissement
         $this->verrouillerPropositions($espace, $candidats);
         $entreprises = $candidats['entreprise'] === [] ? [] : DB::table('companies')->where('workspace_id', $espace)
             ->whereIn('id', array_keys($candidats['entreprise']))->orderBy('id')->lockForUpdate()->get(['*', 'deleted_at'])->keyBy('id')->all();
-        $autres = $carnet === null ? [] : $this->autresDuCarnet($espace, $id, $carnet);
+        $autres = $carnet === null ? [] : $this->autresDuCarnet($espace, $id, $carnet, $versions);
         $ecritures = array_map(static fn (array $v, stdClass $t): array => ['transmise' => $t, 'personne' => $v, 'candidats' => $candidats], $versions, $transmises);
         $connues = $this->reconnaitre($espace, $ecritures, $autres, array_keys($entreprises));
         $anciennes = [...array_column($autres, 'transmise'), ...self::pourOpposition($connues ?? [])];
         if ($connues === null || $this->personneOpposee($espace, [...$versions, ...array_column($autres, 'personne')], $transmises, $anciennes)
             || array_filter($versions, fn (array $v): bool => $this->retiree($espace, $siren, $entreprises, $v)) !== [] || $this->autreRetiree($espace, $autres, $entreprises)) {
-            return $this->ecarter($espace, $id, $carnet);
+            return $this->ecarter($espace, $id, $carnet, CauseEffacement::seule($espace, [$siren], [...$transmises, ...$anciennes]));
         }
         // Ce que l'écran a montré, relu sous les verrous : si quoi que ce soit a bougé, l'humain revoit avant de décider.
         $aBouge = isset($choix['empreinte']) && ! hash_equals(EmpreinteSituation::de($espace, $ligne), $choix['empreinte']);
@@ -312,10 +316,12 @@ final class AppliquerEnrichissement
      * Une charge vidée ne porte plus de carnet : c'est alors la marque du carnet fermé qui compte.
      * La personne CORRIGÉE par l'humain compte comme une version de plus, même quand le lot a été annulé depuis. Le journal aussi : valeurs écrites
      * ou proposées, et valeur qu'une acceptation a remplacée.
+     * Une version mise à l'écart par un EFFACEMENT, sous un autre nom que ceux-ci, ne dit rien d'elle : ni ses valeurs, ni sa fiche, ni leur journal.
      *
+     * @param  list<array<string, mixed>>  $elle  la personne à décider, sous ses versions
      * @return list<array{transmise: stdClass, personne: array<string, mixed>, siren: ?string, cible: ?int, validee: bool, creee: bool, candidats: array{entreprise: array<int, string>, personne: array<int, string>}}>
      */
-    private function autresDuCarnet(string $espace, int $id, string $carnet): array
+    private function autresDuCarnet(string $espace, int $id, string $carnet, array $elle): array
     {
         $autres = [];
         $lignes = DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', '!=', $id)->whereRaw("charge->>'carnet_ref' = ?", [$carnet])
@@ -329,8 +335,11 @@ final class AppliquerEnrichissement
             if (! is_array($charge['personne'] ?? null)) {
                 continue;
             }
-            $sien = $journal->where('enrichissement_id', $l->id);
             $versions = self::personnes($charge);
+            $dAutrui = TransmissionsDuDemandeur::ecartees($charge, $elle)['autres'];
+            $appliqueeAAutrui = in_array(count($versions) - 1, $dAutrui, true);
+            $versions = array_values(array_diff_key($versions, array_flip($dAutrui)));
+            $sien = $appliqueeAAutrui ? collect() : $journal->where('enrichissement_id', $l->id);
             foreach ($sien->whereIn('champ', ['email', 'phone']) as $j) {
                 foreach ([$j->valeur_apres ?? $proposees[JournalEnrichissement::proposition($j)['id'] ?? 0] ?? null, $j->valeur_avant] as $valeur) {
                     $corrigee = array_replace($charge['personne'], [$j->champ === 'email' ? 'email' : 'telephone' => $valeur]);
@@ -342,7 +351,7 @@ final class AppliquerEnrichissement
             foreach ($versions as $v) {
                 $autres[] = ['transmise' => self::enPersonne($v), 'personne' => $v,
                     'siren' => ReseauEnrichissementIngest::siren(is_array($charge['entreprise'] ?? null) ? $charge['entreprise'] : []),
-                    'cible' => $l->cible_contact_id === null ? null : (int) $l->cible_contact_id, 'validee' => $l->statut === 'validee', 'creee' => $sien->contains('geste', 'fiche_creee'),
+                    'cible' => $l->cible_contact_id === null || $appliqueeAAutrui ? null : (int) $l->cible_contact_id, 'validee' => $l->statut === 'validee' && ! $appliqueeAAutrui, 'creee' => $sien->contains('geste', 'fiche_creee'),
                     'candidats' => self::candidats($l->candidats) ?? ['entreprise' => [], 'personne' => []]];
             }
         }
@@ -509,9 +518,18 @@ final class AppliquerEnrichissement
         return false;
     }
 
-    /** Rien de nominatif n'est gardé, ni ici ni sur les autres transmissions du carnet ; le déclencheur de la table rend l'état définitif. */
-    public function ecarter(string $espace, int $id, ?string $carnet): bool
+    /**
+     * Rien de nominatif n'est gardé, ni ici ni sur les autres transmissions du carnet ; le déclencheur de la table rend l'état définitif.
+     * Un effacement, lui, ne vide jamais : cette ligne seule est écartée, l'écran ne la montre plus.
+     */
+    public function ecarter(string $espace, int $id, ?string $carnet, bool $effacement = false): bool
     {
+        if ($effacement) {
+            DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $id)
+                ->update(['statut' => 'opposee', 'lot_id' => $carnet === null ? null : ReseauEnrichissementIngest::empreinteEffacement($carnet), 'updated_at' => now()]);
+
+            return false;
+        }
         DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $id)->update(['statut' => 'opposee', 'charge' => '{}', 'candidats' => '[]',
             'lot_id' => $carnet === null ? null : ReseauEnrichissementIngest::empreinteCarnet($carnet), 'updated_at' => now()]);
         if ($carnet !== null) {

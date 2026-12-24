@@ -5,6 +5,8 @@ namespace App\Crm\Ingest;
 use App\Crm\Doublons\Rapprochement;
 use App\Crm\FichesProtegees;
 use App\Crm\Opposition\StatutOpposition;
+use App\Crm\Rgpd\CauseEffacement;
+use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Support\ListeSuppression;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -18,7 +20,7 @@ use stdClass;
  * Ordre : rejeu (`event_id`) → OPPOSITION vérifiée avant toute écriture (statut `opposee`, charge vidée, rien de
  * nominatif gardé ; définitif, déclencheur MC-01m) → plafond par apporteur → rapprochement (`RapprochementApporteur`)
  * → ordre des transmissions d'un même interlocuteur (la plus ancienne devient `remplacee`).
- * Un carnet = un interlocuteur : son opposition ferme TOUT le carnet, dans les deux ordres d'arrivée. Les transmissions encore en
+ * Un carnet = un interlocuteur : son OPPOSITION ferme TOUT le carnet, dans les deux ordres d'arrivée (un effacement n'écarte qu'elle : `carnetEfface()`). Les transmissions encore en
  * file sont écartées avec elle, et toute transmission qui arrive ensuite est opposée, même sous une autre adresse.
  * Le compteur de plafond est un compteur de cache 24 h, clé = empreinte de la référence : aucune trace, aucun journal.
  * Limites assumées du plafond : il est incrémenté DANS la transaction de l'exécuteur d'idempotence (si elle est annulée,
@@ -143,6 +145,28 @@ final class ReseauEnrichissementIngest
         return substr($h, 0, 8) . '-' . substr($h, 8, 4) . '-8' . substr($h, 12, 3) . '-8' . substr($h, 15, 3) . '-' . substr($h, 18, 12);
     }
 
+    /**
+     * Cette personne, à ce nom, a-t-elle demandé son effacement dans ce carnet ? Un effacement n'écarte qu'elle : si l'apporteur y a changé le nom, l'autre
+     * personne reste à la décision humaine.
+     *
+     * @param  ?array<string, mixed>  $personne
+     */
+    public function carnetEfface(string $espace, string $carnetRef, ?array $personne): bool
+    {
+        if ($personne === null) {
+            return false;
+        }
+        $charges = DB::table('reseau_enrichissements')->where('workspace_id', $espace)->whereRaw("charge->>'carnet_ref' = ?", [$carnetRef])->whereRaw('jsonb_exists(charge, ?)', [TransmissionsDuDemandeur::MARQUE])->pluck('charge');
+
+        return $charges->contains(static fn (mixed $c): bool => TransmissionsDuDemandeur::ecartees(json_decode((string) $c, true, 512, JSON_THROW_ON_ERROR), [$personne])['siennes'] !== []);
+    }
+
+    /** Ce qui reste d'un carnet sur une ligne écartée par un effacement : elle se relie aux siennes, sans fermer le carnet aux autres. */
+    public static function empreinteEffacement(string $carnetRef): string
+    {
+        return self::empreinteCarnet($carnetRef . '|effacement');
+    }
+
     /** @param  array<string, mixed>  $d */
     private function mettreEnFile(string $espace, array $d): string
     {
@@ -159,18 +183,21 @@ final class ReseauEnrichissementIngest
         // Le SIREN transmis compte aussi (registre d'opposition « organisation » : l'entreprise refuse toute prospection).
         // Le carnet aussi : la même personne, transmise sous une autre adresse, reste opposée.
         $carnet = (string) $d['carnet_ref'];
-        $opposee = $this->carnetOppose($espace, $carnet)
+        $effacee = $this->carnetEfface($espace, $carnet, $personne);
+        $opposee = $effacee || $this->carnetOppose($espace, $carnet)
             || $this->estOppose($espace, $personne['email'] ?? null, $personne['telephone'] ?? null, self::siren($d['entreprise']));
-        foreach ($this->contactsDeLaPersonne($trouve['contacts_fiches'], $r['contacts'], $personne) as $c) {
+        $connues = $this->contactsDeLaPersonne($trouve['contacts_fiches'], $r['contacts'], $personne);
+        foreach ($connues as $c) {
             $opposee = $opposee || $this->estOppose($espace, $c->email, $c->phone);
         }
         $base = ['workspace_id' => $espace, 'event_id' => $d['event_id'], 'subject_ref' => $d['subject_ref'], 'apporteur_ref' => $d['apporteur_ref'],
             'type' => $type, 'information_tiers_version' => $d['information_art14']['version'], 'recu_le' => now(), 'created_at' => now(), 'updated_at' => now()];
 
         if ($opposee) {
-            // Rien de nominatif n'est gardé : charge et candidats vides, ici et sur les autres transmissions du carnet encore en file.
-            $this->inserer($base + ['charge' => '{}', 'candidats' => '[]', 'action_proposee' => 'a_arbitrer', 'statut' => 'opposee', 'lot_id' => self::empreinteCarnet($carnet)]);
-            $this->ecarterCarnet($espace, $carnet);
+            // Rien de nominatif n'est gardé de ce qui arrive. Une opposition ferme et vide aussi le reste du carnet encore en file ; un effacement, jamais.
+            $effacement = ! $this->carnetOppose($espace, $carnet) && CauseEffacement::seule($espace, [self::siren($d['entreprise'])], [AppliquerEnrichissement::enPersonne($personne), ...$connues], $effacee);
+            $this->inserer($base + ['charge' => '{}', 'candidats' => '[]', 'action_proposee' => 'a_arbitrer', 'statut' => 'opposee', 'lot_id' => $effacement ? self::empreinteEffacement($carnet) : self::empreinteCarnet($carnet)]);
+            $effacement || $this->ecarterCarnet($espace, $carnet);
 
             return 'opposee';
         }
@@ -265,36 +292,41 @@ final class ReseauEnrichissementIngest
     {
         $domaine = Rapprochement::domaineSite($e['site_web'] ?? null);
         $partages = $domaine === null ? [] : DB::table('adresses_partagees')->where('workspace_id', $espace)->where('domaine', $domaine)->pluck('domaine')->map(static fn ($x): string => (string) $x)->all();
-        // Corbeille comprise, volontairement : une fiche supprimée est signalée (`a_la_corbeille`), jamais recréée en double.
-        $lignes = DB::table('companies')->select(['*', 'deleted_at'])->where('workspace_id', $espace)->where(function ($q) use ($e, $domaine): void {
-            if (! empty($e['siret'])) {
-                $q->orWhere('siret', $e['siret']);
-            }
-            if (! empty($e['siren'])) {
-                $q->orWhere('siren', $e['siren'])->orWhere('siret', 'like', $e['siren'] . '%');
-            }
-            if ($domaine !== null) {
-                $q->orWhere('website', 'ilike', '%' . addcslashes($domaine, '%_\\') . '%');
-            }
-            $q->orWhereRaw('(denomination_normalized % normalize_name(?) AND (postcode = ? OR lower(city) = lower(?)))', [$e['denomination'], (string) ($e['code_postal'] ?? ''), (string) ($e['ville'] ?? '')]);
-        })->limit(self::LIMITE_CANDIDATS)->get();
+        // Les identifiants exacts d'abord, puis le domaine, puis les noms proches ; la base borne et ordonne (`reseau_rapprocher_entreprises`, qui explique
+        // pourquoi une fonction). Corbeille comprise, volontairement : une fiche supprimée est signalée (`a_la_corbeille`), jamais recréée en double.
+        $ids = array_map(static fn (stdClass $l): int => (int) $l->id, array_values(DB::select(
+            'SELECT t.id FROM public.reseau_rapprocher_entreprises(?::uuid, ?, ?, ?, ?, ?, ?, ?) AS t(id)',
+            [$espace, $e['siren'] ?? null, $e['siret'] ?? null, $e['denomination'], (string) ($e['code_postal'] ?? ''), (string) ($e['ville'] ?? ''), (string) $domaine, self::LIMITE_CANDIDATS],
+        )));
+        $lignes = self::dansLOrdre($ids, DB::table('companies')->select(['*', 'deleted_at'])->where('workspace_id', $espace)->whereIn('id', $ids)->get());
         $fiches = $lignes->map(static fn (stdClass $c): array => ['entite' => 'entreprise', 'id' => (int) $c->id, 'siren' => $c->siren, 'siret' => $c->siret, 'nom' => $c->denomination,
             'code_postal' => $c->postcode, 'ville' => $c->city, 'site_web' => $c->website, 'telephone' => $c->phone, 'a_la_corbeille' => $c->deleted_at !== null,
             'protegee' => FichesProtegees::estProtegee((int) $c->id)])->all();
 
         $contacts = new Collection;
         if ($p !== null) {
-            $contacts = DB::table('contacts')->select(['*', 'deleted_at'])->where('workspace_id', $espace)->where(function ($q) use ($p, $lignes): void {
-                $q->whereIn('company_id', $lignes->pluck('id')->all());
-                if (! empty($p['email'])) {
-                    $q->orWhere('email', mb_strtolower(trim($p['email'])));
-                }
-            })->limit(self::LIMITE_CANDIDATS * 3)->get();
+            // La même adresse d'abord, jamais coupée par la borne ; puis les contacts des entreprises retrouvées, la mieux placée d'abord.
+            $exacts = empty($p['email']) ? [] : array_map(static fn (stdClass $l): int => (int) $l->id, array_values(DB::select('SELECT t.id FROM public.reseau_contacts_a_l_adresse(?::uuid, ?, ?) AS t(id)', [$espace, mb_strtolower(trim($p['email'])), self::LIMITE_CANDIDATS])));
+            $contacts = self::dansLOrdre($exacts, DB::table('contacts')->select(['*', 'deleted_at'])->where('workspace_id', $espace)->whereIn('id', $exacts)->get())
+                ->concat(DB::table('contacts')->select(['*', 'deleted_at'])->where('workspace_id', $espace)->whereIn('company_id', $ids)->whereNotIn('id', $exacts)
+                    ->orderByRaw('array_position(?::bigint[], company_id), id', ['{' . implode(',', $ids) . '}'])->limit(self::LIMITE_CANDIDATS * 3)->get());
         }
         $vus = $contacts->map(static fn (stdClass $c): array => ['id' => (int) $c->id, 'entreprise_id' => $c->company_id === null ? null : (int) $c->company_id, 'prenom' => $c->first_name,
             'nom' => $c->last_name, 'email' => $c->email, 'telephone' => $c->phone, 'a_la_corbeille' => $c->deleted_at !== null])->all();
 
         return ['fiches' => array_values($fiches), 'contacts' => array_values($vus), 'contacts_fiches' => array_values($contacts->all()), 'partages' => array_values($partages)];
+    }
+
+    /**
+     * @param  list<int>  $ids
+     * @param  Collection<int, stdClass>  $lignes
+     * @return Collection<int, stdClass>
+     */
+    private static function dansLOrdre(array $ids, Collection $lignes): Collection
+    {
+        $rangs = array_flip($ids);
+
+        return $lignes->sortBy(static fn (stdClass $l): int => $rangs[(int) $l->id])->values();
     }
 
     private static function cle(string $apporteurRef): string

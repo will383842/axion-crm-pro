@@ -258,13 +258,44 @@ class GdprErasureService
     /**
      * Art. 21 depuis la console : la personne s'oppose sur tous les canaux, donc au téléphone aussi. Mêmes numéros que {@see self::erase()},
      * sans rien masquer.
+     *
+     * Contacts transmis par les apporteurs : une fiche peut n'être reliée à cette adresse que par une transmission (l'adresse a rebondi, ou un humain l'a
+     * corrigée). Elle refuse les appels elle aussi, et ses autres adresses, si personne d'autre ne les porte, sont opposées.
+     *
+     * @return array{adresses_liees: int, transmissions_a_verifier: int} nombres seulement : ses autres adresses, opposées ici ; transmissions qu'un humain doit regarder
      */
-    public function opposerAuTelephone(string $email, string $source, string $reason): void
+    public function opposerAuTelephone(string $email, string $source, string $reason): array
     {
         $email = strtolower(trim($email));
-        $telephones = EffacementCoordonneesFiches::telephonesDesContacts($email);
-        $opposables = EffacementCoordonneesFiches::releverPartout($email, $telephones, EffacementCoordonneesFiches::clesNomDesContacts($email))['opposables'];
+        $transmissions = new TransmissionsDuDemandeur;
+        $transmissions->verrouiller(EffacementCoordonneesFiches::espaces());
+        $releves = [];
+        foreach (EffacementCoordonneesFiches::espaces() as $espace) {
+            $releves[$espace] = $transmissions->relever($espace, $email);
+        }
+        $telephones = array_values(array_unique(array_merge(EffacementCoordonneesFiches::telephonesDesContacts($email), ...array_column($releves, 'telephones'))));
+        $clesNom = array_values(array_unique(array_merge(EffacementCoordonneesFiches::clesNomDesContacts($email), ...array_column($releves, 'cles_nom'))));
+        $opposables = EffacementCoordonneesFiches::releverPartout($email, $telephones, $clesNom)['opposables'];
         $this->opposerNumeros($email, $telephones, $opposables, $source, $reason);
+
+        $adresses = array_values(array_unique(array_merge([], ...array_column($releves, 'adresses'))));
+        foreach ($adresses as $adresse) {
+            $this->dedup->addOptOut($adresse, null, source: $source === OppositionSortante::SOURCE_DEMANDE_SITE ? $source : OppositionSortante::SOURCE_ADRESSE_LIEE, reason: $reason, scopes: DeduplicationService::UNIVERS_OPPOSITION);
+        }
+        foreach ($releves as $espace => $releve) {
+            WorkspaceContext::run((string) $espace, static function () use ($espace, $releve): void {
+                foreach ($releve['fiches'] as $fiche) {
+                    EcartTelephone::marquerFiche((string) $espace, $fiche);
+                }
+            });
+            $transmissions->fermerSesNumeros($email, $releve);
+        }
+        $aVerifier = array_sum(array_column($releves, 'a_verifier'));
+        if ($aVerifier > 0) { // aucune coordonnée au journal
+            Log::warning('rgpd.transmissions_a_verifier', ['transmissions' => $aVerifier, 'motif' => $reason]);
+        }
+
+        return ['adresses_liees' => count($adresses), 'transmissions_a_verifier' => $aVerifier];
     }
 
     /**

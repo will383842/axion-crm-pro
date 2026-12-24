@@ -24,9 +24,11 @@ Une clé du site n'ouvre que les routes nommées dans `CRM_PARTNERS_SITE_ROUTES`
 | 401 | clé, signature, horloge, route non ouverte, ou copie exacte d'une requête déjà reçue | corriger le réglage ; signer de nouveau avec un horodatage neuf |
 | 404 | canal éteint (`CRM_PARTNERS_MODE=off`) | attendre |
 | 409 `cle_reutilisee` | même clé, corps différent | défaut côté site |
-| 422 `corps_invalide` | corps refusé, tout champ inconnu compris | défaut côté site |
+| 422 `corps_invalide` | corps refusé, tout champ inconnu compris (sauf § 6 bis : `cle_inconnue`) | défaut côté site |
+| 422 `cle_inconnue`, `attestation_absente`, `hors_perimetre` | § 6 bis seulement : champ inconnu ; `attestation_art13` absente ou fausse ; personne transmise avec un média | défaut côté site |
 | 422 `apporteur_inconnu`, `apporteur_inactif`, `declaration_inconnue` | rien n'est écrit **ni mémorisé** | la même clé peut repasser plus tard |
-| 429 | plus de 600 requêtes par minute et par IP | attendre |
+| 429 sans `erreur` | plus de 600 requêtes par minute et par IP | attendre une minute |
+| 429 `plafond` | § 6 bis seulement : plafond de transmissions d'un même apporteur sur 24 h (`CRM_INGEST_RESEAU_ENRICHISSEMENTS_PLAFOND`, 100 par défaut) ; rien n'est écrit ni mémorisé | réessayer plus tard, même clé : inutile d'insister dans la minute |
 | 503 `canal_ferme`, `espace_absent` | drapeau de la route fermé | attendre, même clé |
 
 ### Décisions
@@ -202,10 +204,14 @@ la copie ou l'effacement des données d'une personne cessaient de chercher dans 
 cherche aussi dans les contacts transmis, corrigés ou non, appliqués ou non, et dans leur journal :
 
 - la copie montre ce qui la concerne (`transmissions_apporteurs`), jamais l'apporteur, une référence, la décision prise, ni les données d'une autre
-  personne ou d'un autre espace. Au doute (adresse que plusieurs noms partagent, carnet dont le nom a changé), rien n'est montré : `a_verifier` donne le
+  personne ou d'un autre espace. Au doute (adresse que plusieurs noms partagent, carnet dont le nom a changé, nom et adresse corrigés ensemble), rien n'est montré : `a_verifier` donne le
   nombre de transmissions qu'un humain doit regarder ;
-- l'effacement met à l'écart, comme partout au CRM : rien n'est supprimé ni vidé. L'écran ne montre plus la personne, une transmission encore en file
+- l'effacement met à l'écart, comme partout au CRM : rien n'est supprimé, et une transmission n'est **jamais vidée à cause d'un effacement**, ni sur le
+  moment ni plus tard (validation, annulation d'un lot, nouvelle réception). Seule une opposition vide. Il n'écarte que la personne : si l'apporteur a
+  changé le nom dans le même carnet, l'autre personne reste à la décision humaine. L'écran ne montre plus la personne, une transmission encore en file
   passe à `opposee`, et la fiche qu'elle a créée à ce nom va à la corbeille avec la marque de la demande. Un humain traite la demande, comme avant.
+- **Opposition (art. 21)** : une fiche que seule une transmission relie à l'adresse donnée (elle a rebondi, ou un humain l'a corrigée) refuse les appels
+  elle aussi. Ses autres adresses sont opposées au CRM si personne d'autre ne les porte ; le site n'en est pas informé.
 - **Rebond ou syntaxe invalide** : l'adresse est fermée, pas la personne. La transmission est mise en file entière ; à la validation, l'adresse n'est
   écrite sur aucune fiche.
 - **Numéro refusé** par un contact de l'entreprise, ou par son homonyme connu d'une fusion de fiches : il n'est ni écrit, ni proposé, ni remis par une
@@ -214,7 +220,7 @@ cherche aussi dans les contacts transmis, corrigés ou non, appliqués ou non, e
 - `subject_ref` : la transmission. `carnet_ref` : l'interlocuteur, le même d'une transmission à l'autre. `sequence` : la plus grande gagne.
 - `personne` : facultative. Champs `prenom`, `nom` (obligatoire si `personne` est là), `fonction`, `email`, `telephone` ; l'un des deux derniers est
   obligatoire. **L'exemple n'en montre pas** (dépôt public).
-- Tout champ inconnu est refusé (422). `siren` et `siret` : clé de contrôle vérifiée.
+- Tout champ inconnu est refusé (422 `cle_inconnue`). `siren` et `siret` : clé de contrôle vérifiée.
 
 <!-- exemple: demande reseau-enrichissement-contact -->
 ```json

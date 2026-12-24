@@ -526,11 +526,14 @@ it('TABLEAU : personne opposée ou retirée, jamais recréée ni enrichie, quell
 
         $photo = fn (): string => WorkspaceContext::run($ws, fn (): string => json_encode([DB::table('companies')->orderBy('id')->get(), DB::table('contacts')->orderBy('id')->get()]));
         $avant = $photo();
+        $enFile = ap4Lire($ws, 'reseau_enrichissements', ['id' => $enr]);
         $motif = ap4Motif($ws, $enr, ap4Choix($decision, $c, $base));
         $ligne = ap4Lire($ws, 'reseau_enrichissements', ['id' => $enr]);
-        // Opposée dès la réception : la ligne est déjà fermée (`deja_decidee`). Sinon la décision la ferme.
+        // Opposée dès la réception : la ligne est déjà fermée (`deja_decidee`). Sinon la décision la ferme, et la vide ; sauf après un EFFACEMENT, qui ne vide
+        // jamais (décision du 24/12/2026).
+        $efface = $etat === 'retirée' && ! $registre;
         expect([$decision, $motif, $ligne->statut, $ligne->charge, $ligne->candidats])->toBeIn([
-            [$decision, EnrichissementRefuse::OPPOSEE, 'opposee', '{}', '[]'], [$decision, EnrichissementRefuse::DEJA_DECIDEE, 'opposee', '{}', '[]'],
+            [$decision, EnrichissementRefuse::OPPOSEE, 'opposee', $efface ? $enFile->charge : '{}', $efface ? $enFile->candidats : '[]'], [$decision, EnrichissementRefuse::DEJA_DECIDEE, 'opposee', '{}', '[]'],
         ])->and($photo())->toBe($avant)->and(ap4Propositions($ws))->toBe([])
             ->and(WorkspaceContext::run($ws, fn (): int => DB::table('reseau_enrichissements_journal')->count() + DB::table('contacts_provenances_tiers')->count()))->toBe(0);
         DB::table('opt_out')->delete(); // liste globale : l'espace suivant repart de zéro
@@ -791,9 +794,13 @@ it('TABLEAU DU CARNET : opposée par une ancienne ou la nouvelle coordonnée, la
                     $ws = ap4Espace();
                     $enr = ap4Carnet($ws, $statuts, $moment, fn () => ap4RefuserPar($ws, $voie, $visee), $memeEmployeur);
                     $avant = $photo($ws);
+                    $enFile = ap4Lire($ws, 'reseau_enrichissements', ['id' => $enr]);
+                    // Un effacement seul ferme sans vider (décision du 24/12/2026) ; une adresse inscrite aux oppositions, elle, vide.
+                    $garde = $voie === 'effacement' && $enFile->statut !== 'opposee' && ! DB::table('opt_out')->exists();
+                    $attendu = ['opposee', $garde ? $enFile->charge : '{}', $garde ? $enFile->candidats : '[]'];
                     $motif = ap4Motif($ws, $enr);
                     $l = ap4Lire($ws, 'reseau_enrichissements', ['id' => $enr]);
-                    if (! in_array($motif, [EnrichissementRefuse::OPPOSEE, EnrichissementRefuse::DEJA_DECIDEE], true) || [$l->statut, $l->charge, $l->candidats] !== ['opposee', '{}', '[]'] || $photo($ws) !== $avant) {
+                    if (! in_array($motif, [EnrichissementRefuse::OPPOSEE, EnrichissementRefuse::DEJA_DECIDEE], true) || [$l->statut, $l->charge, $l->candidats] !== $attendu || $photo($ws) !== $avant) {
                         $fautes[] = implode(' > ', [...$statuts, "refus après {$moment}", "coordonnée {$visee}", $memeEmployeur ? 'même employeur' : 'autre employeur', $motif, $l->statut]);
                     }
                     $cas++;

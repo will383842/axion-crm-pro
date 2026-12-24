@@ -42,22 +42,26 @@ beforeEach(function () {
 });
 
 test('table vide : des zéros, pas une erreur', function () {
-    expect(rlCompter())->toBe(['sirens_connus' => 0, 'derniere_ligne_levee' => 0, 'dont_encore_fermees' => 0, 'dont_ouvertes' => 0, 'dont_a_verifier' => 0]);
+    expect(rlCompter())->toBe(['sirens_connus' => 0, 'derniere_ligne_levee' => 0, 'dont_encore_fermees' => 0, 'dont_ouvertes' => 0, 'a_verifier' => 0]);
 });
 
 test('chaque histoire tombe dans le bon compte, et « ouverte » dit la même chose que la règle réelle', function (array $lignes, array $attendu) {
     $siren = '123456782';
     rlLignes($this->ws, $siren, array_map(static fn (array $l): array => [$l[0], $l[1], $l[2], isset($l[3]) ? $siren . $l[3] : null], $lignes));
     [$levee, $fermee, $ouverte, $verifier] = $attendu;
-    expect(rlCompter())->toBe(['sirens_connus' => 1, 'derniere_ligne_levee' => $levee, 'dont_encore_fermees' => $fermee, 'dont_ouvertes' => $ouverte, 'dont_a_verifier' => $verifier]);
-    if ($levee === 1) {
-        expect(NePasDemarcher::exclues($this->ws, [$siren]) === [])->toBe($ouverte === 1);
+    expect(rlCompter())->toBe(['sirens_connus' => 1, 'derniere_ligne_levee' => $levee, 'dont_encore_fermees' => $fermee, 'dont_ouvertes' => $ouverte, 'a_verifier' => $verifier]);
+    if ($levee === 1 || $verifier === 1) {
+        expect(NePasDemarcher::exclues($this->ws, [$siren]) === [])->toBe($ouverte === 1 || $verifier === 1);
     }
 })->with([
     'STOP seul' => [[['stop', null, '2026-12-01']], [0, 0, 0, 0]],
     'STOP puis levée du site : encore fermée' => [[['stop', null, '2026-12-01'], ['site', RL_LEVEE, '2026-12-02']], [1, 1, 0, 0]],
     'site puis sa levée : ouverte, rien à vérifier' => [[['site', null, '2026-12-01'], ['site', RL_LEVEE, '2026-12-02']], [1, 0, 1, 0]],
     'avant la colonne, exclusion puis levée : à vérifier' => [[['stop', null, '2026-12-01'], ['stop', RL_LEVEE, '2026-12-02']], [1, 0, 1, 1]],
+    'A. STOP, puis avant la colonne une fin datée, dépassée depuis : à vérifier, sans être une levée' => [[['stop', null, '2026-11-01'], ['stop', '2026-11-30', '2026-11-02']], [0, 0, 0, 1]],
+    'B. STOP levé avant la colonne, puis le site exclut et lève de nouveau : à vérifier' => [[['stop', null, '2026-11-01'], ['stop', RL_LEVEE, '2026-11-02'], ['site', null, '2026-12-01'], ['site', RL_LEVEE, '2026-12-02']], [1, 0, 1, 1]],
+    'C. STOP, puis avant la colonne une fin au jour même de la réception : à vérifier' => [[['stop', null, '2026-11-01'], ['stop', '2026-11-02', '2026-11-02']], [0, 0, 0, 1]],
+    'STOP levé avant la colonne, puis étendu de nouveau : plus rien à vérifier' => [[['stop', null, '2026-11-01'], ['stop', RL_LEVEE, '2026-11-02'], ['stop', null, '2026-12-01'], ['site', RL_LEVEE, '2026-12-02']], [1, 1, 0, 0]],
     'levée puis STOP : la dernière ligne n’est pas une levée' => [[['stop', RL_LEVEE, '2026-12-01'], ['stop', null, '2026-12-02']], [0, 0, 0, 0]],
     'exclusion datée arrivée à son terme : pas une levée' => [[['site', '2026-01-31', '2026-01-01']], [0, 0, 0, 0]],
     'fin le jour même de la réception : pas une levée' => [[['site', '2026-01-01', '2026-01-01']], [0, 0, 0, 0]],
@@ -68,7 +72,7 @@ test('tous espaces confondus, un SIREN compte une fois', function () {
     rlLignes($this->ws, '123456782', [['stop', null, '2026-12-01', null]]);
     rlLignes($this->autre, '123456782', [['stop', RL_LEVEE, '2026-12-02', null]]);
     rlLignes($this->autre, '222222226', [['stop', null, '2026-12-01', null]]);
-    expect(rlCompter())->toBe(['sirens_connus' => 2, 'derniere_ligne_levee' => 1, 'dont_encore_fermees' => 0, 'dont_ouvertes' => 1, 'dont_a_verifier' => 1]);
+    expect(rlCompter())->toBe(['sirens_connus' => 2, 'derniere_ligne_levee' => 1, 'dont_encore_fermees' => 0, 'dont_ouvertes' => 1, 'a_verifier' => 1]);
 });
 
 test('lecture seule : elle passe en transaction READ ONLY', function () {

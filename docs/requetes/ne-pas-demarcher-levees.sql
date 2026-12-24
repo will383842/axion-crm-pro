@@ -14,7 +14,6 @@ WITH lignes AS (
 ), par_siren AS (
     SELECT l.siren,
            bool_or(l.rang_siren = 1 AND l.est_levee) AS derniere_est_levee,
-           bool_or(l.rang_siren = 1 AND l.origine = 'stop') AS derniere_est_stop,
            -- Meme regle que ne_pas_demarcher_exclues : fermee si une seule cle (SIRET, origine) la ferme.
            bool_or(l.rang_cle = 1 AND (l.fin_le IS NULL OR l.fin_le >= (now() AT TIME ZONE 'UTC')::date)) AS fermee,
            bool_or(l.origine = 'stop' AND l.siret IS NULL AND l.fin_le IS NULL) AS a_eu_un_stop_sans_fin
@@ -25,5 +24,6 @@ SELECT count(*) AS sirens_connus,
        count(*) FILTER (WHERE derniere_est_levee) AS derniere_ligne_levee,
        count(*) FILTER (WHERE derniere_est_levee AND fermee) AS dont_encore_fermees,
        count(*) FILTER (WHERE derniere_est_levee AND NOT fermee) AS dont_ouvertes,
-       count(*) FILTER (WHERE derniere_est_levee AND NOT fermee AND derniere_est_stop AND a_eu_un_stop_sans_fin) AS dont_a_verifier
+       -- Compte a part, quelle que soit la derniere ligne : ouverte alors qu'une exclusion `stop` sans fin a existe.
+       count(*) FILTER (WHERE NOT fermee AND a_eu_un_stop_sans_fin) AS a_verifier
   FROM par_siren;

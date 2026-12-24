@@ -33,23 +33,28 @@ use App\Services\Domain\DomainFinderService;
 use App\Services\Email\EmailConfidenceService;
 use App\Support\ListeSuppression;
 use Illuminate\Contracts\Console\Kernel;
-use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
+use Tests\Support\CasNombreux;
 use Tests\Support\ClaudeFixtures as C;
+use Tests\Support\DnsFictif;
 use Tests\TestCase;
 
-uses(TestCase::class, RefreshDatabase::class);
+uses(TestCase::class, CasNombreux::class);
 
 beforeEach(function () {
     $this->espace = C::preparer();
+    DnsFictif::muet();
 });
 
-afterEach(fn () => Carbon::setTestNow());
+afterEach(function () {
+    Carbon::setTestNow();
+    DnsFictif::reel();
+});
 
 const TAB_COMMANDES = [
     'A' => ['crm:entreprises:chercher-site-claude', []],

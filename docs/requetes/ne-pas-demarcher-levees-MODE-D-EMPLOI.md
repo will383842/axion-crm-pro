@@ -24,6 +24,16 @@ SQL
 - `derniere_ligne_levee` : ceux dont la dernière ligne reçue est une levée, soit `dont_encore_fermees` + `dont_ouvertes`.
 - `dont_encore_fermees` : une autre origine, ou un établissement, les ferme encore. C'est la règle voulue.
 - `dont_ouvertes` : démarchables aujourd'hui.
-- `dont_a_verifier` : ouvertes, levées par une ligne marquée `stop`, après une exclusion `stop` sans date de fin sur tout le SIREN. Le CRM n'écrit jamais de levée `stop` : ces lignes datent d'avant la migration, et **un STOP a peut-être été annulé**. La table ne permet pas de trancher : l'exclusion a pu aussi venir du site.
+- `a_verifier` : **compte à part, pas une part de `dont_ouvertes`**. Entreprises démarchables aujourd'hui alors qu'une exclusion `stop` sans date de fin a existé sur tout le SIREN, quelle que soit la dernière ligne (levée, ou date de fin dépassée depuis). **Un STOP a peut-être été annulé.** La table ne permet pas de trancher : une exclusion d'avant la migration a pu aussi venir du site.
 
-`dont_a_verifier` à zéro : aucun STOP annulé de cette façon. Sinon, retrouver les STOP étendus à l'organisation dans les réponses classées, et les étendre de nouveau : le geste ajoute une ligne `stop`, rien n'est effacé.
+C'est `a_verifier` qui sert à décider. À zéro : aucune entreprise ouverte n'a eu d'exclusion `stop` sans fin.
+
+## Si `a_verifier` n'est pas à zéro
+Pour savoir quelles entreprises regarder, dans la même transaction en lecture seule, remplacer le dernier `SELECT` de la requête (après `par_siren`) par :
+```sql
+SELECT siren FROM par_siren WHERE NOT fermee AND a_eu_un_stop_sans_fin ORDER BY siren;
+```
+Cette liste ne va **jamais** dans ce dépôt public, ni dans une PR ou une issue. Pour chaque SIREN, chercher un STOP étendu à l'organisation dans les réponses classées, et l'étendre de nouveau : le geste ajoute une ligne `stop`, rien n'est effacé.
+
+## Avant d'ouvrir le canal
+Vérifier que la migration `000870` est passée **et que l'ancien code ne tourne plus nulle part**. Il écrit sans origine, donc `stop` par défaut : une levée du site passée par lui annulerait un STOP. Relancer la requête juste avant l'ouverture.

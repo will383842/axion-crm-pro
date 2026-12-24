@@ -161,6 +161,13 @@ export function RgpdRequestsPage() {
     onError: () => toast.error('Erreur création requête'),
   });
 
+  /** La réponse de la demande A ne ferme pas la fenêtre ouverte depuis sur B. */
+  const fermerTraitement = (id: number) => {
+    if (processOpen?.id !== id) return;
+    setProcessOpen(null);
+    setProcessNote('');
+  };
+  const fermerCreation = () => { setNewOpen(false); setNewEmail(''); setNewType('erasure'); };
   const processMut = useMutation({
     // H46-008 — mesure du 2026-08-22, `RgpdRequestsController::process()` :
     // `return $this->ok(['request' => $req->fresh(), 'result' => $result])`.
@@ -175,17 +182,15 @@ export function RgpdRequestsPage() {
           { note: processNote },
         )
       ).data,
-    onSuccess: () => {
+    onSuccess: (_rendu, id) => {
       toast.success('Requête traitée');
-      setProcessOpen(null);
-      setProcessNote('');
+      fermerTraitement(id);
       qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
     },
-    onError: (e) => {
+    onError: (e, id) => {
       if (!reponsePerdue(e)) { toast.error('Erreur traitement'); return; }
       toast.error('La réponse du serveur s’est perdue : la demande est peut-être traitée. Vérifiez son statut dans la liste avant de recommencer.');
-      setProcessOpen(null);
-      setProcessNote('');
+      fermerTraitement(id);
       void qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
     },
   });
@@ -238,6 +243,11 @@ export function RgpdRequestsPage() {
         />
       </div>
 
+      {list.isRefetchError ? (
+        <div role="alert" className="mb-4 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
+          La liste n’a pas pu être relue : ce qui est affiché peut dater d’avant. <Button size="sm" variant="secondary" onClick={() => void list.refetch()}>Relire les demandes</Button>
+        </div>
+      ) : null}
       {list.error !== null && list.data === undefined ? (
         <QueryErrorState error={list.error} contexte="les demandes RGPD" onRetry={() => void list.refetch()} />
       ) : list.isLoading ? (
@@ -336,12 +346,12 @@ export function RgpdRequestsPage() {
       {/* Modal nouvelle requête */}
       <Modal
         open={newOpen}
-        onClose={() => setNewOpen(false)}
+        onClose={fermerCreation}
         title="Nouvelle demande RGPD"
         description="Enregistrer à la main une demande faite par une personne."
         footer={
           <>
-            <Button variant="secondary" onClick={() => setNewOpen(false)}>
+            <Button variant="secondary" onClick={fermerCreation}>
               Annuler
             </Button>
             <Button

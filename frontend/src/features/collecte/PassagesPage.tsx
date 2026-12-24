@@ -117,6 +117,11 @@ export function PassagesPage({ siteId, reelOuvert }: { siteId: string; reelOuver
         {geste.isSuccess ? <p role="status" className="mt-3 text-sm text-emerald-800">{FAITS[geste.variables.geste]}</p> : null}
       </Card>
 
+      {liste.isRefetchError ? (
+        <div role="alert" className="mb-4 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
+          La liste n’a pas pu être relue : un passage déjà lancé peut y manquer. <Button size="sm" variant="secondary" onClick={() => void liste.refetch()}>Relire les passages</Button>
+        </div>
+      ) : null}
       {liste.isPending ? (
         <div role="status" aria-label="Chargement : les passages" className="flex justify-center py-12"><Spinner /></div>
       ) : liste.error !== null && liste.data === undefined ? (

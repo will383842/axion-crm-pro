@@ -142,6 +142,8 @@ export function UsersPage() {
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteName, setInviteName] = useState('');
   const [inviteRole, setInviteRole] = useState('operator');
+  /** Une invitation abandonnée ne revient pas à l'ouverture suivante. */
+  const ouvrirInvitation = () => { setInviteEmail(''); setInviteName(''); setInviteRole('operator'); setOpen(true); };
   // La confirmation de fermeture : on ne ferme jamais un compte sur un seul clic.
   const [aFermer, setAFermer] = useState<UserRow | null>(null);
   // L8-08 — déconnecter partout : le serveur protège le propriétaire (403) ; ici on n'offre pas le geste.
@@ -308,7 +310,7 @@ export function UsersPage() {
               <Button
                 variant="primary"
                 iconLeft={<UserPlus className="h-3.5 w-3.5" />}
-                onClick={() => setOpen(true)}
+                onClick={ouvrirInvitation}
               >
                 Inviter un utilisateur
               </Button>
@@ -331,7 +333,7 @@ export function UsersPage() {
           title="Aucun utilisateur"
           description="Aucun autre utilisateur pour l’instant."
           action={
-            <Button variant="primary" iconLeft={<UserPlus className="h-3.5 w-3.5" />} onClick={() => setOpen(true)}>
+            <Button variant="primary" iconLeft={<UserPlus className="h-3.5 w-3.5" />} onClick={ouvrirInvitation}>
               Inviter
             </Button>
           }

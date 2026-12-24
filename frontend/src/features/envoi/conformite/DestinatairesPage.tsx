@@ -12,7 +12,8 @@ import { useAjouterAuCarnet, useCarnet } from './composants/api';
 import { Annonce, Bloc, CLASSE_BOUTON_MOBILE, CLASSE_CHAMP, Etat, Etiquette, messageDErreur } from './composants/commun';
 import { dateCourte } from './composants/format';
 
-function Ajout({ ouvert, onClose }: { ouvert: boolean; onClose: () => void }) {
+/** Montée à l'ouverture seulement : une saisie abandonnée ne revient pas. */
+function Ajout({ onClose }: { onClose: () => void }) {
   const idAdresse = useId();
   const idPrenom = useId();
   const idNom = useId();
@@ -22,26 +23,20 @@ function Ajout({ ouvert, onClose }: { ouvert: boolean; onClose: () => void }) {
   const [erreur, setErreur] = useState<string | null>(null);
   const maj = (cle: keyof typeof champs) => (e: { target: { value: string } }) => setChamps((c) => ({ ...c, [cle]: e.target.value }));
 
-  async function valider() {
+  function valider() {
     setErreur(null);
-    try {
-      await ajouter.mutateAsync(champs);
-      setChamps({ adresse: '', prenom: '', nom: '', organisation: '' });
-      onClose();
-    } catch (e) {
-      setErreur(messageDErreur(e, 'L’ajout a échoué. Réessayez.'));
-    }
+    ajouter.mutate(champs, { onSuccess: onClose, onError: (e) => setErreur(messageDErreur(e, 'L’ajout a échoué. Réessayez.')) });
   }
 
   return (
     <Modal
-      open={ouvert}
+      open
       onClose={onClose}
       title="Ajouter un destinataire"
       footer={
         <>
           <Button variant="secondary" onClick={onClose} className={CLASSE_BOUTON_MOBILE}>Annuler</Button>
-          <Button onClick={() => void valider()} loading={ajouter.isPending} className={CLASSE_BOUTON_MOBILE}>Ajouter</Button>
+          <Button onClick={valider} loading={ajouter.isPending} className={CLASSE_BOUTON_MOBILE}>Ajouter</Button>
         </>
       }
     >
@@ -113,7 +108,7 @@ export function DestinatairesPage() {
         Le registre « ne plus écrire » s’applique avant chaque envoi.{' '}
         <Link to="/envoi/desinscriptions" className="font-medium text-produit underline-offset-2 hover:underline">Voir les désinscriptions</Link>
       </p>
-      <Ajout ouvert={ouvert} onClose={() => setOuvert(false)} />
+      {ouvert ? <Ajout onClose={() => setOuvert(false)} /> : null}
     </div>
   );
 }

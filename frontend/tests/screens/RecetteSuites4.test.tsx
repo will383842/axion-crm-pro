@@ -23,6 +23,7 @@ import { ComptePage } from '@/features/settings/ComptePage';
 import { EffacementsDemandesPage } from '@/features/rgpd/EffacementsDemandesPage';
 import { noterCompte, oublierListes, rechercheDeLaListe, retenirListe } from '@/hooks/useEtatListe';
 import { api, reponsePerdue } from '@/lib/api';
+import { remonterParFiche } from '@/lib/remontage';
 import { memoriserArrivee, prendreRetour } from '@/lib/arrivee-console';
 import { navigations, setLocation } from '../helpers/location';
 import { createTestQueryClient, renderScreen } from '../helpers/renderScreen';
@@ -120,6 +121,29 @@ it('demandes RGPD : après une réponse perdue sur A, la note de A n’est pas d
   expect(fenetre().getByRole('textbox')).toHaveValue('');
 });
 
+it('demandes RGPD : la réponse de A ne ferme pas la fenêtre de B ; relecture échouée dite ; « Annuler » vide l’e-mail', async () => {
+  const demande = (id: number) => ({ id, type: 'erasure', status: 'pending', subject_email: `zz${id}@example.test`, requested_at: '2026-12-01T10:00:00Z' });
+  let repondre = () => {};
+  let panne = false;
+  await renderScreen(<RgpdRequestsPage />, { path: '/rgpd/requests', handlers: [OWNER, http.get(apiUrl('/rgpd/requests'), () => (panne ? HttpResponse.error() : HttpResponse.json({ data: [demande(1), demande(2)] }))),
+    http.post(apiUrl('/rgpd/requests/1/process'), async () => { await new Promise<void>((ok) => { repondre = ok; }); panne = true; return HttpResponse.error(); })] });
+  await userEvent.click((await screen.findAllByRole('button', { name: 'Traiter' }))[0]!);
+  await userEvent.click(screen.getByRole('button', { name: 'Marquer comme traitée' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Annuler' }));
+  await userEvent.click(screen.getAllByRole('button', { name: 'Traiter' })[1]!);
+  await userEvent.type(within(screen.getByRole('dialog')).getByRole('textbox'), 'Note de B');
+  act(() => { repondre(); });
+  expect(await screen.findByText(/La liste n’a pas pu être relue/)).toHaveAttribute('role', 'alert');
+  expect(screen.getByRole('dialog')).toHaveAccessibleDescription(/zz2@/);
+  expect(within(screen.getByRole('dialog')).getByRole('textbox')).toHaveValue('Note de B');
+  await userEvent.click(screen.getByRole('button', { name: 'Annuler' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Nouvelle requête' }));
+  await userEvent.type(screen.getByLabelText('E-mail de la personne'), 'zz3@example.test');
+  await userEvent.click(screen.getByRole('button', { name: 'Annuler' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Nouvelle requête' }));
+  expect(screen.getByLabelText('E-mail de la personne')).toHaveValue('');
+});
+
 it.each([[502, true], [504, true], [520, true], [524, true], [500, false], [503, false], [525, false]])('code %i : réponse perdue = %s', async (status, perdue) => {
   server.use(getStatus('/zz', status));
   expect(reponsePerdue(await api.get('/zz').catch((e: unknown) => e))).toBe(perdue);
@@ -157,6 +181,19 @@ it.each([['réponse perdue', PERDUE, /nous ne savons pas si c’est fait.*Vérif
   expect((await screen.findByRole('alert')).textContent).toMatch(phrase);
 });
 
+it('passages : lancement perdu et liste non relue, les deux sont dits', async () => {
+  let perdu = false;
+  await renderScreen(<PassagesPage siteId="s1" reelOuvert />, { path: '/collecte/sites/x', handlers: [OWNER, http.get(apiUrl('/collecte/sites/s1/passages'), () => (perdu ? HttpResponse.error() : HttpResponse.json({ data: [] }))), http.post(apiUrl('/collecte/sites/s1/passages'), () => { perdu = true; return HttpResponse.error(); })] });
+  await screen.findByText('Aucun passage');
+  await userEvent.click(screen.getByRole('button', { name: 'Lancer maintenant' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Lancer le passage réel' }));
+  expect(await screen.findByText(/un passage déjà lancé peut y manquer/)).toHaveAttribute('role', 'alert');
+  expect(screen.getByText(/nous ne savons pas si c’est fait/)).toBeInTheDocument();
+  perdu = false;
+  await userEvent.click(screen.getByRole('button', { name: 'Relire les passages' }));
+  await waitFor(() => { expect(screen.queryByText(/peut y manquer/)).toBeNull(); });
+});
+
 it('mon compte : la méthode « e-mail » du vrai serveur ouvre les appareils de confiance', async () => {
   await renderScreen(<ComptePage />, { path: '/compte', handlers: [getJson('/auth/me', { user: { id: 'compte-a' }, two_factor_method: 'email', roles: ['owner'], permissions: PERMISSIONS }), http.get(apiUrl('/auth/*'), () => HttpResponse.json({ data: [] }))] });
   expect(await screen.findByText(/vos appareils de confiance et vos codes de secours/)).toBeInTheDocument();
@@ -188,12 +225,54 @@ it('Modal : la description est lue avec le titre ; sans description, rien n’es
   expect(screen.getByRole('dialog')).not.toHaveAttribute('aria-describedby');
 });
 
-describe('connexion complète, arbre de routes réel', () => {
+describe('arbre de routes réel : connexion complète, passage d’une fiche à l’autre', () => {
   let arbre: AnyRoute;
   beforeAll(async () => {
     Object.defineProperty(window.URL, 'createObjectURL', { writable: true, configurable: true, value: () => 'blob:bouchon-jsdom' });
     arbre = (await import('@/app/routeTree')).routeTree as AnyRoute;
   }, 60_000);
+
+  const monter = async (url: string) => {
+    const queryClient = createTestQueryClient();
+    const router: AnyRouter = createRouter({ routeTree: arbre, history: createMemoryHistory({ initialEntries: [url] }), context: { queryClient }, defaultRemountDeps: remonterParFiche });
+    await router.load();
+    render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>);
+    return router;
+  };
+
+  /** Rattache A à B ; `repondre` libère la réponse retenue du serveur. */
+  const rattacher = async (reponse: () => Response) => {
+    let repondre = () => {};
+    let fait = false;
+    server.use(OWNER, http.get(apiUrl('/prospects-apporteurs/:id'), ({ params }) => (fait && params['id'] === 'a' ? new HttpResponse(null, { status: 404 }) : HttpResponse.json({ data: { id: params['id'], url: 'u', nom: `ZZ ${String(params['id'])}`, telephone: `+3319900000${params['id'] === 'a' ? 1 : 2}`, vu_sur_sites: 1, oppositions: [], updated_at: null, sources: [] } }))),
+      http.post(apiUrl('/prospects-apporteurs/a/rattacher'), async () => { await new Promise<void>((ok) => { repondre = ok; }); fait = true; return reponse(); }));
+    const router = await monter('/prospects-apporteurs/a');
+    for (const [champ, texte] of [['Nom', ' saisi sur A'], ['Téléphone', '9'], ['Identifiant de la fiche principale', 'b']] as const) await userEvent.type(await screen.findByLabelText(champ), texte);
+    await userEvent.click(screen.getByRole('button', { name: 'Rattacher' }));
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Rattacher' })).toBeDisabled(); });
+    return { router, repondre: () => { act(() => { repondre(); }); } };
+  };
+
+  it.each([['réussi', () => HttpResponse.json({})], ['réponse perdue, puis 404', PERDUE]])('rattachement %s : la fiche B n’hérite d’aucune saisie de A, la cible est celle du clic', async (_nom, reponse) => {
+    const { router, repondre } = await rattacher(reponse);
+    await userEvent.type(screen.getByLabelText('Identifiant de la fiche principale'), 'changé après');
+    repondre();
+    await waitFor(() => { expect(router.state.location.pathname).toBe('/prospects-apporteurs/b'); });
+    await screen.findByRole('heading', { level: 1, name: 'ZZ b' });
+    expect(screen.getByLabelText('Nom')).toHaveValue('ZZ b');
+    expect(screen.getByLabelText('Téléphone')).toHaveValue('+33199000002');
+    expect(screen.getByLabelText('Identifiant de la fiche principale')).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Enregistrer la correction' })).toBeDisabled();
+  });
+
+  it.each([['réussite', () => HttpResponse.json({})], ['404 après réponse perdue', PERDUE]])('%s tardive : qui a quitté la fiche n’y est pas ramené', async (_nom, reponse) => {
+    const { router, repondre } = await rattacher(reponse);
+    await act(() => router.navigate({ to: '/prospects-apporteurs/$prospectId', params: { prospectId: 'c' } }));
+    await screen.findByRole('heading', { level: 1, name: 'ZZ c' });
+    repondre();
+    await new Promise((r) => { setTimeout(r, 200); });
+    expect(router.state.location.pathname).toBe('/prospects-apporteurs/c');
+  });
 
   it.each([
     ['application', 'totp', '/auth/2fa/verify', 'Vérifier', { code: '120127' }],
@@ -210,10 +289,7 @@ describe('connexion complète, arbre de routes réel', () => {
       getJson('/auth/me', { user: { id: 'compte-a', totp_enabled_at: methode === 'totp' ? '2026-12-01' : null }, two_factor_method: methode, roles: ['owner'], permissions: PERMISSIONS }),
       http.get(apiUrl('/companies'), ({ request }) => { pages.push(new URL(request.url).searchParams.get('page')); return HttpResponse.json({ data: [], meta: { total: 150, last_page: 2 } }); }),
       http.post(apiUrl(chemin), async ({ request }) => { recus.push(await request.json()); return recus.length === 1 ? HttpResponse.json({ message: 'x' }, { status: 422 }) : HttpResponse.json({ ok: true }); }));
-    const queryClient = createTestQueryClient();
-    const router: AnyRouter = createRouter({ routeTree: arbre, history: createMemoryHistory({ initialEntries: ['/login'] }), context: { queryClient } });
-    await router.load();
-    render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>);
+    const router = await monter('/login');
     await userEvent.type(await screen.findByLabelText('Adresse e-mail'), 'demo@example.test');
     await userEvent.type(screen.getByLabelText('Mot de passe'), 'demo');
     await userEvent.click(screen.getByRole('button', { name: 'Se connecter' }));
@@ -331,8 +407,10 @@ it('« Importer une liste de refus » : visible quand les droits sont illisibles
 
 it('liste de refus : UTF-16 lu, caractère illisible annoncé, réponse perdue sans rien affirmer', async () => {
   const recus: { etape: string; contenu: string }[] = [];
+  let repondre = () => {};
   await renderScreen(<DesinscriptionsPage />, { path: '/envoi/desinscriptions', handlers: [OWNER, REGISTRE, http.post(apiUrl('/envoi/opposition/import'), async ({ request }) => {
     recus.push((await request.json()) as { etape: string; contenu: string });
+    if (recus.length > 1) await new Promise<void>((ok) => { repondre = ok; });
     return recus.length === 1 ? HttpResponse.json({ etape: 'simulation', valides: 1, deja_presentes: 0, refusees: [], jeton: 'j' }) : HttpResponse.error();
   })] });
   await userEvent.click(await screen.findByRole('button', { name: 'Importer une liste de refus' }));
@@ -344,6 +422,10 @@ it('liste de refus : UTF-16 lu, caractère illisible annoncé, réponse perdue s
   await waitFor(() => { expect(screen.queryByText(/illisibles/)).toBeNull(); });
   await userEvent.click(await screen.findByRole('button', { name: 'Simuler l’import' }));
   await userEvent.click(await screen.findByRole('button', { name: 'Confirmer l’import' }));
+  for (const nom of ['Fermer', 'Annuler']) await userEvent.click(screen.getByRole('button', { name: nom }));
+  expect(await screen.findByText(/Inscription en cours : cette fenêtre reste ouverte/)).toHaveAttribute('role', 'status');
+  await waitFor(() => { expect(recus).toHaveLength(2); });
+  act(() => { repondre(); });
   expect(await screen.findByRole('alert')).toHaveTextContent('nous ne savons pas si la liste est inscrite');
   expect(recus.map((c) => c.contenu)).toEqual([texte, texte]);
 });

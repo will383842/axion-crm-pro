@@ -46,6 +46,9 @@ function FenetreImport({ onClose }: { onClose: () => void }) {
   const [confirmation, setConfirmation] = useState<Reponse | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
   const [enCours, setEnCours] = useState(false);
+  /** Fermeture demandée pendant la confirmation : la fenêtre reste, pour que l'échec se voie. */
+  const [attente, setAttente] = useState(false);
+  const fermer = () => { if (enCours && simulation !== null) setAttente(true); else onClose(); };
   /** Vrai quand le focus doit revenir sur le champ fichier, dès qu'il est de nouveau actif. */
   const [focusChamp, setFocusChamp] = useState(false);
 
@@ -93,6 +96,7 @@ function FenetreImport({ onClose }: { onClose: () => void }) {
     if (contenu === null) return;
     const numero = ++courante.current;
     setErreur(null);
+    setAttente(false);
     setEnCours(true);
     try {
       const corps = etape === 'simulation' ? { etape, contenu } : { etape, contenu, jeton: simulation?.jeton };
@@ -126,12 +130,12 @@ function FenetreImport({ onClose }: { onClose: () => void }) {
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={fermer}
       title="Importer une liste de refus"
       description="Un fichier d’une colonne : une adresse ou un domaine par ligne. Les lignes inscrites ne pourront jamais être retirées."
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>{confirmation === null ? 'Annuler' : 'Fermer'}</Button>
+          <Button variant="secondary" onClick={fermer}>{confirmation === null ? 'Annuler' : 'Fermer'}</Button>
           {confirmation === null && simulation === null && (
             <Button disabled={contenu === null || enCours} loading={enCours} onClick={() => void envoyer('simulation')}>Simuler l’import</Button>
           )}
@@ -147,6 +151,7 @@ function FenetreImport({ onClose }: { onClose: () => void }) {
           <input ref={champ} id={idFichier} type="file" disabled={enCours} accept=".csv,.txt,text/csv,text/plain" className={CLASSE_CHAMP} onChange={(e) => void choisir(e.target.files?.[0])} />
         </div>
         <Annonce message={erreur} ton="erreur" />
+        <Annonce message={attente && enCours && simulation !== null ? 'Inscription en cours : cette fenêtre reste ouverte jusqu’à la réponse du serveur, pour qu’aucun refus ne se perde.' : null} />
         {contenu !== null && confirmation === null && aDesIllisibles(contenu) ? <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{CARACTERES_ILLISIBLES}</p> : null}
         {compte !== null && (
           <div ref={compteRendu} tabIndex={-1} role="status" className="space-y-2 text-sm text-slate-700 focus:outline-none">

@@ -4,7 +4,7 @@
  * (verrou optimiste), donc une fiche modifiée entre-temps est refusée au lieu d'être écrasée. Vider le téléphone n'est pas une correction :
  * le champ vide n'est pas envoyé. Un rattachement ne supprime rien ; ensuite on ouvre la fiche principale (l'ancienne n'est plus servie). Le serveur filtre l'espace et la permission.
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { Button, Card, Input, Modal, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
@@ -62,6 +62,9 @@ export function ProspectFichePage() {
   const [attente, setAttente] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  /** Fiche quittée (l'écran est remonté à chaque fiche) : une réponse tardive n'y ramène pas. */
+  const quittee = useRef(false);
+  useEffect(() => { quittee.current = false; return () => { quittee.current = true; }; }, []);
   const apres = (texte: string) => () => { setErreur(null); setMessage(texte); void qc.invalidateQueries({ queryKey: cle }); };
   const echec = (e: unknown, siRefusees = NUMERO_REFUSE) => {
     setMessage(null);
@@ -88,19 +91,19 @@ export function ProspectFichePage() {
     },
   });
   /** La fiche rattachée n'est plus servie (404) : on ouvre la fiche principale, sans relire l'ancienne. */
-  const ouvrirPrincipale = () => {
-    const cible = vers.trim();
+  const ouvrirPrincipale = (cible: string) => {
+    if (quittee.current) return;
     setErreur(null);
     qc.removeQueries({ queryKey: cle });
     void navigate({ to: '/prospects-apporteurs/$prospectId', params: { prospectId: cible } });
   };
   const rattacher = useMutation({
-    mutationFn: async () => (await api.post<unknown>(`/prospects-apporteurs/${prospectId}/rattacher`, { vers: vers.trim() })).data,
-    onSuccess: () => ouvrirPrincipale(),
+    mutationFn: async (cible: string) => (await api.post<unknown>(`/prospects-apporteurs/${prospectId}/rattacher`, { vers: cible })).data,
+    onSuccess: (_rendu, cible) => ouvrirPrincipale(cible),
     // Réponse perdue : la fiche relue n'est plus servie (404), c'est donc rattaché.
-    onError: (e) => {
+    onError: (e, cible) => {
       echec(e, CIBLE_REFUSEE);
-      if (reponsePerdue(e)) void fiche.refetch().then((r) => { if (qualifierErreur(r.error).status === 404) ouvrirPrincipale(); });
+      if (reponsePerdue(e)) void fiche.refetch().then((r) => { if (qualifierErreur(r.error).status === 404) ouvrirPrincipale(cible); });
     },
   });
 
@@ -219,7 +222,7 @@ export function ProspectFichePage() {
         <h2 className="mb-3 text-sm font-semibold">Rattacher à une autre fiche</h2>
         <div className="flex flex-wrap items-end gap-3">
           <Input aria-label="Identifiant de la fiche principale" value={vers} onChange={(e) => setVers(e.target.value)} placeholder="Identifiant de la fiche principale" className="w-96" />
-          <button type="button" disabled={rattacher.isPending || vers.trim() === ''} className="rounded border px-3 py-1.5 text-sm disabled:opacity-50" onClick={() => rattacher.mutate()}>Rattacher</button>
+          <button type="button" disabled={rattacher.isPending || vers.trim() === ''} className="rounded border px-3 py-1.5 text-sm disabled:opacity-50" onClick={() => rattacher.mutate(vers.trim())}>Rattacher</button>
         </div>
       </Card>
       </SiDroit>

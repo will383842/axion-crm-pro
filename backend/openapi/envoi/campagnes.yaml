@@ -508,15 +508,16 @@ components:
         « programmée, envoi fermé ». Les compteurs restent à 0 tant que la campagne n'a pas de séquence.
       type: object
       required:
-        [id, nom, statut, cible, envoyes, total, reponses, reponses_interessees,
+        [id, nom, statut, cible, envoyes, touches, total, reponses, reponses_interessees,
          prochain_envoi_le, cree_le, boites, etapes, envoi_ferme, version]
       properties:
         id: { $ref: './commun.yaml#/components/schemas/Identifiant' }
         nom: { type: string }
         statut: { $ref: './commun.yaml#/components/schemas/StatutCampagne' }
         cible: { $ref: './commun.yaml#/components/schemas/CibleCampagne' }
-        envoyes: { type: integer, minimum: 0 }
-        total: { type: integer, minimum: 0 }
+        envoyes: { type: integer, minimum: 0, description: "MESSAGES envoyés, relances comprises : ne se compare pas à `total`." }
+        touches: { type: integer, minimum: 0, description: "PERSONNES ayant reçu au moins un message ; se compare à `total`." }
+        total: { type: integer, minimum: 0, description: "Personnes inscrites dans la séquence." }
         reponses: { type: integer, minimum: 0 }
         reponses_interessees: { type: integer, minimum: 0 }
         prochain_envoi_le:

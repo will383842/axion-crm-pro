@@ -13,7 +13,7 @@ import { http, HttpResponse, type HttpHandler } from 'msw';
 import { gestesPermis } from '@/features/envoi/campagnes/composants/GestesCampagne';
 import { demoDb } from '../../base';
 import { decalage, FUSEAU_DEMO, maintenant } from '../../horloge';
-import { api, delai, erreur, etatForce, filtrerTexte, lireRecherche, paginer, repondreEtatForce } from '../../outils';
+import { api, delai, envoiFerme, erreur, etatForce, filtrerTexte, lireRecherche, paginer, repondreEtatForce } from '../../outils';
 import { handlersLiens } from './liens-campagne';
 
 import type { Campagne, Destinataire, EvenementEnvoi } from '../../donnees/types';
@@ -24,14 +24,15 @@ const OBJETS_AB = ['Une idée pour votre prochain salon', 'Salon des artisans : 
 const DELAIS = [0, 4, 11, 18] as const;
 /**
  * Forme `CampagneSuivi` du contrat (R09) : sans `ab_objet`, avec `envoi_ferme` et `version`. La démo simule un serveur dont l'envoi est ouvert,
- * d'où `envoi_ferme: false` (le vrai serveur, au palier 0, répond vrai).
+ * sauf avec `?demo-envoi=ferme` : elle répond alors comme le vrai serveur au palier 0.
  */
 function suivi(c: Campagne | undefined) {
   if (c === undefined) return null;
   const reste: Partial<Campagne> = { ...c };
   delete reste.ab_objet;
   delete reste.exclure_deja_recus;
-  return { ...reste, etapes: Math.min(3, c.etapes), envoi_ferme: false, version: 1, blocage: BLOCAGES_DEMO[String(c.id)]?.blocage ?? null };
+  // Démo : un message par personne, sauf relances ; jamais plus de personnes touchées que d'inscrites.
+  return { ...reste, touches: Math.min(c.envoyes, c.total), etapes: Math.min(3, c.etapes), envoi_ferme: envoiFerme(), version: 1, blocage: BLOCAGES_DEMO[String(c.id)]?.blocage ?? null };
 }
 
 /**

@@ -25,7 +25,7 @@ export function ModaleStop({ reponse, ouverte, deja = false, enCours, horsLigne 
   const extension = reponse.extension_stop ?? detail.data?.reponse.extension_stop;
   const entreprise = extension?.organisation ?? reponse.organisation;
   // Une case cochée ne disparaît jamais ; tant que le serveur n'a rien dit, l'organisation affichée suffit.
-  const proposer = !deja && (organisation || (extension ? extension.etat === 'possible' : Boolean(reponse.organisation)));
+  const proposer = !deja && (organisation || (extension && extension.etat !== 'inconnu' ? extension.etat === 'possible' : Boolean(reponse.organisation)));
   return (
     <Modal
       open={ouverte}
@@ -60,7 +60,10 @@ export function ModaleStop({ reponse, ouverte, deja = false, enCours, horsLigne 
       ) : null}
       {extension ? <p className="mt-2 text-sm text-slate-600">{etatEntreprise(extension)}</p> : null}
       {!proposer && !extension && !deja ? (
-        <p className="text-sm text-slate-600">{detail.isError ? 'L’entreprise n’a pas pu être lue : vous pourrez étendre ce STOP depuis « Réponses traitées ».' : 'Recherche de l’entreprise…'}</p>
+        <p className="text-sm text-slate-600">
+          {detail.isError ? 'L’entreprise n’a pas pu être lue : vous pourrez étendre ce STOP depuis « Réponses traitées ».'
+            : detail.isSuccess || detail.isPaused ? 'Le serveur n’a pas dit quelle entreprise serait visée : seul le STOP de cette personne sera enregistré.' : 'Recherche de l’entreprise…'}
+        </p>
       ) : null}
       {erreur !== null ? <p role="alert" className="mt-3 text-sm text-rose-700">{erreur}</p> : null}
       {retenue.avis}

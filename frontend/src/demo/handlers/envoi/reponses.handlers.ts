@@ -372,7 +372,7 @@ export const handlers: HttpHandler[] = [
       if (!demoDb.opposition.filtrer((o) => o.portee === 'adresse' && o.valeur === maj.de).length) {
         demoDb.opposition.ajouter({ id: `opp-rep-${String(maj.id)}`, portee: 'adresse', valeur: maj.de, motif: 'Réponse « stop »', inscrite_le: instant, source: 'reponse_stop' });
       }
-      demoDb.desinscriptions.ajouter({ id: `des-rep-${String(maj.id)}`, adresse: maj.de, adresse_masquee: masquerAdresse(maj.de), survenue_le: instant, source: 'reponse_stop', campagne_id: maj.campagne_id });
+      if (!demoDb.desinscriptions.filtrer((d) => d.source === 'reponse_stop' && d.adresse === maj.de).length) demoDb.desinscriptions.ajouter({ id: `des-rep-${String(maj.id)}`, adresse: maj.de, adresse_masquee: masquerAdresse(maj.de), survenue_le: instant, source: 'reponse_stop', campagne_id: maj.campagne_id });
       const contact = demoDb.contacts.filtrer((c) => c.email === maj.de)[0];
       if (contact) demoDb.contacts.modifier(contact.id, { ne_plus_ecrire: true });
       return HttpResponse.json(apresGeste(maj, { ...resume(maj, classement, null, true), ...(toute ? { extension_organisation: etendre(maj) } : {}) }));

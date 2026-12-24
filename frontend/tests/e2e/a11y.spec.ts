@@ -253,6 +253,38 @@ for (const ecran of ECRANS) {
   }
 }
 
+// Recette, suites 9 : listes de reponses de plus de 100 lignes, aux deux largeurs. Donnees fictives.
+for (const largeur of [1280, 360]) {
+  for (const [url, file] of [['/envoi/reponses', 'a_traiter'], ['/envoi/reponses/a-rattacher', 'a_rattacher'], ['/envoi/reponses/traitees', 'traitees']] as const) {
+    test(`${url} a ${largeur} px : page suivante au clavier, aucune violation critical/serious, aucun debordement`, async ({ page }) => {
+      const reponse = (n: number) => ({
+        id: String(n), recue_le: '2026-01-01T09:00:00Z', campagne_id: null, destinataire_id: null, boite_id: 'b', de: `essai-${n}@essai.example`, prenom: 'Essai', nom: String(n), organisation: 'Organisation fictive',
+        objet: 'Objet', extrait: 'Texte fictif.', classement: file === 'traitees' ? 'stop' : file === 'a_rattacher' ? 'a_rattacher' : 'question', suggestion: { classement: 'question', confiance: 80 }, traitee: file === 'traitees',
+        ...(file === 'traitees' ? { extension_stop: n === 101 ? { etat: 'inconnu', exclue: null, organisation: null } : { etat: 'possible', exclue: false, organisation: 'Organisation fictive' } } : {}),
+      });
+      await simulerApi(page, { data: [], collegues: [] });
+      await page.route('**/api/v1/config/features', (route) => route.fulfill({ json: { console_v2: true, produits: { crm: 'actif', envoi: 'actif' } } }));
+      await page.route(/\/api\/v1\/envoi\/reponses\/\d+$/, (route) => route.fulfill({ json: { reponse: reponse(Number(route.request().url().split('/').at(-1))), fil: [], suggestions_rattachement: [] } }));
+      await page.route(/\/api\/v1\/envoi\/reponses\?/, (route) => {
+        const n = Number(new URL(route.request().url()).searchParams.get('page'));
+        return route.fulfill({ json: { data: n === 2 ? [reponse(101), reponse(102)] : Array.from({ length: 100 }, (_, i) => reponse(i + 1)), meta: { page: n, par_page: 100, total: 102, pages: 2 }, par_file: { a_traiter: 102, a_rattacher: 102, traitees: 102 } } });
+      });
+      await page.setViewportSize({ width: largeur, height: 800 });
+      await page.goto(url);
+      const pages = page.getByRole('navigation', { name: 'Pages des réponses' });
+      await expect(pages).toContainText('Page 1 sur 2 · 102 réponses');
+      await pages.getByRole('button', { name: 'Suivant' }).press('Enter');
+      await expect(pages).toContainText('Page 2 sur 2 · 102 réponses');
+      if (file === 'traitees') await expect(page.getByText(/État de l’entreprise inconnu/)).toHaveCount(1);
+
+      const bilan = await auditer(page, url);
+      expect(bilan.reglesEvaluees).toBeGreaterThanOrEqual(PLANCHER_REGLES_EVALUEES);
+      expect(bilan.bloquantes, decrire(bilan)).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    });
+  }
+}
+
 // ───────────────────────────────────────────────────────────────────────────
 // TEMOINS de la porte elle-meme
 // ───────────────────────────────────────────────────────────────────────────

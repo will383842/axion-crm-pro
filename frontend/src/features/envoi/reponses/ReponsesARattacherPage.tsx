@@ -9,24 +9,26 @@ import { reponsePerdue } from '@/lib/api';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { OngletsReponses } from './OngletsReponses';
 import { CarteARattacher } from './composants/CarteARattacher';
+import { PagesReponses } from './composants/PagesReponses';
 import { useListeReponses } from './composants/requetes';
 
 export function ReponsesARattacherPage() {
   const produit = useProduitCourant();
-  const liste = useListeReponses('a_rattacher');
+  const { liste, haut, pagination } = useListeReponses('a_rattacher');
   const [fait, setFait] = useState<string | null>(null);
   /** La réponse dont le rattachement est resté sans réponse du serveur : partie de la liste relue, c'est fait. */
   const [perdue, setPerdue] = useState<string | null>(null);
   const reponses = liste.data?.data ?? [];
   const partie = perdue !== null && liste.data !== undefined && !reponses.some((r) => String(r.id) === perdue);
-  const message = partie ? 'C’est confirmé : cette réponse n’est plus à rattacher.' : fait;
+  // Plusieurs pages : elle a pu glisser sur une autre, rien ne prouve qu'elle est rattachée.
+  const message = !partie ? fait : pagination.pages > 1 ? null : 'C’est confirmé : cette réponse n’est plus à rattacher.';
 
   return (
-    <div>
+    <div ref={haut} tabIndex={-1} className="outline-none">
       <PageHeader
         title="Réponses à rattacher"
         surTitre={NOM_DU_PRODUIT[produit]}
-        subtitle={liste.isSuccess && reponses.length > 0 ? `${reponses.length} ${reponses.length > 1 ? 'adresses inconnues' : 'adresse inconnue'}. Choisissez la bonne fiche.` : 'Les réponses venues d’une adresse inconnue.'}
+        subtitle={liste.isSuccess && pagination.total > 0 ? `${pagination.total} ${pagination.total > 1 ? 'adresses inconnues' : 'adresse inconnue'}. Choisissez la bonne fiche.` : 'Les réponses venues d’une adresse inconnue.'}
       />
       <OngletsReponses />
       <div className="mt-4 space-y-4">
@@ -36,6 +38,7 @@ export function ReponsesARattacherPage() {
             <p>{message}</p>
           </div>
         ) : null}
+        {partie && message === null ? <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Cette réponse n’est plus sur cette page, mais nous ne savons pas si elle est rattachée. Cherchez-la dans les autres pages ; si elle y est, recommencez.</p> : null}
         {liste.isError && liste.data !== undefined && reponsePerdue(liste.error) ? <RelecturePerdue onRetry={() => void liste.refetch()} /> : null}
         {liste.isPending ? (
           <div role="status" aria-label="Chargement en cours"><Skeleton className="h-64 w-full" /></div>
@@ -46,6 +49,7 @@ export function ReponsesARattacherPage() {
         ) : (
           reponses.map((r) => <CarteARattacher key={String(r.id)} reponse={r} onTerminee={(m) => { setPerdue(null); setFait(m); }} onPerdue={() => { setFait(null); setPerdue(String(r.id)); }} />)
         )}
+        {liste.isError ? null : <PagesReponses {...pagination} allerPage={(page) => { setPerdue(null); setFait(null); pagination.allerPage(page); }} />}
       </div>
     </div>
   );

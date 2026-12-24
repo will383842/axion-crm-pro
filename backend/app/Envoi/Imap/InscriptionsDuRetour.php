@@ -36,4 +36,28 @@ final class InscriptionsDuRetour
 
         return array_values($ids);
     }
+
+    /**
+     * `pour`, pour plusieurs identifiants du registre (des UUID en minuscules) en deux requêtes. Mêmes trois branches.
+     *
+     * @param  list<string>  $ids
+     * @return array<string, list<string>> identifiant => inscriptions, absent s'il n'en a pas
+     */
+    public function pourLot(string $workspaceId, array $ids): array
+    {
+        $noms = DB::table('envoi_injections_locales')->where('workspace_id', $workspaceId)->whereIn('id_injection', $ids)->pluck('cle_idempotence', 'id_injection');
+        $cles = array_map(static fn (string $id): array => RegistreInjectionsSequence::inscriptionDeCle((string) ($noms[$id] ?? '')) ?? ['NULL', 'NULL'], $ids);
+        $sortie = [];
+        foreach (DB::select(
+            'SELECT DISTINCT v.id, m.inscription_id FROM unnest(?::text[], ?::uuid[], ?::int[]) AS v(id, inscription, etape)
+               JOIN envoi_messages m ON m.workspace_id = ?
+                AND (m.id_injection = v.id OR m.id_injection_serveur = v.id OR (m.inscription_id = v.inscription AND m.etape = v.etape))
+              ORDER BY v.id, m.inscription_id',
+            ['{' . implode(',', $ids) . '}', '{' . implode(',', array_column($cles, 0)) . '}', '{' . implode(',', array_column($cles, 1)) . '}', $workspaceId],
+        ) as $m) {
+            $sortie[(string) $m->id][] = (string) $m->inscription_id;
+        }
+
+        return $sortie;
+    }
 }

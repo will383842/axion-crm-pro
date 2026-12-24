@@ -19,9 +19,10 @@ import { ConfirmationCrm, type ConfirmationGeste } from './composants/Confirmati
 import { DetailReponse } from './composants/DetailReponse';
 import { FiltreClasses } from './composants/FiltreClasses';
 import { ListeReponses } from './composants/ListeReponses';
-import { useClasser, useListeReponses } from './composants/requetes';
+import { PagesReponses } from './composants/PagesReponses';
+import { classementHorsLigne, useClasser, useListeReponses } from './composants/requetes';
 import type { Classement } from './composants/libelles';
-import { CLASSEMENTS_AVEC_TACHE, ECHEC_CLASSEMENT, PERDU_CLASSEMENT, nomComplet } from './composants/libelles';
+import { CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, PERDU_CLASSEMENT, nomComplet } from './composants/libelles';
 
 const TOUCHES_CLASSEMENT: Record<string, Classement> = { '1': 'refus', '2': 'pas_maintenant', '3': 'absence', '4': 'interesse', '5': 'question' };
 
@@ -41,7 +42,7 @@ export function ReponsesPage() {
   const recherche: Record<string, unknown> = useSearch({ strict: false });
   const contactId = lireContact(recherche['contact_id']);
   const [classe, setClasse] = useState<Classement | ''>('');
-  const liste = useListeReponses('a_traiter', '', classe, contactId);
+  const { liste, haut, pagination } = useListeReponses('a_traiter', '', classe, contactId);
   const classer = useClasser();
   const [choix, setChoix] = useState<string | null>(null);
   /** La réponse visée par la fenêtre du STOP : elle reste affichée jusqu'à la fermeture, même si la liste relue change ou ne la contient plus. */
@@ -64,6 +65,13 @@ export function ReponsesPage() {
     if (rangChoisi >= 0) dernierRang.current = rangChoisi;
   }, [rangChoisi]);
 
+  /** Première ligne de la page demandée, ou la dernière quand le clavier remonte. */
+  const allerPage = useCallback((page: number, rangVoulu = 0) => {
+    dernierRang.current = rangVoulu;
+    setChoix(null);
+    pagination.allerPage(page);
+  }, [pagination]);
+
   const choisir = useCallback((id: string) => {
     setChoix(id);
     setStopPour(null);
@@ -82,8 +90,11 @@ export function ReponsesPage() {
       if (touche === 'j' || touche === 'k') {
         const suivant = reponses[rang + (touche === 'j' ? 1 : -1)];
         if (suivant) setChoix(String(suivant.id));
+        else if (touche === 'j' && pagination.page < pagination.pages) allerPage(pagination.page + 1);
+        else if (touche === 'k' && pagination.page > 1) allerPage(pagination.page - 1, Infinity);
       } else if (selection && courante && touche in TOUCHES_CLASSEMENT) {
         const nom = nomComplet(courante);
+        if (classementHorsLigne(TOUCHES_CLASSEMENT[touche]!)) { setEchecClavier(`${nom} : ${CLASSEMENT_HORS_LIGNE}`); return; }
         setEchecClavier(null);
         // Une promesse par geste : les rappels de `mutate(...)` ne jouent que pour le dernier de deux gestes rapprochés.
         classer.mutateAsync({ id: selection, classement: TOUCHES_CLASSEMENT[touche]!, ...(CLASSEMENTS_AVEC_TACHE.includes(TOUCHES_CLASSEMENT[touche]!) ? { creer_tache: true } : {}) }).then(
@@ -99,14 +110,15 @@ export function ReponsesPage() {
     }
     window.addEventListener('keydown', auClavier);
     return () => window.removeEventListener('keydown', auClavier);
-  }, [reponses, rang, selection, courante, stopOuvert, classer, ouvrirStop]);
+  }, [reponses, rang, selection, courante, stopOuvert, classer, ouvrirStop, pagination, allerPage]);
 
   const parFile = liste.data?.par_file;
-  const interessees = reponses.filter((r) => r.classement === 'interesse' || r.suggestion.classement === 'interesse').length;
+  const parClasse = liste.data?.par_classement;
+  const interessees = parClasse ? (parClasse.interesse ?? 0) : reponses.filter((r) => r.classement === 'interesse' || r.suggestion.classement === 'interesse').length;
   const total = parFile?.a_traiter ?? reponses.length;
 
   return (
-    <div>
+    <div ref={haut} tabIndex={-1} className="outline-none">
       <PageHeader
         title="Réponses"
         surTitre={NOM_DU_PRODUIT[produit]}
@@ -153,7 +165,10 @@ export function ReponsesPage() {
               <EmptyState icon={<Inbox />} title="Aucune réponse à traiter" description="Tout est traité. Les nouvelles réponses apparaîtront ici." />
             ) : (
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
-                <ListeReponses reponses={reponses} selection={selection} onChoisir={choisir} />
+                <div className="min-w-0">
+                  <ListeReponses reponses={reponses} selection={selection} onChoisir={choisir} />
+                  <PagesReponses {...pagination} allerPage={allerPage} />
+                </div>
                 <div ref={detailRef} className="min-w-0 scroll-mt-4">
                   {selection ? (
                     <DetailReponse

@@ -1,5 +1,6 @@
 /** Appels d'API et mutations des écrans de réponses (contrat : `backend/openapi/envoi/reponses.yaml`). */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRef, useState } from 'react';
+import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useEcranQuitte } from '@/components/ui';
 import { api, GESTE_PERDU, reponsePerdue } from '@/lib/api';
@@ -17,6 +18,8 @@ export type FileReponses = 'a_traiter' | 'a_rattacher' | 'traitees';
 
 export interface ListeReponses {
   data: ReponseResume[];
+  /** `total` et `pages` : pour la file et les filtres demandés. */
+  meta?: communs['schemas']['Pagination'];
   par_file: Record<FileReponses, number>;
   /** Décompte par classe dans la file demandée (indépendant du filtre « classement »). */
   par_classement?: Partial<Record<ClassementReponse, number>>;
@@ -35,16 +38,29 @@ export interface Raccourcis {
 
 const RACINE = ['envoi', 'reponses'] as const;
 
+/** Une page de 100 réponses. Changer de filtre repart de la première ; une page vidée par les gestes laisse la place à la dernière qui reste. */
 export function useListeReponses(file: FileReponses, q = '', classement = '', contactId: number | null = null) {
-  return useQuery({
-    queryKey: [...RACINE, 'liste', file, q, classement, ...(contactId !== null ? [contactId] : [])],
+  const filtres = JSON.stringify([q, classement, contactId]);
+  const [choix, setChoix] = useState({ filtres, page: 1 });
+  const page = choix.filtres === filtres ? choix.page : 1;
+  /** À poser sur l'écran : le bouton de page disparaît avec la liste, le clavier repart d'ici. */
+  const haut = useRef<HTMLDivElement>(null);
+  const liste = useQuery({
+    queryKey: [...RACINE, 'liste', file, q, classement, contactId, page],
     queryFn: async () => {
       const { data } = await api.get<ListeReponses>('/envoi/reponses', {
-        params: { file, par_page: 100, ...(q !== '' ? { q } : {}), ...(classement !== '' ? { classement } : {}), ...(contactId !== null ? { contact_id: contactId } : {}) },
+        params: { file, par_page: 100, page, ...(q !== '' ? { q } : {}), ...(classement !== '' ? { classement } : {}), ...(contactId !== null ? { contact_id: contactId } : {}) },
       });
       return data;
     },
   });
+  const pages = Math.max(1, liste.data?.meta?.pages ?? 1);
+  if (liste.data !== undefined && page > pages) setChoix({ filtres, page: pages });
+  const allerPage = (vers: number) => {
+    setChoix({ filtres, page: vers });
+    haut.current?.focus();
+  };
+  return { liste, haut, pagination: { page, pages, total: liste.data?.meta?.total ?? liste.data?.data.length ?? 0, allerPage } };
 }
 
 export function useDetailReponse(id: string | null) {
@@ -91,6 +107,11 @@ function useGeste<V>(appel: (v: V) => Promise<ReponseApresGeste>, suites: Suites
 
 /** `dejaStop` : on étend un STOP déjà classé. Pour les messages seulement, jamais envoyé. */
 interface GesteClasser { id: string; classement: ClassementReponse; creer_tache?: boolean; toute_organisation?: boolean; dejaStop?: boolean }
+
+/** Sans réseau, un classement est refusé tout de suite : en attente, il partirait seul au retour. Un STOP, lui, n'est jamais refusé. */
+export function classementHorsLigne(classement: ClassementReponse): boolean {
+  return classement !== 'stop' && !onlineManager.isOnline();
+}
 
 export function useClasser() {
   const quitte = useEcranQuitte();

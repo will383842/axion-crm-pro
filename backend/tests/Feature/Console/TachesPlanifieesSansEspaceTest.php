@@ -36,15 +36,13 @@ const TPSE_EN_ATTENTE = [
     'retention:prune-scraper-runs' => 'supprime des lignes de collecte',
     'media:enrich' => 'lit des sites extérieurs, plusieurs heures en boucle',
     'journalists:scrape-ours' => 'appels payants et données personnelles',
-    'companies:rescrape-archives' => 'relance des enrichissements, donc des appels extérieurs',
-    'companies:retry-google-places' => 'relance des enrichissements sur un quota extérieur',
     'media:backfill-periodicity' => 'sans effet aujourd\'hui : aucune périodicité n\'est dérivable',
 ];
 
-/** Défaut déjà constaté ailleurs, lecture seule. */
-const TPSE_DEJA_CONSTATEES = [
-    'crm:sonde-non-diffusibles' => 'sonde aveugle, constatée par NR-08, à corriger par S7',
-    'crm:sonde-cle-personne' => 'sonde aveugle une fois sa clé posée ; le défaut est annoncé dans son propre code',
+/** L'espace est posé, elles voient donc leurs fiches ; sans `--appliquer`, que le planificateur ne pose pas, elles ne font que compter. */
+const TPSE_A_BLANC = [
+    'companies:rescrape-archives' => 'relance des enrichissements, donc des appels extérieurs',
+    'companies:retry-google-places' => 'relance des enrichissements sur un quota extérieur',
 ];
 
 /** @return list<string> */
@@ -113,7 +111,7 @@ test('aucune NOUVELLE tâche planifiée ne lit une table sous RLS sans espace, e
         }
     }
 
-    expect(array_keys($aveugles))->toEqualCanonicalizing(array_keys(TPSE_EN_ATTENTE + TPSE_DEJA_CONSTATEES));
+    expect(array_keys($aveugles))->toEqualCanonicalizing(array_keys(TPSE_EN_ATTENTE));
     Queue::assertNothingPushed();
 });
 
@@ -131,7 +129,7 @@ test('aucune commande planifiée ne nomme une table sous RLS sans poser d\'espac
         }
     }
 
-    expect(array_diff(array_keys($fautives), array_keys(TPSE_EN_ATTENTE + TPSE_DEJA_CONSTATEES)))->toBe([]);
+    expect(array_diff(array_keys($fautives), array_keys(TPSE_EN_ATTENTE)))->toBe([]);
 });
 
 test('témoin : la sonde voit une lecture sans espace, et se tait quand l\'espace est posé', function () {
@@ -141,7 +139,7 @@ test('témoin : la sonde voit une lecture sans espace, et se tait quand l\'espac
         ->and(tpseSonder(static fn () => WorkspaceContext::run((string) Str::uuid(), $lire), ['media']))->toBe([]);
 });
 
-test('les tâches en attente n\'agissent pas : lignes intactes, rien en file, aucun appel', function () {
+test('les tâches en attente ou à blanc n\'agissent pas : lignes intactes, rien en file, aucun appel', function () {
     $o = DB::connection('pgsql_owner');
     $ws = (string) Str::uuid();
     $vieux = now()->subDays(200);
@@ -157,7 +155,7 @@ test('les tâches en attente n\'agissent pas : lignes intactes, rien en file, au
         $avant = $photo();
 
         foreach (app(Schedule::class)->events() as $e) {
-            if (isset(TPSE_EN_ATTENTE[tpseNom($e)])) {
+            if (isset((TPSE_EN_ATTENTE + TPSE_A_BLANC)[tpseNom($e)])) {
                 // Hors transaction : ce que la tâche écrirait resterait visible par le propriétaire.
                 $precedente = DB::getDefaultConnection();
                 DB::setDefaultConnection('pgsql_app');
@@ -167,7 +165,7 @@ test('les tâches en attente n\'agissent pas : lignes intactes, rien en file, au
                 } finally {
                     DB::setDefaultConnection($precedente);
                 }
-                expect($photo())->toBe($avant, tpseNom($e) . ' : ' . TPSE_EN_ATTENTE[tpseNom($e)]);
+                expect($photo())->toBe($avant, tpseNom($e) . ' : ' . (TPSE_EN_ATTENTE + TPSE_A_BLANC)[tpseNom($e)]);
                 Queue::assertNothingPushed();
                 Http::assertNothingSent();
             }

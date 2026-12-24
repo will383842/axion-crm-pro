@@ -32,6 +32,8 @@ use stdClass;
  *
  * Appelée aussi par la file de contact, sans personnes et avec `canaux` (le contenu de `contact_channels`) au lieu de `signals`.
  *
+ * Un rebond ou une syntaxe invalide ferme l'adresse, pas l'entreprise : ici, il n'écarte rien (aucune adresse e-mail n'est rendue).
+ *
  * Hors texte libre, un téléphone, un site, une adresse ou un LinkedIn RENSEIGNÉ mais ILLISIBLE écarte la fiche : on ne peut pas vérifier son opposition.
  * Toute erreur de lecture remonte : l'appelant répond 503.
  */
@@ -125,7 +127,7 @@ final class OppositionsEntreprise
             }
         }
         foreach (array_chunk($sujets, self::LOT, true) as $lot) {
-            foreach ($this->statuts->pourLignes($workspaceId, $lot) as $cle => $statut) {
+            foreach ($this->statuts->pourLignes($workspaceId, $lot, sansRebondsDurs: true) as $cle => $statut) {
                 if ($statut['opposee']) {
                     $ecartees[(int) explode('|', (string) $cle)[0]] = true;
                 }
@@ -375,7 +377,7 @@ final class OppositionsEntreprise
         $lectures = [
             'email_hash' => [
                 DB::table('opt_out')->whereIn('scope', ['business', 'lettre', 'reseau']),
-                DB::table('email_suppressions')->where('scope', 'business'),
+                DB::table('email_suppressions')->where('scope', 'business')->whereNotIn('reason', ListeSuppression::FERMENT_L_ADRESSE_SEULE),
                 $ici('personnes')->whereNotNull('opposition_at'),
             ],
             'empreinte_adresse' => [$ici('envoi_oppositions'), $ici('envoi_inscriptions_evenements')->whereIn('evenement', ['stop', 'opposition'])],

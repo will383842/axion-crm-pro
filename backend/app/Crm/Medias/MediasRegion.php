@@ -46,6 +46,9 @@ final class MediasRegion
     /** Rien n'a été conclu (panne, média ou fiche changés, erreur) : pas de marqueur, repris au prochain passage. */
     public const EVENEMENT_A_REPRENDRE = 'media.region.a_reprendre';
 
+    /** Raison d'un `EVENEMENT_SANS_SITE` posé sans marqueur : le média sera repris si son opposition est levée. */
+    public const RAISON_OPPOSITION = 'opposition';
+
     public const EVENEMENT_ANNULATION = 'media.region.annule';
 
     /** `media.website_method` d'un site prouvé par le SIREN (16 caractères au plus, jamais `guess…`). */
@@ -120,23 +123,54 @@ final class MediasRegion
      * Les médias déjà dépassés par le curseur (`$jusqua` compris) dont la
      * DERNIÈRE trace dit « à reprendre », la plus ancienne d'abord : un site en
      * panne durable ne prend pas la place des autres. Un média annulé n'en est
-     * pas : sa dernière trace est l'annulation.
+     * pas : sa dernière trace est l'annulation. S'y ajoutent les médias écartés
+     * pour une opposition LEVÉE depuis (`$leves`, tirés de `opposesSql`).
+     *
+     * @param  list<string>|null  $types
+     * @param  list<int>  $leves
+     * @return array{0: string, 1: list<int|string>}
+     */
+    public static function repriseSql(string $workspaceId, string $region, ?array $types, int $jusqua, int $limite, array $leves = []): array
+    {
+        [$traces, $liaisons] = self::dernieresTracesSql($workspaceId, $region, $types, $jusqua);
+
+        return [
+            "SELECT r.* {$traces} AND (t.action = ? OR r.id = ANY(?::bigint[])) ORDER BY t.id LIMIT ?",
+            [...$liaisons, self::EVENEMENT_A_REPRENDRE, MediasOpposes::tableau($leves), $limite],
+        ];
+    }
+
+    /**
+     * Les médias déjà dépassés dont la DERNIÈRE trace dit « opposition ». À
+     * l'appelant de relire lesquels le sont encore : ceux-là ne sont ni relus
+     * sur le réseau ni retracés.
      *
      * @param  list<string>|null  $types
      * @return array{0: string, 1: list<int|string>}
      */
-    public static function repriseSql(string $workspaceId, string $region, ?array $types, int $jusqua, int $limite): array
+    public static function opposesSql(string $workspaceId, string $region, ?array $types, int $jusqua): array
+    {
+        [$traces, $liaisons] = self::dernieresTracesSql($workspaceId, $region, $types, $jusqua);
+
+        return ["SELECT r.id {$traces} AND t.action = ? AND t.context ->> 'raison' = ? ORDER BY r.id", [...$liaisons, self::EVENEMENT_SANS_SITE, self::RAISON_OPPOSITION]];
+    }
+
+    /**
+     * @param  list<string>|null  $types
+     * @return array{0: string, 1: list<int|string>}
+     */
+    private static function dernieresTracesSql(string $workspaceId, string $region, ?array $types, int $jusqua): array
     {
         [$perimetre, $liaisons] = self::perimetreSql($workspaceId, $region, $types);
         $actions = [self::EVENEMENT, self::EVENEMENT_SANS_SITE, self::EVENEMENT_A_REPRENDRE, self::EVENEMENT_ANNULATION];
 
         return [
-            "SELECT r.* FROM ({$perimetre} AND m.id <= ?) r
-               JOIN LATERAL (SELECT e.id, e.action FROM business_events e
+            "FROM ({$perimetre} AND m.id <= ?) r
+               JOIN LATERAL (SELECT e.id, e.action, e.context FROM business_events e
                               WHERE e.workspace_id = ? AND e.resource_type = 'media' AND e.resource_id = r.id::text AND e.action IN (" . self::marques($actions) . ')
-                              ORDER BY e.id DESC LIMIT 1) t ON t.action = ?
-              ORDER BY t.id LIMIT ?',
-            [...$liaisons, $jusqua, $workspaceId, ...$actions, self::EVENEMENT_A_REPRENDRE, $limite],
+                              ORDER BY e.id DESC LIMIT 1) t ON true
+              WHERE true',
+            [...$liaisons, $jusqua, $workspaceId, ...$actions],
         ];
     }
 

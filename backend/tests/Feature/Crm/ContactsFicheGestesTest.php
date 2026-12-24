@@ -325,3 +325,16 @@ test('F10-8. les deux migrations se rejouent deux fois ; le CHECK est validé ; 
     expect((bool) $c->convalidated)->toBeTrue()->and($c->def)->toContain("'note'");
     expect(Taxonomy::ACTIVITY_KINDS)->toContain('note');
 });
+
+test('un rebond de l’adresse n’interdit pas de consigner un appel ; un refus, si', function (string $motif, bool $libre) {
+    ListeSuppression::inscrire('alice@example.test', $motif, 'test');
+    $this->actingAs(fgActeur($this->espaceA->id, 'admin'));
+
+    $this->postJson("/api/v1/crm/persons/{$this->cle}/appels", ['compte_rendu' => 'Appel ok'])->assertStatus($libre ? 201 : 404);
+})->with([
+    'rebond dur' => [ListeSuppression::REBOND_DUR, true],
+    'rebonds temporaires répétés' => [ListeSuppression::REBOND_TEMPORAIRE, true],
+    'syntaxe invalide' => [ListeSuppression::SYNTAXE_INVALIDE, true],
+    'plainte' => [ListeSuppression::PLAINTE, false],
+    'décision humaine' => [ListeSuppression::MANUEL, false],
+]);

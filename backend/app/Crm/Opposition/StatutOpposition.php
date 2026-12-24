@@ -37,8 +37,9 @@ final class StatutOpposition
 
     /**
      * @param  array<int|string, array{email: ?string, siren: ?string}>  $lignes  clé libre de l'appelant (id de ligne)
-     * @param  bool  $sansRebondsDurs  vrai pour le seul ENRICHISSEMENT d'une fiche (`GardeCoordonnees`) ou d'un média : un rebond dur ferme l'adresse, il ne
-     *                                 dit rien de la volonté de l'organisation. Jamais pour un envoi, où il bloque toujours.
+     * @param  bool  $sansRebondsDurs  vrai pour juger une FICHE (enrichir, appeler, restaurer) et non son adresse : un rebond dur, des rebonds temporaires
+     *                                 répétés ou une syntaxe invalide (`ListeSuppression::FERMENT_L_ADRESSE_SEULE`) ne disent rien de la volonté de
+     *                                 l'organisation. Jamais pour un envoi ni pour écrire l'adresse, où ils bloquent toujours.
      * @return array<int|string, array{opposee: bool, motifs: list<string>}> mêmes clés
      */
     public function pourLignes(string $workspaceId, array $lignes, bool $sansRebondsDurs = false): array
@@ -112,7 +113,7 @@ final class StatutOpposition
                 $parHash[trim((string) $h)]['art21'] = true;
             }
             foreach (DB::table('email_suppressions')->where('scope', 'business')->whereIn('email_hash', $hashs)
-                ->when($sansRebondsDurs, static fn (Builder $q) => $q->where('reason', '<>', ListeSuppression::REBOND_DUR))->pluck('email_hash') as $h) {
+                ->when($sansRebondsDurs, static fn (Builder $q) => $q->whereNotIn('reason', ListeSuppression::FERMENT_L_ADRESSE_SEULE))->pluck('email_hash') as $h) {
                 $parHash[(string) $h]['liste_refus'] = true;
             }
         }
@@ -153,7 +154,7 @@ final class StatutOpposition
     }
 
     /**
-     * Celles de ces adresses qu'un rebond dur ferme : ce que `pourLignes(…, sansRebondsDurs: true)` ne dit pas. LECTURE SEULE, UNE requête.
+     * Celles de ces adresses qu'un rebond ou une syntaxe invalide ferme : ce que `pourLignes(…, sansRebondsDurs: true)` ne dit pas. LECTURE SEULE, UNE requête.
      *
      * @param  array<int|string, string>  $adresses
      * @return list<int|string> leurs clés
@@ -166,7 +167,7 @@ final class StatutOpposition
                 $parEmpreinte[ListeSuppression::empreinte($forme)][] = $cle;
             }
         }
-        $lues = $parEmpreinte === [] ? [] : DB::table('email_suppressions')->where('scope', 'business')->where('reason', ListeSuppression::REBOND_DUR)
+        $lues = $parEmpreinte === [] ? [] : DB::table('email_suppressions')->where('scope', 'business')->whereIn('reason', ListeSuppression::FERMENT_L_ADRESSE_SEULE)
             ->whereIn('email_hash', array_keys($parEmpreinte))->pluck('email_hash')->all();
 
         return array_values(array_unique(array_merge([], ...array_map(static fn ($h): array => $parEmpreinte[(string) $h], $lues))));

@@ -61,9 +61,9 @@ final class EcritureMediasRegion
             return ['ecartes'];
         }
         if ($this->oppositions->refuse($m, $fiche)) {
-            // Média ou éditeur opposé : pas même son site. La ligne n'est pas touchée ; la trace évite de le reprendre à chaque passage.
+            // Média ou éditeur opposé : pas même son site. La ligne n'est pas touchée ; la trace évite de le relire tant que l'opposition tient (`MediasRegion::opposesSql`).
             if (! $this->aBlanc) {
-                $this->tracer(MediasRegion::EVENEMENT_SANS_SITE, $id, ['raison' => 'opposition']);
+                $this->tracer(MediasRegion::EVENEMENT_SANS_SITE, $id, ['raison' => MediasRegion::RAISON_OPPOSITION]);
             }
 
             return array_fill(0, 1 + count($contacts), 'rejet_opposition');

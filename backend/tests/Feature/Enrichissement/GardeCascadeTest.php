@@ -31,8 +31,10 @@ use Database\Seeders\ScrapingSourcesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
@@ -367,6 +369,8 @@ test('rebond dur : l’adresse est fermée, la fiche continue d’être enrichie
         ->and((new StatutOpposition)->pourLignes($ws, [['email' => 'connue@zz-a.example', 'siren' => null]])[0])->toBe(['opposee' => true, 'motifs' => ['liste_refus']]);
 })->with([
     'rebond dur' => [ListeSuppression::REBOND_DUR, false],
+    'rebonds temporaires répétés' => [ListeSuppression::REBOND_TEMPORAIRE, false],
+    'syntaxe invalide' => [ListeSuppression::SYNTAXE_INVALIDE, false],
     'plainte' => [ListeSuppression::PLAINTE, true],
     'décision humaine' => [ListeSuppression::MANUEL, true],
 ]);
@@ -680,3 +684,60 @@ test('fiche chargée AVANT la saisie (lot de `prospection:enrich`) : gardée ; u
     expect($lire($saisie))->toBe(['https://zz-saisi.example', 'saisie@zz-a.example', '0199000077'])
         ->and($lire($vide))->toBe(['https://zz-site.example', 'contact@zz-site.example', '0199000001']);
 });
+
+/** @return array<string, mixed> tout ce que la base porte de la fiche, et le nombre de passages notés */
+function gcPhoto(int $id): array
+{
+    return (array) DB::table('companies')->where('id', $id)->first() + ['passages' => DB::table('scraper_runs')->where('company_id', $id)->count()];
+}
+
+test('clé d’empreinte absente : contrôlée en TÊTE, avant toute recherche ; rien n’est écrit à moitié, et l’arrêt est dit', function (Closure $payant) {
+    $payant();
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => null]);
+    $ws = F::espace();
+    $id = F::fiche($ws, 'ZZ LIBRE');
+    $avant = gcPhoto($id);
+    $journal = Log::spy();
+
+    expect(fn () => gcJob($ws, $id))->toThrow(OppositionsIllisibles::class);
+
+    expect(GcSources::$n)->toBe([])->and(gcPhoto($id))->toBe($avant)->and(DB::table('contacts')->where('company_id', $id)->count())->toBe(0);
+    $journal->shouldHaveReceived('error')->withArgs(fn (string $m): bool => str_contains($m, 'arrêté avant toute recherche'))->once();
+})->with([
+    'Google Places' => [fn () => gcPlacesPayant()],
+    'Brave seul' => [fn () => config(['services.brave.api_key' => 'cle-fictive', 'crm.brave.quotas.enrichissement' => 10])],
+]);
+
+test('TÉMOIN, clé d’empreinte absente mais passage SANS payant, ou interrupteur fermé : la fiche libre n’est pas bloquée', function (bool $sansPayant) {
+    gcPlacesPayant();
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => null, 'crm.enrichissement.payant_actif' => $sansPayant]);
+    $ws = F::espace();
+    $id = F::fiche($ws, 'ZZ LIBRE');
+
+    (new EnrichCompanyJob($id))->sansPayant($sansPayant)->pourEspace($ws)->handle(app(WaterfallOrchestrator::class));
+
+    expect(GcSources::$n)->not->toHaveKeys(['places'])->not->toHaveKeys(['hunter'])
+        ->and(DB::table('companies')->where('id', $id)->value('enriched_at'))->not->toBeNull();
+})->with(['sans payant' => [true], 'interrupteur fermé' => [false]]);
+
+test('réponse Google déjà en cache : aucun appel, donc la clé d’empreinte n’est pas demandée ; un numéro en cache n’est pourtant jamais écrit sans elle', function (mixed $cache, bool $bloquee) {
+    gcPlacesPayant();
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => null]);
+    Http::swap(new Factory);
+    Http::fake();
+    $this->app->instance(GooglePlacesClient::class, new GooglePlacesClient);
+    Cache::put('gplaces:searchText:' . md5('ZZ ZZ-Ville|FR'), $cache, 60);
+    $ws = F::espace();
+    $id = F::fiche($ws, 'ZZ', ['city' => 'ZZ-Ville', 'city_name' => 'ZZ-Ville']);
+    $lancer = fn () => gcJob($ws, $id);
+
+    $bloquee ? expect($lancer)->toThrow(OppositionsIllisibles::class) : $lancer();
+
+    Http::assertNothingSent();
+    $f = DB::table('companies')->where('id', $id)->first();
+    expect($f->enriched_at === null)->toBe($bloquee)->and($f->phone)->toBeNull();
+})->with([
+    'aucun résultat' => ['__null__', false],
+    'résultat sans numéro' => [['id' => 'zz'], false],
+    'résultat avec un numéro' => [['id' => 'zz', 'internationalPhoneNumber' => '+33 1 99 00 00 03'], true],
+]);

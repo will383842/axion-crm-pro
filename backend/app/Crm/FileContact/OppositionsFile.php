@@ -5,6 +5,9 @@ namespace App\Crm\FileContact;
 use App\Crm\EspaceApporteur\OppositionsEntreprise;
 use App\Crm\Opposition\StatutOpposition;
 use App\Support\LinkedinSlug;
+use App\Support\ListeSuppression;
+use Closure;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use stdClass;
 
@@ -188,7 +191,7 @@ final class OppositionsFile
     /** Adresses connues par leur seule empreinte, et pages opposées. `opt_out` : toutes portées. */
     private function lireEmpreintes(): void
     {
-        $lire = function (string $table, string $colonne, array $index, array $filtre): void {
+        $lire = function (string $table, string $colonne, array $index, array|Closure $filtre): void {
             foreach (array_chunk(array_map('strval', array_keys($index)), 10000) as $lot) {
                 $trouvees = DB::table($table)->where($filtre)->whereIn($colonne, $lot)->pluck($colonne)->all();
                 $this->opposer(array_fill_keys(array_map(static fn (mixed $e): string => trim((string) $e), $trouvees), true), $index);
@@ -196,7 +199,8 @@ final class OppositionsFile
         };
         $ici = ['workspace_id' => $this->workspaceId];
         $lire('opt_out', 'email_hash', $this->empreintes, []);
-        $lire('email_suppressions', 'email_hash', $this->empreintes, []);
+        // Un rebond ferme l'adresse, pas la personne : la file sert aussi aux appels.
+        $lire('email_suppressions', 'email_hash', $this->empreintes, static fn (Builder $q) => $q->whereNotIn('reason', ListeSuppression::FERMENT_L_ADRESSE_SEULE));
         $lire('envoi_oppositions', 'empreinte_adresse', $this->empreintes, $ici);
         $lire('envoi_oppositions_registre', 'empreinte', $this->empreintes, $ici + ['portee' => 'adresse']);
         $lire('commerciaux_collectes_oppositions', 'empreinte', $this->empreintes, $ici + ['nature' => 'email']);

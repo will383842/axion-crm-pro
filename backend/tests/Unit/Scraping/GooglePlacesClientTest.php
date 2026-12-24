@@ -117,3 +117,13 @@ it('flatten extracts opening hours weekday descriptions', function () {
     ]);
     expect($flat['opening_hours'])->toHaveCount(2);
 });
+
+it('ne se dit payant que si l’appel peut vraiment partir : jamais pour une réponse déjà en cache', function () {
+    Config::set('services.google.places.api_key', 'fake-key');
+    Http::fake(['places.googleapis.com/*' => Http::response(['places' => []], 200)]);
+    $client = new GooglePlacesClient;
+
+    expect($client->appelPayant('Acme Lyon'))->toBeTrue();
+    $client->searchText('Acme Lyon'); // rien trouvé : l'absence est en cache aussi
+    expect($client->appelPayant(' Acme Lyon '))->toBeFalse()->and($client->appelPayant('Acme Paris'))->toBeTrue()->and($client->appelPayant(' '))->toBeFalse();
+});

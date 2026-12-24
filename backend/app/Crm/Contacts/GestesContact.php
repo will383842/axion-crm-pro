@@ -155,9 +155,10 @@ final class GestesContact
             // `personnes.opposition_at`…) interdit aussi la restauration. Échec FERMÉ : sans verdict, on refuse.
             $entreprise = DB::table('companies')->where('workspace_id', $workspaceId)->where('id', $ligne->company_id)->first(['siren', 'deleted_at']);
             $siren = $entreprise->siren ?? null;
+            // Un simple rebond n'est pas un refus : la fiche se restaure, son adresse reste fermée aux envois.
             $statut = (new StatutOpposition)->pourLignes($workspaceId, [
                 $contactId => ['email' => is_string($ligne->email) ? $ligne->email : null, 'siren' => is_string($siren) ? $siren : null],
-            ]);
+            ], sansRebondsDurs: true);
             if (($statut[$contactId]['opposee'] ?? true) === true) {
                 return ['etat' => 'mis_a_l_ecart'];
             }

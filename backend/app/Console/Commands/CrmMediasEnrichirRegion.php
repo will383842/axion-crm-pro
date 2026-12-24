@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Crm\Journal\JournalActions;
 use App\Crm\Medias\EcritureMediasRegion;
 use App\Crm\Medias\ExistenceDomaine;
+use App\Crm\Medias\MediasOpposes;
 use App\Crm\Medias\MediasRegion;
 use App\Crm\Medias\OppositionsMedia;
 use App\Crm\Medias\RechercheMediaRegion;
@@ -48,7 +49,8 @@ use Throwable;
  *
  * PANNE ≠ « aucun site » : si aucun site n'est prouvé et qu'un candidat n'a pas
  * répondu, le média n'est pas marqué ; il est repris au passage suivant, après
- * les médias jamais lus. `PANNES_SUITE_MAX` médias de suite sans AUCUNE réponse :
+ * les médias jamais lus. Un média écarté pour une opposition est repris de même,
+ * dès qu'elle est levée. `PANNES_SUITE_MAX` médias de suite sans AUCUNE réponse :
  * c'est notre réseau, le lot s'arrête et le curseur reste avant eux.
  *
  * CONDITION D'ALLUMAGE : reclasser d'abord cette commande de `HORS_COLLECTE`
@@ -233,7 +235,7 @@ class CrmMediasEnrichirRegion extends Command
                 $nouveaux = $medias !== [];
                 if (! $nouveaux) {
                     if ($reprises === null) {
-                        [$sql, $liaisons] = MediasRegion::repriseSql($this->workspaceId, $region, $types, $depart, $limite === null ? PHP_INT_MAX : max(0, $limite - $this->bilan['lus']));
+                        [$sql, $liaisons] = MediasRegion::repriseSql($this->workspaceId, $region, $types, $depart, $limite === null ? PHP_INT_MAX : max(0, $limite - $this->bilan['lus']), $this->oppositionsLevees($region, $types, $depart));
                         $reprises = array_values(DB::select($sql, $liaisons));
                     }
                     $medias = array_splice($reprises, 0, max(0, $combien));
@@ -270,6 +272,23 @@ class CrmMediasEnrichirRegion extends Command
         }
 
         return $code;
+    }
+
+    /**
+     * Les médias écartés pour une opposition qui ne tient plus : même lecture qu'à l'écriture, sans réseau, donc jamais de boucle.
+     *
+     * @param  list<string>|null  $types
+     * @return list<int>
+     */
+    private function oppositionsLevees(string $region, ?array $types, int $jusqua): array
+    {
+        [$sql, $liaisons] = MediasRegion::opposesSql($this->workspaceId, $region, $types, $jusqua);
+        $levees = [];
+        foreach (array_chunk(array_map('intval', array_column(DB::select($sql, $liaisons), 'id')), 500) as $lot) {
+            array_push($levees, ...array_diff($lot, MediasOpposes::parmi($this->workspaceId, 'm.id', MediasOpposes::MEDIA_ET_FICHE, MediasOpposes::DE_MEDIA_ET_FICHE, $lot)));
+        }
+
+        return $levees;
     }
 
     /**

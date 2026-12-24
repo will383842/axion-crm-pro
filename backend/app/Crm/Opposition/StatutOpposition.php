@@ -4,6 +4,8 @@ namespace App\Crm\Opposition;
 
 use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Envoi\Conformite\RegistreOppositionManuel;
+use App\Exceptions\ErreurDeLaBase;
+use App\Support\CodeErreurSql;
 use App\Support\LinkedinSlug;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
@@ -218,9 +220,9 @@ final class StatutOpposition
         try {
             $presentes = WorkspaceContext::run($workspaceId, static fn () => DB::table('envoi_oppositions_linkedin')
                 ->where('workspace_id', $workspaceId)->whereIn('empreinte', array_keys($parEmpreinte))->pluck('empreinte')->all());
-        } catch (QueryException) {
+        } catch (QueryException $e) {
             // Le message SQL embarque les valeurs liées (empreintes) : jamais propagé.
-            throw new RuntimeException('Registre d’opposition LinkedIn illisible.');
+            throw new ErreurDeLaBase('Registre d’opposition LinkedIn illisible.', CodeErreurSql::de($e));
         }
         foreach ($presentes as $e) {
             foreach ($parEmpreinte[trim((string) $e)] ?? [] as $profil) {

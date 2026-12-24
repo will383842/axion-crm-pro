@@ -101,7 +101,8 @@ function Progression({ fiche }: { fiche: FicheCampagne }) {
   const { campagne: c, compteurs, par_jour: parJour, derniers_evenements: evenements, maintenant } = fiche;
   const touchees = c.touches > 1 ? 'personnes touchées' : 'personne touchée';
   const maxJour = Math.max(1, ...parJour.map((j) => j.envoyes));
-  // Le serveur rend des parts de 0 à 1 ; une limite à 0 veut dire « non fournie ».
+  // Le serveur rend des parts de 0 à 1 ; rien de parti = « — » ; une limite à 0 veut dire « non fournie ».
+  const taux = (valeur: number, sur: number) => (sur === 0 ? '—' : pourcentage(valeur * 100));
   return (
     <div className="space-y-6">
       <CartesCompteurs compteurs={compteurs} />
@@ -114,10 +115,10 @@ function Progression({ fiche }: { fiche: FicheCampagne }) {
           <KpiCard label="Réponses" value={nombre(c.reponses)} sublabel={`${nombre(c.reponses_interessees)} ${c.reponses_interessees > 1 ? 'intéressées' : 'intéressée'}`} tone="emerald" />
         </Tuile>
         <Tuile id="tuile-refus">
-          <KpiCard label="Refusés" value={nombre(compteurs.refuses)} sublabel={`${pourcentage(compteurs.taux_refus * 100)}${compteurs.limite_refus > 0 ? ` · limite ${pourcentage(compteurs.limite_refus * 100, 0)}` : ''}`} tone={compteurs.taux_refus > compteurs.limite_refus ? 'rose' : 'slate'} />
+          <KpiCard label="Refusés" value={nombre(compteurs.refuses)} sublabel={`${taux(compteurs.taux_refus, compteurs.envoyes + compteurs.refuses)}${compteurs.limite_refus > 0 ? ` · limite ${pourcentage(compteurs.limite_refus * 100, 0)}` : ''}`} tone={compteurs.limite_refus > 0 && compteurs.taux_refus > compteurs.limite_refus ? 'rose' : 'slate'} />
         </Tuile>
         <Tuile id="tuile-desinscriptions">
-          <KpiCard label="Désinscriptions" value={nombre(compteurs.desinscrits)} sublabel={pourcentage(compteurs.taux_desinscription * 100)} tone="slate" />
+          <KpiCard label="Désinscriptions" value={nombre(compteurs.desinscrits)} sublabel={taux(compteurs.taux_desinscription, compteurs.touches)} tone="slate" />
         </Tuile>
       </div>
 

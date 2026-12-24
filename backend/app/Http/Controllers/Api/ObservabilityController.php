@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Exceptions\ResumeObservabiliteIncomplet;
 use App\Http\Controllers\Controller;
+use App\Services\Audit\EchecsJournal;
 use App\Services\Scraping\GooglePlacesClient;
 use App\Support\DelaiRequeteSql;
 use App\Support\WorkspaceContext;
@@ -129,7 +130,7 @@ class ObservabilityController extends Controller
         // Sans espace : aucun cache (la clé n'aurait pas de propriétaire), le
         // calcul se comporte comme avant.
         if ($workspaceId === '') {
-            return response()->json(['data' => $this->calculer($workspaceId)]);
+            return $this->rendre($this->calculer($workspaceId));
         }
 
         $this->dansLaRequete = true;
@@ -151,7 +152,14 @@ class ObservabilityController extends Controller
             $resume = $this->calculer($workspaceId);
         }
 
-        return response()->json(['data' => $resume]);
+        return $this->rendre($resume);
+    }
+
+    /** @param  array<string, mixed>  $resume */
+    private function rendre(array $resume): JsonResponse
+    {
+        // Hors du cache de 5 min : un journal des actions qui n'écrit plus doit se voir tout de suite.
+        return response()->json(['data' => $resume + ['journal_actions' => EchecsJournal::bilan()]]);
     }
 
     /**

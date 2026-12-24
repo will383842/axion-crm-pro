@@ -3,7 +3,7 @@
 /**
  * GARDE : LE DECOUPAGE DE LA SUITE PEST EN PARTS NE PERD ET NE DOUBLONNE RIEN.
  *
- * La CI repartit les fichiers de test en 2 parts (`tests/ci/decouper-suite.php`).
+ * La CI repartit les fichiers de test en 4 parts (`tests/ci/decouper-suite.php`).
  * Une part qui oublie un fichier = un test qui ne tourne plus nulle part, et la
  * CI reste verte : c'est le defaut meme que ce decoupage ne doit pas creer.
  * Les fonctions du script sont testees ici ; le script se verifie aussi lui-meme
@@ -39,18 +39,52 @@ test('DECOUPAGE — les parts couvrent TOUS les fichiers de test, sans recouvrem
     }
 });
 
-test('DECOUPAGE — par durees : les 2 parts de la CI couvrent TOUT et sont equilibrees', function () {
+test('DECOUPAGE — par durees : les 4 parts de la CI couvrent TOUT et sont equilibrees', function () {
     $fichiers = decoupageListerFichiers(racineBackendDecoupage());
     $durees = decoupageLireDurees(racineBackendDecoupage());
-    expect(count($durees))->toBeGreaterThan(20); // temoin : un releve vide ferait retomber sur la taille sans le dire
+    expect(count($durees))->toBeGreaterThan(20); // temoin : un releve vide ferait decouper au nombre de fichiers sans le dire
 
     $poids = decoupagePoids($fichiers, $durees);
     expect(array_keys($poids))->toBe(array_keys($fichiers));
-    $parts = decoupageRepartir($poids, 2);
-    expect(decoupageVerifier($parts, array_keys($fichiers)))->toBe([]);
+    $parts = decoupageRepartir($poids, DECOUPAGE_PARTS_CI, null, decoupageChargePart1($poids));
+    expect($parts)->toHaveCount(4)->and(decoupageVerifier($parts, array_keys($fichiers)))->toBe([]);
 
     $charges = array_map(fn (array $p): int => (int) array_sum(array_intersect_key($poids, array_flip($p))), $parts);
+    $charges[1] += decoupageChargePart1($poids); // PHPStan, Pint et la liste des tests ne tournent que la
     expect(max($charges) / min($charges))->toBeLessThan(1.05);
+});
+
+test('DECOUPAGE — les quatre fichiers les plus longs sont dans quatre parts differentes', function () {
+    $fichiers = decoupageListerFichiers(racineBackendDecoupage());
+    $poids = decoupagePoids($fichiers, decoupageLireDurees(racineBackendDecoupage()));
+    $parts = decoupageRepartir($poids, DECOUPAGE_PARTS_CI, null, decoupageChargePart1($poids));
+    arsort($poids);
+    $quatre = array_slice(array_keys($poids), 0, DECOUPAGE_PARTS_CI);
+
+    // Un fichier tres long absent du releve compterait pour un fichier moyen et tomberait n'importe ou.
+    expect(decoupageLireDurees(racineBackendDecoupage()))->toHaveKey('tests/Feature/Crm/RefusHomonymesFusionsTest.php');
+    foreach ($parts as $numero => $liste) {
+        expect(count(array_intersect($quatre, $liste)))->toBe(1, "Part {$numero} : un des 4 plus longs, et un seul.");
+    }
+});
+
+test('DECOUPAGE — un fichier inconnu recoit la duree moyenne du releve, quelle que soit sa taille', function () {
+    $durees = [DECOUPAGE_CLE_MOYENNE => 1.5, 'lent' => 40, 'disparu' => 900];
+
+    expect(decoupagePoids(['lent' => 1, 'petit' => 10, 'enorme' => 900000], $durees))
+        ->toBe(['lent' => 40000, 'petit' => 1500, 'enorme' => 1500]);
+    // Le releve versionne porte bien cette moyenne, et elle n'est jamais prise pour un fichier.
+    $releve = decoupageLireDurees(racineBackendDecoupage());
+    expect($releve)->toHaveKey(DECOUPAGE_CLE_MOYENNE)
+        ->and($releve[DECOUPAGE_CLE_MOYENNE])->toBeGreaterThan(0)->toBeLessThan(DECOUPAGE_SEUIL_SECONDES);
+});
+
+test('DECOUPAGE — la part 1 recoit moins de tests, pour absorber PHPStan', function () {
+    $poids = array_fill_keys(range(1, 40), 10000);
+    $charge = fn (array $parts): array => array_map(fn (array $p): int => count($p) * 10000, $parts);
+
+    expect($charge(decoupageRepartir($poids, 4, [], 0)))->toBe([1 => 100000, 2 => 100000, 3 => 100000, 4 => 100000])
+        ->and($charge(decoupageRepartir($poids, 4, [], 40000)))->toBe([1 => 70000, 2 => 110000, 3 => 110000, 4 => 110000]);
 });
 
 test('DECOUPAGE — TEMOIN : un fichier absent du releve est joue, un releve perime ou illisible n en perd aucun', function (array $durees) {
@@ -147,7 +181,7 @@ test('DECOUPAGE — ci.yml : la matrice backend est sans needs, et le verdict po
 
     $backend = (array) $jobs['backend'];
     expect($backend)->not->toHaveKey('needs');
-    expect($backend['strategy']['matrix']['part'] ?? null)->toBe([1, 2]);
+    expect($backend['strategy']['matrix']['part'] ?? null)->toBe(range(1, DECOUPAGE_PARTS_CI));
     expect($backend['strategy']['fail-fast'] ?? null)->toBeFalse();
     expect($backend['name'] ?? '')->not->toBe('Backend Laravel (install + PHPStan + Pint + Pest)');
 
@@ -157,14 +191,72 @@ test('DECOUPAGE — ci.yml : la matrice backend est sans needs, et le verdict po
     expect(trim((string) $verdict['if']))->toBe('always()');
     expect($verdict['timeout-minutes'])->toBe(10);
 
-    // PHPStan et Pint ne tournent que sur la part 1.
+    // PHPStan et Pint tournent une fois et une seule : sur la part 1, qui existe toujours.
+    $reservees = [];
     foreach ($backend['steps'] as $etape) {
-        $nom = (string) ($etape['name'] ?? '');
-        if (str_starts_with($nom, 'PHPStan') || str_starts_with($nom, 'Pint')) {
-            expect($etape['if'] ?? null)->toBe('matrix.part == 1');
+        if (str_contains((string) ($etape['if'] ?? ''), 'matrix.part')) {
+            expect($etape['if'])->toBe('matrix.part == 1');
+            $reservees[] = strtok((string) ($etape['name'] ?? ''), ' ');
         }
     }
+    expect($reservees)->toBe(['PHPStan', 'Pint']);
+
+    // Le nombre de parts est le meme partout : nom du job, nom de l'etape, argument du decoupage.
+    $brut = (string) file_get_contents(dirname(__DIR__, 3) . '/.github/workflows/ci.yml');
+    preg_match_all('~matrix\.part \}\}"?[/ ](\d+)~', $brut, $totaux);
+    expect($totaux[1])->toBe(array_fill(0, 3, (string) DECOUPAGE_PARTS_CI));
 });
+
+/**
+ * JOUE le vrai script du verdict (lu dans ci.yml) sur de faux artefacts.
+ *
+ * @param  array<string, int>  $junits  « 1 » => nombre de tests dans junit-1.xml
+ * @return array{0: int, 1: string} code de sortie, sortie
+ */
+function verdictJoue(array $junits, ?string $total, string $backend = 'success', string $filet = 'success'): array
+{
+    $ci = (array) Yaml::parseFile(dirname(__DIR__, 3) . '/.github/workflows/ci.yml');
+    $etapes = array_filter((array) $ci['jobs']['backend-verdict']['steps'], fn ($e) => isset($e['env']['RESULTAT_BACKEND']));
+    $dossier = sys_get_temp_dir() . '/verdict-' . bin2hex(random_bytes(6));
+    mkdir($dossier . '/artefacts', 0777, true);
+    foreach ($junits as $part => $nombre) {
+        mkdir("{$dossier}/artefacts/pest-part-{$part}/parts", 0777, true);
+        file_put_contents("{$dossier}/artefacts/pest-part-{$part}/junit-{$part}.xml", '<testsuites>' . str_repeat("<testcase name=\"t\"/>\n", $nombre) . '</testsuites>');
+    }
+    if ($total !== null) {
+        file_put_contents($dossier . '/artefacts/pest-part-' . array_key_first($junits) . '/parts/total.txt', $total . "\n");
+    }
+    file_put_contents($dossier . '/verdict.sh', (string) (array_values($etapes)[0]['run'] ?? 'exit 99'));
+    $commande = sprintf('cd %s && RESULTAT_BACKEND=%s RESULTAT_FILET=%s bash verdict.sh 2>&1', escapeshellarg($dossier), escapeshellarg($backend), escapeshellarg($filet));
+    exec($commande, $sortie, $code);
+    exec('rm -rf ' . escapeshellarg($dossier));
+
+    return [$code, implode("\n", $sortie)];
+}
+
+test('VERDICT — TEMOIN : 4 parts pleines, total exact : vert', function () {
+    [$code, $sortie] = verdictJoue([1 => 3, 2 => 4, 3 => 5, 4 => 6], '18');
+    expect($code)->toBe(0, $sortie);
+});
+
+test('VERDICT — il refuse des que quelque chose manque', function (array $junits, ?string $total, string $backend, string $filet, string $motif) {
+    [$code, $sortie] = verdictJoue($junits, $total, $backend, $filet);
+    expect($code)->toBe(1, $sortie)->and($sortie)->toContain($motif);
+})->with([
+    // Le total est ajuste a la somme jouee : SEULE la part absente ou vide peut faire refuser.
+    'une part manque' => [[1 => 3, 2 => 4, 3 => 5], '12', 'success', 'success', 'junit-4.xml'],
+    'une part inattendue remplace la part 4' => [[1 => 3, 2 => 4, 3 => 5, 5 => 6], '18', 'success', 'success', 'junit-4.xml'],
+    'une part en trop' => [[1 => 3, 2 => 4, 3 => 5, 4 => 6, 5 => 1], '19', 'success', 'success', 'exactement 4 attendus'],
+    'une part vide' => [[1 => 3, 2 => 4, 3 => 5, 4 => 0], '12', 'success', 'success', 'ne contient aucun test'],
+    'moins de tests que prevu' => [[1 => 3, 2 => 4, 3 => 5, 4 => 5], '18', 'success', 'success', 'Somme jouée (17) ≠ total listé (18)'],
+    'plus de tests que prevu' => [[1 => 3, 2 => 4, 3 => 5, 4 => 7], '18', 'success', 'success', 'Somme jouée (19) ≠ total listé (18)'],
+    'total absent' => [[1 => 3, 2 => 4, 3 => 5, 4 => 6], null, 'success', 'success', 'parts/total.txt introuvable'],
+    'total vide' => [[1 => 3, 2 => 4, 3 => 5, 4 => 6], '', 'success', 'success', 'non numérique'],
+    'une part annulee' => [[1 => 3, 2 => 4, 3 => 5, 4 => 6], '18', 'cancelled', 'success', 'cancelled'],
+    'une part rouge' => [[1 => 3, 2 => 4, 3 => 5, 4 => 6], '18', 'failure', 'success', 'failure'],
+    'parts sautees' => [[1 => 3, 2 => 4, 3 => 5, 4 => 6], '18', 'skipped', 'success', 'skipped'],
+    'filet saute' => [[1 => 3, 2 => 4, 3 => 5, 4 => 6], '18', 'success', 'skipped', 'filet de non-régression'],
+]);
 
 test('DECOUPAGE — le verdict rend BLOQUANTE l egalite somme jouee = total, et un total absent ou non numerique', function () {
     $ci = (array) Yaml::parseFile(dirname(__DIR__, 3) . '/.github/workflows/ci.yml');
@@ -196,12 +288,12 @@ test('DECOUPAGE — un seul job porte le nom exige par la protection de branche,
     expect($occurrences)->toBe(1);
 });
 
-test('DECOUPAGE — repli Pint : un merge-base egal a HEAD retombe sur HEAD^ ; parts backend bornees a 30 minutes', function () {
+test('DECOUPAGE — repli Pint : un merge-base egal a HEAD retombe sur HEAD^ ; parts backend bornees a 45 minutes', function () {
     $brut = (string) file_get_contents(dirname(__DIR__, 3) . '/.github/workflows/ci.yml');
     expect($brut)->toContain('git merge-base origin/main HEAD');
     expect($brut)->toContain('git rev-parse HEAD^');
     $ci = (array) Yaml::parseFile(dirname(__DIR__, 3) . '/.github/workflows/ci.yml');
-    expect($ci['jobs']['backend']['timeout-minutes'])->toBe(30); // part la plus longue mesuree : 22 min 30 (23/12/2026)
+    expect($ci['jobs']['backend']['timeout-minutes'])->toBe(45); // 30 min depassees deux fois sans test rouge (24/12/2026)
 });
 
 test('DECOUPAGE — les fichiers incompatibles ne sont JAMAIS dans la meme part', function () {

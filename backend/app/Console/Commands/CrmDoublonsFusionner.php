@@ -170,8 +170,13 @@ class CrmDoublonsFusionner extends Command
         foreach ($refus as $raison => $n) {
             $lignes[] = ["refus_{$raison}", $n];
         }
+        $aRelancer = ($refus['concurrence'] ?? 0) + ($refus['delai_depasse'] ?? 0);
+        $lignes[] = ['a_relancer', $aRelancer];
         $this->table(['compteur', 'nombre'], $lignes);
         $this->line("Verrous tenus au plus pendant une fusion : {$fusion->verrousMax} (dont {$fusion->verrousTxMax} d'identifiants de transaction)");
+        if ($aRelancer > 0) {
+            $this->warn("{$aRelancer} paire(s) refusée(s) par un verrou ou un délai de la base, restée(s) dans la file : à relancer sans --depuis-id.");
+        }
         if ($dryRun) {
             $this->line('MESURÉ : chaque fusion prise seule, sur le même chemin que l\'exécution réelle, puis annulée — une fusion à blanc ne voit pas les précédentes.');
         }

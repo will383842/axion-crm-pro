@@ -20,7 +20,7 @@ interface Props {
 export function CarteARattacher({ reponse, onTerminee, onPerdue, onFenetre }: Props) {
   const id = String(reponse.id);
   const detail = useDetailReponse(id);
-  const rattacher = useRattacher();
+  const rattacher = useRattacher(reponse.de);
   const [ouverte, poserOuverte] = useState(false);
   const setOuverte = (o: boolean) => { poserOuverte(o); onFenetre(o); };
   const propositions = detail.data?.suggestions_rattachement ?? [];

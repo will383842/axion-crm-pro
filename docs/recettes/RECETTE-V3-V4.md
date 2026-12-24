@@ -7,8 +7,7 @@ aucun accès au réseau. Un faux site local signait les appels et recevait les �
 
 Chaque flux est joué **éteint** (configuration par défaut), puis **allumé** dans l'environnement local seulement.
 
-**Conclusion : ne rien allumer encore.** L'assistant ne peut pas créer de campagne (R1) et l'export des entreprises sort des personnes et des
-numéros opposés (R2).
+**Conclusion : ne rien allumer encore.** L'assistant ne peut pas créer de campagne (R1) ; export : règles à aligner sur l'écran, correction en cours (R2).
 
 ## 1. Flux joués
 
@@ -36,7 +35,7 @@ numéros opposés (R2).
 | 18 | Historique des apporteurs | carte visible, vide | ok | propriétaire seul : 403 au lecteur, 404 depuis B | non |
 | 19 | Ne pas démarcher : exclure, lever, rejeu | 401 ou 503, rien écrit | ok | 1 001 lignes, motif, liste vide, JSON illisible : 422 | C1 |
 | 20 | File LinkedIn | « Module éteint » | ok | file relue après correctif | C1 |
-| 21 | Fiche entreprise d'une personne opposée | sans objet | ok après correctif | mention « opposée », plus de lien e-mail | C2, R2 |
+| 21 | Fiche entreprise d'une personne opposée | sans objet | ok après correctif | mention « opposée », plus de lien e-mail | C2 |
 | 22 | Origines, prospects apporteurs, apporteurs, À traiter | « pas disponible » pour les origines | listes vides correctes | 57 écrans ouverts | non |
 
 Transversal, sur 57 écrans :
@@ -48,18 +47,17 @@ Transversal, sur 57 écrans :
 
 ## 2. Une opposition coupe-t-elle tous les canaux ?
 
-O = canal encore ouvert, x = coupé, mesuré sous le rôle applicatif, correctif C1 compris. Export : la personne et ses coordonnées propres ; l'adresse générale
-et le standard de l'entreprise sortent toujours (R2).
+O = canal encore ouvert, x = coupé, mesuré sous le rôle applicatif, correctif C1 compris.
 
-| Opposition reçue | Envoi (porte et relance) | Nouvelle campagne | Appel | LinkedIn | Annuaire | Export des entreprises | Site prévenu |
-|---|---|---|---|---|---|---|---|
-| Lien de désinscription | x | x | x | x | x | x | oui |
-| STOP par réponse | x | x | x | x | x | x | oui |
-| Adresse au registre | x | x | x | x | x | x | oui |
-| Téléphone au registre | O (voulu : par canal) | O (voulu) | x | O (voulu) | x | **O : R2** | sans objet |
-| SIREN au registre | x | x | x | x | x | **O : R2** | sans objet |
-| Effacement demandé par le site | x | x | x | x | x | x | non (il vient du site) |
-| Ne pas démarcher, STOP étendu | x | x | x | x (C1) | x | **O : R2** | sans objet |
+| Opposition reçue | Envoi (porte et relance) | Nouvelle campagne | Appel | LinkedIn | Annuaire | Site prévenu |
+|---|---|---|---|---|---|---|
+| Lien de désinscription | x | x | x | x | x | oui |
+| STOP par réponse | x | x | x | x | x | oui |
+| Adresse au registre | x | x | x | x | x | oui |
+| Téléphone au registre | O (voulu : par canal) | O (voulu) | x | O (voulu) | x | sans objet |
+| SIREN au registre | x | x | x | x | x | sans objet |
+| Effacement demandé par le site | x | x | x | x | x | non (il vient du site) |
+| Ne pas démarcher, STOP étendu | x | x | x | x (C1) | x | sans objet |
 
 **Levées.** Une levée du site rend l'entreprise que lui seul excluait. Elle n'annule ni un STOP reçu, ni une adresse ou un SIREN au registre, ni un STOP
 étendu à l'organisation : vérifié pour chacun, avec les bons codes de réponse.
@@ -70,16 +68,16 @@ et le standard de l'entreprise sortent toujours (R2).
 
 | # | Gravité | Défaut | Correctif |
 |---|---|---|---|
-| C1 | Grave | La file LinkedIn proposait une entreprise « à ne pas démarcher », y compris après un STOP étendu à l'organisation | `ControlesProspect` : motif `ne_pas_demarcher`, non définitif ; le geste rend 409 |
-| C2 | Grave | La fiche entreprise offrait un lien pour écrire à une personne opposée, sans le dire | `CompaniesController::show` et `ContactsCard` |
+| C1 | Grave | La file LinkedIn proposait une entreprise « à ne pas démarcher », y compris après un STOP étendu à l'organisation | `ControlesProspect` : motif `ne_pas_demarcher`, non définitif ; SIREN du prospect et de sa fiche ; le geste rend 409 |
+| C2 | Grave | La fiche entreprise offrait un lien pour écrire à une personne opposée, sans le dire, refus par LinkedIn compris | `CompaniesController::show` et `ContactsCard` |
 | C3 | Moyen | 4 refus sur 14 affichés « 0,3 % · limite 0 % » au lieu de 28,6 % : le serveur rend une part de 0 à 1. La démo rendait un pourcentage et cachait l'erreur | `CampagneSuiviPage`, démo alignée |
 | C4 | Mineur | 5 tableaux non défilables au clavier à 360 px ; « Adresse ou domaine » demandé quand il faut un SIREN | Santé, Réputation, Résultats, Registre |
 
 ### À corriger (décrits, non corrigés ici)
 
-**Suite du 24/12/2026** : R1, R5, R6, R7, R8 et R9 sont corrigés par la PR « assistant de campagne » (branche `crm2/assistant-campagne`). Leur
-description ci-dessous est gardée telle qu'elle a été constatée. R7 est tranché : le nom du site écrit en toutes lettres est permis, un lien ou une
-adresse vers lui reste refusé. L'étape 14 du tableau ci-dessous garde ses autres conditions ; rien n'est allumé.
+**Suite du 24/12/2026** : R1, R5, R6, R7, R8 et R9 sont corrigés par la PR #1156 (branche `crm2/assistant-campagne`). Leur description
+ci-dessous est gardée telle qu'elle a été constatée. R7 est tranché : le nom du site écrit en toutes lettres est permis, un lien ou une adresse
+vers lui reste refusé. L'étape 14 du tableau ci-dessous garde ses autres conditions ; rien n'est allumé.
 
 **R1. Bloquant : aucune campagne ne peut être créée à l'écran.**
 `backend/app/Envoi/Creation/AssistantCreation.php:829` bloque tant qu'aucune boîte n'est choisie. Or `RaisonBlocage::REGLAGES_APPLIQUES` est faux
@@ -88,12 +86,7 @@ adresse vers lui reste refusé. L'étape 14 du tableau ci-dessous garde ses autr
 Proposé : tant que `reglagesAppliques()` est faux, aucune boîte choisie et au moins une boîte active dans l'espace = « à surveiller » ; aucune boîte
 active = toujours bloquant. Non corrigé ici : c'est un verrou de l'envoi, il demande une relecture dédiée.
 
-**R2. Grave, déjà actif aujourd'hui : l'export des entreprises sort des opposés.**
-`GET /companies/export` (`backend/app/Http/Controllers/Api/CompaniesController.php:467`) ne filtre que l'adresse nominative du contact. Sortent encore :
-le mobile d'une personne au registre des téléphones, et tout (personne, adresse, téléphones, adresse générale) pour un SIREN au registre ou une
-entreprise à ne pas démarcher. `email_generic` (ligne 620) n'est jamais comparé aux oppositions.
-Proposé : traiter l'export par lots de 500 et, pour chaque lot, `NePasDemarcher::exclues` et `StatutOpposition::pourLignes` (fiche retirée ou adresse
-vidée), puis `StatutTelephone::pourContacts` et `NumeroOppose::lesquels` (numéro vidé). Non corrigé ici : jusqu'à 50 000 lignes, à mesurer en volume.
+**R2. Grave.** Export : règles à aligner sur l'écran, correction en cours.
 
 **R3. Moyen : les audiences gardent une organisation opposée.**
 `EligibiliteAdresse::motif` (`backend/app/Crm/Campagnes/EligibiliteAdresse.php:202`) ne lit ni le registre (SIREN, domaine) ni « ne pas démarcher ».

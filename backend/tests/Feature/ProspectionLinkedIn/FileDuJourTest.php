@@ -202,6 +202,26 @@ test('entreprise à ne pas démarcher (liste du site ou STOP étendu) ⇒ refus�
     }
 });
 
+test('deux SIREN différents (prospect et fiche rattachée) : un seul refusé suffit, dans un sens comme dans l\'autre', function () {
+    foreach (FDJ_MODES as $mode) {
+        $ws = fdjEspace();
+        $exp = fdjExpediteur();
+        [$registre, $exclue] = ['123456782', '930000005'];
+        $prospect = static fn (string $saisi, string $fiche, string $email): string => fdjProspect($ws, $exp, ['siren' => $saisi, 'contact_id' => fdjContact($ws, $email, $fiche)]);
+        $opposes = [$prospect('920000007', $registre, 'a@example.test'), $prospect($registre, '920000015', 'b@example.test')];
+        $exclus = [$prospect('920000023', $exclue, 'c@example.test'), $prospect($exclue, '920000031', 'd@example.test')];
+        $libre = $prospect('920000049', '920000056', 'e@example.test');
+        WorkspaceContext::run($ws, static function () use ($ws, $registre, $exclue): void {
+            (new RegistreOppositionManuel)->inscrire($ws, 'organisation', $registre, 'test', 'le fondateur');
+            NePasDemarcher::exclureSansFin($ws, $exclue);
+        });
+        fdjSous($mode, $ws, function () use ($ws, $exp, $opposes, $exclus, $libre, $mode) {
+            expect((new FileDuJour)->construire($ws, $exp, fdjJeudi())['prospects'])->toBe([$libre], $mode)
+                ->and(array_map(static fn (string $id): string => fdjEtat($ws, $id), [...$opposes, ...$exclus]))->toBe(['ecarte', 'ecarte', 'qualifie', 'qualifie'], $mode);
+        });
+    }
+});
+
 test('demande RGPD en cours, fiche presse, société cliente ⇒ exclus avec geste controle_refuse et motif', function () {
     foreach (FDJ_MODES as $mode) {
         $ws = fdjEspace();

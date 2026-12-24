@@ -1,7 +1,7 @@
 /** Recette V3-V4 : taux d'une campagne, zones défilantes au clavier, personne opposée sur la fiche entreprise, libellé du SIREN, file LinkedIn. Données FICTIVES (dépôt public). */
 import type { ReactElement } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { demoDb } from '@/demo/base';
@@ -23,11 +23,11 @@ beforeEach(() => demoDb.reinitialiser());
 const OWNER = getJson('/auth/me', { user: { id: 'u', totp_enabled_at: '2026-12-01' }, roles: ['owner'], permissions: ['companies.view', 'users.manage', 'workspaces.manage', 'contacts.view_pii'] });
 
 describe('taux d’une campagne : le serveur rend une part de 0 à 1', () => {
-  const ouvrir = async (limite: number) => {
+  const ouvrir = async (limite: number, valeurs: Record<string, number> = {}) => {
     const fiche = ficheDemo(demoDb.campagnes.trouver('cmp-01')!);
     await renderScreen(<CampagneSuiviPage />, {
       path: '/envoi/campagnes/$campagneId', url: '/envoi/campagnes/cmp-01', landingRoutes: ['/envoi/campagnes'],
-      handlers: [getJson('/envoi/campagnes/cmp-01', { ...fiche, compteurs: { ...fiche.compteurs, refuses: 4, taux_refus: 0.2857, limite_refus: limite, desinscrits: 1, taux_desinscription: 0.125 } }), ...campagnes, OWNER],
+      handlers: [getJson('/envoi/campagnes/cmp-01', { ...fiche, compteurs: { ...fiche.compteurs, refuses: 4, taux_refus: 0.2857, limite_refus: limite, desinscrits: 1, taux_desinscription: 0.125, ...valeurs } }), ...campagnes, OWNER],
     });
     return screen.findByTestId('tuile-refus');
   };
@@ -37,6 +37,20 @@ describe('taux d’une campagne : le serveur rend une part de 0 à 1', () => {
     expect(tuile).toHaveTextContent('28,6 %');
     expect(tuile).not.toHaveTextContent('limite');
     expect(screen.getByTestId('tuile-desinscriptions')).toHaveTextContent('12,5 %');
+  });
+
+  it('rien n’est parti : « — », jamais « 0 % »', async () => {
+    const tuile = await ouvrir(0, { envoyes: 0, refuses: 0, taux_refus: 0, touches: 0, desinscrits: 0, taux_desinscription: 0 });
+    for (const t of [tuile, screen.getByTestId('tuile-desinscriptions')]) {
+      expect(t).toHaveTextContent('—');
+      expect(t).not.toHaveTextContent('%');
+    }
+  });
+
+  it('sans limite connue, aucune couleur d’alerte ; au-dessus d’une limite, si', async () => {
+    expect((await ouvrir(0)).innerHTML).not.toContain('rose');
+    cleanup();
+    expect((await ouvrir(0.02)).innerHTML).toContain('rose');
   });
 
   it('une limite connue est affichée', async () => {
@@ -75,6 +89,13 @@ describe('fiche entreprise : personne opposée', () => {
     expect(within(libre!).getByRole('link', { name: 'c2@societe.example.test' })).toBeVisible();
     expect(within(libre!).queryByText('opposée')).toBeNull();
   });
+});
+
+it('fiche entreprise : un lien LinkedIn illisible est masqué par une mention neutre, l’adresse reste utilisable', () => {
+  render(<ContactsCard contacts={[{ id: 1, last_name: 'Fictif', email: 'c1@societe.example.test', linkedin_url: 'https://www.linkedin.com/company/x/', linkedin_illisible: true, opposition: { opposee: false, motifs: [] } }]} />);
+  expect(screen.getByText('Lien LinkedIn non vérifiable')).toBeVisible();
+  expect(screen.queryByText('opposée')).toBeNull();
+  expect(screen.getAllByRole('link').map((l) => l.getAttribute('href'))).toEqual(['mailto:c1@societe.example.test']);
 });
 
 it('registre : pour toute l’organisation, le champ demande un SIREN', async () => {

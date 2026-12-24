@@ -298,9 +298,9 @@ function fiche(campagne: Campagne) {
       desinscrits,
       arretes_entreprise: compte('arretes'),
       en_pause_absence: dests.filter((d) => d.etat === 'a_repondu' && d.motif?.startsWith('Absent du bureau')).length,
-      taux_refus: part(refuses, envoyes),
+      taux_refus: part(refuses, envoyes + refuses),
       limite_refus: LIMITE_REFUS,
-      taux_desinscription: part(desinscrits, envoyes),
+      taux_desinscription: part(desinscrits, partis.length),
       // L6-C : compteurs réels. Chaque destinataire tombe dans UNE seule case des issues (Σ issues = inscrits).
       inscrits: dests.length,
       envoyes,

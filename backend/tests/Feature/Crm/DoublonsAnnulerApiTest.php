@@ -6,8 +6,10 @@
  * Fixtures FICTIVES (dépôt public).
  */
 
+use App\Crm\Contacts\GestesContact;
 use App\Crm\Doublons\FusionFiches;
 use App\Crm\Doublons\Rapprochement;
+use App\Crm\Doublons\RefusFusion;
 use App\Crm\Fiche\CanauxContact;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\StatutOpposition;
@@ -220,4 +222,129 @@ test('un échange noté depuis la fusion est gardé, sur la fiche où il a été
 
     expect(DB::table('activities')->where('id', $note)->value('subject_id'))->toBe($this->garde)
         ->and(DB::table('contacts')->where('id', $ajoutee)->value('company_id'))->toBe($this->garde);
+});
+
+/** @return array{opposee: bool, motifs: list<string>} */
+function daaStatut(string $ws, int $contact): array
+{
+    return (new StatutOpposition)->pourLignes($ws, [['email' => DB::table('contacts')->where('id', $contact)->value('email'), 'siren' => null]])[0];
+}
+
+/** Un retour de campagne à cette adresse, par la vraie commande. */
+function daaRetour(string $ws, string $type, string $adresse): void
+{
+    config(['crm.ingest.business_workspace' => F::slug($ws)]);
+    $fichier = tempnam(sys_get_temp_dir(), 'daa');
+    file_put_contents($fichier, json_encode(['type' => $type, 'email' => $adresse, 'campagne' => 'zz', 'date' => now()->toIso8601String()]) . "\n");
+    expect(Artisan::call('crm:campagne:retours', ['file' => $fichier]))->toBe(0);
+    unlink($fichier);
+}
+
+function daaAnnuler(string $ws, int $fusion, bool $aBlanc = false): array
+{
+    return WorkspaceContext::run($ws, fn (): array => app(FusionFiches::class)->annuler($ws, $fusion, 'test', $aBlanc));
+}
+
+const DAA_NEUVE = 'zed.neuf@zz-annuler.example.invalid';
+
+test('adresse corrigée depuis la fusion, puis opposée : la personne qui revient est fermée aussi, sous son ancienne adresse', function (string $voie) {
+    $r = WorkspaceContext::run($this->ws, fn (): array => (new GestesContact)->modifier($this->ws, $this->jumelleGarde, ['email' => DAA_NEUVE]));
+    expect($r['etat'])->toBe('ok');
+    $voie === 'registre'
+        ? WorkspaceContext::run($this->ws, fn () => app(RegistreOppositionManuel::class)->inscrire($this->ws, 'adresse', DAA_NEUVE, 'test', 'test'))
+        : daaRetour($this->ws, $voie, DAA_NEUVE);
+    expect(daaStatut($this->ws, $this->jumelleAbsorbee)['opposee'])->toBeFalse(); // témoin
+    $this->actingAs(daaCompte($this->ws, 'admin'));
+
+    ($this->annuler)(null, ['a_blanc' => true])->assertOk()->assertJsonPath('bilan.refus_suivis', 1);
+    expect(daaStatut($this->ws, $this->jumelleAbsorbee)['opposee'])->toBeFalse(); // à blanc : rien d'écrit
+    ($this->annuler)()->assertOk()->assertJsonPath('bilan.refus_suivis', 1);
+
+    expect(daaStatut($this->ws, $this->jumelleAbsorbee)['opposee'])->toBeTrue()
+        ->and(DB::table('contacts')->where('id', $this->jumelleAbsorbee)->value('email'))->toBe(DAA_ADRESSE)
+        ->and(DB::table('contacts')->where('id', $this->jumelleAbsorbee)->value('deleted_at'))->toBeNull()
+        ->and(daaStatut($this->ws, $this->seule)['opposee'])->toBeFalse();
+})->with(['desinscription', 'plainte', 'registre']);
+
+test('TÉMOIN : un rebond à l’adresse corrigée ne concerne que cette adresse', function () {
+    DB::table('contacts')->where('id', $this->jumelleGarde)->update(['email' => DAA_NEUVE]);
+    daaRetour($this->ws, 'rebond_dur', DAA_NEUVE);
+
+    expect(daaAnnuler($this->ws, $this->fusion)['refus_suivis'])->toBe(0)
+        ->and(daaStatut($this->ws, $this->jumelleAbsorbee)['opposee'])->toBeFalse();
+});
+
+test('oppositions illisibles : l’annulation est refusée, avec un message clair, et rien n’est écrit', function (string $table) {
+    DB::table('contacts')->where('id', $this->jumelleGarde)->update(['email' => DAA_NEUVE]);
+    $this->actingAs(daaCompte($this->ws, 'admin'));
+    DB::statement("ALTER TABLE {$table} RENAME TO zz_cachee");
+
+    ($this->annuler)()->assertStatus(409)->assertJsonPath('error', 'oppositions_illisibles')
+        ->assertJsonPath('message', fn (string $m): bool => str_contains($m, 'pas pu être lues') && str_contains($m, 'rien n\'a été fait'));
+
+    expect(daaCorbeille($this->absorbee))->toBeTrue();
+})->with(['email_suppressions', 'envoi_oppositions_registre']);
+
+test('chaîne A→B→C, l’organisation du haut s’oppose : A et B ne se rouvrent dans aucun ordre', function (bool $hautDabord) {
+    $c = F::fiche($this->ws, 'ZZ Haute', ['postcode' => '69200']);
+    DB::table('companies')->where('id', $this->garde)->update(['siren' => null, 'foreign_id' => 'evt:zz-milieu']);
+    $haute = daaFusionner($this->ws, $c, $this->garde);
+    daaOpposer($this->ws, $c, now()->addMinute());
+
+    foreach ($hautDabord ? [$haute, $this->fusion] : [$this->fusion, $haute] as $fusion) {
+        expect(fn () => daaAnnuler($this->ws, $fusion))->toThrow(RefusFusion::class, RefusFusion::MESSAGES['opposition_depuis']);
+    }
+    expect(daaCorbeille($this->absorbee))->toBeTrue()->and(daaCorbeille($this->garde))->toBeTrue();
+})->with(['la plus récente d’abord' => [true], 'la plus ancienne d’abord' => [false]]);
+
+test('chaîne A→B→C, la personne du haut refuse : celles de B et de A reviennent fermées, dans les deux ordres', function (string $refus, bool $hautDabord, bool $jumelleEnB) {
+    if (! $jumelleEnB) { // la personne de A passe sur B, puis trouve son homonyme sur C
+        daaAnnuler($this->ws, $this->fusion);
+        DB::table('contacts')->where('id', $this->jumelleGarde)->update(['last_name' => 'ZZAUTRE']);
+        $this->fusion = daaFusionner($this->ws, $this->garde, $this->absorbee);
+        expect(DB::table('contacts')->where('id', $this->jumelleAbsorbee)->value('company_id'))->toBe($this->garde);
+    }
+    $c = F::sansSiren($this->ws, 'ZZ Haute', ['postcode' => '69200']);
+    $enHaut = F::contact($this->ws, $c, 'Zed', 'ZZJUMEAU');
+    $haute = daaFusionner($this->ws, $c, $this->garde);
+    DB::table('contacts')->where('id', $enHaut)->update(['email' => DAA_NEUVE, 'phone' => null]);
+    match ($refus) {
+        'mise à l’écart' => WorkspaceContext::run($this->ws, fn () => MiseAEcart::contacts([$enHaut], 'opposition')),
+        'téléphone' => WorkspaceContext::run($this->ws, fn () => EcartTelephone::marquerFiche($this->ws, $enHaut)),
+        'désinscription' => daaRetour($this->ws, 'desinscription', DAA_NEUVE),
+        'aucun' => null,
+    };
+
+    foreach ($hautDabord ? [$haute, $this->fusion] : [$this->fusion, $haute] as $fusion) {
+        daaAnnuler($this->ws, $fusion);
+    }
+
+    expect(DB::table('contacts')->where('id', $this->jumelleAbsorbee)->value('company_id'))->toBe($this->absorbee);
+    foreach ($jumelleEnB ? [$this->jumelleGarde, $this->jumelleAbsorbee] : [$this->jumelleAbsorbee] as $id) {
+        $p = DB::table('contacts')->where('id', $id)->first(['email', 'deleted_at']);
+        $etat = [
+            'ecart' => $p->deleted_at !== null,
+            'telephone' => WorkspaceContext::run($this->ws, fn () => app(StatutTelephone::class)->pourContacts($this->ws, [$id]))[$id] === StatutTelephone::OPPOSE,
+            'adresse' => daaStatut($this->ws, $id)['opposee'],
+        ];
+        expect($etat)->toBe([
+            'ecart' => $refus === 'mise à l’écart', 'telephone' => $refus === 'téléphone', 'adresse' => $refus === 'désinscription' && $p->email !== null,
+        ]);
+    }
+    expect(daaStatut($this->ws, $this->jumelleAbsorbee)['opposee'])->toBe($refus === 'désinscription');
+})->with(['mise à l’écart', 'téléphone', 'désinscription', 'aucun'])->with(['haut d’abord' => [true], 'bas d’abord' => [false]])->with(['homonyme en B' => [true], 'personne déplacée' => [false]]);
+
+test('chaîne trop longue pour être lue : refus, rien d’écrit', function () {
+    $haut = $this->garde;
+    foreach (range(1, 17) as $i) {
+        $suivante = F::sansSiren($this->ws, "ZZ Haute {$i}");
+        DB::table('fusions_fiches')->insert(['workspace_id' => $this->ws, 'garde_id' => $suivante, 'absorbee_id' => $haut, 'motif' => 'nom_cp', 'mode' => 'manuel', 'absorbee_supprimee_le' => now()]);
+        $haut = $suivante;
+        if ($i === 16) {
+            daaAnnuler($this->ws, $this->fusion, true); // TÉMOIN : 16 niveaux se lisent
+        }
+    }
+
+    expect(fn () => daaAnnuler($this->ws, $this->fusion))->toThrow(RefusFusion::class, RefusFusion::MESSAGES['chaine_trop_longue'])
+        ->and(daaCorbeille($this->absorbee))->toBeTrue();
 });

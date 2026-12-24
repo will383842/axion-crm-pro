@@ -210,7 +210,7 @@ describe("Annuler une fusion (D1)", () => {
     expect(await dialogue.findByText(/2 éléments déplacés ou retirés depuis restent où ils sont/)).toBeVisible();
     expect(dialogue.getByText(/1 information corrigée depuis est gardée sur « ZZ Gardee »/)).toBeVisible();
     expect(dialogue.getByText(/1 tâche suit la personne concernée/)).toBeVisible();
-    expect(dialogue.getByText(/1 refus reçu depuis la fusion s’applique aussi à la personne qui revient/)).toBeVisible();
+    expect(dialogue.getByText(/1 personne a refusé un contact pendant la fusion : le même refus est posé sur sa fiche qui revient, même si son adresse ou son numéro diffère/)).toBeVisible();
   });
 
   it("au clavier, « Garder la fusion » et Échap ferment sans rien annuler, et rendent le focus", async () => {

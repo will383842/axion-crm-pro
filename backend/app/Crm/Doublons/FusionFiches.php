@@ -174,6 +174,9 @@ final class FusionFiches
     /** `companies.metadata` : les contacts qu'une annulation n'a pas pu rendre à cette fiche (repartis plus haut) : leur refus y compte toujours. */
     public const CLE_NON_RENDUS = 'contacts_non_rendus';
 
+    /** `contacts.metadata` : le jour où un refus reçu sous une autre adresse a suivi cette personne ({@see self::suivreLesRefus()}). */
+    public const CLE_REFUS_ADRESSE = 'refus_adresse_suivi_le';
+
     /** Les contacts d'une fiche absorbée et leurs homonymes de la gardée. Valeurs : gardée, espace, absorbée. */
     private const HOMONYMES_SQL = "FROM contacts ct_abs
              JOIN contacts ct_gar
@@ -471,9 +474,16 @@ final class FusionFiches
     {
         $siren = self::texte($sirenGarde);
 
-        return $siren !== null && $siren !== self::texte($sirenAbsorbee) && DB::table('envoi_oppositions_registre')->where('workspace_id', $ws)
-            ->where('portee', 'organisation')->where('empreinte', RegistreOppositionManuel::empreinte($siren))
-            ->whereRaw('cree_le > CAST(? AS timestamptz)', [$depuis])->exists();
+        if ($siren === null || $siren === self::texte($sirenAbsorbee)) {
+            return false;
+        }
+        try {
+            return DB::table('envoi_oppositions_registre')->where('workspace_id', $ws)
+                ->where('portee', 'organisation')->where('empreinte', RegistreOppositionManuel::empreinte($siren))
+                ->whereRaw('cree_le > CAST(? AS timestamptz)', [$depuis])->exists();
+        } catch (QueryException $e) {
+            throw self::refusDeLaBase($e, 'oppositions_illisibles');
+        }
     }
 
     /**
@@ -1184,8 +1194,11 @@ final class FusionFiches
             || (string) $absorbee->deleted_at !== (string) $fusion->absorbee_supprimee_le) {
             throw new RefusFusion('absorbee_modifiee');
         }
-        if (self::opposeeDepuis($ws, $fiches[$gardeId]->siren, $absorbee->siren, (string) $fusion->absorbee_supprimee_le)) {
-            throw new RefusFusion('opposition_depuis');
+        $auDessus = self::auDessus($ws, $gardeId);
+        foreach ([['siren' => $fiches[$gardeId]->siren, 'supprimee_le' => (string) $fusion->absorbee_supprimee_le], ...$auDessus] as $plusHaut) {
+            if (self::opposeeDepuis($ws, $plusHaut['siren'], $absorbee->siren, $plusHaut['supprimee_le'])) {
+                throw new RefusFusion('opposition_depuis');
+            }
         }
 
         $journal = json_decode((string) $fusion->journal, true, 512, JSON_THROW_ON_ERROR);
@@ -1203,7 +1216,7 @@ final class FusionFiches
             ...self::liste($deplacements['contacts'] ?? []), ...array_column($jumeaux, 'absorbee_contact'), ...array_column($jumeaux, 'garde_contact'),
         ])]);
         self::lierHomonymes($ws, $jumeaux);
-        $bilan['refus_suivis'] = self::suivreLesRefus($ws, (array) ($journal['jumeaux'] ?? []), (string) $fusion->created_at);
+        $bilan['refus_suivis'] = self::suivreLesRefus($ws, self::paires($journal['jumeaux'] ?? []), self::liste($deplacements['contacts'] ?? []), (string) $fusion->created_at, $auDessus);
 
         // La fiche absorbée sort de la corbeille EN PREMIER : ses lignes y
         // reviennent ensuite.
@@ -1375,26 +1388,121 @@ final class FusionFiches
     }
 
     /**
-     * Un refus posé DEPUIS la fusion sur la personne gardée vaut aussi pour son homonyme qui revient : pendant la fusion, elle seule était visible.
-     * Les marques n'ont qu'un jour : le jour de la fusion compte (dans le doute, on ferme). Une marque déjà là n'est jamais réécrite.
+     * Les fusions en cours au-dessus de cette fiche, de proche en proche : ce qu'une fiche plus haute a refusé vaut pour celle qui revient.
      *
-     * @param  array<mixed>  $jumeaux  ceux du journal de cette fusion
+     * @return list<array{garde: int, siren: mixed, faite_le: string, supprimee_le: string, jumeaux: array<int, int>}> `jumeaux` : absorbé => gardé
+     *
+     * @throws RefusFusion
      */
-    private static function suivreLesRefus(string $ws, array $jumeaux, string $depuis): int
+    private static function auDessus(string $ws, int $gardeId): array
     {
-        return DB::update(
+        $chaine = self::gardeDe($ws, $gardeId);
+        if ($chaine === null) {
+            return [];
+        }
+        if (self::gardeDe($ws, $chaine['garde']) !== null) { // `gardeDe` s'arrête à 16 niveaux
+            throw new RefusFusion('chaine_trop_longue');
+        }
+
+        return array_map(static fn (stdClass $l): array => [
+            'garde' => (int) $l->garde_id, 'siren' => $l->siren, 'faite_le' => (string) $l->created_at, 'supprimee_le' => (string) $l->absorbee_supprimee_le,
+            'jumeaux' => self::paires(json_decode((string) $l->journal, true)['jumeaux'] ?? []),
+        ], array_values(DB::select(
+            'SELECT ff.garde_id, ff.created_at, ff.absorbee_supprimee_le, ff.journal, c.siren FROM unnest(?::bigint[]) WITH ORDINALITY AS o(id, rang)
+               JOIN fusions_fiches ff ON ff.id = o.id AND ff.workspace_id = ? LEFT JOIN companies c ON c.id = ff.garde_id AND c.workspace_id = ff.workspace_id ORDER BY o.rang',
+            [self::tableau($chaine['fusions']), $ws],
+        )));
+    }
+
+    /** @return array<int, int> homonyme absorbé => homonyme gardé */
+    private static function paires(mixed $jumeaux): array
+    {
+        $jumeaux = is_array($jumeaux) ? $jumeaux : [];
+
+        return array_combine(array_map(intval(...), array_column($jumeaux, 'absorbee_contact')), array_map(intval(...), array_column($jumeaux, 'garde_contact')));
+    }
+
+    /**
+     * Un refus reçu par la personne gardée vaut aussi pour celle qui revient : pendant la fusion, elle seule était visible. La personne est suivie jusqu'en
+     * haut de la chaîne. Rend le nombre de personnes qui reviennent et que ce refus vient de fermer.
+     *
+     *  - Une MARQUE (téléphone, presse, mise à l'écart, {@see self::CLE_REFUS_ADRESSE}) suit si elle date de la fusion ou d'après. Elle n'a qu'un jour : celui de
+     *    la fusion compte (dans le doute, on ferme). Une marque déjà là n'est jamais réécrite.
+     *  - Un refus par ADRESSE ne vit que sur l'adresse. Celle de la personne gardée a pu être corrigée depuis : si elle est opposée, l'adresse qui revient
+     *    entre au registre. Un rebond ne suit pas, il ne dit rien de la personne.
+     *
+     * @param  array<int, int>  $jumeaux  absorbé => gardé, dans cette fusion
+     * @param  list<int>  $deplaces  personnes que cette fusion a passées sur la fiche gardée
+     * @param  list<array{garde: int, siren: mixed, faite_le: string, supprimee_le: string, jumeaux: array<int, int>}>  $auDessus
+     *
+     * @throws RefusFusion
+     */
+    private static function suivreLesRefus(string $ws, array $jumeaux, array $deplaces, string $depuis, array $auDessus): int
+    {
+        $absorbes = $personnes = $dates = [];
+        $suivre = static function (int $absorbe, int $personne, string $date) use (&$absorbes, &$personnes, &$dates): void {
+            [$absorbes[], $personnes[], $dates[]] = [$absorbe, $personne, $date];
+        };
+        foreach ($jumeaux + array_combine($deplaces, $deplaces) as $absorbe => $personne) {
+            if ($personne !== $absorbe) {
+                $suivre($absorbe, $personne, $depuis);
+            }
+            foreach ($auDessus as $fusion) {
+                $plusHaut = $fusion['jumeaux'][$personne] ?? $personne;
+                if ($plusHaut !== $personne) {
+                    $suivre($absorbe, $personne = $plusHaut, $fusion['faite_le']);
+                }
+            }
+        }
+        if ($absorbes === []) {
+            return 0;
+        }
+
+        $objet = static fn (string $colonne): string => "CASE WHEN jsonb_typeof({$colonne}) = 'object' THEN {$colonne} ELSE '{}'::jsonb END";
+        $adresse = self::CLE_REFUS_ADRESSE;
+        $fermes = array_column(DB::select(
             "UPDATE contacts a SET deleted_at = CASE WHEN r.marques ->> 'mis_a_l_ecart_le' IS NULL THEN a.deleted_at ELSE COALESCE(a.deleted_at, now()) END,
-                    metadata = r.marques || CASE WHEN jsonb_typeof(a.metadata) = 'object' THEN a.metadata ELSE '{}'::jsonb END
-               FROM unnest(?::bigint[], ?::bigint[]) AS j(absorbe, garde)
-               JOIN contacts g ON g.id = j.garde AND g.workspace_id = ?
-              CROSS JOIN LATERAL (
-                    SELECT jsonb_object_agg(m.cle, m.valeur) || CASE WHEN bool_or(m.cle = 'mis_a_l_ecart_le') THEN jsonb_strip_nulls(jsonb_build_object('motif', g.metadata -> 'motif')) ELSE '{}'::jsonb END AS marques
-                      FROM jsonb_each_text(CASE WHEN jsonb_typeof(g.metadata) = 'object' THEN g.metadata ELSE '{}'::jsonb END) AS m(cle, valeur)
-                     WHERE m.cle IN ('telephone_ecarte_le', 'opposition_presse_le', 'mis_a_l_ecart_le')
-                       AND m.valeur >= to_char(CAST(? AS timestamptz) AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD')) r
-              WHERE a.workspace_id = ? AND a.id = j.absorbe AND NOT jsonb_exists_all(CASE WHEN jsonb_typeof(a.metadata) = 'object' THEN a.metadata ELSE '{}'::jsonb END, ARRAY(SELECT jsonb_object_keys(r.marques)))",
-            [self::tableau(array_map('intval', array_column($jumeaux, 'absorbee_contact'))), self::tableau(array_map('intval', array_column($jumeaux, 'garde_contact'))), $ws, $depuis, $ws],
-        );
+                    metadata = r.marques || {$objet('a.metadata')}
+               FROM (SELECT j.absorbe, jsonb_object_agg(m.cle, m.valeur ORDER BY m.valeur DESC)
+                            || COALESCE(jsonb_object_agg('motif', g.metadata ->> 'motif') FILTER (WHERE m.cle = 'mis_a_l_ecart_le' AND g.metadata ->> 'motif' IS NOT NULL), '{}'::jsonb) AS marques
+                       FROM unnest(?::bigint[], ?::bigint[], ?::timestamptz[]) AS j(absorbe, personne, depuis)
+                       JOIN contacts g ON g.id = j.personne AND g.workspace_id = ?
+                      CROSS JOIN LATERAL jsonb_each_text({$objet('g.metadata')}) AS m(cle, valeur)
+                      WHERE m.cle IN ('telephone_ecarte_le', 'opposition_presse_le', 'mis_a_l_ecart_le', '{$adresse}')
+                        AND m.valeur >= to_char(j.depuis AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD')
+                      GROUP BY j.absorbe) r
+              WHERE a.workspace_id = ? AND a.id = r.absorbe AND NOT jsonb_exists_all({$objet('a.metadata')}, ARRAY(SELECT jsonb_object_keys(r.marques)))
+              RETURNING a.id",
+            [self::tableau($absorbes), self::tableau($personnes), '{"' . implode('","', $dates) . '"}', $ws, $ws],
+        ), 'id');
+
+        try {
+            // Corbeille comprise (`deleted_at` nommé, jamais filtré) : le refus d'une personne retirée depuis compte aussi.
+            $lignes = DB::table('contacts')->where('workspace_id', $ws)->whereIn('id', [...$absorbes, ...$personnes])
+                ->get(['id', 'email', 'deleted_at', DB::raw("metadata ->> '{$adresse}' IS NOT NULL AS suivi")])->keyBy('id');
+            $opposees = (new StatutOpposition)->pourLignes($ws, $lignes->map(static fn (stdClass $c): array => ['email' => self::texte($c->email), 'siren' => null])->all(), sansRebondsDurs: true);
+            $aFermer = [];
+            foreach ($absorbes as $i => $absorbe) {
+                if (($opposees[$personnes[$i]]['opposee'] ?? false) || ($lignes[$absorbe]->suivi ?? false)) {
+                    $aFermer[$absorbe] = $absorbe;
+                }
+            }
+            foreach (array_filter($aFermer, static fn (int $id): bool => isset($opposees[$id]) && ! $opposees[$id]['opposee']) as $id) {
+                $fermes[] = $id;
+                DB::update(
+                    "UPDATE contacts SET metadata = {$objet('metadata')} || jsonb_build_object('{$adresse}', ?::text) WHERE workspace_id = ? AND id = ? AND metadata ->> '{$adresse}' IS NULL",
+                    [now('Europe/Paris')->toDateString(), $ws, $id],
+                );
+                $email = self::texte($lignes->get($id)?->email);
+                if ($email !== null && filter_var(mb_strtolower($email), FILTER_VALIDATE_EMAIL) !== false) { // une adresse invalide ne reçoit rien
+                    (new RegistreOppositionManuel)->inscrire($ws, 'adresse', $email, 'Refus reçu sous une autre adresse pendant une fusion', 'annulation_fusion');
+                }
+            }
+        } catch (RuntimeException $e) { // les erreurs PDO en sont : jamais d'annulation sans cette lecture
+            throw self::refusDeLaBase($e, 'oppositions_illisibles');
+        }
+
+        return count(array_unique(array_map(intval(...), $fermes)));
     }
 
     /**

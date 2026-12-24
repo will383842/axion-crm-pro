@@ -104,7 +104,7 @@ export function DialogueAnnulerFusion({ fusion, messageErreur, onFermer, onAnnul
                 b.non_retrouves > 0 && `${b.non_retrouves} élément${s(b.non_retrouves)} déplacé${s(b.non_retrouves)} ou retiré${s(b.non_retrouves)} depuis ${b.non_retrouves > 1 ? "restent où ils sont" : "reste où il est"}.`,
                 b.champs_modifies_depuis > 0 && `${b.champs_modifies_depuis} information${s(b.champs_modifies_depuis)} corrigée${s(b.champs_modifies_depuis)} depuis ${b.champs_modifies_depuis > 1 ? "sont gardées" : "est gardée"} sur « ${garde} ».`,
                 "Les refus de contact et les adresses en erreur restent en place.",
-                b.refus_suivis > 0 && `${b.refus_suivis} refus reçu${s(b.refus_suivis)} depuis la fusion ${b.refus_suivis > 1 ? "s’appliquent" : "s’applique"} aussi à la personne qui revient.`,
+                b.refus_suivis > 0 && `${b.refus_suivis} personne${s(b.refus_suivis)} ${b.refus_suivis > 1 ? "ont" : "a"} refusé un contact pendant la fusion : le même refus est posé sur ${b.refus_suivis > 1 ? "leurs fiches qui reviennent" : "sa fiche qui revient"}, même si son adresse ou son numéro diffère.`,
               ]}
             />
           </>

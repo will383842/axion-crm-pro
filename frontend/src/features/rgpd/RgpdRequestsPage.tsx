@@ -17,7 +17,7 @@ import {
   TableScroll,
   useFermetureRetenue,
 } from '@/components/ui';
-import { CREATION_PERDUE, api, reponsePerdue } from '@/lib/api';
+import { CREATION_PERDUE, api, messageApiLisible, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { RESERVE_AU_PROPRIETAIRE } from '@/lib/permissions';
 import { useDroits } from '@/features/origines/droits';
 import { Pagination } from '@/features/companies/components/Pagination';
@@ -212,7 +212,7 @@ export function RgpdRequestsPage() {
       qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
     },
     onError: (e, id) => {
-      if (!reponsePerdue(e)) { toast.error('Erreur traitement'); return; }
+      if (!reponsePerdue(e)) { toast.error((qualifierErreur(e).status === 422 ? messageApiLisible(e) : null) ?? 'Erreur traitement'); return; }
       toast.error('La réponse du serveur s’est perdue : la demande est peut-être traitée. Vérifiez son statut dans la liste avant de recommencer.');
       fermerTraitement(id);
       void qc.invalidateQueries({ queryKey: ['rgpd-requests'] });

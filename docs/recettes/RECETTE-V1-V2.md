@@ -73,8 +73,8 @@ Mesuré sur toutes les routes V1-V2 (hors `envoi` et authentification), sous le 
 ## 4. Points décrits, non corrigés
 
 - **D1. Corrigé ensuite : une fusion s'annule à l'écran.** « Doublons à vérifier » liste les 20 dernières fusions encore annulables, au seul compte qui peut
-  supprimer. La fenêtre de confirmation dit ce qui revient et ce qui ne revient pas, d'après un essai à blanc du serveur. Un refus posé depuis la fusion suit
-  la personne qui revient. Les fusions plus anciennes : `php artisan crm:doublons:fusionner --annuler=<n°> --workspace=<espace>`.
+  supprimer. La fenêtre de confirmation dit ce qui revient et ce qui ne revient pas, d'après un essai à blanc du serveur. Un refus reçu depuis la fusion, même
+  sous une adresse corrigée ou plus haut dans une chaîne de fusions, suit la personne qui revient. Les fusions plus anciennes : `php artisan crm:doublons:fusionner --annuler=<n°> --workspace=<espace>`.
 - **D2. Mineur : panne dite sans alerte ni « Réessayer ».** `EvenementsPage.tsx:311` et `:387`, `FederationsPage.tsx:233`, `EnvoisPressePage.tsx:156`. Proposé : `QueryErrorState`.
 - **D3. Mineur : l'opposition d'un journaliste n'a pas de bouton.** La route `POST /journalists/{id}/opt-out` existe, aucun écran ne l'appelle. Proposé : un bouton
   confirmé dans `JournalistDetailPage.tsx`.
@@ -82,7 +82,7 @@ Mesuré sur toutes les routes V1-V2 (hors `envoi` et authentification), sous le 
   (`CollectesGithub.tsx:147`). Proposé : ne pas montrer ce bloc, ou dire « réservé à l'espace de prospection ».
 - **D5. Mineur : critères affichés en code** (`department_code in [1]`) dans l'aperçu d'un segment, `AudienceBuilderPage.tsx:824`. Proposé : réutiliser `criteres-lisibles.ts`.
 - **D6. Corrigé ensuite : les réglages d'IA communs** ne se modifient que par le propriétaire de l'espace principal ; l'écran « Moteurs d'IA » les montre et dit
-  pourquoi ils sont en lecture seule.
+  pourquoi ils sont en lecture seule. Un espace ne peut plus perdre son dernier propriétaire : le serveur refuse le geste et dit quoi faire.
 - **D7. Mineur : quatre tests ont besoin du réseau.** `GardesAuthentificationAgent35Test` (F35-005, F35-006) interroge le vrai service de mots de passe compromis ; sans
   réseau, il rougit. Proposé : simuler la réponse, comme dans les autres tests.
 - **D8. Lecture des apporteurs selon l'espace** : corrigé par #1155, dans `main` depuis.

@@ -13,6 +13,7 @@ use App\Crm\Rgpd\EffacementCoordonneesFiches;
 use App\Crm\Rgpd\MiseAEcart;
 use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Services\Audit\AuditHashChain;
+use App\Services\Auth\DernierProprietaire;
 use App\Services\Dedup\DeduplicationService;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
@@ -184,6 +185,11 @@ class GdprErasureService
             // rend opposable : sessions et jetons Sanctum perdent leur effet).
             // Rien n'est anonymisé ni écrasé : adresse, nom, secrets restent
             // en base ; rouvrir le compte = remettre `deleted_at` à NULL.
+            // Le dernier propriétaire d'un espace : refus, tout est annulé, la demande reste à traiter.
+            $espace = WorkspaceContext::current();
+            foreach (DB::table('users')->where('email', $email)->whereNull('deleted_at')->pluck('id') as $compte) {
+                DernierProprietaire::exigerUnAutre((string) $compte, null, $espace);
+            }
             $deleted['users'] = DB::table('users')->where('email', $email)->whereNull('deleted_at')
                 ->update(['deleted_at' => now(), 'updated_at' => now()]);
 

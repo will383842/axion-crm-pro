@@ -11,6 +11,6 @@ Commande `crm:medias:enrichir-region --region=…`, interrupteur `CRM_MEDIAS_ENR
 
 **Panne ≠ aucun site.** Aucun site prouvé et un candidat sans réponse : média non marqué, noté « à reprendre » dans `business_events`, relu au passage suivant après les médias jamais lus. Dix médias de suite sans aucune réponse : lot arrêté, curseur avant eux.
 
-**CONDITION D'ALLUMAGE** : avant `CRM_MEDIAS_ENRICHIR_ACTIF=true`, reclasser la commande de `HORS_COLLECTE` vers le système « presse » (`RegistreCollectes`).
+La commande est dans le système « presse » (`RegistreCollectes`) ; un passage réel est journalisé dans `collecte_passages`. Avant `CRM_MEDIAS_ENRICHIR_ACTIF=true` : `crm:collecte:verifier-avant-allumage`.
 
 La partie Claude de `docs/plans/LOT-MEDIAS-REGION.md` (journalistes, classement) est hors de ce lot.

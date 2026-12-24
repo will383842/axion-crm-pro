@@ -159,10 +159,14 @@ final class FusionFiches
     private const CHAMPS_PERSONNE = ['email', 'email_status', 'phone', 'linkedin_url'];
 
     /**
-     * `contacts.metadata` : les homonymes d'une fiche absorbée qui ont refusé (identifiants, jamais un numéro). Après une annulation, les fiches ne
-     * sont plus liées ; sans elle, le refus d'un standard qu'ils portent serait perdu. Elle ferme le NUMÉRO, elle ne marque personne.
+     * `contacts.metadata` : les homonymes qu'une fusion lui a reconnus (identifiants, jamais une coordonnée). Posée des deux côtés à chaque fusion,
+     * refus ou pas, et JAMAIS retirée : le refus de l'un, même tardif, ferme les numéros du groupe sur les fiches de tous, quel que soit l'ordre
+     * des annulations ({@see ValeurOpposee::fichesRefusees()}). Elle ne marque personne.
      */
-    public const CLE_REFUS_HOMONYME = 'refus_homonymes';
+    public const CLE_HOMONYMES = 'homonymes_fusion';
+
+    /** `companies.metadata` : les contacts qu'une annulation n'a pas pu rendre à cette fiche (repartis plus haut) : leur refus y compte toujours. */
+    public const CLE_NON_RENDUS = 'contacts_non_rendus';
 
     /** Bornes de `ancresAbsorbees` : niveaux de chaîne, fiches absorbées. */
     public const ANCRES_NIVEAUX_MAX = 16;
@@ -499,9 +503,7 @@ final class FusionFiches
         $permis = $this->permis($ws, $garde, $absorbee, $jumeaux);
         $jumeauxPermis = array_map(static fn (array $j): array => ['champs' => self::sansOpposes($j['champs'], $permis)] + $j, $jumeaux);
         $jumeauxJournal = $this->completerJumeaux($ws, $jumeauxPermis);
-        foreach ($jumeaux as $j) {
-            self::retenirRefus($ws, $absorbeeId, $j['absorbee_contact'], $j['garde_contact']);
-        }
+        self::lierHomonymes($ws, $jumeaux);
 
         $deplacements['company_tag'] = $this->ids(DB::select(
             'UPDATE company_tag ct_abs SET company_id = ?
@@ -760,7 +762,7 @@ final class FusionFiches
                 // Un homonyme RESTE sur la fiche absorbée, son refus aussi (marque seule, rien au registre : un standard). Fusions en chaîne :
                 // il peut être resté plus haut, et la marque portée par son jumeau n'a pas de numéro. On écarte le NUMÉRO, sans marquer personne.
                 // La gardée et ce qu'elle a absorbé viennent d'être lus par `filtrer`.
-                $refuses = ValeurOpposee::refusesParContacts($ws, self::absorbeesDans($ws, [(int) $absorbee->id]), $permis['numeros']);
+                $refuses = ValeurOpposee::refusesParContacts($ws, [(int) $absorbee->id], $permis['numeros']);
                 $permis['numeros'] = array_values(array_diff($permis['numeros'], $refuses));
             }
             // Un profil illisible n'est pas une opposition : seuls les profils reconnus sont demandés.
@@ -773,49 +775,45 @@ final class FusionFiches
     }
 
     /**
-     * Ces fiches et toutes celles qu'elles ont absorbées (fusions non annulées, en chaîne), sans borne : en oublier une laisserait passer un refus.
+     * Relie les homonymes d'une fusion ({@see self::CLE_HOMONYMES}). Rejouable : un lien déjà là n'est pas réécrit.
      *
-     * @param  list<int>  $fiches
-     * @return list<int>
+     * @param  array<int, mixed>  $jumeaux  de la fusion ou de son journal
      */
-    public static function absorbeesDans(string $ws, array $fiches): array
+    private static function lierHomonymes(string $ws, array $jumeaux): void
     {
-        return array_map(static fn (stdClass $l): int => (int) $l->id, array_values(DB::select(
-            'WITH RECURSIVE ch(id) AS (SELECT unnest(?::bigint[])
-                UNION SELECT ff.absorbee_id FROM fusions_fiches ff JOIN ch ON ff.garde_id = ch.id WHERE ff.workspace_id = ? AND ff.annulee_at IS NULL)
-             SELECT id FROM ch',
-            [self::tableau($fiches), $ws],
-        )));
+        $absorbes = array_map('intval', array_column($jumeaux, 'absorbee_contact'));
+        $gardes = array_map('intval', array_column($jumeaux, 'garde_contact'));
+        if ($absorbes === [] || count($absorbes) !== count($gardes)) {
+            return;
+        }
+        $de = self::tableau([...$absorbes, ...$gardes]);
+        $cle = self::CLE_HOMONYMES;
+        // Toujours par identifiant croissant : deux traitements ne s'attendent pas l'un l'autre.
+        DB::select('SELECT id FROM contacts WHERE workspace_id = ? AND id = ANY(?::bigint[]) ORDER BY id FOR NO KEY UPDATE', [$ws, $de]);
+        DB::update(
+            "UPDATE contacts SET metadata = CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END
+                    || jsonb_build_object('{$cle}', COALESCE(metadata -> '{$cle}', '[]'::jsonb) || to_jsonb(l.vers))
+               FROM unnest(?::bigint[], ?::bigint[]) AS l(de, vers)
+              WHERE workspace_id = ? AND id = l.de AND NOT COALESCE(metadata -> '{$cle}' @> to_jsonb(l.vers), false)",
+            [$de, self::tableau([...$gardes, ...$absorbes]), $ws],
+        );
     }
 
     /**
-     * L'homonyme de la fiche gardée retient qui, de l'autre côté, a refusé ({@see self::CLE_REFUS_HOMONYME}), même resté plus haut dans une chaîne
-     * de fusions, ou déjà retenu. À la fusion : la clé suit ensuite ce contact s'il change de fiche. À l'annulation : les refus arrivés entre-temps.
-     * La chaîne se suit de contact en contact, dans TOUTES les fiches absorbées : un contact sans homonyme change de fiche sans être au journal.
-     * Aucun refus : rien n'est écrit.
+     * Après avoir rendu les contacts : ceux qui sont repartis plus haut (une fusion suivante, pas encore annulée) sont retenus par la fiche.
+     *
+     * @param  list<int>  $contacts  déplacés par la fusion
      */
-    private static function retenirRefus(string $ws, int $absorbeeId, int $contactAbsorbe, int $contactGarde): void
+    private static function retenirNonRendus(string $ws, int $absorbeeId, array $contacts): void
     {
-        $cle = self::CLE_REFUS_HOMONYME;
-        $refus = [];
-        foreach (DB::select(
-            "WITH RECURSIVE ch(contact) AS (SELECT ?::bigint
-                UNION SELECT (j ->> 'absorbee_contact')::bigint FROM ch JOIN fusions_fiches ff ON ff.garde_id = ANY(?::bigint[])
-                       CROSS JOIN LATERAL jsonb_array_elements(ff.journal -> 'jumeaux') j
-                 WHERE ff.workspace_id = ? AND ff.annulee_at IS NULL AND (j ->> 'garde_contact')::bigint = ch.contact)
-             SELECT id, " . ValeurOpposee::CONTACT_REFUSE . " AS refuse, metadata ->> '{$cle}' AS retenus FROM contacts
-              WHERE workspace_id = ? AND id = ANY(ARRAY(SELECT contact FROM ch UNION SELECT ?::bigint))",
-            [$contactAbsorbe, self::tableau(self::absorbeesDans($ws, [$absorbeeId])), $ws, $ws, $contactGarde],
-        ) as $c) {
-            $refus = [...$refus, ...($c->refuse && (int) $c->id !== $contactGarde ? [(int) $c->id] : []), ...(array) json_decode((string) $c->retenus, true)];
-        }
-        if ($refus !== []) {
-            DB::update(
-                "UPDATE contacts SET metadata = CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END || jsonb_build_object('{$cle}', ?::jsonb)
-                  WHERE workspace_id = ? AND id = ?",
-                [json_encode(array_values(array_unique($refus)), JSON_THROW_ON_ERROR), $ws, $contactGarde],
-            );
-        }
+        $cle = self::CLE_NON_RENDUS;
+        DB::update(
+            "UPDATE companies SET metadata = CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END
+                    || jsonb_build_object('{$cle}', COALESCE(metadata -> '{$cle}', '[]'::jsonb) || p.ids)
+               FROM (SELECT jsonb_agg(c.id) AS ids FROM contacts c WHERE c.workspace_id = ? AND c.id = ANY(?::bigint[]) AND c.company_id IS DISTINCT FROM ?) p
+              WHERE workspace_id = ? AND id = ? AND p.ids IS NOT NULL",
+            [$ws, self::tableau($contacts), $absorbeeId, $ws, $absorbeeId],
+        );
     }
 
     /**
@@ -1078,6 +1076,9 @@ final class FusionFiches
             $bilan['non_retrouves'] += max(0, $attendus - $remis);
         };
 
+        // Une fusion d'avant `CLE_HOMONYMES` n'a pas relié ses homonymes : fait ici, tant que son journal le dit.
+        self::lierHomonymes($ws, array_values(array_filter((array) ($journal['jumeaux'] ?? []), is_array(...))));
+
         // La fiche absorbée sort de la corbeille EN PREMIER : ses lignes y
         // reviennent ensuite.
         DB::update('UPDATE companies SET deleted_at = NULL WHERE workspace_id = ? AND id = ?', [$ws, $absorbeeId]);
@@ -1114,6 +1115,7 @@ final class FusionFiches
                 [$absorbeeId, $ws, $gardeId, self::tableau($ids)],
             ), count($ids));
         }
+        self::retenirNonRendus($ws, $absorbeeId, self::liste($deplacements['contacts'] ?? []));
         // IDCC / OPCO échangés (priorité saisie > siro) : l'échange est refait,
         // si aucune des deux lignes n'a bougé depuis la fusion.
         foreach ((array) ($deplacements['companies_opco_echanges'] ?? []) as $e) {
@@ -1210,7 +1212,6 @@ final class FusionFiches
             if (! is_array($j)) {
                 continue;
             }
-            self::retenirRefus($ws, $absorbeeId, (int) ($j['absorbee_contact'] ?? 0), (int) ($j['garde_contact'] ?? 0));
             foreach ((array) ($j['champs'] ?? []) as $col => $v) {
                 if (in_array($col, self::CHAMPS_PERSONNE, true)) {
                     $remettre('contacts', (string) $col, (int) ($j['garde_contact'] ?? 0), $v, 'jumeaux.' . $rang . '.' . $col);

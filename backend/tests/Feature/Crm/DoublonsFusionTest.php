@@ -858,7 +858,7 @@ test('après une fusion, un standard refusé par un homonyme resté sur la fiche
         ->and([$fusion, $seconde])->each->toBeGreaterThan(0);
 })->with(['refus d’appel' => ['telephone_ecarte_le'], 'refus de la presse' => ['opposition_presse_le']]);
 
-test('fusion annulée sans aucun refus : la fiche absorbée ne compte plus, rien n’est écrit sur l’homonyme', function () {
+test('fusion annulée sans aucun refus : la fiche absorbée ne compte plus, l’homonyme n’en garde que l’identifiant', function () {
     $fusion = dfFusionner($this->ws, $this->garde, $this->absorbee);
     F::contact($this->ws, $this->absorbee, 'Zac', 'ZZAUTRE', ['phone' => '0400000010', 'metadata' => json_encode(['telephone_ecarte_le' => '2026-12-01'])]);
     expect(dfPermis($this->ws, $this->garde, ['0400000010']))->toBe([]);
@@ -866,7 +866,7 @@ test('fusion annulée sans aucun refus : la fiche absorbée ne compte plus, rien
     dfAnnuler($this->ws, $fusion);
 
     expect(dfPermis($this->ws, $this->garde, ['0400000010']))->toBe(['0400000010'])
-        ->and(DB::table('contacts')->where('id', $this->jumelleGarde)->value('metadata'))->toBe('{}');
+        ->and(DB::table('contacts')->where('id', $this->jumelleGarde)->value('metadata'))->toBe('{"homonymes_fusion": [' . $this->jumelleAbsorbee . ']}');
 });
 
 test('fusion annulée : le standard refusé reste fermé pour la fiche de l’homonyme, puis pour celle qui l’absorbe', function (string $cas) {
@@ -885,7 +885,7 @@ test('fusion annulée : le standard refusé reste fermé pour la fiche de l’ho
     dfAnnuler($this->ws, $fusion);
     if ($cas === 'refaite puis annulée') {
         dfAnnuler($this->ws, dfFusionner($this->ws, $this->garde, $source));
-        expect(json_decode((string) DB::table('contacts')->where('id', $this->jumelleGarde)->value('metadata'), true)['refus_homonymes'])->toBe([$this->jumelleAbsorbee]);
+        expect(json_decode((string) DB::table('contacts')->where('id', $this->jumelleGarde)->value('metadata'), true)['homonymes_fusion'])->toBe([$this->jumelleAbsorbee]);
     }
 
     expect(dfPermis($this->ws, $this->garde, [$standard, '0400000099']))->toBe(['0400000099']);

@@ -315,7 +315,7 @@ test('contrôle d’un numéro après une fusion, puis après son annulation : s
     expect(dsiDefauts($requetes, $vus))->toBe([]);
     // `dsiDefauts` ne lit pas les requêtes qui commencent par WITH : les chaînes de fusions sont demandées ici.
     $chaines = array_values(array_filter($requetes, static fn (array $r): bool => str_starts_with($r['sql'], 'WITH RECURSIVE')));
-    expect($chaines)->toHaveCount(4);
+    expect($chaines)->toHaveCount(2);
     foreach ($chaines as $r) {
         $defauts = [];
         dsiVerifier(dsiPlan($r['sql'], $r['bindings']), $vus, $defauts);

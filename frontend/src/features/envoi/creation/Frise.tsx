@@ -23,6 +23,7 @@ export function Frise({
             <button
               type="button"
               disabled={n > accessible}
+              title={n > accessible ? 'Terminez d’abord l’étape précédente' : undefined}
               aria-current={active ? 'step' : undefined}
               onClick={() => { onAller(n); }}
               className={cn(

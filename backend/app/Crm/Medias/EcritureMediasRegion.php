@@ -257,8 +257,11 @@ final class EcritureMediasRegion
             return Propositions::dejaEnAttente($this->workspaceId, Propositions::ENTREPRISE, (int) $fiche->id, $champ, $valeur) ? 'deja_proposes' : 'propositions';
         }
 
-        return $this->propositions->proposerAutomatisme($this->workspaceId, Propositions::ENTREPRISE, (int) $fiche->id, $champ, $valeur, Propositions::ORIGINE_SITE_VERIFIE, $page)
-            === Propositions::PROPOSEE ? 'propositions' : 'deja_proposes';
+        return match ($this->propositions->proposerAutomatisme($this->workspaceId, Propositions::ENTREPRISE, (int) $fiche->id, $champ, $valeur, Propositions::ORIGINE_SITE_VERIFIE, $page)) {
+            Propositions::PROPOSEE => 'propositions',
+            Propositions::IGNOREE => 'rejet_opposition', // organisation opposée depuis la lecture
+            default => 'deja_proposes',
+        };
     }
 
     /** La forme comparable d'une valeur en place. */

@@ -391,7 +391,7 @@ final class EmailSiteVerifie
         [$filtre, $codes] = FiltreMetier::sql('c', $metier);
 
         return [
-            "SELECT c.id, c.website, c.website_method, c.email_generic,
+            "SELECT c.id, c.siren, c.website, c.website_method, c.email_generic,
                     c.metadata -> '" . SiteFiable::CLE . "' AS marqueur,
                     c.field_origins ->> 'email_generic' AS origine_email
                FROM companies c

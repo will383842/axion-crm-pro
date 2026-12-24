@@ -206,3 +206,79 @@ test('valeur non opposée : l acceptation écrit toujours ; refuser reste possib
     $p->refuser($ws, (int) DB::table('propositions_champs')->where('entite_id', $opposee)->value('id'), $par);
     expect(DB::table('propositions_champs')->where('entite_id', $opposee)->value('statut'))->toBe('refusee');
 });
+
+/**
+ * L'ORGANISATION OPPOSÉE PAR SON SEUL SIREN (aucun numéro, aucune adresse au registre) : proposition et acceptation, pour chaque coordonnée.
+ * Le relevé est tenu par les tests des trois commandes. Une autre organisation, ou le même SIREN dans un autre espace, ne bloque rien.
+ */
+dataset('coordonnées', [
+    'téléphone' => ['phone', '0199000009', '0199000001'],
+    'adresse' => ['email_generic', 'ancien@zz.example.invalid', 'contact@zz.example.invalid'],
+    'site' => ['website', 'https://ancien.example.invalid', 'https://nouveau.example.invalid'],
+]);
+
+function psaOpposer(string $ws, string $siren): void
+{
+    app(RegistreOppositionManuel::class)->inscrire($ws, 'organisation', $siren, 'zz', 'zz');
+}
+
+test('organisation opposée par son SIREN : aucune proposition', function (string $champ, string $avant, string $valeur) {
+    $ws = F::espace('zz-org-prop');
+    $opposee = F::fiche($ws, 'ZZ Opposee', ['siren' => '732829320', $champ => $avant]);
+    $autre = F::fiche($ws, 'ZZ Autre', ['siren' => '552100554', $champ => $avant]);
+    psaOpposer($ws, '732829320');
+    psaOpposer(F::espace('zz-org-prop-b'), '552100554');
+    $p = app(Propositions::class);
+
+    expect($p->proposerAutomatisme($ws, 'entreprise', $opposee, $champ, $valeur, 'site-verifie'))->toBe(Propositions::IGNOREE)
+        ->and($p->proposerAutomatisme($ws, 'entreprise', $autre, $champ, $valeur, 'site-verifie'))->toBe(Propositions::PROPOSEE)
+        ->and(DB::table('propositions_champs')->pluck('entite_id')->all())->toBe([$autre]);
+})->with('coordonnées');
+
+test('organisation opposée par son SIREN après la proposition : acceptation refusée, fiche intacte', function (string $champ, string $avant, string $valeur) {
+    $ws = F::espace('zz-org-acc');
+    $id = F::fiche($ws, 'ZZ Opposee', ['siren' => '732829320', $champ => $avant]);
+
+    expect(fn () => psaAccepterApres($ws, 'entreprise', $id, $champ, $valeur, fn () => psaOpposer($ws, '732829320')))->toThrow(PropositionImpossible::class)
+        ->and((string) DB::table('companies')->where('id', $id)->value($champ))->toBe($avant)
+        ->and(DB::table('propositions_champs')->value('statut'))->toBe('en_attente');
+})->with('coordonnées');
+
+test('autre organisation ou autre espace opposé après la proposition : l acceptation écrit', function (string $champ, string $avant, string $valeur) {
+    $ws = F::espace('zz-org-libre');
+    $id = F::fiche($ws, 'ZZ Voisine', ['siren' => '732829320', $champ => $avant]);
+
+    psaAccepterApres($ws, 'entreprise', $id, $champ, $valeur, function () use ($ws) {
+        psaOpposer($ws, '552100554');
+        psaOpposer(F::espace('zz-org-libre-b'), '732829320');
+    });
+    expect((string) DB::table('companies')->where('id', $id)->value($champ))->toBe($valeur);
+})->with('coordonnées');
+
+test('tiers : le téléphone d une organisation opposée n est ni rempli ni proposé, celui d une autre l est ; le reste de la fiche suit', function () {
+    $ws = F::espace('zz-org-tiers');
+    $opposee = F::fiche($ws, 'ZZ Opposee', ['siren' => '732829320', 'phone' => null, 'city' => null]);
+    $autre = F::fiche($ws, 'ZZ Autre', ['siren' => '552100554', 'phone' => null]);
+    $contact = F::contact($ws, $opposee, 'Zoe', 'ZZORG', ['phone' => null]);
+    psaOpposer($ws, '732829320');
+    $p = app(Propositions::class);
+
+    expect($p->proposer($ws, 'entreprise', $opposee, 'phone', '0199000001', 'apporteur'))->toBe(Propositions::IGNOREE)
+        ->and($p->proposer($ws, 'personne', $contact, 'phone', '0199000001', 'apporteur'))->toBe(Propositions::IGNOREE)
+        ->and($p->proposer($ws, 'entreprise', $opposee, 'city', 'Zzville', 'apporteur'))->toBe(Propositions::REMPLI)
+        ->and($p->proposer($ws, 'entreprise', $autre, 'phone', '0199000001', 'apporteur'))->toBe(Propositions::REMPLI)
+        ->and(DB::table('companies')->where('id', $opposee)->value('phone'))->toBeNull()
+        ->and(DB::table('contacts')->where('id', $contact)->value('phone'))->toBeNull();
+});
+
+test('téléphone d une personne : l opposition de son entreprise par SIREN compte, même entreprise à la corbeille', function (bool $corbeille) {
+    $ws = F::espace('zz-org-pers');
+    $entreprise = F::fiche($ws, 'ZZ Opposee', ['siren' => '732829320']);
+    $id = F::contact($ws, $entreprise, 'Zoe', 'ZZPERS', ['phone' => '0199000009']);
+
+    expect(fn () => psaAccepterApres($ws, 'personne', $id, 'phone', '0199000001', function () use ($ws, $entreprise, $corbeille) {
+        psaOpposer($ws, '732829320');
+        DB::table('companies')->where('id', $entreprise)->update(['deleted_at' => $corbeille ? now() : null]);
+    }))->toThrow(PropositionImpossible::class)
+        ->and(DB::table('contacts')->where('id', $id)->value('phone'))->toBe('0199000009');
+})->with([false, true]);

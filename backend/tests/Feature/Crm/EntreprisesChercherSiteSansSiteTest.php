@@ -20,7 +20,9 @@
  *     marquée, elle reste à chercher ; des pannes en série arrêtent le lot ;
  * 10. fiche sans SIREN : jamais lue, jamais marquée ;
  * 11. fiche en panne trois jours différents : elle passe après les autres,
- *     sans jamais être marquée « aucun site ».
+ *     sans jamais être marquée « aucun site » ;
+ * 12. site vidé à la main ou organisation opposée par son SIREN : pas lue, et
+ *     sans prendre une place de `--limite`.
  *
  * AUCUN réseau : `Http::fake`. Fixtures FICTIVES (noms « ZZ », domaines `.test`).
  */
@@ -31,6 +33,7 @@ use App\Crm\Sites\GardeDisque;
 use App\Crm\Sites\PerimetreEnrichissement;
 use App\Crm\Sites\PreuveSiren;
 use App\Crm\Sites\SiteFiable;
+use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Services\Domain\DomainFinderService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
@@ -582,4 +585,73 @@ test('--dry-run ne compte aucune panne ; une fiche fermée pendant la lecture no
     });
     sssLancer();
     expect(sssPannes($id))->toBeNull();
+});
+
+test('site vidé à la main (manual ou declared) : pas lue, et aucune place de --limite n est prise, à chaque lancement', function (string $origine) {
+    $manuelle = sssFiche($this->espace, 'ZZ MANUELLE FICTIVE', ['field_origins' => json_encode(['website' => $origine])]);
+    $suivantes = [sssFiche($this->espace, 'ZZ UNE FICTIVE'), sssFiche($this->espace, 'ZZ DEUX FICTIVE')];
+    $demandes = [];
+    sssReseau([], $demandes);
+
+    foreach ($suivantes as $suivante) {
+        $r = sssLancer(['--limite' => '1', '--paquet' => '1']);
+        expect(sssRecherche($suivante))->toMatchArray(['resultat' => 'aucun'])
+            ->and($r['sortie'])->toMatch('/fiches lues\s*\|\s*1\b/u')
+            ->and($r['sortie'])->toMatch('/écartées[^|]*\|\s*1\b/u');
+    }
+
+    expect(implode(' ', $demandes))->not->toContain('manuelle')
+        ->and(sssLigne($manuelle)->website)->toBeNull()
+        ->and(sssRecherche($manuelle))->toBeNull();
+})->with(['manual', 'declared']);
+
+test('sigle et origine du site lus ensemble : le sigle donne un candidat, l origine écarte la fiche', function () {
+    $sigle = json_encode(['sigle' => 'ZZQSF']);
+    $id = sssFiche($this->espace, 'ZZ HOLDING FICTIVE', ['siren' => '732829320', 'metadata' => $sigle]);
+    $saisie = sssFiche($this->espace, 'ZZ AUTRE FICTIVE', ['siren' => '552100554', 'metadata' => json_encode(['sigle' => 'ZZKRT']), 'field_origins' => json_encode(['website' => 'manual'])]);
+    $demandes = [];
+    sssReseau(['https://zzqsf.test/' => sssPage('SIREN 732829320'), 'https://zzkrt.test/' => sssPage('SIREN 552100554')], $demandes);
+
+    sssLancer();
+
+    expect(sssLigne($id)->website)->toBe('https://zzqsf.test/')
+        ->and(sssLigne($saisie)->website)->toBeNull()->and(sssRecherche($saisie))->toBeNull()
+        ->and(implode(' ', $demandes))->not->toContain('zzkrt');
+});
+
+test('organisation opposée par son seul SIREN : site ni lu ni écrit, sans place de --limite ; une autre et un autre espace ne sont pas bloqués', function () {
+    $opposee = sssFiche($this->espace, 'ZZ OPPOSEE FICTIVE', ['siren' => '732829320']);
+    $autre = sssFiche($this->espace, 'ZZ AUTRE FICTIVE', ['siren' => '552100554']);
+    app(RegistreOppositionManuel::class)->inscrire($this->espace, 'organisation', '732829320', 'zz', 'zz');
+    app(RegistreOppositionManuel::class)->inscrire(F::espace('zz-org-b'), 'organisation', '552100554', 'zz', 'zz');
+    $demandes = [];
+    sssReseau([
+        'https://zzopposeefictive.test/' => sssPage('SIREN 732829320'), 'https://zzautrefictive.test/' => sssPage('SIREN 552100554'),
+    ], $demandes);
+
+    $r = sssLancer(['--limite' => '1']);
+
+    expect(sssLigne($opposee)->website)->toBeNull()
+        ->and(sssRecherche($opposee))->toBeNull()
+        ->and(implode(' ', $demandes))->not->toContain('opposee')
+        ->and(sssLigne($autre)->website)->toBe('https://zzautrefictive.test/')
+        ->and($r['sortie'])->toMatch('/organisation opposée[^|]*\|\s*1\b/u');
+});
+
+test('organisation opposée pendant la lecture : le site trouvé n est pas écrit', function () {
+    $id = sssFiche($this->espace, 'ZZ TARDIVE FICTIVE', ['siren' => '732829320']);
+    Http::fake(function (Request $q) {
+        if ($q->url() !== 'https://zztardivefictive.test/') {
+            return Http::response('', 404);
+        }
+        app(RegistreOppositionManuel::class)->inscrire($this->espace, 'organisation', '732829320', 'zz', 'zz');
+
+        return Http::response(sssPage('SIREN 732829320'), 200, ['Content-Type' => 'text/html']);
+    });
+
+    $r = sssLancer();
+
+    expect(sssLigne($id)->website)->toBeNull()
+        ->and(sssRecherche($id))->toBeNull()
+        ->and($r['sortie'])->toMatch('/organisation opposée[^|]*\|\s*1\b/u');
 });

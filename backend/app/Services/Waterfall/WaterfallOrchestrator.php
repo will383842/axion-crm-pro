@@ -10,8 +10,10 @@ use App\Contracts\LLMClient;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\FichesProtegees;
 use App\Crm\Insee\FusionFicheInsee;
+use App\Crm\Opposition\GardeCoordonnees;
 use App\Data\LLM\LLMRequestData;
 use App\Data\Sources\GeocodeResult;
+use App\Exceptions\OppositionsIllisibles;
 use App\Jobs\DispatchScrapeJob;
 use App\Models\AudienceMember;
 use App\Models\Company;
@@ -88,6 +90,32 @@ class WaterfallOrchestrator
      */
     private bool $coupePayant = false;
 
+    /**
+     * true quand la fiche en cours est opposée (SIREN ou adresse connue) : aucune coordonnée cherchée ni écrite (étapes 3b, 3c, 3d, 4, 7,
+     * dirigeants de l'étape 2), aucun appel payé (10 comprise), aucune audience (12). Le reste de la cascade est fait.
+     */
+    private bool $coordonneesInterdites = false;
+
+    /** Relit les oppositions : à appeler juste avant d'écrire ou de payer, un refus a pu arriver pendant la lecture d'une source. */
+    private function relireOpposition(Company $company): bool
+    {
+        return $this->coordonneesInterdites = $this->coordonneesInterdites
+            || GardeCoordonnees::ficheOpposee((string) $company->workspace_id, $company->siren, $company->email_generic);
+    }
+
+    /**
+     * @param  list<string>  $adresses
+     * @param  list<string>  $numeros
+     * @return array{opposee: bool, adresses: list<string>, numeros: list<string>}
+     */
+    private function filtrer(Company $company, array $adresses, array $numeros): array
+    {
+        $permis = GardeCoordonnees::filtrer((string) $company->workspace_id, $adresses, $numeros, $company->siren, $company->email_generic);
+        $this->coordonneesInterdites = $this->coordonneesInterdites || $permis['opposee'];
+
+        return $permis;
+    }
+
     private function payantCoupe(): bool
     {
         return $this->sansPayant || $this->coupePayant;
@@ -125,10 +153,13 @@ class WaterfallOrchestrator
         $payantActif = (bool) config('crm.enrichissement.payant_actif', false);
         $precedentCoupe = $this->coupePayant;
         $this->coupePayant = ! $payantActif;
+        $precedentInterdites = $this->coordonneesInterdites;
+        $this->coordonneesInterdites = false;
         try {
             $this->enrichirEtapes($company);
         } finally {
             $this->coupePayant = $precedentCoupe;
+            $this->coordonneesInterdites = $precedentInterdites;
         }
     }
 
@@ -153,20 +184,29 @@ class WaterfallOrchestrator
             Log::warning('step1 insee failed (skipped)', ['company_id' => $company->id, 'error' => $e->getMessage()]);
         }
 
+        // Hors de tout `catch` : registre illisible = on s'arrête là, `enriched_at` n'est pas posé et la fiche sera reprise.
+        $this->relireOpposition($company);
+
         $this->safe(fn () => $this->step2_annuaire($company), 'step2_annuaire', $company);
         $this->safe(fn () => $this->step3_bodacc($company), 'step3_bodacc', $company);
-        $this->step3b_find_domain($company);
-        $this->step3c_mentions_legales($company);
-        if (! $this->payantCoupe()) {
+        if (! $this->coordonneesInterdites) {
+            $this->step3b_find_domain($company);
+        }
+        if (! $this->coordonneesInterdites) {
+            $this->step3c_mentions_legales($company);
+        }
+        if (! $this->payantCoupe() && ! $this->relireOpposition($company)) {
             $this->step3d_google_places($company);
         }
-        $this->step4_dispatch_node_scrapes($company);
-        if (! $this->payantCoupe()) {
+        if (! $this->relireOpposition($company)) {
+            $this->step4_dispatch_node_scrapes($company);
+        }
+        if (! $this->payantCoupe() && ! $this->coordonneesInterdites) {
             $this->step7_email_finder($company);
         }
         $this->safe(fn () => $this->step8_geocode($company), 'step8_geocode', $company);
         $this->step9_france_travail($company);
-        if (! $this->payantCoupe()) {
+        if (! $this->payantCoupe() && ! $this->coordonneesInterdites) {
             $this->step10_classify($company);
         }
         $this->step10b_auto_classify($company);
@@ -175,7 +215,7 @@ class WaterfallOrchestrator
             $this->step11_triage_auto($company);
         }
         $this->step11b_recompute_quality($company);
-        if (! $this->sansPayant) {
+        if (! $this->sansPayant && ! $this->coordonneesInterdites) {
             $this->step12_auto_segment($company);
         }
 
@@ -263,7 +303,7 @@ class WaterfallOrchestrator
 
         $company->save();
 
-        foreach ($data->representatives as $rep) {
+        foreach ($this->relireOpposition($company) ? [] : $data->representatives as $rep) {
             try {
                 DB::table('contacts')->insertOrIgnore([[
                     'workspace_id' => $company->workspace_id,
@@ -311,12 +351,14 @@ class WaterfallOrchestrator
             // site deviné (`guess`) posé sans méthode passait pour fiable
             // (`SiteFiable`), alors qu'il n'est pas vérifié.
             $trouve = $this->domainFinder->findAvecMethode($company, $this->payantCoupe(), $this->sansPayant);
-            if ($trouve !== null) {
+            if ($trouve !== null && ! $this->relireOpposition($company)) {
                 $company->website = $trouve['url'];
                 $company->website_method = $trouve['methode'];
                 $company->save();
                 $this->recordRun($company, 'domain-finder', 'success');
             }
+        } catch (OppositionsIllisibles $e) {
+            throw $e;
         } catch (\Throwable $e) {
             WaterfallSentry::capture($company, 'domain-finder', $e);
             Log::warning('domain finder failed', ['company_id' => $company->id, 'error' => $e->getMessage()]);
@@ -332,6 +374,8 @@ class WaterfallOrchestrator
         try {
             $found = $this->mentionsLegales->scrape($company);
             $this->recordRun($company, 'mentions-legales', $found ? 'success' : 'partial');
+        } catch (OppositionsIllisibles $e) {
+            throw $e;
         } catch (\Throwable $e) {
             WaterfallSentry::capture($company, 'mentions-legales', $e);
             Log::warning('mentions-legales scrape failed', ['company_id' => $company->id, 'error' => $e->getMessage()]);
@@ -414,6 +458,11 @@ class WaterfallOrchestrator
                 return;
             }
             $data = $this->googlePlaces->flatten($place);
+            $permis = $this->filtrer($company, [], array_filter([$data['phone']]));
+            if ($permis['opposee']) {
+                return;
+            }
+            $data['phone'] = $permis['numeros'][0] ?? null;
 
             // Backfill UNIQUEMENT les champs vides (on n'écrase pas l'existant)
             $touched = false;
@@ -492,6 +541,8 @@ class WaterfallOrchestrator
                 $company->save();
             }
             $this->recordRun($company, 'google-places', 'success');
+        } catch (OppositionsIllisibles $e) {
+            throw $e;
         } catch (\Throwable $e) {
             WaterfallSentry::capture($company, 'google-places', $e);
             Log::warning('google-places failed', [
@@ -592,6 +643,7 @@ class WaterfallOrchestrator
 
         $contacts = self::contactsARechercher((int) $company->id)->limit(20)->get();
 
+        $trouves = [];
         foreach ($contacts as $c) {
             try {
                 $results = $this->emailFinder->find(
@@ -599,11 +651,21 @@ class WaterfallOrchestrator
                     (string) $c->last_name,
                     (string) $domain,
                 );
-                if (empty($results)) {
-                    continue;
+                if (! empty($results)) {
+                    $trouves[(int) $c->id] = $results[0];
                 }
-                $best = $results[0];
-                DB::table('contacts')->where('id', $c->id)->update([
+            } catch (\Throwable $e) {
+                WaterfallSentry::capture($company, 'email-finder', $e);
+                Log::warning('email finder failed', ['contact_id' => $c->id, 'error' => $e->getMessage()]);
+            }
+        }
+        $permises = $trouves === [] ? [] : $this->filtrer($company, array_values(array_map(static fn ($r): string => $r->email, $trouves)), [])['adresses'];
+        foreach ($trouves as $contactId => $best) {
+            if (! in_array($best->email, $permises, true)) {
+                continue;
+            }
+            try {
+                DB::table('contacts')->where('id', $contactId)->update([
                     'email' => $best->email,
                     'email_status' => $best->status,
                     'email_score' => $best->score,
@@ -613,7 +675,7 @@ class WaterfallOrchestrator
                 ]);
             } catch (\Throwable $e) {
                 WaterfallSentry::capture($company, 'email-finder', $e);
-                Log::warning('email finder failed', ['contact_id' => $c->id, 'error' => $e->getMessage()]);
+                Log::warning('email finder failed', ['contact_id' => $contactId, 'error' => $e->getMessage()]);
             }
         }
         $this->recordRun($company, 'email-finder', 'success');
@@ -863,6 +925,8 @@ class WaterfallOrchestrator
     {
         try {
             $fn();
+        } catch (OppositionsIllisibles $e) {
+            throw $e;
         } catch (\Throwable $e) {
             Log::warning("{$step} failed (skipped)", [
                 'company_id' => $company->id,

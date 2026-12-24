@@ -54,6 +54,7 @@ const ANNUAIRE_DANS_LA_FENETRE = '2026-10-07 10:00:00';
 
 beforeEach(function () {
     $this->travelTo(CarbonImmutable::parse(ANNUAIRE_DANS_LA_FENETRE, 'Europe/Paris'));
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('cle-fictive-', 4)]);
 });
 
 // ── Fixtures ──────────────────────────────────────────────────────────────
@@ -310,7 +311,7 @@ test('hors secteur public et non diffusible : jamais enrichis', function () {
 
 // ── Oppositions ───────────────────────────────────────────────────────────
 
-test('organisme OPPOSÉ (SIREN, adresse connue, adresse de l’annuaire) : rien d’écrit ni de proposé, compté', function (string $cas) {
+test('organisme OPPOSÉ (SIREN, adresse ou numéro, connu ou de l’annuaire) : rien d’écrit ni de proposé, compté', function (string $cas) {
     $ws = F::espace('zz-annuaire');
     $a = annuaireFiche($ws, 'ZZ OPPOSE', ['email_generic' => $cas === 'adresse connue' ? 'connue@zz-a.example' : null, 'phone' => '01 99 00 00 09']);
     $temoin = annuaireFiche($ws, 'ZZ LIBRE');
@@ -318,6 +319,8 @@ test('organisme OPPOSÉ (SIREN, adresse connue, adresse de l’annuaire) : rien 
         'siren' => F::opposerOrganisation($ws, $a['siren']),
         'adresse connue' => ListeSuppression::inscrire('connue@zz-a.example', ListeSuppression::MANUEL, 'test'),
         'adresse de l’annuaire' => ListeSuppression::inscrire('accueil@zz-a.example', ListeSuppression::MANUEL, 'test'),
+        'numéro connu' => DB::table('opt_out')->insert(['phone' => '+33199000009', 'scope' => 'reseau', 'source' => 'test', 'created_at' => now()]),
+        'numéro de l’annuaire' => DB::table('opt_out')->insert(['phone' => '+33199000001', 'scope' => 'reseau', 'source' => 'test', 'created_at' => now()]),
     };
     annuaireSource([
         annuaireOrganisme('zz-1', ['siret' => $a['siret']], 'accueil@zz-a.example', '01 99 00 00 01', 'https://www.zz-a.example'),
@@ -335,7 +338,7 @@ test('organisme OPPOSÉ (SIREN, adresse connue, adresse de l’annuaire) : rien 
         ->and($sortie)->toContain('opposées : 1')
         ->and(annuaireCompteur($sortie, 'rapprochés par SIRET'))->toBe(1)
         ->and(annuaireLigne($temoin['id'])['phone'])->toBe('01 99 00 00 02');
-})->with(['siren', 'adresse connue', 'adresse de l’annuaire']);
+})->with(['siren', 'adresse connue', 'adresse de l’annuaire', 'numéro connu', 'numéro de l’annuaire']);
 
 test('MAIRIE rapprochée par la commune : l’opposition est lue sur le SIREN de la FICHE', function () {
     $ws = F::espace('zz-annuaire');
@@ -369,14 +372,17 @@ test('l’opposition est lue UNE fois par paquet, jamais par fiche', function ()
         $organismes[] = annuaireOrganisme("zz-{$i}", ['siret' => annuaireFiche($ws, "ZZ {$i}")['siret']], null, "01 99 00 00 1{$i}");
     }
     annuaireSource($organismes);
-    $lectures = 0;
+    // Deux registres lus : organisations et adresses d'un côté, numéros (portée « telephone ») de l'autre. Une fois chacun.
+    $lectures = ['fiches' => 0, 'numeros' => 0];
     DB::listen(function ($q) use (&$lectures): void {
-        $lectures += (int) str_contains($q->sql, 'envoi_oppositions_registre');
+        if (str_contains($q->sql, 'envoi_oppositions_registre')) {
+            $lectures[in_array('telephone', $q->bindings, true) ? 'numeros' : 'fiches']++;
+        }
     });
 
     annuaireLancer($ws);
 
-    expect($lectures)->toBe(1);
+    expect($lectures)->toBe(['fiches' => 1, 'numeros' => 1]);
 });
 
 // ── Jamais d'écrasement ───────────────────────────────────────────────────

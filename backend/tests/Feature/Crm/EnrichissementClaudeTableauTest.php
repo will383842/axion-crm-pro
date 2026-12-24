@@ -443,22 +443,74 @@ test('C : organisation opposée par son SIREN avant, pendant la lecture ou penda
         ->and(tabEcrit('C', $id))->toBeFalse()->and(tabFinie('C', $id))->toBeFalse();
 })->with(['avant' => ['avant', 0], 'pendant la lecture' => ['lecture', 0], 'pendant l appel' => ['appel', 1]]);
 
-test('C : une adresse n est retenue que si l organisation de la fiche (SIREN) n est pas opposée', function () {
-    app(RegistreOppositionManuel::class)->inscrire($this->espace, 'organisation', '732829320', 'zz', 'zz');
-    $extraction = new ExtractionClaude(
-        $this->espace,
-        new AppelClaude($this->espace, new BudgetClaude, RotationCles::depuisConfig(), fn (): bool => false),
+function tabExtraction(string $espace): ExtractionClaude
+{
+    return new ExtractionClaude(
+        $espace,
+        new AppelClaude($espace, new BudgetClaude, RotationCles::depuisConfig(), fn (): bool => false),
         new PreuveSiren(new LecturePageAccueil(1, 1, 0), app(DomainFinderService::class)),
         app(FicheEnvoyable::class),
         app(Propositions::class),
         app(EmailMxValidator::class),
         app(EmailConfidenceService::class),
     );
+}
+
+test('C : une adresse n est retenue que si l organisation de la fiche (SIREN) n est pas opposée', function () {
+    app(RegistreOppositionManuel::class)->inscrire($this->espace, 'organisation', '732829320', 'zz', 'zz');
+    $extraction = tabExtraction($this->espace);
     $adresse = 'contact@zz-tab1.test';
 
     expect($extraction->email($adresse, $adresse, tabSite(1), '732829320'))->toBeNull()
         ->and($extraction->email($adresse, $adresse, tabSite(1), '552100554'))->toBe($adresse);
 });
+
+test('C : un numéro n est retenu que si l organisation de la fiche (SIREN) n est pas opposée', function () {
+    app(RegistreOppositionManuel::class)->inscrire($this->espace, 'organisation', '732829320', 'zz', 'zz');
+    $extraction = tabExtraction($this->espace);
+    $texte = 'Tél. 01 99 00 01 01';
+
+    expect($extraction->telephone('01 99 00 01 01', $texte, "<p>{$texte}</p>", false, '732829320'))->toBeNull()
+        ->and($extraction->telephone('01 99 00 01 01', $texte, "<p>{$texte}</p>", false, '552100554'))->toBe('0199000101');
+});
+
+test('organisation opposée par son SIREN pendant l appel payé : rien n est écrit, et la fiche n est jamais repayée', function (string $etape) {
+    $id = tabFiche($etape, $this->espace, 1, ['siren' => '732829320']);
+    $suivante = tabFiche($etape, $this->espace, 2);
+    $avant = null;
+    $bonne = tabReponse($etape);
+    tabReseau([function () use ($id, &$avant, $bonne): array {
+        app(RegistreOppositionManuel::class)->inscrire($this->espace, 'organisation', '732829320', 'zz', 'zz');
+        $avant = C::ligne($id);
+
+        return $bonne();
+    }, $bonne], [tabSite(1) => tabPage($id, 1), tabSite(2) => tabPage($suivante, 2)]);
+
+    expect(tabLancer($etape)['code'])->toBe(0);
+    foreach ([1, 40] as $jours) { // le lendemain, puis après le repos
+        Carbon::setTestNow(Carbon::now()->addDays($jours));
+        expect(tabLancer($etape, ['--forcer' => true])['code'])->toBe(0);
+    }
+
+    expect($avant)->not->toBeNull()->and(tabEnvoisPour(1))->toBe(1)->and(tabEcrit($etape, $id))->toBeFalse()
+        ->and((array) C::ligne($id))->toBe((array) $avant)
+        ->and(tabEcrit($etape, $suivante))->toBeTrue()->and(tabEnvoisPour(2))->toBe(1);
+})->with('etapes');
+
+test('site saisi à la main ou déclaré, puis vidé : jamais lu, envoyé, écrit ni proposé, à chaque lancement', function (string $etape, string $origine) {
+    $id = tabFiche($etape, $this->espace, 1, ['field_origins' => json_encode(['website' => $origine])]);
+    $suivante = tabFiche($etape, $this->espace, 2);
+    $avant = C::ligne($id);
+    tabReseau([tabReponse($etape)], [tabSite(1) => tabPage($id, 1), tabSite(2) => tabPage($suivante, 2)]);
+
+    foreach (range(1, 2) as $fois) {
+        expect(tabLancer($etape)['code'])->toBe(0);
+    }
+
+    expect(tabEnvoisPour(1))->toBe(0)->and(implode(' ', C::$pages))->not->toContain('tab1')
+        ->and((array) C::ligne($id))->toBe((array) $avant)->and(tabEcrit('B', $id))->toBeFalse()
+        ->and(tabEcrit($etape, $suivante))->toBeTrue();
+})->with(['A', 'B', 'avancer'])->with(['manual', 'declared']);
 
 test('étape gratuite : opposition arrivée avant ou pendant la lecture : aucune page lue ou rien d écrit', function (bool $avantLecture) {
     $id = tabFiche('avancer', $this->espace, 1);

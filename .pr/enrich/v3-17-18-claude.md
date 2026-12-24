@@ -24,3 +24,10 @@ Codes de sortie : 0 fini, 1 refus ou erreur, 3 budget, 4 disque, 5 erreur API, 6
 - **Extraction C.** Une ligne de plus de 2 000 caractères est tronquée entre deux valeurs, au lieu de vider l'extrait.
 
 Le tableau étape × événement est joué par `EnrichissementClaudeTableauTest`.
+
+## Raccord avec les suites du gratuit (#1089)
+
+- Étape C : une organisation opposée par son SIREN écarte aussi le numéro (`ValeurOpposee::telephones` reçoit le SIREN), avant l'envoi, après la réponse et sous verrou.
+- Étape gratuite : une seule ligne de bilan pour les oppositions ; site vidé à la main ou déclaré jamais relu.
+- Médias par région : une proposition refusée pour opposition est comptée en opposition, plus en « déjà proposés ».
+- Téléphone : « Ce site a été entièrement réalisé par… » annonce un tiers.

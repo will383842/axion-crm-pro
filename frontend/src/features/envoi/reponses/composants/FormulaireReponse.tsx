@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from 'react';
+import { useId, useRef, useState, type FormEvent } from 'react';
 import { Send } from 'lucide-react';
 import { Button } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
@@ -7,17 +7,25 @@ import { GESTE_HORS_LIGNE } from './libelles';
 import { HorsLigne, useRaccourcis, useRepondre } from './requetes';
 
 /** « Répondre » : même fil, même boîte. Réponses rapides, attribution à un collègue. */
-export function FormulaireReponse({ id, onEnvoyee }: { id: string; onEnvoyee?: () => void }) {
+export function FormulaireReponse({ id, partie = false, onEnvoyee }: { id: string; /** La réponse a quitté la liste : l'envoi se confirme. */ partie?: boolean; onEnvoyee?: () => void }) {
   const idTexte = useId();
   const idCollegue = useId();
   const [corps, setCorps] = useState('');
   const [raccourciId, setRaccourciId] = useState<string | undefined>(undefined);
   const [collegue, setCollegue] = useState('');
+  const [aConfirmer, setAConfirmer] = useState(false);
+  /** Les boutons de la confirmation disparaissent avec elle : le clavier repart du formulaire. */
+  const formulaire = useRef<HTMLFormElement>(null);
+  const fermerConfirmation = () => { setAConfirmer(false); formulaire.current?.focus(); };
   const raccourcis = useRaccourcis();
   const repondre = useRepondre();
 
-  function envoyer(e: FormEvent) {
+  function soumettre(e: FormEvent) {
     e.preventDefault();
+    if (partie) setAConfirmer(true);
+    else envoyer();
+  }
+  function envoyer() {
     if (corps.trim() === '') return;
     repondre.mutate(
       { id, corps: corps.trim(), ...(raccourciId ? { raccourci_id: raccourciId } : {}), attribuer_a: collegue === '' ? null : collegue },
@@ -32,7 +40,7 @@ export function FormulaireReponse({ id, onEnvoyee }: { id: string; onEnvoyee?: (
   }
 
   return (
-    <form onSubmit={envoyer} className="space-y-3" aria-label="Répondre dans le même fil">
+    <form ref={formulaire} tabIndex={-1} onSubmit={soumettre} className="space-y-3 outline-none" aria-label="Répondre dans le même fil">
       <p className="text-xs text-slate-500">Même fil, même boîte</p>
       <div role="group" aria-label="Réponses rapides" className="flex flex-wrap gap-2">
         {(raccourcis.data?.data ?? []).map((r) => (
@@ -84,6 +92,15 @@ export function FormulaireReponse({ id, onEnvoyee }: { id: string; onEnvoyee?: (
           Envoyer la réponse
         </Button>
       </div>
+      {aConfirmer && partie ? (
+        <div role="alert" className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          <p>Rien n’est encore parti. Cette réponse n’est plus dans la liste : quelqu’un l’a peut-être déjà traitée. Envoyer votre message quand même ?</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="secondary" className="max-md:h-11" onClick={fermerConfirmation}>Ne pas envoyer</Button>
+            <Button type="button" className="max-md:h-11" onClick={() => { fermerConfirmation(); envoyer(); }}>Envoyer quand même</Button>
+          </div>
+        </div>
+      ) : null}
       {repondre.isError ? (
         <p role="alert" className="text-sm text-rose-700">
           {repondre.error instanceof HorsLigne ? GESTE_HORS_LIGNE : reponsePerdue(repondre.error)

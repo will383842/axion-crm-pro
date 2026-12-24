@@ -16,7 +16,7 @@ import type { components } from '@/features/envoi/api/reponses';
 import type { components as communs } from '@/features/envoi/api/commun';
 import { demoDb } from '../../base';
 import { ilYa, maintenant } from '../../horloge';
-import { api, delai, erreur, filtrerTexte, lireRecherche, paginer, repondreEtatForce } from '../../outils';
+import { api, delai, erreur, paginer, repondreEtatForce } from '../../outils';
 import { masquerAdresse } from '@/features/envoi/conformite/composants/format';
 
 type Reponse = communs['schemas']['ReponseResume'];
@@ -323,13 +323,10 @@ export const handlers: HttpHandler[] = [
     const classement = url.searchParams.get('classement');
     let liste = demoDb.reponses.tous().filter(FILES[file] ?? FILES.a_traiter);
     if (classement) liste = liste.filter((r) => r.classement === classement);
-    const texte = filtrerTexte(
-      liste.map((r) => ({ ...r, nom_complet: nomComplet(r) })),
-      lireRecherche(request),
-      ['nom_complet', 'de', 'organisation', 'extrait', 'objet'],
-    );
-    const ordonnee = texte
-      .map(({ nom_complet: _n, ...r }) => r)
+    // Comme le serveur : l'adresse EXACTE seulement (casse et espaces autour indifférents), jamais un nom ni un bout de texte.
+    const adresse = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+    if (adresse !== '') liste = liste.filter((r) => r.de.trim().toLowerCase() === adresse);
+    const ordonnee = [...liste]
       .sort((a, b) => {
         if (file === 'a_traiter') {
           const ia = a.suggestion.classement === 'interesse' ? 0 : 1;

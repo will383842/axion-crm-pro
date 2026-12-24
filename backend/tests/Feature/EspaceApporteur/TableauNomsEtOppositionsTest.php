@@ -15,14 +15,15 @@ use App\Crm\EspaceApporteur\NomsConnusDansLEspace;
 use App\Crm\EspaceApporteur\NomsDePersonnes;
 use App\Crm\EspaceApporteur\OppositionsEntreprise;
 use App\Support\WorkspaceContext;
-use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\CasNombreux;
+use Tests\Support\SansDeclencheurDeScore;
 use Tests\TestCase;
 
 require_once __DIR__ . '/../../Support/TableauxEspaceApporteur.php';
 
-uses(TestCase::class, RefreshDatabase::class);
+uses(TestCase::class, CasNombreux::class);
 
 beforeEach(function () {
     $this->ws = (string) Str::uuid();
@@ -395,7 +396,8 @@ test('V4-03 — la recherche d’un nom dans l’espace passe par un index, sous
     v403tContact($id, ['last_name' => 'Tôlex']);
     $ws = $this->ws;
     // Table d'essai petite : statistiques et index mis à jour, parcours interdits ; l'index des noms doit l'emporter sur celui de l'espace.
-    DB::insert("INSERT INTO contacts (workspace_id, company_id, last_name, first_name) SELECT ?, ?, 'Zz' || md5(n::text), md5((-n)::text) FROM generate_series(1, 5000) n", [$ws, $id]);
+    // 5 000 contacts sur une seule fiche : le déclencheur de score les recompterait tous à chaque ligne (8 s) ; il ne touche pas aux noms.
+    SansDeclencheurDeScore::pendant(fn () => DB::insert("INSERT INTO contacts (workspace_id, company_id, last_name, first_name) SELECT ?, ?, 'Zz' || md5(n::text), md5((-n)::text) FROM generate_series(1, 5000) n", [$ws, $id]));
     DB::select("SELECT gin_clean_pending_list('idx_contacts_last_name_trgm'), gin_clean_pending_list('idx_contacts_first_name_trgm')");
     DB::statement('ANALYZE contacts');
     WorkspaceContext::run($ws, function () use ($ws) {

@@ -3,7 +3,7 @@ import { Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button, QueryErrorState, RelecturePerdue, Skeleton, useEcranQuitte } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
-import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, ECHEC_STOP, EFFET_SUGGESTION, PERDU_CLASSEMENT, REPONSE_PARTIE, STOP_A_REDEMANDER, formaterDate, initiales, nomComplet, type Classement, type Reponse } from './libelles';
+import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, ECHEC_STOP, EFFET_SUGGESTION, PERDU_CLASSEMENT, REPONSE_PARTIE, STOP_A_REDEMANDER, TEXTE_GARDE, formaterDate, initiales, nomComplet, type Classement, type Reponse } from './libelles';
 import { FilMessages } from './FilMessages';
 import { FormulaireReponse } from './FormulaireReponse';
 import { Initiales, PastilleClassement } from './PastilleClassement';
@@ -19,8 +19,8 @@ export interface DetailReponseProps {
   stopOuvert: boolean;
   onStopOuvert: (ouvert: boolean) => void;
   onGeste: (nom: string, resume: NonNullable<ReponseApresGeste['resume_crm']>) => void;
-  /** L'échec d'un classement dont la fiche n'est plus à l'écran : la page le dit, en nommant la réponse. */
-  onEchec: (texte: string | null) => void;
+  /** L'échec d'un geste dont la fiche n'est plus à l'écran : la page le dit, en nommant la réponse. `null` : ce geste recommence. */
+  onEchec: (geste: 'classer' | 'repondre', texte: string | null) => void;
 }
 
 const GESTES: ReadonlyArray<{ touche: string; classement: Classement; libelle: string }> = [
@@ -44,20 +44,21 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, on
 
   function classerEn(classement: Classement, options: { creer_tache?: boolean; toute_organisation?: boolean } = {}) {
     setErreur(null);
-    onEchec(null);
+    onEchec('classer', null);
     if (classementHorsLigne(classement)) { setErreur({ stop: false, texte: CLASSEMENT_HORS_LIGNE }); return; }
     if (partie && classement !== 'stop') { setErreur({ stop: false, texte: REPONSE_PARTIE }); return; }
     // Une promesse : les rappels de `mutate(...)` se taisent dès que la fiche est quittée.
     classer.mutateAsync({ id, classement, ...options }).then(
         (r) => {
           if (r.resume_crm) onGeste(nom, r.resume_crm);
-          onStopOuvert(false);
+          // Le succès d'un autre classement ne ferme pas la fenêtre du STOP ouverte entre-temps.
+          if (classement === 'stop') onStopOuvert(false);
         },
         (e: unknown) => {
           const stop = classement === 'stop';
           // Fiche quittée : un STOP est déjà dit par `useClasser`.
           if (quittee()) {
-            if (!stop) onEchec(`${nom} : ${reponsePerdue(e) ? `${GESTE_PERDU} ${PERDU_CLASSEMENT}` : ECHEC_CLASSEMENT}`);
+            if (!stop) onEchec('classer', `${nom} : ${reponsePerdue(e) ? `${GESTE_PERDU} ${PERDU_CLASSEMENT}` : ECHEC_CLASSEMENT}`);
             return;
           }
           if (!reponsePerdue(e)) {
@@ -70,7 +71,8 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, on
             if (data?.reponse.traitee !== true || data.reponse.classement !== classement) return;
             // STOP relu, mais extension demandée et pas relue : seule une nouvelle confirmation le dira.
             if (options.toute_organisation && data.reponse.extension_stop?.etat !== 'enregistree') return;
-            toast.success(stop ? `C’est confirmé : le STOP est enregistré${options.toute_organisation ? ', et l’entreprise n’est plus à démarcher' : ''}.` : 'C’est confirmé : le classement est enregistré.');
+            // La fiche a pu être quittée pendant la relecture : la réponse est nommée.
+            toast.success(`${quittee() ? `${nom} : ` : ''}${stop ? `C’est confirmé : le STOP est enregistré${options.toute_organisation ? ', et l’entreprise n’est plus à démarcher' : ''}.` : 'C’est confirmé : le classement est enregistré.'}`);
             if (stop) onStopOuvert(false);
           });
         },
@@ -154,7 +156,7 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, on
 
       <section aria-label="Répondre">
         <h3 className="mb-2 text-sm font-semibold text-slate-900">Répondre</h3>
-        <FormulaireReponse id={id} partie={partie} />
+        <FormulaireReponse id={id} partie={partie} onEchec={(texte) => onEchec('repondre', texte && `Envoi à ${nom} : ${texte} ${TEXTE_GARDE}`)} />
       </section>
 
       <div role="group" aria-label="Classer autrement" className="flex flex-wrap gap-2 border-t border-slate-100 pt-4">

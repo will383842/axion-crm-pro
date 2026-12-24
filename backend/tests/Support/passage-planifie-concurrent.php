@@ -3,7 +3,7 @@
 /**
  * Sous-processus du test « deux lancements concurrents » : démarre l'application sous le RÔLE APPLICATIF (pgsql_app), fige l'horloge,
  * remplace le site par un faux (aucun réseau), attend l'instant convenu, puis joue UN passage planifié. STDOUT : nombre de requêtes faites.
- * Usage : php passage-planifie-concurrent.php <espace> <site> <horloge> <instant-unix-décimal>
+ * Usage : php passage-planifie-concurrent.php <espace> <site> <horloge> <instant-unix-décimal> [repassage]
  */
 
 require __DIR__ . '/garde_environnement_ouvrier.php'; // première instruction : hors APP_ENV=testing, arrêt code 3
@@ -27,7 +27,9 @@ while (microtime(true) < (float) $instant) {
     usleep(200);
 }
 try {
-    (new PassageRecetteJob($site))->pourEspace($espace)->handle();
+    $job = (new PassageRecetteJob($site))->pourEspace($espace);
+    ($argv[5] ?? '') === 'repassage' && $job->commeRepassage();
+    $job->handle();
     echo Http::recorded()->count();
 } catch (Throwable $e) {
     fwrite(STDERR, get_class($e) . ' : ' . $e->getMessage());

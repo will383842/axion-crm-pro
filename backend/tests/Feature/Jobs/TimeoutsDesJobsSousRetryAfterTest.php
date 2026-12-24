@@ -5,7 +5,7 @@
  * PR #255, 2026-09-29).
  *
  * Laravel relance une tâche dont il n'a pas de nouvelles après `retry_after`
- * secondes (connexion `redis` : 600 s, `config/queue.php`). Un job dont le
+ * secondes (connexion `redis`, `config/queue.php`). Un job dont le
  * `$timeout` atteint ou dépasse cette valeur tourne donc EN DOUBLE, puis en
  * triple, tant que la première copie n'a pas fini. `VerifierEffacementRgpd`
  * était à 1 800 s : jusqu'à trois preuves simultanées sur 4,3 M de fiches.
@@ -14,25 +14,17 @@
  * main) et exige `$timeout < retry_after` de SA connexion — celle de
  * production (`redis`) quand le job n'en nomme pas.
  *
- * ⚠️ DETTE EXISTANTE, NON CORRIGÉE ICI : quatre jobs antérieurs à cette PR
- * sont à `timeout >= retry_after`. Ils sont listés avec leur valeur ACTUELLE :
- * la garde rougit s'ils empirent, s'ils disparaissent (liste périmée), ou si
- * un NOUVEAU job entre dans le cas. Les corriger change leur comportement de
- * production ; c'est hors du périmètre de la PR des fédérations.
+ * 24/12/2026 : les quatre jobs tolérés jusque-là (`EnrichCompanyJob`,
+ * `LaunchCampaignJob`, `LaunchZoneScrapingJob`, `RefreshAudienceChunkJob`) sont
+ * rentrés dans la règle, `retry_after` étant passé au-dessus du plus long. Plus
+ * aucune exception. Un job sans `$timeout` suit celui de son superviseur
+ * Horizon : il est contrôlé aussi.
  */
 
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Tests\TestCase;
 
 uses(TestCase::class);
-
-/** @var array<string, int> job → timeout toléré, tel que mesuré le 2026-09-29 */
-const TDJ_DETTE = [
-    'App\\Jobs\\EnrichCompanyJob' => 600,
-    'App\\Jobs\\LaunchCampaignJob' => 600,
-    'App\\Jobs\\LaunchZoneScrapingJob' => 1800,
-    'App\\Jobs\\RefreshAudienceChunkJob' => 600,
-];
 
 test('R1 — le timeout de chaque job est sous le retry_after de sa connexion', function () {
     $jobs = [];
@@ -64,15 +56,17 @@ test('R1 — le timeout de chaque job est sous le retry_after de sa connexion', 
         if ($timeout < $retryAfter) {
             continue;
         }
-        if (isset(TDJ_DETTE[$classe]) && $timeout <= TDJ_DETTE[$classe]) {
-            continue;
-        }
         $fautifs[] = "{$classe} (timeout {$timeout} >= retry_after {$retryAfter} de « {$connexion} »)";
     }
 
     expect($fautifs)->toBe([]);
-    // Une dette qui ne correspond plus à un job est une dette qui ment.
-    foreach (array_keys(TDJ_DETTE) as $classe) {
-        expect($jobs)->toHaveKey($classe);
+});
+
+test('le délai de chaque superviseur Horizon est sous le retry_after de sa connexion', function () {
+    $superviseurs = (array) config('horizon.defaults');
+    expect(count($superviseurs))->toBeGreaterThanOrEqual(4);
+    foreach ($superviseurs as $nom => $s) {
+        expect((int) $s['timeout'])->toBeGreaterThan(0)
+            ->toBeLessThan((int) config("queue.connections.{$s['connection']}.retry_after"), (string) $nom);
     }
 });

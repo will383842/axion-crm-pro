@@ -75,6 +75,7 @@ final class RegistreCollectes
                 'crm:presse:harmoniser',
                 'crm:presse:classer-medias',
                 'crm:presse:verifier-sites',
+                'crm:medias:enrichir-region',
                 'media:import-arcom',
                 'media:import-opendatasoft',
                 'media:import-emissions-wikidata',
@@ -183,6 +184,7 @@ final class RegistreCollectes
      * @var array<string, string>
      */
     public const HORS_COLLECTE = [
+        'crm:collecte:verifier-avant-allumage' => 'contrôle en lecture seule des interrupteurs de collecte : ne lit aucune source tierce, n’écrit rien',
         'crm:volume-fictif' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:volume-mesurer' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'anomaly:detect' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
@@ -199,7 +201,6 @@ final class RegistreCollectes
         'crm:claude:cles' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:collecte:recettes-importer' => 'import de recettes (réglages) depuis un fichier privé : aucune donnée de prospect collectée, la collecte reste aux exécuteurs',
         'crm:compte:double-auth' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
-        'crm:medias:enrichir-region' => 'enrichissement gratuit codé en avance et ÉTEINT (V3-19), journalisé dans business_events. CONDITION D’ALLUMAGE : la reclasser d’abord dans le système « presse », elle lit des sites',
         'crm:mesure:couverture-contacts' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:doublons-personnes' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'crm:doublons:detecter' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',

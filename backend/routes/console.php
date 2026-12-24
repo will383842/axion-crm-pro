@@ -666,7 +666,7 @@ require __DIR__ . '/console/envoi-liens.php';
 // `skip` ici, et le job refuse lui-même (interrupteur réel, notice, registre). La clé du jour empêche un second passage planifié.
 // Chaque heure, on ne lance que les sites OUVERTS à cet instant et pas encore servis aujourd'hui : chacun passe à sa première heure ouverte.
 Schedule::call(static function (): void {
-    foreach (DB::table('workspaces')->pluck('id') as $espace) {
+    foreach (DB::table('workspaces')->whereNull('deleted_at')->where('is_active', true)->pluck('id') as $espace) {
         WorkspaceContext::run((string) $espace, static function () use ($espace): void {
             foreach (PassageRecetteJob::aServir((string) $espace) as $site) {
                 dispatch((new PassageRecetteJob($site))->pourEspace((string) $espace));
@@ -680,7 +680,7 @@ Schedule::call(static function (): void {
 // `COLLECTE_REPASSAGE_PLANIFIE` (faux par défaut). Même job et même clé du jour que le passage ci-dessus.
 // Chaque heure aussi, mais seulement les sites ouverts et sans passage planifié depuis lundi : un par semaine, au premier jour ouvert.
 Schedule::call(static function (): void {
-    foreach (DB::table('workspaces')->pluck('id') as $espace) {
+    foreach (DB::table('workspaces')->whereNull('deleted_at')->where('is_active', true)->pluck('id') as $espace) {
         WorkspaceContext::run((string) $espace, static function () use ($espace): void {
             foreach (PassageRecetteJob::aServir((string) $espace, true) as $site) {
                 dispatch((new PassageRecetteJob($site))->commeRepassage()->pourEspace((string) $espace));

@@ -261,14 +261,6 @@ services:
     # en tete de fichier : 10 Mio x 5 = 50 Mio par conteneur, jamais plus.
     logging: *journal
     command: php artisan horizon
-    # Sans ce délai, Docker tue Horizon 10 s après la demande d'arrêt : chaque mise en ligne coupait le travail en cours, qui ne
-    # repartait qu'après `retry_after` (31 minutes, `config/queue.php`).
-    # 930 s = le plus long délai d'un superviseur (900 s, `config/horizon.php`) + 30 s. Au-delà, rien à gagner : Horizon attend ses
-    # processus 900 s au plus, puis sort de lui-même. C'est un plafond : sans travail en cours, l'arrêt prend quelques secondes.
-    # ⚠️ `up --force-recreate` ne redémarre l'API qu'une fois Horizon arrêté : la mise en ligne doit arrêter Horizon AVANT, à part
-    # (`docker compose stop horizon`), sinon le site attend avec lui.
-    # Garde : `backend/tests/Unit/Infra/HorizonArretTest.php`.
-    stop_grace_period: 930s
     # V1-16 : plafond de memoire du conteneur (serveur CRM de 4 Go). Il couvre
     # TOUS les superviseurs Horizon (chaque processus plafonne a 192-256 Mo) ;
     # 2 Go laissent le reste de la machine (postgres, redis, api) respirer.

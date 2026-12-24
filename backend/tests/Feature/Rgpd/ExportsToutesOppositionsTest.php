@@ -1,0 +1,279 @@
+<?php
+
+/**
+ * R2, R3, R11 de `docs/recettes/RECETTE-V3-V4.md` : une valeur opposée ne sort d'AUCUN fichier. Fixtures FICTIVES (dépôt public).
+ */
+
+use App\Crm\Campagnes\ReglageDestinataires;
+use App\Crm\Campagnes\ResolveurDestinataires;
+use App\Crm\Campagnes\Segments;
+use App\Crm\Emails\VerificationEmail;
+use App\Crm\FichesProtegees;
+use App\Crm\Joignabilite\Joignabilite;
+use App\Crm\NePasDemarcher\NePasDemarcher;
+use App\Models\User;
+use App\Support\ListeSuppression;
+use App\Support\WorkspaceContext;
+use Database\Seeders\PermissionsAndRolesSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Laravel\Sanctum\Sanctum;
+use Tests\Support\DoublonsFixtures as F;
+use Tests\Support\OriginesJeu;
+use Tests\TestCase;
+
+uses(TestCase::class, RefreshDatabase::class);
+
+const ETO_CLE = 'crm.provenance_tiers.cle_empreinte_telephone';
+
+beforeEach(function () {
+    $this->seed(PermissionsAndRolesSeeder::class);
+    $this->ws = F::espace('zz-exports');
+    config(['crm.ingest.business_workspace' => F::slug($this->ws)]);
+    etoCompte($this->ws);
+});
+
+function etoCompte(string $ws): void
+{
+    $u = User::create(['id' => (string) Str::uuid(), 'email' => 'eto-' . Str::random(8) . '@example.test', 'name' => 'ZZ', 'password_hash' => 'x',
+        'current_workspace_id' => $ws, 'first_login_completed_at' => now()]);
+    DB::table('user_workspaces')->insert(['user_id' => $u->id, 'workspace_id' => $ws, 'role_slug' => 'owner']);
+    setPermissionsTeamId($ws);
+    $u->assignRole('owner');
+    Sanctum::actingAs($u);
+}
+
+function etoOptOut(string $email): void
+{
+    DB::table('opt_out')->insert(['email_hash' => ListeSuppression::empreinte($email), 'scope' => 'business', 'source' => 'test', 'created_at' => now()]);
+}
+
+function etoNePasDemarcher(string $ws, string $siren): void
+{
+    WorkspaceContext::run($ws, fn () => NePasDemarcher::exclureSansFin($ws, $siren));
+}
+
+function etoValide(string $email): array
+{
+    return ['statut' => VerificationEmail::VALIDE, 'verifie_par' => VerificationEmail::SOURCE, 'empreinte' => VerificationEmail::empreinte($email), 'type' => 'generique'];
+}
+
+/** @return array<string, array<string, string>> première colonne => ligne du CSV */
+function etoLignes(object $t, string $route, string $cle): array
+{
+    $brut = $t->get('/api/v1/' . $route)->assertOk()->streamedContent();
+    $lignes = array_map(static fn (string $l): array => str_getcsv($l), explode("\n", trim(ltrim($brut, "\xEF\xBB\xBF"))));
+    $entete = array_shift($lignes);
+    $sortie = [];
+    foreach ($lignes as $l) {
+        $l = array_combine($entete, $l);
+        $sortie[$l[$cle]] = $l;
+    }
+
+    return $sortie;
+}
+
+test('entreprises : SIREN opposé et « ne pas démarcher » retirés ; adresse générale, domaine et numéros opposés vidés ; le reste sort', function () {
+    foreach (['ZZ SIREN' => '941000001', 'ZZ EXCLUE' => '941000002', 'ZZ GENERALE' => '941000003', 'ZZ DOMAINE' => '941000004', 'ZZ NUMERO' => '941000005', 'ZZ LIBRE' => '941000006'] as $nom => $siren) {
+        $d = Str::slug($nom) . '.example.test';
+        $ids[$nom] = F::fiche($this->ws, $nom, ['siren' => $siren, 'email_generic' => "contact@{$d}", 'phone' => '+3319900' . substr($siren, -4), 'best_email_confidence' => 'A']);
+        F::contact($this->ws, $ids[$nom], 'Ada', "NOM{$siren}", ['email' => "ada@{$d}", 'phone' => '+3363998' . substr($siren, -4)]);
+    }
+    F::contact($this->ws, $ids['ZZ NUMERO'], 'Bob', 'COLLEGUE', ['phone' => '+33639981111']);
+    // Un refus porté par la seule fiche d'une personne NOMMÉE, au numéro du standard de « ZZ GENERALE ».
+    F::contact($this->ws, $ids['ZZ LIBRE'], 'Zoe', 'REFUSE', ['phone' => '01 99 00 00 03', 'metadata' => json_encode(['telephone_ecarte_le' => '2026-12-01'])]);
+    F::opposerOrganisation($this->ws, '941000001');
+    etoNePasDemarcher($this->ws, '941000002');
+    etoOptOut('contact@zz-generale.example.test');
+    F::opposerDomaine($this->ws, 'zz-domaine.example.test');
+    F::opposerNumero($this->ws, '+33199000005');
+    F::opposerNumero($this->ws, '+33639980005');
+
+    // Le même fichier sous le rôle applicatif : le cloisonnement ne cache aucune opposition.
+    $proprietaire = $this->get('/api/v1/companies/export')->assertOk()->streamedContent();
+    DB::statement('SET LOCAL ROLE axion_app');
+    expect($this->get('/api/v1/companies/export')->assertOk()->streamedContent())->toBe($proprietaire);
+    DB::statement('RESET ROLE');
+
+    $l = etoLignes($this, 'companies/export', 'Dénomination');
+    expect(array_keys($l))->toBe(['ZZ GENERALE', 'ZZ DOMAINE', 'ZZ NUMERO', 'ZZ LIBRE'])
+        ->and($l['ZZ GENERALE']['Email'])->toBe('')->and($l['ZZ GENERALE']['Téléphone'])->toBe('')
+        ->and($l['ZZ GENERALE']['Contacts / dirigeants'])->toContain('ada@zz-generale.example.test')
+        ->and($l['ZZ DOMAINE']['Email'])->toBe('')->and($l['ZZ DOMAINE']['Confiance email'])->toBe('')
+        ->and($l['ZZ DOMAINE']['Contacts / dirigeants'])->toBe('')
+        ->and($l['ZZ NUMERO']['Téléphone'])->toBe('')
+        ->and($l['ZZ NUMERO']['Contacts / dirigeants'])->toContain('ada@zz-numero.example.test')->toContain('+33639981111')->not->toContain('+33639980005')
+        ->and($l['ZZ LIBRE']['Email'])->toBe('contact@zz-libre.example.test')->and($l['ZZ LIBRE']['Téléphone'])->toBe('+33199000006')
+        ->and($l['ZZ LIBRE']['Contacts / dirigeants'])->toContain('+33639980006')->toContain('Zoe REFUSE')->not->toContain('01 99 00 00 03');
+    $r = $this->get('/api/v1/companies/export');
+    expect($r->headers->get('X-Lignes-Exclues'))->toBe('2')->and($r->headers->get('X-Valeurs-Fermees'))->toBe('7');
+});
+
+test('entreprises : l’opposition est lue dans chaque lot, et dans le seul espace courant', function () {
+    DB::table('companies')->insert(array_map(fn (int $i): array => ['workspace_id' => $this->ws, 'siren' => (string) (942000000 + $i), 'denomination' => "ZZ {$i}",
+        'phone' => '+331' . (99010000 + $i), 'created_at' => now(), 'updated_at' => now()], range(1, 1002)));
+    foreach ([3, 1002] as $i) {
+        F::opposerOrganisation($this->ws, (string) (942000000 + $i));
+        F::opposerNumero($this->ws, '+331' . (99010000 + $i - 1));
+    }
+    $autre = F::espace('zz-autre');
+    F::opposerOrganisation($autre, '942000010');
+    F::opposerNumero($autre, '+33199010011');
+
+    $l = etoLignes($this, 'companies/export', 'Dénomination');
+    expect($l)->toHaveCount(1000)->not->toHaveKeys(['ZZ 3'])->not->toHaveKeys(['ZZ 1002'])
+        ->and($l['ZZ 2']['Téléphone'])->toBe('')->and($l['ZZ 1001']['Téléphone'])->toBe('')
+        ->and($l['ZZ 10']['Téléphone'])->toBe('+33199010010')->and($l['ZZ 11']['Téléphone'])->toBe('+33199010011');
+});
+
+test('oppositions illisibles : chaque export est refusé avec un message, jamais un fichier partiel', function () {
+    $org = F::fiche($this->ws, 'ZZ A', ['phone' => '+33199000001', 'email_generic' => 'a@zz-a.example.test']);
+    F::contact($this->ws, $org, 'Ada', 'A', ['email' => 'ada@zz-a.example.test']);
+    $m = DB::table('media')->insertGetId(['workspace_id' => $this->ws, 'name' => 'ZZ M', 'media_type' => 'radio', 'phone' => '+33199000002']);
+    DB::table('journalists')->insert(['workspace_id' => $this->ws, 'media_id' => $m, 'first_name' => 'Jo', 'last_name' => 'Martin', 'phone' => '+33199000003']);
+
+    config([ETO_CLE => null]);
+    foreach (['companies/export', 'media/export', 'journalists/export'] as $route) {
+        $this->get('/api/v1/' . $route)->assertStatus(503)->assertJsonPath('error', 'oppositions_illisibles')
+            ->assertJsonPath('message', 'Les oppositions n’ont pas pu être lues : l’export est refusé, aucun fichier n’est produit. Réessayez, ou prévenez l’administrateur.');
+    }
+
+    OriginesJeu::allumer();
+    DB::statement('ALTER TABLE envoi_oppositions_registre RENAME TO zz_registre');
+    $this->postJson('/api/v1/crm/contacts/export', ['company_ids' => [$org]])->assertStatus(503)->assertJsonPath('error', 'oppositions_illisibles');
+});
+
+test('médias et journalistes : organisation opposée retirée, numéro opposé vidé', function () {
+    foreach (['ZZ OPPOSE' => ['941000021', 'Durand'], 'ZZ EXCLU' => ['941000022', 'Petit'], 'ZZ OUVERT' => ['941000023', 'Martin'], 'ZZ DEUX' => ['941000024', 'Leroy']] as $nom => [$siren, $personne]) {
+        $n = substr($siren, -2);
+        $m = DB::table('media')->insertGetId(['workspace_id' => $this->ws, 'company_id' => F::fiche($this->ws, $nom, ['siren' => $siren]), 'name' => $nom,
+            'media_type' => 'radio', 'email' => "redac{$n}@zz.example.test", 'phone' => "+331990001{$n}"]);
+        DB::table('journalists')->insert(['workspace_id' => $this->ws, 'media_id' => $m, 'first_name' => 'Jo', 'last_name' => $personne, 'email' => "jo{$n}@zz.example.test", 'phone' => "+336399801{$n}"]);
+    }
+    DB::table('media')->where('name', 'ZZ DEUX')->update(['siren' => '941000021']); // son propre SIREN n'est pas celui de sa fiche : un seul suffit
+    F::opposerOrganisation($this->ws, '941000021');
+    etoNePasDemarcher($this->ws, '941000022');
+    F::opposerNumero($this->ws, '+33199000123');
+    F::opposerNumero($this->ws, '+33639980123');
+
+    $medias = etoLignes($this, 'media/export', 'Nom');
+    expect(array_keys($medias))->toBe(['ZZ OUVERT'])->and($medias['ZZ OUVERT']['Téléphone'])->toBe('')->and($medias['ZZ OUVERT']['Email rédaction'])->toBe('redac23@zz.example.test');
+    $journalistes = etoLignes($this, 'journalists/export', 'Nom');
+    expect(array_keys($journalistes))->toBe(['Martin'])->and($journalistes['Martin']['Téléphone'])->toBe('')->and($journalistes['Martin']['Email'])->toBe('jo23@zz.example.test');
+});
+
+test('sélection de contacts, personnes et origines : registre et « ne pas démarcher » respectés', function () {
+    OriginesJeu::allumer();
+    $ws = OriginesJeu::espace('axion-ia')->id;
+    config(['crm.ingest.business_workspace' => 'axion-ia']);
+    OriginesJeu::ouvrir($ws);
+    etoCompte($ws);
+    $ids = [];
+    foreach (['exclue' => '941000031', 'domaine' => '941000032', 'libre' => '941000033'] as $nom => $siren) {
+        $org = F::fiche($ws, "ZZ {$nom}", ['siren' => $siren]);
+        $ids[] = F::contact($ws, $org, 'Ada', $nom, ['email' => "ada@zz-{$nom}.example.test"]);
+        $p = OriginesJeu::personne($ws, "ada@zz-{$nom}.example.test", [OriginesJeu::entree(['post_ref' => "post_ref_{$nom}"])], ['company_id' => $org]);
+        DB::table('abonnements')->insert(['workspace_id' => $ws, 'personne_id' => $p, 'canal' => 'lettre', 'statut' => 'abonne', 'consent_at' => now(), 'dernier_evenement_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
+    }
+    etoNePasDemarcher($ws, '941000031');
+    F::opposerDomaine($ws, 'zz-domaine.example.test');
+
+    foreach ([
+        $this->post('/api/v1/crm/contacts/export', ['contact_ids' => $ids]),
+        $this->get('/api/v1/crm/personnes/export?inclure_non_prospectables=oui'),
+        $this->get('/api/v1/crm/origines/export'),
+    ] as $r) {
+        expect($r->assertOk()->streamedContent())->toContain('ada@zz-libre.example.test')->not->toContain('ada@zz-exclue')->not->toContain('ada@zz-domaine');
+        expect($r->headers->get('X-Lignes-Exclues'))->toBe('2');
+    }
+});
+
+test('prospects apporteurs : un numéro fermé à l’appel ou au SMS ne sort plus, la colonne dit toujours pourquoi', function () {
+    $site = (string) Str::uuid();
+    DB::table('collecte_sites')->insert(['id' => $site, 'workspace_id' => $this->ws, 'domaine' => 'zz.example.test']);
+    foreach (['Fermé' => '+33639980041', 'Ouvert' => '+33639980042'] as $nom => $tel) {
+        DB::table('commerciaux_collectes')->insert(['id' => (string) Str::uuid(), 'workspace_id' => $this->ws, 'site_id' => $site, 'url' => 'https://zz.example.test/' . Str::slug($nom), 'moteur' => 'http', 'nom' => $nom, 'telephone' => $tel]);
+    }
+    F::opposerNumero($this->ws, '+33639980041');
+
+    $l = etoLignes($this, 'prospects-apporteurs/export', 'Nom');
+    expect($l['Fermé']['Téléphone'])->toBe('')->and($l['Fermé']['Oppositions'])->not->toBe('')->and($l['Ouvert']['Téléphone'])->toContain('33639980042');
+});
+
+test('liste manuelle et membres d’audience : le serveur dit ce qui est opposé, le fichier de l’écran le laisse', function () {
+    $liste = DB::table('listes_manuelles')->insertGetId(['workspace_id' => $this->ws, 'nom' => 'ZZ', 'created_at' => now(), 'updated_at' => now()]);
+    $audience = DB::table('email_audiences')->insertGetId(['workspace_id' => $this->ws, 'name' => 'ZZ', 'criteria' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+    foreach (['ZZ EXCLUE' => '941000051', 'ZZ GENERALE' => '941000052', 'ZZ LIBRE' => '941000053'] as $nom => $siren) {
+        $org = F::fiche($this->ws, $nom, ['siren' => $siren, 'email_generic' => Str::slug($nom) . '@zz.example.test']);
+        DB::table('listes_manuelles_membres')->insert(['workspace_id' => $this->ws, 'liste_id' => $liste, 'company_id' => $org, 'origine' => 'coche']);
+        DB::table('audience_members')->insert(['workspace_id' => $this->ws, 'audience_id' => $audience, 'company_id' => $org, 'added_at' => now()]);
+    }
+    etoNePasDemarcher($this->ws, '941000051');
+    etoOptOut('zz-generale@zz.example.test');
+
+    $membres = array_column($this->getJson("/api/v1/listes-manuelles/{$liste}/membres")->assertOk()->json('data'), 'export', 'denomination');
+    expect($membres)->toEqual(['ZZ EXCLUE' => 'retiree', 'ZZ GENERALE' => 'adresse_fermee', 'ZZ LIBRE' => 'ouverte']);
+    $noms = array_column($this->getJson("/api/v1/audiences/{$audience}/members")->assertOk()->json('data'), 'denomination');
+    expect($noms)->toEqualCanonicalizing(['ZZ GENERALE', 'ZZ LIBRE']);
+});
+
+test('R3 : l’aperçu d’une audience et le fichier des destinataires écartent registre et « ne pas démarcher », et comptent pareil', function () {
+    // Le segment et l'audience ne se recouvrent jamais (`FichesProtegees`) : le même jeu, d'abord dans l'une, puis dans l'autre.
+    $tag = F::tag($this->ws, 'zz-cible');
+    foreach (['siren' => '941000061', 'exclue' => '941000062', 'domaine' => '941000063', 'libre' => '941000064'] as $nom => $siren) {
+        $e = "contact@zz-{$nom}.example.test";
+        F::lier($this->ws, F::fiche($this->ws, "ZZ {$nom}", ['siren' => $siren, 'email_generic' => $e, 'signals' => json_encode(['email_generic_verification' => etoValide($e)])]), $tag);
+    }
+    F::opposerOrganisation($this->ws, '941000061');
+    etoNePasDemarcher($this->ws, '941000062');
+    F::opposerDomaine($this->ws, 'zz-domaine.example.test');
+    $resoudre = fn (): array => app(ResolveurDestinataires::class)->resoudre($this->ws, ['all' => [['field' => 'tags', 'op' => 'contains_any', 'value' => ['zz-cible']]]], new ReglageDestinataires(ReglageDestinataires::GENERIQUE), null);
+
+    $apercu = $resoudre();
+    expect(array_column($apercu['lignes'], 'email'))->toBe(['contact@zz-libre.example.test'])->and($apercu['exclues']['opposition'])->toBe(3);
+
+    DB::table('tags')->where('id', $tag)->update(['slug' => FichesProtegees::TAG_ORGANISATEURS]);
+    $fichier = tempnam(sys_get_temp_dir(), 'eto');
+    try {
+        expect(Artisan::call('crm:campagne:destinataires', ['segment' => Segments::ORGANISATEURS_EVENEMENTS, 'sortie' => $fichier]))->toBe(0);
+        $sortie = Artisan::output();
+        expect(substr_count((string) file_get_contents($fichier), "\n"))->toBe(1)->and((string) file_get_contents($fichier))->toContain('contact@zz-libre.example.test')
+            ->and(F::compteur($sortie, 'ecartees_opposition'))->toBe(3);
+
+        // Illisible : ni aperçu ni fichier, et l'ancien fichier n'est pas écrasé.
+        file_put_contents($fichier, 'avant');
+        DB::statement('ALTER TABLE envoi_oppositions_registre RENAME TO zz_registre');
+        expect(Artisan::call('crm:campagne:destinataires', ['segment' => Segments::ORGANISATEURS_EVENEMENTS, 'sortie' => $fichier]))->toBe(1)
+            ->and(file_get_contents($fichier))->toBe('avant');
+        DB::table('tags')->where('id', $tag)->update(['slug' => 'zz-cible']);
+        expect($resoudre)->toThrow('Les oppositions n’ont pas pu être lues');
+        $this->postJson('/api/v1/audiences/apercu-destinataires', ['criteria' => ['all' => [['field' => 'tags', 'op' => 'contains_any', 'value' => ['zz-cible']]]]])
+            ->assertStatus(503)->assertJsonPath('error', 'oppositions_illisibles');
+    } finally {
+        unlink($fichier);
+    }
+});
+
+test('R11 : une entreprise opposée ne s’affiche plus « part en campagne », sur la fiche tout de suite et au calcul suivant', function () {
+    $id = [];
+    foreach (['exclue' => '941000071', 'generale' => '941000072', 'libre' => '941000073'] as $nom => $siren) {
+        $e = "contact@zz-{$nom}.example.test";
+        $id[$nom] = F::fiche($this->ws, "ZZ {$nom}", ['siren' => $siren, 'email_generic' => $e, 'joignabilite' => Joignabilite::EMAIL_VALIDE, 'signals' => json_encode(['email_generic_verification' => etoValide($e)])]);
+    }
+    // Une personne non vérifiée reste joignable « à vérifier » quand la boîte générale, elle, est opposée.
+    F::contact($this->ws, $id['generale'], 'Ada', 'A', ['email' => 'ada@zz-generale.example.test', 'joignabilite' => Joignabilite::EMAIL_NON_VERIFIE]);
+    etoNePasDemarcher($this->ws, '941000071');
+    etoOptOut('contact@zz-generale.example.test');
+    $attendu = ['exclue' => Joignabilite::EMAIL_INTERDIT, 'generale' => Joignabilite::EMAIL_NON_VERIFIE, 'libre' => Joignabilite::EMAIL_VALIDE];
+
+    foreach ($attendu as $nom => $etat) {
+        expect($this->getJson("/api/v1/companies/{$id[$nom]}")->assertOk()->json('joignabilite'))->toBe($etat, $nom)
+            ->and(DB::table('companies')->where('id', $id[$nom])->value('joignabilite'))->toBe(Joignabilite::EMAIL_VALIDE);
+    }
+    expect(Artisan::call('crm:joignabilite:calculer', ['--workspace' => F::slug($this->ws)]))->toBe(0);
+    foreach ($attendu as $nom => $etat) {
+        expect(DB::table('companies')->where('id', $id[$nom])->value('joignabilite'))->toBe($etat, $nom);
+    }
+});

@@ -1,8 +1,11 @@
 /** Appels d'API et mutations des écrans de réponses (contrat : `backend/openapi/envoi/reponses.yaml`). */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, reponsePerdue } from '@/lib/api';
+import { toast } from 'sonner';
+import { useEcranQuitte } from '@/components/ui';
+import { api, GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import type { components } from '@/features/envoi/api/reponses';
 import type { components as communs } from '@/features/envoi/api/commun';
+import { ECHEC_STOP, EXTENSION, STOP_A_REDEMANDER } from './libelles';
 
 export type ReponseResume = communs['schemas']['ReponseResume'];
 export type ReponseApresGeste = components['schemas']['ReponseApresGeste'];
@@ -63,24 +66,45 @@ export function useRaccourcis() {
   });
 }
 
-function useGeste<V>(appel: (v: V) => Promise<ReponseApresGeste>) {
+interface SuitesGeste<V> {
+  reussi?: (r: ReponseApresGeste, v: V) => void;
+  echoue?: (e: unknown, v: V) => void;
+}
+
+function useGeste<V>(appel: (v: V) => Promise<ReponseApresGeste>, suites: SuitesGeste<V> = {}) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: appel,
     // Sans `return` : la mutation n’attend pas la relecture de la file. Les
     // rappels passés à `mutate(...)` partent alors AVANT que la réponse traitée
     // quitte la liste (et démonte l'écran qui les a posés).
-    onSuccess: () => {
+    onSuccess: (r, v) => {
       void client.invalidateQueries({ queryKey: RACINE });
+      suites.reussi?.(r, v);
     },
-    onError: (e) => { if (reponsePerdue(e)) void client.invalidateQueries({ queryKey: RACINE }); },
+    onError: (e, v) => {
+      if (reponsePerdue(e)) void client.invalidateQueries({ queryKey: RACINE });
+      suites.echoue?.(e, v);
+    },
   });
 }
 
+interface GesteClasser { id: string; classement: ClassementReponse; creer_tache?: boolean; toute_organisation?: boolean }
+
 export function useClasser() {
-  return useGeste(async (v: { id: string; classement: ClassementReponse; creer_tache?: boolean; toute_organisation?: boolean }) => {
+  const quitte = useEcranQuitte();
+  return useGeste(async (v: GesteClasser) => {
     const { id, ...corps } = v;
     return (await api.post<ReponseApresGeste>(`/envoi/reponses/${id}/classer`, corps)).data;
+  }, {
+    // Page quittée pendant un STOP : ce qui n'est pas enregistré, ou pas su, se dit quand même. Personne n'est nommé.
+    reussi: (r) => {
+      const extension = r.resume_crm?.extension_organisation;
+      if (quitte() && extension !== undefined && extension !== 'enregistree') toast.error(EXTENSION[extension]);
+    },
+    echoue: (e, v) => {
+      if (quitte() && v.classement === 'stop') toast.error(reponsePerdue(e) ? `STOP d’une réponse reçue. ${GESTE_PERDU} Retournez dans « Réponses ». ${STOP_A_REDEMANDER}` : ECHEC_STOP);
+    },
   });
 }
 

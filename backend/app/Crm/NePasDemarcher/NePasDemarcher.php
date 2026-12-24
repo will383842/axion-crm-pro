@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
  * V2-38 / V2-39 — LES ENTREPRISES À NE PAS DÉMARCHER.
  *
  * Liste reçue par le canal signé `/internal/ne-pas-demarcher` : SIREN ou SIRET, date de fin facultative, JAMAIS de motif.
+ * S'y ajoute le STOP d'une réponse « étendu à toute l'organisation » (`exclureSansFin`).
  * Ajout seul : une levée ou une prolongation est une nouvelle ligne, la plus récente d'un même (SIREN, SIRET) fait foi.
  *
  * HYPOTHÈSE (à confirmer) : une fiche du CRM est une entreprise (un SIREN) ; une entrée avec SIRET exclut donc toute la fiche de
@@ -34,6 +35,19 @@ final class NePasDemarcher
 
             return ['recues' => count($lignes), 'ajoutees' => $ajoutees];
         });
+    }
+
+    /**
+     * STOP étendu à l'organisation : ce SIREN n'est plus à démarcher, sans date de fin. À appeler DANS la transaction du STOP et sous
+     * le contexte de l'espace. Rejouable. La sélection lit TOUS les espaces : si une levée reçue dans un autre espace est plus récente
+     * que notre ligne, on en ajoute une.
+     */
+    public static function exclureSansFin(string $workspaceId, string $siren): void
+    {
+        $l = ['siren' => $siren, 'siret' => null, 'fin_le' => null];
+        if (self::ajouterSiChangee($workspaceId, $l) === 0 && self::exclues($workspaceId, [$siren], '9999-12-31') === []) {
+            DB::insert('INSERT INTO entreprises_ne_pas_demarcher (workspace_id, siren, empreinte) VALUES (?, ?, ?)', [$workspaceId, $siren, self::empreinte($siren, null, null)]);
+        }
     }
 
     /** @param  array{siren: string, siret: ?string, fin_le: ?string}  $l */

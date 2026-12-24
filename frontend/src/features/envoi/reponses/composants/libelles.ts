@@ -1,5 +1,6 @@
 /** Libellés, tons et mise en forme communs aux écrans des réponses (Envoi). */
 import type { components } from '@/features/envoi/api/commun';
+import type { components as reponses } from '@/features/envoi/api/reponses';
 import type { StatusTone } from '@/components/ui';
 
 export type Reponse = components['schemas']['ReponseResume'];
@@ -24,6 +25,16 @@ export const EFFET_SUGGESTION: Record<Classement, string> = {
   absence: 'Poser l’étape « répondu » et reprendre la séquence au retour de la personne.',
   stop: 'Mettre la personne à l’écart des envois (ses données sont conservées).',
   a_rattacher: 'Rattacher la réponse à une fiche.',
+};
+
+export const ECHEC_STOP = 'Le STOP n’a pas été enregistré : cette personne n’est pas encore à l’écart. Réessayez.';
+export const STOP_A_REDEMANDER = 'Confirmez de nouveau le STOP : le demander deux fois est sans risque.';
+
+/** STOP étendu à toute l'organisation : ce que le serveur a vraiment enregistré. */
+export const EXTENSION: Record<NonNullable<reponses['schemas']['ResumeCrm']['extension_organisation']>, string> = {
+  enregistree: 'L’entreprise n’est plus à démarcher : les campagnes ne lui écriront plus.',
+  entreprise_inconnue: 'Le STOP de la personne est enregistré, mais l’extension à toute l’organisation n’a pas pu être enregistrée : aucune entreprise certaine n’est liée à cette réponse.',
+  sans_siren: 'Le STOP de la personne est enregistré, mais l’extension à toute l’organisation n’a pas pu être enregistrée : cette entreprise n’a pas de SIREN dans le CRM.',
 };
 
 /** Les classements qui créent une tâche dans le CRM. */

@@ -32,20 +32,26 @@ final class ValeurOpposee
         if (self::organisation($workspaceId, $siren)) {
             return $numeros;
         }
-        if ($companyId === null) {
-            return $opposes;
-        }
-        // Corbeille COMPRISE (deleted_at ignoré exprès) : un refus reste un refus.
-        $refus = DB::table('contacts')->where('workspace_id', $workspaceId)->where('company_id', $companyId)
-            ->whereNotNull('phone')->whereRaw("COALESCE(metadata ->> 'telephone_ecarte_le', metadata ->> 'opposition_presse_le') IS NOT NULL")->pluck('phone')
-            ->map(static fn (mixed $p): ?string => NormaliseurTelephone::normaliser((string) $p))->filter()->all();
-        foreach ($numeros as $numero) {
-            if (in_array(NormaliseurTelephone::normaliser($numero), $refus, true)) {
-                $opposes[] = $numero;
-            }
-        }
 
-        return array_values(array_unique($opposes));
+        return $companyId === null ? $opposes : array_values(array_unique([...$opposes, ...self::refusesParContacts($workspaceId, [$companyId], $numeros)]));
+    }
+
+    /**
+     * Ceux de ces numéros que porte un contact de l'une de ces fiches qui refuse les appels ou s'est opposé à la presse.
+     *
+     * @param  list<int>  $companyIds
+     * @param  list<string>  $numeros
+     * @return list<string>
+     */
+    public static function refusesParContacts(string $workspaceId, array $companyIds, array $numeros): array
+    {
+        // Corbeille COMPRISE (deleted_at ignoré exprès) : un refus reste un refus. Les fiches sans numéro sont écartées APRÈS la lecture :
+        // demandé à Postgres, « phone non nul » lui ferait lire en entier l'index des numéros au lieu de chercher par fiche.
+        $refus = DB::table('contacts')->where('workspace_id', $workspaceId)->whereIn('company_id', $companyIds)
+            ->whereRaw("COALESCE(metadata ->> 'telephone_ecarte_le', metadata ->> 'opposition_presse_le') IS NOT NULL")->pluck('phone')
+            ->map(static fn (mixed $p): ?string => NormaliseurTelephone::normaliser((string) $p))->filter()->all();
+
+        return array_values(array_filter($numeros, static fn (string $n): bool => in_array(NormaliseurTelephone::normaliser($n), $refus, true)));
     }
 
     /** L'adresse (sous n'importe laquelle de ses formes), son domaine ou l'organisation (`$siren`) sont-ils opposés (`StatutOpposition`) ? */

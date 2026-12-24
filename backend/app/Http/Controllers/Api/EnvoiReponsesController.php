@@ -56,8 +56,13 @@ class EnvoiReponsesController extends ApiController
         if (! is_string($classement) || ! in_array($classement, ServiceReponses::CLASSEMENTS, true)) {
             return $this->erreur('validation', 'Ce classement n’existe pas.', 422);
         }
+        // Booléen strict, et pour un STOP seulement : une extension demandée n'est jamais ignorée en silence.
+        $etendre = $request->json()->has('toute_organisation') ? $request->json('toute_organisation') : false;
+        if (! is_bool($etendre) || ($etendre && $classement !== 'stop')) {
+            return $this->erreur('validation', 'L’extension à toute l’organisation se demande par vrai ou faux, et pour un STOP seulement.', 422);
+        }
         try {
-            $r = ctype_digit($id) ? $this->service->classer($this->espace(), (string) $request->user()?->getAuthIdentifier(), (int) $id, $classement, $request->json('creer_tache') === true) : null;
+            $r = ctype_digit($id) ? $this->service->classer($this->espace(), (string) $request->user()?->getAuthIdentifier(), (int) $id, $classement, $request->json('creer_tache') === true, $etendre) : null;
         } catch (\DomainException $e) {
             if ($e->getMessage() === ServiceReponses::STOP_DEFINITIF) {
                 return $this->stopDefinitif();

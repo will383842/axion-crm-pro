@@ -4,6 +4,7 @@ namespace App\Envoi\Reponses;
 
 use App\Crm\Ingest\ContactUpserter;
 use App\Crm\Ingest\IngestOutcome;
+use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Envoi\Desinscription\EnregistrerOpposition;
 use App\Envoi\Desinscription\OpposerAdresse;
 use App\Support\ListeSuppression;
@@ -227,15 +228,19 @@ final class ServiceReponses
      * Classement HUMAIN. « stop » : opposition d'abord (idempotente), puis la ligne de classement.
      * Rejouer le même geste ne crée ni seconde opposition ni seconde ligne ; un rejeu de « stop » refait les effets.
      *
+     * `$touteOrganisation` (STOP seulement) : l'entreprise liée à la réponse n'est plus à démarcher (`NePasDemarcher`, sans date de fin),
+     * dans la même transaction ; aucune autre personne n'est opposée. Vaut aussi pour un STOP déjà classé. Impossible : le STOP est
+     * gardé et `resume_crm.extension_organisation` le dit.
+     *
      * Corriger depuis « Traitées » : permis, sauf si le classement courant est « stop » et le nouveau ne l'est pas.
      *
      * @return array<string, mixed>|null
      *
      * @throws \DomainException `stop_definitif` (aucune ligne écrite) ; la route RR-6B le traduit en 409
      */
-    public function classer(string $ws, string $userId, int $id, string $classement, bool $creerTache = false): ?array
+    public function classer(string $ws, string $userId, int $id, string $classement, bool $creerTache = false, bool $touteOrganisation = false): ?array
     {
-        return WorkspaceContext::run($ws, function () use ($ws, $userId, $id, $classement, $creerTache): ?array {
+        return WorkspaceContext::run($ws, function () use ($ws, $userId, $id, $classement, $creerTache, $touteOrganisation): ?array {
             $l = $this->ligne($ws, $id);
             if ($l === null) {
                 return null;
@@ -249,7 +254,8 @@ final class ServiceReponses
                 }
             }
             // Ligne de classement, puis arrêts, puis tâche : une seule transaction (rien d'écrit si la tâche échoue ; le rejeu refait tout).
-            $tache = DB::transaction(function () use ($ws, $userId, $id, $classement, $creerTache, $l): ?string {
+            $extension = null;
+            $tache = DB::transaction(function () use ($ws, $userId, $id, $classement, $creerTache, $touteOrganisation, $l, &$extension): ?string {
                 $this->verrou($ws, $id);
                 $courant = $this->courant($ws, $id);
                 if ($courant !== null && $courant['geste'] === 'classement' && $courant['auteur'] === 'humain' && $courant['classement'] === 'stop' && $classement !== 'stop') {
@@ -261,15 +267,40 @@ final class ServiceReponses
                         'confiance' => 100, 'auteur' => 'humain', 'auteur_id' => $userId, 'cree_le' => now(),
                     ]);
                 }
+                if ($touteOrganisation && $classement === 'stop') {
+                    $extension = $this->etendre($ws, $l);
+                }
 
                 return $this->effets->appliquer($ws, $l, $classement, $creerTache);
             });
 
             return $this->resumeDe($ws, $id) + [
                 'resume_crm' => ['classement' => $classement, 'le' => now()->utc()->format('Y-m-d\TH:i:s\Z'),
-                    'lien' => '/envoi/reponses/' . $id, 'tache' => $tache, 'opposition' => $classement === 'stop'],
+                    'lien' => '/envoi/reponses/' . $id, 'tache' => $tache, 'opposition' => $classement === 'stop']
+                    + ($extension === null ? [] : ['extension_organisation' => $extension]),
             ];
         });
+    }
+
+    /**
+     * L'entreprise de la réponse n'est plus à démarcher. Plusieurs SIREN possibles : on ne devine pas.
+     *
+     * @param  LigneReponse  $l
+     * @return string enregistree | entreprise_inconnue | sans_siren
+     */
+    private function etendre(string $ws, object $l): string
+    {
+        $entreprises = $this->effets->entreprises($ws, $l);
+        if (count($entreprises) !== 1) {
+            return 'entreprise_inconnue';
+        }
+        $siren = (string) reset($entreprises);
+        if (preg_match('/^[0-9]{9}$/D', $siren) !== 1) {
+            return 'sans_siren';
+        }
+        NePasDemarcher::exclureSansFin($ws, $siren);
+
+        return 'enregistree';
     }
 
     /**

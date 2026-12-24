@@ -107,11 +107,19 @@ paths:
                 toute_organisation:
                   type: boolean
                   default: false
-                  description: Pour « stop » — opposition étendue à toute l'organisation.
+                  description: |
+                    Pour « stop » seulement (422 sinon, ou si ce n'est pas un booléen). L'entreprise liée à la réponse n'est plus à
+                    démarcher, sans date de fin ; aucune autre personne n'est opposée. Vaut aussi pour un STOP déjà classé.
+                    Le résultat est dans `resume_crm.extension_organisation`.
       responses:
         '200': { $ref: '#/components/responses/Reponse' }
         '409':
           description: Le classement courant est un STOP (`stop_definitif`), qui ne se corrige pas.
+          content:
+            application/json:
+              schema: { $ref: './commun.yaml#/components/schemas/Erreur' }
+        '422':
+          description: "Classement inconnu, `toute_organisation` non booléen, ou demandé pour un autre classement que « stop »."
           content:
             application/json:
               schema: { $ref: './commun.yaml#/components/schemas/Erreur' }
@@ -252,6 +260,12 @@ components:
           type: boolean
           default: false
           description: Vrai si le contact est mis à l'écart des envois (données gardées).
+        extension_organisation:
+          type: string
+          enum: [enregistree, entreprise_inconnue, sans_siren]
+          description: |
+            Présent seulement si `toute_organisation` a été demandé. Autre que `enregistree` : le STOP de la personne est enregistré,
+            mais pas l'extension (aucune entreprise certaine liée à la réponse, ou entreprise sans SIREN).
     ReponseApresGeste:
       allOf:
         - $ref: './commun.yaml#/components/schemas/ReponseResume'

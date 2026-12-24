@@ -26,8 +26,8 @@ final class AjoutContact
 
     /**
      * @param  array<string, mixed>  $d  entrée déjà validée
-     * @return array<string, mixed> `etat` : cree, fusionne, doublons (+ `doublons`), doublon, opposition, introuvable,
-     *                              fusion_invalide, organisation_introuvable, organisation_ambigue ; `fiche` pour cree/fusionne
+     * @return array<string, mixed> `etat` : cree, fusionne, doublons (+ `doublons`), doublon, opposition, adresse_fermee (rebond ou
+     *                              syntaxe invalide, sans opposition), introuvable, fusion_invalide, organisation_introuvable, organisation_ambigue ; `fiche` pour cree/fusionne
      */
     public function ajouter(string $workspaceId, array $d, string $userId): array
     {
@@ -45,7 +45,7 @@ final class AjoutContact
             // 1. Opposition / effacement : refus avant toute écriture, y compris pour « garder » et « fusionner ».
             $verdict = $this->opposition($workspaceId, $email, $siren, $prenom, $nom);
             if ($verdict['opposee']) {
-                return ['etat' => 'opposition'];
+                return ['etat' => $this->opposition($workspaceId, $email, $siren, $prenom, $nom, true)['opposee'] ? 'opposition' : 'adresse_fermee'];
             }
 
             $choix = $d['doublon'] ?? null;

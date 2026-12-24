@@ -3,7 +3,7 @@ import { Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button, QueryErrorState, RelecturePerdue, Skeleton } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
-import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, EFFET_SUGGESTION, formaterDate, initiales, nomComplet, type Classement } from './libelles';
+import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, ECHEC_STOP, EFFET_SUGGESTION, STOP_A_REDEMANDER, formaterDate, initiales, nomComplet, type Classement } from './libelles';
 import { FilMessages } from './FilMessages';
 import { FormulaireReponse } from './FormulaireReponse';
 import { Initiales, PastilleClassement } from './PastilleClassement';
@@ -54,10 +54,12 @@ export function DetailReponse({ id, stopOuvert, onStopOuvert, onGeste }: DetailR
         onError: (e) => {
           const stop = classement === 'stop';
           if (!reponsePerdue(e)) {
-            setErreur({ stop, texte: stop ? 'Le STOP n’a pas été enregistré : cette personne n’est pas encore à l’écart. Réessayez.' : 'Le classement n’a pas pu être enregistré. Rien n’est perdu : réessayez dans un instant.' });
+            setErreur({ stop, texte: stop ? ECHEC_STOP : 'Le classement n’a pas pu être enregistré. Rien n’est perdu : réessayez dans un instant.' });
             return;
           }
-          setErreur({ stop, texte: `${GESTE_PERDU} ${stop ? 'Confirmez de nouveau le STOP : le demander deux fois est sans risque.' : 'Regardez si la réponse est encore à traiter avant de recommencer.'}` });
+          setErreur({ stop, texte: `${GESTE_PERDU} ${stop ? STOP_A_REDEMANDER : 'Regardez si la réponse est encore à traiter avant de recommencer.'}` });
+          // Le STOP relu ne dit rien de l'extension : seule une nouvelle confirmation le dira.
+          if (options.toute_organisation) return;
           // La réponse relue (la demande est déjà partie, voir `useGeste`) dit si le classement est enregistré.
           void detail.refetch({ cancelRefetch: false }).then(({ data }) => {
             if (data?.reponse.traitee !== true || data.reponse.classement !== classement) return;

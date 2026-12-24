@@ -246,3 +246,14 @@ test('9. test de source : ImportContacts ne supprime rien', function () {
     $src = (string) file_get_contents(base_path('app/Crm/Contacts/ImportContacts.php'));
     expect(preg_match('/forceDelete|->delete\(|DELETE\s+FROM/i', $src))->toBe(0);
 });
+
+test('import : une adresse en rebond est refusée sous son propre code, pas comme une personne opposée', function (string $route) {
+    ListeSuppression::inscrire('claire@example.test', ListeSuppression::REBOND_DUR, 'test');
+    ListeSuppression::inscrire('olga@example.test', ListeSuppression::PLAINTE, 'test');
+    $this->actingAs(imActeur($this->espaceA->id, 'operator'));
+
+    $r = $this->postJson('/api/v1/crm/contacts/import' . $route, ['lignes' => [imLigne(2), imLigne(3, ['nom' => 'Opposee', 'email' => 'olga@example.test'])]])->assertOk();
+
+    expect($r->json($route === '' ? 'rapport.refusees' : 'refusees'))->toBe([['ligne' => 2, 'raison' => 'adresse_fermee'], ['ligne' => 3, 'raison' => 'opposition']])
+        ->and(DB::table('contacts')->where('email', 'claire@example.test')->exists())->toBeFalse();
+})->with(['contrôle' => ['/controle'], 'import' => ['']]);

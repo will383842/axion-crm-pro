@@ -577,23 +577,6 @@ test('planification : mensuelle le 4 (dimanche et lundi compris), reprise les au
 
 // ── Sous le rôle de production (axion_app, RLS forcée) ──────────────────────
 
-/** Le plan d'une requête, sous `axion_app`, sans balayage séquentiel permis. */
-function mamPlan(string $espace, string $sql, array $liaisons): string
-{
-    $app = DB::connection('pgsql_app');
-    $app->select('SELECT set_config(?, ?, false)', ['app.current_workspace_id', $espace]);
-    $app->statement('SET enable_seqscan = off');
-    try {
-        $lignes = $app->select('EXPLAIN ' . $sql, $liaisons);
-    } finally {
-        $app->statement('RESET enable_seqscan');
-        $app->select('SELECT set_config(?, ?, false)', ['app.current_workspace_id', '']);
-        $app->disconnect();
-    }
-
-    return implode("\n", array_map(static fn ($l): string => (string) array_values((array) $l)[0], $lignes));
-}
-
 test('index : la passe prioritaire et la lecture par SIREN sont indexées sous axion_app (4,35 M de fiches)', function () {
     $index = DB::selectOne(
         'SELECT i.indisvalid AS valide, pg_get_indexdef(i.indexrelid) AS def
@@ -606,30 +589,21 @@ test('index : la passe prioritaire et la lecture par SIREN sont indexées sous a
         ->and($index->def)->toContain("'insee'")
         ->and($index->def)->toContain('deleted_at IS NULL');
 
-    $espace = (string) Str::uuid();
+    $ws = F::espace('zz-insee-plan');
     DB::enableQueryLog();
-    MiseAJourMensuelle::fichesPrioritaires($espace, '2026-07-06', 100);
+    MiseAJourMensuelle::fichesPrioritaires($ws, '2026-07-06', 100);
     $requete = collect(DB::getQueryLog())->last();
     DB::disableQueryLog();
-    // Table sans donnée : son plan dépend de ce que les tests précédents ont
-    // laissé (statistiques, pages mortes) et d'une analyse automatique en cours
-    // de route. État normalisé et autovacuum coupé le temps de la mesure.
-    $planPriorite = StatistiquesPlanStables::figer(mamProprio(), ['companies'], static function () use ($espace, $requete): string {
-        StatistiquesPlanStables::rendre(mamProprio(), ['companies']);
 
-        return mamPlan($espace, $requete['query'], $requete['bindings']);
-    }, mamProprio());
-    expect($planPriorite)->toContain('idx_companies_insee_priorite');
-
-    // La lecture par SIREN : sur une table vide, le planificateur choisit au
-    // hasard. On sème donc un volume (fictif) et des statistiques, et on lit
-    // le plan sous le rôle de production DANS la transaction du test.
-    $ws = F::espace('zz-insee-plan');
+    // Sur une table vide, le planificateur choisit selon la taille des index
+    // laissée par les tests précédents. On sème donc un volume (fictif) et des
+    // statistiques — 1 fiche tiers pour 400 fiches INSEE — et on lit les deux
+    // plans sous le rôle de production DANS la transaction du test.
     // SIREN à clé de Luhn INVALIDE (réserve 8) : jamais une entreprise réelle.
     foreach (array_chunk(range(1, 20000), 1000) as $paquet) {
         DB::table('companies')->insert(array_map(static fn (int $g): array => [
             'workspace_id' => $ws, 'siren' => mamSirenNumero(500000 + $g), 'denomination' => 'ZZ Plan ' . $g,
-            'discovery_source' => 'insee', 'created_at' => now(), 'updated_at' => now(),
+            'discovery_source' => $g % 400 === 0 ? 'federations-2026' : 'insee', 'created_at' => now(), 'updated_at' => now(),
         ], $paquet));
     }
     // Le plan dépend des statistiques : autovacuum coupé le temps de la mesure
@@ -637,18 +611,21 @@ test('index : la passe prioritaire et la lecture par SIREN sont indexées sous a
     // laissant `reltuples`/`relpages` même après l'annulation de la transaction —
     // les compteurs sont remis à zéro une fois celle-ci terminée.
     $this->beforeApplicationDestroyed(static fn () => StatistiquesPlanStables::rendre(mamProprio(), ['companies']));
-    $parSiren = StatistiquesPlanStables::figer(DB::connection(), ['companies'], static function () use ($ws): string {
+    [$planPriorite, $parSiren] = StatistiquesPlanStables::figer(DB::connection(), ['companies'], static function () use ($ws, $requete): array {
         StatistiquesPlanStables::analyser(DB::connection(), ['companies']);
         DB::statement('SET LOCAL ROLE axion_app');
         try {
             DB::select('SELECT set_config(?, ?, true)', ['app.current_workspace_id', $ws]);
-            $lignes = DB::select('EXPLAIN SELECT id FROM companies WHERE workspace_id = ? AND siren IN (?, ?)', [$ws, mamSirenNumero(500001), mamSirenNumero(500002)]);
+            $priorite = DB::select('EXPLAIN ' . $requete['query'], $requete['bindings']);
+            $siren = DB::select('EXPLAIN SELECT id FROM companies WHERE workspace_id = ? AND siren IN (?, ?)', [$ws, mamSirenNumero(500001), mamSirenNumero(500002)]);
         } finally {
             DB::statement('RESET ROLE');
         }
 
-        return implode("\n", array_map(static fn ($l): string => (string) array_values((array) $l)[0], $lignes));
+        return array_map(static fn (array $lignes): string => implode("\n", array_map(static fn ($l): string => (string) array_values((array) $l)[0], $lignes)), [$priorite, $siren]);
     });
+    expect($planPriorite)->toContain('idx_companies_insee_priorite')
+        ->and($planPriorite)->not->toContain('Seq Scan');
     expect($parSiren)->toContain('companies_workspace_id_siren_key')
         ->and($parSiren)->not->toContain('Seq Scan');
 });

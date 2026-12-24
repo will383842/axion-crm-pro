@@ -603,7 +603,7 @@ it('plage déjà enregistrée sans heure pile : jamais servie, avertissement au 
     Log::shouldHaveReceived('warning')->withArgs(fn (string $m, array $c): bool => str_contains($m, 'aucune heure pile') && $c === ['site_id' => $site, 'plage_horaire' => '09:15-09:45'])->twice();
 })->with('passages planifiés');
 
-it('deux lancements concurrents, en processus réels sous le rôle applicatif : un seul passage', function () {
+it('lancements concurrents, en processus réels sous le rôle applicatif, verrou Redis réel : un seul passage', function (array $modes) {
     $proprio = DB::connection('pgsql_owner'); // hors de la transaction du test : les processus doivent voir les données
     $defaut = DB::getDefaultConnection();
     DB::setDefaultConnection('pgsql_owner');
@@ -614,8 +614,14 @@ it('deux lancements concurrents, en processus réels sous le rôle applicatif : 
     }
     try {
         $depart = sprintf('%.4F', microtime(true) + 3);
-        foreach ([0, 1] as $i) {
-            $procs[$i] = proc_open([PHP_BINARY, base_path('tests/Support/passage-planifie-concurrent.php'), $ws, $site, '2026-12-16 10:00:00', $depart], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $tubes[$i]);
+        foreach ($modes as $i => $mode) {
+            $procs[$i] = proc_open(
+                [PHP_BINARY, base_path('tests/Support/passage-planifie-concurrent.php'), $ws, $site, '2026-12-16 10:00:00', $depart, $mode],
+                [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+                $tubes[$i],
+                null,
+                ['CACHE_STORE' => 'redis'] + getenv(),
+            );
         }
         $requetes = [];
         foreach ($procs as $i => $p) {
@@ -625,7 +631,7 @@ it('deux lancements concurrents, en processus réels sous le rôle applicatif : 
         }
         sort($requetes);
 
-        expect($requetes[0])->toBe(0)->and($requetes[1])->toBeGreaterThan(0)
+        expect(array_pop($requetes))->toBeGreaterThan(0)->and(array_sum($requetes))->toBe(0)
             ->and($proprio->table('collecte_passages')->where('site_id', $site)->count())->toBe(1);
     } finally {
         // Base jetable : le journal refuse tout DELETE, on lève ses déclencheurs le temps de rendre la base vide.
@@ -637,7 +643,10 @@ it('deux lancements concurrents, en processus réels sous le rôle applicatif : 
             $proprio->table('workspaces')->where('id', $ws)->delete();
         });
     }
-});
+})->with([
+    'deux passages quotidiens' => [['passage', 'passage']],
+    'les deux interrupteurs allumés, en double' => [['passage', 'repassage', 'passage', 'repassage']],
+]);
 
 it('horaire : lancé à son heure par le planificateur, le passage lit le site au lieu de s\'arrêter sur « hors_plage »', function (string $nom, string $interrupteur) {
     [$ws, $site] = rpSite();

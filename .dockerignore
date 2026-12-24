@@ -68,6 +68,8 @@ docs
 spec
 **/*.md
 !README.md
+# Exigée par la collecte par site : sans elle, `PassageRecetteJob` refuse chaque passage (« registre_absent »).
+!docs/crm/registre-traitements-collecte.md
 
 # --- Divers ---
 **/.DS_Store

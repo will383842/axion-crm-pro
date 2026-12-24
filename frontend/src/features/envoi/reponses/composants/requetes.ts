@@ -38,6 +38,7 @@ export interface Raccourcis {
 
 const RACINE = ['envoi', 'reponses'] as const;
 const CLASSER = [...RACINE, 'classer'] as const;
+const REPONDRE = [...RACINE, 'repondre'] as const;
 
 /**
  * Une page de 100 réponses. Changer de filtre repart de la première ; une page vidée par les gestes laisse la place à la dernière qui
@@ -80,6 +81,11 @@ export function useDetailReponse(id: string | null) {
   });
 }
 
+/** La fiche n'est pas à l'écran : en chargement ou en erreur. Relecture perdue, ou en erreur fenêtre du STOP ouverte : elle reste, avec sa case et son message. */
+export function ficheMasquee(detail: ReturnType<typeof useDetailReponse>, stopOuvert: boolean): boolean {
+  return detail.data === undefined || (detail.isError && !stopOuvert && !reponsePerdue(detail.error));
+}
+
 export function useRaccourcis() {
   return useQuery({
     queryKey: [...RACINE, 'raccourcis'],
@@ -92,6 +98,8 @@ interface SuitesGeste<V> {
   reussi?: (r: ReponseApresGeste, v: V) => void;
   echoue?: (e: unknown, v: V) => void;
   cle?: readonly string[];
+  /** Combien de temps garder le geste en mémoire une fois fini (5 minutes sinon). */
+  gcTime?: number;
 }
 
 /** Geste refusé sans réseau : rien n'est parti. */
@@ -108,6 +116,7 @@ function useGeste<V>(appel: (v: V) => Promise<ReponseApresGeste>, suites: Suites
     mutationFn: appel,
     networkMode,
     ...(suites.cle ? { mutationKey: suites.cle } : {}),
+    ...(suites.gcTime === undefined ? {} : { gcTime: suites.gcTime }),
     // Sans `return` : la mutation n’attend pas la relecture de la file. Les
     // rappels passés à `mutate(...)` partent alors AVANT que la réponse traitée
     // quitte la liste (et démonte l'écran qui les a posés).
@@ -164,23 +173,46 @@ export function useAnnuler() {
   return useGeste(async (v: { id: string }) => (await api.post<ReponseApresGeste>(`/envoi/reponses/${v.id}/annuler`)).data);
 }
 
-export function useRepondre() {
-  return useGeste(enLigneSeulement(async (v: { id: string; corps: string; raccourci_id?: string; attribuer_a?: string | null }) => {
-    const { id, ...corps } = v;
-    return (await api.post<ReponseApresGeste>(`/envoi/reponses/${id}/repondre`, corps)).data;
-  }), {}, 'always');
+interface GesteRepondre { id: string; corps: string; raccourci_id?: string; attribuer_a?: string | null }
+
+/**
+ * Les envois de cette réponse, du plus ancien au dernier, même si sa fiche a été quittée entre-temps : un envoi en cours ou en échec s'y
+ * retrouve avec son texte. En mémoire seulement (jamais le stockage du navigateur), jusqu'à la déconnexion ou au rechargement.
+ */
+export function useEnvois(id: string) {
+  return useMutationState({
+    filters: { mutationKey: REPONDRE, predicate: ({ state }) => (state.variables as GesteRepondre | undefined)?.id === id },
+    select: ({ state }) => ({ statut: state.status, erreur: state.error, envoye: state.variables as GesteRepondre }),
+  });
 }
 
-export function useRattacher() {
+export function useRepondre() {
+  return useGeste(enLigneSeulement(async (v: GesteRepondre) => {
+    const { id, ...corps } = v;
+    return (await api.post<ReponseApresGeste>(`/envoi/reponses/${id}/repondre`, corps)).data;
+  }), { cle: REPONDRE, gcTime: Infinity }, 'always');
+}
+
+/** Carte ou page quittée pendant le geste : son échec se dit quand même, en nommant l'adresse. */
+function useEchecQuitte(de: string) {
+  const quitte = useEcranQuitte();
+  return (e: unknown) => {
+    if (quitte()) toast.error(`${de} : ${reponsePerdue(e) ? `${GESTE_PERDU} Si cette réponse est encore « à rattacher », recommencez.` : 'cette réponse n’a pas pu être rattachée. Recommencez depuis « À rattacher ».'}`);
+  };
+}
+
+export function useRattacher(de: string) {
+  const echoue = useEchecQuitte(de);
   return useGeste(enLigneSeulement(async (v: { id: string; type: 'contact' | 'entreprise' | 'carnet'; reference: string }) => {
     const { id, ...corps } = v;
     return (await api.post<ReponseApresGeste>(`/envoi/reponses/${id}/rattacher`, corps)).data;
-  }), {}, 'always');
+  }), { echoue }, 'always');
 }
 
-export function useCreerFiche() {
+export function useCreerFiche(de: string) {
+  const echoue = useEchecQuitte(de);
   return useGeste(enLigneSeulement(async (v: { id: string; prenom: string; nom: string; organisation: string | null; provenance: string }) => {
     const { id, ...corps } = v;
     return (await api.post<ReponseApresGeste>(`/envoi/reponses/${id}/creer-fiche`, corps)).data;
-  }), {}, 'always');
+  }), { echoue }, 'always');
 }

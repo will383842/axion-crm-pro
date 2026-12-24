@@ -1,22 +1,26 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
-import { Button, QueryErrorState, RelecturePerdue, Skeleton } from '@/components/ui';
+import { Button, QueryErrorState, RelecturePerdue, Skeleton, useEcranQuitte } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
-import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, ECHEC_STOP, EFFET_SUGGESTION, PERDU_CLASSEMENT, REPONSE_PARTIE, STOP_A_REDEMANDER, formaterDate, initiales, nomComplet, type Classement } from './libelles';
+import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, ECHEC_STOP, EFFET_SUGGESTION, PERDU_CLASSEMENT, REPONSE_PARTIE, STOP_A_REDEMANDER, TEXTE_GARDE, formaterDate, initiales, nomComplet, type Classement, type Reponse } from './libelles';
 import { FilMessages } from './FilMessages';
 import { FormulaireReponse } from './FormulaireReponse';
 import { Initiales, PastilleClassement } from './PastilleClassement';
 import { ModaleStop } from './ModaleStop';
-import { classementHorsLigne, useClasser, useDetailReponse, type ReponseApresGeste } from './requetes';
+import { classementHorsLigne, ficheMasquee, useClasser, useDetailReponse, type ReponseApresGeste } from './requetes';
 
 export interface DetailReponseProps {
   id: string;
+  /** Sa ligne dans la liste : elle nomme la personne dans la fenêtre du STOP quand la fiche n'a pas pu être chargée. */
+  resume: Reponse | undefined;
   /** La réponse a quitté la liste sans geste d'ici : plus rien ne la classe, sauf un STOP. */
   partie: boolean;
   stopOuvert: boolean;
   onStopOuvert: (ouvert: boolean) => void;
   onGeste: (nom: string, resume: NonNullable<ReponseApresGeste['resume_crm']>) => void;
+  /** L'échec d'un geste dont la fiche n'est plus à l'écran : la page le dit, en nommant la réponse. `null` : ce geste recommence. */
+  onEchec: (geste: 'classer' | 'repondre', texte: string | null) => void;
 }
 
 const GESTES: ReadonlyArray<{ touche: string; classement: Classement; libelle: string }> = [
@@ -28,35 +32,35 @@ const GESTES: ReadonlyArray<{ touche: string; classement: Classement; libelle: s
 ];
 
 /** Le détail d'une réponse : fil, suggestion appliquée en un geste, réponse, classement. */
-export function DetailReponse({ id, partie, stopOuvert, onStopOuvert, onGeste }: DetailReponseProps) {
+export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, onGeste, onEchec }: DetailReponseProps) {
   const detail = useDetailReponse(id);
   const classer = useClasser();
+  const quittee = useEcranQuitte();
   /** L'échec d'un STOP se dit dans sa fenêtre ; celui d'un autre classement, dans la fiche seulement. */
   const [erreur, setErreur] = useState<{ stop: boolean; texte: string } | null>(null);
 
-  if (detail.isPending) {
-    return <div role="status" aria-label="Chargement de la réponse"><Skeleton className="h-64 w-full" /></div>;
-  }
-  // Relecture perdue, ou en erreur fenêtre du STOP ouverte : la fiche reste, avec la fenêtre, sa case et son message.
-  if (detail.isError && (detail.data === undefined || (!stopOuvert && !reponsePerdue(detail.error)))) {
-    return <QueryErrorState error={detail.error} contexte="cette réponse" onRetry={() => void detail.refetch()} />;
-  }
-  const { reponse, fil } = detail.data;
-  const nom = nomComplet(reponse);
+  const connue = detail.data?.reponse ?? resume;
+  const nom = connue ? nomComplet(connue) : 'Cette réponse';
 
   function classerEn(classement: Classement, options: { creer_tache?: boolean; toute_organisation?: boolean } = {}) {
     setErreur(null);
+    onEchec('classer', null);
     if (classementHorsLigne(classement)) { setErreur({ stop: false, texte: CLASSEMENT_HORS_LIGNE }); return; }
     if (partie && classement !== 'stop') { setErreur({ stop: false, texte: REPONSE_PARTIE }); return; }
-    classer.mutate(
-      { id, classement, ...options },
-      {
-        onSuccess: (r) => {
+    // Une promesse : les rappels de `mutate(...)` se taisent dès que la fiche est quittée.
+    classer.mutateAsync({ id, classement, ...options }).then(
+        (r) => {
           if (r.resume_crm) onGeste(nom, r.resume_crm);
-          onStopOuvert(false);
+          // Le succès d'un autre classement ne ferme pas la fenêtre du STOP ouverte entre-temps.
+          if (classement === 'stop') onStopOuvert(false);
         },
-        onError: (e) => {
+        (e: unknown) => {
           const stop = classement === 'stop';
+          // Fiche quittée : un STOP est déjà dit par `useClasser`.
+          if (quittee()) {
+            if (!stop) onEchec('classer', `${nom} : ${reponsePerdue(e) ? `${GESTE_PERDU} ${PERDU_CLASSEMENT}` : ECHEC_CLASSEMENT}`);
+            return;
+          }
           if (!reponsePerdue(e)) {
             setErreur({ stop, texte: stop ? ECHEC_STOP : ECHEC_CLASSEMENT });
             return;
@@ -67,14 +71,52 @@ export function DetailReponse({ id, partie, stopOuvert, onStopOuvert, onGeste }:
             if (data?.reponse.traitee !== true || data.reponse.classement !== classement) return;
             // STOP relu, mais extension demandée et pas relue : seule une nouvelle confirmation le dira.
             if (options.toute_organisation && data.reponse.extension_stop?.etat !== 'enregistree') return;
-            toast.success(stop ? `C’est confirmé : le STOP est enregistré${options.toute_organisation ? ', et l’entreprise n’est plus à démarcher' : ''}.` : 'C’est confirmé : le classement est enregistré.');
+            // La fiche a pu être quittée pendant la relecture : la réponse est nommée.
+            toast.success(`${quittee() ? `${nom} : ` : ''}${stop ? `C’est confirmé : le STOP est enregistré${options.toute_organisation ? ', et l’entreprise n’est plus à démarcher' : ''}.` : 'C’est confirmé : le classement est enregistré.'}`);
             if (stop) onStopOuvert(false);
           });
         },
-      },
     );
   }
 
+  const avisErreur = erreur !== null && !(erreur.stop && stopOuvert) ? <p role="alert" className="text-sm text-rose-700">{erreur.texte}</p> : null;
+  /** Toujours à la même place, fiche affichée ou non : la fenêtre du STOP ne se démonte pas quand la fiche arrive. */
+  const avecStop = (contenu: ReactNode) => (
+    <>
+      {contenu}
+      {connue ? (
+        <ModaleStop
+          reponse={connue}
+          ouverte={stopOuvert}
+          enCours={classer.isPending}
+          horsLigne={classer.isPaused}
+          erreur={erreur?.stop ? erreur.texte : null}
+          onAnnuler={() => onStopOuvert(false)}
+          onConfirmer={(toute) => classerEn('stop', { toute_organisation: toute })}
+        />
+      ) : null}
+    </>
+  );
+  const boutonStop = (
+    <Button variant="destructive" aria-keyshortcuts="S" className="max-md:h-11" onClick={() => onStopOuvert(true)}>
+      <Touche>S</Touche>
+      STOP
+    </Button>
+  );
+
+  if (detail.data === undefined || ficheMasquee(detail, stopOuvert)) {
+    return avecStop(
+      <div className="space-y-3">
+        {detail.isError
+          ? <QueryErrorState error={detail.error} contexte="cette réponse" onRetry={() => void detail.refetch()} />
+          : <div role="status" aria-label="Chargement de la réponse"><Skeleton className="h-64 w-full" /></div>}
+        {/* Pas pendant un simple chargement : la fiche qui arrive déplacerait le bouton sous le clic. La touche S, elle, répond déjà. */}
+        {connue && (detail.isError || detail.isPaused) ? boutonStop : null}
+        {avisErreur}
+      </div>,
+    );
+  }
+  const { reponse, fil } = detail.data;
   const suggestion = reponse.suggestion;
   function appliquerSuggestion() {
     if (suggestion.classement === 'stop') {
@@ -84,7 +126,7 @@ export function DetailReponse({ id, partie, stopOuvert, onStopOuvert, onGeste }:
     classerEn(suggestion.classement, { creer_tache: CLASSEMENTS_AVEC_TACHE.includes(suggestion.classement) });
   }
 
-  return (
+  return avecStop(
     <article aria-label={`Réponse de ${nom}`} className="space-y-5 rounded-xl border border-slate-200 bg-white p-4 md:p-5">
       <header className="flex flex-wrap items-start gap-3">
         <Initiales texte={initiales(reponse)} />
@@ -114,7 +156,7 @@ export function DetailReponse({ id, partie, stopOuvert, onStopOuvert, onGeste }:
 
       <section aria-label="Répondre">
         <h3 className="mb-2 text-sm font-semibold text-slate-900">Répondre</h3>
-        <FormulaireReponse id={id} />
+        <FormulaireReponse id={id} partie={partie} onEchec={(texte) => onEchec('repondre', texte && `Envoi à ${nom} : ${texte} ${TEXTE_GARDE}`)} />
       </section>
 
       <div role="group" aria-label="Classer autrement" className="flex flex-wrap gap-2 border-t border-slate-100 pt-4">
@@ -124,24 +166,11 @@ export function DetailReponse({ id, partie, stopOuvert, onStopOuvert, onGeste }:
             {g.libelle}
           </Button>
         ))}
-        <Button variant="destructive" aria-keyshortcuts="S" className="max-md:h-11" onClick={() => onStopOuvert(true)}>
-          <Touche>S</Touche>
-          STOP
-        </Button>
+        {boutonStop}
       </div>
       {detail.isError ? <RelecturePerdue onRetry={() => void detail.refetch()} /> : null}
-      {erreur !== null && !(erreur.stop && stopOuvert) ? <p role="alert" className="text-sm text-rose-700">{erreur.texte}</p> : null}
-
-      <ModaleStop
-        reponse={reponse}
-        ouverte={stopOuvert}
-        enCours={classer.isPending}
-        horsLigne={classer.isPaused}
-        erreur={erreur?.stop ? erreur.texte : null}
-        onAnnuler={() => onStopOuvert(false)}
-        onConfirmer={(toute) => classerEn('stop', { toute_organisation: toute })}
-      />
-    </article>
+      {avisErreur}
+    </article>,
   );
 }
 

@@ -707,8 +707,7 @@ return [
     |  - medias_region_actif (V3-19) : écriture par la commande GRATUITE
     |    `crm:medias:enrichir-region`. Fermé, seuls son --dry-run et son
     |    --annuler (retour arrière) sont possibles. Rien au planificateur.
-    |    CONDITION D'ALLUMAGE : reclasser d'abord la commande de
-    |    `RegistreCollectes::HORS_COLLECTE` vers le système « presse ».
+    |    Avant d'allumer : `crm:collecte:verifier-avant-allumage`.
     */
     'enrichissement' => [
         'payant_actif' => (bool) env('CRM_ENRICHISSEMENT_PAYANT_ACTIF', false),

@@ -1,38 +1,55 @@
-import { useId, useState, type FormEvent } from 'react';
+import { useId, useRef, useState, type FormEvent } from 'react';
 import { Send } from 'lucide-react';
-import { Button } from '@/components/ui';
+import { Button, useEcranQuitte } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { messageErreur } from '../../infrastructure/composants/format';
-import { GESTE_HORS_LIGNE } from './libelles';
-import { HorsLigne, useRaccourcis, useRepondre } from './requetes';
+import { GESTE_HORS_LIGNE, PERDU_ENVOI } from './libelles';
+import { HorsLigne, useEnvois, useRaccourcis, useRepondre } from './requetes';
+
+const texteEchec = (e: unknown) => (e instanceof HorsLigne ? GESTE_HORS_LIGNE : reponsePerdue(e) ? `${GESTE_PERDU} ${PERDU_ENVOI}` : messageErreur(e, 'La réponse n’a pas pu partir. Rien n’est perdu : réessayez dans un instant.'));
 
 /** « Répondre » : même fil, même boîte. Réponses rapides, attribution à un collègue. */
-export function FormulaireReponse({ id, onEnvoyee }: { id: string; onEnvoyee?: () => void }) {
+export function FormulaireReponse({ id, partie = false, onEchec }: { id: string; /** La réponse a quitté la liste : l'envoi se confirme. */ partie?: boolean; /** L'échec d'un envoi dont la fiche n'est plus à l'écran ; `null` : on recommence. */ onEchec?: (texte: string | null) => void }) {
   const idTexte = useId();
   const idCollegue = useId();
-  const [corps, setCorps] = useState('');
-  const [raccourciId, setRaccourciId] = useState<string | undefined>(undefined);
-  const [collegue, setCollegue] = useState('');
+  const quittee = useEcranQuitte();
+  const envois = useEnvois(id);
+  const dernier = envois.at(-1);
+  /** Fiche rouverte : l'envoi en cours ou en échec y reprend son texte. */
+  const reprise = dernier?.statut === 'success' ? undefined : dernier?.envoye;
+  const [corps, setCorps] = useState(reprise?.corps ?? '');
+  const [raccourciId, setRaccourciId] = useState(reprise?.raccourci_id);
+  const [collegue, setCollegue] = useState(reprise?.attribuer_a ?? '');
+  const [statutVu, setStatutVu] = useState(dernier?.statut);
+  if (dernier?.statut !== statutVu) {
+    setStatutVu(dernier?.statut);
+    // Un texte changé pendant l'envoi n'est pas celui qui est parti : il reste.
+    if (dernier?.statut === 'success' && corps.trim() === dernier.envoye.corps) {
+      setCorps('');
+      setRaccourciId(undefined);
+    }
+  }
+  const [aConfirmer, setAConfirmer] = useState(false);
+  /** Les boutons de la confirmation disparaissent avec elle : le clavier repart du formulaire. */
+  const formulaire = useRef<HTMLFormElement>(null);
+  const fermerConfirmation = () => { setAConfirmer(false); formulaire.current?.focus(); };
   const raccourcis = useRaccourcis();
   const repondre = useRepondre();
 
-  function envoyer(e: FormEvent) {
+  function soumettre(e: FormEvent) {
     e.preventDefault();
+    if (partie) setAConfirmer(true);
+    else envoyer();
+  }
+  function envoyer() {
     if (corps.trim() === '') return;
-    repondre.mutate(
-      { id, corps: corps.trim(), ...(raccourciId ? { raccourci_id: raccourciId } : {}), attribuer_a: collegue === '' ? null : collegue },
-      {
-        onSuccess: () => {
-          setCorps('');
-          setRaccourciId(undefined);
-          onEnvoyee?.();
-        },
-      },
-    );
+    onEchec?.(null);
+    repondre.mutateAsync({ id, corps: corps.trim(), ...(raccourciId ? { raccourci_id: raccourciId } : {}), attribuer_a: collegue === '' ? null : collegue })
+      .catch((e: unknown) => { if (quittee()) onEchec?.(texteEchec(e)); });
   }
 
   return (
-    <form onSubmit={envoyer} className="space-y-3" aria-label="Répondre dans le même fil">
+    <form ref={formulaire} tabIndex={-1} onSubmit={soumettre} className="space-y-3 outline-none" aria-label="Répondre dans le même fil">
       <p className="text-xs text-slate-500">Même fil, même boîte</p>
       <div role="group" aria-label="Réponses rapides" className="flex flex-wrap gap-2">
         {(raccourcis.data?.data ?? []).map((r) => (
@@ -80,17 +97,20 @@ export function FormulaireReponse({ id, onEnvoyee }: { id: string; onEnvoyee?: (
             ))}
           </select>
         </div>
-        <Button type="submit" variant="secondary" className="max-md:h-11" iconLeft={<Send className="h-4 w-4" aria-hidden />} loading={repondre.isPending} disabled={corps.trim() === ''}>
+        <Button type="submit" variant="secondary" className="max-md:h-11" iconLeft={<Send className="h-4 w-4" aria-hidden />} loading={dernier?.statut === 'pending'} disabled={corps.trim() === ''}>
           Envoyer la réponse
         </Button>
       </div>
-      {repondre.isError ? (
-        <p role="alert" className="text-sm text-rose-700">
-          {repondre.error instanceof HorsLigne ? GESTE_HORS_LIGNE : reponsePerdue(repondre.error)
-            ? `${GESTE_PERDU} Regardez les échanges ci-dessus avant de recommencer : votre réponse pourrait partir deux fois.`
-            : messageErreur(repondre.error, 'La réponse n’a pas pu partir. Rien n’est perdu : réessayez dans un instant.')}
-        </p>
+      {aConfirmer && partie ? (
+        <div role="alert" className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          <p>{envois.some((e) => reponsePerdue(e.erreur)) ? 'Nous ne savons pas si votre premier envoi est parti.' : 'Rien n’est encore parti.'} Cette réponse n’est plus dans la liste : quelqu’un l’a peut-être déjà traitée. Envoyer votre message quand même ?</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="secondary" className="max-md:h-11" onClick={fermerConfirmation}>Ne pas envoyer</Button>
+            <Button type="button" className="max-md:h-11" onClick={() => { fermerConfirmation(); envoyer(); }}>Envoyer quand même</Button>
+          </div>
+        </div>
       ) : null}
+      {dernier?.statut === 'error' ? <p role="alert" className="text-sm text-rose-700">{texteEchec(dernier.erreur)}</p> : null}
     </form>
   );
 }

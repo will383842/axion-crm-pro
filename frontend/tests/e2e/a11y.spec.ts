@@ -348,6 +348,159 @@ for (const largeur of [1280, 360]) {
   }
 }
 
+// Recette, suites 11 : fiche en echec (STOP possible, touche 1 muette), envoi a confirmer, fenetre « nouvelle fiche » gardee. Donnees fictives.
+for (const largeur of [1280, 360]) {
+  for (const url of ['/envoi/reponses', '/envoi/reponses/a-rattacher'] as const) {
+    test(`${url} a ${largeur} px : rien ne se classe ni ne se perd sans etre dit, aucune violation critical/serious, aucun debordement`, async ({ page }) => {
+      const classement = url === '/envoi/reponses' ? 'question' : 'a_rattacher';
+      const reponse = (n: number) => ({
+        id: String(n), recue_le: '2026-01-01T09:00:00Z', campagne_id: null, destinataire_id: null, boite_id: 'b', de: `essai-${n}@essai.example`, prenom: 'Essai', nom: String(n), organisation: 'Organisation fictive',
+        objet: 'Objet', extrait: 'Texte fictif.', classement, suggestion: { classement: 'question', confiance: 80 }, traitee: false,
+      });
+      const ecritures: string[] = [];
+      let partie = false;
+      let listeCassee = false;
+      // Un geste retenu, puis libere : sa reponse fait relire la liste, ecran suivant deja affiche.
+      let liberer = () => {};
+      const retenu = new Promise<void>((ok) => { liberer = ok; });
+      await simulerApi(page, { data: [], collegues: [] });
+      await page.route('**/api/v1/config/features', (route) => route.fulfill({ json: { console_v2: true, produits: { crm: 'actif', envoi: 'actif' } } }));
+      await page.route('**/sanctum/csrf-cookie', (route) => route.fulfill({ status: 204 }));
+      await page.route(/\/api\/v1\/envoi\/reponses\/\d+$/, (route) => {
+        const n = Number(route.request().url().split('/').at(-1));
+        return n === 1 ? route.fulfill({ status: 403, json: {} }) : route.fulfill({ json: { reponse: reponse(n), fil: [], suggestions_rattachement: n === 3 ? [{ type: 'entreprise', reference: '9', libelle: 'Organisation fictive', raison: 'Essai' }] : [] } });
+      });
+      await page.route(/\/api\/v1\/envoi\/reponses\/\d+\/(classer|repondre|rattacher)$/, async (route) => {
+        const [id, geste] = route.request().url().split('/').slice(-2);
+        ecritures.push(`${geste} ${id}`);
+        if (geste !== 'repondre') await retenu;
+        return route.fulfill({ json: { ...reponse(Number(id)), resume_crm: null } });
+      });
+      await page.route(/\/api\/v1\/envoi\/reponses\?/, (route) => (listeCassee ? route.fulfill({ status: 403, json: {} })
+        : route.fulfill({ json: { data: [1, 2, 3].map(reponse).filter((r) => !partie || r.id !== '2'), meta: { page: 1, par_page: 100, total: 3, pages: 1 }, par_file: { a_traiter: 3, a_rattacher: 3, traitees: 0 } } })));
+      const auditerIci = async () => {
+        // Fenetre encore en train d'apparaitre : ses couleurs seraient mesurees a demi transparentes.
+        await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).map((a) => a.finished)));
+        const bilan = await auditer(page, url);
+        expect(bilan.reglesEvaluees).toBeGreaterThanOrEqual(PLANCHER_REGLES_EVALUEES);
+        expect(bilan.bloquantes, decrire(bilan)).toEqual([]);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+      };
+      await page.setViewportSize({ width: largeur, height: 800 });
+      await page.goto(url);
+      const dialogue = page.getByRole('dialog');
+
+      if (url === '/envoi/reponses/a-rattacher') {
+        await page.getByRole('button', { name: 'Rattacher', exact: true }).press('Enter');
+        await page.getByRole('article', { name: /essai-2@/ }).getByRole('button', { name: /Créer une nouvelle fiche/ }).press('Enter');
+        await dialogue.getByLabel('Nom', { exact: true }).fill('Saisie');
+        listeCassee = true;
+        liberer();
+        await expect(page.getByText(/L’état n’a pas pu être relu/)).toBeAttached();
+        await expect(dialogue.getByLabel('Nom', { exact: true })).toHaveValue('Saisie');
+        await auditerIci();
+        return;
+      }
+
+      // La fiche de la 1 echoue : la touche 1 ne classe rien, le STOP s'ouvre, visible et nomme.
+      const stop = page.getByRole('button', { name: 'STOP' });
+      await expect(stop).toBeVisible();
+      await page.keyboard.press('1');
+      await expect(page.getByText(/la fiche de cette réponse n’est pas affichée/)).toBeVisible();
+      await auditerIci();
+      await page.keyboard.press('s');
+      await expect(dialogue.getByRole('heading', { name: 'Mettre Essai 1 à l’écart des envois ?' })).toBeVisible();
+      await auditerIci();
+      await page.keyboard.press('Escape');
+      await expect(dialogue).toHaveCount(0);
+      expect(ecritures).toEqual([]);
+
+      // La 2 est affichee ; elle part de la liste : l'envoi se confirme.
+      await page.getByRole('button', { name: /Essai 3 Question/ }).press('Enter');
+      await expect(page.getByRole('article')).toHaveAccessibleName('Réponse de Essai 3');
+      await page.keyboard.press('1');
+      await page.keyboard.press('k');
+      await expect(page.getByRole('article')).toHaveAccessibleName('Réponse de Essai 2');
+      await page.getByLabel('Votre réponse').fill('Texte fictif.');
+      partie = true;
+      liberer();
+      await expect(page.getByText(/Cette réponse n’est plus dans cette liste/)).toBeVisible();
+      await page.getByRole('button', { name: 'Envoyer la réponse' }).press('Enter');
+      const confirmer = page.getByRole('button', { name: 'Envoyer quand même' });
+      await expect(confirmer).toBeVisible();
+      await auditerIci();
+      expect(ecritures).toEqual(['classer 3']);
+      await confirmer.press('Enter');
+      await expect(page.getByLabel('Votre réponse')).toHaveValue('');
+      expect(ecritures).toEqual(['classer 3', 'repondre 2']);
+    });
+  }
+}
+
+// Recette, suites 12 : ce qui echoue une fois passe a la suivante se dit, nomme, et le texte ecrit reste. Donnees fictives.
+for (const largeur of [1280, 360]) {
+  test(`/envoi/reponses a ${largeur} px : echecs tardifs nommes, texte garde, STOP sans liste dit, aucune violation critical/serious, aucun debordement`, async ({ page }) => {
+    const reponse = (n: number) => ({
+      id: String(n), recue_le: '2026-01-01T09:00:00Z', campagne_id: null, destinataire_id: null, boite_id: 'b', de: `essai-${n}@essai.example`, prenom: 'Essai', nom: String(n), organisation: 'Organisation fictive',
+      objet: 'Objet', extrait: 'Texte fictif.', classement: 'question', suggestion: { classement: 'question', confiance: 80 }, traitee: false,
+    });
+    let liberer = () => {};
+    const retenu = new Promise<void>((ok) => { liberer = ok; });
+    let arriver = () => {};
+    const listeFiltree = new Promise<void>((ok) => { arriver = ok; });
+    await simulerApi(page, { data: [], collegues: [] });
+    await page.route('**/api/v1/config/features', (route) => route.fulfill({ json: { console_v2: true, produits: { crm: 'actif', envoi: 'actif' } } }));
+    await page.route('**/sanctum/csrf-cookie', (route) => route.fulfill({ status: 204 }));
+    await page.route(/\/api\/v1\/envoi\/reponses\/\d+$/, (route) => route.fulfill({ json: { reponse: reponse(Number(route.request().url().split('/').at(-1))), fil: [], suggestions_rattachement: [] } }));
+    await page.route(/\/api\/v1\/envoi\/reponses\/\d+\/(classer|repondre)$/, async (route) => { await retenu; return route.fulfill({ status: 500, json: {} }); });
+    await page.route(/\/api\/v1\/envoi\/reponses\?/, async (route) => {
+      if (route.request().url().includes('classement=')) await listeFiltree;
+      return route.fulfill({ json: { data: [1, 2, 3].map(reponse), meta: { page: 1, par_page: 100, total: 3, pages: 1 }, par_file: { a_traiter: 3, a_rattacher: 0, traitees: 0 }, par_classement: { question: 3 } } });
+    });
+    const auditerIci = async () => {
+      const bilan = await auditer(page, '/envoi/reponses');
+      expect(bilan.reglesEvaluees).toBeGreaterThanOrEqual(PLANCHER_REGLES_EVALUEES);
+      expect(bilan.bloquantes, decrire(bilan)).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    };
+    await page.setViewportSize({ width: largeur, height: 800 });
+    await page.goto('/envoi/reponses');
+    const fiche = page.getByRole('article');
+    const champ = page.getByLabel('Votre réponse');
+
+    await expect(fiche).toHaveAccessibleName('Réponse de Essai 1');
+    await champ.fill('Texte fictif garde.');
+    await page.getByRole('button', { name: 'Envoyer la réponse' }).press('Enter');
+    await page.getByRole('button', { name: /Essai 2 Question/ }).press('Enter');
+    await expect(fiche).toHaveAccessibleName('Réponse de Essai 2');
+    await page.keyboard.press('1');
+    await page.keyboard.press('j');
+    await expect(fiche).toHaveAccessibleName('Réponse de Essai 3');
+    liberer();
+    await expect(page.getByRole('alert').filter({ hasText: 'Envoi à Essai 1 :' })).toBeVisible();
+    await expect(page.getByRole('alert').filter({ hasText: 'Essai 2 : Le classement n’a pas pu être enregistré' })).toBeVisible();
+    await expect(champ).toHaveValue('');
+    await auditerIci();
+    await page.getByRole('button', { name: 'Masquer ce message' }).last().press('Enter');
+    await expect(page.getByRole('button', { name: 'Masquer ce message' })).toHaveCount(1);
+
+    await page.getByRole('button', { name: /Essai 1 Question/ }).press('Enter');
+    await expect(fiche).toHaveAccessibleName('Réponse de Essai 1');
+    await expect(champ).toHaveValue('Texte fictif garde.');
+    await auditerIci();
+
+    await page.getByRole('button', { name: 'Question (3)' }).press('Enter');
+    await expect(page.getByRole('status', { name: 'Chargement des réponses…' })).toBeVisible();
+    await page.keyboard.press('s');
+    await expect(page.getByText(/Aucun STOP n’est enregistré/)).toBeVisible();
+    await auditerIci();
+    arriver();
+    await expect(fiche).toHaveAccessibleName('Réponse de Essai 1');
+    await page.keyboard.press('s');
+    await expect(page.getByRole('dialog').getByRole('heading', { name: 'Mettre Essai 1 à l’écart des envois ?' })).toBeVisible();
+  });
+}
+
 // ───────────────────────────────────────────────────────────────────────────
 // TEMOINS de la porte elle-meme
 // ───────────────────────────────────────────────────────────────────────────

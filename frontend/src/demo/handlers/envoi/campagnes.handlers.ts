@@ -71,7 +71,7 @@ const trouverCampagne = (id: string): Campagne | undefined => demoDb.campagnes.t
 /** Campagne de démo dont la préparation a écarté des personnes qui avaient déjà reçu le message. */
 const DEJA_RECUS_DEMO: Readonly<Record<string, number>> = { 'cmp-11': 12 };
 /** Limite de refus affichée à côté du taux (en %). */
-const LIMITE_REFUS = 2;
+const LIMITE_REFUS = 0.02;
 /** Plafond de messages par jour pour une campagne, toutes boîtes comprises. */
 const PLAFOND_CAMPAGNE_JOUR = 80;
 
@@ -188,6 +188,8 @@ function planning(campagne: Campagne): Array<{ jour: string; prevus: number }> {
 // ── Calculs de la fiche de suivi ──────────────────────────────────────────
 
 const arrondi1 = (n: number) => Math.round(n * 10) / 10;
+/** Part de 0 à 1, comme le vrai serveur (`CompteursCampagne::forme`). */
+const part = (a: number, b: number) => (b === 0 ? 0 : Math.round((a / b) * 10_000) / 10_000);
 const pourcent = (a: number, b: number) => (b === 0 ? 0 : arrondi1((a / b) * 100));
 
 function evenementsDe(campagneId: string): EvenementEnvoi[] {
@@ -295,9 +297,9 @@ function fiche(campagne: Campagne) {
       desinscrits,
       arretes_entreprise: compte('arretes'),
       en_pause_absence: dests.filter((d) => d.etat === 'a_repondu' && d.motif?.startsWith('Absent du bureau')).length,
-      taux_refus: pourcent(refuses, envoyes),
+      taux_refus: part(refuses, envoyes),
       limite_refus: LIMITE_REFUS,
-      taux_desinscription: pourcent(desinscrits, envoyes),
+      taux_desinscription: part(desinscrits, envoyes),
       // L6-C : compteurs réels. Chaque destinataire tombe dans UNE seule case des issues (Σ issues = inscrits).
       inscrits: dests.length,
       envoyes,

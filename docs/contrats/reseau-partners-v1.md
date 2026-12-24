@@ -30,6 +30,7 @@ Une clé du site n'ouvre que les routes nommées dans `CRM_PARTNERS_SITE_ROUTES`
 | 429 sans `erreur` | plus de 600 requêtes par minute et par IP | attendre une minute |
 | 429 `plafond` | § 6 bis seulement : plafond de transmissions d'un même apporteur sur 24 h (`CRM_INGEST_RESEAU_ENRICHISSEMENTS_PLAFOND`, 100 par défaut) ; rien n'est écrit ni mémorisé | réessayer plus tard, même clé : inutile d'insister dans la minute |
 | 503 `canal_ferme`, `espace_absent` | drapeau de la route fermé | attendre, même clé |
+| 500 ou 503 `panne_interne` | § 6 bis seulement : panne de la base (503 : délai dépassé) ; rien n'est écrit ni mémorisé | réessayer plus tard, même clé |
 
 ### Décisions
 
@@ -216,7 +217,11 @@ cherche aussi dans les contacts transmis, corrigés ou non, appliqués ou non, e
   passe à `opposee`, et la fiche qu'elle a créée à ce nom va à la corbeille avec la marque de la demande. Un humain traite la demande, comme avant.
 - **Opposition (art. 21)** : une fiche que seule une transmission relie à l'adresse donnée (elle a rebondi, ou un humain l'a corrigée) refuse les appels
   elle aussi. Ses autres adresses sont opposées au CRM si personne d'autre ne les porte, dans aucun espace ; sinon elles
-  sont comptées à vérifier, sans dire où ; le site n'en est pas informé.
+  sont comptées à vérifier, sans dire où ; le site n'en est pas informé. Une ligne douteuse à l'une de ces adresses (sans nom, un seul mot, une
+  initiale, adresse générique d'une entreprise ou d'un média) suffit : l'adresse est comptée à vérifier, jamais opposée, et cette ligne n'est pas marquée.
+- **Une demande d'opposition compte dès son dépôt** : la réception, la validation ou l'annulation qui la voit vide les transmissions de la personne. Juste
+  avant, dans la même transaction, elle ferme ce que ces lignes seules reliaient à elle (fiches, autres adresses) : le traitement, plus tard, ne le
+  pourrait plus. Aucune coordonnée n'est gardée pour cela. Au doute, rien n'est marqué ; le nombre va au journal technique.
 - **Rebond ou syntaxe invalide** : l'adresse est fermée, pas la personne. La transmission est mise en file entière ; à la validation, l'adresse n'est
   écrite sur aucune fiche.
 - **Numéro refusé** par un contact de l'entreprise, ou par son homonyme connu d'une fusion de fiches : il n'est ni écrit, ni proposé, ni remis par une

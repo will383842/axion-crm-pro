@@ -10,12 +10,14 @@ use App\Crm\Ingest\RefuserEnrichissement;
 use App\Crm\Ingest\ReseauEnrichissementIngest;
 use App\Crm\Ingest\SituationEnrichissement;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
+use App\Support\PanneSansCoordonnee;
 use App\Support\WorkspaceContext;
 use Closure;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Throwable;
 
 /**
  * MC-06 — « À valider » : les contacts transmis par les apporteurs, décidés par un humain. Rôle OWNER sur chaque route (403 sinon, avant toute
@@ -68,6 +70,21 @@ class ReseauAValiderController extends ConsoleController
     ];
 
     public function __construct(private readonly SituationEnrichissement $situation) {}
+
+    /**
+     * Toutes les routes : une panne ne met ni nom ni coordonnée au journal technique.
+     *
+     * @param  string  $method
+     * @param  array<array-key, mixed>  $parameters
+     */
+    public function callAction($method, $parameters): mixed
+    {
+        try {
+            return parent::callAction($method, $parameters);
+        } catch (Throwable $e) {
+            return PanneSansCoordonnee::repondre($e, 'reseau.a-valider en erreur');
+        }
+    }
 
     public function index(Request $request): JsonResponse
     {

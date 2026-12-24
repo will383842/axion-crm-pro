@@ -166,7 +166,7 @@ final class AppliquerEnrichissement
         $anciennes = [...array_column($autres, 'transmise'), ...self::pourOpposition($connues ?? [])];
         if ($connues === null || $this->personneOpposee($espace, [...$versions, ...array_column($autres, 'personne')], $transmises, $anciennes)
             || array_filter($versions, fn (array $v): bool => $this->retiree($espace, $siren, $entreprises, $v)) !== [] || $this->autreRetiree($espace, $autres, $entreprises)) {
-            return $this->ecarter($espace, $id, $carnet, CauseEffacement::seule($espace, [$siren], [...$transmises, ...$anciennes]));
+            return $this->ecarter($espace, $id, $carnet, CauseEffacement::seule($espace, [$siren], [...$transmises, ...$anciennes]), $anciennes);
         }
         // Quelqu'un a demandé son effacement dans ce carnet, sous un autre nom : est-ce la même personne ? Seul un humain peut dire que non.
         if ($effacement === 'autre' && ($choix['confirme_autre_personne'] ?? false) !== true) {
@@ -535,8 +535,10 @@ final class AppliquerEnrichissement
     /**
      * Rien de nominatif n'est gardé, ni ici ni sur les autres transmissions du carnet ; le déclencheur de la table rend l'état définitif.
      * Un effacement, lui, ne vide jamais : cette ligne seule est écartée, l'écran ne la montre plus.
+     *
+     * @param  list<stdClass>  $connues  ce qu'on sait de la personne hors de ce carnet
      */
-    public function ecarter(string $espace, int $id, ?string $carnet, bool $effacement = false): bool
+    public function ecarter(string $espace, int $id, ?string $carnet, bool $effacement = false, array $connues = []): bool
     {
         if ($effacement) {
             DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $id)
@@ -544,6 +546,7 @@ final class AppliquerEnrichissement
 
             return false;
         }
+        TransmissionsDuDemandeur::avantDeVider($espace, $carnet, $id, $connues);
         DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $id)->update(['statut' => 'opposee', 'charge' => '{}', 'candidats' => '[]',
             'lot_id' => $carnet === null ? null : ReseauEnrichissementIngest::empreinteCarnet($carnet), 'updated_at' => now()]);
         if ($carnet !== null) {

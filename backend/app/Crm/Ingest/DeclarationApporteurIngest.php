@@ -2,7 +2,7 @@
 
 namespace App\Crm\Ingest;
 
-use App\Crm\Opposition\StatutOpposition;
+use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Propositions\Propositions;
 use App\Support\ListeSuppression;
 use DateTimeImmutable;
@@ -51,8 +51,10 @@ final class DeclarationApporteurIngest
         }
 
         // Organisation opposée par son SIREN : la déclaration est gardée, sans téléphone (fiche créée ou connue) ni personne.
-        $opposee = (new StatutOpposition)->pourLignes($workspaceId, [['email' => null, 'siren' => $siren]])[0]['opposee'];
-        if ($opposee) {
+        // Numéro de l'entreprise opposé : lui seul est retiré. Oppositions illisibles : 500 non mémorisé, l'émetteur renverra.
+        $permis = GardeCoordonnees::filtrer($workspaceId, [], array_filter([(string) ($e['phone'] ?? '')]), $siren, null, $fiche === null ? null : (int) $fiche->id);
+        $opposee = $permis['opposee'];
+        if ($permis['numeros'] === []) {
             unset($e['phone']);
         }
 

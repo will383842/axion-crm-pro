@@ -8,7 +8,6 @@ use App\Crm\Pharmacies\ContactsOsm;
 use App\Crm\Pharmacies\SelectionEnrichissement;
 use App\Crm\Pharmacies\TelephonesFiness;
 use App\Crm\Taxonomy;
-use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -193,34 +192,26 @@ final class ContactsOsmSiret
     private function traiter(string $workspaceId, array $lot, bool $appliquer, array &$bilan): void
     {
         WorkspaceContext::run($workspaceId, function () use ($workspaceId, $lot, $appliquer, &$bilan): void {
-            $variantes = [];
-            $emails = [];
-            foreach ($lot as $x) {
+            $numeros = [];
+            $connues = $trouvees = [];
+            foreach ($lot as $id => $x) {
                 foreach ([$x['plan']['phone'] ?? null, $x['fiche']['phone']] as $tel) {
                     if (is_string($tel) && $tel !== '') {
-                        array_push($variantes, ...ListeSuppression::variantesTelephone($tel));
+                        $numeros[] = $tel;
                     }
                 }
-                foreach ([$x['plan']['email_generic'] ?? null, $x['fiche']['email']] as $mail) {
-                    if (is_string($mail) && $mail !== '') {
-                        $emails[] = $mail;
-                    }
+                $connues[$id] = ['email' => $x['fiche']['email'], 'siren' => $x['fiche']['siren']];
+                if (isset($x['plan']['email_generic'])) {
+                    $trouvees[$id] = $x['plan']['email_generic'];
                 }
             }
-            $liste = new TelephonesFiness;
-            $opposes = $liste->opposes(array_values(array_unique($variantes)));
-            $emailsOpposes = $liste->emailsOpposes(array_values(array_unique($emails)));
-            $organisations = TelephonesFiness::organisationsOpposees($workspaceId, array_map(static fn (array $x): string => $x['fiche']['siren'], $lot));
+            $opposes = TelephonesFiness::opposes($workspaceId, $numeros);
+            ['ecartees' => $ecartees, 'permises' => $permises] = TelephonesFiness::adressesOsm($workspaceId, $connues, $trouvees);
 
             foreach ($lot as $id => $x) {
-                $bloque = isset($organisations[$id]);
+                $bloque = isset($ecartees[$id]);
                 foreach ([$x['plan']['phone'] ?? null, $x['fiche']['phone']] as $tel) {
-                    if (is_string($tel) && $tel !== '' && array_intersect(ListeSuppression::variantesTelephone($tel), $opposes) !== []) {
-                        $bloque = true;
-                    }
-                }
-                foreach ([$x['plan']['email_generic'] ?? null, $x['fiche']['email']] as $mail) {
-                    if (is_string($mail) && $mail !== '' && isset($emailsOpposes[mb_strtolower(trim($mail))])) {
+                    if (is_string($tel) && isset($opposes[$tel])) {
                         $bloque = true;
                     }
                 }
@@ -228,6 +219,9 @@ final class ContactsOsmSiret
                     $bilan['opposition']++;
 
                     continue;
+                }
+                if (isset($trouvees[$id]) && ! in_array($trouvees[$id], $permises, true)) {
+                    unset($x['plan']['email_generic']); // rebond (dur ou répété), syntaxe invalide : l'adresse seule
                 }
                 foreach (['email_generic' => 'emails', 'phone' => 'telephones', 'site_candidat' => 'sites'] as $col => $nom) {
                     if (! isset($x['plan'][$col])) {

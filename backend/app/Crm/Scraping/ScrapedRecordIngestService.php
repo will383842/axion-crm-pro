@@ -9,6 +9,7 @@ use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Personnes\NatureEmail;
 use App\Crm\Taxonomy;
+use App\Exceptions\OppositionsIllisibles;
 use App\Models\Company;
 use App\Services\Tags\AutoTaggerService;
 use App\Support\ListeSuppression;
@@ -78,12 +79,13 @@ final class ScrapedRecordIngestService
     private ?array $ancresRenvoi = null;
 
     /**
-     * @param  bool  $retourRobot  retour TARDIF d'un robot Node : organisation, adresses et numéros sont relus dans les oppositions juste
-     *                             avant l'écriture (`GardeCoordonnees`). Les imports à la main gardent leur seul contrôle `estOppose()`.
+     * Retour de robot ou import à la main : organisation, adresses et numéros sont relus dans les oppositions juste avant
+     * l'écriture (`GardeCoordonnees`), en un seul lot par message.
      *
      * @throws ScrapeIngestRejection
+     * @throws OppositionsIllisibles registre illisible ou clé des numéros absente : rien n'est écrit
      */
-    public function ingest(ScrapedRecord $record, bool $dryRun = false, bool $retourRobot = false): ScrapeIngestOutcome
+    public function ingest(ScrapedRecord $record, bool $dryRun = false): ScrapeIngestOutcome
     {
         $source = DB::table('scraping_sources')->where('slug', $record->source)->first();
 
@@ -108,8 +110,8 @@ final class ScrapedRecordIngestService
         try {
             return WorkspaceContext::run(
                 $workspaceId,
-                fn (): ScrapeIngestOutcome => DB::transaction(function () use ($record, $workspaceId, $dryRun, $retourRobot): ScrapeIngestOutcome {
-                    $outcome = $this->apply($record, $workspaceId, $retourRobot);
+                fn (): ScrapeIngestOutcome => DB::transaction(function () use ($record, $workspaceId, $dryRun): ScrapeIngestOutcome {
+                    $outcome = $this->apply($record, $workspaceId);
                     if ($dryRun) {
                         // Le dry-run parcourt le VRAI funnel (validation, dédup,
                         // écritures) puis annule tout : c'est la seule façon de
@@ -125,7 +127,7 @@ final class ScrapedRecordIngestService
         }
     }
 
-    private function apply(ScrapedRecord $record, string $workspaceId, bool $retourRobot): ScrapeIngestOutcome
+    private function apply(ScrapedRecord $record, string $workspaceId): ScrapeIngestOutcome
     {
         $dedupKey = 'pivot:' . $record->source . ':' . $record->runId;
 
@@ -160,12 +162,9 @@ final class ScrapedRecordIngestService
 
         $this->ancresRenvoi = null;
         $existing = $this->ficheVisee($record, $workspaceId);
-        $optedOut = 0;
-        if ($retourRobot) {
-            $personnes = count($record->persons);
-            $record = $this->sansOpposees($record, $workspaceId, $existing);
-            $optedOut = $personnes - count($record->persons);
-        }
+        $personnes = count($record->persons);
+        $record = $this->sansOpposees($record, $workspaceId, $existing);
+        $optedOut = $personnes - count($record->persons);
         [$companyId, $status, $fieldsWritten] = $this->upsertCompany($record, $workspaceId, $existing);
         // Chantier 5 — les fiches ABSORBÉES dans la fiche visée : une personne
         // retirée de l'une d'elles avant la fusion ne revient pas par l'ancre

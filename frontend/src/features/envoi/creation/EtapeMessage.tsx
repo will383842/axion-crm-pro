@@ -1,7 +1,7 @@
 /** Étape 2 — Quel message ? Séquence de 1 à 3 messages, objets A/B, champs et valeurs de repli. */
 import { useEffect, useState } from 'react';
 import { Plus, Send, X } from 'lucide-react';
-import { Button, Modal } from '@/components/ui';
+import { Button, Modal, useFermetureRetenue } from '@/components/ui';
 import { Bloc, CHAMP, Interrupteur } from './composants';
 import { useChamps, useContexte, useMessagesTypes, envoyerTestCampagne, type MessageTypeEtat } from './api';
 import { messageErreur } from '../infrastructure/composants/format';
@@ -48,6 +48,7 @@ export function EtapeMessage({
   const [testOuvert, setTestOuvert] = useState(false);
   const [retourTest, setRetourTest] = useState<string | null>(null);
   const [envoiTest, setEnvoiTest] = useState(false);
+  const retenue = useFermetureRetenue(envoiTest, () => { setTestOuvert(false); });
 
   const messageRelance = liste.find((m) => m.statut === 'valide');
   // Étape neuve seulement : le premier message validé est proposé.
@@ -257,16 +258,18 @@ export function EtapeMessage({
 
       <Modal
         open={testOuvert}
-        onClose={() => { setTestOuvert(false); }}
+        onClose={retenue.fermer}
         title="M’envoyer un test"
         description="Le test part vers vos adresses de test seulement : aucune personne de la cible n’est contactée."
         footer={
           <>
-            <Button variant="ghost" onClick={() => { setTestOuvert(false); }}>Annuler</Button>
+            <Button variant="ghost" onClick={retenue.fermer}>Annuler</Button>
             <Button variant="primary" loading={envoiTest} onClick={() => { void envoyerTest(); }}>Envoyer le test</Button>
           </>
         }
-      />
+      >
+        {retenue.avis}
+      </Modal>
     </Bloc>
   );
 }

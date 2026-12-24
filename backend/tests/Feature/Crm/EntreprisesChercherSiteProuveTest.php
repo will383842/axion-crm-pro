@@ -634,3 +634,45 @@ test('quarantaine : une ligne media sur une fiche vérifiée par N6 (pas de cand
         ->and(QuarantaineSite::mediaNonVerifie('guess', $meta, 'https://zz-n6-ailleurs.test/', 'https://zz-n6-media.test/'))->toBeFalse()
         ->and(QuarantaineSite::mediaNonVerifie('guess', '{}', 'https://zz-n6-ailleurs.test/', 'https://zz-n6-media.test/'))->toBeTrue();
 });
+
+// ── Oppositions ────────────────────────────────────────────────────────────
+
+test('organisation opposée : ni lue ni écrite ; opposée PENDANT la lecture : rien d écrit ; un autre espace ne compte pas', function () {
+    foreach (['avant', 'pendant', 'temoin'] as $cas) {
+        $ids[$cas] = cspFiche($this->espace, "zz-devine-{$cas}.test", 'ZZ ' . strtoupper($cas) . ' FICTIF', SiteMedia::NON_CONFORME);
+        $sirens[$cas] = cspSiren($ids[$cas]);
+    }
+    F::opposerOrganisation($this->espace, $sirens['avant']);
+    F::opposerOrganisation(F::espace(), $sirens['temoin']);
+    $demandes = [];
+    Http::fake(function (Request $q) use ($sirens, &$demandes) {
+        $demandes[] = $q->url();
+        $cas = preg_match('#^https://zz(avant|pendant|temoin)fictif\.test/$#', $q->url(), $m) === 1 ? $m[1] : null;
+        if ($cas === 'pendant') {
+            F::opposerOrganisation($this->espace, $sirens[$cas]);
+        }
+
+        return $cas === null ? Http::response('', 404) : Http::response(cspPage('Accueil', 'SIREN ' . $sirens[$cas]), 200, ['Content-Type' => 'text/html']);
+    });
+
+    $r = cspLancer();
+
+    expect($r['code'])->toBe(0)->and($r['sortie'])->toMatch('/opposées\D+2\b/u')
+        ->and(implode(' ', $demandes))->not->toContain('avantfictif')
+        ->and(cspSite($ids['temoin']))->toBe('https://zztemoinfictif.test/');
+    foreach (['avant', 'pendant'] as $cas) {
+        expect(cspSite($ids[$cas]))->toBe("https://zz-devine-{$cas}.test/")->and(cspMarqueur($ids[$cas])['statut'])->toBe(SiteMedia::NON_CONFORME)
+            ->and(cspMarqueur($ids[$cas]))->not->toHaveKey('candidats');
+    }
+});
+
+test('registre des oppositions illisible : interrompu, rien lu ni écrit, curseur inchangé', function () {
+    $id = cspFiche($this->espace, 'zz-devine.test', 'ZZ ILLISIBLE FICTIF', SiteMedia::NON_CONFORME);
+    Http::fake();
+    DB::listen(fn ($q) => str_contains($q->sql, 'envoi_oppositions_registre') ? throw new RuntimeException('panne') : null);
+
+    $r = cspLancer();
+
+    expect($r['code'])->toBe(1)->and($r['sortie'])->toContain('INTERROMPU')->and(cspSite($id))->toBe('https://zz-devine.test/');
+    Http::assertNothingSent();
+});

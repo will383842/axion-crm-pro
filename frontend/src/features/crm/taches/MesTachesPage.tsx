@@ -6,15 +6,16 @@
  * une réponse d'Envoi portent leur origine. Le rappel du matin est un réglage.
  * « Aujourd'hui » vient du serveur : jamais de l'horloge du navigateur.
  */
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { AlertTriangle, BellRing, CalendarDays, CheckCheck, ListChecks, Plus } from 'lucide-react';
-import { Button, Card, EmptyState, KpiCard, Modal, PageHeader, QueryErrorState, Skeleton, cn } from '@/components/ui';
+import { toast } from 'sonner';
+import { Button, Card, EmptyState, KpiCard, Modal, PageHeader, QueryErrorState, Skeleton, cn, useFermetureRetenue } from '@/components/ui';
 import { OngletsTableauDeBord } from '@/features/dashboard/OngletsTableauDeBord';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { useAjouterTache, useCocherTache, useRappelMatin, useTaches } from './api';
 import { dateCourte, grouper } from './groupes';
 import type { Tache } from './types';
-import { qualifierErreur } from '@/lib/api';
+import { CREATION_PERDUE, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { useMesPermissions } from '@/lib/permissions';
 
 function phrase(aujourdhui: number, enRetard: number): string {
@@ -139,22 +140,25 @@ function FormulaireTache({ onFermer }: { onFermer: () => void }) {
   const [titre, setTitre] = useState('');
   const [echeance, setEcheance] = useState('');
   const [heure, setHeure] = useState('');
-  function envoyer(e: FormEvent) {
+  const retenue = useFermetureRetenue(ajouter.isPending, onFermer);
+  /** Fenêtre quittée avec la page : l'échec se dit quand même, sans citer la tâche. */
+  const quittee = useRef(false);
+  useEffect(() => { quittee.current = false; return () => { quittee.current = true; }; }, []);
+  async function envoyer(e: FormEvent) {
     e.preventDefault();
     if (titre.trim() === '') return;
-    ajouter.mutate(
-      { titre: titre.trim(), echeance: echeance === '' ? undefined : echeance, heure: heure === '' ? null : heure },
-      {
-        onSuccess: () => {
-          onFermer();
-        },
-      },
-    );
+    try {
+      await ajouter.mutateAsync({ titre: titre.trim(), echeance: echeance === '' ? undefined : echeance, heure: heure === '' ? null : heure });
+      if (!quittee.current) onFermer();
+    } catch (err) {
+      if (quittee.current) toast.error(reponsePerdue(err) ? `Ajout d’une tâche : ${CREATION_PERDUE}` : 'Une tâche n’a pas été enregistrée. Recommencez depuis « Mes tâches ».');
+    }
   }
   const classeChamp = 'h-11 w-full rounded-lg border border-slate-300 px-3 text-sm md:h-9';
   return (
-    <Modal open onClose={onFermer} title="Ajouter une tâche">
-      <form onSubmit={envoyer} className="flex flex-col gap-3">
+    <Modal open onClose={retenue.fermer} title="Ajouter une tâche">
+      <form onSubmit={(e) => void envoyer(e)} className="flex flex-col gap-3">
+        <fieldset disabled={ajouter.isPending} className="flex min-w-0 flex-col gap-3">
         <label className="flex flex-col gap-1 text-sm font-medium text-slate-900">
           Intitulé
           <input className={classeChamp} value={titre} onChange={(e) => setTitre(e.target.value)} />
@@ -169,9 +173,11 @@ function FormulaireTache({ onFermer }: { onFermer: () => void }) {
             <input type="time" className={classeChamp} value={heure} onChange={(e) => setHeure(e.target.value)} />
           </label>
         </div>
-        {ajouter.isError ? <p role="alert" className="text-sm text-rose-700">La tâche n’a pas pu être enregistrée. Réessayez.</p> : null}
+        </fieldset>
+        {ajouter.isError ? <p role="alert" className="text-sm text-rose-700">{reponsePerdue(ajouter.error) ? CREATION_PERDUE : 'La tâche n’a pas pu être enregistrée. Réessayez.'}</p> : null}
+        {retenue.avis}
         <div className="flex justify-end gap-2">
-          <Button type="button" variant="secondary" onClick={onFermer}>
+          <Button type="button" variant="secondary" onClick={retenue.fermer}>
             Annuler
           </Button>
           <Button type="submit" variant="primary" disabled={titre.trim() === '' || ajouter.isPending}>

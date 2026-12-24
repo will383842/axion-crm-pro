@@ -7,6 +7,7 @@
  */
 
 use App\Crm\FichesProtegees;
+use App\Support\ListeSuppression;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -148,4 +149,31 @@ it('ne compte pas de site à noter quand le site de la fiche est déjà renseign
     $sortie = lancerSiret($espace, F::csvSiret([['siret' => '94000000000012', 'site' => 'www.zz-entreprise.test']]), false);
 
     expect($sortie)->toContain('sites candidats à noter : 0');
+});
+
+it('numéro au registre de l\'espace : fiche écartée, jamais pour le refus d\'un autre espace', function () {
+    $espace = F::espace();
+    $ids = array_map(fn (string $s): int => F::fiche($espace, 'ZZ ENTREPRISE', ['siren' => $s, 'siret' => $s . '00012', 'legal_form' => '5499']), ['940000001', '940000002']);
+    F::opposerNumero($espace, '0140000001');
+    F::opposerNumero(F::espace(), '0140000002');
+
+    lancerSiret($espace, F::csvSiret([['siret' => '94000000100012', 'telephone' => '01 40 00 00 01'], ['siret' => '94000000200012', 'telephone' => '01 40 00 00 02']]));
+
+    expect(DB::table('companies')->whereIn('id', $ids)->orderBy('id')->pluck('phone')->all())->toBe([null, '0140000002']);
+});
+
+it('adresse lue sur OSM : domaine opposé, fiche écartée ; rebond dur, seule l\'adresse l\'est ; un autre espace ne compte pas', function () {
+    $espace = F::espace();
+    foreach (['refus', 'rebond', 'ailleurs'] as $i => $cas) {
+        $ids[] = F::fiche($espace, 'ZZ ENTREPRISE', ['siren' => "94000001{$i}", 'siret' => "94000001{$i}00012", 'legal_form' => '5499']);
+        $lignes[] = ['siret' => "94000001{$i}00012", 'telephone' => "014000000{$i}", 'email' => "contact@{$cas}.zz.test"];
+    }
+    F::opposerDomaine($espace, 'refus.zz.test');
+    F::opposerDomaine(F::espace(), 'ailleurs.zz.test');
+    ListeSuppression::inscrire('contact@rebond.zz.test', ListeSuppression::REBOND_DUR, 'test');
+
+    lancerSiret($espace, F::csvSiret($lignes));
+
+    expect(DB::table('companies')->whereIn('id', $ids)->orderBy('id')->get(['email_generic', 'phone'])->map(fn ($c): array => array_values((array) $c))->all())
+        ->toBe([[null, null], [null, '0140000001'], ['contact@ailleurs.zz.test', '0140000002']]);
 });

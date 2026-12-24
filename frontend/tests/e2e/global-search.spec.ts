@@ -1,4 +1,11 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
+
+/** `goto` rend la main avant que l'en-tête existe : une touche pressée trop tôt n'est écoutée par personne. Le bouton visible, elle l'est. */
+async function ouvrirPalette(page: Page): Promise<void> {
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Recherche globale' })).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+k');
+}
 
 test.describe('Global search ⌘K', () => {
   test.beforeEach(async ({ page }) => {
@@ -22,22 +29,21 @@ test.describe('Global search ⌘K', () => {
   });
 
   test('Cmd+K opens the search palette', async ({ page }) => {
-    await page.goto('/');
-    await page.keyboard.press('ControlOrMeta+k');
+    await ouvrirPalette(page);
     // CMDK lib uses [cmdk-input]
     await expect(page.locator('[cmdk-input]')).toBeVisible({ timeout: 5000 });
   });
 
   test('Escape closes the search palette', async ({ page }) => {
-    await page.goto('/');
-    await page.keyboard.press('ControlOrMeta+k');
+    await ouvrirPalette(page);
+    // Sans cette ligne, le test passait aussi quand la palette ne s'était jamais ouverte.
+    await expect(page.locator('[cmdk-input]')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.locator('[cmdk-input]')).not.toBeVisible();
   });
 
   test('Typing 2+ chars triggers search', async ({ page }) => {
-    await page.goto('/');
-    await page.keyboard.press('ControlOrMeta+k');
+    await ouvrirPalette(page);
     await page.locator('[cmdk-input]').fill('acme');
     await expect(page.getByText('Acme Search Result')).toBeVisible({ timeout: 5000 });
   });
@@ -48,8 +54,7 @@ test.describe('Global search ⌘K', () => {
       requested = true;
       route.fulfill({ json: { companies: [], contacts: [], tags: [] } });
     });
-    await page.goto('/');
-    await page.keyboard.press('ControlOrMeta+k');
+    await ouvrirPalette(page);
     await page.locator('[cmdk-input]').fill('a');
     await page.waitForTimeout(500);
     expect(requested).toBeFalsy();

@@ -7,7 +7,7 @@
 import { useId, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
-import { Button, Card, Modal } from '@/components/ui';
+import { Button, Card, Modal, useFermetureRetenue } from '@/components/ui';
 import { api } from '@/lib/api';
 import { PERMISSION_GERER_ESPACE, permissionsDe } from '@/features/origines/droits';
 import type { components } from '../../api/pilotage';
@@ -57,6 +57,7 @@ export function SaisieDecision({ decision, figee, onFermer, onPerime }: { decisi
       }
     },
   });
+  const retenue = useFermetureRetenue(envoyer.isPending, onFermer);
   const confirmer = () => {
     if (accorde && !figee) { setLocal('Aucune empreinte de la liste : relisez la liste avant d’accorder. Rien n’a été envoyé.'); return; }
     if (motif.normalize('NFKC').includes('@')) { setLocal('Le motif ne doit pas contenir d’adresse e-mail (aucun « @ »). Rien n’a été envoyé.'); return; }
@@ -69,12 +70,12 @@ export function SaisieDecision({ decision, figee, onFermer, onPerime }: { decisi
   return (
     <Modal
       open
-      onClose={onFermer}
+      onClose={retenue.fermer}
       size="md"
       title={accorde ? 'Accorder le feu vert ?' : 'Retirer le feu vert ?'}
       footer={
         <>
-          <Button variant="ghost" onClick={onFermer}>Annuler</Button>
+          <Button variant="ghost" onClick={retenue.fermer}>Annuler</Button>
           <Button disabled={longueur < MOTIF_MIN} loading={envoyer.isPending} onClick={confirmer}>
             {accorde ? 'Confirmer l’accord' : 'Confirmer le retrait'}
           </Button>
@@ -95,6 +96,7 @@ export function SaisieDecision({ decision, figee, onFermer, onPerime }: { decisi
               : ' Le retrait n’a pas été enregistré : le feu vert reste en l’état.') : ''}
           </p>
         ) : null}
+        {retenue.avis}
       </div>
     </Modal>
   );

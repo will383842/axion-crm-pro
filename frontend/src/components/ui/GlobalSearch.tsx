@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
 import { Command } from 'cmdk';
 import { useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
@@ -45,8 +45,8 @@ export function GlobalSearch({ ecouteRaccourci = true }: { ecouteRaccourci?: boo
   const navigate = useNavigate();
   const raccourci = libelleRaccourciRecherche();
 
-  // Keyboard shortcut Cmd+K / Ctrl+K
-  useEffect(() => {
+  // Cmd+K / Ctrl+K. `useLayoutEffect` : dès que le bouton se voit, le raccourci répond (un effet simple s'installe après l'affichage).
+  useLayoutEffect(() => {
     if (!ecouteRaccourci) return;
     const down = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {

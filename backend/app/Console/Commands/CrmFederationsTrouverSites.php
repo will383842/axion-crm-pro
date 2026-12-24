@@ -7,6 +7,8 @@ use App\Crm\Brave\RechercheBrave;
 use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\Federations\AppartenanceSite;
 use App\Crm\FichesProtegees;
+use App\Crm\Opposition\GardeCoordonnees;
+use App\Exceptions\OppositionsIllisibles;
 use App\Services\Domain\DomainFinderService;
 use App\Services\Http\SsrfGuard;
 use App\Support\WorkspaceContext;
@@ -165,7 +167,7 @@ class CrmFederationsTrouverSites extends Command
 
         $this->compteurs = array_fill_keys([
             'fiches_traitees', 'requetes_envoyees', 'sites_trouves', 'sans_site_retenu',
-            'resultats_exclus', 'candidats_rejetes', 'sites_deja_pris', 'erreurs_brave', 'modifiees_entre_temps',
+            'resultats_exclus', 'candidats_rejetes', 'sites_deja_pris', 'erreurs_brave', 'modifiees_entre_temps', 'opposees',
         ], 0);
         $arret = 'plus_de_fiche';
         $code = self::SUCCESS;
@@ -183,7 +185,14 @@ class CrmFederationsTrouverSites extends Command
                         return;
                     }
 
+                    $opposees = self::opposees($espace, $fiches);
                     foreach ($fiches as $fiche) {
+                        if (isset($opposees[$fiche->id])) { // lu par lot, avant la recherche PAYÉE
+                            $this->compteurs['opposees']++;
+                            $vues[] = (int) $fiche->id;
+
+                            continue;
+                        }
                         if ($limite > 0 && $this->compteurs['fiches_traitees'] >= $limite) {
                             $arret = 'limite';
 
@@ -216,10 +225,18 @@ class CrmFederationsTrouverSites extends Command
                         }
 
                         $site = $this->premierSiteVerifie($espace, $fiche, $reponse['urls'], $appartenance, $finder);
+                        if (GardeCoordonnees::ficheOpposee($espace, $fiche->siren, $fiche->email_generic)) { // arrivée pendant la recherche : ni site, ni marque
+                            $this->compteurs['opposees']++;
+
+                            continue;
+                        }
                         $this->ecrire($espace, (int) $fiche->id, $site);
                     }
                 }
             });
+        } catch (OppositionsIllisibles) {
+            $arret = 'oppositions_illisibles';
+            $code = self::FAILURE;
         } finally {
             DB::select('SELECT pg_advisory_unlock(hashtext(?))', [self::VERROU]);
         }
@@ -246,7 +263,7 @@ class CrmFederationsTrouverSites extends Command
 
         /** @var list<stdClass> $lignes */
         $lignes = DB::select(
-            'SELECT c.id, c.siren, c.denomination, c.city, c.city_name, c.department_code,
+            'SELECT c.id, c.siren, c.email_generic, c.denomination, c.city, c.city_name, c.department_code,
                     f.niveau, f.sigle, f.nom_developpe, d.name AS departement_nom
                FROM federations f
                JOIN companies c ON c.id = f.company_id
@@ -285,6 +302,17 @@ class CrmFederationsTrouverSites extends Command
         }
 
         return [$where, $liaisons];
+    }
+
+    /**
+     * Un lot de fiches, une seule lecture : SIREN et adresse connue.
+     *
+     * @param  array<stdClass>  $fiches
+     * @return array<int|string, true>
+     */
+    private static function opposees(string $espace, array $fiches): array
+    {
+        return GardeCoordonnees::fichesOpposees($espace, array_map(static fn (stdClass $f): array => ['email' => $f->email_generic, 'siren' => $f->siren], array_column($fiches, null, 'id')));
     }
 
     /** national → régional → départemental, puis avec salariés d'abord, puis l'identifiant. */
@@ -443,28 +471,35 @@ class CrmFederationsTrouverSites extends Command
 
     private function essaiABlanc(string $espace, QuotaBrave $quota, int $limite, bool $reessayer): int
     {
-        $parNiveau = WorkspaceContext::run($espace, function () use ($espace, $reessayer): array {
-            [$where, $liaisons] = $this->perimetre($espace, $reessayer);
+        try {
+            $fiches = WorkspaceContext::run($espace, function () use ($espace, $reessayer): array {
+                [$where, $liaisons] = $this->perimetre($espace, $reessayer);
+                $lues = DB::select(
+                    "SELECT c.id, c.siren, c.email_generic, f.niveau,
+                            COALESCE(c.effectif_range ~ '^[0-9]{2}$' AND c.effectif_range <> '00', false) AS avec_salaries
+                       FROM federations f
+                       JOIN companies c ON c.id = f.company_id
+                      WHERE " . $where,
+                    $liaisons,
+                );
+                $retenues = [];
+                foreach (array_chunk($lues, 1000) as $lot) {
+                    $retenues = [...$retenues, ...array_diff_key(array_column($lot, null, 'id'), self::opposees($espace, $lot))];
+                }
 
-            return DB::select(
-                'SELECT f.niveau,
-                        count(*) AS fiches,
-                        count(*) FILTER (WHERE c.effectif_range ~ \'^[0-9]{2}$\' AND c.effectif_range <> \'00\') AS avec_salaries
-                   FROM federations f
-                   JOIN companies c ON c.id = f.company_id
-                  WHERE ' . $where . '
-                  GROUP BY f.niveau',
-                $liaisons,
-            );
-        });
+                return $retenues;
+            });
+        } catch (OppositionsIllisibles) {
+            $this->error('Oppositions illisibles : rien n\'est compté sans les connaître.');
 
-        $total = 0;
+            return self::FAILURE;
+        }
+
+        $total = count($fiches);
         $lignes = [];
         foreach (self::NIVEAUX as $niveau) {
-            $ligne = collect($parNiveau)->firstWhere('niveau', $niveau);
-            $fiches = (int) ($ligne->fiches ?? 0);
-            $total += $fiches;
-            $lignes[] = [$niveau, $fiches, (int) ($ligne->avec_salaries ?? 0)];
+            $duNiveau = array_filter($fiches, static fn (stdClass $f): bool => $f->niveau === $niveau);
+            $lignes[] = [$niveau, count($duNiveau), count(array_filter($duNiveau, static fn (stdClass $f): bool => (bool) $f->avec_salaries))];
         }
 
         $restantes = $quota->restantes(QuotaBrave::FEDERATIONS);
@@ -489,6 +524,7 @@ class CrmFederationsTrouverSites extends Command
     {
         $message = match (true) {
             $arret === 'plafond' => 'Plafond mensuel atteint (' . $this->etatQuota($quota) . ') : arrêt, aucune requête de plus.',
+            $arret === 'oppositions_illisibles' => 'Oppositions illisibles : arrêt, rien n\'est cherché ni écrit sans les connaître.',
             $arret === 'limite' => 'Limite --limite atteinte : arrêt.',
             str_starts_with($arret, 'brave_http_') => 'Brave a refusé (HTTP ' . substr($arret, 11) . ') : arrêt. Vérifier la clé et le crédit du mois.',
             default => 'Plus aucune fiche à chercher.',

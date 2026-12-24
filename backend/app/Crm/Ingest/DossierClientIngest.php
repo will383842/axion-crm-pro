@@ -421,6 +421,8 @@ final class DossierClientIngest
      */
     private function appliquerSurFiche(string $workspaceId, stdClass $fiche, string $ref, DossierClient $dossier, array $entreprise, DateTimeImmutable $quand, ?string $activityRef = null): array
     {
+        // RÈGLE : pas de `GardeCoordonnees` pour l'entreprise. C'est une relation client, pas de la prospection ; une opposition
+        // à la prospection ne bloque pas son téléphone. Les personnes, elles, restent contrôlées (`estOppose`).
         $proposes = [
             'address' => $dossier->rue,
             'phone' => $dossier->telephone,

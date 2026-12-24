@@ -225,8 +225,9 @@ function dsiSemerVolume(string $ws): void
          SELECT c.workspace_id, 'ZZ Media ' || c.id::text, 'blog', c.id {$volume}",
         "INSERT INTO health_practitioners (workspace_id, company_id, nom, rpps)
          SELECT c.workspace_id, c.id, 'ZZ Praticien ' || c.id::text, '8' || lpad(c.id::text, 10, '0') {$volume}",
-        "INSERT INTO personnes (workspace_id, company_id, person_key, premiere_source, premiere_source_at, legal_basis)
-         SELECT c.workspace_id, c.id, encode(digest('zz-volume-' || c.id::text, 'sha256'), 'hex'), 'newsletter', now(), 'consent' {$volume}",
+        // Avec leur empreinte d'adresse : sans elle, l'index PARTIEL (`email_hash IS NOT NULL`) des oppositions est vide et ne prouve rien.
+        "INSERT INTO personnes (workspace_id, company_id, person_key, email_hash, premiere_source, premiere_source_at, legal_basis)
+         SELECT c.workspace_id, c.id, encode(digest('zz-volume-' || c.id::text, 'sha256'), 'hex'), encode(digest('zz-mail-' || c.id::text, 'sha256'), 'hex'), 'newsletter', now(), 'consent' {$volume}",
         // Des paires DÉJÀ traitées et des fusions annulées : la file et le
         // journal ont du volume, sans rien proposer.
         "INSERT INTO duplicate_flags (workspace_id, entity_type, entity_a_id, entity_b_id, similarity, motif, reviewed_at, resolution)

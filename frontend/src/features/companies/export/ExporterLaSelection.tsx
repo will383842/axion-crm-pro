@@ -1,6 +1,7 @@
 import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui';
+import { messageExport } from '@/lib/api';
 import { telechargerBlob } from '@/features/listes/listes';
 import { SELECTION_MAX, exporterSelection } from './exporterSelection';
 
@@ -12,7 +13,7 @@ export function ExporterLaSelection({ ids }: { ids: readonly number[] }) {
       telechargerBlob(`entreprises-selection-${ids.length}.csv`, fichier);
       toast.success(`Export prêt : ${ids.length} fiche${ids.length > 1 ? 's' : ''}.`);
     },
-    onError: () => toast.error('L’export a échoué. Réessayez dans un instant.'),
+    onError: (e) => toast.error(messageExport(e, 'L’export a échoué. Réessayez dans un instant.')),
   });
   return (
     <Button

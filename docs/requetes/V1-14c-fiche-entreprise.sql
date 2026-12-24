@@ -10,9 +10,9 @@
 SELECT r.ordre, r.bloc, r.cle, r.detail, r.en_vigueur, r.fin_le, r.date_ref
   FROM (
 -- 1. Declaration "ne pas demarcher" (ajout seul : exclure, lever, re-exclure donne 3 lignes).
---    La plus RECENTE par SIRET (recu_le) fait foi ; `en_vigueur` = sans fin ou fin non echue.
+--    La plus RECENTE par SIRET et par ORIGINE (stop, site) fait foi ; exclue si l'une des deux l'exclut ; `en_vigueur` = sans fin ou fin non echue.
 (SELECT 1 AS ordre, 'declaration' AS bloc, n.siren::text AS cle,
-        COALESCE(n.siret::text, 'tout le SIREN') AS detail,
+        COALESCE(n.siret::text, 'tout le SIREN') || ' | origine=' || n.origine AS detail,
         CASE WHEN n.fin_le IS NULL OR n.fin_le >= current_date THEN 'oui' ELSE 'non' END AS en_vigueur,
         n.fin_le::text AS fin_le, n.recu_le::text AS date_ref,
         row_number() OVER (ORDER BY n.siret NULLS FIRST, n.recu_le DESC) AS rang

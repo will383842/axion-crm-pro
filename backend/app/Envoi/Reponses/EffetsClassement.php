@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Reponses;
 
+use App\Crm\Doublons\FusionFiches;
 use App\Envoi\Imap\InscriptionsDuRetour;
 use App\Envoi\Sequence\Evenement;
 use App\Envoi\Sequence\Inscriptions;
@@ -105,7 +106,7 @@ final class EffetsClassement
 
     /**
      * Entreprises liées à la réponse, corbeille comprise : celle de la fiche (geste « fiche », la seule que l'écran nomme), sinon celles
-     * des inscriptions visées.
+     * des inscriptions visées. Une fiche fusionnée compte pour la fiche GARDÉE ; si celle-ci n'a pas de SIREN, celui de l'absorbée reste.
      *
      * @param  LigneEffets  $l
      * @return array<int, string> identifiant => SIREN, vide s'il manque
@@ -120,7 +121,14 @@ final class EffetsClassement
             ->join('companies as o', fn ($j) => $j->on('o.id', '=', 'i.entreprise_id')->on('o.workspace_id', '=', 'i.workspace_id'))
             ->where('i.workspace_id', $ws)->whereIn('i.id', $this->inscriptionsVisees($ws, $l, false))->distinct()->pluck('o.siren', 'o.id');
 
-        return $lignes->map(static fn ($siren): string => trim((string) $siren))->all();
+        $entreprises = [];
+        foreach ($lignes as $id => $siren) {
+            $garde = FusionFiches::gardeDe($ws, (int) $id)['garde'] ?? (int) $id;
+            $sirenGarde = $garde === (int) $id ? $siren : FusionFiches::ancreDe($ws, $garde)['siren'];
+            $entreprises[$garde] = trim((string) $sirenGarde) ?: (($entreprises[$garde] ?? '') ?: trim((string) $siren));
+        }
+
+        return $entreprises;
     }
 
     /**

@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\DB;
  */
 final class LancementCollecte
 {
-    /** Durée maximale d'un passage lancé à l'écran ; sous le `retry_after` de la file (600 s). */
+    /** Durée maximale d'un passage lancé à l'écran ; sous le `retry_after` de la file (`config/queue.php`). */
     public const DUREE_MAX_S = 540;
 
     /** Au-delà, un passage encore « en cours » est tenu pour mort et ne bloque plus un nouveau lancement. */

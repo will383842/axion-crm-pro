@@ -20,6 +20,7 @@ use Throwable;
  * - COMPTEURS SANS DONNÉE PERSONNELLE : seules les valeurs numériques sont gardées, sous des clés techniques
  *   (`^[a-z][a-z0-9_]{0,39}$`), 30 clés au plus. Tout le reste est écarté en silence (la base refuse en plus
  *   toute arobase et plus de 4 096 octets).
+ * - Un compteur `code_sortie` autre que 0 : issue « echec », sans exception.
  * - Le `systeme` doit être une clé de `RegistreCollectes` (liste fermée). Chaque passage note aussi le contact
  *   de l'exécuteur au registre (début, fin, et `battementDuPassage()` à la demande) ; une panne de cette note
  *   est signalée (`report`) sans jamais bloquer la collecte ni masquer son exception.
@@ -75,6 +76,8 @@ trait JournaliseLePassage
             $erreur = null;
             try {
                 $collecte($compteurs);
+                $motif = self::motifDuCodeDeSortie($compteurs);
+                $issue = $motif === null ? 'reussi' : 'echec';
             } catch (Throwable $e) {
                 $issue = 'echec';
                 $motif = 'exception ' . class_basename($e);
@@ -125,6 +128,14 @@ trait JournaliseLePassage
 
             throw $e;
         }
+    }
+
+    /** @param  array<string, mixed>  $compteurs */
+    private static function motifDuCodeDeSortie(array $compteurs): ?string
+    {
+        $code = $compteurs['code_sortie'] ?? 0;
+
+        return is_int($code) && $code !== 0 ? 'code de sortie ' . $code : null; // comme `JournaliseLaCommande`
     }
 
     private static function estUnRefusDeDoublon(Throwable $e): bool

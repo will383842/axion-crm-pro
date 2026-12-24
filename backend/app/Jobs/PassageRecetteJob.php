@@ -67,7 +67,7 @@ class PassageRecetteJob implements ShouldQueue
 
     public int $tries = 1;
 
-    /** Sous le `retry_after` de la file (600 s) : sinon la file relance un passage encore en cours (copie en double). */
+    /** Sous le `retry_after` de la file (`config/queue.php`) : sinon la file relance un passage encore en cours (copie en double). */
     public int $timeout = 590;
 
     /** Budget de lecture (secondes) : au-delà, arrêt propre « duree_max » (issue `pause`), le passage reprend au suivant. */
@@ -85,13 +85,22 @@ class PassageRecetteJob implements ShouldQueue
         return $this;
     }
 
+    /** Ce qui manque à l'application pour tout passage réel, quel que soit le site (V2-12), ou null. */
+    public static function prealable(): ?string
+    {
+        return match (true) {
+            ! Route::has('notice.collecte') => 'notice_absente',
+            ! is_file(base_path('../docs/crm/registre-traitements-collecte.md')) => 'registre_absent',
+            default => null,
+        };
+    }
+
     /** Motif de refus, ou null si le passage peut partir. Pas d'accès base. */
     public static function refus(?\stdClass $site): ?string
     {
         return match (true) {
             config('collecte.sites_reel_enabled') !== true => 'interrupteur_ferme',
-            ! Route::has('notice.collecte') => 'notice_absente',
-            ! is_file(base_path('../docs/crm/registre-traitements-collecte.md')) => 'registre_absent',
+            self::prealable() !== null => self::prealable(),
             $site === null => 'site_inconnu',
             $site->statut !== 'actif' => 'site_non_actif',
             default => null,
@@ -289,8 +298,9 @@ class PassageRecetteJob implements ShouldQueue
             $perdu = LecturesDuJour::liberer($this->siteId);
             $q = DB::table('collecte_passages')->where('workspace_id', $espace)->where('site_id', $this->siteId)
                 ->where('mode', 'reel')->where('issue', 'en_cours')->whereNull('fin_le');
+            // Constaté après coup par un autre processus, sans passage nommé : le site a pu être rouvert entre-temps, on ne clôt pas ce qu'un autre lit.
             foreach (($this->passageId !== null ? $q->where('id', $this->passageId) : $q)->pluck('id') as $id) {
-                if (! $perdu || ! LecturesDuJour::tenuPar($this->siteId, (string) $id)) {
+                if ((! $perdu && $this->passageId !== null) || ! LecturesDuJour::tenuPar($this->siteId, (string) $id)) {
                     $this->clore($espace, (string) $id, ['issue' => 'echec', 'arret' => 'erreur_passage', 'compteurs' => []]);
                 }
             }

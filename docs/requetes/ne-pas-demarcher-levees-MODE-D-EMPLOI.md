@@ -12,11 +12,13 @@ psql "$URL_BASE_LECTURE" <<'SQL'
 \set ON_ERROR_STOP on
 BEGIN READ ONLY;
 SET LOCAL row_security = off;  -- un rôle qui ne voit pas tout reçoit une ERREUR, pas un faux zéro
+SET LOCAL statement_timeout = '60s';  -- borne la durée en production
 \i docs/requetes/ne-pas-demarcher-levees.sql
 ROLLBACK;
 SQL
 ```
 - Erreur « row-level security policy » : le rôle ne voit pas tous les espaces. Prendre un rôle qui a BYPASSRLS ; ne pas retirer la ligne `row_security`, le résultat serait zéro sans prévenir.
+- Erreur « statement timeout » : la requête a dépassé 60 s, elle n'a rien rendu et rien changé. La relancer à une heure calme, ou augmenter la durée.
 - Erreur « column n.origine does not exist » : la migration `000870` n'est pas passée. Ne pas ouvrir le canal.
 
 ## Lecture du résultat (une ligne, des nombres de SIREN)
@@ -24,14 +26,16 @@ SQL
 - `derniere_ligne_levee` : ceux dont la dernière ligne reçue est une levée, soit `dont_encore_fermees` + `dont_ouvertes`.
 - `dont_encore_fermees` : une autre origine, ou un établissement, les ferme encore. C'est la règle voulue.
 - `dont_ouvertes` : démarchables aujourd'hui.
-- `a_verifier` : **compte à part, pas une part de `dont_ouvertes`**. Entreprises démarchables aujourd'hui alors qu'une exclusion `stop` sans date de fin a existé sur tout le SIREN, quelle que soit la dernière ligne (levée, ou date de fin dépassée depuis). **Un STOP a peut-être été annulé.** La table ne permet pas de trancher : une exclusion d'avant la migration a pu aussi venir du site.
+- `a_verifier` : **compte à part, pas une part des nombres précédents**. Entreprises qui ont eu une exclusion `stop` sans date de fin sur tout le SIREN, et dont le STOP **n'est plus en vigueur** : une ligne `stop` plus récente l'a levé ou lui a donné une date de fin. **Un STOP a peut-être été annulé.** La table ne permet pas de trancher : une exclusion d'avant la migration a pu aussi venir du site.
 
-C'est `a_verifier` qui sert à décider. À zéro : aucune entreprise ouverte n'a eu d'exclusion `stop` sans fin.
+`a_verifier` compte aussi des entreprises **encore fermées aujourd'hui** : par une date de fin à venir, elles s'ouvriront sans nouvel événement ; par le site seul, elles s'ouvriront dès qu'il lèvera sa ligne.
+
+C'est `a_verifier` qui sert à décider. À zéro : toute entreprise qui a eu une exclusion `stop` sans fin en a encore une en vigueur, qu'aucune levée du site ne peut ouvrir.
 
 ## Si `a_verifier` n'est pas à zéro
 Pour savoir quelles entreprises regarder, dans la même transaction en lecture seule, remplacer le dernier `SELECT` de la requête (après `par_siren`) par :
 ```sql
-SELECT siren FROM par_siren WHERE NOT fermee AND a_eu_un_stop_sans_fin ORDER BY siren;
+SELECT siren FROM par_siren WHERE NOT stop_en_vigueur AND a_eu_un_stop_sans_fin ORDER BY siren;
 ```
 Cette liste ne va **jamais** dans ce dépôt public, ni dans une PR ou une issue. Pour chaque SIREN, chercher un STOP étendu à l'organisation dans les réponses classées, et l'étendre de nouveau : le geste ajoute une ligne `stop`, rien n'est effacé.
 

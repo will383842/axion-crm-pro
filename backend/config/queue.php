@@ -8,7 +8,10 @@ return [
             'driver' => 'redis',
             'connection' => env('REDIS_QUEUE_CONNECTION', 'queue'),
             'queue' => env('REDIS_QUEUE', 'default'),
-            'retry_after' => 600,
+            // Au-delà, la file croit la tâche morte et en lance une SECONDE copie. Doit donc dépasser le plus long délai permis : 1 800 s
+            // (`LaunchZoneScrapingJob` : l'INSEE peut faire attendre plus de dix minutes). Contrepartie : une tâche dont le processus est
+            // tué repart après 31 minutes. Garde : `TimeoutsDesJobsSousRetryAfterTest`.
+            'retry_after' => 1860,
             'block_for' => null,
             'after_commit' => true,
         ],

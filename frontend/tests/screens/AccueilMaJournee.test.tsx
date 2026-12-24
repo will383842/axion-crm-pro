@@ -30,7 +30,7 @@ const AFFAIRES = {
   ],
 };
 const CAMPAGNE = (id: string, nom: string, statut: string, envoyes: number, total: number, reponses: number, interessees: number) => ({
-  id, nom, statut, envoyes, total, reponses, reponses_interessees: interessees, etapes: 1, boites: [], version: 1, envoi_ferme: true, prochain_envoi_le: null, cree_le: '2027-01-01T00:00:00Z',
+  id, nom, statut, envoyes, touches: envoyes, total, reponses, reponses_interessees: interessees, etapes: 1, boites: [], version: 1, envoi_ferme: true, prochain_envoi_le: null, cree_le: '2027-01-01T00:00:00Z',
   cible: { libelle: 'L', reference: 'r', total, type: 'liste' },
 });
 const CAMPAGNES = {
@@ -87,7 +87,7 @@ describe('Accueil — Campagnes en cours', () => {
     });
     const carte = await screen.findByRole('link', { name: /Artisans du bâtiment/ });
     expect(carte).toHaveAttribute('href', '/envoi/campagnes/c1');
-    expect(carte).toHaveTextContent('600 sur 1 000 · 12 réponses · 4 intéressés');
+    expect(carte).toHaveTextContent('600 / 1 000 personnes · 12 réponses · 4 intéressés');
     expect(screen.queryByText('Brouillon')).toBeNull();
     expect(await screen.findByRole('img', { name: 'Réponses sur 30 jours : 5 au total' })).toBeVisible();
   });

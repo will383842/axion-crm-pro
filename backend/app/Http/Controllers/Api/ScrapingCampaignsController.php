@@ -13,6 +13,7 @@ use App\Jobs\LaunchCampaignJob;
 use App\Jobs\LaunchZoneScrapingJob;
 use App\Jobs\MonitorCampaignProgressJob;
 use App\Models\ScrapingCampaign;
+use App\Support\TracePanne;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -421,7 +422,7 @@ class ScrapingCampaignsController extends ApiController
                 } catch (\Throwable $e) {
                     Log::warning('campaigns.cancel: Redis flag failed', [
                         'run_id' => $runId,
-                        'exception' => $e->getMessage(),
+                        ...TracePanne::de($e),
                     ]);
                 }
                 event(new ScraperRunCancelled(
@@ -472,7 +473,7 @@ class ScrapingCampaignsController extends ApiController
         } catch (\Throwable $e) {
             Log::warning('campaigns.stats failed', [
                 'campaign_id' => $campaign->id,
-                'exception' => $e->getMessage(),
+                ...TracePanne::de($e),
             ]);
         }
 

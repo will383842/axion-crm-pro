@@ -372,6 +372,35 @@ test('état des serveurs : une rubrique en panne vaut null et est nommée, jamai
     ['google_places_pending', 'google_places_quota'], ['business_events', 'audience_failures_7d'], ['business_events', 'recent_events'],
 ]);
 
+test('état des serveurs : une rubrique toujours trop lente est nommée, et les autres s affichent', function (string $motif, string $rubrique) {
+    DB::table('companies')->where('id', elFiche($this->espace, 'ZZ'))->update(['archive_reason' => 'no_email']);
+    $url = '/api/v1/observability/summary';
+    elEnDepassement($motif, function () use ($url, $rubrique): void {
+        $this->getJson($url)->assertOk()->assertExactJson(['data' => null, 'calcul_en_cours' => true]);
+        elApresLaReponse();
+
+        $r = $this->getJson($url)->assertOk()->json('data');
+        expect($r)->toHaveKey($rubrique)->and($r[$rubrique])->toBeNull()
+            ->and($r['indisponibles'])->toBe([$rubrique])
+            ->and($r['calcule_le'])->toBeString();
+        if ($rubrique !== 'archive_reasons') {
+            expect($r['archive_reasons'])->toBe(['no_email' => 1]);
+        }
+        if ($rubrique !== 'outbound') {
+            expect($r['outbound'])->toBe(['pending' => 0, 'gave_up' => 0]);
+        }
+    });
+
+    // Redevenue rapide : l'état complet revient.
+    $this->travel(2)->minutes();
+    $this->getJson($url)->assertOk();
+    elApresLaReponse();
+    expect($this->getJson($url)->json('data.indisponibles'))->toBe([]);
+})->with([
+    ['/crm_outbound_events/', 'outbound'], ['/"activities"/', 'site_sync'], ['/google_places_pending/', 'google_places_quota'],
+    ['/"scraper_runs"/', 'waterfall_errors_24h'], ['/"archive_reason"/', 'archive_reasons'],
+]);
+
 test('deux calculs complets au plus à la fois : le troisième rend null et repart plus tard', function () {
     elFiche($this->espace, 'ZZ');
     $places = [Cache::lock(ChiffreLent::clePlace(0), 60), Cache::lock(ChiffreLent::clePlace(1), 60)];

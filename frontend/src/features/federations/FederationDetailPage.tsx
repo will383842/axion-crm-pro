@@ -22,7 +22,8 @@ import {
   quand,
   tonIntervention,
 } from "@/features/evenements/libelles";
-import { api } from "@/lib/api";
+import { QueryErrorState } from "@/components/ui";
+import { api, qualifierErreur } from "@/lib/api";
 import { RelanceEnLecture } from "@/features/evenements/RelanceEnLecture";
 import { useMesPermissions } from "@/lib/permissions";
 
@@ -141,7 +142,7 @@ export function FederationDetailPage() {
   const qc = useQueryClient();
   const lectureSeule = useMesPermissions().refuse("modifier");
 
-  const { data: f, isLoading, isError } = useQuery({
+  const { data: f, isLoading, error, refetch } = useQuery({
     queryKey: ["federation", companyId],
     enabled: Boolean(companyId),
     queryFn: async () => (await api.get<Fiche>(`/federations/${companyId}`)).data,
@@ -186,7 +187,10 @@ export function FederationDetailPage() {
   });
 
   if (isLoading) return <p className="text-sm text-slate-500">Chargement…</p>;
-  if (isError || !f) return <p className="text-sm text-red-600">Organisme introuvable.</p>;
+  // Une panne ou un refus ne prouve pas que la fiche n'existe pas : « introuvable » est réservé au vrai 404.
+  if (!f && error !== null && qualifierErreur(error).nature !== "introuvable")
+    return <QueryErrorState error={error} contexte="la fiche de cet organisme" onRetry={() => void refetch()} />;
+  if (!f) return <p className="text-sm text-red-600">Organisme introuvable.</p>;
 
   // La racine d'abord : « FFB › FFB Auvergne-Rhône-Alpes › (cette fiche) ».
   const chaine = [...f.ascendants].reverse();

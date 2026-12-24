@@ -1,7 +1,7 @@
 /** Étape 3 — Quand et par où ? Départ, fenêtre d'envoi, boîtes et plafond. */
 import { useEffect } from 'react';
 import { Button, Skeleton } from '@/components/ui';
-import { Bloc, CHAMP, Puces } from './composants';
+import { Bloc, BoutonRaisonne, CHAMP, Puces } from './composants';
 import { useBoites, useContexte, type BoiteChoix } from './api';
 import { ajouterJours, dateCourte, dateDeFin, FENETRES, jourDeParis, joursNecessaires, pluriel } from './outils';
 import { capacitesDe, type Saisie } from './saisie';
@@ -100,16 +100,16 @@ export function EtapeDepart({
             />
           </div>
           <div className="sm:col-span-2">
-            <Button
+            <BoutonRaisonne
               variant="secondary"
-              disabled={demain() === null}
+              raison={demain() !== null ? null : contexte.isError ? 'L’heure du serveur n’a pas pu être lue : choisissez le jour ci-dessus.' : 'Lecture de l’heure du serveur…'}
               onClick={() => {
                 const d = demain();
                 if (d !== null) modifier({ depart: 'programme', jour: d, heure: '09:00' });
               }}
             >
               Demain 9:00
-            </Button>
+            </BoutonRaisonne>
           </div>
         </div>
       ) : (
@@ -186,7 +186,9 @@ export function EtapeDepart({
       </dl>
 
       <div className="mt-6 flex flex-wrap gap-2">
-        <Button variant="primary" disabled={boites.isPending ? true : !pret} onClick={suite}>Continuer : vérification</Button>
+        <BoutonRaisonne variant="primary" raison={boites.isPending ? 'Lecture des boîtes d’envoi…' : pret ? null : 'Choisissez d’abord le jour de départ, ou « Dès la validation ».'} onClick={suite}>
+          Continuer : vérification
+        </BoutonRaisonne>
         <Button variant="ghost" onClick={retour}>Retour</Button>
       </div>
     </Bloc>

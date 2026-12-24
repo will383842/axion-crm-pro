@@ -39,5 +39,13 @@ SELECT siren FROM par_siren WHERE NOT stop_en_vigueur AND a_eu_un_stop_sans_fin 
 ```
 Cette liste ne va **jamais** dans ce dépôt public, ni dans une PR ou une issue. Pour chaque SIREN, chercher un STOP étendu à l'organisation dans les réponses classées, et l'étendre de nouveau : le geste ajoute une ligne `stop`, rien n'est effacé.
 
+### Conclure quand `a_verifier` ne revient jamais à zéro
+C'est normal : une exclusion venue du site avant la migration, puis levée par lui à bon droit, reste comptée pour toujours. Ne pas l'étendre de nouveau pour faire baisser le nombre : ce serait fermer une entreprise qui n'a rien demandé.
+
+La condition d'ouverture n'est donc pas « zéro », mais **chaque SIREN de la liste vérifié** :
+1. Hors de ce dépôt, noter pour chaque SIREN la date et la conclusion : « STOP retrouvé, étendu de nouveau » ou « aucun STOP retrouvé, levée du site ». Dans le doute, étendre de nouveau.
+2. Relancer la liste juste avant l'ouverture. Les SIREN étendus de nouveau n'y sont plus ; tous ceux qui restent doivent porter la seconde conclusion.
+3. Un SIREN absent de la note est nouveau : le vérifier avant d'ouvrir. Comparer les SIREN, pas seulement les nombres : un entrant et un sortant donnent le même total.
+
 ## Avant d'ouvrir le canal
 Vérifier que la migration `000870` est passée **et que l'ancien code ne tourne plus nulle part**. Il écrit sans origine, donc `stop` par défaut : une levée du site passée par lui annulerait un STOP. Relancer la requête juste avant l'ouverture.

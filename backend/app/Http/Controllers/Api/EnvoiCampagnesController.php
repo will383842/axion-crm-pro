@@ -120,7 +120,7 @@ class EnvoiCampagnesController extends ApiController
         $options = ['nom' => trim($nom), 'garder_cible' => $corps['garder_cible'] ?? true, 'garder_messages' => $corps['garder_messages'] ?? true,
             'exclure_deja_recus' => $corps['exclure_deja_recus'] ?? true];
 
-        return $this->geste($request, fn (string $ws, string $par, ?string $cle) => $gestes->dupliquer($ws, $id, $options, $par, $cle), 201);
+        return $this->geste($request, fn (string $ws, string $par, ?string $cle) => $gestes->dupliquer($ws, $id, $options, $par, $cle, (string) $request->user()?->id), 201);
     }
 
     public function date(Request $request, string $id, GestesCampagne $gestes): JsonResponse

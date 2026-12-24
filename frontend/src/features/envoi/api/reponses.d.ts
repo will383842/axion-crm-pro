@@ -482,6 +482,11 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /**
+                     * @description Après un refus `origine_introuvable` : la personne connectée confirme savoir à qui elle répond. Noté avec son auteur. Une
+                     *     réponse déjà reliée garde sa fiche ; les autres champs sont alors ignorés.
+                     */
+                    lever_doute?: boolean;
                     nom: string;
                     organisation?: string | null;
                     prenom: string;
@@ -532,7 +537,7 @@ export interface operations {
                     /**
                      * Format: uuid
                      * @description La même clé redemande le MÊME envoi (réponse du serveur perdue) : déjà parti, 200 sans rien renvoyer ; départ jamais
-                     *     confirmé, 409 `depart_non_confirme`. Un nouveau texte prend une nouvelle clé. Quand les envois seront permis, le départ se
+                     *     confirmé, 409 `depart_non_confirme` ; autre texte sous la même clé, 409 `cle_autre_contenu`. Un nouveau texte prend une nouvelle clé. Quand les envois seront permis, le départ se
                      *     réserve sous `envoi_departs.cle_depart = reponse-<id>-<clé>` (unique par espace) avant tout appel au serveur d'envoi.
                      */
                     cle_rejeu?: string;
@@ -543,7 +548,13 @@ export interface operations {
         };
         responses: {
             200: components["responses"]["Reponse"];
-            /** @description `envoi_ferme_palier_0` (rien n'est parti) ou `depart_non_confirme` (déjà tenté sous cette clé, jamais renvoyé). */
+            /**
+             * @description Rien n'est parti, `message` dit pourquoi : `envoi_ferme_palier_0` ; `depart_non_confirme` (déjà tenté sous cette clé, jamais renvoyé) ;
+             *     `cle_autre_contenu` ; `personne_opposee`, `adresse_fermee`, `organisation_ecartee` (adresse qui a répondu, celle de la fiche, celle
+             *     d'origine ; un STOP reçu d'une autre adresse compte si les deux réponses sont liées à la même fiche de personne) ;
+             *     `origine_introuvable` (l'adresse à qui on avait écrit n'est plus dans aucune fiche : relier la réponse à la bonne fiche avec `lever_doute`) ;
+             *     `opposition_illisible` (l'opposition n'a pas pu être vérifiée : refus).
+             */
             409: {
                 headers: {
                     [name: string]: unknown;

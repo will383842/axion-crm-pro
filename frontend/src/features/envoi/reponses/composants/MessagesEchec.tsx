@@ -9,7 +9,7 @@ export interface MessageEchec { cle: string; texte: string; masquer: () => void;
 /** Les textes effacés à cause d'un STOP, à dire dans les deux écrans. */
 export function useMessagesEffaces(): MessageEchec[] {
   const client = useQueryClient();
-  return useTextesEffaces().map(({ reponse, arrete }) => ({ cle: `efface ${String(reponse.id)} ${String(arrete)}`, texte: phraseEfface(reponse, arrete), info: true, masquer: () => { oublierEfface(client, String(reponse.id)); } }));
+  return useTextesEffaces().map(({ reponse, sort }) => ({ cle: `efface ${String(reponse.id)} ${sort}`, texte: phraseEfface(reponse, sort), info: true, masquer: () => { oublierEfface(client, String(reponse.id)); } }));
 }
 
 /** Les échecs à dire, chacun avec son bouton « Masquer », relié à son message. */

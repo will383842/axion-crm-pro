@@ -122,11 +122,12 @@ final class GestesCampagne
     /**
      * Copie en BROUILLON (version 1, sans séquence, sans date) : jamais une campagne validée. Une clé rejouée rend la même copie.
      *
+     * @param  string|null  $compte  identifiant du compte qui copie : il devient le créateur, seul à pouvoir valider la copie ; `$auteur` (nom affichable) va au journal
      * @param  array{nom: string, garder_cible: bool, garder_messages: bool, exclure_deja_recus?: bool}  $options
      */
-    public function dupliquer(string $ws, string $id, array $options, string $auteur, ?string $cle): \stdClass
+    public function dupliquer(string $ws, string $id, array $options, string $auteur, ?string $cle, ?string $compte = null): \stdClass
     {
-        return $this->sousVerrou($ws, $id, function () use ($ws, $id, $options, $auteur, $cle): \stdClass {
+        return $this->sousVerrou($ws, $id, function () use ($ws, $id, $options, $auteur, $cle, $compte): \stdClass {
             $source = $this->depot->lire($ws, $id) ?? throw CampagneRefusee::introuvable();
             if ($cle !== null && ($deja = $this->dejaFait($ws, 'campagne.dupliquer', $cle, $id)) !== null) {
                 return $this->depot->lire($ws, (string) $deja['copie']) ?? throw CampagneRefusee::introuvable();
@@ -153,7 +154,7 @@ final class GestesCampagne
             if (($options['exclure_deja_recus'] ?? true) === false) {   // gardé même sans les messages : l'assistant le relit
                 $saisie['exclure_deja_recus'] = false;
             }
-            $copie = $this->depot->creer($ws, $options['nom'], $cible, self::boites($source->boites), (int) $source->nb_etapes, $saisie, $auteur, $filtres);
+            $copie = $this->depot->creer($ws, $options['nom'], $cible, self::boites($source->boites), (int) $source->nb_etapes, $saisie, $compte ?? $auteur, $filtres);
             $this->noter($ws, 'campagne.dupliquer', $auteur, ['cle' => $cle, 'source' => $id, 'copie' => $copie]);
 
             return $this->depot->lire($ws, $copie) ?? throw CampagneRefusee::introuvable();

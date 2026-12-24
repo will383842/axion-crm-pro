@@ -104,7 +104,7 @@ class RgpdRequestsController extends ApiController
                 ->when($statutsBase !== null, fn ($q) => $q->whereIn('status', $statutsBase))
                 ->when($type !== null, fn ($q) => $q->where('type', $type))
                 // Les demandes ouvertes : la plus ancienne d'abord (elle attend depuis le plus longtemps).
-                ->when($statut === 'ouverte', fn ($q) => $q->orderBy('requested_at'), fn ($q) => $q->orderByDesc('requested_at'))
+                ->when($statut === 'ouverte', fn ($q) => $q->orderBy('requested_at')->orderBy('id'), fn ($q) => $q->orderByDesc('requested_at')->orderByDesc('id'))
                 ->paginate(25);
 
             if ($masquer) {
@@ -162,7 +162,7 @@ class RgpdRequestsController extends ApiController
         // L3c-0 : une demande d'effacement venue de la console est SIGNALÉE à
         // le fondateur (notification + pastille « Demandes RGPD »), qui décide.
         if ($validated['type'] === 'erasure' && $req->workspace_id !== null) {
-            SignalementDemandeEffacement::signaler((string) $req->workspace_id, 'console');
+            SignalementDemandeEffacement::signalerApresReponse((string) $req->workspace_id, 'console');
         }
 
         return $this->ok($req, 201);

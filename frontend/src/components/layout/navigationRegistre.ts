@@ -112,7 +112,7 @@ export const ENTREES_REGISTRE: EntreeRegistre[] = [
   { section: 'ma-base', to: '/console/lettre-et-guide', label: 'Newsletter et guide', ordre: 3, icone: 'lettre', drapeaux: ['console_v2'], permission: 'companies.view', synonymes: ['newsletter', 'lettre', 'guide', 'abonnés'] },
   { section: 'ma-base', to: '/origines', label: 'D’où viennent les contacts', ordre: 4, icone: 'origines', drapeaux: ['console_v2'], permission: 'companies.view' },
   { section: 'ma-base', to: '/console/vivier', label: 'Candidats', ordre: 5, icone: 'candidats', drapeaux: ['console_v2', 'vivier'], permission: 'companies.view' },
-  // V2-31 : l’écran /apporteurs existe (lecture seule) ; le drapeau suit la console v2 (fermé par défaut).
+  // V2-31 : l’écran /apporteurs existe (lecture seule) ; le drapeau suit le droit annoncé par le serveur (`universes.apporteurs`, fermé par défaut).
   { section: 'ma-base', to: '/apporteurs', label: 'Apporteurs sous contrat', ordre: 6, icone: 'apporteurs', drapeaux: ['apporteurs_reseau'] },
   { section: 'ma-base', to: '/prospects-apporteurs', label: 'Prospects apporteurs d’affaires', ordre: 7, icone: 'prospects-apporteurs', permission: 'companies.view', synonymes: ['commerciaux', 'collecte'] },
 

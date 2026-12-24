@@ -7,6 +7,7 @@ use App\Crm\Scraping\ScrapedRecordIngestService;
 use App\Crm\Scraping\ScrapeIngestRejection;
 use App\Http\Controllers\Api\ApiController;
 use App\Support\HmacSignature;
+use App\Support\TracePanne;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -175,7 +176,7 @@ class ScraperResultController extends ApiController
         } catch (ScrapeIngestRejection $rejection) {
             Log::warning('scraper-result refusé', [
                 'code' => $rejection->errorCode,
-                'message' => $rejection->getMessage(),
+                'lieu' => TracePanne::de($rejection)['lieu'], // pas le message : il recopie ce que l'émetteur a envoyé
             ]);
 
             return response()->json([
@@ -184,7 +185,7 @@ class ScraperResultController extends ApiController
                 'details' => $rejection->details,
             ], $rejection->status);
         } catch (Throwable $e) {
-            Log::error('scraper-result en erreur', ['exception' => $e->getMessage()]);
+            Log::error('scraper-result en erreur', TracePanne::de($e));
 
             return response()->json(['error' => 'ingest_failed'], 500);
         }

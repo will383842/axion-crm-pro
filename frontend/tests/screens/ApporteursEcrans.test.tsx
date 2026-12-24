@@ -6,12 +6,13 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
 import { ApporteursPage } from '@/features/apporteurs/ApporteursPage';
 import { ApporteurFichePage } from '@/features/apporteurs/ApporteurFichePage';
 import { lienConsole } from '@/features/apporteurs/types';
 import { renderScreen } from '../helpers/renderScreen';
-import { getJson } from '../msw/handlers';
+import { apiUrl, getJson, getPending, http, HttpResponse } from '../msw/handlers';
 
 const A = {
   id: '11111111-1111-1111-1111-111111111111',
@@ -30,6 +31,37 @@ const texte = () => document.body.textContent ?? '';
 afterEach(() => vi.unstubAllEnvs());
 
 describe('Apporteurs sous contrat', () => {
+  it('pendant la lecture : le dit, sans montrer un tableau vide', async () => {
+    const { handler, release } = getPending('/crm/reseau-apporteurs', { data: [A], meta: { total: 1 } });
+    await renderScreen(<ApporteursPage />, { path: '/apporteurs', consoleFeatures: 'open', handlers: [handler] });
+    expect(await screen.findByRole('status', { name: 'Chargement des apporteurs' })).toBeVisible();
+    expect(screen.queryByRole('table')).toBeNull();
+    release();
+    expect(await screen.findByRole('table')).toBeVisible();
+  });
+
+  it('changement de filtre depuis une vue vide : le chargement, pas « Aucun apporteur »', async () => {
+    let repondre = () => {};
+    const attente = new Promise<void>((r) => { repondre = r; });
+    await renderScreen(<ApporteursPage />, {
+      path: '/apporteurs',
+      consoleFeatures: 'open',
+      handlers: [
+        http.get(apiUrl('/crm/reseau-apporteurs'), async ({ request }) => {
+          if (new URL(request.url).searchParams.get('statut') !== 'actif') return HttpResponse.json({ data: [], meta: { total: 0 } });
+          await attente;
+          return HttpResponse.json({ data: [A], meta: { total: 1 } });
+        }),
+      ],
+    });
+    expect(await screen.findByRole('heading', { name: /Aucun apporteur|Rien à afficher/ })).toBeVisible();
+    await userEvent.selectOptions(screen.getByLabelText('Statut'), 'actif');
+    expect(await screen.findByRole('status', { name: 'Chargement des apporteurs' })).toBeVisible();
+    expect(screen.queryByRole('heading', { name: /Aucun apporteur|Rien à afficher/ })).toBeNull();
+    repondre();
+    expect(await screen.findByText('zz-ref-aaaa-0001')).toBeVisible();
+  });
+
   it('la liste montre référence, type, statut et dates', async () => {
     await renderScreen(<ApporteursPage />, {
       path: '/apporteurs',

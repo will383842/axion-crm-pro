@@ -15,6 +15,8 @@ interface ObservabilitySummary {
   audience_failures_7d: number;
   /** Présent seulement quand le serveur annonce les sauvegardes (la carte reste cachée sinon). */
   sauvegardes?: EtatSauvegardes;
+  /** Écritures du journal des actions qui ont échoué (`null` : compteur illisible). Absent d'un serveur plus ancien. */
+  journal_actions?: { echecs_7j: number | null; dernier_echec_le: string | null };
   recent_events: Array<{
     id: number;
     action: string;
@@ -132,6 +134,17 @@ function SanteDuSysteme() {
           tone={data.audience_failures_7d > 0 ? 'amber' : 'emerald'}
         />
       </div>
+
+      {data.journal_actions !== undefined && data.journal_actions.echecs_7j !== 0 && (
+        <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">
+          {data.journal_actions.echecs_7j === null
+            ? 'Journal des actions : impossible de savoir si des écritures ont échoué.'
+            : `Journal des actions : ${data.journal_actions.echecs_7j} écriture(s) en échec sur 7 jours. Des actions récentes n’y figurent pas.`}
+          {data.journal_actions.dernier_echec_le
+            ? ` Dernier échec : ${new Date(data.journal_actions.dernier_echec_le).toLocaleString('fr-FR', { timeZone: 'Europe/Paris' })}.`
+            : null}
+        </div>
+      )}
 
       {data.sauvegardes !== undefined && <CarteSauvegardes etat={data.sauvegardes} />}
 

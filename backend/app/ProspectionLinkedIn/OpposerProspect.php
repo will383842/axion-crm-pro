@@ -37,12 +37,15 @@ final class OpposerProspect
                     if ($p === null) {
                         throw new RuntimeException('Prospect introuvable.');
                     }
-                    ($this->registreLinkedin ?? new RegistreOppositionLinkedin)->inscrire($workspaceId, (string) $p->linkedin_slug, 'opposition de la personne (file LinkedIn)', $auteur, 'prospection_linkedin');
+                    ($this->registreLinkedin ?? new RegistreOppositionLinkedin)->inscrire($workspaceId, 'https://www.linkedin.com/in/' . $p->linkedin_slug, 'opposition de la personne (file LinkedIn)', $auteur, 'prospection_linkedin');
 
                     $adresse = $p->contact_id === null ? null : DB::table('contacts')
                         ->where('workspace_id', $workspaceId)->where('id', $p->contact_id)->value('email');
                     if (is_string($adresse) && str_contains($adresse, '@')) {
                         ($this->registreAdresse ?? new RegistreOppositionManuel)->inscrire($workspaceId, 'adresse', $adresse, 'opposition de la personne (file LinkedIn)', $auteur);
+                    }
+                    foreach ($this->autresAdresses($workspaceId, (string) $p->linkedin_slug, $p->contact_id === null ? null : (int) $p->contact_id) as $autre) {
+                        ($this->registreAdresse ?? new RegistreOppositionManuel)->inscrire($workspaceId, 'adresse', $autre, 'opposition de la personne (file LinkedIn)', $auteur);
                     }
 
                     return ($this->depot ?? new DepotProspects)->appliquerGeste($workspaceId, $prospectId, 'opposition', $cleIdempotence, $auteur);
@@ -53,5 +56,35 @@ final class OpposerProspect
         } catch (Throwable) {
             throw new RuntimeException('Opposition impossible à enregistrer : rien n’a été écrit.');
         }
+    }
+
+    /**
+     * Les adresses des AUTRES contacts du même profil, quand elles ne sont qu'à elle. Une adresse portée aussi par un contact sans ce profil
+     * (corbeille comprise), un journaliste d'un autre profil, une fiche ou un média (boîte générale) pourrait être celle de quelqu'un d'autre :
+     * au doute, elle n'est pas inscrite, et le profil seul la ferme là où il est lu.
+     *
+     * @return list<string>
+     */
+    private function autresAdresses(string $workspaceId, string $slug, ?int $sauf): array
+    {
+        $contacts = (new Rapprochement)->contactsDuProfil($workspaceId, $slug);
+        $siens = array_keys($contacts);
+        unset($contacts[$sauf]);
+        $adresses = [];
+        foreach ($contacts as $email) {
+            $adresse = mb_strtolower(trim((string) $email));
+            if (str_contains($adresse, '@')) {
+                $adresses[$adresse] = $adresse;
+            }
+        }
+        $partagee = static fn (string $a): bool => (bool) DB::selectOne(
+            'SELECT EXISTS (SELECT 1 FROM contacts WHERE workspace_id = ? AND email = ?::citext AND NOT id = ANY(?::bigint[]))
+            OR EXISTS (SELECT 1 FROM companies WHERE workspace_id = ? AND lower(btrim(email_generic)) = ?)
+            OR EXISTS (SELECT 1 FROM media WHERE workspace_id = ? AND lower(btrim(email::text)) = ?)
+            OR EXISTS (SELECT 1 FROM journalists WHERE workspace_id = ? AND lower(btrim(email::text)) = ? AND linkedin_slug IS DISTINCT FROM ?) AS oui',
+            [$workspaceId, $a, '{' . implode(',', $siens) . '}', $workspaceId, $a, $workspaceId, $a, $workspaceId, $a, $slug],
+        )->oui;
+
+        return array_values(array_filter($adresses, static fn (string $a): bool => ! $partagee($a)));
     }
 }

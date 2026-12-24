@@ -32,16 +32,17 @@ final class RefusDesFiches
         }
         // Corbeille comprise (`deleted_at` non filtré) : retirer une fiche ne retire pas le refus.
         $lignes = DB::select(
-            "SELECT company_id AS fiche, NULL::bigint AS media, email::text AS email, phone::text AS phone, linkedin_url AS lien
+            "SELECT company_id AS fiche, NULL::bigint AS fiche_liee, NULL::bigint AS media, email::text AS email, phone::text AS phone, linkedin_url AS lien
                 FROM contacts WHERE workspace_id = ? AND company_id = ANY(?::bigint[]) AND linkedin_url IS NOT NULL
-            UNION ALL SELECT COALESCE(j.company_id, m.company_id), j.media_id, j.email::text, j.phone::text, 'https://www.linkedin.com/in/' || j.linkedin_slug
+            UNION ALL SELECT j.company_id, m.company_id, j.media_id, j.email::text, j.phone::text, 'https://www.linkedin.com/in/' || j.linkedin_slug
                 FROM journalists j LEFT JOIN media m ON m.id = j.media_id
                 WHERE j.workspace_id = ? AND j.linkedin_slug IS NOT NULL AND (j.media_id = ANY(?::bigint[]) OR j.company_id = ANY(?::bigint[]) OR m.company_id = ANY(?::bigint[]))",
             [$workspaceId, $f, $workspaceId, $m, $f, $f],
         );
         foreach (array_intersect_key($lignes, (new StatutOpposition)->liensRefuses($workspaceId, array_column($lignes, 'lien'))) as $l) {
-            foreach (['f' => $l->fiche, 'm' => $l->media] as $sorte => $id) {
-                if ($id !== null) {
+            // Un journaliste peut être rattaché à une entreprise, et son média à une autre : les deux.
+            foreach (['f' => [$l->fiche, $l->fiche_liee], 'm' => [$l->media]] as $sorte => $ids) {
+                foreach (array_unique(array_filter($ids)) as $id) {
                     $refus = $lus->refus[$sorte . $id] ?? ['adresses' => [], 'numeros' => []];
                     $lus->refus[$sorte . $id] = [
                         'adresses' => $refus['adresses'] + array_fill_keys(FormesAdresse::variantes((string) $l->email), true),
@@ -54,23 +55,31 @@ final class RefusDesFiches
         return $lus;
     }
 
-    public function adresse(mixed $email, ?int $fiche, ?int $media = null): bool
+    /** @param  list<int|null>  $fiches */
+    public function adresse(mixed $email, array $fiches, ?int $media = null): bool
     {
-        return $this->porte('adresses', $email, $fiche, $media);
+        return $this->porte('adresses', $email, $fiches, $media);
     }
 
-    public function numero(mixed $telephone, ?int $fiche, ?int $media = null): bool
+    /** @param  list<int|null>  $fiches */
+    public function numero(mixed $telephone, array $fiches, ?int $media = null): bool
     {
-        return $this->porte('numeros', $telephone, $fiche, $media);
+        return $this->porte('numeros', $telephone, $fiches, $media);
     }
 
-    /** @param  'adresses'|'numeros'  $sorte */
-    private function porte(string $sorte, mixed $valeur, ?int $fiche, ?int $media): bool
+    /**
+     * @param  'adresses'|'numeros'  $sorte
+     * @param  list<int|null>  $fiches
+     */
+    private function porte(string $sorte, mixed $valeur, array $fiches, ?int $media): bool
     {
         if ($this->refus === [] || ! is_string($valeur) || trim($valeur) === '') {
             return false;
         }
-        $refuses = ($this->refus["f{$fiche}"][$sorte] ?? []) + ($this->refus["m{$media}"][$sorte] ?? []);
+        $refuses = $this->refus["m{$media}"][$sorte] ?? [];
+        foreach ($fiches as $fiche) {
+            $refuses += $this->refus["f{$fiche}"][$sorte] ?? [];
+        }
 
         return $refuses !== [] && array_intersect_key(array_flip(array_filter($sorte === 'adresses' ? FormesAdresse::variantes($valeur) : NumerosDuChamp::lire($valeur))), $refuses) !== [];
     }

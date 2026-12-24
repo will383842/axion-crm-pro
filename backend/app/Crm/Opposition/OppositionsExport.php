@@ -142,7 +142,7 @@ final class OppositionsExport
     /**
      * Ferme un lot de lignes à une adresse (`email`, `siren`, et `phone`, `contact_id` avec `$numeros`), EN MÉMOIRE : adresse ou organisation
      * opposée, la ligne est retirée (un second SIREN, `siren_lie`, ou le profil `linkedin_url`, suffit ; comme
-     * l'adresse d'une personne opposée de la même fiche, `fiche_id` ou `media_ref`) ; numéro opposé, ou personne reliée qui refuse les appels, il est vidé.
+     * l'adresse d'une personne opposée de la même fiche, `fiche_id`, `fiche_liee` ou `media_ref`) ; numéro opposé, ou personne reliée qui refuse les appels, il est vidé.
      *
      * @template L of object
      *
@@ -154,16 +154,16 @@ final class OppositionsExport
         $opposees = $this->opposees($lot->map(static fn (object $l): array => ['email' => $l->email ?? null, 'siren' => $l->siren ?? null])->all())
             + $this->opposees($lot->filter(static fn (object $l): bool => ($l->siren_lie ?? null) !== null)->map(static fn (object $l): array => ['email' => null, 'siren' => $l->siren_lie ?? null])->all())
             + $this->profils($lot->map(static fn (object $l): mixed => $l->linkedin_url ?? null)->all());
-        [$fiche, $media] = [static fn (object $l): ?int => isset($l->fiche_id) ? (int) $l->fiche_id : null, static fn (object $l): ?int => isset($l->media_ref) ? (int) $l->media_ref : null];
-        $refus = $this->refusDesFiches($lot->map($fiche)->all(), $lot->map($media)->all());
-        $opposees += array_fill_keys($lot->filter(static fn (object $l): bool => $refus->adresse($l->email ?? null, $fiche($l), $media($l)))->keys()->all(), true);
+        [$fiches, $media] = [static fn (object $l): array => array_values(array_unique(array_map('intval', array_filter([$l->fiche_id ?? null, $l->fiche_liee ?? null])))), static fn (object $l): ?int => isset($l->media_ref) ? (int) $l->media_ref : null];
+        $refus = $this->refusDesFiches($lot->flatMap($fiches)->all(), $lot->map($media)->all());
+        $opposees += array_fill_keys($lot->filter(static fn (object $l): bool => $refus->adresse($l->email ?? null, $fiches($l), $media($l)))->keys()->all(), true);
         $gardees = $lot->diffKeys($opposees)->values();
         $this->lignesExclues += count($opposees);
         if ($numeros) {
             $fermes = $this->numeros(array_values($gardees->map(static fn (object $l): mixed => $l->phone ?? null)->all()));
             $etats = $this->etats($gardees->filter(static fn (object $l): bool => trim((string) ($l->phone ?? '')) !== '')->map(static fn (object $l): int => (int) ($l->contact_id ?? 0))->all());
-            $gardees->each(function (object $l) use ($fermes, $etats, $refus, $fiche, $media): void {
-                if (isset($fermes[(string) ($l->phone ?? '')]) || $refus->numero($l->phone ?? null, $fiche($l), $media($l)) || ($etats[(int) ($l->contact_id ?? 0)] ?? StatutTelephone::OUVERT) !== StatutTelephone::OUVERT) {
+            $gardees->each(function (object $l) use ($fermes, $etats, $refus, $fiches, $media): void {
+                if (isset($fermes[(string) ($l->phone ?? '')]) || $refus->numero($l->phone ?? null, $fiches($l), $media($l)) || ($etats[(int) ($l->contact_id ?? 0)] ?? StatutTelephone::OUVERT) !== StatutTelephone::OUVERT) {
                     data_set($l, 'phone', null); // en mémoire : la ligne ou le modèle n'est jamais enregistré
                     $this->valeursFermees++;
                 }
@@ -204,12 +204,12 @@ final class OppositionsExport
         $this->lignesExclues += $lot->count() - $gardees->count();
         foreach ($gardees as $f) {
             $fermes = []; // numéros fermés des personnes gardées : le standard ne les redonne pas
-            $personnes = $f->contacts->reject(static fn ($c): bool => isset($opposees["c{$c->id}"]) || $refus->adresse($c->email, $f->id))->values();
-            $generiqueFermee = isset($opposees["g{$f->id}"]) || $refus->adresse($f->email_generic, $f->id);
+            $personnes = $f->contacts->reject(static fn ($c): bool => isset($opposees["c{$c->id}"]) || $refus->adresse($c->email, [$f->id]))->values();
+            $generiqueFermee = isset($opposees["g{$f->id}"]) || $refus->adresse($f->email_generic, [$f->id]);
             $adresseFermee = $personnes->count() < $f->contacts->count() || $generiqueFermee;
             $this->valeursFermees += $f->contacts->count() - $personnes->count();
             foreach ($personnes as $c) {
-                if (isset($telephones[$c->id]) && ($etats[$c->id] !== StatutTelephone::OUVERT || isset($numeros[$c->phone]) || $refus->numero($c->phone, $f->id))) {
+                if (isset($telephones[$c->id]) && ($etats[$c->id] !== StatutTelephone::OUVERT || isset($numeros[$c->phone]) || $refus->numero($c->phone, [$f->id]))) {
                     array_push($fermes, ...NumerosDuChamp::lire((string) $c->phone));
                     $c->phone = null;
                     $this->valeursFermees++;
@@ -219,7 +219,7 @@ final class OppositionsExport
                 $f->email_generic = null;
                 $this->valeursFermees++;
             }
-            if (isset($numeros[(string) $f->phone]) || $refus->numero($f->phone, $f->id) || array_intersect(NumerosDuChamp::lire((string) $f->phone), $fermes) !== []) {
+            if (isset($numeros[(string) $f->phone]) || $refus->numero($f->phone, [$f->id]) || array_intersect(NumerosDuChamp::lire((string) $f->phone), $fermes) !== []) {
                 $f->phone = null;
                 $this->valeursFermees++;
             }

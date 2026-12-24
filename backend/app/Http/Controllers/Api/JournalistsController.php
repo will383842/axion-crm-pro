@@ -239,7 +239,7 @@ class JournalistsController extends ApiController
             ->selectRaw('(SELECT m.siren FROM media m WHERE m.id = journalists.media_id) AS siren')
             ->selectRaw('(SELECT c.siren FROM media m JOIN companies c ON c.id = m.company_id WHERE m.id = journalists.media_id) AS siren_lie')
             ->selectRaw("'https://www.linkedin.com/in/' || journalists.linkedin_slug AS linkedin_url")
-            ->selectRaw('COALESCE(journalists.company_id, (SELECT m.company_id FROM media m WHERE m.id = journalists.media_id)) AS fiche_id, journalists.media_id AS media_ref');
+            ->selectRaw('journalists.company_id AS fiche_id, (SELECT m.company_id FROM media m WHERE m.id = journalists.media_id) AS fiche_liee, journalists.media_id AS media_ref');
 
         return FichierCsv::preparer((string) $workspaceId, $filename, function ($out, OppositionsExport $oppositions) use ($query, $header): void {
             fputcsv($out, $header);

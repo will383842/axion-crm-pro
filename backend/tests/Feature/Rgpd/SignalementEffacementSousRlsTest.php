@@ -16,13 +16,16 @@ use App\Services\Audit\AuditHashChain;
 use App\Socle\Alertes\AlerteMail;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Connection;
+use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Mail\MailManager;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -172,9 +175,11 @@ test('rattrapage : sans propriétaire à prévenir, aucune alerte n’est répé
     serDemande($ws);
     config(['alertes.actif' => true, 'alertes.email.destinataire' => 'zz-ser@example.invalid']);
 
-    $this->artisan('rgpd:verifications-en-attente')->assertSuccessful();
+    $journal = serJournal(fn () => $this->artisan('rgpd:verifications-en-attente')->assertSuccessful());
 
-    expect(serNotifications($ws))->toBe(0);
+    expect(serNotifications($ws))->toBe(0)
+        // Mais l'espace n'est pas muet : le journal technique le dit, sans personne dedans.
+        ->and($journal)->toContain('aucun propriétaire actif')->toContain($ws)->not->toContain('@')->not->toContain('zz.demande');
     Mail::assertNothingSent();
 });
 
@@ -371,4 +376,49 @@ test('trois espaces : trois e-mails, chacun nomme son espace ; dans un même esp
     foreach ([0, 1, 2] as $i) {
         Mail::assertSent(AlerteMail::class, fn (AlerteMail $m): bool => str_contains($m->render(), 'ZZ Espace ' . $i));
     }
+});
+
+// ── Suites de la relecture de #1157 : un serveur d'e-mail muet ne retarde ni l'opposition ni la réponse ──
+
+test('route du site : opposition écrite et réponse prête AVANT l’alerte, même quand l’effacement échoue en chemin', function (bool $panne) {
+    $ws = serEspace();
+    serAlertesAllumees();
+    $opposee = fn (): bool => serProprio()->table('opt_out')->where('email_hash', hash('sha256', 'zz.ser@example.invalid'))->exists();
+    $etapes = [];
+    Event::listen(RequestHandled::class, function () use (&$etapes): void {
+        $etapes[] = 'réponse';
+    });
+    Mail::shouldReceive('to')->once()->andReturnUsing(function () use (&$etapes, $opposee): never {
+        $etapes[] = $opposee() ? 'alerte, opposition écrite' : 'alerte, SANS opposition';
+        throw new RuntimeException('serveur muet');
+    });
+    if ($panne) {
+        $this->mock(AuditHashChain::class)->shouldReceive('record')->andThrow(new RuntimeException('journal en panne'));
+    }
+
+    serPosterSite($ws, 'zz.ser@example.invalid')->assertStatus($panne ? 500 : 200);
+
+    expect($etapes)->toBe(['réponse', 'alerte, opposition écrite'])->and(serNotifications($ws))->toBe(1);
+})->with(['effacement complet' => false, 'panne après l’opposition' => true]);
+
+test('route de la console : la réponse n’attend pas l’alerte', function () {
+    $ws = serEspace();
+    serAlertesAllumees();
+    $avant = null;
+    Event::listen(RequestHandled::class, function () use (&$avant, $ws): void {
+        $avant = serNotifications($ws);
+    });
+
+    $this->actingAs(User::where('current_workspace_id', $ws)->firstOrFail())
+        ->postJson('/api/v1/rgpd/requests', ['type' => 'erasure', 'subject_email' => 'zz.ser@example.invalid'])->assertCreated();
+
+    expect([$avant, serNotifications($ws)])->toBe([0, 1]);
+    Mail::assertSent(AlerteMail::class, 1);
+});
+
+test('le transport SMTP abandonne un serveur muet au bout de 10 secondes au plus', function () {
+    $transport = (new MailManager(app()))->createSymfonyTransport(config('mail.mailers.smtp'));
+
+    expect($transport)->toBeInstanceOf(EsmtpTransport::class)
+        ->and($transport->getStream()->getTimeout())->toBeGreaterThan(0.0)->toBeLessThanOrEqual(10.0);
 });

@@ -474,22 +474,23 @@ test('oppositions illisibles : arrêt en échec, rien déposé dans la file ; la
     expect(pddCompteur(pddDoublons(['--appliquer' => true])['sortie'], 'fusionnees'))->toBe(1);
 });
 
-test('verrou refusé par la base : la paire n’est pas déposée dans la file, elle est fusionnée au passage suivant', function () {
+test('verrou refusé ou délai dépassé : la paire n’est pas déposée dans la file, elle est fusionnée au passage suivant', function (string $code) {
     pddMedia($this->espace, ['name' => 'ZZ Chaîne Verrou', 'source' => 'arcom']);
     pddMedia($this->espace, ['name' => 'ZZ Chaîne Verrou', 'source' => 'press-kit', 'email' => 'redaction@zz-verrou.example.invalid']);
     Artisan::call('crm:presse:harmoniser');
     $panne = true;
-    DB::connection()->beforeExecuting(function (string $sql) use (&$panne): void {
+    DB::connection()->beforeExecuting(function (string $sql) use (&$panne, $code): void {
         if ($panne && str_contains($sql, 'FROM companies') && str_contains($sql, 'FOR UPDATE')) {
             $e = new PDOException('verrou simulé');
-            (new ReflectionProperty(Exception::class, 'code'))->setValue($e, '55P03');
+            (new ReflectionProperty(Exception::class, 'code'))->setValue($e, $code);
             throw new QueryException('pgsql', $sql, [], $e);
         }
     });
 
-    expect(pddCompteur(pddDoublons(['--appliquer' => true])['sortie'], 'fusions_refusees'))->toBe(1)
+    $sortie = pddDoublons(['--appliquer' => true])['sortie'];
+    expect(pddCompteur($sortie, 'fusions_refusees'))->toBe(1)->and(pddCompteur($sortie, 'a_relancer'))->toBe(1)
         ->and(DB::table('duplicate_flags')->count())->toBe(0);
 
     $panne = false;
     expect(pddCompteur(pddDoublons(['--appliquer' => true])['sortie'], 'fusionnees'))->toBe(1);
-});
+})->with(['55P03', '57014']);

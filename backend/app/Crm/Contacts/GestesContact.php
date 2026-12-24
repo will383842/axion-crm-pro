@@ -2,6 +2,7 @@
 
 namespace App\Crm\Contacts;
 
+use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Identite\CleDePersonne;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\StatutOpposition;
@@ -31,6 +32,7 @@ final class GestesContact
     public function modifier(string $workspaceId, int $contactId, array $champs): array
     {
         return DB::transaction(function () use ($workspaceId, $contactId, $champs): array {
+            VerrousContacts::dePersonne($workspaceId, $contactId, is_string($champs['email'] ?? null) ? $champs['email'] : null);
             $ligne = DB::table('contacts')
                 ->where('workspace_id', $workspaceId)
                 ->where('id', $contactId)
@@ -97,7 +99,7 @@ final class GestesContact
             ]);
 
             return ['etat' => 'ok', 'contact' => $contact, 'champs' => $noms, 'opposition' => $opposition];
-        });
+        }, 3); // annulée par un interblocage : rejouée
     }
 
     /**

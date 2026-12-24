@@ -11,6 +11,8 @@
 use App\Crm\Doublons\FusionFiches;
 use App\Crm\Doublons\Rapprochement;
 use App\Crm\Doublons\RefusFusion;
+use App\Crm\Identite\CleDePersonne;
+use App\Crm\Rgpd\SiteGdprService;
 use App\Services\Audit\AuditHashChain;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
@@ -19,6 +21,8 @@ use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
 uses(TestCase::class);
+
+const DVC_ADRESSE = 'zoe@zz-verrou.example';
 
 beforeEach(function () {
     config(['crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('cle-fictive-', 4)]);
@@ -39,9 +43,15 @@ afterEach(function () {
     DB::transaction(function () use ($ws): void {
         DB::statement("SET LOCAL app.autoriser_suppression_absorbee = 'on'");
         DB::statement("SET LOCAL app.autoriser_suppression_protegee = 'on'");
-        foreach (['fusions_empreintes', 'fusions_fiches', 'contacts', 'companies', 'contacts_retires'] as $table) {
+        foreach (['fusions_empreintes', 'fusions_fiches', 'activities', 'personnes', 'rgpd_requests', 'envoi_oppositions_registre', 'contacts', 'companies', 'contacts_retires'] as $table) {
             DB::table($table)->where('workspace_id', $ws)->delete();
         }
+        // Journal en ajout seul : le garde n'est levé que pour les lignes de cet espace de test, dans cette transaction.
+        DB::statement('ALTER TABLE business_events DISABLE TRIGGER USER');
+        DB::table('business_events')->where('workspace_id', $ws)->delete();
+        DB::statement('ALTER TABLE business_events ENABLE TRIGGER USER');
+        DB::table('opt_out')->where('email_hash', hash('sha256', DVC_ADRESSE))->delete();
+        DB::table('email_domaines')->where('domaine', 'zz-verrou.example')->delete();
         DB::table('workspaces')->where('id', $ws)->delete();
     });
 });
@@ -53,7 +63,7 @@ function dvcLancer(string ...$arguments): array
     $p = proc_open([PHP_BINARY, base_path('tests/Support/fusion-concurrente.php'), ...$arguments], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $tubes, base_path(), array_merge(getenv(), [
         'APP_ENV' => 'testing', 'ENVOI_REEL_ACTIF' => 'false', 'DB_HOST' => (string) $c['host'], 'DB_PORT' => (string) $c['port'],
         'DB_DATABASE' => (string) $c['database'], 'DB_USERNAME' => (string) $c['username'], 'DB_PASSWORD' => (string) $c['password'],
-        'CRM_OPT_OUT_PHONE_HMAC_KEY' => str_repeat('cle-fictive-', 4),
+        'CRM_OPT_OUT_PHONE_HMAC_KEY' => str_repeat('cle-fictive-', 4), 'CRM_PERSON_KEY_SECRET' => 'secret-fictif-de-test', 'LOG_CHANNEL' => 'null',
     ]));
     expect($p)->not->toBeFalse();
 
@@ -229,3 +239,177 @@ test('interblocage pendant l’écriture d’audit (transaction imbriquée) : m�
     $fusion = dvcFusionner($this->ws, $d, $a);
     $refuse(fn () => $avecAudit->annuler($this->ws, $fusion));
 });
+
+/**
+ * Une fusion est arrêtée à mi-chemin de ses contacts : elle tient les fiches et le premier, attend le deuxième, prendra le troisième. L'autre
+ * écriture arrive alors. Avant : elle prenait le troisième (ou la personne) d'abord, puis attendait la fusion, qui l'attendait à son tour.
+ */
+test('une autre écriture de contacts PENDANT une fusion : les deux passent, sans interblocage', function (string $geste) {
+    config(['crm.person_key.secret' => 'secret-fictif-de-test']);
+    $cle = CleDePersonne::pour(DVC_ADRESSE);
+    [$a, $d, $f] = array_map(fn (string $n): int => F::sansSiren($this->ws, "ZZ Verrou {$n}"), ['A', 'D', 'F']);
+    $corrige = in_array($geste, ['corriger', 'completer'], true);
+    // La même personne sur deux fiches de A (la première, la troisième) ; pour une correction, elle a refusé d'être appelée sur une autre fiche.
+    $ids = [
+        F::contact($this->ws, $a, 'Zoe', 'ZZVERROU0', $geste === 'verifier-emails' ? [] : ['person_key' => $cle]),
+        F::contact($this->ws, $a, 'Zoe', 'ZZVERROU1'),
+        F::contact($this->ws, $a, 'Zoe', 'ZZVERROU2', $corrige ? [] : ['email' => DVC_ADRESSE]),
+    ];
+    if ($corrige) {
+        F::contact($this->ws, $f, 'Zoe', 'ZZVERROU', ['person_key' => $cle, 'metadata' => json_encode(['telephone_ecarte_le' => '2026-12-01'])]);
+    }
+    DB::table('personnes')->insert(['workspace_id' => $this->ws, 'person_key' => $cle, 'email' => DVC_ADRESSE, 'premiere_source' => 'test',
+        'premiere_source_at' => now(), 'legal_basis' => 'consent', 'contact_id' => $ids[0], 'company_id' => $a]);
+
+    $marques = fn (string $sql): array => DB::table('contacts')->whereIn('id', $ids)->whereRaw($sql)->orderBy('id')->pluck('id')->all();
+
+    $this->tiers->beginTransaction();
+    $this->tiers->exec("SELECT id FROM contacts WHERE id = {$ids[1]} FOR NO KEY UPDATE");
+    $this->ouvriers[] = $fusion = dvcLancer($this->ws, 'fusionner', (string) $d, (string) $a);
+    dvcAttendreBloques(1);
+    $this->ouvriers[] = $autre = dvcLancer($this->ws, $geste, (string) $ids[2], DVC_ADRESSE);
+    dvcAttendreBloques(2);
+    $this->tiers->rollBack();
+
+    expect([dvcFinir($fusion), dvcFinir($autre)])->toBe(['FAIT', 'FAIT'])
+        ->and(DB::table('contacts')->whereIn('id', $ids)->pluck('company_id')->unique()->all())->toBe([$d])
+        // Et l'autre écriture a bien fait son travail : le refus ou l'opposition atteint les deux fiches de la personne, elles seules.
+        ->and(match ($geste) {
+            'effacer' => $marques('deleted_at IS NOT NULL'),
+            'verifier-emails' => $marques("email_status = 'invalid'"),
+            default => $marques("metadata ->> 'telephone_ecarte_le' IS NOT NULL"),
+        })->toBe($geste === 'verifier-emails' ? [$ids[2]] : [$ids[0], $ids[2]])
+        ->and(DB::table('personnes')->where('contact_id', $ids[0])->whereNotNull('opposition_at')->exists())->toBe($geste === 'effacer');
+})->with([
+    'correction à la main' => 'corriger', 'ajout qui complète une fiche' => 'completer',
+    'opposition reçue du site' => 'effacer', 'vérification des adresses' => 'verifier-emails',
+]);
+
+/** L'opposition est arrivée et enregistrée : X est au registre, la demande est ouverte. */
+function dvcOppositionEnregistree(string $ws): array
+{
+    return [DB::table('opt_out')->where('email_hash', hash('sha256', DVC_ADRESSE))->count(), DB::table('rgpd_requests')->where('workspace_id', $ws)->count()];
+}
+
+/** @return list<int> les contacts de l'espace mis à l'écart */
+function dvcEcartes(string $ws): array
+{
+    return DB::table('contacts')->where('workspace_id', $ws)->whereRaw("deleted_at IS NOT NULL AND metadata ->> 'mis_a_l_ecart_le' IS NOT NULL")->orderBy('id')->pluck('id')->all();
+}
+
+/**
+ * L'autre écriture tient les contacts et n'a pas fini quand l'opposition arrive : au réveil, ce qui portait l'adresse ne la porte plus, ou
+ * l'inverse. Toutes les fiches de la personne sont mises à l'écart, et aucune autre.
+ */
+test('une opposition reçue PENDANT une autre écriture n’oublie aucune fiche de la personne', function (string $cas) {
+    [$a, $b] = [F::sansSiren($this->ws, 'ZZ Verrou A'), F::sansSiren($this->ws, 'ZZ Verrou B')];
+    // La fiche de B a le PLUS PETIT identifiant : elle n'apparaît qu'à la relecture, et se verrouille pourtant avant l'autre.
+    $surB = F::contact($this->ws, $b, 'Zoe', 'ZZVERROU');
+    $surA = F::contact($this->ws, $a, 'Zoe', 'ZZVERROU', ['email' => DVC_ADRESSE]);
+    $collegue = F::contact($this->ws, $a, 'Zia', 'ZZCOLLEGUE', ['email' => 'zia@zz-verrou.example']);
+    if ($cas === 'correction') {
+        $this->tiers->beginTransaction();
+        $this->tiers->exec("UPDATE contacts SET email = 'autre@zz-verrou.example' WHERE id = {$surA}");
+    } else {
+        $fusion = $cas === 'annulation' ? dvcFusionner($this->ws, $b, $a) : null;
+        // Une activité retenue arrête la fusion ou l'annulation APRÈS ses contacts.
+        $activite = DB::table('activities')->insertGetId(['workspace_id' => $this->ws, 'type' => 'task', 'kind' => 'task', 'subject_type' => 'company',
+            'subject_id' => $fusion === null ? $a : $b, 'contact_id' => $surA, 'created_at' => now()]);
+        $this->tiers->beginTransaction();
+        $this->tiers->exec("SELECT id FROM activities WHERE id = {$activite} FOR UPDATE");
+        $this->ouvriers[] = $autre = $fusion === null ? dvcLancer($this->ws, 'fusionner', (string) $b, (string) $a) : dvcLancer($this->ws, 'annuler', (string) $fusion);
+        dvcAttendreBloques(1);
+    }
+    $this->ouvriers[] = $opposition = dvcLancer($this->ws, 'effacer', '0', DVC_ADRESSE);
+    dvcAttendreBloques($cas === 'correction' ? 1 : 2);
+    $this->tiers->commit();
+
+    expect(isset($autre) ? dvcFinir($autre) : 'FAIT')->toBe('FAIT')->and(dvcFinir($opposition))->toBe('FAIT')
+        ->and(dvcEcartes($this->ws))->toBe($cas === 'correction' ? [$surA] : [$surB, $surA])
+        ->and(DB::table('contacts')->where('id', $collegue)->value('deleted_at'))->toBeNull()
+        ->and(dvcOppositionEnregistree($this->ws))->toBe([1, 1]);
+})->with(['correction', 'annulation', 'fusion']);
+
+test('une opposition PENDANT la correction d’une autre fiche de la personne : les deux passent, sans interblocage', function (string $geste) {
+    config(['crm.person_key.secret' => 'secret-fictif-de-test']);
+    $a = F::sansSiren($this->ws, 'ZZ Verrou A');
+    $cle = CleDePersonne::pour(DVC_ADRESSE);
+    // La première et la deuxième portent sa clé (la deuxième refuse les appels), la troisième n'a que l'adresse.
+    $ids = [
+        F::contact($this->ws, $a, 'Zoe', 'ZZVERROU0', ['person_key' => $cle]),
+        F::contact($this->ws, $a, 'Zoe', 'ZZVERROU1', ['person_key' => $cle, 'metadata' => json_encode(['telephone_ecarte_le' => '2026-12-01'])]),
+        F::contact($this->ws, $a, 'Zoe', 'ZZVERROU2', ['email' => DVC_ADRESSE]),
+    ];
+    $this->tiers->beginTransaction();
+    $this->tiers->exec("SELECT id FROM contacts WHERE id = {$ids[1]} FOR NO KEY UPDATE");
+    $this->ouvriers[] = $opposition = dvcLancer($this->ws, 'effacer', '0', DVC_ADRESSE);
+    dvcAttendreBloques(1);
+    $this->ouvriers[] = $correction = dvcLancer($this->ws, $geste, (string) $ids[2], DVC_ADRESSE);
+    dvcAttendreBloques(2);
+    $this->tiers->rollBack();
+
+    // La correction arrive après : la fiche est à la corbeille, elle ne la trouve plus.
+    expect([dvcFinir($opposition), dvcFinir($correction)])->toBe(['FAIT', 'introuvable'])
+        ->and(dvcEcartes($this->ws))->toBe($ids)
+        ->and(dvcOppositionEnregistree($this->ws))->toBe([1, 1]);
+})->with(['corriger', 'completer']);
+
+test('une opposition annulée par un interblocage est rejouée ici même, jamais perdue', function () {
+    $a = F::sansSiren($this->ws, 'ZZ Verrou A');
+    $contact = F::contact($this->ws, $a, 'Zoe', 'ZZVERROU', ['email' => DVC_ADRESSE]);
+    $personne = DB::table('personnes')->insertGetId(['workspace_id' => $this->ws, 'person_key' => 'zz-cle', 'email' => DVC_ADRESSE, 'premiere_source' => 'test',
+        'premiere_source_at' => now(), 'legal_basis' => 'consent']);
+    // Une écriture qui prend la personne puis son contact : l'ordre inverse. La base lui laisse la main et annule l'opposition.
+    $this->tiers->exec("SET deadlock_timeout = '30s'");
+    $this->tiers->beginTransaction();
+    $this->tiers->exec("SELECT id FROM personnes WHERE id = {$personne} FOR UPDATE");
+    $this->ouvriers[] = $opposition = dvcLancer($this->ws, 'effacer', '0', DVC_ADRESSE);
+    dvcAttendreBloques(1);
+    $this->tiers->exec("SELECT id FROM contacts WHERE id = {$contact} FOR UPDATE");
+    $this->tiers->commit();
+
+    expect(dvcFinir($opposition))->toBe('FAIT')
+        ->and(dvcEcartes($this->ws))->toBe([$contact])
+        ->and(DB::table('personnes')->where('id', $personne)->value('opposition_at'))->not->toBeNull()
+        ->and(dvcOppositionEnregistree($this->ws))->toBe([1, 1]);
+});
+
+test('opposition : un interblocage pendant la marque des téléphones, dernière étape, est rejoué aussi', function () {
+    config(['crm.ingest.business_workspace' => F::slug($this->ws)]);
+    $contact = F::contact($this->ws, F::sansSiren($this->ws, 'ZZ Verrou A'), 'Zoe', 'ZZVERROU', ['email' => DVC_ADRESSE]);
+    $pannes = 0;
+    DB::connection()->beforeExecuting(function (string $sql) use (&$pannes): void {
+        if ($pannes < 2 && str_contains($sql, "telephone_ecarte_le' IS NULL ORDER BY id FOR NO KEY UPDATE")) {
+            $pannes++;
+            $e = new PDOException('SQLSTATE[40P01]: Deadlock detected: 7 ERROR:  deadlock detected');
+            (new ReflectionProperty(Exception::class, 'code'))->setValue($e, '40P01');
+            throw new QueryException('pgsql', $sql, [], $e);
+        }
+    });
+
+    app(SiteGdprService::class)->erase('0', DVC_ADRESSE, 'business');
+
+    expect($pannes)->toBe(2)->and(dvcEcartes($this->ws))->toBe([$contact])->and(dvcOppositionEnregistree($this->ws))->toBe([1, 1])
+        ->and(DB::table('contacts')->where('id', $contact)->whereRaw("metadata ->> 'telephone_ecarte_le' IS NOT NULL")->exists())->toBeTrue();
+});
+
+test('oppositions illisibles à cause d’un verrou ou d’un délai : le vrai motif, et jamais de fusion', function (string $table, string $limite, string $raison) {
+    [$a, $d] = [F::sansSiren($this->ws, 'ZZ Verrou A', ['phone' => '0400000010']), F::sansSiren($this->ws, 'ZZ Verrou D')];
+    F::contact($this->ws, $a, 'Zoe', 'ZZVERROU', ['linkedin_url' => 'https://www.linkedin.com/in/zz-fictif']);
+    F::contact($this->ws, $d, 'Zoe', 'ZZVERROU');
+    $etat = fn (): array => array_map(fn (string $t): string => DB::table($t)->where('workspace_id', $this->ws)->orderBy('id')->get()->toJson(), ['companies', 'contacts', 'fusions_fiches']);
+    $avant = $etat();
+    $this->tiers->beginTransaction();
+    $this->tiers->exec("LOCK TABLE {$table} IN ACCESS EXCLUSIVE MODE");
+    DB::statement("SET {$limite} = '300ms'");
+    try {
+        dvcFusionner($this->ws, $d, $a);
+        $this->fail('la fusion devait être refusée');
+    } catch (RefusFusion $r) {
+        expect($r->raison)->toBe($raison);
+    } finally {
+        $this->tiers->rollBack();
+        DB::statement("RESET {$limite}");
+    }
+    expect($etat())->toBe($avant)->and(dvcFusionner($this->ws, $d, $a))->toBeGreaterThan(0);
+})->with(['envoi_oppositions_registre', 'envoi_oppositions_linkedin'])->with([['lock_timeout', 'concurrence'], ['statement_timeout', 'delai_depasse']]);

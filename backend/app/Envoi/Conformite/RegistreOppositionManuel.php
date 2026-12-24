@@ -3,6 +3,7 @@
 namespace App\Envoi\Conformite;
 
 use App\Crm\Outbound\OppositionSortante;
+use App\Crm\Outbound\TransmissionsSortantes;
 use App\Crm\Personnes\NatureEmail;
 use App\Exceptions\DelaiRequeteDepassee;
 use App\Support\DelaiRequeteSql;
@@ -112,7 +113,7 @@ final class RegistreOppositionManuel
      */
     private function ecrireLot(string $workspaceId, string $importId, array $entrees, string $motif, string $auteur): array
     {
-        $empreintes = [];
+        $empreintes = $adresses = [];
         foreach (array_chunk($entrees, 500) as $lot) {
             $lignes = [];
             foreach ($lot as $e) {
@@ -126,6 +127,7 @@ final class RegistreOppositionManuel
                 ];
                 if ($adresse) {
                     $empreintes[] = $empreinte;
+                    $adresses[$empreinte] = $e['valeur'];
                 }
             }
             DB::table('envoi_oppositions_registre')->insertOrIgnore($lignes);
@@ -143,6 +145,7 @@ final class RegistreOppositionManuel
         foreach ($empreintes as $e) {
             ListeSuppression::inscrireEmpreinte($e, ListeSuppression::MANUEL, 'registre_manuel');
         }
+        (new TransmissionsSortantes)->signalerLotSansBloquer($empreintes, 'registre_manuel', 'registre_manuel', $adresses); // MC-08 : dans la transaction du lot
 
         return $empreintes;
     }
@@ -168,7 +171,7 @@ final class RegistreOppositionManuel
                 'created_at' => now(),
             ]);
         }
-        (new OppositionSortante)->signalerSansBloquer($empreinte, 'business', 'registre_manuel', 'registre_manuel');
+        (new OppositionSortante)->signalerAdresseSansBloquer($adresseNormalisee, 'business', 'registre_manuel', 'registre_manuel');
     }
 
     /** Vrai si le domaine de l'adresse (ou un domaine parent) ou le SIREN est au registre de l'espace. */

@@ -172,6 +172,17 @@ return [
         // synchro ne change JAMAIS l'étape d'une fiche.
         'dossier_client_stage' => env('CRM_SYNC_DOSSIER_CLIENT_STAGE', false),
         'hmac_secret' => env('SITE_SYNC_HMAC_SECRET', ''),
+        // MC-03 : réception des contacts transmis par les apporteurs. Fermé par défaut (503). Plafond par apporteur sur 24 h (429).
+        'reseau_enrichissements_enabled' => env('CRM_INGEST_RESEAU_ENRICHISSEMENTS_ENABLED', false),
+        // VERROU RGPD, en toutes lettres et JAMAIS par l'environnement : tant que `reseau_enrichissements.charge` n'est lue ni par
+        // l'export ni par l'effacement par adresse, la réception reste fermée (503) MÊME si le drapeau ci-dessus vaut true.
+        // Recopie le classement de l'inventaire (`tests/Feature/Rgpd/colonnes-json/`) ; un test exige qu'ils soient égaux. Ne passe à
+        // « couverte » qu'avec l'inventaire, dans la PR qui couvre la colonne : décision du responsable du projet.
+        'reseau_enrichissements_charge_classement' => 'hors-portee',
+        // Même verrou pour `reseau_enrichissements_journal` (`valeur_avant`, `valeur_apres` : e-mail et téléphone en texte). Il ne passe à
+        // « couverte » que dans la PR où l'export ET l'effacement lisent ce journal ; un test regarde leur code.
+        'reseau_enrichissements_journal_classement' => 'hors-portee',
+        'reseau_enrichissements_plafond' => env('CRM_INGEST_RESEAU_ENRICHISSEMENTS_PLAFOND', 100),
         'business_workspace' => env('CRM_INGEST_BUSINESS_WORKSPACE', 'axion-ia'),
         // Fenêtre de tolérance de l'horodatage signé, en secondes. Variable
         // absente → 300. Variable posée → entier de 1 à 3600, sinon
@@ -509,6 +520,9 @@ return [
         // V2-29 : destination du SEUL type `reseau_apporteur_changed` (abonnement à la lettre réseau).
         // Vide = refus tracé (la ligne reste en attente, rien ne part).
         'reseau_webhook_url' => env('SITE_CRM_RESEAU_WEBHOOK_URL', ''),
+        // MC-08 : opposition ou effacement d'une personne transmise par un apporteur (`site:transmission:<uuid>`), et accusé neutre.
+        // Faux : rien n'est cherché, écrit ni émis. À n'ouvrir qu'APRÈS le site, qui refuse encore ces événements.
+        'transmissions_enabled' => env('CRM_OUTBOUND_TRANSMISSIONS_ENABLED', false),
         'max_attempts' => (int) env('CRM_OUTBOUND_MAX_ATTEMPTS', 8),
         'timeout_seconds' => (int) env('CRM_OUTBOUND_TIMEOUT', 10),
         'batch_size' => (int) env('CRM_OUTBOUND_BATCH', 100),

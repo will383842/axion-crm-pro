@@ -193,6 +193,42 @@ Les quatre champs sont obligatoires, aucun autre n'est admis : ni nom, ni adress
   elle (`sans_contact`, `contact_sans_nom`, `contact_oppose`…) : il n'y a alors personne à écarter. Non mémorisé.
 - Accepté quel que soit le statut de l'apporteur. Il n'existe pas d'annulation.
 
+## 6 bis. `reseau-enrichissement-contact` — un contact transmis par un apporteur
+
+Drapeau `CRM_INGEST_RESEAU_ENRICHISSEMENTS_ENABLED`, **et** un verrou RGPD écrit dans le code : la route répond 503 tant que les données
+transmises n'entrent pas dans l'export et l'effacement (décision juridique en attente).
+
+- `subject_ref` : la transmission. `carnet_ref` : l'interlocuteur, le même d'une transmission à l'autre. `sequence` : la plus grande gagne.
+- `personne` : facultative. Champs `prenom`, `nom` (obligatoire si `personne` est là), `fonction`, `email`, `telephone` ; l'un des deux derniers est
+  obligatoire. **L'exemple n'en montre pas** (dépôt public).
+- Tout champ inconnu est refusé (422). `siren` et `siret` : clé de contrôle vérifiée.
+
+<!-- exemple: demande reseau-enrichissement-contact -->
+```json
+{
+  "schema_version": 1,
+  "event_id": "00000000-0000-4000-8000-0000000000f1",
+  "event_type": "reseau_enrichissement_contact",
+  "occurred_at": "2026-12-20T10:00:00Z",
+  "sequence": 1,
+  "subject_ref": "site:transmission:00000000-0000-4000-8000-000000000001",
+  "carnet_ref": "site:carnet-interlocuteur:00000000-0000-4000-8000-000000000001",
+  "apporteur_ref": "site:apporteur:00000000-0000-4000-8000-000000000001",
+  "entreprise": { "siren": "123456782", "denomination": "Société Fictive", "ville": "Lyon", "est_media": false },
+  "attestation_art13": true,
+  "information_art14": { "version": "information-article-14/v5" }
+}
+```
+
+<!-- exemple: reponse reseau-enrichissement-contact -->
+```json
+{ "status": "queued" }
+```
+
+`status` : `queued`, `noop_idempotent` (déjà reçue) ou `opposee`. ⚠️ `opposee` est pour le site seul : il ne doit jamais le montrer à l'apporteur.
+
+Mise en file « À valider » : aucune fiche n'est créée. Ce que le CRM dit ensuite au site : `reseau-transmissions-sortant-v1.md`.
+
 ## 7. Événements sortants (CRM → site)
 
 Émis par `crm:flush-outbound`, si `CRM_OUTBOUND_ENABLED=true` **et** si l'adresse est posée. En-têtes `X-Crm-Timestamp` et

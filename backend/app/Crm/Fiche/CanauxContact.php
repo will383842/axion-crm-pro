@@ -6,6 +6,7 @@ use App\Crm\Collecte\OppositionParCanal;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Opposition\StatutOpposition;
+use App\Crm\Outbound\TransmissionsSortantes;
 use App\Crm\Telephone\NormaliseurTelephone;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Support\ListeSuppression;
@@ -122,6 +123,8 @@ final class CanauxContact
         }
         // Ses doublons sans clé (même adresse, ou même nom au même numéro), et leurs numéros.
         EcartTelephone::marquerPorteurs([], $ws, PersonneDuRefus::parAdresse(null, $personKey));
+        // MC-08 : le site cesse aussi d'utiliser les transmissions d'apporteur de cette personne.
+        (new TransmissionsSortantes)->signalerCleSansBloquer($ws, $personKey, array_values($tels), 'fiche_contact');
 
         return $cree;
     }

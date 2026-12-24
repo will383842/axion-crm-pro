@@ -31,11 +31,14 @@ use App\Crm\Sites\CurseurTraitement;
 use App\Crm\Sites\EmailSiteVerifie;
 use App\Crm\Sites\SiteFiable;
 use App\Crm\Sites\VerificationSite;
+use App\Envoi\Conformite\RegistreOppositionManuel;
+use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
@@ -546,4 +549,46 @@ test('hors fenêtre : refus sans --forcer ; curseur et reprise', function () {
 
 test('jamais inscrite au calendrier', function () {
     expect((string) file_get_contents(base_path('routes/console.php')))->not->toContain('email-site-verifie');
+});
+
+test('organisation opposée par son seul SIREN : adresse ni écrite ni proposée ; une autre organisation et un autre espace ne sont pas bloqués', function () {
+    $opposee = eesvFiche($this->espace, 'zz-org1.example', 'ZZ ORG1', ['siren' => '732829320']);
+    $declaree = eesvFiche($this->espace, 'zz-org2.example', 'ZZ ORG2', ['siren' => '130005481', 'field_origins' => json_encode(['email_generic' => 'declared'])]);
+    $autre = eesvFiche($this->espace, 'zz-org3.example', 'ZZ ORG3', ['siren' => '552100554']);
+    $registre = app(RegistreOppositionManuel::class);
+    $registre->inscrire($this->espace, 'organisation', '732829320', 'zz', 'zz');
+    $registre->inscrire($this->espace, 'organisation', '130005481', 'zz', 'zz');
+    $registre->inscrire(F::espace('zz-org-b'), 'organisation', '552100554', 'zz', 'zz');
+    $pages = [];
+    foreach (['zz-org1.example', 'zz-org2.example', 'zz-org3.example'] as $hote) {
+        $pages += ["https://{$hote}/" => eesvAccueil(), "https://{$hote}/mentions-legales" => eesvPage('Mentions', "contact@{$hote}")];
+    }
+    eesvReseau($pages);
+
+    $r = eesvLancer();
+
+    expect(eesvEmail($opposee))->toBeNull()
+        ->and(eesvEmail($declaree))->toBeNull()
+        ->and(eesvEmail($autre))->toBe('contact@zz-org3.example')
+        ->and(eesvPropositions())->toBe(0)
+        ->and($r['sortie'])->toMatch('/opposition[^|]*\|\s*2\b/u');
+});
+
+test('organisation opposée ENTRE la lecture et l écriture : le champ vide le reste', function () {
+    $id = eesvFiche($this->espace, 'zz-org1.example', 'ZZ ORG1', ['siren' => '732829320']);
+    eesvReseau(['https://zz-org1.example/' => eesvAccueil(), 'https://zz-org1.example/mentions-legales' => eesvPage('Mentions', 'contact@zz-org1.example')]);
+    // La transaction du paquet s'ouvre après le choix de l'adresse.
+    $fait = false;
+    Event::listen(TransactionBeginning::class, function () use (&$fait) {
+        if (! $fait) {
+            $fait = true;
+            app(RegistreOppositionManuel::class)->inscrire($this->espace, 'organisation', '732829320', 'zz', 'zz');
+        }
+    });
+
+    $r = eesvLancer();
+
+    expect($fait)->toBeTrue()
+        ->and(eesvEmail($id))->toBeNull()
+        ->and($r['sortie'])->toMatch('/opposition[^|]*\|\s*1\b/u');
 });

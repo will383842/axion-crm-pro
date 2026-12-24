@@ -155,8 +155,8 @@ final class ExtractionClaude
             && ! $this->adresseOpposee($email, $siren) && $this->mx->isDeliverable($email) ? $email : null;
     }
 
-    /** Le numéro (forme nationale) aux mêmes conditions, règles de `TelephoneSiteVerifie` ; sinon null. */
-    public function telephone(string $brut, string $texte, string $html, bool $mentions, ?int $ficheId = null): ?string
+    /** Le numéro (forme nationale) aux mêmes conditions (l'organisation `$siren` comprise), règles de `TelephoneSiteVerifie` ; sinon null. */
+    public function telephone(string $brut, string $texte, string $html, bool $mentions, string $siren, ?int $ficheId = null): ?string
     {
         $brut = trim($brut);
         // Entier dans la page : jamais un morceau de SIRET ou de TVA.
@@ -172,7 +172,7 @@ final class ExtractionClaude
         }
 
         return array_key_exists($numero, $connus) && $connus[$numero] === null
-            && ValeurOpposee::telephones($this->workspaceId, $ficheId, [$numero]) === [] ? $numero : null;
+            && ValeurOpposee::telephones($this->workspaceId, $ficheId, [$numero], $siren) === [] ? $numero : null;
     }
 
     /** Rend vrai si la fiche est finie ou si un appel a été payé : elle compte dans `--limite`. */
@@ -230,7 +230,7 @@ final class ExtractionClaude
                 }
                 $valeur = match (true) {
                     ! str_contains($extrait, trim($brut)) => null, // jamais envoyée : inventée, retirée ou d'une personne
-                    $champ === 'phone' => $this->telephone($brut, $texte, $page['corps'], $page['mentions'], $id),
+                    $champ === 'phone' => $this->telephone($brut, $texte, $page['corps'], $page['mentions'], (string) $f->siren, $id),
                     default => $this->email($brut, $texte, $site, (string) $f->siren),
                 };
                 $valeur === null ? $this->bilan['rejets']++ : $valeurs[$champ] = $valeur;
@@ -251,7 +251,7 @@ final class ExtractionClaude
         $valeurs = ExtraitCoordonnees::valeurs($texte);
         $adresses = array_filter($valeurs['adresses'], fn (string $a): bool => $this->adresseOpposee(mb_strtolower($a), $siren));
 
-        return [...array_values($adresses), ...ValeurOpposee::telephones($this->workspaceId, $id, $valeurs['numeros'])];
+        return [...array_values($adresses), ...ValeurOpposee::telephones($this->workspaceId, $id, $valeurs['numeros'], $siren)];
     }
 
     private function adresseOpposee(string $email, string $siren): bool
@@ -306,7 +306,7 @@ final class ExtractionClaude
         $ecrit = $this->fiches->sousVerrou($this->workspaceId, (int) $f->id, function () use ($f, &$valeurs, &$aEcrire, $origines, $page, $preuve, $jour): int {
             // La valeur elle-même : son opposition a pu arriver pendant l'appel.
             foreach ($valeurs as $champ => $valeur) {
-                if ($champ === 'phone' ? ValeurOpposee::telephones($this->workspaceId, (int) $f->id, [$valeur]) !== [] : $this->adresseOpposee($valeur, (string) $f->siren)) {
+                if ($champ === 'phone' ? ValeurOpposee::telephones($this->workspaceId, (int) $f->id, [$valeur], (string) $f->siren) !== [] : $this->adresseOpposee($valeur, (string) $f->siren)) {
                     unset($valeurs[$champ]);
                     $this->bilan['rejets']++;
                 }

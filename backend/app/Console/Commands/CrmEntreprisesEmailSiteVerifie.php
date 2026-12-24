@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Crm\FichesProtegees;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Propositions\Propositions;
+use App\Crm\Propositions\ValeurOpposee;
 use App\Crm\Scraping\EmailMxValidator;
 use App\Crm\Sites\CurseurTraitement;
 use App\Crm\Sites\EmailSiteVerifie;
@@ -498,7 +499,7 @@ class CrmEntreprisesEmailSiteVerifie extends Command
         while ($generiques !== [] && $choisie === null) {
             $candidate = (string) EmailSiteVerifie::preferee($generiques);
             $generiques = array_values(array_diff($generiques, [$candidate]));
-            if (! EligibiliteCampagne::peutRecevoir($candidate)) {
+            if (! EligibiliteCampagne::peutRecevoir($candidate) || ValeurOpposee::email($this->workspaceId, $candidate, $f->siren)) {
                 $this->compter($delta, 'rejet_opposition');
             } elseif (! $this->mx->isDeliverable($candidate)) {
                 $this->compter($delta, 'rejet_mx');
@@ -521,6 +522,11 @@ class CrmEntreprisesEmailSiteVerifie extends Command
      */
     private function decider(stdClass $f, string $choisie, array &$delta, bool $dryRun): void
     {
+        if (ValeurOpposee::organisation($this->workspaceId, $f->siren)) {
+            $this->compter($delta, 'rejet_opposition'); // opposée depuis la lecture
+
+            return;
+        }
         $page = (string) $f->adresses[$choisie]['url'];
         $actuelle = trim((string) ($f->email_generic ?? ''));
 
@@ -556,7 +562,7 @@ class CrmEntreprisesEmailSiteVerifie extends Command
             Propositions::PROPOSEE => 'conflits',
             Propositions::DEJA_PROPOSEE => 'deja_proposees',
             Propositions::IDENTIQUE => 'identiques',
-            default => 'erreurs',
+            Propositions::IGNOREE => 'rejet_opposition', // opposée depuis la lecture
         });
     }
 

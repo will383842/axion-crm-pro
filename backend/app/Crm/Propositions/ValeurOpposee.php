@@ -18,16 +18,20 @@ final class ValeurOpposee
 {
     /**
      * Ceux de ces numéros qui sont opposés : `NumeroOppose` (opt_out toutes portées, registres), ou portés par un contact de l'entreprise
-     * qui refuse les appels (`EcartTelephone`) ou s'est opposé à la presse (`LienJournalisteContact`).
+     * qui refuse les appels (`EcartTelephone`) ou s'est opposé à la presse (`LienJournalisteContact`). Tous, si l'organisation est opposée.
      *
      * @param  list<string>  $numeros
+     * @param  string|null  $siren  celui de l'entreprise à qui le numéro serait rattaché
      * @return list<string>
      *
      * @throws RuntimeException clé d'empreinte absente : on ne sait pas, jamais « non opposé »
      */
-    public static function telephones(string $workspaceId, ?int $companyId, array $numeros): array
+    public static function telephones(string $workspaceId, ?int $companyId, array $numeros, ?string $siren): array
     {
-        $opposes = NumeroOppose::lesquels($workspaceId, $numeros);
+        $opposes = NumeroOppose::lesquels($workspaceId, $numeros); // d'abord : sans clé d'empreinte, l'exception l'emporte
+        if (self::organisation($workspaceId, $siren)) {
+            return $numeros;
+        }
         if ($companyId === null) {
             return $opposes;
         }
@@ -48,5 +52,11 @@ final class ValeurOpposee
     public static function email(string $workspaceId, string $email, ?string $siren): bool
     {
         return (new StatutOpposition)->pourLignes($workspaceId, [['email' => $email, 'siren' => $siren]])[0]['opposee'];
+    }
+
+    /** L'organisation est-elle opposée par son seul SIREN ? Alors aucune de ses coordonnées (téléphone, adresse, site) n'est relevée, proposée ni acceptée. */
+    public static function organisation(string $workspaceId, ?string $siren): bool
+    {
+        return $siren !== null && (new StatutOpposition)->pourLignes($workspaceId, [['email' => null, 'siren' => $siren]])[0]['opposee'];
     }
 }

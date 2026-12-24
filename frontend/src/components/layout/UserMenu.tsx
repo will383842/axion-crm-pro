@@ -11,10 +11,12 @@
  *    l'entrée d'identité désactivée pour toujours ont été retirées ; l'adresse
  *    reste lisible au survol du déclencheur.
  */
+import { useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { Settings as SettingsIcon, LogOut, ShieldCheck } from 'lucide-react';
 import { Avatar, DropdownMenu, type MenuItem } from '@/components/ui';
+import { noterCompte, oublierListes } from '@/hooks/useEtatListe';
 import { api } from '@/lib/api';
 import { useProduitsVisibles } from '@/features/socle/produits/useProduits';
 
@@ -46,6 +48,11 @@ export function UserMenu() {
     staleTime: 5 * 60 * 1000,
   });
 
+  const idCompte = data?.user?.id;
+  useEffect(() => {
+    if (idCompte !== undefined) noterCompte(idCompte);
+  }, [idCompte]);
+
   const name = nomAffiche(data);
   const email = data?.user?.email?.trim() ?? '';
 
@@ -55,6 +62,7 @@ export function UserMenu() {
     } catch {
       /* ignore — on redirige quand même */
     }
+    oublierListes();
     queryClient.clear();
     void navigate({ to: '/login' });
   };

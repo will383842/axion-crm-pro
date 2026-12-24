@@ -23,7 +23,7 @@ import {
   type RapportImport,
   type TravailImport,
 } from '../ajout-rapide/types';
-import { deviner, lireCsv, lireTexte, versLignes, type FichierLu } from './lireFichier';
+import { CARACTERES_ILLISIBLES, aDesIllisibles, deviner, lireCsv, lireTexte, versLignes, type FichierLu } from './lireFichier';
 
 const pluriel = (n: number, un: string, plusieurs: string): string => `${n.toLocaleString('fr-FR')} ${n > 1 ? plusieurs : un}`;
 
@@ -55,6 +55,7 @@ export function ImportContacts({ open, onClose, intervalleMs = 700 }: { open: bo
   const [correspondance, setCorrespondance] = useState<ChampImport[]>([]);
   const [provenanceParDefaut, setProvenanceParDefaut] = useState('');
   const [message, setMessage] = useState<string | null>(null);
+  const [illisibles, setIllisibles] = useState(false);
   const [bilan, setBilan] = useState<BilanImport | null>(null);
   const [travail, setTravail] = useState<TravailImport | null>(null);
 
@@ -66,6 +67,7 @@ export function ImportContacts({ open, onClose, intervalleMs = 700 }: { open: bo
     setCorrespondance([]);
     setProvenanceParDefaut('');
     setMessage(null);
+    setIllisibles(false);
     setBilan(null);
     setTravail(null);
   }, [open]);
@@ -76,12 +78,14 @@ export function ImportContacts({ open, onClose, intervalleMs = 700 }: { open: bo
   const choisirFichier = async (f: File | undefined) => {
     setMessage(null);
     if (f === undefined) return;
+    setIllisibles(false);
     if (/\.xlsx?$/i.test(f.name)) {
       setFichier(null);
       setMessage('Les fichiers Excel ne sont pas lus ici. Dans Excel : Fichier, Enregistrer sous, puis « CSV (séparateur : point-virgule) », et choisissez ce nouveau fichier.');
       return;
     }
-    const lu = lireCsv(await lireTexte(f));
+    const texte = await lireTexte(f);
+    const lu = lireCsv(texte);
     if (lu.lignes.length === 0) {
       setFichier(null);
       setMessage('Ce fichier ne contient aucune ligne à importer.');
@@ -92,6 +96,7 @@ export function ImportContacts({ open, onClose, intervalleMs = 700 }: { open: bo
       setMessage(`Ce fichier contient ${lu.lignes.length.toLocaleString('fr-FR')} lignes : ${LIGNES_MAX.toLocaleString('fr-FR')} au plus par import. Découpez-le en plusieurs fichiers.`);
       return;
     }
+    setIllisibles(aDesIllisibles(texte));
     setNomFichier(f.name);
     setFichier(lu);
     setCorrespondance(deviner(lu.colonnes));
@@ -139,7 +144,7 @@ export function ImportContacts({ open, onClose, intervalleMs = 700 }: { open: bo
       <div className="max-h-[70vh] overflow-y-auto pr-1">
       <ol className="mb-4 flex gap-2 text-xs" aria-label="Étapes de l’import">
         {ETAPES.map((nom, i) => (
-          <li key={nom} aria-current={etape === i + 1 ? 'step' : undefined} className={etape === i + 1 ? 'rounded-full bg-produit-pale px-3 py-1 font-semibold text-produit' : 'rounded-full bg-slate-100 px-3 py-1 text-slate-500'}>
+          <li key={nom} aria-current={etape === i + 1 ? 'step' : undefined} className={etape === i + 1 ? 'rounded-full bg-produit-pale px-3 py-1 font-semibold text-produit' : 'rounded-full bg-slate-100 px-3 py-1 text-slate-600'}>
             {i + 1}. {nom}
           </li>
         ))}
@@ -150,6 +155,8 @@ export function ImportContacts({ open, onClose, intervalleMs = 700 }: { open: bo
           {message}
         </div>
       ) : null}
+
+      {illisibles && etape < 3 ? <p role="status" className="mb-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-amber-200">{CARACTERES_ILLISIBLES}</p> : null}
 
       {etape === 1 ? (
         <div className="flex flex-col gap-4">

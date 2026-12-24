@@ -39,6 +39,8 @@ import { toast } from 'sonner';
 type Etape = 'chargement' | 'enrolement' | 'code-a-saisir' | 'codes-de-secours' | 'code-email';
 
 interface ReponseMoi {
+  /** Le vrai serveur l'annonce ici ; la démo, dans `user`. */
+  two_factor_method?: 'email' | 'totp' | null;
   user?: { totp_enabled_at?: string | null; two_factor_method?: 'email' | 'totp' };
 }
 
@@ -61,7 +63,7 @@ export function TwoFactorPage() {
       .get<ReponseMoi>('/auth/me')
       .then(({ data }) => {
         if (annule) return;
-        setEtape(data.user?.two_factor_method === 'email' || import.meta.env.VITE_DEMO === '1' ? 'code-email' : data.user?.totp_enabled_at ? 'code-a-saisir' : 'enrolement');
+        setEtape((data.two_factor_method ?? data.user?.two_factor_method) === 'email' || import.meta.env.VITE_DEMO === '1' ? 'code-email' : data.user?.totp_enabled_at ? 'code-a-saisir' : 'enrolement');
       })
       .catch(() => {
         if (!annule) setEtape('enrolement');

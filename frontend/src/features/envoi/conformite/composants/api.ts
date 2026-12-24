@@ -3,7 +3,7 @@
  * Un seul fichier d'accès : les écrans n'écrivent jamais une adresse d'API.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '@/lib/api';
+import { api, reponsePerdue } from '@/lib/api';
 import type { components, operations } from '@/features/envoi/api/conformite';
 import type { components as commun } from '@/features/envoi/api/commun';
 
@@ -61,6 +61,7 @@ export function useInscrireOpposition() {
     mutationFn: async (corps: { portee: Opposition['portee']; valeur: string; motif: string }) =>
       (await api.post<Opposition>('/envoi/opposition', corps)).data,
     onSuccess: () => client.invalidateQueries({ queryKey: ['envoi', 'opposition'] }),
+    onError: (e) => { if (reponsePerdue(e)) void client.invalidateQueries({ queryKey: ['envoi', 'opposition'] }); },
   });
 }
 

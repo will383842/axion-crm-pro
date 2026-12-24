@@ -9,7 +9,7 @@ import {
 } from './api';
 import { RecetteEditeur } from './RecetteEditeur';
 import { ReparationClaude, useReparation } from './ReparationClaude';
-import { PassagesPage, messageRefus, useLancerReel, useMotifFerme } from '../PassagesPage';
+import { ConfirmerLancement, PassagesPage, messageRefus, useLancerReel, useMotifFerme } from '../PassagesPage';
 import { LIBELLE_ORIGINE, LIBELLE_STATUT, formaterDate, motifPlage, type SiteReglages } from './types';
 
 type Onglet = 'recette' | 'versions' | 'essai' | 'reglages' | 'passages';
@@ -28,6 +28,7 @@ export function SiteDetailPage() {
   const recette = useQuery({ queryKey: ['collecte-recette', siteId], queryFn: () => lireRecette(siteId), retry: false });
   const reparation = useReparation(recette.data?.id);
   const lancer = useLancerReel(siteId);
+  const [aConfirmer, setAConfirmer] = useState(false);
   // État inconnu (ancien serveur) : fermé, on n'affirme jamais que la collecte est ouverte.
   const motifReel = useMotifFerme(site.data?.reel_ouvert === true);
 
@@ -42,7 +43,8 @@ export function SiteDetailPage() {
         badge={<StatusPill tone={s.statut === 'actif' ? 'success' : 'info'}>{LIBELLE_STATUT[s.statut]}</StatusPill>}
         actions={
           <div className="flex flex-col items-end gap-1">
-            <Button disabled={motifReel !== null} loading={lancer.isPending} aria-describedby={motifReel === null ? undefined : 'motif-reel'} onClick={() => lancer.mutate(undefined, { onSuccess: () => setOnglet('passages') })}>Lancer en réel</Button>
+            <Button disabled={motifReel !== null} loading={lancer.isPending} aria-describedby={motifReel === null ? undefined : 'motif-reel'} onClick={() => setAConfirmer(true)}>Lancer en réel</Button>
+            <ConfirmerLancement ouvert={aConfirmer} onFermer={() => setAConfirmer(false)} onLancer={() => lancer.mutate(undefined, { onSuccess: () => setOnglet('passages') })} />
             {motifReel === null ? null : <p id="motif-reel" className="max-w-xs text-right text-xs text-slate-600">{motifReel}</p>}
             {lancer.error !== null ? <p role="alert" className="max-w-xs text-right text-sm text-rose-700">{messageRefus(lancer.error)}</p> : null}
             {lancer.isSuccess ? <p role="status" className="text-sm text-emerald-800">Passage lancé.</p> : null}

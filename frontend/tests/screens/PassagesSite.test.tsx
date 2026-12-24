@@ -39,6 +39,7 @@ describe('passages d’un site', () => {
     const bouton = await screen.findByRole('button', { name: /Lancer maintenant/ });
     await waitFor(() => expect(bouton).toBeEnabled());
     await userEvent.click(bouton);
+    await userEvent.click(await screen.findByRole('button', { name: 'Lancer le passage réel' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Passage refusé : l’essai de la recette (version 1) n’est pas validé.');
   });
 

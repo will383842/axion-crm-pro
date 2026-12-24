@@ -5,6 +5,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { Eye, EyeOff, LogIn, Sparkles } from 'lucide-react';
 import { Button, Card, Input } from '@/components/ui';
 import { api, rafraichirCsrf } from '@/lib/api';
+import { noterCompte } from '@/hooks/useEtatListe';
 import { prendreRetour } from '@/lib/arrivee-console';
 import { estIdentifiantsIncorrects, estSessionExpiree, messageErreurAuth } from './messagesErreur';
 
@@ -83,7 +84,7 @@ export function LoginPage() {
   const [aideNavigateur, setAideNavigateur] = useState(false);
 
   function connecter() {
-    return api.post<{ requires_2fa?: boolean }>('/auth/login', { email, password, remember });
+    return api.post<{ requires_2fa?: boolean; user?: { id: string } }>('/auth/login', { email, password, remember });
   }
 
   async function onSubmit(e: React.FormEvent) {
@@ -99,6 +100,7 @@ export function LoginPage() {
         await rafraichirCsrf();
         reponse = await connecter();
       }
+      noterCompte(reponse.data.user?.id);
       if (reponse.data.requires_2fa) {
         void navigate({ to: '/2fa' });
       } else {

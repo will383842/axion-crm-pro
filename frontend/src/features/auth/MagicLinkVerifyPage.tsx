@@ -3,6 +3,7 @@ import { useNavigate, useSearch } from '@tanstack/react-router';
 import { Loader2, ShieldAlert } from 'lucide-react';
 import { AuthShell } from './LoginPage';
 import { api } from '@/lib/api';
+import { noterCompte } from '@/hooks/useEtatListe';
 import { prendreRetour } from '@/lib/arrivee-console';
 
 /**
@@ -39,8 +40,9 @@ export function MagicLinkVerifyPage() {
     }
 
     api
-      .post<{ requires_2fa?: boolean }>('/auth/magic-link/verify', { token })
+      .post<{ requires_2fa?: boolean; user?: { id: string } }>('/auth/magic-link/verify', { token })
       .then(({ data }) => {
+        noterCompte(data.user?.id);
         void navigate(data.requires_2fa ? { to: '/2fa' } : prendreRetour());
       })
       .catch(() => setEchec(true));

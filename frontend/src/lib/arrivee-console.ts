@@ -74,6 +74,16 @@ export function memoriserArrivee(): void {
   }
 }
 
+/** Un autre compte se connecte : il garde la page demandée, pas les filtres de la personne précédente. */
+export function oublierFiltresPageDemandee(): void {
+  try {
+    const page = window.sessionStorage.getItem(CLE_PAGE);
+    if (page !== null) window.sessionStorage.setItem(CLE_PAGE, page.replace(/[?#].*$/, ''));
+  } catch {
+    /* stockage refusé : rien n'a été retenu */
+  }
+}
+
 /** Où aller une fois connecté : la page retenue (une seule fois), sinon l'accueil. */
 export function prendreRetour(): { to: string; search?: never } | { href: string } {
   let retenu: string | null = null;

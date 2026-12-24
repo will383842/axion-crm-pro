@@ -34,7 +34,11 @@ export const CLASSEMENT_HORS_LIGNE = 'Vous êtes hors ligne : rien n’est parti
 export const GESTE_HORS_LIGNE = 'Vous êtes hors ligne : rien n’est parti et rien ne partira seul. Recommencez au retour de la connexion.';
 export const REPONSE_PARTIE = 'Rien n’a été classé : cette réponse n’est plus dans la liste. Regardez où elle en est avant de recommencer.';
 export const FICHE_ABSENTE = 'Rien n’a été classé : la fiche de cette réponse n’est pas affichée. Attendez qu’elle s’affiche, ou réessayez.';
+/** Touche S alors que la liste n'est pas affichée : personne à l'écran, donc personne à mettre à l'écart. */
+export const STOP_SANS_LISTE = 'Aucun STOP n’est enregistré : la liste n’était pas affichée. Choisissez la réponse, puis recommencez.';
 export const PERDU_CLASSEMENT = 'Regardez si la réponse est encore à traiter avant de recommencer.';
+export const PERDU_ENVOI = 'Regardez les échanges de cette réponse avant de recommencer : votre réponse pourrait partir deux fois.';
+export const TEXTE_GARDE = 'Votre texte est gardé avec cette réponse tant que vous ne rechargez pas la page.';
 export const ECHEC_STOP = 'Le STOP n’a pas été enregistré : cette personne n’est pas encore à l’écart. Réessayez.';
 export const STOP_A_REDEMANDER = 'Confirmez de nouveau le STOP : le demander deux fois est sans risque.';
 

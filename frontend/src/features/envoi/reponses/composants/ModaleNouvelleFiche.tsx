@@ -21,7 +21,7 @@ export function ModaleNouvelleFiche({ reponse, ouverte, onFermer, onCreee, onPer
   const [nom, setNom] = useState(reponse.nom ?? '');
   const [organisation, setOrganisation] = useState(reponse.organisation ?? '');
   const [provenance, setProvenance] = useState('Réponse reçue d’une adresse inconnue');
-  const creer = useCreerFiche();
+  const creer = useCreerFiche(reponse.de);
   const retenue = useFermetureRetenue(creer.isPending, onFermer);
 
   function soumettre(e: FormEvent) {

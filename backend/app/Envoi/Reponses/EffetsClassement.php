@@ -105,6 +105,17 @@ final class EffetsClassement
     }
 
     /**
+     * Les inscriptions dont cette réponse est la suite, tous statuts (une réponse arrête la séquence).
+     *
+     * @param  LigneEffets  $l
+     * @return list<string>
+     */
+    public function conversation(string $ws, object $l): array
+    {
+        return $this->inscriptionsVisees($ws, $l, false);
+    }
+
+    /**
      * Entreprises liées à la réponse, corbeille comprise : celle de la fiche (geste « fiche », la seule que l'écran nomme), sinon celles
      * des inscriptions visées. Une fiche fusionnée compte pour la fiche GARDÉE ; si celle-ci n'a pas de SIREN, celui de l'absorbée reste.
      *

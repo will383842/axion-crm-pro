@@ -61,6 +61,17 @@ export function etatEntreprise({ etat, exclue }: Pick<ExtensionStop, 'etat' | 'e
   return exclue ? 'Entreprise exclue pour le moment, mais cette exclusion peut prendre fin.' : 'Entreprise pas encore exclue : les campagnes peuvent écrire à ses autres adresses.';
 }
 
+/** L'état réel d'un message envoyé, tel que le serveur l'a établi. `parti` : la ligne peut s'appeler « Envoyé ». */
+export const ETATS_ENVOI: Record<NonNullable<reponses['schemas']['MessageFil']['etat']>, { parti: boolean; libelle: string }> = {
+  parti: { parti: true, libelle: 'Parti, remise non confirmée' },
+  livre: { parti: true, libelle: 'Remis' },
+  non_remis: { parti: true, libelle: 'Non remis : la messagerie de la personne l’a refusé' },
+  a_verifier: { parti: false, libelle: 'Départ non confirmé : nous ne savons pas s’il est parti' },
+  en_attente: { parti: false, libelle: 'En attente : pas encore parti' },
+  non_parti: { parti: false, libelle: 'Pas parti' },
+};
+export const FIL_INCOMPLET = 'Des messages déjà envoyés n’ont pas pu être lus : ces échanges sont incomplets.';
+
 /** Les classements qui créent une tâche dans le CRM. */
 export const CLASSEMENTS_AVEC_TACHE: readonly Classement[] = ['interesse', 'question', 'pas_maintenant'];
 

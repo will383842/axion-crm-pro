@@ -6,6 +6,7 @@ use App\Envoi\Reponses\ServiceReponses;
 use App\Support\WorkspaceContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 
 /**
  * Réponses (contrat backend/openapi/envoi/reponses.yaml, lot R12). Lecture : `users.manage` ; gestes : `workspaces.manage`.
@@ -130,11 +131,26 @@ class EnvoiReponsesController extends ApiController
         };
     }
 
-    public function repondre(string $id): JsonResponse
+    public function repondre(Request $request, string $id): JsonResponse
     {
         // Seule une lecture : la réponse d'un autre espace reste introuvable. Au palier 0 rien ne part, aucune écriture.
-        if (! ctype_digit($id) || $this->service->resumeDe($this->espace(), (int) $id) === null) {
+        $r = ctype_digit($id) ? $this->service->resumeDe($this->espace(), (int) $id) : null;
+        if ($r === null) {
             return $this->introuvable();
+        }
+        if ($request->json()->has('cle_rejeu')) {
+            $cle = $request->json()->all()['cle_rejeu'];
+            if (! is_string($cle) || ! Str::isUuid($cle)) {
+                return $this->erreur('validation', 'La clé de rejeu n’est pas valide.', 422);
+            }
+            // Le même envoi, redemandé après une réponse perdue : il est reconnu, il ne repart jamais.
+            $issue = $this->service->envoiDejaVu($this->espace(), (int) $id, $cle);
+            if ($issue === 'parti') {
+                return response()->json($r + ['resume_crm' => null]);
+            }
+            if ($issue === 'en_cours') {
+                return $this->erreur('depart_non_confirme', 'Ce message est peut-être déjà parti : il ne sera pas renvoyé. Regardez les échanges de cette réponse.', 409);
+            }
         }
 
         return $this->erreur('envoi_ferme_palier_0', 'L’envoi est fermé pour le moment : votre réponse n’est pas partie.', 409);

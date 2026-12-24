@@ -1,7 +1,6 @@
 /** DM2-REP — les réponses déjà traitées : classement, date, lien. Rien n'est supprimé. */
 import { useId, useState } from 'react';
 import { Archive } from 'lucide-react';
-import { toast } from 'sonner';
 import { Button, EmptyState, Modal, PageHeader, QueryErrorState, Skeleton, useConfirmeParRelecture, useEcranQuitte, useFermetureRetenue } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { messageErreur } from '@/features/envoi/infrastructure/composants/format';
@@ -11,7 +10,7 @@ import { Initiales, PastilleClassement } from './composants/PastilleClassement';
 import { ModaleStop } from './composants/ModaleStop';
 import { PagePrecedente, PagesReponses } from './composants/PagesReponses';
 import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, EXTENSION, EXTENSION_A_REDEMANDER, REPONSE_PARTIE, STOP_A_REDEMANDER, etatEntreprise, formaterDate, initiales, nomComplet, type Classement, type Reponse } from './composants/libelles';
-import { classementHorsLigne, useAnnuler, useClasser, useListeReponses } from './composants/requetes';
+import { classementHorsLigne, useAnnuler, useClasser, useListeReponses, useNotifierNomme } from './composants/requetes';
 
 const FILTRES = Object.keys(CLASSEMENTS).filter((c) => c !== 'a_rattacher') as Classement[];
 const PHRASE_STOP = 'Opposition définitive : elle ne s’annule pas depuis cet écran.';
@@ -39,9 +38,10 @@ export function ReponsesTraiteesPage() {
   }
   const retenue = useFermetureRetenue(classer.isPending || annuler.isPending, fermer, annuler.isPaused || classer.isPaused);
   const quittee = useEcranQuitte();
+  const notifier = useNotifierNomme();
   const enEchec = (e: unknown, r: Reponse) => {
     const texte = reponsePerdue(e) ? `${GESTE_PERDU} Regardez le classement affiché dans la liste ; s’il n’a pas changé, recommencez.` : `${messageErreur(e)} Rien n’a été modifié.`;
-    if (quittee()) { toast.error(`Classement de ${nomComplet(r)} : ${texte}`); return; }
+    if (quittee()) { notifier('error', `Classement de ${nomComplet(r)} : ${texte}`); return; }
     setRefus(texte);
     fermer();
   };

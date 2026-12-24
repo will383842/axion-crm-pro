@@ -32,6 +32,7 @@ final class ServiceReponses
         private readonly EnregistrerOpposition $opposition,
         private readonly ContactUpserter $contacts,
         private readonly EffetsClassement $effets = new EffetsClassement,
+        private readonly EchangesEnvoyes $echanges = new EchangesEnvoyes,
     ) {}
 
     private const BASE = <<<'SQL'
@@ -175,16 +176,44 @@ final class ServiceReponses
                 return null;
             }
 
+            $recu = ['id' => 'r' . $l->id, 'sens' => 'recu', 'de' => Crypt::decryptString($l->expediteur_chiffre), 'le' => self::iso($l->recue_le),
+                'objet' => Crypt::decryptString($l->objet_chiffre), 'corps' => Crypt::decryptString($l->extrait_chiffre)];
+            [$envoyes, $complet] = $this->echangesEnvoyes($ws, $l, $recu['de']);
+
             return [
                 'reponse' => $this->resume($ws, $l) + ['extension_stop' => $this->extensionsStop($ws, [$l])[$l->id]],
-                'fil' => [[
-                    'id' => 'r' . $l->id, 'sens' => 'recu', 'de' => Crypt::decryptString($l->expediteur_chiffre),
-                    'le' => self::iso($l->recue_le), 'objet' => Crypt::decryptString($l->objet_chiffre),
-                    'corps' => Crypt::decryptString($l->extrait_chiffre),
-                ]],
+                'fil' => collect([$recu, ...$envoyes])->sortBy('le')->values()->all(),
+                'fil_complet' => $complet,
                 'suggestions_rattachement' => [],
             ];
         });
+    }
+
+    /**
+     * Les messages déjà envoyés dans cette conversation. Illisibles : la réponse reste lisible (point de reprise), le fil se dit incomplet.
+     *
+     * @param  LigneReponse  $l
+     * @return array{0: list<array<string, mixed>>, 1: bool}
+     */
+    private function echangesEnvoyes(string $ws, object $l, string $de): array
+    {
+        try {
+            return DB::transaction(function () use ($ws, $l, $de): array {
+                $boite = DB::table('envoi_boites')->where('workspace_id', $ws)->where('id', $l->boite_id)->value('adresse');
+
+                return $this->echanges->pour($ws, $l->id, $this->effets->conversation($ws, $l), $de, is_string($boite) ? $boite : 'Boîte d’envoi');
+            });
+        } catch (\Throwable $e) {
+            report($e);
+
+            return [[], false];
+        }
+    }
+
+    /** Ce qu'est devenu l'envoi de cette clé de rejeu : `parti`, `en_cours`, `abandonne` ; null : jamais vu. Lecture seule. */
+    public function envoiDejaVu(string $ws, int $id, string $cleRejeu): ?string
+    {
+        return WorkspaceContext::run($ws, static fn (): ?string => EchangesEnvoyes::issue($ws, $id, $cleRejeu));
     }
 
     /** @return array<string, mixed>|null  null = réponse inconnue de cet espace */

@@ -1,11 +1,13 @@
 /** Appels d'API et mutations des écrans de réponses (contrat : `backend/openapi/envoi/reponses.yaml`). */
-import { useRef, useState } from 'react';
-import { onlineManager, useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { onlineManager, useMutation, useMutationState, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useRouter } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { useEcranQuitte } from '@/components/ui';
 import { api, GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import type { components } from '@/features/envoi/api/reponses';
 import type { components as communs } from '@/features/envoi/api/commun';
+import { oublierBrouillon } from './brouillons';
 import { ECHEC_EXTENSION, ECHEC_STOP, EXTENSION, EXTENSION_A_REDEMANDER, STOP_A_REDEMANDER } from './libelles';
 
 export type ReponseResume = communs['schemas']['ReponseResume'];
@@ -28,6 +30,8 @@ export interface ListeReponses {
 export interface DetailReponse {
   reponse: ReponseResume;
   fil: MessageFil[];
+  /** `false` : des messages déjà envoyés manquent au fil. */
+  fil_complet?: boolean;
   suggestions_rattachement: SuggestionRattachement[];
 }
 
@@ -131,6 +135,25 @@ function useGeste<V>(appel: (v: V) => Promise<ReponseApresGeste>, suites: Suites
   });
 }
 
+const PAGES_DE_CONNEXION = ['/login', '/2fa', '/magic-link', '/password-reset'];
+const compteDe = (client: QueryClient) => client.getQueryData<{ user?: { id?: string } }>(['auth', 'me'])?.user?.id;
+
+/**
+ * Notifier en NOMMANT une personne, parfois longtemps après le geste : rien si, entre-temps, on s'est déconnecté ou qu'un autre compte
+ * s'est connecté. Un STOP non enregistré ne passe pas par ici : il se dit toujours, sans nommer personne.
+ */
+export function useNotifierNomme() {
+  const client = useQueryClient();
+  const routeur = useRouter();
+  const compte = useRef<string>(undefined);
+  useEffect(() => { compte.current = compteDe(client) ?? compte.current; });
+  return useCallback((genre: 'success' | 'error', texte: string) => {
+    const [avant, maintenant] = [compte.current, compteDe(client)];
+    if (PAGES_DE_CONNEXION.some((p) => routeur.state.location.pathname.startsWith(p)) || (avant !== undefined && maintenant !== undefined && avant !== maintenant)) return;
+    toast[genre](texte);
+  }, [client, routeur]);
+}
+
 /** `dejaStop` : on étend un STOP déjà classé. Pour les messages seulement, jamais envoyé. */
 interface GesteClasser { id: string; classement: ClassementReponse; creer_tache?: boolean; toute_organisation?: boolean; dejaStop?: boolean }
 
@@ -140,6 +163,7 @@ export function classementHorsLigne(classement: ClassementReponse): boolean {
 }
 
 export function useClasser() {
+  const client = useQueryClient();
   const quitte = useEcranQuitte();
   return useGeste(async (v: GesteClasser) => {
     const { id, classement, creer_tache, toute_organisation } = v;
@@ -147,7 +171,9 @@ export function useClasser() {
   }, {
     cle: CLASSER,
     // Page quittée pendant un STOP : ce qui n'est pas enregistré, ou pas su, se dit quand même. Personne n'est nommé.
-    reussi: (r) => {
+    reussi: (r, v) => {
+      // On n'écrit plus à cette personne : le texte préparé pour elle ne doit plus pouvoir partir.
+      if (v.classement === 'stop') oublierTexte(client, v.id);
       const extension = r.resume_crm?.extension_organisation;
       if (quitte() && extension !== undefined && extension !== 'enregistree') toast.error(EXTENSION[extension]);
     },
@@ -173,20 +199,49 @@ export function useAnnuler() {
   return useGeste(async (v: { id: string }) => (await api.post<ReponseApresGeste>(`/envoi/reponses/${v.id}/annuler`)).data);
 }
 
-interface GesteRepondre { id: string; corps: string; raccourci_id?: string; attribuer_a?: string | null }
+interface GesteRepondre { id: string; corps: string; cle_rejeu: string; raccourci_id?: string; attribuer_a?: string | null }
 
 /**
  * Les envois de cette réponse, du plus ancien au dernier, même si sa fiche a été quittée entre-temps : un envoi en cours ou en échec s'y
- * retrouve avec son texte. En mémoire seulement (jamais le stockage du navigateur), jusqu'à la déconnexion ou au rechargement.
+ * retrouve. En mémoire seulement (jamais le stockage du navigateur), jusqu'au succès, à la déconnexion ou au rechargement.
  */
 export function useEnvois(id: string) {
   return useMutationState({
     filters: { mutationKey: REPONDRE, predicate: ({ state }) => (state.variables as GesteRepondre | undefined)?.id === id },
-    select: ({ state }) => ({ statut: state.status, erreur: state.error, envoye: state.variables as GesteRepondre }),
+    select: ({ state }) => ({ statut: state.status, erreur: state.error }),
   });
 }
 
+const envoisDe = (client: QueryClient, id: string) =>
+  client.getMutationCache().findAll({ mutationKey: REPONDRE, predicate: ({ state }) => (state.variables as GesteRepondre | undefined)?.id === id });
+
+/** Oublie les envois terminés de cette réponse. */
+function oublierEnvois(client: QueryClient, id: string): void {
+  for (const envoi of envoisDe(client, id)) if (envoi.state.status !== 'pending') client.getMutationCache().remove(envoi);
+}
+
+/** Oublie le texte gardé pour cette réponse, et ses envois terminés. */
+export function oublierTexte(client: QueryClient, id: string): void {
+  oublierBrouillon(client, id);
+  oublierEnvois(client, id);
+}
+
+/**
+ * Envoyer une réponse. Le même texte renvoyé après un échec garde sa clé de rejeu : si le premier envoi était en fait parti, le serveur le
+ * reconnaît et ne le renvoie pas. Réussi : ni le texte ni les essais d'avant ne restent en mémoire, même la fiche quittée.
+ */
 export function useRepondre() {
+  const client = useQueryClient();
+  const { mutateAsync } = usePosterReponse();
+  return async (v: Omit<GesteRepondre, 'cle_rejeu'>) => {
+    const deja = envoisDe(client, v.id).map(({ state }) => state.variables as GesteRepondre).find((e) => e.corps === v.corps);
+    await mutateAsync({ ...v, cle_rejeu: deja?.cle_rejeu ?? crypto.randomUUID() });
+    oublierBrouillon(client, v.id, v.corps);
+    oublierEnvois(client, v.id);
+  };
+}
+
+function usePosterReponse() {
   return useGeste(enLigneSeulement(async (v: GesteRepondre) => {
     const { id, ...corps } = v;
     return (await api.post<ReponseApresGeste>(`/envoi/reponses/${id}/repondre`, corps)).data;
@@ -196,8 +251,9 @@ export function useRepondre() {
 /** Carte ou page quittée pendant le geste : son échec se dit quand même, en nommant l'adresse. */
 function useEchecQuitte(de: string) {
   const quitte = useEcranQuitte();
+  const notifier = useNotifierNomme();
   return (e: unknown) => {
-    if (quitte()) toast.error(`${de} : ${reponsePerdue(e) ? `${GESTE_PERDU} Si cette réponse est encore « à rattacher », recommencez.` : 'cette réponse n’a pas pu être rattachée. Recommencez depuis « À rattacher ».'}`);
+    if (quitte()) notifier('error', `${de} : ${reponsePerdue(e) ? `${GESTE_PERDU} Si cette réponse est encore « à rattacher », recommencez.` : 'cette réponse n’a pas pu être rattachée. Recommencez depuis « À rattacher ».'}`);
   };
 }
 

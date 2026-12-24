@@ -1,14 +1,14 @@
 import { useState, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Sparkles } from 'lucide-react';
-import { toast } from 'sonner';
 import { Button, QueryErrorState, RelecturePerdue, Skeleton, useEcranQuitte } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
-import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, ECHEC_STOP, EFFET_SUGGESTION, PERDU_CLASSEMENT, REPONSE_PARTIE, STOP_A_REDEMANDER, TEXTE_GARDE, formaterDate, initiales, nomComplet, type Classement, type Reponse } from './libelles';
+import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, ECHEC_STOP, EFFET_SUGGESTION, FIL_INCOMPLET, PERDU_CLASSEMENT, REPONSE_PARTIE, STOP_A_REDEMANDER, TEXTE_GARDE, formaterDate, initiales, nomComplet, type Classement, type Reponse } from './libelles';
 import { FilMessages } from './FilMessages';
 import { FormulaireReponse } from './FormulaireReponse';
 import { Initiales, PastilleClassement } from './PastilleClassement';
 import { ModaleStop } from './ModaleStop';
-import { classementHorsLigne, ficheMasquee, useClasser, useDetailReponse, type ReponseApresGeste } from './requetes';
+import { classementHorsLigne, ficheMasquee, oublierTexte, useClasser, useDetailReponse, useNotifierNomme, type ReponseApresGeste } from './requetes';
 
 export interface DetailReponseProps {
   id: string;
@@ -20,8 +20,11 @@ export interface DetailReponseProps {
   onStopOuvert: (ouvert: boolean) => void;
   onGeste: (nom: string, resume: NonNullable<ReponseApresGeste['resume_crm']>) => void;
   /** L'échec d'un geste dont la fiche n'est plus à l'écran : la page le dit, en nommant la réponse. `null` : ce geste recommence. */
-  onEchec: (geste: 'classer' | 'repondre', texte: string | null) => void;
+  onEchec: (geste: 'classer' | 'repondre', echec: EchecNomme | null) => void;
 }
+
+/** `nom` : la personne ; `texte` : ce qui a échoué, sans la nommer. */
+export interface EchecNomme { nom: string; texte: string }
 
 const GESTES: ReadonlyArray<{ touche: string; classement: Classement; libelle: string }> = [
   { touche: '1', classement: 'refus', libelle: 'Pas intéressé' },
@@ -34,8 +37,10 @@ const GESTES: ReadonlyArray<{ touche: string; classement: Classement; libelle: s
 /** Le détail d'une réponse : fil, suggestion appliquée en un geste, réponse, classement. */
 export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, onGeste, onEchec }: DetailReponseProps) {
   const detail = useDetailReponse(id);
+  const client = useQueryClient();
   const classer = useClasser();
   const quittee = useEcranQuitte();
+  const notifier = useNotifierNomme();
   /** L'échec d'un STOP se dit dans sa fenêtre ; celui d'un autre classement, dans la fiche seulement. */
   const [erreur, setErreur] = useState<{ stop: boolean; texte: string } | null>(null);
 
@@ -58,7 +63,7 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, on
           const stop = classement === 'stop';
           // Fiche quittée : un STOP est déjà dit par `useClasser`.
           if (quittee()) {
-            if (!stop) onEchec('classer', `${nom} : ${reponsePerdue(e) ? `${GESTE_PERDU} ${PERDU_CLASSEMENT}` : ECHEC_CLASSEMENT}`);
+            if (!stop) onEchec('classer', { nom, texte: reponsePerdue(e) ? `${GESTE_PERDU} ${PERDU_CLASSEMENT}` : ECHEC_CLASSEMENT });
             return;
           }
           if (!reponsePerdue(e)) {
@@ -72,8 +77,8 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, on
             // STOP relu, mais extension demandée et pas relue : seule une nouvelle confirmation le dira.
             if (options.toute_organisation && data.reponse.extension_stop?.etat !== 'enregistree') return;
             // La fiche a pu être quittée pendant la relecture : la réponse est nommée.
-            toast.success(`${quittee() ? `${nom} : ` : ''}${stop ? `C’est confirmé : le STOP est enregistré${options.toute_organisation ? ', et l’entreprise n’est plus à démarcher' : ''}.` : 'C’est confirmé : le classement est enregistré.'}`);
-            if (stop) onStopOuvert(false);
+            notifier('success', `${quittee() ? `${nom} : ` : ''}${stop ? `C’est confirmé : le STOP est enregistré${options.toute_organisation ? ', et l’entreprise n’est plus à démarcher' : ''}.` : 'C’est confirmé : le classement est enregistré.'}`);
+            if (stop) { oublierTexte(client, id); onStopOuvert(false); }
           });
         },
     );
@@ -116,7 +121,7 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, on
       </div>,
     );
   }
-  const { reponse, fil } = detail.data;
+  const { reponse, fil, fil_complet: filComplet } = detail.data;
   const suggestion = reponse.suggestion;
   function appliquerSuggestion() {
     if (suggestion.classement === 'stop') {
@@ -139,7 +144,8 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, on
         <PastilleClassement classement={reponse.classement} />
       </header>
 
-      <FilMessages fil={fil} />
+      <FilMessages fil={fil} personne={reponse.de} />
+      {filComplet === false ? <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{FIL_INCOMPLET}</p> : null}
 
       <section aria-label="Suggestion" className="rounded-xl bg-produit-pale p-4">
         <p className="flex items-center gap-2 text-sm font-semibold text-slate-900">
@@ -156,7 +162,7 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, on
 
       <section aria-label="Répondre">
         <h3 className="mb-2 text-sm font-semibold text-slate-900">Répondre</h3>
-        <FormulaireReponse id={id} partie={partie} onEchec={(texte) => onEchec('repondre', texte && `Envoi à ${nom} : ${texte} ${TEXTE_GARDE}`)} />
+        <FormulaireReponse id={id} reponse={reponse} partie={partie} onEchec={(texte) => onEchec('repondre', texte === null ? null : { nom, texte: `${texte} ${TEXTE_GARDE}` })} />
       </section>
 
       <div role="group" aria-label="Classer autrement" className="flex flex-wrap gap-2 border-t border-slate-100 pt-4">

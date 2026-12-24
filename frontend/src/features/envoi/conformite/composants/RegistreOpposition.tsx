@@ -10,7 +10,7 @@ import { LIBELLE_PORTEE, LIBELLE_SOURCE, dateCourte } from './format';
 const CHAMP_VALEUR: Record<Opposition['portee'], string> = {
   adresse: 'Adresse ou domaine à inscrire',
   domaine: 'Adresse ou domaine à inscrire',
-  organisation: 'Adresse ou domaine à inscrire',
+  organisation: 'SIREN de l’organisation (9 chiffres)',
   telephone: 'Numéro à inscrire',
 };
 
@@ -203,7 +203,7 @@ export function RegistreOpposition({ recherche, onRecherche }: { recherche: stri
       <Annonce message={requete.isRefetchError ? 'Le registre n’a pas pu être relu : la liste affichée peut dater d’avant.' : null} ton="erreur" />
       <Etat requete={requete} contexte="le registre des oppositions" vide={(d) => d.data.length === 0}>
         {(d) => (
-          <div className="overflow-x-auto">
+          <div role="group" aria-label="Registre des oppositions, tableau défilant" tabIndex={0} className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <caption className="sr-only">Registre des oppositions, de la plus récente à la plus ancienne</caption>
               <thead className="text-xs text-slate-500">

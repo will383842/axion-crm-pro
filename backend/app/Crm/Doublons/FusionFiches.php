@@ -13,6 +13,8 @@ use App\Crm\Presse\DoublonsPresse;
 use App\Crm\Presse\SiteMedia;
 use App\Crm\Propositions\ValeurOpposee;
 use App\Services\Audit\AuditHashChain;
+use App\Support\CodeErreurSql;
+use App\Support\DelaiRequeteSql;
 use App\Support\LinkedinSlug;
 use App\Support\TotalListe;
 use Illuminate\Database\DeadlockException;
@@ -466,16 +468,16 @@ final class FusionFiches
         return $bilan;
     }
 
-    /** Interblocage, sérialisation, verrou non obtenu : recommencer suffit. Dans une transaction imbriquée (l'audit), Laravel en fait une `DeadlockException`. */
-    private static function refusDeLaBase(QueryException|DeadlockException $e): RefusFusion
+    /** Interblocage, sérialisation, verrou non obtenu : recommencer suffit. `$sinon` : le motif des autres erreurs. */
+    private static function refusDeLaBase(RuntimeException $e, string $sinon = 'erreur_base'): RefusFusion
     {
-        $code = (string) ($e instanceof DeadlockException ? $e->getPrevious() ?? $e : $e)->getCode();
+        $code = CodeErreurSql::de($e);
 
-        return new RefusFusion(match (true) {
-            $e instanceof DeadlockException, in_array($code, ['40P01', '40001', '55P03'], true) => 'concurrence',
-            $code === '57014' => 'delai_depasse',
-            default => 'erreur_base',
-        }, 'SQLSTATE ' . $code);
+        return new RefusFusion(match ($code) {
+            '40P01', '40001', '55P03' => 'concurrence',
+            DelaiRequeteSql::SQLSTATE_ANNULEE => 'delai_depasse',
+            default => $sinon,
+        }, $code === null ? null : 'SQLSTATE ' . $code);
     }
 
     // ── La fusion ───────────────────────────────────────────────────────────
@@ -815,8 +817,8 @@ final class FusionFiches
             $profils = array_values(array_filter($textes(array_column($champs, 'linkedin_url')), static fn (string $p): bool => LinkedinSlug::normalize($p) !== null));
 
             return $permis + ['profils' => array_map('strval', array_keys(array_filter((new StatutOpposition)->profilsOpposes($ws, $profils))))];
-        } catch (RuntimeException) { // `OppositionsIllisibles` en est une ; le registre LinkedIn lève la sienne
-            throw new RefusFusion('oppositions_illisibles');
+        } catch (RuntimeException $e) { // `OppositionsIllisibles` et les erreurs PDO en sont : jamais de fusion sans cette lecture, mais le vrai motif
+            throw self::refusDeLaBase($e, 'oppositions_illisibles');
         }
     }
 
@@ -1148,7 +1150,7 @@ final class FusionFiches
         $journal = json_decode((string) $fusion->journal, true, 512, JSON_THROW_ON_ERROR);
         $journal = is_array($journal) ? $journal : [];
         $deplacements = is_array($journal['deplacements'] ?? null) ? $journal['deplacements'] : [];
-        $bilan = ['remis' => 0, 'non_retrouves' => 0, 'champs_remis' => 0, 'champs_modifies_depuis' => 0];
+        $bilan = ['remis' => 0, 'non_retrouves' => 0, 'champs_remis' => 0, 'champs_modifies_depuis' => 0, 'taches_suivies' => 0];
         $compter = static function (int $remis, int $attendus) use (&$bilan): void {
             $bilan['remis'] += $remis;
             $bilan['non_retrouves'] += max(0, $attendus - $remis);
@@ -1257,6 +1259,7 @@ final class FusionFiches
                 [$absorbeeId, $ws, $gardeId, self::tableau($activites)],
             ), count($activites));
         }
+        $bilan['taches_suivies'] = self::suivreLesTaches($ws, $gardeId, $absorbeeId, (string) $fusion->created_at);
         $evenementsMetier = self::liste($deplacements['business_events'] ?? []);
         if ($evenementsMetier !== []) {
             $compter(DB::update(
@@ -1327,6 +1330,29 @@ final class FusionFiches
         $this->auditer($ws, null, $operateur, 'FUSION_FICHES_ANNULEE', ['fusion' => $fusionId, 'bilan' => $bilan], "annulation de la fusion {$fusionId}");
 
         return $bilan;
+    }
+
+    /**
+     * Une tâche créée depuis la fusion reste sur la fiche où elle a été créée : rien ne dit qu'elle concerne l'absorbée. Sauf si elle vise une
+     * personne qui se retrouve sous l'absorbée (rendue, ou homonyme jamais parti) : elle la suit. La personne est lue dans `contact_id`, ou
+     * dans le contenu de la tâche (réponse classée). Fusions en chaîne : la tâche a été créée sur la fiche du haut, et la personne peut être
+     * restée plus bas. Une tâche qui a la personne pour sujet la suit d'elle-même. `OFFSET 0` : l'index par fiche, jamais toutes les tâches de l'espace.
+     */
+    private static function suivreLesTaches(string $ws, int $gardeId, int $absorbeeId, string $depuis): int
+    {
+        return DB::update(
+            "WITH RECURSIVE sous(fiche) AS (SELECT ?::bigint
+                UNION SELECT ff.absorbee_id FROM fusions_fiches ff JOIN sous ON ff.garde_id = sous.fiche WHERE ff.workspace_id = ? AND ff.annulee_at IS NULL),
+             haut(fiche) AS (SELECT ?::bigint
+                UNION SELECT ff.garde_id FROM fusions_fiches ff JOIN haut ON ff.absorbee_id = haut.fiche WHERE ff.workspace_id = ? AND ff.annulee_at IS NULL)
+             UPDATE activities a SET subject_id = ?
+               FROM haut CROSS JOIN LATERAL (SELECT id, kind, created_at, contact_id, payload FROM activities
+                                              WHERE workspace_id = ? AND subject_type = 'company' AND subject_id = haut.fiche OFFSET 0) t
+               JOIN contacts c ON c.id = COALESCE(t.contact_id, CASE WHEN t.payload ->> 'contact_id' ~ '^[0-9]{1,18}$' THEN CAST(t.payload ->> 'contact_id' AS bigint) END)
+              WHERE a.workspace_id = ? AND a.id = t.id AND t.kind = 'task' AND t.created_at >= CAST(? AS timestamptz)
+                AND c.workspace_id = a.workspace_id AND c.company_id IN (SELECT fiche FROM sous)",
+            [$absorbeeId, $ws, $gardeId, $ws, $absorbeeId, $ws, $ws, $depuis],
+        );
     }
 
     /**

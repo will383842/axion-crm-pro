@@ -40,6 +40,7 @@ export const PERDU_CLASSEMENT = 'Regardez si la réponse est encore à traiter a
 export const PERDU_ENVOI = 'Regardez les échanges de cette réponse avant de recommencer : votre réponse pourrait partir deux fois.';
 export const ENVOI_NON_VERIFIE = 'Rien n’est parti : nous n’avons pas pu vérifier où en est cette réponse. Réessayez dans un instant.';
 export const PLUS_D_ENVOI = 'Cette personne est à l’écart des envois : on ne lui écrit plus.';
+export const EXTENSION_NON_CONFIRMEE = 'Le STOP est enregistré, mais son extension à toute l’organisation n’est pas confirmée. Redemandez-la depuis « Réponses traitées » : la demander deux fois est sans risque.';
 export const TEXTE_GARDE = 'Votre texte est gardé avec cette réponse tant que vous ne rechargez pas la page.';
 export const ECHEC_STOP = 'Le STOP n’a pas été enregistré : cette personne n’est pas encore à l’écart. Réessayez.';
 export const STOP_A_REDEMANDER = 'Confirmez de nouveau le STOP : le demander deux fois est sans risque.';
@@ -98,3 +99,8 @@ const FORMAT_DATE = new Intl.DateTimeFormat('fr-FR', {
 export function formaterDate(iso: string): string {
   return FORMAT_DATE.format(new Date(iso)).replace(',', '');
 }
+
+/** Un texte effacé parce que son adresse est en STOP, et l'envoi retenu s'il était en route. */
+export const phraseEfface = (r: Pick<Reponse, 'prenom' | 'nom' | 'de'>, arrete: boolean) => (arrete
+  ? `Envoi à ${nomComplet(r)} arrêté avant de partir : un STOP est enregistré pour cette personne. Votre texte a été effacé.`
+  : `${nomComplet(r)} : votre texte a été effacé, car un STOP est enregistré pour cette personne. On ne lui écrit plus.`);

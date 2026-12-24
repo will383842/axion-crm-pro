@@ -2,7 +2,9 @@
 
 namespace Tests\Feature\ProspectionLinkedIn;
 
+use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Envoi\Conformite\RegistreOppositionLinkedin;
+use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
@@ -204,6 +206,52 @@ test('file : un opposé n\'est jamais proposé ; registre illisible ⇒ rien pro
     DB::statement('ALTER TABLE envoi_oppositions_linkedin RENAME TO envoi_oppositions_linkedin_x');
     $r = $this->actingAs($this->proprio)->getJson(LIC_BASE . '/file')->assertOk();
     expect($r->json('prospects'))->toBe([]);
+});
+
+test('entreprise à ne pas démarcher depuis la mise en file ⇒ plus proposée, geste 409, ni écart ni arrêt', function () {
+    foreach (LIC_MODES as $mode) {
+        $this->espace = $this->espace(true);
+        $this->proprio = $this->compte($this->espace, 'owner');
+        $ws = $this->espace->id;
+        $p = licProspect($ws, $this->proprio->id, ['siren' => '920000007']);
+        NePasDemarcher::recevoir($ws, [['siren' => '920000007', 'siret' => null, 'fin_le' => null]]);
+        licSous($mode);
+        expect($this->actingAs($this->proprio)->getJson(LIC_BASE . '/file')->assertOk()->json('prospects'))->toBe([], $mode);
+        $this->actingAs($this->proprio)->postJson(LIC_BASE . "/prospects/{$p}/gestes", ['geste' => 'invitation_faite'], ['Idempotency-Key' => licCle()])
+            ->assertStatus(409)->assertJsonPath('refus', 'ne_pas_demarcher');
+        expect(licVoir($ws, 'pl_prospects', ['id' => $p, 'etat' => 'en_file']))->toBe(1, $mode)->and(licVoir($ws, 'pl_arret'))->toBe(0, $mode)
+            ->and(licVoir($ws, 'pl_journal', ['prospect_id' => $p, 'evenement' => 'invitation_faite']))->toBe(0, $mode);
+    }
+});
+
+test('SIREN de la fiche rattachée refusé, celui du prospect libre ⇒ ni proposé ni gestes (registre, puis à ne pas démarcher)', function () {
+    foreach (LIC_MODES as $mode) {
+        foreach (['oppose' => '123456782', 'ne_pas_demarcher' => '930000005'] as $refus => $sirenFiche) {
+            $this->espace = $this->espace(true);
+            $this->proprio = $this->compte($this->espace, 'owner');
+            $ws = $this->espace->id;
+            $poser = function (string $slug) use ($ws, $sirenFiche): string {
+                $societe = DB::table('companies')->where('workspace_id', $ws)->where('siren', $sirenFiche)->value('id')
+                    ?? DB::table('companies')->insertGetId(['workspace_id' => $ws, 'siren' => $sirenFiche, 'denomination' => 'Societe lic', 'created_at' => now(), 'updated_at' => now()]);
+                $contact = DB::table('contacts')->insertGetId(['workspace_id' => $ws, 'company_id' => $societe, 'last_name' => 'Nom ' . $slug, 'created_at' => now(), 'updated_at' => now()]);
+
+                return licProspect($ws, $this->proprio->id, ['siren' => '920000007', 'contact_id' => $contact]);
+            };
+            [$lu, $clique] = [$poser('lu'), $poser('clique')];
+            WorkspaceContext::run($ws, fn () => $refus === 'oppose'
+                ? (new RegistreOppositionManuel)->inscrire($ws, 'organisation', $sirenFiche, 'test', 'le fondateur')
+                : NePasDemarcher::exclureSansFin($ws, $sirenFiche));
+            licSous($mode);
+            // Le geste d'abord : la lecture de la file écarte les opposés, elle masquerait ce que le geste contrôle.
+            $this->actingAs($this->proprio)->postJson(LIC_BASE . "/prospects/{$clique}/gestes", ['geste' => 'invitation_faite'], ['Idempotency-Key' => licCle()])
+                ->assertStatus(409)->assertJsonPath('refus', $refus);
+            DB::statement('RESET ROLE');
+            DB::table('pl_arret')->insert(['workspace_id' => $ws, 'expediteur_user_id' => $this->proprio->id, 'geste' => 'reprise', 'motif' => 'reprise du test fictif', 'auteur' => 'test', 'declencheur' => 'humain']);
+            licSous($mode);
+            expect(array_column($this->actingAs($this->proprio)->getJson(LIC_BASE . '/file')->assertOk()->json('prospects'), 'id'))->not->toContain($lu);
+            expect(licVoir($ws, 'pl_journal', ['evenement' => 'invitation_faite']))->toBe(0, $mode);
+        }
+    }
 });
 
 test('aucune route ne supprime ; aucune requête sortante', function () {

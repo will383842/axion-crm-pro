@@ -1,12 +1,12 @@
 /**
- * Les STOP qui ne sont pas enregistrés, ou dont on ne sait rien, un par réponse. Hors des pages : ils se disent jusqu'au STOP réussi, à une
- * relecture qui le montre enregistré, ou à « Masquer ». En mémoire seulement, liés à la session comme les textes.
+ * Les STOP qui ne sont pas enregistrés, ou dont on ne sait rien, un par réponse ; et leur extension à l'organisation, tant qu'elle n'est pas
+ * confirmée. Hors des pages : ils se disent jusqu'au geste réussi, à une relecture qui le montre enregistré, ou à « Masquer ». En mémoire seulement, liés à la session comme les textes.
  */
 import { queryOptions, skipToken, useQuery, type QueryClient } from '@tanstack/react-query';
-import type { Reponse } from './libelles';
+import { EXTENSION_NON_CONFIRMEE, type Reponse } from './libelles';
 import { STOPS as CLE } from './session';
 
-export interface StopNonEnregistre { reponse: Reponse; texte: string }
+export interface StopNonEnregistre { reponse: Reponse; texte: string; /** L'extension à l'organisation était demandée. */ etendue: boolean }
 type Stops = Readonly<Record<string, StopNonEnregistre>>;
 
 const LECTURE = queryOptions<Stops, Error, Stops, typeof CLE>({ queryKey: CLE, queryFn: skipToken, staleTime: Infinity, gcTime: Infinity });
@@ -20,6 +20,15 @@ export function noterStop(client: QueryClient, stop: StopNonEnregistre): void {
 export function oublierStop(client: QueryClient, id: string): void {
   if (client.getQueryData<Stops>(CLE)?.[id] === undefined) return;
   client.setQueryData<Stops>(CLE, (avant = {}) => Object.fromEntries(Object.entries(avant).filter(([autre]) => autre !== id)));
+}
+
+/** Cette réponse est relue en STOP : il est enregistré. Son extension, elle, se dit encore si la relecture ne la montre pas. */
+export function stopRelu(client: QueryClient, reponse: Reponse): void {
+  const id = String(reponse.id);
+  const note = client.getQueryData<Stops>(CLE)?.[id];
+  if (note === undefined) return;
+  if (!note.etendue || reponse.extension_stop?.etat === 'enregistree') oublierStop(client, id);
+  else if (note.texte !== EXTENSION_NON_CONFIRMEE) noterStop(client, { ...note, texte: EXTENSION_NON_CONFIRMEE });
 }
 
 export function useStopsNonEnregistres(): StopNonEnregistre[] {

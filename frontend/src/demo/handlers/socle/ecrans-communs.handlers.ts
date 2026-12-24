@@ -349,6 +349,6 @@ export const handlers: HttpHandler[] = [
   }),
   http.get(api('/audit-logs/verify-chain'), async () => {
     await delai();
-    return HttpResponse.json({ valid: true });
+    return HttpResponse.json({ valid: true, etat: 'intacte', raison: null, premier_maillon: null, verifie_le: new Date().toISOString() });
   }),
 ];

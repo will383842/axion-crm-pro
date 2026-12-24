@@ -34,12 +34,15 @@ export function oublierBrouillon(client: QueryClient, id: string, corps?: string
   client.setQueryData<Brouillons>(CLE, (avant = {}) => Object.fromEntries(Object.entries(avant).filter(([autre]) => autre !== id)));
 }
 
-const adresse = (r: Reponse) => r.de.trim().toLowerCase();
+type Personne = Pick<Reponse, 'de' | 'destinataire_id'>;
+/** Même adresse, ou même fiche. */
+export const memePersonne = (a: Personne, b: Personne) =>
+  a.de.trim().toLowerCase() === b.de.trim().toLowerCase() || (a.destinataire_id !== null && a.destinataire_id === b.destinataire_id);
 
-/** Les réponses de la même personne (même adresse, ou même fiche) qui ont une saisie en mémoire. */
+/** Les réponses de la même personne qui ont une saisie en mémoire. */
 export function saisiesDeLaPersonne(client: QueryClient, reponse: Reponse): string[] {
   return Object.entries(client.getQueryData<Brouillons>(CLE) ?? {})
-    .filter(([, { reponse: r }]) => r !== undefined && (adresse(r) === adresse(reponse) || (r.destinataire_id !== null && r.destinataire_id === reponse.destinataire_id)))
+    .filter(([, { reponse: r }]) => r !== undefined && memePersonne(r, reponse))
     .map(([id]) => id);
 }
 

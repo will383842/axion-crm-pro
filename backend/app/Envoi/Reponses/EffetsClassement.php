@@ -68,14 +68,15 @@ final class EffetsClassement
             return null;
         }
         [$titre, $genre, $jours] = $tache;
-        [$sujetType, $sujetId] = $this->sujet($ws, $l, $ids);
+        [$sujetType, $sujetId, $personne] = $this->sujet($ws, $l, $ids);
         $echeance = now()->setTimezone(self::FUSEAU)->startOfDay()->addDays($jours)->utc()->format('Y-m-d H:i:sP'); // avec décalage : la session SQL est en Europe/Paris
 
         DB::table('activities')->insertOrIgnore([
             'workspace_id' => $ws, 'user_id' => null, 'type' => 'task', 'kind' => 'task',
             'occurred_at' => now()->utc()->format('Y-m-d H:i:sP'), 'due_at' => $echeance, 'external_ref' => "envoi:reponse:{$l->id}:{$classement}",
             'subject_type' => $sujetType, 'subject_id' => $sujetId, 'title' => $titre, 'content' => null,
-            'payload' => json_encode(['origine' => 'reponse', 'genre' => $genre, 'contexte' => 'Réponse n° ' . $l->id, 'reponse_id' => (int) $l->id], JSON_THROW_ON_ERROR),
+            'payload' => json_encode(['origine' => 'reponse', 'genre' => $genre, 'contexte' => 'Réponse n° ' . $l->id, 'reponse_id' => (int) $l->id]
+                + ($sujetType === 'company' && $personne !== null ? ['contact_id' => $personne] : []), JSON_THROW_ON_ERROR),
             'created_at' => now(),
         ]);
 
@@ -217,19 +218,20 @@ final class EffetsClassement
      * Entreprise de la première inscription visée, sinon fiche liée (geste « fiche »), sinon aucun sujet. Après une fusion : la fiche
      * GARDÉE ; une personne restée sur la fiche absorbée (corbeille) laisse aussi la place à l'entreprise gardée.
      * Chaque jointure est filtrée par espace : l'entreprise ou la fiche d'un autre espace n'est jamais lue.
+     * En troisième, la personne : notée dans la tâche, qui la suivra si la fusion est annulée ({@see FusionFiches::annuler()}).
      *
      * @param  LigneEffets  $l
      * @param  list<string>  $ids
-     * @return array{0: string|null, 1: int|null}
+     * @return array{0: string|null, 1: int|null, 2: int|null}
      */
     private function sujet(string $ws, object $l, array $ids): array
     {
         if ($ids !== []) {
             $entreprise = DB::table('envoi_inscriptions as i')
                 ->join('companies as c', fn ($j) => $j->on('c.id', '=', 'i.entreprise_id')->on('c.workspace_id', '=', 'i.workspace_id'))
-                ->where('i.workspace_id', $ws)->where('c.workspace_id', $ws)->whereIn('i.id', $ids)->orderBy('i.id')->value('c.id');
+                ->where('i.workspace_id', $ws)->where('c.workspace_id', $ws)->whereIn('i.id', $ids)->orderBy('i.id')->first(['c.id', 'i.contact_id']);
             if ($entreprise !== null) {
-                return ['company', FusionFiches::gardeDe($ws, (int) $entreprise)['garde'] ?? (int) $entreprise];
+                return ['company', FusionFiches::gardeDe($ws, (int) $entreprise->id)['garde'] ?? (int) $entreprise->id, $entreprise->contact_id === null ? null : (int) $entreprise->contact_id];
             }
         }
         $contact = DB::table('envoi_reponses_classements as g')
@@ -237,10 +239,10 @@ final class EffetsClassement
             ->where('g.workspace_id', $ws)->where('c.workspace_id', $ws)->where('g.reponse_id', $l->id)->where('g.geste', 'fiche')
             ->orderByDesc('g.id')->first(['c.id', 'c.company_id']);
         if ($contact === null) {
-            return [null, null];
+            return [null, null, null];
         }
         $garde = $contact->company_id === null ? null : FusionFiches::gardeDe($ws, (int) $contact->company_id);
 
-        return $garde === null ? ['contact', (int) $contact->id] : ['company', $garde['garde']];
+        return [...($garde === null ? ['contact', (int) $contact->id] : ['company', $garde['garde']]), (int) $contact->id];
     }
 }

@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Sparkles } from 'lucide-react';
 import { Button, QueryErrorState, RelecturePerdue, Skeleton, useEcranQuitte } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, EFFET_SUGGESTION, FIL_INCOMPLET, PERDU_CLASSEMENT, PLUS_D_ENVOI, REPONSE_PARTIE, STOP_A_REDEMANDER, TEXTE_GARDE, formaterDate, initiales, nomComplet, type Classement, type Reponse } from './libelles';
+import { useALEcart } from './ecart';
 import { FilMessages } from './FilMessages';
 import { FormulaireReponse } from './FormulaireReponse';
 import { Initiales, PastilleClassement } from './PastilleClassement';
@@ -89,6 +90,15 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, ec
     );
   }
 
+  /** En STOP, ou une autre réponse de la même personne l'est : plus de champ de réponse. */
+  const ecartee = useALEcart(connue) || (connue !== undefined && enStop(connue));
+  /** Le champ disparaît avec le clavier dedans (envoi arrêté) : le clavier reste dans cette partie de la fiche. */
+  const repondre = useRef<HTMLElement>(null);
+  const clavierIci = useRef(false);
+  useLayoutEffect(() => {
+    if (ecartee && clavierIci.current && !stopOuvert) repondre.current?.focus();
+  }, [ecartee, stopOuvert]);
+  // La fenêtre d'un STOP étendu parle d'abord du geste perdu ; la fiche, de ce qui n'est pas confirmé.
   const stopADire = echecStop ?? (extensionPerdue ? `${GESTE_PERDU} ${STOP_A_REDEMANDER}` : null);
   const avisErreur = [erreur, stopOuvert ? null : stopADire].map((texte) => (texte === null ? null : <p key={texte} role="alert" className="text-sm text-rose-700">{texte}</p>));
   /** Toujours à la même place, fiche affichée ou non : la fenêtre du STOP ne se démonte pas quand la fiche arrive. */
@@ -101,7 +111,7 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, ec
           ouverte={stopOuvert}
           enCours={classer.isPending}
           horsLigne={classer.isPaused}
-          erreur={classer.isPending ? null : stopADire}
+          erreur={classer.isPending ? null : extensionPerdue ? `${GESTE_PERDU} ${STOP_A_REDEMANDER}` : stopADire}
           onAnnuler={() => onStopOuvert(false)}
           onConfirmer={(toute) => classerEn('stop', { toute_organisation: toute })}
         />
@@ -166,9 +176,16 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, ec
         </div>
       </section>
 
-      <section aria-label="Répondre">
+      <section
+        ref={repondre}
+        aria-label="Répondre"
+        tabIndex={-1}
+        className="outline-none"
+        onFocus={() => { clavierIci.current = true; }}
+        onBlur={(e) => { if (e.relatedTarget) clavierIci.current = e.currentTarget.contains(e.relatedTarget); }}
+      >
         <h3 className="mb-2 text-sm font-semibold text-slate-900">Répondre</h3>
-        {enStop(reponse) ? <p className="text-sm text-slate-700">{PLUS_D_ENVOI}</p> : <FormulaireReponse id={id} reponse={reponse} partie={partie} onEchec={(texte) => onEchec('repondre', texte === null ? null : { nom, texte: `${texte} ${TEXTE_GARDE}` })} />}
+        {ecartee ? <p className="text-sm text-slate-700">{PLUS_D_ENVOI}</p> : <FormulaireReponse id={id} reponse={reponse} partie={partie} onEchec={(texte) => onEchec('repondre', texte === null ? null : { nom, texte: `${texte} ${TEXTE_GARDE}` })} />}
       </section>
 
       <div role="group" aria-label="Classer autrement" className="flex flex-wrap gap-2 border-t border-slate-100 pt-4">

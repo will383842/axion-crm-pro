@@ -20,7 +20,7 @@ import { ConfirmationCrm, type ConfirmationGeste } from './composants/Confirmati
 import { useReponsesAvecTexte, useSaisiesGardees } from './composants/brouillons';
 import { DetailReponse, type EchecNomme } from './composants/DetailReponse';
 import { FiltreClasses } from './composants/FiltreClasses';
-import { MessagesEchec } from './composants/MessagesEchec';
+import { MessagesEchec, useMessagesEffaces } from './composants/MessagesEchec';
 import { oublierStop, useStopsNonEnregistres } from './composants/stops';
 import { TexteGarde } from './composants/TexteGarde';
 import { ListeReponses } from './composants/ListeReponses';
@@ -76,6 +76,7 @@ export function ReponsesPage() {
   const client = useQueryClient();
   const avecTexte = useReponsesAvecTexte();
   const stops = useStopsNonEnregistres();
+  const effaces = useMessagesEffaces();
   // Le texte a été oublié (STOP, autre compte) : l'échec de son envoi, qui le dit gardé, s'en va avec lui.
   const saisies = useSaisiesGardees();
   if (echecs.some((e) => e.geste === 'repondre' && !saisies.includes(e.id))) setEchecs(echecs.filter((e) => e.geste !== 'repondre' || saisies.includes(e.id)));
@@ -105,6 +106,7 @@ export function ReponsesPage() {
   // L'envoi en échec et le STOP non enregistré de la fiche affichée s'y disent déjà : pas deux fois.
   const ficheRendue = !enErreur && !liste.isPending;
   const messages = [
+    ...effaces,
     ...stops.filter((s) => String(s.reponse.id) !== selection || !ficheRendue).map((s) => ({ cle: `stop ${String(s.reponse.id)}`, texte: `${nomComplet(s.reponse)} : ${s.texte}`, masquer: () => { oublierStop(client, String(s.reponse.id)); } })),
     ...echecs.filter((e) => e.geste !== 'repondre' || e.id !== selection || cachee).map((e) => ({ cle: `${e.geste} ${e.id}`, texte: phrase(e), masquer: () => { direEchec(e.id, e.geste, null); } })),
   ];

@@ -637,8 +637,19 @@ for (const largeur of [1280, 360]) {
     await expect(page.getByLabel('Votre réponse')).toHaveCount(0);
     expect(envois).toEqual([]);
     await auditerIci();
-    await page.getByRole('button', { name: 'Masquer ce message' }).press('Enter');
+    await page.getByRole('button', { name: /^Masquer ce message/ }).filter({ hasText: 'Masquer' }).last().press('Enter');
     await expect(dit).toHaveCount(0);
+
+    // Envoi arrete par un STOP pose ailleurs : annonce, et le clavier reste dans la fiche.
+    await page.getByRole('button', { name: /Essai 3 Question/ }).press('Enter');
+    await expect(fiche).toHaveAccessibleName('Réponse de Essai 3');
+    await page.getByLabel('Votre réponse').fill('Texte fictif.');
+    etats[3] = { traitee: true, classement: 'stop' };
+    await page.getByRole('button', { name: 'Envoyer la réponse' }).press('Enter');
+    await expect(page.getByRole('alert').filter({ hasText: 'Envoi à Essai 3 arrêté avant de partir' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Répondre' })).toBeFocused();
+    expect(envois).toEqual([]);
+    await auditerIci();
   });
 }
 

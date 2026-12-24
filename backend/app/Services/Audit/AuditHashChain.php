@@ -2,8 +2,12 @@
 
 namespace App\Services\Audit;
 
+use Generator;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use stdClass;
+use Throwable;
 
 /**
  * Audit append-only avec chaîne cryptographique vérifiable.
@@ -39,6 +43,9 @@ class AuditHashChain
      * la refuser, pas pour s'en servir.
      */
     public const SECRET_DE_DEVELOPPEMENT = 'dev-only-secret-change-me';
+
+    /** Type de la ligne repère posée à la main par `audit:poser-repere`. */
+    public const REPERE = 'audit.repere';
 
     private string $secret;
 
@@ -112,12 +119,25 @@ class AuditHashChain
         // fois par processus, au niveau erreur.
         $this->signalerSecretAbsent();
 
+        try {
+            return $this->ecrire($row);
+        } catch (Throwable $e) {
+            // Compté ici, pour TOUS les appelants (beaucoup avalent l'erreur) ; relancé tel quel.
+            EchecsJournal::noter($e);
+
+            throw $e;
+        }
+    }
+
+    /** @param  array<string,mixed>  $row */
+    private function ecrire(array $row): int
+    {
         return (int) DB::transaction(function () use ($row) {
             // Sérialise les écritures de la chaîne : deux inserts concurrents
             // liraient le même maillon de tête et produiraient deux lignes
             // pointant sur le même prev_hash — chaîne définitivement cassée.
             // Verrou de transaction : relâché au COMMIT/ROLLBACK.
-            DB::statement("SELECT pg_advisory_xact_lock(hashtext('audit_logs.hash_chain'))");
+            $this->verrouiller();
 
             $prev = DB::selectOne('SELECT id, current_hash FROM audit_logs ORDER BY id DESC LIMIT 1');
             $prevHash = $prev->current_hash ?? self::GENESIS_PREV_HASH;
@@ -135,7 +155,7 @@ class AuditHashChain
                 'payload_hash' => $row['payload_hash'] ?? null,
             ];
 
-            $currentHash = hash('sha256', $prevHash . $this->canonical($stored) . $this->secret);
+            $currentHash = $this->condense($prevHash, $stored);
 
             return DB::table('audit_logs')->insertGetId($stored + [
                 'prev_hash' => $prevHash,
@@ -145,73 +165,199 @@ class AuditHashChain
         });
     }
 
+    /** Vrai seulement si TOUTE la chaîne a été lue et vérifiée ; faux ne veut pas dire « modifiée » : voir `controler()`. */
     public function verifyChain(?int $maxRows = null): bool
     {
-        // 🔴 SANS SECRET UTILISABLE, ON NE REPOND JAMAIS « VALIDE ».
-        //
-        // C'etait la vraie tromperie : la chaine se verifiait parfaitement
-        // elle-meme avec un secret vide, et l'API repondait `valid: true` sur un
-        // journal que n'importe qui pouvait reecrire de bout en bout. Un controle
-        // d'integrite qui dit « tout va bien » sans pouvoir le savoir est pire
-        // qu'un controle absent : il endort celui qui le lit.
+        return $this->controler($maxRows)['etat'] === 'intacte';
+    }
+
+    /**
+     * Le contrôle complet, en lecture seule. États :
+     *  - `intacte`    : tout a été lu, tout correspond ;
+     *  - `partielle`  : une partie n'est PAS PROUVÉE : l'adresse de lignes d'ancienne forme a été réduite après 30 jours,
+     *                   leur condensé ne se recalcule plus. Leurs liens ne suffisent pas : on peut les recoudre.
+     *                   Un repère prouve seulement qu'elles n'ont pas changé DEPUIS qu'il est posé ;
+     *  - `impossible` : secret inutilisable (B16-001), ou lignes cachées au rôle courant par une règle de la base ;
+     *  - `vide`       : aucun maillon, donc rien de prouvé (X39-035) ;
+     *  - `rompue`     : un maillon est en défaut ; le premier est donné.
+     *
+     * @return array{etat: string, raison: string|null, lignes: int, non_verifiables: int, liens_rompus: int, contenus_rompus: int, premier_maillon: array{id: int, date: string, nature: string, espace: string|null}|null, cle_probable: bool, reperes: int, sceau: string, non_prouvees_jusqu_au: int}
+     */
+    public function controler(?int $maxRows = null): array
+    {
+        $bilan = [
+            'etat' => 'impossible', 'raison' => null, 'lignes' => 0, 'non_verifiables' => 0,
+            'liens_rompus' => 0, 'contenus_rompus' => 0, 'premier_maillon' => null, 'cle_probable' => false,
+            'reperes' => 0, 'sceau' => '', 'non_prouvees_jusqu_au' => 0,
+        ];
         if (! $this->secretEstUtilisable()) {
             $this->signalerSecretAbsent();
 
-            return false;
+            return ['raison' => $this->raisonSecretInutilisable()] + $bilan;
+        }
+        if (DB::scalar("SELECT row_security_active('audit_logs')")) {
+            return ['raison' => 'Une règle de la base cache une partie du journal à l’application : contrôle impossible.'] + $bilan;
         }
 
-        $query = DB::table('audit_logs')->orderBy('id');
-        if ($maxRows !== null) {
-            $query->limit($maxRows);
-        }
-
+        $reduiteAvant = now()->subDays(30);
         $prevHash = self::GENESIS_PREV_HASH;
-        $maillons = 0;
-        foreach ($query->cursor() as $row) {
-            // Le maillon déclaré par la ligne doit correspondre au maillon réel.
+        $bonsAvantDefaut = $bons = 0;
+        $formeNouvelle = false;
+        $dateRepere = null;
+        $defaut = function (stdClass $row, string $nature) use (&$bilan): void {
+            // Un défaut peut être tranché après coup (lignes en attente d'un repère) : on garde le plus ancien.
+            if ($bilan['premier_maillon'] === null || (int) $row->id < $bilan['premier_maillon']['id']) {
+                $bilan['premier_maillon'] = ['id' => (int) $row->id, 'date' => Carbon::parse($row->created_at)->toIso8601String(), 'nature' => $nature, 'espace' => $row->workspace_id];
+            }
+        };
+        // Lignes dont le condensé ne se recalcule plus, en attente d'un repère. Avant la forme nouvelle : non prouvées
+        // (le numéro suffit, il peut y en avoir beaucoup). Après elle : en défaut.
+        /** @var list<int> $anciennes */
+        $anciennes = [];
+        /** @var list<stdClass> $tardives */
+        $tardives = [];
+        // Tranche les lignes en attente jusqu'à ce numéro ; les suivantes étaient vérifiables quand le repère les a scellées.
+        $trancher = function (int $jusquAu) use (&$bilan, &$anciennes, &$tardives, $defaut): void {
+            foreach ($anciennes as $id) {
+                if ($id <= $jusquAu) {
+                    $bilan['non_verifiables']++;
+                    $bilan['non_prouvees_jusqu_au'] = max($bilan['non_prouvees_jusqu_au'], $id);
+                }
+            }
+            foreach ($tardives as $ligne) {
+                if ((int) $ligne->id <= $jusquAu) {
+                    $bilan['contenus_rompus']++;
+                    $defaut($ligne, 'contenu');
+                }
+            }
+            $anciennes = $tardives = [];
+        };
+        $sceau = hash_init('sha256', HASH_HMAC, 'repere|' . $this->secret);
+
+        foreach ($this->lignes($maxRows) as $row) {
             if (! hash_equals($prevHash, (string) $row->prev_hash)) {
-                return false;
+                $bilan['liens_rompus']++;
+                $defaut($row, 'lien');
             }
 
-            $canonical = $this->canonical((array) $row);
-            $expected = hash('sha256', $prevHash . $canonical . $this->secret);
-            if (! hash_equals($expected, (string) $row->current_hash)) {
-                return false;
+            $forme = $this->formeReconnue((array) $row);
+            if ($forme !== null) {
+                $bons++;
+            } elseif ($row->ip !== null && $row->ip === self::adresseReduite($row->ip) && $reduiteAvant->gt($row->created_at)) {
+                if ($formeNouvelle) {
+                    $tardives[] = $row;
+                } else {
+                    $anciennes[] = (int) $row->id;
+                }
+            } else {
+                $bilan['contenus_rompus']++;
+                $bonsAvantDefaut = $bons;
+                $defaut($row, 'contenu');
             }
+
+            if ($forme === 2 && $row->event_type === self::REPERE) {
+                $bilan['reperes']++;
+                $dateRepere ??= Carbon::parse($row->created_at)->timezone('Europe/Paris')->format('d/m/Y');
+                if (hash_equals(hash_final(hash_copy($sceau)), (string) $row->payload_hash)) {
+                    // Scellées et inchangées : son chemin dit jusqu'où l'état d'avant lui n'était déjà plus prouvé.
+                    $trancher((int) substr((string) strrchr((string) $row->path, '='), 1));
+                } else {
+                    $defaut($row, 'repere');
+                }
+            }
+
+            $formeNouvelle = $formeNouvelle || $forme === 2;
+            $bilan['lignes']++;
+            hash_update($sceau, $this->ligneScellee($row));
             $prevHash = (string) $row->current_hash;
-            $maillons++;
         }
+        $sansRepere = $anciennes !== [];
+        $trancher(PHP_INT_MAX);
+        $bilan['sceau'] = hash_final($sceau);
 
-        // 🔴 X39-035 — UNE CHAINE VIDE NE SE DECLARE PAS VALIDE.
-        //
-        // Sans ce garde-fou, la boucle ci-dessus n'entre JAMAIS quand le journal
-        // est vide, et la methode rend `true`. Mesure du 2026-08-23, en trois
-        // temps, sur une chaine neuve et un secret arme :
-        //
-        //   chaine intacte (5 lignes)  -> valid: true    (correct)
-        //   une ligne du milieu alteree -> valid: false   (correct, la falsification est VUE)
-        //   `delete from audit_logs`    -> valid: TRUE    (le defaut)
-        //
-        // Autrement dit : celui qui efface le journal ENTIER obtenait le meme
-        // verdict vert que celui qui n'y avait pas touche. C'est precisement ce
-        // qu'une chaine cryptographique existe pour rendre impossible, et c'est
-        // la meme famille que `B16-002` (supprimer la DERNIERE ligne ne rompt
-        // rien) — ici la totalite passait aussi.
-        //
-        // Le raisonnement est deja ecrit vingt lignes plus haut, pour le secret
-        // absent : « un controle d'integrite qui dit "tout va bien" sans pouvoir
-        // le savoir est pire qu'un controle absent : il endort celui qui le
-        // lit. » Un journal vide est exactement ce cas — il ne prouve RIEN.
-        //
-        // ⚠️ Sur une installation neuve, c'est vrai aussi, et ce n'est pas une
-        // fausse alerte : tant qu'aucune ligne n'a ete ecrite, la chaine n'a
-        // rien a demontrer. `raisonChaineVide()` le dit en toutes lettres, pour
-        // que l'ecran distingue « journal vide » de « journal falsifie ».
-        if ($maillons === 0) {
-            return false;
+        // Tous les défauts de contenu se suivent depuis le début, sans une ligne bonne au milieu : le secret a sans doute changé.
+        $bilan['cle_probable'] = $bilan['contenus_rompus'] > 1 && $bonsAvantDefaut === 0 && $bilan['liens_rompus'] === 0;
+        $bilan['etat'] = match (true) {
+            $bilan['lignes'] === 0 => 'vide',
+            $bilan['premier_maillon'] !== null => 'rompue',
+            $bilan['non_verifiables'] > 0 => 'partielle',
+            default => 'intacte',
+        };
+        $bilan['raison'] = match ($bilan['etat']) {
+            'vide' => $this->raisonChaineVide(),
+            'partielle' => 'Non prouvé : l’adresse de lignes anciennes a été réduite après 30 jours (protection des données), leur contenu ne peut plus être revérifié. '
+                . ($sansRepere || $dateRepere === null
+                    ? 'Et aucun repère ne les couvre toutes : une modification de ces lignes ne se verrait pas.'
+                    : "Elles n’ont pas changé depuis le repère du {$dateRepere} ; ce qui s’est passé avant lui reste non prouvé."),
+            default => null,
+        };
+
+        return $bilan;
+    }
+
+    /**
+     * Ajoute en FIN de chaîne une ligne repère qui scelle l'état présent de toutes les lignes d'avant. Aucune autre ligne
+     * n'est touchée. Geste manuel. Refusé si la chaîne n'est pas lisible ou déjà rompue : on ne scelle pas un défaut.
+     *
+     * @return array{id: int|null, bilan: array<string, mixed>}
+     */
+    public function poserRepere(): array
+    {
+        return DB::transaction(function (): array {
+            // Même verrou que l'écriture : rien ne s'ajoute entre la lecture et le repère.
+            $this->verrouiller();
+            $bilan = $this->controler();
+            if (! in_array($bilan['etat'], ['intacte', 'partielle'], true)) {
+                return ['id' => null, 'bilan' => $bilan];
+            }
+
+            return ['bilan' => $bilan, 'id' => $this->record([
+                'method' => self::REPERE,
+                'path' => "lignes={$bilan['lignes']} non_prouvees_jusqu_au={$bilan['non_prouvees_jusqu_au']}",
+                'payload_hash' => $bilan['sceau'],
+            ])];
+        });
+    }
+
+    private function verrouiller(): void
+    {
+        DB::statement("SELECT pg_advisory_xact_lock(hashtext('audit_logs.hash_chain'))");
+    }
+
+    /**
+     * Ce qu'un repère scelle d'une ligne : tout, sauf l'adresse entière, prise RÉDUITE pour survivre à la règle des 30 jours.
+     * La date et l'agent, absents du condensé de la ligne, sont scellés ici.
+     */
+    private function ligneScellee(stdClass $row): string
+    {
+        return json_encode([
+            (int) $row->id, $row->epoque, $row->prev_hash, $row->current_hash, $row->user_agent,
+            $this->canonical(['ip' => self::adresseReduite($row->ip)] + (array) $row),
+        ], JSON_THROW_ON_ERROR) . "\n";
+    }
+
+    /**
+     * Les lignes dans l'ordre de la chaîne, par paquets : une seule requête sur tout le journal chargerait tout en
+     * mémoire et finirait par dépasser le délai SQL du web.
+     *
+     * @return Generator<int, stdClass>
+     */
+    private function lignes(?int $maxRows): Generator
+    {
+        $dernier = null;
+        $reste = $maxRows ?? PHP_INT_MAX;
+        while ($reste > 0) {
+            // `epoque` : la date sans fuseau de session, stable d'une connexion à l'autre.
+            $paquet = DB::table('audit_logs')->selectRaw('*, extract(epoch FROM created_at)::text AS epoque')
+                ->when($dernier !== null, fn ($q) => $q->whereRaw('(id, created_at) > (?, ?)', [$dernier?->id, $dernier?->created_at]))
+                ->orderBy('id')->orderBy('created_at')->limit(min(5000, $reste))->get();
+            yield from $paquet;
+            $dernier = $paquet->last();
+            $reste -= $paquet->count();
+            if ($paquet->count() < 5000) {
+                return;
+            }
         }
-
-        return true;
     }
 
     /** Le journal porte-t-il au moins un maillon ? */
@@ -226,6 +372,48 @@ class AuditHashChain
         return "Le journal d'audit est VIDE : la chaine ne porte aucun maillon, "
             . "elle ne prouve donc rien. Sur une installation neuve c'est normal ; "
             . 'sur un systeme en service, cela signifie que le journal a ete efface.';
+    }
+
+    /**
+     * Forme écrite depuis le 24/12/2026 : l'adresse entre RÉDUITE dans le condensé (/24 ou /48, comme `rgpd:anonymize-ips`),
+     * si bien que la réduction des 30 jours ne rompt plus rien. Prix : les derniers octets de l'adresse ne sont plus
+     * couverts. Les lignes déjà écrites gardent leur forme et ne sont pas touchées : `formeReconnue()` accepte les deux.
+     *
+     * @param  array<string,mixed>  $row
+     */
+    private function condense(string $prevHash, array $row): string
+    {
+        $row['ip'] = self::adresseReduite(self::normalizeText($row['ip'] ?? null));
+
+        return hash('sha256', $prevHash . 'v2' . $this->canonical($row) . $this->secret);
+    }
+
+    /**
+     * Sous quelle forme le condensé de la ligne se recalcule : 2 (nouvelle), 1 (ancienne), `null` (aucune).
+     *
+     * @param  array<string,mixed>  $row
+     */
+    private function formeReconnue(array $row): ?int
+    {
+        $prev = (string) $row['prev_hash'];
+        $lu = (string) $row['current_hash'];
+
+        return match (true) {
+            hash_equals($this->condense($prev, $row), $lu) => 2,
+            hash_equals(hash('sha256', $prev . $this->canonical($row) . $this->secret), $lu) => 1,
+            default => null,
+        };
+    }
+
+    private static function adresseReduite(?string $ip): ?string
+    {
+        $octets = $ip === null ? false : @inet_pton($ip);
+        if ($octets === false) {
+            return $ip;
+        }
+        $gardes = strlen($octets) === 4 ? 3 : 6;
+
+        return (string) inet_ntop(str_pad(substr($octets, 0, $gardes), strlen($octets), "\0"));
     }
 
     /**

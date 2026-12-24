@@ -8,9 +8,10 @@ import { api, GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import type { components } from '@/features/envoi/api/reponses';
 import type { components as communs } from '@/features/envoi/api/commun';
 import { lireBrouillon, oublierBrouillon, saisiesDeLaPersonne } from './brouillons';
-import { noterStop, oublierStop } from './stops';
+import { aLEcart, mettreALEcart, noterEfface } from './ecart';
+import { noterStop, oublierStop, stopRelu } from './stops';
 import { REPONDRE, numeroDeSession } from './session';
-import { ECHEC_EXTENSION, ECHEC_STOP, EXTENSION, EXTENSION_A_REDEMANDER, STOP_A_REDEMANDER } from './libelles';
+import { ECHEC_EXTENSION, ECHEC_STOP, EXTENSION, EXTENSION_A_REDEMANDER, EXTENSION_NON_CONFIRMEE, STOP_A_REDEMANDER } from './libelles';
 
 export type ReponseResume = communs['schemas']['ReponseResume'];
 export type ReponseApresGeste = components['schemas']['ReponseApresGeste'];
@@ -48,10 +49,15 @@ const CLASSER = [...RACINE, 'classer'] as const;
 /** Un STOP enregistré, le seul qui compte : posé par une personne, pas seulement suggéré. */
 export const enStop = (r: Pick<ReponseResume, 'traitee' | 'classement'>) => r.traitee && r.classement === 'stop';
 
-/** On n'écrit plus à cette personne : les textes préparés pour elle, sur toutes ses réponses, ne doivent plus pouvoir partir. */
+/** On n'écrit plus à cette personne : les textes préparés pour elle, sur toutes ses réponses, ne doivent plus pouvoir partir. L'écran le dit. */
 function apresStop(client: QueryClient, reponse: ReponseResume): void {
-  oublierStop(client, String(reponse.id));
-  for (const id of [String(reponse.id), ...saisiesDeLaPersonne(client, reponse)]) oublierTexte(client, id);
+  stopRelu(client, reponse);
+  mettreALEcart(client, reponse);
+  for (const id of new Set([String(reponse.id), ...saisiesDeLaPersonne(client, reponse)])) {
+    const garde = lireBrouillon(client, id);
+    if (garde?.reponse && garde.corps.trim() !== '') noterEfface(client, { reponse: garde.reponse, arrete: false });
+    oublierTexte(client, id);
+  }
 }
 
 /** Relue en STOP, d'ici ou d'ailleurs. */
@@ -199,6 +205,8 @@ export function useClasser() {
     reussi: (r, v) => {
       if (v.classement === 'stop') {
         apresStop(client, r);
+        // Extension demandée : le serveur vient de dire ce qu'il en est, et l'écran l'affiche.
+        if (v.toute_organisation) oublierStop(client, v.id);
         // La fiche en mémoire le dit tout de suite : plus de champ de réponse, même avant sa relecture.
         client.setQueryData<DetailReponse>(cleDetail(v.id), (d) => d && { ...d, reponse: { ...d.reponse, classement: r.classement, traitee: r.traitee } });
       }
@@ -207,7 +215,9 @@ export function useClasser() {
     },
     echoue: (e, v, session) => {
       // Gardé avant la relecture, qui l'oubliera s'il est en fait enregistré. Rien si la session a changé : un autre compte lirait le nom.
-      if (v.classement === 'stop' && !v.dejaStop && v.reponse && session === numeroDeSession(client)) noterStop(client, { reponse: v.reponse, texte: reponsePerdue(e) ? `${GESTE_PERDU} ${STOP_A_REDEMANDER}` : ECHEC_STOP });
+      if (v.classement === 'stop' && v.reponse && session === numeroDeSession(client)) {
+        noterStop(client, { reponse: v.reponse, etendue: v.toute_organisation === true, texte: v.dejaStop ? EXTENSION_NON_CONFIRMEE : reponsePerdue(e) ? `${GESTE_PERDU} ${STOP_A_REDEMANDER}` : ECHEC_STOP });
+      }
       // Peut-être enregistré : la fiche relue le dira, et oubliera le texte. Les listes affichées peuvent ne plus la contenir.
       if (v.classement === 'stop' && reponsePerdue(e)) void client.fetchQuery({ ...lectureDetail(client, v.id), staleTime: 0 }).catch(() => undefined);
       if (!quitte() || v.classement !== 'stop') return;
@@ -285,22 +295,33 @@ export function useRepondre() {
 /** La fiche n'a pas pu être relue juste avant l'envoi : rien n'est parti. */
 export class FicheNonRelue extends Error {}
 
-/** Relue juste avant l'envoi : un STOP a pu être posé ailleurs depuis l'affichage. Le serveur reste le dernier garde. */
-async function refuserSiStop(client: QueryClient, id: string): Promise<void> {
+/**
+ * Juste avant l'envoi, la fiche est relue : un STOP a pu être posé ailleurs depuis l'affichage. Cette relecture peut durer : ce que l'écran a
+ * appris pendant ce temps (déconnexion, autre compte, STOP d'ici, texte oublié) arrête aussi l'envoi. Le serveur reste le dernier garde.
+ */
+async function arreterSiInterdit(client: QueryClient, id: string): Promise<void> {
   // Dans les écrans, le champ n'existe qu'avec sa fiche ; sans fiche (champ monté seul), il n'y a rien à relire.
   if (client.getQueryData(cleDetail(id)) === undefined) return;
+  const session = numeroDeSession(client);
   const lue = await api.get<DetailReponse>(`/envoi/reponses/${id}`).catch(() => { throw new FicheNonRelue(); });
-  if (!enStop(lue.data.reponse)) return;
-  client.setQueryData(cleDetail(id), lue.data);
-  oublierSiStop(client, [lue.data.reponse]);
-  throw new Error('Réponse en STOP : rien ne part.');
+  // La mémoire n'est plus à la même personne : ni envoi, ni nom, ni rien d'écrit dedans.
+  if (session !== numeroDeSession(client)) throw new Error('Session changée : rien ne part.');
+  const { reponse } = lue.data;
+  if (enStop(reponse)) {
+    client.setQueryData(cleDetail(id), lue.data);
+    oublierSiStop(client, [reponse]);
+  }
+  const enMemoire = client.getQueryData<DetailReponse>(cleDetail(id))?.reponse;
+  if (lireBrouillon(client, id) !== undefined && !(enMemoire && enStop(enMemoire)) && !aLEcart(client, reponse)) return;
+  noterEfface(client, { reponse, arrete: true });
+  throw new Error('Personne à l’écart : rien ne part.');
 }
 
 function usePosterReponse() {
   const client = useQueryClient();
   return useGeste(enLigneSeulement(async (v: GesteRepondre) => {
     const { id, ...corps } = v;
-    await refuserSiStop(client, id);
+    await arreterSiInterdit(client, id);
     return (await api.post<ReponseApresGeste>(`/envoi/reponses/${id}/repondre`, corps)).data;
   }), { cle: REPONDRE, gcTime: Infinity }, 'always');
 }

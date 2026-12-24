@@ -8,7 +8,7 @@ import { messageErreur } from '@/features/envoi/infrastructure/composants/format
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { OngletsReponses } from './OngletsReponses';
 import { Initiales, PastilleClassement } from './composants/PastilleClassement';
-import { MessagesEchec } from './composants/MessagesEchec';
+import { MessagesEchec, useMessagesEffaces } from './composants/MessagesEchec';
 import { ModaleStop } from './composants/ModaleStop';
 import { oublierStop, useStopsNonEnregistres } from './composants/stops';
 import { PagePrecedente, PagesReponses } from './composants/PagesReponses';
@@ -31,6 +31,7 @@ export function ReponsesTraiteesPage() {
   const reponses = liste.data?.data ?? [];
   const client = useQueryClient();
   const stops = useStopsNonEnregistres();
+  const effaces = useMessagesEffaces();
   const classer = useClasser();
   const annuler = useAnnuler();
   const [refus, setRefus] = useState<string | null>(null);
@@ -87,8 +88,8 @@ export function ReponsesTraiteesPage() {
     annuler.mutateAsync({ id: String(r.id) }).then(fermer, (e: unknown) => { enEchec(e, r); });
   }
   // Fenêtre de ce STOP encore ouverte : elle le dit déjà.
-  const messages = stops.filter((s) => geste?.type !== 'stop' || geste.reponse.id !== s.reponse.id)
-    .map((s) => ({ cle: String(s.reponse.id), texte: `${nomComplet(s.reponse)} : ${s.texte}`, masquer: () => { oublierStop(client, String(s.reponse.id)); } }));
+  const messages = [...effaces, ...stops.filter((s) => (geste?.type !== 'stop' && geste?.type !== 'etendre') || geste.reponse.id !== s.reponse.id)
+    .map((s) => ({ cle: String(s.reponse.id), texte: `${nomComplet(s.reponse)} : ${s.texte}`, masquer: () => { oublierStop(client, String(s.reponse.id)); } }))];
   const aTraiter = liste.data?.par_file.a_traiter;
 
   return (

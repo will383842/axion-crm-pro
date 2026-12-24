@@ -508,21 +508,63 @@ test('fiches en panne durable : reprises à tour de rôle, la plus anciennement 
         ->and(sssRecherche($recente))->toBeNull();
 });
 
-test('pannes en série : comptées aussi, sinon dix sites morts en tête bloqueraient le lot pour toujours', function () {
+test('pannes en série : comptées aussi, dix sites morts en tête ne bloquent que le premier lancement', function () {
+    $mortes = [];
     foreach (range(1, 10) as $i) {
-        sssFiche($this->espace, "ZZ MORTE{$i} FICTIVE");
+        $mortes[] = sssFiche($this->espace, "ZZ MORTE{$i} FICTIVE");
     }
     $suivante = sssFiche($this->espace, 'ZZ SUIVANTE FICTIVE');
     // Tous les candidats d'une fiche morte sont en panne ; la suivante répond.
     Http::fake(fn (Request $q) => str_contains($q->url(), 'morte') ? throw new ConnectionException('cURL error 28: Operation timed out') : Http::response('', 404));
 
-    foreach (['2026-10-06', '2026-10-07', '2026-10-08'] as $jour) {
-        Carbon::setTestNow(Carbon::parse("{$jour} 10:00:00", 'Europe/Paris'));
-        expect(sssLancer()['code'])->toBe(1)->and(sssRecherche($suivante))->toBeNull();
-    }
-    sssLancer(['--limite' => '1']);
+    expect(sssLancer()['code'])->toBe(1)->and(sssRecherche($suivante))->toBeNull();
 
-    expect(sssRecherche($suivante))->toMatchArray(['resultat' => 'aucun']);
+    // Le lendemain, ces dix fiches sont connues en panne : elles ne comptent plus dans la série.
+    Carbon::setTestNow(Carbon::parse('2026-10-07 10:00:00', 'Europe/Paris'));
+    expect(sssLancer()['code'])->toBe(0)
+        ->and(sssRecherche($suivante))->toMatchArray(['resultat' => 'aucun'])
+        ->and(array_map(fn (int $id): ?array => sssPannes($id), $mortes))->each->toMatchArray(['n' => 2, 'le' => '2026-10-07'])
+        ->and(array_filter(array_map(sssRecherche(...), $mortes)))->toBe([]);
+});
+
+test('une fiche en panne parmi des fiches saines : elle seule est comptée', function () {
+    $saine = sssFiche($this->espace, 'ZZ SAINE FICTIVE');
+    $morte = sssFiche($this->espace, 'ZZ MORTE FICTIVE');
+    $voisine = sssFiche($this->espace, 'ZZ VOISINE FICTIVE'); // identifiant suivant, pas encore lue
+    $hotes = [];
+    sssReseauEnPanne(['zzmortefictive.test'], $hotes);
+
+    sssLancer(['--limite' => '2']);
+
+    expect($voisine)->toBe($morte + 1)
+        ->and($hotes)->not->toContain('zzvoisinefictive.test')
+        ->and(array_map(sssPannes(...), [$saine, $morte, $voisine]))->toBe([null, ['n' => 1, 'le' => '2026-10-06'], null]);
+});
+
+test('--fiches : seules les fiches demandées sont lues, en panne durable comprise', function () {
+    $panne = json_encode([PerimetreEnrichissement::PANNES => ['n' => 3, 'le' => '2026-10-01']]);
+    $demandee = sssFiche($this->espace, 'ZZ DEMANDEE FICTIVE', ['metadata' => $panne]);
+    $autres = [sssFiche($this->espace, 'ZZ AUTRE1 FICTIVE'), sssFiche($this->espace, 'ZZ AUTRE2 FICTIVE', ['metadata' => $panne])];
+    sssReseau([]);
+
+    sssLancer(['--fiches' => (string) $demandee]);
+
+    expect(sssRecherche($demandee))->toMatchArray(['resultat' => 'aucun'])
+        ->and(sssPannes($demandee))->toBeNull()
+        ->and(array_filter(array_map(sssRecherche(...), $autres)))->toBe([]);
+});
+
+test('un compte de panne manqué ne perd pas les sites trouvés du paquet', function () {
+    $morte = sssFiche($this->espace, 'ZZ MORTE FICTIVE');
+    $saine = sssFiche($this->espace, 'ZZ SAINE FICTIVE');
+    $hotes = [];
+    sssReseauEnPanne(['zzmortefictive.test'], $hotes);
+    DB::statement("CREATE FUNCTION zz_refus() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION 'zz'; END \$\$");
+    DB::statement("CREATE TRIGGER zz_refus BEFORE UPDATE ON companies FOR EACH ROW WHEN (jsonb_exists(NEW.metadata, 'recherche_site_pannes')) EXECUTE FUNCTION zz_refus()");
+
+    expect(sssLancer()['code'])->toBe(0)
+        ->and(sssPannes($morte))->toBeNull()
+        ->and(sssRecherche($saine))->toMatchArray(['resultat' => 'aucun']);
 });
 
 test('--dry-run ne compte aucune panne ; une fiche fermée pendant la lecture non plus', function () {

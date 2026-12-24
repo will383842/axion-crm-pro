@@ -6,6 +6,8 @@ use App\Crm\FichesProtegees;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Presse\SiteMedia;
 use App\Crm\Sites\CandidatsSite;
+use App\Crm\Sites\EssaisFiche;
+use App\Crm\Sites\FicheEnvoyable;
 use App\Crm\Sites\GardeDisque;
 use App\Crm\Sites\PerimetreEnrichissement;
 use App\Crm\Sites\PreuveSiren;
@@ -37,10 +39,14 @@ use Throwable;
  *     la fiche n'est plus reprise ;
  *   - PAS LU (DNS, délai, 5xx, robots.txt illisible : `PreuveSiren::pasLu`) :
  *     aucun résultat n'est écrit, la fiche sera reprise. Le jour de panne est
- *     compté (`metadata.recherche_site_pannes`) : après trois jours différents,
- *     elle passe après les autres, pour qu'un petit `--limite` avance ;
+ *     compté (`EssaisFiche::POSTE_GRATUIT`, une fois par jour) : après trois
+ *     jours différents, elle passe après les autres, pour qu'un petit
+ *     `--limite` avance ;
  *     `PANNES_MAX` fiches de suite dont aucun candidat n'a pu être lu : le
- *     réseau est en cause, le lot s'arrête ;
+ *     réseau est en cause, le lot s'arrête. Une fiche déjà connue en panne ne
+ *     compte pas dans la série : elle bloquerait chaque lancement ;
+ *   - OPPOSÉE (`FicheEnvoyable::opposees`), avant la lecture ou pendant : ni
+ *     lue, ni écrite, ni marquée ;
  *   - sans SIREN : rien ne pourrait être prouvé ; ni lue, ni marquée ;
  *   - fiche devenue protégée ou dotée d'un site entre la lecture et
  *     l'écriture : écartée (même WHERE que la lecture).
@@ -63,6 +69,7 @@ class CrmEntreprisesChercherSiteSansSite extends Command
                             {--dry-run : Essai à blanc : sites lus, rien n\'est écrit}
                             {--limite= : Ne traiter que N fiches au plus}
                             {--jusqua= : Arrêt propre à HH:MM, heure de Paris}
+                            {--fiches= : Seulement ces fiches du lot, identifiants séparés par des virgules (200 au plus ; pour crm:enrichissement:avancer)}
                             {--forcer : Passer outre la fenêtre de lancement (essai)}
                             {--paquet=40 : Fiches par paquet et par transaction (1 à 200)}
                             {--delai-domaine-ms=1500 : Attente entre deux requêtes d\'un même domaine (1000 à 60000)}
@@ -87,6 +94,7 @@ class CrmEntreprisesChercherSiteSansSite extends Command
         'pas_lues' => 'pas lues (panne du réseau ou du site) : non marquées, à reprendre',
         'sans_siren' => 'ignorées (fiche sans SIREN) : ni lues, ni marquées',
         'ecartees' => 'écartées (fiche protégée ou site rempli pendant la lecture)',
+        'opposees' => 'opposées : ni lues, ni écrites, ni marquées',
         'erreurs' => 'erreurs (non marquées)',
         'paquets' => 'paquets validés',
     ];
@@ -114,6 +122,11 @@ class CrmEntreprisesChercherSiteSansSite extends Command
         if (! is_int($lot) || $limite === false || ! is_int($paquet) || ! is_int($delai) || ! is_int($timeout)
             || ($jusqua !== null && preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', (string) $jusqua) !== 1)) {
             $this->error('Options invalides (--lot 1 à 7 obligatoire, --limite ≥ 1, --paquet 1 à 200, --delai-domaine-ms 1000 à 60000, --timeout 1 à 10, --jusqua HH:MM).');
+
+            return self::FAILURE;
+        }
+        if ($this->option('fiches') !== null && preg_match('/^\d{1,18}(,\d{1,18}){0,199}$/', (string) $this->option('fiches')) !== 1) {
+            $this->error('Option invalide : --fiches (identifiants séparés par des virgules, 200 au plus).');
 
             return self::FAILURE;
         }
@@ -170,6 +183,7 @@ class CrmEntreprisesChercherSiteSansSite extends Command
         $this->nonMarquees = [];
         $this->pannesDeSuite = 0;
         $code = self::SUCCESS;
+        $seulement = $this->option('fiches') === null ? null : array_map('intval', explode(',', (string) $this->option('fiches')));
         try {
             while (true) {
                 if ($fin !== null && Carbon::now(VerificationSite::FUSEAU)->greaterThanOrEqualTo($fin)) {
@@ -186,7 +200,7 @@ class CrmEntreprisesChercherSiteSansSite extends Command
                 if ($combien <= 0) {
                     break;
                 }
-                $fiches = $this->selectionner($lot, $combien) ?: $this->selectionner($lot, $combien, true);
+                $fiches = $this->selectionner($lot, $combien, $seulement) ?: $this->selectionner($lot, $combien, $seulement, true);
                 if ($fiches === []) {
                     break;
                 }
@@ -217,10 +231,13 @@ class CrmEntreprisesChercherSiteSansSite extends Command
         return $code;
     }
 
-    /** @return list<stdClass> */
-    private function selectionner(int $lot, int $combien, bool $enPanne = false): array
+    /**
+     * @param  list<int>|null  $seulement  `--fiches`
+     * @return list<stdClass>
+     */
+    private function selectionner(int $lot, int $combien, ?array $seulement, bool $enPanne = false): array
     {
-        [$sql, $liaisons] = PerimetreEnrichissement::selectionSql($this->workspaceId, $lot, count($this->nonMarquees) + $combien, $enPanne);
+        [$sql, $liaisons] = PerimetreEnrichissement::selectionSql($this->workspaceId, $lot, count($this->nonMarquees) + $combien, $enPanne, $seulement);
         $fiches = array_values(array_filter(DB::select($sql, $liaisons), fn (stdClass $f): bool => ! isset($this->nonMarquees[(int) $f->id])));
 
         return array_slice($fiches, 0, $combien);
@@ -232,8 +249,15 @@ class CrmEntreprisesChercherSiteSansSite extends Command
         $sigles = DB::table('companies')->where('workspace_id', $this->workspaceId)->whereNull('deleted_at')
             ->whereIn('id', array_map(static fn (stdClass $f): int => (int) $f->id, $fiches))
             ->selectRaw("id, metadata ->> 'sigle' AS sigle")->pluck('sigle', 'id');
+        $connues = DB::table('companies AS c')->where('c.workspace_id', $this->workspaceId)->whereNull('c.deleted_at')
+            ->whereIn('c.id', array_map(static fn (stdClass $f): int => (int) $f->id, $fiches))
+            ->whereRaw(EssaisFiche::nombreSql(EssaisFiche::POSTE_GRATUIT) . ' > 0')->pluck('c.id', 'c.id');
         $trouves = $enPanne = [];
+        $opposees = $this->ecarterOpposees(array_map(static fn (stdClass $f): int => (int) $f->id, $fiches));
         foreach ($fiches as $f) {
+            if (in_array((int) $f->id, $opposees, true)) {
+                continue;
+            }
             $siren = (string) preg_replace('/\D/', '', (string) $f->siren);
             if (strlen($siren) !== 9) {
                 $this->bilan['sans_siren']++;
@@ -252,12 +276,12 @@ class CrmEntreprisesChercherSiteSansSite extends Command
                 }
                 $preuve->pasLu() ? $pannes++ : $lus++;
             }
-            $this->pannesDeSuite = $trouve === null && $pannes > 0 && $lus === 0 ? $this->pannesDeSuite + 1 : 0;
+            $this->pannesDeSuite = $trouve === null && $pannes > 0 && $lus === 0 ? $this->pannesDeSuite + (int) ! isset($connues[$f->id]) : 0;
             if ($trouve === null && $pannes > 0) {
                 // Un candidat au moins n'a pas été lu : on ne sait pas, la fiche reste à chercher.
                 $this->bilan['pas_lues']++;
+                $enPanne[(int) $f->id] = true;
                 $this->nonMarquees[(int) $f->id] = true;
-                $enPanne[] = (int) $f->id;
                 if ($this->pannesDeSuite >= self::PANNES_MAX) {
                     break;
                 }
@@ -272,6 +296,11 @@ class CrmEntreprisesChercherSiteSansSite extends Command
             DB::statement("SET LOCAL app.conserver_updated_at = 'on'");
         }
         try {
+            // Une opposition a pu arriver pendant la lecture des sites.
+            $trouves = array_diff_key($trouves, array_flip($this->ecarterOpposees(array_keys($trouves), ! $dryRun)));
+            if (! $dryRun) {
+                $this->compterPannes(array_keys(array_diff_key($enPanne, array_flip($this->ecarterOpposees(array_keys($enPanne), true)))));
+            }
             foreach ($trouves as $id => $trouve) {
                 try {
                     $n = $dryRun ? $this->compterEligibles($id) : DB::transaction(fn (): int => $this->ecrire($id, $lot, $trouve));
@@ -288,7 +317,6 @@ class CrmEntreprisesChercherSiteSansSite extends Command
                 $this->bilan[$n === 0 ? 'ecartees' : ($trouve === null ? 'sans_site' : 'prouvees')]++;
             }
             if (! $dryRun) {
-                $this->compterPannes($enPanne);
                 DB::commit();
             }
         } catch (Throwable $e) {
@@ -312,7 +340,7 @@ class CrmEntreprisesChercherSiteSansSite extends Command
         $recherche = ['etape' => 'candidats', 'resultat' => $trouve === null ? 'aucun' : 'prouve', 'lot' => $lot, 'le' => $this->aujourdhui, 'v' => CandidatsSite::VERSION];
         if ($trouve === null) {
             return DB::update(
-                'UPDATE companies SET metadata = ' . self::objetSql('metadata') . ' || jsonb_build_object(?::text, ?::jsonb) WHERE ' . self::gardeSql(),
+                'UPDATE companies SET metadata = ' . self::sansEssaisSql() . ' || jsonb_build_object(?::text, ?::jsonb) WHERE ' . self::gardeSql(),
                 [PerimetreEnrichissement::MARQUEUR, json_encode($recherche, JSON_THROW_ON_ERROR), ...$this->gardeLiaisons($id)],
             );
         }
@@ -323,7 +351,7 @@ class CrmEntreprisesChercherSiteSansSite extends Command
                 SET website = ?, website_method = ?,
                     field_origins = ' . self::objetSql('field_origins') . " || jsonb_build_object('website', ?::text),
                     field_origins_at = " . self::objetSql('field_origins_at') . " || jsonb_build_object('website', ?::text),
-                    metadata = " . self::objetSql('metadata') . ' || jsonb_build_object(?::text, ?::jsonb, ?::text, ?::jsonb)
+                    metadata = " . self::sansEssaisSql() . ' || jsonb_build_object(?::text, ?::jsonb, ?::text, ?::jsonb)
               WHERE ' . self::gardeSql(),
             [
                 $trouve[0], self::METHODE, self::ORIGINE_CHAMP, Carbon::now('UTC')->toIso8601String(),
@@ -334,21 +362,32 @@ class CrmEntreprisesChercherSiteSansSite extends Command
     }
 
     /**
-     * Un essai par jour au plus ; la date est toujours celle du dernier.
+     * @param  list<int>  $ids
+     * @return list<int> les fiches opposées, comptées et sautées
+     */
+    private function ecarterOpposees(array $ids, bool $verrouiller = false): array
+    {
+        $opposees = app(FicheEnvoyable::class)->opposees($this->workspaceId, $ids, $verrouiller);
+        $this->bilan['opposees'] += count($opposees);
+        $this->nonMarquees += array_fill_keys($opposees, true);
+
+        return $opposees;
+    }
+
+    /**
+     * Les pannes du paquet, seulement pour les fiches restées éligibles (lignes déjà verrouillées par `ecarterOpposees`).
      *
      * @param  list<int>  $ids
      */
     private function compterPannes(array $ids): void
     {
-        $cle = PerimetreEnrichissement::PANNES;
         foreach ($ids as $id) {
             try {
-                DB::transaction(fn (): int => DB::update(
-                    'UPDATE companies SET metadata = ' . self::objetSql('metadata') . " || jsonb_build_object('{$cle}', jsonb_build_object(
-                        'n', COALESCE((metadata #>> '{{$cle},n}')::int, 0) + CASE WHEN metadata #>> '{{$cle},le}' = ? THEN 0 ELSE 1 END, 'le', ?::text))
-                      WHERE " . self::gardeSql(),
-                    [$this->aujourdhui, $this->aujourdhui, ...$this->gardeLiaisons($id)],
-                ));
+                DB::transaction(function () use ($id): void {
+                    if ($this->compterEligibles($id) > 0) {
+                        EssaisFiche::compterPannesGratuites($this->workspaceId, [$id]);
+                    }
+                });
             } catch (Throwable $e) {
                 // Un compte manqué ne fait pas perdre les sites trouvés du paquet.
                 Log::warning('crm:entreprises:chercher-site-sans-site panne non comptée', ['fiche' => $id, 'exception' => $e::class]);
@@ -359,6 +398,12 @@ class CrmEntreprisesChercherSiteSansSite extends Command
     private function compterEligibles(int $id): int
     {
         return (int) DB::selectOne('SELECT count(*) AS n FROM companies WHERE ' . self::gardeSql(), $this->gardeLiaisons($id))->n;
+    }
+
+    /** `metadata` sans le compteur de pannes : la fiche est finie. */
+    private static function sansEssaisSql(): string
+    {
+        return '(' . self::objetSql('metadata') . " - '" . EssaisFiche::cle(EssaisFiche::POSTE_GRATUIT) . "')";
     }
 
     /** Une colonne JSON qui n'est pas un objet (« [] ») ne garderait pas la clé ajoutée. */

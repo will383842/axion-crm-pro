@@ -221,11 +221,71 @@ it('envoie un corps sans temperature ni réflexion, avec max_uses 1 pour le post
     });
     [$a, $b] = $corps;
     expect($a)->not->toHaveKey('temperature')->and($a['thinking'])->toBe(['type' => 'disabled'])
-        ->and($a['max_tokens'])->toBe(300)->and($a['model'])->toBe('claude-haiku-5-5')
+        ->and($a['max_tokens'])->toBe(1024)->and($a['model'])->toBe('claude-haiku-5-5')
         ->and($a['tools'][0]['type'])->toBe('web_search_20250305')->and($a['tools'][0]['max_uses'])->toBe(1)
         ->and($a['tools'][0]['blocked_domains'])->toBe(['bloque.test'])
         ->and($a['tools'][0]['user_location'])->toBe(['type' => 'approximate', 'country' => 'FR'])
         ->and($b)->not->toHaveKey('temperature')->not->toHaveKey('tools')->and($b['max_tokens'])->toBe(100);
+});
+
+it('recherche web : lit le JSON du dernier bloc, ou recollé après le dernier résultat ; les autres postes recollent tout, comme avant', function (string $poste, array $blocs, ?string $site) {
+    $contenu = array_map(static fn (string $t): array => $t === 'RESULTAT' ? ['type' => 'web_search_tool_result', 'content' => [['type' => 'web_search_result']]]
+        : ($t === 'ECHEC' ? ['type' => 'web_search_tool_result', 'content' => ['type' => 'web_search_tool_result_error', 'error_code' => 'max_uses_exceeded']] : ['type' => 'text', 'text' => $t]), $blocs);
+    Http::fake(['*' => Http::response(['content' => $contenu, 'usage' => ['input_tokens' => 10, 'output_tokens' => 1]])]);
+    $appel = fn () => claudeClient(claudeRotationMemoire(['compte_a']), claudeCompteur())->appeler($poste, 'f', CLAUDE_SCHEMA);
+
+    $site === null ? expect($appel)->toThrow(ErreurClaude::class) : expect($appel()['donnees']['site'])->toBe($site);
+})->with([
+    'phrase puis JSON' => ['recherche-web', ['RESULTAT', 'Voici.', '{"site":"a"}'], 'a'],
+    'JSON coupé par des citations' => ['recherche-web', ['Je cherche.', 'RESULTAT', '{"si', 'te":"b', '"}'], 'b'],
+    'phrase, puis JSON coupé' => ['recherche-web', ['RESULTAT', 'Voici.', '{"site":', '"c"}'], 'c'],
+    'JSON hors schéma en dernier' => ['recherche-web', ['RESULTAT', '{"autre":1}'], null],
+    'JSON seulement avant le résultat' => ['recherche-web', ['{"site":"d"}', 'RESULTAT', 'Rien.'], null],
+    'deuxième recherche refusée, première aboutie' => ['recherche-web', ['RESULTAT', 'ECHEC', '{"site":"e"}'], 'e'],
+    'aucune recherche aboutie' => ['recherche-web', ['ECHEC', '{"site":"f"}'], null],
+    'autre poste, coupé' => ['arbitrage', ['{"site":', '"g"}'], 'g'],
+    'autre poste, phrase avant' => ['arbitrage', ['Voici.', '{"site":"h"}'], null],
+]);
+
+it('recherche web : pause_turn et max_tokens au journal, sans reprise ni contenu', function (string $arret) {
+    $lignes = [];
+    Event::listen(MessageLogged::class, function (MessageLogged $e) use (&$lignes) {
+        $lignes[] = $e->context;
+    });
+    Http::fake(['*' => Http::response(['stop_reason' => $arret, 'content' => [['type' => 'text', 'text' => 'debut']], 'usage' => ['input_tokens' => 10, 'output_tokens' => 1]])]);
+
+    expect(fn () => claudeClient(claudeRotationMemoire(['compte_a']), claudeCompteur())->appeler('recherche-web', 'f', CLAUDE_SCHEMA))
+        ->toThrow(fn (ErreurClaude $e) => expect($e->type)->toBe(ErreurClaude::SORTIE_INVALIDE));
+    Http::assertSentCount(1);
+    expect($lignes)->toBe([['alias' => 'compte_a', 'arret' => $arret]]);
+})->with(['pause_turn', 'max_tokens']);
+
+it('la réservation compte la même limite de sortie que la requête', function (string $poste, int $jetons, int $entree, int $recherches) {
+    Http::fake(['*' => Http::response(claudeOk())]);
+    $reserve = 0;
+    (new ClientClaude(claudeRotationMemoire(['compte_a']), function (string $p, int $micro) use (&$reserve): bool {
+        $reserve = $micro;
+
+        return true;
+    }, fn () => null))->appeler($poste, 'f', CLAUDE_SCHEMA);
+
+    Http::assertSent(fn (Request $q): bool => $q['max_tokens'] === $jetons);
+    expect($reserve)->toBe(PrixClaude::coutMaximal($entree, $jetons, $recherches, 'claude-haiku-5-5'));
+})->with([['recherche-web', 1024, 50_001, 1], ['arbitrage', 100, 1, 0], ['recette', 4000, 1, 0]]);
+
+it('$avantEnvoi : joué avant chaque requête ; s il lève, rien ne part et la réservation est rendue', function () {
+    Http::fake(['*' => Http::response(['error' => ['type' => 'authentication_error']], 401)]);
+    $c = claudeCompteur();
+    $tours = 0;
+    $client = new ClientClaude(claudeRotationMemoire(['compte_a', 'compte_b']), $c->reserver(), $c->regler(), function () use (&$tours): void {
+        if (++$tours === 2) {
+            throw new RuntimeException('retirée');
+        }
+    });
+
+    expect(fn () => $client->appeler('arbitrage', 'f', CLAUDE_SCHEMA))->toThrow(RuntimeException::class, 'retirée');
+    Http::assertSentCount(1);
+    expect($c->total)->toBe(0)->and($tours)->toBe(2);
 });
 
 it('calcule le coût réel sur l\'usage, recherche comprise (10 000 micro-dollars)', function () {

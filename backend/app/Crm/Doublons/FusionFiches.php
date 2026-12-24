@@ -12,6 +12,7 @@ use App\Crm\Presse\ClassementMedia;
 use App\Crm\Presse\DoublonsPresse;
 use App\Crm\Presse\SiteMedia;
 use App\Crm\Propositions\ValeurOpposee;
+use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Services\Audit\AuditHashChain;
 use App\Support\CodeErreurSql;
 use App\Support\DelaiRequeteSql;
@@ -19,6 +20,7 @@ use App\Support\LinkedinSlug;
 use App\Support\TotalListe;
 use Illuminate\Database\DeadlockException;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
@@ -439,17 +441,53 @@ final class FusionFiches
     }
 
     /**
+     * Les dernières fusions que {@see self::annuler()} accepterait et qui rendraient tout, la plus récente d'abord : fiche absorbée telle que
+     * la fusion l'a laissée, fiche gardée hors corbeille (fusionnée à son tour, la fusion suivante s'annule d'abord), aucun refus depuis.
+     *
+     * @return list<array{id: int, garde: ?string, absorbee: ?string, faite_le: string}>
+     */
+    public static function annulables(string $workspaceId, int $limite): array
+    {
+        $lignes = DB::select(
+            'SELECT ff.id, ff.created_at, ff.absorbee_supprimee_le, fg.denomination AS garde, fa.denomination AS absorbee, fg.siren AS siren_garde, fa.siren AS siren_absorbee
+               FROM fusions_fiches ff
+               JOIN companies fg ON fg.id = ff.garde_id AND fg.workspace_id = ff.workspace_id AND fg.deleted_at IS NULL
+               JOIN companies fa ON fa.id = ff.absorbee_id AND fa.workspace_id = ff.workspace_id AND fa.deleted_at = ff.absorbee_supprimee_le
+              WHERE ff.workspace_id = ? AND ff.annulee_at IS NULL ORDER BY ff.id DESC LIMIT ?',
+            [$workspaceId, $limite],
+        );
+        $annulables = [];
+        foreach ($lignes as $l) {
+            if ($l instanceof stdClass && ! self::opposeeDepuis($workspaceId, $l->siren_garde, $l->siren_absorbee, (string) $l->absorbee_supprimee_le)) {
+                $annulables[] = ['id' => (int) $l->id, 'garde' => self::texte($l->garde), 'absorbee' => self::texte($l->absorbee), 'faite_le' => Carbon::parse((string) $l->created_at)->toIso8601String()];
+            }
+        }
+
+        return $annulables;
+    }
+
+    /** L'organisation gardée a-t-elle refusé tout contact depuis la fusion, par un SIREN que l'absorbée n'a pas ? Rendue, celle-ci serait rouverte. `$depuis` : l'heure de la base. */
+    private static function opposeeDepuis(string $ws, mixed $sirenGarde, mixed $sirenAbsorbee, string $depuis): bool
+    {
+        $siren = self::texte($sirenGarde);
+
+        return $siren !== null && $siren !== self::texte($sirenAbsorbee) && DB::table('envoi_oppositions_registre')->where('workspace_id', $ws)
+            ->where('portee', 'organisation')->where('empreinte', RegistreOppositionManuel::empreinte($siren))
+            ->whereRaw('cree_le > CAST(? AS timestamptz)', [$depuis])->exists();
+    }
+
+    /**
      * Rejoue le journal d'une fusion à l'envers.
      *
      * @return array<string, int> ce qui a été remis en place, et ce qui ne l'a pas été (déplacé depuis)
      *
      * @throws RefusFusion
      */
-    public function annuler(string $workspaceId, int $fusionId, string $operateur = '?', bool $aBlanc = false): array
+    public function annuler(string $workspaceId, int $fusionId, string $operateur = '?', bool $aBlanc = false, ?string $userId = null): array
     {
         try {
-            $bilan = DB::transaction(function () use ($workspaceId, $fusionId, $operateur, $aBlanc): array {
-                $bilan = $this->defaire($workspaceId, $fusionId, $operateur);
+            $bilan = DB::transaction(function () use ($workspaceId, $fusionId, $operateur, $aBlanc, $userId): array {
+                $bilan = $this->defaire($workspaceId, $fusionId, $operateur, $userId);
                 $this->mesurerVerrous();
                 if ($aBlanc) {
                     throw new FusionABlanc(0, $bilan);
@@ -1117,7 +1155,7 @@ final class FusionFiches
     // ── L'annulation ────────────────────────────────────────────────────────
 
     /** @return array<string, int> */
-    private function defaire(string $ws, int $fusionId, string $operateur): array
+    private function defaire(string $ws, int $fusionId, string $operateur, ?string $userId): array
     {
         $lire = 'SELECT * FROM fusions_fiches WHERE workspace_id = ? AND id = ?';
         $fusion = DB::selectOne($lire, [$ws, $fusionId]);
@@ -1146,11 +1184,14 @@ final class FusionFiches
             || (string) $absorbee->deleted_at !== (string) $fusion->absorbee_supprimee_le) {
             throw new RefusFusion('absorbee_modifiee');
         }
+        if (self::opposeeDepuis($ws, $fiches[$gardeId]->siren, $absorbee->siren, (string) $fusion->absorbee_supprimee_le)) {
+            throw new RefusFusion('opposition_depuis');
+        }
 
         $journal = json_decode((string) $fusion->journal, true, 512, JSON_THROW_ON_ERROR);
         $journal = is_array($journal) ? $journal : [];
         $deplacements = is_array($journal['deplacements'] ?? null) ? $journal['deplacements'] : [];
-        $bilan = ['remis' => 0, 'non_retrouves' => 0, 'champs_remis' => 0, 'champs_modifies_depuis' => 0, 'taches_suivies' => 0];
+        $bilan = ['remis' => 0, 'non_retrouves' => 0, 'champs_remis' => 0, 'champs_modifies_depuis' => 0, 'taches_suivies' => 0, 'refus_suivis' => 0];
         $compter = static function (int $remis, int $attendus) use (&$bilan): void {
             $bilan['remis'] += $remis;
             $bilan['non_retrouves'] += max(0, $attendus - $remis);
@@ -1162,6 +1203,7 @@ final class FusionFiches
             ...self::liste($deplacements['contacts'] ?? []), ...array_column($jumeaux, 'absorbee_contact'), ...array_column($jumeaux, 'garde_contact'),
         ])]);
         self::lierHomonymes($ws, $jumeaux);
+        $bilan['refus_suivis'] = self::suivreLesRefus($ws, (array) ($journal['jumeaux'] ?? []), (string) $fusion->created_at);
 
         // La fiche absorbée sort de la corbeille EN PREMIER : ses lignes y
         // reviennent ensuite.
@@ -1327,9 +1369,32 @@ final class FusionFiches
             [$operateur, $ws, $fusionId],
         );
 
-        $this->auditer($ws, null, $operateur, 'FUSION_FICHES_ANNULEE', ['fusion' => $fusionId, 'bilan' => $bilan], "annulation de la fusion {$fusionId}");
+        $this->auditer($ws, $userId, $operateur, 'FUSION_FICHES_ANNULEE', ['fusion' => $fusionId, 'bilan' => $bilan], "annulation de la fusion {$fusionId}");
 
         return $bilan;
+    }
+
+    /**
+     * Un refus posé DEPUIS la fusion sur la personne gardée vaut aussi pour son homonyme qui revient : pendant la fusion, elle seule était visible.
+     * Les marques n'ont qu'un jour : le jour de la fusion compte (dans le doute, on ferme). Une marque déjà là n'est jamais réécrite.
+     *
+     * @param  array<mixed>  $jumeaux  ceux du journal de cette fusion
+     */
+    private static function suivreLesRefus(string $ws, array $jumeaux, string $depuis): int
+    {
+        return DB::update(
+            "UPDATE contacts a SET deleted_at = CASE WHEN r.marques ->> 'mis_a_l_ecart_le' IS NULL THEN a.deleted_at ELSE COALESCE(a.deleted_at, now()) END,
+                    metadata = r.marques || CASE WHEN jsonb_typeof(a.metadata) = 'object' THEN a.metadata ELSE '{}'::jsonb END
+               FROM unnest(?::bigint[], ?::bigint[]) AS j(absorbe, garde)
+               JOIN contacts g ON g.id = j.garde AND g.workspace_id = ?
+              CROSS JOIN LATERAL (
+                    SELECT jsonb_object_agg(m.cle, m.valeur) || CASE WHEN bool_or(m.cle = 'mis_a_l_ecart_le') THEN jsonb_strip_nulls(jsonb_build_object('motif', g.metadata -> 'motif')) ELSE '{}'::jsonb END AS marques
+                      FROM jsonb_each_text(CASE WHEN jsonb_typeof(g.metadata) = 'object' THEN g.metadata ELSE '{}'::jsonb END) AS m(cle, valeur)
+                     WHERE m.cle IN ('telephone_ecarte_le', 'opposition_presse_le', 'mis_a_l_ecart_le')
+                       AND m.valeur >= to_char(CAST(? AS timestamptz) AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD')) r
+              WHERE a.workspace_id = ? AND a.id = j.absorbe AND NOT jsonb_exists_all(CASE WHEN jsonb_typeof(a.metadata) = 'object' THEN a.metadata ELSE '{}'::jsonb END, ARRAY(SELECT jsonb_object_keys(r.marques)))",
+            [self::tableau(array_map('intval', array_column($jumeaux, 'absorbee_contact'))), self::tableau(array_map('intval', array_column($jumeaux, 'garde_contact'))), $ws, $depuis, $ws],
+        );
     }
 
     /**

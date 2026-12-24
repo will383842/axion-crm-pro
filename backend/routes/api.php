@@ -358,6 +358,10 @@ Route::prefix('v1')->group(function () {
         Route::post('/doublons/{paire}/ignorer', [DoublonsController::class, 'ignorer'])
             ->where('paire', '[0-9]{1,18}')
             ->middleware('permission:companies.update');
+        // Annuler une fusion : le même droit que la faire. `a_blanc` : dire ce qui reviendrait, sans rien écrire.
+        Route::post('/doublons/fusions/{fusion}/annuler', [DoublonsController::class, 'annuler'])
+            ->where('fusion', '[0-9]{1,18}')
+            ->middleware('permission:companies.delete');
 
         // Contacts
         // Il n'existe pas de permission `contacts.*` dediee (le referentiel n'en

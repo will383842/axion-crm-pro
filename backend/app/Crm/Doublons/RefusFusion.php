@@ -36,6 +36,8 @@ final class RefusFusion extends RuntimeException
         'fusion_introuvable' => 'Fusion introuvable dans cet espace.',
         'deja_annulee' => 'Cette fusion est déjà annulée.',
         'absorbee_modifiee' => "La fiche absorbée n'est plus dans l'état laissé par la fusion (sortie de la corbeille ?) : annulation refusée.",
+        'gardee_a_la_corbeille' => "La fiche gardée est elle-même à la corbeille. Si elle a été fusionnée depuis, annulez d'abord cette fusion plus récente ; sinon, restaurez-la.",
+        'opposition_depuis' => "Depuis la fusion, l'organisation gardée a refusé tout contact. Annuler rouvrirait la fiche absorbée : annulation refusée.",
         'gardee_introuvable' => "La fiche gardée n'existe plus : annulation impossible.",
     ];
 

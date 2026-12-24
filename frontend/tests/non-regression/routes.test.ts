@@ -58,11 +58,7 @@ const PHOTO = resolve(RACINE, '../backend/tests/Feature/NonRegression/instantane
 // Filet modifié : pourquoi. DM1-COM : code reçu par e-mail, appareils de confiance, codes de secours et export du
 // registre des oppositions. Servis par le faux serveur de la démo ; les routes serveur sont prévues aux lots S3 et
 // S12 (authentification par code e-mail) et au lot RGPD, qui retireront ces lignes.
-// Filet modifié : pourquoi. DM1-ATR (#393) : « Annuler la fusion » des doublons. Cet appel ne part que si la
-// liste des doublons annonce `meta.fusions_recentes`, ce que le vrai serveur n'envoie pas (il annule par la
-// commande `crm:doublons:fusionner --annuler`) : en production, aucun bouton ne l'appelle ; la démo le sert
-// (`src/demo/handlers/crm/a-traiter.handlers.ts`). La route serveur est prévue au lot serveur du CRM, qui
-// retirera cette ligne. La liste reste FERMÉE : tout autre appel sans route fait toujours rougir.
+// Filet modifié : pourquoi. D1 : « Annuler la fusion » a sa route serveur (`POST /doublons/fusions/{fusion}/annuler`, photo NR-20) ; l'écart de DM1-ATR (#393) est retiré.
 // Filet modifié : pourquoi. F-SEQ : liste, fiche, pause et reprise des séquences d'Envoi. Ces appels ne partent que
 // si Envoi est actif (absent en production) et sont servis par le faux serveur de la démo ; les routes serveur
 // existent (T-SEQ) mais la photo NR-20 n'est pas régénérée (elle ne liste aucune route Envoi). Les quatre lignes
@@ -71,7 +67,6 @@ const PHOTO = resolve(RACINE, '../backend/tests/Feature/NonRegression/instantane
 // Filet modifié : pourquoi. Lot 4 (Accueil) : « Réponses sur 30 jours » lit `GET /envoi/resultats/courbe`. La route serveur existe (`backend/routes/envoi/resultats.php`, `users.manage`) mais la photo NR-20 ne liste aucune route Envoi (module absent en production), mêmes raisons que `GET /envoi/resultats`. Une ligne ajoutée, aucune retirée ; la liste reste FERMÉE.
 // Filet modifié : pourquoi. Opposer un numéro : l'écran demande d'abord combien de fiches le portent (`POST /envoi/opposition/apercu-numero`, `backend/routes/envoi/conformite.php`). La photo NR-20 ne liste aucune route Envoi (module absent en production). Une ligne ajoutée, aucune retirée ; la liste reste FERMÉE.
 const ECARTS_CONNUS: string[] = [
-  'POST /api/v1/doublons/fusions/{p}/annuler',
   // DM2-CAM — liste, calendrier et suivi des campagnes.
   'GET /api/v1/envoi/campagnes',
   'GET /api/v1/envoi/campagnes/calendrier',

@@ -67,10 +67,16 @@ final class ConsoleAccess
      */
     public static function peutLire(User $user, string $workspaceId): bool
     {
+        return self::dansSonRole($user, $workspaceId, static fn (User $u): bool => $u->checkPermissionTo('companies.view'))
+            || self::proprietairePrincipal($user);
+    }
+
+    /** Est-il propriétaire de l'espace principal, quel que soit son espace courant ? Faux si cet espace est introuvable. */
+    public static function proprietairePrincipal(User $user): bool
+    {
         $principal = self::espacePrincipalId();
 
-        return self::dansSonRole($user, $workspaceId, static fn (User $u): bool => $u->checkPermissionTo('companies.view'))
-            || ($principal !== null && self::dansSonRole($user, $principal, static fn (User $u): bool => $u->hasRole('owner')));
+        return $principal !== null && self::dansSonRole($user, $principal, static fn (User $u): bool => $u->hasRole('owner'));
     }
 
     /** L'espace principal, désigné par `crm.ingest.business_workspace` ; null s'il est absent, à la corbeille ou non désigné. */

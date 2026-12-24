@@ -104,7 +104,7 @@ final class SiteGdprService
         $email = mb_strtolower(trim($email));
 
         $result = [
-            'business' => ['contacts' => [], 'personnes' => [], 'abonnements' => [], 'activities' => [], 'fiches_organisation' => []],
+            'business' => ['contacts' => [], 'personnes' => [], 'abonnements' => [], 'activities' => [], 'fiches_organisation' => [], 'transmissions_apporteurs' => ['a_verifier' => 0, 'lignes' => []]],
             'vivier' => ['candidates' => [], 'activities' => []],
             'opt_out' => [],
         ];
@@ -162,6 +162,8 @@ final class SiteGdprService
                     'abonnements' => $abonnements,
                     'activities' => $this->activities($businessId, $personKey),
                     'fiches_organisation' => EffacementCoordonneesFiches::fichesPortant($email, $personnels, $businessId, $personKey),
+                    // Contacts transmis par les apporteurs et leur journal (`reseau_enrichissements_journal`), décision du 24/12/2026.
+                    'transmissions_apporteurs' => (new TransmissionsDuDemandeur)->copie($businessId, $email, $personKey),
                 ];
             });
         }
@@ -230,9 +232,11 @@ final class SiteGdprService
                 );
 
                 $vues = new FichesVues;
+                $transmissions = new TransmissionsDuDemandeur;
                 $res = WorkspaceContext::run(
                     $businessId,
-                    fn (): array => DB::transaction(function () use ($businessId, $personKey, $email, $telephones, $clesNom, $vues): array {
+                    fn (): array => DB::transaction(function () use ($businessId, $personKey, $email, $telephones, $clesNom, $vues, $transmissions): array {
+                        $transmissions->verrouiller([$businessId]); // même ordre partout : les décisions, l'adresse, puis les fiches
                         VerrousContacts::adresse($email);
                         $personnesIds = DB::table('personnes')
                             ->where('workspace_id', $businessId)
@@ -245,7 +249,11 @@ final class SiteGdprService
 
                         // Avant les personnes : l'ordre d'une fusion. Si la base annule quand même l'opposition pour un interblocage, elle est
                         // rejouée (`VerrousContacts::ESSAIS`) ; rien n'est envoyé ni signalé d'ici là.
-                        $contactsIds = self::verrouillerContacts($businessId, $personKey, $email, $vues);
+                        $contactsIds = self::verrouillerContacts($businessId, $personKey, $email, $vues, $transmissions);
+                        // Contacts transmis par les apporteurs (`reseau_enrichissements`) : relevés sous les verrous, avant tout masquage.
+                        $releve = $transmissions->releves()[$businessId];
+                        $telephones = array_values(array_unique([...$telephones, ...$releve['telephones']]));
+                        $clesNom = array_values(array_unique([...$clesNom, ...$releve['cles_nom']]));
 
                         $praticiens = DB::table('health_practitioners')
                             ->where('workspace_id', $businessId)
@@ -259,13 +267,20 @@ final class SiteGdprService
                         $personnes = MiseAEcart::personnes($personnesIds, self::MOTIF);
                         [$demande, $nouvelle] = $this->journal($businessId, $email);
                         $this->optOut($email, hash('sha256', $email), 'business'); // validé avec le verrou de l'adresse : l'écriture suivante le voit
+                        $contacts = MiseAEcart::contacts($contactsIds, self::MOTIF);
+                        $transmises = $transmissions->ecarter($businessId, $releve, self::MOTIF);
 
                         return [
                             'demande' => $demande,
                             'nouvelle' => $nouvelle,
                             'personnels' => $personnels,
+                            'telephones' => $telephones,
+                            'clesNom' => $clesNom,
+                            'releve' => $releve,
                             'bilan' => [
-                                'contacts' => MiseAEcart::contacts($contactsIds, self::MOTIF),
+                                'contacts' => $contacts + $transmises['contacts'],
+                                'transmissions_apporteurs' => $transmises['transmissions'],
+                                'transmissions_a_verifier' => $releve['a_verifier'],
                                 'personnes' => $personnes['personnes'],
                                 'abonnements' => $personnes['abonnements'],
                                 'health_practitioners' => $praticiens,
@@ -279,7 +294,7 @@ final class SiteGdprService
                 if ($res['nouvelle']) {
                     SignalementDemandeEffacement::signalerApresReponse($businessId, 'site');
                 }
-                $telephone = [$businessId, $telephones, $res['personnels'], $clesNom];
+                $telephone = [$businessId, $res['telephones'], $res['personnels'], $res['clesNom'], $res['releve']];
             }
             $this->optOut($email, $emailHash, 'business');
         }
@@ -319,7 +334,7 @@ final class SiteGdprService
         // Le téléphone EN DERNIER : l'adresse est déjà opposée dans chaque univers. Si une erreur de concurrence remonte d'ici, le site
         // rejoue sa demande et rien de ce qui précède n'est perdu.
         if ($telephone !== null) {
-            [$businessId, $telephones, $personnels, $clesNom] = $telephone;
+            [$businessId, $telephones, $personnels, $clesNom, $releve] = $telephone;
             // Anti-réinsertion par téléphone : les numéros PERSONNELS
             // seulement, et personnels dans CHAQUE espace où on les trouve
             // (`opt_out.phone` est global : un standard ailleurs n'est pas
@@ -328,6 +343,7 @@ final class SiteGdprService
                 $this->optOutTelephone($numero, 'business');
             }
             VerrousContacts::rejouer(static fn () => EcartTelephone::marquerPorteurs($telephones, null, PersonneDuRefus::parAdresse($email, $personKey)));
+            VerrousContacts::rejouer(static fn () => (new TransmissionsDuDemandeur)->fermerSesNumeros($email, $releve));
         }
 
         // La chaîne d'audit porte la PREUVE de la demande — hash, jamais l'email.
@@ -450,10 +466,10 @@ final class SiteGdprService
         ]);
     }
 
-    /** @return list<int> les contacts que l'adresse ou la clé désigne ({@see VerrousContacts::relus()}) */
-    private static function verrouillerContacts(string $workspaceId, string $personKey, string $email, FichesVues $vues): array
+    /** @return list<int> les contacts que l'adresse, la clé ou une transmission d'apporteur désigne ({@see VerrousContacts::relus()}) */
+    private static function verrouillerContacts(string $workspaceId, string $personKey, string $email, FichesVues $vues, TransmissionsDuDemandeur $transmissions): array
     {
-        return VerrousContacts::relus($workspaceId, static function () use ($workspaceId, $personKey, $email, $vues): array {
+        return VerrousContacts::relus($workspaceId, static function () use ($workspaceId, $personKey, $email, $vues, $transmissions): array {
             $vues->noter($workspaceId, DB::table('contacts')
                 ->where('workspace_id', $workspaceId)
                 ->where(static function ($q) use ($personKey, $email): void {
@@ -462,7 +478,7 @@ final class SiteGdprService
                 })
                 ->get(['id'])->keyBy('id')->all());
 
-            return $vues->ids($workspaceId);
+            return array_values(array_unique([...$vues->ids($workspaceId), ...$transmissions->relever($workspaceId, $email, $personKey)['fiches']]));
         });
     }
 

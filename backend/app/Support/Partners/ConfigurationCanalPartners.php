@@ -60,6 +60,7 @@ final class ConfigurationCanalPartners
         'reseau-apporteur-indicateurs',
         'reseau-apporteur-declaration',
         'reseau-complement-entreprise',
+        'reseau-enrichissement-contact',
         'reseau-apporteur-dementi',
     ];
 

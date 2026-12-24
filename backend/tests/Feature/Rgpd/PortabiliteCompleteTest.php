@@ -225,6 +225,10 @@ const COUVERTES_HORS_INVENTAIRE = [
     // été reçues d'un tiers à son sujet : exportées, et NEUTRALISÉES par
     // l'effacement (`propositions_champs_effacer`, aucune ligne supprimée).
     'propositions_champs',
+    // Décision du 24/12/2026 : les contacts transmis par les apporteurs. La personne vit dans la `charge` (JSONB) et dans les valeurs en texte du
+    // journal : aucune colonne nommée. Copie et effacement passent par `TransmissionsDuDemandeur`, joué par `DroitsDansLesTransmissionsTest`.
+    'reseau_enrichissements',
+    'reseau_enrichissements_journal',
 ];
 
 /**
@@ -260,6 +264,8 @@ function decisionsPortabilite(): array
         'personnes' => true,
         'abonnements' => true, // cf. COUVERTES_HORS_INVENTAIRE
         'propositions_champs' => true, // cf. COUVERTES_HORS_INVENTAIRE
+        'reseau_enrichissements' => true, // cf. COUVERTES_HORS_INVENTAIRE
+        'reseau_enrichissements_journal' => true, // cf. COUVERTES_HORS_INVENTAIRE
 
         // ── LES TITULAIRES DE COMPTE, FERMÉS LE 2026-08-21 ───────────────
         //
@@ -338,6 +344,9 @@ test('B10-004 — chaque table DÉCIDÉE couverte est réellement lue par l’ex
     // Sans lui, on pourrait cocher une table dans le tableau et ne jamais
     // l'interroger — c'est-à-dire se rassurer sans rien changer.
     $export = file_get_contents(base_path('app/Services/Rgpd/GdprPortabilityService.php'));
+    // Les transmissions se lisent par une classe commune à la copie et à l'effacement : elle compte si, et seulement si, l'export l'appelle.
+    expect($export)->toContain('$transmissions->copie(');
+    $export .= file_get_contents(base_path('app/Crm/Rgpd/TransmissionsDuDemandeur.php'));
 
     foreach (decisionsPortabilite() as $table => $decision) {
         if ($decision !== true) {

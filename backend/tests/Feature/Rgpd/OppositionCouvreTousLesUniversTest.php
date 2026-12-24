@@ -322,6 +322,9 @@ test('B15-002 — l’inventaire des points de lecture est BALAYE, jamais recopi
     // Filet modifié : pourquoi — V3-06 : +1. `Crm\Ingest\DeclarationApporteurIngest` LIT `opt_out` (adresse et
     // téléphone, portée `business`, même requête que `DossierClientIngest`) : une personne opposée n'est ni créée ni
     // modifiée par une déclaration d'apporteur. Lecture seule : il n'écrit, n'efface ni ne modifie rien dans cette table.
+    // Filet modifié : pourquoi — MC-03 : +1. `Crm\Ingest\ReseauEnrichissementIngest` LIT `opt_out` par TÉLÉPHONE seulement
+    // (portée `business`) ; l'adresse et le SIREN passent par `StatutOpposition`. Une personne opposée n'est jamais mise en
+    // file. Lecture seule : il n'écrit, n'efface ni ne modifie rien dans cette table.
     // Filet modifié : pourquoi — Lot 3 F5 (#982, 2026-12-22) : +1. `Crm\Fiche\CanauxContact` LIT `opt_out` en portées
     // `lettre` et `reseau`, par empreinte, pour afficher l'état de chaque canal. L'effacement n'écrit PAS ces deux portées
     // (il pose `business` et `vivier`) : le service oppose donc lui-même tous les canaux d'une personne effacée ou en
@@ -337,6 +340,9 @@ test('B15-002 — l’inventaire des points de lecture est BALAYE, jamais recopi
     // `reseau`, par empreinte, pour retrouver les oppositions générales d'un apporteur restées sans ligne `reseau`. L'effacement pose
     // `business` et `vivier`, donc y est vu. La commande n'écrit pas elle-même : `Outbound\OppositionSortante`, déjà inscrit, AJOUTE
     // désormais la ligne `reseau` d'une opposition générale (jamais de modification ni de suppression).
+    // Filet modifié : pourquoi — MC-08 (2026-12-24) : +1. `Outbound\RattrapageTransmissions` LIT `opt_out` en portée `business`, par empreinte, pour
+    // retrouver l'opposition d'une personne transmise par un apporteur que la file a manquée. L'effacement pose `business`, donc y est vu. Lecture
+    // seule : il n'écrit, n'efface ni ne modifie rien dans cette table, et ne lit pas le vivier (une transmission n'y entre jamais).
     expect($fichiers)->toBe([
         'app/Console/Commands/CrmEmailsVerifier.php',
         'app/Console/Commands/CrmOutboundRattraper.php',
@@ -350,10 +356,12 @@ test('B15-002 — l’inventaire des points de lecture est BALAYE, jamais recopi
         'app/Crm/Ingest/DeclarationApporteurIngest.php',
         'app/Crm/Ingest/DossierClientIngest.php',
         'app/Crm/Ingest/PersonnesIngestService.php',
+        'app/Crm/Ingest/ReseauEnrichissementIngest.php',
         'app/Crm/Ingest/SiteSyncIngestService.php',
         'app/Crm/Joignabilite/Joignabilite.php',
         'app/Crm/Opposition/StatutOpposition.php',
         'app/Crm/Outbound/OppositionSortante.php',
+        'app/Crm/Outbound/RattrapageTransmissions.php',
         'app/Crm/Personnes/Abonnements.php',
         'app/Crm/Presse/LienJournalisteContact.php',
         'app/Crm/Rgpd/SiteGdprService.php',

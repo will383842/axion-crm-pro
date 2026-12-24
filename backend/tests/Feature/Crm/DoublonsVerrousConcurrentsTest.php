@@ -18,6 +18,8 @@ use App\Services\Audit\AuditHashChain;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\Support\BancMicroCrm as B;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
@@ -51,6 +53,10 @@ afterEach(function () {
         DB::statement('ALTER TABLE business_events DISABLE TRIGGER USER');
         DB::table('business_events')->where('workspace_id', $ws)->delete();
         DB::statement('ALTER TABLE business_events ENABLE TRIGGER USER');
+        // Même geste, pour la transmission d'apporteur : la table refuse toute suppression.
+        DB::statement('ALTER TABLE reseau_enrichissements DISABLE TRIGGER USER');
+        DB::table('reseau_enrichissements')->where('workspace_id', $ws)->delete();
+        DB::statement('ALTER TABLE reseau_enrichissements ENABLE TRIGGER USER');
         DB::table('opt_out')->where('email_hash', hash('sha256', DVC_ADRESSE))->delete();
         DB::table('crm_outbound_events')->where('email_hash', hash('sha256', DVC_ADRESSE))->delete();
         DB::table('email_domaines')->where('domaine', 'zz-verrou.example')->delete();
@@ -495,6 +501,47 @@ test('opposition rejouée : une fiche vue au premier essai reste retenue, même 
         ->and(dvcOppositionEnregistree($this->ws))->toBe($voie === 'effacer' ? [1, 1] : [2, 1]);
 })->with('dvc_voies');
 
+/** Une transmission validée, dont la fiche est celle-ci. */
+function dvcTransmise(string $ws, int $fiche, string $adresse): int
+{
+    return B::file(
+        $ws,
+        ['statut' => 'validee', 'cible_contact_id' => $fiche, 'cible_entreprise_id' => (int) DB::table('contacts')->where('id', $fiche)->value('company_id'), 'decidee_le' => now(), 'decidee_par' => (string) Str::uuid(), 'lot_id' => (string) Str::uuid()],
+        ['prenom' => 'Zoe', 'nom' => 'ZZVERROU', 'email' => $adresse, 'telephone' => null],
+    );
+}
+
+test('la fiche que seule une transmission relie à l’adresse est attendue AVANT d’écrire quoi que ce soit : l’ordre d’une fusion', function (string $voie) {
+    $fiche = F::contact($this->ws, F::sansSiren($this->ws, 'ZZ Verrou A'), 'Zoe', 'ZZVERROU', ['email' => 'corrigee@zz-verrou.example']);
+    dvcTransmise($this->ws, $fiche, DVC_ADRESSE);
+    $personne = DB::table('personnes')->insertGetId(['workspace_id' => $this->ws, 'person_key' => 'zz-cle', 'email' => DVC_ADRESSE, 'premiere_source' => 'test',
+        'premiere_source_at' => now(), 'legal_basis' => 'consent']);
+    $this->tiers->beginTransaction();
+    $this->tiers->exec("SELECT id FROM contacts WHERE id = {$fiche} FOR NO KEY UPDATE");
+    $this->ouvriers[] = $opposition = dvcLancer($this->ws, $voie, '0', DVC_ADRESSE);
+    dvcAttendreBloques(1);
+    $libre = $this->tiers->query("SELECT id FROM personnes WHERE id = {$personne} FOR UPDATE SKIP LOCKED")->fetchAll();
+    $this->tiers->rollBack();
+
+    expect($libre)->toHaveCount(1)->and(dvcFinir($opposition))->toBe('FAIT')->and(dvcAtteintes($this->ws, $voie))->toBe([$fiche]);
+})->with(['effacer', 'console-effacement']);
+
+test('effacement rejoué : une transmission vue au premier essai reste mise à l’écart, même si sa fiche vient de quitter l’adresse', function (string $voie) {
+    $a = F::sansSiren($this->ws, 'ZZ Verrou A');
+    $ids = array_map(fn (string $prenom): int => F::contact($this->ws, $a, $prenom, 'ZZVERROU', ['email' => DVC_ADRESSE]), ['Z', 'Zoe']);
+    $transmise = dvcTransmise($this->ws, $ids[1], 'ancienne@zz-verrou.example'); // seule sa fiche la relie à l'adresse donnée
+    $this->tiers->exec("SET deadlock_timeout = '30s'");
+    $this->tiers->beginTransaction();
+    $this->tiers->exec("UPDATE contacts SET email = 'autre@zz-verrou.example' WHERE id = {$ids[1]}");
+    $this->ouvriers[] = $opposition = dvcLancer($this->ws, $voie, '0', DVC_ADRESSE);
+    dvcAttendreBloques(1);
+    $this->tiers->exec("SELECT id FROM contacts WHERE id = {$ids[0]} FOR UPDATE");
+    $this->tiers->commit();
+
+    expect(dvcFinir($opposition))->toBe('FAIT')->and(dvcAtteintes($this->ws, $voie))->toBe($ids)
+        ->and(json_decode((string) DB::table('reseau_enrichissements')->where('id', $transmise)->value('charge'), true))->toHaveKey('mise_a_l_ecart');
+})->with(['effacer', 'console-effacement']);
+
 test('borne des fiches d’une personne : une fiche trouvée par sa clé et par son adresse compte une fois', function (int $fiches, int $prises) {
     config(['crm.person_key.secret' => 'secret-fictif-de-test']);
     $a = F::sansSiren($this->ws, 'ZZ Verrou A');
@@ -526,6 +573,28 @@ test('opposition : un interblocage pendant la marque des téléphones, dernière
 
     expect($pannes)->toBe(2)->and(dvcEcartes($this->ws))->toBe([$contact])->and(dvcOppositionEnregistree($this->ws))->toBe([1, 1])
         ->and(DB::table('contacts')->where('id', $contact)->whereRaw("metadata ->> 'telephone_ecarte_le' IS NOT NULL")->exists())->toBeTrue();
+});
+
+test('effacement par le site : un interblocage pendant la fermeture des numéros connus des seules transmissions est rejoué aussi', function () {
+    config(['crm.ingest.business_workspace' => F::slug($this->ws)]);
+    // Sa fiche porte un numéro et une autre adresse ; seule la transmission relie ce numéro à l'adresse donnée.
+    $contact = F::contact($this->ws, F::sansSiren($this->ws, 'ZZ Verrou A'), 'Zoe', 'ZZVERROU', ['phone' => '+33199000088']);
+    B::file($this->ws, [], ['prenom' => 'Zoe', 'nom' => 'ZZVERROU', 'email' => DVC_ADRESSE, 'telephone' => '+33199000088']);
+    $pannes = 0;
+    DB::connection()->beforeExecuting(function (string $sql) use (&$pannes): void {
+        // La marque ordinaire, juste avant, passe ; seul le geste des transmissions tombe, deux fois.
+        if ($pannes < 2 && str_contains($sql, "telephone_ecarte_le' IS NULL ORDER BY id FOR NO KEY UPDATE")
+            && in_array('fermerSesNumeros', array_column(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS), 'function'), true)) {
+            $pannes++;
+            $e = new PDOException('SQLSTATE[40P01]: Deadlock detected: 7 ERROR:  deadlock detected');
+            (new ReflectionProperty(Exception::class, 'code'))->setValue($e, '40P01');
+            throw new QueryException('pgsql', $sql, [], $e);
+        }
+    });
+
+    app(SiteGdprService::class)->erase('0', DVC_ADRESSE, 'business');
+
+    expect($pannes)->toBe(2)->and(DB::table('contacts')->where('id', $contact)->whereRaw("metadata ->> 'telephone_ecarte_le' IS NOT NULL")->exists())->toBeTrue();
 });
 
 test('oppositions illisibles à cause d’un verrou ou d’un délai : le vrai motif, et jamais de fusion', function (string $table, string $limite, string $raison) {

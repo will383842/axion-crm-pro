@@ -2,9 +2,12 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Outbound\AccuseTransmissions;
 use App\Crm\Outbound\ConsentOutboundRecorder;
 use App\Crm\Outbound\OppositionSortante;
 use App\Crm\Outbound\ReseauApporteurOutbound;
+use App\Crm\Outbound\SuiviTransmissions;
+use App\Crm\Outbound\TransmissionsSortantes;
 use Illuminate\Console\Command;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Client\ConnectionException;
@@ -13,6 +16,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use stdClass;
+use Throwable;
 
 /**
  * ÉMETTEUR de la mini-outbox CRM → site (lot L5).
@@ -108,12 +112,20 @@ class CrmFlushOutbound extends Command
      */
     private const HEURES_AVANT_ALERTE_REPORT = 6;
 
+    /** Types reçus par la console du réseau (`SITE_CRM_RESEAU_WEBHOOK_URL`) ; tous les autres vont au site. */
+    private const TYPES_RESEAU = [ReseauApporteurOutbound::EVENT_TYPE, AccuseTransmissions::EVENT_TYPE];
+
     public function handle(): int
     {
         if (! filter_var(config('crm.outbound_enabled', false), FILTER_VALIDATE_BOOLEAN)) {
             $this->error('CRM_OUTBOUND_ENABLED n\'est pas à true — outbox construite mais inerte (activation à la bascule finale). Aucun événement n\'a été émis.');
 
             return self::FAILURE;
+        }
+
+        // MC-08, avant les refus de réglage : un message bloqué par une adresse ou un secret absent doit alerter lui aussi.
+        if (! (bool) $this->option('dry-run')) {
+            $this->suivreLesTransmissions();
         }
 
         // ── 🔴 CONSTAT B14-013 (S1) : LE CANAL À MOITIÉ OUVERT ──────────────
@@ -167,20 +179,22 @@ class CrmFlushOutbound extends Command
         // Une ligne sans adresse de destination n'entre pas dans le lot : elle y prendrait la place des oppositions qui, elles, peuvent
         // partir. Elle reste due, sans essai consommé, et part au premier passage qui suit le réglage de l'adresse.
         $sansDestination = match ('') {
-            $urlReseau => ['=', 'SITE_CRM_RESEAU_WEBHOOK_URL'],
-            $url => ['<>', 'SITE_CRM_WEBHOOK_URL'],
+            $urlReseau => [false, 'SITE_CRM_RESEAU_WEBHOOK_URL'],
+            $url => [true, 'SITE_CRM_WEBHOOK_URL'],
             default => null,
         };
         if ($sansDestination !== null && ! (bool) $this->option('dry-run')) {
-            $this->tracerSansDestination($this->dues()->where('event_type', $sansDestination[0], ReseauApporteurOutbound::EVENT_TYPE), $sansDestination[1]);
+            $this->tracerSansDestination($this->dues()->whereIn('event_type', self::TYPES_RESEAU, 'and', $sansDestination[0]), $sansDestination[1]);
         }
 
         /** @var list<stdClass> $due */
         $due = $this->dues()
-            ->when($urlReseau === '', fn ($q) => $q->where('event_type', '<>', ReseauApporteurOutbound::EVENT_TYPE))
-            ->when($url === '', fn ($q) => $q->where('event_type', ReseauApporteurOutbound::EVENT_TYPE))
+            ->when($urlReseau === '', fn ($q) => $q->whereNotIn('event_type', self::TYPES_RESEAU))
+            ->when($url === '', fn ($q) => $q->whereIn('event_type', self::TYPES_RESEAU))
             // Une opposition réseau dont la référence manque encore attend elle aussi : elle passe après celles qui peuvent partir.
             ->orderByRaw("(event_type = 'consent_optout' AND scope = 'reseau' AND payload ->> 'subject_ref' IS NULL)")
+            // Les accusés neutres du jour partent en nombre : jamais devant une opposition.
+            ->orderByRaw('(event_type = ?)', [AccuseTransmissions::EVENT_TYPE])
             ->orderBy('id')
             ->limit($limit)
             ->get()
@@ -218,7 +232,21 @@ class CrmFlushOutbound extends Command
     private function dues(): Builder
     {
         return DB::table('crm_outbound_events')->whereIn('status', ['pending', 'failed'])
-            ->where(fn ($q) => $q->whereNull('next_attempt_at')->orWhere('next_attempt_at', '<=', now()));
+            ->where(fn ($q) => $q->whereNull('next_attempt_at')->orWhere('next_attempt_at', '<=', now()))
+            // MC-08 : réglage refermé après coup, les messages déjà en file attendent, sans essai consommé.
+            ->when(! TransmissionsSortantes::actives(), fn ($q) => $q->whereRaw("COALESCE(payload ->> 'subject_ref', '') NOT LIKE ?", [TransmissionsSortantes::PREFIXE . '%']));
+    }
+
+    /** Accusés neutres du jour, alerte des 24 h, suivi des 72 h. Un échec ici ne retient jamais l'émission des oppositions. */
+    private function suivreLesTransmissions(): void
+    {
+        foreach ([static fn () => (new AccuseTransmissions)->mettreEnFile(), static fn () => (new SuiviTransmissions)->passer()] as $etape) {
+            try {
+                $etape();
+            } catch (Throwable $e) {
+                report(OppositionSortante::exceptionSansFuite($e, 'transmission'));
+            }
+        }
     }
 
     /** Refus TRACÉ : ni essai consommé, ni report. Une seule ligne de journal par passage, avec l'âge de la plus ancienne. */
@@ -237,7 +265,7 @@ class CrmFlushOutbound extends Command
     /** V2-29 : routage par type — le type réseau a sa propre destination, les autres vont au site. */
     private function destination(stdClass $row, string $url, string $urlReseau): string
     {
-        return (string) $row->event_type === ReseauApporteurOutbound::EVENT_TYPE ? $urlReseau : $url;
+        return in_array((string) $row->event_type, self::TYPES_RESEAU, true) ? $urlReseau : $url;
     }
 
     /**
@@ -264,7 +292,7 @@ class CrmFlushOutbound extends Command
         // sept clés attendues et IGNORE les autres — il n'y a aucun refus de
         // clé inconnue de ce côté-là. La signature HMAC porte sur le corps réel,
         // elle suit donc l'ajout sans coordination.
-        $body = json_encode((string) $row->event_type === ReseauApporteurOutbound::EVENT_TYPE ? ReseauApporteurOutbound::corps($row) : [
+        $body = json_encode($this->corpsPropre($row) ?? [
             'schema_version' => ConsentOutboundRecorder::SCHEMA_VERSION,
             'event_id' => (string) $row->event_id,
             'event_type' => (string) $row->event_type,
@@ -349,6 +377,17 @@ class CrmFlushOutbound extends Command
         }
 
         return $this->consumeAttempt($row, 'HTTP ' . $status . ' : ' . $this->excerpt($response->body()));
+    }
+
+    /** @return array<string, mixed>|null le corps d'un type qui a le sien ; null : opposition ordinaire */
+    private function corpsPropre(stdClass $row): ?array
+    {
+        return match (true) {
+            (string) $row->event_type === ReseauApporteurOutbound::EVENT_TYPE => ReseauApporteurOutbound::corps($row),
+            (string) $row->event_type === AccuseTransmissions::EVENT_TYPE => AccuseTransmissions::corps($row),
+            TransmissionsSortantes::estUneLigne($row) => TransmissionsSortantes::corps($row),
+            default => null,
+        };
     }
 
     /**

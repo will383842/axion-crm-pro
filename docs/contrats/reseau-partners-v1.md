@@ -24,9 +24,11 @@ Une clé du site n'ouvre que les routes nommées dans `CRM_PARTNERS_SITE_ROUTES`
 | 401 | clé, signature, horloge, route non ouverte, ou copie exacte d'une requête déjà reçue | corriger le réglage ; signer de nouveau avec un horodatage neuf |
 | 404 | canal éteint (`CRM_PARTNERS_MODE=off`) | attendre |
 | 409 `cle_reutilisee` | même clé, corps différent | défaut côté site |
-| 422 `corps_invalide` | corps refusé, tout champ inconnu compris | défaut côté site |
+| 422 `corps_invalide` | corps refusé, tout champ inconnu compris (sauf § 6 bis : `cle_inconnue`) | défaut côté site |
+| 422 `cle_inconnue`, `attestation_absente`, `hors_perimetre` | § 6 bis seulement : champ inconnu ; `attestation_art13` absente ou fausse ; personne transmise avec un média | défaut côté site |
 | 422 `apporteur_inconnu`, `apporteur_inactif`, `declaration_inconnue` | rien n'est écrit **ni mémorisé** | la même clé peut repasser plus tard |
-| 429 | plus de 600 requêtes par minute et par IP | attendre |
+| 429 sans `erreur` | plus de 600 requêtes par minute et par IP | attendre une minute |
+| 429 `plafond` | § 6 bis seulement : plafond de transmissions d'un même apporteur sur 24 h (`CRM_INGEST_RESEAU_ENRICHISSEMENTS_PLAFOND`, 100 par défaut) ; rien n'est écrit ni mémorisé | réessayer plus tard, même clé : inutile d'insister dans la minute |
 | 503 `canal_ferme`, `espace_absent` | drapeau de la route fermé | attendre, même clé |
 
 ### Décisions
@@ -192,6 +194,64 @@ Les quatre champs sont obligatoires, aucun autre n'est admis : ni nom, ni adress
 - **Inconnu** : 422 `{"erreur":"declaration_inconnue"}`. La déclaration n'est pas arrivée, ou aucun contact n'a été enregistré avec
   elle (`sans_contact`, `contact_sans_nom`, `contact_oppose`…) : il n'y a alors personne à écarter. Non mémorisé.
 - Accepté quel que soit le statut de l'apporteur. Il n'existe pas d'annulation.
+
+## 6 bis. `reseau-enrichissement-contact` — un contact transmis par un apporteur
+
+Drapeau `CRM_INGEST_RESEAU_ENRICHISSEMENTS_ENABLED`, faux par défaut : la route répond 503. Un second verrou, écrit dans le code, la garderait fermée si
+la copie ou l'effacement des données d'une personne cessaient de chercher dans ces contacts.
+
+**Copie et effacement (décision du 24/12/2026).** Quand une personne demande une copie ou l'effacement de ses données, au CRM ou par le site, le CRM la
+cherche aussi dans les contacts transmis, corrigés ou non, appliqués ou non, et dans leur journal :
+
+- la copie montre ce qui la concerne (`transmissions_apporteurs`), jamais l'apporteur, une référence, la décision prise, ni les données d'une autre
+  personne ou d'un autre espace. Au doute (adresse que plusieurs noms partagent, carnet dont le nom a changé, nom et adresse corrigés ensemble), rien n'est montré : `a_verifier` donne le
+  nombre de transmissions qu'un humain doit regarder ;
+- l'effacement met à l'écart, comme partout au CRM : rien n'est supprimé, et une transmission n'est **jamais vidée à cause d'un effacement**, ni sur le
+  moment ni plus tard (validation, annulation d'un lot, nouvelle réception). Seule une opposition vide. Il n'écarte que la personne : si l'apporteur a
+  changé le nom dans le même carnet, l'autre personne reste à la décision humaine. Retransmise dans ce carnet sous une autre adresse, la personne
+  effacée est refusée : la ligne vide garde une empreinte à clé de son nom, propre au carnet. Si le nom ne suffit pas à trancher (initiale, autre nom, adresse
+  partagée, ou adresse à laquelle le CRM ne connaissait aucun nom), la ligne attend, l'écran la signale (`effacement_dans_le_carnet`) et rien n'est créé
+  sans qu'un humain confirme (`confirme_autre_personne`). La confirmation est gardée dans la ligne (`confirmation_humaine` : le compte, la date et l'alerte
+  levée, ni nom ni coordonnée), tant qu'une opposition ne la vide pas. L'écran ne montre plus la personne, une transmission encore en file
+  passe à `opposee`, et la fiche qu'elle a créée à ce nom va à la corbeille avec la marque de la demande. Un humain traite la demande, comme avant.
+- **Opposition (art. 21)** : une fiche que seule une transmission relie à l'adresse donnée (elle a rebondi, ou un humain l'a corrigée) refuse les appels
+  elle aussi. Ses autres adresses sont opposées au CRM si personne d'autre ne les porte, dans aucun espace ; sinon elles
+  sont comptées à vérifier, sans dire où ; le site n'en est pas informé.
+- **Rebond ou syntaxe invalide** : l'adresse est fermée, pas la personne. La transmission est mise en file entière ; à la validation, l'adresse n'est
+  écrite sur aucune fiche.
+- **Numéro refusé** par un contact de l'entreprise, ou par son homonyme connu d'une fusion de fiches : il n'est ni écrit, ni proposé, ni remis par une
+  annulation. La personne transmise n'est pas opposée.
+
+- `subject_ref` : la transmission. `carnet_ref` : l'interlocuteur, le même d'une transmission à l'autre. `sequence` : la plus grande gagne.
+- `personne` : facultative. Champs `prenom`, `nom` (obligatoire si `personne` est là), `fonction`, `email`, `telephone` ; l'un des deux derniers est
+  obligatoire. **L'exemple n'en montre pas** (dépôt public).
+- Tout champ inconnu est refusé (422 `cle_inconnue`). `siren` et `siret` : clé de contrôle vérifiée.
+
+<!-- exemple: demande reseau-enrichissement-contact -->
+```json
+{
+  "schema_version": 1,
+  "event_id": "00000000-0000-4000-8000-0000000000f1",
+  "event_type": "reseau_enrichissement_contact",
+  "occurred_at": "2026-12-20T10:00:00Z",
+  "sequence": 1,
+  "subject_ref": "site:transmission:00000000-0000-4000-8000-000000000001",
+  "carnet_ref": "site:carnet-interlocuteur:00000000-0000-4000-8000-000000000001",
+  "apporteur_ref": "site:apporteur:00000000-0000-4000-8000-000000000001",
+  "entreprise": { "siren": "123456782", "denomination": "Société Fictive", "ville": "Lyon", "est_media": false },
+  "attestation_art13": true,
+  "information_art14": { "version": "information-article-14/v5" }
+}
+```
+
+<!-- exemple: reponse reseau-enrichissement-contact -->
+```json
+{ "status": "queued" }
+```
+
+`status` : `queued`, `noop_idempotent` (déjà reçue) ou `opposee`. ⚠️ `opposee` est pour le site seul : il ne doit jamais le montrer à l'apporteur.
+
+Mise en file « À valider » : aucune fiche n'est créée. Ce que le CRM dit ensuite au site : `reseau-transmissions-sortant-v1.md`.
 
 ## 7. Événements sortants (CRM → site)
 

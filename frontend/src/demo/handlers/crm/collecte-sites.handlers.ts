@@ -6,7 +6,7 @@ import { http, HttpResponse, type HttpHandler } from 'msw';
 import type { DepenseClaude, Passage, Recette, SiteReglages, SiteResume, VersionRecette } from '@/features/collecte/sites/types';
 import { api, delai, erreur, filtrerTexte, lireRecherche, repondreEtatForce } from '../../outils';
 
-const REGLAGES_DEFAUT = { clic_autorise: false, respect_robots: true, plafond_jour: 500, plafond_passage: 200, delai_ms: 1500, concurrence: 1, plage_horaire: '08:00-20:00' };
+const REGLAGES_DEFAUT = { clic_autorise: false, respect_robots: true, plafond_jour: 500, plafond_passage: 200, delai_ms: 1500, concurrence: 1, plage_horaire: '08:00-20:00', reel_ouvert: false };
 
 const SITES: SiteReglages[] = [
   { id: 'site-1', domaine: 'commerciaux-exemple.test', nom: 'Commerciaux Exemple', reseau: 'Réseau Exemple', statut: 'actif', ...REGLAGES_DEFAUT },

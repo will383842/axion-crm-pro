@@ -57,6 +57,8 @@ describe('ProspectFichePage', () => {
     }));
     await ecran();
     await userEvent.click(await screen.findByLabelText('Poser l’opposition appel'));
+    expect(canaux).toEqual([]); // rien avant la confirmation
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmer l’opposition' }));
     await waitFor(() => expect(canaux).toEqual([{ canal: 'appel' }]));
   });
 

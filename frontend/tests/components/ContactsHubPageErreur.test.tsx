@@ -9,6 +9,7 @@ import type * as ApiModule from '@/lib/api';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => () => undefined, useMatch: () => ({ pathname: '/', search: {} }), useRouterState: () => undefined,
   Link: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
 

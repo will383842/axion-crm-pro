@@ -127,7 +127,7 @@ describe('V1-44 — fiche d’un site', () => {
     await monterDetail([moi(TOUT), ...base]);
     const b = await screen.findByRole('button', { name: 'Lancer en réel' });
     expect(b).toBeDisabled();
-    expect(screen.getByText(/collecte réelle est fermée/)).toBeInTheDocument();
+    expect(screen.getByText(/collecte réelle est éteinte/)).toBeInTheDocument();
   });
 
   it('site introuvable : état d’erreur', async () => {
@@ -184,7 +184,7 @@ describe('V1-44 — fiche d’un site', () => {
     const lignes = issues.map((issue, i) => ({ id: `p${i}`, systeme: 'sites', recette_version: 1, mode: 'essai', moteur: 'http', declencheur: 'ecran', debut_le: '2027-01-10T10:00:00Z', fin_le: null, issue, compteurs: null, motif_arret: null }));
     await monterDetail([moi(TOUT), ...base, http.get(apiUrl(`/collecte/sites/${ID}/passages`), () => HttpResponse.json({ data: lignes }))]);
     await userEvent.setup().click(await screen.findByRole('tab', { name: 'Passages' }));
-    const liste = await screen.findByRole('list');
+    const liste = await screen.findByRole('table');
     for (const attendu of ['En cours', 'Réussi', 'Échec', 'plafond du jour atteint', 'plafond du passage atteint', 'le site refuse la lecture', 'la recette ne fonctionne plus', 'Arrêté à la main', 'En pause', 'Issue inconnue (nouvelle_issue)']) {
       expect(within(liste).getByText(new RegExp(attendu.replace(/[()]/g, '\\$&')))).toBeInTheDocument();
     }

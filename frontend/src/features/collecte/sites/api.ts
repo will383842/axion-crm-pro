@@ -10,7 +10,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { permissionsDe } from '@/features/origines/droits';
-import type { Analyse, DepenseClaude, EtatReparation, PageSites, Passage, Recette, SiteReglages, VersionRecette } from './types';
+import type { Analyse, DepenseClaude, EtatReparation, PageSites, Recette, SiteReglages, VersionRecette } from './types';
 
 export const TAILLE_PAGE = 25;
 export const listerSites = async (archives: boolean, q: string, page: number) =>
@@ -21,7 +21,6 @@ export const ajouterSite = async (domaine: string, nom: string) =>
 export const changerReglages = async (id: string, changements: Record<string, unknown>) =>
   (await api.put<{ data: SiteReglages }>(`/collecte/sites/${id}/reglages`, changements)).data.data;
 export const archiverSite = async (id: string) => (await api.post<unknown>(`/collecte/sites/${id}/archiver`)).data;
-export const listerPassages = async (id: string) => (await api.get<{ data: Passage[] }>(`/collecte/sites/${id}/passages`)).data.data;
 export const lancerEssai = async (id: string, fiches?: number) =>
   (await api.post<{ data: { id: string } }>(`/collecte/sites/${id}/passages`, { mode: 'essai', ...(fiches ? { fiches } : {}) })).data.data;
 export const lireDepense = async () => (await api.get<{ data: DepenseClaude }>('/collecte/depense-claude')).data.data;

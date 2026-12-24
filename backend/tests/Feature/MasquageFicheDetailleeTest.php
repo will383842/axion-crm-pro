@@ -181,6 +181,17 @@ test('une opposition par le profil LinkedIn se voit sur la fiche ; un lien illis
         ->and($contacts[$this->contact->id]['linkedin_illisible'])->toBeFalse();   // aucun lien : rien à signaler
 });
 
+test('un profil LinkedIn dont l\'identifiant contient un point n\'est opposé que s\'il l\'est vraiment', function () {
+    $creer = fn (string $lien): int => Contact::create(['workspace_id' => $this->workspace->id, 'company_id' => $this->entreprise->id,
+        'last_name' => 'Point ' . strlen($lien), 'linkedin_url' => $lien, 'sources' => [], 'metadata' => []])->id;
+    [$libre, $oppose] = [$creer('https://www.linkedin.com/in/exemple.libre/'), $creer('https://fr.linkedin.com/in/exemple.oppose?trk=x')];
+    WorkspaceContext::run($this->workspace->id, fn () => (new RegistreOppositionLinkedin)->inscrire($this->workspace->id, 'https://www.linkedin.com/in/exemple.oppose', 'opposition fictive', 'test', 'manuel'));
+
+    $lu = array_column($this->actingAs(utilisateurFiche($this->workspace->id, 'owner'))
+        ->getJson('/api/v1/companies/' . $this->entreprise->id)->assertOk()->json('contacts'), 'opposition', 'id');
+    expect($lu[$libre])->toEqual(['opposee' => false, 'motifs' => []])->and($lu[$oppose])->toEqual(['opposee' => true, 'motifs' => ['profil_linkedin']]);
+});
+
 test('un compte en lecture seule voit l\'opposition d\'une personne dont l\'adresse lui est masquée', function () {
     ListeSuppression::inscrire(FICHE_EMAIL_CONTACT, ListeSuppression::MANUEL, 'test');
     $c = $this->actingAs(utilisateurFiche($this->workspace->id, 'viewer'))->getJson('/api/v1/companies/' . $this->entreprise->id)->assertOk()->json('contacts.0');

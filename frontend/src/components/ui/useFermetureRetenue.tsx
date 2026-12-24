@@ -36,12 +36,14 @@ export function useEcranQuitte(): () => boolean {
 
 /**
  * Réponse perdue, puis l'état relu montre que le geste est `fait` : on le confirme, sans attendre un second clic.
- * Déjà `fait` avant la réponse perdue : c'était l'état en cache, il ne confirme rien.
+ * Déjà `fait` avant l'envoi : c'était l'état en cache, il ne confirme rien. Relu `fait` PENDANT l'envoi : c'est nouveau, il confirme
+ * (après une première réponse perdue, la relecture peut n'arriver que pendant le second envoi).
  */
-export function useConfirmeParRelecture(erreur: unknown, fait: boolean, confirmer: () => void): void {
+export function useConfirmeParRelecture({ error: erreur, isPending: enCours }: { error: unknown; isPending: boolean }, fait: boolean, confirmer: () => void): void {
   const dejaFait = useRef(false);
   useEffect(() => {
+    if (enCours) return;
     if (!reponsePerdue(erreur)) dejaFait.current = fait;
     else if (fait && !dejaFait.current) confirmer();
-  }, [erreur, fait, confirmer]);
+  }, [erreur, enCours, fait, confirmer]);
 }

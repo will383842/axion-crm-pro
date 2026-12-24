@@ -3,7 +3,7 @@ import { Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button, QueryErrorState, RelecturePerdue, Skeleton } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
-import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, ECHEC_STOP, EFFET_SUGGESTION, STOP_A_REDEMANDER, formaterDate, initiales, nomComplet, type Classement } from './libelles';
+import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, ECHEC_CLASSEMENT, ECHEC_STOP, EFFET_SUGGESTION, PERDU_CLASSEMENT, STOP_A_REDEMANDER, formaterDate, initiales, nomComplet, type Classement } from './libelles';
 import { FilMessages } from './FilMessages';
 import { FormulaireReponse } from './FormulaireReponse';
 import { Initiales, PastilleClassement } from './PastilleClassement';
@@ -35,8 +35,8 @@ export function DetailReponse({ id, stopOuvert, onStopOuvert, onGeste }: DetailR
   if (detail.isPending) {
     return <div role="status" aria-label="Chargement de la réponse"><Skeleton className="h-64 w-full" /></div>;
   }
-  // Relecture perdue : la fiche reste, avec la fenêtre du STOP et son message.
-  if (detail.isError && (detail.data === undefined || !reponsePerdue(detail.error))) {
+  // Relecture perdue, ou en erreur fenêtre du STOP ouverte : la fiche reste, avec la fenêtre, sa case et son message.
+  if (detail.isError && (detail.data === undefined || (!stopOuvert && !reponsePerdue(detail.error)))) {
     return <QueryErrorState error={detail.error} contexte="cette réponse" onRetry={() => void detail.refetch()} />;
   }
   const { reponse, fil } = detail.data;
@@ -54,16 +54,16 @@ export function DetailReponse({ id, stopOuvert, onStopOuvert, onGeste }: DetailR
         onError: (e) => {
           const stop = classement === 'stop';
           if (!reponsePerdue(e)) {
-            setErreur({ stop, texte: stop ? ECHEC_STOP : 'Le classement n’a pas pu être enregistré. Rien n’est perdu : réessayez dans un instant.' });
+            setErreur({ stop, texte: stop ? ECHEC_STOP : ECHEC_CLASSEMENT });
             return;
           }
-          setErreur({ stop, texte: `${GESTE_PERDU} ${stop ? STOP_A_REDEMANDER : 'Regardez si la réponse est encore à traiter avant de recommencer.'}` });
-          // Le STOP relu ne dit rien de l'extension : seule une nouvelle confirmation le dira.
-          if (options.toute_organisation) return;
+          setErreur({ stop, texte: `${GESTE_PERDU} ${stop ? STOP_A_REDEMANDER : PERDU_CLASSEMENT}` });
           // La réponse relue (la demande est déjà partie, voir `useGeste`) dit si le classement est enregistré.
           void detail.refetch({ cancelRefetch: false }).then(({ data }) => {
             if (data?.reponse.traitee !== true || data.reponse.classement !== classement) return;
-            toast.success(stop ? 'C’est confirmé : le STOP est enregistré.' : 'C’est confirmé : le classement est enregistré.');
+            // STOP relu, mais extension demandée et pas relue : seule une nouvelle confirmation le dira.
+            if (options.toute_organisation && data.reponse.extension_stop?.etat !== 'enregistree') return;
+            toast.success(stop ? `C’est confirmé : le STOP est enregistré${options.toute_organisation ? ', et l’entreprise n’est plus à démarcher' : ''}.` : 'C’est confirmé : le classement est enregistré.');
             if (stop) onStopOuvert(false);
           });
         },

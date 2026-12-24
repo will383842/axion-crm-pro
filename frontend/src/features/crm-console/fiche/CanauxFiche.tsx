@@ -51,7 +51,7 @@ export function CanauxFiche({ personKey, canauxFiche, peutEcarter }: { personKey
   };
   const retenue = useFermetureRetenue(ecarter.isPending, fermer, ecarter.isPaused);
   const vises = canaux.filter((c) => (cible === 'telephone' ? c.canal === 'appel' || c.canal === 'sms' : c.canal === cible));
-  useConfirmeParRelecture(ecarter.error, vises.length > 0 && vises.every((c) => c.etat === 'oppose'), () => { toast.success('Mise à l’écart enregistrée'); fermer(); });
+  useConfirmeParRelecture(ecarter, vises.length > 0 && vises.every((c) => c.etat === 'oppose'), () => { toast.success('Mise à l’écart enregistrée'); fermer(); });
   const cibles = peutEcarter
     ? (Object.keys(GESTES) as Cible[]).filter((c) => canaux.some((k) => k.ecartable === c && k.etat !== 'oppose'))
     : [];

@@ -5,6 +5,7 @@ import type { StatusTone } from '@/components/ui';
 
 export type Reponse = components['schemas']['ReponseResume'];
 export type Classement = components['schemas']['ClassementReponse'];
+export type ExtensionStop = components['schemas']['ExtensionStop'];
 
 export const CLASSEMENTS: Record<Classement, { libelle: string; ton: StatusTone }> = {
   interesse: { libelle: 'Intéressé', ton: 'success' },
@@ -27,6 +28,8 @@ export const EFFET_SUGGESTION: Record<Classement, string> = {
   a_rattacher: 'Rattacher la réponse à une fiche.',
 };
 
+export const ECHEC_CLASSEMENT = 'Le classement n’a pas pu être enregistré. Rien n’est perdu : réessayez dans un instant.';
+export const PERDU_CLASSEMENT = 'Regardez si la réponse est encore à traiter avant de recommencer.';
 export const ECHEC_STOP = 'Le STOP n’a pas été enregistré : cette personne n’est pas encore à l’écart. Réessayez.';
 export const STOP_A_REDEMANDER = 'Confirmez de nouveau le STOP : le demander deux fois est sans risque.';
 
@@ -36,6 +39,17 @@ export const EXTENSION: Record<NonNullable<reponses['schemas']['ResumeCrm']['ext
   entreprise_inconnue: 'Le STOP de la personne est enregistré, mais l’extension à toute l’organisation n’a pas pu être enregistrée : aucune entreprise certaine n’est liée à cette réponse.',
   sans_siren: 'Le STOP de la personne est enregistré, mais l’extension à toute l’organisation n’a pas pu être enregistrée : cette entreprise n’a pas de SIREN dans le CRM.',
 };
+
+export const ECHEC_EXTENSION = 'L’extension à toute l’organisation n’a pas été enregistrée ; le STOP de la personne reste enregistré. Réessayez.';
+export const EXTENSION_A_REDEMANDER = 'Redemandez l’extension : la demander deux fois est sans risque.';
+
+/** Avant le geste : l'entreprise est-elle déjà exclue, et sinon peut-on l'exclure ? */
+export function etatEntreprise({ etat, exclue }: ExtensionStop): string {
+  if (etat === 'enregistree') return 'Entreprise déjà exclue : les campagnes ne lui écrivent plus.';
+  if (etat === 'entreprise_inconnue') return 'Extension à toute l’organisation impossible : aucune entreprise certaine n’est liée à cette réponse.';
+  if (etat === 'sans_siren') return 'Extension à toute l’organisation impossible : cette entreprise n’a pas de SIREN dans le CRM.';
+  return exclue ? 'Entreprise exclue pour le moment, mais cette exclusion peut prendre fin.' : 'Entreprise pas encore exclue : les campagnes peuvent écrire à ses autres adresses.';
+}
 
 /** Les classements qui créent une tâche dans le CRM. */
 export const CLASSEMENTS_AVEC_TACHE: readonly Classement[] = ['interesse', 'question', 'pas_maintenant'];

@@ -9,6 +9,7 @@
  *  · les 4 états, l'accessibilité et le 360 px.
  */
 import { test, expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import { controleAxe, ouvrirDemo, passage360 } from './outils';
 
 test.describe('DM2-REP — réponses', () => {
@@ -53,6 +54,35 @@ test.describe('DM2-REP — réponses', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Réponses traitées' })).toBeVisible();
     await expect(page.getByText('Paul Morin').first()).toBeVisible();
   });
+
+  for (const largeur of [1280, 360]) {
+    test(`un STOP déjà classé s’étend à l’organisation, au clavier, à ${largeur} px ; contraste et axe`, async ({ page }) => {
+      const axe = async () => {
+        const { violations } = await new AxeBuilder({ page }).include('main, [role="dialog"]').analyze();
+        expect(violations.filter((v) => v.impact === 'critical' || v.impact === 'serious').flatMap((v) => v.nodes.map((n) => `${v.id} ${n.html}`))).toEqual([]);
+      };
+      await page.setViewportSize({ width: largeur, height: 800 });
+      await ouvrirDemo(page, '/envoi/reponses', { offre: 'envoi' });
+      await page.getByRole('list', { name: 'Réponses à traiter' }).getByRole('button', { name: /Paul Morin/ }).click();
+      await expect(page.getByRole('list', { name: 'Fil de la conversation' })).toBeVisible();
+      await axe();
+      await page.getByRole('button', { name: /STOP/ }).click();
+      await expect(page.getByRole('dialog').getByRole('checkbox', { name: /Étendre à toute l’organisation/ })).not.toBeChecked();
+      await axe();
+      await page.getByRole('dialog').getByRole('button', { name: 'Confirmer le STOP' }).click();
+      await page.getByRole('link', { name: /Traitées/ }).click();
+      const etendre = page.getByRole('button', { name: 'Étendre à toute l’organisation le STOP de Paul Morin' });
+      await expect(etendre).toBeVisible();
+      await axe();
+      await etendre.press('Enter');
+      const fenetre = page.getByRole('dialog');
+      await axe();
+      await fenetre.getByRole('button', { name: 'Étendre à toute l’organisation' }).press('Enter');
+      await expect(page.getByText('L’entreprise n’est plus à démarcher')).toBeVisible();
+      await expect(etendre).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    });
+  }
 
   test('à rattacher : rattacher une réponse à une fiche', async ({ page }) => {
     await ouvrirDemo(page, '/envoi/reponses/a-rattacher', { offre: 'envoi' });

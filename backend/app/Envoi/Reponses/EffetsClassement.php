@@ -132,7 +132,8 @@ final class EffetsClassement
     }
 
     /**
-     * Entreprise de la première inscription visée, sinon fiche liée (geste « fiche »), sinon aucun sujet.
+     * Entreprise de la première inscription visée, sinon fiche liée (geste « fiche »), sinon aucun sujet. Après une fusion : la fiche
+     * GARDÉE ; une personne restée sur la fiche absorbée (corbeille) laisse aussi la place à l'entreprise gardée.
      * Chaque jointure est filtrée par espace : l'entreprise ou la fiche d'un autre espace n'est jamais lue.
      *
      * @param  LigneEffets  $l
@@ -146,14 +147,18 @@ final class EffetsClassement
                 ->join('companies as c', fn ($j) => $j->on('c.id', '=', 'i.entreprise_id')->on('c.workspace_id', '=', 'i.workspace_id'))
                 ->where('i.workspace_id', $ws)->where('c.workspace_id', $ws)->whereIn('i.id', $ids)->orderBy('i.id')->value('c.id');
             if ($entreprise !== null) {
-                return ['company', (int) $entreprise];
+                return ['company', FusionFiches::gardeDe($ws, (int) $entreprise)['garde'] ?? (int) $entreprise];
             }
         }
         $contact = DB::table('envoi_reponses_classements as g')
             ->join('contacts as c', fn ($j) => $j->on('c.id', '=', 'g.contact_id')->on('c.workspace_id', '=', 'g.workspace_id'))
             ->where('g.workspace_id', $ws)->where('c.workspace_id', $ws)->where('g.reponse_id', $l->id)->where('g.geste', 'fiche')
-            ->orderByDesc('g.id')->value('c.id');
+            ->orderByDesc('g.id')->first(['c.id', 'c.company_id']);
+        if ($contact === null) {
+            return [null, null];
+        }
+        $garde = $contact->company_id === null ? null : FusionFiches::gardeDe($ws, (int) $contact->company_id);
 
-        return $contact === null ? [null, null] : ['contact', (int) $contact];
+        return $garde === null ? ['contact', (int) $contact->id] : ['company', $garde['garde']];
     }
 }

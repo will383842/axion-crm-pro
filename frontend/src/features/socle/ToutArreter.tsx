@@ -71,7 +71,7 @@ export function ToutArreter() {
   const fermer = () => { setConfirmation(false); arreter.reset(); };
   const retenue = useFermetureRetenue(arreter.isPending, fermer, arreter.isPaused, HORS_LIGNE);
   // Un « arrêté » lu AVANT la demande ne prouve rien : les envois ont pu reprendre depuis.
-  useConfirmeParRelecture(arreter.error, etat?.etat === 'arrete' && arreter.submittedAt > 0 && luLe > arreter.submittedAt, () => { toast.success('C’est confirmé : les envois sont arrêtés.'); fermer(); });
+  useConfirmeParRelecture(arreter, etat?.etat === 'arrete' && arreter.submittedAt > 0 && luLe > arreter.submittedAt, () => { toast.success('C’est confirmé : les envois sont arrêtés.'); fermer(); });
 
   return (
     <>

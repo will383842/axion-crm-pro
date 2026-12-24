@@ -164,6 +164,22 @@ export interface components {
             message: string;
         };
         /**
+         * @description Ce que donnerait un STOP étendu à toute l'organisation, avant de le demander. Présent dans le détail d'une réponse, et dans la
+         *     liste pour une réponse traitée classée « stop ».
+         */
+        ExtensionStop: {
+            /**
+             * @description `enregistree` : un STOP sans date de fin vaut déjà pour cette entreprise. `entreprise_inconnue` (aucune entreprise certaine,
+             *     ou plusieurs possibles) et `sans_siren` : l'extension est impossible.
+             * @enum {string}
+             */
+            etat: "possible" | "enregistree" | "entreprise_inconnue" | "sans_siren";
+            /** @description L'entreprise est exclue des campagnes aujourd'hui (STOP ou liste du site). */
+            exclue: boolean;
+            /** @description Entreprise visée (fiche gardée après une fusion). */
+            organisation: string | null;
+        };
+        /**
          * Format: date-time
          * @description Date et heure ISO 8601 (UTC).
          */
@@ -198,6 +214,7 @@ export interface components {
             /** Format: email */
             de: string;
             destinataire_id: components["schemas"]["Identifiant"] | null;
+            extension_stop?: components["schemas"]["ExtensionStop"];
             extrait: string;
             id: components["schemas"]["Identifiant"];
             nom: string | null;

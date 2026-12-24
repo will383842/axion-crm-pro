@@ -96,7 +96,8 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, ec
   const repondre = useRef<HTMLElement>(null);
   const clavierIci = useRef(false);
   useLayoutEffect(() => {
-    if (ecartee && clavierIci.current && !stopOuvert) repondre.current?.focus();
+    // Déjà ailleurs : il n'est pas déplacé.
+    if (ecartee && clavierIci.current && !stopOuvert && (document.activeElement ?? document.body) === document.body) repondre.current?.focus();
   }, [ecartee, stopOuvert]);
   // La fenêtre d'un STOP étendu parle d'abord du geste perdu ; la fiche, de ce qui n'est pas confirmé.
   const stopADire = echecStop ?? (extensionPerdue ? `${GESTE_PERDU} ${STOP_A_REDEMANDER}` : null);
@@ -182,7 +183,8 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, ec
         tabIndex={-1}
         className="outline-none"
         onFocus={() => { clavierIci.current = true; }}
-        onBlur={(e) => { if (e.relatedTarget) clavierIci.current = e.currentTarget.contains(e.relatedTarget); }}
+        // Sortie sans nouvel élément actif : un clic dans le vide. Pas une sortie : la fenêtre quittée (l'élément reste actif), ou « Envoyer » qui se désactive.
+        onBlur={(e) => { if (e.relatedTarget || (document.activeElement !== e.target && !e.target.matches(':disabled'))) clavierIci.current = e.currentTarget.contains(e.relatedTarget); }}
       >
         <h3 className="mb-2 text-sm font-semibold text-slate-900">Répondre</h3>
         {ecartee ? <p className="text-sm text-slate-700">{PLUS_D_ENVOI}</p> : <FormulaireReponse id={id} reponse={reponse} partie={partie} onEchec={(texte) => onEchec('repondre', texte === null ? null : { nom, texte: `${texte} ${TEXTE_GARDE}` })} />}

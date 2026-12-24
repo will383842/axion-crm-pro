@@ -19,6 +19,7 @@
     "media_contacts",
     "notifications",
     "oppositions",
+    "personne_origines_archive",
     "personnes",
     "propositions_champs",
     "provenances_tiers",
@@ -27,5 +28,6 @@
     "sessions_ouvertes",
     "signaux_envoyes_au_site",
     "subject",
-    "suppressions_techniques"
+    "suppressions_techniques",
+    "transmissions_apporteurs"
 ]

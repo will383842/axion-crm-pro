@@ -12,6 +12,11 @@
 - Tout envoi (e-mail, SMS préparé) et tout appel futur **revérifie les oppositions au moment d'envoyer** :
   `OppositionParCanal::peutContacter()` (même vérification que les campagnes pour l'e-mail : `EligibiliteCampagne::peutRecevoir`).
 - En cas de doute (numéro illisible, canal inconnu) : **fermé**.
+- **Un numéro opposé ferme l'appel et le SMS, pas l'e-mail** (même numéro, même personne). À l'inverse, une adresse ou un domaine opposé
+  ferme l'e-mail seulement. Une opposition au titre de l'art. 21 ou un effacement ferme tous les canaux.
+- « Répondre » à une réponse reçue suit la même règle (`RefusDeRepondre`) : l'opposition d'un numéro n'y compte pas. Le STOP reçu d'une
+  adresse ferme aussi la réponse à une autre adresse si les deux réponses sont liées à la même fiche de personne ; le registre, lui, n'inscrit
+  que l'adresse qui a dit STOP.
 - Les numéros sont ramenés à la forme internationale de l'ingestion (DOM compris) et empreints en HMAC (`EmpreinteTelephone`).
 
 ## Conséquences

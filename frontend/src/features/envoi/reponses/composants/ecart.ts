@@ -4,12 +4,12 @@
  */
 import { queryOptions, skipToken, useQuery, type QueryClient } from '@tanstack/react-query';
 import { memePersonne } from './brouillons';
-import type { Reponse } from './libelles';
+import type { Reponse, SortDuTexte } from './libelles';
 import { ECART as CLE } from './session';
 
 type Personne = Pick<Reponse, 'de' | 'destinataire_id'>;
-/** `arrete` : un envoi a été retenu juste avant de partir. Le texte lui-même n'est jamais gardé ici. */
-export interface TexteEfface { reponse: Reponse; arrete: boolean }
+/** Ce qu'est devenu le texte ; lui-même n'est jamais gardé ici. */
+export interface TexteEfface { reponse: Reponse; sort: SortDuTexte }
 interface Ecart { personnes: readonly Personne[]; effaces: Readonly<Record<string, TexteEfface>> }
 
 const VIDE: Ecart = { personnes: [], effaces: {} };

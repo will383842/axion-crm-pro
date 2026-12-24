@@ -42,6 +42,7 @@ use App\Http\Controllers\Api\Crm\PersonTimelineController;
 use App\Http\Controllers\Api\Crm\PropositionsController;
 use App\Http\Controllers\Api\Crm\ProvenancesTiersController;
 use App\Http\Controllers\Api\Crm\ReseauApporteursController;
+use App\Http\Controllers\Api\Crm\ReseauAValiderController;
 use App\Http\Controllers\Api\Crm\ReseauSegmentsController;
 use App\Http\Controllers\Api\Crm\TachesController;
 use App\Http\Controllers\Api\DashboardController;
@@ -86,6 +87,7 @@ use App\Http\Controllers\Internal\ReseauApporteurDementiController;
 use App\Http\Controllers\Internal\ReseauApporteurIndicateursController;
 use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
 use App\Http\Controllers\Internal\ReseauComplementEntrepriseController;
+use App\Http\Controllers\Internal\ReseauEnrichissementContactController;
 use App\Http\Controllers\Internal\ScraperResultController;
 use App\Http\Controllers\Internal\SiteGdprController;
 use App\Http\Controllers\Internal\SiteSyncController;
@@ -759,6 +761,14 @@ Route::prefix('v1')->group(function () {
             Route::post('/reseau-segments/apercu', [ReseauSegmentsController::class, 'apercu'])->middleware(['permission:companies.update', 'throttle:60,1']);
             Route::post('/reseau-segments/controle-contenu', [ReseauSegmentsController::class, 'controle'])->middleware(['permission:companies.update', 'throttle:120,1']);
             Route::post('/reseau-segments/validations', [ReseauSegmentsController::class, 'valider'])->middleware(['permission:workspaces.manage', 'throttle:30,1']);
+            // MC-06 — contacts transmis par les apporteurs, « À valider ». Rôle owner SEULEMENT (contrôlé par le contrôleur, 403 sinon) ;
+            // 503 tant que la réception est fermée. Aucun filtre ni tri par apporteur (422).
+            Route::get('/reseau/a-valider', [ReseauAValiderController::class, 'index'])->middleware('permission:companies.view');
+            Route::get('/reseau/a-valider/journal', [ReseauAValiderController::class, 'journal'])->middleware('permission:companies.view');
+            Route::get('/reseau/a-valider/{id}', [ReseauAValiderController::class, 'show'])->where('id', '[0-9]{1,18}')->middleware('permission:companies.view');
+            Route::post('/reseau/a-valider/{id}/valider', [ReseauAValiderController::class, 'valider'])->where('id', '[0-9]{1,18}')->middleware('permission:companies.update');
+            Route::post('/reseau/a-valider/{id}/refuser', [ReseauAValiderController::class, 'refuser'])->where('id', '[0-9]{1,18}')->middleware('permission:companies.update');
+            Route::post('/reseau/a-valider/lots/{lot}/annuler', [ReseauAValiderController::class, 'annuler'])->whereUuid('lot')->middleware('permission:companies.update');
             Route::get('/personnes/counts', [PersonnesController::class, 'counts'])->middleware('delai-sql:120')->middleware('permission:companies.view');
             Route::get('/personnes/export', [PersonnesController::class, 'export'])
                 ->middleware(['throttle:scraper-list', 'permission:data.export', 'delai-sql:300']);
@@ -921,6 +931,10 @@ Route::prefix('internal')->group(function () {
     Route::post('/partners/v1/reseau-complement-entreprise', ReseauComplementEntrepriseController::class)
         ->middleware(['throttle:partners', VerificateurCanalPartners::class])
         ->name('internal.partners.reseau-complement-entreprise');
+    // MC-03 — contact transmis par un apporteur (file « À valider »). Drapeau `CRM_INGEST_RESEAU_ENRICHISSEMENTS_ENABLED` fermé = 503.
+    Route::post('/partners/v1/reseau-enrichissement-contact', ReseauEnrichissementContactController::class)
+        ->middleware(['throttle:partners', VerificateurCanalPartners::class])
+        ->name('internal.partners.reseau-enrichissement-contact');
 
     // V3-05 — présentation démentie. Drapeau `CRM_PARTNERS_RESEAU_APPORTEUR_DEMENTI` fermé = 503.
     Route::post('/partners/v1/reseau-apporteur-dementi', ReseauApporteurDementiController::class)

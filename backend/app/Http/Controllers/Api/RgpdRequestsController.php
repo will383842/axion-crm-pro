@@ -6,6 +6,7 @@ use App\Crm\Doublons\FichesVues;
 use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Outbound\OppositionSortante;
 use App\Crm\Rgpd\SignalementDemandeEffacement;
+use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Http\Controllers\Api\Crm\ATraiterController;
 use App\Models\RgpdRequest;
 use App\Services\Dedup\DeduplicationService;
@@ -361,7 +362,8 @@ class RgpdRequestsController extends ApiController
         // « demande_site » (hors liste blanche CRM) → rien n'est émis, ni à chaud ni par le rattrapage.
         // Annulée par un interblocage, elle est rejouée entière : jamais perdue, un seul avis.
         $vues = new FichesVues;
-        VerrousContacts::rejouer(fn () => DB::transaction(function () use ($email, $demandeDuSite, $vues): void {
+        $transmissions = new TransmissionsDuDemandeur;
+        $transmises = VerrousContacts::rejouer(fn (): array => DB::transaction(function () use ($email, $demandeDuSite, $vues, $transmissions): array {
             $source = $demandeDuSite ? OppositionSortante::SOURCE_DEMANDE_SITE : 'gdpr_art21_console';
             $this->dedup->addOptOut(
                 $email,
@@ -370,22 +372,24 @@ class RgpdRequestsController extends ApiController
                 reason: 'gdpr_art21',
                 scopes: DeduplicationService::UNIVERS_OPPOSITION,
             );
-            $this->erasure->opposerAuTelephone($email, $source, 'gdpr_art21', $vues);
+            $transmises = $this->erasure->opposerAuTelephone($email, $source, 'gdpr_art21', $vues, $transmissions);
 
             if ($demandeDuSite) {
-                return;
+                return $transmises;
             }
             $sortante = new OppositionSortante;
             foreach (DeduplicationService::UNIVERS_OPPOSITION as $portee) {
                 $sortante->signalerAdresseSansBloquer($email, $portee, 'rgpd_art21', 'console_rgpd');
             }
+
+            return $transmises;
         }));
 
         return [
             'opt_out_added' => true,
             'opt_out_scopes' => DeduplicationService::UNIVERS_OPPOSITION,
             'article' => 21,
-        ];
+        ] + $transmises;
     }
 
     /**

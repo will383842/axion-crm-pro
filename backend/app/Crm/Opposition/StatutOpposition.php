@@ -2,6 +2,8 @@
 
 namespace App\Crm\Opposition;
 
+use App\Crm\Rgpd\CauseEffacement;
+use App\Crm\Rgpd\MiseAEcart;
 use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Exceptions\ErreurDeLaBase;
@@ -38,18 +40,23 @@ final class StatutOpposition
     private const SANS = ['opposee' => false, 'motifs' => []];
 
     /**
-     * @param  array<int|string, array{email: ?string, siren: ?string}>  $lignes  clé libre de l'appelant (id de ligne)
+     * @param  array<int|string, array{email: ?string, siren: ?string, empreinte?: string}>  $lignes  clé libre de l'appelant (id de ligne) ; `empreinte`
+     *                                                                                                (`ListeSuppression::empreinte`) quand l'adresse en clair est introuvable : ni ses
+     *                                                                                                alias ni son domaine ne peuvent alors être jugés
      * @param  bool  $sansRebondsDurs  vrai pour juger une FICHE (enrichir, appeler, restaurer) et non son adresse : un rebond dur, des rebonds temporaires
      *                                 répétés ou une syntaxe invalide (`ListeSuppression::FERMENT_L_ADRESSE_SEULE`) ne disent rien de la volonté de
      *                                 l'organisation. Jamais pour un envoi ni pour écrire l'adresse, où ils bloquent toujours.
+     * @param  bool  $sansEffacements  vrai pour savoir s'il y a une opposition AUTRE que celle qu'inscrit un effacement ({@see CauseEffacement}). Jamais pour décider
+     *                                 d'écrire ou d'envoyer : un effacement y compte toujours.
      * @return array<int|string, array{opposee: bool, motifs: list<string>}> mêmes clés
      */
-    public function pourLignes(string $workspaceId, array $lignes, bool $sansRebondsDurs = false): array
+    public function pourLignes(string $workspaceId, array $lignes, bool $sansRebondsDurs = false, bool $sansEffacements = false): array
     {
         $sortie = [];
         $empreintes = []; // empreinte d'adresse (toutes variantes) => true
         $adresses = [];   // adresse normalisée (toutes variantes) => true
         $registre = [];   // empreinte (adresse, domaines, SIREN) => true
+        $seules = [];     // empreinte sans adresse en clair => true
         $cles = [];       // clé => ['h' => list<empreinte>, 'a' => list<adresse>, 'registre' => list<[portee, empreinte]>]
 
         foreach ($lignes as $cle => $l) {
@@ -76,6 +83,12 @@ final class StatutOpposition
                     }
                 }
             }
+            if (isset($l['empreinte'])) {
+                $e = $l['empreinte'];
+                $h[$e] = $e;
+                $empreintes[$e] = $seules[$e] = true;
+                $registreLigne[] = ['adresse', $e];
+            }
             if (preg_match('/^\d{9}$/', $siren) === 1) {
                 $registreLigne[] = ['organisation', RegistreOppositionManuel::empreinte($siren)];
             }
@@ -96,7 +109,8 @@ final class StatutOpposition
             foreach (DB::table('envoi_oppositions')->where('workspace_id', $workspaceId)->whereIn('empreinte_adresse', $hashs)->pluck('empreinte_adresse') as $h) {
                 $parHash[trim((string) $h)]['stop'] = true;
             }
-            foreach (DB::table('opt_out')->where('scope', 'business')->whereIn('email_hash', $hashs)->get(['email_hash', 'reason']) as $r) {
+            foreach (DB::table('opt_out')->where('scope', 'business')->whereIn('email_hash', $hashs)
+                ->when($sansEffacements, static fn (Builder $q) => $q->whereRaw('NOT ' . CauseEffacement::LIGNE))->get(['email_hash', 'reason']) as $r) {
                 $parHash[(string) $r->email_hash][$r->reason === 'gdpr_art21' ? 'art21' : 'stop'] = true;
             }
             // P0 : désabonnement de la seule lettre. Même table que ci-dessus, autre portée ; MÊME absence de filtre d'espace
@@ -111,7 +125,8 @@ final class StatutOpposition
             }
             // P0 : personne mise à l'écart DE L'ESPACE (`MiseAEcart` ne pose aucune ligne `opt_out`). Index
             // (workspace_id, email_hash). Aucune exception attrapée : une erreur de lecture fait échouer l'appelant.
-            foreach (DB::table('personnes')->where('workspace_id', $workspaceId)->whereNotNull('opposition_at')->whereIn('email_hash', $hashs)->pluck('email_hash') as $h) {
+            foreach (DB::table('personnes')->where('workspace_id', $workspaceId)->whereNotNull('opposition_at')->whereIn('email_hash', $hashs)
+                ->when($sansEffacements, static fn (Builder $q) => $q->whereRaw('opposition_motif IS DISTINCT FROM ?', [MiseAEcart::MOTIF_EFFACEMENT]))->pluck('email_hash') as $h) {
                 $parHash[trim((string) $h)]['art21'] = true;
             }
             foreach (DB::table('email_suppressions')->where('scope', 'business')->whereIn('email_hash', $hashs)
@@ -125,6 +140,14 @@ final class StatutOpposition
                 ->whereIn('subject_email', array_map('strval', array_keys($adresses)))->pluck('subject_email');
             foreach ($demandes as $adresse) {
                 $parAdresse[mb_strtolower(trim((string) $adresse))]['art21'] = true;
+            }
+        }
+        if ($seules !== []) {
+            // Peu de lignes (les oppositions d'UN espace) : la même empreinte que l'index des contacts, calculée à la lecture.
+            foreach (DB::table('rgpd_requests')->where('workspace_id', $workspaceId)->where('type', 'opposition')->whereNotIn('status', ['rejected', 'expired'])
+                ->whereIn(DB::raw('public.empreinte_adresse_sql(subject_email::text)'), array_map('strval', array_keys($seules)))
+                ->pluck(DB::raw('public.empreinte_adresse_sql(subject_email::text) AS empreinte')) as $h) {
+                $parHash[(string) $h]['art21'] = true;
             }
         }
         $presents = [];

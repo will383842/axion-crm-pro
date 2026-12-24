@@ -3,7 +3,7 @@
  * confirmée. Hors des pages : ils se disent jusqu'au geste réussi, à une relecture qui le montre enregistré, ou à « Masquer ». En mémoire seulement, liés à la session comme les textes.
  */
 import { queryOptions, skipToken, useQuery, type QueryClient } from '@tanstack/react-query';
-import { EXTENSION_NON_CONFIRMEE, type Reponse } from './libelles';
+import { EXTENSION, EXTENSION_NON_CONFIRMEE, type Reponse } from './libelles';
 import { STOPS as CLE } from './session';
 
 export interface StopNonEnregistre { reponse: Reponse; texte: string; /** L'extension à l'organisation était demandée. */ etendue: boolean }
@@ -27,8 +27,11 @@ export function stopRelu(client: QueryClient, reponse: Reponse): void {
   const id = String(reponse.id);
   const note = client.getQueryData<Stops>(CLE)?.[id];
   if (note === undefined) return;
-  if (!note.etendue || reponse.extension_stop?.etat === 'enregistree') oublierStop(client, id);
-  else if (note.texte !== EXTENSION_NON_CONFIRMEE) noterStop(client, { ...note, texte: EXTENSION_NON_CONFIRMEE });
+  const etat = reponse.extension_stop?.etat;
+  // Impossible : la redemander ne servirait à rien, et « Traitées » n'offre pas de bouton pour le faire.
+  const texte = etat === 'sans_siren' || etat === 'entreprise_inconnue' ? EXTENSION[etat] : EXTENSION_NON_CONFIRMEE;
+  if (!note.etendue || etat === 'enregistree') oublierStop(client, id);
+  else if (note.texte !== texte) noterStop(client, { ...note, texte });
 }
 
 export function useStopsNonEnregistres(): StopNonEnregistre[] {

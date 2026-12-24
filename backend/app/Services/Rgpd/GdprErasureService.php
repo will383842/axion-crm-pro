@@ -11,6 +11,7 @@ use App\Crm\Outbound\OppositionSortante;
 use App\Crm\Presse\LienJournalisteContact;
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
 use App\Crm\Rgpd\MiseAEcart;
+use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Services\Audit\AuditHashChain;
 use App\Services\Dedup\DeduplicationService;
 use App\Support\ListeSuppression;
@@ -63,19 +64,25 @@ class GdprErasureService
 
         // Annulée par un interblocage : rejouée entière. Tout est dans la transaction, avis au site compris : ni double effet, ni double avis.
         $vues = new FichesVues;
+        $transmissions = new TransmissionsDuDemandeur;
 
-        return VerrousContacts::rejouer(fn (): array => DB::transaction(function () use ($subjectEmail, $phone, $reason, $signalement, $demandeDuSite, $sourceOpposition, $vues) {
+        return VerrousContacts::rejouer(fn (): array => DB::transaction(function () use ($subjectEmail, $phone, $reason, $signalement, $demandeDuSite, $sourceOpposition, $vues, $transmissions) {
             $email = strtolower(trim($subjectEmail));
-            $parties = self::verrouillerFiches($email, $vues);
+            $parties = self::verrouillerFiches($email, $vues, $transmissions);
             $deleted = [];
+
+            // Contacts transmis par les apporteurs (`reseau_enrichissements`, `reseau_enrichissements_journal`), décision du 24/12/2026 : relevés
+            // sous les verrous, avant tout masquage. Lecture par espace, comme partout ici.
+            $relevesTransmis = $transmissions->releves();
 
             // Les numéros de la personne : celui de la demande, et ceux que
             // portent SES fiches personnes — relevés AVANT la mise à l'écart.
             $telephones = array_values(array_unique(array_filter(array_merge(
                 [$phone ?? ''],
                 $vues->telephones,
+                ...array_column($relevesTransmis, 'telephones'),
             ), static fn (string $t): bool => trim($t) !== '')));
-            $clesNom = $vues->clesNom;
+            $clesNom = array_values(array_unique(array_merge($vues->clesNom, ...array_column($relevesTransmis, 'cles_nom'))));
 
             // Propositions de tiers (N13) : MISES À L'ÉCART par espace (marque
             // réversible, aucune valeur écrasée), relevées AVANT le masquage des
@@ -132,6 +139,14 @@ class GdprErasureService
                 foreach ($r as $cle => $n) {
                     $deleted[$cle] += $n;
                 }
+            }
+            $deleted['transmissions_apporteurs'] = 0;
+            $deleted['transmissions_a_verifier'] = array_sum(array_column($relevesTransmis, 'a_verifier'));
+            foreach ($relevesTransmis as $espace => $releve) {
+                $r = $transmissions->ecarter((string) $espace, $releve, 'demande_effacement');
+                $deleted['transmissions_apporteurs'] += $r['transmissions'];
+                $deleted['contacts'] += $r['contacts'];
+                $deleted['propositions_champs_ecartees'] += $r['propositions'];
             }
 
             // Journalistes : MASQUÉS (corbeille douce + opposition), jamais
@@ -232,6 +247,9 @@ class GdprErasureService
             // pas non plus (relecture E2 : jamais par union).
             // Ses fiches refusent aussi les appels, même si son numéro est un standard qu'on n'oppose pas.
             $this->opposerNumeros($email, $telephones, array_values(array_filter($opposables, static fn (string $t): bool => $t !== $phone)), $sourceOpposition, $reason, $parties);
+            foreach ($relevesTransmis as $releve) {
+                $transmissions->fermerSesNumeros($email, $releve);
+            }
 
             // La preuve (« plus rien ne reste ») est DIFFÉRÉE : elle parcourt des
             // tables entières. Le journal ne porte JAMAIS l'adresse en clair.
@@ -244,29 +262,57 @@ class GdprErasureService
     /**
      * Art. 21 depuis la console : la personne s'oppose sur tous les canaux, donc au téléphone aussi. Mêmes numéros que {@see self::erase()},
      * sans rien masquer. À rejouer par l'appelant ({@see VerrousContacts::rejouer()}), avec l'inscription au registre
-     * et le même `$vues` à chaque essai.
+     * et les mêmes `$vues` et `$transmissions` à chaque essai.
+     *
+     * Contacts transmis par les apporteurs : une fiche peut n'être reliée à cette adresse que par une transmission (l'adresse a rebondi, ou un humain l'a
+     * corrigée). Elle refuse les appels elle aussi, et ses autres adresses, si personne d'autre ne les porte, sont opposées.
+     *
+     * @return array{adresses_liees: int, transmissions_a_verifier: int} nombres seulement : ses autres adresses, opposées ici ; transmissions qu'un humain doit regarder
      */
-    public function opposerAuTelephone(string $email, string $source, string $reason, FichesVues $vues = new FichesVues): void
+    public function opposerAuTelephone(string $email, string $source, string $reason, FichesVues $vues = new FichesVues, TransmissionsDuDemandeur $transmissions = new TransmissionsDuDemandeur): array
     {
         $email = strtolower(trim($email));
-        $parties = self::verrouillerFiches($email, $vues);
-        $opposables = EffacementCoordonneesFiches::releverPartout($email, $vues->telephones, $vues->clesNom)['opposables'];
-        $this->opposerNumeros($email, $vues->telephones, $opposables, $source, $reason, $parties);
+        $parties = self::verrouillerFiches($email, $vues, $transmissions);
+        $releves = $transmissions->releves();
+        $telephones = array_values(array_unique(array_merge($vues->telephones, ...array_column($releves, 'telephones'))));
+        $clesNom = array_values(array_unique(array_merge($vues->clesNom, ...array_column($releves, 'cles_nom'))));
+        $opposables = EffacementCoordonneesFiches::releverPartout($email, $telephones, $clesNom)['opposables'];
+        $this->opposerNumeros($email, $telephones, $opposables, $source, $reason, $parties);
+
+        $adresses = array_values(array_unique(array_merge([], ...array_column($releves, 'adresses'))));
+        foreach ($adresses as $adresse) {
+            $this->dedup->addOptOut($adresse, null, source: $source === OppositionSortante::SOURCE_DEMANDE_SITE ? $source : OppositionSortante::SOURCE_ADRESSE_LIEE, reason: $reason, scopes: DeduplicationService::UNIVERS_OPPOSITION);
+        }
+        foreach ($releves as $espace => $releve) {
+            WorkspaceContext::run((string) $espace, static function () use ($espace, $releve): void {
+                foreach ($releve['fiches'] as $fiche) {
+                    EcartTelephone::marquerFiche((string) $espace, $fiche);
+                }
+            });
+            $transmissions->fermerSesNumeros($email, $releve);
+        }
+        $aVerifier = array_sum(array_column($releves, 'a_verifier')) + array_sum(array_column($releves, 'adresses_a_verifier'));
+        if ($aVerifier > 0) { // aucune coordonnée au journal
+            Log::warning('rgpd.transmissions_a_verifier', ['transmissions' => $aVerifier, 'motif' => $reason]);
+        }
+
+        return ['adresses_liees' => count($adresses), 'transmissions_a_verifier' => $aVerifier];
     }
 
     /**
      * Avant toute autre écriture : l'adresse, puis les fiches qu'une opposition va écrire (celles de l'adresse, de sa clé, de ses lignes de
-     * presse), dans l'ordre de {@see VerrousContacts::relus()}, espace par espace comme {@see EcartTelephone::marquerPorteurs()}.
+     * presse, de ses transmissions d'apporteurs), dans l'ordre de {@see VerrousContacts::relus()}, espace par espace comme {@see EcartTelephone::marquerPorteurs()}.
      *
      * Les numéros et les noms sont lus avant ET après : une correction ou une fusion en cours a pu les déplacer. `$vues` retient le tout.
      *
      * @return array<string, array<int, stdClass>> par espace, les fiches vues à cette adresse et qui l'ont quittée depuis
      */
-    private static function verrouillerFiches(string $email, FichesVues $vues): array
+    private static function verrouillerFiches(string $email, FichesVues $vues, TransmissionsDuDemandeur $transmissions): array
     {
         if ($email === '') {
             return [];
         }
+        $transmissions->verrouiller(EffacementCoordonneesFiches::espaces()); // même ordre partout : les décisions, l'adresse, puis les fiches
         VerrousContacts::adresse($email);
         $relever = static fn () => $vues->noterPersonne(EffacementCoordonneesFiches::telephonesDesContacts($email), EffacementCoordonneesFiches::clesNomDesContacts($email));
         $relever();
@@ -276,13 +322,13 @@ class GdprErasureService
         sort($espaces);
         foreach ($espaces as $espace) {
             $encore = [];
-            $lire = static function () use ($espace, $email, $personKey, $vues, &$encore): array {
+            $lire = static function () use ($espace, $email, $personKey, $vues, $transmissions, &$encore): array {
                 $encore = array_column(PersonneDuRefus::lire($espace, 'email = ?', [$email]), null, 'id');
                 $vues->noter($espace, $encore);
                 $liees = DB::table('journalists')->where('workspace_id', $espace)->where('email', $email)->whereNull('deleted_at')->whereNotNull('contact_id')->pluck('contact_id')->all();
                 $memeCle = $personKey === null ? [] : array_column(PersonneDuRefus::lire($espace, 'person_key = ?', [$personKey]), 'id');
 
-                return array_values(array_unique(array_map('intval', [...$vues->ids($espace), ...$liees, ...$memeCle])));
+                return array_values(array_unique(array_map('intval', [...$vues->ids($espace), ...$liees, ...$memeCle, ...$transmissions->relever($espace, $email)['fiches']])));
             };
             WorkspaceContext::run($espace, static fn (): array => VerrousContacts::relus($espace, $lire));
             $parties[$espace] = array_diff_key($vues->fiches[$espace] ?? [], $encore);

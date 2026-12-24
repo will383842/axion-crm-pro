@@ -55,7 +55,7 @@ function echDepart(object $t, string $cle, string $issue = 'parti', string $pers
     [$ws, $depart, $contenu] = [$t->ws->id, (string) Str::uuid(), (string) Str::uuid()];
     $emp = EmpreinteRegistre::calculer($ws, $personne);
     DB::table('envoi_departs')->insert(['id' => $depart, 'workspace_id' => $ws, 'user_id' => $t->owner->id, 'cle_depart' => $cle, 'empreinte_destinataire' => $emp,
-        'empreinte_message' => hash('sha256', $depart), 'issue' => $issue, 'motif_abandon' => $issue === 'abandonne' ? 'essai' : null]);
+        'empreinte_message' => str_starts_with($cle, 'reponse-') ? EchangesEnvoyes::empreinteTexte($cle, 'Texte') : hash('sha256', $depart), 'issue' => $issue, 'motif_abandon' => $issue === 'abandonne' ? 'essai' : null]);
     if ($issue === 'parti') {
         $coffre = app(CoffreClesPersonnes::class);
         DB::table('envoi_contenus_envoyes')->insert(['id' => $contenu, 'workspace_id' => $ws, 'depart_id' => $depart,
@@ -204,3 +204,13 @@ test('clé de rejeu : la clé d’une autre réponse ne vaut rien ici, une clé 
         $envoyer($mauvaise)->assertStatus(422);
     }
 });
+
+test('clé de rejeu : le même texte est reconnu, un texte différent sous la même clé est refusé, rien n’est écrit', function (string $issue) {
+    [$id, $cle] = [echReponse($this->ws, null), (string) Str::uuid()];
+    echDepart($this, EchangesEnvoyes::cleReponse($id, $cle), $issue);
+    $avant = DB::table('envoi_departs')->count();
+    $envoyer = fn (string $corps) => $this->actingAs($this->owner)->postJson("/api/v1/envoi/reponses/{$id}/repondre", ['corps' => $corps, 'cle_rejeu' => $cle]);
+    $envoyer('Autre texte')->assertStatus(409)->assertJsonPath('error', 'cle_autre_contenu');
+    expect($envoyer(" Texte\n")->json('error'))->not->toBe('cle_autre_contenu')
+        ->and(DB::table('envoi_departs')->count())->toBe($avant)->and($this->resolutions)->toBe(0);
+})->with(['parti', 'en_cours', 'abandonne']);

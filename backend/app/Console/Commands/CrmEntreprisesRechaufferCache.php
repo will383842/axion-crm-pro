@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Http\Controllers\Api\CompaniesController;
+use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -37,8 +38,12 @@ class CrmEntreprisesRechaufferCache extends Command
         $echecs = 0;
         foreach ($espaces as $espace) {
             try {
-                $stats = $controleur->rechaufferStats($espace);
-                $total = $controleur::rechaufferTotalDefaut($espace);
+                // Aucune requête HTTP ici : personne n'a posé l'espace courant. Sans lui,
+                // le scope strict de production refuse la lecture de `companies`.
+                [$stats, $total] = WorkspaceContext::run($espace, static fn (): array => [
+                    $controleur->rechaufferStats($espace),
+                    $controleur::rechaufferTotalDefaut($espace),
+                ]);
                 $this->info("Espace {$espace} : indicateurs " . ($stats ? 'recalculés' : 'déjà en cours ou en cache') . ", total par défaut {$total}.");
             } catch (\Throwable $e) {
                 $echecs++;

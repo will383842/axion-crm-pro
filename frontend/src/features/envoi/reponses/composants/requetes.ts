@@ -1,6 +1,6 @@
 /** Appels d'API et mutations des écrans de réponses (contrat : `backend/openapi/envoi/reponses.yaml`). */
 import { useRef, useState } from 'react';
-import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { onlineManager, useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useEcranQuitte } from '@/components/ui';
 import { api, GESTE_PERDU, reponsePerdue } from '@/lib/api';
@@ -37,11 +37,17 @@ export interface Raccourcis {
 }
 
 const RACINE = ['envoi', 'reponses'] as const;
+const CLASSER = [...RACINE, 'classer'] as const;
 
-/** Une page de 100 réponses. Changer de filtre repart de la première ; une page vidée par les gestes laisse la place à la dernière qui reste. */
-export function useListeReponses(file: FileReponses, q = '', classement = '', contactId: number | null = null) {
+/**
+ * Une page de 100 réponses. Changer de filtre repart de la première ; une page vidée par les gestes laisse la place à la dernière qui
+ * reste, sauf si `retenue` (fenêtre du STOP ouverte : elle ne doit pas être démontée).
+ */
+export function useListeReponses(file: FileReponses, q = '', classement = '', contactId: number | null = null, retenue = false) {
   const filtres = JSON.stringify([q, classement, contactId]);
   const [choix, setChoix] = useState({ filtres, page: 1 });
+  // Oublié dès que le filtre change : y revenir repart aussi de la première page.
+  if (choix.filtres !== filtres) setChoix({ filtres, page: 1 });
   const page = choix.filtres === filtres ? choix.page : 1;
   /** À poser sur l'écran : le bouton de page disparaît avec la liste, le clavier repart d'ici. */
   const haut = useRef<HTMLDivElement>(null);
@@ -55,7 +61,7 @@ export function useListeReponses(file: FileReponses, q = '', classement = '', co
     },
   });
   const pages = Math.max(1, liste.data?.meta?.pages ?? 1);
-  if (liste.data !== undefined && page > pages) setChoix({ filtres, page: pages });
+  if (liste.data !== undefined && page > pages && !retenue) setChoix({ filtres, page: pages });
   const allerPage = (vers: number) => {
     setChoix({ filtres, page: vers });
     haut.current?.focus();
@@ -85,12 +91,23 @@ export function useRaccourcis() {
 interface SuitesGeste<V> {
   reussi?: (r: ReponseApresGeste, v: V) => void;
   echoue?: (e: unknown, v: V) => void;
+  cle?: readonly string[];
 }
 
-function useGeste<V>(appel: (v: V) => Promise<ReponseApresGeste>, suites: SuitesGeste<V> = {}) {
+/** Geste refusé sans réseau : rien n'est parti. */
+export class HorsLigne extends Error {}
+
+/** Mis en attente, le geste partirait seul au retour du réseau : il échoue tout de suite, et l'écran le dit. */
+function enLigneSeulement<V>(appel: (v: V) => Promise<ReponseApresGeste>) {
+  return (v: V) => (onlineManager.isOnline() ? appel(v) : Promise.reject(new HorsLigne()));
+}
+
+function useGeste<V>(appel: (v: V) => Promise<ReponseApresGeste>, suites: SuitesGeste<V> = {}, networkMode: 'online' | 'always' = 'online') {
   const client = useQueryClient();
   return useMutation({
     mutationFn: appel,
+    networkMode,
+    ...(suites.cle ? { mutationKey: suites.cle } : {}),
     // Sans `return` : la mutation n’attend pas la relecture de la file. Les
     // rappels passés à `mutate(...)` partent alors AVANT que la réponse traitée
     // quitte la liste (et démonte l'écran qui les a posés).
@@ -119,6 +136,7 @@ export function useClasser() {
     const { id, classement, creer_tache, toute_organisation } = v;
     return (await api.post<ReponseApresGeste>(`/envoi/reponses/${id}/classer`, { classement, creer_tache, toute_organisation })).data;
   }, {
+    cle: CLASSER,
     // Page quittée pendant un STOP : ce qui n'est pas enregistré, ou pas su, se dit quand même. Personne n'est nommé.
     reussi: (r) => {
       const extension = r.resume_crm?.extension_organisation;
@@ -132,28 +150,37 @@ export function useClasser() {
   });
 }
 
+/** Les réponses classées depuis cet écran (en cours, faites, ou réponse perdue) : elles quittent la liste, c'est attendu. */
+export function useClasseesIci(): string[] {
+  const [depuis] = useState(Date.now);
+  return useMutationState({
+    filters: { mutationKey: CLASSER, predicate: ({ state }) => state.submittedAt >= depuis && (state.status !== 'error' || reponsePerdue(state.error)) },
+    select: ({ state }) => (state.variables as GesteClasser).id,
+  });
+}
+
 /** Annule le classement humain : la réponse revient « à traiter ». Rien n'est supprimé ; un STOP répond 409. */
 export function useAnnuler() {
   return useGeste(async (v: { id: string }) => (await api.post<ReponseApresGeste>(`/envoi/reponses/${v.id}/annuler`)).data);
 }
 
 export function useRepondre() {
-  return useGeste(async (v: { id: string; corps: string; raccourci_id?: string; attribuer_a?: string | null }) => {
+  return useGeste(enLigneSeulement(async (v: { id: string; corps: string; raccourci_id?: string; attribuer_a?: string | null }) => {
     const { id, ...corps } = v;
     return (await api.post<ReponseApresGeste>(`/envoi/reponses/${id}/repondre`, corps)).data;
-  });
+  }), {}, 'always');
 }
 
 export function useRattacher() {
-  return useGeste(async (v: { id: string; type: 'contact' | 'entreprise' | 'carnet'; reference: string }) => {
+  return useGeste(enLigneSeulement(async (v: { id: string; type: 'contact' | 'entreprise' | 'carnet'; reference: string }) => {
     const { id, ...corps } = v;
     return (await api.post<ReponseApresGeste>(`/envoi/reponses/${id}/rattacher`, corps)).data;
-  });
+  }), {}, 'always');
 }
 
 export function useCreerFiche() {
-  return useGeste(async (v: { id: string; prenom: string; nom: string; organisation: string | null; provenance: string }) => {
+  return useGeste(enLigneSeulement(async (v: { id: string; prenom: string; nom: string; organisation: string | null; provenance: string }) => {
     const { id, ...corps } = v;
     return (await api.post<ReponseApresGeste>(`/envoi/reponses/${id}/creer-fiche`, corps)).data;
-  });
+  }), {}, 'always');
 }

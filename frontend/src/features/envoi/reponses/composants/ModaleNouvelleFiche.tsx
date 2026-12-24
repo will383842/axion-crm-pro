@@ -1,7 +1,8 @@
 import { useId, useState, type FormEvent } from 'react';
 import { Button, Modal, useFermetureRetenue } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
-import { useCreerFiche, type ReponseApresGeste, type ReponseResume } from './requetes';
+import { GESTE_HORS_LIGNE } from './libelles';
+import { HorsLigne, useCreerFiche, type ReponseApresGeste, type ReponseResume } from './requetes';
 
 interface Props {
   reponse: ReponseResume;
@@ -21,7 +22,7 @@ export function ModaleNouvelleFiche({ reponse, ouverte, onFermer, onCreee, onPer
   const [organisation, setOrganisation] = useState(reponse.organisation ?? '');
   const [provenance, setProvenance] = useState('Réponse reçue d’une adresse inconnue');
   const creer = useCreerFiche();
-  const retenue = useFermetureRetenue(creer.isPending, onFermer, creer.isPaused);
+  const retenue = useFermetureRetenue(creer.isPending, onFermer);
 
   function soumettre(e: FormEvent) {
     e.preventDefault();
@@ -49,7 +50,7 @@ export function ModaleNouvelleFiche({ reponse, ouverte, onFermer, onCreee, onPer
           </div>
         ))}
         </fieldset>
-        {creer.isError ? <p role="alert" className="text-sm text-rose-700">{reponsePerdue(creer.error) ? `${GESTE_PERDU} Si cette réponse est encore « à rattacher », recommencez.` : 'La fiche n’a pas pu être créée. Vérifiez les champs, puis réessayez.'}</p> : null}
+        {creer.isError ? <p role="alert" className="text-sm text-rose-700">{creer.error instanceof HorsLigne ? GESTE_HORS_LIGNE : reponsePerdue(creer.error) ? `${GESTE_PERDU} Si cette réponse est encore « à rattacher », recommencez.` : 'La fiche n’a pas pu être créée. Vérifiez les champs, puis réessayez.'}</p> : null}
         {retenue.avis}
         <div className="flex flex-wrap justify-end gap-2 pt-2">
           <Button type="button" variant="secondary" className="max-md:h-11" onClick={retenue.fermer}>Annuler</Button>

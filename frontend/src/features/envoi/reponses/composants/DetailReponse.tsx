@@ -3,7 +3,7 @@ import { Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button, QueryErrorState, RelecturePerdue, Skeleton } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
-import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, ECHEC_STOP, EFFET_SUGGESTION, PERDU_CLASSEMENT, STOP_A_REDEMANDER, formaterDate, initiales, nomComplet, type Classement } from './libelles';
+import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, ECHEC_STOP, EFFET_SUGGESTION, PERDU_CLASSEMENT, REPONSE_PARTIE, STOP_A_REDEMANDER, formaterDate, initiales, nomComplet, type Classement } from './libelles';
 import { FilMessages } from './FilMessages';
 import { FormulaireReponse } from './FormulaireReponse';
 import { Initiales, PastilleClassement } from './PastilleClassement';
@@ -12,6 +12,8 @@ import { classementHorsLigne, useClasser, useDetailReponse, type ReponseApresGes
 
 export interface DetailReponseProps {
   id: string;
+  /** La réponse a quitté la liste sans geste d'ici : plus rien ne la classe, sauf un STOP. */
+  partie: boolean;
   stopOuvert: boolean;
   onStopOuvert: (ouvert: boolean) => void;
   onGeste: (nom: string, resume: NonNullable<ReponseApresGeste['resume_crm']>) => void;
@@ -26,7 +28,7 @@ const GESTES: ReadonlyArray<{ touche: string; classement: Classement; libelle: s
 ];
 
 /** Le détail d'une réponse : fil, suggestion appliquée en un geste, réponse, classement. */
-export function DetailReponse({ id, stopOuvert, onStopOuvert, onGeste }: DetailReponseProps) {
+export function DetailReponse({ id, partie, stopOuvert, onStopOuvert, onGeste }: DetailReponseProps) {
   const detail = useDetailReponse(id);
   const classer = useClasser();
   /** L'échec d'un STOP se dit dans sa fenêtre ; celui d'un autre classement, dans la fiche seulement. */
@@ -45,6 +47,7 @@ export function DetailReponse({ id, stopOuvert, onStopOuvert, onGeste }: DetailR
   function classerEn(classement: Classement, options: { creer_tache?: boolean; toute_organisation?: boolean } = {}) {
     setErreur(null);
     if (classementHorsLigne(classement)) { setErreur({ stop: false, texte: CLASSEMENT_HORS_LIGNE }); return; }
+    if (partie && classement !== 'stop') { setErreur({ stop: false, texte: REPONSE_PARTIE }); return; }
     classer.mutate(
       { id, classement, ...options },
       {

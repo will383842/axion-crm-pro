@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Crm\Campagnes\AdressePresseFiable;
 use App\Crm\Collecte\JournaliseLaCommande;
 use App\Crm\Doublons\FusionFiches;
+use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Personnes\NatureEmail;
 use App\Crm\Presse\EtiquettesMedia;
 use App\Crm\Presse\QualificationPresse;
@@ -520,6 +521,10 @@ class CrmPresseImporter extends Command
         foreach (QualificationPresse::qualifier($companyId, declaratif: $ficheExistante) as $cle => $n) {
             $delta[$cle] = ($delta[$cle] ?? 0) + $n;
         }
+        // La ligne `media` et la provenance sont écrites hors du funnel : mêmes oppositions que lui.
+        $f = DB::table('companies')->where('id', $companyId)->whereNull('deleted_at')->first(['siren', 'email_generic']);
+        $permis = GardeCoordonnees::filtrer($this->workspaceId, array_filter([$emailRedaction]), array_filter([$l['telephone']]), $f?->siren, $f?->email_generic, $companyId);
+        [$emailRedaction, $l['telephone'], $l['site']] = [$permis['adresses'][0] ?? null, $permis['numeros'][0] ?? null, $permis['opposee'] ? null : $l['site']];
         $delta[$this->ecrireMedia($companyId, $l, $emailRedaction)] = 1;
         if ($emailRedaction !== null) {
             // La PROVENANCE de l'adresse de rédaction : une liste presse. Le

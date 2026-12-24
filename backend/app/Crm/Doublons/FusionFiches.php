@@ -6,9 +6,11 @@ use App\Crm\Campagnes\AdressePresseFiable;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\FichesProtegees;
 use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Presse\ClassementMedia;
 use App\Crm\Presse\DoublonsPresse;
 use App\Crm\Presse\SiteMedia;
+use App\Exceptions\OppositionsIllisibles;
 use App\Services\Audit\AuditHashChain;
 use App\Support\TotalListe;
 use Illuminate\Database\QueryException;
@@ -649,6 +651,8 @@ final class FusionFiches
                 $avants[$col] = $avant === null ? null : '';
             }
         }
+        $opposes = $this->champsOpposes($ws, $garde, $absorbee, $valeurs);
+        $valeurs = array_diff_key($valeurs, array_flip($opposes));
         $champs = [];
         if ($valeurs !== []) {
             $sets = implode(', ', array_map(static fn (string $c): string => "{$c} = ?", array_keys($valeurs)));
@@ -710,10 +714,37 @@ final class FusionFiches
         $this->auditer($ws, $userId, $operateur, 'FUSION_FICHES', [
             'fusion' => $fusionId, 'garde' => $gardeId, 'absorbee' => $absorbeeId, 'motif' => $motif, 'mode' => $mode,
             'deplacements' => $deplacements, 'champs' => array_keys($champs), 'jumeaux' => count($jumeauxJournal),
-            'metadonnees' => array_keys($metadonnees),
+            'metadonnees' => array_keys($metadonnees), 'non_recopies_opposition' => $opposes,
         ], "fusion {$fusionId} : fiche {$absorbeeId} dans {$gardeId}");
 
         return $fusionId;
+    }
+
+    /**
+     * Les coordonnées à NE PAS recopier : opposées, ou toutes si la fiche gardée l'est (`first_info_at` n'en est pas une).
+     * Elles restent sur la fiche absorbée. Sans SIREN sur la gardée, celui de l'absorbée compte : c'est la même organisation.
+     *
+     * @param  array<string, mixed>  $valeurs
+     * @return list<string>
+     */
+    private function champsOpposes(string $ws, stdClass $garde, stdClass $absorbee, array $valeurs): array
+    {
+        unset($valeurs['first_info_at']);
+        if ($valeurs === []) {
+            return [];
+        }
+        $adresses = isset($valeurs['email_generic']) ? [(string) $valeurs['email_generic']] : [];
+        $numeros = isset($valeurs['phone']) ? [(string) $valeurs['phone']] : [];
+        try {
+            $permis = GardeCoordonnees::filtrer($ws, $adresses, $numeros, self::texte($garde->siren) ?? self::texte($absorbee->siren), self::texte($garde->email_generic), (int) $garde->id);
+        } catch (OppositionsIllisibles) {
+            throw new RefusFusion('oppositions_illisibles');
+        }
+
+        return $permis['opposee'] ? array_keys($valeurs) : [
+            ...($permis['adresses'] === $adresses ? [] : ['email_generic']),
+            ...($permis['numeros'] === $numeros ? [] : ['phone']),
+        ];
     }
 
     /** @return array<int, stdClass> identifiant => fiche */

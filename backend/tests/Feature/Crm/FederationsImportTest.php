@@ -9,11 +9,13 @@
  */
 
 use App\Crm\FichesProtegees;
+use App\Exceptions\OppositionsIllisibles;
 use Database\Seeders\ScrapingSourcesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -459,4 +461,28 @@ test('un departement d outre-mer hors schema est ignore sans rejeter la fiche', 
     expect($r['code'])->toBe(0)
         ->and(fedCompteur($r['sortie'], 'departements_ignores'))->toBe(1)
         ->and(fedFiche('900000001')->department_code)->toBeNull();
+});
+
+test('organisation opposee par son SIREN : ni site, ni canaux ; numero oppose ecarte ; un autre espace ne compte pas', function () {
+    [$autre, $canaux] = [F::espace(), ['sites_autres' => ['https://zz-autre.example.invalid'], 'telephone' => '0499000001']];
+    F::opposerOrganisation($this->espace, '900000011');
+    F::opposerOrganisation($autre, '900000012');
+    F::opposerNumero($this->espace, '0499000003');
+
+    $r = fedImporter([fedLigne(['siren' => '900000011'] + $canaux), fedLigne(['siren' => '900000012'] + $canaux), fedLigne(['siren' => '900000013', 'telephone' => '0499000003'])]);
+
+    [$opposee, $temoin, $numero] = array_map(fedFiche(...), ['900000011', '900000012', '900000013']);
+    expect($r['code'])->toBe(0)
+        ->and([$opposee->website, $opposee->phone, $opposee->email_generic])->toBe([null, null, null])
+        ->and((string) $opposee->signals)->not->toContain('zz-autre')
+        ->and($temoin->website)->toBe('https://zz-fede.example.invalid')->and($temoin->phone)->toBe('0499000001')
+        ->and((string) $temoin->signals)->toContain('zz-autre')
+        ->and($numero->phone)->toBeNull()->and($numero->website)->toBe('https://zz-fede.example.invalid');
+});
+
+test('cle des numeros absente : import refuse, rien d ecrit', function () {
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => null]);
+
+    expect(fn () => fedImporter([fedLigne(['telephone' => '0499000001'])]))->toThrow(OppositionsIllisibles::class)
+        ->and(fedFiche('900000001'))->toBeNull();
 });

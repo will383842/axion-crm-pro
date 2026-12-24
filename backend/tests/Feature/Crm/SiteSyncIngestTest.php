@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -1194,4 +1195,12 @@ test('réception : un STOP réseau SANS adresse est refusé (422 explicite), jam
     $reponse->assertStatus(422)->assertJsonPath('error', 'reseau_stop_sans_adresse');
     expect(DB::table('opt_out')->count())->toBe(0)
         ->and(DB::table('activities')->count())->toBe(0);
+});
+
+test('RÈGLE : ce que la personne déclare elle-même n est pas bloqué par l opposition de l organisation', function () {
+    F::opposerOrganisation(siteSyncBusinessWorkspaceId(), '900000101');
+
+    siteSyncPost(siteSyncEvent(['company' => ['website' => 'https://zz-declare.example.invalid']]))->assertSuccessful();
+
+    expect(DB::table('companies')->where('siren', '900000101')->value('website'))->toBe('https://zz-declare.example.invalid');
 });

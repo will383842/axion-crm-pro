@@ -149,3 +149,14 @@ it('ne compte pas de site à noter quand le site de la fiche est déjà renseign
 
     expect($sortie)->toContain('sites candidats à noter : 0');
 });
+
+it('numéro au registre de l\'espace : fiche écartée, jamais pour le refus d\'un autre espace', function () {
+    $espace = F::espace();
+    $ids = array_map(fn (string $s): int => F::fiche($espace, 'ZZ ENTREPRISE', ['siren' => $s, 'siret' => $s . '00012', 'legal_form' => '5499']), ['940000001', '940000002']);
+    F::opposerNumero($espace, '0140000001');
+    F::opposerNumero(F::espace(), '0140000002');
+
+    lancerSiret($espace, F::csvSiret([['siret' => '94000000100012', 'telephone' => '01 40 00 00 01'], ['siret' => '94000000200012', 'telephone' => '01 40 00 00 02']]));
+
+    expect(DB::table('companies')->whereIn('id', $ids)->orderBy('id')->pluck('phone')->all())->toBe([null, '0140000002']);
+});

@@ -404,3 +404,14 @@ it('ecrire respecte la garde field_origins declared ou manual', function () {
     expect($n)->toBe([0, 0, 1])
         ->and(DB::table('companies')->whereIn('id', [$declaree, $manuelle])->whereNotNull('email_generic')->count())->toBe(0);
 });
+
+it('numéro au registre de l\'espace : fiche écartée, jamais pour le refus d\'un autre espace', function () {
+    $espace = F::espace();
+    $ids = [ficheOsm($espace, ['phone' => '0140000001']), ficheOsm($espace, ['phone' => '0140000002'])];
+    F::opposerNumero($espace, '0140000001');
+    F::opposerNumero(F::espace(), '0140000002');
+
+    lancerOsm($espace, csvOsm([['telephone' => '0140000001', 'email' => 'contact@a.zz.test'], ['telephone' => '0140000002', 'email' => 'contact@b.zz.test']]));
+
+    expect(DB::table('companies')->whereIn('id', $ids)->orderBy('id')->pluck('email_generic')->all())->toBe([null, 'contact@b.zz.test']);
+});

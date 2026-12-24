@@ -26,6 +26,7 @@ use App\Crm\FichesProtegees;
 use App\Models\Company;
 use App\Models\Workspace;
 use App\Services\Domain\DomainFinderService;
+use App\Support\ListeSuppression;
 use Illuminate\Console\Scheduling\Event as EvenementPlanifie;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -38,6 +39,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -583,4 +585,44 @@ test('planification mensuelle : fermee par defaut, ouverte par CRM_BRAVE_FEDERAT
 
     Config::set('crm.brave.federations_planifiee', true);
     expect($evenement->filtersPass(app()))->toBeTrue();
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 7. LES OPPOSITIONS
+// ═════════════════════════════════════════════════════════════════════════════
+
+test('fiche opposee : jamais cherchee, meme a chaque passage ; opposition PENDANT la recherche : rien d ecrit', function () {
+    $espace = fsbEspace();
+    $fiches = ['siren' => [], 'adresse' => ['email_generic' => 'zz@zz-oppose.example.invalid'], 'pendant' => [], 'temoin' => []];
+    foreach ($fiches as $cas => $attrs) {
+        $ids[$cas] = fsbFederation($espace, $attrs + ['siren' => $sirens[$cas] = F::siren(), 'denomination' => 'ZZ ' . $cas], ['sigle' => 'ZZ' . $cas]);
+    }
+    F::opposerOrganisation($espace, $sirens['siren']);
+    F::opposerOrganisation(F::espace(), $sirens['temoin']);
+    ListeSuppression::inscrire('zz@zz-oppose.example.invalid', ListeSuppression::MANUEL, 'test');
+    fsbSimuler(function (string $q) use ($espace, $sirens): array {
+        if (! str_contains($q, 'pendant')) {
+            return ['https://zz-temoin.test/'];
+        }
+        F::opposerOrganisation($espace, $sirens['pendant']);
+
+        return ['https://zz-pendant.test/'];
+    }, ['zz-pendant.test' => fsbPage('SIREN ' . $sirens['pendant']), 'zz-temoin.test' => fsbPage('SIREN ' . $sirens['temoin'])]);
+
+    expect(fsbLancer())->toBe(0)->and(Artisan::output())->toContain('opposees : 3')
+        ->and(fsbLancer(['--reessayer' => true]))->toBe(0)
+        ->and(fsbRequetesBrave())->toHaveCount(2);
+    foreach (['siren', 'adresse', 'pendant'] as $cas) {
+        $f = DB::table('companies')->where('id', $ids[$cas])->first();
+        expect([$f->website, $f->website_method])->toBe([null, null]);
+    }
+    expect(DB::table('companies')->where('id', $ids['temoin'])->value('website'))->toBe('https://zz-temoin.test/');
+});
+
+test('registre des oppositions illisible : arret en echec, aucune requete payee', function () {
+    fsbFederation(fsbEspace());
+    fsbSimuler(fn (string $q): array => []);
+    DB::listen(fn ($q) => str_contains($q->sql, 'envoi_oppositions_registre') ? throw new RuntimeException('panne') : null);
+
+    expect(fsbLancer())->toBe(1)->and(Artisan::output())->toContain('Oppositions illisibles')->and(fsbRequetesBrave())->toBe([]);
 });

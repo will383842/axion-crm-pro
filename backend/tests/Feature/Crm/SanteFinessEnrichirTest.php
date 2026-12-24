@@ -582,3 +582,14 @@ it('--classer sans --apply via Artisan : rien n\'est écrit, sortie en totaux se
     expect(DB::table('companies')->where('id', $id)->value('phone'))->toBeNull();
     expect($sortie)->toContain('ESSAI À BLANC')->toContain('fiches à classer : 1')->not->toContain('01 40 00 00 01')->not->toContain($siret);
 });
+
+it('numéro au registre de l\'espace : fiche écartée, jamais pour le refus d\'un autre espace', function () {
+    $espace = F::espace();
+    [[$a, $sa], [$b, $sb]] = [ficheSante($espace), ficheSante($espace)];
+    F::opposerNumero($espace, '0140000001');
+    F::opposerNumero(F::espace(), '0140000002');
+
+    $r = bilanSante($espace, csvSante([ligneSante($sa), ['telephone' => '01 40 00 00 02'] + ligneSante($sb)]));
+
+    expect(DB::table('companies')->whereIn('id', [$a, $b])->orderBy('id')->pluck('phone')->all())->toBe([null, '0140000002'])->and($r['opposition'])->toBe(1);
+});

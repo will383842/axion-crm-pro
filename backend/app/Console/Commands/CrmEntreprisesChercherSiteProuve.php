@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Crm\FichesProtegees;
+use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Presse\SiteMedia;
 use App\Crm\Sites\CandidatsSite;
@@ -111,6 +112,7 @@ class CrmEntreprisesChercherSiteProuve extends Command
         'proteges' => 'sites saisis, de source connue ou fiches protégées : jamais remplacés',
         'erreurs' => 'erreurs (non marquées)',
         'ecartes' => 'écartés (fiche modifiée pendant la lecture)',
+        'opposees' => 'organisations opposées : ni lues, ni écrites',
         'paquets' => 'paquets validés',
     ];
 
@@ -309,6 +311,8 @@ class CrmEntreprisesChercherSiteProuve extends Command
     {
         $delta = [];
         $aujourdhui = Carbon::parse($this->aujourdhui, VerificationSite::FUSEAU);
+        $dernier = (int) $fiches[count($fiches) - 1]->id;
+        $fiches = $this->sansOpposees($fiches, $delta);
 
         // 0. Ce que chaque fiche demande.
         $aReessayer = [];
@@ -353,6 +357,9 @@ class CrmEntreprisesChercherSiteProuve extends Command
         // 2. Candidats.
         $this->chercher($aChercher, $lecteur, $finder);
 
+        // Une opposition a pu arriver pendant la lecture des sites.
+        $fiches = $this->sansOpposees($fiches, $delta);
+
         // 3. Écrire, dans UNE transaction par paquet, avec le curseur. À blanc :
         // AUCUNE écriture, ni transaction — un `SELECT count(*)` au même WHERE.
         if (! $dryRun) {
@@ -394,7 +401,7 @@ class CrmEntreprisesChercherSiteProuve extends Command
                 }
             }
             if (! $dryRun) {
-                CurseurTraitement::ecrire($this->workspaceId, $cle, (int) $fiches[count($fiches) - 1]->id);
+                CurseurTraitement::ecrire($this->workspaceId, $cle, $dernier);
                 DB::commit();
             }
         } catch (Throwable $e) {
@@ -408,6 +415,21 @@ class CrmEntreprisesChercherSiteProuve extends Command
             $this->bilan[$k] = ($this->bilan[$k] ?? 0) + $n;
         }
         $this->bilan['paquets']++;
+    }
+
+    /**
+     * Le paquet sans les organisations opposées par leur SIREN : une lecture pour tout le paquet.
+     *
+     * @param  list<stdClass>  $fiches
+     * @param  array<string, int>  $delta
+     * @return list<stdClass>
+     */
+    private function sansOpposees(array $fiches, array &$delta): array
+    {
+        $opposees = GardeCoordonnees::organisationsOpposees($this->workspaceId, array_filter(array_column($fiches, 'siren', 'id')));
+        $delta['opposees'] = ($delta['opposees'] ?? 0) + count($opposees);
+
+        return array_values(array_filter($fiches, static fn (stdClass $f): bool => ! isset($opposees[$f->id])));
     }
 
     /**

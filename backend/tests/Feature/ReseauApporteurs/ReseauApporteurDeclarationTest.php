@@ -293,3 +293,16 @@ test('V3-06b déclaration d’un autre établissement (SIRET) d’un SIREN connu
         ->and(DB::table('companies')->where('id', $fiche)->value('denomination'))->toBe('Siège')
         ->and(DB::table('propositions_champs')->where('champ', 'denomination')->value('valeur_proposee'))->toBe('Autre Nom');
 });
+
+test('téléphone d’entreprise opposé par son seul numéro : retiré, déclaration et contact gardés', function (bool $connue, bool $memeEspace) {
+    F::opposerNumero($memeEspace ? decEspace() : F::espace(), '0199000001');
+    if ($connue) {
+        DB::table('companies')->insert(['workspace_id' => decEspace(), 'siren' => '123456789', 'denomination' => 'Société Fictive Test', 'discovery_source' => 'test', 'signals' => '{}', 'metadata' => '{}']);
+    }
+
+    decAppel(decCorps(['phone' => '01 99 00 00 01']))->assertOk()
+        ->assertJsonPath('resultat', ($connue ? 'entreprise_rapprochee' : 'entreprise_creee') . ':contact_cree');
+
+    $e = DB::table('companies')->first();
+    expect($e->phone)->toBe($memeEspace ? null : '01 99 00 00 01')->and($e->city)->toBe('Lyon')->and(DB::table('contacts')->count())->toBe(1);
+})->with(['fiche absente' => [false], 'fiche connue' => [true]])->with(['opposé' => [true], 'témoin, autre espace' => [false]]);

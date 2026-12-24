@@ -5,7 +5,6 @@ namespace App\Crm\Pharmacies;
 use App\Crm\Emails\QualificationEmail;
 use App\Crm\FichesProtegees;
 use App\Crm\Taxonomy;
-use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
 use SplFileObject;
@@ -318,12 +317,12 @@ final class ContactsOsm
     private function traiter(string $workspaceId, array $lot, array $fiches, bool $appliquer, array &$bilan): void
     {
         WorkspaceContext::run($workspaceId, function () use ($workspaceId, $lot, $fiches, $appliquer, &$bilan): void {
-            $variantes = [];
+            $numeros = [];
             $emails = [];
             foreach ($lot as $id => $ajouts) {
                 foreach ([$ajouts['phone'] ?? null, $fiches[$id]['phone']] as $tel) {
                     if (is_string($tel) && $tel !== '') {
-                        array_push($variantes, ...ListeSuppression::variantesTelephone($tel));
+                        $numeros[] = $tel;
                     }
                 }
                 foreach ([$ajouts['email_generic'] ?? null, $fiches[$id]['email']] as $mail) {
@@ -333,7 +332,7 @@ final class ContactsOsm
                 }
             }
             $liste = new TelephonesFiness;
-            $opposes = $liste->opposes(array_values(array_unique($variantes)));
+            $opposes = TelephonesFiness::opposes($workspaceId, $numeros);
             $emailsOpposes = $liste->emailsOpposes(array_values(array_unique($emails)));
             $organisations = TelephonesFiness::organisationsOpposees($workspaceId, array_map(static fn (array $f): string => $f['siren'], array_intersect_key($fiches, $lot)));
 
@@ -341,7 +340,7 @@ final class ContactsOsm
                 $f = $fiches[$id];
                 $bloque = isset($organisations[$id]);
                 foreach ([$ajouts['phone'] ?? null, $f['phone']] as $tel) {
-                    if (is_string($tel) && $tel !== '' && array_intersect(ListeSuppression::variantesTelephone($tel), $opposes) !== []) {
+                    if (is_string($tel) && isset($opposes[$tel])) {
                         $bloque = true;
                     }
                 }

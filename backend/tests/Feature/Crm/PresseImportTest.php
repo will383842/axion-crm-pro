@@ -21,6 +21,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -465,4 +466,30 @@ test('🔴 A09 — --provenance-seulement : une ancre qui désigne une fiche À 
         ->and(piCompteur($r['sortie'], 'provenances_liste_retenues'))->toBe(0)
         ->and($meta['emails_liste_presse'] ?? null)->toBeNull()
         ->and(piVolumes())->toBe($volumes);
+});
+
+test('numero oppose dans l espace : ni sur la fiche ni sur le media ; le meme refus ailleurs ne compte pas', function () {
+    F::opposerNumero($this->espace, '0400000001');
+    F::opposerNumero(F::espace(), '0400000002');
+
+    piImporter([piLigne(['journaliste' => null]), piLigne(['identifiant' => 'presse:zz:temoin', 'nom' => 'ZZ Temoin', 'telephone' => '04 00 00 00 02', 'journaliste' => null])]);
+
+    foreach (['presse:zz:quotidien-1' => false, 'presse:zz:temoin' => true] as $ref => $ecrit) {
+        $f = DB::table('companies')->where('foreign_id', $ref)->first();
+        $m = DB::table('media')->where('company_id', $f->id)->first();
+        expect([$f->phone !== null, $m->phone !== null])->toBe([$ecrit, $ecrit])->and($m->website)->not->toBeNull();
+    }
+});
+
+test('fiche deja connue et opposee par son SIREN : le media ne recoit ni site, ni numero, ni adresse', function () {
+    piImporter([piLigne(['journaliste' => null, 'site' => null, 'telephone' => null, 'email_redaction' => null])]);
+    DB::table('companies')->where('foreign_id', 'presse:zz:quotidien-1')->update(['siren' => '900000021']);
+    F::opposerOrganisation($this->espace, '900000021');
+
+    piImporter([piLigne(['journaliste' => null])]);
+
+    $f = DB::table('companies')->where('foreign_id', 'presse:zz:quotidien-1')->first();
+    $m = DB::table('media')->where('company_id', $f->id)->first();
+    expect([$f->website, $f->phone, $f->email_generic, $m->website, $m->phone, $m->email])->toBe(array_fill(0, 6, null))
+        ->and((string) $f->metadata)->not->toContain('redaction@');
 });

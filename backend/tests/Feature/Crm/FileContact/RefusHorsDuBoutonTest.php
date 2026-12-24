@@ -222,8 +222,9 @@ test('témoin et coût : personne sans refus, rien au registre ; aucune requête
     $creation = fn () => rhbSite($this->cie, 'p-neuve', 'site:2', null, '0199000075', 'Neuve');
 
     expect($lecturesDeMarque($site('0199000070')))->toBe(0)->and($lecturesDeMarque($site('0199000071')))->toBe(1)->and($lecturesDeMarque($creation))->toBe(0)
-        ->and($lecturesDeMarque(fn () => rhbCollecte(['first_name' => 'Zoe', 'last_name' => 'Fictif', 'email' => 'zoe@fictive.example.invalid', 'phone' => '0199000079'])))->toBe(0)
-        ->and($lecturesDeMarque(fn () => rhbCollecte(['first_name' => 'Ana', 'last_name' => 'Neuve', 'email' => 'ana@fictive.example.invalid', 'phone' => '0199000078'])))->toBe(0)
+        // Collecte : UNE lecture par message, celle de `GardeCoordonnees` avant l'écriture (numéros refusés par un contact de la fiche) ; aucune par personne.
+        ->and($lecturesDeMarque(fn () => rhbCollecte(['first_name' => 'Zoe', 'last_name' => 'Fictif', 'email' => 'zoe@fictive.example.invalid', 'phone' => '0199000079'])))->toBe(1)
+        ->and($lecturesDeMarque(fn () => rhbCollecte(['first_name' => 'Ana', 'last_name' => 'Neuve', 'email' => 'ana@fictive.example.invalid', 'phone' => '0199000078'])))->toBe(1)
         ->and(DB::table('envoi_oppositions_registre')->count())->toBe(0);
 });
 

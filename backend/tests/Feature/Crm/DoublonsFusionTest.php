@@ -26,6 +26,7 @@ use App\Crm\Doublons\Rapprochement;
 use App\Crm\Doublons\RefusFusion;
 use App\Crm\FichesProtegees;
 use App\Services\Audit\AuditHashChain;
+use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -621,4 +622,34 @@ test('IDCC / OPCO (O14) : gardée siro, absorbée saisie — la SAISIE passe sur
     expect($lire($this->garde))->toMatchArray(['id' => $ligneGarde, 'idcc' => '1486', 'opco' => 'atlas', 'source' => 'siro', 'siret' => '00000000000017'])
         ->and($lire($this->absorbee))->toMatchArray(['id' => $ligneAbsorbee, 'idcc' => '2216', 'opco' => 'akto', 'source' => 'saisie', 'siret' => null])
         ->and(DB::table('companies_opco')->where('workspace_id', $this->ws)->count())->toBe(2);
+});
+
+// ── Oppositions : la fusion reste permise, seule la recopie est filtrée ────
+
+test('recopie : une coordonnée opposée reste sur la fiche absorbée, jamais posée sur la gardée', function (string $cas, array $attendu) {
+    $siren = (string) DB::table('companies')->where('id', $this->garde)->value('siren');
+    DB::table('companies')->where('id', $this->garde)->update(['website' => null]);
+    match ($cas) {
+        'fiche gardée opposée' => F::opposerOrganisation($this->ws, $siren),
+        'valeurs opposées' => [F::opposerNumero($this->ws, '0400000010'), ListeSuppression::inscrire('contact@zz-omega.example.invalid', ListeSuppression::MANUEL, 'test')],
+        'témoin, autre espace' => [F::opposerOrganisation($autre = F::espace(), $siren), F::opposerNumero($autre, '0400000010')],
+    };
+    $lire = fn (int $id): array => array_values((array) DB::table('companies')->where('id', $id)->first(['website', 'phone', 'email_generic']));
+    $absorbee = $lire($this->absorbee);
+
+    $fusion = dfFusionner($this->ws, $this->garde, $this->absorbee);
+
+    expect(array_map(is_string(...), $lire($this->garde)))->toBe($attendu)->and($lire($this->absorbee))->toBe($absorbee);
+    dfAnnuler($this->ws, $fusion);
+    expect($lire($this->garde))->toBe([null, null, null]);
+})->with([
+    ['fiche gardée opposée', [false, false, false]],
+    ['valeurs opposées', [true, false, false]],
+    ['témoin, autre espace', [true, true, true]],
+]);
+
+test('oppositions illisibles : la fusion est refusée, rien d’écrit', function () {
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => null]);
+
+    dfRefusSansEcriture($this->ws, 'oppositions_illisibles', $this->garde, $this->absorbee);
 });

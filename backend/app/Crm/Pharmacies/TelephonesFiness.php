@@ -2,6 +2,7 @@
 
 namespace App\Crm\Pharmacies;
 
+use App\Crm\Collecte\NumeroOppose;
 use App\Crm\FichesProtegees;
 use App\Crm\Opposition\StatutOpposition;
 use App\Support\ListeSuppression;
@@ -19,7 +20,7 @@ use Throwable;
  *    jamais par SIRET seul sur `companies` ;
  *  - `companies.phone` n'est écrit que s'il est NULL ou vide (condition portée par l'UPDATE) ;
  *  - forme stockée : 10 chiffres « 0XXXXXXXXX », comme les autres collectes du CRM ;
- *  - numéros en liste d'opposition (`opt_out`, mêmes variantes que l'ingestion) et numéros
+ *  - numéros opposés (`NumeroOppose`, toutes listes) et numéros
  *    invalides écartés ;
  *  - fiches protégées (FichesProtegees), fermées ou non diffusibles à l'INSEE, `non_officine` ou écartées : jamais touchées
  *    (SELECT et chaque UPDATE) ; numéro ou e-mail générique en opposition : fiche entière écartée ;
@@ -262,9 +263,9 @@ final class TelephonesFiness
             [$fiches, $extra] = $this->fiches($workspaceId, array_keys($lot));
 
             // Plan par fiche, puis une seule requête d'opposition pour tout le paquet.
-            /** @var array<int, array{tel: ?string, source: string, ajouts: array<string, mixed>, email: string, existant: list<string>}> $plans */
+            /** @var array<int, array{tel: ?string, source: string, ajouts: array<string, mixed>, email: string}> $plans */
             $plans = [];
-            $variantes = [];
+            $numeros = [];
             $emails = [];
             $locale = ['trouvees' => 0, 'exclues' => 0, 'exclues_non_diffusibles' => 0, 'personnes_physiques_traitees' => 0, 'pp_sans_repli_ej' => 0, 'pp_adresse_sans_lieu_dit' => 0, 'deja_renseignees' => 0, 'invalides' => 0, 'gps_hors_france' => 0];
             $absentes = array_values(array_diff(array_keys($lot), array_keys($fiches)));
@@ -320,17 +321,18 @@ final class TelephonesFiness
                     continue;
                 }
                 if ($tel !== null) {
-                    array_push($variantes, ...ListeSuppression::variantesTelephone($tel));
+                    $numeros[] = $tel;
                 }
                 // Téléphone déjà présent sur la fiche : également contrôlé contre l'opposition.
-                $existant = $phoneVide ? [] : ListeSuppression::variantesTelephone($f->phone);
-                array_push($variantes, ...$existant);
+                if (! $phoneVide) {
+                    $numeros[] = $f->phone;
+                }
                 if ($extra[$id]['email'] !== '') {
                     $emails[] = $extra[$id]['email'];
                 }
-                $plans[$id] = ['tel' => $tel, 'source' => $source, 'ajouts' => $ajouts, 'email' => $extra[$id]['email'], 'existant' => $existant];
+                $plans[$id] = ['tel' => $tel, 'source' => $source, 'ajouts' => $ajouts, 'email' => $extra[$id]['email']];
             }
-            $opposes = $this->opposes(array_values(array_unique($variantes)));
+            $opposes = self::opposes($workspaceId, $numeros);
             $emailsOpposes = $this->emailsOpposes(array_values(array_unique($emails)));
             $organisations = self::organisationsOpposees($workspaceId, array_map(static fn (array $x): string => $x['siren'], array_intersect_key($extra, $plans)));
 
@@ -338,8 +340,7 @@ final class TelephonesFiness
                 'adr_a_ajouter' => 0, 'adr_ajoutees' => 0, 'gps_a_ajouter' => 0, 'gps_ajoutees' => 0, 'date_a_ajouter' => 0, 'date_ajoutees' => 0];
             foreach ($plans as $id => $p) {
                 // Organisation (SIREN), numéro à ajouter, numéro déjà présent OU e-mail générique en opposition : la fiche entière est écartée.
-                if (isset($organisations[$id]) || ($p['tel'] !== null && array_intersect(ListeSuppression::variantesTelephone($p['tel']), $opposes) !== [])
-                    || array_intersect($p['existant'], $opposes) !== []
+                if (isset($organisations[$id]) || ($p['tel'] !== null && isset($opposes[$p['tel']])) || isset($opposes[$fiches[$id]->phone])
                     || ($p['email'] !== '' && isset($emailsOpposes[mb_strtolower($p['email'])]))) {
                     $n['opposition']++;
 
@@ -530,19 +531,14 @@ final class TelephonesFiness
     }
 
     /**
-     * @param  list<string>  $variantes
-     * @return list<string> variantes (chiffres) présentes en liste d'opposition business
+     * @internal réutilisé par EnrichissementFinessSante, ContactsOsm et ContactsOsmSiret
+     *
+     * @param  list<string>  $numeros  tels qu'écrits ; un seul appel par paquet
+     * @return array<string, true> ceux qui sont opposés (`NumeroOppose` : toutes listes, toutes écritures). Lève si on ne sait pas : paquet en échec.
      */
-    public function opposes(array $variantes): array
+    public static function opposes(string $workspaceId, array $numeros): array
     {
-        if ($variantes === []) {
-            return [];
-        }
-        $in = implode(', ', array_fill(0, count($variantes), '?'));
-
-        return array_values(array_map('strval', DB::table('opt_out')->where('scope', 'business')
-            ->whereRaw("regexp_replace(phone, '[^0-9]', '', 'g') IN ({$in})", $variantes)
-            ->selectRaw("regexp_replace(phone, '[^0-9]', '', 'g') AS chiffres")->pluck('chiffres')->all()));
+        return array_fill_keys(NumeroOppose::lesquels($workspaceId, $numeros), true);
     }
 
     /**

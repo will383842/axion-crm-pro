@@ -108,6 +108,7 @@ class MediaEnrich extends Command
         $lastId = 0;
         $processed = 0;
         $enriched = 0;
+        $personnes = 0;
 
         $selection = function () use ($shards, $shard, $autonomousOnly, $sansEmail, $siteVerifie, $refresh): Builder {
             $q = DB::table('media')
@@ -167,15 +168,18 @@ class MediaEnrich extends Command
                 $phones = array_values(array_unique($harvest['phones']));
 
                 // Relu après la lecture du site : une saisie ou une opposition arrivée entre-temps compte. Fiche à la corbeille comprise.
-                $m = DB::selectOne('SELECT m.id, m.workspace_id, m.website, m.siren, m.email, m.phone, m.socials, m.company_id, c.siren AS fiche_siren, c.email_generic, c.phone AS fiche_phone
-                    FROM media m LEFT JOIN companies c ON c.id = m.company_id WHERE m.id = ? AND m.deleted_at IS NULL', [$m->id]);
-                if ($m === null) {
+                $relu = OppositionsMedia::relire((int) $m->id);
+                if ($relu === null) {
                     continue;
                 }
-                $fiche = $m->company_id === null ? null : (object) ['id' => $m->company_id, 'siren' => $m->fiche_siren, 'email_generic' => $m->email_generic, 'phone' => $m->fiche_phone];
-                $lues = count($validEmails) + count($phones);
-                [$validEmails, $phones] = MediasOpposes::lire(static fn (): array => (new OppositionsMedia(new StatutOpposition, (string) $m->workspace_id))->permises($m, $fiche, $validEmails, $phones));
-                $ecartes += count($validEmails) + count($phones) < $lues ? 1 : 0;
+                [$m, $fiche] = $relu;
+                $lus = count($phones);
+                [$validEmails, $phones, $opposition] = MediasOpposes::lire(static fn (): array => (new OppositionsMedia(new StatutOpposition, (string) $m->workspace_id))->permises($m, $fiche, $validEmails, $phones));
+                if ($opposition) {
+                    $ecartes++;
+                } elseif (count($phones) < $lus) {
+                    $personnes++;
+                }
 
                 $socials = json_decode((string) ($m->socials ?? '{}'), true);
                 if (! is_array($socials)) {
@@ -216,9 +220,9 @@ class MediaEnrich extends Command
         }
 
         if ($dryRun) {
-            $this->info("Simulation — médias lus : {$processed}, auraient été enrichis (email/tél à poser) : {$enriched}. Écartés (opposition) : {$ecartes}.");
+            $this->info("Simulation — médias lus : {$processed}, auraient été enrichis (email/tél à poser) : {$enriched}. Écartés (opposition) : {$ecartes}. Numéro d’une personne connue, non posé : {$personnes}.");
         } else {
-            $this->info("Médias traités : {$processed}, enrichis (email/tél posé) : {$enriched}. Écartés (opposition) : {$ecartes}.");
+            $this->info("Médias traités : {$processed}, enrichis (email/tél posé) : {$enriched}. Écartés (opposition) : {$ecartes}. Numéro d’une personne connue, non posé : {$personnes}.");
         }
 
         return self::SUCCESS;

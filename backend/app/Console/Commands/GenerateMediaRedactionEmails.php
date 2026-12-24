@@ -2,10 +2,14 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Medias\MediasOpposes;
+use App\Crm\Medias\OppositionsMedia;
+use App\Crm\Opposition\StatutOpposition;
 use App\Models\Media;
 use App\Models\Workspace;
 use App\Services\Email\MxEmailValidator;
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -21,10 +25,13 @@ use Illuminate\Support\Facades\DB;
  *
  * REPRENABLE : ne traite que les médias sans email → un 2e run reprend là où le
  * 1er s'est arrêté (les emails écrits sortent d'office du périmètre). Borné par
- * `--limit`, transactionnel par chunk. Le MX check est un simple lookup DNS
+ * `--limit`, écrit média par média. Le MX check est un simple lookup DNS
  * (léger), donc pas de service systemd nécessaire.
  *
  * ⚠️ JAMAIS d'adresse nominative (prénom.nom@) — uniquement des boîtes rédaction.
+ *
+ * Oppositions ({@see OppositionsMedia}), relues juste avant chaque écriture : ni adresse pour un média opposé, ni adresse opposée. Dans
+ * ce second cas on n'en fabrique pas une autre : ce serait contourner le refus.
  */
 class GenerateMediaRedactionEmails extends Command
 {
@@ -32,7 +39,7 @@ class GenerateMediaRedactionEmails extends Command
         {--limit=0 : Nombre max de médias à traiter (0 = tous)}
         {--dry-run : Ne rien écrire, juste compter}
         {--workspace= : Workspace UUID cible (default: le plus ancien)}
-        {--batch=200 : Taille de chunk (borne mémoire + transaction)}';
+        {--batch=200 : Taille de chunk (borne mémoire)}';
 
     protected $description = 'Génère des emails rédaction déterministes (redaction@/contact@…) validés MX pour les médias sans email. Reprenable.';
 
@@ -68,7 +75,9 @@ class GenerateMediaRedactionEmails extends Command
         $processed = 0;   // médias examinés
         $written = 0;     // emails écrits
         $rejected = 0;    // médias sans aucun candidat valide
+        $ecartes = 0;     // médias opposés, ou dont l'adresse trouvée est opposée
         $start = microtime(true);
+        $libre = MediasOpposes::clause('media.workspace_id', ['media.siren'], ['media.company_id']);
 
         // Cache MX par domaine : plusieurs médias partagent parfois le même site,
         // et surtout on ne relance jamais 2× le même lookup dans un run.
@@ -97,32 +106,30 @@ class GenerateMediaRedactionEmails extends Command
 
             $lastId = 0;
 
+            // REPRENABLE : les emails déjà écrits sortent du périmètre (email null).
+            $selection = static fn (): Builder => Media::query()
+                ->where('workspace_id', $workspaceId)
+                ->whereNull('email')
+                ->whereNotNull('website')
+                ->where('website', '<>', '')
+                ->when(
+                    $confirmedOnly,
+                    fn ($q) => $q->where('website_status', 'found'),
+                    fn ($q) => $q->where(
+                        fn ($w) => $w->where('website_status', '<>', 'found')
+                            ->orWhereNull('website_status'),
+                    ),
+                );
+            $ecartes += MediasOpposes::lire(static fn (): int => $selection()->whereRaw("NOT {$libre}")->count());
+
             while (true) {
-                // REPRENABLE : les emails déjà écrits sortent du périmètre (email null).
-                $medias = Media::query()
-                    ->where('workspace_id', $workspaceId)
-                    ->whereNull('email')
-                    ->whereNotNull('website')
-                    ->where('website', '<>', '')
-                    ->when(
-                        $confirmedOnly,
-                        fn ($q) => $q->where('website_status', 'found'),
-                        fn ($q) => $q->where(
-                            fn ($w) => $w->where('website_status', '<>', 'found')
-                                ->orWhereNull('website_status'),
-                        ),
-                    )
-                    ->where('id', '>', $lastId)
-                    ->orderBy('id')
-                    ->limit($batch)
-                    ->get(['id', 'website', 'website_status']);
+                $medias = MediasOpposes::lire(static fn () => $selection()->whereRaw($libre)->where('id', '>', $lastId)->orderBy('id')->limit($batch)->get(['id', 'website', 'website_status']));
 
                 if ($medias->isEmpty()) {
                     break;
                 }
 
                 $lastId = (int) $medias->last()->id;
-                $updates = []; // [mediaId => email]
 
                 foreach ($medias as $media) {
                     $processed++;
@@ -163,16 +170,20 @@ class GenerateMediaRedactionEmails extends Command
                         continue;
                     }
 
-                    $updates[$media->id] = $chosen;
-                    $written++;
+                    $relu = OppositionsMedia::relire($media->id);
+                    if ($relu === null || (string) $relu[0]->email !== '') {
+                        continue; // supprimé ou saisi entre-temps
+                    }
+                    if (MediasOpposes::lire(static fn (): array => (new OppositionsMedia(new StatutOpposition, (string) $workspaceId))->permises($relu[0], $relu[1], [$chosen], []))[0] === []) {
+                        $ecartes++;
+
+                        continue;
+                    }
+                    $written += $dryRun ? 1 : $this->poser($media->id, $chosen);
 
                     if ($limit > 0 && $processed >= $limit) {
                         break;
                     }
-                }
-
-                if (! $dryRun && $updates !== []) {
-                    $this->flush($updates);
                 }
 
                 $elapsed = max(1, (int) round(microtime(true) - $start));
@@ -186,43 +197,20 @@ class GenerateMediaRedactionEmails extends Command
         }
 
         $label = $dryRun ? 'DRY-RUN (aucune écriture)' : 'Terminé';
-        $this->info("✅ {$label} : {$processed} médias · {$written} emails rédaction · {$rejected} sans candidat valide.");
+        $this->info("✅ {$label} : {$processed} médias · {$written} emails rédaction · {$rejected} sans candidat valide · {$ecartes} écartés (opposition).");
 
         return self::SUCCESS;
     }
 
     /**
-     * Écrit un chunk d'emails en une transaction (bulk UPDATE ... FROM VALUES).
+     * Pose l'adresse si le média n'en a toujours pas. Un email rédaction validé ⇒ média enrichi (COALESCE conserve le 1er
+     * enriched_at). Cohérent avec le backfill de la migration taxonomy.
      *
-     * @param  array<int, string>  $updates  mediaId => email
+     * @return int 1 si elle est écrite, 0 si une autre est arrivée entre-temps
      */
-    private function flush(array $updates): void
+    private function poser(int $id, string $email): int
     {
-        $now = now()->format('Y-m-d H:i:sP');
-        $rows = [];
-        // Deux placeholders de tête (dans l'ordre d'apparition dans le SQL) :
-        // enriched_at puis updated_at.
-        $bindings = [$now, $now];
-
-        foreach ($updates as $id => $email) {
-            $rows[] = '(?::bigint, ?::text)';
-            $bindings[] = $id;
-            $bindings[] = $email;
-        }
-
-        $values = implode(',', $rows);
-        // Un email rédaction validé ⇒ média enrichi (COALESCE conserve le 1er
-        // enriched_at). Cohérent avec le backfill de la migration taxonomy.
-        $sql = "UPDATE media AS m
-                SET email = v.email,
-                    enrich_status = 'enriched',
-                    enriched_at = COALESCE(m.enriched_at, ?::timestamptz),
-                    updated_at = ?::timestamptz
-                FROM (VALUES {$values}) AS v(id, email)
-                WHERE m.id = v.id
-                  AND m.email IS NULL"; // garde-fou anti-course (idempotent)
-
-        DB::transaction(fn () => DB::update($sql, $bindings));
+        return DB::update("UPDATE media SET email = ?, enrich_status = 'enriched', enriched_at = COALESCE(enriched_at, now()), updated_at = now() WHERE id = ? AND email IS NULL", [$email, $id]);
     }
 
     /**

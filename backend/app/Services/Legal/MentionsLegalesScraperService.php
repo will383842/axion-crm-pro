@@ -113,6 +113,9 @@ class MentionsLegalesScraperService
         'Contact général' => ['contact', 'info', 'infos', 'information', 'accueil', 'hello', 'bonjour', 'welcome', 'mail', 'societe'],
     ];
 
+    /** Le dernier `scrape()` a lu une adresse opposée ou en rebond dur : elle n'est pas écrite. */
+    public bool $adresseEcartee = false;
+
     public function __construct(
         private readonly ?MxEmailValidator $emailValidator = null,
         private ?LecturePageAccueil $lecteur = null,
@@ -143,6 +146,7 @@ class MentionsLegalesScraperService
      */
     public function scrape(Company $company): bool
     {
+        $this->adresseEcartee = false;
         if (! $company->website) {
             return false;
         }
@@ -153,13 +157,16 @@ class MentionsLegalesScraperService
         }
 
         // UN filtre pour tout ce qui suit (contacts, email_generic, phone, contact_channels), relu APRÈS la lecture du site.
+        $lues = $this->extractAllUsableEmails($body);
         ['opposee' => $opposee, 'adresses' => $emails, 'numeros' => $phones] = GardeCoordonnees::filtrer(
             (string) $company->workspace_id,
-            $this->extractAllUsableEmails($body),
+            $lues,
             $this->extractAllPhones($body),
             $company->siren,
             $company->email_generic,
+            (int) $company->id,
         );
+        $this->adresseEcartee = count($emails) < count($lues);
         if ($opposee) {
             return false;
         }

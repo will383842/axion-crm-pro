@@ -66,10 +66,11 @@ declare(strict_types=1);
  * « référentiels » : les trois tables recopiées d'`AutoClassifierService`
  * disparaissent avec leurs trois entrées), puis le 2026-10-01 (187/204 →
  * 186/201 — audience presse : les membres sont calculés par
- * `AudienceBuilderService::lignesMembres`, typée). Ne peuvent que DÉCROÎTRE.
+ * `AudienceBuilderService::lignesMembres`, typée), puis le 2026-12-24 (180/195 — gardes
+ * des médias : deux entrées d'`ImportMediaPressKit` et de `MediaFindWebsites` devenues inutiles). Ne peuvent que DÉCROÎTRE.
  */
-const BASELINE_MAX_ENTREES = 186;
-const BASELINE_MAX_ERREURS = 201;
+const BASELINE_MAX_ENTREES = 180;
+const BASELINE_MAX_ERREURS = 195;
 
 /**
  * Chemins sur lesquels aucune entrée de baseline n'est tolérée.

@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Tests\Feature\Envoi\Routes\BaseRoutesEnvoi;
+use Tests\Support\MembreJoignable;
 
 /** R11, corrections d'audit : le code ne fuit pas dans les journaux, verrou d'espace, clé d'idempotence, 3 codes par 15 minutes. */
 uses(BaseRoutesEnvoi::class)->group('envoi');
@@ -29,7 +30,7 @@ function csPret($t): string
     $ws = $t->ws->id;
     DB::statement('SET session_replication_role = replica');
     $audience = DB::table('email_audiences')->insertGetId(['workspace_id' => $ws, 'name' => 'Audience ' . Str::random(5), 'member_count' => 1]);
-    DB::table('audience_members')->insert(['audience_id' => $audience, 'company_id' => 1, 'workspace_id' => $ws]);
+    MembreJoignable::dansAudience($ws, (int) $audience);
     DB::statement('SET session_replication_role = origin');
     $boite = (string) Str::uuid();
     DB::table('envoi_boites')->insert(['id' => $boite, 'workspace_id' => $ws, 'adresse' => 'boite@exemple.test', 'hote' => 'smtp.exemple.test', 'port' => 587, 'identifiants_chiffres' => 'x', 'limite_jour' => 20]);
@@ -151,7 +152,7 @@ function csCampagneConcurrente(int $codesDeja): array
     $proprio->table('workspaces')->insert(['id' => $ws, 'slug' => 'zz-cs-' . substr($ws, 0, 6), 'name' => 'Concurrence code', 'settings' => '{}', 'cost_cap_eur' => 100, 'is_active' => true, 'created_at' => now(), 'updated_at' => now()]);
     $proprio->statement("SET session_replication_role = 'replica'");
     $audience = $proprio->table('email_audiences')->insertGetId(['workspace_id' => $ws, 'name' => 'Concurrence', 'member_count' => 1]);
-    $proprio->table('audience_members')->insert(['audience_id' => $audience, 'company_id' => 1, 'workspace_id' => $ws]);
+    MembreJoignable::dansAudience($ws, (int) $audience, 'pgsql_owner');
     $proprio->statement("SET session_replication_role = 'origin'");
     $proprio->table('envoi_boites')->insert(['id' => $boite, 'workspace_id' => $ws, 'adresse' => 'boite@exemple.test', 'hote' => 'smtp.exemple.test', 'port' => 587, 'identifiants_chiffres' => 'x']);
     $cible = ['type' => 'audience', 'reference' => (string) $audience, 'libelle' => 'x'];
@@ -168,7 +169,7 @@ function csCampagneConcurrente(int $codesDeja): array
         putenv('ENVOI_CLES_CODES_CAMPAGNE');
         putenv('MAIL_MAILER_AUTH');
         $proprio->statement("SET session_replication_role = 'replica'");
-        foreach (['envoi_campagnes_journal', 'envoi_campagne_codes', 'envoi_campagnes', 'envoi_boites', 'audience_members', 'email_audiences'] as $t) {
+        foreach (['envoi_campagnes_journal', 'envoi_campagne_codes', 'envoi_campagnes', 'envoi_boites', 'audience_members', 'email_audiences', 'contacts', 'companies'] as $t) {
             $proprio->table($t)->where('workspace_id', $ws)->delete();
         }
         $proprio->table('workspaces')->where('id', $ws)->delete();

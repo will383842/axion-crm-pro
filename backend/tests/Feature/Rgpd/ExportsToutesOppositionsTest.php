@@ -530,3 +530,19 @@ test('entreprises : la personne opposée est en corbeille, son adresse ne ressor
     DB::table('contacts')->where('id', $z['zoe'])->update(['deleted_at' => now()]);
     expect(etoLignes($this, 'companies/export', 'Dénomination')['ZZ']['Email'])->toBe('');
 });
+
+test('journaliste et média rattachés à deux entreprises : l’adresse de la personne opposée ne ressort par aucune des deux', function () {
+    [$sienne, $duMedia] = [F::fiche($this->ws, 'ZZ SIENNE', ['email_generic' => 'jo@zz.example.test']), F::fiche($this->ws, 'ZZ DU MEDIA', ['email_generic' => 'jo@zz.example.test'])];
+    $m = DB::table('media')->insertGetId(['workspace_id' => $this->ws, 'name' => 'ZZ', 'media_type' => 'radio', 'company_id' => $duMedia]);
+    etoProfilOppose($this->ws, 'zz.jo');
+    etoProfilOppose($this->ws, 'zz.al');
+    $journaliste = fn (string $nom, string $email, ?string $slug) => DB::table('journalists')->insert(['workspace_id' => $this->ws, 'media_id' => $m, 'company_id' => $sienne, 'first_name' => 'Jo', 'last_name' => $nom, 'email' => $email, 'linkedin_slug' => $slug]);
+    $journaliste('Martin', 'jo@zz.example.test', 'zz.jo');
+    // Et dans l'autre sens : un contact opposé de l'entreprise du média ferme la même adresse chez un confrère.
+    F::contact($this->ws, $duMedia, 'Al', 'REFUSE', ['email' => 'al@zz.example.test', 'linkedin_url' => 'https://www.linkedin.com/in/zz.al']);
+    $journaliste('Durand', 'al@zz.example.test', null);
+
+    $l = etoLignes($this, 'companies/export', 'Dénomination');
+    expect($l['ZZ SIENNE']['Email'])->toBe('')->and($l['ZZ DU MEDIA']['Email'])->toBe('')
+        ->and($this->get('/api/v1/journalists/export')->assertOk()->streamedContent())->not->toContain('@zz.example.test');
+});

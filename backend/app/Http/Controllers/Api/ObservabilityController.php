@@ -323,7 +323,7 @@ class ObservabilityController extends Controller
             return $lire();
         } catch (\Throwable $e) {
             $tropLente = DelaiRequeteSql::estDepassement($e);
-            Log::warning("observability.{$rubrique} indisponible", ['exception' => $e->getMessage()]);
+            Log::warning("observability.{$rubrique} indisponible", TracePanne::de($e));
             if (! $tropLente) {
                 if ($this->dansLaRequete) {
                     throw $e;

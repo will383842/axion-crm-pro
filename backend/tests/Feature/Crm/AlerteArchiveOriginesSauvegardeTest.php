@@ -44,7 +44,7 @@ beforeEach(function () {
 test('alerte refusée par la base : la transaction de l appelant va au bout', function (string $code) {
     // Refus de la base au 2e propriétaire : le premier est déjà écrit.
     DB::statement("CREATE FUNCTION zz_aao_refus() RETURNS trigger LANGUAGE plpgsql AS \$f\$ BEGIN
-        IF (SELECT count(*) FROM notifications WHERE type = NEW.type) > 0 THEN RAISE EXCEPTION 'refus fictif' USING ERRCODE = '{$code}'; END IF; RETURN NEW; END \$f\$");
+        IF (SELECT count(*) FROM notifications WHERE type = NEW.type) > 0 THEN RAISE EXCEPTION 'deadlock detected' USING ERRCODE = '{$code}'; END IF; RETURN NEW; END \$f\$");
     DB::statement('CREATE TRIGGER zz_aao_refus BEFORE INSERT ON notifications FOR EACH ROW EXECUTE FUNCTION zz_aao_refus()');
 
     [$espace, $alertes] = ($this->appelant)();

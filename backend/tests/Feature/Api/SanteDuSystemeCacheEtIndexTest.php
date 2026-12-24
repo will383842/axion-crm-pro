@@ -46,6 +46,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Tests\Support\DoublonsFixtures as F;
+use Tests\Support\StatistiquesPlanStables;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -225,6 +226,46 @@ test('recalcul différé incomplet : rien n est écrit, un warning est journalis
         ->once();
 });
 
+test('une rubrique qui tombe alors qu un ancien résumé est en cache est nommée, quel que soit son âge', function (int $heures, string $table, string $rubrique) {
+    $ws = sdsEspace('zz-sds-panne', 2);
+    $this->actingAs(sdsCompte($ws));
+    $this->getJson(SDS_URL)->assertOk()->assertJsonPath('data.indisponibles', []);
+    F::fiche($ws, 'ZZ Archivée tard', ['archive_reason' => 'no_email']);
+    $this->travel($heures)->hours();
+
+    $enPanne = true;
+    DB::connection()->beforeExecuting(static function (string $sql) use (&$enPanne, $table): void {
+        if ($enPanne && str_contains($sql, $table)) {
+            throw new RuntimeException('ZZ panne simulée');
+        }
+    });
+
+    // Première ouverture : l'ancien résumé, daté, et le recalcul après la réponse. Ensuite, la panne se voit.
+    $this->getJson(SDS_URL)->assertOk();
+    sdsJouerLesRappelsDifferes();
+    $this->getJson(SDS_URL)->assertOk()
+        ->assertJsonPath("data.{$rubrique}", null)
+        ->assertJsonPath('data.indisponibles', [$rubrique])
+        ->assertJsonPath('data.archive_reasons.no_email', 3);
+
+    // Réparée : le résumé complet reprend sa place.
+    $enPanne = false;
+    $this->travel(2)->minutes();
+    $this->getJson(SDS_URL)->assertOk();
+    sdsJouerLesRappelsDifferes();
+    $this->getJson(SDS_URL)->assertOk()->assertJsonPath('data.indisponibles', [])->assertJsonPath('data.archive_reasons.no_email', 3);
+})->with([
+    [2, 'crm_outbound_events', 'outbound'], [20, 'crm_outbound_events', 'outbound'], [23, 'crm_outbound_events', 'outbound'],
+    // Sans filet : à froid c'est un 500 (F39-007) ; ici il n'y a plus personne à qui le rendre.
+    [2, 'scraper_runs', 'waterfall_errors_24h'],
+]);
+
+test('servi depuis le cache, le résumé dit quand même si le journal des actions n écrit plus', function () {
+    $this->actingAs(sdsCompte(sdsEspace('zz-sds-journal', 1)));
+    $this->getJson(SDS_URL)->assertOk()->assertJsonStructure(['data' => ['journal_actions']]);
+    $this->getJson(SDS_URL)->assertOk()->assertJsonStructure(['data' => ['journal_actions']]);
+});
+
 // ── Délai SQL ───────────────────────────────────────────────────────────────
 
 test('la route est bornée à vingt secondes de SQL', function () {
@@ -339,17 +380,53 @@ test('index idx_companies_google_places_en_attente présent, valide, et au préd
         ->and($index->def)->not->toMatch("/'enriched_at'(::text)?\)* IS NOT NULL/");
 });
 
-test('sous axion_app : les deux comptages de la santé du système passent par leur index', function () {
+/**
+ * Ce que d'autres tests laissent derrière eux, même annulés : un index de motifs gonflé, puis les compteurs d'un `ANALYZE` (`pg_class`
+ * s'écrit hors transaction) avec peu de fiches archivées. Un autre index de l'espace coûte alors moins, et le test rougissait
+ * selon l'ordre.
+ */
+function sdsStatistiquesDUnAutreTest(Connection $proprietaire): void
+{
+    foreach (["'no_email'", "CASE WHEN g % 50 = 0 THEN 'no_email' END"] as $motif) {
+        $proprietaire->beginTransaction();
+        try {
+            $ws = (string) Str::uuid();
+            $proprietaire->table('workspaces')->insert(['id' => $ws, 'slug' => 'zz-sds-stat', 'name' => 'ZZ', 'settings' => '{}', 'cost_cap_eur' => 1, 'is_active' => true]);
+            $proprietaire->insert("INSERT INTO companies (workspace_id, siren, denomination, archive_reason)
+                SELECT ?, lpad(g::text, 9, '0'), 'ZZ ' || g, {$motif} FROM generate_series(1, 5000) g", [$ws]);
+            StatistiquesPlanStables::analyser($proprietaire, ['companies']);
+        } finally {
+            $proprietaire->rollBack();
+        }
+        if ($motif === "'no_email'") {
+            $proprietaire->statement('VACUUM companies');
+        }
+    }
+}
+
+test('sous axion_app : les deux comptages de la santé du système passent par leur index', function (bool $apresUnAutreTest) {
     $role = sdsApp()->selectOne('SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user');
     expect($role->rolsuper)->toBeFalse()->and($role->rolbypassrls)->toBeFalse();
 
     $espace = (string) Str::uuid();
+    $proprietaire = DB::connection('pgsql_owner');
+    if ($apresUnAutreTest) {
+        sdsStatistiquesDUnAutreTest($proprietaire);
+    }
 
-    $planGoogle = sdsPlan($espace, ObservabilityController::requeteGooglePlacesEnAttente($espace)->selectRaw('count(*) AS aggregate'));
+    // Plans d'une table SANS statistique, autovacuum coupé : ils ne dépendent plus de l'ordre des tests.
+    [$planGoogle, $planArchives] = StatistiquesPlanStables::figer($proprietaire, ['companies'], static function () use ($proprietaire, $espace): array {
+        StatistiquesPlanStables::rendre($proprietaire, ['companies']);
+
+        return [
+            sdsPlan($espace, ObservabilityController::requeteGooglePlacesEnAttente($espace)->selectRaw('count(*) AS aggregate')),
+            sdsPlan($espace, ObservabilityController::requeteMotifsArchivage($espace)),
+        ];
+    }, $proprietaire);
+    $proprietaire->disconnect();
+
     expect($planGoogle)->toContain('idx_companies_google_places_en_attente')
         ->and($planGoogle)->not->toContain('Seq Scan');
-
-    $planArchives = sdsPlan($espace, ObservabilityController::requeteMotifsArchivage($espace));
     expect($planArchives)->toContain('idx_companies_archive_reason')
         ->and($planArchives)->not->toContain('Seq Scan');
-});
+})->with(['base au repos' => [false], 'après un ANALYZE annulé' => [true]]);

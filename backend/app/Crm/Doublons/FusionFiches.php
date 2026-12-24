@@ -15,6 +15,7 @@ use App\Crm\Propositions\ValeurOpposee;
 use App\Services\Audit\AuditHashChain;
 use App\Support\LinkedinSlug;
 use App\Support\TotalListe;
+use Illuminate\Database\DeadlockException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -31,8 +32,9 @@ use stdClass;
  * Une fusion, dans UNE transaction courte (jamais plusieurs fusions dans la
  * même : le nombre de verrous reste celui d'une seule fusion) :
  *
- *  1. verrouille les deux fiches (ordre des identifiants : pas d'interblocage)
- *     et la paire de la file ;
+ *  1. verrouille les deux fiches, la paire de la file, puis les contacts en
+ *     cause — même ordre à l'annulation, identifiants croissants : deux
+ *     opérations simultanées s'attendent, sans interblocage ;
  *  2. refuse — sans rien écrire — deux SIREN différents, une fiche à la
  *     corbeille, une paire déjà traitée, deux fédérations, un lien de réseau
  *     entre les deux, des homonymes aux coordonnées contradictoires, et, en
@@ -167,6 +169,13 @@ final class FusionFiches
 
     /** `companies.metadata` : les contacts qu'une annulation n'a pas pu rendre à cette fiche (repartis plus haut) : leur refus y compte toujours. */
     public const CLE_NON_RENDUS = 'contacts_non_rendus';
+
+    /** Les contacts d'une fiche absorbée et leurs homonymes de la gardée. Valeurs : gardée, espace, absorbée. */
+    private const HOMONYMES_SQL = "FROM contacts ct_abs
+             JOIN contacts ct_gar
+               ON ct_gar.workspace_id = ct_abs.workspace_id
+              AND ct_gar.normalized_hash = encode(digest(normalize_name(coalesce(ct_abs.first_name, '') || '_' || ct_abs.last_name) || '_' || CAST(? AS BIGINT)::TEXT, 'sha256'), 'hex')
+             WHERE ct_abs.workspace_id = ? AND ct_abs.company_id = ?";
 
     /** Bornes de `ancresAbsorbees` : niveaux de chaîne, fiches absorbées. */
     public const ANCRES_NIVEAUX_MAX = 16;
@@ -415,11 +424,11 @@ final class FusionFiches
             });
         } catch (FusionABlanc) {
             return 0;
-        } catch (QueryException $e) {
+        } catch (QueryException|DeadlockException $e) {
             // Un déclencheur (boucle de réseau, espace incohérent) ou une clé a
             // refusé : la transaction est annulée en entier. Seul le code
             // d'état part : le message SQL peut citer des valeurs.
-            throw new RefusFusion('erreur_base', 'SQLSTATE ' . $e->getCode());
+            throw self::refusDeLaBase($e);
         }
 
         TotalListe::oublier($workspaceId);
@@ -448,13 +457,25 @@ final class FusionFiches
             });
         } catch (FusionABlanc $blanc) {
             return $blanc->bilan;
-        } catch (QueryException $e) {
-            throw new RefusFusion('erreur_base', 'SQLSTATE ' . $e->getCode());
+        } catch (QueryException|DeadlockException $e) {
+            throw self::refusDeLaBase($e);
         }
 
         TotalListe::oublier($workspaceId);
 
         return $bilan;
+    }
+
+    /** Interblocage, sérialisation, verrou non obtenu : recommencer suffit. Dans une transaction imbriquée (l'audit), Laravel en fait une `DeadlockException`. */
+    private static function refusDeLaBase(QueryException|DeadlockException $e): RefusFusion
+    {
+        $code = (string) ($e instanceof DeadlockException ? $e->getPrevious() ?? $e : $e)->getCode();
+
+        return new RefusFusion(match (true) {
+            $e instanceof DeadlockException, in_array($code, ['40P01', '40001', '55P03'], true) => 'concurrence',
+            $code === '57014' => 'delai_depasse',
+            default => 'erreur_base',
+        }, 'SQLSTATE ' . $code);
     }
 
     // ── La fusion ───────────────────────────────────────────────────────────
@@ -510,6 +531,7 @@ final class FusionFiches
             }
         }
         $this->refuserLiensDeReseau($ws, $gardeId, $absorbeeId);
+        $this->verrouillerContacts($ws, 'SELECT id FROM contacts WHERE workspace_id = ? AND company_id = ? UNION ALL SELECT ct_gar.id ' . self::HOMONYMES_SQL, [$ws, $absorbeeId, $gardeId, $ws, $absorbeeId]);
         $jumeaux = $this->jumeaux($ws, $gardeId, $absorbeeId);
 
         $etaitProtegee = $this->estProtegee($ws, $absorbeeId);
@@ -820,7 +842,7 @@ final class FusionFiches
     }
 
     /**
-     * Relie les homonymes d'une fusion ({@see self::CLE_HOMONYMES}). Rejouable : un lien déjà là n'est pas réécrit.
+     * Relie les homonymes d'une fusion ({@see self::CLE_HOMONYMES}), déjà verrouillés. Rejouable : un lien déjà là n'est pas réécrit.
      *
      * @param  list<array{absorbee_contact: int, garde_contact: int, ...}>  $jumeaux
      */
@@ -833,8 +855,6 @@ final class FusionFiches
         }
         $de = self::tableau([...$absorbes, ...$gardes]);
         $cle = self::CLE_HOMONYMES;
-        // Toujours par identifiant croissant : deux traitements ne s'attendent pas l'un l'autre.
-        DB::select('SELECT id FROM contacts WHERE workspace_id = ? AND id = ANY(?::bigint[]) ORDER BY id FOR NO KEY UPDATE', [$ws, $de]);
         DB::update(
             "UPDATE contacts SET metadata = CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END
                     || jsonb_build_object('{$cle}', COALESCE(metadata -> '{$cle}', '[]'::jsonb) || l.ajout)
@@ -898,16 +918,19 @@ final class FusionFiches
         return $champs;
     }
 
-    /** @return array<int, stdClass> identifiant => fiche */
-    private function verrouillerFiches(string $ws, int $a, int $b): array
+    /**
+     * @param  list<int>  $contacts  leurs fiches du moment sont prises aussi
+     * @return array<int, stdClass> identifiant => fiche
+     */
+    private function verrouillerFiches(string $ws, int $a, int $b, array $contacts = []): array
     {
         $cols = implode(', ', array_merge(
             ['id', 'siren', 'country_code', 'foreign_id', 'denomination_normalized', 'postcode', 'website', 'discovery_source', 'deleted_at', 'metadata'],
             array_diff(self::CHAMPS_FICHE, ['website']),
         ));
         $lignes = DB::select(
-            "SELECT {$cols} FROM companies WHERE workspace_id = ? AND id IN (?, ?) ORDER BY id FOR UPDATE",
-            [$ws, min($a, $b), max($a, $b)],
+            "SELECT {$cols} FROM companies WHERE workspace_id = ? AND id = ANY(?::bigint[] || ARRAY(SELECT company_id FROM contacts WHERE workspace_id = ? AND id = ANY(?::bigint[]))) ORDER BY id FOR UPDATE",
+            [$ws, self::tableau([$a, $b]), $ws, self::tableau($contacts)],
         );
         $fiches = [];
         foreach ($lignes as $l) {
@@ -917,6 +940,17 @@ final class FusionFiches
         }
 
         return $fiches;
+    }
+
+    /**
+     * Les contacts qu'une fusion ou son annulation va écrire, pris EN UNE FOIS par identifiant croissant, APRÈS les fiches. Toute autre
+     * prise suivrait l'ordre physique de la table : deux opérations simultanées pourraient s'attendre l'une l'autre.
+     *
+     * @param  list<int|string>  $valeurs
+     */
+    private function verrouillerContacts(string $ws, string $ids, array $valeurs): void
+    {
+        DB::select("SELECT id FROM contacts WHERE workspace_id = ? AND id = ANY(ARRAY({$ids})) ORDER BY id FOR NO KEY UPDATE", [$ws, ...$valeurs]);
     }
 
     private function verrouillerPaire(string $ws, int $flagId, int $gardeId, int $absorbeeId): void
@@ -983,13 +1017,7 @@ final class FusionFiches
             $cols[] = "ct_gar.{$c} AS gar_{$c}";
         }
         $lignes = DB::select(
-            'SELECT ct_abs.id AS absorbee_contact, ct_gar.id AS garde_contact, ' . implode(', ', $cols) . '
-             FROM contacts ct_abs
-             JOIN contacts ct_gar
-               ON ct_gar.workspace_id = ct_abs.workspace_id
-              AND ct_gar.normalized_hash = encode(digest(normalize_name(coalesce(ct_abs.first_name, \'\') || \'_\' || ct_abs.last_name) || \'_\' || CAST(? AS BIGINT)::TEXT, \'sha256\'), \'hex\')
-             WHERE ct_abs.workspace_id = ? AND ct_abs.company_id = ?
-             ORDER BY ct_abs.id',
+            'SELECT ct_abs.id AS absorbee_contact, ct_gar.id AS garde_contact, ' . implode(', ', $cols) . ' ' . self::HOMONYMES_SQL . ' ORDER BY ct_abs.id',
             [$gardeId, $ws, $absorbeeId],
         );
 
@@ -1089,19 +1117,24 @@ final class FusionFiches
     /** @return array<string, int> */
     private function defaire(string $ws, int $fusionId, string $operateur): array
     {
-        $fusion = DB::selectOne(
-            'SELECT * FROM fusions_fiches WHERE workspace_id = ? AND id = ? FOR UPDATE',
-            [$ws, $fusionId],
-        );
+        $lire = 'SELECT * FROM fusions_fiches WHERE workspace_id = ? AND id = ?';
+        $fusion = DB::selectOne($lire, [$ws, $fusionId]);
+        if (! $fusion instanceof stdClass) {
+            throw new RefusFusion('fusion_introuvable');
+        }
+        $gardeId = (int) $fusion->garde_id;
+        $absorbeeId = (int) $fusion->absorbee_id;
+        // Reprendre une adresse recopiée recalcule le score de la fiche où l'homonyme se trouve MAINTENANT : prise ici, avec les deux autres.
+        $aReprendre = array_filter((array) (json_decode((string) $fusion->journal, true)['jumeaux'] ?? []), static fn (mixed $j): bool => isset($j['champs']['email_status']));
+        $fiches = $this->verrouillerFiches($ws, $gardeId, $absorbeeId, array_map('intval', array_column($aReprendre, 'garde_contact')));
+        // Relue APRÈS les fiches : un import tient la fiche avant d'écrire au journal (`noterRattachement`).
+        $fusion = DB::selectOne("{$lire} FOR UPDATE", [$ws, $fusionId]);
         if (! $fusion instanceof stdClass) {
             throw new RefusFusion('fusion_introuvable');
         }
         if ($fusion->annulee_at !== null) {
             throw new RefusFusion('deja_annulee');
         }
-        $gardeId = (int) $fusion->garde_id;
-        $absorbeeId = (int) $fusion->absorbee_id;
-        $fiches = $this->verrouillerFiches($ws, $gardeId, $absorbeeId);
         if (! isset($fiches[$gardeId])) {
             throw new RefusFusion('gardee_introuvable');
         }
@@ -1122,7 +1155,11 @@ final class FusionFiches
         };
 
         // Une fusion d'avant `CLE_HOMONYMES` n'a pas relié ses homonymes : fait ici, pour celle-ci et toutes celles en cours qui la touchent.
-        self::lierHomonymes($ws, self::jumeauxEnCours($ws, [$gardeId, $absorbeeId]));
+        $jumeaux = self::jumeauxEnCours($ws, [$gardeId, $absorbeeId]);
+        $this->verrouillerContacts($ws, 'SELECT unnest(?::bigint[])', [self::tableau([
+            ...self::liste($deplacements['contacts'] ?? []), ...array_column($jumeaux, 'absorbee_contact'), ...array_column($jumeaux, 'garde_contact'),
+        ])]);
+        self::lierHomonymes($ws, $jumeaux);
 
         // La fiche absorbée sort de la corbeille EN PREMIER : ses lignes y
         // reviennent ensuite.

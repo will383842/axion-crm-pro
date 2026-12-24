@@ -1,0 +1,61 @@
+<?php
+
+use App\Services\Http\SsrfGuard;
+use App\Support\WorkspaceContext;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\Support\CasNombreux;
+use Tests\Support\DnsFictif;
+use Tests\TestCase;
+
+/*
+ * Les deux outils des fichiers de test lents ne changent rien à ce qu'un cas voit : la connexion gardée ouverte ne laisse rien passer
+ * d'un cas à l'autre, et le DNS fictif n'enlève à la garde SSRF que la question posée au vrai résolveur.
+ */
+uses(TestCase::class, CasNombreux::class);
+
+final class OtlTemoin
+{
+    /** @var list<int> sessions Postgres vues, une par cas */
+    public static array $sessions = [];
+}
+
+afterEach(fn () => DnsFictif::reel());
+
+test('connexion gardée : chaque cas trouve une session neuve, puis la salit pour le suivant', function () {
+    $lire = fn (string $reglage): string => (string) DB::selectOne('SELECT current_setting(?, true) AS v', [$reglage])->v;
+
+    expect($lire(WorkspaceContext::PG_SETTING))->toBe('')
+        ->and($lire('search_path'))->toBe('public')->and($lire('TimeZone'))->toBe((string) config('database.connections.pgsql.timezone'))
+        ->and(DB::selectOne('SELECT current_user = session_user AS o')->o)->toBeTrue()
+        ->and(DB::selectOne("SELECT to_regclass('pg_temp.zz_temoin') IS NULL AS o")->o)->toBeTrue()
+        ->and(DB::selectOne("SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()")->n)->toBe(0);
+
+    OtlTemoin::$sessions[] = (int) DB::selectOne('SELECT pg_backend_pid() AS p')->p;
+    expect(array_unique(OtlTemoin::$sessions))->toHaveCount(1); // la même session : c'est bien elle qui est remise à neuf
+
+    DB::commit(); // rien n'est écrit ; hors transaction, les réglages qui suivent survivent à l'annulation de fin de cas
+    DB::select('SELECT set_config(?, ?, false)', [WorkspaceContext::PG_SETTING, (string) Str::uuid()]);
+    DB::statement("SET TIME ZONE 'Asia/Tokyo'");
+    DB::statement('SET search_path TO pg_catalog');
+    DB::statement('CREATE TEMP TABLE zz_temoin (a int)');
+    DB::select('SELECT pg_advisory_lock(424242)');
+    DB::statement('SET ROLE "' . config('database.connections.pgsql_app.username') . '"');
+    DB::beginTransaction();
+})->with(['premier', 'deuxième', 'troisième']);
+
+test('DNS fictif : un nom ne se résout pas, tout le reste de la garde SSRF tient', function () {
+    DnsFictif::muet();
+    $ancien = getenv('SSRF_GUARD_REQUIRE_DNS');
+    putenv('SSRF_GUARD_REQUIRE_DNS=1');
+    try {
+        expect(SsrfGuard::verifier('https://zz-temoin.test/'))->toBe(['ok' => false, 'reason' => 'dns_no_records', 'ip' => null]);
+    } finally {
+        putenv($ancien === false ? 'SSRF_GUARD_REQUIRE_DNS' : "SSRF_GUARD_REQUIRE_DNS={$ancien}");
+    }
+
+    expect(SsrfGuard::verifier('https://zz-temoin.test/')['ok'])->toBeTrue()
+        ->and(SsrfGuard::verifier('http://127.0.0.1/')['ok'])->toBeFalse()
+        ->and(SsrfGuard::verifier('http://[::1]/')['ok'])->toBeFalse()
+        ->and(SsrfGuard::verifier('https://zz-temoin.test:8080/', [80, 443])['reason'])->toBe('deny_port:8080');
+});

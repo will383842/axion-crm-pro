@@ -113,7 +113,7 @@ test('route du site : notification ET e-mail, contexte rendu, et un rejeu ne re-
     expect((string) serProprio()->table('notifications')->where('workspace_id', $ws)->where('type', 'alerte.attention')->value('body'))->toContain('Demandes ouvertes : 1');
     Mail::assertSent(AlerteMail::class, 1);
 
-    serPosterSite($ws, 'zz.ser@example.invalid', 1)->assertOk();
+    serPosterSite($ws, 'zz.ser@example.invalid', -1)->assertOk(); // signé APRÈS le premier, même si la seconde change entre les deux : sinon 401 anti-rejeu
     expect(serNotifications($ws))->toBe(1);
 });
 

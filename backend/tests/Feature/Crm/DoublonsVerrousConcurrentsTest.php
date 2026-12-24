@@ -195,4 +195,37 @@ test('code rendu par la base : concurrence ou vraie erreur', function (string $c
     }
     $panne = false;
     expect(dvcFusionner($this->ws, $d, $a))->toBeGreaterThan(0);
-})->with([['40P01', 'concurrence'], ['40001', 'concurrence'], ['55P03', 'concurrence'], ['57014', 'concurrence'], ['23514', 'erreur_base']]);
+})->with([['40P01', 'concurrence'], ['40001', 'concurrence'], ['55P03', 'concurrence'], ['57014', 'delai_depasse'], ['23514', 'erreur_base']]);
+
+test('interblocage pendant l’écriture d’audit (transaction imbriquée) : même refus, rien n’est écrit, à la fusion comme à l’annulation', function () {
+    [$a, $d] = [F::sansSiren($this->ws, 'ZZ Verrou A'), F::sansSiren($this->ws, 'ZZ Verrou D')];
+    F::contact($this->ws, $a, 'Zoe', 'ZZVERROU');
+    $etat = fn (): array => array_map(fn (string $t): string => DB::table($t)->where('workspace_id', $this->ws)->orderBy('id')->get()->toJson(), ['companies', 'contacts', 'fusions_fiches']);
+    // La VRAIE chaîne d'audit : elle ouvre sa transaction, où Laravel change l'erreur en `DeadlockException`. Rien n'y est validé ici.
+    $avecAudit = new FusionFiches(new AuditHashChain);
+    DB::connection()->beforeExecuting(function (string $sql): void {
+        if (str_contains($sql, 'pg_advisory_xact_lock')) {
+            $e = new PDOException('SQLSTATE[40P01]: Deadlock detected: 7 ERROR:  deadlock detected');
+            (new ReflectionProperty(Exception::class, 'code'))->setValue($e, '40P01');
+            throw new QueryException('pgsql', $sql, [], $e);
+        }
+    });
+    $refuse = function (Closure $geste) use ($etat): void {
+        $avant = $etat();
+        $recu = null;
+        try {
+            WorkspaceContext::run($this->ws, $geste);
+        } catch (Throwable $e) {
+            $recu = $e;
+        }
+        expect($recu)->toBeInstanceOf(RefusFusion::class)
+            ->and($recu->raison)->toBe('concurrence')
+            ->and($recu->getMessage())->toContain('40P01')
+            ->and(DB::transactionLevel())->toBe(0)
+            ->and($etat())->toBe($avant);
+    };
+
+    $refuse(fn () => $avecAudit->fusionner($this->ws, $d, $a, Rapprochement::NOM_CP, FusionFiches::MODE_MANUEL));
+    $fusion = dvcFusionner($this->ws, $d, $a);
+    $refuse(fn () => $avecAudit->annuler($this->ws, $fusion));
+});

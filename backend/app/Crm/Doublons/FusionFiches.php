@@ -15,6 +15,7 @@ use App\Crm\Propositions\ValeurOpposee;
 use App\Services\Audit\AuditHashChain;
 use App\Support\LinkedinSlug;
 use App\Support\TotalListe;
+use Illuminate\Database\DeadlockException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -423,7 +424,7 @@ final class FusionFiches
             });
         } catch (FusionABlanc) {
             return 0;
-        } catch (QueryException $e) {
+        } catch (QueryException|DeadlockException $e) {
             // Un déclencheur (boucle de réseau, espace incohérent) ou une clé a
             // refusé : la transaction est annulée en entier. Seul le code
             // d'état part : le message SQL peut citer des valeurs.
@@ -456,7 +457,7 @@ final class FusionFiches
             });
         } catch (FusionABlanc $blanc) {
             return $blanc->bilan;
-        } catch (QueryException $e) {
+        } catch (QueryException|DeadlockException $e) {
             throw self::refusDeLaBase($e);
         }
 
@@ -465,12 +466,16 @@ final class FusionFiches
         return $bilan;
     }
 
-    /** Interblocage, sérialisation, verrou non obtenu, délai dépassé (à l'écran, attendre un verrou finit ainsi) : recommencer suffit. */
-    private static function refusDeLaBase(QueryException $e): RefusFusion
+    /** Interblocage, sérialisation, verrou non obtenu : recommencer suffit. Dans une transaction imbriquée (l'audit), Laravel en fait une `DeadlockException`. */
+    private static function refusDeLaBase(QueryException|DeadlockException $e): RefusFusion
     {
-        $code = (string) $e->getCode();
+        $code = (string) ($e instanceof DeadlockException ? $e->getPrevious() ?? $e : $e)->getCode();
 
-        return new RefusFusion(in_array($code, ['40P01', '40001', '55P03', '57014'], true) ? 'concurrence' : 'erreur_base', 'SQLSTATE ' . $code);
+        return new RefusFusion(match (true) {
+            $e instanceof DeadlockException, in_array($code, ['40P01', '40001', '55P03'], true) => 'concurrence',
+            $code === '57014' => 'delai_depasse',
+            default => 'erreur_base',
+        }, 'SQLSTATE ' . $code);
     }
 
     // ── La fusion ───────────────────────────────────────────────────────────

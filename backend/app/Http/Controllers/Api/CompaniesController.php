@@ -20,15 +20,19 @@ use App\Jobs\EnrichCompanyJob;
 use App\Models\Company;
 use App\Services\Email\EmailConfidenceService;
 use App\Services\Waterfall\WaterfallOrchestrator;
+use App\Support\CelluleCsv;
+use App\Support\ChiffreLent;
 use App\Support\CompanyQueryFilters;
 use App\Support\DelaiRequeteSql;
 use App\Support\EntreprisesFermees;
 use App\Support\FichierCsv;
 use App\Support\LinkedinSlug;
 use App\Support\MasquageCoordonnees;
+use App\Support\PageDeListe;
 use App\Support\PlafondExport;
 use App\Support\TotalListe;
 use App\Support\WorkspaceContext;
+use Closure;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -126,59 +130,29 @@ class CompaniesController extends ApiController
             $query->select(array_map(static fn (string $c): string => 'companies.' . $c, $colonnes))
                 ->selectRaw(LibellesNaf::sqlLibelleSousClasse('companies') . ' AS naf_label');
 
-            // 🔴 G41-006 (S1) — LE TOTAL COUTAIT 148 FOIS LA PAGE.
+            // 🔴 G41-006 (S1) — LE TOTAL COÛTAIT 148 FOIS LA PAGE (mesure du
+            // 2026-08-20, 2,8 M de fiches : 490 ms de `count(*)` pour 3 ms de
+            // page, déjà servi par le meilleur index possible). Il vient donc
+            // d'un cache (`TotalListe`), DATÉ, et les entreprises FERMÉES selon
+            // l'INSEE y sont comptées par différence, AVANT de poser la
+            // condition (cf. `EntreprisesFermees`).
             //
-            // `paginate($perPage)` emet TOUJOURS un `select count(*)` complet
-            // avant d'aller chercher la page. Mesure du 2026-08-20 sur
-            // `axion_crm_perf4m` (2 800 000 fiches), les deux requetes du meme
-            // affichage au MEME instant :
-            //
-            //     count(*) ... Index Only Scan, Heap Fetches: 0
-            //                  1 818,064 ms froid / 490,431 ms chaud
-            //     la page  ... Index Scan, 4 tampons
-            //                      3,310 ms
-            //
-            // Le comptage est DEJA servi par le meilleur index possible
-            // (`idx_companies_ws_counts`) : aucun index ne le reparera, car
-            // compter 2,8 M de lignes exige d'en visiter 2,8 M. Le seul remede
-            // est de ne pas recompter a chaque affichage.
-            //
-            // Le 5e parametre de `paginate()` est le point d'accroche prevu par
-            // le cadre lui-meme (`Eloquent\Builder::paginate()`, l. 1120 :
-            // `$total = value($total) ?? $this->toBase()->getCountForPagination()`).
-            // En le fournissant, on saute le comptage -- et RIEN D'AUTRE ne
-            // change : le paginateur reste un `LengthAwarePaginator`, donc
-            // `total`, `per_page`, `current_page` et `last_page` gardent leur
-            // sens et leurs valeurs. C'est ce qui distingue ce correctif de
-            // `simplePaginate()`, qui aurait supprime deux de ces quatre champs
-            // et casse `CompaniesListPage.tsx:751`.
-            //
-            // Le total reste un comptage EXACT, simplement pas a la seconde
-            // pres (60 s de fraicheur). Cf. `App\Support\TotalListe`.
-            //
-            // 04/10/2026 — les entreprises FERMÉES selon l'INSEE sont masquées
-            // par défaut (`fermees=inclure|seules` pour les voir). Le total est
-            // compté PAR DIFFÉRENCE AVANT de poser la condition : toutes (plan
-            // et clé de cache inchangés) moins les fermées (petit index
-            // partiel). Cf. `App\Support\EntreprisesFermees`.
+            // Les LIGNES, elles, sont toujours lues, sans `paginate()` : il ne
+            // lit rien quand le total vaut 0, et un vieux « 0 » rendait une
+            // liste vide alors que les fiches existaient. Un total que les
+            // lignes contredisent est rendu `null` et recompté (`PageDeListe`).
             $fermees = EntreprisesFermees::mode($r->query('fermees'));
-            $total = EntreprisesFermees::total($query->toBase(), $fermees, $workspaceId);
+            $base = $query->toBase();
+            $compte = EntreprisesFermees::totalDate($base, $fermees, $workspaceId);
             EntreprisesFermees::appliquer($query, $fermees);
 
-            $page = $query->paginate(
-                $perPage,
-                // Les colonnes sont posées par `select()` ci-dessus : `paginate`
-                // ne les applique que si la requête n'en porte aucune.
-                ['*'],
-                'page',
-                null,
-                // `toBase()` et non `getEloquentBuilder()` : un comptage
-                // n'hydrate aucun modele, et `toBase()` est compris a la fois
-                // par l'enveloppe `Spatie\QueryBuilder` (reforwarde par
-                // `__call`) et par l'analyse statique, qui perd le type Spatie
-                // des le premier `->where()`.
-                $total,
-            );
+            $brutPage = $r->query('page');
+            $numero = is_numeric($brutPage) ? min(1_000_000, max(1, (int) $brutPage)) : 1;
+            $lues = $query->offset(($numero - 1) * $perPage)->limit($perPage + 1)->get();
+            $meta = PageDeListe::meta($compte, $numero, $perPage, $lues->count());
+            if ($meta['total'] === null && $compte['total'] !== null) {
+                EntreprisesFermees::recompterApres($base, $fermees, $workspaceId);
+            }
 
             // Masquage des coordonnées pour les comptes en lecture seule
             // (§2.10). On ne transforme la sortie QUE dans ce cas : pour les
@@ -191,16 +165,11 @@ class CompaniesController extends ApiController
             // `.details` (des adresses) EN CLAIR à un compte en lecture seule,
             // et les empreintes de vérification. La liste applique désormais
             // EXACTEMENT le masquage de la fiche (`masquerSiRequis`).
-            $lignes = MasquageCoordonnees::masquerSiRequis($page->items());
+            $lignes = MasquageCoordonnees::masquerSiRequis($lues->take($perPage)->values()->all());
 
             return $this->ok([
                 'data' => $lignes,
-                'meta' => [
-                    'total' => $page->total(),
-                    'per_page' => $page->perPage(),
-                    'current_page' => $page->currentPage(),
-                    'last_page' => $page->lastPage(),
-                ],
+                'meta' => $meta,
             ]);
         } catch (\Throwable $e) {
             Log::error('companies.index failed', ['exception' => $e->getMessage()]);
@@ -208,7 +177,8 @@ class CompaniesController extends ApiController
 
             return $this->ok([
                 'data' => [],
-                'meta' => ['total' => 0, 'per_page' => $perPage, 'current_page' => 1, 'last_page' => 1],
+                // Lecture impossible : le total est inconnu, pas nul.
+                'meta' => ['total' => null, 'per_page' => $perPage, 'current_page' => 1, 'last_page' => 1],
                 'degraded' => true,
             ]);
         }
@@ -236,6 +206,9 @@ class CompaniesController extends ApiController
         // La pastille « Fermée » de la ligne (fermées affichées sur demande).
         'insee_ferme_le',
     ];
+
+    /** Fraîcheur des indicateurs de l'écran Entreprises. */
+    private const STATS_FRAIS_S = 1800;
 
     public static function cleStats(string $espace): string
     {
@@ -274,19 +247,12 @@ class CompaniesController extends ApiController
         // deux fois, et jusqu'à 3 calculs identiques tenaient chacun un worker
         // PHP. Cache vide : on répond tout de suite `$vide` (`total: null`) et le
         // calcul unique part APRÈS la réponse, sous verrou.
-        if (Cache::has(self::cleStats($espace)) === false) {
-            defer(fn () => $this->rechaufferStats($espace));
-
-            return $this->ok($vide);
-        }
-
         /** @var mixed $charge */
-        $charge = Cache::flexible(
-            self::cleStats($espace),
-            [1800, 86400],
-            fn (): array => $this->calculerStatsEnContexte($espace),
-            lock: ['seconds' => 120],
-        );
+        $charge = Cache::get(self::cleStats($espace));
+        // Vide, ou plus vieux que 30 min : UN calcul part après la réponse, s'il reste une place (`ChiffreLent::avecPlace`).
+        if ($charge === null || ! ChiffreLent::estFraiche(self::cleStats($espace), self::STATS_FRAIS_S)) {
+            defer(fn () => $this->rechaufferStats($espace), 'companies:stats:' . $espace);
+        }
 
         return $this->ok(is_array($charge) ? $charge : $vide);
     }
@@ -305,23 +271,49 @@ class CompaniesController extends ApiController
             return $this->ok(['data' => []]);
         }
 
-        /** @var list<array{code: string, count: int}> $pays */
-        $pays = Cache::remember('crm:companies:pays:' . $espace, 300, function () use ($espace): array {
-            return DB::table('companies')
-                ->where('workspace_id', $espace)
-                ->whereNull('deleted_at')
-                ->whereNotNull('country_code')
-                ->where('country_code', '!=', '')
+        $pays = ChiffreLent::lire(self::clePays($espace), $espace, self::PAYS_FRAIS_S, self::calculPays($espace));
+
+        // `null` : pas encore compté. L'écran ne propose que « Tous pays » et redemande.
+        return $this->ok($pays === null ? ['data' => [], 'calcul_en_cours' => true] : ['data' => $pays]);
+    }
+
+    /** Fraîcheur du nombre de fiches par pays. */
+    public const PAYS_FRAIS_S = 300;
+
+    public static function clePays(string $espace): string
+    {
+        return 'crm:companies:pays:v2:' . $espace;
+    }
+
+    /**
+     * Les fiches par pays, SANS relire toute la table : grouper par
+     * `country_code` coûtait un balayage complet (aucun index ne porte cette
+     * colonne pour la France). On compte les pays étrangers (petit index partiel
+     * `idx_companies_workspace_country_nature`, hors France), et la France PAR
+     * DIFFÉRENCE avec le total, lu dans l'index des compteurs. La colonne est
+     * obligatoire et de forme « deux lettres » : la différence est exacte.
+     *
+     * @return Closure(): list<array{code: string, count: int}>
+     */
+    public static function calculPays(string $espace): Closure
+    {
+        return static function () use ($espace): array {
+            $fiches = static fn () => DB::table('companies')->where('workspace_id', $espace)->whereNull('deleted_at');
+            $comptes = $fiches()
+                ->whereRaw("country_code <> 'FR'::bpchar")
                 ->selectRaw('country_code as code, count(*) as count')
                 ->groupBy('country_code')
-                ->orderByDesc('count')
-                ->orderBy('code')
                 ->get()
-                ->map(fn (object $l): array => ['code' => trim((string) $l->code), 'count' => (int) $l->count])
+                ->map(static fn (object $l): array => ['code' => trim((string) $l->code), 'count' => (int) $l->count])
                 ->all();
-        });
+            $france = $fiches()->count() - array_sum(array_column($comptes, 'count'));
+            if ($france > 0) {
+                $comptes[] = ['code' => 'FR', 'count' => $france];
+            }
+            usort($comptes, static fn (array $a, array $b): int => [$b['count'], $a['code']] <=> [$a['count'], $b['code']]);
 
-        return $this->ok(['data' => $pays]);
+            return $comptes;
+        };
     }
 
     /**
@@ -340,14 +332,11 @@ class CompaniesController extends ApiController
 
         try {
             // Re-test sous verrou : un autre calcul a pu finir entre-temps.
-            if (Cache::has(self::cleStats($espace)) === false) {
-                Cache::flexible(
-                    self::cleStats($espace),
-                    [1800, 86400],
-                    fn (): array => $this->calculerStatsEnContexte($espace),
-                    lock: ['seconds' => 120],
-                );
+            if (Cache::has(self::cleStats($espace)) && ChiffreLent::estFraiche(self::cleStats($espace), self::STATS_FRAIS_S)) {
+                return true;
             }
+
+            return ChiffreLent::avecPlace(fn () => ChiffreLent::ranger(self::cleStats($espace), $this->calculerStatsEnContexte($espace)));
         } catch (\Throwable $e) {
             Log::error('companies.stats rechauffage failed', ['exception' => $e->getMessage()]);
             report($e);
@@ -357,7 +346,6 @@ class CompaniesController extends ApiController
             $verrou->release();
         }
 
-        return true;
     }
 
     /** @return array<string, mixed> */
@@ -370,11 +358,12 @@ class CompaniesController extends ApiController
      * Réchauffe le total de la liste par défaut (fermées masquées, sans
      * filtre) : même requête de base et même clé que `index()`.
      */
-    public static function rechaufferTotalDefaut(string $espace): int
+    public static function rechaufferTotalDefaut(string $espace): ?int
     {
         $base = Company::query()->whereNull('deleted_at')->where('workspace_id', $espace)->toBase();
+        EntreprisesFermees::rechaufferTotal($base, EntreprisesFermees::MASQUER, $espace);
 
-        return EntreprisesFermees::total($base, EntreprisesFermees::MASQUER, $espace);
+        return EntreprisesFermees::totalDate($base, EntreprisesFermees::MASQUER, $espace)['total'];
     }
 
     /** @return array<string, mixed> */
@@ -499,6 +488,7 @@ class CompaniesController extends ApiController
         // 🔴 AUCUNE VALEUR OPPOSÉE NE SORT (R2 de la recette V3-V4) : organisations, personnes, adresses générales et numéros sont jugés lot
         // par lot, à l'écriture, par `OppositionsExport` (la même lecture que l'écran et la porte d'envoi).
         $chargeContacts = static function (Relation $relation): void {
+            $relation->getQuery()->orderBy('contacts.id'); // même base, même fichier
             // Les personnes de la presse ne sortent que par l'export presse
             // dédié, segment presse ouvert ou non (`GardePresse`).
             GardePresse::exclureContacts($relation->getQuery(), 'contacts');
@@ -538,7 +528,7 @@ class CompaniesController extends ApiController
         // l'export ; `fermees=inclure|seules` les remet. Rien n'est effacé.
         EntreprisesFermees::appliquer($filtree, EntreprisesFermees::mode($r->query('fermees')));
         $filtree->with($hasSante
-            ? ['contacts' => $chargeContacts, 'healthPractitioners']
+            ? ['contacts' => $chargeContacts, 'healthPractitioners' => static fn (Relation $r) => $r->getQuery()->orderBy('id')]
             : ['contacts' => $chargeContacts]);
 
         $query = $filtree->getEloquentBuilder();
@@ -588,7 +578,7 @@ class CompaniesController extends ApiController
                         . rawurlencode(trim(($c->address ?? '') . ', ' . ($c->postcode ?? '') . ' ' . ($c->city_name ?? $c->city ?? '')));
                 }
                 $generique = $c->email_generic;
-                fputcsv($out, [
+                fputcsv($out, CelluleCsv::ligne([
                     $c->siren,
                     $c->denomination,
                     $c->enseigne,
@@ -603,7 +593,7 @@ class CompaniesController extends ApiController
                     $mapsUrl,
                     $contacts,
                     $specialites,
-                ]);
+                ]));
             };
             // 🔴 PLAFOND (constat G41-007, S1) : le pire cas est FINI, et le fichier DIT qu'il est coupé. Cf. App\Support\PlafondExport.
             if (PlafondExport::parcourirParLots($query, function (Collection $lot) use ($oppositions, $ecrire): void {
@@ -812,7 +802,7 @@ class CompaniesController extends ApiController
             $c->setAttribute('linkedin_illisible', isset($liens[$c->id]) && ! isset($lisibles[$c->id]));
             if (trim((string) $c->email) !== '') {
                 $adresses[] = ['email' => (string) $c->email, 'statut' => $c->email_status, 'perso' => ($c->metadata['email_nature'] ?? null) === 'perso',
-                    'opposee' => $exclue || $statuts[$c->id]['opposee'], 'verification' => VerificationEmail::statutDe($c->metadata['email_verification'] ?? null, (string) $c->email)];
+                    'opposee' => $exclue || $profil || $statuts[$c->id]['opposee'], 'verification' => VerificationEmail::statutDe($c->metadata['email_verification'] ?? null, (string) $c->email)];
             }
         }
         $company->setAttribute('joignabilite', Joignabilite::apresOppositions($company->getAttribute('joignabilite'), $adresses));

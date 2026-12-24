@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Doublons\FichesVues;
+use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Outbound\OppositionSortante;
 use App\Crm\Rgpd\SignalementDemandeEffacement;
 use App\Http\Controllers\Api\Crm\ATraiterController;
@@ -357,7 +359,9 @@ class RgpdRequestsController extends ApiController
     {
         // Opposition + signal vers le site DANS la même transaction. Demande venue du site : source
         // « demande_site » (hors liste blanche CRM) → rien n'est émis, ni à chaud ni par le rattrapage.
-        DB::transaction(function () use ($email, $demandeDuSite): void {
+        // Annulée par un interblocage, elle est rejouée entière : jamais perdue, un seul avis.
+        $vues = new FichesVues;
+        VerrousContacts::rejouer(fn () => DB::transaction(function () use ($email, $demandeDuSite, $vues): void {
             $source = $demandeDuSite ? OppositionSortante::SOURCE_DEMANDE_SITE : 'gdpr_art21_console';
             $this->dedup->addOptOut(
                 $email,
@@ -366,7 +370,7 @@ class RgpdRequestsController extends ApiController
                 reason: 'gdpr_art21',
                 scopes: DeduplicationService::UNIVERS_OPPOSITION,
             );
-            $this->erasure->opposerAuTelephone($email, $source, 'gdpr_art21');
+            $this->erasure->opposerAuTelephone($email, $source, 'gdpr_art21', $vues);
 
             if ($demandeDuSite) {
                 return;
@@ -375,7 +379,7 @@ class RgpdRequestsController extends ApiController
             foreach (DeduplicationService::UNIVERS_OPPOSITION as $portee) {
                 $sortante->signalerAdresseSansBloquer($email, $portee, 'rgpd_art21', 'console_rgpd');
             }
-        });
+        }));
 
         return [
             'opt_out_added' => true,

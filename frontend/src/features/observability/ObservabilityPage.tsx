@@ -1,18 +1,24 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Activity, AlertTriangle, MailCheck, Archive, MapPin } from 'lucide-react';
-import { Card, KpiCard, PageHeader, QueryErrorState } from '@/components/ui';
+import { Card, Chiffre, KpiCard, PageHeader, QueryErrorState } from '@/components/ui';
 import { api } from '@/lib/api';
+import { misAJour } from '@/lib/fraicheur';
+import { relireSiBesoin } from '@/lib/lecture';
 import { ReglagesTechniques } from '@/features/settings/ReglagesTechniques';
 import { CarteSauvegardes, type EtatSauvegardes } from './CarteSauvegardes';
 import { elementConcerne, libelleEvenementMetier, libelleMotifArchivage, type ElementConcerne } from './libelles';
 
 interface ObservabilitySummary {
   waterfall_errors_24h: number;
-  hunter_quota_month: { used: number; soft_limit: number; percent: number };
-  google_places_quota: { used: number; soft_limit: number; percent: number; pending_companies: number };
+  /** Une rubrique que le serveur n'a pas pu lire vaut `null` et figure dans `indisponibles` : jamais zéro. */
+  hunter_quota_month: { used: number; soft_limit: number; percent: number } | null;
+  google_places_quota: { used: number; soft_limit: number; percent: number; pending_companies: number } | null;
+  indisponibles?: string[];
   archive_reasons: Record<string, number>;
-  audience_failures_7d: number;
+  audience_failures_7d: number | null;
+  /** Date du calcul (chiffres gardés en cache côté serveur). */
+  calcule_le?: string;
   /** Présent seulement quand le serveur annonce les sauvegardes (la carte reste cachée sinon). */
   sauvegardes?: EtatSauvegardes;
   /** Écritures du journal des actions qui ont échoué (`null` : compteur illisible). Absent d'un serveur plus ancien. */
@@ -24,8 +30,19 @@ interface ObservabilitySummary {
     resource_id: string | null;
     context: Record<string, unknown> | null;
     created_at: string;
-  }>;
+  }> | null;
 }
+
+/** Les rubriques en clair, pour dire lesquelles manquent. */
+const RUBRIQUES: Readonly<Record<string, string>> = {
+  hunter_quota_month: 'quota Hunter.io',
+  google_places_quota: 'quota Google Places',
+  audience_failures_7d: 'échecs de mise à jour d’audience',
+  recent_events: 'derniers événements',
+  site_sync: 'réceptions depuis le site',
+  outbound: 'envois vers le site',
+};
+const ILLISIBLE = 'lecture impossible pour le moment';
 
 /**
  * Sprint H4 — Dashboard observabilité.
@@ -48,10 +65,11 @@ function SanteDuSysteme() {
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['observability', 'summary'],
     queryFn: async () => {
-      const res = await api.get<{ data: ObservabilitySummary }>('/observability/summary');
+      const res = await api.get<{ data: ObservabilitySummary | null }>('/observability/summary');
       return res.data.data;
     },
-    refetchInterval: 30_000,
+    // `null` : le serveur calcule encore (cache vide) ; on redemande plus vite, un temps.
+    refetchInterval: (q) => relireSiBesoin(q, q.state.data === null) || 30_000,
     // 2026-10-03 — pas de nouvel essai automatique. Avec les trois essais par
     // défaut (et 30 s de délai chacun), une réponse lente laissait l'écran
     // plus d'une minute et demie sur « Chargement… » avant d'avouer l'échec.
@@ -71,10 +89,16 @@ function SanteDuSysteme() {
       </div>
     );
   }
+  if (data === null) {
+    return <div role="status" className="text-sm text-slate-500">Le serveur calcule la santé du système : les chiffres arrivent dans un instant.</div>;
+  }
   if (!data) {
     return null;
   }
 
+  const calculeLe = misAJour(data.calcule_le);
+  const { google_places_quota: places, hunter_quota_month: hunter } = data;
+  const manquantes = (data.indisponibles ?? []).map((r) => RUBRIQUES[r] ?? r);
   const totalArchived = Object.values(data.archive_reasons).reduce((a, b) => a + b, 0);
 
   return (
@@ -82,7 +106,14 @@ function SanteDuSysteme() {
       <PageHeader
         title="État des serveurs du CRM"
         subtitle="Les traitements automatiques tournent-ils bien ? Quotas, archivages, erreurs."
+        {...(calculeLe === null ? {} : { badge: <span className="text-xs text-slate-500">Chiffres {calculeLe}</span> })}
       />
+
+      {manquantes.length > 0 ? (
+        <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          Le serveur n’a pas pu lire : {manquantes.join(', ')}. Ces chiffres sont inconnus, pas nuls.
+        </p>
+      ) : null}
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-5">
         <KpiCard
@@ -91,36 +122,36 @@ function SanteDuSysteme() {
           icon={<AlertTriangle className="size-4" />}
           tone={data.waterfall_errors_24h > 10 ? 'rose' : 'slate'}
         />
-        <KpiCard
+        {places === null ? <KpiCard label="Quota Google Places (mois)" value={<Chiffre valeur={null} />} sublabel={ILLISIBLE} icon={<MapPin className="size-4" />} tone="amber" /> : <KpiCard
           label="Quota Google Places (mois)"
-          value={`${data.google_places_quota.used} / ${data.google_places_quota.soft_limit}`}
+          value={`${places.used} / ${places.soft_limit}`}
           sublabel={
-            data.google_places_quota.pending_companies > 5000
-              ? `${data.google_places_quota.pending_companies} fiches en attente : le quota est peut-être trop bas.`
-              : data.google_places_quota.pending_companies > 0
-              ? `${data.google_places_quota.percent}% utilisé · ${data.google_places_quota.pending_companies} en attente (reprise le 1er du mois)`
-              : `${data.google_places_quota.percent}% utilisé · fiches qui ont déjà un e-mail ignorées`
+            places.pending_companies > 5000
+              ? `${places.pending_companies} fiches en attente : le quota est peut-être trop bas.`
+              : places.pending_companies > 0
+              ? `${places.percent}% utilisé · ${places.pending_companies} en attente (reprise le 1er du mois)`
+              : `${places.percent}% utilisé · fiches qui ont déjà un e-mail ignorées`
           }
-          progress={data.google_places_quota.percent}
+          progress={places.percent}
           icon={<MapPin className="size-4" />}
           tone={
-            data.google_places_quota.pending_companies > 5000
+            places.pending_companies > 5000
               ? 'rose'
-              : data.google_places_quota.percent >= 100
+              : places.percent >= 100
               ? 'rose'
-              : data.google_places_quota.percent > 80
+              : places.percent > 80
               ? 'amber'
               : 'sky'
           }
-        />
-        <KpiCard
+        />}
+        {hunter === null ? <KpiCard label="Quota Hunter.io (mois)" value={<Chiffre valeur={null} />} sublabel={ILLISIBLE} icon={<MailCheck className="size-4" />} tone="amber" /> : <KpiCard
           label="Quota Hunter.io (mois)"
-          value={`${data.hunter_quota_month.used} / ${data.hunter_quota_month.soft_limit}`}
-          sublabel={`${data.hunter_quota_month.percent}% utilisé`}
-          progress={data.hunter_quota_month.percent}
+          value={`${hunter.used} / ${hunter.soft_limit}`}
+          sublabel={`${hunter.percent}% utilisé`}
+          progress={hunter.percent}
           icon={<MailCheck className="size-4" />}
-          tone={data.hunter_quota_month.percent > 80 ? 'amber' : 'sky'}
-        />
+          tone={hunter.percent > 80 ? 'amber' : 'sky'}
+        />}
         <KpiCard
           label="Entreprises archivées"
           value={totalArchived}
@@ -129,9 +160,10 @@ function SanteDuSysteme() {
         />
         <KpiCard
           label="Échecs de mise à jour d’audience (7 j)"
-          value={data.audience_failures_7d}
+          value={<Chiffre valeur={data.audience_failures_7d} />}
+          {...(data.audience_failures_7d === null ? { sublabel: ILLISIBLE } : {})}
           icon={<Activity className="size-4" />}
-          tone={data.audience_failures_7d > 0 ? 'amber' : 'emerald'}
+          tone={data.audience_failures_7d === 0 ? 'emerald' : 'amber'}
         />
       </div>
 
@@ -171,7 +203,9 @@ function SanteDuSysteme() {
       <Card>
         <CardSection title="50 derniers événements">
           <div role="group" aria-label="50 derniers événements" tabIndex={0} className="max-h-[480px] overflow-y-auto text-sm">
-            {data.recent_events.length === 0 ? (
+            {data.recent_events === null ? (
+              <div role="status" className="text-amber-800">Les derniers événements n’ont pas pu être lus.</div>
+            ) : data.recent_events.length === 0 ? (
               <div className="text-slate-500">Aucun événement récent.</div>
             ) : (
               <table className="w-full">

@@ -52,7 +52,7 @@ class PersonTimelineController extends ConsoleController
 
         $business = ConsoleAccess::businessWorkspaceId($user);
         $vivier = ConsoleAccess::vivierWorkspaceId();
-        $vivierAccessible = $vivier !== null && ConsoleAccess::isMemberOf($user, $vivier);
+        $vivierAccessible = $vivier !== null && ConsoleAccess::peutLire($user, $vivier);
 
         if ($business === null && ! $vivierAccessible) {
             abort(403, 'Aucun univers accessible.');

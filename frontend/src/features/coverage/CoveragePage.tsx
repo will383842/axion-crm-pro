@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { api } from '@/lib/api';
@@ -16,7 +16,7 @@ import { toast } from 'sonner';
 // Deux consequences a garder en tete si l'apparence surprend : la version du
 // systeme ajoute les classes `dark:` (c'est le correctif) et `tabular-nums`
 // sur la valeur (les chiffres ne dansent plus quand le compteur change).
-import { Button, LiveBadge, Modal, PageHeader, QueryErrorState, Stat, SiDroit } from '@/components/ui';
+import { Button, Chiffre, LiveBadge, Modal, PageHeader, QueryErrorState, Stat, SiDroit } from '@/components/ui';
 
 // G42-003 — la carte est chargee A LA DEMANDE, sur ce seul ecran.
 //
@@ -35,6 +35,7 @@ import { Button, LiveBadge, Modal, PageHeader, QueryErrorState, Stat, SiDroit } 
 // prefetche. Seul `import()` coupe l'arete.
 
 import { RaccourcisCarte } from './RaccourcisCarte';
+import { refuserDegrade } from '@/lib/lecture';
 import { scoreAffichable, statsCouverture, type Cell, type Level } from './statsCouverture';
 
 const FranceCoverageMap = lazy(async () => ({
@@ -93,7 +94,7 @@ export function CoveragePage() {
     queryKey: ['coverage', level],
     queryFn: async () => {
       const r = await api.get<{ cells: Cell[]; quality_a_recalculer_pct?: number | null }>('/coverage', { params: { level } });
-      return r.data;
+      return refuserDegrade(r.data);
     },
     refetchInterval: 60_000,
   });
@@ -129,6 +130,9 @@ export function CoveragePage() {
   const echec = error !== null && data === undefined;
 
   const stats = useMemo(() => statsCouverture(cells, level), [cells, level]);
+
+  const lues = data !== undefined;
+  const chiffre = (n: number, suffixe = '') => <Chiffre valeur={lues ? n : null} enAttente={error === null} suffixe={suffixe} />;
 
   const selectedCell = selected ? cells.find((c) => c.code === selected) ?? null : null;
 
@@ -204,14 +208,14 @@ export function CoveragePage() {
       <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3">
         <KpiCard
           label="Couverture"
-          value={`${stats.pct}%`}
-          sublabel={`${stats.covered} / ${stats.denom} ${level === 'department' ? 'dépts' : level === 'region' ? 'régions' : 'villes'}`}
+          value={chiffre(stats.pct, '%')}
+          sublabel={`${lues ? `${stats.covered} / ${stats.denom} ` : ''}${level === 'department' ? 'dépts' : level === 'region' ? 'régions' : 'villes'}`}
           tone="sky"
-          progress={stats.pct}
+          {...(lues ? { progress: stats.pct } : {})}
         />
         <KpiCard
           label="Entreprises trouvées"
-          value={stats.totalAll.toLocaleString('fr-FR')}
+          value={chiffre(stats.totalAll)}
           sublabel={
             scoreVisible
               ? `dont ${stats.withScore.toLocaleString('fr-FR')} au score de qualité ≥ 50`
@@ -222,7 +226,7 @@ export function CoveragePage() {
         <KpiCard
           label="Niveau"
           value={LEVELS.find((l) => l.id === level)?.label ?? '—'}
-          sublabel={`${cells.length} zones`}
+          sublabel={lues ? `${cells.length} zones` : 'zones'}
           tone="amber"
         />
       </div>
@@ -438,7 +442,7 @@ function KpiCard({
   progress,
 }: {
   label: string;
-  value: string;
+  value: ReactNode;
   sublabel?: string;
   tone: Tone;
   progress?: number;

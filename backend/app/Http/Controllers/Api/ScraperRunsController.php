@@ -6,6 +6,7 @@ use App\Events\ScraperRunCancelled;
 use App\Jobs\DispatchScrapeJob;
 use App\Jobs\LaunchZoneScrapingJob;
 use App\Models\ScraperRun;
+use App\Support\PageDeListe;
 use App\Support\TotalListe;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -37,30 +38,35 @@ class ScraperRunsController extends ApiController
             }
             // Lot 3 (2026-10-02) — « journaux de collecte : 6,6 s ». La page
             // (25 lignes, index `idx_runs_workspace_started`) coûte 5 ms ; le
-            // `count(*)` de la pagination parcourt 7,6 M d'entrées d'index
-            // (5,2 s mesurées sous le rôle applicatif). Le total est servi
-            // depuis le cache de `TotalListe` (60 s frais, 15 min périmé).
+            // `count(*)` parcourt 7,6 M d'entrées d'index : il vient d'un cache
+            // DATÉ (`TotalListe`). Les lignes sont toujours lues, et un total
+            // qu'elles contredisent est rendu `null` (`PageDeListe`).
             $parPage = min(100, max(1, (int) $r->query('per_page', 25)));
-            $total = $workspaceId !== null
-                ? TotalListe::pour($query->toBase(), (string) $workspaceId)
-                : null;
-            $page = $query->paginate($parPage, ['*'], 'page', null, $total);
+            $brutPage = $r->query('page');
+            $numero = is_numeric($brutPage) ? min(1_000_000, max(1, (int) $brutPage)) : 1;
+            $base = $query->toBase();
+            $compte = $workspaceId !== null
+                ? TotalListe::date($base, $workspaceId)
+                : ['total' => $base->getCountForPagination(), 'calcule_le' => null, 'a_relire' => false];
+            $lues = $query->offset(($numero - 1) * $parPage)->limit($parPage + 1)->get();
+            $meta = PageDeListe::meta($compte, $numero, $parPage, $lues->count());
+            if ($workspaceId !== null && $meta['total'] === null && $compte['total'] !== null) {
+                TotalListe::recompterApres($base, $workspaceId);
+            }
 
-            return $this->ok([
-                'data' => $page->items(),
-                'meta' => [
-                    'total' => $page->total(),
-                    'per_page' => $page->perPage(),
-                    'current_page' => $page->currentPage(),
-                    'last_page' => $page->lastPage(),
-                ],
-            ]);
+            return $this->ok(['data' => $lues->take($parPage)->values()->all(), 'meta' => $meta]);
         } catch (\Throwable $e) {
             Log::error('scraper-runs.index failed', ['exception' => $e->getMessage()]);
             report($e);
 
-            return $this->ok(['data' => [], 'meta' => ['total' => 0], 'degraded' => true]);
+            return $this->ok(['data' => [], 'meta' => ['total' => null], 'degraded' => true]);
         }
+    }
+
+    /** Le total de la liste, pour le réchauffage : même requête et même clé que `index()`. */
+    public static function rechaufferTotal(string $workspaceId): bool
+    {
+        return TotalListe::rechauffer(ScraperRun::query()->where('workspace_id', $workspaceId)->toBase(), $workspaceId);
     }
 
     /**

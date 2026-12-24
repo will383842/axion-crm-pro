@@ -6,7 +6,7 @@ import { Link, useParams } from '@tanstack/react-router';
 import { Button, Card, EmptyState, PageHeader, QueryErrorState, Skeleton, StatusPill } from '@/components/ui';
 import { LancerCollecte } from './LancerCollecte';
 import { libelleEtat, phraseMotif } from './motifs';
-import { estArrete, etatDeCarte, formaterDate, LIBELLE_ETAT_CARTE, LIBELLE_ISSUE } from './types';
+import { dernierPassageConnu, estArrete, etatDeCarte, formaterDate, LIBELLE_ETAT_CARTE, LIBELLE_ISSUE } from './types';
 import { usePassagesDuSysteme, useSystemesCollecte } from './useCollecte';
 
 export const MOTIF_LANCEMENT_FERME =
@@ -49,7 +49,7 @@ export function CollecteSystemePage() {
             <dt>Exécuteur</dt>
             <dd>{estArrete(systeme) ? 'Arrêté' : systeme.etat === 'en_marche' ? 'En marche' : 'Au repos entre deux passages'}{systeme.version ? ` (version ${systeme.version})` : ''}</dd>
             <dt>Dernier passage</dt>
-            <dd>{systeme.dernier_passage ? formaterDate(systeme.dernier_passage.debut_le) : 'Aucun'}</dd>
+            <dd>{dernierPassageConnu(systeme)}</dd>
             <dt>Prochain passage</dt>
             <dd>{systeme.prochain_passage ? formaterDate(systeme.prochain_passage) : 'Non planifié'}</dd>
           </dl>
@@ -67,7 +67,7 @@ export function CollecteSystemePage() {
       ) : passages.isLoading ? (
         <Skeleton className="h-24" />
       ) : (passages.data?.data ?? []).length === 0 ? (
-        <EmptyState title="Aucun passage enregistré" description="Ce système n’a encore rien journalisé dans cet espace." />
+        <EmptyState title="Aucun passage enregistré" description="Le journal des passages ne contient rien pour ce système dans cet espace. Un import plus ancien que ce journal peut ne pas y figurer." />
       ) : (
         <ul className="divide-y rounded-xl border bg-white dark:bg-slate-900" data-testid="journal-passages">
           {(passages.data?.data ?? []).map((p) => (

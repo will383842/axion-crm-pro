@@ -73,7 +73,7 @@ function rechaufCles(callable $travail): array
     $actif = true;
     $noter = static function (string $genre, array $noms) use (&$cles, &$actif): void {
         foreach ($noms as $nom) {
-            if ($actif && preg_match('/^crm:(companies:stats:v|liste:total:v)/', $nom) === 1 && ! in_array($nom, $cles[$genre], true)) {
+            if ($actif && preg_match('/^(crm:(companies:stats:v|companies:pays:v|liste:total:v|hub:counts:v|tags:comptes:v)|observability:summary:v)/', $nom) === 1 && ! in_array($nom, $cles[$genre], true)) {
                 $cles[$genre][] = $nom;
             }
         }
@@ -98,6 +98,7 @@ beforeEach(function () {
 test('comme en production, la commande écrit exactement les clés que lit l écran de chaque espace, avec les mêmes chiffres', function () {
     $operateurs = [rechaufEspace(3, 1, 'tpe'), rechaufEspace(2, 2, 'pme')];
     rechaufCommeEnProduction();
+    config(['crm.console_v2' => true]);
 
     // Témoin : le rôle est bien soumis à la RLS (sans contexte, zéro fiche).
     expect(DB::table('companies')->count())->toBe(0);
@@ -129,6 +130,17 @@ test('comme en production, la commande écrit exactement les clés que lit l éc
             ->and($chaud['stats']['top_taille']['code'])->toBe($taille)
             ->and($chaud['liste'])->toBe($total);
         $luesParLesEcrans = [...$luesParLesEcrans, ...$ecran['lues']];
+
+        // Les autres écrans à comptage cher lisent, eux aussi, ce que la commande a écrit : rien à recalculer.
+        $autres = rechaufCles(function (): void {
+            foreach (['companies/pays', 'crm/contacts-hub/counts', 'federations', 'tags', 'scraper-runs', 'observability/summary'] as $route) {
+                $this->getJson('/api/v1/' . $route)->assertOk()->assertJsonMissingPath('degraded')->assertJsonMissingPath('calcul_en_cours');
+            }
+        });
+        expect($autres['ecrites'])->toBe([])
+            ->and($autres['lues'])->toHaveCount(6)
+            ->and(array_filter($autres['lues'], static fn (string $cle): bool => ! str_contains($cle, $espace)))->toBe([]);
+        $luesParLesEcrans = [...$luesParLesEcrans, ...$autres['lues']];
     }
 
     sort($luesParLesEcrans);

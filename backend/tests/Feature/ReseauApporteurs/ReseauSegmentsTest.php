@@ -68,7 +68,9 @@ function rsRecevoir(array $plus = []): TestResponse
 
 function rsConnecter(string $role): void
 {
-    test()->actingAs(OriginesJeu::utilisateur(test()->axion->id, $role, 'rs.' . $role . '@example.invalid'));
+    $u = OriginesJeu::utilisateur(test()->axion->id, $role, 'rs.' . $role . '@example.invalid');
+    OriginesJeu::rattacher($u, test()->espace, $role);
+    test()->actingAs($u);
 }
 
 /** @param array<string, mixed> $criteres */

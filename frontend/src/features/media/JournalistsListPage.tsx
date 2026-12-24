@@ -2,8 +2,9 @@ import { Mic } from 'lucide-react';
 import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Card, EmptyState, KpiCard, PageHeader, QueryErrorState, SearchInput } from "@/components/ui";
+import { Button, Card, Chiffre, EmptyState, KpiCard, PageHeader, QueryErrorState, SearchInput } from "@/components/ui";
 import { api, messageExport } from "@/lib/api";
+import { refuserDegrade } from "@/lib/lecture";
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { toast } from "sonner";
 
@@ -93,13 +94,14 @@ export function JournalistsListPage() {
         ...(rechercheDifferee ? { "filter[last_name]": rechercheDifferee } : {}),
       });
       const r = await api.get<JournalistsResponse>(`/journalists?${params.toString()}`);
-      return r.data;
+      return refuserDegrade(r.data);
     },
     placeholderData: (prev) => prev,
   });
 
   const rows = useMemo(() => data?.data ?? [], [data]);
-  const total = data?.meta.total ?? 0;
+  const total = data?.meta.total ?? null;
+  const totalAttendu = data === undefined && error === null;
   const lastPage = data?.meta.last_page ?? 1;
   const stats = data?.meta.stats;
 
@@ -111,7 +113,7 @@ export function JournalistsListPage() {
           <>
             Contacts rédaction ·{" "}
             <span className="font-semibold text-slate-700 tabular-nums dark:text-slate-200">
-              {total.toLocaleString("fr-FR")}
+              <Chiffre valeur={total} enAttente={totalAttendu} />
             </span>{" "}
             journalistes
           </>
@@ -134,7 +136,7 @@ export function JournalistsListPage() {
       />
 
       <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <KpiCard tone="sky" label="Total" value={total.toLocaleString("fr-FR")} sublabel={`Page ${page}`} />
+        <KpiCard tone="sky" label="Total" value={<Chiffre valeur={total} enAttente={totalAttendu} />} sublabel={`Page ${page}`} />
         <KpiCard
           tone="violet"
           label="Avec email"

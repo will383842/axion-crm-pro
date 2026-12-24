@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Crm\Collecte\LancementCollecte;
 use App\Crm\Collecte\RegistreCollectes;
 use App\Crm\Collecte\VueSystemes;
+use App\Crm\Console\TracesCollecte;
 use App\Jobs\LancerCollecteJob;
 use App\Services\Audit\AuditHashChain;
 use App\Support\WorkspaceContext;
@@ -28,7 +29,15 @@ class CollecteController extends ApiController
             return response()->json(['data' => [], 'menu' => ['systemes' => 0, 'en_marche' => 0, 'anomalies' => 0, 'fermes' => 0]]);
         }
 
-        return response()->json($vue->systemes($espace));
+        $reponse = $vue->systemes($espace);
+        $traces = TracesCollecte::parSysteme($espace);
+        $reponse['data'] = array_map(
+            // La date du journal des actions, pour les imports d'avant le journal des passages ; `null` : on ne sait pas.
+            static fn (array $systeme): array => $systeme + ['derniere_trace_le' => $traces[$systeme['cle']] ?? null],
+            $reponse['data'],
+        );
+
+        return response()->json($reponse);
     }
 
     public function passages(VueSystemes $vue, string $cle): JsonResponse

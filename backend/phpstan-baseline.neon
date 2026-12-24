@@ -1,7 +1,7 @@
 # =============================================================================
 # BASELINE PHPStan — dette figée le 2026-08-13, dégonflée le 2026-08-18
 # =============================================================================
-# ÉTAT COURANT (2026-08-18) : 165 entrées / 180 erreurs, niveau 8.
+# ÉTAT COURANT (2026-08-18) : 164 entrées / 179 erreurs, niveau 8.
 # Ces deux nombres sont FIGÉS dans un test Pest — cf.
 # tests/Unit/PhpstanBaselineNeGrossitPasTest.php. Ils ne peuvent que DÉCROÎTRE ;
 # quand tu les fais baisser, mets à jour le test dans le MÊME commit.
@@ -46,6 +46,8 @@
 #     dans `AudienceBuilderService::lignesMembres`, typée ; les trois
 #     `Model::$id` non résolus disparaissent → 187 → 186 entrées, 204 → 201
 #     erreurs.
+#   - 2026-12-24 (écrans lents) : `ObservabilityController::countHunterMonth()`
+#     porte son type de retour → 180 → 179 entrées, 195 → 194 erreurs.
 #
 # Piège à connaître : déclarer une colonne JSONB castée `array` rend « toujours
 # vrai » les `is_array()` défensifs qui la lisent, et PHPStan le signale. Trois
@@ -74,7 +76,7 @@
 #     au niveau 8 — le code neuf n'entre pas dans la baseline. Garde :
 #     tests/Unit/PhpstanBaselineNeGrossitPasTest.php.
 #   - 2026-12-24 (exports et oppositions) : l'export des entreprises lit de vrais
-#     `Company`, plus des `Model` → 180 → 165 entrées, 195 → 180 erreurs.
+#     `Company`, plus des `Model` → 179 → 164 entrées, 194 → 179 erreurs.
 # =============================================================================
 
 parameters:
@@ -384,12 +386,6 @@ parameters:
 			identifier: property.notFound
 			count: 1
 			path: app/Http/Controllers/Api/MediaController.php
-
-		-
-			message: '#^Method App\\Http\\Controllers\\Api\\ObservabilityController\:\:countHunterMonth\(\) return type has no value type specified in iterable type array\.$#'
-			identifier: missingType.iterableValue
-			count: 1
-			path: app/Http/Controllers/Api/ObservabilityController.php
 
 		-
 			message: '#^Strict comparison using \!\=\= between mixed and null will always evaluate to true\.$#'

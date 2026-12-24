@@ -217,7 +217,16 @@ function natureDuStatut(status: number): NatureErreurApi {
  * ⚠️ `status: null` et non `0` quand il n'y a pas eu de réponse : un écran qui
  * afficherait « code HTTP 0 » ferait croire que le serveur a parlé.
  */
+/** Le serveur a répondu 200 en disant qu'il n'a pas pu lire (`degraded`) : une panne, pas une liste vide. */
+export class LectureDegradee extends Error {
+  constructor() {
+    super('Le serveur n’a pas pu lire les données.');
+    this.name = 'LectureDegradee';
+  }
+}
+
 export function qualifierErreur(error: unknown): ErreurQualifiee {
+  if (error instanceof LectureDegradee) return { nature: 'panne', status: 200, code: null };
   if (!isAxiosError(error)) return { nature: 'inconnue', status: null, code: null };
 
   const erreur = error as AxiosError<ReponseErreurApi>;

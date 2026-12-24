@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\Crm;
 
+use App\Crm\Console\ConsoleAccess;
 use App\Crm\Entreprises\LienConsoleApporteurs;
 use App\Crm\Ingest\ReseauAttributionIngest;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
@@ -18,7 +19,7 @@ use stdClass;
  * de date. Rôle OWNER seulement (403 sinon, avant toute lecture). Lecture seule.
  *
  * La fiche est lue dans l'espace courant, puis l'historique dans l'espace « reseau-apporteurs », chacun sous son
- * `WorkspaceContext` : la RLS reste entière. Ni compte, ni agrégat, ni liste par apporteur.
+ * `WorkspaceContext` : la RLS reste entière. Sans droit de lecture dans l'espace du réseau, l'historique est vide, comme s'il n'existait pas. Ni compte, ni agrégat, ni liste par apporteur.
  *
  * `reseau_apporteurs` ne garde aucun nom (ADR V2-18) : le nom affiché est « Apporteur <référence> », ou
  * « apporteur inconnu » tant qu'aucune fiche ne porte exactement la même référence. La référence reçue est toujours
@@ -45,8 +46,8 @@ class HistoriqueApporteursController extends ConsoleController
         $lien = LienConsoleApporteurs::pour($fiche->siren);
         $plus = $lien === null ? [] : ['lien_console' => $lien];
 
-        $reseau = DB::table('workspaces')->where('slug', ReseauApporteurSynchroController::ESPACE_SLUG)->whereNull('deleted_at')->value('id');
-        if (! is_string($reseau) || $fiche->siren === null) {
+        $reseau = ConsoleAccess::espaceLisible($this->currentUser($request), ReseauApporteurSynchroController::ESPACE_SLUG);
+        if ($reseau === null || $fiche->siren === null) {
             return $this->ok(['data' => []] + $plus);
         }
 

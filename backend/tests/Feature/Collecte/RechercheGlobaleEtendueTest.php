@@ -7,6 +7,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
+use Tests\Support\OriginesJeu;
 use Tests\TestCase;
 
 /*
@@ -85,6 +86,7 @@ test('les apporteurs sous contrat : absents si le drapeau est fermé, présents 
     $e = rgeEspace();
     rgeCompte($e, 'viewer');
     $espaceReseau = (string) DB::table('workspaces')->where('slug', 'reseau-apporteurs')->value('id');
+    OriginesJeu::rattacher(User::query()->findOrFail(auth()->id()), $espaceReseau, 'viewer');
     DB::table('reseau_apporteurs')->insert(['workspace_id' => $espaceReseau, 'reference_externe' => 'zz-ref-rge-0001', 'type' => 'societe']);
     config(['crm.console_v2' => false]);
     expect($this->getJson('/api/v1/search?q=zz-ref-rge')->json('apporteurs'))->toBe([]);

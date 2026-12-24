@@ -57,8 +57,8 @@ export function DesinscriptionsPage() {
         <PuisJeEcrire />
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <KpiCard label="Oppositions" value={resume?.total ?? '—'} sublabel="jamais effacées" tone="slate" />
-          <KpiCard label="Ce mois" value={resume?.ce_mois ?? '—'} sublabel={`dont ${resume?.ce_mois_par_lien ?? 0} par le lien`} tone="slate" />
-          <KpiCard label="Domaines entiers" value={resume?.domaines_entiers ?? '—'} sublabel={`${resume?.organisations ?? 0} organisation(s) entière(s)`} tone="slate" />
+          <KpiCard label="Ce mois" value={resume?.ce_mois ?? '—'} sublabel={resume ? `dont ${resume.ce_mois_par_lien} par le lien` : 'par le lien : inconnu'} tone="slate" />
+          <KpiCard label="Domaines entiers" value={resume?.domaines_entiers ?? '—'} sublabel={resume ? `${resume.organisations} organisation(s) entière(s)` : 'organisations : inconnu'} tone="slate" />
         </div>
         <RegistreOpposition recherche={recherche} onRecherche={setRecherche} />
       </div>

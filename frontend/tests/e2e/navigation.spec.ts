@@ -90,7 +90,7 @@ test.describe('Navigation smoke', () => {
     await ouvrir(page, 'Presse');
     await expect(page.getByRole('link', { name: 'Médias', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Journalistes' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Envois presse' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Envois et retombées' })).toBeVisible();
   });
 
   test('page médias : se charge sans erreur', async ({ page }) => {
@@ -108,7 +108,7 @@ test.describe('Navigation smoke', () => {
   test('sidebar : recherches sous « Collecte », carte de France sous « Rapports »', async ({ page }) => {
     await page.goto('/');
     await ouvrir(page, 'Collecte');
-    await expect(page.getByRole('link', { name: 'Recherches', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Collectes d’entreprises', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Campagnes' })).toHaveCount(0);
     await ouvrir(page, 'Rapports');
     await expect(page.getByRole('link', { name: 'Carte de France' })).toBeVisible();
@@ -117,10 +117,10 @@ test.describe('Navigation smoke', () => {
   test('sidebar : « Technique » sous « Réglages », en français', async ({ page }) => {
     await page.goto('/');
     await ouvrir(page, 'Réglages');
-    await expect(page.getByRole('link', { name: 'Technique', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'État des serveurs du CRM', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Utilisateurs' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Général' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Données personnelles' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Paramètres' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Demandes RGPD' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'LLM Router' })).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'Proxies' })).toHaveCount(0);
   });

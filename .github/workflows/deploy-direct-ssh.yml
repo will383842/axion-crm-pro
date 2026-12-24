@@ -30,6 +30,7 @@ name: Deploy direct SSH Hetzner
 #   - HETZNER_PROJECT_PATH     → chemin du repo sur le serveur (par défaut /opt/axion-crm-pro)
 # Secret facultatif :
 #   - CONSOLE_SITE_URL         → adresse de base de la console du site (absent = .env du serveur non touché)
+#   - CRM_PARTNERS_SITE_SECRETS → clés du site sur le canal Partners, `kid:secret[,kid:secret]` (absent = .env non touché). N'allume rien.
 
 on:
   push:
@@ -261,6 +262,8 @@ jobs:
           CRM_GUIDE_LIEN_ENABLED: ${{ vars.CRM_GUIDE_LIEN_ENABLED }}
           # Adresse de la console du site : secret facultatif. Jamais affichée, jamais en argument (voir `envoyer_script`).
           CONSOLE_SITE_URL: ${{ secrets.CONSOLE_SITE_URL }}
+          # Clés du site sur le canal Partners : secret facultatif, mêmes précautions.
+          CRM_PARTNERS_SITE_SECRETS: ${{ secrets.CRM_PARTNERS_SITE_SECRETS }}
           # Jeton EPHEMERE du run, pour que le serveur puisse lire un depot
           # PRIVE. Il expire a la fin du job ; rien n'est ecrit sur le disque
           # du serveur (voir le bloc `git fetch` plus bas).
@@ -350,7 +353,46 @@ jobs:
             CONSOLE_SITE_URL=''
             echo "::warning::CONSOLE_SITE_URL : secret GitHub refusé (attendu : https, sans blanc, retour à la ligne, identifiant ni paramètre)"
           fi
-          envoyer_script() { { printf 'CONSOLE_SITE_URL=%q\n' "$CONSOLE_SITE_URL"; cat; } | ssh "$@"; }
+          # Clés du site (CRM_PARTNERS_SITE_SECRETS) : même chemin. Une valeur mal formée ferait REFUSER LE DÉMARRAGE du CRM : contrôlée ici
+          # avec les règles de App\Support\Partners\ConfigurationCanalPartners, plus trois refus : blanc ou caractère non ASCII, barre
+          # oblique inverse, apostrophe mêlée à $ " ou ` (lus autrement par Laravel ou docker compose). Trace du shell coupée d'abord.
+          { set +xv; } 2>/dev/null
+          cles_site_valides() {
+            local LC_ALL=C reste="$1," entree kid secret vus prefixe i nombre=0 kids=' ' premier='' imprimable='^[!-~]+$' motif_kid='^[a-z0-9-]{1,32}$'
+            [[ "$1" =~ $imprimable ]] || return 1
+            case "$1" in *\\*) return 1 ;; *\'*) case "$1" in *[\$\"\`]*) return 1 ;; esac ;; esac
+            while [ -n "$reste" ]; do
+              entree="${reste%%,*}"; reste="${reste#*,}"; nombre=$((nombre + 1))
+              kid="${entree%%:*}"; secret="${entree#*:}"; vus=''
+              if [ "$nombre" -gt 2 ] || [ "$kid" = "$entree" ] || ! [[ "$kid" =~ $motif_kid ]] || [ "${#secret}" -lt 32 ]; then return 1; fi
+              if [[ "$kids" == *" $kid "* ]] || [ "$secret" = "$premier" ]; then return 1; fi
+              for ((i = 0; i < ${#secret}; i++)); do [[ "$vus" == *"${secret:i:1}"* ]] || vus+="${secret:i:1}"; done
+              [ "${#vus}" -ge 12 ] || return 1
+              for prefixe in dev test changeme change-me change_me example exemple placeholder dummy fake todo xxx secret password; do
+                [[ "${secret,,}" != "$prefixe"* ]] || return 1
+              done
+              kids+="$kid "; premier="$secret"
+            done
+          }
+          # GitHub masque déjà la valeur entière ; chaque morceau (8 caractères au moins, sinon tout le journal serait masqué) l'est aussi.
+          masquer_cles_site() {
+            local morceau
+            while IFS= read -r morceau || [ -n "$morceau" ]; do
+              if [ "${#morceau}" -ge 8 ]; then printf '::add-mask::%s\n' "${morceau//%/%25}"; fi
+              if [[ "$morceau" == *:????????* ]]; then morceau="${morceau#*:}"; printf '::add-mask::%s\n' "${morceau//%/%25}"; fi
+            done < <(printf '%s\n' "${1//$'\r'/$'\n'}" "${1//[,[:space:]]/$'\n'}" "${1//[,:[:space:]]/$'\n'}")
+          }
+          if [ -z "${CRM_PARTNERS_SITE_SECRETS:-}" ]; then
+            CRM_PARTNERS_SITE_SECRETS=''
+            echo "CRM_PARTNERS_SITE_SECRETS : secret GitHub absent"
+          else
+            masquer_cles_site "$CRM_PARTNERS_SITE_SECRETS"
+            if ! cles_site_valides "$CRM_PARTNERS_SITE_SECRETS"; then
+              CRM_PARTNERS_SITE_SECRETS=''
+              echo "::warning::CRM_PARTNERS_SITE_SECRETS : secret GitHub refusé (attendu : kid:secret[,kid:secret], règles dans _AUDIT/DEPLOY-PIPELINE.md)"
+            fi
+          fi
+          envoyer_script() { { printf '{ set +xv; } 2>/dev/null\nCONSOLE_SITE_URL=%q\nCRM_PARTNERS_SITE_SECRETS=%q\n' "$CONSOLE_SITE_URL" "$CRM_PARTNERS_SITE_SECRETS"; cat; } | ssh "$@"; }
           envoyer_script -o StrictHostKeyChecking=no \
               -o ServerAliveInterval=30 \
               -o ServerAliveCountMax=10 \
@@ -565,37 +607,86 @@ jobs:
           echo "::group::adresse CONSOLE_SITE_URL (posée ou mise à jour depuis le secret GitHub)"
           # La valeur est déjà contrôlée, arrive par l'entrée standard et n'est JAMAIS affichée ni passée à une commande. Le .env est
           # réécrit à côté, avec ses droits et son propriétaire, puis remplacé d'un coup : un échec le laisse intact, et le déploiement continue.
+          # Sous-shell : la copie, qui porte tous les secrets du .env, est retirée à la sortie, même sur un signal.
+          poser_ligne_env() ( # poser_ligne_env <nom> <ligne complète>
+            NEUF=''
+            trap 'if [ -n "$NEUF" ]; then rm -f "$NEUF"; fi' EXIT
+            trap 'exit 1' HUP INT TERM
+            MOTIF="^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*="
+            ACTUEL=$(readlink -f .env)
+            NEUF=$(mktemp "${ACTUEL}.XXXXXX" || true)
+            if [ -n "$NEUF" ] && cp -p "$ACTUEL" "$NEUF" \
+              && [ "$(stat -c '%u:%g:%a' "$NEUF")" = "$(stat -c '%u:%g:%a' "$ACTUEL")" ] \
+              && (
+                VUE=non
+                while IFS= read -r LIGNE || [ -n "$LIGNE" ]; do
+                  if [[ "$LIGNE" =~ $MOTIF ]]; then LIGNE="$2"; VUE=oui; fi
+                  printf '%s\n' "$LIGNE" || exit 1
+                done < "$ACTUEL"
+                [ "$VUE" = oui ] || printf '%s\n' "$2"
+              ) > "$NEUF"; then
+              if cmp -s "$NEUF" "$ACTUEL"; then
+                echo "$1 : déjà à jour"
+              elif ! [ "$(wc -l < "$NEUF")" -ge "$(wc -l < "$ACTUEL")" ]; then
+                echo "::warning::$1 : nouveau fichier plus court que l'ancien, .env non touché"
+              elif mv -f "$NEUF" "$ACTUEL"; then
+                echo "$1 : posée ou mise à jour"
+              else
+                echo "::warning::$1 : remplacement échoué, .env non touché"
+              fi
+            else
+              echo "::warning::$1 : écriture échouée, .env non touché"
+            fi
+          )
           if [ -z "${CONSOLE_SITE_URL:-}" ]; then
             echo "CONSOLE_SITE_URL : aucune valeur reçue, .env non touché"
           elif [ ! -f .env ]; then
             echo "CONSOLE_SITE_URL : .env absent, rien fait"
           else
-            LIGNE_CONSOLE='^[[:space:]]*(export[[:space:]]+)?CONSOLE_SITE_URL[[:space:]]*='
-            ENV_CONSOLE=$(readlink -f .env)
-            NEUF_CONSOLE=$(mktemp "${ENV_CONSOLE}.XXXXXX" || true)
-            if [ -n "$NEUF_CONSOLE" ] && cp -p "$ENV_CONSOLE" "$NEUF_CONSOLE" \
-              && [ "$(stat -c '%u:%g:%a' "$NEUF_CONSOLE")" = "$(stat -c '%u:%g:%a' "$ENV_CONSOLE")" ] \
-              && (
-                VUE=non
-                while IFS= read -r LIGNE || [ -n "$LIGNE" ]; do
-                  if [[ "$LIGNE" =~ $LIGNE_CONSOLE ]]; then LIGNE="CONSOLE_SITE_URL=$CONSOLE_SITE_URL"; VUE=oui; fi
-                  printf '%s\n' "$LIGNE" || exit 1
-                done < "$ENV_CONSOLE"
-                [ "$VUE" = oui ] || printf '%s\n' "CONSOLE_SITE_URL=$CONSOLE_SITE_URL"
-              ) > "$NEUF_CONSOLE"; then
-              if cmp -s "$NEUF_CONSOLE" "$ENV_CONSOLE"; then
-                echo "CONSOLE_SITE_URL : déjà à jour"
-              elif mv -f "$NEUF_CONSOLE" "$ENV_CONSOLE"; then
-                echo "CONSOLE_SITE_URL : posée ou mise à jour"
-              else
-                echo "::warning::CONSOLE_SITE_URL : remplacement échoué, .env non touché"
-              fi
-            else
-              echo "::warning::CONSOLE_SITE_URL : écriture échouée, .env non touché"
-            fi
-            if [ -n "$NEUF_CONSOLE" ]; then rm -f "$NEUF_CONSOLE"; fi
+            poser_ligne_env CONSOLE_SITE_URL "CONSOLE_SITE_URL=$CONSOLE_SITE_URL" || echo "::warning::CONSOLE_SITE_URL : pose interrompue, .env non touché"
           fi
           unset CONSOLE_SITE_URL
+          echo "::endgroup::"
+
+          echo "::group::cles CRM_PARTNERS_SITE_SECRETS (posées ou mises à jour depuis le secret GitHub)"
+          # Même pose que ci-dessus, valeur déjà contrôlée. Reste ce que seul le .env dit : le CRM refuse de démarrer si une de ces clés sert
+          # déjà ailleurs (secret, sa copie en base64, ou identifiant d'une autre liste). Au moindre doute, rien n'est écrit. N'ALLUME RIEN :
+          # ni le mode du canal, ni ses routes, ni un autre interrupteur ne sont touchés.
+          { set +xv; } 2>/dev/null
+          cles_site_libres() {
+            local LC_ALL=C ligne nue valeur entree secret copie reste
+            local propre='^[[:space:]]*(export[[:space:]]+)?CRM_PARTNERS_SITE_SECRETS[[:space:]]*='
+            local listes='^[[:space:]]*(export[[:space:]]+)?CRM_(PARTNERS_(ENTRANT_SECRETS|SORTANT_SECRETS|API3_TOKENS)|ESPACE_APPORTEUR_ENTRANT_SECRETS)[[:space:]]*='
+            reste="$CRM_PARTNERS_SITE_SECRETS,"
+            while [ -n "$reste" ]; do
+              entree="${reste%%,*}"; reste="${reste#*,}"; secret="${entree#*:}"
+              copie=$(printf '%s' "$secret" | base64 -w0) || return 1
+              copie="${copie%%=*}"
+              [ -n "$copie" ] || return 1
+              while IFS= read -r ligne || [ -n "$ligne" ]; do
+                if [[ "$ligne" =~ ^[[:space:]]*# ]] || [[ "$ligne" =~ $propre ]]; then continue; fi
+                nue="${ligne//\\/}"
+                if [[ "${nue,,}" == *"${secret,,}"* ]] || [[ "${nue,,}" == *"${copie,,}"* ]]; then return 1; fi
+                if [[ "$ligne" =~ $listes ]]; then
+                  valeur="${nue#*=}"; valeur=",${valeur//[\"\'[:space:]]/},"
+                  if [[ "$valeur" == *",${entree%%:*}:"* ]] || [[ "$valeur" == *",${entree%%:*},"* ]]; then return 1; fi
+                fi
+              done < .env || return 1
+            done
+          }
+          if [ -z "${CRM_PARTNERS_SITE_SECRETS:-}" ]; then
+            echo "CRM_PARTNERS_SITE_SECRETS : aucune valeur reçue, .env non touché"
+          elif [ ! -f .env ]; then
+            echo "CRM_PARTNERS_SITE_SECRETS : .env absent, rien fait"
+          elif ! cles_site_libres; then
+            echo "::warning::CRM_PARTNERS_SITE_SECRETS : secret ou identifiant déjà utilisé par un autre réglage (ou .env illisible), .env non touché"
+          else
+            # Entre apostrophes, $ # = et " sont lus tels quels par Laravel comme par docker compose ; entre guillemets si la valeur porte une apostrophe.
+            case "$CRM_PARTNERS_SITE_SECRETS" in *\'*) CADRE='"' ;; *) CADRE="'" ;; esac
+            poser_ligne_env CRM_PARTNERS_SITE_SECRETS "CRM_PARTNERS_SITE_SECRETS=${CADRE}${CRM_PARTNERS_SITE_SECRETS}${CADRE}" \
+              || echo "::warning::CRM_PARTNERS_SITE_SECRETS : pose interrompue, .env non touché"
+          fi
+          unset CRM_PARTNERS_SITE_SECRETS
           echo "::endgroup::"
 
           echo "::group::docker compose build + up"

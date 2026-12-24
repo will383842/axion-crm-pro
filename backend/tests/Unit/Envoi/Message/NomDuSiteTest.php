@@ -64,3 +64,50 @@ test('en HTML : lien, texte d’un lien ou nom coupé par une balise restent ref
     'href' => ['<a href="https://axion-ia.com">notre site</a>'], 'texte d’un lien' => ['<p><a href="https://exemple-envoi.test/x">voir axion-ia.com</a></p>'],
     'coupé' => ['<p>axion-<b>ia.com</b></p>'], 'coupé dans un lien' => ['<p>axion-ia.com</p><p>axion-ia<b>.com</b></p>'],
 ]);
+
+// ── Relecture de #1156 ──────────────────────────────────────────────────────
+
+test('blocs HTML et retours à la ligne séparent : le nom en fin de paragraphe reste un nom', function (string $html) {
+    expect(ndsMotifs('', $html))->toBe([]);
+})->with([
+    'deux paragraphes' => ['<p>axion-ia.com</p><p>Suite</p>'], 'point puis paragraphe' => ['<p>Je suis chez axion-ia.com.</p><hr><p>Raison sociale</p>'],
+    'br' => ['<p>axion-ia.com<br>Suite</p>'], 'br fermé' => ['<p>Bien à vous<br />axion-ia.com<br />Suite</p>'], 'liste' => ['<ul><li>Avant</li><li>axion-ia.com</li><li>Suite</li></ul>'],
+    'paragraphe avant' => ['<p>Bonjour</p><p>axion-ia.com</p>'], 'gras' => ['<p>Voir <b>axion-ia.com</b> et le reste</p>'],
+]);
+
+test('nom coupé par une balise de bloc ou un retour à la ligne : refusé', function (string $html) {
+    expect(array_filter(ndsMotifs('', $html), static fn (string $m): bool => MotifLien::depuis($m) === MotifLien::SitePrincipal))->not->toBe([]);
+})->with([
+    'br' => ['<p>axion-ia<br>.com</p>'], 'paragraphe' => ['<p>axion-</p><p>ia.com</p>'], 'schéma avant br' => ['<p>https://<br>axion-ia.com</p>'],
+    'schéma dans le paragraphe d’avant' => ['<p>https://</p><p>axion-ia.com</p>'], 'espace insécable HTML' => ['<p>https://&nbsp;axion-ia.com</p>'],
+    'chemin après br' => ['<p>axion-ia.com<br>/offre</p>'],
+]);
+
+test('forme déguisée refusée, même suivie d’une phrase', function (string $texte) {
+    foreach ([$texte, $texte . "\nBonne journée"] as $t) {
+        expect(MotifLien::depuis(ndsMotifs($t)[0] ?? ''))->toBe(MotifLien::SitePrincipal);
+    }
+})->with([
+    'schéma puis espace' => ['Voir https:// axion-ia.com'], 'schéma puis retour à la ligne' => ["Voir https://\naxion-ia.com"], 'schéma coupé' => ['Voir https : // axion-ia.com'],
+    'schéma sans barres' => ['Voir https axion-ia.com'], 'schéma entre crochets' => ['Voir hxxps[:]// axion-ia.com'], 'www et espace' => ['Voir www. axion-ia.com'], 'www et espaces' => ['Voir www . axion-ia.com'],
+    'arobase et espaces' => ['contact @ axion-ia.com'], 'arobase pleine chasse' => ['contact＠axion-ia.com'],
+    '[at]' => ['contact[at]axion-ia.com'], '(at) espacé' => ['contact ( at ) axion-ia.com'], 'at nu' => ['contact at axion-ia.com'], '[arobase]' => ['contact [arobase] axion-ia.com'],
+    'chemin après une espace' => ['axion-ia.com /offre'], 'chemin à la ligne' => ["axion-ia.com\n/offre"], 'antislash après une espace' => ['axion-ia.com \\offre'],
+    'barre avant' => ['Voir / axion-ia.com'], 'port après une espace' => ['axion-ia.com :443'], 'requête après une espace' => ['axion-ia.com ?a=1'], 'domaine prolongé après une espace' => ['axion-ia.com .exemple.test'],
+    'variable avec schéma' => ['{{ville|https://}} axion-ia.com'], 'variables en morceaux' => ['{{ville|htt}}{{prenom|ps://}} axion-ia.com'], 'variable avec chemin' => ['axion-ia.com {{ville|/offre}}'],
+    'variable qui finit le nom' => ['axion-ia.{{ville|com}}'],
+    'barre U+2215' => ["axion-ia.com\u{2215}offre"], 'barre U+2044' => ["axion-ia.com\u{2044}offre"], 'barre U+29F8' => ["axion-ia.com\u{29F8}offre"], 'barre U+2571' => ["axion-ia.com \u{2571} offre"], 'antislash U+2216' => ["axion-ia.com\u{2216}offre"],
+    'schéma en barres ressemblantes' => ["https:\u{2215}\u{2215}axion-ia.com"], 'deux-points ressemblant' => ["https\u{2236}//axion-ia.com"],
+    'contrôle U+0001 avant le chemin' => ["axion-ia.com\u{0001}/offre"], 'contrôle avant le nom' => ["https://\u{0001}axion-ia.com"], 'at entre tirets' => ['contact-at-axion-ia.com'], 'contrôle dans un sous-domaine' => ["blog.\u{0001}axion-ia.com"], 'fin de ligne encodée' => ['axion-ia.com%0A'],
+]);
+
+test('écritures simples toujours permises', function (string $texte) {
+    foreach ([$texte, $texte . "\nBonne journée"] as $t) {
+        expect(ndsMotifs($t))->toBe([]);
+    }
+})->with([
+    'signature' => ["Bien à vous,\nClaire\naxion-ia.com"], 'tiret et barre verticale' => ['Claire | axion-ia.com | conseil'], 'puce' => ["• axion-ia.com\n• autre"], 'tiret long' => ['axion-ia.com — conseil'],
+    'point puis phrase' => ['Je suis chez axion-ia.com. Merci'], 'virgule' => ['axion-ia.com, votre conseil'], 'deux-points et nombre' => ['axion-ia.com : 3 idées'], 'question' => ['Vous connaissez axion-ia.com ? Oui'],
+    'guillemets' => ['« axion-ia.com »'], 'flèche' => ['→ axion-ia.com'], 'une barre ailleurs' => ['Conseil et/ou formation chez axion-ia.com'], 'mot finissant par « at »' => ['Un contrat axion-ia.com'],
+    'variable à côté' => ['Bonjour {{prenom|vous}}, ici axion-ia.com'], 'autre lien loin du nom' => ['Voir https://exemple-envoi.test/x puis axion-ia.com'],
+]);

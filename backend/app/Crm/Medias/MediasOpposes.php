@@ -5,6 +5,7 @@ namespace App\Crm\Medias;
 use App\Crm\Collecte\NumeroOppose;
 use App\Crm\Opposition\StatutOpposition;
 use Closure;
+use Generator;
 use Illuminate\Support\Facades\DB;
 use stdClass;
 use Throwable;
@@ -13,13 +14,20 @@ use Throwable;
  * Les oppositions, pour les commandes `media:*` qui copient des coordonnées en SQL ensembliste. Lecture seule.
  *
  *   - `clause` : l'organisation, par son SIREN, dans la requête même qui écrit ;
- *   - `identifiants` : l'adresse et le numéro (que le SQL ne sait pas comparer) et le SIREN, lus par lots avant d'écrire.
+ *   - `parmi` : l'adresse et le numéro (que le SQL ne sait pas comparer) et le SIREN de lignes connues ;
+ *   - `ecrireParLots` : par lots de 500, ce contrôle, l'écriture, puis le même contrôle AVANT de valider. Un refus arrivé pendant
+ *     l'écriture compte donc aussi, et aucun verrou ne dure plus d'un lot.
  *
  * Une fiche à la corbeille compte : un refus reste un refus.
  */
 final class MediasOpposes
 {
     private const LOT = 500;
+
+    /** Un média `m` et sa fiche `c` : porteurs et jointure, pour `parmi` et `ecrire`. */
+    public const MEDIA_ET_FICHE = ['m' => 'email', 'c' => 'email_generic'];
+
+    public const DE_MEDIA_ET_FICHE = 'FROM media m LEFT JOIN companies c ON c.id = m.company_id';
 
     /**
      * Condition SQL, vraie si aucun de ces SIREN n'est au registre de l'espace. Un SIREN absent (NULL) ne bloque jamais.
@@ -62,7 +70,7 @@ final class MediasOpposes
     }
 
     /**
-     * Les candidats dont un porteur (média, chaîne, fiche) a un SIREN, une adresse ou un numéro opposés.
+     * Les candidats dont un porteur (média, chaîne, fiche) a un SIREN, une adresse ou un numéro opposés. N'écrit rien.
      *
      * @param  string  $id  colonne de l'identifiant rendu
      * @param  array<string, string>  $porteurs  alias SQL → sa colonne d'adresse
@@ -74,21 +82,125 @@ final class MediasOpposes
      */
     public static function identifiants(string $espace, string $id, array $porteurs, string $de, array $liaisons): array
     {
-        $colonnes = '';
+        $opposes = [];
+        foreach (self::lots($id, $porteurs, $de, $liaisons) as $lot) {
+            $opposes = [...$opposes, ...self::lire(static fn (): array => self::opposesDuLot($espace, $lot, count($porteurs)))];
+        }
+
+        return $opposes;
+    }
+
+    /**
+     * Écrit les candidats permis, lot par lot ({@see ecrire}).
+     *
+     * @param  array<string, string>  $porteurs
+     * @param  string  $de  « FROM … WHERE … » des candidats
+     * @param  list<mixed>  $liaisons
+     * @param  string  $relus  « FROM … » des mêmes porteurs, sans condition : l'écriture fait sortir la ligne des candidats
+     * @param  Closure(string): list<int>  $ecrire  reçoit les identifiants permis ({@see tableau}), rend ses nombres de lignes
+     * @return array{0: list<int>, 1: array<int, int>} identifiants opposés, sommes des nombres de lignes
+     *
+     * @throws OppositionsIllisibles
+     */
+    public static function ecrireParLots(string $espace, string $id, array $porteurs, string $de, array $liaisons, string $relus, Closure $ecrire): array
+    {
+        $opposes = $sommes = [];
+        foreach (self::lots($id, $porteurs, $de, $liaisons) as $lot) {
+            $refuses = self::lire(static fn (): array => self::opposesDuLot($espace, $lot, count($porteurs)));
+            $permis = array_values(array_diff(array_map(static fn (stdClass $l): int => (int) $l->id, $lot), $refuses));
+            [$tardifs, $nombres] = self::ecrire($espace, $id, $porteurs, $relus, $permis, $ecrire);
+            $opposes = [...$opposes, ...$refuses, ...$tardifs];
+            foreach ($nombres as $n => $nombre) {
+                $sommes[$n] = ($sommes[$n] ?? 0) + $nombre;
+            }
+        }
+
+        return [$opposes, $sommes];
+    }
+
+    /**
+     * Écrit ces lignes, puis relit les oppositions avant de valider : si l'une est opposée, l'écriture est annulée et rejouée sans elle.
+     *
+     * @param  array<string, string>  $porteurs
+     * @param  string  $relus  « FROM … », sans condition
+     * @param  list<int>  $ids
+     * @param  Closure(string): list<int>  $ecrire
+     * @return array{0: list<int>, 1: list<int>} identifiants opposés entre-temps, nombres de lignes écrites
+     *
+     * @throws OppositionsIllisibles
+     */
+    public static function ecrire(string $espace, string $id, array $porteurs, string $relus, array $ids, Closure $ecrire): array
+    {
+        $opposes = [];
+        while ($ids !== []) {
+            DB::beginTransaction();
+            try {
+                $nombres = $ecrire(self::tableau($ids));
+                $tardifs = self::parmi($espace, $id, $porteurs, $relus, $ids);
+                $tardifs === [] ? DB::commit() : DB::rollBack();
+            } catch (Throwable $e) {
+                DB::rollBack();
+                throw $e;
+            }
+            if ($tardifs === []) {
+                return [$opposes, $nombres];
+            }
+            $opposes = [...$opposes, ...$tardifs];
+            $ids = array_values(array_diff($ids, $tardifs));
+        }
+
+        return [$opposes, []];
+    }
+
+    /**
+     * Celles de ces lignes dont un porteur est opposé, relues maintenant.
+     *
+     * @param  array<string, string>  $porteurs
+     * @param  string  $relus  « FROM … », sans condition
+     * @param  list<int>  $ids
+     * @return list<int>
+     *
+     * @throws OppositionsIllisibles
+     */
+    public static function parmi(string $espace, string $id, array $porteurs, string $relus, array $ids): array
+    {
+        return self::lire(static fn (): array => self::opposesDuLot(
+            $espace,
+            DB::select('SELECT ' . self::colonnes($id, $porteurs) . " {$relus} WHERE {$id} = ANY(?::bigint[])", [self::tableau($ids)]),
+            count($porteurs),
+        ));
+    }
+
+    /**
+     * Les candidats, par lots et dans l'ordre de leur identifiant : chaque lot est lu après le traitement du précédent.
+     *
+     * @param  array<string, string>  $porteurs
+     * @param  list<mixed>  $liaisons
+     * @return Generator<int, array<int, stdClass>>
+     */
+    private static function lots(string $id, array $porteurs, string $de, array $liaisons): Generator
+    {
+        // Registre illisible : dit ici, avant toute écriture, même sans aucun candidat.
+        self::lire(static fn (): array => DB::select('SELECT 1 FROM envoi_oppositions_registre LIMIT 1'));
+        $dernier = 0;
+        do {
+            $lot = DB::select('SELECT ' . self::colonnes($id, $porteurs) . " {$de} AND {$id} > ? ORDER BY {$id} LIMIT " . self::LOT, [...$liaisons, $dernier]);
+            if ($lot !== []) {
+                $dernier = (int) end($lot)->id;
+                yield $lot;
+            }
+        } while (count($lot) === self::LOT);
+    }
+
+    /** @param  array<string, string>  $porteurs */
+    private static function colonnes(string $id, array $porteurs): string
+    {
+        $colonnes = "{$id} AS id";
         foreach (array_keys($porteurs) as $n => $alias) {
             $colonnes .= ", {$alias}.siren AS siren{$n}, {$alias}.{$porteurs[$alias]} AS email{$n}, {$alias}.phone AS phone{$n}";
         }
-        // Registre illisible : dit ici, avant toute écriture, même sans aucun candidat.
-        self::lire(static fn (): array => DB::select('SELECT 1 FROM envoi_oppositions_registre LIMIT 1'));
-        $opposes = [];
-        $dernier = 0;
-        do {
-            $lot = DB::select("SELECT {$id} AS id{$colonnes} {$de} AND {$id} > ? ORDER BY {$id} LIMIT " . self::LOT, [...$liaisons, $dernier]);
-            $opposes = [...$opposes, ...self::lire(static fn (): array => self::opposesDuLot($espace, $lot, count($porteurs)))];
-            $dernier = $lot === [] ? 0 : (int) end($lot)->id;
-        } while (count($lot) === self::LOT);
 
-        return $opposes;
+        return $colonnes;
     }
 
     /** @param  list<int>  $ids */

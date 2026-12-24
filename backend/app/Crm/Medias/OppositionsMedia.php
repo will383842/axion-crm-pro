@@ -34,6 +34,22 @@ final class OppositionsMedia
     public function __construct(private readonly StatutOpposition $statut, private readonly string $workspaceId) {}
 
     /**
+     * Le média et sa fiche tels qu'ils sont maintenant, fiche à la corbeille comprise. NULL si le média a disparu ou est à la corbeille.
+     *
+     * @return array{0: stdClass, 1: stdClass|null}|null
+     */
+    public static function relire(int $mediaId): ?array
+    {
+        $m = DB::selectOne('SELECT m.id, m.workspace_id, m.website, m.siren, m.email, m.phone, m.socials, m.company_id, c.siren AS fiche_siren, c.email_generic, c.phone AS fiche_phone
+            FROM media m LEFT JOIN companies c ON c.id = m.company_id WHERE m.id = ? AND m.deleted_at IS NULL', [$mediaId]);
+        if ($m === null) {
+            return null;
+        }
+
+        return [$m, $m->company_id === null ? null : (object) ['id' => $m->company_id, 'siren' => $m->fiche_siren, 'email_generic' => $m->email_generic, 'phone' => $m->fiche_phone]];
+    }
+
+    /**
      * Le média lui-même ou sa fiche sont-ils opposés, par ce qu'ils portent déjà ?
      *
      * @param  stdClass  $media  siren, email, phone
@@ -104,19 +120,22 @@ final class OppositionsMedia
      * @param  stdClass|null  $fiche  id, siren, email_generic, phone
      * @param  list<string>  $adresses
      * @param  list<string>  $numeros  formes nationales
-     * @return array{0: list<string>, 1: list<string>}
+     * @return array{0: list<string>, 1: list<string>, 2: bool} vrai si une opposition a retiré quelque chose : le numéro d'une personne
+     *                                                          connue mais non opposée est retiré sans en être une
      */
     public function permises(stdClass $media, ?stdClass $fiche, array $adresses, array $numeros): array
     {
-        if (($adresses === [] && $numeros === []) || $this->refuse($media, $fiche)) {
-            return [[], []];
+        if ($adresses === [] && $numeros === []) {
+            return [[], [], false];
+        }
+        if ($this->refuse($media, $fiche)) {
+            return [[], [], true];
         }
         $companyId = $fiche === null ? null : (int) $fiche->id;
+        $refusees = $this->adressesRefusees($adresses, $companyId);
+        [$opposes, $personnes] = $this->numerosParRaison($numeros, $companyId);
 
-        return [
-            array_values(array_diff($adresses, $this->adressesRefusees($adresses, $companyId))),
-            array_values(array_diff($numeros, $this->numerosRefuses($numeros, $companyId))),
-        ];
+        return [array_values(array_diff($adresses, $refusees)), array_values(array_diff($numeros, $opposes, $personnes)), $refusees !== [] || $opposes !== []];
     }
 
     public function adresseRefusee(string $adresse, ?int $companyId): bool
@@ -152,22 +171,32 @@ final class OppositionsMedia
      */
     public function numerosRefuses(array $numeros, ?int $companyId): array
     {
+        return array_values(array_unique(array_merge(...$this->numerosParRaison($numeros, $companyId))));
+    }
+
+    /**
+     * @param  list<string>  $numeros  formes nationales
+     * @return array{0: list<string>, 1: list<string>} ceux d'une opposition, puis ceux d'un journaliste connu, non opposé
+     */
+    private function numerosParRaison(array $numeros, ?int $companyId): array
+    {
         if ($numeros === []) {
-            return [];
+            return [[], []];
         }
         // Les 9 derniers chiffres se lisent dans toutes les écritures du numéro, plusieurs numéros dans un champ compris.
         $chiffres = static fn (string $colonne): string => "regexp_replace(COALESCE({$colonne}, ''), '[^0-9]', '', 'g')";
         $portes = array_map(static fn (string $n): string => '%' . substr($n, -9) . '%', $numeros);
         $comme = static fn (string $colonne): string => '(' . implode(' OR ', array_fill(0, count($portes), $chiffres($colonne) . ' LIKE ?')) . ')';
         $lignes = DB::select(
-            'SELECT ' . $chiffres('j.phone') . " AS tel FROM journalists j WHERE j.workspace_id = ? AND {$comme('j.phone')}
+            'SELECT ' . $chiffres('j.phone') . " AS tel, (j.opt_out OR j.deleted_at IS NOT NULL) AS refus FROM journalists j WHERE j.workspace_id = ? AND {$comme('j.phone')}
              UNION ALL
-             SELECT " . $chiffres('c.phone') . " FROM contacts c WHERE c.workspace_id = ? AND c.company_id = ? AND {$comme('c.phone')}
+             SELECT " . $chiffres('c.phone') . ", true FROM contacts c WHERE c.workspace_id = ? AND c.company_id = ? AND {$comme('c.phone')}
                 AND (" . self::CONTACT_REFUSE . " OR c.metadata ->> 'telephone_ecarte_le' IS NOT NULL)",
             [$this->workspaceId, ...$portes, $this->workspaceId, $companyId, ...$portes],
         );
-        $personnes = array_filter($numeros, static fn (string $n): bool => array_filter($lignes, static fn (stdClass $l): bool => str_contains((string) $l->tel, substr($n, -9))) !== []);
+        $portesPar = static fn (bool $refus): array => array_filter($numeros, static fn (string $n): bool => array_filter($lignes, static fn (stdClass $l): bool => (bool) $l->refus === $refus && str_contains((string) $l->tel, substr($n, -9))) !== []);
+        $opposes = array_values(array_unique([...NumeroOppose::lesquels($this->workspaceId, $numeros), ...$portesPar(true)]));
 
-        return array_values(array_unique([...NumeroOppose::lesquels($this->workspaceId, $numeros), ...$personnes]));
+        return [$opposes, array_values(array_diff($portesPar(false), $opposes))];
     }
 }

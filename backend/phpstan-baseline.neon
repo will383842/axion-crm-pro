@@ -1,7 +1,7 @@
 # =============================================================================
 # BASELINE PHPStan — dette figée le 2026-08-13, dégonflée le 2026-08-18
 # =============================================================================
-# ÉTAT COURANT (2026-08-18) : 182 entrées / 197 erreurs, niveau 8.
+# ÉTAT COURANT (2026-08-18) : 180 entrées / 195 erreurs, niveau 8.
 # Ces deux nombres sont FIGÉS dans un test Pest — cf.
 # tests/Unit/PhpstanBaselineNeGrossitPasTest.php. Ils ne peuvent que DÉCROÎTRE ;
 # quand tu les fais baisser, mets à jour le test dans le MÊME commit.
@@ -120,12 +120,6 @@ parameters:
 			path: app/Console/Commands/ImportMediaFromArcom.php
 
 		-
-			message: '#^Access to an undefined property App\\Models\\Media\:\:\$socials\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Console/Commands/ImportMediaPressKit.php
-
-		-
 			message: '#^Parameter \#1 \$string of function mb_substr expects string, string\|null given\.$#'
 			identifier: argument.type
 			count: 1
@@ -184,12 +178,6 @@ parameters:
 			identifier: nullCoalesce.offset
 			count: 1
 			path: app/Console/Commands/MediaEnrich.php
-
-		-
-			message: '#^Parameter \#1 \$companies of method App\\Services\\Domain\\DomainFinderService\:\:guessDomainsBatch\(\) expects iterable\<App\\Models\\Company\>, Illuminate\\Database\\Eloquent\\Collection\<int, App\\Models\\Media\> given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Console/Commands/MediaFindWebsites.php
 
 		-
 			message: '#^Called ''env'' outside of the config directory which returns null when the config is cached, use ''config''\.$#'

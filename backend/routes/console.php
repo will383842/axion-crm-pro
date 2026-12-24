@@ -372,6 +372,16 @@ Schedule::command('media:enrich --limit=5000')->everyThreeHours()->withoutOverla
 // Purge des emails médias parasites/sur-partagés (plateformes/parking) — quotidien.
 Schedule::command('media:clean-emails --threshold=10')->dailyAt('05:05')->withoutOverlapping(60)->onOneServer();
 
+// Le planificateur ne lit pas le code de sortie : sans `onFailure`, une tâche médias en échec (oppositions illisibles, un espace en
+// erreur) n'alertait personne. Posé ici sur toutes les tâches `media:*` déclarées ci-dessus ; l'alerte ne nomme que la commande.
+foreach (Schedule::events() as $tache) {
+    if (preg_match('/ (media:[a-z-]+)/', (string) $tache->command, $nom) === 1) {
+        $tache->onFailure(static function () use ($nom): void {
+            Log::critical("[MEDIAS] {$nom[1]} : la tâche planifiée est sortie en échec. Voir les lignes précédentes du journal.");
+        });
+    }
+}
+
 // L3c-0 (ADR contrat v3 § 6, « AUCUNE PURGE ») — les trois purges mensuelles
 // `rgpd:purge-vivier`, `rgpd:purge-business-prospects` et `rgpd:purge-personnes`
 // ne sont PLUS planifiées. Leurs commandes refusent aussi toute exécution à la main,

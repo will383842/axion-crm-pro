@@ -4,7 +4,9 @@ namespace App\Crm\Medias;
 
 use App\Crm\Collecte\NumeroOppose;
 use App\Crm\Opposition\StatutOpposition;
+use App\Exceptions\OppositionsIllisibles;
 use Closure;
+use Error;
 use Generator;
 use Illuminate\Support\Facades\DB;
 use stdClass;
@@ -18,7 +20,8 @@ use Throwable;
  *   - `ecrireParLots` : par lots de 500, ce contrôle, l'écriture, puis le même contrôle AVANT de valider. Un refus arrivé pendant
  *     l'écriture compte donc aussi, et aucun verrou ne dure plus d'un lot.
  *
- * Une fiche à la corbeille compte : un refus reste un refus.
+ * Une fiche à la corbeille compte : un refus reste un refus. Un rebond dur SANS opposition ne ferme que l'ADRESSE, jamais recopiée
+ * (`sansAdresseFermee`) : le média reçoit le reste, même règle que `GardeCoordonnees`.
  */
 final class MediasOpposes
 {
@@ -76,18 +79,20 @@ final class MediasOpposes
      * @param  array<string, string>  $porteurs  alias SQL → sa colonne d'adresse
      * @param  string  $de  « FROM … WHERE … » des candidats
      * @param  list<mixed>  $liaisons
-     * @return list<int>
+     * @param  string  $source  alias du porteur dont l'adresse serait recopiée
+     * @return array{0: list<int>, 1: list<int>} opposés ; ceux dont cette adresse est fermée par un rebond dur
      *
      * @throws OppositionsIllisibles
      */
-    public static function identifiants(string $espace, string $id, array $porteurs, string $de, array $liaisons): array
+    public static function identifiants(string $espace, string $id, array $porteurs, string $de, array $liaisons, string $source): array
     {
-        $opposes = [];
+        $opposes = $fermees = [];
         foreach (self::lots($id, $porteurs, $de, $liaisons) as $lot) {
             $opposes = [...$opposes, ...self::lire(static fn (): array => self::opposesDuLot($espace, $lot, count($porteurs)))];
+            $fermees = [...$fermees, ...self::adressesFermees($lot, $porteurs, $source)];
         }
 
-        return $opposes;
+        return [$opposes, $fermees];
     }
 
     /**
@@ -97,18 +102,19 @@ final class MediasOpposes
      * @param  string  $de  « FROM … WHERE … » des candidats
      * @param  list<mixed>  $liaisons
      * @param  string  $relus  « FROM … » des mêmes porteurs, sans condition : l'écriture fait sortir la ligne des candidats
-     * @param  Closure(string): list<int>  $ecrire  reçoit les identifiants permis ({@see tableau}), rend ses nombres de lignes
+     * @param  Closure(string, string): list<int>  $ecrire  reçoit les identifiants permis et ceux sans adresse ({@see tableau}), rend ses nombres de lignes
+     * @param  string  $source  alias du porteur dont l'adresse est recopiée
      * @return array{0: list<int>, 1: array<int, int>} identifiants opposés, sommes des nombres de lignes
      *
      * @throws OppositionsIllisibles
      */
-    public static function ecrireParLots(string $espace, string $id, array $porteurs, string $de, array $liaisons, string $relus, Closure $ecrire): array
+    public static function ecrireParLots(string $espace, string $id, array $porteurs, string $de, array $liaisons, string $relus, Closure $ecrire, string $source): array
     {
         $opposes = $sommes = [];
         foreach (self::lots($id, $porteurs, $de, $liaisons) as $lot) {
             $refuses = self::lire(static fn (): array => self::opposesDuLot($espace, $lot, count($porteurs)));
             $permis = array_values(array_diff(array_map(static fn (stdClass $l): int => (int) $l->id, $lot), $refuses));
-            [$tardifs, $nombres] = self::ecrire($espace, $id, $porteurs, $relus, $permis, $ecrire);
+            [$tardifs, $nombres] = self::ecrire($espace, $id, $porteurs, $relus, $permis, $ecrire, $source);
             $opposes = [...$opposes, ...$refuses, ...$tardifs];
             foreach ($nombres as $n => $nombre) {
                 $sommes[$n] = ($sommes[$n] ?? 0) + $nombre;
@@ -124,27 +130,33 @@ final class MediasOpposes
      * @param  array<string, string>  $porteurs
      * @param  string  $relus  « FROM … », sans condition
      * @param  list<int>  $ids
-     * @param  Closure(string): list<int>  $ecrire
+     * @param  Closure(string, string): list<int>  $ecrire
+     * @param  ?string  $source  alias du porteur dont l'adresse est recopiée, null si aucune ne l'est
      * @return array{0: list<int>, 1: list<int>} identifiants opposés entre-temps, nombres de lignes écrites
      *
      * @throws OppositionsIllisibles
      */
-    public static function ecrire(string $espace, string $id, array $porteurs, string $relus, array $ids, Closure $ecrire): array
+    public static function ecrire(string $espace, string $id, array $porteurs, string $relus, array $ids, Closure $ecrire, ?string $source = null): array
     {
         $opposes = [];
+        $fermees = $source === null ? [] : self::adressesFermees(self::relues($id, $porteurs, $relus, $ids), $porteurs, $source);
         while ($ids !== []) {
             DB::beginTransaction();
             try {
-                $nombres = $ecrire(self::tableau($ids));
-                $tardifs = self::parmi($espace, $id, $porteurs, $relus, $ids);
-                $tardifs === [] ? DB::commit() : DB::rollBack();
+                $nombres = $ecrire(self::tableau($ids), self::tableau($fermees));
+                $lignes = self::relues($id, $porteurs, $relus, $ids);
+                $tardifs = self::lire(static fn (): array => self::opposesDuLot($espace, $lignes, count($porteurs)));
+                $nouvelles = $source === null ? [] : array_diff(self::adressesFermees($lignes, $porteurs, $source), $fermees);
+                $bon = $tardifs === [] && $nouvelles === [];
+                $bon ? DB::commit() : DB::rollBack();
             } catch (Throwable $e) {
                 DB::rollBack();
                 throw $e;
             }
-            if ($tardifs === []) {
+            if ($bon) {
                 return [$opposes, $nombres];
             }
+            $fermees = [...$fermees, ...array_values($nouvelles)];
             $opposes = [...$opposes, ...$tardifs];
             $ids = array_values(array_diff($ids, $tardifs));
         }
@@ -164,11 +176,67 @@ final class MediasOpposes
      */
     public static function parmi(string $espace, string $id, array $porteurs, string $relus, array $ids): array
     {
-        return self::lire(static fn (): array => self::opposesDuLot(
-            $espace,
-            DB::select('SELECT ' . self::colonnes($id, $porteurs) . " {$relus} WHERE {$id} = ANY(?::bigint[])", [self::tableau($ids)]),
-            count($porteurs),
-        ));
+        return self::lire(static fn (): array => self::opposesDuLot($espace, self::relues($id, $porteurs, $relus, $ids), count($porteurs)));
+    }
+
+    /**
+     * Pour une écriture ligne à ligne : ce contrôle, l'écriture du lot, le même contrôle AVANT de valider. Un refus arrivé entre-temps
+     * annule le lot, rejoué sans lui.
+     *
+     * @template T
+     *
+     * @param  Closure(): list<int|string>  $refusees  les clés refusées, lues maintenant
+     * @param  Closure(list<int|string>): T  $ecrire  reçoit les clés à ne pas écrire
+     * @return array{0: list<int|string>, 1: T} clés refusées, ce qu'a rendu l'écriture gardée
+     *
+     * @throws OppositionsIllisibles
+     */
+    public static function sousControle(Closure $refusees, Closure $ecrire): array
+    {
+        $refus = self::lire($refusees);
+        while (true) {
+            DB::beginTransaction();
+            try {
+                $rendu = $ecrire($refus);
+                $tardifs = array_values(array_diff(self::lire($refusees), $refus));
+                $tardifs === [] ? DB::commit() : DB::rollBack();
+            } catch (Throwable $e) {
+                DB::rollBack();
+                throw $e;
+            }
+            if ($tardifs === []) {
+                return [$refus, $rendu];
+            }
+            $refus = [...$refus, ...$tardifs];
+        }
+    }
+
+    /** La requête `$sql`, où l'adresse `$colonne` des identifiants `$fermees` ({@see tableau}) vaut NULL : elle n'est donc pas recopiée. */
+    public static function sansAdresseFermee(string $sql, string $id, string $colonne, string $fermees): string
+    {
+        return str_replace($colonne, "(CASE WHEN {$id} = ANY('{$fermees}'::bigint[]) THEN NULL ELSE {$colonne} END)", $sql);
+    }
+
+    /**
+     * @param  array<string, string>  $porteurs
+     * @param  list<int>  $ids
+     * @return array<int, stdClass>
+     */
+    private static function relues(string $id, array $porteurs, string $relus, array $ids): array
+    {
+        return DB::select('SELECT ' . self::colonnes($id, $porteurs) . " {$relus} WHERE {$id} = ANY(?::bigint[])", [self::tableau($ids)]);
+    }
+
+    /**
+     * @param  array<int, stdClass>  $lot
+     * @param  array<string, string>  $porteurs
+     * @return list<int> ceux dont l'adresse du porteur `$source` est fermée par un rebond dur
+     */
+    private static function adressesFermees(array $lot, array $porteurs, string $source): array
+    {
+        $adresses = array_filter(array_column($lot, 'email' . array_search($source, array_keys($porteurs), true), 'id'));
+
+        return array_map('intval', self::lire(static fn (): array => (new StatutOpposition)->rebondsDurs($adresses)));
     }
 
     /**
@@ -221,6 +289,8 @@ final class MediasOpposes
     {
         try {
             return $lecture();
+        } catch (Error|OppositionsIllisibles $e) {
+            throw $e; // faute de programmation : jamais déguisée en registre illisible (elle arrête l'écriture tout autant)
         } catch (Throwable $e) {
             throw OppositionsIllisibles::depuis($e);
         }
@@ -242,7 +312,7 @@ final class MediasOpposes
                 }
             }
         }
-        foreach ((new StatutOpposition)->pourLignes($espace, $lignes) as $cle => $statut) {
+        foreach ((new StatutOpposition)->pourLignes($espace, $lignes, sansRebondsDurs: true) as $cle => $statut) {
             if ($statut['opposee']) {
                 $opposes[] = (int) $cle; // « id|porteur »
             }

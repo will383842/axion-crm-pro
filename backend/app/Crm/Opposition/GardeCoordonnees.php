@@ -3,6 +3,7 @@
 namespace App\Crm\Opposition;
 
 use App\Crm\Propositions\ValeurOpposee;
+use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Exceptions\OppositionsIllisibles;
 use Closure;
 use Error;
@@ -58,6 +59,16 @@ final class GardeCoordonnees
         $refuses = $numeros === [] ? [] : self::lire(static fn (): array => ValeurOpposee::telephones($espace, $companyId, array_values($numeros), null)); // null : le SIREN vient d'être contrôlé
 
         return ['opposee' => false, 'adresses' => array_values(array_diff_key($adresses, $opposees)), 'numeros' => array_values(array_diff($numeros, $refuses))];
+    }
+
+    /**
+     * Sans clé d'empreinte, aucun numéro ne peut être comparé aux oppositions : à demander AVANT de payer pour en obtenir un.
+     *
+     * @throws OppositionsIllisibles
+     */
+    public static function exigerCle(): void
+    {
+        self::lire(static fn () => EmpreinteTelephone::exigerCle());
     }
 
     /**

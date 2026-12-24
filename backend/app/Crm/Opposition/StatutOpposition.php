@@ -37,7 +37,7 @@ final class StatutOpposition
 
     /**
      * @param  array<int|string, array{email: ?string, siren: ?string}>  $lignes  clé libre de l'appelant (id de ligne)
-     * @param  bool  $sansRebondsDurs  vrai pour le seul ENRICHISSEMENT d'une fiche (`GardeCoordonnees`) : un rebond dur ferme l'adresse, il ne
+     * @param  bool  $sansRebondsDurs  vrai pour le seul ENRICHISSEMENT d'une fiche (`GardeCoordonnees`) ou d'un média : un rebond dur ferme l'adresse, il ne
      *                                 dit rien de la volonté de l'organisation. Jamais pour un envoi, où il bloque toujours.
      * @return array<int|string, array{opposee: bool, motifs: list<string>}> mêmes clés
      */
@@ -150,6 +150,26 @@ final class StatutOpposition
         }
 
         return $sortie;
+    }
+
+    /**
+     * Celles de ces adresses qu'un rebond dur ferme : ce que `pourLignes(…, sansRebondsDurs: true)` ne dit pas. LECTURE SEULE, UNE requête.
+     *
+     * @param  array<int|string, string>  $adresses
+     * @return list<int|string> leurs clés
+     */
+    public function rebondsDurs(array $adresses): array
+    {
+        $parEmpreinte = []; // empreinte => clés
+        foreach ($adresses as $cle => $adresse) {
+            foreach (FormesAdresse::variantes($adresse) as $forme) {
+                $parEmpreinte[ListeSuppression::empreinte($forme)][] = $cle;
+            }
+        }
+        $lues = $parEmpreinte === [] ? [] : DB::table('email_suppressions')->where('scope', 'business')->where('reason', ListeSuppression::REBOND_DUR)
+            ->whereIn('email_hash', array_keys($parEmpreinte))->pluck('email_hash')->all();
+
+        return array_values(array_unique(array_merge([], ...array_map(static fn ($h): array => $parEmpreinte[(string) $h], $lues))));
     }
 
     /**

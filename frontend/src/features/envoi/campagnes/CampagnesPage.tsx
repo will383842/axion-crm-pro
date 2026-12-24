@@ -4,7 +4,8 @@
  * Les réponses sont l'indicateur principal : aucune mesure de clic ici.
  */
 import { useDeferredValue, useMemo, useState } from 'react';
-import { EmptyState, KpiCard, PageHeader, QueryErrorState, SearchInput, Skeleton, Tabs } from '@/components/ui';
+import { EmptyState, KpiCard, PageHeader, QueryErrorState, RelecturePerdue, SearchInput, Skeleton, Tabs } from '@/components/ui';
+import { reponsePerdue } from '@/lib/api';
 import { useMesPermissions } from '@/lib/permissions';
 import { OngletsCampagnes } from './OngletsCampagnes';
 import { useCampagnes, type StatutCampagne } from './api';
@@ -90,7 +91,7 @@ export function CampagnesPage() {
           <Skeleton className="h-12 w-full" />
           <Skeleton className="h-12 w-full" />
         </div>
-      ) : requete.isError ? (
+      ) : requete.isError && (donnees === undefined || !reponsePerdue(requete.error)) ? (
         <div className="mt-4">
           <QueryErrorState error={requete.error} contexte="la liste des campagnes" onRetry={() => void requete.refetch()} />
         </div>
@@ -100,6 +101,7 @@ export function CampagnesPage() {
         </div>
       ) : (
         <>
+          {requete.isError ? <RelecturePerdue onRetry={() => void requete.refetch()} /> : null}
           <div data-testid="tuiles-campagnes" className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <KpiCard
               label="En cours"

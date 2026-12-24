@@ -220,7 +220,7 @@ export function UsersPage() {
       toast.error(reponsePerdue(e) ? CREATION_PERDUE : (qualifierErreur(e).status === 422 ? messageApiLisible(e) : null) ?? 'Impossible de créer le compte');
     },
   });
-  const invitation = useFermetureRetenue(inviteMut.isPending, () => setOpen(false));
+  const invitation = useFermetureRetenue(inviteMut.isPending, () => setOpen(false), inviteMut.isPaused);
 
   // 🔑 CHANGER LE ROLE. `PUT /users/{user}` accepte `name`, `locale`, `timezone`
   // et `role` — jamais `email`, qui est l'identifiant de connexion (le

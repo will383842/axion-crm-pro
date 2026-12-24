@@ -4,7 +4,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
-import { api } from '@/lib/api';
+import { api, reponsePerdue } from '@/lib/api';
 import { useConsoleFeaturesQuery } from '@/features/crm-console/useConsoleFeatures';
 import type { components } from '@/features/envoi/api/creation';
 
@@ -279,29 +279,29 @@ export async function annulerValidation(campagneId: string): Promise<Brouillon> 
 
 export function useGestesMessages() {
   const client = useQueryClient();
-  const rafraichir = async () => {
-    await client.invalidateQueries({ queryKey: CLES.messages });
-  };
+  const relire = () => client.invalidateQueries({ queryKey: CLES.messages });
+  // Réponse perdue : l'état relu dit si le geste est fait.
+  const apres = { onSuccess: relire, onError: (e: unknown) => { if (reponsePerdue(e)) void relire(); } };
   return {
     creer: useMutation({
       mutationFn: async (s: SaisieMessage) => (await api.post<MessageTypeEtat>('/envoi/messages', s)).data,
-      onSuccess: rafraichir,
+      ...apres,
     }),
     enregistrer: useMutation({
       mutationFn: async ({ id, saisie }: { id: string; saisie: SaisieMessage }) => (await api.put<MessageTypeEtat>(`/envoi/messages/${id}`, saisie)).data,
-      onSuccess: rafraichir,
+      ...apres,
     }),
     restaurer: useMutation({
       mutationFn: async ({ id, numero }: { id: string; numero: number }) => (await api.post<MessageTypeEtat>(`/envoi/messages/${id}/versions/${numero}/restaurer`)).data,
-      onSuccess: rafraichir,
+      ...apres,
     }),
     valider: useMutation({
       mutationFn: async ({ id, numero }: { id: string; numero: number }) => (await api.post<MessageTypeEtat>(`/envoi/messages/${id}/versions/${numero}/valider`)).data,
-      onSuccess: rafraichir,
+      ...apres,
     }),
     archiver: useMutation({
       mutationFn: async ({ id, archive }: { id: string; archive: boolean }) => (await api.post<MessageTypeEtat>(`/envoi/messages/${id}/archivage`, { archive })).data,
-      onSuccess: rafraichir,
+      ...apres,
     }),
   };
 }

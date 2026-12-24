@@ -2,6 +2,7 @@
 import { useId, useState } from 'react';
 import { Archive } from 'lucide-react';
 import { Button, EmptyState, Modal, PageHeader, QueryErrorState, Skeleton, useFermetureRetenue } from '@/components/ui';
+import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { messageErreur } from '@/features/envoi/infrastructure/composants/format';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { OngletsReponses } from './OngletsReponses';
@@ -31,17 +32,21 @@ export function ReponsesTraiteesPage() {
   function fermer() {
     setGeste(null);
   }
-  const retenue = useFermetureRetenue(classer.isPending || annuler.isPending, fermer);
+  const retenue = useFermetureRetenue(classer.isPending || annuler.isPending, fermer, annuler.isPaused || classer.isPaused);
+  const enEchec = (e: unknown) => {
+    setRefus(reponsePerdue(e) ? `${GESTE_PERDU} Regardez le classement affiché dans la liste ; s’il n’a pas changé, recommencez.` : `${messageErreur(e)} Rien n’a été modifié.`);
+    fermer();
+  };
   function corriger(r: Reponse, classement: Classement, toutesOrganisation = false) {
     setRefus(null);
     classer.mutate(
       { id: String(r.id), classement, ...(CLASSEMENTS_AVEC_TACHE.includes(classement) ? { creer_tache: true } : {}), ...(toutesOrganisation ? { toute_organisation: true } : {}) },
-      { onSuccess: fermer, onError: (e) => { setRefus(messageErreur(e)); fermer(); } },
+      { onSuccess: fermer, onError: enEchec },
     );
   }
   function annulerClassement(r: Reponse) {
     setRefus(null);
-    annuler.mutate({ id: String(r.id) }, { onSuccess: fermer, onError: (e) => { setRefus(messageErreur(e)); fermer(); } });
+    annuler.mutate({ id: String(r.id) }, { onSuccess: fermer, onError: enEchec });
   }
   const aTraiter = liste.data?.par_file.a_traiter;
 
@@ -55,7 +60,7 @@ export function ReponsesTraiteesPage() {
         </p>
       ) : null}
       {refus ? (
-        <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{refus} Rien n’a été modifié.</p>
+        <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{refus}</p>
       ) : null}
       <div className="mt-4 flex flex-wrap items-end gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1 sm:max-w-xs">
@@ -129,7 +134,7 @@ export function ReponsesTraiteesPage() {
         </Modal>
       ) : null}
       {geste?.type === 'stop' ? (
-        <ModaleStop reponse={geste.reponse} ouverte enCours={classer.isPending} onAnnuler={fermer} onConfirmer={(toute) => corriger(geste.reponse, 'stop', toute)} />
+        <ModaleStop reponse={geste.reponse} ouverte enCours={classer.isPending} horsLigne={classer.isPaused} onAnnuler={fermer} onConfirmer={(toute) => corriger(geste.reponse, 'stop', toute)} />
       ) : null}
       {geste?.type === 'annuler' ? (
         <Modal

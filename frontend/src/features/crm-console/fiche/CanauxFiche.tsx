@@ -5,8 +5,8 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Button, Card, CardTitle, Modal, StatusPill, type StatusTone, useFermetureRetenue } from '@/components/ui';
-import { api } from '@/lib/api';
+import { Button, Card, CardTitle, Modal, StatusPill, type StatusTone, useConfirmeParRelecture, useFermetureRetenue } from '@/components/ui';
+import { api, GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { messageServeur, type CanalFiche } from '@/features/contacts/ajout-rapide/types';
 
 type Cible = NonNullable<CanalFiche['ecartable']>;
@@ -49,7 +49,9 @@ export function CanauxFiche({ personKey, canauxFiche, peutEcarter }: { personKey
     setCible(null);
     ecarter.reset();
   };
-  const retenue = useFermetureRetenue(ecarter.isPending, fermer);
+  const retenue = useFermetureRetenue(ecarter.isPending, fermer, ecarter.isPaused);
+  const vises = canaux.filter((c) => (cible === 'telephone' ? c.canal === 'appel' || c.canal === 'sms' : c.canal === cible));
+  useConfirmeParRelecture(ecarter.error, vises.length > 0 && vises.every((c) => c.etat === 'oppose'), () => { toast.success('Mise à l’écart enregistrée'); fermer(); });
   const cibles = peutEcarter
     ? (Object.keys(GESTES) as Cible[]).filter((c) => canaux.some((k) => k.ecartable === c && k.etat !== 'oppose'))
     : [];
@@ -99,7 +101,7 @@ export function CanauxFiche({ personKey, canauxFiche, peutEcarter }: { personKey
       >
         {ecarter.isError ? (
           <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800 ring-1 ring-rose-200">
-            {messageServeur(ecarter.error) ?? 'La mise à l’écart n’a pas pu se faire.'}
+            {reponsePerdue(ecarter.error) ? `${GESTE_PERDU} Confirmez de nouveau : le demander deux fois est sans risque.` : messageServeur(ecarter.error) ?? 'La mise à l’écart n’a pas pu se faire.'}
           </p>
         ) : null}
         {retenue.avis}

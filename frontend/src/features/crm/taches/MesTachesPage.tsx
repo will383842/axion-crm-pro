@@ -140,7 +140,7 @@ function FormulaireTache({ onFermer }: { onFermer: () => void }) {
   const [titre, setTitre] = useState('');
   const [echeance, setEcheance] = useState('');
   const [heure, setHeure] = useState('');
-  const retenue = useFermetureRetenue(ajouter.isPending, onFermer);
+  const retenue = useFermetureRetenue(ajouter.isPending, onFermer, ajouter.isPaused);
   /** Fenêtre quittée avec la page : l'échec se dit quand même, sans citer la tâche. */
   const quittee = useRef(false);
   useEffect(() => { quittee.current = false; return () => { quittee.current = true; }; }, []);

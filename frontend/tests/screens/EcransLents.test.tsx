@@ -1,18 +1,19 @@
 /**
  * 24/12/2026 — très grande base : les écrans disent ce qu'ils savent. Données inventées.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { CompaniesListPage } from '@/features/companies/CompaniesListPage';
 import { EtiquettesCard } from '@/features/companies/components/EtiquettesCard';
 import { CollecteVueEnsemblePage } from '@/features/collecte/CollecteVueEnsemblePage';
+import { ContactsHubPage } from '@/features/crm-console/ContactsHubPage';
 import { FederationsPage } from '@/features/federations/FederationsPage';
 import { ObservabilityPage } from '@/features/observability/ObservabilityPage';
 import { datePassage, ScraperRunsPage } from '@/features/scraping/ScraperRunsPage';
 import { TagsManagerPage } from '@/features/tags/TagsManagerPage';
-import { DELAI_RELECTURE_MS, relireSiInconnu } from '@/lib/lecture';
+import { DELAI_RELECTURE_MS, relectureEnCours, relireSiBesoin } from '@/lib/lecture';
 import { renderScreen } from '../helpers/renderScreen';
 import { apiUrl, getJson, http, HttpResponse } from '../msw/handlers';
 
@@ -43,9 +44,15 @@ describe('Entreprises : la page arrive avant son total', () => {
   }, 15_000);
 
   it('les relectures s’arrêtent', () => {
-    expect(relireSiInconnu(true, 1)).toBe(DELAI_RELECTURE_MS);
-    expect(relireSiInconnu(true, 15)).toBe(false);
-    expect(relireSiInconnu(false, 1)).toBe(false);
+    const lecture = { state: { dataUpdateCount: 40, errorUpdateCount: 0 } }; // déjà lue 40 fois avant l'attente
+    expect(relireSiBesoin(lecture, false)).toBe(false);
+    expect(relireSiBesoin(lecture, true)).toBe(DELAI_RELECTURE_MS);
+    lecture.state.dataUpdateCount = 55;
+    expect(relireSiBesoin(lecture, true)).toBe(false);
+    expect(relectureEnCours(lecture)).toBe(false);
+    // Un chiffre à jour remet le compte à zéro : la prochaine attente a de nouveau ses quinze essais.
+    expect(relireSiBesoin(lecture, false)).toBe(false);
+    expect(relireSiBesoin(lecture, true)).toBe(DELAI_RELECTURE_MS);
   });
 });
 
@@ -194,4 +201,55 @@ describe('Autres écrans', () => {
     await renderScreen(<ObservabilityPage />, { path: '/admin/observability', handlers: [OWNER, getJson('/observability/summary', { data: null, calcul_en_cours: true })] });
     expect(await screen.findByText(/Le serveur calcule la santé du système/)).toBeInTheDocument();
   });
+
+  it('état des serveurs : une rubrique illisible se dit, aucun zéro à sa place', async () => {
+    await renderScreen(<ObservabilityPage />, { path: '/admin/observability', handlers: [OWNER, getJson('/observability/summary', { data: {
+      waterfall_errors_24h: 3, archive_reasons: { no_email: 4 }, hunter_quota_month: null, google_places_quota: null, audience_failures_7d: null, recent_events: null,
+      site_sync: null, outbound: null, calcule_le: null, indisponibles: ['hunter_quota_month', 'google_places_quota', 'audience_failures_7d', 'recent_events', 'site_sync', 'outbound'],
+    } })] });
+    expect(await screen.findByText(/n’a pas pu lire : quota Hunter.io, .*envois vers le site/)).toBeInTheDocument();
+    for (const l of ['Quota Hunter.io (mois)', 'Quota Google Places (mois)', 'Échecs de mise à jour d’audience (7 j)']) {
+      expect(vignette(l)).toHaveTextContent('chiffre indisponible');
+      expect(vignette(l)).not.toHaveTextContent(/\b0\b/);
+    }
+    expect(screen.getByText('Les derniers événements n’ont pas pu être lus.')).toBeInTheDocument();
+  });
+});
+
+describe('Un chiffre ancien est daté, puis relu', () => {
+  const hier = () => new Date(Date.now() - 5 * 3_600_000).toISOString();
+
+  it('entreprises : le vieux total porte son âge, et la relecture amène le nouveau', async () => {
+    let meta: object = { total: 7, last_page: 1, current_page: 1, per_page: 100, suite: false, calcule_le: hier(), a_relire: true };
+    await renderScreen(<CompaniesListPage />, { path: '/companies', handlers: [OWNER, getJson('/referentiels/geo', { regions: [], departments: [] }), getJson('/companies/pays', { data: [] }), getJson('/companies/stats', { total: null, computed_at: null }), getJson('/saved-views', { data: [] }), http.get(apiUrl('/companies'), () => HttpResponse.json({ data: [], meta }))] });
+    await waitFor(() => { expect(vignette('Total')).toHaveTextContent('mis à jour il y a 5 h'); });
+    meta = { ...meta, total: 9, calcule_le: new Date().toISOString(), a_relire: false };
+    await waitFor(() => { expect(vignette('Total')).toHaveTextContent('9'); }, { timeout: DELAI_RELECTURE_MS + 3000 });
+    expect(vignette('Total')).toHaveTextContent('mis à jour à l’instant');
+  }, 15_000);
+
+  it('passages, fédérations et pastilles des contacts : l’âge est écrit', async () => {
+    const passages = await renderScreen(<ScraperRunsPage />, { path: '/collecte/passages', handlers: [OWNER, getJson('/scraper-runs', { data: [], meta: { total: 12, calcule_le: hier(), a_relire: true } })] });
+    await waitFor(() => { expect(vignette('Total')).toHaveTextContent('mis à jour il y a 5 h'); });
+    passages.unmount();
+    const federations = await renderScreen(<FederationsPage />, { path: '/federations', handlers: [OWNER, getJson('/federations', { data: [], meta: { total: 12, page: 1, per_page: 50, calcule_le: hier(), a_relire: true } })] });
+    expect(await screen.findByText(/mis à jour il y a 5 h/)).toBeInTheDocument();
+    federations.unmount();
+    await renderScreen(<ContactsHubPage />, { path: '/console/contacts', consoleFeatures: 'open', handlers: [OWNER, getJson('/companies/pays', { data: [] }), getJson('/crm/contacts-hub', { data: [], meta: { next_cursor: null } }), getJson('/crm/contacts-hub/counts', { total: 3, by_relation_type: { client: 3 }, by_lifecycle_stage: {}, computed_at: hier(), fresh_for_seconds: 300, a_relire: true })] });
+    expect(await screen.findByText('Compteurs mis à jour il y a 5 h')).toBeInTheDocument();
+  });
+
+  it('fédérations : total jamais calculé, le squelette s’arrête', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    let lectures = 0;
+    await renderScreen(<FederationsPage />, { path: '/federations', handlers: [OWNER, http.get(apiUrl('/federations'), () => { lectures += 1; return HttpResponse.json({ data: [], meta: { total: null, page: 1, per_page: 50, suite: false, a_relire: true } }); })] });
+    expect(await screen.findByText('chiffre en cours de chargement')).toBeInTheDocument();
+    for (let i = 0; i < 40 && screen.queryByText('chiffre indisponible') === null; i++) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(DELAI_RELECTURE_MS + 50); await new Promise((r) => { setImmediate(r); }); });
+    }
+    expect(screen.getByText('chiffre indisponible')).toBeInTheDocument();
+    expect(screen.queryByText('chiffre en cours de chargement')).toBeNull();
+    expect(lectures).toBeGreaterThanOrEqual(15);
+    expect(lectures).toBeLessThanOrEqual(17);
+  }, 20_000);
 });

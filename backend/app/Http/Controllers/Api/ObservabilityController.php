@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Exceptions\ResumeObservabiliteIncomplet;
 use App\Http\Controllers\Controller;
 use App\Services\Scraping\GooglePlacesClient;
+use App\Support\ChiffreLent;
 use App\Support\DelaiRequeteSql;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
@@ -41,11 +42,9 @@ use Illuminate\Support\Facades\Log;
  * CE QUI EST FAIT ICI : chaque `catch` journalise en `warning`, avec le nom de
  * la rubrique. La panne devient consultable, et alertable.
  *
- * CE QUI N'EST PAS FAIT, ET POURQUOI : le rapport proposait aussi d'ajouter un
- * marqueur d'état (`degraded: true` / `status: 'indisponible'`) au JSON et de
- * faire afficher « non mesuré » au tableau de bord. Cela change le CONTRAT de
- * l'endpoint et l'apparence d'un écran — une décision de produit, pas un
- * correctif. À trancher avec Will avant de toucher au JSON.
+ * ET ELLE SE DIT À L'ÉCRAN (décision du responsable du projet, 24/12/2026) :
+ * la rubrique vaut `null` et son nom figure dans `indisponibles`. Avant, elle
+ * valait 0 sans aucun signal.
  *
  * ⚠️ `countWaterfallErrors24h()` et `countArchiveReasons()` n'ont, elles, AUCUN
  * filet : une panne y remonte en 500. C'est DÉLIBÉRÉ et ce n'est pas un oubli —
@@ -67,9 +66,8 @@ use Illuminate\Support\Facades\Log;
  *    de `DashboardController`) : frais 5 min, périmé servi jusqu'à un jour pendant
  *    qu'UN seul recalcul part après la réponse.
  * 2. Un résumé INCOMPLET n'est jamais mis en cache : si une rubrique tombe
- *    dans son filet, le résumé est rendu à l'appelant (rubrique journalisée,
- *    comme avant) mais pas gardé — ses zéros de repli passeraient sinon pour
- *    des mesures pendant une heure. Une exception de `countWaterfallErrors24h`
+ *    dans son filet, le résumé est rendu à l'appelant (rubrique journalisée et
+ *    nommée dans `indisponibles`) mais pas gardé. Une exception de `countWaterfallErrors24h`
  *    ou `countArchiveReasons` traverse le cache sans s'y écrire et reste un
  *    500, comme le veut F39-007.
  *    Dans le RECALCUL DIFFÉRÉ (valeur périmée, après la réponse), un résumé
@@ -100,7 +98,7 @@ class ObservabilityController extends Controller
      * Ancien, le résumé reste servi un jour (et recalculé après la réponse) : l'écran se relit toutes les 30 s et dit
      * de quand datent ses chiffres (`calcule_le`).
      */
-    public const PERIME_SECONDES = 86400;
+    public const PERIME_SECONDES = ChiffreLent::PERIME_SECONDES;
 
     /** Budget du calcul fait PENDANT la réponse, rien n'étant en cache. Dépassé : le calcul complet part après elle. */
     public const BUDGET_A_FROID_MS = 1500;
@@ -112,6 +110,9 @@ class ObservabilityController extends Controller
     public const BUDGET_MS = 20000;
 
     private int $budgetMs = self::BUDGET_MS;
+
+    /** @var list<string> rubriques qui n'ont pas pu être lues : elles valent `null`, jamais zéro */
+    private array $indisponibles = [];
 
     /** Une requête a-t-elle dépassé son délai pendant le calcul en cours ? */
     private bool $depasse = false;
@@ -148,23 +149,27 @@ class ObservabilityController extends Controller
             return response()->json(['data' => $this->calculer($workspaceId)]);
         }
 
-        $resume = null;
-        $aFroid = ! Cache::has(self::cle($workspaceId));
+        /** @var mixed $resume */
+        $resume = Cache::get(self::cle($workspaceId));
+        if (is_array($resume)) {
+            // Ancien : servi avec sa date (`calcule_le`), et UN recalcul part après la réponse.
+            if (! ChiffreLent::estFraiche(self::cle($workspaceId), self::FRAIS_SECONDES)) {
+                defer(fn () => $this->rechauffer($workspaceId), 'observability:summary:' . $workspaceId);
+            }
+
+            return response()->json(['data' => $resume]);
+        }
+
         $this->dansLaRequete = true;
-        $this->budgetMs = $aFroid ? self::BUDGET_A_FROID_MS : self::BUDGET_MS;
+        $this->budgetMs = self::BUDGET_A_FROID_MS;
         try {
-            /** @var mixed $resume */
-            $resume = Cache::flexible(
-                self::cle($workspaceId),
-                [self::FRAIS_SECONDES, self::PERIME_SECONDES],
-                fn (): array => $this->calculerPourLeCache($workspaceId),
-                lock: ['seconds' => 60],
-            );
+            $resume = $this->calculerPourLeCache($workspaceId);
+            ChiffreLent::ranger(self::cle($workspaceId), $resume);
         } catch (ResumeObservabiliteIncomplet $e) {
             $resume = $e->resume;
         } catch (QueryException $e) {
             // Une rubrique sans filet a échoué. Panne : elle remonte (F39-007). Délai dépassé à froid : on calcule après.
-            if (! $aFroid || ! DelaiRequeteSql::estDepassement($e)) {
+            if (! DelaiRequeteSql::estDepassement($e)) {
                 throw $e;
             }
             $this->depasse = true;
@@ -173,20 +178,16 @@ class ObservabilityController extends Controller
             $this->budgetMs = self::BUDGET_MS;
         }
 
-        if ($aFroid && $this->depasse) {
+        if ($this->depasse) {
             defer(fn () => $this->rechauffer($workspaceId), 'observability:summary:' . $workspaceId);
 
             return response()->json(['data' => null, 'calcul_en_cours' => true]);
         }
 
-        if (! is_array($resume)) {
-            $resume = $this->calculer($workspaceId);
-        }
-
         return response()->json(['data' => $resume]);
     }
 
-    /** Calcule et range le résumé s'il manque, un seul calcul à la fois. Faux : déjà en cours, ou incomplet. */
+    /** Calcule et range le résumé s'il manque ou date, un seul calcul à la fois. Faux : déjà en cours, plus de place, ou incomplet. */
     public function rechauffer(string $workspaceId): bool
     {
         $verrou = Cache::lock('observability:summary:calcul:' . $workspaceId, 60);
@@ -194,11 +195,11 @@ class ObservabilityController extends Controller
             return false;
         }
         try {
-            if (! Cache::has(self::cle($workspaceId))) {
-                Cache::flexible(self::cle($workspaceId), [self::FRAIS_SECONDES, self::PERIME_SECONDES], fn (): array => $this->calculerPourLeCache($workspaceId));
+            if (Cache::has(self::cle($workspaceId)) && ChiffreLent::estFraiche(self::cle($workspaceId), self::FRAIS_SECONDES)) {
+                return true;
             }
 
-            return true;
+            return ChiffreLent::avecPlace(fn () => ChiffreLent::ranger(self::cle($workspaceId), $this->calculerPourLeCache($workspaceId)));
         } catch (ResumeObservabiliteIncomplet) {
             return false;
         } finally {
@@ -249,6 +250,7 @@ class ObservabilityController extends Controller
     {
         $this->incomplet = false;
         $this->depasse = false;
+        $this->indisponibles = [];
         $this->debutCalcul = hrtime(true);
         $delaiAvant = DelaiRequeteSql::courantMs();
 
@@ -262,6 +264,8 @@ class ObservabilityController extends Controller
             'site_sync' => $this->siteSyncReceptions($workspaceId),
             'outbound' => $this->outboundBacklog(),
             'calcule_le' => now()->utc()->toIso8601ZuluString(),
+            // Évalué en dernier : les rubriques tombées dans leur filet, qui valent `null` ci-dessus.
+            'indisponibles' => $this->indisponibles,
         ];
 
         try {
@@ -328,9 +332,9 @@ class ObservabilityController extends Controller
      * business / vivier vaut aussi pour les compteurs (un commercial n'a pas à
      * déduire le volume de candidatures reçues).
      *
-     * @return array{ingested_today: int, ingested_7d: int, last_ingested_at: ?string}
+     * @return array{ingested_today: int, ingested_7d: int, last_ingested_at: ?string}|null
      */
-    private function siteSyncReceptions(string $workspaceId): array
+    private function siteSyncReceptions(string $workspaceId): ?array
     {
         try {
             $base = function () use ($workspaceId): Builder {
@@ -353,9 +357,10 @@ class ObservabilityController extends Controller
             // exactement les mêmes zéros qu'un canal simplement calme.
             $this->incomplet = true;
             $this->depasse = $this->depasse || DelaiRequeteSql::estDepassement($e);
+            $this->indisponibles[] = 'site_sync';
             Log::warning('observability.site_sync indisponible', ['exception' => $e->getMessage()]);
 
-            return ['ingested_today' => 0, 'ingested_7d' => 0, 'last_ingested_at' => null];
+            return null;
         }
     }
 
@@ -367,9 +372,9 @@ class ObservabilityController extends Controller
      * Table GLOBALE (infrastructure, sans workspace_id) : le compteur ne se
      * scope pas.
      *
-     * @return array{pending: int, gave_up: int}
+     * @return array{pending: int, gave_up: int}|null
      */
-    private function outboundBacklog(): array
+    private function outboundBacklog(): ?array
     {
         try {
             $this->borner();
@@ -391,9 +396,10 @@ class ObservabilityController extends Controller
             // avalant l'erreur transforme une divergence RGPD en bonne nouvelle.
             $this->incomplet = true;
             $this->depasse = $this->depasse || DelaiRequeteSql::estDepassement($e);
+            $this->indisponibles[] = 'outbound';
             Log::warning('observability.outbound indisponible', ['exception' => $e->getMessage()]);
 
-            return ['pending' => 0, 'gave_up' => 0];
+            return null;
         }
     }
 
@@ -402,9 +408,9 @@ class ObservabilityController extends Controller
      * compteur global de la clé d'API partagée ; les fiches EN ATTENTE sont
      * comptées dans l'espace courant.
      *
-     * @return array{used: int, soft_limit: int, percent: float, pending_companies: int}
+     * @return array{used: int, soft_limit: int, percent: float, pending_companies: int}|null
      */
-    private function googlePlacesQuotaSummary(string $workspaceId): array
+    private function googlePlacesQuotaSummary(string $workspaceId): ?array
     {
         try {
             $client = app(GooglePlacesClient::class);
@@ -421,11 +427,10 @@ class ObservabilityController extends Controller
             // ne répond pas est un feu vert fabriqué : il faut qu'il se voie.
             $this->incomplet = true;
             $this->depasse = $this->depasse || DelaiRequeteSql::estDepassement($e);
+            $this->indisponibles[] = 'google_places_quota';
             Log::warning('observability.google_places_quota indisponible', ['exception' => $e->getMessage()]);
 
-            $used = 0;
-            $limit = 11500;
-            $pending = 0;
+            return null;
         }
 
         return [
@@ -447,7 +452,8 @@ class ObservabilityController extends Controller
             ->count();
     }
 
-    private function countHunterMonth(string $workspaceId): array
+    /** @return array{used: int, soft_limit: int, percent: float|int}|null */
+    private function countHunterMonth(string $workspaceId): ?array
     {
         try {
             // Sprint H2 verif fix (2026-05-18) : BETWEEN sur début/fin de mois courant
@@ -467,9 +473,10 @@ class ObservabilityController extends Controller
             // branche avale une vraie panne d'index avec le même silence.
             $this->incomplet = true;
             $this->depasse = $this->depasse || DelaiRequeteSql::estDepassement($e);
+            $this->indisponibles[] = 'hunter_quota_month';
             Log::warning('observability.hunter_quota_month indisponible', ['exception' => $e->getMessage()]);
 
-            $count = 0;  // table peut être absente avant migrate
+            return null;
         }
 
         return [
@@ -490,7 +497,7 @@ class ObservabilityController extends Controller
         return array_map(static fn ($v) => (int) $v, $rows);
     }
 
-    private function countAudienceFailures7d(string $workspaceId): int
+    private function countAudienceFailures7d(string $workspaceId): ?int
     {
         try {
             $this->borner();
@@ -505,9 +512,10 @@ class ObservabilityController extends Controller
             // est précisément ce qu'on veut lire : ne l'écrivons pas à l'aveugle.
             $this->incomplet = true;
             $this->depasse = $this->depasse || DelaiRequeteSql::estDepassement($e);
+            $this->indisponibles[] = 'audience_failures_7d';
             Log::warning('observability.audience_failures_7d indisponible', ['exception' => $e->getMessage()]);
 
-            return 0;
+            return null;
         }
     }
 
@@ -515,9 +523,9 @@ class ObservabilityController extends Controller
      * Lisible par les quatre rôles (`companies.view`) : ni les connexions (réservées à
      * `users.manage`, L8-07), ni le `context` brut (empreintes d'IP) n'en sortent.
      *
-     * @return list<array<string, mixed>>
+     * @return list<array<string, mixed>>|null
      */
-    private function recentBusinessEvents(string $workspaceId): array
+    private function recentBusinessEvents(string $workspaceId): ?array
     {
         try {
             $this->borner();
@@ -541,9 +549,10 @@ class ObservabilityController extends Controller
             // ce qui est la lecture la plus rassurante et la moins verifiable.
             $this->incomplet = true;
             $this->depasse = $this->depasse || DelaiRequeteSql::estDepassement($e);
+            $this->indisponibles[] = 'recent_events';
             Log::warning('observability.recent_events indisponible', ['exception' => $e->getMessage()]);
 
-            return [];
+            return null;
         }
     }
 }

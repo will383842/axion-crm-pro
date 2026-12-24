@@ -19,7 +19,9 @@ import {
   SiDroit,
 } from "@/components/ui";
 import { api } from "@/lib/api";
-import { relectureEnCours, relireSiInconnu } from "@/lib/lecture";
+import { misAJour } from "@/lib/fraicheur";
+import { useAttente } from "@/hooks/useAttente";
+import { relireSiBesoin, totalARelire } from "@/lib/lecture";
 import { useMesPermissions } from "@/lib/permissions";
 import { useAntiRebond } from "@/hooks/useAntiRebond";
 import { pageLue, retenirListe, usePageBornee } from "@/hooks/useEtatListe";
@@ -72,6 +74,9 @@ interface CompaniesResponse {
     /** `null` : pas encore compté (très grande base) ; la page, elle, est là. */
     total: number | null;
     last_page: number | null;
+    /** Date du comptage : un total peut dater, l'écran le dit. */
+    calcule_le?: string | null;
+    a_relire?: boolean;
     /** Rendu à la place du nombre de pages tant qu'il est inconnu. */
     suite?: boolean;
     current_page?: number;
@@ -355,15 +360,15 @@ export function CompaniesListPage() {
     },
     // La page d'avant reste le temps de charger ; si elle vient d'un AUTRE filtre, elle le dit : son total n'est pas celui-ci.
     placeholderData: (prev, avant) => prev && { ...prev, autre_filtre: JSON.stringify(avant?.queryKey[2]) !== JSON.stringify(filtreInterroge) },
-    refetchInterval: (q) => relireSiInconnu(q.state.data?.meta.total === null && q.state.data.degraded !== true, q.state.dataUpdateCount),
+    refetchInterval: (q) => relireSiBesoin(q, q.state.data?.degraded !== true && totalARelire(q.state.data?.meta)),
   });
 
   const rows = useMemo(() => data?.data ?? [], [data]);
   // Inconnu (chargement, panne, comptage en cours) n'est pas zéro. Une page gardée d'un autre filtre ne prête pas son total.
-  const lectures = queryClient.getQueryState(["companies", page, filtreInterroge])?.dataUpdateCount ?? 0;
+  const enCours = useAttente(["companies", page, filtreInterroge]);
   const illisible = data?.degraded === true || (error !== null && data === undefined);
   const total = data?.autre_filtre === true || data?.degraded === true ? null : (data?.meta.total ?? null);
-  const totalAttendu = !illisible && relectureEnCours(lectures);
+  const totalAttendu = !illisible && enCours;
   const lastPage = data?.meta.last_page ?? (data?.meta.suite === true ? page + 1 : page);
   usePageBornee(page, isPlaceholderData || data?.degraded === true ? undefined : (data?.meta.last_page ?? undefined), setPage);
 
@@ -463,7 +468,7 @@ export function CompaniesListPage() {
           tone="sky"
           label="Total"
           value={<Chiffre valeur={total} enAttente={totalAttendu} />}
-          sublabel={data === undefined || illisible ? `Page ${page}` : `Page ${page} · ${rows.length} affichées`}
+          sublabel={data === undefined || illisible ? `Page ${page}` : [`Page ${page} · ${rows.length} affichées`, total === null ? null : misAJour(data.meta.calcule_le)].filter(Boolean).join(' · ')}
         />
         <KpiCard
           tone="violet"

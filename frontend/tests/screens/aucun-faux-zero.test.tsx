@@ -12,9 +12,12 @@
  * Dans tous les cas, aucun « 0 » ne doit se lire dans la page.
  */
 import { screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { adressesDesEcrans, DEGRADE, EN_ATTENTE, EN_PANNE, ouvrirEcran } from '../helpers/ecrans';
+
+// La carte (maplibre, WebGL) ne vit pas sous jsdom : son démontage (`map.remove()`) fait échouer l'écran selon la charge.
+vi.mock('@/features/coverage/FranceCoverageMap', () => ({ FranceCoverageMap: () => <div>carte</div> }));
 
 /** Un « 0 » isolé : « 0 », « 0 % », « 0 fiche », « (0) ». Jamais « 10 », « 0,5 », « 2020 » ni une heure « 0:30 ». */
 const ZERO = /(^|[\s(+≈·/])0(?=$|[\s)%/·.€])(?![.,]\d)/;

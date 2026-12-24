@@ -125,11 +125,15 @@ class ContactsHubController extends ConsoleController
     {
         $workspaceId = $this->businessWorkspace($request);
 
-        $compteurs = CompteursHub::pourOuInconnu($workspaceId)
+        $aRelire = CompteursHub::aRelire($workspaceId);
+        $lus = CompteursHub::pourOuInconnu($workspaceId);
+        $compteurs = $lus
             ?? ['total' => null, 'by_relation_type' => null, 'by_lifecycle_stage' => null, 'computed_at' => null, 'calcul_en_cours' => true];
 
         return $this->ok($compteurs + [
             'fresh_for_seconds' => CompteursHub::FRAIS_SECONDES,
+            // Anciens (recalcul parti après cette réponse) ou inconnus : à redemander.
+            'a_relire' => $lus === null || ($aRelire && CompteursHub::aRelire($workspaceId)),
             // G1-E : les gestes « Contacts » (fiche, appel, rappel, export) existent côté serveur.
             'gestes_fiches' => true,
         ]);

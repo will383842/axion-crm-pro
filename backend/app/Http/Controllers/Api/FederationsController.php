@@ -6,6 +6,7 @@ use App\Crm\Evenements\EvenementAVenir;
 use App\Crm\Federations\EtiquettesFederation;
 use App\Crm\Taxonomy;
 use App\Support\MasquageCoordonnees;
+use App\Support\PageDeListe;
 use App\Support\TotalListe;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
@@ -66,13 +67,16 @@ class FederationsController extends ApiController
         // chaud, plusieurs secondes à froid) ; la page, elle, en lit 50. Le
         // total est servi depuis le cache de `TotalListe`, comme la liste
         // Entreprises.
-        $total = TotalListe::pourOuInconnu($requete, $workspaceId);
+        $compte = TotalListe::date($requete, $workspaceId);
         $parPage = (int) ($filtres['per_page'] ?? 50);
         $page = (int) ($filtres['page'] ?? 1);
 
         // Une fiche de plus que la page : dit s'il y a une suite quand le total n'est pas encore connu.
         $lues = $this->lignesTriees($requete, $workspaceId, ($page - 1) * $parPage, $parPage + 1, array_diff_key($filtres, ['page' => 1, 'per_page' => 1]) === []);
-        $suite = $lues->count() > $parPage;
+        $meta = PageDeListe::meta($compte, $page, $parPage, $lues->count());
+        if ($meta['total'] === null && $compte['total'] !== null) {
+            TotalListe::recompterApres($requete, $workspaceId);
+        }
         $lignes = $lues->take($parPage);
 
         $ids = array_values($lignes->pluck('id')->map(fn ($id): int => (int) $id)->all());
@@ -81,14 +85,14 @@ class FederationsController extends ApiController
 
         return $this->ok([
             'data' => $lignes->map(fn (\stdClass $l): array => $this->resume($l, $antennes[(int) $l->id] ?? 0, isset($avenir[(int) $l->id])))->values(),
-            'meta' => ['total' => $total, 'page' => $page, 'per_page' => $parPage, 'suite' => $suite],
+            'meta' => ['total' => $meta['total'], 'page' => $page, 'per_page' => $parPage, 'suite' => $meta['suite'], 'calcule_le' => $meta['calcule_le'], 'a_relire' => $meta['a_relire']],
         ]);
     }
 
     /** Le total de la liste sans filtre, pour le réchauffage : même requête et même clé que `index()`. */
-    public static function rechaufferTotal(string $workspaceId): int
+    public static function rechaufferTotal(string $workspaceId): bool
     {
-        return TotalListe::pour((new self)->base($workspaceId), $workspaceId);
+        return TotalListe::rechauffer((new self)->base($workspaceId), $workspaceId);
     }
 
     public function show(int $federation): JsonResponse

@@ -107,12 +107,7 @@ final class CompteursHub
      */
     public static function pourOuInconnu(string $workspaceId): ?array
     {
-        $charge = ChiffreLent::lire(
-            self::cle($workspaceId),
-            $workspaceId,
-            self::FRAIS_SECONDES,
-            static fn (): array => self::calculer($workspaceId, elargirDelai: false),
-        );
+        $charge = ChiffreLent::lire(self::cle($workspaceId), $workspaceId, self::FRAIS_SECONDES, self::calcul($workspaceId));
         // Forme inconnue laissée par une version antérieure : `pour()` recalcule.
         if (is_array($charge) && ! isset($charge['total'], $charge['by_relation_type'], $charge['by_lifecycle_stage'], $charge['computed_at'])) {
             return self::pour($workspaceId);
@@ -120,6 +115,24 @@ final class CompteursHub
 
         /** @var array{total: int, by_relation_type: array<string, int>, by_lifecycle_stage: array<string, int>, computed_at: string}|null $charge */
         return $charge;
+    }
+
+    /** Les compteurs servis sont-ils anciens (un recalcul est parti, l'écran doit les redemander) ? */
+    public static function aRelire(string $workspaceId): bool
+    {
+        return ! ChiffreLent::estFraiche(self::cle($workspaceId), self::FRAIS_SECONDES);
+    }
+
+    /** Réchauffage : calcule maintenant si rien de frais n'est en cache. L'échec remonte. */
+    public static function rechauffer(string $workspaceId): bool
+    {
+        return ChiffreLent::rechaufferOuEchouer(self::cle($workspaceId), $workspaceId, self::FRAIS_SECONDES, self::calcul($workspaceId));
+    }
+
+    /** @return \Closure(): array<string, mixed> */
+    private static function calcul(string $workspaceId): \Closure
+    {
+        return static fn (): array => self::calculer($workspaceId, elargirDelai: false);
     }
 
     /**

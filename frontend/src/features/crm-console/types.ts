@@ -106,6 +106,8 @@ export interface CountsResponse {
   by_relation_type: Record<string, number> | null;
   by_lifecycle_stage: Record<string, number> | null;
   calcul_en_cours?: boolean;
+  /** Hub : anciens (recalcul en cours) ou inconnus, à redemander. */
+  a_relire?: boolean;
   /**
    * Compteurs du hub uniquement (pas ceux du vivier) : ils sont servis depuis un
    * cache court côté serveur — le calcul balayait `companies` en entier, mesuré

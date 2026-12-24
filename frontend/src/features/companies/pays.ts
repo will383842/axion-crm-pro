@@ -6,7 +6,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { relireSiInconnu } from '@/lib/lecture';
+import { relireSiBesoin } from '@/lib/lecture';
 import type { OptionReferentiel } from '@/lib/prospection-referentiels';
 
 export interface PaysPresent {
@@ -48,6 +48,6 @@ export function optionsPays(pays: readonly PaysPresent[], choisi = ''): OptionRe
 }
 
 export function usePaysOptions(choisi = ''): OptionReferentiel[] {
-  const pays = useQuery({ queryKey: CLE_PAYS, queryFn: chargerPays, staleTime: 5 * 60_000, refetchInterval: (q) => relireSiInconnu(q.state.error instanceof CalculEnCours, q.state.errorUpdateCount) });
+  const pays = useQuery({ queryKey: CLE_PAYS, queryFn: chargerPays, staleTime: 5 * 60_000, refetchInterval: (q) => relireSiBesoin(q, q.state.error instanceof CalculEnCours) });
   return optionsPays(pays.data ?? [], choisi);
 }

@@ -153,21 +153,55 @@ final class EntreprisesFermees
         return max(0, TotalListe::pour($base, $workspaceId) - $fermees);
     }
 
-    /** Le même total, `null` tant qu'il n'est pas connu : l'écran n'attend pas (cf. `ChiffreLent`). */
-    public static function totalOuInconnu(Builder $base, string $mode, string $workspaceId): ?int
+    /**
+     * Le même total, daté, `null` tant qu'il n'est pas connu : l'écran n'attend pas (cf. `ChiffreLent`).
+     *
+     * @return array{total: ?int, calcule_le: ?string, a_relire: bool}
+     */
+    public static function totalDate(Builder $base, string $mode, string $workspaceId): array
     {
-        if ($mode === self::INCLURE) {
-            return TotalListe::pourOuInconnu($base, $workspaceId);
-        }
-        if ($mode === self::SEULES) {
-            return TotalListe::pourOuInconnu(self::appliquer(clone $base, self::SEULES), $workspaceId);
+        [$plus, $moins] = self::comptages($base, $mode);
+        $lu = TotalListe::date($plus, $workspaceId);
+        if ($moins === null) {
+            return $lu;
         }
 
-        $toutes = TotalListe::pourOuInconnu($base, $workspaceId);
         // Le premier comptage a dépassé : le second se fera après la réponse, lui aussi.
-        $fermees = TotalListe::pourOuInconnu(self::appliquer(clone $base, self::SEULES), $workspaceId, $toutes !== null);
+        $fermees = TotalListe::date($moins, $workspaceId, $lu['total'] !== null);
+        if ($lu['total'] === null || $fermees['total'] === null) {
+            return ['total' => null, 'calcule_le' => null, 'a_relire' => true];
+        }
 
-        return $toutes === null || $fermees === null ? null : max(0, $toutes - $fermees);
+        return [
+            'total' => max(0, $lu['total'] - $fermees['total']),
+            // La plus ancienne des deux dates : on n'annonce jamais plus frais que ce que l'on sait.
+            'calcule_le' => $lu['calcule_le'] === null || $fermees['calcule_le'] === null ? null : min($lu['calcule_le'], $fermees['calcule_le']),
+            'a_relire' => $lu['a_relire'] || $fermees['a_relire'],
+        ];
+    }
+
+    public static function recompterApres(Builder $base, string $mode, string $workspaceId): void
+    {
+        foreach (array_filter(self::comptages($base, $mode)) as $comptage) {
+            TotalListe::recompterApres($comptage, $workspaceId);
+        }
+    }
+
+    public static function rechaufferTotal(Builder $base, string $mode, string $workspaceId): void
+    {
+        foreach (array_filter(self::comptages($base, $mode)) as $comptage) {
+            TotalListe::rechauffer($comptage, $workspaceId);
+        }
+    }
+
+    /** @return array{0: Builder, 1: ?Builder} le comptage à faire, et celui à en retrancher */
+    private static function comptages(Builder $base, string $mode): array
+    {
+        return match ($mode) {
+            self::INCLURE => [$base, null],
+            self::SEULES => [self::appliquer(clone $base, self::SEULES), null],
+            default => [$base, self::appliquer(clone $base, self::SEULES)],
+        };
     }
 
     /**

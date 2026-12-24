@@ -15,8 +15,10 @@
  */
 
 use App\Crm\Collecte\RegistreCollectes;
+use App\Http\Controllers\Api\CompaniesController;
 use App\Http\Controllers\Api\TagsController;
 use App\Models\User;
+use App\Support\ChiffreLent;
 use App\Support\DelaiRequeteSql;
 use App\Support\WorkspaceContext;
 use Database\Seeders\PermissionsAndRolesSeeder;
@@ -110,7 +112,7 @@ test('entreprises : un comptage trop long laisse partir la page, total inconnu e
 
     $r = elEnDepassement('/count\(\*\).*from "companies"/i', fn () => $this->getJson('/api/v1/companies?per_page=2&vue=liste')->assertOk());
     expect($r->json('data'))->toHaveCount(2)
-        ->and($r->json('meta'))->toBe(['total' => null, 'per_page' => 2, 'current_page' => 1, 'last_page' => null, 'suite' => true]);
+        ->and($r->json('meta'))->toBe(['total' => null, 'per_page' => 2, 'current_page' => 1, 'last_page' => null, 'suite' => true, 'calcule_le' => null, 'a_relire' => true]);
 
     elApresLaReponse();
     $r = $this->getJson('/api/v1/companies?per_page=2&vue=liste')->assertOk();
@@ -283,4 +285,156 @@ test('collecte : un import d avant le journal rend sa vraie date ; sans trace, r
     $lus = collect($this->getJson('/api/v1/collecte/systemes')->assertOk()->json('data'))->pluck('derniere_trace_le', 'cle');
     expect($lus)->toHaveCount(count(RegistreCollectes::cles()))
         ->and($lus->filter()->all())->toBe(['verification_emails' => '2026-11-01T09:00:00+00:00', 'evenements' => '2026-10-05T08:30:00+00:00']);
+});
+
+// ── Corrections du verdict sur 9b786e75 ─────────────────────────────────────
+
+dataset('anciennetés', ['10 min' => 600, '2 h' => 7200, '23 h' => 82800]);
+
+test('scénario 1 : une étiquette vide puis posée par l action de masse, le filtre rouvert montre ses fiches', function (int $secondes) {
+    $fiches = [elFiche($this->espace, 'ZZ A'), elFiche($this->espace, 'ZZ B')];
+    elEtiquette($this->espace, 'zz-vide', 'ZZ vide');
+    $url = '/api/v1/companies?per_page=100&vue=liste&filter[tag]=zz-vide';
+    $this->getJson($url)->assertOk()->assertJsonPath('meta.total', 0)->assertJsonCount(0, 'data');
+    $this->postJson('/api/v1/companies/tags/bulk', ['ids' => $fiches, 'tag' => 'zz-vide', 'action' => 'add'])->assertOk();
+
+    $this->travel($secondes)->seconds();
+    $r = $this->getJson($url)->assertOk()->assertJsonCount(2, 'data');
+    expect($r->json('meta.total'))->toBeNull()->and($r->json('meta.a_relire'))->toBeTrue();
+    elApresLaReponse();
+    $r = $this->getJson($url)->assertOk()->assertJsonCount(2, 'data')->assertJsonPath('meta.total', 2);
+    expect($r->json('meta.a_relire'))->toBeFalse();
+})->with('anciennetés');
+
+test('scénario 2 : un passage enregistré après un total de 0 se voit', function (int $secondes) {
+    $this->getJson('/api/v1/scraper-runs')->assertOk()->assertJsonPath('meta.total', 0);
+    DB::table('scraper_runs')->insert(['workspace_id' => $this->espace, 'source' => 'zz', 'status' => 'success', 'created_at' => now(), 'updated_at' => now()]);
+
+    $this->travel($secondes)->seconds();
+    $this->getJson('/api/v1/scraper-runs')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('meta.total', null)->assertJsonPath('meta.a_relire', true);
+    elApresLaReponse();
+    $this->getJson('/api/v1/scraper-runs')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('meta.total', 1)->assertJsonPath('meta.a_relire', false);
+})->with('anciennetés');
+
+test('un total ancien trop petit ne ferme pas les dernières pages', function () {
+    elFiche($this->espace, 'ZZ 1');
+    elFiche($this->espace, 'ZZ 2');
+    $url = '/api/v1/companies?per_page=2&vue=liste&page=';
+    $this->getJson($url . 1)->assertOk()->assertJsonPath('meta.total', 2)->assertJsonPath('meta.last_page', 1);
+    foreach ([3, 4, 5] as $i) {
+        elFiche($this->espace, "ZZ {$i}");
+    }
+    $this->travel(2)->hours();
+
+    $this->getJson($url . 1)->assertJsonPath('meta.total', null)->assertJsonPath('meta.suite', true)->assertJsonPath('meta.last_page', null);
+    // La page 3 existe : ses lignes sont rendues même si le total gardé dit « 1 page ».
+    $this->getJson($url . 3)->assertOk()->assertJsonCount(1, 'data');
+    elApresLaReponse();
+    $this->getJson($url . 1)->assertJsonPath('meta.total', 5)->assertJsonPath('meta.last_page', 3);
+});
+
+test('un total encore frais mais contredit par la page est recompté tout de suite', function () {
+    $this->getJson('/api/v1/scraper-runs')->assertJsonPath('meta.total', 0);
+    DB::table('scraper_runs')->insert(['workspace_id' => $this->espace, 'source' => 'zz', 'status' => 'success', 'created_at' => now(), 'updated_at' => now()]);
+    $this->getJson('/api/v1/scraper-runs')->assertJsonCount(1, 'data')->assertJsonPath('meta.total', null);
+    elApresLaReponse();
+    $this->getJson('/api/v1/scraper-runs')->assertJsonPath('meta.total', 1);
+});
+
+test('un chiffre ancien est daté : entreprises, fédérations, passages et pastilles des contacts', function () {
+    $this->travelTo(now()->startOfSecond());
+    $le = now()->utc()->toIso8601ZuluString();
+    $lire = fn (): array => [
+        $this->getJson('/api/v1/companies?vue=liste')->assertOk()->json('meta'),
+        $this->getJson('/api/v1/federations')->assertOk()->json('meta'),
+        $this->getJson('/api/v1/scraper-runs')->assertOk()->json('meta'),
+        $this->getJson('/api/v1/crm/contacts-hub/counts')->assertOk()->json(),
+    ];
+    $lire();
+    $this->travel(5)->hours();
+    foreach ($lire() as $meta) {
+        expect($meta['calcule_le'] ?? $meta['computed_at'])->toBe($le)->and($meta['a_relire'])->toBeTrue();
+    }
+});
+
+test('état des serveurs : une rubrique en panne vaut null et est nommée, jamais 0', function (string $table, string $rubrique) {
+    DB::connection()->beforeExecuting(static function (string $sql) use ($table): void {
+        if (str_contains($sql, $table)) {
+            throw new RuntimeException('panne fictive');
+        }
+    });
+    $r = $this->getJson('/api/v1/observability/summary')->assertOk();
+    expect($r->json('data'))->toHaveKey($rubrique)
+        ->and($r->json("data.{$rubrique}"))->toBeNull()
+        ->and($r->json('data.indisponibles'))->toContain($rubrique);
+})->with([
+    ['activities', 'site_sync'], ['crm_outbound_events', 'outbound'], ['email_verification_logs', 'hunter_quota_month'],
+    ['google_places_pending', 'google_places_quota'], ['business_events', 'audience_failures_7d'], ['business_events', 'recent_events'],
+]);
+
+test('deux calculs complets au plus à la fois : le troisième rend null et repart plus tard', function () {
+    elFiche($this->espace, 'ZZ');
+    $places = [Cache::lock(ChiffreLent::clePlace(0), 60), Cache::lock(ChiffreLent::clePlace(1), 60)];
+    foreach ($places as $place) {
+        expect($place->get())->toBeTrue();
+    }
+    $url = '/api/v1/crm/contacts-hub/counts';
+    elEnDepassement('/from "companies"/i', fn () => $this->getJson($url)->assertJsonPath('total', null));
+    $lectures = 0;
+    DB::listen(static function ($q) use (&$lectures): void {
+        $lectures += str_contains($q->sql, 'relation_type, lifecycle_stage, count') ? 1 : 0;
+    });
+    elApresLaReponse();
+    expect(ChiffreLent::rechauffer('crm:zz:' . $this->espace, $this->espace, 60, static fn (): int => 1))->toBeFalse()
+        ->and($lectures)->toBe(0);
+
+    $places[0]->release();
+    expect(ChiffreLent::rechauffer('crm:zz:' . $this->espace, $this->espace, 60, static fn (): int => 1))->toBeTrue()
+        ->and(Cache::lock(ChiffreLent::clePlace(0), 60)->get())->toBeTrue(); // la place est rendue
+    $places[1]->release();
+});
+
+test('calcul après la réponse : borné par requête, sous axion_app, il pose lui-même son espace', function () {
+    elFiche($this->espace, 'ZZ');
+    [$autre] = elEspace();
+    elFiche($autre, 'ZZ ailleurs');
+    // Comme en production : rôle soumis à la sécurité par espace, contexte retiré par la fin de la requête.
+    WorkspaceContext::clear();
+    DB::statement('SET LOCAL ROLE axion_app');
+    expect(DB::table('companies')->count())->toBe(0); // témoin : sans contexte, on ne voit rien
+
+    $delai = null;
+    $cle = 'crm:zz:' . $this->espace;
+    expect(ChiffreLent::rechauffer($cle, $this->espace, 60, static function () use (&$delai): int {
+        $delai = DelaiRequeteSql::courantMs();
+
+        return DB::table('companies')->count();
+    }))->toBeTrue()
+        ->and(Cache::get($cle))->toBe(1)
+        ->and($delai)->toBe(ChiffreLent::DELAI_COMPLET_MS)
+        ->and(WorkspaceContext::current())->toBeNull();
+
+    // Valeur ancienne : le recalcul différé suit la même règle.
+    $this->travel(2)->hours();
+    ChiffreLent::lire($cle, $this->espace, 60, static fn (): int => DB::table('companies')->count() + 10);
+    elApresLaReponse();
+    expect(Cache::get($cle))->toBe(11);
+});
+
+test('réchauffage : la durée totale est bornée, chaque requête aussi, et l abandon n est pas un échec', function () {
+    elFiche($this->espace, 'ZZ');
+    $delais = [];
+    DB::listen(function ($q) use (&$delais): void {
+        if (str_contains($q->sql, 'from "companies"') || str_contains($q->sql, 'TABLESAMPLE')) {
+            $delais[] = (int) DB::connection()->getPdo()->query("SELECT setting FROM pg_settings WHERE name = 'statement_timeout'")->fetchColumn();
+        }
+    });
+    $this->artisan('crm:entreprises:rechauffer-cache', ['--workspace' => $this->espace, '--duree-max' => 30])->assertSuccessful();
+    expect($delais)->not->toBeEmpty()->and(min($delais))->toBeGreaterThan(0)->and(max($delais))->toBeLessThanOrEqual(30000)
+        ->and(DelaiRequeteSql::courantMs())->toBe(0);
+
+    Cache::flush();
+    $this->artisan('crm:entreprises:rechauffer-cache', ['--workspace' => $this->espace, '--duree-max' => 0])
+        ->expectsOutputToContain('Durée maximale atteinte')->assertSuccessful();
+    expect(Cache::has(CompaniesController::cleStats($this->espace)))->toBeFalse();
 });

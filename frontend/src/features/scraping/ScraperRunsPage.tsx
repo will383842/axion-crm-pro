@@ -3,7 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { api, messageApiLisible } from '@/lib/api';
-import { refuserDegrade, relireSiInconnu } from '@/lib/lecture';
+import { useAttente } from '@/hooks/useAttente';
+import { misAJour } from '@/lib/fraicheur';
+import { refuserDegrade, relireSiBesoin, totalARelire, type MetaDatee } from '@/lib/lecture';
 import {
   Button,
   Card,
@@ -90,7 +92,7 @@ interface Run {
   response_payload?: ResponsePayload | null;
 }
 
-interface ApiList { data: Run[]; meta?: { total?: number | null; per_page?: number; current_page?: number; last_page?: number } }
+interface ApiList { data: Run[]; meta?: MetaDatee & { per_page?: number; current_page?: number; last_page?: number } }
 
 type Filter = 'all' | 'running' | 'pending' | 'success' | 'failed' | 'cancelled';
 
@@ -280,11 +282,13 @@ export function ScraperRunsPage() {
      * collecte tourne serait une régression, pas une économie.
      */
     refetchInterval: (requete) =>
-      uneCourseEnMouvement(requete.state.data?.data ?? []) ? 10_000 : relireSiInconnu(requete.state.data?.meta?.total === null, requete.state.dataUpdateCount),
+      uneCourseEnMouvement(requete.state.data?.data ?? []) ? 10_000 : relireSiBesoin(requete, totalARelire(requete.state.data?.meta)),
     // Onglet en arrière-plan : personne ne regarde. C'est déjà le défaut de
     // React Query ; on l'écrit pour que l'intention reste lisible.
     refetchIntervalInBackground: false,
   });
+
+  const totalAttendu = useAttente(['scraper-runs']);
 
   const runs = useMemo<Run[]>(() => data?.data ?? [], [data]);
 
@@ -430,8 +434,8 @@ export function ScraperRunsPage() {
         <KpiCard
           tone="sky"
           label="Total"
-          value={<Chiffre valeur={total} enAttente={enAttente || total === null} />}
-          sublabel="passages enregistrés"
+          value={<Chiffre valeur={total} enAttente={enAttente || (total === null && totalAttendu)} />}
+          sublabel={['passages enregistrés', typeof total === 'number' ? misAJour(data?.meta?.calcule_le) : null].filter(Boolean).join(' · ')}
         />
         <KpiCard
           tone="violet"

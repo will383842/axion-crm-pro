@@ -104,16 +104,11 @@ final class TotalListe
      * encore servie IMMÉDIATEMENT et le recalcul part en différé, sous verrou.
      * Au-delà, plus rien en cache : le comptage redevient synchrone.
      *
-     * Un jour (24/12/2026), et non plus 15 minutes : passé un quart d'heure
-     * sans visite, l'écran suivant recomptait tout PENDANT la requête (mesuré :
-     * 4 M de passages, 0,5 s à chaud, plusieurs secondes à froid). La valeur
-     * ancienne est rendue tout de suite, puis recalculée après la réponse.
-     *
      * Avec `Cache::remember`, l'expiration provoquerait une ruée — dix sessions
      * simultanées lanceraient dix comptages de 490 ms à la même seconde. Le
      * verrou de `flexible` fait qu'un seul recalcule.
      */
-    public const PERIME_SECONDES = ChiffreLent::PERIME_SECONDES;
+    public const PERIME_SECONDES = 900;
 
     /** Verrou de rafraîchissement, BORNÉ (cf. piège n°2 en tête de classe). */
     private const VERROU_SECONDES = 30;
@@ -166,21 +161,38 @@ final class TotalListe
     }
 
     /**
-     * Le même total, sans jamais faire attendre l'écran : `null` = pas encore
-     * connu (rien en cache et comptage trop long). Cf. `ChiffreLent`.
+     * Le même total, sans jamais faire attendre l'écran, avec sa date : `null` = pas encore connu (rien en cache et comptage
+     * trop long). Servi ancien jusqu'à un jour : l'appelant confronte ce total aux lignes (`PageDeListe`). Cf. `ChiffreLent`.
+     *
+     * @return array{total: ?int, calcule_le: ?string, a_relire: bool}
      */
-    public static function pourOuInconnu(Builder $requete, string $workspaceId, bool $tenter = true): ?int
+    public static function date(Builder $requete, string $workspaceId, bool $tenter = true): array
     {
         $base = clone $requete;
-        $valeur = ChiffreLent::lire(
-            self::cle($workspaceId, $base),
-            $workspaceId,
-            self::FRAIS_SECONDES,
-            static fn (): int => (clone $base)->getCountForPagination(),
-            $tenter,
-        );
+        $lu = ChiffreLent::lireDate(self::cle($workspaceId, $base), $workspaceId, self::FRAIS_SECONDES, self::calcul($base), $tenter);
 
-        return is_numeric($valeur) ? (int) $valeur : null;
+        return ['total' => is_numeric($lu['valeur']) ? (int) $lu['valeur'] : null, 'calcule_le' => $lu['calcule_le'], 'a_relire' => $lu['a_relire']];
+    }
+
+    /** Les lignes contredisent ce total : il est recompté après la réponse, même s'il est encore frais. */
+    public static function recompterApres(Builder $requete, string $workspaceId): void
+    {
+        $base = clone $requete;
+        ChiffreLent::recalculerApres(self::cle($workspaceId, $base), $workspaceId, self::FRAIS_SECONDES, self::calcul($base), force: true);
+    }
+
+    /** Réchauffage : compte maintenant si rien de frais n'est en cache. L'échec remonte. */
+    public static function rechauffer(Builder $requete, string $workspaceId): bool
+    {
+        $base = clone $requete;
+
+        return ChiffreLent::rechaufferOuEchouer(self::cle($workspaceId, $base), $workspaceId, self::FRAIS_SECONDES, self::calcul($base));
+    }
+
+    /** @return \Closure(): int */
+    private static function calcul(Builder $base): \Closure
+    {
+        return static fn (): int => (clone $base)->getCountForPagination();
     }
 
     /**

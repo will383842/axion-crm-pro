@@ -3,12 +3,15 @@
  * confondaient. Un même écran porte un seul nom : onglet, titre de la page, fil d'Ariane et menu.
  */
 import { waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { libelleDeChemin } from '@/components/layout/AutoBreadcrumbs';
 import { NIVEAU_1 } from '@/components/layout/navigationDeuxNiveaux';
 import { titreOnglet } from '@/components/layout/useTitreOnglet';
 import { adressesDesEcrans, EN_PANNE, FICHE, ouvrirEcran } from '../helpers/ecrans';
+
+// La carte (maplibre, WebGL) ne vit pas sous jsdom : son démontage (`map.remove()`) fait échouer l'écran selon la charge.
+vi.mock('@/features/coverage/FranceCoverageMap', () => ({ FranceCoverageMap: () => <div>carte</div> }));
 
 /** Écrans sans paramètre : une fiche porte le nom de la fiche en titre, jamais dans l'onglet. */
 const ECRANS = adressesDesEcrans().filter((a) => !a.includes(FICHE) && !/\/(1|federations)$/.test(a.replace(/^\/federations$/, '')));

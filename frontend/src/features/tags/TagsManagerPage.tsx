@@ -34,7 +34,7 @@ import {
   useFermetureRetenue,
 } from '@/components/ui';
 import { useMesPermissions } from '@/lib/permissions';
-import { refuserDegrade, relireSiInconnu } from '@/lib/lecture';
+import { refuserDegrade, relireSiBesoin } from '@/lib/lecture';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { usePageBornee } from '@/hooks/useEtatListe';
 import { Pagination } from '@/features/companies/components/Pagination';
@@ -160,7 +160,7 @@ export function TagsManagerPage() {
         params: { per_page: PAR_PAGE, page, ...(nature === 'toutes' ? {} : { kind: nature }), ...(rechercheDifferee === '' ? {} : { q: rechercheDifferee }) },
       })).data),
     placeholderData: (avant) => avant,
-    refetchInterval: (q) => relireSiInconnu(q.state.data?.data.some((t) => t.companies_count === null) === true, q.state.dataUpdateCount),
+    refetchInterval: (q) => relireSiBesoin(q, q.state.data?.data.some((t) => t.companies_count === null) === true),
   });
 
   const tags = useMemo<Tag[]>(() => data?.data ?? [], [data]);

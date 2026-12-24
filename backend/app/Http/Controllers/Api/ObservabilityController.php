@@ -8,6 +8,7 @@ use App\Services\Audit\EchecsJournal;
 use App\Services\Scraping\GooglePlacesClient;
 use App\Support\ChiffreLent;
 use App\Support\DelaiRequeteSql;
+use App\Support\TracePanne;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
@@ -417,7 +418,7 @@ class ObservabilityController extends Controller
             $this->incomplet = true;
             $this->depasse = $this->depasse || DelaiRequeteSql::estDepassement($e);
             $this->indisponibles[] = 'site_sync';
-            Log::warning('observability.site_sync indisponible', ['exception' => $e->getMessage()]);
+            Log::warning('observability.site_sync indisponible', TracePanne::de($e));
 
             return null;
         }
@@ -456,7 +457,7 @@ class ObservabilityController extends Controller
             $this->incomplet = true;
             $this->depasse = $this->depasse || DelaiRequeteSql::estDepassement($e);
             $this->indisponibles[] = 'outbound';
-            Log::warning('observability.outbound indisponible', ['exception' => $e->getMessage()]);
+            Log::warning('observability.outbound indisponible', TracePanne::de($e));
 
             return null;
         }
@@ -487,7 +488,7 @@ class ObservabilityController extends Controller
             $this->incomplet = true;
             $this->depasse = $this->depasse || DelaiRequeteSql::estDepassement($e);
             $this->indisponibles[] = 'google_places_quota';
-            Log::warning('observability.google_places_quota indisponible', ['exception' => $e->getMessage()]);
+            Log::warning('observability.google_places_quota indisponible', TracePanne::de($e));
 
             return null;
         }
@@ -533,7 +534,7 @@ class ObservabilityController extends Controller
             $this->incomplet = true;
             $this->depasse = $this->depasse || DelaiRequeteSql::estDepassement($e);
             $this->indisponibles[] = 'hunter_quota_month';
-            Log::warning('observability.hunter_quota_month indisponible', ['exception' => $e->getMessage()]);
+            Log::warning('observability.hunter_quota_month indisponible', TracePanne::de($e));
 
             return null;
         }
@@ -572,7 +573,7 @@ class ObservabilityController extends Controller
             $this->incomplet = true;
             $this->depasse = $this->depasse || DelaiRequeteSql::estDepassement($e);
             $this->indisponibles[] = 'audience_failures_7d';
-            Log::warning('observability.audience_failures_7d indisponible', ['exception' => $e->getMessage()]);
+            Log::warning('observability.audience_failures_7d indisponible', TracePanne::de($e));
 
             return null;
         }
@@ -609,7 +610,7 @@ class ObservabilityController extends Controller
             $this->incomplet = true;
             $this->depasse = $this->depasse || DelaiRequeteSql::estDepassement($e);
             $this->indisponibles[] = 'recent_events';
-            Log::warning('observability.recent_events indisponible', ['exception' => $e->getMessage()]);
+            Log::warning('observability.recent_events indisponible', TracePanne::de($e));
 
             return null;
         }

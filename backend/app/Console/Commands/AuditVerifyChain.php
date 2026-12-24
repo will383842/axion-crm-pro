@@ -9,7 +9,7 @@ use RuntimeException;
 
 class AuditVerifyChain extends Command
 {
-    protected $signature = 'audit:verify-chain {--max=}';
+    protected $signature = 'audit:verify-chain {--max= : ne contrôle que les N premières lignes (au moins 1)}';
 
     protected $description = 'Vérifie l\'intégrité de la chaîne cryptographique des audit_logs.';
 
@@ -64,12 +64,19 @@ class AuditVerifyChain extends Command
      */
     public function handle(AuditHashChain $chain): int
     {
-        $max = $this->option('max') !== null ? (int) $this->option('max') : null;
+        $max = $this->option('max');
+        // Refusé avant toute lecture : `0` ou un texte lisait zéro ligne, et annonçait un journal vide, alerte comprise.
+        if ($max !== null && (! ctype_digit((string) $max) || (int) $max === 0)) {
+            $this->error('--max attend un nombre entier de lignes, au moins 1. Rien n’a été contrôlé.');
 
-        $bilan = $chain->controler($max);
+            return self::INVALID;
+        }
+
+        $bilan = $chain->controler($max === null ? null : (int) $max);
 
         if ($bilan['etat'] === 'intacte') {
-            $this->info('Audit hash chain OK — aucune anomalie détectée.');
+            $this->info('Audit hash chain OK — aucune anomalie détectée'
+                . ($max === null ? '.' : " sur les {$bilan['lignes']} premières lignes. Les suivantes, s’il y en a, n’ont pas été lues."));
 
             return self::SUCCESS;
         }

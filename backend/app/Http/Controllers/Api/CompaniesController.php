@@ -23,7 +23,6 @@ use App\Services\Waterfall\WaterfallOrchestrator;
 use App\Support\CelluleCsv;
 use App\Support\ChiffreLent;
 use App\Support\CompanyQueryFilters;
-use App\Support\DelaiRequeteSql;
 use App\Support\EntreprisesFermees;
 use App\Support\FichierCsv;
 use App\Support\LinkedinSlug;
@@ -325,7 +324,7 @@ class CompaniesController extends ApiController
      */
     public function rechaufferStats(string $espace): bool
     {
-        $verrou = Cache::lock('crm:companies:stats:calcul:' . $espace, 150);
+        $verrou = Cache::lock('crm:companies:stats:calcul:' . $espace, ChiffreLent::PLACE_SECONDES);
         if ($verrou->get() === false) {
             return false;
         }
@@ -348,10 +347,15 @@ class CompaniesController extends ApiController
 
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * Six requêtes au plus, une minute chacune : moins que la place réservée ({@see ChiffreLent::PLACE_SECONDES}). Le délai est
+     * POSÉ, pas « étendu » : après la réponse il n'y en a plus aucun, et `etendu()` n'aurait rien borné.
+     *
+     * @return array<string, mixed>
+     */
     private function calculerStatsEnContexte(string $espace): array
     {
-        return DelaiRequeteSql::etendu(120, fn (): array => WorkspaceContext::run($espace, fn (): array => $this->calculerStats($espace)));
+        return ChiffreLent::borner(ChiffreLent::DELAI_COMPLET_MS, fn (): array => WorkspaceContext::run($espace, fn (): array => $this->calculerStats($espace)));
     }
 
     /**

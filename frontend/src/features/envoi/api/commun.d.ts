@@ -203,6 +203,8 @@ export interface components {
                 envoi: components["schemas"]["EtatProduit"];
             };
             universes: {
+                /** @description Le compte peut lire les apporteurs sous contrat. */
+                apporteurs?: boolean;
                 business: boolean;
                 vivier: boolean;
             };

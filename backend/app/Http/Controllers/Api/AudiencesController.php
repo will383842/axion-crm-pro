@@ -18,6 +18,7 @@ use App\Services\Audiences\AudienceBuilderService;
 use App\Services\Audiences\CritereAudienceInvalide;
 use App\Support\DelaiRequeteSql;
 use App\Support\MasquageCoordonnees;
+use App\Support\TracePanne;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -54,7 +55,7 @@ class AudiencesController extends ApiController
 
             return $this->ok(['data' => EmailAudienceResource::collection($q->limit(200)->get())]);
         } catch (\Throwable $e) {
-            Log::error('audiences.index failed', ['error' => $e->getMessage()]);
+            Log::error('audiences.index failed', TracePanne::de($e));
 
             return $this->ok(['data' => [], 'degraded' => true]);
         }
@@ -87,7 +88,7 @@ class AudiencesController extends ApiController
         try {
             $this->builder->refresh($audience);
         } catch (\Throwable $e) {
-            Log::warning('audience initial refresh failed', ['id' => $audience->id, 'error' => $e->getMessage()]);
+            Log::warning('audience initial refresh failed', ['id' => $audience->id] + TracePanne::de($e));
         }
 
         return $this->ok(['data' => new EmailAudienceResource($audience->fresh())], 201);
@@ -181,7 +182,7 @@ class AudiencesController extends ApiController
             if (DelaiRequeteSql::estDepassement($e)) {
                 throw $e;
             }
-            Log::warning('audiences.preview failed', ['error' => $e->getMessage()]);
+            Log::warning('audiences.preview failed', TracePanne::de($e));
 
             return $this->ok([
                 'error' => 'preview_failed',
@@ -332,7 +333,7 @@ class AudiencesController extends ApiController
             if (DelaiRequeteSql::estDepassement($e)) {
                 throw $e;
             }
-            Log::error('audiences.refresh failed', ['id' => $audience->id, 'error' => $e->getMessage()]);
+            Log::error('audiences.refresh failed', ['id' => $audience->id] + TracePanne::de($e));
 
             return $this->ok(['error' => 'refresh failed'], 500);
         }

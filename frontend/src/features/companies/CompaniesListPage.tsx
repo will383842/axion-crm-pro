@@ -18,7 +18,7 @@ import {
   TableScroll,
   SiDroit,
 } from "@/components/ui";
-import { api } from "@/lib/api";
+import { api, messageExport } from "@/lib/api";
 import { misAJour } from "@/lib/fraicheur";
 import { useAttente } from "@/hooks/useAttente";
 import { relireSiBesoin, totalARelire } from "@/lib/lecture";
@@ -310,8 +310,8 @@ export function CompaniesListPage() {
       a.remove();
       URL.revokeObjectURL(url);
       toast.success("Export CSV téléchargé");
-    } catch {
-      toast.error("Erreur lors de l'export");
+    } catch (e) {
+      toast.error(messageExport(e, "Erreur lors de l'export"));
     } finally {
       setExporting(false);
     }

@@ -37,6 +37,14 @@ describe('droit de lire les apporteurs', () => {
     expect(screen.queryByLabelText('Statut')).toBeNull();
   });
 
+  it('page, droit retiré depuis la dernière annonce : la liste dit elle-même le refus', async () => {
+    const refus = getJson('/crm/reseau-apporteurs', { data: [], meta: { total: 0, lisible: false } });
+    await renderScreen(<ApporteursPage />, { path: '/apporteurs', handlers: [droits(true), refus] });
+    expect(await screen.findByText(REFUS_PAGE)).toBeInTheDocument();
+    expect(screen.queryByText(JAMAIS_RECU)).toBeNull();
+    expect(screen.queryByLabelText('Statut')).toBeNull();
+  });
+
   it('page, avec le droit : une liste vide est vraiment vide', async () => {
     await renderScreen(<ApporteursPage />, { path: '/apporteurs', handlers: [droits(true), liste().handler] });
     expect(await screen.findByText(JAMAIS_RECU)).toBeInTheDocument();

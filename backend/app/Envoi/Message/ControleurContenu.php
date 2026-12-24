@@ -80,8 +80,11 @@ final class ControleurContenu
             }
         }
 
-        if (array_filter($parties, self::viseLeSite(...)) !== []) {
-            $motifs[] = MotifLien::CONTENU_SITE_PRINCIPAL . ' (domaine principal) interdit : utiliser le domaine d\'envoi. Le nom du site, écrit sans lien, est permis.';
+        foreach ($parties as $partie) {
+            if (($cause = self::viseLeSite($partie)) !== null) {
+                $motifs[] = MotifLien::CONTENU_SITE_PRINCIPAL . ' (domaine principal) interdit : utiliser le domaine d\'envoi. Le nom du site, écrit sans lien, est permis.' . $cause;
+                break;
+            }
         }
 
         if (self::trouve('/grenoble/iu', $tout) || self::trouve('/grenoble/iu', $sansBalises)) {
@@ -123,18 +126,25 @@ final class ControleurContenu
      * Le NOM du site principal, en toutes lettres dans une phrase, est permis dès le premier message (plan d'envoi, lot 5 bis). Tout le reste est
      * refusé : lien, adresse, sous-domaine, chemin, texte d'un lien, repli d'une variable, écriture masquée, espacée ou coupée par une balise.
      * Chaque texte est lu tel qu'écrit, puis avec les replis de ses variables. Au doute, refus.
+     *
+     * @return ?string null : permis ; sinon la suite du motif, qui nomme le signe en cause (vide s'il n'y en a pas un seul)
      */
-    private static function viseLeSite(string $texte): bool
+    private static function viseLeSite(string $texte): ?string
     {
-        $rendu = ControleurLiens::avecReplis($texte);
         $n = self::nomsNus($texte);
+        if (is_string($n)) {
+            return $n;
+        }
+        $rendu = ControleurLiens::avecReplis($texte);
+        if ($rendu !== $texte && ($r = self::nomsNus($rendu)) !== $n) {
+            return is_string($r) ? $r : ''; // un repli qui écrit, finit ou prolonge le nom
+        }
 
-        return $n === null || ($rendu !== $texte && self::nomsNus($rendu) !== $n) // un repli qui écrit, finit ou prolonge le nom
-            || self::trouve('/\{\{(?:(?!\}\}).)*axion-ia\.com/is', self::normaliser($texte));
+        return self::trouve('/\{\{(?:(?!\}\}).)*axion-ia\.com/is', self::normaliser($texte)) ? '' : null;
     }
 
-    /** Nombre de noms du site, tous nus et écrits tels quels ; null si l'un au moins est (ou peut être) autre chose. */
-    private static function nomsNus(string $brut): ?int
+    /** Nombre de noms du site, tous nus et écrits tels quels ; un texte (la cause, parfois vide) si l'un au moins est ou peut être autre chose. */
+    private static function nomsNus(string $brut): int|string
     {
         $tout = self::barres(self::normaliser($brut));
         // Balises retirées de deux façons. Collées : un nom coupé par une balise se reforme. Séparées : un bloc ou un `<br>` finit la ligne,
@@ -144,10 +154,12 @@ final class ControleurContenu
         $partout = '/(?<![a-z0-9-])axion-ia\.com/i';
         $n = self::compter($partout, $tout);
         if (self::compter('/axion-ia\.com/i', $colle) !== self::compter('/axion-ia\.com/i', $tout) || self::compter($partout, $lu) !== $n) {
-            return null;
+            return '';
         }
-        if (self::trouve('/(?<![a-z0-9])(?:at|arobase|arobas|www)-axion-ia\.com/i', $lu)) {
-            return null; // « contact-at-… » : le tiret en ferait sinon un autre domaine
+        $vide = '[\s\p{Z}\p{C}]*+';   // espaces, retours à la ligne et caractères de contrôle ne séparent rien : on regarde au travers
+        // « contact-at-… » : le tiret en ferait sinon un autre domaine. « axion-ia[.]com » : le nom, point déguisé.
+        if (self::trouve("/(?<![a-z0-9])(?:at|arr?obase?|www\\d*)-axion-ia\\.com|axion-ia{$vide}[(\\[{]{$vide}(?:\\.|dot|point){$vide}[)\\]}]{$vide}com(?![\\p{L}\\p{N}])/iu", $lu)) {
+            return '';
         }
         if ($n === 0) {
             return 0;
@@ -155,19 +167,38 @@ final class ControleurContenu
         // Décodage douteux, ou nom écrit autrement que tel quel (entité, %xx, caractère invisible ou de contrôle…).
         if (! mb_check_encoding(rawurldecode($brut), 'UTF-8') || self::trouve('/[^\P{Cc}\t\r\n]/u', $lu) || self::compter($partout, $brut) !== $n
             || self::trouve('/%[0-9a-f]{2}axion-ia\.com|axion-ia\.com%/i', $brut) || self::trouve('/<a\b[^>]*>(?:(?!<\/a\b).)*axion-ia\.com/is', $tout)) {
-            return null;
+            return '';
         }
-        $vide = '[\s\p{Z}\p{C}]*+';   // espaces, retours à la ligne et caractères de contrôle ne séparent rien : on regarde au travers
+        // Deux signatures courantes, et elles seules : « Prénom Nom / site » en début de ligne, « site / téléphone » en fin de ligne. La barre, entre deux
+        // espaces, n'y fait pas un lien : elle est lue comme « | », et tout le reste de la règle s'applique.
+        $lu = preg_replace([
+            "~^(\\h*+\\p{Lu}[\\p{L}\\p{M}'’-]++(?:\\h++\\p{Lu}[\\p{L}\\p{M}'’-]++){1,3}\\h++)/(?=\\h++(?i:axion-ia\\.com))~mu",
+            '~((?i:axion-ia\.com)\h++)/(?=\h++(?:\+33\h?[1-9]|0[1-9])(?:[\h.-]?\d{2}){4}\h*+(?:[|\r\n]|\z))~u',
+        ], '$1|', $lu) ?? throw self::doute();
         $symbole = '(?![|+<>\x{2190}-\x{21FF}])\p{Sm}';   // barre mathématique ressemblante ; ni « | » d'une signature, ni flèche
-        $avant = "(?:[/\\\\@]|{$symbole}){$vide}|(?<![\\p{L}\\p{N}])(?:https?|h\\p{L}{2}ps?|ftp|mailto|www|at|arobase|arobas)[^\\p{L}\\p{N}]*+";
-        $apres = "{$vide}(?:[/\\\\@]|{$symbole}|[?#][^\\s\"'<>()»]|:\\p{N}|\\.[\\p{L}\\p{N}/\\\\?#])";
-        if (self::trouve("~(?:{$avant})axion-ia\\.com|axion-ia\\.com{$apres}~iu", $lu)) {
-            return null;
+        $avant = "(?:[/\\\\@]|{$symbole}){$vide}|[(\\[{]{$vide}[a.]{$vide}[)\\]}][^\\p{L}\\p{N}]*+"
+            . "|(?<![\\p{L}\\p{N}])(?:https?|h\\p{L}{2}ps?|ftp|mailto|w{$vide}w{$vide}w\\d*+(?:[^\\p{L}\\p{N}]*+(?:dot|point))?|at|arr?obase?|dot)[^\\p{L}\\p{N}]*+";
+        // Un chemin se cherche aussi derrière une ponctuation : « (site)/offre », « site, /offre ».
+        $apres = "{$vide}(?:@|{$symbole}|[?#](?=[^\\s\"'<>()»])|:(?=\\p{N})|\\.(?=[\\p{L}\\p{N}/\\\\?#]))|[^\\p{L}\\p{N}/\\\\]*+[/\\\\]|{$vide}[(\\[{]{$vide}\\.{$vide}[)\\]}]";
+        if (($cause = self::cause("~({$avant})axion-ia\\.com~iu", $lu, 'juste avant') ?? self::cause("~axion-ia\\.com({$apres})~iu", $lu, 'juste après')) !== null) {
+            return $cause;
         }
         // Collé à autre chose qu'une ponctuation de phrase : un mot plus long, un hôte, une variable.
         $nu = '~(?<![\p{L}\p{N}\p{M}_.:%=&{}-])axion-ia\.com(?![\p{L}\p{N}\p{M}_%=&{}-])~iu';
 
-        return self::compter($nu, $lu) === $n ? $n : null;
+        return self::compter($nu, $lu) === $n ? $n
+            : self::cause('~([_.:%=&-])axion-ia\.com~iu', $lu, 'collé avant') ?? self::cause('~axion-ia\.com([_%=&-])~iu', $lu, 'collé après') ?? '';
+    }
+
+    /** Le signe capturé (ponctuation ou mot-clé du motif, jamais un mot du message), dit en clair, sans « » (`LectureLiens` y lit un hôte) ni « ; » (entre deux motifs) ; null si le motif n'est pas trouvé. */
+    private static function cause(string $motif, string $lu, string $ou): ?string
+    {
+        $r = preg_match($motif, $lu, $m);
+        if ($r === false) {
+            throw self::doute();
+        }
+
+        return $r === 0 ? null : ' En cause : “' . mb_substr(trim((string) preg_replace('/[\s\p{Z}\p{C}{};]+/u', ' ', $m[1])), 0, 20) . "” {$ou} le nom.";
     }
 
     private static function sansBalises(string $v): string

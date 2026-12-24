@@ -23,13 +23,14 @@ export function ApporteursPage() {
   const { data: features, isPending: droitEnLecture } = useConsoleFeaturesQuery();
   const lisible = features?.universes?.apporteurs;
 
-  const liste = useQuery<{ data: Apporteur[]; meta: { total: number } }>({
+  // `lisible: false` : le serveur refuse cette liste, même si le droit était encore annoncé (gardé 5 min à l'écran).
+  const liste = useQuery<{ data: Apporteur[]; meta: { total: number; lisible?: boolean } }>({
     queryKey: ['crm', 'reseau-apporteurs', statut, differee, page],
     queryFn: async () => {
       const params = new URLSearchParams({ per_page: String(PAR_PAGE), page: String(page) });
       if (statut !== '') params.set('statut', statut);
       if (differee.trim() !== '') params.set('q', differee.trim());
-      return (await api.get<{ data: Apporteur[]; meta: { total: number } }>(`/crm/reseau-apporteurs?${params.toString()}`)).data;
+      return (await api.get<{ data: Apporteur[]; meta: { total: number; lisible?: boolean } }>(`/crm/reseau-apporteurs?${params.toString()}`)).data;
     },
     placeholderData: (precedent) => precedent,
     enabled: lisible !== false,
@@ -40,7 +41,7 @@ export function ApporteursPage() {
   usePageBornee(page, liste.isSuccess && !liste.isPlaceholderData ? dernierePage : undefined, allerPage);
 
   const entete = <PageHeader title="Apporteurs sous contrat" subtitle="Lecture seule : les données sensibles restent chez Partners." />;
-  if (lisible === false) {
+  if (lisible === false || liste.data?.meta.lisible === false) {
     return (
       <div>
         {entete}

@@ -195,7 +195,7 @@ Schedule::command(CrmSondeCleDePersonne::SIGNATURE_PLANIFIEE)
     ->onFailure(function (): void {
         Log::critical(
             CrmSondeCleDePersonne::PREFIXE_ALERTE . ' : la sonde de 06:10 est sortie en echec. '
-            . 'Soit `CRM_PERSON_KEY_SECRET` est absent, soit des fiches attendent encore leur cle '
+            . 'Soit `CRM_PERSON_KEY_SECRET` est absent, soit des fiches attendent encore leur cle, soit rien n a pu etre lu '
             . '— voir la ligne precedente du journal, qui nomme le cas et le geste.',
         );
     });
@@ -219,7 +219,7 @@ Schedule::command(CrmSondeNonDiffusibles::SIGNATURE_PLANIFIEE)
     ->onFailure(function (): void {
         Log::critical(
             CrmSondeNonDiffusibles::PREFIXE_ALERTE . ' : la sonde de 06:20 est sortie en echec. '
-            . 'Des personnes qui ont demande a l INSEE de NE PAS etre publiees sont en base — '
+            . 'Des personnes qui ont demande a l INSEE de NE PAS etre publiees sont en base, ou rien n a pu etre lu — '
             . 'voir la ligne precedente du journal, qui compte et dit le geste.',
         );
     });
@@ -262,10 +262,10 @@ Schedule::command('audiences:full-refresh')
 // sur ce que la prod fait une fois par mois — c'est la raison pour laquelle il a
 // été remplacé par la description du travail réel, ci-dessous.
 //
-// Ce que cette ligne déclenche vraiment : le 1er du mois à 02:00, jusqu'à 200
-// companies `archived_no_email` inertes depuis 30+ jours repartent en
-// EnrichCompanyJob, espacés de 2 s chacun (~400 s d'étalement) pour ne pas
-// marteler INSEE / Brave.
+// Ce que cette ligne déclenche vraiment : le 1er du mois à 02:00, un essai À
+// BLANC, qui compte jusqu'à 200 companies `archived_no_email` inertes depuis 30+
+// jours et ne met RIEN en file. La relance réelle exige `--appliquer`, posé ici
+// seulement sur décision du responsable du projet.
 //
 // Le `skip()` est retiré avec le commentaire, et c'est délibéré : si la commande
 // venait à disparaître, on VEUT que la tâche échoue visiblement plutôt qu'elle se
@@ -276,8 +276,9 @@ Schedule::command('companies:rescrape-archives --limit=200')
     ->onOneServer();
 
 // Sprint H12 — Retry Google Places pour les companies pending (quota mensuel atteint)
-// Tourne le 1er de chaque mois à 03:00 (1h après rescrape-archives) : jusqu'à 500
-// companies portant `signals.google_places_pending` repartent en EnrichCompanyJob.
+// Tourne le 1er de chaque mois à 03:00 (1h après rescrape-archives), À BLANC : elle
+// compte jusqu'à 500 companies portant `signals.google_places_pending`, sans rien
+// mettre en file (la relance réelle exige `--appliquer`, jamais posé ici).
 //
 // A09-012 / B17-007 : la même fermeture `skip()` morte a été retirée ici. La
 // commande existe (app/Console/Commands/RetryGooglePlacesCommand.php:25) ; le test

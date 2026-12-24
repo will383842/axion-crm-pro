@@ -480,6 +480,8 @@ const MOP_REBOND = 'rebond@titre.example';
 /** Toutes les façons de fermer une adresse. Le rebond dur seul ne dit rien de la volonté du média. */
 dataset('motifs', [
     'rebond dur' => [fn () => ListeSuppression::inscrire(MOP_REBOND, ListeSuppression::REBOND_DUR, 'test'), true],
+    'rebonds temporaires répétés' => [fn () => ListeSuppression::inscrire(MOP_REBOND, ListeSuppression::REBOND_TEMPORAIRE, 'test'), true],
+    'syntaxe invalide' => [fn () => ListeSuppression::inscrire(MOP_REBOND, ListeSuppression::SYNTAXE_INVALIDE, 'test'), true],
     'plainte' => [fn () => ListeSuppression::inscrire(MOP_REBOND, ListeSuppression::PLAINTE, 'test'), false],
     'décision humaine' => [fn () => ListeSuppression::inscrire(MOP_REBOND, ListeSuppression::MANUEL, 'test'), false],
     'rebond dur ET désinscription' => [function (): void {

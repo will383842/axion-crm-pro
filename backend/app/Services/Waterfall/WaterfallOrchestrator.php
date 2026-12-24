@@ -14,6 +14,7 @@ use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Taxonomy;
 use App\Data\LLM\LLMRequestData;
 use App\Data\Sources\GeocodeResult;
+use App\Exceptions\OppositionsIllisibles;
 use App\Jobs\DispatchScrapeJob;
 use App\Models\AudienceMember;
 use App\Models\Company;
@@ -154,6 +155,16 @@ class WaterfallOrchestrator
         // PR 0 : interrupteur fermé (défaut) = jamais d'étape payante, même par
         // les chemins qui appellent `enrich()` en mode normal.
         $payantActif = (bool) config('crm.enrichissement.payant_actif', false);
+        // En TÊTE, avant toute recherche, toute écriture et toute dépense : sans la clé d'empreinte, le premier numéro trouvé arrêterait la
+        // cascade à mi-chemin, une fois la recherche payée.
+        if ($payantActif && ! $this->sansPayant && $this->peutPayerUnNumero($company)) {
+            try {
+                GardeCoordonnees::exigerCle();
+            } catch (OppositionsIllisibles $e) {
+                Log::error('Waterfall arrêté avant toute recherche : clé d\'empreinte des numéros absente. Rien cherché, rien payé, rien écrit.', ['company_id' => $company->id]);
+                throw $e;
+            }
+        }
         $precedentCoupe = $this->coupePayant;
         $this->coupePayant = ! $payantActif;
         $precedentInterdites = $this->coordonneesInterdites;
@@ -164,6 +175,18 @@ class WaterfallOrchestrator
             $this->coupePayant = $precedentCoupe;
             $this->coordonneesInterdites = $precedentInterdites;
         }
+    }
+
+    /** Un appel payé qui mène à un numéro peut-il partir : Google Places, ou Brave (dont le site trouvé est lu ensuite) ? */
+    private function peutPayerUnNumero(Company $company): bool
+    {
+        return ($this->googlePlaces !== null && $this->googlePlaces->appelPayant($this->requetePlaces($company)))
+            || (! $company->website && filled(config('services.brave.api_key')) && (int) config('crm.brave.quotas.enrichissement', 0) > 0);
+    }
+
+    private function requetePlaces(Company $company): string
+    {
+        return trim($company->denomination . ' ' . ($company->city_name ?? $company->city ?? ''));
     }
 
     private function enrichirEtapes(Company $company): void
@@ -430,11 +453,10 @@ class WaterfallOrchestrator
             return;
         }
         try {
-            $ville = $company->city_name ?? $company->city ?? '';
-            $query = trim($company->denomination . ' ' . $ville);
+            $query = $this->requetePlaces($company);
             $reason = null;
-            if ($this->googlePlaces->appelPayant()) {
-                GardeCoordonnees::exigerCle(); // sans elle le numéro rendu serait refusé : on ne paie pas pour rien
+            if ($this->googlePlaces->appelPayant($query)) {
+                GardeCoordonnees::exigerCle(); // déjà contrôlée en tête ; relue car l'INSEE ou l'annuaire ont pu changer la requête, donc le cache
             }
             $place = $this->googlePlaces->searchText($query, 'FR', $reason);
 

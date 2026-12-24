@@ -212,9 +212,9 @@ final class AjoutContact
      *
      * @return array{opposee: bool, motifs: list<string>}
      */
-    private function opposition(string $workspaceId, ?string $email, ?string $siren, ?string $prenom, string $nom): array
+    private function opposition(string $workspaceId, ?string $email, ?string $siren, ?string $prenom, string $nom, bool $sansRebonds = false): array
     {
-        $statut = (new StatutOpposition)->pourLignes($workspaceId, [0 => ['email' => $email, 'siren' => $siren]]);
+        $statut = (new StatutOpposition)->pourLignes($workspaceId, [0 => ['email' => $email, 'siren' => $siren]], $sansRebonds);
         $verdict = $statut[0] ?? ['opposee' => true, 'motifs' => ['verdict_absent']];
         if ($verdict['opposee'] !== false) {
             return ['opposee' => true, 'motifs' => $verdict['motifs']];
@@ -247,10 +247,11 @@ final class AjoutContact
         }
         $siren = $ligneCible->siren;
         $nomCible = (string) $cible->last_name;
-        $v = $this->opposition($workspaceId, is_string($cible->email) ? $cible->email : null, is_string($siren) ? $siren : null, is_string($cible->first_name) ? $cible->first_name : null, $nomCible);
-        if ($v['opposee']) {
+        $juger = fn (bool $sansRebonds): array => $this->opposition($workspaceId, is_string($cible->email) ? $cible->email : null, is_string($siren) ? $siren : null, is_string($cible->first_name) ? $cible->first_name : null, $nomCible, $sansRebonds);
+        if ($juger(true)['opposee']) {
             return ['etat' => 'opposition'];
         }
+        $v = $juger(false); // un rebond laisse compléter la fiche, mais « ne plus écrire » reste dit
 
         $vide = fn (?string $v) => $v === null || trim($v) === '';
         $maj = [];

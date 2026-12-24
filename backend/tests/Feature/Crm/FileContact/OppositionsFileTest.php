@@ -356,3 +356,22 @@ test('registre illisible : fermé, rien n’est proposé', function (string $tab
 
     expect(v415oFile($ws))->toBe(['fermeture' => 'illisible', 'proposables' => [], 'ecartes' => []]);
 })->with([['commerciaux_collectes_oppositions', 'empreinte'], ['envoi_oppositions_linkedin', 'empreinte'], ['companies', 'signals'], ['commerciaux_collectes', 'email_empreinte']]);
+
+test('un rebond ferme l’ADRESSE, pas la personne ni l’entreprise : l’affaire reste à appeler ; un refus l’écarte', function (string $motif, bool $libre, string $lieu) {
+    $ws = v415oEspace();
+    if ($lieu === 'empreinte seule') {
+        $affaire = v415oAffaire($ws);
+        DB::table('personnes')->insert(['workspace_id' => $ws, 'person_key' => 'p-tableau', 'email_hash' => ListeSuppression::empreinte(V415O_MAIL), 'premiere_source' => 'test', 'premiere_source_at' => now(), 'legal_basis' => 'legitimate_interest_b2b']);
+    } else {
+        $affaire = v415oPoser($ws, 'email', $lieu);
+    }
+    ListeSuppression::inscrire(V415O_MAIL, $motif, 'test');
+
+    expect(v415oFile($ws)['proposables'])->toBe($libre ? [$affaire] : []);
+})->with([
+    'rebond dur' => [ListeSuppression::REBOND_DUR, true],
+    'rebonds temporaires répétés' => [ListeSuppression::REBOND_TEMPORAIRE, true],
+    'syntaxe invalide' => [ListeSuppression::SYNTAXE_INVALIDE, true],
+    'plainte' => [ListeSuppression::PLAINTE, false],
+    'décision humaine' => [ListeSuppression::MANUEL, false],
+])->with(['contact', 'entreprise', 'empreinte seule']);

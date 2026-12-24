@@ -297,3 +297,20 @@ test('13. fusionner vers une fiche dont l’entreprise est en corbeille → 404,
     $this->postJson('/api/v1/crm/contacts', ajSaisie(['first_name' => 'Zed', 'email' => 'gamma@example.test', 'doublon' => 'fusionner', 'fusionner_avec' => $vide]))->assertNotFound();
     expect(ajLigne($vide))->toBe($avant);
 });
+
+test('un rebond ferme l’ADRESSE : fiche à compléter acceptée et toujours « ne plus écrire », adresse fermée refusée à la saisie', function (string $motif, bool $libre) {
+    ListeSuppression::inscrire('alice@example.test', $motif, 'test');
+    $this->actingAs(ajActeur($this->espaceA->id, 'operator'));
+
+    $r = $this->postJson('/api/v1/crm/contacts', ajSaisie(['email' => 'autre@example.test', 'fonction' => 'Directrice', 'doublon' => 'fusionner', 'fusionner_avec' => $this->contactA]));
+    $libre ? $r->assertOk()->assertJsonPath('fiche.ne_plus_ecrire', true) : $r->assertStatus(422)->assertJsonPath('error', 'opposition');
+
+    expect(ajLigne($this->contactA)['email'])->toBe('alice@example.test');
+    $this->postJson('/api/v1/crm/contacts', ajSaisie(['email' => 'alice@example.test']))->assertStatus(422)->assertJsonPath('error', 'opposition');
+})->with([
+    'rebond dur' => [ListeSuppression::REBOND_DUR, true],
+    'rebonds temporaires répétés' => [ListeSuppression::REBOND_TEMPORAIRE, true],
+    'syntaxe invalide' => [ListeSuppression::SYNTAXE_INVALIDE, true],
+    'plainte' => [ListeSuppression::PLAINTE, false],
+    'décision humaine' => [ListeSuppression::MANUEL, false],
+]);

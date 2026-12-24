@@ -12,7 +12,7 @@
     "crm:insee:mise-a-jour-mensuelle": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "crm:public:annuaire-officiel": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "crm:sonde-cle-personne": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
-    "crm:sonde-non-diffusibles": "jouee : AVEUGLE sous RLS (code 0 malgre des fiches [ND]), a corriger par S7",
+    "crm:sonde-non-diffusibles": "jouee",
     "crm:sonde-personnes": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "crm:usine:pousser-agregats": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",
     "db:partman-maintenir": "non jouee : a rejouer par S7 (service exterieur ou donnees lourdes)",

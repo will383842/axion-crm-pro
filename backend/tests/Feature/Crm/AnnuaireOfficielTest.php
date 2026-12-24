@@ -829,3 +829,30 @@ test('lecture : colonnes JSON en texte ou décodées, valeurs au format inattend
         ->and($o->site)->toBe('https://www.zz.example')
         ->and(OrganismeAnnuaire::depuisLigne('{pas du json'))->toBeNull();
 });
+
+test('un rebond ferme l’ADRESSE, connue ou de l’annuaire, pas la fiche ; une vraie opposition ferme la fiche', function (string $motif, bool $libre) {
+    $ws = F::espace('zz-annuaire');
+    $connue = annuaireFiche($ws, 'ZZ CONNUE', ['email_generic' => 'connue@zz-a.example']);
+    $publiee = annuaireFiche($ws, 'ZZ PUBLIEE');
+    foreach (['connue@zz-a.example', 'accueil@zz-b.example'] as $adresse) {
+        ListeSuppression::inscrire($adresse, $motif, 'test');
+    }
+    annuaireSource([
+        annuaireOrganisme('zz-1', ['siret' => $connue['siret']], null, '01 99 00 00 01'),
+        annuaireOrganisme('zz-2', ['siret' => $publiee['siret']], 'accueil@zz-b.example', '01 99 00 00 02'),
+    ]);
+
+    annuaireLancer($ws);
+
+    expect(annuaireLigne($connue['id'])['phone'])->toBe($libre ? '01 99 00 00 01' : null)
+        ->and(annuaireLigne($connue['id'])['email_generic'])->toBe('connue@zz-a.example')
+        ->and(annuaireLigne($publiee['id'])['phone'])->toBe($libre ? '01 99 00 00 02' : null)
+        ->and(annuaireLigne($publiee['id'])['email_generic'])->toBeNull()
+        ->and(DB::table('propositions_champs')->where('workspace_id', $ws)->count())->toBe(0);
+})->with([
+    'rebond dur' => [ListeSuppression::REBOND_DUR, true],
+    'rebonds temporaires répétés' => [ListeSuppression::REBOND_TEMPORAIRE, true],
+    'syntaxe invalide' => [ListeSuppression::SYNTAXE_INVALIDE, true],
+    'plainte' => [ListeSuppression::PLAINTE, false],
+    'décision humaine' => [ListeSuppression::MANUEL, false],
+]);

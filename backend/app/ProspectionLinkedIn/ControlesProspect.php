@@ -236,7 +236,8 @@ final class ControlesProspect
                 $lignes[(string) $p->id] = ['email' => $i['email'], 'siren' => $i['siren']];
             }
         }
-        $reponse = $lignes === [] ? [] : $opposition->pourLignes($workspaceId, $lignes);
+        // Un rebond ferme l'adresse, pas la personne : sans cela elle serait marquée opposée, définitivement.
+        $reponse = $lignes === [] ? [] : $opposition->pourLignes($workspaceId, $lignes, sansRebondsDurs: true);
 
         $opposes = [];
         foreach ($prospects as $p) {

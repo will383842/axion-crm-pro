@@ -97,7 +97,7 @@ describe('Segment sans membre', () => {
 
   it('déjà calculé : aucune fiche ne correspond, recalculer n’y changerait rien', async () => {
     await ouvrir('2026-12-20T04:00:00Z');
-    expect(await screen.findByText(/Aucune fiche ne correspond aux critères/)).toBeVisible();
+    expect(await screen.findByText(/aucune fiche ne correspond aux critères/)).toBeVisible();
     expect(screen.queryByText(/pour calculer la liste/)).toBeNull();
   });
 

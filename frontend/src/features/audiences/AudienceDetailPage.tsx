@@ -344,8 +344,8 @@ function MembersTab({
     return (
       <Card padding="lg" className="text-center text-sm text-slate-500 dark:text-slate-400">
         {calcule
-          ? 'Aucune fiche ne correspond aux critères de ce segment. L’onglet des critères dit ce qui est visé.'
-          : 'Aucun membre pour l’instant. Cliquez sur « Mettre à jour » pour calculer la liste.'}
+          ? 'Aucun membre pour l’instant : aucune fiche ne correspond aux critères de ce segment.'
+          : 'Aucun membre pour l\'instant. Cliquez sur « Mettre à jour » pour calculer la liste.'}
       </Card>
     );
   }

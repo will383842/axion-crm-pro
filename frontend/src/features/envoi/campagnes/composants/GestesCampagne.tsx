@@ -15,7 +15,7 @@ import { Ban, CalendarClock, Copy, Pause, Play, Rocket, Square } from 'lucide-re
 import { Button, Modal, useConfirmeParRelecture, useFermetureRetenue } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { cn } from '@/components/ui/cn';
-import { nouvelleCleIdempotence, texteRefus, useGestesCampagne, type Campagne, type PreparationCampagne } from '../api';
+import { LancementHorsLigne, nouvelleCleIdempotence, texteRefus, useGestesCampagne, type Campagne, type PreparationCampagne } from '../api';
 import { CaseDejaRecus } from './CaseDejaRecus';
 import { ajouterJours, dateRelative, jourDe, parisVersIso, prochainLundi } from './libelles';
 
@@ -58,7 +58,8 @@ export function gestesPermis(statut: Campagne['statut']) {
 
 const REPLI_GESTE = 'Le geste n’a pas abouti. Rien n’a changé : réessayez dans un instant.';
 const PERDU = `${GESTE_PERDU} Regardez l’état de la campagne : s’il n’a pas changé, recommencez.`;
-const messageErreur = (e: unknown): string => (reponsePerdue(e) ? PERDU : messageErreurServeur(e, REPLI_GESTE));
+const LANCER_HORS_LIGNE = 'Vous êtes hors ligne : rien n’est parti et la campagne n’est pas lancée. Cliquez de nouveau sur « Lancer » au retour de la connexion.';
+const messageErreur = (e: unknown): string => (e instanceof LancementHorsLigne ? LANCER_HORS_LIGNE : reponsePerdue(e) ? PERDU : messageErreurServeur(e, REPLI_GESTE));
 
 const TACTILE = 'max-md:h-11 max-md:text-sm';
 
@@ -111,7 +112,7 @@ export function GestesCampagne({ campagne, maintenant, variante, avant, preparat
       <div ref={conteneur} tabIndex={-1} className={cn('flex flex-wrap items-center gap-2 outline-none', entete ? 'justify-end' : 'justify-start')}>
         {avant}
         {permis.lancer ? (
-          <Button className={TACTILE} iconLeft={<Rocket className="h-4 w-4" aria-hidden />} aria-label={nom('Lancer')} data-geste="lancer" disabled={blocage !== null || lancer.isPending} aria-describedby={blocage?.idRaison} loading={lancer.isPending} onClick={lancerCampagne}>
+          <Button className={TACTILE} iconLeft={<Rocket className="h-4 w-4" aria-hidden />} aria-label={nom('Lancer')} data-geste="lancer" disabled={blocage !== null || lancer.isPending || lancer.isSuccess} aria-describedby={blocage?.idRaison} loading={lancer.isPending} onClick={lancerCampagne}>
             Lancer
           </Button>
         ) : null}

@@ -279,9 +279,10 @@ export async function annulerValidation(campagneId: string): Promise<Brouillon> 
 
 export function useGestesMessages() {
   const client = useQueryClient();
-  const relire = () => client.invalidateQueries({ queryKey: CLES.messages });
+  // Jamais attendue : la réussite se dit et la fenêtre se ferme sans attendre la relecture.
+  const relire = () => { void client.invalidateQueries({ queryKey: CLES.messages }); };
   // Réponse perdue : l'état relu dit si le geste est fait.
-  const apres = { onSuccess: relire, onError: (e: unknown) => { if (reponsePerdue(e)) void relire(); } };
+  const apres = { onSuccess: relire, onError: (e: unknown) => { if (reponsePerdue(e)) relire(); } };
   return {
     creer: useMutation({
       mutationFn: async (s: SaisieMessage) => (await api.post<MessageTypeEtat>('/envoi/messages', s)).data,

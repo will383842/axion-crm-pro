@@ -80,6 +80,15 @@ test('V2-31b recherche exacte : ni préfixe voisin ni suffixe', function () {
     $this->getJson(RLI_ROUTE . RLI_INCONNU)->assertStatus(404)->assertExactJson(['erreur' => 'introuvable']);
 });
 
+test('V2-31b référence reçue en majuscules par la synchro : trouvée ; la référence exacte passe d’abord', function () {
+    rliConnecter('owner');
+    $uuid = '00000000-0000-4000-8000-0000000000ab';
+    $majuscules = rliApporteur($this->espace, 'site:apporteur:' . strtoupper($uuid));
+    $this->getJson(RLI_ROUTE . $uuid)->assertOk()->assertExactJson(['data' => ['id' => $majuscules]]);
+    $exacte = rliApporteur($this->espace, 'site:apporteur:' . $uuid);
+    $this->getJson(RLI_ROUTE . $uuid)->assertOk()->assertExactJson(['data' => ['id' => $exacte]]);
+});
+
 test('V2-31b fiche d’un autre espace : 404 identique, même si c’est l’espace courant', function () {
     rliApporteur($this->axion->id, 'site:apporteur:' . RLI_INCONNU);
     rliConnecter('owner');
@@ -124,6 +133,19 @@ test('V2-31b débit limité à 60 demandes par minute, comme les routes voisines
     rliConnecter('viewer');
     foreach (range(1, 60) as $_) {
         $this->getJson(RLI_ROUTE . RLI_INCONNU)->assertStatus(404);
+    }
+    $this->getJson(RLI_ROUTE . RLI_UUID)->assertStatus(429);
+});
+
+test('V2-31b compteur propre : une autre route limitée à 60 ne l’entame pas, et il ne l’entame pas', function () {
+    rliConnecter('owner');
+    $autre = fn () => $this->postJson('/api/v1/crm/reseau-segments/apercu', []);
+    foreach (range(1, 60) as $_) {
+        $autre();
+    }
+    expect($autre()->status())->toBe(429);
+    foreach (range(1, 60) as $_) {
+        $this->getJson(RLI_ROUTE . RLI_UUID)->assertOk();
     }
     $this->getJson(RLI_ROUTE . RLI_UUID)->assertStatus(429);
 });

@@ -8,7 +8,7 @@ import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useP
 import { OngletsReponses } from './OngletsReponses';
 import { Initiales, PastilleClassement } from './composants/PastilleClassement';
 import { ModaleStop } from './composants/ModaleStop';
-import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, formaterDate, initiales, nomComplet, type Classement, type Reponse } from './composants/libelles';
+import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, EXTENSION, STOP_A_REDEMANDER, formaterDate, initiales, nomComplet, type Classement, type Reponse } from './composants/libelles';
 import { useAnnuler, useClasser, useListeReponses } from './composants/requetes';
 
 const FILTRES = Object.keys(CLASSEMENTS).filter((c) => c !== 'a_rattacher') as Classement[];
@@ -28,9 +28,12 @@ export function ReponsesTraiteesPage() {
   const annuler = useAnnuler();
   const [geste, setGeste] = useState<Geste | null>(null);
   const [refus, setRefus] = useState<string | null>(null);
+  const [extension, setExtension] = useState<keyof typeof EXTENSION | null>(null);
+  const [stopPerdu, setStopPerdu] = useState(false);
 
   function fermer() {
     setGeste(null);
+    setStopPerdu(false);
   }
   const retenue = useFermetureRetenue(classer.isPending || annuler.isPending, fermer, annuler.isPaused || classer.isPaused);
   const enEchec = (e: unknown) => {
@@ -39,9 +42,15 @@ export function ReponsesTraiteesPage() {
   };
   function corriger(r: Reponse, classement: Classement, toutesOrganisation = false) {
     setRefus(null);
+    setExtension(null);
+    setStopPerdu(false);
     classer.mutate(
       { id: String(r.id), classement, ...(CLASSEMENTS_AVEC_TACHE.includes(classement) ? { creer_tache: true } : {}), ...(toutesOrganisation ? { toute_organisation: true } : {}) },
-      { onSuccess: fermer, onError: enEchec },
+      {
+        onSuccess: (rendu) => { setExtension(rendu.resume_crm?.extension_organisation ?? null); fermer(); },
+        // STOP perdu : la fenêtre reste, c'est le seul endroit d'où le redemander (une ligne « STOP » n'a plus de bouton).
+        onError: (e) => { if (classement === 'stop' && reponsePerdue(e)) setStopPerdu(true); else enEchec(e); },
+      },
     );
   }
   function annulerClassement(r: Reponse) {
@@ -61,6 +70,9 @@ export function ReponsesTraiteesPage() {
       ) : null}
       {refus ? (
         <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{refus}</p>
+      ) : null}
+      {extension !== null ? (
+        <p role="status" className={`mt-3 rounded-lg border p-3 text-sm ${extension === 'enregistree' ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-red-200 bg-red-50 text-red-800'}`}>{EXTENSION[extension]}</p>
       ) : null}
       <div className="mt-4 flex flex-wrap items-end gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1 sm:max-w-xs">
@@ -134,7 +146,7 @@ export function ReponsesTraiteesPage() {
         </Modal>
       ) : null}
       {geste?.type === 'stop' ? (
-        <ModaleStop reponse={geste.reponse} ouverte enCours={classer.isPending} horsLigne={classer.isPaused} onAnnuler={fermer} onConfirmer={(toute) => corriger(geste.reponse, 'stop', toute)} />
+        <ModaleStop reponse={geste.reponse} ouverte enCours={classer.isPending} horsLigne={classer.isPaused} erreur={stopPerdu ? `${GESTE_PERDU} ${STOP_A_REDEMANDER}` : null} onAnnuler={fermer} onConfirmer={(toute) => corriger(geste.reponse, 'stop', toute)} />
       ) : null}
       {geste?.type === 'annuler' ? (
         <Modal

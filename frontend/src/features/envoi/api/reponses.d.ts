@@ -217,6 +217,12 @@ export interface components {
          */
         ResumeCrm: {
             classement: components["schemas"]["ClassementReponse"];
+            /**
+             * @description Présent seulement si `toute_organisation` a été demandé. Autre que `enregistree` : le STOP de la personne est enregistré,
+             *     mais pas l'extension (aucune entreprise certaine liée à la réponse, ou entreprise sans SIREN).
+             * @enum {string}
+             */
+            extension_organisation?: "enregistree" | "entreprise_inconnue" | "sans_siren";
             le: components["schemas"]["Horodatage"];
             /** @description Lien vers la réponse dans Envoi. */
             lien: string;
@@ -399,7 +405,9 @@ export interface operations {
                     /** @default false */
                     creer_tache?: boolean;
                     /**
-                     * @description Pour « stop » — opposition étendue à toute l'organisation.
+                     * @description Pour « stop » seulement (422 sinon, ou si ce n'est pas un booléen). L'entreprise liée à la réponse n'est plus à
+                     *     démarcher, sans date de fin ; aucune autre personne n'est opposée. Vaut aussi pour un STOP déjà classé.
+                     *     Le résultat est dans `resume_crm.extension_organisation`.
                      * @default false
                      */
                     toute_organisation?: boolean;
@@ -410,6 +418,15 @@ export interface operations {
             200: components["responses"]["Reponse"];
             /** @description Le classement courant est un STOP (`stop_definitif`), qui ne se corrige pas. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Erreur"];
+                };
+            };
+            /** @description Classement inconnu, `toute_organisation` non booléen, ou demandé pour un autre classement que « stop ». */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

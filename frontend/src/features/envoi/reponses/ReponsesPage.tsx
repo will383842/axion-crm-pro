@@ -44,7 +44,7 @@ export function ReponsesPage() {
   const liste = useListeReponses('a_traiter', '', classe, contactId);
   const classer = useClasser();
   const [choix, setChoix] = useState<string | null>(null);
-  /** La réponse visée par la fenêtre du STOP : si elle quitte la liste, la fenêtre ne s'ouvre pas sur la personne suivante. */
+  /** La réponse visée par la fenêtre du STOP : elle reste affichée jusqu'à la fermeture, même si la liste relue change ou ne la contient plus. */
   const [stopPour, setStopPour] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<ConfirmationGeste | null>(null);
   const dernierRang = useRef(0);
@@ -55,8 +55,8 @@ export function ReponsesPage() {
   // Si la réponse choisie a disparu (traitée), on reste au même rang : la suivante prend sa place.
   const rang = rangChoisi >= 0 ? rangChoisi : Math.min(dernierRang.current, Math.max(0, reponses.length - 1));
   const courante = reponses[rang];
-  const selection = courante ? String(courante.id) : null;
-  const stopOuvert = stopPour !== null && stopPour === selection;
+  const selection = stopPour ?? (courante ? String(courante.id) : null);
+  const stopOuvert = stopPour !== null;
 
   useEffect(() => {
     if (rangChoisi >= 0) dernierRang.current = rangChoisi;
@@ -66,6 +66,11 @@ export function ReponsesPage() {
     setChoix(id);
     setStopPour(null);
     if (window.matchMedia('(max-width: 1023px)').matches) detailRef.current?.scrollIntoView?.({ block: 'start' });
+  }, []);
+
+  const ouvrirStop = useCallback((id: string) => {
+    setChoix(id);
+    setStopPour(id);
   }, []);
 
   useEffect(() => {
@@ -81,7 +86,7 @@ export function ReponsesPage() {
           { onSuccess: (r) => r.resume_crm && setConfirmation({ nom: nomComplet(courante), resume: r.resume_crm }) },
         );
       } else if (touche === 's' && selection) {
-        setStopPour(selection);
+        ouvrirStop(selection);
       } else {
         return;
       }
@@ -89,7 +94,7 @@ export function ReponsesPage() {
     }
     window.addEventListener('keydown', auClavier);
     return () => window.removeEventListener('keydown', auClavier);
-  }, [reponses, rang, selection, courante, stopOuvert, classer]);
+  }, [reponses, rang, selection, courante, stopOuvert, classer, ouvrirStop]);
 
   const parFile = liste.data?.par_file;
   const interessees = reponses.filter((r) => r.classement === 'interesse' || r.suggestion.classement === 'interesse').length;
@@ -137,7 +142,7 @@ export function ReponsesPage() {
 
           <div className="mt-4">
             {confirmation ? <ConfirmationCrm confirmation={confirmation} /> : null}
-            {reponses.length === 0 ? (
+            {reponses.length === 0 && !stopOuvert ? (
               <EmptyState icon={<Inbox />} title="Aucune réponse à traiter" description="Tout est traité. Les nouvelles réponses apparaîtront ici." />
             ) : (
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
@@ -148,7 +153,7 @@ export function ReponsesPage() {
                       key={selection}
                       id={selection}
                       stopOuvert={stopOuvert}
-                      onStopOuvert={(ouvert) => setStopPour((p) => (ouvert ? selection : p === selection ? null : p))}
+                      onStopOuvert={(ouvert) => { if (ouvert) ouvrirStop(selection); else setStopPour((p) => (p === selection ? null : p)); }}
                       onGeste={(nom, resume) => setConfirmation({ nom, resume })}
                     />
                   ) : null}

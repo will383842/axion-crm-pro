@@ -3,9 +3,11 @@
  * Les mêmes appels servent en démo (faux serveur dans le navigateur) et, plus
  * tard, avec le vrai serveur : aucun écran ne change.
  */
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
-import { api, reponsePerdue } from '@/lib/api';
+import { toast } from 'sonner';
+import { useEcranQuitte } from '@/components/ui';
+import { api, GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import type { components, operations } from '@/features/envoi/api/campagnes';
 
 export type Campagne = components['schemas']['CampagneSuivi'];
@@ -151,22 +153,36 @@ export function texteRefus(erreur: unknown, preparation: PreparationCampagne = n
   }
 }
 
+/** « Lancer » cliqué sans réseau : rien n'est parti, et rien ne partira tout seul. */
+export class LancementHorsLigne extends Error {}
+
 /** Les gestes sur une campagne. Chacun rafraîchit tout ce qui touche aux campagnes. */
 export function useGestesCampagne() {
   const client = useQueryClient();
-  const relire = () => client.invalidateQueries({ queryKey: ['envoi'] });
+  const quitte = useEcranQuitte();
+  // Jamais attendue : la réussite se dit et la fenêtre se ferme sans attendre la relecture.
+  const relire = () => { void client.invalidateQueries({ queryKey: ['envoi'] }); };
   // Réponse perdue : l'état relu dit si le geste est fait.
-  const apres = { onSuccess: relire, onError: (e: unknown) => { if (reponsePerdue(e)) void relire(); } };
+  const apres = { onSuccess: relire, onError: (e: unknown) => { if (reponsePerdue(e)) relire(); } };
   const poster = async <T,>(chemin: string, corps?: unknown, cle?: string): Promise<T> =>
     (await api.post<T>(chemin, corps, cle === undefined ? undefined : { headers: { 'Idempotency-Key': cle } })).data;
   return {
     lancer: useMutation({
-      mutationFn: ({ id, cle }: { id: string; cle: string }) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/lancer`, undefined, cle),
+      // Hors ligne, un lancement ne se met jamais en attente : il partirait seul au retour du réseau.
+      networkMode: 'always',
+      mutationFn: ({ id, cle }: { id: string; cle: string }) => {
+        if (!onlineManager.isOnline()) throw new LancementHorsLigne();
+        return poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/lancer`, undefined, cle);
+      },
       ...apres,
     }),
     arreter: useMutation({
       mutationFn: ({ id, cle }: { id: string; cle: string }) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/arreter`, undefined, cle),
-      ...apres,
+      onSuccess: relire,
+      onError: (e: unknown) => {
+        apres.onError(e);
+        if (quitte()) toast.error(reponsePerdue(e) ? `Arrêt d’une campagne. ${GESTE_PERDU} Retournez dans « Campagnes » et regardez son état : si elle n’est pas arrêtée, recommencez.` : 'La campagne n’a pas été arrêtée. Retournez dans « Campagnes » et recommencez.');
+      },
     }),
     pause: useMutation({ mutationFn: (id: string) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/pause`), ...apres }),
     reprise: useMutation({ mutationFn: (id: string) => poster<Campagne>(`/envoi/campagnes/${encodeURIComponent(id)}/reprise`), ...apres }),

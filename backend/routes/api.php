@@ -747,7 +747,7 @@ Route::prefix('v1')->group(function () {
             Route::get('/reseau-apporteurs', [ReseauApporteursController::class, 'index'])->middleware('permission:companies.view');
             Route::get('/reseau-apporteurs/{id}', [ReseauApporteursController::class, 'show'])->middleware('permission:companies.view');
             // V2-31b — lien « Voir dans le CRM Pro » du site. Le nom sert à `bootstrap/app.php` : sans droit = 404, pas 403.
-            Route::get('/reseau/lien/{uuid}', [ReseauApporteursController::class, 'lien'])->middleware(['throttle:60,1', 'permission:companies.view'])->name('crm.reseau.lien');
+            Route::get('/reseau/lien/{uuid}', [ReseauApporteursController::class, 'lien'])->middleware(['throttle:60,1,reseau-lien', 'permission:companies.view'])->name('crm.reseau.lien');
             // V2-36c — segments des apporteurs : nombres seulement, validation journalisée, aucun envoi.
             Route::get('/reseau-segments/criteres', [ReseauSegmentsController::class, 'criteres'])->middleware('permission:companies.view');
             Route::post('/reseau-segments/apercu', [ReseauSegmentsController::class, 'apercu'])->middleware(['permission:companies.update', 'throttle:60,1']);

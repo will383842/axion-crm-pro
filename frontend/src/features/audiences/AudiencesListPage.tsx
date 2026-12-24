@@ -12,12 +12,13 @@ import { toast } from 'sonner';
 import {
   Users2, Plus, RefreshCw, Power, Trash2, MoreVertical, Clock,
 } from 'lucide-react';
-import { api, messageApiLisible } from '@/lib/api';
+import { api, LectureDegradee, messageApiLisible } from '@/lib/api';
 import { AUDIENCES_KEY, chargerAudiences } from './listeAudiences';
 import {
   Button,
   Card,
   DropdownMenu,
+  Chiffre,
   EmptyState,
   KpiCard,
   PageHeader,
@@ -78,7 +79,10 @@ export function AudiencesListPage() {
 
   const audiences = useMemo<EmailAudience[]>(() => data?.data ?? [], [data]);
   // P0-3 — une panne n'est pas une liste vide : sans `data`, l'échec s'affiche.
-  const echec = error !== null && data === undefined;
+  // Une réponse « dégradée » (le serveur n'a pas pu lire) en est une aussi.
+  const degrade = data?.degraded === true;
+  const echec = degrade || (error !== null && data === undefined);
+  const chiffre = (n: number) => <Chiffre valeur={data === undefined ? null : n} enAttente />;
 
   const totals = useMemo(() => {
     let active = 0;
@@ -127,14 +131,14 @@ export function AudiencesListPage() {
 
       {/* KPIs — masqués en cas d'échec : des zéros y seraient inventés. */}
       {echec ? null : <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3">
-        <KpiCard tone="sky"     label="Total audiences" value={totals.all}     sublabel="segments configurés" />
-        <KpiCard tone="emerald" label="Actives"         value={totals.active}  sublabel="mises à jour chaque nuit" />
-        <KpiCard tone="violet"  label="Membres cumul"   value={totals.members.toLocaleString('fr-FR')} sublabel="entreprises × audiences" />
+        <KpiCard tone="sky"     label="Total audiences" value={chiffre(totals.all)}     sublabel="segments configurés" />
+        <KpiCard tone="emerald" label="Actives"         value={chiffre(totals.active)}  sublabel="mises à jour chaque nuit" />
+        <KpiCard tone="violet"  label="Membres cumul"   value={chiffre(totals.members)} sublabel="entreprises × audiences" />
       </div>}
 
       {/* Body */}
       {echec ? (
-        <QueryErrorState error={error} contexte="les audiences" onRetry={() => void refetch()} />
+        <QueryErrorState error={degrade ? new LectureDegradee() : error} contexte="les audiences" onRetry={() => void refetch()} />
       ) : isLoading ? (
         <ListSkeleton />
       ) : audiences.length === 0 ? (

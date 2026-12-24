@@ -19,6 +19,8 @@ export interface SystemeCollecte {
   ferme_par_drapeau: boolean;
   anomalie: boolean;
   dernier_passage: PassageResume | null;
+  /** Fin du dernier import connu du journal des actions (avant l'existence du journal des passages) ; `null` : inconnu. */
+  derniere_trace_le?: string | null;
   prochain_passage: string | null;
 }
 
@@ -54,7 +56,7 @@ export interface PassagesReponse {
 }
 
 /** Les états d'une carte (V1-32). */
-export type EtatCarte = 'charge' | 'pas_installe' | 'jamais_lance' | 'anomalie' | 'arrete' | 'ferme';
+export type EtatCarte = 'charge' | 'pas_installe' | 'sans_passage' | 'deja_lance' | 'anomalie' | 'arrete' | 'ferme';
 
 /**
  * « Arrêté » ne concerne que les exécuteurs permanents (workers, navigateur) qui ne tournent plus.
@@ -70,14 +72,16 @@ export function etatDeCarte(s: SystemeCollecte): EtatCarte {
   if (s.ferme_par_drapeau) return 'ferme';
   if (s.dernier_contact === null && (s.executeur === 'workers' || s.executeur === 'navigateur')) return 'pas_installe';
   if (estArrete(s)) return 'arrete';
-  if (s.dernier_passage === null) return 'jamais_lance';
+  // Le journal des passages est récent : son silence ne prouve pas que le système n'a jamais tourné.
+  if (s.dernier_passage === null) return typeof s.derniere_trace_le === 'string' ? 'deja_lance' : 'sans_passage';
   return 'charge';
 }
 
 export const LIBELLE_ETAT_CARTE: Record<EtatCarte, string> = {
   charge: 'Actif',
   pas_installe: 'Exécuteur pas installé',
-  jamais_lance: 'Jamais lancé',
+  sans_passage: 'Aucun passage enregistré',
+  deja_lance: 'Déjà lancé',
   anomalie: 'Anomalie au dernier passage',
   arrete: 'Arrêté',
   ferme: 'Fermé',
@@ -94,6 +98,13 @@ export const LIBELLE_ISSUE: Record<string, string> = {
   arrete_manuel: 'Arrêté à la main',
   pause: 'En pause',
 };
+
+/** Le dernier passage connu, avec sa provenance quand il ne vient pas du journal des passages. */
+export function dernierPassageConnu(s: SystemeCollecte): string {
+  if (s.dernier_passage !== null) return formaterDate(s.dernier_passage.debut_le);
+  if (typeof s.derniere_trace_le === 'string') return `${formaterDate(s.derniere_trace_le)} (journal des actions)`;
+  return 'Aucun enregistré';
+}
 
 export function formaterDate(iso: string | null): string {
   if (iso === null) return '—';

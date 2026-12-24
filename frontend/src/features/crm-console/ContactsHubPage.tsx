@@ -48,6 +48,9 @@ import {
   type HubCompany,
   type RelationType,
 } from './types';
+import { misAJour } from '@/lib/fraicheur';
+import { useAttente } from '@/hooks/useAttente';
+import { relireSiBesoin, totalARelire } from '@/lib/lecture';
 
 const SELECT_CLS =
   'h-9 rounded-lg bg-white px-3 text-xs text-slate-900 ring-1 ring-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-300 dark:bg-slate-900 dark:text-white dark:ring-slate-700';
@@ -133,6 +136,8 @@ function ContactsHubContent() {
     queryKey: ['crm', 'contacts-hub', 'counts'],
     queryFn: async ({ signal }) =>
       (await api.get<CountsResponse>('/crm/contacts-hub/counts', { signal })).data,
+    // Très grande base, cache serveur vide : les compteurs arrivent un peu après la page.
+    refetchInterval: (q) => relireSiBesoin(q, totalARelire(q.state.data)),
   });
 
   // Le serveur rend 50 fiches et un curseur : sans la suite, la 51e fiche était inatteignable.
@@ -158,8 +163,10 @@ function ContactsHubContent() {
   const byStage = counts.data?.by_lifecycle_stage ?? {};
   // Tant que les compteurs ne sont pas là, on n'affiche PAS « 0 » : ce serait
   // affirmer une base vide. Pastille absente, vignette « … ».
-  const compteursLus = counts.data !== undefined;
-  const valeurKpi = (n: number | undefined): number | string => (compteursLus ? (n ?? 0) : '…');
+  const compteursLus = counts.data !== undefined && counts.data.total !== null;
+  const attendus = useAttente(['crm', 'contacts-hub', 'counts']);
+  const compteursDates = compteursLus ? misAJour(counts.data.computed_at) : null;
+  const valeurKpi = (n: number | undefined): number | string => (compteursLus ? (n ?? 0) : attendus ? '…' : '—');
 
   const tabs: Array<TabItem<TabId>> = [
     { id: 'tous', label: 'Tous', ...(compteursLus ? { count: counts.data?.total ?? 0 } : {}) },
@@ -242,7 +249,8 @@ function ContactsHubContent() {
           </button>
         </p>
       ) : (
-        <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <>
+        <div className="mb-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <KpiCard label="Clients" value={valeurKpi(byType['client'])} tone="emerald" />
           <KpiCard label="Prospects" value={valeurKpi(byType['prospect'])} tone="sky" />
           <KpiCard label="Opportunités" value={valeurKpi(byStage['opportunite'])} tone="violet" />
@@ -250,6 +258,8 @@ function ContactsHubContent() {
               pastille rouge (conception §2.3). */}
           <KpiCard label="Dormants" value={valeurKpi(byStage['dormant'])} tone="slate" />
         </div>
+        <p className="mb-6 min-h-4 text-xs text-slate-600">{compteursDates === null ? '' : `Compteurs ${compteursDates}`}</p>
+        </>
       )}
 
       <Tabs items={tabs} value={tab} onChange={(type) => filtrer({ type })} className="mb-4" />

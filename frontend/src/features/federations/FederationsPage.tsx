@@ -13,10 +13,14 @@ import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { Landmark } from "lucide-react";
+import { Chiffre } from "@/components/ui/Chiffre";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Pastille } from "@/features/evenements/Pastille";
 import { api } from "@/lib/api";
+import { misAJour } from "@/lib/fraicheur";
+import { useAttente } from "@/hooks/useAttente";
+import { relireSiBesoin, totalARelire } from "@/lib/lecture";
 
 import {
   CONTACTABILITE,
@@ -59,7 +63,8 @@ export type FederationResume = {
 
 type Liste = {
   data: FederationResume[];
-  meta: { total: number; page: number; per_page: number };
+  /** `total` : `null` tant que le serveur ne l'a pas compté ; `suite` dit alors s'il y a une page d'après. */
+  meta: { total: number | null; page: number; per_page: number; suite?: boolean; calcule_le?: string | null; a_relire?: boolean };
 };
 
 const PAR_PAGE = 50;
@@ -131,7 +136,10 @@ export function FederationsPage() {
       }
       return (await api.get<Liste>(`/federations?${params.toString()}`)).data;
     },
+    refetchInterval: (q) => relireSiBesoin(q, totalARelire(q.state.data?.meta)),
   });
+  const totalAttendu = useAttente(["federations", filtres, page]);
+  const compteLe = typeof data?.meta.total === "number" ? misAJour(data.meta.calcule_le) : null;
 
   // Tout changement de filtre ramène en page 1 : sinon on reste sur une page
   // vide qui se lit comme « aucun résultat ».
@@ -141,8 +149,8 @@ export function FederationsPage() {
   };
 
   const rows = data?.data ?? [];
-  const total = data?.meta.total ?? 0;
-  const pages = Math.max(1, Math.ceil(total / PAR_PAGE));
+  const total = data?.meta.total ?? null;
+  const pages = total === null ? (data?.meta.suite === true ? page + 1 : page) : Math.max(1, Math.ceil(total / PAR_PAGE));
 
   return (
     <div>
@@ -226,7 +234,8 @@ export function FederationsPage() {
       {!isLoading && !isError && (
         <>
           <p className="mb-3 text-sm text-slate-600">
-            {total} organisme{total > 1 ? "s" : ""}
+            <Chiffre valeur={total} enAttente={totalAttendu} /> organisme{total !== null && total <= 1 ? "" : "s"}
+            {compteLe === null ? null : <span className="text-xs text-slate-600"> · {compteLe}</span>}
           </p>
           {rows.length === 0 ? (
             // Finitions P2 — l'état vide est un bloc `EmptyState`, comme partout.

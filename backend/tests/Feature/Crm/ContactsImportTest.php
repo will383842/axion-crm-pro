@@ -257,3 +257,21 @@ test('import : une adresse en rebond est refusée sous son propre code, pas comm
     expect($r->json($route === '' ? 'rapport.refusees' : 'refusees'))->toBe([['ligne' => 2, 'raison' => 'adresse_fermee'], ['ligne' => 3, 'raison' => 'opposition']])
         ->and(DB::table('contacts')->where('email', 'claire@example.test')->exists())->toBeFalse();
 })->with(['contrôle' => ['/controle'], 'import' => ['']]);
+
+test('import : personne retirée ET adresse en rebond, le retrait est dit dès le premier essai', function (string $route) {
+    imPreparerSix(); // Zoe Oubliee est au registre des retraits
+    foreach (['zoe@example.test', 'claire@example.test'] as $adresse) {
+        ListeSuppression::inscrire($adresse, ListeSuppression::REBOND_DUR, 'test');
+    }
+    $this->actingAs(imActeur($this->espaceA->id, 'operator'));
+
+    $r = $this->postJson('/api/v1/crm/contacts/import' . $route, ['lignes' => [
+        imLigne(2, ['prenom' => 'Zoe', 'nom' => 'Oubliee', 'email' => 'zoe@example.test']),
+        imLigne(3), // témoin : le rebond seul
+        imLigne(4, ['prenom' => 'Zoe', 'nom' => 'Oubliee', 'email' => 'olga@example.test']), // une vraie opposition reste dite d'abord
+    ]])->assertOk();
+
+    expect($r->json($route === '' ? 'rapport.refusees' : 'refusees'))->toBe([
+        ['ligne' => 2, 'raison' => 'retire_auparavant'], ['ligne' => 3, 'raison' => 'adresse_fermee'], ['ligne' => 4, 'raison' => 'opposition'],
+    ]);
+})->with(['contrôle' => ['/controle'], 'import' => ['']]);

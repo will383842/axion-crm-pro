@@ -4,6 +4,7 @@ namespace App\Crm\Pharmacies;
 
 use App\Crm\Emails\QualificationEmail;
 use App\Crm\FichesProtegees;
+use App\Crm\Propositions\ValeurOpposee;
 use App\Crm\Taxonomy;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
@@ -318,9 +319,10 @@ final class ContactsOsm
     {
         WorkspaceContext::run($workspaceId, function () use ($workspaceId, $lot, $fiches, $appliquer, &$bilan): void {
             $numeros = [];
-            $connues = $trouvees = [];
+            $connues = $trouvees = $parFiche = [];
             foreach ($lot as $id => $ajouts) {
-                foreach ([$ajouts['phone'] ?? null, $fiches[$id]['phone']] as $tel) {
+                $parFiche[$id] = [$ajouts['phone'] ?? null, $fiches[$id]['phone']];
+                foreach ($parFiche[$id] as $tel) {
                     if (is_string($tel) && $tel !== '') {
                         $numeros[] = $tel;
                     }
@@ -332,6 +334,7 @@ final class ContactsOsm
             }
             $opposes = TelephonesFiness::opposes($workspaceId, $numeros);
             ['ecartees' => $ecartees, 'permises' => $permises] = TelephonesFiness::adressesOsm($workspaceId, $connues, $trouvees);
+            $ecartees += ValeurOpposee::fichesRefusees($workspaceId, $parFiche);
 
             foreach ($lot as $id => $ajouts) {
                 $f = $fiches[$id];

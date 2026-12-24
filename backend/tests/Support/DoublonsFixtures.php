@@ -129,6 +129,15 @@ final class DoublonsFixtures
         ], $attrs));
     }
 
+    /** Une fiche déjà absorbée par celle-ci, où est resté un contact qui refuse les appels à ce numéro. */
+    public static function refusChezUneAbsorbee(string $espace, int $gardeId, string $numero): void
+    {
+        $absorbee = self::sansSiren($espace, 'ZZ Absorbee', ['deleted_at' => now()]);
+        self::contact($espace, $absorbee, 'Zed', 'ZZRESTE', ['phone' => $numero, 'metadata' => json_encode(['telephone_ecarte_le' => '2026-10-01'])]);
+        DB::table('fusions_fiches')->insert(['workspace_id' => $espace, 'garde_id' => $gardeId, 'absorbee_id' => $absorbee,
+            'motif' => 'nom_cp', 'mode' => 'manuel', 'absorbee_supprimee_le' => now()]);
+    }
+
     /** Les étiquettes d'une fiche, triées. @return list<string> */
     public static function slugs(int $companyId): array
     {

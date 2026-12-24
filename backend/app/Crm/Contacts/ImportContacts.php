@@ -172,8 +172,8 @@ final class ImportContacts
             $ligne = [0 => ['email' => $l['email'], 'siren' => $entreprise['siren']]];
             $statut = (new StatutOpposition)->pourLignes($workspaceId, $ligne);
             $verdict = $statut[0] ?? ['opposee' => true, 'motifs' => ['verdict_absent']];
-            if ($verdict['opposee'] !== false) {
-                $refus((new StatutOpposition)->adresseSeuleFermee($workspaceId, $ligne[0]) ? 'adresse_fermee' : 'opposition');
+            if ($verdict['opposee'] !== false && ! (new StatutOpposition)->adresseSeuleFermee($workspaceId, $ligne[0])) {
+                $refus('opposition');
 
                 continue;
             }
@@ -184,6 +184,11 @@ final class ImportContacts
 
                     continue;
                 }
+            }
+            if ($verdict['opposee'] !== false) { // dit après le retrait : corriger l'adresse ne ferait pas passer une personne retirée
+                $refus('adresse_fermee');
+
+                continue;
             }
 
             $doublons = $ajout->doublons($workspaceId, $l['email'], $l['prenom'], $l['nom'], $entreprise['id']);

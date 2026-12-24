@@ -339,3 +339,19 @@ test('rebond ET opposition sur la même adresse : c’est l’opposition qui est
     expect($this->postJson('/api/v1/crm/contacts', ajSaisie(['email' => 'nouvelle@example.test']))->assertStatus(422)->json('message'))
         ->toContain('demandé à ne plus être contactée');
 });
+
+test('fiche renvoyée après un ajout : « ne plus écrire » dit sa raison, un simple rebond n’est pas un refus', function (?string $motif, ?string $raison) {
+    if ($motif !== null) {
+        ListeSuppression::inscrire('alice@example.test', $motif, 'test');
+    }
+    $this->actingAs(ajActeur($this->espaceA->id, 'operator'));
+
+    $this->postJson('/api/v1/crm/contacts', ajSaisie(['email' => 'autre@example.test', 'doublon' => 'fusionner', 'fusionner_avec' => $this->contactA]))->assertOk()
+        ->assertJsonPath('fiche.ne_plus_ecrire', $raison !== null)->assertJsonPath('fiche.ne_plus_ecrire_raison', $raison);
+    $this->postJson('/api/v1/crm/contacts', ajSaisie())->assertCreated()
+        ->assertJsonPath('fiche.ne_plus_ecrire', false)->assertJsonStructure(['fiche' => ['ne_plus_ecrire_raison']])->assertJsonPath('fiche.ne_plus_ecrire_raison', null);
+})->with([
+    'rebond dur' => [ListeSuppression::REBOND_DUR, 'adresse_fermee'],
+    'syntaxe invalide' => [ListeSuppression::SYNTAXE_INVALIDE, 'adresse_fermee'],
+    'témoin' => [null, null],
+]);

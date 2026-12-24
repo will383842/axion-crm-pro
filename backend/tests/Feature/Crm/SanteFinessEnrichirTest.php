@@ -605,3 +605,14 @@ it('adresse connue : opposée par son domaine, la fiche est écartée ; en rebon
 
     expect(DB::table('companies')->whereIn('id', [$a, $b])->orderBy('id')->pluck('phone')->all())->toBe([null, '0140000001']);
 });
+
+it('numéro refusé par un contact de la fiche, ou resté sur une fiche absorbée : écarté pour cette fiche seulement', function () {
+    $espace = F::espace();
+    [[$a, $sa], [$b, $sb], [$c, $sc]] = [ficheSante($espace), ficheSante($espace), ficheSante($espace)];
+    F::contact($espace, $a, 'Zoe', 'ZZREFUS', ['phone' => '01 40 00 00 01', 'metadata' => json_encode(['telephone_ecarte_le' => '2026-10-01'])]);
+    F::refusChezUneAbsorbee($espace, $b, '01 40 00 00 01');
+
+    $r = bilanSante($espace, csvSante([ligneSante($sa), ligneSante($sb), ligneSante($sc)]));
+
+    expect(DB::table('companies')->whereIn('id', [$a, $b, $c])->orderBy('id')->pluck('phone')->all())->toBe([null, null, '0140000001'])->and($r['opposition'])->toBe(2);
+});

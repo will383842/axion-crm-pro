@@ -31,6 +31,9 @@ class RetryGooglePlacesCommand extends Command
     use ParcourtLesEspaces;
     use ViseUnEspace;
 
+    /** Fiches LUES à la fois, au moins : un petit quota restant ne fait pas lire les fiches opposées une par une. N'augmente jamais les relances. */
+    private const LOT_MIN = 200;
+
     /** @var string */
     protected $signature = 'companies:retry-google-places
         {--limit=500 : Nombre max de companies à retraiter en un run}
@@ -89,7 +92,8 @@ class RetryGooglePlacesCommand extends Command
                 ->orderBy('updated_at', 'asc')
                 ->orderBy('id')
                 ->select(['id', 'workspace_id', 'siren', 'denomination', 'email_generic', 'updated_at']);
-            foreach ($fiches->lazy($effectiveLimit)->chunk($effectiveLimit) as $lot) {
+            $taille = max(self::LOT_MIN, $effectiveLimit);
+            foreach ($fiches->lazy($taille)->chunk($taille) as $lot) {
                 $opposees = GardeCoordonnees::fichesOpposees($espace, $lot->mapWithKeys(static fn (Company $c): array => [(int) $c->id => ['email' => $c->email_generic, 'siren' => $c->siren]])->all());
                 $libres = $libres->concat($lot->reject(static fn (Company $c): bool => isset($opposees[(int) $c->id])))->take($effectiveLimit);
                 if ($libres->count() >= $effectiveLimit) {

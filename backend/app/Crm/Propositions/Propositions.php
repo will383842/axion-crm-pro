@@ -4,6 +4,7 @@ namespace App\Crm\Propositions;
 
 use App\Crm\FichesProtegees;
 use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
 use App\Crm\Taxonomy;
@@ -507,6 +508,11 @@ final class Propositions
 
             $origines = self::origines($fiche->field_origins ?? null);
             if ($actuelle === null && ! in_array($champ, self::TOUJOURS_PROPOSES[$entite] ?? [], true) && ! $this->protege($entite, $fiche, $champ, $origines)) {
+                // Remplir écrit sans regard humain : le numéro est relu ici. Oppositions illisibles : l'exception remonte, rien n'est écrit.
+                $entreprise = $entite === self::ENTREPRISE ? $entiteId : ($fiche->company_id === null ? null : (int) $fiche->company_id);
+                if ($champ === 'phone' && GardeCoordonnees::filtrer($workspaceId, [], [$valeur], null, null, $entreprise)['numeros'] === []) {
+                    return self::IGNOREE;
+                }
                 $origines[$champ] = $origine;
                 DB::table($table)->where('id', $entiteId)->update([
                     $champ => $valeur,

@@ -5,6 +5,9 @@ use Illuminate\Support\Facades\Artisan;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
+// Avant tout test : la garde SSRF retient la première fonction DNS qu'elle trouve (cf. DnsFictif, inactif par défaut).
+require_once __DIR__ . '/Support/DnsFictif.php';
+
 // Les 25 fichiers de `tests/Feature` déclarent eux-mêmes
 // `uses(TestCase::class, RefreshDatabase::class)`. Étendre AUSSI le dossier ici
 // faisait échouer Pest au chargement de la suite — « Test case Tests\TestCase

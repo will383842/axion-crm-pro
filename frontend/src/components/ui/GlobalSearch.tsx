@@ -89,12 +89,13 @@ export function GlobalSearch({ ecouteRaccourci = true }: { ecouteRaccourci?: boo
   const visibles = useProduitsVisibles();
   // V1-29 — les PAGES, générées du registre du menu : mêmes drapeaux, mêmes droits. Sans l'ouverture, rien n'est calculé.
   const { drapeaux, permissions } = useDrapeauxMenu(open);
-  const voirCoordonnees = useMesPermissions().a(P.voirCoordonnees);
+  const { a: aLeDroit, refuse } = useMesPermissions();
+  const voirCoordonnees = aLeDroit(P.voirCoordonnees);
   const toutesLesPages = open ? pagesDeRecherche(drapeaux, permissions) : [];
   const pages: PageRecherche[] = search.trim() === '' ? pagesFrequentes(toutesLesPages) : filtrerPages(toutesLesPages, search);
   const titrePages = search.trim() === '' ? 'Pages fréquentes' : 'Pages';
 
-  const commandes = search.length >= 2 ? filtrerCommandes(commandesDuRegistre(), search, visibles) : [];
+  const commandes = search.length >= 2 ? filtrerCommandes(commandesDuRegistre(), search, visibles, refuse) : [];
 
   const close = useCallback(() => {
     setOpen(false);

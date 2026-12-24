@@ -525,11 +525,13 @@ components:
             - { type: 'null' }
     ApercuNumero:
       type: object
-      required: [fiches, partage, entreprise]
+      required: [fiches, partage, entreprise, autres_numeros, autres_partages]
       properties:
         fiches: { type: integer, minimum: 0, description: "Fiches de l'espace qui portent ce numéro (contacts, entreprises, presse, santé, prospects), corbeille comprise." }
         partage: { type: boolean, description: "Vrai : plusieurs personnes ou une entreprise le portent ; il sera fermé sans marquer personne." }
         entreprise: { type: boolean, description: "Une entreprise au moins le porte." }
+        autres_numeros: { type: integer, minimum: 0, description: "Autres numéros de la même personne que l'inscription fermera aussi. Un compte, jamais un numéro." }
+        autres_partages: { type: integer, minimum: 0, description: "Parmi eux, ceux que d'autres personnes ou une entreprise utilisent aussi (standard)." }
     ReglagesAlertes:
       type: object
       description: Règles d'alerte par type et canal (console et e-mail seulement), seconde adresse, regroupement.

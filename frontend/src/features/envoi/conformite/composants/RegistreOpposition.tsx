@@ -14,9 +14,16 @@ const CHAMP_VALEUR: Record<Opposition['portee'], string> = {
 };
 
 /** Dit AVANT d'enregistrer un numéro que plusieurs personnes ou une entreprise portent. Aucun nom. */
-export function phraseNumeroPartage({ fiches, entreprise }: ApercuNumero): string {
+function phraseNumeroPartage({ fiches, entreprise }: ApercuNumero): string {
   if (fiches === 1) return `1 fiche${entreprise ? ' d’entreprise' : ''} porte ce numéro. Il sera fermé aux appels et aux SMS, sans marquer la fiche comme opposée.`;
   return `${fiches} fiches portent ce numéro${entreprise ? ', dont une entreprise' : ''}. Il sera fermé aux appels et aux SMS, sans marquer ces personnes comme opposées.`;
+}
+
+/** Dit combien d'AUTRES numéros de la même personne seront fermés, et s'ils servent à d'autres (standard). Aucun numéro cité. */
+function phraseAutresNumeros(n: number, partages: number): string {
+  const avecQui = 'avec d’autres personnes ou une entreprise (un standard, par exemple)';
+  if (n === 1) return `1 autre numéro de cette personne sera aussi fermé aux appels et aux SMS.${partages > 0 ? ` Il est partagé ${avecQui}.` : ''}`;
+  return `${n} autres numéros de cette personne seront aussi fermés aux appels et aux SMS${partages > 0 ? `, dont ${partages} ${partages > 1 ? 'partagés' : 'partagé'} ${avecQui}` : ''}.`;
 }
 
 /** Le serveur a compris la demande et la refuse (numéro illisible) : à corriger. Toute autre panne n'empêche pas d'inscrire. */
@@ -29,7 +36,7 @@ export function BoutonInscrire() {
   const [ouvert, setOuvert] = useState(false);
   return (
     <>
-      <Button variant="secondary" iconLeft={<Plus className="h-4 w-4" aria-hidden />} className={CLASSE_BOUTON_MOBILE} onClick={() => setOuvert(true)}>
+      <Button droit="gererEspace" variant="secondary" iconLeft={<Plus className="h-4 w-4" aria-hidden />} className={CLASSE_BOUTON_MOBILE} onClick={() => setOuvert(true)}>
         Ajouter au registre
       </Button>
       <FormulaireInscription ouvert={ouvert} onClose={() => setOuvert(false)} />
@@ -63,8 +70,16 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
     apercu.reset();
   }
 
+  /** Une inscription partie ne s'annule pas : la fenêtre reste ouverte jusqu'à la réponse, un échec se voit et garde la saisie. */
   function fermer() {
+    if (inscrire.isPending) return;
+    viderEtFermer();
+  }
+
+  function viderEtFermer() {
     arreterVerification();
+    setValeur('');
+    setMotif('');
     setAvis(null);
     setErreur(null);
     onClose();
@@ -75,7 +90,9 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
     if (portee !== 'telephone' || avis !== null) return null;
     try {
       const r = await apercu.mutateAsync(valeur);
-      return r.partage ? phraseNumeroPartage(r) : null;
+      const { autres_numeros: autres = 0, autres_partages: partages = 0 } = r;
+      const phrases = [...(r.partage ? [phraseNumeroPartage(r)] : []), ...(autres > 0 ? [phraseAutresNumeros(autres, partages)] : [])];
+      return phrases.length > 0 ? phrases.join(' ') : null;
     } catch (e) {
       if (estARefaire(e)) throw e;
       return 'Impossible de vérifier qui porte ce numéro. Vous pouvez l’inscrire quand même.';
@@ -97,10 +114,7 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
       }
       envoyee = true;
       await inscrire.mutateAsync({ portee, valeur, motif: motif.trim() || 'Demande RGPD' });
-      if (abandonnee()) return;
-      setValeur('');
-      setMotif('');
-      fermer();
+      viderEtFermer();
     } catch (e) {
       if (abandonnee() && !envoyee) return; // une inscription envoyée puis refusée se dit toujours
       setErreur(messageDErreur(e, 'L’inscription a échoué. Réessayez.'));
@@ -115,7 +129,7 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
       description="La ligne ne pourra jamais être retirée : elle sert de preuve."
       footer={
         <>
-          <Button variant="secondary" onClick={fermer} className={CLASSE_BOUTON_MOBILE}>
+          <Button variant="secondary" onClick={fermer} disabled={inscrire.isPending} className={CLASSE_BOUTON_MOBILE}>
             Annuler
           </Button>
           <Button onClick={() => void valider()} loading={inscrire.isPending || apercu.isPending} disabled={avis?.lisible === false} className={CLASSE_BOUTON_MOBILE}>
@@ -124,7 +138,7 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
         </>
       }
     >
-      <div className="space-y-3">
+      <fieldset disabled={inscrire.isPending} className="min-w-0 space-y-3">
         <div>
           <Etiquette htmlFor={idValeur}>{CHAMP_VALEUR[portee]}</Etiquette>
           <input
@@ -169,7 +183,7 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
           </p>
         )}
         <Annonce message={erreur} ton="erreur" />
-      </div>
+      </fieldset>
     </Modal>
   );
 }

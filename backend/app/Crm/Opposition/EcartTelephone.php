@@ -249,10 +249,10 @@ final class EcartTelephone
 
     /**
      * Avant d'inscrire des numéros donnés seuls : combien de fiches les portent, corbeille comprise, et si l'inscription fermera un numéro sans
-     * marquer ses porteurs (même règle que {@see self::marquerPorteurs()}). Lecture seule, sans aucun nom.
+     * marquer ses porteurs (même règle que {@see self::marquerPorteurs()}) ; puis combien d'AUTRES numéros elle fermera. Lecture seule, sans aucun nom.
      *
      * @param  list<string>  $numeros
-     * @return array{fiches: int, partage: bool, entreprise: bool}
+     * @return array{fiches: int, partage: bool, entreprise: bool, autres_numeros: int, autres_partages: int}
      */
     public static function apercu(string $workspaceId, array $numeros): array
     {
@@ -273,7 +273,30 @@ final class EcartTelephone
             $ailleurs = [...$ailleurs, ...$autres];
         }
 
-        return ['fiches' => count($contacts) + count($entreprises) + count($ailleurs), 'partage' => $partage, 'entreprise' => $entreprises !== []];
+        return ['fiches' => count($contacts) + count($entreprises) + count($ailleurs), 'partage' => $partage, 'entreprise' => $entreprises !== []] + self::fermesEnPlus($workspaceId, $numeros);
+    }
+
+    /**
+     * Les numéros que {@see self::marquerPorteurs()} inscrira en plus de ceux-ci, et combien d'autres personnes ou une entreprise utilisent aussi.
+     *
+     * @param  list<string>  $numeros
+     * @return array{autres_numeros: int, autres_partages: int}
+     */
+    private static function fermesEnPlus(string $espace, array $numeros): array
+    {
+        $numeros = array_values(array_unique(array_merge([], ...array_map(PersonneDuRefus::numerosDe(...), $numeros))));
+        $porteurs = [$espace => []];
+        $autres = []; // numéro → partagé
+        foreach (self::seules([$espace], $numeros, $porteurs) as $p) {
+            self::reunir([$espace], $numeros, $p, $porteurs);
+            foreach (self::aFermer($espace, $p, $porteurs[$espace], $numeros) as $n) {
+                $autres[$n] = ! self::seulementAElle($espace, $n, $p, $porteurs[$espace]);
+            }
+        }
+        $dejaFermes = $autres === [] ? [] : NumeroOppose::lesquels($espace, array_map('strval', array_keys($autres)));
+        $autres = array_diff_key($autres, array_flip($dejaFermes));
+
+        return ['autres_numeros' => count($autres), 'autres_partages' => count(array_filter($autres))];
     }
 
     /**
@@ -313,7 +336,17 @@ final class EcartTelephone
         $douteux = array_diff($p->douteux($espace), $laisses);
 
         return array_values(array_unique([...$douteux, ...array_filter(array_diff($p->numeros($espace), $laisses), static fn (string $n): bool => ! $p->surSaFiche($espace, $n)
-            || ($p->reconnaitre($porteurs[$n] ?? []) === [] && EffacementCoordonneesFiches::numeroDUnePersonne($n, $espace) && ! self::connuDAutres($espace, $n, $p)))]));
+            || self::seulementAElle($espace, $n, $p, $porteurs))]));
+    }
+
+    /**
+     * Ce numéro n'est-il qu'à elle : porté par personne d'autre, et standard d'aucune entreprise ?
+     *
+     * @param  array<string, list<stdClass>>  $porteurs
+     */
+    private static function seulementAElle(string $espace, string $numero, PersonneDuRefus $p, array $porteurs): bool
+    {
+        return $p->reconnaitre($porteurs[$numero] ?? []) === [] && EffacementCoordonneesFiches::numeroDUnePersonne($numero, $espace) && ! self::connuDAutres($espace, $numero, $p);
     }
 
     /**

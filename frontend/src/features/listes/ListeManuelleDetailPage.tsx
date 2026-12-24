@@ -94,7 +94,7 @@ export function ListeManuelleDetailPage() {
     onSuccess: (b) => {
       toast.success(`${b.retires} fiche(s) retirée(s) de la liste — les fiches elles-mêmes sont intactes.`);
       // Toute la dernière page retirée : revenir à la précédente, sinon l'écran affirmait « Aucune fiche dans cette liste ».
-      if (page > 1 && cochees.size >= (membres.data?.data.length ?? 0)) setPage(page - 1);
+      if (page > 1 && page * PAR_PAGE >= (membres.data?.meta.total ?? 0) && cochees.size >= (membres.data?.data.length ?? 0)) setPage(page - 1);
       setCochees(new Set());
       rafraichir();
     },

@@ -16,10 +16,21 @@ interface Options<T> {
   prives?: ReadonlyArray<keyof T & string>;
 }
 
-/** Dernière adresse de chaque liste, pour les liens « retour » des fiches. */
+/**
+ * Dernière adresse de chaque liste, pour les liens « retour » des fiches. L'onglet la garde aussi : une fiche rechargée revient à la même
+ * page. Seul ce que l'adresse porte déjà est gardé (jamais `prives`), et la liste revérifie chaque valeur.
+ */
 const dernieres = new Map<string, object>();
-export const rechercheDeLaListe = (chemin: string) => (dernieres.get(chemin) ?? {}) as never;
-export const retenirListe = (chemin: string, recherche: object): void => { dernieres.set(chemin, recherche); };
+const CLE = 'axion-crm:liste:';
+export const retenirListe = (chemin: string, recherche: object): void => {
+  dernieres.set(chemin, recherche);
+  try { window.sessionStorage.setItem(CLE + chemin, JSON.stringify(recherche)); } catch { /* stockage refusé : la mémoire suffit jusqu'au rechargement */ }
+};
+export function rechercheDeLaListe(chemin: string): never {
+  let lue: unknown = dernieres.get(chemin);
+  try { lue ??= JSON.parse(window.sessionStorage.getItem(CLE + chemin) ?? 'null'); } catch { /* illisible : première page */ }
+  return (typeof lue === 'object' && lue !== null && !Array.isArray(lue) ? lue : {}) as never;
+}
 
 export const pageLue = (brut: unknown): number => (/^[1-9]\d{0,5}$/.test(String(brut)) ? Number(brut) : 1);
 

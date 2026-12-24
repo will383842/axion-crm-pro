@@ -213,7 +213,7 @@ const NUMERO_ILLISIBLE = 'Numéro illisible. Exemple : 01 99 00 00 00.';
 /** Fiches de la démo qui portent ce numéro : les entreprises, les contacts de la démo n'ont pas de téléphone. */
 function apercuNumero(numero: string): S['ApercuNumero'] {
   const fiches = demoDb.entreprises.tous().filter((e) => numeroDemo(e.phone) === numero).length;
-  return { fiches, partage: fiches > 0, entreprise: fiches > 0 };
+  return { fiches, partage: fiches > 0, entreprise: fiches > 0, autres_numeros: 0, autres_partages: 0 };
 }
 
 const REPONSE_SUCCES = () => HttpResponse.json({ ok: true, message: 'Enregistré.' });

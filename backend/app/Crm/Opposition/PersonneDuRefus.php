@@ -73,6 +73,22 @@ final class PersonneDuRefus
         return $p;
     }
 
+    /**
+     * Des fiches lues à son adresse, qui l'ont quittée pendant qu'on attendait leurs verrous : jugées comme celles qui la portent encore.
+     *
+     * @param  array<string, array<int, stdClass>>  $parEspace  lues par {@see self::lire()}
+     */
+    public function avecFichesParties(array $parEspace): self
+    {
+        foreach ($parEspace as $espace => $fiches) {
+            foreach ($fiches as $f) {
+                $this->enAttente[] = [$f, (string) $espace];
+            }
+        }
+
+        return $this;
+    }
+
     /** Quand l'adresse en clair n'est plus connue (lien de désinscription). */
     public static function parEmpreinte(?string $empreinte): self
     {

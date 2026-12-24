@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Crm\Console\ConsoleAccess;
+use App\Models\User;
 use App\Support\EntreprisesFermees;
 use App\Support\MasquageCoordonnees;
 use App\Support\RechercheEntreprisesParNom;
@@ -311,8 +313,9 @@ class GlobalSearchController extends ApiController
         }
 
         return $this->sur('reseau_apporteurs', function () use ($terme): array {
-            $espace = DB::table('workspaces')->where('slug', 'reseau-apporteurs')->whereNull('deleted_at')->value('id');
-            if (! is_string($espace)) {
+            $compte = request()->user();
+            $espace = $compte instanceof User ? ConsoleAccess::espaceLisible($compte, 'reseau-apporteurs') : null;
+            if ($espace === null) {
                 return [];
             }
 

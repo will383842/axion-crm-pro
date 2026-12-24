@@ -190,10 +190,22 @@ export interface components {
          */
         Identifiant: string;
         MessageFil: {
-            corps: string;
+            /** @description Texte à lire par `POST /envoi/registre/contenus/{id}/lecture` (lecture journalisée) ; nul s'il n'est pas lisible d'ici. */
+            contenu_id?: string | null;
+            /** @description Nul pour un message envoyé dont le texte ne sort pas ici (voir `contenu_id`). */
+            corps: string | null;
             de: string;
+            /** @description Rang du message dans la séquence ; nul pour une réponse envoyée depuis l'outil. */
+            etape?: number | null;
+            /**
+             * @description Message envoyé seulement. `parti` : remis au serveur d'envoi, remise à la personne inconnue ; `livre` : accepté par la messagerie de la
+             *     personne ; `non_remis` : rejeté ; `a_verifier` : départ jamais confirmé ; `en_attente` : reporté ; `non_parti` : ne partira pas.
+             * @enum {string}
+             */
+            etat?: "parti" | "livre" | "non_remis" | "a_verifier" | "en_attente" | "non_parti";
             id: components["schemas"]["Identifiant"];
             le: components["schemas"]["Horodatage"];
+            /** @description Vide pour un message envoyé dont le texte se lit à la demande. */
             objet: string;
             /** @enum {string} */
             sens: "envoye" | "recu";
@@ -364,6 +376,11 @@ export interface operations {
                 content: {
                     "application/json": {
                         fil: components["schemas"]["MessageFil"][];
+                        /**
+                         * @description Faux si des messages déjà envoyés n'ont pas pu être lus, ou s'il y en a trop. Le fil est alors incomplet.
+                         * @default true
+                         */
+                        fil_complet: boolean;
                         reponse: components["schemas"]["ReponseResume"];
                         suggestions_rattachement: components["schemas"]["SuggestionRattachement"][];
                     };
@@ -512,6 +529,13 @@ export interface operations {
                 "application/json": {
                     /** @description Collègue à qui la suite est confiée (facultatif). */
                     attribuer_a?: string | null;
+                    /**
+                     * Format: uuid
+                     * @description La même clé redemande le MÊME envoi (réponse du serveur perdue) : déjà parti, 200 sans rien renvoyer ; départ jamais
+                     *     confirmé, 409 `depart_non_confirme`. Un nouveau texte prend une nouvelle clé. Quand les envois seront permis, le départ se
+                     *     réserve sous `envoi_departs.cle_depart = reponse-<id>-<clé>` (unique par espace) avant tout appel au serveur d'envoi.
+                     */
+                    cle_rejeu?: string;
                     corps: string;
                     raccourci_id?: components["schemas"]["Identifiant"];
                 };
@@ -519,6 +543,24 @@ export interface operations {
         };
         responses: {
             200: components["responses"]["Reponse"];
+            /** @description `envoi_ferme_palier_0` (rien n'est parti) ou `depart_non_confirme` (déjà tenté sous cette clé, jamais renvoyé). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Erreur"];
+                };
+            };
+            /** @description `cle_rejeu` mal formée. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Erreur"];
+                };
+            };
         };
     };
     listerRaccourcis: {

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\Crm;
 
+use App\Crm\Console\ConsoleAccess;
 use App\Crm\ReseauSegments\Criteres;
 use App\Envoi\Campagnes\PopulationsDemandees;
 use App\Envoi\Campagnes\SelectionApporteurs;
@@ -203,8 +204,9 @@ class ReseauSegmentsController extends ConsoleController
      */
     private function dansEspace(callable $fn): mixed
     {
-        $espace = DB::table('workspaces')->where('slug', ReseauApporteurSynchroController::ESPACE_SLUG)->whereNull('deleted_at')->value('id');
-        abort_if(! is_string($espace), 503, 'Espace du réseau absent.');
+        // Compter, c'est lire : même droit. Sinon, comme si l'espace n'existait pas.
+        $espace = ConsoleAccess::espaceLisible($this->currentUser(request()), ReseauApporteurSynchroController::ESPACE_SLUG);
+        abort_if($espace === null, 503, 'Espace du réseau absent.');
 
         return WorkspaceContext::run($espace, fn () => $fn($espace));
     }

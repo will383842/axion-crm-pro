@@ -212,6 +212,21 @@ final class EffacementCoordonneesFiches
     }
 
     /**
+     * Les entreprises de cet espace dont c'est le téléphone, ou un téléphone de leurs canaux.
+     *
+     * @return list<int>
+     */
+    public static function entreprisesAuNumero(string $telephone, string $workspaceId): array
+    {
+        $variantes = self::variantes([$telephone]);
+
+        return $variantes === [] ? [] : array_values(array_unique(array_map('intval', [
+            ...self::fichesAuNumero($variantes, $workspaceId)->pluck('id')->all(),
+            ...self::fichesAuxCanaux([], $variantes, $workspaceId)->pluck('id')->all(),
+        ])));
+    }
+
+    /**
      * V4-15 — un champ qui porte plusieurs numéros (« 01 99 00 00 72 - 70 ») est jugé numéro par numéro : l'un peut être un standard et
      * l'autre non, et l'inscription à `opt_out` ôte espaces et tirets, ce qui les collerait.
      *

@@ -79,7 +79,7 @@ function ContenuCarte({ icone, ton, libelle, valeur }: ContenuCarteProps) {
  * que les écrans : le chiffre de la carte = le total de l'écran.
  *
  *  - « Personnes à rattacher » n'existe que console ouverte (comme son entrée
- *    de menu), et vaut `null` dans le vivier.
+ *    de menu), et disparaît là où le serveur dit la file sans objet (vivier).
  *  - « Événements à relancer » (onglet « Relances à faire » de l'écran
  *    Événements) n'apparaît que si le serveur envoie le chiffre : une image
  *    antérieure ne le calcule pas, et un « — » permanent ferait croire à une
@@ -116,19 +116,21 @@ export function AFaire({ consoleOuverte }: { consoleOuverte: boolean }) {
             valeur={compteurs?.doublons}
           />
         </Link>
-        <Link
-          to="/console/arbitrage"
-          className={CLASSE_CARTE}
-          data-testid="a-faire-a-rattacher"
-          aria-label={nomAccessible('Personnes à rattacher', compteurs?.a_rattacher, LIBELLES_COMPTEUR.a_rattacher)}
-        >
-          <ContenuCarte
-            icone={<Scale className="h-5 w-5" />}
-            ton="bg-indigo-50 text-indigo-700"
-            libelle="Personnes à rattacher"
-            valeur={compteurs?.a_rattacher}
-          />
-        </Link>
+        {compteurs?.sans_objet?.includes('a_rattacher') === true ? null : (
+          <Link
+            to="/console/arbitrage"
+            className={CLASSE_CARTE}
+            data-testid="a-faire-a-rattacher"
+            aria-label={nomAccessible('Personnes à rattacher', compteurs?.a_rattacher, LIBELLES_COMPTEUR.a_rattacher)}
+          >
+            <ContenuCarte
+              icone={<Scale className="h-5 w-5" />}
+              ton="bg-indigo-50 text-indigo-700"
+              libelle="Personnes à rattacher"
+              valeur={compteurs?.a_rattacher}
+            />
+          </Link>
+        )}
         {montrerRelances ? (
           <Link
             to="/evenements"

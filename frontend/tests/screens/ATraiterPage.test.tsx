@@ -150,6 +150,28 @@ describe('À traiter — compteurs réservés au propriétaire', () => {
   });
 });
 
+describe('À traiter — files sans objet (univers vivier)', () => {
+  // Le serveur nomme les files qui n'existent pas dans cet univers : leur `null` n'est pas une panne.
+  const VIVIER = { doublons: 0, a_rattacher: null, propositions: null, demandes_rgpd: 0, sans_objet: ['a_rattacher', 'propositions'] };
+
+  it.each([['propriétaire', OWNER], ['lecteur', VIEWER]])('SANS OBJET, %s : « Rien à traiter », sans alerte', async (_role, moi) => {
+    await monter({ handlers: [getJson('/crm/a-traiter/compteurs', { ...VIVIER, ...(moi === VIEWER ? { demandes_rgpd: null } : {}) }), getJson('/auth/me', moi)] });
+    expect(await screen.findByText('Rien à traiter pour le moment.')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('PANNE dans le même univers : l’alerte reste', async () => {
+    await monter({ handlers: [getJson('/crm/a-traiter/compteurs', { ...VIVIER, doublons: null }), getJson('/auth/me', OWNER)] });
+    expect(await screen.findByRole('alert')).toHaveTextContent('la pastille du menu est partielle');
+    expect(screen.queryByText('Rien à traiter pour le moment.')).toBeNull();
+  });
+
+  it('ANCIEN SERVEUR ou liste illisible : le doute reste signalé', async () => {
+    await monter({ handlers: [getJson('/crm/a-traiter/compteurs', { ...VIVIER, sans_objet: 'a_rattacher' }), getJson('/auth/me', OWNER)] });
+    expect(await screen.findByRole('alert')).toHaveTextContent('la pastille du menu est partielle');
+  });
+});
+
 describe('À traiter — les onglets', () => {
   it('l’adresse choisit l’onglet ; une valeur inconnue retombe sur « Doublons »', async () => {
     expect(ongletDeLAdresse('arbitrage')).toBe('arbitrage');

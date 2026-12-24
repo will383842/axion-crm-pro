@@ -245,6 +245,29 @@ test('univers vivier : pas de file d arbitrage, donc null (pas de pastille), jam
         ->assertJsonPath('doublons', 0);
 });
 
+test('univers vivier : le serveur nomme les files sans objet, et une panne n en fait jamais partie', function () {
+    $vivier = (string) DB::table('workspaces')->where('slug', Taxonomy::VIVIER_WORKSPACE_SLUG)->value('id');
+    $this->actingAs(catCompte($vivier, 'owner'));
+    $this->getJson(CAT_URL)->assertOk()
+        ->assertJsonPath('a_rattacher', null)
+        ->assertJsonPath('propositions', null)
+        ->assertJsonPath('demandes_rgpd', 0)
+        ->assertJsonPath('sans_objet', ['a_rattacher', 'propositions']);
+
+    // Panne d'une file qui existe dans le vivier : `null`, sans être annoncée « sans objet ».
+    Cache::flush();
+    DB::statement('ALTER TABLE duplicate_flags RENAME TO duplicate_flags_en_panne');
+    $this->getJson(CAT_URL)->assertOk()
+        ->assertJsonPath('doublons', null)
+        ->assertJsonPath('sans_objet', ['a_rattacher', 'propositions']);
+});
+
+test('hors vivier : aucune file n est sans objet, même en panne', function () {
+    $this->actingAs(catCompte(F::espace('zz-cat-sans-objet'), 'owner'));
+    DB::statement('ALTER TABLE duplicate_flags RENAME TO duplicate_flags_en_panne');
+    $this->getJson(CAT_URL)->assertOk()->assertJsonPath('doublons', null)->assertJsonMissingPath('sans_objet');
+});
+
 test('sans authentification : 401 ; drapeau de la console fermé : 404', function () {
     $this->getJson(CAT_URL)->assertUnauthorized();
 

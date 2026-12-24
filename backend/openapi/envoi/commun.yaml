@@ -407,7 +407,7 @@ components:
           type: string
           enum: [adresse, organisation, domaine, telephone]
           description: |
-            `telephone` : numéro mis à l'écart depuis une fiche (appel et SMS) ; il ne s'inscrit pas par cette API.
+            `telephone` : numéro fermé aux appels et aux SMS, depuis une fiche ou depuis l'écran des oppositions.
         valeur:
           type: string
           description: Forme montrable ; une adresse ou un numéro est toujours masqué.

@@ -232,7 +232,7 @@ export interface components {
             inscrite_le: components["schemas"]["Horodatage"];
             motif: string;
             /**
-             * @description `telephone` : numéro mis à l'écart depuis une fiche (appel et SMS) ; il ne s'inscrit pas par cette API.
+             * @description `telephone` : numéro fermé aux appels et aux SMS, depuis une fiche ou depuis l'écran des oppositions.
              * @enum {string}
              */
             portee: "adresse" | "organisation" | "domaine" | "telephone";

@@ -60,7 +60,8 @@ export function ATraiterPage() {
 
   const total = lus?.a_traiter;
   // Un compteur illisible (`null`) ne vaut pas 0 : le total est alors partiel, et « Rien à traiter » serait faux.
-  const illisibles = lus === undefined ? [] : CLES_ONGLETS_A_TRAITER.filter((c) => lus[c] === null);
+  // Une file que le serveur dit sans objet dans cet univers n'est pas illisible : elle n'existe pas.
+  const illisibles = lus === undefined ? [] : CLES_ONGLETS_A_TRAITER.filter((c) => lus[c] === null && compteurs.data?.sans_objet?.includes(c) !== true);
   // Compteurs réservés : le serveur rend `null` à tout autre rôle que propriétaire, ce n'est pas une panne. On ne
   // les ignore que si le rôle a été LU : un rôle illisible laisse le doute, donc l'alerte.
   const autreRole = owner.roleLu && !owner.estOwner;

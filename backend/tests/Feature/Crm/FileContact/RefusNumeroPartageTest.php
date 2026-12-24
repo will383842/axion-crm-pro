@@ -115,9 +115,9 @@ test('numéro donné seul : partagé, il ferme sans marquer personne ; porté pa
         'personne sans clé ni adresse' => [rnpFiche('A', RNP_STANDARD, ['person_key' => null, 'email' => null])],
     };
     $voie === 'registre' ? (new OppositionParCanal)->inscrireTelephone($this->ws, RNP_STANDARD, 'test', 'test') : app(DeduplicationService::class)->addOptOut(null, RNP_STANDARD, 'test');
-    $partage = in_array($cas, ['deux personnes', 'téléphone d’une entreprise', 'canal d’une entreprise'], true);
+    $partage = in_array($cas, ['deux personnes', 'téléphone d’une entreprise', 'canal d’une entreprise', 'deux fiches, même adresse, sans clé'], true); // deux noms : un doute
 
-    expect(rnpMarquees($fiches))->each->toBe(! $partage)->and(rnpEtat($fiches[0]))->toBe('oppose');
+    expect(rnpMarquees($fiches))->each->toBe(! $partage)->and(array_map(rnpEtat(...), $fiches))->each->toBe('oppose');
 })->with(['registre', 'opt_out'])->with(['deux personnes', 'téléphone d’une entreprise', 'canal d’une entreprise', 'deux fiches, même clé', 'deux fiches, même adresse, sans clé', 'deux fiches, même nom, sans clé', 'personne sans clé ni adresse']);
 
 test('la personne connue est marquée même sans numéro, même à la corbeille ; `opt_out` la suit dans chaque espace', function () {
@@ -178,12 +178,16 @@ test('état illisible : l’erreur est journalisée, sans aucun numéro', functi
     expect(rnpEtat($a))->toBe('inconnu')->and($journal)->toContain('42703')->not->toContain('99000070');
 });
 
-test('interblocage pendant la marque : l’erreur remonte, l’opposition n’est jamais perdue en silence', function () {
+test('interblocage pendant la marque : l’erreur remonte sans aucune coordonnée, l’opposition n’est jamais perdue en silence', function () {
     rnpFiche('A', RNP_STANDARD);
     DB::unprepared("CREATE FUNCTION pg_temp.rnp_blocage() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION 'deadlock detected' USING ERRCODE = '40P01'; END \$\$;
         CREATE TRIGGER rnp_blocage BEFORE UPDATE ON contacts FOR EACH ROW EXECUTE FUNCTION pg_temp.rnp_blocage()");
 
-    expect(fn () => DB::transaction(fn () => app(DeduplicationService::class)->addOptOut(null, RNP_STANDARD, 'test')))->toThrow(PDOException::class, 'deadlock detected');
+    $erreur = rescue(fn () => DB::transaction(fn () => app(DeduplicationService::class)->addOptOut('a@fictive.example.invalid', RNP_STANDARD, 'test')), fn (Throwable $e): Throwable => $e, report: false);
+    expect($erreur)->toBeInstanceOf(PDOException::class)->and($erreur->getMessage())->toContain('deadlock detected');
+    for ($e = $erreur; $e !== null; $e = $e->getPrevious()) { // l'appelant la journalise : ni numéro ni adresse
+        expect($e->getMessage())->not->toContain('99 00 00 70')->not->toContain('99000070')->not->toContain('fictive.example');
+    }
 });
 
 test('les fiches sont verrouillées par identifiant croissant avant d’être marquées', function () {

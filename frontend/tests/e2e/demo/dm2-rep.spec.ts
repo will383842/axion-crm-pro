@@ -159,6 +159,16 @@ test.describe('DM2-REP — réponses', () => {
       await page.getByRole('searchbox', { name: 'Rechercher une adresse e-mail exacte' }).fill('absente@essai.example');
       await expect(page.getByText('seulement l’adresse e-mail exacte')).toBeVisible();
       await verifier();
+      // Comme le serveur : le nom d'une réponse listée ne la trouve pas, son adresse entière si.
+      const champ = page.getByRole('searchbox', { name: 'Rechercher une adresse e-mail exacte' });
+      await champ.fill('');
+      const ligne = page.getByRole('listitem', { name: /^Réponse de / }).first();
+      const nom = (await ligne.getAttribute('aria-label'))!.replace('Réponse de ', '');
+      const adresse = (await ligne.innerText()).match(/\S+@\S+/)![0];
+      await champ.fill(nom);
+      await expect(page.getByText('seulement l’adresse e-mail exacte')).toBeVisible();
+      await champ.fill(adresse);
+      await expect(page.getByRole('listitem', { name: `Réponse de ${nom}` }).first()).toBeVisible();
     });
   }
 

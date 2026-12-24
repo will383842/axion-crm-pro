@@ -80,6 +80,11 @@ export function useDetailReponse(id: string | null) {
   });
 }
 
+/** La fiche n'est pas à l'écran : en chargement ou en erreur. Relecture perdue, ou en erreur fenêtre du STOP ouverte : elle reste, avec sa case et son message. */
+export function ficheMasquee(detail: ReturnType<typeof useDetailReponse>, stopOuvert: boolean): boolean {
+  return detail.data === undefined || (detail.isError && !stopOuvert && !reponsePerdue(detail.error));
+}
+
 export function useRaccourcis() {
   return useQuery({
     queryKey: [...RACINE, 'raccourcis'],

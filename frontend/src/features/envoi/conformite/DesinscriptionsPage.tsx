@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Download } from 'lucide-react';
-import { Button, KpiCard, PageHeader } from '@/components/ui';
+import { Button, KpiCard, PageHeader, SiDroit } from '@/components/ui';
 import { exporterRegistre, useRegistre } from './composants/api';
 import { Annonce, CLASSE_BOUTON_MOBILE, messageDErreur } from './composants/commun';
 import { BoutonImporterListe } from './composants/ImportListeRefus';
@@ -42,9 +42,12 @@ export function DesinscriptionsPage() {
             <Link to="/envoi/desinscriptions/ecartees" className={`${CLASSE_BOUTON_MOBILE} inline-flex items-center rounded-lg border border-slate-300 px-3 text-sm font-medium`}>Adresses écartées</Link>
             <BoutonInscrire />
             <BoutonImporterListe />
-            <Button variant="secondary" iconLeft={<Download className="h-4 w-4" aria-hidden />} className={CLASSE_BOUTON_MOBILE} onClick={() => void exporter()}>
-              Exporter le registre (preuve)
-            </Button>
+            {/* Le serveur exige les DEUX droits. */}
+            <SiDroit droit="gererEspace">
+              <Button droit="exporter" variant="secondary" iconLeft={<Download className="h-4 w-4" aria-hidden />} className={CLASSE_BOUTON_MOBILE} onClick={() => void exporter()}>
+                Exporter le registre (preuve)
+              </Button>
+            </SiDroit>
           </>
         }
       />

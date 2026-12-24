@@ -1,7 +1,7 @@
 /** V2-14b — les apporteurs dans l'écran des segments : critères du registre et compte. Rien n'est envoyé ni enregistré. */
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import { Card } from '@/components/ui';
+import { Card, SiDroit } from '@/components/ui';
 import { CompteurApporteurs, CriteresApporteurs } from './CriteresApporteurs';
 import { SEGMENT_VIDE, type Segment } from './criteres';
 
@@ -18,7 +18,8 @@ export function ApporteursSegmentCarte() {
       <CriteresApporteurs segment={segment} changer={setSegment} />
       {actif ? <CompteurApporteurs segment={segment} /> : null}
       <p className="text-xs text-slate-500">
-        Ce segment n’est pas enregistré. Les critères se saisissent de nouveau dans <Link to="/envoi/campagnes/nouvelle" className="underline">la nouvelle campagne</Link>.
+        Ce segment n’est pas enregistré.
+        <SiDroit droit="gererEspace"> Les critères se saisissent de nouveau dans <Link to="/envoi/campagnes/nouvelle" className="underline">la nouvelle campagne</Link>.</SiDroit>
       </p>
     </Card>
   );

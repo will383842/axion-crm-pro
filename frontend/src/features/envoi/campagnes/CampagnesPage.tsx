@@ -5,6 +5,7 @@
  */
 import { useDeferredValue, useMemo, useState } from 'react';
 import { EmptyState, KpiCard, PageHeader, QueryErrorState, SearchInput, Skeleton, Tabs } from '@/components/ui';
+import { useMesPermissions } from '@/lib/permissions';
 import { OngletsCampagnes } from './OngletsCampagnes';
 import { useCampagnes, type StatutCampagne } from './api';
 import { TableauCampagnes } from './composants/TableauCampagnes';
@@ -34,6 +35,7 @@ const LIBELLE_FILTRE: Record<Filtre, string> = {
 export function CampagnesPage() {
   const [recherche, setRecherche] = useState('');
   const [filtre, setFiltre] = useState<Filtre>('toutes');
+  const sansDroit = useMesPermissions().refuse('gererEspace');
   const requete = useCampagnes(useDeferredValue(recherche));
   const donnees = requete.data;
 
@@ -94,7 +96,7 @@ export function CampagnesPage() {
         </div>
       ) : aucune ? (
         <div className="mt-4">
-          <EmptyState title="Aucune campagne pour l’instant" description="Créez la première avec « Nouvelle campagne » en haut de la page." />
+          <EmptyState title="Aucune campagne pour l’instant" description={sansDroit ? 'Seul le propriétaire peut en créer une.' : 'Créez la première avec « Nouvelle campagne » en haut de la page.'} />
         </div>
       ) : (
         <>

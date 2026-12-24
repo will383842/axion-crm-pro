@@ -60,7 +60,7 @@ class EnvoiConformiteController extends ApiController
     {
         $v = $request->validate(['motif' => ['nullable', 'string', 'in:' . implode(',', LecteurAdressesEcartees::MOTIFS)]]);
         [$ws, $q, $page, $parPage] = $this->entree($request);
-        $r = $lecteur->page($ws, $v['motif'] ?? null, $q, $page, $parPage, ! MasquageCoordonnees::requis());
+        $r = SansCoordonnees::executer(static fn (): array => $lecteur->page($ws, $v['motif'] ?? null, $q, $page, $parPage, ! MasquageCoordonnees::requis()), 'lecture des adresses écartées');
 
         return response()->json([
             'data' => $r['data'],

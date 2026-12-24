@@ -407,6 +407,10 @@ export interface components {
             type?: components["schemas"]["TypeAlerte"];
         };
         ApercuNumero: {
+            /** @description Autres numéros de la même personne que l'inscription fermera aussi. Un compte, jamais un numéro. */
+            autres_numeros: number;
+            /** @description Parmi eux, ceux que d'autres personnes ou une entreprise utilisent aussi (standard). */
+            autres_partages: number;
             /** @description Une entreprise au moins le porte. */
             entreprise: boolean;
             /** @description Fiches de l'espace qui portent ce numéro (contacts, entreprises, presse, santé, prospects), corbeille comprise. */

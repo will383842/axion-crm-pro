@@ -3,6 +3,8 @@
 namespace App\Console\Commands;
 
 use App\Console\Concerns\ParcourtLesEspaces;
+use App\Console\Concerns\ViseUnEspace;
+use App\Crm\Opposition\GardeCoordonnees;
 use App\Jobs\EnrichCompanyJob;
 use App\Models\Company;
 use App\Services\Scraping\GooglePlacesClient;
@@ -27,11 +29,12 @@ use Illuminate\Support\Collection;
 class RetryGooglePlacesCommand extends Command
 {
     use ParcourtLesEspaces;
+    use ViseUnEspace;
 
     /** @var string */
     protected $signature = 'companies:retry-google-places
         {--limit=500 : Nombre max de companies à retraiter en un run}
-        {--workspace= : Workspace UUID cible (default: tous)}
+        {--workspace= : Identifiant ou slug de l\'espace cible (défaut : tous)}
         {--appliquer : Relance réellement (sans cette option : à blanc, rien n\'est mis en file)}
         {--dry-run : À blanc, même avec --appliquer}';
 
@@ -41,13 +44,16 @@ class RetryGooglePlacesCommand extends Command
     public function handle(GooglePlacesClient $places): int
     {
         $limit = (int) $this->option('limit');
-        $workspace = $this->option('workspace');
         $dryRun = (bool) $this->option('dry-run') || ! $this->option('appliquer');
 
         if ($limit <= 0 || $limit > 5000) {
             $this->error('limit doit être entre 1 et 5000');
 
             return self::INVALID;
+        }
+
+        if (($workspace = $this->espaceDemande()) === false) {
+            return self::FAILURE;
         }
 
         // Avant de relancer, on vérifie qu'il reste du quota — sinon ça sert à rien
@@ -68,18 +74,29 @@ class RetryGooglePlacesCommand extends Command
             $this->info("Limite ajustée à {$effectiveLimit} pour ne pas dépasser le quota restant.");
         }
 
-        // Fiches en attente, espace par espace, contexte posé : sans lui, la RLS les cache toutes.
+        // Fiches en attente, espace par espace, contexte posé : sans lui, la RLS les cache toutes. Une fiche opposée (SIREN ou adresse connue)
+        // ne sera jamais complétée et garde sa marque : on lit par lots jusqu'à avoir assez de fiches libres, sinon elle prendrait une place à
+        // chaque passage. Oppositions illisibles : l'espace est en erreur, rien n'en part.
         $companies = new Collection;
         $code = $this->dansChaqueEspaceActif(function (string $espace) use (&$companies, $workspace, $effectiveLimit): int {
-            if (! $workspace || $espace === strtolower((string) $workspace)) {
-                $companies = $companies->concat(Company::query()->where('workspace_id', $espace)
-                    ->whereRaw("(signals->'google_places_pending') IS NOT NULL")
-                    ->whereRaw("(signals->'google_places'->>'enriched_at') IS NULL")
-                    ->orderBy('updated_at', 'asc')
-                    ->orderBy('id')
-                    ->limit($effectiveLimit)
-                    ->get(['id', 'workspace_id', 'siren', 'denomination', 'updated_at']));
+            if ($workspace !== null && $espace !== $workspace) {
+                return self::SUCCESS;
             }
+            $libres = new Collection;
+            $fiches = Company::query()->where('workspace_id', $espace)
+                ->whereRaw("(signals->'google_places_pending') IS NOT NULL")
+                ->whereRaw("(signals->'google_places'->>'enriched_at') IS NULL")
+                ->orderBy('updated_at', 'asc')
+                ->orderBy('id')
+                ->select(['id', 'workspace_id', 'siren', 'denomination', 'email_generic', 'updated_at']);
+            foreach ($fiches->lazy($effectiveLimit)->chunk($effectiveLimit) as $lot) {
+                $opposees = GardeCoordonnees::fichesOpposees($espace, $lot->mapWithKeys(static fn (Company $c): array => [(int) $c->id => ['email' => $c->email_generic, 'siren' => $c->siren]])->all());
+                $libres = $libres->concat($lot->reject(static fn (Company $c): bool => isset($opposees[(int) $c->id])))->take($effectiveLimit);
+                if ($libres->count() >= $effectiveLimit) {
+                    break;
+                }
+            }
+            $companies = $companies->concat($libres);
 
             return self::SUCCESS;
         });

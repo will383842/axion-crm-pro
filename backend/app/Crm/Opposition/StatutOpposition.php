@@ -154,6 +154,17 @@ final class StatutOpposition
     }
 
     /**
+     * Une ligne que `pourLignes` vient de dire opposée l'est-elle pour son ADRESSE seule (rebond, syntaxe invalide) ? Pour le dire
+     * exactement : elle reste fermée, mais personne n'a rien refusé.
+     *
+     * @param  array{email: ?string, siren: ?string}  $ligne
+     */
+    public function adresseSeuleFermee(string $workspaceId, array $ligne): bool
+    {
+        return ! $this->pourLignes($workspaceId, [$ligne], sansRebondsDurs: true)[0]['opposee'];
+    }
+
+    /**
      * Celles de ces adresses qu'un rebond ou une syntaxe invalide ferme : ce que `pourLignes(…, sansRebondsDurs: true)` ne dit pas. LECTURE SEULE, UNE requête.
      *
      * @param  array<int|string, string>  $adresses

@@ -338,3 +338,10 @@ test('un rebond de l’adresse n’interdit pas de consigner un appel ; un refus
     'plainte' => [ListeSuppression::PLAINTE, false],
     'décision humaine' => [ListeSuppression::MANUEL, false],
 ]);
+
+test('fiche dont l’adresse est en rebond : « non / adresse_fermee », jamais « la personne s’est opposée »', function (string $motif, string $raison) {
+    $this->actingAs(fgActeur($this->espaceA->id, 'operator'));
+    ListeSuppression::inscrire('alice@example.test', $motif, 'test');
+
+    expect(fgTimeline($this, $this->cle)['fiche']['droit_ecrire'])->toBe(['verdict' => 'non', 'raison' => $raison]);
+})->with(['rebond dur' => [ListeSuppression::REBOND_DUR, 'adresse_fermee'], 'plainte' => [ListeSuppression::PLAINTE, 'opposition']]);

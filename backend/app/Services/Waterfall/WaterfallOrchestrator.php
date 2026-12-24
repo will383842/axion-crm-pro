@@ -156,7 +156,8 @@ class WaterfallOrchestrator
         // les chemins qui appellent `enrich()` en mode normal.
         $payantActif = (bool) config('crm.enrichissement.payant_actif', false);
         // En TÊTE, avant toute recherche, toute écriture et toute dépense : sans la clé d'empreinte, le premier numéro trouvé arrêterait la
-        // cascade à mi-chemin, une fois la recherche payée.
+        // cascade à mi-chemin, une fois la recherche payée. Une fiche qui ne paierait rien n'est pas arrêtée ICI : les oppositions et la clé
+        // sont relues avant chaque écriture, et la clé avant l'appel payé.
         if ($payantActif && ! $this->sansPayant && $this->peutPayerUnNumero($company)) {
             try {
                 GardeCoordonnees::exigerCle();
@@ -180,8 +181,20 @@ class WaterfallOrchestrator
     /** Un appel payé qui mène à un numéro peut-il partir : Google Places, ou Brave (dont le site trouvé est lu ensuite) ? */
     private function peutPayerUnNumero(Company $company): bool
     {
-        return ($this->googlePlaces !== null && $this->googlePlaces->appelPayant($this->requetePlaces($company)))
+        return ($this->googlePlaces !== null && ! $this->placesDejaFait($company) && ! $this->placesSuperflu($company) && $this->googlePlaces->appelPayant($this->requetePlaces($company)))
             || (! $company->website && filled(config('services.brave.api_key')) && (int) config('crm.brave.quotas.enrichissement', 0) > 0);
+    }
+
+    /** L'étape Google Places n'a rien à demander : pas de nom à chercher, ou fiche déjà complétée par elle. */
+    private function placesDejaFait(Company $company): bool
+    {
+        return ! $company->denomination || ! empty(($company->signals ?? [])['google_places']['enriched_at']);
+    }
+
+    /** L'étape Google Places est économisée : la fiche a déjà une adresse exploitable (Sprint H14). */
+    private function placesSuperflu(Company $company): bool
+    {
+        return config('services.google.places.smart_skip', true) && $this->hasEssentialData($company);
     }
 
     private function requetePlaces(Company $company): string
@@ -429,18 +442,14 @@ class WaterfallOrchestrator
      */
     private function step3d_google_places(Company $company): void
     {
-        if ($this->googlePlaces === null || ! $company->denomination) {
+        if ($this->googlePlaces === null || $this->placesDejaFait($company)) {
             return;
         }
-        // Skip si déjà enrichi
         $existingSignals = $company->signals ?? [];
-        if (! empty($existingSignals['google_places']['enriched_at'])) {
-            return;
-        }
         // Sprint H14 — Smart skip : l'entreprise a-t-elle déjà toutes les données vitales ?
         // Une adresse trouvée mais écartée (opposition, rebond dur) évitait déjà l'appel payé quand elle était écrite : elle l'évite encore.
-        $essentiel = $this->hasEssentialData($company);
-        if (config('services.google.places.smart_skip', true) && ($essentiel || $this->adresseEcartee)) {
+        $essentiel = $this->placesSuperflu($company);
+        if ($essentiel || (config('services.google.places.smart_skip', true) && $this->adresseEcartee)) {
             $signals = $existingSignals;
             $signals['google_places_skipped'] = [
                 'reason' => $essentiel ? 'has_essential_data' : 'adresse_ecartee',

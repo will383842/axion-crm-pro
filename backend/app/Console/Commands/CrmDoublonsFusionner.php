@@ -73,6 +73,13 @@ class CrmDoublonsFusionner extends Command
             return $this->annuler($fusion, $ws, (int) $annuler, $operateur, $dryRun);
         }
 
+        // Défaire une fusion reste possible dans un espace inactif ; en faire de nouvelles, non.
+        if (trim((string) $designation) !== '' && ! EspaceProspection::estActif($ws)) {
+            $this->error("Espace inactif : « {$designation} ». Rien n'a été fusionné.");
+
+            return self::FAILURE;
+        }
+
         $lot = max(1, min(1000, (int) $this->option('lot')));
         $dernier = max(0, (int) $this->option('depuis-id'));
         $maxLots = max(0, (int) $this->option('max-lots'));

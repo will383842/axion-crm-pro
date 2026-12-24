@@ -180,9 +180,12 @@ class PersonTimelineController extends ConsoleController
             }
 
             $courriel = is_string($c->email) ? $c->email : null;
+            $adresseFermee = false;
             try {
-                $v = (new StatutOpposition)->pourLignes($workspaceId, [$c->id => ['email' => $courriel, 'siren' => is_string($c->siren) ? $c->siren : null]]);
+                $ligne = ['email' => $courriel, 'siren' => is_string($c->siren) ? $c->siren : null];
+                $v = (new StatutOpposition)->pourLignes($workspaceId, [$c->id => $ligne]);
                 $oppose = ($v[$c->id]['opposee'] ?? true) === true; // sans verdict : échec fermé
+                $adresseFermee = $oppose && (new StatutOpposition)->adresseSeuleFermee($workspaceId, $ligne);
             } catch (\Throwable) {
                 $oppose = true;
             }
@@ -213,6 +216,7 @@ class PersonTimelineController extends ConsoleController
                 'retire_le' => $retire?->le,
                 'droit_ecrire' => match (true) {
                     $ecart !== null => ['verdict' => 'non', 'raison' => 'ecarte'],
+                    $adresseFermee => ['verdict' => 'non', 'raison' => 'adresse_fermee'],
                     $oppose => ['verdict' => 'non', 'raison' => 'opposition'],
                     default => ['verdict' => 'prudence', 'raison' => 'verifier_avant_envoi'],
                 },

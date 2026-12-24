@@ -2,7 +2,9 @@
 
 namespace App\Crm\Annuaire;
 
+use App\Crm\Collecte\NumeroOppose;
 use App\Crm\FichesProtegees;
+use App\Crm\Opposition\SansCoordonnees;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Propositions\Propositions;
 use App\Crm\Sites\CurseurTraitement;
@@ -32,7 +34,8 @@ use stdClass;
  *
  * Seules les fiches vivantes de l'espace, de catégorie juridique 7…, non
  * marquées non diffusibles, sont visées. Une fiche OPPOSÉE (SIREN, adresse
- * connue ou adresse de l'annuaire : `StatutOpposition`) n'est ni écrite ni
+ * connue ou adresse de l'annuaire : `StatutOpposition` ; numéro connu ou
+ * numéro de l'annuaire : `NumeroOppose`) n'est ni écrite ni
  * proposée, seulement comptée (`exclues_opposees`). Dans l'ordre :
  *  1. SIRET de l'annuaire = `companies.siret` — si ce SIRET n'est porté que
  *     par UN organisme de l'annuaire ;
@@ -705,8 +708,8 @@ final class EnrichissementAnnuaire
     }
 
     /**
-     * Les fiches dont l'organisation (SIREN de la FICHE), l'adresse connue ou
-     * l'adresse publiée par l'annuaire est opposée. UN appel par paquet, fait
+     * Les fiches dont l'organisation (SIREN de la FICHE), l'adresse ou le
+     * numéro, connu ou publié par l'annuaire, est opposé. UN appel par paquet, fait
      * APRÈS le verrou des fiches, juste avant les écritures.
      *
      * @param  array<int, stdClass>  $fiches
@@ -716,7 +719,9 @@ final class EnrichissementAnnuaire
     private function opposees(array $fiches, array $rapprochements): array
     {
         $lignes = [];
+        $numeros = [];
         foreach ($fiches as $id => $f) {
+            $numeros[$id] = array_values(array_filter([trim((string) $f->phone), (string) $rapprochements[$id][0]->telephone]));
             $lignes[$id . ':fiche'] = ['email' => $f->email_generic === null ? null : (string) $f->email_generic, 'siren' => $f->siren === null ? null : (string) $f->siren];
             $lignes[$id . ':annuaire'] = ['email' => $rapprochements[$id][0]->email, 'siren' => null];
         }
@@ -724,6 +729,12 @@ final class EnrichissementAnnuaire
         foreach ((new StatutOpposition)->pourLignes($this->workspaceId, $lignes) as $cle => $statut) {
             if ($statut['opposee']) {
                 $opposees[(int) $cle] = true; // « 12:fiche » → 12
+            }
+        }
+        $refuses = SansCoordonnees::executer(fn (): array => NumeroOppose::lesquels($this->workspaceId, array_merge(...array_values($numeros))), 'lecture');
+        foreach ($numeros as $id => $portes) {
+            if (array_intersect($portes, $refuses) !== []) {
+                $opposees[$id] = true;
             }
         }
 

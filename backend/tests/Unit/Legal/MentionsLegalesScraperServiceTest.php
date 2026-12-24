@@ -10,6 +10,9 @@ use Illuminate\Support\Str;
 
 uses(RefreshDatabase::class);
 
+// Le déploiement crée cette clé ; sans elle, les oppositions par numéro sont illisibles et rien n'est écrit (`GardeCoordonnees`).
+beforeEach(fn () => config(['crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('cle-fictive-', 4)]));
+
 /**
  * Ces tests montaient à l'origine des `new Company([...])` détachés, avec un
  * `workspace_id` inventé (00000000-…) et sans SIREN. Deux choses les ont

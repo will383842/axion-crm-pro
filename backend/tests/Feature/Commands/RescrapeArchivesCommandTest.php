@@ -7,6 +7,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Tests\Support\DoublonsFixtures;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -130,4 +131,20 @@ it('rejects invalid limit / reason', function () {
         ->assertExitCode(2);  // self::INVALID
     $this->artisan('companies:rescrape-archives', ['--reason' => 'invalid-foo'])
         ->assertExitCode(2);
+});
+
+it('exclut les organisations opposées de l’espace, sans perdre leur place dans la limite', function () {
+    Queue::fake();
+    $ws = makeRescrapeWorkspace();
+    $autre = makeRescrapeWorkspace();
+    $opposees = [makeArchivedCompany($ws, '940000001', 'ZZ OPPOSEE 1', 60), makeArchivedCompany($ws, '940000002', 'ZZ OPPOSEE 2', 59)];
+    $libres = [makeArchivedCompany($ws, '940000003', 'ZZ LIBRE', 50), makeArchivedCompany($autre, '940000001', 'ZZ AUTRE ESPACE', 49)];
+    foreach ($opposees as $c) {
+        DoublonsFixtures::opposerOrganisation((string) $ws->id, (string) $c->siren);
+    }
+
+    $this->artisan('companies:rescrape-archives', ['--limit' => 2])->assertSuccessful();
+
+    expect(Queue::pushed(EnrichCompanyJob::class)->map(fn (EnrichCompanyJob $j): int => $j->companyId)->sort()->values()->all())
+        ->toBe(array_map(fn (Company $c): int => (int) $c->id, $libres));
 });

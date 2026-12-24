@@ -97,6 +97,7 @@ beforeEach(function () {
         // Jamais d'appel DNS réel dans la suite (règle MOCK_*).
         'crm.scrape_funnel.validate_mx' => false,
         'crm.ingest.business_workspace' => 'axion-ia',
+        'crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('cle-fictive-', 4),
     ]);
 
     scrapeWorkspaceId();

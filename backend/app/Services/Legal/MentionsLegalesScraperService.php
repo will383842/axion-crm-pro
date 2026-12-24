@@ -3,6 +3,7 @@
 namespace App\Services\Legal;
 
 use App\Crm\Identite\CleDePersonne;
+use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Models\Company;
 use App\Services\Email\EmailConfidenceService;
@@ -151,8 +152,17 @@ class MentionsLegalesScraperService
             return false;
         }
 
-        $emails = $this->extractAllUsableEmails($body);
-        $phones = $this->extractAllPhones($body);
+        // UN filtre pour tout ce qui suit (contacts, email_generic, phone, contact_channels), relu APRÈS la lecture du site.
+        ['opposee' => $opposee, 'adresses' => $emails, 'numeros' => $phones] = GardeCoordonnees::filtrer(
+            (string) $company->workspace_id,
+            $this->extractAllUsableEmails($body),
+            $this->extractAllPhones($body),
+            $company->siren,
+            $company->email_generic,
+        );
+        if ($opposee) {
+            return false;
+        }
 
         $signals = $company->signals ?? [];
         $dirigeants = $signals['legal']['dirigeants'] ?? [];

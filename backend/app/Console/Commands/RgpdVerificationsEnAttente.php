@@ -22,7 +22,7 @@ use Illuminate\Support\Facades\Log;
  * Espace par espace, dans le contexte de chacun : `rgpd_requests` porte une
  * RLS forcée.
  *
- * Au passage, une demande ouverte dont le signalement a été manqué est signalée
+ * Au passage, une demande ouverte dont le signalement a été manqué, en tout ou en partie, est signalée
  * une fois (`SignalementDemandeEffacement::rattraper()`) ; sans effet sur le code de sortie.
  */
 class RgpdVerificationsEnAttente extends Command

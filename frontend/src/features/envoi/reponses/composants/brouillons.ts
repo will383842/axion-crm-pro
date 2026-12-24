@@ -34,6 +34,15 @@ export function oublierBrouillon(client: QueryClient, id: string, corps?: string
   client.setQueryData<Brouillons>(CLE, (avant = {}) => Object.fromEntries(Object.entries(avant).filter(([autre]) => autre !== id)));
 }
 
+const adresse = (r: Reponse) => r.de.trim().toLowerCase();
+
+/** Les réponses de la même personne (même adresse, ou même fiche) qui ont une saisie en mémoire. */
+export function saisiesDeLaPersonne(client: QueryClient, reponse: Reponse): string[] {
+  return Object.entries(client.getQueryData<Brouillons>(CLE) ?? {})
+    .filter(([, { reponse: r }]) => r !== undefined && (adresse(r) === adresse(reponse) || (r.destinataire_id !== null && r.destinataire_id === reponse.destinataire_id)))
+    .map(([id]) => id);
+}
+
 /** Cette réponse a-t-elle un texte gardé ? Ne change pas à chaque frappe. */
 export function useBrouillonGarde(id: string): boolean {
   return useQuery({ ...LECTURE, select: (tous) => tous[id] !== undefined }).data ?? false;

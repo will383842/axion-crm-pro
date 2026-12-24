@@ -2,12 +2,12 @@ import { useState, type ReactNode } from 'react';
 import { Sparkles } from 'lucide-react';
 import { Button, QueryErrorState, RelecturePerdue, Skeleton, useEcranQuitte } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
-import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, ECHEC_STOP, EFFET_SUGGESTION, FIL_INCOMPLET, PERDU_CLASSEMENT, REPONSE_PARTIE, STOP_A_REDEMANDER, TEXTE_GARDE, formaterDate, initiales, nomComplet, type Classement, type Reponse } from './libelles';
+import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, EFFET_SUGGESTION, FIL_INCOMPLET, PERDU_CLASSEMENT, PLUS_D_ENVOI, REPONSE_PARTIE, STOP_A_REDEMANDER, TEXTE_GARDE, formaterDate, initiales, nomComplet, type Classement, type Reponse } from './libelles';
 import { FilMessages } from './FilMessages';
 import { FormulaireReponse } from './FormulaireReponse';
 import { Initiales, PastilleClassement } from './PastilleClassement';
 import { ModaleStop } from './ModaleStop';
-import { classementHorsLigne, ficheMasquee, useClasser, useDetailReponse, useNotifierNomme, type ReponseApresGeste } from './requetes';
+import { classementHorsLigne, enStop, ficheMasquee, useClasser, useDetailReponse, useNotifierNomme, type ReponseApresGeste } from './requetes';
 
 export interface DetailReponseProps {
   id: string;
@@ -17,11 +17,11 @@ export interface DetailReponseProps {
   partie: boolean;
   stopOuvert: boolean;
   onStopOuvert: (ouvert: boolean) => void;
-  /** Le dernier STOP de cette réponse n'est pas enregistré. Gardé par la page : il se dit même la fiche quittée, puis rouverte. */
+  /** Le dernier STOP de cette réponse n'est pas enregistré. Gardé hors des pages (`stops.ts`) : il se dit même la fiche quittée, puis rouverte. */
   echecStop: string | null;
   onGeste: (nom: string, resume: NonNullable<ReponseApresGeste['resume_crm']>) => void;
   /** L'échec d'un geste dont la fiche n'est plus à l'écran : la page le dit, en nommant la réponse. `null` : ce geste recommence. */
-  onEchec: (geste: 'classer' | 'repondre' | 'stop', echec: EchecNomme | null) => void;
+  onEchec: (geste: 'classer' | 'repondre', echec: EchecNomme | null) => void;
 }
 
 /** `nom` : la personne ; `texte` : ce qui a échoué, sans la nommer. */
@@ -43,17 +43,20 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, ec
   const notifier = useNotifierNomme();
   /** L'échec d'un classement autre qu'un STOP : dans la fiche seulement. */
   const [erreur, setErreur] = useState<string | null>(null);
+  /** STOP étendu dont la réponse s'est perdue : même relu enregistré, l'extension reste à redemander. */
+  const [extensionPerdue, setExtensionPerdue] = useState(false);
 
   const connue = detail.data?.reponse ?? resume;
   const nom = connue ? nomComplet(connue) : 'Cette réponse';
 
   function classerEn(classement: Classement, options: { creer_tache?: boolean; toute_organisation?: boolean } = {}) {
     setErreur(null);
-    onEchec(classement === 'stop' ? 'stop' : 'classer', null);
+    if (classement === 'stop') setExtensionPerdue(false);
+    onEchec('classer', null);
     if (classementHorsLigne(classement)) { setErreur(CLASSEMENT_HORS_LIGNE); return; }
     if (partie && classement !== 'stop') { setErreur(REPONSE_PARTIE); return; }
     // Une promesse : les rappels de `mutate(...)` se taisent dès que la fiche est quittée.
-    classer.mutateAsync({ id, classement, ...options }).then(
+    classer.mutateAsync({ id, classement, ...options, reponse: connue }).then(
         (r) => {
           if (r.resume_crm) onGeste(nom, r.resume_crm);
           // Le succès d'un autre classement ne ferme pas la fenêtre du STOP ouverte entre-temps.
@@ -66,12 +69,13 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, ec
             if (!stop) onEchec('classer', { nom, texte: reponsePerdue(e) ? `${GESTE_PERDU} ${PERDU_CLASSEMENT}` : ECHEC_CLASSEMENT });
             return;
           }
-          const dire = (texte: string) => { if (stop) onEchec('stop', { nom, texte }); else setErreur(texte); };
+          // L'échec d'un STOP est gardé, et dit, hors de la fiche (`stops.ts`).
           if (!reponsePerdue(e)) {
-            dire(stop ? ECHEC_STOP : ECHEC_CLASSEMENT);
+            if (!stop) setErreur(ECHEC_CLASSEMENT);
             return;
           }
-          dire(`${GESTE_PERDU} ${stop ? STOP_A_REDEMANDER : PERDU_CLASSEMENT}`);
+          if (!stop) setErreur(`${GESTE_PERDU} ${PERDU_CLASSEMENT}`);
+          else setExtensionPerdue(options.toute_organisation === true);
           // La réponse relue (la demande est déjà partie, voir `useGeste`) dit si le classement est enregistré.
           void detail.refetch({ cancelRefetch: false }).then(({ data }) => {
             if (data?.reponse.traitee !== true || data.reponse.classement !== classement) return;
@@ -79,13 +83,14 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, ec
             if (options.toute_organisation && data.reponse.extension_stop?.etat !== 'enregistree') return;
             // La fiche a pu être quittée pendant la relecture : la réponse est nommée.
             notifier('success', `${quittee() ? `${nom} : ` : ''}${stop ? `C’est confirmé : le STOP est enregistré${options.toute_organisation ? ', et l’entreprise n’est plus à démarcher' : ''}.` : 'C’est confirmé : le classement est enregistré.'}`);
-            if (stop) { onEchec('stop', null); onStopOuvert(false); }
+            if (stop) { setExtensionPerdue(false); onStopOuvert(false); }
           });
         },
     );
   }
 
-  const avisErreur = [erreur, stopOuvert ? null : echecStop].map((texte) => (texte === null ? null : <p key={texte} role="alert" className="text-sm text-rose-700">{texte}</p>));
+  const stopADire = echecStop ?? (extensionPerdue ? `${GESTE_PERDU} ${STOP_A_REDEMANDER}` : null);
+  const avisErreur = [erreur, stopOuvert ? null : stopADire].map((texte) => (texte === null ? null : <p key={texte} role="alert" className="text-sm text-rose-700">{texte}</p>));
   /** Toujours à la même place, fiche affichée ou non : la fenêtre du STOP ne se démonte pas quand la fiche arrive. */
   const avecStop = (contenu: ReactNode) => (
     <>
@@ -96,7 +101,7 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, ec
           ouverte={stopOuvert}
           enCours={classer.isPending}
           horsLigne={classer.isPaused}
-          erreur={echecStop}
+          erreur={classer.isPending ? null : stopADire}
           onAnnuler={() => onStopOuvert(false)}
           onConfirmer={(toute) => classerEn('stop', { toute_organisation: toute })}
         />
@@ -163,7 +168,7 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, ec
 
       <section aria-label="Répondre">
         <h3 className="mb-2 text-sm font-semibold text-slate-900">Répondre</h3>
-        <FormulaireReponse id={id} reponse={reponse} partie={partie} onEchec={(texte) => onEchec('repondre', texte === null ? null : { nom, texte: `${texte} ${TEXTE_GARDE}` })} />
+        {enStop(reponse) ? <p className="text-sm text-slate-700">{PLUS_D_ENVOI}</p> : <FormulaireReponse id={id} reponse={reponse} partie={partie} onEchec={(texte) => onEchec('repondre', texte === null ? null : { nom, texte: `${texte} ${TEXTE_GARDE}` })} />}
       </section>
 
       <div role="group" aria-label="Classer autrement" className="flex flex-wrap gap-2 border-t border-slate-100 pt-4">

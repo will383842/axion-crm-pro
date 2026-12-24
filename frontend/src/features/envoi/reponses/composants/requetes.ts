@@ -7,7 +7,8 @@ import { useEcranQuitte } from '@/components/ui';
 import { api, GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import type { components } from '@/features/envoi/api/reponses';
 import type { components as communs } from '@/features/envoi/api/commun';
-import { lireBrouillon, oublierBrouillon } from './brouillons';
+import { lireBrouillon, oublierBrouillon, saisiesDeLaPersonne } from './brouillons';
+import { noterStop, oublierStop } from './stops';
 import { REPONDRE, numeroDeSession } from './session';
 import { ECHEC_EXTENSION, ECHEC_STOP, EXTENSION, EXTENSION_A_REDEMANDER, STOP_A_REDEMANDER } from './libelles';
 
@@ -44,9 +45,18 @@ export interface Raccourcis {
 const RACINE = ['envoi', 'reponses'] as const;
 const CLASSER = [...RACINE, 'classer'] as const;
 
-/** Relue en STOP, d'ici ou d'ailleurs : on n'écrit plus à cette personne, son texte ne doit plus pouvoir partir. */
+/** Un STOP enregistré, le seul qui compte : posé par une personne, pas seulement suggéré. */
+export const enStop = (r: Pick<ReponseResume, 'traitee' | 'classement'>) => r.traitee && r.classement === 'stop';
+
+/** On n'écrit plus à cette personne : les textes préparés pour elle, sur toutes ses réponses, ne doivent plus pouvoir partir. */
+function apresStop(client: QueryClient, reponse: ReponseResume): void {
+  oublierStop(client, String(reponse.id));
+  for (const id of [String(reponse.id), ...saisiesDeLaPersonne(client, reponse)]) oublierTexte(client, id);
+}
+
+/** Relue en STOP, d'ici ou d'ailleurs. */
 function oublierSiStop(client: QueryClient, lues: readonly ReponseResume[]): void {
-  for (const r of lues) if (r.traitee && r.classement === 'stop') oublierTexte(client, String(r.id));
+  for (const r of lues) if (enStop(r)) apresStop(client, r);
 }
 
 /**
@@ -81,8 +91,9 @@ export function useListeReponses(file: FileReponses, q = '', classement = '', co
   return { liste, haut, pagination: { page, pages, total: liste.data?.meta?.total ?? liste.data?.data.length ?? 0, allerPage } };
 }
 
+export const cleDetail = (id: string | null) => [...RACINE, 'detail', id];
 const lectureDetail = (client: QueryClient, id: string | null) => ({
-  queryKey: [...RACINE, 'detail', id],
+  queryKey: cleDetail(id),
   queryFn: async () => {
     const { data } = await api.get<DetailReponse>(`/envoi/reponses/${String(id)}`);
     oublierSiStop(client, [data.reponse]);
@@ -92,6 +103,11 @@ const lectureDetail = (client: QueryClient, id: string | null) => ({
 
 export function useDetailReponse(id: string | null) {
   return useQuery({ ...lectureDetail(useQueryClient(), id), enabled: id !== null });
+}
+
+/** Relire une réponse sortie de la liste, une fois par lecture de celle-ci, sans se servir de la fiche en mémoire. */
+export function useVerification(id: string, listeLueLe: number) {
+  return useQuery({ queryKey: [...RACINE, 'verification', id, listeLueLe], queryFn: lectureDetail(useQueryClient(), id).queryFn, staleTime: Infinity, gcTime: 0 });
 }
 
 /** La fiche n'est pas à l'écran : en chargement ou en erreur. Relecture perdue, ou en erreur fenêtre du STOP ouverte : elle reste, avec sa case et son message. */
@@ -163,8 +179,8 @@ export function useNotifierNomme() {
   }, [client, routeur, affichee]);
 }
 
-/** `dejaStop` : on étend un STOP déjà classé. Pour les messages seulement, jamais envoyé. */
-interface GesteClasser { id: string; classement: ClassementReponse; creer_tache?: boolean; toute_organisation?: boolean; dejaStop?: boolean }
+/** `dejaStop` : on étend un STOP déjà classé. `reponse` : pour nommer la personne. Pour les messages seulement, jamais envoyés. */
+interface GesteClasser { id: string; classement: ClassementReponse; creer_tache?: boolean; toute_organisation?: boolean; dejaStop?: boolean; reponse?: ReponseResume | undefined }
 
 /** Sans réseau, un classement est refusé tout de suite : en attente, il partirait seul au retour. Un STOP, lui, n'est jamais refusé. */
 export function classementHorsLigne(classement: ClassementReponse): boolean {
@@ -181,12 +197,17 @@ export function useClasser() {
     cle: CLASSER,
     // Page quittée pendant un STOP : ce qui n'est pas enregistré, ou pas su, se dit quand même. Personne n'est nommé.
     reussi: (r, v) => {
-      // On n'écrit plus à cette personne : le texte préparé pour elle ne doit plus pouvoir partir.
-      if (v.classement === 'stop') oublierTexte(client, v.id);
+      if (v.classement === 'stop') {
+        apresStop(client, r);
+        // La fiche en mémoire le dit tout de suite : plus de champ de réponse, même avant sa relecture.
+        client.setQueryData<DetailReponse>(cleDetail(v.id), (d) => d && { ...d, reponse: { ...d.reponse, classement: r.classement, traitee: r.traitee } });
+      }
       const extension = r.resume_crm?.extension_organisation;
       if (quitte() && extension !== undefined && extension !== 'enregistree') toast.error(EXTENSION[extension]);
     },
-    echoue: (e, v) => {
+    echoue: (e, v, session) => {
+      // Gardé avant la relecture, qui l'oubliera s'il est en fait enregistré. Rien si la session a changé : un autre compte lirait le nom.
+      if (v.classement === 'stop' && !v.dejaStop && v.reponse && session === numeroDeSession(client)) noterStop(client, { reponse: v.reponse, texte: reponsePerdue(e) ? `${GESTE_PERDU} ${STOP_A_REDEMANDER}` : ECHEC_STOP });
       // Peut-être enregistré : la fiche relue le dira, et oubliera le texte. Les listes affichées peuvent ne plus la contenir.
       if (v.classement === 'stop' && reponsePerdue(e)) void client.fetchQuery({ ...lectureDetail(client, v.id), staleTime: 0 }).catch(() => undefined);
       if (!quitte() || v.classement !== 'stop') return;
@@ -245,7 +266,10 @@ export function useRepondre() {
   const client = useQueryClient();
   const { mutateAsync } = usePosterReponse();
   return async (v: Omit<GesteRepondre, 'cle_rejeu'>) => {
-    const deja = envoisDe(client, v.id).map(({ state }) => state.variables as GesteRepondre).find((e) => e.corps === v.corps);
+    const envois = envoisDe(client, v.id);
+    // Deux soumissions au même instant, avant tout affichage : la première suffit.
+    if (envois.some(({ state }) => state.status === 'pending')) return;
+    const deja = envois.map(({ state }) => state.variables as GesteRepondre).find((e) => e.corps === v.corps);
     try {
       await mutateAsync({ ...v, cle_rejeu: deja?.cle_rejeu ?? crypto.randomUUID() });
     } catch (e) {
@@ -258,9 +282,25 @@ export function useRepondre() {
   };
 }
 
+/** La fiche n'a pas pu être relue juste avant l'envoi : rien n'est parti. */
+export class FicheNonRelue extends Error {}
+
+/** Relue juste avant l'envoi : un STOP a pu être posé ailleurs depuis l'affichage. Le serveur reste le dernier garde. */
+async function refuserSiStop(client: QueryClient, id: string): Promise<void> {
+  // Dans les écrans, le champ n'existe qu'avec sa fiche ; sans fiche (champ monté seul), il n'y a rien à relire.
+  if (client.getQueryData(cleDetail(id)) === undefined) return;
+  const lue = await api.get<DetailReponse>(`/envoi/reponses/${id}`).catch(() => { throw new FicheNonRelue(); });
+  if (!enStop(lue.data.reponse)) return;
+  client.setQueryData(cleDetail(id), lue.data);
+  oublierSiStop(client, [lue.data.reponse]);
+  throw new Error('Réponse en STOP : rien ne part.');
+}
+
 function usePosterReponse() {
+  const client = useQueryClient();
   return useGeste(enLigneSeulement(async (v: GesteRepondre) => {
     const { id, ...corps } = v;
+    await refuserSiStop(client, id);
     return (await api.post<ReponseApresGeste>(`/envoi/reponses/${id}/repondre`, corps)).data;
   }), { cle: REPONDRE, gcTime: Infinity }, 'always');
 }

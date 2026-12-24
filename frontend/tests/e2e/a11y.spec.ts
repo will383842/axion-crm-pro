@@ -572,6 +572,76 @@ for (const largeur of [1280, 360]) {
   });
 }
 
+// Recette, suites 13, seconde relecture : un STOP refuse reste dit d'un ecran a l'autre ; une reponse passee en STOP ailleurs se rouvre sans champ. Donnees fictives.
+for (const largeur of [1280, 360]) {
+  test(`/envoi/reponses a ${largeur} px : STOP refuse dit dans les deux ecrans, STOP pose ailleurs sans champ, aucune violation critical/serious, aucun debordement`, async ({ page }) => {
+    const etats: Record<string, { traitee: boolean; classement: string }> = {};
+    const reponse = (n: number) => ({
+      id: String(n), recue_le: '2026-01-05T09:00:00Z', campagne_id: null, destinataire_id: null, boite_id: 'b', de: `essai-${n}@essai.example`, prenom: 'Essai', nom: String(n), organisation: 'Organisation fictive',
+      objet: 'Objet', extrait: 'Texte fictif.', suggestion: { classement: 'question', confiance: 80 }, ...(etats[n] ?? { traitee: false, classement: 'question' }),
+    });
+    const envois: string[] = [];
+    await simulerApi(page, { data: [], collegues: [] });
+    await page.route('**/api/v1/config/features', (route) => route.fulfill({ json: { console_v2: true, produits: { crm: 'actif', envoi: 'actif' } } }));
+    await page.route('**/sanctum/csrf-cookie', (route) => route.fulfill({ status: 204 }));
+    await page.route(/\/api\/v1\/envoi\/reponses\/\d+$/, (route) => route.fulfill({ json: { reponse: reponse(Number(route.request().url().split('/').at(-1))), fil: [], suggestions_rattachement: [] } }));
+    await page.route(/\/api\/v1\/envoi\/reponses\/\d+\/repondre$/, (route) => { envois.push(route.request().url()); return route.fulfill({ status: 500, json: {} }); });
+    await page.route(/\/api\/v1\/envoi\/reponses\/\d+\/classer$/, (route) => {
+      const corps = route.request().postDataJSON() as { classement: string };
+      const n = Number(route.request().url().split('/').at(-2));
+      if (corps.classement === 'stop') return route.fulfill({ status: 500, json: {} });
+      etats[n] = { traitee: true, classement: corps.classement };
+      return route.fulfill({ json: { ...reponse(n), resume_crm: null } });
+    });
+    await page.route(/\/api\/v1\/envoi\/reponses\?/, (route) => {
+      const traitees = route.request().url().includes('file=traitees');
+      const data = [1, 2, 3].map(reponse).filter((r) => r.traitee === traitees);
+      return route.fulfill({ json: { data, meta: { page: 1, par_page: 100, total: data.length, pages: 1 }, par_file: { a_traiter: 3, a_rattacher: 0, traitees: 0 }, par_classement: { question: data.length } } });
+    });
+    const auditerIci = async () => {
+      const bilan = await auditer(page, '/envoi/reponses');
+      expect(bilan.reglesEvaluees).toBeGreaterThanOrEqual(PLANCHER_REGLES_EVALUEES);
+      expect(bilan.bloquantes, decrire(bilan)).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    };
+    await page.setViewportSize({ width: largeur, height: 800 });
+    await page.goto('/envoi/reponses');
+    const fiche = page.getByRole('article');
+    const dit = page.getByRole('alert').filter({ hasText: 'Essai 1 : Le STOP n’a pas été enregistré' });
+
+    await expect(fiche).toHaveAccessibleName('Réponse de Essai 1');
+    await fiche.getByRole('button', { name: 'STOP', exact: true }).press('Enter');
+    await page.getByRole('button', { name: 'Confirmer le STOP' }).press('Enter');
+    await expect(page.getByRole('dialog').getByText('Le STOP n’a pas été enregistré')).toBeVisible();
+    await page.getByRole('dialog').getByRole('button', { name: 'Annuler' }).press('Enter');
+    await page.getByRole('link', { name: 'Traitées' }).press('Enter');
+    await expect(page.getByRole('heading', { level: 1, name: 'Réponses traitées' })).toBeVisible();
+    await expect(dit).toBeVisible();
+    await auditerIci();
+    await page.getByRole('link', { name: 'À traiter' }).press('Enter');
+    await expect(fiche).toHaveAccessibleName('Réponse de Essai 1');
+    await expect(fiche.getByText('Le STOP n’a pas été enregistré')).toBeVisible();
+
+    await page.getByRole('button', { name: /Essai 2 Question/ }).press('Enter');
+    await expect(fiche).toHaveAccessibleName('Réponse de Essai 2');
+    await expect(dit).toBeVisible();
+    await page.getByLabel('Votre réponse').fill('Texte fictif.');
+    await fiche.getByRole('button', { name: 'Pas intéressé' }).press('Enter');
+    const rouvrir = page.getByRole('button', { name: 'Rouvrir la réponse de Essai 2' });
+    await expect(rouvrir).toBeVisible();
+    await auditerIci();
+    etats[2] = { traitee: true, classement: 'stop' };
+    await rouvrir.press('Enter');
+    await expect(fiche).toHaveAccessibleName('Réponse de Essai 2');
+    await expect(fiche.getByText('on ne lui écrit plus')).toBeVisible();
+    await expect(page.getByLabel('Votre réponse')).toHaveCount(0);
+    expect(envois).toEqual([]);
+    await auditerIci();
+    await page.getByRole('button', { name: 'Masquer ce message' }).press('Enter');
+    await expect(dit).toHaveCount(0);
+  });
+}
+
 // ───────────────────────────────────────────────────────────────────────────
 // TEMOINS de la porte elle-meme
 // ───────────────────────────────────────────────────────────────────────────

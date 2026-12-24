@@ -520,8 +520,8 @@ describe('10. clé de rejeu', () => {
 });
 
 // ── Relecture de #1149 ──────────────────────────────────────────────────────
+const NON_ENREGISTRE = /Le STOP n’a pas été enregistré/;
 describe('11. réponse rouverte pour son texte, puis fenêtre du STOP', () => {
-  const NON_ENREGISTRE = /Le STOP n’a pas été enregistré/;
   const rouvrir = async (handlers: HttpHandler[] = []) => {
     semer(3, question);
     const vue = await aTraiter(handlers);
@@ -706,5 +706,241 @@ describe('13. un autre compte sur le même navigateur', () => {
     await aller(vue, '/');
     vue.queryClient.setQueryData(['auth', 'me'], { user: { id: 'autre' } });
     expect(memoire(vue)).not.toContain('Texte fictif');
+  });
+});
+
+// ── Seconde relecture de #1149 ──────────────────────────────────────────────
+const A_REDEMANDER = /Confirmez de nouveau le STOP/;
+const A_L_ECART = /à l’écart des envois : on ne lui écrit plus/;
+/** Les deux vraies pages, pour passer de l'une à l'autre. */
+const deuxPages = (depart: '/envoi/reponses' | '/envoi/reponses/traitees', handlers: HttpHandler[] = [], queryClient?: QueryClient) => renderScreen(LISTES[depart], {
+  ...(queryClient ? { queryClient } : {}), path: depart, url: depart, handlers: [...handlers, espion, ...reponses, OWNER], consoleFeatures: 'open',
+  landingRoutes: ['/', '/login', '/envoi/reponses/a-rattacher', ...(['/envoi/reponses', '/envoi/reponses/traitees'] as const).filter((d) => d !== depart).map((d) => ({ path: d, element: LISTES[d] }))],
+});
+/** Comme en vrai : une fiche lue sert 30 secondes sans relecture. */
+const clientReel = () => new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+const stopAilleurs = (n: number) => { demoDb.reponses.modifier(`rep-t-${n}`, { traitee: true, classement: 'stop' }); };
+const relireListe = async (vue: Vue) => { await act(async () => { await vue.queryClient.refetchQueries({ queryKey: ['envoi', 'reponses', 'liste'] }); }); await pause(); };
+/** Un collègue classe la réponse 1, sans STOP. */
+const collegueClasse = () => { demoDb.reponses.modifier('rep-t-1', { traitee: true, classement: 'refus' }); };
+const demanderStop = async () => { await cliquer(/^STOP$/); await cliquer('Confirmer le STOP'); };
+
+describe('14. un STOP non enregistré se dit jusqu’au bout, dans les deux écrans', () => {
+  it('refusé dans « À traiter », page quittée puis rouverte : toujours dit, nommé, ici et dans « Traitées » ; réussi, plus rien', async () => {
+    semer(2, question);
+    let casse = true;
+    const vue = await deuxPages('/envoi/reponses', [http.post(apiUrl('/envoi/reponses/rep-t-1/classer'), () => (casse ? erreurServeur() : undefined))]);
+    await fiche(1);
+    await demanderStop();
+    await within(await screen.findByRole('dialog')).findByText(NON_ENREGISTRE);
+    await cliquer('Annuler');
+    await aller(vue, '/envoi/reponses/traitees');
+    expect(await screen.findByText(NON_ENREGISTRE)).toHaveTextContent(`Zoe ${numero(1)} :`);
+    await aller(vue, '/envoi/reponses');
+    expect(within(await fiche(1)).getByText(NON_ENREGISTRE)).toBeVisible();
+    expect(screen.getAllByText(NON_ENREGISTRE)).toHaveLength(1);
+    await aller1(2);
+    expect(screen.getByText(NON_ENREGISTRE)).toHaveTextContent(`Zoe ${numero(1)} :`);
+    expect(stockage()).not.toMatch(NON_ENREGISTRE);
+    casse = false;
+    await aller1(1);
+    await demanderStop();
+    await fiche(2);
+    await waitFor(() => { expect(screen.queryByText(NON_ENREGISTRE)).toBeNull(); });
+  });
+
+  it.each([['refusé', erreurServeur, NON_ENREGISTRE], ['réponse perdue', () => HttpResponse.error(), A_REDEMANDER]])('« Traitées », %s : nommé, et corriger une autre personne ne l’efface pas ; « Masquer » l’efface', async (_nom, rendre, dit) => {
+    semer(2, { traitee: true, classement: 'refus' });
+    await deuxPages('/envoi/reponses/traitees', [http.post(apiUrl('/envoi/reponses/rep-t-1/classer'), () => rendre())]);
+    await cliquer(`Corriger le classement de Zoe ${numero(1)}`);
+    await cliquer('STOP');
+    await cliquer('Confirmer le STOP');
+    if (dit === A_REDEMANDER) { await within(await screen.findByRole('dialog')).findByText(dit); await cliquer('Annuler'); }
+    expect(await screen.findByText(dit)).toHaveTextContent(`Zoe ${numero(1)} :`);
+    await cliquer(`Corriger le classement de Zoe ${numero(2)}`);
+    await cliquer('Absent');
+    await waitFor(() => { expect(demoDb.reponses.trouver('rep-t-2')?.classement).toBe('absence'); });
+    await pause();
+    expect(screen.getByText(dit)).toHaveTextContent(`Zoe ${numero(1)} :`);
+    await cliquer('Masquer ce message');
+    expect(screen.queryByText(dit)).toBeNull();
+  });
+
+  it('deux personnes : les deux sont dites ; une relecture qui montre l’un enregistré ne retire que celui-là', async () => {
+    semer(3, { traitee: true, classement: 'refus' });
+    const vue = await deuxPages('/envoi/reponses/traitees', [http.post(apiUrl('/envoi/reponses/:id/classer'), erreurServeur)]);
+    for (const n of [1, 2]) {
+      await cliquer(`Corriger le classement de Zoe ${numero(n)}`);
+      await cliquer('STOP');
+      await cliquer('Confirmer le STOP');
+      await waitFor(() => { expect(screen.getAllByText(NON_ENREGISTRE)).toHaveLength(n); });
+    }
+    stopAilleurs(1);
+    await relireListe(vue);
+    expect(screen.getByText(NON_ENREGISTRE)).toHaveTextContent(`Zoe ${numero(2)} :`);
+  });
+
+  it('page quittée pendant le STOP : la notification ne nomme personne, l’écran au retour le fait ; déconnecté, plus aucun nom', async () => {
+    semer(1, question);
+    const p = porte();
+    const vue = await deuxPages('/envoi/reponses', [retenir(1, 'classer', p, erreurServeur)]);
+    await fiche(1);
+    await demanderStop();
+    await aller(vue, '/');
+    await p.ouvrir();
+    expect(notes.error.mock.calls[0]![0]).not.toContain('Zoe');
+    await aller(vue, '/envoi/reponses/traitees');
+    expect(await screen.findByText(NON_ENREGISTRE)).toHaveTextContent(`Zoe ${numero(1)} :`);
+    await aller(vue, '/login');
+    vue.queryClient.clear();
+    expect(memoire(vue)).not.toContain(numero(1));
+  });
+
+  it('déconnecté pendant le STOP : la session suivante ne voit aucun nom', async () => {
+    semer(1, question);
+    const p = porte();
+    const vue = await deuxPages('/envoi/reponses', [retenir(1, 'classer', p, erreurServeur)]);
+    await fiche(1);
+    await demanderStop();
+    await aller(vue, '/login');
+    vue.queryClient.clear();
+    await p.ouvrir();
+    expect(notes.error).toHaveBeenCalledTimes(1);
+    await aller(vue, '/envoi/reponses/traitees');
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByText(NON_ENREGISTRE)).toBeNull();
+  });
+});
+
+describe('15. STOP posé ailleurs', () => {
+  const INVITE = /Un texte écrit pour Zoe Test-001 est gardé/;
+  const ecrireUnPuisDeux = async (handlers: HttpHandler[] = []) => {
+    semer(2, question);
+    const vue = await deuxPages('/envoi/reponses', handlers, clientReel());
+    await fiche(1);
+    await ecrire('Texte fictif');
+    await aller1(2);
+    return vue;
+  };
+
+  it('la réponse manque à la liste relue : sa fiche est relue avant toute invitation, le texte est oublié ; témoin : classée autrement, l’invitation vient', async () => {
+    const vue = await ecrireUnPuisDeux();
+    stopAilleurs(1);
+    await relireListe(vue);
+    await waitFor(() => { expect(memoire(vue)).not.toContain('Texte fictif'); });
+    expect(screen.queryByText(INVITE)).toBeNull();
+    demoDb.reponses.modifier('rep-t-1', { traitee: false, classement: 'question' });
+    await relireListe(vue);
+    await aller1(1);
+    await relire(vue);
+    await ecrire('Autre texte');
+    await aller1(2);
+    collegueClasse();
+    await relireListe(vue);
+    expect(await screen.findByText(INVITE)).toBeVisible();
+  });
+
+  it('fiche illisible : aucune invitation à rouvrir, le texte reste ; relue, l’invitation vient', async () => {
+    let casse = false;
+    const vue = await ecrireUnPuisDeux([http.get(apiUrl('/envoi/reponses/rep-t-1'), () => (casse ? erreurServeur() : undefined))]);
+    casse = true;
+    collegueClasse();
+    await relireListe(vue);
+    expect(await screen.findByText(/nous n’avons pas pu vérifier/)).toHaveTextContent(`Zoe ${numero(1)}`);
+    expect(screen.queryByRole('button', { name: /Rouvrir/ })).toBeNull();
+    expect(memoire(vue)).toContain('Texte fictif');
+    casse = false;
+    await cliquer(`Vérifier de nouveau la réponse de Zoe ${numero(1)}`);
+    expect(await screen.findByRole('button', { name: `Rouvrir la réponse de Zoe ${numero(1)}` })).toBeVisible();
+  });
+
+  it('STOP posé après l’invitation : « Rouvrir » relit la fiche, sans se fier au cache ; ni champ ni texte', async () => {
+    const vue = await ecrireUnPuisDeux();
+    collegueClasse();
+    await relireListe(vue);
+    const rouvrir = await screen.findByRole('button', { name: `Rouvrir la réponse de Zoe ${numero(1)}` });
+    stopAilleurs(1);
+    await userEvent.click(rouvrir);
+    await fiche(1);
+    expect(screen.getByText(A_L_ECART)).toBeVisible();
+    expect(screen.queryByLabelText('Votre réponse')).toBeNull();
+    expect(memoire(vue)).not.toContain('Texte fictif');
+  });
+
+  it('STOP posé pendant que la fiche est affichée : « Envoyer » n’envoie rien ; témoin : sans STOP, le texte part', async () => {
+    semer(2, question);
+    const vue = await deuxPages('/envoi/reponses', [], clientReel());
+    await fiche(1);
+    await ecrire('Texte fictif');
+    stopAilleurs(1);
+    await envoyer();
+    expect(await screen.findByText(A_L_ECART)).toBeVisible();
+    expect(recus).toEqual([]);
+    expect(memoire(vue)).not.toContain('Texte fictif');
+    await aller1(2);
+    await ecrire('Pour la deux');
+    await envoyer();
+    await waitFor(() => { expect(recus).toEqual(['repondre rep-t-2']); });
+  });
+
+  it('fiche illisible au moment d’envoyer : rien ne part, c’est dit, le texte reste', async () => {
+    semer(1, question);
+    let casse = false;
+    await deuxPages('/envoi/reponses', [http.get(apiUrl('/envoi/reponses/rep-t-1'), () => (casse ? HttpResponse.error() : undefined))], clientReel());
+    await fiche(1);
+    await ecrire('Texte fictif');
+    casse = true;
+    await envoyer();
+    expect(await screen.findByText(/Rien n’est parti : .*vérifier/)).toHaveAttribute('role', 'alert');
+    expect(champ()).toHaveValue('Texte fictif');
+    expect(recus).toEqual([]);
+  });
+});
+
+describe('16. suites courtes', () => {
+  it('STOP réussi sur une réponse rouverte : sa fiche reste, sans champ de réponse', async () => {
+    semer(2, question);
+    await aTraiter();
+    await fiche(1);
+    await ecrire('Texte fictif');
+    await cliquer(/Pas intéressé/);
+    await fiche(2);
+    await cliquer(`Rouvrir la réponse de Zoe ${numero(1)}`);
+    await fiche(1);
+    await demanderStop();
+    expect(await screen.findByText(A_L_ECART)).toBeVisible();
+    expect(screen.queryByLabelText('Votre réponse')).toBeNull();
+  });
+
+  it('deux soumissions au même instant : une seule requête', async () => {
+    semer(1, question);
+    const p = porte();
+    let recues = 0;
+    await aTraiter([http.post(apiUrl('/envoi/reponses/rep-t-1/repondre'), async () => { recues += 1; await p.attente; return undefined; })]);
+    await fiche(1);
+    await ecrire('Texte fictif');
+    const formulaire = screen.getByRole<HTMLFormElement>('form', { name: 'Répondre dans le même fil' });
+    act(() => { formulaire.requestSubmit(); formulaire.requestSubmit(); });
+    await pause();
+    await p.ouvrir();
+    await waitFor(() => { expect(champ()).toHaveValue(''); });
+    expect(recues).toBe(1);
+  });
+
+  it('STOP : les textes des autres réponses de la même personne sont oubliés ; témoin : une autre personne garde le sien', async () => {
+    semer(3, question);
+    demoDb.reponses.modifier('rep-t-2', { de: 'Z1@essai.example' });
+    const vue = await aTraiter();
+    await fiche(1);
+    for (const n of [2, 3, 1]) {
+      await userEvent.click(screen.getByRole('button', { name: new RegExp(`${numero(n)}.*Question`) }));
+      await fiche(n);
+      await ecrire(`Pour ${numero(n)}`);
+    }
+    await demanderStop();
+    await waitFor(() => { expect(demoDb.reponses.trouver('rep-t-1')?.classement).toBe('stop'); });
+    await pause();
+    expect(memoire(vue)).not.toMatch(/Pour Test-00[12]/);
+    expect(memoire(vue)).toContain(`Pour ${numero(3)}`);
   });
 });

@@ -4,8 +4,9 @@
  */
 import type { QueryClient } from '@tanstack/react-query';
 
-/** Clés des textes gardés et des envois, ici pour les oublier ensemble. */
+/** Clés des textes gardés, des STOP non enregistrés et des envois, ici pour les oublier ensemble. */
 export const BROUILLONS = ['envoi', 'brouillons-de-reponse'] as const;
+export const STOPS = ['envoi', 'stops-non-enregistres'] as const;
 export const REPONDRE = ['envoi', 'reponses', 'repondre'] as const;
 
 const MOI = ['auth', 'me'] as const;
@@ -38,6 +39,7 @@ export function numeroDeSession(client: QueryClient): number {
       if (!autre) return;
       session.numero += 1;
       client.setQueryData(BROUILLONS, {});
+      client.setQueryData(STOPS, {});
       for (const envoi of client.getMutationCache().findAll({ mutationKey: REPONDRE })) client.getMutationCache().remove(envoi);
     }
   });

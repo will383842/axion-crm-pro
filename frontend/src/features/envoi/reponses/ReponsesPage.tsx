@@ -8,7 +8,7 @@
  * Raccourcis : J (suivante), K (précédente), 1 (pas intéressé), 2 (plus tard),
  * 3 (absent), S (STOP). Ils ne jouent pas pendant la saisie d'un texte.
  */
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearch } from '@tanstack/react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { Inbox } from 'lucide-react';
@@ -20,9 +20,12 @@ import { ConfirmationCrm, type ConfirmationGeste } from './composants/Confirmati
 import { useReponsesAvecTexte, useSaisiesGardees } from './composants/brouillons';
 import { DetailReponse, type EchecNomme } from './composants/DetailReponse';
 import { FiltreClasses } from './composants/FiltreClasses';
+import { MessagesEchec } from './composants/MessagesEchec';
+import { oublierStop, useStopsNonEnregistres } from './composants/stops';
+import { TexteGarde } from './composants/TexteGarde';
 import { ListeReponses } from './composants/ListeReponses';
 import { PagePrecedente, PagesReponses } from './composants/PagesReponses';
-import { classementHorsLigne, ficheMasquee, oublierTexte, useClasseesIci, useClasser, useDetailReponse, useEnvois, useListeReponses, useNotifierNomme, type ReponseResume } from './composants/requetes';
+import { classementHorsLigne, cleDetail, ficheMasquee, oublierTexte, useClasseesIci, useClasser, useDetailReponse, useListeReponses, useNotifierNomme, type ReponseResume } from './composants/requetes';
 import type { Classement } from './composants/libelles';
 import { CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, FICHE_ABSENTE, PERDU_CLASSEMENT, REPONSE_PARTIE, STOP_SANS_LISTE, nomComplet } from './composants/libelles';
 
@@ -35,23 +38,9 @@ function estSaisie(cible: EventTarget | null): boolean {
   return cible.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(cible.tagName);
 }
 
-/** Un geste échoué. L'envoi se dit « Envoi à … » ; le classement et le STOP, par le nom seul. */
-interface Echec extends EchecNomme { id: string; geste: 'classer' | 'repondre' | 'stop' }
+/** Un geste échoué. L'envoi se dit « Envoi à … » ; le classement, par le nom seul. */
+interface Echec extends EchecNomme { id: string; geste: 'classer' | 'repondre' }
 const phrase = (e: Omit<Echec, 'id'>) => `${e.geste === 'repondre' ? 'Envoi à ' : ''}${e.nom} : ${e.texte}`;
-
-/** Un texte écrit pour une réponse qui n'est plus dans la liste : sans ce rappel, il ne se retrouverait plus. */
-function TexteGarde({ reponse, onRouvrir, onEffacer }: { reponse: ReponseResume; onRouvrir: () => void; onEffacer: () => void }) {
-  const nom = nomComplet(reponse);
-  // En cours d'envoi : rien à rappeler, son échec se dira.
-  if (useEnvois(String(reponse.id)).at(-1)?.statut === 'pending') return null;
-  return (
-    <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-      <p role="status" className="min-w-0 flex-1 basis-60 break-words">Un texte écrit pour {nom} est gardé, mais cette réponse n’est pas dans la liste affichée. Rouvrez-la pour relire ou envoyer votre texte.</p>
-      <Button variant="secondary" className="max-md:h-11" aria-label={`Rouvrir la réponse de ${nom}`} onClick={onRouvrir}>Rouvrir la réponse</Button>
-      <Button variant="secondary" className="max-md:h-11" aria-label={`Effacer le texte pour ${nom}`} onClick={onEffacer}>Effacer le texte</Button>
-    </div>
-  );
-}
 
 /** Lot 3 F11 : `contact_id` de l'adresse (entier > 0), sinon aucun filtre. */
 function lireContact(valeur: unknown): number | null {
@@ -78,7 +67,6 @@ export function ReponsesPage() {
   const [echecs, setEchecs] = useState<readonly Echec[]>([]);
   /** Une touche sans effet, et pourquoi. `pour` : la réponse visée ; `null` quand aucune n'était affichée. */
   const [avis, setAvis] = useState<{ texte: string; pour: string | null } | null>(null);
-  const idEchecs = useId();
   const quittee = useEcranQuitte();
   const notifier = useNotifierNomme();
   const direEchec = useCallback((id: string, geste: Echec['geste'], echec: EchecNomme | null) => {
@@ -87,6 +75,7 @@ export function ReponsesPage() {
   }, [quittee, notifier]);
   const client = useQueryClient();
   const avecTexte = useReponsesAvecTexte();
+  const stops = useStopsNonEnregistres();
   // Le texte a été oublié (STOP, autre compte) : l'échec de son envoi, qui le dit gardé, s'en va avec lui.
   const saisies = useSaisiesGardees();
   if (echecs.some((e) => e.geste === 'repondre' && !saisies.includes(e.id))) setEchecs(echecs.filter((e) => e.geste !== 'repondre' || saisies.includes(e.id)));
@@ -113,9 +102,12 @@ export function ReponsesPage() {
   const fiche = useDetailReponse(selection);
   /** Aucune fiche à l'écran (liste ou fiche en chargement, ou en erreur) : aucune touche ne classe. */
   const cachee = enErreur || liste.isPending || ficheMasquee(fiche, stopOuvert);
-  /** L'envoi en échec et le STOP non enregistré de la fiche affichée s'y disent déjà : pas deux fois. */
-  const dansLaFiche = (e: Echec) => e.id === selection && (e.geste === 'stop' ? !enErreur && !liste.isPending : e.geste === 'repondre' && !cachee);
-  const echecsADire = echecs.filter((e) => !dansLaFiche(e));
+  // L'envoi en échec et le STOP non enregistré de la fiche affichée s'y disent déjà : pas deux fois.
+  const ficheRendue = !enErreur && !liste.isPending;
+  const messages = [
+    ...stops.filter((s) => String(s.reponse.id) !== selection || !ficheRendue).map((s) => ({ cle: `stop ${String(s.reponse.id)}`, texte: `${nomComplet(s.reponse)} : ${s.texte}`, masquer: () => { oublierStop(client, String(s.reponse.id)); } })),
+    ...echecs.filter((e) => e.geste !== 'repondre' || e.id !== selection || cachee).map((e) => ({ cle: `${e.geste} ${e.id}`, texte: phrase(e), masquer: () => { direEchec(e.id, e.geste, null); } })),
+  ];
   const textesHorsListe = liste.data === undefined ? [] : avecTexte.filter(({ id }) => String(id) !== selection && !reponses.some((r) => r.id === id));
   // Effacé, pas masqué : il ne vaut que pour la réponse visée, tant que sa cause dure.
   if (avis !== null && avis.pour !== null && (avis.pour !== selection || !(avis.texte === REPONSE_PARTIE ? partie : cachee))) setAvis(null);
@@ -208,17 +200,13 @@ export function ReponsesPage() {
       ) : null}
 
       {avis !== null ? <p role="alert" className={ALERTE}>{avis.texte}</p> : null}
-      {echecsADire.map((e, rang) => (
-        <div key={`${e.geste} ${e.id}`} className={`flex flex-wrap items-center justify-between gap-2 ${ALERTE}`}>
-          <p id={`${idEchecs}-${rang}`} role="alert" className="min-w-0 flex-1 basis-60">{phrase(e)}</p>
-          <Button variant="secondary" className="max-md:h-11" aria-label={echecsADire.length > 1 ? `Masquer ce message (${rang + 1} sur ${echecsADire.length})` : undefined} aria-describedby={`${idEchecs}-${rang}`} onClick={() => { direEchec(e.id, e.geste, null); haut.current?.focus(); }}>Masquer ce message</Button>
-        </div>
-      ))}
+      <MessagesEchec messages={messages} apresMasquer={() => haut.current?.focus()} />
       {textesHorsListe.map((r) => (
         <TexteGarde
           key={String(r.id)}
           reponse={r}
-          onRouvrir={() => { choisir(String(r.id)); setConnue(r); setChoix({ id: String(r.id), filtre, rouverte: true }); haut.current?.focus(); }}
+          listeLueLe={liste.dataUpdatedAt}
+          onRouvrir={() => { client.removeQueries({ queryKey: cleDetail(String(r.id)) }); choisir(String(r.id)); setConnue(r); setChoix({ id: String(r.id), filtre, rouverte: true }); haut.current?.focus(); }}
           onEffacer={() => { oublierTexte(client, String(r.id)); direEchec(String(r.id), 'repondre', null); haut.current?.focus(); }}
         />
       ))}
@@ -272,7 +260,7 @@ export function ReponsesPage() {
                       partie={partie}
                       stopOuvert={stopOuvert}
                       onStopOuvert={(ouvert) => { if (ouvert) ouvrirStop(selection); else setStopPour((p) => (p === selection ? null : p)); }}
-                      echecStop={echecs.find((e) => e.geste === 'stop' && e.id === selection)?.texte ?? null}
+                      echecStop={stops.find((s) => String(s.reponse.id) === selection)?.texte ?? null}
                       onGeste={(nom, resume) => setConfirmation({ nom, resume })}
                       onEchec={(geste, echec) => {
                         // Un nouveau geste efface l'avis d'une touche sans effet ; pas le résultat tardif d'un geste d'avant, il pourrait cacher un STOP non enregistré.

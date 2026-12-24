@@ -83,12 +83,12 @@ final class EffetsClassement
 
     /**
      * Inscriptions du retour (injection de l'événement, sinon rattachement), à défaut les inscriptions ACTIVES de l'espace
-     * pour l'empreinte de l'expéditeur.
+     * pour l'empreinte de l'expéditeur. `$activesSeulement` faux : tous statuts, car un STOP déjà posé a fermé l'inscription.
      *
      * @param  LigneEffets  $l
      * @return list<string>
      */
-    private function inscriptionsVisees(string $ws, object $l): array
+    private function inscriptionsVisees(string $ws, object $l, bool $activesSeulement = true): array
     {
         $injection = DB::table('envoi_evenements')->where('workspace_id', $ws)->where('id', $l->evenement_id)->value('id_injection')
             ?? DB::table('envoi_rattachements')->where('workspace_id', $ws)->where('evenement_id', $l->evenement_id)->orderByDesc('id')->value('id_injection');
@@ -99,8 +99,28 @@ final class EffetsClassement
             }
         }
 
-        return array_values(DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('statut', 'active')
+        return array_values(DB::table('envoi_inscriptions')->where('workspace_id', $ws)->when($activesSeulement, fn ($q) => $q->where('statut', 'active'))
             ->where('empreinte_adresse', $l->empreinte_expediteur)->orderBy('id')->pluck('id')->map(fn ($v): string => (string) $v)->all());
+    }
+
+    /**
+     * Entreprises liées à la réponse, corbeille comprise : celle de la fiche (geste « fiche », la seule que l'écran nomme), sinon celles
+     * des inscriptions visées.
+     *
+     * @param  LigneEffets  $l
+     * @return array<int, string> identifiant => SIREN, vide s'il manque
+     */
+    public function entreprises(string $ws, object $l): array
+    {
+        $fiche = DB::table('envoi_reponses_classements as g')
+            ->join('contacts as c', fn ($j) => $j->on('c.id', '=', 'g.contact_id')->on('c.workspace_id', '=', 'g.workspace_id'))
+            ->join('companies as o', fn ($j) => $j->on('o.id', '=', 'c.company_id')->on('o.workspace_id', '=', 'c.workspace_id'))
+            ->where('g.workspace_id', $ws)->where('g.reponse_id', $l->id)->where('g.geste', 'fiche')->orderByDesc('g.id')->limit(1)->pluck('o.siren', 'o.id');
+        $lignes = $fiche->isNotEmpty() ? $fiche : DB::table('envoi_inscriptions as i')
+            ->join('companies as o', fn ($j) => $j->on('o.id', '=', 'i.entreprise_id')->on('o.workspace_id', '=', 'i.workspace_id'))
+            ->where('i.workspace_id', $ws)->whereIn('i.id', $this->inscriptionsVisees($ws, $l, false))->distinct()->pluck('o.siren', 'o.id');
+
+        return $lignes->map(static fn ($siren): string => trim((string) $siren))->all();
     }
 
     /**

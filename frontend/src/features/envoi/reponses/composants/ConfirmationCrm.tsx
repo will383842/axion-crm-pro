@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { CheckCircle2 } from 'lucide-react';
-import { CLASSEMENTS, formaterDate } from './libelles';
+import { CLASSEMENTS, EXTENSION, formaterDate } from './libelles';
 import type { ReponseApresGeste } from './requetes';
 
 export interface ConfirmationGeste {
@@ -25,6 +25,9 @@ export function ConfirmationCrm({ confirmation }: { confirmation: ConfirmationGe
           <li>{resume.tache ? `Tâche CRM : ${resume.tache}` : 'Aucune tâche créée'}</li>
           {resume.opposition === true ? (
             <li>La personne est mise à l’écart des envois. Ses données sont conservées.</li>
+          ) : null}
+          {resume.extension_organisation ? (
+            <li className={resume.extension_organisation === 'enregistree' ? undefined : 'font-semibold text-rose-800'}>{EXTENSION[resume.extension_organisation]}</li>
           ) : null}
         </ul>
         <Link to="/envoi/reponses/traitees" className="mt-2 inline-block font-medium underline underline-offset-2">

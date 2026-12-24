@@ -17,12 +17,12 @@
  * L'ADR-14 dit « dans les deux espaces », les maquettes validées le montrent
  * dans Envoi seulement. La constante ci-dessous tranche, fausse par défaut.
  */
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Power } from 'lucide-react';
 import { toast } from 'sonner';
-import { Button, usePiegeFocus } from '@/components/ui';
-import { api } from '@/lib/api';
+import { Button, useConfirmeParRelecture, useFermetureRetenue, usePiegeFocus } from '@/components/ui';
+import { api, GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { libelleEspace, type MeAvecEspace } from '@/components/layout/WorkspaceSelector';
 import { CLE_ME } from './produits/useProduits';
 import { CLE_COMPTEURS_ENVOI, CLE_ETAT_ENVOIS, useEtatEnvois, type EtatEnvois } from './EtatEnvois';
@@ -48,7 +48,12 @@ function useArretGeneral() {
       queryClient.setQueryData(CLE_ETAT_ENVOIS, etat);
       void queryClient.invalidateQueries({ queryKey: CLE_COMPTEURS_ENVOI });
     },
-    onError: () => {
+    onError: (e) => {
+      // Réponse perdue : la fenêtre le dit, et l'état relu montre si les envois sont arrêtés.
+      if (reponsePerdue(e)) {
+        void queryClient.invalidateQueries({ queryKey: CLE_ETAT_ENVOIS });
+        return;
+      }
       toast.error(
         'Les envois n’ont pas pu être arrêtés. Réessayez ; si cela persiste, suspendez les boîtes une à une ou demandez à un administrateur.',
       );
@@ -56,10 +61,16 @@ function useArretGeneral() {
   });
 }
 
+const HORS_LIGNE = 'Vous êtes hors ligne : l’arrêt n’est pas encore demandé, les envois continuent. Il sera demandé au retour de la connexion ; gardez cette page ouverte.';
+
 /** Le bouton rouge de l'en-tête et sa confirmation. */
 export function ToutArreter() {
   const [confirmation, setConfirmation] = useState(false);
   const arreter = useArretGeneral();
+  const { data: etat } = useEtatEnvois(confirmation);
+  const fermer = () => { setConfirmation(false); arreter.reset(); };
+  const retenue = useFermetureRetenue(arreter.isPending, fermer, arreter.isPaused, HORS_LIGNE);
+  useConfirmeParRelecture(arreter.error, etat?.etat === 'arrete', () => { toast.success('C’est confirmé : les envois sont arrêtés.'); fermer(); });
 
   return (
     <>
@@ -82,7 +93,8 @@ export function ToutArreter() {
       {confirmation ? (
         <ConfirmationToutArreter
           enCours={arreter.isPending}
-          onAnnuler={() => setConfirmation(false)}
+          avis={<>{reponsePerdue(arreter.error) ? <p role="alert" className="mt-3 text-sm text-rose-700">{GESTE_PERDU} Demandez de nouveau l’arrêt : le demander deux fois est sans risque.</p> : null}{retenue.avis}</>}
+          onAnnuler={retenue.fermer}
           onConfirmer={() => arreter.mutate(undefined, { onSuccess: () => setConfirmation(false) })}
         />
       ) : null}
@@ -97,10 +109,12 @@ export function ToutArreter() {
  */
 function ConfirmationToutArreter({
   enCours,
+  avis,
   onAnnuler,
   onConfirmer,
 }: {
   enCours: boolean;
+  avis: ReactNode;
   onAnnuler: () => void;
   onConfirmer: () => void;
 }) {
@@ -140,6 +154,7 @@ function ConfirmationToutArreter({
           fait par une commande locale journalisée : <code className="font-mono text-xs">{COMMANDE_REPRISE}</code>, à lancer sur le serveur par l’exploitant de la
           plateforme ; demandez-lui la reprise.
         </p>
+        {avis}
         <div className="mt-5 flex justify-end gap-2">
           <Button variant="secondary" onClick={onAnnuler}>
             Ne rien changer

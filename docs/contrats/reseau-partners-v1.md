@@ -39,13 +39,14 @@ Une clé du site n'ouvre que les routes nommées dans `CRM_PARTNERS_SITE_ROUTES`
 - **Statut `suspendu` : hors campagnes, déclarations et compléments refusés** (`apporteur_inactif`). De même pour `en_attente`
   et `termine`. La synchro, les indicateurs et le démenti restent acceptés.
 - **`emis_le`** : date et heure d'émission, ISO 8601 avec fuseau. Pour la synchro et les indicateurs, le plus récent gagne.
-- `apporteur_ref` et `reference_externe` valent `site:apporteur:<uuid>`. Le CRM admet d'autres formes, mais ses événements
+- `apporteur_ref` et `reference_externe` valent `site:apporteur:<uuid>`, **uuid en minuscules**, toujours écrit de même. Le CRM admet d'autres formes, mais ses événements
   sortants (§ 7) ne savent désigner que celle-là.
 
 ## 2. `reseau-apporteur-synchro` — la fiche de l'apporteur
 
 Drapeau `CRM_PARTNERS_RESEAU_APPORTEUR_SYNCHRO`. `type` : `particulier` ou `societe`. `statut` : `en_attente`, `actif`, `suspendu` ou
 `termine`. Les deux dates du contrat (`AAAA-MM-JJ`) sont facultatives. Aucun nom, IBAN, adresse ni commission.
+L'uuid de `reference_externe` est en minuscules : le CRM garde la référence telle quelle, et une autre casse serait un autre apporteur.
 
 <!-- exemple: demande reseau-apporteur-synchro -->
 ```json
@@ -282,8 +283,9 @@ Code de référence : `NePasDemarcherController` et `NePasDemarcher`. Drapeau `C
 | 200 `{"recues":2,"ajoutees":1}` | lignes du message, lignes réellement écrites |
 | 401 `stale_signature`, `bad_signature` | horodatage absent, hors délai ou requête déjà reçue ; signature fausse |
 | 422 `invalid_payload`, `invalid_entry` | corps refusé ; ligne refusée (son rang, à partir de 0, est dans `message`) |
-| 429 | plus de 600 requêtes par minute et par IP |
+| 429 | plus de 600 requêtes par minute et par IP, compteur commun à `site-sync`, `site-sync/gdpr` et `ne-pas-demarcher` |
 | 503 `canal_ferme`, `workspace_introuvable`, `replay_guard_unavailable` | rien n'est écrit : réessayer plus tard, signé de nouveau |
+| autre 5xx, ou pas de réponse | une partie a pu être écrite : renvoyer le même corps, signé de nouveau ; les lignes déjà écrites ne sont pas doublées |
 
 ### `reseau_attribution_historique` — historique des présentations
 

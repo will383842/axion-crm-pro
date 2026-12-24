@@ -1,6 +1,7 @@
 import { useId, useState, type FormEvent } from 'react';
 import { Send } from 'lucide-react';
 import { Button } from '@/components/ui';
+import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { messageErreur } from '../../infrastructure/composants/format';
 import { useRaccourcis, useRepondre } from './requetes';
 
@@ -84,7 +85,9 @@ export function FormulaireReponse({ id, onEnvoyee }: { id: string; onEnvoyee?: (
       </div>
       {repondre.isError ? (
         <p role="alert" className="text-sm text-rose-700">
-          {messageErreur(repondre.error, 'La réponse n’a pas pu partir. Rien n’est perdu : réessayez dans un instant.')}
+          {reponsePerdue(repondre.error)
+            ? `${GESTE_PERDU} Regardez les échanges ci-dessus avant de recommencer : votre réponse pourrait partir deux fois.`
+            : messageErreur(repondre.error, 'La réponse n’a pas pu partir. Rien n’est perdu : réessayez dans un instant.')}
         </p>
       ) : null}
     </form>

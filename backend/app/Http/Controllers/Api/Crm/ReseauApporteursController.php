@@ -53,7 +53,7 @@ class ReseauApporteursController extends ConsoleController
     }
 
     /**
-     * V2-31b — lien « Voir dans le CRM Pro » du site : uuid (minuscules) => identifiant de la fiche, rien d'autre.
+     * V2-31b — lien « Voir dans le CRM Pro » du site : uuid (minuscules) => identifiant de la fiche, rien d'autre. La casse de la référence gardée ne compte pas.
      * Inconnu, mal formé, espace absent ou sans droit (`bootstrap/app.php`) : le même 404.
      */
     public function lien(string $uuid): JsonResponse
@@ -64,7 +64,8 @@ class ReseauApporteursController extends ConsoleController
 
         return $this->dansEspace(function (string $espace) use ($uuid): JsonResponse {
             $id = DB::table('reseau_apporteurs')->where('workspace_id', $espace)
-                ->where('reference_externe', ReseauApporteurOutbound::PREFIXE_REF . $uuid)->value('id');
+                ->whereRaw('lower(reference_externe) = ?', [ReseauApporteurOutbound::PREFIXE_REF . $uuid]) // la synchro garde la casse reçue
+                ->orderByRaw('reference_externe = ? DESC', [ReseauApporteurOutbound::PREFIXE_REF . $uuid])->orderBy('cree_le')->value('id');
 
             return $id === null ? self::introuvable() : response()->json(['data' => ['id' => $id]]);
         }, self::introuvable());

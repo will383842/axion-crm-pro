@@ -1,8 +1,8 @@
 /**
  * Mes tâches — onglet du tableau de bord (maquette `taches.html`, validée par Will).
  *
- * Trois groupes : en retard, aujourd'hui, cette semaine ; puis les tâches
- * faites. Les tâches viennent de `activities` (type `task`) ; celles créées par
+ * Quatre groupes : en retard, aujourd'hui, cette semaine, plus tard ; puis les
+ * tâches faites. Les tâches viennent de `activities` (type `task`) ; celles créées par
  * une réponse d'Envoi portent leur origine. Le rappel du matin est un réglage.
  * « Aujourd'hui » vient du serveur : jamais de l'horloge du navigateur.
  */
@@ -238,7 +238,7 @@ function MesTachesPageContenu() {
 
           {sansRien ? (
             <Card padding="lg">
-              <EmptyState title="Rien à faire aujourd’hui" description="Toutes vos tâches sont faites." icon={<ListChecks />} />
+              <EmptyState title="Rien à faire aujourd’hui" description={groupes.plusTard.length > 0 ? 'Vos prochaines tâches sont dans « Plus tard ».' : 'Toutes vos tâches sont faites.'} icon={<ListChecks />} />
             </Card>
           ) : null}
 
@@ -261,6 +261,13 @@ function MesTachesPageContenu() {
               {groupes.semaine.length > 0 ? (
                 <Groupe id="titre-semaine" titre="Cette semaine">
                   {groupes.semaine.map((t) => (
+                    <LigneTache key={t.id} tache={t} avecDate />
+                  ))}
+                </Groupe>
+              ) : null}
+              {groupes.plusTard.length > 0 ? (
+                <Groupe id="titre-plus-tard" titre="Plus tard" mot={`${groupes.plusTard.length} après dimanche`}>
+                  {groupes.plusTard.map((t) => (
                     <LigneTache key={t.id} tache={t} avecDate />
                   ))}
                 </Groupe>

@@ -4,7 +4,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { Card, EmptyState, PageHeader, QueryErrorState, SearchInput } from '@/components/ui';
+import { Card, EmptyState, PageHeader, QueryErrorState, SearchInput, Skeleton } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useConsoleFeaturesQuery } from '@/features/crm-console/useConsoleFeatures';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
@@ -64,13 +64,18 @@ export function ApporteursPage() {
 
       {liste.error !== null && liste.data === undefined ? (
         <QueryErrorState error={liste.error} contexte="la liste des apporteurs" onRetry={() => void liste.refetch()} />
-      ) : lignes.length === 0 && !liste.isPending && !droitEnLecture ? (
+      ) : liste.isPending || (lignes.length === 0 && (droitEnLecture || liste.isPlaceholderData)) ? (
+        <div role="status" aria-label="Chargement des apporteurs">
+          <Skeleton className="h-40 w-full" />
+        </div>
+      ) : lignes.length === 0 ? (
         lisible === true
           ? <EmptyState title="Aucun apporteur" description="Aucun apporteur sous contrat n'a encore été reçu dans cette vue." />
           : <EmptyState title="Rien à afficher" description="Nous ne savons pas si votre compte peut lire cette liste : elle est peut-être vide, ou réservée." />
       ) : (
         <Card>
-          <table className="w-full text-sm">
+          <div role="group" aria-label="Tableau des apporteurs" tabIndex={0} className="overflow-x-auto">
+          <table className="w-full min-w-[720px] text-sm">
             <thead>
               <tr className="text-left">
                 <th scope="col">Référence</th>
@@ -94,6 +99,7 @@ export function ApporteursPage() {
               ))}
             </tbody>
           </table>
+          </div>
         </Card>
       )}
       <Pagination page={page} lastPage={dernierePage} total={liste.data?.meta.total} onChange={allerPage} />

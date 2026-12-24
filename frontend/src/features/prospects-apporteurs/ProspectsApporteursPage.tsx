@@ -103,7 +103,8 @@ export function ProspectsApporteursPage() {
         <EmptyState icon={<Handshake className="h-10 w-10" />} title="Aucun prospect pour l’instant" description="Ils apparaissent ici dès que la collecte en a repéré sur un site." />
       ) : (
         <>
-          <table className="w-full text-left text-sm">
+          <div role="group" aria-label="Tableau des prospects" tabIndex={0} className="overflow-x-auto">
+          <table className="w-full min-w-[600px] text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 text-xs uppercase text-slate-500 dark:border-slate-700">
                 <th className="py-2 pr-3">Nom</th><th className="py-2 pr-3">Téléphone</th><th className="py-2 pr-3">Localisation</th><th className="py-2">Site</th>
@@ -122,6 +123,7 @@ export function ProspectsApporteursPage() {
               ))}
             </tbody>
           </table>
+          </div>
           <div className="mt-4 flex items-center gap-3 text-sm">
             <button type="button" disabled={page <= 1} onClick={() => allerPage(page - 1)} className="rounded border px-3 py-1 disabled:opacity-50">Précédent</button>
             <span>Page {page} sur {dernierePage} — {total} prospect(s)</span>

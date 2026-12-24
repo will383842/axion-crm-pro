@@ -163,7 +163,8 @@ export function EnvoisPressePage() {
         />
       ) : (
         <Card padding="none" className="overflow-hidden">
-          <table className="w-full text-sm">
+          <div role="group" aria-label="Tableau des envois" tabIndex={0} className="overflow-x-auto">
+          <table className="w-full min-w-[720px] text-sm">
             <thead>
               <tr className="border-b border-slate-200 text-xs uppercase text-slate-500 dark:border-slate-800">
                 <th className="px-4 py-2 text-left">Date</th>
@@ -213,6 +214,7 @@ export function EnvoisPressePage() {
               ))}
             </tbody>
           </table>
+          </div>
         </Card>
       )}
     </div>

@@ -72,6 +72,22 @@ export function ContactsHubPage() {
   );
 }
 
+/** Une vue vide dit pourquoi elle l'est et comment en sortir (« Contacts actifs » est la vue par défaut). */
+function VueVide({ filtree, base, onEffacer, onToutVoir }: { filtree: boolean; base: Temperature; onEffacer: () => void; onToutVoir: () => void }) {
+  const actifs = base === 'actifs';
+  const description = filtree
+    ? 'Aucune fiche ne correspond à ces filtres.'
+    : actifs
+      ? 'Cette vue montre les fiches qui vous ont contacté ou dont l’étape a avancé. Les fiches collectées et encore « nouvelles » n’apparaissent pas ici.'
+      : 'Les fiches arrivent du site (formulaires, rendez-vous, avis), de la collecte et des imports.';
+  const action = filtree ? (
+    <Button variant="secondary" onClick={onEffacer}>Effacer les filtres</Button>
+  ) : actifs ? (
+    <Button variant="secondary" onClick={onToutVoir}>Voir toute la base</Button>
+  ) : null;
+  return <EmptyState title="Aucun contact dans cette vue" description={description} action={action} />;
+}
+
 function ContactsHubContent() {
   const { refuse } = useMesPermissions();
   const cochable = !(refuse('modifier') && refuse('exporter'));
@@ -348,9 +364,11 @@ function ContactsHubContent() {
         {echecListe ? null : list.isLoading || list.isPlaceholderData ? (
           <ConsoleListSkeleton />
         ) : rows.length === 0 ? (
-          <EmptyState
-            title="Aucun contact dans cette vue"
-            description="Les fiches arrivent automatiquement depuis le site (formulaires, RDV, avis) — rien à créer ici."
+          <VueVide
+            filtree={search !== '' || country !== '' || prospection !== '' || tab !== 'tous'}
+            base={temperature}
+            onEffacer={() => filtrer({ type: 'tous', recherche: '', pays: '', prospection: '' })}
+            onToutVoir={() => filtrer({ base: 'tous' })}
           />
         ) : (
           <Card padding="none" className="overflow-hidden">

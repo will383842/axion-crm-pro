@@ -1,0 +1,209 @@
+<?php
+
+namespace App\Crm\Ingest;
+
+use App\Crm\FichesProtegees;
+use App\Crm\Propositions\Propositions;
+use App\Crm\ProvenanceTiers\ProvenanceTiers;
+use App\Crm\Sites\SiteFiable;
+use App\Models\Company;
+use App\Models\Contact;
+use App\Models\User;
+use App\Support\MasquageCoordonnees;
+use Illuminate\Support\Facades\DB;
+use stdClass;
+
+/**
+ * MC-06 — ce que l'écran « À valider » montre : la file, une transmission face à ses fiches candidates (avant, puis après), le journal.
+ * LECTURE SEULE, dans le contexte de l'espace. L'apporteur n'apparaît nulle part ici (`NomApporteur`, une transmission à la fois) : ni
+ * filtre, ni tri, ni compte par apporteur (garde MC-09).
+ *
+ * Les fiches sortent par leurs MODÈLES (`Company`, `Contact`) : `MasqueProvenanceTiers` ôte les origines tiers à tout autre rôle.
+ */
+final class SituationEnrichissement
+{
+    public const STATUTS = ['a_valider', 'a_arbitrer', 'validee', 'refusee', 'opposee', 'remplacee', 'annulee', 'effacee'];
+
+    public const TYPES = ['entreprise', 'entreprise_interlocuteur', 'media'];
+
+    /** Clé de la transmission => colonne de la fiche. */
+    public const COLONNES = [
+        Propositions::ENTREPRISE => ['siren' => 'siren', 'siret' => 'siret', 'denomination' => 'denomination', 'code_postal' => 'postcode', 'ville' => 'city', 'site_web' => 'website'],
+        Propositions::PERSONNE => ['prenom' => 'first_name', 'nom' => 'last_name', 'fonction' => 'title', 'email' => 'email', 'telephone' => 'phone'],
+    ];
+
+    /** Un humain peut accepter la valeur transmise à la place de celle de la fiche. */
+    public const ACCEPTABLES = ['entreprise.denomination', 'entreprise.code_postal', 'entreprise.ville', 'personne.fonction', 'personne.telephone'];
+
+    /**
+     * @param  list<string>  $statuts
+     * @return array{data: list<array<string, mixed>>, total: int}
+     */
+    public function file(string $espace, array $statuts, ?string $type, int $page, int $parPage): array
+    {
+        $q = DB::table('reseau_enrichissements')->where('workspace_id', $espace)->whereIn('statut', $statuts);
+        if ($type !== null) {
+            $q->where('type', $type);
+        }
+        $total = (clone $q)->count();
+        $lignes = $q->orderBy('recu_le')->orderBy('id')->forPage($page, $parPage)->get(['id', 'type', 'statut', 'action_proposee', 'charge', 'candidats', 'recu_le']);
+
+        return ['total' => $total, 'data' => array_values($lignes->map(static function (stdClass $l): array {
+            $transmis = self::transmis($l);
+
+            return ['id' => (int) $l->id, 'type' => $l->type, 'statut' => $l->statut, 'action_proposee' => $l->action_proposee, 'recu_le' => $l->recu_le,
+                'entreprise' => $transmis[Propositions::ENTREPRISE]['denomination'] ?? null,
+                'personne' => trim(($transmis[Propositions::PERSONNE]['prenom'] ?? '') . ' ' . ($transmis[Propositions::PERSONNE]['nom'] ?? '')) ?: null,
+                'candidats' => count((array) json_decode((string) $l->candidats, true))];
+        })->all())];
+    }
+
+    /** @return ?array<string, mixed> `null` : pas dans cet espace */
+    public function detail(string $espace, int $id): ?array
+    {
+        $l = DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $id)
+            ->first(['id', 'type', 'statut', 'action_proposee', 'charge', 'candidats', 'lot_id', 'recu_le', 'decidee_le']);
+        if (! $l instanceof stdClass) {
+            return null;
+        }
+        $transmis = self::transmis($l);
+        $candidats = AppliquerEnrichissement::candidats($l->candidats) ?? [Propositions::ENTREPRISE => [], Propositions::PERSONNE => []];
+        $entreprises = Company::query()->withTrashed()->where('workspace_id', $espace)->whereIn('id', array_keys($candidats[Propositions::ENTREPRISE]))
+            ->get(['id', 'metadata', 'field_origins', 'deleted_at', ...array_values(self::COLONNES[Propositions::ENTREPRISE])]);
+        $personnes = Contact::query()->withTrashed()->where('workspace_id', $espace)->whereIn('id', array_keys($candidats[Propositions::PERSONNE]))
+            ->get(['id', 'company_id', 'field_origins', 'deleted_at', ...array_values(self::COLONNES[Propositions::PERSONNE])]);
+        $rendre = static fn (string $entite, Company|Contact $m): array => ['motif' => $candidats[$entite][(int) $m->id]] + self::candidate($entite, $m->toArray(), $transmis[$entite] ?? []);
+
+        return [
+            'id' => (int) $l->id, 'type' => $l->type, 'statut' => $l->statut, 'action_proposee' => $l->action_proposee, 'recu_le' => $l->recu_le,
+            'decidee_le' => $l->decidee_le, 'lot_id' => $l->statut === 'opposee' ? null : $l->lot_id, 'empreinte' => EmpreinteSituation::de($espace, $l),
+            'transmis' => $transmis === [] ? null : array_map(static fn (?array $v): ?array => $v === null ? null : self::masquer($v), $transmis),
+            'entreprises_candidates' => array_values($entreprises->map(static fn (Company $m): array => $rendre(Propositions::ENTREPRISE, $m))->all()),
+            'personnes_candidates' => array_values($personnes->map(static fn (Contact $m): array => $rendre(Propositions::PERSONNE, $m))->all()),
+        ];
+    }
+
+    /** @return array{data: list<array<string, mixed>>, total: int} décisions, les plus récentes d'abord, avec leurs gestes */
+    public function journal(string $espace, int $page, int $parPage): array
+    {
+        $q = DB::table('reseau_enrichissements')->where('workspace_id', $espace)->whereNotNull('decidee_le');
+        $total = (clone $q)->count();
+        $lignes = $q->orderByDesc('decidee_le')->orderByDesc('id')->forPage($page, $parPage)
+            ->get(['id', 'type', 'statut', 'lot_id', 'cible_entreprise_id', 'cible_contact_id', 'decidee_par', 'decidee_le']);
+        $gestes = DB::table('reseau_enrichissements_journal')->where('workspace_id', $espace)->whereIn('enrichissement_id', $lignes->pluck('id')->all())->orderBy('id')
+            ->get(['enrichissement_id', 'lot_id', 'entite', 'entite_id', 'geste', 'champ', 'valeur_avant', 'valeur_apres', 'origine_avant', 'par', 'le'])->groupBy('enrichissement_id');
+        $comptes = User::query()->withTrashed()->whereIn('id', [...$lignes->pluck('decidee_par')->filter()->all(), ...$gestes->flatten()->pluck('par')->filter()->all()])->pluck('name', 'id');
+        $limite = now()->subDays(AnnulerLotEnrichissement::JOURS);
+
+        return ['total' => $total, 'data' => array_values($lignes->map(static fn (stdClass $l): array => [
+            'id' => (int) $l->id, 'type' => $l->type, 'statut' => $l->statut,
+            // Sur une ligne opposée, `lot_id` marque un carnet fermé, pas un lot : le lot se lit dans ses gestes.
+            'lot_id' => $l->statut === 'opposee' ? ($gestes[$l->id] ?? collect())->first()?->lot_id : $l->lot_id, 'decidee_le' => $l->decidee_le, 'decidee_par' => $comptes[$l->decidee_par] ?? null,
+            'entreprise_id' => $l->cible_entreprise_id === null ? null : (int) $l->cible_entreprise_id, 'contact_id' => $l->cible_contact_id === null ? null : (int) $l->cible_contact_id,
+            'annulable' => $l->statut === 'validee' && $limite->lte((string) $l->decidee_le),
+            'gestes' => array_values(($gestes[$l->id] ?? collect())->map(static fn (stdClass $g): array => [
+                'geste' => $g->geste, 'entite' => $g->entite, 'entite_id' => (int) $g->entite_id, 'champ' => $g->champ,
+                // Ni l'empreinte d'une fiche créée, ni le numéro d'une proposition : ce sont des repères internes.
+                'valeur_avant' => self::masquerColonne($g->champ, $g->valeur_avant), 'valeur_apres' => $g->geste === 'fiche_creee' ? null : self::masquerColonne($g->champ, $g->valeur_apres),
+                'origine_avant' => $g->geste === 'rattachement' ? null : self::origineLisible(JournalEnrichissement::lireOrigine($g->origine_avant)[0]), 'le' => $g->le, 'par' => $comptes[$g->par] ?? null,
+            ])->all()),
+        ])->all())];
+    }
+
+    /** Téléphone et e-mail suivent la règle de masquage de tout le CRM. */
+    public static function masquerColonne(?string $colonne, ?string $valeur): ?string
+    {
+        if (! MasquageCoordonnees::requis()) {
+            return $valeur;
+        }
+
+        return match ($colonne) {
+            'phone' => MasquageCoordonnees::telephone($valeur),
+            'email' => MasquageCoordonnees::email($valeur),
+            default => $valeur,
+        };
+    }
+
+    /** @return array<string, ?array<string, mixed>> vide : charge vidée (opposée, effacée) */
+    private static function transmis(stdClass $ligne): array
+    {
+        $charge = json_decode((string) $ligne->charge, true, 512, JSON_THROW_ON_ERROR);
+        if (! is_array($charge) || ! is_array($charge['entreprise'] ?? null)) {
+            return [];
+        }
+        $garder = static fn (string $entite, array $v): array => array_intersect_key($v, self::COLONNES[$entite]);
+
+        return [Propositions::ENTREPRISE => $garder(Propositions::ENTREPRISE, $charge['entreprise']),
+            Propositions::PERSONNE => is_array($charge['personne'] ?? null) ? $garder(Propositions::PERSONNE, $charge['personne']) : null];
+    }
+
+    /**
+     * @param  array<string, mixed>  $valeurs  par clé de la transmission
+     * @return array<string, mixed>
+     */
+    private static function masquer(array $valeurs): array
+    {
+        foreach (['email' => 'email', 'telephone' => 'phone'] as $cle => $colonne) {
+            if (is_string($valeurs[$cle] ?? null)) {
+                $valeurs[$cle] = self::masquerColonne($colonne, $valeurs[$cle]);
+            }
+        }
+
+        return $valeurs;
+    }
+
+    /**
+     * Une fiche candidate, champ par champ : avant, transmis, après une validation sans conflit accepté.
+     *
+     * @param  array<string, mixed>  $f  fiche SÉRIALISÉE par son modèle
+     * @param  array<string, mixed>  $transmis
+     * @return array<string, mixed>
+     */
+    private static function candidate(string $entite, array $f, array $transmis): array
+    {
+        $fiche = (object) $f;
+        $entreprise = (int) ($entite === Propositions::ENTREPRISE ? $f['id'] : $f['company_id']);
+        $origines = OriginesDesChamps::decoder($f['field_origins'] ?? null);
+        $champs = [];
+        foreach (self::COLONNES[$entite] as $cle => $colonne) {
+            $avant = is_string($f[$colonne] ?? null) && trim($f[$colonne]) !== '' ? trim($f[$colonne]) : null;
+            $nouvelle = is_string($transmis[$cle] ?? null) && trim($transmis[$cle]) !== '' ? trim($transmis[$cle]) : null;
+            if ($avant === null && $nouvelle === null) {
+                continue;
+            }
+            $effet = $nouvelle === null ? 'garde' : self::effet($fiche, $entite . '.' . $cle, $colonne, $avant, $nouvelle, $entreprise);
+            $champs[] = ['champ' => $entite . '.' . $cle, 'avant' => self::masquerColonne($colonne, $avant), 'origine_avant' => $origines[$colonne] ?? null,
+                'transmis' => self::masquerColonne($colonne, $nouvelle), 'apres' => self::masquerColonne($colonne, $effet === 'rempli' ? $nouvelle : $avant), 'effet' => $effet];
+        }
+
+        return ['id' => (int) $f['id'], 'entreprise_id' => $entreprise, 'a_la_corbeille' => $f['deleted_at'] !== null, 'protegee' => FichesProtegees::estProtegee($entreprise), 'champs' => $champs];
+    }
+
+    /**
+     * Ce que ferait la validation (mêmes règles que `AppliquerEnrichissement`) : `identique`, `rempli`, `conflit` (à accepter ou laisser en
+     * proposition), `bloquant` (identifiant différent, ou SIREN qui contredit le SIRET de la fiche : la validation sera refusée), `laisse` (reste dans la file).
+     */
+    private static function effet(stdClass $fiche, string $champ, string $colonne, ?string $avant, string $nouvelle, int $entreprise): string
+    {
+        $identique = $avant !== null && match ($colonne) {
+            'email' => mb_strtolower($avant) === mb_strtolower($nouvelle),
+            'phone' => ! Propositions::modifieeDepuis($fiche, $colonne, $nouvelle),
+            default => $avant === $nouvelle,
+        };
+        $protege = AppliquerEnrichissement::protege($fiche, $colonne, $entreprise);
+
+        return match (true) {
+            $identique => 'identique',
+            in_array($champ, self::ACCEPTABLES, true) => $avant === null && ! $protege ? 'rempli' : 'conflit',
+            in_array($colonne, ['first_name', 'last_name'], true) => 'laisse',
+            $colonne === 'website' => $avant === null && ! $protege && ! SiteFiable::marqueurVerifie($fiche->metadata ?? null) && preg_match('#^https?://#i', $nouvelle) === 1 ? 'rempli' : 'laisse',
+            $avant !== null, $colonne === 'siren' && AppliquerEnrichissement::sirenIncoherent($fiche, $nouvelle) => 'bloquant',
+            default => $protege ? 'laisse' : 'rempli',
+        };
+    }
+
+    private static function origineLisible(?string $origine): ?string
+    {
+        return in_array($origine, ProvenanceTiers::ORIGINES, true) && ! ProvenanceTiers::lisible() ? null : $origine;
+    }
+}

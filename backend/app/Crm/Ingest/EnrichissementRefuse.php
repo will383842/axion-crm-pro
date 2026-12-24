@@ -28,6 +28,9 @@ final class EnrichissementRefuse extends RuntimeException
 
     public const CIBLE_INCONNUE = 'cible_inconnue';
 
+    /** « Mettre à jour » alors qu'aucune fiche ne correspond : jamais une création à la place. */
+    public const AUCUNE_CANDIDATE = 'aucune_candidate';
+
     /** Cible à la corbeille : jamais restaurée automatiquement. */
     public const FICHE_A_LA_CORBEILLE = 'fiche_a_la_corbeille';
 
@@ -43,7 +46,29 @@ final class EnrichissementRefuse extends RuntimeException
     /** Le champ n'est plus vide au moment d'écrire : rien n'est écrit, à revoir. */
     public const SITUATION_CHANGEE = 'situation_changee';
 
-    public function __construct(public readonly string $motif)
+    /** Rattacher sans personne transmise : rien à rattacher. */
+    public const PERSONNE_ABSENTE = 'personne_absente';
+
+    /** Champ « accepté » alors qu'il n'y a rien à trancher dessus. */
+    public const CHAMP_SANS_CONFLIT = 'champ_sans_conflit';
+
+    /** Lot de la sélection multiple : inconnu, d'un autre compte, déjà annulé ou commencé depuis trop longtemps. */
+    public const LOT_INVALIDE = 'lot_invalide';
+
+    /** MC-05 : ce lot est déjà annulé (409). */
+    public const LOT_DEJA_ANNULE = 'lot_deja_annule';
+
+    /** MC-05 : plus de 90 jours (410). */
+    public const LOT_TROP_ANCIEN = 'lot_trop_ancien';
+
+    /** Précision : ce qui bloque est à la corbeille (fiche proche, ou qui porte déjà l'identifiant). La restaurer est un geste humain. */
+    public const A_LA_CORBEILLE = 'fiche_a_la_corbeille';
+
+    /** Précision : une entreprise proche refuse toute prospection. */
+    public const ENTREPRISE_OPPOSEE = 'entreprise_opposee';
+
+    /** @param  self::A_LA_CORBEILLE|self::ENTREPRISE_OPPOSEE|null  $precision  pour que le message dise la vraie raison */
+    public function __construct(public readonly string $motif, public readonly ?string $precision = null)
     {
         parent::__construct('Enrichissement refusé : ' . $motif);
     }

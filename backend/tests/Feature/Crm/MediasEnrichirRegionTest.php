@@ -336,19 +336,35 @@ test('numéro opposé, d un contact qui refuse, ou d un journaliste connu : jama
     expect(merLigne($id)->email)->toBe('redaction@zorglub-hebdo.fr')->and(merLigne($id)->phone)->toBeNull();
 })->with(['opt_out', 'contact', 'journaliste']);
 
-test('organisation opposée, ou adresse de la fiche opposée : ni e-mail ni téléphone, le site seulement', function () {
-    $fiche = merFiche($this->espace, ['email_generic' => 'stop@zz-editrice.test']);
+test('éditeur opposé (organisation, adresse, plainte) : ni site, ni e-mail, ni téléphone ; un rebond dur ne ferme que l adresse', function (string $cas, bool $libre) {
+    $adresse = 'stop@zz-editrice.test';
+    $fiche = merFiche($this->espace, ['email_generic' => $adresse]);
     $id = merMedia($this->espace, MER_NOM, ['company_id' => $fiche]);
-    DB::table('opt_out')->insert(['email_hash' => ListeSuppression::empreinte('stop@zz-editrice.test'), 'scope' => 'business', 'source' => 'test', 'created_at' => now()]);
+    match ($cas) {
+        'organisation' => F::opposerOrganisation($this->espace, (string) DB::table('companies')->where('id', $fiche)->value('siren')),
+        'autre espace' => F::opposerOrganisation(F::espace('zz-autre'), (string) DB::table('companies')->where('id', $fiche)->value('siren')),
+        'désinscription' => DB::table('opt_out')->insert(['email_hash' => ListeSuppression::empreinte($adresse), 'scope' => 'business', 'source' => 'test', 'created_at' => now()]),
+        default => ListeSuppression::inscrire($adresse, $cas, 'test'),
+    };
+    $avant = merLigne($id);
     merReseau(merZorglub());
 
-    merLancer();
+    $r = merLancer();
 
-    $m = merLigne($id);
-    expect($m->website)->not->toBeNull()->and($m->email)->toBeNull()->and($m->phone)->toBeNull()
-        // Et la tâche planifiée `media:enrich`, sans règle d'opposition, ne repassera pas derrière.
-        ->and(json_decode((string) $m->socials, true)['contacts_scraped_at'])->not->toBeNull();
-});
+    if ($libre) {
+        expect(merLigne($id)->website)->not->toBeNull()->and(merLigne($id)->email)->toBe('redaction@zorglub-hebdo.fr')->and(merLigne($id)->phone)->toBe('0199000001');
+
+        return;
+    }
+    // La ligne n'est pas touchée, le refus est compté (site, adresse, numéro) et tracé sans aucune valeur : le média n'est pas repris.
+    $traces = DB::table('business_events')->where('resource_type', 'media')->where('resource_id', (string) $id)->pluck('context', 'action')->all();
+    expect(merLigne($id))->toEqual($avant)->and($r['code'])->toBe(0)->and($r['sortie'])->toMatch('/numéros refusés[^|]*\|\s*[3-9]\s/')
+        ->and(array_keys($traces))->toBe([MediasRegion::EVENEMENT_SANS_SITE])->and(implode('', $traces))->not->toContain('zorglub')
+        ->and(DB::table('propositions_champs')->count())->toBe(0);
+})->with([
+    'organisation' => ['organisation', false], 'désinscription' => ['désinscription', false], 'plainte' => [ListeSuppression::PLAINTE, false],
+    'rebond dur' => [ListeSuppression::REBOND_DUR, true], 'témoin : opposée ailleurs' => ['autre espace', true],
+]);
 
 test('éditeur personne physique ou de forme inconnue : jamais de téléphone', function (?string $forme) {
     $id = merMedia($this->espace, MER_NOM, ['company_id' => $forme === 'sans fiche' ? null : merFiche($this->espace, ['legal_form' => $forme])]);

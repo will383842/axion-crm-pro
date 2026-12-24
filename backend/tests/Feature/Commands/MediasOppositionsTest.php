@@ -7,8 +7,8 @@
  * (`TachesPlanifieesSansEspaceTest`). Chaque cas a son témoin non opposé et le même SIREN, libre, dans un autre espace. Données inventées.
  */
 
-use App\Crm\Medias\OppositionsIllisibles;
 use App\Envoi\Conformite\RegistreOppositionManuel;
+use App\Exceptions\OppositionsIllisibles;
 use App\Services\Domain\DomainFinderService;
 use App\Services\Email\MxEmailValidator;
 use App\Services\Legal\MentionsLegalesScraperService;
@@ -473,4 +473,153 @@ test('une tâche médias planifiée en échec alerte, sans aucune donnée ; un s
         expect($alertes)->toBe([["[MEDIAS] {$nom[0]} : la tâche planifiée est sortie en échec. Voir les lignes précédentes du journal.", []]]);
         $alertes = [];
     }
+});
+
+const MOP_REBOND = 'rebond@titre.example';
+
+/** Toutes les façons de fermer une adresse. Le rebond dur seul ne dit rien de la volonté du média. */
+dataset('motifs', [
+    'rebond dur' => [fn () => ListeSuppression::inscrire(MOP_REBOND, ListeSuppression::REBOND_DUR, 'test'), true],
+    'plainte' => [fn () => ListeSuppression::inscrire(MOP_REBOND, ListeSuppression::PLAINTE, 'test'), false],
+    'décision humaine' => [fn () => ListeSuppression::inscrire(MOP_REBOND, ListeSuppression::MANUEL, 'test'), false],
+    'rebond dur ET désinscription' => [function (): void {
+        ListeSuppression::inscrire(MOP_REBOND, ListeSuppression::REBOND_DUR, 'test');
+        DB::table('opt_out')->insert(['email_hash' => ListeSuppression::empreinte(MOP_REBOND), 'scope' => 'business', 'source' => 'test', 'created_at' => now()]);
+    }, false],
+]);
+
+test('rebond dur : l’adresse n’est jamais recopiée, le média reçoit le reste ; tout autre refus ferme tout', function (Closure $fermer, bool $libre) {
+    $fermer();
+    $fiche = fn (): int => mopFiche($this->a, ['email_generic' => MOP_REBOND]);
+    $tv = ['media_type' => 'tv', 'website' => MOP_SITE, 'phone' => '0199000001'];
+    $extraite = $fiche();
+    $herite = mopMedia($this->a, ['company_id' => $fiche()]);
+    $porteur = mopMedia($this->a, ['company_id' => mopFiche($this->a), 'email' => MOP_REBOND]);
+    $emission = mopMedia($this->a, ['media_type' => 'tv_emission', 'parent_media_id' => mopMedia($this->a, $tv + ['email' => MOP_REBOND])]);
+    // Le rebond est celui de la fiche ; l'adresse de la chaîne, elle, est bonne.
+    $autre = mopMedia($this->a, ['media_type' => 'tv_emission', 'company_id' => $fiche(), 'parent_media_id' => mopMedia($this->a, $tv + ['email' => 'contact@titre.example'])]);
+
+    expect(mopJouer('media:sync-emissions-from-parent --dry-run'))->toContain($libre ? 'Hériteraient : 1 emails, 2 sites, 2 téléphones, 0 écartées' : 'Hériteraient : 0 emails, 0 sites, 0 téléphones, 2 écartées');
+    foreach (['media:sync-emissions-from-parent', 'media:extract-from-companies', 'media:sync-from-companies'] as $commande) {
+        mopJouer($commande);
+    }
+
+    $sansAdresse = [MOP_SITE, null, '0199000001'];
+    $extrait = DB::table('media')->where('company_id', $extraite)->value('id');
+    expect($extrait === null ? MOP_RIEN : mopCoordonnees((int) $extrait))->toBe($libre ? $sansAdresse : MOP_RIEN)
+        ->and(mopCoordonnees($herite))->toBe($libre ? $sansAdresse : MOP_RIEN)
+        ->and(mopCoordonnees($porteur))->toBe($libre ? [MOP_SITE, MOP_REBOND, '0199000001'] : [null, MOP_REBOND, null])
+        ->and(mopCoordonnees($emission))->toBe($libre ? $sansAdresse : MOP_RIEN)
+        ->and(mopCoordonnees($autre))->toBe($libre ? MOP_TOUT : MOP_RIEN);
+})->with('motifs');
+
+test('rebond dur, commandes qui cherchent : le média est servi, son adresse fermée n’est ni changée ni récrite', function (Closure $fermer, bool $libre) {
+    $fermer();
+    $devine = mopMedia($this->a, ['email' => MOP_REBOND, 'website_status' => 'pending']);
+    $lu = mopMedia($this->a, ['email' => MOP_REBOND, 'website' => 'lu.example', 'website_status' => 'found']);
+    $redaction = mopMedia($this->a, ['company_id' => mopFiche($this->a, ['email_generic' => MOP_REBOND]), 'website' => 'https://libre.example', 'website_status' => 'found', 'socials' => '{"contacts_scraped_at": "2026-01-01"}']);
+    mopDevinette();
+    mopSites(static fn (): array => [[MOP_REBOND], ['0199000002']]);
+    Artisan::call('media:find-websites');
+    Artisan::call('media:enrich');
+    mopMx();
+    Artisan::call('media:generate-redaction-emails', ['--workspace' => $this->a]);
+
+    expect(mopCoordonnees($devine)[0])->toBe($libre ? MOP_SITE : null)->and(mopCoordonnees($devine)[1])->toBe(MOP_REBOND)
+        ->and(mopCoordonnees($lu))->toBe(['lu.example', MOP_REBOND, $libre ? '0199000002' : null])
+        ->and((string) DB::table('media')->where('id', $lu)->value('socials'))->not->toContain(MOP_REBOND)
+        ->and(mopCoordonnees($redaction)[1])->toBe($libre ? 'redaction@libre.example' : null);
+})->with('motifs');
+
+test('rebond dur arrivé entre la lecture du lot et l’écriture : l’adresse n’est pas gardée, le reste l’est', function () {
+    $id = mopMedia($this->a, ['company_id' => mopFiche($this->a, ['email_generic' => MOP_REBOND])]);
+    mopAvantEcriture($this->a, static fn () => ListeSuppression::inscrire(MOP_REBOND, ListeSuppression::REBOND_DUR, 'test'));
+
+    expect(Artisan::call('media:sync-from-companies'))->toBe(0)->and(mopCoordonnees($id))->toBe([MOP_SITE, null, '0199000001']);
+});
+
+test('faute de programmation pendant le contrôle : elle remonte telle quelle, rien n’est gardé', function (string $commande, int $lecture) {
+    mopMedia($this->a, ['company_id' => mopFiche($this->a, ['phone' => null]), 'website' => 'https://libre.example', 'website_status' => 'found']);
+    mopMx();
+    $photo = fn (): string => (string) json_encode(DB::table('media')->orderBy('id')->get());
+    $avant = $photo();
+    $n = 0;
+    DB::connection()->beforeExecuting(function (string $sql) use (&$n, $lecture): void {
+        if (str_contains($sql, '"envoi_oppositions_registre"') && ++$n === $lecture) {
+            throw new TypeError('faute fictive');
+        }
+    });
+    $journal = Log::spy();
+
+    if ($commande === 'media:sync-from-companies') { // un espace en échec n'arrête pas les autres : l'erreur est au journal, sous son vrai nom
+        expect(Artisan::call($commande))->toBe(1);
+        $journal->shouldHaveReceived('error')->withArgs(fn (string $m, array $c): bool => ($c['exception'] ?? null) === TypeError::class);
+    } else {
+        expect(fn () => Artisan::call($commande, ['--workspace' => $this->a]))->toThrow(TypeError::class, 'faute fictive');
+    }
+    expect($n)->toBe($lecture)->and($photo())->toBe($avant);
+})->with(['media:sync-from-companies', 'media:generate-redaction-emails', 'media:import-press-kit'])->with(['avant d’écrire' => 1, 'avant de valider' => 2]);
+
+/** Lectures du registre par espace pendant `$geste`. */
+function mopLectures(Closure $geste): int
+{
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    $geste();
+
+    return count(array_filter(DB::getQueryLog(), static fn (array $q): bool => str_contains($q['query'], '"envoi_oppositions_registre"')));
+}
+
+test('media:generate-redaction-emails : un contrôle par lot, quel que soit le nombre de médias', function () {
+    mopMx();
+    $lectures = function (int $medias): int {
+        foreach (range(1, $medias) as $i) {
+            mopMedia($this->a, ['website' => "https://t{$medias}-{$i}.example", 'website_status' => 'found']);
+        }
+
+        return mopLectures(fn () => Artisan::call('media:generate-redaction-emails', ['--workspace' => $this->a]));
+    };
+
+    expect($un = $lectures(1))->toBeGreaterThan(0)->and($lectures(12))->toBe($un)
+        ->and(DB::table('media')->where('email', 'like', 'redaction@t%')->count())->toBe(13);
+});
+
+test('media:generate-redaction-emails : --limit compte aussi les médias écartés et sans adresse', function (int $limite, array $attendus) {
+    $ids = array_map(fn (string $s): int => mopMedia($this->a, ['website' => $s, 'website_status' => 'found']), ['https://refus.example', 'pas un site', 'https://un.example', 'https://deux.example']);
+    DB::table('opt_out')->insert(['email_hash' => ListeSuppression::empreinte('redaction@refus.example'), 'scope' => 'business', 'source' => 'test', 'created_at' => now()]);
+    mopMx();
+
+    Artisan::call('media:generate-redaction-emails', ['--workspace' => $this->a, '--limit' => $limite]);
+
+    expect(Artisan::output())->toContain(' : ' . min($limite ?: 4, 4) . ' médias · ')
+        ->and(array_map(static fn (int $id): ?string => mopCoordonnees($id)[1], $ids))->toBe([null, null, ...$attendus]);
+})->with([[1, [null, null]], [2, [null, null]], [3, ['redaction@un.example', null]], 'témoin : sans limite' => [0, ['redaction@un.example', 'redaction@deux.example']]]);
+
+test('media:import-press-kit : contrôle par lot ; un refus arrivé pendant l’écriture du lot n’est pas gardé', function () {
+    $kit = static fn (string $f): array => json_decode((string) file_get_contents(database_path("data/press-kit/{$f}.json")), true);
+    [$medias, $emissions] = [$kit('medias'), $kit('emissions')];
+    $chaines = array_unique(array_column($emissions, 'chaine'));
+    // Une adresse présente UNE fois : le refus posé pendant l'écriture est annulé avec le lot, un lot suivant ne le verrait plus.
+    $adresses = array_map(static fn (?string $a): string => strtolower(trim((string) $a)), [...array_column($medias, 'email'), ...array_column($emissions, 'email'), ...array_column($emissions, 'chaine_email')]);
+    $adresse = (string) array_search(1, array_diff_key(array_count_values($adresses), ['' => 0]), true);
+    mopMx();
+    $fait = false;
+    DB::connection()->beforeExecuting(function (string $sql, array $liaisons) use (&$fait, $adresse): void {
+        if (! $fait && str_starts_with($sql, 'insert into "media"') && in_array($adresse, $liaisons, true)) {
+            $fait = true;
+            ListeSuppression::inscrire($adresse, ListeSuppression::REBOND_DUR, 'test');
+        }
+    });
+
+    $lectures = mopLectures(fn () => Artisan::call('media:import-press-kit', ['--workspace' => $this->a]));
+
+    // Deux contrôles par lot (une chaîne et ses émissions, ou 100 médias), un de plus pour le lot rejoué.
+    expect($fait)->toBeTrue()->and($lectures)->toBeLessThanOrEqual(2 * (count($chaines) + (int) ceil(count($medias) / 100)) + 2)
+        ->and(DB::table('media')->where('email', $adresse)->count())->toBe(0)
+        ->and(DB::table('media')->where('workspace_id', $this->a)->whereNotNull('email')->count())->toBeGreaterThan(50);
+    ListeSuppression::inscrire($adresse, ListeSuppression::REBOND_DUR, 'test');
+    $photo = fn (): string => (string) json_encode(DB::table('media')->orderBy('id')->get());
+    $avant = $photo();
+    Artisan::call('media:import-press-kit', ['--workspace' => $this->a]);
+    expect($photo())->toBe($avant); // rejouable : ni doublon, ni changement
 });

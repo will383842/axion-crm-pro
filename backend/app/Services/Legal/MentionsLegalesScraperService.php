@@ -9,6 +9,7 @@ use App\Models\Company;
 use App\Services\Email\EmailConfidenceService;
 use App\Services\Email\MxEmailValidator;
 use App\Services\Http\SsrfGuard;
+use App\Services\Waterfall\EcritureSiInchangee;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -206,13 +207,11 @@ class MentionsLegalesScraperService
             $genericEmail = $acceptedEmails[0];
         }
 
-        // Backfill company-level — n'écrase jamais l'existant.
-        if (! $company->email_generic && $genericEmail) {
-            $company->email_generic = $genericEmail;
-        }
-        if (! $company->phone && ! empty($phones)) {
-            $company->phone = $phones[0];
-        }
+        // Backfill company-level — n'écrase jamais l'existant, ni une saisie arrivée pendant la lecture du site.
+        EcritureSiInchangee::poser($company, array_filter([
+            'email_generic' => $company->email_generic ? null : $genericEmail,
+            'phone' => $company->phone ? null : ($phones[0] ?? null),
+        ]));
 
         // Liste COMPLETE conservée — aucun email/téléphone perdu.
         $channels = $signals['contact_channels'] ?? [];

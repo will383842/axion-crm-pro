@@ -339,11 +339,11 @@ test('tableau 2 : une opposition, quel que soit le moment, n est jamais écrite 
         expect($partout)->toContain($permis);
     }
     // (« Zorglub Marin », sans éditeur connu, compte aussi pour un téléphone non relevé.)
-    // Organisation opposée (SIREN) : le site à proposer est refusé aussi, et compté avec l'adresse et le numéro.
-    $refus = count($interdits) + (int) ($quoi === 'SIREN' && $protegee);
+    // Organisation opposée (SIREN) : le site est refusé aussi, à écrire comme à proposer, et compté avec l'adresse et le numéro.
+    $refus = count($interdits) + (int) ($quoi === 'SIREN');
     expect($r['sortie'])->toMatch($quoi === 'personne physique' ? '/personne physique\)\s*\|\s*2\s/' : '/numéros refusés[^|]*\|\s*' . $refus . '\s/');
     if ($quoi === 'SIREN') {
-        expect(DB::table('propositions_champs')->count())->toBe(0);
+        expect(DB::table('propositions_champs')->count())->toBe(0)->and($m->website)->toBeNull();
     }
 })->with([
     'adresse' => ['adresse', [MRP_ADRESSE]],

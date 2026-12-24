@@ -25,12 +25,12 @@ use Illuminate\Support\Facades\DB;
  *
  * REPRENABLE : ne traite que les médias sans email → un 2e run reprend là où le
  * 1er s'est arrêté (les emails écrits sortent d'office du périmètre). Borné par
- * `--limit`, écrit média par média. Le MX check est un simple lookup DNS
+ * `--limit`, écrit lot par lot. Le MX check est un simple lookup DNS
  * (léger), donc pas de service systemd nécessaire.
  *
  * ⚠️ JAMAIS d'adresse nominative (prénom.nom@) — uniquement des boîtes rédaction.
  *
- * Oppositions ({@see OppositionsMedia}), relues juste avant chaque écriture : ni adresse pour un média opposé, ni adresse opposée. Dans
+ * Oppositions ({@see OppositionsMedia}), lues avant l'écriture de chaque lot et relues avant de le valider : ni adresse pour un média opposé, ni adresse opposée. Dans
  * ce second cas on n'en fabrique pas une autre : ce serait contourner le refus.
  */
 class GenerateMediaRedactionEmails extends Command
@@ -131,7 +131,11 @@ class GenerateMediaRedactionEmails extends Command
 
                 $lastId = (int) $medias->last()->id;
 
+                $choisies = []; // média → adresse, écrites ensemble une fois le réseau quitté
                 foreach ($medias as $media) {
+                    if ($limit > 0 && $processed >= $limit) {
+                        break; // en tête : un média écarté ou rejeté compte aussi
+                    }
                     $processed++;
 
                     $domain = $this->extractDomain($media->website);
@@ -170,21 +174,11 @@ class GenerateMediaRedactionEmails extends Command
                         continue;
                     }
 
-                    $relu = OppositionsMedia::relire($media->id);
-                    if ($relu === null || (string) $relu[0]->email !== '') {
-                        continue; // supprimé ou saisi entre-temps
-                    }
-                    if (MediasOpposes::lire(static fn (): array => (new OppositionsMedia(new StatutOpposition, (string) $workspaceId))->permises($relu[0], $relu[1], [$chosen], []))[0] === []) {
-                        $ecartes++;
-
-                        continue;
-                    }
-                    $written += $dryRun ? 1 : $this->poser($media->id, $chosen);
-
-                    if ($limit > 0 && $processed >= $limit) {
-                        break;
-                    }
+                    $choisies[$media->id] = $chosen;
                 }
+                [$poses, $refuses] = $this->poser((string) $workspaceId, $choisies, $dryRun);
+                $written += $poses;
+                $ecartes += $refuses;
 
                 $elapsed = max(1, (int) round(microtime(true) - $start));
                 $this->info("  … {$processed} traités · {$written} emails · {$rejected} rejetés · " . round($processed / $elapsed, 1) . '/s');
@@ -203,14 +197,31 @@ class GenerateMediaRedactionEmails extends Command
     }
 
     /**
-     * Pose l'adresse si le média n'en a toujours pas. Un email rédaction validé ⇒ média enrichi (COALESCE conserve le 1er
-     * enriched_at). Cohérent avec le backfill de la migration taxonomy.
+     * Pose l'adresse des médias qui n'en ont toujours pas, sauf opposition. Un email rédaction validé ⇒ média enrichi (COALESCE conserve le
+     * 1er enriched_at). Cohérent avec le backfill de la migration taxonomy.
      *
-     * @return int 1 si elle est écrite, 0 si une autre est arrivée entre-temps
+     * @param  array<int, string>  $choisies  média → adresse
+     * @return array{0: int, 1: int} adresses écrites (à blanc : qui l'auraient été), médias écartés
      */
-    private function poser(int $id, string $email): int
+    private function poser(string $workspaceId, array $choisies, bool $dryRun): array
     {
-        return DB::update("UPDATE media SET email = ?, enrich_status = 'enriched', enriched_at = COALESCE(enriched_at, now()), updated_at = now() WHERE id = ? AND email IS NULL", [$email, $id]);
+        $vides = array_column(DB::select("SELECT id FROM media WHERE id = ANY(?::bigint[]) AND COALESCE(email, '') = '' AND deleted_at IS NULL", [MediasOpposes::tableau(array_keys($choisies))]), 'id');
+        $choisies = array_intersect_key($choisies, array_flip($vides)); // les autres : supprimés ou saisis entre-temps
+        if ($choisies === []) {
+            return [0, 0];
+        }
+        $oppositions = new OppositionsMedia(new StatutOpposition, $workspaceId);
+        $demandes = array_map(static fn (string $a, int $id): array => ['adresse' => $a, 'media' => $id, 'chaine' => null], $choisies, array_keys($choisies));
+        [$refus, $ecrites] = MediasOpposes::sousControle(static fn (): array => $oppositions->refusees($demandes), static function (array $refus) use ($demandes, $dryRun): int {
+            $ecrites = 0;
+            foreach (array_diff_key($demandes, array_flip($refus)) as $d) {
+                $ecrites += $dryRun ? 1 : DB::update("UPDATE media SET email = ?, enrich_status = 'enriched', enriched_at = COALESCE(enriched_at, now()), updated_at = now() WHERE id = ? AND email IS NULL AND deleted_at IS NULL", [$d['adresse'], $d['media']]);
+            }
+
+            return $ecrites;
+        });
+
+        return [$ecrites, count($refus)];
     }
 
     /**

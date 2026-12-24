@@ -8,6 +8,7 @@ use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
 use App\Crm\Taxonomy;
 use App\Http\Controllers\Api\Crm\ATraiterController;
+use App\Models\Company;
 use App\Models\User;
 use App\Services\Audit\AuditHashChain;
 use App\Support\ListeSuppression;
@@ -58,6 +59,8 @@ use stdClass;
  * UNE VALEUR OPPOSÉE N'EST JAMAIS ÉCRITE : un téléphone ou une adresse opposés
  * depuis la proposition sont refusés à l'acceptation (`PropositionImpossible`,
  * 409) ; oppositions illisibles : refusés aussi. « Refuser » reste possible.
+ * Organisation opposée par son seul SIREN : ni téléphone, ni adresse, ni site,
+ * à la proposition (`IGNOREE`) comme à l'acceptation.
  *
  * Rien n'est branché : aucune route publique n'appelle `proposer()`. Le
  * service est prêt pour le futur canal Partners.
@@ -288,13 +291,16 @@ final class Propositions
                 ->where('id', $entiteId)
                 ->whereNull('deleted_at')
                 ->lockForUpdate()
-                ->first(['id', $champ]);
+                ->first(['id', $champ, $entite === self::ENTREPRISE ? 'siren' : 'company_id']);
             if (! $fiche instanceof stdClass) {
                 throw new InvalidArgumentException("Fiche {$entite} {$entiteId} introuvable dans cet espace.");
             }
             $actuelle = self::texte($fiche->{$champ} ?? null);
             if ($actuelle !== null && self::memeValeur($champ, $actuelle, $valeur)) {
                 return self::IDENTIQUE;
+            }
+            if (self::organisationOpposee($workspaceId, $entite, $fiche, $champ)) {
+                return self::IGNOREE;
             }
 
             $inseree = DB::table('propositions_champs')->insertOrIgnore([
@@ -494,6 +500,9 @@ final class Propositions
             $actuelle = self::texte($fiche->{$champ} ?? null);
             if ($actuelle !== null && self::comparable($champ, $actuelle) === self::comparable($champ, $valeur)) {
                 return self::IDENTIQUE;
+            }
+            if (self::organisationOpposee($workspaceId, $entite, $fiche, $champ)) {
+                return self::IGNOREE;
             }
 
             $origines = self::origines($fiche->field_origins ?? null);
@@ -726,7 +735,7 @@ final class Propositions
         if ($champ === 'phone') {
             $entreprise = $entite === self::ENTREPRISE ? (int) $fiche->id : ($fiche->company_id === null ? null : (int) $fiche->company_id);
             try {
-                $opposee = ValeurOpposee::telephones($workspaceId, $entreprise, [$valeur]) !== [];
+                $opposee = ValeurOpposee::telephones($workspaceId, $entreprise, [$valeur], self::siren($workspaceId, $entite, $fiche)) !== [];
             } catch (QueryException $e) {
                 throw $e;
             } catch (RuntimeException) {
@@ -734,12 +743,27 @@ final class Propositions
                 throw new PropositionImpossible('Les oppositions téléphoniques sont illisibles (clé d’empreinte absente) : ce numéro ne peut pas être accepté.');
             }
         } else {
-            // Le SIREN est celui de la fiche verrouillée par `decider()`.
-            $opposee = $champ === 'email_generic' && ValeurOpposee::email($workspaceId, $valeur, is_string($fiche->siren ?? null) ? $fiche->siren : null);
+            $opposee = self::organisationOpposee($workspaceId, $entite, $fiche, $champ)
+                || ($champ === 'email_generic' && ValeurOpposee::email($workspaceId, $valeur, null));
         }
         if ($opposee) {
             throw new PropositionImpossible('Cette coordonnée est opposée ou sur une liste de refus : elle ne peut pas être écrite. Refusez la proposition.');
         }
+    }
+
+    /** Le champ est une coordonnée, et l'organisation de la fiche est opposée par son SIREN. */
+    private static function organisationOpposee(string $workspaceId, string $entite, stdClass $fiche, string $champ): bool
+    {
+        return in_array($champ, ['phone', 'email_generic', 'website'], true) && ValeurOpposee::organisation($workspaceId, self::siren($workspaceId, $entite, $fiche));
+    }
+
+    /** Le SIREN de la fiche verrouillée ; pour une personne, celui de son entreprise, même à la corbeille : une opposition n'expire pas. */
+    private static function siren(string $workspaceId, string $entite, stdClass $fiche): ?string
+    {
+        $siren = $entite === self::ENTREPRISE ? ($fiche->siren ?? null)
+            : (($fiche->company_id ?? null) === null ? null : Company::withTrashed()->where('workspace_id', $workspaceId)->whereKey((int) $fiche->company_id)->value('siren'));
+
+        return $siren === null ? null : (string) $siren;
     }
 
     /**

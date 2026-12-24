@@ -339,7 +339,12 @@ test('tableau 2 : une opposition, quel que soit le moment, n est jamais écrite 
         expect($partout)->toContain($permis);
     }
     // (« Zorglub Marin », sans éditeur connu, compte aussi pour un téléphone non relevé.)
-    expect($r['sortie'])->toMatch($quoi === 'personne physique' ? '/personne physique\)\s*\|\s*2\s/' : '/numéros refusés[^|]*\|\s*' . count($interdits) . '\s/');
+    // Organisation opposée (SIREN) : le site à proposer est refusé aussi, et compté avec l'adresse et le numéro.
+    $refus = count($interdits) + (int) ($quoi === 'SIREN' && $protegee);
+    expect($r['sortie'])->toMatch($quoi === 'personne physique' ? '/personne physique\)\s*\|\s*2\s/' : '/numéros refusés[^|]*\|\s*' . $refus . '\s/');
+    if ($quoi === 'SIREN') {
+        expect(DB::table('propositions_champs')->count())->toBe(0);
+    }
 })->with([
     'adresse' => ['adresse', [MRP_ADRESSE]],
     'numéro' => ['numéro', [MRP_NUMERO]],
@@ -349,6 +354,27 @@ test('tableau 2 : une opposition, quel que soit le moment, n est jamais écrite 
     'fiche changée' => ['fiche changée', [MRP_ADRESSE, MRP_NUMERO]],
     'personne physique' => ['personne physique', [MRP_NUMERO]],
 ])->with(['avant la lecture', 'pendant le paquet', 'entre lecture et écriture'])->with(['à écrire' => false, 'à proposer' => true]);
+
+test('organisation opposée à l instant de proposer : compté en opposition, jamais en « déjà proposés »', function () {
+    $fiche = F::fiche($this->espace, 'ZZ Editrice', ['legal_form' => '5710']);
+    F::proteger($this->espace, $fiche, FichesProtegees::TAG_CONSOLE_CLIENT);
+    $id = mrpMedia($this->espace, MRP_NOM, ['company_id' => $fiche]);
+    $this->reseau = ['zorglub-hebdo.fr' => mrpSite()];
+    $base = DB::transactionLevel();
+    $fait = false;
+    // Le paquet, puis la proposition : l'opposition arrive après la relecture du paquet.
+    Event::listen(TransactionBeginning::class, function () use (&$fait, $base, $id, $fiche): void {
+        if (! $fait && DB::transactionLevel() > $base + 1) {
+            $fait = true;
+            mrpOpposer('SIREN', $this->espace, $id, $fiche);
+        }
+    });
+
+    $r = mrpLancer();
+
+    expect($fait)->toBeTrue()->and($r['code'])->toBe(0)->and(DB::table('propositions_champs')->count())->toBe(0)
+        ->and($r['sortie'])->toMatch('/numéros refusés[^|]*\|\s*3\s/')->toMatch('/déjà proposés[^|]*\|\s*0\s/')->toMatch('/propositions ouvertes[^|]*\|\s*0\s/');
+});
 
 test('fiche changée pendant la lecture : rien n est écrit, le média est repris au passage suivant', function () {
     $id = mrpMedia($this->espace);

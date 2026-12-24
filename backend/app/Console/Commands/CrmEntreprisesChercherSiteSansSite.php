@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Crm\FichesProtegees;
 use App\Crm\Presse\LecturePageAccueil;
 use App\Crm\Presse\SiteMedia;
+use App\Crm\Propositions\ValeurOpposee;
 use App\Crm\Sites\CandidatsSite;
 use App\Crm\Sites\EssaisFiche;
 use App\Crm\Sites\FicheEnvoyable;
@@ -13,6 +14,7 @@ use App\Crm\Sites\PerimetreEnrichissement;
 use App\Crm\Sites\PreuveSiren;
 use App\Crm\Sites\SiteFiable;
 use App\Crm\Sites\VerificationSite;
+use App\Crm\Taxonomy;
 use App\Services\Domain\DomainFinderService;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonInterface;
@@ -45,9 +47,12 @@ use Throwable;
  *     `PANNES_MAX` fiches de suite dont aucun candidat n'a pu être lu : le
  *     réseau est en cause, le lot s'arrête. Une fiche déjà connue en panne ne
  *     compte pas dans la série : elle bloquerait chaque lancement ;
- *   - OPPOSÉE (`FicheEnvoyable::opposees`), avant la lecture ou pendant : ni
- *     lue, ni écrite, ni marquée ;
+ *   - OPPOSÉE (`FicheEnvoyable::opposees`, `ValeurOpposee::organisation`),
+ *     avant la lecture ou pendant : ni écrite, ni marquée ; avant, ni lue,
+ *     sans prendre une place de `--limite` ;
  *   - sans SIREN : rien ne pourrait être prouvé ; ni lue, ni marquée ;
+ *   - site vidé à la main (origine `manual` ou `declared`) : ni lue, ni
+ *     marquée, sans prendre une place de `--limite` ;
  *   - fiche devenue protégée ou dotée d'un site entre la lecture et
  *     l'écriture : écartée (même WHERE que la lecture).
  *
@@ -93,8 +98,8 @@ class CrmEntreprisesChercherSiteSansSite extends Command
         'sans_site' => 'toujours sans site (aucun candidat prouvé)',
         'pas_lues' => 'pas lues (panne du réseau ou du site) : non marquées, à reprendre',
         'sans_siren' => 'ignorées (fiche sans SIREN) : ni lues, ni marquées',
-        'ecartees' => 'écartées (fiche protégée ou site rempli pendant la lecture)',
-        'opposees' => 'opposées : ni lues, ni écrites, ni marquées',
+        'opposees' => 'opposées (coordonnée, personne ou organisation opposée) : ni écrites, ni marquées',
+        'ecartees' => 'écartées (site vidé à la main, fiche protégée ou site rempli pendant la lecture)',
         'erreurs' => 'erreurs (non marquées)',
         'paquets' => 'paquets validés',
     ];
@@ -246,21 +251,27 @@ class CrmEntreprisesChercherSiteSansSite extends Command
     /** @param  list<stdClass>  $fiches */
     private function traiterPaquet(array $fiches, int $lot, PreuveSiren $preuve, bool $dryRun): void
     {
-        $sigles = DB::table('companies')->where('workspace_id', $this->workspaceId)->whereNull('deleted_at')
+        $infos = DB::table('companies')->where('workspace_id', $this->workspaceId)->whereNull('deleted_at')
             ->whereIn('id', array_map(static fn (stdClass $f): int => (int) $f->id, $fiches))
-            ->selectRaw("id, metadata ->> 'sigle' AS sigle")->pluck('sigle', 'id');
+            ->selectRaw("id, metadata ->> 'sigle' AS sigle, field_origins ->> 'website' AS origine")->get()->keyBy('id');
         $connues = DB::table('companies AS c')->where('c.workspace_id', $this->workspaceId)->whereNull('c.deleted_at')
             ->whereIn('c.id', array_map(static fn (stdClass $f): int => (int) $f->id, $fiches))
             ->whereRaw(EssaisFiche::nombreSql(EssaisFiche::POSTE_GRATUIT) . ' > 0')->pluck('c.id', 'c.id');
-        $trouves = $enPanne = [];
+        $trouves = $sirens = $enPanne = [];
         $opposees = $this->ecarterOpposees(array_map(static fn (stdClass $f): int => (int) $f->id, $fiches));
         foreach ($fiches as $f) {
             if (in_array((int) $f->id, $opposees, true)) {
                 continue;
             }
             $siren = (string) preg_replace('/\D/', '', (string) $f->siren);
-            if (strlen($siren) !== 9) {
-                $this->bilan['sans_siren']++;
+            $ignoree = match (true) {
+                strlen($siren) !== 9 => 'sans_siren',
+                in_array($infos[$f->id]->origine ?? null, Taxonomy::FIELD_ORIGINS_PROTEGEES, true) => 'ecartees',
+                ValeurOpposee::organisation($this->workspaceId, $siren) => 'opposees',
+                default => null,
+            };
+            if ($ignoree !== null) {
+                $this->bilan[$ignoree]++;
                 $this->nonMarquees[(int) $f->id] = true;
 
                 continue;
@@ -268,7 +279,7 @@ class CrmEntreprisesChercherSiteSansSite extends Command
             $this->bilan['fiches_lues']++;
             $trouve = null;
             $lus = $pannes = 0;
-            foreach (CandidatsSite::domaines($f->denomination, $f->enseigne, $sigles[$f->id] ?? null, null) as $hote) {
+            foreach (CandidatsSite::domaines($f->denomination, $f->enseigne, $infos[$f->id]->sigle ?? null, null) as $hote) {
                 $url = 'https://' . $hote . '/';
                 if (($p = $preuve->prouver($siren, $url)) !== null) {
                     $trouve = [$url, $p];
@@ -289,6 +300,7 @@ class CrmEntreprisesChercherSiteSansSite extends Command
                 continue;
             }
             $trouves[(int) $f->id] = $trouve;
+            $sirens[(int) $f->id] = $siren;
         }
         // Une transaction par paquet ; à blanc : aucune écriture, un count au même WHERE.
         if (! $dryRun) {
@@ -302,6 +314,13 @@ class CrmEntreprisesChercherSiteSansSite extends Command
                 $this->compterPannes(array_keys(array_diff_key($enPanne, array_flip($this->ecarterOpposees(array_keys($enPanne), true)))));
             }
             foreach ($trouves as $id => $trouve) {
+                // Relue juste avant d'écrire : la lecture d'un paquet dure plusieurs minutes.
+                if ($trouve !== null && ValeurOpposee::organisation($this->workspaceId, $sirens[$id])) {
+                    $this->bilan['opposees']++;
+                    $this->nonMarquees[$id] = true;
+
+                    continue;
+                }
                 try {
                     $n = $dryRun ? $this->compterEligibles($id) : DB::transaction(fn (): int => $this->ecrire($id, $lot, $trouve));
                 } catch (Throwable $e) {

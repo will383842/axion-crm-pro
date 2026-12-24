@@ -204,7 +204,7 @@ class ReseauSegmentsController extends ConsoleController
      */
     private function dansEspace(callable $fn): mixed
     {
-        // Compter, c'est lire : membre de l'espace, avec le droit. Sinon, comme si l'espace n'existait pas.
+        // Compter, c'est lire : même droit. Sinon, comme si l'espace n'existait pas.
         $espace = ConsoleAccess::espaceLisible($this->currentUser(request()), ReseauApporteurSynchroController::ESPACE_SLUG);
         abort_if($espace === null, 503, 'Espace du réseau absent.');
 

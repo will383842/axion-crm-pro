@@ -4,6 +4,7 @@ namespace App\Crm\Console;
 
 use App\Crm\Taxonomy;
 use App\Models\User;
+use Closure;
 use Illuminate\Support\Facades\DB;
 use Spatie\Permission\PermissionRegistrar;
 
@@ -18,8 +19,9 @@ use Spatie\Permission\PermissionRegistrar;
  *
  * ── La règle, en une phrase ────────────────────────────────────────────────
  * L'accès au VIVIER exige une ligne `user_workspaces` NON RÉVOQUÉE vers le
- * workspace `vivier-candidats`, et le droit `companies.view` DANS cet espace
- * ({@see self::peutLire()}). Même règle pour tout espace désigné par son nom.
+ * workspace `vivier-candidats`, et le droit `companies.view` DANS cet espace ;
+ * ou d'être propriétaire de l'espace principal ({@see self::peutLire()}). Même
+ * règle pour tout espace désigné par son nom.
  *
  * Elle est délibérément plus stricte que « le workspace courant de
  * l'utilisateur » : `users.current_workspace_id` est un simple pointeur
@@ -54,11 +56,37 @@ final class ConsoleAccess
             ->exists();
     }
 
+    /** La règle de {@see self::peutLire()}, dite aux exploitants. */
+    public const REGLE_ESPACE_NOMME = 'Espaces désignés par leur nom (réseau d’apporteurs, candidats) : lus par leurs membres dont le rôle y donne companies.view, et par le propriétaire de l’espace principal.';
+
     /**
-     * Peut-il LIRE cet espace désigné par son nom, et non par son espace courant ? Il faut en être membre ET y avoir `companies.view` : les
-     * rôles se donnent espace par espace, celui de l'espace courant ne vaut pas ici. Le contexte de rôles de la requête est rendu.
+     * Peut-il LIRE cet espace désigné par son nom (réseau d'apporteurs, candidats), et non par son espace courant ?
+     *
+     * Oui s'il en est membre ET y a `companies.view` (les rôles se donnent espace par espace : celui de l'espace courant ne vaut pas ici), ou
+     * s'il est propriétaire de l'espace principal. Le propriétaire d'un autre espace n'a rien.
      */
     public static function peutLire(User $user, string $workspaceId): bool
+    {
+        $principal = self::espacePrincipalId();
+
+        return self::dansSonRole($user, $workspaceId, static fn (User $u): bool => $u->checkPermissionTo('companies.view'))
+            || ($principal !== null && self::dansSonRole($user, $principal, static fn (User $u): bool => $u->hasRole('owner')));
+    }
+
+    /** L'espace principal, désigné par `crm.ingest.business_workspace` ; null s'il est absent, à la corbeille ou non désigné. */
+    public static function espacePrincipalId(): ?string
+    {
+        $id = DB::table('workspaces')->where('slug', (string) config('crm.ingest.business_workspace'))->whereNull('deleted_at')->value('id');
+
+        return is_string($id) ? $id : null;
+    }
+
+    /**
+     * Ce que le rôle du compte dit DANS cet espace ; faux s'il n'en est pas membre. Le contexte de rôles de la requête est rendu.
+     *
+     * @param  Closure(User): bool  $question
+     */
+    private static function dansSonRole(User $user, string $workspaceId, Closure $question): bool
     {
         if (! self::isMemberOf($user, $workspaceId)) {
             return false;
@@ -68,7 +96,9 @@ final class ConsoleAccess
         $roles->setPermissionsTeamId($workspaceId);
         try {
             // Une instance neuve : celle de la requête garde en mémoire les rôles de l'espace courant.
-            return User::query()->whereKey($user->getKey())->first()?->checkPermissionTo('companies.view') ?? false;
+            $compte = User::query()->whereKey($user->getKey())->first();
+
+            return $compte !== null && $question($compte);
         } finally {
             $roles->setPermissionsTeamId($courant);
         }

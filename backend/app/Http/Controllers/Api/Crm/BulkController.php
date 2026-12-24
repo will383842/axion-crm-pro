@@ -63,7 +63,7 @@ class BulkController extends ConsoleController
         $isCandidate = $entity === 'candidate';
 
         $workspaceId = $isCandidate
-            ? $this->vivierWorkspace($request)
+            ? $this->vivierWorkspace($request, pourEcrire: true)
             : $this->businessWorkspace($request);
 
         /** @var list<int> $ids */

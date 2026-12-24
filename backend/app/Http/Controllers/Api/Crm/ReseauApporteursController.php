@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\DB;
  * V2-31 — LECTURE des apporteurs sous contrat (ADR V2-18) : liste et fiche (identité, contrat, synchronisation).
  * Aucune écriture, aucune activité, aucune commission (garde V2-19). L'espace « reseau-apporteurs » est inactif et
  * n'est pas l'espace courant : la lecture s'y fait sous `WorkspaceContext` (RLS) + filtre explicite, pour ses membres qui y ont
- * `companies.view` ({@see ConsoleAccess::espaceLisible()}). Pour les autres, la réponse est celle d'un espace absent.
+ * `companies.view` et le propriétaire de l'espace principal ({@see ConsoleAccess::espaceLisible()}). Pour les autres, la réponse est celle d'un espace absent.
  * Colonnes listées une à une : rien d'autre ne peut sortir.
  */
 class ReseauApporteursController extends ConsoleController

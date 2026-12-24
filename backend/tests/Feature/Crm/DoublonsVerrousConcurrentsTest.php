@@ -11,6 +11,7 @@
 use App\Crm\Doublons\FusionFiches;
 use App\Crm\Doublons\Rapprochement;
 use App\Crm\Doublons\RefusFusion;
+use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Identite\CleDePersonne;
 use App\Crm\Rgpd\SiteGdprService;
 use App\Services\Audit\AuditHashChain;
@@ -477,6 +478,36 @@ test('une opposition annulée par un interblocage est rejouée ici même, jamais
         ->and(DB::table('rgpd_requests')->where('workspace_id', $this->ws)->value('status'))->toBe($voie === 'effacer' ? 'pending' : 'done')
         ->and(dvcOppositionEnregistree($this->ws))->toBe($voie === 'effacer' ? [1, 1] : [2, 1]);
 })->with('dvc_voies');
+
+test('opposition rejouée : une fiche vue au premier essai reste retenue, même si l’adresse vient d’en partir', function (string $voie) {
+    $a = F::sansSiren($this->ws, 'ZZ Verrou A');
+    $ids = array_map(fn (int $i): int => F::contact($this->ws, $a, $i === 0 ? 'Zoe' : 'Z', 'ZZVERROU', ['email' => DVC_ADRESSE]), [0, 1]);
+    // L'autre écriture change l'adresse de la seconde, puis demande la première : la base annule l'opposition, qui repart.
+    $this->tiers->exec("SET deadlock_timeout = '30s'");
+    $this->tiers->beginTransaction();
+    $this->tiers->exec("UPDATE contacts SET email = 'autre@zz-verrou.example' WHERE id = {$ids[1]}");
+    $this->ouvriers[] = $opposition = dvcLancer($this->ws, $voie, '0', DVC_ADRESSE);
+    dvcAttendreBloques(1);
+    $this->tiers->exec("SELECT id FROM contacts WHERE id = {$ids[0]} FOR UPDATE");
+    $this->tiers->commit();
+
+    expect(dvcFinir($opposition))->toBe('FAIT')->and(dvcAtteintes($this->ws, $voie))->toBe($ids)
+        ->and(dvcOppositionEnregistree($this->ws))->toBe($voie === 'effacer' ? [1, 1] : [2, 1]);
+})->with('dvc_voies');
+
+test('borne des fiches d’une personne : une fiche trouvée par sa clé et par son adresse compte une fois', function (int $fiches, int $prises) {
+    config(['crm.person_key.secret' => 'secret-fictif-de-test']);
+    $a = F::sansSiren($this->ws, 'ZZ Verrou A');
+    $ids = array_map(fn (int $i): int => F::contact($this->ws, $a, 'Zoe', "ZZVERROU{$i}", ['email' => DVC_ADRESSE, 'person_key' => CleDePersonne::pour(DVC_ADRESSE)]), range(1, $fiches));
+    DB::beginTransaction();
+    VerrousContacts::dePersonne($this->ws, $ids[0], null);
+    $this->tiers->beginTransaction();
+    $libres = $this->tiers->query("SELECT id FROM contacts WHERE workspace_id = '{$this->ws}' FOR UPDATE SKIP LOCKED")->fetchAll();
+    $this->tiers->rollBack();
+    DB::rollBack();
+
+    expect($fiches - count($libres))->toBe($prises);
+})->with(['60, sous la borne' => [60, 60], '100, à la borne' => [100, 100], '101, au-delà' => [101, 1]]);
 
 test('opposition : un interblocage pendant la marque des téléphones, dernière étape, est rejoué aussi', function () {
     config(['crm.ingest.business_workspace' => F::slug($this->ws)]);

@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Console\ConsoleAccess;
 use App\Models\User;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -12,6 +13,9 @@ use Illuminate\Support\Facades\DB;
  *
  * LECTURE SEULE : aucune écriture, aucune correction automatique. Échoue (code 1) et NOMME chaque compte
  * incohérent par son identifiant — jamais par son adresse.
+ *
+ * Annonce aussi la règle de lecture des espaces désignés par leur nom ({@see ConsoleAccess::peutLire()}) et combien de comptes en
+ * bénéficient comme propriétaires de l'espace principal. Une annonce, pas un contrôle : elle ne change pas le code de sortie.
  */
 class CrmDroitsVerifier extends Command
 {
@@ -54,6 +58,13 @@ class CrmDroitsVerifier extends Command
                 $incoherents[] = (string) explode('|', $cle)[0];
             }
         }
+
+        $principal = ConsoleAccess::espacePrincipalId();
+        $this->line(ConsoleAccess::REGLE_ESPACE_NOMME);
+        $this->line($principal === null ? 'Espace principal absent : seuls les membres de ces espaces les lisent.' : sprintf(
+            'Espace principal : %d propriétaire(s) les lisent à ce titre.',
+            count(array_filter(array_keys($actifs), static fn (string $cle): bool => str_ends_with($cle, '|' . $principal) && in_array('owner', $portes[$cle] ?? [], true))),
+        ));
 
         // Permissions directes : le code n'en accorde aucune, mais Spatie les respecterait.
         foreach (DB::table('model_has_permissions')->where('model_type', $type)->pluck('model_id') as $id) {

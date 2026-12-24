@@ -40,7 +40,7 @@ final class VerrousContacts
      * Les contacts que désigne une opposition, corbeille comprise, verrouillés par identifiant croissant.
      *
      * Attendre un verrou change ce qu'on lit : une fiche corrigée entre-temps n'a plus l'adresse, une fiche qui vient de la recevoir par une
-     * fusion n'était pas dans la liste. On relit donc APRÈS les verrous. Une fiche déjà vue reste retenue ; une fiche nouvelle fait tout
+     * fusion n'était pas dans la liste. On relit donc APRÈS les verrous. Une fiche déjà vue reste retenue, d'un essai à l'autre aussi ({@see FichesVues}) ; une fiche nouvelle fait tout
      * reprendre depuis le point de sauvegarde, qui rend les verrous : ils sont toujours repris ensemble, dans l'ordre.
      *
      * @param  Closure(): array<int>  $lire
@@ -98,7 +98,8 @@ final class VerrousContacts
                 $ids = [...$ids, ...DB::table('contacts')->where('workspace_id', $ws)->whereIn($colonne, $valeurs)->limit(self::DOUBLONS_MAX + 1)->pluck('id')->map(static fn (mixed $id): int => (int) $id)->all()];
             }
         }
-        self::prendre($ws, count($ids) > self::DOUBLONS_MAX ? [$contact] : array_values(array_unique([$contact, ...$ids])));
+        $ids = array_values(array_unique([$contact, ...$ids])); // trouvée par sa clé et par son adresse, une fiche compte une fois
+        self::prendre($ws, count($ids) > self::DOUBLONS_MAX ? [$contact] : $ids);
     }
 
     /** @param  list<int>  $contacts */

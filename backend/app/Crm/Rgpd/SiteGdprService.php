@@ -2,6 +2,7 @@
 
 namespace App\Crm\Rgpd;
 
+use App\Crm\Doublons\FichesVues;
 use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Ingest\PersonnesIngestService;
 use App\Crm\Opposition\EcartTelephone;
@@ -228,9 +229,10 @@ final class SiteGdprService
                     ],
                 );
 
+                $vues = new FichesVues;
                 $res = WorkspaceContext::run(
                     $businessId,
-                    fn (): array => DB::transaction(function () use ($businessId, $personKey, $email, $telephones, $clesNom): array {
+                    fn (): array => DB::transaction(function () use ($businessId, $personKey, $email, $telephones, $clesNom, $vues): array {
                         VerrousContacts::adresse($email);
                         $personnesIds = DB::table('personnes')
                             ->where('workspace_id', $businessId)
@@ -243,7 +245,7 @@ final class SiteGdprService
 
                         // Avant les personnes : l'ordre d'une fusion. Si la base annule quand même l'opposition pour un interblocage, elle est
                         // rejouée (`VerrousContacts::ESSAIS`) ; rien n'est envoyé ni signalé d'ici là.
-                        $contactsIds = self::verrouillerContacts($businessId, $personKey, $email);
+                        $contactsIds = self::verrouillerContacts($businessId, $personKey, $email, $vues);
 
                         $praticiens = DB::table('health_practitioners')
                             ->where('workspace_id', $businessId)
@@ -449,15 +451,19 @@ final class SiteGdprService
     }
 
     /** @return list<int> les contacts que l'adresse ou la clé désigne ({@see VerrousContacts::relus()}) */
-    private static function verrouillerContacts(string $workspaceId, string $personKey, string $email): array
+    private static function verrouillerContacts(string $workspaceId, string $personKey, string $email, FichesVues $vues): array
     {
-        return VerrousContacts::relus($workspaceId, static fn (): array => DB::table('contacts')
-            ->where('workspace_id', $workspaceId)
-            ->where(static function ($q) use ($personKey, $email): void {
-                $q->where('person_key', $personKey)
-                    ->orWhere('email', $email);
-            })
-            ->pluck('id')->map(static fn (mixed $id): int => (int) $id)->all());
+        return VerrousContacts::relus($workspaceId, static function () use ($workspaceId, $personKey, $email, $vues): array {
+            $vues->noter($workspaceId, DB::table('contacts')
+                ->where('workspace_id', $workspaceId)
+                ->where(static function ($q) use ($personKey, $email): void {
+                    $q->where('person_key', $personKey)
+                        ->orWhere('email', $email);
+                })
+                ->get(['id'])->keyBy('id')->all());
+
+            return $vues->ids($workspaceId);
+        });
     }
 
     private function workspaceId(string $slug): ?string

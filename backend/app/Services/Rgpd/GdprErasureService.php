@@ -2,6 +2,7 @@
 
 namespace App\Services\Rgpd;
 
+use App\Crm\Doublons\FichesVues;
 use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Identite\CleDePersonne;
 use App\Crm\Opposition\EcartTelephone;
@@ -61,24 +62,26 @@ class GdprErasureService
         $sourceOpposition = $demandeDuSite ? OppositionSortante::SOURCE_DEMANDE_SITE : 'gdpr_erasure';
 
         // Annulée par un interblocage : rejouée entière. Tout est dans la transaction, avis au site compris : ni double effet, ni double avis.
-        return VerrousContacts::rejouer(fn (): array => DB::transaction(function () use ($subjectEmail, $phone, $reason, $signalement, $demandeDuSite, $sourceOpposition) {
+        $vues = new FichesVues;
+
+        return VerrousContacts::rejouer(fn (): array => DB::transaction(function () use ($subjectEmail, $phone, $reason, $signalement, $demandeDuSite, $sourceOpposition, $vues) {
             $email = strtolower(trim($subjectEmail));
-            $vues = self::verrouillerFiches($email);
+            $parties = self::verrouillerFiches($email, $vues);
             $deleted = [];
 
             // Les numéros de la personne : celui de la demande, et ceux que
             // portent SES fiches personnes — relevés AVANT la mise à l'écart.
             $telephones = array_values(array_unique(array_filter(array_merge(
                 [$phone ?? ''],
-                $vues['telephones'],
+                $vues->telephones,
             ), static fn (string $t): bool => trim($t) !== '')));
-            $clesNom = $vues['cles_nom'];
+            $clesNom = $vues->clesNom;
 
             // Propositions de tiers (N13) : MISES À L'ÉCART par espace (marque
             // réversible, aucune valeur écrasée), relevées AVANT le masquage des
             // fiches personnes.
             $deleted['propositions_champs_ecartees'] = self::ecarterPropositions(
-                $vues['fiches'],
+                $vues,
                 EffacementCoordonneesFiches::numerosPersonnels($telephones, $email, $clesNom),
             );
 
@@ -116,7 +119,7 @@ class GdprErasureService
                         'abonnements' => $ecart['abonnements'],
                         'personnes' => $ecart['personnes'],
                         'contacts' => MiseAEcart::contacts(
-                            array_keys($vues['fiches'][$espace] ?? []),
+                            $vues->ids($espace),
                             'demande_effacement',
                         ),
                         // Candidats : corbeille douce + trace (`MiseAEcart::candidats`).
@@ -228,7 +231,7 @@ class GdprErasureService
             // numéro personnel ici mais standard dans un autre espace ne l'est
             // pas non plus (relecture E2 : jamais par union).
             // Ses fiches refusent aussi les appels, même si son numéro est un standard qu'on n'oppose pas.
-            $this->opposerNumeros($email, $telephones, array_values(array_filter($opposables, static fn (string $t): bool => $t !== $phone)), $sourceOpposition, $reason, $vues['parties']);
+            $this->opposerNumeros($email, $telephones, array_values(array_filter($opposables, static fn (string $t): bool => $t !== $phone)), $sourceOpposition, $reason, $parties);
 
             // La preuve (« plus rien ne reste ») est DIFFÉRÉE : elle parcourt des
             // tables entières. Le journal ne porte JAMAIS l'adresse en clair.
@@ -240,55 +243,53 @@ class GdprErasureService
 
     /**
      * Art. 21 depuis la console : la personne s'oppose sur tous les canaux, donc au téléphone aussi. Mêmes numéros que {@see self::erase()},
-     * sans rien masquer. À rejouer par l'appelant ({@see VerrousContacts::rejouer()}), avec l'inscription au registre.
+     * sans rien masquer. À rejouer par l'appelant ({@see VerrousContacts::rejouer()}), avec l'inscription au registre
+     * et le même `$vues` à chaque essai.
      */
-    public function opposerAuTelephone(string $email, string $source, string $reason): void
+    public function opposerAuTelephone(string $email, string $source, string $reason, FichesVues $vues = new FichesVues): void
     {
         $email = strtolower(trim($email));
-        $vues = self::verrouillerFiches($email);
-        $opposables = EffacementCoordonneesFiches::releverPartout($email, $vues['telephones'], $vues['cles_nom'])['opposables'];
-        $this->opposerNumeros($email, $vues['telephones'], $opposables, $source, $reason, $vues['parties']);
+        $parties = self::verrouillerFiches($email, $vues);
+        $opposables = EffacementCoordonneesFiches::releverPartout($email, $vues->telephones, $vues->clesNom)['opposables'];
+        $this->opposerNumeros($email, $vues->telephones, $opposables, $source, $reason, $parties);
     }
 
     /**
      * Avant toute autre écriture : l'adresse, puis les fiches qu'une opposition va écrire (celles de l'adresse, de sa clé, de ses lignes de
      * presse), dans l'ordre de {@see VerrousContacts::relus()}, espace par espace comme {@see EcartTelephone::marquerPorteurs()}.
      *
-     * Les numéros et les noms sont lus avant ET après : une correction ou une fusion en cours a pu les déplacer.
+     * Les numéros et les noms sont lus avant ET après : une correction ou une fusion en cours a pu les déplacer. `$vues` retient le tout.
      *
-     * `fiches` : par espace, celles de l'adresse ; `parties` : celles qui l'ont quittée pendant l'attente.
-     *
-     * @return array{fiches: array<string, array<int, stdClass>>, parties: array<string, array<int, stdClass>>, telephones: list<string>, cles_nom: list<string>}
+     * @return array<string, array<int, stdClass>> par espace, les fiches vues à cette adresse et qui l'ont quittée depuis
      */
-    private static function verrouillerFiches(string $email): array
+    private static function verrouillerFiches(string $email, FichesVues $vues): array
     {
         if ($email === '') {
-            return ['fiches' => [], 'parties' => [], 'telephones' => [], 'cles_nom' => []];
+            return [];
         }
         VerrousContacts::adresse($email);
-        $relever = static fn (): array => [EffacementCoordonneesFiches::telephonesDesContacts($email), EffacementCoordonneesFiches::clesNomDesContacts($email)];
-        [$telephones, $cles] = $relever();
+        $relever = static fn () => $vues->noterPersonne(EffacementCoordonneesFiches::telephonesDesContacts($email), EffacementCoordonneesFiches::clesNomDesContacts($email));
+        $relever();
         $personKey = CleDePersonne::pour($email);
-        $fiches = $parties = [];
+        $parties = [];
         $espaces = EffacementCoordonneesFiches::espaces();
         sort($espaces);
         foreach ($espaces as $espace) {
-            $vues = $encore = [];
-            $lire = static function () use ($espace, $email, $personKey, &$vues, &$encore): array {
+            $encore = [];
+            $lire = static function () use ($espace, $email, $personKey, $vues, &$encore): array {
                 $encore = array_column(PersonneDuRefus::lire($espace, 'email = ?', [$email]), null, 'id');
-                $vues += $encore;
+                $vues->noter($espace, $encore);
                 $liees = DB::table('journalists')->where('workspace_id', $espace)->where('email', $email)->whereNull('deleted_at')->whereNotNull('contact_id')->pluck('contact_id')->all();
                 $memeCle = $personKey === null ? [] : array_column(PersonneDuRefus::lire($espace, 'person_key = ?', [$personKey]), 'id');
 
-                return array_values(array_unique(array_map('intval', [...array_keys($vues), ...$liees, ...$memeCle])));
+                return array_values(array_unique(array_map('intval', [...$vues->ids($espace), ...$liees, ...$memeCle])));
             };
             WorkspaceContext::run($espace, static fn (): array => VerrousContacts::relus($espace, $lire));
-            $fiches[$espace] = $vues;
-            $parties[$espace] = array_diff_key($vues, $encore);
+            $parties[$espace] = array_diff_key($vues->fiches[$espace] ?? [], $encore);
         }
-        [$telephonesApres, $clesApres] = $relever();
+        $relever();
 
-        return ['fiches' => $fiches, 'parties' => $parties, 'telephones' => array_values(array_unique([...$telephones, ...$telephonesApres])), 'cles_nom' => array_values(array_unique([...$cles, ...$clesApres]))];
+        return $parties;
     }
 
     /**
@@ -313,10 +314,9 @@ class GdprErasureService
      * écrasement des valeurs ni une suppression. Espace par espace (RLS).
      * Rend le nombre de propositions nouvellement écartées.
      *
-     * @param  array<string, array<int, stdClass>>  $fiches  par espace, celles de la personne
      * @param  list<string>  $telephones
      */
-    private static function ecarterPropositions(array $fiches, array $telephones): int
+    private static function ecarterPropositions(FichesVues $vues, array $telephones): int
     {
         $variantes = [];
         foreach ($telephones as $t) {
@@ -340,7 +340,7 @@ class GdprErasureService
                         ))
                     )
                  ON CONFLICT (proposition_id) DO NOTHING",
-                [$espace, '{' . implode(',', array_keys($fiches[$espace] ?? [])) . '}', '{' . implode(',', $chiffres) . '}', '{' . implode(',', $chiffres) . '}', '{' . implode(',', $chiffres) . '}', '{' . implode(',', $chiffres) . '}'],
+                [$espace, '{' . implode(',', $vues->ids($espace)) . '}', '{' . implode(',', $chiffres) . '}', '{' . implode(',', $chiffres) . '}', '{' . implode(',', $chiffres) . '}', '{' . implode(',', $chiffres) . '}'],
             ));
         }
 

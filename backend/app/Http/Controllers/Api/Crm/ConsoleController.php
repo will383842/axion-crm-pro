@@ -50,16 +50,17 @@ abstract class ConsoleController extends ApiController
     }
 
     /**
-     * Workspace VIVIER, ou 403 — l'appartenance ET le droit de lecture dans cet
-     * espace sont exigés ; l'appartenance se lit dans `user_workspaces`, jamais dans `users.current_workspace_id` (pointeur
+     * Workspace VIVIER, ou 403 — règle de lecture : {@see ConsoleAccess::peutLire()}.
+     * Pour écrire, il faut en être membre : être propriétaire de l'espace
+     * principal ne suffit pas. L'appartenance se lit dans `user_workspaces`, jamais dans `users.current_workspace_id` (pointeur
      * d'affichage que l'utilisateur modifie lui-même).
      */
-    protected function vivierWorkspace(Request $request): string
+    protected function vivierWorkspace(Request $request, bool $pourEcrire = false): string
     {
         $user = $this->currentUser($request);
         $vivier = ConsoleAccess::vivierWorkspaceId();
 
-        if ($vivier === null || ! ConsoleAccess::peutLire($user, $vivier)) {
+        if ($vivier === null || ! ConsoleAccess::peutLire($user, $vivier) || ($pourEcrire && ! ConsoleAccess::isMemberOf($user, $vivier))) {
             abort(403, "Accès refusé à l'univers vivier candidats.");
         }
 

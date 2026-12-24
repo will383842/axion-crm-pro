@@ -194,9 +194,7 @@ function ratConnecter(string $role = 'owner'): int
 {
     test()->seed(PermissionsAndRolesSeeder::class);
     $espace = OriginesJeu::espace('axion-ia');
-    $u = OriginesJeu::utilisateur($espace->id, $role, "rat.{$role}@example.invalid");
-    OriginesJeu::rattacher($u, ratReseau(), $role);
-    test()->actingAs($u);
+    test()->actingAs(OriginesJeu::utilisateur($espace->id, $role, "rat.{$role}@example.invalid"));
 
     return ratEntreprise($espace->id);
 }

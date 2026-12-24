@@ -21,7 +21,6 @@ use App\Crm\Sites\CurseurTraitement;
 use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Support\ListeSuppression;
 use Illuminate\Database\Events\TransactionBeginning;
-use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
@@ -30,10 +29,12 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
+use Tests\Support\CasNombreux;
+use Tests\Support\DnsFictif;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
-uses(TestCase::class, RefreshDatabase::class);
+uses(TestCase::class, CasNombreux::class);
 
 const MRP_NOM = 'Zorglub Hebdo';
 const MRP_ADRESSE = 'redaction@zorglub-hebdo.fr';
@@ -54,6 +55,7 @@ beforeEach(function () {
     Carbon::setTestNow(Carbon::parse('2026-10-06 10:00:00', 'Europe/Paris'));
     Sleep::fake();
     Http::preventStrayRequests();
+    DnsFictif::muet();
 
     // Un seul faux réseau, dont les réponses changent d'un passage à l'autre : hôte (ou « * ») → réponse.
     $this->reseau = [];
@@ -91,6 +93,7 @@ beforeEach(function () {
 
 afterEach(function () {
     Carbon::setTestNow();
+    DnsFictif::reel();
 });
 
 /** @param array<string, mixed> $attrs */

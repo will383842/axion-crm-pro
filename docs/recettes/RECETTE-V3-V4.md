@@ -7,8 +7,8 @@ aucun accès au réseau. Un faux site local signait les appels et recevait les �
 
 Chaque flux est joué **éteint** (configuration par défaut), puis **allumé** dans l'environnement local seulement.
 
-**Conclusion : ne rien allumer encore.** L'assistant ne peut pas créer de campagne (R1) et l'export des entreprises sort des personnes et des
-numéros opposés (R2).
+**Conclusion : ne rien allumer encore.** L'assistant ne peut pas créer de campagne (R1). R2, R3 et R11 ont été corrigés depuis, dans une PR à
+part (voir chacun plus bas).
 
 ## 1. Flux joués
 
@@ -84,18 +84,15 @@ et le standard de l'entreprise sortent toujours (R2).
 Proposé : tant que `reglagesAppliques()` est faux, aucune boîte choisie et au moins une boîte active dans l'espace = « à surveiller » ; aucune boîte
 active = toujours bloquant. Non corrigé ici : c'est un verrou de l'envoi, il demande une relecture dédiée.
 
-**R2. Grave, déjà actif aujourd'hui : l'export des entreprises sort des opposés.**
-`GET /companies/export` (`backend/app/Http/Controllers/Api/CompaniesController.php:467`) ne filtre que l'adresse nominative du contact. Sortent encore :
-le mobile d'une personne au registre des téléphones, et tout (personne, adresse, téléphones, adresse générale) pour un SIREN au registre ou une
-entreprise à ne pas démarcher. `email_generic` (ligne 620) n'est jamais comparé aux oppositions.
-Proposé : traiter l'export par lots de 500 et, pour chaque lot, `NePasDemarcher::exclues` et `StatutOpposition::pourLignes` (fiche retirée ou adresse
-vidée), puis `StatutTelephone::pourContacts` et `NumeroOppose::lesquels` (numéro vidé). Non corrigé ici : jusqu'à 50 000 lignes, à mesurer en volume.
+**R2. Grave : l'export des entreprises sortait des opposés. CORRIGÉ depuis.**
+`GET /companies/export` ne filtrait que l'adresse nominative du contact. Tous les exports passent maintenant par `OppositionsExport`, par lots de 500 :
+organisation opposée ou à ne pas démarcher = ligne retirée ; adresse ou numéro opposé = valeur vidée. Le fichier est écrit en entier avant de partir :
+oppositions illisibles = refus en 503 avec sa raison, jamais un fichier partiel. **Condition** : la clé `CRM_OPT_OUT_PHONE_HMAC_KEY` doit être posée, sinon
+tout export qui contient un numéro est refusé.
 
-**R3. Moyen : les audiences gardent une organisation opposée.**
-`EligibiliteAdresse::motif` (`backend/app/Crm/Campagnes/EligibiliteAdresse.php:202`) ne lit ni le registre (SIREN, domaine) ni « ne pas démarcher ».
-L'aperçu d'une audience et `crm:campagne:destinataires`, qui écrit un fichier d'adresses, les comptent donc. La porte d'envoi les refuse au départ, le
-fichier non. Constaté sur la requête d'éligibilité et par lecture du code ; le fichier lui-même n'a pas été produit. Proposé : ajouter
-`StatutOpposition` et `NePasDemarcher` par lots dans `ResolveurDestinataires` et dans la commande.
+**R3. Moyen : les audiences gardaient une organisation opposée. CORRIGÉ depuis.**
+L'aperçu d'une audience et `crm:campagne:destinataires` lisent le registre (adresse, domaine, SIREN) et « ne pas démarcher », avec la même fonction, et les
+comptent sous `opposition`. Les membres déjà inscrits par un rafraîchissement restent en base ; ils ne se lisent plus.
 
 **R4. Moyen (dossier `reponses`, non touché) : une réponse reconnue paraît inconnue.**
 `backend/app/Envoi/Reponses/ServiceReponses.php:221` ne lit que le rattachement fait à la main : une réponse reliée par son message s'affiche sans nom,
@@ -119,7 +116,8 @@ texte dès le premier message. Ce contrôle bloque aussi quand `ENVOI_CONTROLE_L
 
 **R10. Mineur : le tableau des coûts d'enrichissement n'a pas d'écran.** Il ne se lit que par commande.
 
-**R11. Mineur : la joignabilité ne suit pas l'opposition.** Une entreprise opposée affiche encore « part en campagne » jusqu'au prochain calcul.
+**R11. Mineur : la joignabilité ne suivait pas l'opposition. CORRIGÉ depuis, sur la fiche** : l'état affiché tient compte des oppositions du moment, et le
+calcul lit aussi le registre et « ne pas démarcher ». La liste des entreprises et son filtre lisent encore l'état du dernier calcul.
 
 ## 4. Conditions avant d'allumer, dans l'ordre
 

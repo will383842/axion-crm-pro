@@ -228,4 +228,19 @@ return Application::configure(basePath: dirname(__DIR__))
                 'message' => DelaiRequeteSql::MESSAGE,
             ], 503);
         });
+
+        // (H) UN IDENTIFIANT IMPOSSIBLE N'EST PAS UNE PANNE. `/companies/abc` ou un nombre trop grand : PostgreSQL refuse la
+        // conversion (22P02, 22003). 404, mais SEULEMENT si la valeur refusée est un paramètre de l'adresse.
+        $exceptions->render(function (QueryException $e, Request $request) {
+            if (! $request->is('api/*') || ! in_array((string) $e->getCode(), ['22P02', '22003'], true)) {
+                return null;
+            }
+            foreach ($request->route()?->originalParameters() ?? [] as $valeur) {
+                if ($valeur !== '' && str_contains((string) $e->getPrevious()?->getMessage(), '"' . $valeur . '"')) {
+                    return response()->json(['error' => 'introuvable', 'message' => 'Ressource introuvable.'], 404);
+                }
+            }
+
+            return null;
+        });
     })->create();

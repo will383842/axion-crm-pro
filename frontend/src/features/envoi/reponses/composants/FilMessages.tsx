@@ -14,7 +14,7 @@ export function FilMessages({ fil }: { fil: MessageFil[] }) {
             m.sens === 'recu' ? 'border-slate-200 bg-white' : 'border-produit/20 bg-produit-pale',
           )}
         >
-          <p className="flex flex-wrap items-center justify-between gap-x-3 text-xs text-slate-500">
+          <p className={cn('flex flex-wrap items-center justify-between gap-x-3 text-xs', m.sens === 'recu' ? 'text-slate-500' : 'text-slate-700')}>
             <span className="min-w-0 break-words">
               <span className="font-semibold text-slate-700">{m.sens === 'recu' ? 'Reçu' : 'Envoyé'}</span> · {m.de}
             </span>

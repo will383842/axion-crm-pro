@@ -310,6 +310,22 @@ components:
             classement: { $ref: '#/components/schemas/ClassementReponse' }
             confiance: { type: integer, minimum: 0, maximum: 100 }
         traitee: { type: boolean }
+        extension_stop: { $ref: '#/components/schemas/ExtensionStop' }
+    ExtensionStop:
+      type: object
+      description: |
+        Ce que donnerait un STOP étendu à toute l'organisation, avant de le demander. Présent dans le détail d'une réponse, et dans la
+        liste pour une réponse traitée classée « stop ».
+      required: [etat, exclue, organisation]
+      properties:
+        etat:
+          type: string
+          enum: [possible, enregistree, entreprise_inconnue, sans_siren]
+          description: |
+            `enregistree` : un STOP sans date de fin vaut déjà pour cette entreprise. `entreprise_inconnue` (aucune entreprise certaine,
+            ou plusieurs possibles) et `sans_siren` : l'extension est impossible.
+        exclue: { type: boolean, description: L'entreprise est exclue des campagnes aujourd'hui (STOP ou liste du site). }
+        organisation: { oneOf: [{ type: string }, { type: 'null' }], description: Entreprise visée (fiche gardée après une fusion). }
     VersionMessage:
       type: object
       required: [numero, objet, corps, modifie_le]

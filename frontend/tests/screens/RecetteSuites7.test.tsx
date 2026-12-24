@@ -106,8 +106,8 @@ describe('1. STOP étendu à toute l’organisation : l’écran dit ce que le s
 
   it('la démo suit le serveur : l’entreprise sans fiche n’est pas étendue, et le registre des personnes ne change pas pour les autres', async () => {
     const avant = demoDb.opposition.compter();
-    demoDb.reponses.modifier(premiere().id, { organisation: 'Organisation sans fiche' });
-    await ouvrirStop('recues', []);
+    // La fiche disparaît quand la demande arrive : la case n'est plus proposée si l'entreprise est inconnue dès l'ouverture (suites 8).
+    await ouvrirStop('recues', [http.post(apiUrl(CLASSER), ({ params }) => { demoDb.reponses.modifier(String(params['id']), { organisation: 'Organisation sans fiche', destinataire_id: null }); return undefined; })]);
     expect(await screen.findByText(/n’a pas pu être enregistrée/)).toBeVisible();
     expect(demoDb.opposition.compter()).toBe(avant + 1);
   });

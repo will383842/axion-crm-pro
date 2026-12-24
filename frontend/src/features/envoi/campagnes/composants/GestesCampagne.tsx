@@ -198,7 +198,7 @@ function Erreur({ erreur, perdu = PERDU }: { erreur: unknown; perdu?: string }) 
 function DialoguePause({ campagne, onClose }: { campagne: Campagne; onClose: () => void }) {
   const { pause } = useGestesCampagne();
   const retenue = useFermetureRetenue(pause.isPending, onClose, pause.isPaused);
-  useConfirmeParRelecture(pause.error, campagne.statut === 'en_pause', () => { toast.success('C’est confirmé : la campagne est en pause.'); onClose(); });
+  useConfirmeParRelecture(pause, campagne.statut === 'en_pause', () => { toast.success('C’est confirmé : la campagne est en pause.'); onClose(); });
   return (
     <Modal
       open
@@ -230,7 +230,7 @@ function DialoguePause({ campagne, onClose }: { campagne: Campagne; onClose: () 
 function DialogueReprise({ campagne, onClose, onFait }: { campagne: Campagne; onClose: () => void; onFait: () => void }) {
   const { reprise } = useGestesCampagne();
   const retenue = useFermetureRetenue(reprise.isPending, onClose, reprise.isPaused);
-  useConfirmeParRelecture(reprise.error, campagne.statut === 'en_cours', () => { toast.success('C’est confirmé : la campagne a repris.'); onClose(); onFait(); });
+  useConfirmeParRelecture(reprise, campagne.statut === 'en_cours', () => { toast.success('C’est confirmé : la campagne a repris.'); onClose(); onFait(); });
   return (
     <Modal
       open
@@ -269,7 +269,7 @@ function DialogueReprise({ campagne, onClose, onFait }: { campagne: Campagne; on
 function DialogueTerminer({ campagne, onClose }: { campagne: Campagne; onClose: () => void }) {
   const { terminer } = useGestesCampagne();
   const retenue = useFermetureRetenue(terminer.isPending, onClose, terminer.isPaused);
-  useConfirmeParRelecture(terminer.error, campagne.statut === 'terminee', () => { toast.success('C’est confirmé : la campagne est terminée.'); onClose(); });
+  useConfirmeParRelecture(terminer, campagne.statut === 'terminee', () => { toast.success('C’est confirmé : la campagne est terminée.'); onClose(); });
   return (
     <Modal
       open
@@ -304,7 +304,7 @@ function DialogueTerminer({ campagne, onClose }: { campagne: Campagne; onClose: 
 function DialogueArreter({ campagne, cles, onClose }: { campagne: Campagne; cles: Cles; onClose: () => void }) {
   const { arreter } = useGestesCampagne();
   const retenue = useFermetureRetenue(arreter.isPending, onClose, arreter.isPaused);
-  useConfirmeParRelecture(arreter.error, campagne.statut === 'arretee', () => { toast.success('C’est confirmé : la campagne est arrêtée.'); onClose(); });
+  useConfirmeParRelecture(arreter, campagne.statut === 'arretee', () => { toast.success('C’est confirmé : la campagne est arrêtée.'); onClose(); });
   const enCours = useRef(false);
   const confirmer = () => {
     if (enCours.current) return;

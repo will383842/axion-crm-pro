@@ -1,20 +1,20 @@
 /** DM2-REP — les réponses déjà traitées : classement, date, lien. Rien n'est supprimé. */
 import { useId, useState } from 'react';
 import { Archive } from 'lucide-react';
-import { Button, EmptyState, Modal, PageHeader, QueryErrorState, Skeleton, useFermetureRetenue } from '@/components/ui';
+import { Button, EmptyState, Modal, PageHeader, QueryErrorState, Skeleton, useConfirmeParRelecture, useFermetureRetenue } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { messageErreur } from '@/features/envoi/infrastructure/composants/format';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { OngletsReponses } from './OngletsReponses';
 import { Initiales, PastilleClassement } from './composants/PastilleClassement';
 import { ModaleStop } from './composants/ModaleStop';
-import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, EXTENSION, STOP_A_REDEMANDER, formaterDate, initiales, nomComplet, type Classement, type Reponse } from './composants/libelles';
+import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, EXTENSION, EXTENSION_A_REDEMANDER, STOP_A_REDEMANDER, etatEntreprise, formaterDate, initiales, nomComplet, type Classement, type Reponse } from './composants/libelles';
 import { useAnnuler, useClasser, useListeReponses } from './composants/requetes';
 
 const FILTRES = Object.keys(CLASSEMENTS).filter((c) => c !== 'a_rattacher') as Classement[];
 const PHRASE_STOP = 'Opposition définitive : elle ne s’annule pas depuis cet écran.';
 
-type Geste = { type: 'corriger' | 'annuler' | 'stop'; reponse: Reponse };
+type Geste = { type: 'corriger' | 'annuler' | 'stop' | 'etendre'; reponse: Reponse };
 
 export function ReponsesTraiteesPage() {
   const produit = useProduitCourant();
@@ -40,15 +40,18 @@ export function ReponsesTraiteesPage() {
     setRefus(reponsePerdue(e) ? `${GESTE_PERDU} Regardez le classement affiché dans la liste ; s’il n’a pas changé, recommencez.` : `${messageErreur(e)} Rien n’a été modifié.`);
     fermer();
   };
-  function corriger(r: Reponse, classement: Classement, toutesOrganisation = false) {
+  // Extension à la réponse perdue : la ligne relue dit si l'entreprise est maintenant exclue pour de bon.
+  const relue = geste?.type === 'etendre' ? reponses.find((r) => r.id === geste.reponse.id) : undefined;
+  useConfirmeParRelecture(classer, relue?.extension_stop?.etat === 'enregistree', () => { setExtension('enregistree'); fermer(); });
+  function corriger(r: Reponse, classement: Classement, toutesOrganisation = false, dejaStop = false) {
     setRefus(null);
     setExtension(null);
     setStopPerdu(false);
     classer.mutate(
-      { id: String(r.id), classement, ...(CLASSEMENTS_AVEC_TACHE.includes(classement) ? { creer_tache: true } : {}), ...(toutesOrganisation ? { toute_organisation: true } : {}) },
+      { id: String(r.id), classement, ...(CLASSEMENTS_AVEC_TACHE.includes(classement) ? { creer_tache: true } : {}), ...(toutesOrganisation ? { toute_organisation: true } : {}), ...(dejaStop ? { dejaStop } : {}) },
       {
         onSuccess: (rendu) => { setExtension(rendu.resume_crm?.extension_organisation ?? null); fermer(); },
-        // STOP perdu : la fenêtre reste, c'est le seul endroit d'où le redemander (une ligne « STOP » n'a plus de bouton).
+        // STOP perdu : la fenêtre reste, c'est de là qu'on le redemande.
         onError: (e) => { if (classement === 'stop' && reponsePerdue(e)) setStopPerdu(true); else enEchec(e); },
       },
     );
@@ -108,7 +111,13 @@ export function ReponsesTraiteesPage() {
                   <p className="truncate text-xs text-slate-500">« {r.extrait} » · {formaterDate(r.recue_le)}</p>
                 </div>
                 {r.classement === 'stop' ? (
-                  <p className="basis-full text-xs font-medium text-slate-600 sm:basis-auto sm:max-w-xs">{PHRASE_STOP}</p>
+                  <div className="flex basis-full flex-col items-start gap-2 text-xs text-slate-600 sm:max-w-xs sm:basis-auto">
+                    <p className="font-medium">{PHRASE_STOP}</p>
+                    {r.extension_stop ? <p>{etatEntreprise(r.extension_stop)}</p> : null}
+                    {r.extension_stop?.etat === 'possible' ? (
+                      <Button variant="secondary" className="max-md:h-11" aria-label={`Étendre à toute l’organisation le STOP de ${nomComplet(r)}`} onClick={() => setGeste({ type: 'etendre', reponse: r })}>Étendre à toute l’organisation</Button>
+                    ) : null}
+                  </div>
                 ) : (
                   <div className="flex gap-2">
                     <Button variant="secondary" className="max-md:h-11" aria-label={`Corriger le classement de ${nomComplet(r)}`} onClick={() => setGeste({ type: 'corriger', reponse: r })}>Corriger</Button>
@@ -145,8 +154,8 @@ export function ReponsesTraiteesPage() {
           {retenue.avis}
         </Modal>
       ) : null}
-      {geste?.type === 'stop' ? (
-        <ModaleStop reponse={geste.reponse} ouverte enCours={classer.isPending} horsLigne={classer.isPaused} erreur={stopPerdu ? `${GESTE_PERDU} ${STOP_A_REDEMANDER}` : null} onAnnuler={fermer} onConfirmer={(toute) => corriger(geste.reponse, 'stop', toute)} />
+      {geste?.type === 'stop' || geste?.type === 'etendre' ? (
+        <ModaleStop key={geste.type} reponse={geste.reponse} deja={geste.type === 'etendre'} ouverte enCours={classer.isPending} horsLigne={classer.isPaused} erreur={stopPerdu ? `${GESTE_PERDU} ${geste.type === 'etendre' ? EXTENSION_A_REDEMANDER : STOP_A_REDEMANDER}` : null} onAnnuler={fermer} onConfirmer={(toute) => corriger(geste.reponse, 'stop', toute, geste.type === 'etendre')} />
       ) : null}
       {geste?.type === 'annuler' ? (
         <Modal

@@ -12,7 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearch } from '@tanstack/react-router';
 import { Inbox } from 'lucide-react';
 import { EmptyState, KpiCard, PageHeader, QueryErrorState, RelecturePerdue, Skeleton } from '@/components/ui';
-import { reponsePerdue } from '@/lib/api';
+import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { OngletsReponses } from './OngletsReponses';
 import { ConfirmationCrm, type ConfirmationGeste } from './composants/ConfirmationCrm';
@@ -21,7 +21,7 @@ import { FiltreClasses } from './composants/FiltreClasses';
 import { ListeReponses } from './composants/ListeReponses';
 import { useClasser, useListeReponses } from './composants/requetes';
 import type { Classement } from './composants/libelles';
-import { CLASSEMENTS_AVEC_TACHE, nomComplet } from './composants/libelles';
+import { CLASSEMENTS_AVEC_TACHE, ECHEC_CLASSEMENT, PERDU_CLASSEMENT, nomComplet } from './composants/libelles';
 
 const TOUCHES_CLASSEMENT: Record<string, Classement> = { '1': 'refus', '2': 'pas_maintenant', '3': 'absence', '4': 'interesse', '5': 'question' };
 
@@ -47,6 +47,8 @@ export function ReponsesPage() {
   /** La réponse visée par la fenêtre du STOP : elle reste affichée jusqu'à la fermeture, même si la liste relue change ou ne la contient plus. */
   const [stopPour, setStopPour] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<ConfirmationGeste | null>(null);
+  /** L'échec d'un classement au clavier : la fiche ne le connaît pas, et la réponse a pu quitter l'écran. */
+  const [echecClavier, setEchecClavier] = useState<string | null>(null);
   const dernierRang = useRef(0);
   const detailRef = useRef<HTMLDivElement>(null);
 
@@ -81,9 +83,12 @@ export function ReponsesPage() {
         const suivant = reponses[rang + (touche === 'j' ? 1 : -1)];
         if (suivant) setChoix(String(suivant.id));
       } else if (selection && courante && touche in TOUCHES_CLASSEMENT) {
-        classer.mutate(
-          { id: selection, classement: TOUCHES_CLASSEMENT[touche]!, ...(CLASSEMENTS_AVEC_TACHE.includes(TOUCHES_CLASSEMENT[touche]!) ? { creer_tache: true } : {}) },
-          { onSuccess: (r) => r.resume_crm && setConfirmation({ nom: nomComplet(courante), resume: r.resume_crm }) },
+        const nom = nomComplet(courante);
+        setEchecClavier(null);
+        // Une promesse par geste : les rappels de `mutate(...)` ne jouent que pour le dernier de deux gestes rapprochés.
+        classer.mutateAsync({ id: selection, classement: TOUCHES_CLASSEMENT[touche]!, ...(CLASSEMENTS_AVEC_TACHE.includes(TOUCHES_CLASSEMENT[touche]!) ? { creer_tache: true } : {}) }).then(
+          (r) => { if (r.resume_crm) setConfirmation({ nom, resume: r.resume_crm }); },
+          (err: unknown) => { setEchecClavier(`${nom} : ${reponsePerdue(err) ? `${GESTE_PERDU} ${PERDU_CLASSEMENT}` : ECHEC_CLASSEMENT}`); },
         );
       } else if (touche === 's' && selection) {
         ouvrirStop(selection);
@@ -117,13 +122,15 @@ export function ReponsesPage() {
         </p>
       ) : null}
 
+      {echecClavier !== null ? <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{echecClavier}</p> : null}
+
       {liste.isPending ? (
         <div role="status" aria-label="Chargement des réponses…" className="mt-4 space-y-3">
           <p className="text-sm text-slate-600">Chargement des réponses…</p>
           <Skeleton className="h-24 w-full" />
           <Skeleton className="h-72 w-full" />
         </div>
-      ) : liste.isError && (liste.data === undefined || !reponsePerdue(liste.error)) ? (
+      ) : liste.isError && (liste.data === undefined || (!stopOuvert && !reponsePerdue(liste.error))) ? (
         <div className="mt-4">
           <QueryErrorState error={liste.error} contexte="les réponses" onRetry={() => void liste.refetch()} />
         </div>

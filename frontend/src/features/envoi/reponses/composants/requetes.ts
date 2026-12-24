@@ -5,7 +5,7 @@ import { useEcranQuitte } from '@/components/ui';
 import { api, GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import type { components } from '@/features/envoi/api/reponses';
 import type { components as communs } from '@/features/envoi/api/commun';
-import { ECHEC_STOP, EXTENSION, STOP_A_REDEMANDER } from './libelles';
+import { ECHEC_EXTENSION, ECHEC_STOP, EXTENSION, EXTENSION_A_REDEMANDER, STOP_A_REDEMANDER } from './libelles';
 
 export type ReponseResume = communs['schemas']['ReponseResume'];
 export type ReponseApresGeste = components['schemas']['ReponseApresGeste'];
@@ -89,13 +89,14 @@ function useGeste<V>(appel: (v: V) => Promise<ReponseApresGeste>, suites: Suites
   });
 }
 
-interface GesteClasser { id: string; classement: ClassementReponse; creer_tache?: boolean; toute_organisation?: boolean }
+/** `dejaStop` : on étend un STOP déjà classé. Pour les messages seulement, jamais envoyé. */
+interface GesteClasser { id: string; classement: ClassementReponse; creer_tache?: boolean; toute_organisation?: boolean; dejaStop?: boolean }
 
 export function useClasser() {
   const quitte = useEcranQuitte();
   return useGeste(async (v: GesteClasser) => {
-    const { id, ...corps } = v;
-    return (await api.post<ReponseApresGeste>(`/envoi/reponses/${id}/classer`, corps)).data;
+    const { id, classement, creer_tache, toute_organisation } = v;
+    return (await api.post<ReponseApresGeste>(`/envoi/reponses/${id}/classer`, { classement, creer_tache, toute_organisation })).data;
   }, {
     // Page quittée pendant un STOP : ce qui n'est pas enregistré, ou pas su, se dit quand même. Personne n'est nommé.
     reussi: (r) => {
@@ -103,7 +104,9 @@ export function useClasser() {
       if (quitte() && extension !== undefined && extension !== 'enregistree') toast.error(EXTENSION[extension]);
     },
     echoue: (e, v) => {
-      if (quitte() && v.classement === 'stop') toast.error(reponsePerdue(e) ? `STOP d’une réponse reçue. ${GESTE_PERDU} Retournez dans « Réponses ». ${STOP_A_REDEMANDER}` : ECHEC_STOP);
+      if (!quitte() || v.classement !== 'stop') return;
+      if (v.dejaStop) toast.error(reponsePerdue(e) ? `Extension d’un STOP à toute l’organisation. ${GESTE_PERDU} Retournez dans « Réponses traitées ». ${EXTENSION_A_REDEMANDER}` : ECHEC_EXTENSION);
+      else toast.error(reponsePerdue(e) ? `STOP d’une réponse reçue. ${GESTE_PERDU} Retournez dans « Réponses ». ${STOP_A_REDEMANDER}` : ECHEC_STOP);
     },
   });
 }

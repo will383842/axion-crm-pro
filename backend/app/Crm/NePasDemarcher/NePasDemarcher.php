@@ -50,9 +50,15 @@ final class NePasDemarcher
     public static function exclureSansFin(string $workspaceId, string $siren): void
     {
         $l = ['siren' => $siren, 'siret' => null, 'fin_le' => null];
-        if (self::ajouterSiChangee($workspaceId, self::STOP, $l) === 0 && ! DB::selectOne('SELECT ne_pas_demarcher_stop_en_vigueur(?) AS oui', [$siren])->oui) {
+        if (self::ajouterSiChangee($workspaceId, self::STOP, $l) === 0 && ! self::stopEnVigueur($siren)) {
             DB::insert('INSERT INTO entreprises_ne_pas_demarcher (workspace_id, siren, empreinte, origine) VALUES (?, ?, ?, ?)', [$workspaceId, $siren, self::empreinte($siren, null, null), self::STOP]);
         }
+    }
+
+    /** Un STOP sans date de fin vaut-il pour ce SIREN, tous espaces confondus ? Une levée du site ne l'annule pas. */
+    public static function stopEnVigueur(string $siren): bool
+    {
+        return (bool) DB::selectOne('SELECT ne_pas_demarcher_stop_en_vigueur(?) AS oui', [$siren])->oui;
     }
 
     /** @param  array{siren: string, siret: ?string, fin_le: ?string}  $l */

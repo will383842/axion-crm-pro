@@ -62,7 +62,7 @@ export function SaisieDecision({ decision, figee, actuelle = null, onFermer, onP
   });
   const retenue = useFermetureRetenue(envoyer.isPending, onFermer, envoyer.isPaused);
   const perdue = reponsePerdue(envoyer.error);
-  useConfirmeParRelecture(envoyer.error, actuelle?.decision === decision && actuelle.motif === motif.trim() && actuelle.le !== avant, onFermer);
+  useConfirmeParRelecture(envoyer, actuelle?.decision === decision && actuelle.motif === motif.trim() && actuelle.le !== avant, onFermer);
   const confirmer = () => {
     if (accorde && !figee) { setLocal('Aucune empreinte de la liste : relisez la liste avant d’accorder. Rien n’a été envoyé.'); return; }
     if (motif.normalize('NFKC').includes('@')) { setLocal('Le motif ne doit pas contenir d’adresse e-mail (aucun « @ »). Rien n’a été envoyé.'); return; }

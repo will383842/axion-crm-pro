@@ -592,8 +592,9 @@ test('B10-016-PORTEE COLONNES MORTES — deux tables recoivent un deleted_at par
     // suppression nouvelle : seules les lignes ont bougé.
     // V4-15 (2026-12-23) : 116 -> 117, un `use` ajouté au-dessus. Même geste.
     // V4-15, numéro partagé (2026-12-23) : 117 -> 119, 249 -> 251 et 140/162 -> 142/164 (deux `use`, un commentaire). Mêmes gestes.
+    // Médias opposés (2026-12-24) : 197 -> 209, la lecture des SIREN opposés est insérée au-dessus. Même geste.
     expect($sites)->toBe([
-        'app/Console/Commands/ImportMediaMerge.php:197',
+        'app/Console/Commands/ImportMediaMerge.php:209',
         'app/Crm/Presse/LienJournalisteContact.php:119',
         'app/Crm/Rgpd/MiseAEcart.php:59',
         'app/Crm/Rgpd/MiseAEcart.php:80',

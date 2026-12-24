@@ -97,12 +97,53 @@ final class OppositionsMedia
             || ($telephones !== [] && NumeroOppose::parmi($this->workspaceId, $telephones));
     }
 
+    /**
+     * Toutes les coordonnées lues sur le site d'un média : celles qu'on a encore le droit de garder.
+     *
+     * @param  stdClass  $media  siren, email, phone
+     * @param  stdClass|null  $fiche  id, siren, email_generic, phone
+     * @param  list<string>  $adresses
+     * @param  list<string>  $numeros  formes nationales
+     * @return array{0: list<string>, 1: list<string>}
+     */
+    public function permises(stdClass $media, ?stdClass $fiche, array $adresses, array $numeros): array
+    {
+        if (($adresses === [] && $numeros === []) || $this->refuse($media, $fiche)) {
+            return [[], []];
+        }
+        $companyId = $fiche === null ? null : (int) $fiche->id;
+
+        return [
+            array_values(array_diff($adresses, $this->adressesRefusees($adresses, $companyId))),
+            array_values(array_diff($numeros, $this->numerosRefuses($numeros, $companyId))),
+        ];
+    }
+
     public function adresseRefusee(string $adresse, ?int $companyId): bool
     {
-        return $this->statut->pourLignes($this->workspaceId, [['email' => $adresse, 'siren' => null]])[0]['opposee']
-            || DB::table('journalists')->where('workspace_id', $this->workspaceId)->whereRaw('lower(btrim(email::text)) = ?', [$adresse])
-                ->where(static fn ($q) => $q->where('opt_out', true)->orWhereNotNull('deleted_at'))->exists()
-            || DB::select('SELECT 1 FROM contacts c WHERE c.workspace_id = ? AND c.company_id = ? AND lower(btrim(c.email::text)) = ? AND ' . self::CONTACT_REFUSE . ' LIMIT 1', [$this->workspaceId, $companyId, $adresse]) !== [];
+        return $this->adressesRefusees([$adresse], $companyId) !== [];
+    }
+
+    /**
+     * Une lecture par source pour toute la liste, jamais une par adresse.
+     *
+     * @param  list<string>  $adresses  en minuscules
+     * @return list<string> celles qu'on ne peut pas écrire
+     */
+    private function adressesRefusees(array $adresses, ?int $companyId): array
+    {
+        if ($adresses === []) {
+            return [];
+        }
+        $statuts = $this->statut->pourLignes($this->workspaceId, array_map(static fn (string $a): array => ['email' => $a, 'siren' => null], $adresses));
+        $parmi = 'IN (' . implode(', ', array_fill(0, count($adresses), '?')) . ')';
+
+        return array_values(array_unique([
+            ...array_filter($adresses, static fn (int $n): bool => $statuts[$n]['opposee'], ARRAY_FILTER_USE_KEY),
+            ...DB::table('journalists')->where('workspace_id', $this->workspaceId)->whereRaw("lower(btrim(email::text)) {$parmi}", $adresses)
+                ->where(static fn ($q) => $q->where('opt_out', true)->orWhereNotNull('deleted_at'))->pluck(DB::raw('lower(btrim(email::text)) AS adresse'))->all(),
+            ...array_column(DB::select("SELECT lower(btrim(c.email::text)) AS adresse FROM contacts c WHERE c.workspace_id = ? AND c.company_id = ? AND lower(btrim(c.email::text)) {$parmi} AND " . self::CONTACT_REFUSE, [$this->workspaceId, $companyId, ...$adresses]), 'adresse'),
+        ]));
     }
 
     /**

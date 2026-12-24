@@ -128,27 +128,32 @@ return new class extends Migration
                 END IF;
 
                 RETURN QUERY
-                -- MATERIALIZED : triée et bornée dans la même requête, la recherche par domaine lirait toute la table par sa clé primaire.
-                WITH domaine AS MATERIALIZED (
+                -- Chaque recherche est MATERIALIZED, et triée APRÈS seulement : « ORDER BY id LIMIT 30 » sur la table elle-même fait parcourir
+                -- `companies_pkey` en entier dès que rien ne correspond (4,4 M de lignes, 3 s).
+                WITH meme_siren AS MATERIALIZED (
+                    SELECT c.id FROM public.companies c WHERE c.workspace_id = p_workspace AND c.siren = v_siren::BPCHAR
+                ), siret_sans_siren AS MATERIALIZED (
+                    SELECT c.id, coalesce(c.siret = p_siret::BPCHAR, false) AS exact FROM public.companies c
+                     WHERE c.workspace_id = p_workspace AND c.siret IS NOT NULL AND (c.siren IS NULL OR c.siren <> substr(c.siret, 1, 9))
+                       AND substr(c.siret, 1, 9) = v_siren
+                ), domaine AS MATERIALIZED (
                     SELECT c.id FROM public.companies c
                      WHERE c.workspace_id = p_workspace AND c.website IS NOT NULL AND p_domaine <> ''
                        AND lower(regexp_replace(regexp_replace(btrim(c.website), '^([a-zA-Z][a-zA-Z0-9+.-]*://)?(www\.)?', '', 'i'), '[/:?#].*$', '')) = p_domaine
+                ), nom_proche AS MATERIALIZED (
+                    SELECT c.id, public.similarity(c.denomination_normalized, v_nom) AS score FROM public.companies c
+                     WHERE c.workspace_id = p_workspace AND v_nom <> '' AND c.denomination_normalized OPERATOR(public.%) v_nom
+                       AND ((p_code_postal <> '' AND c.postcode = p_code_postal) OR (p_ville <> '' AND c.city IS NOT NULL AND lower(c.city) = lower(p_ville)))
                 )
                 SELECT t.id FROM (
                     SELECT DISTINCT ON (u.id) u.id, u.rang, u.score FROM (
-                        (SELECT c.id, 0 AS rang, 1::REAL AS score FROM public.companies c
-                          WHERE c.workspace_id = p_workspace AND c.siren = v_siren::BPCHAR ORDER BY c.id LIMIT v_limite)
+                        (SELECT m.id, 0 AS rang, 1::REAL AS score FROM meme_siren m ORDER BY m.id LIMIT v_limite)
                         UNION ALL
-                        (SELECT c.id, 0, 1::REAL FROM public.companies c
-                          WHERE c.workspace_id = p_workspace AND c.siret IS NOT NULL AND (c.siren IS NULL OR c.siren <> substr(c.siret, 1, 9))
-                            AND substr(c.siret, 1, 9) = v_siren ORDER BY c.siret = p_siret::BPCHAR DESC NULLS LAST, c.id LIMIT v_limite)
+                        (SELECT s.id, 0, 1::REAL FROM siret_sans_siren s ORDER BY s.exact DESC, s.id LIMIT v_limite)
                         UNION ALL
                         (SELECT d.id, 1, 1::REAL FROM domaine d ORDER BY d.id LIMIT v_limite)
                         UNION ALL
-                        (SELECT c.id, 2, public.similarity(c.denomination_normalized, v_nom) FROM public.companies c
-                          WHERE c.workspace_id = p_workspace AND v_nom <> '' AND c.denomination_normalized OPERATOR(public.%) v_nom
-                            AND ((p_code_postal <> '' AND c.postcode = p_code_postal) OR (p_ville <> '' AND c.city IS NOT NULL AND lower(c.city) = lower(p_ville)))
-                          ORDER BY 3 DESC, c.id LIMIT v_limite)
+                        (SELECT n.id, 2, n.score FROM nom_proche n ORDER BY n.score DESC, n.id LIMIT v_limite)
                     ) u ORDER BY u.id, u.rang
                 ) t ORDER BY t.rang, t.score DESC, t.id LIMIT v_limite;
             END
@@ -166,8 +171,10 @@ return new class extends Migration
                     RETURN;
                 END IF;
 
-                RETURN QUERY SELECT c.id FROM public.contacts c WHERE c.workspace_id = p_workspace AND c.email = p_email::public.citext
-                    ORDER BY c.id LIMIT least(greatest(coalesce(p_limite, 30), 1), 100);
+                RETURN QUERY WITH meme_adresse AS MATERIALIZED (
+                    SELECT c.id FROM public.contacts c WHERE c.workspace_id = p_workspace AND c.email = p_email::public.citext
+                )
+                SELECT m.id FROM meme_adresse m ORDER BY m.id LIMIT least(greatest(coalesce(p_limite, 30), 1), 100);
             END
             $fn$;
         SQL);

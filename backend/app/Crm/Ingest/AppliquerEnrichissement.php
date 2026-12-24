@@ -76,7 +76,7 @@ final class AppliquerEnrichissement
     public function __construct(private readonly ReseauEnrichissementIngest $reception, private readonly Propositions $propositions) {}
 
     /**
-     * @param  array{entreprise_id?: int, contact_id?: int, creer_nouvelle?: bool, sans_completer?: bool, mettre_a_jour?: bool, lot?: ?string, empreinte?: string, valeurs?: array<string, array<string, ?string>>, conflits_acceptes?: array<string, list<string>>}  $choix
+     * @param  array{entreprise_id?: int, contact_id?: int, creer_nouvelle?: bool, sans_completer?: bool, mettre_a_jour?: bool, lot?: ?string, empreinte?: string, confirme_autre_personne?: bool, valeurs?: array<string, array<string, ?string>>, conflits_acceptes?: array<string, list<string>>}  $choix
      * @return string identifiant du lot (une décision = un lot)
      *
      * @throws EnrichissementRefuse
@@ -104,7 +104,7 @@ final class AppliquerEnrichissement
     }
 
     /**
-     * @param  array{entreprise_id?: int, contact_id?: int, creer_nouvelle?: bool, sans_completer?: bool, mettre_a_jour?: bool, lot?: ?string, empreinte?: string, valeurs?: array<string, array<string, ?string>>, conflits_acceptes?: array<string, list<string>>}  $choix
+     * @param  array{entreprise_id?: int, contact_id?: int, creer_nouvelle?: bool, sans_completer?: bool, mettre_a_jour?: bool, lot?: ?string, empreinte?: string, confirme_autre_personne?: bool, valeurs?: array<string, array<string, ?string>>, conflits_acceptes?: array<string, list<string>>}  $choix
      * @return bool faux : opposée (l'état de la file est écrit, aucune fiche ne l'est)
      */
     private function dansTransaction(string $espace, int $id, string $par, array $choix, string $lot): bool
@@ -143,7 +143,8 @@ final class AppliquerEnrichissement
         $transmises = array_map(self::enPersonne(...), $versions);
         $siren = ReseauEnrichissementIngest::siren($e);
         $ferme = $carnet !== null && $this->reception->carnetOppose($espace, $carnet);
-        $effacee = $carnet !== null && array_filter($versions, fn (array $v): bool => $this->reception->carnetEfface($espace, $carnet, $v)) !== [];
+        $effacement = $carnet === null ? null : $this->reception->effacementDuCarnet($espace, $carnet, $versions, $id);
+        $effacee = $effacement === 'elle';
         if ($ferme || $effacee || $this->opposee($espace, [$siren], $transmises)) {
             return $this->ecarter($espace, $id, $carnet, ! $ferme && CauseEffacement::seule($espace, [$siren], $transmises, $effacee));
         }
@@ -160,6 +161,10 @@ final class AppliquerEnrichissement
         if ($connues === null || $this->personneOpposee($espace, [...$versions, ...array_column($autres, 'personne')], $transmises, $anciennes)
             || array_filter($versions, fn (array $v): bool => $this->retiree($espace, $siren, $entreprises, $v)) !== [] || $this->autreRetiree($espace, $autres, $entreprises)) {
             return $this->ecarter($espace, $id, $carnet, CauseEffacement::seule($espace, [$siren], [...$transmises, ...$anciennes]));
+        }
+        // Quelqu'un a demandé son effacement dans ce carnet, sous un autre nom : est-ce la même personne ? Seul un humain peut dire que non.
+        if ($effacement === 'autre' && ($choix['confirme_autre_personne'] ?? false) !== true) {
+            throw new EnrichissementRefuse(EnrichissementRefuse::EFFACEMENT_DANS_LE_CARNET);
         }
         // Ce que l'écran a montré, relu sous les verrous : si quoi que ce soit a bougé, l'humain revoit avant de décider.
         $aBouge = isset($choix['empreinte']) && ! hash_equals(EmpreinteSituation::de($espace, $ligne), $choix['empreinte']);
@@ -577,7 +582,7 @@ final class AppliquerEnrichissement
      * Fiche visée : choisie, ou l'unique candidate, ou création (`null` ; jamais si un candidat est certain, à la corbeille, ou refuse
      * toute prospection).
      *
-     * @param  array{entreprise_id?: int, contact_id?: int, creer_nouvelle?: bool, sans_completer?: bool, mettre_a_jour?: bool, lot?: ?string, empreinte?: string, valeurs?: array<string, array<string, ?string>>, conflits_acceptes?: array<string, list<string>>}  $choix
+     * @param  array{entreprise_id?: int, contact_id?: int, creer_nouvelle?: bool, sans_completer?: bool, mettre_a_jour?: bool, lot?: ?string, empreinte?: string, confirme_autre_personne?: bool, valeurs?: array<string, array<string, ?string>>, conflits_acceptes?: array<string, list<string>>}  $choix
      * @param  array<int, string>  $candidats
      * @param  array<int, stdClass>  $fiches  les mêmes, verrouillées
      */
@@ -616,7 +621,7 @@ final class AppliquerEnrichissement
     /**
      * Personne déjà connue : choisie parmi les candidates, ou l'unique candidate ; `null` = à créer.
      *
-     * @param  array{entreprise_id?: int, contact_id?: int, creer_nouvelle?: bool, sans_completer?: bool, mettre_a_jour?: bool, lot?: ?string, empreinte?: string, valeurs?: array<string, array<string, ?string>>, conflits_acceptes?: array<string, list<string>>}  $choix
+     * @param  array{entreprise_id?: int, contact_id?: int, creer_nouvelle?: bool, sans_completer?: bool, mettre_a_jour?: bool, lot?: ?string, empreinte?: string, confirme_autre_personne?: bool, valeurs?: array<string, array<string, ?string>>, conflits_acceptes?: array<string, list<string>>}  $choix
      * @param  list<int>  $ids
      * @param  array<int, stdClass>  $connues
      */

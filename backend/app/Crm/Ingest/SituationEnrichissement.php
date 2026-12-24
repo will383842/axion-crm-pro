@@ -51,14 +51,36 @@ final class SituationEnrichissement
         $total = (clone $q)->count();
         $lignes = $q->orderBy('recu_le')->orderBy('id')->forPage($page, $parPage)->get(['id', 'type', 'statut', 'action_proposee', 'charge', 'candidats', 'recu_le']);
 
-        return ['total' => $total, 'data' => array_values($lignes->map(static function (stdClass $l): array {
+        $alertes = self::alertes($espace, $lignes->all());
+
+        return ['total' => $total, 'data' => array_values($lignes->map(static function (stdClass $l) use ($alertes): array {
             $transmis = self::transmis($l);
 
             return ['id' => (int) $l->id, 'type' => $l->type, 'statut' => $l->statut, 'action_proposee' => $l->action_proposee, 'recu_le' => $l->recu_le,
                 'entreprise' => $transmis[Propositions::ENTREPRISE]['denomination'] ?? null,
                 'personne' => trim(($transmis[Propositions::PERSONNE]['prenom'] ?? '') . ' ' . ($transmis[Propositions::PERSONNE]['nom'] ?? '')) ?: null,
-                'candidats' => count((array) json_decode((string) $l->candidats, true))];
+                'candidats' => count((array) json_decode((string) $l->candidats, true)), 'alerte' => $alertes[(int) $l->id] ?? null];
         })->all())];
+    }
+
+    /**
+     * `effacement_dans_le_carnet` : une personne de ce carnet a demandé son effacement, sous un autre nom. L'humain confirme que ce n'est pas elle, ou refuse.
+     *
+     * @param  array<int, stdClass>  $lignes
+     * @return array<int, string> par ligne encore en attente
+     */
+    private static function alertes(string $espace, array $lignes): array
+    {
+        $carnets = [];
+        foreach ($lignes as $l) {
+            $charge = in_array($l->statut, ['a_valider', 'a_arbitrer'], true) ? (array) json_decode((string) $l->charge, true) : [];
+            if (is_string($charge['carnet_ref'] ?? null) && is_array($charge['personne'] ?? null)) {
+                $carnets[(int) $l->id] = $charge['carnet_ref'];
+            }
+        }
+        $touches = ReseauEnrichissementIngest::carnetsAvecEffacement($espace, array_values(array_unique($carnets)));
+
+        return array_map(static fn (): string => EnrichissementRefuse::EFFACEMENT_DANS_LE_CARNET, array_filter($carnets, static fn (string $c): bool => in_array($c, $touches, true)));
     }
 
     /** @return ?array<string, mixed> `null` : pas dans cet espace */
@@ -83,6 +105,7 @@ final class SituationEnrichissement
         return [
             'id' => (int) $l->id, 'type' => $l->type, 'statut' => $l->statut, 'action_proposee' => $l->action_proposee, 'recu_le' => $l->recu_le,
             'decidee_le' => $l->decidee_le, 'lot_id' => $l->statut === 'opposee' ? null : $l->lot_id, 'empreinte' => EmpreinteSituation::de($espace, $l),
+            'alerte' => self::alertes($espace, [$l])[(int) $l->id] ?? null,
             'transmis' => $transmis === [] ? null : array_map(static fn (?array $v): ?array => $v === null ? null : self::masquer($v), $transmis),
             'entreprises_candidates' => array_values($entreprises->map(static fn (Company $m): array => $rendre(Propositions::ENTREPRISE, $m))->all()),
             'personnes_candidates' => array_values($personnes->map(static fn (Contact $m): array => $rendre(Propositions::PERSONNE, $m))->all()),

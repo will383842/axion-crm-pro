@@ -451,7 +451,7 @@ final class TransmissionsDeLaPersonne
     {
         return array_values(array_map(static fn (stdClass $l): string => (string) $l->e, WorkspaceContext::run($ws, static fn (): array => DB::select("SELECT DISTINCT jsonb_array_elements_text(o.payload -> 'personne_empreintes') AS e FROM reseau_enrichissements e
             JOIN crm_outbound_events o ON o.email_hash = encode(sha256(convert_to(e.subject_ref, 'UTF8')), 'hex') AND o.scope = 'business' AND o.event_type IN ('consent_optout', 'erasure')
-            WHERE e.workspace_id = ? AND e.charge = '{}'::jsonb", [$ws]))));
+            WHERE e.workspace_id = ? AND jsonb_typeof(e.charge -> 'personne') IS DISTINCT FROM 'object'", [$ws]))));
     }
 
     /**

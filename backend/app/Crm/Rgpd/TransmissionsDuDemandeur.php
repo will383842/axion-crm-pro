@@ -9,6 +9,7 @@ use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Outbound\TransmissionsDeLaPersonne;
 use App\Crm\Propositions\Propositions;
+use App\Crm\Taxonomy;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -27,7 +28,7 @@ use stdClass;
  *
  * EFFACER, ici comme partout au CRM ({@see MiseAEcart}) : mettre à l'écart, sans rien supprimer ni vider. La ligne porte une marque dans sa `charge`
  * ({@see self::MARQUE}) et l'écran ne la montre plus ; encore en file, elle passe à `opposee`. Son carnet lui est fermé, à elle et à son nom seulement
- * ({@see ReseauEnrichissementIngest::carnetEfface()}). Rien ne la videra plus tard non plus ({@see CauseEffacement}). Le journal, en ajout seul, n'est pas
+ * ({@see ReseauEnrichissementIngest::effacementDuCarnet()}). Rien ne la videra plus tard non plus ({@see CauseEffacement}). Le journal, en ajout seul, n'est pas
  * touché : il est caché par la marque.
  *
  * S'OPPOSER (art. 21) passe par le même relevé : ses fiches, ses numéros et ses autres adresses, qu'une transmission seule relie parfois à elle (l'adresse a
@@ -39,6 +40,12 @@ final class TransmissionsDuDemandeur
 {
     /** Clé de la `charge` : {le, motif, versions}. `versions` : 0 reçue, 1 corrigée ; l'autre version peut être celle d'une autre personne. */
     public const MARQUE = 'mise_a_l_ecart';
+
+    /**
+     * Seule clé de la `charge` d'une ligne refusée à l'arrivée à cause d'un effacement : l'empreinte, à la clé de l'application et propre au carnet, du nom de
+     * la personne. Ni le nom, ni rien qui le laisse deviner.
+     */
+    private const NOM_EFFACE = 'nom_efface';
 
     private const EN_FILE = ['a_valider', 'a_arbitrer', 'remplacee'];
 
@@ -112,9 +119,10 @@ final class TransmissionsDuDemandeur
 
     /**
      * À relever AVANT de masquer quoi que ce soit : ses transmissions, et les numéros et le nom qu'elles lui donnent (anti-réinsertion).
-     * Un numéro qu'une autre transmission donne à un autre nom n'est pas rendu, ni une adresse qu'un autre nom porte aussi.
+     * Un numéro qu'une autre transmission donne à un autre nom n'est pas rendu, ni une adresse qu'un autre nom porte aussi, dans N'IMPORTE QUEL espace :
+     * une adresse opposée l'est partout. `adresses_a_verifier` les compte, sans dire où.
      *
-     * @return array{siennes: list<Sienne>, a_verifier: int, fiches: list<int>, telephones: list<string>, adresses: list<string>, cles_nom: list<string>, noms: list<string>}
+     * @return array{siennes: list<Sienne>, a_verifier: int, fiches: list<int>, telephones: list<string>, adresses: list<string>, adresses_a_verifier: int, cles_nom: list<string>, noms: list<string>}
      */
     public function relever(string $espace, string $email, ?string $personKey = null): array
     {
@@ -126,15 +134,12 @@ final class TransmissionsDuDemandeur
             $valeurs = static fn (string $cle): array => array_unique(array_filter(array_map(static fn (array $v): string => trim((string) ($v[$cle] ?? '')), $connues)));
             $numeros = $valeurs('telephone');
             $lecture = new TransmissionsDeLaPersonne;
-            $aElle = static function (string $adresse) use ($espace, $lecture, $elle): bool {
-                $qui = $lecture->entiere(PersonneDuRefus::parAdresse($adresse, CleDePersonne::pour($adresse)), [], $espace);
-
-                return ! $qui->ambigue() && array_filter($qui->noms(), static fn (string $nom): bool => $elle->autreNom($nom)) === [];
-            };
+            $autresAdresses = array_values(array_diff(array_unique(array_map(static fn (string $a): string => mb_strtolower($a), $valeurs('email'))), [mb_strtolower(trim($email))]));
+            $adresses = array_values(array_filter($autresAdresses, static fn (string $a): bool => self::aElleSeule($a, $elle)));
             $aUnAutre = static fn (string $n): bool => array_filter($elle->noms(), static fn (string $nom): bool => ! $lecture->autreNomAuNumero($espace, [$n], $nom)) === [];
 
             return ['siennes' => $siennes, 'a_verifier' => $aVerifier, 'fiches' => $fiches, 'telephones' => array_values(array_filter($numeros, static fn (string $n): bool => ! $aUnAutre($n))),
-                'adresses' => array_values(array_filter(array_diff(array_unique(array_map(static fn (string $a): string => mb_strtolower($a), $valeurs('email'))), [mb_strtolower(trim($email))]), $aElle)),
+                'adresses' => $adresses, 'adresses_a_verifier' => count($autresAdresses) - count($adresses),
                 'cles_nom' => $fiches === [] ? [] : array_values(array_map('strval', DB::table('contacts')->where('workspace_id', $espace)->whereIn('id', $fiches)
                     ->whereRaw('(deleted_at IS NULL OR deleted_at IS NOT NULL)')->selectRaw('DISTINCT ' . EffacementCoordonneesFiches::CLE_NOM . ' AS cle')->pluck('cle')->all())),
                 'noms' => $elle->noms()];
@@ -204,15 +209,53 @@ final class TransmissionsDuDemandeur
     public static function ecartees(array $charge, array $personne): array
     {
         $r = ['siennes' => [], 'autres' => []];
-        $nom = static fn (array $p): string => trim((string) ($p['prenom'] ?? '') . ' ' . (string) ($p['nom'] ?? ''));
         $versions = array_filter(AppliquerEnrichissement::personnes($charge), static fn (int $rang): bool => self::estEcartee($charge, $rang), ARRAY_FILTER_USE_KEY);
-        $elle = $versions === [] ? null : PersonneDuRefus::parNoms(array_map($nom, $personne), []);
+        $elle = $versions === [] ? null : PersonneDuRefus::parNoms(array_map(static fn (array $p): string => trim((string) ($p['prenom'] ?? '') . ' ' . (string) ($p['nom'] ?? '')), $personne), []);
         foreach ($versions as $rang => $v) {
-            $autre = array_filter(PersonneDuRefus::parNoms([$nom($v)], [])->noms(), static fn (string $n): bool => $elle?->autreNom($n) === true) !== [];
+            $autre = array_filter(self::parNom($v)->noms(), static fn (string $n): bool => $elle?->autreNom($n) === true) !== [];
             $r[$autre ? 'autres' : 'siennes'][] = $rang;
         }
 
         return $r;
+    }
+
+    /** @param  array<string, mixed>  $p  prenom, nom */
+    public static function parNom(array $p): PersonneDuRefus
+    {
+        return PersonneDuRefus::parNoms([trim((string) ($p['prenom'] ?? '') . ' ' . (string) ($p['nom'] ?? ''))], []);
+    }
+
+    /**
+     * @param  array<string, mixed>  $personne
+     * @param  bool  $sur  faux : on ne sait pas si c'est elle qui a demandé l'effacement ; le même nom sera alors signalé, pas refusé
+     * @return array<string, string|true>
+     */
+    public static function traceDuNom(string $carnet, array $personne, bool $sur): array
+    {
+        return [self::NOM_EFFACE => self::empreinteDuNom($carnet, $personne)] + ($sur ? [] : ['doute' => true]);
+    }
+
+    /**
+     * Cette ligne d'un effacement est-elle à cette personne, à son nom ? Mise à l'écart, elle le dit en clair ; vide, par son empreinte : le même nom, dans
+     * les deux ordres, sans accent ; une initiale ou une autre orthographe ne se reconnaît pas.
+     *
+     * @param  array<string, mixed>  $charge
+     * @param  list<array<string, mixed>>  $personne  sous ses versions
+     */
+    public static function estLeNomEfface(array $charge, string $carnet, array $personne): bool
+    {
+        if (self::ecartees($charge, $personne)['siennes'] !== []) {
+            return true;
+        }
+
+        return is_string($charge[self::NOM_EFFACE] ?? null) && ! isset($charge['doute'])
+            && array_filter($personne, static fn (array $p): bool => hash_equals($charge[self::NOM_EFFACE], self::empreinteDuNom($carnet, $p))) !== [];
+    }
+
+    /** @param  array<string, mixed>  $p */
+    private static function empreinteDuNom(string $carnet, array $p): string
+    {
+        return hash_hmac('sha256', 'effacement|' . $carnet . '|' . (self::parNom($p)->noms()[0] ?? ''), (string) config('app.key'));
     }
 
     // ── Ce que l'écran peut encore montrer ──────────────────────────────────
@@ -227,6 +270,20 @@ final class TransmissionsDuDemandeur
         $ecartees = is_array($charge[self::MARQUE] ?? null) ? (array) ($charge[self::MARQUE]['versions'] ?? []) : [];
 
         return in_array($version ?? count(AppliquerEnrichissement::personnes($charge)) - 1, $ecartees, true);
+    }
+
+    /** Personne d'autre ne porte-t-elle cette adresse, dans aucun espace, vivier compris ? Un oui ou un non, rien de ce qui a été lu. */
+    private static function aElleSeule(string $adresse, PersonneDuRefus $elle): bool
+    {
+        $qui = (new TransmissionsDeLaPersonne)->entiere(PersonneDuRefus::parAdresse($adresse, CleDePersonne::pour($adresse)), []);
+        $noms = $qui->noms();
+        foreach (DB::table('workspaces')->where('slug', Taxonomy::VIVIER_WORKSPACE_SLUG)->pluck('id') as $vivier) { // `espaces()` ne le rend pas
+            foreach (WorkspaceContext::run((string) $vivier, static fn (): array => DB::table('candidates')->where('workspace_id', $vivier)->where('email', $adresse)->get(['first_name', 'last_name', 'deleted_at'])->all()) as $c) {
+                array_push($noms, ...self::parNom(['prenom' => $c->first_name, 'nom' => $c->last_name])->noms());
+            }
+        }
+
+        return ! $qui->ambigue() && array_filter($noms, static fn (string $nom): bool => $elle->autreNom($nom)) === [];
     }
 
     // ── La recherche ────────────────────────────────────────────────────────

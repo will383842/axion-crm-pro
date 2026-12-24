@@ -188,5 +188,6 @@ sans jamais les émettre et sans rien en clair :
   de l'application change, deux lignes vidées d'une même adresse ne se distinguent plus : c'est alors un doute, donc jamais un effacement.
 
 Une transmission d'un autre nom, reçue ou corrigée, garde toujours SES traces : jamais celles de la personne dont le geste l'a touchée. Quand elle porte
-deux noms, `personne_deux_noms` le dit : elle répond aux deux, sans servir à passer de l'un à l'autre. Aucune purge n'est prévue : la durée de
+deux noms, `personne_deux_noms` le dit : elle répond aux deux, sans servir à passer de l'un à l'autre. Une transmission refusée à l'arrivée parce que la
+personne est effacée ne garde qu'une empreinte à clé de son nom (`nom_efface`), propre au carnet. Aucune purge n'est prévue : la durée de
 conservation reste à fixer par le responsable du projet. L'export de la personne montre ces avis.

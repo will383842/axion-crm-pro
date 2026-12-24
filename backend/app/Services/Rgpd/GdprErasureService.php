@@ -290,7 +290,7 @@ class GdprErasureService
             });
             $transmissions->fermerSesNumeros($email, $releve);
         }
-        $aVerifier = array_sum(array_column($releves, 'a_verifier'));
+        $aVerifier = array_sum(array_column($releves, 'a_verifier')) + array_sum(array_column($releves, 'adresses_a_verifier'));
         if ($aVerifier > 0) { // aucune coordonnée au journal
             Log::warning('rgpd.transmissions_a_verifier', ['transmissions' => $aVerifier, 'motif' => $reason]);
         }

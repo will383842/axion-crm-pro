@@ -4,10 +4,15 @@ namespace App\Crm\Ingest;
 
 use App\Crm\Doublons\Rapprochement;
 use App\Crm\FichesProtegees;
+use App\Crm\Identite\CleDePersonne;
+use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Opposition\StatutOpposition;
+use App\Crm\Outbound\TransmissionsDeLaPersonne;
 use App\Crm\Rgpd\CauseEffacement;
+use App\Crm\Rgpd\MiseAEcart;
 use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Support\ListeSuppression;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -20,7 +25,7 @@ use stdClass;
  * Ordre : rejeu (`event_id`) → OPPOSITION vérifiée avant toute écriture (statut `opposee`, charge vidée, rien de
  * nominatif gardé ; définitif, déclencheur MC-01m) → plafond par apporteur → rapprochement (`RapprochementApporteur`)
  * → ordre des transmissions d'un même interlocuteur (la plus ancienne devient `remplacee`).
- * Un carnet = un interlocuteur : son OPPOSITION ferme TOUT le carnet, dans les deux ordres d'arrivée (un effacement n'écarte qu'elle : `carnetEfface()`). Les transmissions encore en
+ * Un carnet = un interlocuteur : son OPPOSITION ferme TOUT le carnet, dans les deux ordres d'arrivée (un effacement n'écarte qu'elle : `effacementDuCarnet()`). Les transmissions encore en
  * file sont écartées avec elle, et toute transmission qui arrive ensuite est opposée, même sous une autre adresse.
  * Le compteur de plafond est un compteur de cache 24 h, clé = empreinte de la référence : aucune trace, aucun journal.
  * Limites assumées du plafond : il est incrémenté DANS la transaction de l'exécuteur d'idempotence (si elle est annulée,
@@ -146,19 +151,50 @@ final class ReseauEnrichissementIngest
     }
 
     /**
-     * Cette personne, à ce nom, a-t-elle demandé son effacement dans ce carnet ? Un effacement n'écarte qu'elle : si l'apporteur y a changé le nom, l'autre
-     * personne reste à la décision humaine.
+     * Quelqu'un a-t-il demandé son effacement dans ce carnet ? `elle` : c'est cette personne, à son nom. `autre` : un effacement y est connu, sous un nom qui
+     * n'est pas le sien, ou qu'on ne sait plus lire. Un effacement n'écarte qu'une personne : l'autre reste à la décision humaine, avec un signalement.
      *
-     * @param  ?array<string, mixed>  $personne
+     * Le nom se lit sur une ligne mise à l'écart, qui garde sa charge ; sur une ligne vide, il n'en reste qu'une empreinte à clé
+     * ({@see TransmissionsDuDemandeur::traceDuNom()}).
+     *
+     * @param  list<array<string, mixed>>  $personne  sous ses versions
+     * @param  int  $sauf  la ligne qu'on est en train de décider
+     * @return 'elle'|'autre'|null
      */
-    public function carnetEfface(string $espace, string $carnetRef, ?array $personne): bool
+    public function effacementDuCarnet(string $espace, string $carnetRef, array $personne, int $sauf = 0): ?string
     {
-        if ($personne === null) {
-            return false;
+        if ($personne === []) {
+            return null;
         }
-        $charges = DB::table('reseau_enrichissements')->where('workspace_id', $espace)->whereRaw("charge->>'carnet_ref' = ?", [$carnetRef])->whereRaw('jsonb_exists(charge, ?)', [TransmissionsDuDemandeur::MARQUE])->pluck('charge');
+        $charges = self::effacements($espace, [$carnetRef])->where('id', '!=', $sauf)->pluck('charge');
+        foreach ($charges as $c) {
+            if (TransmissionsDuDemandeur::estLeNomEfface(json_decode((string) $c, true, 512, JSON_THROW_ON_ERROR), $carnetRef, $personne)) {
+                return 'elle';
+            }
+        }
 
-        return $charges->contains(static fn (mixed $c): bool => TransmissionsDuDemandeur::ecartees(json_decode((string) $c, true, 512, JSON_THROW_ON_ERROR), [$personne])['siennes'] !== []);
+        return $charges->isEmpty() ? null : 'autre';
+    }
+
+    /**
+     * Parmi ces carnets, ceux où un effacement est connu : ce que l'écran signale. Une seule lecture.
+     *
+     * @param  list<string>  $carnets
+     * @return list<string>
+     */
+    public static function carnetsAvecEffacement(string $espace, array $carnets): array
+    {
+        $parEmpreinte = array_combine(array_map(self::empreinteEffacement(...), $carnets), $carnets);
+
+        return $carnets === [] ? [] : array_values(array_unique(self::effacements($espace, $carnets)->selectRaw("charge->>'carnet_ref' AS carnet, lot_id")->get()
+            ->map(static fn (stdClass $l): string => $l->carnet ?? $parEmpreinte[(string) $l->lot_id])->all()));
+    }
+
+    /** @param  list<string>  $carnets */
+    private static function effacements(string $espace, array $carnets): Builder
+    {
+        return DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where(static fn (Builder $q): Builder => $q->whereIn('lot_id', array_map(self::empreinteEffacement(...), $carnets))
+            ->orWhere(static fn (Builder $w): Builder => $w->whereIn(DB::raw("charge->>'carnet_ref'"), $carnets)->whereRaw('jsonb_exists(charge, ?)', [TransmissionsDuDemandeur::MARQUE])));
     }
 
     /** Ce qui reste d'un carnet sur une ligne écartée par un effacement : elle se relie aux siennes, sans fermer le carnet aux autres. */
@@ -183,7 +219,8 @@ final class ReseauEnrichissementIngest
         // Le SIREN transmis compte aussi (registre d'opposition « organisation » : l'entreprise refuse toute prospection).
         // Le carnet aussi : la même personne, transmise sous une autre adresse, reste opposée.
         $carnet = (string) $d['carnet_ref'];
-        $effacee = $this->carnetEfface($espace, $carnet, $personne);
+        $effacement = $this->effacementDuCarnet($espace, $carnet, $personne === null ? [] : [$personne]);
+        $effacee = $effacement === 'elle';
         $opposee = $effacee || $this->carnetOppose($espace, $carnet)
             || $this->estOppose($espace, $personne['email'] ?? null, $personne['telephone'] ?? null, self::siren($d['entreprise']));
         $connues = $this->contactsDeLaPersonne($trouve['contacts_fiches'], $r['contacts'], $personne);
@@ -195,9 +232,11 @@ final class ReseauEnrichissementIngest
 
         if ($opposee) {
             // Rien de nominatif n'est gardé de ce qui arrive. Une opposition ferme et vide aussi le reste du carnet encore en file ; un effacement, jamais.
-            $effacement = ! $this->carnetOppose($espace, $carnet) && CauseEffacement::seule($espace, [self::siren($d['entreprise'])], [AppliquerEnrichissement::enPersonne($personne), ...$connues], $effacee);
-            $this->inserer($base + ['charge' => '{}', 'candidats' => '[]', 'action_proposee' => 'a_arbitrer', 'statut' => 'opposee', 'lot_id' => $effacement ? self::empreinteEffacement($carnet) : self::empreinteCarnet($carnet)]);
-            $effacement || $this->ecarterCarnet($espace, $carnet);
+            $efface = ! $this->carnetOppose($espace, $carnet) && CauseEffacement::seule($espace, [self::siren($d['entreprise'])], [AppliquerEnrichissement::enPersonne($personne), ...$connues], $effacee);
+            // Il en reste alors une empreinte à clé du nom : retransmise dans ce carnet sous une autre adresse, elle est reconnue.
+            $trace = $efface && $personne !== null ? TransmissionsDuDemandeur::traceDuNom($carnet, $personne, $effacee || $this->estLaPersonneEffacee($espace, $personne, $connues)) : [];
+            $this->inserer($base + ['charge' => json_encode((object) $trace, JSON_THROW_ON_ERROR), 'candidats' => '[]', 'action_proposee' => 'a_arbitrer', 'statut' => 'opposee', 'lot_id' => $efface ? self::empreinteEffacement($carnet) : self::empreinteCarnet($carnet)]);
+            $efface || $this->ecarterCarnet($espace, $carnet);
 
             return 'opposee';
         }
@@ -207,7 +246,8 @@ final class ReseauEnrichissementIngest
         $candidats = array_merge($candidats, array_map(static fn (array $c): array => array_intersect_key($c, array_flip(['entite', 'id', 'motif', 'score', 'a_la_corbeille'])), $r['contacts']));
 
         // Ordre : une transmission plus récente du même interlocuteur remplace l'ancienne encore en attente ; arrivée en retard, elle est gardée remplacee.
-        $statut = $r['statut'];
+        // Un effacement est connu dans ce carnet, sous un autre nom : jamais « à valider » sans regard, l'écran le signale.
+        $statut = $effacement === 'autre' ? 'a_arbitrer' : $r['statut'];
         $enRetard = $this->existeUnePlusRecente($espace, (string) $d['carnet_ref'], (int) $d['sequence']);
         if ($enRetard) {
             $statut = 'remplacee';
@@ -223,6 +263,31 @@ final class ReseauEnrichissementIngest
         Cache::increment(self::cle((string) $d['apporteur_ref']));
 
         return 'queued';
+    }
+
+    /**
+     * L'effacement qui la fait refuser est-il bien le sien ? Oui si l'une de ses fiches, à son nom, porte la marque ; ou si l'adresse effacée n'est connue
+     * d'aucun autre nom. Un numéro, ou une adresse partagée, ne dit pas qui a demandé : c'est un doute, jamais un refus de plus.
+     *
+     * @param  array<string, mixed>  $personne
+     * @param  list<stdClass>  $connues
+     */
+    private function estLaPersonneEffacee(string $espace, array $personne, array $connues): bool
+    {
+        $elle = TransmissionsDuDemandeur::parNom($personne);
+        $sien = static fn (stdClass $c): bool => array_filter(TransmissionsDuDemandeur::parNom(['prenom' => $c->first_name, 'nom' => $c->last_name])->noms(), static fn (string $n): bool => $elle->autreNom($n)) === [];
+        foreach ($connues as $c) {
+            if ((json_decode((string) $c->metadata, true)['motif'] ?? null) === MiseAEcart::MOTIF_EFFACEMENT && $sien($c)) {
+                return true;
+            }
+        }
+        $email = trim((string) ($personne['email'] ?? ''));
+        if ($email === '' || ! CauseEffacement::seule($espace, [], [(object) ['id' => 0, 'email' => $email, 'phone' => null]])) {
+            return false;
+        }
+        $qui = (new TransmissionsDeLaPersonne)->entiere(PersonneDuRefus::parAdresse($email, CleDePersonne::pour($email)), []);
+
+        return ! $qui->ambigue() && array_filter($qui->noms(), static fn (string $n): bool => $elle->autreNom($n)) === [];
     }
 
     /**

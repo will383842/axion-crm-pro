@@ -52,6 +52,9 @@ final class EnrichissementRefuse extends RuntimeException
     /** Champ « accepté » alors qu'il n'y a rien à trancher dessus. */
     public const CHAMP_SANS_CONFLIT = 'champ_sans_conflit';
 
+    /** Une personne effacée est connue dans le même carnet, sous un autre nom : l'humain doit confirmer que ce n'est pas elle. La ligne reste en file. */
+    public const EFFACEMENT_DANS_LE_CARNET = 'effacement_dans_le_carnet';
+
     /** Lot de la sélection multiple : inconnu, d'un autre compte, déjà annulé ou commencé depuis trop longtemps. */
     public const LOT_INVALIDE = 'lot_invalide';
 

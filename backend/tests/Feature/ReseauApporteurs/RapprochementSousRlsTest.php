@@ -91,6 +91,24 @@ test('table remplie, rôle applicatif : une réception lit quelques fiches, jama
     expect($lues('companies') - $avant)->toBeGreaterThan(2000);
 });
 
+test('forme des deux fonctions : aucune lecture de table n’est triée ni bornée sur place, chaque recherche est isolée', function () {
+    // 8 000 lignes ne le montrent pas : au volume réel, « ORDER BY id LIMIT 30 » sur la table fait parcourir la clé primaire en entier (4,4 M de lignes).
+    $fautes = static function (string $sql): array {
+        $sql = (string) preg_replace('/--[^\n]*/', '', $sql);
+        preg_match_all('/(\w+)\s+AS\s+MATERIALIZED\s*(\((?:[^()]++|(?2))*\))/i', $sql, $isolees);
+        $reste = str_replace($isolees[2], '()', $sql);
+
+        return [...array_filter($isolees[2], static fn (string $s): bool => preg_match('/\b(ORDER\s+BY|LIMIT)\b/i', $s) === 1), ...(preg_match('/\bFROM\s+public\./i', $reste) === 1 ? ['lecture de table hors d’une recherche isolée'] : []), ...($isolees[2] === [] ? ['rien d’isolé'] : [])];
+    };
+    foreach (['reseau_rapprocher_entreprises' => 4, 'reseau_contacts_a_l_adresse' => 1] as $nom => $recherches) {
+        $source = (string) DB::selectOne('SELECT prosrc FROM pg_proc WHERE proname = ?', [$nom])->prosrc;
+        expect($fautes($source))->toBe([], $nom)->and(preg_match_all('/AS MATERIALIZED/', (string) preg_replace('/--[^\n]*/', '', $source)))->toBe($recherches);
+    }
+    // Témoins : la forme qui lisait toute la table, et un tri resté dans la recherche isolée.
+    expect($fautes('SELECT c.id FROM public.companies c WHERE c.siret = p_siret ORDER BY c.id LIMIT 30'))->not->toBe([])
+        ->and($fautes('WITH a AS MATERIALIZED (SELECT c.id FROM public.companies c ORDER BY c.id LIMIT 30) SELECT id FROM a'))->not->toBe([]);
+});
+
 test('les deux fonctions ne rendent rien d’un autre espace, même demandé, et ne sont pas ouvertes à tous', function () {
     $autre = B::espace();
     B::contact($autre, B::fiche($autre), ['email' => 'jeanne@example.test']);

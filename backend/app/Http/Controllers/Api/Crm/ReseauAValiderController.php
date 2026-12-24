@@ -39,6 +39,7 @@ class ReseauAValiderController extends ConsoleController
         EnrichissementRefuse::OPPOSEE => [409, 'opposee'],
         EnrichissementRefuse::CREATION_INTERDITE => [409, 'doublon_certain'],
         EnrichissementRefuse::CONFLIT_IDENTIFIANT => [409, 'doublon_certain'],
+        EnrichissementRefuse::EFFACEMENT_DANS_LE_CARNET => [409, 'effacement_dans_le_carnet'],
         EnrichissementRefuse::LOT_DEJA_ANNULE => [409, 'lot_deja_annule'],
         EnrichissementRefuse::LOT_TROP_ANCIEN => [410, 'lot_trop_ancien'],
     ];
@@ -52,6 +53,7 @@ class ReseauAValiderController extends ConsoleController
         'doublon_certain_mise_a_jour' => 'Une autre fiche existe déjà : même identifiant, même adresse, même nom dans cette entreprise, ou personne déjà transmise par le même carnet ; ou la fiche choisie porte un autre identifiant ou une autre adresse. Choisissez l\'autre fiche si elle est proposée, retirez l\'adresse en conflit, sinon refusez la transmission. Rien n\'a été écrit.',
         'fiche_a_la_corbeille' => 'Une fiche proche est à la corbeille : restaurez-la, ou refusez la transmission. Rien n\'a été écrit.',
         'entreprise_opposee' => 'Une entreprise proche refuse toute prospection : rien n\'a été écrit.',
+        'effacement_dans_le_carnet' => 'Une personne de ce carnet a demandé l\'effacement de ses données. Vérifiez que celle-ci est une autre personne, puis confirmez-le ; sinon refusez la transmission. Rien n\'a été écrit.',
         'lot_deja_annule' => 'Ce lot est déjà annulé.',
         'lot_trop_ancien' => 'Ce lot a plus de 90 jours : il ne s\'annule plus.',
         'arbitrage_requis' => 'Plusieurs fiches possibles : choisissez la cible.',
@@ -131,11 +133,12 @@ class ReseauAValiderController extends ConsoleController
             'valeurs_modifiees.personne.fonction' => ['nullable', 'string', 'max:100'],
             'valeurs_modifiees.personne.email' => ['nullable', 'email', 'max:254'],
             'valeurs_modifiees.personne.telephone' => ['nullable', 'string', 'max:30'],
+            'confirme_autre_personne' => ['sometimes', 'boolean'],
             'lot_id' => ['nullable', 'uuid'],
         ]);
 
         $choix = ['empreinte' => (string) $v['empreinte'], 'lot' => isset($v['lot_id']) ? strtolower((string) $v['lot_id']) : null, 'creer_nouvelle' => $creer || ($rattacher && ! isset($v['cible_contact_id'])),
-            'sans_completer' => $rattacher, 'mettre_a_jour' => ! $creer && ! $rattacher, 'valeurs' => $v['valeurs_modifiees'] ?? [], 'conflits_acceptes' => self::parColonne($v['champs_conflit_acceptes'] ?? [])];
+            'confirme_autre_personne' => (bool) ($v['confirme_autre_personne'] ?? false), 'sans_completer' => $rattacher, 'mettre_a_jour' => ! $creer && ! $rattacher, 'valeurs' => $v['valeurs_modifiees'] ?? [], 'conflits_acceptes' => self::parColonne($v['champs_conflit_acceptes'] ?? [])];
         foreach (['cible_entreprise_id' => 'entreprise_id', 'cible_contact_id' => 'contact_id'] as $cle => $cible) {
             if (isset($v[$cle])) {
                 $choix[$cible] = (int) $v[$cle];

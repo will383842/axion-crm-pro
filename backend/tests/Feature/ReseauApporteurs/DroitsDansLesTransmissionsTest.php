@@ -15,6 +15,7 @@ use App\Crm\Ingest\EnrichissementRefuse;
 use App\Crm\Ingest\ReseauEnrichissementIngest;
 use App\Crm\Ingest\SituationEnrichissement;
 use App\Crm\Rgpd\SiteGdprService;
+use App\Crm\Taxonomy;
 use App\Models\Workspace;
 use App\Support\ListeSuppression;
 use Database\Seeders\PermissionsAndRolesSeeder;
@@ -370,6 +371,98 @@ function ddtRecevoir(string $carnet, array $personne, int $sequence = 1768903200
     return B::lire($ws, 'reseau_enrichissements', ['event_id' => $e]);
 }
 
+/** Le signalement que l'écran montre, dans la liste comme dans le détail. */
+function ddtAlerte(int $id): ?string
+{
+    return B::dans(test()->ws, function () use ($id): ?string {
+        $s = app(SituationEnrichissement::class);
+        $liste = collect($s->file(test()->ws, SituationEnrichissement::STATUTS, null, 1, 200)['data'])->firstWhere('id', $id)['alerte'];
+        expect($s->detail(test()->ws, $id)['alerte'])->toBe($liste);
+
+        return $liste;
+    });
+}
+
+function ddtRefus(Closure $geste): string
+{
+    try {
+        $geste();
+    } catch (EnrichissementRefuse $e) {
+        return $e->motif;
+    }
+
+    return 'aucun';
+}
+
+/** Jeanne, connue d'une fiche, est effacée ; puis transmise une première fois à cette adresse : refusée, il n'en reste rien de lisible. Rend le carnet. */
+function ddtEffaceePuisRefusee(string $porte): string
+{
+    // Ailleurs que dans l'entreprise transmise : ensuite, seul le carnet la relie à elle-même.
+    B::contact(test()->ws, B::fiche(test()->ws, ['siren' => '732829320', 'denomination' => 'Ailleurs']), ['email' => DDT_ELLE, 'phone' => DDT_TEL, 'person_key' => CleDePersonne::pour(DDT_ELLE)]);
+    ddtEffacer($porte, DDT_ELLE);
+    $carnet = 'site:carnet-interlocuteur:' . Str::uuid();
+    $premiere = ddtRecevoir($carnet, ddtPersonne('Jeanne Exemple', DDT_ELLE, DDT_TEL));
+    expect($premiere->statut)->toBe('opposee')->and(array_keys(json_decode($premiere->charge, true)))->toBe(['nom_efface'])
+        ->and(json_encode($premiere))->not->toContain('Jeanne')->not->toContain('Exemple')->not->toContain('@')->not->toContain($carnet);
+
+    return $carnet;
+}
+
+test('personne effacée, refusée une première fois, qui revient par le même carnet sous une nouvelle adresse et un nouveau numéro : refusée encore', function (string $porte, string $nom) {
+    $carnet = ddtEffaceePuisRefusee($porte);
+    foreach ([1768903200002, 1768903200003] as $sequence) {
+        $l = ddtRecevoir($carnet, ddtPersonne($nom, "nouvelle{$sequence}@example.test", '+33199000077'), $sequence);
+        expect($l->statut)->toBe('opposee')->and($l->charge)->not->toContain('@');
+    }
+    expect(DB::table('contacts')->whereNull('deleted_at')->count())->toBe(0);
+})->with('ddt_portes')->with(['même nom' => 'Jeanne Exemple', 'dans l’autre ordre, sans casse' => 'EXEMPLE jeanne']);
+
+test('même carnet, un nom qui ne suffit pas à trancher : la ligne attend, signalée, et ne crée rien sans confirmation', function (string $porte, string $nom) {
+    $carnet = ddtEffaceePuisRefusee($porte);
+    $l = ddtRecevoir($carnet, ddtPersonne($nom, DDT_AUTRE, DDT_TEL_AUTRE), 1768903200002);
+    expect($l->statut)->toBe('a_arbitrer')->and(ddtAlerte((int) $l->id))->toBe('effacement_dans_le_carnet');
+    $choix = ['creer_nouvelle' => true];
+    expect(ddtRefus(fn () => ddtValider((int) $l->id, choix: $choix)))->toBe('effacement_dans_le_carnet')->and(DB::table('contacts')->whereNull('deleted_at')->count())->toBe(0)
+        ->and(ddtLigne((int) $l->id))->toEqual($l);
+    // Une correction du nom à la validation ne contourne pas le refus : sous le nom effacé, c'est elle.
+    if ($nom === 'J. Exemple') {
+        expect(ddtRefus(fn () => ddtValider((int) $l->id, ['prenom' => 'Jeanne'], $choix + ['confirme_autre_personne' => true])))->toBe('opposee')->and(DB::table('contacts')->whereNull('deleted_at')->count())->toBe(0);
+
+        return;
+    }
+    ddtValider((int) $l->id, choix: $choix + ['confirme_autre_personne' => true]);
+    expect(DB::table('contacts')->whereNull('deleted_at')->sole()->last_name)->toBe('Voisin');
+})->with('ddt_portes')->with(['initiale' => 'J. Exemple', 'une autre personne' => 'Paul Voisin']);
+
+test('adresse partagée effacée : Paul, refusé une fois à cette adresse, revient avec la sienne ; il n’est pas refusé, seulement signalé', function (string $porte) {
+    foreach (['Jeanne Exemple', 'Paul Voisin'] as $nom) {
+        B::file($this->ws, [], ddtPersonne($nom, DDT_ELLE));
+    }
+    ddtEffacer($porte, DDT_ELLE);
+    $carnet = 'site:carnet-interlocuteur:' . Str::uuid();
+    expect(ddtRecevoir($carnet, ddtPersonne('Paul Voisin', DDT_ELLE))->statut)->toBe('opposee');
+    $l = ddtRecevoir($carnet, ddtPersonne('Paul Voisin', DDT_AUTRE, DDT_TEL_AUTRE), 1768903200002);
+    expect($l->statut)->toBe('a_arbitrer')->and(ddtAlerte((int) $l->id))->toBe('effacement_dans_le_carnet');
+})->with('ddt_portes');
+
+test('sans effacement dans le carnet, rien n’est signalé ni demandé', function () {
+    ddtEffaceePuisRefusee('console');
+    $l = ddtRecevoir('site:carnet-interlocuteur:' . Str::uuid(), ddtPersonne('Paul Voisin', DDT_AUTRE, DDT_TEL_AUTRE));
+    expect(ddtAlerte((int) $l->id))->toBeNull();
+    ddtValider((int) $l->id);
+});
+
+test('par la vraie route : refus 409 avec son message, puis confirmation', function () {
+    $carnet = ddtEffaceePuisRefusee('console');
+    $entreprise = B::fiche($this->ws);
+    $l = ddtRecevoir($carnet, ddtPersonne('Paul Voisin', DDT_AUTRE, DDT_TEL_AUTRE), 1768903200002);
+    config(['crm.ingest.business_workspace' => 'axion-ia']);
+    $url = "/api/v1/crm/reseau/a-valider/{$l->id}";
+    $corps = ['action' => 'rattacher', 'cible_entreprise_id' => $entreprise, 'empreinte' => $this->getJson($url)->assertOk()->assertJsonPath('data.alerte', 'effacement_dans_le_carnet')->json('data.empreinte')];
+    $this->postJson("{$url}/valider", $corps)->assertStatus(409)->assertJsonPath('erreur', 'effacement_dans_le_carnet');
+    $this->postJson("{$url}/valider", $corps + ['confirme_autre_personne' => true])->assertOk();
+});
+
 test('un effacement ne vide jamais, même plus tard : lot annulé ensuite, la ligne passe à annulée et garde sa charge ; une vraie opposition, elle, vide', function (string $porte, bool $opposition) {
     $id = B::file($this->ws, [], ddtPersonne('Jeanne Exemple', DDT_ELLE, DDT_TEL));
     $lot = ddtValider($id);
@@ -403,7 +496,11 @@ test('un carnet passé de Jeanne à Paul : l’effacement de Jeanne n’écarte 
     expect(ddtLigne((int) $paul->id)->charge)->toBe($paul->charge)->and(ddtLigne((int) $paul->id)->statut)->toBe($paul->statut);
 
     $entreprise = DB::table('companies')->value('id');
-    ddtValider((int) $paul->id, choix: ['creer_nouvelle' => true] + ($entreprise === null ? [] : ['entreprise_id' => (int) $entreprise]));
+    $choix = ['creer_nouvelle' => true] + ($entreprise === null ? [] : ['entreprise_id' => (int) $entreprise]);
+    // Jamais en silence : l'écran le signale, et l'humain confirme que ce n'est pas elle.
+    expect(ddtAlerte((int) $paul->id))->toBe('effacement_dans_le_carnet')->and(ddtRefus(fn () => ddtValider((int) $paul->id, choix: $choix)))->toBe('effacement_dans_le_carnet')
+        ->and(ddtLigne((int) $paul->id))->toEqual($paul);
+    ddtValider((int) $paul->id, choix: $choix + ['confirme_autre_personne' => true]);
     $c = DB::table('contacts')->where('last_name', 'Voisin')->sole();
     expect([$c->email, $c->phone, $c->deleted_at])->toBe([DDT_AUTRE, DDT_TEL_AUTRE, null]);
 })->with('ddt_portes')->with(['remplacee', 'refusee', 'validee']);
@@ -416,6 +513,26 @@ test('une vraie opposition ferme et vide toujours tout le carnet, même à côt�
     ddtConsole('opposition', DDT_AUTRE);
     expect(ddtRecevoir($carnet, ddtPersonne('Paul Voisin', DDT_AUTRE), 1768903200002)->statut)->toBe('opposee')->and(ddtLigne((int) $paul->id)->charge)->toBe('{}');
 });
+
+test('opposition : l’adresse corrigée portée dans un AUTRE espace par quelqu’un d’autre n’est pas opposée, elle est comptée sans dire où', function (string $ou, bool $opposee) {
+    ddtValider(B::file($this->ws, [], ddtPersonne('Jeanne Exemple', DDT_ELLE)), ['email' => DDT_CORRIGEE]);
+    $ailleurs = B::espace();
+    if ($ou === 'candidat du vivier') {
+        $vivier = (string) (DB::table('workspaces')->where('slug', Taxonomy::VIVIER_WORKSPACE_SLUG)->value('id') ?? Workspace::create(['id' => (string) Str::uuid(), 'slug' => Taxonomy::VIVIER_WORKSPACE_SLUG, 'name' => 'V', 'settings' => []])->id);
+        B::dans($vivier, fn () => DB::table('candidates')->insert(['workspace_id' => $vivier, 'first_name' => 'Paul', 'last_name' => 'Voisin', 'email' => DDT_CORRIGEE, 'relation_type' => 'candidat_commercial', 'lifecycle_stage' => 'nouveau', 'created_at' => now(), 'updated_at' => now()]));
+    } elseif ($ou === 'ligne personnes') {
+        B::dans($ailleurs, fn () => DB::table('personnes')->insert(['workspace_id' => $ailleurs, 'person_key' => CleDePersonne::pour(DDT_CORRIGEE), 'email' => DDT_CORRIGEE, 'email_hash' => ListeSuppression::empreinte(DDT_CORRIGEE), 'first_name' => 'Paul', 'last_name' => 'Voisin',
+            'premiere_source' => 'test', 'premiere_source_at' => now(), 'derniere_interaction_at' => now(), 'legal_basis' => 'consent']));
+    } elseif ($ou === 'transmission') {
+        B::file($ailleurs, [], ddtPersonne('Paul Voisin', DDT_CORRIGEE));
+    } else {
+        B::contact($ailleurs, B::fiche($ailleurs), ['first_name' => $opposee ? 'Jeanne' : 'Paul', 'last_name' => $opposee ? 'Exemple' : 'Voisin', 'email' => DDT_CORRIGEE]);
+    }
+    $r = ddtConsole('opposition', DDT_ELLE);
+    expect(DB::table('opt_out')->where('email_hash', ListeSuppression::empreinte(DDT_CORRIGEE))->exists())->toBe($opposee)
+        ->and($r['result']['adresses_liees'])->toBe($opposee ? 1 : 0)->and($r['result']['transmissions_a_verifier'])->toBe($opposee ? 0 : 1)
+        ->and(json_encode($r))->not->toContain($ailleurs)->not->toContain('Voisin')->not->toContain(DDT_CORRIGEE);
+})->with(['contact' => ['contact', false], 'ligne personnes' => ['ligne personnes', false], 'transmission' => ['transmission', false], 'candidat du vivier' => ['candidat du vivier', false], 'la même personne' => ['contact', true]]);
 
 // ── L'opposition (art. 21) à une adresse que seule une transmission relie à la fiche ─────
 
@@ -455,7 +572,7 @@ test('opposition à l’ancienne adresse d’une transmission corrigée : l’ad
     $cas === 'partagée' && B::contact($this->ws, B::fiche($this->ws, ['siren' => '732829320', 'denomination' => 'Ailleurs']), ['first_name' => 'Paul', 'last_name' => 'Voisin', 'email' => DDT_CORRIGEE]);
     $r = ddtConsole('opposition', DDT_ELLE)['result'];
     $opposee = DB::table('opt_out')->where('scope', 'business')->where('email_hash', ListeSuppression::empreinte(DDT_CORRIGEE))->exists();
-    expect($opposee)->toBe($cas === 'seule')->and($r['adresses_liees'])->toBe($cas === 'seule' ? 1 : 0)->and($r['transmissions_a_verifier'])->toBe($cas === 'nom et adresse' ? 1 : 0);
+    expect($opposee)->toBe($cas === 'seule')->and($r['adresses_liees'])->toBe($cas === 'seule' ? 1 : 0)->and($r['transmissions_a_verifier'])->toBe($cas === 'seule' ? 0 : 1);
     if ($cas === 'nom et adresse') { // la fiche est peut-être celle d'un autre : pas touchée
         expect((string) DB::table('contacts')->value('metadata'))->not->toContain('telephone_ecarte_le');
     }

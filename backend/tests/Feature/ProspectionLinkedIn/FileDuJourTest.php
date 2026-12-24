@@ -386,6 +386,26 @@ test('opposition posée PENDANT la construction ⇒ relue avant l\'UPDATE : éca
     }
 });
 
+test('« à ne pas démarcher » posé PENDANT la construction ⇒ relu avant l\'UPDATE : pas en file, pas écarté ; illisible ⇒ file vide', function () {
+    foreach (FDJ_MODES as $mode) {
+        $ws = fdjEspace();
+        $exp = fdjExpediteur();
+        $p = fdjProspect($ws, $exp, ['siren' => '940000003']);
+        $libre = fdjProspect($ws, $exp, ['score' => 70]);
+        fdjSous($mode, $ws, function () use ($ws, $exp, $p, $libre, $mode) {
+            $file = new FileDuJour(avantEcriture: static fn () => NePasDemarcher::recevoir($ws, [['siren' => '940000003', 'siret' => null, 'fin_le' => null]]));
+            expect($file->construire($ws, $exp, fdjJeudi())['prospects'])->toBe([$libre], $mode)
+                ->and(fdjEtat($ws, $p))->toBe('qualifie');   // une exclusion se lève : rien de définitif
+        });
+        fdjSous($mode, $ws, function () use ($ws, $exp, $p, $mode) {
+            $r = (new FileDuJour(avantEcriture: static fn () => fdjCasser($mode, 'entreprises_ne_pas_demarcher')))->construire($ws, $exp, fdjJeudi());
+            expect($r['prospects'])->toBe([], $mode)->and($r['raison'])->toBe('controle_illisible');
+            DB::statement('RESET ROLE');
+            expect(fdjEtat($ws, $p))->toBe('qualifie');
+        });
+    }
+});
+
 test('opposition posée PENDANT la construction + registre illisible à la relecture ⇒ file vide, alerte, état inchangé', function () {
     foreach (FDJ_MODES as $mode) {
         $ws = fdjEspace();

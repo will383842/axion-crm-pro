@@ -297,7 +297,7 @@ test.describe('parcours complet — six scénarios (démo)', () => {
     const etape = page.getByRole('region', { name: 'Étape 4' });
     await expect(etape.getByRole('heading', { level: 2, name: 'Tout est en règle ?' })).toBeVisible();
     await expect(page.getByRole('list', { name: 'Étapes' }).locator('[aria-current="step"]')).toContainText('4');
-    await expect(etape.getByText('Tous les contrôles sont au vert')).toBeVisible();
+    await expect(etape.getByText('Rien ne bloque · 1 point à surveiller')).toBeVisible();
     // On s'arrête ici : jamais de validation, jamais de code. Ni étape 5 ouverte, ni départ vers une autre page.
     await expect(page.getByRole('region', { name: 'Étape 5' })).toHaveCount(0);
     expect(new URL(page.url()).pathname).toBe('/envoi/campagnes/nouvelle');

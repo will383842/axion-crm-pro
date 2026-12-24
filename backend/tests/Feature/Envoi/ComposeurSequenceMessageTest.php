@@ -5,6 +5,7 @@
  * Aucun réseau, aucun envoi réel : composition seule, FauxServeurEnvoi absent.
  */
 
+use App\Envoi\Message\MessageRefuse;
 use App\Envoi\Reglages\DepotReglages;
 use App\Envoi\Sequence\ComposeurSequenceMessage;
 use App\Envoi\Sequence\DemandeComposition;
@@ -106,3 +107,18 @@ test('la fabrique rend un Sequenceur DISTINCT par espace, chacun avec son expéd
         ->and($expediteur($sa))->toBe('contact@zz-c1.example.test')
         ->and($expediteur($sb))->toBe('contact@zz-c2.example.test');
 });
+
+test('le nom du site qui termine le corps ou la signature ne bloque pas le message au départ', function (string $corps) {
+    $ws = compoEspace('zz-compo-site', 'zz-a.example.test');
+    $brut = app(SourceExpeditionDb::class)->composeurPour($ws)->composer(new DemandeComposition($ws, 'dest@client.example.test', 'contact@zz-a.example.test', 'Sujet test', $corps, '<abc123@zz-a.example.test>', null, []));
+    expect(substr_count(quoted_printable_decode($brut), 'axion-ia.com'))->toBe(2);   // texte et HTML
+})->with([
+    'signature' => ["Bonjour,\nBien à vous\naxion-ia.com"], 'point final' => ['Je suis chez axion-ia.com.'], 'nom seul' => ['axion-ia.com'], 'au milieu' => ["Je suis chez axion-ia.com\nBonne journée"],
+]);
+
+test('le même message avec un lien déguisé vers le site ne se compose pas', function (string $corps) {
+    $ws = compoEspace('zz-compo-lien', 'zz-a.example.test');
+    app(SourceExpeditionDb::class)->composeurPour($ws)->composer(new DemandeComposition($ws, 'dest@client.example.test', 'contact@zz-a.example.test', 'Sujet test', $corps, '<abc123@zz-a.example.test>', null, []));
+})->with([
+    'lien' => ['Voir https://axion-ia.com'], 'schéma à la ligne' => ["https://\naxion-ia.com"], 'www espacé' => ['www. axion-ia.com'], 'chemin espacé' => ['axion-ia.com /offre'], 'variable' => ['{{ville|https://}} axion-ia.com'],
+])->throws(MessageRefuse::class, 'axion-ia.com');

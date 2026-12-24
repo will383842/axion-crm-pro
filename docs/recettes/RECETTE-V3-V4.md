@@ -78,7 +78,11 @@ seulement sur LinkedIn. Elle sort des exports, des listes et des audiences, de l
 | C3 | Moyen | 4 refus sur 14 affichés « 0,3 % · limite 0 % » au lieu de 28,6 % : le serveur rend une part de 0 à 1. La démo rendait un pourcentage et cachait l'erreur | `CampagneSuiviPage`, démo alignée |
 | C4 | Mineur | 5 tableaux non défilables au clavier à 360 px ; « Adresse ou domaine » demandé quand il faut un SIREN | Santé, Réputation, Résultats, Registre |
 
-### À corriger (décrits, non corrigés)
+### À corriger (décrits, non corrigés ici)
+
+**Suite du 24/12/2026** : R1, R5, R6, R7, R8 et R9 sont corrigés par la PR #1156 (branche `crm2/assistant-campagne`). Leur description
+ci-dessous est gardée telle qu'elle a été constatée. R7 est tranché : le nom du site écrit en toutes lettres est permis, un lien ou une adresse
+vers lui reste refusé. L'étape 14 du tableau ci-dessous garde ses autres conditions ; rien n'est allumé.
 
 **R1. Bloquant : aucune campagne ne peut être créée à l'écran.**
 `backend/app/Envoi/Creation/AssistantCreation.php:829` bloque tant qu'aucune boîte n'est choisie. Or `RaisonBlocage::REGLAGES_APPLIQUES` est faux

@@ -42,7 +42,8 @@ return [
             'port' => env('MAIL_PORT', 2525),
             'username' => env('MAIL_USERNAME'),
             'password' => env('MAIL_PASSWORD'),
-            'timeout' => null,
+            // Secondes. Sans valeur, PHP attend 60 s : un serveur muet retiendrait d'autant l'appelant (alerte, connexion).
+            'timeout' => 10,
             'local_domain' => env('MAIL_EHLO_DOMAIN', parse_url((string) env('APP_URL', 'http://localhost'), PHP_URL_HOST)),
         ],
         'ses' => ['transport' => 'ses'],

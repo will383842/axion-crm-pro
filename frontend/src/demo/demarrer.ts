@@ -4,7 +4,7 @@
  * octet (garde : `tests/lib/demo-absent-du-build-normal.test.ts`).
  *
  * 1. Lit les réglages de l'adresse (`?demo-offre=`, `?demo-etat=`,
- *    `?demo-scenarios=non`, `?demo-session=connecte`), les range dans la
+ *    `?demo-scenarios=non`, `?demo-session=connecte`, `?demo-envoi=ferme`), les range dans la
  *    session, puis les retire de l'adresse.
  * 2. Démarre le faux serveur MSW dans le navigateur (`setupWorker`), avec
  *    tous les handlers (`handlers/index.ts`) et, en dernier recours, une
@@ -19,12 +19,12 @@ import { setupWorker } from 'msw/browser';
 import { handlers } from './handlers';
 import { BandeauDemo } from './BandeauDemo';
 import { choisirOffre, estOffre } from './offres';
-import { definirEtatForce } from './outils';
+import { definirEnvoiFerme, definirEtatForce } from './outils';
 import { definirScenariosActifs, demarrerScenarios } from './scenarios';
 import { ecrireSession } from './session';
 import { gardeReseau } from './reseau';
 
-const PARAMETRES = ['demo-offre', 'demo-etat', 'demo-scenarios', 'demo-session'] as const;
+const PARAMETRES = ['demo-offre', 'demo-etat', 'demo-scenarios', 'demo-session', 'demo-envoi'] as const;
 
 function lireReglagesDeLAdresse(): void {
   const url = new URL(window.location.href);
@@ -36,6 +36,8 @@ function lireReglagesDeLAdresse(): void {
   else if (etat === 'normal') definirEtatForce(null);
   const scenarios = p.get('demo-scenarios');
   if (scenarios !== null) definirScenariosActifs(scenarios !== 'non');
+  const envoi = p.get('demo-envoi');
+  if (envoi !== null) definirEnvoiFerme(envoi === 'ferme');
   if (p.get('demo-session') === 'connecte') ecrireSession('connecte');
   if (PARAMETRES.some((k) => p.has(k))) {
     PARAMETRES.forEach((k) => p.delete(k));

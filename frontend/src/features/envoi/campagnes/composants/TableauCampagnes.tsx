@@ -9,7 +9,7 @@ import { StatusPill } from '@/components/ui';
 import type { Campagne } from '../api';
 import { BarreProgression } from './BarreProgression';
 import { GestesCampagne } from './GestesCampagne';
-import { dateRelative, phraseBlocage, STATUT_LIBELLE, STATUT_TON } from './libelles';
+import { dateRelative, messagesEnvoyes, phraseBlocage, STATUT_LIBELLE, STATUT_TON } from './libelles';
 
 const GRILLE = 'md:grid-cols-[minmax(0,2.2fr)_8rem_minmax(0,1.6fr)_9rem_9rem_minmax(0,2.4fr)]';
 const BOUTON_LIEN =
@@ -113,8 +113,9 @@ function Table({ campagnes, maintenant }: { campagnes: readonly Campagne[]; main
                 </StatusPill>
               </div>
               <div role="cell" className="min-w-0">
-                <span className="mb-1 block text-xs text-slate-500 md:hidden">Envoyés</span>
-                <BarreProgression envoyes={c.envoyes} total={c.total} nom={c.nom} />
+                <span className="mb-1 block text-xs text-slate-500 md:hidden">Progression</span>
+                <BarreProgression touches={c.touches} total={c.total} nom={c.nom} />
+                {c.envoyes > 0 ? <span className="mt-0.5 block text-xs text-slate-500">{messagesEnvoyes(c.envoyes)}</span> : null}
               </div>
               <div role="cell">
                 <span className="mr-1 text-xs text-slate-500 md:hidden">Réponses :</span>

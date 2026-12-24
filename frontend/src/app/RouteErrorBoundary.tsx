@@ -73,6 +73,8 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useRouterState } from '@tanstack/react-router';
 import { ErrorBoundary } from '@/components/ui';
+import { DroitsIllisibles } from '@/features/socle/exigerProduit';
+import { PanneDesDroits } from '@/features/socle/PanneDesDroits';
 
 export interface RouteErrorBoundaryProps {
   children: ReactNode;
@@ -120,7 +122,7 @@ export function RouteErrorBoundary({ children, level }: RouteErrorBoundaryProps)
   });
 
   return (
-    <ErrorBoundary level={level} resetKey={resetKey}>
+    <ErrorBoundary level={level} resetKey={resetKey} rendu={(e) => (e instanceof DroitsIllisibles ? <PanneDesDroits erreur={e} /> : null)}>
       {children}
     </ErrorBoundary>
   );

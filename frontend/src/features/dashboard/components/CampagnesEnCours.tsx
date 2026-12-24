@@ -7,6 +7,7 @@ import { Link } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Card, EmptyState, QueryErrorState, Skeleton } from '@/components/ui';
 import { api } from '@/lib/api';
+import { personnesTouchees } from '@/features/envoi/campagnes/composants/libelles';
 import { useCampagnes } from '@/features/envoi/campagnes/api';
 import type { components } from '@/features/envoi/api/pilotage';
 
@@ -58,7 +59,7 @@ export function CampagnesEnCours() {
             <Link key={c.id} to="/envoi/campagnes/$campagneId" params={{ campagneId: c.id }} className="rounded-2xl bg-white p-5 ring-1 ring-slate-200/70 hover:ring-brand-600">
               <span className="block font-semibold text-slate-900">{c.nom}</span>
               <span className="text-sm text-slate-500">
-                {`${nb(c.envoyes)} sur ${nb(c.total)} · ${nb(c.reponses)} ${c.reponses > 1 ? 'réponses' : 'réponse'} · ${nb(c.reponses_interessees)} ${c.reponses_interessees > 1 ? 'intéressés' : 'intéressé'}`}
+                {`${personnesTouchees(c.touches, c.total)} · ${nb(c.reponses)} ${c.reponses > 1 ? 'réponses' : 'réponse'} · ${nb(c.reponses_interessees)} ${c.reponses_interessees > 1 ? 'intéressés' : 'intéressé'}`}
               </span>
             </Link>
           ))}

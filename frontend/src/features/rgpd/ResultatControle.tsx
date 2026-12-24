@@ -10,7 +10,7 @@ export interface Controle {
 
 const TITRES: Record<Controle['etat'], string> = {
   intacte: 'Rien n’a été modifié : tout le journal a été relu.',
-  partielle: 'Contrôle partiel : aucune modification constatée, mais tout n’a pas pu être vérifié.',
+  partielle: 'Contrôle partiel : une partie du journal n’est pas prouvée.',
   impossible: 'Contrôle impossible : cela ne veut pas dire que le journal a été modifié.',
   vide: 'Rien à contrôler : le journal est vide.',
   rompue: 'Rupture constatée dans le journal.',
@@ -27,15 +27,22 @@ const TONS: Record<Controle['etat'], string> = {
 const dateHeure = (iso: string): string =>
   new Date(iso).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Europe/Paris' });
 
-/** Le résultat du contrôle, affiché tant qu'un autre contrôle ne le remplace pas (plus de message fugace). */
-export function ResultatControle({ controle, echec }: { controle: Controle | undefined; echec: boolean }) {
-  if (!echec && controle === undefined) return null;
-  const etat = echec || controle === undefined ? 'impossible' : controle.etat;
+/**
+ * Le résultat du contrôle, affiché tant qu'un autre contrôle ne le remplace pas (plus de message fugace). La zone
+ * d'annonce est toujours là, vide au départ : un lecteur d'écran n'annonce que ce qui change dedans.
+ */
+export function ResultatControle(props: { controle: Controle | undefined; echec: boolean; enCours: boolean }) {
+  const rien = props.enCours || (!props.echec && props.controle === undefined);
+  return <div role="status">{rien ? null : <Resultat controle={props.echec ? undefined : props.controle} />}</div>;
+}
+
+function Resultat({ controle }: { controle: Controle | undefined }) {
+  const etat = controle?.etat ?? 'impossible';
 
   return (
-    <div role="status" data-testid="resultat-controle" className={cn('mb-4 rounded-lg border p-4 text-sm', TONS[etat])}>
+    <div data-testid="resultat-controle" className={cn('mb-4 rounded-lg border p-4 text-sm', TONS[etat])}>
       <p className="font-semibold">{TITRES[etat]}</p>
-      {echec || controle === undefined ? (
+      {controle === undefined ? (
         <p className="mt-1">La vérification n’a pas pu aboutir. Réessayez dans un instant.</p>
       ) : (
         <>
@@ -44,6 +51,11 @@ export function ResultatControle({ controle, echec }: { controle: Controle | und
             <p className="mt-1">
               Première ligne en cause : n° {controle.premier_maillon.id}, du {dateHeure(controle.premier_maillon.date)} (
               {controle.premier_maillon.nature === 'lien' ? 'elle ne suit pas la ligne précédente' : 'son contenu a changé'}).
+            </p>
+          ) : null}
+          {etat === 'rompue' ? (
+            <p className="mt-1">
+              {controle.premier_maillon ? null : 'La première ligne en cause n’appartient pas à votre espace. '}
               N’effacez rien et prévenez le responsable technique.
             </p>
           ) : null}

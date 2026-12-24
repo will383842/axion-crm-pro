@@ -89,7 +89,9 @@ class AuditHashChainLogger
             $userId = $auteur?->id;
             // À la connexion, l'espace n'est pas encore posé (`SetCurrentWorkspace` est passé avant le contrôleur) : sans
             // celui du compte, la ligne n'aurait aucun espace et aucun écran ne la montrerait.
-            $wsId = app()->bound('workspace.id') ? app('workspace.id') : $auteur?->current_workspace_id;
+            // Idem si le compte a changé pendant la requête (connexion par-dessus une session ouverte).
+            $memeAuteur = $auteur?->id === $auteurAvant?->id;
+            $wsId = $memeAuteur && app()->bound('workspace.id') ? app('workspace.id') : $auteur?->current_workspace_id;
 
             $this->chain->record([
                 // audit_logs.workspace_id et user_id sont typés UUID en Postgres.

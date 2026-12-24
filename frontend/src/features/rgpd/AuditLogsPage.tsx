@@ -125,7 +125,7 @@ export function AuditLogsPage() {
         }
       />
 
-      {controle.isFetching ? null : <ResultatControle controle={controle.data} echec={controle.isError} />}
+      <ResultatControle controle={controle.data} echec={controle.isError} enCours={controle.isFetching} />
 
       <Toolbar
         left={

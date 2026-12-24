@@ -77,8 +77,13 @@ class AuditLogsController extends ApiController
                 ->orderByDesc('id')
                 ->paginate(min(100, max(1, (int) $r->query('limit', $r->query('per_page', 50)))));
 
-            // L'auteur, quand il est connu (compte fermé compris : la ligne reste la sienne).
-            $noms = User::withTrashed()->whereIn('id', collect($page->items())->pluck('user_id')->filter()->unique())->pluck('name', 'id');
+            // L'auteur, quand il est connu (compte fermé compris) et qu'il est, ou a été, de cet espace : jamais le nom d'un
+            // compte étranger, même sur une ligne mal rattachée autrefois.
+            $noms = User::withTrashed()->whereIn('id', collect($page->items())->pluck('user_id')->filter()->unique())
+                ->where(fn ($q) => $q->where('current_workspace_id', $espaceCourant)
+                    ->orWhereExists(fn ($s) => $s->from('user_workspaces')
+                        ->whereColumn('user_workspaces.user_id', 'users.id')->where('user_workspaces.workspace_id', $espaceCourant)))
+                ->pluck('name', 'id');
             foreach ($page->items() as $ligne) {
                 $ligne->setAttribute('actor', $noms[(string) $ligne->getAttribute('user_id')] ?? null);
             }
@@ -112,6 +117,9 @@ class AuditLogsController extends ApiController
             // La RAISON et l'ÉTAT, pas seulement un booléen : « je n'ai pas pu lire » n'est pas « quelqu'un a modifié ».
             // Aucun nombre de lignes : la chaîne est commune à tous les espaces, son volume ne regarde pas l'appelant.
             $bilan = $this->chain->controler();
+            // Le numéro et la date ne sortent que pour une ligne de l'espace appelant.
+            $premier = $bilan['premier_maillon'];
+            $sien = $premier !== null && $premier['espace'] !== null && app()->bound('workspace.id') && $premier['espace'] === (string) app('workspace.id');
 
             return $this->ok([
                 'valid' => $bilan['etat'] === 'intacte',
@@ -119,7 +127,7 @@ class AuditLogsController extends ApiController
                 'vide' => $bilan['etat'] === 'vide',
                 'etat' => $bilan['etat'],
                 'raison' => $bilan['raison'],
-                'premier_maillon' => $bilan['premier_maillon'],
+                'premier_maillon' => $sien ? ['id' => $premier['id'], 'date' => $premier['date'], 'nature' => $premier['nature']] : null,
                 'verifie_le' => now()->toIso8601String(),
             ]);
         } catch (\Throwable $e) {

@@ -18,6 +18,8 @@ async function controler(reponse: Record<string, unknown> | null) {
         : getJson('/audit-logs/verify-chain', { ...BASE, ...reponse }),
     ],
   });
+  // La zone d'annonce existe AVANT le contrôle : un lecteur d'écran n'annonce que ce qui change dedans.
+  expect(await screen.findByRole('status')).toBeEmptyDOMElement();
   await userEvent.click(await screen.findByRole('button', { name: /Vérifier que rien/ }));
   return screen.findByTestId('resultat-controle');
 }
@@ -30,7 +32,7 @@ describe('Journal des actions : résultat du contrôle', () => {
   it.each(['partielle', 'impossible', 'vide'])('état « %s » : la raison, jamais une modification annoncée', async (etat) => {
     const zone = await controler({ etat, raison: 'Raison du serveur.' });
     expect(zone).toHaveTextContent('Raison du serveur.');
-    expect(zone).not.toHaveTextContent(/rupture constatée|a été détectée/i);
+    expect(zone).not.toHaveTextContent(/rupture constatée|a été détectée|aucune modification constatée/i);
   });
 
   it('rupture : numéro et date du premier maillon', async () => {
@@ -38,6 +40,12 @@ describe('Journal des actions : résultat du contrôle', () => {
     expect(zone).toHaveTextContent(/Rupture constatée/);
     expect(zone).toHaveTextContent(/n° 4217/);
     expect(zone).toHaveTextContent(/3 novembre 2026/);
+  });
+
+  it('rupture hors de l’espace : ni numéro ni date', async () => {
+    const zone = await controler({ etat: 'rompue' });
+    expect(zone).toHaveTextContent(/n’appartient pas à votre espace/);
+    expect(zone).not.toHaveTextContent(/n° /);
   });
 
   it('serveur en panne : contrôle non abouti', async () => {

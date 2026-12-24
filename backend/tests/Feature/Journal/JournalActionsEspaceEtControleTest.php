@@ -6,6 +6,7 @@ use App\Models\Workspace;
 use App\Services\Audit\AuditHashChain;
 use App\Services\Audit\EchecsJournal;
 use Database\Seeders\PermissionsAndRolesSeeder;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -60,13 +61,13 @@ function jaeVieillir(int $jours): void
 }
 
 /** Une ligne telle qu'écrite avant ce lot : adresse entière dans le condensé. */
-function jaeLigneAncienneForme(string $ip): int
+function jaeLigneAncienneForme(string $ip, string $chemin = 'jae/ancienne'): int
 {
     $prev = DB::table('audit_logs')->orderByDesc('id')->value('current_hash') ?? AuditHashChain::GENESIS_PREV_HASH;
-    $c = ['ip' => $ip, 'method' => 'POST', 'path' => 'jae/ancienne', 'payload_hash' => null, 'status' => 200, 'user_id' => null, 'workspace_id' => null];
+    $c = ['ip' => $ip, 'method' => 'POST', 'path' => $chemin, 'payload_hash' => null, 'status' => 200, 'user_id' => null, 'workspace_id' => null];
 
     return (int) DB::table('audit_logs')->insertGetId([
-        'event_type' => 'POST', 'path' => 'jae/ancienne', 'status_code' => 200, 'ip' => $ip, 'prev_hash' => $prev, 'created_at' => now(),
+        'event_type' => 'POST', 'path' => $chemin, 'status_code' => 200, 'ip' => $ip, 'prev_hash' => $prev, 'created_at' => now(),
         'current_hash' => hash('sha256', $prev . json_encode($c, JSON_UNESCAPED_SLASHES) . config('services.audit.hash_chain_secret')),
     ]);
 }
@@ -135,7 +136,7 @@ test('une ligne d ancienne forme : vérifiée telle quelle, « partielle » une 
     $bilan = (new AuditHashChain)->controler();
     expect($bilan['etat'])->toBe('partielle')->and($bilan['non_verifiables'])->toBe(1)->and($bilan['premier_maillon'])->toBeNull()
         ->and(Artisan::call('audit:verify-chain'))->toBe(0)
-        ->and(Artisan::output())->toContain('partiel');
+        ->and(Artisan::output())->toContain('Non prouvé')->not->toContain('Aucune rupture');
 
     // TÉMOIN : l'état partiel ne couvre pas une vraie altération ailleurs dans la chaîne.
     AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->where('path', 'jae/2')->update(['status_code' => 500]));
@@ -148,9 +149,10 @@ test('une adresse réduite trop tôt (moins de 30 jours) n est pas excusée', fu
     expect((new AuditHashChain)->controler()['etat'])->toBe('rompue');
 });
 
-test('une rupture donne le numéro et la date du premier maillon en cause, sans volume global', function () {
-    [, $compte] = jaeCompte('a');
-    $ids = jaeEcrire(5);
+test('une rupture donne le numéro et la date du premier maillon en cause, sans volume global, au seul espace de la ligne', function () {
+    [$espace, $compte] = jaeCompte('a');
+    [, $voisin] = jaeCompte('b');
+    $ids = jaeEcrire(5, ['workspace_id' => $espace->id]);
     AuditLogsSansGarde::executer(function () use ($ids) {
         DB::table('audit_logs')->where('id', $ids[2])->delete();
         DB::table('audit_logs')->where('id', $ids[4])->update(['path' => 'jae/falsifie']);
@@ -162,7 +164,11 @@ test('une rupture donne le numéro et la date du premier maillon en cause, sans 
         ->and($rep->json('premier_maillon.nature'))->toBe('lien')
         ->and($rep->json('premier_maillon.date'))->not->toBeNull()
         ->and($rep->json('verifie_le'))->not->toBeNull()
+        ->and(array_keys($rep->json('premier_maillon')))->toBe(['id', 'date', 'nature'])
         ->and($rep->json())->not->toHaveKeys(['lignes', 'non_verifiables']);
+
+    $chezLeVoisin = $this->actingAs($voisin)->getJson('/api/v1/audit-logs/verify-chain');
+    expect($chezLeVoisin->json('etat'))->toBe('rompue')->and($chezLeVoisin->json('premier_maillon'))->toBeNull();
 });
 
 test('quand une règle de la base cache des lignes, le contrôle se dit impossible, jamais rompu', function () {
@@ -203,4 +209,174 @@ test('le diagnostic est en lecture seule, complet, et ne cite ni adresse ni nom'
         ->toContain('DERNIERE_ECRITURE[POST]=')->toContain('ETAT=rompue')->toContain("PREMIER_MAILLON=n° {$ids[1]}")->toContain('CAUSE_PROBABLE=')
         ->not->toContain('203.0.113')->not->toContain('Compte a')->not->toContain('@')->not->toContain($a->id)->not->toContain($compte->id)
         ->and(DB::table('audit_logs')->orderBy('id')->get()->toJson())->toBe($avant);
+});
+
+test('connexion pendant qu une autre session est ouverte : la ligne va à l espace du nouvel auteur', function () {
+    [, $compteA] = jaeCompte('a');
+    [$b, $compteB] = jaeCompte('b');
+    $entrer = fn (User $u) => $this->withHeader('Origin', 'http://localhost')
+        ->postJson('/api/v1/auth/login', ['email' => $u->email, 'password' => 'MotDePasseDeTest2026!'])->assertOk();
+    $entrer($compteA);
+    $entrer($compteB);
+
+    $ligne = AuditLog::query()->orderByDesc('id')->first();
+    expect($ligne->user_id)->toBe($compteB->id)->and($ligne->workspace_id)->toBe($b->id);
+});
+
+test('une ligne déjà écrite dans un espace étranger à son auteur se montre sans le nom', function () {
+    [$a, $compteA] = jaeCompte('a');
+    [, $compteB] = jaeCompte('b');
+    jaeEcrire(1, ['workspace_id' => $a->id, 'user_id' => $compteB->id]);
+    expect($this->actingAs($compteA)->getJson('/api/v1/audit-logs')->json('data.0.actor'))->toBeNull();
+});
+
+/** Six lignes d'ancienne forme, âgées, à l'adresse réduite. @return list<int> */
+function jaeTronconAncien(): array
+{
+    $ids = array_map(fn (int $i): int => jaeLigneAncienneForme("203.0.113.{$i}", "jae/v{$i}"), range(1, 6));
+    jaeVieillir(31);
+    Artisan::call('rgpd:anonymize-ips');
+
+    return $ids;
+}
+
+/** @return array<string, Closure(list<int>): mixed> Altérations qui recousent les liens : le chaînage seul ne les voit pas. */
+function jaeAlterations(): array
+{
+    return [
+        'contenu changé' => fn (array $ids) => DB::table('audit_logs')->where('id', $ids[2])->update(['path' => 'jae/falsifie']),
+        'ligne retirée' => function (array $ids) {
+            $prev = DB::table('audit_logs')->where('id', $ids[2])->value('prev_hash');
+            DB::table('audit_logs')->where('id', $ids[2])->delete();
+            DB::table('audit_logs')->where('id', $ids[3])->update(['prev_hash' => $prev]);
+        },
+        'ligne insérée' => function (array $ids) {
+            $modele = (array) DB::table('audit_logs')->where('id', $ids[2])->first();
+            DB::table('audit_logs')->where('id', $ids[3])->update(['id' => $ids[3] + 1000]);
+            DB::table('audit_logs')->insert(['id' => $ids[3], 'path' => 'jae/inseree', 'prev_hash' => $modele['current_hash'], 'current_hash' => str_repeat('a', 64)] + $modele);
+            foreach (array_slice($ids, 4) as $id) {
+                DB::table('audit_logs')->where('id', $id)->update(['id' => $id + 1000]);
+            }
+            DB::table('audit_logs')->where('id', $ids[3] + 1000)->update(['prev_hash' => str_repeat('a', 64)]);
+        },
+        'date changée' => fn (array $ids) => DB::statement("UPDATE audit_logs SET created_at = created_at - interval '1 day' WHERE id = ?", [$ids[2]]),
+    ];
+}
+
+function jaePoserRepere(): void
+{
+    expect(Artisan::call('audit:poser-repere', ['--confirmer' => true]))->toBe(0);
+}
+
+test('sans repère, une altération du tronçon ancien est dite « non prouvée » partout, jamais rassurante', function (string $cas) {
+    $ids = jaeTronconAncien();
+    AuditLogsSansGarde::executer(fn () => jaeAlterations()[$cas]($ids));
+    [, $compte] = jaeCompte('a');
+
+    $rep = $this->actingAs($compte)->getJson('/api/v1/audit-logs/verify-chain');
+    Artisan::call('audit:verify-chain');
+    $commande = Artisan::output();
+    Artisan::call('app:pentest-self-check');
+    expect($rep->json('etat'))->toBe('partielle')->and($rep->json('valid'))->toBeFalse()
+        ->and($rep->json('raison'))->toContain('Non prouvé')->toContain('aucun repère')
+        ->and($commande)->toContain('Non prouvé')
+        ->and(Artisan::output())->toContain('Non prouvé');
+})->with(['contenu changé', 'ligne retirée', 'ligne insérée', 'date changée']);
+
+test('avec un repère, la même altération AVANT lui est une rupture', function (string $cas) {
+    $ids = jaeTronconAncien();
+    jaePoserRepere();
+    expect((new AuditHashChain)->controler()['etat'])->toBe('partielle');
+    if ($cas === 'ligne insérée') {
+        // Le repère garde sa place en fin de chaîne : les lignes décalées restent avant lui.
+        AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->where('event_type', 'audit.repere')->update(['id' => $ids[5] + 5000]));
+        expect((new AuditHashChain)->controler()['etat'])->toBe('partielle');
+    }
+    AuditLogsSansGarde::executer(fn () => jaeAlterations()[$cas]($ids));
+
+    $bilan = (new AuditHashChain)->controler();
+    expect($bilan['etat'])->toBe('rompue')->and($bilan['premier_maillon']['nature'])->toBe('repere');
+})->with(['contenu changé', 'ligne retirée', 'ligne insérée', 'date changée']);
+
+test('APRÈS le repère, contenu changé, ligne retirée ou insérée sont des ruptures, même âgées et à l adresse réduite', function (string $cas) {
+    jaeTronconAncien();
+    jaePoserRepere();
+    $ids = jaeEcrire(6);
+    $this->travel(31)->days();
+    Artisan::call('rgpd:anonymize-ips');
+    expect((new AuditHashChain)->controler()['etat'])->toBe('partielle');
+
+    AuditLogsSansGarde::executer(fn () => jaeAlterations()[$cas]($ids));
+    expect((new AuditHashChain)->controler()['etat'])->toBe('rompue');
+})->with(['contenu changé', 'ligne retirée', 'ligne insérée']);
+
+test('le repère ajoute UNE ligne, n en touche aucune autre, et dit ce qui reste non prouvé', function () {
+    jaeTronconAncien();
+    $avant = DB::table('audit_logs')->orderBy('id')->get()->toJson();
+    expect(Artisan::call('audit:poser-repere'))->toBe(0) // sans --confirmer : rien n'est écrit
+        ->and(DB::table('audit_logs')->orderBy('id')->get()->toJson())->toBe($avant);
+
+    jaePoserRepere();
+    $repere = AuditLog::query()->orderByDesc('id')->first();
+    expect($repere->event_type)->toBe('audit.repere')->and($repere->workspace_id)->toBeNull()
+        ->and(DB::table('audit_logs')->where('id', '<', $repere->id)->orderBy('id')->get()->toJson())->toBe($avant);
+
+    $bilan = (new AuditHashChain)->controler();
+    expect($bilan['non_verifiables'])->toBe(6)->and($bilan['reperes'])->toBe(1)
+        ->and($bilan['raison'])->toContain('Non prouvé')->toContain('repère du');
+});
+
+test('une ligne ancienne encore vérifiable quand le repère est posé reste prouvée après la réduction des 30 jours', function () {
+    jaeLigneAncienneForme('203.0.113.77');
+    jaePoserRepere();
+    $this->travel(31)->days(); // les dates sont scellées : le temps passe, on ne les réécrit pas
+    Artisan::call('rgpd:anonymize-ips');
+    expect(DB::table('audit_logs')->where('path', 'jae/ancienne')->value('ip'))->toBe('203.0.113.0')
+        ->and((new AuditHashChain)->controler()['etat'])->toBe('intacte');
+});
+
+test('deuxième repère : les deux sont contrôlés, et il couvre les lignes d un retour arrière', function () {
+    $ids = jaeTronconAncien();
+    jaePoserRepere();
+    jaeEcrire(2);
+    jaeLigneAncienneForme('203.0.113.88', 'jae/retour-arriere'); // écrite par l'ancienne version, après des lignes nouvelles
+    jaePoserRepere();
+    $this->travel(31)->days();
+    Artisan::call('rgpd:anonymize-ips');
+
+    $bilan = (new AuditHashChain)->controler();
+    expect($bilan['etat'])->toBe('partielle')->and($bilan['reperes'])->toBe(2)->and($bilan['non_verifiables'])->toBe(6);
+
+    AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->where('path', 'jae/retour-arriere')->update(['status_code' => 500]));
+    $bilan = (new AuditHashChain)->controler();
+    expect($bilan['etat'])->toBe('rompue');
+    AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->where('path', 'jae/retour-arriere')->update(['status_code' => 200]));
+
+    AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->where('id', $ids[0])->update(['path' => 'jae/falsifie']));
+    $premier = AuditLog::query()->where('event_type', 'audit.repere')->orderBy('id')->value('id');
+    expect((new AuditHashChain)->controler()['premier_maillon']['id'])->toBe($premier);
+});
+
+test('le repère est refusé sur une chaîne rompue, vide ou sans secret', function () {
+    expect(Artisan::call('audit:poser-repere', ['--confirmer' => true]))->toBe(1);
+    $ids = jaeEcrire(2);
+    AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->where('id', $ids[0])->update(['path' => 'jae/falsifie']));
+    expect(Artisan::call('audit:poser-repere', ['--confirmer' => true]))->toBe(1);
+    config(['services.audit.hash_chain_secret' => '']);
+    expect(Artisan::call('audit:poser-repere', ['--confirmer' => true]))->toBe(1)
+        ->and(DB::table('audit_logs')->count())->toBe(2);
+});
+
+test('le repère ne se pose qu à la main : ni planifié, ni lancé par la mise en ligne', function () {
+    Artisan::call('list');
+    $planifiees = collect(app(Schedule::class)->events())->map(fn ($e) => (string) $e->command);
+    expect($planifiees->filter(fn ($c) => str_contains($c, 'audit:verify-chain')))->toHaveCount(1) // témoin
+        ->and($planifiees->filter(fn ($c) => str_contains($c, 'poser-repere')))->toHaveCount(0);
+
+    $racine = dirname(base_path());
+    $fichiers = [...glob($racine . '/.github/workflows/*.yml'), ...glob($racine . '/Dockerfile*'), ...glob($racine . '/docker-compose*.yml'), ...glob($racine . '/infra/scripts/*.sh')];
+    expect(count($fichiers))->toBeGreaterThan(10);
+    foreach ($fichiers as $f) {
+        expect(str_contains((string) file_get_contents($f), 'poser-repere'))->toBeFalse($f);
+    }
 });

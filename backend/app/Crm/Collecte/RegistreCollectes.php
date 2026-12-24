@@ -191,6 +191,7 @@ final class RegistreCollectes
         'app:pentest-self-check' => 'auto-contrôle de sécurité de l\'application',
         'audiences:full-refresh' => 'calcul, contrôle ou rapport sur des données déjà en base : aucune lecture de source tierce',
         'audit:diagnostic' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
+        'audit:poser-repere' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
         'audit:verify-chain' => 'conformité, rétention ou entretien de la base : aucune lecture de source tierce',
         'blacklists:check' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'campaigns:start-scheduled' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',

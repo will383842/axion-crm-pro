@@ -74,9 +74,12 @@ class AuditVerifyChain extends Command
             return self::SUCCESS;
         }
 
-        // Suite normale de la règle des 30 jours sur les lignes d'ancienne forme : dit, sans réveiller personne.
+        // Pas un succès du contrôle : une partie n'est pas prouvée. Dit ici et au journal d'application, sans l'alerte
+        // de rupture ni l'échec de 03:00, qui sonneraient chaque nuit pour un état durable.
         if ($bilan['etat'] === 'partielle') {
-            $this->warn("Contrôle partiel : {$bilan['non_verifiables']} ligne(s) sur {$bilan['lignes']} non revérifiables. {$bilan['raison']}");
+            $message = "Chaîne d'audit, {$bilan['non_verifiables']} ligne(s) sur {$bilan['lignes']}. {$bilan['raison']}";
+            $this->warn($message);
+            Log::warning($message);
 
             return self::SUCCESS;
         }

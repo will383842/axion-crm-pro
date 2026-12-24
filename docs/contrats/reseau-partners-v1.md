@@ -277,13 +277,17 @@ Code de référence : `NePasDemarcherController` et `NePasDemarcher`. Drapeau `C
 - **`fin_le` est incluse** : l'entreprise est encore exclue ce jour-là (jour UTC).
 - **Levée** : la même clé avec une `fin_le` passée (hier ou avant). Une ligne avec SIRET exclut tout le SIREN ; lever le SIREN seul ne lève
   donc pas une ligne reçue avec un SIRET, et inversement.
+- **Une levée du site ne lève pas un STOP reçu par le CRM.** Le CRM garde l'origine de chaque ligne (`stop` ou `site`) ; la dernière
+  ligne fait foi **par origine**, et l'entreprise est exclue si l'une des deux l'exclut. La réponse 200 est la même, et ne le dit pas.
+  Les lignes d'avant cette règle comptent comme des STOP : le site ne peut plus les lever. L'origine n'est pas un champ du message
+  (422 si elle est envoyée).
 
 | Réponse | Sens |
 |---|---|
 | 200 `{"recues":2,"ajoutees":1}` | lignes du message, lignes réellement écrites |
 | 401 `stale_signature`, `bad_signature` | horodatage absent, hors délai ou requête déjà reçue ; signature fausse |
 | 422 `invalid_payload`, `invalid_entry` | corps refusé ; ligne refusée (son rang, à partir de 0, est dans `message`) |
-| 429 | plus de 600 requêtes par minute et par IP, compteur commun à `site-sync`, `site-sync/gdpr` et `ne-pas-demarcher` |
+| 429 | plus de 600 requêtes par minute et par IP, compteur commun à **toutes** les routes `throttle:internal` : `site-sync`, `site-sync/gdpr`, `ne-pas-demarcher`, `email/zeptomail`, `collecte/v1/tirer` et `collecte/v1/resultat` |
 | 503 `canal_ferme`, `workspace_introuvable`, `replay_guard_unavailable` | rien n'est écrit : réessayer plus tard, signé de nouveau |
 | autre 5xx, ou pas de réponse | une partie a pu être écrite : renvoyer le même corps, signé de nouveau ; les lignes déjà écrites ne sont pas doublées |
 

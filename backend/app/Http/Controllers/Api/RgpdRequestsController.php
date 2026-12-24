@@ -159,7 +159,7 @@ class RgpdRequestsController extends ApiController
         // L3c-0 : une demande d'effacement venue de la console est SIGNALÉE à
         // le fondateur (notification + pastille « Demandes RGPD »), qui décide.
         if ($validated['type'] === 'erasure' && $req->workspace_id !== null) {
-            SignalementDemandeEffacement::signaler((string) $req->workspace_id, 'console');
+            SignalementDemandeEffacement::signalerApresReponse((string) $req->workspace_id, 'console');
         }
 
         return $this->ok($req, 201);

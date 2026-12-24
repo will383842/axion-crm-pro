@@ -275,9 +275,9 @@ final class SiteGdprService
                 );
                 $ecart['business'] = $res['bilan'];
 
-                // Un rejeu de la même demande ne re-signale pas.
+                // Un rejeu de la même demande ne re-signale pas. Après la réponse : l'opposition ci-dessous n'attend jamais une alerte.
                 if ($res['nouvelle']) {
-                    SignalementDemandeEffacement::signaler($businessId, 'site');
+                    SignalementDemandeEffacement::signalerApresReponse($businessId, 'site');
                 }
                 $telephone = [$businessId, $telephones, $res['personnels'], $clesNom];
             }
@@ -310,7 +310,7 @@ final class SiteGdprService
                 $ecart['vivier'] = $res['bilan'];
 
                 if ($res['nouvelle']) {
-                    SignalementDemandeEffacement::signaler($vivierId, 'site');
+                    SignalementDemandeEffacement::signalerApresReponse($vivierId, 'site');
                 }
             }
             $this->optOut($email, $emailHash, 'vivier');

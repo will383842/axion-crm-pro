@@ -30,11 +30,13 @@ export function FileLinkedinPage() {
     onSuccess: (_r, v) => setRetires((s) => new Set(s).add(v.id)),
     onError: (e, v) => {
       const refus = refusDe(e);
-      if (statutHttp(e) === 409 && (refus === 'oppose' || refus === 'arret')) {
+      if (statutHttp(e) === 409 && (refus === 'oppose' || refus === 'arret' || refus === 'ne_pas_demarcher')) {
         setRetires((s) => new Set(s).add(v.id));
         setBandeau(refus === 'oppose'
           ? 'Une personne opposée figurait dans la file : arrêt automatique posé. Rien n’a été fait pour elle.'
-          : 'L’arrêt est actif : aucun geste n’est enregistré.');
+          : refus === 'ne_pas_demarcher'
+            ? 'Cette entreprise est à ne pas démarcher : elle sort de la file, aucun geste n’est enregistré.'
+            : 'L’arrêt est actif : aucun geste n’est enregistré.');
         void qc.invalidateQueries({ queryKey: CLE_FILE });
       } else {
         toast.error('Geste non enregistré. Vous pouvez réessayer : la même clé est rejouée, rien ne sera compté deux fois.');

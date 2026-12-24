@@ -5,6 +5,7 @@ namespace App\ProspectionLinkedIn;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\FichesProtegees;
 use App\Crm\Ingest\DossierClientIngest;
+use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\StatutOpposition;
 use App\Support\ListeSuppression;
@@ -23,7 +24,7 @@ use Throwable;
 final class ControlesProspect
 {
     /** Ordre de priorité des refus non définitifs. */
-    public const MOTIFS = ['arret', 'rgpd_en_cours', 'presse', 'client', 'courriel_recent'];
+    public const MOTIFS = ['arret', 'ne_pas_demarcher', 'rgpd_en_cours', 'presse', 'client', 'courriel_recent'];
 
     public function __construct(
         private readonly ?StatutOpposition $opposition = null,
@@ -110,6 +111,32 @@ final class ControlesProspect
     {
         // Point de sauvegarde : une lecture en erreur est annulée proprement ; l'exception, elle, remonte toujours.
         return DB::transaction(fn (): array => WorkspaceContext::run($workspaceId, fn (): array => array_keys($this->opposesAvec($workspaceId, $prospects, $this->identites($workspaceId, $prospects)))));
+    }
+
+    /**
+     * Prospects dont l'entreprise est à ne pas démarcher aujourd'hui (liste du site, STOP étendu à l'organisation). Rien de définitif : l'exclusion
+     * peut finir ou être levée, l'appelant ne propose pas et n'écarte pas.
+     *
+     * @param  list<\stdClass>  $prospects
+     * @return list<string> ids
+     *
+     * @throws Throwable lecture impossible : l'appelant refuse (échec fermé)
+     */
+    public function aNePasDemarcher(string $workspaceId, array $prospects): array
+    {
+        return DB::transaction(fn (): array => WorkspaceContext::run($workspaceId, fn (): array => self::exclus($workspaceId, $this->identites($workspaceId, $prospects))));
+    }
+
+    /**
+     * @param  array<string, array{contact_id: ?int, email: ?string, siren: ?string, presse: bool, client: bool}>  $ident
+     * @return list<string> ids
+     */
+    private static function exclus(string $workspaceId, array $ident): array
+    {
+        $sirens = array_filter(array_map(static fn (array $i): ?string => $i['siren'], $ident));
+        $exclues = NePasDemarcher::exclues($workspaceId, array_values($sirens));
+
+        return array_map('strval', array_keys(array_filter($sirens, static fn (string $s): bool => isset($exclues[$s]))));
     }
 
     /** Passe le prospect à `ecarte` (définitif) et journalise (une seule fois). */
@@ -310,12 +337,14 @@ final class ControlesProspect
             }
         }
 
+        $exclus = array_flip(self::exclus($workspaceId, $ident));
         $refus = [];
         foreach ($prospects as $p) {
             $id = (string) $p->id;
             $i = $ident[$id];
             $drapeaux = [
                 'arret' => $arretParExpediteur[(string) $p->expediteur_user_id],
+                'ne_pas_demarcher' => isset($exclus[$id]),
                 'rgpd_en_cours' => array_intersect(array_map('mb_strtolower', $formesParId[$id] ?? []), array_keys($rgpd)) !== [],
                 'presse' => $i['presse'],
                 'client' => $i['client'],

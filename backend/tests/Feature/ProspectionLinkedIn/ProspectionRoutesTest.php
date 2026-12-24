@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\ProspectionLinkedIn;
 
+use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
@@ -204,6 +205,22 @@ test('file : un opposé n\'est jamais proposé ; registre illisible ⇒ rien pro
     DB::statement('ALTER TABLE envoi_oppositions_linkedin RENAME TO envoi_oppositions_linkedin_x');
     $r = $this->actingAs($this->proprio)->getJson(LIC_BASE . '/file')->assertOk();
     expect($r->json('prospects'))->toBe([]);
+});
+
+test('entreprise à ne pas démarcher depuis la mise en file ⇒ plus proposée, geste 409, ni écart ni arrêt', function () {
+    foreach (LIC_MODES as $mode) {
+        $this->espace = $this->espace(true);
+        $this->proprio = $this->compte($this->espace, 'owner');
+        $ws = $this->espace->id;
+        $p = licProspect($ws, $this->proprio->id, ['siren' => '920000007']);
+        NePasDemarcher::recevoir($ws, [['siren' => '920000007', 'siret' => null, 'fin_le' => null]]);
+        licSous($mode);
+        expect($this->actingAs($this->proprio)->getJson(LIC_BASE . '/file')->assertOk()->json('prospects'))->toBe([], $mode);
+        $this->actingAs($this->proprio)->postJson(LIC_BASE . "/prospects/{$p}/gestes", ['geste' => 'invitation_faite'], ['Idempotency-Key' => licCle()])
+            ->assertStatus(409)->assertJsonPath('refus', 'ne_pas_demarcher');
+        expect(licVoir($ws, 'pl_prospects', ['id' => $p, 'etat' => 'en_file']))->toBe(1, $mode)->and(licVoir($ws, 'pl_arret'))->toBe(0, $mode)
+            ->and(licVoir($ws, 'pl_journal', ['prospect_id' => $p, 'evenement' => 'invitation_faite']))->toBe(0, $mode);
+    }
 });
 
 test('aucune route ne supprime ; aucune requête sortante', function () {

@@ -88,7 +88,8 @@ class SiteGdprController extends ApiController
                 ? $this->gdpr->export($personKey, $email)
                 : $this->gdpr->erase($personKey, $email, $scope);
         } catch (Throwable $e) {
-            Log::error('site-sync/gdpr en erreur', ['exception' => $e->getMessage()]);
+            // Jamais `getMessage()` : une erreur SQL recopie ses valeurs (adresse, numéro). La classe et le code (SQLSTATE) suffisent.
+            Log::error('site-sync/gdpr en erreur', ['exception' => $e::class, 'code' => $e->getCode()]);
 
             return response()->json(['error' => 'gdpr_failed'], 500);
         }

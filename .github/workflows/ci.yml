@@ -638,8 +638,9 @@ jobs:
         part: [1, 2, 3, 4]
     runs-on: ubuntu-24.04
     # F38-008 — plafond anti-gel. Cible : 12 min au plus par part (Postgres + 1/4 de la suite Pest).
-    # 30 min = un plafond large, même sur une machine lente, sans laisser un gel durer 1 h.
-    timeout-minutes: 30
+    # 45 min = marge : le 24/12/2026, deux runs à 2 parts ont été coupés à 30 min avec 0 test rouge
+    # (machines jusqu'à 1,6 fois plus lentes), sans laisser un gel durer 1 h.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:

@@ -11,7 +11,7 @@ import { ApporteursPage } from '@/features/apporteurs/ApporteursPage';
 import { ApporteurFichePage } from '@/features/apporteurs/ApporteurFichePage';
 import { lienConsole } from '@/features/apporteurs/types';
 import { renderScreen } from '../helpers/renderScreen';
-import { getJson } from '../msw/handlers';
+import { getJson, getPending } from '../msw/handlers';
 
 const A = {
   id: '11111111-1111-1111-1111-111111111111',
@@ -30,6 +30,15 @@ const texte = () => document.body.textContent ?? '';
 afterEach(() => vi.unstubAllEnvs());
 
 describe('Apporteurs sous contrat', () => {
+  it('pendant la lecture : le dit, sans montrer un tableau vide', async () => {
+    const { handler, release } = getPending('/crm/reseau-apporteurs', { data: [A], meta: { total: 1 } });
+    await renderScreen(<ApporteursPage />, { path: '/apporteurs', consoleFeatures: 'open', handlers: [handler] });
+    expect(await screen.findByRole('status', { name: 'Chargement des apporteurs' })).toBeVisible();
+    expect(screen.queryByRole('table')).toBeNull();
+    release();
+    expect(await screen.findByRole('table')).toBeVisible();
+  });
+
   it('la liste montre référence, type, statut et dates', async () => {
     await renderScreen(<ApporteursPage />, {
       path: '/apporteurs',

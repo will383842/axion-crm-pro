@@ -4,7 +4,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { Card, EmptyState, PageHeader, QueryErrorState, SearchInput } from '@/components/ui';
+import { Card, EmptyState, PageHeader, QueryErrorState, SearchInput, Skeleton } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
@@ -49,11 +49,16 @@ export function ApporteursPage() {
 
       {liste.error !== null && liste.data === undefined ? (
         <QueryErrorState error={liste.error} contexte="la liste des apporteurs" onRetry={() => void liste.refetch()} />
-      ) : lignes.length === 0 && !liste.isPending ? (
+      ) : liste.isPending ? (
+        <div role="status" aria-label="Chargement des apporteurs">
+          <Skeleton className="h-40 w-full" />
+        </div>
+      ) : lignes.length === 0 ? (
         <EmptyState title="Aucun apporteur" description="Aucun apporteur sous contrat n'a encore été reçu dans cette vue." />
       ) : (
         <Card>
-          <table className="w-full text-sm">
+          <div role="group" aria-label="Tableau des apporteurs" tabIndex={0} className="overflow-x-auto">
+          <table className="w-full min-w-[720px] text-sm">
             <thead>
               <tr className="text-left">
                 <th scope="col">Référence</th>
@@ -77,6 +82,7 @@ export function ApporteursPage() {
               ))}
             </tbody>
           </table>
+          </div>
         </Card>
       )}
       <Pagination page={page} lastPage={dernierePage} total={liste.data?.meta.total} onChange={allerPage} />

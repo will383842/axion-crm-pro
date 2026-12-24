@@ -246,6 +246,7 @@ export function RgpdRequestsPage() {
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <SegmentedControl
+          className="max-w-full flex-wrap max-md:rounded-2xl"
           options={TYPE_OPTIONS.map((t) => ({
             id: t.id,
             label: t.article ? `${t.label} · ${t.article}` : t.label,

@@ -135,6 +135,33 @@ test('opposition avec fiche rattachée ⇒ registre LinkedIn + registre adresse 
     }
 });
 
+test('opposition, même profil sur plusieurs contacts : l\'adresse de chacun est inscrite, jamais une adresse portée par quelqu\'un d\'autre', function () {
+    foreach (LIC_MODES as $mode) {
+        $ws = $this->espace->id;
+        $slug = "exemple.multi-{$mode}";
+        $lien = "https://www.linkedin.com/in/{$slug}/";
+        $contact = function (string $nom, ?string $email, ?string $lien, array $fiche = []) use ($ws): int {
+            $org = DB::table('companies')->insertGetId($fiche + ['workspace_id' => $ws, 'siren' => (string) random_int(900000000, 999999999), 'denomination' => "Societe {$nom}", 'created_at' => now(), 'updated_at' => now()]);
+
+            return DB::table('contacts')->insertGetId(['workspace_id' => $ws, 'company_id' => $org, 'last_name' => $nom, 'email' => $email, 'linkedin_url' => $lien, 'created_at' => now(), 'updated_at' => now()]);
+        };
+        $adresse = fn (string $x): string => "{$x}-{$mode}@example.test";
+        $contact('Un', $adresse('un'), $lien);
+        $contact('Deux', $adresse('deux'), "https://fr.linkedin.com/in/{$slug}?trk=x");
+        $contact('Voisin', $adresse('voisin'), "https://www.linkedin.com/in/{$slug}-autre");        // un autre profil, au début semblable
+        $contact('Partage', $adresse('partage'), $lien);
+        $contact('Collegue', $adresse('partage'), null);                                               // la même adresse, sans qu'on sache que c'est elle
+        $contact('Boite', $adresse('boite'), $lien, ['email_generic' => $adresse('boite')]);           // l'adresse générale d'une fiche
+        $p = licProspect($ws, $this->proprio->id, ['linkedin_slug' => $slug]);
+        licSous($mode);
+        $this->actingAs($this->proprio)->postJson(LIC_BASE . "/prospects/{$p}/gestes", ['geste' => 'opposition'], ['Idempotency-Key' => licCle()])->assertOk()->assertJsonPath('etat', 'ecarte');
+        DB::statement('RESET ROLE');
+
+        $inscrite = fn (string $x): bool => DB::table('envoi_oppositions_registre')->where('workspace_id', $ws)->where('portee', 'adresse')->where('empreinte', ListeSuppression::empreinte($adresse($x)))->exists();
+        expect(array_map($inscrite, ['un', 'deux', 'voisin', 'partage', 'boite']))->toBe([true, true, false, false, false], $mode);
+    }
+});
+
 test('opposition sans adresse connue ⇒ registre LinkedIn seul, 0 événement', function () {
     foreach (LIC_MODES as $mode) {
         $p = licProspect($this->espace->id, $this->proprio->id, ['linkedin_slug' => 'exemple-sans-adresse-' . $mode]);

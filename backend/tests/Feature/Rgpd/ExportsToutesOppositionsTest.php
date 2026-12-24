@@ -446,3 +446,87 @@ test('entreprises : deux fichiers de la même base sont identiques, les personne
 
     expect(etoLignes($this, 'companies/export', 'Dénomination')['ZZ']['Contacts / dirigeants'])->toBe('Zed Un (Gérant) | Zed Deux | Zed Trois');
 });
+
+/** Une fiche dont l'adresse générale est celle de Zoé, opposée par son profil ; Bob, son collègue, porte la même ou n'en a pas. @return array<string, int> */
+function etoFicheDeZoe(string $ws, ?string $adresseDeBob): array
+{
+    $org = F::fiche($ws, 'ZZ', ['email_generic' => 'zoe@zz.example.test']);
+
+    return ['org' => $org, 'zoe' => F::contact($ws, $org, 'Zoe', 'REFUSE', ['email' => 'zoe@zz.example.test', 'phone' => '+33639980061', 'linkedin_url' => etoProfilOppose($ws, 'zz.zoe')]),
+        'bob' => F::contact($ws, $org, 'Bob', 'COLLEGUE', ['email' => $adresseDeBob]), 'eve' => F::contact($ws, $org, 'Eve', 'LIBRE', ['email' => 'eve@zz.example.test'])];
+}
+
+test('liste manuelle : l’adresse d’une personne opposée ne ressort ni par sa fiche ni par un collègue', function () {
+    $z = etoFicheDeZoe($this->ws, null);
+    $jumeau = F::contact($this->ws, $z['org'], 'Max', 'JUMEAU', ['email' => 'Zoe@zz.example.test']);
+    $liste = DB::table('listes_manuelles')->insertGetId(['workspace_id' => $this->ws, 'nom' => 'ZZ', 'created_at' => now(), 'updated_at' => now()]);
+    DB::table('listes_manuelles_membres')->insert(['workspace_id' => $this->ws, 'liste_id' => $liste, 'company_id' => $z['org'], 'origine' => 'coche']);
+    foreach ([$z['bob'], $z['eve'], $jumeau] as $c) {
+        DB::table('listes_manuelles_membres')->insert(['workspace_id' => $this->ws, 'liste_id' => $liste, 'contact_id' => $c, 'origine' => 'coche']);
+    }
+
+    $lu = array_column($this->getJson("/api/v1/listes-manuelles/{$liste}/membres")->assertOk()->json('data'), 'export', 'first_name');
+    expect($lu)->toEqual(['' => 'adresse_fermee', 'Bob' => 'adresse_fermee', 'Eve' => 'ouverte', 'Max' => 'retiree']);
+});
+
+test('contacts choisis : l’adresse d’une personne opposée ne sort pas sous le nom d’un collègue', function () {
+    OriginesJeu::allumer();
+    $z = etoFicheDeZoe($this->ws, 'zoe+x@zz.example.test');
+    $csv = $this->post('/api/v1/crm/contacts/export', ['contact_ids' => [$z['bob'], $z['eve']]])->assertOk()->streamedContent();
+    expect($csv)->toContain('eve@zz.example.test')->not->toContain('zoe');
+});
+
+test('médias : ni l’adresse ni le numéro d’un journaliste, ou d’un contact de la fiche liée, opposé par son profil', function () {
+    $z = etoFicheDeZoe($this->ws, null);
+    $media = fn (string $nom, array $plus): int => DB::table('media')->insertGetId($plus + ['workspace_id' => $this->ws, 'name' => $nom, 'media_type' => 'radio']);
+    $m = $media('ZZ ADRESSE', ['email' => 'jo@zz-radio.example.test']);
+    $n = $media('ZZ NUMERO', ['email' => 'redac@zz-radio.example.test', 'phone' => '01 99 00 00 62']);
+    $media('ZZ FICHE', ['email' => 'zoe@zz.example.test', 'company_id' => $z['org']]);
+    $media('ZZ LIBRE', ['email' => 'libre@zz-radio.example.test', 'phone' => '+33199000063']);
+    foreach ([$m => 'zz.jo', $n => 'zz.al'] as $id => $slug) {
+        etoProfilOppose($this->ws, $slug);
+        DB::table('journalists')->insert(['workspace_id' => $this->ws, 'media_id' => $id, 'first_name' => 'Jo', 'last_name' => 'Martin', 'linkedin_slug' => $slug, 'email' => 'jo@zz-radio.example.test', 'phone' => '+33199000062']);
+    }
+
+    $l = etoLignes($this, 'media/export', 'Nom');
+    expect(array_keys($l))->toBe(['ZZ NUMERO', 'ZZ LIBRE'])->and($l['ZZ NUMERO']['Téléphone'])->toBe('')->and($l['ZZ LIBRE']['Téléphone'])->toBe("'+33199000063");
+});
+
+test('journalistes : un confrère de la même rédaction ne ressort ni l’adresse ni le numéro de la personne opposée', function () {
+    $m = DB::table('media')->insertGetId(['workspace_id' => $this->ws, 'name' => 'ZZ', 'media_type' => 'radio']);
+    etoProfilOppose($this->ws, 'zz.jo');
+    foreach ([['Martin', 'jo@zz.example.test', '+33199000071', 'zz.jo'], ['Durand', 'jo@zz.example.test', null, null], ['Petit', 'petit@zz.example.test', '01 99 00 00 71', null]] as [$nom, $email, $tel, $slug]) {
+        DB::table('journalists')->insert(['workspace_id' => $this->ws, 'media_id' => $m, 'first_name' => 'Jo', 'last_name' => $nom, 'email' => $email, 'phone' => $tel, 'linkedin_slug' => $slug]);
+    }
+
+    $l = etoLignes($this, 'journalists/export', 'Nom');
+    expect(array_keys($l))->toBe(['Petit'])->and($l['Petit']['Téléphone'])->toBe('');
+});
+
+test('Personnes, Origines et membres d’audience : l’adresse d’une personne opposée ne ressort pas par un collègue de sa fiche', function () {
+    OriginesJeu::allumer();
+    $ws = OriginesJeu::espace('axion-ia')->id;
+    config(['crm.ingest.business_workspace' => 'axion-ia']);
+    OriginesJeu::ouvrir($ws);
+    etoCompte($ws);
+    $z = etoFicheDeZoe($ws, 'zoe@zz.example.test');
+    $audience = DB::table('email_audiences')->insertGetId(['workspace_id' => $ws, 'name' => 'ZZ', 'criteria' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+    foreach (['bob' => 'zoe@zz.example.test', 'eve' => 'eve@zz.example.test'] as $nom => $email) {
+        // Reliée au collègue par son contact seulement : la fiche se lit par lui.
+        $p = OriginesJeu::personne($ws, $email, [OriginesJeu::entree(['post_ref' => "post_ref_{$nom}"])], ['contact_id' => $z[$nom]]);
+        DB::table('abonnements')->insert(['workspace_id' => $ws, 'personne_id' => $p, 'canal' => 'lettre', 'statut' => 'abonne', 'consent_at' => now(), 'dernier_evenement_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('audience_members')->insert(['workspace_id' => $ws, 'audience_id' => $audience, 'company_id' => $z['org'], 'contact_id' => $z[$nom], 'added_at' => now()]);
+    }
+
+    foreach (['personnes', 'origines'] as $route) {
+        expect($this->get("/api/v1/crm/{$route}/export")->assertOk()->streamedContent())->toContain('eve@zz.example.test')->not->toContain('zoe@');
+    }
+    $membres = $this->getJson("/api/v1/audiences/{$audience}/members")->assertOk();
+    expect(array_column($membres->json('data'), 'email'))->toBe(['eve@zz.example.test'])->and($membres->json('data.0'))->not->toHaveKey('fiche_id');
+});
+
+test('entreprises : la personne opposée est en corbeille, son adresse ne ressort toujours pas par la fiche', function () {
+    $z = etoFicheDeZoe($this->ws, null);
+    DB::table('contacts')->where('id', $z['zoe'])->update(['deleted_at' => now()]);
+    expect(etoLignes($this, 'companies/export', 'Dénomination')['ZZ']['Email'])->toBe('');
+});

@@ -88,7 +88,8 @@ final class ServiceReponses
             );
 
             return [
-                'data' => array_map(fn ($l): array => $this->resume($ws, $l), $lignes),
+                'data' => array_map(fn ($l): array => $this->resume($ws, $l)
+                    + ($l->auteur === 'humain' && $l->classement === 'stop' ? ['extension_stop' => $this->extensionStop($ws, $l)] : []), $lignes),
                 'meta' => ['page' => $page, 'par_page' => $parPage, 'total' => $total, 'pages' => (int) ceil($total / $parPage)],
                 'par_file' => ['a_traiter' => (int) $compte->a_traiter, 'a_rattacher' => (int) $compte->a_rattacher, 'traitees' => (int) $compte->traitees],
                 // Décompte par classe dans la file demandée (filtre de l'écran) : ajout, le contrat existant n'est pas touché.
@@ -173,7 +174,7 @@ final class ServiceReponses
             }
 
             return [
-                'reponse' => $this->resume($ws, $l),
+                'reponse' => $this->resume($ws, $l) + ['extension_stop' => $this->extensionStop($ws, $l)],
                 'fil' => [[
                     'id' => 'r' . $l->id, 'sens' => 'recu', 'de' => Crypt::decryptString($l->expediteur_chiffre),
                     'le' => self::iso($l->recue_le), 'objet' => Crypt::decryptString($l->objet_chiffre),
@@ -283,24 +284,55 @@ final class ServiceReponses
     }
 
     /**
-     * L'entreprise de la réponse n'est plus à démarcher. Plusieurs SIREN possibles : on ne devine pas.
+     * L'entreprise qu'un STOP étendu viserait. Plusieurs possibles : on ne devine pas.
+     *
+     * @param  LigneReponse  $l
+     * @return array{0: string, 1: int|null, 2: string} [possible | entreprise_inconnue | sans_siren, fiche, SIREN]
+     */
+    private function cible(string $ws, object $l): array
+    {
+        $entreprises = $this->effets->entreprises($ws, $l);
+        if (count($entreprises) !== 1) {
+            return ['entreprise_inconnue', null, ''];
+        }
+        $siren = (string) reset($entreprises);
+
+        return [preg_match('/^[0-9]{9}$/D', $siren) === 1 ? 'possible' : 'sans_siren', array_key_first($entreprises), $siren];
+    }
+
+    /**
+     * L'entreprise de la réponse n'est plus à démarcher.
      *
      * @param  LigneReponse  $l
      * @return string enregistree | entreprise_inconnue | sans_siren
      */
     private function etendre(string $ws, object $l): string
     {
-        $entreprises = $this->effets->entreprises($ws, $l);
-        if (count($entreprises) !== 1) {
-            return 'entreprise_inconnue';
-        }
-        $siren = (string) reset($entreprises);
-        if (preg_match('/^[0-9]{9}$/D', $siren) !== 1) {
-            return 'sans_siren';
+        [$etat, , $siren] = $this->cible($ws, $l);
+        if ($etat !== 'possible') {
+            return $etat;
         }
         NePasDemarcher::exclureSansFin($ws, $siren);
 
         return 'enregistree';
+    }
+
+    /**
+     * Ce que l'écran dit AVANT le geste : même calcul que `etendre`, aucune écriture. `exclue` : aujourd'hui, STOP ou liste du site.
+     *
+     * @param  LigneReponse  $l
+     * @return array{etat: string, exclue: bool, organisation: string|null}
+     */
+    private function extensionStop(string $ws, object $l): array
+    {
+        [$etat, $fiche, $siren] = $this->cible($ws, $l);
+        $nom = $fiche === null ? null : DB::table('companies')->where('workspace_id', $ws)->where('id', $fiche)->first(['denomination', 'deleted_at'])?->denomination;
+
+        return [
+            'etat' => $etat === 'possible' && NePasDemarcher::stopEnVigueur($siren) ? 'enregistree' : $etat,
+            'exclue' => $etat === 'possible' && NePasDemarcher::exclues($ws, [$siren]) !== [],
+            'organisation' => $nom === null ? null : (string) $nom,
+        ];
     }
 
     /**

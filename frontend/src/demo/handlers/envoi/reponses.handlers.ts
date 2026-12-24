@@ -255,10 +255,24 @@ function resume(r: Reponse, classement: Classement, tache: string | null, opposi
   return { classement, le: maintenant().toISOString(), lien: lien(r), tache, opposition };
 }
 
+/** Comme le serveur : l'entreprise de la fiche, sinon celle de l'envoi rattaché. */
+function entrepriseDe(r: Reponse) {
+  const envoi = r.destinataire_id !== null ? demoDb.destinataires.trouver(r.destinataire_id) : undefined;
+  const cherchee = (r.organisation ?? envoi?.organisation ?? '').trim().toLowerCase();
+  return cherchee === '' ? undefined : demoDb.entreprises.tous().find((e) => e.denomination.trim().toLowerCase() === cherchee);
+}
+
+/** Avant le geste : l'entreprise visée, et si elle est déjà exclue. */
+function avecExtension(r: Reponse): Reponse {
+  const entreprise = entrepriseDe(r);
+  const exclue = Boolean(entreprise?.siren && zone().nePasDemarcher.trouver(entreprise.siren));
+  const etat = !entreprise ? 'entreprise_inconnue' : !entreprise.siren ? 'sans_siren' : exclue ? 'enregistree' : 'possible';
+  return { ...r, extension_stop: { etat, exclue, organisation: entreprise?.denomination ?? null } };
+}
+
 /** Mêmes issues que le serveur : entreprise inconnue, sans SIREN, ou enregistrée (sans doublon au rejeu). */
 function etendre(r: Reponse): NonNullable<ResumeCrm['extension_organisation']> {
-  const cherchee = (r.organisation ?? '').trim().toLowerCase();
-  const entreprise = cherchee === '' ? undefined : demoDb.entreprises.tous().find((e) => e.denomination.trim().toLowerCase() === cherchee);
+  const entreprise = entrepriseDe(r);
   if (!entreprise) return 'entreprise_inconnue';
   if (!entreprise.siren) return 'sans_siren';
   const { nePasDemarcher } = zone();
@@ -324,7 +338,8 @@ export const handlers: HttpHandler[] = [
         }
         return Date.parse(b.recue_le) - Date.parse(a.recue_le);
       });
-    return HttpResponse.json({ ...paginer(ordonnee, request), par_file: parFile() });
+    const page = paginer(ordonnee, request);
+    return HttpResponse.json({ ...page, data: page.data.map((r) => (r.traitee && r.classement === 'stop' ? avecExtension(r) : r)), par_file: parFile() });
   }),
 
   http.get(api('/envoi/reponses/:id'), async ({ params }) => {
@@ -332,7 +347,7 @@ export const handlers: HttpHandler[] = [
     zone();
     const r = demoDb.reponses.trouver(String(params['id']));
     if (!r) return erreur(404, 'introuvable', 'Cette réponse n’existe pas.');
-    return HttpResponse.json({ reponse: r, fil: filDe(r), suggestions_rattachement: r.classement === 'a_rattacher' ? suggestionsPour(r) : [] });
+    return HttpResponse.json({ reponse: avecExtension(r), fil: filDe(r), suggestions_rattachement: r.classement === 'a_rattacher' ? suggestionsPour(r) : [] });
   }),
 
   http.post(api('/envoi/reponses/:id/classer'), async ({ params, request }) => {

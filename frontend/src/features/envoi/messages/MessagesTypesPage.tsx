@@ -26,7 +26,7 @@ export function MessagesTypesPage() {
   const actifs = liste.filter((m) => m.statut !== 'archive');
   const fermerArchivage = () => { setAArchiver(null); };
   const retenue = useFermetureRetenue(archiver.isPending, fermerArchivage, archiver.isPaused);
-  useConfirmeParRelecture(archiver.error, aArchiver !== null && messages.isSuccess && !actifs.some((m) => m.id === aArchiver.id), () => { toast.success('C’est confirmé : le message est archivé.'); fermerArchivage(); });
+  useConfirmeParRelecture(archiver, aArchiver !== null && messages.isSuccess && !actifs.some((m) => m.id === aArchiver.id), () => { toast.success('C’est confirmé : le message est archivé.'); fermerArchivage(); });
   const valides = actifs.filter((m) => m.statut === 'valide').length;
   const aRelire = actifs.filter((m) => m.statut === 'a_relire').length;
 

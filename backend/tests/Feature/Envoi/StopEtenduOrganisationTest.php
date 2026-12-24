@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\Envoi;
 
+use App\Crm\Doublons\FusionFiches;
+use App\Crm\Doublons\Rapprochement;
 use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\SelectionDestinataires;
@@ -10,6 +12,7 @@ use App\Envoi\Reponses\StockerReponse;
 use App\Envoi\Sequence\Evenement;
 use App\Envoi\Sequence\Inscriptions;
 use App\Envoi\Sequence\LecteurFicheDb;
+use App\Services\Audit\AuditHashChain;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
@@ -217,3 +220,125 @@ test('même transaction que le classement : un échec après l’extension n’e
     ($this->stop)($id)->assertOk();
     expect(seoLignes())->toBe([[SEO_SIREN, null, null]]);
 });
+
+// ── Recette, suites 8 : l'écran sait quelle entreprise un STOP étendu viserait, et si elle est déjà exclue ──
+
+/** Inscription du contact à une séquence, puis son envoi : [inscription, identifiant d'injection]. */
+function seoEnvoi(string $ws, int $contact): array
+{
+    return WorkspaceContext::run($ws, function () use ($ws, $contact): array {
+        $sid = (string) Str::uuid();
+        DB::table('envoi_sequences')->insert(['id' => $sid, 'workspace_id' => $ws, 'nom' => 'Séquence fictive', 'fenetre_debut' => 9, 'fenetre_fin' => 17]);
+        DB::table('envoi_sequence_etapes')->insert(['workspace_id' => $ws, 'sequence_id' => $sid, 'rang' => 1, 'delai_jours_ouvres' => 0, 'sujet' => 'Sujet', 'corps' => 'Corps']);
+        $inscription = (new Inscriptions(new LecteurFicheDb))->inscrire($ws, $sid, $contact, new \DateTimeImmutable('now'));
+        DB::table('envoi_messages')->insert(['workspace_id' => $ws, 'inscription_id' => $inscription, 'etape' => 1, 'statut' => 'envoye', 'message_id' => 'm-' . Str::uuid() . '@example.test']);
+
+        return [$inscription, (string) DB::table('envoi_injections_locales')->insertGetId(['workspace_id' => $ws, 'cle_idempotence' => "seq-{$inscription}-1", 'adaptateur' => 'faux'], 'id_injection')];
+    });
+}
+
+/** Fusionne chaque fiche dans la suivante : la dernière est la gardée. */
+function seoFusionner(string $ws, int ...$fiches): void
+{
+    WorkspaceContext::run($ws, function () use ($ws, $fiches): void {
+        foreach (array_slice($fiches, 1) as $rang => $garde) {
+            app(FusionFiches::class)->fusionner($ws, $garde, $fiches[$rang], Rapprochement::NOM_CP, FusionFiches::MODE_MANUEL, null, null, 'test');
+        }
+    });
+}
+
+/** Première réponse traitée, lue par la route de la liste. */
+function seoTraitee(object $test): array
+{
+    return $test->actingAs($test->owner)->getJson('/api/v1/envoi/reponses?file=traitees')->assertOk()->json('data.0');
+}
+
+test('réponses traitées : une ligne STOP dit si l’entreprise est exclue, avant puis après l’extension ; un autre classement n’en parle pas', function () {
+    [$id] = seoMonde($this->ws->id);
+    ($this->stop)($id, false, 'refus')->assertOk();
+    expect(seoTraitee($this))->not->toHaveKey('extension_stop');
+    ($this->stop)($id, false)->assertOk();
+    expect($ligne = seoTraitee($this))->toHaveKey('extension_stop', ['etat' => 'possible', 'exclue' => false, 'organisation' => 'ZZ Societe fictive'])
+        ->and(ContratOpenApiEnvoi::ecarts('commun.yaml', 'ReponseResume', $ligne))->toBe([]);
+    ($this->stop)($id)->assertOk()->assertJsonPath('resume_crm.extension_organisation', 'enregistree');
+    expect(seoTraitee($this)['extension_stop'])->toBe(['etat' => 'enregistree', 'exclue' => true, 'organisation' => 'ZZ Societe fictive']);
+});
+
+test('entreprise exclue par la liste du site : dite exclue, et l’extension reste proposée puisque le site peut la lever ; date passée : pas exclue', function (string $fin, bool $exclue) {
+    [$id] = seoMonde($this->ws->id);
+    NePasDemarcher::recevoir($this->ws->id, [['siren' => SEO_SIREN, 'siret' => null, 'fin_le' => $fin]]);
+    ($this->stop)($id, false)->assertOk();
+    expect(seoTraitee($this)['extension_stop'])->toMatchArray(['etat' => 'possible', 'exclue' => $exclue]);
+})->with([['2999-01-01', true], ['2020-01-01', false]]);
+
+test('réponse sans fiche, rattachée à un envoi : le détail nomme l’entreprise de cet envoi, et l’extension l’enregistre', function () {
+    $ws = $this->ws->id;
+    [$id, $evenement] = seoReponse($ws, 'autre-adresse');
+    $lire = fn (): array => $this->actingAs($this->owner)->getJson("/api/v1/envoi/reponses/{$id}")->assertOk()->json('reponse');
+    expect($lire()['extension_stop'])->toBe(['etat' => 'entreprise_inconnue', 'exclue' => false, 'organisation' => null]);
+
+    [, $injection] = seoEnvoi($ws, seoContact($ws, seoEntreprise($ws, SEO_SIREN), 'zoe@societe-a.example.test'));
+    WorkspaceContext::run($ws, fn () => DB::table('envoi_rattachements')->insert(['workspace_id' => $ws, 'evenement_id' => $evenement, 'id_injection' => $injection, 'empreinte_destinataire' => str_repeat('a', 64), 'decide_par' => 'test']));
+    expect($lire())->toMatchArray(['organisation' => null, 'extension_stop' => ['etat' => 'possible', 'exclue' => false, 'organisation' => 'ZZ Societe fictive']]);
+    ($this->stop)($id)->assertOk()->assertJsonPath('resume_crm.extension_organisation', 'enregistree');
+    expect(seoLignes())->toBe([[SEO_SIREN, null, null]])->and($lire()['extension_stop']['etat'])->toBe('enregistree');
+});
+
+test('entreprise sans SIREN : le détail le dit avant le geste', function () {
+    [$id] = seoMonde($this->ws->id, null);
+    $this->actingAs($this->owner)->getJson("/api/v1/envoi/reponses/{$id}")->assertOk()
+        ->assertJsonPath('reponse.extension_stop', ['etat' => 'sans_siren', 'exclue' => false, 'organisation' => 'ZZ Societe fictive']);
+});
+
+test('rôle applicatif sous RLS : même état ; le STOP d’un autre espace compte, sans rien dire de lui', function () {
+    [$id] = seoMonde($this->ws->id);
+    [$ailleurs] = seoMonde($this->espace(true)->id);
+    $etat = function () use ($id): array {
+        WorkspaceContext::set($this->ws->id);
+        DB::statement('SET ROLE "' . str_replace('"', '""', (string) config('database.connections.pgsql_app.username')) . '"');
+        try {
+            return app(ServiceReponses::class)->lire($this->ws->id, $id)['reponse']['extension_stop'];
+        } finally {
+            DB::statement('RESET ROLE');
+        }
+    };
+    expect($etat())->toBe(['etat' => 'possible', 'exclue' => false, 'organisation' => 'ZZ Societe fictive']);
+    $espace = (string) DB::table('envoi_reponses')->where('id', $ailleurs)->value('workspace_id');
+    app(ServiceReponses::class)->classer($espace, (string) Str::uuid(), $ailleurs, 'stop', false, true);
+    expect($etat())->toBe(['etat' => 'enregistree', 'exclue' => true, 'organisation' => 'ZZ Societe fictive']);
+});
+
+test('fiches fusionnées, une fois ou en chaîne A, B, C : le STOP étendu vise la fiche gardée, par la fiche liée comme par l’envoi', function (string $chemin, int $fusions) {
+    $this->mock(AuditHashChain::class)->shouldReceive('record')->andReturn(1);
+    $ws = $this->ws->id;
+    [$id, , $adresse] = seoReponse($ws);
+    $a = seoEntreprise($ws, null, 'ZZ Absorbee');
+    $contact = seoContact($ws, $a, $adresse);
+    $chemin === 'fiche' ? seoLier($ws, $id, $contact) : seoEnvoi($ws, $contact);
+    $suite = $fusions === 2 ? [F::fiche($ws, 'ZZ Intermediaire', ['siren' => null])] : [];
+    $garde = seoEntreprise($ws, SEO_SIREN, 'ZZ Gardee');
+    // Un homonyme sur la première fiche gardée : la personne liée reste alors sur la fiche absorbée, à la corbeille.
+    WorkspaceContext::run($ws, fn () => DB::table('contacts')->insert(['workspace_id' => $ws, 'company_id' => $suite[0] ?? $garde, 'first_name' => 'Zoe', 'last_name' => 'T-' . substr(md5($adresse), 0, 8), 'created_at' => now()]));
+    seoFusionner($ws, $a, ...[...$suite, $garde]);
+    expect((int) WorkspaceContext::run($ws, fn () => DB::table('contacts')->where('id', $contact)->value('company_id')))->toBe($a);
+
+    ($this->stop)($id)->assertOk()->assertJsonPath('resume_crm.extension_organisation', 'enregistree');
+    expect(seoLignes())->toBe([[SEO_SIREN, null, null]])->and(seoTraitee($this)['extension_stop'])->toBe(['etat' => 'enregistree', 'exclue' => true, 'organisation' => 'ZZ Gardee']);
+})->with(['fiche', 'envoi'])->with([1, 2]);
+
+test('tâche de suivi après fusion : elle vise la fiche gardée ; sans fusion, l’entreprise ou la personne comme avant', function (string $chemin, int $fusions) {
+    $this->mock(AuditHashChain::class)->shouldReceive('record')->andReturn(1);
+    $ws = $this->ws->id;
+    [$id, , $adresse] = seoReponse($ws);
+    $a = seoEntreprise($ws, null, 'ZZ Absorbee');
+    $contact = seoContact($ws, $a, $adresse);
+    $chemin === 'fiche' ? seoLier($ws, $id, $contact) : seoEnvoi($ws, $contact);
+    $gardees = array_map(fn (int $n): int => F::fiche($ws, 'ZZ Gardee ' . $n, ['siren' => null]), $fusions === 0 ? [] : range(1, $fusions));
+    if ($gardees !== []) {
+        WorkspaceContext::run($ws, fn () => DB::table('contacts')->insert(['workspace_id' => $ws, 'company_id' => $gardees[0], 'first_name' => 'Zoe', 'last_name' => 'T-' . substr(md5($adresse), 0, 8), 'created_at' => now()]));
+        seoFusionner($ws, $a, ...$gardees);
+    }
+    $this->actingAs($this->owner)->postJson("/api/v1/envoi/reponses/{$id}/classer", ['classement' => 'pas_maintenant'])->assertOk();
+    $tache = WorkspaceContext::run($ws, fn () => DB::table('activities')->where('kind', 'task')->sole());
+    expect([$tache->subject_type, (int) $tache->subject_id])->toBe($fusions === 0 && $chemin === 'fiche' ? ['contact', $contact] : ['company', end($gardees) ?: $a]);
+})->with(['fiche', 'envoi'])->with([0, 1, 2]);

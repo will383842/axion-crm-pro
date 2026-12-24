@@ -74,6 +74,7 @@ function lenLire(User $u): array
         'candidats' => array_slice($lire(test()->getJson('/api/v1/crm/candidates')), 0, 1),
         'parcours' => [200, test()->getJson('/api/v1/crm/persons/' . LEN_CLE . '/timeline')->assertOk()->json('subjects')],
         'menu' => [200, test()->getJson('/api/v1/config/features')->assertOk()->json('universes.vivier')],
+        'menu apporteurs' => [200, test()->getJson('/api/v1/config/features')->assertOk()->json('universes.apporteurs')],
     ];
 }
 
@@ -86,10 +87,16 @@ test('membre avec le droit, ou propriétaire de l’espace principal : tout se l
         ->and($r['historique'][1])->toHaveCount(1)
         ->and($r['recherche'][1])->toHaveCount(1)
         ->and($r['segments'][0])->toBe(200)->and($r['candidats'])->toBe([200])
-        ->and($r['parcours'][1])->toHaveCount(1)->and($r['menu'][1])->toBeTrue();
+        ->and($r['parcours'][1])->toHaveCount(1)->and($r['menu'][1])->toBeTrue()
+        ->and($r['menu apporteurs'][1])->toBeTrue();
     // Le droit lu ailleurs ne change pas celui de l'espace courant.
     expect(getPermissionsTeamId())->toBe($u->current_workspace_id);
 })->with(['membre avec droit', 'propriétaire principal', 'propriétaire principal, autre espace courant']);
+
+test('console fermée : le droit de lire les apporteurs n’est annoncé à personne', function () {
+    config(['crm.console_v2' => false]);
+    $this->actingAs(lenCompte('propriétaire principal'))->getJson('/api/v1/config/features')->assertOk()->assertJsonPath('universes.apporteurs', false);
+});
 
 test('espace principal absent ou non désigné : son propriétaire ne lit plus par ce titre', function (string $cas) {
     $u = lenCompte('propriétaire principal, autre espace courant');
@@ -113,7 +120,8 @@ test('sinon : la même réponse que si l’espace n’existait pas', function (s
         ->and($refus['segments'])->toBe([503, 'Espace du réseau absent.'])
         // Le vivier garde sa réponse : un refus franc, et rien de lui dans le parcours ni au menu.
         ->and($refus['candidats'])->toBe([403])
-        ->and($refus['parcours'])->toBe([200, []])->and($refus['menu'])->toBe([200, false]);
+        ->and($refus['parcours'])->toBe([200, []])->and($refus['menu'])->toBe([200, false])
+        ->and($refus['menu apporteurs'])->toBe([200, false]);
 })->with([
     'membre sans droit', 'propriétaire d’un autre espace', 'rattachement révoqué', 'droit sans rattachement',
     'membre principal non propriétaire', 'propriétaire principal révoqué', 'propriétaire principal sans rôle actif',

@@ -218,3 +218,38 @@ test('B16-006 — TEMOIN : quand la tache de 03:00 REUSSIT, rien ne part', funct
 
     $journal->shouldNotHaveReceived('critical');
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 3. `--max` NE FAIT PAS PASSER UNE LECTURE PARTIELLE POUR UN CONTRÔLE COMPLET
+// ─────────────────────────────────────────────────────────────────────────────
+
+test('--max=N : « OK » ne vaut que pour les lignes lues, et la commande le dit', function () {
+    poserSecretDeChaine('un-secret-de-chaine-reellement-secret-2026');
+    $chaine = new AuditHashChain;
+    foreach (['/a', '/b', '/c'] as $chemin) {
+        $chaine->record(['method' => 'POST', 'path' => $chemin, 'status' => 201]);
+    }
+    AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->where('path', '/c')->update(['path' => '/falsifie']));
+
+    // Les deux premières lignes sont bonnes, la troisième, non lue, ne l'est pas.
+    $this->artisan('audit:verify-chain', ['--max' => '2'])->expectsOutputToContain('sur les 2 premières lignes')->assertExitCode(0);
+    $this->artisan('audit:verify-chain', ['--max' => '3'])->expectsOutputToContain('rompue')->assertExitCode(1);
+});
+
+test('sans --max, « OK » vaut pour toute la chaîne', function () {
+    poserSecretDeChaine('un-secret-de-chaine-reellement-secret-2026');
+    (new AuditHashChain)->record(['method' => 'POST', 'path' => '/a', 'status' => 201]);
+
+    $this->artisan('audit:verify-chain')->expectsOutputToContain('OK')->doesntExpectOutputToContain('premières lignes')->assertExitCode(0);
+});
+
+test('--max refusé : ni contrôle, ni alerte, ni « journal vide »', function (string $max) {
+    poserSecretDeChaine('un-secret-de-chaine-reellement-secret-2026');
+    (new AuditHashChain)->record(['method' => 'POST', 'path' => '/a', 'status' => 201]);
+    $journal = Log::spy();
+
+    $this->artisan('audit:verify-chain', ['--max' => $max])
+        ->expectsOutputToContain('--max')->doesntExpectOutputToContain('VIDE')->doesntExpectOutputToContain('OK')->assertExitCode(2);
+
+    $journal->shouldNotHaveReceived('critical');
+})->with(['zéro' => '0', 'zéros' => '000', 'négatif' => '-5', 'texte' => 'tout', 'nombre puis texte' => '10abc', 'décimal' => '1.5', 'vide' => '']);

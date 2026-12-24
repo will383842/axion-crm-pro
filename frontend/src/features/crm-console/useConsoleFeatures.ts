@@ -29,7 +29,8 @@ export interface ProduitsEspace {
 
 export interface ConsoleFeatures {
   console_v2: boolean;
-  universes: { business: boolean; vivier: boolean };
+  /** `apporteurs` : ce compte peut lire les apporteurs sous contrat. ABSENT (ancien serveur) : on ne sait pas. */
+  universes: { business: boolean; vivier: boolean; apporteurs?: boolean };
   /**
    * DM0-COQ — droits par produit, publiés par `/config/features` (D3, contrat `Features.produits`).
    * Optionnel côté type par prudence (ancien serveur) : ABSENT = `{ crm: 'actif', envoi: 'absent' }`,

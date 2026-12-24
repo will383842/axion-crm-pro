@@ -168,7 +168,7 @@ export function recordPost<T = unknown>(
 /** Console v2 OUVERTE, univers business seul (le cas nominal d'un opérateur). */
 export const CONSOLE_FEATURES_OPEN = {
   console_v2: true,
-  universes: { business: true, vivier: false },
+  universes: { business: true, vivier: false, apporteurs: true },
 } as const;
 
 /** Console v2 FERMÉE — le drapeau `CRM_CONSOLE_V2_ENABLED` est à `false`. */

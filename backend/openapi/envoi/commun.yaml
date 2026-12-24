@@ -489,6 +489,7 @@ components:
           properties:
             business: { type: boolean }
             vivier: { type: boolean }
+            apporteurs: { type: boolean, description: Le compte peut lire les apporteurs sous contrat. }
         produits:
           type: object
           required: [crm, envoi]

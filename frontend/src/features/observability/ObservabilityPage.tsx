@@ -10,12 +10,12 @@ import { CarteSauvegardes, type EtatSauvegardes } from './CarteSauvegardes';
 import { elementConcerne, libelleEvenementMetier, libelleMotifArchivage, type ElementConcerne } from './libelles';
 
 interface ObservabilitySummary {
-  waterfall_errors_24h: number;
+  waterfall_errors_24h: number | null;
   /** Une rubrique que le serveur n'a pas pu lire vaut `null` et figure dans `indisponibles` : jamais zéro. */
   hunter_quota_month: { used: number; soft_limit: number; percent: number } | null;
   google_places_quota: { used: number; soft_limit: number; percent: number; pending_companies: number } | null;
   indisponibles?: string[];
-  archive_reasons: Record<string, number>;
+  archive_reasons: Record<string, number> | null;
   audience_failures_7d: number | null;
   /** Date du calcul (chiffres gardés en cache côté serveur). */
   calcule_le?: string;
@@ -35,6 +35,8 @@ interface ObservabilitySummary {
 
 /** Les rubriques en clair, pour dire lesquelles manquent. */
 const RUBRIQUES: Readonly<Record<string, string>> = {
+  waterfall_errors_24h: 'erreurs d’enrichissement',
+  archive_reasons: 'archivages',
   hunter_quota_month: 'quota Hunter.io',
   google_places_quota: 'quota Google Places',
   audience_failures_7d: 'échecs de mise à jour d’audience',
@@ -99,7 +101,8 @@ function SanteDuSysteme() {
   const calculeLe = misAJour(data.calcule_le);
   const { google_places_quota: places, hunter_quota_month: hunter } = data;
   const manquantes = (data.indisponibles ?? []).map((r) => RUBRIQUES[r] ?? r);
-  const totalArchived = Object.values(data.archive_reasons).reduce((a, b) => a + b, 0);
+  const { waterfall_errors_24h: erreurs, archive_reasons: motifs } = data;
+  const totalArchived = motifs === null ? null : Object.values(motifs).reduce((a, b) => a + b, 0);
 
   return (
     <div className="space-y-6">
@@ -118,9 +121,10 @@ function SanteDuSysteme() {
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-5">
         <KpiCard
           label="Erreurs d’enrichissement (24 h)"
-          value={data.waterfall_errors_24h}
+          value={<Chiffre valeur={erreurs} />}
+          {...(erreurs === null ? { sublabel: ILLISIBLE } : {})}
           icon={<AlertTriangle className="size-4" />}
-          tone={data.waterfall_errors_24h > 10 ? 'rose' : 'slate'}
+          tone={erreurs === null ? 'amber' : erreurs > 10 ? 'rose' : 'slate'}
         />
         {places === null ? <KpiCard label="Quota Google Places (mois)" value={<Chiffre valeur={null} />} sublabel={ILLISIBLE} icon={<MapPin className="size-4" />} tone="amber" /> : <KpiCard
           label="Quota Google Places (mois)"
@@ -154,7 +158,8 @@ function SanteDuSysteme() {
         />}
         <KpiCard
           label="Entreprises archivées"
-          value={totalArchived}
+          value={<Chiffre valeur={totalArchived} />}
+          {...(totalArchived === null ? { sublabel: ILLISIBLE } : {})}
           icon={<Archive className="size-4" />}
           tone="slate"
         />
@@ -182,11 +187,13 @@ function SanteDuSysteme() {
 
       <Card>
         <CardSection title="Archivages par raison">
-          {Object.entries(data.archive_reasons).length === 0 ? (
+          {motifs === null ? (
+            <div role="status" className="text-sm text-amber-800">Les archivages n’ont pas pu être lus.</div>
+          ) : Object.entries(motifs).length === 0 ? (
             <div className="text-sm text-slate-500">Aucun archivage enregistré.</div>
           ) : (
             <div className="grid grid-cols-2 gap-2 text-sm md:grid-cols-5">
-              {motifsEnClair(data.archive_reasons).map(([libelle, count]) => (
+              {motifsEnClair(motifs).map(([libelle, count]) => (
                 <div
                   key={libelle}
                   className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800/40"

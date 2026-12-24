@@ -8,10 +8,10 @@
  * Raccourcis : J (suivante), K (précédente), 1 (pas intéressé), 2 (plus tard),
  * 3 (absent), S (STOP). Ils ne jouent pas pendant la saisie d'un texte.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearch } from '@tanstack/react-router';
 import { Inbox } from 'lucide-react';
-import { EmptyState, KpiCard, PageHeader, QueryErrorState, RelecturePerdue, Skeleton } from '@/components/ui';
+import { Button, EmptyState, KpiCard, PageHeader, QueryErrorState, RelecturePerdue, Skeleton } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { OngletsReponses } from './OngletsReponses';
@@ -19,10 +19,10 @@ import { ConfirmationCrm, type ConfirmationGeste } from './composants/Confirmati
 import { DetailReponse } from './composants/DetailReponse';
 import { FiltreClasses } from './composants/FiltreClasses';
 import { ListeReponses } from './composants/ListeReponses';
-import { PagesReponses } from './composants/PagesReponses';
-import { classementHorsLigne, useClasser, useListeReponses } from './composants/requetes';
+import { PagePrecedente, PagesReponses } from './composants/PagesReponses';
+import { classementHorsLigne, useClasseesIci, useClasser, useListeReponses } from './composants/requetes';
 import type { Classement } from './composants/libelles';
-import { CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, PERDU_CLASSEMENT, nomComplet } from './composants/libelles';
+import { CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, PERDU_CLASSEMENT, REPONSE_PARTIE, nomComplet } from './composants/libelles';
 
 const TOUCHES_CLASSEMENT: Record<string, Classement> = { '1': 'refus', '2': 'pas_maintenant', '3': 'absence', '4': 'interesse', '5': 'question' };
 
@@ -42,11 +42,15 @@ export function ReponsesPage() {
   const recherche: Record<string, unknown> = useSearch({ strict: false });
   const contactId = lireContact(recherche['contact_id']);
   const [classe, setClasse] = useState<Classement | ''>('');
-  const { liste, haut, pagination } = useListeReponses('a_traiter', '', classe, contactId);
   const classer = useClasser();
-  const [choix, setChoix] = useState<string | null>(null);
+  const classees = useClasseesIci();
+  const filtre = `${classe}|${String(contactId)}`;
+  /** La réponse affichée, par son identifiant : la liste relue peut se décaler, jamais la fiche. */
+  const [choix, setChoix] = useState<{ id: string; filtre: string } | null>(null);
   /** La réponse visée par la fenêtre du STOP : elle reste affichée jusqu'à la fermeture, même si la liste relue change ou ne la contient plus. */
   const [stopPour, setStopPour] = useState<string | null>(null);
+  const stopOuvert = stopPour !== null;
+  const { liste, haut, pagination } = useListeReponses('a_traiter', '', classe, contactId, stopOuvert);
   const [confirmation, setConfirmation] = useState<ConfirmationGeste | null>(null);
   /** L'échec d'un classement au clavier : la fiche ne le connaît pas, et la réponse a pu quitter l'écran. */
   const [echecClavier, setEchecClavier] = useState<string | null>(null);
@@ -54,12 +58,21 @@ export function ReponsesPage() {
   const detailRef = useRef<HTMLDivElement>(null);
 
   const reponses = useMemo(() => liste.data?.data ?? [], [liste.data]);
-  const rangChoisi = reponses.findIndex((r) => String(r.id) === choix);
-  // Si la réponse choisie a disparu (traitée), on reste au même rang : la suivante prend sa place.
-  const rang = rangChoisi >= 0 ? rangChoisi : Math.min(dernierRang.current, Math.max(0, reponses.length - 1));
-  const courante = reponses[rang];
-  const selection = stopPour ?? (courante ? String(courante.id) : null);
-  const stopOuvert = stopPour !== null;
+  const rangChoisi = reponses.findIndex((r) => String(r.id) === choix?.id);
+  const absente = liste.data !== undefined && choix !== null && rangChoisi < 0;
+  // Rien de choisi, filtre changé, ou réponse classée ici : au même rang, la suivante prend sa place. Sinon la réponse affichée le reste.
+  if (liste.data !== undefined && !stopOuvert) {
+    if (choix === null || (absente && (choix.filtre !== filtre || classees.includes(choix.id)))) {
+      const suivante = reponses[Math.min(dernierRang.current, reponses.length - 1)];
+      if (suivante || choix) setChoix(suivante ? { id: String(suivante.id), filtre } : null);
+    } else if (choix.filtre !== filtre) setChoix({ ...choix, filtre });
+  }
+  const partie = absente && !classees.includes(choix.id);
+  const enErreur = liste.isError && (liste.data === undefined || (!stopOuvert && !reponsePerdue(liste.error)));
+  /** Aucune fiche à l'écran : aucune touche ne classe. */
+  const cachee = enErreur || liste.isPending;
+  const selection = stopPour ?? choix?.id ?? null;
+  const courante = reponses[rangChoisi];
 
   useEffect(() => {
     if (rangChoisi >= 0) dernierRang.current = rangChoisi;
@@ -73,26 +86,30 @@ export function ReponsesPage() {
   }, [pagination]);
 
   const choisir = useCallback((id: string) => {
-    setChoix(id);
+    setChoix({ id, filtre });
     setStopPour(null);
     if (window.matchMedia('(max-width: 1023px)').matches) detailRef.current?.scrollIntoView?.({ block: 'start' });
-  }, []);
+  }, [filtre]);
 
   const ouvrirStop = useCallback((id: string) => {
-    setChoix(id);
+    setChoix({ id, filtre });
     setStopPour(id);
-  }, []);
+  }, [filtre]);
 
-  useEffect(() => {
+  // Avant l'affichage, pas après : une touche tapée entre les deux viserait la réponse précédente.
+  useLayoutEffect(() => {
     function auClavier(e: KeyboardEvent) {
       if (e.ctrlKey || e.metaKey || e.altKey || estSaisie(e.target) || stopOuvert) return;
       const touche = e.key.toLowerCase();
       if (touche === 'j' || touche === 'k') {
-        const suivant = reponses[rang + (touche === 'j' ? 1 : -1)];
-        if (suivant) setChoix(String(suivant.id));
+        // Réponse partie : celle qui a pris son rang est la suivante.
+        const suivant = reponses[rangChoisi >= 0 ? rangChoisi + (touche === 'j' ? 1 : -1) : dernierRang.current - (touche === 'j' ? 0 : 1)];
+        if (suivant) setChoix({ id: String(suivant.id), filtre });
         else if (touche === 'j' && pagination.page < pagination.pages) allerPage(pagination.page + 1);
         else if (touche === 'k' && pagination.page > 1) allerPage(pagination.page - 1, Infinity);
-      } else if (selection && courante && touche in TOUCHES_CLASSEMENT) {
+      } else if (partie && !cachee && touche in TOUCHES_CLASSEMENT) {
+        setEchecClavier(REPONSE_PARTIE);
+      } else if (selection && courante && !cachee && touche in TOUCHES_CLASSEMENT) {
         const nom = nomComplet(courante);
         if (classementHorsLigne(TOUCHES_CLASSEMENT[touche]!)) { setEchecClavier(`${nom} : ${CLASSEMENT_HORS_LIGNE}`); return; }
         setEchecClavier(null);
@@ -101,7 +118,7 @@ export function ReponsesPage() {
           (r) => { if (r.resume_crm) setConfirmation({ nom, resume: r.resume_crm }); },
           (err: unknown) => { setEchecClavier(`${nom} : ${reponsePerdue(err) ? `${GESTE_PERDU} ${PERDU_CLASSEMENT}` : ECHEC_CLASSEMENT}`); },
         );
-      } else if (touche === 's' && selection) {
+      } else if (touche === 's' && selection && !cachee) {
         ouvrirStop(selection);
       } else {
         return;
@@ -110,7 +127,7 @@ export function ReponsesPage() {
     }
     window.addEventListener('keydown', auClavier);
     return () => window.removeEventListener('keydown', auClavier);
-  }, [reponses, rang, selection, courante, stopOuvert, classer, ouvrirStop, pagination, allerPage]);
+  }, [reponses, rangChoisi, filtre, partie, cachee, selection, courante, stopOuvert, classer, ouvrirStop, pagination, allerPage]);
 
   const parFile = liste.data?.par_file;
   const parClasse = liste.data?.par_classement;
@@ -134,7 +151,7 @@ export function ReponsesPage() {
         </p>
       ) : null}
 
-      {echecClavier !== null ? <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{echecClavier}</p> : null}
+      {echecClavier !== null && (partie || echecClavier !== REPONSE_PARTIE) ? <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{echecClavier}</p> : null}
 
       {liste.isPending ? (
         <div role="status" aria-label="Chargement des réponses…" className="mt-4 space-y-3">
@@ -142,9 +159,10 @@ export function ReponsesPage() {
           <Skeleton className="h-24 w-full" />
           <Skeleton className="h-72 w-full" />
         </div>
-      ) : liste.isError && (liste.data === undefined || (!stopOuvert && !reponsePerdue(liste.error))) ? (
+      ) : enErreur ? (
         <div className="mt-4">
           <QueryErrorState error={liste.error} contexte="les réponses" onRetry={() => void liste.refetch()} />
+          <PagePrecedente {...pagination} allerPage={allerPage} />
         </div>
       ) : (
         <>
@@ -161,7 +179,7 @@ export function ReponsesPage() {
 
           <div className="mt-4">
             {confirmation ? <ConfirmationCrm confirmation={confirmation} /> : null}
-            {reponses.length === 0 && !stopOuvert ? (
+            {reponses.length === 0 && !stopOuvert && !partie ? (
               <EmptyState icon={<Inbox />} title="Aucune réponse à traiter" description="Tout est traité. Les nouvelles réponses apparaîtront ici." />
             ) : (
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
@@ -170,10 +188,17 @@ export function ReponsesPage() {
                   <PagesReponses {...pagination} allerPage={allerPage} />
                 </div>
                 <div ref={detailRef} className="min-w-0 scroll-mt-4">
+                  {partie ? (
+                    <div role="status" className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                      <p>Cette réponse n’est plus dans cette liste : traitée ailleurs, ou passée sur une autre page. Seul un STOP reste possible d’ici.</p>
+                      <Button variant="secondary" className="max-md:h-11" onClick={() => { setChoix(null); setEchecClavier(null); haut.current?.focus(); }}>Passer à la suivante</Button>
+                    </div>
+                  ) : null}
                   {selection ? (
                     <DetailReponse
                       key={selection}
                       id={selection}
+                      partie={partie}
                       stopOuvert={stopOuvert}
                       onStopOuvert={(ouvert) => { if (ouvert) ouvrirStop(selection); else setStopPour((p) => (p === selection ? null : p)); }}
                       onGeste={(nom, resume) => setConfirmation({ nom, resume })}

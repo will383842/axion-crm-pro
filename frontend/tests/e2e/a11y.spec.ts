@@ -285,6 +285,69 @@ for (const largeur of [1280, 360]) {
   }
 }
 
+// Recette, suites 10 : page en echec, puis reponse affichee partie de la liste. Donnees fictives.
+for (const largeur of [1280, 360]) {
+  for (const [url, file] of [['/envoi/reponses', 'a_traiter'], ['/envoi/reponses/a-rattacher', 'a_rattacher'], ['/envoi/reponses/traitees', 'traitees']] as const) {
+    test(`${url} a ${largeur} px : page 2 en echec, retour a la page 1 au clavier, aucune violation critical/serious, aucun debordement`, async ({ page }) => {
+      const reponse = (n: number) => ({
+        id: String(n), recue_le: '2026-01-01T09:00:00Z', campagne_id: null, destinataire_id: null, boite_id: 'b', de: `essai-${n}@essai.example`, prenom: 'Essai', nom: String(n), organisation: 'Organisation fictive',
+        objet: 'Objet', extrait: 'Texte fictif.', classement: file === 'traitees' ? 'refus' : file === 'a_rattacher' ? 'a_rattacher' : 'question', suggestion: { classement: 'question', confiance: 80 }, traitee: file === 'traitees',
+      });
+      const ecritures: string[] = [];
+      let partie = false;
+      let repondre = () => {};
+      const suivanteAffichee = new Promise<void>((ok) => { repondre = ok; });
+      await simulerApi(page, { data: [], collegues: [] });
+      await page.route('**/api/v1/config/features', (route) => route.fulfill({ json: { console_v2: true, produits: { crm: 'actif', envoi: 'actif' } } }));
+      await page.route(/\/api\/v1\/envoi\/reponses\/\d+$/, (route) => route.fulfill({ json: { reponse: reponse(Number(route.request().url().split('/').at(-1))), fil: [], suggestions_rattachement: [] } }));
+      await page.route('**/sanctum/csrf-cookie', (route) => route.fulfill({ status: 204 }));
+      await page.route(/\/api\/v1\/envoi\/reponses\/\d+\/classer$/, async (route) => {
+        ecritures.push(route.request().url().split('/').at(-2)!);
+        await suivanteAffichee;
+        partie = true;
+        return route.fulfill({ json: { ...reponse(3), resume_crm: null } });
+      });
+      await page.route(/\/api\/v1\/envoi\/reponses\?/, (route) => {
+        if (new URL(route.request().url()).searchParams.get('page') === '2') return route.fulfill({ status: 403, json: {} });
+        const data = Array.from({ length: 100 }, (_, i) => reponse(i + 1)).filter((r) => !partie || !['2', '3'].includes(r.id));
+        return route.fulfill({ json: { data, meta: { page: 1, par_page: 100, total: 102, pages: 2 }, par_file: { a_traiter: 102, a_rattacher: 102, traitees: 102 } } });
+      });
+      const auditerIci = async () => {
+        const bilan = await auditer(page, url);
+        expect(bilan.reglesEvaluees).toBeGreaterThanOrEqual(PLANCHER_REGLES_EVALUEES);
+        expect(bilan.bloquantes, decrire(bilan)).toEqual([]);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+      };
+      await page.setViewportSize({ width: largeur, height: 800 });
+      await page.goto(url);
+      const pages = page.getByRole('navigation', { name: 'Pages des réponses' });
+      await pages.getByRole('button', { name: 'Suivant' }).press('Enter');
+      const retour = page.getByRole('button', { name: 'Revenir à la page précédente' });
+      await expect(retour).toBeVisible();
+      await auditerIci();
+      await retour.press('Enter');
+      await expect(pages).toContainText('Page 1 sur 2');
+      if (file !== 'a_traiter') return;
+
+      // La 3 est classee ici, puis la 2 affichee aussitot ; la liste relue n'a plus ni l'une ni l'autre.
+      await page.getByRole('button', { name: /Essai 3 Question/ }).press('Enter');
+      await expect(page.getByRole('article', { name: 'Réponse de Essai 3' })).toBeVisible();
+      await page.keyboard.press('1');
+      await page.keyboard.press('k');
+      await expect(page.getByRole('article', { name: 'Réponse de Essai 2' })).toBeVisible();
+      repondre();
+      await expect(page.getByText(/Cette réponse n’est plus dans cette liste/)).toBeVisible();
+      await expect(page.getByRole('article')).toHaveAccessibleName('Réponse de Essai 2');
+      await page.keyboard.press('1');
+      await expect(page.getByText(/Rien n’a été classé/)).toBeVisible();
+      await auditerIci();
+      await page.getByRole('button', { name: 'Passer à la suivante' }).press('Enter');
+      await expect(page.getByRole('article')).toHaveAccessibleName('Réponse de Essai 4');
+      expect(ecritures).toEqual(['3']);
+    });
+  }
+}
+
 // ───────────────────────────────────────────────────────────────────────────
 // TEMOINS de la porte elle-meme
 // ───────────────────────────────────────────────────────────────────────────

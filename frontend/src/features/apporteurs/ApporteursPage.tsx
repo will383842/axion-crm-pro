@@ -64,7 +64,7 @@ export function ApporteursPage() {
 
       {liste.error !== null && liste.data === undefined ? (
         <QueryErrorState error={liste.error} contexte="la liste des apporteurs" onRetry={() => void liste.refetch()} />
-      ) : liste.isPending || (lignes.length === 0 && droitEnLecture) ? (
+      ) : liste.isPending || (lignes.length === 0 && (droitEnLecture || liste.isPlaceholderData)) ? (
         <div role="status" aria-label="Chargement des apporteurs">
           <Skeleton className="h-40 w-full" />
         </div>

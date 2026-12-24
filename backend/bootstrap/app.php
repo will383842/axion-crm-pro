@@ -10,6 +10,7 @@ use App\Http\Middleware\EnsureTwoFactorPassed;
 use App\Http\Middleware\EspaceApporteurEteint;
 use App\Http\Middleware\ExigerConfirmationForte;
 use App\Http\Middleware\LimiteDureeRequetesSql;
+use App\Http\Middleware\RefuserCaractereNul;
 use App\Http\Middleware\SessionsRevoquees;
 use App\Http\Middleware\SetCurrentWorkspace;
 use App\Http\Middleware\TrimStringsSaufImportOpposition;
@@ -127,7 +128,7 @@ return Application::configure(basePath: dirname(__DIR__))
         // d'authentification elles-memes. Cf. `App\Support\DelaiRequeteSql`,
         // garde : tests/Feature/Infra/DelaiRequetesWebTest.php.
         $middleware->api(
-            prepend: [LimiteDureeRequetesSql::class],
+            prepend: [LimiteDureeRequetesSql::class, RefuserCaractereNul::class],
             remove: [SubstituteBindings::class],
             append: [
                 SetCurrentWorkspace::class,

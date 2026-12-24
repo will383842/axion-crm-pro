@@ -48,6 +48,44 @@ test('les routes a numero refusent un texte : 404', function (string $methode, s
     'vue enregistree, retirer' => ['DELETE', '/saved-views/abc'],
 ]);
 
+test('un numero trop grand pour la base rend 404, dans chaque famille de routes', function (string $methode, string $chemin) {
+    config(['crm.console_v2' => true]);
+    $this->actingAs($this->proprietaire)->json($methode, '/api/v1' . str_replace('{n}', '99999999999999999999', $chemin))->assertNotFound();
+})->with([
+    'evenement' => ['GET', '/evenements/{n}'],
+    'evenement, demarche' => ['PATCH', '/evenements/{n}/demarche'],
+    'entreprise, historique' => ['GET', '/companies/{n}/historique-apporteurs'],
+    'entreprise, taches' => ['GET', '/companies/{n}/taches'],
+    'federation' => ['GET', '/federations/{n}'],
+    'federation, demarche' => ['PATCH', '/federations/{n}/demarche'],
+    'doublon, fusionner' => ['POST', '/doublons/{n}/fusionner'],
+    'doublon, ignorer' => ['POST', '/doublons/{n}/ignorer'],
+    'cellule de la carte' => ['GET', '/coverage/cells/{n}'],
+    'rotation' => ['PUT', '/rotations/{n}'],
+    'vue enregistree, lire' => ['GET', '/saved-views/{n}'],
+    'vue enregistree, modifier' => ['PUT', '/saved-views/{n}'],
+    'vue enregistree, retirer' => ['DELETE', '/saved-views/{n}'],
+    'demande RGPD' => ['POST', '/rgpd/requests/{n}/process'],
+    'console, affaire' => ['PATCH', '/crm/affaires/{n}'],
+    'console, tache' => ['PATCH', '/crm/taches/{n}'],
+    'console, personne' => ['GET', '/crm/personnes/{n}'],
+    'console, proposition' => ['POST', '/crm/propositions/{n}/refuser'],
+    'console, arbitrage' => ['POST', '/crm/arbitrage/{n}/dismiss'],
+]);
+
+// Hors `envoi/` : cinq routes, décrites au compte rendu de la recette V1-V2.
+test('GARDE : aucune route a numero n accepte un nombre que PHP ne peut pas lire', function () {
+    $sansBorne = collect(Route::getRoutes()->getRoutes())
+        ->filter(fn ($route) => str_starts_with($route->uri(), 'api/') && ! str_starts_with($route->uri(), 'api/v1/envoi/') && in_array('[0-9]+', $route->wheres, true))
+        ->map(fn ($route) => $route->uri())->values()->all();
+
+    expect($sansBorne)->toBe([]);
+});
+
+test('un caractere nul dans l adresse rend 404', function (string $chemin) {
+    $this->actingAs($this->proprietaire)->getJson('/api/v1' . $chemin)->assertNotFound();
+})->with(['/companies/%00', '/media/1%00', '/listes-manuelles/%00/membres']);
+
 test('TEMOIN : la meme erreur de base, sans rapport avec l adresse, reste une panne', function () {
     Route::middleware('api')->get('/api/v1/zz-panne/{id}', fn () => DB::select("SELECT 'zz'::uuid"));
 

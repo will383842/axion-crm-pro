@@ -1,12 +1,12 @@
 # Recette des versions V1 et V2 (24/12/2026)
 
-Base : `main` à `9f30779a`. Vraie application montée en local : API Laravel sous le rôle applicatif `axion_app` (cloisonnement par ligne actif),
+Base jouée à l'écran : `main` à `9f30779a`. Vraie application montée en local : API Laravel sous le rôle applicatif `axion_app` (cloisonnement par ligne actif),
 PostgreSQL 16 (grappes neuves), Redis, interface construite, pilotée à l'écran avec Playwright. Données fictives, trois espaces (A, B, vide),
 un compte par rôle. Collectes et courriels simulés ; `ENVOI_REEL_ACTIF` est resté faux ; le serveur n'avait aucun accès au réseau.
 Aucun interrupteur du dépôt n'a changé : la console suit le réglage local déjà écrit dans `docker-compose.local.yml`.
 
 **Conclusion : les flux V1 et V2 se jouent de bout en bout. Aucun défaut bloquant.** Un défaut grave, six moyens et un mineur sont corrigés ici ;
-neuf points sont décrits, dont un moyen à trancher (annuler une fusion à l'écran).
+dix points sont décrits, dont un moyen (annuler une fusion à l'écran), prévu dans une autre PR.
 
 ## 1. Flux joués
 
@@ -62,17 +62,17 @@ Mesuré sur toutes les routes V1-V2 (hors `envoi` et authentification), sous le 
 | # | Gravité | Défaut | Correctif |
 |---|---|---|---|
 | C1 | Moyen | La prochaine zone conseillée était toujours « indisponible » : la requête échouait à chaque appel. Une fois lue, elle ignorait la Corse, l'outre-mer et la pause posée par un lancement | `ZoneRotator` : le département le moins couvert, mêmes départements que la carte, pause respectée |
-| C2 | Grave | Demandes RGPD : 25 lignes au plus, filtre fait sur ces 25 lignes, lecture ratée affichée « Aucune demande », type en anglais | `RgpdRequestsPage` : pages, filtre du serveur, alerte, type traduit |
+| C2 | Grave | Demandes RGPD : 25 lignes au plus, filtre fait sur ces 25 lignes, lecture ratée affichée « Aucune demande », type en anglais | `RgpdRequestsPage` : pages, filtre du serveur, alerte, type traduit ; pagination gardée en cas de panne, ordre fixe à date égale |
 | C3 | Moyen | Média, journaliste, fédération, événement : une panne ou un refus annoncé « introuvable ou supprimé » | « introuvable » réservé au vrai 404 |
 | C4 | Mineur | Fiche entreprise : « Exporter » et le menu « Plus d'actions » ne faisaient rien | retirés |
 | C5 | Moyen | Contacts, journalistes, segments : vue vide sans explication ; recherche de 44 px à 360 px ; puces choisies dites par la seule couleur | explication et bouton de sortie, retour à la ligne, `aria-pressed` et groupes nommés |
 | C6 | Moyen | Une tâche prévue après dimanche n'apparaissait nulle part, et l'écran disait « Toutes vos tâches sont faites » | groupe « Plus tard » |
 | C7 | Moyen | À 360 px, filtres RGPD, boutons des secteurs et colonnes de trois tableaux (listes, envois presse, prospects) hors de portée ; apporteurs : tableau vide pendant la lecture | retour à la ligne, défilement au clavier, chargement dit |
-| C8 | Moyen | Une adresse mal recopiée (`/companies/abc`) rendait 500 : « Le serveur est en panne » | 404, seulement si la valeur refusée vient de l'adresse |
+| C8 | Moyen | Une adresse mal recopiée (`/companies/abc`) rendait 500 : « Le serveur est en panne » | 404, seulement si la valeur refusée vient de l'adresse ; numéros bornés à 18 chiffres ; caractère nul refusé à l'entrée |
 
 ## 4. Points décrits, non corrigés
 
-- **D1. Moyen, à trancher : une fusion ne s'annule pas à l'écran.** `frontend/src/features/doublons/DoublonsPage.tsx:162` n'offre « Annuler » que si le serveur annonce
+- **D1. Moyen, tranché : une fusion ne s'annule pas à l'écran.** L'annulation à l'écran sera ajoutée, dans une autre PR. `frontend/src/features/doublons/DoublonsPage.tsx:162` n'offre « Annuler » que si le serveur annonce
   `fusions_recentes`, ce que seule la démo fait. L'écran promet pourtant « annulable ». Aujourd'hui :
   `php artisan crm:doublons:fusionner --annuler=<n°> --workspace=<espace>` (joué, correct). Proposé : une route d'annulation sur le même service, réservée à
   `companies.delete`, puis l'annonce dans `DoublonsController::index`.
@@ -82,12 +82,12 @@ Mesuré sur toutes les routes V1-V2 (hors `envoi` et authentification), sous le 
 - **D4. Mineur : « Collectes GitHub » demande un rôle à un propriétaire.** Hors de l'espace de prospection, le refus dit « demandez le rôle manquant »
   (`CollectesGithub.tsx:147`). Proposé : ne pas montrer ce bloc, ou dire « réservé à l'espace de prospection ».
 - **D5. Mineur : critères affichés en code** (`department_code in [1]`) dans l'aperçu d'un segment, `AudienceBuilderPage.tsx:824`. Proposé : réutiliser `criteres-lisibles.ts`.
-- **D6. Mineur, à trancher : les réglages d'IA communs** à toute l'installation se modifient depuis n'importe quel espace (`LlmUseCasesController.php:85`). Proposé : les
-  réserver à l'espace principal.
+- **D6. Mineur, tranché : les réglages d'IA communs** seront réservés au propriétaire de l'espace principal, dans une autre PR.
 - **D7. Mineur : quatre tests ont besoin du réseau.** `GardesAuthentificationAgent35Test` (F35-005, F35-006) interroge le vrai service de mots de passe compromis ; sans
   réseau, il rougit. Proposé : simuler la réponse, comme dans les autres tests.
-- **D8. Lecture des apporteurs selon l'espace** : traité par #1155, non touché ici.
+- **D8. Lecture des apporteurs selon l'espace** : corrigé par #1155, dans `main` depuis.
 - **D9. Exports et valeurs opposées** : traité par #1159, non touché ici.
+- **D10. Mineur : cinq routes d'`envoi/`** (`routes/envoi/creation.php:23`, `:24`, `:38` ; `infrastructure.php:11`, `:14`) acceptent encore un numéro sans borne. Proposé : le motif de C8.
 
 ## 5. Écrans non atteints, et pourquoi
 

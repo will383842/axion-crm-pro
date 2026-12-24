@@ -70,6 +70,43 @@ describe('Demandes RGPD — toutes les demandes sont atteignables', () => {
   });
 });
 
+describe('Demandes RGPD — la pagination reste', () => {
+  const page1 = { data: [demande(1, 'erasure')], current_page: 1, last_page: 3, total: 60 };
+
+  it('page 2 en panne : on peut revenir à la page 1', async () => {
+    const user = userEvent.setup();
+    await renderScreen(<RgpdRequestsPage />, {
+      path: PATH,
+      handlers: [http.get(apiUrl(PATH), ({ request }) => (new URL(request.url).searchParams.get('page') === '2' ? HttpResponse.json({ data: [], meta: { total: 0 }, degraded: true }) : HttpResponse.json(page1)))],
+    });
+    await user.click(await screen.findByRole('button', { name: 'Page suivante' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/n’a pas pu lire/);
+    await user.click(screen.getByRole('button', { name: 'Page précédente' }));
+    expect(await screen.findByText('zz.demande1@example.invalid')).toBeVisible();
+  });
+
+  it('pendant le chargement de la page 2 : le bouton garde sa place au clavier', async () => {
+    const user = userEvent.setup();
+    let repondre = () => {};
+    const attente = new Promise<void>((r) => { repondre = r; });
+    await renderScreen(<RgpdRequestsPage />, {
+      path: PATH,
+      handlers: [http.get(apiUrl(PATH), async ({ request }) => {
+        if (new URL(request.url).searchParams.get('page') !== '2') return HttpResponse.json(page1);
+        await attente;
+        return HttpResponse.json({ ...page1, data: [demande(26, 'erasure')], current_page: 2 });
+      })],
+    });
+    const suivant = await screen.findByRole('button', { name: 'Page suivante' });
+    await user.click(suivant);
+    await waitFor(() => expect(screen.queryByText('zz.demande1@example.invalid')).toBeNull());
+    expect(suivant).toHaveFocus();
+    repondre();
+    expect(await screen.findByText('zz.demande26@example.invalid')).toBeVisible();
+    expect(suivant).toHaveFocus();
+  });
+});
+
 describe('Demandes RGPD — une lecture ratée se dit', () => {
   it('réponse « dégradée » : une alerte et « Réessayer », jamais « Aucune demande »', async () => {
     const user = userEvent.setup();

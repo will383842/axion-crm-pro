@@ -139,6 +139,15 @@ export function RgpdRequestsPage() {
       (await api.get<ReponseListe>('/rgpd/requests', { params: { page, ...(typeFilter === 'all' ? {} : { type: typeFilter }) } })).data,
   });
 
+  // Dernières bornes lues pour ce filtre : la pagination reste pendant un chargement ou une panne de page.
+  const [bornes, setBornes] = useState<{ type: RgpdType | 'all'; derniere: number; total: number | undefined } | null>(null);
+  if (list.data !== undefined && list.data.degraded !== true) {
+    const derniere = list.data.last_page ?? 1;
+    const total = list.data.total;
+    if (bornes?.type !== typeFilter || bornes.derniere !== derniere || bornes.total !== total) setBornes({ type: typeFilter, derniere, total });
+  }
+  const connues = bornes?.type === typeFilter ? bornes : null;
+
   // DM1-COM : l'export du registre des oppositions n'est proposé que si le serveur
   // l'annonce (`export_oppositions: true` dans la réponse de `/rgpd/requests`). La
   // démo l'annonce ; le vrai serveur pas encore (route prévue au lot RGPD) : en
@@ -366,7 +375,7 @@ export function RgpdRequestsPage() {
           </TableScroll>
         </Card>
       )}
-      <Pagination page={page} lastPage={list.data?.last_page ?? 1} total={list.data?.total} onChange={setPage} />
+      <Pagination page={page} lastPage={connues?.derniere ?? 1} total={connues?.total} onChange={setPage} />
 
       {/* Modal nouvelle requête */}
       <Modal

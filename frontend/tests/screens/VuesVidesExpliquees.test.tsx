@@ -55,13 +55,14 @@ describe('Contacts — vue vide', () => {
 });
 
 describe('Journalistes — vue vide', () => {
-  const ouvrir = (ecartees: number) =>
+  const ouvrir = (ecartees: number, attente: Promise<void> = Promise.resolve()) =>
     renderScreen(<JournalistsListPage />, {
       path: '/journalists',
       landingRoutes: ['/journalists/$journalistId'],
       handlers: [
-        http.get(apiUrl('/journalists'), ({ request }) => {
+        http.get(apiUrl('/journalists'), async ({ request }) => {
           const aVerifier = new URL(request.url).searchParams.get('filter[personne_reelle]') === 'false';
+          if (aVerifier) await attente;
           const data = aVerifier ? [{ id: 9, first_name: null, last_name: 'Émission fictive', role: null, beat: null, email: null, phone: null, opt_out: false, media: null }] : [];
           return HttpResponse.json({ data, meta: { total: data.length, last_page: 1, stats: { total: data.length, avec_email: 0, opt_out: 0, ecartees } } });
         }),
@@ -74,6 +75,25 @@ describe('Journalistes — vue vide', () => {
     expect(await screen.findByText(/3 ligne\(s\) à vérifier ne sont pas montrées/)).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Voir les lignes à vérifier' }));
     expect(await screen.findByText('Émission fictive')).toBeVisible();
+  });
+
+  it('réponse lente après le clic : dit le chargement, jamais « Aucun journaliste »', async () => {
+    const user = userEvent.setup();
+    let repondre = () => {};
+    await ouvrir(3, new Promise<void>((r) => { repondre = r; }));
+    await user.click(await screen.findByRole('button', { name: 'Voir les lignes à vérifier' }));
+    expect(await screen.findByText('Chargement…')).toBeVisible();
+    expect(screen.queryByText('Aucun journaliste')).toBeNull();
+    repondre();
+    expect(await screen.findByText('Émission fictive')).toBeVisible();
+  });
+
+  it('une recherche sans résultat parle de la recherche, pas des lignes à vérifier', async () => {
+    const user = userEvent.setup();
+    await ouvrir(3);
+    await user.type(await screen.findByLabelText('Rechercher un journaliste par nom'), 'zzz');
+    expect(await screen.findByText('Aucun journaliste ne porte ce nom.')).toBeVisible();
+    expect(screen.queryByText(/ne sont pas montrées/)).toBeNull();
   });
 
   it('aucune ligne écartée : aucun bouton trompeur', async () => {

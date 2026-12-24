@@ -83,7 +83,7 @@ export function JournalistsListPage() {
     }
   }
 
-  const { data, isLoading, error, refetch } = useQuery<JournalistsResponse>({
+  const { data, isLoading, isPlaceholderData, error, refetch } = useQuery<JournalistsResponse>({
     queryKey: ["journalists", page, rechercheDifferee, personnes],
     queryFn: async () => {
       const params = new URLSearchParams({
@@ -105,6 +105,8 @@ export function JournalistsListPage() {
   const lastPage = data?.meta.last_page ?? 1;
   const stats = data?.meta.stats;
   const ecartees = stats?.ecartees ?? 0;
+  // Ce compteur porte sur tout l'espace, pas sur la recherche : on ne le propose que sans recherche.
+  const proposerEcartees = personnes === "true" && search === "" && ecartees > 0;
 
   return (
     <div>
@@ -173,21 +175,21 @@ export function JournalistsListPage() {
       {/* P0-3 — une panne n'est jamais une liste vide. */}
       {error !== null && data === undefined ? (
         <QueryErrorState error={error} contexte="la liste des journalistes" onRetry={() => void refetch()} />
-      ) : isLoading ? (
+      ) : isLoading || (isPlaceholderData && rows.length === 0) ? (
         <Card className="p-10 text-center text-sm text-slate-500">Chargement…</Card>
       ) : rows.length === 0 ? (
         <EmptyState
           icon={<Mic />}
           title="Aucun journaliste"
           description={
-            personnes === "true" && ecartees > 0
-              ? `${ecartees.toLocaleString("fr-FR")} ligne(s) à vérifier ne sont pas montrées : émissions, chaînes ou noms mal découpés.`
-              : search !== ""
-                ? "Aucun journaliste ne porte ce nom."
+            search !== ""
+              ? "Aucun journaliste ne porte ce nom."
+              : proposerEcartees
+                ? `${ecartees.toLocaleString("fr-FR")} ligne(s) à vérifier ne sont pas montrées : émissions, chaînes ou noms mal découpés.`
                 : "Aucun journaliste dans cette liste."
           }
           action={
-            personnes === "true" && ecartees > 0 ? (
+            proposerEcartees ? (
               <Button variant="secondary" onClick={() => { setPersonnes("false"); setPage(1); }}>Voir les lignes à vérifier</Button>
             ) : null
           }

@@ -43,14 +43,14 @@ function zoneConseilleeConsole(): array
 }
 
 /** @param  array<string, int>  $parCodePostal  code postal => nombre de fiches */
-function zoneConseilleeFiches(string $espace, array $parCodePostal): void
+function zoneConseilleeFiches(string $espace, array $parCodePostal, string $naf = '6201Z'): void
 {
     static $siren = 900000000;
     foreach ($parCodePostal as $codePostal => $nombre) {
         for ($i = 0; $i < $nombre; $i++) {
             DB::table('companies')->insert([
                 'workspace_id' => $espace, 'siren' => (string) $siren++, 'denomination' => 'ZZ ZONE',
-                'postcode' => (string) $codePostal, 'naf' => '6201Z', 'size_category' => 'tpe',
+                'postcode' => (string) $codePostal, 'naf' => $naf, 'size_category' => 'tpe',
             ]);
         }
     }
@@ -59,8 +59,9 @@ function zoneConseilleeFiches(string $espace, array $parCodePostal): void
 
 test('la zone conseillee est le departement le moins couvert de la matrice, sans panne', function () {
     [$user, $espace] = zoneConseilleeConsole();
-    // 38 a la plus petite CELLULE (un code postal à 1 fiche) mais plus de fiches que 69 au total.
-    zoneConseilleeFiches($espace, ['38000' => 3, '38100' => 1, '69003' => 2]);
+    // 38 a la plus petite CELLULE (une autre activité, 1 fiche) mais plus de fiches que 69 au total : trier par cellule dirait 38.
+    zoneConseilleeFiches($espace, ['38000' => 3, '69003' => 2]);
+    zoneConseilleeFiches($espace, ['38000' => 1], '4711F');
 
     $this->actingAs($user)->getJson('/api/v1/coverage/next-zone')->assertOk()
         ->assertJsonMissingPath('degraded')

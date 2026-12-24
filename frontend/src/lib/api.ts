@@ -213,12 +213,12 @@ export function qualifierErreur(error: unknown): ErreurQualifiee {
 }
 
 /**
- * Un geste est parti et sa réponse s'est perdue (coupure, délai dépassé, relais en 502 ou 504) : le serveur l'a PEUT-ÊTRE fait.
+ * Un geste est parti et sa réponse s'est perdue (coupure, délai dépassé, relais en 502, 504 ou 520 à 524) : le serveur l'a PEUT-ÊTRE fait.
  * L'écran ne dit alors ni « fait » ni « rien n'est fait » : il relit l'état et invite à vérifier.
  */
 export function reponsePerdue(error: unknown): boolean {
   const { nature, status } = qualifierErreur(error);
-  return nature === 'reseau' || status === 502 || status === 504;
+  return nature === 'reseau' || (status !== null && (status === 502 || status === 504 || (status >= 520 && status <= 524)));
 }
 
 /**

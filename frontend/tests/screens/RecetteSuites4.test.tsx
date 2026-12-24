@@ -1,6 +1,6 @@
 /** Recette, suites 4 : plafond de sélection, réponses perdues, confirmation, connexion complète, encodage, poste partagé. Données FICTIVES (dépôt public). */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider, createMemoryHistory, createRouter, type AnyRoute, type AnyRouter, type RouterHistory } from '@tanstack/react-router';
@@ -10,6 +10,7 @@ vi.mock('sonner', () => ({ toast: notes, Toaster: () => null }));
 
 import { UserMenu } from '@/components/layout/UserMenu';
 import { Modal } from '@/components/ui';
+import { PassagesPage } from '@/features/collecte/PassagesPage';
 import { SiteDetailPage } from '@/features/collecte/sites/SiteDetailPage';
 import { CompaniesListPage } from '@/features/companies/CompaniesListPage';
 import { ImportContacts } from '@/features/contacts/import/ImportContacts';
@@ -17,9 +18,11 @@ import { DesinscriptionsPage } from '@/features/envoi/conformite/Desinscriptions
 import { ListeManuelleDetailPage } from '@/features/listes/ListeManuelleDetailPage';
 import { ProspectFichePage } from '@/features/prospects-apporteurs/ProspectFichePage';
 import { ProspectsApporteursPage } from '@/features/prospects-apporteurs/ProspectsApporteursPage';
+import { RgpdRequestsPage } from '@/features/rgpd/RgpdRequestsPage';
+import { ComptePage } from '@/features/settings/ComptePage';
 import { EffacementsDemandesPage } from '@/features/rgpd/EffacementsDemandesPage';
 import { noterCompte, oublierListes, rechercheDeLaListe, retenirListe } from '@/hooks/useEtatListe';
-import { api } from '@/lib/api';
+import { api, reponsePerdue } from '@/lib/api';
 import { memoriserArrivee, prendreRetour } from '@/lib/arrivee-console';
 import { navigations, setLocation } from '../helpers/location';
 import { createTestQueryClient, renderScreen } from '../helpers/renderScreen';
@@ -97,7 +100,66 @@ describe('réponse perdue : ne rien affirmer, relire', () => {
     expect(alerte).toHaveTextContent(/nous ne savons pas si l’opposition est enregistrée/);
     expect(alerte).not.toHaveTextContent(/pas encore enregistrée/);
     expect(screen.getByRole('button', { name: 'Confirmer l’opposition' })).toBeEnabled();
+    await waitFor(() => { expect(screen.queryAllByText(/n’a pas pu être relue/)).toHaveLength(relecture ? 0 : 2); });
   });
+});
+
+it('demandes RGPD : après une réponse perdue sur A, la note de A n’est pas dans la demande B', async () => {
+  const demande = (id: number) => ({ id, type: 'erasure', status: 'pending', subject_email: `zz${id}@example.test`, requested_at: '2026-12-01T10:00:00Z' });
+  await renderScreen(<RgpdRequestsPage />, { path: '/rgpd/requests', handlers: [OWNER, getJson('/rgpd/requests', { data: [demande(1), demande(2)] }), http.post(apiUrl('/rgpd/requests/1/process'), PERDUE)] });
+  await userEvent.click((await screen.findAllByRole('button', { name: 'Traiter' }))[0]!);
+  const fenetre = () => within(screen.getByRole('dialog'));
+  await userEvent.type(fenetre().getByRole('textbox'), 'Note de A');
+  await userEvent.click(fenetre().getAllByRole('button').at(-1)!);
+  await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+  expect(notes.error).toHaveBeenCalledWith(expect.stringMatching(/Vérifiez son statut/));
+  await userEvent.click(screen.getAllByRole('button', { name: 'Traiter' })[1]!);
+  expect(fenetre().getByRole('textbox')).toHaveValue('');
+  await userEvent.type(fenetre().getByRole('textbox'), 'Brouillon{Escape}');
+  await userEvent.click(screen.getAllByRole('button', { name: 'Traiter' })[0]!);
+  expect(fenetre().getByRole('textbox')).toHaveValue('');
+});
+
+it.each([[502, true], [504, true], [520, true], [524, true], [500, false], [503, false], [525, false]])('code %i : réponse perdue = %s', async (status, perdue) => {
+  server.use(getStatus('/zz', status));
+  expect(reponsePerdue(await api.get('/zz').catch((e: unknown) => e))).toBe(perdue);
+});
+
+it('prospect : croix expliquée pendant l’envoi, correction et rattachement perdus', async () => {
+  const fiche = '/prospects-apporteurs/p1';
+  let repondre = (_r: Response) => {};
+  let rattachee = false;
+  const { router } = await renderScreen(<ProspectFichePage />, { path: '/prospects-apporteurs/$prospectId', url: fiche, handlers: [OWNER,
+    http.get(apiUrl('/prospects-apporteurs/:id'), ({ params }) => (rattachee && params['id'] === 'p1' ? new HttpResponse(null, { status: 404 }) : HttpResponse.json({ data: { id: params['id'], url: 'u', nom: `ZZ ${String(params['id'])}`, telephone: null, vu_sur_sites: 1, oppositions: [], updated_at: null, sources: [] } }))),
+    http.put(apiUrl(fiche), PERDUE), http.post(apiUrl(`${fiche}/rattacher`), () => { rattachee = true; return HttpResponse.error(); }),
+    http.post(apiUrl(`${fiche}/opposition`), () => new Promise<Response>((r) => { repondre = r; }))] });
+  await userEvent.click(await screen.findByLabelText('Poser l’opposition sms'));
+  await userEvent.click(screen.getByRole('button', { name: 'Confirmer l’opposition' }));
+  await waitFor(() => { expect(screen.getByRole('button', { name: 'Annuler' })).toBeDisabled(); });
+  await userEvent.click(screen.getByRole('button', { name: 'Fermer' }));
+  expect(within(screen.getByRole('dialog')).getByRole('status')).toHaveTextContent('Enregistrement en cours');
+  act(() => { repondre(HttpResponse.json({})); });
+  await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+  await userEvent.type(screen.getByLabelText('Nom'), 'X');
+  await userEvent.click(screen.getByRole('button', { name: 'Enregistrer la correction' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('nous ne savons pas si c’est enregistré');
+  await userEvent.type(screen.getByLabelText('Identifiant de la fiche principale'), 'p2');
+  await userEvent.click(screen.getByRole('button', { name: 'Rattacher' }));
+  await waitFor(() => { expect(router.state.location.pathname).toBe('/prospects-apporteurs/p2'); });
+  await screen.findByRole('heading', { name: 'ZZ p2' });
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it.each([['réponse perdue', PERDUE, /nous ne savons pas si c’est fait.*Vérifiez/], ['refus', () => HttpResponse.json({ message: 'Passage refusé.', motif: 'la collecte réelle (COLLECTE_SITES_REEL_ENABLED) est fermée' }, { status: 409 }), /^Passage refusé : la collecte réelle est fermée\.$/]])('lancement réel, %s : phrase juste et simple', async (_nom, reponse, phrase) => {
+  await renderScreen(<PassagesPage siteId="s1" reelOuvert />, { path: '/collecte/sites/x', handlers: [OWNER, getJson('/collecte/sites/s1/passages', { data: [] }), http.post(apiUrl('/collecte/sites/s1/passages'), reponse)] });
+  await userEvent.click(await screen.findByRole('button', { name: 'Lancer maintenant' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Lancer le passage réel' }));
+  expect((await screen.findByRole('alert')).textContent).toMatch(phrase);
+});
+
+it('mon compte : la méthode « e-mail » du vrai serveur ouvre les appareils de confiance', async () => {
+  await renderScreen(<ComptePage />, { path: '/compte', handlers: [getJson('/auth/me', { user: { id: 'compte-a' }, two_factor_method: 'email', roles: ['owner'], permissions: PERMISSIONS }), http.get(apiUrl('/auth/*'), () => HttpResponse.json({ data: [] }))] });
+  expect(await screen.findByText(/vos appareils de confiance et vos codes de secours/)).toBeInTheDocument();
 });
 
 it('« Lancer en réel » : rien ne part sans confirmation ; Échap annule, un double clic ne lance qu’une fois', async () => {
@@ -179,6 +241,9 @@ describe('fichiers : même lecture, même avertissement', () => {
     await userEvent.upload(champ, ABIME);
     expect(await screen.findByRole('status')).toHaveTextContent('Certains caractères de ce fichier sont illisibles');
     expect(screen.getByRole('button', { name: 'Contrôler le fichier' })).toBeEnabled();
+    // Choix annulé : le fichier abîmé reste, l'avertissement aussi.
+    fireEvent.change(champ, { target: { files: [] } });
+    expect(screen.getByRole('status')).toHaveTextContent('illisibles');
     await userEvent.upload(champ, new File(['Nom;E-mail\nLefèvre;zz@example.test\n'], 'sain.csv'));
     expect(await screen.findByText('sain.csv')).toBeInTheDocument();
     expect(screen.queryByText(/illisibles/)).toBeNull();
@@ -259,8 +324,36 @@ it('« Importer une liste de refus » : visible quand les droits sont illisibles
   await renderScreen(<DesinscriptionsPage />, { path: '/envoi/desinscriptions', handlers: [ILLISIBLES, REGISTRE, http.post(apiUrl('/envoi/opposition/import'), () => HttpResponse.json({ message: 'This action is unauthorized.' }, { status: 403 }))] });
   await userEvent.click(await screen.findByRole('button', { name: 'Importer une liste de refus' }));
   const liste = new File(['zz@fictive.example.test\n'], 'refus.csv');
-  Object.defineProperty(liste, 'text', { value: () => Promise.resolve('zz@fictive.example.test\n') });
   await userEvent.upload(screen.getByLabelText(/Fichier de la liste/), liste);
   await userEvent.click(await screen.findByRole('button', { name: 'Simuler l’import' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Vous n’avez pas les droits pour cette action.');
+});
+
+it('liste de refus : UTF-16 lu, caractère illisible annoncé, réponse perdue sans rien affirmer', async () => {
+  const recus: { etape: string; contenu: string }[] = [];
+  await renderScreen(<DesinscriptionsPage />, { path: '/envoi/desinscriptions', handlers: [OWNER, REGISTRE, http.post(apiUrl('/envoi/opposition/import'), async ({ request }) => {
+    recus.push((await request.json()) as { etape: string; contenu: string });
+    return recus.length === 1 ? HttpResponse.json({ etape: 'simulation', valides: 1, deja_presentes: 0, refusees: [], jeton: 'j' }) : HttpResponse.error();
+  })] });
+  await userEvent.click(await screen.findByRole('button', { name: 'Importer une liste de refus' }));
+  const champ = screen.getByLabelText(/Fichier de la liste/);
+  await userEvent.upload(champ, new File([new Uint8Array([0xef, 0xbb, 0xbf, 0x61, 0xff])], 'abime.csv'));
+  expect(await screen.findByText(/illisibles/)).toHaveAttribute('role', 'status');
+  const texte = 'zz@fictive.example.test';
+  await userEvent.upload(champ, new File([new Uint8Array([0xff, 0xfe, ...[...texte].flatMap((c) => [c.charCodeAt(0), 0])])], 'excel.txt'));
+  await waitFor(() => { expect(screen.queryByText(/illisibles/)).toBeNull(); });
+  await userEvent.click(await screen.findByRole('button', { name: 'Simuler l’import' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Confirmer l’import' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('nous ne savons pas si la liste est inscrite');
+  expect(recus.map((c) => c.contenu)).toEqual([texte, texte]);
+});
+it('registre : inscription et relecture perdues, rien n’est affirmé', async () => {
+  let perdu = false;
+  await renderScreen(<DesinscriptionsPage />, { path: '/envoi/desinscriptions', handlers: [OWNER, http.get(apiUrl('/envoi/opposition'), () => (perdu ? HttpResponse.error() : undefined)), REGISTRE, http.post(apiUrl('/envoi/opposition'), () => { perdu = true; return HttpResponse.error(); })] });
+  await screen.findByText('Rien à afficher pour le moment');
+  await userEvent.click(await screen.findByRole('button', { name: 'Ajouter au registre' }));
+  await userEvent.type(screen.getByLabelText(/Adresse ou domaine à inscrire/), 'refus@fictive.example.test');
+  await userEvent.click(screen.getByRole('button', { name: 'Inscrire' }));
+  expect(await screen.findByText(/nous ne savons pas si l’opposition est inscrite/)).toHaveAttribute('role', 'alert');
+  expect(await screen.findByText(/Le registre n’a pas pu être relu/)).toBeInTheDocument();
 });

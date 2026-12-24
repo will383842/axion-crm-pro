@@ -185,6 +185,7 @@ export function RgpdRequestsPage() {
       if (!reponsePerdue(e)) { toast.error('Erreur traitement'); return; }
       toast.error('La réponse du serveur s’est perdue : la demande est peut-être traitée. Vérifiez son statut dans la liste avant de recommencer.');
       setProcessOpen(null);
+      setProcessNote('');
       void qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
     },
   });
@@ -315,7 +316,7 @@ export function RgpdRequestsPage() {
                       size="sm"
                       disabled={!peutTraiter}
                       title={peutTraiter ? undefined : RESERVE_AU_PROPRIETAIRE}
-                      onClick={() => setProcessOpen(r)}
+                      onClick={() => { setProcessNote(''); setProcessOpen(r); }}
                     >
                       Traiter
                     </Button>

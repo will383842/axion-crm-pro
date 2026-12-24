@@ -77,8 +77,8 @@ export function ImportContacts({ open, onClose, intervalleMs = 700 }: { open: bo
 
   const choisirFichier = async (f: File | undefined) => {
     setMessage(null);
-    setIllisibles(false);
     if (f === undefined) return;
+    setIllisibles(false);
     if (/\.xlsx?$/i.test(f.name)) {
       setFichier(null);
       setMessage('Les fichiers Excel ne sont pas lus ici. Dans Excel : Fichier, Enregistrer sous, puis « CSV (séparateur : point-virgule) », et choisissez ce nouveau fichier.');

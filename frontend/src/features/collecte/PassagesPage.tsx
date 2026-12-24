@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Play } from 'lucide-react';
 import { Button, Card, EmptyState, Modal, QueryErrorState, Spinner } from '@/components/ui';
-import { api, messageApiLisible } from '@/lib/api';
+import { api, messageApiLisible, reponsePerdue } from '@/lib/api';
 import { RESERVE_AU_PROPRIETAIRE, useMesPermissions } from '@/lib/permissions';
 import { useEstOwnerEtat } from '@/features/propositions/useEstOwner';
 import { etatDuPassage } from './motifs';
@@ -29,11 +29,12 @@ export function gestesPermis(p: Pick<PassageSite, 'mode' | 'issue'>): Geste[] {
   return [];
 }
 
-/** Un refus du serveur (409) dit pourquoi dans `motif`. */
+/** Un refus du serveur (409) dit pourquoi dans `motif`, montré sans le nom technique de l'interrupteur. */
 export function messageRefus(e: unknown): string {
+  if (reponsePerdue(e)) return 'La réponse du serveur s’est perdue : nous ne savons pas si c’est fait. Vérifiez dans « Passages » avant de recommencer.';
   const motif = (e as { response?: { data?: { motif?: unknown } } }).response?.data?.motif;
   const message = messageApiLisible(e) ?? 'Action impossible pour le moment.';
-  return typeof motif === 'string' ? `${message.replace(/\.$/, '')} : ${motif}.` : message;
+  return typeof motif === 'string' ? `${message.replace(/\.$/, '')} : ${motif.replace(/ \([A-Z0-9_]+\)/g, '')}.` : message;
 }
 
 const cleDe = (siteId: string) => ['collecte-passages', siteId];

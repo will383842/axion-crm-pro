@@ -8,6 +8,7 @@ import { CodesDeSecours } from './securite/CodesDeSecours';
 import { RaccourcisClavier } from './securite/RaccourcisClavier';
 
 interface ReponseMoi {
+  two_factor_method?: 'email' | 'totp' | null;
   user?: { two_factor_method?: 'email' | 'totp' | null };
 }
 
@@ -27,7 +28,7 @@ function useSecuriteParCodeEmail(): boolean {
     retry: false,
     staleTime: 5 * 60 * 1000,
   });
-  return demo || me.data?.user?.two_factor_method === 'email';
+  return demo || (me.data?.two_factor_method ?? me.data?.user?.two_factor_method) === 'email';
 }
 
 /** Mon compte et sécurité : écran commun aux deux produits (DM1-COM). */

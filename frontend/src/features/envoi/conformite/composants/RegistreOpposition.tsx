@@ -2,6 +2,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { Button, Modal, SearchInput } from '@/components/ui';
+import { reponsePerdue } from '@/lib/api';
 import { useApercuNumero, useInscrireOpposition, useRegistre, type ApercuNumero, type Opposition } from './api';
 import { Annonce, Bloc, CLASSE_BOUTON_MOBILE, CLASSE_CHAMP, Etat, Etiquette, messageDErreur } from './commun';
 import { LIBELLE_PORTEE, LIBELLE_SOURCE, dateCourte } from './format';
@@ -123,7 +124,7 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
       viderEtFermer();
     } catch (e) {
       if (abandonnee() && !envoyee) return; // une inscription envoyée puis refusée se dit toujours
-      setErreur(messageDErreur(e, 'L’inscription a échoué. Réessayez.'));
+      setErreur(reponsePerdue(e) ? 'La réponse du serveur s’est perdue : nous ne savons pas si l’opposition est inscrite. Inscrivez-la de nouveau : la demander deux fois est sans risque.' : messageDErreur(e, 'L’inscription a échoué. Réessayez.'));
     }
   }
 
@@ -199,6 +200,7 @@ export function RegistreOpposition({ recherche, onRecherche }: { recherche: stri
   const requete = useRegistre(recherche);
   return (
     <Bloc titre="Registre des oppositions" droite={<SearchInput value={recherche} onChange={onRecherche} label="Rechercher dans le registre" />}>
+      <Annonce message={requete.isRefetchError ? 'Le registre n’a pas pu être relu : la liste affichée peut dater d’avant.' : null} ton="erreur" />
       <Etat requete={requete} contexte="le registre des oppositions" vide={(d) => d.data.length === 0}>
         {(d) => (
           <div className="overflow-x-auto">

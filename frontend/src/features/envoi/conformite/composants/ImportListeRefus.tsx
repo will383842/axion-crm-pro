@@ -2,14 +2,15 @@
  * F-LN — importer une liste de refus (adresses ou domaines à ne plus écrire), en deux temps visibles :
  * simulation (compte rendu chiffré), puis confirmation. Réservé au propriétaire (`workspaces.manage`).
  *
- * Le fichier est lu par le navigateur (`File.text()`) et envoyé en TEXTE dans un corps JSON : jamais de `FormData`.
+ * Le fichier est lu par le navigateur (`lireTexte`, même lecture d'encodage que les autres imports) et envoyé en TEXTE dans un corps JSON : jamais de `FormData`.
  * Aucune adresse du fichier n'est réaffichée : seuls des comptes et des numéros de ligne le sont.
  * Contrat : `POST /envoi/opposition/import` (`backend/openapi/envoi/conformite.yaml`). Un fichier est définitif : rien ne s'efface.
  */
 import { useEffect, useId, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Upload } from 'lucide-react';
-import { api } from '@/lib/api';
+import { CARACTERES_ILLISIBLES, aDesIllisibles, lireTexte } from '@/features/contacts/import/lireFichier';
+import { api, reponsePerdue } from '@/lib/api';
 import { Button, Modal } from '@/components/ui';
 import type { components } from '@/features/envoi/api/conformite';
 import { Annonce, CLASSE_BOUTON_MOBILE, CLASSE_CHAMP, Etiquette, messageDErreur } from './commun';
@@ -79,7 +80,7 @@ function FenetreImport({ onClose }: { onClose: () => void }) {
       return;
     }
     try {
-      const texte = await fichier.text();
+      const texte = await lireTexte(fichier);
       if (numero !== courante.current) return;
       if (texte.trim() === '') setErreur('Le fichier est vide. Choisissez un fichier contenant une adresse ou un domaine par ligne.');
       else setContenu(texte);
@@ -105,7 +106,9 @@ function FenetreImport({ onClose }: { onClose: () => void }) {
       }
     } catch (e) {
       if (numero !== courante.current) return;
-      setErreur(messageDErreur(e, 'L’import a échoué. Réessayez.'));
+      const perdue = etape === 'confirmation' && reponsePerdue(e);
+      if (perdue) void client.invalidateQueries({ queryKey: ['envoi', 'opposition'] });
+      setErreur(perdue ? 'La réponse du serveur s’est perdue : nous ne savons pas si la liste est inscrite. Recommencez l’import : une adresse déjà inscrite ne l’est pas deux fois.' : messageDErreur(e, 'L’import a échoué. Réessayez.'));
       if (etape === 'confirmation' && (e as { response?: { status?: number } } | null)?.response?.status === 409) {
         // Jeton refusé (409) : retour à l'étape de simulation, contenu vidé, le même fichier doit pouvoir être re-choisi.
         // Les autres erreurs gardent l'état (simulation et fichier) : on peut réessayer.
@@ -144,6 +147,7 @@ function FenetreImport({ onClose }: { onClose: () => void }) {
           <input ref={champ} id={idFichier} type="file" disabled={enCours} accept=".csv,.txt,text/csv,text/plain" className={CLASSE_CHAMP} onChange={(e) => void choisir(e.target.files?.[0])} />
         </div>
         <Annonce message={erreur} ton="erreur" />
+        {contenu !== null && confirmation === null && aDesIllisibles(contenu) ? <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{CARACTERES_ILLISIBLES}</p> : null}
         {compte !== null && (
           <div ref={compteRendu} tabIndex={-1} role="status" className="space-y-2 text-sm text-slate-700 focus:outline-none">
             <p className="font-medium text-slate-900">

@@ -110,7 +110,7 @@ export function ResultatsPage() {
               ))}
             </div>
             <div role="tabpanel" id="panneau-resultats" aria-labelledby={`tab-${par}`} tabIndex={0} className="mt-3">
-              <div className="overflow-x-auto">
+              <div role="group" aria-label="Résultats, tableau défilant" tabIndex={0} className="overflow-x-auto">
                 <table className="w-full min-w-[640px] text-left text-sm">
                   <caption className="sr-only">{onglet.libelle}</caption>
                   <thead className="text-xs text-slate-600">

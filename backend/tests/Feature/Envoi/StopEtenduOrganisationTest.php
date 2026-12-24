@@ -344,6 +344,28 @@ test('tâche de suivi après fusion : elle vise la fiche gardée ; sans fusion, 
     expect([$tache->subject_type, (int) $tache->subject_id])->toBe($fusions === 0 && $chemin === 'fiche' ? ['contact', $contact] : ['company', end($gardees) ?: $a]);
 })->with(['fiche', 'envoi'])->with([0, 1, 2]);
 
+test('chaîne A, B, C : la tâche vise la fiche gardée ou la personne déplacée, puis revient avec elle quand tout est annulé', function (string $chemin, ?int $homonyme) {
+    $this->mock(AuditHashChain::class)->shouldReceive('record')->andReturn(1);
+    $ws = $this->ws->id;
+    [$id, , $adresse] = seoReponse($ws);
+    $fiches = [seoEntreprise($ws, null, 'ZZ A'), F::fiche($ws, 'ZZ B', ['siren' => null]), F::fiche($ws, 'ZZ C', ['siren' => null])];
+    $contact = seoContact($ws, $fiches[0], $adresse);
+    $chemin === 'fiche' ? seoLier($ws, $id, $contact) : seoEnvoi($ws, $contact);
+    if ($homonyme !== null) { // la personne s'arrête alors sur la fiche d'avant, à la corbeille
+        WorkspaceContext::run($ws, fn () => DB::table('contacts')->insert(['workspace_id' => $ws, 'company_id' => $fiches[$homonyme], 'first_name' => 'Zoe', 'last_name' => 'T-' . substr(md5($adresse), 0, 8), 'created_at' => now()]));
+    }
+    seoFusionner($ws, ...$fiches);
+    $this->actingAs($this->owner)->postJson("/api/v1/envoi/reponses/{$id}/classer", ['classement' => 'pas_maintenant'])->assertOk();
+    $sujet = fn (): array => array_values((array) WorkspaceContext::run($ws, fn () => DB::table('activities')->where('kind', 'task')->select('subject_type', 'subject_id')->sole()));
+    $personne = $chemin === 'fiche' && $homonyme === null;
+    expect($sujet())->toBe($personne ? ['contact', $contact] : ['company', $fiches[2]]);
+
+    foreach (DB::table('fusions_fiches')->where('workspace_id', $ws)->orderByDesc('id')->pluck('id') as $rang => $fusion) {
+        WorkspaceContext::run($ws, fn () => app(FusionFiches::class)->annuler($ws, (int) $fusion));
+        expect($sujet())->toBe($personne ? ['contact', $contact] : ['company', $fiches[1 - $rang]]);
+    }
+})->with(['fiche', 'envoi'])->with(['sans homonyme' => null, 'homonyme sur B' => 1, 'homonyme sur C' => 2]);
+
 // ── Recette, suites 9 : l'état des entreprises est lu pour toute la liste à la fois ──
 
 /** SIREN fictif valide (clé de Luhn), différent pour chaque numéro. */

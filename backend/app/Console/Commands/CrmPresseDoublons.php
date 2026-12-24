@@ -153,6 +153,7 @@ class CrmPresseDoublons extends Command
         foreach ($this->refus as $raison => $n) {
             $lignes[] = ["refus_{$raison}", $n];
         }
+        $lignes[] = ['a_relancer', ($this->refus['concurrence'] ?? 0) + ($this->refus['delai_depasse'] ?? 0)];
         $this->table(['compteur', 'nombre'], $lignes);
         if ($this->aBlanc) {
             $this->line('MESURÉ : chaque fusion prise seule, sur le même chemin que le réel, puis annulée.');

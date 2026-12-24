@@ -1,5 +1,5 @@
 import { useId, useMemo, useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { ScrollText, ShieldCheck } from 'lucide-react';
 import {
@@ -20,7 +20,7 @@ import {
 } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
-import { toast } from 'sonner';
+import { ResultatControle, type Controle } from './ResultatControle';
 
 type Severity = 'info' | 'warning' | 'error' | 'critical';
 
@@ -40,6 +40,7 @@ interface AuditLog {
   severity?: Severity | null;
   payload?: unknown;
   previous_hash?: string | null;
+  prev_hash?: string | null;
 }
 
 const SEVERITY_TONE: Record<Severity, StatusTone> = {
@@ -75,16 +76,14 @@ export function AuditLogsPage() {
     queryFn: async () => (await api.get<{ data: AuditLog[] }>('/audit-logs')).data,
   });
 
-  const verifyMut = useMutation({
-    mutationFn: async () => (await api.get<{ valid: boolean }>('/audit-logs/verify-chain')).data,
-    onSuccess: (r) => {
-      if (r.valid) {
-        toast.success('Aucune modification détectée.');
-      } else {
-        toast.error('Attention : une modification a été détectée.');
-      }
-    },
-    onError: () => toast.error('La vérification n’a pas pu aboutir. Réessayez dans un instant.'),
+  // Lancé par le bouton seulement ; gardé en mémoire pour rester affiché, même en revenant sur l'écran.
+  const controle = useQuery({
+    queryKey: ['audit-logs', 'controle'],
+    queryFn: async () => (await api.get<Controle>('/audit-logs/verify-chain')).data,
+    enabled: false,
+    retry: false,
+    staleTime: Infinity,
+    gcTime: Infinity,
   });
 
   // DM1-COM : la colonne « Produit » n'apparaît que si le serveur envoie `produit`
@@ -117,14 +116,16 @@ export function AuditLogsPage() {
             <Button
               variant="primary"
               iconLeft={<ShieldCheck className="h-3.5 w-3.5" />}
-              loading={verifyMut.isPending}
-              onClick={() => verifyMut.mutate()}
+              loading={controle.isFetching}
+              onClick={() => void controle.refetch()}
             >
               Vérifier que rien n’a été modifié
             </Button>
           </>
         }
       />
+
+      <ResultatControle controle={controle.data} echec={controle.isError} enCours={controle.isFetching} />
 
       <Toolbar
         left={
@@ -300,7 +301,7 @@ export function AuditLogsPage() {
               <div className="rounded-lg bg-slate-50 p-3 text-xs font-mono dark:bg-slate-800/60">
                 <div>
                   <span className="text-slate-500">précédente :</span>{' '}
-                  {selected.previous_hash ?? '—'}
+                  {selected.previous_hash ?? selected.prev_hash ?? '—'}
                 </div>
                 <div>
                   <span className="text-slate-500">actuelle :</span> {selected.current_hash}

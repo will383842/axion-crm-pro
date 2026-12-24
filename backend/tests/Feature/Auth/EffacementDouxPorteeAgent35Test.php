@@ -432,7 +432,10 @@ test('B10-016-PORTEE PLAFOND — les lectures DB::table aveugles a deleted_at n 
         // 38 -> 39 : V4-15, APRÈS examen : `FileContact::contactsDesSocietes` rattache un refus sans contact à TOUS les contacts
         // de l'entreprise et DOIT voir la corbeille, sinon le refus d'une fiche supprimée ne suivrait plus la personne. Même
         // choix dans `PersonnesReunies::requete()`, que ce balayage ne voit pas (nom de table variable).
-        'contacts' => 39,
+        // 39 -> 40 : contacts transmis par les apporteurs, APRÈS examen : `GdprPortabilityService` relève les fiches de la personne pour
+        // retirer de sa copie les propositions venues de la transmission d'un AUTRE. La copie montre aussi ses fiches à la corbeille : la
+        // lecture DOIT les voir, sinon les valeurs d'un autre y resteraient. Identifiants seuls, dans l'espace de la demande.
+        'contacts' => 40,
         'email_audiences' => 0,
         'health_practitioners' => 2,
         'journalists' => 1,
@@ -514,7 +517,8 @@ test('B10-016-PORTEE PLAFOND — les lectures DB::table aveugles a deleted_at n 
     // 120 -> 121 : L8-07 (plafond `workspaces` +1 ci-dessus).
     // 121 -> 122 : V4-15 raccordé à cette base. Ses deux lectures (plafonds `companies` +1 et `contacts` +1 ci-dessus) DOIVENT
     // voir la corbeille : une opposition ou un refus survit à la mise à la corbeille de la fiche. Rien n'est proposé depuis elle.
-    expect(count($aveugles))->toBeLessThanOrEqual(122);
+    // 122 -> 123 : la copie d'une personne et les contacts transmis par les apporteurs (plafond `contacts` +1 ci-dessus).
+    expect(count($aveugles))->toBeLessThanOrEqual(123);
 });
 
 /**

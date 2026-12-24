@@ -3,10 +3,11 @@
 namespace App\Crm\Opposition;
 
 use App\Exceptions\DelaiRequeteDepassee;
+use App\Exceptions\ErreurDeLaBase;
+use App\Support\CodeErreurSql;
 use App\Support\DelaiRequeteSql;
 use Closure;
 use PDOException;
-use RuntimeException;
 
 /**
  * Une erreur de la base cite ses valeurs liées : un numéro, une adresse ou leur empreinte partiraient au journal et chez Sentry.
@@ -28,7 +29,7 @@ final class SansCoordonnees
             return $travail();
         } catch (PDOException $e) {
             // Le code SQL est gardé : seul lui aide à comprendre, et il ne cite rien.
-            throw DelaiRequeteSql::estDepassement($e) ? new DelaiRequeteDepassee($delai) : new RuntimeException("Oppositions : {$geste} impossible, erreur de la base (" . $e->getCode() . ').');
+            throw DelaiRequeteSql::estDepassement($e) ? new DelaiRequeteDepassee($delai) : new ErreurDeLaBase("Oppositions : {$geste} impossible, erreur de la base (" . $e->getCode() . ').', CodeErreurSql::de($e));
         }
     }
 }

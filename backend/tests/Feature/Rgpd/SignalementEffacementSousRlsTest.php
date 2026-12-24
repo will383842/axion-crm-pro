@@ -10,6 +10,7 @@
 
 use App\Crm\Ingest\AlerteArchiveOrigines;
 use App\Crm\Rgpd\SignalementDemandeEffacement;
+use App\Events\NotificationCreated;
 use App\Models\User;
 use App\Services\Audit\AuditHashChain;
 use App\Socle\Alertes\AlerteMail;
@@ -17,6 +18,7 @@ use App\Support\WorkspaceContext;
 use Illuminate\Database\Connection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
@@ -199,4 +201,174 @@ test('la route du site ne journalise que la classe et le code d’une erreur SQL
 
     expect(implode("\n", $journal))->toContain('site-sync/gdpr en erreur')->toContain('QueryException')->toContain('23514')
         ->not->toContain('zz.ser@example.invalid')->not->toContain('insert into');
+});
+
+// ── Suites de la relecture de #1145 : signalement partiel, destinataires isolés, passages simultanés, journal, plusieurs espaces ──
+
+/** Un propriétaire de plus ; `$etat` : valide, supprime (corbeille douce) ou absent (le rôle pointe vers un compte inexistant). */
+function serAutreProprietaire(string $ws, string $etat = 'valide'): string
+{
+    $id = (string) Str::uuid();
+    if ($etat !== 'absent') {
+        serProprio()->table('users')->insert(['id' => $id, 'email' => 'zz-ser-' . $id . '@example.invalid', 'name' => 'ZZ owner bis', 'current_workspace_id' => $ws,
+            'first_login_completed_at' => now(), 'created_at' => now(), 'updated_at' => now(), 'deleted_at' => $etat === 'supprime' ? now() : null]);
+    }
+    serProprio()->table('model_has_roles')->insert(['role_id' => serProprio()->table('roles')->where('team_id', $ws)->value('id'),
+        'model_type' => User::class, 'model_id' => $id, 'team_id' => $ws]);
+
+    return $id;
+}
+
+function serRecues(string $user): int
+{
+    return serProprio()->table('notifications')->where('user_id', $user)->where('type', SignalementDemandeEffacement::TYPE)->count();
+}
+
+function serAlertesAllumees(): void
+{
+    config(['alertes.actif' => true, 'alertes.email.destinataire' => 'zz-ser@example.invalid']);
+}
+
+/** @param  callable(): void  $geste */
+function serJournal(callable $geste): string
+{
+    $journal = [];
+    Log::listen(function ($e) use (&$journal): void {
+        $journal[] = json_encode([$e->level, $e->message, $e->context], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    });
+    $geste();
+
+    return implode("\n", array_filter($journal, static fn (string $l): bool => ! str_contains($l, 'Broadcasting [')));
+}
+
+/** Refuse toute notification à ce compte le temps du geste. */
+function serRefuser(string $user, callable $geste): void
+{
+    serProprio()->statement("ALTER TABLE notifications ADD CONSTRAINT zz_ser_compte CHECK (user_id <> '{$user}') NOT VALID");
+    try {
+        $geste();
+    } finally {
+        serProprio()->statement('ALTER TABLE notifications DROP CONSTRAINT zz_ser_compte');
+    }
+}
+
+test('diffusion en panne : chaque propriétaire a sa notification, l’e-mail part, le journal ne recopie pas le message', function () {
+    $ws = serEspace();
+    serAutreProprietaire($ws);
+    serDemande($ws);
+    serAlertesAllumees();
+    Event::listen(NotificationCreated::class, fn () => throw new RuntimeException('panne zz.secret@example.invalid'));
+
+    $journal = serJournal(fn () => SignalementDemandeEffacement::signaler($ws, 'site'));
+
+    expect(serNotifications($ws))->toBe(2)
+        ->and($journal)->toContain('diffusion en échec')->toContain('RuntimeException')->not->toContain('zz.secret');
+    Mail::assertSent(AlerteMail::class, 1);
+
+    $this->artisan('rgpd:verifications-en-attente')->assertSuccessful();
+    expect(serNotifications($ws))->toBe(2);
+    Mail::assertSent(AlerteMail::class, 1);
+});
+
+test('signalement partiel : le rattrapage ne prévient QUE le propriétaire oublié, sans second e-mail', function () {
+    $ws = serEspace();
+    $premier = (string) serProprio()->table('model_has_roles')->where('team_id', $ws)->value('model_id');
+    $second = serAutreProprietaire($ws);
+    serDemande($ws);
+    serAlertesAllumees();
+
+    // Chacun son tour est refusé : l'ordre de lecture des propriétaires ne compte pas.
+    $journal = serJournal(fn () => serRefuser($premier, fn () => SignalementDemandeEffacement::signaler($ws, 'site')));
+    expect([serRecues($premier), serRecues($second)])->toBe([0, 1])
+        ->and($journal)->toContain('notification refusée')->toContain('23514')
+        ->not->toContain('insert into')->not->toContain($premier)->not->toContain('@');
+    Mail::assertSent(AlerteMail::class, 1);
+
+    foreach ([1, 2] as $passage) {
+        $this->artisan('rgpd:verifications-en-attente')->assertSuccessful();
+        expect([serRecues($premier), serRecues($second)])->toBe([1, 1]);
+    }
+    Mail::assertSent(AlerteMail::class, 1);
+});
+
+test('e-mail en panne : il part au rattrapage, une seule fois, sans nouvelle notification', function (string $metadata) {
+    $ws = serEspace();
+    serDemande($ws);
+    serProprio()->table('rgpd_requests')->where('workspace_id', $ws)->update(['metadata' => $metadata]);
+    serAlertesAllumees();
+    $boite = Mail::getFacadeRoot();
+    Mail::shouldReceive('to')->andThrow(new RuntimeException('serveur injoignable'));
+    SignalementDemandeEffacement::signaler($ws, 'console');
+    expect(serNotifications($ws))->toBe(1);
+
+    Mail::swap($boite);
+    foreach ([1, 2] as $passage) {
+        $this->travel(1)->days();
+        $this->artisan('rgpd:verifications-en-attente')->assertSuccessful();
+        Mail::assertSent(AlerteMail::class, 1);
+    }
+    expect(serNotifications($ws))->toBe(1);
+    // La marque s'ajoute, elle n'efface rien de ce que la demande portait.
+    $apres = json_decode((string) serProprio()->table('rgpd_requests')->where('workspace_id', $ws)->value('metadata'), true);
+    expect(array_diff_key($apres, [SignalementDemandeEffacement::MARQUE => 1]))->toBe(json_decode($metadata, true));
+})->with(['console, sans note' => '[]', 'site' => '{"origin": "site-sync-gdpr"}'])->after(fn () => $this->travelBack());
+
+test('alertes éteintes : la demande n’est pas annotée et rien n’est à rattraper', function () {
+    $ws = serEspace();
+    serDemande($ws);
+    SignalementDemandeEffacement::signaler($ws, 'site');
+
+    serAlertesAllumees();
+    $this->artisan('rgpd:verifications-en-attente')->assertSuccessful();
+
+    expect(serProprio()->table('rgpd_requests')->where('workspace_id', $ws)->value('metadata'))->toBe('{}');
+    Mail::assertNothingSent();
+});
+
+test('propriétaire inexistant ou supprimé : les autres sont prévenus, l’écart est visible sans identifiant, rien ne se répète', function (string $etat) {
+    $ws = serEspace();
+    $invalide = serAutreProprietaire($ws, $etat);
+    serDemande($ws);
+    serAlertesAllumees();
+
+    $journal = serJournal(fn () => $this->artisan('rgpd:verifications-en-attente')->assertSuccessful());
+    expect([serNotifications($ws), serRecues($invalide)])->toBe([1, 0])
+        ->and($journal)->toContain('propriétaires sans compte actif')->toContain('"nombre":1')->not->toContain($invalide)->not->toContain('@');
+
+    $this->artisan('rgpd:verifications-en-attente')->assertSuccessful();
+    expect(serNotifications($ws))->toBe(1);
+    Mail::assertSent(AlerteMail::class, 1);
+})->with(['absent', 'supprime']);
+
+test('deux rattrapages simultanés : le second passe son tour ; une demande qui vient d’arriver n’est pas « oubliée »', function () {
+    [$ws, $recente] = [serEspace(), serEspace()];
+    serDemande($ws);
+    serDemande($recente);
+    serProprio()->table('rgpd_requests')->where('workspace_id', $recente)->update(['requested_at' => now()->subMinute()]);
+    $cle = SignalementDemandeEffacement::TYPE . ':rattrapage:' . $ws;
+
+    serProprio()->select('SELECT pg_advisory_lock(hashtextextended(?, 0))', [$cle]);
+    expect(SignalementDemandeEffacement::rattraper($ws))->toBeFalse()->and(serNotifications($ws))->toBe(0);
+
+    serProprio()->select('SELECT pg_advisory_unlock(hashtextextended(?, 0))', [$cle]);
+    expect(SignalementDemandeEffacement::rattraper($ws))->toBeTrue()->and(serNotifications($ws))->toBe(1)
+        ->and(SignalementDemandeEffacement::rattraper($recente))->toBeFalse();
+    // Le verrou est rendu : une autre session peut le prendre.
+    expect(serProprio()->selectOne('SELECT pg_try_advisory_lock(hashtextextended(?, 0)) AS ok', [$cle])->ok)->toBeTrue();
+});
+
+test('trois espaces : trois e-mails, chacun nomme son espace ; dans un même espace, le regroupement tient', function () {
+    $espaces = [serEspace(), serEspace(), serEspace()];
+    serAlertesAllumees();
+    foreach ($espaces as $i => $ws) {
+        serProprio()->table('workspaces')->where('id', $ws)->update(['name' => 'ZZ Espace ' . $i]);
+        serDemande($ws);
+        SignalementDemandeEffacement::signaler($ws, 'site');
+        SignalementDemandeEffacement::signaler($ws, 'site');
+    }
+
+    Mail::assertSent(AlerteMail::class, 3);
+    foreach ([0, 1, 2] as $i) {
+        Mail::assertSent(AlerteMail::class, fn (AlerteMail $m): bool => str_contains($m->render(), 'ZZ Espace ' . $i));
+    }
 });

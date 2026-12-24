@@ -545,17 +545,17 @@ test('un carnet passé de Jeanne à Paul : l’effacement de Jeanne n’écarte 
     expect([$c->email, $c->phone, $c->deleted_at])->toBe([DDT_AUTRE, DDT_TEL_AUTRE, null]);
 })->with('ddt_portes')->with(['remplacee', 'refusee', 'validee']);
 
-test('relire : ce qui a été vu à elle le reste, même si le lien disparaît ; une adresse qui n’est plus rendue est à vérifier, jamais opposée', function () {
+test('relevé deux fois : ce qui a été vu à elle le reste, même si le lien disparaît ; une adresse qui n’est plus rendue est à vérifier, jamais opposée', function () {
     $id = B::file($this->ws, [], ddtPersonne('Jeanne Exemple', DDT_ELLE, DDT_TEL));
     ddtValider($id, ['email' => DDT_CORRIGEE]);
     $fiche = (int) ddtLigne($id)->cible_contact_id;
     DB::table('contacts')->where('id', $fiche)->update(['email' => DDT_AUTRE]);
     $t = new TransmissionsDuDemandeur;
-    $vu = $t->relire($this->ws, DDT_AUTRE);
+    $vu = $t->relever($this->ws, DDT_AUTRE);
     expect(array_column($vu['siennes'], 'id'))->toBe([$id])->and($vu['adresses'])->toEqualCanonicalizing([DDT_ELLE, DDT_CORRIGEE])->and($vu['adresses_a_verifier'])->toBe(0);
 
     DB::table('contacts')->where('id', $fiche)->update(['email' => 'ailleurs@example.test']);
-    $relu = $t->relire($this->ws, DDT_AUTRE);
+    $relu = $t->relever($this->ws, DDT_AUTRE);
     expect((new TransmissionsDuDemandeur)->relever($this->ws, DDT_AUTRE)['siennes'])->toBe([])
         ->and(array_column($relu['siennes'], 'id'))->toBe([$id])->and($relu['fiches'])->toBe([$fiche])->and($relu['telephones'])->toBe($vu['telephones'])->and($relu['noms'])->toBe($vu['noms'])
         ->and($relu['adresses'])->toBe([])->and($relu['adresses_a_verifier'])->toBe(2)->and($t->releves())->toBe([$this->ws => $relu]);

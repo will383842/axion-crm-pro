@@ -328,7 +328,7 @@ class GdprErasureService
                 $liees = DB::table('journalists')->where('workspace_id', $espace)->where('email', $email)->whereNull('deleted_at')->whereNotNull('contact_id')->pluck('contact_id')->all();
                 $memeCle = $personKey === null ? [] : array_column(PersonneDuRefus::lire($espace, 'person_key = ?', [$personKey]), 'id');
 
-                return array_values(array_unique(array_map('intval', [...$vues->ids($espace), ...$liees, ...$memeCle, ...$transmissions->relire($espace, $email)['fiches']])));
+                return array_values(array_unique(array_map('intval', [...$vues->ids($espace), ...$liees, ...$memeCle, ...$transmissions->relever($espace, $email)['fiches']])));
             };
             WorkspaceContext::run($espace, static fn (): array => VerrousContacts::relus($espace, $lire));
             $parties[$espace] = array_diff_key($vues->fiches[$espace] ?? [], $encore);

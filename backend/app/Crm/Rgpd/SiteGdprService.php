@@ -478,7 +478,7 @@ final class SiteGdprService
                 })
                 ->get(['id'])->keyBy('id')->all());
 
-            return array_values(array_unique([...$vues->ids($workspaceId), ...$transmissions->relire($workspaceId, $email, $personKey)['fiches']]));
+            return array_values(array_unique([...$vues->ids($workspaceId), ...$transmissions->relever($workspaceId, $email, $personKey)['fiches']]));
         });
     }
 

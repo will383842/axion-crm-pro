@@ -128,7 +128,7 @@ final class TransmissionsDuDemandeur
      *
      * @return Releve
      */
-    public function relever(string $espace, string $email, ?string $personKey = null): array
+    private function lire(string $espace, string $email, ?string $personKey = null): array
     {
         return WorkspaceContext::run($espace, function () use ($espace, $email, $personKey): array {
             [$siennes, $aVerifier, $elle] = $this->trouver($espace, $email, $personKey);
@@ -151,14 +151,14 @@ final class TransmissionsDuDemandeur
     }
 
     /**
-     * {@see self::relever()}, joint à ce que cet objet a déjà relevé dans cet espace : attendre un verrou, ou recommencer après un interblocage, change ce
+     * {@see self::lire()}, joint à ce que cet objet a déjà relevé dans cet espace : attendre un verrou, ou recommencer après un interblocage, change ce
      * qu'on lit, et ce qui a été vu à elle le reste. À créer HORS de la transaction rejouée. Une adresse qui n'est plus rendue n'est pas opposée : elle est à vérifier.
      *
      * @return Releve
      */
-    public function relire(string $espace, string $email, ?string $personKey = null): array
+    public function relever(string $espace, string $email, ?string $personKey = null): array
     {
-        $lu = $this->relever($espace, $email, $personKey);
+        $lu = $this->lire($espace, $email, $personKey);
         $vu = $this->releves[$espace] ?? null;
         if ($vu !== null) {
             $lu['siennes'] = array_values(array_column($lu['siennes'], null, 'id') + array_column($vu['siennes'], null, 'id'));
@@ -173,7 +173,7 @@ final class TransmissionsDuDemandeur
         return $this->releves[$espace] = $lu;
     }
 
-    /** @return array<string, Releve> par espace, ce que {@see self::relire()} a trouvé */
+    /** @return array<string, Releve> par espace, ce que {@see self::relever()} a trouvé */
     public function releves(): array
     {
         return $this->releves;

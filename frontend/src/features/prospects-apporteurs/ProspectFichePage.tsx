@@ -39,10 +39,13 @@ const CANAUX: { cle: 'email' | 'sms' | 'appel'; libelle: string }[] = [
 
 const jour = (date: string) => new Date(date).toLocaleDateString('fr-FR');
 
-function messageErreur(e: unknown): string {
+const NUMERO_REFUSE = 'Données refusées : vérifiez le numéro (format international, exemple +33100000000).';
+const CIBLE_REFUSEE = 'Identifiant refusé : collez l’identifiant d’une autre fiche de cette liste.';
+
+function messageErreur(e: unknown, siRefusees: string): string {
   const r = (e as { response?: { status?: number; data?: { message?: string } } }).response;
   if (r?.status === 409) return r.data?.message === 'numero oppose' ? 'Ce numéro est opposé : la modification est refusée.' : (r.data?.message ?? 'Conflit : la fiche a changé.');
-  if (r?.status === 422) return 'Données refusées : vérifiez le numéro (format international, exemple +33100000000).';
+  if (r?.status === 422 || (r?.status === 404 && siRefusees === CIBLE_REFUSEE)) return siRefusees;
   return r?.data?.message ?? 'L’action a échoué.';
 }
 
@@ -58,15 +61,15 @@ export function ProspectFichePage() {
   const [erreur, setErreur] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const apres = (texte: string) => () => { setErreur(null); setMessage(texte); void qc.invalidateQueries({ queryKey: cle }); };
-  const echec = (e: unknown) => { setMessage(null); setErreur(messageErreur(e)); };
+  const echec = (e: unknown, siRefusees = NUMERO_REFUSE) => { setMessage(null); setErreur(messageErreur(e, siRefusees)); };
 
   const corriger = useMutation({
     mutationFn: async (corps: Record<string, string | null>) => (await api.put<unknown>(`/prospects-apporteurs/${prospectId}`, { ...corps, updated_at: fiche.data?.updated_at ?? null })).data,
-    onSuccess: () => { setNom(null); setTel(null); apres('Correction enregistrée.')(); }, onError: echec,
+    onSuccess: () => { setNom(null); setTel(null); apres('Correction enregistrée.')(); }, onError: (e) => echec(e),
   });
   const opposer = useMutation({
     mutationFn: async (canal: string) => (await api.post<unknown>(`/prospects-apporteurs/${prospectId}/opposition`, { canal })).data,
-    onSuccess: apres('Opposition enregistrée : elle est définitive.'), onError: echec,
+    onSuccess: apres('Opposition enregistrée : elle est définitive.'), onError: (e) => echec(e),
   });
   const rattacher = useMutation({
     mutationFn: async () => (await api.post<unknown>(`/prospects-apporteurs/${prospectId}/rattacher`, { vers: vers.trim() })).data,
@@ -76,7 +79,7 @@ export function ProspectFichePage() {
       qc.removeQueries({ queryKey: cle });
       void navigate({ to: '/prospects-apporteurs/$prospectId', params: { prospectId: cible } });
     },
-    onError: echec,
+    onError: (e) => echec(e, CIBLE_REFUSEE),
   });
 
   if (fiche.isPending) return <div className="flex justify-center py-12"><Spinner /></div>;

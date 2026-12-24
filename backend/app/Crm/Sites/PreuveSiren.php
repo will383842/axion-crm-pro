@@ -70,6 +70,18 @@ final class PreuveSiren
         return $this->contient($page['corps'], $siren) ? VerificationSite::PREUVE_MENTIONS : null;
     }
 
+    /**
+     * Une page, sans preuve (arbitrage et extraction V3-17). Null : pas lue ; `pasLu()` dit si c'est une panne.
+     *
+     * @return array{corps: string, finale: string}|null
+     */
+    public function page(string $url): ?array
+    {
+        $this->pasLu = false;
+
+        return $this->lire($url);
+    }
+
     private function contient(string $corps, string $siren): bool
     {
         return $siren !== '' && in_array($siren, $this->finder->sirensDansPage($corps), true);

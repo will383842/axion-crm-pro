@@ -163,6 +163,24 @@ it('opposition sur le numéro ou l\'e-mail : fiche écartée', function () {
     expect($sortie)->toContain('écartés pour opposition : 2');
 });
 
+it('organisation opposée par son seul SIREN : fiche écartée, jamais celle d\'un autre espace', function () {
+    $espace = F::espace();
+    $a = ficheOsm($espace, ['siren' => '940000001', 'phone' => '0140000001']);
+    $b = ficheOsm($espace, ['siren' => '940000002', 'phone' => '0140000002']);
+    F::opposerOrganisation($espace, '940000001');
+    F::opposerOrganisation(F::espace(), '940000002');
+
+    $sortie = lancerOsm($espace, csvOsm([
+        ['telephone' => '0140000001', 'email' => 'contact@a.zz.test', 'site' => 'www.a.zz.test'],
+        ['telephone' => '0140000002', 'email' => 'contact@b.zz.test'],
+    ]));
+
+    $c = DB::table('companies')->where('id', $a)->first();
+    expect($c->email_generic)->toBeNull()->and($c->website)->toBeNull();
+    expect(DB::table('companies')->where('id', $b)->value('email_generic'))->toBe('contact@b.zz.test');
+    expect($sortie)->toContain('écartés pour opposition : 1');
+});
+
 it('essai à blanc par défaut : totaux seulement, rien d\'écrit', function () {
     $espace = F::espace();
     $id = ficheOsm($espace, ['phone' => '0140000001']);

@@ -58,6 +58,9 @@ api.interceptors.response.use(
     if (status === 403 && corps?.message !== undefined && REFUS_EN_ANGLAIS.has(corps.message)) {
       corps.message = MESSAGE_REFUS;
     }
+    // Phrases par défaut de Laravel, jamais montrées en anglais. Panne : le message est retiré, l'écran dit le sien.
+    if (corps?.message === 'Server Error') delete corps.message;
+    if (status === 429 && corps?.message === 'Too Many Attempts.') corps.message = MESSAGE_TROP_DE_DEMANDES;
     const code = erreur?.response?.data?.error;
 
     // `prefer-promise-reject-errors` : on rejette avec une valeur dont le type
@@ -235,6 +238,7 @@ export const MESSAGES_DES_CODES: Readonly<Record<string, string>> = {
 
 /** Les deux refus 403 que le serveur écrit en anglais (Spatie et les politiques Laravel). */
 const REFUS_EN_ANGLAIS = new Set(['User does not have the right permissions.', 'This action is unauthorized.']);
+const MESSAGE_TROP_DE_DEMANDES = 'Trop de demandes à la suite. Patientez une minute, puis réessayez.';
 export const MESSAGE_REFUS = 'Vous n’avez pas les droits pour cette action.';
 
 export function messageApiLisible(err: unknown): string | null {

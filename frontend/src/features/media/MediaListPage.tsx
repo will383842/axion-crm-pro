@@ -49,6 +49,9 @@ interface MediaResponse {
 
 export const MEDIA_TYPE_OPTIONS = [
   { value: "", label: "Tous types" },
+  { value: "presse_quotidien", label: "Presse quotidienne" },
+  { value: "presse_hebdo", label: "Presse hebdomadaire" },
+  { value: "presse_mensuel", label: "Presse mensuelle" },
   { value: "presse_journal", label: "Journal" },
   { value: "presse_revue", label: "Revue / périodique" },
   { value: "presse_autre", label: "Autre presse" },

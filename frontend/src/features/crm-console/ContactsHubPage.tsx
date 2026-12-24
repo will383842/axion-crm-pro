@@ -11,7 +11,7 @@
  * on change de vue, on ne coche pas une case.
  */
 import { useEffect, useId, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import {
   Button,
   Card,
@@ -129,14 +129,18 @@ function ContactsHubContent() {
       (await api.get<CountsResponse>('/crm/contacts-hub/counts', { signal })).data,
   });
 
-  const list = useQuery<CursorResponse<HubCompany>>({
+  // Le serveur rend 50 fiches et un curseur : sans la suite, la 51e fiche était inatteignable.
+  const list = useInfiniteQuery({
     queryKey: ['crm', 'contacts-hub', tab, temperature, rechercheDifferee, country, prospection],
-    queryFn: async ({ signal }) => {
+    initialPageParam: '',
+    getNextPageParam: (page: CursorResponse<HubCompany>) => page.meta.next_cursor ?? undefined,
+    queryFn: async ({ signal, pageParam }) => {
       const params = new URLSearchParams({ temperature, per_page: '50' });
       if (tab !== 'tous') params.set('relation_type', tab);
       if (rechercheDifferee.trim().length > 0) params.set('q', rechercheDifferee.trim());
       if (country) params.set('filter[country_code]', country);
       if (prospection) params.set('filter[prospection_status]', prospection);
+      if (pageParam !== '') params.set('cursor', pageParam);
       return (
         await api.get<CursorResponse<HubCompany>>(`/crm/contacts-hub?${params.toString()}`, { signal })
       ).data;
@@ -160,7 +164,7 @@ function ContactsHubContent() {
     })),
   ];
 
-  const rows = list.data?.data ?? [];
+  const rows = list.data?.pages.flatMap((page) => page.data) ?? [];
   const temperatureLabel = TEMPERATURES.find((t) => t.id === temperature)?.label ?? '';
 
   /**
@@ -368,6 +372,13 @@ function ContactsHubContent() {
               onBasculerOrg={(id) => setOrgsCochees((e) => basculer(e, id))}
               onBasculerPersonne={(id) => setPersonnesCochees((e) => basculer(e, id))}
             />
+            {list.hasNextPage ? (
+              <div className="flex justify-center border-t border-slate-100 p-3">
+                <Button variant="secondary" loading={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
+                  Afficher la suite
+                </Button>
+              </div>
+            ) : null}
           </Card>
         )}
       </div>

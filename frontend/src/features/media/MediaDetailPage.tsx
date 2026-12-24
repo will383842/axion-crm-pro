@@ -52,6 +52,9 @@ interface ShowResponse {
   timeline: TimelineItem[];
 }
 
+/** État de la recherche de coordonnées (`media.enrich_status`). */
+const ETAT_RECHERCHE: Record<string, string> = { pending: "à faire", enriched: "faite" };
+
 function typeLabel(v: string | null): string {
   return MEDIA_TYPE_OPTIONS.find((o) => o.value === v)?.label ?? v ?? "—";
 }
@@ -145,7 +148,7 @@ export function MediaDetailPage() {
             </Link>
           </span>
         ) : null}
-        {data.enrich_status ? <span className="text-xs">enrichissement : {data.enrich_status}</span> : null}
+        {data.enrich_status ? <span className="text-xs">recherche des coordonnées : {ETAT_RECHERCHE[data.enrich_status] ?? data.enrich_status}</span> : null}
         {data.company ? (
           <span className="text-xs">
             Fiche CRM :{" "}

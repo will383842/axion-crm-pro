@@ -380,11 +380,13 @@ final class EnrichissementFinessSante
 
             $opposes = $tf->opposes(array_values(array_unique($variantes)));
             $emailsOpposes = $tf->emailsOpposes(array_values(array_unique($emails)));
+            $sirens = array_map('strval', array_keys($plans));
+            $organisations = TelephonesFiness::organisationsOpposees($workspaceId, array_combine($sirens, $sirens));
 
             foreach ($plans as $siren => $p) {
                 $id = $fiches[$siren]->id;
-                // Numéro à ajouter, numéro déjà présent OU e-mail générique en opposition : la fiche entière est écartée.
-                if (($p['tel'] !== null && array_intersect(ListeSuppression::variantesTelephone($p['tel']), $opposes) !== [])
+                // Organisation (SIREN), numéro à ajouter, numéro déjà présent OU e-mail générique en opposition : la fiche entière est écartée.
+                if (isset($organisations[$siren]) || ($p['tel'] !== null && array_intersect(ListeSuppression::variantesTelephone($p['tel']), $opposes) !== [])
                     || array_intersect($p['existant'], $opposes) !== []
                     || ($p['email'] !== '' && isset($emailsOpposes[mb_strtolower($p['email'])]))) {
                     // Le classement passe après le test d'opposition : une fiche en opposition n'est jamais classée.

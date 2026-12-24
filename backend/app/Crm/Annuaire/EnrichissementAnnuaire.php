@@ -3,6 +3,7 @@
 namespace App\Crm\Annuaire;
 
 use App\Crm\FichesProtegees;
+use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Propositions\Propositions;
 use App\Crm\Sites\CurseurTraitement;
 use App\Crm\Sites\QuarantaineSite;
@@ -30,7 +31,9 @@ use stdClass;
  * ── RAPPROCHEMENT : UNIQUEMENT CERTAIN ───────────────────────────────────
  *
  * Seules les fiches vivantes de l'espace, de catégorie juridique 7…, non
- * marquées non diffusibles, sont visées. Dans l'ordre :
+ * marquées non diffusibles, sont visées. Une fiche OPPOSÉE (SIREN, adresse
+ * connue ou adresse de l'annuaire : `StatutOpposition`) n'est ni écrite ni
+ * proposée, seulement comptée (`exclues_opposees`). Dans l'ordre :
  *  1. SIRET de l'annuaire = `companies.siret` — si ce SIRET n'est porté que
  *     par UN organisme de l'annuaire ;
  *  2. organisme SANS SIRET, avec un SIREN = `companies.siren` — si ce SIREN
@@ -102,7 +105,7 @@ final class EnrichissementAnnuaire
     /** Compteurs du bilan, dans l'ordre d'affichage. */
     public const COMPTEURS = [
         'lus', 'sans_coordonnees', 'rapproches_siret', 'rapproches_siren', 'rapproches_commune',
-        'non_rapproches', 'ambigus', 'doublons', 'exclues_non_diffusibles', 'hors_secteur_public',
+        'non_rapproches', 'ambigus', 'doublons', 'exclues_non_diffusibles', 'exclues_opposees', 'hors_secteur_public',
         'emails_ajoutes', 'telephones_ajoutes', 'sites_ajoutes',
         'emails_mis_a_jour', 'telephones_mis_a_jour', 'sites_mis_a_jour',
         'inchanges', 'sites_confirmes', 'confirmations_differees', 'emails_en_quarantaine',
@@ -483,8 +486,9 @@ final class EnrichissementAnnuaire
         if (! $this->essai) {
             $requete->lockForUpdate();
         }
-        $fiches = $requete->get(['id', 'legal_form', 'insee_non_diffusible_le', 'email_generic', 'phone', 'website', 'website_method', 'metadata', 'signals', 'field_origins'])->keyBy('id');
+        $fiches = $requete->get(['id', 'siren', 'legal_form', 'insee_non_diffusible_le', 'email_generic', 'phone', 'website', 'website_method', 'metadata', 'signals', 'field_origins'])->keyBy('id');
         $protegees = $this->protegees(array_keys($rapprochements));
+        $opposees = $this->opposees($fiches->all(), $rapprochements);
 
         foreach ($rapprochements as $id => [$o, $mode]) {
             $fiche = $fiches->get($id);
@@ -500,6 +504,11 @@ final class EnrichissementAnnuaire
             }
             if ($fiche->insee_non_diffusible_le !== null) {
                 $this->bilan['exclues_non_diffusibles']++;
+
+                continue;
+            }
+            if (isset($opposees[$id])) {
+                $this->bilan['exclues_opposees']++;
 
                 continue;
             }
@@ -693,6 +702,32 @@ final class EnrichissementAnnuaire
         $s = (string) preg_replace('#^https?://(www\.)?#', '', $s);
 
         return rtrim($s, '/');
+    }
+
+    /**
+     * Les fiches dont l'organisation (SIREN de la FICHE), l'adresse connue ou
+     * l'adresse publiée par l'annuaire est opposée. UN appel par paquet, fait
+     * APRÈS le verrou des fiches, juste avant les écritures.
+     *
+     * @param  array<int, stdClass>  $fiches
+     * @param  array<int, array{0: OrganismeAnnuaire, 1: string}>  $rapprochements
+     * @return array<int, true>
+     */
+    private function opposees(array $fiches, array $rapprochements): array
+    {
+        $lignes = [];
+        foreach ($fiches as $id => $f) {
+            $lignes[$id . ':fiche'] = ['email' => $f->email_generic === null ? null : (string) $f->email_generic, 'siren' => $f->siren === null ? null : (string) $f->siren];
+            $lignes[$id . ':annuaire'] = ['email' => $rapprochements[$id][0]->email, 'siren' => null];
+        }
+        $opposees = [];
+        foreach ((new StatutOpposition)->pourLignes($this->workspaceId, $lignes) as $cle => $statut) {
+            if ($statut['opposee']) {
+                $opposees[(int) $cle] = true; // « 12:fiche » → 12
+            }
+        }
+
+        return $opposees;
     }
 
     /**

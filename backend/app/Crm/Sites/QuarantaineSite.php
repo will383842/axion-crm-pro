@@ -94,7 +94,7 @@ final class QuarantaineSite
             $metadata = json_decode($metadata, true);
         }
         $m = is_array($metadata) ? ($metadata[SiteFiable::CLE] ?? null) : null;
-        if (! is_array($m) || ($m['origine'] ?? null) !== CandidatsSite::ORIGINE
+        if (! is_array($m) || ! in_array($m['origine'] ?? null, CandidatsSite::ORIGINES_TROUVEES, true)
             || ! in_array($m['statut'] ?? null, SiteFiable::STATUTS_VERIFIES, true)) {
             return null;
         }
@@ -344,7 +344,7 @@ final class QuarantaineSite
     {
         $statuts = "'" . implode("', '", SiteFiable::STATUTS_VERIFIES) . "'";
 
-        return "(COALESCE({$alias}.metadata -> '" . SiteFiable::CLE . "' ->> 'origine', '') = '" . CandidatsSite::ORIGINE . "'"
+        return "(COALESCE({$alias}.metadata -> '" . SiteFiable::CLE . "' ->> 'origine', '') IN ('" . implode("', '", CandidatsSite::ORIGINES_TROUVEES) . "')"
             . " AND COALESCE({$alias}.metadata -> '" . SiteFiable::CLE . "' ->> 'statut', '') IN ({$statuts}))";
     }
 
@@ -457,7 +457,7 @@ final class QuarantaineSite
         return "COALESCE({$aliasMedia}.website_method LIKE '" . SiteFiable::PREFIXE_DEVINE . "%'"
             . " AND NOT EXISTS (SELECT 1 FROM companies qs_c WHERE qs_c.id = {$aliasMedia}.company_id"
             . " AND ((COALESCE(qs_c.metadata -> '" . SiteFiable::CLE . "' ->> 'statut', '') IN ({$statuts})"
-            . " AND (COALESCE(qs_c.metadata -> '" . SiteFiable::CLE . "' ->> 'origine', '') <> '" . CandidatsSite::ORIGINE . "'"
+            . " AND (COALESCE(qs_c.metadata -> '" . SiteFiable::CLE . "' ->> 'origine', '') NOT IN ('" . implode("', '", CandidatsSite::ORIGINES_TROUVEES) . "')"
             . ' OR ' . self::memeSiteExpr("{$aliasMedia}.website", 'qs_c.website') . '))'
             . " OR COALESCE(qs_c.metadata -> '" . SiteMedia::CLE . "' ->> 'statut', '') IN ({$statuts}))), false)";
     }

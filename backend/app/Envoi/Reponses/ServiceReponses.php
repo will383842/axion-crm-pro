@@ -87,9 +87,11 @@ final class ServiceReponses
                 [$ws, ...$paramsContact],
             );
 
+            $fiches = $this->fiches($ws, $lignes);
+            $etats = $this->extensionsStop($ws, array_values(array_filter($lignes, static fn ($l): bool => $l->auteur === 'humain' && $l->classement === 'stop')));
+
             return [
-                'data' => array_map(fn ($l): array => $this->resume($ws, $l)
-                    + ($l->auteur === 'humain' && $l->classement === 'stop' ? ['extension_stop' => $this->extensionStop($ws, $l)] : []), $lignes),
+                'data' => array_map(fn ($l): array => $this->resume($ws, $l, $fiches) + (isset($etats[$l->id]) ? ['extension_stop' => $etats[$l->id]] : []), $lignes),
                 'meta' => ['page' => $page, 'par_page' => $parPage, 'total' => $total, 'pages' => (int) ceil($total / $parPage)],
                 'par_file' => ['a_traiter' => (int) $compte->a_traiter, 'a_rattacher' => (int) $compte->a_rattacher, 'traitees' => (int) $compte->traitees],
                 // Décompte par classe dans la file demandée (filtre de l'écran) : ajout, le contrat existant n'est pas touché.
@@ -174,7 +176,7 @@ final class ServiceReponses
             }
 
             return [
-                'reponse' => $this->resume($ws, $l) + ['extension_stop' => $this->extensionStop($ws, $l)],
+                'reponse' => $this->resume($ws, $l) + ['extension_stop' => $this->extensionsStop($ws, [$l])[$l->id]],
                 'fil' => [[
                     'id' => 'r' . $l->id, 'sens' => 'recu', 'de' => Crypt::decryptString($l->expediteur_chiffre),
                     'le' => self::iso($l->recue_le), 'objet' => Crypt::decryptString($l->objet_chiffre),
@@ -198,14 +200,27 @@ final class ServiceReponses
     }
 
     /**
+     * Les fiches liées à ces réponses, en une requête.
+     *
+     * @param  list<LigneReponse>  $lignes
+     * @return array<int, \stdClass> contact => prénom, nom, organisation
+     */
+    private function fiches(string $ws, array $lignes): array
+    {
+        return DB::table('contacts as c')
+            ->leftJoin('companies as o', 'o.id', '=', 'c.company_id')
+            ->where('c.workspace_id', $ws)->whereIn('c.id', array_filter(array_column($lignes, 'contact_id')))
+            ->get(['c.id', 'c.first_name', 'c.last_name', 'o.denomination'])->keyBy('id')->all();
+    }
+
+    /**
      * @param  LigneReponse  $l
+     * @param  array<int, \stdClass>|null  $fiches  déjà lues pour toute la liste
      * @return array<string, mixed> forme `ReponseResume` du contrat
      */
-    private function resume(string $ws, object $l): array
+    private function resume(string $ws, object $l, ?array $fiches = null): array
     {
-        $fiche = $l->contact_id === null ? null : DB::table('contacts as c')
-            ->leftJoin('companies as o', 'o.id', '=', 'c.company_id')
-            ->where('c.workspace_id', $ws)->where('c.id', $l->contact_id)->first(['c.first_name', 'c.last_name', 'o.denomination']);
+        $fiche = $l->contact_id === null ? null : (($fiches ?? $this->fiches($ws, [$l]))[$l->contact_id] ?? null);
 
         return [
             'id' => (string) $l->id,
@@ -286,12 +301,11 @@ final class ServiceReponses
     /**
      * L'entreprise qu'un STOP étendu viserait. Plusieurs possibles : on ne devine pas.
      *
-     * @param  LigneReponse  $l
+     * @param  array<int, string>  $entreprises  fiche => SIREN
      * @return array{0: string, 1: int|null, 2: string} [possible | entreprise_inconnue | sans_siren, fiche, SIREN]
      */
-    private function cible(string $ws, object $l): array
+    private static function cible(array $entreprises): array
     {
-        $entreprises = $this->effets->entreprises($ws, $l);
         if (count($entreprises) !== 1) {
             return ['entreprise_inconnue', null, ''];
         }
@@ -308,7 +322,7 @@ final class ServiceReponses
      */
     private function etendre(string $ws, object $l): string
     {
-        [$etat, , $siren] = $this->cible($ws, $l);
+        [$etat, , $siren] = self::cible($this->effets->entreprises($ws, $l));
         if ($etat !== 'possible') {
             return $etat;
         }
@@ -318,21 +332,37 @@ final class ServiceReponses
     }
 
     /**
-     * Ce que l'écran dit AVANT le geste : même calcul que `etendre`, aucune écriture. `exclue` : aujourd'hui, STOP ou liste du site.
+     * Ce que l'écran dit AVANT le geste : même issue que `etendre`, aucune écriture, un nombre borné de requêtes. `exclue` : aujourd'hui,
+     * STOP ou liste du site. État illisible : `inconnu`, jamais « non exclue », et les réponses restent lisibles (point de reprise).
      *
-     * @param  LigneReponse  $l
-     * @return array{etat: string, exclue: bool, organisation: string|null}
+     * @param  list<LigneReponse>  $lignes
+     * @return array<int, array{etat: string, exclue: bool|null, organisation: string|null}> par réponse
      */
-    private function extensionStop(string $ws, object $l): array
+    private function extensionsStop(string $ws, array $lignes): array
     {
-        [$etat, $fiche, $siren] = $this->cible($ws, $l);
-        $nom = $fiche === null ? null : DB::table('companies')->where('workspace_id', $ws)->where('id', $fiche)->first(['denomination', 'deleted_at'])?->denomination;
+        if ($lignes === []) {
+            return [];
+        }
+        try {
+            return DB::transaction(function () use ($ws, $lignes): array {
+                $entreprises = $this->effets->entreprisesParLot($ws, $lignes);
+                $cibles = array_map(static fn ($l): array => self::cible($entreprises[$l->id] ?? []), array_column($lignes, null, 'id'));
+                $noms = DB::table('companies')->where('workspace_id', $ws)->whereIn('id', array_filter(array_column($cibles, 1)))->get(['id', 'denomination', 'deleted_at'])->keyBy('id');
+                $sirens = array_values(array_unique(array_column(array_filter($cibles, static fn (array $c): bool => $c[0] === 'possible'), 2)));
+                $stops = NePasDemarcher::stopsEnVigueur($sirens);
+                $exclues = NePasDemarcher::exclues($ws, $sirens);
 
-        return [
-            'etat' => $etat === 'possible' && NePasDemarcher::stopEnVigueur($siren) ? 'enregistree' : $etat,
-            'exclue' => $etat === 'possible' && NePasDemarcher::exclues($ws, [$siren]) !== [],
-            'organisation' => $nom === null ? null : (string) $nom,
-        ];
+                return array_map(static fn (array $c): array => [
+                    'etat' => $c[0] === 'possible' && isset($stops[$c[2]]) ? 'enregistree' : $c[0],
+                    'exclue' => $c[0] === 'possible' && isset($exclues[$c[2]]),
+                    'organisation' => $c[1] === null ? null : $noms->get($c[1])?->denomination,
+                ], $cibles);
+            });
+        } catch (\Throwable $e) {
+            report($e);
+
+            return array_fill_keys(array_column($lignes, 'id'), ['etat' => 'inconnu', 'exclue' => null, 'organisation' => null]);
+        }
     }
 
     /**

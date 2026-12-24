@@ -3,12 +3,12 @@ import { Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button, QueryErrorState, RelecturePerdue, Skeleton } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
-import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, ECHEC_CLASSEMENT, ECHEC_STOP, EFFET_SUGGESTION, PERDU_CLASSEMENT, STOP_A_REDEMANDER, formaterDate, initiales, nomComplet, type Classement } from './libelles';
+import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, ECHEC_CLASSEMENT, ECHEC_STOP, EFFET_SUGGESTION, PERDU_CLASSEMENT, STOP_A_REDEMANDER, formaterDate, initiales, nomComplet, type Classement } from './libelles';
 import { FilMessages } from './FilMessages';
 import { FormulaireReponse } from './FormulaireReponse';
 import { Initiales, PastilleClassement } from './PastilleClassement';
 import { ModaleStop } from './ModaleStop';
-import { useClasser, useDetailReponse, type ReponseApresGeste } from './requetes';
+import { classementHorsLigne, useClasser, useDetailReponse, type ReponseApresGeste } from './requetes';
 
 export interface DetailReponseProps {
   id: string;
@@ -44,6 +44,7 @@ export function DetailReponse({ id, stopOuvert, onStopOuvert, onGeste }: DetailR
 
   function classerEn(classement: Classement, options: { creer_tache?: boolean; toute_organisation?: boolean } = {}) {
     setErreur(null);
+    if (classementHorsLigne(classement)) { setErreur({ stop: false, texte: CLASSEMENT_HORS_LIGNE }); return; }
     classer.mutate(
       { id, classement, ...options },
       {

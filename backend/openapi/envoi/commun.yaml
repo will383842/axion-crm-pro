@@ -320,11 +320,11 @@ components:
       properties:
         etat:
           type: string
-          enum: [possible, enregistree, entreprise_inconnue, sans_siren]
+          enum: [possible, enregistree, entreprise_inconnue, sans_siren, inconnu]
           description: |
             `enregistree` : un STOP sans date de fin vaut déjà pour cette entreprise. `entreprise_inconnue` (aucune entreprise certaine,
-            ou plusieurs possibles) et `sans_siren` : l'extension est impossible.
-        exclue: { type: boolean, description: L'entreprise est exclue des campagnes aujourd'hui (STOP ou liste du site). }
+            ou plusieurs possibles) et `sans_siren` : l'extension est impossible. `inconnu` : l'état n'a pas pu être lu.
+        exclue: { type: [boolean, 'null'], description: L'entreprise est exclue des campagnes aujourd'hui (STOP ou liste du site). Nul si l'état est `inconnu`. }
         organisation: { oneOf: [{ type: string }, { type: 'null' }], description: Entreprise visée (fiche gardée après une fusion). }
     VersionMessage:
       type: object

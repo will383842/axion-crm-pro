@@ -29,6 +29,7 @@ export const EFFET_SUGGESTION: Record<Classement, string> = {
 };
 
 export const ECHEC_CLASSEMENT = 'Le classement n’a pas pu être enregistré. Rien n’est perdu : réessayez dans un instant.';
+export const CLASSEMENT_HORS_LIGNE = 'Vous êtes hors ligne : rien n’est parti et le classement n’a pas changé. Recommencez au retour de la connexion.';
 export const PERDU_CLASSEMENT = 'Regardez si la réponse est encore à traiter avant de recommencer.';
 export const ECHEC_STOP = 'Le STOP n’a pas été enregistré : cette personne n’est pas encore à l’écart. Réessayez.';
 export const STOP_A_REDEMANDER = 'Confirmez de nouveau le STOP : le demander deux fois est sans risque.';
@@ -44,7 +45,8 @@ export const ECHEC_EXTENSION = 'L’extension à toute l’organisation n’a pa
 export const EXTENSION_A_REDEMANDER = 'Redemandez l’extension : la demander deux fois est sans risque.';
 
 /** Avant le geste : l'entreprise est-elle déjà exclue, et sinon peut-on l'exclure ? */
-export function etatEntreprise({ etat, exclue }: ExtensionStop): string {
+export function etatEntreprise({ etat, exclue }: Pick<ExtensionStop, 'etat' | 'exclue'>): string {
+  if (etat === 'inconnu') return 'État de l’entreprise inconnu : il n’a pas pu être lu. Rechargez la page.';
   if (etat === 'enregistree') return 'Entreprise déjà exclue : les campagnes ne lui écrivent plus.';
   if (etat === 'entreprise_inconnue') return 'Extension à toute l’organisation impossible : aucune entreprise certaine n’est liée à cette réponse.';
   if (etat === 'sans_siren') return 'Extension à toute l’organisation impossible : cette entreprise n’a pas de SIREN dans le CRM.';

@@ -8,8 +8,9 @@ import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useP
 import { OngletsReponses } from './OngletsReponses';
 import { Initiales, PastilleClassement } from './composants/PastilleClassement';
 import { ModaleStop } from './composants/ModaleStop';
-import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, EXTENSION, EXTENSION_A_REDEMANDER, STOP_A_REDEMANDER, etatEntreprise, formaterDate, initiales, nomComplet, type Classement, type Reponse } from './composants/libelles';
-import { useAnnuler, useClasser, useListeReponses } from './composants/requetes';
+import { PagesReponses } from './composants/PagesReponses';
+import { CLASSEMENTS, CLASSEMENTS_AVEC_TACHE, CLASSEMENT_HORS_LIGNE, EXTENSION, EXTENSION_A_REDEMANDER, STOP_A_REDEMANDER, etatEntreprise, formaterDate, initiales, nomComplet, type Classement, type Reponse } from './composants/libelles';
+import { classementHorsLigne, useAnnuler, useClasser, useListeReponses } from './composants/requetes';
 
 const FILTRES = Object.keys(CLASSEMENTS).filter((c) => c !== 'a_rattacher') as Classement[];
 const PHRASE_STOP = 'Opposition définitive : elle ne s’annule pas depuis cet écran.';
@@ -22,7 +23,7 @@ export function ReponsesTraiteesPage() {
   const idFiltre = useId();
   const [q, setQ] = useState('');
   const [classement, setClassement] = useState('');
-  const liste = useListeReponses('traitees', q, classement);
+  const { liste, haut, pagination } = useListeReponses('traitees', q, classement);
   const reponses = liste.data?.data ?? [];
   const classer = useClasser();
   const annuler = useAnnuler();
@@ -43,10 +44,17 @@ export function ReponsesTraiteesPage() {
   // Extension à la réponse perdue : la ligne relue dit si l'entreprise est maintenant exclue pour de bon.
   const relue = geste?.type === 'etendre' ? reponses.find((r) => r.id === geste.reponse.id) : undefined;
   useConfirmeParRelecture(classer, relue?.extension_stop?.etat === 'enregistree', () => { setExtension('enregistree'); fermer(); });
+  /** Rien n'est parti et rien ne partira seul : dit dans la page, fenêtre fermée. */
+  function refuseHorsLigne(classement: Classement): boolean {
+    const horsLigne = classementHorsLigne(classement);
+    if (horsLigne) { setRefus(CLASSEMENT_HORS_LIGNE); fermer(); }
+    return horsLigne;
+  }
   function corriger(r: Reponse, classement: Classement, toutesOrganisation = false, dejaStop = false) {
     setRefus(null);
     setExtension(null);
     setStopPerdu(false);
+    if (refuseHorsLigne(classement)) return;
     classer.mutate(
       { id: String(r.id), classement, ...(CLASSEMENTS_AVEC_TACHE.includes(classement) ? { creer_tache: true } : {}), ...(toutesOrganisation ? { toute_organisation: true } : {}), ...(dejaStop ? { dejaStop } : {}) },
       {
@@ -58,12 +66,13 @@ export function ReponsesTraiteesPage() {
   }
   function annulerClassement(r: Reponse) {
     setRefus(null);
+    if (refuseHorsLigne(r.classement)) return;
     annuler.mutate({ id: String(r.id) }, { onSuccess: fermer, onError: enEchec });
   }
   const aTraiter = liste.data?.par_file.a_traiter;
 
   return (
-    <div>
+    <div ref={haut} tabIndex={-1} className="outline-none">
       <PageHeader title="Réponses traitées" surTitre={NOM_DU_PRODUIT[produit]} subtitle="Les réponses déjà classées. Les données sont toujours conservées." />
       <OngletsReponses />
       {aTraiter !== undefined ? (
@@ -113,7 +122,7 @@ export function ReponsesTraiteesPage() {
                 {r.classement === 'stop' ? (
                   <div className="flex basis-full flex-col items-start gap-2 text-xs text-slate-600 sm:max-w-xs sm:basis-auto">
                     <p className="font-medium">{PHRASE_STOP}</p>
-                    {r.extension_stop ? <p>{etatEntreprise(r.extension_stop)}</p> : null}
+                    <p>{etatEntreprise(r.extension_stop ?? { etat: 'inconnu', exclue: null })}</p>
                     {r.extension_stop?.etat === 'possible' ? (
                       <Button variant="secondary" className="max-md:h-11" aria-label={`Étendre à toute l’organisation le STOP de ${nomComplet(r)}`} onClick={() => setGeste({ type: 'etendre', reponse: r })}>Étendre à toute l’organisation</Button>
                     ) : null}
@@ -128,6 +137,7 @@ export function ReponsesTraiteesPage() {
             ))}
           </ul>
         )}
+        {liste.isError ? null : <PagesReponses {...pagination} />}
       </div>
       {geste?.type === 'corriger' ? (
         <Modal

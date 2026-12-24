@@ -4,7 +4,7 @@
  * ouvertures ne sont pas mesurées : on ne les affiche pas.
  */
 import { Link } from '@tanstack/react-router';
-import { Card, CardEyebrow, CardHeader, CardTitle } from '@/components/ui';
+import { Card, CardEyebrow, CardHeader, CardTitle, SiDroit } from '@/components/ui';
 
 export interface EnvoiFiche {
   campagne: string;
@@ -41,13 +41,15 @@ export function EnvoisRecusCard({ companyId, envois }: { companyId: number; envo
         </ul>
       )}
       <div className="mt-3 flex flex-wrap gap-2">
-        <Link
-          to={'/envoi/campagnes/nouvelle'}
-          search={{ entreprise: String(companyId) } as never}
-          className="inline-flex h-9 items-center justify-center rounded-lg bg-white px-4 text-sm font-medium text-slate-900 shadow-sm ring-1 ring-slate-200 hover:bg-slate-50 max-sm:h-11"
-        >
-          Ajouter à une campagne
-        </Link>
+        <SiDroit droit="gererEspace">
+          <Link
+            to={'/envoi/campagnes/nouvelle'}
+            search={{ entreprise: String(companyId) } as never}
+            className="inline-flex h-9 items-center justify-center rounded-lg bg-white px-4 text-sm font-medium text-slate-900 shadow-sm ring-1 ring-slate-200 hover:bg-slate-50 max-sm:h-11"
+          >
+            Ajouter à une campagne
+          </Link>
+        </SiDroit>
         <Link
           to={'/envoi/sante/chercher'}
           className="inline-flex h-9 items-center justify-center rounded-lg px-4 text-sm font-medium text-slate-700 hover:bg-slate-100 max-sm:h-11"

@@ -14,7 +14,7 @@
  */
 import { Link, useRouterState } from '@tanstack/react-router';
 import { Menu, Plus, Search as SearchIcon } from 'lucide-react';
-import { GlobalSearch, IconButton } from '@/components/ui';
+import { GlobalSearch, IconButton, SiDroit } from '@/components/ui';
 import { libelleDeChemin } from './AutoBreadcrumbs';
 import { NotificationsBell } from './NotificationsBell';
 import { UserMenu } from './UserMenu';
@@ -101,15 +101,17 @@ export function Header({ onOpenMobileSidebar, onOpenMobileSearch }: HeaderProps)
       {/* User menu */}
       <UserMenu />
 
-      {/* Seule porte de création de campagne (la route n'existe que si l'espace Envoi est visible). */}
+      {/* Seule porte de création de campagne (la route n'existe que si l'espace Envoi est visible) ; masquée sans le droit d'en créer. */}
       {visibles.envoi ? (
-        <Link
-          to="/envoi/campagnes/nouvelle"
-          className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 max-sm:min-w-[44px] max-sm:justify-center sm:min-h-[36px] rounded-lg bg-brand-600 px-3 text-sm font-semibold text-white transition hover:bg-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
-        >
-          <Plus className="h-4 w-4" aria-hidden />
-          <span className="max-sm:sr-only">Nouvelle campagne</span>
-        </Link>
+        <SiDroit droit="gererEspace">
+          <Link
+            to="/envoi/campagnes/nouvelle"
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 max-sm:min-w-[44px] max-sm:justify-center sm:min-h-[36px] rounded-lg bg-brand-600 px-3 text-sm font-semibold text-white transition hover:bg-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+          >
+            <Plus className="h-4 w-4" aria-hidden />
+            <span className="max-sm:sr-only">Nouvelle campagne</span>
+          </Link>
+        </SiDroit>
       ) : null}
     </header>
   );

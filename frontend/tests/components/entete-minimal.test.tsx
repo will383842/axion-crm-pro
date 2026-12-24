@@ -3,6 +3,7 @@
  * seule porte de création de campagne de l'interface.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
@@ -32,7 +33,12 @@ vi.mock('@/features/socle/EtatEnvois', () => ({ FeuDesEnvois: () => <span data-f
 
 const { Header } = await import('@/components/layout/Header');
 
-const monter = () => render(<Header onOpenMobileSidebar={() => {}} onOpenMobileSearch={() => {}} />);
+/** `moi` : la réponse de `/auth/me`. Absente : droits pas encore lus. */
+const monter = (moi?: { permissions: string[] }) => {
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
+  if (moi !== undefined) client.setQueryData(['auth', 'me'], moi);
+  return render(<QueryClientProvider client={client}><Header onOpenMobileSidebar={() => {}} onOpenMobileSearch={() => {}} /></QueryClientProvider>);
+};
 
 describe('CRM2-01 — en-tête minimal', () => {
   beforeEach(() => {
@@ -50,6 +56,14 @@ describe('CRM2-01 — en-tête minimal', () => {
     const boutons = screen.getAllByRole('link', { name: 'Nouvelle campagne' });
     expect(boutons).toHaveLength(1);
     expect(boutons[0]).toHaveAttribute('href', '/envoi/campagnes/nouvelle');
+  });
+
+  it('« Nouvelle campagne » est masqué sans le droit d’en créer, visible avec', () => {
+    const { unmount } = monter({ permissions: ['companies.view', 'users.manage'] });
+    expect(screen.queryByRole('link', { name: 'Nouvelle campagne' })).toBeNull();
+    unmount();
+    monter({ permissions: ['workspaces.manage'] });
+    expect(screen.getByRole('link', { name: 'Nouvelle campagne' })).toBeInTheDocument();
   });
 
   it('garde « Tout arrêter » et le feu des envois visibles dans l’en-tête d’Envoi, sur toute page', () => {

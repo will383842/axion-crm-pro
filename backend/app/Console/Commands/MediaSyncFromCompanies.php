@@ -107,7 +107,11 @@ class MediaSyncFromCompanies extends Command
             $candidats,
             [$espace],
             MediasOpposes::DE_MEDIA_ET_FICHE,
-            static fn (string $permis): array => [DB::affectingStatement($site, [$espace, $permis]), DB::affectingStatement($contact, [$espace, $permis])],
+            static fn (string $permis, string $fermees): array => [
+                DB::affectingStatement($site, [$espace, $permis]),
+                DB::affectingStatement(MediasOpposes::sansAdresseFermee($contact, 'm.id', 'c.email_generic', $fermees), [$espace, $permis]),
+            ],
+            'c',
         );
         [$siteSynced, $contactSynced] = $lignes + [0, 0];
 

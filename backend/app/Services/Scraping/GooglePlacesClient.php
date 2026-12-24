@@ -192,6 +192,12 @@ class GooglePlacesClient
         }
     }
 
+    /** `searchText` peut-il partir chez Google, et donc coûter ? Faux : simulacre, clé absente ou quota épuisé. */
+    public function appelPayant(): bool
+    {
+        return ! config('services.scrapers.mock', true) && config('services.google.places.api_key') && ! $this->isQuotaExceeded();
+    }
+
     /**
      * Sprint H12 — Quota mensuel free tier ($200/mois crédit Maps Platform).
      * Default 11500 (laisse une marge de 500 sur les 12K free).

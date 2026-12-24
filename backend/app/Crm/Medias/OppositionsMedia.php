@@ -20,7 +20,8 @@ use stdClass;
  *     et celui de TOUT journaliste connu, même non opposé : c'est le numéro
  *     d'une personne, pas celui du média.
  *
- * Les lignes à la corbeille comptent : un refus reste un refus.
+ * Les lignes à la corbeille comptent : un refus reste un refus. Un rebond dur SANS
+ * opposition ne ferme que l'adresse, pas le média qui la porte (`GardeCoordonnees`).
  *
  * Ces règles sont jouées DEUX fois : à la lecture des pages, puis par `retirer`
  * sur les lignes verrouillées, juste avant d'écrire ou de proposer. Un refus
@@ -109,7 +110,7 @@ final class OppositionsMedia
     {
         $lignes = array_map(static fn (?string $a): array => ['email' => $a, 'siren' => $siren], $adresses === [] ? [null] : $adresses);
 
-        return in_array(true, array_column($this->statut->pourLignes($this->workspaceId, $lignes), 'opposee'), true)
+        return in_array(true, array_column($this->statut->pourLignes($this->workspaceId, $lignes, sansRebondsDurs: true), 'opposee'), true)
             || ($telephones !== [] && NumeroOppose::parmi($this->workspaceId, $telephones));
     }
 
@@ -132,7 +133,7 @@ final class OppositionsMedia
             return [[], [], true];
         }
         $companyId = $fiche === null ? null : (int) $fiche->id;
-        $refusees = $this->adressesRefusees($adresses, $companyId);
+        $refusees = array_intersect_key($adresses, array_flip($this->adressesRefusees(self::surLaFiche($adresses, $companyId))));
         [$opposes, $personnes] = $this->numerosParRaison($numeros, $companyId);
 
         return [array_values(array_diff($adresses, $refusees)), array_values(array_diff($numeros, $opposes, $personnes)), $refusees !== [] || $opposes !== []];
@@ -140,29 +141,59 @@ final class OppositionsMedia
 
     public function adresseRefusee(string $adresse, ?int $companyId): bool
     {
-        return $this->adressesRefusees([$adresse], $companyId) !== [];
+        return $this->adressesRefusees(self::surLaFiche([$adresse], $companyId)) !== [];
+    }
+
+    /**
+     * Celles de ces écritures d'adresse qu'il faut refuser, relues maintenant pour tout le lot : le média ou sa chaîne sont opposés, ou
+     * l'adresse est fermée. Média absent : il n'existe pas encore.
+     *
+     * @param  array<array-key, array{adresse: string, media: ?int, chaine: ?int}>  $demandes  adresse en minuscules
+     * @return list<array-key> leurs clés
+     */
+    public function refusees(array $demandes): array
+    {
+        $ids = array_values(array_unique(array_filter([...array_column($demandes, 'media'), ...array_column($demandes, 'chaine')])));
+        $opposes = MediasOpposes::parmi($this->workspaceId, 'm.id', MediasOpposes::MEDIA_ET_FICHE, MediasOpposes::DE_MEDIA_ET_FICHE, $ids);
+        $fiches = array_column(DB::select('SELECT id, company_id FROM media WHERE id = ANY(?::bigint[])', [MediasOpposes::tableau($ids)]), 'company_id', 'id');
+        $parMedia = array_keys(array_filter($demandes, static fn (array $d): bool => array_intersect([$d['media'], $d['chaine']], $opposes) !== []));
+        $parAdresse = $this->adressesRefusees(array_map(static fn (array $d): array => ['adresse' => $d['adresse'], 'fiche' => $fiches[$d['media'] ?? 0] ?? null], $demandes));
+
+        return array_values(array_unique([...$parMedia, ...$parAdresse]));
+    }
+
+    /**
+     * @param  array<array-key, string>  $adresses
+     * @return array<array-key, array{adresse: string, fiche: ?int}>
+     */
+    private static function surLaFiche(array $adresses, ?int $companyId): array
+    {
+        return array_map(static fn (string $a): array => ['adresse' => $a, 'fiche' => $companyId], $adresses);
     }
 
     /**
      * Une lecture par source pour toute la liste, jamais une par adresse.
      *
-     * @param  list<string>  $adresses  en minuscules
-     * @return list<string> celles qu'on ne peut pas écrire
+     * @param  array<array-key, array{adresse: string, fiche: ?int}>  $demandes  adresse en minuscules, fiche du média
+     * @return list<array-key> les clés de celles qu'on ne peut pas écrire, rebond dur compris
      */
-    private function adressesRefusees(array $adresses, ?int $companyId): array
+    private function adressesRefusees(array $demandes): array
     {
-        if ($adresses === []) {
+        if ($demandes === []) {
             return [];
         }
-        $statuts = $this->statut->pourLignes($this->workspaceId, array_map(static fn (string $a): array => ['email' => $a, 'siren' => null], $adresses));
+        $adresses = array_values(array_unique(array_column($demandes, 'adresse')));
+        $statuts = $this->statut->pourLignes($this->workspaceId, array_map(static fn (array $d): array => ['email' => $d['adresse'], 'siren' => null], $demandes));
         $parmi = 'IN (' . implode(', ', array_fill(0, count($adresses), '?')) . ')';
+        $journalistes = DB::table('journalists')->where('workspace_id', $this->workspaceId)->whereRaw("lower(btrim(email::text)) {$parmi}", $adresses)
+            ->where(static fn ($q) => $q->where('opt_out', true)->orWhereNotNull('deleted_at'))->pluck(DB::raw('lower(btrim(email::text)) AS adresse'))->all();
+        $contacts = array_map(static fn (stdClass $c): string => $c->fiche . '|' . $c->adresse, DB::select(
+            "SELECT c.company_id AS fiche, lower(btrim(c.email::text)) AS adresse FROM contacts c WHERE c.workspace_id = ? AND c.company_id = ANY(?::bigint[]) AND lower(btrim(c.email::text)) {$parmi} AND " . self::CONTACT_REFUSE,
+            [$this->workspaceId, MediasOpposes::tableau(array_values(array_unique(array_filter(array_column($demandes, 'fiche'))))), ...$adresses],
+        ));
 
-        return array_values(array_unique([
-            ...array_filter($adresses, static fn (int $n): bool => $statuts[$n]['opposee'], ARRAY_FILTER_USE_KEY),
-            ...DB::table('journalists')->where('workspace_id', $this->workspaceId)->whereRaw("lower(btrim(email::text)) {$parmi}", $adresses)
-                ->where(static fn ($q) => $q->where('opt_out', true)->orWhereNotNull('deleted_at'))->pluck(DB::raw('lower(btrim(email::text)) AS adresse'))->all(),
-            ...array_column(DB::select("SELECT lower(btrim(c.email::text)) AS adresse FROM contacts c WHERE c.workspace_id = ? AND c.company_id = ? AND lower(btrim(c.email::text)) {$parmi} AND " . self::CONTACT_REFUSE, [$this->workspaceId, $companyId, ...$adresses]), 'adresse'),
-        ]));
+        return array_keys(array_filter($demandes, static fn (array $d, int|string $cle): bool => $statuts[$cle]['opposee']
+            || in_array($d['adresse'], $journalistes, true) || in_array($d['fiche'] . '|' . $d['adresse'], $contacts, true), ARRAY_FILTER_USE_BOTH));
     }
 
     /**

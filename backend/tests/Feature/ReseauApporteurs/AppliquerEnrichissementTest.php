@@ -26,7 +26,7 @@ uses(TestCase::class, RefreshDatabase::class);
 
 beforeEach(function (): void {
     config([
-        // Verrous levés POUR LE TEST : en vrai, le drapeau est faux et la colonne `charge` hors-portée (test « éteint » ci-dessous).
+        // Drapeau ouvert POUR LE TEST : en vrai, il est faux (test « éteint » ci-dessous).
         'crm.ingest.reseau_enrichissements_enabled' => true,
         'crm.ingest.reseau_enrichissements_charge_classement' => 'couverte',
         'crm.ingest.reseau_enrichissements_journal_classement' => 'couverte',

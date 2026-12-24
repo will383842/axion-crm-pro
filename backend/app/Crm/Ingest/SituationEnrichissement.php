@@ -5,7 +5,10 @@ namespace App\Crm\Ingest;
 use App\Crm\FichesProtegees;
 use App\Crm\Propositions\Propositions;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
+use App\Crm\Rgpd\MiseAEcart;
+use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Crm\Sites\SiteFiable;
+use App\Exceptions\OppositionsIllisibles;
 use App\Models\Company;
 use App\Models\Contact;
 use App\Models\User;
@@ -70,9 +73,12 @@ final class SituationEnrichissement
         $candidats = AppliquerEnrichissement::candidats($l->candidats) ?? [Propositions::ENTREPRISE => [], Propositions::PERSONNE => []];
         $entreprises = Company::query()->withTrashed()->where('workspace_id', $espace)->whereIn('id', array_keys($candidats[Propositions::ENTREPRISE]))
             ->get(['id', 'metadata', 'field_origins', 'deleted_at', ...array_values(self::COLONNES[Propositions::ENTREPRISE])]);
+        // Effacée à sa demande, une personne ne se montre plus, même comme candidate. La validation, elle, la relit et refuse.
         $personnes = Contact::query()->withTrashed()->where('workspace_id', $espace)->whereIn('id', array_keys($candidats[Propositions::PERSONNE]))
+            ->whereRaw("NOT (deleted_at IS NOT NULL AND COALESCE(metadata ->> 'motif', '') = ?)", [MiseAEcart::MOTIF_EFFACEMENT])
             ->get(['id', 'company_id', 'field_origins', 'deleted_at', ...array_values(self::COLONNES[Propositions::PERSONNE])]);
-        $rendre = static fn (string $entite, Company|Contact $m): array => ['motif' => $candidats[$entite][(int) $m->id]] + self::candidate($entite, $m->toArray(), $transmis[$entite] ?? []);
+        $fermees = static fn (Contact $m): array => self::fermees($espace, (int) $m->company_id, $transmis[Propositions::PERSONNE] ?? []);
+        $rendre = static fn (string $entite, Company|Contact $m): array => ['motif' => $candidats[$entite][(int) $m->id]] + self::candidate($entite, $m->toArray(), $transmis[$entite] ?? [], $m instanceof Contact ? $fermees($m) : []);
 
         return [
             'id' => (int) $l->id, 'type' => $l->type, 'statut' => $l->statut, 'action_proposee' => $l->action_proposee, 'recu_le' => $l->recu_le,
@@ -89,11 +95,17 @@ final class SituationEnrichissement
         $q = DB::table('reseau_enrichissements')->where('workspace_id', $espace)->whereNotNull('decidee_le');
         $total = (clone $q)->count();
         $lignes = $q->orderByDesc('decidee_le')->orderByDesc('id')->forPage($page, $parPage)
-            ->get(['id', 'type', 'statut', 'lot_id', 'cible_entreprise_id', 'cible_contact_id', 'decidee_par', 'decidee_le']);
+            ->get(['id', 'type', 'statut', 'charge', 'lot_id', 'cible_entreprise_id', 'cible_contact_id', 'decidee_par', 'decidee_le']);
+        $ecartees = $lignes->filter(static fn (stdClass $l): bool => TransmissionsDuDemandeur::estEcartee((array) json_decode((string) $l->charge, true), null))->pluck('id')->all();
         $gestes = DB::table('reseau_enrichissements_journal')->where('workspace_id', $espace)->whereIn('enrichissement_id', $lignes->pluck('id')->all())->orderBy('id')
             ->get(['enrichissement_id', 'lot_id', 'entite', 'entite_id', 'geste', 'champ', 'valeur_avant', 'valeur_apres', 'origine_avant', 'par', 'le'])->groupBy('enrichissement_id');
         $comptes = User::query()->withTrashed()->whereIn('id', [...$lignes->pluck('decidee_par')->filter()->all(), ...$gestes->flatten()->pluck('par')->filter()->all()])->pluck('name', 'id');
         $limite = now()->subDays(AnnulerLotEnrichissement::JOURS);
+
+        $personnes = $gestes->flatten()->where('entite', Propositions::PERSONNE);
+        $effacees = $personnes->isEmpty() ? [] : Contact::query()->onlyTrashed()->where('workspace_id', $espace)->whereIn('id', $personnes->pluck('entite_id')->unique()->all())
+            ->whereRaw("metadata ->> 'motif' = ?", [MiseAEcart::MOTIF_EFFACEMENT])->pluck('id')->all();
+        $cachee = static fn (stdClass $g): bool => $g->entite === Propositions::PERSONNE && (in_array($g->enrichissement_id, $ecartees, true) || in_array($g->entite_id, $effacees, true));
 
         return ['total' => $total, 'data' => array_values($lignes->map(static fn (stdClass $l): array => [
             'id' => (int) $l->id, 'type' => $l->type, 'statut' => $l->statut,
@@ -104,7 +116,8 @@ final class SituationEnrichissement
             'gestes' => array_values(($gestes[$l->id] ?? collect())->map(static fn (stdClass $g): array => [
                 'geste' => $g->geste, 'entite' => $g->entite, 'entite_id' => (int) $g->entite_id, 'champ' => $g->champ,
                 // Ni l'empreinte d'une fiche créée, ni le numéro d'une proposition : ce sont des repères internes.
-                'valeur_avant' => self::masquerColonne($g->champ, $g->valeur_avant), 'valeur_apres' => $g->geste === 'fiche_creee' ? null : self::masquerColonne($g->champ, $g->valeur_apres),
+                // Personne mise à l'écart par une demande d'effacement : le geste reste au journal, ses valeurs ne se montrent plus.
+                'valeur_avant' => $cachee($g) ? null : self::masquerColonne($g->champ, $g->valeur_avant), 'valeur_apres' => $g->geste === 'fiche_creee' || $cachee($g) ? null : self::masquerColonne($g->champ, $g->valeur_apres),
                 'origine_avant' => $g->geste === 'rattachement' ? null : self::origineLisible(JournalEnrichissement::lireOrigine($g->origine_avant)[0]), 'le' => $g->le, 'par' => $comptes[$g->par] ?? null,
             ])->all()),
         ])->all())];
@@ -124,11 +137,11 @@ final class SituationEnrichissement
         };
     }
 
-    /** @return array<string, ?array<string, mixed>> vide : charge vidée (opposée, effacée) */
+    /** @return array<string, ?array<string, mixed>> vide : charge vidée (opposée, effacée), ou personne mise à l'écart par une demande d'effacement */
     private static function transmis(stdClass $ligne): array
     {
         $charge = json_decode((string) $ligne->charge, true, 512, JSON_THROW_ON_ERROR);
-        if (! is_array($charge) || ! is_array($charge['entreprise'] ?? null)) {
+        if (! is_array($charge) || ! is_array($charge['entreprise'] ?? null) || TransmissionsDuDemandeur::estEcartee($charge, 0)) {
             return [];
         }
         $garder = static fn (string $entite, array $v): array => array_intersect_key($v, self::COLONNES[$entite]);
@@ -157,9 +170,10 @@ final class SituationEnrichissement
      *
      * @param  array<string, mixed>  $f  fiche SÉRIALISÉE par son modèle
      * @param  array<string, mixed>  $transmis
+     * @param  list<string>  $fermees  clés transmises qui ne seront pas écrites
      * @return array<string, mixed>
      */
-    private static function candidate(string $entite, array $f, array $transmis): array
+    private static function candidate(string $entite, array $f, array $transmis, array $fermees): array
     {
         $fiche = (object) $f;
         $entreprise = (int) ($entite === Propositions::ENTREPRISE ? $f['id'] : $f['company_id']);
@@ -172,11 +186,30 @@ final class SituationEnrichissement
                 continue;
             }
             $effet = $nouvelle === null ? 'garde' : self::effet($fiche, $entite . '.' . $cle, $colonne, $avant, $nouvelle, $entreprise);
+            $effet = in_array($cle, $fermees, true) && in_array($effet, ['rempli', 'conflit'], true) ? 'laisse' : $effet;
             $champs[] = ['champ' => $entite . '.' . $cle, 'avant' => self::masquerColonne($colonne, $avant), 'origine_avant' => $origines[$colonne] ?? null,
                 'transmis' => self::masquerColonne($colonne, $nouvelle), 'apres' => self::masquerColonne($colonne, $effet === 'rempli' ? $nouvelle : $avant), 'effet' => $effet];
         }
 
         return ['id' => (int) $f['id'], 'entreprise_id' => $entreprise, 'a_la_corbeille' => $f['deleted_at'] !== null, 'protegee' => FichesProtegees::estProtegee($entreprise), 'champs' => $champs];
+    }
+
+    /**
+     * L'adresse ou le numéro transmis qu'on n'écrira pas dans cette entreprise ({@see AppliquerEnrichissement::permises()}). Oppositions illisibles : les
+     * deux, comme la validation, qui échouera.
+     *
+     * @param  array<string, mixed>  $personne
+     * @return list<string>
+     */
+    private static function fermees(string $espace, int $entreprise, array $personne): array
+    {
+        try {
+            $permises = AppliquerEnrichissement::permises($espace, $entreprise, $personne);
+        } catch (OppositionsIllisibles) {
+            return ['email', 'telephone'];
+        }
+
+        return array_keys(array_filter($permises, static fn (?string $v): bool => $v === null));
     }
 
     /**

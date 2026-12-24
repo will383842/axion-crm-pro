@@ -174,14 +174,14 @@ return [
         'hmac_secret' => env('SITE_SYNC_HMAC_SECRET', ''),
         // MC-03 : réception des contacts transmis par les apporteurs. Fermé par défaut (503). Plafond par apporteur sur 24 h (429).
         'reseau_enrichissements_enabled' => env('CRM_INGEST_RESEAU_ENRICHISSEMENTS_ENABLED', false),
-        // VERROU RGPD, en toutes lettres et JAMAIS par l'environnement : tant que `reseau_enrichissements.charge` n'est lue ni par
-        // l'export ni par l'effacement par adresse, la réception reste fermée (503) MÊME si le drapeau ci-dessus vaut true.
-        // Recopie le classement de l'inventaire (`tests/Feature/Rgpd/colonnes-json/`) ; un test exige qu'ils soient égaux. Ne passe à
-        // « couverte » qu'avec l'inventaire, dans la PR qui couvre la colonne : décision du responsable du projet.
-        'reseau_enrichissements_charge_classement' => 'hors-portee',
-        // Même verrou pour `reseau_enrichissements_journal` (`valeur_avant`, `valeur_apres` : e-mail et téléphone en texte). Il ne passe à
-        // « couverte » que dans la PR où l'export ET l'effacement lisent ce journal ; un test regarde leur code.
-        'reseau_enrichissements_journal_classement' => 'hors-portee',
+        // VERROU RGPD, en toutes lettres et JAMAIS par l'environnement : la réception reste fermée (503), MÊME si le drapeau ci-dessus vaut
+        // true, dès que `reseau_enrichissements.charge` n'est pas « couverte ». Elle l'est : la copie et l'effacement y cherchent la personne
+        // (`TransmissionsDuDemandeur`, décision du 24/12/2026). Recopie le classement de l'inventaire
+        // (`tests/Feature/Rgpd/colonnes-json/`) ; un test exige qu'ils soient égaux. Le drapeau, lui, reste fermé.
+        'reseau_enrichissements_charge_classement' => 'couverte',
+        // Même verrou pour `reseau_enrichissements_journal` (`valeur_avant`, `valeur_apres` : e-mail et téléphone en texte) ; un test regarde
+        // que la copie et l'effacement, par la console comme par le site, le lisent.
+        'reseau_enrichissements_journal_classement' => 'couverte',
         'reseau_enrichissements_plafond' => env('CRM_INGEST_RESEAU_ENRICHISSEMENTS_PLAFOND', 100),
         'business_workspace' => env('CRM_INGEST_BUSINESS_WORKSPACE', 'axion-ia'),
         // Fenêtre de tolérance de l'horodatage signé, en secondes. Variable

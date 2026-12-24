@@ -58,13 +58,16 @@ final class ReseauEnrichissementIngest
      * (adresse, domaine, SIREN), `personnes.opposition_at`). Téléphone : `StatutOpposition` ne lit aucun numéro, d'où la
      * seule lecture gardée ici (`opt_out.phone`, portée business, toutes écritures du numéro). À appeler dans le contexte
      * de l'espace (`WorkspaceContext::run`) : le registre et les STOP sont sous RLS.
+     *
+     * Un rebond ou une syntaxe invalide ferme l'ADRESSE, pas la personne : ce n'est pas une opposition ici (la transmission n'est ni écartée ni
+     * vidée). L'adresse, elle, n'est écrite sur aucune fiche ({@see AppliquerEnrichissement}).
      */
     public function estOppose(string $espace, ?string $email, ?string $telephone, ?string $siren = null): bool
     {
         $email = $email !== null && trim($email) !== '' ? $email : null;
         $siren = $siren !== null && trim($siren) !== '' ? $siren : null;
         if (($email !== null || $siren !== null)
-            && (new StatutOpposition)->pourLignes($espace, [0 => ['email' => $email, 'siren' => $siren]])[0]['opposee']) {
+            && (new StatutOpposition)->pourLignes($espace, [0 => ['email' => $email, 'siren' => $siren]], sansRebondsDurs: true)[0]['opposee']) {
             return true;
         }
         $variantes = $telephone !== null ? ListeSuppression::variantesTelephone($telephone) : [];

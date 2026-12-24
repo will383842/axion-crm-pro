@@ -7,6 +7,7 @@ use App\Crm\FichesProtegees;
 use App\Crm\Identite\CleDePersonne;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\FormesAdresse;
+use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Propositions\PropositionImpossible;
 use App\Crm\Propositions\Propositions;
@@ -36,6 +37,8 @@ use stdClass;
  *    protégée : PROPOSITION (`Propositions`, référence = la transmission), que le propriétaire accepte ou refuse.
  *  - Sans proposition possible (identifiants, e-mail de personne, site) : SIREN/SIRET ou e-mail différents, ou déjà portés
  *    ailleurs = refus ; site différent = laissé dans la file. Prénom et nom jamais modifiés.
+ *  - Une COORDONNÉE fermée ne ferme pas la personne : une adresse qui a rebondi, ou un numéro que refuse un contact de l'entreprise ou l'un de ses
+ *    homonymes connus par une fusion (`contacts.metadata.homonymes_fusion`), n'est ni écrite ni proposée ; le reste l'est (`permises()`).
  *  - Site : méthode `guess…`, donc non vérifié, en quarantaine (`QuarantaineSite`). E-mail : `email_status = unknown`.
  *  - MC-06 : l'humain peut corriger une valeur transmise (`valeurs`) et accepter tout de suite une proposition (`conflits_acceptes`,
  *    par `Propositions::accepter`, donc tracée). L'opposition se lit alors sur la valeur reçue ET sur la valeur corrigée.
@@ -188,7 +191,8 @@ final class AppliquerEnrichissement
         }
         $contactId = null;
         if ($p !== null) {
-            $contactId = $contact === null ? $this->creerPersonne($env, $entrepriseId, $p) : $this->completerPersonne($env, $entrepriseId, $contact, $p);
+            $permises = self::permises($espace, $entrepriseId, $p);
+            $contactId = $contact === null ? $this->creerPersonne($env, $entrepriseId, $p, $permises) : $this->completerPersonne($env, $entrepriseId, $contact, $p, $permises);
             $this->provenance($env, $contactId, isset($charge['sequence']) ? (int) $charge['sequence'] : null, $ligne->information_tiers_version);
         }
         DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $id)->update([
@@ -629,6 +633,21 @@ final class AppliquerEnrichissement
     // ── Les écritures ───────────────────────────────────────────────────────
 
     /**
+     * Ce qu'on peut écrire de ses coordonnées dans cette entreprise, relu MAINTENANT ({@see GardeCoordonnees::filtrer()}). La personne, elle, vient d'être
+     * jugée : ici, on ne ferme qu'une adresse ou un numéro, et on ne marque personne. Oppositions illisibles : l'exception remonte, rien n'est écrit.
+     *
+     * @param  array<string, mixed>  $p
+     * @return array{email: ?string, telephone: ?string}
+     */
+    public static function permises(string $espace, int $entreprise, array $p): array
+    {
+        [$email, $telephone] = [self::email($p), self::texte($p, 'telephone')];
+        $r = GardeCoordonnees::filtrer($espace, $email === null ? [] : [$email], $telephone === null ? [] : [$telephone], null, null, $entreprise);
+
+        return ['email' => $r['adresses'][0] ?? null, 'telephone' => $r['numeros'][0] ?? null];
+    }
+
+    /**
      * @param  array{espace: string, enr: int, lot: string, par: string, reference: string, acceptes: array<string, list<string>>}  $env
      * @param  array<string, mixed>  $e
      */
@@ -687,16 +706,18 @@ final class AppliquerEnrichissement
     /**
      * @param  array{espace: string, enr: int, lot: string, par: string, reference: string, acceptes: array<string, list<string>>}  $env
      * @param  array<string, mixed>  $p
+     * @param  array{email: ?string, telephone: ?string}  $permises
      */
-    private function creerPersonne(array $env, int $entrepriseId, array $p): int
+    private function creerPersonne(array $env, int $entrepriseId, array $p, array $permises): int
     {
         $email = self::email($p);
         $this->emailLibre($env['espace'], $email, 0);
-        $valeurs = array_filter(['first_name' => self::texte($p, 'prenom'), 'last_name' => self::texte($p, 'nom'), 'email' => $email,
-            'phone' => self::texte($p, 'telephone'), 'title' => self::texte($p, 'fonction')], static fn (?string $v): bool => $v !== null);
+        $valeurs = array_filter(['first_name' => self::texte($p, 'prenom'), 'last_name' => self::texte($p, 'nom'), 'email' => $permises['email'],
+            'phone' => $permises['telephone'], 'title' => self::texte($p, 'fonction')], static fn (?string $v): bool => $v !== null);
         $id = (int) DB::table('contacts')->insertGetId([
             'workspace_id' => $env['espace'], 'company_id' => $entrepriseId, 'discovery_source' => self::ORIGINE, 'sources' => '["apporteur"]',
-            'legal_basis' => 'legitimate_interest_b2b', 'email_status' => $email === null ? null : 'unknown', 'person_key' => CleDePersonne::pour($email),
+            'legal_basis' => 'legitimate_interest_b2b', 'email_status' => $permises['email'] === null ? null : 'unknown',
+            'person_key' => CleDePersonne::pour($email), // même si l'adresse est fermée : c'est par sa clé qu'une opposition retrouvera la fiche
             'created_at' => now(), 'updated_at' => now(),
         ] + $valeurs + OriginesDesChamps::marquer(null, null, array_keys($valeurs), self::ORIGINE, now()->toIso8601String()));
         JournalEnrichissement::ecrire($env, Propositions::PERSONNE, $id, 'fiche_creee', null, null, JournalEnrichissement::empreindre($valeurs));
@@ -707,8 +728,9 @@ final class AppliquerEnrichissement
     /**
      * @param  array{espace: string, enr: int, lot: string, par: string, reference: string, acceptes: array<string, list<string>>}  $env
      * @param  array<string, mixed>  $p
+     * @param  array{email: ?string, telephone: ?string}  $permises
      */
-    private function completerPersonne(array $env, int $entrepriseId, stdClass $contact, array $p): int
+    private function completerPersonne(array $env, int $entrepriseId, stdClass $contact, array $p, array $permises): int
     {
         if ((int) $contact->company_id !== $entrepriseId) {
             throw new EnrichissementRefuse(EnrichissementRefuse::ARBITRAGE_REQUIS);
@@ -720,12 +742,12 @@ final class AppliquerEnrichissement
                 throw new EnrichissementRefuse(EnrichissementRefuse::CONFLIT_IDENTIFIANT); // un autre e-mail = peut-être une autre personne
             }
             $this->emailLibre($env['espace'], $email, (int) $contact->id);
-            if (! self::protege($contact, 'email', $entrepriseId)) {
+            if ($permises['email'] !== null && ! self::protege($contact, 'email', $entrepriseId)) {
                 // La clé de personne suit l'adresse, comme partout ailleurs.
                 $this->remplir($env, Propositions::PERSONNE, $contact, 'email', $email, array_filter(['email_status' => 'unknown', 'person_key' => CleDePersonne::pour($email)]));
             }
         }
-        $this->completer($env, Propositions::PERSONNE, $contact, ['title' => self::texte($p, 'fonction'), 'phone' => self::texte($p, 'telephone')], $entrepriseId);
+        $this->completer($env, Propositions::PERSONNE, $contact, ['title' => self::texte($p, 'fonction'), 'phone' => $permises['telephone']], $entrepriseId);
 
         return (int) $contact->id;
     }

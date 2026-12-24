@@ -12,7 +12,7 @@ use stdClass;
 
 /**
  * Banc des tests du micro-CRM apporteurs (MC-05, MC-06, MC-09). Données FICTIVES : `.test`, numéros à zéros, SIREN d'exemple.
- * Les verrous sont levés POUR LE TEST ; en vrai le drapeau est faux et la colonne `charge` hors-portée.
+ * Le drapeau est ouvert POUR LE TEST ; en vrai il est faux.
  */
 final class BancMicroCrm
 {

@@ -37,7 +37,7 @@ function enrConfigurer(bool $drapeau, int $plafond = 100): void
         'crm.partners.kid_essai' => '',
         'crm.ingest.reseau_enrichissements_enabled' => $drapeau,
         'crm.ingest.reseau_enrichissements_plafond' => $plafond,
-        // Verrou RGPD levé POUR LE TEST seulement : la réception est étudiée comme si la décision était prise (le verrou a ses propres tests).
+        // Le classement du dépôt (décision du 24/12/2026), posé en clair ici : le verrou a ses propres tests, plus bas.
         'crm.ingest.reseau_enrichissements_charge_classement' => 'couverte',
         'crm.ingest.reseau_enrichissements_journal_classement' => 'couverte',
         'crm.ingest.max_clock_skew_seconds' => 300,
@@ -105,10 +105,19 @@ test('MC-03 drapeau fermé : 503, rien n’est écrit', function () {
     expect(DB::table('reseau_enrichissements')->count())->toBe(0);
 });
 
-test('MC-03 verrou RGPD : drapeau OUVERT mais colonne charge hors-portee = 503, rien n’est écrit', function () {
-    // La valeur RÉELLE du dépôt (celle qui part en production), pas celle que les autres tests posent.
+test('MC-03 le dépôt tel qu’il part en production : les deux classements sont « couverte », et le drapeau seul ferme encore la réception', function () {
     $reel = (require config_path('crm.php'))['ingest'];
-    config(['crm.ingest.reseau_enrichissements_charge_classement' => $reel['reseau_enrichissements_charge_classement'] ?? null]);
+    config(['crm.ingest.reseau_enrichissements_charge_classement' => $reel['reseau_enrichissements_charge_classement'],
+        'crm.ingest.reseau_enrichissements_journal_classement' => $reel['reseau_enrichissements_journal_classement'],
+        'crm.ingest.reseau_enrichissements_enabled' => $reel['reseau_enrichissements_enabled']]);
+    expect($reel['reseau_enrichissements_enabled'])->toBeFalse()->and($reel['reseau_enrichissements_charge_classement'])->toBe('couverte')->and($reel['reseau_enrichissements_journal_classement'])->toBe('couverte');
+
+    enrAppel(enrCorps())->assertStatus(503)->assertJsonPath('erreur', 'canal_ferme');
+    expect(DB::table('reseau_enrichissements')->count())->toBe(0);
+});
+
+test('MC-03 verrou RGPD : drapeau OUVERT mais colonne charge hors-portee = 503, rien n’est écrit', function () {
+    config(['crm.ingest.reseau_enrichissements_charge_classement' => 'hors-portee']);
     expect(config('crm.ingest.reseau_enrichissements_enabled'))->toBeTrue();
 
     enrAppel(enrCorps())->assertStatus(503)->assertJsonPath('erreur', 'canal_ferme');
@@ -137,8 +146,7 @@ test('MC-03 verrou RGPD : le classement du code est celui de l’inventaire des 
 });
 
 test('MC-03 verrou RGPD : la charge couverte ne suffit pas, le journal (e-mail et téléphone en texte) doit l’être aussi', function () {
-    $reel = (require config_path('crm.php'))['ingest'];
-    foreach ([$reel['reseau_enrichissements_journal_classement'] ?? null, null, '', true, 'hors-portee', 'COUVERTE'] as $valeur) {
+    foreach ([null, '', true, 'hors-portee', 'COUVERTE'] as $valeur) {
         config(['crm.ingest.reseau_enrichissements_journal_classement' => $valeur]);
         enrAppel(enrCorps())->assertStatus(503)->assertJsonPath('erreur', 'canal_ferme');
     }
@@ -146,19 +154,26 @@ test('MC-03 verrou RGPD : la charge couverte ne suffit pas, le journal (e-mail e
 });
 
 test('MC-03 verrou RGPD : le journal ne se déclare couvert que si l’export ET l’effacement le lisent, jamais par l’environnement', function () {
-    // Colonnes en texte : l'inventaire des colonnes JSON ne les voit pas. On regarde donc le code des deux services lui-même.
-    $lisent = array_filter(['GdprErasureService', 'SiteGdprService'], static function (string $service): bool {
+    // Colonnes en texte : l'inventaire des colonnes JSON ne les voit pas. On regarde donc le code lui-même, sans ses commentaires : la classe commune
+    // lit le journal, et chaque porte (console et site, copie et effacement) appelle le geste qui la concerne.
+    $code = static function (string $classe): string {
         $fichiers = array_filter(
             iterator_to_array(new RecursiveIteratorIterator(new RecursiveDirectoryIterator(app_path(), FilesystemIterator::SKIP_DOTS))),
-            static fn (SplFileInfo $f): bool => $f->getFilename() === $service . '.php',
+            static fn (SplFileInfo $f): bool => $f->getFilename() === $classe . '.php',
         );
         expect($fichiers)->toHaveCount(1);
 
-        return str_contains((string) file_get_contents((string) array_key_first($fichiers)), 'reseau_enrichissements_journal');
-    });
+        return php_strip_whitespace((string) array_key_first($fichiers));
+    };
+    $gestes = ['TransmissionsDuDemandeur' => ["DB::table('reseau_enrichissements_journal')"], 'GdprPortabilityService' => ['new TransmissionsDuDemandeur', '->copie('],
+        'GdprErasureService' => ['new TransmissionsDuDemandeur', '->relever(', '->ecarter('], 'SiteGdprService' => ['new TransmissionsDuDemandeur', '->copie(', '->relever(', '->ecarter(']];
+    $manquent = [];
+    foreach ($gestes as $classe => $appels) {
+        $manquent = [...$manquent, ...array_filter($appels, static fn (string $a): bool => ! str_contains($code($classe), $a))];
+    }
     $valeur = (require config_path('crm.php'))['ingest']['reseau_enrichissements_journal_classement'] ?? null;
 
-    expect($valeur)->toBe(count($lisent) === 2 ? 'couverte' : 'hors-portee')
+    expect($valeur)->toBe($manquent === [] ? 'couverte' : 'hors-portee')
         ->and(preg_match("/'reseau_enrichissements_journal_classement' => '(hors-portee|couverte)',/", (string) file_get_contents(config_path('crm.php'))))->toBe(1);
 });
 

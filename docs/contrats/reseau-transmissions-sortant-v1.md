@@ -83,16 +83,16 @@ Limites, toujours du côté de ne pas effacer quelqu'un d'autre :
 - Une transmission annulée ne suit la fiche où elle avait été rattachée que si le nom est le même.
 - Une transmission annulée **puis vidée** n'a plus de nom : un geste fait par la personne de cette fiche lui vaut `consent_optout`, jamais `erasure`. Sa
   propre personne s'est déjà opposée, l'avis est donc juste dans les deux cas.
-- **À soumettre à la décision juridique** : l'art. 17 de la personne d'une fiche efface aussi, au site, une transmission validée dessus sous un autre
-  nom. Un humain l'a rattachée à cette fiche ; si c'était par erreur, il faut annuler le lot **avant** l'effacement. Une fois annulée, elle ne reçoit
-  plus rien de cette fiche.
+- L'art. 17 de la personne d'une fiche efface aussi, **au site**, une transmission validée dessus sous un autre nom : un humain l'a rattachée à cette
+  fiche. Si c'était par erreur, il faut annuler le lot **avant** l'effacement ; une fois annulée, elle ne reçoit plus rien de cette fiche. **Dans le
+  CRM**, cette transmission n'est ni montrée ni mise à l'écart pour la personne de la fiche : elle porte le nom d'une autre (`a_verifier`).
 - Une transmission **validée** sur la fiche d'un autre nom suit cette fiche, mais ne relie pas les deux personnes : le geste de l'une ne dit rien des
   autres transmissions de l'autre. Si c'était la même personne sous deux noms (mariage), ces autres transmissions ne sont pas prévenues : une
   opposition à refaire sous l'autre nom ou l'autre adresse.
 - Une transmission corrigée sous un **autre nom** est aux deux : le geste de l'une ou de l'autre lui vaut l'avis. Les autres transmissions restent
   chacune à son nom, et le carnet à la personne reçue. Si l'humain n'avait corrigé qu'une faute, une transmission sous l'ancienne orthographe
   et une **autre adresse** n'est pas prévenue : opposition à refaire avec cette adresse. **Sans adresse**, dans le même carnet, aucun geste ne pourrait
-  la viser : elle reçoit `consent_optout`, jamais `erasure`.
+  la viser : elle reçoit `consent_optout`, jamais `erasure`. Si le carnet a porté plusieurs orthographes, chacune compte.
 - Rattrapage d'un refus d'appel marqué sur une fiche où une transmission d'un autre nom a été annulée ou vidée : la marque peut venir du refus de cette
   autre personne. Elle n'est reprise que si le numéro de la fiche a été refusé lui-même.
 - Refus d'appel marqué sur une fiche **sans numéro lisible**, quand une autre personne est en jeu (clé partagée, ligne de lettre ou de presse d'un autre
@@ -103,6 +103,14 @@ Limites, toujours du côté de ne pas effacer quelqu'un d'autre :
   l'opposition reste acquise au CRM, et s'envoie en refaisant le geste avec l'adresse de la personne.
 - Rattrapage d'un refus d'appel quand deux personnes partagent à la fois l'adresse et le numéro : le CRM a fermé les appels de leurs fiches à toutes les
   deux et rien ne dit plus laquelle a refusé. Rien ne part, la commande les compte « origine douteuse ». Sur le moment, l'avis part pour la bonne personne.
+- **Le registre ne garde que la première opposition d'un numéro.** Si un numéro a d'abord été opposé seul, puis que la personne refuse les appels sur sa
+  fiche pendant que l'émission est fermée, ce second refus n'y est pas daté : le rattrapage peut manquer son avis, et compte la fiche « origine
+  douteuse ». L'opposition, elle, est acquise au CRM. **Marche à suivre**, émission ouverte : refaire le geste sur la fiche de la personne (« ne pas
+  appeler »), ou inscrire son adresse au registre ; l'avis part alors aussitôt.
+- **Numéro corrigé à la main avant le rattrapage.** Un numéro est refusé pendant que l'émission est fermée, puis un humain corrige celui de la fiche : la
+  fiche ne porte plus le numéro refusé. Le rattrapage retrouve encore la personne si sa transmission porte l'ancien numéro ou si sa fiche garde la marque
+  « ne pas appeler » et que rien ne la conteste ; sinon il ne la relie plus, et aucun avis ne part. Même marche à suivre. Mieux : jouer le rattrapage
+  avant de corriger des numéros.
 - Rattrapage d'une opposition de presse quand plusieurs journalistes partagent l'adresse et que rien ne dit lequel : comme une adresse sans nom.
 - Le lien STOP ne connaît que l'empreinte : une fiche à la corbeille, jamais transmise, n'y aide pas à retrouver une transmission au numéro seul.
 
@@ -125,37 +133,14 @@ La transmission est arrivée. **Ces six champs et rien d'autre.** Il ne dit jama
 Le délai ne dit rien non plus : toutes les transmissions reçues un même jour (heure de Paris) partent ensemble, le lendemain à partir de 6 h,
 **décidées ou non**. Une fois par transmission. Le site ne doit pas en déduire qu'une décision est prise.
 
-### Migration nécessaire, non écrite
+### Migration
 
-La base refuse ce type : contrainte `crm_outbound_events_event_type_check`. Sans elle, le code ne met rien en file et le journal porte, une fois,
-`crm.outbound.accuse_transmission_impossible`.
+`2026_12_22_000871_crm_outbound_type_transmission_prise_en_compte.php` ajoute ce type à la contrainte `crm_outbound_events_event_type_check`. Aucune ligne
+n'est touchée, la table n'est ni réécrite ni bloquée longtemps, et elle n'est jamais sans contrainte. Le retour arrière repose l'ancienne liste, et
+**refuse** dès qu'une ligne du nouveau type existe : on n'efface rien pour revenir en arrière.
 
-Modèle : `2026_12_17_060200_crm_outbound_type_reseau_apporteur.php`. Chaque sens se joue **dans une seule transaction** (celle que Laravel ouvre pour
-une migration ; à la main, `BEGIN; … COMMIT;`) : la table n'est jamais sans contrainte. Aucune ligne n'est touchée.
-
-`up()` élargit la liste :
-
-<!-- sql: up -->
-```sql
-ALTER TABLE crm_outbound_events DROP CONSTRAINT IF EXISTS crm_outbound_events_event_type_check;
-ALTER TABLE crm_outbound_events ADD CONSTRAINT crm_outbound_events_event_type_check CHECK (event_type IN ('consent_optout', 'consent_optin', 'erasure', 'reseau_apporteur_changed', 'reseau_enrichissement_pris_en_compte'));
-```
-
-`down()` repose l'ancienne liste, et **refuse** dès qu'une ligne du nouveau type existe : on n'efface rien pour revenir en arrière.
-
-<!-- sql: down -->
-```sql
-DO $$
-BEGIN
-    IF EXISTS (SELECT 1 FROM crm_outbound_events WHERE event_type = 'reseau_enrichissement_pris_en_compte') THEN
-        RAISE EXCEPTION 'Retour arrière refusé : crm_outbound_events contient des lignes reseau_enrichissement_pris_en_compte.';
-    END IF;
-END $$;
-ALTER TABLE crm_outbound_events DROP CONSTRAINT IF EXISTS crm_outbound_events_event_type_check;
-ALTER TABLE crm_outbound_events ADD CONSTRAINT crm_outbound_events_event_type_check CHECK (event_type IN ('consent_optout', 'consent_optin', 'erasure', 'reseau_apporteur_changed'));
-```
-
-Aucune autre contrainte ne bloque : `consent_optout`, `erasure` et la portée `business` sont déjà admis.
+Tant qu'elle n'est pas jouée, le code ne met rien en file et le journal porte, une fois, `crm.outbound.accuse_transmission_impossible`. Aucune autre
+contrainte ne bloque : `consent_optout`, `erasure` et la portée `business` étaient déjà admis.
 
 ## 3. Délais
 
@@ -183,7 +168,7 @@ l'émission est fermée peut être opposée puis vidée sans que le site l'appre
    - il montre à l'apporteur **le même texte et le même délai dans tous les cas**, et jamais la réponse `opposee` que le CRM lui rend à la réception :
      elle reste entre serveurs ;
    - dès cette réponse `opposee`, il réduit ce qu'il garde de la personne au strict nécessaire.
-2. La migration du § 2, pour le retour neutre.
+2. La migration du § 2, pour le retour neutre (jouée au déploiement).
 3. `CRM_OUTBOUND_TRANSMISSIONS_ENABLED=true` au CRM. **Tout l'historique devient dû d'un coup** : un retour neutre par transmission déjà reçue. Le
    nombre de messages par passage (toutes les 5 minutes) est plafonné par `CRM_OUTBOUND_BATCH` (100 par défaut) : le baisser avant d'ouvrir si le site ne
    tient pas ce rythme. Les oppositions passent toujours devant les retours neutres.
@@ -202,4 +187,4 @@ sans jamais les émettre et sans rien en clair :
 
 Une transmission d'un autre nom, reçue ou corrigée, garde toujours SES traces : jamais celles de la personne dont le geste l'a touchée. Quand elle porte
 deux noms, `personne_deux_noms` le dit : elle répond aux deux, sans servir à passer de l'un à l'autre. Aucune purge n'est prévue : la durée de
-conservation est à fixer avec la décision juridique. L'export de la personne montre ces avis.
+conservation reste à fixer par le responsable du projet. L'export de la personne montre ces avis.

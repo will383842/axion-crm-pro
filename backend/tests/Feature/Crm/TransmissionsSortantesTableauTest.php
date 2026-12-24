@@ -13,6 +13,7 @@ use App\Crm\Fiche\CanauxContact;
 use App\Crm\Identite\CleDePersonne;
 use App\Crm\Ingest\ReseauEnrichissementIngest;
 use App\Crm\Opposition\PersonneDuRefus;
+use App\Crm\Outbound\AccuseTransmissions;
 use App\Crm\Outbound\TransmissionsSortantes;
 use App\Envoi\Conformite\ImportOppositions;
 use App\Envoi\Conformite\RegistreOppositionManuel;
@@ -218,6 +219,9 @@ test('chaque transmission de la personne part une fois, et chaque réponse du si
         expect(mc8Evenements()->map(fn (stdClass $e): array => [$e->status, $e->attempts])->unique()->values()->all())->toBe($nombre === 0 ? [] : [[$statut, $essais]], "réponse {$reponse}");
         if ($reponse !== 'silence') { // un site muet n'est pas enregistré par le simulateur
             $corps = Http::recorded()->slice($avant)->map(fn ($p): array => json_decode($p[0]->body(), true))->filter(fn (array $c): bool => str_starts_with($c['subject_ref'] ?? '', 'site:transmission:'));
+            // La base admet le retour neutre : il part à part, vers la console du réseau, sans rien dire de l'opposition.
+            [$neutres, $corps] = $corps->partition(fn (array $c): bool => $c['event_type'] === AccuseTransmissions::EVENT_TYPE);
+            expect($neutres->flatMap(fn (array $c): array => array_keys($c))->unique()->diff(['schema_version', 'event_id', 'event_type', 'subject_ref', 'origin', 'occurred_at'])->all())->toBe([]);
             expect($corps->pluck('subject_ref')->sort()->values()->all())->toBe(collect($refs)->sort()->values()->all());
             foreach ($corps as $c) {
                 expect($c['event_type'])->toBe(MC8_VOIES[$voie])->and($c['email_hash'])->toBe(hash('sha256', MC8_EMAIL))->and($c)->not->toHaveKey('telephone_hash');
@@ -305,6 +309,8 @@ function mc8Vider(array $refs): void
             WorkspaceContext::run($l->workspace_id, fn () => app(ReseauEnrichissementIngest::class)->ecarterCarnet($l->workspace_id, $carnet));
         }
     }
+    // Un effacement au CRM met à l'écart SANS vider (`TransmissionsDuDemandeur`) : ces lignes sont vidées ici à la main, comme à l'échéance.
+    DB::table('reseau_enrichissements')->whereIn('subject_ref', $refs)->where('statut', 'opposee')->whereRaw("jsonb_exists(charge, 'mise_a_l_ecart')")->update(['charge' => '{}']);
     expect(DB::table('reseau_enrichissements')->whereIn('subject_ref', $refs)->pluck('charge')->unique()->all())->toBe(['{}']);
 }
 

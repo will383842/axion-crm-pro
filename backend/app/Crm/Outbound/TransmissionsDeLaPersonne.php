@@ -64,7 +64,7 @@ final class TransmissionsDeLaPersonne
     {
         $donnees = $personne->nommee() || $personne->ids() !== [] ? [] : $personne->empreintes(); // tout ce qu'on sait : une adresse
         $trouvees = $siennes = $espaces = []; // référence → empreintes par rang ; à elle, pas seulement à sa fiche ; espace de celles qui portent un autre nom
-        $carnets = []; // espace → carnets d'une ligne qui n'est à elle que sous le nom corrigé, et ce nom reçu
+        $carnets = []; // espace → carnets d'une ligne qui n'est à elle que sous le nom corrigé, et TOUS les noms reçus dans ce carnet
         do {
             $avant = [count($trouvees), $personne->taille(), count($numeros)];
             $this->entiere($personne, $numeros, $espace);
@@ -75,7 +75,7 @@ final class TransmissionsDeLaPersonne
                         $siennes += $l->suit ? [] : [(string) $l->ref => true];
                         $espaces += $l->suit || PersonneDuRefus::nomsDifferents((string) $l->nom, (string) $l->autre) ? [(string) $l->ref => $ws] : [];
                         if ($l->rang === 1 && ! $l->suit && (string) $l->carnet !== '' && PersonneDuRefus::nomsDifferents((string) $l->nom, (string) $l->autre)) {
-                            $carnets[$ws][(string) $l->carnet] = (string) $l->autre;
+                            $carnets[$ws][(string) $l->carnet][(string) $l->autre] = true;
                         }
                     }
                     if (! $l->suit) {
@@ -123,7 +123,7 @@ final class TransmissionsDeLaPersonne
      * L'humain a corrigé le nom d'une ligne ; une autre ligne du MÊME carnet garde l'ancien et n'a pas d'adresse : aucun geste ne pourrait la viser. Faute
      * de frappe ou autre personne, on ne sait pas : une opposition, jamais un effacement.
      *
-     * @param  array<string, array<string, string>>  $carnets  espace → carnet → nom reçu, avant correction
+     * @param  array<string, array<string, array<string, true>>>  $carnets  espace → carnet → noms reçus, avant correction : chaque orthographe compte
      * @return array<string, Traces>
      */
     private function sansAdresseDuCarnet(array $carnets): array
@@ -133,7 +133,7 @@ final class TransmissionsDeLaPersonne
             $avecAdresse = [];
             foreach (WorkspaceContext::run($ws, fn (): array => $this->lignes($ws, "charge ->> 'carnet_ref' = ANY(?::text[])", [self::tableau(array_map('strval', array_keys($noms)))])) as $l) {
                 $avecAdresse[(string) $l->ref] = ($avecAdresse[(string) $l->ref] ?? false) || trim((string) $l->email) !== '';
-                if ($l->rang === 0 && ! PersonneDuRefus::nomsDifferents((string) $l->nom, $noms[(string) $l->carnet])) {
+                if ($l->rang === 0 && array_filter(array_keys($noms[(string) $l->carnet]), static fn (int|string $n): bool => ! PersonneDuRefus::nomsDifferents((string) $l->nom, (string) $n)) !== []) {
                     $r[(string) $l->ref] = ['email_hash' => null, 'doute' => true] + $this->tracesPropres($ws, (string) $l->ref);
                 }
             }
@@ -603,6 +603,22 @@ final class TransmissionsDeLaPersonne
         }
 
         return array_values(array_unique($empreintes));
+    }
+
+    /**
+     * Les versions de ces transmissions dans l'espace courant, telles que la file les garde : `rang` 0 reçue, 1 corrigée ; `nom` comparable.
+     *
+     * @param  list<string>  $refs
+     * @return array<int, array<int, string>> ligne de la file → rang → nom
+     */
+    public function nomsParVersion(string $ws, array $refs): array
+    {
+        $noms = [];
+        foreach ($refs === [] ? [] : $this->lignes($ws, 'subject_ref = ANY(?::text[])', [self::tableau($refs)]) as $l) {
+            $noms[intdiv(-(int) $l->id, 2)][(int) $l->rang] = (string) $l->nom;
+        }
+
+        return $noms;
     }
 
     /**

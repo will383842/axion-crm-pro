@@ -1,4 +1,4 @@
 {
-    "reseau_enrichissements.candidats": "hors-portee: identifiants techniques des candidats, motif et score de rapprochement ; aucune valeur de contact d'une personne",
-    "reseau_enrichissements.charge": "hors-portee: la table n'est pas encore lue par l'export ni l'effacement par adresse ; la charge peut porter nom, adresse et téléphone d'un interlocuteur. Protection actuelle : opposition = mise à l'écart, effacement = charge vidée + statut effacee + journal par reseau_enrichissements_journal_effacer(), aucune ligne supprimée. Passage en couverte à décider par le responsable du projet (ESCALADE juridique)"
+    "reseau_enrichissements.candidats": "couverte",
+    "reseau_enrichissements.charge": "couverte"
 }

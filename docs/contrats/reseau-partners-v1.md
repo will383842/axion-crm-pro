@@ -195,8 +195,21 @@ Les quatre champs sont obligatoires, aucun autre n'est admis : ni nom, ni adress
 
 ## 6 bis. `reseau-enrichissement-contact` — un contact transmis par un apporteur
 
-Drapeau `CRM_INGEST_RESEAU_ENRICHISSEMENTS_ENABLED`, **et** un verrou RGPD écrit dans le code : la route répond 503 tant que les données
-transmises n'entrent pas dans l'export et l'effacement (décision juridique en attente).
+Drapeau `CRM_INGEST_RESEAU_ENRICHISSEMENTS_ENABLED`, faux par défaut : la route répond 503. Un second verrou, écrit dans le code, la garderait fermée si
+la copie ou l'effacement des données d'une personne cessaient de chercher dans ces contacts.
+
+**Copie et effacement (décision du 24/12/2026).** Quand une personne demande une copie ou l'effacement de ses données, au CRM ou par le site, le CRM la
+cherche aussi dans les contacts transmis, corrigés ou non, appliqués ou non, et dans leur journal :
+
+- la copie montre ce qui la concerne (`transmissions_apporteurs`), jamais l'apporteur, une référence, la décision prise, ni les données d'une autre
+  personne ou d'un autre espace. Au doute (adresse que plusieurs noms partagent, carnet dont le nom a changé), rien n'est montré : `a_verifier` donne le
+  nombre de transmissions qu'un humain doit regarder ;
+- l'effacement met à l'écart, comme partout au CRM : rien n'est supprimé ni vidé. L'écran ne montre plus la personne, une transmission encore en file
+  passe à `opposee`, et la fiche qu'elle a créée à ce nom va à la corbeille avec la marque de la demande. Un humain traite la demande, comme avant.
+- **Rebond ou syntaxe invalide** : l'adresse est fermée, pas la personne. La transmission est mise en file entière ; à la validation, l'adresse n'est
+  écrite sur aucune fiche.
+- **Numéro refusé** par un contact de l'entreprise, ou par son homonyme connu d'une fusion de fiches : il n'est ni écrit, ni proposé, ni remis par une
+  annulation. La personne transmise n'est pas opposée.
 
 - `subject_ref` : la transmission. `carnet_ref` : l'interlocuteur, le même d'une transmission à l'autre. `sequence` : la plus grande gagne.
 - `personne` : facultative. Champs `prenom`, `nom` (obligatoire si `personne` est là), `fonction`, `email`, `telephone` ; l'un des deux derniers est

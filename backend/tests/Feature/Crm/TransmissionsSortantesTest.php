@@ -127,11 +127,10 @@ function mc8bEmettre(): void
     test()->artisan('crm:flush-outbound')->assertExitCode(0)->run();
 }
 
-/** La migration que le contrat demande, prise MOT POUR MOT dans le document ; `down` : son retour arrière. */
+/** La migration 2026_12_22_000871, déjà jouée dans la base de test ; `down` : son retour arrière. */
 function mc8bElargirLaBase(string $sens = 'up'): void
 {
-    preg_match("/<!-- sql: {$sens} -->\n```sql\n(.*?)\n```/s", mc8bContrat(), $m);
-    DB::transaction(static fn () => DB::unprepared($m[1]));
+    (require database_path('migrations/2026_12_22_000871_crm_outbound_type_transmission_prise_en_compte.php'))->{$sens}();
 }
 
 function mc8bContrat(): string
@@ -443,7 +442,8 @@ test('rattrapage : le refus d’un collègue prospect, au même standard, n’es
 
 // ── Retour neutre ───────────────────────────────────────────────────────────
 
-test('retour neutre : la base refuse encore ce type, rien n’est mis en file, le journal nomme la contrainte, les oppositions partent', function () {
+test('retour neutre : tant que la base refuse ce type (migration pas encore jouée), rien n’est mis en file, le journal nomme la contrainte, les oppositions partent', function () {
+    mc8bElargirLaBase('down');
     expect(AccuseTransmissions::baseAccepte())->toBeFalse();
     mc8bFile([], ['recu_le' => now()->subDays(2)]);
     mc8bRegistre();
@@ -454,6 +454,7 @@ test('retour neutre : la base refuse encore ce type, rien n’est mis en file, l
 });
 
 test('retour neutre refusé par la base : l’avertissement est écrit une fois, pas à chaque passage', function () {
+    mc8bElargirLaBase('down');
     $journal = mc8bJournal();
     foreach (range(1, 3) as $_) {
         mc8bEmettre();
@@ -462,17 +463,22 @@ test('retour neutre refusé par la base : l’avertissement est écrit une fois,
     expect(collect($journal->getArrayCopy())->filter(fn (string $l): bool => str_contains($l, 'accuse_transmission_impossible')))->toHaveCount(1);
 });
 
-test('la migration du contrat : elle garde les types déjà admis, et son retour arrière refuse dès qu’une ligne du nouveau type existe', function () {
+test('la migration : elle garde les types déjà admis, se rejoue, valide sa contrainte, et son retour arrière refuse dès qu’une ligne du nouveau type existe', function () {
     $definition = static fn (): string => (string) DB::selectOne('SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conname = ?', [AccuseTransmissions::CONTRAINTE])->d;
+    expect(AccuseTransmissions::baseAccepte())->toBeTrue(); // jouée avec les autres
+    mc8bElargirLaBase('down');
     $avant = $definition();
+    expect(AccuseTransmissions::baseAccepte())->toBeFalse()->and($avant)->toContain("'reseau_apporteur_changed'");
     mc8bElargirLaBase();
+    mc8bElargirLaBase(); // rejouable
+    expect(DB::selectOne("SELECT count(*) AS n, bool_and(convalidated) AS ok FROM pg_constraint WHERE conrelid = 'crm_outbound_events'::regclass AND conname LIKE 'crm_outbound_events_event_type_check%'"))->toEqual((object) ['n' => 1, 'ok' => true]);
     expect(AccuseTransmissions::baseAccepte())->toBeTrue()->and(str_replace(", '" . AccuseTransmissions::EVENT_TYPE . "'::text", '', $definition()))->toBe($avant);
     mc8bElargirLaBase('down');
     expect($definition())->toBe($avant);
     mc8bElargirLaBase();
     mc8bFile([], ['recu_le' => now()->subDays(2)]);
     (new AccuseTransmissions)->mettreEnFile();
-    expect(fn () => mc8bElargirLaBase('down'))->toThrow(PDOException::class, 'Retour arrière refusé')
+    expect(fn () => mc8bElargirLaBase('down'))->toThrow(RuntimeException::class, 'Retour arrière refusé')
         ->and(AccuseTransmissions::baseAccepte())->toBeTrue()->and(DB::table('crm_outbound_events')->where('event_type', AccuseTransmissions::EVENT_TYPE)->count())->toBe(1);
 });
 
@@ -532,11 +538,14 @@ test('alerte et suivi : même sans adresse ni secret, une seule fois, sans aucun
         $this->artisan('crm:flush-outbound')->run();
     }
     $lignes = collect($journal->getArrayCopy());
-    $alertes = $lignes->filter(fn (string $l): bool => str_contains($l, '[ALERTE]'));
+    // Le retour neutre, admis par la base, a sa propre alerte : une chacun.
+    $neutres = $lignes->filter(fn (string $l): bool => str_contains($l, '[ALERTE]') && str_contains($l, 'Retours neutres'));
+    $alertes = $lignes->filter(fn (string $l): bool => str_contains($l, '[ALERTE]') && ! str_contains($l, 'Retours neutres'));
+    expect($neutres)->toHaveCount(1)->and($alertes->first())->toContain('Oppositions');
     $suivis = $lignes->filter(fn (string $l): bool => str_contains($l, 'transmission_suivi_72h'));
     expect($alertes)->toHaveCount(1)->and($suivis)->toHaveCount(1)->and($suivis->first())->toStartWith('error')->toContain('"etat":"en_attente"')->toContain('"heures":72');
     foreach ([MC8B_EMAIL, hash('sha256', MC8B_EMAIL), $ref, 'Fictive', '99000071'] as $interdit) {
-        expect($alertes->first() . $suivis->first())->not->toContain($interdit);
+        expect($alertes->first() . $suivis->first())->not->toContain($interdit)->and($neutres->first())->not->toContain($interdit);
     }
 })->with([
     'adresse absente' => [['crm.outbound.site_webhook_url' => '', 'crm.outbound.reseau_webhook_url' => '']],

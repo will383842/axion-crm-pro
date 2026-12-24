@@ -106,7 +106,7 @@ final class AnnulerLotEnrichissement
 
         $opposees = $this->opposees($espace, $fiches, $journal, $remontee);
         $creees = $this->creees($espace, $fiches, $file, $lot, $contexte, $remontee, $depuis);
-        $champs = $this->champs($fiches, $journal, $opposees, $creees['parties'], $remontee);
+        $champs = $this->champs($espace, $fiches, $journal, $opposees, $creees['parties'], $remontee);
         $acceptees = $this->acceptees($fiches, $journal, $liees['acceptees'], $creees['parties']);
 
         if (! $apercu) {
@@ -326,7 +326,7 @@ final class AnnulerLotEnrichissement
      * @param  array<string, list<int>>  $parties  fiches qui partent à la corbeille : leurs valeurs restent, pour qui les restaurerait
      * @return array{remises: list<Remise>, laissees: list<Laissee>, ecritures: array<string, array<int, array<string, ?string>>>, lignes: list<array{0: int, 1: string, 2: int, 3: string, 4: ?string, 5: ?string, 6: ?string}>}
      */
-    private function champs(array $fiches, array $journal, array $opposees, array $parties, RemonteeDesChamps $remontee): array
+    private function champs(string $espace, array $fiches, array $journal, array $opposees, array $parties, RemonteeDesChamps $remontee): array
     {
         $sortie = ['remises' => [], 'laissees' => [], 'ecritures' => [], 'lignes' => []];
         $vus = [];
@@ -344,6 +344,7 @@ final class AnnulerLotEnrichissement
                 $f === null => 'introuvable',
                 $f->deleted_at !== null => 'a_la_corbeille',
                 isset($opposees[$j->entite][$id]) => 'opposee_depuis',
+                $r !== null && $champ === 'phone' && self::numeroRefuse($espace, $f, $r['valeur']) => 'opposee_depuis',
                 $r === null => in_array(RemonteeDesChamps::EFFACE, [...array_column($duChamp, 'valeur_avant'), ...array_column($duChamp, 'valeur_apres')], true) ? 'journal_efface' : 'modifiee_depuis',
                 // Une fiche garde toujours une ancre : SIREN ou identifiant de source.
                 $champ === 'siren' && $r['valeur'] === null && ($f->foreign_id ?? null) === null => 'modifiee_depuis',
@@ -351,7 +352,7 @@ final class AnnulerLotEnrichissement
             };
             if ($raison !== null) {
                 foreach (array_unique(array_column($duChamp, 'champ')) as $c) {
-                    $sortie['laissees'][] = self::laissee($j->entite, $id, $c, $raison, message: $raison === 'opposee_depuis' && $opposees[$j->entite][$id] === false ? 'ancien_numero_refuse' : $raison);
+                    $sortie['laissees'][] = self::laissee($j->entite, $id, $c, $raison, message: $raison === 'opposee_depuis' && ($opposees[$j->entite][$id] ?? false) === false ? 'ancien_numero_refuse' : $raison);
                 }
 
                 continue;
@@ -370,6 +371,16 @@ final class AnnulerLotEnrichissement
         }
 
         return $sortie;
+    }
+
+    /**
+     * L'ancien numéro est-il refusé, alors que la personne n'est pas opposée ? Un contact de son entreprise, ou un homonyme connu par une fusion, l'a
+     * refusé depuis : même règle qu'à la validation. (Une ancienne adresse ne se remet jamais : MC-04 n'en remplace aucune.)
+     */
+    private static function numeroRefuse(string $espace, stdClass $personne, ?string $numero): bool
+    {
+        return trim((string) $numero) !== '' && ($personne->company_id ?? null) !== null
+            && AppliquerEnrichissement::permises($espace, (int) $personne->company_id, ['telephone' => $numero])['telephone'] === null;
     }
 
     /**

@@ -194,6 +194,32 @@ test('un numéro disputé, mais Jeanne a refusé d’être appelée sur sa fiche
     expect(rtcRecus())->toBe(['jeanne' => 'consent_optout']);
 })->with('rtc_chemins');
 
+test('contrat : le registre ne garde que la première opposition d’un numéro ; l’avis manqué au rattrapage est compté, et refaire le geste sur la fiche l’envoie', function () {
+    rtcValider(rtcRecevoir('jeanne', rtcPersonne('Jeanne Exemple', RTC_RECUE, RTC_TEL)));
+    rtcRecevoir('paul', rtcPersonne('Paul Voisin', 'voisin@example.test', RTC_TEL), siren: '732829320');
+    config(['crm.outbound.transmissions_enabled' => false]);
+    rtcGeste('numero', RTC_TEL);
+    rtcGeste('refus_appel', RTC_RECUE);
+    config(['crm.outbound.transmissions_enabled' => true]);
+    $this->artisan('crm:outbound-rattraper', ['--depuis' => '2020-01-01', '--appliquer' => true])->expectsOutputToContain('1 exclues (origine douteuse)')->assertExitCode(0)->run();
+    expect(rtcRecus())->toBe([]);
+    rtcGeste('refus_appel', RTC_RECUE);
+    expect(rtcRecus())->toBe(['jeanne' => 'consent_optout']);
+});
+
+test('contrat : numéro refusé seul, puis corrigé à la main avant le rattrapage : la marque de la fiche suffit, sinon refaire le geste', function (bool $marque) {
+    rtcValider(rtcRecevoir('jeanne', rtcPersonne('Jeanne Exemple', RTC_RECUE, null)));
+    B::dans($this->ws, fn () => DB::table('contacts')->update(['phone' => RTC_TEL])); // complété à la main : la transmission ne le connaît pas
+    config(['crm.outbound.transmissions_enabled' => false]);
+    rtcGeste('numero', RTC_TEL);
+    B::dans($this->ws, fn () => DB::table('contacts')->update(['phone' => RTC_TEL_CORRIGE] + ($marque ? [] : ['metadata' => '{}'])));
+    config(['crm.outbound.transmissions_enabled' => true]);
+    $this->artisan('crm:outbound-rattraper', ['--depuis' => '2020-01-01', '--appliquer' => true])->assertExitCode(0)->run();
+    expect(rtcRecus())->toBe($marque ? ['jeanne' => 'consent_optout'] : []);
+    rtcGeste('refus_appel', RTC_RECUE);
+    expect(rtcRecus())->toBe(['jeanne' => 'consent_optout']);
+})->with(['fiche marquée' => true, 'fiche sans marque' => false]);
+
 test('import d’un registre : l’adresse corrigée, connue de cette seule transmission, est concernée', function (bool $panne) {
     rtcAnnuler(rtcValider(rtcRecevoir('jeanne', rtcPersonne('Jeanne Exemple', RTC_RECUE, null)), ['email' => RTC_CORRIGEE]));
     B::dans($this->ws, fn () => DB::table('contacts')->update(['email' => null, 'person_key' => null]));
@@ -279,6 +305,23 @@ test('faute de nom corrigée : une autre ligne du même carnet, sans adresse et 
     rtcJouer($voie, RTC_RECUE, $panne);
     expect(rtcRecus())->toBe(($autreAdresse === null ? ['ancienne orthographe' => 'consent_optout'] : []) + ['corrigée' => $voie === 'art17' ? 'erasure' : 'consent_optout']);
 })->with('rtc_droits')->with(['sans adresse' => null, 'avec une autre adresse' => 'ailleurs@example.test'])->with('rtc_chemins');
+
+test('deux lignes corrigées d’un même carnet, sous deux orthographes : chacune garde ses lignes sans adresse', function (string $voie, bool $inverse, bool $panne) {
+    $carnet = 'site:carnet-interlocuteur:' . Str::uuid();
+    $entreprise = B::fiche($this->ws);
+    $jeanne = B::contact($this->ws, $entreprise);
+    foreach ($inverse ? ['Jeanne Exempel', 'Jeanne Exmple'] : ['Jeanne Exmple', 'Jeanne Exempel'] as $i => $ecrit) {
+        $id = rtcRecevoir("corrigée {$i}", rtcPersonne($ecrit, RTC_RECUE, null), $carnet);
+        B::dans($this->ws, fn () => DB::table('reseau_enrichissements')->where('id', $id)->update(['candidats' => B::candidats($entreprise, $jeanne)]));
+        rtcValider($id, ['nom' => 'Exemple'], ['entreprise_id' => $entreprise, 'contact_id' => $jeanne]);
+    }
+    rtcRecevoir('Exmple', rtcPersonne('Jeanne Exmple', null, null), $carnet);
+    rtcRecevoir('Exempel', rtcPersonne('Jeanne Exempel', null, null), $carnet);
+    rtcRecevoir('autre nom', rtcPersonne('Paul Voisin', null, null), $carnet);
+    rtcJouer($voie, RTC_RECUE, $panne);
+    $corrigee = $voie === 'art17' ? 'erasure' : 'consent_optout';
+    expect(rtcRecus())->toBe(['Exempel' => 'consent_optout', 'Exmple' => 'consent_optout', 'corrigée 0' => $corrigee, 'corrigée 1' => $corrigee]);
+})->with('rtc_droits')->with(['dans un ordre' => false, 'dans l’autre' => true])->with('rtc_chemins');
 
 // ── L'annulation réelle, puis le geste de l'autre personne ──────────────────
 

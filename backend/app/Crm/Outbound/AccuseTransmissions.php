@@ -19,8 +19,8 @@ use stdClass;
  * jour partent ensemble, le lendemain à partir de 6 h (Paris), décidées ou non. Cette classe ne lit ni le statut ni la décision. L'ordre est
  * celui de l'empreinte de la référence, pas celui d'arrivée. Une seule fois par transmission, jamais recommencé.
  *
- * ⚠️ La base REFUSE encore ce type (`crm_outbound_events_event_type_check`). Pas de migration ici : tant que la contrainte ne le nomme pas,
- * rien n'est mis en file et le journal le dit, une fois. La migration à écrire est dans `docs/contrats/reseau-transmissions-sortant-v1.md`.
+ * La base admet ce type depuis `2026_12_22_000871` (`crm_outbound_events_event_type_check`). Code déployé avant sa migration, ou migration annulée :
+ * rien n'est mis en file et le journal le dit, une fois.
  */
 final class AccuseTransmissions
 {

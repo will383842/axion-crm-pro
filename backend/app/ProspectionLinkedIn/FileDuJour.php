@@ -13,7 +13,7 @@ use Throwable;
  * PONT-LINKEDIN LI-B2 — construit la file du jour « prêt à cliquer » d'un expéditeur (voie S : le fondateur clique lui-même ;
  * le CRM prépare et contrôle, jamais d'appel vers LinkedIn). Candidats `qualifie` / `controle`, `plus_tard` échus et
  * `invitation_retiree` depuis au moins 21 jours ; score au moins égal au seuil ; tri score puis ancienneté ; au plus
- * min(restant du jour, restant de la semaine). L'arrêt et l'opposition sont RELUS dans la transaction d'écriture, juste avant
+ * min(restant du jour, restant de la semaine). L'arrêt, l'opposition et « à ne pas démarcher » sont RELUS dans la transaction d'écriture, juste avant
  * le passage à `en_file`. Échec fermé : toute erreur ⇒ file vide, alerte, aucun état changé. Rien n'est supprimé.
  */
 final class FileDuJour
@@ -85,7 +85,7 @@ final class FileDuJour
     }
 
     /**
-     * Relit l'arrêt et l'opposition dans la transaction, puis passe les prospects retenus à `en_file`.
+     * Relit l'arrêt, l'opposition et « à ne pas démarcher » dans la transaction, puis passe les prospects retenus à `en_file`.
      *
      * @param  list<\stdClass>  $retenus
      * @return array{prospects: list<string>, raison: ?string, alerte: bool}
@@ -97,6 +97,7 @@ final class FileDuJour
                 return self::vide('arret');
             }
             $opposes = array_flip($controles->opposes($workspaceId, $retenus)); // lève si illisible : tout est annulé
+            $exclus = array_flip($controles->aNePasDemarcher($workspaceId, $retenus)); // idem
             $file = [];
             foreach ($retenus as $p) {
                 $id = (string) $p->id;
@@ -104,6 +105,9 @@ final class FileDuJour
                     $controles->ecarter($workspaceId, $id);
 
                     continue;
+                }
+                if (isset($exclus[$id])) {
+                    continue; // exclusion levable : ni proposé, ni écarté
                 }
                 $mis = WorkspaceContext::run($workspaceId, static function () use ($workspaceId, $id): bool {
                     $ligne = DB::table('pl_prospects')->where('workspace_id', $workspaceId)->where('id', $id)->lockForUpdate()->first();

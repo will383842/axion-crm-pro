@@ -1,8 +1,8 @@
 /** Étape 1 — Qui reçoit ? Public (V2-36e), puis cible du CRM avec ses exclusions, ou campagne au réseau. */
 import { useMemo, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
-import { Button, Skeleton } from '@/components/ui';
-import { Bloc, CHAMP, Puces } from './composants';
+import { Skeleton } from '@/components/ui';
+import { Bloc, BoutonRaisonne, CHAMP, Puces } from './composants';
 import { CaseDejaRecus } from '../campagnes/composants/CaseDejaRecus';
 import { useEstimation, type CibleProposee } from './api';
 import { messageErreur } from '../infrastructure/composants/format';
@@ -214,9 +214,9 @@ export function EtapeCible({
           />
 
           <div className="mt-6 flex flex-wrap gap-2">
-            <Button variant="primary" disabled={saisie.cible === null} onClick={suite}>
+            <BoutonRaisonne variant="primary" raison={saisie.cible === null ? 'Choisissez d’abord qui reçoit : une étiquette, une audience ou une liste.' : null} onClick={suite}>
               Continuer : message
-            </Button>
+            </BoutonRaisonne>
           </div>
         </>
       )}

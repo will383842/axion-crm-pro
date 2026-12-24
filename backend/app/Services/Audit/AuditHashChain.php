@@ -204,6 +204,7 @@ class AuditHashChain
         $bonsAvantDefaut = $bons = 0;
         $formeNouvelle = false;
         $dateRepere = null;
+        $dernierLu = 0;
         $defaut = function (stdClass $row, string $nature) use (&$bilan): void {
             // Un défaut peut être tranché après coup (lignes en attente d'un repère) : on garde le plus ancien.
             if ($bilan['premier_maillon'] === null || (int) $row->id < $bilan['premier_maillon']['id']) {
@@ -270,6 +271,14 @@ class AuditHashChain
             $bilan['lignes']++;
             hash_update($sceau, $this->ligneScellee($row));
             $prevHash = (string) $row->current_hash;
+            $dernierLu = (int) $row->id;
+        }
+        // Lecture limitée, et un repère existe plus loin : lui seul peut trancher ces lignes. Ni prouvées, ni en défaut.
+        $repereNonLu = $maxRows !== null && ($anciennes !== [] || $tardives !== [])
+            && DB::table('audit_logs')->where('event_type', self::REPERE)->where('id', '>', $dernierLu)->exists();
+        if ($repereNonLu) {
+            $bilan['non_verifiables'] += count($anciennes) + count($tardives);
+            $anciennes = $tardives = [];
         }
         $sansRepere = $anciennes !== [];
         $trancher(PHP_INT_MAX);
@@ -285,7 +294,9 @@ class AuditHashChain
         };
         $bilan['raison'] = match ($bilan['etat']) {
             'vide' => $this->raisonChaineVide(),
-            'partielle' => 'Non prouvé : l’adresse de lignes anciennes a été réduite après 30 jours (protection des données), leur contenu ne peut plus être revérifié. '
+            'partielle' => $repereNonLu
+                ? "Lecture arrêtée après {$bilan['lignes']} ligne(s), avant un repère qui peut en couvrir : non tranché. Relancer sans `--max`."
+                : 'Non prouvé : l’adresse de lignes anciennes a été réduite après 30 jours (protection des données), leur contenu ne peut plus être revérifié. '
                 . ($sansRepere || $dateRepere === null
                     ? 'Et aucun repère ne les couvre toutes : une modification de ces lignes ne se verrait pas.'
                     : "Elles n’ont pas changé depuis le repère du {$dateRepere} ; ce qui s’est passé avant lui reste non prouvé."),

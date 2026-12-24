@@ -330,6 +330,11 @@ export function Assistant({
   // Au réseau, ou sans cible, tout se joue à l'étape 1 : ni message, ni départ, ni envoi.
   const accessible = estReseau(saisie) || saisie.cible === null ? 1 : bloquants !== null && bloquants === 0 ? 5 : Math.min(4, plusLoin);
 
+  const raisonGrisees =
+    estReseau(saisie) ? 'une campagne au réseau se règle entièrement à l’étape 1.'
+    : saisie.cible === null ? 'elles s’ouvrent quand la cible est choisie.'
+    : 'terminez d’abord les étapes qui précèdent.';
+
   const nomsMessages = useMemo(
     () => saisie.sequence.map((l) => messages.data?.data.find((m) => m.id === l.message_id)?.nom).filter((n): n is string => n !== undefined),
     [saisie.sequence, messages.data],
@@ -341,7 +346,7 @@ export function Assistant({
 
   return (
     <div>
-      <Frise courante={etape} accessible={accessible} onAller={changerEtape} />
+      <Frise courante={etape} accessible={accessible} raison={raisonGrisees} onAller={changerEtape} />
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div ref={zoneEtape} tabIndex={-1} className="min-w-0 outline-none">
           {modifieAilleurs ? (

@@ -10,12 +10,13 @@ import { Link, useParams } from '@tanstack/react-router';
 import { Card, EmptyState, KpiCard, PageHeader, QueryErrorState, RelecturePerdue, Skeleton, StatusPill, Tabs } from '@/components/ui';
 import { reponsePerdue } from '@/lib/api';
 import { useCampagne, useLiensCampagne, type FicheCampagne } from './api';
+import { BandeauEnvoiFerme } from './composants/BandeauEnvoiFerme';
 import { BarreProgression } from './composants/BarreProgression';
 import { CompteursRepli, type RepliCompteurs } from './composants/CompteursRepli';
 import { GestesCampagne } from './composants/GestesCampagne';
 import { BandeauLiens, LiensRetenus } from './composants/LiensRetenus';
 import { TableauDestinataires } from './composants/TableauDestinataires';
-import { dateRelative, jourEtMois, nombre, pourcentage, STATUT_LIBELLE, STATUT_TON } from './composants/libelles';
+import { dateRelative, jourEtMois, messagesEnvoyes, nombre, pourcentage, STATUT_LIBELLE, STATUT_TON } from './composants/libelles';
 
 type Onglet = 'progression' | 'destinataires' | 'ab' | 'message' | 'boite' | 'liens';
 
@@ -98,6 +99,7 @@ function CartesCompteurs({ compteurs: k }: { compteurs: FicheCampagne['compteurs
 
 function Progression({ fiche }: { fiche: FicheCampagne }) {
   const { campagne: c, compteurs, par_jour: parJour, derniers_evenements: evenements, maintenant } = fiche;
+  const touchees = c.touches > 1 ? 'personnes touchées' : 'personne touchée';
   const maxJour = Math.max(1, ...parJour.map((j) => j.envoyes));
   // Le serveur rend des parts de 0 à 1 ; rien de parti = « — » ; une limite à 0 veut dire « non fournie ».
   const taux = (valeur: number, sur: number) => (sur === 0 ? '—' : pourcentage(valeur * 100));
@@ -107,7 +109,7 @@ function Progression({ fiche }: { fiche: FicheCampagne }) {
       <CompteursRepli repli={(compteurs as { repli?: RepliCompteurs | null }).repli} />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Tuile id="tuile-envoyes">
-          <KpiCard label="Envoyés" value={nombre(c.envoyes)} sublabel={`sur ${nombre(c.total)} · ${pourcentage(c.total === 0 ? 0 : (c.envoyes / c.total) * 100, 0)}`} />
+          <KpiCard label="Envoyés" value={nombre(c.envoyes)} sublabel={`${nombre(c.touches)} ${touchees} sur ${nombre(c.total)} · ${pourcentage(c.total === 0 ? 0 : (c.touches / c.total) * 100, 0)}`} />
         </Tuile>
         <Tuile id="tuile-reponses">
           <KpiCard label="Réponses" value={nombre(c.reponses)} sublabel={`${nombre(c.reponses_interessees)} ${c.reponses_interessees > 1 ? 'intéressées' : 'intéressée'}`} tone="emerald" />
@@ -123,7 +125,7 @@ function Progression({ fiche }: { fiche: FicheCampagne }) {
       <Card className="p-4">
         <h2 className="text-lg font-bold text-slate-900">Progression</h2>
         <div className="mt-3">
-          <BarreProgression envoyes={c.envoyes} total={c.total} nom={c.nom} />
+          <BarreProgression touches={c.touches} total={c.total} nom={c.nom} />
         </div>
         <h3 className="mt-6 text-sm font-semibold text-slate-900">Envoyés par jour</h3>
         <ul className="mt-3 flex h-28 items-end gap-2" aria-label="Messages envoyés ces sept derniers jours">
@@ -391,7 +393,7 @@ export function CampagneSuiviPage() {
         title={c.nom}
         surTitre="Envoi"
         badge={<StatusPill tone={STATUT_TON[c.statut]} pulse={c.statut === 'en_cours'}>{STATUT_LIBELLE[c.statut]}</StatusPill>}
-        subtitle={`${nombre(c.envoyes)} envoyés sur ${nombre(c.total)} · ${nombre(c.reponses)} ${c.reponses > 1 ? 'réponses' : 'réponse'}${fiche.fin_prevue_le !== null ? ` · fin prévue le ${jourEtMois(fiche.fin_prevue_le)}` : ''}`}
+        subtitle={`${nombre(c.touches)} ${c.touches > 1 ? 'personnes touchées' : 'personne touchée'} sur ${nombre(c.total)} · ${messagesEnvoyes(c.envoyes)} ${c.envoyes > 1 ? 'envoyés' : 'envoyé'} · ${nombre(c.reponses)} ${c.reponses > 1 ? 'réponses' : 'réponse'}${fiche.fin_prevue_le !== null ? ` · fin prévue le ${jourEtMois(fiche.fin_prevue_le)}` : ''}`}
         actions={
           <GestesCampagne
             campagne={c}
@@ -415,11 +417,7 @@ export function CampagneSuiviPage() {
         }
       />
       {requete.isError ? <RelecturePerdue onRetry={() => void requete.refetch()} /> : null}
-      {c.envoi_ferme ? (
-        <p data-testid="bandeau-envoi-ferme" className="mb-4 rounded-lg bg-slate-100 px-4 py-2 text-sm font-medium text-slate-800">
-          Envoi réel fermé : rien ne part.
-        </p>
-      ) : null}
+      {c.envoi_ferme ? <BandeauEnvoiFerme /> : null}
       {blocage !== null ? <BandeauBlocage blocage={blocage} /> : null}
       <BandeauPreparation fiche={fiche} />
       <BandeauDejaRecu fiche={fiche} />

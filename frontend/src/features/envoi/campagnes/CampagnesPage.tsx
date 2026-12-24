@@ -10,7 +10,8 @@ import { useMesPermissions } from '@/lib/permissions';
 import { OngletsCampagnes } from './OngletsCampagnes';
 import { useCampagnes, type StatutCampagne } from './api';
 import { TableauCampagnes } from './composants/TableauCampagnes';
-import { dateRelative, nombre } from './composants/libelles';
+import { BandeauEnvoiFerme } from './composants/BandeauEnvoiFerme';
+import { dateRelative, nombre, personnesTouchees } from './composants/libelles';
 
 type Filtre = 'toutes' | 'en_cours' | 'programmee' | 'a_valider' | 'en_pause' | 'terminees' | 'brouillon';
 
@@ -61,7 +62,7 @@ export function CampagnesPage() {
     const recentes = toutes.filter((c) => new Date(c.cree_le).getTime() >= limite);
     return {
       enCours,
-      envoyes: enCours.reduce((n, c) => n + c.envoyes, 0),
+      touches: enCours.reduce((n, c) => n + c.touches, 0),
       total: enCours.reduce((n, c) => n + c.total, 0),
       prochaine: programmees[0],
       programmees: programmees.length,
@@ -102,11 +103,12 @@ export function CampagnesPage() {
       ) : (
         <>
           {requete.isError ? <RelecturePerdue onRetry={() => void requete.refetch()} /> : null}
+          {donnees?.data.some((c) => c.envoi_ferme) ? <div className="mt-4"><BandeauEnvoiFerme /></div> : null}
           <div data-testid="tuiles-campagnes" className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <KpiCard
               label="En cours"
               value={tuiles.enCours.length}
-              sublabel={tuiles.enCours.length > 0 ? `${nombre(tuiles.envoyes)} / ${nombre(tuiles.total)}` : 'Aucun envoi en cours'}
+              sublabel={tuiles.enCours.length > 0 ? personnesTouchees(tuiles.touches, tuiles.total) : 'Aucun envoi en cours'}
             />
             <KpiCard
               label="Programmées"

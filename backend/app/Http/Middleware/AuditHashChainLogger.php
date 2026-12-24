@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Services\Audit\AuditHashChain;
+use App\Services\Audit\EchecsJournal;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
@@ -70,6 +71,8 @@ class AuditHashChainLogger
 
     public function handle(Request $request, Closure $next): Response
     {
+        // Lu AVANT : à la déconnexion, le compte n'est plus là après.
+        $auteurAvant = $request->user();
         $response = $next($request);
 
         if (! self::doitJournaliser($request)) {
@@ -82,8 +85,11 @@ class AuditHashChainLogger
         }
 
         try {
-            $userId = optional($request->user())->id;
-            $wsId = app()->bound('workspace.id') ? app('workspace.id') : null;
+            $auteur = $request->user() ?? $auteurAvant;
+            $userId = $auteur?->id;
+            // À la connexion, l'espace n'est pas encore posé (`SetCurrentWorkspace` est passé avant le contrôleur) : sans
+            // celui du compte, la ligne n'aurait aucun espace et aucun écran ne la montrerait.
+            $wsId = app()->bound('workspace.id') ? app('workspace.id') : $auteur?->current_workspace_id;
 
             $this->chain->record([
                 // audit_logs.workspace_id et user_id sont typés UUID en Postgres.
@@ -107,12 +113,8 @@ class AuditHashChainLogger
                 'payload_hash' => self::empreinteDuCorps(self::corpsAuditable($request)),
             ]);
         } catch (\Throwable $e) {
-            // Ne pas casser la requête sur erreur d'audit ; logger sentry/glitchtip.
-            // report() peut lui-même lever si Sentry mal configuré : on swallow tout.
-            try {
-                report($e);
-            } catch (\Throwable) { /* swallow */
-            }
+            // La requête n'est pas cassée, mais l'échec est compté et visible (sans SQL ni valeur : ils citent l'adresse).
+            EchecsJournal::noter($e);
         }
 
         return $response;
@@ -295,7 +297,7 @@ class AuditHashChainLogger
      */
     public static function empreinteDuCorps(array $corps): string
     {
-        return hash('sha256', json_encode(self::masquer($corps), JSON_THROW_ON_ERROR));
+        return hash('sha256', json_encode(self::masquer($corps), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
     }
 
     /**

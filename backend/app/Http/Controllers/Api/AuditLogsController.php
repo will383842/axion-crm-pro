@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Api;
 
 use App\Models\AuditLog;
+use App\Models\User;
 use App\Services\Audit\AuditHashChain;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -54,7 +56,8 @@ class AuditLogsController extends ApiController
             $page = AuditLog::query()
                 ->when(
                     $espaceCourant !== null && $espaceCourant !== '',
-                    fn ($q) => $q->where('workspace_id', $espaceCourant),
+                    fn ($q) => $q->where(fn ($q) => $q->where('workspace_id', $espaceCourant)
+                        ->orWhere(fn ($q) => $this->connexionsSansEspace($q, (string) $espaceCourant))),
                     fn ($q) => $q->whereRaw('1 = 0'),
                 )
                 // Lot 3 (2026-10-02) — `metier=1` : l'accueil ne veut que les
@@ -73,6 +76,12 @@ class AuditLogsController extends ApiController
                 })
                 ->orderByDesc('id')
                 ->paginate(min(100, max(1, (int) $r->query('limit', $r->query('per_page', 50)))));
+
+            // L'auteur, quand il est connu (compte fermé compris : la ligne reste la sienne).
+            $noms = User::withTrashed()->whereIn('id', collect($page->items())->pluck('user_id')->filter()->unique())->pluck('name', 'id');
+            foreach ($page->items() as $ligne) {
+                $ligne->setAttribute('actor', $noms[(string) $ligne->getAttribute('user_id')] ?? null);
+            }
 
             return $this->ok([
                 'data' => $page->items(),
@@ -100,40 +109,41 @@ class AuditLogsController extends ApiController
     public function verifyChain(): JsonResponse
     {
         try {
-            // On rend la RAISON, pas seulement le verdict. Un `valid: false` muet
-            // envoie chercher une falsification la ou il n'y a qu'une variable
-            // d'environnement absente - et inversement, un `valid: true` sans
-            // secret utilisable serait un mensonge (B16-001).
-            $secretUtilisable = $this->chain->secretEstUtilisable();
-
-            // 🔴 X39-035 — un journal VIDE doit dire pourquoi il ne prouve rien.
-            //
-            // `verifyChain()` rend desormais `false` sur une chaine sans maillon
-            // (mesure du 2026-08-23 : `delete from audit_logs` rendait auparavant
-            // `valid: true`). Sans la raison ci-dessous, l'ecran enverrait
-            // chercher une falsification la ou le journal a simplement ete
-            // efface — ou n'a jamais rien enregistre. C'est le meme soin que
-            // celui deja pris pour le secret absent, juste au-dessus.
-            $chaineVide = $secretUtilisable && $this->chain->chaineEstVide();
-
-            $raison = null;
-            if (! $secretUtilisable) {
-                $raison = $this->chain->raisonSecretInutilisable();
-            } elseif ($chaineVide) {
-                $raison = $this->chain->raisonChaineVide();
-            }
+            // La RAISON et l'ÉTAT, pas seulement un booléen : « je n'ai pas pu lire » n'est pas « quelqu'un a modifié ».
+            // Aucun nombre de lignes : la chaîne est commune à tous les espaces, son volume ne regarde pas l'appelant.
+            $bilan = $this->chain->controler();
 
             return $this->ok([
-                'valid' => $this->chain->verifyChain(),
-                'verifiable' => $secretUtilisable,
-                'vide' => $chaineVide,
-                'raison' => $raison,
+                'valid' => $bilan['etat'] === 'intacte',
+                'verifiable' => $bilan['etat'] !== 'impossible',
+                'vide' => $bilan['etat'] === 'vide',
+                'etat' => $bilan['etat'],
+                'raison' => $bilan['raison'],
+                'premier_maillon' => $bilan['premier_maillon'],
+                'verifie_le' => now()->toIso8601String(),
             ]);
         } catch (\Throwable $e) {
             Log::error('audit-logs.verify-chain failed', ['exception' => $e->getMessage()]);
             report($e);
 
-            return $this->ok(['valid' => false, 'degraded' => true]);
+            return $this->ok([
+                'valid' => false, 'verifiable' => false, 'etat' => 'impossible', 'premier_maillon' => null, 'degraded' => true,
+                'raison' => 'La lecture du journal n’a pas pu aller au bout.', 'verifie_le' => now()->toIso8601String(),
+            ]);
         }
+    }
+
+    /**
+     * Connexions écrites avant le 24/12/2026, sans espace : montrées au seul espace de leur auteur, et seulement s'il
+     * n'en a jamais eu d'autre (sinon on ne sait pas lequel, et on se tait).
+     *
+     * @param  Builder<AuditLog>  $q
+     */
+    private function connexionsSansEspace(Builder $q, string $espace): void
+    {
+        $q->whereNull('workspace_id')->where('path', 'like', 'api/v1/auth/%')
+            ->whereIn('user_id', User::withTrashed()->select('id')->where('current_workspace_id', $espace)
+                ->whereNotExists(fn ($s) => $s->from('user_workspaces')
+                    ->whereColumn('user_workspaces.user_id', 'users.id')->where('user_workspaces.workspace_id', '<>', $espace)));
     }
 }

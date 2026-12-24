@@ -66,29 +66,29 @@ class AuditVerifyChain extends Command
     {
         $max = $this->option('max') !== null ? (int) $this->option('max') : null;
 
-        // Cas 1 — on ne PEUT PAS verifier. Ce n'est pas une falsification, et
-        // ce n'est pas non plus « tout va bien » : c'est un controle aveugle,
-        // et il doit reveiller quelqu'un aussi surement qu'une rupture.
-        if (! $chain->secretEstUtilisable()) {
-            $message = self::PREFIXE_ALERTE . " : la chaine d'audit n'est pas verifiable. "
-                . $chain->raisonSecretInutilisable();
+        $bilan = $chain->controler($max);
 
-            $this->error($message);
-            $this->alerter($message);
-
-            return self::FAILURE;
-        }
-
-        // Cas 2 — verification reelle.
-        if ($chain->verifyChain($max)) {
+        if ($bilan['etat'] === 'intacte') {
             $this->info('Audit hash chain OK — aucune anomalie détectée.');
 
             return self::SUCCESS;
         }
 
-        $message = self::PREFIXE_ALERTE . " : la chaine d'audit est rompue. "
-            . 'Un maillon ne correspond plus a son condense : falsification ou perte de lignes. '
-            . "N'effacez rien, ne relancez pas de purge, et gelez l'etat courant.";
+        // Suite normale de la règle des 30 jours sur les lignes d'ancienne forme : dit, sans réveiller personne.
+        if ($bilan['etat'] === 'partielle') {
+            $this->warn("Contrôle partiel : {$bilan['non_verifiables']} ligne(s) sur {$bilan['lignes']} non revérifiables. {$bilan['raison']}");
+
+            return self::SUCCESS;
+        }
+
+        // Rupture constatée, ou contrôle aveugle (secret, règle de la base, journal vide) : les deux réveillent
+        // quelqu'un, mais seul le premier parle de rupture.
+        $premier = $bilan['premier_maillon'];
+        $message = self::PREFIXE_ALERTE . ($premier !== null
+            ? " : la chaine d'audit est rompue. Premier maillon en cause : n° {$premier['id']} du {$premier['date']} ({$premier['nature']}). "
+                . 'Falsification, perte de lignes ou secret change : `audit:diagnostic` aide a trancher. '
+                . "N'effacez rien, ne relancez pas de purge, et gelez l'etat courant."
+            : " : la chaine d'audit n'est pas verifiable. " . $bilan['raison']);
 
         $this->error($message);
         $this->alerter($message);

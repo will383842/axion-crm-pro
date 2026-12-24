@@ -5,7 +5,9 @@ namespace App\Http\Controllers\Api;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\FichesProtegees;
 use App\Crm\Ingest\OriginesDesChamps;
+use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opco\LectureOpco;
+use App\Crm\Opposition\StatutOpposition;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Crm\Referentiels\LibellesNaf;
 use App\Crm\Sites\QuarantaineSite;
@@ -797,7 +799,29 @@ class CompaniesController extends ApiController
         // tant que rien n'est connu pour cette fiche.
         $company->setAttribute('opco', LectureOpco::pourEntreprise((int) $company->getKey(), (string) $company->workspace_id));
 
-        return $this->ok(MasquageCoordonnees::masquerSiRequis($company->load($relations)));
+        $company->load($relations);
+        $this->direLesOppositions($company);
+
+        return $this->ok(MasquageCoordonnees::masquerSiRequis($company));
+    }
+
+    /** Pose `opposition` sur chaque contact chargé, AVANT tout masquage : la fiche ne propose pas d'écrire à qui l'a refusé. Lecture seule. */
+    private function direLesOppositions(Company $company): void
+    {
+        $ws = (string) $company->workspace_id;
+        $siren = trim((string) $company->siren); // vide pour une fiche étrangère : ignoré par les deux lectures
+        $lignes = [];
+        foreach ($company->contacts as $c) {
+            $lignes[$c->id] = ['email' => is_string($c->email) ? $c->email : null, 'siren' => $siren];
+        }
+        $statuts = (new StatutOpposition)->pourLignes($ws, $lignes);
+        $exclue = $lignes !== [] && NePasDemarcher::exclues($ws, [$siren]) !== [];
+        foreach ($company->contacts as $c) {
+            $c->setAttribute('opposition', [
+                'opposee' => $exclue || $statuts[$c->id]['opposee'],
+                'motifs' => [...$statuts[$c->id]['motifs'], ...($exclue ? ['ne_pas_demarcher'] : [])],
+            ]);
+        }
     }
 
     /**

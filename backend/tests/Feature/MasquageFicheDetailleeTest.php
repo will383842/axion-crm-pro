@@ -36,10 +36,13 @@
  *    un `metadata`) resterait une fuite.
  */
 
+use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Models\Company;
 use App\Models\Contact;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Support\ListeSuppression;
+use App\Support\WorkspaceContext;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
@@ -145,6 +148,19 @@ test('TEMOIN de presence : la fiche vue par un viewer porte bien une entreprise 
 // ═══════════════════════════════════════════════════════════════════════════
 // LE DEFAUT — quatrieme et cinquieme endroit qui rendent une coordonnee.
 // ═══════════════════════════════════════════════════════════════════════════
+
+test('la fiche entreprise dit quels contacts ne doivent plus être sollicités : adresse opposée, puis entreprise à ne pas démarcher', function () {
+    $autre = Contact::create(['workspace_id' => $this->workspace->id, 'company_id' => $this->entreprise->id, 'last_name' => 'Martin',
+        'email' => 'libre@societe.example.test', 'sources' => [], 'metadata' => []]);
+    ListeSuppression::inscrire(FICHE_EMAIL_CONTACT, ListeSuppression::MANUEL, 'test');
+    $lire = fn (): array => array_column($this->actingAs(utilisateurFiche($this->workspace->id, 'owner'))
+        ->getJson('/api/v1/companies/' . $this->entreprise->id)->assertOk()->json('contacts'), 'opposition', 'id');
+
+    expect($lire())->toEqual([$this->contact->id => ['opposee' => true, 'motifs' => ['liste_refus']], $autre->id => ['opposee' => false, 'motifs' => []]]);
+
+    WorkspaceContext::run($this->workspace->id, fn () => NePasDemarcher::exclureSansFin($this->workspace->id, '123456789'));
+    expect($lire()[$autre->id])->toEqual(['opposee' => true, 'motifs' => ['ne_pas_demarcher']]);
+});
 
 test('un viewer ne lit PAS la fiche entreprise en clair', function () {
     $this->actingAs(utilisateurFiche($this->workspace->id, 'viewer'));

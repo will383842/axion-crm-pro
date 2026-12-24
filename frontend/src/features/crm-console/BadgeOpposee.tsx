@@ -11,6 +11,7 @@ const MOTIFS: Record<string, string> = {
   stop: 'demande d’arrêt (STOP)',
   art21: 'opposition (art. 21 du RGPD)',
   liste_refus: 'liste de refus',
+  ne_pas_demarcher: 'entreprise à ne pas démarcher',
 };
 
 export function BadgeOpposee({ opposition }: { opposition: OppositionStatut | null | undefined }) {

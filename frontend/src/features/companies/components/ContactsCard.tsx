@@ -1,3 +1,5 @@
+import { BadgeOpposee } from '@/features/crm-console/BadgeOpposee';
+import type { OppositionStatut } from '@/features/crm-console/types';
 import { Avatar, Card, CardHeader, CardTitle, StatusPill, mapStatusToTone } from '@/components/ui';
 
 export interface ContactItem {
@@ -11,6 +13,8 @@ export interface ContactItem {
   phone?: string | null;
   linkedin_url?: string | null;
   discovery_source?: string | null;
+  /** Lu par le serveur : une personne opposée reste visible, sans lien pour lui écrire. */
+  opposition?: OppositionStatut;
 }
 
 function translateEmailStatus(status?: string | null): string {
@@ -50,22 +54,27 @@ export function ContactsCard({ contacts }: { contacts: ContactItem[] }) {
                         {ct.email_score}
                       </span>
                     ) : null}
+                    <BadgeOpposee opposition={ct.opposition} />
                   </div>
                   <div className="truncate text-xs text-slate-500 dark:text-slate-400">
                     {ct.role ?? '—'}
                   </div>
                   {ct.email ? (
                     <div className="mt-1 flex items-center gap-2">
-                      <a
-                        href={`mailto:${ct.email}`}
-                        className="truncate text-xs text-brand-700 hover:underline dark:text-sky-300"
-                      >
-                        {ct.email}
-                      </a>
+                      {ct.opposition?.opposee === true ? (
+                        <span className="truncate text-xs text-slate-600 dark:text-slate-300">{ct.email}</span>
+                      ) : (
+                        <a
+                          href={`mailto:${ct.email}`}
+                          className="truncate text-xs text-brand-700 hover:underline dark:text-sky-300"
+                        >
+                          {ct.email}
+                        </a>
+                      )}
                       <StatusPill tone={tone}>{translateEmailStatus(ct.email_status)}</StatusPill>
                     </div>
                   ) : null}
-                  {ct.linkedin_url ? (
+                  {ct.linkedin_url && ct.opposition?.opposee !== true ? (
                     <a
                       href={ct.linkedin_url}
                       target="_blank"

@@ -2,6 +2,7 @@
 
 namespace App\Crm\Contacts;
 
+use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Identite\CleDePersonne;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\StatutOpposition;
@@ -236,6 +237,7 @@ final class AjoutContact
      */
     private function fusionner(string $workspaceId, int $cibleId, array $entreprise, ?string $prenom, ?string $email, ?string $fonction, string $provenance, array $verdict): array
     {
+        VerrousContacts::prendre($workspaceId, [$cibleId]); // `suivreCorrection` marque ensuite d'autres fiches de la personne
         $cible = DB::table('contacts')->where('workspace_id', $workspaceId)->where('id', $cibleId)->whereNull('deleted_at')->lockForUpdate()->first();
         if ($cible === null) {
             return ['etat' => 'introuvable'];

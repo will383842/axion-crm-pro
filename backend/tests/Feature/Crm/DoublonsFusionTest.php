@@ -423,19 +423,19 @@ test('la commande ne fusionne que les paires CERTAINES, re-vérifiées ; l essai
         ->and($reel)->toMatch('/Verrous tenus au plus pendant une fusion : \d+/');
 });
 
-test('crm:doublons:fusionner : une paire refusée par un verrou est annoncée, et le passage suivant la fusionne', function () {
+test('crm:doublons:fusionner : une paire refusée par un verrou ou un délai est annoncée, et le passage suivant la fusionne', function (string $code, string $raison) {
     $panne = true;
-    DB::connection()->beforeExecuting(function (string $sql) use (&$panne): void {
+    DB::connection()->beforeExecuting(function (string $sql) use (&$panne, $code): void {
         if ($panne && str_contains($sql, 'FROM companies') && str_contains($sql, 'FOR UPDATE')) {
             $e = new PDOException('verrou simulé');
-            (new ReflectionProperty(Exception::class, 'code'))->setValue($e, '55P03');
+            (new ReflectionProperty(Exception::class, 'code'))->setValue($e, $code);
             throw new QueryException('pgsql', $sql, [], $e);
         }
     });
 
     expect(Artisan::call('crm:doublons:fusionner', ['--workspace' => $this->ws]))->toBe(0);
     $sortie = Artisan::output();
-    expect(F::compteur($sortie, 'refus_concurrence'))->toBe(1)
+    expect(F::compteur($sortie, "refus_{$raison}"))->toBe(1)
         ->and($sortie)->toContain('à relancer sans --depuis-id');
 
     $panne = false;
@@ -443,7 +443,7 @@ test('crm:doublons:fusionner : une paire refusée par un verrou est annoncée, e
     $sortie = Artisan::output();
     expect(F::compteur($sortie, 'fusionnees'))->toBe(1)
         ->and($sortie)->not->toContain('à relancer');
-});
+})->with([['55P03', 'concurrence'], ['57014', 'delai_depasse']]);
 
 test('une paire dont la fusion a été ANNULÉE ne repart jamais seule', function () {
     Artisan::call('crm:doublons:fusionner', ['--workspace' => $this->ws]);

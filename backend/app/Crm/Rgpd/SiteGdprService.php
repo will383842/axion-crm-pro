@@ -245,7 +245,7 @@ final class SiteGdprService
                                 $q->where('person_key', $personKey)
                                     ->orWhere('email', $email);
                             })
-                            ->pluck('id')
+                            ->orderBy('id')->lock('FOR NO KEY UPDATE')->pluck('id') // avant les personnes et par identifiant croissant : l'ordre d'une fusion
                             ->all();
 
                         $praticiens = DB::table('health_practitioners')

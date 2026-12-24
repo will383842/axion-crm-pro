@@ -267,7 +267,8 @@ final class ReseauEnrichissementIngest
 
     /**
      * L'effacement qui la fait refuser est-il bien le sien ? Oui si l'une de ses fiches, à son nom, porte la marque ; ou si l'adresse effacée n'est connue
-     * d'aucun autre nom. Un numéro, ou une adresse partagée, ne dit pas qui a demandé : c'est un doute, jamais un refus de plus.
+     * qu'à son nom. Un numéro, une adresse partagée, ou une adresse et une fiche sans aucun nom connu ne disent pas qui a demandé : c'est un doute,
+     * jamais un refus de plus.
      *
      * @param  array<string, mixed>  $personne
      * @param  list<stdClass>  $connues
@@ -275,9 +276,10 @@ final class ReseauEnrichissementIngest
     private function estLaPersonneEffacee(string $espace, array $personne, array $connues): bool
     {
         $elle = TransmissionsDuDemandeur::parNom($personne);
-        $sien = static fn (stdClass $c): bool => array_filter(TransmissionsDuDemandeur::parNom(['prenom' => $c->first_name, 'nom' => $c->last_name])->noms(), static fn (string $n): bool => $elle->autreNom($n)) === [];
+        $sienne = static fn (array $noms): bool => $noms !== [] && array_filter($noms, static fn (string $n): bool => $elle->autreNom($n)) === [];
         foreach ($connues as $c) {
-            if ((json_decode((string) $c->metadata, true)['motif'] ?? null) === MiseAEcart::MOTIF_EFFACEMENT && $sien($c)) {
+            if ((json_decode((string) $c->metadata, true)['motif'] ?? null) === MiseAEcart::MOTIF_EFFACEMENT
+                && $sienne(TransmissionsDuDemandeur::parNom(['prenom' => $c->first_name, 'nom' => $c->last_name])->noms())) {
                 return true;
             }
         }
@@ -287,7 +289,7 @@ final class ReseauEnrichissementIngest
         }
         $qui = (new TransmissionsDeLaPersonne)->entiere(PersonneDuRefus::parAdresse($email, CleDePersonne::pour($email)), []);
 
-        return ! $qui->ambigue() && array_filter($qui->noms(), static fn (string $n): bool => $elle->autreNom($n)) === [];
+        return ! $qui->ambigue() && $sienne($qui->noms());
     }
 
     /**

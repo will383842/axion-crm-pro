@@ -210,7 +210,9 @@ cherche aussi dans les contacts transmis, corrigés ou non, appliqués ou non, e
   moment ni plus tard (validation, annulation d'un lot, nouvelle réception). Seule une opposition vide. Il n'écarte que la personne : si l'apporteur a
   changé le nom dans le même carnet, l'autre personne reste à la décision humaine. Retransmise dans ce carnet sous une autre adresse, la personne
   effacée est refusée : la ligne vide garde une empreinte à clé de son nom, propre au carnet. Si le nom ne suffit pas à trancher (initiale, autre nom, adresse
-  partagée), la ligne attend, l'écran la signale (`effacement_dans_le_carnet`) et rien n'est créé sans qu'un humain confirme (`confirme_autre_personne`). L'écran ne montre plus la personne, une transmission encore en file
+  partagée, ou adresse à laquelle le CRM ne connaissait aucun nom), la ligne attend, l'écran la signale (`effacement_dans_le_carnet`) et rien n'est créé
+  sans qu'un humain confirme (`confirme_autre_personne`). La confirmation est gardée dans la ligne (`confirmation_humaine` : le compte, la date et l'alerte
+  levée, ni nom ni coordonnée), tant qu'une opposition ne la vide pas. L'écran ne montre plus la personne, une transmission encore en file
   passe à `opposee`, et la fiche qu'elle a créée à ce nom va à la corbeille avec la marque de la demande. Un humain traite la demande, comme avant.
 - **Opposition (art. 21)** : une fiche que seule une transmission relie à l'adresse donnée (elle a rebondi, ou un humain l'a corrigée) refuse les appels
   elle aussi. Ses autres adresses sont opposées au CRM si personne d'autre ne les porte, dans aucun espace ; sinon elles

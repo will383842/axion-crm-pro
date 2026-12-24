@@ -445,6 +445,45 @@ test('adresse partagée effacée : Paul, refusé une fois à cette adresse, revi
     expect($l->statut)->toBe('a_arbitrer')->and(ddtAlerte((int) $l->id))->toBe('effacement_dans_le_carnet');
 })->with('ddt_portes');
 
+test('adresse effacée sans qu’aucun nom y soit connu : Paul, refusé une fois à cette adresse, revient avec la sienne ; on ne sait pas qui a demandé, la ligne attend, signalée', function (string $porte, bool $ficheSansNom) {
+    if ($ficheSansNom) {
+        B::contact($this->ws, B::fiche($this->ws), ['first_name' => null, 'last_name' => '', 'email' => DDT_ELLE, 'person_key' => CleDePersonne::pour(DDT_ELLE)]);
+    }
+    ddtEffacer($porte, DDT_ELLE);
+    $carnet = 'site:carnet-interlocuteur:' . Str::uuid();
+    $premiere = ddtRecevoir($carnet, ddtPersonne('Paul Voisin', DDT_ELLE));
+    expect($premiere->statut)->toBe('opposee')->and(json_decode($premiere->charge, true))->toHaveKeys(['nom_efface', 'doute'])->and($premiere->charge)->not->toContain('Voisin');
+    $l = ddtRecevoir($carnet, ddtPersonne('Paul Voisin', DDT_AUTRE, DDT_TEL_AUTRE), 1768903200002);
+    expect($l->statut)->toBe('a_arbitrer')->and(ddtAlerte((int) $l->id))->toBe('effacement_dans_le_carnet')
+        ->and(ddtRefus(fn () => ddtValider((int) $l->id)))->toBe('effacement_dans_le_carnet');
+})->with('ddt_portes')->with(['adresse inconnue du CRM' => false, 'fiche sans nom' => true]);
+
+test('confirmer que c’est une autre personne laisse une trace dans la ligne : qui, quand, quelle alerte ; ni nom ni coordonnée, jamais montrée', function (string $geste, array $corrections) {
+    $carnet = ddtEffaceePuisRefusee('console');
+    $fiche = B::fiche($this->ws);
+    $contact = $geste === 'mettre à jour' ? B::contact($this->ws, $fiche, ['first_name' => 'Paul', 'last_name' => 'Voisin', 'email' => DDT_AUTRE]) : null;
+    $l = ddtRecevoir($carnet, ddtPersonne('Paul Voisin', DDT_AUTRE, DDT_TEL_AUTRE), 1768903200002);
+    $choix = ['entreprise_id' => $fiche] + ($contact === null ? ['sans_completer' => true] : ['contact_id' => $contact, 'mettre_a_jour' => true]) + ['confirme_autre_personne' => true];
+    $this->travelTo('2026-12-24 10:00:00');
+    ddtValider((int) $l->id, $corrections, $choix);
+
+    $charge = json_decode(ddtLigne((int) $l->id)->charge, true);
+    expect($charge['confirmation_humaine'] ?? null)->toEqual(['alerte' => 'effacement_dans_le_carnet', 'par' => (string) $this->par->id, 'le' => now()->toIso8601String()])
+        ->and($charge['personne'])->toEqual(json_decode($l->charge, true)['personne'])->and(isset($charge['personne_corrigee']))->toBe($corrections !== [])
+        ->and(ddtEcran())->not->toContain('confirmation_humaine')
+        ->and(json_encode([ddtCopie('site', DDT_AUTRE), ddtCopie('console', DDT_AUTRE)]))->toContain('Voisin')->not->toContain('confirmation_humaine')->not->toContain((string) $this->par->id);
+    // L'effacement qu'il demanderait ensuite garde la trace : la décision a bien été prise.
+    ddtEffacer('site', DDT_AUTRE);
+    expect(json_decode(ddtLigne((int) $l->id)->charge, true))->toHaveKeys(['mise_a_l_ecart', 'confirmation_humaine']);
+})->with(['rattacher', 'mettre à jour'])->with(['telle que reçue' => [[]], 'corrigée' => [['fonction' => 'Autre fonction']]]);
+
+test('confirmation envoyée sans qu’aucune alerte ne la demande : aucune trace, rien n’a été levé', function () {
+    $id = B::file($this->ws, [], ddtPersonne('Paul Voisin', DDT_AUTRE));
+    $charge = ddtLigne($id)->charge;
+    ddtValider($id, choix: ['creer_nouvelle' => true, 'confirme_autre_personne' => true]);
+    expect(ddtLigne($id)->charge)->toBe($charge);
+});
+
 test('sans effacement dans le carnet, rien n’est signalé ni demandé', function () {
     ddtEffaceePuisRefusee('console');
     $l = ddtRecevoir('site:carnet-interlocuteur:' . Str::uuid(), ddtPersonne('Paul Voisin', DDT_AUTRE, DDT_TEL_AUTRE));

@@ -70,6 +70,12 @@ final class AppliquerEnrichissement
      */
     private const CORRIGEE = 'personne_corrigee';
 
+    /**
+     * Clé de la `charge` : {alerte, par, le}. L'humain a confirmé que c'est une autre personne malgré cette alerte. Ni nom ni coordonnée : le compte, la
+     * date et le code de l'alerte. Preuve de la décision ; ni l'écran ni la copie ne la montrent.
+     */
+    private const CONFIRMATION = 'confirmation_humaine';
+
     /** Marques d'opposition posées sur la fiche elle-même (`metadata`), en plus de « ne pas appeler ». */
     private const MARQUES = ['mis_a_l_ecart_le', 'opposition_presse_le'];
 
@@ -204,10 +210,13 @@ final class AppliquerEnrichissement
             $contactId = $contact === null ? $this->creerPersonne($env, $entrepriseId, $p, $permises) : $this->completerPersonne($env, $entrepriseId, $contact, $p, $permises);
             $this->provenance($env, $contactId, isset($charge['sequence']) ? (int) $charge['sequence'] : null, $ligne->information_tiers_version);
         }
+        // Gardé avec la décision : ce que l'humain a corrigé, et l'alerte qu'il a levée. L'alerte n'existe ici que si elle a été confirmée.
+        $decision = ($p === $recue ? [] : [self::CORRIGEE => $p])
+            + ($effacement === 'autre' ? [self::CONFIRMATION => ['alerte' => EnrichissementRefuse::EFFACEMENT_DANS_LE_CARNET, 'par' => $par, 'le' => now()->toIso8601String()]] : []);
         DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $id)->update([
             'statut' => 'validee', 'cible_entreprise_id' => $entrepriseId, 'cible_contact_id' => $contactId, 'lot_id' => $lot,
             'decidee_par' => $par, 'decidee_le' => now(), 'updated_at' => now(),
-        ] + ($p === $recue ? [] : ['charge' => json_encode([self::CORRIGEE => $p] + $charge, JSON_THROW_ON_ERROR)]));
+        ] + ($decision === [] ? [] : ['charge' => json_encode($decision + $charge, JSON_THROW_ON_ERROR)]));
 
         return true;
     }

@@ -8,6 +8,7 @@ import {
   CardTitle,
   CompaniesTableSkeleton,
   Drawer,
+  Chiffre,
   EmptyState,
   KpiCard,
   PageHeader,
@@ -18,6 +19,7 @@ import {
   TableScroll,
 } from '@/components/ui';
 import { api } from '@/lib/api';
+import { refuserDegrade } from '@/lib/lecture';
 
 type RiskClass = 'prohibited' | 'high' | 'limited' | 'minimal';
 
@@ -63,7 +65,7 @@ export function AiActRegisterPage() {
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['ai-act-register'],
-    queryFn: async () => (await api.get<{ data: AiActEntry[] }>('/ai-act/register')).data,
+    queryFn: async () => refuserDegrade((await api.get<{ data: AiActEntry[] }>('/ai-act/register')).data),
   });
 
   // DETTE 2026-08-13 (Gate 0 CI) : `rows` change d'identité à chaque rendu, ce
@@ -83,6 +85,7 @@ export function AiActRegisterPage() {
       .pop();
     return { total, high, prod, lastReview };
   }, [rows]);
+  const chiffre = (n: number) => <Chiffre valeur={data === undefined ? null : n} enAttente={error === null} />;
 
   return (
     <div>
@@ -102,18 +105,18 @@ export function AiActRegisterPage() {
       </div>
 
       <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard tone="slate" label="Total registres" value={kpis.total} icon={<Bot className="h-4 w-4" />} />
+        <KpiCard tone="slate" label="Total registres" value={chiffre(kpis.total)} icon={<Bot className="h-4 w-4" />} />
         <KpiCard
           tone="rose"
           label="Risque élevé"
-          value={kpis.high}
+          value={chiffre(kpis.high)}
           sublabel="dont prohibés"
           icon={<ShieldAlert className="h-4 w-4" />}
         />
         <KpiCard
           tone="emerald"
           label="En production"
-          value={kpis.prod}
+          value={chiffre(kpis.prod)}
           sublabel={kpis.total ? `${Math.round((kpis.prod / kpis.total) * 100)}% des systèmes` : '—'}
         />
         <KpiCard

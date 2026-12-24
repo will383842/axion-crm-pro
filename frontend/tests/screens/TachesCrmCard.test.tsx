@@ -9,7 +9,7 @@ import userEvent from '@testing-library/user-event';
 import { TachesCrmCard } from '@/features/companies/components/TachesCrmCard';
 import { EtiquettesCard } from '@/features/companies/components/EtiquettesCard';
 import { renderScreen } from '../helpers/renderScreen';
-import { getJson, getStatus, recordPost } from '../msw/handlers';
+import { apiUrl, http, HttpResponse, getJson, getStatus, recordPost } from '../msw/handlers';
 
 const PATH = '/companies/$companyId';
 
@@ -80,23 +80,29 @@ describe('EtiquettesCard', () => {
     ],
   };
 
+  /** Comme le serveur : `posables` retire les verrouillées et les étiquettes de provenance. */
+  const referentielFiltre = http.get(apiUrl('/tags'), ({ request }) =>
+    HttpResponse.json({ data: new URL(request.url).searchParams.get('posables') === '1' ? REFERENTIEL.data.filter((t) => !t.is_locked && !t.slug.startsWith('src:')) : REFERENTIEL.data }));
+
   it('ajoute une étiquette du référentiel via l’action de masse à un élément', async () => {
     const bulk = recordPost('/companies/tags/bulk', { modifiees: 1, ignorees: 0 });
     await renderScreen(<EtiquettesCard companyId={42} etiquettes={[{ id: 1, slug: 'vip', name: 'VIP' }]} />, {
       path: PATH,
       url: '/companies/42',
-      handlers: [getJson('/tags', REFERENTIEL), bulk.handler],
+      handlers: [referentielFiltre, bulk.handler],
     });
 
     expect(screen.getByText('Étiquettes (propres au CRM, non synchronisées)')).toBeVisible();
+    // Le serveur écarte les verrouillées et les « src: » (`posables`, gardé par `EcransLentsTest`) ; la carte le DEMANDE.
+    await userEvent.type(screen.getByRole('combobox', { name: 'Étiquette à ajouter' }), 'a');
     await screen.findByRole('option', { name: 'Salon' });
-    // Déjà posée et verrouillée : non proposées.
+    // Déjà posée : non proposée.
     expect(screen.queryByRole('option', { name: 'VIP' })).not.toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Source INSEE' })).not.toBeInTheDocument();
     // Une étiquette « src: » n'est jamais proposée, même non verrouillée.
     expect(screen.queryByRole('option', { name: 'Source console' })).not.toBeInTheDocument();
 
-    await userEvent.selectOptions(screen.getByLabelText('Étiquette à ajouter'), 'salon');
+    await userEvent.click(screen.getByRole('option', { name: 'Salon' }));
     await userEvent.click(screen.getByRole('button', { name: 'Ajouter' }));
     await waitFor(() => expect(bulk.bodies).toHaveLength(1));
     expect(bulk.bodies[0]).toEqual({ ids: [42], tag: 'salon', action: 'add' });
@@ -117,13 +123,15 @@ describe('EtiquettesCard', () => {
 });
 
 describe('EtiquettesCard — liste indisponible', () => {
-  it('affiche « Liste des étiquettes indisponible » quand /tags répond 500', async () => {
+  it('dit que la recherche n’a pas abouti quand /tags répond 500, jamais « aucune étiquette »', async () => {
     await renderScreen(<EtiquettesCard companyId={42} etiquettes={[]} />, {
       path: PATH,
       url: '/companies/42',
       handlers: [getStatus('/tags', 500)],
     });
 
-    expect(await screen.findByText('Liste des étiquettes indisponible.')).toBeVisible();
+    await userEvent.type(screen.getByRole('combobox', { name: 'Étiquette à ajouter' }), 'zone');
+    expect(await screen.findByText(/La recherche n’a pas abouti/)).toBeVisible();
+    expect(screen.queryByText('Aucune étiquette de ce nom.')).toBeNull();
   });
 });

@@ -114,7 +114,8 @@ test('un résumé incomplet (rubrique tombée dans son filet) est rendu, mais ja
         ->shouldReceive('currentMonthUsage')->andThrow(new RuntimeException('ZZ panne simulée'));
 
     $this->getJson(SDS_URL)->assertOk()
-        ->assertJsonPath('data.google_places_quota.used', 0)
+        ->assertJsonPath('data.google_places_quota', null)
+        ->assertJsonPath('data.indisponibles', ['google_places_quota'])
         ->assertJsonPath('data.archive_reasons.no_email', 1);
 
     expect(Cache::has(ObservabilityController::cle($ws)))->toBeFalse();

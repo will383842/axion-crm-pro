@@ -24,13 +24,13 @@ import { FEATURES_ENVOI_SEUL, FEATURES_LES_DEUX_PRODUITS, getJson, handlersEnvoi
  *
  * Filet modifié : pourquoi — le nouveau menu fait foi (décision du responsable du projet). Il ne montre plus les
  * 10 entrées plates d'avant : Boîtes, Domaines, Serveurs, Chauffe et Alertes ne sont plus des entrées du menu
- * (elles s'ouvrent depuis Santé des envois et les réglages d'Envoi). Les 5 autres restent, et « Relances auto »,
+ * (elles s'ouvrent depuis Santé des envois et les réglages d'Envoi). Les 5 autres restent, et « Séquences » (« Relances auto » jusqu'au 24/12/2026),
  * « Messages types » et « Résultats » s'ajoutent. Même garantie : passer à Envoi montre EXACTEMENT les entrées
  * d'Envoi attendues dans l'ordre, et rien du CRM dans le panneau ouvert.
  */
 const ENTREES_ENVOI: ReadonlyArray<readonly [string, string]> = [
   ['/envoi/campagnes', 'Campagnes'],
-  ['/envoi/sequences', 'Relances auto'],
+  ['/envoi/sequences', 'Séquences'],
   ['/envoi/campagnes/messages', 'Messages types'],
   ['/envoi/reponses', 'Réponses'],
   ['/envoi/campagnes/resultats', 'Résultats'],

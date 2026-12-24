@@ -19,6 +19,7 @@ import {
   Card,
   cn,
   DropdownMenu,
+  Chiffre,
   EmptyState,
   Input,
   KpiCard,
@@ -43,6 +44,7 @@ import {
   statusToTone,
   uneCampagneEnMouvement,
 } from './types';
+import { refuserDegrade } from '@/lib/lecture';
 
 type Filter = 'all' | CampaignStatus;
 
@@ -76,9 +78,9 @@ export function CollectesListePage() {
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['campaigns', { search: rechercheDifferee, voirArchivees }],
     queryFn: async () =>
-      (await api.get<CampaignsListResponse>('/collectes', {
+      refuserDegrade((await api.get<CampaignsListResponse>('/collectes', {
         params: { per_page: 50, search: rechercheDifferee || undefined, archivees: voirArchivees ? 'tous' : undefined },
-      })).data,
+      })).data),
     /**
      * G41-012 — la scrutation SUSPEND, elle ne disparaît pas.
      *
@@ -154,10 +156,14 @@ export function CollectesListePage() {
     onError: (e) => toast.error(extractApiMessage(e) ?? 'Suppression impossible'),
   });
 
+  // Rien reçu (chargement, panne) : aucun chiffre n'est connu, donc aucun zéro.
+  const lues = data !== undefined;
+  const chiffre = (n: number) => <Chiffre valeur={lues ? n : null} enAttente={!lues && error === null} />;
+
   const tabs: Array<TabItem<Filter>> = FILTER_TABS.map((t) => ({
     id: t.id,
     label: t.label,
-    count: counts[t.id],
+    ...(lues ? { count: counts[t.id] } : {}),
   }));
 
   return (
@@ -181,10 +187,10 @@ export function CollectesListePage() {
 
       {/* KPIs */}
       <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <KpiCard tone="sky"     label="Total"               value={counts.all}      sublabel="collectes" />
-        <KpiCard tone="violet"  label="En cours"            value={counts.running}  sublabel={counts.paused ? `+ ${counts.paused} en pause` : 'en exécution'} />
-        <KpiCard tone="emerald" label="Terminées"           value={counts.completed} sublabel="succès complets" />
-        <KpiCard tone="amber"   label="Entreprises créées"  value={totalCompanies.toLocaleString('fr-FR')} sublabel="cumul toutes collectes" />
+        <KpiCard tone="sky"     label="Total"               value={chiffre(counts.all)}      sublabel="collectes" />
+        <KpiCard tone="violet"  label="En cours"            value={chiffre(counts.running)}  sublabel={counts.paused ? `+ ${counts.paused} en pause` : 'en exécution'} />
+        <KpiCard tone="emerald" label="Terminées"           value={chiffre(counts.completed)} sublabel="succès complets" />
+        <KpiCard tone="amber"   label="Entreprises créées"  value={chiffre(totalCompanies)} sublabel="cumul toutes collectes" />
       </div>
 
       {/* Filters + search */}

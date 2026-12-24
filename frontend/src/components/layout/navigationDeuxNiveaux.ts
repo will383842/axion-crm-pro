@@ -8,6 +8,7 @@
  * pas affichée et figure dans `ENTREES_SANS_ROUTE` (reprise dans la PR). Les droits et drapeaux sont ceux du
  * registre (`navigationRegistre.ts`), relus ici par adresse. Une adresse n'apparaît qu'une fois.
  */
+import { libelleDeChemin } from './AutoBreadcrumbs';
 import { ENTREES_REGISTRE, type DrapeauxMenu } from './navigationRegistre';
 import type { CleCompteur } from '@/features/a-traiter/compteurs';
 import type { CleCompteurEnvoi } from './navigationEnvoi';
@@ -44,50 +45,53 @@ interface RubriqueSource {
   entrees: Source[];
 }
 
-/** Droit et drapeaux d'une adresse, lus dans le registre (une seule vérité). */
-const duRegistre = (to: string, label: string, extra: Partial<Source> = {}): Source => {
+/**
+ * Droit et drapeaux d'une adresse, lus dans le registre (une seule vérité). Le LIBELLÉ aussi : le menu dit le nom de
+ * l'écran, le même que son titre, son fil d'Ariane et l'onglet du navigateur (24/12/2026).
+ */
+const duRegistre = (to: string, extra: Partial<Source> = {}): Source => {
   const r = ENTREES_REGISTRE.find((e) => e.to === to);
   return {
     to,
-    label,
+    label: libelleDeChemin(to),
     ...(r?.drapeaux ? { drapeaux: r.drapeaux } : {}),
     ...(r?.sauf ? { sauf: r.sauf } : {}),
     ...(r?.permission ? { permission: r.permission } : {}),
     ...extra,
   };
 };
-const envoi = (to: string, label: string, extra: Partial<Source> = {}): Source => ({ to, label, drapeaux: ['envoi'], ...extra });
+const envoi = (to: string, extra: Partial<Source> = {}): Source => ({ to, label: libelleDeChemin(to), drapeaux: ['envoi'], ...extra });
 
 export const NIVEAU_1: RubriqueSource[] = [
-  { id: 'accueil', label: 'Accueil', to: '/', source: duRegistre('/', 'Accueil'), entrees: [] },
+  { id: 'accueil', label: 'Accueil', to: '/', source: duRegistre('/'), entrees: [] },
   {
     id: 'a-faire',
     label: 'À faire',
-    entrees: [duRegistre('/taches', 'Tâches'), duRegistre('/a-traiter', 'À traiter', { compteur: 'a_traiter' })],
+    entrees: [duRegistre('/taches'), duRegistre('/a-traiter', { compteur: 'a_traiter' })],
   },
   {
     id: 'ma-base',
     label: 'Ma base',
     entrees: [
-      duRegistre('/companies', 'Entreprises'),
-      duRegistre('/console/contacts', 'Contacts'),
-      duRegistre('/contacts', 'Contacts'),
-      duRegistre('/apporteurs', 'Apporteurs'),
-      duRegistre('/listes', 'Listes'),
+      duRegistre('/companies'),
+      duRegistre('/console/contacts'),
+      duRegistre('/contacts'),
+      duRegistre('/apporteurs'),
+      duRegistre('/listes'),
     ],
   },
-  { id: 'affaires', label: 'Affaires', to: '/affaires', source: duRegistre('/affaires', 'Affaires'), entrees: [] },
+  { id: 'affaires', label: 'Affaires', to: '/affaires', source: duRegistre('/affaires'), entrees: [] },
   {
     id: 'emails',
     label: 'E-mails',
     entrees: [
-      envoi('/envoi/campagnes', 'Campagnes'),
-      envoi('/envoi/sequences', 'Relances auto'),
-      envoi('/envoi/campagnes/messages', 'Messages types'),
-      envoi('/envoi/reponses', 'Réponses', { compteurEnvoi: 'reponses_a_traiter' }),
-      envoi('/envoi/campagnes/resultats', 'Résultats'),
-      envoi('/envoi/sante', 'Santé des envois', { compteurEnvoi: 'alertes_ouvertes' }),
-      envoi('/envoi/desinscriptions', 'Désinscriptions'),
+      envoi('/envoi/campagnes'),
+      envoi('/envoi/sequences'),
+      envoi('/envoi/campagnes/messages'),
+      envoi('/envoi/reponses', { compteurEnvoi: 'reponses_a_traiter' }),
+      envoi('/envoi/campagnes/resultats'),
+      envoi('/envoi/sante', { compteurEnvoi: 'alertes_ouvertes' }),
+      envoi('/envoi/desinscriptions'),
     ],
   },
   {
@@ -95,31 +99,31 @@ export const NIVEAU_1: RubriqueSource[] = [
     label: 'Presse',
     aussi: ['/federations'],
     entrees: [
-      duRegistre('/media', 'Médias'),
-      duRegistre('/medias', 'Médias'),
-      duRegistre('/journalists', 'Journalistes'),
-      duRegistre('/presse/envois', 'Envois presse'),
-      duRegistre('/evenements', 'Événements'),
+      duRegistre('/media'),
+      duRegistre('/medias'),
+      duRegistre('/journalists'),
+      duRegistre('/presse/envois'),
+      duRegistre('/evenements'),
     ],
   },
   {
     id: 'collecte',
     label: 'Collecte',
     aussi: ['/collecte'],
-    entrees: [duRegistre('/collectes', 'Recherches'), duRegistre('/collecte/sites', 'Sites'), duRegistre('/prospection-linkedin', 'LinkedIn')],
+    entrees: [duRegistre('/collectes'), duRegistre('/collecte/sites'), duRegistre('/prospection-linkedin')],
   },
-  { id: 'rapports', label: 'Rapports', entrees: [duRegistre('/coverage', 'Carte de France'), duRegistre('/origines', 'Origines')] },
+  { id: 'rapports', label: 'Rapports', entrees: [duRegistre('/coverage'), duRegistre('/origines')] },
   {
     id: 'reglages',
     label: 'Réglages',
     entrees: [
-      duRegistre('/settings', 'Général'),
-      duRegistre('/users', 'Utilisateurs'),
-      duRegistre('/tags', 'Étiquettes'),
-      envoi('/envoi/reglages', 'Envoi'),
-      duRegistre('/rgpd/requests', 'Données personnelles'),
-      duRegistre('/audit-logs', 'Journal des actions'),
-      duRegistre('/admin/observability', 'Technique'),
+      duRegistre('/settings'),
+      duRegistre('/users'),
+      duRegistre('/tags'),
+      envoi('/envoi/reglages'),
+      duRegistre('/rgpd/requests'),
+      duRegistre('/audit-logs'),
+      duRegistre('/admin/observability'),
     ],
   },
 ];

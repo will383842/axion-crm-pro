@@ -1,6 +1,7 @@
-import { createRootRoute, createRoute, Outlet, redirect } from '@tanstack/react-router';
+import { createRootRoute, createRoute, Outlet, redirect, useRouterState } from '@tanstack/react-router';
 import { RootLayout } from './RootLayout';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
+import { useTitreOnglet } from '@/components/layout/useTitreOnglet';
 import { adresseANettoyer } from '@/lib/arrivee-console';
 import { LoginPage } from '@/features/auth/LoginPage';
 import { TwoFactorPage } from '@/features/auth/TwoFactorPage';
@@ -137,11 +138,15 @@ import { ConnexionCrmPage } from '@/features/envoi/reglages/ConnexionCrmPage';
 // librairie (`@tanstack/react-router/dist/esm/Matches.js:36`) : une frontiere
 // React plus profonde attrape en premier, et c'est notre message qui gagne.
 export const rootRoute = createRootRoute({
-  component: () => (
-    <RouteErrorBoundary level="root">
-      <Outlet />
-    </RouteErrorBoundary>
-  ),
+  component: function Racine() {
+    // Aussi pour les écrans hors coquille (connexion, mot de passe), que `RootLayout` ne couvre pas.
+    useTitreOnglet(useRouterState({ select: (s) => s.location.pathname }));
+    return (
+      <RouteErrorBoundary level="root">
+        <Outlet />
+      </RouteErrorBoundary>
+    );
+  },
   // D22-007 / D28-013 — l'écran « Page introuvable » existait, était importé,
   // était livré dans le bundle… et ne s'est JAMAIS affiché. Il était branché sur
   // une route `path: '/*'`, or le jeton fourre-tout de TanStack Router v1 est

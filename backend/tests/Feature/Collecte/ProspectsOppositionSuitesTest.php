@@ -5,10 +5,10 @@ use App\Crm\Collecte\IngestionCommerciauxCollectes;
 use App\Models\User;
 use App\Models\Workspace;
 use Database\Seeders\PermissionsAndRolesSeeder;
-use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
+use Tests\Support\CasNombreux;
 use Tests\TestCase;
 
 /*
@@ -20,7 +20,7 @@ use Tests\TestCase;
  * être contactable. « Remplacer » reste possible après l'opposition.
  * Numéros et noms inventés.
  */
-uses(TestCase::class, RefreshDatabase::class);
+uses(TestCase::class, CasNombreux::class);
 
 const POS_CLE = 'cle-fictive-de-test-0123456789-abcdef';
 

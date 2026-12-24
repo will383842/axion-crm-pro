@@ -191,9 +191,20 @@ test('hors fenêtre, verrou des sites pris, disque plein ou clé d empreinte abs
     Http::assertNothingSent();
 });
 
-test('jamais inscrite au calendrier ; hors collecte au registre', function () {
+test('jamais inscrite au calendrier ; au registre, système « presse » (elle lit des sites)', function () {
     expect((string) file_get_contents(base_path('routes/console.php')))->not->toContain('medias:enrichir-region')
-        ->and(RegistreCollectes::HORS_COLLECTE)->toHaveKey('crm:medias:enrichir-region');
+        ->and(RegistreCollectes::systemeDeLaCommande('crm:medias:enrichir-region'))->toBe('presse')
+        ->and(RegistreCollectes::HORS_COLLECTE)->not->toHaveKey('crm:medias:enrichir-region');
+});
+
+test('passage réel : une ligne au journal des collectes, système « presse », avec ses nombres et son issue', function () {
+    merMedia($this->espace, MER_NOM);
+    merReseau(merZorglub());
+    expect(merLancer()['code'])->toBe(0);
+    $p = DB::table('collecte_passages')->where('workspace_id', $this->espace)->sole();
+    expect([$p->systeme, $p->mode, $p->declencheur, $p->issue, $p->motif_arret])->toBe(['presse', 'reel', 'commande', 'reussi', null])
+        ->and($p->fin_le)->not->toBeNull()
+        ->and(json_decode($p->compteurs, true))->toMatchArray(['lus' => 1, 'website_ecrits' => 1, 'code_sortie' => 0]);
 });
 
 // ── Site, e-mail, téléphone ─────────────────────────────────────────────────

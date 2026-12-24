@@ -69,7 +69,9 @@ final class EtapesCollecte
     {
         $verrouillee = ScrapingCampaign::query()->lockForUpdate()->findOrFail($campaign->id);
         $ecart = (int) ceil(60 / max(1, $verrouillee->max_requests_per_minute));
-        $libre = $verrouillee->donneeDeSuivi('prochain_depart') ?? (int) $verrouillee->started_at?->getTimestamp() + $dejaLancees * $ecart;
+        // Départ lu dans le futur (fuseau de la base mal réglé) : ramené à maintenant, sinon toutes les zones attendraient une ou deux heures.
+        $depart = min((int) $verrouillee->started_at?->getTimestamp(), now()->getTimestamp());
+        $libre = $verrouillee->donneeDeSuivi('prochain_depart') ?? $depart + $dejaLancees * $ecart;
         // À la seconde supérieure : la file ne connaît que des secondes entières.
         $place = max((int) ceil((float) now()->format('U.u')), (int) $libre);
         ScrapingCampaign::noterSuivi($campaign->id, ['prochain_depart' => $place + $ecart]);

@@ -16,12 +16,13 @@ use App\Crm\Doublons\Rapprochement;
 use App\Crm\Propositions\ValeurOpposee;
 use App\Services\Audit\AuditHashChain;
 use App\Support\WorkspaceContext;
-use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\CasNombreux;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
-uses(TestCase::class, RefreshDatabase::class);
+uses(TestCase::class, CasNombreux::class);
 
 const RHF_P = '0400000010';
 const RHF_FUSIONS = [1 => ['A', 'D'], 2 => ['D', 'B'], 3 => ['B', 'E']];
@@ -130,7 +131,7 @@ final class RhfArbre
     private function controlerEcrits(RhfEtat $s, string $garde, array $avant, ?string $aRecopier): void
     {
         $apres = $this->telephones();
-        $fermee = $this->attendu($s, $garde);
+        $fermee = $this->attendu($s, $garde, $this->contacts());
         $ecrits = array_merge(...array_map(static fn (string $t): array => array_filter(array_diff_assoc($apres[$t], $avant[$t])), array_keys($apres)));
         $this->ecrits += count($ecrits);
         if ($fermee && $ecrits !== []) {
@@ -167,7 +168,8 @@ final class RhfArbre
     private function controler(RhfEtat $e): void
     {
         $this->pas++;
-        foreach (DB::table('contacts')->where('workspace_id', $this->ws)->get(['id', 'metadata']) as $c) {
+        $ici = $this->contacts();
+        foreach ($ici as $c) {
             $marque = str_contains((string) $c->metadata, 'telephone_ecarte_le');
             // Jamais une autre personne : ni la collègue, ni quelqu'un hors du groupe de qui a refusé.
             $refuseur = $this->quiRefuse === null ? 0 : $this->contacts[$this->quiRefuse];
@@ -177,7 +179,7 @@ final class RhfArbre
         }
         $absorbees = array_map(static fn (int $n): string => RHF_FUSIONS[$n][0], array_keys($e->enCours));
         foreach (array_diff_key($this->fiches, array_flip($absorbees)) as $nom => $id) { // à la corbeille : rien n'y est écrit
-            $attendu = $this->attendu($e, $nom);
+            $attendu = $this->attendu($e, $nom, $ici); // aucune écriture depuis la lecture
             $ferme = ValeurOpposee::refusesParContacts($this->ws, [$id], [RHF_P]) !== [];
             $this->fermees += $ferme ? 1 : 0;
             if ($ferme !== $attendu) {
@@ -186,10 +188,19 @@ final class RhfArbre
         }
     }
 
-    /** L'invariant : le standard doit-il être fermé pour cette fiche ? */
-    private function attendu(RhfEtat $e, string $nom): bool
+    /** @return Collection<int, stdClass> les contacts de l'espace, tels qu'ils sont à cet instant */
+    private function contacts(): Collection
     {
-        $ici = DB::table('contacts')->where('workspace_id', $this->ws)->get(['id', 'company_id', 'phone'])->keyBy('id');
+        return DB::table('contacts')->where('workspace_id', $this->ws)->get(['id', 'company_id', 'phone', 'metadata'])->keyBy('id');
+    }
+
+    /**
+     * L'invariant : le standard doit-il être fermé pour cette fiche ?
+     *
+     * @param  Collection<int, stdClass>  $ici
+     */
+    private function attendu(RhfEtat $e, string $nom, Collection $ici): bool
+    {
         $reliees = $e->memoire[$nom];
         $chaine = [$nom];
         foreach ([3, 2, 1] as $n) { // du haut vers le bas : ce que la fiche a absorbé, en cours

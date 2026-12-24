@@ -7,13 +7,13 @@ use App\Crm\FileContact\FileContact;
 use App\Crm\FileContact\ReglagesFileContact;
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Envoi\Conformite\LecteurOppositions;
-use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\CasNombreux;
 use Tests\TestCase;
 
-uses(TestCase::class, RefreshDatabase::class);
+uses(TestCase::class, CasNombreux::class);
 
 /**
  * V4-15 — aucun numéro opposé n'échappe à cause de son ÉCRITURE : chaque écriture × chaque lieu. Numéros fictifs.

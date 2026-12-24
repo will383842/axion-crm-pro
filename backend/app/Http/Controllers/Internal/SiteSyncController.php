@@ -8,6 +8,7 @@ use App\Crm\Ingest\SiteSyncIngestService;
 use App\Crm\Ingest\SiteSyncRejection;
 use App\Http\Controllers\Api\ApiController;
 use App\Support\CanalSigneSite;
+use App\Support\TracePanne;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -70,7 +71,7 @@ class SiteSyncController extends ApiController
         } catch (SiteSyncRejection $rejection) {
             Log::warning('site-sync refusé', [
                 'code' => $rejection->errorCode,
-                'message' => $rejection->getMessage(),
+                'lieu' => TracePanne::de($rejection)['lieu'], // pas le message : il recopie ce que l'émetteur a envoyé
             ]);
 
             return response()->json([
@@ -79,7 +80,7 @@ class SiteSyncController extends ApiController
                 'details' => $rejection->details,
             ], $rejection->status);
         } catch (Throwable $e) {
-            Log::error('site-sync en erreur', ['exception' => $e->getMessage()]);
+            Log::error('site-sync en erreur', TracePanne::de($e));
 
             // 500 : l'outbox rejouera. Une erreur inattendue n'est jamais un
             // motif de solder une ligne.

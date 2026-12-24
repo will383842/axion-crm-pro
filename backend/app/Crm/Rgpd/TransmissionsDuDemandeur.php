@@ -35,7 +35,7 @@ use stdClass;
  * rebondi, ou un humain l'a corrigée).
  *
  * @phpstan-type Sienne array{id: int, ref: string, statut: string, charge: array<string, mixed>, versions: array<int, array<string, mixed>>, partagee: bool, appliquee: bool, cible: ?int, recu_le: string, information: ?string}
- * @phpstan-type Releve array{siennes: list<Sienne>, a_verifier: int, fiches: list<int>, telephones: list<string>, adresses: list<string>, adresses_a_verifier: int, cles_nom: list<string>, noms: list<string>}
+ * @phpstan-type Releve array{siennes: list<Sienne>, a_verifier: int, a_verifier_ids: list<int>, fiches: list<int>, telephones: list<string>, adresses: list<string>, adresses_a_verifier: int, cles_nom: list<string>, noms: list<string>}
  */
 final class TransmissionsDuDemandeur
 {
@@ -131,7 +131,7 @@ final class TransmissionsDuDemandeur
     private function lire(string $espace, string $email, ?string $personKey = null): array
     {
         return WorkspaceContext::run($espace, function () use ($espace, $email, $personKey): array {
-            [$siennes, $aVerifier, $elle] = $this->trouver($espace, $email, $personKey);
+            [$siennes, $aVerifier, $elle, $lignesAVerifier] = $this->trouver($espace, $email, $personKey);
             $siennesFiches = $this->sesFiches($espace, $siennes, $elle);
             $fiches = array_keys($siennesFiches);
             $connues = [...array_merge([], ...array_column($siennes, 'versions')), ...array_values($siennesFiches)];
@@ -142,7 +142,7 @@ final class TransmissionsDuDemandeur
             $adresses = array_values(array_filter($autresAdresses, static fn (string $a): bool => self::aElleSeule($a, $elle)));
             $aUnAutre = static fn (string $n): bool => array_filter($elle->noms(), static fn (string $nom): bool => ! $lecture->autreNomAuNumero($espace, [$n], $nom)) === [];
 
-            return ['siennes' => $siennes, 'a_verifier' => $aVerifier, 'fiches' => $fiches, 'telephones' => array_values(array_filter($numeros, static fn (string $n): bool => ! $aUnAutre($n))),
+            return ['siennes' => $siennes, 'a_verifier' => $aVerifier, 'a_verifier_ids' => $lignesAVerifier, 'fiches' => $fiches, 'telephones' => array_values(array_filter($numeros, static fn (string $n): bool => ! $aUnAutre($n))),
                 'adresses' => $adresses, 'adresses_a_verifier' => count($autresAdresses) - count($adresses),
                 'cles_nom' => $fiches === [] ? [] : array_values(array_map('strval', DB::table('contacts')->where('workspace_id', $espace)->whereIn('id', $fiches)
                     ->whereRaw('(deleted_at IS NULL OR deleted_at IS NOT NULL)')->selectRaw('DISTINCT ' . EffacementCoordonneesFiches::CLE_NOM . ' AS cle')->pluck('cle')->all())),
@@ -165,7 +165,7 @@ final class TransmissionsDuDemandeur
             $lu['a_verifier'] = max($lu['a_verifier'], $vu['a_verifier']);
             $lu['adresses_a_verifier'] = max($lu['adresses_a_verifier'], $vu['adresses_a_verifier'], count(array_diff($vu['adresses'], $lu['adresses'])));
             $lu['fiches'] = array_values(array_unique([...$lu['fiches'], ...$vu['fiches']]));
-            foreach (['telephones', 'cles_nom', 'noms'] as $cle) {
+            foreach (['a_verifier_ids', 'telephones', 'cles_nom', 'noms'] as $cle) {
                 $lu[$cle] = array_values(array_unique([...$lu[$cle], ...$vu[$cle]]));
             }
         }
@@ -321,13 +321,13 @@ final class TransmissionsDuDemandeur
 
     // ── La recherche ────────────────────────────────────────────────────────
 
-    /** @return array{0: list<Sienne>, 1: int, 2: PersonneDuRefus} ses transmissions, le nombre de celles qu'un humain doit regarder, et elle */
+    /** @return array{0: list<Sienne>, 1: int, 2: PersonneDuRefus, 3: list<int>} ses transmissions, le nombre de celles qu'un humain doit regarder, elle, et leurs numéros */
     private function trouver(string $espace, string $email, ?string $personKey): array
     {
         $email = mb_strtolower(trim($email));
         $cle = $personKey ?? CleDePersonne::pour($email);
         if (! DB::table('reseau_enrichissements')->where('workspace_id', $espace)->exists()) {
-            return [[], 0, PersonneDuRefus::parAdresse($email, $cle)]; // canal jamais ouvert : rien à chercher
+            return [[], 0, PersonneDuRefus::parAdresse($email, $cle), []]; // canal jamais ouvert : rien à chercher
         }
         $lecture = new TransmissionsDeLaPersonne;
         // Son nom : celui qu'on lui connaît à l'adresse demandée, AVANT de suivre carnets et fiches, qui peuvent porter celui d'un autre.
@@ -337,7 +337,7 @@ final class TransmissionsDuDemandeur
         $trouvees = $lecture->chercher(PersonneDuRefus::parAdresse($email, $cle));
         $noms = $lecture->nomsParVersion($espace, array_map('strval', array_keys($trouvees)));
         $siennes = [];
-        $aVerifier = 0;
+        $aVerifier = [];
         foreach ($noms === [] ? [] : DB::table('reseau_enrichissements')->where('workspace_id', $espace)->whereIn('id', array_keys($noms))->orderBy('id')
             ->get(['id', 'subject_ref', 'statut', 'charge', 'cible_contact_id', 'recu_le', 'information_tiers_version']) as $l) {
             $charge = json_decode((string) $l->charge, true, 512, JSON_THROW_ON_ERROR);
@@ -347,17 +347,19 @@ final class TransmissionsDuDemandeur
             }
             $versions = $trouvees[$l->subject_ref]['doute'] || $elle->ambigue() ? [] : array_filter($personnes, static fn (int $rang): bool => self::sonNom($elle, $noms[(int) $l->id][$rang] ?? ''), ARRAY_FILTER_USE_KEY);
             if ($versions === []) {
-                $aVerifier++;
+                $aVerifier[] = (int) $l->id;
 
                 continue;
             }
             // Nom ET adresse corrigés ensemble : l'autre version, et la fiche, sont peut-être aussi les siennes. Un humain regarde.
-            $aVerifier += isset($versions[count($personnes) - 1]) ? 0 : 1;
+            if (! isset($versions[count($personnes) - 1])) {
+                $aVerifier[] = (int) $l->id;
+            }
             $siennes[] = ['id' => (int) $l->id, 'ref' => (string) $l->subject_ref, 'statut' => (string) $l->statut, 'charge' => $charge, 'versions' => $versions, 'partagee' => count($versions) < count($personnes),
                 'appliquee' => isset($versions[count($personnes) - 1]), 'cible' => $l->cible_contact_id === null ? null : (int) $l->cible_contact_id, 'recu_le' => (string) $l->recu_le, 'information' => $l->information_tiers_version];
         }
 
-        return [$siennes, $aVerifier, $elle];
+        return [$siennes, count($aVerifier), $elle, $aVerifier];
     }
 
     private static function sonNom(PersonneDuRefus $elle, string $nom): bool

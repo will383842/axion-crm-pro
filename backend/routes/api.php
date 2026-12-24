@@ -761,6 +761,7 @@ Route::prefix('v1')->group(function () {
             Route::get('/reseau/a-valider/journal', [ReseauAValiderController::class, 'journal'])->middleware('permission:companies.view');
             Route::get('/reseau/a-valider/{id}', [ReseauAValiderController::class, 'show'])->whereNumber('id')->middleware('permission:companies.view');
             Route::post('/reseau/a-valider/{id}/valider', [ReseauAValiderController::class, 'valider'])->whereNumber('id')->middleware('permission:companies.update');
+            Route::post('/reseau/a-valider/{id}/coordonnees', [ReseauAValiderController::class, 'coordonnees'])->whereNumber('id')->middleware('permission:companies.update');
             Route::post('/reseau/a-valider/{id}/refuser', [ReseauAValiderController::class, 'refuser'])->whereNumber('id')->middleware('permission:companies.update');
             Route::post('/reseau/a-valider/lots/{lot}/annuler', [ReseauAValiderController::class, 'annuler'])->whereUuid('lot')->middleware('permission:companies.update');
             Route::get('/personnes/counts', [PersonnesController::class, 'counts'])->middleware('delai-sql:120')->middleware('permission:companies.view');

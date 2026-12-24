@@ -38,7 +38,6 @@ const MC09_NOMMENT = [
     'app/Crm/Ingest/ReseauEnrichissementIngest.php' => 'réception d\'un contact transmis : écrit la file, plafond d\'envois',
     'app/Crm/Outbound/ReseauApporteurOutbound.php' => 'message de refus seulement',
     'app/Http/Controllers/Api/Crm/HistoriqueApporteursController.php' => 'historique des attributions d\'une entreprise, hors de la file',
-    'app/Http/Controllers/Api/Crm/ReseauAValiderController.php' => '« Transmis par » : une transmission à la fois',
     'app/Http/Controllers/Internal/ReseauApporteurDeclarationController.php' => 'contrôle du corps reçu',
     // Raccord avec `main` : le démenti d'une présentation est arrivé après cette liste. Il lit le corps reçu, jamais la file.
     'app/Http/Controllers/Internal/ReseauApporteurDementiController.php' => 'contrôle du corps reçu',
@@ -124,8 +123,13 @@ function mc09Fichiers(string $nom = 'reseau_enrichissements'): array
 {
     $trouves = [];
     foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(app_path(), FilesystemIterator::SKIP_DOTS)) as $f) {
-        if ($f->getExtension() === 'php' && str_contains($source = (string) file_get_contents($f->getPathname()), $nom)) {
-            $trouves['app' . str_replace('\\', '/', substr($f->getPathname(), strlen(app_path())))] = $source;
+        if ($f->getExtension() !== 'php') {
+            continue;
+        }
+        $chemin = 'app' . str_replace('\\', '/', substr($f->getPathname(), strlen(app_path())));
+        // MC-07 : une classe qui SERT la file reste lue, même si elle n'en nomme plus la table (le contrôleur passe par `SituationEnrichissement`).
+        if (str_contains($source = (string) file_get_contents($f->getPathname()), $nom) || ($nom === 'reseau_enrichissements' && in_array($chemin, MC09_SERVENT, true))) {
+            $trouves[$chemin] = $source;
         }
     }
     ksort($trouves);

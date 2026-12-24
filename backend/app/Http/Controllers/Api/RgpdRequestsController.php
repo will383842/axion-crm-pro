@@ -297,6 +297,11 @@ class RgpdRequestsController extends ApiController
         // Les numéros PERSONNELS relevés par un effacement ne sont ni archivés
         // ni rendus (ce sont des numéros en clair).
         unset($result['personnels']);
+        // MC-07 — les transmissions à vérifier, pour y aller directement : celles de l'espace de la demande. Ailleurs, il y en a, sans dire où.
+        if (isset($result['a_verifier'])) {
+            $result['transmissions_a_verifier_ids'] = $result['a_verifier'][(string) $req->workspace_id] ?? [];
+            unset($result['a_verifier']);
+        }
 
         $resultatArchive = $result;
         unset($resultatArchive['token']);

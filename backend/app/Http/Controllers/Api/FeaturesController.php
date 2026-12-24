@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Api;
 
 use App\Crm\Console\ConsoleAccess;
+use App\Crm\Ingest\ReseauEnrichissementIngest;
+use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Models\User;
 use App\Socle\Espace\FonctionsEspace;
 use App\Socle\Produits\ProduitsEspace;
@@ -58,6 +60,9 @@ class FeaturesController extends ApiController
                 && $user instanceof User && $affaires !== null && $user->can('companies.view')
                 && ConsoleAccess::isMemberOf($user, $affaires)
                 && FonctionsEspace::ouverte($affaires, FonctionsEspace::ORIGINES_LECTURE),
+            // MC-07 — « Contacts à valider » : mêmes portes que `ReseauAValiderController::ouvrir()`.
+            'a_valider' => $consoleV2 && ReseauEnrichissementIngest::ouverte()
+                && $user instanceof User && $affaires !== null && $user->can('companies.view') && ProvenanceTiers::lisiblePar($user),
         ];
 
         return $this->ok([

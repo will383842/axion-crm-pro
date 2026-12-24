@@ -228,7 +228,7 @@ export function MenuLateral({ pleineLargeur = false }: { pleineLargeur?: boolean
   const { data: vuesLues } = useQuery({ queryKey: CLE_VUES, queryFn: chargerVues, retry: false, staleTime: 60_000 });
 
   const rubriques = construireRubriques(
-    { ...DRAPEAUX_FERMES, console_v2: features.console_v2, vivier: features.universes?.vivier === true, owner, linkedin, envoi: visibles.envoi, apporteurs_reseau: features.console_v2 },
+    { ...DRAPEAUX_FERMES, console_v2: features.console_v2, vivier: features.universes?.vivier === true, owner, linkedin, envoi: visibles.envoi, apporteurs_reseau: features.console_v2, a_valider: features.lectures?.a_valider === true },
     permissions,
   );
   const vues: VueMenu[] = (vuesLues ?? []).map((v) => ({ id: v.id, nom: v.name, to: '/companies', search: rechercheDepuisFiltre(filtreDeLaVue(v)) }));

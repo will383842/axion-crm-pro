@@ -36,7 +36,7 @@ const MOTIFS_INTERDITS = /\bundefined\b|\bNaN\b|\[object Object\]/;
 
 /** Routes statiques (hors authentification et redirections traitées à part). */
 const ROUTES_STATIQUES = [
-  '/', '/companies', '/contacts', '/evenements', '/federations', '/a-traiter', '/listes',
+  '/', '/companies', '/contacts', '/evenements', '/federations', '/a-traiter', '/contacts-a-valider', '/contacts-a-valider/journal', '/listes',
   '/prospects-apporteurs', '/prospects-apporteurs/a-verifier', '/media', '/medias', '/journalists', '/presse/envois', '/coverage',
   '/collecte', '/collecte/passages', '/collecte/sites', '/llm/router', '/llm/proxy-providers',
   '/llm/rotations', '/rgpd/requests', '/origines', '/prospection-linkedin', '/rgpd/ai-act',
@@ -60,6 +60,7 @@ const ROUTES_A_PARAMETRE: Array<[string, string, string]> = [
   ['/companies/$id', '/companies', '/companies/'],
   ['/evenements/$id', '/evenements', '/evenements/'],
   ['/federations/$id', '/federations', '/federations/'],
+  ['/contacts-a-valider/$id', '/contacts-a-valider', '/contacts-a-valider/5'],
   ['/listes/$id', '/listes', '/listes/'],
   ['/media/$id', '/media', '/media/'],
   ['/journalists/$id', '/journalists', '/journalists/'],

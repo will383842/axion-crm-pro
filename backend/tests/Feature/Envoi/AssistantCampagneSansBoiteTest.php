@@ -275,3 +275,23 @@ test('étape 1 annonce personne de joignable : l’étape 4 bloque, avec le mêm
     $c = asbControles();
     expect($c['cible_non_vide']['etat'])->toBe('bloquant')->and($c['cible_non_vide']['detail'])->toContain('joignable')->and($c['opposition_retiree']['etat'])->toBe('ok');
 });
+
+// ── Relecture de #1156 : une copie se valide par son auteur ─────────────────
+
+test('copie de campagne : son auteur la valide, un autre propriétaire non', function () {
+    $source = asbBrouillon();
+    $auteur = auth()->user();
+    $autre = User::create(['id' => (string) Str::uuid(), 'email' => 'autre-' . Str::random(6) . '@exemple.test', 'name' => $auteur->name,   // même nom affiché
+        'password_hash' => $auteur->password_hash, 'current_workspace_id' => $this->ws, 'first_login_completed_at' => now()]);
+    $autre->assignRole('owner');
+    $this->id = $this->actingAs($autre)->postJson("/api/v1/envoi/campagnes/{$source}/dupliquer", ['nom' => 'Copie'])->assertCreated()->json('id');
+    expect(DB::table('envoi_campagnes')->where('id', $this->id)->value('cree_par'))->toBe($autre->id)
+        // Le journal des gestes garde le nom affiché, comme pour les autres gestes.
+        ->and(DB::table('envoi_journal_commandes')->where('workspace_id', $this->ws)->where('commande', 'campagne.dupliquer')->value('auteur'))->toBe($autre->name);
+
+    $this->actingAs($auteur)->postJson(ASB . "/{$this->id}/validation/code")->assertForbidden();
+    $this->actingAs($autre)->postJson(ASB . "/{$this->id}/validation/code")->assertOk();
+    preg_match('/\b(\d{6})\b/', Mail::sent(CourrielTransactionnel::class)->last()->corps, $m);
+    $this->postJson(ASB . "/{$this->id}/valider", ['code' => $m[1]])->assertOk();
+    expect(DB::table('envoi_campagnes')->where('id', $this->id)->value('statut'))->toBe('programmee')->and(asbMessagesPartis())->toBe(0);
+});

@@ -30,6 +30,9 @@ use stdClass;
  * toujours : ni une adresse, ni une clé de fiche, ni un numéro partagés ne relient deux noms. Chaque transmission reconnue apporte son nom, son
  * adresse et son numéro à la recherche, jusqu'à ce que plus rien ne s'ajoute.
  *
+ * Une décision (`cible_contact_id`, provenance) ne dispense pas de comparer les noms. Validée sur la fiche d'un AUTRE nom, une transmission suit cette
+ * fiche mais ne relie pas les deux personnes. Annulée, elle ne la suit que sous le même nom. Annulée puis vidée, elle n'a plus de nom : `doute`.
+ *
  * Un geste fait à une adresse que plusieurs personnes partagent, sans dire laquelle : les lignes de CETTE adresse sont rendues avec `doute`, et rien
  * d'autre. Une opposition leur vaut ; un effacement, sans retour possible au site, n'y part jamais.
  *
@@ -58,8 +61,10 @@ final class TransmissionsDeLaPersonne
                 foreach (WorkspaceContext::run($ws, fn (): array => $this->dans($ws, $personne, $numeros, array_keys($trouvees))) as $l) {
                     $hash = trim((string) $l->email) === '' ? null : ListeSuppression::empreinte((string) $l->email);
                     $trouvees[(string) $l->ref] = ($trouvees[(string) $l->ref] ?? null) ?? $hash;
-                    $personne->reprendre($l);
-                    $numeros = array_values(array_unique([...$numeros, ...PersonneDuRefus::numerosDe((string) $l->phone)]));
+                    if (! $l->suit) {
+                        $personne->reprendre($l);
+                        $numeros = array_values(array_unique([...$numeros, ...PersonneDuRefus::numerosDe((string) $l->phone)]));
+                    }
                 }
             }
             // La file du site n'a pas d'espace : un refus limité au sien n'y cherche rien.
@@ -73,7 +78,25 @@ final class TransmissionsDeLaPersonne
         } while ($avant !== [count($trouvees), $personne->taille(), count($numeros)]);
         $traces = ['empreintes' => $personne->empreintes(), 'au_numero' => self::nomsAuNumero($personne, $numeros), 'a_l_adresse' => self::nomsALAdresse($personne), 'doute' => false];
 
-        return array_map(static fn (?string $hash): array => ['email_hash' => $hash] + $traces, $trouvees);
+        return array_map(static fn (?string $hash): array => ['email_hash' => $hash] + $traces, $trouvees) + $this->videesSurSesFiches($personne, $espace);
+    }
+
+    /**
+     * Annulées sur l'une de ses fiches PUIS vidées : la ligne ne dit plus si c'était elle ou quelqu'un d'autre. Sa personne, elle, s'est opposée : le
+     * redire est juste dans les deux cas ; l'effacer, non. Aucune trace de la personne cherchée n'y est attachée.
+     *
+     * @return array<string, Traces>
+     */
+    private function videesSurSesFiches(PersonneDuRefus $p, ?string $espace): array
+    {
+        $r = [];
+        foreach ($p->ids() === [] ? [] : self::espaces($espace) as $ws) {
+            foreach (WorkspaceContext::run($ws, fn (): array => $this->lignes($ws, "statut IN ('opposee', 'effacee') AND cible_contact_id = ANY(?::bigint[])", ['{' . implode(',', $p->ids()) . '}'])) as $l) {
+                $r[(string) $l->ref] = ['email_hash' => null, 'empreintes' => [], 'au_numero' => [], 'a_l_adresse' => [], 'doute' => true];
+            }
+        }
+
+        return $r;
     }
 
     /**
@@ -89,7 +112,7 @@ final class TransmissionsDeLaPersonne
             foreach (WorkspaceContext::run($ws, fn (): array => $this->aLAdresse($ws, $empreintes)) as $l) {
                 $p = PersonneDuRefus::deLaLigne($l);
                 $traces = ['email_hash' => ListeSuppression::empreinte((string) $l->email), 'empreintes' => $p->empreintes(), 'au_numero' => self::nomsAuNumero($p, PersonneDuRefus::numerosDe((string) $l->phone)), 'a_l_adresse' => self::nomsALAdresse($p), 'doute' => true];
-                foreach (isset($l->ref) ? [(string) $l->ref] : WorkspaceContext::run($ws, fn (): array => $this->provenances($ws, [(int) $l->id])) as $ref) {
+                foreach (isset($l->ref) ? [(string) $l->ref] : WorkspaceContext::run($ws, fn (): array => array_diff($this->provenances($ws, [(int) $l->id]), $this->detachees($ws, $p))) as $ref) {
                     $r[$ref] ??= $traces;
                 }
             }
@@ -119,6 +142,22 @@ final class TransmissionsDeLaPersonne
     private function provenances(string $ws, array $fiches): array
     {
         return array_values(array_map(static fn (stdClass $l): string => (string) $l->ref, DB::select('SELECT reference_externe AS ref FROM contacts_provenances_tiers WHERE workspace_id = ? AND reference_externe ~ ? AND contact_id = ANY(?::bigint[]) ORDER BY id', [$ws, self::REFERENCE, '{' . implode(',', $fiches) . '}'])));
+    }
+
+    /**
+     * Les transmissions qui ne tiennent plus à ces fiches : annulées sous un autre nom (elles avaient été rattachées à la mauvaise personne), ou vidées
+     * depuis, et on ne sait plus ({@see self::videesSurSesFiches()}).
+     *
+     * @return list<string>
+     */
+    private function detachees(string $ws, PersonneDuRefus $p): array
+    {
+        $ids = '{' . implode(',', $p->ids()) . '}';
+
+        return array_values(array_map(static fn (stdClass $l): string => (string) $l->ref, array_filter(
+            $this->lignes($ws, "statut IN ('annulee', 'opposee', 'effacee') AND (cible_contact_id = ANY(?::bigint[]) OR subject_ref IN (SELECT reference_externe FROM contacts_provenances_tiers WHERE workspace_id = ? AND contact_id = ANY(?::bigint[])))", [$ids, $ws, $ids]),
+            static fn (stdClass $l): bool => ! in_array((int) $l->id, $p->ids(), true) && ($l->statut === 'annulee' ? trim((string) $l->nom) !== '' && ! $p->memeNom((string) $l->nom) : $l->cible !== null),
+        )));
     }
 
     /** @return list<string> */
@@ -193,7 +232,7 @@ final class TransmissionsDeLaPersonne
     {
         $lot = self::tableau($empreintes);
         $clair = json_encode($adresses, JSON_THROW_ON_ERROR);
-        $enClair = 'IN (SELECT jsonb_array_elements_text(?::jsonb))';
+        $enClair = 'IN (SELECT jsonb_array_elements_text(?::jsonb)::citext)'; // `citext` : une adresse gardée avec une majuscule est la même
         $concernees = [];
         foreach ($empreintes === [] ? [] : TransmissionsSortantes::lignes(DB::table('crm_outbound_events'))->whereRaw("jsonb_exists_any(payload -> 'personne_empreintes', ?::text[])", [$lot])->distinct()->pluck(DB::raw("payload ->> 'personne_empreintes'")) as $signalees) {
             $concernees += array_fill_keys(array_intersect(json_decode((string) $signalees, true), $empreintes), true);
@@ -203,9 +242,9 @@ final class TransmissionsDeLaPersonne
                 'SELECT empreinte_adresse_sql(email::text) AS e FROM contacts WHERE workspace_id = ? AND empreinte_adresse_sql(email::text) = ANY(?::text[]) AND email IS NOT NULL AND deleted_at IS NULL
                  UNION SELECT empreinte_adresse_sql(c.email::text) FROM contacts_provenances_tiers t JOIN contacts c ON c.id = t.contact_id WHERE t.workspace_id = ? AND empreinte_adresse_sql(c.email::text) = ANY(?::text[])
                  UNION SELECT empreinte_adresse_sql(' . self::EMAIL . ') FROM reseau_enrichissements WHERE workspace_id = ? AND empreinte_adresse_sql(' . self::EMAIL . ') = ANY(?::text[])
-                 UNION SELECT empreinte_adresse_sql(email::text) FROM contacts WHERE workspace_id = ? AND deleted_at IS NOT NULL AND email::text ' . $enClair . '
-                 UNION SELECT empreinte_adresse_sql(email::text) FROM journalists WHERE workspace_id = ? AND (deleted_at IS NULL OR deleted_at IS NOT NULL) AND email::text ' . $enClair . '
-                 UNION SELECT empreinte_adresse_sql(email::text) FROM health_practitioners WHERE workspace_id = ? AND email::text ' . $enClair . '
+                 UNION SELECT empreinte_adresse_sql(email::text) FROM contacts WHERE workspace_id = ? AND deleted_at IS NOT NULL AND email ' . $enClair . '
+                 UNION SELECT empreinte_adresse_sql(email::text) FROM journalists WHERE workspace_id = ? AND (deleted_at IS NULL OR deleted_at IS NOT NULL) AND email ' . $enClair . '
+                 UNION SELECT empreinte_adresse_sql(email::text) FROM health_practitioners WHERE workspace_id = ? AND email ' . $enClair . '
                  UNION SELECT email_hash FROM personnes WHERE workspace_id = ? AND email_hash = ANY(?::text[])
                  UNION SELECT email_empreinte FROM commerciaux_collectes WHERE workspace_id = ? AND email_empreinte = ANY(?::text[])',
                 [$ws, $lot, $ws, $lot, $ws, $lot, $ws, $clair, $ws, $clair, $ws, $clair, $ws, $lot, $ws, $lot],
@@ -252,26 +291,26 @@ final class TransmissionsDeLaPersonne
      *
      * @param  list<string>  $numeros
      * @param  list<string>  $refs  transmissions déjà reconnues
-     * @return list<stdClass> lues comme des fiches, avec leur référence `ref`
+     * @return list<stdClass> lues comme des fiches, avec leur référence `ref` ; `suit` vrai : elle suit une de ses fiches sous un autre nom, et n'apprend
+     *                        rien d'elle
      */
     private function dans(string $ws, PersonneDuRefus $p, array $numeros, array $refs): array
     {
         $ids = '{' . implode(',', $p->ids()) . '}';
-        // Annulée, et sous un autre nom : elle avait été rattachée à la mauvaise fiche.
-        $annulees = array_values(array_map(static fn (stdClass $l): string => (string) $l->ref, array_filter(
-            $this->lignes($ws, "statut = 'annulee' AND (cible_contact_id = ANY(?::bigint[]) OR subject_ref IN (SELECT reference_externe FROM contacts_provenances_tiers WHERE workspace_id = ? AND contact_id = ANY(?::bigint[])))", [$ids, $ws, $ids]),
-            static fn (stdClass $l): bool => trim((string) $l->nom) !== '' && ! $p->memeNom((string) $l->nom) && ! in_array((int) $l->id, $p->ids(), true),
-        )));
+        $detachees = $this->detachees($ws, $p);
         $fiches = array_filter(DB::select('SELECT t.reference_externe AS ref, c.id, NULL AS person_key, NULL AS empreinte, c.email::text AS email, c.phone, NULL AS nom
             FROM contacts_provenances_tiers t JOIN contacts c ON c.id = t.contact_id AND c.workspace_id = t.workspace_id
-            WHERE t.workspace_id = ? AND t.reference_externe ~ ? AND c.id = ANY(?::bigint[])', [$ws, self::REFERENCE, $ids]), static fn (stdClass $l): bool => ! in_array($l->ref, $annulees, true));
+            WHERE t.workspace_id = ? AND t.reference_externe ~ ? AND c.id = ANY(?::bigint[])', [$ws, self::REFERENCE, $ids]), static fn (stdClass $l): bool => ! in_array($l->ref, $detachees, true));
         $refs = array_values(array_unique([...$refs, ...array_map(static fn (stdClass $l): string => (string) $l->ref, $fiches)]));
         // Reconnue par son adresse, une ligne de la file est déjà parmi les siennes, sous son identifiant négatif ({@see self::lignes()}).
         $file = $this->lignes(
             $ws,
             '(cible_contact_id = ANY(?::bigint[]) AND NOT subject_ref = ANY(?::text[])) OR -id = ANY(?::bigint[]) OR subject_ref = ANY(?::text[])',
-            [$ids, self::tableau($annulees), $ids, self::tableau($refs)],
+            [$ids, self::tableau($detachees), $ids, self::tableau($refs)],
         );
+        // Un autre nom, et rien qu'une fiche pour la relier : l'avis part pour elle, mais son adresse, son numéro et son carnet ne sont pas les siens.
+        $suivent = array_filter($file, static fn (stdClass $l): bool => $l->cible !== null && ! in_array((int) $l->id, $p->ids(), true) && $p->autreNom((string) $l->nom));
+        $file = array_values(array_diff_key($file, $suivent));
         $chiffres = self::chiffres([...$numeros, ...$p->numeros()]);
         if ($chiffres !== []) { // au même numéro, la sienne seulement : jamais celle d'un collègue
             $auNumero = $this->lignes($ws, 'regexp_replace(' . self::TELEPHONE . ", '[^0-9]', '', 'g') = ANY(?::text[])", [self::tableau($chiffres)]);
@@ -284,13 +323,33 @@ final class TransmissionsDeLaPersonne
         if ($fermes !== []) {
             array_push($file, ...$this->lignes($ws, "charge ->> 'carnet_ref' = ANY(?::text[]) OR (statut = 'opposee' AND lot_id = ANY(?::uuid[]))", [self::tableau($carnets), self::tableau(array_values(array_unique($fermes)))]));
         }
-        foreach ($file as $l) { // la fiche qu'une décision a visée est la sienne
-            if ($l->cible !== null) {
-                $p->reprendre((object) ['id' => $l->cible, 'person_key' => null, 'email' => null, 'empreinte' => null, 'nom' => null]);
-            }
+        $this->reprendreCibles($ws, $p, $file);
+        foreach ([...$file, ...$suivent, ...$fiches] as $l) {
+            $l->suit = in_array($l, $suivent, true);
         }
 
-        return array_values([...$file, ...$fiches]); // la file d'abord : l'adresse TRANSMISE passe avant celle de la fiche
+        return array_values([...$file, ...$suivent, ...$fiches]); // la file d'abord : l'adresse TRANSMISE passe avant celle de la fiche
+    }
+
+    /**
+     * La fiche qu'une décision a visée est la sienne : validée, sauf si cette fiche porte un autre nom ; annulée ou vidée, seulement sous le même nom.
+     *
+     * @param  list<stdClass>  $file
+     */
+    private function reprendreCibles(string $ws, PersonneDuRefus $p, array $file): void
+    {
+        $cibles = array_values(array_unique(array_filter(array_map(static fn (stdClass $l): int => (int) $l->cible, $file), static fn (int $id): bool => $id !== 0 && ! in_array($id, $p->ids(), true))));
+        $fiches = $cibles === [] ? [] : array_column(PersonneDuRefus::lire($ws, 'id = ANY(?::bigint[])', ['{' . implode(',', $cibles) . '}']), null, 'id');
+        foreach ($file as $l) {
+            if (! in_array((int) $l->cible, $cibles, true)) {
+                continue;
+            }
+            // Une fiche supprimée ne porte plus de nom : son identifiant relie encore les transmissions validées sur elle.
+            $f = $fiches[(int) $l->cible] ?? (object) ['id' => $l->cible, 'person_key' => null, 'email' => null, 'empreinte' => null, 'nom' => null, 'corbeille' => true];
+            if ($p->memeNom((string) $f->nom) || ($l->statut === 'validee' && ! $p->autreNom((string) $f->nom) && ! PersonneDuRefus::nomsDifferents((string) $l->nom, (string) $f->nom))) {
+                $p->reprendre($f);
+            }
+        }
     }
 
     /**
@@ -379,7 +438,7 @@ final class TransmissionsDeLaPersonne
      */
     private function lignes(string $ws, string $condition, array $valeurs): array
     {
-        return array_values(DB::select('SELECT -id AS id, subject_ref AS ref, cible_contact_id AS cible, charge ->> \'carnet_ref\' AS carnet, CASE WHEN statut = \'opposee\' THEN lot_id END AS carnet_ferme, NULL AS person_key, NULL AS empreinte, '
+        return array_values(DB::select('SELECT -id AS id, subject_ref AS ref, statut, cible_contact_id AS cible, charge ->> \'carnet_ref\' AS carnet, CASE WHEN statut = \'opposee\' THEN lot_id END AS carnet_ferme, NULL AS person_key, NULL AS empreinte, '
             . self::EMAIL . ' AS email, ' . self::TELEPHONE . ' AS phone, ' . PersonneDuRefus::nomSql("concat_ws(' ', charge -> 'personne' ->> 'prenom', charge -> 'personne' ->> 'nom')") . " AS nom
             FROM reseau_enrichissements WHERE workspace_id = ? AND ({$condition}) ORDER BY id", [$ws, ...$valeurs]));
     }

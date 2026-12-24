@@ -203,17 +203,23 @@ final class RattrapageTransmissions
     /**
      * La marque « ne pas appeler » de ses fiches : elle ne vaut que dans cet espace, et rejoue le refus de la fiche marquée.
      *
-     * La marque suit la clé, donc aussi la fiche d'une AUTRE personne à la même adresse. Quand une clé partagée est en jeu, n'est retenue que la fiche
-     * dont le geste lui-même a inscrit le numéro au registre ; si deux noms marqués portent ce numéro, aucune : c'est compté « origine douteuse ».
+     * La marque suit la clé, donc aussi la fiche d'une AUTRE personne à la même adresse, et le lien d'une ligne de lettre ou de presse, même à un autre
+     * nom. Quand une clé ou un lien partagés sont en jeu, n'est retenue que la fiche dont le geste lui-même a inscrit le numéro au
+     * registre ; si deux noms marqués portent ce numéro, aucune : c'est compté « origine douteuse ».
      *
      * @param  Demandes  $demandes
      * @return list<Geste>
      */
     private function refusDAppel(string $ws, PersonneDuRefus $p, CarbonImmutable $depuis, array $demandes): array
     {
+        $nom = PersonneDuRefus::nomSql("concat_ws(' ', first_name, last_name)");
         $marquees = WorkspaceContext::run($ws, static fn (): array => DB::select('SELECT id, phone, ' . PersonneDuRefus::nomSql("concat_ws(' ', first_name, last_name)") . " AS nom, metadata ->> 'telephone_ecarte_le' AS le, EXISTS (SELECT 1 FROM contacts a WHERE a.workspace_id = c.workspace_id AND a.person_key = c.person_key
-                AND a.metadata ->> 'telephone_ecarte_le' IS NOT NULL AND " . PersonneDuRefus::nomSql("concat_ws(' ', a.first_name, a.last_name)") . ' <> ' . PersonneDuRefus::nomSql("concat_ws(' ', c.first_name, c.last_name)") . ") AS partagee
+                AND a.metadata ->> 'telephone_ecarte_le' IS NOT NULL AND " . PersonneDuRefus::nomSql("concat_ws(' ', a.first_name, a.last_name)") . ' <> ' . PersonneDuRefus::nomSql("concat_ws(' ', c.first_name, c.last_name)") . ") AS partagee,
+                (SELECT jsonb_agg(l.nom) FROM (SELECT {$nom} AS nom FROM personnes WHERE contact_id = c.id UNION ALL SELECT {$nom} FROM journalists WHERE contact_id = c.id AND (deleted_at IS NULL OR deleted_at IS NOT NULL)) l) AS relies
             FROM contacts c WHERE workspace_id = ? AND id = ANY(?::bigint[]) AND metadata ->> 'telephone_ecarte_le' IS NOT NULL ORDER BY id", [$ws, '{' . implode(',', $p->ids()) . '}']));
+        foreach ($marquees as $f) {
+            $f->partagee = $f->partagee || array_filter((array) json_decode((string) $f->relies, true), static fn (?string $n): bool => PersonneDuRefus::nomsDifferents((string) $n, (string) $f->nom)) !== [];
+        }
         $enJeu = in_array(true, array_column($marquees, 'partagee'), true);
         $empreintes = $marquees === [] ? [] : $p->empreintes();
         // L'effacement ou l'opposition venus du site posent aussi la marque.

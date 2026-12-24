@@ -61,7 +61,8 @@ fois, que la transmission soit à valider, validée, refusée, remplacée ou ann
 ### De qui parle-t-on
 
 Même personne : même fiche, même carnet, ou **même nom** à la même adresse ou au même numéro. Une adresse, un numéro ou une clé de fiche partagés ne
-relient jamais deux noms. À une initiale près (« J. Dupuis »), le nom compte s'il n'y a qu'une personne pour y répondre.
+relient jamais deux noms. Un **identifiant de fiche** non plus : une ligne de lettre ou de presse reliée à une fiche, ou une décision prise sur une fiche, ne
+vaut que si les noms ne se contredisent pas. À une initiale près (« J. Dupuis »), le nom compte s'il n'y a qu'une personne pour y répondre.
 
 | Le geste donne | Le site reçoit |
 |---|---|
@@ -70,6 +71,7 @@ relient jamais deux noms. À une initiale près (« J. Dupuis »), le nom compte
 | une adresse partagée **et un nom** (presse, prospect) | un avis pour cette personne seule |
 | un refus d'appel sur une clé de fiche que deux noms portent | `consent_optout` pour chacun : le CRM a fermé les appels des deux fiches |
 | un numéro seul | `consent_optout` si une seule personne le porte dans l'espace ; rien si c'est celui d'une entreprise ou de plusieurs personnes |
+| un refus sur un prospect que quelqu'un a fusionné avec un autre nom | `consent_optout` pour chacun : le CRM a fermé les deux. Un effacement ne passe jamais de l'un à l'autre |
 
 Limites, toujours du côté de ne pas effacer quelqu'un d'autre :
 
@@ -78,6 +80,15 @@ Limites, toujours du côté de ne pas effacer quelqu'un d'autre :
 - Un carnet vaut un interlocuteur, même si l'apporteur y a changé le nom.
 - Un numéro partagé avec une personne dont la ligne est déjà vidée paraît n'appartenir qu'à l'autre : l'opposition part, jamais un effacement.
 - Une transmission annulée ne suit la fiche où elle avait été rattachée que si le nom est le même.
+- Une transmission annulée **puis vidée** n'a plus de nom : un geste fait par la personne de cette fiche lui vaut `consent_optout`, jamais `erasure`. Sa
+  propre personne s'est déjà opposée, l'avis est donc juste dans les deux cas.
+- Une transmission **validée** sur la fiche d'un autre nom suit cette fiche, mais ne relie pas les deux personnes : le geste de l'une ne dit rien des
+  autres transmissions de l'autre. Si c'était la même personne sous deux noms (mariage), ces autres transmissions ne sont pas prévenues : une
+  opposition à refaire sous l'autre nom ou l'autre adresse.
+- De même, une ligne de lettre ou de presse reliée à la fiche d'un autre nom : le CRM oppose aussi l'adresse de cette fiche quand le geste vient de la
+  console presse, et le site l'apprend par l'opposition ordinaire ; les transmissions de l'autre nom, elles, ne reçoivent rien.
+- Un numéro seul que le registre d'opposition lie déjà à une adresse inconnue : cette adresse est peut-être celle d'un collègue. Rien ne part au site ;
+  l'opposition reste acquise au CRM, et s'envoie en refaisant le geste avec l'adresse de la personne.
 - Rattrapage d'un refus d'appel quand deux personnes partagent à la fois l'adresse et le numéro : le CRM a fermé les appels de leurs fiches à toutes les
   deux et rien ne dit plus laquelle a refusé. Rien ne part, la commande les compte « origine douteuse ». Sur le moment, l'avis part pour la bonne personne.
 - Rattrapage d'une opposition de presse quand plusieurs journalistes partagent l'adresse et que rien ne dit lequel : comme une adresse sans nom.

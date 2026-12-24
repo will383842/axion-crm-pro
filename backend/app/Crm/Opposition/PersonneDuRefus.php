@@ -37,6 +37,9 @@ final class PersonneDuRefus
     /** @var array<int, true> */
     private array $ids = [];
 
+    /** @var array<int, true> fiches qu'une ligne d'une autre table désigne : le lien vient souvent d'une adresse partagée, il reste à comparer les noms */
+    private array $liees = [];
+
     /** @var array<string, true> clés de personne */
     private array $cles = [];
 
@@ -81,12 +84,16 @@ final class PersonneDuRefus
     /**
      * MC-08 — pour un avis qui ne se reprend pas (effacement au site). La clé d'une fiche est calculée sur son adresse
      * ({@see CleDePersonne}) : elle ne vaut pas mieux qu'elle, et deux noms à la même clé restent deux personnes. Une ligne sans
-     * nom, ou un nom à une initiale près, ne compte que si personne d'autre à cette adresse n'y répond.
+     * nom, ou un nom à une initiale près, ne compte que si personne d'autre à cette adresse n'y répond. Un lien vers une fiche
+     * (`contact_id`) ne vaut pas mieux non plus : la fiche, ou la ligne qui la désigne, est jugée comme trouvée par son adresse.
      *
      * @param  Closure(string, list<string>): list<stdClass>  $enPlus  espace, empreintes → les lignes qu'une autre source connaît à ces adresses
      */
     public function stricte(Closure $enPlus): self
     {
+        if ($this->enPlus === null) {
+            $this->ids = array_diff_key($this->ids, $this->liees);
+        }
         $this->enPlus = $enPlus;
 
         return $this;
@@ -232,7 +239,7 @@ final class PersonneDuRefus
     /** Ce qu'on sait d'elle : grandit à chaque fiche reconnue. */
     public function taille(): int
     {
-        return count($this->ids) + count($this->cles) + count($this->adresses) + count($this->empreintes) + count($this->noms);
+        return count($this->ids) + ($this->enPlus === null ? 0 : count($this->liees)) + count($this->cles) + count($this->adresses) + count($this->empreintes) + count($this->noms);
     }
 
     /**
@@ -243,7 +250,7 @@ final class PersonneDuRefus
     {
         do {
             $avant = $this->taille();
-            foreach (['id' => $this->ids, 'person_key' => $this->cles, 'email' => $this->adresses, 'empreinte' => $this->empreintes] as $genre => $connus) {
+            foreach (['id' => $this->ids, 'liee' => $this->enPlus === null ? [] : $this->liees, 'person_key' => $this->cles, 'email' => $this->adresses, 'empreinte' => $this->empreintes] as $genre => $connus) {
                 $valeurs = array_values(array_filter(array_map('strval', array_keys($connus)), fn (string $v): bool => ! isset($this->faites["{$workspaceId}|{$genre}|{$v}"])));
                 if ($valeurs === []) {
                     continue;
@@ -251,11 +258,13 @@ final class PersonneDuRefus
                 $this->faites += array_fill_keys(array_map(static fn (string $v): string => "{$workspaceId}|{$genre}|{$v}", $valeurs), true);
                 $places = self::places($valeurs);
                 // L'index des empreintes ne couvre que les fiches vivantes ; une adresse connue, elle, se cherche corbeille comprise.
-                $condition = $genre === 'empreinte' ? "empreinte_adresse_sql(email::text) IN ({$places}) AND email IS NOT NULL AND deleted_at IS NULL" : "{$genre} IN ({$places})";
-                $parAdresse = $genre === 'email' || $genre === 'empreinte' || ($genre === 'person_key' && $this->enPlus !== null);
+                $colonne = $genre === 'liee' ? 'id' : $genre;
+                $condition = $genre === 'empreinte' ? "empreinte_adresse_sql(email::text) IN ({$places}) AND email IS NOT NULL AND deleted_at IS NULL" : "{$colonne} IN ({$places})";
+                $parAdresse = in_array($genre, ['email', 'empreinte', 'liee'], true) || ($genre === 'person_key' && $this->enPlus !== null);
                 $enPlus = $genre === 'empreinte' && $this->enPlus !== null ? ($this->enPlus)($workspaceId, $valeurs) : [];
-                foreach ([...self::lire($workspaceId, $condition, $valeurs), ...self::lireAilleurs($workspaceId, $genre === 'id' ? 'contact_id' : $genre, $valeurs), ...$enPlus] as $l) {
-                    $parAdresse ? $this->enAttente[] = [$l, $workspaceId] : $this->absorberLigne($l, $workspaceId);
+                $ailleurs = $genre === 'liee' ? [] : self::lireAilleurs($workspaceId, $genre === 'id' ? 'contact_id' : $genre, $valeurs);
+                foreach ([...self::lire($workspaceId, $condition, $valeurs), ...$ailleurs, ...$enPlus] as $l) {
+                    $parAdresse || ($this->enPlus !== null && ! self::estUneFiche($l)) ? $this->enAttente[] = [$l, $workspaceId] : $this->absorberLigne($l, $workspaceId);
                 }
             }
             $attente = $this->enAttente;
@@ -366,7 +375,7 @@ final class PersonneDuRefus
 
     private function reconnueSansAdresse(stdClass $f): bool
     {
-        return isset($this->ids[(int) $f->id]) || ($this->enPlus === null && isset($this->cles[trim((string) $f->person_key)]));
+        return (isset($this->ids[(int) $f->id]) && ($this->enPlus === null || self::estUneFiche($f))) || ($this->enPlus === null && isset($this->cles[trim((string) $f->person_key)]));
     }
 
     private function memeAdresse(stdClass $f): bool
@@ -374,13 +383,25 @@ final class PersonneDuRefus
         $adresse = mb_strtolower(trim((string) $f->email));
 
         return ($adresse !== '' && isset($this->empreintes[ListeSuppression::empreinte($adresse)])) || isset($this->empreintes[trim((string) $f->empreinte)])
-            || ($this->enPlus !== null && isset($this->cles[trim((string) $f->person_key)]));
+            || ($this->enPlus !== null && (isset($this->cles[trim((string) $f->person_key)]) || isset($this->ids[(int) $f->id]))); // reliée à sa fiche
     }
 
     /** Porte-t-elle ce nom ? */
     public function memeNom(string $nom): bool
     {
         return isset($this->noms[self::cleNom($nom)]);
+    }
+
+    /** Un nom connu, et ce n'est aucun des siens, même à une initiale près. */
+    public function autreNom(string $nom): bool
+    {
+        return trim($nom) !== '' && $this->noms !== [] && ! $this->memeNom($nom) && ! $this->proche($nom);
+    }
+
+    /** Deux noms connus, et ce n'est pas le même, même à une initiale près. */
+    public static function nomsDifferents(string $a, string $b): bool
+    {
+        return trim($a) !== '' && trim($b) !== '' && self::cleNom($a) !== self::cleNom($b) && ! self::nomsProches($a, $b);
     }
 
     /** L'un de ses noms, à une initiale près, sans qu'un autre de ses noms possibles le démente (« J. » connue comme « Jeanne » n'est pas « Julie »). */
@@ -552,6 +573,12 @@ final class PersonneDuRefus
         isset($l->corbeille) ? $this->absorber($l, $workspaceId) : $this->absorberAilleurs($l, $workspaceId);
     }
 
+    /** Son identifiant est le sien : une fiche contact, ou une ligne de la file (identifiant négatif). Ailleurs, `id` n'est qu'un lien vers une fiche. */
+    private static function estUneFiche(stdClass $l): bool
+    {
+        return isset($l->corbeille) || (int) $l->id < 0;
+    }
+
     private function absorber(stdClass $f, ?string $workspaceId = null): void
     {
         $this->ids[(int) $f->id] = true;
@@ -564,8 +591,14 @@ final class PersonneDuRefus
 
     private function absorberAilleurs(stdClass $l, ?string $workspaceId = null): void
     {
-        if ($l->id !== null) {
-            $this->ids[(int) $l->id] = true;
+        if ($l->id !== null && ! isset($this->ids[(int) $l->id])) {
+            $sure = self::estUneFiche($l);
+            if (! $sure) {
+                $this->liees[(int) $l->id] = true;
+            }
+            if ($sure || $this->enPlus === null) {
+                $this->ids[(int) $l->id] = true;
+            }
         }
         $this->ajouter($l->person_key, $l->email, $l->empreinte, $l->nom);
         if ($workspaceId !== null) {

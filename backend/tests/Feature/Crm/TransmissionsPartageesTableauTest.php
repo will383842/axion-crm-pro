@@ -337,6 +337,159 @@ test('une transmission rattachée à la fiche d’une autre puis ANNULÉE ne sui
     expect(mc8pRecus())->toBe($statut === 'annulee' ? [] : ['paul' => 'erasure']);
 })->with(['annulee', 'validee'])->with(['direct' => false, 'rattrapage' => true]);
 
+// ── Un identifiant de fiche ne dispense jamais de comparer les noms ─────────
+
+/** Une ligne de la lettre ou de la presse à ce nom (nul : sans nom), reliée à cette fiche. */
+function mc8pReliee(string $table, ?string $nom, string $email, int $fiche, ?string $tel = null): int
+{
+    if ($table === 'journalists') {
+        $id = mc8pJournaliste((string) $nom, $email, $tel);
+        DB::table('journalists')->where('id', $id)->update(['contact_id' => $fiche]);
+
+        return $id;
+    }
+    [$prenom, $famille] = $nom === null ? [null, null] : explode(' ', $nom, 2);
+
+    return (int) DB::table('personnes')->insertGetId(['workspace_id' => test()->espace, 'person_key' => CleDePersonne::pour($email), 'email' => $email, 'email_hash' => ListeSuppression::empreinte($email), 'phone' => $tel, 'first_name' => $prenom, 'last_name' => $famille,
+        'contact_id' => $fiche, 'premiere_source' => 'test', 'premiere_source_at' => now(), 'derniere_interaction_at' => now(), 'legal_basis' => 'consent']);
+}
+
+/** Une transmission décidée sur cette fiche : la file garde la cible, la fiche garde la provenance. */
+function mc8pDecidee(string $cle, string $nom, string $email, ?string $tel, int $fiche, string $statut, bool $videe = false): string
+{
+    $ref = mc8pFile($cle, $nom, $email, $tel, plus: ['statut' => $statut, 'cible_contact_id' => $fiche, 'decidee_par' => (string) Str::uuid(), 'decidee_le' => now()]);
+    mc8pDans(fn () => DB::table('contacts_provenances_tiers')->insert(['workspace_id' => test()->espace, 'contact_id' => $fiche, 'origine' => 'apporteur', 'reference_externe' => $ref, 'created_at' => now(), 'updated_at' => now()]));
+    if ($videe) { // ce que fait l'annulation d'un lot dont la personne s'est opposée : la cible reste
+        mc8pDans(fn () => DB::table('reseau_enrichissements')->where('subject_ref', $ref)->update(['statut' => 'opposee', 'charge' => '{}', 'lot_id' => ReseauEnrichissementIngest::empreinteCarnet('site:carnet-interlocuteur:' . Str::uuid())]));
+    }
+
+    return $ref;
+}
+
+dataset('mc8p_droits', ['art. 17' => 'art17', 'art. 21' => 'art21']);
+dataset('mc8p_chemins', ['direct' => false, 'rattrapage' => true]);
+
+function mc8pType(string $voie): string
+{
+    return $voie === 'art17' ? 'erasure' : 'consent_optout';
+}
+
+test('une ligne de lettre ou de presse au nom de Paul, reliée à la fiche de Jeanne, ne relie pas Paul et Jeanne', function (string $table, string $adresse, string $qui, string $voie, bool $panne) {
+    mc8pCabinet(false);
+    $fiche = mc8pContact('Jeanne Dupuis', MC8P_CABINET, MC8P_TEL_JEANNE);
+    mc8pReliee($table, 'Paul Voisin', $adresse, $fiche, MC8P_TEL_PAUL);
+    mc8pJouer($voie, $qui === 'Paul' ? MC8P_PAUL : MC8P_JEANNE, $panne);
+    expect(mc8pRecus())->toBe(mc8pAttendu(mc8pType($voie), $qui === 'Paul' ? MC8P_LUI : MC8P_ELLES));
+})->with(['personnes', 'journalists'])->with(['à l’adresse du cabinet' => MC8P_CABINET, 'à la sienne' => MC8P_PAUL])->with(['geste de Paul' => 'Paul', 'geste de Jeanne' => 'Jeanne'])->with('mc8p_droits')->with('mc8p_chemins');
+
+test('console presse : le geste sur Paul, relié à la fiche de Jeanne, ne dit rien d’elle au site', function (string $voie, bool $panne) {
+    mc8pCabinet(false);
+    $fiche = mc8pContact('Jeanne Dupuis', MC8P_JEANNE, MC8P_TEL_JEANNE);
+    mc8pJouer($voie, (string) mc8pReliee('journalists', 'Paul Voisin', MC8P_PAUL, $fiche), $panne);
+    expect(mc8pRecus())->toBe(mc8pAttendu($voie === 'presse_effacement' && ! $panne ? 'erasure' : 'consent_optout', MC8P_LUI));
+})->with(['presse', 'presse_effacement'])->with('mc8p_chemins');
+
+test('témoin : la ligne reliée est à son nom, à une initiale près, ou sans nom ; elle relie toujours ses deux adresses', function (?string $nom, string $depuis, string $voie, bool $panne) {
+    $fiche = mc8pContact('Jeanne Dupuis', MC8P_JEANNE, MC8P_TEL_JEANNE);
+    mc8pReliee('personnes', $nom, 'jeanne.lettre@example.test', $fiche);
+    mc8pFile('jeanne', 'Jeanne Dupuis', MC8P_JEANNE, null);
+    mc8pFile('jeanne lettre', 'Jeanne Dupuis', 'jeanne.lettre@example.test', null);
+    mc8pJouer($voie, $depuis, $panne);
+    expect(mc8pRecus())->toBe(mc8pAttendu(mc8pType($voie), ['jeanne', 'jeanne lettre']));
+})->with(['même nom' => 'Dupuis Jeanne', 'initiale' => 'J. Dupuis', 'sans nom' => null])->with(['depuis la fiche' => MC8P_JEANNE, 'depuis la lettre' => 'jeanne.lettre@example.test'])->with('mc8p_droits')->with('mc8p_chemins');
+
+test('la transmission de Paul, annulée sur la fiche de Jeanne, ne relie pas Paul et Jeanne', function (string $qui, string $voie, bool $panne) {
+    $fiche = mc8pContact('Jeanne Dupuis', MC8P_JEANNE, MC8P_TEL_JEANNE);
+    mc8pDecidee('paul', 'Paul Voisin', MC8P_PAUL, MC8P_TEL_PAUL, $fiche, 'annulee');
+    mc8pFile('paul bis', 'Paul Voisin', MC8P_PAUL, null);
+    mc8pFile('jeanne', 'Jeanne Dupuis', MC8P_JEANNE, null);
+    mc8pJouer($voie, $qui === 'Paul' ? MC8P_PAUL : MC8P_JEANNE, $panne);
+    expect(mc8pRecus())->toBe(mc8pAttendu(mc8pType($voie), $qui === 'Paul' ? ['paul', 'paul bis'] : ['jeanne']));
+})->with(['geste de Paul' => 'Paul', 'geste de Jeanne' => 'Jeanne'])->with('mc8p_droits')->with('mc8p_chemins');
+
+test('témoin : annulée sur la fiche de la même personne, sous une autre adresse, elle la relie encore', function (string $voie, bool $panne) {
+    $fiche = mc8pContact('Jeanne Dupuis', MC8P_JEANNE, null);
+    mc8pDecidee('jeanne ailleurs', 'Jeanne Dupuis', 'jeanne.bis@example.test', null, $fiche, 'annulee');
+    mc8pFile('jeanne', 'Jeanne Dupuis', MC8P_JEANNE, null);
+    mc8pJouer($voie, 'jeanne.bis@example.test', $panne);
+    expect(mc8pRecus())->toBe(mc8pAttendu(mc8pType($voie), ['jeanne', 'jeanne ailleurs']));
+})->with('mc8p_droits')->with('mc8p_chemins');
+
+test('annulée puis vidée, elle garde sa cible et n’a plus de nom : au plus une opposition, jamais un effacement', function (string $voie, bool $panne) {
+    $fiche = mc8pContact('Jeanne Dupuis', MC8P_JEANNE, MC8P_TEL_JEANNE);
+    mc8pDecidee('sans nom', 'Paul Voisin', MC8P_PAUL, MC8P_TEL_PAUL, $fiche, 'annulee', videe: true);
+    mc8pFile('jeanne', 'Jeanne Dupuis', MC8P_JEANNE, null);
+    mc8pJouer($voie, MC8P_JEANNE, $panne);
+    expect(mc8pRecus())->toBe(['jeanne' => mc8pType($voie), 'sans nom' => 'consent_optout']);
+    expect(DB::table('crm_outbound_events')->whereRaw("payload ->> 'subject_ref' = ?", [array_search('sans nom', $this->refs->getArrayCopy(), true)])->selectRaw("payload ->> 'personne_empreintes' AS e")->value('e'))->toBe('[]');
+})->with('mc8p_droits')->with('mc8p_chemins');
+
+test('Paul s’est opposé, sa transmission annulée sur la fiche de Jeanne est vidée ; il demande son effacement : lui seul', function (bool $panne) {
+    $fiche = mc8pContact('Jeanne Dupuis', MC8P_JEANNE, MC8P_TEL_JEANNE);
+    $ref = mc8pDecidee('paul', 'Paul Voisin', MC8P_PAUL, MC8P_TEL_PAUL, $fiche, 'annulee');
+    mc8pFile('jeanne', 'Jeanne Dupuis', MC8P_JEANNE, null);
+    mc8pGeste('art21', MC8P_PAUL);
+    mc8pDans(fn () => DB::table('reseau_enrichissements')->where('subject_ref', $ref)->update(['statut' => 'opposee', 'charge' => '{}']));
+    $this->travel(1)->minutes();
+    mc8pJouer('art17', MC8P_PAUL, $panne);
+    expect(mc8pRecus())->toBe(['paul' => 'consent_optout+erasure']);
+})->with('mc8p_chemins');
+
+test('validée sur la fiche d’un autre nom : la transmission suit la fiche, les deux personnes restent deux', function (string $qui, string $voie, bool $panne) {
+    $fiche = mc8pContact('Jeanne Dupuis', MC8P_CABINET, MC8P_TEL_JEANNE);
+    mc8pDecidee('paul cabinet', 'Paul Voisin', MC8P_CABINET, MC8P_TEL_PAUL, $fiche, 'validee');
+    mc8pFile('paul', 'Paul Voisin', MC8P_PAUL, MC8P_TEL_PAUL);
+    mc8pFile('jeanne', 'Jeanne Dupuis', MC8P_JEANNE, MC8P_TEL_JEANNE);
+    mc8pJouer($voie, $qui === 'Paul' ? MC8P_PAUL : MC8P_JEANNE, $panne);
+    expect(mc8pRecus())->toBe(mc8pAttendu(mc8pType($voie), $qui === 'Paul' ? MC8P_LUI : ['jeanne', 'paul cabinet']));
+})->with(['geste de Paul' => 'Paul', 'geste de Jeanne' => 'Jeanne'])->with('mc8p_droits')->with('mc8p_chemins');
+
+test('geste sans nom à l’adresse du cabinet : la transmission de Paul annulée sur la fiche de Jeanne, d’une autre adresse, n’en est pas', function (string $voie, bool $panne) {
+    $fiche = mc8pContact('Jeanne Dupuis', MC8P_CABINET, MC8P_TEL_JEANNE);
+    mc8pDecidee('paul', 'Paul Voisin', MC8P_PAUL, MC8P_TEL_PAUL, $fiche, 'annulee');
+    mc8pDecidee('jeanne', 'Jeanne Dupuis', MC8P_JEANNE, MC8P_TEL_JEANNE, $fiche, 'validee');
+    mc8pFile('marc cabinet', 'Marc Collet', MC8P_CABINET, null);
+    mc8pJouer($voie, MC8P_CABINET, $panne);
+    expect(mc8pRecus())->toBe(mc8pAttendu('consent_optout', ['jeanne', 'marc cabinet']));
+})->with('mc8p_droits')->with('mc8p_chemins');
+
+test('fiche à la corbeille : son identifiant ne vaut pas mieux', function (string $voie, bool $panne) {
+    $fiche = mc8pContact('Jeanne Dupuis', MC8P_JEANNE, MC8P_TEL_JEANNE, ['deleted_at' => now()->subDay()]);
+    mc8pReliee('journalists', 'Paul Voisin', MC8P_PAUL, $fiche);
+    mc8pDecidee('paul', 'Paul Voisin', MC8P_PAUL, null, $fiche, 'annulee');
+    mc8pFile('jeanne', 'Jeanne Dupuis', MC8P_JEANNE, null);
+    mc8pJouer($voie, MC8P_PAUL, $panne);
+    expect(mc8pRecus())->toBe(mc8pAttendu(mc8pType($voie), ['paul']));
+})->with('mc8p_droits')->with('mc8p_chemins');
+
+test('prospects fusionnés à la main sous deux noms : le refus vaut pour les deux, un effacement ne passe jamais de l’un à l’autre', function (string $voie, bool $panne) {
+    $jeanne = mc8pProspect('Jeanne Dupuis', MC8P_JEANNE, MC8P_TEL_JEANNE);
+    $paul = mc8pProspect('Paul Voisin', MC8P_PAUL, MC8P_TEL_PAUL);
+    DB::table('commerciaux_collectes')->where('id', $paul)->update(['fusionnee_dans' => $jeanne]);
+    mc8pFile('paul', 'Paul Voisin', MC8P_PAUL, MC8P_TEL_PAUL);
+    mc8pFile('jeanne', 'Jeanne Dupuis', MC8P_JEANNE, MC8P_TEL_JEANNE);
+    mc8pJouer($voie, $voie === 'prospect' ? $jeanne : MC8P_PAUL, $panne);
+    expect(mc8pRecus())->toBe(mc8pAttendu(mc8pType($voie), $voie === 'prospect' ? ['jeanne', 'paul'] : ['paul']));
+})->with(['prospect', 'art17', 'art21'])->with('mc8p_chemins');
+
+test('import : une adresse gardée avec une majuscule est retrouvée comme les autres', function (string $ou, bool $panne) {
+    mc8pFile('paul', 'Paul Voisin', null, MC8P_TEL_PAUL);
+    match ($ou) {
+        'journaliste' => mc8pJournaliste('Paul Voisin', 'Paul@Example.test', MC8P_TEL_PAUL),
+        'corbeille' => mc8pContact('Paul Voisin', 'Paul@Example.test', MC8P_TEL_PAUL, ['deleted_at' => now()->subDay()]),
+        'santé' => DB::table('health_practitioners')->insert(['workspace_id' => $this->espace, 'prenom' => 'Paul', 'nom' => 'Voisin', 'email' => 'Paul@Example.test', 'phone' => MC8P_TEL_PAUL, 'source' => 'annuaire_sante']),
+    };
+    mc8pJouer('import', MC8P_PAUL, $panne);
+    expect(mc8pRecus())->toBe(['paul' => 'consent_optout']);
+})->with(['journaliste', 'corbeille', 'santé'])->with('mc8p_chemins');
+
+test('limite écrite : un numéro seul, qu’une adresse inconnue a aussi opposé, ne dit plus de qui il s’agit', function (bool $panne) {
+    mc8pFile('paul', 'Paul Voisin', MC8P_PAUL, MC8P_TEL_PAUL);
+    DB::table('opt_out')->insert(['email_hash' => ListeSuppression::empreinte('inconnue@example.test'), 'phone' => MC8P_TEL_PAUL, 'scope' => 'business', 'source' => 'site:test', 'created_at' => now()]);
+    mc8pJouer('numero', MC8P_TEL_PAUL, $panne);
+    expect(mc8pRecus())->toBe([])->and(file_get_contents(base_path('../docs/contrats/reseau-transmissions-sortant-v1.md')))->toContain('Un numéro seul que le registre d\'opposition lie déjà à une adresse inconnue');
+})->with('mc8p_chemins');
+
 // ── Un numéro seul ──────────────────────────────────────────────────────────
 
 test('opposition par numéro seul : signalée si une seule personne le porte, dans son espace seulement', function (string $porteurs, array $attendu, bool $panne) {

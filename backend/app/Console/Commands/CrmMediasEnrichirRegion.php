@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Collecte\JournaliseLePassage;
 use App\Crm\Journal\JournalActions;
 use App\Crm\Medias\EcritureMediasRegion;
 use App\Crm\Medias\ExistenceDomaine;
@@ -53,8 +54,8 @@ use Throwable;
  * dès qu'elle est levée. `PANNES_SUITE_MAX` médias de suite sans AUCUNE réponse :
  * c'est notre réseau, le lot s'arrête et le curseur reste avant eux.
  *
- * CONDITION D'ALLUMAGE : reclasser d'abord cette commande de `HORS_COLLECTE`
- * vers le système « presse » dans `RegistreCollectes`.
+ * Un passage RÉEL est journalisé dans `collecte_passages`, système « presse » ;
+ * un essai à blanc, un refus ou une annulation n'y écrivent rien.
  *
  * Interrupteur `CRM_MEDIAS_ENRICHIR_ACTIF` (éteint par défaut) : sans lui, seuls
  * `--dry-run` et `--annuler` sont possibles.
@@ -63,6 +64,8 @@ use Throwable;
  */
 class CrmMediasEnrichirRegion extends Command
 {
+    use JournaliseLePassage;
+
     protected $signature = 'crm:medias:enrichir-region
                             {--region= : Région, obligatoire : code INSEE, nom ou sigle (84, AURA…)}
                             {--types= : Seulement ces types de média, séparés par des virgules}
@@ -193,18 +196,34 @@ class CrmMediasEnrichirRegion extends Command
                 }, CrmEntreprisesVerifierSites::USER_AGENT);
                 $this->recherche = new RechercheMediaRegion($lecteur, $finder, app(ExistenceDomaine::class), $this->workspaceId);
 
-                return $this->parcourir((string) $region, $types, $limite, $paquet, $this->heureDArret($maintenant, $jusqua === null ? null : (string) $jusqua, $forcer), $lot);
+                $fin = $this->heureDArret($maintenant, $jusqua === null ? null : (string) $jusqua, $forcer);
+                $parcourir = fn (): int => $this->parcourir((string) $region, $types, $limite, $paquet, $fin, $lot);
+                if ($this->aBlanc || self::disque()->doitArreter()) { // disque plein : rien n'est écrit, pas même au journal
+                    return $parcourir();
+                }
+                $code = self::FAILURE;
+                $this->journaliserLePassage($this->workspaceId, 'presse', 'reel', 'commande', function (array &$compteurs) use ($parcourir, &$code): void {
+                    $code = $parcourir();
+                    $compteurs = $this->bilan + ['code_sortie' => $code];
+                });
+
+                return $code;
             } finally {
                 DB::select('SELECT pg_advisory_unlock(hashtext(?))', [$verrou]);
             }
         });
     }
 
+    private static function disque(): GardeDisque
+    {
+        return app()->bound(GardeDisque::class) ? app(GardeDisque::class) : GardeDisque::depuisConfig();
+    }
+
     /** @param  list<string>|null  $types */
     private function parcourir(string $region, ?array $types, ?int $limite, int $paquet, ?CarbonInterface $fin, string $lot): int
     {
         $cle = MediasRegion::cleCurseur($region, $types);
-        $disque = app()->bound(GardeDisque::class) ? app(GardeDisque::class) : GardeDisque::depuisConfig();
+        $disque = self::disque();
         $this->bilan = array_fill_keys(array_keys(self::LIBELLES), 0);
         $curseur = (bool) $this->option('depuis-debut') ? 0 : (CurseurTraitement::lire($this->workspaceId, $cle) ?? 0);
         $depart = $curseur;

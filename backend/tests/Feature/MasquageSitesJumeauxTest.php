@@ -621,7 +621,14 @@ test('BALAYAGE : aucune route GET de l API ne sert une coordonnee en clair a un 
         'genre' => 'note',
         // L8-07 : l'historique des connexions d'un compte de l'espace.
         'user' => (string) $this->owner->id,
+        // V2-31b : lien du site vers un apporteur (fiche réelle, réponse 200 : l'identifiant seul).
+        'uuid' => '00000000-0000-4000-8000-0000000000a1',
     ];
+    DB::table('reseau_apporteurs')->insert([
+        'workspace_id' => DB::table('workspaces')->where('slug', 'reseau-apporteurs')->value('id'),
+        'reference_externe' => 'site:apporteur:' . $substitutions['uuid'], 'type' => 'societe', 'statut' => 'actif',
+    ]);
+    $this->actingAs($this->owner)->getJson('/api/v1/crm/reseau/lien/' . $substitutions['uuid'])->assertOk();
 
     $cibles = [];
     $nonRemplies = [];

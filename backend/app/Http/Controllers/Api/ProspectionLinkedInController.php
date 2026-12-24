@@ -57,6 +57,7 @@ class ProspectionLinkedInController extends ApiController
                 ->orderByDesc('score')->orderBy('cree_le')->orderBy('id')->limit(50)->get()->all()));
             $controles = new ControlesProspect;
             $opposes = array_flip($controles->opposes($ws, $lignes)); // lève si illisible : rien n'est proposé
+            $exclus = array_flip($controles->aNePasDemarcher($ws, $lignes)); // depuis la mise en file : non proposé, pas écarté
             $arret = (new Arret)->actif($ws, $uid);
             if ($arret) {
                 return $vide('arret');
@@ -68,6 +69,9 @@ class ProspectionLinkedInController extends ApiController
                 if (isset($opposes[(string) $p->id])) {
                     $controles->ecarter($ws, (string) $p->id);
 
+                    continue;
+                }
+                if (isset($exclus[(string) $p->id])) {
                     continue;
                 }
                 $sortie[] = [
@@ -225,7 +229,7 @@ class ProspectionLinkedInController extends ApiController
         return response()->json(['arret' => $geste === 'arret']);
     }
 
-    /** @return ?string `oppose` | `arret` | null (rien à signaler) ; lève si la lecture est impossible */
+    /** @return ?string `oppose` | `ne_pas_demarcher` | `arret` | null (rien à signaler) ; lève si la lecture est impossible */
     private function relire(string $ws, \stdClass $p): ?string
     {
         $opposes = (new ControlesProspect)->opposes($ws, [$p]);
@@ -234,6 +238,9 @@ class ProspectionLinkedInController extends ApiController
             $this->arretAutomatique($ws, $p);
 
             return 'oppose';
+        }
+        if ((new ControlesProspect)->aNePasDemarcher($ws, [$p]) !== []) {
+            return 'ne_pas_demarcher';
         }
 
         return (new Arret)->actif($ws, (string) $p->expediteur_user_id) ? 'arret' : null;

@@ -5,7 +5,9 @@ namespace App\Http\Controllers\Api;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\FichesProtegees;
 use App\Crm\Ingest\OriginesDesChamps;
+use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opco\LectureOpco;
+use App\Crm\Opposition\StatutOpposition;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Crm\Referentiels\LibellesNaf;
 use App\Crm\Sites\QuarantaineSite;
@@ -19,6 +21,7 @@ use App\Support\CompanyQueryFilters;
 use App\Support\DelaiRequeteSql;
 use App\Support\EligibiliteCampagne;
 use App\Support\EntreprisesFermees;
+use App\Support\LinkedinSlug;
 use App\Support\MasquageCoordonnees;
 use App\Support\PlafondExport;
 use App\Support\TotalListe;
@@ -797,7 +800,37 @@ class CompaniesController extends ApiController
         // tant que rien n'est connu pour cette fiche.
         $company->setAttribute('opco', LectureOpco::pourEntreprise((int) $company->getKey(), (string) $company->workspace_id));
 
-        return $this->ok(MasquageCoordonnees::masquerSiRequis($company->load($relations)));
+        $company->load($relations);
+        $this->direLesOppositions($company);
+
+        return $this->ok(MasquageCoordonnees::masquerSiRequis($company));
+    }
+
+    /** Pose `opposition` sur chaque contact chargé, AVANT tout masquage : la fiche ne propose pas d'écrire à qui l'a refusé. Lecture seule. */
+    private function direLesOppositions(Company $company): void
+    {
+        $ws = (string) $company->workspace_id;
+        $siren = trim((string) $company->siren); // vide pour une fiche étrangère : ignoré par les deux lectures
+        $lignes = $liens = [];
+        foreach ($company->contacts as $c) {
+            if (is_string($c->linkedin_url) && trim($c->linkedin_url) !== '') {
+                $liens[$c->id] = LinkedinSlug::normalize($c->linkedin_url);
+            }
+            $lignes[$c->id] = ['email' => is_string($c->email) ? $c->email : null, 'siren' => $siren];
+        }
+        $opposition = new StatutOpposition;
+        $statuts = $opposition->pourLignes($ws, $lignes);
+        $lisibles = array_filter($liens, is_string(...)); // un lien illisible ne prouve aucun refus : signalé à part
+        $profils = $opposition->profilsOpposes($ws, array_values($lisibles));
+        $exclue = $lignes !== [] && NePasDemarcher::exclues($ws, [$siren]) !== [];
+        foreach ($company->contacts as $c) {
+            $profil = isset($lisibles[$c->id]) && ($profils[$lisibles[$c->id]] ?? true);
+            $c->setAttribute('opposition', [
+                'opposee' => $exclue || $profil || $statuts[$c->id]['opposee'],
+                'motifs' => [...$statuts[$c->id]['motifs'], ...($profil ? ['profil_linkedin'] : []), ...($exclue ? ['ne_pas_demarcher'] : [])],
+            ]);
+            $c->setAttribute('linkedin_illisible', array_key_exists($c->id, $liens) && $liens[$c->id] === null);
+        }
     }
 
     /**

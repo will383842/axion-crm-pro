@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { UserPlus } from 'lucide-react';
 import { Button, QueryErrorState, Skeleton } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { GESTE_HORS_LIGNE, formaterDate, initiales } from './libelles';
 import { Initiales, PastilleClassement } from './PastilleClassement';
 import { ModaleNouvelleFiche } from './ModaleNouvelleFiche';
-import { HorsLigne, useDetailReponse, useRattacher, type ReponseApresGeste, type ReponseResume } from './requetes';
+import { HorsLigne, useDetailReponse, useRattacher, type ReponseApresGeste, type ReponseResume, type SuggestionRattachement } from './requetes';
 
 interface Props {
   reponse: ReponseResume;
@@ -23,6 +23,21 @@ export function CarteARattacher({ reponse, onTerminee, onPerdue, onFenetre }: Pr
   const rattacher = useRattacher(reponse.de);
   const [ouverte, poserOuverte] = useState(false);
   const setOuverte = (o: boolean) => { poserOuverte(o); onFenetre(o); };
+  /** Un seul rattachement à la fois, même pour deux clics avant l'affichage suivant ; une fois fait, plus aucun, le temps que la carte parte. */
+  const enCours = useRef(false);
+  const [faite, setFaite] = useState(false);
+  const occupee = rattacher.isPending || faite;
+  function rattacherA(p: SuggestionRattachement) {
+    if (enCours.current) return;
+    enCours.current = true;
+    rattacher.mutate(
+      { id, type: p.type, reference: p.reference },
+      {
+        onSuccess: (r) => { setFaite(true); onTerminee(`Rattachée à ${p.libelle} : la réponse est maintenant dans « À traiter ».`, r); },
+        onError: (e) => { enCours.current = false; if (reponsePerdue(e)) onPerdue(); },
+      },
+    );
+  }
   const propositions = detail.data?.suggestions_rattachement ?? [];
 
   return (
@@ -57,12 +72,8 @@ export function CarteARattacher({ reponse, onTerminee, onPerdue, onFenetre }: Pr
                   variant="secondary"
                   className="max-md:h-11"
                   loading={rattacher.isPending && rattacher.variables?.reference === p.reference}
-                  onClick={() =>
-                    rattacher.mutate(
-                      { id, type: p.type, reference: p.reference },
-                      { onSuccess: (r) => onTerminee(`Rattachée à ${p.libelle} : la réponse est maintenant dans « À traiter ».`, r), onError: (e) => { if (reponsePerdue(e)) onPerdue(); } },
-                    )
-                  }
+                  disabled={occupee}
+                  onClick={() => { rattacherA(p); }}
                 >
                   Rattacher
                 </Button>
@@ -82,10 +93,12 @@ export function CarteARattacher({ reponse, onTerminee, onPerdue, onFenetre }: Pr
         <ModaleNouvelleFiche
           reponse={reponse}
           ouverte={ouverte}
+          bloquee={occupee}
           onFermer={() => setOuverte(false)}
           onPerdue={onPerdue}
           onCreee={(r) => {
             setOuverte(false);
+            setFaite(true);
             onTerminee('Nouvelle fiche créée dans le CRM : la réponse est maintenant dans « À traiter ».', r);
           }}
         />

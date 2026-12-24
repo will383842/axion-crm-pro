@@ -1,33 +1,36 @@
 import { useId, useRef, useState, type FormEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Send } from 'lucide-react';
 import { Button, useEcranQuitte } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { messageErreur } from '../../infrastructure/composants/format';
-import { GESTE_HORS_LIGNE, PERDU_ENVOI } from './libelles';
-import { HorsLigne, useEnvois, useRaccourcis, useRepondre } from './requetes';
+import { garderBrouillon, lireBrouillon, useBrouillonGarde, type Brouillon } from './brouillons';
+import { ENVOI_NON_VERIFIE, GESTE_HORS_LIGNE, PERDU_ENVOI, type Reponse } from './libelles';
+import { FicheNonRelue, HorsLigne, useEnvois, useRaccourcis, useRepondre } from './requetes';
 
-const texteEchec = (e: unknown) => (e instanceof HorsLigne ? GESTE_HORS_LIGNE : reponsePerdue(e) ? `${GESTE_PERDU} ${PERDU_ENVOI}` : messageErreur(e, 'La réponse n’a pas pu partir. Rien n’est perdu : réessayez dans un instant.'));
+const texteEchec = (e: unknown) => (e instanceof HorsLigne ? GESTE_HORS_LIGNE : e instanceof FicheNonRelue ? ENVOI_NON_VERIFIE : reponsePerdue(e) ? `${GESTE_PERDU} ${PERDU_ENVOI}` : messageErreur(e, 'La réponse n’a pas pu partir. Rien n’est perdu : réessayez dans un instant.'));
 
 /** « Répondre » : même fil, même boîte. Réponses rapides, attribution à un collègue. */
-export function FormulaireReponse({ id, partie = false, onEchec }: { id: string; /** La réponse a quitté la liste : l'envoi se confirme. */ partie?: boolean; /** L'échec d'un envoi dont la fiche n'est plus à l'écran ; `null` : on recommence. */ onEchec?: (texte: string | null) => void }) {
+export function FormulaireReponse({ id, reponse, partie = false, onEchec }: { id: string; /** Pour la nommer si son texte reste gardé une fois partie de la liste. */ reponse?: Reponse; /** La réponse a quitté la liste : l'envoi se confirme. */ partie?: boolean; /** L'échec d'un envoi dont la fiche n'est plus à l'écran ; `null` : on recommence. */ onEchec?: (texte: string | null) => void }) {
+  const client = useQueryClient();
   const idTexte = useId();
   const idCollegue = useId();
   const quittee = useEcranQuitte();
   const envois = useEnvois(id);
   const dernier = envois.at(-1);
-  /** Fiche rouverte : l'envoi en cours ou en échec y reprend son texte. */
-  const reprise = dernier?.statut === 'success' ? undefined : dernier?.envoye;
-  const [corps, setCorps] = useState(reprise?.corps ?? '');
-  const [raccourciId, setRaccourciId] = useState(reprise?.raccourci_id);
-  const [collegue, setCollegue] = useState(reprise?.attribuer_a ?? '');
-  const [statutVu, setStatutVu] = useState(dernier?.statut);
-  if (dernier?.statut !== statutVu) {
-    setStatutVu(dernier?.statut);
-    // Un texte changé pendant l'envoi n'est pas celui qui est parti : il reste.
-    if (dernier?.statut === 'success' && corps.trim() === dernier.envoye.corps) {
-      setCorps('');
-      setRaccourciId(undefined);
-    }
+  /** Fiche rouverte : le texte déjà écrit, envoyé ou non, y reprend sa place. */
+  const [{ corps, raccourciId, collegue }, setSaisie] = useState<Brouillon>(() => lireBrouillon(client, id) ?? { corps: '', raccourciId: undefined, collegue: '' });
+  function saisir(change: { corps?: string; raccourciId?: string; collegue?: string }) {
+    const saisie = { corps, raccourciId, collegue, ...change };
+    setSaisie(saisie);
+    garderBrouillon(client, id, { ...saisie, reponse });
+  }
+  // Parti : le texte gardé a été oublié, le champ se vide. Complété pendant l'envoi, il est encore gardé, et il reste.
+  const garde = useBrouillonGarde(id);
+  const [gardeVu, setGardeVu] = useState(garde);
+  if (garde !== gardeVu) {
+    setGardeVu(garde);
+    if (!garde) setSaisie({ corps: '', raccourciId: undefined, collegue });
   }
   const [aConfirmer, setAConfirmer] = useState(false);
   /** Les boutons de la confirmation disparaissent avec elle : le clavier repart du formulaire. */
@@ -44,8 +47,9 @@ export function FormulaireReponse({ id, partie = false, onEchec }: { id: string;
   function envoyer() {
     if (corps.trim() === '') return;
     onEchec?.(null);
-    repondre.mutateAsync({ id, corps: corps.trim(), ...(raccourciId ? { raccourci_id: raccourciId } : {}), attribuer_a: collegue === '' ? null : collegue })
-      .catch((e: unknown) => { if (quittee()) onEchec?.(texteEchec(e)); });
+    // Texte oublié entre-temps (STOP, autre compte) : plus rien à renvoyer, donc rien à dire.
+    repondre({ id, corps: corps.trim(), ...(raccourciId ? { raccourci_id: raccourciId } : {}), attribuer_a: collegue === '' ? null : collegue })
+      .catch((e: unknown) => { if (quittee() && lireBrouillon(client, id) !== undefined) onEchec?.(texteEchec(e)); });
   }
 
   return (
@@ -56,10 +60,7 @@ export function FormulaireReponse({ id, partie = false, onEchec }: { id: string;
           <button
             key={r.id}
             type="button"
-            onClick={() => {
-              setCorps(r.corps);
-              setRaccourciId(r.id);
-            }}
+            onClick={() => { saisir({ corps: r.corps, raccourciId: r.id }); }}
             className="inline-flex min-h-9 items-center rounded-full bg-white px-3 text-xs font-medium text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50 max-md:min-h-11"
           >
             {r.nom}
@@ -73,7 +74,7 @@ export function FormulaireReponse({ id, partie = false, onEchec }: { id: string;
         <textarea
           id={idTexte}
           value={corps}
-          onChange={(e) => setCorps(e.target.value)}
+          onChange={(e) => saisir({ corps: e.target.value })}
           rows={4}
           className="w-full rounded-lg bg-white p-3 text-sm text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-produit"
         />
@@ -86,7 +87,7 @@ export function FormulaireReponse({ id, partie = false, onEchec }: { id: string;
           <select
             id={idCollegue}
             value={collegue}
-            onChange={(e) => setCollegue(e.target.value)}
+            onChange={(e) => saisir({ collegue: e.target.value })}
             className="h-9 rounded-lg bg-white px-3 text-sm text-slate-900 ring-1 ring-slate-200 max-md:h-11"
           >
             <option value="">Moi</option>

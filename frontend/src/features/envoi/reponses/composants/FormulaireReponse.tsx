@@ -47,8 +47,9 @@ export function FormulaireReponse({ id, reponse, partie = false, onEchec }: { id
   function envoyer() {
     if (corps.trim() === '') return;
     onEchec?.(null);
+    // Texte oublié entre-temps (STOP, autre compte) : plus rien à renvoyer, donc rien à dire.
     repondre({ id, corps: corps.trim(), ...(raccourciId ? { raccourci_id: raccourciId } : {}), attribuer_a: collegue === '' ? null : collegue })
-      .catch((e: unknown) => { if (quittee()) onEchec?.(texteEchec(e)); });
+      .catch((e: unknown) => { if (quittee() && lireBrouillon(client, id) !== undefined) onEchec?.(texteEchec(e)); });
   }
 
   return (

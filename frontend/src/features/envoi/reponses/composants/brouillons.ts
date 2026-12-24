@@ -4,6 +4,7 @@
  */
 import { queryOptions, skipToken, useQuery, type QueryClient } from '@tanstack/react-query';
 import type { Reponse } from './libelles';
+import { BROUILLONS as CLE, numeroDeSession } from './session';
 
 export interface Brouillon {
   /** Pour nommer la personne, et la mettre à l'écart, même si la réponse a quitté la liste. */
@@ -14,14 +15,15 @@ export interface Brouillon {
 }
 type Brouillons = Readonly<Record<string, Brouillon>>;
 
-const CLE = ['envoi', 'brouillons-de-reponse'] as const;
 // À part des réponses : relire celles-ci ne touche pas aux textes.
 const LECTURE = queryOptions<Brouillons, Error, Brouillons, typeof CLE>({ queryKey: CLE, queryFn: skipToken, staleTime: Infinity, gcTime: Infinity });
 const AUCUNE: Reponse[] = [];
+const AUCUN_ID: string[] = [];
 
 export const lireBrouillon = (client: QueryClient, id: string) => client.getQueryData<Brouillons>(CLE)?.[id];
 
 export function garderBrouillon(client: QueryClient, id: string, brouillon: Brouillon): void {
+  numeroDeSession(client); // Dès le premier texte, un changement de compte l'oublie.
   client.setQueryData<Brouillons>(CLE, (avant = {}) => ({ ...avant, [id]: brouillon }));
 }
 
@@ -40,4 +42,9 @@ export function useBrouillonGarde(id: string): boolean {
 /** Les réponses qui ont un texte gardé (jamais le texte lui-même). */
 export function useReponsesAvecTexte(): Reponse[] {
   return useQuery({ ...LECTURE, select: (tous) => Object.values(tous).flatMap((b) => (b.corps.trim() === '' || b.reponse === undefined ? [] : [b.reponse])) }).data ?? AUCUNE;
+}
+
+/** Les réponses dont la saisie est encore en mémoire, vide ou non. */
+export function useSaisiesGardees(): string[] {
+  return useQuery({ ...LECTURE, select: (tous) => Object.keys(tous) }).data ?? AUCUN_ID;
 }

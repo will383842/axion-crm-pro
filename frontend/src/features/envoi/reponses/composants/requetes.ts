@@ -1,5 +1,5 @@
 /** Appels d'API et mutations des écrans de réponses (contrat : `backend/openapi/envoi/reponses.yaml`). */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { onlineManager, useMutation, useMutationState, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useRouter } from '@tanstack/react-router';
 import { toast } from 'sonner';
@@ -7,7 +7,8 @@ import { useEcranQuitte } from '@/components/ui';
 import { api, GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import type { components } from '@/features/envoi/api/reponses';
 import type { components as communs } from '@/features/envoi/api/commun';
-import { oublierBrouillon } from './brouillons';
+import { lireBrouillon, oublierBrouillon } from './brouillons';
+import { REPONDRE, numeroDeSession } from './session';
 import { ECHEC_EXTENSION, ECHEC_STOP, EXTENSION, EXTENSION_A_REDEMANDER, STOP_A_REDEMANDER } from './libelles';
 
 export type ReponseResume = communs['schemas']['ReponseResume'];
@@ -42,13 +43,18 @@ export interface Raccourcis {
 
 const RACINE = ['envoi', 'reponses'] as const;
 const CLASSER = [...RACINE, 'classer'] as const;
-const REPONDRE = [...RACINE, 'repondre'] as const;
+
+/** Relue en STOP, d'ici ou d'ailleurs : on n'écrit plus à cette personne, son texte ne doit plus pouvoir partir. */
+function oublierSiStop(client: QueryClient, lues: readonly ReponseResume[]): void {
+  for (const r of lues) if (r.traitee && r.classement === 'stop') oublierTexte(client, String(r.id));
+}
 
 /**
  * Une page de 100 réponses. Changer de filtre repart de la première ; une page vidée par les gestes laisse la place à la dernière qui
  * reste, sauf si `retenue` (fenêtre du STOP ouverte : elle ne doit pas être démontée).
  */
 export function useListeReponses(file: FileReponses, q = '', classement = '', contactId: number | null = null, retenue = false) {
+  const client = useQueryClient();
   const filtres = JSON.stringify([q, classement, contactId]);
   const [choix, setChoix] = useState({ filtres, page: 1 });
   // Oublié dès que le filtre change : y revenir repart aussi de la première page.
@@ -62,6 +68,7 @@ export function useListeReponses(file: FileReponses, q = '', classement = '', co
       const { data } = await api.get<ListeReponses>('/envoi/reponses', {
         params: { file, par_page: 100, page, ...(q !== '' ? { q } : {}), ...(classement !== '' ? { classement } : {}), ...(contactId !== null ? { contact_id: contactId } : {}) },
       });
+      oublierSiStop(client, data.data);
       return data;
     },
   });
@@ -74,15 +81,17 @@ export function useListeReponses(file: FileReponses, q = '', classement = '', co
   return { liste, haut, pagination: { page, pages, total: liste.data?.meta?.total ?? liste.data?.data.length ?? 0, allerPage } };
 }
 
+const lectureDetail = (client: QueryClient, id: string | null) => ({
+  queryKey: [...RACINE, 'detail', id],
+  queryFn: async () => {
+    const { data } = await api.get<DetailReponse>(`/envoi/reponses/${String(id)}`);
+    oublierSiStop(client, [data.reponse]);
+    return data;
+  },
+});
+
 export function useDetailReponse(id: string | null) {
-  return useQuery({
-    queryKey: [...RACINE, 'detail', id],
-    enabled: id !== null,
-    queryFn: async () => {
-      const { data } = await api.get<DetailReponse>(`/envoi/reponses/${String(id)}`);
-      return data;
-    },
-  });
+  return useQuery({ ...lectureDetail(useQueryClient(), id), enabled: id !== null });
 }
 
 /** La fiche n'est pas à l'écran : en chargement ou en erreur. Relecture perdue, ou en erreur fenêtre du STOP ouverte : elle reste, avec sa case et son message. */
@@ -100,7 +109,8 @@ export function useRaccourcis() {
 
 interface SuitesGeste<V> {
   reussi?: (r: ReponseApresGeste, v: V) => void;
-  echoue?: (e: unknown, v: V) => void;
+  /** `session` : celle du geste, pas celle du moment où il échoue. */
+  echoue?: (e: unknown, v: V, session: number | undefined) => void;
   cle?: readonly string[];
   /** Combien de temps garder le geste en mémoire une fois fini (5 minutes sinon). */
   gcTime?: number;
@@ -119,6 +129,7 @@ function useGeste<V>(appel: (v: V) => Promise<ReponseApresGeste>, suites: Suites
   return useMutation({
     mutationFn: appel,
     networkMode,
+    onMutate: () => numeroDeSession(client),
     ...(suites.cle ? { mutationKey: suites.cle } : {}),
     ...(suites.gcTime === undefined ? {} : { gcTime: suites.gcTime }),
     // Sans `return` : la mutation n’attend pas la relecture de la file. Les
@@ -128,30 +139,28 @@ function useGeste<V>(appel: (v: V) => Promise<ReponseApresGeste>, suites: Suites
       void client.invalidateQueries({ queryKey: RACINE });
       suites.reussi?.(r, v);
     },
-    onError: (e, v) => {
+    onError: (e, v, session) => {
       if (reponsePerdue(e)) void client.invalidateQueries({ queryKey: RACINE });
-      suites.echoue?.(e, v);
+      suites.echoue?.(e, v, session);
     },
   });
 }
 
 const PAGES_DE_CONNEXION = ['/login', '/2fa', '/magic-link', '/password-reset'];
-const compteDe = (client: QueryClient) => client.getQueryData<{ user?: { id?: string } }>(['auth', 'me'])?.user?.id;
 
 /**
- * Notifier en NOMMANT une personne, parfois longtemps après le geste : rien si, entre-temps, on s'est déconnecté ou qu'un autre compte
- * s'est connecté. Un STOP non enregistré ne passe pas par ici : il se dit toujours, sans nommer personne.
+ * Notifier en NOMMANT une personne, parfois longtemps après le geste : rien si, depuis le geste, on s'est déconnecté ou qu'un autre compte
+ * s'est connecté. `session` : celle du geste, sinon celle du dernier affichage. Un STOP non enregistré ne passe pas par ici : il se dit
+ * toujours, sans nommer personne.
  */
 export function useNotifierNomme() {
   const client = useQueryClient();
   const routeur = useRouter();
-  const compte = useRef<string>(undefined);
-  useEffect(() => { compte.current = compteDe(client) ?? compte.current; });
-  return useCallback((genre: 'success' | 'error', texte: string) => {
-    const [avant, maintenant] = [compte.current, compteDe(client)];
-    if (PAGES_DE_CONNEXION.some((p) => routeur.state.location.pathname.startsWith(p)) || (avant !== undefined && maintenant !== undefined && avant !== maintenant)) return;
+  const affichee = numeroDeSession(client);
+  return useCallback((genre: 'success' | 'error', texte: string, session = affichee) => {
+    if (session !== numeroDeSession(client) || PAGES_DE_CONNEXION.some((p) => routeur.state.location.pathname.startsWith(p))) return;
     toast[genre](texte);
-  }, [client, routeur]);
+  }, [client, routeur, affichee]);
 }
 
 /** `dejaStop` : on étend un STOP déjà classé. Pour les messages seulement, jamais envoyé. */
@@ -178,6 +187,8 @@ export function useClasser() {
       if (quitte() && extension !== undefined && extension !== 'enregistree') toast.error(EXTENSION[extension]);
     },
     echoue: (e, v) => {
+      // Peut-être enregistré : la fiche relue le dira, et oubliera le texte. Les listes affichées peuvent ne plus la contenir.
+      if (v.classement === 'stop' && reponsePerdue(e)) void client.fetchQuery({ ...lectureDetail(client, v.id), staleTime: 0 }).catch(() => undefined);
       if (!quitte() || v.classement !== 'stop') return;
       if (v.dejaStop) toast.error(reponsePerdue(e) ? `Extension d’un STOP à toute l’organisation. ${GESTE_PERDU} Retournez dans « Réponses traitées ». ${EXTENSION_A_REDEMANDER}` : ECHEC_EXTENSION);
       else toast.error(reponsePerdue(e) ? `STOP d’une réponse reçue. ${GESTE_PERDU} Retournez dans « Réponses ». ${STOP_A_REDEMANDER}` : ECHEC_STOP);
@@ -235,7 +246,13 @@ export function useRepondre() {
   const { mutateAsync } = usePosterReponse();
   return async (v: Omit<GesteRepondre, 'cle_rejeu'>) => {
     const deja = envoisDe(client, v.id).map(({ state }) => state.variables as GesteRepondre).find((e) => e.corps === v.corps);
-    await mutateAsync({ ...v, cle_rejeu: deja?.cle_rejeu ?? crypto.randomUUID() });
+    try {
+      await mutateAsync({ ...v, cle_rejeu: deja?.cle_rejeu ?? crypto.randomUUID() });
+    } catch (e) {
+      // Texte oublié pendant l'envoi (STOP, autre compte) : l'essai raté ne doit pas le garder.
+      if (lireBrouillon(client, v.id) === undefined) oublierEnvois(client, v.id);
+      throw e;
+    }
     oublierBrouillon(client, v.id, v.corps);
     oublierEnvois(client, v.id);
   };
@@ -252,8 +269,8 @@ function usePosterReponse() {
 function useEchecQuitte(de: string) {
   const quitte = useEcranQuitte();
   const notifier = useNotifierNomme();
-  return (e: unknown) => {
-    if (quitte()) notifier('error', `${de} : ${reponsePerdue(e) ? `${GESTE_PERDU} Si cette réponse est encore « à rattacher », recommencez.` : 'cette réponse n’a pas pu être rattachée. Recommencez depuis « À rattacher ».'}`);
+  return (e: unknown, _geste: unknown, session: number | undefined) => {
+    if (quitte()) notifier('error', `${de} : ${reponsePerdue(e) ? `${GESTE_PERDU} Si cette réponse est encore « à rattacher », recommencez.` : 'cette réponse n’a pas pu être rattachée. Recommencez depuis « À rattacher ».'}`, session);
   };
 }
 

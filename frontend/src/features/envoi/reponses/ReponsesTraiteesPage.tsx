@@ -36,6 +36,12 @@ export function ReponsesTraiteesPage() {
     setGeste(null);
     setStopPerdu(false);
   }
+  /** STOP sans réponse du serveur, fenêtre fermée : il se dit encore, dans la page, sauf si la liste relue le montre enregistré. */
+  function abandonnerStop() {
+    const r = geste?.reponse;
+    if (stopPerdu && geste?.type === 'stop' && r && reponses.find((x) => x.id === r.id)?.classement !== 'stop') setRefus(`STOP de ${nomComplet(r)} : ${GESTE_PERDU} ${STOP_A_REDEMANDER}`);
+    fermer();
+  }
   const retenue = useFermetureRetenue(classer.isPending || annuler.isPending, fermer, annuler.isPaused || classer.isPaused);
   const quittee = useEcranQuitte();
   const notifier = useNotifierNomme();
@@ -174,7 +180,7 @@ export function ReponsesTraiteesPage() {
         </Modal>
       ) : null}
       {geste?.type === 'stop' || geste?.type === 'etendre' ? (
-        <ModaleStop key={geste.type} reponse={geste.reponse} deja={geste.type === 'etendre'} ouverte enCours={classer.isPending} horsLigne={classer.isPaused} erreur={stopPerdu ? `${GESTE_PERDU} ${geste.type === 'etendre' ? EXTENSION_A_REDEMANDER : STOP_A_REDEMANDER}` : null} onAnnuler={fermer} onConfirmer={(toute) => corriger(geste.reponse, 'stop', toute, geste.type === 'etendre')} />
+        <ModaleStop key={geste.type} reponse={geste.reponse} deja={geste.type === 'etendre'} ouverte enCours={classer.isPending} horsLigne={classer.isPaused} erreur={stopPerdu ? `${GESTE_PERDU} ${geste.type === 'etendre' ? EXTENSION_A_REDEMANDER : STOP_A_REDEMANDER}` : null} onAnnuler={abandonnerStop} onConfirmer={(toute) => corriger(geste.reponse, 'stop', toute, geste.type === 'etendre')} />
       ) : null}
       {geste?.type === 'annuler' ? (
         <Modal

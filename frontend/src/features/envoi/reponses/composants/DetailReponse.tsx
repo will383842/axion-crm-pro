@@ -1,5 +1,4 @@
 import { useState, type ReactNode } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import { Sparkles } from 'lucide-react';
 import { Button, QueryErrorState, RelecturePerdue, Skeleton, useEcranQuitte } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
@@ -8,7 +7,7 @@ import { FilMessages } from './FilMessages';
 import { FormulaireReponse } from './FormulaireReponse';
 import { Initiales, PastilleClassement } from './PastilleClassement';
 import { ModaleStop } from './ModaleStop';
-import { classementHorsLigne, ficheMasquee, oublierTexte, useClasser, useDetailReponse, useNotifierNomme, type ReponseApresGeste } from './requetes';
+import { classementHorsLigne, ficheMasquee, useClasser, useDetailReponse, useNotifierNomme, type ReponseApresGeste } from './requetes';
 
 export interface DetailReponseProps {
   id: string;
@@ -18,9 +17,11 @@ export interface DetailReponseProps {
   partie: boolean;
   stopOuvert: boolean;
   onStopOuvert: (ouvert: boolean) => void;
+  /** Le dernier STOP de cette réponse n'est pas enregistré. Gardé par la page : il se dit même la fiche quittée, puis rouverte. */
+  echecStop: string | null;
   onGeste: (nom: string, resume: NonNullable<ReponseApresGeste['resume_crm']>) => void;
   /** L'échec d'un geste dont la fiche n'est plus à l'écran : la page le dit, en nommant la réponse. `null` : ce geste recommence. */
-  onEchec: (geste: 'classer' | 'repondre', echec: EchecNomme | null) => void;
+  onEchec: (geste: 'classer' | 'repondre' | 'stop', echec: EchecNomme | null) => void;
 }
 
 /** `nom` : la personne ; `texte` : ce qui a échoué, sans la nommer. */
@@ -35,23 +36,22 @@ const GESTES: ReadonlyArray<{ touche: string; classement: Classement; libelle: s
 ];
 
 /** Le détail d'une réponse : fil, suggestion appliquée en un geste, réponse, classement. */
-export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, onGeste, onEchec }: DetailReponseProps) {
+export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, echecStop, onGeste, onEchec }: DetailReponseProps) {
   const detail = useDetailReponse(id);
-  const client = useQueryClient();
   const classer = useClasser();
   const quittee = useEcranQuitte();
   const notifier = useNotifierNomme();
-  /** L'échec d'un STOP se dit dans sa fenêtre ; celui d'un autre classement, dans la fiche seulement. */
-  const [erreur, setErreur] = useState<{ stop: boolean; texte: string } | null>(null);
+  /** L'échec d'un classement autre qu'un STOP : dans la fiche seulement. */
+  const [erreur, setErreur] = useState<string | null>(null);
 
   const connue = detail.data?.reponse ?? resume;
   const nom = connue ? nomComplet(connue) : 'Cette réponse';
 
   function classerEn(classement: Classement, options: { creer_tache?: boolean; toute_organisation?: boolean } = {}) {
     setErreur(null);
-    onEchec('classer', null);
-    if (classementHorsLigne(classement)) { setErreur({ stop: false, texte: CLASSEMENT_HORS_LIGNE }); return; }
-    if (partie && classement !== 'stop') { setErreur({ stop: false, texte: REPONSE_PARTIE }); return; }
+    onEchec(classement === 'stop' ? 'stop' : 'classer', null);
+    if (classementHorsLigne(classement)) { setErreur(CLASSEMENT_HORS_LIGNE); return; }
+    if (partie && classement !== 'stop') { setErreur(REPONSE_PARTIE); return; }
     // Une promesse : les rappels de `mutate(...)` se taisent dès que la fiche est quittée.
     classer.mutateAsync({ id, classement, ...options }).then(
         (r) => {
@@ -66,11 +66,12 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, on
             if (!stop) onEchec('classer', { nom, texte: reponsePerdue(e) ? `${GESTE_PERDU} ${PERDU_CLASSEMENT}` : ECHEC_CLASSEMENT });
             return;
           }
+          const dire = (texte: string) => { if (stop) onEchec('stop', { nom, texte }); else setErreur(texte); };
           if (!reponsePerdue(e)) {
-            setErreur({ stop, texte: stop ? ECHEC_STOP : ECHEC_CLASSEMENT });
+            dire(stop ? ECHEC_STOP : ECHEC_CLASSEMENT);
             return;
           }
-          setErreur({ stop, texte: `${GESTE_PERDU} ${stop ? STOP_A_REDEMANDER : PERDU_CLASSEMENT}` });
+          dire(`${GESTE_PERDU} ${stop ? STOP_A_REDEMANDER : PERDU_CLASSEMENT}`);
           // La réponse relue (la demande est déjà partie, voir `useGeste`) dit si le classement est enregistré.
           void detail.refetch({ cancelRefetch: false }).then(({ data }) => {
             if (data?.reponse.traitee !== true || data.reponse.classement !== classement) return;
@@ -78,13 +79,13 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, on
             if (options.toute_organisation && data.reponse.extension_stop?.etat !== 'enregistree') return;
             // La fiche a pu être quittée pendant la relecture : la réponse est nommée.
             notifier('success', `${quittee() ? `${nom} : ` : ''}${stop ? `C’est confirmé : le STOP est enregistré${options.toute_organisation ? ', et l’entreprise n’est plus à démarcher' : ''}.` : 'C’est confirmé : le classement est enregistré.'}`);
-            if (stop) { oublierTexte(client, id); onStopOuvert(false); }
+            if (stop) { onEchec('stop', null); onStopOuvert(false); }
           });
         },
     );
   }
 
-  const avisErreur = erreur !== null && !(erreur.stop && stopOuvert) ? <p role="alert" className="text-sm text-rose-700">{erreur.texte}</p> : null;
+  const avisErreur = [erreur, stopOuvert ? null : echecStop].map((texte) => (texte === null ? null : <p key={texte} role="alert" className="text-sm text-rose-700">{texte}</p>));
   /** Toujours à la même place, fiche affichée ou non : la fenêtre du STOP ne se démonte pas quand la fiche arrive. */
   const avecStop = (contenu: ReactNode) => (
     <>
@@ -95,7 +96,7 @@ export function DetailReponse({ id, resume, partie, stopOuvert, onStopOuvert, on
           ouverte={stopOuvert}
           enCours={classer.isPending}
           horsLigne={classer.isPaused}
-          erreur={erreur?.stop ? erreur.texte : null}
+          erreur={echecStop}
           onAnnuler={() => onStopOuvert(false)}
           onConfirmer={(toute) => classerEn('stop', { toute_organisation: toute })}
         />

@@ -17,7 +17,7 @@ import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { OngletsReponses } from './OngletsReponses';
 import { ConfirmationCrm, type ConfirmationGeste } from './composants/ConfirmationCrm';
-import { useReponsesAvecTexte } from './composants/brouillons';
+import { useReponsesAvecTexte, useSaisiesGardees } from './composants/brouillons';
 import { DetailReponse, type EchecNomme } from './composants/DetailReponse';
 import { FiltreClasses } from './composants/FiltreClasses';
 import { ListeReponses } from './composants/ListeReponses';
@@ -35,8 +35,8 @@ function estSaisie(cible: EventTarget | null): boolean {
   return cible.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(cible.tagName);
 }
 
-/** Un geste échoué. L'envoi se dit « Envoi à … » ; le classement, par le nom seul. */
-interface Echec extends EchecNomme { id: string; geste: 'classer' | 'repondre' }
+/** Un geste échoué. L'envoi se dit « Envoi à … » ; le classement et le STOP, par le nom seul. */
+interface Echec extends EchecNomme { id: string; geste: 'classer' | 'repondre' | 'stop' }
 const phrase = (e: Omit<Echec, 'id'>) => `${e.geste === 'repondre' ? 'Envoi à ' : ''}${e.nom} : ${e.texte}`;
 
 /** Un texte écrit pour une réponse qui n'est plus dans la liste : sans ce rappel, il ne se retrouverait plus. */
@@ -87,6 +87,9 @@ export function ReponsesPage() {
   }, [quittee, notifier]);
   const client = useQueryClient();
   const avecTexte = useReponsesAvecTexte();
+  // Le texte a été oublié (STOP, autre compte) : l'échec de son envoi, qui le dit gardé, s'en va avec lui.
+  const saisies = useSaisiesGardees();
+  if (echecs.some((e) => e.geste === 'repondre' && !saisies.includes(e.id))) setEchecs(echecs.filter((e) => e.geste !== 'repondre' || saisies.includes(e.id)));
   const dernierRang = useRef(0);
   const detailRef = useRef<HTMLDivElement>(null);
 
@@ -110,8 +113,9 @@ export function ReponsesPage() {
   const fiche = useDetailReponse(selection);
   /** Aucune fiche à l'écran (liste ou fiche en chargement, ou en erreur) : aucune touche ne classe. */
   const cachee = enErreur || liste.isPending || ficheMasquee(fiche, stopOuvert);
-  /** L'envoi en échec de la fiche affichée s'y dit déjà, sous son texte : pas deux fois. */
-  const echecsADire = echecs.filter((e) => e.geste !== 'repondre' || e.id !== selection || cachee);
+  /** L'envoi en échec et le STOP non enregistré de la fiche affichée s'y disent déjà : pas deux fois. */
+  const dansLaFiche = (e: Echec) => e.id === selection && (e.geste === 'stop' ? !enErreur && !liste.isPending : e.geste === 'repondre' && !cachee);
+  const echecsADire = echecs.filter((e) => !dansLaFiche(e));
   const textesHorsListe = liste.data === undefined ? [] : avecTexte.filter(({ id }) => String(id) !== selection && !reponses.some((r) => r.id === id));
   // Effacé, pas masqué : il ne vaut que pour la réponse visée, tant que sa cause dure.
   if (avis !== null && avis.pour !== null && (avis.pour !== selection || !(avis.texte === REPONSE_PARTIE ? partie : cachee))) setAvis(null);
@@ -136,7 +140,8 @@ export function ReponsesPage() {
 
   const ouvrirStop = useCallback((id: string) => {
     setAvis(null);
-    setChoix({ id, filtre });
+    // Rouverte pour son texte, elle le reste : fermer la fenêtre ne doit pas faire passer à une autre personne.
+    setChoix((c) => ({ ...(c?.id === id ? c : {}), id, filtre }));
     setStopPour(id);
   }, [filtre]);
 
@@ -267,6 +272,7 @@ export function ReponsesPage() {
                       partie={partie}
                       stopOuvert={stopOuvert}
                       onStopOuvert={(ouvert) => { if (ouvert) ouvrirStop(selection); else setStopPour((p) => (p === selection ? null : p)); }}
+                      echecStop={echecs.find((e) => e.geste === 'stop' && e.id === selection)?.texte ?? null}
                       onGeste={(nom, resume) => setConfirmation({ nom, resume })}
                       onEchec={(geste, echec) => {
                         // Un nouveau geste efface l'avis d'une touche sans effet ; pas le résultat tardif d'un geste d'avant, il pourrait cacher un STOP non enregistré.

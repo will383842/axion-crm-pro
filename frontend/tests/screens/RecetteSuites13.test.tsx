@@ -518,3 +518,193 @@ describe('10. clé de rejeu', () => {
     expect(new Set(cles).size).toBe(3);
   });
 });
+
+// ── Relecture de #1149 ──────────────────────────────────────────────────────
+describe('11. réponse rouverte pour son texte, puis fenêtre du STOP', () => {
+  const NON_ENREGISTRE = /Le STOP n’a pas été enregistré/;
+  const rouvrir = async (handlers: HttpHandler[] = []) => {
+    semer(3, question);
+    const vue = await aTraiter(handlers);
+    await fiche(1);
+    await ecrire('Texte fictif');
+    await cliquer(/Pas intéressé/);
+    await fiche(2);
+    await cliquer(`Rouvrir la réponse de Zoe ${numero(1)}`);
+    await fiche(1);
+    recus.length = 0;
+    return vue;
+  };
+
+  it('« Annuler » laisse la même fiche ; une touche tapée ensuite ne classe personne d’autre', async () => {
+    await rouvrir();
+    await userEvent.keyboard('s');
+    await screen.findByRole('dialog');
+    await cliquer('Annuler');
+    await pause();
+    await fiche(1);
+    expect(champ()).toHaveValue('Texte fictif');
+    await userEvent.keyboard('1');
+    await pause();
+    expect(recus).toEqual([]);
+  });
+
+  it('STOP refusé puis « Annuler » : la fiche le dit encore ; quittée, la page le dit en nommant la personne ; témoin : enregistré, plus rien', async () => {
+    let casse = true;
+    await rouvrir([http.post(apiUrl('/envoi/reponses/rep-t-1/classer'), async ({ request }) => (casse && ((await request.clone().json()) as { classement: string }).classement === 'stop' ? erreurServeur() : undefined))]);
+    await userEvent.keyboard('s');
+    await cliquer('Confirmer le STOP');
+    await within(await screen.findByRole('dialog')).findByText(NON_ENREGISTRE);
+    await cliquer('Annuler');
+    expect(within(await fiche(1)).getByText(NON_ENREGISTRE)).toBeVisible();
+    await aller1(2);
+    expect(screen.getByText(NON_ENREGISTRE)).toHaveTextContent(`Zoe ${numero(1)} :`);
+    await cliquer(`Rouvrir la réponse de Zoe ${numero(1)}`);
+    await fiche(1);
+    expect(screen.getAllByText(NON_ENREGISTRE)).toHaveLength(1);
+    casse = false;
+    await userEvent.keyboard('s');
+    await cliquer('Confirmer le STOP');
+    await waitFor(() => { expect(demoDb.reponses.trouver('rep-t-1')?.classement).toBe('stop'); });
+    await waitFor(() => { expect(screen.queryByText(NON_ENREGISTRE)).toBeNull(); });
+  });
+
+  it('réponses traitées : STOP sans réponse du serveur, fenêtre fermée, la page le dit encore', async () => {
+    semer(1, { traitee: true, classement: 'refus' });
+    await ouvrir('/envoi/reponses/traitees', [http.post(apiUrl('/envoi/reponses/rep-t-1/classer'), () => HttpResponse.error())]);
+    await cliquer(`Corriger le classement de Zoe ${numero(1)}`);
+    await cliquer('STOP');
+    await cliquer('Confirmer le STOP');
+    await within(await screen.findByRole('dialog')).findByText(/Confirmez de nouveau le STOP/);
+    await cliquer('Annuler');
+    expect(await screen.findByText(/Confirmez de nouveau le STOP/)).toHaveTextContent(`Zoe ${numero(1)}`);
+  });
+});
+
+describe('12. STOP enregistré : le texte est oublié, et l’écran ne dit plus qu’il est gardé', () => {
+  const GARDE = /est gardé/;
+  const stopPerdu = () => http.post(apiUrl('/envoi/reponses/rep-t-1/classer'), () => { demoDb.reponses.modifier('rep-t-1', { traitee: true, classement: 'stop' }); return HttpResponse.error(); });
+
+  it('STOP étendu, réponse perdue, extension non enregistrée : la relecture suffit à oublier le texte', async () => {
+    semer(2, question);
+    const vue = await aTraiter([stopPerdu()]);
+    await fiche(1);
+    await ecrire('Texte fictif');
+    await cliquer(/^STOP$/);
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('checkbox'));
+    await cliquer('Confirmer le STOP');
+    await waitFor(() => { expect(memoire(vue)).not.toContain('Texte fictif'); });
+    await cliquer('Annuler');
+    await fiche(2);
+    expect(screen.queryByText(GARDE)).toBeNull();
+  });
+
+  it.each([['liste entière', false], ['liste filtrée, où elle ne figure plus', true]])('corrigée en STOP depuis « Traitées », réponse perdue (%s)', async (_nom, filtree) => {
+    semer(1, question);
+    const vue = await renderScreen(<ReponsesPage />, {
+      path: '/envoi/reponses', url: '/envoi/reponses', handlers: [stopPerdu(), espion, ...reponses, OWNER], consoleFeatures: 'open',
+      landingRoutes: [{ path: '/envoi/reponses/traitees', element: <ReponsesTraiteesPage /> }, '/envoi/reponses/a-rattacher'],
+    });
+    await fiche(1);
+    await ecrire('Texte fictif');
+    demoDb.reponses.modifier('rep-t-1', { traitee: true, classement: 'refus' });
+    await aller(vue, '/envoi/reponses/traitees');
+    if (filtree) await userEvent.selectOptions(await screen.findByLabelText('Classement'), 'refus');
+    await cliquer(`Corriger le classement de Zoe ${numero(1)}`);
+    await cliquer('STOP');
+    expect(memoire(vue)).toContain('Texte fictif');
+    await cliquer('Confirmer le STOP');
+    await waitFor(() => { expect(memoire(vue)).not.toContain('Texte fictif'); });
+  });
+
+  it('l’échec d’envoi déjà dit par la page s’en va avec le texte', async () => {
+    semer(2, question);
+    const p = porte();
+    await aTraiter([retenir(1, 'repondre', p, erreurServeur)]);
+    await fiche(1);
+    await ecrire('Texte fictif');
+    await envoyer();
+    await aller1(2);
+    await p.ouvrir();
+    expect(await screen.findByText(NON_PARTIE)).toHaveTextContent(GARDE);
+    await aller1(1);
+    await cliquer(/^STOP$/);
+    await cliquer('Confirmer le STOP');
+    await fiche(2);
+    await pause();
+    expect(screen.queryByText(GARDE)).toBeNull();
+    expect(screen.queryByText(NON_PARTIE)).toBeNull();
+  });
+
+  it('envoi encore en route pendant le STOP, puis en échec : rien n’est dit gardé, rien ne reste', async () => {
+    semer(2, question);
+    const p = porte();
+    const vue = await aTraiter([retenir(1, 'repondre', p, erreurServeur)]);
+    await fiche(1);
+    await ecrire('Texte fictif');
+    await envoyer();
+    await cliquer(/^STOP$/);
+    await cliquer('Confirmer le STOP');
+    await fiche(2);
+    await p.ouvrir();
+    expect(screen.queryByText(GARDE)).toBeNull();
+    expect(memoire(vue)).not.toContain('Texte fictif');
+  });
+});
+
+describe('13. un autre compte sur le même navigateur', () => {
+  const clientDe = (id: string) => { const c = new QueryClient({ defaultOptions: { queries: { retry: false } } }); c.setQueryData(['auth', 'me'], { user: { id } }); return c; };
+  const monterAvec = (queryClient: QueryClient, handlers: HttpHandler[] = []) =>
+    renderScreen(<ReponsesPage />, { queryClient, path: '/envoi/reponses', url: '/envoi/reponses', handlers: [...handlers, espion, ...reponses, getJson('/auth/me', { user: { id: 'u' } })], consoleFeatures: 'open', landingRoutes: ['/', '/login'] });
+
+  it('déconnecté, puis un autre connecté mais pas encore lu : personne n’est nommé', async () => {
+    semer(1, question);
+    const p = porte();
+    const vue = await monterAvec(clientDe('u'), [retenir(1, 'classer', p, erreurServeur)]);
+    await fiche(1);
+    await cliquer(/Pas intéressé/);
+    vue.queryClient.clear();
+    await aller(vue, '/login');
+    await aller(vue, '/');
+    await p.ouvrir();
+    expect(notes.error).not.toHaveBeenCalled();
+  });
+
+  it('déconnecté dans un autre onglet : le compte relu est un autre, le texte s’en va du champ et de la mémoire ; témoin : le même compte relu, il reste', async () => {
+    semer(2, question);
+    const p = porte();
+    const vue = await monterAvec(clientDe('u'), [retenir(2, 'repondre', p, erreurServeur)]);
+    await fiche(1);
+    await ecrire('Texte fictif');
+    await aller1(2);
+    await ecrire('Texte envoyé');
+    await envoyer();
+    await aller1(1);
+    await act(async () => { vue.queryClient.setQueryData(['auth', 'me'], { user: { id: 'u' }, relu: true }); await Promise.resolve(); });
+    await pause();
+    expect(champ()).toHaveValue('Texte fictif');
+    await act(async () => { vue.queryClient.setQueryData(['auth', 'me'], { user: { id: 'autre' } }); await Promise.resolve(); });
+    await pause();
+    expect(champ()).toHaveValue('');
+    expect(memoire(vue)).not.toMatch(/Texte (fictif|envoyé)/);
+    await aller(vue, '/');
+    await p.ouvrir();
+    expect(notes.error).not.toHaveBeenCalled();
+    // Le nouveau compte écrit pour lui : son texte est gardé comme d'habitude.
+    await aller(vue, '/envoi/reponses');
+    await fiche(1);
+    await ecrire('Le mien');
+    await aller1(2);
+    await aller1(1);
+    expect(champ()).toHaveValue('Le mien');
+  });
+
+  it('le texte s’en va même si l’écran des réponses n’est plus affiché', async () => {
+    semer(1, question);
+    const vue = await monterAvec(clientDe('u'));
+    await fiche(1);
+    await ecrire('Texte fictif');
+    await aller(vue, '/');
+    vue.queryClient.setQueryData(['auth', 'me'], { user: { id: 'autre' } });
+    expect(memoire(vue)).not.toContain('Texte fictif');
+  });
+});

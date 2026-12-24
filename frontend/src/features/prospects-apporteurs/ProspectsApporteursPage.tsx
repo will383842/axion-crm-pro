@@ -3,12 +3,12 @@
  * Lecture seule ici (la correction et le rattachement passent par l'API V2-07). Une panne n'est jamais
  * présentée comme une liste vide. Le serveur filtre sur l'espace de travail et sur la permission.
  */
-import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Handshake } from 'lucide-react';
 import { Card, EmptyState, Input, PageHeader, QueryErrorState, Spinner } from '@/components/ui';
 import { api } from '@/lib/api';
+import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
 
 export interface ProspectApporteur {
   id: string;
@@ -39,10 +39,7 @@ interface Reponse {
 const LIMITE = 50;
 
 export function ProspectsApporteursPage() {
-  const [site, setSite] = useState('');
-  const [q, setQ] = useState('');
-  const [presence, setPresence] = useState('');
-  const [page, setPage] = useState(1);
+  const { etat: { site, q, presence }, page, filtrer, allerPage } = useEtatListe({ site: '', q: '', presence: '' }, { permis: { presence: ['', 'present', 'absent'] }, prives: ['q'] });
 
   const liste = useQuery({
     queryKey: ['prospects-apporteurs', { site, q, presence, page }],
@@ -54,6 +51,7 @@ export function ProspectsApporteursPage() {
   const total = liste.data?.total ?? 0;
   const domaines = new Map((liste.data?.sites ?? []).map((s) => [s.id, s.domaine]));
   const dernierePage = Math.max(1, Math.ceil(total / LIMITE));
+  usePageBornee(page, liste.isSuccess ? dernierePage : undefined, allerPage);
 
   return (
     <div>
@@ -68,7 +66,7 @@ export function ProspectsApporteursPage() {
             <select
               aria-label="Site de collecte"
               value={site}
-              onChange={(e) => { setSite(e.target.value); setPage(1); }}
+              onChange={(e) => filtrer({ site: e.target.value })}
               className="h-9 rounded-md border border-slate-300 bg-white px-2 text-sm dark:border-slate-600 dark:bg-slate-900"
             >
               <option value="">Tous les sites</option>
@@ -79,14 +77,14 @@ export function ProspectsApporteursPage() {
           </label>
           <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
             Recherche
-            <Input aria-label="Recherche" value={q} maxLength={100} placeholder="Nom, numéro ou page" onChange={(e) => { setQ(e.target.value); setPage(1); }} className="w-72" />
+            <Input aria-label="Recherche" value={q} maxLength={100} placeholder="Nom, numéro ou page" onChange={(e) => filtrer({ q: e.target.value })} className="w-72" />
           </label>
           <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
             Présence sur le site
             <select
               aria-label="Présence sur le site"
               value={presence}
-              onChange={(e) => { setPresence(e.target.value); setPage(1); }}
+              onChange={(e) => filtrer({ presence: e.target.value })}
               className="h-9 rounded-md border border-slate-300 bg-white px-2 text-sm dark:border-slate-600 dark:bg-slate-900"
             >
               <option value="">Toutes</option>
@@ -125,9 +123,9 @@ export function ProspectsApporteursPage() {
             </tbody>
           </table>
           <div className="mt-4 flex items-center gap-3 text-sm">
-            <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)} className="rounded border px-3 py-1 disabled:opacity-50">Précédent</button>
+            <button type="button" disabled={page <= 1} onClick={() => allerPage(page - 1)} className="rounded border px-3 py-1 disabled:opacity-50">Précédent</button>
             <span>Page {page} sur {dernierePage} — {total} prospect(s)</span>
-            <button type="button" disabled={page >= dernierePage} onClick={() => setPage(page + 1)} className="rounded border px-3 py-1 disabled:opacity-50">Suivant</button>
+            <button type="button" disabled={page >= dernierePage} onClick={() => allerPage(page + 1)} className="rounded border px-3 py-1 disabled:opacity-50">Suivant</button>
           </div>
         </>
       )}

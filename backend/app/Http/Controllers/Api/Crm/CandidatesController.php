@@ -80,7 +80,10 @@ class CandidatesController extends ConsoleController
             $sortKey = is_string($validated['sort'] ?? null) ? $validated['sort'] : 'recent';
             $column = self::SORTS[$sortKey] ?? 'derniere_interaction_at';
 
-            $page = $query->orderByDesc($column)->orderByDesc('id')->cursorPaginate($perPage);
+            // Le curseur porte la valeur telle que la base la rend : convertie en date, elle perdait ses microsecondes et la page suivante
+            // sautait des candidats. Une date absente reste en tête, comme avant, sans couper la suite (« < NULL » ne rend rien).
+            $tri = $column === 'last_name' ? $column : "COALESCE({$column}, 'infinity'::timestamptz)";
+            $page = $query->select('candidates.*')->selectRaw("{$tri} as tri_curseur")->orderByDesc('tri_curseur')->orderByDesc('id')->cursorPaginate($perPage);
 
             return $this->ok([
                 // 🔴 SITE JUMEAU de B12-002 / F36-006. Le vivier est le SEUL

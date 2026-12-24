@@ -23,7 +23,7 @@ function attendrePhrases(texte: string | null) {
 
 describe('état d’un passage de collecte', () => {
   it('verrou occupé : dit en français dans la page des passages', async () => {
-    await renderScreen(<PassagesPage siteId={SITE} />, { path: '/collecte/sites/x', handlers: [moi, getJson(`/collecte/sites/${SITE}/passages`, OCCUPES)] });
+    await renderScreen(<PassagesPage siteId={SITE} reelOuvert />, { path: '/collecte/sites/x', handlers: [moi, getJson(`/collecte/sites/${SITE}/passages`, OCCUPES)] });
     await screen.findByTestId('passage-p-pause');
     attendrePhrases(screen.getByRole('table').textContent);
   });
@@ -38,7 +38,7 @@ describe('état d’un passage de collecte', () => {
       ],
     });
     await userEvent.setup().click(await screen.findByRole('tab', { name: 'Passages' }));
-    attendrePhrases((await screen.findByRole('list')).textContent);
+    attendrePhrases((await screen.findByRole('table')).textContent);
   });
 
   it('un vrai arrêt à la main reste « Arrêté à la main » ; un refus avant lecture dit sa raison', () => {

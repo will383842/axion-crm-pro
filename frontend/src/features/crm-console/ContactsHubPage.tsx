@@ -29,7 +29,9 @@ import type { TabItem } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useMesPermissions } from '@/lib/permissions';
 import { usePaysOptions } from '@/features/companies/pays';
+import { AfficherLaSuite } from '@/components/listes/AfficherLaSuite';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
+import { useEtatListe } from '@/hooks/useEtatListe';
 import { PROSPECTION_STATUS_OPTIONS } from '@/lib/prospection-referentiels';
 import { ConsoleGate, ConsoleListSkeleton } from './ConsoleGate';
 import { AjouterAUneListe } from '@/features/listes/AjouterAUneListe';
@@ -70,9 +72,13 @@ export function ContactsHubPage() {
 function ContactsHubContent() {
   const { refuse } = useMesPermissions();
   const cochable = !(refuse('modifier') && refuse('exporter'));
-  const [tab, setTab] = useState<TabId>('tous');
-  const [temperature, setTemperature] = useState<Temperature>('actifs');
-  const [search, setSearch] = useState('');
+  const { etat, page, filtrer, allerPage } = useEtatListe(
+    { type: 'tous', base: 'actifs', recherche: '', pays: '', prospection: '' },
+    { permis: { type: ['tous', ...RELATION_TYPES], base: TEMPERATURES.map((t) => t.id), prospection: PROSPECTION_STATUS_OPTIONS.map((o) => o.value) }, prives: ['recherche'] },
+  );
+  const tab = etat.type as TabId;
+  const temperature = etat.base as Temperature;
+  const { recherche: search, pays: country, prospection } = etat;
   // G42-010 — anti-rebond de 300 ms AVANT la requete.
   //
   // Mesure du 2026-08-20 sur `/companies`, meme cablage (voir
@@ -85,9 +91,7 @@ function ContactsHubContent() {
   // Pays et statut de prospection : l'API les acceptait DÉJÀ
   // (`CompanyQueryFilters`), seul l'écran ne les proposait pas — donc les
   // fiches étrangères restaient introuvables depuis la console.
-  const [country, setCountry] = useState('');
   const optionsPaysListe = usePaysOptions(country);
-  const [prospection, setProspection] = useState('');
   const idf = useId();
   // 2026-09-30 — cocher des organisations ou des PERSONNES pour les mettre dans
   // une liste manuelle (« seulement certains contacts »). Des identifiants
@@ -103,7 +107,9 @@ function ContactsHubContent() {
   }, []);
   const fermerFenetre = () => {
     setFenetre(null);
-    if (window.location.search !== '') window.history.replaceState(window.history.state, '', window.location.pathname);
+    const adresse = new URL(window.location.href);
+    for (const cle of ['ajouter', 'importer', 'corbeille']) adresse.searchParams.delete(cle);
+    if (adresse.search !== window.location.search) window.history.replaceState(window.history.state, '', adresse.pathname + adresse.search);
   };
   const [orgsCochees, setOrgsCochees] = useState<Set<number>>(new Set());
   const [personnesCochees, setPersonnesCochees] = useState<Set<number>>(new Set());
@@ -246,7 +252,7 @@ function ContactsHubContent() {
         </div>
       )}
 
-      <Tabs items={tabs} value={tab} onChange={setTab} className="mb-4" />
+      <Tabs items={tabs} value={tab} onChange={(type) => filtrer({ type })} className="mb-4" />
 
       <Toolbar
         left={
@@ -255,7 +261,7 @@ function ContactsHubContent() {
               <SearchInput
                 label="Rechercher une entreprise, un SIREN ou une personne"
                 value={search}
-                onChange={setSearch}
+                onChange={(recherche) => filtrer({ recherche })}
                 placeholder="Nom d'entreprise, SIREN, personne…"
                 className="w-72"
               />
@@ -263,7 +269,7 @@ function ContactsHubContent() {
             <Champ label="Pays" htmlFor={`${idf}-pays`}>
               <select
                 value={country}
-                onChange={(e) => setCountry(e.target.value)}
+                onChange={(e) => filtrer({ pays: e.target.value })}
                 id={`${idf}-pays`}
                 className={SELECT_CLS}
               >
@@ -277,7 +283,7 @@ function ContactsHubContent() {
             <Champ label="Statut de prospection" htmlFor={`${idf}-prospection`}>
               <select
                 value={prospection}
-                onChange={(e) => setProspection(e.target.value)}
+                onChange={(e) => filtrer({ prospection: e.target.value })}
                 id={`${idf}-prospection`}
                 className={SELECT_CLS}
               >
@@ -296,7 +302,7 @@ function ContactsHubContent() {
               <button
                 key={option.id}
                 type="button"
-                onClick={() => setTemperature(option.id)}
+                onClick={() => filtrer({ base: option.id })}
                 className={cn(
                   'rounded-lg px-3 py-1.5 text-xs font-medium transition',
                   temperature === option.id
@@ -372,13 +378,7 @@ function ContactsHubContent() {
               onBasculerOrg={(id) => setOrgsCochees((e) => basculer(e, id))}
               onBasculerPersonne={(id) => setPersonnesCochees((e) => basculer(e, id))}
             />
-            {list.hasNextPage ? (
-              <div className="flex justify-center border-t border-slate-100 p-3">
-                <Button variant="secondary" loading={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
-                  Afficher la suite
-                </Button>
-              </div>
-            ) : null}
+            <AfficherLaSuite liste={list} page={page} allerPage={allerPage} affichees={rows.length} />
           </Card>
         )}
       </div>

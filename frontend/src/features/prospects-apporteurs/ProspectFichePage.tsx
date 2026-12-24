@@ -7,7 +7,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
-import { Card, Input, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
+import { Button, Card, Input, Modal, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
 import { api } from '@/lib/api';
 import { LIBELLES_CHAMPS, LigneOrigine, type Champ, type ValeurVue } from './origines';
 
@@ -58,6 +58,7 @@ export function ProspectFichePage() {
   const [nom, setNom] = useState<string | null>(null);
   const [tel, setTel] = useState<string | null>(null);
   const [vers, setVers] = useState('');
+  const [aOpposer, setAOpposer] = useState<(typeof CANAUX)[number] | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const apres = (texte: string) => () => { setErreur(null); setMessage(texte); void qc.invalidateQueries({ queryKey: cle }); };
@@ -69,7 +70,7 @@ export function ProspectFichePage() {
   });
   const opposer = useMutation({
     mutationFn: async (canal: string) => (await api.post<unknown>(`/prospects-apporteurs/${prospectId}/opposition`, { canal })).data,
-    onSuccess: apres('Opposition enregistrée : elle est définitive.'), onError: (e) => echec(e),
+    onSuccess: () => { setAOpposer(null); apres('Opposition enregistrée : elle est définitive.')(); },
   });
   const rattacher = useMutation({
     mutationFn: async () => (await api.post<unknown>(`/prospects-apporteurs/${prospectId}/rattacher`, { vers: vers.trim() })).data,
@@ -81,6 +82,15 @@ export function ProspectFichePage() {
     },
     onError: (e) => echec(e, CIBLE_REFUSEE),
   });
+
+  const renoncer = () => {
+    if (opposer.isPending) return;
+    setAOpposer(null);
+    if (opposer.error === null) { setMessage('Aucune opposition n’a été enregistrée.'); return; }
+    // Une réponse perdue ne dit pas si le serveur a enregistré : on relit la fiche.
+    setErreur('L’opposition n’a pas été confirmée par le serveur : vérifiez le canal ci-dessous, et recommencez s’il n’est pas « Opposé ».');
+    void qc.invalidateQueries({ queryKey: cle });
+  };
 
   if (fiche.isPending) return <div className="flex justify-center py-12"><Spinner /></div>;
   if (fiche.error !== null) return <QueryErrorState error={fiche.error} contexte="cette fiche prospect" onRetry={() => void fiche.refetch()} />;
@@ -151,7 +161,7 @@ export function ProspectFichePage() {
                 {oppose ? <strong>Opposé</strong> : (
                   <SiDroit droit="modifier">
                   <button type="button" disabled={opposer.isPending} className="ml-2 rounded border px-2 py-0.5 text-xs" aria-label={`Poser l’opposition ${c.cle}`}
-                    onClick={() => opposer.mutate(c.cle)}>Poser l’opposition</button>
+                    onClick={() => { setMessage(null); setErreur(null); opposer.reset(); setAOpposer(c); }}>Poser l’opposition</button>
                   </SiDroit>
                 )}
               </li>
@@ -159,6 +169,22 @@ export function ProspectFichePage() {
           })}
         </ul>
       </Card>
+
+      {/* Un échec laisse la fenêtre ouverte, avec sa raison ; fermer sans confirmer se dit : une opposition ne se perd jamais en silence. */}
+      <Modal
+        open={aOpposer !== null}
+        onClose={renoncer}
+        title="Poser une opposition définitive ?"
+        description={`${f.nom ?? 'Ce prospect'} ne sera plus jamais contacté par ce canal : ${aOpposer?.libelle ?? ''}. Personne ne pourra retirer cette opposition.`}
+        footer={
+          <>
+            <Button variant="secondary" disabled={opposer.isPending} onClick={renoncer}>Annuler</Button>
+            <Button variant="destructive" loading={opposer.isPending} onClick={() => { if (aOpposer !== null) opposer.mutate(aOpposer.cle); }}>Confirmer l’opposition</Button>
+          </>
+        }
+      >
+        {opposer.error !== null ? <p role="alert" className="text-sm text-red-800">L’opposition n’est pas encore enregistrée : {messageErreur(opposer.error, 'demande refusée.')} Réessayez.</p> : null}
+      </Modal>
 
       <SiDroit droit="modifier">
       <Card padding="md">

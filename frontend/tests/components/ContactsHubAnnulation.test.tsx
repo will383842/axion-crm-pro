@@ -21,6 +21,7 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import type * as ModuleApi from '@/lib/api';
 
 vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => () => undefined, useMatch: () => ({ pathname: '/', search: {} }), useRouterState: () => undefined,
   Link: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
 

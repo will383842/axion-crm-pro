@@ -21,6 +21,7 @@ import {
   cn,
 } from '@/components/ui';
 import { api, qualifierErreur } from '@/lib/api';
+import { rechercheDeLaListe } from '@/hooks/useEtatListe';
 import { ContactsCard, type ContactItem } from './components/ContactsCard';
 import { RecuDeLaConsoleCard, type ContactAvecRole, type RecuConsole } from './components/RecuDeLaConsoleCard';
 import { QualityScoreCard } from './components/QualityScoreCard';
@@ -173,7 +174,7 @@ export function CompanyDetailPage() {
     <div>
       <Breadcrumbs
         items={[
-          { label: 'Entreprises', to: '/companies' },
+          { label: 'Entreprises', to: '/companies', search: rechercheDeLaListe('/companies') },
           { label: name },
         ]}
         className="mb-3"

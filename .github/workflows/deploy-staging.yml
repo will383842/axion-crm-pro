@@ -152,7 +152,7 @@ jobs:
   deploy-staging:
     name: SSH Hetzner — préproduction
     runs-on: ubuntu-24.04
-    timeout-minutes: 45  # F38-008 (SSH + pull + migrate + redemarrage)
+    timeout-minutes: 45  # F38-008 (SSH + pull + migrate + redemarrage ; dont 20 min 30 au plus pour finir les travaux en cours)
     needs: build-and-push
     environment:
       name: staging-direct-ssh
@@ -247,7 +247,17 @@ jobs:
           # TUERAIT le Caddy de PRODUCTION. L'overlay le met sous profil pour
           # cette raison ; ce nommage est la seconde ceinture.
           echo "::group::build + up"
+          # Construire D'ABORD, tout en marche : Horizon n'est arrete que le temps du
+          # remplacement, et une construction en echec n'arrete personne.
+          docker compose build api app horizon scheduler
+          # Horizon et le planificateur finissent leur travail AVANT le `up`, pendant que api et app servent. Bornes, issue au journal,
+          # relance en cas d'echec : voir le script. Les migrations restent APRES : l'ancien Horizon ne voit jamais le nouveau schema.
+          echo "::group::arret propre d'Horizon et du planificateur"
+          . "$CHEMIN/infra/scripts/arret-propre-files.sh"
+          arreter_files_avant_maj axion-crm-staging-horizon axion-crm-staging-scheduler
+          echo "::endgroup::"
           docker compose up -d --build --force-recreate --no-deps api app horizon scheduler
+          desarmer_relance_files
           # postgres et redis sans --force-recreate : les redémarrer à chaque
           # déploiement ne sert à rien et coupe la base pour rien.
           docker compose up -d --no-deps postgres redis

@@ -127,7 +127,18 @@ EMPREINTES_TEL=$(timeout 60 docker compose exec -T -e PGOPTIONS='-c default_tran
 # `--no-deps` empêche d'emporter postgres et redis par `depends_on`.
 # `reverb` est VOLONTAIREMENT absent : l'ajouter le DÉMARRERAIT.
 docker compose pull --ignore-pull-failures || true
+
+# Construire d'abord, tout en marche : une construction en échec n'arrête personne.
+docker compose build api app horizon scheduler
+
+# Puis, API toujours en ligne : Horizon finit ses travaux (930 s au plus), le
+# planificateur ses tâches (300 s au plus). Délai dépassé : coupés, un
+# avertissement le dit, le déploiement continue. En cas d'échec avant la fin du
+# `up`, les deux sont relancés. Détail : `infra/scripts/arret-propre-files.sh`.
+. "$PROJECT_PATH/infra/scripts/arret-propre-files.sh"
+arreter_files_avant_maj axion-crm-horizon axion-crm-scheduler
 docker compose up -d --build --force-recreate --no-deps api app horizon scheduler
+desarmer_relance_files
 
 # La base et le cache, SANS `--force-recreate` (F40-005, 2026-08-20).
 # `up -d` ne recrée un conteneur que si sa configuration fusionnée a changé :

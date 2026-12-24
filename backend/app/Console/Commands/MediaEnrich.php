@@ -3,10 +3,14 @@
 namespace App\Console\Commands;
 
 use App\Crm\Collecte\JournaliseLaCommande;
+use App\Crm\Medias\MediasOpposes;
+use App\Crm\Medias\OppositionsMedia;
+use App\Crm\Opposition\StatutOpposition;
 use App\Services\Email\EmailConfidenceService;
 use App\Services\Email\MxEmailValidator;
 use App\Services\Legal\MentionsLegalesScraperService;
 use Illuminate\Console\Command;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -24,6 +28,9 @@ use Illuminate\Support\Facades\DB;
  *     media.phone (si vide) — n'écrase JAMAIS l'existant ;
  *   - conserve la liste COMPLÈTE dans socials.contact_channels (0 canal perdu) ;
  *   - marque socials.contacts_scraped_at (reprise incrémentale, sans migration).
+ *
+ * Oppositions : un média dont le SIREN, ou celui de sa fiche, est opposé n'est pas même visité ; les autres refus
+ * ({@see OppositionsMedia}) sont relus juste avant l'écriture, canaux compris. Un site visité est toujours marqué lu.
  *
  * Options de ciblage (sans option : comportement inchangé, celui de la tâche planifiée) :
  *   --sans-email    seulement les médias dont l'email est vide ou NULL ;
@@ -102,11 +109,10 @@ class MediaEnrich extends Command
         $processed = 0;
         $enriched = 0;
 
-        while (true) {
+        $selection = function () use ($shards, $shard, $autonomousOnly, $sansEmail, $siteVerifie, $refresh): Builder {
             $q = DB::table('media')
                 ->whereNull('deleted_at')
-                ->whereNotNull('website')
-                ->where('id', '>', $lastId);
+                ->whereNotNull('website');
 
             if ($shards > 1) {
                 $q->whereRaw('(id % ?) = ?', [$shards, $shard]);
@@ -127,7 +133,13 @@ class MediaEnrich extends Command
                 $q->whereRaw("(socials->>'contacts_scraped_at') IS NULL");
             }
 
-            $rows = $q->orderBy('id')->limit($batch)->get(['id', 'website', 'email', 'phone', 'socials']);
+            return $q;
+        };
+        $libre = MediasOpposes::clause('media.workspace_id', ['media.siren'], ['media.company_id']);
+        $ecartes = MediasOpposes::lire(static fn (): int => $selection()->whereRaw("NOT {$libre}")->count());
+
+        while (true) {
+            $rows = MediasOpposes::lire(static fn () => $selection()->whereRaw($libre)->where('id', '>', $lastId)->orderBy('id')->limit($batch)->get(['id', 'website']));
             if ($rows->isEmpty()) {
                 break;
             }
@@ -153,6 +165,17 @@ class MediaEnrich extends Command
                 }
                 $validEmails = array_values(array_unique($validEmails));
                 $phones = array_values(array_unique($harvest['phones']));
+
+                // Relu après la lecture du site : une saisie ou une opposition arrivée entre-temps compte. Fiche à la corbeille comprise.
+                $m = DB::selectOne('SELECT m.id, m.workspace_id, m.website, m.siren, m.email, m.phone, m.socials, m.company_id, c.siren AS fiche_siren, c.email_generic, c.phone AS fiche_phone
+                    FROM media m LEFT JOIN companies c ON c.id = m.company_id WHERE m.id = ? AND m.deleted_at IS NULL', [$m->id]);
+                if ($m === null) {
+                    continue;
+                }
+                $fiche = $m->company_id === null ? null : (object) ['id' => $m->company_id, 'siren' => $m->fiche_siren, 'email_generic' => $m->email_generic, 'phone' => $m->fiche_phone];
+                $lues = count($validEmails) + count($phones);
+                [$validEmails, $phones] = MediasOpposes::lire(static fn (): array => (new OppositionsMedia(new StatutOpposition, (string) $m->workspace_id))->permises($m, $fiche, $validEmails, $phones));
+                $ecartes += count($validEmails) + count($phones) < $lues ? 1 : 0;
 
                 $socials = json_decode((string) ($m->socials ?? '{}'), true);
                 if (! is_array($socials)) {
@@ -193,9 +216,9 @@ class MediaEnrich extends Command
         }
 
         if ($dryRun) {
-            $this->info("Simulation — médias lus : {$processed}, auraient été enrichis (email/tél à poser) : {$enriched}.");
+            $this->info("Simulation — médias lus : {$processed}, auraient été enrichis (email/tél à poser) : {$enriched}. Écartés (opposition) : {$ecartes}.");
         } else {
-            $this->info("Médias traités : {$processed}, enrichis (email/tél posé) : {$enriched}.");
+            $this->info("Médias traités : {$processed}, enrichis (email/tél posé) : {$enriched}. Écartés (opposition) : {$ecartes}.");
         }
 
         return self::SUCCESS;

@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Console\Concerns\ParcourtLesEspaces;
+use App\Crm\Medias\MediasOpposes;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -47,9 +48,33 @@ class MediaSyncFromCompanies extends Command
 
     private function aligner(string $espace): int
     {
+        $siteAHeriter = <<<'SQL'
+            (c.website IS NOT NULL AND m.website IS DISTINCT FROM c.website AND (
+                NULLIF(m.website, '') IS NULL
+                OR (m.source = 'naf-extract' AND COALESCE(c.foreign_id, '') NOT LIKE 'media:%')
+            ))
+        SQL;
+        $contactAHeriter = '((m.email IS NULL AND c.email_generic IS NOT NULL) OR (m.phone IS NULL AND c.phone IS NOT NULL))';
+        $heritier = <<<'SQL'
+            m.deleted_at IS NULL AND NOT EXISTS (
+                SELECT 1 FROM media p
+                WHERE m.media_type = 'tv_emission' AND p.id = m.parent_media_id AND p.company_id = m.company_id
+            )
+        SQL;
+        // Le média ou sa fiche opposés (SIREN, adresse, numéro) : ni site, ni contact.
+        $opposes = MediasOpposes::identifiants(
+            $espace,
+            'm.id',
+            ['m' => 'email', 'c' => 'email_generic'],
+            "FROM media m JOIN companies c ON c.id = m.company_id WHERE m.workspace_id = ? AND ({$siteAHeriter} OR {$contactAHeriter}) AND {$heritier}",
+            [$espace],
+        );
+        $exclus = MediasOpposes::tableau($opposes);
+        $heritier .= ' AND ' . MediasOpposes::clause('m.workspace_id', ['m.siren'], ['m.company_id']) . ' AND m.id <> ALL(?::bigint[])';
+
         // 1) Site web : hérité SEULEMENT s'il manque. Un site déjà présent n'est jamais remplacé, sauf pour un média
         //    extrait de sa propre fiche (`naf-extract`), qui en reste le miroir.
-        $siteSynced = DB::affectingStatement(<<<'SQL'
+        $siteSynced = DB::affectingStatement(<<<SQL
             UPDATE media m
             SET website = c.website,
                 website_status = 'found',
@@ -60,21 +85,11 @@ class MediaSyncFromCompanies extends Command
                 updated_at = now()
             FROM companies c
             WHERE m.workspace_id = ? AND m.company_id = c.id
-              AND c.website IS NOT NULL
-              AND m.website IS DISTINCT FROM c.website
-              AND (
-                    NULLIF(m.website, '') IS NULL
-                 OR (m.source = 'naf-extract' AND COALESCE(c.foreign_id, '') NOT LIKE 'media:%')
-              )
-              AND m.deleted_at IS NULL
-              AND NOT EXISTS (
-                    SELECT 1 FROM media p
-                    WHERE m.media_type = 'tv_emission' AND p.id = m.parent_media_id AND p.company_id = m.company_id
-              )
-        SQL, [$espace]);
+              AND {$siteAHeriter} AND {$heritier}
+        SQL, [$espace, $exclus]);
 
         // 2) Email / téléphone : hérités uniquement si le média ne les a pas.
-        $contactSynced = DB::affectingStatement(<<<'SQL'
+        $contactSynced = DB::affectingStatement(<<<SQL
             UPDATE media m
             SET email = COALESCE(NULLIF(m.email, ''), c.email_generic),
                 phone = COALESCE(NULLIF(m.phone, ''), c.phone),
@@ -89,18 +104,10 @@ class MediaSyncFromCompanies extends Command
                 updated_at = now()
             FROM companies c
             WHERE m.workspace_id = ? AND m.company_id = c.id
-              AND m.deleted_at IS NULL
-              AND NOT EXISTS (
-                    SELECT 1 FROM media p
-                    WHERE m.media_type = 'tv_emission' AND p.id = m.parent_media_id AND p.company_id = m.company_id
-              )
-              AND (
-                    (m.email IS NULL AND c.email_generic IS NOT NULL)
-                 OR (m.phone IS NULL AND c.phone IS NOT NULL)
-              )
-        SQL, [$espace]);
+              AND {$contactAHeriter} AND {$heritier}
+        SQL, [$espace, $exclus]);
 
-        $this->info("✓ Sync média←entreprise : {$siteSynced} sites alignés, {$contactSynced} contacts hérités.");
+        $this->info("✓ Sync média←entreprise : {$siteSynced} sites alignés, {$contactSynced} contacts hérités, " . count($opposes) . ' écartés (opposition).');
 
         return self::SUCCESS;
     }

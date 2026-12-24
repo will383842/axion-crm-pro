@@ -97,6 +97,7 @@ function mrlsXlsx(): string
 }
 
 beforeEach(function () {
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('k', 40)]); // exigée pour comparer un numéro aux oppositions
     $this->a = mrlsEspace('2001-01-01 00:00:00');
     $this->b = mrlsEspace('2001-01-02 00:00:00');
     $xlsx = mrlsXlsx();

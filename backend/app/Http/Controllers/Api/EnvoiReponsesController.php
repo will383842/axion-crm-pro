@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Envoi\Reponses\RefusDeRepondre;
 use App\Envoi\Reponses\ServiceReponses;
 use App\Support\WorkspaceContext;
 use Illuminate\Http\JsonResponse;
@@ -144,13 +145,22 @@ class EnvoiReponsesController extends ApiController
                 return $this->erreur('validation', 'La clé de rejeu n’est pas valide.', 422);
             }
             // Le même envoi, redemandé après une réponse perdue : il est reconnu, il ne repart jamais.
-            $issue = $this->service->envoiDejaVu($this->espace(), (int) $id, $cle);
+            $issue = $this->service->envoiDejaVu($this->espace(), (int) $id, $cle, is_string($corps = $request->json('corps')) ? $corps : '');
+            if ($issue === 'autre_contenu') {
+                return $this->erreur('cle_autre_contenu', 'Un autre texte a déjà été envoyé ou tenté sous cette clé : celui-ci n’est pas parti. Regardez les échanges de cette réponse avant de recommencer.', 409);
+            }
             if ($issue === 'parti') {
                 return response()->json($r + ['resume_crm' => null]);
             }
             if ($issue === 'en_cours') {
                 return $this->erreur('depart_non_confirme', 'Ce message est peut-être déjà parti : il ne sera pas renvoyé. Regardez les échanges de cette réponse.', 409);
             }
+        }
+
+        // Dernier contrôle avant tout effet. À l'ouverture des envois, il se refait dans la transaction qui réserve le départ.
+        $refus = $this->service->refusDeRepondre($this->espace(), (int) $id);
+        if ($refus !== null) {
+            return $this->erreur($refus, RefusDeRepondre::PHRASES[$refus], 409);
         }
 
         return $this->erreur('envoi_ferme_palier_0', 'L’envoi est fermé pour le moment : votre réponse n’est pas partie.', 409);

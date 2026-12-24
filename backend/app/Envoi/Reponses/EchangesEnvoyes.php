@@ -13,7 +13,8 @@ use Illuminate\Support\Str;
  * l'outil. LECTURE SEULE, aucun envoi. Aucun texte ici : `contenu_id` se lit par `LectureRegistre` (droits, journal des lectures).
  *
  * Clé de rejeu : une réponse envoyée depuis l'outil prend `envoi_departs.cle_depart = reponse-<réponse>-<clé>`, unique par espace.
- * À l'ouverture des envois, ce départ se réserve AVANT d'appeler le serveur d'envoi : la même clé ne peut pas partir deux fois.
+ * À l'ouverture des envois, ce départ se réserve AVANT d'appeler le serveur d'envoi, avec `empreinte_message` = `empreinteTexte` : la même
+ * clé ne peut pas partir deux fois, ni servir à un autre texte.
  */
 final class EchangesEnvoyes
 {
@@ -45,12 +46,28 @@ final class EchangesEnvoyes
         return "reponse-{$reponseId}-" . strtolower($cleRejeu);
     }
 
-    /** L'issue du départ de cette clé (`parti`, `en_cours`, `abandonne`) ; null : jamais vue. À appeler sous le contexte d'espace. */
-    public static function issue(string $ws, int $reponseId, string $cleRejeu): ?string
+    /**
+     * « CE message » au sens du registre, blancs autour ignorés (comme l'écran). La clé en fait partie : le même texte voulu une seconde fois
+     * prend une autre clé, et l'index anti-doublon du registre ne le refuse pas. Calcul à ne pas changer : la table est en ajout seul.
+     */
+    public static function empreinteTexte(string $cleDepart, string $corps): string
     {
-        $issue = DB::table('envoi_departs')->where('workspace_id', $ws)->where('cle_depart', self::cleReponse($reponseId, $cleRejeu))->value('issue');
+        return hash('sha256', $cleDepart . '|' . trim($corps));
+    }
 
-        return is_string($issue) ? $issue : null;
+    /**
+     * L'issue du départ de cette clé (`parti`, `en_cours`, `abandonne`), `autre_contenu` si elle a servi à un autre texte ; null : jamais vue.
+     * À appeler sous le contexte d'espace.
+     */
+    public static function issue(string $ws, int $reponseId, string $cleRejeu, string $corps): ?string
+    {
+        $cle = self::cleReponse($reponseId, $cleRejeu);
+        $depart = DB::table('envoi_departs')->where('workspace_id', $ws)->where('cle_depart', $cle)->first(['issue', 'empreinte_message']);
+        if ($depart === null) {
+            return null;
+        }
+
+        return trim((string) $depart->empreinte_message) === self::empreinteTexte($cle, $corps) ? (string) $depart->issue : 'autre_contenu';
     }
 
     /**

@@ -210,10 +210,17 @@ final class ServiceReponses
         }
     }
 
-    /** Ce qu'est devenu l'envoi de cette clé de rejeu : `parti`, `en_cours`, `abandonne` ; null : jamais vu. Lecture seule. */
-    public function envoiDejaVu(string $ws, int $id, string $cleRejeu): ?string
+    /** Ce qu'est devenu l'envoi de cette clé de rejeu : `parti`, `en_cours`, `abandonne`, `autre_contenu` ; null : jamais vu. Lecture seule. */
+    public function envoiDejaVu(string $ws, int $id, string $cleRejeu, string $corps): ?string
     {
-        return WorkspaceContext::run($ws, static fn (): ?string => EchangesEnvoyes::issue($ws, $id, $cleRejeu));
+        return WorkspaceContext::run($ws, static fn (): ?string => EchangesEnvoyes::issue($ws, $id, $cleRejeu, $corps));
+    }
+
+    /** Pourquoi on ne peut pas écrire à cette personne ({@see RefusDeRepondre}) ; null : rien ne s'y oppose. Lecture seule. */
+    public function refusDeRepondre(string $ws, int $id): ?string
+    {
+        return WorkspaceContext::run($ws, fn (): ?string => ($l = $this->ligne($ws, $id)) === null
+            ? RefusDeRepondre::ILLISIBLE : (new RefusDeRepondre($this->effets))->motif($ws, $l));
     }
 
     /** @return array<string, mixed>|null  null = réponse inconnue de cet espace */

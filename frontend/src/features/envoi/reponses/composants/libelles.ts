@@ -39,6 +39,8 @@ export const STOP_SANS_LISTE = 'Aucun STOP n’est enregistré : la liste n’é
 export const PERDU_CLASSEMENT = 'Regardez si la réponse est encore à traiter avant de recommencer.';
 export const PERDU_ENVOI = 'Regardez les échanges de cette réponse avant de recommencer : votre réponse pourrait partir deux fois.';
 export const ENVOI_NON_VERIFIE = 'Rien n’est parti : nous n’avons pas pu vérifier où en est cette réponse. Réessayez dans un instant.';
+export const STOP_EN_COURS = 'Rien n’est parti : un STOP est en cours pour cette personne.';
+export const TEXTE_CHANGE = 'Rien n’est parti : votre texte a changé pendant la vérification. Relisez-le, puis envoyez-le de nouveau.';
 export const PLUS_D_ENVOI = 'Cette personne est à l’écart des envois : on ne lui écrit plus.';
 export const EXTENSION_NON_CONFIRMEE = 'Le STOP est enregistré, mais son extension à toute l’organisation n’est pas confirmée. Redemandez-la depuis « Réponses traitées » : la demander deux fois est sans risque.';
 export const TEXTE_GARDE = 'Votre texte est gardé avec cette réponse tant que vous ne rechargez pas la page.';
@@ -100,7 +102,13 @@ export function formaterDate(iso: string): string {
   return FORMAT_DATE.format(new Date(iso)).replace(',', '');
 }
 
-/** Un texte effacé parce que son adresse est en STOP, et l'envoi retenu s'il était en route. */
-export const phraseEfface = (r: Pick<Reponse, 'prenom' | 'nom' | 'de'>, arrete: boolean) => (arrete
-  ? `Envoi à ${nomComplet(r)} arrêté avant de partir : un STOP est enregistré pour cette personne. Votre texte a été effacé.`
-  : `${nomComplet(r)} : votre texte a été effacé, car un STOP est enregistré pour cette personne. On ne lui écrit plus.`);
+/** Un texte dont la personne est passée en STOP. `en_route` : il était en cours d'envoi, son sort n'est pas encore connu. */
+export type SortDuTexte = 'efface' | 'arrete' | 'en_route' | 'parti' | 'inconnu';
+const SORTS: Record<SortDuTexte, (nom: string) => string> = {
+  efface: (nom) => `${nom} : votre texte a été effacé, car un STOP est enregistré pour cette personne. On ne lui écrit plus.`,
+  arrete: (nom) => `Envoi à ${nom} arrêté avant de partir : un STOP est enregistré pour cette personne. Votre texte a été effacé.`,
+  en_route: (nom) => `${nom} : un STOP est enregistré, mais votre texte était déjà en cours d’envoi. Nous attendons de savoir s’il est parti.`,
+  parti: (nom) => `${nom} : votre texte est parti juste avant l’enregistrement du STOP. On ne lui écrit plus.`,
+  inconnu: (nom) => `${nom} : un STOP est enregistré, mais nous ne savons pas si votre texte est parti juste avant. Regardez les échanges de cette réponse.`,
+};
+export const phraseEfface = (r: Pick<Reponse, 'prenom' | 'nom' | 'de'>, sort: SortDuTexte) => SORTS[sort](nomComplet(r));

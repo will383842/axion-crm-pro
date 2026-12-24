@@ -5,10 +5,10 @@ import { Button, useEcranQuitte } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { messageErreur } from '../../infrastructure/composants/format';
 import { garderBrouillon, lireBrouillon, useBrouillonGarde, type Brouillon } from './brouillons';
-import { ENVOI_NON_VERIFIE, GESTE_HORS_LIGNE, PERDU_ENVOI, type Reponse } from './libelles';
-import { FicheNonRelue, HorsLigne, useEnvois, useRaccourcis, useRepondre } from './requetes';
+import { GESTE_HORS_LIGNE, PERDU_ENVOI, type Reponse } from './libelles';
+import { EnvoiRetenu, HorsLigne, useEnvois, useRaccourcis, useRepondre } from './requetes';
 
-const texteEchec = (e: unknown) => (e instanceof HorsLigne ? GESTE_HORS_LIGNE : e instanceof FicheNonRelue ? ENVOI_NON_VERIFIE : reponsePerdue(e) ? `${GESTE_PERDU} ${PERDU_ENVOI}` : messageErreur(e, 'La réponse n’a pas pu partir. Rien n’est perdu : réessayez dans un instant.'));
+const texteEchec = (e: unknown) => (e instanceof HorsLigne ? GESTE_HORS_LIGNE : e instanceof EnvoiRetenu ? e.message : reponsePerdue(e) ? `${GESTE_PERDU} ${PERDU_ENVOI}` : messageErreur(e, 'La réponse n’a pas pu partir. Rien n’est perdu : réessayez dans un instant.'));
 
 /** « Répondre » : même fil, même boîte. Réponses rapides, attribution à un collègue. */
 export function FormulaireReponse({ id, reponse, partie = false, onEchec }: { id: string; /** Pour la nommer si son texte reste gardé une fois partie de la liste. */ reponse?: Reponse; /** La réponse a quitté la liste : l'envoi se confirme. */ partie?: boolean; /** L'échec d'un envoi dont la fiche n'est plus à l'écran ; `null` : on recommence. */ onEchec?: (texte: string | null) => void }) {

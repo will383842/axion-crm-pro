@@ -26,6 +26,8 @@ final class RefusFusion extends RuntimeException
         'personnes_homonymes_en_conflit' => 'Deux personnes homonymes, une sur chaque fiche, ont des coordonnées différentes : à régler à la main d\'abord.',
         'protection_perdue' => "La fiche gardée n'hériterait pas de la protection de la fiche absorbée.",
         'erreur_base' => 'La base a refusé une écriture : rien n\'a été fait.',
+        'concurrence' => "Une autre opération touchait sans doute ces fiches au même moment : rien n'a été fait, rien n'est perdu. Il suffit de recommencer.",
+        'delai_depasse' => "La base a mis trop de temps à répondre : rien n'a été fait, rien n'est perdu. Recommencez plus tard ; si cela se répète, ce n'est pas passager.",
         'oppositions_illisibles' => "Les oppositions n'ont pas pu être lues : on ne sait pas quoi recopier, rien n'a été fait.",
         'presse_pas_stricte' => 'Ces deux fiches de presse ne sont plus un doublon strict sur les données du moment (SIREN, type, département, adresses, relation saisie à la main) : la paire va dans la file de vérification.',
         'presse_decision_humaine' => 'Cette paire de presse est déjà dans la file de vérification, a été écartée, ou une fusion entre les deux a été annulée : elle ne se fusionne jamais automatiquement.',

@@ -637,10 +637,10 @@ jobs:
       matrix:
         part: [1, 2]
     runs-on: ubuntu-24.04
-    # F38-008 — plafond anti-gel. Durée mesurée ≈ 14-20 min par part au 23/12/2026 (Postgres + 1/2 de la
-    # suite Pest) : 30 min = la part la plus longue sur une machine lente, plus une marge,
-    # sans laisser un gel durer 1 h.
-    timeout-minutes: 30
+    # F38-008 — plafond anti-gel. Le 24/12/2026, deux runs ont été coupés à 30 min avec 0 test rouge
+    # et aucun blocage : suite plus longue, relevé de durées périmé, machines jusqu'à 1,6 fois plus lentes.
+    # Relevé rafraîchi (parts égales) ; 45 min = marge, sans laisser un gel durer 1 h.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:

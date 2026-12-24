@@ -325,7 +325,9 @@ class CrmPresseDoublons extends Command
                 }
                 $this->bilan['fusions_refusees']++;
                 $this->refus[$r->raison] = ($this->refus[$r->raison] ?? 0) + 1;
-                $this->deposer($garde, $autre);
+                if (! in_array($r->raison, ['concurrence', 'delai_depasse'], true)) { // passager : le passage suivant la refera, la file l'en empêcherait
+                    $this->deposer($garde, $autre);
+                }
             }
         }
 

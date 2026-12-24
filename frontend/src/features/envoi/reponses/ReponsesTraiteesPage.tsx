@@ -1,7 +1,8 @@
 /** DM2-REP — les réponses déjà traitées : classement, date, lien. Rien n'est supprimé. */
 import { useId, useState } from 'react';
 import { Archive } from 'lucide-react';
-import { Button, EmptyState, Modal, PageHeader, QueryErrorState, Skeleton, useConfirmeParRelecture, useFermetureRetenue } from '@/components/ui';
+import { toast } from 'sonner';
+import { Button, EmptyState, Modal, PageHeader, QueryErrorState, Skeleton, useConfirmeParRelecture, useEcranQuitte, useFermetureRetenue } from '@/components/ui';
 import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { messageErreur } from '@/features/envoi/infrastructure/composants/format';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
@@ -37,8 +38,11 @@ export function ReponsesTraiteesPage() {
     setStopPerdu(false);
   }
   const retenue = useFermetureRetenue(classer.isPending || annuler.isPending, fermer, annuler.isPaused || classer.isPaused);
-  const enEchec = (e: unknown) => {
-    setRefus(reponsePerdue(e) ? `${GESTE_PERDU} Regardez le classement affiché dans la liste ; s’il n’a pas changé, recommencez.` : `${messageErreur(e)} Rien n’a été modifié.`);
+  const quittee = useEcranQuitte();
+  const enEchec = (e: unknown, r: Reponse) => {
+    const texte = reponsePerdue(e) ? `${GESTE_PERDU} Regardez le classement affiché dans la liste ; s’il n’a pas changé, recommencez.` : `${messageErreur(e)} Rien n’a été modifié.`;
+    if (quittee()) { toast.error(`Classement de ${nomComplet(r)} : ${texte}`); return; }
+    setRefus(texte);
     fermer();
   };
   // Extension à la réponse perdue : la ligne relue dit si l'entreprise est maintenant exclue pour de bon.
@@ -56,19 +60,23 @@ export function ReponsesTraiteesPage() {
     setExtension(null);
     setStopPerdu(false);
     if (refuse(r, classement)) return;
-    classer.mutate(
+    // Des promesses : les rappels de `mutate(...)` se taisent dès que la page est quittée.
+    classer.mutateAsync(
       { id: String(r.id), classement, ...(CLASSEMENTS_AVEC_TACHE.includes(classement) ? { creer_tache: true } : {}), ...(toutesOrganisation ? { toute_organisation: true } : {}), ...(dejaStop ? { dejaStop } : {}) },
-      {
-        onSuccess: (rendu) => { setExtension(rendu.resume_crm?.extension_organisation ?? null); fermer(); },
+    ).then(
+      (rendu) => { setExtension(rendu.resume_crm?.extension_organisation ?? null); fermer(); },
+      (e: unknown) => {
+        // Page quittée : un STOP est déjà dit par `useClasser`.
+        if (classement === 'stop' && quittee()) return;
         // STOP perdu : la fenêtre reste, c'est de là qu'on le redemande.
-        onError: (e) => { if (classement === 'stop' && reponsePerdue(e)) setStopPerdu(true); else enEchec(e); },
+        if (classement === 'stop' && reponsePerdue(e)) setStopPerdu(true); else enEchec(e, r);
       },
     );
   }
   function annulerClassement(r: Reponse) {
     setRefus(null);
     if (refuse(r, r.classement)) return;
-    annuler.mutate({ id: String(r.id) }, { onSuccess: fermer, onError: enEchec });
+    annuler.mutateAsync({ id: String(r.id) }).then(fermer, (e: unknown) => { enEchec(e, r); });
   }
   const aTraiter = liste.data?.par_file.a_traiter;
 

@@ -111,7 +111,7 @@ test('entreprises : SIREN opposé et « ne pas démarcher » retirés ; adresse 
         ->and($l['ZZ DOMAINE']['Contacts / dirigeants'])->toBe('')
         ->and($l['ZZ NUMERO']['Téléphone'])->toBe('')
         ->and($l['ZZ NUMERO']['Contacts / dirigeants'])->toContain('ada@zz-numero.example.test')->toContain('+33639981111')->not->toContain('+33639980005')
-        ->and($l['ZZ LIBRE']['Email'])->toBe('contact@zz-libre.example.test')->and($l['ZZ LIBRE']['Téléphone'])->toBe('+33199000006')
+        ->and($l['ZZ LIBRE']['Email'])->toBe('contact@zz-libre.example.test')->and($l['ZZ LIBRE']['Téléphone'])->toBe("'+33199000006")
         ->and($l['ZZ LIBRE']['Contacts / dirigeants'])->toContain('+33639980006')->toContain('Zoe REFUSE')->not->toContain('01 99 00 00 03');
     $r = $this->get('/api/v1/companies/export');
     expect($r->headers->get('X-Lignes-Exclues'))->toBe('2')->and($r->headers->get('X-Valeurs-Fermees'))->toBe('7');
@@ -131,7 +131,7 @@ test('entreprises : l’opposition est lue dans chaque lot, et dans le seul espa
     $l = etoLignes($this, 'companies/export', 'Dénomination');
     expect($l)->toHaveCount(1000)->not->toHaveKeys(['ZZ 3'])->not->toHaveKeys(['ZZ 1002'])
         ->and($l['ZZ 2']['Téléphone'])->toBe('')->and($l['ZZ 1001']['Téléphone'])->toBe('')
-        ->and($l['ZZ 10']['Téléphone'])->toBe('+33199010010')->and($l['ZZ 11']['Téléphone'])->toBe('+33199010011');
+        ->and($l['ZZ 10']['Téléphone'])->toBe("'+33199010010")->and($l['ZZ 11']['Téléphone'])->toBe("'+33199010011");
 });
 
 test('personne opposée par son profil LinkedIn : elle ne sort plus, comme à l’écran ; un lien illisible ne prouve rien', function () {
@@ -347,4 +347,102 @@ test('R11 : une entreprise opposée ne s’affiche plus « part en campagne », 
     foreach ($attendu as $nom => $etat) {
         expect(DB::table('companies')->where('id', $id[$nom])->value('joignabilite'))->toBe($etat, $nom);
     }
+});
+
+/** Inscrit ce profil au registre LinkedIn de l'espace : la personne est opposée partout, pas seulement sur LinkedIn. */
+function etoProfilOppose(string $ws, string $slug): string
+{
+    WorkspaceContext::run($ws, fn () => (new RegistreOppositionLinkedin)->inscrire($ws, $lien = "https://www.linkedin.com/in/{$slug}", 'fictive', 'test', 'manuel'));
+
+    return "https://www.linkedin.com/in/{$slug}/";
+}
+
+test('profil LinkedIn opposé : la personne sort de la liste manuelle et des membres d’audience, un lien illisible ne prouve rien', function () {
+    $liens = ['Oppose' => etoProfilOppose($this->ws, 'zz.oppose'), 'Libre' => 'https://www.linkedin.com/in/zz.libre/', 'Illisible' => 'https://www.linkedin.com/company/zz/'];
+    $liste = DB::table('listes_manuelles')->insertGetId(['workspace_id' => $this->ws, 'nom' => 'ZZ', 'created_at' => now(), 'updated_at' => now()]);
+    $audience = DB::table('email_audiences')->insertGetId(['workspace_id' => $this->ws, 'name' => 'ZZ', 'criteria' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+    $org = F::fiche($this->ws, 'ZZ');
+    foreach ($liens as $nom => $lien) {
+        $c = F::contact($this->ws, $org, 'Zed', $nom, ['email' => Str::lower($nom) . '@zz.example.test', 'linkedin_url' => $lien]);
+        DB::table('listes_manuelles_membres')->insert(['workspace_id' => $this->ws, 'liste_id' => $liste, 'contact_id' => $c, 'origine' => 'coche']);
+        DB::table('audience_members')->insert(['workspace_id' => $this->ws, 'audience_id' => $audience, 'company_id' => $org, 'contact_id' => $c, 'added_at' => now()]);
+    }
+
+    $membres = $this->getJson("/api/v1/listes-manuelles/{$liste}/membres")->assertOk();
+    expect(array_column($membres->json('data'), 'export', 'last_name'))->toEqual(['Oppose' => 'retiree', 'Libre' => 'ouverte', 'Illisible' => 'ouverte'])
+        ->and($membres->getContent())->not->toContain('linkedin.com');
+    $audiences = $this->getJson("/api/v1/audiences/{$audience}/members")->assertOk();
+    expect(array_column($audiences->json('data'), 'last_name'))->toEqualCanonicalizing(['Libre', 'Illisible'])->and($audiences->getContent())->not->toContain('linkedin.com');
+});
+
+test('profil LinkedIn opposé : la personne reliée à ce contact sort des fichiers Personnes et Origines', function () {
+    OriginesJeu::allumer();
+    $ws = OriginesJeu::espace('axion-ia')->id;
+    config(['crm.ingest.business_workspace' => 'axion-ia']);
+    OriginesJeu::ouvrir($ws);
+    etoCompte($ws);
+    foreach (['oppose' => etoProfilOppose($ws, 'zz.oppose'), 'libre' => 'https://www.linkedin.com/in/zz.libre/'] as $nom => $lien) {
+        $c = F::contact($ws, $org = F::fiche($ws, "ZZ {$nom}"), 'Zed', $nom, ['linkedin_url' => $lien]);
+        $p = OriginesJeu::personne($ws, "zed@zz-{$nom}.example.test", [OriginesJeu::entree(['post_ref' => "post_ref_{$nom}"])], ['company_id' => $org, 'contact_id' => $c]);
+        DB::table('abonnements')->insert(['workspace_id' => $ws, 'personne_id' => $p, 'canal' => 'lettre', 'statut' => 'abonne', 'consent_at' => now(), 'dernier_evenement_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
+    }
+
+    foreach (['personnes', 'origines'] as $route) {
+        expect($this->get("/api/v1/crm/{$route}/export")->assertOk()->streamedContent())->toContain('zed@zz-libre')->not->toContain('zed@zz-oppose');
+    }
+});
+
+test('profil LinkedIn opposé : ni son adresse ni son numéro ne ressortent par la fiche ou par un collègue', function () {
+    $org = F::fiche($this->ws, 'ZZ', ['email_generic' => 'Zoe@zz.example.test', 'phone' => '01 99 00 00 91', 'best_email_confidence' => 'A']);
+    F::contact($this->ws, $org, 'Zoe', 'REFUSE', ['email' => 'zoe@zz.example.test', 'phone' => '+33199000091', 'linkedin_url' => etoProfilOppose($this->ws, 'zz.refuse')]);
+    F::contact($this->ws, $org, 'Bob', 'COLLEGUE', ['email' => 'bob@zz.example.test', 'phone' => '+33 1 99 00 00 91']);
+
+    $l = etoLignes($this, 'companies/export', 'Dénomination')['ZZ'];
+    expect($l['Email'])->toBe('')->and($l['Téléphone'])->toBe('')->and($l['Contacts / dirigeants'])->toBe('Bob COLLEGUE bob@zz.example.test');
+});
+
+test('profil LinkedIn opposé : l’aperçu d’audience, la liste des destinataires et la fiche écartent la personne', function () {
+    $tag = F::tag($this->ws, 'zz-cible');
+    $org = F::fiche($this->ws, 'ZZ', ['joignabilite' => Joignabilite::EMAIL_VALIDE]);
+    F::lier($this->ws, $org, $tag);
+    foreach (['oppose' => etoProfilOppose($this->ws, 'zz.oppose'), 'libre' => 'https://www.linkedin.com/in/zz.libre/'] as $nom => $lien) {
+        $id[$nom] = F::contact($this->ws, $org, 'Zed', $nom, ['email' => "{$nom}@zz.example.test", 'linkedin_url' => $lien, 'metadata' => json_encode(['email_verification' => etoValide("{$nom}@zz.example.test")])]);
+    }
+    $r = app(ResolveurDestinataires::class)->resoudre($this->ws, ['all' => [['field' => 'tags', 'op' => 'contains_any', 'value' => ['zz-cible']]]], new ReglageDestinataires, null);
+    expect(array_column($r['lignes'], 'email'))->toBe(['libre@zz.example.test'])->and($r['exclues']['opposition'])->toBe(1);
+
+    DB::table('tags')->where('id', $tag)->update(['slug' => FichesProtegees::TAG_ORGANISATEURS]);
+    $fichier = tempnam(sys_get_temp_dir(), 'eto');
+    try {
+        expect(Artisan::call('crm:campagne:destinataires', ['segment' => Segments::ORGANISATEURS_EVENEMENTS, 'sortie' => $fichier]))->toBe(0)
+            ->and(F::compteur(Artisan::output(), 'ecartees_opposition'))->toBe(1)
+            ->and((string) file_get_contents($fichier))->toContain('libre@zz')->not->toContain('oppose@zz');
+    } finally {
+        unlink($fichier);
+    }
+
+    DB::table('contacts')->where('id', $id['libre'])->update(['email' => null]);
+    expect($this->getJson("/api/v1/companies/{$org}")->assertOk()->json('joignabilite'))->toBe(Joignabilite::EMAIL_INTERDIT)
+        ->and(Artisan::call('crm:joignabilite:calculer', ['--workspace' => F::slug($this->ws)]))->toBe(0)
+        ->and(DB::table('companies')->where('id', $org)->value('joignabilite'))->toBe(Joignabilite::EMAIL_INTERDIT);
+});
+
+test('entreprises, médias, journalistes : aucune cellule ne s’ouvre comme une formule', function () {
+    $org = F::fiche($this->ws, '=CMD()', ['phone' => '+33199000095', 'enseigne' => '@SUM(A1)', 'city_name' => '-2+3']);
+    F::contact($this->ws, $org, '=LIEN()', 'Zed');
+    $m = DB::table('media')->insertGetId(['workspace_id' => $this->ws, 'name' => '=CMD()', 'media_type' => 'radio', 'publisher' => '+1']);
+    DB::table('journalists')->insert(['workspace_id' => $this->ws, 'media_id' => $m, 'first_name' => 'Jo', 'last_name' => 'Martin', 'role' => '=CMD()']);
+
+    foreach (['companies/export' => 'Dénomination', 'media/export' => 'Nom', 'journalists/export' => 'Nom'] as $route => $cle) {
+        $cellules = array_merge(...array_map('array_values', array_values(etoLignes($this, $route, $cle))));
+        expect(array_values(preg_grep('/^[=+@\\-]/', $cellules)))->toBe([], $route)->and($cellules)->toContain("'=CMD()");
+    }
+});
+
+test('entreprises : deux fichiers de la même base sont identiques, les personnes dans l’ordre de leur saisie', function () {
+    $org = F::fiche($this->ws, 'ZZ');
+    $ids = array_map(fn (string $n): int => F::contact($this->ws, $org, 'Zed', $n), ['Un', 'Deux', 'Trois']);
+    DB::table('contacts')->where('id', $ids[0])->update(['role' => 'Gérant']); // la ligne change de place dans la table
+
+    expect(etoLignes($this, 'companies/export', 'Dénomination')['ZZ']['Contacts / dirigeants'])->toBe('Zed Un (Gérant) | Zed Deux | Zed Trois');
 });

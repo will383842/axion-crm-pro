@@ -53,6 +53,14 @@ describe('exports et oppositions', () => {
     expect(csv).not.toContain('ZZ 2');
   });
 
+  it('liste manuelle : aucune cellule ne s’ouvre comme une formule', async () => {
+    exporterMembres('liste.csv', [membre(1, { denomination: '=CMD()', last_name: '+33', first_name: '-1', role: '@SUM(A1)' }), membre(2, { denomination: 'ZZ = 2' })]);
+    const csv = await lireTexte(fichiers[0] as Blob);
+    expect(csv).toContain(`"'=CMD()"`);
+    expect(csv).toContain('"ZZ = 2"');
+    expect(csv).not.toMatch(/"[=+@-]/);
+  });
+
   it.each([['illisible' as const], [undefined]])('liste manuelle : oppositions %s, aucun fichier', (etat) => {
     const inconnue = membre(2, {});
     if (etat === undefined) delete inconnue.export;

@@ -104,11 +104,16 @@ final class TotalListe
      * encore servie IMMÉDIATEMENT et le recalcul part en différé, sous verrou.
      * Au-delà, plus rien en cache : le comptage redevient synchrone.
      *
+     * Un jour (24/12/2026), et non plus 15 minutes : passé un quart d'heure
+     * sans visite, l'écran suivant recomptait tout PENDANT la requête (mesuré :
+     * 4 M de passages, 0,5 s à chaud, plusieurs secondes à froid). La valeur
+     * ancienne est rendue tout de suite, puis recalculée après la réponse.
+     *
      * Avec `Cache::remember`, l'expiration provoquerait une ruée — dix sessions
      * simultanées lanceraient dix comptages de 490 ms à la même seconde. Le
      * verrou de `flexible` fait qu'un seul recalcule.
      */
-    public const PERIME_SECONDES = 900;
+    public const PERIME_SECONDES = ChiffreLent::PERIME_SECONDES;
 
     /** Verrou de rafraîchissement, BORNÉ (cf. piège n°2 en tête de classe). */
     private const VERROU_SECONDES = 30;
@@ -158,6 +163,24 @@ final class TotalListe
         return is_numeric($charge)
             ? (int) $charge
             : WorkspaceContext::run($workspaceId, static fn (): int => (clone $base)->getCountForPagination());
+    }
+
+    /**
+     * Le même total, sans jamais faire attendre l'écran : `null` = pas encore
+     * connu (rien en cache et comptage trop long). Cf. `ChiffreLent`.
+     */
+    public static function pourOuInconnu(Builder $requete, string $workspaceId, bool $tenter = true): ?int
+    {
+        $base = clone $requete;
+        $valeur = ChiffreLent::lire(
+            self::cle($workspaceId, $base),
+            $workspaceId,
+            self::FRAIS_SECONDES,
+            static fn (): int => (clone $base)->getCountForPagination(),
+            $tenter,
+        );
+
+        return is_numeric($valeur) ? (int) $valeur : null;
     }
 
     /**

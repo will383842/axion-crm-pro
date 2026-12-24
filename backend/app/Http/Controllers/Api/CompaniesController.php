@@ -15,6 +15,7 @@ use App\Jobs\EnrichCompanyJob;
 use App\Models\Company;
 use App\Services\Email\EmailConfidenceService;
 use App\Services\Waterfall\WaterfallOrchestrator;
+use App\Support\ChiffreLent;
 use App\Support\CompanyQueryFilters;
 use App\Support\DelaiRequeteSql;
 use App\Support\EligibiliteCampagne;
@@ -23,6 +24,7 @@ use App\Support\MasquageCoordonnees;
 use App\Support\PlafondExport;
 use App\Support\TotalListe;
 use App\Support\WorkspaceContext;
+use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\JsonResponse;
@@ -155,8 +157,27 @@ class CompaniesController extends ApiController
             // et clé de cache inchangés) moins les fermées (petit index
             // partiel). Cf. `App\Support\EntreprisesFermees`.
             $fermees = EntreprisesFermees::mode($r->query('fermees'));
-            $total = EntreprisesFermees::total($query->toBase(), $fermees, $workspaceId);
+            $total = EntreprisesFermees::totalOuInconnu($query->toBase(), $fermees, $workspaceId);
             EntreprisesFermees::appliquer($query, $fermees);
+
+            // Total pas encore connu (cache vide, base trop grande pour compter
+            // dans le délai) : la page part tout de suite, sans total ni nombre
+            // de pages. `suite` dit s'il y a une page d'après.
+            if ($total === null) {
+                $numero = min(1_000_000, max(1, (int) $r->query('page', 1)));
+                $lues = $query->offset(($numero - 1) * $perPage)->limit($perPage + 1)->get();
+
+                return $this->ok([
+                    'data' => MasquageCoordonnees::masquerSiRequis($lues->take($perPage)->values()->all()),
+                    'meta' => [
+                        'total' => null,
+                        'per_page' => $perPage,
+                        'current_page' => $numero,
+                        'last_page' => null,
+                        'suite' => $lues->count() > $perPage,
+                    ],
+                ]);
+            }
 
             $page = $query->paginate(
                 $perPage,
@@ -201,7 +222,8 @@ class CompaniesController extends ApiController
 
             return $this->ok([
                 'data' => [],
-                'meta' => ['total' => 0, 'per_page' => $perPage, 'current_page' => 1, 'last_page' => 1],
+                // Lecture impossible : le total est inconnu, pas nul.
+                'meta' => ['total' => null, 'per_page' => $perPage, 'current_page' => 1, 'last_page' => 1],
                 'degraded' => true,
             ]);
         }
@@ -298,23 +320,46 @@ class CompaniesController extends ApiController
             return $this->ok(['data' => []]);
         }
 
-        /** @var list<array{code: string, count: int}> $pays */
-        $pays = Cache::remember('crm:companies:pays:' . $espace, 300, function () use ($espace): array {
-            return DB::table('companies')
-                ->where('workspace_id', $espace)
-                ->whereNull('deleted_at')
-                ->whereNotNull('country_code')
-                ->where('country_code', '!=', '')
+        $pays = ChiffreLent::lire(self::clePays($espace), $espace, 300, self::calculPays($espace));
+
+        // `null` : pas encore compté. L'écran ne propose que « Tous pays » et redemande.
+        return $this->ok($pays === null ? ['data' => [], 'calcul_en_cours' => true] : ['data' => $pays]);
+    }
+
+    public static function clePays(string $espace): string
+    {
+        return 'crm:companies:pays:v2:' . $espace;
+    }
+
+    /**
+     * Les fiches par pays, SANS relire toute la table : grouper par
+     * `country_code` coûtait un balayage complet (aucun index ne porte cette
+     * colonne pour la France). On compte les pays étrangers (petit index partiel
+     * `idx_companies_workspace_country_nature`, hors France), et la France PAR
+     * DIFFÉRENCE avec le total, lu dans l'index des compteurs. La colonne est
+     * obligatoire et de forme « deux lettres » : la différence est exacte.
+     *
+     * @return Closure(): list<array{code: string, count: int}>
+     */
+    public static function calculPays(string $espace): Closure
+    {
+        return static function () use ($espace): array {
+            $fiches = static fn () => DB::table('companies')->where('workspace_id', $espace)->whereNull('deleted_at');
+            $comptes = $fiches()
+                ->whereRaw("country_code <> 'FR'::bpchar")
                 ->selectRaw('country_code as code, count(*) as count')
                 ->groupBy('country_code')
-                ->orderByDesc('count')
-                ->orderBy('code')
                 ->get()
-                ->map(fn (object $l): array => ['code' => trim((string) $l->code), 'count' => (int) $l->count])
+                ->map(static fn (object $l): array => ['code' => trim((string) $l->code), 'count' => (int) $l->count])
                 ->all();
-        });
+            $france = $fiches()->count() - array_sum(array_column($comptes, 'count'));
+            if ($france > 0) {
+                $comptes[] = ['code' => 'FR', 'count' => $france];
+            }
+            usort($comptes, static fn (array $a, array $b): int => [$b['count'], $a['code']] <=> [$a['count'], $b['code']]);
 
-        return $this->ok(['data' => $pays]);
+            return $comptes;
+        };
     }
 
     /**

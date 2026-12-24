@@ -153,6 +153,23 @@ final class EntreprisesFermees
         return max(0, TotalListe::pour($base, $workspaceId) - $fermees);
     }
 
+    /** Le même total, `null` tant qu'il n'est pas connu : l'écran n'attend pas (cf. `ChiffreLent`). */
+    public static function totalOuInconnu(Builder $base, string $mode, string $workspaceId): ?int
+    {
+        if ($mode === self::INCLURE) {
+            return TotalListe::pourOuInconnu($base, $workspaceId);
+        }
+        if ($mode === self::SEULES) {
+            return TotalListe::pourOuInconnu(self::appliquer(clone $base, self::SEULES), $workspaceId);
+        }
+
+        $toutes = TotalListe::pourOuInconnu($base, $workspaceId);
+        // Le premier comptage a dépassé : le second se fera après la réponse, lui aussi.
+        $fermees = TotalListe::pourOuInconnu(self::appliquer(clone $base, self::SEULES), $workspaceId, $toutes !== null);
+
+        return $toutes === null || $fermees === null ? null : max(0, $toutes - $fermees);
+    }
+
     /**
      * Le total d'une liste de CONTACTS selon le mode, PAR DIFFÉRENCE (cf.
      * en-tête) : tous les contacts (plan inchangé, 1,3 M de lignes) moins ceux

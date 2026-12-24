@@ -125,7 +125,10 @@ class ContactsHubController extends ConsoleController
     {
         $workspaceId = $this->businessWorkspace($request);
 
-        return $this->ok(CompteursHub::pour($workspaceId) + [
+        $compteurs = CompteursHub::pourOuInconnu($workspaceId)
+            ?? ['total' => null, 'by_relation_type' => null, 'by_lifecycle_stage' => null, 'computed_at' => null, 'calcul_en_cours' => true];
+
+        return $this->ok($compteurs + [
             'fresh_for_seconds' => CompteursHub::FRAIS_SECONDES,
             // G1-E : les gestes « Contacts » (fiche, appel, rappel, export) existent côté serveur.
             'gestes_fiches' => true,

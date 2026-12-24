@@ -3,6 +3,7 @@
 namespace App\Crm\Console;
 
 use App\Crm\Taxonomy;
+use App\Support\ChiffreLent;
 use App\Support\DelaiRequeteSql;
 use App\Support\EntreprisesFermees;
 use App\Support\WorkspaceContext;
@@ -54,7 +55,7 @@ final class CompteursHub
      * servie (immédiatement) mais un recalcul part en différé. Au-delà, plus
      * rien en cache : le calcul redevient synchrone.
      */
-    public const PERIME_SECONDES = 3600;
+    public const PERIME_SECONDES = ChiffreLent::PERIME_SECONDES;
 
     /**
      * `v1` dans la clé : le jour où la forme de la charge utile change, la
@@ -99,6 +100,29 @@ final class CompteursHub
     }
 
     /**
+     * Les mêmes compteurs, `null` tant qu'ils ne sont pas connus : l'écran ne
+     * paie plus le calcul (mesuré jusqu'à 20 s à froid). Cf. `ChiffreLent`.
+     *
+     * @return array{total: int, by_relation_type: array<string, int>, by_lifecycle_stage: array<string, int>, computed_at: string}|null
+     */
+    public static function pourOuInconnu(string $workspaceId): ?array
+    {
+        $charge = ChiffreLent::lire(
+            self::cle($workspaceId),
+            $workspaceId,
+            self::FRAIS_SECONDES,
+            static fn (): array => self::calculer($workspaceId, elargirDelai: false),
+        );
+        // Forme inconnue laissée par une version antérieure : `pour()` recalcule.
+        if (is_array($charge) && ! isset($charge['total'], $charge['by_relation_type'], $charge['by_lifecycle_stage'], $charge['computed_at'])) {
+            return self::pour($workspaceId);
+        }
+
+        /** @var array{total: int, by_relation_type: array<string, int>, by_lifecycle_stage: array<string, int>, computed_at: string}|null $charge */
+        return $charge;
+    }
+
+    /**
      * Oublie les compteurs d'un workspace — à appeler depuis les écritures de la
      * console qui déplacent une fiche d'une case à l'autre (changement d'étape
      * en masse). Volontairement PAS branché sur les écritures de la collecte :
@@ -124,7 +148,7 @@ final class CompteursHub
      *
      * @return array{total: int, by_relation_type: array<string, int>, by_lifecycle_stage: array<string, int>, computed_at: string}
      */
-    public static function calculer(string $workspaceId): array
+    public static function calculer(string $workspaceId, bool $elargirDelai = true): array
     {
         /** @var array<string, int> $byType */
         $byType = array_fill_keys(Taxonomy::BUSINESS_RELATION_TYPES, 0);
@@ -154,7 +178,8 @@ final class CompteursHub
         // premier affichage, différé ensuite — donc sous le délai de 15 s des
         // écrans : sans élargissement local, il échouerait à chaque fois et
         // les pastilles ne s'afficheraient plus jamais.
-        $rows = DelaiRequeteSql::etendu(120, static fn () => WorkspaceContext::run($workspaceId, static fn () => DB::table('companies')
+        $delai = static fn (callable $lecture): mixed => $elargirDelai ? DelaiRequeteSql::etendu(120, $lecture) : $lecture();
+        $rows = $delai(static fn () => WorkspaceContext::run($workspaceId, static fn () => DB::table('companies')
             ->selectRaw('relation_type, lifecycle_stage, count(*) AS total')
             ->where('workspace_id', $workspaceId)
             ->whereNull('deleted_at')
@@ -165,7 +190,7 @@ final class CompteursHub
         // DIFFÉRENCE (cf. `EntreprisesFermees`) : le comptage de toutes garde
         // son parcours d'index couvrant, celui des fermées passe par leur
         // petit index partiel `idx_companies_ws_fermees`.
-        $fermees = DelaiRequeteSql::etendu(120, static fn () => WorkspaceContext::run($workspaceId, static fn () => EntreprisesFermees::appliquer(
+        $fermees = $delai(static fn () => WorkspaceContext::run($workspaceId, static fn () => EntreprisesFermees::appliquer(
             DB::table('companies')
                 ->selectRaw('relation_type, lifecycle_stage, count(*) AS total')
                 ->where('workspace_id', $workspaceId)

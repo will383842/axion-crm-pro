@@ -41,10 +41,20 @@ class ScraperRunsController extends ApiController
             // (5,2 s mesurées sous le rôle applicatif). Le total est servi
             // depuis le cache de `TotalListe` (60 s frais, 15 min périmé).
             $parPage = min(100, max(1, (int) $r->query('per_page', 25)));
-            $total = $workspaceId !== null
-                ? TotalListe::pour($query->toBase(), (string) $workspaceId)
-                : null;
-            $page = $query->paginate($parPage, ['*'], 'page', null, $total);
+            $numero = min(1_000_000, max(1, (int) $r->query('page', 1)));
+            if ($workspaceId !== null) {
+                $total = TotalListe::pourOuInconnu($query->toBase(), (string) $workspaceId);
+                // Total pas encore connu : les passages s'affichent, le total suivra.
+                if ($total === null) {
+                    $lues = $query->offset(($numero - 1) * $parPage)->limit($parPage + 1)->get();
+
+                    return $this->ok([
+                        'data' => $lues->take($parPage)->values()->all(),
+                        'meta' => ['total' => null, 'per_page' => $parPage, 'current_page' => $numero, 'last_page' => null, 'suite' => $lues->count() > $parPage],
+                    ]);
+                }
+            }
+            $page = $query->paginate($parPage, ['*'], 'page', null, $total ?? null);
 
             return $this->ok([
                 'data' => $page->items(),
@@ -59,8 +69,14 @@ class ScraperRunsController extends ApiController
             Log::error('scraper-runs.index failed', ['exception' => $e->getMessage()]);
             report($e);
 
-            return $this->ok(['data' => [], 'meta' => ['total' => 0], 'degraded' => true]);
+            return $this->ok(['data' => [], 'meta' => ['total' => null], 'degraded' => true]);
         }
+    }
+
+    /** Le total de la liste, pour le réchauffage : même requête et même clé que `index()`. */
+    public static function rechaufferTotal(string $workspaceId): int
+    {
+        return TotalListe::pour(ScraperRun::query()->where('workspace_id', $workspaceId)->toBase(), $workspaceId);
     }
 
     /**

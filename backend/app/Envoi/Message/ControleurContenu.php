@@ -78,9 +78,8 @@ final class ControleurContenu
             }
         }
 
-        if (self::trouve('/(?<![a-z0-9-])axion-ia\.com/i', $tout)
-            || self::trouve('/(?<![a-z0-9-])axion-ia\.com/i', $sansBalises)) {
-            $motifs[] = MotifLien::CONTENU_SITE_PRINCIPAL . ' (domaine principal) interdit : utiliser le domaine d\'envoi.';
+        if (self::viseLeSite($brut, $tout, $sansBalises)) {
+            $motifs[] = MotifLien::CONTENU_SITE_PRINCIPAL . ' (domaine principal) interdit : utiliser le domaine d\'envoi. Le nom du site, écrit sans lien, est permis.';
         }
 
         if (self::trouve('/grenoble/iu', $tout) || self::trouve('/grenoble/iu', $sansBalises)) {
@@ -116,6 +115,39 @@ final class ControleurContenu
     private static function doute(): MessageRefuse
     {
         return new MessageRefuse(['Contenu refusé : analyse impossible (doute = blocage).']);
+    }
+
+    /**
+     * Le NOM du site principal, en toutes lettres dans une phrase, est permis dès le premier message (plan d'envoi, lot 5 bis). Tout le reste est
+     * refusé : lien, adresse, sous-domaine, chemin, texte d'un lien, repli d'une variable, écriture masquée ou coupée par une balise.
+     * On ne liste pas les contournements : chaque occurrence doit être un nom nu, présent tel quel dans le texte d'origine.
+     */
+    private static function viseLeSite(string $brut, string $tout, string $sansBalises): bool
+    {
+        $partout = '/(?<![a-z0-9-])axion-ia\.com/i';
+        $n = self::compter($partout, $tout);
+        if ($n === 0 && self::compter($partout, $sansBalises) === 0) {
+            return false;
+        }
+        if (! mb_check_encoding(rawurldecode($brut), 'UTF-8')) {
+            return true; // décodage douteux : on ne sait pas ce que le lecteur verra (doute = blocage)
+        }
+        // Ni collé à ce qui ferait un hôte, une adresse ou un lien, ni prolongé par un domaine, un port ou un chemin.
+        $nu = '~(?<![\p{L}\p{N}\p{M}_.@/\\\\:%=&{}|-])axion-ia\.com(?![\p{L}\p{N}\p{M}_@/\\\\%=&{|-]|\.[\p{L}\p{N}/\\\\?#]|:[\p{N}/\\\\]|[?#][^\s"\'<>()])~iu';
+
+        return array_unique([$n, self::compter($partout, $sansBalises), self::compter($partout, $brut), self::compter($nu, $tout), self::compter($nu, $sansBalises)]) !== [$n]
+            || self::trouve('/<a\b[^>]*>(?:(?!<\/a\b).)*axion-ia\.com/is', $tout)
+            || self::trouve('/\{\{(?:(?!\}\}).)*axion-ia\.com/is', $tout);
+    }
+
+    private static function compter(string $motif, string $sujet): int
+    {
+        $n = preg_match_all($motif, $sujet);
+        if ($n === false) {
+            throw self::doute();
+        }
+
+        return $n;
     }
 
     /** preg_match booléen ; un échec de regex (false) refuse le message au lieu de passer. */

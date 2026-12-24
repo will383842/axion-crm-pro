@@ -94,8 +94,8 @@ final class StatutTelephone
         $numeros = array_filter($numeros, static fn (int $id): bool => $etats[$id] === self::OUVERT, ARRAY_FILTER_USE_KEY); // une marque suffit
         try {
             [$refuses, $partages, $connus] = $numeros === [] ? [[], [], []] : DB::transaction(function () use ($workspaceId, $numeros, $siens): array {
-                $refuses = NumeroOppose::lesquels($workspaceId, array_merge(...array_values($numeros)), listes: $this->lues?->listes);
-                ['personnes' => $connus, 'numeros' => $sansNom] = EcartTelephone::refusAuMemeNumero($workspaceId, $numeros, $refuses, $this->lues?->marquees);
+                $refuses = NumeroOppose::lesquels($workspaceId, array_merge(...array_values($numeros)), lues: $this->lues);
+                ['personnes' => $connus, 'numeros' => $sansNom] = EcartTelephone::refusAuMemeNumero($workspaceId, $numeros, $refuses, $this->lues);
                 $refuses = array_values(array_unique([...$refuses, ...$sansNom]));
                 // Refusés, et portés par une AUTRE fiche de la personne : seuls ceux-là demandent de savoir s'ils sont partagés.
                 $ailleurs = array_merge([], ...array_map(static fn (int $id): array => array_intersect(array_diff($numeros[$id], [$siens[$id] ?? null]), $refuses), array_keys($numeros)));

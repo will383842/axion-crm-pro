@@ -236,7 +236,8 @@ class JournalistsController extends ApiController
         $query->select('journalists.*')
             ->selectRaw(QuarantaineSite::journalisteSql('journalists') . ' AS email_en_quarantaine')
             ->selectRaw('(SELECT m.siren FROM media m WHERE m.id = journalists.media_id) AS siren')
-            ->selectRaw('(SELECT c.siren FROM media m JOIN companies c ON c.id = m.company_id WHERE m.id = journalists.media_id) AS siren_lie');
+            ->selectRaw('(SELECT c.siren FROM media m JOIN companies c ON c.id = m.company_id WHERE m.id = journalists.media_id) AS siren_lie')
+            ->selectRaw("'https://www.linkedin.com/in/' || journalists.linkedin_slug AS linkedin_url");
 
         return FichierCsv::preparer((string) $workspaceId, $filename, function ($out, OppositionsExport $oppositions) use ($query, $header): void {
             fputcsv($out, $header);

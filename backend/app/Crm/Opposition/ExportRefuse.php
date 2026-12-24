@@ -6,7 +6,7 @@ use Illuminate\Http\JsonResponse;
 use RuntimeException;
 
 /** Une liste d'opposition n'a pas pu être lue : rien ne sort. Sans l'erreur d'origine, qui peut citer une adresse ou un numéro. */
-final class OppositionsIllisibles extends RuntimeException
+final class ExportRefuse extends RuntimeException
 {
     public function __construct()
     {

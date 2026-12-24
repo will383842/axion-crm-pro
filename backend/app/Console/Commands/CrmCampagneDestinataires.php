@@ -11,8 +11,8 @@ use App\Crm\Doublons\AdressesPartagees;
 use App\Crm\Emails\VerificationEmail;
 use App\Crm\Evenements\EvenementAVenir;
 use App\Crm\Federations\EtiquettesFederation;
+use App\Crm\Opposition\ExportRefuse;
 use App\Crm\Opposition\OppositionsExport;
-use App\Crm\Opposition\OppositionsIllisibles;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
@@ -238,7 +238,7 @@ class CrmCampagneDestinataires extends Command
         try {
             $opposees = WorkspaceContext::run($workspaceId, static fn (): array => (new OppositionsExport($workspaceId))
                 ->adresses(array_map(static fn (array $occ): array => array_column($occ, 'siren'), $parAdresse)));
-        } catch (OppositionsIllisibles $e) {
+        } catch (ExportRefuse $e) {
             $this->error($e->getMessage());
 
             return self::FAILURE;

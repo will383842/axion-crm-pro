@@ -7,10 +7,16 @@
 use App\Crm\Campagnes\ReglageDestinataires;
 use App\Crm\Campagnes\ResolveurDestinataires;
 use App\Crm\Campagnes\Segments;
+use App\Crm\Collecte\NumeroOppose;
+use App\Crm\Collecte\OppositionParCanal;
 use App\Crm\Emails\VerificationEmail;
 use App\Crm\FichesProtegees;
 use App\Crm\Joignabilite\Joignabilite;
 use App\Crm\NePasDemarcher\NePasDemarcher;
+use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\OppositionsExport;
+use App\Crm\Opposition\OppositionsTelephone;
+use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Models\User;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
@@ -128,6 +134,69 @@ test('entreprises : l’opposition est lue dans chaque lot, et dans le seul espa
         ->and($l['ZZ 10']['Téléphone'])->toBe('+33199010010')->and($l['ZZ 11']['Téléphone'])->toBe('+33199010011');
 });
 
+test('personne opposée par son profil LinkedIn : elle ne sort plus, comme à l’écran ; un lien illisible ne prouve rien', function () {
+    OriginesJeu::allumer();
+    $org = F::fiche($this->ws, 'ZZ LIEN', ['siren' => '941000081']);
+    foreach (['Oppose' => 'https://www.linkedin.com/in/zz.oppose/', 'Libre' => 'https://www.linkedin.com/in/zz.libre/', 'Illisible' => 'https://www.linkedin.com/company/zz/'] as $nom => $lien) {
+        $ids[] = F::contact($this->ws, $org, 'Zed', $nom, ['email' => Str::lower($nom) . '@zz-lien.example.test', 'linkedin_url' => $lien]);
+    }
+    WorkspaceContext::run($this->ws, fn () => (new RegistreOppositionLinkedin)->inscrire($this->ws, 'https://www.linkedin.com/in/zz.oppose', 'fictive', 'test', 'manuel'));
+
+    foreach ([$this->get('/api/v1/companies/export'), $this->post('/api/v1/crm/contacts/export', ['contact_ids' => $ids])] as $r) {
+        expect($r->assertOk()->streamedContent())->toContain('libre@zz-lien')->toContain('illisible@zz-lien')->not->toContain('oppose@zz-lien');
+    }
+});
+
+test('entreprises : le nombre de requêtes par lot reste bas quand rien n’est opposé ailleurs', function () {
+    $semer = fn (int $de, int $a) => DB::table('companies')->insert(array_map(fn (int $i): array => ['workspace_id' => $this->ws, 'siren' => (string) (943000000 + $i),
+        'denomination' => "ZZ {$i}", 'phone' => '+331' . (99020000 + $i), 'created_at' => now(), 'updated_at' => now()], range($de, $a)));
+    $compter = function (): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $this->get('/api/v1/companies/export')->assertOk();
+        DB::disableQueryLog();
+
+        return count(DB::getQueryLog());
+    };
+    $semer(1, 500);
+    $un = $compter();
+    $semer(501, 1500);
+    expect($compter() - $un)->toBeLessThanOrEqual(2 * 6); // deux lots de plus : lecture des fiches, relations, registre et « ne pas démarcher »
+});
+
+test('lues une fois pour l’export ou à chaque lot, les oppositions par téléphone disent la même chose, quelle que soit leur source', function () {
+    $n = fn (int $i): string => '+3363997' . str_pad((string) $i, 4, '0', STR_PAD_LEFT);
+    $site = (string) Str::uuid();
+    DB::table('collecte_sites')->insert(['id' => $site, 'workspace_id' => $this->ws, 'domaine' => 'zz.example.test']);
+    $prospect = function (string $nom, string $tel) use ($site): string {
+        DB::table('commerciaux_collectes')->insert(['id' => $id = (string) Str::uuid(), 'workspace_id' => $this->ws, 'site_id' => $site, 'url' => "https://zz.example.test/{$nom}", 'moteur' => 'http', 'nom' => $nom, 'telephone' => $tel]);
+
+        return $id;
+    };
+    $org = F::fiche($this->ws, 'ZZ');
+    F::opposerNumero($this->ws, $n(1));                                                                                              // registre
+    DB::table('opt_out')->insert(['phone' => '06 39 97 00 02', 'scope' => 'business', 'source' => 'test', 'created_at' => now()]);      // en clair
+    DB::table('opt_out')->insert(['phone' => '06 39 97 00 03 / 04', 'scope' => 'business', 'source' => 'test', 'created_at' => now()]); // mal écrit
+    F::contact($this->ws, $org, 'Zoe', 'MARQUEE', ['phone' => $n(5), 'metadata' => json_encode(['telephone_ecarte_le' => '2026-12-01'])]); // marque
+    OriginesJeu::personne($this->ws, 'zz@example.test', [], ['phone' => $n(6), 'last_name' => 'Opposee', 'opposition_at' => now()]);  // personne
+    $m = DB::table('media')->insertGetId(['workspace_id' => $this->ws, 'name' => 'ZZ', 'media_type' => 'radio']);
+    DB::table('journalists')->insert(['workspace_id' => $this->ws, 'media_id' => $m, 'last_name' => 'Efface', 'phone' => $n(7), 'opt_out' => true, 'deleted_at' => now()]);
+    $porte = $prospect('porte', $n(8));                                                                                               // prospect
+    $passe = $prospect('passe', $n(10));
+    DB::table('commerciaux_collectes_historique')->insert(['workspace_id' => $this->ws, 'commercial_id' => $passe, 'champ' => 'telephone', 'valeur' => $n(9)]);
+    foreach ([$porte, $passe] as $id) {
+        (new OppositionParCanal)->enregistrer($this->ws, $id, 'appel', 'test');
+    }
+    $prospect('libre', $n(11));
+
+    $numeros = array_map($n, range(1, 12));
+    $lire = fn (?OppositionsTelephone $lues): array => [NumeroOppose::lesquels($this->ws, $numeros, lues: $lues), EcartTelephone::refusAuMemeNumero($this->ws, [0 => $numeros], lues: $lues)];
+    [$parLot, $enUneFois] = WorkspaceContext::run($this->ws, fn (): array => [$lire(null), $lire(OppositionsTelephone::lire($this->ws))]);
+    expect($enUneFois)->toEqualCanonicalizing($parLot);
+    $fermes = WorkspaceContext::run($this->ws, fn (): array => (new OppositionsExport($this->ws))->numeros($numeros));
+    expect(array_values(array_diff($numeros, array_map('strval', array_keys($fermes)))))->toBe([$n(11), $n(12)]);
+});
+
 test('oppositions illisibles : chaque export est refusé avec un message, jamais un fichier partiel', function () {
     $org = F::fiche($this->ws, 'ZZ A', ['phone' => '+33199000001', 'email_generic' => 'a@zz-a.example.test']);
     F::contact($this->ws, $org, 'Ada', 'A', ['email' => 'ada@zz-a.example.test']);
@@ -146,7 +215,7 @@ test('oppositions illisibles : chaque export est refusé avec un message, jamais
 });
 
 test('médias et journalistes : organisation opposée retirée, numéro opposé vidé', function () {
-    foreach (['ZZ OPPOSE' => ['941000021', 'Durand'], 'ZZ EXCLU' => ['941000022', 'Petit'], 'ZZ OUVERT' => ['941000023', 'Martin'], 'ZZ DEUX' => ['941000024', 'Leroy']] as $nom => [$siren, $personne]) {
+    foreach (['ZZ OPPOSE' => ['941000021', 'Durand'], 'ZZ EXCLU' => ['941000022', 'Petit'], 'ZZ DEUX' => ['941000024', 'Leroy'], 'ZZ OUVERT' => ['941000023', 'Martin']] as $nom => [$siren, $personne]) {
         $n = substr($siren, -2);
         $m = DB::table('media')->insertGetId(['workspace_id' => $this->ws, 'company_id' => F::fiche($this->ws, $nom, ['siren' => $siren]), 'name' => $nom,
             'media_type' => 'radio', 'email' => "redac{$n}@zz.example.test", 'phone' => "+331990001{$n}"]);
@@ -157,6 +226,8 @@ test('médias et journalistes : organisation opposée retirée, numéro opposé 
     etoNePasDemarcher($this->ws, '941000022');
     F::opposerNumero($this->ws, '+33199000123');
     F::opposerNumero($this->ws, '+33639980123');
+    DB::table('journalists')->insert(['workspace_id' => $this->ws, 'media_id' => $m, 'first_name' => 'Jo', 'last_name' => 'Morel', 'linkedin_slug' => 'jo.morel', 'email' => 'jo.morel@zz.example.test']);
+    WorkspaceContext::run($this->ws, fn () => (new RegistreOppositionLinkedin)->inscrire($this->ws, 'https://www.linkedin.com/in/jo.morel', 'fictive', 'test', 'manuel'));
 
     $medias = etoLignes($this, 'media/export', 'Nom');
     expect(array_keys($medias))->toBe(['ZZ OUVERT'])->and($medias['ZZ OUVERT']['Téléphone'])->toBe('')->and($medias['ZZ OUVERT']['Email rédaction'])->toBe('redac23@zz.example.test');

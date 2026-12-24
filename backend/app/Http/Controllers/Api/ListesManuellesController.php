@@ -5,8 +5,8 @@ namespace App\Http\Controllers\Api;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\Listes\ImportListe;
 use App\Crm\Listes\ListesManuelles;
+use App\Crm\Opposition\ExportRefuse;
 use App\Crm\Opposition\OppositionsExport;
-use App\Crm\Opposition\OppositionsIllisibles;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\EmailAudience;
 use App\Models\ListeManuelle;
@@ -245,7 +245,7 @@ class ListesManuellesController extends ApiController
         }
         try {
             $opposees = (new OppositionsExport($espace))->opposees($juger);
-        } catch (OppositionsIllisibles) {
+        } catch (ExportRefuse) {
             $opposees = null;
         }
         foreach ($lignes as $i => $l) {

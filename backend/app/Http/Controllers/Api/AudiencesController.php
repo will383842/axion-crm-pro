@@ -7,8 +7,8 @@ use App\Crm\Campagnes\GardePresse;
 use App\Crm\Campagnes\ReglageDestinataires;
 use App\Crm\Campagnes\ResolveurDestinataires;
 use App\Crm\Campagnes\Segments;
+use App\Crm\Opposition\ExportRefuse;
 use App\Crm\Opposition\OppositionsExport;
-use App\Crm\Opposition\OppositionsIllisibles;
 use App\Crm\ProvenanceTiers\ProvenanceTiers;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Http\Requests\StoreEmailAudienceRequest;
@@ -261,7 +261,7 @@ class AudiencesController extends ApiController
             // ⚠️ `QueryException` EST une `RuntimeException` (via
             // `PDOException`) : sans ce garde, un dépassement du délai SQL
             // sortait en 422 avec le texte SQL brut. Il remonte en 503.
-            if (DelaiRequeteSql::estDepassement($e) || $e instanceof OppositionsIllisibles) {
+            if (DelaiRequeteSql::estDepassement($e) || $e instanceof ExportRefuse) {
                 throw $e;
             }
 

@@ -6,6 +6,7 @@ use App\Crm\Collecte\NumeroOppose;
 use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Telephone\NumerosDuChamp;
 use App\Models\Company;
+use App\Support\LinkedinSlug;
 use Closure;
 use Illuminate\Database\Eloquent\Collection as Fiches;
 use Illuminate\Support\Collection;
@@ -17,7 +18,7 @@ use Throwable;
  *
  * Une organisation opposée (SIREN au registre, « ne pas démarcher ») : la ligne est retirée. Une adresse ou un numéro opposé : la valeur est
  * vidée. Au doute sur un numéro (porté ailleurs par une personne qui refuse), la valeur est fermée ici, sans marquer personne.
- * Lecture seule, à appeler sous le contexte de l'espace. Une lecture en échec lève {@see OppositionsIllisibles} : jamais un export partiel.
+ * Lecture seule, à appeler sous le contexte de l'espace. Une lecture en échec lève {@see ExportRefuse} : jamais un export partiel.
  */
 final class OppositionsExport
 {
@@ -99,14 +100,30 @@ final class OppositionsExport
         [$numeros, $tous] = [$propres($numeros), $propres([...$numeros, ...$dejaLus])];
 
         return $tous === [] ? [] : $this->lire(fn (): array => array_fill_keys([
-            ...NumeroOppose::lesquels($this->espace, $numeros, listes: $this->telephone()->listes),
-            ...EcartTelephone::refusAuMemeNumero($this->espace, [0 => $tous], marquees: $this->telephone()->marquees)['portes'],
+            ...NumeroOppose::lesquels($this->espace, $numeros, lues: $this->telephone()),
+            ...EcartTelephone::refusAuMemeNumero($this->espace, [0 => $tous], lues: $this->telephone())['portes'],
         ], true));
     }
 
     /**
+     * Parmi ces profils, ceux qui sont opposés. Un lien illisible (page d'entreprise…) ne prouve aucun refus.
+     *
+     * @template K of array-key
+     *
+     * @param  array<K, mixed>  $liens
+     * @return array<K, true>
+     */
+    private function profils(array $liens): array
+    {
+        $lisibles = array_filter($liens, static fn (mixed $l): bool => is_string($l) && LinkedinSlug::normalize($l) !== null);
+        $opposes = $lisibles === [] ? [] : $this->lire(fn (): array => (new StatutOpposition)->profilsOpposes($this->espace, array_values($lisibles)));
+
+        return array_map(static fn (): bool => true, array_filter($lisibles, static fn (string $l): bool => $opposes[$l] ?? true));
+    }
+
+    /**
      * Ferme un lot de lignes à une adresse (`email`, `siren`, et `phone`, `contact_id` avec `$numeros`), EN MÉMOIRE : adresse ou organisation
-     * opposée, la ligne est retirée (un second SIREN, `siren_lie`, suffit) ; numéro opposé, ou personne reliée qui refuse les appels, il est vidé.
+     * opposée, la ligne est retirée (un second SIREN, `siren_lie`, ou le profil `linkedin_url`, suffit) ; numéro opposé, ou personne reliée qui refuse les appels, il est vidé.
      *
      * @template L of object
      *
@@ -116,7 +133,8 @@ final class OppositionsExport
     public function fermerLignes(Collection $lot, bool $numeros = false): Collection
     {
         $opposees = $this->opposees($lot->map(static fn (object $l): array => ['email' => $l->email ?? null, 'siren' => $l->siren ?? null])->all())
-            + $this->opposees($lot->filter(static fn (object $l): bool => ($l->siren_lie ?? null) !== null)->map(static fn (object $l): array => ['email' => null, 'siren' => $l->siren_lie ?? null])->all());
+            + $this->opposees($lot->filter(static fn (object $l): bool => ($l->siren_lie ?? null) !== null)->map(static fn (object $l): array => ['email' => null, 'siren' => $l->siren_lie ?? null])->all())
+            + $this->profils($lot->map(static fn (object $l): mixed => $l->linkedin_url ?? null)->all());
         $gardees = $lot->diffKeys($opposees)->values();
         $this->lignesExclues += count($opposees);
         if ($numeros) {
@@ -142,19 +160,20 @@ final class OppositionsExport
      */
     public function fermerFiches(Fiches $lot): Fiches
     {
-        $lignes = $standards = $telephones = [];
+        $lignes = $standards = $telephones = $liens = [];
         foreach ($lot as $f) {
             $lignes["f{$f->id}"] = ['email' => null, 'siren' => $f->siren];
             $lignes["g{$f->id}"] = ['email' => $f->email_generic, 'siren' => null];
             $standards[] = $f->phone;
             foreach ($f->contacts as $c) {
                 $lignes["c{$c->id}"] = ['email' => $c->email, 'siren' => null];
+                $liens["c{$c->id}"] = $c->linkedin_url;
                 if (trim((string) $c->phone) !== '') {
                     $telephones[(int) $c->id] = (string) $c->phone;
                 }
             }
         }
-        $opposees = $this->opposees($lignes);
+        $opposees = $this->opposees($lignes) + $this->profils($liens);
         $etats = $this->etats(array_keys($telephones));
         $numeros = $this->numeros($standards, array_values($telephones));
 
@@ -198,7 +217,7 @@ final class OppositionsExport
         $contacts = array_values(array_unique(array_filter($contacts)));
         $etats = $contacts === [] ? [] : (new StatutTelephone($this->telephone()))->pourContacts($this->espace, $contacts);
         if (in_array(StatutTelephone::INCONNU, $etats, true)) {
-            throw new OppositionsIllisibles; // `StatutTelephone` tait l'erreur de lecture : ici, elle refuse tout
+            throw new ExportRefuse; // `StatutTelephone` tait l'erreur de lecture : ici, elle refuse tout
         }
 
         return $etats;
@@ -215,7 +234,7 @@ final class OppositionsExport
      * @param  Closure(): T  $lecture
      * @return T
      *
-     * @throws OppositionsIllisibles
+     * @throws ExportRefuse
      */
     public function lire(Closure $lecture): mixed
     {
@@ -224,7 +243,7 @@ final class OppositionsExport
         } catch (Throwable $e) {
             JournalTelephone::erreur('opposition.export: oppositions illisibles, export refusé', ['workspace_id' => $this->espace], $e);
 
-            throw new OppositionsIllisibles;
+            throw new ExportRefuse;
         }
     }
 }

@@ -88,13 +88,13 @@ final class EcartTelephone
      *
      * @param  array<int, list<string>>  $numeros  par fiche
      * @param  list<string>  $fermes  champs déjà opposés dans une liste
-     * @param  array<int|string, list<stdClass>>|null  $marquees  {@see self::marquees()}, pour qui juge des milliers de fiches
+     * @param  OppositionsTelephone|null  $lues  oppositions déjà lues, pour qui juge des milliers de fiches
      * @return array{personnes: array<int, true>, numeros: list<string>, portes: list<string>} les fiches de qui a refusé ; les champs demandés
      *                                                                                         qu'une ligne opposée porte sans qu'on sache qui c'est
      *                                                                                         (sans nom) : seul le numéro est fermé ; et tous ceux
      *                                                                                         que porte qui a refusé, nommé ou non (exports)
      */
-    public static function refusAuMemeNumero(string $workspaceId, array $numeros, array $fermes = [], ?array $marquees = null): array
+    public static function refusAuMemeNumero(string $workspaceId, array $numeros, array $fermes = [], ?OppositionsTelephone $lues = null): array
     {
         $parChiffres = $champsDe = []; // écriture → fiches demandées, champs demandés
         foreach ($numeros as $id => $champs) {
@@ -109,12 +109,10 @@ final class EcartTelephone
             return ['personnes' => [], 'numeros' => [], 'portes' => []];
         }
         $chiffres = array_map('strval', array_keys($parChiffres));
-        $elles = [];
-        foreach (PersonneDuRefus::lire($workspaceId, 'id = ANY(?::bigint[])', ['{' . implode(',', array_keys($numeros)) . '}']) as $f) {
-            $elles[(int) $f->id] = $f;
-        }
+        $elles = null; // lues au premier refus trouvé : presque toujours, il n'y en a aucun
         $refus = $sansNom = $portes = [];
-        $juger = static function (PersonneDuRefus $p, string $champ, bool $doute = false) use (&$refus, &$sansNom, &$portes, $parChiffres, $champsDe, $elles): void {
+        $juger = static function (PersonneDuRefus $p, string $champ, bool $doute = false) use (&$refus, &$sansNom, &$portes, &$elles, $parChiffres, $champsDe, $numeros, $workspaceId): void {
+            $elles ??= array_column(PersonneDuRefus::lire($workspaceId, 'id = ANY(?::bigint[])', ['{' . implode(',', array_keys($numeros)) . '}']), null, 'id');
             $c = (string) preg_replace('/[^0-9]/', '', $champ);
             $portes += $champsDe[$c] ?? [];
             foreach ($doute ? [] : array_keys($parChiffres[$c] ?? []) as $id) {
@@ -128,18 +126,22 @@ final class EcartTelephone
         };
         DB::select("SELECT set_config('jit', 'off', true)"); // pour cette transaction : compiler coûte ici 200 ms, pour 1 ms de lecture
         // Une recherche par index et par numéro (`OFFSET 0` l'impose) : en une seule liste de plusieurs centaines d'écritures, Postgres lirait toute la table.
-        foreach ($marquees !== null ? array_merge([], ...array_values(array_intersect_key($marquees, $parChiffres))) : DB::select('SELECT c.* FROM unnest(?::text[]) AS n CROSS JOIN LATERAL (SELECT ' . PersonneDuRefus::COLONNES . " FROM contacts WHERE workspace_id = ? AND regexp_replace(phone, '[^0-9]', '', 'g') = n
+        foreach ($lues !== null ? array_merge([], ...array_values(array_intersect_key($lues->marquees, $parChiffres))) : DB::select('SELECT c.* FROM unnest(?::text[]) AS n CROSS JOIN LATERAL (SELECT ' . PersonneDuRefus::COLONNES . " FROM contacts WHERE workspace_id = ? AND regexp_replace(phone, '[^0-9]', '', 'g') = n
             AND COALESCE(metadata ->> 'telephone_ecarte_le', metadata ->> 'opposition_presse_le') IS NOT NULL OFFSET 0) AS c", ['{' . implode(',', $chiffres) . '}', $workspaceId]) as $f) {
             $juger(PersonneDuRefus::deLaFiche($f), (string) $f->phone);
         }
-        $prospects = DB::table('commerciaux_collectes')->where('workspace_id', $workspaceId)->whereIn('telephone', array_map(static fn (string $c): string => '+' . $c, $chiffres))->pluck('telephone', 'id')->all();
+        $deProspects = array_map(static fn (string $c): string => '+' . $c, $chiffres);
+        if ($lues !== null) {
+            $deProspects = array_values(array_filter($deProspects, static fn (string $n): bool => isset($lues->connus[$n])));
+        }
+        $prospects = $deProspects === [] ? [] : DB::table('commerciaux_collectes')->where('workspace_id', $workspaceId)->whereIn('telephone', $deProspects)->pluck('telephone', 'id')->all();
         foreach ($prospects === [] ? [] : OppositionParCanal::personnes($workspaceId, array_map('strval', array_keys($prospects))) as $id => $personne) {
             if (array_intersect(['appel', 'sms'], $personne['canaux']) !== []) {
                 $juger(PersonneDuRefus::prospect($workspaceId, $personne['fiches'], $personne['emails']), (string) $prospects[$id]);
             }
         }
 
-        foreach (PersonneDuRefus::opposeesAilleurs($workspaceId, $chiffres, array_merge([], ...array_map(self::chiffres(...), $fermes))) as $l) {
+        foreach ($lues !== null && array_intersect_key($lues->ailleurs, $parChiffres) === [] ? [] : PersonneDuRefus::opposeesAilleurs($workspaceId, $chiffres, array_merge([], ...array_map(self::chiffres(...), $fermes))) as $l) {
             $juger(PersonneDuRefus::deLaLigne($l), (string) $l->phone, (bool) $l->doute);
         }
 

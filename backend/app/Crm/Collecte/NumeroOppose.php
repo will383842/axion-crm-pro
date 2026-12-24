@@ -2,6 +2,7 @@
 
 namespace App\Crm\Collecte;
 
+use App\Crm\Opposition\OppositionsTelephone;
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Telephone\NormaliseurTelephone;
 use App\Crm\Telephone\NumerosDuChamp;
@@ -47,16 +48,16 @@ final class NumeroOppose
      * Ceux de ces numéros qui sont opposés.
      *
      * @param  list<string>  $numeros
-     * @param  array{empreintes: array<string, true>, anciennes: array<string, true>, chiffres: array<int|string, true>, irreguliers: list<string>}|null  $listes  {@see self::listes()}
+     * @param  OppositionsTelephone|null  $lues  oppositions déjà lues, pour un export
      * @return list<string>
      *
      * @throws RuntimeException clé d'empreinte absente
      */
-    public static function lesquels(string $espace, array $numeros, ?string $repriseSur = null, ?array $listes = null): array
+    public static function lesquels(string $espace, array $numeros, ?string $repriseSur = null, ?OppositionsTelephone $lues = null): array
     {
         $opposes = [];
         foreach (array_chunk(array_values(array_unique($numeros)), self::LOT) as $lot) {
-            $opposes = [...$opposes, ...self::dansLesListes($espace, $lot, $listes), ...self::connusDUnePersonneOpposee($espace, $lot, $repriseSur, $listes)];
+            $opposes = [...$opposes, ...self::dansLesListes($espace, $lot, $lues), ...self::connusDUnePersonneOpposee($espace, $lot, $repriseSur, $lues)];
         }
 
         return array_values(array_unique($opposes));
@@ -89,22 +90,24 @@ final class NumeroOppose
 
     /**
      * @param  list<string>  $numeros
-     * @param  array{empreintes: array<string, true>, anciennes: array<string, true>, chiffres: array<int|string, true>, irreguliers: list<string>}|null  $listes
      * @return list<string>
      */
-    private static function dansLesListes(string $espace, array $numeros, ?array $listes = null): array
+    private static function dansLesListes(string $espace, array $numeros, ?OppositionsTelephone $lues = null): array
     {
         if ($numeros === []) {
             return [];
         }
+        EmpreinteTelephone::exigerCle();
+        // Listes déjà lues : une empreinte qu'aucune liste ne porte n'est pas calculée.
+        [$nouvelles, $vieilles] = [$lues === null || $lues->listes['empreintes'] !== [], $lues === null || $lues->listes['anciennes'] !== []];
         $cherchees = [];
         foreach ($numeros as $i => $numero) {
             $chiffres = self::chiffres($numero);
             $formes = array_values(array_unique([...$chiffres, ...array_map(static fn (string $c): string => '+' . $c, $chiffres), $numero]));
-            $cherchees[$i] = ['chiffres' => $chiffres, 'empreintes' => EmpreinteTelephone::toutes($formes),
-                'anciennes' => array_map(static fn (string $f): string => hash('sha256', $f), $formes)]; // sha256 : lecture seulement
+            $cherchees[$i] = ['chiffres' => $chiffres, 'empreintes' => $nouvelles ? EmpreinteTelephone::toutes($formes) : [],
+                'anciennes' => $vieilles ? array_map(static fn (string $f): string => hash('sha256', $f), $formes) : []]; // sha256 : lecture seulement
         }
-        $listes ??= self::listes($espace, array_values($cherchees));
+        $listes = $lues->listes ?? self::listes($espace, array_values($cherchees));
         $presente = static function (array $valeurs, array $liste): bool {
             foreach ($valeurs as $v) {
                 if (isset($liste[$v])) {
@@ -127,11 +130,13 @@ final class NumeroOppose
      * Celui qu'elle porte tel quel n'est pas rendu : la collecte le rattache à sa fiche, où chaque canal garde sa propre opposition.
      *
      * @param  list<string>  $numeros
-     * @param  array{empreintes: array<string, true>, anciennes: array<string, true>, chiffres: array<int|string, true>, irreguliers: list<string>}|null  $listes
      * @return list<string>
      */
-    private static function connusDUnePersonneOpposee(string $espace, array $numeros, ?string $repriseSur, ?array $listes = null): array
+    private static function connusDUnePersonneOpposee(string $espace, array $numeros, ?string $repriseSur, ?OppositionsTelephone $lues = null): array
     {
+        if ($lues?->connus === []) {
+            return []; // aucun prospect collecté dans cet espace
+        }
         $formes = $actuelles = []; // écriture → numéros demandés
         foreach ($numeros as $numero) {
             $tel = NormaliseurTelephone::internationale($numero);
@@ -141,6 +146,12 @@ final class NumeroOppose
                     $actuelles[$forme][] = $numero;
                 }
             }
+        }
+        if ($lues !== null) { // aucun de ces numéros n'est connu des prospects : rien à demander
+            [$formes, $actuelles] = [array_intersect_key($formes, $lues->connus), array_intersect_key($actuelles, $lues->connus)];
+        }
+        if ($formes === []) {
+            return [];
         }
         $porteuses = []; // fiche → numéros demandés
         foreach (DB::table('commerciaux_collectes_historique')->where('workspace_id', $espace)->where('champ', 'telephone')
@@ -171,7 +182,7 @@ final class NumeroOppose
             $porteuses[$fiche] = [...$porteuses[$fiche] ?? [], ...array_diff($demandes, $portes)];
         }
         $autres = array_values(array_unique(array_merge([], ...array_values(array_map(static fn (array $p): array => $p['numeros'], $personnes)))));
-        $refuses = array_merge([], ...array_map(static fn (array $lot): array => self::dansLesListes($espace, $lot, $listes), array_chunk($autres, self::LOT)));
+        $refuses = array_merge([], ...array_map(static fn (array $lot): array => self::dansLesListes($espace, $lot, $lues), array_chunk($autres, self::LOT)));
         $opposes = [];
         foreach ($porteuses as $fiche => $demandes) {
             if (array_intersect(['appel', 'sms'], $personnes[$fiche]['canaux']) !== [] || array_intersect($refuses, $personnes[$fiche]['numeros']) !== []) {

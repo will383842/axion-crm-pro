@@ -40,7 +40,9 @@ final class StatutOpposition
     private const SANS = ['opposee' => false, 'motifs' => []];
 
     /**
-     * @param  array<int|string, array{email: ?string, siren: ?string}>  $lignes  clé libre de l'appelant (id de ligne)
+     * @param  array<int|string, array{email: ?string, siren: ?string, empreinte?: string}>  $lignes  clé libre de l'appelant (id de ligne) ; `empreinte`
+     *                                                                                                (`ListeSuppression::empreinte`) quand l'adresse en clair est introuvable : ni ses
+     *                                                                                                alias ni son domaine ne peuvent alors être jugés
      * @param  bool  $sansRebondsDurs  vrai pour juger une FICHE (enrichir, appeler, restaurer) et non son adresse : un rebond dur, des rebonds temporaires
      *                                 répétés ou une syntaxe invalide (`ListeSuppression::FERMENT_L_ADRESSE_SEULE`) ne disent rien de la volonté de
      *                                 l'organisation. Jamais pour un envoi ni pour écrire l'adresse, où ils bloquent toujours.
@@ -54,6 +56,7 @@ final class StatutOpposition
         $empreintes = []; // empreinte d'adresse (toutes variantes) => true
         $adresses = [];   // adresse normalisée (toutes variantes) => true
         $registre = [];   // empreinte (adresse, domaines, SIREN) => true
+        $seules = [];     // empreinte sans adresse en clair => true
         $cles = [];       // clé => ['h' => list<empreinte>, 'a' => list<adresse>, 'registre' => list<[portee, empreinte]>]
 
         foreach ($lignes as $cle => $l) {
@@ -79,6 +82,12 @@ final class StatutOpposition
                         $registreLigne[] = ['domaine', RegistreOppositionManuel::empreinte($d)];
                     }
                 }
+            }
+            if (isset($l['empreinte'])) {
+                $e = $l['empreinte'];
+                $h[$e] = $e;
+                $empreintes[$e] = $seules[$e] = true;
+                $registreLigne[] = ['adresse', $e];
             }
             if (preg_match('/^\d{9}$/', $siren) === 1) {
                 $registreLigne[] = ['organisation', RegistreOppositionManuel::empreinte($siren)];
@@ -131,6 +140,14 @@ final class StatutOpposition
                 ->whereIn('subject_email', array_map('strval', array_keys($adresses)))->pluck('subject_email');
             foreach ($demandes as $adresse) {
                 $parAdresse[mb_strtolower(trim((string) $adresse))]['art21'] = true;
+            }
+        }
+        if ($seules !== []) {
+            // Peu de lignes (les oppositions d'UN espace) : la même empreinte que l'index des contacts, calculée à la lecture.
+            foreach (DB::table('rgpd_requests')->where('workspace_id', $workspaceId)->where('type', 'opposition')->whereNotIn('status', ['rejected', 'expired'])
+                ->whereIn(DB::raw('public.empreinte_adresse_sql(subject_email::text)'), array_map('strval', array_keys($seules)))
+                ->pluck(DB::raw('public.empreinte_adresse_sql(subject_email::text) AS empreinte')) as $h) {
+                $parHash[(string) $h]['art21'] = true;
             }
         }
         $presents = [];

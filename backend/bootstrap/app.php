@@ -10,6 +10,7 @@ use App\Http\Middleware\EnsureTwoFactorPassed;
 use App\Http\Middleware\EspaceApporteurEteint;
 use App\Http\Middleware\ExigerConfirmationForte;
 use App\Http\Middleware\LimiteDureeRequetesSql;
+use App\Http\Middleware\RefuserCaractereNul;
 use App\Http\Middleware\SessionsRevoquees;
 use App\Http\Middleware\SetCurrentWorkspace;
 use App\Http\Middleware\TrimStringsSaufImportOpposition;
@@ -127,7 +128,7 @@ return Application::configure(basePath: dirname(__DIR__))
         // d'authentification elles-memes. Cf. `App\Support\DelaiRequeteSql`,
         // garde : tests/Feature/Infra/DelaiRequetesWebTest.php.
         $middleware->api(
-            prepend: [LimiteDureeRequetesSql::class],
+            prepend: [LimiteDureeRequetesSql::class, RefuserCaractereNul::class],
             remove: [SubstituteBindings::class],
             append: [
                 SetCurrentWorkspace::class,
@@ -227,5 +228,20 @@ return Application::configure(basePath: dirname(__DIR__))
                 'error' => 'requete_trop_longue',
                 'message' => DelaiRequeteSql::MESSAGE,
             ], 503);
+        });
+
+        // (H) UN IDENTIFIANT IMPOSSIBLE N'EST PAS UNE PANNE. `/companies/abc` ou un nombre trop grand : PostgreSQL refuse la
+        // conversion (22P02, 22003). 404, mais SEULEMENT si la valeur refusée est un paramètre de l'adresse.
+        $exceptions->render(function (QueryException $e, Request $request) {
+            if (! $request->is('api/*') || ! in_array((string) $e->getCode(), ['22P02', '22003'], true)) {
+                return null;
+            }
+            foreach ($request->route()?->originalParameters() ?? [] as $valeur) {
+                if ($valeur !== '' && str_contains((string) $e->getPrevious()?->getMessage(), '"' . $valeur . '"')) {
+                    return response()->json(['error' => 'introuvable', 'message' => 'Ressource introuvable.'], 404);
+                }
+            }
+
+            return null;
         });
     })->create();

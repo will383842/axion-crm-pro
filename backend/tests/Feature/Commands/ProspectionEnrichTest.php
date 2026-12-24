@@ -4,6 +4,7 @@ use App\Models\Company;
 use App\Models\Workspace;
 use App\Services\Waterfall\WaterfallOrchestrator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -115,4 +116,48 @@ it('--shards=2 --shard=0 ne prend que les id pairs', function () {
 it('--shard hors plage échoue proprement', function () {
     $this->artisan('prospection:enrich', ['--count' => 1, '--shards' => 2, '--shard' => 2])
         ->assertExitCode(1);
+});
+
+it('une fiche en échec est dite, laisse passer les suivantes, puis est reprise plus tard, de plus en plus rarement', function () {
+    $ws = enrichWorkspace();
+    $casse = insertEnrichCompany($ws->id, ['metadata' => json_encode(['autre' => 'garde'])]);
+    $suivante = insertEnrichCompany($ws->id, []);
+    $spy = new class extends WaterfallOrchestrator
+    {
+        /** @var list<int> */
+        public array $vues = [];
+
+        public ?int $casse = null;
+
+        public function __construct() {}
+
+        public function enrich(Company $company): void
+        {
+            $this->vues[] = (int) $company->id;
+            if ($this->casse === (int) $company->id) {
+                throw new RuntimeException('panne fictive');
+            }
+            $company->forceFill(['enriched_at' => now()])->save();
+        }
+    };
+    $spy->casse = $casse;
+    $this->app->instance(WaterfallOrchestrator::class, $spy);
+    $passer = function (int $jours) use ($spy, $ws): array {
+        $spy->vues = [];
+        $this->travel($jours)->days();
+        Artisan::call('prospection:enrich', ['--workspace' => $ws->id, '--count' => 1]);
+
+        return $spy->vues;
+    };
+    $meta = fn (): array => json_decode((string) DB::table('companies')->where('id', $casse)->value('metadata'), true);
+
+    expect($passer(0))->toBe([$casse])->and(Artisan::output())->toContain('1 fiche en échec')
+        ->and($meta())->toHaveKey('enrichissement_echec')->and($meta()['autre'])->toBe('garde')
+        ->and($passer(0))->toBe([$suivante])
+        ->and($passer(0))->toBe([])
+        ->and($passer(2))->toBe([$casse])
+        ->and($passer(1))->toBe([]) // deux échecs : deux jours d'attente
+        ->and(DB::table('companies')->where('id', $casse)->value('enriched_at'))->toBeNull();
+    $spy->casse = null;
+    expect($passer(2))->toBe([$casse])->and($meta())->toBe(['autre' => 'garde']);
 });

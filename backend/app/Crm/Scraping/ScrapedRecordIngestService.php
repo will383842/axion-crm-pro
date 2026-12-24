@@ -281,6 +281,7 @@ final class ScrapedRecordIngestService
             array_values(array_filter([$record->companyFields['phone'] ?? null, ...$record->channelPhones, ...array_column($record->persons, 'phone')])),
             $existing->siren ?? $record->siren,
             $existing->email_generic ?? null,
+            $existing === null ? null : (int) $existing->id,
         );
 
         return $record->limiteA($permis['opposee'], $permis['adresses'], $permis['numeros']);

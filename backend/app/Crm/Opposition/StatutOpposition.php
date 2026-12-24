@@ -7,6 +7,7 @@ use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Support\LinkedinSlug;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -36,9 +37,11 @@ final class StatutOpposition
 
     /**
      * @param  array<int|string, array{email: ?string, siren: ?string}>  $lignes  clé libre de l'appelant (id de ligne)
+     * @param  bool  $sansRebondsDurs  vrai pour le seul ENRICHISSEMENT d'une fiche (`GardeCoordonnees`) : un rebond dur ferme l'adresse, il ne
+     *                                 dit rien de la volonté de l'organisation. Jamais pour un envoi, où il bloque toujours.
      * @return array<int|string, array{opposee: bool, motifs: list<string>}> mêmes clés
      */
-    public function pourLignes(string $workspaceId, array $lignes): array
+    public function pourLignes(string $workspaceId, array $lignes, bool $sansRebondsDurs = false): array
     {
         $sortie = [];
         $empreintes = []; // empreinte d'adresse (toutes variantes) => true
@@ -108,7 +111,8 @@ final class StatutOpposition
             foreach (DB::table('personnes')->where('workspace_id', $workspaceId)->whereNotNull('opposition_at')->whereIn('email_hash', $hashs)->pluck('email_hash') as $h) {
                 $parHash[trim((string) $h)]['art21'] = true;
             }
-            foreach (DB::table('email_suppressions')->where('scope', 'business')->whereIn('email_hash', $hashs)->pluck('email_hash') as $h) {
+            foreach (DB::table('email_suppressions')->where('scope', 'business')->whereIn('email_hash', $hashs)
+                ->when($sansRebondsDurs, static fn (Builder $q) => $q->where('reason', '<>', ListeSuppression::REBOND_DUR))->pluck('email_hash') as $h) {
                 $parHash[(string) $h]['liste_refus'] = true;
             }
         }

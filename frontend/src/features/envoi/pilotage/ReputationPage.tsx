@@ -47,7 +47,7 @@ export function ReputationPage() {
         ) : (
           <>
             {constats.length === 0 ? <Vide titre="Aucune réputation relevée" description="Dès qu’un constat est saisi, il apparaît ici." /> : (
-              <div className="overflow-x-auto">
+              <div role="group" aria-label="Constats de réputation, tableau défilant" tabIndex={0} className="overflow-x-auto">
                 <table className="w-full min-w-[480px] text-left text-sm">
                   <caption className="sr-only">Constats de réputation</caption>
                   <thead className="text-xs text-slate-600"><tr><th scope="col" className="py-2 pr-3">Source</th><th scope="col" className="py-2 pr-3">Ressource</th><th scope="col" className="py-2 pr-3">Jour</th><th scope="col" className="py-2">Réputation</th></tr></thead>

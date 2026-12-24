@@ -132,7 +132,8 @@ final class LectureCampagnes
         return [
             'id' => $c->id, 'nom' => $c->nom, 'statut' => $c->statut,
             'cible' => ['type' => $cible['type'], 'reference' => $cible['reference'], 'libelle' => $cible['libelle'], 'total' => 0],
-            'envoyes' => (int) ($compteurs['envoyes'] ?? 0), 'total' => (int) ($compteurs['inscrits'] ?? 0), 'reponses' => (int) ($compteurs['reponses'] ?? 0), 'reponses_interessees' => (int) ($compteurs['reponses_interessees'] ?? 0),
+            // `envoyes` compte des messages (relances comprises), `touches` et `total` des personnes : seuls ces deux-là se comparent.
+            'envoyes' => (int) ($compteurs['envoyes'] ?? 0), 'touches' => (int) ($compteurs['touches'] ?? 0), 'total' => (int) ($compteurs['inscrits'] ?? 0), 'reponses' => (int) ($compteurs['reponses'] ?? 0), 'reponses_interessees' => (int) ($compteurs['reponses_interessees'] ?? 0),
             'prochain_envoi_le' => $c->envoi_prevu_le === null ? null : CarbonImmutable::parse($c->envoi_prevu_le)->utc()->toIso8601ZuluString(),
             'cree_le' => CarbonImmutable::parse($c->cree_le)->utc()->toIso8601ZuluString(),
             'boites' => self::boites($c->boites), 'etapes' => (int) $c->nb_etapes,

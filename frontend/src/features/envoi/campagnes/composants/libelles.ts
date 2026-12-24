@@ -90,6 +90,16 @@ export function nombre(n: number): string {
   return n.toLocaleString('fr-FR');
 }
 
+/** « 8 / 12 personnes » : personnes ayant reçu au moins un message, sur les personnes inscrites. */
+export function personnesTouchees(touches: number, total: number): string {
+  return `${nombre(touches)} / ${nombre(total)} ${total > 1 ? 'personnes' : 'personne'}`;
+}
+
+/** « 10 messages » : un compte à part, jamais rapporté aux personnes. */
+export function messagesEnvoyes(n: number): string {
+  return `${nombre(n)} ${n > 1 ? 'messages' : 'message'}`;
+}
+
 const heure = new Intl.DateTimeFormat('fr-FR', { timeZone: FUSEAU, hour: '2-digit', minute: '2-digit' });
 const jourCourt = new Intl.DateTimeFormat('fr-FR', { timeZone: FUSEAU, weekday: 'short', day: 'numeric', month: 'short' });
 const jourDate = new Intl.DateTimeFormat('en-CA', { timeZone: FUSEAU, year: 'numeric', month: '2-digit', day: '2-digit' });

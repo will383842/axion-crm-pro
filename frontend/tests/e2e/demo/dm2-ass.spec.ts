@@ -50,8 +50,8 @@ test.describe('création de campagne (DM2-ASS)', () => {
     await expect(page.getByLabel('Jour', { exact: true })).toHaveValue('2027-01-13');
     await page.getByRole('button', { name: /Continuer : vérification/ }).click();
 
-    // 4. Contrôles au vert.
-    await expect(page.getByText('Tous les contrôles sont au vert')).toBeVisible();
+    // 4. Aucun contrôle bloquant ; un domaine de la démo est « à surveiller ».
+    await expect(page.getByText('Rien ne bloque · 1 point à surveiller')).toBeVisible();
     await page.getByRole('button', { name: /Continuer : lancement/ }).click();
 
     // 5. Code par e-mail, puis validation.

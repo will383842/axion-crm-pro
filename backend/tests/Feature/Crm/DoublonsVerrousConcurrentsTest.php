@@ -51,6 +51,7 @@ afterEach(function () {
         DB::table('business_events')->where('workspace_id', $ws)->delete();
         DB::statement('ALTER TABLE business_events ENABLE TRIGGER USER');
         DB::table('opt_out')->where('email_hash', hash('sha256', DVC_ADRESSE))->delete();
+        DB::table('crm_outbound_events')->where('email_hash', hash('sha256', DVC_ADRESSE))->delete();
         DB::table('email_domaines')->where('domaine', 'zz-verrou.example')->delete();
         DB::table('workspaces')->where('id', $ws)->delete();
     });
@@ -275,17 +276,21 @@ test('une autre écriture de contacts PENDANT une fusion : les deux passent, san
         ->and(DB::table('contacts')->whereIn('id', $ids)->pluck('company_id')->unique()->all())->toBe([$d])
         // Et l'autre écriture a bien fait son travail : le refus ou l'opposition atteint les deux fiches de la personne, elles seules.
         ->and(match ($geste) {
-            'effacer' => $marques('deleted_at IS NOT NULL'),
+            'effacer', 'console-effacement' => $marques('deleted_at IS NOT NULL'),
             'verifier-emails' => $marques("email_status = 'invalid'"),
             default => $marques("metadata ->> 'telephone_ecarte_le' IS NOT NULL"),
-        })->toBe($geste === 'verifier-emails' ? [$ids[2]] : [$ids[0], $ids[2]])
-        ->and(DB::table('personnes')->where('contact_id', $ids[0])->whereNotNull('opposition_at')->exists())->toBe($geste === 'effacer');
+        })->toBe($geste === 'verifier-emails' ? [$ids[2]] : match ($geste) {
+            'console-effacement' => [$ids[2]], // l'adresse seule : la console ne connaît pas la clé du site
+            'console-opposition' => [$ids[0]], // un autre nom à la même adresse : une autre personne, jamais marquée
+            default => [$ids[0], $ids[2]],
+        })
+        ->and(DB::table('personnes')->where('contact_id', $ids[0])->whereNotNull('opposition_at')->exists())->toBe(in_array($geste, ['effacer', 'console-effacement'], true));
 })->with([
     'correction à la main' => 'corriger', 'ajout qui complète une fiche' => 'completer',
-    'opposition reçue du site' => 'effacer', 'vérification des adresses' => 'verifier-emails',
+    'opposition reçue du site' => 'effacer', 'effacement depuis la console' => 'console-effacement', 'opposition depuis la console' => 'console-opposition', 'vérification des adresses' => 'verifier-emails',
 ]);
 
-/** L'opposition est arrivée et enregistrée : X est au registre, la demande est ouverte. */
+/** L'opposition est arrivée et enregistrée : X est au registre (d'un univers pour le site seul ici, des deux pour la console), avec une demande. */
 function dvcOppositionEnregistree(string $ws): array
 {
     return [DB::table('opt_out')->where('email_hash', hash('sha256', DVC_ADRESSE))->count(), DB::table('rgpd_requests')->where('workspace_id', $ws)->count()];
@@ -297,11 +302,31 @@ function dvcEcartes(string $ws): array
     return DB::table('contacts')->where('workspace_id', $ws)->whereRaw("deleted_at IS NOT NULL AND metadata ->> 'mis_a_l_ecart_le' IS NOT NULL")->orderBy('id')->pluck('id')->all();
 }
 
+/** @return list<int> les contacts que cette opposition a atteints : mis à l'écart, ou fermés au téléphone pour l'opposition de la console, qui ne masque rien */
+function dvcAtteintes(string $ws, string $voie): array
+{
+    return $voie !== 'console-opposition' ? dvcEcartes($ws)
+        : DB::table('contacts')->where('workspace_id', $ws)->whereNull('deleted_at')->whereRaw("metadata ->> 'telephone_ecarte_le' IS NOT NULL")->orderBy('id')->pluck('id')->all();
+}
+
+/** Comme `dvcAttendreBloques`, mais rend aussi la main si l'ouvrier est allé au bout sans attendre personne : c'est au résultat de le dire. */
+function dvcAttendreBloquesOuFini(int $n, array $ouvrier): void
+{
+    for ($i = 0; $i < 600 && proc_get_status($ouvrier[0])['running']; $i++) {
+        if ((int) DB::selectOne('SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0')->n >= $n) {
+            return;
+        }
+        usleep(25000);
+    }
+}
+
+dataset('dvc_voies', ['site' => 'effacer', 'effacement console' => 'console-effacement', 'opposition console' => 'console-opposition']);
+
 /**
  * L'autre écriture tient les contacts et n'a pas fini quand l'opposition arrive : au réveil, ce qui portait l'adresse ne la porte plus, ou
  * l'inverse. Toutes les fiches de la personne sont mises à l'écart, et aucune autre.
  */
-test('une opposition reçue PENDANT une autre écriture n’oublie aucune fiche de la personne', function (string $cas) {
+test('une opposition reçue PENDANT une autre écriture n’oublie aucune fiche de la personne', function (string $cas, string $voie) {
     [$a, $b] = [F::sansSiren($this->ws, 'ZZ Verrou A'), F::sansSiren($this->ws, 'ZZ Verrou B')];
     // La fiche de B a le PLUS PETIT identifiant : elle n'apparaît qu'à la relecture, et se verrouille pourtant avant l'autre.
     $surB = F::contact($this->ws, $b, 'Zoe', 'ZZVERROU');
@@ -320,15 +345,90 @@ test('une opposition reçue PENDANT une autre écriture n’oublie aucune fiche 
         $this->ouvriers[] = $autre = $fusion === null ? dvcLancer($this->ws, 'fusionner', (string) $b, (string) $a) : dvcLancer($this->ws, 'annuler', (string) $fusion);
         dvcAttendreBloques(1);
     }
-    $this->ouvriers[] = $opposition = dvcLancer($this->ws, 'effacer', '0', DVC_ADRESSE);
+    $this->ouvriers[] = $opposition = dvcLancer($this->ws, $voie, '0', DVC_ADRESSE);
     dvcAttendreBloques($cas === 'correction' ? 1 : 2);
     $this->tiers->commit();
 
     expect(isset($autre) ? dvcFinir($autre) : 'FAIT')->toBe('FAIT')->and(dvcFinir($opposition))->toBe('FAIT')
-        ->and(dvcEcartes($this->ws))->toBe($cas === 'correction' ? [$surA] : [$surB, $surA])
-        ->and(DB::table('contacts')->where('id', $collegue)->value('deleted_at'))->toBeNull()
-        ->and(dvcOppositionEnregistree($this->ws))->toBe([1, 1]);
-})->with(['correction', 'annulation', 'fusion']);
+        ->and(dvcAtteintes($this->ws, $voie))->toBe($cas === 'correction' ? [$surA] : [$surB, $surA])
+        ->and(DB::table('contacts')->where('id', $collegue)->whereNull('deleted_at')->whereRaw("metadata ->> 'telephone_ecarte_le' IS NULL")->exists())->toBeTrue()
+        ->and(dvcOppositionEnregistree($this->ws))->toBe($voie === 'effacer' ? [1, 1] : [2, 1]);
+})->with(['correction', 'annulation', 'fusion'])->with('dvc_voies');
+
+test('adresse partagée : celle qui la quitte PENDANT une opposition ne fait pas marquer sa collègue', function () {
+    $a = F::sansSiren($this->ws, 'ZZ Verrou A');
+    $zoe = F::contact($this->ws, $a, 'Zoe', 'ZZVERROU', ['email' => DVC_ADRESSE]);
+    F::contact($this->ws, $a, 'Zia', 'ZZCOLLEGUE', ['email' => DVC_ADRESSE]);
+    $this->tiers->beginTransaction();
+    $this->tiers->exec("UPDATE contacts SET email = 'autre@zz-verrou.example' WHERE id = {$zoe}");
+    $this->ouvriers[] = $opposition = dvcLancer($this->ws, 'console-opposition', '0', DVC_ADRESSE);
+    dvcAttendreBloquesOuFini(1, $opposition);
+    $this->tiers->commit();
+
+    // On ne sait pas laquelle refuse : l'adresse est fermée, personne n'est marqué.
+    expect(dvcFinir($opposition))->toBe('FAIT')->and(dvcAtteintes($this->ws, 'console-opposition'))->toBe([])
+        ->and(dvcOppositionEnregistree($this->ws))->toBe([2, 1]);
+});
+
+/**
+ * L'adresse arrive sur une fiche qui ne désignait pas encore la personne : aucune ligne commune à attendre. Un tiers retient l'entreprise
+ * de cette fiche : l'écriture est commencée, pas validée, quand l'opposition arrive.
+ */
+test('l’adresse s’écrit sur une nouvelle fiche PENDANT que l’opposition arrive : cette fiche n’est pas oubliée', function (string $geste, string $voie) {
+    $a = F::sansSiren($this->ws, 'ZZ Verrou A');
+    $sansAdresse = F::contact($this->ws, $a, 'Zoe', 'ZZVERROU');
+    $collegue = F::contact($this->ws, $a, 'Zia', 'ZZCOLLEGUE', ['email' => 'zia@zz-verrou.example']);
+    $this->tiers->beginTransaction();
+    $this->tiers->exec("SELECT id FROM companies WHERE id = {$a} FOR UPDATE");
+    $this->ouvriers[] = $ecriture = dvcLancer($this->ws, $geste, (string) $sansAdresse, DVC_ADRESSE);
+    dvcAttendreBloques(1);
+    $this->ouvriers[] = $opposition = dvcLancer($this->ws, $voie, '0', DVC_ADRESSE);
+    dvcAttendreBloquesOuFini(2, $opposition);
+    $this->tiers->rollBack();
+
+    // La demande d'opposition de la console compte dès son dépôt, avant d'être traitée : la correction le dit déjà.
+    expect([dvcFinir($ecriture), dvcFinir($opposition)])->toBe([$geste === 'corriger' && $voie === 'console-opposition' ? 'ok, opposée' : 'FAIT', 'FAIT']);
+    $porteuse = DB::table('contacts')->where('workspace_id', $this->ws)->where('email', DVC_ADRESSE)->pluck('id')->all();
+    expect($porteuse)->toHaveCount(1)->and($porteuse)->not->toContain($collegue)
+        ->and($geste === 'ajouter' || $porteuse === [$sansAdresse])->toBeTrue()
+        ->and(dvcAtteintes($this->ws, $voie))->toBe($porteuse)
+        ->and(dvcOppositionEnregistree($this->ws))->toBe($voie === 'effacer' ? [1, 1] : [2, 1]);
+})->with(['corriger', 'completer', 'ajouter'])->with('dvc_voies');
+
+test('deux imports des mêmes adresses, en ordre inverse : aucun interblocage, chaque personne créée une fois', function () {
+    $a = F::sansSiren($this->ws, 'ZZ Verrou Import');
+    $repere = (string) F::contact($this->ws, $a, 'Zia', 'ZZREPERE');
+    $adresses = ['un@zz-verrou.example', 'deux@zz-verrou.example'];
+    $this->tiers->beginTransaction();
+    $this->tiers->exec("SELECT id FROM companies WHERE id = {$a} FOR UPDATE"); // chacun est arrêté à sa première ligne
+    foreach ([$adresses, array_reverse($adresses)] as $i => $ordre) {
+        $this->ouvriers[] = dvcLancer($this->ws, 'importer', $repere, implode(',', $ordre));
+        dvcAttendreBloques($i + 1);
+    }
+    $this->tiers->rollBack();
+
+    $rendus = array_map(dvcFinir(...), $this->ouvriers);
+    sort($rendus);
+    expect($rendus)->toBe(['0 créés', '2 créés'])->and(DB::table('contacts')->where('workspace_id', $this->ws)->whereIn('email', $adresses)->count())->toBe(2);
+});
+
+test('l’opposition est en cours quand l’adresse s’écrit : l’écriture l’attend, puis la lit au registre', function (string $geste, string $voie) {
+    $a = F::sansSiren($this->ws, 'ZZ Verrou A');
+    $connue = F::contact($this->ws, $a, 'Zoe', 'ZZVERROU0', ['email' => DVC_ADRESSE]);
+    $sansAdresse = F::contact($this->ws, $a, 'Zoe', 'ZZVERROU1');
+    $this->tiers->beginTransaction();
+    $this->tiers->exec("SELECT id FROM contacts WHERE id = {$connue} FOR NO KEY UPDATE");
+    $this->ouvriers[] = $opposition = dvcLancer($this->ws, $voie, '0', DVC_ADRESSE);
+    dvcAttendreBloques(1);
+    $this->ouvriers[] = $ecriture = dvcLancer($this->ws, $geste, (string) $sansAdresse, DVC_ADRESSE);
+    dvcAttendreBloquesOuFini(2, $ecriture);
+    $this->tiers->rollBack();
+
+    // Ajouter ou compléter : refusé. Corriger à la main : écrit comme aujourd'hui après une opposition, et dit opposé.
+    expect([dvcFinir($opposition), dvcFinir($ecriture)])->toBe(['FAIT', $geste === 'corriger' ? 'ok, opposée' : 'opposition'])
+        ->and(DB::table('contacts')->where('workspace_id', $this->ws)->where('email', DVC_ADRESSE)->count())->toBe($geste === 'corriger' ? 2 : 1)
+        ->and(dvcAtteintes($this->ws, $voie))->toContain($connue);
+})->with(['corriger', 'completer', 'ajouter'])->with('dvc_voies');
 
 test('une opposition PENDANT la correction d’une autre fiche de la personne : les deux passent, sans interblocage', function (string $geste) {
     config(['crm.person_key.secret' => 'secret-fictif-de-test']);
@@ -348,31 +448,35 @@ test('une opposition PENDANT la correction d’une autre fiche de la personne : 
     dvcAttendreBloques(2);
     $this->tiers->rollBack();
 
-    // La correction arrive après : la fiche est à la corbeille, elle ne la trouve plus.
-    expect([dvcFinir($opposition), dvcFinir($correction)])->toBe(['FAIT', 'introuvable'])
+    // La correction arrive après : la fiche est à la corbeille, elle ne la trouve plus. L'ajout, lui, lit d'abord le registre.
+    expect([dvcFinir($opposition), dvcFinir($correction)])->toBe(['FAIT', $geste === 'completer' ? 'opposition' : 'introuvable'])
         ->and(dvcEcartes($this->ws))->toBe($ids)
         ->and(dvcOppositionEnregistree($this->ws))->toBe([1, 1]);
 })->with(['corriger', 'completer']);
 
-test('une opposition annulée par un interblocage est rejouée ici même, jamais perdue', function () {
+test('une opposition annulée par un interblocage est rejouée ici même, jamais perdue', function (string $voie) {
     $a = F::sansSiren($this->ws, 'ZZ Verrou A');
     $contact = F::contact($this->ws, $a, 'Zoe', 'ZZVERROU', ['email' => DVC_ADRESSE]);
     $personne = DB::table('personnes')->insertGetId(['workspace_id' => $this->ws, 'person_key' => 'zz-cle', 'email' => DVC_ADRESSE, 'premiere_source' => 'test',
         'premiere_source_at' => now(), 'legal_basis' => 'consent']);
-    // Une écriture qui prend la personne puis son contact : l'ordre inverse. La base lui laisse la main et annule l'opposition.
+    // Une écriture qui prend la personne puis son contact : l'ordre inverse. La base lui laisse la main et annule l'opposition. Celle de la
+    // console n'écrit pas la personne : elle est arrêtée au registre, déjà en tenant le contact.
     $this->tiers->exec("SET deadlock_timeout = '30s'");
     $this->tiers->beginTransaction();
-    $this->tiers->exec("SELECT id FROM personnes WHERE id = {$personne} FOR UPDATE");
-    $this->ouvriers[] = $opposition = dvcLancer($this->ws, 'effacer', '0', DVC_ADRESSE);
+    $this->tiers->exec($voie === 'console-opposition' ? 'LOCK TABLE crm_outbound_events IN SHARE MODE' : "SELECT id FROM personnes WHERE id = {$personne} FOR UPDATE");
+    $this->ouvriers[] = $opposition = dvcLancer($this->ws, $voie, '0', DVC_ADRESSE);
     dvcAttendreBloques(1);
     $this->tiers->exec("SELECT id FROM contacts WHERE id = {$contact} FOR UPDATE");
     $this->tiers->commit();
 
     expect(dvcFinir($opposition))->toBe('FAIT')
-        ->and(dvcEcartes($this->ws))->toBe([$contact])
-        ->and(DB::table('personnes')->where('id', $personne)->value('opposition_at'))->not->toBeNull()
-        ->and(dvcOppositionEnregistree($this->ws))->toBe([1, 1]);
-});
+        ->and(dvcAtteintes($this->ws, $voie))->toBe([$contact])
+        ->and(DB::table('personnes')->where('id', $personne)->whereNotNull('opposition_at')->exists())->toBe($voie !== 'console-opposition')
+        // Un seul avis au site par univers, une seule demande, traitée.
+        ->and(DB::table('crm_outbound_events')->where('email_hash', hash('sha256', DVC_ADRESSE))->count())->toBe($voie === 'effacer' ? 0 : 2)
+        ->and(DB::table('rgpd_requests')->where('workspace_id', $this->ws)->value('status'))->toBe($voie === 'effacer' ? 'pending' : 'done')
+        ->and(dvcOppositionEnregistree($this->ws))->toBe($voie === 'effacer' ? [1, 1] : [2, 1]);
+})->with('dvc_voies');
 
 test('opposition : un interblocage pendant la marque des téléphones, dernière étape, est rejoué aussi', function () {
     config(['crm.ingest.business_workspace' => F::slug($this->ws)]);

@@ -5,6 +5,7 @@ namespace App\Crm\Console;
 use App\Crm\Taxonomy;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use Spatie\Permission\PermissionRegistrar;
 
 /**
  * RÔLES PAR UNIVERS (plan §2.10) — l'étanchéité vaut aussi pour les humains.
@@ -17,7 +18,8 @@ use Illuminate\Support\Facades\DB;
  *
  * ── La règle, en une phrase ────────────────────────────────────────────────
  * L'accès au VIVIER exige une ligne `user_workspaces` NON RÉVOQUÉE vers le
- * workspace `vivier-candidats`. Point final.
+ * workspace `vivier-candidats`, et le droit `companies.view` DANS cet espace
+ * ({@see self::peutLire()}). Même règle pour tout espace désigné par son nom.
  *
  * Elle est délibérément plus stricte que « le workspace courant de
  * l'utilisateur » : `users.current_workspace_id` est un simple pointeur
@@ -53,6 +55,34 @@ final class ConsoleAccess
     }
 
     /**
+     * Peut-il LIRE cet espace désigné par son nom, et non par son espace courant ? Il faut en être membre ET y avoir `companies.view` : les
+     * rôles se donnent espace par espace, celui de l'espace courant ne vaut pas ici. Le contexte de rôles de la requête est rendu.
+     */
+    public static function peutLire(User $user, string $workspaceId): bool
+    {
+        if (! self::isMemberOf($user, $workspaceId)) {
+            return false;
+        }
+        $roles = app(PermissionRegistrar::class);
+        $courant = $roles->getPermissionsTeamId();
+        $roles->setPermissionsTeamId($workspaceId);
+        try {
+            // Une instance neuve : celle de la requête garde en mémoire les rôles de l'espace courant.
+            return User::query()->whereKey($user->getKey())->first()?->checkPermissionTo('companies.view') ?? false;
+        } finally {
+            $roles->setPermissionsTeamId($courant);
+        }
+    }
+
+    /** L'espace de ce nom s'il existe et si le compte peut le lire ; null sinon, sans dire lequel des deux. */
+    public static function espaceLisible(User $user, string $slug): ?string
+    {
+        $id = DB::table('workspaces')->where('slug', $slug)->whereNull('deleted_at')->value('id');
+
+        return is_string($id) && self::peutLire($user, $id) ? $id : null;
+    }
+
+    /**
      * Accès à l'univers vivier — la seule question qui compte pour `/candidates`
      * et pour le volet vivier de la fiche 360°.
      */
@@ -60,7 +90,7 @@ final class ConsoleAccess
     {
         $vivier = self::vivierWorkspaceId();
 
-        return $vivier !== null && self::isMemberOf($user, $vivier);
+        return $vivier !== null && self::peutLire($user, $vivier);
     }
 
     /**

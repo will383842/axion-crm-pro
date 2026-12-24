@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\Crm;
 
+use App\Crm\Console\ConsoleAccess;
 use App\Crm\Outbound\ReseauApporteurOutbound;
 use App\Http\Controllers\Internal\ReseauApporteurSynchroController;
 use App\Support\WorkspaceContext;
@@ -12,7 +13,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * V2-31 — LECTURE des apporteurs sous contrat (ADR V2-18) : liste et fiche (identité, contrat, synchronisation).
  * Aucune écriture, aucune activité, aucune commission (garde V2-19). L'espace « reseau-apporteurs » est inactif et
- * hors des espaces de l'utilisateur : la lecture s'y fait sous `WorkspaceContext` (RLS) + filtre explicite.
+ * n'est pas l'espace courant : la lecture s'y fait sous `WorkspaceContext` (RLS) + filtre explicite, pour ses membres qui y ont
+ * `companies.view` ({@see ConsoleAccess::espaceLisible()}). Pour les autres, la réponse est celle d'un espace absent.
  * Colonnes listées une à une : rien d'autre ne peut sortir.
  */
 class ReseauApporteursController extends ConsoleController
@@ -49,7 +51,7 @@ class ReseauApporteursController extends ConsoleController
                 : null;
 
             return $ligne === null ? response()->json(['erreur' => 'introuvable'], 404) : response()->json(['data' => $ligne]);
-        });
+        }, self::introuvable());
     }
 
     /**
@@ -78,8 +80,8 @@ class ReseauApporteursController extends ConsoleController
 
     private function dansEspace(callable $fn, ?JsonResponse $siAbsent = null): JsonResponse
     {
-        $espace = DB::table('workspaces')->where('slug', ReseauApporteurSynchroController::ESPACE_SLUG)->whereNull('deleted_at')->value('id');
-        if (! is_string($espace)) {
+        $espace = ConsoleAccess::espaceLisible($this->currentUser(request()), ReseauApporteurSynchroController::ESPACE_SLUG);
+        if ($espace === null) {
             return $siAbsent ?? response()->json(['data' => [], 'meta' => ['total' => 0]]);
         }
 

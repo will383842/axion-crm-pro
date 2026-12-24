@@ -3,7 +3,11 @@
 namespace App\Crm\Doublons;
 
 use App\Crm\Identite\CleDePersonne;
+use App\Support\CodeErreurSql;
+use App\Support\ListeSuppression;
+use Closure;
 use Illuminate\Support\Facades\DB;
+use Throwable;
 
 /**
  * L'ordre de verrous de `FusionFiches`, pour les autres écritures de contacts : leurs fiches, puis eux, par identifiant croissant. À appeler
@@ -15,12 +19,76 @@ final class VerrousContacts
     /** Au-delà, une adresse partagée ne désigne plus une personne : on ne bloque pas tant de fiches. */
     private const DOUBLONS_MAX = 100;
 
+    /** Une opposition que la base annule pour un interblocage est rejouée ici, sans compter sur l'appelant. */
+    public const ESSAIS = 5;
+
+    /**
+     * Une opposition et l'écriture de la même adresse sur une fiche passent l'une après l'autre : une fiche qui ne désignait pas encore la
+     * personne n'a aucun verrou de ligne à faire attendre. À prendre AVANT toute fiche. La seconde voit tout ce que la première a validé.
+     * Plusieurs adresses dans une transaction : toutes ensemble, dès le départ, dans un seul ordre.
+     */
+    public static function adresse(?string ...$adresses): void
+    {
+        $empreintes = array_map(static fn (?string $a): string => ListeSuppression::empreinte((string) $a), array_filter($adresses, static fn (?string $a): bool => trim((string) $a) !== ''));
+        sort($empreintes);
+        foreach (array_unique($empreintes) as $empreinte) {
+            DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['contacts.adresse|' . $empreinte]);
+        }
+    }
+
+    /**
+     * Les contacts que désigne une opposition, corbeille comprise, verrouillés par identifiant croissant.
+     *
+     * Attendre un verrou change ce qu'on lit : une fiche corrigée entre-temps n'a plus l'adresse, une fiche qui vient de la recevoir par une
+     * fusion n'était pas dans la liste. On relit donc APRÈS les verrous. Une fiche déjà vue reste retenue ; une fiche nouvelle fait tout
+     * reprendre depuis le point de sauvegarde, qui rend les verrous : ils sont toujours repris ensemble, dans l'ordre.
+     *
+     * @param  Closure(): array<int>  $lire
+     * @return list<int>
+     */
+    public static function relus(string $ws, Closure $lire): array
+    {
+        $vus = $lire();
+        DB::statement('SAVEPOINT contacts_a_ecarter');
+        while (true) {
+            DB::select('SELECT id FROM contacts WHERE workspace_id = ? AND id = ANY(?::bigint[]) ORDER BY id FOR NO KEY UPDATE', [$ws, '{' . implode(',', $vus) . '}']);
+            $nouveaux = array_diff($lire(), $vus);
+            if ($nouveaux === []) {
+                return array_values($vus);
+            }
+            $vus = [...$vus, ...$nouveaux];
+            DB::statement('ROLLBACK TO SAVEPOINT contacts_a_ecarter');
+        }
+    }
+
+    /**
+     * Rejoue un geste rejouable que la base a annulé pour un interblocage. Dans la transaction d'un appelant, c'est à lui de le faire.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $geste
+     * @return T
+     */
+    public static function rejouer(Closure $geste): mixed
+    {
+        for ($essai = 1; ; $essai++) {
+            try {
+                return $geste();
+            } catch (Throwable $e) {
+                if ($essai >= self::ESSAIS || DB::transactionLevel() > 0 || ! in_array(CodeErreurSql::de($e), ['40P01', '40001'], true)) {
+                    throw $e;
+                }
+            }
+        }
+    }
+
     /**
      * Le contact qu'on corrige ET les autres fiches de la personne, avant comme après la correction : `EcartTelephone::suivreCorrection` les
      * marquera si elle refuse les appels. Prises ensemble dès le départ, elles ne croisent ni une fusion, ni une opposition reçue du site.
      */
     public static function dePersonne(string $ws, int $contact, ?string $adresse): void
     {
+        self::adresse($adresse);
         $lu = DB::selectOne('SELECT email::text AS email, person_key FROM contacts WHERE workspace_id = ? AND id = ?', [$ws, $contact]);
         $adresses = array_values(array_filter([$lu->email ?? null, $adresse], static fn (?string $a): bool => $a !== null && trim($a) !== ''));
         $cles = array_values(array_filter([$lu->person_key ?? null, ...array_map(CleDePersonne::pour(...), $adresses)]));

@@ -30,6 +30,7 @@ export {
 } from './TableScroll';
 // D28-003 — le piège de focus qui tient la promesse de `aria-modal="true"`.
 export { usePiegeFocus, elementsFocalisables, type OptionsPiegeFocus } from './useFocusTrap';
+export { useFermetureRetenue } from './useFermetureRetenue';
 export { DropdownMenu, type MenuItem } from './DropdownMenu';
 export { Breadcrumbs, type Crumb } from './Breadcrumbs';
 export { PageHeader, LiveBadge, TitreDansOngletContext, type PageHeaderProps } from './PageHeader';

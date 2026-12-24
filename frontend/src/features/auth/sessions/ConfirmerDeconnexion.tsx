@@ -1,7 +1,7 @@
 /** L8-08 — fenêtre de confirmation commune aux deux gestes « déconnecter partout » (soi, un tiers). */
 import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Button, Modal } from '@/components/ui';
+import { Button, Modal, useFermetureRetenue } from '@/components/ui';
 import { qualifierErreur } from '@/lib/api';
 
 const RIEN = 'aucune session n’a été fermée.';
@@ -28,20 +28,22 @@ export function ConfirmerDeconnexion({ titre, description, succes, geste, onClos
       onClose();
     },
   });
+  const retenue = useFermetureRetenue(m.isPending, onClose);
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={retenue.fermer}
       title={titre}
       description={description}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>Annuler</Button>
+          <Button variant="secondary" onClick={retenue.fermer}>Annuler</Button>
           <Button variant="primary" loading={m.isPending} onClick={() => m.mutate()}>Déconnecter</Button>
         </>
       }
     >
       {m.error !== null ? <p role="alert" className="text-sm text-rose-700">{raison(m.error)}</p> : null}
+      {retenue.avis}
     </Modal>
   );
 }

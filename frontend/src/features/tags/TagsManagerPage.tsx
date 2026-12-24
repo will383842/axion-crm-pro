@@ -27,6 +27,7 @@ import {
   PageHeader,
   QueryErrorState,
   Skeleton,
+  useFermetureRetenue,
 } from '@/components/ui';
 import { useMesPermissions } from '@/lib/permissions';
 
@@ -188,6 +189,8 @@ export function TagsManagerPage() {
     },
   });
 
+  const creation = useFermetureRetenue(createMutation.isPending, () => setModalOpen(false));
+
   const deleteMutation = useMutation({
     mutationFn: async (id: number) => api.delete(`/tags/${id}`),
     onSuccess: () => {
@@ -342,7 +345,7 @@ export function TagsManagerPage() {
       )}
 
       {/* Modal création */}
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Nouvelle étiquette" size="md">
+      <Modal open={modalOpen} onClose={creation.fermer} title="Nouvelle étiquette" size="md">
         <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-1">
           <FormField
             label="Nom"
@@ -414,8 +417,9 @@ export function TagsManagerPage() {
             ) : null}
           </div>
 
+          {creation.avis}
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="ghost" onClick={() => setModalOpen(false)}>
+            <Button type="button" variant="ghost" onClick={creation.fermer}>
               Annuler
             </Button>
             <Button type="submit" variant="primary" disabled={createMutation.isPending} loading={createMutation.isPending}>

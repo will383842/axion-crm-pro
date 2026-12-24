@@ -15,8 +15,9 @@ import {
   mapStatusToTone,
   cn,
   TableScroll,
+  useFermetureRetenue,
 } from '@/components/ui';
-import { api, reponsePerdue } from '@/lib/api';
+import { CREATION_PERDUE, api, reponsePerdue } from '@/lib/api';
 import { RESERVE_AU_PROPRIETAIRE } from '@/lib/permissions';
 import { useDroits } from '@/features/origines/droits';
 import { toast } from 'sonner';
@@ -153,12 +154,13 @@ export function RgpdRequestsPage() {
         .data,
     onSuccess: () => {
       toast.success('Requête RGPD créée');
-      setNewOpen(false);
-      setNewEmail('');
-      setNewType('erasure');
+      fermerCreation();
       qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
     },
-    onError: () => toast.error('Erreur création requête'),
+    onError: (e) => {
+      toast.error(reponsePerdue(e) ? CREATION_PERDUE : 'Erreur création requête');
+      if (reponsePerdue(e)) void qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
+    },
   });
 
   /** La réponse de la demande A ne ferme pas la fenêtre ouverte depuis sur B. */
@@ -168,6 +170,7 @@ export function RgpdRequestsPage() {
     setProcessNote('');
   };
   const fermerCreation = () => { setNewOpen(false); setNewEmail(''); setNewType('erasure'); };
+  const creation = useFermetureRetenue(createMut.isPending, fermerCreation);
   const processMut = useMutation({
     // H46-008 — mesure du 2026-08-22, `RgpdRequestsController::process()` :
     // `return $this->ok(['request' => $req->fresh(), 'result' => $result])`.
@@ -346,12 +349,12 @@ export function RgpdRequestsPage() {
       {/* Modal nouvelle requête */}
       <Modal
         open={newOpen}
-        onClose={fermerCreation}
+        onClose={creation.fermer}
         title="Nouvelle demande RGPD"
         description="Enregistrer à la main une demande faite par une personne."
         footer={
           <>
-            <Button variant="secondary" onClick={fermerCreation}>
+            <Button variant="secondary" onClick={creation.fermer}>
               Annuler
             </Button>
             <Button
@@ -365,7 +368,7 @@ export function RgpdRequestsPage() {
           </>
         }
       >
-        <div className="space-y-4">
+        <fieldset disabled={createMut.isPending} className="min-w-0 space-y-4">
           <label className="block text-sm">
             <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">Type</span>
             <select
@@ -392,7 +395,8 @@ export function RgpdRequestsPage() {
               required
             />
           </label>
-        </div>
+        </fieldset>
+        {creation.avis}
       </Modal>
 
       {/* Modal process */}

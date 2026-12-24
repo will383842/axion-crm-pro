@@ -11,7 +11,7 @@ import { toast } from 'sonner';
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Briefcase, CalendarClock, CheckCheck, TrendingUp } from 'lucide-react';
-import { Button, Card, EmptyState, KpiCard, Modal, PageHeader, QueryErrorState, Skeleton, SiDroit } from '@/components/ui';
+import { Button, Card, EmptyState, KpiCard, Modal, PageHeader, QueryErrorState, Skeleton, SiDroit, useFermetureRetenue } from '@/components/ui';
 import { OngletsTableauDeBord } from '@/features/dashboard/OngletsTableauDeBord';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { useAffaires, useDeplacerAffaire } from './api';
@@ -79,10 +79,12 @@ function FenetreRaison({ affaire, onFermer }: { affaire: Affaire | null; onFerme
   const [raison, setRaison] = useState('');
   function fermer() {
     setRaison('');
+    deplacer.reset();
     onFermer();
   }
+  const retenue = useFermetureRetenue(deplacer.isPending, fermer);
   return (
-    <Modal open={affaire !== null} onClose={fermer} title="Perdre cette affaire ?" description={affaire ? `${affaire.entreprise} passera en « Perdu ». Rien n’est supprimé.` : undefined}>
+    <Modal open={affaire !== null} onClose={retenue.fermer} title="Perdre cette affaire ?" description={affaire ? `${affaire.entreprise} passera en « Perdu ». Rien n’est supprimé.` : undefined}>
       <div className="flex flex-col gap-3">
         <label className="flex flex-col gap-1 text-sm font-medium text-slate-900">
           Raison de la perte
@@ -96,8 +98,9 @@ function FenetreRaison({ affaire, onFermer }: { affaire: Affaire | null; onFerme
           </select>
         </label>
         {deplacer.isError ? <p role="alert" className="text-sm text-rose-700">Le déplacement n’a pas pu être enregistré. Réessayez.</p> : null}
+        {retenue.avis}
         <div className="flex justify-end gap-2">
-          <Button type="button" variant="secondary" onClick={fermer}>
+          <Button type="button" variant="secondary" onClick={retenue.fermer}>
             Annuler
           </Button>
           <Button

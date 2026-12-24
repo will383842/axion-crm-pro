@@ -346,10 +346,11 @@ export function ScraperRunsPage() {
       const resp = await api.post<Run>(`/scraper-runs/${id}/cancel`);
       return resp.data;
     },
-    onSuccess: (run) => {
+    onSuccess: (run, id) => {
       toast.success(`Passage n° ${run.id} annulé`);
       void qc.invalidateQueries({ queryKey: ['scraper-runs'] });
-      setConfirmCancel(null);
+      // La réponse de A ne ferme pas la confirmation ouverte depuis sur B.
+      setConfirmCancel((ouverte) => (ouverte?.id === id ? null : ouverte));
     },
     onError: (err: unknown) => {
       const msg = extractApiMessage(err) ?? 'Annulation impossible';

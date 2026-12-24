@@ -15,7 +15,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { toast } from 'sonner';
-import { Button, Card, CardTitle, EmptyState, Modal, PageHeader, QueryErrorState, StatusPill, type StatusTone, SiDroit } from '@/components/ui';
+import { Button, Card, CardTitle, EmptyState, Modal, PageHeader, QueryErrorState, StatusPill, type StatusTone, SiDroit, useFermetureRetenue } from '@/components/ui';
 import { api, qualifierErreur } from '@/lib/api';
 import {
   ETAT_ENVOI_LIBELLES,
@@ -450,6 +450,9 @@ function ActionsFiche({ fiche, personKey }: { fiche: FicheDetail; personKey: str
     onError: (e) => enEchec(e, 'Le rappel n’a pas pu être planifié.'),
   });
 
+  // Une seule fenêtre à la fois : la réponse de l'une ne ferme pas l'autre, et son échec ne s'y affiche pas.
+  const retenue = useFermetureRetenue(modifier.isPending || retirer.isPending || appel.isPending || rappel.isPending, fermer);
+
   // V4-15 : le serveur refuse ces deux gestes (409) sauf si le téléphone est « ouvert » ; on ne les propose alors pas. Ancienne API : le canal.
   const telephone = fiche.etat_telephone ?? (fiche.canaux?.some((c) => c.canal === 'appel' && c.etat === 'oppose') ? 'oppose' : 'ouvert');
   const refuseAppel = telephone !== 'ouvert';
@@ -462,10 +465,10 @@ function ActionsFiche({ fiche, personKey }: { fiche: FicheDetail; personKey: str
       <div role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800 ring-1 ring-rose-200">
         {erreurs.join(' ')}
       </div>
-    ) : null;
+    ) : retenue.avis;
   const pied = (action: () => void, enCours: boolean, libelle: string, tonDestructif = false) => (
     <>
-      <Button variant="secondary" onClick={fermer}>
+      <Button variant="secondary" onClick={retenue.fermer}>
         Annuler
       </Button>
       <Button variant={tonDestructif ? 'destructive' : 'primary'} loading={enCours} onClick={action}>
@@ -493,7 +496,7 @@ function ActionsFiche({ fiche, personKey }: { fiche: FicheDetail; personKey: str
         </Button>
       )}
 
-      <Modal open={fenetre === 'modifier'} onClose={fermer} title="Modifier la fiche" footer={pied(() => modifier.mutate(), modifier.isPending, 'Enregistrer')}>
+      <Modal open={fenetre === 'modifier'} onClose={retenue.fermer} title="Modifier la fiche" footer={pied(() => modifier.mutate(), modifier.isPending, 'Enregistrer')}>
         <div className="grid gap-3 sm:grid-cols-2">
           <ChampFiche label="Prénom" valeur={prenom} onChange={setPrenom} />
           <ChampFiche label="Nom" valeur={nom} onChange={setNom} />
@@ -515,7 +518,7 @@ function ActionsFiche({ fiche, personKey }: { fiche: FicheDetail; personKey: str
 
       <Modal
         open={fenetre === 'retirer'}
-        onClose={fermer}
+        onClose={retenue.fermer}
         title="Retirer cette fiche ?"
         description="La fiche va dans la corbeille. Elle n’est pas supprimée : vous pourrez la restaurer à tout moment, avec son historique."
         footer={pied(() => retirer.mutate(), retirer.isPending, 'Retirer de la base', true)}
@@ -523,7 +526,7 @@ function ActionsFiche({ fiche, personKey }: { fiche: FicheDetail; personKey: str
         {alerte}
       </Modal>
 
-      <Modal open={fenetre === 'appel'} onClose={fermer} title="Noter un appel" footer={pied(() => appel.mutate(), appel.isPending, 'Enregistrer')}>
+      <Modal open={fenetre === 'appel'} onClose={retenue.fermer} title="Noter un appel" footer={pied(() => appel.mutate(), appel.isPending, 'Enregistrer')}>
         <label className="flex flex-col gap-1 text-sm font-medium text-slate-700">
           Compte rendu
           <textarea className="min-h-24 w-full rounded-lg bg-white p-3 text-sm text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-produit" value={compteRendu} onChange={(e) => setCompteRendu(e.target.value)} />
@@ -531,7 +534,7 @@ function ActionsFiche({ fiche, personKey }: { fiche: FicheDetail; personKey: str
         <div className="mt-3">{alerte}</div>
       </Modal>
 
-      <Modal open={fenetre === 'rappel'} onClose={fermer} title="Planifier un rappel" footer={pied(() => rappel.mutate(), rappel.isPending, 'Enregistrer')}>
+      <Modal open={fenetre === 'rappel'} onClose={retenue.fermer} title="Planifier un rappel" footer={pied(() => rappel.mutate(), rappel.isPending, 'Enregistrer')}>
         <div className="flex flex-col gap-3">
           <ChampFiche label="Date du rappel" valeur={dateRappel} onChange={setDateRappel} type="date" />
           <ChampFiche label="Note (facultatif)" valeur={noteRappel} onChange={setNoteRappel} />

@@ -1,7 +1,7 @@
 /** DM2-REP — les réponses déjà traitées : classement, date, lien. Rien n'est supprimé. */
 import { useId, useState } from 'react';
 import { Archive } from 'lucide-react';
-import { Button, EmptyState, Modal, PageHeader, QueryErrorState, Skeleton } from '@/components/ui';
+import { Button, EmptyState, Modal, PageHeader, QueryErrorState, Skeleton, useFermetureRetenue } from '@/components/ui';
 import { messageErreur } from '@/features/envoi/infrastructure/composants/format';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { OngletsReponses } from './OngletsReponses';
@@ -31,6 +31,7 @@ export function ReponsesTraiteesPage() {
   function fermer() {
     setGeste(null);
   }
+  const retenue = useFermetureRetenue(classer.isPending || annuler.isPending, fermer);
   function corriger(r: Reponse, classement: Classement, toutesOrganisation = false) {
     setRefus(null);
     classer.mutate(
@@ -105,10 +106,10 @@ export function ReponsesTraiteesPage() {
       {geste?.type === 'corriger' ? (
         <Modal
           open
-          onClose={fermer}
+          onClose={retenue.fermer}
           title={`Corriger le classement de ${nomComplet(geste.reponse)}`}
           description="Choisissez le bon classement. Les arrêts et les tâches déjà créés sont conservés."
-          footer={<Button variant="secondary" className="max-md:h-11" onClick={fermer}>Fermer</Button>}
+          footer={<Button variant="secondary" className="max-md:h-11" onClick={retenue.fermer}>Fermer</Button>}
         >
           <ul aria-label="Classements possibles" className="flex flex-wrap gap-2">
             {FILTRES.filter((c) => c !== geste.reponse.classement).map((c) => (
@@ -124,6 +125,7 @@ export function ReponsesTraiteesPage() {
               </li>
             ))}
           </ul>
+          {retenue.avis}
         </Modal>
       ) : null}
       {geste?.type === 'stop' ? (
@@ -132,16 +134,18 @@ export function ReponsesTraiteesPage() {
       {geste?.type === 'annuler' ? (
         <Modal
           open
-          onClose={fermer}
+          onClose={retenue.fermer}
           title={`Annuler le classement de ${nomComplet(geste.reponse)} ?`}
           description="Le classement est annulé ; les arrêts et les tâches déjà créés sont conservés."
           footer={
             <>
-              <Button variant="secondary" className="max-md:h-11" onClick={fermer}>Garder le classement</Button>
+              <Button variant="secondary" className="max-md:h-11" onClick={retenue.fermer}>Garder le classement</Button>
               <Button className="max-md:h-11" loading={annuler.isPending} onClick={() => annulerClassement(geste.reponse)}>Annuler le classement</Button>
             </>
           }
-        />
+        >
+          {retenue.avis}
+        </Modal>
       ) : null}
     </div>
   );

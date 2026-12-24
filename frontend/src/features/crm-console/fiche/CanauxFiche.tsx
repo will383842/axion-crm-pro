@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Button, Card, CardTitle, Modal, StatusPill, type StatusTone } from '@/components/ui';
+import { Button, Card, CardTitle, Modal, StatusPill, type StatusTone, useFermetureRetenue } from '@/components/ui';
 import { api } from '@/lib/api';
 import { messageServeur, type CanalFiche } from '@/features/contacts/ajout-rapide/types';
 
@@ -49,6 +49,7 @@ export function CanauxFiche({ personKey, canauxFiche, peutEcarter }: { personKey
     setCible(null);
     ecarter.reset();
   };
+  const retenue = useFermetureRetenue(ecarter.isPending, fermer);
   const cibles = peutEcarter
     ? (Object.keys(GESTES) as Cible[]).filter((c) => canaux.some((k) => k.ecartable === c && k.etat !== 'oppose'))
     : [];
@@ -84,12 +85,12 @@ export function CanauxFiche({ personKey, canauxFiche, peutEcarter }: { personKey
       </Card>
       <Modal
         open={cible !== null}
-        onClose={fermer}
+        onClose={retenue.fermer}
         title={cible === null ? '' : `${GESTES[cible].bouton} ?`}
         description={cible === null ? '' : `${GESTES[cible].portee} Ce geste est sans retour arrière. Rien n’est supprimé.`}
         footer={
           <>
-            <Button variant="secondary" onClick={fermer}>Annuler</Button>
+            <Button variant="secondary" onClick={retenue.fermer}>Annuler</Button>
             <Button variant="destructive" loading={ecarter.isPending} onClick={() => { if (cible !== null) ecarter.mutate(cible); }}>
               Confirmer la mise à l’écart
             </Button>
@@ -101,6 +102,7 @@ export function CanauxFiche({ personKey, canauxFiche, peutEcarter }: { personKey
             {messageServeur(ecarter.error) ?? 'La mise à l’écart n’a pas pu se faire.'}
           </p>
         ) : null}
+        {retenue.avis}
       </Modal>
     </section>
   );

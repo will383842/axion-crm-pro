@@ -15,8 +15,9 @@ import {
   StatusPill,
   cn,
   TableScroll,
+  useFermetureRetenue,
 } from '@/components/ui';
-import { api, messageApiLisible, qualifierErreur } from '@/lib/api';
+import { CREATION_PERDUE, api, messageApiLisible, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { P, useMesPermissions } from '@/lib/permissions';
 import { ConfirmerDeconnexion } from '@/features/auth/sessions/ConfirmerDeconnexion';
 import { useConsoleFeatures } from '@/features/crm-console/useConsoleFeatures';
@@ -214,9 +215,12 @@ export function UsersPage() {
       qc.invalidateQueries({ queryKey: ['users'] });
     },
     // Un 422 dit pourquoi (adresse déjà prise, adresse invalide) ; les autres refus gardent la phrase générique.
-    onError: (e) =>
-      toast.error((qualifierErreur(e).status === 422 ? messageApiLisible(e) : null) ?? 'Impossible de créer le compte'),
+    onError: (e) => {
+      if (reponsePerdue(e)) void qc.invalidateQueries({ queryKey: ['users'] });
+      toast.error(reponsePerdue(e) ? CREATION_PERDUE : (qualifierErreur(e).status === 422 ? messageApiLisible(e) : null) ?? 'Impossible de créer le compte');
+    },
   });
+  const invitation = useFermetureRetenue(inviteMut.isPending, () => setOpen(false));
 
   // 🔑 CHANGER LE ROLE. `PUT /users/{user}` accepte `name`, `locale`, `timezone`
   // et `role` — jamais `email`, qui est l'identifiant de connexion (le
@@ -254,9 +258,10 @@ export function UsersPage() {
   const fermerMut = useMutation({
     mutationFn: async (id: string) =>
       (await api.delete<{ closed: string }>(`/users/${id}`)).data,
-    onSuccess: () => {
+    onSuccess: (_rendu, id) => {
       toast.success('Compte fermé');
-      setAFermer(null);
+      // La réponse de A ne ferme pas la fenêtre ouverte depuis sur B.
+      setAFermer((ouverte) => (ouverte?.id === id ? null : ouverte));
       void qc.invalidateQueries({ queryKey: ['users'] });
     },
     onError: () => toast.error('Impossible de fermer ce compte'),
@@ -487,7 +492,7 @@ export function UsersPage() {
 
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={invitation.fermer}
         title="Inviter un utilisateur"
         // 🔴 X39-027 / D25-001 — cette phrase a annonce, tour a tour, un envoi
         // qui n'avait pas lieu (« Un email d'invitation sera envoye ») puis une
@@ -502,7 +507,7 @@ export function UsersPage() {
         description="Le compte est créé immédiatement, sans mot de passe. La personne reçoit un lien pour en choisir un — et vous saurez, juste après, s’il est réellement parti."
         footer={
           <>
-            <Button variant="secondary" onClick={() => setOpen(false)}>
+            <Button variant="secondary" onClick={invitation.fermer}>
               Annuler
             </Button>
             <Button
@@ -518,7 +523,7 @@ export function UsersPage() {
           </>
         }
       >
-        <div className="space-y-4">
+        <fieldset disabled={inviteMut.isPending} className="min-w-0 space-y-4">
           <label className="block text-sm">
             <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">Email</span>
             <Input
@@ -556,7 +561,8 @@ export function UsersPage() {
               ))}
             </select>
           </label>
-        </div>
+        </fieldset>
+        {invitation.avis}
       </Modal>
 
       {aDeconnecter !== null ? (

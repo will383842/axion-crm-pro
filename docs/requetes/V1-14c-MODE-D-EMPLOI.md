@@ -25,7 +25,7 @@ SQL
 
 ## Lecture du résultat (colonne `bloc`)
 Le résultat est trié : colonne `ordre` (rang du bloc), puis le rang dans le bloc. Colonnes : `ordre`, `bloc`, `cle`, `detail`, `en_vigueur`, `fin_le`, `date_ref`.
-- `declaration` : lignes « ne pas démarcher », triées par SIRET (SIREN entier d'abord) puis de la plus récente à la plus ancienne (`date_ref` = date de réception). La table est en ajout seul : exclure, lever, ré-exclure donne 3 lignes ; la **première ligne de chaque SIRET** fait foi. `en_vigueur` = `oui` si `fin_le` est vide ou non échue, `non` sinon. Aucune ligne = aucune déclaration reçue.
+- `declaration` : lignes « ne pas démarcher », triées par SIRET (SIREN entier d'abord) puis de la plus récente à la plus ancienne (`date_ref` = date de réception). La table est en ajout seul : exclure, lever, ré-exclure donne 3 lignes ; la **première ligne de chaque SIRET et de chaque origine** (`origine=stop` ou `origine=site`, dans `detail`) fait foi, et l'entreprise est exclue si l'une des deux l'exclut. `en_vigueur` = `oui` si `fin_le` est vide ou non échue, `non` sinon. Aucune ligne = aucune déclaration reçue.
 - `fiche` : la fiche entreprise ; `client_ref` ≠ `aucun` = fiche client synchronisée depuis la console. Une fiche supprimée est rendue quand même (`supprimee=true`) : dans ce cas, les blocs `etiquette`, `contacts` et `trace` portent aussi sur cette fiche supprimée.
 - `etiquette` : étiquettes ; les `src:*` sont des fiches protégées (suppression refusée).
 - `drapeau` : `tout_arreter=true` = envoi coupé pour l'espace ; `detail` donne `mode_temoins` et la date de feu vert.

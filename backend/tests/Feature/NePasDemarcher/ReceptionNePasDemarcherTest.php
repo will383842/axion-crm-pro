@@ -73,6 +73,7 @@ test('V2-39 contrat strict : aucun motif, aucun champ inconnu, formats fermés',
     expect(npdLignes($this->ws))->toBe(0);
 })->with([
     'motif' => ['{"entreprises":[{"siren":"123456782","motif":"x"}]}'],
+    'origine' => ['{"entreprises":[{"siren":"123456782","origine":"site"}]}'],
     'champ racine inconnu' => ['{"entreprises":[{"siren":"123456782"}],"motif":"x"}'],
     'siren trop court' => ['{"entreprises":[{"siren":"1234"}]}'],
     'siret d\'un autre siren' => ['{"entreprises":[{"siren":"123456782","siret":"99999999900011"}]}'],

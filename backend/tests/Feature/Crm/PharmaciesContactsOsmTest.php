@@ -415,3 +415,19 @@ it('numéro au registre de l\'espace : fiche écartée, jamais pour le refus d\'
 
     expect(DB::table('companies')->whereIn('id', $ids)->orderBy('id')->pluck('email_generic')->all())->toBe([null, 'contact@b.zz.test']);
 });
+
+it('adresse lue sur OSM : domaine opposé, fiche écartée ; rebond dur, seule l\'adresse l\'est ; un autre espace ne compte pas', function () {
+    $espace = F::espace();
+    foreach (['refus', 'rebond', 'ailleurs'] as $i => $cas) {
+        $ids[] = ficheOsm($espace, ['phone' => "014000000{$i}"]);
+        $lignes[] = ['telephone' => "014000000{$i}", 'email' => "contact@{$cas}.zz.test", 'site' => "www.{$cas}.zz.test"];
+    }
+    F::opposerDomaine($espace, 'refus.zz.test');
+    F::opposerDomaine(F::espace(), 'ailleurs.zz.test');
+    ListeSuppression::inscrire('contact@rebond.zz.test', ListeSuppression::REBOND_DUR, 'test');
+
+    lancerOsm($espace, csvOsm($lignes));
+
+    expect(DB::table('companies')->whereIn('id', $ids)->orderBy('id')->get(['email_generic', 'website'])->map(fn ($c): array => array_values((array) $c))->all())
+        ->toBe([[null, null], [null, 'http://www.rebond.zz.test'], ['contact@ailleurs.zz.test', 'http://www.ailleurs.zz.test']]);
+});

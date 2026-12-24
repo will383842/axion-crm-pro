@@ -486,7 +486,9 @@ final class FusionFiches
             . ' RETURNING id',
             array_merge([$gardeId, $ws, $absorbeeId], $idsJumeaux === [] ? [] : [self::tableau($idsJumeaux)]),
         ), 'id');
-        $jumeauxJournal = $this->completerJumeaux($ws, $jumeaux);
+        // Après le rattachement (un numéro refusé par une personne rattachée compte), avant la première recopie.
+        $permis = $this->permis($ws, $garde, $absorbee, $jumeaux);
+        $jumeauxJournal = $this->completerJumeaux($ws, array_map(static fn (array $j): array => ['champs' => self::sansOpposes($j['champs'], $permis)] + $j, $jumeaux));
 
         $deplacements['company_tag'] = $this->ids(DB::select(
             'UPDATE company_tag ct_abs SET company_id = ?
@@ -651,8 +653,8 @@ final class FusionFiches
                 $avants[$col] = $avant === null ? null : '';
             }
         }
-        $opposes = $this->champsOpposes($ws, $garde, $absorbee, $valeurs);
-        $valeurs = array_diff_key($valeurs, array_flip($opposes));
+        $candidats = $valeurs;
+        $valeurs = self::sansOpposes($valeurs, $permis);
         $champs = [];
         if ($valeurs !== []) {
             $sets = implode(', ', array_map(static fn (string $c): string => "{$c} = ?", array_keys($valeurs)));
@@ -669,7 +671,7 @@ final class FusionFiches
         }
 
         // ── Reporter les métadonnées de la presse ───────────────────────────
-        $metadonnees = $this->reporterMetadonnees($ws, $gardeId, $absorbeeId, $garde->metadata, $absorbee->metadata);
+        $metadonnees = $this->reporterMetadonnees($ws, $gardeId, $absorbeeId, $garde->metadata, $absorbee->metadata, $permis);
 
         // ── La corbeille, jamais plus loin ──────────────────────────────────
         $corbeille = DB::selectOne(
@@ -714,37 +716,55 @@ final class FusionFiches
         $this->auditer($ws, $userId, $operateur, 'FUSION_FICHES', [
             'fusion' => $fusionId, 'garde' => $gardeId, 'absorbee' => $absorbeeId, 'motif' => $motif, 'mode' => $mode,
             'deplacements' => $deplacements, 'champs' => array_keys($champs), 'jumeaux' => count($jumeauxJournal),
-            'metadonnees' => array_keys($metadonnees), 'non_recopies_opposition' => $opposes,
+            'metadonnees' => array_keys($metadonnees), 'non_recopies_opposition' => array_keys(array_diff_key($candidats, $valeurs)),
         ], "fusion {$fusionId} : fiche {$absorbeeId} dans {$gardeId}");
 
         return $fusionId;
     }
 
     /**
-     * Les coordonnées à NE PAS recopier : opposées, ou toutes si la fiche gardée l'est (`first_info_at` n'en est pas une).
-     * Elles restent sur la fiche absorbée. Sans SIREN sur la gardée, celui de l'absorbée compte : c'est la même organisation.
+     * Ce qui peut être recopié sur la fiche gardée, lu UNE fois pour toutes les recopies (fiche, métadonnées de presse, homonymes).
+     * Sans SIREN sur la gardée, celui de l'absorbée compte : c'est la même organisation.
      *
-     * @param  array<string, mixed>  $valeurs
-     * @return list<string>
+     * @param  list<array{absorbee_contact: int, garde_contact: int, champs: array<string, mixed>}>  $jumeaux
+     * @return array{opposee: bool, adresses: list<string>, numeros: list<string>}
      */
-    private function champsOpposes(string $ws, stdClass $garde, stdClass $absorbee, array $valeurs): array
+    private function permis(string $ws, stdClass $garde, stdClass $absorbee, array $jumeaux): array
     {
-        unset($valeurs['first_info_at']);
-        if ($valeurs === []) {
-            return [];
-        }
-        $adresses = isset($valeurs['email_generic']) ? [(string) $valeurs['email_generic']] : [];
-        $numeros = isset($valeurs['phone']) ? [(string) $valeurs['phone']] : [];
+        $champs = array_column($jumeaux, 'champs');
+        $liste = self::objetJson($absorbee->metadata)[AdressePresseFiable::CLE_EMAILS_LISTE] ?? [];
+        $adresses = [$absorbee->email_generic, ...array_column($champs, 'email'), ...(is_array($liste) ? array_values($liste) : [])];
+        $numeros = [$absorbee->phone, ...array_column($champs, 'phone')];
+        $textes = static fn (array $v): array => array_values(array_unique(array_filter($v, static fn (mixed $x): bool => is_string($x) && ! self::vide($x))));
         try {
-            $permis = GardeCoordonnees::filtrer($ws, $adresses, $numeros, self::texte($garde->siren) ?? self::texte($absorbee->siren), self::texte($garde->email_generic), (int) $garde->id);
+            return GardeCoordonnees::filtrer($ws, $textes($adresses), $textes($numeros), self::texte($garde->siren) ?? self::texte($absorbee->siren), self::texte($garde->email_generic), (int) $garde->id);
         } catch (OppositionsIllisibles) {
             throw new RefusFusion('oppositions_illisibles');
         }
+    }
 
-        return $permis['opposee'] ? array_keys($valeurs) : [
-            ...($permis['adresses'] === $adresses ? [] : ['email_generic']),
-            ...($permis['numeros'] === $numeros ? [] : ['phone']),
-        ];
+    /**
+     * Les champs sans leurs coordonnées opposées : elles restent sur la fiche absorbée. `first_info_at` n'est pas une coordonnée.
+     *
+     * @param  array<string, mixed>  $champs  d'une fiche ou d'une personne
+     * @param  array{opposee: bool, adresses: list<string>, numeros: list<string>}  $permis
+     * @return array<string, mixed>
+     */
+    private static function sansOpposes(array $champs, array $permis): array
+    {
+        if ($permis['opposee']) {
+            return array_intersect_key($champs, ['first_info_at' => true]);
+        }
+        foreach (['email_generic' => 'adresses', 'email' => 'adresses', 'phone' => 'numeros'] as $champ => $permises) {
+            if (isset($champs[$champ]) && ! in_array($champs[$champ], $permis[$permises], true)) {
+                unset($champs[$champ]);
+                if ($champ === 'email') {
+                    unset($champs['email_status']); // jamais un statut sans son adresse
+                }
+            }
+        }
+
+        return $champs;
     }
 
     /** @return array<int, stdClass> identifiant => fiche */
@@ -1161,10 +1181,12 @@ final class FusionFiches
      * Reporte sur la fiche gardée les métadonnées de la presse de la fiche
      * absorbée (`CLES_METADONNEES`). Rend le journal : la clé recopiée
      * (`recopiee`), ou les rangs des adresses ajoutées — jamais une valeur.
+     * Fiche opposée : ni site ni adresse ; sinon les seules adresses permises.
      *
+     * @param  array{opposee: bool, adresses: list<string>, numeros: list<string>}  $permis
      * @return array<string, mixed>
      */
-    private function reporterMetadonnees(string $ws, int $gardeId, int $absorbeeId, mixed $metaGarde, mixed $metaAbsorbee): array
+    private function reporterMetadonnees(string $ws, int $gardeId, int $absorbeeId, mixed $metaGarde, mixed $metaAbsorbee, array $permis): array
     {
         $g = self::objetJson($metaGarde);
         $a = self::objetJson($metaAbsorbee);
@@ -1174,7 +1196,7 @@ final class FusionFiches
         }
         $journal = [];
         foreach ([SiteMedia::CLE, ClassementMedia::CLE] as $cle) {
-            if (array_key_exists($cle, $g) || ($a[$cle] ?? null) === null) {
+            if (array_key_exists($cle, $g) || ($a[$cle] ?? null) === null || ($permis['opposee'] && $cle === SiteMedia::CLE)) {
                 continue;
             }
             // Recopiée par la base, octet pour octet (un objet vide reste un objet).
@@ -1196,7 +1218,7 @@ final class FusionFiches
         $listeG = is_array($g[$cle] ?? null) ? array_values($g[$cle]) : [];
         $rangs = [];
         foreach ($listeA as $rang => $e) {
-            if (is_string($e) && $e !== '' && ! in_array($e, $listeG, true)) {
+            if (is_string($e) && $e !== '' && ! in_array($e, $listeG, true) && in_array($e, $permis['adresses'], true)) {
                 $listeG[] = $e;
                 $rangs[] = $rang;
             }

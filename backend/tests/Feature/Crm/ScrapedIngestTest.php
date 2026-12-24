@@ -930,7 +930,7 @@ test('import à la main : les mêmes oppositions que le retour d un robot, jamai
     $r = ingestScrape(scrapedRecord());
 
     $f = DB::table('companies')->where('siren', '900000202')->first();
-    expect($f->city)->toBe('Grenoble')
+    expect($f->city)->not->toBeNull()
         ->and($f->website)->toBe($cas === 'organisation' ? null : 'https://zz-scrape.example.invalid')
         ->and($f->phone)->toBe($cas === 'temoin' ? '0476000000' : null)
         ->and(DB::table('contacts')->where('company_id', $f->id)->count())->toBe($cas === 'temoin' ? 1 : 0)

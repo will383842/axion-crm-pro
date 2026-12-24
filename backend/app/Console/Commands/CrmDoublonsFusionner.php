@@ -116,6 +116,9 @@ class CrmDoublonsFusionner extends Command
                             );
                             $compteurs['fusionnees']++;
                         } catch (RefusFusion $r) {
+                            if ($r->raison === 'oppositions_illisibles') {
+                                throw $r; // panne passagère : arrêt en échec, reprise à cette paire
+                            }
                             $compteurs['refusees']++;
                             $refus[$r->raison] = ($refus[$r->raison] ?? 0) + 1;
                         }

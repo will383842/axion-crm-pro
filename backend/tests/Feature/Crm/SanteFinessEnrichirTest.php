@@ -8,6 +8,7 @@
 
 use App\Crm\Pharmacies\TelephonesFiness;
 use App\Crm\Sante\EnrichissementFinessSante;
+use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
@@ -592,4 +593,15 @@ it('numéro au registre de l\'espace : fiche écartée, jamais pour le refus d\'
     $r = bilanSante($espace, csvSante([ligneSante($sa), ['telephone' => '01 40 00 00 02'] + ligneSante($sb)]));
 
     expect(DB::table('companies')->whereIn('id', [$a, $b])->orderBy('id')->pluck('phone')->all())->toBe([null, '0140000002'])->and($r['opposition'])->toBe(1);
+});
+
+it('adresse connue : opposée par son domaine, la fiche est écartée ; en rebond dur, elle est complétée', function () {
+    $espace = F::espace();
+    [[$a, $sa], [$b, $sb]] = [ficheSante($espace, ['email_generic' => 'contact@zz-refus.example.invalid']), ficheSante($espace, ['email_generic' => 'contact@zz-rebond.example.invalid'])];
+    F::opposerDomaine($espace, 'zz-refus.example.invalid');
+    ListeSuppression::inscrire('contact@zz-rebond.example.invalid', ListeSuppression::REBOND_DUR, 'test');
+
+    bilanSante($espace, csvSante([ligneSante($sa), ligneSante($sb)]));
+
+    expect(DB::table('companies')->whereIn('id', [$a, $b])->orderBy('id')->pluck('phone')->all())->toBe([null, '0140000001']);
 });

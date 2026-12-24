@@ -598,6 +598,10 @@ class CrmPresseImporter extends Command
         if (NatureEmail::de($email) !== 'pro' || ! EligibiliteCampagne::peutRecevoir($email)) {
             return ['emails_redaction_non_poses' => 1];
         }
+        $f = DB::table('companies')->where('id', $fiche)->whereNull('deleted_at')->first(['siren', 'email_generic']);
+        if (GardeCoordonnees::filtrer($this->workspaceId, [$email], [], $f?->siren, $f?->email_generic, $fiche)['adresses'] === []) {
+            return ['emails_redaction_non_poses' => 1];
+        }
 
         return AdressePresseFiable::retenirEmailListe($fiche, $email) > 0 ? ['provenances_liste_retenues' => 1] : [];
     }

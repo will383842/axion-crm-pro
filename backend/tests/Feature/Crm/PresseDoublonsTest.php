@@ -453,3 +453,22 @@ test('🔴 A09 — import : la seule fiche au département exact porte un SIREN 
     expect($r['sortie'])->toContain('rapprochement_ambigu : 1')
         ->and(DB::table('companies')->where('foreign_id', 'presse:zz:edition-siren')->exists())->toBeFalse();
 });
+
+test('oppositions illisibles : arrêt en échec, rien déposé dans la file ; la paire est fusionnée au passage suivant', function () {
+    pddMedia($this->espace, ['name' => 'ZZ Chaîne Panne', 'source' => 'arcom']);
+    pddMedia($this->espace, ['name' => 'ZZ Chaîne Panne', 'source' => 'press-kit', 'email' => 'redaction@zz-panne.example.invalid']);
+    Artisan::call('crm:presse:harmoniser');
+    $panne = true;
+    DB::listen(function ($q) use (&$panne): void {
+        if ($panne && str_contains($q->sql, 'envoi_oppositions_registre')) {
+            throw new RuntimeException('panne');
+        }
+    });
+
+    expect(fn () => pddDoublons(['--appliquer' => true]))->toThrow(RefusFusion::class, RefusFusion::MESSAGES['oppositions_illisibles'])
+        ->and(DB::table('duplicate_flags')->count())->toBe(0)
+        ->and(DB::table('fusions_fiches')->count())->toBe(0);
+
+    $panne = false;
+    expect(pddCompteur(pddDoublons(['--appliquer' => true])['sortie'], 'fusionnees'))->toBe(1);
+});

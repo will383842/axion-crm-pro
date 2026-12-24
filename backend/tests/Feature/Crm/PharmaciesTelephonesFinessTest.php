@@ -6,6 +6,7 @@
  * opposition et numéro invalide écartés ; isolation par espace.
  */
 
+use App\Support\ListeSuppression;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -489,4 +490,18 @@ it('numéro au registre de l\'espace : écarté, qu\'il soit à ajouter ou déj�
     expect(DB::table('companies')->whereIn('id', [$a, $b, $c])->orderBy('id')->pluck('phone')->all())->toBe([null, '01 40 00 00 02', '0140000003'])
         ->and(DB::table('companies')->where('id', $b)->value('address'))->toBeNull()
         ->and($sortie)->toContain('écartés pour opposition : 2');
+});
+
+it('adresse connue : opposée par son domaine, la fiche est écartée ; en rebond dur ou opposée ailleurs, elle est complétée', function () {
+    $espace = F::espace();
+    foreach (['refus', 'rebond', 'ailleurs'] as $cas) {
+        [$ids[], $lignes[]['siret']] = ficheTel($espace, ['email_generic' => "contact@zz-{$cas}.example.invalid"]);
+    }
+    F::opposerDomaine($espace, 'zz-refus.example.invalid');
+    F::opposerDomaine(F::espace(), 'zz-ailleurs.example.invalid');
+    ListeSuppression::inscrire('contact@zz-rebond.example.invalid', ListeSuppression::REBOND_DUR, 'test');
+
+    lancerTel($espace, csvTel(array_map(fn (array $l, int $i): array => $l + ['telephone' => '014000000' . $i], $lignes, [1, 2, 3])));
+
+    expect(DB::table('companies')->whereIn('id', $ids)->orderBy('id')->pluck('phone')->all())->toBe([null, '0140000002', '0140000003']);
 });

@@ -48,6 +48,15 @@ final class DoublonsFixtures
         ]);
     }
 
+    /** Oppose un domaine d'adresses dans un espace (registre des oppositions). */
+    public static function opposerDomaine(string $espace, string $domaine): void
+    {
+        DB::table('envoi_oppositions_registre')->insert([
+            'workspace_id' => $espace, 'portee' => 'domaine', 'empreinte' => RegistreOppositionManuel::empreinte($domaine),
+            'valeur' => $domaine, 'motif' => 'test', 'auteur' => 'test',
+        ]);
+    }
+
     /** Oppose un numéro dans un espace (registre des oppositions, par empreinte). */
     public static function opposerNumero(string $espace, string $numero): void
     {

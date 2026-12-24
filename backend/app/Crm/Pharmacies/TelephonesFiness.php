@@ -4,8 +4,7 @@ namespace App\Crm\Pharmacies;
 
 use App\Crm\Collecte\NumeroOppose;
 use App\Crm\FichesProtegees;
-use App\Crm\Opposition\StatutOpposition;
-use App\Support\ListeSuppression;
+use App\Crm\Opposition\GardeCoordonnees;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -263,10 +262,9 @@ final class TelephonesFiness
             [$fiches, $extra] = $this->fiches($workspaceId, array_keys($lot));
 
             // Plan par fiche, puis une seule requête d'opposition pour tout le paquet.
-            /** @var array<int, array{tel: ?string, source: string, ajouts: array<string, mixed>, email: string}> $plans */
+            /** @var array<int, array{tel: ?string, source: string, ajouts: array<string, mixed>}> $plans */
             $plans = [];
             $numeros = [];
-            $emails = [];
             $locale = ['trouvees' => 0, 'exclues' => 0, 'exclues_non_diffusibles' => 0, 'personnes_physiques_traitees' => 0, 'pp_sans_repli_ej' => 0, 'pp_adresse_sans_lieu_dit' => 0, 'deja_renseignees' => 0, 'invalides' => 0, 'gps_hors_france' => 0];
             $absentes = array_values(array_diff(array_keys($lot), array_keys($fiches)));
             if ($absentes !== []) {
@@ -327,21 +325,17 @@ final class TelephonesFiness
                 if (! $phoneVide) {
                     $numeros[] = $f->phone;
                 }
-                if ($extra[$id]['email'] !== '') {
-                    $emails[] = $extra[$id]['email'];
-                }
-                $plans[$id] = ['tel' => $tel, 'source' => $source, 'ajouts' => $ajouts, 'email' => $extra[$id]['email']];
+                $plans[$id] = ['tel' => $tel, 'source' => $source, 'ajouts' => $ajouts];
             }
             $opposes = self::opposes($workspaceId, $numeros);
-            $emailsOpposes = $this->emailsOpposes(array_values(array_unique($emails)));
-            $organisations = self::organisationsOpposees($workspaceId, array_map(static fn (array $x): string => $x['siren'], array_intersect_key($extra, $plans)));
+            // SIREN et adresse connue ; un rebond dur ferme l'adresse, pas la fiche.
+            $opposees = GardeCoordonnees::fichesOpposees($workspaceId, array_map(static fn (array $x): array => ['email' => $x['email'], 'siren' => $x['siren']], array_intersect_key($extra, $plans)));
 
             $n = ['a_ajouter' => 0, 'ajoutees' => 0, 'ej_a_ajouter' => 0, 'ej_ajoutees' => 0, 'opposition' => 0,
                 'adr_a_ajouter' => 0, 'adr_ajoutees' => 0, 'gps_a_ajouter' => 0, 'gps_ajoutees' => 0, 'date_a_ajouter' => 0, 'date_ajoutees' => 0];
             foreach ($plans as $id => $p) {
                 // Organisation (SIREN), numéro à ajouter, numéro déjà présent OU e-mail générique en opposition : la fiche entière est écartée.
-                if (isset($organisations[$id]) || ($p['tel'] !== null && isset($opposes[$p['tel']])) || isset($opposes[$fiches[$id]->phone])
-                    || ($p['email'] !== '' && isset($emailsOpposes[mb_strtolower($p['email'])]))) {
+                if (isset($opposees[$id]) || ($p['tel'] !== null && isset($opposes[$p['tel']])) || isset($opposes[$fiches[$id]->phone])) {
                     $n['opposition']++;
 
                     continue;
@@ -542,41 +536,21 @@ final class TelephonesFiness
     }
 
     /**
-     * @internal réutilisé par EnrichissementFinessSante, ContactsOsm et ContactsOsmSiret
+     * Les adresses d'un paquet OSM. Fiche opposée (SIREN, adresse connue) ou adresse trouvée opposée : fiche entière écartée, comme avant.
+     * Adresse trouvée en rebond dur seul : elle n'est pas écrite, le reste l'est.
      *
-     * @param  array<int|string, string>  $sirens  clé libre → SIREN ; un seul appel par paquet
-     * @return array<int|string, true> clés des organisations opposées par leur SIREN dans l'espace
+     * @internal réutilisé par ContactsOsm et ContactsOsmSiret
+     *
+     * @param  array<int, array{email: ?string, siren: ?string}>  $fiches
+     * @param  array<int, string>  $trouvees  fiche → adresse trouvée
+     * @return array{ecartees: array<int|string, true>, permises: list<string>}
      */
-    public static function organisationsOpposees(string $workspaceId, array $sirens): array
+    public static function adressesOsm(string $workspaceId, array $fiches, array $trouvees): array
     {
-        $statuts = (new StatutOpposition)->pourLignes($workspaceId, array_map(static fn (string $s): array => ['email' => null, 'siren' => $s], $sirens));
+        $ecartees = GardeCoordonnees::fichesOpposees($workspaceId, $fiches)
+            + GardeCoordonnees::fichesOpposees($workspaceId, array_map(static fn (string $e): array => ['email' => $e, 'siren' => null], $trouvees));
 
-        return array_map(static fn (array $s): bool => true, array_filter($statuts, static fn (array $s): bool => $s['opposee']));
-    }
-
-    /**
-     * @param  list<string>  $emails
-     * @return array<string, true> e-mails (minuscules) en opposition ou supprimés, univers business
-     */
-    public function emailsOpposes(array $emails): array
-    {
-        $opposes = [];
-        $parHash = [];
-        foreach ($emails as $e) {
-            $parHash[ListeSuppression::empreinte($e)] = mb_strtolower(trim($e));
-        }
-        foreach (array_chunk(array_keys($parHash), 1000) as $hashes) {
-            foreach (DB::table('opt_out')->where('scope', 'business')->whereIn('email_hash', $hashes)->pluck('email_hash') as $h) {
-                $opposes[$parHash[(string) $h]] = true;
-            }
-        }
-        foreach ($parHash as $email) {
-            if (! isset($opposes[$email]) && ListeSuppression::estSupprimee($email)) {
-                $opposes[$email] = true;
-            }
-        }
-
-        return $opposes;
+        return ['ecartees' => $ecartees, 'permises' => GardeCoordonnees::filtrer($workspaceId, array_values($trouvees), [], null, null, null)['adresses']];
     }
 
     /**

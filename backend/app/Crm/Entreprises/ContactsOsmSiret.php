@@ -193,33 +193,25 @@ final class ContactsOsmSiret
     {
         WorkspaceContext::run($workspaceId, function () use ($workspaceId, $lot, $appliquer, &$bilan): void {
             $numeros = [];
-            $emails = [];
-            foreach ($lot as $x) {
+            $connues = $trouvees = [];
+            foreach ($lot as $id => $x) {
                 foreach ([$x['plan']['phone'] ?? null, $x['fiche']['phone']] as $tel) {
                     if (is_string($tel) && $tel !== '') {
                         $numeros[] = $tel;
                     }
                 }
-                foreach ([$x['plan']['email_generic'] ?? null, $x['fiche']['email']] as $mail) {
-                    if (is_string($mail) && $mail !== '') {
-                        $emails[] = $mail;
-                    }
+                $connues[$id] = ['email' => $x['fiche']['email'], 'siren' => $x['fiche']['siren']];
+                if (isset($x['plan']['email_generic'])) {
+                    $trouvees[$id] = $x['plan']['email_generic'];
                 }
             }
-            $liste = new TelephonesFiness;
             $opposes = TelephonesFiness::opposes($workspaceId, $numeros);
-            $emailsOpposes = $liste->emailsOpposes(array_values(array_unique($emails)));
-            $organisations = TelephonesFiness::organisationsOpposees($workspaceId, array_map(static fn (array $x): string => $x['fiche']['siren'], $lot));
+            ['ecartees' => $ecartees, 'permises' => $permises] = TelephonesFiness::adressesOsm($workspaceId, $connues, $trouvees);
 
             foreach ($lot as $id => $x) {
-                $bloque = isset($organisations[$id]);
+                $bloque = isset($ecartees[$id]);
                 foreach ([$x['plan']['phone'] ?? null, $x['fiche']['phone']] as $tel) {
                     if (is_string($tel) && isset($opposes[$tel])) {
-                        $bloque = true;
-                    }
-                }
-                foreach ([$x['plan']['email_generic'] ?? null, $x['fiche']['email']] as $mail) {
-                    if (is_string($mail) && $mail !== '' && isset($emailsOpposes[mb_strtolower(trim($mail))])) {
                         $bloque = true;
                     }
                 }
@@ -227,6 +219,9 @@ final class ContactsOsmSiret
                     $bilan['opposition']++;
 
                     continue;
+                }
+                if (isset($trouvees[$id]) && ! in_array($trouvees[$id], $permises, true)) {
+                    unset($x['plan']['email_generic']); // rebond dur : l'adresse seule
                 }
                 foreach (['email_generic' => 'emails', 'phone' => 'telephones', 'site_candidat' => 'sites'] as $col => $nom) {
                     if (! isset($x['plan'][$col])) {

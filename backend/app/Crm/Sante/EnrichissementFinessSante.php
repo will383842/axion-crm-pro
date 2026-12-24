@@ -3,6 +3,7 @@
 namespace App\Crm\Sante;
 
 use App\Crm\FichesProtegees;
+use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Pharmacies\FicheFiness;
 use App\Crm\Pharmacies\ImportFiness;
 use App\Crm\Pharmacies\TelephonesFiness;
@@ -284,10 +285,9 @@ final class EnrichissementFinessSante
             $locale = ['gps_hors_france' => 0];
             $invalides = 0;
 
-            /** @var array<string, array{tel: ?string, ajouts: array<string, mixed>, email: string, cat: string, ligne: array<string, string>, classer: bool}> $plans */
+            /** @var array<string, array{tel: ?string, ajouts: array<string, mixed>, cat: string, ligne: array<string, string>, classer: bool}> $plans */
             $plans = [];
             $numeros = [];
-            $emails = [];
             foreach ($lot as $siren => $etablissements) {
                 $siren = (string) $siren;
                 $premiere = (string) (array_values($etablissements)[0]['categorie'] ?? array_values($partages[$siren] ?? [])[0] ?? '');
@@ -372,22 +372,21 @@ final class EnrichissementFinessSante
                 if (! $phoneVide) {
                     $numeros[] = $f->phone;
                 }
-                if ($extra[$siren]['email'] !== '') {
-                    $emails[] = $extra[$siren]['email'];
-                }
-                $plans[$siren] = ['tel' => $tel, 'ajouts' => $ajouts, 'email' => $extra[$siren]['email'], 'cat' => $cat, 'ligne' => $ligne, 'classer' => $aClasser];
+                $plans[$siren] = ['tel' => $tel, 'ajouts' => $ajouts, 'cat' => $cat, 'ligne' => $ligne, 'classer' => $aClasser];
             }
 
             $opposes = TelephonesFiness::opposes($workspaceId, $numeros);
-            $emailsOpposes = $tf->emailsOpposes(array_values(array_unique($emails)));
-            $sirens = array_map('strval', array_keys($plans));
-            $organisations = TelephonesFiness::organisationsOpposees($workspaceId, array_combine($sirens, $sirens));
+            // SIREN et adresse connue ; un rebond dur ferme l'adresse, pas la fiche.
+            $adresses = [];
+            foreach (array_keys($plans) as $siren) {
+                $adresses[$siren] = ['email' => $extra[$siren]['email'], 'siren' => (string) $siren];
+            }
+            $opposees = GardeCoordonnees::fichesOpposees($workspaceId, $adresses);
 
             foreach ($plans as $siren => $p) {
                 $id = $fiches[$siren]->id;
                 // Organisation (SIREN), numéro à ajouter, numéro déjà présent OU e-mail générique en opposition : la fiche entière est écartée.
-                if (isset($organisations[$siren]) || ($p['tel'] !== null && isset($opposes[$p['tel']])) || isset($opposes[$fiches[$siren]->phone])
-                    || ($p['email'] !== '' && isset($emailsOpposes[mb_strtolower($p['email'])]))) {
+                if (isset($opposees[$siren]) || ($p['tel'] !== null && isset($opposes[$p['tel']])) || isset($opposes[$fiches[$siren]->phone])) {
                     // Le classement passe après le test d'opposition : une fiche en opposition n'est jamais classée.
                     if ($p['tel'] !== null || $p['ajouts'] !== []) {
                         $compte($p['cat'], 'opposition');

@@ -292,6 +292,8 @@ test('B15-002 — l’inventaire des points de lecture est BALAYE, jamais recopi
     // `Pharmacies\TelephonesFiness` lit `opt_out` en portée `business` pour ne
     // jamais poser un téléphone en opposition sur une fiche. Il n'écrit rien
     // dans cette table, et ne lit pas le vivier.
+    // Filet modifié : pourquoi (2026-12-24) : -1. `Pharmacies\TelephonesFiness` ne lit plus ces tables lui-même : il passe par
+    // `GardeCoordonnees` et `NumeroOppose`, qui lisent davantage de listes.
     // STOP-T4-CRM (2026-11-14) : +1. `Outbound\OppositionSortante` LIT `opt_out`
     // (portée business ou vivier, passée par l'appelant) pour ne signaler au site
     // que les oppositions nées au CRM (liste blanche de sources). Il n'écrit rien
@@ -353,7 +355,6 @@ test('B15-002 — l’inventaire des points de lecture est BALAYE, jamais recopi
         'app/Crm/Opposition/StatutOpposition.php',
         'app/Crm/Outbound/OppositionSortante.php',
         'app/Crm/Personnes/Abonnements.php',
-        'app/Crm/Pharmacies/TelephonesFiness.php',
         'app/Crm/Presse/LienJournalisteContact.php',
         'app/Crm/Rgpd/SiteGdprService.php',
         'app/Crm/Scraping/ScrapedRecordIngestService.php',

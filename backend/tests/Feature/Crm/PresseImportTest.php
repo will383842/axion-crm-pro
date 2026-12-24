@@ -493,3 +493,18 @@ test('fiche deja connue et opposee par son SIREN : le media ne recoit ni site, n
     expect([$f->website, $f->phone, $f->email_generic, $m->website, $m->phone, $m->email])->toBe(array_fill(0, 6, null))
         ->and((string) $f->metadata)->not->toContain('redaction@');
 });
+
+test('--provenance-seulement : ni l adresse d une organisation opposee, ni celle d un domaine oppose ; un autre espace ne compte pas', function (string $cas) {
+    piImporter([piLigne(['journaliste' => null])]);
+    DB::statement("UPDATE companies SET siren = '900000022', metadata = metadata - 'emails_liste_presse'");
+    match ($cas) {
+        'organisation' => F::opposerOrganisation($this->espace, '900000022'),
+        'domaine' => F::opposerDomaine($this->espace, 'zz-quotidien.example.invalid'),
+        'temoin' => [F::opposerOrganisation($autre = F::espace(), '900000022'), F::opposerDomaine($autre, 'zz-quotidien.example.invalid')],
+    };
+
+    $r = piImporter([piLigne(['journaliste' => null])], ['--provenance-seulement' => true]);
+
+    expect(piCompteur($r['sortie'], 'provenances_liste_retenues'))->toBe($cas === 'temoin' ? 1 : 0)
+        ->and(piCompteur($r['sortie'], 'emails_redaction_non_poses'))->toBe($cas === 'temoin' ? 0 : 1);
+})->with(['organisation', 'domaine', 'temoin']);

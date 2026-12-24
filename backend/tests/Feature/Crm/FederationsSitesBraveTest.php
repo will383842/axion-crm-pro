@@ -626,3 +626,15 @@ test('registre des oppositions illisible : arret en echec, aucune requete payee'
 
     expect(fsbLancer())->toBe(1)->and(Artisan::output())->toContain('Oppositions illisibles')->and(fsbRequetesBrave())->toBe([]);
 });
+
+test('--dry-run : une fiche opposee n est pas comptee parmi les fiches ciblees', function () {
+    $espace = fsbEspace();
+    [$opposee, $adresse] = [F::siren(), 'zz@zz-oppose.example.invalid'];
+    fsbFederation($espace, ['siren' => $opposee]);
+    fsbFederation($espace, ['email_generic' => $adresse]);
+    fsbFederation($espace);
+    F::opposerOrganisation($espace, $opposee);
+    ListeSuppression::inscrire($adresse, ListeSuppression::MANUEL, 'test');
+
+    expect(fsbLancer(['--dry-run' => true]))->toBe(0)->and(Artisan::output())->toContain('Fiches ciblées : 1');
+});

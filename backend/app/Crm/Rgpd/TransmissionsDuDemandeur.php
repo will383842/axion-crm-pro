@@ -428,7 +428,7 @@ final class TransmissionsDuDemandeur
         foreach (EffacementCoordonneesFiches::espaces() as $ws) {
             array_push($lues, ...$lecture->nomsALAdresseMeme($ws, $adresse, $elle));
             if (WorkspaceContext::run($ws, static fn (): bool => DB::table('companies')->where('workspace_id', $ws)->where('email_generic', $adresse)->whereRaw('(deleted_at IS NULL OR deleted_at IS NOT NULL)')->exists()
-                || DB::table('media')->where('workspace_id', $ws)->where('email', $adresse)->exists())) {
+                || DB::table('media')->where('workspace_id', $ws)->where('email', $adresse)->whereRaw('(deleted_at IS NULL OR deleted_at IS NOT NULL)')->exists())) {
                 return false;
             }
         }

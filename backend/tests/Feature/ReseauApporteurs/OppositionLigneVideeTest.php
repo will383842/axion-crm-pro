@@ -214,6 +214,7 @@ test('adresse liée portée par une ligne douteuse : comptée à vérifier, jama
             B::dans($vivier, fn () => DB::table('candidates')->insert(['workspace_id' => $vivier, 'first_name' => 'J', 'last_name' => 'Exemple', 'email' => $liee, 'relation_type' => 'candidat_commercial', 'lifecycle_stage' => 'nouveau', 'created_at' => now(), 'updated_at' => now()]));
         })(),
         'adresse d’une entreprise' => B::dans($ws, fn () => DB::table('companies')->where('id', $autre)->update(['email_generic' => $liee])),
+        'adresse d’un média' => B::dans($ws, fn () => DB::table('media')->insert(['workspace_id' => $ws, 'name' => 'Média exemple', 'media_type' => 'presse_hebdo', 'email' => $liee, 'deleted_at' => now(), 'created_at' => now(), 'updated_at' => now()])),
         'transmission à une initiale' => B::file($ws, [], olvPersonne('J Exemple', $liee)),
         'fiche à une initiale, née de sa propre transmission' => (function () use ($ws, $autre, $liee, &$contact): void {
             $contact = B::contact($ws, $autre, ['first_name' => 'J.', 'last_name' => 'Exemple', 'email' => $liee, 'phone' => '+33600000012', 'person_key' => CleDePersonne::pour($liee)]);
@@ -225,7 +226,7 @@ test('adresse liée portée par une ligne douteuse : comptée à vérifier, jama
     expect(olvOpposee($liee))->toBeFalse()->and($r['adresses_liees'])->toBe(0)->and($r['transmissions_a_verifier'])->toBe($ailleurs && str_contains($cas, 'transmission') ? 2 : 1) // l'adresse, et la transmission de l'autre espace
         ->and(olvMarquee($jeanne))->toBeTrue() // elle, sa transmission la désigne
         ->and($contact !== null && olvMarquee($contact))->toBeFalse()->and(DB::table('opt_out')->where('phone', '+33600000012')->exists())->toBeFalse();
-})->with(['initiale', 'nom seul', 'sans nom', 'initiale au vivier', 'adresse d’une entreprise', 'transmission à une initiale', 'fiche à une initiale, née de sa propre transmission', 'adresse de service'])->with(['même espace' => false, 'autre espace' => true]);
+})->with(['initiale', 'nom seul', 'sans nom', 'initiale au vivier', 'adresse d’une entreprise', 'adresse d’un média', 'transmission à une initiale', 'fiche à une initiale, née de sa propre transmission', 'adresse de service'])->with(['même espace' => false, 'autre espace' => true]);
 
 test('adresse liée que seules des lignes à son nom entier portent, dans un ordre ou l’autre : opposée', function () {
     $id = (int) olvRecevoir(olvPersonne('Jeanne Exemple', OLV_ANCIENNE, OLV_TEL), 1768903200001)->id;

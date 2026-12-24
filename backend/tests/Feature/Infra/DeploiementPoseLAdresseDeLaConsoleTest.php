@@ -115,6 +115,8 @@ test('une ecriture ratee laisse le .env intact, sans fuite ni fichier laisse', f
 })->with([
     'copie impossible' => 'cp() { return 1; }', 'fichier temporaire impossible' => 'mktemp() { return 1; }', 'droits ou proprietaire perdus' => 'stat() { echo "$RANDOM$RANDOM$RANDOM"; }',
     'disque plein' => 'printf() { return 1; }', 'remplacement impossible' => 'mv() { return 1; }',
+    'fichier plus court' => 'printf() { [ "$2" != A=1 ] || return 0; builtin printf "$@"; }; wc() { if [ "$(cat)" = A=1 ]; then echo 2; else echo 1; fi; }',
+    'interruption' => 'mv() { kill -TERM $BASHPID; sleep 1; }',
 ]);
 
 test('sans .env : rien n’est cree', function () {

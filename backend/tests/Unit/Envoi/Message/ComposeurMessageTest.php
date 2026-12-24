@@ -426,6 +426,7 @@ it('accepte toujours les contenus légitimes', function (string $texte) {
     'open.spotify.com' => ['Écoutez open.spotify.com/track/1'],
     'entité' => ['?a=1&amp;b=2'],
     'vrai 20 %' => ['Remise de 20 % sur tout'],
+    'nom du site, sans lien (R7)' => ['Notre site : axion-ia.com.'],
 ]);
 
 it('refuse un en-tête impossible à plier (inReplyTo de 1000 caractères)', function () {

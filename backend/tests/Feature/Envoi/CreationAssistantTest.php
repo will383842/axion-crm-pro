@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Tests\Feature\Envoi\Routes\BaseRoutesEnvoi;
 use Tests\Support\ContratOpenApiEnvoi;
+use Tests\Support\MembreJoignable;
 
 /** R11 : assistant de création (brouillons, étapes, estimation, contrôles, code de validation). Fixtures exemple.test, aucun envoi réel. */
 uses(BaseRoutesEnvoi::class)->group('envoi');
@@ -36,7 +37,7 @@ function creBrouillon($t, $user = null, string $nom = 'Campagne de test', bool $
     $ws = $t->ws->id;
     DB::statement('SET session_replication_role = replica');
     $audience = DB::table('email_audiences')->insertGetId(['workspace_id' => $ws, 'name' => 'Audience ' . Str::random(5), 'member_count' => 1]);
-    DB::table('audience_members')->insert(['audience_id' => $audience, 'company_id' => 1, 'workspace_id' => $ws]);
+    MembreJoignable::dansAudience($ws, (int) $audience);
     DB::statement('SET session_replication_role = origin');
     $boite = (string) Str::uuid();
     DB::table('envoi_boites')->insert(['id' => $boite, 'workspace_id' => $ws, 'adresse' => 'boite@exemple.test', 'hote' => 'smtp.exemple.test', 'port' => 587, 'identifiants_chiffres' => 'x', 'limite_jour' => 20]);
@@ -260,7 +261,7 @@ test('deux valider CONCURRENTS avec le même code = un seul succès (processus r
     $proprio->table('workspaces')->insert(['id' => $ws, 'slug' => 'zz-vc-' . substr($ws, 0, 6), 'name' => 'Concurrence valider', 'settings' => '{}', 'cost_cap_eur' => 100, 'is_active' => true, 'created_at' => now(), 'updated_at' => now()]);
     $proprio->statement("SET session_replication_role = 'replica'");
     $audience = $proprio->table('email_audiences')->insertGetId(['workspace_id' => $ws, 'name' => 'Concurrence', 'member_count' => 1]);
-    $proprio->table('audience_members')->insert(['audience_id' => $audience, 'company_id' => 1, 'workspace_id' => $ws]);
+    MembreJoignable::dansAudience($ws, (int) $audience, 'pgsql_owner');
     $proprio->statement("SET session_replication_role = 'origin'");
     $proprio->table('envoi_boites')->insert(['id' => $boite, 'workspace_id' => $ws, 'adresse' => 'boite@exemple.test', 'hote' => 'smtp.exemple.test', 'port' => 587, 'identifiants_chiffres' => 'x']);
     $contenu = ['cible' => ['type' => 'audience', 'reference' => (string) $audience, 'libelle' => 'x'], 'plafond_jour' => 5];
@@ -288,7 +289,7 @@ test('deux valider CONCURRENTS avec le même code = un seul succès (processus r
     } finally {
         putenv('ENVOI_CLES_CODES_CAMPAGNE');
         $proprio->statement("SET session_replication_role = 'replica'");
-        foreach (['envoi_campagnes_journal', 'envoi_campagne_codes', 'envoi_campagnes', 'envoi_boites', 'audience_members', 'email_audiences'] as $t) {
+        foreach (['envoi_campagnes_journal', 'envoi_campagne_codes', 'envoi_campagnes', 'envoi_boites', 'audience_members', 'email_audiences', 'contacts', 'companies'] as $t) {
             $proprio->table($t)->where('workspace_id', $ws)->delete();
         }
         $proprio->table('workspaces')->where('id', $ws)->delete();

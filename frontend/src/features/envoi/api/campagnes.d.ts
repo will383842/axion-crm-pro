@@ -285,6 +285,7 @@ export interface components {
             cree_le: components["schemas"]["Horodatage"];
             /** @description Vrai tant que l'envoi réel est fermé (palier 0): aucune campagne ne part. */
             envoi_ferme: boolean;
+            /** @description MESSAGES envoyés, relances comprises : ne se compare pas à `total`. */
             envoyes: number;
             etapes: number;
             id: components["schemas"]["Identifiant"];
@@ -293,7 +294,10 @@ export interface components {
             reponses: number;
             reponses_interessees: number;
             statut: components["schemas"]["StatutCampagne"];
+            /** @description Personnes inscrites dans la séquence. */
             total: number;
+            /** @description PERSONNES ayant reçu au moins un message ; se compare à `total`. */
+            touches: number;
             /** @description Version de la campagne (verrou optimiste). */
             version: number;
         };

@@ -26,7 +26,7 @@ const CODES: Array<Blocage['code']> = [
 
 function campagne(id: string, nom: string, blocage: Campagne['blocage']): Campagne {
   const base = demoDb.campagnes.tous().find((c) => c.statut === 'en_cours')!;
-  return { ...base, id, nom, statut: 'en_cours', envoi_ferme: false, version: 1, blocage } as unknown as Campagne;
+  return { ...base, touches: base.envoyes, id, nom, statut: 'en_cours', envoi_ferme: false, version: 1, blocage } as unknown as Campagne;
 }
 
 async function monter(liste: Campagne[]) {

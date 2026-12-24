@@ -380,3 +380,28 @@ test('le repère ne se pose qu à la main : ni planifié, ni lancé par la mise 
         expect(str_contains((string) file_get_contents($f), 'poser-repere'))->toBeFalse($f);
     }
 });
+
+test('--max qui s arrête avant le repère n annonce pas une rupture ; sans repère à la suite, la rupture reste annoncée', function () {
+    jaeTronconAncien();
+    jaeEcrire(1);
+    jaeLigneAncienneForme('203.0.113.88', 'jae/retour-arriere'); // 8e ligne : écrite par l'ancienne version après une ligne nouvelle
+    jaePoserRepere();
+    $this->travel(31)->days();
+    Artisan::call('rgpd:anonymize-ips');
+
+    foreach ([6, 8] as $max) { // le tronçon ancien seul, puis avec la ligne du retour arrière
+        expect(Artisan::call('audit:verify-chain', ['--max' => $max]))->toBe(0, "max={$max}")
+            ->and(Artisan::output())->toContain('Lecture arrêtée')->not->toContain('rompue')->not->toContain('aucun repère');
+    }
+    expect(Artisan::call('audit:verify-chain'))->toBe(0)->and((new AuditHashChain)->controler(9)['reperes'])->toBe(1);
+
+    // Une vraie rupture dans la partie lue reste une rupture, même avec un repère à la suite.
+    $lien = DB::table('audit_logs')->where('path', 'jae/1')->value('prev_hash');
+    AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->where('path', 'jae/1')->update(['prev_hash' => str_repeat('b', 64)]));
+    expect((new AuditHashChain)->controler(8)['etat'])->toBe('rompue');
+    AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->where('path', 'jae/1')->update(['prev_hash' => $lien]));
+
+    AuditLogsSansGarde::executer(fn () => DB::table('audit_logs')->where('event_type', AuditHashChain::REPERE)->delete());
+    jaeEcrire(2);
+    expect(Artisan::call('audit:verify-chain', ['--max' => 8]))->toBe(1)->and(Artisan::output())->toContain('rompue');
+})->after(fn () => $this->travelBack());

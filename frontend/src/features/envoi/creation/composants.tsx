@@ -2,9 +2,20 @@
  * Petites pièces communes à l'assistant et à l'éditeur de message : bloc
  * d'étape, interrupteur, puces, jauge, liste de contrôles.
  */
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, XCircle } from 'lucide-react';
-import { cn } from '@/components/ui';
+import { Button, cn, type ButtonProps } from '@/components/ui';
+
+/** Bouton qui dit pourquoi il est gris : `raison` non nulle le ferme, s'affiche à côté et lui est reliée (lecteur d'écran). */
+export function BoutonRaisonne({ raison, ...bouton }: Omit<ButtonProps, 'disabled' | 'aria-describedby'> & { raison: string | null }) {
+  const id = useId();
+  return (
+    <span className="inline-flex max-w-full flex-wrap items-center gap-x-3 gap-y-1">
+      <Button {...bouton} disabled={raison !== null} {...(raison !== null ? { 'aria-describedby': id } : {})} />
+      {raison !== null ? <span id={id} className="min-w-0 text-sm text-slate-600">{raison}</span> : null}
+    </span>
+  );
+}
 
 export function Bloc({
   titre,

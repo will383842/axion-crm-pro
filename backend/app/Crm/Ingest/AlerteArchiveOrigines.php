@@ -3,8 +3,11 @@
 namespace App\Crm\Ingest;
 
 use App\Events\NotificationCreated;
+use App\Support\TracePanne;
+use Closure;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * Contrat v3 de l'origine (ADR I3) — alerte l'équipe quand l'archive d'origines
@@ -33,42 +36,63 @@ final class AlerteArchiveOrigines
 
     private static function signaler(string $workspaceId, int $personneId, int $total, int $seuil): void
     {
+        $proprietaires = self::isoler($workspaceId, static fn (): array => DB::table('model_has_roles as mhr')
+            ->join('roles as r', 'r.id', '=', 'mhr.role_id')
+            ->where('r.name', 'owner')
+            ->where('mhr.model_type', 'App\\Models\\User')
+            ->where(function ($q) use ($workspaceId): void {
+                $q->where('mhr.team_id', $workspaceId)->orWhereNull('mhr.team_id');
+            })
+            ->distinct()
+            ->pluck('mhr.model_id')
+            ->all());
+
+        $titre = 'Archive d’origines volumineuse';
+        $corps = 'La fiche n° ' . $personneId . ' a plus de ' . $seuil . ' origines archivées (' . $total
+            . '). Rien n’est supprimé ; à examiner (compte automatisé ou post très repris ?).';
+
+        foreach ($proprietaires ?? [] as $userId) {
+            $id = self::isoler($workspaceId, static fn () => DB::table('notifications')->insertGetId([
+                'workspace_id' => $workspaceId,
+                'user_id' => (string) $userId,
+                'type' => self::TYPE,
+                'title' => $titre,
+                'body' => $corps,
+                'action_url' => '/personnes/' . $personneId,
+                'created_at' => now(),
+            ]));
+            if ($id !== null) {
+                self::isoler($workspaceId, static fn () => event(new NotificationCreated($workspaceId, $id, self::TYPE, $titre, $corps, 'warning', '/personnes/' . $personneId, (string) $userId)));
+            }
+        }
+
+        if ($proprietaires === []) {
+            Log::warning('origines.archive_volumineuse: aucun propriétaire à prévenir', ['workspace_id' => $workspaceId, 'personne_id' => $personneId]);
+        }
+    }
+
+    /**
+     * Joue ce geste sous un point de sauvegarde : son échec est journalisé et n'annule ni la transaction de l'appelant, ni les autres gestes.
+     * À la main et non par `DB::transaction()`, qui ne revient pas au point de sauvegarde après un interblocage.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $geste
+     * @return T|null
+     */
+    private static function isoler(string $workspaceId, Closure $geste): mixed
+    {
+        DB::beginTransaction();
         try {
-            $proprietaires = DB::table('model_has_roles as mhr')
-                ->join('roles as r', 'r.id', '=', 'mhr.role_id')
-                ->where('r.name', 'owner')
-                ->where('mhr.model_type', 'App\\Models\\User')
-                ->where(function ($q) use ($workspaceId): void {
-                    $q->where('mhr.team_id', $workspaceId)->orWhereNull('mhr.team_id');
-                })
-                ->distinct()
-                ->pluck('mhr.model_id')
-                ->all();
+            $rendu = $geste();
+            DB::commit();
 
-            $titre = 'Archive d’origines volumineuse';
-            $corps = 'La fiche n° ' . $personneId . ' a plus de ' . $seuil . ' origines archivées (' . $total
-                . '). Rien n’est supprimé ; à examiner (compte automatisé ou post très repris ?).';
+            return $rendu;
+        } catch (Throwable $e) {
+            DB::rollBack();
+            Log::error('origines.archive_volumineuse: alerte en échec', ['workspace_id' => $workspaceId] + TracePanne::de($e));
 
-            foreach ($proprietaires as $userId) {
-                $id = DB::table('notifications')->insertGetId([
-                    'workspace_id' => $workspaceId,
-                    'user_id' => (string) $userId,
-                    'type' => self::TYPE,
-                    'title' => $titre,
-                    'body' => $corps,
-                    'action_url' => '/personnes/' . $personneId,
-                    'created_at' => now(),
-                ]);
-
-                event(new NotificationCreated($workspaceId, $id, self::TYPE, $titre, $corps, 'warning', '/personnes/' . $personneId, (string) $userId));
-            }
-
-            if ($proprietaires === []) {
-                Log::warning('origines.archive_volumineuse: aucun propriétaire à prévenir', ['workspace_id' => $workspaceId, 'personne_id' => $personneId]);
-            }
-        } catch (\Throwable $e) {
-            Log::error('origines.archive_volumineuse: alerte en échec', ['workspace_id' => $workspaceId, 'exception' => $e::class]);
-            report($e);
+            return null;
         }
     }
 }

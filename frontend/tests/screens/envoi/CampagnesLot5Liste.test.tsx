@@ -51,17 +51,17 @@ describe('Campagnes (lot 5) — états', () => {
 });
 
 describe('Campagnes (lot 5) — tuiles', () => {
-  it('« en cours » : envoyés / total ; « réponses » : intéressés', async () => {
+  it('« en cours » : personnes touchées / inscrites ; « réponses » : intéressés', async () => {
     await ouvrir();
     await screen.findByRole('row', { name: /Organisateurs Rhône-Alpes/ });
     const tuiles = within(screen.getByTestId('tuiles-campagnes'));
-    expect(tuiles.getByText(/^[\d\s\u202f\u00a0]+ \/ [\d\s\u202f\u00a0]+$/)).toBeInTheDocument();
+    expect(tuiles.getByText(/^[\d\s\u202f\u00a0]+ \/ [\d\s\u202f\u00a0]+ personnes$/)).toBeInTheDocument();
     expect(tuiles.getByText(/^\d+ intéressés? · campagnes des 30 derniers jours$/)).toBeInTheDocument();
   });
 
   it('« réponses » : singulier à 1 intéressé, et la précision « 30 derniers jours » est conservée', async () => {
     const campagne = {
-      id: 'c1', nom: 'Une seule', statut: 'en_cours', envoyes: 5, total: 10, reponses: 2, reponses_interessees: 1, etapes: 1, boites: [], version: 1,
+      id: 'c1', nom: 'Une seule', statut: 'en_cours', envoyes: 5, touches: 5, total: 10, reponses: 2, reponses_interessees: 1, etapes: 1, boites: [], version: 1,
       envoi_ferme: true, prochain_envoi_le: null, cree_le: '2027-01-10T00:00:00Z', cible: { libelle: 'L', reference: 'r', total: 10, type: 'liste' },
     };
     await renderScreen(<CampagnesPage />, {

@@ -25,6 +25,7 @@ use App\Crm\Doublons\FusionFiches;
 use App\Crm\Doublons\Rapprochement;
 use App\Crm\Doublons\RefusFusion;
 use App\Crm\FichesProtegees;
+use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Services\Audit\AuditHashChain;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
@@ -32,6 +33,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
@@ -693,3 +695,34 @@ test('crm:doublons:fusionner, oppositions illisibles : arrêt en échec, la pair
     expect(Artisan::call('crm:doublons:fusionner', ['--workspace' => $this->ws]))->toBe(1)
         ->and(DB::table('duplicate_flags')->where('id', $this->paire)->value('reviewed_at'))->toBeNull();
 });
+
+test('numéro refusé par un homonyme resté sur l’absorbée, rien au registre : jamais recopié, le refus suit la personne', function (string $marque, bool $corbeille) {
+    $numero = '+33 4 00 00 00 10'; // celui de la fiche absorbée : un standard
+    DB::table('contacts')->where('id', $this->jumelleAbsorbee)->update(['phone' => $numero, 'metadata' => json_encode([$marque => '2026-12-01']), 'deleted_at' => $corbeille ? now() : null]);
+    DB::table('contacts')->where('id', $this->jumelleGarde)->update(['phone' => null]);
+    $lire = fn (): array => [DB::table('companies')->where('id', $this->garde)->value('phone'), DB::table('contacts')->where('id', $this->jumelleGarde)->value('phone')];
+
+    $fusion = dfFusionner($this->ws, $this->garde, $this->absorbee);
+
+    expect($lire())->toBe([null, null])
+        ->and(DB::table('companies')->where('id', $this->garde)->value('email_generic'))->toBe('contact@zz-omega.example.invalid')
+        ->and(str_contains((string) DB::table('contacts')->where('id', $this->jumelleGarde)->value('metadata'), 'telephone_ecarte_le'))->toBe($marque === 'telephone_ecarte_le')
+        ->and(DB::table('envoi_oppositions_registre')->count())->toBe(0);
+    dfAnnuler($this->ws, $fusion);
+    expect($lire())->toBe([null, null])->and(DB::table('contacts')->where('id', $this->jumelleAbsorbee)->value('phone'))->toBe($numero);
+})->with([
+    'refus d’appel' => ['telephone_ecarte_le', false],
+    'refus de la presse' => ['opposition_presse_le', false],
+    'refus d’appel, à la corbeille' => ['telephone_ecarte_le', true],
+]);
+
+test('LinkedIn d’un homonyme : non recopié s’il est au registre LinkedIn de l’espace, jamais pour un autre espace', function (bool $memeEspace) {
+    DB::table('contacts')->where('id', $this->jumelleAbsorbee)->update(['linkedin_url' => 'https://www.linkedin.com/in/zz-fictif']);
+    DB::table('envoi_oppositions_linkedin')->insert(['id' => (string) Str::uuid(), 'workspace_id' => $memeEspace ? $this->ws : F::espace(),
+        'empreinte' => RegistreOppositionLinkedin::empreinte('zz-fictif'), 'valeur_chiffree' => 'fictif', 'source' => 'manuel', 'motif' => 'fictif', 'auteur' => 'test']);
+
+    dfFusionner($this->ws, $this->garde, $this->absorbee);
+
+    $c = DB::table('contacts')->where('id', $this->jumelleGarde)->first();
+    expect($c->linkedin_url)->toBe($memeEspace ? null : 'https://www.linkedin.com/in/zz-fictif')->and($c->email)->toBe('zed@zz-omega.example.invalid');
+})->with(['opposé' => [true], 'témoin, autre espace' => [false]]);

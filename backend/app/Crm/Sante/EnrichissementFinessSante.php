@@ -376,7 +376,7 @@ final class EnrichissementFinessSante
             }
 
             $opposes = TelephonesFiness::opposes($workspaceId, $numeros);
-            // SIREN et adresse connue ; un rebond dur ferme l'adresse, pas la fiche.
+            // SIREN et adresse connue ; un rebond (dur ou répété) ou une syntaxe invalide ferme l'adresse, pas la fiche.
             $adresses = [];
             foreach (array_keys($plans) as $siren) {
                 $adresses[$siren] = ['email' => $extra[$siren]['email'], 'siren' => (string) $siren];

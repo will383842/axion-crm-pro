@@ -328,7 +328,7 @@ final class TelephonesFiness
                 $plans[$id] = ['tel' => $tel, 'source' => $source, 'ajouts' => $ajouts];
             }
             $opposes = self::opposes($workspaceId, $numeros);
-            // SIREN et adresse connue ; un rebond dur ferme l'adresse, pas la fiche.
+            // SIREN et adresse connue ; un rebond (dur ou répété) ou une syntaxe invalide ferme l'adresse, pas la fiche.
             $opposees = GardeCoordonnees::fichesOpposees($workspaceId, array_map(static fn (array $x): array => ['email' => $x['email'], 'siren' => $x['siren']], array_intersect_key($extra, $plans)));
 
             $n = ['a_ajouter' => 0, 'ajoutees' => 0, 'ej_a_ajouter' => 0, 'ej_ajoutees' => 0, 'opposition' => 0,
@@ -537,7 +537,7 @@ final class TelephonesFiness
 
     /**
      * Les adresses d'un paquet OSM. Fiche opposée (SIREN, adresse connue) ou adresse trouvée opposée : fiche entière écartée, comme avant.
-     * Adresse trouvée en rebond dur seul : elle n'est pas écrite, le reste l'est.
+     * Adresse trouvée fermée par un rebond (dur ou répété) ou une syntaxe invalide : elle n'est pas écrite, le reste l'est.
      *
      * @internal réutilisé par ContactsOsm et ContactsOsmSiret
      *

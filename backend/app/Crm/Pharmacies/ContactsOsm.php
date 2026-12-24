@@ -347,7 +347,7 @@ final class ContactsOsm
                     continue;
                 }
                 if (isset($trouvees[$id]) && ! in_array($trouvees[$id], $permises, true)) {
-                    unset($ajouts['email_generic']); // rebond dur : l'adresse seule
+                    unset($ajouts['email_generic']); // rebond (dur ou répété), syntaxe invalide : l'adresse seule
                 }
                 foreach (['email_generic' => 'emails', 'website' => 'sites', 'phone' => 'telephones'] as $col => $nom) {
                     if (! isset($ajouts[$col])) {

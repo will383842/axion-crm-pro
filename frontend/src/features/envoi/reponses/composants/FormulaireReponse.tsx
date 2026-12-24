@@ -125,7 +125,7 @@ export function FormulaireReponse({ id, reponse, partie = false, onEchec }: { id
       {relier === 'fait' ? <p role="status" className="text-sm text-slate-700">{FICHE_RELIEE}</p> : null}
     </form>
     {/* Hors du formulaire : valider la fiche n'envoie pas la réponse. */}
-    {aRelier && relier === 'ouvert' ? <ModaleNouvelleFiche reponse={reponse} ouverte bloquee={false} onFermer={() => setRelier(null)} onPerdue={() => undefined} onCreee={() => { setRelier('fait'); formulaire.current?.focus(); }} /> : null}
+    {aRelier && relier === 'ouvert' ? <ModaleNouvelleFiche reponse={reponse} ouverte leverDoute bloquee={false} onFermer={() => setRelier(null)} onPerdue={() => undefined} onCreee={() => { setRelier('fait'); formulaire.current?.focus(); }} /> : null}
     </>
   );
 }

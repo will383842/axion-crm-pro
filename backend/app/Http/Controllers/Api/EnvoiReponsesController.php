@@ -119,11 +119,15 @@ class EnvoiReponsesController extends ApiController
                 return $this->erreur('validation', 'Le prénom, le nom et la provenance sont obligatoires.', 422);
             }
         }
+        $leverDoute = $d['lever_doute'] ?? false;
+        if (! is_bool($leverDoute)) {
+            return $this->erreur('validation', 'Lever le contrôle se demande par vrai ou faux.', 422);
+        }
         $organisation = is_string($d['organisation'] ?? null) && trim($d['organisation']) !== '' ? $d['organisation'] : null;
         if (! ctype_digit($id)) {
             return $this->introuvable();
         }
-        [$etat, $res] = $this->service->creerFiche($this->espace(), (int) $id, trim($d['prenom']), trim($d['nom']), $organisation, trim($d['provenance']));
+        [$etat, $res] = $this->service->creerFiche($this->espace(), (string) $request->user()?->getAuthIdentifier(), (int) $id, trim($d['prenom']), trim($d['nom']), $organisation, trim($d['provenance']), $leverDoute);
 
         return match ($etat) {
             'ok' => response()->json($res),

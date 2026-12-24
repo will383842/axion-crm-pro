@@ -482,6 +482,11 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /**
+                     * @description Après un refus `origine_introuvable` : la personne connectée confirme savoir à qui elle répond. Noté avec son auteur. Une
+                     *     réponse déjà reliée garde sa fiche ; les autres champs sont alors ignorés.
+                     */
+                    lever_doute?: boolean;
                     nom: string;
                     organisation?: string | null;
                     prenom: string;
@@ -547,7 +552,7 @@ export interface operations {
              * @description Rien n'est parti, `message` dit pourquoi : `envoi_ferme_palier_0` ; `depart_non_confirme` (déjà tenté sous cette clé, jamais renvoyé) ;
              *     `cle_autre_contenu` ; `personne_opposee`, `adresse_fermee`, `organisation_ecartee` (adresse qui a répondu, celle de la fiche, celle
              *     d'origine ; un STOP reçu d'une autre adresse compte si les deux réponses sont liées à la même fiche de personne) ;
-             *     `origine_introuvable` (l'adresse à qui on avait écrit n'est plus dans aucune fiche : relier la réponse à la bonne fiche) ;
+             *     `origine_introuvable` (l'adresse à qui on avait écrit n'est plus dans aucune fiche : relier la réponse à la bonne fiche avec `lever_doute`) ;
              *     `opposition_illisible` (l'opposition n'a pas pu être vérifiée : refus).
              */
             409: {

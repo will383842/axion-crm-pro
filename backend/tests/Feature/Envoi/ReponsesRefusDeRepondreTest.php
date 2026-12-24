@@ -2,8 +2,12 @@
 
 namespace Tests\Feature\Envoi;
 
+use App\Crm\Doublons\FusionFiches;
+use App\Crm\Doublons\Rapprochement;
 use App\Crm\NePasDemarcher\NePasDemarcher;
+use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Envoi\Conformite\RegistreOppositionManuel;
+use App\Envoi\Reponses\ServiceReponses;
 use App\Models\Workspace;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
@@ -145,19 +149,58 @@ test('registre illisible : refus, et le journal ne porte aucune adresse', functi
     Log::spy();
     DB::statement("ALTER TABLE {$table} RENAME COLUMN {$colonne} TO zz_{$colonne}");
     expect(refRepondre($this, $id, 'opposition_illisible'))->toContain('pas pu vérifier');
-    Log::shouldHaveReceived('error')->once()->withArgs(fn (string $m, array $c): bool => ! str_contains($m . json_encode($c), 'exemple.test'));
+    // La chaîne d'audit écrit aussi une erreur, une fois par processus : seule la nôtre est comptée, aucune ne porte d'adresse.
+    Log::shouldHaveReceived('error')->withArgs(fn (string $m, array $c = []): bool => str_starts_with($m, 'envoi.repondre_opposition_illisible'))->once();
+    Log::shouldNotHaveReceived('error', fn (string $m, array $c = []): bool => str_contains($m . json_encode($c), 'exemple.test'));
 })->with([['envoi_oppositions_registre', 'portee'], ['rgpd_requests', 'subject_email'], ['contacts', 'email']]);
 
-test('adresse d’origine introuvable dans les fiches : refus qui dit quoi faire ; reliée à la fiche de la personne, elle peut partir', function () {
+/** « Relier à une fiche » ; `$lever` : la personne connectée confirme lever le contrôle de l'adresse d'origine. */
+function refRelier(object $t, int $id, bool $lever): void
+{
+    $t->actingAs($t->owner)->postJson("/api/v1/envoi/reponses/{$id}/creer-fiche", ['prenom' => 'Alex', 'nom' => 'ZZRELIE', 'organisation' => 'ZZ Entreprise', 'provenance' => 'test'] + ($lever ? ['lever_doute' => true] : []))->assertOk();
+}
+
+/** Les gestes « fiche » de cette réponse : auteur, contact, doute levé. */
+function refGestes(int $id): array
+{
+    return DB::table('envoi_reponses_classements')->where('reponse_id', $id)->where('geste', 'fiche')->orderBy('id')->get()
+        ->map(fn ($g): array => [$g->auteur_id, (int) $g->contact_id, $g->auteur_id !== null && (int) $g->confiance === ServiceReponses::DOUTE_LEVE])->all();
+}
+
+test('adresse d’origine introuvable : refus qui dit quoi faire ; seule une confirmation expresse lève le doute, notée avec son auteur, une seule fois', function () {
     $id = refReponse($this->ws, 'partie@exemple.test');
-    expect(refRepondre($this, $id, 'origine_introuvable'))->toContain('Reliez cette réponse à la bonne fiche');
-    refLier($this->ws, $id, $this->contact);
+    expect(refRepondre($this, $id, 'origine_introuvable'))->toContain('reliez cette réponse à la bonne fiche');
+    refRelier($this, $id, false);
+    refRepondre($this, $id, 'origine_introuvable');
+    refRelier($this, $id, true);
+    refRelier($this, $id, true);
     refRepondre($this, $id, 'envoi_ferme_palier_0');
+    $contact = (int) DB::table('contacts')->where('email', REF_REPOND)->value('id');
+    expect(refGestes($id))->toBe([[$this->owner->id, $contact, false], [$this->owner->id, $contact, true]]);
 });
 
-test('adresse d’origine introuvable, mais dans une liste : c’est l’opposition qui est dite, même reliée à une fiche', function (string $source, string $code) {
+test('déjà reliée : le doute est quand même montré ; le lever garde la fiche déjà choisie ; reliée ensuite à une autre fiche, le doute revient', function () {
     $id = refReponse($this->ws, 'partie@exemple.test');
     refLier($this->ws, $id, $this->contact);
+    refRepondre($this, $id, 'origine_introuvable');
+    refRelier($this, $id, true);
+    refRepondre($this, $id, 'envoi_ferme_palier_0');
+    expect(refGestes($id))->toBe([[null, $this->contact, false], [$this->owner->id, $this->contact, true]])
+        ->and(DB::table('contacts')->where('email', REF_REPOND)->exists())->toBeFalse();
+    refRelier($this, $id, false);
+    refRepondre($this, $id, 'origine_introuvable');
+});
+
+test('confirmer sans qu’il y ait de doute ne note aucun doute levé ; une valeur autre que vrai ou faux est refusée', function () {
+    $id = refReponse($this->ws);
+    refRelier($this, $id, true);
+    expect(array_column(refGestes($id), 2))->toBe([false]);
+    $this->actingAs($this->owner)->postJson("/api/v1/envoi/reponses/{$id}/creer-fiche", ['prenom' => 'A', 'nom' => 'B', 'provenance' => 'test', 'lever_doute' => 'oui'])->assertStatus(422);
+});
+
+test('adresse d’origine introuvable, mais dans une liste : c’est l’opposition qui est dite, même une fois le doute levé', function (string $source, string $code) {
+    $id = refReponse($this->ws, 'partie@exemple.test');
+    refRelier($this, $id, true);
     $empreinte = ListeSuppression::empreinte('partie@exemple.test');
     match ($source) {
         'liste globale' => DB::table('opt_out')->insert(['email_hash' => $empreinte, 'scope' => 'business', 'reason' => 'unsubscribe', 'source' => 'test']),
@@ -195,6 +238,85 @@ test('même fiche de personne, deux adresses : le STOP reçu de l’une ferme la
     refRepondre($this, $id, 'personne_opposee');
     expect(DB::table('envoi_oppositions')->pluck('empreinte_adresse')->map(fn ($e) => trim((string) $e))->all())->toBe([ListeSuppression::empreinte('alex.autre@exemple.test')]);
 })->with(['fiche', 'inscription']);
+
+/** La vraie fusion ; `$absorbee` disparaît dans `$gardee`. */
+function refFusionner(Workspace $ws, int $gardee, int $absorbee): void
+{
+    WorkspaceContext::run($ws->id, fn (): int => app(FusionFiches::class)->fusionner($ws->id, $gardee, $absorbee, Rapprochement::NOM_CP, FusionFiches::MODE_MANUEL));
+}
+
+test('vraie fusion, SIREN de l’absorbée seule : la personne, déplacée sur la gardée, reste refusée', function (string $source) {
+    $gardee = F::sansSiren($this->ws->id, 'ZZ Jumelle');
+    $absorbee = F::sansSiren($this->ws->id, 'ZZ Jumelle');
+    $personne = F::contact($this->ws->id, $absorbee, 'Alex', 'ZZDEPLACE');
+    DB::table('companies')->where('id', $absorbee)->update(['siren' => '949999902']);
+    $source === 'registre' ? F::opposerOrganisation($this->ws->id, '949999902') : NePasDemarcher::exclureSansFin($this->ws->id, '949999902');
+    $id = refReponse($this->ws);
+    refLier($this->ws, $id, $personne);
+    refRepondre($this, $id, 'organisation_ecartee');
+    refFusionner($this->ws, $gardee, $absorbee);
+    expect((int) DB::table('contacts')->where('id', $personne)->value('company_id'))->toBe($gardee);
+    refRepondre($this, $id, 'organisation_ecartee');
+})->with(['registre', 'à ne pas démarcher']);
+
+test('vraie fusion, homonyme resté sur l’absorbée : l’opposition de la gardée, ou d’une autre absorbée, compte', function (string $opposee) {
+    $gardee = F::fiche($this->ws->id, 'ZZ Jumelle', ['siren' => '949999903']);
+    [$absorbee, $autre] = [F::sansSiren($this->ws->id, 'ZZ Jumelle'), F::sansSiren($this->ws->id, 'ZZ Jumelle')];
+    F::contact($this->ws->id, $gardee, 'Alex', 'ZZJUMEAU');
+    $reste = F::contact($this->ws->id, $absorbee, 'Alex', 'ZZJUMEAU');
+    refFusionner($this->ws, $gardee, $absorbee);
+    refFusionner($this->ws, $gardee, $autre);
+    DB::table('companies')->where('id', $autre)->update(['siren' => '949999904']);
+    expect((int) DB::table('contacts')->where('id', $reste)->value('company_id'))->toBe($absorbee);
+    $id = refReponse($this->ws);
+    refLier($this->ws, $id, $reste);
+    refRepondre($this, $id, 'envoi_ferme_palier_0');
+    NePasDemarcher::exclureSansFin($this->ws->id, $opposee);
+    refRepondre($this, $id, 'organisation_ecartee');
+})->with(['949999903', '949999904']);
+
+test('STOP reçu de l’adresse générale : il ne se transmet pas à la personne nommée ; reçu de sa propre adresse, si', function (string $stopDe, string $lien, string $code) {
+    DB::table('envoi_reglages')->insert(['workspace_id' => $this->ws->id, 'cle' => 'envoi.repli_generique', 'valeur' => 'true', 'auteur' => 'fondateur']);
+    $entreprise = F::sansSiren($this->ws->id, 'ZZ Accueil');
+    $personne = F::contact($this->ws->id, $entreprise, 'Alex', 'ZZNOMMEE');
+    refInscrire($this->ws, $entreprise, $personne, 'contact@accueil.test', true);
+    $stop = refReponse($this->ws, null, $stopDe);
+    if ($lien === 'message') {
+        $injection = (string) DB::table('envoi_injections_locales')->insertGetId(['workspace_id' => $this->ws->id, 'cle_idempotence' => 'zz-1', 'adaptateur' => 'faux'], 'id_injection');
+        DB::table('envoi_messages')->insert(['workspace_id' => $this->ws->id, 'inscription_id' => DB::table('envoi_inscriptions')->value('id'), 'etape' => 1, 'statut' => 'envoye',
+            'message_id' => '<zz@exemple.test>', 'id_injection' => $injection, 'maj_le' => now()]);
+        DB::table('envoi_rattachements')->insert(['workspace_id' => $this->ws->id, 'evenement_id' => DB::table('envoi_reponses')->where('id', $stop)->value('evenement_id'), 'id_injection' => $injection,
+            'empreinte_destinataire' => ListeSuppression::empreinte($stopDe), 'decide_par' => 'test']);
+    } else {
+        refLier($this->ws, $stop, $personne);
+    }
+    $id = refReponse($this->ws, null, 'alex.soi@exemple.test');
+    refLier($this->ws, $id, $personne);
+    $this->actingAs($this->owner)->postJson("/api/v1/envoi/reponses/{$stop}/classer", ['classement' => 'stop'])->assertOk();
+    refRepondre($this, $id, $code);
+})->with([
+    'message envoyé à l’adresse générale' => ['contact@accueil.test', 'message', 'envoi_ferme_palier_0'],
+    'message envoyé à l’adresse générale, un collègue répond' => ['un.collegue@exemple.test', 'message', 'envoi_ferme_palier_0'],
+    'réponse reliée à la main' => ['contact@accueil.test', 'fiche', 'envoi_ferme_palier_0'],
+    'témoin : sa propre adresse, reliée à la main' => ['alex.perso@exemple.test', 'fiche', 'personne_opposee'],
+]);
+
+test('profil LinkedIn opposé : refus par la fiche, l’inscription ou l’adresse ; profil libre, ou page d’entreprise : rien ne change ; registre illisible : refus', function (string $lien) {
+    $id = refReponse($this->ws);
+    match ($lien) {
+        'fiche' => refLier($this->ws, $id, $this->contact),
+        'inscription' => refInscrire($this->ws, $this->entreprise, $this->contact),
+        'adresse' => DB::table('contacts')->where('id', $this->contact)->update(['email' => strtoupper(REF_REPOND)]),
+    };
+    foreach ([null, 'https://www.linkedin.com/company/zz/', 'https://fr.linkedin.com/in/zz.cible?trk=x'] as $profil) {
+        DB::table('contacts')->where('id', $this->contact)->update(['linkedin_url' => $profil]);
+        refRepondre($this, $id, 'envoi_ferme_palier_0');
+    }
+    (new RegistreOppositionLinkedin)->inscrire($this->ws->id, 'https://www.linkedin.com/in/zz.cible', 'fictive', 'test', 'manuel');
+    refRepondre($this, $id, 'personne_opposee');
+    DB::statement('ALTER TABLE envoi_oppositions_linkedin RENAME COLUMN empreinte TO zz_empreinte');
+    refRepondre($this, $id, 'opposition_illisible');
+})->with(['fiche', 'inscription', 'adresse']);
 
 test('témoins : une autre personne de la même entreprise, ou une fiche d’organisation partagée, ne transmet pas le STOP', function (string $cas) {
     $organisation = F::contact($this->ws->id, $this->entreprise, '', '', ['email' => 'contact@accueil-exemple.test']);

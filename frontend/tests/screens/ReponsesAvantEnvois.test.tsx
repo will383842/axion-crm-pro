@@ -336,27 +336,51 @@ describe('3 bis. un premier envoi a perdu sa réponse : il est peut-être parti'
   });
 });
 
-it('6 bis. adresse d’origine introuvable : l’écran propose de relier la fiche ; reliée, le texte est encore là et part', async () => {
-  semer(1);
-  let reliee = false;
-  const message = 'Reliez cette réponse à la bonne fiche, puis renvoyez-la.';
-  await monter('/envoi/reponses', [
-    http.post(apiUrl('/envoi/reponses/rep-t-1/repondre'), () => (reliee ? undefined : HttpResponse.json({ error: 'origine_introuvable', message }, { status: 409 }))),
-    http.post(apiUrl('/envoi/reponses/rep-t-1/creer-fiche'), () => { reliee = true; recus.push('creer-fiche'); return HttpResponse.json({ ...demoDb.reponses.trouver('rep-t-1')!, resume_crm: null }); }),
-  ]);
-  await fiche(1);
-  expect(screen.queryByRole('button', { name: 'Relier à une fiche' })).toBeNull();
-  await ecrire('Texte fictif');
-  await envoyer();
-  expect(await screen.findByText(message)).toHaveAttribute('role', 'alert');
-  await cliquer('Relier à une fiche');
-  await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Créer la fiche' }));
-  expect(await screen.findByText(/Fiche reliée/)).toHaveAttribute('role', 'status');
-  expect(screen.queryByRole('dialog')).toBeNull();
-  expect(recus).toEqual(['creer-fiche']);
-  expect(champ()).toHaveValue('Texte fictif');
-  await envoyer();
-  await waitFor(() => { expect(recus).toEqual(['creer-fiche', 'repondre rep-t-1 Texte fictif']); });
+describe('6 bis. adresse d’origine introuvable', () => {
+  const message = 'Reliez cette réponse à la bonne fiche et confirmez, puis renvoyez-la.';
+  const corps: Array<Record<string, unknown>> = [];
+  const LEVER = 'Relier et lever le contrôle';
+  const refuser = async (valeurs: Partial<Reponse> = {}) => {
+    corps.length = 0;
+    semer(1, { traitee: false, classement: 'question', ...valeurs });
+    await monter('/envoi/reponses', [
+      http.post(apiUrl('/envoi/reponses/rep-t-1/repondre'), () => (corps.length > 0 ? undefined : HttpResponse.json({ error: 'origine_introuvable', message }, { status: 409 }))),
+      http.post(apiUrl('/envoi/reponses/rep-t-1/creer-fiche'), async ({ request }) => { corps.push(await request.json() as Record<string, unknown>); return HttpResponse.json({ ...demoDb.reponses.trouver('rep-t-1')!, resume_crm: null }); }),
+    ]);
+    await fiche(1);
+    expect(screen.queryByRole('button', { name: 'Relier à une fiche' })).toBeNull();
+    await ecrire('Texte fictif');
+    await envoyer();
+    expect(await screen.findByText(message)).toHaveAttribute('role', 'alert');
+    await cliquer('Relier à une fiche');
+    return within(await screen.findByRole('dialog'));
+  };
+
+  it('la fenêtre dit que ce geste lève un contrôle, et rien ne part sans confirmation ; confirmé, le texte est encore là et part', async () => {
+    const fenetre = await refuser();
+    expect(fenetre.getByText(/Ce geste lève un contrôle/)).toHaveTextContent(/à votre nom/);
+    expect(fenetre.getByRole('button', { name: LEVER })).toBeDisabled();
+    expect(fenetre.getByLabelText('Nom')).toBeVisible();
+    await userEvent.click(fenetre.getByRole('checkbox', { name: /Je sais qui est cette personne/ }));
+    await userEvent.click(fenetre.getByRole('button', { name: LEVER }));
+    expect(await screen.findByText(/Fiche reliée/)).toHaveAttribute('role', 'status');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(corps).toEqual([expect.objectContaining({ lever_doute: true })]);
+    expect(recus).toEqual([]);
+    expect(champ()).toHaveValue('Texte fictif');
+    await envoyer();
+    await waitFor(() => { expect(recus).toEqual(['repondre rep-t-1 Texte fictif']); });
+  });
+
+  it('déjà reliée : le doute est montré, seule la confirmation est demandée', async () => {
+    const fenetre = await refuser({ destinataire_id: '12' });
+    expect(fenetre.queryByRole('textbox')).toBeNull();
+    expect(fenetre.getByText(/déjà reliée à la fiche de Zoe Test-001/)).toBeVisible();
+    await userEvent.click(fenetre.getByRole('checkbox', { name: /Je sais qui est cette personne/ }));
+    await userEvent.click(fenetre.getByRole('button', { name: LEVER }));
+    expect(await screen.findByText(/Fiche reliée/)).toBeVisible();
+    expect(corps).toEqual([expect.objectContaining({ lever_doute: true })]);
+  });
 });
 
 it('6. le serveur refuse : l’écran dit sa raison, et le texte reste', async () => {

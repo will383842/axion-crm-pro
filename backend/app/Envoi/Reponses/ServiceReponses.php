@@ -19,12 +19,15 @@ use Illuminate\Support\Facades\DB;
  * Un geste humain « stop » met l'adresse à l'écart (`EnregistrerOpposition` puis ses effets), sans rien effacer.
  * Chaque geste prend un verrou consultatif PAR RÉPONSE : deux gestes simultanés se suivent.
  *
- * @phpstan-type LigneReponse object{id: int, recue_le: string, expediteur_chiffre: string, objet_chiffre: string, extrait_chiffre: string, contact_id: int|null, boite_id: string|null, empreinte_expediteur: string, classement: string, sug_classement: string, sug_confiance: int|string, auteur: string, evenement_id: int, emp_evt: string|null, emp_dest: string|null, rattachee: bool}
+ * @phpstan-type LigneReponse object{id: int, recue_le: string, expediteur_chiffre: string, objet_chiffre: string, extrait_chiffre: string, contact_id: int|null, boite_id: string|null, empreinte_expediteur: string, classement: string, sug_classement: string, sug_confiance: int|string, auteur: string, evenement_id: int, emp_evt: string|null, emp_dest: string|null, rattachee: bool, doute_leve: bool|null}
  */
 final class ServiceReponses
 {
     /** Message de l'exception levée quand un classement « stop » est corrigé : une opposition ne se lève jamais depuis l'écran. */
     public const STOP_DEFINITIF = 'stop_definitif';
+
+    /** Geste « fiche » : confiance qui note que son auteur a levé le doute sur l'adresse d'origine ({@see RefusDeRepondre}). */
+    public const DOUTE_LEVE = 0;
 
     public const CLASSEMENTS = ['interesse', 'pas_maintenant', 'question', 'refus', 'stop', 'absence'];
 
@@ -41,7 +44,7 @@ final class ServiceReponses
                CASE WHEN c.geste = 'annulation' THEN COALESCE(s.classement, 'a_rattacher') ELSE c.classement END AS classement,
                CASE WHEN c.geste = 'annulation' THEN 'classificateur' ELSE c.auteur END AS auteur,
                COALESCE(s.classement, 'a_rattacher') AS sug_classement, COALESCE(s.confiance, 0) AS sug_confiance,
-               f.contact_id,
+               f.contact_id, f.doute_leve,
                (e.statut = 'rattache' OR f.contact_id IS NOT NULL
                 OR EXISTS (SELECT 1 FROM envoi_rattachements t WHERE t.workspace_id = r.workspace_id AND t.evenement_id = e.id)) AS rattachee,
                (SELECT b.id FROM envoi_boites b WHERE b.workspace_id = r.workspace_id AND (b.adresse = e.boite OR b.id::text = e.boite) ORDER BY b.cree_le LIMIT 1) AS boite_id
@@ -51,7 +54,7 @@ final class ServiceReponses
                       WHERE reponse_id = r.id AND geste IN ('classement', 'annulation') ORDER BY id DESC LIMIT 1) c ON true
         LEFT JOIN LATERAL (SELECT classement, confiance FROM envoi_reponses_classements
                       WHERE reponse_id = r.id AND geste = 'classement' AND auteur = 'classificateur' ORDER BY id DESC LIMIT 1) s ON true
-        LEFT JOIN LATERAL (SELECT contact_id FROM envoi_reponses_classements
+        LEFT JOIN LATERAL (SELECT contact_id, (auteur_id IS NOT NULL AND confiance = 0) AS doute_leve FROM envoi_reponses_classements
                       WHERE reponse_id = r.id AND geste = 'fiche' ORDER BY id DESC LIMIT 1) f ON true
         WHERE r.workspace_id = ?
         SQL;
@@ -142,13 +145,13 @@ final class ServiceReponses
      *
      * @return array{0: string, 1: list<int|string>} condition à suffixer (commence par « AND ») et ses paramètres
      */
-    private static function filtreContact(string $ws, ?int $contactId): array
+    private static function filtreContact(string $ws, ?int $contactId, bool $sansRepli = false): array
     {
         if ($contactId === null) {
             return ['', []];
         }
         $messages = 'JOIN envoi_messages m ON m.workspace_id = %1$s.workspace_id AND m.id_injection = %1$s.id_injection::text
-                     JOIN envoi_inscriptions i ON i.workspace_id = m.workspace_id AND i.id = m.inscription_id';
+                     JOIN envoi_inscriptions i ON i.workspace_id = m.workspace_id AND i.id = m.inscription_id' . ($sansRepli ? ' AND NOT i.repli_generique' : '');
         $sql = ' AND (x.contact_id = ?
             OR x.evenement_id IN (SELECT e.id FROM envoi_evenements e ' . sprintf($messages, 'e') . ' WHERE e.workspace_id = ? AND i.contact_id = ?)
             OR x.evenement_id IN (SELECT t.evenement_id FROM envoi_rattachements t ' . sprintf($messages, 't') . '
@@ -224,7 +227,8 @@ final class ServiceReponses
     }
 
     /**
-     * Les adresses (empreintes) des réponses liées à l'une de ces fiches : celle qui a répondu, celle à qui on avait écrit.
+     * Les adresses (empreintes) des réponses liées à l'une de ces fiches : celle qui a répondu, celle à qui on avait écrit. Jamais l'adresse
+     * générale d'une entreprise, ni par le message qu'elle a reçu au nom de cette personne : elle ne parle pas pour elle.
      *
      * @param  list<int>  $contacts
      * @return list<string>
@@ -233,13 +237,17 @@ final class ServiceReponses
     {
         $empreintes = [];
         foreach ($contacts as $contact) {
-            [$cond, $params] = self::filtreContact($ws, $contact);
+            [$cond, $params] = self::filtreContact($ws, $contact, sansRepli: true);
             foreach (DB::select('SELECT DISTINCT emp_evt, emp_dest FROM (' . self::BASE . ') x WHERE true' . $cond, [$ws, ...$params]) as $l) {
                 array_push($empreintes, (string) $l->emp_evt, (string) $l->emp_dest);
             }
         }
 
-        return array_values(array_unique(array_filter(array_map(trim(...), $empreintes))));
+        $empreintes = array_values(array_unique(array_filter(array_map(trim(...), $empreintes))));
+        $generales = DB::table('envoi_inscriptions')->where('workspace_id', $ws)->whereIn('empreinte_adresse', $empreintes)->where('repli_generique', true)
+            ->pluck('empreinte_adresse')->map(static fn ($e): string => trim((string) $e))->all();
+
+        return array_values(array_diff($empreintes, $generales));
     }
 
     /** @return array<string, mixed>|null  null = réponse inconnue de cet espace */
@@ -512,20 +520,25 @@ final class ServiceReponses
      * Fiche existante (même adresse) renvoyée telle quelle, sans modification. Sinon création par le service CRM
      * (base légale : intérêt légitime B2B, art. 14 — provenance gardée), dans une organisation DÉJÀ connue.
      *
+     * `$leverDoute` : cette personne confirme répondre bien que l'adresse d'origine soit introuvable. Noté seulement si ce doute existe
+     * (`DOUTE_LEVE`, avec son auteur) ; une réponse déjà reliée garde alors sa fiche. Rejouable.
+     *
      * @return array{0: string, 1: ?array<string, mixed>} [état, résultat] : ok | inconnue | organisation_inconnue
      */
-    public function creerFiche(string $ws, int $id, string $prenom, string $nom, ?string $organisation, string $provenance): array
+    public function creerFiche(string $ws, string $userId, int $id, string $prenom, string $nom, ?string $organisation, string $provenance, bool $leverDoute = false): array
     {
-        return WorkspaceContext::run($ws, function () use ($ws, $id, $prenom, $nom, $organisation, $provenance): array {
+        $doute = $leverDoute && $this->refusDeRepondre($ws, $id) === 'origine_introuvable';
+
+        return WorkspaceContext::run($ws, function () use ($ws, $userId, $id, $prenom, $nom, $organisation, $provenance, $leverDoute, $doute): array {
             $l = $this->ligne($ws, $id);
             if ($l === null) {
                 return ['inconnue', null];
             }
             $email = mb_strtolower(trim(Crypt::decryptString($l->expediteur_chiffre)));
 
-            return DB::transaction(function () use ($ws, $id, $prenom, $nom, $organisation, $provenance, $email): array {
+            return DB::transaction(function () use ($ws, $userId, $id, $prenom, $nom, $organisation, $provenance, $leverDoute, $doute, $email, $l): array {
                 $this->verrou($ws, $id);
-                $contactId = DB::table('contacts')->where('workspace_id', $ws)->where('email', $email)->orderBy('id')->value('id');
+                $contactId = $leverDoute && $l->contact_id !== null ? $l->contact_id : DB::table('contacts')->where('workspace_id', $ws)->where('email', $email)->orderBy('id')->value('id');
                 if ($contactId === null) {
                     $societe = $organisation === null ? null : DB::table('companies')->where('workspace_id', $ws)
                         ->whereRaw('lower(denomination) = ?', [mb_strtolower(trim($organisation))])->orderBy('id')->value('id');
@@ -557,10 +570,10 @@ final class ServiceReponses
                 }
                 $courant = DB::table('envoi_reponses_classements')->where('reponse_id', $id)->where('geste', 'classement')->orderByDesc('id')->first();
                 $deja = DB::table('envoi_reponses_classements')->where('reponse_id', $id)->where('geste', 'fiche')->orderByDesc('id')->value('contact_id');
-                if ($courant !== null && (int) $deja !== (int) $contactId) {
+                if ($courant !== null && ($doute || (int) $deja !== (int) $contactId)) {
                     DB::table('envoi_reponses_classements')->insert([
                         'workspace_id' => $ws, 'reponse_id' => $id, 'geste' => 'fiche', 'classement' => $courant->classement,
-                        'confiance' => $courant->confiance, 'auteur' => 'humain', 'contact_id' => $contactId, 'cree_le' => now(),
+                        'confiance' => $doute ? self::DOUTE_LEVE : 100, 'auteur' => 'humain', 'auteur_id' => $userId, 'contact_id' => $contactId, 'cree_le' => now(),
                     ]);
                 }
 

@@ -6,6 +6,7 @@ use App\Crm\Doublons\FusionFiches;
 use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opposition\StatutOpposition;
 use App\Envoi\Imap\AdresseParEmpreinteCrm;
+use App\Support\LinkedinSlug;
 use App\Support\ListeSuppression;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Crypt;
@@ -17,10 +18,11 @@ use Illuminate\Support\Facades\Log;
  *  - ses adresses : celle qui a répondu, celle de la fiche (geste « fiche » ou inscription), celle à qui on avait écrit ;
  *  - un STOP reçu d'une AUTRE adresse, si sa réponse est liée à la même fiche de personne (même règle que l'écran ; le registre, lui, n'oppose
  *    que des adresses). Une fiche sans nom, ou l'adresse générale d'une entreprise, n'est pas une personne ;
- *  - ses organisations : celles des fiches et des inscriptions, fiche gardée ET fiche absorbée après une fusion.
+ *  - le profil LinkedIn de ces fiches, et de toute fiche qui porte une de ces adresses : opposé, il ferme la personne partout ;
+ *  - ses organisations : celles des fiches et des inscriptions, avec toutes les fiches fusionnées avec elles.
  * Une opposition au téléphone (`NumeroOppose`) ne ferme que l'appel et le SMS (ADR-V2-canaux) : elle ne compte pas ici.
  * Échec fermé : une lecture impossible vaut refus. Adresse d'origine introuvable en clair : jugée par son empreinte ; le doute restant (alias,
- * domaine) vaut refus, sauf si quelqu'un a relié la réponse à la fiche de la personne.
+ * domaine) vaut refus tant qu'une personne connectée ne l'a pas levé expressément (`ServiceReponses::DOUTE_LEVE`), même réponse déjà reliée.
  *
  * @phpstan-import-type LigneReponse from ServiceReponses
  */
@@ -32,7 +34,7 @@ final class RefusDeRepondre
         'personne_opposee' => 'Cette personne est à l’écart des envois : on ne lui écrit plus. Votre réponse n’est pas partie.',
         'adresse_fermee' => 'L’adresse de cette personne est fermée : les messages n’y arrivent pas. Votre réponse n’est pas partie.',
         'organisation_ecartee' => 'L’organisation de cette personne est à ne pas démarcher. Votre réponse n’est pas partie.',
-        'origine_introuvable' => 'Nous ne retrouvons plus l’adresse à laquelle nous avions écrit : impossible de vérifier qu’elle n’est pas à l’écart des envois. Votre réponse n’est pas partie. Reliez cette réponse à la bonne fiche, puis renvoyez-la.',
+        'origine_introuvable' => 'Nous ne retrouvons plus l’adresse à laquelle nous avions écrit : impossible de vérifier qu’elle n’est pas à l’écart des envois. Votre réponse n’est pas partie. Si vous savez qui est cette personne, reliez cette réponse à la bonne fiche et confirmez, puis renvoyez-la.',
         self::ILLISIBLE => 'Nous n’avons pas pu vérifier si cette personne ou son organisation est à l’écart des envois. Par prudence, votre réponse n’est pas partie.',
     ];
 
@@ -68,7 +70,7 @@ final class RefusDeRepondre
             ->get(['contact_id', 'entreprise_id', 'empreinte_adresse', 'repli_generique']);
         // Corbeille comprise : une opposition y survit.
         $fiches = DB::table('contacts')->where('workspace_id', $ws)->whereIn('id', array_filter([$l->contact_id, ...$inscriptions->pluck('contact_id')->all()]))
-            ->get(['id', 'email', 'company_id', 'first_name', 'last_name', 'deleted_at']);
+            ->get(['id', 'email', 'linkedin_url', 'company_id', 'first_name', 'last_name', 'deleted_at']);
 
         $adresses = []; // empreinte => adresse
         foreach ([Crypt::decryptString($l->expediteur_chiffre), ...$fiches->pluck('email')->filter()->all()] as $adresse) {
@@ -85,7 +87,10 @@ final class RefusDeRepondre
         }
 
         $statut = app(StatutOpposition::class);
-        if (self::uneOpposee($statut->pourLignes($ws, $adresses, sansRebondsDurs: true)) || $this->stopDeLaPersonne($ws, $l, $inscriptions, $fiches, $adressesDesPersonnes)) {
+        $clairs = array_values(array_filter(array_column($adresses, 'email')));
+        $profils = [...$fiches->pluck('linkedin_url')->all(), ...DB::table('contacts')->where('workspace_id', $ws)->whereIn('email', $clairs)
+            ->whereNotNull('linkedin_url')->select(['linkedin_url', 'deleted_at'])->pluck('linkedin_url')->all()];
+        if (self::uneOpposee($statut->pourLignes($ws, $adresses, sansRebondsDurs: true)) || self::profilOppose($ws, $statut, $profils) || $this->stopDeLaPersonne($ws, $l, $inscriptions, $fiches, $adressesDesPersonnes)) {
             return 'personne_opposee';
         }
         $sirens = self::sirens($ws, [...$inscriptions->pluck('entreprise_id')->all(), ...$fiches->pluck('company_id')->all()]);
@@ -96,7 +101,19 @@ final class RefusDeRepondre
             return 'adresse_fermee'; // seuls restent les rebonds et la syntaxe
         }
 
-        return $doute && $l->contact_id === null ? 'origine_introuvable' : null;
+        return $doute && ! $l->doute_leve ? 'origine_introuvable' : null;
+    }
+
+    /**
+     * Un lien illisible (page d'entreprise…) n'est la preuve d'aucun refus : `profilsOpposes` seul le compterait opposé.
+     *
+     * @param  array<int, mixed>  $liens
+     */
+    private static function profilOppose(string $ws, StatutOpposition $statut, array $liens): bool
+    {
+        $lisibles = array_values(array_filter($liens, static fn (mixed $l): bool => is_string($l) && LinkedinSlug::normalize($l) !== null));
+
+        return in_array(true, $statut->profilsOpposes($ws, $lisibles), true);
     }
 
     /**
@@ -119,15 +136,21 @@ final class RefusDeRepondre
 
     /**
      * @param  array<int, mixed>  $entreprises
-     * @return list<string> SIREN de ces entreprises et de celles qui les ont absorbées
+     * @return list<string> SIREN de ces entreprises, de celles qui les ont absorbées, et de toutes celles que ces dernières ont absorbées
      */
     private static function sirens(string $ws, array $entreprises): array
     {
         $ids = array_values(array_unique(array_map(intval(...), array_filter($entreprises))));
-        $sirens = DB::table('companies')->where('workspace_id', $ws)->whereIn('id', [...$ids, ...array_values(FusionFiches::gardesDe($ws, $ids))])
-            ->whereNotNull('siren')->select(['siren', 'deleted_at'])->pluck('siren')->map(static fn ($s): string => trim((string) $s))->all();
+        $toutes = array_values(array_unique([...$ids, ...array_values(FusionFiches::gardesDe($ws, $ids))]));
+        $sirens = DB::table('companies')->where('workspace_id', $ws)->whereIn('id', $toutes)->whereNotNull('siren')->select(['siren', 'deleted_at'])->pluck('siren')->all();
+        foreach ($toutes as $id) {
+            array_push($sirens, ...array_column(FusionFiches::ancresAbsorbees($ws, $id, $tronquee), 'siren'));
+            if ($tronquee) {
+                throw new \RuntimeException('Fusions trop nombreuses pour être toutes lues.');
+            }
+        }
 
-        return array_values(array_unique(array_filter($sirens)));
+        return array_values(array_unique(array_filter(array_map(static fn (mixed $s): string => trim((string) $s), $sirens))));
     }
 
     /** @param  array<int|string, array{opposee: bool, motifs: list<string>}>  $statuts */

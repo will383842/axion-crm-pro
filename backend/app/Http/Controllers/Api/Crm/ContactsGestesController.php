@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\Crm;
 use App\Crm\Contacts\AjoutContact;
 use App\Crm\Contacts\GestesContact;
 use App\Crm\Contacts\ImportContacts;
+use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Opposition\StatutTelephone;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
@@ -378,14 +379,8 @@ class ContactsGestesController extends ConsoleController
             if ($lignes->count() > 10000) {
                 return response()->json(['error' => 'trop_de_lignes', 'message' => 'Choisissez moins de fiches.'], 422);
             }
-            $verdicts = (new StatutOpposition)->pourLignes($workspaceId, $lignes->mapWithKeys(fn ($l) => [
-                $l->id => ['email' => is_string($l->email) ? $l->email : null, 'siren' => is_string($l->siren) ? $l->siren : null],
-            ])->all());
             $sortie = [];
-            foreach ($lignes as $l) {
-                if (($verdicts[$l->id]['opposee'] ?? true) === true) {
-                    continue;
-                }
+            foreach ((new OppositionsExport($workspaceId))->fermerLignes($lignes) as $l) {
                 $sortie[] = [$l->first_name, $l->last_name, $l->email, $l->role, $l->denomination];
             }
             AuditLogger::log('contacts.export', ['workspace_id' => $workspaceId, 'resource_type' => 'contact', 'lignes' => count($sortie)]);

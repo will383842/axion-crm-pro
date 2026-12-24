@@ -30,7 +30,11 @@ export async function rafraichirCsrf(): Promise<void> {
   await ensureCsrf();
 }
 
+/** Un export est écrit EN ENTIER côté serveur avant de partir (jamais un fichier partiel) : le même délai que sa route (`delai-sql:300`). */
+export const DELAI_EXPORT = 300_000;
+
 api.interceptors.request.use(async (config) => {
+  if (/\/export(\?|$)/.test(config.url ?? '')) config.timeout = DELAI_EXPORT;
   if (['post', 'put', 'patch', 'delete'].includes((config.method ?? '').toLowerCase())) {
     await ensureCsrf();
   }
@@ -48,10 +52,36 @@ api.interceptors.request.use(async (config) => {
 // que la redirection marchait. Le contrat du serveur est écrit ici, une fois.
 type ReponseErreurApi = { error?: string; message?: string; methode?: string };
 
+function texteDe(blob: Blob): Promise<unknown> {
+  return new Promise((resolve) => {
+    const lecteur = new FileReader();
+    lecteur.onloadend = () => resolve(lecteur.result);
+    lecteur.readAsText(blob);
+  });
+}
+
+/** Un export refusé répond en JSON à une requête qui attendait un fichier : le corps est relu, pour que l'écran dise la vraie raison. */
+async function lireRefusDExport(reponse: { data: unknown }): Promise<void> {
+  const texte = reponse.data instanceof Blob ? await texteDe(reponse.data) : reponse.data;
+  if (typeof texte !== 'string' || !texte.startsWith('{')) return;
+  try {
+    reponse.data = JSON.parse(texte) as unknown;
+  } catch {
+    // Pas du JSON : le corps reste tel quel, l'écran dit son message par défaut.
+  }
+}
+
+/** La raison d'un export refusé, dite par le serveur ; sinon la phrase de l'écran. */
+export function messageExport(erreur: unknown, defaut: string): string {
+  const corps: unknown = isAxiosError(erreur) ? erreur.response?.data : undefined;
+  return typeof corps === 'object' && corps !== null && 'message' in corps && typeof corps.message === 'string' ? corps.message : defaut;
+}
+
 api.interceptors.response.use(
   (resp) => resp,
   async (error: unknown) => {
     const erreur = isAxiosError(error) ? (error as AxiosError<ReponseErreurApi>) : null;
+    if (erreur?.response !== undefined) await lireRefusDExport(erreur.response);
     const status = erreur?.response?.status;
     // Traduit ICI, une fois : plusieurs écrans affichent `message` tel quel.
     const corps = erreur?.response?.data;

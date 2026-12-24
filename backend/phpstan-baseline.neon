@@ -1,7 +1,7 @@
 # =============================================================================
 # BASELINE PHPStan — dette figée le 2026-08-13, dégonflée le 2026-08-18
 # =============================================================================
-# ÉTAT COURANT (2026-08-18) : 180 entrées / 195 erreurs, niveau 8.
+# ÉTAT COURANT (2026-08-18) : 165 entrées / 180 erreurs, niveau 8.
 # Ces deux nombres sont FIGÉS dans un test Pest — cf.
 # tests/Unit/PhpstanBaselineNeGrossitPasTest.php. Ils ne peuvent que DÉCROÎTRE ;
 # quand tu les fais baisser, mets à jour le test dans le MÊME commit.
@@ -73,6 +73,8 @@
 #     Company / Activity / Tag. Ce socle a été écrit APRÈS le gel et est propre
 #     au niveau 8 — le code neuf n'entre pas dans la baseline. Garde :
 #     tests/Unit/PhpstanBaselineNeGrossitPasTest.php.
+#   - 2026-12-24 (exports et oppositions) : l'export des entreprises lit de vrais
+#     `Company`, plus des `Model` → 180 → 165 entrées, 195 → 180 erreurs.
 # =============================================================================
 
 parameters:
@@ -222,98 +224,8 @@ parameters:
 			path: app/Events/ScraperRunCancelled.php
 
 		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$city_name\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Controllers/Api/CompaniesController.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$contacts\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Controllers/Api/CompaniesController.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$denomination\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Controllers/Api/CompaniesController.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$department_code\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Controllers/Api/CompaniesController.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$email_generic\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Controllers/Api/CompaniesController.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$enseigne\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Controllers/Api/CompaniesController.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$healthPractitioners\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Controllers/Api/CompaniesController.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$lat\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Controllers/Api/CompaniesController.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$lon\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Controllers/Api/CompaniesController.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$naf\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Controllers/Api/CompaniesController.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$phone\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Controllers/Api/CompaniesController.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$siren\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Controllers/Api/CompaniesController.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$size_category\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Controllers/Api/CompaniesController.php
-
-		-
-			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$website\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Controllers/Api/CompaniesController.php
-
-		-
 			message: '#^Cannot call method load\(\) on App\\Models\\Company\|null\.$#'
 			identifier: method.nonObject
-			count: 1
-			path: app/Http/Controllers/Api/CompaniesController.php
-
-		-
-			message: '#^Parameter \#1 \$c of method App\\Http\\Controllers\\Api\\CompaniesController\:\:resolveBestConfidence\(\) expects App\\Models\\Company, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
 			count: 1
 			path: app/Http/Controllers/Api/CompaniesController.php
 

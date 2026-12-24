@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Api;
 use App\Crm\Campagnes\GardePresse;
 use App\Crm\Listes\ImportListe;
 use App\Crm\Listes\ListesManuelles;
+use App\Crm\Opposition\OppositionsExport;
+use App\Crm\Opposition\OppositionsIllisibles;
 use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Models\EmailAudience;
 use App\Models\ListeManuelle;
@@ -15,6 +17,7 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -219,10 +222,40 @@ class ListesManuellesController extends ApiController
                 return $l;
             });
 
+        self::direCeQuiSExporte((string) $liste->workspace_id, $lignes);
+
         return $this->ok([
             'data' => MasquageCoordonnees::masquerSiRequis($lignes),
             'meta' => ['total' => $total, 'page' => $page, 'per_page' => $parPage],
         ]);
+    }
+
+    /**
+     * Le fichier de cette liste se fait dans le navigateur : chaque ligne dit donc ce qu'il a le droit d'emporter. `retiree` : organisation ou
+     * personne opposée ; `adresse_fermee` : la ligne sort sans son adresse ; `illisible` : l'écran s'affiche, l'export est refusé.
+     *
+     * @param  Collection<int, \stdClass>  $lignes
+     */
+    private static function direCeQuiSExporte(string $espace, Collection $lignes): void
+    {
+        $juger = [];
+        foreach ($lignes as $i => $l) {
+            $juger["r{$i}"] = ['email' => $l->email, 'siren' => $l->siren];
+            $juger["g{$i}"] = ['email' => $l->email === null ? $l->email_generic : null, 'siren' => null];
+        }
+        try {
+            $opposees = (new OppositionsExport($espace))->opposees($juger);
+        } catch (OppositionsIllisibles) {
+            $opposees = null;
+        }
+        foreach ($lignes as $i => $l) {
+            $l->export = match (true) {
+                $opposees === null => 'illisible',
+                isset($opposees["r{$i}"]) => 'retiree',
+                isset($opposees["g{$i}"]) => 'adresse_fermee',
+                default => 'ouverte',
+            };
+        }
     }
 
     /** POST /listes-manuelles/{liste}/membres — cocher des fiches. */

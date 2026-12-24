@@ -69,8 +69,8 @@ declare(strict_types=1);
  * `AudienceBuilderService::lignesMembres`, typée), puis le 2026-12-24 (180/195 — gardes
  * des médias : deux entrées d'`ImportMediaPressKit` et de `MediaFindWebsites` devenues inutiles). Ne peuvent que DÉCROÎTRE.
  */
-const BASELINE_MAX_ENTREES = 180;
-const BASELINE_MAX_ERREURS = 195;
+const BASELINE_MAX_ENTREES = 165;
+const BASELINE_MAX_ERREURS = 180;
 
 /**
  * Chemins sur lesquels aucune entrée de baseline n'est tolérée.

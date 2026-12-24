@@ -7,6 +7,7 @@ use App\Crm\Ingest\ContactUpserter;
 use App\Crm\Ingest\ContenusAccords;
 use App\Crm\Ingest\OrigineDictionnaire;
 use App\Crm\Ingest\PersonnesIngestService;
+use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Origines\RequetesOrigines;
 use App\Crm\Personnes\Abonnements;
@@ -16,6 +17,7 @@ use App\Crm\Taxonomy;
 use App\Envoi\Campagnes\FiltreOrigine;
 use App\Support\CelluleCsv;
 use App\Support\EntreprisesFermees;
+use App\Support\FichierCsv;
 use App\Support\MasquageCoordonnees;
 use App\Support\PlafondExport;
 use App\Support\WorkspaceContext;
@@ -538,99 +540,84 @@ class PersonnesController extends ConsoleController
 
         $entete = ['Adresse', 'Prénom', 'Nom', 'Nature', 'Source', 'Statut lettre', 'Base légale (lettre)', 'Consentement (version)', 'Consentement le', 'Prospection autorisée', 'Rattachée', 'SIREN', 'Dernière interaction', 'Entrepreneur individuel'];
 
-        // La requête est construite ICI, sous le contexte d'espace, et lue dans
-        // le flux ; le contexte est reposé autour de la lecture.
-        return response()->streamDownload(function () use ($workspaceId, $filtres, $masquer, $entete, $tous): void {
-            WorkspaceContext::run($workspaceId, function () use ($workspaceId, $filtres, $masquer, $entete, $tous): void {
-                $out = fopen('php://output', 'w');
-                if ($out === false) {
-                    throw new RuntimeException("Export CSV : impossible d'ouvrir php://output.");
-                }
-                fwrite($out, "\xEF\xBB\xBF");
-                fputcsv($out, $entete);
+        return FichierCsv::preparer($workspaceId, 'personnes-lettre-guide-' . now()->format('Y-m-d') . '.csv', function ($out, OppositionsExport $oppositions) use ($workspaceId, $filtres, $masquer, $entete, $tous): void {
+            fputcsv($out, $entete);
 
-                $requete = Abonnements::exclureOpposees($this->requete($workspaceId, $filtres))
-                    ->addSelect('companies.legal_form');
-                if (! $tous) {
-                    $requete = Abonnements::limiterAuxProspectables($requete);
-                    // Même règle qu'`EligibiliteAdresse::estEntrepriseIndividuelle`
-                    // (forme juridique, espaces retirés, commençant par 1), posée
-                    // sur la jointure déjà restreinte aux personnes de l'espace :
-                    // rien à indexer. Sans fiche (LEFT JOIN nul) : rien à exclure.
-                    $requete->whereRaw("COALESCE(btrim(companies.legal_form), '') NOT LIKE '1%'");
-                }
-                // 🔴 NON DIFFUSIBLE INSEE (lot N8, réserve S1 de #313) : la
-                // personne d'une fiche opposée à la diffusion ne sort JAMAIS —
-                // même avec `inclure_non_prospectables=oui` (non diffusible =
-                // hors de TOUTE prospection, sans exception). Même jointure,
-                // rien à indexer ; sans fiche (LEFT JOIN nul) : rien à exclure.
-                // Rien n'est effacé.
-                $requete->whereNull('companies.insee_non_diffusible_le');
-                // 🔴 QUARANTAINE (lot N5, `QuarantaineSite`) : une adresse
-                // venue d'un site deviné non vérifié ne sort JAMAIS — même
-                // avec `inclure_non_prospectables=oui`. Posée sur la jointure
-                // déjà restreinte aux personnes de l'espace (fiche par clé
-                // primaire) : aucun balayage de `companies`. Rien n'est effacé.
-                $requete->whereRaw('NOT ' . QuarantaineSite::personneLettreSql('personnes', 'companies'));
-                // 🔴 PROVENANCE TIERS (N12) : la personne apportée sans
-                // information suffisante ne sort JAMAIS — même avec
-                // `inclure_non_prospectables=oui`. Une sous-requête indexée par
-                // personne déjà restreinte à l'espace ; rien n'est effacé.
-                $requete->whereRaw('NOT ' . ProvenanceTiers::informationInsuffisanteSql('personnes', 'contact_id'));
+            $requete = Abonnements::exclureOpposees($this->requete($workspaceId, $filtres))
+                ->addSelect('companies.legal_form');
+            if (! $tous) {
+                $requete = Abonnements::limiterAuxProspectables($requete);
+                // Même règle qu'`EligibiliteAdresse::estEntrepriseIndividuelle`
+                // (forme juridique, espaces retirés, commençant par 1), posée
+                // sur la jointure déjà restreinte aux personnes de l'espace :
+                // rien à indexer. Sans fiche (LEFT JOIN nul) : rien à exclure.
+                $requete->whereRaw("COALESCE(btrim(companies.legal_form), '') NOT LIKE '1%'");
+            }
+            // 🔴 NON DIFFUSIBLE INSEE (lot N8, réserve S1 de #313) : la
+            // personne d'une fiche opposée à la diffusion ne sort JAMAIS —
+            // même avec `inclure_non_prospectables=oui` (non diffusible =
+            // hors de TOUTE prospection, sans exception). Même jointure,
+            // rien à indexer ; sans fiche (LEFT JOIN nul) : rien à exclure.
+            // Rien n'est effacé.
+            $requete->whereNull('companies.insee_non_diffusible_le');
+            // 🔴 QUARANTAINE (lot N5, `QuarantaineSite`) : une adresse
+            // venue d'un site deviné non vérifié ne sort JAMAIS — même
+            // avec `inclure_non_prospectables=oui`. Posée sur la jointure
+            // déjà restreinte aux personnes de l'espace (fiche par clé
+            // primaire) : aucun balayage de `companies`. Rien n'est effacé.
+            $requete->whereRaw('NOT ' . QuarantaineSite::personneLettreSql('personnes', 'companies'));
+            // 🔴 PROVENANCE TIERS (N12) : la personne apportée sans
+            // information suffisante ne sort JAMAIS — même avec
+            // `inclure_non_prospectables=oui`. Une sous-requête indexée par
+            // personne déjà restreinte à l'espace ; rien n'est effacé.
+            $requete->whereRaw('NOT ' . ProvenanceTiers::informationInsuffisanteSql('personnes', 'contact_id'));
 
-                // Même plafond que tous les exports du dépôt (G41-007), même
-                // ligne témoin lue en plus pour distinguer « complet » de
-                // « coupé ». `PlafondExport::parcourirBorne()` n'accepte qu'un
-                // builder Eloquent ; `personnes` n'a pas de modèle — le
-                // parcours est donc écrit ici, à l'identique.
-                $plafond = PlafondExport::lignes();
-                $lues = 0;
-                $tronque = false;
-                $ecrire = function (\stdClass $p) use ($out, $masquer): void {
-                    $ei = EligibiliteAdresse::estEntrepriseIndividuelle($p->legal_form ?? null);
-                    // Chaque cellule est NEUTRALISÉE : prénom, nom, source et
-                    // version viennent d'un formulaire public (injection de
-                    // formule à l'ouverture dans un tableur).
-                    fputcsv($out, CelluleCsv::ligne([
-                        $masquer ? MasquageCoordonnees::email($p->email) : $p->email,
-                        $p->first_name,
-                        $p->last_name,
-                        $p->email_nature,
-                        $p->premiere_source,
-                        $p->statut_lettre ?? 'aucun',
-                        $p->base_lettre,
-                        $p->consent_version,
-                        $p->consent_at,
-                        ! $ei && Abonnements::prospectionAutorisee(
-                            is_string($p->email_nature) ? $p->email_nature : null,
-                            is_string($p->statut_lettre) ? $p->statut_lettre : null,
-                            is_string($p->legal_basis ?? null) ? $p->legal_basis : null,
-                        ) ? 'oui' : 'non',
-                        $p->contact_id === null ? 'non' : 'oui',
-                        $p->siren,
-                        $p->derniere_interaction_at,
-                        $ei ? 'oui' : 'non',
-                    ]));
-                };
-                $requete->chunkById(min(1000, $plafond + 1), function ($lot) use (&$lues, &$tronque, $plafond, $ecrire): bool {
-                    foreach ($lot as $ligne) {
-                        $lues++;
-                        if ($lues > $plafond) {
-                            $tronque = true;
+            // Même plafond que tous les exports du dépôt (G41-007), même
+            // ligne témoin lue en plus pour distinguer « complet » de
+            // « coupé ». `PlafondExport::parcourirParLots()` n'accepte qu'un
+            // builder Eloquent ; `personnes` n'a pas de modèle — le
+            // parcours est donc écrit ici, à l'identique.
+            $plafond = PlafondExport::lignes();
+            $lues = 0;
+            $tronque = false;
+            $ecrire = function (\stdClass $p) use ($out, $masquer): void {
+                $ei = EligibiliteAdresse::estEntrepriseIndividuelle($p->legal_form ?? null);
+                // Chaque cellule est NEUTRALISÉE : prénom, nom, source et
+                // version viennent d'un formulaire public (injection de
+                // formule à l'ouverture dans un tableur).
+                fputcsv($out, CelluleCsv::ligne([
+                    $masquer ? MasquageCoordonnees::email($p->email) : $p->email,
+                    $p->first_name,
+                    $p->last_name,
+                    $p->email_nature,
+                    $p->premiere_source,
+                    $p->statut_lettre ?? 'aucun',
+                    $p->base_lettre,
+                    $p->consent_version,
+                    $p->consent_at,
+                    ! $ei && Abonnements::prospectionAutorisee(
+                        is_string($p->email_nature) ? $p->email_nature : null,
+                        is_string($p->statut_lettre) ? $p->statut_lettre : null,
+                        is_string($p->legal_basis ?? null) ? $p->legal_basis : null,
+                    ) ? 'oui' : 'non',
+                    $p->contact_id === null ? 'non' : 'oui',
+                    $p->siren,
+                    $p->derniere_interaction_at,
+                    $ei ? 'oui' : 'non',
+                ]));
+            };
+            $requete->chunkById(min(OppositionsExport::LOT, $plafond + 1), function ($lot) use (&$lues, &$tronque, $plafond, $ecrire, $oppositions): bool {
+                $tronque = $lues + $lot->count() > $plafond;
+                // Registre (domaine, SIREN), « ne pas démarcher », demandes d'opposition : lus par lot.
+                $oppositions->fermerLignes($lot->take($plafond - $lues))->each($ecrire);
+                $lues += $lot->count();
 
-                            return false;
-                        }
-                        $ecrire($ligne);
-                    }
-
-                    return true;
-                }, 'personnes.id', 'id');
-                if ($tronque) {
-                    PlafondExport::ecrireAvertissement($out, count($entete));
-                }
-                fclose($out);
-            });
-        }, 'personnes-lettre-guide-' . now()->format('Y-m-d') . '.csv', ['Content-Type' => 'text/csv; charset=UTF-8'] + PlafondExport::entetes());
+                return ! $tronque;
+            }, 'personnes.id', 'id');
+            if ($tronque) {
+                PlafondExport::ecrireAvertissement($out, count($entete));
+            }
+        }, PlafondExport::entetes());
     }
 
     // ── Internes ────────────────────────────────────────────────────────────

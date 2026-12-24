@@ -4,6 +4,7 @@ namespace App\Crm\Joignabilite;
 
 use App\Crm\Doublons\AdressesPartagees;
 use App\Crm\Emails\VerificationEmail;
+use App\Crm\Opposition\OppositionsExport;
 use App\Crm\Personnes\NatureEmail;
 use App\Crm\Taxonomy;
 use App\Support\ListeSuppression;
@@ -44,6 +45,8 @@ use stdClass;
  *                          l'UNIVERS de l'espace (`business`, ou `vivier` pour
  *                          l'espace des candidats) — la question de
  *                          `EligibiliteCampagne::peutRecevoir`, posée par lot.
+ *                          Univers `business` : aussi le registre (adresse,
+ *                          domaine, SIREN) et « ne pas démarcher » (R11) ;
  *                          Testée EN PREMIER : une adresse opposée ET invalide
  *                          est `email_interdit`, parce que l'opposition est une
  *                          VOLONTÉ, qui doit se lire telle quelle ;
@@ -210,7 +213,7 @@ final class Joignabilite
         }
 
         /** @var array<string, list<array{statut: ?string, verification: ?string, perso: bool}>> $occurrences */
-        $occurrences = array_fill_keys($cles, []);
+        $occurrences = $sirens = array_fill_keys($cles, []);
         foreach (array_chunk($cles, 1000) as $paquet) {
             // `contacts.email` est un CITEXT : la casse est déjà ignorée, et
             // l'index `idx_contacts_email` sert la recherche.
@@ -220,8 +223,9 @@ final class Joignabilite
                 ->join('companies', 'companies.id', '=', 'contacts.company_id')
                 ->where('contacts.workspace_id', $workspaceId)->whereIn('contacts.email', $paquet)
                 ->whereNull('contacts.deleted_at')->whereNull('companies.deleted_at')
-                ->get(['contacts.email', 'contacts.email_status', DB::raw("contacts.metadata -> 'email_verification' AS verif"), DB::raw("contacts.metadata ->> 'email_nature' AS nature")]) as $p) {
+                ->get(['contacts.email', 'contacts.email_status', 'companies.siren', DB::raw("contacts.metadata -> 'email_verification' AS verif"), DB::raw("contacts.metadata ->> 'email_nature' AS nature")]) as $p) {
                 $c = self::cle((string) $p->email);
+                $sirens[$c][] = $p->siren;
                 $occurrences[$c][] = [
                     'statut' => self::texte($p->email_status),
                     'verification' => VerificationEmail::statutDe(self::json($p->verif), $c),
@@ -231,8 +235,9 @@ final class Joignabilite
             // Servie par `idx_companies_email_generic_minuscules`.
             foreach (DB::table('companies')->where('workspace_id', $workspaceId)->whereNotNull('email_generic')
                 ->whereIn(DB::raw('lower(email_generic)'), $paquet)->whereNull('deleted_at')
-                ->get(['email_generic', DB::raw("signals -> 'email_generic_verification' AS verif")]) as $f) {
+                ->get(['email_generic', 'siren', DB::raw("signals -> 'email_generic_verification' AS verif")]) as $f) {
                 $c = self::cle((string) $f->email_generic);
+                $sirens[$c][] = $f->siren;
                 $occurrences[$c][] = [
                     'statut' => null,
                     'verification' => VerificationEmail::statutDe(self::json($f->verif), (string) $f->email_generic),
@@ -242,6 +247,7 @@ final class Joignabilite
         }
 
         $interdites = self::interditesParmi($cles, $univers);
+        $opposees = $univers === 'business' ? WorkspaceContext::run($workspaceId, static fn (): array => (new OppositionsExport($workspaceId, pointDeSauvegarde: false))->adresses($sirens)) : [];
         // Question posée DANS le contexte de l'espace (la fonction SQL le
         // vérifie) : ce calcul peut être appelé hors de lui.
         $partagees = WorkspaceContext::run($workspaceId, static fn (): array => AdressesPartagees::exclues($workspaceId, $cles));
@@ -251,7 +257,7 @@ final class Joignabilite
             $etats[$c] = self::decider(
                 $c,
                 $occurrences[$c] ?? [],
-                isset($interdites[ListeSuppression::empreinte($c)]),
+                isset($interdites[ListeSuppression::empreinte($c)]) || isset($opposees[$c]),
                 isset($partagees[$c]),
             );
         }
@@ -277,6 +283,22 @@ final class Joignabilite
         }
 
         return $meilleur ?? ($aUnTelephone ? self::SANS_EMAIL_AVEC_TELEPHONE : self::SANS_CONTACT);
+    }
+
+    /**
+     * L'état enregistré d'UNE entreprise, corrigé des oppositions arrivées depuis le calcul (R11) : jamais meilleur que l'enregistré, et
+     * sans requête (la recherche par adresse n'a pas d'index utilisable sous le rôle applicatif). Rien n'est écrit.
+     *
+     * @param  list<array{email: string, statut: ?string, verification: ?string, perso: bool, opposee: bool}>  $adresses  celles de la fiche
+     */
+    public static function apresOppositions(?string $enregistre, array $adresses): ?string
+    {
+        if ($enregistre === null || array_filter($adresses, static fn (array $a): bool => $a['opposee']) === []) {
+            return $enregistre;
+        }
+        $actuel = self::etatEntreprise(array_map(static fn (array $a): string => self::decider(self::cle($a['email']), [$a], $a['opposee'], false), $adresses), false);
+
+        return array_search($actuel, self::ETATS, true) > array_search($enregistre, self::ETATS, true) ? $actuel : $enregistre;
     }
 
     /**

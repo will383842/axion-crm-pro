@@ -27,7 +27,7 @@ import {
   SearchInput,
   Toolbar,
 } from '@/components/ui';
-import { api } from '@/lib/api';
+import { api, messageExport } from '@/lib/api';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
 import { FERMEES_INCLURE } from '@/features/companies/fermees';
 import { useReseauxOrigine } from '@/features/envoi/creation/api';
@@ -130,8 +130,8 @@ function PersonnesContent() {
       a.remove();
       URL.revokeObjectURL(url);
       toast.success('Export CSV téléchargé');
-    } catch {
-      toast.error('Export impossible : droit d’export requis.');
+    } catch (e) {
+      toast.error(messageExport(e, 'Export impossible : droit d’export requis.'));
     } finally {
       setExporting(false);
     }

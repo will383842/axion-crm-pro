@@ -335,7 +335,7 @@ function versMembre(m: MembreCiblage) {
     company_id: m.company_id, contact_id: m.contact_id, organisation_id: m.company_id ?? c?.company_id ?? null,
     denomination: e?.denomination ?? (c !== undefined ? demoDb.entreprises.trouver(c.company_id)?.denomination ?? null : null),
     siren: e?.siren ?? null, email_generic: e?.email_generic ?? null,
-    first_name: c?.first_name ?? null, last_name: c?.last_name ?? null, role: c?.role ?? null, email: c?.email ?? null,
+    first_name: c?.first_name ?? null, last_name: c?.last_name ?? null, role: c?.role ?? null, email: c?.email ?? null, export: 'ouverte' as const,
   };
 }
 

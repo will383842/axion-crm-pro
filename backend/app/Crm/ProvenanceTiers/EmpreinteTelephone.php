@@ -34,6 +34,19 @@ final class EmpreinteTelephone
     }
 
     /**
+     * {@see self::de()} pour plusieurs écritures, la clé lue une seule fois.
+     *
+     * @param  list<string>  $telephones
+     * @return list<string>
+     */
+    public static function toutes(array $telephones): array
+    {
+        $cle = self::cle();
+
+        return array_map(static fn (string $t): string => hash_hmac('sha256', ctype_digit($t) ? $t : self::normaliser($t), $cle), $telephones);
+    }
+
+    /**
      * Même normalisation que les oppositions par téléphone existantes
      * (`SiteGdprService::optOutTelephone`, `DeduplicationService::addOptOut`) :
      * espaces, points et tirets ôtés.

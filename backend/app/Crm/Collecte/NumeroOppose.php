@@ -6,6 +6,7 @@ use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Telephone\NormaliseurTelephone;
 use App\Crm\Telephone\NumerosDuChamp;
 use App\Support\ListeSuppression;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
@@ -26,8 +27,8 @@ final class NumeroOppose
 {
     private const INDICATIFS = ['33', ...ListeSuppression::INDICATIFS_OUTRE_MER];
 
-    /** Numéros contrôlés par requête : chacun a une cinquantaine d'écritures. */
-    private const LOT = 100;
+    /** Numéros contrôlés par requête : chacun a une cinquantaine d'écritures, envoyées en UN seul tableau ({@see self::parmiValeurs()}). */
+    private const LOT = 500;
 
     /**
      * Un de ces numéros est-il opposé ?
@@ -46,65 +47,79 @@ final class NumeroOppose
      * Ceux de ces numéros qui sont opposés.
      *
      * @param  list<string>  $numeros
+     * @param  array{empreintes: array<string, true>, anciennes: array<string, true>, chiffres: array<int|string, true>, irreguliers: list<string>}|null  $listes  {@see self::listes()}
      * @return list<string>
      *
      * @throws RuntimeException clé d'empreinte absente
      */
-    public static function lesquels(string $espace, array $numeros, ?string $repriseSur = null): array
+    public static function lesquels(string $espace, array $numeros, ?string $repriseSur = null, ?array $listes = null): array
     {
         $opposes = [];
         foreach (array_chunk(array_values(array_unique($numeros)), self::LOT) as $lot) {
-            $opposes = [...$opposes, ...self::dansLesListes($espace, $lot), ...self::connusDUnePersonneOpposee($espace, $lot, $repriseSur)];
+            $opposes = [...$opposes, ...self::dansLesListes($espace, $lot, $listes), ...self::connusDUnePersonneOpposee($espace, $lot, $repriseSur, $listes)];
         }
 
         return array_values(array_unique($opposes));
     }
 
     /**
+     * Ce que disent les listes : de ces seules écritures, ou ENTIÈRES (sans `$cherchees`), lues une fois pour un export de milliers de numéros.
+     *
+     * @param  list<array{chiffres: list<string>, empreintes: list<string>, anciennes: list<string>}>|null  $cherchees
+     * @return array{empreintes: array<string, true>, anciennes: array<string, true>, chiffres: array<int|string, true>, irreguliers: list<string>}
+     */
+    public static function listes(string $espace, ?array $cherchees = null): array
+    {
+        $parmi = static fn (Builder $q, string $colonne, array $cles, string $type = 'text'): Builder => $cherchees === null ? $q : $q->whereRaw(...self::parmiValeurs(
+            $colonne,
+            array_merge([], ...array_map(static fn (string $cle): array => array_merge([], ...array_column($cherchees, $cle)), $cles)),
+            $type,
+        ));
+        $ensemble = static fn (array $valeurs): array => array_fill_keys(array_map('strval', $valeurs), true);
+        $registre = $ensemble($parmi(DB::table('envoi_oppositions_registre')->where('workspace_id', $espace)->where('portee', 'telephone'), 'empreinte', ['empreintes', 'anciennes'])->pluck('empreinte')->all());
+        $enClair = "regexp_replace(phone, '[^0-9]', '', 'g')";
+
+        return [
+            'empreintes' => $registre + $ensemble($parmi(DB::table('opt_out')->whereNotNull('phone_hash'), 'phone_hash', ['empreintes'])->pluck('phone_hash')->all()),
+            'anciennes' => $registre + $ensemble($parmi(DB::table('commerciaux_collectes_oppositions')->where('workspace_id', $espace)->where('nature', 'telephone'), 'empreinte', ['anciennes'], 'bpchar')->pluck('empreinte')->all()),
+            'chiffres' => $ensemble($parmi(DB::table('opt_out')->whereNotNull('phone'), $enClair, ['chiffres'])->distinct()->pluck(DB::raw($enClair . ' AS chiffres'))->all()),
+            'irreguliers' => OppositionParCanal::numerosIrreguliers(), // V4-15 : un refus lui-même mal écrit (« 01 99 00 00 70 / 71 », poste, texte)
+        ];
+    }
+
+    /**
      * @param  list<string>  $numeros
+     * @param  array{empreintes: array<string, true>, anciennes: array<string, true>, chiffres: array<int|string, true>, irreguliers: list<string>}|null  $listes
      * @return list<string>
      */
-    private static function dansLesListes(string $espace, array $numeros): array
+    private static function dansLesListes(string $espace, array $numeros, ?array $listes = null): array
     {
-        $parChiffres = $parEmpreinte = $parAncienne = []; // écriture → numéros demandés
-        foreach ($numeros as $numero) {
-            $chiffres = self::chiffres($numero);
-            foreach ($chiffres as $c) {
-                $parChiffres[$c][] = $numero;
-            }
-            foreach (array_unique([...$chiffres, ...array_map(static fn (string $c): string => '+' . $c, $chiffres), $numero]) as $forme) {
-                $parEmpreinte[EmpreinteTelephone::de($forme)][] = $numero;
-                $parAncienne[hash('sha256', $forme)][] = $numero; // sha256 : lecture seulement
-            }
-        }
-        if ($parEmpreinte === []) {
+        if ($numeros === []) {
             return [];
         }
-        $toutes = $parEmpreinte + $parAncienne;
-        $trouvees = [
-            ...DB::table('commerciaux_collectes_oppositions')->where('workspace_id', $espace)->where('nature', 'telephone')->whereIn('empreinte', array_keys($parAncienne))->pluck('empreinte')->all(),
-            ...DB::table('envoi_oppositions_registre')->where('workspace_id', $espace)->where('portee', 'telephone')->whereIn('empreinte', array_keys($toutes))->pluck('empreinte')->all(),
-            ...DB::table('opt_out')->whereIn('phone_hash', array_keys($parEmpreinte))->pluck('phone_hash')->all(),
-        ];
-        $opposes = array_merge([], ...array_map(static fn ($e): array => $toutes[(string) $e] ?? [], $trouvees));
-        if ($parChiffres !== []) {
-            $enClair = "regexp_replace(phone, '[^0-9]', '', 'g')";
-            $lus = DB::table('opt_out')->whereNotNull('phone')
-                ->whereRaw($enClair . ' IN (' . implode(', ', array_fill(0, count($parChiffres), '?')) . ')', array_map('strval', array_keys($parChiffres)))
-                ->distinct()->pluck(DB::raw($enClair . ' AS chiffres'))->all();
-            $opposes = array_merge($opposes, ...array_map(static fn ($c): array => $parChiffres[(string) $c] ?? [], $lus));
+        $cherchees = [];
+        foreach ($numeros as $i => $numero) {
+            $chiffres = self::chiffres($numero);
+            $formes = array_values(array_unique([...$chiffres, ...array_map(static fn (string $c): string => '+' . $c, $chiffres), $numero]));
+            $cherchees[$i] = ['chiffres' => $chiffres, 'empreintes' => EmpreinteTelephone::toutes($formes),
+                'anciennes' => array_map(static fn (string $f): string => hash('sha256', $f), $formes)]; // sha256 : lecture seulement
         }
-        // V4-15 : un refus lui-même mal écrit (« 01 99 00 00 70 / 71 », poste, texte).
-        $irreguliers = OppositionParCanal::numerosIrreguliers();
-        foreach ($irreguliers === [] ? [] : $numeros as $numero) {
-            foreach (NumerosDuChamp::lire($numero) as $e164) {
-                if (array_intersect([$e164, (string) NormaliseurTelephone::equivalente($e164)], $irreguliers) !== []) {
-                    $opposes[] = $numero;
+        $listes ??= self::listes($espace, array_values($cherchees));
+        $presente = static function (array $valeurs, array $liste): bool {
+            foreach ($valeurs as $v) {
+                if (isset($liste[$v])) {
+                    return true;
                 }
             }
-        }
 
-        return array_values(array_unique($opposes));
+            return false;
+        };
+        $irreguliers = array_fill_keys($listes['irreguliers'], true);
+
+        return array_values(array_filter($numeros, static fn (string $numero, int $i): bool => $presente($cherchees[$i]['empreintes'], $listes['empreintes'])
+            || $presente($cherchees[$i]['anciennes'], $listes['anciennes'])
+            || $presente($cherchees[$i]['chiffres'], $listes['chiffres'])
+            || ($irreguliers !== [] && $presente(array_merge([], ...array_map(static fn (string $e164): array => [$e164, (string) NormaliseurTelephone::equivalente($e164)], NumerosDuChamp::lire($numero))), $irreguliers)), ARRAY_FILTER_USE_BOTH));
     }
 
     /**
@@ -112,9 +127,10 @@ final class NumeroOppose
      * Celui qu'elle porte tel quel n'est pas rendu : la collecte le rattache à sa fiche, où chaque canal garde sa propre opposition.
      *
      * @param  list<string>  $numeros
+     * @param  array{empreintes: array<string, true>, anciennes: array<string, true>, chiffres: array<int|string, true>, irreguliers: list<string>}|null  $listes
      * @return list<string>
      */
-    private static function connusDUnePersonneOpposee(string $espace, array $numeros, ?string $repriseSur): array
+    private static function connusDUnePersonneOpposee(string $espace, array $numeros, ?string $repriseSur, ?array $listes = null): array
     {
         $formes = $actuelles = []; // écriture → numéros demandés
         foreach ($numeros as $numero) {
@@ -128,17 +144,17 @@ final class NumeroOppose
         }
         $porteuses = []; // fiche → numéros demandés
         foreach (DB::table('commerciaux_collectes_historique')->where('workspace_id', $espace)->where('champ', 'telephone')
-            ->whereIn('valeur', array_map('strval', array_keys($formes)))->get(['commercial_id', 'valeur']) as $l) {
+            ->whereRaw(...self::parmiValeurs('valeur', array_keys($formes)))->get(['commercial_id', 'valeur']) as $l) {
             $porteuses[(string) $l->commercial_id] = [...$porteuses[(string) $l->commercial_id] ?? [], ...$formes[(string) $l->valeur]];
         }
         foreach (DB::table('commerciaux_collectes')->where('workspace_id', $espace)
-            ->whereIn('telephone', array_map('strval', array_keys($actuelles)))->get(['id', 'telephone']) as $l) {
+            ->whereRaw(...self::parmiValeurs('telephone', array_keys($actuelles)))->get(['id', 'telephone']) as $l) {
             $porteuses[(string) $l->id] = [...$porteuses[(string) $l->id] ?? [], ...$actuelles[(string) $l->telephone]];
         }
         // Chaque valeur retenue est notée elle aussi : celle que la fiche porte encore ne dit rien de plus, elle est écartée dès la requête.
         $vues = []; // fiche → numéros demandés, vus sur ses pages
         foreach (DB::table('commerciaux_collectes_valeurs as v')->join('commerciaux_collectes as c', 'c.id', '=', 'v.commercial_id')
-            ->where('v.workspace_id', $espace)->where('v.champ', 'telephone')->whereIn('v.valeur', array_map('strval', array_keys($formes)))
+            ->where('v.workspace_id', $espace)->where('v.champ', 'telephone')->whereRaw(...self::parmiValeurs('v.valeur', array_keys($formes)))
             ->whereRaw('c.telephone IS DISTINCT FROM v.valeur')->distinct()->get(['v.commercial_id', 'v.valeur']) as $l) {
             $vues[(string) $l->commercial_id] = [...$vues[(string) $l->commercial_id] ?? [], ...$formes[(string) $l->valeur]];
         }
@@ -155,7 +171,7 @@ final class NumeroOppose
             $porteuses[$fiche] = [...$porteuses[$fiche] ?? [], ...array_diff($demandes, $portes)];
         }
         $autres = array_values(array_unique(array_merge([], ...array_values(array_map(static fn (array $p): array => $p['numeros'], $personnes)))));
-        $refuses = array_merge([], ...array_map(static fn (array $lot): array => self::dansLesListes($espace, $lot), array_chunk($autres, self::LOT)));
+        $refuses = array_merge([], ...array_map(static fn (array $lot): array => self::dansLesListes($espace, $lot, $listes), array_chunk($autres, self::LOT)));
         $opposes = [];
         foreach ($porteuses as $fiche => $demandes) {
             if (array_intersect(['appel', 'sms'], $personnes[$fiche]['canaux']) !== [] || array_intersect($refuses, $personnes[$fiche]['numeros']) !== []) {
@@ -164,6 +180,19 @@ final class NumeroOppose
         }
 
         return $opposes;
+    }
+
+    /**
+     * « colonne parmi ces valeurs », en UN paramètre : plusieurs milliers de `?` coûtaient plus que la lecture elle-même.
+     *
+     * @param  list<int|string>  $valeurs
+     * @return array{string, array{string}}
+     */
+    private static function parmiValeurs(string $colonne, array $valeurs, string $type = 'text'): array
+    {
+        $tableau = '{' . implode(',', array_map(static fn (int|string $v): string => '"' . addcslashes((string) $v, '"\\') . '"', $valeurs)) . '}';
+
+        return ["{$colonne} = ANY(?::{$type}[])", [$tableau]];
     }
 
     /** @return list<string> toutes les écritures du numéro, réduites à leurs chiffres */

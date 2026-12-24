@@ -288,6 +288,7 @@ export function AudienceDetailPage() {
       {tab === 'members' ? (
         <MembersTab
           members={members ?? []}
+          calcule={audience.refreshed_at !== null}
           loading={membersLoading}
           // Mesure du 2026-08-21 : la fiche pouvait arriver et les MEMBRES
           // échouer. L'onglet affichait alors « Aucun membre pour l'instant.
@@ -315,11 +316,14 @@ export function AudienceDetailPage() {
 // ---------------------------------------------------------------------------
 function MembersTab({
   members,
+  calcule,
   loading,
   error,
   onRetry,
 }: {
   members: AudienceMember[];
+  /** Le segment a déjà été calculé : une liste vide est alors un résultat, pas une attente. */
+  calcule: boolean;
   loading: boolean;
   error: unknown;
   onRetry: () => void;
@@ -339,7 +343,9 @@ function MembersTab({
   if (members.length === 0) {
     return (
       <Card padding="lg" className="text-center text-sm text-slate-500 dark:text-slate-400">
-        Aucun membre pour l'instant. Cliquez sur « Mettre à jour » pour calculer la liste.
+        {calcule
+          ? 'Aucune fiche ne correspond aux critères de ce segment. L’onglet des critères dit ce qui est visé.'
+          : 'Aucun membre pour l’instant. Cliquez sur « Mettre à jour » pour calculer la liste.'}
       </Card>
     );
   }

@@ -102,6 +102,7 @@ export function JournalistsListPage() {
   const total = data?.meta.total ?? 0;
   const lastPage = data?.meta.last_page ?? 1;
   const stats = data?.meta.stats;
+  const ecartees = stats?.ecartees ?? 0;
 
   return (
     <div>
@@ -153,13 +154,13 @@ export function JournalistsListPage() {
         />
       </div>
 
-      <div className="mb-4 flex items-center gap-2">
+      <div className="mb-4 flex flex-wrap items-center gap-2">
         <SearchInput label="Rechercher un journaliste par nom" value={search} onChange={(v) => { setSearch(v); setPage(1); }} placeholder="Rechercher par nom…" className="w-72" />
         <select
           value={personnes}
           onChange={(e) => { setPersonnes(e.target.value); setPage(1); }}
           aria-label="Type de lignes"
-          className="h-9 rounded-lg bg-white px-2 pr-7 text-sm text-slate-900 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
+          className="h-9 max-w-full rounded-lg bg-white px-2 pr-7 text-sm text-slate-900 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-white dark:ring-slate-700"
         >
           {PERSONNES_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>{o.label}</option>
@@ -176,7 +177,18 @@ export function JournalistsListPage() {
         <EmptyState
           icon={<Mic />}
           title="Aucun journaliste"
-          description="Aucun journaliste pour ces filtres."
+          description={
+            personnes === "true" && ecartees > 0
+              ? `${ecartees.toLocaleString("fr-FR")} ligne(s) à vérifier ne sont pas montrées : émissions, chaînes ou noms mal découpés.`
+              : search !== ""
+                ? "Aucun journaliste ne porte ce nom."
+                : "Aucun journaliste dans cette liste."
+          }
+          action={
+            personnes === "true" && ecartees > 0 ? (
+              <Button variant="secondary" onClick={() => { setPersonnes("false"); setPage(1); }}>Voir les lignes à vérifier</Button>
+            ) : null
+          }
         />
       ) : (
         <Card padding="none" className="overflow-hidden">

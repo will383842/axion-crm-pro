@@ -138,6 +138,7 @@ describe('collecte d’un site', () => {
   it('collecte ouverte : le propriétaire lance ; un refus dit son motif', async () => {
     await ouvrir(OWNER, site(true), http.post(apiUrl(P), () => HttpResponse.json({ message: 'Passage refusé.', motif: 'le site n’est pas actif' }, { status: 409 })));
     await userEvent.click(await screen.findByRole('button', { name: 'Lancer en réel' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Lancer le passage réel' }));
     expect(await screen.findByText('Passage refusé : le site n’est pas actif.')).toHaveAttribute('role', 'alert');
   });
 

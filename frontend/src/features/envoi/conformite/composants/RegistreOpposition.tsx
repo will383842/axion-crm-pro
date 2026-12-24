@@ -2,6 +2,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { Button, Modal, SearchInput } from '@/components/ui';
+import { reponsePerdue } from '@/lib/api';
 import { useApercuNumero, useInscrireOpposition, useRegistre, type ApercuNumero, type Opposition } from './api';
 import { Annonce, Bloc, CLASSE_BOUTON_MOBILE, CLASSE_CHAMP, Etat, Etiquette, messageDErreur } from './commun';
 import { LIBELLE_PORTEE, LIBELLE_SOURCE, dateCourte } from './format';
@@ -56,6 +57,8 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
   const [erreur, setErreur] = useState<string | null>(null);
   /** Posé : l'opérateur est prévenu, le prochain clic inscrit. Toute correction de la saisie l'efface. */
   const [avis, setAvis] = useState<{ texte: string; lisible: boolean } | null>(null);
+  /** Fermeture demandée pendant l'envoi : la fenêtre dit pourquoi elle reste ouverte. */
+  const [attente, setAttente] = useState(false);
   /** Change à chaque clic, correction ou fermeture : une vérification partie avant n'a plus le droit d'inscrire. */
   const saisie = useRef(0);
 
@@ -72,7 +75,10 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
 
   /** Une inscription partie ne s'annule pas : la fenêtre reste ouverte jusqu'à la réponse, un échec se voit et garde la saisie. */
   function fermer() {
-    if (inscrire.isPending) return;
+    if (inscrire.isPending) {
+      setAttente(true);
+      return;
+    }
     viderEtFermer();
   }
 
@@ -101,6 +107,7 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
 
   async function valider() {
     setErreur(null);
+    setAttente(false);
     saisie.current += 1;
     const laMienne = saisie.current;
     const abandonnee = () => saisie.current !== laMienne;
@@ -117,7 +124,7 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
       viderEtFermer();
     } catch (e) {
       if (abandonnee() && !envoyee) return; // une inscription envoyée puis refusée se dit toujours
-      setErreur(messageDErreur(e, 'L’inscription a échoué. Réessayez.'));
+      setErreur(reponsePerdue(e) ? 'La réponse du serveur s’est perdue : nous ne savons pas si l’opposition est inscrite. Inscrivez-la de nouveau : la demander deux fois est sans risque.' : messageDErreur(e, 'L’inscription a échoué. Réessayez.'));
     }
   }
 
@@ -184,6 +191,7 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
         )}
         <Annonce message={erreur} ton="erreur" />
       </fieldset>
+      <Annonce message={attente && inscrire.isPending ? 'Inscription en cours : cette fenêtre reste ouverte jusqu’à la réponse du serveur, pour que l’opposition ne se perde pas.' : null} />
     </Modal>
   );
 }
@@ -192,6 +200,7 @@ export function RegistreOpposition({ recherche, onRecherche }: { recherche: stri
   const requete = useRegistre(recherche);
   return (
     <Bloc titre="Registre des oppositions" droite={<SearchInput value={recherche} onChange={onRecherche} label="Rechercher dans le registre" />}>
+      <Annonce message={requete.isRefetchError ? 'Le registre n’a pas pu être relu : la liste affichée peut dater d’avant.' : null} ton="erreur" />
       <Etat requete={requete} contexte="le registre des oppositions" vide={(d) => d.data.length === 0}>
         {(d) => (
           <div className="overflow-x-auto">

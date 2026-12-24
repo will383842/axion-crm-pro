@@ -10,6 +10,7 @@ import { routeTree } from './app/routeTree';
 import { AppRoot } from './app/AppRoot';
 import { initSentry } from './lib/sentry';
 import { doitReessayer } from './lib/nouvel-essai';
+import { remonterParFiche } from './lib/remontage';
 // D26-003 — la densite d'affichage etait un `useState` local a /settings, sans
 // effet et sans persistance. Elle est relue ici, a l'amorcage, comme le theme :
 // un reglage d'apparence qui n'existe que dans l'ecran qui le regle n'en est
@@ -42,6 +43,7 @@ const queryClient = new QueryClient({
 const router = createRouter({
   routeTree,
   defaultPreload: 'intent',
+  defaultRemountDeps: remonterParFiche,
   context: { queryClient },
 });
 

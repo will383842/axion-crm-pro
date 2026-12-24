@@ -14,7 +14,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ShieldCheck } from 'lucide-react';
 import { Button, Card, Modal, PageHeader, SegmentedControl, StatusPill, TableScroll } from '@/components/ui';
-import { api, qualifierErreur } from '@/lib/api';
+import { api, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { estRefuse, lire } from '@/features/origines/api';
 import { useDroits } from '@/features/origines/droits';
 import { AccesRefuse, Chargement, Erreur, Vide } from '@/features/origines/Etats';
@@ -74,6 +74,8 @@ export function EffacementsDemandesPage() {
   const [groupe, setGroupe] = useState<Groupe>('ouverte');
   const [aTraiter, setATraiter] = useState<Demande | null>(null);
   const [page, setPage] = useState(1);
+  /** Demande dont la réponse s'est perdue : traitée ou non, on ne l'affirme pas. */
+  const [aVerifier, setAVerifier] = useState<number | null>(null);
   const choisirGroupe = (g: Groupe) => { setGroupe(g); setPage(1); };
 
   const q = useQuery({
@@ -82,15 +84,26 @@ export function EffacementsDemandesPage() {
     retry: false,
   });
 
+  const relireEtat = () => {
+    void qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
+    void qc.invalidateQueries({ queryKey: COMPTEURS_A_TRAITER_KEY });
+  };
+  /** La réponse de la demande A ne ferme pas la fenêtre ouverte depuis sur B. */
+  const fermerSi = (id: number) => setATraiter((ouverte) => (ouverte?.id === id ? null : ouverte));
   const traiter = useMutation({
     mutationFn: async (id: number) => (await api.post<{ request: Demande; result: unknown }>(`/rgpd/requests/${id}/process`)).data,
-    onSuccess: () => {
+    onSuccess: (_rendu, id) => {
       toast.success('Demande marquée comme traitée : la personne reste à l’écart, rien n’est supprimé.');
-      setATraiter(null);
-      void qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
-      void qc.invalidateQueries({ queryKey: COMPTEURS_A_TRAITER_KEY });
+      fermerSi(id);
+      relireEtat();
     },
-    onError: (e) => toast.error(messageEchec(e)),
+    onMutate: () => setAVerifier(null),
+    onError: (e, id) => {
+      if (!reponsePerdue(e)) { toast.error(messageEchec(e)); return; }
+      fermerSi(id);
+      setAVerifier(id);
+      relireEtat();
+    },
   });
 
   // Même ordre que le serveur, sur TOUTES les pages : « Ouvertes » = la plus ancienne en haut
@@ -185,6 +198,12 @@ export function EffacementsDemandesPage() {
         />
         <p className="mt-1 text-xs text-slate-500">« Ouverte » = à traiter + en cours. « Traitée » = traitée + rejetée + expirée.</p>
       </div>
+      {aVerifier !== null && (
+        <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
+          <span>La réponse du serveur s’est perdue : nous ne savons pas si la demande {reference(aVerifier)} a été traitée. Vérifiez son statut dans « Toutes » avant de recommencer.{q.isRefetchError ? ' La liste n’a pas pu être relue.' : ''}</span>
+          <Button size="sm" variant="secondary" onClick={() => { choisirGroupe('toutes'); relireEtat(); }}>Relire les demandes</Button>
+        </div>
+      )}
       {corps}
       <Modal
         open={aTraiter !== null}

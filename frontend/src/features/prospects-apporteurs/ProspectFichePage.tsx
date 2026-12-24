@@ -4,11 +4,11 @@
  * (verrou optimiste), donc une fiche modifiée entre-temps est refusée au lieu d'être écrasée. Vider le téléphone n'est pas une correction :
  * le champ vide n'est pas envoyé. Un rattachement ne supprime rien ; ensuite on ouvre la fiche principale (l'ancienne n'est plus servie). Le serveur filtre l'espace et la permission.
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { Button, Card, Input, Modal, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
-import { api } from '@/lib/api';
+import { api, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { LIBELLES_CHAMPS, LigneOrigine, type Champ, type ValeurVue } from './origines';
 
 interface Fiche {
@@ -59,10 +59,19 @@ export function ProspectFichePage() {
   const [tel, setTel] = useState<string | null>(null);
   const [vers, setVers] = useState('');
   const [aOpposer, setAOpposer] = useState<(typeof CANAUX)[number] | null>(null);
+  const [attente, setAttente] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  /** Fiche quittée (l'écran est remonté à chaque fiche) : une réponse tardive n'y ramène pas. */
+  const quittee = useRef(false);
+  useEffect(() => { quittee.current = false; return () => { quittee.current = true; }; }, []);
   const apres = (texte: string) => () => { setErreur(null); setMessage(texte); void qc.invalidateQueries({ queryKey: cle }); };
-  const echec = (e: unknown, siRefusees = NUMERO_REFUSE) => { setMessage(null); setErreur(messageErreur(e, siRefusees)); };
+  const echec = (e: unknown, siRefusees = NUMERO_REFUSE) => {
+    setMessage(null);
+    if (!reponsePerdue(e)) { setErreur(messageErreur(e, siRefusees)); return; }
+    setErreur('La réponse du serveur s’est perdue : nous ne savons pas si c’est enregistré. Vérifiez la fiche avant de recommencer.');
+    void qc.invalidateQueries({ queryKey: cle });
+  };
 
   const corriger = useMutation({
     mutationFn: async (corps: Record<string, string | null>) => (await api.put<unknown>(`/prospects-apporteurs/${prospectId}`, { ...corps, updated_at: fiche.data?.updated_at ?? null })).data,
@@ -71,20 +80,35 @@ export function ProspectFichePage() {
   const opposer = useMutation({
     mutationFn: async (canal: string) => (await api.post<unknown>(`/prospects-apporteurs/${prospectId}/opposition`, { canal })).data,
     onSuccess: () => { setAOpposer(null); apres('Opposition enregistrée : elle est définitive.')(); },
-  });
-  const rattacher = useMutation({
-    mutationFn: async () => (await api.post<unknown>(`/prospects-apporteurs/${prospectId}/rattacher`, { vers: vers.trim() })).data,
-    onSuccess: () => {
-      // La fiche rattachée n'est plus servie (404) : on ouvre la fiche principale, sans relire l'ancienne.
-      const cible = vers.trim();
-      qc.removeQueries({ queryKey: cle });
-      void navigate({ to: '/prospects-apporteurs/$prospectId', params: { prospectId: cible } });
+    // Réponse perdue : la fiche relue dit si l'opposition est enregistrée. Sinon la fenêtre reste ouverte ; la poser deux fois est sans effet.
+    onError: (e, canal) => {
+      if (!reponsePerdue(e)) return;
+      void fiche.refetch().then((relue) => {
+        if (relue.isError || !relue.data?.oppositions.includes(canal)) return;
+        setAOpposer((ouverte) => (ouverte?.cle === canal ? null : ouverte));
+        apres('Opposition enregistrée : elle est définitive.')();
+      });
     },
-    onError: (e) => echec(e, CIBLE_REFUSEE),
+  });
+  /** La fiche rattachée n'est plus servie (404) : on ouvre la fiche principale, sans relire l'ancienne. */
+  const ouvrirPrincipale = (cible: string) => {
+    if (quittee.current) return;
+    setErreur(null);
+    qc.removeQueries({ queryKey: cle });
+    void navigate({ to: '/prospects-apporteurs/$prospectId', params: { prospectId: cible } });
+  };
+  const rattacher = useMutation({
+    mutationFn: async (cible: string) => (await api.post<unknown>(`/prospects-apporteurs/${prospectId}/rattacher`, { vers: cible })).data,
+    onSuccess: (_rendu, cible) => ouvrirPrincipale(cible),
+    // Réponse perdue : la fiche relue n'est plus servie (404), c'est donc rattaché.
+    onError: (e, cible) => {
+      echec(e, CIBLE_REFUSEE);
+      if (reponsePerdue(e)) void fiche.refetch().then((r) => { if (qualifierErreur(r.error).status === 404) ouvrirPrincipale(cible); });
+    },
   });
 
   const renoncer = () => {
-    if (opposer.isPending) return;
+    if (opposer.isPending) { setAttente(true); return; }
     setAOpposer(null);
     if (opposer.error === null) { setMessage('Aucune opposition n’a été enregistrée.'); return; }
     // Une réponse perdue ne dit pas si le serveur a enregistré : on relit la fiche.
@@ -93,13 +117,17 @@ export function ProspectFichePage() {
   };
 
   if (fiche.isPending) return <div className="flex justify-center py-12"><Spinner /></div>;
-  if (fiche.error !== null) return <QueryErrorState error={fiche.error} contexte="cette fiche prospect" onRetry={() => void fiche.refetch()} />;
+  // Relecture perdue elle aussi : la fiche et la fenêtre d'opposition restent à l'écran.
+  if (fiche.error !== null && (fiche.data === undefined || !reponsePerdue(fiche.error))) return <QueryErrorState error={fiche.error} contexte="cette fiche prospect" onRetry={() => void fiche.refetch()} />;
   const f = fiche.data;
 
   return (
     <div>
       <PageHeader title={f.nom ?? 'Prospect sans nom'} subtitle={`Vu sur ${f.vu_sur_sites} site${f.vu_sur_sites > 1 ? 's' : ''}`} />
       {erreur !== null && <p role="alert" className="mb-4 rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800">{erreur}</p>}
+      {fiche.error !== null && (
+        <div role="alert" className="mb-4 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">La fiche n’a pas pu être relue : ce qui est affiché peut dater d’avant. <Button size="sm" variant="secondary" onClick={() => void fiche.refetch()}>Relire la fiche</Button></div>
+      )}
       {message !== null && <p role="status" className="mb-4 text-sm text-green-800">{message}</p>}
 
       <Card padding="md" className="mb-6">
@@ -161,7 +189,7 @@ export function ProspectFichePage() {
                 {oppose ? <strong>Opposé</strong> : (
                   <SiDroit droit="modifier">
                   <button type="button" disabled={opposer.isPending} className="ml-2 rounded border px-2 py-0.5 text-xs" aria-label={`Poser l’opposition ${c.cle}`}
-                    onClick={() => { setMessage(null); setErreur(null); opposer.reset(); setAOpposer(c); }}>Poser l’opposition</button>
+                    onClick={() => { setMessage(null); setErreur(null); setAttente(false); opposer.reset(); setAOpposer(c); }}>Poser l’opposition</button>
                   </SiDroit>
                 )}
               </li>
@@ -183,7 +211,10 @@ export function ProspectFichePage() {
           </>
         }
       >
-        {opposer.error !== null ? <p role="alert" className="text-sm text-red-800">L’opposition n’est pas encore enregistrée : {messageErreur(opposer.error, 'demande refusée.')} Réessayez.</p> : null}
+        {attente && opposer.isPending ? <p role="status" className="text-sm">Enregistrement en cours : cette fenêtre reste ouverte jusqu’à la réponse du serveur, pour que l’opposition ne se perde pas.</p> : null}
+        {opposer.error !== null ? <p role="alert" className="text-sm text-red-800">{reponsePerdue(opposer.error)
+            ? `La réponse du serveur s’est perdue : nous ne savons pas si l’opposition est enregistrée. Confirmez de nouveau : la demander deux fois est sans risque.${fiche.error !== null ? ' La fiche n’a pas pu être relue.' : ''}`
+            : <>L’opposition n’est pas encore enregistrée : {messageErreur(opposer.error, 'demande refusée.')} Réessayez.</>}</p> : null}
       </Modal>
 
       <SiDroit droit="modifier">
@@ -191,7 +222,7 @@ export function ProspectFichePage() {
         <h2 className="mb-3 text-sm font-semibold">Rattacher à une autre fiche</h2>
         <div className="flex flex-wrap items-end gap-3">
           <Input aria-label="Identifiant de la fiche principale" value={vers} onChange={(e) => setVers(e.target.value)} placeholder="Identifiant de la fiche principale" className="w-96" />
-          <button type="button" disabled={rattacher.isPending || vers.trim() === ''} className="rounded border px-3 py-1.5 text-sm disabled:opacity-50" onClick={() => rattacher.mutate()}>Rattacher</button>
+          <button type="button" disabled={rattacher.isPending || vers.trim() === ''} className="rounded border px-3 py-1.5 text-sm disabled:opacity-50" onClick={() => rattacher.mutate(vers.trim())}>Rattacher</button>
         </div>
       </Card>
       </SiDroit>

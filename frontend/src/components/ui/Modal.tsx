@@ -27,6 +27,7 @@ export function Modal({ open, onClose, title, description, size = 'md', children
   // panneau : « dans le dialogue » doit désigner ce que l'ARIA désigne.
   const refDialogue = usePiegeFocus<HTMLDivElement>(open);
   const idTitre = useId();
+  const idDescription = useId();
 
   useEffect(() => {
     if (!open) return;
@@ -50,6 +51,7 @@ export function Modal({ open, onClose, title, description, size = 'md', children
       role="dialog"
       aria-modal="true"
       aria-labelledby={title ? idTitre : undefined}
+      aria-describedby={description ? idDescription : undefined}
     >
       <div
         className="absolute inset-0 bg-slate-950/40 backdrop-blur-sm"
@@ -67,7 +69,7 @@ export function Modal({ open, onClose, title, description, size = 'md', children
         <div className="mb-2 flex items-start justify-between gap-3">
           <div>
             {title ? <h2 id={idTitre} className="text-lg font-semibold tracking-tight text-slate-900 dark:text-white">{title}</h2> : null}
-            {description ? <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{description}</p> : null}
+            {description ? <p id={idDescription} className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{description}</p> : null}
           </div>
           <IconButton label="Fermer" onClick={onClose} size="sm">
             <svg viewBox="0 0 20 20" className="h-4 w-4"><path d="M6 6l8 8M14 6l-8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>

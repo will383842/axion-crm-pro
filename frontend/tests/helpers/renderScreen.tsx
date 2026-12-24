@@ -83,6 +83,7 @@ import { vi } from 'vitest';
 
 import { RootLayout } from '@/app/RootLayout';
 import { CONSOLE_FEATURES_KEY } from '@/features/crm-console/useConsoleFeatures';
+import { remonterParFiche } from '@/lib/remontage';
 import { server } from '../msw/server';
 import { CONSOLE_FEATURES_CLOSED, CONSOLE_FEATURES_OPEN, getJson } from '../msw/handlers';
 
@@ -284,6 +285,8 @@ export async function renderScreen(
     routeTree,
     history: createMemoryHistory({ initialEntries: [url] }),
     defaultPendingMs: 0,
+    // Comme `src/main.tsx` : sans elle, les tests ne verraient pas une saisie passer d'une fiche à l'autre.
+    defaultRemountDeps: remonterParFiche,
     // Un écran qui lève ne doit pas être avalé par une frontière d'erreur muette :
     // on veut le rouge, avec la pile, dans la sortie de vitest.
     defaultErrorComponent: ({ error }: { error: Error }) => {

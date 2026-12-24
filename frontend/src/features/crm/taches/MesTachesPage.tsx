@@ -133,7 +133,8 @@ function RappelDuMatin({ actif }: { actif: boolean }) {
   );
 }
 
-function FormulaireTache({ ouvert, onFermer }: { ouvert: boolean; onFermer: () => void }) {
+/** Montée à l'ouverture seulement : une saisie abandonnée ne revient pas. */
+function FormulaireTache({ onFermer }: { onFermer: () => void }) {
   const ajouter = useAjouterTache();
   const [titre, setTitre] = useState('');
   const [echeance, setEcheance] = useState('');
@@ -145,9 +146,6 @@ function FormulaireTache({ ouvert, onFermer }: { ouvert: boolean; onFermer: () =
       { titre: titre.trim(), echeance: echeance === '' ? undefined : echeance, heure: heure === '' ? null : heure },
       {
         onSuccess: () => {
-          setTitre('');
-          setEcheance('');
-          setHeure('');
           onFermer();
         },
       },
@@ -155,7 +153,7 @@ function FormulaireTache({ ouvert, onFermer }: { ouvert: boolean; onFermer: () =
   }
   const classeChamp = 'h-11 w-full rounded-lg border border-slate-300 px-3 text-sm md:h-9';
   return (
-    <Modal open={ouvert} onClose={onFermer} title="Ajouter une tâche">
+    <Modal open onClose={onFermer} title="Ajouter une tâche">
       <form onSubmit={envoyer} className="flex flex-col gap-3">
         <label className="flex flex-col gap-1 text-sm font-medium text-slate-900">
           Intitulé
@@ -276,7 +274,7 @@ function MesTachesPageContenu() {
         </>
       ) : null}
 
-      <FormulaireTache ouvert={formulaire} onFermer={() => setFormulaire(false)} />
+      {formulaire ? <FormulaireTache onFermer={() => setFormulaire(false)} /> : null}
     </div>
   );
 }

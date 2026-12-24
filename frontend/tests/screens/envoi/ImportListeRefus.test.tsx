@@ -22,21 +22,6 @@ const moi = (roles: string[], etat: { repondu: boolean } = { repondu: false }) =
     return HttpResponse.json({ user: { id: 'u-1', name: 'Démo', email: 'demo@example.test', current_workspace_id: 'ws-1' }, roles });
   });
 
-// jsdom n'a pas `Blob.text()` : on le fournit comme un navigateur.
-if (typeof Blob.prototype.text !== 'function') {
-  Object.defineProperty(Blob.prototype, 'text', {
-    configurable: true,
-    value(this: Blob): Promise<string> {
-      return new Promise((resolve, reject) => {
-        const lecteur = new FileReader();
-        lecteur.onload = () => resolve(typeof lecteur.result === 'string' ? lecteur.result : '');
-        lecteur.onerror = () => reject(new Error('lecture impossible'));
-        lecteur.readAsText(this);
-      });
-    },
-  });
-}
-
 const CONTENU = 'un@societe-a.example.test\n=piege@societe-b.example.test\ngmail.com\nautre@societe-c.example.test\n';
 const fichier = (contenu = CONTENU) => new File([contenu], 'liste.csv', { type: 'text/csv' });
 
@@ -215,7 +200,7 @@ describe('Import des listes de refus (F-LN)', () => {
     await waitFor(() => expect(champ).toHaveFocus());
     // Le contenu est vidé : « Simuler » est inactif tant qu'aucun fichier n'est re-choisi.
     expect(within(fenetre).getByRole('button', { name: 'Simuler l’import' })).toBeDisabled();
-    const lectures = vi.spyOn(Blob.prototype, 'text');
+    const lectures = vi.spyOn(FileReader.prototype, 'readAsArrayBuffer');
     // Le même fichier re-choisi déclenche bien onChange (nouvelle lecture), puis la simulation repart.
     await user.upload(champ, fichier());
     await waitFor(() => expect(lectures).toHaveBeenCalledTimes(1));

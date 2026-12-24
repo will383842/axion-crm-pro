@@ -52,7 +52,7 @@ import { Pagination } from "./components/Pagination";
 import { FERMEES_INCLURE, FERMEES_SEULES } from "./fermees";
 import { AjouterAUneListe } from "@/features/listes/AjouterAUneListe";
 import { ExporterLaSelection } from "./export/ExporterLaSelection";
-import { exportSelectionAnnonce } from "./export/exporterSelection";
+import { SELECTION_MAX, exportSelectionAnnonce } from "./export/exporterSelection";
 import { VuesSauvegardees } from "./vues/VuesSauvegardees";
 import { usePaysOptions } from "./pays";
 
@@ -101,6 +101,7 @@ export function CompaniesListPage() {
   // cochée par mégarde deviendrait irréversible.
   const queryClient = useQueryClient();
   const [selection, setSelection] = useState<Set<number>>(new Set());
+  const [tropDeFiches, setTropDeFiches] = useState<string | null>(null);
   const [tagAction, setTagAction] = useState("");
   const [messageMasse, setMessageMasse] = useState<string | null>(null);
 
@@ -133,12 +134,23 @@ export function CompaniesListPage() {
   const { refuse } = useMesPermissions();
   const cochable = !(refuse("modifier") && refuse("exporter"));
   const basculerSelection = (id: number) => {
-    setSelection((actuelle) => {
-      const suivante = new Set(actuelle);
-      if (suivante.has(id)) suivante.delete(id);
-      else suivante.add(id);
-      return suivante;
-    });
+    if (selection.has(id)) retirer([id]);
+    else ajouter([id]);
+  };
+  const retirer = (ids: number[]) => {
+    setTropDeFiches(null);
+    setSelection(new Set([...selection].filter((id) => !ids.includes(id))));
+  };
+  /** Au-delà du plafond, le serveur refuserait TOUTE la sélection : on n'ajoute pas, on garde ce qui est coché et on le dit. */
+  const ajouter = (ids: number[]) => {
+    const suivante = new Set([...selection, ...ids]);
+    const nouvelles = suivante.size - selection.size;
+    if (suivante.size > SELECTION_MAX) {
+      setTropDeFiches(`${SELECTION_MAX} fiches au plus à la fois : ${nouvelles > 1 ? `les ${nouvelles} fiches de cette page n’ont pas été ajoutées` : "cette fiche n’a pas été ajoutée"}. Vos ${selection.size} fiches déjà cochées sont gardées : traitez-les d’abord, puis continuez.`);
+      return;
+    }
+    setTropDeFiches(null);
+    setSelection(suivante);
   };
 
   const optionsRegions = versOptions(geo.data?.regions ?? [], "Toutes régions");
@@ -762,6 +774,9 @@ export function CompaniesListPage() {
         <Card padding="none" className="overflow-hidden">
           {/* Barre d'action de masse — n'apparaît QUE s'il y a une sélection.
               Toujours visible, elle inviterait à cliquer sans savoir sur quoi. */}
+          {selection.size > 0 && tropDeFiches !== null ? (
+            <p role="alert" className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">{tropDeFiches}</p>
+          ) : null}
           {selection.size > 0 && (
             <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-brand-50/60 px-4 py-2 text-sm dark:border-slate-800 dark:bg-slate-800/60">
               <span className="font-medium text-slate-700 dark:text-slate-200">
@@ -828,12 +843,7 @@ export function CompaniesListPage() {
                 type="checkbox"
                 disabled={!cochable}
                 checked={rows.length > 0 && rows.every((r) => selection.has(r.id))}
-                onChange={(e) =>
-                  setSelection((s) => {
-                    const page = rows.map((r) => r.id);
-                    return new Set(e.target.checked ? [...s, ...page] : [...s].filter((id) => !page.includes(id)));
-                  })
-                }
+                onChange={(e) => (e.target.checked ? ajouter : retirer)(rows.map((r) => r.id))}
                 aria-label="Sélectionner toutes les fiches affichées"
                 className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500 dark:border-slate-600"
               />

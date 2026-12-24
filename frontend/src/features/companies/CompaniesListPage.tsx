@@ -245,6 +245,7 @@ export function CompaniesListPage() {
       ...(filter.cree_avant ? { "filter[cree_avant]": filter.cree_avant } : {}),
       ...(filter.entity_nature ? { "filter[entity_nature]": filter.entity_nature } : {}),
       ...(filter.joignabilite ? { "filter[joignabilite]": filter.joignabilite } : {}),
+      ...(filter.fermees ? { fermees: filter.fermees } : {}),
     });
   }
 

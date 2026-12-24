@@ -273,3 +273,21 @@ test('la pagination par curseur traverse la vue active sans perte ni doublon', f
     sort($vus);
     expect($vus)->toBe($ids);
 });
+
+test('la pagination par curseur ne saute aucune fiche modifiée dans la même seconde (import, action de masse)', function () {
+    $ids = [];
+    for ($i = 0; $i < 7; $i++) {
+        $ids[] = perfHubFiche($this->espace->id, (string) (820000000 + $i), ['lifecycle_stage' => 'qualifie', 'updated_at' => '2026-12-01 10:00:00.' . (900000 - $i * 1000) . '+00']);
+    }
+
+    $vus = [];
+    $suite = '';
+    do {
+        $reponse = $this->getJson('/api/v1/crm/contacts-hub?per_page=3' . $suite)->assertOk();
+        array_push($vus, ...array_map('intval', array_column($reponse->json('data'), 'id')));
+        $suite = '&cursor=' . urlencode((string) $reponse->json('meta.next_cursor'));
+    } while ($reponse->json('meta.has_more') === true);
+
+    expect($vus)->toBe($ids);
+    expect($reponse->json('data.0.updated_at'))->toStartWith('2026-12-01T10:00:00.');
+});

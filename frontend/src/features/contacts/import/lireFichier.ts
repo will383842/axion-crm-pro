@@ -93,12 +93,22 @@ export function versLignes(fichier: FichierLu, correspondance: readonly ChampImp
   });
 }
 
-/** Lit un `File` en texte (FileReader : marche aussi sous jsdom). */
-export function lireTexte(fichier: File): Promise<string> {
+/**
+ * Lit un `File` en texte (FileReader : marche aussi sous jsdom). Le CSV « séparateur : point-virgule » d'Excel est en
+ * Windows-1252 : lu en UTF-8, « Lefèvre » perdait son accent pour toujours. UTF-8 strict d'abord, Windows-1252 sinon.
+ */
+export function lireTexte(fichier: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const lecteur = new FileReader();
-    lecteur.onload = () => resolve(typeof lecteur.result === 'string' ? lecteur.result : '');
+    lecteur.onload = () => {
+      const octets = new Uint8Array(lecteur.result as ArrayBuffer);
+      try {
+        resolve(new TextDecoder('utf-8', { fatal: true }).decode(octets));
+      } catch {
+        resolve(new TextDecoder('windows-1252').decode(octets));
+      }
+    };
     lecteur.onerror = () => reject(lecteur.error ?? new Error('Lecture impossible'));
-    lecteur.readAsText(fichier, 'utf-8');
+    lecteur.readAsArrayBuffer(fichier);
   });
 }

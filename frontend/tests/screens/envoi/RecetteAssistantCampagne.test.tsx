@@ -123,12 +123,17 @@ describe('R9 — un bouton gris dit pourquoi', () => {
     await user.click(await screen.findByRole('button', { name: 'Dès la validation' }));
     await suite(user, /Continuer : vérification/);
     await grisParce(/Continuer : lancement/, /Corrigez d’abord/);
+    const lancement = () => within(screen.getByRole('list', { name: 'Étapes' })).getByRole('button', { name: /Lancement/ });
+    expect(lancement()).toBeDisabled();
+    expect(lancement()).toHaveAccessibleDescription('Étapes grisées : corrigez d’abord ce qui est marqué « Bloquant » à l’étape 4, Vérification.');
 
     bloquant = false;
     await user.click(screen.getByRole('button', { name: 'Revérifier' }));
     // R1 : « à surveiller » ne bloque pas, et l'écran ne prétend pas que tout est au vert.
     expect(await screen.findByText('Rien ne bloque · 1 point à surveiller')).toBeVisible();
     expect(screen.queryByText(/au vert/)).toBeNull();
+    expect(lancement()).toBeEnabled();
+    expect(screen.queryByText(/Étapes grisées/)).toBeNull();
     expect(within(screen.getByRole('list', { name: 'Contrôles avant lancement' })).getByText('À surveiller')).toBeVisible();
     await suite(user, /Continuer : lancement/);
 

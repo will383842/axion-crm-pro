@@ -46,3 +46,14 @@ test.describe('Users page', () => {
     await expect(page).toHaveURL(/users/);
   });
 });
+
+test.describe('Secteurs', () => {
+  test('à 360 px : « Désactiver » reste dans l’écran', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.route('**/api/v1/reglages/secteurs', (route) =>
+      route.fulfill({ json: [{ code: 'agro', libelle: 'Agroalimentaire et boissons', actif: true, ordre: 1 }] }),
+    );
+    await page.goto('/reglages/secteurs');
+    await expect(page.getByRole('button', { name: 'Désactiver' })).toBeInViewport({ ratio: 1 });
+  });
+});

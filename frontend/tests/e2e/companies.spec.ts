@@ -62,3 +62,26 @@ test.describe('Companies list', () => {
     await page.waitForRequest((req) => decodeURIComponent(req.url()).includes('filter[denomination]=acme'));
   });
 });
+
+// Recette V1-V2 : à 360 px, les dernières colonnes de trois tableaux étaient coupées, sans moyen de les atteindre.
+test.describe('Tableaux à 360 px : la dernière colonne s’atteint au clavier', () => {
+  const PROSPECT = { id: 'p1', site_id: 's1', url: 'https://annuaire-fictif.example/1', nom: 'Prospect fictif', telephone: '+33699100001', code_postal: '69003', departement: '69', region: null };
+  const CAS = [
+    { page: '/listes', api: '**/api/v1/listes-manuelles*', zone: 'Tableau des listes', corps: { data: [{ id: 1, nom: 'Liste fictive', description: 'Une description assez longue pour élargir', organisations: 12, personnes: 30, created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z', deleted_at: null }] } },
+    { page: '/presse/envois', api: '**/api/v1/presse/envois*', zone: 'Tableau des envois', corps: { data: [{ id: 1, kind: 'press_release_sent', title: 'Objet fictif', cible: 'Média fictif', cible_type: 'redaction', subject_id: 1, redaction: 'Rédaction fictive', occurred_at: '2026-12-01T00:00:00Z', created_at: '2026-12-01T00:00:00Z' }], meta: { total: 1, per_page: 50, current_page: 1, last_page: 1 } } },
+    { page: '/prospects-apporteurs', api: '**/api/v1/prospects-apporteurs?*', zone: 'Tableau des prospects', corps: { data: [PROSPECT], sites: [{ id: 's1', domaine: 'annuaire-fictif.example', total: 1 }], page: 1, limite: 50, total: 1 } },
+  ];
+  for (const cas of CAS) {
+    test(cas.page, async ({ page }) => {
+      await page.setViewportSize({ width: 360, height: 740 });
+      await page.route(cas.api, (route) => route.fulfill({ json: cas.corps }));
+      await page.goto(cas.page);
+      const zone = page.getByRole('group', { name: cas.zone });
+      const derniere = page.getByRole('columnheader').last();
+      await expect(derniere).toBeAttached();
+      await zone.focus({ timeout: 3_000 });
+      for (let i = 0; i < 25; i++) await page.keyboard.press('ArrowRight');
+      await expect(derniere).toBeInViewport({ ratio: 1 });
+    });
+  }
+});

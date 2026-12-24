@@ -814,6 +814,8 @@ final class Sequenceur
                 if ($message !== null) {
                     // Le texte lisible (variables fusionnées), pas le MIME brut : ni lien de désinscription, ni en-tête.
                     $rendu = new ComposeurMessage($this->expedition->domaine, null, SignatureDkim::Serveur);
+                    // Les valeurs retenues par le composeur : une valeur gênante y a laissé sa place au repli.
+                    $variables = $rendu->valeursSures([$message->sujet, $corps], $variables);
                     $contenu = [$message->destinataire, $rendu->rendre($message->sujet, $variables), $rendu->rendre($corps, $variables)];
                 }
                 self::inscrireAuRegistre($ins, $rang, $maintenant->format('c'), $contenu);

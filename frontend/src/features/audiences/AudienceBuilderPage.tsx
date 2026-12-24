@@ -5,7 +5,7 @@
  * À chaque changement, on POST /audiences/preview et on affiche {companies, contacts}.
  * Création : POST /audiences → redirect /audiences/:id.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useForm } from 'react-hook-form';
 import { useMutation, useQuery } from '@tanstack/react-query';
@@ -440,7 +440,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
           {/* Géographie */}
           <Card padding="md" className="space-y-4">
             <SectionHeading icon={<MapPin className="h-4 w-4" />} title="Géographie" />
-            <Field label="Départements">
+            <Field groupe label="Départements">
               <ChipsMultiSelect
                 options={DEPT_PRESETS}
                 selected={departments}
@@ -448,7 +448,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
                 placeholder="Aucun département"
               />
             </Field>
-            <Field label="Régions">
+            <Field groupe label="Régions">
               <ChipsMultiSelect
                 options={REGION_PRESETS}
                 selected={regions}
@@ -473,7 +473,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
           {/* Relation et joignabilité (chantiers B et D) */}
           <Card padding="md" className="space-y-4">
             <SectionHeading icon={<Users2 className="h-4 w-4" />} title="Relation et joignabilité" />
-            <Field label="Types de relation visés">
+            <Field groupe label="Types de relation visés">
               <ChipsMultiSelect
                 options={RELATION_PRESETS}
                 selected={relationsVisees}
@@ -482,7 +482,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
                 masquerCode
               />
             </Field>
-            <Field label="Types de relation EXCLUS">
+            <Field groupe label="Types de relation EXCLUS">
               <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">
                 Clients, partenaires, presse, fournisseurs et investisseurs sont exclus par défaut d’une prospection, décochez pour les inclure.
               </p>
@@ -494,7 +494,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
                 masquerCode
               />
             </Field>
-            <Field label="Étapes visées">
+            <Field groupe label="Étapes visées">
               <ChipsMultiSelect
                 options={ETAPE_PRESETS}
                 selected={etapesVisees}
@@ -503,7 +503,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
                 masquerCode
               />
             </Field>
-            <Field label="Étapes exclues">
+            <Field groupe label="Étapes exclues">
               <ChipsMultiSelect
                 options={ETAPE_PRESETS}
                 selected={etapesExclues}
@@ -512,7 +512,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
                 masquerCode
               />
             </Field>
-            <Field label="Joignabilité visée">
+            <Field groupe label="Joignabilité visée">
               <ChipsMultiSelect
                 options={JOIGNABILITE_PRESETS}
                 selected={joignabilitesVisees}
@@ -521,7 +521,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
                 masquerCode
               />
             </Field>
-            <Field label="Joignabilité exclue">
+            <Field groupe label="Joignabilité exclue">
               <ChipsMultiSelect
                 options={JOIGNABILITE_PRESETS}
                 selected={joignabilitesExclues}
@@ -535,7 +535,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
           {/* Taille / Secteur */}
           <Card padding="md" className="space-y-4">
             <SectionHeading icon={<Building className="h-4 w-4" />} title="Taille et secteur" />
-            <Field label="Tailles d'entreprise">
+            <Field groupe label="Tailles d'entreprise">
               <ChipsMultiSelect
                 options={SIZE_PRESETS}
                 selected={sizes}
@@ -543,7 +543,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
                 placeholder="Toutes tailles"
               />
             </Field>
-            <Field label="Secteurs">
+            <Field groupe label="Secteurs">
               <ChipsMultiSelect
                 options={SECTOR_PRESETS}
                 selected={sectors}
@@ -551,7 +551,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
                 placeholder="Tous secteurs"
               />
             </Field>
-            <Field label="Natures d'organisation">
+            <Field groupe label="Natures d'organisation">
               <ChipsMultiSelect
                 options={NATURE_PRESETS}
                 selected={natures}
@@ -579,7 +579,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
                 ? 'Cette audience vise uniquement la presse : seuls la géographie, les étiquettes et les critères ci-dessous s’appliquent. Seules les adresses de provenance fiable sont retenues (jamais une adresse tirée d’un site deviné).'
                 : 'Sans cette case, aucune fiche de presse n’entre dans l’audience : ces critères visent alors les fiches de média non protégées (production audiovisuelle…).'}
             </p>
-            <Field label="Types de média">
+            <Field groupe label="Types de média">
               <ChipsMultiSelect
                 options={TYPE_MEDIA_PRESETS}
                 selected={typesMedia}
@@ -588,7 +588,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
                 masquerCode
               />
             </Field>
-            <Field label="Zones de diffusion">
+            <Field groupe label="Zones de diffusion">
               <ChipsMultiSelect
                 options={ZONE_MEDIA_PRESETS}
                 selected={zonesMedia}
@@ -597,7 +597,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
                 masquerCode
               />
             </Field>
-            <Field label="Thèmes (lecture du site)">
+            <Field groupe label="Thèmes (lecture du site)">
               <ChipsMultiSelect
                 options={THEME_MEDIA_PRESETS}
                 selected={themesMedia}
@@ -606,7 +606,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
                 masquerCode
               />
             </Field>
-            <Field label="Secteur couvert">
+            <Field groupe label="Secteur couvert">
               <ChipsMultiSelect
                 options={SECTEUR_MEDIA_PRESETS}
                 selected={secteursMedia}
@@ -615,7 +615,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
                 masquerCode
               />
             </Field>
-            <Field label="Publics visés">
+            <Field groupe label="Publics visés">
               <ChipsMultiSelect
                 options={PUBLIC_MEDIA_PRESETS}
                 selected={publicsMedia}
@@ -624,7 +624,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
                 masquerCode
               />
             </Field>
-            <Field label="Formats TV">
+            <Field groupe label="Formats TV">
               <ChipsMultiSelect
                 options={FORMAT_MEDIA_PRESETS}
                 selected={formatsMedia}
@@ -646,7 +646,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
             >
               Prospection : rétablir l’exclusion des relations établies
             </Button>
-            <Field label="Natures exclues">
+            <Field groupe label="Natures exclues">
               <ChipsMultiSelect
                 options={NATURE_PRESETS}
                 selected={exclNatures}
@@ -654,7 +654,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
                 placeholder="Aucune nature exclue"
               />
             </Field>
-            <Field label="Types de média exclus">
+            <Field groupe label="Types de média exclus">
               <ChipsMultiSelect
                 options={TYPE_MEDIA_PRESETS}
                 selected={exclTypesMedia}
@@ -668,7 +668,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
           {/* Métiers (chantier 2) */}
           <Card padding="md" className="space-y-4">
             <SectionHeading icon={<Building className="h-4 w-4" />} title="Métiers" />
-            <Field label="Métiers (depuis le code NAF de la fiche)">
+            <Field groupe label="Métiers (depuis le code NAF de la fiche)">
               <ChipsMultiSelect
                 options={METIER_PRESETS}
                 selected={metiers}
@@ -683,7 +683,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
           {/* Qualité */}
           <Card padding="md" className="space-y-4">
             <SectionHeading icon={<Layers className="h-4 w-4" />} title="Qualité et statut" />
-            <Field label="Statuts prospection">
+            <Field groupe label="Statuts prospection">
               <ChipsMultiSelect
                 options={STATUS_PRESETS}
                 selected={statuses}
@@ -724,7 +724,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
             {listes.error !== null && listes.data === undefined ? (
               <QueryErrorState error={listes.error} contexte="vos listes" onRetry={() => void listes.refetch()} />
             ) : null}
-            <Field label="Membres de ces listes (au moins une)">
+            <Field groupe label="Membres de ces listes (au moins une)">
               <ChipsMultiSelect
                 options={LISTE_PRESETS}
                 selected={listesIncluses}
@@ -733,7 +733,7 @@ function CreationAudience({ droitsAttendus }: { droitsAttendus: boolean }) {
                 masquerCode
               />
             </Field>
-            <Field label="Sauf les membres de ces listes">
+            <Field groupe label="Sauf les membres de ces listes">
               <ChipsMultiSelect
                 options={LISTE_PRESETS}
                 selected={listesExclues}
@@ -927,10 +927,13 @@ function ChipsMultiSelect({
       <div className="flex flex-wrap gap-1.5">
         {visibles.map((opt) => {
           const active = selected.includes(opt.code);
+          const codeVisible = !masquerCode && !opt.code.startsWith('__');
           return (
             <button
               key={opt.code}
               type="button"
+              aria-pressed={active}
+              aria-label={codeVisible ? `${opt.code} ${opt.label}` : opt.label}
               onClick={() => toggle(opt.code)}
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition',
@@ -939,7 +942,7 @@ function ChipsMultiSelect({
                   : 'bg-slate-100 text-slate-700 ring-1 ring-slate-200 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-slate-700',
               )}
             >
-              {masquerCode || opt.code.startsWith('__') ? null : <span className="font-mono text-xs">{opt.code}</span>}
+              {!codeVisible ? null : <span className="font-mono text-xs">{opt.code}</span>}
               <span>{opt.label}</span>
               {active ? <X className="h-3 w-3" /> : null}
             </button>
@@ -982,16 +985,20 @@ function SectionHeading({ icon, title }: { icon?: React.ReactNode; title: string
 }
 
 function Field({
-  label, required, error, children,
+  label, required, error, groupe = false, children,
 }: {
   label: string;
+  /** Plusieurs boutons (puces) : un groupe nommé. Dans un `<label>`, la première puce prendrait le nom de toutes. */
+  groupe?: boolean;
   required?: boolean;
   error?: string | undefined;
   children: React.ReactNode;
 }) {
+  const id = useId();
+  const Cadre = groupe ? 'div' : 'label';
   return (
-    <label className="block">
-      <span className="mb-1 inline-block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+    <Cadre className="block" {...(groupe ? { role: 'group', 'aria-labelledby': id } : {})}>
+      <span id={id} className="mb-1 inline-block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
         {label} {required ? <span className="text-rose-500">*</span> : null}
       </span>
       {children}
@@ -1000,7 +1007,7 @@ function Field({
           <StatusPill tone="danger">{error}</StatusPill>
         </span>
       ) : null}
-    </label>
+    </Cadre>
   );
 }
 

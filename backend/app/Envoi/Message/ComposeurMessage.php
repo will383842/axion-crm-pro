@@ -96,9 +96,10 @@ final class ComposeurMessage
             $d->destinataire, $d->nomAffiche, $d->urlDesinscription, $d->mailtoDesinscription];
         $this->controleur->exiger($gabarits, $d->piecesJointes, [$d->html, $piedHtml]);
 
-        $sujet = $this->rendre($d->sujet, $d->variables);
-        $texte = $this->rendre($d->texte, $d->variables) . "\n\n-- \n" . $this->rendre($piedTexte, $d->variables);
-        $fragmentHtml = $this->rendre($d->html, $d->variables, true) . $piedHtml;
+        $variables = $this->valeursSures([$d->sujet, $d->texte], $d->variables);
+        $sujet = $this->rendre($d->sujet, $variables);
+        $texte = $this->rendre($d->texte, $variables) . "\n\n-- \n" . $this->rendre($piedTexte, $variables);
+        $fragmentHtml = $this->rendre($d->html, $variables, true) . $piedHtml;
         $html = '<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body>' . $fragmentHtml . '</body></html>';
         $this->controleur->exiger([$sujet, $texte, $adresseFrom], [], [$fragmentHtml]);
 
@@ -160,6 +161,28 @@ final class ComposeurMessage
 
             return $html ? $this->e($valeur) : $valeur;
         }, $gabarit);
+    }
+
+    /**
+     * Valeurs qui laissent partir un gabarit accepté à la rédaction : une valeur permise seule, mais refusée à la place où elle tombe (« .NET … » juste après
+     * le nom du site), laisse la sienne au repli. Une valeur refusée en elle-même n'est pas écartée ici, et le message rendu reste contrôlé en entier.
+     * Le choix ne dépend que de l'objet et du texte : le registre (`Sequenceur::consignerDepart`) refait exactement le même.
+     *
+     * @param  list<string>  $gabarits
+     * @param  array<string, string>  $variables
+     * @return array<string, string>
+     */
+    public function valeursSures(array $gabarits, array $variables): array
+    {
+        $refuse = fn (array $v): bool => $this->controleur->analyser(
+            array_map(fn (string $g): string => $this->rendre($g, $v), $gabarits),
+        ) !== [];
+        if ($variables === [] || ! $refuse($variables) || $this->controleur->analyser(array_values($variables)) !== []) {
+            return $variables;
+        }
+        $sures = array_filter($variables, static fn (string $valeur, string $nom): bool => ! $refuse([$nom => $valeur]), ARRAY_FILTER_USE_BOTH);
+
+        return $refuse($sures) ? [] : $sures;
     }
 
     private function partie(string $boundary, string $type, string $contenu): string

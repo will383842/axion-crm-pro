@@ -23,6 +23,15 @@ test.describe('Audiences builder (Sprint H4)', () => {
     await expect(page).toHaveURL(/\/audiences\/new/);
   });
 
+  test('au clavier : une puce se choisit et s’annonce', async ({ page }) => {
+    await page.goto('/audiences/new');
+    const paris = page.getByRole('group', { name: 'Départements' }).getByRole('button', { name: '75 Paris' });
+    await expect(paris).toHaveAttribute('aria-pressed', 'false');
+    await paris.focus();
+    await page.keyboard.press('Space');
+    await expect(paris).toHaveAttribute('aria-pressed', 'true');
+  });
+
   test('list page renders without crashing', async ({ page }) => {
     await page.route('**/api/v1/audiences*', (route) =>
       route.fulfill({ json: { data: [], meta: { total: 0, last_page: 1, current_page: 1, per_page: 50 } } }),

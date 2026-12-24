@@ -73,7 +73,7 @@ export function SecteursPage() {
           ) : (
             <ul className="divide-y rounded-lg border">
               {secteurs.map((s) => (
-                <li key={s.code} className="flex items-center gap-3 px-3 py-2">
+                <li key={s.code} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
                   {enEdition?.code === s.code ? (
                     <>
                       <Input
@@ -90,7 +90,7 @@ export function SecteursPage() {
                     </>
                   ) : (
                     <>
-                      <span className={s.actif ? 'flex-1' : 'flex-1 text-gray-500 line-through'}>
+                      <span className={s.actif ? 'min-w-40 flex-1' : 'min-w-40 flex-1 text-gray-500 line-through'}>
                         {s.libelle}
                         {!s.actif && <span className="ml-2 text-xs">(désactivé)</span>}
                       </span>

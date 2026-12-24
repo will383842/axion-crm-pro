@@ -9,6 +9,27 @@ test.describe('RGPD', () => {
     await expect(page.getByRole('heading', { name: /Demandes RGPD/i })).toBeVisible();
   });
 
+  // Recette V1-V2 : à 360 px, trois filtres sur six sortaient de l'écran, et seules 25 demandes étaient lisibles.
+  test('à 360 px : tous les filtres dans l’écran, filtre et page demandés au serveur', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    const appels: string[] = [];
+    await page.route('**/api/v1/rgpd/requests*', (route) => {
+      appels.push(new URL(route.request().url()).search);
+      return route.fulfill({
+        json: { data: [{ id: 1, type: 'access', status: 'pending', subject_email: 'demande@example.invalid', requested_at: '2026-12-20T08:00:00Z' }], current_page: 1, last_page: 3, total: 60 },
+      });
+    });
+    await page.goto('/rgpd/requests');
+    const filtres = page.getByRole('tablist').getByRole('tab');
+    await expect(filtres).toHaveCount(6);
+    for (const filtre of await filtres.all()) await expect(filtre).toBeInViewport({ ratio: 1 });
+
+    await page.getByRole('button', { name: 'Page suivante' }).click();
+    await expect.poll(() => appels.at(-1)).toContain('page=2');
+    await filtres.last().click();
+    await expect.poll(() => appels.at(-1)).toBe('?page=1&type=opposition');
+  });
+
   test('ai-act register page renders', async ({ page }) => {
     await page.route('**/api/v1/ai-act/register*', (route) =>
       route.fulfill({ json: { data: [] } }),

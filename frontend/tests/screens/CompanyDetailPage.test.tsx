@@ -55,6 +55,14 @@ const FICHE = {
 const LANDING = [{ path: '/companies' }];
 
 describe('CompanyDetailPage — rendu', () => {
+  it('n’offre aucun bouton sans effet : ni « Exporter », ni menu « Plus d’actions »', async () => {
+    await renderScreen(<CompanyDetailPage />, { path: PATH, url: URL_VISITEE, landingRoutes: LANDING, handlers: [recordGet('/companies/42', FICHE).handler] });
+
+    expect(await screen.findByText('SIREN 812345678')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Exporter' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Plus d.actions/ })).toBeNull();
+  });
+
   it('charge la fiche de l’entreprise DE L’URL et affiche son identité légale', async () => {
     const { handler, urls } = recordGet('/companies/42', FICHE);
 

@@ -220,6 +220,30 @@ final class FusionFiches
     }
 
     /**
+     * `gardeDe` pour plusieurs fiches à la fois, une requête par niveau de fusion : même lien suivi, même limite de 16.
+     *
+     * @param  list<int>  $fiches
+     * @return array<int, int> fiche => fiche gardée (elle-même sans fusion en cours)
+     */
+    public static function gardesDe(string $ws, array $fiches): array
+    {
+        $gardes = array_combine($fiches, $fiches);
+        for ($pas = 0; $pas < 16; $pas++) {
+            $liens = array_column(DB::select(
+                'SELECT DISTINCT ON (absorbee_id) absorbee_id, garde_id FROM fusions_fiches
+                  WHERE absorbee_id = ANY(?::bigint[]) AND annulee_at IS NULL AND workspace_id = ? ORDER BY absorbee_id, id DESC',
+                ['{' . implode(',', array_unique($gardes)) . '}', $ws],
+            ), 'garde_id', 'absorbee_id');
+            if ($liens === []) {
+                break;
+            }
+            $gardes = array_map(static fn (int $g): int => (int) ($liens[$g] ?? $g), $gardes);
+        }
+
+        return $gardes;
+    }
+
+    /**
      * La personne a-t-elle été RETIRÉE (supprimée, effacée art. 17) sous l'UNE
      * de ces ancres ? Après un renvoi de fusion, l'import doit interroger le
      * registre `contacts_retires` avec l'ancre du fichier ET celle de la fiche

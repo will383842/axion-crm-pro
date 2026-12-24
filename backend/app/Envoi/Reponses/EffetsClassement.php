@@ -119,7 +119,7 @@ final class EffetsClassement
             ->where('g.workspace_id', $ws)->where('g.reponse_id', $l->id)->where('g.geste', 'fiche')->orderByDesc('g.id')->limit(1)->pluck('o.siren', 'o.id');
         $lignes = $fiche->isNotEmpty() ? $fiche : DB::table('envoi_inscriptions as i')
             ->join('companies as o', fn ($j) => $j->on('o.id', '=', 'i.entreprise_id')->on('o.workspace_id', '=', 'i.workspace_id'))
-            ->where('i.workspace_id', $ws)->whereIn('i.id', $this->inscriptionsVisees($ws, $l, false))->distinct()->pluck('o.siren', 'o.id');
+            ->where('i.workspace_id', $ws)->whereIn('i.id', $this->inscriptionsVisees($ws, $l, false))->distinct()->orderBy('o.id')->pluck('o.siren', 'o.id');
 
         $entreprises = [];
         foreach ($lignes as $id => $siren) {
@@ -129,6 +129,77 @@ final class EffetsClassement
         }
 
         return $entreprises;
+    }
+
+    /**
+     * `entreprises` pour toute une liste, en un nombre borné de requêtes. LECTURE seulement : l'écriture garde le calcul unitaire. Les deux
+     * doivent rendre la même chose, comparées cas par cas dans `StopEtenduOrganisationTest` : ne pas changer l'un sans l'autre.
+     *
+     * @param  list<LigneEffets>  $lignes
+     * @return array<int, array<int, string>> réponse => (identifiant => SIREN, vide s'il manque)
+     */
+    public function entreprisesParLot(string $ws, array $lignes): array
+    {
+        $trouvees = [];
+        foreach (DB::select(
+            "SELECT DISTINCT ON (g.reponse_id) g.reponse_id, o.id, o.siren FROM envoi_reponses_classements g
+               JOIN contacts c ON c.id = g.contact_id AND c.workspace_id = g.workspace_id
+               JOIN companies o ON o.id = c.company_id AND o.workspace_id = c.workspace_id
+              WHERE g.workspace_id = ? AND g.geste = 'fiche' AND g.reponse_id = ANY(?::bigint[]) ORDER BY g.reponse_id, g.id DESC",
+            [$ws, '{' . implode(',', array_map(static fn (object $l): int => (int) $l->id, $lignes)) . '}'],
+        ) as $f) {
+            $trouvees[(int) $f->reponse_id] = [(int) $f->id => $f->siren];
+        }
+
+        $inscriptions = $this->inscriptionsParLot($ws, array_values(array_filter($lignes, static fn (object $l): bool => ! isset($trouvees[(int) $l->id]))));
+        $parInscription = DB::table('envoi_inscriptions as i')
+            ->join('companies as o', fn ($j) => $j->on('o.id', '=', 'i.entreprise_id')->on('o.workspace_id', '=', 'i.workspace_id'))
+            ->where('i.workspace_id', $ws)->whereIn('i.id', array_unique(array_merge(...array_values($inscriptions))))->get(['i.id as inscription', 'o.id', 'o.siren'])->keyBy('inscription');
+        foreach ($inscriptions as $reponse => $ids) {
+            foreach ($parInscription->only($ids) as $o) {
+                $trouvees[$reponse][(int) $o->id] = $o->siren;
+            }
+        }
+
+        $gardes = FusionFiches::gardesDe($ws, array_values(array_unique(array_merge(...array_map(array_keys(...), array_values($trouvees))))));
+        $sirens = DB::table('companies')->where('workspace_id', $ws)->whereIn('id', array_unique(array_values($gardes)))->get(['id', 'siren', 'deleted_at'])->keyBy('id');
+        $entreprises = [];
+        foreach ($trouvees as $reponse => $fiches) {
+            ksort($fiches);
+            foreach ($fiches as $id => $siren) {
+                $garde = $gardes[$id];
+                $entreprises[$reponse][$garde] = trim((string) ($sirens->get($garde)->siren ?? '')) ?: (($entreprises[$reponse][$garde] ?? '') ?: trim((string) $siren));
+            }
+        }
+
+        return $entreprises;
+    }
+
+    /**
+     * `inscriptionsVisees`, tous statuts, pour toute une liste.
+     *
+     * @param  list<LigneEffets>  $lignes
+     * @return array<int, list<string>> réponse => inscriptions
+     */
+    private function inscriptionsParLot(string $ws, array $lignes): array
+    {
+        $injections = array_column(DB::select(
+            'SELECT e.id, COALESCE(e.id_injection, (SELECT t.id_injection FROM envoi_rattachements t
+                                                     WHERE t.workspace_id = e.workspace_id AND t.evenement_id = e.id ORDER BY t.id DESC LIMIT 1)) AS injection
+               FROM envoi_evenements e WHERE e.workspace_id = ? AND e.id = ANY(?::bigint[])',
+            [$ws, '{' . implode(',', array_map(static fn (object $l): int => (int) $l->evenement_id, $lignes)) . '}'],
+        ), 'injection', 'id');
+        $duRetour = (new InscriptionsDuRetour)->pourLot($ws, array_values(array_unique(array_filter($injections))));
+        $parAdresse = DB::table('envoi_inscriptions')->where('workspace_id', $ws)
+            ->whereIn('empreinte_adresse', array_unique(array_map(static fn (object $l): string => $l->empreinte_expediteur, $lignes)))->orderBy('id')->get(['id', 'empreinte_adresse'])->groupBy('empreinte_adresse');
+
+        $inscriptions = [];
+        foreach ($lignes as $l) {
+            $inscriptions[(int) $l->id] = $duRetour[$injections[(int) $l->evenement_id] ?? '']
+                ?? array_values(($parAdresse->get($l->empreinte_expediteur) ?? collect())->map(static fn (object $i): string => (string) $i->id)->all());
+        }
+
+        return $inscriptions;
     }
 
     /**

@@ -7,6 +7,7 @@ use App\Crm\Doublons\Rapprochement;
 use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Envoi\Campagnes\DepotCampagnes;
 use App\Envoi\Campagnes\SelectionDestinataires;
+use App\Envoi\Reponses\EffetsClassement;
 use App\Envoi\Reponses\ServiceReponses;
 use App\Envoi\Reponses\StockerReponse;
 use App\Envoi\Sequence\Evenement;
@@ -42,7 +43,7 @@ function seoReponse(string $ws, string $nom = 'zoe'): array
 
 function seoEntreprise(string $ws, ?string $siren, string $denomination = 'ZZ Societe fictive'): int
 {
-    return (int) WorkspaceContext::run($ws, fn () => DB::table('companies')->insertGetId(['workspace_id' => $ws, 'siren' => $siren, 'foreign_id' => $siren === null ? 'ZZ-1' : null, 'denomination' => $denomination]));
+    return (int) WorkspaceContext::run($ws, fn () => DB::table('companies')->insertGetId(['workspace_id' => $ws, 'siren' => $siren, 'foreign_id' => $siren === null ? 'ZZ-' . substr(md5($denomination), 0, 8) : null, 'denomination' => $denomination]));
 }
 
 function seoContact(string $ws, int $entreprise, string $adresse): int
@@ -342,3 +343,258 @@ test('tâche de suivi après fusion : elle vise la fiche gardée ; sans fusion, 
     $tache = WorkspaceContext::run($ws, fn () => DB::table('activities')->where('kind', 'task')->sole());
     expect([$tache->subject_type, (int) $tache->subject_id])->toBe($fusions === 0 && $chemin === 'fiche' ? ['contact', $contact] : ['company', end($gardees) ?: $a]);
 })->with(['fiche', 'envoi'])->with([0, 1, 2]);
+
+// ── Recette, suites 9 : l'état des entreprises est lu pour toute la liste à la fois ──
+
+/** SIREN fictif valide (clé de Luhn), différent pour chaque numéro. */
+function seoSiren(int $n): string
+{
+    $base = sprintf('9%07d', $n);
+    $somme = 0;
+    foreach (array_reverse(str_split($base)) as $rang => $c) {
+        $x = (int) $c * ($rang % 2 === 0 ? 2 : 1);
+        $somme += $x > 9 ? $x - 9 : $x;
+    }
+
+    return $base . ((10 - $somme % 10) % 10);
+}
+
+/** Exécute sous le rôle applicatif, soumis à la RLS, dans le contexte de l'espace. */
+function seoSousRoleApplicatif(string $ws, \Closure $faire): mixed
+{
+    WorkspaceContext::set($ws);
+    DB::statement('SET ROLE "' . str_replace('"', '""', (string) config('database.connections.pgsql_app.username')) . '"');
+    try {
+        expect(DB::selectOne('SELECT rolbypassrls OR rolsuper AS oui FROM pg_roles WHERE rolname = current_user')->oui)->toBeFalse();
+
+        return $faire();
+    } finally {
+        DB::statement('RESET ROLE');
+    }
+}
+
+function seoRattacher(string $ws, int $evenement, string $injection): void
+{
+    WorkspaceContext::run($ws, fn () => DB::table('envoi_rattachements')->insert(['workspace_id' => $ws, 'evenement_id' => $evenement, 'id_injection' => $injection, 'empreinte_destinataire' => str_repeat('a', 64), 'decide_par' => 'test']));
+}
+
+/** STOP humain déjà classé, écrit tel quel. */
+function seoClasserStop(string $ws, int ...$reponses): void
+{
+    WorkspaceContext::run($ws, fn () => DB::table('envoi_reponses_classements')->insert(array_map(
+        fn (int $r): array => ['workspace_id' => $ws, 'reponse_id' => $r, 'geste' => 'classement', 'classement' => 'stop', 'confiance' => 100, 'auteur' => 'humain', 'cree_le' => now()],
+        array_values($reponses),
+    )));
+}
+
+/** @return array<int, array<string, mixed>|null> état de l'entreprise de chaque ligne de la liste, par réponse */
+function seoEtatsListe(string $ws): array
+{
+    return array_column(app(ServiceReponses::class)->lister($ws, 'traitees', null, null, 1, 100)['data'], 'extension_stop', 'id');
+}
+
+/**
+ * Le calcul UNITAIRE, celui de l'écriture : `EffetsClassement::entreprises`, `stopEnVigueur`, `exclues`, une réponse à la fois.
+ *
+ * @return array{etat: string, exclue: bool, organisation: string|null}
+ */
+function seoEtatUnitaire(string $ws, int $reponse): array
+{
+    return WorkspaceContext::run($ws, function () use ($ws, $reponse): array {
+        $l = DB::table('envoi_reponses')->where('id', $reponse)->first(['id', 'evenement_id', 'empreinte_expediteur']);
+        $entreprises = (new EffetsClassement)->entreprises($ws, $l);
+        if (count($entreprises) !== 1) {
+            return ['etat' => 'entreprise_inconnue', 'exclue' => false, 'organisation' => null];
+        }
+        $siren = reset($entreprises);
+        $nom = DB::table('companies')->where('id', array_key_first($entreprises))->value('denomination');
+        if (preg_match('/^[0-9]{9}$/D', $siren) !== 1) {
+            return ['etat' => 'sans_siren', 'exclue' => false, 'organisation' => $nom];
+        }
+
+        return ['etat' => NePasDemarcher::stopEnVigueur($siren) ? 'enregistree' : 'possible', 'exclue' => NePasDemarcher::exclues($ws, [$siren]) !== [], 'organisation' => $nom];
+    });
+}
+
+/**
+ * Une réponse par cas, toutes classées STOP.
+ *
+ * @return array<string, array{0: int, 1: array{0: string, 1: bool, 2: string|null}}> cas => [réponse, [état, exclue, organisation] attendus]
+ */
+function seoTousLesCas(string $ws, string $autre): array
+{
+    $n = 0;
+    $monde = function (string $cas, ?string $siren) use ($ws, &$n): array {
+        [$id, $evenement, $adresse] = seoReponse($ws, 'p' . ++$n);
+
+        return [$id, $evenement, $adresse, seoEntreprise($ws, $siren, 'ZZ ' . $cas)];
+    };
+    $parFiche = function (string $cas, ?string $siren) use ($ws, $monde): array {
+        [$id, , $adresse, $e] = $monde($cas, $siren);
+        seoLier($ws, $id, seoContact($ws, $e, $adresse));
+
+        return [$id, $e];
+    };
+    $cas = [];
+
+    [$id] = $parFiche('simple', seoSiren(1));
+    $cas['fiche simple'] = [$id, ['possible', false, 'ZZ simple']];
+
+    // Un homonyme sur la fiche gardée : la personne liée reste sur la fiche absorbée, à la corbeille.
+    [$id, $a] = $parFiche('absorbee', null);
+    $garde = seoEntreprise($ws, seoSiren(3), 'ZZ gardee');
+    WorkspaceContext::run($ws, fn () => DB::table('contacts')->insert(['workspace_id' => $ws, 'company_id' => $garde, 'first_name' => 'Zoe', 'created_at' => now(),
+        'last_name' => DB::table('contacts')->where('company_id', $a)->value('last_name')]));
+    seoFusionner($ws, $a, $garde);
+    $cas['fiche fusionnée'] = [$id, ['possible', false, 'ZZ gardee']];
+
+    // Par l'envoi, l'inscription reste sur la fiche absorbée : la chaîne A, B, C se suit entièrement.
+    [$id, $evenement, , $a] = $monde('A', null);
+    [, $injection] = seoEnvoi($ws, seoContact($ws, $a, 'chaine@societe-a.example.test'));
+    seoRattacher($ws, $evenement, $injection);
+    seoFusionner($ws, $a, seoEntreprise($ws, null, 'ZZ B'), seoEntreprise($ws, seoSiren(4), 'ZZ C'));
+    NePasDemarcher::exclureSansFin($ws, seoSiren(4));
+    $cas['chaîne A, B, C par l’envoi rattaché, déjà étendue'] = [$id, ['enregistree', true, 'ZZ C']];
+
+    // La fiche gardée n'a pas de SIREN : celui de l'absorbée reste.
+    [$id, $evenement, , $a] = $monde('absorbee avec SIREN', seoSiren(5));
+    [, $injection] = seoEnvoi($ws, seoContact($ws, $a, 'gardee-sans@societe-a.example.test'));
+    seoRattacher($ws, $evenement, $injection);
+    seoFusionner($ws, $a, seoEntreprise($ws, null, 'ZZ gardee sans SIREN'));
+    $cas['fiche gardée sans SIREN'] = [$id, ['possible', false, 'ZZ gardee sans SIREN']];
+
+    foreach (['id_injection', 'id_injection_serveur'] as $rang => $colonne) {
+        [$id, $evenement, , $e] = $monde($colonne, seoSiren(6 + $rang));
+        [$inscription, $injection] = seoEnvoi($ws, seoContact($ws, $e, $colonne . '@societe-a.example.test'));
+        WorkspaceContext::run($ws, function () use ($ws, $colonne, $inscription, $injection): void {
+            // La clé locale ne désigne plus l'inscription : seule la colonne du message la donne.
+            $propre = (string) DB::table('envoi_injections_locales')->insertGetId(['workspace_id' => $ws, 'cle_idempotence' => 'autre-' . $injection, 'adaptateur' => 'faux'], 'id_injection');
+            DB::table('envoi_messages')->where('inscription_id', $inscription)->update([$colonne => $propre]);
+        });
+        $propre = (string) WorkspaceContext::run($ws, fn () => DB::table('envoi_messages')->where('inscription_id', $inscription)->value($colonne));
+        seoRattacher($ws, $evenement, $propre);
+        $cas['message retrouvé par ' . $colonne] = [$id, ['possible', false, 'ZZ ' . $colonne]];
+    }
+
+    [$id, , $adresse, $e] = $monde('par adresse', seoSiren(8));
+    seoEnvoi($ws, seoContact($ws, $e, $adresse));
+    $cas['inscription de la même adresse'] = [$id, ['possible', false, 'ZZ par adresse']];
+
+    [$id] = $parFiche('sans SIREN', null);
+    $cas['sans SIREN'] = [$id, ['sans_siren', false, 'ZZ sans SIREN']];
+
+    $cas['inconnue'] = [seoReponse($ws, 'inconnue')[0], ['entreprise_inconnue', false, null]];
+
+    [$id] = $parFiche('stop ailleurs', seoSiren(9));
+    WorkspaceContext::run($autre, fn () => NePasDemarcher::exclureSansFin($autre, seoSiren(9)));
+    $cas['origine stop, autre espace'] = [$id, ['enregistree', true, 'ZZ stop ailleurs']];
+
+    foreach ([[10, null, null, true], [11, null, '2999-01-01', true], [12, null, '2020-01-01', false], [13, seoSiren(13) . '00011', null, true]] as [$k, $siret, $fin, $exclue]) {
+        [$id] = $parFiche('site ' . $k, seoSiren($k));
+        NePasDemarcher::recevoir($ws, [['siren' => seoSiren($k), 'siret' => $siret, 'fin_le' => $fin]]);
+        $cas['origine site ' . $k] = [$id, ['possible', $exclue, 'ZZ site ' . $k]];
+    }
+
+    [$id] = $parFiche('stop puis levee', seoSiren(14));
+    WorkspaceContext::run($ws, fn () => NePasDemarcher::exclureSansFin($ws, seoSiren(14)));
+    NePasDemarcher::recevoir($ws, [['siren' => seoSiren(14), 'siret' => null, 'fin_le' => '2020-01-01']]);
+    $cas['stop, puis levée du site'] = [$id, ['enregistree', true, 'ZZ stop puis levee']];
+
+    [$id] = $parFiche('deux gestes', seoSiren(15));
+    seoLier($ws, $id, seoContact($ws, seoEntreprise($ws, seoSiren(16), 'ZZ derniere fiche'), 'autre-fiche@societe-a.example.test'));
+    $cas['deux fiches liées, la dernière compte'] = [$id, ['possible', false, 'ZZ derniere fiche']];
+
+    seoClasserStop($ws, ...array_values(array_column($cas, 0)));
+
+    return $cas;
+}
+
+test('liste des STOP : l’état calculé par lot est exactement celui du calcul unitaire de l’écriture, cas par cas', function (bool $roleApplicatif) {
+    $this->mock(AuditHashChain::class)->shouldReceive('record')->andReturn(1);
+    $ws = $this->ws->id;
+    $cas = seoTousLesCas($ws, $this->espace(true)->id);
+    $lire = fn (): array => [seoEtatsListe($ws), array_map(fn (array $c): array => seoEtatUnitaire($ws, $c[0]), $cas),
+        array_map(fn (array $c): array => app(ServiceReponses::class)->lire($ws, $c[0])['reponse']['extension_stop'], $cas)];
+    [$liste, $unitaires, $details] = $roleApplicatif ? seoSousRoleApplicatif($ws, $lire) : $lire();
+
+    expect($liste)->toHaveCount(count($cas));
+    foreach ($cas as $nom => [$id, $attendu]) {
+        expect($unitaires[$nom])->toBe(array_combine(['etat', 'exclue', 'organisation'], $attendu), "témoin, calcul unitaire : {$nom}")
+            ->and($liste[$id])->toBe($unitaires[$nom], "liste : {$nom}")
+            ->and($details[$nom])->toBe($unitaires[$nom], "détail : {$nom}");
+    }
+    // Et l'écriture elle-même rend ce que la liste annonçait.
+    foreach ($cas as $nom => [$id]) {
+        $rendu = app(ServiceReponses::class)->classer($ws, (string) Str::uuid(), $id, 'stop', false, true);
+        expect($rendu['resume_crm']['extension_organisation'])->toBe($liste[$id]['etat'] === 'possible' ? 'enregistree' : $liste[$id]['etat'], "écriture : {$nom}");
+    }
+})->with(['propriétaire' => false, 'rôle applicatif sous RLS' => true]);
+
+test('liste des STOP : le nombre de requêtes ne dépend pas du nombre de lignes', function () {
+    $ws = $this->ws->id;
+    $ajouter = function (int $de, int $a) use ($ws): void {
+        foreach (range($de, $a) as $n) {
+            [$id, , $adresse] = seoReponse($ws, 'fiche' . $n);
+            seoLier($ws, $id, seoContact($ws, seoEntreprise($ws, seoSiren($n), 'ZZ ' . $n), $adresse));
+            [$envoi, $evenement] = seoReponse($ws, 'envoi' . $n);
+            seoRattacher($ws, $evenement, seoEnvoi($ws, seoContact($ws, seoEntreprise($ws, seoSiren(100 + $n), 'ZZ envoi ' . $n), 'dest' . $n . '@societe-a.example.test'))[1]);
+            seoClasserStop($ws, $id, $envoi);
+        }
+    };
+    $requetes = 0;
+    DB::listen(function () use (&$requetes): void {
+        $requetes++;
+    });
+    $mesurer = function (int $lignes) use ($ws, &$requetes): int {
+        $requetes = 0;
+        $etats = seoEtatsListe($ws);
+        $faites = $requetes;
+        expect(array_column($etats, 'etat'))->toBe(array_fill(0, $lignes, 'possible'));
+
+        return $faites;
+    };
+    $ajouter(1, 1);
+    $deux = $mesurer(2);
+    $ajouter(2, 12);
+    expect($mesurer(24))->toBe($deux)->and($deux)->toBeLessThanOrEqual(22);
+});
+
+test('état illisible : la liste et le détail restent lisibles et le disent inconnu, jamais « non exclue » ; le STOP reste possible', function () {
+    [$id] = seoMonde($this->ws->id);
+    ($this->stop)($id, false)->assertOk();
+    expect(seoTraitee($this)['extension_stop']['etat'])->toBe('possible');
+    // Vraie erreur SQL : la transaction serait perdue sans point de reprise.
+    DB::statement('ALTER FUNCTION ne_pas_demarcher_exclues(text[], date) RENAME TO zz_absente');
+
+    $inconnu = ['etat' => 'inconnu', 'exclue' => null, 'organisation' => null];
+    $ligne = seoTraitee($this);
+    expect($ligne)->toMatchArray(['id' => (string) $id, 'classement' => 'stop', 'organisation' => 'ZZ Societe fictive', 'extension_stop' => $inconnu])
+        ->and(ContratOpenApiEnvoi::ecarts('commun.yaml', 'ReponseResume', $ligne))->toBe([]);
+    $this->actingAs($this->owner)->getJson("/api/v1/envoi/reponses/{$id}")->assertOk()->assertJsonPath('reponse.extension_stop', $inconnu)->assertJsonCount(1, 'fil');
+    ($this->stop)($id)->assertOk()->assertJsonPath('resume_crm.extension_organisation', 'enregistree');
+});
+
+test('rôle applicatif sous RLS : fiche fusionnée et réponse rattachée par l’envoi, lues puis étendues', function (string $chemin) {
+    $this->mock(AuditHashChain::class)->shouldReceive('record')->andReturn(1);
+    $ws = $this->ws->id;
+    [$id, $evenement, $adresse] = seoReponse($ws);
+    $e = seoEntreprise($ws, $chemin === 'fiche fusionnée' ? null : SEO_SIREN, 'ZZ Premiere');
+    $contact = seoContact($ws, $e, $chemin === 'fiche fusionnée' ? $adresse : 'destinataire@societe-a.example.test');
+    if ($chemin === 'fiche fusionnée') {
+        seoLier($ws, $id, $contact);
+        $garde = seoEntreprise($ws, SEO_SIREN, 'ZZ Gardee');
+        WorkspaceContext::run($ws, fn () => DB::table('contacts')->insert(['workspace_id' => $ws, 'company_id' => $garde, 'first_name' => 'Zoe', 'last_name' => 'T-' . substr(md5($adresse), 0, 8), 'created_at' => now()]));
+        seoFusionner($ws, $e, $garde);
+    } else {
+        seoRattacher($ws, $evenement, seoEnvoi($ws, $contact)[1]);
+    }
+    $nom = $chemin === 'fiche fusionnée' ? 'ZZ Gardee' : 'ZZ Premiere';
+    seoSousRoleApplicatif($ws, function () use ($ws, $id, $nom): void {
+        $service = app(ServiceReponses::class);
+        $service->classer($ws, (string) Str::uuid(), $id, 'stop');
+        expect(seoEtatsListe($ws)[$id])->toBe(['etat' => 'possible', 'exclue' => false, 'organisation' => $nom]);
+        expect($service->classer($ws, (string) Str::uuid(), $id, 'stop', false, true)['resume_crm']['extension_organisation'])->toBe('enregistree')
+            ->and(seoEtatsListe($ws)[$id])->toBe(['etat' => 'enregistree', 'exclue' => true, 'organisation' => $nom]);
+    });
+    expect(seoLignes())->toBe([[SEO_SIREN, null, null]])->and(seoOpposees($ws))->toBe([ListeSuppression::empreinte($adresse)]);
+})->with(['fiche fusionnée', 'envoi rattaché']);

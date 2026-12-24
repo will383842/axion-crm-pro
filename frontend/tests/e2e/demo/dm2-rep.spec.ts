@@ -58,6 +58,8 @@ test.describe('DM2-REP — réponses', () => {
   for (const largeur of [1280, 360]) {
     test(`un STOP déjà classé s’étend à l’organisation, au clavier, à ${largeur} px ; contraste et axe`, async ({ page }) => {
       const axe = async () => {
+        // Fenêtre encore en train d'apparaître : ses couleurs seraient mesurées à demi transparentes.
+        await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).map((a) => a.finished)));
         const { violations } = await new AxeBuilder({ page }).include('main, [role="dialog"]').analyze();
         expect(violations.filter((v) => v.impact === 'critical' || v.impact === 'serious').flatMap((v) => v.nodes.map((n) => `${v.id} ${n.html}`))).toEqual([]);
       };
@@ -81,6 +83,46 @@ test.describe('DM2-REP — réponses', () => {
       await expect(page.getByText('L’entreprise n’est plus à démarcher')).toBeVisible();
       await expect(etendre).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    });
+  }
+
+  for (const largeur of [1280, 360]) {
+    test(`plus de 100 réponses : la page suivante au clavier, puis un classement hors ligne, à ${largeur} px ; axe`, async ({ page, context }) => {
+      const verifier = async () => {
+        const { violations } = await new AxeBuilder({ page }).include('main').analyze();
+        expect(violations.filter((v) => v.impact === 'critical' || v.impact === 'serious').flatMap((v) => v.nodes.map((n) => `${v.id} ${n.html}`))).toEqual([]);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+      };
+      // Réponses fictives ajoutées au journal de la démo, comme des gestes déjà faits : 120 STOP traités, 120 réponses à traiter.
+      await page.addInitScript(() => {
+        if (sessionStorage.getItem('axion-demo:journal') !== null) return;
+        const gestes = ['stop', 'question'].flatMap((classement) => Array.from({ length: 120 }, (_, n) => ({ sorte: 'ajouter', collection: 'reponses', valeur: {
+          id: `rep-e2e-${classement}-${n}`, recue_le: new Date(Date.UTC(2020, 0, 2) - n * 60_000).toISOString(), campagne_id: null, destinataire_id: null, boite_id: 'boi-claire', de: `e${n}@essai.example`,
+          prenom: 'Essai', nom: `${classement}-${n}`, organisation: 'Boulangerie des Tilleuls', objet: 'RE: essai', extrait: 'Texte fictif.', classement, suggestion: { classement, confiance: 90 }, traitee: classement === 'stop' } })));
+        sessionStorage.setItem('axion-demo:journal', JSON.stringify({ version: 1, gestes }));
+      });
+      await page.setViewportSize({ width: largeur, height: 800 });
+      const pages = page.getByRole('navigation', { name: 'Pages des réponses' });
+
+      await ouvrirDemo(page, '/envoi/reponses/traitees', { offre: 'envoi' });
+      await expect(pages).toContainText(/Page 1 sur 2 · 1\d\d réponses/);
+      await expect(page.getByRole('listitem', { name: 'Réponse de Essai stop-119' })).toHaveCount(0);
+      await verifier();
+      await pages.getByRole('button', { name: 'Suivant' }).press('Enter');
+      await expect(pages).toContainText('Page 2 sur 2');
+      await expect(page.getByRole('button', { name: 'Étendre à toute l’organisation le STOP de Essai stop-119' })).toBeVisible();
+      await verifier();
+
+      await page.getByRole('link', { name: /À traiter/ }).click();
+      await expect(pages).toContainText('Page 1 sur 2');
+      await pages.getByRole('button', { name: 'Suivant' }).press('Enter');
+      await expect(pages).toContainText('Page 2 sur 2');
+      await expect(page.getByRole('article', { name: /^Réponse de Essai question-/ })).toBeVisible();
+      await context.setOffline(true);
+      await page.keyboard.press('1');
+      await expect(page.getByRole('alert').filter({ hasText: 'Vous êtes hors ligne : rien n’est parti' })).toBeVisible();
+      await verifier();
+      await context.setOffline(false);
     });
   }
 

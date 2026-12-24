@@ -61,6 +61,19 @@ final class NePasDemarcher
         return (bool) DB::selectOne('SELECT ne_pas_demarcher_stop_en_vigueur(?) AS oui', [$siren])->oui;
     }
 
+    /**
+     * `stopEnVigueur` pour plusieurs SIREN (neuf chiffres) en une requête.
+     *
+     * @param  list<string>  $sirens
+     * @return array<string, true> siren => true
+     */
+    public static function stopsEnVigueur(array $sirens): array
+    {
+        $stops = DB::select('SELECT s.siren FROM unnest(?::text[]) AS s(siren) WHERE ne_pas_demarcher_stop_en_vigueur(s.siren)', ['{' . implode(',', $sirens) . '}']);
+
+        return array_fill_keys(array_column($stops, 'siren'), true);
+    }
+
     /** @param  array{siren: string, siret: ?string, fin_le: ?string}  $l */
     private static function ajouterSiChangee(string $workspaceId, string $origine, array $l): int
     {

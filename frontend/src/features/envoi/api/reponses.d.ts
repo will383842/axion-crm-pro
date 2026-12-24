@@ -170,12 +170,12 @@ export interface components {
         ExtensionStop: {
             /**
              * @description `enregistree` : un STOP sans date de fin vaut déjà pour cette entreprise. `entreprise_inconnue` (aucune entreprise certaine,
-             *     ou plusieurs possibles) et `sans_siren` : l'extension est impossible.
+             *     ou plusieurs possibles) et `sans_siren` : l'extension est impossible. `inconnu` : l'état n'a pas pu être lu.
              * @enum {string}
              */
-            etat: "possible" | "enregistree" | "entreprise_inconnue" | "sans_siren";
-            /** @description L'entreprise est exclue des campagnes aujourd'hui (STOP ou liste du site). */
-            exclue: boolean;
+            etat: "possible" | "enregistree" | "entreprise_inconnue" | "sans_siren" | "inconnu";
+            /** @description L'entreprise est exclue des campagnes aujourd'hui (STOP ou liste du site). Nul si l'état est `inconnu`. */
+            exclue: boolean | null;
             /** @description Entreprise visée (fiche gardée après une fusion). */
             organisation: string | null;
         };

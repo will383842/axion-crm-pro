@@ -167,6 +167,9 @@ const SEGMENTS_SANS_ECRAN: ReadonlySet<string> = new Set([
   '/presse',
   '/reglages',
   '/collecte/systemes',
+  // V2-31b : `/reseau/lien/$uuid` ne fait que mener à la fiche de l'apporteur.
+  '/reseau',
+  '/reseau/lien',
 ]);
 
 /** Exposé pour la garde : segments omis du fil. */

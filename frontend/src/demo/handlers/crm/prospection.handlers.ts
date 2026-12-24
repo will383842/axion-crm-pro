@@ -124,4 +124,14 @@ export const handlers: HttpHandler[] = [
     const a = APPORTEURS.find((x) => x.id === params['id']);
     return a ? HttpResponse.json({ data: a }) : erreur(404, 'introuvable', 'Apporteur introuvable.');
   }),
+
+  // V2-31b — le lien de la console du site : un seul uuid est connu en démo (`00000000-0000-4000-8000-000000000001`).
+  http.get(api('/crm/reseau/lien/:uuid'), async ({ params, request }) => {
+    await delai();
+    const force = await repondreEtatForce(request, null);
+    if (force) return force;
+    return params['uuid'] === '00000000-0000-4000-8000-000000000001'
+      ? HttpResponse.json({ data: { id: 'ap-1' } })
+      : HttpResponse.json({ erreur: 'introuvable' }, { status: 404 });
+  }),
 ];

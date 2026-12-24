@@ -76,6 +76,7 @@ import { CandidatesPage } from '@/features/crm-console/CandidatesPage';
 import { JournalPage } from '@/features/crm-console/journal/JournalPage';
 import { ApporteursPage } from '@/features/apporteurs/ApporteursPage';
 import { ApporteurFichePage } from '@/features/apporteurs/ApporteurFichePage';
+import { LienApporteurPage } from '@/features/apporteurs/LienApporteurPage';
 import { PersonTimelinePage } from '@/features/crm-console/PersonTimelinePage';
 import { PersonnesPage } from '@/features/crm-console/PersonnesPage';
 import { PersonneDetailPage } from '@/features/crm-console/PersonneDetailPage';
@@ -321,6 +322,8 @@ const consoleDroitsRoute = createRoute({ getParentRoute: () => layoutRoute, path
 // V2-31 — apporteurs sous contrat, lecture seule.
 const apporteursRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/apporteurs', component: ApporteursPage });
 const apporteurFicheRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/apporteurs/$apporteurId', component: ApporteurFichePage });
+// V2-31b — bouton « Voir dans le CRM Pro » de la console du site : cette adresse est remplacée par celle de la fiche.
+const lienApporteurRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/reseau/lien/$uuid', component: LienApporteurPage });
 const consoleArbitrageRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/arbitrage', beforeLoad: versOnglet('arbitrage') });
 // N13 (03/10/2026) — valeurs venues d'un tiers, à accepter ou refuser (owner seul).
 const consolePropositionsRoute = createRoute({ getParentRoute: () => layoutRoute, path: '/console/propositions', beforeLoad: versOnglet('propositions') });
@@ -613,6 +616,7 @@ export const routeTree = rootRoute.addChildren([
     consoleDroitsRoute,
     apporteursRoute,
     apporteurFicheRoute,
+    lienApporteurRoute,
     consoleArbitrageRoute,
     consolePropositionsRoute,
     consolePersonRoute,

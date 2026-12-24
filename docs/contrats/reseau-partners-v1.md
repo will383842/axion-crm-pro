@@ -245,3 +245,46 @@ Changement d'abonnement à la lettre du réseau. **`newsletter_reseau` : nom dé
 
 Une émission par changement réel, écrite dans la même transaction que lui. Le seul changement que le CRM sache faire aujourd'hui est la
 désinscription : `false` accompagne donc chaque `consent_optout` de portée `reseau`. `true` est réservé.
+
+## 8. Lien « Voir dans le CRM Pro » (console du site → écran du CRM)
+
+`https://app.axion-crm-pro.com/reseau/lien/<uuid>`, où `<uuid>` est celui de `site:apporteur:<uuid>`, en minuscules. Rien d'autre dans
+l'adresse : ni nom, ni e-mail, ni paramètre. C'est un lien pour une personne : ni signature, ni drapeau, ni appel de serveur à serveur.
+
+- L'écran demande `GET /api/v1/crm/reseau/lien/<uuid>` (session, mêmes droits que la fiche de l'apporteur, 60 demandes par minute) et
+  reçoit `{"data":{"id":"<identifiant de la fiche>"}}`, puis ouvre la fiche à la place du lien. Rien n'est écrit.
+- Sans session : connexion, second facteur, puis retour au lien.
+- Inconnu, mal formé, d'un autre espace ou sans droit : le même 404 `{"erreur":"introuvable"}`. L'écran dit « Cet apporteur n'est pas
+  encore dans le CRM ». Le site peut donc montrer le bouton avant que la synchro (§ 2) soit passée.
+
+## 9. Deux autres canaux du réseau, hors `partners/v1`
+
+Ils suivent la signature de `site-sync`, pas celle du § 1.
+
+### `POST /api/internal/ne-pas-demarcher` — entreprises à ne pas démarcher (V2-39)
+
+Code de référence : `NePasDemarcherController` et `NePasDemarcher`. Drapeau `CRM_NE_PAS_DEMARCHER_ENABLED`, éteint par défaut.
+
+- **Signature** : `X-Site-Timestamp` (secondes Unix, à 300 s près par défaut) et `X-Site-Signature` =
+  `hex(HMAC-SHA256(SITE_SYNC_HMAC_SECRET, "<horodatage>.<corps brut>"))`. La copie exacte d'une requête déjà reçue est refusée (401),
+  même si la première a reçu 503 `canal_ferme` : signer chaque nouvel essai avec un horodatage neuf.
+- **Corps** : `{"entreprises":[{"siren":"123456782","fin_le":"2027-06-30"},{"siret":"12345678200010"}]}`, 1 à 1 000 lignes. Par ligne :
+  `siren` (9 chiffres), `siret` (14 chiffres, de ce SIREN) ou les deux ; `fin_le` (`AAAA-MM-JJ`) facultative, absente = sans fin. Aucun
+  autre champ, jamais de motif. Une seule ligne fausse : tout le message est refusé, rien n'est écrit.
+- **Une ligne est un ajout, pas un état complet** : une entreprise absente du message reste comme elle était. La clé est le couple
+  (SIREN, SIRET ou aucun) ; sa dernière ligne reçue fait foi. Une ligne qui répète la dernière `fin_le` de sa clé n'est pas réécrite.
+- **`fin_le` est incluse** : l'entreprise est encore exclue ce jour-là (jour UTC).
+- **Levée** : la même clé avec une `fin_le` passée (hier ou avant). Une ligne avec SIRET exclut tout le SIREN ; lever le SIREN seul ne lève
+  donc pas une ligne reçue avec un SIRET, et inversement.
+
+| Réponse | Sens |
+|---|---|
+| 200 `{"recues":2,"ajoutees":1}` | lignes du message, lignes réellement écrites |
+| 401 `stale_signature`, `bad_signature` | horodatage absent, hors délai ou requête déjà reçue ; signature fausse |
+| 422 `invalid_payload`, `invalid_entry` | corps refusé ; ligne refusée (son rang, à partir de 0, est dans `message`) |
+| 429 | plus de 600 requêtes par minute et par IP |
+| 503 `canal_ferme`, `workspace_introuvable`, `replay_guard_unavailable` | rien n'est écrit : réessayer plus tard, signé de nouveau |
+
+### `reseau_attribution_historique` — historique des présentations
+
+Événement de `POST /api/internal/site-sync`, `schema_version` 4. Contrat complet : `synchro-site-crm.md`, « Version 4 ».

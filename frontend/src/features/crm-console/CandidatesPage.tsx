@@ -13,6 +13,7 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
   Card,
+  Chiffre,
   EmptyState,
   KpiCard,
   PageHeader,
@@ -94,12 +95,16 @@ function CandidatesContent() {
   const byFamily = counts.data?.by_relation_type ?? {};
   const byStage = counts.data?.by_lifecycle_stage ?? {};
 
+  // Tant que les compteurs ne sont pas lus, aucun « 0 » : ce serait affirmer un vivier traité.
+  const compteursLus = counts.data !== undefined;
+  const etape = (n: number | undefined) => <Chiffre valeur={compteursLus ? (n ?? 0) : null} enAttente />;
+
   const tabs: Array<TabItem<TabId>> = [
-    { id: 'tous', label: 'Tous les candidats', count: counts.data?.total ?? 0 },
+    { id: 'tous', label: 'Tous les candidats', ...(compteursLus ? { count: counts.data.total ?? 0 } : {}) },
     ...CANDIDATE_FAMILIES.map((family) => ({
       id: family,
       label: CANDIDATE_FAMILY_LABELS[family],
-      count: byFamily[family] ?? 0,
+      ...(compteursLus ? { count: byFamily[family] ?? 0 } : {}),
     })),
   ];
 
@@ -151,10 +156,10 @@ function CandidatesContent() {
       <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {/* « À qualifier » est le SEUL compteur qui appelle une action : c'est
             l'écran anti-« 71 candidatures jamais triées ». */}
-        <KpiCard label="À qualifier" value={byStage['nouveau'] ?? 0} tone="amber" />
-        <KpiCard label="Présélection" value={byStage['preselection'] ?? 0} tone="sky" />
-        <KpiCard label="Entretien" value={byStage['entretien'] ?? 0} tone="violet" />
-        <KpiCard label="Conservés en vivier" value={byStage['vivier'] ?? 0} tone="slate" />
+        <KpiCard label="À qualifier" value={etape(byStage['nouveau'])} tone="amber" />
+        <KpiCard label="Présélection" value={etape(byStage['preselection'])} tone="sky" />
+        <KpiCard label="Entretien" value={etape(byStage['entretien'])} tone="violet" />
+        <KpiCard label="Conservés en vivier" value={etape(byStage['vivier'])} tone="slate" />
       </div>
 
       <Tabs items={tabs} value={tab} onChange={(type) => filtrer({ type })} className="mb-4" />

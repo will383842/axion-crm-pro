@@ -60,3 +60,4 @@ export { Skeleton, CompaniesTableSkeleton } from './Skeleton';
 export { FormField } from './FormField';
 export { Champ } from './Champ';
 export { GlobalSearch } from './GlobalSearch';
+export { Chiffre } from './Chiffre';

@@ -265,21 +265,21 @@ const MENU_D_AUJOURD_HUI: Readonly<Record<string, ReadonlyArray<readonly [string
   presse: [
     ['/media', 'Médias'],
     ['/journalists', 'Journalistes'],
-    ['/presse/envois', 'Envois presse'],
+    ['/presse/envois', 'Envois et retombées'],
     ['/evenements', 'Événements'],
   ],
   collecte: [
-    ['/collectes', 'Recherches'],
-    ['/collecte/sites', 'Sites'],
+    ['/collectes', 'Collectes d’entreprises'],
+    ['/collecte/sites', 'Sites de commerciaux'],
   ],
   rapports: [['/coverage', 'Carte de France']],
   reglages: [
-    ['/settings', 'Général'],
+    ['/settings', 'Paramètres'],
     ['/users', 'Utilisateurs'],
     ['/tags', 'Étiquettes'],
-    ['/rgpd/requests', 'Données personnelles'],
+    ['/rgpd/requests', 'Demandes RGPD'],
     ['/audit-logs', 'Journal des actions'],
-    ['/admin/observability', 'Technique'],
+    ['/admin/observability', 'État des serveurs du CRM'],
   ],
 };
 
@@ -308,7 +308,8 @@ async function lireLeMenu(): Promise<{ rubriques: string[]; entrees: Record<stri
  * pas un attribut.
  *
  * Filet modifié : pourquoi — le menu à deux niveaux (CRM2-01) et l'en-tête minimal remplacent la barre latérale et
- * l'ancien en-tête : empreintes recalées sur le nouveau rendu (valeurs relevées). Le principe est inchangé : tout
+ * l'ancien en-tête : empreintes recalées sur le nouveau rendu (valeurs relevées). 24/12/2026 — recalées encore : le menu
+ * dit désormais le NOM DE L'ÉCRAN (titre, menu, fil d'Ariane et onglet identiques, demandé) ; mêmes entrées, même ordre. Le principe est inchangé : tout
  * changement du menu ou de l'en-tête sans Envoi fait rougir ce test et doit être écrit dans la PR.
  */
 const EMPREINTE_BARRE = '99ba8651fcb1cb45c5c0354b2be8ec0f25f5a42cb164567115807baf6df7084e';
@@ -355,23 +356,23 @@ describe('Sans Envoi — le menu est IDENTIQUE à aujourd’hui (instantané)', 
 const MENU_CONSOLE_OUVERTE: Readonly<Record<string, ReadonlyArray<readonly [string, string]>>> = {
   ...MENU_D_AUJOURD_HUI,
   'a-faire': [
-    ['/taches', 'Tâches'],
+    ['/taches', 'Mes tâches'],
     ['/a-traiter', 'À traiter'],
   ],
   'ma-base': [
     ['/companies', 'Entreprises'],
     ['/console/contacts', 'Contacts'],
-    ['/apporteurs', 'Apporteurs'],
+    ['/apporteurs', 'Apporteurs sous contrat'],
     ['/listes', 'Listes'],
   ],
   affaires: [['/affaires', 'Affaires']],
   rapports: [
     ['/coverage', 'Carte de France'],
-    ['/origines', 'Origines'],
+    ['/origines', 'D’où viennent les contacts'],
   ],
 };
 const RUBRIQUES_CONSOLE_OUVERTE = ['accueil', 'a-faire', 'ma-base', 'affaires', 'presse', 'collecte', 'rapports', 'reglages'];
-const EMPREINTE_BARRE_CONSOLE_OUVERTE = '7780c5d90e4b882abd9dc9fefaadb1e5141c74e6458916d0e217efaa87ce3ad9';
+const EMPREINTE_BARRE_CONSOLE_OUVERTE = '1a312cf53f281a8960747b3fe3f789299b541936d9e8e92b87d7439db10133fc';
 
 describe('Sans Envoi, console ouverte — le menu est IDENTIQUE à aujourd’hui (instantané)', () => {
   it('mêmes rubriques, entrées et libellés ; même HTML du menu et de l’en-tête', async () => {

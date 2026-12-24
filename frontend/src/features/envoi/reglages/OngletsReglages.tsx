@@ -6,7 +6,7 @@ import { OngletsDeNavigation, type OngletDeNavigation } from '@/features/socle/O
 
 export const ONGLETS: readonly OngletDeNavigation[] = [
   { to: '/envoi/reglages', libelle: 'Réglages' },
-  { to: '/envoi/reglages/identite', libelle: 'Identité' },
+  { to: '/envoi/reglages/identite', libelle: 'Identité de l’expéditeur' },
   { to: '/envoi/reglages/alertes', libelle: 'Alertes et avis' },
   { to: '/envoi/reglages/regles', libelle: 'Règles et horaires' },
   { to: '/envoi/reglages/connexion-crm', libelle: 'Connexion au CRM' },

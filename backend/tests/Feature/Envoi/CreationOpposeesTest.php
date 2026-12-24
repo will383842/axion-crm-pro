@@ -217,7 +217,7 @@ test('contrôles : une liste dont tous les membres sont opposés ⇒ cible_non_v
     $liste = (int) DB::table('listes_manuelles')->insertGetId(['workspace_id' => $ws, 'nom' => 'Tous opposés']);
     DB::statement('SET session_replication_role = replica');
     foreach ([1, 2] as $i) {
-        $c = (int) DB::table('contacts')->insertGetId(['workspace_id' => $ws, 'company_id' => 800 + $i, 'first_name' => 'A', 'last_name' => 'B', 'email' => "t{$i}@tous.example.test"]);
+        $c = (int) DB::table('contacts')->insertGetId(['workspace_id' => $ws, 'company_id' => oppEntreprise($this, "info{$i}@tous.example.test", ['552100554', '732829320'][$i - 1]), 'first_name' => 'A', 'last_name' => 'B', 'email' => "t{$i}@tous.example.test"]);
         DB::table('listes_manuelles_membres')->insert(['workspace_id' => $ws, 'liste_id' => $liste, 'contact_id' => $c, 'origine' => 'coche']);
         (new RegistreOppositionManuel)->inscrire($ws, 'adresse', "t{$i}@tous.example.test", 'test', 'test');
     }

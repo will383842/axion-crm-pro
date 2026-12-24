@@ -30,7 +30,7 @@ test.describe('démo — parcours complet d’Envoi (E2E-FIN)', () => {
     await page.getByRole('button', { name: /Continuer : quand/ }).click();
     await page.getByRole('button', { name: 'Demain 9:00' }).click();
     await page.getByRole('button', { name: /Continuer : vérification/ }).click();
-    await expect(page.getByText('Tous les contrôles sont au vert')).toBeVisible();
+    await expect(page.getByText('Rien ne bloque · 1 point à surveiller')).toBeVisible();
     await page.getByRole('button', { name: /Continuer : lancement/ }).click();
 
     // 2. Validation par code : la campagne est programmée.

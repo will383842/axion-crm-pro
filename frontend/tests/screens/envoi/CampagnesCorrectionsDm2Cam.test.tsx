@@ -132,7 +132,7 @@ describe('Dupliquer — option « exclure ceux qui ont déjà reçu »', () => {
 
 describe('Détails', () => {
   it('99,5 % n’affiche pas 100 %', () => {
-    render(<BarreProgression envoyes={199} total={200} nom="Test" />);
+    render(<BarreProgression touches={199} total={200} nom="Test" />);
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '99');
   });
 

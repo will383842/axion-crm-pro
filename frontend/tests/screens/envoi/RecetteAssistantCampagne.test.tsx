@@ -136,4 +136,17 @@ describe('R9 — un bouton gris dit pourquoi', () => {
     await user.click(screen.getByRole('button', { name: 'Envoyer le code par e-mail' }));
     await grisParce('Valider et programmer', /Saisissez les 6 chiffres/);
   });
+
+  it('frise : la raison des étapes grisées est écrite et reliée à chacune, puis disparaît', async () => {
+    const user = await ouvrirAssistant([], NOUVELLE);
+    const frise = () => within(screen.getByRole('list', { name: 'Étapes' }));
+    for (const nom of [/Message/, /Quand/, /Vérification/, /Lancement/]) {
+      expect(frise().getByRole('button', { name: nom })).toBeDisabled();
+      expect(frise().getByRole('button', { name: nom })).toHaveAccessibleDescription('Étapes grisées : elles s’ouvrent quand la cible est choisie.');
+    }
+    expect(frise().getByRole('button', { name: /Cible/ })).not.toHaveAccessibleDescription();
+    expect(screen.getByText('Étapes grisées : elles s’ouvrent quand la cible est choisie.')).toBeVisible();
+    await user.click((await screen.findAllByRole('radio'))[0]!);
+    await waitFor(() => { expect(screen.getByText('Étapes grisées : terminez d’abord les étapes qui précèdent.')).toBeVisible(); });
+  });
 });

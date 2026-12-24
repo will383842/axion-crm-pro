@@ -16,7 +16,7 @@ import {
   cn,
   TableScroll,
 } from '@/components/ui';
-import { api } from '@/lib/api';
+import { api, reponsePerdue } from '@/lib/api';
 import { RESERVE_AU_PROPRIETAIRE } from '@/lib/permissions';
 import { useDroits } from '@/features/origines/droits';
 import { toast } from 'sonner';
@@ -181,7 +181,12 @@ export function RgpdRequestsPage() {
       setProcessNote('');
       qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
     },
-    onError: () => toast.error('Erreur traitement'),
+    onError: (e) => {
+      if (!reponsePerdue(e)) { toast.error('Erreur traitement'); return; }
+      toast.error('La réponse du serveur s’est perdue : la demande est peut-être traitée. Vérifiez son statut dans la liste avant de recommencer.');
+      setProcessOpen(null);
+      void qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
+    },
   });
 
   const rows = useMemo(() => {

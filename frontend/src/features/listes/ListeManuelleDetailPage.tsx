@@ -17,6 +17,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Building, Download, FileUp, Pencil, Trash2, User } from 'lucide-react';
 import { Button, Card, EmptyState, Input, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
+import { CARACTERES_ILLISIBLES, aDesIllisibles, lireTexte } from '@/features/contacts/import/lireFichier';
 import { api } from '@/lib/api';
 import { useMesPermissions } from '@/lib/permissions';
 import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
@@ -371,16 +372,6 @@ export function ListeManuelleDetailPage() {
   );
 }
 
-/** Lit un fichier en texte (`FileReader`, disponible partout, y compris en test). */
-function lireTexte(f: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const lecteur = new FileReader();
-    lecteur.onload = () => resolve(typeof lecteur.result === 'string' ? lecteur.result : '');
-    lecteur.onerror = () => reject(lecteur.error ?? new Error('Lecture du fichier impossible.'));
-    lecteur.readAsText(f);
-  });
-}
-
 /**
  * Importer un fichier : ANALYSER (à blanc, rien n'est écrit), lire le bilan,
  * puis IMPORTER. Le bilan ne montre que des numéros de ligne, jamais les
@@ -389,6 +380,7 @@ function lireTexte(f: File): Promise<string> {
 function ImportFichier({ listeId, onImporte }: { listeId: number; onImporte: () => void }) {
   const [fichier, setFichier] = useState<File | null>(null);
   const [bilan, setBilan] = useState<BilanImport | null>(null);
+  const [illisibles, setIllisibles] = useState(false);
 
   const envoi = useMutation({
     mutationFn: async (aBlanc: boolean) => {
@@ -396,6 +388,7 @@ function ImportFichier({ listeId, onImporte }: { listeId: number; onImporte: () 
       // Le fichier est lu ICI et envoyé en texte (`contenu`) : même contrôle
       // serveur (5 Mo, 20 000 lignes), et aucune dépendance au multipart.
       const contenu = await lireTexte(fichier);
+      setIllisibles(aDesIllisibles(contenu));
       return (
         await api.post<{ data: BilanImport }>(`/listes-manuelles/${listeId}/import`, { contenu, a_blanc: aBlanc })
       ).data.data;
@@ -431,6 +424,7 @@ function ImportFichier({ listeId, onImporte }: { listeId: number; onImporte: () 
           onChange={(e) => {
             setFichier(e.target.files?.[0] ?? null);
             setBilan(null);
+            setIllisibles(false);
           }}
           className="text-xs"
         />
@@ -446,6 +440,7 @@ function ImportFichier({ listeId, onImporte }: { listeId: number; onImporte: () 
           Importer {bilan !== null && bilan.a_blanc ? `${bilan.rapprochees} ligne(s)` : ''}
         </Button>
       </div>
+      {illisibles ? <p role="status" className="mt-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">{CARACTERES_ILLISIBLES}</p> : null}
       {bilan !== null ? (
         <div role="status" data-testid="bilan-import" className="mt-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-700 dark:bg-slate-800/40 dark:text-slate-200">
           <div className="font-semibold">{bilan.a_blanc ? 'Analyse (rien n’a été écrit)' : 'Import terminé'}</div>

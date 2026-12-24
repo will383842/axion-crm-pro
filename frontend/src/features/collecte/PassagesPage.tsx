@@ -3,9 +3,10 @@
  * Lancer un passage réel est réservé au propriétaire : le bouton reste visible, grisé, avec sa raison (le serveur reste
  * l'autorité : 403). Un refus du serveur (409) affiche son motif tel quel. Aucune prise de contact : on ne pilote que la lecture.
  */
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Play } from 'lucide-react';
-import { Button, Card, EmptyState, QueryErrorState, Spinner } from '@/components/ui';
+import { Button, Card, EmptyState, Modal, QueryErrorState, Spinner } from '@/components/ui';
 import { api, messageApiLisible } from '@/lib/api';
 import { RESERVE_AU_PROPRIETAIRE, useMesPermissions } from '@/lib/permissions';
 import { useEstOwnerEtat } from '@/features/propositions/useEstOwner';
@@ -53,6 +54,24 @@ export function useMotifFerme(reelOuvert: boolean): string | null {
   return roleLu && !estOwner ? RESERVE_AU_PROPRIETAIRE : null;
 }
 
+/** Un passage réel lit vraiment le site : on le redemande avant. */
+export function ConfirmerLancement({ ouvert, onFermer, onLancer }: { ouvert: boolean; onFermer: () => void; onLancer: () => void }) {
+  return (
+    <Modal
+      open={ouvert}
+      onClose={onFermer}
+      title="Lancer un passage réel ?"
+      description="Les pages de ce site vont vraiment être lues, selon ses réglages. Personne n’est contacté. Vous pourrez mettre le passage en pause ou l’arrêter dans « Passages »."
+      footer={
+        <>
+          <Button variant="secondary" onClick={onFermer}>Annuler</Button>
+          <Button onClick={() => { onFermer(); onLancer(); }}>Lancer le passage réel</Button>
+        </>
+      }
+    />
+  );
+}
+
 /** `reelOuvert` : l'interrupteur tel que le serveur le rend. */
 export function PassagesPage({ siteId, reelOuvert }: { siteId: string; reelOuvert: boolean }) {
   const qc = useQueryClient();
@@ -64,6 +83,7 @@ export function PassagesPage({ siteId, reelOuvert }: { siteId: string; reelOuver
     retry: false,
   });
   const lancer = useLancerReel(siteId);
+  const [aConfirmer, setAConfirmer] = useState(false);
   const geste = useMutation({
     mutationFn: async (v: { id: string; geste: Geste }) => (await api.post<{ data: { id: string } }>(`/collecte/passages/${v.id}/${v.geste}`)).data.data,
     onMutate: () => { lancer.reset(); },
@@ -83,10 +103,11 @@ export function PassagesPage({ siteId, reelOuvert }: { siteId: string; reelOuver
             loading={lancer.isPending}
             disabled={motif !== null}
             aria-describedby={motif === null ? undefined : 'motif-passages'}
-            onClick={() => { geste.reset(); lancer.mutate(); }}
+            onClick={() => setAConfirmer(true)}
           >
             Lancer maintenant
           </Button>
+          <ConfirmerLancement ouvert={aConfirmer} onFermer={() => setAConfirmer(false)} onLancer={() => { geste.reset(); lancer.mutate(); }} />
           {motif === null ? null : <span id="motif-passages" className="text-sm text-slate-600">{motif}</span>}
         </div>
         {erreur !== null && (

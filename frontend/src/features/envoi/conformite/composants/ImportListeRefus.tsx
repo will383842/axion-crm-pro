@@ -7,11 +7,10 @@
  * Contrat : `POST /envoi/opposition/import` (`backend/openapi/envoi/conformite.yaml`). Un fichier est définitif : rien ne s'efface.
  */
 import { useEffect, useId, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { Upload } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Button, Modal } from '@/components/ui';
-import { PERMISSION_GERER_ESPACE, permissionsDe } from '@/features/origines/droits';
 import type { components } from '@/features/envoi/api/conformite';
 import { Annonce, CLASSE_BOUTON_MOBILE, CLASSE_CHAMP, Etiquette, messageDErreur } from './commun';
 
@@ -20,25 +19,13 @@ type Reponse = components['schemas']['ImportOppositionsReponse'];
 /** Limites du contrat : 1 048 576 octets (le serveur compte en UTF-8 et fait foi). */
 export const OCTETS_MAX = 1_048_576;
 
-function useProprietaire(): boolean {
-  const { data } = useQuery({
-    queryKey: ['auth', 'me'],
-    queryFn: async () => (await api.get<{ roles?: string[]; permissions?: string[] }>('/auth/me')).data,
-    retry: false,
-    staleTime: 5 * 60 * 1000,
-  });
-  return permissionsDe(data).has(PERMISSION_GERER_ESPACE);
-}
-
 const pluriel = (n: number, un: string, plusieurs: string) => `${n} ${n > 1 ? plusieurs : un}`;
 
 export function BoutonImporterListe() {
-  const proprietaire = useProprietaire();
   const [ouvert, setOuvert] = useState(false);
-  if (!proprietaire) return null;
   return (
     <>
-      <Button variant="secondary" iconLeft={<Upload className="h-4 w-4" aria-hidden />} className={CLASSE_BOUTON_MOBILE} onClick={() => setOuvert(true)}>
+      <Button droit="gererEspace" variant="secondary" iconLeft={<Upload className="h-4 w-4" aria-hidden />} className={CLASSE_BOUTON_MOBILE} onClick={() => setOuvert(true)}>
         Importer une liste de refus
       </Button>
       {ouvert && <FenetreImport onClose={() => setOuvert(false)} />}

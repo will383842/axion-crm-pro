@@ -213,6 +213,15 @@ export function qualifierErreur(error: unknown): ErreurQualifiee {
 }
 
 /**
+ * Un geste est parti et sa réponse s'est perdue (coupure, délai dépassé, relais en 502 ou 504) : le serveur l'a PEUT-ÊTRE fait.
+ * L'écran ne dit alors ni « fait » ni « rien n'est fait » : il relit l'état et invite à vérifier.
+ */
+export function reponsePerdue(error: unknown): boolean {
+  const { nature, status } = qualifierErreur(error);
+  return nature === 'reseau' || status === 502 || status === 504;
+}
+
+/**
  * Lot 2 UX (audit du 02/10/2026) — le message d'erreur du serveur, LISIBLE.
  *
  * Huit écrans recopiaient `data.message ?? data.error` et affichaient donc tel

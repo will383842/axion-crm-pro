@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { Button, Card, Input, Modal, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
-import { api } from '@/lib/api';
+import { api, reponsePerdue } from '@/lib/api';
 import { LIBELLES_CHAMPS, LigneOrigine, type Champ, type ValeurVue } from './origines';
 
 interface Fiche {
@@ -71,6 +71,16 @@ export function ProspectFichePage() {
   const opposer = useMutation({
     mutationFn: async (canal: string) => (await api.post<unknown>(`/prospects-apporteurs/${prospectId}/opposition`, { canal })).data,
     onSuccess: () => { setAOpposer(null); apres('Opposition enregistrée : elle est définitive.')(); },
+    // Réponse perdue : la fiche relue dit si l'opposition est enregistrée. Sinon la fenêtre reste ouverte ; la poser deux fois est sans effet.
+    // Sans attendre la relecture : hors ligne, elle ne répondrait qu'au retour du réseau.
+    onError: (e, canal) => {
+      if (!reponsePerdue(e)) return;
+      void fiche.refetch().then((relue) => {
+        if (relue.isError || !relue.data?.oppositions.includes(canal)) return;
+        setAOpposer((ouverte) => (ouverte?.cle === canal ? null : ouverte));
+        apres('Opposition enregistrée : elle est définitive.')();
+      });
+    },
   });
   const rattacher = useMutation({
     mutationFn: async () => (await api.post<unknown>(`/prospects-apporteurs/${prospectId}/rattacher`, { vers: vers.trim() })).data,
@@ -93,7 +103,8 @@ export function ProspectFichePage() {
   };
 
   if (fiche.isPending) return <div className="flex justify-center py-12"><Spinner /></div>;
-  if (fiche.error !== null) return <QueryErrorState error={fiche.error} contexte="cette fiche prospect" onRetry={() => void fiche.refetch()} />;
+  // Relecture perdue elle aussi : la fiche et la fenêtre d'opposition restent à l'écran.
+  if (fiche.error !== null && (fiche.data === undefined || !reponsePerdue(fiche.error))) return <QueryErrorState error={fiche.error} contexte="cette fiche prospect" onRetry={() => void fiche.refetch()} />;
   const f = fiche.data;
 
   return (
@@ -183,7 +194,11 @@ export function ProspectFichePage() {
           </>
         }
       >
-        {opposer.error !== null ? <p role="alert" className="text-sm text-red-800">L’opposition n’est pas encore enregistrée : {messageErreur(opposer.error, 'demande refusée.')} Réessayez.</p> : null}
+        {opposer.error !== null ? <p role="alert" className="text-sm text-red-800">
+          {reponsePerdue(opposer.error)
+            ? 'La réponse du serveur s’est perdue : nous ne savons pas si l’opposition est enregistrée. Confirmez de nouveau : la demander deux fois est sans risque.'
+            : <>L’opposition n’est pas encore enregistrée : {messageErreur(opposer.error, 'demande refusée.')} Réessayez.</>}
+        </p> : null}
       </Modal>
 
       <SiDroit droit="modifier">

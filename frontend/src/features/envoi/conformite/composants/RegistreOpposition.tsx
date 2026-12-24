@@ -56,6 +56,8 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
   const [erreur, setErreur] = useState<string | null>(null);
   /** Posé : l'opérateur est prévenu, le prochain clic inscrit. Toute correction de la saisie l'efface. */
   const [avis, setAvis] = useState<{ texte: string; lisible: boolean } | null>(null);
+  /** Fermeture demandée pendant l'envoi : la fenêtre dit pourquoi elle reste ouverte. */
+  const [attente, setAttente] = useState(false);
   /** Change à chaque clic, correction ou fermeture : une vérification partie avant n'a plus le droit d'inscrire. */
   const saisie = useRef(0);
 
@@ -72,7 +74,10 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
 
   /** Une inscription partie ne s'annule pas : la fenêtre reste ouverte jusqu'à la réponse, un échec se voit et garde la saisie. */
   function fermer() {
-    if (inscrire.isPending) return;
+    if (inscrire.isPending) {
+      setAttente(true);
+      return;
+    }
     viderEtFermer();
   }
 
@@ -101,6 +106,7 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
 
   async function valider() {
     setErreur(null);
+    setAttente(false);
     saisie.current += 1;
     const laMienne = saisie.current;
     const abandonnee = () => saisie.current !== laMienne;
@@ -184,6 +190,7 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
         )}
         <Annonce message={erreur} ton="erreur" />
       </fieldset>
+      <Annonce message={attente && inscrire.isPending ? 'Inscription en cours : cette fenêtre reste ouverte jusqu’à la réponse du serveur, pour que l’opposition ne se perde pas.' : null} />
     </Modal>
   );
 }

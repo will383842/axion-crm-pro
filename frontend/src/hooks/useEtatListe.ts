@@ -7,6 +7,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { useMatch, useNavigate, useRouterState } from '@tanstack/react-router';
+import { oublierFiltresPageDemandee } from '@/lib/arrivee-console';
 
 type Etat = Record<string, string>;
 
@@ -32,15 +33,42 @@ export function rechercheDeLaListe(chemin: string): never {
   return (typeof lue === 'object' && lue !== null && !Array.isArray(lue) ? lue : {}) as never;
 }
 
+/**
+ * À qui est l'état gardé dans l'onglet : l'identifiant du compte, jamais un nom ni une adresse. Poste partagé : la déconnexion vide tout ;
+ * session expirée, tout est vidé si un AUTRE compte se connecte. Les noms cherchés restent dans l'historique du navigateur, qu'on ne
+ * peut pas vider : ils portent le compte, et un autre compte ne les relit pas.
+ */
+const CLE_COMPTE = 'axion-crm:compte';
+let compteEnMemoire: string | null = null;
+const compteCourant = (): string | null => {
+  try { return window.sessionStorage.getItem(CLE_COMPTE) ?? compteEnMemoire; } catch { return compteEnMemoire; }
+};
+export function oublierListes(): void {
+  dernieres.clear();
+  compteEnMemoire = null;
+  oublierFiltresPageDemandee();
+  try {
+    for (const cle of Object.keys(window.sessionStorage)) if (cle === CLE_COMPTE || cle.startsWith(CLE) || cle.startsWith('axion-crm:derniere-page:')) window.sessionStorage.removeItem(cle);
+  } catch { /* stockage refusé : rien n'y est gardé */ }
+}
+/** À chaque connexion et à chaque lecture de `/auth/me`. */
+export function noterCompte(id: string | undefined): void {
+  const avant = compteCourant();
+  if (avant !== null && avant !== id) oublierListes();
+  if (id === undefined) return;
+  compteEnMemoire = id;
+  try { window.sessionStorage.setItem(CLE_COMPTE, id); } catch { /* stockage refusé : la mémoire suffit */ }
+}
+
 export const pageLue = (brut: unknown): number => (/^[1-9]\d{0,5}$/.test(String(brut)) ? Number(brut) : 1);
 
 export function useEtatListe<T extends Etat>(defauts: T, { permis = {}, prives = [] }: Options<T> = {}) {
   const navigate = useNavigate();
   const { pathname, search } = useMatch({ strict: false });
-  const garde = useRouterState({ select: (s) => (s.location.state as { liste?: { id: number; prives: Etat } }).liste });
+  const garde = useRouterState({ select: (s) => (s.location.state as { liste?: { id: number; prives: Etat; compte?: string | null } }).liste });
 
   const lire = (): T & { page: string } => {
-    const brut: Record<string, unknown> = { ...search, ...garde?.prives };
+    const brut: Record<string, unknown> = { ...search, ...((garde?.compte ?? null) === compteCourant() ? garde?.prives : {}) };
     const lu: Etat = { ...defauts, page: String(pageLue(brut['page'])) };
     for (const cle of Object.keys(defauts)) {
       const v = typeof brut[cle] === 'number' ? String(brut[cle]) : brut[cle];
@@ -78,7 +106,7 @@ export function useEtatListe<T extends Etat>(defauts: T, { permis = {}, prives =
         to: '.',
         replace: true,
         search: ((avant: object) => ({ ...Object.fromEntries(Object.entries(avant).filter(([cle]) => !(cle in etat))), ...garder })) as never,
-        state: ((avant: object) => ({ ...avant, liste: { id, prives: Object.fromEntries(prives.map((cle) => [cle, etat[cle]])) } })) as never,
+        state: ((avant: object) => ({ ...avant, liste: { id, compte: compteCourant(), prives: Object.fromEntries(prives.map((cle) => [cle, etat[cle]])) } })) as never,
       });
     };
     // Pendant la frappe, pas une écriture par lettre.

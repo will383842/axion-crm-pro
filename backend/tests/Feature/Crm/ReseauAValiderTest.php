@@ -6,6 +6,7 @@
  * sélection multiple sous un même lot · « Transmis par » lu dans l'espace du réseau, sous RLS, jamais copié · autre espace = 404.
  */
 
+use App\Crm\FichesProtegees;
 use App\Crm\Ingest\NomApporteur;
 use App\Crm\Ingest\SituationEnrichissement;
 use App\Crm\Opposition\EcartTelephone;
@@ -15,8 +16,10 @@ use App\Support\WorkspaceContext;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -348,6 +351,62 @@ it('valeurs corrigées : écrites à la place de celles reçues, la file garde c
     $c = B::lire($this->ws, 'contacts', ['company_id' => $f->id]);
     expect([$f->city, $f->website, $c->title, $c->phone])->toBe(['Lyon', null, 'Gérante', null])
         ->and(json_decode(B::lire($this->ws, 'reseau_enrichissements', ['id' => $enr])->charge, true)['entreprise']['ville'])->toBe('Paris');
+});
+
+it('la personne corrigée ne sert qu\'aux lectures d\'opposition : ni réponse, ni journal d\'audit, ni trace applicative, et elle part avec la charge', function (): void {
+    $traces = [];
+    Log::listen(function (MessageLogged $m) use (&$traces): void {
+        $traces[] = $m->message . json_encode($m->context);
+    });
+    $id = B::fiche($this->ws);
+    $contact = B::contact($this->ws, $id);
+    B::dans($this->ws, function () use ($id): void { // protégée : la valeur corrigée n'est écrite sur aucune fiche
+        $tag = DB::table('tags')->insertGetId(['workspace_id' => $this->ws, 'slug' => FichesProtegees::TAG_FEDERATIONS, 'name' => 'Test', 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('company_tag')->insert(['company_id' => $id, 'tag_id' => $tag, 'workspace_id' => $this->ws]);
+    });
+    $enr = B::file($this->ws, ['candidats' => B::candidats($id, $contact), 'action_proposee' => 'mettre_a_jour']);
+    $r = mc06Valider($this, $enr, ['action' => 'mettre_a_jour', 'valeurs_modifiees' => ['personne' => ['email' => 'secrete@exemple.test']]])->assertOk();
+    $charge = fn (): string => (string) B::lire($this->ws, 'reseau_enrichissements', ['id' => $enr])->charge;
+    expect(json_decode($charge(), true)['personne_corrigee']['email'])->toBe('secrete@exemple.test');
+
+    $lot = $r->json('lot_id');
+    $reponses = [$r];
+    foreach (['', '?statut=validee', '/journal', "/{$enr}"] as $suite) {
+        $reponses[] = $this->getJson(MC06 . $suite)->assertOk();
+    }
+    foreach (["/api/v1/companies/{$id}", "/api/v1/contacts/{$contact}"] as $route) {
+        $reponses[] = $this->getJson($route);
+    }
+    $reponses[] = $this->postJson(MC06 . "/lots/{$lot}/annuler", ['apercu' => true])->assertOk();
+    DB::table('opt_out')->insert(['email_hash' => hash('sha256', 'secrete@exemple.test'), 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
+    $reponses[] = $this->postJson(MC06 . "/lots/{$lot}/annuler", ['apercu' => false])->assertOk();
+    $reponses[] = $this->getJson(MC06 . "/{$enr}")->assertOk()->assertJsonPath('data.statut', 'opposee');
+
+    $dit = implode("\n", [...array_map(fn (TestResponse $x): string => (string) $x->getContent(), $reponses), ...$traces,
+        (string) json_encode(DB::table('audit_logs')->get()->all()), (string) json_encode(B::dans($this->ws, fn () => DB::table('reseau_enrichissements_journal')->get()->all()))]);
+    expect($dit)->toContain('"statut":"validee"')->not->toContain('personne_corrigee')->not->toContain('secrete@')
+        ->and($charge())->toBe('{}');
+});
+
+it('« personne_corrigee » n\'est nommée que par `AppliquerEnrichissement`, qui la donne aux deux lectures d\'opposition', function (): void {
+    $trouves = [];
+    foreach ([app_path(), base_path('routes'), base_path('config'), base_path('../frontend/src')] as $dossier) {
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dossier, FilesystemIterator::SKIP_DOTS)) as $f) {
+            if (str_contains((string) file_get_contents($f->getPathname()), 'personne_corrigee')) {
+                $trouves[] = $f->getFilename();
+            }
+        }
+    }
+    sort($trouves);
+    expect($trouves)->toBe(['AppliquerEnrichissement.php']);
+});
+
+it('409 doublon_certain : le message nomme aussi la personne déjà connue', function (): void {
+    $id = B::fiche($this->ws);
+    B::contact($this->ws, $id);
+    $enr = B::file($this->ws, ['candidats' => B::candidats($id), 'action_proposee' => 'mettre_a_jour']);
+    $message = mc06Valider($this, $enr, ['action' => 'rattacher', 'cible_entreprise_id' => $id])->assertStatus(409)->assertJsonPath('erreur', 'doublon_certain')->json('message');
+    expect($message)->toContain('identifiant')->toContain('adresse')->toContain('nom')->toContain('carnet')->toContain('Rien n\'a été écrit');
 });
 
 it('rattacher : la personne rejoint l\'entreprise choisie, qui n\'est pas touchée', function (): void {

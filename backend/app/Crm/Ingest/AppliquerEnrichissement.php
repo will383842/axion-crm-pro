@@ -57,6 +57,13 @@ final class AppliquerEnrichissement
     /** Une sélection multiple s'enchaîne sous un même lot pendant ce délai. */
     private const LOT_OUVERT_MINUTES = 60;
 
+    /**
+     * Clé de la `charge` : la personne telle que l'humain l'a corrigée à la validation. Lue SEULEMENT pour l'opposition (la fiche et le journal
+     * peuvent ne plus porter la valeur, ou ne l'avoir jamais portée) ; jamais montrée ; vidée avec la charge. Absente : rien n'a été corrigé, ou
+     * validation plus ancienne.
+     */
+    private const CORRIGEE = 'personne_corrigee';
+
     /** Marques d'opposition posées sur la fiche elle-même (`metadata`), en plus de « ne pas appeler ». */
     private const MARQUES = ['mis_a_l_ecart_le', 'opposition_presse_le'];
 
@@ -185,7 +192,7 @@ final class AppliquerEnrichissement
         DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $id)->update([
             'statut' => 'validee', 'cible_entreprise_id' => $entrepriseId, 'cible_contact_id' => $contactId, 'lot_id' => $lot,
             'decidee_par' => $par, 'decidee_le' => now(), 'updated_at' => now(),
-        ]);
+        ] + ($p === $recue ? [] : ['charge' => json_encode([self::CORRIGEE => $p] + $charge, JSON_THROW_ON_ERROR)]));
 
         return true;
     }
@@ -250,9 +257,21 @@ final class AppliquerEnrichissement
     }
 
     /**
+     * La personne d'une transmission : telle que reçue, puis telle que corrigée à la validation s'il y a lieu.
+     *
+     * @param  array<string, mixed>  $charge
+     * @return list<array<string, mixed>>
+     */
+    public static function personnes(array $charge): array
+    {
+        return array_values(array_filter([$charge['personne'] ?? null, $charge[self::CORRIGEE] ?? null], is_array(...)));
+    }
+
+    /**
      * Ce que les autres transmissions du même carnet disent de la personne, quel que soit leur statut (refusée et annulée comprises).
      * Une charge vidée ne porte plus de carnet : c'est alors la marque du carnet fermé qui compte.
-     * Une adresse ou un numéro CORRIGÉ par l'humain n'est pas dans la charge : il se lit au journal, même quand le lot a été annulé depuis.
+     * La personne CORRIGÉE par l'humain compte comme une version de plus, même quand le lot a été annulé depuis. Le journal aussi : valeurs écrites
+     * ou proposées, et valeur qu'une acceptation a remplacée.
      *
      * @return list<array{transmise: stdClass, personne: array<string, mixed>, siren: ?string, cible: ?int, validee: bool, creee: bool, candidats: array{entreprise: array<int, string>, personne: array<int, string>}}>
      */
@@ -262,7 +281,7 @@ final class AppliquerEnrichissement
         $lignes = DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', '!=', $id)->whereRaw("charge->>'carnet_ref' = ?", [$carnet])
             ->orderBy('id')->get(['id', 'statut', 'charge', 'candidats', 'cible_contact_id']);
         $journal = $lignes->isEmpty() ? collect() : DB::table('reseau_enrichissements_journal')->where('workspace_id', $espace)->whereIn('enrichissement_id', $lignes->pluck('id')->all())
-            ->where('entite', Propositions::PERSONNE)->where('geste', '!=', 'annulation')->orderBy('id')->get(['enrichissement_id', 'geste', 'champ', 'valeur_apres', 'origine_avant']);
+            ->where('entite', Propositions::PERSONNE)->where('geste', '!=', 'annulation')->orderBy('id')->get(['enrichissement_id', 'geste', 'champ', 'valeur_avant', 'valeur_apres', 'origine_avant']);
         $proposees = DB::table('propositions_champs')->where('workspace_id', $espace)
             ->whereIn('id', $journal->map(static fn (stdClass $j): ?int => JournalEnrichissement::proposition($j)['id'] ?? null)->filter()->all())->pluck('valeur_proposee', 'id');
         foreach ($lignes as $l) {
@@ -271,12 +290,13 @@ final class AppliquerEnrichissement
                 continue;
             }
             $sien = $journal->where('enrichissement_id', $l->id);
-            $versions = [$charge['personne']];
+            $versions = self::personnes($charge);
             foreach ($sien->whereIn('champ', ['email', 'phone']) as $j) {
-                $valeur = $j->valeur_apres ?? $proposees[JournalEnrichissement::proposition($j)['id'] ?? 0] ?? null;
-                $corrigee = array_replace($charge['personne'], [$j->champ === 'email' ? 'email' : 'telephone' => $valeur]);
-                if ($valeur !== null && $valeur !== Propositions::EFFACE && ! in_array($corrigee, $versions, true)) {
-                    $versions[] = $corrigee;
+                foreach ([$j->valeur_apres ?? $proposees[JournalEnrichissement::proposition($j)['id'] ?? 0] ?? null, $j->valeur_avant] as $valeur) {
+                    $corrigee = array_replace($charge['personne'], [$j->champ === 'email' ? 'email' : 'telephone' => $valeur]);
+                    if (trim((string) $valeur) !== '' && $valeur !== Propositions::EFFACE && ! in_array($corrigee, $versions, true)) {
+                        $versions[] = $corrigee;
+                    }
                 }
             }
             foreach ($versions as $v) {

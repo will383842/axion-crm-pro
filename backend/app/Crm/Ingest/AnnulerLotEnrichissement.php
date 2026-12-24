@@ -416,12 +416,13 @@ final class AnnulerLotEnrichissement
         return ['entite' => $entite, 'entite_id' => $id, 'champ' => $champ, 'raison' => $raison, 'message' => self::MESSAGES[$raison], 'tables' => $tables];
     }
 
+    /** Reçue ou corrigée à la validation : une coordonnée opposée suffit. */
     private function transmissionOpposee(string $espace, stdClass $ligne): bool
     {
         $charge = json_decode((string) $ligne->charge, true, 512, JSON_THROW_ON_ERROR);
         $e = is_array($charge['entreprise'] ?? null) ? $charge['entreprise'] : [];
 
-        return $this->appliquer->opposee($espace, [ReseauEnrichissementIngest::siren($e)], [AppliquerEnrichissement::enPersonne(is_array($charge['personne'] ?? null) ? $charge['personne'] : null)]);
+        return $this->appliquer->opposee($espace, [ReseauEnrichissementIngest::siren($e)], array_map(AppliquerEnrichissement::enPersonne(...), AppliquerEnrichissement::personnes($charge)));
     }
 
     // ── Les écritures ───────────────────────────────────────────────────────

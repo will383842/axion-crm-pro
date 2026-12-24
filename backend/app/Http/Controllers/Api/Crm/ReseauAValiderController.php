@@ -48,7 +48,7 @@ class ReseauAValiderController extends ConsoleController
         'introuvable' => 'Introuvable dans cet espace.',
         'situation_changee' => 'La situation a changé depuis l\'affichage : rechargez avant de décider.',
         'opposee' => 'Cette personne ou cette entreprise s\'est opposée : la transmission est écartée, rien n\'a été écrit.',
-        'doublon_certain' => 'Une fiche porte déjà cet identifiant ou cette adresse : rien n\'a été écrit.',
+        'doublon_certain' => 'Une fiche existe déjà : même identifiant, même adresse, même nom dans cette entreprise, ou personne déjà transmise par le même carnet. Mettez-la à jour si elle est proposée, sinon refusez la transmission. Rien n\'a été écrit.',
         'fiche_a_la_corbeille' => 'Une fiche proche est à la corbeille : restaurez-la, ou refusez la transmission. Rien n\'a été écrit.',
         'entreprise_opposee' => 'Une entreprise proche refuse toute prospection : rien n\'a été écrit.',
         'lot_deja_annule' => 'Ce lot est déjà annulé.',

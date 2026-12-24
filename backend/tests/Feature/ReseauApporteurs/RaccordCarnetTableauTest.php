@@ -7,12 +7,16 @@
  *     x version (reçue, T1 ou T2 corrigée à la main) x fiche de départ (numéro vide, numéro saisi à la main)
  *     x opposition (aucune, sur T1, sur la valeur corrigée, sur la fiche cible ; par l'adresse ou par le numéro)
  *     x geste sur T2 (créer, enrichir, rattacher, annuler le lot puis retransmettre)
+ *   puis, T1 validée ou annulée, x ce qui fait DISPARAÎTRE une valeur de T1 : fiche protégée (rien n'est écrit), adresse retouchée à la main
+ *     après coup, numéro remplacé par une acceptation ; x opposition sur l'ancien numéro, quand il était saisi à la main
  *
  * À chaque case : une personne opposée n'est ni recréée ni enrichie ; sans opposition, elle n'est jamais écartée, et un refus dit toujours
  * quelle fiche existe déjà ; jamais deux fiches vivantes d'elle dans une entreprise ; aucune saisie humaine perdue ; ni l'autre carnet ni
  * l'autre espace ne bougent. Les SEULES exceptions sont dans `raccordSansLien()`.
  */
 
+use App\Crm\FichesProtegees;
+use App\Crm\Identite\CleDePersonne;
 use App\Crm\Ingest\AnnulerLotEnrichissement;
 use App\Crm\Ingest\AppliquerEnrichissement;
 use App\Crm\Ingest\EnrichissementRefuse;
@@ -33,6 +37,7 @@ const RACCORD_STATUTS = ['a_valider', 'validee', 'refusee', 'annulee', 'opposee'
 const RACCORD_VERSIONS = ['reçue', 'T1 corrigée', 'T2 corrigée'];
 const RACCORD_OPPOSITIONS = ['aucune', 'T1, adresse', 'T1, numéro', 'valeur corrigée, adresse', 'valeur corrigée, numéro', 'fiche cible'];
 const RACCORD_GESTES = ['créer', 'enrichir', 'rattacher', 'annuler le lot'];
+const RACCORD_DISPARITIONS = ['fiche protégée', 'adresse retouchée', 'numéro remplacé'];
 const RACCORD_CARNET = 'site:carnet-interlocuteur:00000000-0000-4000-8000-0000000000d1';
 
 /** Une case : deux transmissions, et ce qui les entoure. */
@@ -54,7 +59,7 @@ final class CaseRaccord
     /** @var array<int, int> */
     public array $transmissions = [];
 
-    public function __construct(public readonly User $par, public readonly string $version, public readonly string $geste, public readonly bool $numeroSaisi)
+    public function __construct(public readonly User $par, public readonly string $version, public readonly string $geste, public readonly bool $numeroSaisi, public readonly string $disparition = '')
     {
         $this->ws = B::espace();
         if ($geste !== 'créer') {
@@ -63,6 +68,12 @@ final class CaseRaccord
         if (in_array($geste, ['enrichir', 'annuler le lot'], true)) {
             $this->fiche = B::contact($this->ws, (int) $this->entreprise, ['title' => 'Saisie à la main', 'phone' => $numeroSaisi ? '0699999999' : null,
                 'field_origins' => json_encode(['title' => 'declared'] + ($numeroSaisi ? ['phone' => 'declared'] : []))]);
+        }
+        if ($disparition === 'fiche protégée' && $this->entreprise !== null) {
+            B::dans($this->ws, function (): void {
+                $tag = DB::table('tags')->insertGetId(['workspace_id' => $this->ws, 'slug' => FichesProtegees::TAG_FEDERATIONS, 'name' => 'Test', 'created_at' => now(), 'updated_at' => now()]);
+                DB::table('company_tag')->insert(['company_id' => $this->entreprise, 'tag_id' => $tag, 'workspace_id' => $this->ws]);
+            });
         }
     }
 
@@ -109,6 +120,9 @@ final class CaseRaccord
         if ($this->version === "T{$n} corrigée") {
             $choix['valeurs'] = ['personne' => self::coordonnees(10 + $n) + ['nom' => 'Corrigé' . $n]];
         }
+        if ($n === 1 && $this->disparition === 'numéro remplacé' && $this->numeroSaisi) {
+            $choix['conflits_acceptes'] = ['personne' => ['phone']];
+        }
         try {
             $this->lot = app(AppliquerEnrichissement::class)->appliquer($this->ws, $this->transmissions[$n], (string) $this->par->id, $choix);
         } catch (EnrichissementRefuse $e) {
@@ -124,6 +138,9 @@ final class CaseRaccord
         $t1 = $this->transmissions[1];
         if (in_array($statut, ['validee', 'annulee', 'effacee'], true)) {
             if ($this->decider(1) !== 'aucun') {
+                return false;
+            }
+            if ($this->disparition !== '' && ! $this->faireDisparaitre()) {
                 return false;
             }
             if ($statut === 'annulee') {
@@ -143,6 +160,32 @@ final class CaseRaccord
         return true;
     }
 
+    /** Une valeur de T1 quitte la fiche, ou n'y est jamais entrée. Faux : cette disparition n'existe pas dans cette case. */
+    private function faireDisparaitre(): bool
+    {
+        $cible = (int) B::lire($this->ws, 'reseau_enrichissements', ['id' => $this->transmissions[1]])->cible_contact_id;
+        if ($this->disparition === 'fiche protégée') {
+            return $this->entreprise !== null;
+        }
+        if ($this->disparition === 'adresse retouchée') {
+            $retouche = ['email' => 'retouche@exemple.test', 'person_key' => CleDePersonne::pour('retouche@exemple.test'), 'field_origins' => '{"email":"declared","title":"declared"}'];
+
+            return B::dans($this->ws, fn (): int => DB::table('contacts')->where('id', $cible)->update($retouche)) === 1;
+        }
+        if ($this->numeroSaisi) {
+            return true; // T1 vient de remplacer le numéro saisi à la main, que l'humain a accepté de changer
+        }
+        // Une autre transmission du carnet apporte un autre numéro, et l'humain l'accepte à la place de celui de T1.
+        $lot = $this->lot;
+        $t4 = $this->recevoir(4, null, RACCORD_CARNET, ['email' => null] + self::coordonnees(4) + ['prenom' => 'Jeanne', 'nom' => 'Exemple', 'fonction' => null]);
+        $entreprise = (int) B::lire($this->ws, 'contacts', ['id' => $cible])->company_id;
+        B::dans($this->ws, fn () => DB::table('reseau_enrichissements')->where('id', $t4)->update(['candidats' => B::candidats($entreprise, $cible)]));
+        app(AppliquerEnrichissement::class)->appliquer($this->ws, $t4, (string) $this->par->id, ['entreprise_id' => $entreprise, 'contact_id' => $cible, 'sans_completer' => true, 'conflits_acceptes' => ['personne' => ['phone']]]);
+        $this->lot = $lot;
+
+        return B::lire($this->ws, 'contacts', ['id' => $cible])->phone === self::coordonnees(4)['telephone'];
+    }
+
     /** La personne refuse, par une seule voie. Faux : cette voie n'existe pas dans cette case. */
     public function opposer(string $opposition): bool
     {
@@ -151,6 +194,11 @@ final class CaseRaccord
                 ?? ($this->geste === 'rattacher' ? B::contact($this->ws, (int) $this->entreprise) : null);
 
             return $cible !== null && B::dans($this->ws, fn (): bool => EcartTelephone::marquerFiche($this->ws, (int) $cible));
+        }
+        if ($opposition === 'ancien numéro') {
+            DB::table('opt_out')->insert(['phone' => '0699999999', 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
+
+            return $this->disparition === 'numéro remplacé' && $this->numeroSaisi;
         }
         if ($opposition !== 'aucune') {
             $corrigee = str_starts_with($opposition, 'valeur corrigée');
@@ -290,7 +338,7 @@ function raccordJouer(CaseRaccord $c, string $ordre, string $statut, string $opp
     }
     if ($depart !== null) {
         $f = $apres[$depart->id];
-        if ($f->title !== $depart->title || ($c->numeroSaisi && $f->phone !== $depart->phone) || $f->last_name !== $depart->last_name || $f->deleted_at !== null) {
+        if ($f->title !== $depart->title || ($c->numeroSaisi && $c->disparition !== 'numéro remplacé' && $f->phone !== $depart->phone) || $f->last_name !== $depart->last_name || $f->deleted_at !== null) {
             $fautes[] = 'saisie humaine perdue';
         }
     }
@@ -329,6 +377,33 @@ foreach (RACCORD_GESTES as $geste) {
             // Une seule combinaison est impossible : T1 opposée d'abord ferme le carnet, T2 n'a alors aucun lot à annuler.
             expect($fautes)->toBe([])->and($cas > 0)->toBe([$geste, $statut, $ordre] !== ['annuler le lot', 'opposee', 'T1 puis T2']);
         })->with(RACCORD_ORDRES);
+    }
+}
+
+foreach (RACCORD_GESTES as $geste) {
+    foreach (RACCORD_DISPARITIONS as $disparition) {
+        it("TABLEAU DU RACCORD, {$geste}, valeur de T1 disparue ({$disparition}) : un refus la retrouve toujours, sans refus rien n'est bloqué", function (string $statut, string $ordre) use ($geste, $disparition): void {
+            $par = B::compte(B::espace());
+            $fautes = [];
+            $cas = ['opposée' => 0, 'aucune' => 0];
+            foreach (RACCORD_VERSIONS as $version) {
+                foreach ([...RACCORD_OPPOSITIONS, 'ancien numéro'] as $opposition) {
+                    foreach (in_array($geste, ['enrichir', 'annuler le lot'], true) && $disparition !== 'fiche protégée' ? [false, true] : [false] as $numeroSaisi) {
+                        foreach ($geste === 'annuler le lot' && $opposition !== 'aucune' ? [true, false] : [true] as $avantAnnulation) {
+                            $r = raccordJouer(new CaseRaccord($par, $version, $geste, $numeroSaisi, $disparition), $ordre, $statut, $opposition, $avantAnnulation);
+                            $cas[$opposition === 'aucune' ? 'aucune' : 'opposée'] += $r === null ? 0 : 1;
+                            if (($r ?? []) !== []) {
+                                $fautes[] = implode(' > ', [$version, $opposition, $numeroSaisi ? 'numéro saisi' : 'numéro vide', $avantAnnulation ? 'refus avant' : 'refus après', ...$r]);
+                            }
+                            DB::table('opt_out')->delete(); // liste globale : la case suivante repart de zéro
+                        }
+                    }
+                }
+            }
+            // « Créer » : l'entreprise n'existe pas encore, elle ne peut pas être protégée.
+            $existe = [$geste, $disparition] !== ['créer', 'fiche protégée'];
+            expect($fautes)->toBe([])->and($cas['opposée'] > 0)->toBe($existe)->and($cas['aucune'] > 0)->toBe($existe);
+        })->with(['validee', 'annulee'])->with(RACCORD_ORDRES);
     }
 }
 
@@ -378,4 +453,98 @@ it('carnet fermé dans un espace : le même carnet reste libre dans un autre', f
     $autre = new CaseRaccord($c->par, 'T2 corrigée', 'enrichir', false);
     $autre->transmissions = [1 => $autre->recevoir(1), 2 => $autre->recevoir(2)];
     expect($autre->decider(2))->toBe('aucun')->and(B::lire($autre->ws, 'contacts', ['id' => $autre->fiche])->email)->toBe(CaseRaccord::coordonnees(12)['email']);
+});
+
+/**
+ * Les trois chemins par lesquels une coordonnée CORRIGÉE à la main quittait toutes les lectures. Rend la case, prête pour T2.
+ *
+ * @return array{0: CaseRaccord, 1: string} la case, et la valeur corrigée que la fiche ne porte plus
+ */
+function raccordScenario(string $scenario): array
+{
+    [$geste, $disparition, $n] = ['A' => ['enrichir', 'fiche protégée', 'email'], 'B' => ['rattacher', 'adresse retouchée', 'email'], 'C' => ['rattacher', 'numéro remplacé', 'telephone']][$scenario];
+    $c = new CaseRaccord(B::compte(B::espace()), 'T1 corrigée', $geste, false, $disparition);
+    $c->transmissions[1] = $c->recevoir(1);
+    expect($c->mener('validee'))->toBeTrue();
+    $valeur = CaseRaccord::coordonnees(11)[$n];
+    foreach ($c->personnes() as $p) {
+        expect([$p->email, $p->phone])->not->toContain($valeur);
+    }
+
+    return [$c, $valeur];
+}
+
+function raccordRefuser(string $valeur): void
+{
+    DB::table('opt_out')->insert((str_contains($valeur, '@') ? ['email_hash' => hash('sha256', $valeur)] : ['phone' => $valeur]) + ['scope' => 'business', 'source' => 'test', 'reason' => 'test']);
+}
+
+/** @return array<string, mixed> */
+function raccordCharge(CaseRaccord $c, int $n): array
+{
+    return json_decode((string) B::lire($c->ws, 'reseau_enrichissements', ['id' => $c->transmissions[$n]])->charge, true);
+}
+
+it('coordonnée corrigée puis disparue de la fiche, et refusée ensuite : T2 du même carnet est écartée, sans rien écrire', function (string $scenario, bool $annule, bool $refusee): void {
+    [$c, $valeur] = raccordScenario($scenario);
+    if ($annule) {
+        app(AnnulerLotEnrichissement::class)->annuler($c->ws, (string) $c->lot, $c->par);
+        expect(raccordCharge($c, 1)['personne_corrigee'])->toContain($valeur); // l'annulation ne l'oublie pas
+    }
+    if ($refusee) {
+        raccordRefuser($valeur);
+    }
+    $c->transmissions[2] = $c->recevoir(2, null, RACCORD_CARNET, ['email' => null, 'telephone' => '0600000002', 'prenom' => 'Jeanne', 'nom' => 'Exemple', 'fonction' => null]);
+    // « Mettre à jour » la fiche déjà là : un témoin sans refus doit toujours aboutir.
+    $cible = $c->personnes()[0];
+    if ($cible->deleted_at === null) {
+        B::dans($c->ws, fn () => DB::table('reseau_enrichissements')->where('id', $c->transmissions[2])->update(['candidats' => B::candidats((int) $c->entreprise, (int) $cible->id)]));
+    }
+    $avant = $c->fiches();
+    try {
+        app(AppliquerEnrichissement::class)->appliquer($c->ws, $c->transmissions[2], (string) $c->par->id, ['entreprise_id' => $c->entreprise, 'sans_completer' => true]
+            + ($cible->deleted_at === null ? ['contact_id' => (int) $cible->id] : ['creer_nouvelle' => true]));
+        $motif = 'aucun';
+    } catch (EnrichissementRefuse $e) {
+        $motif = $e->motif;
+    }
+    expect($motif)->toBe($refusee ? EnrichissementRefuse::OPPOSEE : 'aucun');
+    if ($refusee) {
+        expect($c->fiches())->toBe($avant)->and(raccordCharge($c, 2))->toBe([]);
+    }
+})->with(['A' => ['A'], 'B' => ['B'], 'C' => ['C']])->with(['lot gardé' => [false], 'lot annulé' => [true]])->with(['refusée' => [true], 'témoin sans refus' => [false]]);
+
+it('annuler le lot APRÈS le refus de la valeur corrigée : la transmission est vidée, valeur corrigée comprise, et son carnet fermé', function (string $scenario, bool $refusee): void {
+    [$c, $valeur] = raccordScenario($scenario);
+    if ($refusee) {
+        raccordRefuser($valeur);
+    }
+    app(AnnulerLotEnrichissement::class)->annuler($c->ws, (string) $c->lot, $c->par);
+    $ligne = B::lire($c->ws, 'reseau_enrichissements', ['id' => $c->transmissions[1]]);
+    expect($ligne->statut)->toBe($refusee ? 'opposee' : 'annulee')->and($ligne->charge === '{}')->toBe($refusee)
+        ->and(B::dans($c->ws, fn (): bool => app(ReseauEnrichissementIngest::class)->carnetOppose($c->ws, RACCORD_CARNET)))->toBe($refusee);
+    $c->transmissions[2] = $c->recevoir(2);
+    expect(B::lire($c->ws, 'reseau_enrichissements', ['id' => $c->transmissions[2]])->statut === 'opposee')->toBe($refusee);
+})->with(['A' => ['A'], 'B' => ['B'], 'C' => ['C']])->with(['refusée' => [true], 'témoin sans refus' => [false]]);
+
+it('transmission validée AVANT cette clé, ou sans aucune correction : rien n\'est ajouté, et tout se lit comme avant', function (): void {
+    $c = new CaseRaccord(B::compte(B::espace()), 'reçue', 'enrichir', false);
+    $c->transmissions = [1 => $c->recevoir(1), 2 => $c->recevoir(2)];
+    $avant = raccordCharge($c, 1);
+    expect($c->decider(1))->toBe('aucun')->and(raccordCharge($c, 1))->toBe($avant)->and($avant)->not->toHaveKey('personne_corrigee');
+
+    // Corrigée, puis privée de la clé comme une ancienne ligne : le journal reste lu, et sans refus rien ne bloque.
+    foreach ([true, false] as $refusee) {
+        $c = new CaseRaccord($c->par, 'T1 corrigée', 'enrichir', false);
+        $c->transmissions = [1 => $c->recevoir(1), 2 => $c->recevoir(2)];
+        $recue = raccordCharge($c, 1);
+        expect($c->decider(1))->toBe('aucun')->and(raccordCharge($c, 1))->toHaveKey('personne_corrigee')
+            ->and(array_diff_key(raccordCharge($c, 1), ['personne_corrigee' => 1]))->toEqual($recue); // ce qui a été transmis reste tel quel
+        B::dans($c->ws, fn () => DB::update("UPDATE reseau_enrichissements SET charge = charge - 'personne_corrigee' WHERE id = ?", [$c->transmissions[1]]));
+        if ($refusee) {
+            raccordRefuser(CaseRaccord::coordonnees(11)['email']);
+        }
+        expect($c->decider(2))->toBe($refusee ? EnrichissementRefuse::OPPOSEE : 'aucun');
+        DB::table('opt_out')->delete();
+    }
 });

@@ -7,6 +7,7 @@ use App\Crm\FichesProtegees;
 use App\Crm\Opposition\SansCoordonnees;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Propositions\Propositions;
+use App\Crm\Propositions\ValeurOpposee;
 use App\Crm\Sites\CurseurTraitement;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Sites\SiteFiable;
@@ -733,6 +734,7 @@ final class EnrichissementAnnuaire
                 $opposees[(int) $cle] = true; // « 12:fiche » → 12
             }
         }
+        $opposees += ValeurOpposee::fichesRefusees($this->workspaceId, $numeros);
         $refuses = SansCoordonnees::executer(fn (): array => NumeroOppose::lesquels($this->workspaceId, array_merge(...array_values($numeros))), 'lecture');
         foreach ($numeros as $id => $portes) {
             if (array_intersect($portes, $refuses) !== []) {

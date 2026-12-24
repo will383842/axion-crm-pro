@@ -38,6 +38,8 @@ export interface FicheContact {
   /** Non nul : la fiche est dans la corbeille (restaurable, jamais supprimée). */
   retire_le: string | null;
   ne_plus_ecrire: boolean;
+  /** Pourquoi, quand le serveur le dit (clé de `RAISON_ECRIRE_LIBELLES`). */
+  ne_plus_ecrire_raison?: 'adresse_fermee' | null;
   verifie_il_y_a_jours: number;
   rappel_le: string | null;
   rappel_note: string | null;

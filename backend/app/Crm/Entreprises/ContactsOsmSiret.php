@@ -7,6 +7,7 @@ use App\Crm\FichesProtegees;
 use App\Crm\Pharmacies\ContactsOsm;
 use App\Crm\Pharmacies\SelectionEnrichissement;
 use App\Crm\Pharmacies\TelephonesFiness;
+use App\Crm\Propositions\ValeurOpposee;
 use App\Crm\Taxonomy;
 use App\Support\WorkspaceContext;
 use Illuminate\Support\Facades\DB;
@@ -193,9 +194,10 @@ final class ContactsOsmSiret
     {
         WorkspaceContext::run($workspaceId, function () use ($workspaceId, $lot, $appliquer, &$bilan): void {
             $numeros = [];
-            $connues = $trouvees = [];
+            $connues = $trouvees = $parFiche = [];
             foreach ($lot as $id => $x) {
-                foreach ([$x['plan']['phone'] ?? null, $x['fiche']['phone']] as $tel) {
+                $parFiche[$id] = [$x['plan']['phone'] ?? null, $x['fiche']['phone']];
+                foreach ($parFiche[$id] as $tel) {
                     if (is_string($tel) && $tel !== '') {
                         $numeros[] = $tel;
                     }
@@ -207,6 +209,7 @@ final class ContactsOsmSiret
             }
             $opposes = TelephonesFiness::opposes($workspaceId, $numeros);
             ['ecartees' => $ecartees, 'permises' => $permises] = TelephonesFiness::adressesOsm($workspaceId, $connues, $trouvees);
+            $ecartees += ValeurOpposee::fichesRefusees($workspaceId, $parFiche);
 
             foreach ($lot as $id => $x) {
                 $bloque = isset($ecartees[$id]);

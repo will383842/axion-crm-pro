@@ -323,6 +323,8 @@ final class AjoutContact
             'person_key' => (string) ($c->person_key ?? ''),
             'retire_le' => null,
             'ne_plus_ecrire' => $verdict['opposee'],
+            // Une personne opposée est refusée avant d'arriver ici : il ne reste que l'adresse fermée par un rebond ou une syntaxe invalide.
+            'ne_plus_ecrire_raison' => $verdict['opposee'] ? 'adresse_fermee' : null,
             'verifie_il_y_a_jours' => null,
             'rappel_le' => null,
             'rappel_note' => null,

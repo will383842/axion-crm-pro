@@ -12,6 +12,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -139,6 +140,32 @@ test('V3-08a un champ vide est rempli, jamais un champ renseigné', function () 
 
     expect(DB::table('companies')->value('phone'))->toBe('0102030405')->and(DB::table('companies')->value('city'))->toBe('Lyon');
     expect(DB::table('propositions_champs')->where('champ', 'city')->value('valeur_proposee'))->toBe('Paris');
+});
+
+test('V3-08a téléphone vide : un numéro opposé n’est pas rempli, le reste du complément l’est', function (?Closure $opposer) {
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('cle-fictive-', 4)]);
+    $id = cplEntreprise();
+    $opposer === null ? null : $opposer(cplEspace(), $id);
+
+    cplAppel(cplCorps(['complements' => [['type' => 'telephone', 'valeur' => '0199000001'], ['type' => 'ville', 'valeur' => 'Lyon']]]))->assertOk()
+        ->assertJsonPath('resultat', 'entreprise_rapprochee:' . ($opposer === null ? 2 : 1) . '_rempli_0_proposee');
+
+    expect(DB::table('companies')->where('id', $id)->value('phone'))->toBe($opposer === null ? '0199000001' : null)
+        ->and(DB::table('companies')->where('id', $id)->value('city'))->toBe('Lyon');
+})->with([
+    'opt_out' => [fn () => DB::table('opt_out')->insert(['scope' => 'business', 'phone' => '+33199000001', 'source' => 'zz', 'created_at' => now()])],
+    'contact de la fiche' => [fn (string $ws, int $id) => F::contact($ws, $id, 'Zoe', 'ZZREFUS', ['phone' => '01 99 00 00 01', 'metadata' => json_encode(['telephone_ecarte_le' => '2026-10-01'])])],
+    'contact resté sur une fiche absorbée' => [fn (string $ws, int $id) => F::refusChezUneAbsorbee($ws, $id, '01 99 00 00 01')],
+    'témoin' => [null],
+]);
+
+test('V3-08a oppositions illisibles (clé d’empreinte absente) : 500, rien n’est écrit, l’émetteur renverra', function () {
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => null]);
+    $id = cplEntreprise();
+
+    cplAppel(cplCorps())->assertStatus(500);
+
+    expect(DB::table('companies')->where('id', $id)->value('phone'))->toBeNull();
 });
 
 test('V3-08a le même complément rejoué ne crée pas de seconde proposition', function () {

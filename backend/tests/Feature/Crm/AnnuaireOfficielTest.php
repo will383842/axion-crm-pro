@@ -321,6 +321,8 @@ test('organisme OPPOSÉ (SIREN, adresse ou numéro, connu ou de l’annuaire) : 
         'adresse de l’annuaire' => ListeSuppression::inscrire('accueil@zz-a.example', ListeSuppression::MANUEL, 'test'),
         'numéro connu' => DB::table('opt_out')->insert(['phone' => '+33199000009', 'scope' => 'reseau', 'source' => 'test', 'created_at' => now()]),
         'numéro de l’annuaire' => DB::table('opt_out')->insert(['phone' => '+33199000001', 'scope' => 'reseau', 'source' => 'test', 'created_at' => now()]),
+        'contact de la fiche' => F::contact($ws, $a['id'], 'Zoe', 'ZZREFUS', ['phone' => '+33199000001', 'metadata' => json_encode(['telephone_ecarte_le' => '2026-10-01'])]),
+        'contact resté sur une fiche absorbée' => F::refusChezUneAbsorbee($ws, $a['id'], '+33199000001'),
     };
     annuaireSource([
         annuaireOrganisme('zz-1', ['siret' => $a['siret']], 'accueil@zz-a.example', '01 99 00 00 01', 'https://www.zz-a.example'),
@@ -338,7 +340,7 @@ test('organisme OPPOSÉ (SIREN, adresse ou numéro, connu ou de l’annuaire) : 
         ->and($sortie)->toContain('opposées : 1')
         ->and(annuaireCompteur($sortie, 'rapprochés par SIRET'))->toBe(1)
         ->and(annuaireLigne($temoin['id'])['phone'])->toBe('01 99 00 00 02');
-})->with(['siren', 'adresse connue', 'adresse de l’annuaire', 'numéro connu', 'numéro de l’annuaire']);
+})->with(['siren', 'adresse connue', 'adresse de l’annuaire', 'numéro connu', 'numéro de l’annuaire', 'contact de la fiche', 'contact resté sur une fiche absorbée']);
 
 test('MAIRIE rapprochée par la commune : l’opposition est lue sur le SIREN de la FICHE', function () {
     $ws = F::espace('zz-annuaire');

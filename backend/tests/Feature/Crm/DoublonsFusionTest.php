@@ -25,6 +25,7 @@ use App\Crm\Doublons\FusionFiches;
 use App\Crm\Doublons\Rapprochement;
 use App\Crm\Doublons\RefusFusion;
 use App\Crm\FichesProtegees;
+use App\Crm\Opposition\GardeCoordonnees;
 use App\Envoi\Conformite\RegistreOppositionLinkedin;
 use App\Services\Audit\AuditHashChain;
 use App\Support\ListeSuppression;
@@ -821,3 +822,156 @@ test('crm:doublons:fusionner, espace demandé inconnu, inactif ou à la corbeill
         expect(Artisan::call('crm:doublons:fusionner', ['--workspace' => $demande, '--annuler' => (string) $fusion]))->toBe(0);
     }
 })->with(['inconnu', 'inactif', 'corbeille']);
+
+/** Zed refuse, sur A, le standard qu'il y porte ; son homonyme de B n'a pas de numéro. */
+function dfRefusSurA(object $t, string $marque = 'telephone_ecarte_le'): string
+{
+    DB::table('contacts')->where('id', $t->jumelleAbsorbee)->update(['phone' => '+33 4 00 00 00 10', 'metadata' => json_encode([$marque => '2026-12-01'])]);
+    DB::table('contacts')->where('id', $t->jumelleGarde)->update(['phone' => null]);
+
+    return '0400000010';
+}
+
+/** @return list<string> ceux de ces numéros qu'on peut écrire sur la fiche */
+function dfPermis(string $ws, int $fiche, array $numeros): array
+{
+    return WorkspaceContext::run($ws, fn (): array => GardeCoordonnees::filtrer($ws, [], $numeros, null, null, $fiche)['numeros']);
+}
+
+test('après une fusion, un standard refusé par un homonyme resté sur la fiche absorbée n’est plus écrit sur la gardée', function (string $marque) {
+    $standard = dfRefusSurA($this, $marque);
+    expect(dfPermis($this->ws, $this->garde, [$standard]))->toBe([$standard]); // témoin : avant la fusion
+
+    $fusion = dfFusionner($this->ws, $this->garde, $this->absorbee);
+    $c = F::sansSiren($this->ws, 'ZZ Omega', ['postcode' => '69010']);
+    $etrangere = F::fiche($this->ws, 'ZZ Etrangere');
+
+    expect(dfPermis($this->ws, $this->garde, [$standard, '0400000099']))->toBe(['0400000099'])
+        ->and(dfPermis($this->ws, $etrangere, [$standard]))->toBe([$standard]); // le numéro n'est fermé que pour cette organisation
+
+    $seconde = dfFusionner($this->ws, $c, $this->garde); // en chaîne
+    expect(dfPermis($this->ws, $c, [$standard]))->toBe([]);
+    // Une boucle dans le journal ne bloque pas, et une fusion d'un autre espace ne compte pas.
+    $ligne = fn (string $ws, int $garde, int $absorbee): array => ['workspace_id' => $ws, 'garde_id' => $garde, 'absorbee_id' => $absorbee, 'motif' => Rapprochement::NOM_CP, 'mode' => 'manuel', 'absorbee_supprimee_le' => now()];
+    DB::table('fusions_fiches')->insert([$ligne($this->ws, $this->absorbee, $c), $ligne(F::espace('zz-autre'), $etrangere, $this->absorbee)]);
+    expect(dfPermis($this->ws, $c, [$standard]))->toBe([])->and(dfPermis($this->ws, $etrangere, [$standard]))->toBe([$standard])
+        ->and([$fusion, $seconde])->each->toBeGreaterThan(0);
+})->with(['refus d’appel' => ['telephone_ecarte_le'], 'refus de la presse' => ['opposition_presse_le']]);
+
+test('fusion annulée sans aucun refus : la fiche absorbée ne compte plus, l’homonyme n’en garde que l’identifiant', function () {
+    $fusion = dfFusionner($this->ws, $this->garde, $this->absorbee);
+    F::contact($this->ws, $this->absorbee, 'Zac', 'ZZAUTRE', ['phone' => '0400000010', 'metadata' => json_encode(['telephone_ecarte_le' => '2026-12-01'])]);
+    expect(dfPermis($this->ws, $this->garde, ['0400000010']))->toBe([]);
+
+    dfAnnuler($this->ws, $fusion);
+
+    expect(dfPermis($this->ws, $this->garde, ['0400000010']))->toBe(['0400000010'])
+        ->and(DB::table('contacts')->where('id', $this->jumelleGarde)->value('metadata'))->toBe('{"homonymes_fusion": [' . $this->jumelleAbsorbee . ']}');
+});
+
+test('fusion annulée : le standard refusé reste fermé pour la fiche de l’homonyme, puis pour celle qui l’absorbe', function (string $cas) {
+    $standard = dfRefusSurA($this, $cas === 'refus de la presse' ? 'opposition_presse_le' : 'telephone_ecarte_le');
+    $collegue = F::contact($this->ws, $this->garde, 'Zia', 'ZZCOLLEGUE');
+    $marques = fn (): array => DB::table('contacts')->where('workspace_id', $this->ws)->whereRaw("COALESCE(metadata ->> 'telephone_ecarte_le', metadata ->> 'opposition_presse_le') IS NOT NULL")->orderBy('id')->pluck('id')->all();
+    $source = $this->absorbee;
+    if ($cas === 'en chaîne') { // A dans D (en cours), puis D dans B (annulée) : le numéro est deux fiches plus haut
+        $source = F::sansSiren($this->ws, 'ZZ Omega', ['postcode' => '69010']);
+        F::contact($this->ws, $source, 'Zed', 'ZZJUMEAU');
+        dfFusionner($this->ws, $source, $this->absorbee);
+    }
+    $fusion = dfFusionner($this->ws, $this->garde, $source);
+    $avant = $marques();
+
+    dfAnnuler($this->ws, $fusion);
+    if ($cas === 'refaite puis annulée') {
+        dfAnnuler($this->ws, dfFusionner($this->ws, $this->garde, $source));
+        expect(json_decode((string) DB::table('contacts')->where('id', $this->jumelleGarde)->value('metadata'), true)['homonymes_fusion'])->toBe([$this->jumelleAbsorbee]);
+    }
+
+    expect(dfPermis($this->ws, $this->garde, [$standard, '0400000099']))->toBe(['0400000099']);
+    DB::table('companies')->where('id', $this->garde)->update(['phone' => '+33 4 00 00 00 10']); // le même standard, déjà connu de B
+    $c = F::sansSiren($this->ws, 'ZZ Omega', ['postcode' => '69010']);
+    $jumelleC = F::contact($this->ws, $c, 'Zed', 'ZZJUMEAU');
+    $derniere = dfFusionner($this->ws, $c, $this->garde);
+    expect(DB::table('companies')->where('id', $c)->value('phone'))->toBeNull();
+    dfAnnuler($this->ws, $derniere);
+    expect(dfPermis($this->ws, $c, [$standard]))->toBe([]) // annulée à son tour : suivi aussi
+        ->and(array_diff($marques(), $avant, [$jumelleC]))->toBe([])
+        ->and($marques())->not->toContain($collegue)->not->toContain($this->seule)
+        ->and(DB::table('envoi_oppositions_registre')->count())->toBe(0);
+})->with(['refus d’appel', 'refus de la presse', 'en chaîne', 'refaite puis annulée']);
+
+test('fusion annulée, TÉMOIN : sans refus, le standard passe de B à C', function () {
+    dfRefusSurA($this);
+    DB::table('contacts')->where('id', $this->jumelleAbsorbee)->update(['metadata' => '{}']);
+    dfAnnuler($this->ws, dfFusionner($this->ws, $this->garde, $this->absorbee));
+    DB::table('companies')->where('id', $this->garde)->update(['phone' => '+33 4 00 00 00 10']);
+    $c = F::sansSiren($this->ws, 'ZZ Omega', ['postcode' => '69010']);
+
+    dfFusionner($this->ws, $c, $this->garde);
+
+    expect(DB::table('companies')->where('id', $c)->value('phone'))->toBe('+33 4 00 00 00 10');
+});
+
+test('homonyme qui CHANGE de fiche entre deux fusions : le refus est retrouvé, quel que soit l’ordre des annulations', function (string $cas) {
+    // A dans D (homonymes a et d), D dans B (d passe sur B, sans homonyme), B dans E (homonymes d et e).
+    $standard = dfRefusSurA($this);
+    $tardif = in_array($cas, ['refus arrivé après les fusions', 'témoin, aucun refus'], true);
+    $tardif && DB::table('contacts')->where('id', $this->jumelleAbsorbee)->update(['metadata' => '{}']);
+    $fiche = fn (): int => F::sansSiren($this->ws, 'ZZ Omega', ['postcode' => '69010']);
+    [$d, $b, $e] = [$fiche(), $fiche(), $fiche()];
+    $contactD = F::contact($this->ws, $d, 'Zed', 'ZZJUMEAU');
+    $contactE = F::contact($this->ws, $e, 'Zed', 'ZZJUMEAU');
+    dfFusionner($this->ws, $d, $this->absorbee);
+    DB::table('companies')->where('id', $d)->update(['phone' => null]);
+    $tardif && DB::table('contacts')->whereIn('id', [$contactD, $contactE])->update(['phone' => null]);
+    $milieu = dfFusionner($this->ws, $b, $d);
+    expect((int) DB::table('contacts')->where('id', $contactD)->value('company_id'))->toBe($b);
+    $derniere = dfFusionner($this->ws, $e, $b);
+    if ($cas === 'refus arrivé après les fusions') {
+        DB::table('contacts')->where('id', $this->jumelleAbsorbee)->update(['metadata' => json_encode(['telephone_ecarte_le' => '2026-12-02'])]);
+    }
+
+    if ($cas === 'celle du milieu d’abord') {
+        dfAnnuler($this->ws, $milieu);
+        expect(dfPermis($this->ws, $e, [$standard]))->toBe([]);
+    }
+    dfAnnuler($this->ws, $derniere);
+
+    expect(dfPermis($this->ws, $e, [$standard, '0400000099']))->toBe($cas === 'témoin, aucun refus' ? [$standard, '0400000099'] : ['0400000099'])
+        ->and(DB::table('envoi_oppositions_registre')->count())->toBe(0);
+})->with(['la dernière', 'refus arrivé après les fusions', 'celle du milieu d’abord', 'témoin, aucun refus']);
+
+test('la personne de la fiche gardée a refusé, sans numéro : celui de son homonyme n’est écrit ni sur elle ni sur sa fiche', function (bool $refus) {
+    $p = '+33 4 00 00 00 10'; // aussi le standard de l'absorbée
+    DB::table('contacts')->where('id', $this->jumelleAbsorbee)->update(['phone' => $p]);
+    DB::table('contacts')->where('id', $this->jumelleGarde)->update(['phone' => null, 'metadata' => $refus ? json_encode(['telephone_ecarte_le' => '2026-12-01']) : '{}']);
+
+    dfFusionner($this->ws, $this->garde, $this->absorbee);
+
+    expect([DB::table('companies')->where('id', $this->garde)->value('phone'), DB::table('contacts')->where('id', $this->jumelleGarde)->value('phone')])->toBe($refus ? [null, null] : [$p, $p])
+        ->and(DB::table('contacts')->where('id', $this->jumelleAbsorbee)->value('phone'))->toBe($p);
+})->with(['refus' => [true], 'témoin' => [false]]);
+
+test('fusions en cours faites AVANT les liens d’homonymes : l’annulation de l’une relie aussi les autres', function (string $annulee, bool $refus) {
+    // A dans D, D dans B, B dans E ; homonymes a, d, b (resté sur B, donc sans homonyme sur E) ou a, d, e.
+    DB::table('contacts')->where('id', $this->jumelleAbsorbee)->update(['phone' => '+33 4 00 00 00 10']);
+    $fiche = fn (): int => F::sansSiren($this->ws, 'ZZ Omega', ['postcode' => '69010']);
+    [$d, $b, $e] = [$fiche(), $fiche(), $fiche()];
+    foreach ($annulee === 'sous l’absorbée' ? [$d, $b] : [$d, $e] as $f) {
+        F::contact($this->ws, $f, 'Zed', 'ZZJUMEAU');
+    }
+    dfFusionner($this->ws, $d, $this->absorbee);
+    $milieu = dfFusionner($this->ws, $b, $d);
+    if ($annulee === 'au-dessus de la gardée') {
+        dfFusionner($this->ws, $e, $b);
+    }
+    DB::update("UPDATE contacts SET metadata = metadata - 'homonymes_fusion' WHERE workspace_id = ?", [$this->ws]); // comme avant ce code
+
+    dfAnnuler($this->ws, $milieu);
+    if ($refus) { // tardif
+        DB::table('contacts')->where('id', $this->jumelleAbsorbee)->update(['metadata' => DB::raw("metadata || '{\"telephone_ecarte_le\": \"2026-12-02\"}'")]);
+    }
+
+    expect(dfPermis($this->ws, $annulee === 'sous l’absorbée' ? $b : $e, ['0400000010']))->toBe($refus ? [] : ['0400000010']);
+})->with(['sous l’absorbée', 'au-dessus de la gardée'])->with(['refus tardif' => [true], 'témoin' => [false]]);

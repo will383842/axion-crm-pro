@@ -310,6 +310,11 @@ test('numéro opposé (opt_out, registre des oppositions, contact qui refuse les
     ])],
     'contact de la fiche marqué' => [fn (string $ws, array $ids) => tsvContactsMarques($ws, $ids, 'telephone_ecarte_le')],
     'contact de la fiche opposé à la presse' => [fn (string $ws, array $ids) => tsvContactsMarques($ws, $ids, 'opposition_presse_le')],
+    'contact resté sur une fiche absorbée' => [function (string $ws, array $ids): void {
+        foreach ($ids as $id) {
+            F::refusChezUneAbsorbee($ws, $id, '+33 1 99 00 00 01');
+        }
+    }],
 ]);
 
 test('fiche dont l adresse est sur la liste de suppression, ou dont le téléphone est opposé : rien', function () {

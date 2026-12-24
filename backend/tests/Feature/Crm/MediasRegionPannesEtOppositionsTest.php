@@ -180,6 +180,8 @@ test('tableau 1 : pannes en série, le lot s arrête, rien n est marqué, le cur
     expect($r['code'])->toBe(1)->and($r['sortie'])->toContain('Arrêt :')->toMatch('/médias lus\s*\|\s*' . ($max + 1) . '\s/')
         ->and(mrpResultat($premier))->toBe('site')->and(array_filter(array_map(mrpResultat(...), $ids)))->toBe([])
         ->and(mrpCurseur($this->espace))->toBeGreaterThanOrEqual($premier)->toBeLessThan($ids[0]);
+    $p = DB::table('collecte_passages')->where('workspace_id', $this->espace)->orderByDesc('debut_le')->first();
+    expect([$p->systeme, $p->issue, $p->motif_arret])->toBe(['presse', 'echec', 'code de sortie 1']);
 
     $this->reseau = ['*' => '404'];
     expect(mrpLancer()['code'])->toBe(0)->and(array_unique(array_map(mrpResultat(...), $ids)))->toBe(['aucun']);
@@ -419,10 +421,10 @@ test('--annuler : dit qu il faut --depuis-debut, compte la corbeille ; un média
     expect(mrpResultat($id))->toBe('site');
 });
 
-test('reclasser la commande dans le système « presse » est écrit comme CONDITION d allumage', function () {
-    expect(RegistreCollectes::HORS_COLLECTE['crm:medias:enrichir-region'])->toContain('CONDITION D’ALLUMAGE')->toContain('« presse »');
+test('la commande est dans le système « presse », et l interrupteur renvoie à la vérification avant allumage', function () {
+    expect(RegistreCollectes::systemeDeLaCommande('crm:medias:enrichir-region'))->toBe('presse');
     foreach ([config_path('crm.php'), base_path('../.env.example')] as $fichier) {
-        expect((string) file_get_contents($fichier))->toMatch('/CONDITION D.ALLUMAGE[^=]{0,200}HORS_COLLECTE/u');
+        expect((string) file_get_contents($fichier))->toMatch('/medias:enrichir-region[^=]{0,300}crm:collecte:verifier-avant-allumage/u');
     }
 });
 

@@ -73,7 +73,8 @@ export function useAjouterTache() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: async (tache: NouvelleTache) => (await api.post<Tache>('/crm/taches', tache)).data,
-    onSettled: () => client.invalidateQueries({ queryKey: CLE_TACHES }),
+    // Sans attendre la relecture : l'échec se dit tout de suite.
+    onSettled: () => { void client.invalidateQueries({ queryKey: CLE_TACHES }); },
   });
 }
 

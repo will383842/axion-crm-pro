@@ -25,7 +25,7 @@ function Ajout({ onClose }: { onClose: () => void }) {
   const [erreur, setErreur] = useState<string | null>(null);
   const maj = (cle: keyof typeof champs) => (e: { target: { value: string } }) => setChamps((c) => ({ ...c, [cle]: e.target.value }));
 
-  const retenue = useFermetureRetenue(ajouter.isPending, onClose);
+  const retenue = useFermetureRetenue(ajouter.isPending, onClose, ajouter.isPaused);
   /** Fenêtre quittée avec la page : l'échec se dit quand même, sans citer la personne. */
   const quittee = useRef(false);
   useEffect(() => { quittee.current = false; return () => { quittee.current = true; }; }, []);

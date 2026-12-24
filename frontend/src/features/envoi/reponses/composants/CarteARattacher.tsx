@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { UserPlus } from 'lucide-react';
 import { Button, QueryErrorState, Skeleton } from '@/components/ui';
+import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { formaterDate, initiales } from './libelles';
 import { Initiales, PastilleClassement } from './PastilleClassement';
 import { ModaleNouvelleFiche } from './ModaleNouvelleFiche';
@@ -9,10 +10,12 @@ import { useDetailReponse, useRattacher, type ReponseApresGeste, type ReponseRes
 interface Props {
   reponse: ReponseResume;
   onTerminee: (message: string, r: ReponseApresGeste) => void;
+  /** Réponse du serveur perdue : la page dira, liste relue, si cette réponse n'est plus à rattacher. */
+  onPerdue: () => void;
 }
 
 /** Une réponse venue d'une adresse inconnue : fiches proposées, rattachement, nouvelle personne. */
-export function CarteARattacher({ reponse, onTerminee }: Props) {
+export function CarteARattacher({ reponse, onTerminee, onPerdue }: Props) {
   const id = String(reponse.id);
   const detail = useDetailReponse(id);
   const rattacher = useRattacher();
@@ -37,7 +40,7 @@ export function CarteARattacher({ reponse, onTerminee }: Props) {
         </h3>
         {detail.isPending ? (
           <Skeleton className="h-16 w-full" />
-        ) : detail.isError ? (
+        ) : detail.data === undefined ? (
           <QueryErrorState error={detail.error} contexte="les fiches proposées" onRetry={() => void detail.refetch()} />
         ) : (
           <ul aria-label="Fiches proposées" className="space-y-2">
@@ -54,7 +57,7 @@ export function CarteARattacher({ reponse, onTerminee }: Props) {
                   onClick={() =>
                     rattacher.mutate(
                       { id, type: p.type, reference: p.reference },
-                      { onSuccess: (r) => onTerminee(`Rattachée à ${p.libelle} : la réponse est maintenant dans « À traiter ».`, r) },
+                      { onSuccess: (r) => onTerminee(`Rattachée à ${p.libelle} : la réponse est maintenant dans « À traiter ».`, r), onError: (e) => { if (reponsePerdue(e)) onPerdue(); } },
                     )
                   }
                 >
@@ -64,7 +67,7 @@ export function CarteARattacher({ reponse, onTerminee }: Props) {
             ))}
           </ul>
         )}
-        {rattacher.isError ? <p role="alert" className="mt-2 text-sm text-rose-700">Le rattachement n’a pas pu être enregistré. Réessayez dans un instant.</p> : null}
+        {rattacher.isError ? <p role="alert" className="mt-2 text-sm text-rose-700">{reponsePerdue(rattacher.error) ? `${GESTE_PERDU} Si cette réponse est encore ici, recommencez.` : 'Le rattachement n’a pas pu être enregistré. Réessayez dans un instant.'}</p> : null}
       </section>
 
       <div className="border-t border-slate-100 pt-4">
@@ -77,6 +80,7 @@ export function CarteARattacher({ reponse, onTerminee }: Props) {
           reponse={reponse}
           ouverte={ouverte}
           onFermer={() => setOuverte(false)}
+          onPerdue={onPerdue}
           onCreee={(r) => {
             setOuverte(false);
             onTerminee('Nouvelle fiche créée dans le CRM : la réponse est maintenant dans « À traiter ».', r);

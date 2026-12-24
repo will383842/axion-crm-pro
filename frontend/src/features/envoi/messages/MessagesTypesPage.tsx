@@ -5,7 +5,9 @@
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Archive, Mail, Sparkles } from 'lucide-react';
-import { Button, EmptyState, KpiCard, Modal, PageHeader, QueryErrorState, Skeleton } from '@/components/ui';
+import { toast } from 'sonner';
+import { Button, EmptyState, KpiCard, Modal, PageHeader, QueryErrorState, Skeleton, useConfirmeParRelecture, useFermetureRetenue } from '@/components/ui';
+import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { messageErreur } from '../infrastructure/composants/format';
 import { OngletsCampagnes } from '../campagnes/OngletsCampagnes';
@@ -22,6 +24,9 @@ export function MessagesTypesPage() {
   const [aArchiver, setAArchiver] = useState<{ id: string; nom: string } | null>(null);
   const liste = messages.data?.data ?? [];
   const actifs = liste.filter((m) => m.statut !== 'archive');
+  const fermerArchivage = () => { setAArchiver(null); };
+  const retenue = useFermetureRetenue(archiver.isPending, fermerArchivage, archiver.isPaused);
+  useConfirmeParRelecture(archiver.error, aArchiver !== null && messages.isSuccess && !actifs.some((m) => m.id === aArchiver.id), () => { toast.success('C’est confirmé : le message est archivé.'); fermerArchivage(); });
   const valides = actifs.filter((m) => m.statut === 'valide').length;
   const aRelire = actifs.filter((m) => m.statut === 'a_relire').length;
 
@@ -137,17 +142,17 @@ export function MessagesTypesPage() {
       </div>
       <Modal
         open={aArchiver !== null}
-        onClose={() => { setAArchiver(null); }}
+        onClose={retenue.fermer}
         size="sm"
         title="Archiver ce message ?"
         footer={
           <>
-            <Button variant="ghost" onClick={() => { setAArchiver(null); }}>Annuler</Button>
+            <Button variant="ghost" onClick={retenue.fermer}>Annuler</Button>
             <Button
               variant="destructive"
               loading={archiver.isPending}
               onClick={() => {
-                if (aArchiver !== null) archiver.mutate({ id: aArchiver.id, archive: true }, { onSuccess: () => { setAArchiver(null); } });
+                if (aArchiver !== null) archiver.mutate({ id: aArchiver.id, archive: true }, { onSuccess: fermerArchivage });
               }}
             >
               Archiver le message
@@ -158,7 +163,8 @@ export function MessagesTypesPage() {
         <p className="text-sm text-slate-700">
           <strong className="font-semibold text-slate-900">{aArchiver?.nom}</strong> ne servira plus dans les nouvelles campagnes. L’archivage ne peut pas être annulé pour l’instant.
         </p>
-        {archiver.isError ? <p role="alert" className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{messageErreur(archiver.error, 'L’archivage n’a pas abouti. Rien n’a changé : réessayez dans un instant.')}</p> : null}
+        {archiver.isError ? <p role="alert" className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{reponsePerdue(archiver.error) ? `${GESTE_PERDU} Si le message est encore dans la liste, recommencez.` : messageErreur(archiver.error, 'L’archivage n’a pas abouti. Rien n’a changé : réessayez dans un instant.')}</p> : null}
+        {retenue.avis}
       </Modal>
     </div>
   );

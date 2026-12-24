@@ -1,7 +1,7 @@
 /** Registre des oppositions : liste, recherche, inscription. JAMAIS de retrait. */
 import { useEffect, useId, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
-import { Button, Modal, SearchInput } from '@/components/ui';
+import { Button, HORS_LIGNE, Modal, SearchInput } from '@/components/ui';
 import { reponsePerdue } from '@/lib/api';
 import { useApercuNumero, useInscrireOpposition, useRegistre, type ApercuNumero, type Opposition } from './api';
 import { Annonce, Bloc, CLASSE_BOUTON_MOBILE, CLASSE_CHAMP, Etat, Etiquette, messageDErreur } from './commun';
@@ -191,7 +191,7 @@ function FormulaireInscription({ ouvert, onClose }: { ouvert: boolean; onClose: 
         )}
         <Annonce message={erreur} ton="erreur" />
       </fieldset>
-      <Annonce message={attente && inscrire.isPending ? 'Inscription en cours : cette fenêtre reste ouverte jusqu’à la réponse du serveur, pour que l’opposition ne se perde pas.' : null} />
+      <Annonce message={inscrire.isPaused ? HORS_LIGNE : attente && inscrire.isPending ? 'Inscription en cours : cette fenêtre reste ouverte jusqu’à la réponse du serveur, pour que l’opposition ne se perde pas.' : null} />
     </Modal>
   );
 }

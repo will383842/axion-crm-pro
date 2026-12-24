@@ -223,3 +223,13 @@ export function QueryErrorState({ error, contexte, onRetry }: QueryErrorStatePro
     </div>
   );
 }
+
+/** Relecture perdue alors que des données sont déjà à l'écran : on les garde (une fenêtre ou une saisie peut y vivre), en disant qu'elles peuvent dater. */
+export function RelecturePerdue({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div role="alert" className="my-3 flex flex-wrap items-center gap-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+      <span>L’état n’a pas pu être relu : ce qui est affiché peut dater d’avant.</span>
+      <Button variant="secondary" size="sm" className="max-md:h-11" onClick={onRetry}>Relire</Button>
+    </div>
+  );
+}

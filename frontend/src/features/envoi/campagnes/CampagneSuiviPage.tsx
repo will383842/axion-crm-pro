@@ -7,7 +7,8 @@
  */
 import { useState, type ReactNode } from 'react';
 import { Link, useParams } from '@tanstack/react-router';
-import { Card, EmptyState, KpiCard, PageHeader, QueryErrorState, Skeleton, StatusPill, Tabs } from '@/components/ui';
+import { Card, EmptyState, KpiCard, PageHeader, QueryErrorState, RelecturePerdue, Skeleton, StatusPill, Tabs } from '@/components/ui';
+import { reponsePerdue } from '@/lib/api';
 import { useCampagne, useLiensCampagne, type FicheCampagne } from './api';
 import { BarreProgression } from './composants/BarreProgression';
 import { CompteursRepli, type RepliCompteurs } from './composants/CompteursRepli';
@@ -360,7 +361,8 @@ export function CampagneSuiviPage() {
       </div>
     );
   }
-  if (requete.isError) {
+  // Relecture perdue : la page reste, avec la fenêtre du geste et son message.
+  if (requete.isError && (requete.data === undefined || !reponsePerdue(requete.error))) {
     return (
       <div>
         <PageHeader title="Suivi de la campagne" surTitre="Envoi" />
@@ -410,6 +412,7 @@ export function CampagneSuiviPage() {
           />
         }
       />
+      {requete.isError ? <RelecturePerdue onRetry={() => void requete.refetch()} /> : null}
       {c.envoi_ferme ? (
         <p data-testid="bandeau-envoi-ferme" className="mb-4 rounded-lg bg-slate-100 px-4 py-2 text-sm font-medium text-slate-800">
           Envoi réel fermé : rien ne part.

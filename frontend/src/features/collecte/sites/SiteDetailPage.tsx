@@ -106,7 +106,7 @@ function OngletRecette({ id, domaine, versReparation }: { id: string; domaine: s
       {recette.data?.id ? <ReparationClaude siteId={id} recetteId={recette.data.id} focus={versReparation} /> : null}
       <div className="space-y-2">
         <label className="block text-sm font-medium text-slate-800" htmlFor="import-recette">Importer une recette (texte collé)</label>
-        <textarea id="import-recette" className="h-32 w-full rounded-lg border border-slate-300 p-2 font-mono text-xs" value={texte} onChange={(e) => setTexte(e.target.value)} />
+        <textarea id="import-recette" readOnly={import_.isPending} className="h-32 w-full rounded-lg border border-slate-300 p-2 font-mono text-xs" value={texte} onChange={(e) => setTexte(e.target.value)} />
         {erreurJson ? <p role="alert" className="text-sm text-rose-700">{erreurJson}</p> : null}
         {erreursImport ? <ul role="alert" className="text-sm text-rose-700">{Object.entries(erreursImport).map(([c, m]) => <li key={c}>{c} : {m}</li>)}</ul> : import_.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(import_.error) ?? 'L’import a échoué.'}</p> : null}
         {import_.isSuccess ? <p role="status" className="text-sm text-emerald-800">Recette importée : une nouvelle version est créée.</p> : null}

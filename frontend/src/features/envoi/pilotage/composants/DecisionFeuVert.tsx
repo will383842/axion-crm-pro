@@ -7,8 +7,8 @@
 import { useId, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
-import { Button, Card, Modal, useFermetureRetenue } from '@/components/ui';
-import { api } from '@/lib/api';
+import { Button, Card, Modal, useConfirmeParRelecture, useFermetureRetenue } from '@/components/ui';
+import { api, GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { PERMISSION_GERER_ESPACE, permissionsDe } from '@/features/origines/droits';
 import type { components } from '../../api/pilotage';
 import { messageErreur } from '../../infrastructure/composants/format';
@@ -33,11 +33,13 @@ function useProprietaire(): boolean {
   return permissionsDe(data).has(PERMISSION_GERER_ESPACE);
 }
 
-export function SaisieDecision({ decision, figee, onFermer, onPerime }: { decision: Decision; figee: string; onFermer: () => void; onPerime: () => void }) {
+/** `actuelle` : la dernière décision relue ; après une réponse perdue, elle dit si la nôtre est enregistrée. */
+export function SaisieDecision({ decision, figee, actuelle = null, onFermer, onPerime }: { decision: Decision; figee: string; actuelle?: Liste['decision']; onFermer: () => void; onPerime: () => void }) {
   const qc = useQueryClient();
   const id = useId();
   const [motif, setMotif] = useState('');
   const [local, setLocal] = useState<string | null>(null);
+  const [avant] = useState(actuelle?.le);
   const accorde = decision === 'accorde';
   const longueur = motif.trim().length;
   const envoyer = useMutation({
@@ -51,13 +53,16 @@ export function SaisieDecision({ decision, figee, onFermer, onPerime }: { decisi
     // 412 : l'état a changé depuis l'ouverture. On relit la liste et on FERME la fenêtre : il faut la rouvrir
     // depuis la liste relue, sinon un second clic enverrait la nouvelle empreinte sur une liste que l'on n'a pas vue.
     onError: (e) => {
+      if (reponsePerdue(e)) void qc.invalidateQueries({ queryKey: CLE });
       if (isAxiosError(e) && e.response?.status === 412) {
         void qc.invalidateQueries({ queryKey: CLE });
         onPerime();
       }
     },
   });
-  const retenue = useFermetureRetenue(envoyer.isPending, onFermer);
+  const retenue = useFermetureRetenue(envoyer.isPending, onFermer, envoyer.isPaused);
+  const perdue = reponsePerdue(envoyer.error);
+  useConfirmeParRelecture(envoyer.error, actuelle?.decision === decision && actuelle.motif === motif.trim() && actuelle.le !== avant, onFermer);
   const confirmer = () => {
     if (accorde && !figee) { setLocal('Aucune empreinte de la liste : relisez la liste avant d’accorder. Rien n’a été envoyé.'); return; }
     if (motif.normalize('NFKC').includes('@')) { setLocal('Le motif ne doit pas contenir d’adresse e-mail (aucun « @ »). Rien n’a été envoyé.'); return; }
@@ -65,7 +70,9 @@ export function SaisieDecision({ decision, figee, onFermer, onPerime }: { decisi
     envoyer.mutate();
   };
   const statut = envoyer.isError && isAxiosError(envoyer.error) ? envoyer.error.response?.status : undefined;
-  const refusServeur = envoyer.isError ? messageErreur(envoyer.error, 'La décision n’a pas abouti. Rien n’a été enregistré. Réessayez dans un instant.') : null;
+  const refusServeur = perdue
+    ? `${GESTE_PERDU} ${accorde ? 'Fermez cette fenêtre et regardez « Décision finale » avant de recommencer.' : 'Confirmez de nouveau le retrait : le demander deux fois est sans risque.'}`
+    : envoyer.isError ? messageErreur(envoyer.error, 'La décision n’a pas abouti. Rien n’a été enregistré. Réessayez dans un instant.') : null;
   const refus = local ?? refusServeur;
   return (
     <Modal
@@ -76,7 +83,7 @@ export function SaisieDecision({ decision, figee, onFermer, onPerime }: { decisi
       footer={
         <>
           <Button variant="ghost" onClick={retenue.fermer}>Annuler</Button>
-          <Button disabled={longueur < MOTIF_MIN} loading={envoyer.isPending} onClick={confirmer}>
+          <Button disabled={longueur < MOTIF_MIN || (accorde && perdue)} loading={envoyer.isPending} onClick={confirmer}>
             {accorde ? 'Confirmer l’accord' : 'Confirmer le retrait'}
           </Button>
         </>
@@ -86,12 +93,12 @@ export function SaisieDecision({ decision, figee, onFermer, onPerime }: { decisi
         <p className="text-sm text-slate-700">{accorde ? RAPPEL_ENVOI_REEL : 'Le retrait arrête le feu vert tout de suite. Il est toujours accepté, à une condition : un motif valide.'}</p>
         <label htmlFor={id} className="block text-sm font-medium text-slate-900">Motif</label>
         <p id={`${id}-aide`} className="text-xs text-slate-600">{AIDE_MOTIF}</p>
-        <textarea id={id} autoFocus rows={3} maxLength={MOTIF_MAX} value={motif} onChange={(e) => setMotif(e.target.value)} aria-describedby={`${id}-aide`} aria-invalid={refus !== null} className="w-full rounded-lg px-3 py-2 text-sm text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2" />
+        <textarea id={id} autoFocus readOnly={envoyer.isPending} rows={3} maxLength={MOTIF_MAX} value={motif} onChange={(e) => setMotif(e.target.value)} aria-describedby={`${id}-aide`} aria-invalid={refus !== null} className="w-full rounded-lg px-3 py-2 text-sm text-slate-900 ring-1 ring-slate-300 focus:outline-none focus:ring-2" />
         <p className="text-xs text-slate-600">{longueur} / {MOTIF_MAX}</p>
         {refus ? (
           <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
             {refus}
-            {!accorde && local === null ? (statut === 422
+            {!accorde && local === null && !perdue ? (statut === 422
               ? ' Le retrait n’a pas été enregistré : le feu vert reste en l’état tant que le motif n’est pas valide.'
               : ' Le retrait n’a pas été enregistré : le feu vert reste en l’état.') : ''}
           </p>
@@ -131,7 +138,7 @@ export function DecisionFeuVert({ liste }: { liste: Liste }) {
           </div>
         ) : null}
         {perime ? <p role="alert" className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">Pendant que la fenêtre était ouverte, l’état a changé, relisez-le puis recommencez. Rien n’a été enregistré.</p> : null}
-        {ouverte ? <SaisieDecision decision={ouverte.decision} figee={ouverte.figee} onFermer={() => setOuverte(null)} onPerime={() => { setOuverte(null); setPerime(true); }} /> : null}
+        {ouverte ? <SaisieDecision decision={ouverte.decision} figee={ouverte.figee} actuelle={d} onFermer={() => setOuverte(null)} onPerime={() => { setOuverte(null); setPerime(true); }} /> : null}
       </Card>
     </section>
   );

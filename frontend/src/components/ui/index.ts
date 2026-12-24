@@ -30,7 +30,7 @@ export {
 } from './TableScroll';
 // D28-003 — le piège de focus qui tient la promesse de `aria-modal="true"`.
 export { usePiegeFocus, elementsFocalisables, type OptionsPiegeFocus } from './useFocusTrap';
-export { useFermetureRetenue } from './useFermetureRetenue';
+export { HORS_LIGNE, useConfirmeParRelecture, useFermetureRetenue } from './useFermetureRetenue';
 export { DropdownMenu, type MenuItem } from './DropdownMenu';
 export { Breadcrumbs, type Crumb } from './Breadcrumbs';
 export { PageHeader, LiveBadge, TitreDansOngletContext, type PageHeaderProps } from './PageHeader';
@@ -49,7 +49,7 @@ export { EmptyState } from './EmptyState';
 // D25-001 — l'état d'échec, DISTINCT de l'état vide. `EmptyState` dit « il n'y
 // a rien » ; `QueryErrorState` dit « on n'a pas pu savoir, et voici pourquoi ».
 // Les confondre, c'était le défaut mesuré sur 31 écrans sur 35.
-export { QueryErrorState, type QueryErrorStateProps } from './QueryErrorState';
+export { QueryErrorState, RelecturePerdue, type QueryErrorStateProps } from './QueryErrorState';
 // D25-004 — le troisième cas, que `QueryErrorState` ne peut PAS décrire faute
 // d'objet `error` : le serveur répond 200 avec un corps vide. React Query tient
 // la requête pour RÉUSSIE et `data` reste absente — sans cette branche, l'écran

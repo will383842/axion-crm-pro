@@ -1,5 +1,6 @@
 /** DM2-INF — mises en forme françaises partagées par les pages d'infrastructure. */
 import { isAxiosError } from 'axios';
+import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import type { EtatFeu, PolitiqueDmarc, Boite } from './api';
 
 const FUSEAU = 'Europe/Paris';
@@ -66,9 +67,11 @@ export const MESSAGE_SERVEUR_GENERIQUE = 'Le serveur a rencontré un problème. 
 /**
  * Le message français d'une erreur de l'API (corps `Erreur`), sinon un texte de repli.
  * Le message du serveur n'est montré que pour une erreur 4xx ; en 5xx, un texte
- * générique. Les messages techniques connus deviennent une phrase simple.
+ * générique. Réponse perdue : le repli par défaut n'affirme pas que rien n'a changé. Les messages techniques connus deviennent une phrase simple.
  */
-export function messageErreur(erreur: unknown, repli = 'Le geste n’a pas pu être fait. Rien n’a été modifié. Réessayez dans un instant.'): string {
+export function messageErreur(erreur: unknown, repliChoisi?: string): string {
+  if (repliChoisi === undefined && reponsePerdue(erreur)) return `${GESTE_PERDU} Rechargez la page et regardez avant de recommencer.`;
+  const repli = repliChoisi ?? 'Le geste n’a pas pu être fait. Rien n’a été modifié. Réessayez dans un instant.';
   if (!isAxiosError(erreur)) return repli;
   const statut = erreur.response?.status;
   if (statut !== undefined && statut >= 500) return MESSAGE_SERVEUR_GENERIQUE;

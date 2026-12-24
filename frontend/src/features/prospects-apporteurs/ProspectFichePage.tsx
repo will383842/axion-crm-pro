@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
-import { Button, Card, Input, Modal, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
+import { Button, Card, HORS_LIGNE, Input, Modal, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
 import { api, qualifierErreur, reponsePerdue } from '@/lib/api';
 import { LIBELLES_CHAMPS, LigneOrigine, type Champ, type ValeurVue } from './origines';
 
@@ -211,7 +211,7 @@ export function ProspectFichePage() {
           </>
         }
       >
-        {attente && opposer.isPending ? <p role="status" className="text-sm">Enregistrement en cours : cette fenêtre reste ouverte jusqu’à la réponse du serveur, pour que l’opposition ne se perde pas.</p> : null}
+        {opposer.isPaused ? <p role="status" className="text-sm">{HORS_LIGNE}</p> : attente && opposer.isPending ? <p role="status" className="text-sm">Enregistrement en cours : cette fenêtre reste ouverte jusqu’à la réponse du serveur, pour que l’opposition ne se perde pas.</p> : null}
         {opposer.error !== null ? <p role="alert" className="text-sm text-red-800">{reponsePerdue(opposer.error)
             ? `La réponse du serveur s’est perdue : nous ne savons pas si l’opposition est enregistrée. Confirmez de nouveau : la demander deux fois est sans risque.${fiche.error !== null ? ' La fiche n’a pas pu être relue.' : ''}`
             : <>L’opposition n’est pas encore enregistrée : {messageErreur(opposer.error, 'demande refusée.')} Réessayez.</>}</p> : null}

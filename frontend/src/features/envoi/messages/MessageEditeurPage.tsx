@@ -9,7 +9,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { Plus, Send, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { Button, PageHeader, QueryErrorState, Skeleton } from '@/components/ui';
+import { Button, PageHeader, QueryErrorState, RelecturePerdue, Skeleton } from '@/components/ui';
+import { CREATION_PERDUE, GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { Bloc, CHAMP, Interrupteur } from '../creation/composants';
 import { useGestesMessages, useMessagesTypes, useMessageType, type MessageTypeEtat } from '../creation/api';
@@ -40,6 +41,7 @@ function depuisMessage(m: MessageTypeEtat | null): Brouillon {
 function Editeur({
   message,
   occupe,
+  fige,
   onEnregistrer,
   onRestaurer,
   onValider,
@@ -48,6 +50,8 @@ function Editeur({
 }: {
   message: MessageTypeEtat | null;
   occupe: boolean;
+  /** Envoi ou relecture de CE message en cours : ce qui serait tapé serait perdu à la réponse. */
+  fige: boolean;
   onEnregistrer: (b: Brouillon) => void;
   onRestaurer: (numero: number) => void;
   onValider: (numero: number) => void;
@@ -92,7 +96,7 @@ function Editeur({
       {infoTest ? <p role="status" className="mb-3 rounded-lg bg-sky-50 p-3 text-sm text-slate-900 ring-1 ring-sky-200">{infoTest}</p> : null}
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <div className="min-w-0 space-y-4">
+        <fieldset disabled={fige} className="min-w-0 space-y-4">
           <Bloc titre={message ? `Message · v${message.version_courante}` : 'Nouveau message'} etiquette="Message">
             <div className="space-y-4">
               <div>
@@ -139,7 +143,7 @@ function Editeur({
             </div>
           </Bloc>
           <BlocsReutilisables blocs={blocs.data?.blocs ?? []} onInserer={inserer} />
-        </div>
+        </fieldset>
 
         <div className="min-w-0 space-y-4">
           <ApercuMessage objet={b.objet} corps={b.corps} blocInformation={b.bloc} />
@@ -174,14 +178,22 @@ export function MessageEditeurPage() {
   const erreur = annonce?.de === ici && annonce.ton === 'erreur' ? annonce.texte : null;
   const occupe = gestes.creer.isPending || gestes.enregistrer.isPending || gestes.restaurer.isPending || gestes.valider.isPending || gestes.archiver.isPending;
   const message = nouveau ? null : (lecture.data ?? null);
+  const [perdu, setPerdu] = useState<string | null>(null);
+  const envoiDici = nouveau ? gestes.creer.isPending : [gestes.enregistrer, gestes.restaurer, gestes.valider, gestes.archiver].some((g) => g.isPending && g.variables?.id === messageId);
+  const fige = envoiDici || (perdu === ici && lecture.isFetching);
 
-  const effacerErreur = () => { setAnnonce((a) => (a?.ton === 'erreur' ? null : a)); };
+  const effacerErreur = () => { setPerdu(null); setAnnonce((a) => (a?.ton === 'erreur' ? null : a)); };
   /** Réponse arrivée quand un autre message est affiché : elle se dit à part, avec le nom du sien. */
   const dire = (de: string, nom: string, ton: 'info' | 'erreur', texte: string) => {
     if (affiche.current === de) setAnnonce({ de, ton, texte });
     else (ton === 'erreur' ? toast.error : toast.success)(`« ${nom} » : ${texte}`);
   };
   const surErreur = (de: string, nom: string) => (e: unknown) => {
+    if (reponsePerdue(e)) {
+      setPerdu(de);
+      dire(de, nom, 'erreur', de === 'nouveau' ? CREATION_PERDUE.replace('la liste', '« Tous les messages types »') : `${GESTE_PERDU} Regardez les versions et l’état du message avant de recommencer.`);
+      return;
+    }
     const corps = (e as { response?: { data?: { message?: string } } }).response?.data;
     dire(de, nom, 'erreur', corps?.message ?? 'Le geste n’a pas pu être fait. Réessayez dans un instant.');
   };
@@ -220,7 +232,8 @@ export function MessageEditeurPage() {
     />
   );
 
-  if (!nouveau && lecture.isError) {
+  // Relecture perdue : l'éditeur reste, avec le texte tapé.
+  if (!nouveau && lecture.isError && (lecture.data === undefined || !reponsePerdue(lecture.error))) {
     return (
       <div>
         {entete}
@@ -243,11 +256,13 @@ export function MessageEditeurPage() {
   return (
     <div>
       {entete}
+      {!nouveau && lecture.isError ? <RelecturePerdue onRetry={() => { void lecture.refetch(); }} /> : null}
       {erreur ? <p role="alert" className="mb-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-800 ring-1 ring-rose-200">{erreur}</p> : null}
       <Editeur
         key={`${message?.id ?? 'nouveau'}:${message?.version_courante ?? 0}:${message?.versions.length ?? 0}`}
         message={message}
-        occupe={occupe}
+        occupe={occupe || fige}
+        fige={fige}
         retourInfo={info}
         onEnregistrer={enregistrer}
         onRestaurer={(numero) => {

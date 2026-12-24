@@ -14,7 +14,7 @@ import { Link } from '@tanstack/react-router';
 import { Download, Hash, Megaphone, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { misAJour } from '@/lib/fraicheur';
-import { api, messageApiLisible } from '@/lib/api';
+import { api, CREATION_PERDUE, GESTE_PERDU, messageApiLisible, reponsePerdue } from '@/lib/api';
 import { telechargerBlob } from '@/features/listes/listes';
 import { useProduitsVisibles } from '@/features/socle/produits/useProduits';
 import {
@@ -180,6 +180,7 @@ export function TagsManagerPage() {
       setModalOpen(false);
     },
     onError: (err: unknown) => {
+      if (reponsePerdue(err)) { toast.error(CREATION_PERDUE); void qc.invalidateQueries({ queryKey: ['tags'] }); return; }
       const status = extractStatus(err);
       if (status === 409) {
         toast.error('Une étiquette porte déjà ce nom');
@@ -189,7 +190,7 @@ export function TagsManagerPage() {
     },
   });
 
-  const creation = useFermetureRetenue(createMutation.isPending, () => setModalOpen(false));
+  const creation = useFermetureRetenue(createMutation.isPending, () => setModalOpen(false), createMutation.isPaused);
 
   const deleteMutation = useMutation({
     mutationFn: async (id: number) => api.delete(`/tags/${id}`),
@@ -198,6 +199,7 @@ export function TagsManagerPage() {
       toast.success('Étiquette supprimée');
     },
     onError: (err: unknown) => {
+      if (reponsePerdue(err)) { toast.error(`${GESTE_PERDU} Regardez la liste avant de recommencer.`); void qc.invalidateQueries({ queryKey: ['tags'] }); return; }
       const status = extractStatus(err);
       if (status === 403) {
         toast.error('Impossible : les étiquettes automatiques ou proposées par l’IA sont protégées');
@@ -346,7 +348,8 @@ export function TagsManagerPage() {
 
       {/* Modal création */}
       <Modal open={modalOpen} onClose={creation.fermer} title="Nouvelle étiquette" size="md">
-        <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-1">
+        <form onSubmit={form.handleSubmit(onSubmit)}>
+          <fieldset disabled={createMutation.isPending} className="min-w-0 space-y-1">
           <FormField
             label="Nom"
             placeholder="Ex : VIP Client"
@@ -417,6 +420,7 @@ export function TagsManagerPage() {
             ) : null}
           </div>
 
+          </fieldset>
           {creation.avis}
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="ghost" onClick={creation.fermer}>

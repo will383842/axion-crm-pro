@@ -11,7 +11,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearch } from '@tanstack/react-router';
 import { Inbox } from 'lucide-react';
-import { EmptyState, KpiCard, PageHeader, QueryErrorState, Skeleton } from '@/components/ui';
+import { EmptyState, KpiCard, PageHeader, QueryErrorState, RelecturePerdue, Skeleton } from '@/components/ui';
+import { reponsePerdue } from '@/lib/api';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { OngletsReponses } from './OngletsReponses';
 import { ConfirmationCrm, type ConfirmationGeste } from './composants/ConfirmationCrm';
@@ -43,7 +44,8 @@ export function ReponsesPage() {
   const liste = useListeReponses('a_traiter', '', classe, contactId);
   const classer = useClasser();
   const [choix, setChoix] = useState<string | null>(null);
-  const [stopOuvert, setStopOuvert] = useState(false);
+  /** La réponse visée par la fenêtre du STOP : si elle quitte la liste, la fenêtre ne s'ouvre pas sur la personne suivante. */
+  const [stopPour, setStopPour] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<ConfirmationGeste | null>(null);
   const dernierRang = useRef(0);
   const detailRef = useRef<HTMLDivElement>(null);
@@ -54,6 +56,7 @@ export function ReponsesPage() {
   const rang = rangChoisi >= 0 ? rangChoisi : Math.min(dernierRang.current, Math.max(0, reponses.length - 1));
   const courante = reponses[rang];
   const selection = courante ? String(courante.id) : null;
+  const stopOuvert = stopPour !== null && stopPour === selection;
 
   useEffect(() => {
     if (rangChoisi >= 0) dernierRang.current = rangChoisi;
@@ -61,7 +64,7 @@ export function ReponsesPage() {
 
   const choisir = useCallback((id: string) => {
     setChoix(id);
-    setStopOuvert(false);
+    setStopPour(null);
     if (window.matchMedia('(max-width: 1023px)').matches) detailRef.current?.scrollIntoView?.({ block: 'start' });
   }, []);
 
@@ -78,7 +81,7 @@ export function ReponsesPage() {
           { onSuccess: (r) => r.resume_crm && setConfirmation({ nom: nomComplet(courante), resume: r.resume_crm }) },
         );
       } else if (touche === 's' && selection) {
-        setStopOuvert(true);
+        setStopPour(selection);
       } else {
         return;
       }
@@ -115,12 +118,13 @@ export function ReponsesPage() {
           <Skeleton className="h-24 w-full" />
           <Skeleton className="h-72 w-full" />
         </div>
-      ) : liste.isError ? (
+      ) : liste.isError && (liste.data === undefined || !reponsePerdue(liste.error)) ? (
         <div className="mt-4">
           <QueryErrorState error={liste.error} contexte="les réponses" onRetry={() => void liste.refetch()} />
         </div>
       ) : (
         <>
+          {liste.isError ? <RelecturePerdue onRetry={() => void liste.refetch()} /> : null}
           <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
             <KpiCard label="Intéressées" value={interessees} sublabel="à rappeler" tone="emerald" />
             <KpiCard label="À traiter" value={total} sublabel="réponses en attente" tone="sky" />
@@ -144,7 +148,7 @@ export function ReponsesPage() {
                       key={selection}
                       id={selection}
                       stopOuvert={stopOuvert}
-                      onStopOuvert={setStopOuvert}
+                      onStopOuvert={(ouvert) => setStopPour((p) => (ouvert ? selection : p === selection ? null : p))}
                       onGeste={(nom, resume) => setConfirmation({ nom, resume })}
                     />
                   ) : null}

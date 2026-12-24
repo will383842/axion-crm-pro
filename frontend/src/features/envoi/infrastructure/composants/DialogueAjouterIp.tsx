@@ -36,7 +36,7 @@ export function DialogueAjouterIp({ ouvert, fermer }: { ouvert: boolean; fermer:
   const domaineId = domaineChoisi || domaines.data?.data[0]?.id || '';
   const adresse = adresseSaisie ?? (enDemo() ? prochaineAdresseLibre(liste.flatMap((s) => s.adresses_ip.map((i) => i.adresse))) : '');
   const occupe = ajouter.isPending || appliquer.isPending;
-  const retenue = useFermetureRetenue(occupe, fermer);
+  const retenue = useFermetureRetenue(occupe, fermer, ajouter.isPaused || appliquer.isPaused);
   // Tant que le serveur ou le domaine est inconnu, l'ajout partirait sans lui et serait refusé : boutons fermés, et la raison est dite.
   const pret = serveurId !== '' && domaineId !== '';
   const enPanne = serveurs.isError || domaines.isError;

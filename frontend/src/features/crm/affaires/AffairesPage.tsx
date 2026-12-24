@@ -12,6 +12,7 @@ import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Briefcase, CalendarClock, CheckCheck, TrendingUp } from 'lucide-react';
 import { Button, Card, EmptyState, KpiCard, Modal, PageHeader, QueryErrorState, Skeleton, SiDroit, useFermetureRetenue } from '@/components/ui';
+import { GESTE_PERDU, reponsePerdue } from '@/lib/api';
 import { OngletsTableauDeBord } from '@/features/dashboard/OngletsTableauDeBord';
 import { NOM_DU_PRODUIT, useProduitCourant } from '@/features/socle/produit/useProduitCourant';
 import { useAffaires, useDeplacerAffaire } from './api';
@@ -82,7 +83,7 @@ function FenetreRaison({ affaire, onFermer }: { affaire: Affaire | null; onFerme
     deplacer.reset();
     onFermer();
   }
-  const retenue = useFermetureRetenue(deplacer.isPending, fermer);
+  const retenue = useFermetureRetenue(deplacer.isPending, fermer, deplacer.isPaused);
   return (
     <Modal open={affaire !== null} onClose={retenue.fermer} title="Perdre cette affaire ?" description={affaire ? `${affaire.entreprise} passera en « Perdu ». Rien n’est supprimé.` : undefined}>
       <div className="flex flex-col gap-3">
@@ -97,7 +98,7 @@ function FenetreRaison({ affaire, onFermer }: { affaire: Affaire | null; onFerme
             ))}
           </select>
         </label>
-        {deplacer.isError ? <p role="alert" className="text-sm text-rose-700">Le déplacement n’a pas pu être enregistré. Réessayez.</p> : null}
+        {deplacer.isError ? <p role="alert" className="text-sm text-rose-700">{reponsePerdue(deplacer.error) ? `${GESTE_PERDU} Regardez la colonne « Perdu » avant de recommencer.` : 'Le déplacement n’a pas pu être enregistré. Réessayez.'}</p> : null}
         {retenue.avis}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={retenue.fermer}>
@@ -122,7 +123,7 @@ function FenetreRaison({ affaire, onFermer }: { affaire: Affaire | null; onFerme
 function AffairesPageDemo() {
   const produit = useProduitCourant();
   const { data, isLoading, error, refetch } = useAffaires();
-  const deplacer = useDeplacerAffaire(() => toast.error('L’affaire n’a pas été déplacée.'));
+  const deplacer = useDeplacerAffaire((e) => toast.error(reponsePerdue(e) ? `${GESTE_PERDU} Regardez où se trouve l’affaire avant de recommencer.` : 'L’affaire n’a pas été déplacée.'));
   const [aPerdre, setAPerdre] = useState<Affaire | null>(null);
 
   function onDeplacer(affaire: Affaire, etape: EtapeAffaire) {

@@ -8,6 +8,8 @@
 use App\Contracts\AnnuaireEntreprisesClient;
 use App\Contracts\InseeClient;
 use App\Contracts\LLMClient;
+use App\Crm\Doublons\FusionFiches;
+use App\Crm\Doublons\Rapprochement;
 use App\Crm\Opposition\StatutOpposition;
 use App\Data\Email\SmtpProbeResult;
 use App\Data\LLM\LLMRequestData;
@@ -26,6 +28,7 @@ use App\Services\Legal\MentionsLegalesScraperService;
 use App\Services\Scraping\GooglePlacesClient;
 use App\Services\Waterfall\WaterfallOrchestrator;
 use App\Support\ListeSuppression;
+use App\Support\WorkspaceContext;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Database\Seeders\ScrapingSourcesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -795,3 +798,19 @@ test('réponse Google déjà en cache : aucun appel, donc la clé d’empreinte 
     'résultat sans numéro' => [['id' => 'zz'], false],
     'résultat avec un numéro' => [['id' => 'zz', 'internationalPhoneNumber' => '+33 1 99 00 00 03'], true],
 ]);
+
+test('cascade après une fusion : le standard refusé par un homonyme resté sur la fiche absorbée n’est pas réécrit', function (bool $refus) {
+    $ws = F::espace();
+    $a = F::sansSiren($ws, 'ZZ LIBRE', ['postcode' => '69010']);
+    $b = F::fiche($ws, 'ZZ LIBRE', ['postcode' => '69010']);
+    F::contact($ws, $a, 'Zed', 'ZZJUMEAU', ['phone' => '01 99 00 00 01', 'metadata' => json_encode($refus ? ['telephone_ecarte_le' => '2026-12-01'] : (object) [])]);
+    $jumeau = F::contact($ws, $b, 'Zed', 'ZZJUMEAU', ['phone' => null]);
+    WorkspaceContext::run($ws, fn () => app(FusionFiches::class)->fusionner($ws, $b, $a, Rapprochement::NOM_CP, FusionFiches::MODE_MANUEL, null, null, 'test'));
+    DB::table('contacts')->where('id', $jumeau)->update(['phone' => null]);
+
+    gcJob($ws, $b);
+
+    $c = gcCoordonnees($b);
+    expect($c['tel'])->toBe($refus ? '0199000002' : '0199000001')
+        ->and($c['canaux']['phones'])->toBe($refus ? ['0199000002'] : ['0199000001', '0199000002']);
+})->with(['refusé' => [true], 'témoin' => [false]]);

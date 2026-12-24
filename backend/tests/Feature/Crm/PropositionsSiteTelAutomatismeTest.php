@@ -153,6 +153,7 @@ test('téléphone opposé entre la proposition et la décision : jamais écrit, 
     'contact de la fiche opposé à la presse' => [fn (string $ws, int $id) => F::contact($ws, $id, 'Zoe', 'ZZPRESSE', [
         'phone' => '01 99 00 00 01', 'metadata' => json_encode(['opposition_presse_le' => '2026-10-01']),
     ])],
+    'contact resté sur une fiche absorbée' => [fn (string $ws, int $id) => F::refusChezUneAbsorbee($ws, $id, '01 99 00 00 01')],
     'clé d empreinte absente : oppositions illisibles' => [fn () => config(['crm.provenance_tiers.cle_empreinte_telephone' => null])],
 ]);
 

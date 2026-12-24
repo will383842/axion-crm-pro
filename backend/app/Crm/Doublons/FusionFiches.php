@@ -158,6 +158,12 @@ final class FusionFiches
     /** Coordonnées d'une personne recopiées sur son homonyme de la fiche gardée. */
     private const CHAMPS_PERSONNE = ['email', 'email_status', 'phone', 'linkedin_url'];
 
+    /**
+     * `contacts.metadata`, posée par l'ANNULATION : les homonymes de l'autre fiche qui ont refusé (identifiants, jamais un numéro). Les fiches ne
+     * sont plus liées ; sans elle, le refus d'un standard qu'ils portent serait perdu. Elle ferme le NUMÉRO, elle ne marque personne.
+     */
+    public const CLE_REFUS_ANNULEE = 'refus_fusion_annulee';
+
     /** Bornes de `ancresAbsorbees` : niveaux de chaîne, fiches absorbées. */
     public const ANCRES_NIVEAUX_MAX = 16;
 
@@ -750,7 +756,8 @@ final class FusionFiches
             if (! $permis['opposee']) {
                 // Un homonyme RESTE sur la fiche absorbée, son refus aussi (marque seule, rien au registre : un standard). Fusions en chaîne :
                 // il peut être resté plus haut, et la marque portée par son jumeau n'a pas de numéro. On écarte le NUMÉRO, sans marquer personne.
-                $refuses = ValeurOpposee::refusesParContacts($ws, self::absorbeesDans($ws, [(int) $garde->id, (int) $absorbee->id]), $permis['numeros']);
+                // La gardée et ce qu'elle a absorbé viennent d'être lus par `filtrer`.
+                $refuses = ValeurOpposee::refusesParContacts($ws, self::absorbeesDans($ws, [(int) $absorbee->id]), $permis['numeros']);
                 $permis['numeros'] = array_values(array_diff($permis['numeros'], $refuses));
             }
             // Un profil illisible n'est pas une opposition : seuls les profils reconnus sont demandés.
@@ -768,7 +775,7 @@ final class FusionFiches
      * @param  list<int>  $fiches
      * @return list<int>
      */
-    private static function absorbeesDans(string $ws, array $fiches): array
+    public static function absorbeesDans(string $ws, array $fiches): array
     {
         return array_map(static fn (stdClass $l): int => (int) $l->id, array_values(DB::select(
             'WITH RECURSIVE ch(id) AS (SELECT unnest(?::bigint[])
@@ -776,6 +783,34 @@ final class FusionFiches
              SELECT id FROM ch',
             [self::tableau($fiches), $ws],
         )));
+    }
+
+    /**
+     * Avant d'annuler : l'homonyme de la fiche gardée retient qui, de l'autre côté, a refusé ({@see self::CLE_REFUS_ANNULEE}), même resté plus haut
+     * dans une chaîne de fusions, ou déjà retenu par une annulation précédente. Aucun refus : rien n'est écrit.
+     */
+    private static function retenirRefus(string $ws, int $absorbeeId, int $contactAbsorbe, int $contactGarde): void
+    {
+        $cle = self::CLE_REFUS_ANNULEE;
+        $refus = [];
+        foreach (DB::select(
+            "WITH RECURSIVE ch(fiche, contact) AS (SELECT ?::bigint, ?::bigint
+                UNION SELECT ff.absorbee_id, (j ->> 'absorbee_contact')::bigint FROM ch JOIN fusions_fiches ff ON ff.garde_id = ch.fiche
+                       CROSS JOIN LATERAL jsonb_array_elements(ff.journal -> 'jumeaux') j
+                 WHERE ff.workspace_id = ? AND ff.annulee_at IS NULL AND (j ->> 'garde_contact')::bigint = ch.contact)
+             SELECT id, " . ValeurOpposee::CONTACT_REFUSE . " AS refuse, metadata ->> '{$cle}' AS retenus FROM contacts
+              WHERE workspace_id = ? AND id = ANY(ARRAY(SELECT contact FROM ch UNION SELECT ?::bigint))",
+            [$absorbeeId, $contactAbsorbe, $ws, $ws, $contactGarde],
+        ) as $c) {
+            $refus = [...$refus, ...($c->refuse && (int) $c->id !== $contactGarde ? [(int) $c->id] : []), ...(array) json_decode((string) $c->retenus, true)];
+        }
+        if ($refus !== []) {
+            DB::update(
+                "UPDATE contacts SET metadata = CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END || jsonb_build_object('{$cle}', ?::jsonb)
+                  WHERE workspace_id = ? AND id = ?",
+                [json_encode(array_values(array_unique($refus)), JSON_THROW_ON_ERROR), $ws, $contactGarde],
+            );
+        }
     }
 
     /**
@@ -1170,6 +1205,7 @@ final class FusionFiches
             if (! is_array($j)) {
                 continue;
             }
+            self::retenirRefus($ws, $absorbeeId, (int) ($j['absorbee_contact'] ?? 0), (int) ($j['garde_contact'] ?? 0));
             foreach ((array) ($j['champs'] ?? []) as $col => $v) {
                 if (in_array($col, self::CHAMPS_PERSONNE, true)) {
                     $remettre('contacts', (string) $col, (int) ($j['garde_contact'] ?? 0), $v, 'jumeaux.' . $rang . '.' . $col);

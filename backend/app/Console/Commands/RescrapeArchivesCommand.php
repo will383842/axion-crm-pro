@@ -66,7 +66,7 @@ class RescrapeArchivesCommand extends Command
             return self::FAILURE;
         }
 
-        // Espace par espace, contexte posé : sans lui, la RLS cache toutes les fiches. Une organisation opposée ne serait jamais complétée :
+        // Espace par espace, contexte posé : sans lui, la RLS cache toutes les fiches. Une fiche opposée (SIREN ou adresse connue) ne serait jamais complétée :
         // laissée dans la sélection, elle y prendrait une place chaque mois. On lit donc par lots jusqu'à avoir assez de fiches libres.
         $companies = new Collection;
         $code = $this->dansChaqueEspaceActif(function (string $espace) use (&$companies, $workspace, $limit, $reason, $ageDays): int {
@@ -80,9 +80,9 @@ class RescrapeArchivesCommand extends Command
                 ->where('updated_at', '<', now()->subDays($ageDays))
                 ->orderBy('updated_at', 'asc')
                 ->orderBy('id')
-                ->select(['id', 'workspace_id', 'siren', 'denomination', 'updated_at']);
+                ->select(['id', 'workspace_id', 'siren', 'denomination', 'email_generic', 'updated_at']);
             foreach ($fiches->lazy($limit)->chunk($limit) as $lot) {
-                $opposees = GardeCoordonnees::organisationsOpposees($espace, $lot->mapWithKeys(static fn (Company $c): array => [(int) $c->id => (string) $c->siren])->all());
+                $opposees = GardeCoordonnees::fichesOpposees($espace, $lot->mapWithKeys(static fn (Company $c): array => [(int) $c->id => ['email' => $c->email_generic, 'siren' => $c->siren]])->all());
                 $libres = $libres->concat($lot->reject(static fn (Company $c): bool => isset($opposees[(int) $c->id])))->take($limit);
                 if ($libres->count() >= $limit) {
                     break;

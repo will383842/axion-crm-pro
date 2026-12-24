@@ -3,10 +3,13 @@
 namespace App\Crm\Propositions;
 
 use App\Crm\Collecte\NumeroOppose;
+use App\Crm\Doublons\FusionFiches;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Telephone\NormaliseurTelephone;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
+use stdClass;
 
 /**
  * « Cette coordonnée, qu'on s'apprête à écrire sur une fiche, est-elle opposée ? » (V3-15, V3-16). LECTURE SEULE.
@@ -16,9 +19,13 @@ use RuntimeException;
  */
 final class ValeurOpposee
 {
+    /** `contacts.metadata` : ce contact refuse les appels, ou s'est opposé à la presse. */
+    public const CONTACT_REFUSE = "COALESCE(metadata ->> 'telephone_ecarte_le', metadata ->> 'opposition_presse_le') IS NOT NULL";
+
     /**
      * Ceux de ces numéros qui sont opposés : `NumeroOppose` (opt_out toutes portées, registres), ou portés par un contact de l'entreprise
-     * qui refuse les appels (`EcartTelephone`) ou s'est opposé à la presse (`LienJournalisteContact`). Tous, si l'organisation est opposée.
+     * qui refuse les appels (`EcartTelephone`) ou s'est opposé à la presse (`LienJournalisteContact`), y compris un homonyme resté sur une
+     * fiche qu'elle a absorbée. Tous, si l'organisation est opposée.
      *
      * @param  list<string>  $numeros
      * @param  string|null  $siren  celui de l'entreprise à qui le numéro serait rattaché
@@ -33,11 +40,13 @@ final class ValeurOpposee
             return $numeros;
         }
 
-        return $companyId === null ? $opposes : array_values(array_unique([...$opposes, ...self::refusesParContacts($workspaceId, [$companyId], $numeros)]));
+        return $companyId === null || $numeros === [] ? $opposes
+            : array_values(array_unique([...$opposes, ...self::refusesParContacts($workspaceId, FusionFiches::absorbeesDans($workspaceId, [$companyId]), $numeros)]));
     }
 
     /**
-     * Ceux de ces numéros que porte un contact de l'une de ces fiches qui refuse les appels ou s'est opposé à la presse.
+     * Ceux de ces numéros que porte un contact de l'une de ces fiches qui refuse les appels ou s'est opposé à la presse, ou l'homonyme d'un
+     * contact de ces fiches connu par une fusion annulée depuis (`FusionFiches::CLE_REFUS_ANNULEE`).
      *
      * @param  list<int>  $companyIds
      * @param  list<string>  $numeros
@@ -47,9 +56,13 @@ final class ValeurOpposee
     {
         // Corbeille COMPRISE (deleted_at ignoré exprès) : un refus reste un refus. Les fiches sans numéro sont écartées APRÈS la lecture :
         // demandé à Postgres, « phone non nul » lui ferait lire en entier l'index des numéros au lieu de chercher par fiche.
-        $refus = DB::table('contacts')->where('workspace_id', $workspaceId)->whereIn('company_id', $companyIds)
-            ->whereRaw("COALESCE(metadata ->> 'telephone_ecarte_le', metadata ->> 'opposition_presse_le') IS NOT NULL")->pluck('phone')
-            ->map(static fn (mixed $p): ?string => NormaliseurTelephone::normaliser((string) $p))->filter()->all();
+        $lire = static fn (string $colonne, array $ids): Collection => DB::table('contacts')->where('workspace_id', $workspaceId)->whereIn($colonne, $ids)
+            ->whereRaw('(' . self::CONTACT_REFUSE . " OR metadata -> '" . FusionFiches::CLE_REFUS_ANNULEE . "' IS NOT NULL)")
+            ->selectRaw('phone, ' . self::CONTACT_REFUSE . " AS refuse, metadata ->> '" . FusionFiches::CLE_REFUS_ANNULEE . "' AS homonymes")->get();
+        $lus = $lire('company_id', $companyIds);
+        $homonymes = array_merge([], ...$lus->map(static fn (stdClass $c): array => (array) json_decode((string) $c->homonymes, true))->all());
+        $telephones = ($homonymes === [] ? $lus : $lus->concat($lire('id', $homonymes)))->where('refuse', true)->pluck('phone');
+        $refus = $telephones->map(static fn (mixed $p): ?string => NormaliseurTelephone::normaliser((string) $p))->filter()->all();
 
         return array_values(array_filter($numeros, static fn (string $n): bool => in_array(NormaliseurTelephone::normaliser($n), $refus, true)));
     }

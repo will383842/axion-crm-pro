@@ -23,7 +23,9 @@
  */
 
 use App\Crm\Doublons\FusionFiches;
+use App\Crm\Doublons\Rapprochement;
 use App\Crm\FichesProtegees;
+use App\Crm\Propositions\ValeurOpposee;
 use App\Services\Audit\AuditHashChain;
 use App\Support\WorkspaceContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -287,6 +289,39 @@ test('détection, fusion et annulation : chaque requête est servie par un index
     foreach (DSI_INDEX_ATTENDUS as $groupe) {
         expect(array_intersect($groupe, array_keys($vus)))->not->toBe([], 'aucun de ces index n a servi : ' . implode(', ', $groupe));
     }
+});
+
+test('contrôle d’un numéro après une fusion, puis après son annulation : servi par les index existants, avec des fusions en cours en volume', function () {
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('cle-fictive-', 4)]);
+    $this->mock(AuditHashChain::class)->shouldReceive('record')->andReturn(1);
+    $ws = F::espace('zz-doublons-numero');
+    $garde = F::fiche($ws, 'ZZ Numero');
+    $absorbee = F::sansSiren($ws, 'ZZ Numero');
+    F::contact($ws, $garde, 'Zed', 'ZZJUMEAU');
+    F::contact($ws, $absorbee, 'Zed', 'ZZJUMEAU', ['phone' => '0400000010', 'metadata' => json_encode(['telephone_ecarte_le' => '2026-12-01'])]);
+    dsiSemerVolume($ws);
+    DB::update('UPDATE fusions_fiches SET annulee_at = NULL WHERE workspace_id = ? AND garde_id % 2 = 0', [$ws]);
+    DB::statement('ANALYZE fusions_fiches');
+    $controle = function () use ($ws, $garde): void {
+        expect(WorkspaceContext::run($ws, fn (): array => ValeurOpposee::telephones($ws, $garde, ['0400000010', '0400000099'], null)))->toBe(['0400000010']);
+    };
+    $fusions = app(FusionFiches::class);
+    $id = WorkspaceContext::run($ws, fn (): int => $fusions->fusionner($ws, $garde, $absorbee, Rapprochement::NOM_CP, FusionFiches::MODE_MANUEL));
+
+    $requetes = array_merge(dsiCapturer($controle), dsiCapturer(fn () => WorkspaceContext::run($ws, fn () => $fusions->annuler($ws, $id))), dsiCapturer($controle));
+
+    DB::statement('SET LOCAL enable_seqscan = off');
+    $vus = [];
+    expect(dsiDefauts($requetes, $vus))->toBe([]);
+    // `dsiDefauts` ne lit pas les requêtes qui commencent par WITH : les deux chaînes de fusions sont demandées ici.
+    $chaines = array_values(array_filter($requetes, static fn (array $r): bool => str_starts_with($r['sql'], 'WITH RECURSIVE')));
+    expect($chaines)->toHaveCount(3);
+    foreach ($chaines as $r) {
+        $defauts = [];
+        dsiVerifier(dsiPlan($r['sql'], $r['bindings']), $vus, $defauts);
+        expect($defauts)->toBe([]);
+    }
+    expect($vus)->toHaveKey('idx_fusions_fiches_garde');
 });
 
 test('TÉMOIN — la sonde refuse un index lu pour TOUT L ESPACE', function () {

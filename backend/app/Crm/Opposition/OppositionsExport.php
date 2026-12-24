@@ -6,7 +6,6 @@ use App\Crm\Collecte\NumeroOppose;
 use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Telephone\NumerosDuChamp;
 use App\Models\Company;
-use App\Support\LinkedinSlug;
 use Closure;
 use Illuminate\Database\Eloquent\Collection as Fiches;
 use Illuminate\Support\Collection;
@@ -70,12 +69,13 @@ final class OppositionsExport
     }
 
     /**
-     * Les adresses à fermer : opposées elles-mêmes, ou portées par une organisation opposée (une seule suffit).
+     * Les adresses à fermer : opposées elles-mêmes, ou portées par une organisation ou un profil LinkedIn opposé (un seul suffit).
      *
      * @param  array<string, list<mixed>>  $sirensParAdresse
+     * @param  array<string, list<mixed>>  $liensParAdresse  profils LinkedIn des personnes qui portent l'adresse
      * @return array<string, true>
      */
-    public function adresses(array $sirensParAdresse): array
+    public function adresses(array $sirensParAdresse, array $liensParAdresse = []): array
     {
         $lignes = [];
         foreach ($sirensParAdresse as $email => $sirens) {
@@ -84,7 +84,19 @@ final class OppositionsExport
             }
         }
 
-        return array_fill_keys(array_map(static fn (int $i): string => $lignes[$i]['email'], array_keys($this->opposees($lignes))), true);
+        $fermees = array_fill_keys(array_map(static fn (int $i): string => $lignes[$i]['email'], array_keys($this->opposees($lignes))), true);
+        $liens = array_values(array_unique(array_filter(array_merge([], ...array_values($liensParAdresse)), is_string(...))));
+        $refuses = [];
+        foreach (array_chunk($liens, self::ADRESSES) as $paquet) {
+            $refuses += array_flip(array_intersect_key($paquet, $this->profils($paquet)));
+        }
+        foreach ($refuses === [] ? [] : $liensParAdresse as $email => $siens) {
+            if (array_intersect_key(array_flip(array_filter($siens, is_string(...))), $refuses) !== []) {
+                $fermees[$email] = true;
+            }
+        }
+
+        return $fermees;
     }
 
     /**
@@ -106,19 +118,16 @@ final class OppositionsExport
     }
 
     /**
-     * Parmi ces profils, ceux qui sont opposés. Un lien illisible (page d'entreprise…) ne prouve aucun refus.
+     * Les liens dont le profil LinkedIn est opposé ({@see StatutOpposition::liensRefuses()}).
      *
      * @template K of array-key
      *
      * @param  array<K, mixed>  $liens
      * @return array<K, true>
      */
-    private function profils(array $liens): array
+    public function profils(array $liens): array
     {
-        $lisibles = array_filter($liens, static fn (mixed $l): bool => is_string($l) && LinkedinSlug::normalize($l) !== null);
-        $opposes = $lisibles === [] ? [] : $this->lire(fn (): array => (new StatutOpposition)->profilsOpposes($this->espace, array_values($lisibles)));
-
-        return array_map(static fn (): bool => true, array_filter($lisibles, static fn (string $l): bool => $opposes[$l] ?? true));
+        return array_filter($liens) === [] ? [] : $this->lire(fn (): array => (new StatutOpposition)->liensRefuses($this->espace, $liens));
     }
 
     /**
@@ -173,25 +182,35 @@ final class OppositionsExport
                 }
             }
         }
-        $opposees = $this->opposees($lignes) + $this->profils($liens);
+        $refusees = $this->profils($liens);
+        $opposees = $this->opposees($lignes) + $refusees;
         $etats = $this->etats(array_keys($telephones));
         $numeros = $this->numeros($standards, array_values($telephones));
 
         $gardees = $lot->reject(static fn (Company $f): bool => isset($opposees["f{$f->id}"]))->values();
         $this->lignesExclues += $lot->count() - $gardees->count();
         foreach ($gardees as $f) {
-            $personnes = $f->contacts->reject(static fn ($c): bool => isset($opposees["c{$c->id}"]))->values();
-            $adresseFermee = $personnes->count() < $f->contacts->count() || isset($opposees["g{$f->id}"]);
+            // Qui refuse par son profil refuse partout : ni son adresse ni son numéro ne ressortent par la fiche ou par un collègue.
+            $fermes = $siennes = []; // numéros et adresses fermés des personnes de la fiche
+            foreach ($f->contacts as $c) {
+                if (isset($refusees["c{$c->id}"])) {
+                    array_push($fermes, ...NumerosDuChamp::lire((string) $c->phone));
+                    array_push($siennes, ...FormesAdresse::variantes((string) $c->email));
+                }
+            }
+            $sienne = static fn (?string $email): bool => $siennes !== [] && array_intersect(FormesAdresse::variantes((string) $email), $siennes) !== [];
+            $personnes = $f->contacts->reject(static fn ($c): bool => isset($opposees["c{$c->id}"]) || $sienne($c->email))->values();
+            $generiqueFermee = isset($opposees["g{$f->id}"]) || $sienne($f->email_generic);
+            $adresseFermee = $personnes->count() < $f->contacts->count() || $generiqueFermee;
             $this->valeursFermees += $f->contacts->count() - $personnes->count();
-            $fermes = []; // numéros fermés des personnes de la fiche : son standard ne les redonne pas
             foreach ($personnes as $c) {
-                if (isset($telephones[$c->id]) && ($etats[$c->id] !== StatutTelephone::OUVERT || isset($numeros[$c->phone]))) {
+                if (isset($telephones[$c->id]) && ($etats[$c->id] !== StatutTelephone::OUVERT || isset($numeros[$c->phone]) || array_intersect(NumerosDuChamp::lire((string) $c->phone), $fermes) !== [])) {
                     array_push($fermes, ...NumerosDuChamp::lire((string) $c->phone));
                     $c->phone = null;
                     $this->valeursFermees++;
                 }
             }
-            if (isset($opposees["g{$f->id}"])) {
+            if ($generiqueFermee) {
                 $f->email_generic = null;
                 $this->valeursFermees++;
             }

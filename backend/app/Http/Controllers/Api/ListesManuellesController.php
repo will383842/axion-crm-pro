@@ -214,7 +214,7 @@ class ListesManuellesController extends ApiController
                 'm.id', 'm.origine', 'm.ajoute_le', 'm.company_id', 'm.contact_id',
                 'c.id as organisation_id', 'c.denomination', 'c.siren', 'c.email_generic',
                 'c.deleted_at as organisation_supprimee_le',
-                'ct.first_name', 'ct.last_name', 'ct.role', 'ct.email', 'ct.deleted_at as personne_supprimee_le',
+                'ct.first_name', 'ct.last_name', 'ct.role', 'ct.email', 'ct.linkedin_url', 'ct.deleted_at as personne_supprimee_le',
             ])
             ->map(static function (\stdClass $l): \stdClass {
                 $l->type = $l->contact_id !== null ? 'personne' : 'organisation';
@@ -244,11 +244,13 @@ class ListesManuellesController extends ApiController
             $juger["g{$i}"] = ['email' => $l->email === null ? $l->email_generic : null, 'siren' => null];
         }
         try {
-            $opposees = (new OppositionsExport($espace))->opposees($juger);
+            $oppositions = new OppositionsExport($espace);
+            $opposees = $oppositions->opposees($juger) + $oppositions->profils($lignes->mapWithKeys(static fn (\stdClass $l, int $i): array => ["r{$i}" => $l->linkedin_url])->all());
         } catch (ExportRefuse) {
             $opposees = null;
         }
         foreach ($lignes as $i => $l) {
+            unset($l->linkedin_url); // lu pour juger, jamais rendu
             $l->export = match (true) {
                 $opposees === null => 'illisible',
                 isset($opposees["r{$i}"]) => 'retiree',

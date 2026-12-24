@@ -7,6 +7,7 @@ use App\Crm\Presse\SiteMedia;
 use App\Crm\Sites\QuarantaineSite;
 use App\Crm\Taxonomy;
 use App\Models\Media;
+use App\Support\CelluleCsv;
 use App\Support\FichierCsv;
 use App\Support\MasquageCoordonnees;
 use App\Support\PlafondExport;
@@ -320,7 +321,7 @@ class MediaController extends ApiController
             // Plafond partagé (constat G41-007) : cf. App\Support\PlafondExport.
             $tronque = PlafondExport::parcourirParLots($query, function (Collection $lot) use ($out, $oppositions): void {
                 foreach ($oppositions->fermerLignes($lot, numeros: true) as $m) {
-                    fputcsv($out, [
+                    fputcsv($out, CelluleCsv::ligne([
                         $m->name,
                         $m->media_type,
                         $m->media_family === 'audiovisual_production' ? 'Production audiovisuelle' : 'Rédactionnel',
@@ -337,7 +338,7 @@ class MediaController extends ApiController
                         $m->phone,
                         $m->cppap_number,
                         $m->arcom_id,
-                    ]);
+                    ]));
                 }
             });
             if ($tronque) {

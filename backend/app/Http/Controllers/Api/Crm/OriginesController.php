@@ -242,6 +242,8 @@ class OriginesController extends ConsoleController
                 $requete->whereNull('companies.insee_non_diffusible_le');
                 $requete->whereRaw('NOT ' . QuarantaineSite::personneLettreSql('personnes', 'companies'));
                 $requete->whereRaw('NOT ' . ProvenanceTiers::informationInsuffisanteSql('personnes', 'contact_id'));
+                // Le profil LinkedIn du contact relié : s'il est opposé, la personne ne sort pas (`fermerLignes`).
+                $requete->selectRaw('(SELECT ct.linkedin_url FROM contacts ct WHERE ct.id = personnes.contact_id AND ct.workspace_id = personnes.workspace_id) AS linkedin_url');
                 [$cond, $bindings] = RequetesOrigines::conditionPersonnes($espace, $f);
                 $requete->whereRaw($cond, $bindings);
 

@@ -137,9 +137,12 @@ export function resumerAjout(b: BilanAjout): string {
   return `${morceaux.join(', ')}.`;
 }
 
-/** Télécharge un CSV (séparateur « ; », BOM pour Excel) — rien ne quitte le navigateur. */
+/**
+ * Télécharge un CSV (séparateur « ; », BOM pour Excel) — rien ne quitte le navigateur. Une cellule qui s'ouvrirait comme une formule est
+ * précédée d'une apostrophe : même règle que `CelluleCsv` côté serveur.
+ */
 export function telechargerCsv(nom: string, entetes: string[], lignes: string[][]): void {
-  const cellule = (v: string) => `"${v.replace(/"/g, '""')}"`;
+  const cellule = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replace(/"/g, '""')}"`;
   const corps = [entetes, ...lignes].map((l) => l.map(cellule).join(';')).join('\r\n');
   telechargerBlob(nom, new Blob([`\uFEFF${corps}`], { type: 'text/csv;charset=utf-8' }));
 }

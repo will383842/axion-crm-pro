@@ -11,6 +11,7 @@ use App\Http\Controllers\Concerns\VerrouOptimiste;
 use App\Http\Requests\StoreJournalistRequest;
 use App\Http\Requests\UpdateJournalistRequest;
 use App\Models\Journalist;
+use App\Support\CelluleCsv;
 use App\Support\FichierCsv;
 use App\Support\LinkedinSlug;
 use App\Support\MasquageCoordonnees;
@@ -244,7 +245,7 @@ class JournalistsController extends ApiController
             // Plafond partagé (constat G41-007) : cf. App\Support\PlafondExport.
             $tronque = PlafondExport::parcourirParLots($query, function (Collection $lot) use ($out, $oppositions): void {
                 foreach ($oppositions->fermerLignes($lot, numeros: true) as $j) {
-                    fputcsv($out, [
+                    fputcsv($out, CelluleCsv::ligne([
                         $j->first_name,
                         $j->last_name,
                         $j->role,
@@ -254,7 +255,7 @@ class JournalistsController extends ApiController
                         $j->media?->name,
                         $j->opt_out ? 'oui' : 'non',
                         $j->source,
-                    ]);
+                    ]));
                 }
             });
             if ($tronque) {

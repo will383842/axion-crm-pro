@@ -59,6 +59,11 @@ O = canal encore ouvert, x = coupé, mesuré sous le rôle applicatif, correctif
 | Effacement demandé par le site | x | x | x | x | x | non (il vient du site) |
 | Ne pas démarcher, STOP étendu | x | x | x | x (C1) | x | sans objet |
 
+**Refus par le profil LinkedIn.** Décision du responsable du projet (24/12/2026) : une personne qui refuse par son profil LinkedIn est opposée **partout**, pas
+seulement sur LinkedIn. Elle sort des exports, des listes et des audiences, de la liste des destinataires, et la porte d'envoi la refuse
+(`opposition_registre_manuel`). Une seule personne opposée derrière une adresse suffit à la fermer. Registre illisible : rien ne part. Un lien illisible
+(page d'entreprise) ne prouve aucun refus.
+
 **Levées.** Une levée du site rend l'entreprise que lui seul excluait. Elle n'annule ni un STOP reçu, ni une adresse ou un SIREN au registre, ni un STOP
 étendu à l'organisation : vérifié pour chacun, avec les bons codes de réponse.
 
@@ -89,8 +94,8 @@ est écrit en entier avant de partir : oppositions illisibles = refus en 503 ave
 Mesuré : 50 000 fiches et 75 000 contacts fictifs en 36 s, contre 8 s avant.
 
 **R3. Moyen : les audiences gardaient une organisation opposée. CORRIGÉ depuis.**
-L'aperçu d'une audience et `crm:campagne:destinataires` lisent le registre (adresse, domaine, SIREN) et « ne pas démarcher », avec la même fonction, et les
-comptent sous `opposition`. Les membres déjà inscrits par un rafraîchissement restent en base ; ils ne se lisent plus.
+L'aperçu d'une audience et `crm:campagne:destinataires` lisent le registre (adresse, domaine, SIREN, profil LinkedIn) et « ne pas démarcher », avec la même
+fonction, et les comptent sous `opposition`. Les membres déjà inscrits par un rafraîchissement restent en base ; ils ne se lisent plus.
 
 **R4. Moyen (dossier `reponses`, non touché) : une réponse reconnue paraît inconnue.**
 `backend/app/Envoi/Reponses/ServiceReponses.php:221` ne lit que le rattachement fait à la main : une réponse reliée par son message s'affiche sans nom,

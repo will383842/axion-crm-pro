@@ -46,7 +46,7 @@ use stdClass;
  *                          l'espace des candidats) — la question de
  *                          `EligibiliteCampagne::peutRecevoir`, posée par lot.
  *                          Univers `business` : aussi le registre (adresse,
- *                          domaine, SIREN) et « ne pas démarcher » (R11) ;
+ *                          domaine, SIREN, profil LinkedIn) et « ne pas démarcher » (R11) ;
  *                          Testée EN PREMIER : une adresse opposée ET invalide
  *                          est `email_interdit`, parce que l'opposition est une
  *                          VOLONTÉ, qui doit se lire telle quelle ;
@@ -213,7 +213,7 @@ final class Joignabilite
         }
 
         /** @var array<string, list<array{statut: ?string, verification: ?string, perso: bool}>> $occurrences */
-        $occurrences = $sirens = array_fill_keys($cles, []);
+        $occurrences = $sirens = $liens = array_fill_keys($cles, []);
         foreach (array_chunk($cles, 1000) as $paquet) {
             // `contacts.email` est un CITEXT : la casse est déjà ignorée, et
             // l'index `idx_contacts_email` sert la recherche.
@@ -223,9 +223,10 @@ final class Joignabilite
                 ->join('companies', 'companies.id', '=', 'contacts.company_id')
                 ->where('contacts.workspace_id', $workspaceId)->whereIn('contacts.email', $paquet)
                 ->whereNull('contacts.deleted_at')->whereNull('companies.deleted_at')
-                ->get(['contacts.email', 'contacts.email_status', 'companies.siren', DB::raw("contacts.metadata -> 'email_verification' AS verif"), DB::raw("contacts.metadata ->> 'email_nature' AS nature")]) as $p) {
+                ->get(['contacts.email', 'contacts.email_status', 'companies.siren', 'contacts.linkedin_url', DB::raw("contacts.metadata -> 'email_verification' AS verif"), DB::raw("contacts.metadata ->> 'email_nature' AS nature")]) as $p) {
                 $c = self::cle((string) $p->email);
                 $sirens[$c][] = $p->siren;
+                $liens[$c][] = $p->linkedin_url;
                 $occurrences[$c][] = [
                     'statut' => self::texte($p->email_status),
                     'verification' => VerificationEmail::statutDe(self::json($p->verif), $c),
@@ -247,7 +248,7 @@ final class Joignabilite
         }
 
         $interdites = self::interditesParmi($cles, $univers);
-        $opposees = $univers === 'business' ? WorkspaceContext::run($workspaceId, static fn (): array => (new OppositionsExport($workspaceId, pointDeSauvegarde: false))->adresses($sirens)) : [];
+        $opposees = $univers === 'business' ? WorkspaceContext::run($workspaceId, static fn (): array => (new OppositionsExport($workspaceId, pointDeSauvegarde: false))->adresses($sirens, $liens)) : [];
         // Question posée DANS le contexte de l'espace (la fonction SQL le
         // vérifie) : ce calcul peut être appelé hors de lui.
         $partagees = WorkspaceContext::run($workspaceId, static fn (): array => AdressesPartagees::exclues($workspaceId, $cles));

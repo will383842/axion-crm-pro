@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Mockery\MockInterface;
+use Tests\Support\DoublonsFixtures as F;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -24,12 +25,16 @@ beforeEach(function () {
     $this->slug = 'zz-sites-' . Str::random(6);
     Workspace::create(['id' => $this->espace, 'slug' => $this->slug, 'name' => 'ZZ sites']);
     $this->appels = 0;
+    $this->cherchees = [];
+    $this->pendant = fn () => null;
     $test = $this;
     $this->mock(DomainFinderService::class, function (MockInterface $m) use ($test): void {
         $m->shouldReceive('guessDomainsBatch')->andReturnUsing(function (iterable $companies) use ($test): array {
             $test->appels++;
+            ($test->pendant)();
             $urls = [];
             foreach ($companies as $c) {
+                $test->cherchees[] = $c->id;
                 $urls[$c->id] = 'https://zz-' . $c->id . '.example.test';
             }
 
@@ -127,4 +132,33 @@ it('--dry-run est refusé sans --naf', function () {
     $code = Artisan::call('prospection:find-websites', ['--dry-run' => true]);
 
     expect($code)->toBe(1);
+});
+
+it('fiche opposée : ni cherchée, ni écrite, ni marquée, sans bloquer ni user la limite', function () {
+    $opposees = [prsFiche($this->espace, ['siren' => '969000001']), prsFiche($this->espace, ['siren' => '969000002'])];
+    $libre = prsFiche($this->espace, ['siren' => '969000003']);
+    foreach (['969000001', '969000002'] as $siren) {
+        F::opposerOrganisation($this->espace, $siren);
+    }
+    F::opposerOrganisation(F::espace('zz-autre'), '969000003');
+
+    $sortie = prsLancer($this, ['--limit' => 1]);
+
+    $lire = fn (int $id): array => (array) DB::table('companies')->where('id', $id)->first(['website', 'website_status']);
+    expect($lire($opposees[0]))->toBe(['website' => null, 'website_status' => 'pending'])
+        ->and($lire($opposees[1]))->toBe(['website' => null, 'website_status' => 'pending'])
+        ->and($lire($libre)['website_status'])->toBe('found')
+        ->and($this->cherchees)->toBe([$libre])
+        ->and($sortie)->toContain('2 opposées');
+});
+
+it('opposition arrivée pendant la recherche : relue juste avant l écriture', function () {
+    $opposee = prsFiche($this->espace, ['siren' => '969000011']);
+    $libre = prsFiche($this->espace, ['siren' => '969000012']);
+    $this->pendant = fn () => F::opposerOrganisation($this->espace, '969000011');
+
+    prsLancer($this);
+
+    expect(DB::table('companies')->where('id', $opposee)->value('website'))->toBeNull()
+        ->and(DB::table('companies')->where('id', $libre)->value('website'))->not->toBeNull();
 });

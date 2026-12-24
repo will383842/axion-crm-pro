@@ -8,13 +8,16 @@
 use App\Contracts\AnnuaireEntreprisesClient;
 use App\Contracts\InseeClient;
 use App\Contracts\LLMClient;
+use App\Crm\Opposition\StatutOpposition;
 use App\Data\Email\SmtpProbeResult;
 use App\Data\LLM\LLMRequestData;
 use App\Data\LLM\LLMResponseData;
 use App\Data\Sources\AnnuaireEntrepriseData;
 use App\Data\Sources\InseeCompanyData;
+use App\Exceptions\OppositionsIllisibles;
 use App\Jobs\DispatchScrapeJob;
 use App\Jobs\EnrichCompanyJob;
+use App\Jobs\EnrichirSiteOfficineJob;
 use App\Models\Company;
 use App\Models\User;
 use App\Services\Domain\DomainFinderService;
@@ -345,3 +348,148 @@ test('retour TARDIF d’un robot Node : l’opposition est relue avant d’écri
         ->and(array_filter($c['canaux']))->toBe($cas === 'témoin' ? ['emails' => ['robot@zz-site.example'], 'phones' => ['0199000005']] : [])
         ->and($r->json('result.persons_skipped_opt_out'))->toBe($cas === 'témoin' ? 0 : 1);
 })->with(['organisation', 'valeurs', 'témoin']);
+
+test('rebond dur : l’adresse est fermée, la fiche continue d’être enrichie ; tout autre refus ferme la fiche comme avant', function (string $motif, bool $fermee) {
+    $ws = F::espace();
+    $id = F::fiche($ws, 'ZZ', ['email_generic' => 'connue@zz-a.example']);
+    ListeSuppression::inscrire('connue@zz-a.example', $motif, 'test');
+    ListeSuppression::inscrire('contact@zz-site.example', ListeSuppression::REBOND_DUR, 'test');
+
+    gcJob($ws, $id);
+
+    $c = gcCoordonnees($id);
+    expect($c['mail'])->toBe('connue@zz-a.example')
+        ->and($c['site'])->toBe($fermee ? null : 'https://zz-site.example')
+        ->and($c['tel'])->toBe($fermee ? null : '0199000001')
+        ->and($c['canaux']['emails'] ?? [])->toBe($fermee ? [] : ['devis@zz-site.example'])
+        ->and(array_column($c['contacts'], 'email'))->not->toContain('contact@zz-site.example')
+        // Les ENVOIS lisent toujours la même règle : un rebond y bloque l'adresse.
+        ->and((new StatutOpposition)->pourLignes($ws, [['email' => 'connue@zz-a.example', 'siren' => null]])[0])->toBe(['opposee' => true, 'motifs' => ['liste_refus']]);
+})->with([
+    'rebond dur' => [ListeSuppression::REBOND_DUR, false],
+    'plainte' => [ListeSuppression::PLAINTE, true],
+    'décision humaine' => [ListeSuppression::MANUEL, true],
+]);
+
+test('rebond dur ET opposition sur la même adresse : la fiche reste fermée', function () {
+    $ws = F::espace();
+    $id = F::fiche($ws, 'ZZ', ['email_generic' => 'connue@zz-a.example']);
+    ListeSuppression::inscrire('connue@zz-a.example', ListeSuppression::REBOND_DUR, 'test');
+    DB::table('opt_out')->insert(['email_hash' => ListeSuppression::empreinte('connue@zz-a.example'), 'scope' => 'business', 'source' => 'test', 'created_at' => now()]);
+
+    gcJob($ws, $id);
+
+    expect(gcCoordonnees($id))->toEqual(['mail' => 'connue@zz-a.example'] + GC_VIDE);
+});
+
+test('numéro d’un contact de la fiche qui refuse les appels ou la presse : jamais réécrit (même règle que `ValeurOpposee`)', function (string $marque) {
+    $ws = F::espace();
+    $id = F::fiche($ws, 'ZZ');
+    $temoin = F::fiche($ws, 'ZZ LIBRE');
+    F::contact($ws, $id, 'Zed', 'Zz-Refus', ['phone' => '+33 1 99 00 00 01', 'metadata' => json_encode([$marque => '2026-10-01'])]);
+
+    gcJob($ws, $id);
+    gcJob($ws, $temoin);
+
+    expect(gcCoordonnees($id)['tel'])->toBe('0199000002')->and(gcCoordonnees($id)['canaux']['phones'])->toBe(['0199000002'])
+        ->and(gcCoordonnees($temoin)['tel'])->toBe('0199000001');
+})->with(['telephone_ecarte_le', 'opposition_presse_le']);
+
+test('recherche d’e-mails : une adresse saisie pendant l’appel n’est pas écrasée', function (?string $saisie) {
+    $ws = F::espace();
+    $id = F::fiche($ws, 'ZZ', ['website' => 'https://zz-muet.example']);
+    Http::swap(new Factory);
+    Http::fake(['*' => Http::response('', 404)]);
+    GcSources::$pendant['hunter'] = fn () => $saisie === null ? null
+        : DB::table('contacts')->where('company_id', $id)->update(['email' => $saisie, 'field_origins' => json_encode(['email' => 'manual'])]);
+
+    gcJob($ws, $id);
+
+    expect(array_column(gcCoordonnees($id)['contacts'], 'email'))->toBe([$saisie ?? 'zed@zz-site.example']);
+})->with(['saisie' => ['saisie@zz-a.example'], 'témoin' => [null]]);
+
+test('adresse trouvée puis écartée : pas d’appel Google Places de plus', function (?string $motif, int $appels) {
+    config(['services.google.places.smart_skip' => true]);
+    $ws = F::espace();
+    $id = F::fiche($ws, 'ZZ');
+    if ($motif === 'aucune adresse') {
+        $this->mock(MentionsLegalesScraperService::class, fn ($m) => $m->shouldReceive('scrape')->andReturn(false));
+    } elseif ($motif !== null) {
+        foreach (['contact@zz-site.example', 'devis@zz-site.example'] as $adresse) {
+            ListeSuppression::inscrire($adresse, $motif, 'test');
+        }
+    }
+
+    gcJob($ws, $id);
+
+    expect(GcSources::$n['places'] ?? 0)->toBe($appels);
+})->with([
+    'opposées' => [ListeSuppression::MANUEL, 0],
+    'rebonds durs' => [ListeSuppression::REBOND_DUR, 0],
+    'témoin : adresse libre' => [null, 0],
+    'témoin : aucune adresse sur le site' => ['aucune adresse', 1],
+]);
+
+test('fiche opposée : les noms des dirigeants ne sont plus écrits dans `signals`, ceux déjà là ne sont pas retirés', function () {
+    $ws = F::espace();
+    $deja = [['last_name' => 'Zz-Ancien']];
+    $opposee = F::fiche($ws, 'ZZ', ['siren' => $siren = F::siren()]);
+    $connue = F::fiche($ws, 'ZZ', ['siren' => $autre = F::siren(), 'signals' => json_encode(['legal' => ['dirigeants' => $deja]])]);
+    $libre = F::fiche($ws, 'ZZ LIBRE', ['siren' => $tiers = F::siren()]);
+    F::opposerOrganisation($ws, $siren);
+    F::opposerOrganisation($ws, $autre);
+    F::opposerOrganisation(F::espace('zz-autre'), $tiers);
+
+    foreach ([$opposee, $connue, $libre] as $id) {
+        gcJob($ws, $id);
+    }
+
+    $legal = static fn (int $id): array => json_decode((string) DB::table('companies')->where('id', $id)->value('signals'), true)['legal'];
+    expect($legal($opposee))->toHaveKey('ca')->not->toHaveKey('dirigeants')
+        ->and($legal($connue)['dirigeants'])->toBe($deja)
+        ->and($legal($libre)['dirigeants'][0]['last_name'])->toBe('Zz-Dirigeant');
+});
+
+/** @return array{0: ?string, 1: ?string} site et téléphone après le job des pharmacies */
+function gcOfficine(string $ws, int $id): array
+{
+    (new EnrichirSiteOfficineJob($id))->pourEspace($ws)->handle(app(DomainFinderService::class), app(MentionsLegalesScraperService::class));
+    $f = DB::table('companies')->where('id', $id)->first();
+
+    return [$f->website, $f->phone];
+}
+
+test('pharmacie opposée : ni cherchée ni complétée ; libre, rebond dur ou opposée ailleurs : complétée', function () {
+    $ws = F::espace();
+    $attrs = ['legal_form' => '1000', 'enseigne' => 'ZZ OFFICINE'];
+    $opposee = F::fiche($ws, 'ZZ', $attrs + ['siren' => $siren = F::siren()]);
+    $libre = F::fiche($ws, 'ZZ', $attrs + ['siren' => $autre = F::siren(), 'email_generic' => 'connue@zz-a.example']);
+    F::opposerOrganisation($ws, $siren);
+    F::opposerOrganisation(F::espace('zz-autre'), $autre);
+    ListeSuppression::inscrire('connue@zz-a.example', ListeSuppression::REBOND_DUR, 'test');
+
+    expect(gcOfficine($ws, $opposee))->toBe([null, null])->and(GcSources::$n)->toBe([])
+        ->and(gcOfficine($ws, $libre))->toBe(['https://zz-site.example', '0199000001']);
+});
+
+test('pharmacie : opposition arrivée pendant l’appel, ou numéro refusé par une autre liste', function () {
+    $ws = F::espace();
+    $attrs = ['legal_form' => '1000', 'enseigne' => 'ZZ OFFICINE'];
+    foreach (['domaine' => [null, null], 'site' => ['https://zz-site.example', null]] as $source => $attendu) {
+        $id = F::fiche($ws, 'ZZ', $attrs + ['siren' => $siren = F::siren()]);
+        GcSources::$pendant = [$source => fn () => F::opposerOrganisation($ws, $siren)];
+        expect(gcOfficine($ws, $id))->toBe($attendu);
+        GcSources::$pendant = [];
+    }
+    DB::table('opt_out')->insert(['phone' => '0199000001', 'scope' => 'reseau', 'source' => 'test', 'created_at' => now()]);
+    expect(gcOfficine($ws, F::fiche($ws, 'ZZ', $attrs))[1])->toBe('0199000002');
+});
+
+test('pharmacie, registre illisible : l’erreur remonte, rien d’écrit', function () {
+    $ws = F::espace();
+    $id = F::fiche($ws, 'ZZ', ['legal_form' => '1000', 'website' => 'https://zz-site.example']);
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => null]);
+
+    expect(fn () => gcOfficine($ws, $id))->toThrow(OppositionsIllisibles::class)
+        ->and(DB::table('companies')->where('id', $id)->value('phone'))->toBeNull();
+});

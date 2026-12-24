@@ -11,6 +11,7 @@ use App\Crm\Campagnes\GardePresse;
 use App\Crm\FichesProtegees;
 use App\Crm\Insee\FusionFicheInsee;
 use App\Crm\Opposition\GardeCoordonnees;
+use App\Crm\Taxonomy;
 use App\Data\LLM\LLMRequestData;
 use App\Data\Sources\GeocodeResult;
 use App\Exceptions\OppositionsIllisibles;
@@ -96,6 +97,9 @@ class WaterfallOrchestrator
      */
     private bool $coordonneesInterdites = false;
 
+    /** true quand le site de la fiche en cours portait une adresse qu'on n'a pas le droit d'écrire (étape 3c) : cf. étape 3d. */
+    private bool $adresseEcartee = false;
+
     /** Relit les oppositions : à appeler juste avant d'écrire ou de payer, un refus a pu arriver pendant la lecture d'une source. */
     private function relireOpposition(Company $company): bool
     {
@@ -110,7 +114,7 @@ class WaterfallOrchestrator
      */
     private function filtrer(Company $company, array $adresses, array $numeros): array
     {
-        $permis = GardeCoordonnees::filtrer((string) $company->workspace_id, $adresses, $numeros, $company->siren, $company->email_generic);
+        $permis = GardeCoordonnees::filtrer((string) $company->workspace_id, $adresses, $numeros, $company->siren, $company->email_generic, (int) $company->id);
         $this->coordonneesInterdites = $this->coordonneesInterdites || $permis['opposee'];
 
         return $permis;
@@ -154,7 +158,7 @@ class WaterfallOrchestrator
         $precedentCoupe = $this->coupePayant;
         $this->coupePayant = ! $payantActif;
         $precedentInterdites = $this->coordonneesInterdites;
-        $this->coordonneesInterdites = false;
+        $this->coordonneesInterdites = $this->adresseEcartee = false;
         try {
             $this->enrichirEtapes($company);
         } finally {
@@ -277,13 +281,15 @@ class WaterfallOrchestrator
         if (! $data) {
             return;
         }
+        // Relue AVANT la première écriture : les noms des dirigeants d'une fiche opposée ne vont ni dans `signals`, ni dans `contacts`.
+        $opposee = $this->relireOpposition($company);
         $signals = $company->signals ?: [];
+        $dirigeantsConnus = array_intersect_key(is_array($signals['legal'] ?? null) ? $signals['legal'] : [], ['dirigeants' => true]);
         $signals['legal'] = [
             'ca' => $data->chiffreAffaires,
             'resultat_net' => $data->resultatNet,
             'bilans_last_year' => $data->bilansLastYear,
-            'dirigeants' => $data->representatives,
-        ];
+        ] + ($opposee ? $dirigeantsConnus : ['dirigeants' => $data->representatives]);
         $company->signals = $signals;
 
         // Backfill adresse du siège quand la collecte INSEE n'a rien posé —
@@ -303,7 +309,7 @@ class WaterfallOrchestrator
 
         $company->save();
 
-        foreach ($this->relireOpposition($company) ? [] : $data->representatives as $rep) {
+        foreach ($opposee ? [] : $data->representatives as $rep) {
             try {
                 DB::table('contacts')->insertOrIgnore([[
                     'workspace_id' => $company->workspace_id,
@@ -373,6 +379,7 @@ class WaterfallOrchestrator
         }
         try {
             $found = $this->mentionsLegales->scrape($company);
+            $this->adresseEcartee = $this->mentionsLegales->adresseEcartee;
             $this->recordRun($company, 'mentions-legales', $found ? 'success' : 'partial');
         } catch (OppositionsIllisibles $e) {
             throw $e;
@@ -409,10 +416,12 @@ class WaterfallOrchestrator
             return;
         }
         // Sprint H14 — Smart skip : l'entreprise a-t-elle déjà toutes les données vitales ?
-        if (config('services.google.places.smart_skip', true) && $this->hasEssentialData($company)) {
+        // Une adresse trouvée mais écartée (opposition, rebond dur) évitait déjà l'appel payé quand elle était écrite : elle l'évite encore.
+        $essentiel = $this->hasEssentialData($company);
+        if (config('services.google.places.smart_skip', true) && ($essentiel || $this->adresseEcartee)) {
             $signals = $existingSignals;
             $signals['google_places_skipped'] = [
-                'reason' => 'has_essential_data',
+                'reason' => $essentiel ? 'has_essential_data' : 'adresse_ecartee',
                 'at' => now()->toIso8601String(),
             ];
             unset($signals['google_places_pending']);
@@ -617,7 +626,8 @@ class WaterfallOrchestrator
      *  - ou si la fiche d'organisation est PROTÉGÉE (organisateurs,
      *    fédérations, GOFAB : des coordonnées importées, que Will a demandé de
      *    ne jamais perdre).
-     * Une personne SANS adresse reste cherchée partout.
+     * Une personne SANS adresse reste cherchée partout, sauf si le champ a été
+     * vidé ou saisi à la main (`field_origins`). L'écriture repasse par ici.
      */
     public static function contactsARechercher(int $companyId): Builder
     {
@@ -630,6 +640,7 @@ class WaterfallOrchestrator
                         ->whereRaw(FichesProtegees::conditionSql('contacts.company_id'));
                 });
             })
+            ->whereRaw("COALESCE(field_origins ->> 'email', '') NOT IN ('" . implode("', '", Taxonomy::FIELD_ORIGINS_PROTEGEES) . "')")
             ->whereNotNull('last_name');
     }
 
@@ -643,7 +654,7 @@ class WaterfallOrchestrator
 
         $contacts = self::contactsARechercher((int) $company->id)->limit(20)->get();
 
-        $trouves = [];
+        $trouves = $lues = [];
         foreach ($contacts as $c) {
             try {
                 $results = $this->emailFinder->find(
@@ -653,6 +664,7 @@ class WaterfallOrchestrator
                 );
                 if (! empty($results)) {
                     $trouves[(int) $c->id] = $results[0];
+                    $lues[(int) $c->id] = $c->email;
                 }
             } catch (\Throwable $e) {
                 WaterfallSentry::capture($company, 'email-finder', $e);
@@ -665,7 +677,8 @@ class WaterfallOrchestrator
                 continue;
             }
             try {
-                DB::table('contacts')->where('id', $contactId)->update([
+                // Seulement si la personne est ENCORE à chercher et son adresse inchangée : une saisie a pu arriver pendant l'appel.
+                self::contactsARechercher((int) $company->id)->where('id', $contactId)->whereRaw('email IS NOT DISTINCT FROM ?::citext', [$lues[$contactId]])->update([
                     'email' => $best->email,
                     'email_status' => $best->status,
                     'email_score' => $best->score,

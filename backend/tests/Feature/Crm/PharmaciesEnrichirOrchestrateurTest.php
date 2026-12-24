@@ -81,6 +81,7 @@ final class PoCompteurs
 }
 
 beforeEach(function () {
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('cle-fictive-', 4)]);
     PoCompteurs::reset();
     $this->espace = (string) Str::uuid();
     Workspace::create(['id' => $this->espace, 'slug' => 'zz-po-' . Str::random(6), 'name' => 'ZZ orchestrateur']);

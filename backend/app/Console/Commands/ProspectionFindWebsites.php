@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Crm\EspaceProspection;
 use App\Crm\FichesProtegees;
+use App\Crm\Opposition\GardeCoordonnees;
 use App\Models\Company;
 use App\Services\Domain\DomainFinderService;
 use App\Support\WorkspaceContext;
@@ -27,6 +28,9 @@ use Illuminate\Support\Facades\DB;
  * Permet d'exécuter N instances EN PARALLÈLE sur des machines distinctes (runners
  * GitHub) sans chevauchement — chaque instance fait le domain-guessing sur SA machine
  * → débit ≈ ×N. Voir le workflow `prospection-find-websites-distributed.yml`.
+ *
+ * Fiche OPPOSÉE (`GardeCoordonnees`, avant la recherche puis juste avant l'écriture) :
+ * ni cherchée, ni écrite, ni marquée, seulement comptée ; elle n'use pas `--limit`.
  *
  * FILTRE NAF (`--naf=47.73Z`, avec `--workspace=` ; défaut = espace par défaut) :
  * ne traite que les fiches de CE code (ex. pharmacies), ouvertes (ni corbeille, ni
@@ -117,6 +121,8 @@ class ProspectionFindWebsites extends Command
 
         $processed = 0;
         $found = 0;
+        $opposees = 0;
+        $dernier = 0;
         $start = microtime(true);
 
         if ($dryRun && $naf !== null && $espace !== null) {
@@ -131,13 +137,19 @@ class ProspectionFindWebsites extends Command
             // Avec --naf, --limit borne réellement le lot (sinon un lot entier de $batch
             // fiches est traité avant le contrôle). Sans --naf : comportement inchangé.
             $taille = $naf !== null && $limit > 0 ? max(1, min($batch, $limit - $processed)) : $batch;
-            $companies = $q->limit($taille)->get();
-            if ($companies->isEmpty()) {
+            // Curseur : une fiche opposée garde son statut, elle reviendrait sinon à chaque tour.
+            $lues = $q->where('companies.id', '>', $dernier)->orderBy('companies.id')->limit($taille)->get();
+            if ($lues->isEmpty()) {
                 break;
             }
+            $dernier = (int) $lues->last()->id;
+            $companies = $this->sansOpposees($lues);
             // Devinette CONCURRENTE (Http::pool) : tout le lot testé en parallèle.
             // En pass 2, on active les candidats étendus.
-            $urls = $finder->guessDomainsBatch($companies, extended: $retry);
+            $urls = $companies->isEmpty() ? [] : $finder->guessDomainsBatch($companies, extended: $retry);
+            // Une opposition a pu arriver pendant la recherche.
+            $companies = $this->sansOpposees($companies);
+            $opposees += $lues->count() - $companies->count();
 
             [$batchProcessed, $batchFound] = $this->flushBatch($companies, $urls, $missStatus, $missMethod);
             $processed += $batchProcessed;
@@ -153,9 +165,25 @@ class ProspectionFindWebsites extends Command
         $pct = $processed > 0 ? round($found / $processed * 100, 1) : 0;
         $pass = $retry ? 'pass 2' : 'pass 1';
         $scope = $shards !== null ? "shard {$shard}/{$shards}" : 'dépt ' . ($dept ?: 'tous');
-        $this->info("✅ Terminé ({$pass}, {$scope}) : {$processed} traités · {$found} sites trouvés ({$pct}%).");
+        $this->info("✅ Terminé ({$pass}, {$scope}) : {$processed} traités · {$found} sites trouvés ({$pct}%) · {$opposees} opposées, ni cherchées ni écrites.");
 
         return self::SUCCESS;
+    }
+
+    /**
+     * @param  Collection<int, Company>  $companies
+     * @return Collection<int, Company>
+     */
+    private function sansOpposees(Collection $companies): Collection
+    {
+        $opposees = [];
+        foreach ($companies->groupBy('workspace_id') as $espace => $lot) {
+            $opposees += GardeCoordonnees::fichesOpposees((string) $espace, $lot->mapWithKeys(
+                static fn (Company $c): array => [(int) $c->id => ['email' => $c->email_generic, 'siren' => $c->siren]],
+            )->all());
+        }
+
+        return $companies->reject(static fn (Company $c): bool => isset($opposees[(int) $c->id]))->values();
     }
 
     /**

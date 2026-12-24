@@ -3,8 +3,9 @@
 namespace App\Jobs;
 
 use App\Crm\FichesProtegees;
+use App\Crm\Opposition\GardeCoordonnees;
 use App\Crm\Pharmacies\SelectionEnrichissement;
-use App\Crm\Scraping\ScrapedRecordIngestService;
+use App\Exceptions\OppositionsIllisibles;
 use App\Jobs\Concerns\RunsInWorkspace;
 use App\Models\Company;
 use App\Services\Domain\DomainFinderService;
@@ -27,7 +28,8 @@ use Illuminate\Support\Facades\Log;
  *
  * Réutilise `DomainFinderService` (site) et `MentionsLegalesScraperService::
  * harvestFromWebsite` (téléphone lu sur le site de l'établissement, sans
- * persistance par le service). Ne remplace jamais une valeur non vide.
+ * persistance par le service). Ne remplace jamais une valeur non vide. Officine
+ * opposée (`GardeCoordonnees`) : ni cherchée, ni complétée.
  */
 class EnrichirSiteOfficineJob implements ShouldQueue
 {
@@ -62,6 +64,9 @@ class EnrichirSiteOfficineJob implements ShouldQueue
         if (! $company || FichesProtegees::estProtegee((int) $company->id)) {
             return;
         }
+        if ($this->opposee($company)) {
+            return;
+        }
         $sources = [];
         $aucunePage = false;
         try {
@@ -75,7 +80,7 @@ class EnrichirSiteOfficineJob implements ShouldQueue
                     $copie->denomination = $enseigne;
                     $trouve = $domaines->findAvecMethode($copie, true, true);
                 }
-                if ($trouve !== null) {
+                if ($trouve !== null && ! $this->opposee($company)) {
                     // Écriture conditionnelle : jamais par-dessus un site posé entre-temps.
                     $poses = DB::table('companies')->where('id', $company->id)
                         ->where(fn ($q) => $q->whereNull('website')->orWhere('website', ''))
@@ -92,7 +97,7 @@ class EnrichirSiteOfficineJob implements ShouldQueue
                     // Aucune page n'a répondu (panne réseau) : la fiche n'est PAS « passée », elle sera reprise.
                     $aucunePage = true;
                 } else {
-                    $numero = $this->choisirTelephone($releve);
+                    $numero = $this->choisirTelephone($company, $releve);
                     if ($numero !== null) {
                         // Écriture conditionnelle : jamais par-dessus un numéro posé entre-temps.
                         $posees = DB::table('companies')->where('id', $company->id)
@@ -104,6 +109,8 @@ class EnrichirSiteOfficineJob implements ShouldQueue
                     }
                 }
             }
+        } catch (OppositionsIllisibles $e) {
+            throw $e;
         } catch (ConnectionException|RequestException $e) {
             // Erreur réseau passagère : on relance (tries/backoff) au lieu de l'avaler.
             Log::warning('EnrichirSiteOfficineJob: erreur réseau, nouvel essai', ['company_id' => $this->companyId, 'error' => $e->getMessage()]);
@@ -123,22 +130,22 @@ class EnrichirSiteOfficineJob implements ShouldQueue
         }
     }
 
+    /** @phpstan-impure les oppositions changent pendant un appel réseau */
+    private function opposee(Company $company): bool
+    {
+        return GardeCoordonnees::ficheOpposee((string) $company->workspace_id, $company->siren, $company->email_generic);
+    }
+
     /**
      * Premier numéro non opposé, en préférant ceux qui ne viennent pas d'une page de
-     * mentions légales ; null si aucun.
+     * mentions légales ; null si aucun, ou si l'officine est opposée (relue ici, juste avant l'écriture).
      *
      * @param  array{phones: list<string>, hors_mentions: list<string>}  $releve
      */
-    private function choisirTelephone(array $releve): ?string
+    private function choisirTelephone(Company $company, array $releve): ?string
     {
-        $ingest = app(ScrapedRecordIngestService::class);
         $candidats = array_values(array_unique([...$releve['hors_mentions'], ...$releve['phones']]));
-        foreach ($candidats as $tel) {
-            if (! $ingest->estOppose(null, $tel)) {
-                return $tel;
-            }
-        }
 
-        return null;
+        return GardeCoordonnees::filtrer((string) $company->workspace_id, [], $candidats, $company->siren, $company->email_generic, (int) $company->id)['numeros'][0] ?? null;
     }
 }

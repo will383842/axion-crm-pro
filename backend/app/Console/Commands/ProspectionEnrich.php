@@ -8,6 +8,7 @@ use App\Services\Waterfall\WaterfallOrchestrator;
 use App\Support\WorkspaceContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Enrichit N entreprises de façon SYNCHRONE (test) via le waterfall :
@@ -23,6 +24,12 @@ class ProspectionEnrich extends Command
         . '{--with-website : ne sélectionne que les entreprises ayant déjà un site VIVANT (ROI email max)} '
         . '{--shard= : index de partition (0..shards-1) pour exécution distribuée} '
         . '{--shards= : nombre total de partitions (id % shards == shard)}';
+
+    /** `companies.metadata` : `{essais, reprise}` d'une fiche en échec. Retirée au premier passage réussi. */
+    private const CLE_ECHEC = 'enrichissement_echec';
+
+    /** L'attente double à chaque échec (1, 2, 4… jours) jusqu'à 2^6 = 64 jours : une fiche cassée ne tient pas la tête de file. */
+    private const ECHECS_COMPTES_MAX = 7;
 
     protected $description = 'Enrichit N entreprises (dirigeants, site, email, tél, GPS) — test synchrone.';
 
@@ -118,6 +125,10 @@ class ProspectionEnrich extends Command
         } else {
             $q->whereNull('enriched_at');
         }
+        // Une fiche en échec garde `enriched_at` vide : sans attente, les mêmes seraient reprises en tête à chaque passage.
+        if (! $this->option('force')) {
+            $q->whereRaw("COALESCE((metadata -> ? ->> 'reprise')::timestamptz, '-infinity') <= ?::timestamptz", [self::CLE_ECHEC, now()->toIso8601String()]);
+        }
         // Progression déterministe + évite un ordre non déterministe qui
         // re-brasserait le même sous-ensemble d'un run à l'autre.
         $q->orderBy('id');
@@ -168,14 +179,20 @@ class ProspectionEnrich extends Command
         $tel = 0;
         $mail = 0;
         $dir = 0;
+        $echecs = 0;
 
         foreach ($companies as $c) {
             try {
                 $orch->enrich($c);
             } catch (\Throwable $e) {
                 $this->warn("  {$c->siren} ERREUR: " . mb_substr($e->getMessage(), 0, 120));
+                $this->noterEchec($c);
+                $echecs++;
 
                 continue;
+            }
+            if (isset($c->metadata[self::CLE_ECHEC])) {
+                DB::update('UPDATE companies SET metadata = metadata - ? WHERE id = ? AND workspace_id = ?', [self::CLE_ECHEC, $c->id, $c->workspace_id]);
             }
             $c->refresh();
             $nbDir = DB::table('contacts')->where('company_id', $c->id)->count();
@@ -216,7 +233,21 @@ class ProspectionEnrich extends Command
             $dir,
             $n,
         ));
+        if ($echecs > 0) {
+            $this->error(sprintf('%d fiche%s en échec : non enrichie%2$s, reprise%2$s plus tard.', $echecs, $echecs > 1 ? 's' : ''));
+            Log::warning('prospection:enrich : fiches en échec', ['echecs' => $echecs, 'fiches' => $companies->count()]);
+        }
 
         return self::SUCCESS;
+    }
+
+    private function noterEchec(Company $c): void
+    {
+        $essais = min(self::ECHECS_COMPTES_MAX, (int) ($c->metadata[self::CLE_ECHEC]['essais'] ?? 0) + 1);
+        DB::update(
+            "UPDATE companies SET metadata = CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END || jsonb_build_object(?::text, ?::jsonb)
+              WHERE id = ? AND workspace_id = ?",
+            [self::CLE_ECHEC, json_encode(['essais' => $essais, 'reprise' => now()->addDays(2 ** ($essais - 1))->toIso8601String()], JSON_THROW_ON_ERROR), $c->id, $c->workspace_id],
+        );
     }
 }

@@ -3,6 +3,7 @@
 namespace Tests\Feature\Envoi;
 
 use App\Crm\NePasDemarcher\NePasDemarcher;
+use App\Envoi\Conformite\RegistreOppositionManuel;
 use App\Models\Workspace;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
@@ -25,14 +26,14 @@ const REF_FICHE = 'alex.fiche@autre-exemple.test';
 const REF_ORIGINE = 'alex.origine@origine-exemple.test';
 
 /** Une réponse reçue ; `$origine` : empreinte de l'adresse à qui on avait écrit. */
-function refReponse(Workspace $ws, ?string $origine = null): int
+function refReponse(Workspace $ws, ?string $origine = null, string $de = REF_REPOND): int
 {
     $evt = DB::table('envoi_evenements')->insertGetId(['workspace_id' => $ws->id, 'boite' => 'b@exemple.test', 'uid_validity' => 1, 'uid' => random_int(1, 1_000_000_000),
-        'empreinte_message' => hash('sha256', Str::random(20)), 'classe' => 'reponse_humaine', 'statut' => 'a_rattacher', 'empreinte_expediteur' => ListeSuppression::empreinte(REF_REPOND),
+        'empreinte_message' => hash('sha256', Str::random(20)), 'classe' => 'reponse_humaine', 'statut' => 'a_rattacher', 'empreinte_expediteur' => ListeSuppression::empreinte($de),
         'empreinte_destinataire' => $origine === null ? null : ListeSuppression::empreinte($origine), 'recu_le' => now()]);
     $id = (int) DB::table('envoi_reponses')->insertGetId(['workspace_id' => $ws->id, 'evenement_id' => $evt, 'objet_chiffre' => Crypt::encryptString('Objet'),
-        'extrait_chiffre' => Crypt::encryptString('Texte reçu'), 'expediteur_chiffre' => Crypt::encryptString(REF_REPOND),
-        'empreinte_expediteur' => ListeSuppression::empreinte(REF_REPOND), 'recue_le' => now(), 'conserver_jusqu_au' => now()->addYear()->toDateString()]);
+        'extrait_chiffre' => Crypt::encryptString('Texte reçu'), 'expediteur_chiffre' => Crypt::encryptString($de),
+        'empreinte_expediteur' => ListeSuppression::empreinte($de), 'recue_le' => now(), 'conserver_jusqu_au' => now()->addYear()->toDateString()]);
     DB::table('envoi_reponses_classements')->insert(['workspace_id' => $ws->id, 'reponse_id' => $id, 'geste' => 'classement', 'classement' => 'question', 'auteur' => 'classificateur', 'confiance' => 80]);
 
     return $id;
@@ -45,12 +46,12 @@ function refLier(Workspace $ws, int $reponse, int $contact): void
 }
 
 /** Une inscription à une séquence, rattachée à la réponse par l'adresse qui a répondu. */
-function refInscrire(Workspace $ws, int $entreprise, int $contact): void
+function refInscrire(Workspace $ws, int $entreprise, int $contact, string $adresse = REF_REPOND, bool $repli = false): void
 {
     $seq = (string) Str::uuid();
     DB::table('envoi_sequences')->insert(['id' => $seq, 'workspace_id' => $ws->id, 'nom' => 'Sequence ZZ']);
     DB::table('envoi_inscriptions')->insert(['id' => (string) Str::uuid(), 'workspace_id' => $ws->id, 'sequence_id' => $seq, 'contact_id' => $contact, 'entreprise_id' => $entreprise,
-        'empreinte_adresse' => ListeSuppression::empreinte(REF_REPOND), 'prochaine_echeance' => now(), 'version_figee' => '{}', 'statut' => 'active']);
+        'empreinte_adresse' => ListeSuppression::empreinte($adresse), 'repli_generique' => $repli, 'prochaine_echeance' => now(), 'version_figee' => $repli ? '{"etapes":[{}]}' : '{}', 'statut' => 'active']);
 }
 
 /** Envoie la réponse et vérifie : le code attendu, une phrase, au contrat, et rien d'écrit. */
@@ -147,8 +148,76 @@ test('registre illisible : refus, et le journal ne porte aucune adresse', functi
     Log::shouldHaveReceived('error')->once()->withArgs(fn (string $m, array $c): bool => ! str_contains($m . json_encode($c), 'exemple.test'));
 })->with([['envoi_oppositions_registre', 'portee'], ['rgpd_requests', 'subject_email'], ['contacts', 'email']]);
 
-test('adresse d’origine introuvable : rien ne prouve qu’elle n’est pas opposée, refus', function () {
-    refRepondre($this, refReponse($this->ws, 'partie@exemple.test'), 'opposition_illisible');
+test('adresse d’origine introuvable dans les fiches : refus qui dit quoi faire ; reliée à la fiche de la personne, elle peut partir', function () {
+    $id = refReponse($this->ws, 'partie@exemple.test');
+    expect(refRepondre($this, $id, 'origine_introuvable'))->toContain('Reliez cette réponse à la bonne fiche');
+    refLier($this->ws, $id, $this->contact);
+    refRepondre($this, $id, 'envoi_ferme_palier_0');
+});
+
+test('adresse d’origine introuvable, mais dans une liste : c’est l’opposition qui est dite, même reliée à une fiche', function (string $source, string $code) {
+    $id = refReponse($this->ws, 'partie@exemple.test');
+    refLier($this->ws, $id, $this->contact);
+    $empreinte = ListeSuppression::empreinte('partie@exemple.test');
+    match ($source) {
+        'liste globale' => DB::table('opt_out')->insert(['email_hash' => $empreinte, 'scope' => 'business', 'reason' => 'unsubscribe', 'source' => 'test']),
+        'demande d’opposition' => DB::table('rgpd_requests')->insert(['workspace_id' => $this->ws->id, 'type' => 'opposition', 'status' => 'pending', 'subject_email' => 'Partie@exemple.test']),
+        'adresse au registre' => (new RegistreOppositionManuel)->inscrire($this->ws->id, 'adresse', 'partie@exemple.test', 'test', 'test'),
+        'rebond' => DB::table('email_suppressions')->insert(['email_hash' => $empreinte, 'scope' => 'business', 'reason' => ListeSuppression::REBOND_DUR, 'source' => 'test']),
+    };
+    refRepondre($this, $id, $code);
+})->with([['liste globale', 'personne_opposee'], ['demande d’opposition', 'personne_opposee'], ['adresse au registre', 'personne_opposee'], ['rebond', 'adresse_fermee']]);
+
+test('fiche en règle liée à la main, inscription par une entreprise fusionnée depuis : l’opposition de la fiche gardée ou de l’absorbée compte', function (?string $sirenAbsorbee, string $source) {
+    $gardee = F::fiche($this->ws->id, 'ZZ Gardee');
+    $absorbee = F::fiche($this->ws->id, 'ZZ Absorbee', ['siren' => $sirenAbsorbee, 'deleted_at' => now()]);
+    DB::table('fusions_fiches')->insert(['workspace_id' => $this->ws->id, 'garde_id' => $gardee, 'absorbee_id' => $absorbee, 'motif' => 'nom_cp', 'mode' => 'manuel', 'absorbee_supprimee_le' => now()]);
+    $id = refReponse($this->ws);
+    refInscrire($this->ws, $absorbee, F::contact($this->ws->id, $gardee, 'Alex', 'ZZFUSION'));
+    refLier($this->ws, $id, $this->contact);
+    refRepondre($this, $id, 'envoi_ferme_palier_0');
+    $siren = $sirenAbsorbee ?? (string) DB::table('companies')->where('id', $gardee)->value('siren');
+    match ($source) {
+        'à ne pas démarcher' => NePasDemarcher::recevoir($this->ws->id, [['siren' => $siren, 'siret' => null, 'fin_le' => null]]),
+        'registre' => F::opposerOrganisation($this->ws->id, $siren),
+        'STOP étendu' => NePasDemarcher::exclureSansFin($this->ws->id, $siren),
+    };
+    refRepondre($this, $id, 'organisation_ecartee');
+})->with([[null], ['949999901']])->with(['à ne pas démarcher', 'registre', 'STOP étendu']);
+
+test('même fiche de personne, deux adresses : le STOP reçu de l’une ferme la réponse à l’autre, sans rien ajouter au registre', function (string $lien) {
+    $stop = refReponse($this->ws, null, 'alex.autre@exemple.test');
+    refLier($this->ws, $stop, $this->contact);
+    $id = refReponse($this->ws);
+    $lien === 'fiche' ? refLier($this->ws, $id, $this->contact) : refInscrire($this->ws, $this->entreprise, $this->contact);
+    refRepondre($this, $id, 'envoi_ferme_palier_0');
+    $this->actingAs($this->owner)->postJson("/api/v1/envoi/reponses/{$stop}/classer", ['classement' => 'stop'])->assertOk();
+    refRepondre($this, $id, 'personne_opposee');
+    expect(DB::table('envoi_oppositions')->pluck('empreinte_adresse')->map(fn ($e) => trim((string) $e))->all())->toBe([ListeSuppression::empreinte('alex.autre@exemple.test')]);
+})->with(['fiche', 'inscription']);
+
+test('témoins : une autre personne de la même entreprise, ou une fiche d’organisation partagée, ne transmet pas le STOP', function (string $cas) {
+    $organisation = F::contact($this->ws->id, $this->entreprise, '', '', ['email' => 'contact@accueil-exemple.test']);
+    [$une, $autre] = match ($cas) {
+        'autre personne' => [F::contact($this->ws->id, $this->entreprise, 'Zoe', 'ZZVOISINE'), $this->contact],
+        default => [$organisation, $organisation],
+    };
+    $stop = refReponse($this->ws, null, 'alex.autre@exemple.test');
+    refLier($this->ws, $stop, $une);
+    $id = refReponse($this->ws);
+    refLier($this->ws, $id, $autre);
+    $this->actingAs($this->owner)->postJson("/api/v1/envoi/reponses/{$stop}/classer", ['classement' => 'stop'])->assertOk();
+    refRepondre($this, $id, 'envoi_ferme_palier_0');
+})->with(['autre personne', 'fiche d’organisation']);
+
+test('témoin : une inscription à l’adresse générale de l’entreprise ne relie pas la réponse à une personne', function () {
+    $stop = refReponse($this->ws, null, 'alex.autre@exemple.test');
+    refLier($this->ws, $stop, $this->contact);
+    $id = refReponse($this->ws);
+    DB::table('envoi_reglages')->insert(['workspace_id' => $this->ws->id, 'cle' => 'envoi.repli_generique', 'valeur' => 'true', 'auteur' => 'fondateur']);
+    refInscrire($this->ws, $this->entreprise, $this->contact, repli: true);
+    $this->actingAs($this->owner)->postJson("/api/v1/envoi/reponses/{$stop}/classer", ['classement' => 'stop'])->assertOk();
+    refRepondre($this, $id, 'envoi_ferme_palier_0');
 });
 
 test('témoin : une opposition au téléphone ferme l’appel et le SMS, pas l’e-mail (règle existante)', function () {

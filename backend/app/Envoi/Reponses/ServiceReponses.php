@@ -220,7 +220,26 @@ final class ServiceReponses
     public function refusDeRepondre(string $ws, int $id): ?string
     {
         return WorkspaceContext::run($ws, fn (): ?string => ($l = $this->ligne($ws, $id)) === null
-            ? RefusDeRepondre::ILLISIBLE : (new RefusDeRepondre($this->effets))->motif($ws, $l));
+            ? RefusDeRepondre::ILLISIBLE : (new RefusDeRepondre($this->effets))->motif($ws, $l, fn (array $personnes): array => $this->adressesDesPersonnes($ws, $personnes)));
+    }
+
+    /**
+     * Les adresses (empreintes) des réponses liées à l'une de ces fiches : celle qui a répondu, celle à qui on avait écrit.
+     *
+     * @param  list<int>  $contacts
+     * @return list<string>
+     */
+    private function adressesDesPersonnes(string $ws, array $contacts): array
+    {
+        $empreintes = [];
+        foreach ($contacts as $contact) {
+            [$cond, $params] = self::filtreContact($ws, $contact);
+            foreach (DB::select('SELECT DISTINCT emp_evt, emp_dest FROM (' . self::BASE . ') x WHERE true' . $cond, [$ws, ...$params]) as $l) {
+                array_push($empreintes, (string) $l->emp_evt, (string) $l->emp_dest);
+            }
+        }
+
+        return array_values(array_unique(array_filter(array_map(trim(...), $empreintes))));
     }
 
     /** @return array<string, mixed>|null  null = réponse inconnue de cet espace */

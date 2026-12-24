@@ -291,6 +291,74 @@ describe('5. extension à l’organisation, abandonnée ou impossible', () => {
   });
 });
 
+describe('3 bis. un premier envoi a perdu sa réponse : il est peut-être parti', () => {
+  const NE_SAIT_PAS = /nous ne savons pas si votre texte est parti/;
+  const premierPerdu = async () => {
+    semer(2);
+    await monter('/envoi/reponses', [http.post(apiUrl('/envoi/reponses/rep-t-1/repondre'), () => { recus.push('repondre perdu'); return HttpResponse.error(); })]);
+    await fiche(1);
+    await ecrire('Texte fictif');
+    await envoyer();
+    expect(await screen.findByText(/pourrait partir deux fois/)).toBeVisible();
+  };
+
+  it('STOP posé ailleurs, puis renvoi : jamais « arrêté avant de partir »', async () => {
+    await premierPerdu();
+    stopAilleurs(1);
+    await envoyer();
+    expect(await screen.findByText(NE_SAIT_PAS)).toHaveTextContent(nom(1));
+    await pause();
+    expect(screen.queryByText(/arrêté avant de partir/)).toBeNull();
+    expect(recus).toEqual(['repondre perdu']);
+  });
+
+  it('STOP posé ici : jamais seulement « effacé »', async () => {
+    await premierPerdu();
+    await demanderStop();
+    expect(await screen.findByText(NE_SAIT_PAS)).toHaveTextContent(nom(1));
+    expect(screen.queryByText(/texte a été effacé/)).toBeNull();
+  });
+
+  it('renvoi retenu, sans STOP enregistré : le doute sur le premier reste dit', async () => {
+    semer(1);
+    const lecture = relecture(1);
+    await monter('/envoi/reponses', [lecture.handler, http.post(apiUrl('/envoi/reponses/rep-t-1/repondre'), () => HttpResponse.error())]);
+    await fiche(1);
+    await ecrire('Texte fictif');
+    await envoyer();
+    await screen.findByText(/pourrait partir deux fois/);
+    await pause();
+    lecture.retenir();
+    await envoyer();
+    await ecrire(' suite');
+    await lecture.ouvrir();
+    expect(screen.getByText(/votre texte a changé/)).toHaveTextContent(/envoi précédent est peut-être parti/);
+  });
+});
+
+it('6 bis. adresse d’origine introuvable : l’écran propose de relier la fiche ; reliée, le texte est encore là et part', async () => {
+  semer(1);
+  let reliee = false;
+  const message = 'Reliez cette réponse à la bonne fiche, puis renvoyez-la.';
+  await monter('/envoi/reponses', [
+    http.post(apiUrl('/envoi/reponses/rep-t-1/repondre'), () => (reliee ? undefined : HttpResponse.json({ error: 'origine_introuvable', message }, { status: 409 }))),
+    http.post(apiUrl('/envoi/reponses/rep-t-1/creer-fiche'), () => { reliee = true; recus.push('creer-fiche'); return HttpResponse.json({ ...demoDb.reponses.trouver('rep-t-1')!, resume_crm: null }); }),
+  ]);
+  await fiche(1);
+  expect(screen.queryByRole('button', { name: 'Relier à une fiche' })).toBeNull();
+  await ecrire('Texte fictif');
+  await envoyer();
+  expect(await screen.findByText(message)).toHaveAttribute('role', 'alert');
+  await cliquer('Relier à une fiche');
+  await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Créer la fiche' }));
+  expect(await screen.findByText(/Fiche reliée/)).toHaveAttribute('role', 'status');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(recus).toEqual(['creer-fiche']);
+  expect(champ()).toHaveValue('Texte fictif');
+  await envoyer();
+  await waitFor(() => { expect(recus).toEqual(['creer-fiche', 'repondre rep-t-1 Texte fictif']); });
+});
+
 it('6. le serveur refuse : l’écran dit sa raison, et le texte reste', async () => {
   semer(1);
   const message = 'L’organisation de cette personne est à ne pas démarcher. Votre réponse n’est pas partie.';

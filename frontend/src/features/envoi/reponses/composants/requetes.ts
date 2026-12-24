@@ -56,7 +56,7 @@ function apresStop(client: QueryClient, reponse: ReponseResume): void {
   mettreALEcart(client, reponse);
   for (const id of new Set([String(reponse.id), ...saisiesDeLaPersonne(client, reponse)])) {
     const garde = lireBrouillon(client, id);
-    if (garde?.reponse && garde.corps.trim() !== '') noterEfface(client, { reponse: garde.reponse, sort: envoiEnCours(client, id) ? 'en_route' : 'efface' });
+    if (garde?.reponse && garde.corps.trim() !== '') noterEfface(client, { reponse: garde.reponse, sort: envoiEnCours(client, id) ? 'en_route' : essaiIncertain(client, id) ? 'inconnu' : 'efface' });
     oublierTexte(client, id);
   }
 }
@@ -260,6 +260,9 @@ const envoisDe = (client: QueryClient, id: string) =>
 
 const envoiEnCours = (client: QueryClient, id: string) => envoisDe(client, id).some(({ state }) => state.status === 'pending');
 
+/** Un essai fini dont personne ne sait s'il est parti. À lire avant d'oublier le texte : les essais s'en vont avec lui. */
+const essaiIncertain = (client: QueryClient, id: string) => envoisDe(client, id).some(({ state }) => state.status === 'error' && !pasParti(state.error));
+
 /** Oublie les envois terminés de cette réponse. */
 function oublierEnvois(client: QueryClient, id: string): void {
   for (const envoi of envoisDe(client, id)) if (envoi.state.status !== 'pending') client.getMutationCache().remove(envoi);
@@ -272,7 +275,7 @@ export function oublierTexte(client: QueryClient, id: string): void {
 }
 
 /** Retenu ici, ou refusé par le serveur (4xx) : sûr. Réponse perdue, erreur du serveur, départ d'avant jamais confirmé : personne ne sait. */
-function pasParti(e: unknown): boolean {
+export function pasParti(e: unknown): boolean {
   if (!isAxiosError<{ error?: string }>(e)) return true;
   const { status = 0, data } = e.response ?? {};
   return status >= 400 && status < 500 && data?.error !== 'depart_non_confirme';
@@ -290,6 +293,7 @@ export function useRepondre() {
     if (envoiEnCours(client, v.id)) return;
     const session = numeroDeSession(client);
     const reponse = lireBrouillon(client, v.id)?.reponse;
+    const incertain = essaiIncertain(client, v.id);
     /** Un STOP a oublié le texte pendant l'envoi : on sait maintenant ce que ce texte est devenu. */
     const direSort = (sort: SortDuTexte) => {
       if (reponse && session === numeroDeSession(client) && lireBrouillon(client, v.id) === undefined && aLEcart(client, reponse)) noterEfface(client, { reponse, sort });
@@ -300,7 +304,7 @@ export function useRepondre() {
     } catch (e) {
       // Texte oublié pendant l'envoi (STOP, autre compte) : l'essai raté ne doit pas le garder.
       if (lireBrouillon(client, v.id) === undefined) oublierEnvois(client, v.id);
-      direSort(pasParti(e) ? 'arrete' : 'inconnu');
+      direSort(pasParti(e) && !incertain ? 'arrete' : 'inconnu');
       throw e;
     }
     direSort('parti');
@@ -326,6 +330,7 @@ async function arreterSiInterdit(client: QueryClient, id: string, corps: string)
   // Dans les écrans, le champ n'existe qu'avec sa fiche ; sans fiche (champ monté seul), il n'y a rien à relire.
   if (client.getQueryData(cleDetail(id)) === undefined) return;
   const session = numeroDeSession(client);
+  const incertain = essaiIncertain(client, id);
   const lue = await api.get<DetailReponse>(`/envoi/reponses/${id}`).catch(() => { throw new EnvoiRetenu(ENVOI_NON_VERIFIE); });
   // La mémoire n'est plus à la même personne : ni envoi, ni nom, ni rien d'écrit dedans.
   if (session !== numeroDeSession(client)) throw new Error('Session changée : rien ne part.');
@@ -341,7 +346,7 @@ async function arreterSiInterdit(client: QueryClient, id: string, corps: string)
     if (garde.corps.trim() !== corps) throw new EnvoiRetenu(TEXTE_CHANGE);
     return;
   }
-  noterEfface(client, { reponse, sort: 'arrete' });
+  noterEfface(client, { reponse, sort: incertain ? 'inconnu' : 'arrete' });
   throw new Error('Personne à l’écart : rien ne part.');
 }
 

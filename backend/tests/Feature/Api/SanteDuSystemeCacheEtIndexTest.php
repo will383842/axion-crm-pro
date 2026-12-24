@@ -31,6 +31,7 @@ use App\Http\Controllers\Api\ObservabilityController;
 use App\Models\User;
 use App\Services\Audit\AuditHashChain;
 use App\Services\Scraping\GooglePlacesClient;
+use App\Support\ChiffreLent;
 use App\Support\DelaiRequeteSql;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Connection;
@@ -306,6 +307,8 @@ test('pendant le calcul, chaque requête reçoit un délai décroissant ; après
     });
 
     $calculer = function (string $espace): array {
+        $this->dansLaRequete = true;   // pendant la réponse : UN budget pour toutes les rubriques
+
         return $this->calculer($espace);
     };
     $resume = $calculer->call(app(ObservabilityController::class), $ws);
@@ -325,6 +328,65 @@ test('pendant le calcul, chaque requête reçoit un délai décroissant ; après
     }
     expect(DelaiRequeteSql::courantMs())->toBe(12345);
 
+    DB::statement('RESET statement_timeout');
+});
+
+test('après la réponse, une rubrique lente n en cache pas d autres : vrai dépassement de délai Postgres', function () {
+    $ws = (string) Str::uuid();
+    // Hors de la transaction du test (un dépassement l'avorterait, pas en production). Rien n'est écrit : l'espace n'existe pas.
+    $defaut = DB::getDefaultConnection();
+    DB::setDefaultConnection('pgsql_owner');
+    try {
+        // `scraper_runs` dépasse son délai ; chaque lecture de `companies` prend plus que le plancher, moins que son délai.
+        DB::connection()->beforeExecuting(static function (string $sql, array $valeurs, Connection $c): void {
+            $attente = match (true) {
+                str_contains($sql, 'pg_sleep') => 0,
+                str_contains($sql, '"scraper_runs"') => 30,
+                str_contains($sql, '"companies"') => 0.7,
+                default => 0,
+            };
+            if ($attente > 0) {
+                $c->select('SELECT pg_sleep(' . $attente . ')');
+            }
+        });
+        $controleur = app(ObservabilityController::class);
+        (function (): void {
+            $this->budgetMs = 1200;
+        })->call($controleur);
+
+        $debut = hrtime(true);
+        expect($controleur->rechauffer($ws))->toBeFalse();
+        $dureeMs = intdiv(hrtime(true) - $debut, 1_000_000);
+        $resume = Cache::get('observability:summary:incomplet:v1:' . $ws);
+    } finally {
+        DB::purge('pgsql_owner');
+        DB::setDefaultConnection($defaut);
+    }
+
+    expect($resume['indisponibles'])->toBe(['waterfall_errors_24h'])
+        ->and($resume['waterfall_errors_24h'])->toBeNull()
+        ->and($resume['archive_reasons'])->toBe([])
+        ->and($resume['google_places_quota']['pending_companies'])->toBe(0)
+        // Témoin : les attentes ont vraiment eu lieu (1,2 s de dépassement, deux fois 0,7 s).
+        ->and($dureeMs)->toBeGreaterThanOrEqual(2500);
+});
+
+test('après la réponse, la durée totale reste sous la place et sous le verrou, même si tout est lent', function () {
+    $ws = sdsEspace('zz-sds-duree', 1);
+    $poses = [];
+    DB::listen(function (QueryExecuted $q) use (&$poses): void {
+        if (preg_match('/^SET statement_timeout = (\d+)$/', $q->sql, $m) === 1) {
+            $poses[] = (int) $m[1];
+        }
+    });
+    (fn (string $espace): array => $this->calculer($espace))->call(app(ObservabilityController::class), $ws);
+    array_pop($poses);   // la restauration du délai d'avant
+
+    // Dix requêtes, chacune au plus à son budget : même la somme brute tient sous la place.
+    expect(count($poses))->toBe(10)
+        ->and(max($poses))->toBeLessThanOrEqual(ObservabilityController::BUDGET_MS)
+        ->and(count($poses) * ObservabilityController::BUDGET_MS)->toBeLessThan(ChiffreLent::PLACE_SECONDES * 1000)
+        ->and(ObservabilityController::VERROU_SECONDES)->toBeGreaterThanOrEqual(ChiffreLent::PLACE_SECONDES);
     DB::statement('RESET statement_timeout');
 });
 

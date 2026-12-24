@@ -82,7 +82,7 @@ class ReseauApporteursController extends ConsoleController
     {
         $espace = ConsoleAccess::espaceLisible($this->currentUser(request()), ReseauApporteurSynchroController::ESPACE_SLUG);
         if ($espace === null) {
-            return $siAbsent ?? response()->json(['data' => [], 'meta' => ['total' => 0]]);
+            return $siAbsent ?? response()->json(['data' => [], 'meta' => ['total' => 0, 'lisible' => false]]); // l'écran ne dit pas « aucun apporteur »
         }
 
         return WorkspaceContext::run($espace, fn (): JsonResponse => $fn($espace));

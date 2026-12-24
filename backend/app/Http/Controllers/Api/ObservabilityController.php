@@ -86,6 +86,9 @@ use Illuminate\Support\Facades\Log;
  *    plus de deux minutes. Le budget ne couvre QUE le SQL : la lecture du
  *    quota Google Places consommé (`currentMonthUsage()`, dans le cache Redis)
  *    n'y est pas soumise.
+ *    APRÈS la réponse, personne n'attend : chaque rubrique a SON budget. Une
+ *    rubrique lente n'en prive plus les suivantes. Au pire 8 × 20 s, plus deux
+ *    planchers : moins de trois minutes, sous la place et le verrou (400 s).
  * 4. La requête Google Places est scopée par espace et reprend MOT POUR MOT le
  *    prédicat de l'index partiel `idx_companies_google_places_en_attente`
  *    (migration `2026_10_03_000050`) — les opérateurs JSON ne sont pas
@@ -105,8 +108,11 @@ class ObservabilityController extends Controller
     /** Budget du calcul fait PENDANT la réponse, rien n'étant en cache. Dépassé : le calcul complet part après elle. */
     public const BUDGET_A_FROID_MS = 1500;
 
+    /** Un calcul ne dure jamais plus que son verrou : au-delà, un second partirait en plus. */
+    public const VERROU_SECONDES = ChiffreLent::PLACE_SECONDES;
+
     /**
-     * Budget du calcul, en millisecondes (requêtes SQL seulement). Pas strict :
+     * Budget du calcul (de chaque rubrique, après la réponse), en millisecondes (requêtes SQL seulement). Pas strict :
      * plancher de {@see self::PLANCHER_MS} ms par requête une fois épuisé.
      */
     public const BUDGET_MS = 20000;
@@ -218,7 +224,7 @@ class ObservabilityController extends Controller
     /** Calcule et range le résumé s'il manque ou date, un seul calcul à la fois. Faux : déjà en cours, plus de place, ou incomplet. */
     public function rechauffer(string $workspaceId): bool
     {
-        $verrou = Cache::lock('observability:summary:calcul:' . $workspaceId, 60);
+        $verrou = Cache::lock('observability:summary:calcul:' . $workspaceId, self::VERROU_SECONDES);
         if (! $verrou->get()) {
             return false;
         }
@@ -284,15 +290,23 @@ class ObservabilityController extends Controller
         $this->debutCalcul = hrtime(true);
         $delaiAvant = DelaiRequeteSql::courantMs();
 
+        // Après la réponse, le budget repart à chaque rubrique ; pendant la réponse, il n'y en a qu'un pour toutes.
+        $lire = function (\Closure $rubrique): mixed {
+            if (! $this->dansLaRequete) {
+                $this->debutCalcul = hrtime(true);
+            }
+
+            return $rubrique();
+        };
         $rubriques = fn (): array => [
-            'waterfall_errors_24h' => $this->sansFilet('waterfall_errors_24h', fn (): int => $this->countWaterfallErrors24h($workspaceId)),
-            'hunter_quota_month' => $this->countHunterMonth($workspaceId),
-            'google_places_quota' => $this->googlePlacesQuotaSummary($workspaceId),
-            'archive_reasons' => $this->sansFilet('archive_reasons', fn (): array => $this->countArchiveReasons($workspaceId)),
-            'audience_failures_7d' => $this->countAudienceFailures7d($workspaceId),
-            'recent_events' => $this->recentBusinessEvents($workspaceId),
-            'site_sync' => $this->siteSyncReceptions($workspaceId),
-            'outbound' => $this->outboundBacklog(),
+            'waterfall_errors_24h' => $lire(fn () => $this->sansFilet('waterfall_errors_24h', fn (): int => $this->countWaterfallErrors24h($workspaceId))),
+            'hunter_quota_month' => $lire(fn () => $this->countHunterMonth($workspaceId)),
+            'google_places_quota' => $lire(fn () => $this->googlePlacesQuotaSummary($workspaceId)),
+            'archive_reasons' => $lire(fn () => $this->sansFilet('archive_reasons', fn (): array => $this->countArchiveReasons($workspaceId))),
+            'audience_failures_7d' => $lire(fn () => $this->countAudienceFailures7d($workspaceId)),
+            'recent_events' => $lire(fn () => $this->recentBusinessEvents($workspaceId)),
+            'site_sync' => $lire(fn () => $this->siteSyncReceptions($workspaceId)),
+            'outbound' => $lire(fn () => $this->outboundBacklog()),
             'calcule_le' => now()->utc()->toIso8601ZuluString(),
             // Évalué en dernier : les rubriques tombées dans leur filet, qui valent `null` ci-dessus.
             'indisponibles' => $this->indisponibles,

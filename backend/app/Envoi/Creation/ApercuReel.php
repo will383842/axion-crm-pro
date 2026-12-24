@@ -91,7 +91,7 @@ final class ApercuReel
 
         $sortie = [];
         foreach ($exemples as $e) {
-            $v = $valeurs[$e['id']] ?? [];
+            $v = $this->composeur->valeursSures([$version['objet'], $version['corps']], $valeurs[$e['id']] ?? []);   // comme au départ
             $sortie[] = $e + [
                 'objet' => $this->composeur->rendre($version['objet'], $v),
                 'corps' => $this->composeur->rendre($version['corps'], $v),

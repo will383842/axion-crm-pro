@@ -69,6 +69,8 @@ describe('ResultatsPage — Résultats', () => {
   it('montre l’entonnoir et la comparaison avec la période d’avant', async () => {
     await monter();
     expect(await screen.findByRole('list', { name: 'Entonnoir' })).toBeVisible();
+    // Les réponses sont rapportées à des messages, relances comprises : l'écran ne les présente pas comme une part de personnes.
+    expect(within(screen.getByRole('list', { name: 'Entonnoir' })).getByText(/ des messages envoyés, relances comprises$/)).toBeVisible();
     expect(screen.getAllByText(/période d’avant/i).length).toBeGreaterThan(0);
   });
 

@@ -12,8 +12,7 @@ use Illuminate\Support\Facades\DB;
  * NAF) vers la table `media`. Un média = une company éditrice (source
  * 'naf-extract'), rattachée par company_id.
  *
- * Scalable & idempotent : un unique INSERT ... SELECT côté Postgres (aucune
- * boucle PHP), le LEFT JOIN exclut ce qui est déjà extrait → REPRENABLE, et
+ * Scalable & idempotent : un INSERT ... SELECT côté Postgres par lot de 500, le LEFT JOIN exclut ce qui est déjà extrait → REPRENABLE, et
  * ré-exécutable pour capter les nouveaux sites trouvés par l'enrichissement.
  *
  * Mapping NAF → media_type (la périodicité fine viendra de la CPPAP en L2) :
@@ -32,7 +31,7 @@ class ExtractMediaFromCompanies extends Command
 
     public function handle(): int
     {
-        return $this->dansChaqueEspace(fn (string $espace): int => $this->extraire($espace));
+        return $this->dansChaqueEspaceActif(fn (string $espace): int => $this->extraire($espace));
     }
 
     private function extraire(string $espace): int
@@ -74,12 +73,20 @@ class ExtractMediaFromCompanies extends Command
                 CASE WHEN c.website IS NOT NULL THEN 'found' ELSE 'pending' END,
                 c.email_generic, c.phone,
                 'pending', 'naf-extract', now(), now()
-            {$candidates} AND {$libre} AND c.id <> ALL(?::bigint[])
+            {$candidates} AND {$libre} AND c.id = ANY(?::bigint[])
         SQL;
 
         $this->info('Extraction des médias depuis companies (par NAF)…');
-        $opposees = MediasOpposes::identifiants($espace, 'c.id', ['c' => 'email_generic'], $candidates, [$espace]);
-        $inserted = DB::affectingStatement($sql, [$espace, MediasOpposes::tableau($opposees)]);
+        [$opposees, $lignes] = MediasOpposes::ecrireParLots(
+            $espace,
+            'c.id',
+            ['c' => 'email_generic'],
+            $candidates,
+            [$espace],
+            'FROM companies c',
+            static fn (string $permises): array => [DB::affectingStatement($sql, [$espace, $permises])],
+        );
+        $inserted = $lignes[0] ?? 0;
         $this->info("✓ {$inserted} médias extraits/ajoutés, écartées (opposition) : " . count($opposees) . '.');
 
         $total = DB::table('media')->where('workspace_id', $espace)->count();

@@ -2,6 +2,10 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Medias\MediasOpposes;
+use App\Crm\Medias\OppositionsIllisibles;
+use App\Crm\Medias\OppositionsMedia;
+use App\Crm\Opposition\StatutOpposition;
 use App\Models\Journalist;
 use App\Models\Media;
 use App\Models\Workspace;
@@ -33,6 +37,9 @@ use Illuminate\Support\Facades\DB;
  *   - présentateurs       : unique (workspace_id, media_id, last_name, first_name).
  * Un média existant sans email est backfillé (source inchangée, marque
  * socials.press_kit=true pour la traçabilité).
+ *
+ * Oppositions ({@see OppositionsMedia}), relues juste avant chaque écriture : ni adresse opposée, ni adresse sur un média opposé. Une
+ * émission n'en reçoit pas non plus si sa chaîne est opposée (même règle que `media:sync-emissions-from-parent`).
  */
 class ImportMediaPressKit extends Command
 {
@@ -52,6 +59,8 @@ class ImportMediaPressKit extends Command
     private int $emailsRejected = 0;
 
     private int $emailsKept = 0;
+
+    private int $emailsEcartes = 0;
 
     public function handle(MxEmailValidator $validator): int
     {
@@ -116,6 +125,7 @@ class ImportMediaPressKit extends Command
         $this->line("  Entrées sans email exploitable      : {$stats['no_email']}");
         $this->line("  Emails validés MX (gardés)          : {$this->emailsKept}");
         $this->line("  Emails REJETÉS MX (invalid/dispos.) : {$this->emailsRejected}");
+        $this->line("  Adresses écartées (opposition)      : {$this->emailsEcartes}");
 
         if ($dry) {
             $this->warn('DRY-RUN : aucune écriture effectuée.');
@@ -178,15 +188,16 @@ class ImportMediaPressKit extends Command
         $stats['channels']++;
 
         if ($existing) {
-            if ($email !== null && empty($existing->email) && ! $dry) {
-                $existing->email = $email;
-                $this->flagPressKit($existing);
-                $existing->save();
+            if ($email !== null && empty($existing->email) && $this->permise($workspaceId, $email, $existing->id) && ! $dry) {
+                $this->completer($existing->id, $email, true);
             }
 
             return ['id' => $existing->id, 'department_code' => $existing->department_code, 'diffusion_zone' => $existing->diffusion_zone];
         }
 
+        if ($email !== null && ! $this->permise($workspaceId, $email)) {
+            $email = null;
+        }
         if ($dry) {
             return ['id' => null, 'department_code' => null, 'diffusion_zone' => 'national'];
         }
@@ -223,9 +234,8 @@ class ImportMediaPressKit extends Command
                 ->first(fn (Media $m) => $this->normalize((string) $m->name) === $norm);
 
             if ($existing) {
-                if ($email !== null && empty($existing->email) && ! $dry) {
-                    $existing->email = $email;
-                    $existing->save();
+                if ($email !== null && empty($existing->email) && $this->permise($workspaceId, $email, $existing->id, $channel['id']) && ! $dry) {
+                    $this->completer($existing->id, $email, false);
                 }
 
                 return ['id' => $existing->id];
@@ -233,6 +243,9 @@ class ImportMediaPressKit extends Command
         }
 
         $stats['emissions']++;
+        if ($email !== null && ! $this->permise($workspaceId, $email, null, $channel['id'])) {
+            $email = null;
+        }
 
         if ($dry || $channel['id'] === null) {
             return ['id' => null];
@@ -291,76 +304,98 @@ class ImportMediaPressKit extends Command
      */
     private function importMedias(string $workspaceId, array $medias, bool $dry, array &$stats): void
     {
-        foreach (array_chunk($medias, 200) as $chunk) {
-            DB::transaction(function () use ($workspaceId, $chunk, $dry, &$stats): void {
-                foreach ($chunk as $row) {
-                    $email = $this->keepEmail($row['email'] ?? null);
-                    if ($email === null) {
-                        // Kit presse = base d'emails ; une entrée sans email exploitable
-                        // (ligne récapitulative, contact manquant) n'a pas d'intérêt.
-                        $stats['no_email']++;
+        // Ligne par ligne, sans transaction d'ensemble : aucun verrou pendant la lecture des oppositions. L'import est rejouable.
+        foreach ($medias as $row) {
+            $email = $this->keepEmail($row['email'] ?? null);
+            if ($email === null) {
+                // Kit presse = base d'emails ; une entrée sans email exploitable
+                // (ligne récapitulative, contact manquant) n'a pas d'intérêt.
+                $stats['no_email']++;
 
+                continue;
+            }
+
+            $name = trim((string) $row['name']);
+            if ($name === '') {
+                $stats['no_email']++;
+
+                continue;
+            }
+            $dept = $row['department_code'] !== null ? (string) $row['department_code'] : null;
+            $norm = $this->normalize($name);
+
+            $existing = Media::query()
+                ->where('workspace_id', $workspaceId)
+                ->when($dept !== null, fn ($q) => $q->where('department_code', $dept))
+                ->when($dept === null, fn ($q) => $q->whereNull('department_code'))
+                ->get(['id', 'name', 'email', 'socials'])
+                ->first(fn (Media $m) => $this->normalize((string) $m->name) === $norm);
+
+            if ($existing) {
+                if (empty($existing->email)) {
+                    if (! $this->permise($workspaceId, $email, $existing->id)) {
                         continue;
                     }
-
-                    $name = trim((string) $row['name']);
-                    if ($name === '') {
-                        $stats['no_email']++;
-
-                        continue;
+                    $stats['medias_backfill']++;
+                    if (! $dry) {
+                        $this->completer($existing->id, $email, true);
                     }
-                    $dept = $row['department_code'] !== null ? (string) $row['department_code'] : null;
-                    $norm = $this->normalize($name);
-
-                    $existing = Media::query()
-                        ->where('workspace_id', $workspaceId)
-                        ->when($dept !== null, fn ($q) => $q->where('department_code', $dept))
-                        ->when($dept === null, fn ($q) => $q->whereNull('department_code'))
-                        ->get(['id', 'name', 'email', 'socials'])
-                        ->first(fn (Media $m) => $this->normalize((string) $m->name) === $norm);
-
-                    if ($existing) {
-                        if (empty($existing->email)) {
-                            $stats['medias_backfill']++;
-                            if (! $dry) {
-                                $existing->email = $email;
-                                $this->flagPressKit($existing);
-                                $existing->save();
-                            }
-                        } else {
-                            $stats['medias_skipped']++;
-                        }
-
-                        continue;
-                    }
-
-                    $stats['medias_new']++;
-                    if ($dry) {
-                        continue;
-                    }
-
-                    Media::create([
-                        'workspace_id' => $workspaceId,
-                        'name' => mb_substr($name, 0, 240),
-                        'media_type' => $this->mediaTypeFromHint((string) $row['media_type_hint']),
-                        'diffusion_zone' => $dept !== null ? 'départemental' : 'national',
-                        'department_code' => $dept,
-                        'email' => $email,
-                        'enrich_status' => 'pending',
-                        'source' => self::SOURCE,
-                        'socials' => ['press_kit' => true],
-                    ]);
+                } else {
+                    $stats['medias_skipped']++;
                 }
-            });
+
+                continue;
+            }
+
+            if (! $this->permise($workspaceId, $email)) {
+                continue; // comme une entrée sans email exploitable
+            }
+            $stats['medias_new']++;
+            if ($dry) {
+                continue;
+            }
+
+            Media::create([
+                'workspace_id' => $workspaceId,
+                'name' => mb_substr($name, 0, 240),
+                'media_type' => $this->mediaTypeFromHint((string) $row['media_type_hint']),
+                'diffusion_zone' => $dept !== null ? 'départemental' : 'national',
+                'department_code' => $dept,
+                'email' => $email,
+                'enrich_status' => 'pending',
+                'source' => self::SOURCE,
+                'socials' => ['press_kit' => true],
+            ]);
         }
     }
 
-    /** Marque un média existant comme touché par le kit presse (source inchangée). */
-    private function flagPressKit(Media $m): void
+    /**
+     * Cette adresse peut-elle être écrite maintenant, sur ce média (ou un nouveau) et sous cette chaîne ? Compte les refus.
+     *
+     * @throws OppositionsIllisibles
+     */
+    private function permise(string $workspaceId, string $email, ?int $mediaId = null, ?int $chaineId = null): bool
     {
-        $socials = is_array($m->socials) ? $m->socials : [];
-        $socials['press_kit'] = true;
-        $m->socials = $socials;
+        $permise = MediasOpposes::lire(static function () use ($workspaceId, $email, $mediaId, $chaineId): bool {
+            $oppositions = new OppositionsMedia(new StatutOpposition, $workspaceId);
+            $chaine = $chaineId === null ? null : OppositionsMedia::relire($chaineId);
+            if ($chaine !== null && $oppositions->refuse($chaine[0], $chaine[1])) {
+                return false;
+            }
+            [$media, $fiche] = ($mediaId === null ? null : OppositionsMedia::relire($mediaId)) ?? [(object) array_fill_keys(['siren', 'email', 'phone'], null), null];
+
+            return $oppositions->permises($media, $fiche, [$email], [])[0] !== [];
+        });
+        $this->emailsEcartes += $permise ? 0 : 1;
+
+        return $permise;
+    }
+
+    /** Pose l'adresse d'un média qui n'en a toujours pas, et marque son passage au kit (source inchangée). */
+    private function completer(int $id, string $email, bool $marquer): void
+    {
+        $marque = $marquer ? ", socials = (CASE WHEN jsonb_typeof(socials) = 'object' THEN socials ELSE '{}'::jsonb END) || '{\"press_kit\": true}'::jsonb" : '';
+        DB::update("UPDATE media SET email = ?, updated_at = now(){$marque} WHERE id = ? AND COALESCE(email, '') = ''", [$email, $id]);
     }
 
     /**

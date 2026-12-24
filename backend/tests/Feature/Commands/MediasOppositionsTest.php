@@ -9,13 +9,18 @@
 
 use App\Crm\Medias\OppositionsIllisibles;
 use App\Envoi\Conformite\RegistreOppositionManuel;
+use App\Services\Domain\DomainFinderService;
 use App\Services\Email\MxEmailValidator;
 use App\Services\Legal\MentionsLegalesScraperService;
 use App\Support\ListeSuppression;
+use App\Support\WorkspaceContext;
+use Illuminate\Console\Scheduling\Event;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -223,6 +228,8 @@ test('registre illisible : rien n’est écrit, et la commande échoue en le dis
     mopMedia($this->a, ['media_type' => 'tv_emission', 'parent_media_id' => mopMedia($this->a, ['email' => 'contact@chaine.example', 'website' => 'chaine.example'])]);
     mopMedia($this->a, ['source' => 'spel', 'cppap_number' => '0001 W 1']);
     mopSites(static fn (): array => [['redaction@chaine.example'], []]);
+    mopMx();
+    mopDevinette();
     Http::fake(['*' => Http::response([['service' => 'Autre nom', 'numero_cppap' => '0001 W 1', 'url' => MOP_SITE]])]);
     $fichier = (string) tempnam(sys_get_temp_dir(), 'mop');
     file_put_contents($fichier, json_encode([['name' => 'Blog B', 'website' => 'https://b.example', 'siren' => '900000458']]));
@@ -238,9 +245,35 @@ test('registre illisible : rien n’est écrit, et la commande échoue en le dis
     expect(fn () => Artisan::call(str_replace('FICHIER', $fichier, $commande)))->toThrow(OppositionsIllisibles::class, 'Oppositions illisibles (PDOException) : arrêt')
         ->and($photo())->toBe($avant);
     unlink($fichier);
-})->with(['media:extract-from-companies', 'media:sync-from-companies', 'media:sync-emissions-from-parent', 'media:enrich', 'media:import-opendatasoft spel', 'media:import-blogs --file=FICHIER']);
+})->with(['media:enrich', 'media:import-opendatasoft spel', 'media:import-blogs --file=FICHIER', 'media:find-websites', 'media:generate-redaction-emails', 'media:import-press-kit']);
 
-test('copies ensemblistes : une seule lecture du registre par lot, quel que soit le nombre de médias', function () {
+test('un espace en échec : rien n’y est écrit, les autres sont servis, et la commande sort en échec', function (string $commande, Closure $semer) {
+    $ids = [$semer($this->a), $semer($this->b)];
+    $a = $this->a;
+    DB::connection()->beforeExecuting(function (string $sql) use ($a): void {
+        if (str_contains($sql, 'envoi_oppositions_registre') && WorkspaceContext::current() === $a) {
+            throw new PDOException('panne ' . MOP_ADRESSE);
+        }
+    });
+    $journal = Log::spy();
+
+    expect(Artisan::call($commande))->toBe(1)
+        ->and(DB::table('media')->where('workspace_id', $this->a)->where('website', MOP_SITE)->where('id', '<>', $ids[0]['source'] ?? 0)->count())->toBe(0)
+        ->and(DB::table('media')->where('workspace_id', $this->b)->where('website', MOP_SITE)->where('id', '<>', $ids[1]['source'] ?? 0)->count())->toBe(1);
+    // Ni adresse, ni numéro, ni nom : l'espace et le type d'erreur.
+    $journal->shouldHaveReceived('error')->once()->withArgs(fn (string $m, array $c): bool => $c === ['workspace_id' => $a, 'exception' => OppositionsIllisibles::class] && ! str_contains($m, '@'));
+})->with([
+    'media:extract-from-companies' => ['media:extract-from-companies', fn (string $e): array => ['fiche' => mopFiche($e)]],
+    'media:sync-from-companies' => ['media:sync-from-companies', fn (string $e): array => ['media' => mopMedia($e, ['company_id' => mopFiche($e)])]],
+    'media:sync-emissions-from-parent' => ['media:sync-emissions-from-parent', function (string $e): array {
+        $chaine = mopMedia($e, ['media_type' => 'tv', 'website' => MOP_SITE]);
+        mopMedia($e, ['media_type' => 'tv_emission', 'parent_media_id' => $chaine]);
+
+        return ['source' => $chaine];
+    }],
+]);
+
+test('copies ensemblistes : deux lectures du registre par lot (avant d’écrire, avant de valider), quel que soit le nombre de médias', function () {
     $lectures = function (int $medias): int {
         foreach (range(1, $medias) as $i) {
             mopMedia($this->a, ['company_id' => mopFiche($this->a, ['phone' => null])]);
@@ -252,5 +285,192 @@ test('copies ensemblistes : une seule lecture du registre par lot, quel que soit
         return count(array_filter(DB::getQueryLog(), static fn (array $q): bool => str_contains($q['query'], '"envoi_oppositions_registre"')));
     };
 
-    expect($lectures(1))->toBe(1)->and($lectures(8))->toBe(1);
+    expect($lectures(1))->toBe(2)->and($lectures(8))->toBe(2);
+});
+
+/** Joue `$geste` une seule fois, juste avant la première écriture de cet espace dans `media` : après la lecture du lot. */
+function mopAvantEcriture(string $espace, Closure $geste): void
+{
+    $fait = false;
+    DB::connection()->beforeExecuting(function (string $sql) use (&$fait, $espace, $geste): void {
+        if (! $fait && WorkspaceContext::current() === $espace && preg_match('/^\s*(UPDATE|INSERT INTO)\s+"?media"?\b/i', $sql) === 1) {
+            $fait = true;
+            $geste();
+        }
+    });
+}
+
+/** Un refus arrivé en cours de route, par une autre adresse et un autre numéro que ceux du début. */
+function mopRefusTardif(): void
+{
+    DB::table('opt_out')->insert([
+        ['email_hash' => ListeSuppression::empreinte('tardive@titre.example'), 'phone' => null, 'scope' => 'business', 'source' => 'test', 'created_at' => now()],
+        ['email_hash' => null, 'phone' => '+33199000072', 'scope' => 'business', 'source' => 'test', 'created_at' => now()],
+    ]);
+}
+
+test('une adresse ou un numéro opposés entre la lecture du lot et l’écriture : rien n’est gardé, les autres sont servis', function (string $commande, Closure $semer, string $bilan) {
+    [$adresse, $numero, $libre] = [$semer($this->a, ['email' => 'tardive@titre.example']), $semer($this->a, ['phone' => '0199000072']), $semer($this->a, [])];
+    mopAvantEcriture($this->a, mopRefusTardif(...));
+
+    expect(Artisan::call($commande))->toBe(0)->and(Artisan::output())->toContain($bilan)
+        ->and($adresse())->toBe(MOP_RIEN)->and($numero())->toBe(MOP_RIEN)->and($libre())->toBe(MOP_TOUT);
+})->with([
+    'media:extract-from-companies' => ['media:extract-from-companies', function (string $e, array $c): Closure {
+        $fiche = mopFiche($e, array_filter(['email_generic' => $c['email'] ?? null, 'phone' => $c['phone'] ?? null]));
+
+        return fn (): array => array_values((array) (DB::table('media')->where('company_id', $fiche)->first(['website', 'email', 'phone']) ?? MOP_RIEN));
+    }, '1 médias extraits/ajoutés, écartées (opposition) : 2.'],
+    'media:sync-from-companies' => ['media:sync-from-companies', function (string $e, array $c): Closure {
+        $id = mopMedia($e, ['company_id' => mopFiche($e, array_filter(['email_generic' => $c['email'] ?? null, 'phone' => $c['phone'] ?? null]))]);
+
+        return fn (): array => mopCoordonnees($id);
+    }, '1 sites alignés, 1 contacts hérités, 2 écartés (opposition)'],
+    'media:sync-emissions-from-parent' => ['media:sync-emissions-from-parent', function (string $e, array $c): Closure {
+        $chaine = mopMedia($e, $c + ['media_type' => 'tv', 'website' => MOP_SITE, 'email' => 'contact@titre.example', 'phone' => '0199000001']);
+        $id = mopMedia($e, ['media_type' => 'tv_emission', 'parent_media_id' => $chaine]);
+
+        return fn (): array => mopCoordonnees($id);
+    }, '1 emails, 1 sites, 1 téléphones hérités, 2 écartées (opposition)'],
+]);
+
+test('copies ensemblistes : plus de 500 candidats, tous servis, l’opposé seul écarté', function () {
+    $fiche = mopFiche($this->a, ['phone' => null]);
+    $ligne = ['workspace_id' => $this->a, 'name' => 'Titre Exemple', 'media_type' => 'presse_journal', 'media_family' => 'editorial', 'source' => 'test', 'enrich_status' => 'pending', 'company_id' => $fiche];
+    DB::table('media')->insert(array_fill(0, 1001, $ligne));
+    $oppose = mopMedia($this->a, ['company_id' => $fiche, 'siren' => MOP_SIREN]);
+
+    expect(mopJouer('media:sync-from-companies'))->toContain('1001 sites alignés, 1001 contacts hérités, 1 écartés (opposition)')
+        ->and(mopCoordonnees($oppose))->toBe(MOP_RIEN)
+        ->and(DB::table('media')->where('company_id', $fiche)->where('website', MOP_SITE)->count())->toBe(1001);
+});
+
+test('media:enrich : le numéro d’un journaliste non opposé n’est pas compté comme une opposition', function () {
+    $journaliste = fn (string $tel, array $c = []): bool => DB::table('journalists')->insert($c + ['workspace_id' => $this->a, 'last_name' => 'Exemple', 'phone' => $tel, 'source' => 'test', 'created_at' => now(), 'updated_at' => now()]);
+    $journaliste('01 99 00 00 05', ['opt_out' => false]);
+    $journaliste('01 99 00 00 06', ['opt_out' => true]);
+    $ids = array_map(fn (string $s): int => mopMedia($this->a, ['website' => $s]), ['personne.example', 'refus.example', 'libre.example']);
+    mopSites(static fn (string $site): array => [[], [['personne.example' => '0199000005', 'refus.example' => '0199000006', 'libre.example' => '0199000007'][$site]]]);
+
+    expect(Artisan::call('media:enrich'))->toBe(0)
+        ->and(Artisan::output())->toContain('Écartés (opposition) : 1. Numéro d’une personne connue, non posé : 1.')
+        ->and(array_map(static fn (int $id): ?string => mopCoordonnees($id)[2], $ids))->toBe([null, null, '0199000007']);
+});
+
+/** La devinette de site, simulée ; `$pendant` joue pendant qu'elle cherche. */
+function mopDevinette(?Closure $pendant = null): void
+{
+    $devin = Mockery::mock(DomainFinderService::class);
+    $devin->shouldReceive('guessDomainsBatch')->andReturnUsing(static function ($medias) use ($pendant): array {
+        $pendant === null ?: $pendant($medias);
+
+        return $medias->mapWithKeys(static fn ($m): array => [$m->id => MOP_SITE])->all();
+    });
+    app()->instance(DomainFinderService::class, $devin);
+}
+
+test('media:find-websites : aucun site pour un média opposé, ni cherché ni posé, et une saisie est gardée', function () {
+    $m = fn (array $c = [], ?string $e = null): int => mopMedia($e ?? $this->a, $c + ['website_status' => 'pending']);
+    $provisoire = mopFiche($this->a, ['siren' => MOP_SIREN, 'foreign_id' => 'media:1']);
+    $opposes = [$m(['siren' => MOP_SIREN]), $m(['company_id' => $provisoire]), $m(['email' => MOP_ADRESSE]), $m(['phone' => MOP_NUMERO])];
+    [$tardif, $saisi, $libre, $ailleurs] = [$m(['email' => 'tardive@titre.example']), $m(), $m(), $m(['siren' => MOP_SIREN], $this->b)];
+    $cherches = [];
+    mopDevinette(function ($medias) use (&$cherches, $saisi): void {
+        $cherches = [...$cherches, ...$medias->pluck('id')->all()];
+        DB::statement("UPDATE media SET website = 'https://saisi.example' WHERE id = ?", [$saisi]);
+        mopRefusTardif();
+    });
+
+    expect(Artisan::call('media:find-websites'))->toBe(0)->and(Artisan::output())->toContain('2 sites trouvés')->toContain('5 écartés (opposition)')
+        ->and($cherches)->toEqualCanonicalizing([$tardif, $saisi, $libre, $ailleurs])
+        ->and(mopCoordonnees($saisi)[0])->toBe('https://saisi.example')
+        ->and(mopCoordonnees($libre)[0])->toBe(MOP_SITE)->and(mopCoordonnees($ailleurs)[0])->toBe(MOP_SITE);
+    foreach ([...$opposes, $tardif] as $id) {
+        expect(mopCoordonnees($id)[0])->toBeNull()->and(DB::table('media')->where('id', $id)->value('website_status'))->toBe('pending');
+    }
+});
+
+/** Tout domaine répond ; `$pendant` joue pendant la vérification d'une adresse. */
+function mopMx(?Closure $pendant = null): void
+{
+    $mx = Mockery::mock(MxEmailValidator::class);
+    $mx->shouldReceive('resolveMxRecords')->andReturn(['mx.example']);
+    $mx->shouldReceive('validate')->andReturnUsing(static function (string $a) use ($pendant): array {
+        $pendant === null ?: $pendant($a);
+
+        return ['status' => 'verified', 'email' => $a];
+    });
+    $mx->shouldReceive('quickStatus')->andReturn('verified');
+    app()->instance(MxEmailValidator::class, $mx);
+}
+
+test('media:generate-redaction-emails : aucune adresse pour un média opposé, ni adresse opposée, et une saisie est gardée', function () {
+    $m = fn (string $site, array $c = [], ?string $e = null): int => mopMedia($e ?? $this->a, $c + ['website' => 'https://' . $site, 'website_status' => 'found']);
+    $oppose = static fn (string $a): bool => DB::table('opt_out')->insert(['email_hash' => ListeSuppression::empreinte($a), 'scope' => 'business', 'source' => 'test', 'created_at' => now()]);
+    $oppose('redaction@refus.example');
+    DB::table('journalists')->insert(['workspace_id' => $this->a, 'last_name' => 'Exemple', 'email' => 'redaction@journaliste.example', 'opt_out' => true, 'source' => 'test', 'created_at' => now(), 'updated_at' => now()]);
+    $opposes = [$m('a.example', ['siren' => MOP_SIREN]), $m('b.example', ['company_id' => mopFiche($this->a, ['siren' => MOP_SIREN])]), $m('c.example', ['phone' => MOP_NUMERO]),
+        $m('d.example', ['company_id' => mopFiche($this->a, ['email_generic' => MOP_ADRESSE])]), $m('refus.example'), $m('journaliste.example'), $m('tardif.example')];
+    [$saisi, $libre, $ailleurs] = [$m('saisi.example'), $m('libre.example'), $m('ailleurs.example', ['siren' => MOP_SIREN], $this->b)];
+    mopMx(function (string $a) use ($saisi, $oppose): void {
+        $a !== 'redaction@tardif.example' ?: $oppose($a);
+        $a !== 'redaction@saisi.example' ?: DB::statement("UPDATE media SET email = 'saisie@saisi.example' WHERE id = ?", [$saisi]);
+    });
+
+    expect(Artisan::call('media:generate-redaction-emails', ['--workspace' => $this->a, '--dry-run' => true]))->toBe(0)->and(Artisan::output())->toContain('1 emails rédaction')->toContain('7 écartés (opposition)')
+        ->and(mopCoordonnees($libre)[1])->toBeNull();
+    DB::table('media')->where('id', $saisi)->update(['email' => null]);
+    expect(Artisan::call('media:generate-redaction-emails', ['--workspace' => $this->a]))->toBe(0)->and(Artisan::output())->toContain('1 emails rédaction')->toContain('7 écartés (opposition)')
+        ->and(mopCoordonnees($libre)[1])->toBe('redaction@libre.example')->and(mopCoordonnees($saisi)[1])->toBe('saisie@saisi.example')
+        ->and(mopCoordonnees($ailleurs)[1])->toBeNull();
+    foreach ($opposes as $id) {
+        expect(mopCoordonnees($id)[1])->toBeNull();
+    }
+    Artisan::call('media:generate-redaction-emails', ['--workspace' => $this->b]);
+    expect(mopCoordonnees($ailleurs)[1])->toBe('redaction@ailleurs.example');
+});
+
+test('media:import-press-kit : aucune adresse opposée ni sur un média opposé, et une saisie est gardée', function () {
+    // Deux médias et une chaîne du vrai fichier, retrouvés par leur nom ; seules leurs positions servent ici.
+    $kit = static fn (string $f): array => json_decode((string) file_get_contents(database_path("data/press-kit/{$f}.json")), true);
+    $adresses = array_count_values(array_map(static fn (array $l): string => strtolower(trim((string) $l['email'])), $kit('medias')));
+    $lignes = array_values(array_filter($kit('medias'), static fn (array $l): bool => ($adresses[strtolower(trim((string) $l['email']))] ?? 0) === 1 && $l['department_code'] === null));
+    [$parSiren, $saisie, $libre, $neuve] = $lignes;
+    $emission = array_values(array_filter($kit('emissions'), static fn (array $l): bool => trim((string) $l['email']) !== ''))[0];
+    $m = fn (array $l, array $c = []): int => mopMedia($this->a, $c + ['name' => $l['name'], 'socials' => '{"garde": 1}']);
+    $ids = [$m($parSiren, ['siren' => MOP_SIREN]), $m($saisie, ['email' => 'saisie@titre.example']), $m($libre)];
+    $chaine = mopMedia($this->a, ['name' => $emission['chaine'], 'media_type' => 'tv', 'phone' => MOP_NUMERO]);
+    DB::table('opt_out')->insert(['email_hash' => ListeSuppression::empreinte((string) $neuve['email']), 'scope' => 'business', 'source' => 'test', 'created_at' => now()]);
+    mopMx();
+
+    expect(Artisan::call('media:import-press-kit', ['--workspace' => $this->a]))->toBe(0)->and(Artisan::output())->toMatch('/Adresses écartées \(opposition\)\s+: [1-9]/')
+        ->and(array_map(static fn (int $id): ?string => mopCoordonnees($id)[1], $ids))->toBe([null, 'saisie@titre.example', strtolower(trim((string) $libre['email']))])
+        ->and(json_decode((string) DB::table('media')->where('id', $ids[2])->value('socials'), true))->toBe(['garde' => 1, 'press_kit' => true])
+        ->and(mopCoordonnees($chaine)[1])->toBeNull()
+        // La chaîne est opposée : ses émissions sont créées sans adresse. Les autres en ont une.
+        ->and(DB::table('media')->where('parent_media_id', $chaine)->count())->toBeGreaterThan(0)
+        ->and(DB::table('media')->where('parent_media_id', $chaine)->whereNotNull('email')->count())->toBe(0)
+        ->and(DB::table('media')->where('workspace_id', $this->a)->where('media_type', 'tv_emission')->whereNotNull('email')->count())->toBeGreaterThan(0)
+        ->and(DB::table('media')->where('workspace_id', $this->a)->where('email', $neuve['email'])->count())->toBe(0)
+        ->and(DB::table('media')->where('workspace_id', $this->b)->count())->toBe(0);
+});
+
+test('une tâche médias planifiée en échec alerte, sans aucune donnée ; un succès se tait', function () {
+    Artisan::call('list');
+    $taches = array_values(array_filter(app(Schedule::class)->events(), static fn (Event $e): bool => str_contains((string) $e->command, ' media:')));
+    expect(count($taches))->toBe(16);
+    $alertes = [];
+    Log::spy()->shouldReceive('critical')->andReturnUsing(function (string $m, array $c = []) use (&$alertes): void {
+        $alertes[] = [$m, $c];
+    });
+    foreach ($taches as $tache) {
+        preg_match('/media:[a-z-]+/', (string) $tache->command, $nom);
+        $tache->exitCode = 0;
+        $tache->callAfterCallbacks(app());
+        expect($alertes)->toBe([]);
+        $tache->exitCode = 1;
+        $tache->callAfterCallbacks(app());
+        expect($alertes)->toBe([["[MEDIAS] {$nom[0]} : la tâche planifiée est sortie en échec. Voir les lignes précédentes du journal.", []]]);
+        $alertes = [];
+    }
 });

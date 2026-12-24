@@ -435,7 +435,7 @@ test('crm:doublons:fusionner : une paire refusée par un verrou ou un délai est
 
     expect(Artisan::call('crm:doublons:fusionner', ['--workspace' => $this->ws]))->toBe(0);
     $sortie = Artisan::output();
-    expect(F::compteur($sortie, "refus_{$raison}"))->toBe(1)
+    expect(F::compteur($sortie, "refus_{$raison}"))->toBe(1)->and(F::compteur($sortie, 'a_relancer'))->toBe(1)
         ->and($sortie)->toContain('à relancer sans --depuis-id');
 
     $panne = false;

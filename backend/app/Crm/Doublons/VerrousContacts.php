@@ -2,6 +2,7 @@
 
 namespace App\Crm\Doublons;
 
+use App\Crm\Identite\CleDePersonne;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -11,6 +12,27 @@ use Illuminate\Support\Facades\DB;
  */
 final class VerrousContacts
 {
+    /** Au-delà, une adresse partagée ne désigne plus une personne : on ne bloque pas tant de fiches. */
+    private const DOUBLONS_MAX = 100;
+
+    /**
+     * Le contact qu'on corrige ET les autres fiches de la personne, avant comme après la correction : `EcartTelephone::suivreCorrection` les
+     * marquera si elle refuse les appels. Prises ensemble dès le départ, elles ne croisent ni une fusion, ni une opposition reçue du site.
+     */
+    public static function dePersonne(string $ws, int $contact, ?string $adresse): void
+    {
+        $lu = DB::selectOne('SELECT email::text AS email, person_key FROM contacts WHERE workspace_id = ? AND id = ?', [$ws, $contact]);
+        $adresses = array_values(array_filter([$lu->email ?? null, $adresse], static fn (?string $a): bool => $a !== null && trim($a) !== ''));
+        $cles = array_values(array_filter([$lu->person_key ?? null, ...array_map(CleDePersonne::pour(...), $adresses)]));
+        $ids = [];
+        foreach (['person_key' => $cles, 'email' => $adresses] as $colonne => $valeurs) {
+            if ($valeurs !== []) {
+                $ids = [...$ids, ...DB::table('contacts')->where('workspace_id', $ws)->whereIn($colonne, $valeurs)->limit(self::DOUBLONS_MAX + 1)->pluck('id')->map(static fn (mixed $id): int => (int) $id)->all()];
+            }
+        }
+        self::prendre($ws, count($ids) > self::DOUBLONS_MAX ? [$contact] : array_values(array_unique([$contact, ...$ids])));
+    }
+
     /** @param  list<int>  $contacts */
     public static function prendre(string $ws, array $contacts): void
     {

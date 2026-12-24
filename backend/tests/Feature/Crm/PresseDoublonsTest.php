@@ -487,7 +487,8 @@ test('verrou refusé ou délai dépassé : la paire n’est pas déposée dans l
         }
     });
 
-    expect(pddCompteur(pddDoublons(['--appliquer' => true])['sortie'], 'fusions_refusees'))->toBe(1)
+    $sortie = pddDoublons(['--appliquer' => true])['sortie'];
+    expect(pddCompteur($sortie, 'fusions_refusees'))->toBe(1)->and(pddCompteur($sortie, 'a_relancer'))->toBe(1)
         ->and(DB::table('duplicate_flags')->count())->toBe(0);
 
     $panne = false;

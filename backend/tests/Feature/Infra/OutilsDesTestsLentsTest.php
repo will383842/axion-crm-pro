@@ -44,6 +44,27 @@ test('connexion gardée : chaque cas trouve une session neuve, puis la salit pou
     DB::beginTransaction();
 })->with(['premier', 'deuxième', 'troisième']);
 
+test('transaction du cas : un PDO oublié par le cas précédent ne l annule pas', function () {
+    expect(DB::selectOne("SELECT to_regclass('zz_perdue') IS NULL AS o")->o)->toBeTrue();
+    DB::statement('CREATE TABLE zz_perdue (a int)');
+    gc_collect_cycles(); // ce que PHP fait de lui-même, à un moment quelconque
+    expect(DB::selectOne("SELECT to_regclass('zz_perdue') IS NOT NULL AS o")->o)->toBeTrue();
+
+    $oublie = new stdClass; // un cycle : seul le ramasse-miettes le détruira
+    $oublie->soi = $oublie;
+    $oublie->pdo = DB::connection()->getPdo();
+})->with(['premier', 'deuxième', 'troisième']);
+
+test('transaction du cas perdue en route : le cas échoue, au lieu de continuer sans elle', function () {
+    $this->exigerTransaction(DB::connection()); // témoin : ouverte
+    DB::connection()->getPdo()->rollBack(); // ce que fait la destruction d'un vieux PDO, à l'insu de Laravel
+    try {
+        expect(fn () => $this->exigerTransaction(DB::connection()))->toThrow(LogicException::class, 'transaction');
+    } finally {
+        DB::connection()->getPdo()->beginTransaction();
+    }
+});
+
 test('DNS fictif : un nom ne se résout pas, tout le reste de la garde SSRF tient', function () {
     DnsFictif::muet();
     $ancien = getenv('SSRF_GUARD_REQUIRE_DNS');

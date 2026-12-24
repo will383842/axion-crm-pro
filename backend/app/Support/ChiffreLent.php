@@ -47,7 +47,8 @@ final class ChiffreLent
     /** Verrous bornés : un processus tué ne bloque pas le calcul pour toujours. */
     private const VERROU_SECONDES = 150;
 
-    private const PLACE_SECONDES = 400;
+    /** Un calcul ne doit jamais durer plus que sa place : au-delà, un autre partirait en plus. */
+    public const PLACE_SECONDES = 400;
 
     /**
      * Rend `mixed` à dessein : le cache peut contenir ce qu'une version antérieure y a laissé, l'appelant vérifie.
@@ -231,9 +232,12 @@ final class ChiffreLent
      * Pose ce délai SQL pendant le calcul, puis rend le précédent. En ligne de commande il n'y en a AUCUN : celui-ci vaut
      * donc aussi pour le réchauffage du déploiement.
      *
-     * @param  Closure(): mixed  $calcul
+     * @template T
+     *
+     * @param  Closure(): T  $calcul
+     * @return T
      */
-    private static function borner(int $delaiMs, Closure $calcul): mixed
+    public static function borner(int $delaiMs, Closure $calcul): mixed
     {
         $avant = DelaiRequeteSql::courantMs();
         if ($avant === null) {

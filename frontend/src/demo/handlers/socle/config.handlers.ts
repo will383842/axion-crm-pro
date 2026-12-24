@@ -11,7 +11,7 @@ export const handlers: HttpHandler[] = [
     const produits = produitsDeLOffre(lireOffre());
     return HttpResponse.json({
       console_v2: produits.crm === 'actif',
-      universes: { business: produits.crm === 'actif', vivier: false },
+      universes: { business: produits.crm === 'actif', vivier: false, apporteurs: produits.crm === 'actif' },
       produits,
     });
   }),

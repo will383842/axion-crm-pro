@@ -571,8 +571,9 @@ class PersonnesController extends ConsoleController
             // `inclure_non_prospectables=oui`. Une sous-requête indexée par
             // personne déjà restreinte à l'espace ; rien n'est effacé.
             $requete->whereRaw('NOT ' . ProvenanceTiers::informationInsuffisanteSql('personnes', 'contact_id'));
-            // Le profil LinkedIn du contact relié : s'il est opposé, la personne ne sort pas (`fermerLignes`).
-            $requete->selectRaw('(SELECT ct.linkedin_url FROM contacts ct WHERE ct.id = personnes.contact_id AND ct.workspace_id = personnes.workspace_id) AS linkedin_url');
+            // Le profil LinkedIn du contact relié, et la fiche : opposé, ou à l'adresse d'un collègue opposé, elle ne sort pas (`fermerLignes`).
+            $requete->selectRaw('ct_relie.linkedin_url, COALESCE(personnes.company_id, ct_relie.company_id) AS fiche_id')
+                ->leftJoin('contacts as ct_relie', fn ($j) => $j->on('ct_relie.id', '=', 'personnes.contact_id')->on('ct_relie.workspace_id', '=', 'personnes.workspace_id'));
 
             // Même plafond que tous les exports du dépôt (G41-007), même
             // ligne témoin lue en plus pour distinguer « complet » de

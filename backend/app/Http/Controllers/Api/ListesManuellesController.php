@@ -246,6 +246,11 @@ class ListesManuellesController extends ApiController
         try {
             $oppositions = new OppositionsExport($espace);
             $opposees = $oppositions->opposees($juger) + $oppositions->profils($lignes->mapWithKeys(static fn (\stdClass $l, int $i): array => ["r{$i}" => $l->linkedin_url])->all());
+            $refus = $oppositions->refusDesFiches($lignes->pluck('organisation_id')->all());
+            foreach ($lignes as $i => $l) {
+                $fiche = $l->organisation_id === null ? null : (int) $l->organisation_id;
+                $opposees += array_filter(["r{$i}" => $refus->adresse($l->email, $fiche), "g{$i}" => $refus->adresse($juger["g{$i}"]['email'], $fiche)]);
+            }
         } catch (ExportRefuse) {
             $opposees = null;
         }

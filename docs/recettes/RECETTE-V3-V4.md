@@ -7,7 +7,7 @@ aucun accès au réseau. Un faux site local signait les appels et recevait les �
 
 Chaque flux est joué **éteint** (configuration par défaut), puis **allumé** dans l'environnement local seulement.
 
-**Conclusion : ne rien allumer encore.** L'assistant ne peut pas créer de campagne (R1). R2, R3 et R11 ont été corrigés depuis (voir chacun plus bas).
+**Conclusion : ne rien allumer encore.** R1 (créer une campagne à l'écran, #1156), R2, R3 et R11 ont été corrigés depuis cette recette.
 
 ## 1. Flux joués
 
@@ -62,7 +62,8 @@ O = canal encore ouvert, x = coupé, mesuré sous le rôle applicatif, correctif
 **Refus par le profil LinkedIn.** Décision du responsable du projet (24/12/2026) : une personne qui refuse par son profil LinkedIn est opposée **partout**, pas
 seulement sur LinkedIn. Elle sort des exports, des listes et des audiences, de la liste des destinataires, et la porte d'envoi la refuse
 (`opposition_registre_manuel`). Une seule personne opposée derrière une adresse suffit à la fermer. Registre illisible : rien ne part. Un lien illisible
-(page d'entreprise) ne prouve aucun refus.
+(page d'entreprise) ne prouve aucun refus. Dans les fichiers, l'adresse et le numéro de cette personne ne ressortent ni par sa fiche ni sous le nom d'un
+collègue. Le geste « opposition » de la file LinkedIn inscrit aussi l'adresse des autres contacts du même profil, sauf si quelqu'un d'autre la porte.
 
 **Levées.** Une levée du site rend l'entreprise que lui seul excluait. Elle n'annule ni un STOP reçu, ni une adresse ou un SIREN au registre, ni un STOP
 étendu à l'organisation : vérifié pour chacun, avec les bons codes de réponse.

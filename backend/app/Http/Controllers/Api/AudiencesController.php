@@ -377,6 +377,7 @@ class AudiencesController extends ApiController
                 'am.id',
                 'am.added_at',
                 'c.id as company_id',
+                'c.id as fiche_id',
                 'c.denomination',
                 'c.siren',
                 'c.department_code',
@@ -394,7 +395,7 @@ class AudiencesController extends ApiController
 
         // Un membre opposé depuis le dernier rafraîchissement ne se lit plus : ni la personne, ni l'organisation (`OppositionsExport`).
         $rows = (new OppositionsExport((string) $audience->workspace_id))->fermerLignes($rows)->each(static function (\stdClass $l): void {
-            unset($l->siren, $l->linkedin_url);
+            unset($l->siren, $l->linkedin_url, $l->fiche_id);
         });
 
         // 🔴 SITE JUMEAU de B12-002 / F36-006, et le plus volumineux : `limit`

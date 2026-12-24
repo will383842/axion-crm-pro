@@ -314,7 +314,8 @@ class MediaController extends ApiController
         // sélection : une lecture de `companies` par clé primaire par ligne.
         $query->select('media.*')
             ->selectRaw(QuarantaineSite::mediaSql('media') . ' AS email_en_quarantaine')
-            ->selectRaw('(SELECT c.siren FROM companies c WHERE c.id = media.company_id) AS siren_lie');
+            ->selectRaw('(SELECT c.siren FROM companies c WHERE c.id = media.company_id) AS siren_lie')
+            ->selectRaw('media.company_id AS fiche_id, media.id AS media_ref');
 
         return FichierCsv::preparer((string) $workspaceId, $filename, function ($out, OppositionsExport $oppositions) use ($query, $header): void {
             fputcsv($out, $header);

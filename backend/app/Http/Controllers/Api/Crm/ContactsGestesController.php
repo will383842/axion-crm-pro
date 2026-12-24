@@ -375,7 +375,7 @@ class ContactsGestesController extends ConsoleController
                 ->where('c.workspace_id', $workspaceId)->whereNull('c.deleted_at')->whereNull('e.deleted_at')
                 ->where(fn ($q) => $q->whereIn('c.id', $contacts ?: [0])->orWhereIn('c.company_id', $entreprises ?: [0]))
                 ->orderBy('c.id')->limit(10001)
-                ->get(['c.id', 'c.first_name', 'c.last_name', 'c.email', 'c.role', 'c.linkedin_url', 'e.denomination', 'e.siren']);
+                ->get(['c.id', 'c.first_name', 'c.last_name', 'c.email', 'c.role', 'c.linkedin_url', 'c.company_id as fiche_id', 'e.denomination', 'e.siren']);
             if ($lignes->count() > 10000) {
                 return response()->json(['error' => 'trop_de_lignes', 'message' => 'Choisissez moins de fiches.'], 422);
             }

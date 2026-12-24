@@ -2,14 +2,14 @@
 
 namespace App\Crm\Rgpd;
 
+use App\Crm\Doublons\FichesVues;
+use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Ingest\PersonnesIngestService;
 use App\Crm\Opposition\EcartTelephone;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Taxonomy;
 use App\Services\Audit\AuditHashChain;
-use App\Support\CodeErreurSql;
 use App\Support\WorkspaceContext;
-use Closure;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -90,9 +90,6 @@ use Illuminate\Support\Facades\DB;
 final class SiteGdprService
 {
     private const MOTIF = 'demande_effacement';
-
-    /** Une opposition que la base annule pour un interblocage est rejouée ici, sans compter sur le site. */
-    private const ESSAIS = 5;
 
     public function __construct(private readonly AuditHashChain $audit) {}
 
@@ -234,16 +231,13 @@ final class SiteGdprService
                     ],
                 );
 
+                $vues = new FichesVues;
+                $transmissions = new TransmissionsDuDemandeur;
                 $res = WorkspaceContext::run(
                     $businessId,
-                    fn (): array => DB::transaction(function () use ($businessId, $personKey, $email, $telephones, $clesNom): array {
-                        // Contacts transmis par les apporteurs (`reseau_enrichissements`) : relevés avant tout masquage, sous le verrou des décisions.
-                        $transmissions = new TransmissionsDuDemandeur;
-                        $transmissions->verrouiller([$businessId]);
-                        $releve = $transmissions->relever($businessId, $email, $personKey);
-                        $telephones = array_values(array_unique([...$telephones, ...$releve['telephones']]));
-                        $clesNom = array_values(array_unique([...$clesNom, ...$releve['cles_nom']]));
-
+                    fn (): array => DB::transaction(function () use ($businessId, $personKey, $email, $telephones, $clesNom, $vues, $transmissions): array {
+                        $transmissions->verrouiller([$businessId]); // même ordre partout : les décisions, l'adresse, puis les fiches
+                        VerrousContacts::adresse($email);
                         $personnesIds = DB::table('personnes')
                             ->where('workspace_id', $businessId)
                             ->where(function ($q) use ($personKey, $email): void {
@@ -254,8 +248,12 @@ final class SiteGdprService
                             ->all();
 
                         // Avant les personnes : l'ordre d'une fusion. Si la base annule quand même l'opposition pour un interblocage, elle est
-                        // rejouée (`ESSAIS`) ; rien n'est envoyé ni signalé d'ici là.
-                        $contactsIds = self::verrouillerContacts($businessId, $personKey, $email);
+                        // rejouée (`VerrousContacts::ESSAIS`) ; rien n'est envoyé ni signalé d'ici là.
+                        $contactsIds = self::verrouillerContacts($businessId, $personKey, $email, $vues, $transmissions);
+                        // Contacts transmis par les apporteurs (`reseau_enrichissements`) : relevés sous les verrous, avant tout masquage.
+                        $releve = $transmissions->releves()[$businessId];
+                        $telephones = array_values(array_unique([...$telephones, ...$releve['telephones']]));
+                        $clesNom = array_values(array_unique([...$clesNom, ...$releve['cles_nom']]));
 
                         $praticiens = DB::table('health_practitioners')
                             ->where('workspace_id', $businessId)
@@ -268,6 +266,7 @@ final class SiteGdprService
 
                         $personnes = MiseAEcart::personnes($personnesIds, self::MOTIF);
                         [$demande, $nouvelle] = $this->journal($businessId, $email);
+                        $this->optOut($email, hash('sha256', $email), 'business'); // validé avec le verrou de l'adresse : l'écriture suivante le voit
                         $contacts = MiseAEcart::contacts($contactsIds, self::MOTIF);
                         $transmises = $transmissions->ecarter($businessId, $releve, self::MOTIF);
 
@@ -287,7 +286,7 @@ final class SiteGdprService
                                 'health_practitioners' => $praticiens,
                             ],
                         ];
-                    }, self::ESSAIS),
+                    }, VerrousContacts::ESSAIS),
                 );
                 $ecart['business'] = $res['bilan'];
 
@@ -321,7 +320,7 @@ final class SiteGdprService
                             'nouvelle' => $nouvelle,
                             'bilan' => ['candidates' => MiseAEcart::candidats($candidatsIds, self::MOTIF)],
                         ];
-                    }, self::ESSAIS),
+                    }, VerrousContacts::ESSAIS),
                 );
                 $ecart['vivier'] = $res['bilan'];
 
@@ -343,8 +342,8 @@ final class SiteGdprService
             foreach (EffacementCoordonneesFiches::opposablesPartout($email, $personnels, $clesNom, $businessId) as $numero) {
                 $this->optOutTelephone($numero, 'business');
             }
-            self::rejouer(static fn () => EcartTelephone::marquerPorteurs($telephones, null, PersonneDuRefus::parAdresse($email, $personKey)));
-            self::rejouer(static fn () => (new TransmissionsDuDemandeur)->fermerSesNumeros($email, $releve));
+            VerrousContacts::rejouer(static fn () => EcartTelephone::marquerPorteurs($telephones, null, PersonneDuRefus::parAdresse($email, $personKey)));
+            VerrousContacts::rejouer(static fn () => (new TransmissionsDuDemandeur)->fermerSesNumeros($email, $releve));
         }
 
         // La chaîne d'audit porte la PREUVE de la demande — hash, jamais l'email.
@@ -467,52 +466,20 @@ final class SiteGdprService
         ]);
     }
 
-    /**
-     * Les contacts que l'adresse ou la clé désigne, corbeille comprise, verrouillés par identifiant croissant.
-     *
-     * Attendre un verrou change ce qu'on lit : une fiche corrigée entre-temps n'a plus l'adresse, une fiche qui vient de la recevoir par une
-     * fusion n'était pas dans la liste. On relit donc APRÈS les verrous. Une fiche déjà vue reste retenue ; une fiche nouvelle fait tout
-     * reprendre depuis le point de sauvegarde, qui rend les verrous : ils sont toujours repris ensemble, dans l'ordre.
-     *
-     * @return list<int>
-     */
-    private static function verrouillerContacts(string $workspaceId, string $personKey, string $email): array
+    /** @return list<int> les contacts que l'adresse, la clé ou une transmission d'apporteur désigne ({@see VerrousContacts::relus()}) */
+    private static function verrouillerContacts(string $workspaceId, string $personKey, string $email, FichesVues $vues, TransmissionsDuDemandeur $transmissions): array
     {
-        $lire = static fn (): array => DB::table('contacts')
-            ->where('workspace_id', $workspaceId)
-            ->where(static function ($q) use ($personKey, $email): void {
-                $q->where('person_key', $personKey)
-                    ->orWhere('email', $email);
-            })
-            ->pluck('id')->map(static fn (mixed $id): int => (int) $id)->all();
+        return VerrousContacts::relus($workspaceId, static function () use ($workspaceId, $personKey, $email, $vues, $transmissions): array {
+            $vues->noter($workspaceId, DB::table('contacts')
+                ->where('workspace_id', $workspaceId)
+                ->where(static function ($q) use ($personKey, $email): void {
+                    $q->where('person_key', $personKey)
+                        ->orWhere('email', $email);
+                })
+                ->get(['id'])->keyBy('id')->all());
 
-        $vus = $lire();
-        DB::statement('SAVEPOINT contacts_a_ecarter');
-        while (true) {
-            DB::select('SELECT id FROM contacts WHERE workspace_id = ? AND id = ANY(?::bigint[]) ORDER BY id FOR NO KEY UPDATE', [$workspaceId, '{' . implode(',', $vus) . '}']);
-            $nouveaux = array_diff($lire(), $vus);
-            if ($nouveaux === []) {
-                return array_values($vus);
-            }
-            $vus = [...$vus, ...$nouveaux];
-            DB::statement('ROLLBACK TO SAVEPOINT contacts_a_ecarter');
-        }
-    }
-
-    /** Rejoue un geste rejouable que la base a annulé pour un interblocage. Dans la transaction d'un appelant, c'est à lui de le faire. */
-    private static function rejouer(Closure $geste): void
-    {
-        for ($essai = 1; ; $essai++) {
-            try {
-                $geste();
-
-                return;
-            } catch (\Throwable $e) {
-                if ($essai >= self::ESSAIS || DB::transactionLevel() > 0 || ! in_array(CodeErreurSql::de($e), ['40P01', '40001'], true)) {
-                    throw $e;
-                }
-            }
-        }
+            return array_values(array_unique([...$vues->ids($workspaceId), ...$transmissions->relire($workspaceId, $email, $personKey)['fiches']]));
+        });
     }
 
     private function workspaceId(string $slug): ?string

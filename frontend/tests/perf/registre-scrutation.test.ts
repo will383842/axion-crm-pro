@@ -188,12 +188,20 @@ const REGISTRE: ReadonlyArray<{ fichier: string; nombre: number; motif: string }
   },
   {
     fichier: 'src/features/companies/CompaniesListPage.tsx',
-    nombre: 1,
+    nombre: 2,
     motif:
-      'Indicateurs de l ecran Entreprises : apres un deploiement le cache serveur est vide et le '
+      'Total de la liste, rendu `null` (comptage trop long) ou ancien avec sa date : 4 s, 15 fois au plus '
+      + '(`relireSiBesoin`), s arrete des qu il est connu. Et indicateurs de l ecran Entreprises : apres un deploiement le cache serveur est vide et le '
       + 'calcul se fait apres la reponse (aucun evenement diffuse). 5 s, CONDITIONNELLE : '
       + 's arrete des qu un chiffre arrive ou au bout de 45 s.',
   },
+  ...['src/features/companies/pays.ts', 'src/features/crm-console/ContactsHubPage.tsx', 'src/features/federations/FederationsPage.tsx', 'src/features/tags/TagsManagerPage.tsx'].map((fichier) => ({
+    fichier,
+    nombre: 1,
+    motif:
+      'Compteurs que le serveur finit de calculer APRES la reponse (cache vide, tres grande base), sans evenement diffuse : '
+      + '4 s, CONDITIONNELLE, s arrete des que le chiffre est connu et a jour, et apres 15 relectures (`relireSiBesoin`).',
+  })),
 ];
 
 // ── Lecture du depot ──────────────────────────────────────────────────────

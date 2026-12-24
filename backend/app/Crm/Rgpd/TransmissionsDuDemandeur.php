@@ -35,9 +35,13 @@ use stdClass;
  * rebondi, ou un humain l'a corrigée).
  *
  * @phpstan-type Sienne array{id: int, ref: string, statut: string, charge: array<string, mixed>, versions: array<int, array<string, mixed>>, partagee: bool, appliquee: bool, cible: ?int, recu_le: string, information: ?string}
+ * @phpstan-type Releve array{siennes: list<Sienne>, a_verifier: int, fiches: list<int>, telephones: list<string>, adresses: list<string>, adresses_a_verifier: int, cles_nom: list<string>, noms: list<string>}
  */
 final class TransmissionsDuDemandeur
 {
+    /** @var array<string, Releve> */
+    private array $releves = [];
+
     /** Clé de la `charge` : {le, motif, versions}. `versions` : 0 reçue, 1 corrigée ; l'autre version peut être celle d'une autre personne. */
     public const MARQUE = 'mise_a_l_ecart';
 
@@ -122,7 +126,7 @@ final class TransmissionsDuDemandeur
      * Un numéro qu'une autre transmission donne à un autre nom n'est pas rendu, ni une adresse qu'un autre nom porte aussi, dans N'IMPORTE QUEL espace :
      * une adresse opposée l'est partout. `adresses_a_verifier` les compte, sans dire où.
      *
-     * @return array{siennes: list<Sienne>, a_verifier: int, fiches: list<int>, telephones: list<string>, adresses: list<string>, adresses_a_verifier: int, cles_nom: list<string>, noms: list<string>}
+     * @return Releve
      */
     public function relever(string $espace, string $email, ?string $personKey = null): array
     {
@@ -144,6 +148,35 @@ final class TransmissionsDuDemandeur
                     ->whereRaw('(deleted_at IS NULL OR deleted_at IS NOT NULL)')->selectRaw('DISTINCT ' . EffacementCoordonneesFiches::CLE_NOM . ' AS cle')->pluck('cle')->all())),
                 'noms' => $elle->noms()];
         });
+    }
+
+    /**
+     * {@see self::relever()}, joint à ce que cet objet a déjà relevé dans cet espace : attendre un verrou, ou recommencer après un interblocage, change ce
+     * qu'on lit, et ce qui a été vu à elle le reste. À créer HORS de la transaction rejouée. Une adresse qui n'est plus rendue n'est pas opposée : elle est à vérifier.
+     *
+     * @return Releve
+     */
+    public function relire(string $espace, string $email, ?string $personKey = null): array
+    {
+        $lu = $this->relever($espace, $email, $personKey);
+        $vu = $this->releves[$espace] ?? null;
+        if ($vu !== null) {
+            $lu['siennes'] = array_values(array_column($lu['siennes'], null, 'id') + array_column($vu['siennes'], null, 'id'));
+            $lu['a_verifier'] = max($lu['a_verifier'], $vu['a_verifier']);
+            $lu['adresses_a_verifier'] = max($lu['adresses_a_verifier'], $vu['adresses_a_verifier'], count(array_diff($vu['adresses'], $lu['adresses'])));
+            $lu['fiches'] = array_values(array_unique([...$lu['fiches'], ...$vu['fiches']]));
+            foreach (['telephones', 'cles_nom', 'noms'] as $cle) {
+                $lu[$cle] = array_values(array_unique([...$lu[$cle], ...$vu[$cle]]));
+            }
+        }
+
+        return $this->releves[$espace] = $lu;
+    }
+
+    /** @return array<string, Releve> par espace, ce que {@see self::relire()} a trouvé */
+    public function releves(): array
+    {
+        return $this->releves;
     }
 
     /**

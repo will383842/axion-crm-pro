@@ -574,7 +574,17 @@ const handlersEtiquettes: HttpHandler[] = [
     await delai();
     const force = await repondreEtatForce(request, { data: [], meta: { comptes_calcules_le: null } });
     if (force) return force;
-    return HttpResponse.json({ data: etiquettesServies(), meta: { comptes_calcules_le: maintenantIso(), ...ANNONCE } });
+    // Comme le serveur : filtres, tri par rubrique puis nom, page, et les nombres de TOUT l'espace dans `meta`.
+    const toutes = [...etiquettesServies()].sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name, 'fr'));
+    const p = new URL(request.url).searchParams;
+    const q = (p.get('q') ?? '').trim().toLowerCase();
+    const retenues = toutes.filter((t) => (p.get('kind') ?? t.kind) === t.kind && (p.get('category') ?? t.category) === t.category && t.name.toLowerCase().includes(q));
+    const compter = (cle: 'kind' | 'category') => toutes.reduce<Record<string, number>>((n, t) => ({ ...n, [t[cle]]: (n[t[cle]] ?? 0) + 1 }), {});
+    const lot = paginer(retenues, request, p.has('page') || p.has('per_page') ? 100 : 200);
+    return HttpResponse.json({
+      data: lot.data,
+      meta: { ...lot.meta, par_nature: { auto: 0, manual: 0, llm: 0, ...compter('kind') }, par_rubrique: compter('category'), comptes_calcules_le: maintenantIso(), ...ANNONCE },
+    });
   }),
 
   http.post(api('/tags'), async ({ request }) => {

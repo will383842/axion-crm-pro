@@ -1,0 +1,118 @@
+<?php
+
+namespace App\Envoi\Reponses;
+
+use App\Envoi\Registre\CleEmpreinteAbsente;
+use App\Envoi\Registre\EmpreinteRegistre;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+/**
+ * Ce qui est déjà parti dans la conversation d'une réponse, et son état RÉEL : messages des inscriptions liées, réponses envoyées depuis
+ * l'outil. LECTURE SEULE, aucun envoi. Aucun texte ici : `contenu_id` se lit par `LectureRegistre` (droits, journal des lectures).
+ *
+ * Clé de rejeu : une réponse envoyée depuis l'outil prend `envoi_departs.cle_depart = reponse-<réponse>-<clé>`, unique par espace.
+ * À l'ouverture des envois, ce départ se réserve AVANT d'appeler le serveur d'envoi : la même clé ne peut pas partir deux fois.
+ */
+final class EchangesEnvoyes
+{
+    public const LIMITE = 100;
+
+    private const SQL = <<<'SQL'
+        WITH x AS (
+            SELECT 'seq-' || m.inscription_id::text || '-' || m.etape::text AS cle, m.etape::int AS etape, m.maj_le AS le, i.boite_id, m.id_injection, m.id_injection_serveur,
+                   CASE m.statut WHEN 'envoye' THEN 'parti' WHEN 'reserve' THEN 'a_verifier' WHEN 'refuse' THEN 'non_parti'
+                        ELSE CASE WHEN i.statut = 'active' THEN 'en_attente' ELSE 'non_parti' END END AS etat
+            FROM envoi_messages m JOIN envoi_inscriptions i ON i.workspace_id = m.workspace_id AND i.id = m.inscription_id
+            WHERE m.workspace_id = :ws AND m.inscription_id = ANY (CAST(:ins AS uuid[]))
+            UNION ALL
+            SELECT d.cle_depart, NULL, d.maj_le, NULL, NULL, NULL, CASE d.issue WHEN 'parti' THEN 'parti' WHEN 'en_cours' THEN 'a_verifier' ELSE 'non_parti' END
+            FROM envoi_departs d WHERE d.workspace_id = :ws AND starts_with(d.cle_depart, :prefixe)
+        )
+        SELECT x.cle, x.etape, x.etat, COALESCE(r.parti_le, x.le) AS le, b.adresse, d.empreinte_destinataire, r.contenu_id,
+               to_json(array_remove(ARRAY[x.id_injection, x.id_injection_serveur, l.id_injection::text], NULL)) AS injections
+        FROM x
+        LEFT JOIN envoi_boites b ON b.workspace_id = :ws AND b.id = x.boite_id
+        LEFT JOIN envoi_injections_locales l ON l.workspace_id = :ws AND l.cle_idempotence = x.cle
+        LEFT JOIN envoi_departs d ON d.workspace_id = :ws AND d.cle_depart = x.cle
+        LEFT JOIN LATERAL (SELECT parti_le, contenu_id FROM envoi_registre_envois WHERE workspace_id = :ws AND depart_id = d.id ORDER BY parti_le, id LIMIT 1) r ON true
+        ORDER BY 4 DESC, x.cle DESC LIMIT :limite
+        SQL;
+
+    public static function cleReponse(int $reponseId, string $cleRejeu): string
+    {
+        return "reponse-{$reponseId}-" . strtolower($cleRejeu);
+    }
+
+    /** L'issue du départ de cette clé (`parti`, `en_cours`, `abandonne`) ; null : jamais vue. À appeler sous le contexte d'espace. */
+    public static function issue(string $ws, int $reponseId, string $cleRejeu): ?string
+    {
+        $issue = DB::table('envoi_departs')->where('workspace_id', $ws)->where('cle_depart', self::cleReponse($reponseId, $cleRejeu))->value('issue');
+
+        return is_string($issue) ? $issue : null;
+    }
+
+    /**
+     * À appeler sous le contexte d'espace.
+     *
+     * @param  list<string>  $inscriptions
+     * @param  string  $personne  adresse qui a répondu ; un message parti vers une autre adresse n'offre pas son texte
+     * @param  string  $boite  boîte qui a reçu la réponse, à défaut de celle de l'inscription
+     * @return array{0: list<array<string, mixed>>, 1: bool} messages (forme `MessageFil`), du plus ancien au plus récent ; vrai s'ils y sont tous
+     */
+    public function pour(string $ws, int $reponseId, array $inscriptions, string $personne, string $boite): array
+    {
+        $lignes = DB::select(self::SQL, ['ws' => $ws, 'ins' => '{' . implode(',', $inscriptions) . '}', 'prefixe' => "reponse-{$reponseId}-", 'limite' => self::LIMITE + 1]);
+        $complet = count($lignes) <= self::LIMITE;
+        $lignes = array_reverse(array_slice($lignes, 0, self::LIMITE));
+        $injections = array_map(static fn (\stdClass $l): array => array_map(strval(...), (array) json_decode((string) $l->injections, true)), $lignes);
+        $remises = $this->remises($ws, array_values(array_unique(array_merge(...$injections))));
+        try {
+            $empreinte = $lignes === [] ? null : EmpreinteRegistre::calculer($ws, $personne);
+        } catch (CleEmpreinteAbsente) {
+            $empreinte = null;
+        }
+
+        $sortie = [];
+        foreach ($lignes as $n => $l) {
+            $vues = array_intersect_key($remises, array_flip($injections[$n]));
+            $sortie[] = [
+                'id' => (string) $l->cle, 'sens' => 'envoye', 'de' => (string) ($l->adresse ?? $boite), 'le' => Carbon::parse((string) $l->le)->utc()->format('Y-m-d\TH:i:s\Z'),
+                'objet' => '', 'corps' => null, 'etape' => $l->etape === null ? null : (int) $l->etape,
+                'etat' => match (true) {
+                    in_array('rebond_dur', $vues, true) => 'non_remis',
+                    in_array('livre', $vues, true) => 'livre',
+                    default => (string) $l->etat,
+                },
+                'contenu_id' => $empreinte !== null && $l->empreinte_destinataire === $empreinte ? $l->contenu_id : null,
+            ];
+        }
+
+        return [$sortie, $complet];
+    }
+
+    /**
+     * Ce que le serveur d'envoi ou la boîte ont dit de ces injections ; un rebond dur l'emporte.
+     *
+     * @param  list<string>  $injections
+     * @return array<string, string> injection => livre | rebond_dur
+     */
+    private function remises(string $ws, array $injections): array
+    {
+        if ($injections === []) {
+            return [];
+        }
+        $sortie = [];
+        foreach (DB::table('envoi_evenements_serveur')->where('workspace_id', $ws)->whereIn('type', ['livre', 'rebond_dur'])->whereIn('id_injection', $injections)
+            ->orderBy('type')->get(['id_injection', 'type']) as $e) {
+            $sortie[(string) $e->id_injection] = (string) $e->type; // « rebond_dur » après « livre »
+        }
+        $uuids = array_values(array_filter($injections, Str::isUuid(...)));
+        foreach (DB::table('envoi_evenements')->where('workspace_id', $ws)->where('classe', 'rebond_dur')->whereIn('id_injection', $uuids)->pluck('id_injection') as $id) {
+            $sortie[(string) $id] = 'rebond_dur';
+        }
+
+        return $sortie;
+    }
+}

@@ -4,6 +4,8 @@ export interface PaginationProps {
   page: number;
   lastPage: number;
   total?: number | undefined;
+  /** Le nombre de pages n'est pas encore connu : `lastPage` dit seulement s'il y a une suite. */
+  inconnu?: boolean | undefined;
   onChange: (page: number) => void;
   className?: string | undefined;
 }
@@ -21,9 +23,9 @@ function buildPages(page: number, last: number): Array<number | 'gap'> {
   return pages;
 }
 
-export function Pagination({ page, lastPage, total, onChange, className }: PaginationProps) {
+export function Pagination({ page, lastPage, total, inconnu = false, onChange, className }: PaginationProps) {
   if (lastPage <= 1) return null;
-  const pages = buildPages(page, lastPage);
+  const pages = inconnu ? [] : buildPages(page, lastPage);
 
   return (
     <nav
@@ -31,7 +33,7 @@ export function Pagination({ page, lastPage, total, onChange, className }: Pagin
       aria-label="Pagination"
     >
       <div className="text-xs text-slate-500 dark:text-slate-400">
-        Page <span className="font-semibold tabular-nums text-slate-700 dark:text-slate-200">{page}</span> / {lastPage}
+        Page <span className="font-semibold tabular-nums text-slate-700 dark:text-slate-200">{page}</span>{inconnu ? null : <> / {lastPage}</>}
         {typeof total === 'number' ? <> · <span className="tabular-nums">{total.toLocaleString('fr-FR')}</span> au total</> : null}
       </div>
 

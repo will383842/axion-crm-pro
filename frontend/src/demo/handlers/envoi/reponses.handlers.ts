@@ -28,6 +28,7 @@ type ReponseApresGeste = components['schemas']['ReponseApresGeste'];
 
 interface MessageEnvoye extends MessageFil {
   reponse_id: string;
+  cle_rejeu: string | null;
 }
 interface TacheCrm {
   id: string;
@@ -239,6 +240,8 @@ function filDe(r: Reponse): MessageFil[] {
   const initial: MessageFil = {
     id: `msg-${String(r.id)}-1`,
     sens: 'envoye',
+    etat: 'livre',
+    etape: 1,
     de: boite?.adresse ?? 'envoi@prospection-a.example',
     le: new Date(recue - 3 * 86_400_000).toISOString(),
     objet: r.objet.replace(/^RE:\s*/i, ''),
@@ -247,7 +250,7 @@ function filDe(r: Reponse): MessageFil[] {
   const recu: MessageFil = { id: `msg-${String(r.id)}-2`, sens: 'recu', de: r.de, le: r.recue_le, objet: r.objet, corps: r.extrait };
   const siens = zone()
     .messages.filtrer((m) => m.reponse_id === String(r.id))
-    .map<MessageFil>(({ reponse_id: _ignore, ...m }) => m);
+    .map<MessageFil>(({ reponse_id: _ignore, cle_rejeu: _cle, ...m }) => m);
   return [initial, recu, ...siens];
 }
 
@@ -449,13 +452,19 @@ export const handlers: HttpHandler[] = [
     const modele = typeof corps['raccourci_id'] === 'string' ? z.raccourcis.trouver(corps['raccourci_id']) : undefined;
     const texte = (typeof corps['corps'] === 'string' ? corps['corps'] : '').trim() || modele?.corps || '';
     if (texte === '') return erreur(422, 'message_vide', 'Écrivez votre réponse avant de l’envoyer.');
+    // Comme le serveur : la même clé redemande le même envoi, déjà fait.
+    const cle = typeof corps['cle_rejeu'] === 'string' ? corps['cle_rejeu'] : null;
+    if (cle !== null && z.messages.filtrer((m) => m.reponse_id === String(r.id) && m.cle_rejeu === cle).length > 0) return HttpResponse.json(apresGeste(r, null));
     const boite = demoDb.boites.trouver(r.boite_id);
     const instant = maintenant().toISOString();
     // Même fil, même boîte. Rien ne part pour de vrai : le message reste dans la base de démo.
     z.messages.ajouter({
       id: `msg-${String(r.id)}-s${z.messages.compter() + 1}`,
       reponse_id: String(r.id),
+      cle_rejeu: cle,
       sens: 'envoye',
+      etat: 'parti',
+      etape: null,
       de: boite?.adresse ?? 'envoi@prospection-a.example',
       le: instant,
       objet: r.objet,

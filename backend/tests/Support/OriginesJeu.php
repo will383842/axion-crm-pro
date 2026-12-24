@@ -49,6 +49,24 @@ final class OriginesJeu
         return $user;
     }
 
+    /** Rattache un compte à un AUTRE espace, avec ou sans rôle ; le contexte de rôles de l'appelant est rendu. */
+    public static function rattacher(User $user, string $espaceId, ?string $role, bool $revoque = false, bool $membre = true): void
+    {
+        if ($membre) {
+            DB::table('user_workspaces')->insert([
+                'user_id' => $user->id, 'workspace_id' => $espaceId, 'role_slug' => $role ?? 'viewer',
+                'invited_at' => now(), 'joined_at' => now(), 'revoked_at' => $revoque ? now() : null,
+            ]);
+        }
+        $avant = getPermissionsTeamId();
+        setPermissionsTeamId($espaceId);
+        if ($role !== null) {
+            $user->unsetRelation('roles')->assignRole($role);
+        }
+        setPermissionsTeamId($avant);
+        $user->unsetRelation('roles')->unsetRelation('permissions');
+    }
+
     /** @param  array<string, mixed>  $sur */
     public static function entree(array $sur = []): array
     {

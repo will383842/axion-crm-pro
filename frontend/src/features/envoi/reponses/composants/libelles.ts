@@ -38,6 +38,9 @@ export const FICHE_ABSENTE = 'Rien n’a été classé : la fiche de cette répo
 export const STOP_SANS_LISTE = 'Aucun STOP n’est enregistré : la liste n’était pas affichée. Choisissez la réponse, puis recommencez.';
 export const PERDU_CLASSEMENT = 'Regardez si la réponse est encore à traiter avant de recommencer.';
 export const PERDU_ENVOI = 'Regardez les échanges de cette réponse avant de recommencer : votre réponse pourrait partir deux fois.';
+export const ENVOI_NON_VERIFIE = 'Rien n’est parti : nous n’avons pas pu vérifier où en est cette réponse. Réessayez dans un instant.';
+export const PLUS_D_ENVOI = 'Cette personne est à l’écart des envois : on ne lui écrit plus.';
+export const EXTENSION_NON_CONFIRMEE = 'Le STOP est enregistré, mais son extension à toute l’organisation n’est pas confirmée. Redemandez-la depuis « Réponses traitées » : la demander deux fois est sans risque.';
 export const TEXTE_GARDE = 'Votre texte est gardé avec cette réponse tant que vous ne rechargez pas la page.';
 export const ECHEC_STOP = 'Le STOP n’a pas été enregistré : cette personne n’est pas encore à l’écart. Réessayez.';
 export const STOP_A_REDEMANDER = 'Confirmez de nouveau le STOP : le demander deux fois est sans risque.';
@@ -60,6 +63,17 @@ export function etatEntreprise({ etat, exclue }: Pick<ExtensionStop, 'etat' | 'e
   if (etat === 'sans_siren') return 'Extension à toute l’organisation impossible : cette entreprise n’a pas de SIREN dans le CRM.';
   return exclue ? 'Entreprise exclue pour le moment, mais cette exclusion peut prendre fin.' : 'Entreprise pas encore exclue : les campagnes peuvent écrire à ses autres adresses.';
 }
+
+/** L'état réel d'un message envoyé, tel que le serveur l'a établi. `parti` : la ligne peut s'appeler « Envoyé ». */
+export const ETATS_ENVOI: Record<NonNullable<reponses['schemas']['MessageFil']['etat']>, { parti: boolean; libelle: string }> = {
+  parti: { parti: true, libelle: 'Parti, remise non confirmée' },
+  livre: { parti: true, libelle: 'Remis' },
+  non_remis: { parti: true, libelle: 'Non remis : la messagerie de la personne l’a refusé' },
+  a_verifier: { parti: false, libelle: 'Départ non confirmé : nous ne savons pas s’il est parti' },
+  en_attente: { parti: false, libelle: 'En attente : pas encore parti' },
+  non_parti: { parti: false, libelle: 'Pas parti' },
+};
+export const FIL_INCOMPLET = 'Des messages déjà envoyés n’ont pas pu être lus : ces échanges sont incomplets.';
 
 /** Les classements qui créent une tâche dans le CRM. */
 export const CLASSEMENTS_AVEC_TACHE: readonly Classement[] = ['interesse', 'question', 'pas_maintenant'];
@@ -85,3 +99,8 @@ const FORMAT_DATE = new Intl.DateTimeFormat('fr-FR', {
 export function formaterDate(iso: string): string {
   return FORMAT_DATE.format(new Date(iso)).replace(',', '');
 }
+
+/** Un texte effacé parce que son adresse est en STOP, et l'envoi retenu s'il était en route. */
+export const phraseEfface = (r: Pick<Reponse, 'prenom' | 'nom' | 'de'>, arrete: boolean) => (arrete
+  ? `Envoi à ${nomComplet(r)} arrêté avant de partir : un STOP est enregistré pour cette personne. Votre texte a été effacé.`
+  : `${nomComplet(r)} : votre texte a été effacé, car un STOP est enregistré pour cette personne. On ne lui écrit plus.`);

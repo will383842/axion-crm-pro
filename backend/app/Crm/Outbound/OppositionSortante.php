@@ -4,6 +4,7 @@ namespace App\Crm\Outbound;
 
 use App\Crm\Opposition\PersonneDuRefus;
 use Closure;
+use Illuminate\Database\DeadlockException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -278,6 +279,9 @@ final class OppositionSortante
      * Comme {@see self::signaler()} mais ne fait JAMAIS échouer l'appelant : point de sauvegarde (transaction
      * imbriquée) + journal sans adresse. L'opposition de l'appelant est toujours validée ; le rattrapage
      * (`crm:outbound-rattraper`) reprend ce qui n'est pas parti.
+     *
+     * Seule exception : un interblocage dans la transaction d'un appelant l'a déjà annulée tout entière, opposition comprise. Le taire la
+     * perdrait : il remonte, et l'appelant rejoue ou échoue.
      */
     public function signalerSansBloquer(string $empreinte, string $portee, string $motif, string $canal, ?PersonneDuRefus $personne = null, bool $transmissions = true): ?string
     {
@@ -290,6 +294,9 @@ final class OppositionSortante
         try {
             return $emission();
         } catch (Throwable $e) {
+            if ($e instanceof DeadlockException && DB::transactionLevel() > 0) {
+                throw $e;
+            }
             // JAMAIS l'exception brute : voir exceptionSansFuite().
             $court = substr($empreinte, 0, 12);
             Log::error('crm.outbound.record_failed', [

@@ -19,6 +19,7 @@ import { Drawer, GlobalSearch, Modal } from '@/components/ui';
 import { MenuLateral } from '@/components/layout/MenuDeuxNiveaux';
 import { Header } from '@/components/layout/Header';
 import { libelleDeChemin } from '@/components/layout/AutoBreadcrumbs';
+import { useTitreOnglet } from '@/components/layout/useTitreOnglet';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
 import { api } from '@/lib/api';
 import { subscribeWorkspaceNotifications } from '@/lib/echo';
@@ -90,15 +91,8 @@ export function RootLayout() {
     if (produit !== 'commun') memoriserDernierePage(produit, adresseCourante);
   }, [produit, adresseCourante]);
 
-  // Onglet du navigateur : « Envoi · Campagnes ». Le CRM garde son titre.
-  useEffect(() => {
-    if (produit !== 'envoi') return;
-    const titreAvant = document.title;
-    document.title = `Envoi · ${libelleDeChemin(cheminCourant)}`;
-    return () => {
-      document.title = titreAvant;
-    };
-  }, [produit, cheminCourant]);
+  // Onglet du navigateur : le nom de l'écran, dans les deux produits.
+  useTitreOnglet(cheminCourant);
 
   // Offre « Envoi seul » : une page du CRM mène à Envoi. On attend la VRAIE
   // réponse du serveur (le défaut, CRM actif, ne redirige jamais).

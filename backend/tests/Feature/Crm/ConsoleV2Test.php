@@ -90,6 +90,8 @@ function consoleMembership(string $userId, string $workspaceId, string $role = '
         'invited_at' => now(),
         'joined_at' => now(),
     ]);
+    // Le rôle se donne DANS l'espace rattaché : c'est lui qui en ouvre la lecture.
+    OriginesJeu::rattacher(User::query()->findOrFail($userId), $workspaceId, $role, membre: false);
 }
 
 /** @param  array<string, mixed>  $overrides */

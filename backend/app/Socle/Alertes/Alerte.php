@@ -77,14 +77,16 @@ final class Alerte
      * rouvre la fenêtre de regroupement), mais la cloche ne sonne qu'une fois depuis `$clocheDepuis`.
      *
      * @param  array<string, mixed>  $contexte
+     * @param  string  $groupe  regroupement distinct pour un même titre (ex. un espace) ; vide : le titre seul, comme `envoyer()`
      * @return bool vrai si le COURRIEL est parti ; la cloche seule ne suffit pas à acquitter
      */
-    public function envoyerJusquAuCourriel(string $titre, string $corps, string $produit, string $gravite, ?string $lien, array $contexte, ?DateTimeInterface $clocheDepuis): bool
+    public function envoyerJusquAuCourriel(string $titre, string $corps, string $produit, string $gravite, ?string $lien, array $contexte, ?DateTimeInterface $clocheDepuis, string $groupe = ''): bool
     {
         [$titre, $corps] = [trim($titre), trim($corps)];
+        $regroupe = $groupe === '' ? $titre : $titre . '|' . $groupe;
         Log::critical('[ALERTE] ' . $titre, $contexte + ['corps' => $corps]);
         try {
-            if (! $this->allumee() || $this->regroupement->dejaVue($titre, $produit, $gravite)) {
+            if (! $this->allumee() || $this->regroupement->dejaVue($regroupe, $produit, $gravite)) {
                 return false;
             }
             $partie = false;
@@ -93,7 +95,7 @@ final class Alerte
                 $partie = $this->email->envoyer($titre, $corps, $lien);
             } finally {
                 if (! $partie) {
-                    $this->regroupement->oublier($titre, $produit, $gravite);
+                    $this->regroupement->oublier($regroupe, $produit, $gravite);
                 }
             }
 

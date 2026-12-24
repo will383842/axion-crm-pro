@@ -136,7 +136,7 @@ export function SantePage() {
 
             <section aria-labelledby="h-boites">
               <h2 id="h-boites" className="mb-3 text-lg font-bold text-slate-900">Feux par boîte</h2>
-              <div className="overflow-x-auto">
+              <div role="group" aria-label="Boîtes d’envoi, tableau défilant" tabIndex={0} className="overflow-x-auto">
                 <table className="w-full min-w-[560px] text-left text-sm">
                   <caption className="sr-only">Boîtes d’envoi</caption>
                   <thead className="text-xs text-slate-600"><tr><th scope="col" className="py-2 pr-3">Boîte</th><th scope="col" className="py-2 pr-3">État</th><th scope="col" className="py-2 pr-3 text-right">Aujourd’hui</th><th scope="col" className="py-2 pr-3 text-right">Refus (7 j)</th><th scope="col" className="py-2 text-right">Réponses (7 j)</th></tr></thead>
@@ -150,7 +150,7 @@ export function SantePage() {
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
               <section aria-labelledby="h-rythme">
                 <h2 id="h-rythme" className="mb-3 text-lg font-bold text-slate-900">Rythme par messagerie</h2>
-                <div className="overflow-x-auto">
+                <div role="group" aria-label="Rythme par messagerie, tableau défilant" tabIndex={0} className="overflow-x-auto">
                   <table className="w-full min-w-[420px] text-left text-sm">
                     <caption className="sr-only">Rythme par messagerie destinataire</caption>
                     <thead className="text-xs text-slate-600"><tr><th scope="col" className="py-2 pr-3">Messagerie</th><th scope="col" className="py-2 pr-3 text-right">Envoyés</th><th scope="col" className="py-2 pr-3 text-right">Rythme</th><th scope="col" className="py-2">État</th></tr></thead>

@@ -58,22 +58,25 @@ final class TransmissionsDeLaPersonne
 
     /**
      * @param  list<string>  $numeros
-     * @return array<string, Traces> par référence : l'empreinte de l'adresse transmise (sinon celle de la fiche), et celles de la personne
+     * @return array<string, Traces> par référence : l'empreinte de l'adresse REÇUE (nulle s'il n'y en avait pas), et celles de la personne
      */
     public function chercher(PersonneDuRefus $personne, array $numeros = [], ?string $espace = null): array
     {
         $donnees = $personne->nommee() || $personne->ids() !== [] ? [] : $personne->empreintes(); // tout ce qu'on sait : une adresse
         $trouvees = $siennes = $espaces = []; // référence → empreintes par rang ; à elle, pas seulement à sa fiche ; espace de celles qui portent un autre nom
+        $carnets = []; // espace → carnets d'une ligne qui n'est à elle que sous le nom corrigé, et ce nom reçu
         do {
             $avant = [count($trouvees), $personne->taille(), count($numeros)];
             $this->entiere($personne, $numeros, $espace);
             foreach ($personne->ambigue() ? [] : self::espaces($espace) as $ws) {
                 foreach (WorkspaceContext::run($ws, fn (): array => $this->dans($ws, $personne, $numeros, array_keys($trouvees))) as $l) {
-                    $hash = trim((string) $l->email) === '' ? null : ListeSuppression::empreinte((string) $l->email);
-                    $trouvees[(string) $l->ref][$l->rang ?? 2] ??= $hash;
+                    $trouvees[(string) $l->ref][$l->rang ?? 2] ??= self::hash($l->email);
                     if (isset($l->rang)) { // la ligne de la file fait foi, pas la fiche où elle est
                         $siennes += $l->suit ? [] : [(string) $l->ref => true];
                         $espaces += $l->suit || PersonneDuRefus::nomsDifferents((string) $l->nom, (string) $l->autre) ? [(string) $l->ref => $ws] : [];
+                        if ($l->rang === 1 && ! $l->suit && (string) $l->carnet !== '' && PersonneDuRefus::nomsDifferents((string) $l->nom, (string) $l->autre)) {
+                            $carnets[$ws][(string) $l->carnet] = (string) $l->autre;
+                        }
                     }
                     if (! $l->suit) {
                         $personne->reprendre($l);
@@ -94,16 +97,50 @@ final class TransmissionsDeLaPersonne
         $traces = ['empreintes' => $personne->empreintes(), 'au_numero' => self::nomsAuNumero($personne, $numeros), 'a_l_adresse' => self::nomsALAdresse($personne)];
         $r = [];
         foreach ($trouvees as $ref => $hashes) {
-            ksort($hashes); // l'adresse reçue d'abord
             // Sous un autre nom, la ligne garde SES traces : vidée ou détachée de la fiche, c'est par elles qu'elle répondra, et à personne d'autre.
             $propres = isset($espaces[$ref]) ? $this->tracesPropres($espaces[$ref], (string) $ref) : ['empreintes' => [], 'au_numero' => [], 'a_l_adresse' => [], 'deux_noms' => false];
             $reunir = static fn (array $siennes, array $autres): array => array_values(array_unique([...$siennes, ...$autres]));
             $elle = isset($siennes[$ref]) || ! isset($espaces[$ref]) ? $traces : ['empreintes' => [], 'au_numero' => [], 'a_l_adresse' => []];
-            $r[$ref] = ['email_hash' => array_values(array_filter($hashes))[0] ?? null, 'empreintes' => $reunir($elle['empreintes'], $propres['empreintes']), 'au_numero' => $reunir($elle['au_numero'], $propres['au_numero']),
+            $r[$ref] = ['email_hash' => self::empreinteRecue($hashes), 'empreintes' => $reunir($elle['empreintes'], $propres['empreintes']), 'au_numero' => $reunir($elle['au_numero'], $propres['au_numero']),
                 'a_l_adresse' => $reunir($elle['a_l_adresse'], $propres['a_l_adresse']), 'doute' => false, 'deux_noms' => $propres['deux_noms']];
         }
 
-        return $r + $this->videesSurSesFiches($personne, $espace);
+        return $r + $this->videesSurSesFiches($personne, $espace) + $this->sansAdresseDuCarnet($carnets);
+    }
+
+    /**
+     * L'empreinte à émettre : l'adresse reçue, sinon celle d'un avis déjà émis (ligne vidée depuis). Jamais l'adresse corrigée par l'humain (rang 1) : ce
+     * peut être celle d'une autre personne. Celle de la fiche (rang 2), seulement si la file n'a aucune ligne pour cette transmission.
+     *
+     * @param  array<int, ?string>  $hashes  par rang
+     */
+    private static function empreinteRecue(array $hashes): ?string
+    {
+        return $hashes[0] ?? $hashes[3] ?? (array_key_exists(0, $hashes) || array_key_exists(1, $hashes) ? null : $hashes[2] ?? null);
+    }
+
+    /**
+     * L'humain a corrigé le nom d'une ligne ; une autre ligne du MÊME carnet garde l'ancien et n'a pas d'adresse : aucun geste ne pourrait la viser. Faute
+     * de frappe ou autre personne, on ne sait pas : une opposition, jamais un effacement.
+     *
+     * @param  array<string, array<string, string>>  $carnets  espace → carnet → nom reçu, avant correction
+     * @return array<string, Traces>
+     */
+    private function sansAdresseDuCarnet(array $carnets): array
+    {
+        $r = [];
+        foreach ($carnets as $ws => $noms) {
+            $avecAdresse = [];
+            foreach (WorkspaceContext::run($ws, fn (): array => $this->lignes($ws, "charge ->> 'carnet_ref' = ANY(?::text[])", [self::tableau(array_map('strval', array_keys($noms)))])) as $l) {
+                $avecAdresse[(string) $l->ref] = ($avecAdresse[(string) $l->ref] ?? false) || trim((string) $l->email) !== '';
+                if ($l->rang === 0 && ! PersonneDuRefus::nomsDifferents((string) $l->nom, $noms[(string) $l->carnet])) {
+                    $r[(string) $l->ref] = ['email_hash' => null, 'doute' => true] + $this->tracesPropres($ws, (string) $l->ref);
+                }
+            }
+            $r = array_diff_key($r, array_filter($avecAdresse));
+        }
+
+        return $r;
     }
 
     /**
@@ -152,7 +189,7 @@ final class TransmissionsDeLaPersonne
 
     /**
      * On ne sait pas laquelle des personnes de cette adresse parle : les lignes qui la portent, elle et rien d'autre. Chacune garde SES traces
-     * ({@see self::tracesPropres()}).
+     * ({@see self::tracesPropres()}), et n'émet que l'adresse REÇUE : celle de la fiche ne compte que si la file n'a pas de ligne.
      *
      * @param  list<string>  $empreintes
      * @return array<string, Traces>
@@ -162,12 +199,21 @@ final class TransmissionsDeLaPersonne
         $r = [];
         foreach ($empreintes === [] ? [] : self::espaces($espace) as $ws) {
             foreach (WorkspaceContext::run($ws, fn (): array => $this->aLAdresse($ws, $empreintes)) as $l) {
+                if (isset($l->ref)) {
+                    $r[(string) $l->ref] ??= ['email_hash' => self::hash($l->email_recu), 'doute' => true] + $this->tracesPropres($ws, (string) $l->ref);
+
+                    continue;
+                }
                 $p = PersonneDuRefus::deLaLigne($l);
-                $traces = isset($l->ref) ? $this->tracesPropres($ws, (string) $l->ref)
-                    : ['empreintes' => $p->empreintes(), 'au_numero' => self::nomsAuNumero($p, PersonneDuRefus::numerosDe((string) $l->phone)), 'a_l_adresse' => self::nomsALAdresse($p), 'deux_noms' => false];
-                $traces += ['email_hash' => ListeSuppression::empreinte(trim((string) ($l->email_recu ?? '')) ?: (string) $l->email), 'doute' => true];
-                foreach (isset($l->ref) ? [(string) $l->ref] : WorkspaceContext::run($ws, fn (): array => array_diff($this->provenances($ws, [(int) $l->id]), $this->detachees($ws, $p))) as $ref) {
-                    $r[$ref] ??= $traces;
+                $fiche = ['empreintes' => $p->empreintes(), 'au_numero' => self::nomsAuNumero($p, PersonneDuRefus::numerosDe((string) $l->phone)), 'a_l_adresse' => self::nomsALAdresse($p)];
+                foreach (WorkspaceContext::run($ws, fn (): array => array_diff($this->provenances($ws, [(int) $l->id]), $this->detachees($ws, $p))) as $ref) {
+                    $versions = WorkspaceContext::run($ws, fn (): array => $this->lignes($ws, 'subject_ref = ?', [$ref]));
+                    $sienne = $versions === [] || array_filter($versions, static fn (stdClass $v): bool => ! PersonneDuRefus::nomsDifferents((string) $v->nom, (string) $l->nom)) !== [];
+                    $propres = $this->tracesPropres($ws, $ref);
+                    foreach ($sienne ? $fiche : [] as $genre => $traces) {
+                        $propres[$genre] = array_values(array_unique([...$propres[$genre], ...$traces]));
+                    }
+                    $r[$ref] ??= ['email_hash' => self::hash($versions === [] ? $l->email : $versions[0]->email_recu), 'doute' => true] + $propres;
                 }
             }
         }
@@ -228,6 +274,11 @@ final class TransmissionsDeLaPersonne
         return array_values(array_unique(array_diff(array_column($lignes, 'ref'), array_column($siennes, 'ref')))); // l'une de ses versions suffit
     }
 
+    private static function hash(?string $adresse): ?string
+    {
+        return trim((string) $adresse) === '' ? null : ListeSuppression::empreinte((string) $adresse);
+    }
+
     /** @return list<string> */
     private static function espaces(?string $espace): array
     {
@@ -264,16 +315,29 @@ final class TransmissionsDeLaPersonne
     }
 
     /**
-     * Quand plusieurs personnes portent ce numéro, file comprise, mais qu'une seule l'a sur ses FICHES : le CRM l'a fermée à elle
-     * ({@see EcartTelephone::marquerPorteurs()}, qui ne lit pas la file). Le site doit l'apprendre aussi.
+     * La seule personne qui a ce numéro sur ses FICHES : le CRM vient de la fermer aux appels ({@see EcartTelephone::marquerPorteurs()}, qui ne lit pas la
+     * file). Null si la file donne ce numéro à un AUTRE nom : le numéro est fermé, mais aucun avis nominatif ne part.
      */
     public function seuleEnFiche(string $ws, string $numero): ?PersonneDuRefus
     {
-        return WorkspaceContext::run($ws, static function () use ($ws, $numero): ?PersonneDuRefus {
+        return WorkspaceContext::run($ws, function () use ($ws, $numero): ?PersonneDuRefus {
             $porteurs = EcartTelephone::porteurs($ws, [$numero])[$numero];
 
-            return $porteurs === [] || EcartTelephone::partages($ws, [$numero]) !== [] ? null : PersonneDuRefus::parFiche((int) $porteurs[0]->id);
+            return $porteurs === [] || EcartTelephone::partages($ws, [$numero]) !== [] || $this->autreNomAuNumero($ws, [$numero], (string) $porteurs[0]->nom) ? null : PersonneDuRefus::parFiche((int) $porteurs[0]->id);
         });
+    }
+
+    /**
+     * La file donne-t-elle l'un de ces numéros à un autre nom que celui-ci ?
+     *
+     * @param  list<string>  $numeros
+     */
+    public function autreNomAuNumero(string $ws, array $numeros, string $nom): bool
+    {
+        $chiffres = self::chiffres($numeros);
+        $lignes = $chiffres === [] ? [] : WorkspaceContext::run($ws, fn (): array => self::uneFois($this->lignes($ws, 'regexp_replace(' . self::TELEPHONE . ", '[^0-9]', '', 'g') = ANY(?::text[])", [self::tableau($chiffres)]), null));
+
+        return array_filter($lignes, static fn (stdClass $l): bool => PersonneDuRefus::nomsDifferents((string) $l->nom, $nom)) !== [];
     }
 
     /**

@@ -45,6 +45,7 @@ final class AnnulerLotEnrichissement
         'modifiee_depuis' => 'modifiée depuis, laissée telle quelle',
         'rattachee_depuis' => 'autre chose s\'y est rattaché depuis, fiche laissée',
         'opposee_depuis' => 'opposition reçue depuis, laissée telle quelle',
+        'ancien_numero_refuse' => 'ancien numéro refusé depuis par une autre personne : rien n\'est remis, la personne n\'est pas opposée',
         'a_la_corbeille' => 'fiche déjà à la corbeille, laissée telle quelle',
         'introuvable' => 'fiche introuvable',
         'journal_efface' => 'valeurs effacées du journal, laissée telle quelle',
@@ -350,7 +351,7 @@ final class AnnulerLotEnrichissement
             };
             if ($raison !== null) {
                 foreach (array_unique(array_column($duChamp, 'champ')) as $c) {
-                    $sortie['laissees'][] = self::laissee($j->entite, $id, $c, $raison);
+                    $sortie['laissees'][] = self::laissee($j->entite, $id, $c, $raison, message: $raison === 'opposee_depuis' && $opposees[$j->entite][$id] === false ? 'ancien_numero_refuse' : $raison);
                 }
 
                 continue;
@@ -413,9 +414,9 @@ final class AnnulerLotEnrichissement
      * @param  list<string>  $tables
      * @return Laissee
      */
-    private static function laissee(string $entite, int $id, ?string $champ, string $raison, array $tables = []): array
+    private static function laissee(string $entite, int $id, ?string $champ, string $raison, array $tables = [], ?string $message = null): array
     {
-        return ['entite' => $entite, 'entite_id' => $id, 'champ' => $champ, 'raison' => $raison, 'message' => self::MESSAGES[$raison], 'tables' => $tables];
+        return ['entite' => $entite, 'entite_id' => $id, 'champ' => $champ, 'raison' => $raison, 'message' => self::MESSAGES[$message ?? $raison], 'tables' => $tables];
     }
 
     /** Reçue ou corrigée à la validation : une coordonnée opposée suffit ; sauf l'ancien numéro, corrigé depuis, qu'un collègue a refusé. */

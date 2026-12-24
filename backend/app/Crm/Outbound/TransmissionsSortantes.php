@@ -200,7 +200,7 @@ final class TransmissionsSortantes
 
     /**
      * Opposition par numéro seul : elle ne vaut que dans cet espace, et ne part que si UNE personne y porte le numéro, ou est la seule à l'avoir sur une
-     * fiche : le CRM vient alors de fermer cette fiche aux appels.
+     * fiche (le CRM vient alors de la fermer aux appels) sans que la file donne ce numéro à un autre nom.
      *
      * @param  list<string>  $numeros
      */

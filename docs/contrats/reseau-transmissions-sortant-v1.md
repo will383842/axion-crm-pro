@@ -49,7 +49,7 @@ fois, que la transmission soit à valider, validée, refusée, remplacée ou ann
 ```
 
 - **`subject_ref` suffit** au site pour retrouver la transmission. `email_hash` est l'empreinte de l'adresse **transmise** ; il est nul quand la
-  transmission n'en portait pas, ou quand sa ligne a été vidée.
+  transmission n'en portait pas, même si un humain ou la fiche l'ont complétée depuis, ou quand sa ligne a été vidée.
 - Aucune empreinte de numéro n'est émise : la clé n'est pas partagée avec le site, il ne pourrait pas la comparer.
 - `occurred_at` : moment du geste.
 - Ces lignes s'ajoutent à l'opposition `business` ordinaire, qui n'a pas de `subject_ref` et ne change pas.
@@ -71,7 +71,7 @@ ses **deux** versions, reçue et corrigée ; `email_hash` reste celle de l'adres
 | une adresse que **plusieurs personnes** partagent, sans nom | `consent_optout` pour les seules transmissions qui portent exactement cette adresse. **Jamais `erasure`** : le journal porte `crm.outbound.transmission_effacement_a_traiter`, et un humain refait la demande avec l'adresse propre de la personne |
 | une adresse partagée **et un nom** (presse, prospect) | un avis pour cette personne seule |
 | un refus d'appel sur une clé de fiche que deux noms portent | `consent_optout` pour chacun : le CRM a fermé les appels des deux fiches |
-| un numéro seul | `consent_optout` si une seule personne le porte dans l'espace, ou est la seule à l'avoir sur une fiche (le CRM vient de la fermer aux appels) ; rien si c'est celui d'une entreprise ou de plusieurs personnes |
+| un numéro seul | `consent_optout` si une seule personne le porte dans l'espace, file des transmissions comprise. Si une transmission le donne à un **autre nom**, il y a doute : le numéro est fermé au CRM, aucun avis ne part, ni pour l'un ni pour l'autre, sur le moment comme au rattrapage. Rien non plus si c'est celui d'une entreprise |
 | un refus sur un prospect que quelqu'un a fusionné avec un autre nom | `consent_optout` pour chacun : le CRM a fermé les deux. Un effacement ne passe jamais de l'un à l'autre |
 
 Limites, toujours du côté de ne pas effacer quelqu'un d'autre :
@@ -90,8 +90,9 @@ Limites, toujours du côté de ne pas effacer quelqu'un d'autre :
   autres transmissions de l'autre. Si c'était la même personne sous deux noms (mariage), ces autres transmissions ne sont pas prévenues : une
   opposition à refaire sous l'autre nom ou l'autre adresse.
 - Une transmission corrigée sous un **autre nom** est aux deux : le geste de l'une ou de l'autre lui vaut l'avis. Les autres transmissions restent
-  chacune à son nom, et le carnet à la personne reçue. Si l'humain n'avait corrigé qu'une faute, les transmissions sous l'autre orthographe et l'autre
-  adresse ne sont pas prévenues : une opposition à refaire avec cette adresse.
+  chacune à son nom, et le carnet à la personne reçue. Si l'humain n'avait corrigé qu'une faute, une transmission sous l'ancienne orthographe
+  et une **autre adresse** n'est pas prévenue : opposition à refaire avec cette adresse. **Sans adresse**, dans le même carnet, aucun geste ne pourrait
+  la viser : elle reçoit `consent_optout`, jamais `erasure`.
 - Rattrapage d'un refus d'appel marqué sur une fiche où une transmission d'un autre nom a été annulée ou vidée : la marque peut venir du refus de cette
   autre personne. Elle n'est reprise que si le numéro de la fiche a été refusé lui-même.
 - Refus d'appel marqué sur une fiche **sans numéro lisible**, quand une autre personne est en jeu (clé partagée, ligne de lettre ou de presse d'un autre

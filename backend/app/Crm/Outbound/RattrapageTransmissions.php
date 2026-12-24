@@ -229,7 +229,7 @@ final class RattrapageTransmissions
             || ($empreintes !== [] && DB::table('opt_out')->where('scope', 'business')->whereIn('email_hash', $empreintes)->pluck('source')->contains(static fn (?string $s): bool => ! OppositionSortante::sourceEstCrm($s)));
         $gestes = [];
         foreach ($marquees as $f) {
-            $refusee = $enJeu ? self::refusee($ws, $f) : true;
+            $refusee = self::numeroSeulDispute($ws, $f) ? null : ($enJeu ? self::refusee($ws, $f) : true);
             if (! $this->neuve('fiche' . $f->id) || $refusee === false) {
                 continue;
             }
@@ -242,6 +242,24 @@ final class RattrapageTransmissions
         }
 
         return $gestes;
+    }
+
+    /**
+     * La marque ne vient-elle que d'une opposition par numéro seul, alors que la file donne ce numéro à un autre nom ? Aucun avis nominatif ne part, comme
+     * sur le moment ({@see TransmissionsDeLaPersonne::seuleEnFiche()}).
+     */
+    private static function numeroSeulDispute(string $ws, \stdClass $f): bool
+    {
+        $numeros = NumerosDuChamp::lire((string) $f->phone);
+        try {
+            $empreintes = array_map(EmpreinteTelephone::de(...), $numeros);
+        } catch (RuntimeException) { // sans clé, aucun numéro n'est au registre
+            return false;
+        }
+        $motifs = $empreintes === [] ? [] : WorkspaceContext::run($ws, static fn (): array => DB::table('envoi_oppositions_registre')->where('workspace_id', $ws)->where('portee', 'telephone')
+            ->where('auteur', '<>', 'refus_personne')->whereIn('empreinte', $empreintes)->pluck('motif')->all());
+
+        return $motifs !== [] && ! in_array(CanauxContact::MOTIF, $motifs, true) && (new TransmissionsDeLaPersonne)->autreNomAuNumero($ws, $numeros, (string) $f->nom);
     }
 
     /**

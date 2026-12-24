@@ -6,6 +6,7 @@
  */
 
 use App\Crm\Collecte\OppositionParCanal;
+use App\Crm\Fiche\CanauxContact;
 use App\Crm\Identite\CleDePersonne;
 use App\Crm\Ingest\AnnulerLotEnrichissement;
 use App\Crm\Ingest\AppliquerEnrichissement;
@@ -83,6 +84,8 @@ function rtcGeste(string $voie, string $valeur): void
     if (in_array($voie, ['art17', 'art21'], true)) {
         $id = DB::table('rgpd_requests')->insertGetId(['workspace_id' => $ws, 'type' => $voie === 'art17' ? 'erasure' : 'opposition', 'status' => 'pending', 'subject_email' => $valeur, 'requested_at' => now(), 'metadata' => '{}', 'created_at' => now(), 'updated_at' => now()]);
         test()->postJson("/api/v1/rgpd/requests/{$id}/process")->assertOk();
+    } elseif ($voie === 'refus_appel') {
+        app(CanauxContact::class)->ecarter($ws, (string) CleDePersonne::pour($valeur), 'telephone', (string) test()->par->id);
     } elseif ($voie === 'numero') {
         B::dans($ws, fn () => (new OppositionParCanal)->inscrireTelephone($ws, $valeur, 'demande fictive', (string) Str::uuid()));
     } else {
@@ -176,13 +179,20 @@ test('seul le nom est corrigé, même adresse et même numéro : une personne, p
     expect(rtcRecus())->toBe(rtcAttendu($voie, 'jeanne'));
 })->with(['art. 17' => ['art17', RTC_RECUE], 'art. 21' => ['art21', RTC_RECUE], 'import' => ['import', RTC_RECUE], 'numéro' => ['numero', RTC_TEL]])->with('rtc_chemins');
 
-test('numéro corrigé : l’opposition par numéro seul la retrouve sous les deux ; un collègue transmis au même numéro la rend muette, sauf si sa fiche est la seule à le porter', function (string $numero, bool $collegue, bool $panne) {
+test('numéro corrigé : l’opposition par numéro seul la retrouve sous les deux ; une autre personne de la file au même numéro, et aucun avis ne part', function (string $numero, bool $collegue, bool $panne) {
     rtcAnnuler(rtcValider(rtcRecevoir('jeanne', rtcPersonne('Jeanne Exemple', RTC_RECUE, RTC_TEL)), ['telephone' => RTC_TEL_CORRIGE]));
     $collegue && rtcRecevoir('paul', rtcPersonne('Paul Voisin', 'voisin@example.test', $numero), siren: '732829320');
     rtcJouer('numero', $numero, $panne);
-    // Le nouveau numéro est sur sa fiche, seule au CRM à le porter : le CRM l'a fermée aux appels, le site l'apprend, à chaud comme au rattrapage.
-    expect(rtcRecus())->toBe($collegue && $numero === RTC_TEL ? [] : ['jeanne' => 'consent_optout']);
+    // Décision : même si la fiche de Jeanne est la seule du CRM à porter le numéro, la file dit qu'un autre nom le porte. Le numéro est fermé, c'est tout.
+    expect(rtcRecus())->toBe($collegue ? [] : ['jeanne' => 'consent_optout'])->and(B::dans($this->ws, fn (): int => DB::table('envoi_oppositions_registre')->where('portee', 'telephone')->count()))->toBeGreaterThan(0);
 })->with(['ancien' => RTC_TEL, 'nouveau' => RTC_TEL_CORRIGE])->with(['seule' => false, 'collègue' => true])->with('rtc_chemins');
+
+test('un numéro disputé, mais Jeanne a refusé d’être appelée sur sa fiche : son avis part, à chaud comme au rattrapage', function (bool $panne) {
+    rtcValider(rtcRecevoir('jeanne', rtcPersonne('Jeanne Exemple', RTC_RECUE, RTC_TEL)));
+    rtcRecevoir('paul', rtcPersonne('Paul Voisin', 'voisin@example.test', RTC_TEL), siren: '732829320');
+    rtcJouer('refus_appel', RTC_RECUE, $panne);
+    expect(rtcRecus())->toBe(['jeanne' => 'consent_optout']);
+})->with('rtc_chemins');
 
 test('import d’un registre : l’adresse corrigée, connue de cette seule transmission, est concernée', function (bool $panne) {
     rtcAnnuler(rtcValider(rtcRecevoir('jeanne', rtcPersonne('Jeanne Exemple', RTC_RECUE, null)), ['email' => RTC_CORRIGEE]));
@@ -212,6 +222,63 @@ test('corrigée au nom de la fiche, puis annulée : elle suit encore cette fiche
     rtcJouer($voie, RTC_CORRIGEE, $panne);
     expect(rtcRecus())->toBe(rtcAttendu($voie, 'jeanne'));
 })->with('rtc_droits')->with('rtc_chemins');
+
+// ── L'empreinte émise : celle de l'adresse REÇUE, ou rien ──────────────────
+
+/** @return array<string, list<?string>> transmission → `email_hash` des CORPS émis, dans l'ordre */
+function rtcCorps(): array
+{
+    $r = [];
+    foreach (TransmissionsSortantes::lignes(DB::table('crm_outbound_events'))->orderBy('id')->get() as $e) {
+        $c = TransmissionsSortantes::corps($e);
+        expect(json_encode($c))->not->toContain(hash('sha256', RTC_CORRIGEE));
+        $r[test()->refs[$c['subject_ref']]][] = $c['email_hash'];
+    }
+    ksort($r);
+
+    return $r;
+}
+
+test('reçue sans adresse, sous le nom de Paul, corrigée en Jeanne et son adresse : l’avis de Paul ne porte pas l’empreinte de Jeanne', function (string $voie, bool $annulee, bool $panne) {
+    $lot = rtcValider(rtcRecevoir('corrigée', rtcPersonne('Paul Voisin', null, RTC_TEL)), rtcPersonne('Jeanne Exemple', RTC_CORRIGEE, null));
+    $annulee && rtcAnnuler($lot);
+    if ($voie === 'art17') { // Paul n'est connu que par son numéro : sa ligne de lettre relie son adresse à ce numéro
+        DB::table('personnes')->insert(['workspace_id' => $this->ws, 'person_key' => CleDePersonne::pour(RTC_RECUE), 'email' => RTC_RECUE, 'email_hash' => hash('sha256', RTC_RECUE), 'phone' => RTC_TEL, 'first_name' => 'Paul', 'last_name' => 'Voisin',
+            'premiere_source' => 'test', 'premiere_source_at' => now(), 'derniere_interaction_at' => now(), 'legal_basis' => 'consent']);
+    }
+    rtcJouer($voie, $voie === 'numero' ? RTC_TEL : RTC_RECUE, $panne);
+    expect(rtcRecus())->toBe(rtcAttendu($voie, 'corrigée'))->and(rtcCorps())->toBe(['corrigée' => [null]]);
+})->with(['numéro seul' => 'numero', 'art. 17' => 'art17'])->with(['lot gardé' => false, 'lot annulé' => true])->with('rtc_chemins');
+
+test('Jeanne reçue sans adresse, complétée par l’humain : retrouvée par cette adresse, dont l’empreinte ne part jamais', function (string $voie, string $partage, bool $panne) {
+    rtcValider(rtcRecevoir('jeanne', rtcPersonne('Jeanne Exemple', null, RTC_TEL)), $partage === 'fiche complétée à la main' ? [] : ['email' => RTC_CORRIGEE]);
+    $partage === 'fiche complétée à la main' && B::dans($this->ws, fn () => DB::table('contacts')->update(['email' => RTC_CORRIGEE, 'person_key' => CleDePersonne::pour(RTC_CORRIGEE)]));
+    if ($partage !== 'seule') {
+        B::contact($this->ws, B::fiche($this->ws, ['siren' => '732829320', 'denomination' => 'Ailleurs']), ['first_name' => 'Paul', 'last_name' => 'Voisin', 'email' => RTC_CORRIGEE, 'person_key' => CleDePersonne::pour(RTC_CORRIGEE)]);
+    }
+    rtcJouer($voie, RTC_CORRIGEE, $panne);
+    // Partagée, sans nom : on ne sait pas qui parle, jamais un effacement.
+    expect(rtcRecus())->toBe(['jeanne' => $partage === 'seule' && $voie === 'art17' ? 'erasure' : 'consent_optout'])->and(rtcCorps())->toBe(['jeanne' => [null]]);
+})->with('rtc_droits')->with(['seule', 'adresse partagée', 'fiche complétée à la main'])->with('rtc_chemins');
+
+test('déjà signalée, puis vidée : le second avis reprend l’empreinte de l’adresse reçue', function () {
+    $id = rtcRecevoir('jeanne', rtcPersonne('Jeanne Exemple', RTC_RECUE, null));
+    rtcAnnuler(rtcValider($id, ['email' => RTC_CORRIGEE]));
+    rtcGeste('art21', RTC_CORRIGEE);
+    rtcToutVider();
+    rtcGeste('art17', RTC_CORRIGEE);
+    expect(rtcCorps())->toBe(['jeanne' => [hash('sha256', RTC_RECUE), hash('sha256', RTC_RECUE)]]);
+});
+
+test('faute de nom corrigée : une autre ligne du même carnet, sans adresse et sous l’ancienne orthographe, reçoit au plus une opposition', function (string $voie, ?string $autreAdresse, bool $panne) {
+    $carnet = 'site:carnet-interlocuteur:' . Str::uuid();
+    $t1 = rtcRecevoir('corrigée', rtcPersonne('Jeanne Exemple', RTC_RECUE, null), $carnet);
+    rtcAnnuler(rtcValider($t1, ['nom' => 'Corrigé']));
+    rtcRecevoir('ancienne orthographe', rtcPersonne('Jeanne Exemple', $autreAdresse, null), $carnet, '732829320');
+    rtcRecevoir('autre carnet', rtcPersonne('Jeanne Exemple', null, null), siren: '552100554');
+    rtcJouer($voie, RTC_RECUE, $panne);
+    expect(rtcRecus())->toBe(($autreAdresse === null ? ['ancienne orthographe' => 'consent_optout'] : []) + ['corrigée' => $voie === 'art17' ? 'erasure' : 'consent_optout']);
+})->with('rtc_droits')->with(['sans adresse' => null, 'avec une autre adresse' => 'ailleurs@example.test'])->with('rtc_chemins');
 
 // ── L'annulation réelle, puis le geste de l'autre personne ──────────────────
 
@@ -348,7 +415,7 @@ test('Paul et Jeanne à la même adresse, une transmission corrigée de l’un �
 function rtcRefuserAuStandard(string $qui): void
 {
     $ws = test()->ws;
-    $contact = static fn (string $nom, string $prenom, ?string $email): int => B::contact($ws, B::fiche($ws, ['siren' => $nom === 'Voisin' ? '732829320' : '383960135', 'denomination' => 'Ailleurs']), ['last_name' => $nom, 'first_name' => $prenom, 'email' => $email, 'phone' => RTC_STANDARD, 'person_key' => CleDePersonne::pour($email)]);
+    $contact = static fn (string $nom, string $prenom, ?string $email): int => B::contact($ws, B::fiche($ws, ['siren' => $nom === 'Voisin' ? '732829320' : '000000026', 'denomination' => 'Ailleurs']), ['last_name' => $nom, 'first_name' => $prenom, 'email' => $email, 'phone' => RTC_STANDARD, 'person_key' => CleDePersonne::pour($email)]);
     if ($qui === 'collègue et inconnue') { // cette adresse est peut-être l'une des siennes
         DB::table('opt_out')->insert(['email_hash' => hash('sha256', 'inconnue@example.test'), 'phone' => RTC_STANDARD, 'scope' => 'business', 'source' => 'test', 'reason' => 'test']);
         $qui = 'collègue';
@@ -390,7 +457,7 @@ test('ancien numéro partagé : le refus du collègue ferme le numéro, pas la p
     $motif = $decider($t2);
     expect($motif === 'aucun')->toBe(! $ferme)->and(B::lire($this->ws, 'reseau_enrichissements', ['id' => $t2])->statut)->toBe($ferme ? 'opposee' : 'validee');
     // Le numéro, lui, reste fermé : transmis de nouveau, il écarte la transmission, à la réception ou au plus tard à la décision.
-    $t3 = rtcRecevoir('t3', rtcPersonne('Jeanne Exemple', null, RTC_STANDARD), siren: '443061841');
+    $t3 = rtcRecevoir('t3', rtcPersonne('Jeanne Exemple', null, RTC_STANDARD), siren: '000000018');
     $decider($t3);
     expect(B::lire($this->ws, 'reseau_enrichissements', ['id' => $t3])->statut)->toBe('opposee');
 })->with([
@@ -407,7 +474,9 @@ test('numéro saisi à la main puis remplacé, refusé ensuite au standard : l�
     expect(B::lire($this->ws, 'contacts', ['id' => $jeanne])->phone)->toBe(RTC_TEL);
     $t2 = rtcRecevoir('t2', rtcPersonne('Jeanne Exemple', null, null), $carnet, '552100554');
     rtcRefuserAuStandard($qui);
-    rtcAnnuler($lot);
+    $laissees = app(AnnulerLotEnrichissement::class)->annuler($this->ws, $lot, $this->par)['laissees'];
+    $dit = array_column(array_filter($laissees, static fn (array $l): bool => $l['champ'] === 'phone'), 'message')[0];
+    expect(str_contains($dit, 'la personne n\'est pas opposée'))->toBe(! $ferme, $dit)->and(str_contains($dit, 'opposition reçue depuis'))->toBe($ferme, $dit);
     expect(B::lire($this->ws, 'contacts', ['id' => $jeanne])->phone)->toBe(RTC_TEL)
         ->and(B::lire($this->ws, 'reseau_enrichissements', ['id' => $t1])->statut)->toBe($ferme ? 'opposee' : 'annulee')
         ->and(B::lire($this->ws, 'reseau_enrichissements', ['id' => $t2])->statut)->toBe($ferme ? 'opposee' : 'a_valider');

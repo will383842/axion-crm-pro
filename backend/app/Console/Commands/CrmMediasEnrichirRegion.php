@@ -96,7 +96,7 @@ class CrmMediasEnrichirRegion extends Command
         'email_identiques' => 'e-mails identiques',
         'phone_identiques' => 'téléphones identiques',
         'nominatives' => 'adresses nominatives vues, jamais écrites',
-        'rejet_opposition' => 'sites proposés, adresses et numéros refusés (opposition, ou numéro d\'une personne)',
+        'rejet_opposition' => 'sites, adresses et numéros refusés (opposition, ou numéro d\'une personne)',
         'rejet_mx' => 'adresses refusées (domaine sans courrier)',
         'rejet_mobile' => 'mobiles vus hors des mentions légales, jamais écrits',
         'contacts_non_lus' => 'sites trouvés dont une page de contact n\'a pas répondu',

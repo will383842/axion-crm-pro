@@ -357,10 +357,8 @@ class WaterfallOrchestrator
             // (`SiteFiable`), alors qu'il n'est pas vérifié.
             $trouve = $this->domainFinder->findAvecMethode($company, $this->payantCoupe(), $this->sansPayant);
             if ($trouve !== null && ! $this->relireOpposition($company)) {
-                $company->website = $trouve['url'];
-                $company->website_method = $trouve['methode'];
-                $company->save();
-                $this->recordRun($company, 'domain-finder', 'success');
+                $pose = EcritureSiInchangee::poser($company, ['website' => $trouve['url']], ['website_method' => $trouve['methode']]);
+                $this->recordRun($company, 'domain-finder', $pose ? 'success' : 'partial'); // partiel : un site a été saisi entre-temps
             }
         } catch (\Throwable $e) {
             if (GardeCoordonnees::sansReponse($e)) {
@@ -435,6 +433,9 @@ class WaterfallOrchestrator
             $ville = $company->city_name ?? $company->city ?? '';
             $query = trim($company->denomination . ' ' . $ville);
             $reason = null;
+            if ($this->googlePlaces->appelPayant()) {
+                GardeCoordonnees::exigerCle(); // sans elle le numéro rendu serait refusé : on ne paie pas pour rien
+            }
             $place = $this->googlePlaces->searchText($query, 'FR', $reason);
 
             // Sprint H12 — Quota épuisé → on marque pending pour retraitement plus tard
@@ -476,9 +477,9 @@ class WaterfallOrchestrator
 
             // Backfill UNIQUEMENT les champs vides (on n'écrase pas l'existant)
             $touched = false;
+            $trouves = [];
             if (! $company->phone && $data['phone']) {
-                $company->phone = $data['phone'];
-                $touched = true;
+                $trouves['phone'] = $data['phone'];
             }
             if (! $company->website && $data['website']) {
                 // ── C19-001 — SITE JUMEAU NON PORTE (mesure du 2026-08-20) ──
@@ -505,8 +506,7 @@ class WaterfallOrchestrator
                 // sauter toute l'etape ne serait pas un correctif, ce serait une
                 // panne.
                 if (SsrfGuard::check((string) $data['website'])['ok']) {
-                    $company->website = $data['website'];
-                    $touched = true;
+                    $trouves['website'] = $data['website'];
                 } else {
                     Log::warning('google-places: websiteUri refuse par la garde SSRF', [
                         'company_id' => $company->id,
@@ -514,6 +514,7 @@ class WaterfallOrchestrator
                     ]);
                 }
             }
+            EcritureSiInchangee::poser($company, $trouves);
             if (! $company->address && $data['address']) {
                 $company->address = $data['address'];
                 $touched = true;

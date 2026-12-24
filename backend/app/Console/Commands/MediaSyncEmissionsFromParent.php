@@ -52,11 +52,11 @@ class MediaSyncEmissionsFromParent extends Command
 
         if ($dryRun) {
             $this->warn('DRY-RUN : aucune écriture en base.');
-            $opposees = MediasOpposes::identifiants($espace, 'm.id', $porteurs, $candidates, [$espace]);
+            [$opposees, $fermees] = MediasOpposes::identifiants($espace, 'm.id', $porteurs, $candidates, [$espace], 'p');
             $exclus = MediasOpposes::tableau($opposees);
             $libre .= ' AND m.id <> ALL(?::bigint[])';
 
-            $emails = $this->countInheritable($espace, 'email', $libre, $exclus);
+            $emails = $this->countInheritable($espace, 'email', $libre, MediasOpposes::tableau([...$opposees, ...$fermees]));
             $sites = $this->countInheritable($espace, 'website', $libre, $exclus);
             $phones = $this->countInheritable($espace, 'phone', $libre, $exclus);
 
@@ -124,7 +124,11 @@ class MediaSyncEmissionsFromParent extends Command
             $candidates,
             [$espace],
             $de,
-            static fn (string $permises): array => array_map(static fn (string $sql): int => DB::affectingStatement($sql, [$espace, $permises]), [$email, $site, $phone]),
+            static fn (string $permises, string $fermees): array => array_map(
+                static fn (string $sql): int => DB::affectingStatement($sql, [$espace, $permises]),
+                [MediasOpposes::sansAdresseFermee($email, 'm.id', 'p.email', $fermees), $site, $phone],
+            ),
+            'p',
         );
         [$emailSynced, $siteSynced, $phoneSynced] = $lignes + [0, 0, 0];
 

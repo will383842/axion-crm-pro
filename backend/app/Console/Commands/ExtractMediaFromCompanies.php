@@ -19,7 +19,7 @@ use Illuminate\Support\Facades\DB;
  *   5813 journaux · 5814 revues · 5819 autres édition · 6010 radio · 6020 TV
  *   6391 agences de presse · 6312 portails web · 5911/5912 prod. audiovisuelle
  *
- * Une fiche opposée (SIREN, adresse ou numéro) n'est pas extraite : {@see MediasOpposes}.
+ * Une fiche opposée (SIREN, adresse ou numéro) n'est pas extraite ; une adresse en rebond dur seul n'est pas recopiée : {@see MediasOpposes}.
  */
 class ExtractMediaFromCompanies extends Command
 {
@@ -84,7 +84,8 @@ class ExtractMediaFromCompanies extends Command
             $candidates,
             [$espace],
             'FROM companies c',
-            static fn (string $permises): array => [DB::affectingStatement($sql, [$espace, $permises])],
+            static fn (string $permises, string $fermees): array => [DB::affectingStatement(MediasOpposes::sansAdresseFermee($sql, 'c.id', 'c.email_generic', $fermees), [$espace, $permises])],
+            'c',
         );
         $inserted = $lignes[0] ?? 0;
         $this->info("✓ {$inserted} médias extraits/ajoutés, écartées (opposition) : " . count($opposees) . '.');

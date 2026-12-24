@@ -584,3 +584,99 @@ test('pharmacie, la garde ne répond pas : le marqueur de passage est retiré, l
     'registre en panne dès la première lecture' => [fn () => DB::listen(fn ($q) => str_contains($q->sql, 'envoi_oppositions_registre') ? throw new RuntimeException('panne') : null), OppositionsIllisibles::class],
     'faute de programmation' => [fn () => gcFauteDansLaGarde(), TypeError::class],
 ]);
+
+/** Google Places allumé (clé fictive, plus de simulacre), et un site muet : seul l'appel payé peut donner un numéro. */
+function gcPlacesPayant(): void
+{
+    config(['services.scrapers.mock' => false, 'services.google.places.api_key' => 'cle-fictive']);
+    test()->mock(MentionsLegalesScraperService::class, fn ($m) => $m->shouldReceive('scrape')->andReturn(false));
+}
+
+test('clé d’empreinte absente : Google Places n’est pas appelé, donc pas payé ; la fiche sera reprise', function (?string $cle, int $appels) {
+    gcPlacesPayant();
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => $cle]);
+    $ws = F::espace();
+    $id = F::fiche($ws, 'ZZ LIBRE');
+    $lancer = fn () => gcJob($ws, $id);
+
+    $appels === 0 ? expect($lancer)->toThrow(OppositionsIllisibles::class) : $lancer();
+
+    expect(GcSources::$n['places'] ?? 0)->toBe($appels)
+        ->and(DB::table('companies')->where('id', $id)->value('enriched_at') === null)->toBe($appels === 0);
+})->with(['absente' => [null, 0], 'trop courte' => ['courte', 0], 'témoin : valable' => [str_repeat('cle-fictive-', 4), 1]]);
+
+test('clé d’empreinte absente mais aucun appel à payer (simulacre, clé Google absente, quota épuisé) : la fiche libre n’est pas bloquée', function (array $reglages) {
+    gcPlacesPayant();
+    config($reglages + ['crm.provenance_tiers.cle_empreinte_telephone' => null]);
+    Http::swap(new Factory);
+    Http::fake();
+    $this->app->instance(GooglePlacesClient::class, new GooglePlacesClient);
+    $ws = F::espace();
+    $id = F::fiche($ws, 'ZZ LIBRE');
+
+    gcJob($ws, $id);
+
+    Http::assertNothingSent();
+    expect(DB::table('companies')->where('id', $id)->value('enriched_at'))->not->toBeNull();
+})->with([
+    'simulacre' => [['services.scrapers.mock' => true]],
+    'clé Google absente' => [['services.google.places.api_key' => null]],
+    'quota épuisé' => [['services.google.places.monthly_quota_limit' => 0]],
+]);
+
+test('saisie à la main PENDANT le passage : gardée, et tout le reste est enrichi', function (string $source, array $saisie) {
+    $ws = F::espace();
+    $id = F::fiche($ws, 'ZZ LIBRE');
+    $temoin = F::fiche($ws, 'ZZ TEMOIN');
+    if ($source === 'places') {
+        $this->mock(MentionsLegalesScraperService::class, fn ($m) => $m->shouldReceive('scrape')->andReturn(false));
+        $this->mock(DomainFinderService::class, fn ($m) => $m->shouldReceive('findAvecMethode')->andReturn(null));
+    }
+    GcSources::$pendant[$source] = function () use ($id, $saisie): void {
+        DB::table('companies')->where('id', $id)->update($saisie);
+        GcSources::$pendant = [];
+    };
+
+    gcJob($ws, $id);
+    gcJob($ws, $temoin);
+
+    $lire = static fn (int $f): array => (array) DB::table('companies')->where('id', $f)->first(['website', 'website_method', 'email_generic', 'phone']);
+    $libre = $source === 'places' ? ['website' => 'https://zz-places.example', 'website_method' => null, 'email_generic' => null, 'phone' => '+33 1 99 00 00 03']
+        : ['website' => 'https://zz-site.example', 'website_method' => 'brave', 'email_generic' => 'contact@zz-site.example', 'phone' => '0199000001'];
+    expect($lire($id))->toBe([...$libre, ...$saisie])->and($lire($temoin))->toBe($libre)
+        ->and(DB::table('companies')->where('id', $id)->value('enriched_at'))->not->toBeNull();
+    if ($source === 'site') { // rien de ce qui a été lu n'est perdu : les canaux gardent tout
+        expect(gcCoordonnees($id)['canaux'])->toBe(['emails' => ['contact@zz-site.example', 'devis@zz-site.example'], 'phones' => ['0199000001', '0199000002']]);
+    }
+})->with([
+    'site, pendant la recherche de domaine' => ['domaine', ['website' => 'https://zz-saisi.example', 'website_method' => 'manual']],
+    'téléphone, pendant la lecture du site' => ['site', ['phone' => '0199000077']],
+    'e-mail, pendant la lecture du site' => ['site', ['email_generic' => 'saisie@zz-a.example']],
+    'site, pendant Google Places' => ['places', ['website' => 'https://zz-saisi.example']],
+    'téléphone, pendant Google Places' => ['places', ['phone' => '0199000077']],
+]);
+
+test('site saisi pendant la recherche : c’est lui qui est lu ensuite, pas celui qui a été trouvé', function () {
+    $ws = F::espace();
+    $id = F::fiche($ws, 'ZZ LIBRE');
+    GcSources::$pendant['domaine'] = fn () => DB::table('companies')->where('id', $id)->update(['website' => 'https://zz-saisi.example']);
+
+    gcJob($ws, $id);
+
+    Http::assertSent(fn ($r): bool => str_starts_with($r->url(), 'https://zz-saisi.example/'));
+    Http::assertNotSent(fn ($r): bool => str_starts_with($r->url(), 'https://zz-site.example/'));
+});
+
+test('fiche chargée AVANT la saisie (lot de `prospection:enrich`) : gardée ; un champ vide ou resté vide est rempli', function () {
+    $ws = F::espace();
+    [$saisie, $vide] = [F::fiche($ws, 'ZZ LIBRE'), F::fiche($ws, 'ZZ LIBRE', ['website' => '', 'phone' => '', 'email_generic' => ''])];
+    [$a, $b] = [Company::findOrFail($saisie), Company::findOrFail($vide)];
+    DB::table('companies')->where('id', $saisie)->update(['website' => 'https://zz-saisi.example', 'phone' => '0199000077', 'email_generic' => 'saisie@zz-a.example']);
+
+    app(WaterfallOrchestrator::class)->enrich($a);
+    app(WaterfallOrchestrator::class)->enrich($b);
+
+    $lire = static fn (int $id): array => array_values(array_intersect_key(gcCoordonnees($id), ['site' => 1, 'mail' => 1, 'tel' => 1]));
+    expect($lire($saisie))->toBe(['https://zz-saisi.example', 'saisie@zz-a.example', '0199000077'])
+        ->and($lire($vide))->toBe(['https://zz-site.example', 'contact@zz-site.example', '0199000001']);
+});

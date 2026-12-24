@@ -64,11 +64,12 @@ describe('Collecte — vue d’ensemble : un test par état', () => {
     expect(screen.getByText('Exécuteur pas installé')).toBeInTheDocument();
   });
 
-  it('jamais lancé : exécuteur présent, aucun passage', () => {
+  it('aucun passage enregistré : le journal est vide, on ne prétend pas « jamais lancé »', () => {
     etatRequete.systemes = ok([{ ...base, dernier_passage: null }]);
     afficher(<CollecteVueEnsemblePage />);
-    expect(screen.getByTestId('carte-systeme-signaux')).toHaveAttribute('data-etat', 'jamais_lance');
-    expect(screen.getByText('Jamais lancé')).toBeInTheDocument();
+    expect(screen.getByTestId('carte-systeme-signaux')).toHaveAttribute('data-etat', 'sans_passage');
+    expect(screen.getByText('Aucun passage enregistré')).toBeInTheDocument();
+    expect(screen.queryByText(/jamais lancé/i)).toBeNull();
   });
 
   it('anomalie : le dernier passage a échoué', () => {

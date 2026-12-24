@@ -3,9 +3,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { api, messageApiLisible } from '@/lib/api';
+import { refuserDegrade, relireSiInconnu } from '@/lib/lecture';
 import {
   Button,
   Card,
+  Chiffre,
   cn,
   Drawer,
   DropdownMenu,
@@ -82,11 +84,13 @@ interface Run {
   error?: string | null;
   started_at?: string | null;
   finished_at?: string | null;
+  /** Date d'écriture en base : la seule qui existe toujours. */
+  created_at?: string | null;
   request_payload?: RequestPayload | null;
   response_payload?: ResponsePayload | null;
 }
 
-interface ApiList { data: Run[]; meta?: { total?: number; per_page?: number; current_page?: number; last_page?: number } }
+interface ApiList { data: Run[]; meta?: { total?: number | null; per_page?: number; current_page?: number; last_page?: number } }
 
 type Filter = 'all' | 'running' | 'pending' | 'success' | 'failed' | 'cancelled';
 
@@ -114,6 +118,15 @@ function getZone(run: Run): string {
   const payload = run.request_payload ?? {};
   if (payload.department) return String(payload.department);
   return '—';
+}
+
+/**
+ * La date à montrer. Un passage reçu d'un fichier (les événements, par exemple) n'a pas d'heure de départ : on montre
+ * celle de son enregistrement, en le DISANT, plutôt qu'une case vide. Aucune date n'est devinée.
+ */
+export function datePassage(run: Pick<Run, 'started_at' | 'finished_at' | 'created_at'>): { iso: string | null; nature: 'demarre' | 'enregistre' } {
+  if (run.started_at) return { iso: run.started_at, nature: 'demarre' };
+  return { iso: run.finished_at ?? run.created_at ?? null, nature: 'enregistre' };
 }
 
 function getCompaniesStat(run: Run): { created: number; target: number } | null {
@@ -253,7 +266,7 @@ export function ScraperRunsPage() {
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['scraper-runs'],
-    queryFn: async () => (await api.get<ApiList>('/scraper-runs?per_page=50')).data,
+    queryFn: async () => refuserDegrade((await api.get<ApiList>('/scraper-runs?per_page=50')).data),
     /**
      * G41-012 — la scrutation SUSPEND, elle ne disparaît pas.
      *
@@ -267,7 +280,7 @@ export function ScraperRunsPage() {
      * collecte tourne serait une régression, pas une économie.
      */
     refetchInterval: (requete) =>
-      uneCourseEnMouvement(requete.state.data?.data ?? []) ? 10_000 : false,
+      uneCourseEnMouvement(requete.state.data?.data ?? []) ? 10_000 : relireSiInconnu(requete.state.data?.meta?.total === null, requete.state.dataUpdateCount),
     // Onglet en arrière-plan : personne ne regarde. C'est déjà le défaut de
     // React Query ; on l'écrit pour que l'intention reste lisible.
     refetchIntervalInBackground: false,
@@ -298,7 +311,8 @@ export function ScraperRunsPage() {
 
   const successRate = useMemo(() => {
     const finished = counts.success + counts.failed + counts.cancelled;
-    if (finished === 0) return 0;
+    // Aucun passage terminé : il n'y a pas de taux, et surtout pas « 0 % ».
+    if (finished === 0) return null;
     return Math.round((counts.success / finished) * 100);
   }, [counts]);
 
@@ -373,14 +387,21 @@ export function ScraperRunsPage() {
     },
   });
 
-  const tabs: Array<TabItem<Filter>> = [
+  // Rien reçu (chargement, panne) : aucun chiffre n'est connu, donc aucun zéro.
+  const lus = data !== undefined;
+  const enAttente = !lus && error === null;
+  const clos = counts.success + counts.failed + counts.cancelled;
+  const surLesDerniers = lus ? `sur ${counts.all > 1 ? `les ${counts.all} derniers` : 'le dernier'}` : 'sur les derniers';
+  const total = data?.meta?.total;
+
+  const tabs: Array<TabItem<Filter>> = ([
     { id: 'all',       label: 'Tous',       count: counts.all },
     { id: 'running',   label: 'En cours',   count: counts.running },
     { id: 'pending',   label: 'En attente', count: counts.pending },
     { id: 'success',   label: 'Terminés',   count: counts.success },
     { id: 'failed',    label: 'Échec',      count: counts.failed },
     { id: 'cancelled', label: 'Annulés',    count: counts.cancelled },
-  ];
+  ] as Array<TabItem<Filter> & { count: number }>).map(({ count, ...onglet }) => (lus ? { ...onglet, count } : onglet));
 
   return (
     <div data-testid="scraper-runs-page">
@@ -409,27 +430,27 @@ export function ScraperRunsPage() {
         <KpiCard
           tone="sky"
           label="Total"
-          value={counts.all}
-          sublabel="passages sur la période"
+          value={<Chiffre valeur={total} enAttente={enAttente || total === null} />}
+          sublabel="passages enregistrés"
         />
         <KpiCard
           tone="violet"
           label="En cours"
-          value={counts.running}
-          sublabel={counts.pending > 0 ? `+ ${counts.pending} en attente` : 'en cours'}
+          value={<Chiffre valeur={lus ? counts.running : null} enAttente={enAttente} />}
+          sublabel={counts.pending > 0 ? `+ ${counts.pending} en attente` : surLesDerniers}
         />
         <KpiCard
           tone="emerald"
           label="Taux de succès"
-          value={`${successRate}%`}
-          sublabel={`${counts.success} OK / ${counts.success + counts.failed + counts.cancelled} clos`}
-          progress={successRate}
+          value={<Chiffre valeur={successRate} enAttente={enAttente} suffixe="%" />}
+          sublabel={!lus ? surLesDerniers : clos === 0 ? 'aucun passage terminé' : `${counts.success} OK / ${clos} clos, ${surLesDerniers}`}
+          {...(successRate === null ? {} : { progress: successRate })}
         />
         <KpiCard
           tone="rose"
           label="Échecs"
-          value={counts.failed}
-          sublabel={counts.failed > 0 ? 'à relancer' : 'aucun échec'}
+          value={<Chiffre valeur={lus ? counts.failed : null} enAttente={enAttente} />}
+          sublabel={!lus ? surLesDerniers : counts.failed > 0 ? `à relancer, ${surLesDerniers}` : `aucun échec ${surLesDerniers}`}
         />
       </div>
 
@@ -449,7 +470,7 @@ export function ScraperRunsPage() {
         }
         right={
           <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-            {filtered.length} passage{filtered.length > 1 ? 's' : ''}
+            {lus ? <>{filtered.length} passage{filtered.length > 1 ? 's' : ''} affiché{filtered.length > 1 ? 's' : ''}</> : null}
           </span>
         }
       />
@@ -632,6 +653,7 @@ function RunRow({
   const cancellable = agir && isCancellable(run.status);
   const retryable = agir && isRetryable(run.status);
   const stat = getCompaniesStat(run);
+  const date = datePassage(run);
 
   return (
     <div
@@ -673,8 +695,8 @@ function RunRow({
           <span className="text-slate-500">—</span>
         )}
       </div>
-      <Tooltip content={formatAbsolute(run.started_at)}>
-        <span className="text-xs text-slate-600 dark:text-slate-400">{formatRelative(run.started_at)}</span>
+      <Tooltip content={date.iso === null ? 'Date inconnue' : `${date.nature === 'demarre' ? 'Démarré' : 'Heure de départ inconnue ; enregistré'} le ${formatAbsolute(date.iso)}`}>
+        <span className="text-xs text-slate-600 dark:text-slate-400">{date.nature === 'enregistre' && date.iso !== null ? 'enregistré ' : ''}{formatRelative(date.iso)}</span>
       </Tooltip>
       <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
         {cancellable ? (
@@ -742,7 +764,7 @@ function RunDrawerContent({ run }: { run: Run }) {
       </div>
 
       <div className="grid grid-cols-2 gap-3">
-        <DataItem label="Démarré" value={formatAbsolute(run.started_at)} hint={formatRelative(run.started_at)} />
+        <DataItem label="Démarré" value={run.started_at ? formatAbsolute(run.started_at) : 'Heure inconnue'} hint={run.started_at ? formatRelative(run.started_at) : `enregistré le ${formatAbsolute(datePassage(run).iso)}`} />
         <DataItem label="Terminé" value={formatAbsolute(run.finished_at)} hint={run.finished_at ? formatRelative(run.finished_at) : 'en cours'} />
         <DataItem
           label="Entreprises"

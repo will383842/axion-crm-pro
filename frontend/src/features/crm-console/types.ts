@@ -101,9 +101,11 @@ export interface CursorResponse<T> {
 }
 
 export interface CountsResponse {
-  total: number;
-  by_relation_type: Record<string, number>;
-  by_lifecycle_stage: Record<string, number>;
+  /** Hub : tout vaut `null` tant que le serveur compte encore (`calcul_en_cours`). */
+  total: number | null;
+  by_relation_type: Record<string, number> | null;
+  by_lifecycle_stage: Record<string, number> | null;
+  calcul_en_cours?: boolean;
   /**
    * Compteurs du hub uniquement (pas ceux du vivier) : ils sont servis depuis un
    * cache court côté serveur — le calcul balayait `companies` en entier, mesuré

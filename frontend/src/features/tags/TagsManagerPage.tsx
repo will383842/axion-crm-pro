@@ -20,22 +20,46 @@ import { useProduitsVisibles } from '@/features/socle/produits/useProduits';
 import {
   Button,
   Card,
+  Chiffre,
   EmptyState,
   FormField,
   KpiCard,
   Modal,
   PageHeader,
   QueryErrorState,
+  SearchInput,
   Skeleton,
+  Tabs,
+  type TabItem,
   useFermetureRetenue,
 } from '@/components/ui';
 import { useMesPermissions } from '@/lib/permissions';
+import { refuserDegrade, relireSiInconnu } from '@/lib/lecture';
+import { useAntiRebond } from '@/hooks/useAntiRebond';
+import { usePageBornee } from '@/hooks/useEtatListe';
+import { Pagination } from '@/features/companies/components/Pagination';
 
 // ---------------------------------------------------------------------------
 // Types & constantes
 // ---------------------------------------------------------------------------
 type TagCategory = 'geo' | 'sector' | 'size' | 'intent' | 'custom' | 'ia';
 type TagKind = 'auto' | 'manual' | 'llm';
+type Nature = 'toutes' | TagKind;
+
+const PAR_PAGE = 100;
+
+interface ReponseTags {
+  data: Tag[];
+  meta?: {
+    total?: number;
+    last_page?: number;
+    /** Les vrais nombres de TOUT l'espace, comptés par le serveur. */
+    par_nature?: Record<TagKind, number>;
+    par_rubrique?: Partial<Record<string, number>>;
+    comptes_calcules_le?: string | null;
+    gestes_ciblage?: boolean;
+  };
+}
 
 type Tag = {
   id: number;
@@ -45,7 +69,8 @@ type Tag = {
   category: TagCategory;
   kind: TagKind;
   description: string | null;
-  companies_count: number;
+  /** `null` : pas encore compté par le serveur (ce n'est pas zéro). */
+  companies_count: number | null;
   /** Fiches de l'étiquette qu'on peut joindre par e-mail (absent : inconnu). */
   joignables_count?: number;
   created_at?: string;
@@ -64,8 +89,12 @@ const CATEGORIES: ReadonlyArray<{ key: TagCategory; label: string; description: 
 // Catégories AFFICHÉES : les précédentes, plus celle des étiquettes proposées
 // par l'IA (chantier 2, 2026-09-29) — elles étaient mêlées à « intent ». On ne
 // crée pas une étiquette IA à la main : elle n'est pas proposée au formulaire.
-const CATEGORIES_AFFICHEES: ReadonlyArray<{ key: TagCategory; label: string; description: string }> = [
-  ...CATEGORIES,
+//
+// La rubrique « custom » n'est PAS « créées à la main » : le système y range aussi des étiquettes automatiques. Qui a créé
+// une étiquette se lit dans sa NATURE (`kind`), comptée en haut de page ; l'écran disait les deux à la fois.
+const CATEGORIES_AFFICHEES: ReadonlyArray<{ key: TagCategory | 'candidate'; label: string; description: string }> = [
+  ...CATEGORIES.map((c) => (c.key === 'custom' ? { ...c, label: 'Autres étiquettes', description: 'Hors zone, secteur, taille et intérêt : les vôtres, et celles posées automatiquement' } : c)),
+  { key: 'candidate', label: 'Candidats', description: 'Étiquettes du vivier de candidats' },
   { key: 'ia', label: 'Proposées par l’IA', description: 'Étiquettes suggérées par la classification IA' },
 ];
 
@@ -117,12 +146,21 @@ export function TagsManagerPage() {
   const envoiVisible = useProduitsVisibles().envoi;
   const qc = useQueryClient();
 
+  const [nature, setNature] = useState<Nature>('toutes');
+  const [recherche, setRecherche] = useState('');
+  const [page, setPage] = useState(1);
+  const rechercheDifferee = useAntiRebond(recherche.trim());
+
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['tags'],
-    // Lot 3 — la réponse entière : `meta.comptes_calcules_le` date les
-    // comptes par étiquette (servis depuis un cache serveur).
+    queryKey: ['tags', 'gestion', { nature, q: rechercheDifferee, page }],
+    // Une PAGE d'étiquettes, et les nombres de tout l'espace dans `meta` : l'écran comptait les lignes reçues, plafonnées
+    // à 5 000, et en déduisait « 5000 automatiques, 0 personnalisée ».
     queryFn: async () =>
-      (await api.get<{ data: Tag[]; meta?: { comptes_calcules_le?: string | null; gestes_ciblage?: boolean } }>('/tags')).data,
+      refuserDegrade((await api.get<ReponseTags>('/tags', {
+        params: { per_page: PAR_PAGE, page, ...(nature === 'toutes' ? {} : { kind: nature }), ...(rechercheDifferee === '' ? {} : { q: rechercheDifferee }) },
+      })).data),
+    placeholderData: (avant) => avant,
+    refetchInterval: (q) => relireSiInconnu(q.state.data?.data.some((t) => t.companies_count === null) === true, q.state.dataUpdateCount),
   });
 
   const tags = useMemo<Tag[]>(() => data?.data ?? [], [data]);
@@ -150,18 +188,23 @@ export function TagsManagerPage() {
       telechargerBlob(`etiquette-${tag.slug}.csv`, r.data);
       return tag.companies_count;
     },
-    onSuccess: (n) => toast.success(`${n} fiche${n > 1 ? 's' : ''} exportée${n > 1 ? 's' : ''}.`),
+    onSuccess: (n) => toast.success(n === null ? 'Fiches exportées.' : `${n} fiche${n > 1 ? 's' : ''} exportée${n > 1 ? 's' : ''}.`),
     onError: (err: unknown) => toast.error(extractApiMessage(err) ?? 'Export impossible'),
   });
 
-  const counts = useMemo(() => {
-    return {
-      total: tags.length,
-      auto: tags.filter((t) => t.kind === 'auto').length,
-      manual: tags.filter((t) => t.kind === 'manual').length,
-      llm: tags.filter((t) => t.kind === 'llm').length,
-    };
-  }, [tags]);
+  const parNature = data?.meta?.par_nature;
+  const filtree = nature !== 'toutes' || rechercheDifferee !== '';
+  const totalEspace = parNature === undefined ? undefined : parNature.auto + parNature.manual + parNature.llm;
+  const enAttente = data === undefined && error === null;
+  const dernierePage = data?.meta?.last_page ?? 1;
+  usePageBornee(page, data?.meta?.last_page, setPage);
+  const choisirNature = (n: Nature) => { setNature(n); setPage(1); };
+  const onglets: Array<TabItem<Nature>> = [
+    { id: 'toutes', label: 'Toutes', ...(totalEspace === undefined ? {} : { count: totalEspace }) },
+    { id: 'manual', label: 'Personnalisées', ...(parNature === undefined ? {} : { count: parNature.manual }) },
+    { id: 'auto', label: 'Automatiques', ...(parNature === undefined ? {} : { count: parNature.auto }) },
+    { id: 'llm', label: 'Proposées par l’IA', ...(parNature === undefined ? {} : { count: parNature.llm }) },
+  ];
 
   const createMutation = useMutation({
     mutationFn: async (payload: TagFormValues) => {
@@ -238,10 +281,10 @@ export function TagsManagerPage() {
 
       {/* KPIs */}
       <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <KpiCard tone="sky"     label="Total" value={counts.total}  sublabel="tous axes confondus" />
-        <KpiCard tone="emerald" label="Automatiques" value={counts.auto} sublabel="géographie, secteur, taille" />
-        <KpiCard tone="violet"  label="Personnalisées" value={counts.manual} sublabel="créées à la main" />
-        <KpiCard tone="amber"   label="Proposées par l’IA" value={counts.llm} sublabel="suggérées automatiquement" />
+        <KpiCard tone="sky"     label="Total" value={<Chiffre valeur={totalEspace} enAttente={enAttente} />} sublabel="tous axes confondus" />
+        <KpiCard tone="emerald" label="Automatiques" value={<Chiffre valeur={parNature?.auto} enAttente={enAttente} />} sublabel="géographie, secteur, taille" />
+        <KpiCard tone="violet"  label="Personnalisées" value={<Chiffre valeur={parNature?.manual} enAttente={enAttente} />} sublabel="créées à la main" />
+        <KpiCard tone="amber"   label="Proposées par l’IA" value={<Chiffre valeur={parNature?.llm} enAttente={enAttente} />} sublabel="suggérées automatiquement" />
       </div>
 
       {/* DM1-CIB — l'étiquette choisie : ses fiches, ses joignables, la campagne. */}
@@ -253,10 +296,10 @@ export function TagsManagerPage() {
             <span className="rounded-full bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-700">Choisie</span>
           </div>
           <p className="mb-3 text-sm text-slate-700">
-            <strong>{choisie.companies_count} fiche{choisie.companies_count > 1 ? 's' : ''}</strong>
+            <strong><Chiffre valeur={choisie.companies_count} enAttente /> fiche{(choisie.companies_count ?? 0) > 1 ? 's' : ''}</strong>
             {choisie.joignables_count !== undefined ? <> · {choisie.joignables_count} joignable{choisie.joignables_count > 1 ? 's' : ''}</> : null}
           </p>
-          {choisie.joignables_count !== undefined && choisie.companies_count > 0 ? (
+          {choisie.joignables_count !== undefined && choisie.companies_count !== null && choisie.companies_count > 0 ? (
             <div
               role="meter"
               aria-valuemin={0}
@@ -292,6 +335,11 @@ export function TagsManagerPage() {
         </Card>
       ) : null}
 
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <Tabs items={onglets} value={nature} onChange={choisirNature} variant="pills" />
+        <SearchInput label="Rechercher une étiquette par son nom" value={recherche} onChange={(v) => { setRecherche(v); setPage(1); }} placeholder="Rechercher une étiquette…" className="w-full sm:ml-auto sm:w-72" />
+      </div>
+
       {/* Body — P0-3 : une panne n'est jamais « Aucun tag ». */}
       {error !== null && data === undefined ? (
         <QueryErrorState error={error} contexte="les étiquettes" onRetry={() => void refetch()} />
@@ -301,6 +349,13 @@ export function TagsManagerPage() {
             <Skeleton key={i} className="h-32 w-full" />
           ))}
         </div>
+      ) : tags.length === 0 && filtree ? (
+        <EmptyState
+          icon={<Hash className="h-8 w-8" />}
+          title="Aucune étiquette ne correspond"
+          description="Changez la recherche ou l’onglet."
+          action={<Button variant="secondary" size="sm" onClick={() => { setRecherche(''); choisirNature('toutes'); }}>Tout afficher</Button>}
+        />
       ) : tags.length === 0 ? (
         <EmptyState
           icon={<Hash className="h-8 w-8" />}
@@ -324,7 +379,7 @@ export function TagsManagerPage() {
                     <h3 className="font-medium text-slate-900 dark:text-slate-100">{cat.label}</h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400">{cat.description}</p>
                   </div>
-                  <span className="text-xs text-slate-500 dark:text-slate-400">{items.length} étiquette{items.length > 1 ? 's' : ''}</span>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">{nombreDeLaRubrique(items.length, filtree ? undefined : data?.meta?.par_rubrique?.[cat.key])}</span>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {items.map((t) => (
@@ -343,6 +398,7 @@ export function TagsManagerPage() {
               </Card>
             );
           })}
+          <Pagination page={page} lastPage={dernierePage} total={data?.meta?.total} onChange={setPage} />
         </div>
       )}
 
@@ -436,6 +492,12 @@ export function TagsManagerPage() {
   );
 }
 
+/** « 40 étiquettes », ou « 40 affichées sur 3 412 » quand la rubrique continue sur d'autres pages. */
+function nombreDeLaRubrique(affichees: number, total: number | undefined): string {
+  if (total !== undefined && total > affichees) return `${affichees} affichée${affichees > 1 ? 's' : ''} sur ${total.toLocaleString('fr-FR')}`;
+  return `${affichees} étiquette${affichees > 1 ? 's' : ''}`;
+}
+
 // ---------------------------------------------------------------------------
 // TagPill
 // ---------------------------------------------------------------------------
@@ -468,7 +530,7 @@ function TagPill({
       ) : (
         <span className="font-medium">{tag.name}</span>
       )}
-      <span className="tabular-nums">{tag.companies_count}</span>
+      <span className="tabular-nums"><Chiffre valeur={tag.companies_count} enAttente className="w-5" /></span>
       {canEdit && avecCampagne ? (
         <Link
           to="/envoi/campagnes/nouvelle"

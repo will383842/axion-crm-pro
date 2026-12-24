@@ -6,6 +6,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { relireSiInconnu } from '@/lib/lecture';
 import type { OptionReferentiel } from '@/lib/prospection-referentiels';
 
 export interface PaysPresent {
@@ -15,8 +16,12 @@ export interface PaysPresent {
 
 export const CLE_PAYS = ['companies', 'pays'] as const;
 
+/** Le serveur compte encore : la liste n'est pas vide, elle est à redemander. */
+class CalculEnCours extends Error {}
+
 export async function chargerPays(): Promise<PaysPresent[]> {
-  const { data } = await api.get<{ data?: unknown }>('/companies/pays');
+  const { data } = await api.get<{ data?: unknown; calcul_en_cours?: boolean }>('/companies/pays');
+  if (data.calcul_en_cours === true) throw new CalculEnCours();
   // Une réponse mal formée ne casse pas l'écran : elle ne propose simplement aucun pays.
   if (!Array.isArray(data.data)) return [];
   return (data.data as Partial<PaysPresent>[]).filter(
@@ -43,6 +48,6 @@ export function optionsPays(pays: readonly PaysPresent[], choisi = ''): OptionRe
 }
 
 export function usePaysOptions(choisi = ''): OptionReferentiel[] {
-  const pays = useQuery({ queryKey: CLE_PAYS, queryFn: chargerPays, staleTime: 5 * 60_000 });
+  const pays = useQuery({ queryKey: CLE_PAYS, queryFn: chargerPays, staleTime: 5 * 60_000, refetchInterval: (q) => relireSiInconnu(q.state.error instanceof CalculEnCours, q.state.errorUpdateCount) });
   return optionsPays(pays.data ?? [], choisi);
 }

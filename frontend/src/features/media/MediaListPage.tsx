@@ -2,7 +2,7 @@ import { Newspaper } from 'lucide-react';
 import { useId, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Button, Card, Champ, EmptyState, KpiCard, PageHeader, QueryErrorState, SearchInput, cn } from "@/components/ui";
+import { Button, Card, Champ, Chiffre, EmptyState, KpiCard, PageHeader, QueryErrorState, SearchInput, cn } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAntiRebond } from "@/hooks/useAntiRebond";
 import { useEtatListe, usePageBornee } from "@/hooks/useEtatListe";
@@ -218,7 +218,8 @@ export function MediaListPage() {
   });
 
   const rows = useMemo(() => data?.data ?? [], [data]);
-  const total = data?.meta.total ?? 0;
+  const total = data?.degraded === true ? null : (data?.meta.total ?? null);
+  const totalAttendu = data === undefined && error === null;
   const lastPage = data?.meta.last_page ?? 1;
   usePageBornee(page, isPlaceholderData || data?.degraded === true ? undefined : data?.meta.last_page, allerPage);
 
@@ -265,7 +266,7 @@ export function MediaListPage() {
           <>
             Base médias & presse ·{" "}
             <span className="font-semibold text-slate-700 tabular-nums dark:text-slate-200">
-              {total.toLocaleString("fr-FR")}
+              <Chiffre valeur={total} enAttente={totalAttendu} />
             </span>{" "}
             médias
           </>
@@ -283,7 +284,7 @@ export function MediaListPage() {
         </div>
       ) : null}
       <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard tone="sky" label="Total" value={total.toLocaleString("fr-FR")} sublabel={`Page ${page} · ${rows.length} affichés`} />
+        <KpiCard tone="sky" label="Total" value={<Chiffre valeur={total} enAttente={totalAttendu} />} sublabel={total === null ? `Page ${page}` : `Page ${page} · ${rows.length} affichés`} />
         <KpiCard
           tone="violet"
           label="Avec site vérifié"
@@ -409,7 +410,7 @@ export function MediaListPage() {
 
       <div className="mt-4 flex items-center justify-between">
         <span className="text-xs text-slate-500">
-          Page {page} / {lastPage} · {total.toLocaleString("fr-FR")} médias
+          {total === null ? <>Page {page}</> : <>Page {page} / {lastPage} · {total.toLocaleString("fr-FR")} médias</>}
         </span>
         <div className="flex gap-2">
           <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => allerPage(page - 1)}>

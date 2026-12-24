@@ -136,7 +136,7 @@ const LABELS: Record<string, string> = {
   '/envoi/desinscriptions': 'Désinscriptions',
   '/envoi/alertes': 'Alertes d’envoi',
   '/envoi/reglages': 'Réglages d’envoi',
-  '/envoi/reglages/identite': 'Identité',
+  '/envoi/reglages/identite': 'Identité de l’expéditeur',
   '/envoi/reglages/alertes': 'Alertes et avis',
   '/envoi/reglages/regles': 'Règles et horaires',
   '/envoi/reglages/connexion-crm': 'Connexion au CRM',
@@ -195,6 +195,16 @@ export function libelleDeChemin(pathname: string): string {
   const parent = `/${segments.slice(0, -1).join('/')}`;
   if (segments.length > 1 && (LABELS[parent] !== undefined || SEGMENTS_SANS_ECRAN.has(parent))) return 'Fiche';
   return humanize(segments[segments.length - 1] ?? '');
+}
+
+/** Pour une fiche : le nom de sa liste (« Entreprises » pour `/companies/42`), sinon `null`. */
+export function listeDeLaFiche(pathname: string): string | null {
+  if (LABELS[pathname] !== undefined || libelleDeChemin(pathname) !== 'Fiche') return null;
+  for (let parent = pathname; (parent = parent.slice(0, parent.lastIndexOf('/'))) !== ''; ) {
+    const libelle = LABELS[parent];
+    if (libelle !== undefined) return libelle;
+  }
+  return null;
 }
 
 function humanize(segment: string): string {

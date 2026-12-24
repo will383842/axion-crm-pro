@@ -7,6 +7,7 @@ import {
   Button,
   Card,
   Champ,
+  Chiffre,
   CompaniesTableSkeleton,
   EmptyState,
   KpiCard,
@@ -18,6 +19,7 @@ import {
   SiDroit,
 } from "@/components/ui";
 import { api } from "@/lib/api";
+import { relectureEnCours, relireSiInconnu } from "@/lib/lecture";
 import { useMesPermissions } from "@/lib/permissions";
 import { useAntiRebond } from "@/hooks/useAntiRebond";
 import { pageLue, retenirListe, usePageBornee } from "@/hooks/useEtatListe";
@@ -64,9 +66,14 @@ interface CompaniesResponse {
   data: Company[];
   /** Le serveur n'a pas pu lire : 200 avec une liste vide qui n'est PAS « aucune entreprise ». */
   degraded?: boolean;
+  /** Posé par l'écran sur une page gardée d'un autre filtre. */
+  autre_filtre?: boolean;
   meta: {
-    total: number;
-    last_page: number;
+    /** `null` : pas encore compté (très grande base) ; la page, elle, est là. */
+    total: number | null;
+    last_page: number | null;
+    /** Rendu à la place du nombre de pages tant qu'il est inconnu. */
+    suite?: boolean;
     current_page?: number;
     per_page?: number;
     /** DM1-ENT — le serveur sait exporter une sélection (`filter[ids]`). */
@@ -346,13 +353,19 @@ export function CompaniesListPage() {
       const r = await api.get<CompaniesResponse>(`/companies?${params.toString()}`);
       return r.data;
     },
-    placeholderData: (prev) => prev,
+    // La page d'avant reste le temps de charger ; si elle vient d'un AUTRE filtre, elle le dit : son total n'est pas celui-ci.
+    placeholderData: (prev, avant) => prev && { ...prev, autre_filtre: JSON.stringify(avant?.queryKey[2]) !== JSON.stringify(filtreInterroge) },
+    refetchInterval: (q) => relireSiInconnu(q.state.data?.meta.total === null && q.state.data.degraded !== true, q.state.dataUpdateCount),
   });
 
   const rows = useMemo(() => data?.data ?? [], [data]);
-  const total = data?.meta.total;
-  const lastPage = data?.meta.last_page ?? 1;
-  usePageBornee(page, isPlaceholderData || data?.degraded === true ? undefined : data?.meta.last_page, setPage);
+  // Inconnu (chargement, panne, comptage en cours) n'est pas zéro. Une page gardée d'un autre filtre ne prête pas son total.
+  const lectures = queryClient.getQueryState(["companies", page, filtreInterroge])?.dataUpdateCount ?? 0;
+  const illisible = data?.degraded === true || (error !== null && data === undefined);
+  const total = data?.autre_filtre === true || data?.degraded === true ? null : (data?.meta.total ?? null);
+  const totalAttendu = !illisible && relectureEnCours(lectures);
+  const lastPage = data?.meta.last_page ?? (data?.meta.suite === true ? page + 1 : page);
+  usePageBornee(page, isPlaceholderData || data?.degraded === true ? undefined : (data?.meta.last_page ?? undefined), setPage);
 
   const parentRef = useRef<HTMLDivElement | null>(null);
   const rowVirtualizer = useVirtualizer({
@@ -413,7 +426,7 @@ export function CompaniesListPage() {
         subtitle={
           <>
             <span className="font-semibold text-slate-700 tabular-nums dark:text-slate-200">
-              {(total ?? 0).toLocaleString("fr-FR")}
+              <Chiffre valeur={total} enAttente={totalAttendu} />
             </span>{" "}
             {filter.fermees === FERMEES_SEULES
               ? "entreprises fermées"
@@ -449,8 +462,8 @@ export function CompaniesListPage() {
         <KpiCard
           tone="sky"
           label="Total"
-          value={(total ?? 0).toLocaleString("fr-FR")}
-          sublabel={`Page ${page} · ${rows.length} affichées`}
+          value={<Chiffre valeur={total} enAttente={totalAttendu} />}
+          sublabel={data === undefined || illisible ? `Page ${page}` : `Page ${page} · ${rows.length} affichées`}
         />
         <KpiCard
           tone="violet"
@@ -896,7 +909,7 @@ export function CompaniesListPage() {
         </Card>
       )}
 
-      <Pagination page={page} lastPage={lastPage} total={total} onChange={setPage} />
+      <Pagination page={page} lastPage={lastPage} total={total ?? undefined} inconnu={data?.meta.last_page === null} onChange={setPage} />
     </div>
   );
 }

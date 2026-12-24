@@ -13,6 +13,7 @@ import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { Landmark } from "lucide-react";
+import { Chiffre } from "@/components/ui/Chiffre";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Pastille } from "@/features/evenements/Pastille";
@@ -59,7 +60,8 @@ export type FederationResume = {
 
 type Liste = {
   data: FederationResume[];
-  meta: { total: number; page: number; per_page: number };
+  /** `total` : `null` tant que le serveur ne l'a pas compté ; `suite` dit alors s'il y a une page d'après. */
+  meta: { total: number | null; page: number; per_page: number; suite?: boolean };
 };
 
 const PAR_PAGE = 50;
@@ -141,8 +143,8 @@ export function FederationsPage() {
   };
 
   const rows = data?.data ?? [];
-  const total = data?.meta.total ?? 0;
-  const pages = Math.max(1, Math.ceil(total / PAR_PAGE));
+  const total = data?.meta.total ?? null;
+  const pages = total === null ? (data?.meta.suite === true ? page + 1 : page) : Math.max(1, Math.ceil(total / PAR_PAGE));
 
   return (
     <div>
@@ -226,7 +228,7 @@ export function FederationsPage() {
       {!isLoading && !isError && (
         <>
           <p className="mb-3 text-sm text-slate-600">
-            {total} organisme{total > 1 ? "s" : ""}
+            <Chiffre valeur={total} enAttente /> organisme{total !== null && total <= 1 ? "" : "s"}
           </p>
           {rows.length === 0 ? (
             // Finitions P2 — l'état vide est un bloc `EmptyState`, comme partout.

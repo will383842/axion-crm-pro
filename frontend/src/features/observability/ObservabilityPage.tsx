@@ -3,6 +3,8 @@ import { Link } from '@tanstack/react-router';
 import { Activity, AlertTriangle, MailCheck, Archive, MapPin } from 'lucide-react';
 import { Card, KpiCard, PageHeader, QueryErrorState } from '@/components/ui';
 import { api } from '@/lib/api';
+import { misAJour } from '@/lib/fraicheur';
+import { relireSiInconnu } from '@/lib/lecture';
 import { ReglagesTechniques } from '@/features/settings/ReglagesTechniques';
 import { CarteSauvegardes, type EtatSauvegardes } from './CarteSauvegardes';
 import { elementConcerne, libelleEvenementMetier, libelleMotifArchivage, type ElementConcerne } from './libelles';
@@ -13,6 +15,8 @@ interface ObservabilitySummary {
   google_places_quota: { used: number; soft_limit: number; percent: number; pending_companies: number };
   archive_reasons: Record<string, number>;
   audience_failures_7d: number;
+  /** Date du calcul (chiffres gardés en cache côté serveur). */
+  calcule_le?: string;
   /** Présent seulement quand le serveur annonce les sauvegardes (la carte reste cachée sinon). */
   sauvegardes?: EtatSauvegardes;
   recent_events: Array<{
@@ -46,10 +50,11 @@ function SanteDuSysteme() {
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['observability', 'summary'],
     queryFn: async () => {
-      const res = await api.get<{ data: ObservabilitySummary }>('/observability/summary');
+      const res = await api.get<{ data: ObservabilitySummary | null }>('/observability/summary');
       return res.data.data;
     },
-    refetchInterval: 30_000,
+    // `null` : le serveur calcule encore (cache vide) ; on redemande plus vite, un temps.
+    refetchInterval: (q) => relireSiInconnu(q.state.data === null, q.state.dataUpdateCount) || 30_000,
     // 2026-10-03 — pas de nouvel essai automatique. Avec les trois essais par
     // défaut (et 30 s de délai chacun), une réponse lente laissait l'écran
     // plus d'une minute et demie sur « Chargement… » avant d'avouer l'échec.
@@ -69,10 +74,14 @@ function SanteDuSysteme() {
       </div>
     );
   }
+  if (data === null) {
+    return <div role="status" className="text-sm text-slate-500">Le serveur calcule la santé du système : les chiffres arrivent dans un instant.</div>;
+  }
   if (!data) {
     return null;
   }
 
+  const calculeLe = misAJour(data.calcule_le);
   const totalArchived = Object.values(data.archive_reasons).reduce((a, b) => a + b, 0);
 
   return (
@@ -80,6 +89,7 @@ function SanteDuSysteme() {
       <PageHeader
         title="État des serveurs du CRM"
         subtitle="Les traitements automatiques tournent-ils bien ? Quotas, archivages, erreurs."
+        {...(calculeLe === null ? {} : { badge: <span className="text-xs text-slate-500">Chiffres {calculeLe}</span> })}
       />
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-5">

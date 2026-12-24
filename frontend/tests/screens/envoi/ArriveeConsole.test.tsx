@@ -181,9 +181,16 @@ describe('connexion puis retour à la page d’arrivée', () => {
     expect(prendreRetour()).toEqual(RETOUR);
   });
 
-  it('les autres pages ne sont pas retenues', () => {
-    setLocation('http://localhost:3000/companies/42?public=apporteurs');
+  it('session perdue ailleurs : la page demandée est retenue une fois, jamais un écran de connexion ni une adresse extérieure', () => {
+    setLocation('http://localhost:3000/companies?page=3');
     memoriserArrivee();
+    setLocation('http://localhost:3000/2fa');
+    memoriserArrivee();
+    expect(prendreRetour()).toEqual({ href: '/companies?page=3' });
     expect(prendreRetour()).toEqual({ to: '/' });
+    for (const piege of ['https://pirate.example/', '//pirate.example/x', '/\\pirate.example', '/.//pirate.example', '/x/..//pirate.example', '/\t/pirate.example', 'javascript:alert(1)', 'pirate.example', '/login', '/2fa?x=1', '']) {
+      window.sessionStorage.setItem('axion-crm:page-demandee', piege);
+      expect(prendreRetour(), piege).toEqual({ to: '/' });
+    }
   });
 });

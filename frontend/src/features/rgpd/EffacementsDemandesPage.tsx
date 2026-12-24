@@ -14,7 +14,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ShieldCheck } from 'lucide-react';
 import { Button, Card, Modal, PageHeader, SegmentedControl, StatusPill, TableScroll } from '@/components/ui';
-import { api } from '@/lib/api';
+import { api, qualifierErreur } from '@/lib/api';
 import { estRefuse, lire } from '@/features/origines/api';
 import { useDroits } from '@/features/origines/droits';
 import { AccesRefuse, Chargement, Erreur, Vide } from '@/features/origines/Etats';
@@ -59,6 +59,15 @@ const quand = (iso: string): string => {
 const adresse = (d: Demande, voir: boolean): string =>
   voir && typeof d.subject_email === 'string' && d.subject_email !== '' ? d.subject_email : LIBELLE_ADRESSE_MASQUEE;
 
+/** Une panne n'est pas un refus : la demande reste ouverte, et il faut recommencer. */
+function messageEchec(e: unknown): string {
+  const { status } = qualifierErreur(e);
+  if (status === 409) return 'Cette demande est déjà traitée.';
+  if (status === 403) return 'Vous n’avez pas le droit de traiter cette demande : elle est réservée au propriétaire.';
+  if (status === 404) return 'Cette demande est introuvable.';
+  return 'Le serveur n’a pas pu traiter la demande : elle reste ouverte. Réessayez dans un instant.';
+}
+
 export function EffacementsDemandesPage() {
   const droits = useDroits();
   const qc = useQueryClient();
@@ -81,7 +90,7 @@ export function EffacementsDemandesPage() {
       void qc.invalidateQueries({ queryKey: ['rgpd-requests'] });
       void qc.invalidateQueries({ queryKey: COMPTEURS_A_TRAITER_KEY });
     },
-    onError: () => toast.error('Le traitement n’a pas pu aboutir (déjà traitée ou droit manquant).'),
+    onError: (e) => toast.error(messageEchec(e)),
   });
 
   // Même ordre que le serveur, sur TOUTES les pages : « Ouvertes » = la plus ancienne en haut

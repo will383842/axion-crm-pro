@@ -19,6 +19,7 @@ import { Building, Download, FileUp, Pencil, Trash2, User } from 'lucide-react';
 import { Button, Card, EmptyState, Input, PageHeader, QueryErrorState, Spinner, SiDroit } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useMesPermissions } from '@/lib/permissions';
+import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
 import {
   MOTIFS_REJET,
   chargerTousLesMembres,
@@ -38,7 +39,7 @@ export function ListeManuelleDetailPage() {
   const lisible = Number.isFinite(id) && id > 0;
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const [page, setPage] = useState(1);
+  const { page, allerPage: setPage } = useEtatListe({});
   const [cochees, setCochees] = useState<Set<number>>(new Set());
   const [edition, setEdition] = useState<{ nom: string; description: string } | null>(null);
 
@@ -57,6 +58,8 @@ export function ListeManuelleDetailPage() {
       ).data,
     enabled: lisible,
   });
+
+  usePageBornee(page, membres.data === undefined ? undefined : Math.ceil(membres.data.meta.total / PAR_PAGE), setPage);
 
   // DM1-CIB — l'export (liste, sélection) ne paraît que si le serveur l'annonce
   // (`meta.gestes_ciblage`) ; le vrai serveur ne l'envoie pas : page d'avant.

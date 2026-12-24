@@ -1,23 +1,22 @@
-/** V1-44 — fiche d’un site : recette (lecture, import), versions, essai, réglages, passages. « Lancer en réel » reste inactif, avec son motif. */
+/** V1-44 — fiche d’un site : recette (lecture, import), versions, essai, réglages, passages. « Lancer en réel » suit l'interrupteur rendu par le serveur. */
 import { useState } from 'react';
 import { useParams } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, EmptyState, Input, PageHeader, QueryErrorState, Skeleton, StatusPill, Tabs } from '@/components/ui';
 import { messageApiLisible } from '@/lib/api';
 import {
-  ESSAI_DISPONIBLE, MOTIF_ESSAI, archiverSite, changerReglages, importerRecette, lancerEssai, lireRecette, lireSite, listerPassages, listerVersions, useDroitsSites,
+  ESSAI_DISPONIBLE, MOTIF_ESSAI, archiverSite, changerReglages, importerRecette, lancerEssai, lireRecette, lireSite, listerVersions, useDroitsSites,
 } from './api';
 import { RecetteEditeur } from './RecetteEditeur';
 import { ReparationClaude, useReparation } from './ReparationClaude';
-import { etatDuPassage } from '../motifs';
-import { LIBELLE_ISSUE, LIBELLE_ORIGINE, LIBELLE_STATUT, formaterDate, libelleIssue, motifPlage, type SiteReglages } from './types';
+import { PassagesPage, messageRefus, useLancerReel, useMotifFerme } from '../PassagesPage';
+import { LIBELLE_ORIGINE, LIBELLE_STATUT, formaterDate, motifPlage, type SiteReglages } from './types';
 
 type Onglet = 'recette' | 'versions' | 'essai' | 'reglages' | 'passages';
 const ONGLETS: Array<{ id: Onglet; label: string }> = [
   { id: 'recette', label: 'Recette' }, { id: 'versions', label: 'Versions' }, { id: 'essai', label: 'Essai' },
   { id: 'reglages', label: 'Réglages' }, { id: 'passages', label: 'Passages' },
 ];
-export const MOTIF_REEL = 'La collecte réelle est fermée (COLLECTE_SITES_REEL_ENABLED=false) : seuls les essais sont possibles.';
 
 const Chargement = ({ nom }: { nom: string }) => <div role="status" aria-label={`Chargement : ${nom}`}><Skeleton className="h-24 w-full" /></div>;
 
@@ -28,6 +27,9 @@ export function SiteDetailPage() {
   const site = useQuery({ queryKey: ['collecte-site', siteId], queryFn: () => lireSite(siteId), retry: false });
   const recette = useQuery({ queryKey: ['collecte-recette', siteId], queryFn: () => lireRecette(siteId), retry: false });
   const reparation = useReparation(recette.data?.id);
+  const lancer = useLancerReel(siteId);
+  // État inconnu (ancien serveur) : fermé, on n'affirme jamais que la collecte est ouverte.
+  const motifReel = useMotifFerme(site.data?.reel_ouvert === true);
 
   if (site.isLoading) return <Chargement nom="le site" />;
   if (site.error !== null || !site.data) return <QueryErrorState error={site.error} contexte="ce site" onRetry={() => void site.refetch()} />;
@@ -40,8 +42,10 @@ export function SiteDetailPage() {
         badge={<StatusPill tone={s.statut === 'actif' ? 'success' : 'info'}>{LIBELLE_STATUT[s.statut]}</StatusPill>}
         actions={
           <div className="flex flex-col items-end gap-1">
-            <Button disabled aria-describedby="motif-reel">Lancer en réel</Button>
-            <p id="motif-reel" className="max-w-xs text-right text-xs text-slate-600">{MOTIF_REEL}</p>
+            <Button disabled={motifReel !== null} loading={lancer.isPending} aria-describedby={motifReel === null ? undefined : 'motif-reel'} onClick={() => lancer.mutate(undefined, { onSuccess: () => setOnglet('passages') })}>Lancer en réel</Button>
+            {motifReel === null ? null : <p id="motif-reel" className="max-w-xs text-right text-xs text-slate-600">{motifReel}</p>}
+            {lancer.error !== null ? <p role="alert" className="max-w-xs text-right text-sm text-rose-700">{messageRefus(lancer.error)}</p> : null}
+            {lancer.isSuccess ? <p role="status" className="text-sm text-emerald-800">Passage lancé.</p> : null}
           </div>
         }
       />
@@ -56,7 +60,7 @@ export function SiteDetailPage() {
       {onglet === 'versions' ? <OngletVersions id={siteId} /> : null}
       {onglet === 'essai' ? <OngletEssai id={siteId} archive={s.statut === 'archive'} /> : null}
       {onglet === 'reglages' ? <OngletReglages site={s} /> : null}
-      {onglet === 'passages' ? <OngletPassages id={siteId} /> : null}
+      {onglet === 'passages' ? <PassagesPage siteId={siteId} reelOuvert={s.reel_ouvert === true} /> : null}
     </div>
   );
 }
@@ -193,22 +197,5 @@ function OngletReglages({ site }: { site: SiteReglages }) {
       </div>
       {lecture && droits.motif('scraping.config', droits.regler) ? <p className="text-xs text-slate-600">Lecture seule. {droits.motif('scraping.config', droits.regler)}</p> : null}
     </form>
-  );
-}
-
-function OngletPassages({ id }: { id: string }) {
-  const p = useQuery({ queryKey: ['collecte-passages', id], queryFn: () => listerPassages(id), retry: false });
-  if (p.error !== null && p.data === undefined) return <QueryErrorState error={p.error} contexte="les passages" onRetry={() => void p.refetch()} />;
-  if (p.isLoading) return <Chargement nom="les passages" />;
-  if (!p.data?.length) return <EmptyState title="Aucun passage" description="Les essais et les collectes de ce site apparaîtront ici." />;
-  return (
-    <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
-      {p.data.map((l) => (
-        <li key={l.id} className="flex flex-wrap justify-between gap-2 px-4 py-3 text-sm">
-          <span>{l.mode === 'essai' ? 'Essai' : 'Réel'} · {formaterDate(l.debut_le)}</span>
-          <span>{l.issue !== null && l.issue in LIBELLE_ISSUE ? etatDuPassage(LIBELLE_ISSUE, l.issue, l.motif_arret) : libelleIssue(l.issue)}</span>
-        </li>
-      ))}
-    </ul>
   );
 }

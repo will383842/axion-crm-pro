@@ -24,6 +24,7 @@ import {
   TAILLE_OPTIONS,
   type OptionReferentiel,
 } from '@/lib/prospection-referentiels';
+import { pageLue } from '@/hooks/useEtatListe';
 import { EFFECTIF_OPTIONS } from './effectif';
 import { FERMEES_INCLURE, FERMEES_SEULES } from './fermees';
 
@@ -99,7 +100,7 @@ export const EMPTY_FILTER: Filter = {
 };
 
 /** Ce que l'adresse porte : seulement les filtres renseignés. */
-export type RechercheEntreprises = Partial<Filter>;
+export type RechercheEntreprises = Partial<Filter> & { page?: number };
 
 /** Longueurs maximales des saisies libres (le champ les applique aussi). */
 export const LONGUEUR_MAX_RECHERCHE = 120;
@@ -222,12 +223,16 @@ export function validerRechercheEntreprises(brut: Record<string, unknown>): Rech
   for (const cle of CLES) {
     if (cle in brut) lire(cle, brut[cle]);
   }
+  const page = pageLue(brut['page']);
+  if (page > 1) sortie.page = page;
   return sortie;
 }
 
 /** L'état complet des filtres à partir de l'adresse (déjà validée ou non). */
 export function filtreDepuisRecherche(brut: Record<string, unknown>): Filter {
-  return { ...EMPTY_FILTER, ...validerRechercheEntreprises(brut) };
+  const filtre: Filter & { page?: number } = { ...EMPTY_FILTER, ...validerRechercheEntreprises(brut) };
+  delete filtre.page;
+  return filtre;
 }
 
 /** Ce qu'on écrit dans l'adresse : seulement les filtres renseignés et valides. */

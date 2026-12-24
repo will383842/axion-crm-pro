@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Crm\Medias\MediasOpposes;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -71,7 +72,7 @@ trait ImportMediaMerge
      *                                (`--limit=N`) : sans ce garde-fou, un
      *                                `media:import-arcom --limit=10` archiverait
      *                                les 1 234 autres stations du registre.
-     * @return array{inserted:int,updated:int,unchanged:int,archived:int,revived:int,duplicates:int}
+     * @return array{inserted:int,updated:int,unchanged:int,archived:int,revived:int,duplicates:int,ecartees:int}
      */
     protected function mergeMediaRows(
         string $sourceTag,
@@ -82,7 +83,7 @@ trait ImportMediaMerge
         array $backfillOnly = [],
         bool $archiveAbsents = true,
     ): array {
-        $stats = ['inserted' => 0, 'updated' => 0, 'unchanged' => 0, 'archived' => 0, 'revived' => 0, 'duplicates' => 0];
+        $stats = ['inserted' => 0, 'updated' => 0, 'unchanged' => 0, 'archived' => 0, 'revived' => 0, 'duplicates' => 0, 'ecartees' => 0];
 
         // ── Dedup intra-lot : deux lignes de meme cle naturelle dans le meme
         // export (cas reel : un titre publie deux fois par la CPPAP). La premiere
@@ -114,6 +115,12 @@ trait ImportMediaMerge
                         $existants[$cle] ??= $ligne;
                     }
                 });
+
+            // Organisation opposée, par le SIREN du média ou de sa fiche : le registre n'y pose pas de site.
+            $sansSite = ! in_array('website', $backfillOnly, true) ? [] : array_flip(MediasOpposes::lire(static fn (): array => array_column(DB::select(
+                'SELECT m.id FROM media m WHERE m.workspace_id = ? AND m.source = ? AND NOT ' . MediasOpposes::clause('m.workspace_id', ['m.siren'], ['m.company_id']),
+                [$workspaceId, $sourceTag],
+            ), 'id')));
 
             $vues = [];
             $aInserer = [];
@@ -148,6 +155,11 @@ trait ImportMediaMerge
                     if ($actuel === null || $actuel === '') {
                         $maj[$col] = $r[$col];
                     }
+                }
+
+                if (isset($maj['website'], $sansSite[$ancien->id])) {
+                    unset($maj['website']);
+                    $stats['ecartees']++;
                 }
 
                 // 3. Un site web pose par la source vaut « trouve » — mais on ne
@@ -221,16 +233,16 @@ trait ImportMediaMerge
     /**
      * Rapport de fusion, une ligne, avec les chiffres du run.
      *
-     * Les six clefs sont LUES telles quelles ci-dessous : un `array` sans type
+     * Les sept clefs sont LUES telles quelles ci-dessous : un `array` sans type
      * de valeur laissait l'analyse incapable de dire qu'une clef manquante ou
      * non numerique casserait le `sprintf`.
      *
-     * @param  array{inserted: int, updated: int, unchanged: int, archived: int, revived: int, duplicates: int}  $stats
+     * @param  array{inserted: int, updated: int, unchanged: int, archived: int, revived: int, duplicates: int, ecartees: int}  $stats
      */
     protected function afficheFusion(string $sourceTag, array $stats): void
     {
         $this->info(sprintf(
-            '✓ source=%s — %d creees, %d mises a jour, %d inchangees, %d archivees (sorties du registre), %d ressuscitees, %d doublons intra-lot.',
+            '✓ source=%s — %d creees, %d mises a jour, %d inchangees, %d archivees (sorties du registre), %d ressuscitees, %d doublons intra-lot, %d sites non poses (opposition).',
             $sourceTag,
             $stats['inserted'],
             $stats['updated'],
@@ -238,6 +250,7 @@ trait ImportMediaMerge
             $stats['archived'],
             $stats['revived'],
             $stats['duplicates'],
+            $stats['ecartees'],
         ));
     }
 

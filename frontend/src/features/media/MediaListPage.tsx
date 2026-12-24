@@ -5,6 +5,7 @@ import { Link } from "@tanstack/react-router";
 import { Button, Card, Champ, EmptyState, KpiCard, PageHeader, QueryErrorState, SearchInput, cn } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAntiRebond } from "@/hooks/useAntiRebond";
+import { useEtatListe, usePageBornee } from "@/hooks/useEtatListe";
 import { toast } from "sonner";
 import { misAJour } from "@/lib/fraicheur";
 
@@ -43,6 +44,7 @@ interface MediaStats {
 }
 
 interface MediaResponse {
+  degraded?: boolean;
   data: MediaItem[];
   meta: { total: number; last_page: number; current_page?: number; per_page?: number };
 }
@@ -105,7 +107,7 @@ const CONFIDENCE_OPTIONS = [
   { value: "C", label: "C · boîte grand public" },
 ];
 
-interface Filter {
+type Filter = {
   search: string;
   media_type: string;
   media_family: string;
@@ -115,7 +117,7 @@ interface Filter {
   has_website: string;
   has_email: string;
   email_confidence: string;
-}
+};
 
 const EMPTY_FILTER: Filter = {
   search: "",
@@ -129,6 +131,12 @@ const EMPTY_FILTER: Filter = {
   email_confidence: "",
 };
 
+const valeurs = (options: ReadonlyArray<{ value: string }>) => options.map((o) => o.value);
+const FILTRES_PERMIS = {
+  media_type: valeurs(MEDIA_TYPE_OPTIONS), media_family: valeurs(FAMILY_OPTIONS), periodicity: valeurs(PERIODICITY_OPTIONS),
+  has_website: valeurs(SITE_OPTIONS), has_email: valeurs(EMAIL_OPTIONS), email_confidence: valeurs(CONFIDENCE_OPTIONS),
+};
+
 function typeLabel(v: string | null): string {
   return MEDIA_TYPE_OPTIONS.find((o) => o.value === v)?.label ?? v ?? "—";
 }
@@ -140,8 +148,8 @@ const CONFIDENCE_STYLE: Record<string, string> = {
 };
 
 export function MediaListPage() {
-  const [page, setPage] = useState(1);
-  const [filter, setFilter] = useState<Filter>(EMPTY_FILTER);
+  const { etat, page, filtrer: setFilterAndReset, allerPage } = useEtatListe<Filter>(EMPTY_FILTER, { permis: FILTRES_PERMIS });
+  const filter = useMemo<Filter>(() => ({ ...EMPTY_FILTER, ...Object.fromEntries(Object.entries(etat).filter(([cle]) => cle !== "page")) }), [etat]);
   const [exporting, setExporting] = useState(false);
   const idDepartement = useId();
 
@@ -199,7 +207,7 @@ export function MediaListPage() {
     }
   }
 
-  const { data, isLoading, error, refetch } = useQuery<MediaResponse>({
+  const { data, isLoading, isPlaceholderData, error, refetch } = useQuery<MediaResponse>({
     queryKey: ["media", page, filtreInterroge],
     queryFn: async () => {
       const params = new URLSearchParams({ page: String(page), per_page: "100", ...filterParams(filtreInterroge) });
@@ -212,6 +220,7 @@ export function MediaListPage() {
   const rows = useMemo(() => data?.data ?? [], [data]);
   const total = data?.meta.total ?? 0;
   const lastPage = data?.meta.last_page ?? 1;
+  usePageBornee(page, isPlaceholderData || data?.degraded === true ? undefined : data?.meta.last_page, allerPage);
 
   // Lot 3 — indicateurs sur TOUTE la sélection (serveur), plus sur la page.
   const statsQuery = useQuery<MediaStats>({
@@ -237,10 +246,6 @@ export function MediaListPage() {
     };
   }, [stats]);
 
-  const setFilterAndReset = (next: Partial<Filter>) => {
-    setFilter((f) => ({ ...f, ...next }));
-    setPage(1);
-  };
   const hasActiveFilter =
     filter.search ||
     filter.media_type ||
@@ -332,7 +337,7 @@ export function MediaListPage() {
           />
         </Champ>
         {hasActiveFilter ? (
-          <Button variant="ghost" size="sm" onClick={() => { setFilter(EMPTY_FILTER); setPage(1); }}>
+          <Button variant="ghost" size="sm" onClick={() => setFilterAndReset(EMPTY_FILTER)}>
             Réinitialiser
           </Button>
         ) : null}
@@ -407,10 +412,10 @@ export function MediaListPage() {
           Page {page} / {lastPage} · {total.toLocaleString("fr-FR")} médias
         </span>
         <div className="flex gap-2">
-          <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+          <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => allerPage(page - 1)}>
             ← Précédent
           </Button>
-          <Button variant="secondary" size="sm" disabled={page >= lastPage} onClick={() => setPage((p) => Math.min(lastPage, p + 1))}>
+          <Button variant="secondary" size="sm" disabled={page >= lastPage} onClick={() => allerPage(page + 1)}>
             Suivant →
           </Button>
         </div>

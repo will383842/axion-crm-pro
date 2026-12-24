@@ -35,6 +35,8 @@ export interface SiteReglages {
   delai_ms: number;
   concurrence: number;
   plage_horaire: string;
+  /** L'interrupteur de la collecte réelle, tel que le serveur le voit. */
+  reel_ouvert?: boolean;
 }
 
 /**

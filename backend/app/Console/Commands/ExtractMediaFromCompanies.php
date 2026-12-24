@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Console\Concerns\ParcourtLesEspaces;
+use App\Crm\Medias\MediasOpposes;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -18,6 +19,8 @@ use Illuminate\Support\Facades\DB;
  * Mapping NAF → media_type (la périodicité fine viendra de la CPPAP en L2) :
  *   5813 journaux · 5814 revues · 5819 autres édition · 6010 radio · 6020 TV
  *   6391 agences de presse · 6312 portails web · 5911/5912 prod. audiovisuelle
+ *
+ * Une fiche opposée (SIREN, adresse ou numéro) n'est pas extraite : {@see MediasOpposes}.
  */
 class ExtractMediaFromCompanies extends Command
 {
@@ -34,7 +37,18 @@ class ExtractMediaFromCompanies extends Command
 
     private function extraire(string $espace): int
     {
-        $sql = <<<'SQL'
+        $candidates = <<<'SQL'
+            FROM (
+                SELECT *, regexp_replace(upper(coalesce(naf,'')), '[^0-9A-Z]', '', 'g') AS n
+                FROM companies
+                WHERE workspace_id = ? AND deleted_at IS NULL AND denomination IS NOT NULL
+            ) c
+            LEFT JOIN media m ON m.company_id = c.id AND m.source = 'naf-extract'
+            WHERE m.id IS NULL
+              AND c.n ~ '^(5813|5814|5819|6010|6020|6391|6312|5911|5912)'
+        SQL;
+        $libre = MediasOpposes::clause('c.workspace_id', ['c.siren']);
+        $sql = <<<SQL
             INSERT INTO media (
                 workspace_id, company_id, siren, name, media_type, media_family,
                 department_code, region_code, city, postcode,
@@ -60,19 +74,13 @@ class ExtractMediaFromCompanies extends Command
                 CASE WHEN c.website IS NOT NULL THEN 'found' ELSE 'pending' END,
                 c.email_generic, c.phone,
                 'pending', 'naf-extract', now(), now()
-            FROM (
-                SELECT *, regexp_replace(upper(coalesce(naf,'')), '[^0-9A-Z]', '', 'g') AS n
-                FROM companies
-                WHERE workspace_id = ? AND deleted_at IS NULL AND denomination IS NOT NULL
-            ) c
-            LEFT JOIN media m ON m.company_id = c.id AND m.source = 'naf-extract'
-            WHERE m.id IS NULL
-              AND c.n ~ '^(5813|5814|5819|6010|6020|6391|6312|5911|5912)'
+            {$candidates} AND {$libre} AND c.id <> ALL(?::bigint[])
         SQL;
 
         $this->info('Extraction des médias depuis companies (par NAF)…');
-        $inserted = DB::affectingStatement($sql, [$espace]);
-        $this->info("✓ {$inserted} médias extraits/ajoutés.");
+        $opposees = MediasOpposes::identifiants($espace, 'c.id', ['c' => 'email_generic'], $candidates, [$espace]);
+        $inserted = DB::affectingStatement($sql, [$espace, MediasOpposes::tableau($opposees)]);
+        $this->info("✓ {$inserted} médias extraits/ajoutés, écartées (opposition) : " . count($opposees) . '.');
 
         $total = DB::table('media')->where('workspace_id', $espace)->count();
         $withSite = DB::table('media')->where('workspace_id', $espace)->whereNotNull('website')->count();

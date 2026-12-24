@@ -17,6 +17,7 @@ use Tests\TestCase;
 uses(TestCase::class, RefreshDatabase::class);
 
 beforeEach(function () {
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('k', 40)]); // exigée pour comparer un numéro aux oppositions
     $this->espace = (string) Str::uuid();
     DB::table('workspaces')->insert([
         'id' => $this->espace, 'slug' => 'zz-enrich-' . substr(str_replace('-', '', $this->espace), 0, 8), 'name' => 'ZZ enrich',

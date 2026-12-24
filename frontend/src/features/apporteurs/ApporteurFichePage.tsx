@@ -7,6 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { Card, CardHeader, CardTitle, PageHeader, QueryErrorState } from '@/components/ui';
 import { api } from '@/lib/api';
+import { rechercheDeLaListe } from '@/hooks/useEtatListe';
 import { useEstOwner } from '@/features/propositions/useEstOwner';
 import { formaterDate, lienConsole, LIBELLE_STATUT, LIBELLE_TYPE, type Apporteur } from './types';
 
@@ -39,7 +40,7 @@ export function ApporteurFichePage() {
   return (
     <div>
       <PageHeader title={`Apporteur ${a.reference_externe}`} subtitle={`${LIBELLE_TYPE[a.type]} · ${LIBELLE_STATUT[a.statut]}`} />
-      <p className="mb-3 text-sm"><Link to="/apporteurs">← Tous les apporteurs</Link></p>
+      <p className="mb-3 text-sm"><Link to="/apporteurs" search={rechercheDeLaListe('/apporteurs')}>← Tous les apporteurs</Link></p>
       <div className="grid gap-3 md:grid-cols-3">
         <Card>
           <CardHeader><CardTitle>Identité</CardTitle></CardHeader>

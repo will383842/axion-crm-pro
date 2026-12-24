@@ -2,12 +2,12 @@
  * V2-31 — « Apporteurs sous contrat » : liste en LECTURE. Identité (référence, type), contrat (statut, dates) et
  * synchronisation. Aucun onglet d'activité, aucune commission : ces données restent chez Partners.
  */
-import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Card, EmptyState, PageHeader, QueryErrorState, SearchInput } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useAntiRebond } from '@/hooks/useAntiRebond';
+import { useEtatListe, usePageBornee } from '@/hooks/useEtatListe';
 import { Pagination } from '@/features/companies/components/Pagination';
 import { formaterDate, LIBELLE_STATUT, LIBELLE_TYPE, type Apporteur, type StatutApporteur } from './types';
 
@@ -16,9 +16,7 @@ const STATUTS: StatutApporteur[] = ['en_attente', 'actif', 'suspendu', 'termine'
 const PAR_PAGE = 50;
 
 export function ApporteursPage() {
-  const [page, setPage] = useState(1);
-  const [statut, setStatut] = useState<'' | StatutApporteur>('');
-  const [recherche, setRecherche] = useState('');
+  const { etat: { statut, recherche }, page, filtrer, allerPage } = useEtatListe({ statut: '', recherche: '' }, { permis: { statut: ['', ...STATUTS] } });
   const differee = useAntiRebond(recherche);
 
   const liste = useQuery<{ data: Apporteur[]; meta: { total: number } }>({
@@ -33,13 +31,15 @@ export function ApporteursPage() {
   });
 
   const lignes = liste.data?.data ?? [];
+  const dernierePage = Math.ceil((liste.data?.meta.total ?? 0) / PAR_PAGE);
+  usePageBornee(page, liste.isSuccess && !liste.isPlaceholderData ? dernierePage : undefined, allerPage);
 
   return (
     <div>
       <PageHeader title="Apporteurs sous contrat" subtitle="Lecture seule : les données sensibles restent chez Partners." />
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <SearchInput value={recherche} onChange={(v) => { setRecherche(v); setPage(1); }} label="Rechercher une référence" placeholder="Rechercher une référence" />
-        <select aria-label="Statut" value={statut} onChange={(e) => { setStatut(e.target.value as '' | StatutApporteur); setPage(1); }} className="rounded border px-2 py-1 text-sm">
+        <SearchInput value={recherche} onChange={(v) => filtrer({ recherche: v })} label="Rechercher une référence" placeholder="Rechercher une référence" />
+        <select aria-label="Statut" value={statut} onChange={(e) => filtrer({ statut: e.target.value })} className="rounded border px-2 py-1 text-sm">
           <option value="">Tous les statuts</option>
           {STATUTS.map((s) => (
             <option key={s} value={s}>{LIBELLE_STATUT[s]}</option>
@@ -79,7 +79,7 @@ export function ApporteursPage() {
           </table>
         </Card>
       )}
-      <Pagination page={page} lastPage={Math.ceil((liste.data?.meta.total ?? 0) / PAR_PAGE)} total={liste.data?.meta.total} onChange={setPage} />
+      <Pagination page={page} lastPage={dernierePage} total={liste.data?.meta.total} onChange={allerPage} />
     </div>
   );
 }

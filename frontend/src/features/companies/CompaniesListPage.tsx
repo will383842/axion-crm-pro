@@ -20,6 +20,7 @@ import {
 import { api } from "@/lib/api";
 import { useMesPermissions } from "@/lib/permissions";
 import { useAntiRebond } from "@/hooks/useAntiRebond";
+import { pageLue, retenirListe, usePageBornee } from "@/hooks/useEtatListe";
 import {
   versOptions,
   type ReferentielsGeo,
@@ -152,9 +153,10 @@ export function CompaniesListPage() {
     () => filtreDepuisRecherche(rechercheUrl as Record<string, unknown>),
     [rechercheUrl],
   );
-  const cleUrl = JSON.stringify(filtreUrl);
+  const pageUrl = pageLue((rechercheUrl as Record<string, unknown>)["page"]);
+  const cleUrl = JSON.stringify([filtreUrl, pageUrl]);
 
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(pageUrl);
   const [filter, setFilter] = useState<Filter>(filtreUrl);
   const optionsPaysListe = usePaysOptions(filter.country_code);
   // Le dernier état IMPOSÉ d'un bloc (adresse, « Effacer les filtres »). Tant
@@ -191,26 +193,45 @@ export function CompaniesListPage() {
   // porter). Elle évite la boucle : l'écran écrit l'adresse, l'adresse change,
   // l'écran ne la relit PAS comme un ordre venu d'ailleurs.
   const derniereCleConnue = useRef(cleUrl);
+  // Écrites par nous, pas encore toutes arrivées (deux clics rapides) : ce ne sont pas des ordres venus d'ailleurs.
+  const enVol = useRef(new Set<string>());
 
   // Filtres → adresse. On écrit la valeur DIFFÉRÉE (300 ms pour les saisies
   // libres) et en remplacement : pas une entrée d'historique par lettre.
   useEffect(() => {
-    const recherche = rechercheDepuisFiltre(filtreInterroge);
-    const cle = JSON.stringify(filtreDepuisRecherche(recherche));
+    const recherche = { ...rechercheDepuisFiltre(filtreInterroge), ...(page > 1 ? { page } : {}) };
+    retenirListe("/companies", recherche);
+    const cle = JSON.stringify([filtreDepuisRecherche(recherche), page]);
     if (cle === derniereCleConnue.current) return;
     derniereCleConnue.current = cle;
+    enVol.current.add(cle);
     void navigate({ to: "/companies", search: recherche, replace: true });
-  }, [filtreInterroge, navigate]);
+  }, [filtreInterroge, page, navigate]);
 
   // Adresse → filtres, quand elle change d'AILLEURS (lien du tableau de bord
   // ou du menu suivi alors que l'écran est déjà ouvert).
   useEffect(() => {
-    if (cleUrl === derniereCleConnue.current) return;
+    if (cleUrl === derniereCleConnue.current) {
+      enVol.current.clear();
+      return;
+    }
+    if (enVol.current.has(cleUrl)) return;
     derniereCleConnue.current = cleUrl;
     setFilter(filtreUrl);
     setFiltreImpose(filtreUrl);
-    setPage(1);
-  }, [cleUrl, filtreUrl]);
+    setPage(pageUrl);
+  }, [cleUrl, filtreUrl, pageUrl]);
+
+  // Changer un filtre vide la sélection : l'étiquette partait sur des fiches devenues invisibles. Changer de page la garde.
+  const cleFiltres = JSON.stringify(filtreInterroge);
+  const filtresDeLaSelection = useRef(cleFiltres);
+  useEffect(() => {
+    if (filtresDeLaSelection.current === cleFiltres) return;
+    filtresDeLaSelection.current = cleFiltres;
+    if (selection.size === 0) return;
+    setSelection(new Set());
+    setMessageMasse(`Filtres changés : la sélection (${selection.size} fiche${selection.size > 1 ? "s" : ""}) a été vidée.`);
+  }, [cleFiltres, selection]);
 
   // Construit les mêmes params de filtre que la liste (hors pagination).
   //
@@ -272,7 +293,7 @@ export function CompaniesListPage() {
     }
   }
 
-  const { data, isLoading, error, refetch } = useQuery<CompaniesResponse>({
+  const { data, isLoading, isPlaceholderData, error, refetch } = useQuery<CompaniesResponse>({
     // ⚠️ `filtreInterroge`, PAS `filter` : c'est ici que se joue G42-010. La
     // clé porte la valeur DIFFÉRÉE, donc elle ne change pas à chaque touche.
     queryKey: ["companies", page, filtreInterroge],
@@ -319,6 +340,7 @@ export function CompaniesListPage() {
   const rows = useMemo(() => data?.data ?? [], [data]);
   const total = data?.meta.total;
   const lastPage = data?.meta.last_page ?? 1;
+  usePageBornee(page, isPlaceholderData || data?.degraded === true ? undefined : data?.meta.last_page, setPage);
 
   const parentRef = useRef<HTMLDivElement | null>(null);
   const rowVirtualizer = useVirtualizer({
@@ -807,7 +829,10 @@ export function CompaniesListPage() {
                 disabled={!cochable}
                 checked={rows.length > 0 && rows.every((r) => selection.has(r.id))}
                 onChange={(e) =>
-                  setSelection(e.target.checked ? new Set(rows.map((r) => r.id)) : new Set())
+                  setSelection((s) => {
+                    const page = rows.map((r) => r.id);
+                    return new Set(e.target.checked ? [...s, ...page] : [...s].filter((id) => !page.includes(id)));
+                  })
                 }
                 aria-label="Sélectionner toutes les fiches affichées"
                 className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500 dark:border-slate-600"

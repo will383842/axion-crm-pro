@@ -184,6 +184,20 @@ test('7 pause puis reprise : le même passage repart, aucun doublon ; arrêt dé
     $this->actingAs($op)->postJson("/api/v1/collecte/passages/{$p}/arret")->assertStatus(409);
 });
 
+test('7 bis collecte éteinte : la fiche du site le dit, la reprise est refusée et le passage reste en pause', function () {
+    [$e, $s] = cpSitePret();
+    $o = cpCompte($e, 'owner');
+    $p = cpPassage($e, $s, ['issue' => 'pause', 'motif_arret' => 'pause_demandee']);
+    $this->actingAs($o)->getJson("/api/v1/collecte/sites/{$s}")->assertOk()->assertJsonPath('data.reel_ouvert', true);
+
+    config(['collecte.sites_reel_enabled' => false]);
+    $this->actingAs($o)->getJson("/api/v1/collecte/sites/{$s}")->assertOk()->assertJsonPath('data.reel_ouvert', false);
+    expect($this->actingAs($o)->postJson("/api/v1/collecte/passages/{$p}/reprise")->assertStatus(409)->json('motif'))->toContain('fermée')
+        ->and(DB::table('collecte_passages')->where('id', $p)->value('issue'))->toBe('pause');
+    Queue::assertNothingPushed();
+    $this->actingAs($o)->postJson("/api/v1/collecte/passages/{$p}/arret")->assertOk(); // arrêter reste toujours possible
+});
+
 test('8 un passage d\'un autre espace est introuvable ; un essai ne se pilote pas ici', function () {
     [$e, $s] = cpSitePret();
     [$autre, $sa] = cpSitePret();

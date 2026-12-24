@@ -325,6 +325,27 @@ test('etancheite : un membre du vivier lit le vivier', function () {
         ->assertJsonCount(0, 'data');
 });
 
+test('vivier : la suite ne saute aucun candidat, même seconde ou date absente', function (string $tri) {
+    consoleMembership($this->user->id, $this->vivierId, 'admin');
+    $attendus = [];
+    for ($i = 0; $i < 7; $i++) {
+        $date = '2026-12-01 10:00:00.' . (900000 - $i * 1000) . '+00';
+        $attendus[] = consoleCandidate($this->vivierId, 'ZZ ' . (9 - $i), ['derniere_interaction_at' => $i < 4 && $tri === 'recent' ? null : $date, 'created_at' => $date]);
+    }
+    if ($tri === 'recent') { // sans date : en tête, la plus récente fiche d'abord
+        $attendus = [...array_reverse(array_slice($attendus, 0, 4)), ...array_slice($attendus, 4)];
+    }
+    $vus = [];
+    $suite = '';
+    do {
+        $r = $this->getJson("/api/v1/crm/candidates?per_page=2&sort={$tri}{$suite}")->assertOk();
+        array_push($vus, ...array_column($r->json('data'), 'id'));
+        $suite = '&cursor=' . urlencode((string) $r->json('meta.next_cursor'));
+    } while ($r->json('meta.has_more') === true && count($vus) < 20);
+
+    expect($vus)->toBe($attendus);
+})->with(['recent', 'created', 'nom']);
+
 test('etancheite : une appartenance REVOQUEE ne donne plus acces au vivier', function () {
     consoleMembership($this->user->id, $this->vivierId, 'admin');
     DB::table('user_workspaces')

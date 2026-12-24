@@ -24,6 +24,8 @@ use Illuminate\Support\Str;
  */
 class CollectePassagesController extends ApiController
 {
+    private const COLLECTE_FERMEE = 'la collecte réelle (COLLECTE_SITES_REEL_ENABLED) est fermée';
+
     public function __construct(private readonly AuditHashChain $audit, private readonly CollecteSitesController $sites) {}
 
     public function lancer(Request $r, string $site): JsonResponse
@@ -106,6 +108,10 @@ class CollectePassagesController extends ApiController
             if (! in_array($p->issue, $depuis, true)) {
                 return response()->json(['message' => 'Action refusée.', 'motif' => 'le passage est « ' . $p->issue . ' » : ' . $action . ' impossible'], 409);
             }
+            // Collecte éteinte : le job clôrait aussitôt le passage pour de bon. Refusé ici, il reste en pause et pourra repartir.
+            if ($action === 'reprise' && config('collecte.sites_reel_enabled') !== true) {
+                return response()->json(['message' => 'Reprise refusée.', 'motif' => self::COLLECTE_FERMEE], 409);
+            }
             DB::table('collecte_passages')->where('workspace_id', $espace)->where('id', $passage)->update($champs);
             $this->journal($espace, $auteur, $methode, 'collecte/passages/' . $passage . '/' . $action, 200, $passage);
             if ($action === 'reprise') {
@@ -127,7 +133,7 @@ class CollectePassagesController extends ApiController
         $technique = PassageRecetteJob::refus($site);
         if ($technique !== null) {
             return match ($technique) {
-                'interrupteur_ferme' => 'la collecte réelle (COLLECTE_SITES_REEL_ENABLED) est fermée',
+                'interrupteur_ferme' => self::COLLECTE_FERMEE,
                 'notice_absente' => 'la notice d\'information publique est absente',
                 'registre_absent' => 'la mention au registre des traitements est absente',
                 'site_non_actif' => 'le site n\'est pas actif',

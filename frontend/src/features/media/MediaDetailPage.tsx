@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Card, EmptyState, Spinner, Tabs, cn, type TabItem } from "@/components/ui";
 import { api } from "@/lib/api";
+import { rechercheDeLaListe } from "@/hooks/useEtatListe";
 import { MEDIA_TYPE_OPTIONS, type MediaItem } from "./MediaListPage";
 import { ConsignerEchange, HistoriqueEchanges, type TimelineItem } from "./JournalPresse";
 
@@ -125,7 +126,7 @@ export function MediaDetailPage() {
   return (
     <div>
       <div className="mb-4 text-sm text-slate-500">
-        <Link to="/media" className="hover:text-slate-900 dark:hover:text-white">
+        <Link to="/media" search={rechercheDeLaListe("/media")} className="hover:text-slate-900 dark:hover:text-white">
           Médias
         </Link>{" "}
         / <span className="text-slate-700 dark:text-slate-200">{data.name}</span>

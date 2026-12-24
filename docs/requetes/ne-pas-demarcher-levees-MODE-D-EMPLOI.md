@@ -1,0 +1,29 @@
+# Ne pas démarcher : compter les entreprises dont la dernière ligne est une levée
+
+Fichier : `docs/requetes/ne-pas-demarcher-levees.sql` (un seul SELECT, aucune écriture). **Jamais lancée en production** : seulement sur des données fictives, par son test.
+
+## Pourquoi
+Avant la migration `2026_12_22_000870`, la table ne disait pas d'où venait une ligne : une levée envoyée par le site a pu annuler un STOP reçu par le CRM. La migration ne rouvre et ne referme rien : une entreprise déjà levée le reste. Cette requête dit combien sont dans ce cas, **avant** d'ouvrir `CRM_NE_PAS_DEMARCHER_ENABLED`.
+
+## Lancement
+Par le responsable du projet ou un opérateur ayant l'accès à la production, depuis la racine du dépôt :
+```bash
+psql "$URL_BASE_LECTURE" <<'SQL'
+\set ON_ERROR_STOP on
+BEGIN READ ONLY;
+SET LOCAL row_security = off;  -- un rôle qui ne voit pas tout reçoit une ERREUR, pas un faux zéro
+\i docs/requetes/ne-pas-demarcher-levees.sql
+ROLLBACK;
+SQL
+```
+- Erreur « row-level security policy » : le rôle ne voit pas tous les espaces. Prendre un rôle qui a BYPASSRLS ; ne pas retirer la ligne `row_security`, le résultat serait zéro sans prévenir.
+- Erreur « column n.origine does not exist » : la migration `000870` n'est pas passée. Ne pas ouvrir le canal.
+
+## Lecture du résultat (une ligne, des nombres de SIREN)
+- `sirens_connus` : SIREN présents dans la table.
+- `derniere_ligne_levee` : ceux dont la dernière ligne reçue est une levée, soit `dont_encore_fermees` + `dont_ouvertes`.
+- `dont_encore_fermees` : une autre origine, ou un établissement, les ferme encore. C'est la règle voulue.
+- `dont_ouvertes` : démarchables aujourd'hui.
+- `dont_a_verifier` : ouvertes, levées par une ligne marquée `stop`, après une exclusion `stop` sans date de fin sur tout le SIREN. Le CRM n'écrit jamais de levée `stop` : ces lignes datent d'avant la migration, et **un STOP a peut-être été annulé**. La table ne permet pas de trancher : l'exclusion a pu aussi venir du site.
+
+`dont_a_verifier` à zéro : aucun STOP annulé de cette façon. Sinon, retrouver les STOP étendus à l'organisation dans les réponses classées, et les étendre de nouveau : le geste ajoute une ligne `stop`, rien n'est effacé.

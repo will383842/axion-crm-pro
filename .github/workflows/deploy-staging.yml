@@ -152,7 +152,7 @@ jobs:
   deploy-staging:
     name: SSH Hetzner — préproduction
     runs-on: ubuntu-24.04
-    timeout-minutes: 45  # F38-008 (SSH + pull + migrate + redemarrage ; dont 20 min 30 au plus pour finir les travaux en cours)
+    timeout-minutes: 60  # F38-008 (SSH + pull + migrate + redemarrage ; dont 20 min 30 au plus pour finir les travaux en cours, et 22 pour un job annule)
     needs: build-and-push
     environment:
       name: staging-direct-ssh

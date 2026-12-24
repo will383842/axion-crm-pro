@@ -205,7 +205,7 @@ jobs:
 
   deploy:
     name: SSH Hetzner + pull + migrate + restart
-    timeout-minutes: 60  # F38-008 (SSH + pull + migrate + redemarrage + sante ; dont 20 min 30 au plus pour finir les travaux en cours)
+    timeout-minutes: 60  # F38-008 (SSH + pull + migrate + redemarrage + sante ; dont 20 min 30 au plus pour finir les travaux en cours, et 22 pour un job annule)
     needs: [ci]
     # `!cancelled()` : sans fonction d'état, GitHub ajoute un `success()` implicite qui
     # remonte TOUTE la chaîne et sauterait ce job quand `ci-complete` est sautée.

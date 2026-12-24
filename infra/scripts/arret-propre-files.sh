@@ -8,13 +8,18 @@
 #
 # Pourquoi pas un `stop_grace_period` : dans le même `up`, l'API recréée attendrait Horizon, jusqu'à 15 min 30 (#1168).
 #
-# - HORIZON reçoit SIGTERM : il ne prend plus rien et finit ses travaux. Il s'arrête de lui-même à sa borne (900 s, le plus
+# - HORIZON reçoit SIGTERM, demandé EXPLICITEMENT : l'image PHP demande SIGQUIT, qu'Horizon n'écoute pas (il continuerait à
+#   prendre du travail, puis serait tué). Il ne prend plus rien et finit ses travaux. Il s'arrête de lui-même à sa borne (900 s, le plus
 #   long `timeout` de config/horizon.php) ; Docker le tue à 930 s. Délai dépassé = travail coupé, c'est DIT et le déploiement
 #   CONTINUE : la file rend le travail 31 min après son début (`retry_after`), s'il lui reste un essai.
 # - LE PLANIFICATEUR (`schedule:work`, PID 1) IGNORE SIGTERM : `docker stop` attendrait tout le délai, en lançant encore des
 #   tâches, puis tuerait net. On le GÈLE (SIGSTOP : plus aucune tâche lancée, celles en cours continuent), on attend leur fin,
 #   puis on l'arrête. Il passe en second : une tâche dont l'heure tombe pendant son arrêt n'est pas rattrapée.
-# - QUOI QU'IL ARRIVE entre l'arrêt et la fin du `up` (échec, connexion perdue), les deux sont relancés à la sortie.
+# - QUOI QU'IL ARRIVE entre l'arrêt et la fin du `up` (échec, connexion perdue), les deux sont relancés à la sortie, ainsi que
+#   `api` et `app` s'ils ne tournent plus. `docker stop` ET `docker kill` (même -s CONT) marquent un conteneur « arrêté à la
+#   main » : `restart: unless-stopped` ne le relance plus. Seul un `start` ou un `restart` efface la marque.
+# - UN SEUL déploiement à la fois : un job annulé laisse son script finir sur le serveur ; le suivant l'attend (verrou tenu
+#   jusqu'à la fin du script), au plus 22 min, puis renonce sans rien toucher.
 #   Limite : un serveur qui redémarre, ou un script tué par SIGKILL, dans cette fenêtre.
 #
 # Le journal d'un dépôt public est public : on n'affiche que des nombres, jamais la ligne de commande d'une tâche.
@@ -22,9 +27,12 @@
 : "${APF_HORIZON_MAX:=930}"
 : "${APF_HORIZON_BORNE:=900}"
 : "${APF_PLANIFICATEUR_MAX:=300}"
+: "${APF_VERROU_MAX:=1320}"
+: "${APF_VERROU:=.git/axion-mise-en-ligne.lock}"
 : "${APF_PAS:=2}"
 
 apf_lire() { docker container inspect -f "{{.State.$2}}" "$1" 2>/dev/null </dev/null || true; }
+apf_id() { docker container inspect -f '{{.Id}} {{.State.StartedAt}}' "$1" 2>/dev/null </dev/null || true; }
 apf_tourne() { case "$(apf_lire "$1" Status)" in running | restarting | paused) return 0 ;; *) return 1 ;; esac; }
 
 apf_a_arreter() { # <libellé> <conteneur>
@@ -34,15 +42,34 @@ apf_a_arreter() { # <libellé> <conteneur>
   if ! apf_tourne "$2"; then echo "$1 : déjà arrêté ($etat)"; return 1; fi
 }
 
-# `timeout` : borne dure, même si le démon Docker ne répond plus.
-apf_stop() { timeout "$(($2 + 60))" docker stop -t "$2" "$1" >/dev/null 2>&1 </dev/null || true; }
+# Joue une commande docker ; si elle échoue, le DIT avec le message de Docker. `timeout` : borne dure, même si le démon ne répond plus.
+apf_docker() { # <borne en s> <arguments de docker…>
+  local borne=$1 message
+  shift
+  message="$(timeout "$borne" docker "$@" 2>&1 >/dev/null </dev/null)" && return 0
+  message="${message%%$'\n'*}"
+  echo "::warning::docker $1 : ${message:-sans réponse après ${borne} s}"
+  return 1
+}
+
+# SIGTERM, puis attente jusqu'à l'échéance, puis SIGKILL. `docker stop -s` n'existe pas avant Docker 23 : repli, dit au journal.
+apf_stop_horizon() { # <conteneur> <échéance, en SECONDS>
+  local reste=$(($2 - SECONDS))
+  [ "$reste" -gt 0 ] || reste=0
+  apf_docker "$((reste + 60))" stop -s SIGTERM -t "$reste" "$1" && return 0
+  apf_tourne "$1" || return 0
+  echo "Horizon : repli sur « docker kill -s TERM », puis attente"
+  apf_docker 60 kill -s TERM "$1" || true
+  while apf_tourne "$1" && [ "$SECONDS" -lt "$2" ]; do sleep "$APF_PAS"; done
+  ! apf_tourne "$1" || apf_docker 60 stop -t 1 "$1" || true
+}
 
 # Incident du 2026-08-23 : un conteneur qui refuse de s'arrêter fait échouer `up` APRÈS le retrait de l'API. On le retire
 # donc de force, en dernier recours ; s'il résiste encore, on s'arrête ICI, l'API n'ayant pas été touchée.
 apf_exiger_arrete() { # <libellé> <conteneur>
   apf_tourne "$2" || return 0
   echo "::warning::$1 : ne répond pas à l'arrêt, retrait forcé"
-  timeout 60 docker rm -f "$2" >/dev/null 2>&1 </dev/null || true
+  apf_docker 60 rm -f "$2" || true
   apf_tourne "$2" || return 0
   echo "::error::$1 : impossible à retirer. Déploiement arrêté avant de toucher à l'API."
   return 1
@@ -52,7 +79,9 @@ apf_arreter_horizon() {
   local debut=$SECONDS duree
   apf_a_arreter Horizon "$1" || return 0
   echo "Horizon : arrêt demandé, il finit ses travaux en cours (${APF_HORIZON_MAX} s au plus)"
-  apf_stop "$1" "$APF_HORIZON_MAX"
+  APF_HORIZON_ARRETE="$(apf_id "$1")"
+  APF_HORIZON_ECHEANCE=$((debut + APF_HORIZON_MAX))
+  apf_stop_horizon "$1" "$APF_HORIZON_ECHEANCE"
   duree=$((SECONDS - debut))
   apf_exiger_arrete Horizon "$1" || return 1
   if [ "$(apf_lire "$1" ExitCode)" = 137 ]; then
@@ -74,7 +103,8 @@ apf_taches() {
 apf_arreter_planificateur() {
   local debut=$SECONDS reste
   apf_a_arreter Planificateur "$1" || return 0
-  docker kill -s STOP "$1" >/dev/null 2>&1 </dev/null || echo "::warning::Planificateur : gel impossible, attente d'un moment sans tâche"
+  APF_PLANIFICATEUR_GELE="$(apf_id "$1")"
+  apf_docker 60 kill -s STOP "$1" || echo "::warning::Planificateur : gel impossible, attente d'un moment sans tâche"
   while reste="$(apf_taches "$1")"; [ "$reste" != 0 ] && apf_tourne "$1"; do
     if [ $((SECONDS - debut)) -ge "$APF_PLANIFICATEUR_MAX" ]; then
       echo "::warning::Planificateur : délai de ${APF_PLANIFICATEUR_MAX} s dépassé, processus coupés : ${reste}"
@@ -82,36 +112,61 @@ apf_arreter_planificateur() {
     fi
     sleep "$APF_PAS"
   done
-  apf_stop "$1" 1
+  apf_docker 60 stop -t 1 "$1" || true
   apf_exiger_arrete Planificateur "$1" || return 1
   [ "$reste" != 0 ] || echo "Planificateur : arrêté proprement en $((SECONDS - debut)) s"
 }
 
 # `docker start` d'abord : c'est l'ancien conteneur, tel qu'il tournait. `compose up` seulement s'il a déjà été retiré.
 apf_relancer() {
-  local code=$? service nom
+  local code=$? service nom id
   trap - EXIT
   trap '' HUP INT TERM PIPE # connexion perdue : écrire ne doit pas interrompre la relance
   set +e
-  echo "Relance après échec (code ${code}) : Horizon et planificateur"
-  for service in horizon scheduler; do
-    if [ "$service" = horizon ]; then nom="$APF_HORIZON"; else nom="$APF_PLANIFICATEUR"; fi
+  echo "Relance après échec (code ${code})"
+  for service in api app horizon scheduler; do
+    nom="${APF_PILE}-${service}"
+    id="$(apf_id "$nom")"
     if apf_tourne "$nom"; then
-      docker kill -s CONT "$nom" >/dev/null 2>&1 </dev/null # dégèle ; sans effet sinon
+      # Encore en marche ET déjà touché par nous : `restart` efface la marque « arrêté à la main ». Un conteneur neuf, lui,
+      # ne reçoit RIEN. Horizon a reçu SIGTERM : il finit d'abord, dans ce qui reste de son délai.
+      if [ "$service" = horizon ] && [ "$id" = "$APF_HORIZON_ARRETE" ]; then
+        apf_stop_horizon "$nom" "$APF_HORIZON_ECHEANCE"
+        apf_docker 60 restart -t 1 "$nom"
+      elif [ "$service" = scheduler ] && [ "$id" = "$APF_PLANIFICATEUR_GELE" ]; then
+        apf_docker 60 kill -s CONT "$nom"
+        apf_docker 60 restart -t 1 "$nom"
+      fi
     else
-      timeout 120 docker start "$nom" >/dev/null 2>&1 </dev/null \
-        || timeout 300 docker compose up -d --no-build --no-deps "$service" >/dev/null 2>&1 </dev/null
+      timeout 60 docker start "$nom" >/dev/null 2>&1 </dev/null \
+        || timeout 120 docker compose up -d --no-build --no-deps "$service" >/dev/null 2>&1 </dev/null
     fi
     if apf_tourne "$nom"; then echo "$service : en marche"; else echo "::error::$service : ÉTEINT, à relancer à la main"; fi
   done
+  # API recréée ou relancée = nouvelle adresse : sans redémarrage, Caddy garde l'ancienne et rend 502 (panne du 2026-08-21).
+  if [ "$(apf_id "${APF_PILE}-api")" != "$APF_API" ] && apf_tourne "${APF_PILE}-caddy"; then
+    apf_docker 60 restart -t 10 "${APF_PILE}-caddy" && echo "caddy : redémarré (l'API a changé d'adresse)"
+  fi
   exit "$code"
+}
+
+apf_verrouiller() {
+  if ! exec {APF_FD}>"$APF_VERROU"; then echo "::error::Verrou de mise en ligne impossible à ouvrir. Rien n'a été arrêté."; return 1; fi
+  flock -n "$APF_FD" && return 0
+  echo "Un autre déploiement finit encore sur le serveur : attente (${APF_VERROU_MAX} s au plus)"
+  flock -w "$APF_VERROU_MAX" "$APF_FD" && return 0
+  echo "::error::Un autre déploiement tourne toujours sur le serveur après ${APF_VERROU_MAX} s. Rien n'a été arrêté : relancer plus tard."
+  return 1
 }
 
 desarmer_relance_files() { trap - EXIT HUP INT TERM PIPE; }
 
 arreter_files_avant_maj() { # <conteneur-horizon> <conteneur-planificateur>
-  APF_HORIZON="$1"
-  APF_PLANIFICATEUR="$2"
+  apf_verrouiller || return 1
+  APF_PILE="${1%-horizon}"
+  APF_HORIZON_ARRETE=''
+  APF_PLANIFICATEUR_GELE=''
+  APF_API="$(apf_id "${APF_PILE}-api")"
   trap apf_relancer EXIT
   trap 'exit 141' HUP INT TERM PIPE
   apf_arreter_horizon "$1" || return 1

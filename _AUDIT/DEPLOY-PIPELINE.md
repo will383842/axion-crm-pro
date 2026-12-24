@@ -134,7 +134,8 @@ docker compose build api app horizon scheduler
 # Puis, API toujours en ligne : Horizon finit ses travaux (930 s au plus), le
 # planificateur ses tâches (300 s au plus). Délai dépassé : coupés, un
 # avertissement le dit, le déploiement continue. En cas d'échec avant la fin du
-# `up`, les deux sont relancés. Détail : `infra/scripts/arret-propre-files.sh`.
+# `up`, les deux sont relancés, et `api` et `app` s'ils ne tournent plus. Un
+# verrou fait attendre (22 min au plus) la fin d'un déploiement annulé. Détail : `infra/scripts/arret-propre-files.sh`.
 . "$PROJECT_PATH/infra/scripts/arret-propre-files.sh"
 arreter_files_avant_maj axion-crm-horizon axion-crm-scheduler
 docker compose up -d --build --force-recreate --no-deps api app horizon scheduler

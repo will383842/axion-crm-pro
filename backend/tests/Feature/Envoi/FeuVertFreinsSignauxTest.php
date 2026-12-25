@@ -21,6 +21,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Tests\Support\AccordFeuVert;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class)->group('envoi');
@@ -60,6 +61,7 @@ function fvsPlanifier(?Closure $evaluer = null, bool $releve = true): void
 function fvsEspaceChauffe(): string
 {
     $id = fvsEspace();
+    AccordFeuVert::poser($id); // la sortie des témoins exige un feu vert accordé
     Artisan::call('envoi:temoins-off', ['workspace' => $id, '--auteur' => 'test']);
 
     return $id;

@@ -90,6 +90,12 @@ function orchListe(array $decisions, array $rouges = []): ListeFeuVert
             return isset($this->d[$ws]) ? ['id' => 1, 'decision' => $this->d[$ws], 'motif' => 'test', 'le' => '2026-11-16T09:00:00Z'] : null;
         }
 
+        /** Conditions propres à continuer (contrôles récents, sortie des témoins) : prouvées sur la vraie liste dans FeuVertContinuerTest. */
+        protected function conditionsPropresAContinuer(string $ws, int $decision): array
+        {
+            return [];
+        }
+
         public function points(string $ws): array
         {
             $points = [new PointFeuVert('auto.reel_actif_faux', 'x', true, false, '', 'x', 'g', 'a_faire')];

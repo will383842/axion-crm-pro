@@ -331,11 +331,11 @@ final class DepotSocleDb implements DepotSocle
         }
     }
 
-    public function eteindreTemoins(string $workspaceId, string $auteur): void
+    public function eteindreTemoins(string $workspaceId, string $auteur, ?int $decision = null): void
     {
         // UNE transaction, journal d'abord : si le journal échoue, le mode reste allumé.
-        DB::transaction(function () use ($workspaceId, $auteur): void {
-            $this->journaliser($workspaceId, 'temoins_off', $auteur);
+        DB::transaction(function () use ($workspaceId, $auteur, $decision): void {
+            $this->journaliser($workspaceId, 'temoins_off', $auteur, $decision === null ? [] : ['decision' => $decision]);
             $this->ecrireDrapeaux($workspaceId, true, fn () => DB::statement(
                 'INSERT INTO envoi_drapeaux (workspace_id, mode_temoins) VALUES (?, false)
                  ON CONFLICT (workspace_id) DO UPDATE SET mode_temoins = false, mis_a_jour_le = now()',

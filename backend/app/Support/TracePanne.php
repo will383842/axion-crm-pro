@@ -6,7 +6,8 @@ use Throwable;
 
 /**
  * Ce qu'on journalise d'une exception : sa classe, son code, l'endroit de l'application d'où elle vient, ses causes (classe et code) et les
- * derniers appels de `app/`. JAMAIS un message ni un argument : ceux d'une erreur SQL recopient la requête et ses valeurs (adresse, numéro).
+ * derniers appels de `app/`. `origine` : le fichier où la panne est née, quand `lieu` n'est qu'un passage. JAMAIS un message ni un argument :
+ * ceux d'une erreur SQL recopient la requête et ses valeurs (adresse, numéro).
  */
 final class TracePanne
 {
@@ -14,7 +15,7 @@ final class TracePanne
 
     private const CAUSES = 5;
 
-    /** @return array{exception: string, code: string, lieu: string, causes: list<string>, appels: list<string>} */
+    /** @return array{exception: string, code: string, lieu: string, causes: list<string>, appels: list<string>, origine?: string} */
     public static function de(Throwable $e): array
     {
         $causes = [];
@@ -22,12 +23,24 @@ final class TracePanne
             $causes[] = self::classe($cause) . ' (' . self::code($cause) . ')';
         }
 
+        $lieu = self::appels($e)[0] ?? self::endroit($e);
+        $naissance = self::endroit($origine);
+
         return [
             'exception' => self::classe($e), 'code' => self::code($e),
             // Une erreur SQL naît dans le cadre : le premier fichier de `app/` dit d'où la requête est partie.
-            'lieu' => basename(self::appels($e)[0] ?? $e->getFile() . ':' . $e->getLine()),
+            'lieu' => basename($lieu),
             'causes' => array_slice($causes, -self::CAUSES), 'appels' => array_slice(self::appels($origine), 0, self::APPELS), // depuis la première cause : le chemin le plus long
-        ];
+        ] + ($naissance === $lieu ? [] : ['origine' => $naissance]);
+    }
+
+    /** Le fichier et la ligne où elle est née, depuis la racine du projet ; hors du projet, le nom seul. */
+    private static function endroit(Throwable $e): string
+    {
+        $racine = base_path() . DIRECTORY_SEPARATOR;
+        $fichier = $e->getFile();
+
+        return (str_starts_with($fichier, $racine) ? substr($fichier, strlen($racine)) : basename($fichier)) . ':' . $e->getLine();
     }
 
     /** Le nom d'une classe anonyme porte, après un caractère nul, le chemin complet de son fichier. */

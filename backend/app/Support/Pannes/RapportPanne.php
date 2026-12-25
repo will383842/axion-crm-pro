@@ -9,6 +9,7 @@ use Illuminate\Contracts\Queue\Job;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use Symfony\Component\ErrorHandler\Error\FatalError;
 use Throwable;
 use WeakMap;
 
@@ -48,6 +49,7 @@ final class RapportPanne
                 $trace += match (true) {
                     $cause instanceof QueryException => array_filter(['requete' => self::sansValeurs($cause->getSql())]),
                     $cause instanceof ErreurDeLaBase => ['message' => $cause->getMessage()],
+                    $cause instanceof FatalError => array_filter(['raison' => self::raison($cause)]),
                     default => [],
                 };
             }
@@ -56,6 +58,16 @@ final class RapportPanne
         } catch (Throwable $echec) { // le repère lui-même a échoué : le strict nécessaire, qui ne peut pas lever
             return ['exception' => explode("\0", $e::class)[0], 'code' => '', 'lieu' => basename($e->getFile()) . ':' . $e->getLine(), 'repere' => $echec::class];
         }
+    }
+
+    /** Mémoire ou durée épuisée : un mot fixe, tiré du début du message de PHP, qui n'est jamais recopié. */
+    private static function raison(FatalError $panne): ?string
+    {
+        return match (1) {
+            preg_match('/^(?:Allowed memory size|Out of memory)\b/', $panne->getMessage()) => 'memoire',
+            preg_match('/^Maximum execution time\b/', $panne->getMessage()) => 'duree',
+            default => null,
+        };
     }
 
     /** La requête, sans commentaire ni valeur écrite en dur. Null si une barre oblique inverse rend la lecture des textes incertaine. */
@@ -122,10 +134,14 @@ final class RapportPanne
                 'requete_id' => is_string($requete) && preg_match('/^[0-9a-f-]{32,36}$/iD', $requete) === 1 ? $requete : null, // il vient de l'appelant : un identifiant, ou rien
                 'commande' => is_string($commande) && preg_match('/^[a-z][\w-]*(:[\w-]+)*$/iD', $commande) === 1 ? $commande : null,
                 'tache' => self::$taches === [] ? null : end(self::$taches),
-                'userId' => Auth::id(),
             ];
         } catch (Throwable) {
-            // Le contexte aide ; son absence n'empêche pas le rapport (Laravel fait de même pour `userId`).
+            // Le contexte aide ; son absence n'empêche pas le rapport.
+        }
+        try {
+            $contexte += ['userId' => Auth::id()]; // à part : il se lit en base, et la base est peut-être la panne
+        } catch (Throwable) {
+            // Sans l'utilisateur, le reste est gardé.
         }
 
         return array_filter($contexte, static fn (mixed $v): bool => $v !== null);

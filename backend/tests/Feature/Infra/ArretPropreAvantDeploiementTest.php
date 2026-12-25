@@ -64,13 +64,14 @@ function apfJouer(string $fichier, array $etats = [], array $env = [], string $s
         demarrer() { echo running > "$1"; rm -f "$1.marque"; }
         # Docker muet, des le depart (`muet`) ou des qu'un conteneur a recu un ordre d'arret (`muet-ensuite`) : il ne rend jamais la main.
         if [ -f muet ] || { [ -f muet-ensuite ] && grep -qE '^(stop|kill) ' appels; }; then exec sleep 60; fi
-        # `refus` : des le `up`, le demon redemarre et refuse ce nombre d'appels, aussitot.
-        if [ -f refus ] && [[ "$*" != *--force-recreate* ]] && grep -q -- --force-recreate appels && [ "$(cat refus)" -gt 0 ]; then
-          echo $(($(cat refus) - 1)) > refus; echo 'Cannot connect to the Docker daemon' >&2; exit 1
+        # `refus` : juste apres le `up` (ou l'appel nomme par `refus-apres`), le demon redemarre et refuse ce nombre d'appels, aussitot.
+        m=$(cat refus-apres 2>/dev/null || echo --force-recreate)
+        if [ -f refus ] && [[ "$*" != *"$m"* ]] && grep -qF -- "$m" appels && [ "$(cat refus)" -gt 0 ]; then
+          echo $(($(cat refus) - 1)) > refus; echo 'failed to connect to the docker API: dial unix /var/run/docker.sock: connect: no such file or directory' >&2; exit 1
         fi
         case "$*" in
           'container inspect'*.Id*) [ ! -f "$n" ] || cat "$n.id" 2>/dev/null || echo ancien ;;
-          'container inspect'*Status*) cat "$n" 2>/dev/null ;;
+          'container inspect'*Status*) cat "$n" 2>/dev/null || { echo; echo "Error response from daemon: No such container: ${*: -1}" >&2; exit 1; } ;; # messages releves sur un vrai Docker 29
           'container inspect'*ExitCode*) cat "$n.code" 2>/dev/null || echo 0 ;;
           'container inspect'*Pid*) echo 100 ;;
           'stop -s'*) if [ -f sans-option ]; then echo "unknown shorthand flag: 's' in -s" >&2; exit 125; fi ;;&
@@ -253,9 +254,24 @@ test('Docker qui REFUSE la connexion pendant la relance : on patiente entre les 
         ->and($essais)->toBeGreaterThanOrEqual(2)->toBeLessThanOrEqual(4)->and(microtime(true) - $debut)->toBeLessThan(15.0);
 })->with('workflows de mise en ligne');
 
-test('doublons prefixes d’un hash : chaque pile ne retire que les siens, jamais ceux de l’autre', function (string $w) {
+test('Docker qui REFUSE la connexion pendant l’arret : comme un Docker muet, jamais « absent », l’API n’est pas touchee', function (string $w, string $apres, string $dit) {
+    foreach (['1', '99999'] as $refus) { // il revient juste avant le `up`, ou jamais
+        $r = apfJouer($w, ['refus' => $refus, 'refus-apres' => $apres], ['APF_HORIZON_MAX' => '1']);
+        expect($r['code'])->toBe(1, $r['sortie'])->and($r['sortie'])->toContain("::error::{$dit} : Docker ne répond plus")->not->toContain('absent')
+            ->and(preg_grep('/' . APF_UP . '/', $r['appels']))->toBe([]);
+        $refus !== '1' || expect([$r['etat']('horizon'), $r['etat']('horizon.marque'), $r['etat']('scheduler')])->toBe(['running', 'absent', 'running']);
+    }
+})->with('workflows de mise en ligne')->with(['lecture d’Horizon' => ['StartedAt', 'Horizon'], 'lecture du planificateur' => ['ExitCode', 'Planificateur']]);
+
+test('Docker qui REFUSE des l’ordre d’arret : jamais cru arrete', function (string $w) {
+    $r = apfJouer($w, ['refus' => '99999', 'refus-apres' => 'stop -s'], ['APF_HORIZON_MAX' => '1']);
+    expect($r['code'])->toBe(1, $r['sortie'])->and($r['sortie'])->toContain('::error::Horizon : impossible à retirer')->toContain('::error::horizon : ÉTEINT')
+        ->not->toContain('Horizon : arrêté')->and(preg_grep('/' . APF_UP . '/', $r['appels']))->toBe([]);
+})->with('workflows de mise en ligne');
+
+test('doublons prefixes d’un hash : chaque pile ne retire que les siens, jamais ceux de l’autre ni de l’observation', function (string $w) {
     $noms = [];
-    foreach (['deploy-direct-ssh.yml' => 'docker-compose.yml', 'deploy-staging.yml' => 'docker-compose.staging.yml'] as $pile => $compose) {
+    foreach (['deploy-direct-ssh.yml' => 'docker-compose.yml', 'deploy-staging.yml' => 'docker-compose.staging.yml', 'observation' => 'docker-compose.observability.yml'] as $pile => $compose) {
         preg_match_all('/^    container_name: (\S+)$/m', (string) file_get_contents(apfRacine() . "/{$compose}"), $m);
         expect(count($m[1]))->toBeGreaterThan(5);
         $noms[$pile] = array_map(fn (string $nom): string => "11768d02a99c_{$nom}", $m[1]);
@@ -268,9 +284,17 @@ test('doublons prefixes d’un hash : chaque pile ne retire que les siens, jamai
         ->and(substr_count(apfWorkflow($w)['script'], 'docker rm'))->toBe($w === 'deploy-direct-ssh.yml' ? 1 : 0); // aucun retrait hors du bloc joue
 })->with('workflows de mise en ligne');
 
+test('la liste fermee des doublons de production nomme TOUS les services de docker-compose.yml, et eux seuls', function () {
+    preg_match("/grep -E '\\^\\[0-9a-f\\]\\+_axion-crm-\\(([a-z|-]+)\\)\\$'/", apfWorkflow('deploy-direct-ssh.yml')['script'], $m);
+    expect($m)->not->toBeEmpty('Liste fermee introuvable.');
+    $services = Yaml::parseFile(apfRacine() . '/docker-compose.yml', Yaml::PARSE_CUSTOM_TAGS)['services'];
+    $noms = array_map(fn (string $s): string => $services[$s]['container_name'] ?? "{$s} : sans container_name", array_keys($services));
+    expect(array_map(fn (string $n): string => "axion-crm-{$n}", explode('|', $m[1])))->toEqualCanonicalizing($noms);
+});
+
 test('les delais tiennent dans le job, couvrent Horizon, et les migrations restent APRES', function (string $w) {
     ['script' => $script, 'minutes' => $minutes] = apfWorkflow($w);
-    preg_match_all('/^: "\$\{(APF_\w+):=(\d+)\}"$/m', (string) file_get_contents(apfRacine() . '/infra/scripts/arret-propre-files.sh'), $m);
+    preg_match_all('/^: "\$\{(APF_\w+):=(\d+)\}"(?: +#.*)?$/m', (string) file_get_contents(apfRacine() . '/infra/scripts/arret-propre-files.sh'), $m);
     $delais = array_map(intval(...), array_combine($m[1], $m[2]));
     $horizon = require apfRacine() . '/backend/config/horizon.php';
     $plusLong = max(array_column($horizon['defaults'], 'timeout'));
@@ -278,6 +302,8 @@ test('les delais tiennent dans le job, couvrent Horizon, et les migrations reste
     expect($minutes * 60)->toBeGreaterThan($delais['APF_HORIZON_MAX'] + $delais['APF_PLANIFICATEUR_MAX'] + $delais['APF_VERROU_MAX'] + 120 + 900)
         ->and($delais['APF_VERROU_MAX'])->toBeGreaterThan($delais['APF_HORIZON_MAX'] + $delais['APF_PLANIFICATEUR_MAX'])
         ->and($delais['APF_HORIZON_BORNE'])->toBe($plusLong)->and($delais['APF_HORIZON_MAX'])->toBeGreaterThanOrEqual($plusLong + 30)
+        ->and($delais['APF_RELANCE_MAX'])->toBeLessThanOrEqual(150)->and($delais['APF_RELANCE_PAUSE'])->toBeGreaterThanOrEqual(1)
+        ->and($delais['APF_RELANCE_MAX'])->toBeGreaterThan($delais['APF_RELANCE_PAUSE']) // sinon aucun nouvel essai
         ->and(strpos($script, 'arreter_files_avant_maj '))->toBeLessThan(strpos($script, 'docker ' . APF_UP))
         ->and(strpos($script, 'docker ' . APF_UP))->toBeLessThan(strpos($script, 'php artisan migrate --force'))
         ->and($script)->toContain('ServerAliveInterval=30');

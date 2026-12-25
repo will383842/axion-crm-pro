@@ -393,7 +393,7 @@ function controlesDuBrouillon(b: BrouillonDemo): { controles: Controle[]; bloqua
   controles.push(
     estimation.restant > 0
       ? { code: 'cible_non_vide', libelle: 'La cible n’est pas vide', etat: 'ok', detail: `Liste figée (${estimation.restant})` }
-      : { code: 'cible_non_vide', libelle: 'La cible est vide', etat: 'bloquant', detail: 'Choisissez une étiquette, une audience ou une liste qui contient des adresses joignables.' },
+      : { code: 'cible_non_vide', libelle: 'La cible est vide', etat: 'bloquant', detail: 'Choisissez une étiquette, un segment ou une liste qui contient des adresses joignables.' },
   );
   controles.push({ code: 'opposition_retiree', libelle: 'Oppositions et clients retirés', etat: 'ok', detail: `Oppositions (${estimation.exclusions['opposition'] ?? 0}), clients et affaires en cours (${estimation.exclusions['clients'] ?? 0}).` });
 
@@ -549,7 +549,7 @@ export const handlers: HttpHandler[] = [
     const etrangeres = Object.keys(corps).filter((cle) => !(CLES_ETAPE[etape] ?? []).includes(cle));
     if (etrangeres.length > 0) return erreur(422, 'validation', `Réglage inconnu à l’étape ${etape} : ${etrangeres.join(', ')}. Rien n’a été enregistré.`);
     if (exclusionsIllisibles(corps.cible)) return erreur(422, 'exclusions_illisibles', `${EXCLUSIONS_ILLISIBLES} Rien n’a été enregistré.`);
-    if (JSON.stringify(corps.cible ?? null).includes('@')) return erreur(422, 'validation', 'La cible ne contient aucune adresse e-mail : choisissez une liste, une audience ou une étiquette.');
+    if (JSON.stringify(corps.cible ?? null).includes('@')) return erreur(422, 'validation', 'La cible ne contient aucune adresse e-mail : choisissez une liste, un segment ou une étiquette.');
     if (etape === 2 && corps.sequence !== undefined && corps.sequence.length === 0) {
       return erreur(422, 'validation', 'Choisissez au moins un message.');
     }

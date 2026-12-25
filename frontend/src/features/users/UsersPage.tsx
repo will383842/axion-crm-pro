@@ -38,9 +38,9 @@ interface UserRow {
 
 const ROLE_OPTIONS = [
   { value: 'viewer', label: 'Lecteur (lecture seule)' },
-  { value: 'operator', label: 'Opérateur (édition)' },
+  { value: 'operator', label: 'Opérateur (peut créer et modifier, sans supprimer)' },
   { value: 'admin', label: 'Administrateur (gère l’équipe)' },
-  { value: 'owner', label: 'Propriétaire' },
+  { value: 'owner', label: 'Propriétaire (accès total)' },
 ];
 
 // 🔴 X39-038 — SIXIEME COLONNE : les actions. Les routes `PUT /users/{user}` et

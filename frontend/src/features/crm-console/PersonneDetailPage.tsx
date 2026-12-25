@@ -203,14 +203,14 @@ function PersonneDetailContent() {
               </p>
             ) : !personne.prospection_autorisee ? (
               <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-                Non rattachée. Le rattachement est fermé : il ferait entrer la personne dans le hub et les audiences, qui
+                Non rattachée. Le rattachement est fermé : il ferait entrer la personne dans le hub et les segments, qui
                 servent à la prospection.
               </p>
             ) : (
               <SiDroit droit="modifier" sinon={<p className="mt-2 text-xs text-slate-500">Non rattachée.</p>}>
               <div className="mt-2 flex flex-col gap-2">
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Non rattachée. Une fois rattachée, elle rejoint le hub de contacts et les audiences.
+                  Non rattachée. Une fois rattachée, elle rejoint le hub de contacts et les segments.
                 </p>
                 <ChoixEntreprise
                   valeur={entrepriseChoisie}

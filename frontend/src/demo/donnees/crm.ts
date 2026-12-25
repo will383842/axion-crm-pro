@@ -290,25 +290,30 @@ function genererEvenements(): Evenement[] {
 function genererAudiences(): Audience[] {
   const alea = graine('crm-audiences');
   const def: ReadonlyArray<[string, string, number]> = [
-    ['Prospects contactables', 'Joignables vérifiés, recalculée chaque nuit.', 642],
+    ['Prospects contactables', 'Joignables vérifiés, recalculés chaque nuit.', 642],
     ['Organisateurs Rhône-Alpes', 'Organisateurs de salons et de foires de la région.', 290],
-    ['Audience presse AURA', 'Rédactions régionales et presse professionnelle.', 186],
+    ['Segment presse AURA', 'Rédactions régionales et presse professionnelle.', 186],
     ['Clubs d’entreprises Savoie', 'Clubs et cercles de dirigeants en Savoie.', 212],
     ['Artisans du Pilat', 'Artisans du massif du Pilat et alentours.', 140],
     ['Exposants potentiels du salon', 'Artisans et commerçants à inviter au salon de Vienne.', 180],
     ['Traiteurs et événements', 'Traiteurs, salles et organisateurs de réceptions.', 120],
     ['Nouveaux commerces de Lyon', 'Commerces ouverts depuis moins d’un an.', 150],
   ];
-  return def.map(([name, description, n], i) => ({
-    id: i + 1,
-    name,
-    description,
-    is_active: true,
-    auto_refresh: i === 0 || alea.booleen(0.5),
-    member_count: n,
-    refreshed_at: ilYa(i === 0 ? 0 : alea.entier(1, 6), 3, 10),
-    created_at: ilYa(alea.entier(32, 40), 10, 0),
-  }));
+  return def.map(([name, description, n], i) => {
+    const auto = i === 0 || alea.booleen(0.5);
+    const jours = i === 0 ? 0 : alea.entier(1, 6);
+    return {
+      id: i + 1,
+      name,
+      description,
+      is_active: true,
+      auto_refresh: auto,
+      member_count: n,
+      // Mise à jour automatique : la nuit dernière ; à la main : il y a quelques jours.
+      refreshed_at: ilYa(auto ? 0 : jours, 3, 10),
+      created_at: ilYa(alea.entier(32, 40), 10, 0),
+    };
+  });
 }
 
 function genererListes(): Liste[] {

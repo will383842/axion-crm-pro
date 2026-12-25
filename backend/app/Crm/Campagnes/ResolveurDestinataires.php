@@ -105,7 +105,7 @@ final class ResolveurDestinataires
         $total = (clone $query)->count();
         if ($total > self::ORGANISATIONS_MAX) {
             throw new RuntimeException(sprintf(
-                'Audience trop large pour l aperçu direct : %d organisations (au plus %d). Affiner les critères.',
+                'Segment trop large pour l aperçu direct : %d organisations (au plus %d). Affiner les critères.',
                 $total,
                 self::ORGANISATIONS_MAX,
             ));

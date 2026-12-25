@@ -32,20 +32,20 @@ describe('Santé du système — libellés en clair', () => {
     });
 
     expect(await screen.findByText('Entreprises archivées')).toBeInTheDocument();
-    expect(screen.getByText('Échecs de mise à jour d’audience (7 j)')).toBeInTheDocument();
+    expect(screen.getByText('Échecs de mise à jour de segment (7 j)')).toBeInTheDocument();
     expect(screen.getByText(/fiches qui ont déjà un e-mail ignorées/)).toBeInTheDocument();
 
     expect(screen.getByText('Entreprise radiée')).toBeInTheDocument();
     expect(screen.getByText('Sans e-mail')).toBeInTheDocument();
     expect(screen.getByText('Autre raison')).toBeInTheDocument();
 
-    expect(screen.getByText('Audience mise à jour')).toBeInTheDocument();
+    expect(screen.getByText('Segment mis à jour')).toBeInTheDocument();
     expect(screen.getByText('Étiquettes synchronisées')).toBeInTheDocument();
     expect(screen.getByText('Autre opération')).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Élément' })).toBeInTheDocument();
 
     expect(screen.getByRole('link', { name: 'Entreprise n° 5507510' })).toHaveAttribute('href', '/companies/5507510');
-    expect(screen.getByRole('link', { name: 'Audience n° 2' })).toHaveAttribute('href', '/audiences/2');
+    expect(screen.getByRole('link', { name: 'Segment n° 2' })).toHaveAttribute('href', '/audiences/2');
 
     const texte = document.body.textContent ?? '';
     for (const brut of ['Companies', 'entreprise_radiee', 'no_email', 'audience.refreshed', 'company #', 'smart skip', 'Resource']) {

@@ -57,8 +57,8 @@ export const EVENEMENTS: Record<string, string> = {
   // chacun. « Mise à jour » plutôt que « recalcul » : c'est le mot des écrans
   // Audiences (bouton « Mettre à jour »).
   'company.enriched': 'Fiche enrichie',
-  'audience.refreshed': 'Audience mise à jour',
-  'audience.refresh.failed': 'Échec de mise à jour d’audience',
+  'audience.refreshed': 'Segment mis à jour',
+  'audience.refresh.failed': 'Échec de mise à jour de segment',
   'auth.code_courriel.verifie': 'Connexion : code reçu par courriel accepté',
   'auth.code_courriel.refuse': 'Connexion : code reçu par courriel refusé',
   'compte.appareil.retire': 'Compte : appareil de confiance retiré',
@@ -130,9 +130,9 @@ const ROUTES: Array<[RegExp, string, string]> = [
   [/users$/, 'POST', 'Utilisateur invité'],
   [/users\/[^/]+$/, 'DELETE', 'Utilisateur retiré'],
   [/workspace$/, '*', 'Paramètres de l’espace modifiés'],
-  [/audiences\/(preview|apercu-destinataires)$/, '*', 'Aperçu d’une audience'],
-  [/audiences\/\d+\/refresh$/, '*', 'Mise à jour d’une audience demandée'],
-  [/audiences$/, 'POST', 'Audience créée'],
+  [/audiences\/(preview|apercu-destinataires)$/, '*', 'Aperçu d’un segment'],
+  [/audiences\/\d+\/refresh$/, '*', 'Mise à jour d’un segment demandée'],
+  [/audiences$/, 'POST', 'Segment créé'],
   [/companies\/\d+\/enrich$/, '*', 'Enrichissement d’une fiche demandé'],
   [/companies$/, 'POST', 'Fiche entreprise créée'],
   [/companies\/\d+$/, 'PUT', 'Fiche entreprise modifiée'],

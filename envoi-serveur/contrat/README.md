@@ -67,7 +67,7 @@ Livré (C2-1) : la passerelle répond à `GET /v1/sante` et rend le `401` signé
 ## `POST /v1/injections` — injection d'un message (C2-2, faux serveur seulement)
 
 Charge signée comme toute requête (corps exact). L'espace vient de la **signature** : un `workspace_id` dans le corps est refusé (`400 corps`).
-Corps JSON, exactement ces quatre clés (adresses d'exemple : `*.example.test`) :
+Corps JSON, exactement ces quatre clés, plus `source` facultative (adresses d'exemple : `*.example.test`) :
 
 ```json
 { "id_injection": "<uuid>", "mail_from": "rb-<42 hex>@bounce.exemple.example.test", "rcpt_to": "contact@client.example.test", "message": "<RFC 5322 en base64>" }
@@ -83,6 +83,15 @@ Corps JSON, exactement ces quatre clés (adresses d'exemple : `*.example.test`) 
 | fins de ligne CRLF seulement (LF nu ou CR nu refusé : anti « SMTP smuggling ») | `400 fin_de_ligne` |
 | aucun `X-Envoi-*`, aucun `DKIM-Signature` ; `List-Unsubscribe` ET `List-Unsubscribe-Post: List-Unsubscribe=One-Click` | `422 conformite` |
 | domaine de `From:` = parent de `bounce.<domaine>` du `mail_from` | `422 alignement` |
+| `source` (chaîne) : nom d'une source du serveur d'envoi, ou son IP | `400 corps` / `422 source_inconnue` |
+| sans `source` : le serveur d'envoi n'a qu'une source | `503 source_requise` |
+
+`source` : le CRM y met l'IP liée au domaine de l'expéditeur (inventaire, `envoi:domaine-ip`) dès que l'espace a connu plusieurs IP
+(retirées comprises). Un domaine sans IP active n'est alors pas envoyé du tout. Avec une seule IP, la clé est absente et rien ne change.
+Aucun message ne part par une autre IP que celle demandée : le moteur la vérifie aussi, et refuse (`503 indisponible`, rejouable) si sa
+propre liste diffère. `422 source_inconnue` et `503 source_requise` rendent la réservation :
+le même `id_injection` repart, même avec un autre corps. Déploiement : la passerelle AVANT le CRM (une ancienne passerelle refuse une IP
+par `422 source_inconnue` ; rien ne part, rien n'est perdu).
 
 Plafond avant authentification : 1 500 000 octets pour ce seul chemin (2 × 65 536 ailleurs) ; au-delà, `401` non signé.
 

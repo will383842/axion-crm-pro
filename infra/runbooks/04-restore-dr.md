@@ -227,6 +227,11 @@ docker exec axion-crm-postgres sh -c 'df -h /var/lib/postgresql/data'
 
 ## 4. Restaurer Postgres
 
+> **Avant de restaurer : lire `docs/envoi/runbook-restauration.md`.** Il faut déclarer la
+> restauration, puis rattraper les oppositions et les messages partis. L'envoi reste fermé
+> tant que ce n'est pas fait. Ne supprime pas le volume `storage` : il porte le journal qui
+> permet ce rattrapage.
+
 **C'est ici que passe tout le travail, et il tient en une commande.**
 
 ```bash

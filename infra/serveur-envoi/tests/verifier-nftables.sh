@@ -7,7 +7,7 @@
 # Usage : verifier-nftables.sh [fichier]            (modele ; defaut : ../nftables.conf)
 #         verifier-nftables.sh --rendu <fichier>    (fichier RENDU par l'installateur : les
 #           lignes `define` doivent valoir EXACTEMENT les valeurs IP_ENVOI IP_GESTION IP_CRM_PROD
-#           PORT_WG IP_RESOLVEUR de l'environnement ; aucun marqueur <...> ne doit rester)
+#           PORT_WG IP_RESOLVEUR de l'environnement (IP_ENVOI « a,b » = « { a, b } ») ; aucun marqueur <...> ne doit rester)
 # Code 0 = conforme ; 1 = violation ; 2 = fichier illisible / valeurs absentes.
 set -uo pipefail
 RENDU=0; [[ "${1:-}" == "--rendu" ]] && { RENDU=1; shift; }
@@ -32,9 +32,10 @@ TOP=(
   'define ip_resolveur = <ip-resolveur>'
 )
 if [[ $RENDU == 1 ]]; then
+  ENVOI_NFT="$IP_ENVOI"; [[ "$IP_ENVOI" == *,* ]] && ENVOI_NFT="{ ${IP_ENVOI//,/, } }"
   TOP=(
     'flush ruleset'
-    "define ip_envoi = $IP_ENVOI"
+    "define ip_envoi = $ENVOI_NFT"
     "define ip_gestion = $IP_GESTION"
     "define ip_crm_prod = $IP_CRM_PROD"
     "define wg_port = $PORT_WG"

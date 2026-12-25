@@ -266,7 +266,7 @@ final class ListeSuppression
      * rebond : elle engage la réputation du domaine, pas seulement la
      * délivrabilité d'une adresse.
      */
-    private static function raisonLaPlusGrave(string $actuelle, string $nouvelle): string
+    public static function raisonLaPlusGrave(string $actuelle, string $nouvelle): string
     {
         $gravite = [
             self::PLAINTE => 5,

@@ -19,6 +19,7 @@ use App\Envoi\Imap\RetourDetecte;
 use App\Envoi\Message\ComposeurMessage;
 use App\Envoi\Message\SignatureDkim;
 use App\Envoi\PasserelleLocale;
+use App\Envoi\Restauration\JournalHorsBase;
 use App\Envoi\Sequence\ComposeurSequenceMessage;
 use App\Envoi\Sequence\Inscriptions;
 use App\Envoi\Sequence\LecteurFicheDb;
@@ -96,8 +97,10 @@ final class EssaiABlanc
             DB::beginTransaction();
             try {
                 $fictif = $this->creerEspaceFictif();
-                WorkspaceContext::run($fictif, function () use ($fictif, &$etapes): void {
-                    $this->parcours($fictif, $etapes);
+                JournalHorsBase::sansNoter(function () use ($fictif, &$etapes): void { // tout est fictif et annulé : rien au journal hors base
+                    WorkspaceContext::run($fictif, function () use ($fictif, &$etapes): void {
+                        $this->parcours($fictif, $etapes);
+                    });
                 });
             } catch (Throwable $e) {
                 $erreur = $e;

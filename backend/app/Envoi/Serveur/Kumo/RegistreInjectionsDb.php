@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Serveur\Kumo;
 
+use App\Envoi\Serveur\JournalCommandes;
 use App\Support\WorkspaceContext;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -97,13 +98,40 @@ final class RegistreInjectionsDb implements RegistreInjections
 
     public function fixerPause(string $workspaceId, bool $pause): void
     {
-        $this->dans($workspaceId, function () use ($workspaceId, $pause): void {
-            DB::statement(
-                'INSERT INTO envoi_kumo_etat (workspace_id, en_pause) VALUES (?, ?)
-                 ON CONFLICT (workspace_id) DO UPDATE SET en_pause = EXCLUDED.en_pause',
-                [$workspaceId, $pause ? 't' : 'f'],
-            );
-        });
+        $this->dans($workspaceId, fn () => DB::transaction(function () use ($workspaceId, $pause): void {
+            self::verrouPause($workspaceId);
+            $this->ecrirePause($workspaceId, $pause);
+        }));
+    }
+
+    public function leverPause(string $workspaceId, string $source): bool
+    {
+        return $this->dans($workspaceId, fn (): bool => DB::transaction(function () use ($workspaceId, $source): bool {
+            self::verrouPause($workspaceId);
+            $repris = array_filter((new JournalCommandes)->etatServeurs($workspaceId), static fn (array $s): bool => $s['source'] === $source && $s['etat'] === 'repris');
+            if ($repris === [] || (bool) DB::table('envoi_drapeaux')->where('workspace_id', $workspaceId)->value('tout_arreter')) {
+                return false;
+            }
+            $this->ecrirePause($workspaceId, false);
+            $this->reinitialiser5xx($workspaceId);
+
+            return true;
+        }));
+    }
+
+    /** Verrou de transaction par espace : la relecture du journal et la levée ne se croisent pas avec la pose d'une pause. */
+    private static function verrouPause(string $workspaceId): void
+    {
+        DB::select("SELECT pg_advisory_xact_lock(hashtextextended('envoi_kumo_pause|' || ?, 0))", [$workspaceId]);
+    }
+
+    private function ecrirePause(string $workspaceId, bool $pause): void
+    {
+        DB::statement(
+            'INSERT INTO envoi_kumo_etat (workspace_id, en_pause) VALUES (?, ?)
+             ON CONFLICT (workspace_id) DO UPDATE SET en_pause = EXCLUDED.en_pause',
+            [$workspaceId, $pause ? 't' : 'f'],
+        );
     }
 
     public function noter5xx(string $workspaceId, int $instant): void

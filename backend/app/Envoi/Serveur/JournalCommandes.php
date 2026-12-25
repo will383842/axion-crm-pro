@@ -100,4 +100,43 @@ final class JournalCommandes
             ),
         )));
     }
+
+    /** Une pause sans réponse depuis moins que cela peut encore être en route (délais du client bornés à 30 s, attente de la passerelle comprise). */
+    public const PAUSE_EN_ROUTE_SECONDES = 120;
+
+    /**
+     * État de chaque serveur (source) de l'espace, d'après sa DERNIÈRE commande pause ou reprise : `aucune`, `pause` (acquittée), `repris`,
+     * ou `inconnu`. Inconnu : dernière commande sans réponse valable, ou reprise acquittée alors qu'une pause plus ancienne a pu arriver
+     * APRÈS elle au serveur (réponse reçue après la demande de reprise, ou encore attendue). Dans le doute, jamais `repris`.
+     *
+     * @return list<array{source: string, actif: bool, etat: 'aucune'|'pause'|'repris'|'inconnu'}>
+     */
+    public function etatServeurs(string $workspaceId): array
+    {
+        $acquittement = 'SELECT 1 FROM envoi_journal_commandes a WHERE a.workspace_id = c.workspace_id AND a.commande = \'' . self::ACQUITTEMENT . '\' AND a.cle_idempotence = c.commande_id';
+
+        return WorkspaceContext::run($workspaceId, fn (): array => array_values(array_map(
+            static fn ($l): array => ['source' => (string) $l->source, 'actif' => (bool) $l->actif, 'etat' => match (true) {
+                $l->commande === null => 'aucune',
+                ! $l->acquittee || $l->pause_tardive => 'inconnu',
+                default => $l->commande === 'pause' ? 'pause' : 'repris',
+            }],
+            DB::select(
+                "SELECT s.source, s.actif, d.commande, d.acquittee,
+                        d.commande = 'reprise' AND EXISTS (
+                            SELECT 1 FROM envoi_journal_commandes c
+                            WHERE c.workspace_id = s.workspace_id AND c.source = s.source AND c.commande = 'pause' AND c.commande_id IS NOT NULL AND c.id < d.id
+                              AND ((c.cree_le > now() - make_interval(secs => ?) AND NOT EXISTS ({$acquittement})) OR EXISTS ({$acquittement} AND a.id > d.id))
+                        ) AS pause_tardive
+                 FROM envoi_serveurs s
+                 LEFT JOIN LATERAL (
+                    SELECT c.id, c.commande, EXISTS ({$acquittement}) AS acquittee FROM envoi_journal_commandes c
+                    WHERE c.workspace_id = s.workspace_id AND c.source = s.source AND c.commande_id IS NOT NULL AND c.commande IN ('pause', 'reprise')
+                    ORDER BY c.id DESC LIMIT 1
+                 ) d ON true
+                 WHERE s.workspace_id = ? ORDER BY s.source",
+                [self::PAUSE_EN_ROUTE_SECONDES, $workspaceId],
+            ),
+        )));
+    }
 }

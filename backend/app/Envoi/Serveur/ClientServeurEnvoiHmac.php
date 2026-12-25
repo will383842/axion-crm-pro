@@ -256,7 +256,11 @@ final class ClientServeurEnvoiHmac implements CommandeurServeur, TireurEvenement
         if ($this->journal->estAcquittee($workspaceId, $commandeId)) {
             return false;
         }
-        $this->appeler($prep, $workspaceId, 'POST', SignatureEnvoi::PREFIXE_COMMANDES . $commande, $corps, $corps);
+        ['json' => $json] = $this->appeler($prep, $workspaceId, 'POST', SignatureEnvoi::PREFIXE_COMMANDES . $commande, $corps, $corps);
+        // Une reprise ne se présume pas : sans « ok » explicite pour CETTE commande, elle reste sans acquittement (état inconnu, rejouée).
+        if ($commande === 'reprise' && (($json['statut'] ?? null) !== 'ok' || ($json['commande_id'] ?? $commandeId) !== $commandeId)) {
+            throw ServeurEnvoiRefuse::motif('réponse invalide (reprise non confirmée).');
+        }
         $this->journal->acquitter($workspaceId, $commandeId);
 
         return true;

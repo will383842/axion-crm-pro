@@ -401,7 +401,7 @@ final class AdaptateurSmtp implements ServeurEnvoi
 
     public function pause(): void
     {
-        $this->boites->mettreEnPause($this->workspaceId, $this->boiteId, 'manuelle');
+        $this->boites->mettreEnPause($this->workspaceId, $this->boiteId, DepotBoites::MOTIF_TOUT_ARRETER);
     }
 
     public function reprise(): void

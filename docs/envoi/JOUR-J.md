@@ -298,8 +298,38 @@ pour continuer ; un message en indésirables chez un témoin met toujours en pau
 témoins : aucun nouveau feu vert ne pourra être accordé.
 1. **« Tout arrêter » d'abord** : `php artisan envoi:tout-arreter <ID_ESPACE>` (ou le bouton à l'écran).
 2. Le drapeau ensuite : remettre `ENVOI_REEL_ACTIF=false`, redémarrer (`PLAN-FIN-ENVOI.md`, section 9).
-3. Reprise : commande locale `php artisan envoi:reprendre <ID_ESPACE>` seule (jamais par l'écran).
-- Contrôle : plus aucune injection dans le journal après l'arrêt.
+3. Reprise : commande locale seule (jamais par l'écran), **après** avoir rallumé `ENVOI_REEL_ACTIF` (le fondateur) et redémarré :
+   `php artisan envoi:reprendre <ID_ESPACE> --auteur=<QUI>`.
+- Contrôle de l'arrêt : plus aucune injection dans le journal.
+- Contrôle de la reprise : **code 0 et « Reprise complète »**. La commande relit l'état du serveur et du registre local, ligne par ligne :
+
+| Ligne | Sens | Quoi faire |
+|---|---|---|
+| `REPRIS` | constaté repris | rien |
+| `RESTE EN PAUSE` | rien ne part ; la raison suit (drapeau éteint, feu vert, DNS, serveur, boîte) | corriger la raison, relancer la même commande |
+| `ÉTAT INCONNU` | réponse du serveur perdue, illisible ou en échec | relancer après deux minutes ; `envoi:rejouer-commandes` renvoie aussi la demande tout seul |
+| `HORS SERVICE` | serveur désactivé, laissé en pause | rien, sauf s'il doit resservir |
+
+  Elle se relance autant de fois que nécessaire, même quand « Tout arrêter » n'est plus armé, et ne touche que `<ID_ESPACE>`.
+- **« Tout arrêter » met en pause le serveur de TOUS les espaces.** Chaque autre espace se reprend par sa propre commande `envoi:reprendre`.
+- Une pause `plafond` posée par le serveur d'envoi lui-même n'est pas visible d'ici : voir « Après une pause `plafond` ».
+
+## Lever la pause d'un domaine ou d'une boîte
+Un frein met un domaine ou une boîte en pause seul ; **rien ne lève cette pause tout seul**. Traiter la cause, relancer les contrôles, puis :
+
+```bash
+php artisan envoi:controle-dns && php artisan envoi:listes-noires:controler
+php artisan envoi:domaine-lever-pause <ID_ESPACE> <DOMAINE_ENVOI_1> --auteur=<QUI> --motif="<10 à 500 caractères, sans adresse>"
+php artisan envoi:boite-lever-pause <ID_ESPACE> <ID_BOITE> --auteur=<QUI> --motif="<10 à 500 caractères, sans adresse>"
+```
+
+- Refus (code 1, raisons affichées, rien n'est changé) si : « Tout arrêter » est armé ; le DNS n'est pas vert ou son contrôle a plus de 26 heures ; le
+  domaine ou une IP déclarée de l'espace est listé, non fiable ou contrôlé depuis plus de 75 minutes ; le domaine dépasse encore un seuil (rebonds,
+  plaintes, refus, « STOP ») ; pour une boîte, son domaine est en pause ou son serveur vient de refuser (dix minutes).
+- Un message arrivé en indésirables chez un témoin ne se mesure pas : le motif doit dire ce qui a été vérifié.
+- Une suspension faite à la main se lève aussi par l'écran ou `envoi:boite-reprendre`. Une pause de tout l'espace : `envoi:lever-pause`.
+- Contrôle : code 0 ; la levée est au journal (`pause_domaine_levee`, `pause_boite_levee`) avec l'auteur et le motif.
+- Ligne « RESTE BLOQUÉ » : la pause de **liste noire** tient encore après le retrait de la liste, et aucune commande ne la lève (`PLAN-FIN-ENVOI.md`, section 9).
 
 ## Tableau de suivi (modèle à copier HORS dépôt)
 Copier ce tableau dans un fichier privé (jamais dans une PR) ; remplacer les marqueurs par les vraies valeurs **là seulement**.

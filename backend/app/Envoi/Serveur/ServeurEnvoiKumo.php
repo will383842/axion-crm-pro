@@ -360,8 +360,7 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, ServeurEnvoi
         $n = $this->registre->compter5xx($this->workspaceId, $depuis);
         if ($n >= self::SEUIL_5XX) {
             Log::critical('Envoi : pause automatique du serveur (5xx répétés).', ['workspace_id' => $this->workspaceId, 'nombre_5xx' => $n]);
-            $this->registre->fixerPause($this->workspaceId, true); // fail-safe : posée AVANT la commande, même si elle échoue
-            $this->commander('pause');
+            $this->pause(); // fail-safe : posée AVANT la commande, même si elle échoue
         }
     }
 
@@ -464,14 +463,20 @@ final class ServeurEnvoiKumo implements RenvoiParMemeCle, ServeurEnvoi
     {
         // Pause posée AVANT la commande : passerelle injoignable => plus aucune injection (sûr par défaut).
         $this->registre->fixerPause($this->workspaceId, true);
-        $this->commander('pause');
+        try {
+            $this->commander('pause');
+        } finally {
+            // Reposée une fois l'intention au journal : une reprise concurrente a pu lever la première avant de voir cette pause.
+            $this->registre->fixerPause($this->workspaceId, true);
+        }
     }
 
     public function reprise(): void
     {
         $this->commander('reprise'); // si elle échoue, la pause reste posée
-        $this->registre->fixerPause($this->workspaceId, false);
-        $this->registre->reinitialiser5xx($this->workspaceId); // on ne repart pas avec les 5xx qui ont causé la pause
+        if (! $this->registre->leverPause($this->workspaceId, $this->source)) {
+            throw ServeurEnvoiRefuse::motif('une pause a été demandée pendant la reprise, ou reste sans réponse depuis moins de deux minutes : le registre local reste en pause.');
+        }
     }
 
     /**

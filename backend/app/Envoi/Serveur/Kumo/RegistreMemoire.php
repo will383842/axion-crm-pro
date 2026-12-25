@@ -80,6 +80,15 @@ final class RegistreMemoire implements RegistreInjections
         $this->pause[$workspaceId] = $pause;
     }
 
+    /** En mémoire (banc et tests) : ni journal ni drapeau à relire. */
+    public function leverPause(string $workspaceId, string $source): bool
+    {
+        $this->fixerPause($workspaceId, false);
+        $this->reinitialiser5xx($workspaceId);
+
+        return true;
+    }
+
     public function noter5xx(string $workspaceId, int $instant): void
     {
         self::garde();

@@ -44,6 +44,14 @@ interface RegistreInjections
 
     public function fixerPause(string $workspaceId, bool $pause): void;
 
+    /**
+     * Lève la pause et remet le compteur de 5xx à zéro (on ne repart pas avec le passif), SEULEMENT si le serveur `$source` est constaté
+     * repris et que « Tout arrêter » n'est pas armé. Atomique avec `fixerPause` : une pause posée pendant la reprise n'est jamais effacée.
+     *
+     * @return bool faux : la pause reste posée
+     */
+    public function leverPause(string $workspaceId, string $source): bool;
+
     /** Un refus définitif (5xx) REÇU À L'INJECTION. Un échec lu par interrogation n'est jamais noté ici. */
     public function noter5xx(string $workspaceId, int $instant): void;
 

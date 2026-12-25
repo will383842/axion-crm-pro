@@ -7,11 +7,13 @@ use App\Envoi\Chauffe\GardeChauffe;
 use App\Envoi\Chauffe\ResolveurFournisseur;
 use App\Envoi\Contrat\ConsultationAcceptation;
 use App\Envoi\Contrat\EtatMessage;
+use App\Envoi\Contrat\EtatReprise;
 use App\Envoi\Contrat\EtatServeur;
 use App\Envoi\Contrat\LotEvenements;
 use App\Envoi\Contrat\MessageAEnvoyer;
 use App\Envoi\Contrat\NatureReport;
 use App\Envoi\Contrat\RenvoiParMemeCle;
+use App\Envoi\Contrat\RepriseEspace;
 use App\Envoi\Contrat\ResultatInjection;
 use App\Envoi\Contrat\SanteServeur;
 use App\Envoi\Contrat\ServeurEnvoi;
@@ -49,7 +51,7 @@ use Throwable;
  * Le jour est le jour civil d'Europe/Paris (JourEnvoi).
  * Le mode témoins ne s'éteint que par `envoi:temoins-off` (voir DepotSocle).
  */
-final class PasserelleLocale implements ConsultationAcceptation, ServeurEnvoi
+final class PasserelleLocale implements ConsultationAcceptation, RepriseEspace, ServeurEnvoi
 {
     /** Borne haute V0 des plafonds (par espace et global) : au-delà, la configuration est rejetée. */
     public const PLAFOND_MAX = 300;
@@ -306,6 +308,21 @@ final class PasserelleLocale implements ConsultationAcceptation, ServeurEnvoi
         if ($this->reel()) {
             $this->serveur->reprise();
         }
+    }
+
+    /** L'aiguilleur constate lui-même, porte fermée comprise (il ne contacte alors personne) : une pause restante n'est jamais tue. */
+    public function reprendreEspace(): array
+    {
+        if ($this->serveur instanceof RepriseEspace) {
+            return $this->serveur->reprendreEspace();
+        }
+        if (! $this->reel() || ! $this->serveur->etat()->enPause) {
+            return [];
+        }
+        $this->serveur->reprise();
+        $enPause = $this->serveur->etat()->enPause;
+
+        return [new EtatReprise('serveur d’envoi', $enPause ? EtatReprise::EN_PAUSE : EtatReprise::REPRIS, $enPause ? 'le serveur se dit toujours en pause.' : '')];
     }
 
     public function modeTemoins(): bool

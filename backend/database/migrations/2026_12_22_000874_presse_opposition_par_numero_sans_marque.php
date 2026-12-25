@@ -135,7 +135,7 @@ return new class extends Migration
      * Les déclarations, puis le bloc qui marque la fiche de la personne déjà opposée à ce numéro. Un numéro est celui de la fiche, ou celui du contact
      * relié s'il porte le même nom.
      *
-     * Le champ de qui a refusé peut contenir plusieurs numéros, un poste, une fin abrégée (« … 70 / 71 ») : le numéro y est cherché, entier.
+     * Le champ de qui a refusé peut contenir plusieurs numéros, un poste, une fin abrégée (« … 70 / 71 »), un numéro étranger ou sans son zéro de tête : le numéro y est cherché, entier.
      *
      * @return array{string, string}
      */
@@ -146,11 +146,12 @@ return new class extends Migration
         $meme = static fn (string $nom): string => "(length({$nom}) = length(v_nom) AND strpos(' ' || v_nom || ' ' || v_nom || ' ', ' ' || {$nom} || ' ') > 0)";
 
         [$entre, $numero, $suite] = [self::ENTRE, self::NUMERO, '[[:space:]]*[/;,|&-][[:space:]]*'];
-        $porte = static fn (string $t): string => "(public.presse_telephone_national({$t}.phone) = ANY(v_tels) OR {$t}.phone ~ ANY(v_abreges)
+        $seul = '(?<![0-9])(?<![0-9][[:space:].()-])'; // aucun chiffre juste avant : ce n'est pas la suite d'un autre numéro
+        $porte = static fn (string $t): string => "(public.presse_telephone_national({$t}.phone) = ANY(v_tels) OR {$t}.phone ~ ANY(v_motifs)
                                     OR EXISTS (SELECT 1 FROM regexp_matches({$t}.phone, '{$numero}', 'g') AS m WHERE right(regexp_replace(m[1], '[^0-9]', '', 'g'), 9) = ANY(v_fins)))";
 
         return [
-            "DECLARE\n        v_nom TEXT := {$nouvelle};\n        v_tels TEXT[];\n        v_fins TEXT[]; -- les neuf derniers chiffres\n        v_abreges TEXT[];",
+            "DECLARE\n        v_nom TEXT := {$nouvelle};\n        v_tels TEXT[];\n        v_fins TEXT[]; -- les neuf derniers chiffres\n        v_motifs TEXT[];",
             <<<SQL
 
 
@@ -162,8 +163,13 @@ return new class extends Migration
                             ) n
                              WHERE n.tel IS NOT NULL AND EXISTS (SELECT 1 FROM public.opt_out o WHERE COALESCE(o.scope, 'business') = 'business' AND public.presse_telephone_national(o.phone) = n.tel));
                         v_fins := ARRAY(SELECT right(t, 9) FROM unnest(v_tels) AS t WHERE t ~ '^(0|(00)?(262|590|594|596|508)0?)[1-9][0-9]{8}$');
-                        v_abreges := ARRAY(SELECT '(?:0|33){$entre}' || regexp_replace(left(f, 7), '(.)', '\\1{$entre}', 'g')
-                            || '[0-9][0-9](?:{$suite}[0-9]{2})*{$suite}' || right(f, 2) || '(?![[:space:].]*[0-9])' FROM unnest(v_fins) AS f);
+                        v_motifs := ARRAY(SELECT '(?:0|33){$entre}' || regexp_replace(left(f, 7), '(.)', '\\1{$entre}', 'g')
+                            || '[0-9][0-9](?:{$suite}[0-9]{2})*{$suite}' || right(f, 2) || '(?![[:space:].]*[0-9])' FROM unnest(v_fins) AS f
+                            -- sans le zéro de tête
+                            UNION ALL SELECT '{$seul}' || regexp_replace(left(f, 8), '(.)', '\\1{$entre}', 'g') || right(f, 1) || '(?![0-9])' FROM unnest(v_fins) AS f
+                            -- étranger, accompagné d'autre chose
+                            UNION ALL SELECT '(?:[+]|{$seul}00){$entre}' || regexp_replace(left(e, -1), '(.)', '\\1{$entre}', 'g') || right(e, 1) || '(?![0-9])'
+                              FROM (SELECT regexp_replace(t, '^00', '') AS e FROM unnest(v_tels) AS t) AS x WHERE e ~ '^[1-9][0-9]{7,14}$');
 
                         IF v_tels <> '{}' AND (EXISTS (
                             SELECT 1 FROM public.journalists j LEFT JOIN public.contacts c ON c.id = j.contact_id AND {$meme($contact)}

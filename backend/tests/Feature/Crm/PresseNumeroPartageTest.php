@@ -199,6 +199,23 @@ test('sa fiche opposée porte un second numéro ou un poste : sa nouvelle fiche 
     expect(array_map(pnpMarquee(...), $ids))->toBe([true, false])->and(pnpExport($this))->toBe(['Bob' => '']);
 })->with(['01 99 00 00 70 / 06 99 00 00 71', '06 99 00 00 71;+33(0)199000070', '01 99 00 00 70 poste 12'])->with(['fiche', 'contact relié'])->with(['refus à l’écran', 'suppression'])->with('roles');
 
+test('sa fiche opposée porte un numéro étranger accompagné, ou sans son zéro : sa nouvelle fiche est marquée et sort de l’export, pas celle d’un confrère', function (string $champ, string $numero, string $refus, string $role) {
+    pnpConsole($this);
+    $a = pnpJournaliste('Ada', ['phone' => $champ]);
+    $creer = fn (string $prenom): int => (int) $this->postJson('/api/v1/journalists', ['first_name' => $prenom, 'last_name' => 'Fictif', 'phone' => $numero, 'email' => strtolower($prenom) . '.bis@redaction.example.test', 'media_raw' => 'Autre titre'])->assertCreated()->json('data.id');
+    $ids = pnpSous($role, function () use ($a, $refus, $creer): array {
+        $refus === 'suppression' ? $this->deleteJson("/api/v1/journalists/{$a}")->assertNoContent() : $this->postJson("/api/v1/journalists/{$a}/opt-out")->assertOk();
+
+        return [$creer('Ada'), $creer('Bob')];
+    });
+
+    expect(array_map(pnpMarquee(...), $ids))->toBe([true, false])->and(pnpExport($this))->toBe(['Bob' => '']);
+})->with([
+    'étranger et poste' => ['+32 470 00 00 70 poste 12', '+32 470 00 00 70'],
+    'étranger et second numéro' => ['+41791234567 / 0199000070', '+41 79 123 45 67'],
+    'sans zéro de tête' => ['199000070', '01 99 00 00 70'],
+])->with(['refus à l’écran', 'suppression'])->with('roles');
+
 test('la personne connue de la seule table personnes : sa fiche presse créée après l’effacement est marquée et sort de l’export, pas celle d’un confrère', function (string $champ, string $role) {
     pnpConsole($this);
     DB::table('personnes')->insert(['workspace_id' => $this->ws, 'person_key' => 'p-Ada', 'email' => 'ada@perso.example.test', 'email_hash' => ListeSuppression::empreinte('ada@perso.example.test'), 'first_name' => 'Ada', 'last_name' => 'Fictif',
@@ -247,6 +264,14 @@ test('dans un champ, seuls des numéros entiers comptent : jamais la fin de l’
     'début d’un autre numéro, pas une fin' => ['01 99 00 00 70 / 71 23 45', '0199000071', false],
     'poste, pas une fin' => ['01 99 00 00 70 poste 71', '0199000071', false],
     'étranger, seul' => ['+41 79 123 45 67', '+41791234567', true],
+    'étranger, écrit 00, en second' => ['0199000070, 0041 79 123 45 67', '+41791234567', true],
+    'étranger à cheval' => ['01 99 00 00 41 79 12 34 56 7', '+41791234567', false],
+    'étranger à cheval après 00' => ['01 99 00 00 00 41 79 123 45 67', '+41791234567', false],
+    'étranger, début d’un plus long' => ['+41 79 123 45 678 poste 2', '+41791234567', false],
+    'sans zéro, en second' => ['06 99 00 00 71 / 1 99 00 00 70', '0199000070', true],
+    'sans zéro, à cheval' => ['06 1 99 00 00 70', '0199000070', false],
+    'sans zéro, collé à d’autres chiffres' => ['12199000070', '0199000070', false],
+    'sans zéro, début d’un plus long' => ['1990000701', '0199000070', false],
     'étranger, même fin' => ['01 99 00 00 70 / 07 91 23 45 67', '+41791234567', false],
     'autre numéro' => ['01 99 00 00 70 / 06 99 00 00 71', '0699000072', false],
 ]);

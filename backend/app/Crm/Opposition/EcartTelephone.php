@@ -6,6 +6,7 @@ use App\Crm\Collecte\NumeroOppose;
 use App\Crm\Collecte\OppositionParCanal;
 use App\Crm\Fiche\CanauxContact;
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
+use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Crm\Telephone\NormaliseurTelephone;
 use App\Crm\Telephone\NumerosDuChamp;
 use App\Support\WorkspaceContext;
@@ -255,8 +256,9 @@ final class EcartTelephone
      *
      * @param  list<string>  $numeros  tels qu'inscrits
      * @param  bool  $aInscrire  faux : l'appelant n'inscrit volontairement pas `$numeros` au registre
+     * @param  bool  $relancer  vrai : toute erreur est relancée. Pour qui ne pourra plus recommencer ({@see TransmissionsDuDemandeur::avantDeVider()})
      */
-    public static function marquerPorteurs(array $numeros, ?string $workspaceId = null, ?PersonneDuRefus $personne = null, bool $aInscrire = true): void
+    public static function marquerPorteurs(array $numeros, ?string $workspaceId = null, ?PersonneDuRefus $personne = null, bool $aInscrire = true, bool $relancer = false): void
     {
         $personne = $personne?->connue() === true ? $personne : null;
         if ($numeros === [] && $personne === null) {
@@ -287,6 +289,9 @@ final class EcartTelephone
                 self::dans($espace, static fn () => self::inscrire($espace, $aFermer, 'refus_personne'));
             }
         } catch (Throwable $e) {
+            if ($relancer) {
+                throw $e;
+            }
             for ($cause = $e; $cause !== null; $cause = $cause->getPrevious()) {
                 if ((new self)->causedByConcurrencyError($cause)) {
                     throw $cause;

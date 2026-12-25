@@ -13,6 +13,7 @@ use App\Jobs\LaunchCampaignJob;
 use App\Jobs\LaunchZoneScrapingJob;
 use App\Jobs\MonitorCampaignProgressJob;
 use App\Models\ScrapingCampaign;
+use App\Support\MasquageCoordonnees;
 use App\Support\PanneSansCoordonnee;
 use App\Support\TracePanne;
 use Illuminate\Http\JsonResponse;
@@ -494,7 +495,7 @@ class ScrapingCampaignsController extends ApiController
             'campaign' => new ScrapingCampaignResource($campaign->fresh()),
             'per_source' => $perSource,
             'per_zone' => $perZone,
-            'last_events' => $lastEvents,
+            'last_events' => MasquageCoordonnees::masquerSiRequis($lastEvents),
             'companies_per_minute' => $companiesLastMinute,
         ]);
     }

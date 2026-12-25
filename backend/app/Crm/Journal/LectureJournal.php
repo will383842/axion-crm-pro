@@ -96,11 +96,13 @@ class LectureJournal
             'acteur' => $l->actor_user_id ? ['id' => (string) $l->actor_user_id, 'nom' => $l->acteur_nom] : null,
             'action' => $l->action,
             'ressource' => $l->resource_type ? ['type' => $l->resource_type, 'id' => $l->resource_id] : null,
-            'details' => $masquer ? $this->masquer($details) : $details,
+            'details' => $masquer ? $this->masquer(MasquageCoordonnees::sansProfils($details)) : $details,
         ];
     }
 
     /**
+     * Appelé APRÈS les liens (`sansProfils`) : l'un d'eux peut contenir une adresse.
+     *
      * @param  array<array-key, mixed>  $d
      * @return array<array-key, mixed>
      */
@@ -111,9 +113,8 @@ class LectureJournal
                 $d[$cle] = $this->masquer($valeur);
             } elseif (is_string($cle) && preg_match('/^(ip|adresse_ip|adresse|empreinte)/i', $cle) === 1) {
                 $d[$cle] = '***';
-            } elseif (is_string($valeur)) {
-                $texte = MasquageCoordonnees::sansProfil($valeur); // les liens d'abord : l'un d'eux peut contenir une adresse
-                $d[$cle] = str_contains($texte, '@') ? MasquageCoordonnees::email($texte) : $texte;
+            } elseif (is_string($valeur) && str_contains($valeur, '@')) {
+                $d[$cle] = MasquageCoordonnees::email($valeur);
             }
         }
 

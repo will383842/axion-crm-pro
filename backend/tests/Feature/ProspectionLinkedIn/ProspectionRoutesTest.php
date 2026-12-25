@@ -221,6 +221,35 @@ test('opposition : une adresse partagée est reconnue malgré une espace, la cas
     }
 });
 
+test('opposition : adresse partagée dans un champ à deux adresses, ou sous un domaine accentué en majuscules, reconnue ; une voisine ne l\'est pas', function (string $sienne, string $collegue, bool $inscrite) {
+    foreach (LIC_MODES as $mode) {
+        $ws = $this->espace->id;
+        $x = Str::lower(Str::random(6));
+        [$sienne2, $collegue2] = [str_replace('zoe', "zoe{$x}", $sienne), str_ireplace('zoe', "zoe{$x}", $collegue)];
+        licContact($ws, "Zoe {$x}", $sienne2, "https://www.linkedin.com/in/exemple-{$x}");
+        licContact($ws, "Collegue {$x}", $collegue2, null);
+        $p = licProspect($ws, $this->proprio->id, ['linkedin_slug' => "exemple-{$x}"]);
+        licSous($mode);
+        $this->actingAs($this->proprio)->postJson(LIC_BASE . "/prospects/{$p}/gestes", ['geste' => 'opposition'], ['Idempotency-Key' => licCle()])->assertOk();
+        DB::statement('RESET ROLE');
+        expect(licInscrit($ws, "exemple-{$x}"))->toBeTrue($mode)->and(licInscrit($ws, '', $sienne2))->toBe($inscrite, $mode);
+    }
+})->with([
+    'deux adresses' => ['zoe@example.test', 'accueil@example.test, zoe@example.test', false],
+    'deux adresses, espace insécable' => ['zoe@example.test', "Zoe@Example.test\u{00A0}accueil@example.test", false],
+    'domaine accentué en majuscules' => ['zoe@xn--socit-esab.test', 'ZOE@SOCIÉTÉ.TEST', false],
+    'témoin : une voisine dans le champ' => ['zoe@example.test', 'accueil@example.test, zoe.b@example.test', true],
+    'témoin : accents retirés, un autre domaine' => ['zoe@socit.test', 'zoe@société.test', true],
+]);
+
+test('opposition : l\'adresse du contact relié est nettoyée de ses espaces, jamais collée au mot qui la précède', function (string $brute, ?string $attendue) {
+    $ws = $this->espace->id;
+    $p = licProspect($ws, $this->proprio->id, ['linkedin_slug' => 'exemple-espace', 'contact_id' => licContact($ws, 'Espace', $brute, null)]);
+    $this->actingAs($this->proprio)->postJson(LIC_BASE . "/prospects/{$p}/gestes", ['geste' => 'opposition'], ['Idempotency-Key' => licCle()])->assertOk();
+    expect(licInscrit($ws, 'exemple-espace'))->toBeTrue()
+        ->and(DB::table('envoi_oppositions_registre')->where('workspace_id', $ws)->pluck('empreinte')->all())->toBe($attendue === null ? [] : [ListeSuppression::empreinte($attendue)]);
+})->with([["zed\u{00A0}@example.test\u{00A0}", 'zed@example.test'], ["\u{FEFF}zed@example.test", 'zed@example.test'], ["Nom\u{00A0}zed@example.test", null]]);
+
 test('opposition sans adresse connue ⇒ registre LinkedIn seul, 0 événement', function () {
     foreach (LIC_MODES as $mode) {
         $p = licProspect($this->espace->id, $this->proprio->id, ['linkedin_slug' => 'exemple-sans-adresse-' . $mode]);

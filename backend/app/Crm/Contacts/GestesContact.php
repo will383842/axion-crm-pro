@@ -2,6 +2,7 @@
 
 namespace App\Crm\Contacts;
 
+use App\Crm\Doublons\FusionFiches;
 use App\Crm\Doublons\VerrousContacts;
 use App\Crm\Identite\CleDePersonne;
 use App\Crm\Opposition\EcartTelephone;
@@ -70,6 +71,13 @@ final class GestesContact
                 if ($cle !== null) {
                     $maj['person_key'] = $cle;
                 }
+            }
+            // Un refus reçu sous l'adresse remplacée ne vit que sur elle : ce jour, gardé sur la fiche, le fait suivre si une fusion s'annule. Rien d'autre
+            // ne le lit : il ne ferme pas la nouvelle adresse. Un rebond n'est pas un refus.
+            $ancienne = is_string($ligne->email) ? $ligne->email : null;
+            if (array_key_exists('email', $maj) && $ancienne !== null && mb_strtolower(trim($ancienne)) !== mb_strtolower(trim((string) $maj['email']))
+                && (new StatutOpposition)->pourLignes($workspaceId, [['email' => $ancienne, 'siren' => null]], sansRebondsDurs: true)[0]['opposee']) {
+                $maj['metadata'] = DB::raw("COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('" . FusionFiches::CLE_REFUS_ADRESSE . "', '" . now('Europe/Paris')->toDateString() . "')");
             }
             $maj['field_origins'] = json_encode($origines, JSON_THROW_ON_ERROR);
             $maj['updated_at'] = now();

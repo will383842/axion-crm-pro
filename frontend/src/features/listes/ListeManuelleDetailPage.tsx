@@ -105,8 +105,8 @@ export function ListeManuelleDetailPage() {
   // DM1-CIB — export de la liste entière (tous les membres, page après page).
   const exportListe = useMutation({
     mutationFn: async () => {
-      const tous = await chargerTousLesMembres(id);
-      return exporterMembres(`liste-${id}.csv`, tous);
+      const { membres: tous, total: compte } = await chargerTousLesMembres(id);
+      return exporterMembres(`liste-${id}.csv`, tous, compte);
     },
     onSuccess: (bilan) => toast.success(bilan),
     onError: (e) => toast.error(messageServeur(e) ?? (e instanceof Error && !('response' in e) ? e.message : 'Export impossible.')),

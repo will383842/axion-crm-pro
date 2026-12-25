@@ -23,6 +23,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use stdClass;
+use Throwable;
 
 /**
  * MC-04 — application d'un contact transmis par un apporteur, APRÈS la décision d'un humain (plan 14 §5.1-5.3).
@@ -95,7 +96,13 @@ final class AppliquerEnrichissement
         $lot = $choix['lot'] ?? (string) Str::uuid();
         try {
             $applique = WorkspaceContext::run($espace, fn (): bool => DB::transaction(
-                fn (): bool => $this->dansTransaction($espace, $enrichissementId, $par, $choix, $lot),
+                function () use ($espace, $enrichissementId, $par, $choix, $lot): bool {
+                    try {
+                        return $this->dansTransaction($espace, $enrichissementId, $par, $choix, $lot);
+                    } catch (Throwable $e) {
+                        throw EcartTelephone::interblocage($e) ?? $e; // sinon, il ne serait pas rejoué
+                    }
+                },
                 self::ESSAIS,
             ));
         } catch (QueryException $e) {
@@ -551,8 +558,8 @@ final class AppliquerEnrichissement
         if ($corrigee !== null) { // le temps de cette transaction : vidée avec le reste
             DB::update('UPDATE reseau_enrichissements SET charge = charge || ?::jsonb WHERE workspace_id = ? AND id = ?', [json_encode([self::CORRIGEE => $corrigee], JSON_THROW_ON_ERROR), $espace, $id]);
         }
-        TransmissionsDuDemandeur::avantDeVider($espace, $carnet, $id, $connues);
-        DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $id)->update(['statut' => 'opposee', 'charge' => '{}', 'candidats' => '[]',
+        $reste = TransmissionsDuDemandeur::avantDeVider($espace, $carnet, $id, $connues);
+        DB::table('reseau_enrichissements')->where('workspace_id', $espace)->where('id', $id)->update(['statut' => 'opposee', 'charge' => json_encode((object) $reste, JSON_THROW_ON_ERROR), 'candidats' => '[]',
             'lot_id' => $carnet === null ? null : ReseauEnrichissementIngest::empreinteCarnet($carnet), 'updated_at' => now()]);
         if ($carnet !== null) {
             $this->reception->ecarterCarnet($espace, $carnet);

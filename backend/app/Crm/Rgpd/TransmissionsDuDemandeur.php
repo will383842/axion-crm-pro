@@ -7,6 +7,7 @@ use App\Crm\Identite\CleDePersonne;
 use App\Crm\Ingest\AppliquerEnrichissement;
 use App\Crm\Ingest\ReseauEnrichissementIngest;
 use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\LecturesDuReleve;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Outbound\OppositionSortante;
@@ -14,8 +15,10 @@ use App\Crm\Outbound\TransmissionsDeLaPersonne;
 use App\Crm\Propositions\Propositions;
 use App\Crm\Taxonomy;
 use App\Services\Dedup\DeduplicationService;
+use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use stdClass;
@@ -40,7 +43,7 @@ use stdClass;
  * rebondi, ou un humain l'a corrigée).
  *
  * @phpstan-type Sienne array{id: int, ref: string, statut: string, charge: array<string, mixed>, versions: array<int, array<string, mixed>>, partagee: bool, appliquee: bool, cible: ?int, recu_le: string, information: ?string}
- * @phpstan-type Releve array{siennes: list<Sienne>, a_verifier: int, a_verifier_ids: list<int>, fiches: list<int>, telephones: list<string>, adresses: list<string>, douteuses: list<string>, cles_nom: list<string>, noms: list<string>}
+ * @phpstan-type Releve array{siennes: list<Sienne>, a_verifier: int, a_verifier_ids: list<int>, fiches: list<int>, telephones: list<string>, adresses: list<string>, douteuses: list<string>, cles_nom: list<string>, noms: list<string>, partages: list<string>}
  */
 final class TransmissionsDuDemandeur
 {
@@ -55,6 +58,17 @@ final class TransmissionsDuDemandeur
      * la personne. Ni le nom, ni rien qui le laisse deviner.
      */
     private const NOM_EFFACE = 'nom_efface';
+
+    /**
+     * Sur la demande d'opposition (`metadata`), quand une transmission de la personne est vidée, ou refusée à l'arrivée, avant le traitement : ce que cette ligne
+     * ne dira plus. Des oui ou non : ni nom, ni coordonnée.
+     */
+    private const TRANSMISSION_VIDEE = 'transmission_videe';
+
+    private const AUTRE_NOM = 'autre_nom_a_l_adresse';
+
+    /** Clé de la `charge` d'une ligne vidée : voir {@see self::fichesDAutrui()}. */
+    private const FICHES_D_AUTRUI = 'fiches_d_un_autre_nom';
 
     private const EN_FILE = ['a_valider', 'a_arbitrer', 'remplacee'];
 
@@ -133,6 +147,7 @@ final class TransmissionsDuDemandeur
      * À relever AVANT de masquer quoi que ce soit : ses transmissions, et les numéros et le nom qu'elles lui donnent (anti-réinsertion).
      * Un numéro qu'une autre transmission donne à un autre nom n'est pas rendu, ni une adresse qu'un autre nom porte aussi, dans N'IMPORTE QUEL espace :
      * une adresse opposée l'est partout. `douteuses` : ces adresses, à compter sans dire où ; jamais opposées, et elles ne font marquer personne.
+     * `partages` : ces numéros.
      *
      * @return Releve
      */
@@ -152,15 +167,24 @@ final class TransmissionsDuDemandeur
             }
             $fiches = array_keys($siennesFiches);
             $numeros = $valeurs('telephone', $siennes, $siennesFiches);
-            $lecture = new TransmissionsDeLaPersonne;
-            $aUnAutre = static fn (string $n): bool => array_filter($elle->noms(), static fn (string $nom): bool => ! $lecture->autreNomAuNumero($espace, [$n], $nom)) === [];
+            $partages = array_values(array_filter($numeros, static fn (string $n): bool => self::donneAUnAutre($espace, $n, $elle->noms())));
 
-            return ['siennes' => $siennes, 'a_verifier' => $aVerifier, 'a_verifier_ids' => $lignesAVerifier, 'fiches' => $fiches, 'telephones' => array_values(array_filter($numeros, static fn (string $n): bool => ! $aUnAutre($n))),
+            return ['siennes' => $siennes, 'a_verifier' => $aVerifier, 'a_verifier_ids' => $lignesAVerifier, 'fiches' => $fiches, 'telephones' => array_values(array_diff($numeros, $partages)), 'partages' => $partages,
                 'adresses' => $adresses, 'douteuses' => array_values(array_diff($autresAdresses, $adresses)),
                 'cles_nom' => $fiches === [] ? [] : array_values(array_map('strval', DB::table('contacts')->where('workspace_id', $espace)->whereIn('id', $fiches)
                     ->whereRaw('(deleted_at IS NULL OR deleted_at IS NOT NULL)')->selectRaw('DISTINCT ' . EffacementCoordonneesFiches::CLE_NOM . ' AS cle')->pluck('cle')->all())),
                 'noms' => $noms];
         });
+    }
+
+    /**
+     * La file de cet espace donne-t-elle ce numéro à quelqu'un d'autre, sous chacun de ses noms ?
+     *
+     * @param  list<string>  $noms
+     */
+    private static function donneAUnAutre(string $espace, string $numero, array $noms): bool
+    {
+        return array_filter($noms, static fn (string $nom): bool => ! (new TransmissionsDeLaPersonne)->autreNomAuNumero($espace, [$numero], $nom)) === [];
     }
 
     /**
@@ -188,7 +212,7 @@ final class TransmissionsDuDemandeur
      */
     public function relever(string $espace, string $email, ?string $personKey = null): array
     {
-        $lu = $this->lire($espace, $email, $personKey);
+        $lu = LecturesDuReleve::pendant(fn (): array => $this->lire($espace, $email, $personKey));
         $vu = $this->releves[$espace] ?? null;
         if ($vu !== null) {
             $lu['siennes'] = array_values(array_column($lu['siennes'], null, 'id') + array_column($vu['siennes'], null, 'id'));
@@ -196,7 +220,7 @@ final class TransmissionsDuDemandeur
             $lu['douteuses'] = array_values(array_unique([...$lu['douteuses'], ...$vu['douteuses'], ...array_diff($vu['adresses'], $lu['adresses'])]));
             $lu['adresses'] = array_values(array_diff($lu['adresses'], $lu['douteuses']));
             $lu['fiches'] = array_values(array_unique([...$lu['fiches'], ...$vu['fiches']]));
-            foreach (['a_verifier_ids', 'telephones', 'cles_nom', 'noms'] as $cle) {
+            foreach (['a_verifier_ids', 'telephones', 'cles_nom', 'noms', 'partages'] as $cle) {
                 $lu[$cle] = array_values(array_unique([...$lu[$cle], ...$vu[$cle]]));
             }
         }
@@ -255,13 +279,234 @@ final class TransmissionsDuDemandeur
      * Ses numéros connus des seules transmissions : ses fiches qui les portent refusent aussi les appels. Son nom est donné : jamais celles d'un autre.
      *
      * @param  array{telephones: list<string>, noms: list<string>, douteuses: list<string>, ...}  $releve
-     * @param  bool  $derniereChance  vrai : rien ne repassera après. Ces numéros entrent aussi au registre, et toute erreur est relancée
+     * @param  ?string  $videe  l'espace d'une transmission qu'on va vider : rien ne repassera après. Ces numéros entrent aussi au registre, et toute erreur est relancée
+     * @param  bool  $doute  avec `$videe` : on ne sait plus qui s'oppose à cette adresse, ces numéros restent ouverts
+     * @return list<string> numéros que cette transmission seule donnait, et laissés ouverts : quelqu'un d'autre les porte, ou c'est un standard
      */
-    public function fermerSesNumeros(string $email, array $releve, bool $derniereChance = false): void
+    public function fermerSesNumeros(string $email, array $releve, ?string $videe = null, bool $doute = false): array
     {
+        $laisses = [];
         if ($releve['telephones'] !== [] && $releve['noms'] !== []) {
-            EcartTelephone::marquerPorteurs($releve['telephones'], null, PersonneDuRefus::parNoms($releve['noms'], [$email])->sansSuivre($releve['douteuses']), aInscrire: $derniereChance, relancer: $derniereChance);
+            $elle = PersonneDuRefus::parNoms($releve['noms'], [$email])->sansSuivre($releve['douteuses']);
+            $horsFiches = EcartTelephone::marquerPorteurs($releve['telephones'], null, $elle, aInscrire: $videe !== null, videe: $videe);
+            if ($doute) {
+                return array_map('strval', array_keys($horsFiches));
+            }
+            $aDAutres = self::auxCandidatsOuMedias($email, $releve['noms'], array_values(array_diff(array_map('strval', array_keys(array_filter($horsFiches))), $elle->numeros()))); // ceux qu'une fiche à elle porte ailleurs sont à elle
+            foreach ($horsFiches as $numero => $seul) { // la ligne vidée, plus rien ne le garderait : opposé partout, comme quand la demande est traitée avant
+                if ($seul && ! in_array((string) $numero, $aDAutres, true)
+                    && array_filter(EffacementCoordonneesFiches::espaces(), static fn (string $ws): bool => self::donneAUnAutre($ws, (string) $numero, $releve['noms'])) === []) {
+                    app(DeduplicationService::class)->addOptOut(null, (string) $numero, source: OppositionSortante::SOURCE_ADRESSE_LIEE, reason: 'gdpr_art21', marquer: false);
+                } else {
+                    $laisses[] = (string) $numero;
+                }
+            }
         }
+
+        return $laisses;
+    }
+
+    /**
+     * Ceux de ces numéros que porte un candidat d'un autre nom, ou un média, dans n'importe quel espace, vivier compris. Refusés, ils le seraient pour eux aussi.
+     * Sauf un numéro lu sur une fiche à elle, où qu'elle soit : il est à elle, donc toujours refusé.
+     *
+     * @param  list<string>  $noms  les siens
+     * @param  list<string>  $numeros
+     * @return list<string>
+     */
+    public static function auxCandidatsOuMedias(string $email, array $noms, array $numeros): array
+    {
+        if ($numeros === []) {
+            return [];
+        }
+        $elle = PersonneDuRefus::parNoms($noms, [$email]);
+        $portes = [];
+        foreach ([...EffacementCoordonneesFiches::espaces(), ...self::vivier()] as $ws) {
+            $reste = array_values(array_diff($numeros, $portes));
+            $portes = $reste === [] ? $portes : [...$portes, ...WorkspaceContext::run($ws, static fn (): array => $elle->autresCandidatsOuMedias($ws, $reste))];
+        }
+
+        if ($portes === []) {
+            return []; // le cas ordinaire : pas une lecture de plus
+        }
+        $candidatures = array_filter(self::candidatures($email), static fn (stdClass $c): bool => $elle->sonNomEntier((string) $c->nom));
+        $siens = [...self::numerosDeSesFiches($email), ...array_merge([], ...array_map(static fn (stdClass $c): array => PersonneDuRefus::numerosDe((string) $c->phone), $candidatures))];
+
+        return array_values(array_filter($portes, static fn (string $n): bool => array_intersect(PersonneDuRefus::numerosDe($n), $siens) === []));
+    }
+
+    /**
+     * Les numéros de ses fiches à cette adresse (contacts, corbeille comprise, et `personnes`), lus DANS chaque espace, vivier compris : sous le rôle de
+     * l'application, une lecture faite hors d'un espace ne le voit pas.
+     *
+     * @return list<string> sous une seule écriture
+     */
+    private static function numerosDeSesFiches(string $email): array
+    {
+        $lus = array_map(static fn (string $ws): array => WorkspaceContext::run($ws, static fn (): array => EffacementCoordonneesFiches::telephonesDesContacts($email, $ws)), [...EffacementCoordonneesFiches::espaces(), ...self::vivier()]);
+
+        return array_values(array_unique(array_merge([], ...array_map(PersonneDuRefus::numerosDe(...), array_merge([], ...$lus)))));
+    }
+
+    /**
+     * Les candidatures à cette adresse, ou à la clé qui en vient, corbeille comprise : à elle si elles portent son nom.
+     *
+     * @return list<stdClass> `repere`, `phone`, `nom`, `created_at`
+     */
+    public static function candidatures(string $email): array
+    {
+        return array_merge([], ...array_map(static fn (string $ws): array => WorkspaceContext::run($ws, static fn (): array => array_values(DB::select(
+            "SELECT 'candidature:' || id AS repere, phone, created_at, " . PersonneDuRefus::nomSql("concat_ws(' ', first_name, last_name)") . ' AS nom FROM candidates WHERE workspace_id = ? AND (email = ?::citext OR person_key = ?)',
+            [$ws, $email, CleDePersonne::pour($email)],
+        ))), self::vivier()));
+    }
+
+    /**
+     * Fiches presse et candidatures à son adresse : à elle si elles portent son nom entier ; sous un autre nom, une initiale ou sans nom, c'est un doute.
+     *
+     * Ses transmissions donnent son nom. Sinon, on ne sait pas qui parle : dès que deux noms différents sont connus à l'adresse, où que ce soit et même sur une
+     * fiche sans numéro, tout est un doute. Aucune lecture s'il n'y a aucun numéro à juger.
+     *
+     * Une de ses transmissions a disparu depuis sa demande : si un autre nom était alors connu à l'adresse, tout est un doute ; sinon, seulement les fiches créées
+     * après la demande.
+     *
+     * L'adresse était déjà opposée, ou une personne y est déjà à l'écart : des transmissions ont pu y disparaître sans demande où le noter. Tout est un doute,
+     * sauf la fiche à son nom dont sa propre transmission donne aussi le numéro.
+     *
+     * @param  list<string>  $noms  ceux que ses transmissions lui donnent
+     * @param  list<stdClass>  $lignes  `repere`, `phone`, `nom`, `created_at`
+     * @param  list<string>  $transmis  les numéros que ses transmissions donnent, sous une seule écriture
+     * @param  array{depuis: ?string, autre_nom: bool, ecartee: bool}  $traces  de tous les espaces, voir {@see self::traces()}
+     * @return array{siens: list<string>, douteux: list<string>} leurs numéros, tels qu'écrits
+     */
+    public static function autresFiches(string $email, array $noms, array $lignes, array $transmis, array $traces): array
+    {
+        $r = ['siens' => [], 'douteux' => []];
+        $aJuger = array_filter($lignes, static fn (stdClass $l): bool => trim((string) $l->phone) !== '');
+        if ($aJuger === []) {
+            return $r;
+        }
+        $dejaOpposee = $traces['ecartee'] || DB::table('opt_out')->where('email_hash', ListeSuppression::empreinte($email))->where('reason', 'gdpr_art21')->exists();
+        $elle = $traces['autre_nom'] || ($dejaOpposee && $noms === []) ? null : ($noms === [] ? self::seulNomALAdresse($email, array_map(static fn (stdClass $l): string => (string) $l->nom, $lignes)) : PersonneDuRefus::parNoms($noms, []));
+        if ($elle !== null && self::unAutreDejaConnu(array_map(static fn (stdClass $l): string => (string) $l->repere, $lignes))) {
+            $elle = null;
+        }
+        foreach ($aJuger as $l) {
+            $tropRecente = $traces['depuis'] !== null && ($l->created_at === null || Carbon::parse($l->created_at)->greaterThan(Carbon::parse($traces['depuis'])));
+            $doute = $tropRecente || ($dejaOpposee && array_intersect(PersonneDuRefus::numerosDe((string) $l->phone), $transmis) === []);
+            $r[! $doute && $elle?->sonNomEntier((string) $l->nom) === true ? 'siens' : 'douteux'][] = (string) $l->phone;
+        }
+
+        return $r;
+    }
+
+    /**
+     * Ce qu'un espace retient des transmissions disparues de cette adresse, en une ligne : sur ses demandes, depuis quand et si un autre nom était connu ; et si
+     * une personne y est mise à l'écart (des transmissions ont pu y disparaître sans demande où le noter). À lire DANS chaque espace, vivier compris.
+     *
+     * @return array{0: string, 1: list<string>} colonnes `depuis`, `autre_nom`, `ecartee`
+     */
+    public static function traces(string $espace, string $email): array
+    {
+        return ["SELECT min(requested_at) FILTER (WHERE metadata @> ?::jsonb) AS depuis, COALESCE(bool_or(metadata @> ?::jsonb), false) AS autre_nom,
+                EXISTS (SELECT 1 FROM personnes WHERE workspace_id = ? AND email_hash = ? AND opposition_at IS NOT NULL) AS ecartee
+            FROM rgpd_requests WHERE workspace_id = ? AND type = 'opposition' AND subject_email = ?::citext AND status NOT IN ('rejected', 'expired')",
+            [self::marque(self::TRANSMISSION_VIDEE), self::marque(self::AUTRE_NOM), $espace, ListeSuppression::empreinte($email), $espace, $email]];
+    }
+
+    private static function marque(string $cle): string
+    {
+        return json_encode([$cle => true], JSON_THROW_ON_ERROR);
+    }
+
+    /**
+     * Une ligne vidée désigne-t-elle l'une de ces fiches de l'adresse comme portant un AUTRE nom que le sien ({@see self::fichesDAutrui()}) ? Deux personnes y
+     * étaient donc connues : tout y est un doute.
+     *
+     * @param  list<string>  $reperes
+     */
+    private static function unAutreDejaConnu(array $reperes): bool
+    {
+        foreach (EffacementCoordonneesFiches::espaces() as $ws) {
+            if (WorkspaceContext::run($ws, static fn (): array => DB::select(
+                "SELECT 1 FROM reseau_enrichissements WHERE workspace_id = ? AND statut = 'opposee' AND jsonb_exists_any(charge -> ?::text, ?::text[]) LIMIT 1",
+                [$ws, self::FICHES_D_AUTRUI, '{' . implode(',', $reperes) . '}'],
+            )) !== []) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Une ligne va être vidée à une adresse qui n'est pas opposée : aucune demande n'y retiendra rien. Elle garde donc le numéro interne des fiches presse et
+     * candidatures de cette adresse qui portent un autre nom que le sien : si la personne s'y oppose plus tard, on saura qu'elles ne sont peut-être pas à elle.
+     * Ni nom, ni coordonnée.
+     *
+     * @param  list<string>  $noms  ceux de la ligne à cette adresse
+     * @return list<string> « presse:12 », « candidature:5 »
+     */
+    private static function fichesDAutrui(string $adresse, array $noms): array
+    {
+        if ($noms === []) {
+            return []; // une adresse que la ligne ne porte pas
+        }
+        $nom = PersonneDuRefus::nomSql("concat_ws(' ', first_name, last_name)");
+        $lire = static fn (string $ws, string $sql, array $valeurs): array => WorkspaceContext::run($ws, static fn (): array => DB::select($sql, $valeurs));
+        $fiches = self::candidatures($adresse);
+        foreach (EffacementCoordonneesFiches::espaces() as $ws) {
+            array_push($fiches, ...$lire($ws, "SELECT 'presse:' || id AS repere, {$nom} AS nom FROM journalists WHERE workspace_id = ? AND (email = ?::citext OR contact_id IN (SELECT id FROM contacts WHERE workspace_id = ? AND email = ?::citext))
+                AND (deleted_at IS NULL OR deleted_at IS NOT NULL)", [$ws, $adresse, $ws, $adresse]));
+        }
+        $dAutrui = array_filter($fiches, static fn (stdClass $f): bool => array_filter($noms, static fn (string $n): bool => PersonneDuRefus::nomsDifferents($n, (string) $f->nom)) !== []);
+
+        return array_values(array_unique(array_map(static fn (stdClass $f): string => (string) $f->repere, $dAutrui)));
+    }
+
+    /**
+     * Une transmission a disparu avant le traitement quand deux noms étaient connus à l'adresse : celle qui reste est peut-être à l'autre personne, les numéros
+     * qu'elle seule donne sont un doute. Pas ceux d'une fiche à cette adresse (contact, `personnes`), dans n'importe quel espace.
+     *
+     * @param  list<string>  $transmis  les numéros des transmissions
+     * @return list<string> les douteux, sous une seule écriture
+     */
+    public static function transmisDouteux(string $email, array $transmis, bool $autreNom): array
+    {
+        return $transmis === [] || ! $autreNom ? [] : array_values(array_diff($transmis, self::numerosDeSesFiches($email)));
+    }
+
+    /**
+     * La personne de cette adresse, si un seul nom y est connu : contacts, presse, `personnes`, file, candidatures, vivier compris. Null si deux y répondent.
+     *
+     * @param  list<string>  $noms  ceux qu'on tient d'ailleurs : ses fiches presse, la transmission qui va disparaître
+     */
+    private static function seulNomALAdresse(string $email, array $noms): ?PersonneDuRefus
+    {
+        $cle = CleDePersonne::pour($email);
+        $elle = LecturesDuReleve::pendant(static fn (): PersonneDuRefus => (new TransmissionsDeLaPersonne)->entiere(PersonneDuRefus::parAdresse($email, $cle), [])); // ne lit ni les candidatures, ni le vivier
+        $nom = PersonneDuRefus::nomSql("concat_ws(' ', first_name, last_name)") . ' AS nom';
+        foreach (self::vivier() as $ws) { // les deux tables en une lecture
+            array_push($noms, ...array_map(static fn (stdClass $l): string => (string) $l->nom, WorkspaceContext::run($ws, static fn (): array => DB::select(
+                "SELECT {$nom} FROM personnes WHERE workspace_id = ? AND (email = ?::citext OR email_hash = ? OR person_key = ?) UNION SELECT {$nom} FROM candidates WHERE workspace_id = ? AND (email = ?::citext OR person_key = ?)",
+                [$ws, $email, ListeSuppression::empreinte($email), $cle, $ws, $email, $cle],
+            ))));
+        }
+        $noms = array_values(array_unique(array_filter([...$elle->noms(), ...$noms], static fn (string $n): bool => trim($n) !== '')));
+        foreach ($noms as $a) {
+            if ($elle->ambigue() || array_filter($noms, static fn (string $b): bool => PersonneDuRefus::nomsDifferents($a, $b)) !== []) {
+                return null;
+            }
+        }
+
+        return PersonneDuRefus::parNoms($noms, []);
+    }
+
+    /** @return list<string> l'espace du vivier, que `espaces()` ne rend pas ; corbeille comprise */
+    public static function vivier(): array
+    {
+        return array_values(array_map('strval', DB::table('workspaces')->where('slug', Taxonomy::VIVIER_WORKSPACE_SLUG)
+            ->whereRaw('(deleted_at IS NULL OR deleted_at IS NOT NULL)')->pluck('id')->all()));
     }
 
     // ── L'opposition (art. 21) ──────────────────────────────────────────────
@@ -270,18 +515,20 @@ final class TransmissionsDuDemandeur
      * Ferme ce que ses transmissions relient à elle : ses autres adresses, si personne d'autre ne les porte, et ses fiches, qui refusent les appels.
      *
      * @param  Releve  $releve
+     * @return list<string> voir {@see self::fermerSesNumeros()}
      */
-    public function opposer(string $espace, string $email, array $releve, string $source, string $reason, bool $derniereChance = false): void
+    public function opposer(string $espace, string $email, array $releve, string $source, string $reason, bool $avantDeVider = false, bool $doute = false): array
     {
         foreach ($releve['adresses'] as $adresse) {
             app(DeduplicationService::class)->addOptOut($adresse, null, source: $source, reason: $reason, scopes: DeduplicationService::UNIVERS_OPPOSITION);
         }
-        WorkspaceContext::run($espace, static function () use ($espace, $releve): void {
+        $releve['fiches'] === [] || WorkspaceContext::run($espace, static function () use ($espace, $releve): void {
             foreach ($releve['fiches'] as $fiche) {
                 EcartTelephone::marquerFiche($espace, $fiche);
             }
         });
-        $this->fermerSesNumeros($email, $releve, $derniereChance);
+
+        return $this->fermerSesNumeros($email, $releve, $avantDeVider ? $espace : null, $doute);
     }
 
     /**
@@ -294,8 +541,9 @@ final class TransmissionsDuDemandeur
      * @param  ?int  $ligne  la transmission qu'on décide
      * @param  list<stdClass>  $connues  ce qu'on sait d'elle par ailleurs (`email`)
      * @param  ?array<string, mixed>  $arrivee  la personne d'une transmission refusée à l'arrivée : elle n'est pas en base, et n'y sera pas
+     * @return array<string, list<string>> ce que la `charge` de la ligne vidée garde, presque toujours rien : voir {@see self::fichesDAutrui()}
      */
-    public static function avantDeVider(string $espace, ?string $carnet, ?int $ligne, array $connues = [], ?array $arrivee = null): void
+    public static function avantDeVider(string $espace, ?string $carnet, ?int $ligne, array $connues = [], ?array $arrivee = null): array
     {
         $charges = DB::table('reseau_enrichissements')->where('workspace_id', $espace)
             ->where(static fn (Builder $q): Builder => $q->where('id', $ligne)->orWhereRaw("charge->>'carnet_ref' = ?", [$carnet]))->pluck('charge')->all();
@@ -303,21 +551,61 @@ final class TransmissionsDuDemandeur
         $adresses = array_values(array_unique(array_filter(array_map(static fn (mixed $a): string => mb_strtolower(trim((string) $a)), [...array_column($personnes, 'email'), ...array_column($connues, 'email')]))));
         sort($adresses);
         $statuts = (new StatutOpposition)->pourLignes($espace, array_map(static fn (string $a): array => ['email' => $a, 'siren' => null], $adresses), sansRebondsDurs: true, sansEffacements: true);
+        $dAutrui = [];
+        $comptes = []; // un numéro laissé ouvert ne compte qu'une fois, même donné par deux chemins ou à deux adresses
         foreach ($adresses as $i => $adresse) {
             if (! in_array('art21', $statuts[$i]['motifs'], true)) {
+                $ici = array_filter($personnes, static fn (array $p): bool => mb_strtolower(trim((string) ($p['email'] ?? ''))) === $adresse);
+                array_push($dAutrui, ...self::fichesDAutrui($adresse, array_merge([], ...array_map(static fn (array $p): array => self::parNom($p)->noms(), array_values($ici)))));
+
                 continue;
             }
             $t = new self(opposition: true);
-            $releve = $t->relever($espace, $adresse);
-            if ($arrivee !== null && mb_strtolower(trim((string) ($arrivee['email'] ?? ''))) === $adresse) {
-                $releve = self::avecArrivee($releve, $adresse, $arrivee);
-            }
-            $t->opposer($espace, $adresse, $releve, OppositionSortante::SOURCE_ADRESSE_LIEE, 'gdpr_art21', derniereChance: true);
-            $aVerifier = $releve['a_verifier'] + count($releve['douteuses']);
+            [$releve, $autreNom, $aUnAutre] = LecturesDuReleve::pendant(static function () use ($t, $espace, $adresse, $arrivee, $personnes): array {
+                $releve = $t->relever($espace, $adresse);
+                $noms = array_map(static fn (array $p): array => self::parNom($p)->noms(), $personnes);
+                $autreNom = self::seulNomALAdresse($adresse, array_merge([], ...$noms)) === null;
+                if ($arrivee === null || mb_strtolower(trim((string) ($arrivee['email'] ?? ''))) !== $adresse) {
+                    return [$releve, $autreNom, false];
+                }
+                // Les transmissions relevées sont celles d'un autre nom que la personne qui arrive : laquelle des deux s'oppose, on ne le sait pas.
+                $aUnAutre = $releve['siennes'] !== [] && array_filter($releve['noms'], static fn (string $n): bool => PersonneDuRefus::nomsDifferents($n, $noms[0][0] ?? '')) !== []; // `$personnes` commence par elle
+
+                return [self::avecArrivee($releve, $adresse, $arrivee), $autreNom, $aUnAutre];
+            });
+            // Noter d'abord : toujours. Une désinscription ou une plainte ferme aussi l'adresse : d'autres ont pu y être refusés avant, sans trace.
+            $doute = self::noterVidage($espace, $adresse, $autreNom) || $aUnAutre || array_diff($statuts[$i]['motifs'], ['art21']) !== [];
+            $laisses = $t->opposer($espace, $adresse, $releve, OppositionSortante::SOURCE_ADRESSE_LIEE, 'gdpr_art21', avantDeVider: true, doute: $doute);
+            $ouverts = array_diff(array_unique([...$laisses, ...array_merge([], ...array_map(PersonneDuRefus::numerosDe(...), $releve['partages']))]), $comptes);
+            $comptes = [...$comptes, ...$ouverts];
+            $aVerifier = $releve['a_verifier'] + count($releve['douteuses']) + count($ouverts);
             if ($aVerifier > 0) { // aucune coordonnée au journal
                 Log::warning('rgpd.transmissions_a_verifier', ['workspace_id' => $espace, 'transmissions' => $aVerifier, 'motif' => 'gdpr_art21']);
             }
         }
+
+        return $dAutrui === [] ? [] : [self::FICHES_D_AUTRUI => array_values(array_unique($dAutrui))];
+    }
+
+    /**
+     * Le traitement ne verra plus cette ligne : la demande retient qu'elle a existé, et si un autre nom était alors connu à l'adresse.
+     *
+     * @return bool une transmission y avait peut-être déjà disparu, et son nom avec elle : celle-ci est peut-être à une autre personne, on ne sait plus qui s'oppose
+     */
+    private static function noterVidage(string $espace, string $adresse, bool $autreNom): bool
+    {
+        $marques = [self::TRANSMISSION_VIDEE => true] + ($autreNom ? [self::AUTRE_NOM => true] : []);
+        // Une demande sans détail peut porter « [] », qui ne garderait pas la clé.
+        $notees = DB::select(
+            "WITH d AS (SELECT id, metadata @> ?::jsonb OR EXISTS (SELECT 1 FROM opt_out o WHERE o.email_hash = ? AND o.created_at <= rgpd_requests.created_at)
+                OR EXISTS (SELECT 1 FROM personnes p WHERE p.workspace_id = rgpd_requests.workspace_id AND p.email_hash = ? AND p.opposition_at <= rgpd_requests.created_at) AS deja FROM rgpd_requests WHERE workspace_id = ? AND type = 'opposition' AND subject_email = ?::citext AND status NOT IN ('rejected', 'expired') ORDER BY id FOR UPDATE)
+            UPDATE rgpd_requests r SET metadata = CASE WHEN jsonb_typeof(r.metadata) = 'object' THEN r.metadata ELSE '{}'::jsonb END || ?::jsonb FROM d WHERE r.id = d.id RETURNING d.deja",
+            [self::marque(self::TRANSMISSION_VIDEE), ListeSuppression::empreinte($adresse), ListeSuppression::empreinte($adresse), $espace, $adresse, json_encode($marques, JSON_THROW_ON_ERROR)],
+        );
+
+        // Ou l'adresse était déjà fermée avant la demande, quelle qu'en soit la raison : elle ne dit rien de ce qui y a disparu plus tôt.
+        // Sans demande où le noter (adresse liée, demande d'un autre espace, personne mise à l'écart), rien ne dit si une autre a déjà disparu : un doute.
+        return $notees === [] || in_array(true, array_column($notees, 'deja'), true);
     }
 
     /**
@@ -434,8 +722,8 @@ final class TransmissionsDuDemandeur
         }
         $qui = $lecture->entiere(PersonneDuRefus::parAdresse($adresse, CleDePersonne::pour($adresse)), []);
         $noms = $qui->noms();
-        foreach (DB::table('workspaces')->where('slug', Taxonomy::VIVIER_WORKSPACE_SLUG)->pluck('id') as $vivier) { // `espaces()` ne le rend pas
-            foreach (WorkspaceContext::run((string) $vivier, static fn (): array => DB::table('candidates')->where('workspace_id', $vivier)->where('email', $adresse)->get(['first_name', 'last_name', 'deleted_at'])->all()) as $c) {
+        foreach (self::vivier() as $vivier) {
+            foreach (WorkspaceContext::run($vivier, static fn (): array => DB::table('candidates')->where('workspace_id', $vivier)->where('email', $adresse)->get(['first_name', 'last_name', 'deleted_at'])->all()) as $c) {
                 $lues[] = self::parNom(['prenom' => $c->first_name, 'nom' => $c->last_name])->noms()[0] ?? '';
             }
         }

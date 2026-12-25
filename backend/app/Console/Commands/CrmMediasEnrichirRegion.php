@@ -193,7 +193,7 @@ class CrmMediasEnrichirRegion extends Command
                     if ($ms > 0) {
                         Sleep::usleep($ms * 1000);
                     }
-                }, CrmEntreprisesVerifierSites::USER_AGENT);
+                });
                 $this->recherche = new RechercheMediaRegion($lecteur, $finder, app(ExistenceDomaine::class), $this->workspaceId);
 
                 $fin = $this->heureDArret($maintenant, $jusqua === null ? null : (string) $jusqua, $forcer);

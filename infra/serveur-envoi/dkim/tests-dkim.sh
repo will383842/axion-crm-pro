@@ -139,4 +139,31 @@ grep -qE "^\s*- /etc/axion-envoi/dkim:/etc/axion-envoi/dkim:ro\s*$" "$DC" && ok 
 grep -qE "^\s*- \./kumomta/dkim\.lua:/opt/kumomta/etc/policy/dkim\.lua:ro\s*$" "$DC" && ok "compose: dkim.lua monte en :ro" || bad "compose: dkim.lua non monte"
 grep -qE "group_add" "$DC" && ok "compose: groupe dedie lisible par kumod" || bad "compose: group_add absent"
 grep -qE "dkim\.lua" "$D/../installer.sh" && ok "installeur: dkim.lua installe" || bad "installeur: dkim.lua non installe"
+# ---- EM-14 : cles creees a la demande de la console (passerelle, 0600), posees par root pour KumoMTA
+PO="$D/poser-dkim-console.sh"; MOI="$(id -un)"; MONGRP="$(id -gn)"; S="$tmpd/passerelle"; C="$tmpd/pose"
+cle_console() { mkdir -p "$S/$1"; ( umask 077; openssl genrsa 2048 2>/dev/null >"$S/$1/$3.pem" ); printf '%s\n' "$3" >"$S/$1/$2"; }
+poser() { bash "$PO" --source "$S" --repertoire "$C" --groupe "$MONGRP" --compte "$MOI" "$@" 2>&1; }
+cle_console "$DOM" principal axion
+out="$(poser --domaine "$DOM" --oui)" && bad "EM-14 pose sans secours acceptee" || { [[ "$out" == *"secours"*absente* && ! -e "$C" ]] && ok "EM-14 sans secours : refuse, rien de pose" || bad "EM-14 sans secours ($out)"; }
+cle_console "$DOM" secours axion-2
+out="$(poser --domaine "$DOM")"; [[ $? == 0 && ! -e "$C" && "$out" == *"a blanc"* ]] && ok "EM-14 a blanc : rien de pose" || bad "EM-14 a blanc ($out)"
+out="$(poser --domaine "$DOM" --oui)"; rc=$?
+[[ $rc == 0 && "$(stat -c %a "$C/$DOM/axion.pem" "$C/$DOM/axion-2.pem" "$C/$DOM" | tr '\n' ' ')" == "640 640 750 " && "$(stat -c %G "$C/$DOM/axion.pem")" == "$MONGRP" ]] && ok "EM-14 pose : 0640, 0750, groupe" || bad "EM-14 pose ($rc $out)"
+cmp -s "$S/$DOM/axion.pem" "$C/$DOM/axion.pem" && [[ "$(<"$C/$DOM/principal")" == axion && "$(<"$C/$DOM/secours")" == axion-2 ]] && ok "EM-14 pose : bonnes cles, bons roles" || bad "EM-14 pose : contenu"
+[[ -z "$(find "$C" -name '.pose*')" ]] && ok "EM-14 pose : aucun reste" || bad "EM-14 pose : reste"
+[[ "$out" == *"v=DKIM1; k=rsa; p="* && "$out" != *"PRIVATE KEY"* ]] && ok "EM-14 pose : TXT publics affiches, jamais la cle privee" || bad "EM-14 pose : sortie"
+out="$(poser --domaine "$DOM" --oui)" && [[ "$out" == *"deja pose"* ]] && ok "EM-14 pose relancee : rien a faire" || bad "EM-14 pose relancee ($out)"
+bash "$G" --rotation --domaine "$DOM" --secours axion-3 --repertoire "$C" --groupe "$MONGRP" >/dev/null 2>&1 && [[ "$(<"$C/$DOM/principal")" == axion-2 ]] && ok "EM-14 la rotation existante marche sur des cles posees" || bad "EM-14 rotation apres pose"
+av="$(cat "$C/$DOM"/* | sha256sum)"; poser --domaine "$DOM" --oui >/dev/null && bad "EM-14 ecrasement apres rotation" || { [[ "$(cat "$C/$DOM"/* | sha256sum)" == "$av" ]] && ok "EM-14 autres cles en place : refuse, intactes" || bad "EM-14 cles changees"; }
+cle_console autre.test principal a1; cle_console autre.test secours a2; openssl genrsa 1024 2>/dev/null >|"$S/autre.test/a2.pem"
+poser --domaine autre.test --oui >/dev/null && bad "EM-14 cle de 1024 bits posee" || ok "EM-14 cle de 1024 bits refusee"
+printf 'x' >"$S/autre.test/a2.pem"; poser --domaine autre.test --oui >/dev/null && bad "EM-14 cle illisible posee" || ok "EM-14 cle illisible refusee"
+printf '../../x\n' >"$S/autre.test/secours"; poser --domaine autre.test --oui >/dev/null && bad "EM-14 selecteur hors du dossier" || ok "EM-14 selecteur hors du dossier refuse"
+for d in ../x 'a b.test' /etc ''; do poser --domaine "$d" --oui >/dev/null && bad "EM-14 domaine accepte ($d)" || ok "EM-14 domaine refuse ($d)"; done
+[[ ! -e "$C/autre.test" ]] && ok "EM-14 rien de pose apres un refus" || bad "EM-14 pose partielle"
+grep -q 'runuser -u "\$COMPTE" -- cat' "$PO" && ok "EM-14 dossier de la passerelle lu avec SON compte, jamais en root" || bad "EM-14 lecture en root"
+if [[ $EUID == 0 ]] && id nobody >/dev/null 2>&1; then # en root seulement : un lien vers un fichier que le compte ne peut pas lire
+  mkdir -p "$tmpd/n/$DOM"; ln -s "$S/$DOM/axion.pem" "$tmpd/n/$DOM/axion.pem"; printf 'axion\n' >"$tmpd/n/$DOM/principal"; chmod 755 "$tmpd" "$tmpd/n" "$tmpd/n/$DOM"; chmod 644 "$tmpd/n/$DOM/principal"
+  out="$(bash "$PO" --source "$tmpd/n" --repertoire "$tmpd/nc" --groupe "$MONGRP" --compte nobody --domaine "$DOM" --oui 2>&1)" && bad "EM-14 lien suivi en root" || { [[ "$out" == *incomplete* ]] && ok "EM-14 lien vers une cle d'autrui : illisible, refuse" || bad "EM-14 lien ($out)"; }
+fi
 exit $ko

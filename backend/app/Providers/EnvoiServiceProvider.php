@@ -65,6 +65,7 @@ use App\Envoi\Smtp\ResolveurDns;
 use App\Envoi\Smtp\ResolveurHote;
 use App\Envoi\Temoins\LecteurIndesirables;
 use App\Envoi\Temoins\LecteurIndesirablesWebklex;
+use App\Envoi\Temoins\PorteTemoins;
 use App\Providers\Envoi\AiguillageServiceProvider;
 use App\Providers\Envoi\FeuVertDecisionServiceProvider;
 use App\Providers\Envoi\MaterialisationServiceProvider;
@@ -144,6 +145,8 @@ class EnvoiServiceProvider extends ServiceProvider
             $app->make(DepotTentatives::class),
             null,
             (int) config('envoi.plafond_global_borne'),
+            arretPossible: fn (): bool => $app->make(PorteEnvoiReelle::class)->arretPossible(),
+            porteTemoins: $app->make(PorteTemoins::class),
         ));
 
         // M3 — relève IMAP branchée. Ordre de la chaîne (docs/envoi/rebonds-plaintes-k11.md) : 1. CRM (arrêts permanents,

@@ -39,6 +39,9 @@ final class LecteurBoiteWebklex implements LecteurBoite
     /** Au-delà : message écarté (« à rattacher », sans effet), jamais téléchargé. */
     public const MAX_OCTETS = 262_144;
 
+    /** Objet gardé, en caractères : au-delà (message fabriqué), le reste n'est pas lu. */
+    private const OBJET_MAX = 2000;
+
     /** Délai réseau (secondes) : connexion ET lecture du flux (un seul réglage dans la bibliothèque). */
     public const DELAI_RESEAU_SECONDES = 15;
 
@@ -162,7 +165,10 @@ final class LecteurBoiteWebklex implements LecteurBoite
             }
             $entete = (string) ($message->getHeader()->raw ?? '');
             $references = array_values(array_filter(Pcre::decouper('/[\s,]+/', trim(self::texte($message->getReferences()) ?? '')), static fn (string $r): bool => $r !== ''));
-            $sujet = self::texte($message->getSubject()) ?? '';
+            $sujetRecu = self::objetBrut($entete);
+            // Accents mal encodés : `mb_substr` les remplacerait par « ? » et le contrôle UTF-8 du classement ne les verrait plus.
+            $sujetRecu = mb_check_encoding($sujetRecu, 'UTF-8') ? mb_substr($sujetRecu, 0, self::OBJET_MAX) : substr($sujetRecu, 0, self::OBJET_MAX);
+            $sujet = self::decoder($sujetRecu);
             try {
                 $enTetes = AnalyseDsn::enTetes($entete);
                 $dsn = ['statut' => null, 'messageId' => null, 'destinataire' => null];
@@ -211,6 +217,7 @@ final class LecteurBoiteWebklex implements LecteurBoite
                 $arf['type'],
                 $arf['destinataire'],
                 [...AnalyseArf::adressesDesEnTetes($enTetes), ...$arf['adresses']],
+                $sujet !== $sujetRecu,
             );
         } catch (EchecAnalyse) {
             return new MessageBrut($uid, null, null, [], '', $recuLe, '', '', [], null, null, null, null, $empreinte, true);
@@ -340,6 +347,29 @@ final class LecteurBoiteWebklex implements LecteurBoite
     private function config(): Config
     {
         return $this->config ??= Config::make();
+    }
+
+    /**
+     * L'objet tel qu'il a été envoyé, lignes dépliées. Lu dans l'en-tête brut : `getSubject()` le rend décodé ou non selon que l'extension PHP
+     * `imap` est installée (elle l'est sur la CI, pas en production), et l'on ne saurait plus s'il était encodé.
+     */
+    private static function objetBrut(string $entete): string
+    {
+        $objet = Pcre::groupes('/^subject:([^\r\n]*+(?:\r?\n[ \t][^\r\n]*+)*+)/mi', $entete)[0] ?? '';
+
+        return trim(Pcre::remplacer('/\r?\n[ \t]+/', ' ', $objet));
+    }
+
+    /** Mots encodés (RFC 2047, `=?UTF-8?Q?…?=`) de l'objet. Le reste, et l'indécodable, sont gardés. */
+    private static function decoder(string $sujet): string
+    {
+        $mot = '=\?[^?\s]{1,60}\?[bq]\?[^?]*\?=';
+
+        return trim(Pcre::remplacerPar("/{$mot}(?:\s*{$mot})*/i", static function (array $m): string {
+            $lu = @iconv_mime_decode($m[0], 0, 'UTF-8');
+
+            return is_string($lu) && trim($lu) !== '' ? $lu : $m[0];
+        }, $sujet));
     }
 
     private static function texte(mixed $attribut): ?string

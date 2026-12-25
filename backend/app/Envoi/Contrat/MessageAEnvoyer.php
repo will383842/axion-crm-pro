@@ -16,6 +16,8 @@ final class MessageAEnvoyer
         public readonly ?string $idInjection = null,
         /** Adresse de rebond VERP `rb-<32 hex><10 hex>@bounce.<domaine>` ; null sans clé d'empreinte (aucun VERP posé). */
         public readonly ?string $cheminRetour = null,
+        /** Essai aux témoins (`envoi:temoins-envoyer`), seul message permis avant le feu vert, sous les contrôles de `PorteTemoins`. Jamais une campagne. */
+        public readonly bool $essaiTemoin = false,
     ) {
         if ($idInjection !== null && preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/', $idInjection) !== 1) {
             throw new \InvalidArgumentException('Identifiant d\'injection : un UUID est exigé.');

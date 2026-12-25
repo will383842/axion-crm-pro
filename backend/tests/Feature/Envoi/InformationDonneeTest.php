@@ -9,6 +9,7 @@ use App\Crm\FichesProtegees;
 use App\Envoi\Chauffe\ResolveurEnMemoire;
 use App\Envoi\Chauffe\ResolveurFournisseur;
 use App\Envoi\Contrat\ResultatInjection;
+use App\Envoi\Contrat\ServeurEnvoi;
 use App\Envoi\Depot\DepotSocleDb;
 use App\Envoi\EmpreinteTemoin;
 use App\Envoi\Gardes\DemandeEnvoi;
@@ -44,6 +45,7 @@ use Tests\Support\AuteurRegistre;
 use Tests\Support\BancCampagne;
 use Tests\Support\DoublonsFixtures as F;
 use Tests\Support\ServeurEspion;
+use Tests\Support\ServeurEspionDedoublonneur;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class)->group('envoi');
@@ -468,14 +470,17 @@ test('compte par espace, en lecture seule et sans donnée personnelle : même fr
 });
 
 /** Un passage du séquenceur ; `$meurt` : le processus s'arrête juste après la réponse de la passerelle. */
-function infoPassage(object $t, object $d, FauxServeurEnvoi $faux, int $heures, bool $meurt = false, ?ComposeurSequence $composeur = null): array
+function infoPassage(object $t, object $d, ServeurEnvoi $faux, int $heures, bool $meurt = false, ?ComposeurSequence $composeur = null): array
 {
     $quand = $t->lundi->modify("+{$heures} hours");
     $t->travelTo($quand);
     $passerelle = new PasserelleLocale($faux, new DepotSocleDb, true, 300, fn () => $quand, $d->ws, 300, fn () => WorkspaceContext::current());
     $serveur = $meurt ? new ServeurEspion(function ($m) use ($passerelle) {
-        $passerelle->injecter($m);
-        throw new RuntimeException('plantage simulé');
+        try {
+            $passerelle->injecter($m);
+        } finally {
+            throw new RuntimeException('plantage simulé');
+        }
     }) : $passerelle;
 
     return WorkspaceContext::run($d->ws, function () use ($d, $quand, $serveur, $composeur): array {
@@ -550,3 +555,60 @@ test('trois messages livrés : le rebond du premier laisse la plus ANCIENNE des 
     infoEvenement($d, 'rebond_mou', infoInjection($d, 1), 4);
     expect(infoDate($d))->toBe('2026-11-23 10:00:00');
 })->with(['dans l’ordre' => [[1, 2, 3]], 'le troisième d’abord' => [[3, 1, 2]]]);
+
+/** Serveur qui dédoublonne : le premier appel est coupé (issue inconnue), les suivants sont acceptés. */
+function infoServeurCoupe(): ServeurEspion
+{
+    return new ServeurEspionDedoublonneur(fn ($m, ServeurEspion $s) => $s->appels === 1 ? throw new RuntimeException('coupure') : ResultatInjection::accepte('srv-2'));
+}
+
+test('issue inconnue avec la mention, recomposé sans, puis confirmé : on ne sait pas lequel est parti, rien n’est noté', function () {
+    $serveur = infoServeurCoupe();
+    infoPassage($this, $this->a, $serveur, 0, meurt: true);
+    expect(infoPassage($this, $this->a, $serveur, 2, false, infoComposeur($this->a, 'html')))->toBe([Sequenceur::ENVOYE => 1])->and($serveur->appels)->toBe(2);
+    infoEvenement($this->a, 'livre');
+    expect(infoDate($this->a))->toBeNull();
+});
+
+test('issue inconnue, puis acceptation CONFIRMÉE et plantage ; recomposé ensuite sans la mention : la date est celle d’avant la confirmation', function () {
+    $serveur = infoServeurCoupe();
+    infoPassage($this, $this->a, $serveur, 0, meurt: true);
+    infoPassage($this, $this->a, $serveur, 2, meurt: true);
+    expect(DB::table('envoi_journal_commandes')->where('workspace_id', $this->a->ws)->where('commande', 'injection_confirmee')->count())->toBe(1);
+    expect(infoPassage($this, $this->a, $serveur, 5, false, infoComposeur($this->a, 'html')))->toBe([Sequenceur::ENVOYE => 1])->and($serveur->appels)->toBe(2);
+    infoEvenement($this->a, 'livre');
+    expect(infoDate($this->a))->toBe('2026-11-16 12:00:00');
+});
+
+test('place rendue puis reprise (« ~2 »), acceptée, plantage, recomposé sans la mention : c’est l’acceptation de la SECONDE place qui compte', function () {
+    $faux = new FauxServeurEnvoi;
+    $faux->pause();
+    expect(infoPassage($this, $this->a, $faux, 0))->toBe([Sequenceur::REPORTE => 1]);
+    $faux->reprise();
+    infoPassage($this, $this->a, $faux, 25, meurt: true);
+    $cle = Sequenceur::cleDepart($this->a->ins, 1);
+    expect((new DepotSocleDb)->cleReservation($this->a->ws, $cle))->toBe($cle . '~2');
+    expect(infoPassage($this, $this->a, $faux, 27, false, infoComposeur($this->a, 'html')))->toBe([Sequenceur::ENVOYE => 1]);
+    infoEvenement($this->a, 'livre');
+    expect(infoDate($this->a))->toBe('2026-11-17 11:00:00');
+});
+
+test('lecture de l’acceptation : chaque requête prend l’index unique de sa commande, même avec un gros journal', function () {
+    infoCycle($this->a, $this->lundi);
+    foreach (['injection_issue', 'injection_confirmee'] as $commande) {
+        DB::insert("INSERT INTO envoi_journal_commandes (workspace_id, commande, auteur, jour, cle_idempotence, statut) SELECT ?, ?, 'passerelle', '2026-11-16', 'zz-' || n, 'acceptee' FROM generate_series(1, 3000) n", [$this->a->ws, $commande]);
+    }
+    DB::statement('ANALYZE envoi_journal_commandes');
+    $requetes = [];
+    DB::listen(function ($q) use (&$requetes): void {
+        if (in_array('acceptee', $q->bindings, true) && array_intersect(['injection_issue', 'injection_confirmee'], $q->bindings) !== []) {
+            $requetes[] = [$q->sql, $q->bindings];
+        }
+    });
+    infoEvenement($this->a, 'livre', (string) DB::table('envoi_injections_locales')->where('cle_idempotence', Sequenceur::cleDepart($this->a->ins, 1))->value('id_injection'), mode: 'proprio');
+    expect(infoDate($this->a))->not->toBeNull()->and($requetes)->not->toBeEmpty();
+    foreach ($requetes as [$sql, $valeurs]) {
+        $plan = implode("\n", array_column(DB::select('EXPLAIN ' . $sql, $valeurs), 'QUERY PLAN'));
+        expect($plan)->toMatch('/envoi_journal_commandes_injection_(issue|confirmee)_uniq/');
+    }
+});

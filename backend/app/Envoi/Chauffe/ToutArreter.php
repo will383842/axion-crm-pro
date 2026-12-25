@@ -35,10 +35,16 @@ final class ToutArreter
     {
         $this->depot->armerToutArreter($workspaceId, $auteur);
         try {
-            $this->serveur !== null && WorkspaceContext::run($workspaceId, fn () => $this->serveur->pause()); // ceinture (dans le contexte de l'espace : sinon l'aiguilleur n'a pas de serveur) : le drapeau en base suffit déjà
+            $this->pauserServeur($workspaceId);
         } finally {
             $this->alerte?->envoyer('Tout arrêter armé', "Auteur : {$auteur}. Plus aucune injection pour cet espace.", 'envoi', 'critique');
         }
+    }
+
+    /** Ceinture (dans le contexte de l'espace : sinon l'aiguilleur n'a pas de serveur) : le drapeau en base suffit déjà. */
+    public function pauserServeur(string $workspaceId): void
+    {
+        $this->serveur !== null && WorkspaceContext::run($workspaceId, fn () => $this->serveur->pause());
     }
 
     /**

@@ -18,7 +18,7 @@ interface TransportInjection
      * @throws ServeurEnvoiRefuse refus local (enveloppe, jeton, transaction)
      * @throws InjectionRetiree 409 `retire` : adresse en liste de retrait (transport HTTPS signé)
      * @throws RefusGardeFou refus d'un garde-fou du serveur (ENV-L1B) : rien n'est parti (transport HTTPS signé)
-     * @throws InjectionEnAttente 503 de pause ou de sources : rien n’est parti (transport HTTPS signé)
+     * @throws InjectionEnAttente pause, sources, ou IP du domaine inconnue : rien n’est parti (transport HTTPS signé)
      */
     public function envoyer(MessageAEnvoyer $message, string $jeton, string $source = ''): int;
 }

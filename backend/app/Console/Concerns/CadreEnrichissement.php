@@ -2,7 +2,6 @@
 
 namespace App\Console\Concerns;
 
-use App\Console\Commands\CrmEntreprisesVerifierSites;
 use App\Crm\Claude\ArretClaude;
 use App\Crm\Claude\BudgetClaude;
 use App\Crm\Claude\RotationCles;
@@ -141,7 +140,7 @@ trait CadreEnrichissement
             if ($ms > 0) {
                 Sleep::usleep($ms * 1000);
             }
-        }, CrmEntreprisesVerifierSites::USER_AGENT);
+        });
     }
 
     /**

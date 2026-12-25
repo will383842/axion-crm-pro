@@ -8,7 +8,7 @@ use RuntimeException;
 /**
  * Résolveur DÉDIÉ aux listes noires (`LISTES_NOIRES_RESOLVEUR`), interrogé DIRECTEMENT en UDP : dans un conteneur, `resolv.conf` ne
  * montre que le relais de Docker. Adresse seule, ou « adresse:port » (« [IPv6]:port »).
- * Seul NXDOMAIN veut dire « non listé ». Toute autre réponse sans adresse (SERVFAIL, REFUSED, réponse vide, tronquée ou illisible)
+ * Seul NXDOMAIN, sans aucune adresse, veut dire « non listé ». Toute autre réponse sans adresse (SERVFAIL, REFUSED, réponse vide, tronquée ou illisible)
  * et tout silence lèvent une exception. Durée au pire : `essais` × `delaiMs` par question.
  */
 final class ResolveurDedie implements ResolveurDns
@@ -94,7 +94,8 @@ final class ResolveurDedie implements ResolveurDns
                 } catch (RuntimeException) {
                     continue;
                 }
-                if ($r['reponse'] && $r['id'] === $id && $r['question'] === $nom && $r['qtype'] === MessageDns::TYPE_A) {
+                if ($r['reponse'] && $r['id'] === $id && $r['opcode'] === MessageDns::OPCODE_QUESTION
+                    && $r['question'] === $nom && $r['qtype'] === MessageDns::TYPE_A && $r['qclasse'] === MessageDns::CLASSE_IN) {
                     return $r;
                 }
             }
@@ -111,14 +112,14 @@ final class ResolveurDedie implements ResolveurDns
      */
     private static function verdict(array $r): array
     {
-        if (! $r['tronque'] && $r['rcode'] === MessageDns::RCODE_NXDOMAIN) {
-            return [];
-        }
         $adresses = [];
         foreach ($r['enregistrements'] as $e) {
             if ($e['type'] === MessageDns::TYPE_A && $e['cible'] !== null) {
                 $adresses[] = $e['cible'];
             }
+        }
+        if (! $r['tronque'] && $r['rcode'] === MessageDns::RCODE_NXDOMAIN && $adresses === []) {
+            return [];
         }
         if ($r['tronque'] || $r['rcode'] !== MessageDns::RCODE_OK || $adresses === []) {
             throw new RuntimeException('Réponse sans verdict de la liste noire (code DNS ' . $r['rcode'] . ').');

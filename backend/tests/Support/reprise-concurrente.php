@@ -22,10 +22,12 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Tests\Support\TemoinDeTest;
 
 require __DIR__ . '/../../vendor/autoload.php';
 $app = require __DIR__ . '/../../bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
+TemoinDeTest::poser($app); // base de test tenue pour constatée saine, comme dans `Tests\TestCase`
 
 $o = json_decode($argv[1], true, 8, JSON_THROW_ON_ERROR) + ['arguments' => [], 'point' => '', 'panne' => '', 'nom' => '', 'evenements' => 0];
 $dossier = $o['dossier'];

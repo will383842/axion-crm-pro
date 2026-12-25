@@ -67,7 +67,7 @@ Livré (C2-1) : la passerelle répond à `GET /v1/sante` et rend le `401` signé
 ## `POST /v1/injections` — injection d'un message (C2-2, faux serveur seulement)
 
 Charge signée comme toute requête (corps exact). L'espace vient de la **signature** : un `workspace_id` dans le corps est refusé (`400 corps`).
-Corps JSON, exactement ces quatre clés (adresses d'exemple : `*.example.test`) :
+Corps JSON, exactement ces quatre clés, plus `source` facultative (adresses d'exemple : `*.example.test`) :
 
 ```json
 { "id_injection": "<uuid>", "mail_from": "rb-<42 hex>@bounce.exemple.example.test", "rcpt_to": "contact@client.example.test", "message": "<RFC 5322 en base64>" }
@@ -83,6 +83,15 @@ Corps JSON, exactement ces quatre clés (adresses d'exemple : `*.example.test`) 
 | fins de ligne CRLF seulement (LF nu ou CR nu refusé : anti « SMTP smuggling ») | `400 fin_de_ligne` |
 | aucun `X-Envoi-*`, aucun `DKIM-Signature` ; `List-Unsubscribe` ET `List-Unsubscribe-Post: List-Unsubscribe=One-Click` | `422 conformite` |
 | domaine de `From:` = parent de `bounce.<domaine>` du `mail_from` | `422 alignement` |
+| `source` (chaîne) : nom d'une source du serveur d'envoi, ou son IP | `400 corps` / `422 source_inconnue` |
+| sans `source` : le serveur d'envoi n'a qu'une source | `503 source_requise` |
+
+`source` : le CRM y met l'IP liée au domaine de l'expéditeur (inventaire, `envoi:domaine-ip`) dès que l'espace a connu plusieurs IP
+(retirées comprises). Un domaine sans IP active n'est alors pas envoyé du tout. Avec une seule IP, la clé est absente et rien ne change.
+Aucun message ne part par une autre IP que celle demandée : le moteur la vérifie aussi, et refuse (`503 indisponible`, rejouable) si sa
+propre liste diffère. `422 source_inconnue` et `503 source_requise` rendent la réservation :
+le même `id_injection` repart, même avec un autre corps. Déploiement : la passerelle AVANT le CRM (une ancienne passerelle refuse une IP
+par `422 source_inconnue` ; rien ne part, rien n'est perdu).
 
 Plafond avant authentification : 1 500 000 octets pour ce seul chemin (2 × 65 536 ailleurs) ; au-delà, `401` non signé.
 
@@ -125,5 +134,29 @@ toujours pas `cibles` (`400 corps`). L'espace vient de la signature, jamais du c
   `409 {"erreur":"retire"}` AVANT toute réservation et tout appel du moteur, y compris pour le rejeu d'une injection déjà acceptée ;
   `GET /v1/injections/{id}` rend `retire`. Un espace n'affecte jamais l'autre.
 - Le retrait RÉEL dans la file du moteur (API d'administration KumoMTA) reste à faire : lot C4.
+
+## `POST /v1/commandes/dkim_generer` — création d'une clé DKIM sur le serveur (EM-14)
+
+Corps, exactement ces cinq clés (vecteur `commande_dkim_generer`) :
+
+```json
+{"commande_id": "<uuid>", "commande": "dkim_generer", "domaine": "envoi.example.test", "selecteur": "axion", "role": "principal"}
+```
+
+`role` : `principal` ou `secours` (deux clés par domaine). La clé privée RSA 2048 est créée SUR le serveur, fichier `0600`, et n'apparaît dans
+aucune réponse, aucune base, aucun journal. Succès : `200`, `{"workspace_id", "commande_id", "statut": "ok", "resultat": {"selecteur", "publique"}}`,
+`publique` = clé publique (DER en base64), à publier dans `v=DKIM1; k=rsa; p=<publique>`. Aucune commande ne relit, ne remplace ni n'efface une clé.
+
+| Refus | Cause |
+| --- | --- |
+| `400 corps` | clés, types, `commande_id`, forme du domaine (minuscules, 253 caractères avec le sélecteur) ou du sélecteur (`a-z`, `0-9`, `-`, 32 au plus) |
+| `409 cle_deja_presente` | ce sélecteur a déjà une clé pour ce domaine, y compris si deux demandes arrivent au même instant (une seule gagne) |
+| `409 role_deja_pris` | cette place a déjà un autre sélecteur |
+| `409 commande_id_deja_utilise` | même `commande_id`, autre corps |
+| `422 domaine_non_autorise` | domaine absent de la liste du serveur POUR CET ESPACE (alerte de dérive) |
+| `503 dkim_non_disponible` | liste absente, invalide ou modifiable par la passerelle : fonction éteinte |
+| `503 dkim_occupe`, `503 commande_en_cours` | à refaire avec le même `commande_id` |
+
+Réponse perdue : refaire la demande avec le MÊME `commande_id` rend la même clé publique. Une passerelle ancienne répond `404 introuvable`.
 
 Déploiement : mettre à jour la passerelle AVANT le CRM. Un CRM ancien (retrait sans `cibles`) reçoit `400 cibles_exigees`.

@@ -1,21 +1,15 @@
 import { chromium, type Browser, type BrowserContext } from 'playwright';
 import pino from 'pino';
+import { userAgent } from '../config/agent';
+import { jugeRobots } from '../utils/robots';
 
 const log = pino({ name: 'browser-launcher' });
-
-const STEALTH_INIT = `
-  Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
-  Object.defineProperty(navigator, 'plugins', { get: () => [1, 2, 3, 4, 5] });
-  Object.defineProperty(navigator, 'languages', { get: () => ['fr-FR', 'fr', 'en-US'] });
-  window.chrome = { runtime: {} };
-`;
 
 // `| undefined` explicite : avec `exactOptionalPropertyTypes`, les appelants
 // passent des valeurs issues de la config (`string | undefined`) — sans cette
 // annotation, chaque appel de `createContext` ne compile pas.
 export interface LaunchOpts {
   proxyUrl?: string | undefined;
-  userAgent?: string | undefined;
   locale?: string | undefined;
   timezone?: string | undefined;
   blockResources?: ('image' | 'media' | 'font' | 'stylesheet')[] | undefined;
@@ -30,7 +24,6 @@ export async function getBrowser(): Promise<Browser> {
     args: [
       '--no-sandbox',
       '--disable-setuid-sandbox',
-      '--disable-blink-features=AutomationControlled',
       '--disable-features=IsolateOrigins,site-per-process',
     ],
   });
@@ -43,21 +36,27 @@ export async function createContext(opts: LaunchOpts = {}): Promise<BrowserConte
     // Propriété OMISE quand il n'y a pas de proxy (au lieu de `proxy: undefined`) :
     // même comportement Playwright, mais compatible `exactOptionalPropertyTypes`.
     ...(opts.proxyUrl ? { proxy: { server: opts.proxyUrl } } : {}),
-    userAgent:
-      opts.userAgent ??
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    // V1-17 : le vrai nom du robot, non remplaçable par un travail ; aucun masquage de l'automatisation.
+    userAgent: userAgent(),
     locale: opts.locale ?? 'fr-FR',
     timezoneId: opts.timezone ?? 'Europe/Paris',
     viewport: { width: 1366, height: 768 },
     ignoreHTTPSErrors: true,
   });
 
-  await ctx.addInitScript(STEALTH_INIT);
-
   const blockTypes = new Set(opts.blockResources ?? ['image', 'media', 'font']);
-  await ctx.route('**/*', (route) => {
-    const t = route.request().resourceType();
-    if (blockTypes.has(t as never)) return route.abort();
+  const permis = jugeRobots(async (url) => {
+    const r = await ctx.request.get(url, { maxRedirects: 0, timeout: 10_000 });
+    return { statut: r.status(), corps: await r.text(), vers: r.headers()['location'] };
+  });
+  await ctx.route('**/*', async (route) => {
+    const req = route.request();
+    if (blockTypes.has(req.resourceType() as never)) return route.abort();
+    // V1-17 : une page que robots.txt refuse n'est jamais demandée (la page principale ; pas ses ressources).
+    if (req.isNavigationRequest() && req.frame().parentFrame() === null && !(await permis(req.url()))) {
+      log.info({ hote: new URL(req.url()).hostname }, 'Page refusée par robots.txt : non visitée');
+      return route.abort('blockedbyclient');
+    }
     return route.continue();
   });
 

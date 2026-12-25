@@ -28,6 +28,9 @@ interface Parametres {
   regles: S['Regles'];
   absence: S['ModeAbsence'];
   crm: S['ConnexionCrm'];
+  acces_demande: 'pose' | 'retire';
+  acces_enregistre_le: string | null;
+  ip_domaines: S['IpDomaines'];
 }
 
 const BLOC_ART_14 =
@@ -88,6 +91,15 @@ function zone() {
             'Aucun contact n’est supprimé : on marque « ne plus écrire ».',
           ],
         },
+        acces_demande: 'pose',
+        acces_enregistre_le: null,
+        ip_domaines: {
+          domaines: [
+            { nom: 'prospection-a.example', flux: 'prospection', adaptateur: 'faux', ip: '192.0.2.10', blocage: null },
+            { nom: 'prospection-b.example', flux: 'prospection', adaptateur: 'faux', ip: null, blocage: 'sans_ip' },
+          ],
+          ips: [{ ip: '192.0.2.10', flux: 'prospection', en_service: true, domaines: ['prospection-a.example'] }],
+        },
       },
     ] satisfies Parametres[],
   }));
@@ -102,6 +114,26 @@ const ecrire = (patch: Partial<Parametres>): Parametres => {
   zone();
   return parametres().modifier('unique', patch)!;
 };
+
+function accesServeurs(): S['AccesServeurs'] {
+  const le = lire().acces_enregistre_le;
+  return { cle_posee: true, serveurs: [{ source: 'serveur-1', actif: true, acces: le === null ? 'aucun' : 'enregistre', enregistre_le: le }] };
+}
+
+type ChangementIp = { geste: string; domaine?: string; adaptateur?: 'faux' | 'kumo'; ip?: string; flux?: S['IpDomaines']['ips'][number]['flux'] };
+
+/** EM-12, démo : le même changement que le serveur, sans ses refus. */
+function changerIpDomaines(a: S['IpDomaines'], c: ChangementIp): S['IpDomaines'] {
+  const domaines = a.domaines.map((d) => {
+    if (d.nom !== c.domaine) return d;
+    return c.geste === 'lien' ? { ...d, ip: c.ip ?? null, blocage: null } : { ...d, adaptateur: c.adaptateur ?? d.adaptateur };
+  });
+  const ips = c.geste === 'ip_ajoutee' ? [...a.ips, { ip: c.ip ?? '', flux: c.flux ?? 'prospection', en_service: true, domaines: [] }] : a.ips;
+  return {
+    domaines,
+    ips: ips.map((i) => ({ ...i, en_service: i.en_service && !(c.geste === 'ip_retiree' && i.ip === c.ip), domaines: domaines.filter((d) => d.ip === i.ip).map((d) => d.nom) })),
+  };
+}
 
 function domaineDe(adresse: string): string {
   return adresse.includes('@') ? adresse.split('@')[1]! : adresse;
@@ -469,6 +501,45 @@ export const handlers: HttpHandler[] = [
   http.post(api('/envoi/reglages/connexion-crm/tester'), async () => {
     await delai();
     return HttpResponse.json({ ...ecrire({ crm: { ...lire().crm, etat: 'vert', derniere_synchro_le: maintenant().toISOString() } }).crm, contacts_vus: demoDb.contacts.compter() });
+  }),
+
+  // EM-13 : en démo, seul le code « 123456 » est accepté ; ce qui est saisi n'est ni gardé ni rendu.
+  http.get(api('/envoi/reglages/serveur-acces'), async () => {
+    await delai();
+    return HttpResponse.json(accesServeurs());
+  }),
+
+  http.post(api('/envoi/reglages/serveur-acces/code'), async ({ request }) => {
+    await delai();
+    const corps = (await request.json()) as { geste: 'pose' | 'retire' };
+    ecrire({ acces_demande: corps.geste });
+    return HttpResponse.json({ demande_id: crypto.randomUUID(), expire_le: new Date(maintenant().getTime() + 10 * 60_000).toISOString() }, { status: 202 });
+  }),
+
+  http.post(api('/envoi/reglages/serveur-acces/:id/confirmer'), async ({ request }) => {
+    await delai();
+    const { code } = (await request.json()) as { code?: unknown };
+    if (code !== '123456') return erreur(409, 'code_invalide', 'Code invalide, expiré, déjà utilisé ou trop d’essais : demandez un nouveau code.');
+    ecrire({ acces_enregistre_le: lire().acces_demande === 'pose' ? maintenant().toISOString() : null });
+    return HttpResponse.json(accesServeurs());
+  }),
+
+  // EM-12 : mêmes deux temps, même code de démonstration « 123456 ».
+  http.get(api('/envoi/reglages/ip-domaines'), async () => {
+    await delai();
+    return HttpResponse.json(lire().ip_domaines);
+  }),
+
+  http.post(api('/envoi/reglages/ip-domaines/code'), async () => {
+    await delai();
+    return HttpResponse.json({ demande_id: crypto.randomUUID(), expire_le: new Date(maintenant().getTime() + 10 * 60_000).toISOString() }, { status: 202 });
+  }),
+
+  http.post(api('/envoi/reglages/ip-domaines/:id/confirmer'), async ({ request }) => {
+    await delai();
+    const { code, ...changement } = (await request.json()) as ChangementIp & { code?: unknown };
+    if (code !== '123456') return erreur(409, 'code_invalide', 'Code invalide, expiré, déjà utilisé ou trop d’essais : demandez un nouveau code.');
+    return HttpResponse.json(ecrire({ ip_domaines: changerIpDomaines(lire().ip_domaines, changement) }).ip_domaines);
   }),
 
   http.get(api('/envoi/carnet'), async ({ request }) => {

@@ -355,6 +355,79 @@ paths:
         '403': { $ref: './commun.yaml#/components/responses/Erreur' }
         '404': { $ref: './commun.yaml#/components/responses/Erreur' }
         '429': { $ref: './commun.yaml#/components/responses/Erreur' }
+  /envoi/domaines/{id}/dkim:
+    get:
+      operationId: lireDkim
+      summary: Clés de signature DKIM d'un domaine et enregistrements DNS à copier
+      description: |
+        EM-14 — `users.manage`. Lecture en base seule : aucun appel réseau. Ne contient jamais de clé privée : elle reste sur le serveur d'envoi.
+        `disponible` est faux tant qu'aucun serveur d'envoi n'est configuré ; `message` dit alors pourquoi, en clair.
+      parameters:
+        - $ref: './commun.yaml#/components/parameters/Identifiant'
+      responses:
+        '200':
+          description: Clés du domaine.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClesDkim' }
+        '403': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '404': { $ref: './commun.yaml#/components/responses/Erreur' }
+    post:
+      operationId: creerCleDkim
+      summary: Demander au serveur d'envoi de créer une clé DKIM
+      description: |
+        EM-14 — propriétaire seul (403 sinon), jamais par jeton d'API. En-tête `X-Code-Confirmation` exigé : code à usage unique demandé par
+        `POST /envoi/domaines/{id}/dkim/code`, lié à ce domaine et à cette clé (403 `code_requis` ou `code_refuse`).
+        La clé privée est créée sur le serveur d'envoi et n'en sort jamais. Une clé existante n'est jamais remplacée (409 `cle_deja_presente`).
+        Autres 409 : `dkim_non_disponible`, `domaine_non_autorise`, `selecteur_invalide`. 503 `serveur_injoignable` : refaire la demande, la clé
+        déjà créée est retrouvée. Une nouvelle clé retire le feu vert et exige un nouvel essai à blanc. 10 demandes en 10 minutes (429 au-delà).
+      parameters:
+        - $ref: './commun.yaml#/components/parameters/Identifiant'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DemandeDkim' }
+      responses:
+        '201':
+          description: Clé créée ; état complet du domaine.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClesDkim' }
+        '403': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '404': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '409': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '422': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '429': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '503': { $ref: './commun.yaml#/components/responses/Erreur' }
+  /envoi/domaines/{id}/dkim/code:
+    post:
+      operationId: demanderCodeDkim
+      summary: Envoyer au propriétaire le code qui confirme la création d'une clé
+      description: EM-14 — propriétaire seul, jamais par jeton d'API. 409 si la création n'est pas disponible ou si la clé existe déjà.
+      parameters:
+        - $ref: './commun.yaml#/components/parameters/Identifiant'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DemandeDkim' }
+      responses:
+        '202':
+          description: Code envoyé.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [envoye]
+                properties:
+                  envoye: { type: boolean, const: true }
+        '403': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '404': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '409': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '422': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '429': { $ref: './commun.yaml#/components/responses/Erreur' }
+        '503': { $ref: './commun.yaml#/components/responses/Erreur' }
   /envoi/domaines/{id}/dmarc:
     post:
       operationId: avancerDmarc
@@ -850,6 +923,48 @@ components:
         rebonds_mous: { type: integer, minimum: 0 }
         plaintes: { type: integer, minimum: 0 }
         reponses: { type: integer, minimum: 0 }
+    RoleDkim:
+      type: string
+      enum: [principal, secours]
+    DemandeDkim:
+      type: object
+      required: [role]
+      properties:
+        role: { $ref: '#/components/schemas/RoleDkim' }
+    ClesDkim:
+      type: object
+      required: [disponible, raison, message, cles]
+      properties:
+        disponible: { type: boolean, description: "Vrai si une clé peut être demandée maintenant." }
+        raison: { type: [string, 'null'], enum: [serveur_non_configure, envoi_eteint, code_non_disponible, null] }
+        message: { type: string, description: "Phrase à afficher quand la création n'est pas disponible ; vide sinon." }
+        cles:
+          type: array
+          items: { $ref: '#/components/schemas/CleDkim' }
+    CleDkim:
+      type: object
+      required: [role, selecteur, etat, demandee_le, enregistrement]
+      properties:
+        role: { $ref: '#/components/schemas/RoleDkim' }
+        selecteur: { type: string }
+        etat: { type: string, enum: [creee, sans_reponse], description: "sans_reponse : demande partie sans réponse valable, à refaire." }
+        demandee_le: { $ref: './commun.yaml#/components/schemas/Horodatage' }
+        enregistrement:
+          description: Enregistrement DNS à copier ; nul tant que la clé n'est pas reçue.
+          oneOf:
+            - $ref: '#/components/schemas/EnregistrementDkim'
+            - type: 'null'
+    EnregistrementDkim:
+      type: object
+      required: [type, nom, valeur, chaines]
+      properties:
+        type: { type: string, const: TXT }
+        nom: { type: string }
+        valeur: { type: string }
+        chaines:
+          type: array
+          items: { type: string, maxLength: 255 }
+          description: La même valeur coupée en morceaux de 255 caractères au plus, pour les hébergeurs qui le demandent.
     EnregistrementDns:
       type: object
       required: [role, type, nom, valeur, etat]

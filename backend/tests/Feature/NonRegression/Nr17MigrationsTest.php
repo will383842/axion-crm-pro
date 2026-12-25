@@ -40,6 +40,9 @@ const NR17_DERNIERE_ANCIENNE = '2026_11_01_999999';
  * soit rejouable deux fois (idempotent) à la place de l’aller-retour-aller.
  */
 const NR17_RETOUR_INERTE_VOULU = [
+    // Filet modifié : pourquoi — nouvelle table envoi_dkim_publiques (EM-14) : clés DKIM publiques et leurs demandes, jamais effacées (déclencheurs, RLS) ;
+    // down() inerte par conception (perdre une clé publique obligerait à la relire sur le serveur, un DROP est interdit) ; up() rejouable.
+    '2026_12_22_000878_envoi_dkim_publiques.php',
     // Filet modifié : pourquoi — nouvelle table envoi_evenements_serveur (ENV-L1-EVT, M-E1) : événements du serveur d'envoi, ajout seul (triggers, RLS) ;
     // down() inerte par conception (le curseur et les rebonds reçus ne se suppriment pas, un DROP est interdit) ; up() rejouable (IF NOT EXISTS).
     '2026_12_22_000780_envoi_evenements_serveur.php',
@@ -258,6 +261,8 @@ const NR17_RETOUR_INERTE_VOULU = [
     '2026_12_22_000760_reseau_apporteurs_indicateurs.php',
     // Filet modifié : pourquoi — colonne `origine` de la liste à ne pas démarcher (lecture par origine) ; la retirer effacerait l'origine et rendrait au site le pouvoir d'annuler un STOP ; down() inerte, up() rejouable.
     '2026_12_22_000870_ne_pas_demarcher_origine.php',
+    // Filet modifié : pourquoi — EM-12 : une fonction seule (« cette IP est-elle à un autre espace ? »), aucune table ; la retirer laisserait deux espaces inscrire la même IP ; down() inerte, up() rejouable.
+    '2026_12_25_000880_envoi_ip_un_seul_espace.php',
 ];
 
 /**
@@ -269,6 +274,8 @@ const NR17_RETOUR_INERTE_VOULU = [
  * l'aller-retour-aller (base de test vide : le retour est alors réel).
  */
 const NR17_RETOUR_REFUSE_SI_DONNEES = [
+    // Filet modifié : pourquoi — EM-13 : nouvelle table envoi_serveurs_acces (accès chiffrés au serveur d'envoi) ; le retour retire la table vide, mais REFUSE dès qu'un accès ou une demande existe.
+    '2026_12_25_000877_envoi_serveurs_acces.php',
     // Filet modifié : pourquoi — MC-08 : la mini-outbox accepte `reseau_enrichissement_pris_en_compte` ; le retour repose l'ancienne liste, mais REFUSE dès qu'une ligne de ce type existe (jamais d'effacement).
     '2026_12_22_000871_reseau_transmissions.php',
     // Filet modifié : pourquoi — V4-12 : nouvelle table reseau_apporteur_historique (ajout seul) ; le retour la retire si elle est vide, REFUSE dès qu'un événement existe (jamais de purge).

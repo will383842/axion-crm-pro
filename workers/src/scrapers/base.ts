@@ -13,7 +13,6 @@ export interface ScrapeRequestJob {
   context?: Record<string, unknown>;
   company_id?: number;
   proxy_url?: string;
-  user_agent?: string;
   timeout_s?: number;
   attempts?: number;
   max_attempts?: number;

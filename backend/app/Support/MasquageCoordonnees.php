@@ -82,7 +82,21 @@ final class MasquageCoordonnees
      */
     private const CHAMPS_LIEN = ['linkedin_url', 'linkedin_slug', 'url', 'source_url'];
 
-    private const PROFIL = '~(?:https?://)?(?:[\w-]+\.)*linkedin\.com/(?:in|pub)/[^\s"\'<>]*~i';
+    /** Colonne libre des journalistes et des médias : mêmes emplacements que `signals`. */
+    private const COLONNE_RESEAUX = 'socials';
+
+    /** Clés qui, dans une donnée annexe, portent le profil sous n'importe quelle forme, identifiant nu compris. */
+    private const CLES_PROFIL = ['linkedin', 'linkedin_url', 'linkedin_slug', 'linkedin_profile', 'profil_linkedin'];
+
+    /**
+     * Le lien d'une personne, sous toutes ses formes : profil public, ancien `/pub/`, `profile/view`, outils de vente et de recrutement, versions mobile
+     * et courriel, adresse encodée dans une autre. Un lien court ne dit pas où il mène : il est masqué aussi. Jamais `/company/`, `/school/`, `/showcase/`.
+     */
+    private const PROFIL = '~(?:https?(?::|%3A)(?:/|%2F){2})?(?:(?:[\w-]+\.)*linkedin\.com(?::\d+)?(?:/|%2F)+(?:(?:mwlite|comm|m|[a-z]{2})(?:/|%2F)+)*'
+        . '(?:in|pub|profile|sales/(?:lead|people|profile)|(?:talent|recruiter)/profile)(?:/|%2F)|lnkd\.in(?:/|%2F))[^\s"\'<>]*~i';
+
+    /** Adresses qu'une recherche ne parcourt pas sans le droit : tout ce que {@see self::PROFIL} peut masquer (expression Postgres). */
+    public const HOTES_PROFIL = '(linkedin\.com|lnkd\.in)';
 
     /** Ce qu'on lit à la place d'un profil, là où la réponse rend du texte. */
     public const PROFIL_MASQUE = 'linkedin.com/in/***';
@@ -272,7 +286,7 @@ final class MasquageCoordonnees
         }
 
         foreach ($donnees as $cle => $valeur) {
-            if ($cle === self::COLONNE_SIGNAUX) {
+            if ($cle === self::COLONNE_SIGNAUX || $cle === self::COLONNE_RESEAUX) {
                 $donnees[$cle] = self::signaux($valeur);
 
                 continue;
@@ -369,8 +383,10 @@ final class MasquageCoordonnees
                 }
             }
 
-            if (property_exists($noeud, self::COLONNE_SIGNAUX)) {
-                $noeud->{self::COLONNE_SIGNAUX} = self::signaux($noeud->{self::COLONNE_SIGNAUX});
+            foreach ([self::COLONNE_SIGNAUX, self::COLONNE_RESEAUX] as $colonne) {
+                if (property_exists($noeud, $colonne)) {
+                    $noeud->{$colonne} = self::signaux($noeud->{$colonne});
+                }
             }
             if (property_exists($noeud, self::COLONNE_METADONNEES)) {
                 $noeud->{self::COLONNE_METADONNEES} = self::metadonnees($noeud->{self::COLONNE_METADONNEES});
@@ -419,8 +435,10 @@ final class MasquageCoordonnees
         // Relations DÉJÀ chargées uniquement — `getRelations()` ne déclenche
         // aucune requête. `tags` n'a aucune colonne de coordonnée : la descente
         // y est un passage à vide, pas une erreur.
-        if (array_key_exists(self::COLONNE_SIGNAUX, $attributs)) {
-            $noeud->setAttribute(self::COLONNE_SIGNAUX, self::signaux($noeud->getAttribute(self::COLONNE_SIGNAUX)));
+        foreach ([self::COLONNE_SIGNAUX, self::COLONNE_RESEAUX] as $colonne) {
+            if (array_key_exists($colonne, $attributs)) {
+                $noeud->setAttribute($colonne, self::signaux($noeud->getAttribute($colonne)));
+            }
         }
         if (array_key_exists(self::COLONNE_METADONNEES, $attributs)) {
             $noeud->setAttribute(self::COLONNE_METADONNEES, self::metadonnees($noeud->getAttribute(self::COLONNE_METADONNEES)));
@@ -493,8 +511,11 @@ final class MasquageCoordonnees
      */
     private static function sansProfils(array $donnees): array
     {
-        array_walk_recursive($donnees, static function (mixed &$v): void {
-            $v = is_string($v) ? self::sansProfil($v) : $v;
+        array_walk_recursive($donnees, static function (mixed &$v, int|string $cle): void {
+            if (! is_string($v)) {
+                return;
+            }
+            $v = in_array($cle, self::CLES_PROFIL, true) && LinkedinSlug::normalize($v) !== null ? self::PROFIL_MASQUE : self::sansProfil($v);
         });
 
         return $donnees;

@@ -873,8 +873,8 @@ class CompaniesController extends ApiController
             'denomination' => ['nullable', 'string', 'max:255'],
             'website' => ['nullable', 'url', 'max:255'],
             'phone' => ['nullable', 'string', 'max:32'],
-            'linkedin_url' => ['nullable', 'url', 'max:255'],
-        ]);
+            'linkedin_url' => ['nullable', 'url', 'max:255', 'not_regex:/\*|%2A/i'], // un lien masqué n'est pas un lien
+        ], ['linkedin_url.not_regex' => 'Ce lien est masqué : il ne peut pas être enregistré. Collez l’adresse complète.']);
         $company->fill($validated);
         // Synchro console du site ↔ CRM (25/10/2026) — chaque colonne
         // RÉELLEMENT modifiée ici est notée `manual` dans `field_origins`, avec

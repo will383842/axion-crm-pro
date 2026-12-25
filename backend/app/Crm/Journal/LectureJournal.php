@@ -111,10 +111,9 @@ class LectureJournal
                 $d[$cle] = $this->masquer($valeur);
             } elseif (is_string($cle) && preg_match('/^(ip|adresse_ip|adresse|empreinte)/i', $cle) === 1) {
                 $d[$cle] = '***';
-            } elseif (is_string($valeur) && str_contains($valeur, '@')) {
-                $d[$cle] = MasquageCoordonnees::email($valeur);
             } elseif (is_string($valeur)) {
-                $d[$cle] = MasquageCoordonnees::sansProfil($valeur);
+                $texte = MasquageCoordonnees::sansProfil($valeur); // les liens d'abord : l'un d'eux peut contenir une adresse
+                $d[$cle] = str_contains($texte, '@') ? MasquageCoordonnees::email($texte) : $texte;
             }
         }
 

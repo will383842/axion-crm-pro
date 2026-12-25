@@ -384,6 +384,29 @@ test('adresse qui se ferme et que d’autres portent : leur nombre est annoncé,
     expect(DB::table('contacts')->where('id', $collegue)->first(['deleted_at', 'metadata']))->deleted_at->toBeNull()->metadata->not->toContain('refus'); // l'adresse se ferme, pas sa fiche
 });
 
+test('adresse qui se ferme : les écritures que le registre ferme aussi sont comptées, pas les autres', function (string $ecriture, bool $fermee) {
+    DB::table('contacts')->where('id', $this->jumelleGarde)->update(['email' => DAA_NEUVE]);
+    daaRetour($this->ws, 'desinscription', DAA_NEUVE);
+    $collegue = F::contact($this->ws, $this->garde, 'Zac', 'ZZCOLLEGUE', ['email' => $ecriture]);
+    F::fiche($this->ws, 'ZZ Organisation', ['email_generic' => $ecriture]);
+    foreach ([['ZZ Journaliste', null], ['ZZ Collegue', $collegue]] as [$nom, $contact]) { // le second est le collègue : compté une fois
+        DB::table('journalists')->insert(['workspace_id' => $this->ws, 'last_name' => $nom, 'email' => $ecriture, 'contact_id' => $contact, 'created_at' => now(), 'updated_at' => now()]);
+    }
+    expect(daaSousRole(fn (): array => daaAnnuler($this->ws, $this->fusion))['adresses_partagees'])->toBe($fermee ? 3 : 0)
+        ->and((new StatutOpposition)->pourLignes($this->ws, [['email' => $ecriture, 'siren' => null]])[0]['opposee'])->toBe($fermee); // le nombre dit ce que le registre ferme
+})->with(['alias' => ['zed+presse@zz-annuler.example.invalid', true], 'majuscules et alias' => ['ZED+X@zz-annuler.example.invalid', true], 'point final' => ['zed@zz-annuler.example.invalid.', true],
+    'espace insécable' => ["zed@zz-annuler.example.invalid\u{00A0}", true], 'témoin : une autre personne' => ['zoed@zz-annuler.example.invalid', false], 'témoin : un autre domaine' => ['zed@zz-annuler.example.invalid.test', false]]);
+
+test('adresse à alias qui se ferme : la même sans alias, ou avec un autre, reste ouverte et n’est pas comptée', function () {
+    DB::table('contacts')->where('id', $this->jumelleGarde)->update(['email' => DAA_NEUVE]);
+    DB::table('contacts')->where('id', $this->jumelleAbsorbee)->update(['email' => 'zed+perso@zz-annuler.example.invalid']);
+    daaRetour($this->ws, 'desinscription', DAA_NEUVE);
+    foreach (['zed+perso@zz-annuler.example.invalid.', DAA_ADRESSE, 'zed+autre@zz-annuler.example.invalid'] as $i => $email) {
+        F::contact($this->ws, $this->garde, 'Zac', "ZZCOLLEGUE{$i}", ['email' => $email]);
+    }
+    expect(daaAnnuler($this->ws, $this->fusion)['adresses_partagees'])->toBe(1);
+});
+
 const DAA_PROFIL = 'https://www.linkedin.com/in/zz-refus-fictif';
 
 function daaRefuserProfil(string $ws, string $profil = DAA_PROFIL): void

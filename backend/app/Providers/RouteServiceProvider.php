@@ -80,6 +80,8 @@ class RouteServiceProvider extends ServiceProvider
         // Envoi R15 : écritures d'infrastructure (30 par minute) et contrôle DNS (6 par minute), par compte.
         RateLimiter::for('envoi-infra-ecriture', fn (Request $r) => Limit::perMinute(30)->by('envoi-infra-ecriture|' . (optional($r->user())->id ?: $r->ip())));
         RateLimiter::for('envoi-dns-verifier', fn (Request $r) => Limit::perMinute(6)->by('envoi-dns-verifier|' . (optional($r->user())->id ?: $r->ip())));
+        // EM-14 : demandes de clé DKIM et de leur code, 10 en 10 minutes par compte (codes et créations confondus).
+        RateLimiter::for('envoi-dkim', fn (Request $r) => Limit::perMinutes(10, 10)->by('envoi-dkim|' . (optional($r->user())->id ?: $r->ip())));
         // Aperçu d'un numéro avant opposition : une lecture. L'inscription, elle, n'est jamais limitée ici.
         RateLimiter::for('envoi-opposition-apercu', fn (Request $r) => Limit::perMinute(30)->by('envoi-opposition-apercu|' . (optional($r->user())->id ?: $r->ip())));
         RateLimiter::for('envoi-puis-je-ecrire', fn (Request $r) => Limit::perMinute(30)->by('envoi-puis-je-ecrire|' . (optional($r->user())->id ?: $r->ip())));

@@ -135,4 +135,28 @@ toujours pas `cibles` (`400 corps`). L'espace vient de la signature, jamais du c
   `GET /v1/injections/{id}` rend `retire`. Un espace n'affecte jamais l'autre.
 - Le retrait RÉEL dans la file du moteur (API d'administration KumoMTA) reste à faire : lot C4.
 
+## `POST /v1/commandes/dkim_generer` — création d'une clé DKIM sur le serveur (EM-14)
+
+Corps, exactement ces cinq clés (vecteur `commande_dkim_generer`) :
+
+```json
+{"commande_id": "<uuid>", "commande": "dkim_generer", "domaine": "envoi.example.test", "selecteur": "axion", "role": "principal"}
+```
+
+`role` : `principal` ou `secours` (deux clés par domaine). La clé privée RSA 2048 est créée SUR le serveur, fichier `0600`, et n'apparaît dans
+aucune réponse, aucune base, aucun journal. Succès : `200`, `{"workspace_id", "commande_id", "statut": "ok", "resultat": {"selecteur", "publique"}}`,
+`publique` = clé publique (DER en base64), à publier dans `v=DKIM1; k=rsa; p=<publique>`. Aucune commande ne relit, ne remplace ni n'efface une clé.
+
+| Refus | Cause |
+| --- | --- |
+| `400 corps` | clés, types, `commande_id`, forme du domaine (minuscules, 253 caractères avec le sélecteur) ou du sélecteur (`a-z`, `0-9`, `-`, 32 au plus) |
+| `409 cle_deja_presente` | ce sélecteur a déjà une clé pour ce domaine, y compris si deux demandes arrivent au même instant (une seule gagne) |
+| `409 role_deja_pris` | cette place a déjà un autre sélecteur |
+| `409 commande_id_deja_utilise` | même `commande_id`, autre corps |
+| `422 domaine_non_autorise` | domaine absent de la liste du serveur POUR CET ESPACE (alerte de dérive) |
+| `503 dkim_non_disponible` | liste absente, invalide ou modifiable par la passerelle : fonction éteinte |
+| `503 dkim_occupe`, `503 commande_en_cours` | à refaire avec le même `commande_id` |
+
+Réponse perdue : refaire la demande avec le MÊME `commande_id` rend la même clé publique. Une passerelle ancienne répond `404 introuvable`.
+
 Déploiement : mettre à jour la passerelle AVANT le CRM. Un CRM ancien (retrait sans `cibles`) reçoit `400 cibles_exigees`.

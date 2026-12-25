@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\EnvoiDkimController;
 use App\Http\Controllers\Api\EnvoiInfrastructureController;
 use App\Http\Controllers\Api\EnvoiInfrastructureEcrituresController;
 use Illuminate\Support\Facades\Route;
@@ -9,6 +10,7 @@ use Illuminate\Support\Facades\Route;
 Route::middleware('permission:users.manage')->group(function () {
     Route::get('/envoi/domaines', [EnvoiInfrastructureController::class, 'domaines']);
     Route::get('/envoi/domaines/{id}', [EnvoiInfrastructureController::class, 'domaine'])->where('id', '[0-9]{1,18}');
+    Route::get('/envoi/domaines/{id}/dkim', [EnvoiDkimController::class, 'lire'])->where('id', '[0-9]{1,18}'); // EM-14, sans réseau
     Route::get('/envoi/listes-noires', [EnvoiInfrastructureController::class, 'listesNoires']);
     Route::get('/envoi/serveurs', [EnvoiInfrastructureController::class, 'serveurs']);
     Route::get('/envoi/serveurs/{id}/sante', [EnvoiInfrastructureController::class, 'santeServeur'])->where('id', '[0-9]{1,18}');
@@ -26,6 +28,11 @@ Route::middleware('permission:workspaces.manage')->group(function () {
         Route::post('/envoi/serveurs/{id}/adresses-ip', [$e, 'ajouterAdresseIp'])->where('id', '[0-9]{1,18}');
     });
     Route::post('/envoi/domaines/{id}/dns/verifier', [$e, 'verifierDns'])->where('id', '[0-9]{1,18}')->middleware('throttle:envoi-dns-verifier');
+    // EM-14 : seule écriture qui atteint le serveur d'envoi ; elle n'envoie aucun message. Code à usage unique vérifié dans ClesDkim.
+    Route::middleware('throttle:envoi-dkim')->group(function () {
+        Route::post('/envoi/domaines/{id}/dkim/code', [EnvoiDkimController::class, 'demanderCode'])->where('id', '[0-9]{1,18}');
+        Route::post('/envoi/domaines/{id}/dkim', [EnvoiDkimController::class, 'creer'])->where('id', '[0-9]{1,18}');
+    });
     Route::post('/envoi/serveurs/{id}/test', [$e, 'testerServeur'])->where('id', '[0-9]{1,18}');
     Route::post('/envoi/configuration/appliquer', [$e, 'appliquer']);
     Route::post('/envoi/configuration/versions/{numero}/revenir', [$e, 'revenir'])->where('numero', '[0-9]{1,9}');

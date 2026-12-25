@@ -430,15 +430,16 @@ class ListeFeuVert
         return true;
     }
 
-    /** Essai à blanc (D10) réussi, terminé depuis moins de 7 jours : un essai par semaine, voulu. */
+    /** Essai à blanc (D10) réussi, terminé depuis moins de 7 jours, et commencé après la dernière clé DKIM reçue (EM-14). */
     private function essaiABlancRecent(string $ws): PointFeuVert
     {
         $code = 'auto.essai_a_blanc_recent';
-        $fin = WorkspaceContext::run($ws, fn () => DB::table('envoi_essais_blanc')->where('workspace_id', $ws)->where('reussi', true)->max('fin'));
+        $fin = WorkspaceContext::run($ws, fn () => DB::table('envoi_essais_blanc')->where('workspace_id', $ws)->where('reussi', true)
+            ->whereRaw('debut > coalesce((SELECT max(k.recue_le) FROM envoi_dkim_publiques k WHERE k.workspace_id = ?), \'-infinity\'::timestamptz)', [$ws])->max('fin'));
         $maintenant = CarbonImmutable::now();
         $ok = $fin !== null && CarbonImmutable::parse((string) $fin)->greaterThanOrEqualTo($maintenant->subDays(7)) && CarbonImmutable::parse((string) $fin)->lessThanOrEqualTo($maintenant);
 
-        return self::pointAuto($code, $ok, $ok ? 'Un essai à blanc réussi date de moins de 7 jours.' : 'Aucun essai à blanc réussi depuis moins de 7 jours.');
+        return self::pointAuto($code, $ok, $ok ? 'Un essai à blanc réussi date de moins de 7 jours.' : 'Aucun essai à blanc réussi depuis moins de 7 jours et depuis la dernière clé DKIM.');
     }
 
     /** La butée de plafond par espace existe en base (fonction de la migration S1-A) : lecture du catalogue, aucune écriture. */

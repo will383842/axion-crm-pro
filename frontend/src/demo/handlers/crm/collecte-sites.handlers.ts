@@ -1,12 +1,12 @@
 /**
  * Démo — sites de collecte (liste, fiche, recette, versions, passages, dépense). Lecture seule, données fictives
- * (domaines `.test`). Les gestes d'écriture ne sont pas servis : rien n'est créé ni supprimé.
+ * (domaines `.test`). Deux gestes seulement sont servis, en mémoire : l'essai (réussi) et la pause d'un site actif.
  */
 import { http, HttpResponse, type HttpHandler } from 'msw';
 import type { DepenseClaude, Passage, Recette, SiteReglages, SiteResume, VersionRecette } from '@/features/collecte/sites/types';
 import { api, delai, erreur, filtrerTexte, lireRecherche, repondreEtatForce } from '../../outils';
 
-const REGLAGES_DEFAUT = { clic_autorise: false, respect_robots: true, plafond_jour: 500, plafond_passage: 200, delai_ms: 1500, concurrence: 1, plage_horaire: '08:00-20:00', reel_ouvert: false };
+const REGLAGES_DEFAUT = { clic_autorise: false, respect_robots: true, plafond_jour: 500, plafond_passage: 200, delai_ms: 1500, concurrence: 1, plage_horaire: '08:00-20:00', reel_ouvert: false, essai_refus: null, activation_refus: 'la collecte réelle est fermée' };
 
 const SITES: SiteReglages[] = [
   { id: 'site-1', domaine: 'commerciaux-exemple.test', nom: 'Commerciaux Exemple', reseau: 'Réseau Exemple', statut: 'actif', ...REGLAGES_DEFAUT },
@@ -65,6 +65,23 @@ export const handlers: HttpHandler[] = [
   http.get(api('/collecte/sites/:id/passages'), async ({ params }) => {
     await delai();
     return trouver(params['id']) ? HttpResponse.json({ data: PASSAGES }) : erreur(404, 'introuvable', 'Site introuvable.');
+  }),
+  http.post(api('/collecte/sites/:id/passages'), async ({ params }) => {
+    await delai();
+    if (!trouver(params['id'])) return erreur(404, 'introuvable', 'Site introuvable.');
+    const maintenant = new Date().toISOString();
+    const essai: Passage = { id: `pas-essai-${PASSAGES.length}`, systeme: 'sites', recette_version: 2, mode: 'essai', moteur: 'http', declencheur: 'ecran', debut_le: maintenant, fin_le: maintenant, issue: 'reussi', compteurs: { fiches: 5 }, motif_arret: null };
+    PASSAGES.unshift(essai);
+    return HttpResponse.json({ data: { id: essai.id, mode: 'essai', issue: 'en_cours' } }, { status: 202 });
+  }),
+  http.put(api('/collecte/sites/:id/reglages'), async ({ params, request }) => {
+    await delai();
+    const s = trouver(params['id']);
+    const { statut } = (await request.json()) as { statut?: string };
+    if (!s) return erreur(404, 'introuvable', 'Site introuvable.');
+    if (statut !== 'en_pause') return erreur(422, 'demo', 'Geste non servi par la démonstration.');
+    s.statut = 'en_pause';
+    return HttpResponse.json({ statut: 'modifie', data: s, audit_id: 1 });
   }),
   http.get(api('/collecte/depense-claude'), async () => {
     await delai();

@@ -5,9 +5,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, EmptyState, Input, PageHeader, QueryErrorState, Skeleton, StatusPill, Tabs } from '@/components/ui';
 import { messageApiLisible } from '@/lib/api';
 import {
-  ESSAI_DISPONIBLE, MOTIF_ESSAI, archiverSite, changerReglages, importerRecette, lancerEssai, lireRecette, lireSite, listerVersions, useDroitsSites,
+  archiverSite, changerReglages, lireRecette, lireSite, listerVersions, useDroitsSites,
 } from './api';
+import { ActivationSite } from './ActivationSite';
+import { OngletEssai } from './OngletEssai';
 import { RecetteEditeur } from './RecetteEditeur';
+import { useImportUnique } from './useImportUnique';
 import { ReparationClaude, useReparation } from './ReparationClaude';
 import { ConfirmerLancement, PassagesPage, messageRefus, useLancerReel, useMotifFerme } from '../PassagesPage';
 import { LIBELLE_ORIGINE, LIBELLE_STATUT, formaterDate, motifPlage, type SiteReglages } from './types';
@@ -57,10 +60,11 @@ export function SiteDetailPage() {
           <Button variant="secondary" onClick={() => { setOnglet('recette'); setVersReparation(true); }}>Voir la réparation avec Claude</Button>
         </div>
       ) : null}
+      <ActivationSite site={s} />
       <Tabs items={ONGLETS} value={onglet} onChange={setOnglet} />
       {onglet === 'recette' ? <OngletRecette id={siteId} domaine={s.domaine} versReparation={versReparation} /> : null}
       {onglet === 'versions' ? <OngletVersions id={siteId} /> : null}
-      {onglet === 'essai' ? <OngletEssai id={siteId} archive={s.statut === 'archive'} /> : null}
+      {onglet === 'essai' ? <OngletEssai site={s} /> : null}
       {onglet === 'reglages' ? <OngletReglages site={s} /> : null}
       {onglet === 'passages' ? <PassagesPage siteId={siteId} reelOuvert={s.reel_ouvert === true} /> : null}
     </div>
@@ -68,23 +72,19 @@ export function SiteDetailPage() {
 }
 
 function OngletRecette({ id, domaine, versReparation }: { id: string; domaine: string; versReparation: boolean }) {
-  const qc = useQueryClient();
   const [edition, setEdition] = useState(false);
   const droits = useDroitsSites();
   const [texte, setTexte] = useState('');
   const [erreurJson, setErreurJson] = useState<string | null>(null);
   const recette = useQuery({ queryKey: ['collecte-recette', id], queryFn: () => lireRecette(id), retry: false });
-  const import_ = useMutation({
-    mutationFn: (def: unknown) => importerRecette(id, def),
-    onSuccess: () => { setTexte(''); void qc.invalidateQueries({ queryKey: ['collecte-recette', id] }); void qc.invalidateQueries({ queryKey: ['collecte-versions', id] }); },
-  });
+  const import_ = useImportUnique(id, () => setTexte(''));
   const erreursImport = (import_.error as { response?: { data?: { erreurs?: Record<string, string> } } } | null)?.response?.data?.erreurs;
   const importer = () => {
     try {
       const def: unknown = JSON.parse(texte);
       if (typeof def !== 'object' || def === null || Array.isArray(def)) throw new Error('objet attendu');
       setErreurJson(null);
-      import_.mutate(def);
+      import_.importer(def);
     } catch {
       setErreurJson('Ce texte n’est pas une recette valide : collez la recette complète, telle qu’elle vous a été remise.');
     }
@@ -133,24 +133,6 @@ function OngletVersions({ id }: { id: string }) {
         ))}
       </tbody>
     </table>
-  );
-}
-
-function OngletEssai({ id, archive }: { id: string; archive: boolean }) {
-  const qc = useQueryClient();
-  const droits = useDroitsSites();
-  const essai = useMutation({ mutationFn: () => lancerEssai(id), onSuccess: () => void qc.invalidateQueries({ queryKey: ['collecte-passages', id] }) });
-  // Tant que le moteur d'essai n'est pas sur la branche, le bouton reste grisé : le passage créé ne serait jamais terminé.
-  const bloque = !ESSAI_DISPONIBLE || !droits.essayer || archive;
-  const motif = !ESSAI_DISPONIBLE ? MOTIF_ESSAI : archive ? 'Ce site est archivé : aucun essai possible.' : droits.motif('scraping.run', droits.essayer);
-  return (
-    <div className="space-y-2">
-      <p className="text-sm text-slate-700">Un essai lit quelques fiches pour vérifier la recette. Rien n’est gardé comme collecte réelle.</p>
-      <Button disabled={bloque} aria-describedby="motif-essai" loading={essai.isPending} onClick={() => essai.mutate()}>Lancer un essai</Button>
-      {motif ? <p id="motif-essai" className="text-xs text-slate-600">{motif}</p> : null}
-      {essai.isSuccess ? <p role="status" className="text-sm text-emerald-800">Essai demandé. Suivez-le dans l’onglet Passages.</p> : null}
-      {essai.isError ? <p role="alert" className="text-sm text-rose-700">{messageApiLisible(essai.error) ?? 'L’essai n’a pas pu être lancé.'}</p> : null}
-    </div>
   );
 }
 

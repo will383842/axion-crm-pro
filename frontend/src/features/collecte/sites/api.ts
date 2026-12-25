@@ -1,16 +1,16 @@
 /**
  * Appels API des sites de collecte.
  * Routes du serveur : sites (liste paginée avec recherche, détail, ajout), réglages, archiver, passages (liste, essai),
- * dépense-claude (PR #870) ; recette courante, versions, import (`CollecteRecettesController`, cette PR).
- * Routes de la PR #872 (branche claude/v1-41-43-essai), pas encore intégrées : analyse et création avec Claude.
+ * dépense-claude (PR #870) ; recette courante, versions, import (`CollecteRecettesController`).
+ * Analyse et création avec Claude : pas encore ouvertes à l'écran.
  *   POST /collecte/sites/{id}/analyse         → { data: Analyse }                       (scraping.run)
  *   POST /collecte/sites/{id}/recette-assistee { url } → 201 { data: { version, cout_micro, essai } } (scraping.config)
- * Tant qu'elles ne sont pas intégrées, les boutons correspondants restent grisés, avec leur motif écrit.
+ * Leurs boutons restent grisés, avec leur motif écrit.
  */
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { permissionsDe } from '@/features/origines/droits';
-import type { Analyse, DepenseClaude, EtatReparation, PageSites, Recette, SiteReglages, VersionRecette } from './types';
+import type { Analyse, DepenseClaude, EtatReparation, PageSites, Passage, Recette, SiteReglages, VersionRecette } from './types';
 
 export const TAILLE_PAGE = 25;
 export const listerSites = async (archives: boolean, q: string, page: number) =>
@@ -23,11 +23,13 @@ export const changerReglages = async (id: string, changements: Record<string, un
 export const archiverSite = async (id: string) => (await api.post<unknown>(`/collecte/sites/${id}/archiver`)).data;
 export const lancerEssai = async (id: string, fiches?: number) =>
   (await api.post<{ data: { id: string } }>(`/collecte/sites/${id}/passages`, { mode: 'essai', ...(fiches ? { fiches } : {}) })).data.data;
+export const listerPassages = async (id: string) => (await api.get<{ data: Passage[] }>(`/collecte/sites/${id}/passages`)).data.data;
 export const lireDepense = async () => (await api.get<{ data: DepenseClaude }>('/collecte/depense-claude')).data.data;
 export const lireRecette = async (id: string) => (await api.get<{ data: Recette | null }>(`/collecte/sites/${id}/recette`)).data.data;
 export const listerVersions = async (id: string) => (await api.get<{ data: VersionRecette[] }>(`/collecte/sites/${id}/recettes`)).data.data;
-export const importerRecette = async (id: string, definition: unknown) =>
-  (await api.post<{ data: Recette }>(`/collecte/sites/${id}/recettes`, { definition })).data.data;
+/** `cle` : la même pour les deux clics d'un double clic ou une reprise ; le serveur rend alors la version déjà créée. */
+export const importerRecette = async (id: string, definition: unknown, cle: string) =>
+  (await api.post<{ data: Recette }>(`/collecte/sites/${id}/recettes`, { definition }, { headers: { 'Idempotency-Key': cle } })).data.data;
 export const analyserSite = async (id: string) => (await api.post<{ data: Analyse }>(`/collecte/sites/${id}/analyse`)).data.data;
 export const creerAvecClaude = async (id: string, url: string) =>
   (await api.post<{ data: { version: number } }>(`/collecte/sites/${id}/recette-assistee`, { url })).data.data;
@@ -42,9 +44,7 @@ export const validerReparation = async (recetteId: string, version: number) =>
 /** PR #872 non intégrée : analyse et création avec Claude restent inactives. Passer à `true` avec l'intégration de #872. */
 export const ASSISTANCE_DISPONIBLE = false;
 export const MOTIF_ASSISTANCE = 'Pas encore disponible : l’analyse et la création avec Claude arrivent avec la PR #872 (moteur de recettes), qui n’est pas encore intégrée.';
-/** Moteur d'essai (PR #872) absent : un essai créerait un passage « en cours » que rien ne terminerait. */
-export const ESSAI_DISPONIBLE = false;
-export const MOTIF_ESSAI = 'Pas encore disponible : le moteur d’essai (PR #872) n’est pas encore sur cette branche ; un essai resterait « en cours » sans jamais se terminer.';
+export const ESSAI_INCONNU = 'Le serveur ne dit pas si un essai est possible : rechargez la page.';
 
 export interface DroitsSites {
   voir: boolean;

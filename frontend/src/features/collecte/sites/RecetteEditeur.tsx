@@ -1,30 +1,21 @@
 /** V4-14 — éditeur de recette à l'écran : formulaire vers « recette.v2 ». Enregistre par l'import existant (nouvelle version). */
 import { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button, Input, useFermetureRetenue } from '@/components/ui';
 import { messageApiLisible } from '@/lib/api';
-import { importerRecette } from './api';
 import { CHAMPS, DECODEURS, EXTRACTEURS, MODES, construireRecette, formDepuis, type Champ, type FormRecette } from './recetteForm';
+import { useImportUnique } from './useImportUnique';
 
 const LIB_MODE: Record<string, string> = { sitemap: 'Plan du site (sitemap)', pagination: 'Pages numérotées', listes: 'Pages de listes', api_json: 'Flux de données' };
 
 export function RecetteEditeur({ id, domaine, courante, peutRegler, onFini }: { id: string; domaine: string; courante: unknown; peutRegler: boolean; onFini: () => void }) {
-  const qc = useQueryClient();
   const [f, setF] = useState<FormRecette>(() => formDepuis(courante));
   const maj = (p: Partial<FormRecette>) => setF((x) => ({ ...x, ...p }));
-  const enregistrer = useMutation({
-    mutationFn: () => importerRecette(id, construireRecette(f, domaine, courante)),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['collecte-recette', id] });
-      void qc.invalidateQueries({ queryKey: ['collecte-versions', id] });
-      onFini();
-    },
-  });
+  const enregistrer = useImportUnique(id, onFini);
   const retenue = useFermetureRetenue(enregistrer.isPending, onFini, enregistrer.isPaused);
   const erreurs = (enregistrer.error as { response?: { data?: { erreurs?: Record<string, string> } } } | null)?.response?.data?.erreurs;
   const pagine = f.mode === 'pagination' || f.mode === 'api_json';
   return (
-    <form aria-label="Éditeur de recette" className="space-y-3" onSubmit={(e) => { e.preventDefault(); enregistrer.mutate(); }}>
+    <form aria-label="Éditeur de recette" className="space-y-3" onSubmit={(e) => { e.preventDefault(); enregistrer.importer(construireRecette(f, domaine, courante)); }}>
       <fieldset disabled={enregistrer.isPending} className="min-w-0 space-y-3">
       <label className="block text-sm font-medium">Moteur
         <select className="mt-1 block w-full rounded-lg border border-slate-300 p-2" value={f.moteur} onChange={(e) => maj({ moteur: e.target.value as FormRecette['moteur'] })}>

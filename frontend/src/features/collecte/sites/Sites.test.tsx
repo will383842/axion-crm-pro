@@ -1,9 +1,9 @@
 /**
- * V1-43/44 — écrans « Sites de commerciaux » : les 5 états, doublon 409, « Lancer en réel », essai, analyse et Claude inactifs avec motif,
+ * V1-43/44 — écrans « Sites de commerciaux » : les 5 états, doublon 409, « Lancer en réel », essai et activation selon la raison du serveur, analyse et Claude inactifs avec motif,
  * recherche et pages côté serveur, issues de passage, droits (propriétaire, panne de /auth/me), archivage.
  */
 import { describe, expect, it } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 
@@ -98,7 +98,7 @@ describe('V1-43 — ajouter un site', () => {
   it('après l’ajout : analyse, essai et « Créer avec Claude » grisés avec leur motif, aucun appel', async () => {
     const appels: string[] = [];
     const { u, d } = await ouvrir([
-      http.post(apiUrl('/collecte/sites'), () => HttpResponse.json({ data: reglages() }, { status: 201 })),
+      http.post(apiUrl('/collecte/sites'), () => HttpResponse.json({ data: reglages({ essai_refus: 'ce site n’a pas encore de recette' }) }, { status: 201 })),
       http.get(apiUrl('/collecte/depense-claude'), () => HttpResponse.json({ data: { mois: '2027-01', unite: 'micro', total_micro: 1250000 } })),
       http.post(apiUrl(`/collecte/sites/${ID}/passages`), () => { appels.push('passages'); return HttpResponse.json({ data: { id: 'p' } }, { status: 202 }); }),
       http.post(apiUrl(`/collecte/sites/${ID}/analyse`), () => { appels.push('analyse'); return HttpResponse.json({ data: {} }); }),
@@ -113,7 +113,7 @@ describe('V1-43 — ajouter un site', () => {
       await u.click(b);
     }
     expect(within(d).getByText(/PR #872 \(moteur de recettes\)/)).toBeInTheDocument();
-    expect(within(d).getByText(/moteur d’essai/)).toBeInTheDocument();
+    expect(within(d).getByText('Essai impossible : ce site n’a pas encore de recette.')).toBeInTheDocument();
     expect(appels).toEqual([]);
   });
 });
@@ -167,16 +167,77 @@ describe('V1-44 — fiche d’un site', () => {
     expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled();
   });
 
-  it('essai : bouton grisé avec motif tant que le moteur n’est pas branché, aucun passage créé', async () => {
-    let appels = 0;
-    await monterDetail([moi(TOUT), ...base, http.post(apiUrl(`/collecte/sites/${ID}/passages`), () => { appels++; return HttpResponse.json({ data: { id: 'p' } }, { status: 202 }); })]);
-    const u = userEvent.setup();
-    await u.click(await screen.findByRole('tab', { name: 'Essai' }));
+  const fiche = (o: Record<string, unknown>) => http.get(apiUrl(`/collecte/sites/${ID}`), () => HttpResponse.json({ data: reglages(o) }));
+  const passage = (o = {}) => ({ id: 'p1', systeme: 'sites', recette_version: 2, mode: 'essai', moteur: 'http', declencheur: 'ecran', debut_le: new Date().toISOString(), fin_le: null, issue: 'reussi', compteurs: '{"fiches":3,"remplissage":{}}', motif_arret: null, ...o });
+
+  it('essai possible : un double clic lance UN essai, puis son résultat s’affiche', async () => {
+    const corps: unknown[] = [];
+    await monterDetail([moi(TOUT), fiche({ essai_refus: null }),
+      http.get(apiUrl(`/collecte/sites/${ID}/passages`), () => HttpResponse.json({ data: corps.length ? [passage()] : [] })),
+      http.post(apiUrl(`/collecte/sites/${ID}/passages`), async ({ request }) => { corps.push(await request.json()); return HttpResponse.json({ data: { id: 'p1' } }, { status: 202 }); })]);
+    await userEvent.setup().click(await screen.findByRole('tab', { name: 'Essai' }));
+    expect(await screen.findByText('Aucun essai pour ce site.')).toBeInTheDocument();
     const b = screen.getByRole('button', { name: 'Lancer un essai' });
-    expect(b).toBeDisabled();
-    expect(screen.getByText(/moteur d’essai \(PR #872\)/)).toBeInTheDocument();
-    await u.click(b);
-    expect(appels).toBe(0);
+    await waitFor(() => expect(b).toBeEnabled());
+    act(() => { b.click(); b.click(); });
+    expect(await screen.findByText(/Dernier essai, le .*, version 2/)).toHaveTextContent('Réussi · 3 fiches lues');
+    expect(corps).toEqual([{ mode: 'essai' }]);
+  });
+
+  it.each([
+    ['raison du serveur', { essai_refus: 'ce site est archivé' }, TOUT, 'Essai impossible : ce site est archivé.'],
+    ['droit manquant', { essai_refus: null }, ['companies.view'], 'Il vous manque la permission scraping.run.'],
+    ['serveur muet', {}, TOUT, 'Le serveur ne dit pas si un essai est possible : rechargez la page.'],
+  ])('essai impossible, %s : bouton grisé et vraie raison', async (_, etat, droits, texte) => {
+    await monterDetail([moi(droits), fiche(etat), http.get(apiUrl(`/collecte/sites/${ID}/passages`), () => HttpResponse.json({ data: [] }))]);
+    await userEvent.setup().click(await screen.findByRole('tab', { name: 'Essai' }));
+    expect(await screen.findByText(texte)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Lancer un essai' })).toBeDisabled();
+  });
+
+  it('essai en cours : pas de second essai ; un essai perdu depuis longtemps ne bloque plus', async () => {
+    let debut = new Date().toISOString();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await renderScreen(<SiteDetailPage />, { path: '/collecte/sites/$siteId', url: `/collecte/sites/${ID}`, queryClient, handlers: [moi(TOUT), fiche({ essai_refus: null }),
+      http.get(apiUrl(`/collecte/sites/${ID}/passages`), () => HttpResponse.json({ data: [passage({ issue: 'en_cours', debut_le: debut })] }))] });
+    await userEvent.setup().click(await screen.findByRole('tab', { name: 'Essai' }));
+    expect(await screen.findByText(/Un essai est en cours/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Lancer un essai' })).toBeDisabled();
+    debut = '2026-01-10T10:00:00Z';
+    await act(() => queryClient.invalidateQueries({ queryKey: ['collecte-passages', ID] }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Lancer un essai' })).toBeEnabled());
+  });
+
+  it('activation : grisée avec la raison du serveur, et « Actif » n’allume rien', async () => {
+    await monterDetail([moi(TOUT), fiche({ activation_refus: 'l’essai de la recette (version 2) n’est pas validé', reel_ouvert: false })]);
+    expect(await screen.findByText(/pas encore devenir actif : l’essai de la recette \(version 2\)/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Rendre le site actif' })).toBeDisabled();
+    expect(screen.getByText(/« Actif » n’allume rien/)).toHaveTextContent('L’interrupteur général est fermé sur le serveur : aucun site n’est lu, même actif.');
+  });
+
+  it('activation puis pause : un seul envoi par double clic, refus du serveur affiché', async () => {
+    const recus: unknown[] = [];
+    let statut = 'essai';
+    let refuser = false;
+    await monterDetail([moi(TOUT), http.get(apiUrl(`/collecte/sites/${ID}`), () => HttpResponse.json({ data: reglages({ statut, activation_refus: null, reel_ouvert: true }) })),
+      http.put(apiUrl(`/collecte/sites/${ID}/reglages`), async ({ request }) => {
+        const c = (await request.json()) as { statut: string };
+        recus.push(c);
+        if (refuser) return HttpResponse.json({ message: 'Réglages invalides.', erreurs: { statut: 'statut actif refusé : la collecte réelle (COLLECTE_SITES_REEL_ENABLED) est fermée' } }, { status: 422 });
+        statut = c.statut;
+        return HttpResponse.json({ data: reglages({ statut }) });
+      })]);
+    const activer = await screen.findByRole('button', { name: 'Rendre le site actif' });
+    await waitFor(() => expect(activer).toBeEnabled());
+    act(() => { activer.click(); activer.click(); });
+    const pause = await screen.findByRole('button', { name: 'Mettre le site en pause' });
+    expect(recus).toEqual([{ statut: 'actif' }]);
+    await waitFor(() => expect(pause).toBeEnabled());
+    await userEvent.click(pause);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Rendre le site actif' })).toBeEnabled());
+    refuser = true;
+    await userEvent.click(screen.getByRole('button', { name: 'Rendre le site actif' }));
+    expect(await within(screen.getByRole('group', { name: 'Activation du site' })).findByRole('alert')).toHaveTextContent('statut actif refusé : la collecte réelle est fermée');
   });
 
   it('passages : toutes les issues réelles ont un libellé français, une issue inconnue est dite', async () => {

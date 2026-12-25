@@ -481,7 +481,11 @@ final class LecturePageAccueil
                 } else {
                     $gros = false;
                     $corps = self::corps($r->toPsrResponse(), $max, $gros);
-                    $sorties[$i] = $corps === null
+                    // robots.txt coupé ou vide sans raison : jamais une autorisation. Un transfert interrompu rend ici une réponse
+                    // ordinaire (Laravel, requêtes groupées) : seule l'erreur de curl le dit.
+                    $interrompu = (int) ($r->transferStats?->getHandlerErrorData() ?? 0) !== 0;
+                    $douteux = ! $html && ! $xml && ($interrompu || self::coupee($r->toPsrResponse()) || self::videSansRaison($r->toPsrResponse()));
+                    $sorties[$i] = $corps === null || $douteux
                         ? ['statut' => $gros ? self::STATUT_TROP_GROS : self::STATUT_ILLISIBLE, 'code' => 0, 'corps' => '']
                         : ['statut' => self::STATUT_LU, 'code' => $r->status(), 'corps' => $corps, 'url' => $l['url']];
                 }
@@ -571,6 +575,45 @@ final class LecturePageAccueil
         $tropGros = $sortie === null && self::decompresserTropGros($brut, $mode, $max);
 
         return $sortie;
+    }
+
+    /**
+     * La réponse (2xx) est-elle arrivée incomplète ? Moins d'octets que la taille annoncée, ou un flux compressé sans sa fin.
+     * Une réponse simple, sans taille annoncée et fermée par le serveur, ne permet pas de le savoir.
+     */
+    public static function coupee(ResponseInterface $r): bool
+    {
+        if ($r->getStatusCode() < 200 || $r->getStatusCode() >= 300) {
+            return false;
+        }
+        $recu = (string) $r->getBody();
+        $annonce = $r->getHeaderLine('Content-Length');
+        if (ctype_digit($annonce) && strlen($recu) < (int) $annonce) {
+            return true;
+        }
+        $mode = match (strtolower(trim($r->getHeaderLine('Content-Encoding')))) {
+            'gzip', 'x-gzip' => ZLIB_ENCODING_GZIP,
+            'deflate' => ZLIB_ENCODING_DEFLATE,
+            default => null,
+        };
+        $contexte = $mode === null || $recu === '' ? false : @inflate_init($mode);
+        if ($contexte === false) {
+            return false;
+        }
+        foreach (str_split($recu, self::MORCEAU_DECOMPRESSION) as $morceau) {
+            if (@inflate_add($contexte, $morceau) === false) {
+                return true;
+            }
+        }
+
+        return inflate_get_status($contexte) !== ZLIB_STREAM_END;
+    }
+
+    /** Un corps vide que rien n'annonce vide (ni taille 0, ni découpage, ni 204, ni HTTP/2) : peut-être coupé avant le premier octet. */
+    public static function videSansRaison(ResponseInterface $r): bool
+    {
+        return $r->getStatusCode() === 200 && (string) $r->getBody() === '' && str_starts_with($r->getProtocolVersion(), '1')
+            && $r->getHeaderLine('Content-Length') !== '0' && ! $r->hasHeader('Transfer-Encoding');
     }
 
     /** Une décompression refusée l'est-elle pour la taille (et non un flux corrompu) ? */

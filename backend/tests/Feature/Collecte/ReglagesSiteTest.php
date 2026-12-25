@@ -274,7 +274,11 @@ test('14 le statut « actif » est refusé tant que COLLECTE_SITES_REEL_ENABLED 
 
     expect((new ReglagesSite)->modifier($ws, $site, ['statut' => 'essai'], $u)['statut'])->toBe('modifie');
 
+    // Interrupteur ouvert : il faut encore un essai réussi de la version courante de la recette (B2).
     config(['collecte.sites_reel_enabled' => true]);
+    expect((new ReglagesSite)->modifier($ws, $site, ['statut' => 'actif'], $u)['statut'])->toBe('invalide');
+    DB::table('collecte_recettes')->insert(['id' => (string) Str::uuid(), 'workspace_id' => $ws, 'site_id' => $site, 'version' => 1, 'definition' => '{"format":"recette.v2"}', 'empreinte' => str_repeat('a', 64), 'moteur' => 'http', 'origine' => 'ecran', 'auteur' => 'test']);
+    DB::table('collecte_passages')->insert(['id' => (string) Str::uuid(), 'workspace_id' => $ws, 'systeme' => 'sites', 'site_id' => $site, 'recette_version' => 1, 'mode' => 'essai', 'declencheur' => 'ecran', 'issue' => 'reussi']);
     expect((new ReglagesSite)->modifier($ws, $site, ['statut' => 'actif'], $u)['statut'])->toBe('modifie');
 });
 

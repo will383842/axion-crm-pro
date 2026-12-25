@@ -143,6 +143,13 @@ const REGISTRE: ReadonlyArray<{ fichier: string; nombre: number; motif: string }
       'et seulement tant que l essai n est pas fini.',
   },
   {
+    fichier: 'src/features/settings/BoiteReliee.tsx',
+    nombre: 1,
+    motif:
+      'EM-16 : voir la fin de la premiere lecture d une boite qu on vient de brancher (la reussite n est pas diffusee). 5 s, '
+      + 'uniquement tant qu elle n a jamais ete lue, 25 fois au plus.',
+  },
+  {
     fichier: 'src/features/collecte/useCollecte.ts',
     nombre: 1,
     motif:

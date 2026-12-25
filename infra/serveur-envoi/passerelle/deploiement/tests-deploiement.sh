@@ -28,13 +28,18 @@ chk "options inconnues ou en trop refusees" eval "refuse2 --bizarre && refuse2 -
 chk "deux ecoutes : IP de gestion et boucle locale, aucune adresse generique" test "$(grep -E '^ *listen ' "$D/nginx.conf.modele" | tr -s ' ' | tr -d '\n')" = " listen <ip-gestion>:443 ssl; listen 127.0.0.1:8081;"
 chk "unite nginx : exige le pare-feu" grep -qx 'Requires=nftables.service' "$D/axion-passerelle-web.service"
 chk "unite php-fpm : compte sans droits" grep -qx 'User=axion-passerelle' "$D/axion-passerelle.service"
+# shellcheck disable=SC2016  # le texte du script, tel quel
+chk "temoin de bascule force sur le disque avant d'etre pose" grep -q 'sync "$TEMOIN.tmp" && mv -T "$TEMOIN.tmp" "$TEMOIN"' "$I"
 chk "aucun envoi active, trace coupee" non grep -Eq 'ENVOI_REEL_ACTIF *= *true|set -x' "$I"
 for c in 'TAILLE_MAX_INJECTION_BRUTE = 1_500_000;' 'TAILLE_MAX_CORPS = 65536;'; do chk "tailles nginx = tailles du code ($c)" grep -qF "$c" "$P/src/Passerelle.php"; done
 
 PATH="$PATH:/usr/sbin:/sbin"
 outils() { absents=""; for o in nginx php-fpm8.3 php8.3 openssl curl nft unshare setpriv; do command -v "$o" >/dev/null || absents+=" $o"; done; [[ -z $absents ]]; }
 # En CI, la machine est jetable : les paquets manquants y sont poses (ci.yml n'installe que nftables).
-if ! outils && [[ -n "${CI:-}" ]]; then sudo -n apt-get install -y --no-install-recommends nginx php8.3-fpm php8.3-cli php8.3-sqlite3 php8.3-xml php8.3-curl >/dev/null 2>&1; hash -r; fi
+poser_outils() { sudo -n apt-get update; sudo -n apt-get install -y --no-install-recommends nginx php8.3-fpm php8.3-cli php8.3-sqlite3 php8.3-xml php8.3-curl; }
+( sudo() { echo "$2 $3" >>"$t/apt"; }; poser_outils )
+chk "pose des outils : listes de paquets rafraichies d'abord" test "$(tr '\n' ' ' <"$t/apt")" = "apt-get update apt-get install "
+if ! outils && [[ -n "${CI:-}" ]]; then poser_outils >/dev/null 2>&1; hash -r; fi
 outils || { manque "bout en bout : absent(s)$absents"; fin; }
 if [[ ! -d $P/vendor ]]; then   # dependances posees dans une copie jetable, jamais dans le depot
   cp -r "$P" "$t/p"; COMPOSER_ALLOW_SUPERUSER=1 composer install -q -d "$t/p" --no-dev --no-scripts --no-plugins --no-interaction || { manque "bout en bout : composer absent ou sans reseau"; fin; }

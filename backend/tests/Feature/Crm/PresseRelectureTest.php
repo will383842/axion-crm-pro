@@ -25,6 +25,7 @@ use App\Crm\Doublons\RefusFusion;
 use App\Crm\FichesProtegees;
 use App\Crm\Presse\LienJournalisteContact;
 use App\Crm\Presse\QualificationPresse;
+use App\Crm\Presse\TelephonePresse;
 use App\Jobs\RefreshAudienceChunkJob;
 use App\Models\Company;
 use App\Models\Contact;
@@ -191,7 +192,7 @@ test('R1 — une suppression TECHNIQUE d un contact ne touche pas le journaliste
         ->and($b->deleted_at)->not->toBeNull();
 });
 
-test('R2 — une opposition DEJA inscrite vaut pour le journaliste qui entre (adresse, telephone sous une autre forme) ; le temoin non', function () {
+test('R2 — une opposition DEJA inscrite vaut pour le journaliste qui entre : par l adresse, marque ; par le telephone sous une autre forme, numero ferme sans marque ; le temoin non', function () {
     DB::table('opt_out')->insert(['email' => null, 'email_hash' => ListeSuppression::empreinte('Deja.Oppose@zz-r2.example.invalid'),
         'scope' => 'business', 'source' => 'test', 'created_at' => now()]);
     DB::table('opt_out')->insert(['email' => null, 'email_hash' => null, 'phone' => '0612345679', 'scope' => 'business', 'source' => 'test', 'created_at' => now()]);
@@ -202,8 +203,11 @@ test('R2 — une opposition DEJA inscrite vaut pour le journaliste qui entre (ad
     $parTel = $ligne(['first_name' => 'Tel', 'last_name' => 'ZZTEL', 'phone' => '+33 6 12 34 56 79']);
     $temoin = $ligne(['first_name' => 'Tim', 'last_name' => 'ZZTEMOIN', 'email' => 'libre@zz-r2.example.invalid', 'phone' => '06 99 99 99 98']);
 
+    config(['crm.provenance_tiers.cle_empreinte_telephone' => str_repeat('k', 32)]);
+    $etats = TelephonePresse::etats($this->espace, DB::table('journalists')->whereIn('id', [$parTel, $temoin])->get());
     expect(DB::table('journalists')->where('id', $parAdresse)->value('opt_out'))->toBeTrue()
-        ->and(DB::table('journalists')->where('id', $parTel)->value('opt_out'))->toBeTrue()
+        ->and(DB::table('journalists')->where('id', $parTel)->value('opt_out'))->toBeFalse()
+        ->and($etats)->toEqual([$parTel => 'oppose', $temoin => 'ouvert'])
         ->and(DB::table('journalists')->where('id', $temoin)->value('opt_out'))->toBeFalse();
 });
 

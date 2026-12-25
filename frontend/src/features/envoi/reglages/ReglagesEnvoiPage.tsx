@@ -10,6 +10,7 @@ import { Button, PageHeader, StatusPill } from '@/components/ui';
 import { useApercu, useModeAbsence, type ApercuReglages } from '@/features/envoi/conformite/composants/api';
 import { Annonce, Bloc, CLASSE_BOUTON_MOBILE, CLASSE_CHAMP, Etat, Etiquette, messageDErreur } from '@/features/envoi/conformite/composants/commun';
 import { AccesServeur } from './AccesServeur';
+import { IpEtDomaines } from './IpEtDomaines';
 import { OngletsReglages } from './OngletsReglages';
 
 function Entree({ to, icone, titre, detail }: { to: string; icone: ReactNode; titre: string; detail: string }) {
@@ -91,6 +92,7 @@ export function ReglagesEnvoiPage() {
               <Entree to="/envoi/reglages/connexion-crm" icone={<ClipboardList className="h-5 w-5" />} titre="Connexion au CRM" detail="Adaptateur, santé, ce qui passe" />
             </ul>
             <AccesServeur />
+            <IpEtDomaines />
             <ModeAbsence absence={a.absence} />
             <Bloc titre="Boucles de retour des messageries" droite={<StatusPill tone="warning">{a.boucles_de_retour.filter((b) => b.etat === 'a_faire').length} à faire</StatusPill>}>
               <ul className="divide-y divide-slate-100 text-sm">

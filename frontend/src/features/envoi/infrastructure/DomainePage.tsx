@@ -1,4 +1,4 @@
-/** DM2-INF — fiche d’un domaine sur 30 jours : volume, refus, plaintes, DNS, DMARC, listes noires. */
+/** DM2-INF — fiche d’un domaine sur 30 jours : volume, refus, plaintes, DNS, signature DKIM, DMARC, listes noires. */
 import { useParams } from '@tanstack/react-router';
 import { Button, KpiCard, StatusPill } from '@/components/ui';
 import { useDomaine, useVerifierDns, type FicheDomaine } from './composants/api';
@@ -9,6 +9,7 @@ import { BOUTON_TACTILE } from './composants/Formulaire';
 import { dateCourte, nombre, phraseDmarc, pourcent } from './composants/format';
 import { GraphiqueJours, totaux } from './composants/GraphiqueJours';
 import { PastilleFeu } from './composants/Pastilles';
+import { SignatureDkim } from './composants/SignatureDkim';
 
 function Contenu({ fiche }: { fiche: FicheDomaine }) {
   const t = totaux(fiche.jours);
@@ -33,6 +34,7 @@ function Contenu({ fiche }: { fiche: FicheDomaine }) {
         <h2 id="dns-titre" className="text-lg font-bold text-slate-900">DNS <span className="text-sm font-normal text-slate-600">{dnsVerts(fiche.dns)}/{fiche.dns.length} en place</span></h2>
         <TableauDns dns={fiche.dns} />
       </section>
+      <SignatureDkim domaineId={fiche.domaine.id} />
       <BlocDmarc domaine={fiche.domaine} />
       <section aria-labelledby="ln-titre" className="space-y-2">
         <h2 id="ln-titre" className="text-lg font-bold text-slate-900">Listes noires</h2>

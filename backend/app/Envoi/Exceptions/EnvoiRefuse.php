@@ -67,6 +67,12 @@ final class EnvoiRefuse extends RuntimeException
         return new self('Envoi réel inactif (ENVOI_REEL_ACTIF éteint) : aucune connexion tentée.', self::ATTENTE);
     }
 
+    /** Porte fermée, avec la raison lue par `PorteEnvoiReelle::motifFermeture()` : une base restaurée n'est pas un interrupteur éteint. */
+    public static function porteFermee(string $raison): self
+    {
+        return new self("Envoi réel inactif : {$raison}. Aucune connexion tentée.", self::ATTENTE);
+    }
+
     /**
      * Condition d'envoi réel non remplie (aiguilleur par domaine, D11) : feu vert non accordé, DNS non vert, domaine inconnu ou
      * resté sur le faux serveur. Code ATTENTE : report SANS compteur (jamais `ServeurEnvoiRefuse`, qui arrêterait l'inscription au 10e report).

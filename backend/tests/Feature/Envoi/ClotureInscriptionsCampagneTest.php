@@ -132,7 +132,7 @@ function cicEtat(string $id): array
     $c = DB::table('envoi_campagnes')->where('id', $id)->first();
 
     return [$c->statut, $c->version, DB::table('envoi_campagnes_journal')->where('campagne_id', $id)->count(), cicTraces($id),
-        DB::table('envoi_inscriptions')->where('sequence_id', $c->sequence_id)->selectRaw('statut, count(*) n')->groupBy('statut')->pluck('n', 'statut')->all()];
+        DB::table('envoi_inscriptions')->where('sequence_id', $c->sequence_id)->selectRaw('statut, count(*) n')->groupBy('statut')->orderBy('statut')->pluck('n', 'statut')->all()];
 }
 
 /** Change le statut par le chemin de la base (la version avance d'un cran), sans passer par le geste. */

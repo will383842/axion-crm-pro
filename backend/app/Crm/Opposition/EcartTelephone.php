@@ -4,7 +4,9 @@ namespace App\Crm\Opposition;
 
 use App\Crm\Collecte\NumeroOppose;
 use App\Crm\Collecte\OppositionParCanal;
+use App\Crm\Console\ConsoleAccess;
 use App\Crm\Fiche\CanauxContact;
+use App\Crm\Presse\LienJournalisteContact;
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
 use App\Crm\Rgpd\TransmissionsDuDemandeur;
 use App\Crm\Telephone\NormaliseurTelephone;
@@ -256,49 +258,86 @@ final class EcartTelephone
      *
      * @param  list<string>  $numeros  tels qu'inscrits
      * @param  bool  $aInscrire  faux : l'appelant n'inscrit volontairement pas `$numeros` au registre
-     * @param  bool  $relancer  vrai : toute erreur est relancée. Pour qui ne pourra plus recommencer ({@see TransmissionsDuDemandeur::avantDeVider()})
+     * @param  ?string  $videe  l'espace d'une transmission qu'on va vider ({@see TransmissionsDuDemandeur::avantDeVider()}) : rien ne repassera, toute erreur est relancée
+     * @return array<string, bool> avec `$videe`, ceux de `$numeros` que rien d'autre ne dit à elle dans cet espace, donc pas inscrits ici : vrai s'il n'est qu'à elle, partout
      */
-    public static function marquerPorteurs(array $numeros, ?string $workspaceId = null, ?PersonneDuRefus $personne = null, bool $aInscrire = true, bool $relancer = false): void
+    public static function marquerPorteurs(array $numeros, ?string $workspaceId = null, ?PersonneDuRefus $personne = null, bool $aInscrire = true, ?string $videe = null): array
     {
         $personne = $personne?->connue() === true ? $personne : null;
         if ($numeros === [] && $personne === null) {
-            return;
+            return [];
         }
         try {
             $espaces = $workspaceId === null ? EffacementCoordonneesFiches::espaces() : [$workspaceId];
             sort($espaces); // même ordre pour tous : deux oppositions simultanées ne se bloquent pas l'une l'autre
             $numeros = array_values(array_unique(array_merge([], ...array_map(PersonneDuRefus::numerosDe(...), $numeros))));
-            $porteurs = array_fill_keys($espaces, []);
-            $personnes = $personne === null ? self::seules($espaces, $numeros, $porteurs) : [$personne];
-            foreach ($personnes as $p) {
-                self::reunir($espaces, $numeros, $p, $porteurs);
-            }
-            if ($personne?->ambigue() === true && ($seule = self::seuleParmi($espaces, $numeros)) !== null) {
-                $personnes = [$seule];
-                self::reunir($espaces, $numeros, $seule, $porteurs);
-            }
+            [$personnes, $porteurs] = LecturesDuReleve::pendant(static function () use ($espaces, $numeros, $personne): array { // tout lire, puis écrire
+                $porteurs = array_fill_keys($espaces, []);
+                $personnes = $personne === null ? self::seules($espaces, $numeros, $porteurs) : [$personne];
+                foreach ($personnes as $p) {
+                    self::reunir($espaces, $numeros, $p, $porteurs);
+                }
+                if ($personne?->ambigue() === true && ($seule = self::seuleParmi($espaces, $numeros)) !== null) {
+                    $personnes = [$seule];
+                    self::reunir($espaces, $numeros, $seule, $porteurs);
+                }
+
+                return [$personnes, $porteurs];
+            });
             $ids = array_merge([], ...array_map(static fn (PersonneDuRefus $p): array => $p->ids(), $personnes));
             $cles = array_merge([], ...array_map(static fn (PersonneDuRefus $p): array => $p->cles(), $personnes));
             $places = $cles === [] ? 'NULL' : implode(', ', array_fill(0, count($cles), '?'));
-            foreach ($ids === [] && $cles === [] ? [] : $espaces as $espace) { // un seul passage par espace : l'ordre des verrous
-                self::dans($espace, static fn (): int => self::marquer($espace, "(id = ANY(?::bigint[]) OR person_key IN ({$places}))", ['{' . implode(',', $ids) . '}', ...$cles]));
+            $presse = self::opposesDe($personnes, $numeros);
+            // Un seul passage par espace : l'ordre des verrous. Le vivier n'a pas de fiche à elle, mais la console peut y avoir créé une fiche presse.
+            $vivier = $presse === [] || $workspaceId !== null ? [] : array_filter([ConsoleAccess::vivierWorkspaceId()]);
+            foreach ($ids === [] && $cles === [] && $presse === [] ? [] : [...$espaces, ...$vivier] as $espace) {
+                self::dans($espace, static function () use ($espace, $vivier, $places, $ids, $cles, $personnes, $presse): void {
+                    if (($ids !== [] || $cles !== []) && ! in_array($espace, $vivier, true)) {
+                        self::marquer($espace, "(id = ANY(?::bigint[]) OR person_key IN ({$places}))", ['{' . implode(',', $ids) . '}', ...$cles]);
+                    }
+                    foreach ($presse as $i => $opposes) {
+                        LienJournalisteContact::marquerFichesDe($espace, $personnes[$i], $opposes);
+                    }
+                });
             }
             foreach ($espaces as $espace) {
-                $aFermer = array_merge([], ...array_map(static fn (PersonneDuRefus $p): array => self::dans($espace, static fn (): array => self::aFermer($espace, $p, $porteurs[$espace], $aInscrire ? [] : $numeros)), $personnes));
+                $connues = array_values(array_filter($personnes, static fn (PersonneDuRefus $p): bool => [...$p->numeros($espace), ...$p->douteux($espace)] !== [])); // sans numéro ici, rien à fermer
+                $aFermer = array_merge([], ...array_map(static fn (PersonneDuRefus $p): array => self::dans($espace, static fn (): array => self::aFermer($espace, $p, $porteurs[$espace], $aInscrire ? [] : $numeros)), $connues));
                 sort($aFermer);
-                self::dans($espace, static fn () => self::inscrire($espace, $aFermer, 'refus_personne'));
+                $aFermer === [] || self::dans($espace, static fn () => self::inscrire($espace, $aFermer, 'refus_personne'));
             }
+            if ($videe === null || $personne === null) {
+                return [];
+            }
+            $seuls = [];
+            foreach (array_diff($numeros, $personne->numeros($videe)) as $n) {
+                $seuls[$n] = array_filter($espaces, static fn (string $e): bool => ! self::dans($e, static fn (): bool => self::seulementAElle($e, $n, $personne, $porteurs[$e]))) === [];
+            }
+
+            return $seuls;
         } catch (Throwable $e) {
-            if ($relancer) {
-                throw $e;
-            }
-            for ($cause = $e; $cause !== null; $cause = $cause->getPrevious()) {
-                if ((new self)->causedByConcurrencyError($cause)) {
-                    throw $cause;
-                }
+            $interblocage = self::interblocage($e);
+            if ($interblocage !== null || $videe !== null) {
+                throw $interblocage ?? $e;
             }
             JournalTelephone::erreur('opposition.telephone: marque non posée sur les fiches', ['workspace_id' => $workspaceId], $e);
+
+            return [];
         }
+    }
+
+    /**
+     * L'erreur de concurrence cachée derrière ce qui l'a suivie (l'espace qu'on n'a pas pu rendre) : c'est elle que `DB::transaction()` sait rejouer.
+     */
+    public static function interblocage(Throwable $e): ?Throwable
+    {
+        for ($cause = $e; $cause !== null; $cause = $cause->getPrevious()) {
+            if ((new self)->causedByConcurrencyError($cause)) {
+                return $cause;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -393,16 +432,32 @@ final class EcartTelephone
         do {
             $avant = $p->taille();
             foreach ($espaces as $espace) {
-                self::dans($espace, static fn () => $p->chercher($espace));
+                self::lireDans($espace, static fn () => $p->chercher($espace));
             }
             $p->trancher();
             $tous = array_values(array_unique([...$numeros, ...$p->numeros()]));
             foreach ($espaces as $espace) {
                 $neufs = array_values(array_filter($tous, static fn (string $n): bool => ! isset($porteurs[$espace][$n])));
-                $porteurs[$espace] += $neufs === [] ? [] : self::dans($espace, static fn (): array => self::porteurs($espace, $neufs));
+                $porteurs[$espace] += $neufs === [] ? [] : self::lireDans($espace, static fn (): array => self::porteurs($espace, $neufs));
                 $p->reconnaitre(array_merge([], ...array_values($porteurs[$espace])), $espace);
             }
         } while ($p->taille() > $avant);
+    }
+
+    /**
+     * Les numéros de chacune qui sont dans `opt_out`, avec ceux que donne la demande : une seule lecture, quel que soit le nombre d'espaces. Rien à lire
+     * dans la presse pour qui n'en a aucun.
+     *
+     * @param  list<PersonneDuRefus>  $personnes
+     * @param  list<string>  $numeros
+     * @return array<int, list<string>> rang de la personne => ses numéros opposés
+     */
+    private static function opposesDe(array $personnes, array $numeros): array
+    {
+        $chiffres = array_map(static fn (PersonneDuRefus $p): array => array_values(array_unique(array_merge([], ...array_map(self::chiffres(...), [...$numeros, ...$p->numeros()])))), $personnes);
+        $opposes = LienJournalisteContact::numerosOpposes(array_values(array_unique(array_merge([], ...$chiffres))));
+
+        return array_filter(array_map(static fn (array $c): array => array_values(array_unique(array_intersect_key($opposes, array_flip($c)))), $chiffres));
     }
 
     /**
@@ -457,7 +512,7 @@ final class EcartTelephone
     private static function seules(array $espaces, array $numeros, array &$porteurs): array
     {
         foreach ($espaces as $espace) {
-            $porteurs[$espace] = self::dans($espace, static fn (): array => self::porteurs($espace, $numeros));
+            $porteurs[$espace] = self::lireDans($espace, static fn (): array => self::porteurs($espace, $numeros));
         }
 
         return array_values(array_filter(array_map(static fn (string $n): ?PersonneDuRefus => self::seulePersonne($espaces, $n, array_merge([], ...array_map(static fn (string $e): array => $porteurs[$e][$n], $espaces))), $numeros)));
@@ -570,6 +625,19 @@ final class EcartTelephone
     private static function dans(string $espace, Closure $travail): mixed
     {
         return WorkspaceContext::run($espace, static fn (): mixed => DB::transaction($travail));
+    }
+
+    /**
+     * Pour un travail qui ne lit que par {@see LecturesDuReleve::lire()}. Hors d'un relevé : {@see self::dans()}.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $travail
+     * @return T
+     */
+    private static function lireDans(string $espace, Closure $travail): mixed
+    {
+        return LecturesDuReleve::enCours() ? LecturesDuReleve::dans($espace, $travail) : self::dans($espace, $travail);
     }
 
     /**

@@ -11,6 +11,7 @@ namespace App\Envoi\FeuVert;
  * v4 : K14-CAT ajoute `manuel.yahoo_cfl` et corrige le libellé d'Orange, dont le code ne change pas : la CFL est celle de Yahoo ;
  * v5 : K17-FV ajoute trois points automatiques, `auto.essai_a_blanc_recent`, `auto.plafond_butee_base` et `auto.adaptateurs_domaines` ;
  * v6 : X5-C ajoute `auto.batterie_fraiche`, contrôles DNS et listes de moins de 15 minutes).
+ * EM-14 précise le libellé de `manuel.dkim_secours_publie` (publication ET mise en service des deux clés) : même code, même version.
  * Signal Spam (A11) est « non bloquant » dans le plan, mais le contrat impose `bloquant` = non `fait` : par prudence il bloque (noté R07).
  * `serveur_reel` = le point n'est vérifiable qu'avec le vrai serveur (K17).
  */
@@ -69,7 +70,7 @@ final class CatalogueManuels
         'manuel.desinscription_get_sans_effet' => ['libelle' => 'Désinscription : un GET seul est sans effet (scénario S22 vert, lien du passage CI en preuve)', 'groupe' => 'conformite', 'source' => '30 A5', 'serveur_reel' => false],
         'manuel.anti_doublon_redemarrage' => ['libelle' => 'Anti-doublon au redémarrage (scénario S21 vert)', 'groupe' => 'exploitation', 'source' => '30 A6', 'serveur_reel' => false],
         'manuel.runbook_serveur_perdu' => ['libelle' => 'Procédure « serveur perdu » écrite et répétée', 'groupe' => 'serveur', 'source' => '30 A7', 'serveur_reel' => false],
-        'manuel.dkim_secours_publie' => ['libelle' => 'Clé DKIM de secours publiée dans le DNS', 'groupe' => 'dns', 'source' => '30 A7', 'serveur_reel' => true],
+        'manuel.dkim_secours_publie' => ['libelle' => 'Clés DKIM, principale et de secours, publiées dans le DNS et mises en service sur le serveur d’envoi', 'groupe' => 'dns', 'source' => '30 A7', 'serveur_reel' => true],
         'manuel.rattrapage_oppositions' => ['libelle' => 'Rattrapage des oppositions après restauration (test de rejeu)', 'groupe' => 'conformite', 'source' => '30 A8', 'serveur_reel' => false],
         'manuel.message_compose_conforme' => ['libelle' => 'Message composé conforme (scénario S02 étendu)', 'groupe' => 'conformite', 'source' => '30 A9', 'serveur_reel' => false],
         'manuel.postmaster_google' => ['libelle' => 'Inscription Google Postmaster Tools', 'groupe' => 'conformite', 'source' => '30 A11', 'serveur_reel' => true],

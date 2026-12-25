@@ -4,6 +4,7 @@ namespace App\Crm\Outbound;
 
 use App\Crm\Ingest\ReseauEnrichissementIngest;
 use App\Crm\Opposition\EcartTelephone;
+use App\Crm\Opposition\LecturesDuReleve;
 use App\Crm\Opposition\PersonneDuRefus;
 use App\Crm\ProvenanceTiers\EmpreinteTelephone;
 use App\Crm\Rgpd\EffacementCoordonneesFiches;
@@ -69,7 +70,7 @@ final class TransmissionsDeLaPersonne
             $avant = [count($trouvees), $personne->taille(), count($numeros)];
             $this->entiere($personne, $numeros, $espace);
             foreach ($personne->ambigue() ? [] : self::espaces($espace) as $ws) {
-                foreach (WorkspaceContext::run($ws, fn (): array => $this->dans($ws, $personne, $numeros, array_keys($trouvees))) as $l) {
+                foreach (LecturesDuReleve::dans($ws, fn (): array => $this->dans($ws, $personne, $numeros, array_keys($trouvees))) as $l) {
                     $trouvees[(string) $l->ref][$l->rang ?? 2] ??= self::hash($l->email);
                     if (isset($l->rang)) { // la ligne de la file fait foi, pas la fiche où elle est
                         $siennes += $l->suit ? [] : [(string) $l->ref => true];
@@ -179,7 +180,7 @@ final class TransmissionsDeLaPersonne
     {
         $r = [];
         foreach ($p->ids() === [] ? [] : self::espaces($espace) as $ws) {
-            foreach (WorkspaceContext::run($ws, fn (): array => $this->lignes($ws, "statut IN ('opposee', 'effacee') AND cible_contact_id = ANY(?::bigint[])", ['{' . implode(',', $p->ids()) . '}'])) as $l) {
+            foreach (LecturesDuReleve::dans($ws, fn (): array => $this->lignes($ws, "statut IN ('opposee', 'effacee') AND cible_contact_id = ANY(?::bigint[])", ['{' . implode(',', $p->ids()) . '}'])) as $l) {
                 $r[(string) $l->ref] = ['email_hash' => null, 'empreintes' => [], 'au_numero' => [], 'a_l_adresse' => [], 'doute' => true, 'deux_noms' => false];
             }
         }
@@ -243,7 +244,7 @@ final class TransmissionsDeLaPersonne
      */
     public function nomsALAdresseMeme(string $ws, string $adresse, PersonneDuRefus $p): array
     {
-        return WorkspaceContext::run($ws, fn (): array => array_map(
+        return LecturesDuReleve::dans($ws, fn (): array => array_map(
             static fn (stdClass $l): string => trim((string) $l->nom),
             [...PersonneDuRefus::aLAdresse($ws, $adresse), ...$this->aLAdresse($ws, [ListeSuppression::empreinte($adresse)], $p)],
         ));
@@ -348,7 +349,7 @@ final class TransmissionsDeLaPersonne
     public function autreNomAuNumero(string $ws, array $numeros, string $nom): bool
     {
         $chiffres = self::chiffres($numeros);
-        $lignes = $chiffres === [] ? [] : WorkspaceContext::run($ws, fn (): array => self::uneFois($this->lignes($ws, 'regexp_replace(' . self::TELEPHONE . ", '[^0-9]', '', 'g') = ANY(?::text[])", [self::tableau($chiffres)]), null));
+        $lignes = $chiffres === [] ? [] : LecturesDuReleve::dans($ws, fn (): array => self::uneFois($this->lignes($ws, 'regexp_replace(' . self::TELEPHONE . ", '[^0-9]', '', 'g') = ANY(?::text[])", [self::tableau($chiffres)]), null));
 
         return array_filter($lignes, static fn (stdClass $l): bool => PersonneDuRefus::nomsDifferents((string) $l->nom, $nom)) !== [];
     }
@@ -390,7 +391,7 @@ final class TransmissionsDeLaPersonne
             EcartTelephone::personneEntiere($p, $numeros, $espace);
             $chiffres = self::chiffres([...$numeros, ...$p->numeros()]);
             foreach (self::espaces($espace) as $ws) {
-                foreach (WorkspaceContext::run($ws, static fn (): array => PersonneDuRefus::ailleursAuNumero($ws, $chiffres)) as $l) {
+                foreach ($chiffres === [] ? [] : LecturesDuReleve::dans($ws, static fn (): array => PersonneDuRefus::ailleursAuNumero($ws, $chiffres)) as $l) {
                     if ($p->estSienne($l)) {
                         $p->reprendre($l);
                     }
@@ -479,7 +480,7 @@ final class TransmissionsDeLaPersonne
     {
         $ids = '{' . implode(',', $p->ids()) . '}';
         $detachees = $this->detachees($ws, $p);
-        $fiches = array_filter(DB::select('SELECT t.reference_externe AS ref, c.id, NULL AS person_key, NULL AS empreinte, c.email::text AS email, c.phone, NULL AS nom
+        $fiches = array_filter(LecturesDuReleve::lire('SELECT t.reference_externe AS ref, c.id, NULL AS person_key, NULL AS empreinte, c.email::text AS email, c.phone, NULL AS nom
             FROM contacts_provenances_tiers t JOIN contacts c ON c.id = t.contact_id AND c.workspace_id = t.workspace_id
             WHERE t.workspace_id = ? AND t.reference_externe ~ ? AND c.id = ANY(?::bigint[])', [$ws, self::REFERENCE, $ids]), static fn (stdClass $l): bool => ! in_array($l->ref, $detachees, true));
         $refs = array_values(array_unique([...$refs, ...array_map(static fn (stdClass $l): string => (string) $l->ref, $fiches)]));
@@ -514,7 +515,7 @@ final class TransmissionsDeLaPersonne
             $l->suit = in_array($l, $suivent, true);
         }
 
-        return array_values([...$file, ...$suivent, ...$fiches]); // la file d'abord : l'adresse TRANSMISE passe avant celle de la fiche
+        return [...$file, ...$suivent, ...$fiches]; // la file d'abord : l'adresse TRANSMISE passe avant celle de la fiche
     }
 
     /**
@@ -646,9 +647,9 @@ final class TransmissionsDeLaPersonne
     {
         $nom = static fn (string $version): string => PersonneDuRefus::nomSql("concat_ws(' ', {$version} ->> 'prenom', {$version} ->> 'nom')");
 
-        return array_values(DB::select('SELECT -2 * id - rang AS id, rang, subject_ref AS ref, statut, cible_contact_id AS cible, charge ->> \'carnet_ref\' AS carnet, CASE WHEN statut = \'opposee\' THEN lot_id END AS carnet_ferme, NULL AS person_key, NULL AS empreinte, '
+        return LecturesDuReleve::lire('SELECT -2 * id - rang AS id, rang, subject_ref AS ref, statut, cible_contact_id AS cible, charge ->> \'carnet_ref\' AS carnet, CASE WHEN statut = \'opposee\' THEN lot_id END AS carnet_ferme, NULL AS person_key, NULL AS empreinte, '
             . self::EMAIL . ' AS email, ' . self::TELEPHONE . ' AS phone, ' . $nom('lue') . ' AS nom, ' . $nom('autre') . " AS autre, COALESCE(charge -> 'mise_a_l_ecart' -> 'versions' @> to_jsonb(rang), false) AS ecartee, charge -> 'personne' ->> 'email' AS email_recu
-            FROM " . self::FILE . " WHERE workspace_id = ? AND ({$condition}) ORDER BY f.id, rang", [$ws, ...$valeurs]));
+            FROM " . self::FILE . " WHERE workspace_id = ? AND ({$condition}) ORDER BY f.id, rang", [$ws, ...$valeurs]);
     }
 
     /**

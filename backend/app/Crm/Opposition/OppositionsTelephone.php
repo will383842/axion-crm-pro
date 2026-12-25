@@ -27,7 +27,7 @@ final readonly class OppositionsTelephone
             UNION SELECT valeur FROM commerciaux_collectes_valeurs WHERE workspace_id = ? AND champ = 'telephone' AND valeur IS NOT NULL", [$workspaceId, $workspaceId, $workspaceId]);
         // Corbeille comprise (`deleted_at`), comme `PersonneDuRefus::opposeesAilleurs`, qui juge ensuite chaque ligne.
         $ailleurs = DB::select("SELECT regexp_replace(phone, '[^0-9]', '', 'g') AS n FROM personnes WHERE workspace_id = ? AND opposition_at IS NOT NULL AND phone IS NOT NULL
-            UNION SELECT regexp_replace(phone, '[^0-9]', '', 'g') FROM journalists WHERE workspace_id = ? AND opt_out AND phone IS NOT NULL", [$workspaceId, $workspaceId]);
+            UNION SELECT regexp_replace(phone, '[^0-9]', '', 'g') FROM journalists WHERE workspace_id = ? AND (opt_out OR contact_id IS NOT NULL) AND phone IS NOT NULL", [$workspaceId, $workspaceId]);
 
         return new self(NumeroOppose::listes($workspaceId), EcartTelephone::marquees($workspaceId), array_fill_keys(array_column($connus, 'n'), true), array_fill_keys(array_column($ailleurs, 'n'), true));
     }

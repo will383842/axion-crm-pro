@@ -417,6 +417,35 @@ test('journal impossible à écrire : le message ne part pas, l\'opposition est 
     Log::shouldHaveReceived('critical')->withArgs(fn (string $m): bool => str_contains($m, 'journal hors base'));
 });
 
+test('verrou du journal tenu par un processus figé : rien ne part, le cycle s\'arrête au premier, le refus reçu devient un trou ; libéré, tout part', function () {
+    $ids = array_map(fn (string $n) => restInscrire($this, "{$n}@client.example.test"), ['un', 'deux', 'trois']);
+    config(['envoi.journal_verrou_secondes' => 1]);
+    $fige = proc_open([PHP_BINARY, base_path('tests/Support/verrou-journal.php'), 'tenir', $this->dossier], [], $tubes, base_path(), array_merge(getenv(), ['APP_ENV' => 'testing']));
+    try {
+        for ($i = 0; $i < 1000 && ! file_exists($this->dossier . '/tenu'); $i++) {
+            usleep(10_000);
+            clearstatcache();
+        }
+        $debut = hrtime(true);
+        restCycle($this, '2026-02-02 09:00:00');
+        expect($this->serveur->appels)->toBe(0)->and((hrtime(true) - $debut) / 1e9)->toBeGreaterThanOrEqual(1.0)->toBeLessThan(4.0); // une seule inscription tentée (deux écritures), pas trois
+        $erreurs = WorkspaceContext::run($this->ws, fn () => DB::table('envoi_inscriptions')->whereIn('id', $ids)->where('statut', 'active')->orderBy('id')->pluck('derniere_erreur')->filter()->all());
+        expect($erreurs)->toHaveCount(1)->and(implode($erreurs))->toContain('JournalOccupe');
+        app(DeduplicationService::class)->addOptOut('refus@client.example.test', null, 'zz');
+        expect(DB::table('opt_out')->count())->toBe(2)->and(is_file($this->dossier . '/' . JournalHorsBase::MARQUE))->toBeTrue(); // un refus n'est jamais bloqué, ni oublié en silence
+    } finally {
+        proc_terminate($fige, 9);
+        proc_close($fige);
+    }
+    foreach (['10:00:00', '12:30:00', '14:00:00'] as $heure) {
+        restCycle($this, "2026-02-02 {$heure}");
+    }
+    expect($this->serveur->appels)->toBe(3);
+    restRestaurer($this, fn () => null);
+    [$code, $sortie] = restRattraper();
+    expect($code)->toBe(1)->and($sortie)->toContain('ne sont pas au journal');
+});
+
 test('tables recréées par une vraie restauration : l\'identité change ; elle porte celle du serveur PostgreSQL', function () {
     expect((new TemoinBase($this->dossier))->ferme())->toBeNull();
     $serveur = DB::selectOne('SELECT system_identifier::text AS i FROM pg_control_system()')->i;

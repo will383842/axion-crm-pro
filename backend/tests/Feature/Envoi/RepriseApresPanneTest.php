@@ -182,8 +182,8 @@ function repPhoto(string $ws, string $run): array
 
     return [
         'appels' => FauxServeurPersistant::appels($run),
-        'messages' => $o->table('envoi_messages')->where('workspace_id', $ws)->orderBy('etape')->pluck('statut', 'inscription_id')->all(),
-        'inscriptions' => $o->table('envoi_inscriptions')->where('workspace_id', $ws)->pluck('statut', 'id')->all(),
+        'messages' => $o->table('envoi_messages')->where('workspace_id', $ws)->orderBy('etape')->orderBy('inscription_id')->pluck('statut', 'inscription_id')->all(),
+        'inscriptions' => $o->table('envoi_inscriptions')->where('workspace_id', $ws)->orderBy('id')->pluck('statut', 'id')->all(),
         'registre' => (int) $o->table('envoi_messages_envoyes')->where('workspace_id', $ws)->count(),
         'compteur' => (int) $o->table('envoi_compteur_espace')->where('workspace_id', $ws)->sum('n'),
     ];

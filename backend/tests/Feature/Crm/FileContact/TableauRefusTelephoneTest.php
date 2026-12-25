@@ -336,14 +336,14 @@ test('une ligne opposée sans nom, sur un standard : le numéro est fermé, pas 
         ->and(trtEtat($portable))->toBe('ouvert')->and(array_map(trtMarquee(...), [$fixe, $c, $portable]))->toBe([false, false, false]);
 })->with(['prospect', 'prospect, adresse seule', 'personnes']);
 
-test('presse : B n’est « opposée » en base que par le standard ou l’adresse de la rédaction ; son portable reste ouvert', function (string $partage) {
+test('presse : B n’est « opposée » en base que par l’adresse de la rédaction, jamais par son standard ; son portable reste ouvert', function (string $partage) {
     $media = ['email' => 'redaction@fictive.example.invalid'];
     trtJournaliste($media);
     trtJournaliste($media + ['first_name' => 'B']);
     [$fixe, $c, $portable] = [trtFiche('B', TRT_FIXE), trtFiche('C', TRT_FIXE), trtFiche('B', TRT_COLLEGUE)];
     app(DeduplicationService::class)->addOptOut($partage === 'adresse' ? $media['email'] : null, $partage === 'standard' ? TRT_FIXE : null, 'test');
 
-    expect(DB::table('journalists')->where('opt_out', true)->count())->toBe(2)
+    expect(DB::table('journalists')->where('opt_out', true)->count())->toBe($partage === 'adresse' ? 2 : 0)
         ->and(trtEtat($fixe))->toBe($partage === 'adresse' ? 'ouvert' : 'oppose')->and(trtEtat($portable))->toBe('ouvert')->and(array_map(trtMarquee(...), [$fixe, $c, $portable]))->toBe([false, false, false]);
 })->with(['standard', 'adresse']);
 
@@ -357,11 +357,11 @@ test('désinscription d’e-mail d’un journaliste non relié : son téléphone
     expect(trtEtat($fiche))->toBe('oppose')->and(trtInscrit(TRT_FIXE))->toBe('opt_out');
 });
 
-test('presse : B, reliée à son contact, n’est « opposée » en base que par le standard de sa fiche ; son portable, connu de la presse, reste ouvert', function () {
+test('presse : B, reliée à son contact, n’est pas « opposée » en base par le standard de sa fiche ; son portable, connu de la presse, reste ouvert', function () {
     [$fixe, $portable] = [trtFiche('B', TRT_FIXE), trtFiche('B', TRT_COLLEGUE)];
     trtFiche('C', TRT_FIXE);
     trtJournaliste(['first_name' => 'B', 'phone' => TRT_COLLEGUE, 'contact_id' => $fixe]);
     app(DeduplicationService::class)->addOptOut(null, TRT_FIXE, 'test');
 
-    expect(DB::table('journalists')->value('opt_out'))->toBeTrue()->and(trtEtat($fixe))->toBe('oppose')->and(trtEtat($portable))->toBe('ouvert');
+    expect(DB::table('journalists')->value('opt_out'))->toBeFalse()->and(trtEtat($fixe))->toBe('oppose')->and(trtEtat($portable))->toBe('ouvert');
 });

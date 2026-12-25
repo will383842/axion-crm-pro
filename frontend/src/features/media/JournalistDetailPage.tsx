@@ -34,6 +34,8 @@ interface JournalistDetail {
   beat: string | null;
   email: string | null;
   phone: string | null;
+  /** Peut-on l'appeler ? Le numéro peut avoir été opposé par un confrère : sa fiche, elle, n'est alors pas opposée. */
+  etat_telephone?: "ouvert" | "oppose" | "inconnu";
   opt_out: boolean;
   media_id: number | null;
   media_raw: string | null;
@@ -128,6 +130,10 @@ export function JournalistDetailPage() {
   const acces = j.acces ? ACCES[j.acces] : null;
   const rattache = j.media_id !== null && j.media != null;
 
+  const telephone = j.phone === null || j.etat_telephone === "ouvert"
+    ? j.phone
+    : `${j.phone} · ${j.etat_telephone === "oppose" ? "Ne pas appeler : numéro opposé" : "Ne pas appeler : oppositions illisibles"}`;
+
   const faits: Array<[string, string | null]> = [
     ["Rôle", j.role],
     ["Rubrique", j.beat],
@@ -136,7 +142,7 @@ export function JournalistDetailPage() {
     ["Priorité", j.priorite ? `P${j.priorite}` : null],
     ["Score de ciblage", j.score ? `${j.score} / 110` : null],
     ["Abonnés LinkedIn", j.abonnes ? j.abonnes.toLocaleString("fr-FR") : null],
-    ["Téléphone", j.phone],
+    ["Téléphone", telephone],
     ["Provenance", j.source],
     ["Collecté le", j.collecte_le ? dateFr(j.collecte_le) : null],
   ];

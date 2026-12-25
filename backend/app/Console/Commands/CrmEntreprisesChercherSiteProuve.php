@@ -11,6 +11,7 @@ use App\Crm\Sites\CurseurTraitement;
 use App\Crm\Sites\FiltreMetier;
 use App\Crm\Sites\SiteFiable;
 use App\Crm\Sites\VerificationSite;
+use App\Services\Audiences\SuiviCalcul;
 use App\Services\Domain\DomainFinderService;
 use App\Support\WorkspaceContext;
 use Carbon\CarbonInterface;
@@ -225,6 +226,11 @@ class CrmEntreprisesChercherSiteProuve extends Command
                 }
                 [$sql, $liaisons] = CandidatsSite::selectionSql($this->workspaceId, $curseur, $combien, $audience, $metier);
                 $fiches = DB::select($sql, $liaisons);
+                // Lu APRÈS le paquet : un segment vidé par un calcul ferait croire le parcours fini, et ses fiches seraient sautées.
+                if ($audience !== null && ($incomplet = SuiviCalcul::incomplets($this->workspaceId, [$audience])) !== []) {
+                    $this->error($incomplet[$audience]);
+                    throw new \RuntimeException('segment incomplet');
+                }
                 if ($fiches === []) {
                     $termine = true;
                     break;

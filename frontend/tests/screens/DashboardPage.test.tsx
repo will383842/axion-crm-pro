@@ -380,9 +380,20 @@ describe('DashboardPage — jamais un 0 trompeur', () => {
       handlers: [getJson('/dashboard/stats', STATS), getJson('/audiences', { data: [audience(9, 'Neuve', 0, null)] })],
     });
 
-    const lien = await screen.findByRole('link', { name: 'Neuve : pas encore calculé' });
+    const lien = await screen.findByRole('link', { name: 'Neuve : nombre pas encore connu' });
     expect(lien).toHaveTextContent('—');
     expect(lien).not.toHaveTextContent(/\b0\b/);
+  });
+
+  it('un segment en cours de calcul le dit, sans nombre partiel', async () => {
+    await renderScreen(<DashboardPage />, {
+      path: PATH,
+      handlers: [getJson('/dashboard/stats', STATS), getJson('/audiences', { data: [{ ...audience(9, 'Grand', 12, null), calcul_en_cours_depuis: new Date().toISOString() }] })],
+    });
+
+    const lien = await screen.findByRole('link', { name: 'Grand : calcul en cours' });
+    expect(lien).toHaveTextContent('Calcul en cours');
+    expect(lien).not.toHaveTextContent('12');
   });
 });
 

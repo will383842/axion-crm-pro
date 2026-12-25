@@ -208,6 +208,12 @@ export function EtapeMessage({
         ) : null}
       </div>
 
+      {/* Refus du serveur (segment en cours de calcul…) : sa phrase, jamais un tableau absent sans explication. */}
+      {champs.isError ? (
+        <p role="status" className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-amber-200">
+          {messageErreur(champs.error, 'Les champs utilisés n’ont pas pu être lus. Réessayez dans un instant.')}
+        </p>
+      ) : null}
       {champs.data && champs.data.champs.length > 0 ? (
         <div className="mt-5">
           <h3 className="mb-2 text-sm font-semibold text-slate-900">Champs utilisés dans vos messages</h3>

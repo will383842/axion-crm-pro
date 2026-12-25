@@ -228,6 +228,14 @@ describe('NouvelleCampagnePage, contrat du vrai serveur', () => {
     expect(await screen.findByRole('heading', { name: 'Quand et par où ?' })).toBeVisible();
   });
 
+  it('étape Message, segment incomplet : la phrase du serveur s’affiche, pas un tableau absent sans raison', async () => {
+    const message = 'Le segment choisi est en cours de calcul : son nombre de membres est provisoire.';
+    const refus = http.post('*/envoi/creation/champs', () => HttpResponse.json({ error: 'segment_incomplet', message }, { status: 409 }));
+    await renderScreen(<NouvelleCampagnePage />, { path: CHEMIN, url: `${CHEMIN}?etiquette=salon-artisans-2026`, handlers: [refus, ...handlers], landingRoutes: ['/envoi/campagnes/$campagneId'] });
+    await continuer(userEvent.setup(), /Continuer : message/);
+    expect(await screen.findByText(message, {}, { timeout: 5000 })).toBeVisible();
+  }, 10_000);
+
   it('l’estimation est relue après l’enregistrement de la cible (le serveur ne l’évalue qu’ensuite)', async () => {
     let enregistre = false;
     const serveur = [

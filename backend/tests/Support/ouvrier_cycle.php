@@ -5,6 +5,7 @@
  * (ChefOrchestre -> Sequenceur -> PasserelleLocale -> FauxServeurPersistant). Aucun réseau, aucun vrai message.
  * Usage : php ouvrier_cycle.php <workspace> <run> <point d'arrêt|aucun> <instant ISO> <plafond du jour>
  * Points d'arrêt (SIGKILL sur soi-même) : apres_temps_A | pendant_appel | apres_acceptation | pendant_temps_C.
+ * `gele_avant_appel` : SIGSTOP une fois la place réservée par la passerelle, avant l'appel ; le test réveille le processus (SIGCONT).
  * La porte « envoi réel » est ouverte ICI, dans ce seul processus : drapeau posé en mémoire (jamais écrit), retrait / arrêt par
  * entreprise injectés. APP_ENV=testing : `ResolveurMx` lèverait sans faux, d'où `ResolveurEnMemoire`.
  * Écrit {"bilan":{...},"critiques":[...]} (les alertes critiques journalisées pendant ce cycle).
@@ -152,6 +153,18 @@ if ($point === 'pendant_temps_C') {
         if (str_starts_with($q->sql, 'update "envoi_messages"') && ($q->bindings[0] ?? null) === 'envoye' && DB::transactionLevel() > 0) {
             $tuer();
         }
+    });
+}
+
+// Machine suspendue : la passerelle a réservé la place, l'appel n'a pas commencé (relecture du mode témoins).
+if ($point === 'gele_avant_appel') {
+    $reservee = $gele = false;
+    DB::connection()->beforeExecuting(function (string $sql) use (&$reservee, &$gele): void {
+        if ($reservee && ! $gele && str_contains($sql, 'envoi_drapeaux')) {
+            $gele = true;
+            posix_kill(posix_getpid(), 19); // SIGSTOP
+        }
+        $reservee = $reservee || str_contains($sql, "'injection', 'passerelle'");
     });
 }
 

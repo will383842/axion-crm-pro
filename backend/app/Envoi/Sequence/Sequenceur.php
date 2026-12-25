@@ -38,6 +38,7 @@ use App\Models\User;
 use App\Support\AuditLogger;
 use App\Support\ListeSuppression;
 use DateTimeImmutable;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -257,17 +258,17 @@ final class Sequenceur
                 // serveur d'envoi donne son propre délai : le message repart dès qu'il est passé, dans la fenêtre.
                 $quand = $e->reessayerDansSecondes === null ? null : $plan['fenetre']->prochain($maintenant->modify("+{$e->reessayerDansSecondes} seconds"));
 
-                return $this->conclure($plan, fn (\stdClass $ins): string => $this->reporter($ins, $plan['rang'], $e->getMessage(), $plan['fenetre'], $maintenant, $quand), $maintenant);
+                return $this->conclureSiReserve($plan, fn (\stdClass $ins): string => $this->reporter($ins, $plan['rang'], $e->getMessage(), $plan['fenetre'], $maintenant, $quand), $maintenant);
             }
 
-            return $this->conclure($plan, fn (\stdClass $ins): string => $this->reporterAvecPlafond($ins, $plan['rang'], $e->getMessage(), $plan['fenetre'], $maintenant), $maintenant);
+            return $this->conclureSiReserve($plan, fn (\stdClass $ins): string => $this->reporterAvecPlafond($ins, $plan['rang'], $e->getMessage(), $plan['fenetre'], $maintenant), $maintenant);
         } catch (RefusDefinitifServeur) {
             // Refus définitif (5xx) : refus et arrêt, pas de report quotidien.
-            return $this->conclure($plan, fn (\stdClass $ins): string => $this->refuser($ins, $plan['rang'], 'refus_definitif_du_serveur', $maintenant), $maintenant);
+            return $this->conclureSiReserve($plan, fn (\stdClass $ins): string => $this->refuser($ins, $plan['rang'], 'refus_definitif_du_serveur', $maintenant), $maintenant);
         } catch (EnvoiSmtpRefuse|ServeurEnvoiRefuse $e) {
             // Refus CERTAIN fait avant toute transmission (déjà libéré par la passerelle) : ni alerte « incertaine », ni arrêt ;
             // report soumis au plafond.
-            return $this->conclure($plan, fn (\stdClass $ins): string => $this->reporterAvecPlafond($ins, $plan['rang'], 'refus_avant_envoi', $plan['fenetre'], $maintenant), $maintenant);
+            return $this->conclureSiReserve($plan, fn (\stdClass $ins): string => $this->reporterAvecPlafond($ins, $plan['rang'], 'refus_avant_envoi', $plan['fenetre'], $maintenant), $maintenant);
         } catch (InjectionIncertaine $e) {
             // La passerelle a gardé la place (`a_verifier`) : le message ne repart JAMAIS, l'inscription attend une vérification humaine.
             return $this->conclure($plan, fn (\stdClass $ins): string => $this->arreterIssueIncertaine($ins, $e->getPrevious() === null ? null : $e->getPrevious()::class, $maintenant), $maintenant);
@@ -281,10 +282,10 @@ final class Sequenceur
         if (! $res->accepte) {
             if ($res->nature === NatureReport::Attente) {
                 // Plafond du jour, quota de chauffe, pause, frein, boîte occupée : attente, l'inscription reste active sans compteur.
-                return $this->conclure($plan, fn (\stdClass $ins): string => $this->reporter($ins, $plan['rang'], 'reporte_par_la_passerelle', $plan['fenetre'], $maintenant), $maintenant);
+                return $this->conclureSiReserve($plan, fn (\stdClass $ins): string => $this->reporter($ins, $plan['rang'], 'reporte_par_la_passerelle', $plan['fenetre'], $maintenant), $maintenant);
             }
 
-            return $this->conclure($plan, fn (\stdClass $ins): string => $this->reporterAvecPlafond($ins, $plan['rang'], 'reporte_par_la_passerelle', $plan['fenetre'], $maintenant), $maintenant);
+            return $this->conclureSiReserve($plan, fn (\stdClass $ins): string => $this->reporterAvecPlafond($ins, $plan['rang'], 'reporte_par_la_passerelle', $plan['fenetre'], $maintenant), $maintenant);
         }
 
         return $this->conclure($plan, function (\stdClass $ins) use ($plan, $res, $maintenant): string {
@@ -352,6 +353,22 @@ final class Sequenceur
         $this->emettreAlertes();
 
         return $r;
+    }
+
+    /**
+     * Report ou refus : seulement si le message est ENCORE réservé par ce passage (`maj_le` : l'instant où il l'a pris) et l'étape inchangée.
+     * Un ouvrier gelé plus d'une heure retrouve sinon un message repris, parti, et une relance déjà programmée : il n'y touche plus.
+     *
+     * @param  array{ins: \stdClass, rang: int, version: array<string, mixed>, messageId: string, references: list<string>, fenetre: FenetreHoraire, message: MessageAEnvoyer, idRegistre: ?string, corps: string, variables: array<string, string>, premiereTentative: bool}  $plan
+     */
+    private function conclureSiReserve(array $plan, \Closure $f, DateTimeImmutable $maintenant): string
+    {
+        return $this->conclure($plan, function (\stdClass $ins) use ($plan, $f, $maintenant): string {
+            $aMoi = (int) $ins->etape_courante === $plan['rang'] && DB::table('envoi_messages')->where('inscription_id', $ins->id)->where('etape', $plan['rang'])
+                ->where('statut', 'reserve')->where('maj_le', $maintenant->format('c'))->exists();
+
+            return $aMoi ? $f($ins) : self::DEJA;
+        }, $maintenant);
     }
 
     private function emettreAlertes(): void
@@ -584,7 +601,8 @@ final class Sequenceur
         try {
             $detail = $e::class . ($e instanceof MessageRefuse ? ' : ' . implode(' ; ', $e->motifs) : '');
             $echecs = (int) DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('id', $inscriptionId)->where('statut', 'active')->value('echecs') + 1;
-            DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('id', $inscriptionId)->where('statut', 'active')->update([
+            // Échéance déjà déplacée par un autre passage (ouvrier gelé, puis connexion perdue) : elle ne recule pas.
+            DB::table('envoi_inscriptions')->where('workspace_id', $ws)->where('id', $inscriptionId)->where('statut', 'active')->where('prochaine_echeance', '<=', $maintenant->format('c'))->update([
                 'echecs' => $echecs,
                 'derniere_erreur' => mb_substr($detail, 0, 500),
                 'derniere_erreur_le' => $maintenant->format('c'),
@@ -1062,7 +1080,7 @@ final class Sequenceur
 
     private function refuser(\stdClass $ins, int $rang, string $motif, DateTimeImmutable $maintenant): string
     {
-        DB::table('envoi_messages')->where('inscription_id', $ins->id)->where('etape', $rang)
+        DB::table('envoi_messages')->where('inscription_id', $ins->id)->where('etape', $rang)->where('statut', '<>', 'envoye')
             ->update(['statut' => 'refuse', 'refus' => $motif, 'maj_le' => $maintenant->format('c')]);
         $this->arreter($ins, 'garde:' . $motif, $maintenant);
         if ($motif === EligibiliteAdresse::OPPOSITION) {
@@ -1105,7 +1123,9 @@ final class Sequenceur
 
     private function reporter(\stdClass $ins, int $rang, string $motif, FenetreHoraire $fenetre, DateTimeImmutable $maintenant, ?DateTimeImmutable $quand = null): string
     {
+        // Jamais une ligne partie, ni réservée par un AUTRE passage : son départ est en route.
         DB::table('envoi_messages')->where('inscription_id', $ins->id)->where('etape', $rang)
+            ->where(fn (Builder $q) => $q->where('statut', 'reporte')->orWhere(fn (Builder $q) => $q->where('statut', 'reserve')->where('maj_le', $maintenant->format('c'))))
             ->update(['statut' => 'reporte', 'refus' => $motif, 'maj_le' => $maintenant->format('c')]);
         $this->echeance($ins, $quand ?? $fenetre->echeance($maintenant, 1));
 

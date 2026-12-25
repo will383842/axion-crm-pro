@@ -37,6 +37,10 @@ while (true) {
         $libelles[0] === 'illisible' => substr($q, 0, 2) . "\x81",
         $libelles[0] === 'autre-id' => $rep(0x8183, '', chr(ord($q[0]) ^ 0xFF) . $q[1]),
         $libelles[0] === 'autre-question' => $rep(0x8183, '', null, "\x05autre\x00" . pack('nn', 1, 1)),
+        $libelles[0] === 'autre-classe' => $rep(0x8183, '', null, substr($question, 0, -2) . pack('n', 3)),
+        $libelles[0] === 'autre-opcode' => $rep(0x9183),
+        $libelles[0] === 'contredit' => $rep(0x8183, $a('127.0.1.2')),
+        $libelles[0] === 'alias' => $rep(0x8183, "\xC0\x0C" . pack('nnNn', 5, 1, 60, 2) . "\xC0\x0C"),
         $libelles[0] === 'muet' => null,
         default => $rep(0x8183), // NXDOMAIN
     };

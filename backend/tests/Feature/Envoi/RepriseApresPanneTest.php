@@ -47,7 +47,7 @@ function repLundi(string $point): DateTimeImmutable
  *
  * @return array{ws: string, ins: list<string>}
  */
-function repEspace(DateTimeImmutable $lundi): array
+function repEspace(DateTimeImmutable $lundi, int $etapes = 1): array
 {
     $precedente = DB::getDefaultConnection();
     DB::setDefaultConnection('pgsql_owner'); // connexion hors de la transaction du test : tout est validé pour de bon
@@ -68,7 +68,9 @@ function repEspace(DateTimeImmutable $lundi): array
         DB::table('envoi_boites')->insert(['workspace_id' => $ws, 'adresse' => 'contact@zz-reprise.example.test', 'hote' => 'imap.example.test', 'port' => 587, 'identifiants_chiffres' => 'x']);
         $sid = (string) Str::uuid();
         DB::table('envoi_sequences')->insert(['id' => $sid, 'workspace_id' => $ws, 'nom' => 'Séquence test', 'fenetre_debut' => 9, 'fenetre_fin' => 17]);
-        DB::table('envoi_sequence_etapes')->insert(['workspace_id' => $ws, 'sequence_id' => $sid, 'rang' => 1, 'delai_jours_ouvres' => 0, 'sujet' => 'Sujet', 'corps' => 'Corps']);
+        foreach (range(1, $etapes) as $rang) {
+            DB::table('envoi_sequence_etapes')->insert(['workspace_id' => $ws, 'sequence_id' => $sid, 'rang' => $rang, 'delai_jours_ouvres' => $rang === 1 ? 0 : 5, 'sujet' => 'Sujet', 'corps' => 'Corps']);
+        }
         $ids = [];
         foreach ([1, 2, 3] as $i) {
             $adresse = "dest{$i}@client.example.test";
@@ -108,6 +110,16 @@ function repNettoyer(string $ws, DateTimeImmutable $lundi): void
     EspaceValide::retirer($ws, $lundi->format('Y-m-d'));
 }
 
+/** @return array{0: resource, 1: array<int, resource>} */
+function repLancer(string $ws, string $run, string $point, DateTimeImmutable $instant): array
+{
+    $env = array_merge(getenv(), ['APP_ENV' => 'testing', 'CACHE_STORE' => 'array', 'ENVOI_REEL_ACTIF' => 'false', FauxServeurPersistant::ENV_TABLE => FauxServeurPersistant::table()]);
+    $p = proc_open([PHP_BINARY, base_path('tests/Support/ouvrier_cycle.php'), $ws, $run, $point, $instant->format('c'), (string) REPRISE_PLAFOND], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, base_path(), $env);
+    expect(is_resource($p))->toBeTrue();
+
+    return [$p, $pipes];
+}
+
 /**
  * Lance un ouvrier, attend sa fin.
  *
@@ -115,9 +127,16 @@ function repNettoyer(string $ws, DateTimeImmutable $lundi): void
  */
 function repOuvrier(string $ws, string $run, string $point, DateTimeImmutable $instant): array
 {
-    $env = array_merge(getenv(), ['APP_ENV' => 'testing', 'CACHE_STORE' => 'array', 'ENVOI_REEL_ACTIF' => 'false', FauxServeurPersistant::ENV_TABLE => FauxServeurPersistant::table()]);
-    $p = proc_open([PHP_BINARY, base_path('tests/Support/ouvrier_cycle.php'), $ws, $run, $point, $instant->format('c'), (string) REPRISE_PLAFOND], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, base_path(), $env);
-    expect(is_resource($p))->toBeTrue();
+    return repAttendre(...repLancer($ws, $run, $point, $instant));
+}
+
+/**
+ * @param  resource  $p
+ * @param  array<int, resource>  $pipes
+ * @return array{signal: ?int, code: int, sortie: ?array<string, mixed>, erreur: string}
+ */
+function repAttendre($p, array $pipes): array
+{
     $out = stream_get_contents($pipes[1]);
     $err = stream_get_contents($pipes[2]);
     fclose($pipes[1]);
@@ -308,4 +327,46 @@ test('garde du détecteur d\'alertes : une sortie du fils illisible ou sans « c
     expect(fn () => repCritiques($vide, 'cycle test'))->toThrow(ExpectationFailedException::class)
         ->and(fn () => repCritiques($sansCle, 'cycle test'))->toThrow(ExpectationFailedException::class)
         ->and(repCritiques(['signal' => null, 'code' => 0, 'sortie' => ['critiques' => ['envoi.x']], 'erreur' => ''], 'cycle test'))->toBe(['envoi.x']);
+});
+
+test('ouvrier GELÉ deux heures avant son appel, puis réveillé : ni le message parti entre-temps, ni l\'échéance de la relance ne bougent (deux vrais processus)', function () {
+    $lundi = repLundi('gele_avant_appel');
+    $run = (string) Str::uuid();
+    $e = $p = null;
+    try {
+        FauxServeurPersistant::creerTable();
+        $e = repEspace($lundi, 2);
+        [$i1] = $e['ins'];
+        [$p, $pipes] = repLancer($e['ws'], $run, 'gele_avant_appel', $lundi);
+        for ($i = 0; $i < 3000 && ! ($etat = proc_get_status($p))['stopped'] && $etat['running']; $i++) {
+            usleep(10_000);
+        }
+        expect($etat['stopped'])->toBeTrue('le premier ouvrier devait être gelé');
+        $suivi = fn (): array => DB::connection('pgsql_owner')->table('envoi_inscriptions as i')->join('envoi_messages as m', 'm.inscription_id', '=', 'i.id')->where('i.workspace_id', $e['ws'])
+            ->orderBy('i.id')->orderBy('m.etape')->get(['i.id', 'i.statut as inscription', 'i.etape_courante', 'i.prochaine_echeance', 'i.reports', 'i.echecs', 'm.etape', 'm.statut', 'm.refus', 'm.maj_le'])->map(fn ($l): array => (array) $l)->all();
+        expect(repPhoto($e['ws'], $run))->toMatchArray(['appels' => [], 'messages' => [$i1 => 'reserve'], 'compteur' => 1]);
+
+        $second = repOuvrier($e['ws'], $run, 'aucun', $lundi->modify('+2 hours'));
+        expect($second['code'])->toBe(0, $second['erreur']);
+        $avant = $suivi();
+        $photo = repPhoto($e['ws'], $run);
+        $un = array_values(array_filter($avant, fn (array $l): bool => $l['id'] === $i1))[0];
+        expect($un)->toMatchArray(['statut' => 'envoye', 'etape_courante' => 2])->and(new DateTimeImmutable($un['prochaine_echeance']))->toBeGreaterThan($lundi->modify('+6 days'));
+
+        proc_terminate($p, 18); // SIGCONT
+        $premier = repAttendre($p, $pipes);
+        $p = null;
+        expect($premier['code'])->toBe(0, $premier['erreur'])->and(repCritiques($premier, 'ouvrier réveillé'))->toBe([])
+            ->and($suivi())->toBe($avant)->and(repPhoto($e['ws'], $run))->toBe($photo)
+            ->and($photo['appels']['seq-' . $i1 . '-1'])->toBe(1);
+    } finally {
+        if ($p !== null) {
+            proc_terminate($p, 9);
+            proc_close($p);
+        }
+        if ($e !== null) {
+            repNettoyer($e['ws'], $lundi);
+        }
+        FauxServeurPersistant::retirerTable();
+    }
 });

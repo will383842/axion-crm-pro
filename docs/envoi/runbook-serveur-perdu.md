@@ -57,7 +57,7 @@ Sur le nouveau serveur, en root. Gestes, contrôles et retours arrière détaill
 ### 4 ter. Relier le CRM au nouveau serveur
 « Tout arrêter » reste armé (étape 1). Avec le feu vert du responsable :
 1. le nouveau serveur est une **nouvelle `source`** : l'ajouter à `ENVOI_SERVEUR_URLS` (`https://<ip-gestion>`, l'adresse du certificat, jamais un nom d'hôte) et à `ENVOI_SERVEUR_SECRETS`, poser les trois chemins de certificats (`docs/envoi/JOUR-J.md`, « CRM réglé »), puis `php artisan config:clear`. Le CRM épingle la nouvelle AC (l'ancienne est abandonnée) ;
-2. `php artisan envoi:serveur <espace> desactiver <ancienne-source> --auteur=<qui>`, puis `php artisan envoi:serveur <espace> inscrire <nouvelle-source> https://<ip-gestion> --auteur=<qui>` (un second serveur actif est refusé) ;
+2. « Tout arrêter » étant armé, `php artisan envoi:serveur <espace> desactiver <ancienne-source> --auteur=<qui>` (refusée s'il reste des demandes de retrait en attente ; serveur perdu : ajouter `--malgre-retraits`, et ne jamais relancer sa file), puis `php artisan envoi:serveur <espace> inscrire <nouvelle-source> https://<ip-gestion> --auteur=<qui>` (un second serveur actif est refusé) ;
 3. contrôle : `php artisan envoi:serveur <espace> lister` montre la seule nouvelle source « actif », configuration « complète ».
 
 ### 5. Mode témoins d'abord (après les étapes 4 bis et 4 ter)

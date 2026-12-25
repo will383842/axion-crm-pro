@@ -24,6 +24,7 @@ use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Database\Seeders\PermissionsAndRolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -702,3 +703,58 @@ test('deux adresses fermées ensemble : les porteurs de chacune sont comptés, j
     expect([$bilan['refus_suivis'], $bilan['adresses_partagees']])->toBe([2, 4])
         ->and(daaStatut($this->ws, $una)['opposee'] && daaStatut($this->ws, $deux)['opposee'])->toBeTrue();
 })->with(['par l’index' => [false], 'ancienne lecture' => [true]]);
+
+/** Cette fusion a eu lieu à cet instant : sa ligne et la mise à la corbeille de l'absorbée portent la même date. */
+function daaDaterFusion(int $fusion, string $le): void
+{
+    DB::table('companies')->where('id', DB::table('fusions_fiches')->where('id', $fusion)->value('absorbee_id'))->update(['deleted_at' => $le]);
+    DB::table('fusions_fiches')->where('id', $fusion)->update(['absorbee_supprimee_le' => $le]);
+}
+
+test('chaîne A→B→C, A→B annulée d’abord : un refus en C compte depuis la fusion B→C, pas depuis A→B', function (bool $apres, bool $cloisonne) {
+    daaDaterFusion($this->fusion, now()->subHours(3)->toIso8601String());
+    $c = F::sansSiren($this->ws, 'ZZ Haute', ['postcode' => '69200']);
+    $enHaut = F::contact($this->ws, $c, 'Zed', 'ZZJUMEAU');
+    daaFusionner($this->ws, $c, $this->garde);
+    DB::table('contacts')->where('id', $enHaut)->update(['email' => DAA_NEUVE]);
+    daaRefusLe($this->ws, 'adresse', DAA_NEUVE, $apres ? now()->addMinute() : now()->subHour()); // avant : personne de A ni de B n'était en C
+
+    expect(daaRefusSuivis($this->ws, $this->fusion, $cloisonne))->toBe($apres ? 1 : 0)
+        ->and(daaStatut($this->ws, $this->jumelleAbsorbee)['opposee'])->toBe($apres);
+})->with(['entre les deux fusions' => [false], 'après les deux' => [true]])->with('deux rôles');
+
+test('marque au jour : comparée au jour de Paris de la fusion, autour de minuit', function (string $cle, string $fusion, string $marque, bool $suit, bool $cloisonne) {
+    Carbon::setTestNow(Carbon::parse($fusion)->addMinutes(5));
+    try {
+        daaDaterFusion($this->fusion, $fusion);
+        DB::table('contacts')->where('id', $this->jumelleGarde)->update(['metadata' => DB::raw("metadata || jsonb_build_object('{$cle}', '{$marque}')")]);
+
+        expect(daaRefusSuivis($this->ws, $this->fusion, $cloisonne))->toBe($suit ? 1 : 0);
+    } finally {
+        Carbon::setTestNow();
+    }
+})->with(['téléphone' => ['telephone_ecarte_le'], 'adresse' => [FusionFiches::CLE_REFUS_ADRESSE]])->with([
+    'hiver, 0 h 30 à Paris, marque de la veille' => ['2026-12-10T23:30:00Z', '2026-12-10', false],
+    'hiver, 0 h 30 à Paris, marque du jour' => ['2026-12-10T23:30:00Z', '2026-12-11', true],
+    'hiver, 23 h 30 à Paris, marque du jour' => ['2026-12-10T22:30:00Z', '2026-12-10', true],
+    'été, 0 h 30 à Paris, marque de la veille' => ['2026-07-10T22:30:00Z', '2026-07-10', false],
+])->with('deux rôles');
+
+test('chaîne A→B→C, B déjà opposée ET marquée : la date du refus reçu en haut remplace une marque plus ancienne, jamais une plus récente', function (string $marque, bool $remplacee, bool $cloisonne) {
+    $c = F::sansSiren($this->ws, 'ZZ Haute', ['postcode' => '69200']);
+    $enHaut = F::contact($this->ws, $c, 'Zed', 'ZZJUMEAU');
+    $haute = daaFusionner($this->ws, $c, $this->garde);
+    DB::table('contacts')->where('id', $enHaut)->update(['email' => DAA_NEUVE]);
+    // L'adresse de B a refusé avant tout : elle n'entre plus au registre, seule la marque de B porte la date jusqu'à A.
+    DB::table('contacts')->where('id', $this->jumelleGarde)->update(['email' => 'zed@zz-milieu.example.invalid',
+        'metadata' => DB::raw("metadata || jsonb_build_object('" . FusionFiches::CLE_REFUS_ADRESSE . "', '{$marque}')")]);
+    daaRefusLe($this->ws, 'adresse', 'zed@zz-milieu.example.invalid', now()->subHour());
+    daaRefusLe($this->ws, 'adresse', DAA_NEUVE, now()->addMinute());
+
+    daaRefusSuivis($this->ws, $haute, $cloisonne);
+    $lue = DB::scalar("SELECT metadata ->> '" . FusionFiches::CLE_REFUS_ADRESSE . "' FROM contacts WHERE id = ?", [$this->jumelleGarde]);
+
+    expect($lue === $marque)->toBe(! $remplacee)
+        ->and(daaRefusSuivis($this->ws, $this->fusion, $cloisonne))->toBe(1)
+        ->and(daaStatut($this->ws, $this->jumelleAbsorbee)['opposee'])->toBeTrue();
+})->with(['plus ancienne' => ['2026-01-05', true], 'plus récente' => ['2099-01-05T10:00:00.000000', false]])->with('deux rôles');

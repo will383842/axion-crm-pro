@@ -22,6 +22,7 @@ use Illuminate\Support\Str;
 use PHPUnit\Framework\ExpectationFailedException;
 use Tests\Support\AuteurRegistre;
 use Tests\Support\DoublonsFixtures as F;
+use Tests\Support\EspaceValide;
 use Tests\Support\FauxServeurPersistant;
 use Tests\TestCase;
 
@@ -102,24 +103,9 @@ function repEspace(DateTimeImmutable $lundi): array
     }
 }
 
-/** Retire toutes les lignes de l'espace de test (données fictives créées ici). Les déclencheurs « ajout seul » sont suspendus pour CETTE session. */
 function repNettoyer(string $ws, DateTimeImmutable $lundi): void
 {
-    AuteurRegistre::retirer($ws);
-    $o = DB::connection('pgsql_owner');
-    $o->unprepared('SET session_replication_role = replica');
-    try {
-        $tables = $o->select("SELECT DISTINCT c.table_name FROM information_schema.columns c JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name WHERE c.table_schema = 'public' AND c.column_name = 'workspace_id' AND t.table_type = 'BASE TABLE'");
-        foreach ($tables as $t) {
-            $o->table((string) $t->table_name)->where('workspace_id', $ws)->delete();
-        }
-        // `fonctions_espace` est rattachée par `espace_id` (pas `workspace_id`) : sans cette ligne, un orphelin restait et faisait échouer la restauration du dump (ACQUIS 2).
-        $o->table('fonctions_espace')->where('espace_id', $ws)->delete();
-        $o->table('workspaces')->where('id', $ws)->delete();
-        $o->table('envoi_compteur_global')->where('jour', $lundi->format('Y-m-d'))->delete();
-    } finally {
-        $o->unprepared('SET session_replication_role = DEFAULT');
-    }
+    EspaceValide::retirer($ws, $lundi->format('Y-m-d'));
 }
 
 /**

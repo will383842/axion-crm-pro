@@ -350,7 +350,7 @@ final class GardeChauffe
         if (! $this->depot->pauseDomaine($ws, $domaine, $motif, $auteur, JourEnvoi::de($maintenant))) {
             return false;
         }
-        $this->alerte?->envoyer("Envoi en pause pour le domaine {$domaine} : {$motif}", 'Un frein automatique a mis CE domaine en pause ; les autres continuent. Traiter la cause (textes, liste, réputation) avant toute levée humaine.', 'envoi', 'critique');
+        $this->alerte?->envoyer("Envoi en pause pour le domaine {$domaine} : {$motif}", 'Un frein automatique a mis CE domaine en pause ; les autres continuent. Traiter la cause (textes, liste, réputation), puis lever par envoi:domaine-lever-pause.', 'envoi', 'critique');
 
         return true;
     }

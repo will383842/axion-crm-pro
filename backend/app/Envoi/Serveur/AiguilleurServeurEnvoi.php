@@ -4,15 +4,20 @@ namespace App\Envoi\Serveur;
 
 use App\Envoi\Chauffe\Fournisseur;
 use App\Envoi\Contrat\EtatMessage;
+use App\Envoi\Contrat\EtatReprise;
 use App\Envoi\Contrat\EtatServeur;
 use App\Envoi\Contrat\LotEvenements;
 use App\Envoi\Contrat\MessageAEnvoyer;
+use App\Envoi\Contrat\RepriseDatee;
+use App\Envoi\Contrat\RepriseEspace;
 use App\Envoi\Contrat\ResultatInjection;
 use App\Envoi\Contrat\SanteServeur;
 use App\Envoi\Contrat\ServeurEnvoi;
 use App\Envoi\Exceptions\EnvoiRefuse;
 use App\Envoi\FeuVert\ListeFeuVert;
 use App\Envoi\JourEnvoi;
+use App\Envoi\Serveur\Kumo\RegistreInjections;
+use App\Envoi\Smtp\DepotBoites;
 use App\Support\WorkspaceContext;
 use Closure;
 use DateTimeImmutable;
@@ -33,7 +38,7 @@ use Throwable;
  * l'aiguilleur vit dans un singleton, un worker de longue durée servirait sinon l'adaptateur de l'espace A à l'espace B ; l'état vit
  * dans le registre). Une fabrique n'ouvre AUCUNE connexion à la construction : aucune connexion réseau ici.
  */
-final class AiguilleurServeurEnvoi implements ServeurEnvoi
+final class AiguilleurServeurEnvoi implements RepriseEspace, ServeurEnvoi
 {
     /**
      * @param  array<string, Closure(string $workspaceId, string $domaine): ServeurEnvoi>  $fabriques  adaptateurs réels (`kumo`, `smtp`), appelés seulement quand les trois conditions valent (sauf `pause()`)
@@ -49,6 +54,7 @@ final class AiguilleurServeurEnvoi implements ServeurEnvoi
         private readonly ?Closure $maintenant = null,
         private readonly ?Closure $couplesPortes = null,
         private readonly GardeConformiteSortie $garde = new GardeConformiteSortie,
+        private readonly JournalCommandes $journal = new JournalCommandes,
     ) {}
 
     public function injecter(MessageAEnvoyer $message): ResultatInjection
@@ -58,7 +64,7 @@ final class AiguilleurServeurEnvoi implements ServeurEnvoi
             throw EnvoiRefuse::autreEspace();
         }
         $domaine = Fournisseur::domaine($message->expediteur);
-        $adaptateur = $this->adaptateurDuDomaine($ws, $domaine);
+        $adaptateur = self::lue('domaine d’envoi', fn (): ?string => $this->adaptateurDuDomaine($ws, $domaine));
         if ($adaptateur === null) {
             throw EnvoiRefuse::conditionNonRemplie('domaine_inconnu');
         }
@@ -76,7 +82,7 @@ final class AiguilleurServeurEnvoi implements ServeurEnvoi
         if (! $this->feuVertAccorde($ws)) {
             throw EnvoiRefuse::conditionNonRemplie('feu_vert_non_accorde');
         }
-        if (! $this->dnsVertDuJour($ws, $domaine)) {
+        if (! self::lue('contrôle DNS', fn (): bool => $this->dnsVertDuJour($ws, $domaine))) {
             throw EnvoiRefuse::conditionNonRemplie('dns_non_vert');
         }
 
@@ -150,17 +156,15 @@ final class AiguilleurServeurEnvoi implements ServeurEnvoi
                 continue;
             }
             $vus[$cle] = true;
-            try {
-                $this->adaptateur($c['adaptateur'], $c['workspace_id'], $c['domaine'])->pause();
-            } catch (Throwable $e) {
-                $premiere ??= $e; // le stop gagne : les autres couples sont tout de même interrogés
-            }
+            $echec = $this->pauserCouple($c);
+            $premiere ??= $echec; // le stop gagne : les autres couples sont tout de même interrogés
         }
         if ($premiere !== null) {
             throw $premiere;
         }
     }
 
+    /** Contrat `ServeurEnvoi` : ne dit pas ce qui reste en pause. `envoi:reprendre` passe par {@see self::reprendreEspace()}. */
     public function reprise(): void
     {
         $ws = (string) WorkspaceContext::current();
@@ -173,6 +177,124 @@ final class AiguilleurServeurEnvoi implements ServeurEnvoi
         foreach ($actifs as $nom => $domaine) {
             $this->adaptateur($nom, $ws, $domaine)->reprise();
         }
+    }
+
+    /**
+     * Reprise de l'espace du contexte, avec l'état CONSTATÉ après coup (journal des commandes et registre relus). Mêmes conditions que
+     * l'envoi (porte, feu vert, DNS) : lever la pause du serveur laisserait partir ce qu'il garde en file. Si l'une manque, aucune commande
+     * n'est envoyée et ce qui reste en pause est dit. Une boîte n'est jamais reprise ici : sa cause doit être vérifiée.
+     */
+    public function reprendreEspace(int $repere): array
+    {
+        $ws = WorkspaceContext::require('reprise de l’envoi d’un espace');
+        $this->faux->reprise();
+        [$serveurs, $registre] = $this->etatKumo($ws);
+        $enCause = array_filter($serveurs, static fn (array $s): bool => $s['actif'] && in_array($s['etat'], ['pause', 'inconnu'], true));
+
+        return $this->constater($ws, $registre || $enCause !== [], $registre || $enCause !== [] ? $this->reprendreKumo($ws, $repere) : null);
+    }
+
+    public function repauserEspace(): array
+    {
+        $ws = WorkspaceContext::require('pause de l’envoi d’un espace');
+        $this->faux->pause();
+        foreach ($this->couples() as $c) {
+            if ($c['workspace_id'] === $ws && $c['adaptateur'] === 'kumo') {
+                $this->pauserCouple($c);
+                break; // un seul serveur par espace
+            }
+        }
+
+        return $this->constater($ws, true, 'arrêt demandé pendant la reprise.');
+    }
+
+    /** @param array{workspace_id: string, domaine: string, adaptateur: string} $c */
+    private function pauserCouple(array $c): ?Throwable
+    {
+        try {
+            $this->adaptateur($c['adaptateur'], $c['workspace_id'], $c['domaine'])->pause();
+
+            return null;
+        } catch (Throwable $e) {
+            if ($c['adaptateur'] === 'kumo') {
+                // Adaptateur impossible à construire (serveur ambigu, clé absente) : l'arrêt est au moins posé, et daté, au registre local.
+                try {
+                    app(RegistreInjections::class)->fixerPause($c['workspace_id'], true);
+                } catch (Throwable $x) {
+                    Log::critical('envoi.pause_registre_en_echec', ['workspace_id' => $c['workspace_id'], 'classe' => $x::class]);
+                }
+            }
+
+            return $e;
+        }
+    }
+
+    /** @return list<EtatReprise> état lu en base ; `$raison` : pourquoi ce n'est pas repris */
+    private function constater(string $ws, bool $kumo, ?string $raison): array
+    {
+        [$serveurs, $registre] = $this->etatKumo($ws);
+        $etats = [];
+        if ($kumo) {
+            foreach ($serveurs as $s) {
+                if ($s['actif'] && ! ($s['etat'] === 'aucune' && $raison === null)) {
+                    $etats[] = new EtatReprise("serveur « {$s['source']} »", match ($s['etat']) {
+                        'repris' => EtatReprise::REPRIS, 'pause' => EtatReprise::EN_PAUSE, default => EtatReprise::INCONNU,
+                    }, $s['etat'] === 'repris' ? '' : ($raison ?? 'relancer envoi:reprendre.'));
+                }
+            }
+            $etats[] = new EtatReprise('registre local', $registre ? EtatReprise::EN_PAUSE : EtatReprise::REPRIS, $registre ? ($raison ?? 'relancer envoi:reprendre.') : '');
+        }
+        foreach ($serveurs as $s) {
+            if ($etats !== [] && ! $s['actif'] && in_array($s['etat'], ['pause', 'inconnu'], true)) {
+                $etats[] = new EtatReprise("serveur « {$s['source']} »", EtatReprise::HORS_SERVICE, 'désactivé, laissé en pause ; l’envoi ne s’en sert pas. Le réactiver puis relancer envoi:reprendre s’il doit resservir.');
+            }
+        }
+        foreach (WorkspaceContext::run($ws, fn () => DB::table('envoi_boites')->where('workspace_id', $ws)->where('etat', 'en_pause')->where('pause_motif', DepotBoites::MOTIF_TOUT_ARRETER)->orderBy('id')->pluck('id')) as $boite) {
+            $etats[] = new EtatReprise("boîte {$boite}", EtatReprise::EN_PAUSE, "la lever par envoi:boite-lever-pause {$ws} {$boite} --auteur= --motif=");
+        }
+
+        return $etats;
+    }
+
+    /** @return string|null raison (et geste) si la reprise n'a pas été menée à bien, null si la commande est passée */
+    private function reprendreKumo(string $ws, int $repere): ?string
+    {
+        if (! ($this->porte)()) {
+            return 'envoi réel éteint, aucune commande n’a été envoyée au serveur. Quand le responsable du projet aura rallumé ENVOI_REEL_ACTIF, relancer envoi:reprendre.';
+        }
+        $motifs = $this->motifsFeuVert($ws);
+        if ($motifs !== []) {
+            return 'le feu vert ne permet pas de continuer (' . implode(', ', $motifs) . '). Corriger ces points, puis relancer envoi:reprendre.';
+        }
+        $domaines = WorkspaceContext::run($ws, fn () => DB::table('envoi_domaines')->where('workspace_id', $ws)->where('adaptateur', 'kumo')->orderBy('nom')->pluck('nom')->all());
+        if ($domaines === []) {
+            return 'aucun domaine n’est relié au serveur d’envoi. En relier un (envoi:domaine-adaptateur), puis relancer envoi:reprendre.';
+        }
+        foreach ($domaines as $domaine) {
+            if (! $this->dnsVertDuJour($ws, (string) $domaine)) {
+                continue;
+            }
+            try {
+                $adaptateur = $this->adaptateur('kumo', $ws, (string) $domaine); // un seul serveur par espace : le premier domaine vert suffit
+                $adaptateur instanceof RepriseDatee ? $adaptateur->reprendreDepuis($repere) : $adaptateur->reprise();
+
+                return null;
+            } catch (EnvoiRefuse|ServeurEnvoiRefuse $e) { // messages sans secret ni extrait de réponse
+                return $e->getMessage() . ' Corriger, puis relancer envoi:reprendre.';
+            } catch (Throwable $e) {
+                Log::error('envoi.reprise_en_echec', ['workspace_id' => $ws, 'classe' => $e::class]);
+
+                return 'erreur inattendue (' . class_basename($e) . ', voir le journal). Relancer envoi:reprendre.';
+            }
+        }
+
+        return 'aucun domaine relié n’a de contrôle DNS vert aujourd’hui. Lancer envoi:controle-dns, corriger, puis relancer envoi:reprendre.';
+    }
+
+    /** @return array{0: list<array{source: string, actif: bool, etat: string}>, 1: bool} serveurs de l'espace, registre en pause */
+    private function etatKumo(string $ws): array
+    {
+        return [$this->journal->etatServeurs($ws), WorkspaceContext::run($ws, fn (): bool => (bool) DB::table('envoi_kumo_etat')->where('workspace_id', $ws)->value('en_pause'))];
     }
 
     public function modeTemoins(): bool
@@ -253,6 +375,24 @@ final class AiguilleurServeurEnvoi implements ServeurEnvoi
         ));
     }
 
+    /**
+     * Lecture AVANT tout appel à l'adaptateur : en échec, rien n'est parti. Attente, jamais « issue incertaine ».
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $lecture
+     * @return T
+     */
+    private static function lue(string $quoi, Closure $lecture): mixed
+    {
+        try {
+            return $lecture();
+        } catch (Throwable $e) {
+            Log::error('envoi.aiguilleur : lecture impossible, aucun envoi.', ['lecture' => $quoi, 'exception' => $e::class]);
+            throw EnvoiRefuse::lectureImpossible($quoi);
+        }
+    }
+
     private function adaptateurDuDomaine(string $ws, string $domaine): ?string
     {
         $l = WorkspaceContext::run($ws, fn () => DB::selectOne('SELECT adaptateur FROM envoi_domaines WHERE workspace_id = ? AND nom = ?', [$ws, $domaine]));
@@ -289,12 +429,18 @@ final class AiguilleurServeurEnvoi implements ServeurEnvoi
      */
     private function feuVertAccorde(string $ws): bool
     {
+        return $this->motifsFeuVert($ws) === [];
+    }
+
+    /** @return list<string> motifs de ne pas continuer (vide : le feu vert vaut encore) */
+    private function motifsFeuVert(string $ws): array
+    {
         try {
-            return ($this->liste)()->motifsDeNePasContinuer($ws) === [];
+            return ($this->liste)()->motifsDeNePasContinuer($ws);
         } catch (Throwable $e) {
             Log::critical('envoi.aiguilleur : feu vert illisible, aucun envoi.', ['workspace_id' => $ws, 'exception' => $e::class]);
 
-            return false;
+            return ['feu_vert_illisible'];
         }
     }
 

@@ -8,6 +8,7 @@ use App\Envoi\Depot\DepotSocle;
 use App\Envoi\Depot\DepotSocleDb;
 use App\Envoi\EmpreinteTemoin;
 use App\Envoi\Exceptions\EnvoiRefuse;
+use App\Envoi\FeuVert\DecisionFeuVert;
 use App\Envoi\JourEnvoi;
 use App\Envoi\Temoins\ReleveTemoins;
 use App\Support\WorkspaceContext;
@@ -97,16 +98,19 @@ class EnvoiTemoinsJournee extends Command
             }
         }
 
-        WorkspaceContext::run($workspace, fn () => DB::table('envoi_temoins_journees')->insert([
-            'workspace_id' => $workspace,
-            'jour' => $jour,
-            'fournisseur' => $fournisseur,
-            'reception' => $reception,
-            'auth_alignee' => (bool) $this->option('auth-alignee'),
-            'bouton_vu' => (bool) $this->option('bouton-vu'),
-            'post_effectif' => (bool) $this->option('post-effectif'),
-            'auteur' => $auteur,
-        ]));
+        WorkspaceContext::run($workspace, fn () => DB::transaction(function () use ($workspace, $jour, $fournisseur, $reception, $auteur): void {
+            DecisionFeuVert::verrouiller($workspace); // `envoi:temoins-off` lit les journées sous ce verrou : elle voit celle-ci, ou passe avant
+            DB::table('envoi_temoins_journees')->insert([
+                'workspace_id' => $workspace,
+                'jour' => $jour,
+                'fournisseur' => $fournisseur,
+                'reception' => $reception,
+                'auth_alignee' => (bool) $this->option('auth-alignee'),
+                'bouton_vu' => (bool) $this->option('bouton-vu'),
+                'post_effectif' => (bool) $this->option('post-effectif'),
+                'auteur' => $auteur,
+            ]);
+        }));
         $this->info('Journée enregistrée (nouvelle ligne, la dernière fait foi).');
 
         return self::SUCCESS;

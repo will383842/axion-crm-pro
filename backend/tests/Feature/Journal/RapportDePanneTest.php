@@ -6,6 +6,7 @@
  */
 
 use App\Exceptions\ErreurDeLaBase;
+use App\Exceptions\Gestionnaire;
 use App\Support\Pannes\HorizonPannesSobres;
 use App\Support\Pannes\RapportPanne;
 use App\Support\Pannes\TachesEchoueesSobres;
@@ -21,6 +22,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\WorkerOptions;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
@@ -30,6 +32,7 @@ use Sentry\Event as EvenementSentry;
 use Sentry\ExceptionDataBag;
 use Symfony\Component\Console\Input\ArgvInput;
 use Symfony\Component\Console\Output\BufferedOutput;
+use Symfony\Component\ErrorHandler\Error\FatalError;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -237,4 +240,88 @@ test('la requête est gardée sans aucune valeur écrite dedans', function (stri
     'texte non fermé' => ["select 'secret", 'select ?'],
     'numéro' => ['select * from t where tel = 0199000071 limit 50', 'select * from t where tel = ? limit 50'],
     'barre oblique : lecture incertaine' => ["select E'l\\'adresse', 'secret'", null],
+]);
+
+const RDP_REQUETE = '01234567-89ab-4cde-8f01-23456789abcd';
+
+test('base coupée, session ouverte : la route, la requête, la commande et la tâche restent au journal', function () {
+    config(['database.connections.zz_coupee' => ['host' => '127.0.0.1', 'port' => 1] + config('database.connections.pgsql'), 'auth.guards.zz' => ['driver' => 'zz']]);
+    Auth::viaRequest('zz', static fn () => DB::connection('zz_coupee')->table('users')->first()); // l'utilisateur se lit en base
+    Auth::shouldUse('zz');
+    expect(fn () => Auth::id())->toThrow(QueryException::class); // témoin
+    $_SERVER['argv'] = ['artisan', 'zz:panne', RDP_SECRET];
+    Route::get('zz-panne/{id}', static fn () => rdpOuvrier(new RdpTache(rattrapee: true)));
+
+    $this->get('/zz-panne/valeur-du-chemin', ['X-Request-Id' => RDP_REQUETE])->assertOk();
+
+    rdpVerifier('"route":"GET zz-panne/{id}"', '"requete_id":"' . RDP_REQUETE . '"', '"commande":"zz:panne"', '"tache":"RdpTache');
+    expect(rdpJournal())->not->toContain('userId');
+});
+
+test('numéro de requête : gardé s il a la forme d un identifiant, jamais un autre texte de l appelant', function (string $recu, bool $garde) {
+    Route::get('zz-panne', rdpPanne(...));
+
+    $this->get('/zz-panne', ['X-Request-Id' => $recu])->assertStatus(500);
+
+    rdpVerifier('"route":"GET zz-panne"');
+    expect(str_contains(rdpJournal(), '"requete_id":"' . $recu . '"'))->toBe($garde)->and(str_contains(rdpJournal(), 'requete_id'))->toBe($garde);
+})->with([
+    'identifiant' => [RDP_REQUETE, true], 'sans tirets' => [str_repeat('0a', 16), true], 'texte' => ['Zoe-Fictive-0199000071', false],
+    'trop long' => [RDP_REQUETE . '0', false], 'identifiant suivi d un texte' => [RDP_REQUETE . ' x', false], 'trop court' => ['0a0a', false],
+]);
+
+test('commande : une panne avant la configuration montre quand même son repère', function () {
+    $config = app('config');
+    app()->offsetUnset('config');
+    try {
+        app(Gestionnaire::class)->renderForConsole($ecran = new BufferedOutput, new QueryException('zz', 'select ?', [RDP_SECRET], new PDOException('refus de ' . RDP_SECRET)));
+    } finally {
+        app()->instance('config', $config);
+    }
+
+    expect($ecran->fetch())->toContain('Panne : ', 'QueryException', 'select ?')->not->toContain(RDP_SECRET);
+});
+
+test('file : une tâche terminée n est plus nommée dans la panne suivante', function () {
+    rdpOuvrier(new RdpTache(rattrapee: true));
+    expect(rdpJournal())->toContain('"tache":"RdpTache'); // témoin
+    file_put_contents($this->dossier . '/journal.log', '');
+
+    rescue(rdpPanne(...));
+
+    rdpVerifier();
+    expect(rdpJournal())->not->toContain('"tache"');
+});
+
+test('panne née hors de app/ : son fichier et sa ligne d origine sont ajoutés au passage dans app/', function () {
+    $dans = static function (Throwable $e, string $fichier, int $ligne, array $trace = []): Throwable {
+        foreach (['file' => $fichier, 'line' => $ligne, 'trace' => $trace] as $champ => $valeur) {
+            (new ReflectionProperty(Exception::class, $champ))->setValue($e, $valeur);
+        }
+
+        return $e;
+    };
+    $passage = [['file' => app_path('Zz/Passage.php'), 'line' => 42]];
+    $redis = $dans(new RuntimeException('x'), base_path('vendor/zz/Redis.php'), 7, $passage);
+
+    expect(RapportPanne::trace($redis))->toMatchArray(['lieu' => 'Passage.php:42', 'origine' => 'vendor/zz/Redis.php:7'])
+        // La première cause, pas son emballage.
+        ->and(RapportPanne::trace($dans(new RuntimeException('x', 0, $redis), app_path('Zz/Emballage.php'), 3)))->toMatchArray(['lieu' => 'Emballage.php:3', 'origine' => 'vendor/zz/Redis.php:7'])
+        // Rien à ajouter : née là où `lieu` le dit, dans app/ ou ailleurs.
+        ->and(RapportPanne::trace($dans(new RuntimeException('x'), app_path('Zz/Passage.php'), 42, $passage)))->not->toHaveKey('origine')
+        ->and(RapportPanne::trace($dans(new RuntimeException('x'), base_path('vendor/zz/Redis.php'), 7)))->not->toHaveKey('origine')
+        // Hors du projet : le nom seul, jamais le chemin du serveur.
+        ->and(RapportPanne::trace($dans(new RuntimeException('x'), '/zz-serveur/prive/Outil.php', 9, $passage)))->toMatchArray(['origine' => 'Outil.php:9']);
+});
+
+test('erreur fatale : un mot fixe dit mémoire ou durée, jamais le message', function (string $message, ?string $raison) {
+    report(new FatalError($message, 0, ['type' => E_ERROR, 'message' => $message, 'file' => __FILE__, 'line' => 1]));
+
+    expect(rdpJournal())->toContain('FatalError')->not->toContain($message)->not->toContain(RDP_SECRET)
+        ->and(preg_match('/"raison":"(\w+)"/', rdpJournal(), $m) === 1 ? $m[1] : null)->toBe($raison);
+})->with([
+    'mémoire' => ['Allowed memory size of 134217728 bytes exhausted (tried to allocate 20480 bytes)', 'memoire'],
+    'mémoire du serveur' => ['Out of memory (allocated 2097152 bytes) (tried to allocate 20480 bytes)', 'memoire'],
+    'durée' => ['Maximum execution time of 30 seconds exceeded', 'duree'],
+    'autre' => ['Uncaught zz ' . RDP_SECRET . ' Out of memory, Maximum execution time', null],
 ]);

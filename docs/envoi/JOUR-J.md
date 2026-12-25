@@ -7,7 +7,7 @@ Dans toute la procédure, `<ID_ESPACE>` est l'identifiant de l'espace de travail
 
 Le dépôt est public : les vraies valeurs ne vont **jamais** dans le dépôt, seulement sur les serveurs. Dans ce document,
 chaque valeur à acheter ou à poser est un marqueur : `<DOMAINE_ENVOI_1>` à `<DOMAINE_ENVOI_12>`, `<IP_ENVOI_1>` à `<IP_ENVOI_3>`, `<IP_GESTION>`,
-`<SERVEUR_ENVOI>`, `<SOURCE>`, `<AUTEUR>`, `<SELECTEUR_DKIM>`, `<HELO_1>`, `<FOURNISSEUR_TEMOIN>`. Remplacer chaque marqueur par la vraie
+`<SOURCE>`, `<AUTEUR>`, `<SELECTEUR_DKIM>`, `<HELO_1>`, `<FOURNISSEUR_TEMOIN>`. Remplacer chaque marqueur par la vraie
 valeur sur le serveur, jamais dans une PR. Exemples : `*.example.test`, `192.0.2.0/24`.
 
 **Cible : 12 domaines d'envoi et 3 IP** (4 domaines par IP : `<DOMAINE_ENVOI_1>` à `_4` sur `<IP_ENVOI_1>`, `_5` à `_8` sur
@@ -50,16 +50,27 @@ Variables de l'envoi (toutes posées dans le `.env` du serveur du CRM, jamais da
 - Retour arrière : annuler l'achat chez le fournisseur ; rien n'est posé dans le CRM.
 
 ## J-21 — serveur installé
-1. Geste : suivre `infra/serveur-envoi/RUNBOOK.md` (installation, puis DKIM), **poser `limites.json`** (section suivante), puis
-   la ligne `PASSERELLE_KUMO_URL`. Ordre imposé : **la passerelle AVANT le CRM**, à l'installation comme à chaque mise à jour.
-   **Aucun envoi entre les deux** : un CRM pas encore à jour compte un refus de la passerelle comme un échec, et arrête le contact au dixième.
-   Si l'envoi réel tourne déjà : `php artisan envoi:tout-arreter <ID_ESPACE>` avant, `php artisan envoi:reprendre <ID_ESPACE>` après.
-2. Poser sur le serveur du CRM : `ENVOI_SERVEUR_URLS`, `ENVOI_SERVEUR_SECRETS`, `ENVOI_SERVEUR_CLE_ID`,
-   `ENVOI_SERVEUR_CLE_IDS`, `ENVOI_SERVEUR_CA_PATH`, `ENVOI_SERVEUR_CLIENT_CERT_PATH`, `ENVOI_SERVEUR_CLIENT_KEY_PATH`,
-   `ENVOI_SERVEUR_EMPREINTE_CLE`, `ENVOI_SERVEUR_CONNECT_TIMEOUT`, `ENVOI_SERVEUR_TIMEOUT`.
-- Contrôle : `curl -s https://<SERVEUR_ENVOI>/v1/sante` répond (passerelle servie) ; sur le serveur d'envoi,
-  `curl -s http://127.0.0.1:8000/api/check-liveness/` répond.
-- Retour arrière : arrêter le service sur le serveur ; `ENVOI_SERVEUR_URLS` reste vide.
+Suivre les sections J-21 **dans l'ordre du document** : la passerelle AVANT le CRM, à l'installation comme à chaque mise à jour.
+**Aucun envoi entre les deux** : un CRM pas encore à jour compte un refus de la passerelle comme un échec, et arrête le contact au dixième.
+Si l'envoi réel tourne déjà : `php artisan envoi:tout-arreter <ID_ESPACE>` avant, `php artisan envoi:reprendre <ID_ESPACE>` après.
+- Geste : `infra/serveur-envoi/RUNBOOK.md`, « Installer (une fois) », puis « DKIM (K5) ». S'arrêter là : la suite est ci-dessous.
+- Contrôle, sur le serveur d'envoi : `curl -s http://127.0.0.1:8000/api/check-liveness/` répond.
+- Retour arrière : `systemctl disable --now kumomta-envoi` sur le serveur d'envoi ; rien n'est encore posé dans le CRM.
+
+## J-21 — passerelle (nginx, php-fpm, AC privée)
+
+Le CRM la joint à une **seule adresse, partout la même : `https://<IP_GESTION>`**. Le certificat est émis pour cette IP : un nom d'hôte serait refusé.
+Le pare-feu n'y admet que le CRM. Détail : `infra/serveur-envoi/RUNBOOK.md`, « Passerelle ».
+1. Sur le serveur d'envoi, en root, depuis `infra/serveur-envoi/passerelle/deploiement` : `./installer-passerelle.sh` (à blanc), puis `./installer-passerelle.sh --oui`.
+2. Créer la clé HMAC de l'espace (`openssl rand -hex 32`) et l'écrire avec un éditeur dans `/etc/passerelle/passerelle.env` :
+   `PASSERELLE_CLES='{"<ID_ESPACE>":"<CLE_HMAC>"}'`, puis `systemctl restart axion-passerelle`. Laisser `PASSERELLE_KUMO_URL` vide et `ENVOI_REEL_ACTIF=false`.
+3. Copier sur le serveur du CRM, par le poste d'administration, `/etc/passerelle/tls/ac.pem`, `/etc/passerelle/client/client.pem` et
+   `/etc/passerelle/client/client.key`, lisibles par le seul compte du CRM. Puis, sur le serveur d'envoi : `rm /etc/passerelle/client/client.key`.
+- Contrôle, sur le serveur d'envoi : `./installer-passerelle.sh --verifier` rend le code 0, avec « requete signee acceptee ». Seul avertissement admis ici : `limites.json` absent.
+- Contrôle, depuis le serveur du CRM : `curl -sS --cacert <CHEMIN_AC> https://<IP_GESTION>/v1/sante` affiche `{"erreur":"certificat_client_requis"}`.
+  La passerelle est joignable et refuse un appel sans certificat, comme prévu. Aucune réponse : pare-feu ou `IP_CRM_PROD` faux.
+- Retour arrière après une **première pose** : `systemctl disable --now axion-passerelle-web axion-passerelle` (les secrets restent dans `/etc/passerelle`).
+  Après une mise à jour : `./installer-passerelle.sh --retour`.
 
 ## J-21 — garde-fous du serveur d'envoi (`limites.json`), AVANT `PASSERELLE_KUMO_URL`
 
@@ -110,18 +121,19 @@ WS=<ID_ESPACE>; TS=$(date +%s); NONCE=$(cat /proc/sys/kernel/random/uuid)
 SIG=$(printf 'GET\n/v1/sante\n%s\n%s\n%s\n' "$TS" "$NONCE" "$WS" | php -r 'echo hash_hmac("sha256", stream_get_contents(STDIN), getenv("CLE"));')
 curl -sS --cacert <CHEMIN_AC> --cert <CHEMIN_CERTIFICAT_CLIENT> --key <CHEMIN_CLE_CLIENT> \
   -H "X-Envoi-Workspace: $WS" -H "X-Envoi-Timestamp: $TS" -H "X-Envoi-Nonce: $NONCE" -H "X-Envoi-Signature: k=1,sha256=$SIG" \
-  -D - https://<SERVEUR_ENVOI>/v1/sante; unset CLE
+  -D - https://<IP_GESTION>/v1/sante; unset CLE
 ```
 
 - Remplacer `k=1` par la valeur de `ENVOI_SERVEUR_CLE_ID` si elle diffère. Relancer tout le bloc à chaque essai (un nonce ne sert qu'une fois).
 - Contrôle : statut 200, en-tête `X-Envoi-Signature` présent, et `"limites_version"` égal à la `version` du fichier. Clé absente de la
   réponse = fichier refusé (contenu, droits ou propriétaire) : **ne pas poser `PASSERELLE_KUMO_URL`**.
-- Seulement ensuite : poser `PASSERELLE_KUMO_URL` (RUNBOOK), puis déployer ou régler le CRM.
+- Seulement ensuite : poser `PASSERELLE_KUMO_URL` dans `/etc/passerelle/passerelle.env` (RUNBOOK, « Brancher la passerelle sur KumoMTA »), puis
+  `systemctl restart axion-passerelle`. Rien ne part : `ENVOI_REEL_ACTIF` y reste `false`.
 - Retour arrière : renommer `limites.json` refuse tout de suite chaque nouveau message (503) ; ceux déjà en file partent encore (`pause` les retient). Pour revenir à des limites antérieures, reposer l'ancien contenu avec une `version` plus grande.
 
 **Après une pause `plafond`** : comprendre pourquoi le plafond est atteint, relever `limites.json` si c'est voulu, puis, sur le serveur d'envoi,
-dans le dossier de la passerelle et sous **son** compte (la base est en `0600`) :
-`sudo -u <COMPTE_PASSERELLE> env PASSERELLE_BASE=<CHEMIN_BASE> php bin/lever-pause-abus.php <ID_ESPACE>`.
+sous le compte de la passerelle (la base est en `0600`) :
+`sudo -u axion-passerelle php /opt/axion-envoi/passerelle/bin/lever-pause-abus.php <ID_ESPACE>`.
 La commande affiche le nombre de pauses levées. La reprise du CRM ne lève **jamais** cette pause.
 
 ## J-21 — retours du serveur d'envoi (log hook)
@@ -138,11 +150,21 @@ Sans lui, ni les rebonds ni les livraisons ne remontent au CRM. Désactivé par 
 - Contrôle : `curl -fsS http://127.0.0.1:2580/sante` répond `ok` ; `ecartes` à 0 (sinon des retours attendent la carte des espaces).
 - Retour arrière : `./installer.sh --oui` sans le drapeau ; la file déjà reçue continue de se vider.
 
+## J-21 — CRM réglé pour joindre le serveur d'envoi
+- Geste, dans le `.env` du serveur du CRM :
+  - `ENVOI_SERVEUR_URLS` = `{"<SOURCE>":"https://<IP_GESTION>"}` et `ENVOI_SERVEUR_SECRETS` = `{"<SOURCE>":"<CLE_HMAC>"}` (la clé de `PASSERELLE_CLES`).
+    `<SOURCE>` : 1 à 64 caractères, a-z, 0-9, `_`, `-` ;
+  - `ENVOI_SERVEUR_CA_PATH`, `ENVOI_SERVEUR_CLIENT_CERT_PATH`, `ENVOI_SERVEUR_CLIENT_KEY_PATH` : les trois fichiers copiés à l'étape « passerelle » ;
+  - à laisser par défaut sauf besoin : `ENVOI_SERVEUR_CLE_ID`, `ENVOI_SERVEUR_CLE_IDS`, `ENVOI_SERVEUR_EMPREINTE_CLE`, `ENVOI_SERVEUR_CONNECT_TIMEOUT`,
+    `ENVOI_SERVEUR_TIMEOUT`.
+- Puis `php artisan config:clear`.
+- Contrôle : relancer le contrôle signé de `/v1/sante` (section `limites.json`) avec ces trois chemins et cette clé : statut 200.
+- Retour arrière : retirer `<SOURCE>` de `ENVOI_SERVEUR_URLS` et de `ENVOI_SERVEUR_SECRETS`, puis `php artisan config:clear`.
+
 ## J-21 — serveur d'envoi inscrit dans le CRM
 Sans cette étape, tout envoi par `kumo` est refusé (`source_ambigue`) : il faut **exactement un** serveur actif par espace.
-- Avant : `ENVOI_SERVEUR_URLS` (`{"<SOURCE>":"https://<SERVEUR_ENVOI>"}`) et `ENVOI_SERVEUR_SECRETS` sont posés pour `<SOURCE>`
-  (1 à 64 caractères : a-z, 0-9, `_`, `-`), puis `php artisan config:clear`.
-- Commande : `php artisan envoi:serveur <ID_ESPACE> inscrire <SOURCE> https://<SERVEUR_ENVOI> --auteur=<AUTEUR>`. L'auteur est un nom, jamais une
+- Avant : la section précédente est faite (sinon la configuration sera dite incomplète).
+- Commande : `php artisan envoi:serveur <ID_ESPACE> inscrire <SOURCE> https://<IP_GESTION> --auteur=<AUTEUR>`. L'auteur est un nom, jamais une
   adresse e-mail. L'adresse doit être celle de `ENVOI_SERVEUR_URLS`. Jamais le secret en argument. Rejouer la commande ne crée pas de doublon.
 - Contrôle : `php artisan envoi:serveur <ID_ESPACE> lister` montre une seule ligne « actif », configuration « complète ». Cela ne prouve pas que le
   serveur répond (aucune connexion) : c'est le rôle du contrôle signé de `/v1/sante` ci-dessus.

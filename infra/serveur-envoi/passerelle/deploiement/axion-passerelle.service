@@ -1,0 +1,30 @@
+[Unit]
+Description=Passerelle du serveur d'envoi (php-fpm dedie)
+After=network.target
+
+[Service]
+Type=notify
+# Compte sans droits : php-fpm ne tourne jamais en root. Le groupe www-data ne sert qu'a ceder la prise a nginx.
+User=axion-passerelle
+Group=axion-passerelle
+SupplementaryGroups=www-data
+EnvironmentFile=/etc/passerelle/passerelle.env
+ExecStart=/usr/sbin/php-fpm8.3 --nodaemonize --fpm-config /opt/axion-envoi/passerelle/deploiement/fpm.conf
+Restart=on-failure
+RestartSec=5
+UMask=0077
+RuntimeDirectory=axion-passerelle
+RuntimeDirectoryMode=0755
+StateDirectory=passerelle
+StateDirectoryMode=0700
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+# Seul KumoMTA local (127.0.0.1) est joignable.
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

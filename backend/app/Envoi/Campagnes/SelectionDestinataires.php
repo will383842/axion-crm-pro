@@ -10,6 +10,7 @@ use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Crm\Opposition\FormesAdresse;
 use App\Crm\Opposition\StatutOpposition;
 use App\Crm\Origines\RequetesOrigines;
+use App\Services\Audiences\SuiviCalcul;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
@@ -165,6 +166,11 @@ final class SelectionDestinataires
             case 'audience':
                 if (DB::selectOne('SELECT 1 AS x FROM email_audiences WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL AND is_active', [$ws, (int) $ref]) === null) {
                     throw $introuvable;
+                }
+                // Même instantané que les membres lus dessous : jamais un lot tiré d'un segment vidé ou à moitié rempli.
+                $incomplet = SuiviCalcul::incomplets($ws, [(int) $ref])[(int) $ref] ?? null;
+                if ($incomplet !== null) {
+                    throw SelectionRefusee::segmentIncomplet($incomplet);
                 }
                 $lignes = DB::select(
                     'SELECT m.id AS cle, m.contact_id, m.company_id,

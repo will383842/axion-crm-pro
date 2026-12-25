@@ -739,18 +739,20 @@ jobs:
           # NOM avec le zombie. Deux conteneurs pour un nom, aucun ne demarre.
           #
           # 🔑 CE BLOC RETIRE DE FORCE les doublons prefixes d'un hash
-          # (`<hash>_axion-crm-*`), qui ne sont JAMAIS legitimes : compose les
-          # fabrique en dernier recours. Le scheduler lui-meme n'est plus retire
+          # de la PRODUCTION. Compose donne ce nom un instant, pendant un `up` ;
+          # ici, verrou tenu, aucun `up` de deploiement ne tourne sur cette
+          # pile : c'est donc le reste d'un `up` interrompu.
+          # Le scheduler lui-meme n'est plus retire
           # de force tant qu'il tourne : `arret-propre-files.sh` (plus bas) attend
           # ses taches, l'arrete, et garde le `rm -f` pour le cas de l'incident.
           #
           # ⚠️ ON NE TOUCHE PAS a `postgres`, `redis` ni `caddy` : ils portent
           # l'etat et ne sont pas dans la liste de `--force-recreate`.
           #
-          # ⚠️ NI A LA PREPRODUCTION (`<hash>_axion-crm-staging-*`), sur le meme serveur : la, ce nom est
-          # celui que son propre `up` donne un instant ; le retirer fait echouer son deploiement.
+          # ⚠️ LISTE FERMEE : les services de `docker-compose.yml`, et eux seuls (un test le verifie). Ni la preproduction
+          # ni l'observation, sur le meme serveur : retirer leur doublon pendant leur propre `up` le ferait echouer.
           echo "::group::deblocage des conteneurs coinces"
-          for fantome in $(docker ps -a --format '{{.Names}}' | grep -E '^[0-9a-f]+_axion-crm-' | grep -vE '^[0-9a-f]+_axion-crm-staging-' || true); do
+          for fantome in $(docker ps -a --format '{{.Names}}' | grep -E '^[0-9a-f]+_axion-crm-(postgres|redis|api|horizon|reverb|scheduler|app|caddy)$' || true); do
             echo "doublon prefixe d'un hash : $fantome — retrait force"
             docker rm -f "$fantome" || true
           done

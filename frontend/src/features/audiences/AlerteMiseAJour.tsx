@@ -28,7 +28,7 @@ function messageMiseAJour(s: SuiviMiseAJour): { titre: string; detail: string } 
   const derniere = derniereConnue(s);
   // Date vidée au départ d'un calcul qui n'a pas fini : le journal garde celle d'avant.
   if (s.refreshed_at === null && derniere !== null) {
-    return { titre: 'La dernière mise à jour n’est pas allée au bout.', detail: `Dernière mise à jour complète : ${dateLisible(derniere)}.` };
+    return { titre: 'La dernière mise à jour n’est pas allée au bout.', detail: `Le nombre de membres n’est pas définitif. Dernière mise à jour complète : ${dateLisible(derniere)}.` };
   }
   if (!nuitManquee(s)) return null;
   return derniere === null

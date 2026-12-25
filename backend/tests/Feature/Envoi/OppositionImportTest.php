@@ -31,11 +31,7 @@ const IMP_URI = '/api/v1/envoi/opposition/import';
 beforeEach(function () {
     $this->espace = $this->espace(true);
     $this->proprio = $this->compte($this->espace, 'owner');
-    $this->espacesValides = [];
 });
-
-// Une ligne d'import oubliée serait lue par « confirmation : écrit registre… », qui prend la première de la table.
-afterEach(fn () => array_map(EspaceValide::retirer(...), $this->espacesValides));
 
 /** @return array<string,mixed> */
 function impSimuler(object $t, string $csv, int $statut = 200): array
@@ -307,8 +303,11 @@ test('deux confirmations avec le même jeton : une connexion déjà passée ⇒ 
     // Espace validé (auto-commit) par une AUTRE connexion, comme PlafondConcurrenceTest : la ligne d'import de la
     // première confirmation y est visible de toutes les connexions ; la seconde viole l'unicité (workspace, jeton).
     $owner = DB::connection('pgsql_owner');
-    $this->espacesValides[] = $ws = (string) Str::uuid();
+    $ws = (string) Str::uuid();
     $owner->table('workspaces')->insert(['id' => $ws, 'name' => 'Conc', 'slug' => 'conc-' . substr($ws, 0, 8), 'created_at' => now(), 'updated_at' => now()]);
+    // Une ligne d'import oubliée serait lue par « confirmation : écrit registre… », qui prend la première de la table. APRÈS l'annulation de la
+    // transaction du test : si la seconde confirmation passait, cette transaction tiendrait l'espace, et le nettoyage l'attendrait sans fin.
+    $this->beforeApplicationDestroyed(static fn () => EspaceValide::retirer($ws));
     $owner->select('SELECT set_config(?, ?, false)', ['app.current_workspace_id', $ws]);
     $csv = "a@clients.example.test\n";
     $jeton = (string) Str::uuid();

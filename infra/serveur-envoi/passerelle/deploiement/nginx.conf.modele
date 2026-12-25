@@ -1,0 +1,82 @@
+# nginx DEDIE a la passerelle (unite axion-passerelle-web, jamais le nginx.service d'Ubuntu, qui ecoute partout).
+# Modele rendu par lib/rendu.sh. Deux ecoutes, jamais d'adresse generique : l'IP de gestion en 443 (ADR K0 D7, ouverte au seul
+# CRM par nftables.conf) et la boucle locale pour le relais du log hook.
+user www-data;
+worker_processes 1;
+pid /run/axion-passerelle-web/nginx.pid;
+# Au niveau « error », nginx ecrit l'adresse du client et la ligne de requete : seul « emerg » (demarrage) est garde.
+error_log stderr emerg;
+events { worker_connections 256; }
+
+http {
+  server_tokens off;
+  default_type application/json;
+  # Journal SANS adresse, SANS chemin libre, SANS parametres ni corps : seulement une route connue.
+  map $uri $route {
+    default autre;
+    /v1/sante sante;
+    /v1/evenements evenements;
+    /v1/injections injections;
+    /loghook.php loghook;
+    ~^/v1/injections/ etat_injection;
+    ~^/v1/commandes/ commandes;
+  }
+  map $server_port $script { default index.php; 8081 loghook.php; }
+  log_format sobre '$route $status $request_time $body_bytes_sent';
+  access_log syslog:server=unix:/dev/log,nohostname,tag=axion_passerelle sobre;
+
+  # Debit : l'excedent attend (4 s au plus, moins que le delai du CRM), au-dela 429.
+  limit_req_zone $binary_remote_addr zone=debit:1m rate=10r/s;
+  limit_conn_zone $binary_remote_addr zone=liaisons:1m;
+  limit_req_status 429;
+  limit_conn_status 429;
+  client_header_timeout 10s;
+  client_body_timeout 10s;
+  send_timeout 10s;
+  keepalive_timeout 15s;
+  # Corps gardes en memoire : un message ne touche jamais le disque de nginx.
+  client_max_body_size 131072;       # Passerelle::TAILLE_MAX_CORPS * 2
+  client_body_buffer_size 1500000;
+  client_body_temp_path /run/axion-passerelle-web/corps;
+  fastcgi_temp_path /run/axion-passerelle-web/fastcgi;
+  proxy_temp_path /run/axion-passerelle-web/proxy;
+  uwsgi_temp_path /run/axion-passerelle-web/uwsgi;
+  scgi_temp_path /run/axion-passerelle-web/scgi;
+  fastcgi_max_temp_file_size 0;
+
+  server {
+    listen <ip-gestion>:443 ssl;
+    limit_req zone=debit burst=40;
+    limit_conn liaisons 32;
+    ssl_protocols TLSv1.3;
+    ssl_certificate /etc/passerelle/tls/serveur.pem;
+    ssl_certificate_key /etc/passerelle/tls/serveur.key;
+    ssl_client_certificate /etc/passerelle/tls/ac.pem;
+    ssl_verify_client on;            # certificat client OBLIGATOIRE, quel que soit ENVOI_REEL_ACTIF
+    ssl_verify_depth 1;
+    ssl_session_tickets off;
+    error_page 495 496 = @sans_certificat;
+    location @sans_certificat { return 401 '{"erreur":"certificat_client_requis"}'; }
+
+    location / { return 404 '{"erreur":"introuvable"}'; }
+    location = /v1/injections {
+      client_max_body_size 1500000;  # Passerelle::TAILLE_MAX_INJECTION_BRUTE
+      include fastcgi.conf;
+    }
+    location ~ ^/v1/(sante$|evenements$|injections/|commandes/) {
+      include fastcgi.conf;
+    }
+  }
+
+  # Relais du log hook (rebonds, livraisons) : boucle locale seulement ; loghook.php exige en plus le secret partage.
+  # Sans limite de debit : le relais envoie un evenement a la fois et vide sa file apres une panne.
+  server {
+    listen 127.0.0.1:8081;
+    location / { return 404 '{"erreur":"introuvable"}'; }
+    location = /loghook.php {
+      client_max_body_size 65536;    # borne de Evenements/PointEntree.php
+      include fastcgi.conf;
+      fastcgi_param REMOTE_ADDR $remote_addr;
+    }
+  }
+}

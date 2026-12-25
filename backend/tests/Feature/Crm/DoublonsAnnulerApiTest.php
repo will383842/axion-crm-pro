@@ -543,3 +543,162 @@ test('chaîne A→B→C, le profil LinkedIn du haut est refusé : B et A revienn
         expect(daaFermeeParProfil($this->ws, $id))->toBe([true, true, true]);
     }
 })->with(['haut d’abord' => [true], 'bas d’abord' => [false]])->with(['B sans profil' => [null], 'B avec un autre' => ['https://www.linkedin.com/in/zz-milieu-fictif']]);
+
+const DAA_TROISIEME = 'zed.troisieme@zz-annuler.example.invalid';
+
+/** Un refus à cette adresse, inscrit à cette date dans ce registre. */
+function daaRefusLe(string $ws, string $registre, string $adresse, DateTimeInterface $le): void
+{
+    $h = ListeSuppression::empreinte($adresse);
+    $domaine = substr((string) strrchr($adresse, '@'), 1);
+    $registreManuel = ['workspace_id' => $ws, 'motif' => 'test', 'auteur' => 'test', 'cree_le' => $le];
+    match ($registre) {
+        'lien' => DB::table('envoi_oppositions')->insert(['workspace_id' => $ws, 'canal' => 'page', 'empreinte_adresse' => $h, 'enregistree_le' => $le,
+            'lien_id' => DB::table('envoi_liens_desinscription')->insertGetId(['workspace_id' => $ws, 'empreinte_adresse' => $h])]),
+        'business', 'lettre', 'reseau' => DB::table('opt_out')->insert(['email_hash' => $h, 'scope' => $registre, 'source' => 'test', 'created_at' => $le]),
+        'liste' => DB::table('email_suppressions')->insert(['email_hash' => $h, 'reason' => 'manual', 'source' => 'test', 'first_seen_at' => now()->subYear(), 'last_seen_at' => $le]),
+        'personne' => DB::table('personnes')->insert(['workspace_id' => $ws, 'person_key' => $h, 'email_hash' => $h, 'premiere_source' => 'test', 'premiere_source_at' => now(), 'legal_basis' => 'consent', 'opposition_at' => $le]),
+        'demande' => DB::table('rgpd_requests')->insert(['workspace_id' => $ws, 'type' => 'opposition', 'subject_email' => mb_strtoupper($adresse), 'requested_at' => $le]),
+        'adresse' => DB::table('envoi_oppositions_registre')->insert($registreManuel + ['portee' => 'adresse', 'empreinte' => $h, 'valeur_chiffree' => 'fictif']),
+        'domaine' => DB::table('envoi_oppositions_registre')->insert($registreManuel + ['portee' => 'domaine', 'empreinte' => ListeSuppression::empreinte($domaine), 'valeur' => $domaine]),
+    };
+}
+
+/** Corrige l'adresse de cette personne par le geste de la console, sous le rôle de production ou non. */
+function daaCorriger(string $ws, int $contact, ?string $email, bool $cloisonne): void
+{
+    $geste = fn (): string => WorkspaceContext::run($ws, fn (): string => (new GestesContact)->modifier($ws, $contact, ['email' => $email])['etat']);
+    expect($cloisonne ? daaSousRole($geste) : $geste())->toBe('ok');
+}
+
+function daaRefusSuivis(string $ws, int $fusion, bool $cloisonne): int
+{
+    $geste = fn (): int => daaAnnuler($ws, $fusion)['refus_suivis'];
+
+    return $cloisonne ? daaSousRole($geste) : $geste();
+}
+
+dataset('deux rôles', ['propriétaire' => [false], 'cloisonné' => [true]]);
+
+test('refus à l’adresse de la personne gardée : il suit s’il date de la fusion ou d’après, dans chaque registre', function (string $registre, bool $depuis, bool $cloisonne) {
+    $adresse = 'zed@zz-gardee.example.invalid';
+    DB::table('contacts')->where('id', $this->jumelleGarde)->update(['email' => $adresse]);
+    // Certains registres ne gardent que la seconde : celle de la fusion compte.
+    daaRefusLe($this->ws, $registre, $adresse, $depuis ? now()->startOfSecond()->min(DB::scalar('SELECT now()')) : now()->subHour());
+
+    expect(daaRefusSuivis($this->ws, $this->fusion, $cloisonne))->toBe($depuis ? 1 : 0)
+        ->and(daaStatut($this->ws, $this->jumelleAbsorbee)['opposee'])->toBe($depuis)
+        ->and(daaStatut($this->ws, $this->jumelleGarde)['opposee'])->toBeTrue(); // jamais perdu
+})->with(['lien', 'business', 'lettre', 'reseau', 'liste', 'personne', 'demande', 'adresse', 'domaine'])->with(['depuis la fusion' => [true], 'avant' => [false]])->with('deux rôles');
+
+test('refus reçu pendant la fusion, puis adresse corrigée une ou deux fois : il suit la personne qui revient', function (array $corrections, bool $chaine, bool $cloisonne) {
+    $gardee = $this->jumelleGarde;
+    $fusions = [$this->fusion];
+    if ($chaine) {
+        $c = F::sansSiren($this->ws, 'ZZ Haute', ['postcode' => '69200']);
+        $gardee = F::contact($this->ws, $c, 'Zed', 'ZZJUMEAU', ['person_key' => hash('sha256', 'zz-zed-haut')]);
+        array_unshift($fusions, daaFusionner($this->ws, $c, $this->garde));
+    }
+    foreach ($corrections as $i => $email) {
+        daaCorriger($this->ws, $gardee, $email, $cloisonne);
+        if ($i === 0) {
+            daaRefusLe($this->ws, 'adresse', DAA_NEUVE, now()->addMinute());
+        }
+    }
+
+    $suivis = array_map(fn (int $fusion): int => daaRefusSuivis($this->ws, $fusion, $cloisonne), $fusions);
+    expect($suivis)->toBe($chaine ? [1, 0] : [1]) // en chaîne, B et A ont la même adresse : elle se ferme une seule fois
+        ->and(daaStatut($this->ws, $this->jumelleAbsorbee)['opposee'])->toBeTrue()
+        ->and(daaStatut($this->ws, $this->seule)['opposee'])->toBeFalse()
+        ->and((new StatutOpposition)->pourLignes($this->ws, [['email' => DAA_TROISIEME, 'siren' => null]])[0]['opposee'])->toBeFalse();
+})->with(['une fois' => [[DAA_NEUVE, DAA_TROISIEME]], 'deux fois' => [[DAA_NEUVE, 'zed.autre@zz-annuler.example.invalid', DAA_TROISIEME]], 'vidée' => [[DAA_NEUVE, null]]])
+    ->with(['simple' => [false], 'chaîne' => [true]])->with('deux rôles');
+
+test('adresse déjà opposée saisie par erreur et encore là à l’annulation : rien ne se ferme, sauf si un refus y arrive ensuite', function (string $registre, bool $refusEnsuite, bool $cloisonne) {
+    $faute = 'autre@zz-oppose.example.invalid';
+    daaRefusLe($this->ws, $registre, $faute, now()->addMinute()); // pendant la fusion, mais avant la saisie
+    daaCorriger($this->ws, $this->jumelleGarde, $faute, $cloisonne);
+    daaCorriger($this->ws, $this->jumelleGarde, $faute, $cloisonne); // réenregistrée telle quelle
+    if ($refusEnsuite) {
+        daaRefusLe($this->ws, 'lettre', $faute, now()->addMinutes(2)); // au doute, l'adresse se ferme
+    }
+
+    expect(daaRefusSuivis($this->ws, $this->fusion, $cloisonne))->toBe($refusEnsuite ? 1 : 0)
+        ->and(daaStatut($this->ws, $this->jumelleAbsorbee)['opposee'])->toBe($refusEnsuite)
+        ->and((new StatutOpposition)->pourLignes($this->ws, [['email' => $faute, 'siren' => null]])[0]['opposee'])->toBeTrue();
+})->with(['adresse', 'domaine'])->with(['aucun autre refus' => [false], 'refus ensuite' => [true]])->with('deux rôles');
+
+test('personne marquée par une annulation passée, adresse corrigée depuis : une seconde fusion annulée ne ferme pas la nouvelle', function (string $marquee, string $marque, int $suivis, bool $cloisonne) {
+    DB::table('contacts')->where('id', $marquee === 'gardée' ? $this->jumelleGarde : $this->jumelleAbsorbee)
+        ->update(['metadata' => DB::raw("metadata || jsonb_build_object('" . FusionFiches::CLE_REFUS_ADRESSE . "', '" . ($marque === 'ce jour' ? now('Europe/Paris')->toDateString() : $marque) . "')")]);
+
+    expect(daaRefusSuivis($this->ws, $this->fusion, $cloisonne))->toBe($suivis)
+        ->and(daaStatut($this->ws, $this->jumelleAbsorbee)['opposee'])->toBe($suivis === 1);
+})->with([
+    'absorbée, avant' => ['absorbée', '2026-01-05', 0], 'gardée, avant' => ['gardée', '2026-01-05', 0], 'gardée, avant, à la seconde' => ['gardée', '2026-01-05T10:00:00.000000', 0],
+    'gardée, le jour de la fusion' => ['gardée', 'ce jour', 1], 'gardée, après' => ['gardée', '2099-01-05T10:00:00.000000', 1],
+])->with('deux rôles');
+
+test('chaîne A→B→C, B déjà opposée ou marquée avant : le refus reçu en haut atteint A, le haut défait d’abord', function (string $deB, bool $cloisonne) {
+    $c = F::sansSiren($this->ws, 'ZZ Haute', ['postcode' => '69200']);
+    $enHaut = F::contact($this->ws, $c, 'Zed', 'ZZJUMEAU');
+    $haute = daaFusionner($this->ws, $c, $this->garde);
+    DB::table('contacts')->where('id', $enHaut)->update(['email' => DAA_NEUVE, 'linkedin_url' => $deB === 'profil' ? DAA_PROFIL : null]);
+    DB::table('contacts')->where('id', $this->jumelleGarde)->update(['email' => 'zed@zz-milieu.example.invalid', 'linkedin_url' => $deB === 'profil' ? 'https://www.linkedin.com/in/zz-milieu-fictif' : null]);
+    if ($deB === 'marque') {
+        DB::table('contacts')->where('id', $this->jumelleGarde)->update(['metadata' => DB::raw("metadata || '{\"" . FusionFiches::CLE_REFUS_ADRESSE . "\": \"2026-01-05\"}'")]);
+    } elseif ($deB === 'adresse') {
+        daaRefusLe($this->ws, 'adresse', 'zed@zz-milieu.example.invalid', now()->subHour());
+    } else {
+        daaProfilRefuseLe($this->ws, 'zz-milieu-fictif', now()->subHour());
+        daaProfilRefuseLe($this->ws, 'zz-refus-fictif', now()->addMinute());
+    }
+    daaRefusLe($this->ws, 'lettre', DAA_NEUVE, now()->addMinute());
+
+    daaRefusSuivis($this->ws, $haute, $cloisonne);
+    expect(daaRefusSuivis($this->ws, $this->fusion, $cloisonne))->toBe(1)
+        ->and(daaStatut($this->ws, $this->jumelleAbsorbee)['opposee'])->toBeTrue();
+    if ($deB === 'profil') {
+        expect(daaFermeeParProfil($this->ws, $this->jumelleAbsorbee))->toBe([true, true, true]);
+    }
+})->with(['marque', 'adresse', 'profil'])->with('deux rôles');
+
+/** Un refus par ce profil, inscrit à cette date. */
+function daaProfilRefuseLe(string $ws, string $slug, DateTimeInterface $le): void
+{
+    DB::table('envoi_oppositions_linkedin')->insert(['id' => (string) Str::uuid(), 'workspace_id' => $ws, 'empreinte' => RegistreOppositionLinkedin::empreinte($slug),
+        'valeur_chiffree' => 'fictif', 'source' => 'manuel', 'motif' => 'test', 'auteur' => 'test', 'cree_le' => $le]);
+}
+
+test('refus par profil LinkedIn : il suit s’il date de la fusion ou d’après', function (bool $depuis, bool $cloisonne) {
+    DB::table('contacts')->where('id', $this->jumelleGarde)->update(['linkedin_url' => DAA_PROFIL]);
+    daaProfilRefuseLe($this->ws, 'zz-refus-fictif', $depuis ? now()->addMinute() : now()->subHour());
+
+    expect(daaRefusSuivis($this->ws, $this->fusion, $cloisonne))->toBe($depuis ? 1 : 0)
+        ->and(daaFermeeParProfil($this->ws, $this->jumelleAbsorbee))->toBe([$depuis, $depuis, $depuis])
+        ->and(daaFermeeParProfil($this->ws, $this->jumelleGarde)[0])->toBeTrue(); // jamais perdu
+})->with(['depuis la fusion' => [true], 'avant' => [false]])->with('deux rôles');
+
+test('deux adresses fermées ensemble : les porteurs de chacune sont comptés, journalistes compris', function (bool $sansFonction) {
+    $c = F::sansSiren($this->ws, 'ZZ Seconde', ['postcode' => '69200']);
+    [$una, $deux] = [F::contact($this->ws, $c, 'Zed', 'ZZJUMEAU', ['email' => DAA_ADRESSE]), F::contact($this->ws, $c, 'Zia', 'ZZSECONDE', ['email' => 'zia@xn--zz-accentu-k7a.example.invalid'])];
+    daaAnnuler($this->ws, $this->fusion);
+    $gardees = [$this->jumelleGarde, F::contact($this->ws, $this->garde, 'Zia', 'ZZSECONDE')];
+    $fusion = daaFusionner($this->ws, $this->garde, $c);
+    foreach ($gardees as $i => $id) {
+        DB::table('contacts')->where('id', $id)->update(['email' => "zz{$i}@zz-corrigee.example.invalid"]);
+        daaRefusLe($this->ws, 'lettre', "zz{$i}@zz-corrigee.example.invalid", now()->addMinute());
+    }
+    DB::table('contacts')->where('id', $this->jumelleAbsorbee)->update(['email' => null]);
+    foreach ([DAA_ADRESSE, 'zia@zz-accentué.example.invalid'] as $i => $email) {
+        DB::table('journalists')->insert(['workspace_id' => $this->ws, 'last_name' => "ZZ Journaliste {$i}", 'email' => $email, 'created_at' => now(), 'updated_at' => now()]);
+        F::fiche($this->ws, "ZZ Organisation {$i}", ['email_generic' => $email]);
+    }
+    if ($sansFonction) {
+        DB::statement('DROP FUNCTION public.fiches_a_l_adresse(uuid, text[])');
+    }
+
+    $bilan = daaSousRole(fn (): array => daaAnnuler($this->ws, $fusion));
+    expect([$bilan['refus_suivis'], $bilan['adresses_partagees']])->toBe([2, 4])
+        ->and(daaStatut($this->ws, $una)['opposee'] && daaStatut($this->ws, $deux)['opposee'])->toBeTrue();
+})->with(['par l’index' => [false], 'ancienne lecture' => [true]]);

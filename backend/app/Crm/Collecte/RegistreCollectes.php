@@ -271,6 +271,7 @@ final class RegistreCollectes
         'envoi:reprendre' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:retraits:envoyer' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:sante' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
+        'envoi:serveur' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:serveur-reel-attester' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:supervision-sante' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',
         'envoi:temoin-ajouter' => 'envoi, campagne ou produit : sortant ou pilotage, pas une collecte',

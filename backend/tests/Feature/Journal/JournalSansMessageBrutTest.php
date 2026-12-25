@@ -173,6 +173,51 @@ test('exception enveloppée : la classe et le code de chaque cause, le chemin de
         ->and(TracePanne::de(new RuntimeException('x')))->toMatchArray(['causes' => [], 'appels' => []]);
 });
 
+/** Une exception au code libre : `getCode()` rend ce que la classe y a mis. */
+class JsmCodeLibre extends RuntimeException
+{
+    public function __construct(mixed $code, ?Throwable $cause = null)
+    {
+        parent::__construct('Panne pour ' . JSM_ADRESSE, 0, $cause);
+        $this->code = $code;
+    }
+}
+
+test('le code : entier ou court, sinon rien ; un tableau ne fait pas lever le repère', function (mixed $code, string $garde) {
+    $e = new JsmCodeLibre($code);
+    expect(TracePanne::de($e)['code'])->toBe($garde)->and(TracePanne::de(new RuntimeException('x', 0, $e))['causes'])->toBe([JsmCodeLibre::class . " ({$garde})"]);
+    // La base : la même valeur, sur une exception de PDO.
+    $pdo = new class($code) extends PDOException
+    {
+        public function __construct(mixed $code)
+        {
+            parent::__construct('x');
+            $this->code = $code;
+        }
+    };
+    expect(TracePanne::de($pdo)['code'])->toBe($garde);
+})->with([
+    'entier' => [1234567890, '1234567890'], 'négatif' => [-1, '-1'], 'code de la base' => ['23505', '23505'], 'court' => ['HY000', 'HY000'], 'texte libre' => [JSM_ADRESSE, ''], 'trop long' => ['ABCDEFGHI', ''],
+    'numéro en texte' => ['0199000071', ''], 'saut de ligne' => ["HY000\n", ''], 'tableau' => [[JSM_ADRESSE], ''], 'rien' => [null, ''],
+]);
+
+test('classe anonyme : son nom s arrête avant le chemin du fichier, comme cause aussi', function () {
+    $e = new class('x') extends RuntimeException {};
+    expect($e::class)->toContain(base_path()); // témoin : le nom brut porte le chemin
+    $trace = TracePanne::de(new RuntimeException('x', 0, $e));
+    expect(TracePanne::de($e)['exception'])->toBe('RuntimeException@anonymous')->and($trace['causes'])->toBe(['RuntimeException@anonymous (0)'])
+        ->and(json_encode([$trace, TracePanne::de($e)]))->not->toContain('\\u0000')->not->toContain(trim(json_encode(base_path()), '"'));
+});
+
+test('causes et appels bornés à 5 : les causes les plus profondes, les appels les plus proches de la panne', function () {
+    $origine = new RuntimeException('x', 1);
+    (new ReflectionProperty(Exception::class, 'trace'))->setValue($origine, array_map(static fn (int $n): array => ['file' => app_path('Zz.php'), 'line' => $n, 'function' => 'zz', 'args' => [JSM_ADRESSE]], range(1, 8)));
+    $e = array_reduce(range(2, 9), static fn (Throwable $cause, int $n): RuntimeException => new RuntimeException('x', $n, $cause), $origine);
+    $trace = TracePanne::de($e);
+    expect($trace['causes'])->toBe(array_map(static fn (int $n): string => "RuntimeException ({$n})", [5, 4, 3, 2, 1]))
+        ->and($trace['appels'])->toBe(array_map(static fn (int $n): string => "app/Zz.php:{$n}", range(1, 5)));
+});
+
 /** Contrôleurs qui remettent encore une exception entière au gestionnaire (`report`), sans journalisation à eux : liste à vider, jamais à allonger. */
 const JSM_REPORT_RESTANTS = ['CollecteGithubController' => 1, 'EnvoiOppositionExportController' => 1, 'EnvoiOppositionManuelleController' => 2, 'ObservabilityController' => 1,
     'OriginesController' => 1, 'PasswordChangeController' => 1, 'ProspectionLinkedInController' => 1];

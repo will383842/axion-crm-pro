@@ -161,7 +161,7 @@ class EnvoiReponsesController extends ApiController
             }
         }
 
-        // Dernier contrôle avant tout effet. À l'ouverture des envois, il se refait dans la transaction qui réserve le départ.
+        // Dernier contrôle avant tout effet. À l'ouverture des envois : `ServiceReponses::reserverDepart` puis `confirmerDepart`, qui le refont.
         $refus = $this->service->refusDeRepondre($this->espace(), (int) $id);
         if ($refus !== null) {
             return $this->erreur($refus, RefusDeRepondre::PHRASES[$refus], 409);

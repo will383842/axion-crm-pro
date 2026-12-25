@@ -7,6 +7,8 @@ use App\Crm\Ingest\IngestOutcome;
 use App\Crm\NePasDemarcher\NePasDemarcher;
 use App\Envoi\Desinscription\EnregistrerOpposition;
 use App\Envoi\Desinscription\OpposerAdresse;
+use App\Envoi\Desinscription\VerrouDuRefus;
+use App\Envoi\Registre\EmpreinteRegistre;
 use App\Support\ListeSuppression;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
@@ -28,6 +30,15 @@ final class ServiceReponses
 
     /** Geste « fiche » : confiance qui note que son auteur a levé le doute sur l'adresse d'origine ({@see RefusDeRepondre}). */
     public const DOUTE_LEVE = 0;
+
+    /** Journal des commandes : ce départ a été confirmé, il est peut-être parti. */
+    private const CONFIRMEE = 'reponse_confirmee';
+
+    /** Attente la plus longue d'un verrou pendant une réservation ou une confirmation. */
+    private const ATTENTE_MAX = '1s';
+
+    /** Réservé aux tests : niveau de transaction englobante toléré (celui de RefreshDatabase). Ignoré hors APP_ENV=testing. */
+    public static int $niveauTolere = 0;
 
     public const CLASSEMENTS = ['interesse', 'pas_maintenant', 'question', 'refus', 'stop', 'absence'];
 
@@ -130,8 +141,8 @@ final class ServiceReponses
                 return;
             }
             if ($classement === 'stop') {
-                foreach (array_unique(array_filter([$l->emp_evt, $l->emp_dest])) as $empreinte) {
-                    $this->opposer($ws, (string) $empreinte);
+                foreach (self::aOpposer($l) as $empreinte) {
+                    $this->opposer($ws, $empreinte);
                 }
             }
             $this->effets->appliquer($ws, $l, $classement, false);
@@ -219,11 +230,105 @@ final class ServiceReponses
         return WorkspaceContext::run($ws, static fn (): ?string => EchangesEnvoyes::issue($ws, $id, $cleRejeu, $corps));
     }
 
+    /**
+     * Réserve le départ d'une réponse : contrôle d'opposition et départ `en_cours` dans la MÊME transaction, sous les verrous des refus de
+     * cette personne ({@see VerrouDuRefus}). N'envoie rien, et rien ne l'appelle tant que les envois sont fermés. À l'ouverture : l'appeler, puis
+     * {@see self::confirmerDepart()} juste avant l'injection : un STOP arrivé pendant la réservation attend son tour, et ne se voit que là.
+     *
+     * @return array{0: string, 1: ?string} [`reserve`, clé du départ], ou [issue déjà connue de cette clé | code de `RefusDeRepondre::PHRASES`, null]
+     *
+     * @throws \LogicException appelée dans une transaction déjà ouverte
+     */
+    public function reserverDepart(string $ws, string $userId, int $id, string $cleRejeu, string $corps): array
+    {
+        return $this->sousVerrou($ws, $id, function () use ($ws, $userId, $id, $cleRejeu, $corps): array {
+            $issue = EchangesEnvoyes::issue($ws, $id, $cleRejeu, $corps);
+            if ($issue !== null && $issue !== 'abandonne') {
+                return [$issue, null];
+            }
+            $refus = $this->refusDeRepondre($ws, $id, verrouiller: true);
+            $l = $this->ligne($ws, $id);
+            if ($refus !== null || $l === null) {
+                return [$refus ?? RefusDeRepondre::ILLISIBLE, null];
+            }
+            $cles = EchangesEnvoyes::essais($id, $cleRejeu);
+            $libre = array_values(array_diff($cles, DB::table('envoi_departs')->where('workspace_id', $ws)->whereIn('cle_depart', $cles)->pluck('cle_depart')->all()))[0] ?? null;
+            if ($libre === null) {
+                return ['abandonne', null];
+            }
+            DB::table('envoi_departs')->insert(['workspace_id' => $ws, 'user_id' => $userId, 'cle_depart' => $libre, 'empreinte_message' => EchangesEnvoyes::empreinteTexte($cles[0], $corps),
+                'empreinte_destinataire' => EmpreinteRegistre::calculer($ws, Crypt::decryptString($l->expediteur_chiffre))]);
+
+            return ['reserve', $libre];
+        }) ?? [RefusDeRepondre::ILLISIBLE, null];
+    }
+
+    /**
+     * Dernier regard sur un départ réservé, juste avant l'injection. Un refus arrivé depuis l'emporte : le départ est abandonné, rien ne part.
+     * `null` ne se rend qu'UNE fois par départ : la confirmation est notée au journal des commandes (ajout seul).
+     *
+     * @return string|null null : il peut partir ; `deja_confirme` : il est peut-être déjà parti ; sinon le code de `RefusDeRepondre::PHRASES`
+     *
+     * @throws \LogicException appelée dans une transaction déjà ouverte
+     */
+    public function confirmerDepart(string $ws, int $id, string $cleDepart): ?string
+    {
+        $rendu = $this->sousVerrou($ws, $id, function () use ($ws, $id, $cleDepart): string {
+            $depart = DB::table('envoi_departs')->where('workspace_id', $ws)->where('cle_depart', $cleDepart)->where('issue', 'en_cours');
+            if (! str_starts_with($cleDepart, EchangesEnvoyes::cleReponse($id, '')) || ! $depart->exists()) {
+                return RefusDeRepondre::ILLISIBLE;
+            }
+            if (DB::table('envoi_journal_commandes')->where('workspace_id', $ws)->where('commande', self::CONFIRMEE)->where('cle_idempotence', $cleDepart)->exists()) {
+                return 'deja_confirme';
+            }
+            $refus = $this->refusDeRepondre($ws, $id, verrouiller: true);
+            if ($refus !== null) {
+                $depart->update(['issue' => 'abandonne', 'motif_abandon' => $refus]);
+
+                return $refus;
+            }
+            DB::table('envoi_journal_commandes')->insert(['workspace_id' => $ws, 'commande' => self::CONFIRMEE, 'auteur' => 'systeme', 'cle_idempotence' => $cleDepart]);
+
+            return 'confirme';
+        }) ?? RefusDeRepondre::ILLISIBLE;
+
+        return $rendu === 'confirme' ? null : $rendu;
+    }
+
+    /**
+     * Une transaction à elle, sous le verrou de la réponse, qui n'attend jamais longtemps : un STOP peut attendre la fin de celle-ci.
+     *
+     * @template T
+     *
+     * @param  \Closure(): T  $geste
+     * @return T|null null : un verrou s'est fait trop attendre, rien n'est écrit
+     */
+    private function sousVerrou(string $ws, int $id, \Closure $geste): mixed
+    {
+        if (DB::transactionLevel() > (app()->environment('testing') ? self::$niveauTolere : 0)) {
+            throw new \LogicException('Un départ ne se réserve ni ne se confirme dans une transaction déjà ouverte : ses verrous y resteraient, et le STOP avec eux.');
+        }
+        try {
+            return WorkspaceContext::run($ws, fn (): mixed => DB::transaction(function () use ($ws, $id, $geste): mixed {
+                DB::statement("SET LOCAL lock_timeout = '" . self::ATTENTE_MAX . "'");
+                $this->verrou($ws, $id);
+
+                return $geste();
+            }));
+        } catch (QueryException $e) {
+            if ($e->getCode() !== '55P03') {
+                throw $e;
+            }
+
+            return null;
+        }
+    }
+
     /** Pourquoi on ne peut pas écrire à cette personne ({@see RefusDeRepondre}) ; null : rien ne s'y oppose. Lecture seule. */
-    public function refusDeRepondre(string $ws, int $id): ?string
+    public function refusDeRepondre(string $ws, int $id, bool $verrouiller = false): ?string
     {
         return WorkspaceContext::run($ws, fn (): ?string => ($l = $this->ligne($ws, $id)) === null
-            ? RefusDeRepondre::ILLISIBLE : (new RefusDeRepondre($this->effets))->motif($ws, $l, fn (array $personnes): array => $this->adressesDesPersonnes($ws, $personnes)));
+            ? RefusDeRepondre::ILLISIBLE : (new RefusDeRepondre($this->effets))->motif($ws, $l, fn (array $personnes): array => $this->adressesDesPersonnes($ws, $personnes), $verrouiller));
     }
 
     /**
@@ -330,8 +435,8 @@ final class ServiceReponses
                 throw new \DomainException(self::STOP_DEFINITIF);
             }
             if ($classement === 'stop') {
-                foreach (array_unique(array_filter([$l->emp_evt, $l->emp_dest])) as $empreinte) {
-                    $this->opposer($ws, (string) $empreinte);
+                foreach (self::aOpposer($l) as $empreinte) {
+                    $this->opposer($ws, $empreinte);
                 }
             }
             // Ligne de classement, puis arrêts, puis tâche : une seule transaction (rien d'écrit si la tâche échoue ; le rejeu refait tout).
@@ -475,6 +580,20 @@ final class ServiceReponses
         $l = DB::table('envoi_reponses_classements')->where('workspace_id', $ws)->where('reponse_id', $id)->whereIn('geste', ['classement', 'annulation'])->orderByDesc('id')->first(['geste', 'classement', 'auteur']);
 
         return $l === null ? null : ['geste' => (string) $l->geste, 'classement' => (string) $l->classement, 'auteur' => (string) $l->auteur];
+    }
+
+    /**
+     * Les adresses qu'un STOP ferme, dans un seul ordre : deux STOP qui se croisent prennent leurs verrous de la même façon.
+     *
+     * @param  LigneReponse  $l
+     * @return list<string>
+     */
+    private static function aOpposer(object $l): array
+    {
+        $empreintes = array_unique(array_filter([(string) $l->emp_evt, (string) $l->emp_dest]));
+        sort($empreintes);
+
+        return $empreintes;
     }
 
     /** Un lien par adresse (réutilisé au rejeu) → UNE opposition, mise à l'écart sans effacement. */

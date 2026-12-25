@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Conformite;
 
+use App\Envoi\Desinscription\VerrouDuRefus;
 use App\Support\LinkedinSlug;
 use App\Support\WorkspaceContext;
 use Illuminate\Database\QueryException;
@@ -54,15 +55,19 @@ final class RegistreOppositionLinkedin
         }
 
         try {
-            return WorkspaceContext::run($workspaceId, static fn (): bool => DB::table('envoi_oppositions_linkedin')->insertOrIgnore([
-                'id' => (string) Str::uuid(),
-                'workspace_id' => $workspaceId,
-                'empreinte' => self::empreinte($slug),
-                'valeur_chiffree' => Crypt::encryptString($slug),
-                'source' => $source,
-                'motif' => $motif,
-                'auteur' => $auteur,
-            ]) === 1);
+            return WorkspaceContext::run($workspaceId, static fn (): bool => DB::transaction(static function () use ($workspaceId, $slug, $source, $motif, $auteur): bool {
+                VerrouDuRefus::prendre(VerrouDuRefus::profil($workspaceId, self::empreinte($slug)));
+
+                return DB::table('envoi_oppositions_linkedin')->insertOrIgnore([
+                    'id' => (string) Str::uuid(),
+                    'workspace_id' => $workspaceId,
+                    'empreinte' => self::empreinte($slug),
+                    'valeur_chiffree' => Crypt::encryptString($slug),
+                    'source' => $source,
+                    'motif' => $motif,
+                    'auteur' => $auteur,
+                ]) === 1;
+            }));
         } catch (QueryException) {
             // Le message d'une exception SQL embarque les valeurs liées (empreinte, valeur chiffrée) : jamais propagé.
             throw new RuntimeException('Échec de l’écriture du registre d’opposition LinkedIn.');

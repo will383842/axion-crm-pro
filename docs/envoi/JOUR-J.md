@@ -7,7 +7,7 @@ Dans toute la procédure, `<ID_ESPACE>` est l'identifiant de l'espace de travail
 
 Le dépôt est public : les vraies valeurs ne vont **jamais** dans le dépôt, seulement sur les serveurs. Dans ce document,
 chaque valeur à acheter ou à poser est un marqueur : `<DOMAINE_ENVOI_1>` à `<DOMAINE_ENVOI_12>`, `<IP_ENVOI_1>` à `<IP_ENVOI_3>`, `<IP_GESTION>`,
-`<SERVEUR_ENVOI>`, `<SELECTEUR_DKIM>`, `<HELO_1>`, `<FOURNISSEUR_TEMOIN>`. Remplacer chaque marqueur par la vraie
+`<SERVEUR_ENVOI>`, `<SOURCE>`, `<AUTEUR>`, `<SELECTEUR_DKIM>`, `<HELO_1>`, `<FOURNISSEUR_TEMOIN>`. Remplacer chaque marqueur par la vraie
 valeur sur le serveur, jamais dans une PR. Exemples : `*.example.test`, `192.0.2.0/24`.
 
 **Cible : 12 domaines d'envoi et 3 IP** (4 domaines par IP : `<DOMAINE_ENVOI_1>` à `_4` sur `<IP_ENVOI_1>`, `_5` à `_8` sur
@@ -137,6 +137,17 @@ Sans lui, ni les rebonds ni les livraisons ne remontent au CRM. Désactivé par 
 - `AXION_LOGHOOK_SOURCE` (défaut `kumo-envoi`) doit figurer dans `PASSERELLE_LOGHOOK_SOURCES`.
 - Contrôle : `curl -fsS http://127.0.0.1:2580/sante` répond `ok` ; `ecartes` à 0 (sinon des retours attendent la carte des espaces).
 - Retour arrière : `./installer.sh --oui` sans le drapeau ; la file déjà reçue continue de se vider.
+
+## J-21 — serveur d'envoi inscrit dans le CRM
+Sans cette étape, tout envoi par `kumo` est refusé (`source_ambigue`) : il faut **exactement un** serveur actif par espace.
+- Avant : `ENVOI_SERVEUR_URLS` (`{"<SOURCE>":"https://<SERVEUR_ENVOI>"}`) et `ENVOI_SERVEUR_SECRETS` sont posés pour `<SOURCE>`
+  (1 à 64 caractères : a-z, 0-9, `_`, `-`), puis `php artisan config:clear`.
+- Commande : `php artisan envoi:serveur <ID_ESPACE> inscrire <SOURCE> https://<SERVEUR_ENVOI> --auteur=<AUTEUR>`. L'auteur est un nom, jamais une
+  adresse e-mail. L'adresse doit être celle de `ENVOI_SERVEUR_URLS`. Jamais le secret en argument. Rejouer la commande ne crée pas de doublon.
+- Contrôle : `php artisan envoi:serveur <ID_ESPACE> lister` montre une seule ligne « actif », configuration « complète ». Cela ne prouve pas que le
+  serveur répond (aucune connexion) : c'est le rôle du contrôle signé de `/v1/sante` ci-dessus.
+- Retour arrière : `php artisan envoi:serveur <ID_ESPACE> desactiver <SOURCE> --auteur=<AUTEUR>`. Rien n'est supprimé ; `inscrire` réactive. Si l'envoi
+  réel tourne déjà, `php artisan envoi:tout-arreter <ID_ESPACE>` d'abord : un serveur inactif ne remonte plus ni livraisons ni rebonds.
 
 ## J-21 — DNS publiés
 - Geste : publier SPF, DKIM, DMARC, PTR et HELO (lignes 5 et 6 du tableau) ; poser `ENVOI_DNS_DOMAINES`

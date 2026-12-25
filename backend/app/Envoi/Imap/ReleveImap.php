@@ -2,6 +2,7 @@
 
 namespace App\Envoi\Imap;
 
+use App\Crm\Doublons\VerrousContacts;
 use App\Envoi\Reponses\StockerReponse;
 use App\Socle\Alertes\Alerte;
 use App\Support\ListeSuppression;
@@ -194,7 +195,13 @@ final class ReleveImap
             $bilan->lus++;
             try {
                 try {
-                    $r = DB::transaction(fn (): array => $this->appliquer($workspaceId, $boite, $validite, $m, $rattrapage));
+                    // Deux STOP qui se croisent : la base annule l'un d'eux en entier. Il est rejoué aussitôt, sans compter comme un échec.
+                    $r = VerrousContacts::rejouer(fn (): array => DB::transaction(function () use ($workspaceId, $boite, $validite, $m, $rattrapage): array {
+                        $r = $this->appliquer($workspaceId, $boite, $validite, $m, $rattrapage);
+                        DB::select('SELECT 1'); // un interblocage avalé en route : la base validerait du vide sans rien dire, le message serait perdu
+
+                        return $r;
+                    }), VerrousContacts::STOP_PERDU);
                 } catch (RetourInapplicable) {
                     // Isolé PAR MESSAGE : sans effet, à rattacher (revue humaine), la boîte continue.
                     $r = DB::transaction(fn (): array => $this->noterSansEffet($workspaceId, $boite, $validite, $m));

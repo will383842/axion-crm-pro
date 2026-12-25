@@ -22,6 +22,9 @@ final class VerrousContacts
     /** Une opposition que la base annule pour un interblocage est rejouée ici, sans compter sur l'appelant. */
     public const ESSAIS = 5;
 
+    /** Un STOP perdu : par un interblocage, ou par la transaction qu'il a annulée quand une étape l'a avalé (25P02). */
+    public const STOP_PERDU = ['40P01', '40001', '25P02'];
+
     /**
      * Une opposition et l'écriture de la même adresse sur une fiche passent l'une après l'autre : une fiche qui ne désignait pas encore la
      * personne n'a aucun verrou de ligne à faire attendre. À prendre AVANT toute fiche. La seconde voit tout ce que la première a validé.
@@ -67,15 +70,16 @@ final class VerrousContacts
      * @template T
      *
      * @param  Closure(): T  $geste
+     * @param  list<string>  $codes
      * @return T
      */
-    public static function rejouer(Closure $geste): mixed
+    public static function rejouer(Closure $geste, array $codes = ['40P01', '40001']): mixed
     {
         for ($essai = 1; ; $essai++) {
             try {
                 return $geste();
             } catch (Throwable $e) {
-                if ($essai >= self::ESSAIS || DB::transactionLevel() > 0 || ! in_array(CodeErreurSql::de($e), ['40P01', '40001'], true)) {
+                if ($essai >= self::ESSAIS || DB::transactionLevel() > 0 || ! in_array(CodeErreurSql::de($e), $codes, true)) {
                     throw $e;
                 }
             }

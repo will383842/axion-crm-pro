@@ -64,6 +64,10 @@ function apfJouer(string $fichier, array $etats = [], array $env = [], string $s
         demarrer() { echo running > "$1"; rm -f "$1.marque"; }
         # Docker muet, des le depart (`muet`) ou des qu'un conteneur a recu un ordre d'arret (`muet-ensuite`) : il ne rend jamais la main.
         if [ -f muet ] || { [ -f muet-ensuite ] && grep -qE '^(stop|kill) ' appels; }; then exec sleep 60; fi
+        # `refus` : des le `up`, le demon redemarre et refuse ce nombre d'appels, aussitot.
+        if [ -f refus ] && [[ "$*" != *--force-recreate* ]] && grep -q -- --force-recreate appels && [ "$(cat refus)" -gt 0 ]; then
+          echo $(($(cat refus) - 1)) > refus; echo 'Cannot connect to the Docker daemon' >&2; exit 1
+        fi
         case "$*" in
           'container inspect'*.Id*) [ ! -f "$n" ] || cat "$n.id" 2>/dev/null || echo ancien ;;
           'container inspect'*Status*) cat "$n" 2>/dev/null ;;
@@ -77,7 +81,7 @@ function apfJouer(string $fichier, array $etats = [], array $env = [], string $s
           top*) n="${2##*-}"; r=$(cat "$n.taches" 2>/dev/null || echo 0); printf 'PID STAT COMMAND\n100 Ts php artisan schedule:work\n101 Z [php] <defunct>\n'
             if [ "$r" -gt 0 ]; then echo $((r - 1)) > "$n.taches"; echo '102 S php artisan fictif'; fi ;;
           start*) [ -f "$n" ] && demarrer "$n" ;;
-          'ps -a'*) for f in api horizon scheduler; do [ ! -f $f ] || echo "axion-crm-$f"; done ;;
+          'ps -a'*) cat fantomes 2>/dev/null; for f in api horizon scheduler; do [ ! -f $f ] || echo "axion-crm-$f"; done ;;
           'compose build'*) [ ! -f panne-build ] || exit 17 ;;
           'compose up'*--force-recreate*) if [ -f panne-up ]; then for f in $(cat panne-up); do rm -f "$f"; done
               for f in $(cat neufs 2>/dev/null); do echo neuf > $f.id; demarrer $f; done; for f in $(cat crees 2>/dev/null); do echo neuf > $f.id; echo created > $f; done; exit 18; fi
@@ -98,6 +102,7 @@ function apfJouer(string $fichier, array $etats = [], array $env = [], string $s
     $p = new Process(['bash', '-c', "env --default-signal=PIPE bash -s < {$d}/bloc {$suite}"], $d, $env + [
         'PATH' => "{$d}/bin:" . getenv('PATH'), 'APF_ETAT' => "{$d}/etat", 'APF_PAS' => '0.01',
         'EXPECTED_SHA' => 'c0ffee', 'APF_VRAI' => apfRacine() . '/infra/scripts/arret-propre-files.sh', 'APF_DOCKER_MAX' => '10',
+        'APF_RELANCE_PAUSE' => '0.01', 'APF_RELANCE_MAX' => '2',
     ]);
     if (isset($env['VERROU_TENU'])) {
         $autre = new Process(['flock', "{$d}/.git/axion-mise-en-ligne.lock", 'sleep', $env['VERROU_TENU']]);
@@ -129,7 +134,7 @@ dataset('workflows de mise en ligne', ['production' => ['deploy-direct-ssh.yml']
 
 test('cas normal : construire, arreter Horizon, geler et arreter le planificateur, PUIS recreer', function (string $w) {
     $r = apfJouer($w, ['scheduler.taches' => '3']);
-    $rangs = [apfRang($r['appels'], '/^compose build api app horizon scheduler$/'), apfRang($r['appels'], '/^stop -s SIGTERM -t 930 \S+-horizon$/'),
+    $rangs = [apfRang($r['appels'], '/^compose build api app horizon scheduler$/'), apfRang($r['appels'], '/^stop -s SIGTERM -t (930|929) \S+-horizon$/'), // 929 : une seconde a passé avant l'ordre
         apfRang($r['appels'], '/^kill -s STOP \S+-scheduler$/'), apfRang($r['appels'], '/^stop -t 1 \S+-scheduler$/'), apfRang($r['appels'], '/^' . APF_UP . '$/')];
     $tri = $rangs;
     sort($tri);
@@ -235,6 +240,32 @@ test('Docker muet : erreur claire et rapide, rien d’arrete ; muet en cours de 
     $r = apfJouer($w, ['muet-ensuite' => 'oui'], ['APF_DOCKER_MAX' => '0.3', 'APF_HORIZON_MAX' => '1', 'APF_GESTE_MAX' => '1']);
     expect($r['code'])->toBe(1)->and($r['sortie'])->toContain('::error::Horizon : impossible à retirer')->toContain('état inconnu')
         ->not->toContain('proprement')->not->toContain('en marche')->and(preg_grep('/' . APF_UP . '/', $r['appels']))->toBe([]);
+})->with('workflows de mise en ligne');
+
+test('Docker qui REFUSE la connexion pendant la relance : on patiente entre les essais, total borne et dit', function (string $w) {
+    $r = apfJouer($w, ['panne-up' => ' ', 'refus' => '8']);
+    expect($r['code'])->toBe(18)->and($r['sortie'])->toContain('nouvel essai toutes les 0.01 s, pendant 2 s au plus')->toContain('Docker répond de nouveau')
+        ->not->toContain('ÉTEINT')->and($r['etat']('horizon'))->toBe('running')->and($r['etat']('scheduler'))->toBe('running');
+    $debut = microtime(true);
+    $r = apfJouer($w, ['panne-up' => ' ', 'refus' => '99999'], ['APF_RELANCE_PAUSE' => '1', 'APF_RELANCE_MAX' => '3']);
+    $essais = count(preg_grep('/^version$/', array_slice($r['appels'], apfRang($r['appels'], '/^' . APF_UP . '$/'))) ?: []);
+    expect($r['code'])->toBe(18)->and($r['sortie'])->toContain('::warning::Docker ne répond toujours pas')->toContain('::error::horizon : ÉTEINT')
+        ->and($essais)->toBeGreaterThanOrEqual(2)->toBeLessThanOrEqual(4)->and(microtime(true) - $debut)->toBeLessThan(15.0);
+})->with('workflows de mise en ligne');
+
+test('doublons prefixes d’un hash : chaque pile ne retire que les siens, jamais ceux de l’autre', function (string $w) {
+    $noms = [];
+    foreach (['deploy-direct-ssh.yml' => 'docker-compose.yml', 'deploy-staging.yml' => 'docker-compose.staging.yml'] as $pile => $compose) {
+        preg_match_all('/^    container_name: (\S+)$/m', (string) file_get_contents(apfRacine() . "/{$compose}"), $m);
+        expect(count($m[1]))->toBeGreaterThan(5);
+        $noms[$pile] = array_map(fn (string $nom): string => "11768d02a99c_{$nom}", $m[1]);
+    }
+    $r = apfJouer($w, ['fantomes' => implode("\n", array_merge(...array_values($noms))) . "\n"]);
+    $retires = array_map(fn (string $a): string => substr($a, 6), array_values(preg_grep('/^rm -f /', $r['appels']) ?: []));
+    // La preproduction ne retire aucun doublon aujourd'hui ; si elle s'y met, seulement les siens.
+    expect($r['code'])->toBe(0, $r['sortie'])->and(array_values(array_diff($retires, $noms[$w])))->toBe([])
+        ->and($retires)->toBe($w === 'deploy-direct-ssh.yml' ? $noms[$w] : [])
+        ->and(substr_count(apfWorkflow($w)['script'], 'docker rm'))->toBe($w === 'deploy-direct-ssh.yml' ? 1 : 0); // aucun retrait hors du bloc joue
 })->with('workflows de mise en ligne');
 
 test('les delais tiennent dans le job, couvrent Horizon, et les migrations restent APRES', function (string $w) {
